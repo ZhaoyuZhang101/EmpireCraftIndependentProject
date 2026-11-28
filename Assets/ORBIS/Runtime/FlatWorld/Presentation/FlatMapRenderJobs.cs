@@ -123,7 +123,8 @@ namespace Orbis.Flat
             byte islandCoverCode=source.Preset==TerrainPreset.Earth&&source.WaterReference!=null&&FlatTerrainAnalysis.AreaWater(source.Water[i])
                 ? (byte)(1+(int)FlatPalette.IslandCover(source,i)) : (byte)0;
             var surfaceMaterial=islandCoverCode==0?f.Materials[i]:FlatPalette.IslandSubstrate((VegetationCover)(islandCoverCode-1));
-            return new Tile{Elevation=source.Elevation[i],Water=source.Water[i],Biome=source.Biomes[i],Climate=source.Climates[i],Building=source.Buildings[i],
+            var renderedBuilding=source.Buildings[i]==Structure.Settlement?Structure.None:source.Buildings[i];
+            return new Tile{Elevation=source.Elevation[i],Water=source.Water[i],Biome=source.Biomes[i],Climate=source.Climates[i],Building=renderedBuilding,
                 Material=f.Materials[i],Vegetation=f.Vegetation[i],Tree=f.Trees[i],Form=f.Forms[i],Owner=owner<0?new Color32(0,0,0,0):FlatPalette.RGB(source.Nations[owner].Color,(byte)(owner+1)),
                 OverlayColor=overlayColor,IslandCoverCode=islandCoverCode,
                 RockWeathering=FlatPalette.RockWeathering(surfaceMaterial,source.Biomes[i],f.MeanTemperature[i],f.Wetness[i]),

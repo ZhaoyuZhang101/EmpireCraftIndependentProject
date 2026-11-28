@@ -30,6 +30,7 @@ namespace Orbis.Flat
 #endif
         MeshRenderer display;
         Vector2[] previousPositions,directions,stormWinds;
+        int[] actorIds;
         float[] screenFacing;
         byte[] stormModes;
         Vector3 renderSun;
@@ -79,12 +80,18 @@ namespace Orbis.Flat
         void EnsureActorBuffers()
         {
             int n=world?.Wildlife?.Count??0;
-            if(previousPositions!=null&&previousPositions.Length==n)return;
+            bool same=previousPositions!=null&&actorIds!=null&&previousPositions.Length==n;
+            if(same)
+            {
+                for(int i=0;i<n;i++)if(actorIds[i]!=world.Wildlife[i].Id){same=false;break;}
+            }
+            if(same)return;
             previousPositions=new Vector2[n];directions=new Vector2[n];stormWinds=new Vector2[n];
-            screenFacing=new float[n];stormModes=new byte[n];
+            actorIds=new int[n];screenFacing=new float[n];stormModes=new byte[n];
             for(int i=0;i<n;i++)
             {
                 var actor=world.Wildlife[i];
+                actorIds[i]=actor.Id;
                 previousPositions[i]=new Vector2((float)actor.X,(float)actor.Y);
                 directions[i]=new Vector2(actor.Facing,0);
                 screenFacing[i]=actor.Facing;
@@ -160,20 +167,7 @@ namespace Orbis.Flat
         {
             if(world?.Facts==null||tile<0||tile>=world.Count)return false;
             var veg=world.Facts.Vegetation[tile];
-            if((veg>=VegetationCover.SeasonalForest&&veg<=VegetationCover.TropicalRainforest)||veg==VegetationCover.Shrubland)
-                return true;
-            int tx=tile%world.Width,ty=tile/world.Width;
-            for(int dy=-1;dy<=1;dy++)
-            for(int dx=-1;dx<=1;dx++)
-            {
-                if(dx==0&&dy==0)continue;
-                int ny=ty+dy;
-                if(ny<0||ny>=world.Height)continue;
-                int n=world.Index(tx+dx,ny);
-                if(world.Buildings[n]==Structure.Settlement&&(dx*windDir.x+dy*windDir.y<=.45f))
-                    return true;
-            }
-            return false;
+            return (veg>=VegetationCover.SeasonalForest&&veg<=VegetationCover.TropicalRainforest)||veg==VegetationCover.Shrubland;
         }
         void BeforeCameraRender(Camera camera)
         {
@@ -279,6 +273,12 @@ namespace Orbis.Flat
                 byte sMode=GetActorStormMode(i);
                 description.Append("\n").Append(SpeciesNames[(int)actor.Species]).Append(" #").Append(actor.Id).Append(" · ").Append(StateNames[(int)actor.State]);
                 if(sMode>0&&sMode<StormModeNames.Length)description.Append(" · ").Append(StormModeNames[sMode]);
+                FlatHarvestResources.YieldOf(actor.Species,out int meat,out int pelts);
+                if(meat>0)
+                {
+                    description.Append(" · 可打猎收获 ").Append(meat).Append(" 肉食");
+                    if(pelts>0)description.Append(" / ").Append(pelts).Append(" 兽皮");
+                }
                 description.Append("\n饥饿 ").Append((actor.Hunger*100).ToString("F0")).Append("% · 疲劳 ").Append((actor.Fatigue*100).ToString("F0")).Append('%');
                 if(++shown==4)break;
             }

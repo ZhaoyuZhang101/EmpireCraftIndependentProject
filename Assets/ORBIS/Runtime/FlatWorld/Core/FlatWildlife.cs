@@ -162,6 +162,24 @@ namespace Orbis.Flat
             return FlatScrollMath.Tile(actor.X, actor.Y, world.Width, world.Height);
         }
 
+        public static WildlifeActor SpawnWildActor(WorldData world, int id, int tile, WildlifeSpecies species, uint seed)
+        {
+            if (world?.Wildlife == null || !IsGroundTile(world, tile) || SpeciesSuitability(world, tile, species) <= 0) return null;
+            var actor = new WildlifeActor
+            {
+                Id = id, HomeTile = tile, GoalTile = tile, Species = species,
+                X = tile % world.Width + .5, Y = tile / world.Width + .5,
+                RandomState = seed == 0 ? 1u : seed
+            };
+            actor.Hunger = .15f + Random(actor) * .35f;
+            actor.Fatigue = .10f + Random(actor) * .30f;
+            actor.Facing = Random(actor) < .5f ? -1 : 1;
+            actor.AnimationTime = Random(actor) * 20f;
+            ResetRuntime(actor);
+            world.Wildlife.Add(actor);
+            return actor;
+        }
+
         static bool GroundClass(WorldData world, int tile)
         {
             return world != null && world.Facts != null && tile >= 0 && tile < world.Count &&

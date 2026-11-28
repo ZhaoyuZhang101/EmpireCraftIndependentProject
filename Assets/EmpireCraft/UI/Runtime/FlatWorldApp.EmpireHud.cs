@@ -489,9 +489,11 @@ namespace Orbis.Flat
                     HudWindow("国务", "TabEmpire", OpenHudState, "查看当前选中文明的国土与国事。")));
             }
 
-            // 营建: 1-click direct rail for farms, roads, bridges, and sea routes.
-            var build = new HudMode { Name = "营建", Icon = "civ_build", RailTitle = "建设", DirectRail = true };
-            build.Categories.Add(HudCat("建设", "civ_build", "农田与水陆交通",
+            // 营建: 1-click direct rail for Age of Empires-style hunting & lumbering, farms, roads, bridges, and sea routes.
+            var build = new HudMode { Name = "营建", Icon = "civ_build", RailTitle = "采集营建", DirectRail = true };
+            build.Categories.Add(HudCat("建设", "civ_build", "渔猎采伐与水陆交通",
+                HudEdit("狩猎", "famous_talents", HuntToolIndex, "点击野鹿、野兔、野禽或所在林草地块打猎收获肉食与兽皮（右键或 Esc 结束）"),
+                HudEdit("伐木", "nat_forest", LumberToolIndex, "点击森林或疏林地块采伐木材，树木随储量减少实时稀疏（右键或 Esc 结束）"),
                 HudEdit("农田", "civ_farm", 4, "点击本国可居住地块开垦农田，耗粮 15（右键结束）"),
                 HudEdit("道路", "road_paint", 5, "点击本国地块修筑道路降低通行成本，耗粮 15"),
                 HudEdit("桥梁", "civ_bridge", 6, "点击本国河流或浅湖（≤100m）架桥，耗粮 40"),
@@ -663,6 +665,18 @@ namespace Orbis.Flat
             hudExpand = Hud.Button("ec-btn", null, "详情", () => { hudInfoExpanded = !hudInfoExpanded; hudInfoSource = null; TickEmpireHud(); });
             hudInfoButtons.Add(hudExpand);
 
+            hudInfoHuntBtn = Hud.Button("ec-btn", null, "打猎", () => { if (selected >= 0) TryHuntAtTile(selected); });
+            hudInfoHuntBtn.AddToClassList("ec-opener");
+            hudInfoHuntBtn.AddToClassList("ec-hidden");
+            hudInfoHuntBtn.tooltip = "狩猎此地块及周边的野鹿、野兔或野禽，获取肉食与兽皮";
+            hudInfoButtons.Add(hudInfoHuntBtn);
+
+            hudInfoChopBtn = Hud.Button("ec-btn", null, "伐木", () => { if (selected >= 0) TryChopWoodAtTile(selected); });
+            hudInfoChopBtn.AddToClassList("ec-opener");
+            hudInfoChopBtn.AddToClassList("ec-hidden");
+            hudInfoChopBtn.tooltip = "采伐此地块森林木材（每次最多 +80 木材，林木随之变疏）";
+            hudInfoButtons.Add(hudInfoChopBtn);
+
             hudInfoNationBtn = Hud.Button("ec-btn", null, "国务", () =>
             {
                 if (World == null || selected < 0 || selected >= World.Count) return;
@@ -713,6 +727,11 @@ namespace Orbis.Flat
             hudInfoNote.text = coreNote ?? (owned ? World.Nations[owner].Name : "无主");
             hudInfoPanel?.SetPillContent("civ_surface", hasNation ? (coreRealm != null ? coreRealm.Name : World.Nations[owner].Name) : "地块");
             hudInfoNationBtn?.EnableInClassList("ec-hidden", !hasNation);
+            var harvestState = FlatHarvestResources.Of(World);
+            bool canHuntHere = FlatHarvestResources.CountHuntableNearTile(World, selected, 1, out _, out _, out _) > 0;
+            bool canChopHere = harvestState != null && harvestState.StandingWood[selected] > 0;
+            hudInfoHuntBtn?.EnableInClassList("ec-hidden", !canHuntHere);
+            hudInfoChopBtn?.EnableInClassList("ec-hidden", !canChopHere);
 
             int totalRows = 0;
             int shown = 0;
@@ -909,6 +928,7 @@ namespace Orbis.Flat
             hudMinimapPanel?.SetLogicalVisible(World != null && minimap != null && minimap.Bound);
 
             SyncCoreTerritory();
+            StepCoreHarvestIfNeeded();
             if (CoreEnabled) TickAutosave();
             FollowCoreSelection();
             UpdateHudInfo();

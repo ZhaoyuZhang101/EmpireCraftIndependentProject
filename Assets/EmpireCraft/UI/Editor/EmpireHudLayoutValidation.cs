@@ -598,6 +598,40 @@ namespace EmpireCraft.EditorTools
                 $"Globe view lock keeps planet spin & viewed region stationary across +0.37 day (dSpin={Mathf.Abs(lockedSpin1 - lockedSpin0):E2})");
             app.SetHudGlobeSpinLock(false, save: false);
             Check(!nav.GlobeSpinLocked, "Globe view lock releases cleanly");
+
+            // Verify legacy Settlement houses are removed and AoE wildlife hunting + tree chopping work end-to-end
+            int legacySettlements = 0;
+            for (int i = 0; i < app.World.Count; i++)
+                if (app.World.Buildings[i] == Structure.Settlement) legacySettlements++;
+            Check(legacySettlements == 0, $"Zero legacy Structure.Settlement house structures remain on world ({legacySettlements})");
+
+            var harvestState = FlatHarvestResources.Of(app.World);
+            int woodedTile = -1;
+            for (int i = 0; i < app.World.Count; i++)
+                if (harvestState.StandingWood[i] >= 120) { woodedTile = i; break; }
+            Check(woodedTile >= 0, $"World initializes standing timber resources on forested tiles (sample tile={woodedTile}, wood={(woodedTile >= 0 ? harvestState.StandingWood[woodedTile] : 0)})");
+            if (woodedTile >= 0)
+            {
+                float canopyBefore = app.World.Facts.Canopy[woodedTile];
+                int woodBefore = harvestState.StandingWood[woodedTile];
+                bool chopped = app.TryChopWoodAtTile(woodedTile, 90);
+                Check(chopped && harvestState.StandingWood[woodedTile] == woodBefore - 90 && app.World.Facts.Canopy[woodedTile] < canopyBefore,
+                    $"Chopping trees harvests timber (+90 Wood) and visibly reduces tile canopy ({canopyBefore:F3} -> {app.World.Facts.Canopy[woodedTile]:F3})");
+            }
+
+            WildlifeActor gameActor = null;
+            for (int i = 0; i < app.World.Wildlife.Count; i++)
+                if (FlatHarvestResources.IsHuntable(app.World.Wildlife[i].Species)) { gameActor = app.World.Wildlife[i]; break; }
+            Check(gameActor != null, $"World spawns huntable wild game actors (species={gameActor?.Species})");
+            if (gameActor != null)
+            {
+                int countBefore = app.World.Wildlife.Count;
+                FlatHarvestResources.YieldOf(gameActor.Species, out int expectedMeat, out _);
+                int gameTile = FlatWildlifeSimulation.Tile(app.World, gameActor);
+                bool hunted = app.TryHuntAtTile(gameTile);
+                Check(hunted && app.World.Wildlife.Count == countBefore - 1 && harvestState.Camp.TotalMeatHunted >= expectedMeat,
+                    $"Hunting wild animal harvests AoE meat yield (+{expectedMeat} Meat) and removes hunted actor ({countBefore} -> {app.World.Wildlife.Count})");
+            }
             nav.Focus(demoTile, app.CalendarDay);
             var navType = typeof(FlatScrollNavigator);
             float tz = (float)navType.GetField("targetZoom", Private).GetValue(nav);

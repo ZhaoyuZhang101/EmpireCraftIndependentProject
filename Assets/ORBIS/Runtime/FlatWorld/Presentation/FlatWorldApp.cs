@@ -122,7 +122,7 @@ namespace Orbis.Flat
                 climateYearField.EnableInClassList("is-hidden",layer!=MapLayer.Temperature&&layer!=MapLayer.Rain);
                 if(map){map.SetLayer(layer);UpdateHUD();}
             });
-            toolField=root.Q<DropdownField>("tool");toolField.choices=new List<string>{"选择 Tile / Zone","建立文明","相邻 Zone 扩张","预设高度笔刷","修建农田","修建道路","修建桥梁","路径查看（首都出发）",SeaRouteToolName};toolField.index=0;
+            toolField=root.Q<DropdownField>("tool");toolField.choices=new List<string>{"选择 Tile / Zone","建立文明","相邻 Zone 扩张","预设高度笔刷","修建农田","修建道路","修建桥梁","路径查看（首都出发）",SeaRouteToolName,HuntToolName,LumberToolName};toolField.index=0;
             toolField.RegisterValueChangedCallback(e=>
             {
                 if(e.previousValue==SeaRouteToolName||e.newValue==SeaRouteToolName)ResetSeaRoute();
@@ -741,7 +741,13 @@ namespace Orbis.Flat
         {
             var world=staged.World;var nextObject=staged.MapObject;var next=staged.Map;
             if(staged.SurfaceProbe)Destroy(staged.SurfaceProbe);
-            var simulation=new FlatSimulation(world);if(staged.SeedOnInstall)simulation.SeedNations(4);
+            var simulation=new FlatSimulation(world);
+            if(CoreEnabled)
+            {
+                for(int i=0;i<world.Count;i++)
+                    if(world.Buildings[i]==Structure.Settlement)world.Buildings[i]=Structure.None;
+            }
+            else if(staged.SeedOnInstall)simulation.SeedNations(4);
             var navObject=new GameObject("Shared globe-to-scroll presentation");navObject.SetActive(false);navObject.transform.SetParent(transform,false);
             var nextNav=navObject.AddComponent<FlatScrollNavigator>();
             var nextWildlife=navObject.AddComponent<FlatWildlifePresenter>();
@@ -951,6 +957,16 @@ namespace Orbis.Flat
             selected=hit;map.Select(hit,location);
             // EmpireCraft god powers (外交、停战、称帝、立君) take the click while one is chosen.
             if(CorePowerPick(hit)){UpdateHUD();return;}
+            if(toolField.value==HuntToolName)
+            {
+                TryHuntAtLocation(location,hit);
+                return;
+            }
+            if(toolField.value==LumberToolName)
+            {
+                TryChopWoodAtTile(hit);
+                return;
+            }
             var water=WaterAtLocation(location);
             bool matches=SameSurface(water,World.Water[hit]);
             if(matches&&World.Owner[hit]>=0)activeNation=World.Owner[hit];
@@ -1086,7 +1102,7 @@ namespace Orbis.Flat
             climate.AtTile(i,World.Width,World.Height,out float temperatureOffset,out float rainOffset);
             float currentTemperature=World.Temperature[i*12+World.Month]+temperatureOffset;
             float currentRain=World.Precipitation[i*12+World.Month]*(1+rainOffset);
-            info.text=positionText+"TILE "+i+"   ["+(i%World.Width)+", "+(i/World.Width)+"]\nZONE "+zone+" · 内部格 "+(i%World.Width%4)+","+(i/World.Width%4)+"\n\n"+World.Elevation[i]+" m · "+(level>0?"L"+level.ToString("00"):"海平面以下")+"\n水体："+WaterName(World.Water[i])+"\n地表："+BiomeName(World.Biomes[i])+"\n柯本："+FlatPalette.ClimateName(World.Climates[i])+"\n"+climateDate+"温度："+currentTemperature.ToString("F1")+" °C\n"+climateDate+"降水："+currentRain.ToString("F0")+" mm\n较常年同月："+temperatureOffset.ToString("+0.0;-0.0;0.0")+" °C · 降水 "+(100*rainOffset).ToString("+0;-0;0")+"%\n肥力："+(World.Fertility[i]*100).ToString("F0")+"%\n归属："+owner+"\n人口："+World.Population[i].ToString("F0")+"\n设施："+StructureName(World.Buildings[i])+"\n下游 Tile："+World.Downstream[i];
+            info.text=positionText+"TILE "+i+"   ["+(i%World.Width)+", "+(i/World.Width)+"]\nZONE "+zone+" · 内部格 "+(i%World.Width%4)+","+(i/World.Width%4)+"\n\n"+World.Elevation[i]+" m · "+(level>0?"L"+level.ToString("00"):"海平面以下")+"\n水体："+WaterName(World.Water[i])+"\n地表："+BiomeName(World.Biomes[i])+"\n柯本："+FlatPalette.ClimateName(World.Climates[i])+FormatTileHarvestHud(i)+"\n"+climateDate+"温度："+currentTemperature.ToString("F1")+" °C\n"+climateDate+"降水："+currentRain.ToString("F0")+" mm\n较常年同月："+temperatureOffset.ToString("+0.0;-0.0;0.0")+" °C · 降水 "+(100*rainOffset).ToString("+0;-0;0")+"%\n肥力："+(World.Fertility[i]*100).ToString("F0")+"%\n归属："+owner+"\n人口："+World.Population[i].ToString("F0")+(World.Buildings[i]==Structure.None||World.Buildings[i]==Structure.Settlement?"":"\n设施："+StructureName(World.Buildings[i]))+"\n下游 Tile："+World.Downstream[i];
             var facts=World.Facts;
             FlatEcology.SampleSurfaceSeason(World,i,CalendarDay,out float vegetationGrowth,out float foliage,out float seasonalSnow,out float soilMoisture);
             info.text+="\n当前生长活性："+(vegetationGrowth*100).ToString("F0")+"% · 叶量："+(foliage*100).ToString("F0")+"%";

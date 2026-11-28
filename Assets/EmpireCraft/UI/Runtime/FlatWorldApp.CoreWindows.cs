@@ -226,6 +226,12 @@ namespace Orbis.Flat
                 key.Add(Arc.Kv("城池", r.Cities.Count.ToString(), k++));
                 key.Add(Arc.Kv("驻军", SafeValue(() => r.Warriors(), 0).ToString("N0"), k++));
                 key.Add(Arc.Kv("国库", books.Treasury.ToString("N0"), k++, "y"));
+                if (World != null)
+                {
+                    var hStock = FlatHarvestResources.Of(World).RealmStock(r.Id);
+                    key.Add(Arc.Kv("木材储备", hStock.Wood.ToString("N0"), k++));
+                    key.Add(Arc.Kv("猎获肉食", hStock.Meat.ToString("N0"), k++));
+                }
                 key.Add(Arc.Kv("正统", books.Legitimacy.ToString(), k++, books.Legitimacy < 50 ? "r" : "g"));
                 key.Add(Arc.Kv("腐败", Pct(books.Corruption), k++, books.Corruption > .25f ? "r" : "o"));
                 rail.Add(key);
