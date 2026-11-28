@@ -19,10 +19,10 @@ namespace EmpireCraft.UI
         public Action OnMapClick;
         public Action<string> OnHoverInfo;
 
-        readonly VisualElement canvas, starMarker, tooltipBox;
+        readonly VisualElement canvas, starMarker, tooltipBox, zoomHint;
         readonly Label tooltipName, tooltipRole;
         readonly int texW, texH, worldW, worldH;
-        readonly bool interactivePanZoom;
+        readonly bool interactivePanZoom, tightFraming;
         readonly Texture2D texture;
         readonly Color32[] pixels;
         readonly byte[] hitKeys;
@@ -37,33 +37,35 @@ namespace EmpireCraft.UI
         int dragPointer = -1;
         Vector2 downPos, lastPos;
 
-        // Reference-faithful 7-layer geopolitical palette
-        static readonly Color32 ColOcean = new Color32(23, 34, 46, 255);
-        static readonly Color32 ColUnclaimed = new Color32(40, 49, 59, 255);
-        static readonly Color32 ColCoreDirect = new Color32(43, 114, 67, 255);
-        static readonly Color32 ColDynastyOther = new Color32(77, 160, 91, 255);
-        static readonly Color32 ColVassalFief = new Color32(215, 189, 122, 255);
-        static readonly Color32 ColTribA = new Color32(74, 146, 108, 255);
-        static readonly Color32 ColTribB = new Color32(40, 82, 62, 255);
+        // Reference-faithful 7-layer geopolitical palette with crisp continent/sea separation
+        static readonly Color32 ColOcean = new Color32(22, 34, 46, 255);
+        static readonly Color32 ColOceanShallow = new Color32(27, 42, 56, 255);
+        static readonly Color32 ColCoastline = new Color32(34, 52, 68, 255);
+        static readonly Color32 ColUnclaimed = new Color32(54, 63, 73, 255);
+        static readonly Color32 ColCoreDirect = new Color32(44, 126, 72, 255);
+        static readonly Color32 ColDynastyOther = new Color32(82, 174, 98, 255);
+        static readonly Color32 ColVassalFief = new Color32(222, 196, 126, 255);
+        static readonly Color32 ColTribA = new Color32(78, 154, 114, 255);
+        static readonly Color32 ColTribB = new Color32(44, 90, 68, 255);
         static readonly Color32[] ColNeighbors =
         {
-            new Color32(55, 66, 78, 255),
-            new Color32(67, 79, 93, 255),
-            new Color32(79, 92, 107, 255),
-            new Color32(60, 71, 84, 255)
+            new Color32(68, 79, 91, 255),
+            new Color32(80, 93, 107, 255),
+            new Color32(92, 106, 121, 255),
+            new Color32(74, 86, 99, 255)
         };
-        static readonly Color32 ColEmpireBorder = new Color32(204, 62, 58, 255);
-        static readonly Color32 ColInternalBorder = new Color32(22, 28, 35, 255);
-        static readonly Color32 ColCoastline = new Color32(31, 46, 61, 255);
-        static readonly Color32 ColDiffGain = new Color32(62, 212, 160, 255);
-        static readonly Color32 ColDiffLossA = new Color32(168, 66, 66, 255);
-        static readonly Color32 ColDiffLossB = new Color32(64, 34, 38, 255);
+        static readonly Color32 ColEmpireBorder = new Color32(224, 68, 60, 255);
+        static readonly Color32 ColInternalBorder = new Color32(20, 26, 32, 255);
+        static readonly Color32 ColDiffGain = new Color32(66, 218, 164, 255);
+        static readonly Color32 ColDiffLossA = new Color32(176, 70, 70, 255);
+        static readonly Color32 ColDiffLossB = new Color32(68, 36, 40, 255);
 
-        public HistoricalMapView(int worldWidth, int worldHeight, int displayWidth, int displayHeight, int texelScale, bool interactivePanZoom)
+        public HistoricalMapView(int worldWidth, int worldHeight, int displayWidth, int displayHeight, int texelScale, bool interactivePanZoom, bool tightFraming = false)
         {
             worldW = Math.Max(1, worldWidth);
             worldH = Math.Max(1, worldHeight);
             this.interactivePanZoom = interactivePanZoom;
+            this.tightFraming = tightFraming;
             int scale = Math.Max(1, texelScale);
             texW = Math.Max(32, displayWidth / scale);
             texH = Math.Max(20, displayHeight / scale);
@@ -79,6 +81,7 @@ namespace EmpireCraft.UI
 
             Root = new VisualElement();
             Root.AddToClassList("ec-wmap");
+            if (tightFraming) Root.AddToClassList("ec-wmap-compact");
             Root.style.width = displayWidth;
             Root.style.height = displayHeight;
 
@@ -91,6 +94,14 @@ namespace EmpireCraft.UI
             starMarker.AddToClassList("ec-wmap-star");
             starMarker.Add(Hud.Text("★", "ec-wmap-star-t"));
             Root.Add(starMarker);
+
+            if (tightFraming)
+            {
+                zoomHint = new VisualElement { pickingMode = PickingMode.Ignore };
+                zoomHint.AddToClassList("ec-wmap-zoomhint");
+                zoomHint.Add(Hud.Text("点图看大图", "ec-wmap-zoomhint-t"));
+                Root.Add(zoomHint);
+            }
 
             tooltipBox = new VisualElement { pickingMode = PickingMode.Ignore };
             tooltipBox.AddToClassList("ec-wmap-tip");
@@ -118,6 +129,11 @@ namespace EmpireCraft.UI
             this.traditional = traditional;
             decodedActive = snapshot != null ? snapshot.DecodeGrid() : null;
             decodedCompare = compareAgainst != null ? compareAgainst.DecodeGrid() : null;
+            if (zoomHint != null)
+            {
+                var lbl = zoomHint.Q<Label>();
+                if (lbl != null) lbl.text = ChineseScript.Format("点图看大图", traditional);
+            }
             if (!sameBox) ResetView();
             Redraw();
         }
@@ -145,8 +161,64 @@ namespace EmpireCraft.UI
                 return;
             }
             float aspect = (float)texW / texH;
-            float bw = activeSnap.BoxW, bh = activeSnap.BoxH;
-            if (bw / bh < aspect) { viewH = bh; viewW = bh * aspect; }
+            int bw = activeSnap.BoxW, bh = activeSnap.BoxH;
+            var pal = activeSnap.Palette;
+
+            // Compute tight bounds of actual subject/vassal/tributary territory so the empire
+            // fills the Infobox thumbnail boldly (~55–70%) instead of shrinking into a tiny speck!
+            int minX = bw, maxX = -1, minY = bh, maxY = -1;
+            if (decodedActive != null && pal != null)
+            {
+                for (int dy = 0; dy < bh; dy++)
+                {
+                    int row = dy * bw;
+                    for (int dx = 0; dx < bw; dx++)
+                    {
+                        byte k = decodedActive[row + dx];
+                        if (k < 2 || k >= pal.Count) continue;
+                        var rel = pal[k].Relation;
+                        if (rel == MapRelationKind.CoreDirect || rel == MapRelationKind.DynastyOther ||
+                            rel == MapRelationKind.VassalFief || rel == MapRelationKind.TributaryExternal)
+                        {
+                            if (dx < minX) minX = dx;
+                            if (dx > maxX) maxX = dx;
+                            if (dy < minY) minY = dy;
+                            if (dy > maxY) maxY = dy;
+                        }
+                    }
+                }
+            }
+
+            if (maxX >= minX && maxY >= minY)
+            {
+                float spanX = maxX - minX + 1f;
+                float spanY = maxY - minY + 1f;
+                float margin = tightFraming ? 0.16f : 0.30f;
+                float padX = Mathf.Max(tightFraming ? 1.6f : 4.0f, spanX * margin);
+                float padY = Mathf.Max(tightFraming ? 1.3f : 2.8f, spanY * margin);
+                float wantW = spanX + padX * 2f;
+                float wantH = spanY + padY * 2f;
+
+                if (wantW / wantH < aspect) wantW = wantH * aspect;
+                else wantH = wantW / aspect;
+
+                // Keep compact thumbnail zoomed nicely even for small 1-province realms.
+                float minViewW = tightFraming ? 9f : 15f;
+                if (wantW < minViewW) { wantW = minViewW; wantH = wantW / aspect; }
+                wantW = Mathf.Min(wantW, Math.Max(bw, bh * aspect));
+                wantH = wantW / aspect;
+
+                float cx = (minX + maxX + 1f) * 0.5f;
+                float cy = (minY + maxY + 1f) * 0.5f;
+                viewW = wantW;
+                viewH = wantH;
+                viewX = cx - viewW * 0.5f;
+                viewY = cy - viewH * 0.5f;
+                ClampView();
+                return;
+            }
+
+            if (bw / (float)bh < aspect) { viewH = bh; viewW = bh * aspect; }
             else { viewW = bw; viewH = bw / aspect; }
             viewX = (bw - viewW) * 0.5f;
             viewY = (bh - viewH) * 0.5f;
@@ -166,18 +238,35 @@ namespace EmpireCraft.UI
             int bw = activeSnap.BoxW, bh = activeSnap.BoxH;
             var pal = activeSnap.Palette;
 
-            // Pass 1: sample palette keys across viewport.
+            // Pass 1: sample palette keys across viewport with crisp 45-deg sub-tile corner chamfering
+            // when zoomed in (>=2.5 px/tile), turning blocky grid staircases into organic cartographic
+            // coastlines & borders while keeping 100% hard pixel-art edges (zero blur).
+            bool smoothCorners = (texW / Mathf.Max(0.01f, viewW)) >= 2.5f;
+            const float CornerCut = 0.46f;
             for (int py = 0; py < texH; py++)
             {
                 // Texture2D y=0 is bottom; map tile y=0 is south (bottom).
                 float sy = viewY + (py + 0.5f) / texH * viewH;
                 int dy = Mathf.FloorToInt(sy);
+                float fy = sy - dy;
                 int rowOut = py * texW;
                 for (int px = 0; px < texW; px++)
                 {
                     float sx = viewX + (px + 0.5f) / texW * viewW;
                     int dx = Mathf.FloorToInt(sx);
-                    byte key = (dx >= 0 && dx < bw && dy >= 0 && dy < bh) ? decodedActive[dy * bw + dx] : (byte)0;
+                    byte key = SampleKey(dx, dy, bw, bh);
+                    if (smoothCorners)
+                    {
+                        float fx = sx - dx;
+                        byte l = SampleKey(dx - 1, dy, bw, bh);
+                        byte r = SampleKey(dx + 1, dy, bw, bh);
+                        byte b = SampleKey(dx, dy - 1, bw, bh);
+                        byte t = SampleKey(dx, dy + 1, bw, bh);
+                        if ((1f - fx) + (1f - fy) < CornerCut && r == t && r != key) key = r;
+                        else if (fx + (1f - fy) < CornerCut && l == t && l != key) key = l;
+                        else if ((1f - fx) + fy < CornerCut && r == b && r != key) key = r;
+                        else if (fx + fy < CornerCut && l == b && l != key) key = l;
+                    }
                     hitKeys[rowOut + px] = key;
                 }
             }
@@ -213,17 +302,36 @@ namespace EmpireCraft.UI
                         }
                     }
 
-                    // Borders: check 4-neighbors
+                    // Borders:
+                    //   - Unbroken 8-connected 1px OUTER crimson empire rim so narrow peninsulas/islands
+                    //     retain 100% vivid green/gold interior fill even in compact Infobox thumbnails!
+                    //   - Crisp 1px hairline internal border (right/bottom edge only) between states/vassals.
+                    //   - Clean 1px coastline + subtle 2px shallow-water shelf around continents.
                     bool inEmpire = IsInsideEmpireBorder(rel);
-                    bool edgeEmpire = false, edgeInternal = false, edgeCoast = false;
-                    CheckNeighbor(px - 1, py, key, rel, inEmpire, pal, ref edgeEmpire, ref edgeInternal, ref edgeCoast);
-                    CheckNeighbor(px + 1, py, key, rel, inEmpire, pal, ref edgeEmpire, ref edgeInternal, ref edgeCoast);
-                    CheckNeighbor(px, py - 1, key, rel, inEmpire, pal, ref edgeEmpire, ref edgeInternal, ref edgeCoast);
-                    CheckNeighbor(px, py + 1, key, rel, inEmpire, pal, ref edgeEmpire, ref edgeInternal, ref edgeCoast);
+                    bool edgeEmpireOuter = false, edgeInternal = false, edgeCoast = false, edgeShelf = false;
+                    CheckNeighbor(px - 1, py, key, rel, inEmpire, false, pal, ref edgeEmpireOuter, ref edgeInternal, ref edgeCoast);
+                    CheckNeighbor(px + 1, py, key, rel, inEmpire, true, pal, ref edgeEmpireOuter, ref edgeInternal, ref edgeCoast);
+                    CheckNeighbor(px, py - 1, key, rel, inEmpire, false, pal, ref edgeEmpireOuter, ref edgeInternal, ref edgeCoast);
+                    CheckNeighbor(px, py + 1, key, rel, inEmpire, true, pal, ref edgeEmpireOuter, ref edgeInternal, ref edgeCoast);
+                    if (!inEmpire && !edgeEmpireOuter)
+                    {
+                        if (IsEmpireAt(px - 1, py - 1, pal) || IsEmpireAt(px + 1, py - 1, pal) ||
+                            IsEmpireAt(px - 1, py + 1, pal) || IsEmpireAt(px + 1, py + 1, pal))
+                            edgeEmpireOuter = true;
+                    }
+                    if (rel == MapRelationKind.Ocean && !edgeEmpireOuter && !edgeCoast)
+                    {
+                        if (IsLandAt(px - 2, py, pal) || IsLandAt(px + 2, py, pal) ||
+                            IsLandAt(px, py - 2, pal) || IsLandAt(px, py + 2, pal) ||
+                            IsLandAt(px - 1, py - 1, pal) || IsLandAt(px + 1, py - 1, pal) ||
+                            IsLandAt(px - 1, py + 1, pal) || IsLandAt(px + 1, py + 1, pal))
+                            edgeShelf = true;
+                    }
 
-                    if (edgeEmpire) col = ColEmpireBorder;
+                    if (edgeEmpireOuter) col = ColEmpireBorder;
                     else if (edgeInternal) col = ColInternalBorder;
                     else if (edgeCoast && rel == MapRelationKind.Ocean) col = ColCoastline;
+                    else if (edgeShelf) col = ColOceanShallow;
 
                     pixels[rowOut + px] = col;
                 }
@@ -252,18 +360,35 @@ namespace EmpireCraft.UI
             else starMarker.AddToClassList("ec-hidden");
         }
 
+        byte SampleKey(int dx, int dy, int bw, int bh) =>
+            (dx >= 0 && dx < bw && dy >= 0 && dy < bh) ? decodedActive[dy * bw + dx] : (byte)0;
+
         static bool IsInsideEmpireBorder(MapRelationKind rel) =>
             rel == MapRelationKind.CoreDirect || rel == MapRelationKind.DynastyOther || rel == MapRelationKind.VassalFief;
 
-        void CheckNeighbor(int nx, int ny, byte key, MapRelationKind rel, bool inEmpire, List<SnapshotPolityEntry> pal,
-            ref bool edgeEmpire, ref bool edgeInternal, ref bool edgeCoast)
+        bool IsEmpireAt(int nx, int ny, List<SnapshotPolityEntry> pal)
+        {
+            if (nx < 0 || nx >= texW || ny < 0 || ny >= texH) return false;
+            byte nk = hitKeys[ny * texW + nx];
+            return nk < pal.Count && IsInsideEmpireBorder(pal[nk].Relation);
+        }
+
+        bool IsLandAt(int nx, int ny, List<SnapshotPolityEntry> pal)
+        {
+            if (nx < 0 || nx >= texW || ny < 0 || ny >= texH) return false;
+            byte nk = hitKeys[ny * texW + nx];
+            return nk < pal.Count && pal[nk].Relation != MapRelationKind.Ocean;
+        }
+
+        void CheckNeighbor(int nx, int ny, byte key, MapRelationKind rel, bool inEmpire, bool allowInternalHairline, List<SnapshotPolityEntry> pal,
+            ref bool edgeEmpireOuter, ref bool edgeInternal, ref bool edgeCoast)
         {
             if (nx < 0 || nx >= texW || ny < 0 || ny >= texH) return;
             byte nk = hitKeys[ny * texW + nx];
             if (nk == key) return;
             MapRelationKind nrel = nk < pal.Count ? pal[nk].Relation : MapRelationKind.Ocean;
-            if (inEmpire && !IsInsideEmpireBorder(nrel)) edgeEmpire = true;
-            else if (rel != MapRelationKind.Ocean && nrel != MapRelationKind.Ocean &&
+            if (!inEmpire && IsInsideEmpireBorder(nrel)) edgeEmpireOuter = true;
+            else if (allowInternalHairline && rel != MapRelationKind.Ocean && nrel != MapRelationKind.Ocean &&
                      !(rel == MapRelationKind.CoreDirect && nrel == MapRelationKind.DynastyOther) &&
                      !(rel == MapRelationKind.DynastyOther && nrel == MapRelationKind.CoreDirect))
                 edgeInternal = true;
@@ -347,8 +472,10 @@ namespace EmpireCraft.UI
         {
             if (activeSnap == null) return;
             float bw = activeSnap.BoxW, bh = activeSnap.BoxH;
-            viewX = Mathf.Clamp(viewX, -bw * 0.35f, bw * 1.35f - viewW);
-            viewY = Mathf.Clamp(viewY, -bh * 0.35f, bh * 1.35f - viewH);
+            float minX = -bw * 0.35f, maxX = bw * 1.35f - viewW;
+            viewX = minX > maxX ? (bw - viewW) * 0.5f : Mathf.Clamp(viewX, minX, maxX);
+            float minY = -bh * 0.35f, maxY = bh * 1.35f - viewH;
+            viewY = minY > maxY ? (bh - viewH) * 0.5f : Mathf.Clamp(viewY, minY, maxY);
         }
 
         bool TryHitPolity(Vector2 localPos, out SnapshotPolityEntry entry)

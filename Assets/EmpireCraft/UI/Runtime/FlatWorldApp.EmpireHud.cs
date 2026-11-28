@@ -430,7 +430,7 @@ namespace Orbis.Flat
                     HudWindow("宗族", "specificClanIcon", OpenHudClans, "各家门第与族人。"),
                     HudWindow("名人", "famous_talents", () => OpenHudClans(1), "按名望排列的人物。"),
                     HudWindow("史书", "iconHistory", OpenCoreAnnals, "天下大事与编年。"),
-                    HudWindow("史馆", "EmperorQuest", () => OpenNationWiki(-1), "万国史馆：维基式各国全史、皇帝年表与历史疆域变化图。"),
+                    HudWindow("万国史馆", "EmperorQuest", () => OpenNationWiki(-1), "万国史馆：维基式各国全史、君主编年与历史疆域变化图。"),
                     HudCorePower("外交", "diplomacy", CorePower.Diplomacy, "先点本国，再点另一国：宣战、议和、停战。"),
                     HudCorePower("停战", "plot_force_stop_war", CorePower.Truce, "先点交战的一方，再点它的敌国；同一国点两下，它所有的仗都停。"),
                     HudCorePower("称帝", "create_empire", CorePower.Empire, "点一国，它即称帝；已在别国帝国里的先脱离。"),

@@ -72,6 +72,7 @@ namespace EmpireCraft.EditorTools
         static RenderTexture uiTarget;
         static bool hookInstalled;
         static int heroPolityId = -1, fallenPolityId = -1, predecessorPolityId = -1;
+        static Realm heroRealm;
 
         static void OnLog(string condition, string stack, LogType type)
         {
@@ -155,6 +156,17 @@ namespace EmpireCraft.EditorTools
                         Check(evTags.Any(l => l.text != null && l.text.Contains("时期 - 第 ")),
                             $"History section uses '君主时期 - 第 X 年' format (sample='{evTags.FirstOrDefault()?.text}')");
                         Check(infobox != null && infobox.worldBound.width >= 260f, $"Right Lacquer Infobox rendered cleanly (width={infobox?.worldBound.width:F0}px)");
+                        var miniMap = Get<HistoricalMapView>(wiki, "infoboxMap");
+                        var miniTex = miniMap != null ? Get<Texture2D>(miniMap, "texture") : null;
+                        Check(miniTex != null && miniTex.width >= 240 && miniTex.height >= 140,
+                            $"Right Infobox thumbnail renders at 1:1 native resolution ({miniTex?.width}x{miniTex?.height})");
+                        var (miniEmpPx, miniSpanRatio) = MeasureEmpireFraming(miniTex);
+                        Check(miniEmpPx >= 1200 && miniSpanRatio >= 0.55f,
+                            $"Right Infobox thumbnail frames territory prominently (empirePx={miniEmpPx}, maxAxisFill={miniSpanRatio * 100f:F1}%)");
+                        Check(HasCrimsonBorderPixels(miniTex), "Right Infobox thumbnail draws crisp 1px outer crimson empire border");
+                        if (miniMap != null && infobox != null)
+                            Check(miniMap.Root.worldBound.xMax <= infobox.worldBound.xMax - 2f,
+                                $"Right Infobox thumbnail contained cleanly inside gold card (mapXMax={miniMap.Root.worldBound.xMax:F0}, boxXMax={infobox.worldBound.xMax:F0})");
                         Check(succLinks.Count >= 1, $"Dynastic predecessor/successor banner rendered (links={succLinks.Count})");
                         Check(wiki.Root.worldBound.width <= Width, $"Wiki window fits inside 1440px viewport (width={wiki.Root.worldBound.width:F0})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "02_wiki_article_simp.png"));
@@ -355,6 +367,56 @@ namespace EmpireCraft.EditorTools
                     {
                         if (--waitFrames > 0) return;
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "08_wiki_collapsed_pill.png"));
+                        // Close wiki & verify 万国史馆 inside top HUD 文明 mode direct rail
+                        Call(app, "CloseHudWindow");
+                        Call(app, "SelectHudMode", 2);
+                        stage = 15; waitFrames = 6;
+                        break;
+                    }
+
+                    case 15:
+                    {
+                        if (--waitFrames > 0) return;
+                        var rail = Get<VisualElement>(app, "hudRail");
+                        var wikiRailBtn = rail?.Query<Label>().ToList().FirstOrDefault(l => l.text == "万国史馆");
+                        Check(wikiRailBtn != null && wikiRailBtn.worldBound.width > 20f,
+                            $"Top HUD 文明 mode rail exposes '万国史馆' entry (width={wikiRailBtn?.worldBound.width:F0}px)");
+                        if (wikiRailBtn != null && rail != null)
+                            Check(wikiRailBtn.worldBound.xMax <= rail.worldBound.xMax + 1f,
+                                $"Rail button '万国史馆' fits inside 文明 rail without clipping (btnXMax={wikiRailBtn.worldBound.xMax:F0}, railXMax={rail.worldBound.xMax:F0})");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "10_civ_mode_rail_wiki.png"));
+
+                        // Open 国务 -> 文明 分页 and verify the 万国史馆 entry card lives there
+                        Call(app, "OpenCoreState", heroRealm, "culture");
+                        stage = 16; waitFrames = 6;
+                        break;
+                    }
+
+                    case 16:
+                    {
+                        if (--waitFrames > 0) return;
+                        var winLayer = Get<VisualElement>(app, "hudWindows");
+                        var lbls = winLayer != null ? winLayer.Query<Label>().ToList() : new List<Label>();
+                        bool hasCard = lbls.Any(l => l.text == "万国史馆");
+                        bool hasRealmBtn = lbls.Any(l => l.text != null && l.text.StartsWith("查阅 ") && l.text.EndsWith(" 史馆"));
+                        bool hasIndexBtn = lbls.Any(l => l.text == "万国史馆 · 全览");
+                        Check(hasCard && hasRealmBtn && hasIndexBtn,
+                            $"国务 -> 文明 分页 renders Lacquer 万国史馆 entry card (card={hasCard}, realmBtn={hasRealmBtn}, indexBtn={hasIndexBtn})");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "11_state_culture_wiki_entry.png"));
+
+                        // Verify 国务 -> 总览 no longer carries the stray button (pure v5 anatomy)
+                        Call(app, "OpenCoreState", heroRealm, "overview");
+                        stage = 17; waitFrames = 5;
+                        break;
+                    }
+
+                    case 17:
+                    {
+                        if (--waitFrames > 0) return;
+                        var winLayer = Get<VisualElement>(app, "hudWindows");
+                        var lbls = winLayer != null ? winLayer.Query<Label>().ToList() : new List<Label>();
+                        bool strayInOverview = lbls.Any(l => l.text != null && l.text.Contains("万国史馆"));
+                        Check(!strayInOverview, "国务 -> 总览 kept clean v5 layout (no stray 万国史馆 button)");
                         Check(unityErrors == 0, "Zero new Unity console errors (" + unityErrors + ")");
                         Finish(outDir, failures == 0 ? 0 : 1);
                         break;
@@ -398,14 +460,19 @@ namespace EmpireCraft.EditorTools
             // Advance 24 months so natural annals + snapshots accumulate
             for (int m = 0; m < 24; m++) EmpireSimulation.Month(core);
 
-            // Pick a Huaxia realm (or largest realm with nearby continental neighbors) so the
-            // contiguous territory map, neighbors, and Chinese dynastic chronicle read vividly!
+            // Pick a Huaxia realm (or mainland realm with rich contiguous land) so the
+            // territory map, neighbors, and Chinese dynastic chronicle read vividly!
             var live = core.LiveRealms.Where(r => r.Alive && r.Capital != null).ToList();
-            var hero = live.FirstOrDefault(r =>
-            {
-                var pr = core.Chronicle.ActiveForRealm(r.Id);
-                return pr != null && ((pr.CultureName ?? "").Contains("华夏") || (pr.CultureFamily ?? "").Contains("huaxia"));
-            }) ?? live.OrderByDescending(r => r.Cities.Count).First();
+            var hero = live
+                .OrderByDescending(r =>
+                {
+                    var pr = core.Chronicle.ActiveForRealm(r.Id);
+                    bool isHuaxia = pr != null && ((pr.CultureName ?? "").Contains("华夏") || (pr.CultureFamily ?? "").Contains("huaxia"));
+                    int land = CountNearbyClaimable(core, r.Capital.Tile, 16);
+                    return (isHuaxia && land >= 40 ? 10000 : 0) + land * 10 + r.Cities.Count;
+                })
+                .First();
+            heroRealm = hero;
 
             var nearby = live.Where(r => r != hero)
                 .OrderBy(r => core.Distance(hero.Capital.Tile, r.Capital.Tile))
@@ -621,6 +688,73 @@ namespace EmpireCraft.EditorTools
                 chosen.Add(t);
                 placed++;
             }
+        }
+
+        static int CountNearbyClaimable(EmpireWorld core, int centerTile, int maxRadius)
+        {
+            if (centerTile < 0) return 0;
+            var q = new Queue<int>();
+            var seen = new HashSet<int> { centerTile };
+            q.Enqueue(centerTile);
+            int count = 0;
+            while (q.Count > 0 && count < 120)
+            {
+                int cur = q.Dequeue();
+                count++;
+                for (int d = 0; d < 4; d++)
+                {
+                    int nb = core.Map.Neighbor(cur, d);
+                    if (nb < 0 || !seen.Add(nb)) continue;
+                    if (!core.Claimable(nb)) continue;
+                    if (core.Distance(centerTile, nb) <= maxRadius) q.Enqueue(nb);
+                }
+            }
+            return count;
+        }
+
+        static (int pixels, float maxAxisFill) MeasureEmpireFraming(Texture2D tex)
+        {
+            if (!tex) return (0, 0f);
+            int w = tex.width, h = tex.height;
+            var px = tex.GetPixels32();
+            int count = 0, minX = w, maxX = -1, minY = h, maxY = -1;
+            for (int y = 0; y < h; y++)
+            {
+                int row = y * w;
+                for (int x = 0; x < w; x++)
+                {
+                    var c = px[row + x];
+                    if ((c.g > c.r + 25 && c.g > c.b + 20) || (c.r > 190 && c.g > 170 && c.b < 150))
+                    {
+                        count++;
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+                }
+            }
+            if (count == 0) return (0, 0f);
+            float fillX = (maxX - minX + 1f) / w;
+            float fillY = (maxY - minY + 1f) / h;
+            return (count, Mathf.Max(fillX, fillY));
+        }
+
+        static bool HasCrimsonBorderPixels(Texture2D tex)
+        {
+            if (!tex) return false;
+            var px = tex.GetPixels32();
+            int count = 0;
+            for (int i = 0; i < px.Length; i++)
+            {
+                var c = px[i];
+                if (c.r >= 190 && c.g <= 95 && c.b <= 90)
+                {
+                    count++;
+                    if (count >= 16) return true;
+                }
+            }
+            return false;
         }
 
         static bool HasMultiColorPixels(Texture2D tex)

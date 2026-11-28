@@ -359,7 +359,27 @@ namespace Orbis.Flat
             speed.Add(Arc.Verdict(avg <= 0 ? "—" : "年研究点是各族平均的 " + (mine / avg).ToString("0.0") + " 倍"));
             Arc.GridAdd(grid, speed);
             page.Add(grid);
-            page.Add(Arc.Note("· 科技与制度按民族共享；点同族之国看它的国务"));
+
+            // 万国史馆 entry card cleanly anchored inside the 文明 tab
+            ChronicleTracker.EnsureInitialized(w);
+            int pid = w.Chronicle.PolityIdOfRealm(r.Id);
+            var polity = w.Chronicle.Get(pid);
+            int rulerCount = polity != null ? polity.Rulers.Count : 0;
+            int peakProv = polity != null ? Math.Max(polity.PeakProvinces, r.Cities.Count) : r.Cities.Count;
+            var wikiCard = Arc.InfoCard("万国史馆", "EmperorQuest", Arc.Badge("维基全史", "y"));
+            var wl = Arc.ListBlock();
+            Arc.ListRow(wl, r.Name + " 编年与疆域", Arc.Badge(CultureOf(r), "c"), $"历 {Math.Max(1, rulerCount)} 君 · 极盛 {peakProv} 省");
+            Arc.ListRow(wl, "收录古今诸国", null, $"共 {w.Chronicle.Polities.Count} 政权（现存 {w.LiveRealms.Count}）");
+            wikiCard.Add(wl);
+            wikiCard.Add(Arc.Verdict("查阅本国按「君主时期 - 年份」编排的全史、皇帝年表及建国/极盛/现在/灭亡前疆域变化图。"));
+            var wikiBtns = Arc.Row(
+                Arc.Grow(Arc.Button($"查阅 {r.Name} 史馆", "EmperorQuest", Arc.ButtonKind.Gold, () => OpenNationWikiForRealm(r), big: true), 1),
+                Arc.Grow(Arc.Button("万国史馆 · 全览", "iconHistory", Arc.ButtonKind.Plain, () => OpenNationWiki(-1), big: true), 1));
+            wikiBtns[0].style.marginRight = 8;
+            wikiCard.Add(wikiBtns);
+            page.Add(wikiCard);
+
+            page.Add(Arc.Note("· 科技与制度按民族共享；点同族之国看它的国务，或在上方进入万国史馆"));
         }
 
         // ---------- 战争 · 概况（一场） ----------

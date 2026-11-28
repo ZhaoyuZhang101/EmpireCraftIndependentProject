@@ -788,7 +788,7 @@ namespace EmpireCraft.UI
             {
                 box.Add(BuildMilestoneTabs(art, isLargeMap: false));
                 var activeTab = art.Milestones[activeMilestoneIndex];
-                infoboxMap = new HistoricalMapView(w.Width, w.Height, 256, 128, 2, interactivePanZoom: false);
+                infoboxMap = new HistoricalMapView(w.Width, w.Height, 260, 152, 1, interactivePanZoom: false, tightFraming: true);
                 infoboxMap.SetSnapshot(activeTab.Snapshot, null, traditional);
                 infoboxMap.OnMapClick = () => JumpToChapter("territory");
                 infoboxMap.OnPickPolity = pid =>
@@ -976,7 +976,7 @@ namespace EmpireCraft.UI
                         int baseIdx = activeMilestoneIndex == 0 ? art.Milestones.Count - 1 : 0;
                         compareSnap = art.Milestones[baseIdx].Snapshot;
                     }
-                    sectionMap = new HistoricalMapView(w.Width, w.Height, 816, 336, 2, interactivePanZoom: true);
+                    sectionMap = new HistoricalMapView(w.Width, w.Height, 816, 336, 1, interactivePanZoom: true, tightFraming: false);
                     sectionMap.SetSnapshot(activeTab.Snapshot, compareSnap, traditional);
                     sectionMap.OnPickPolity = pid => { if (pid >= 0 && pid != art.PolityId) OpenArticle(pid); };
                     sectionMap.OnHoverInfo = info =>

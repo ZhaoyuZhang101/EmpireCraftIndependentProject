@@ -138,7 +138,7 @@
 
 /* ---------- left perimeter rail + compact layer popout ---------- */
 .ec-rail { position: absolute; left: 12px; top: 68px; width: 84px; padding: 6px 6px 6px 6px; }
-.ec-rail.ec-rail-dense { width: 106px; }
+.ec-rail.ec-rail-dense { width: 112px; }
 .ec-rail-hd {
     flex-direction: row; align-items: center; justify-content: space-between;
     border-bottom-width: 1px; border-bottom-color: var(--ec-line);
@@ -699,6 +699,13 @@
 .ec-wmap-canvas { position: absolute; left: 0; right: 0; top: 0; bottom: 0; -unity-background-scale-mode: stretch-to-fill; }
 .ec-wmap-star { position: absolute; translate: -50% -50%; width: 16px; height: 16px; align-items: center; justify-content: center; }
 .ec-wmap-star-t { color: rgb(246, 212, 138); font-size: 16px; text-shadow: 1px 1px 0 rgb(0, 0, 0); }
+.ec-wmap-compact .ec-wmap-star { width: 12px; height: 12px; }
+.ec-wmap-compact .ec-wmap-star-t { font-size: 12px; }
+.ec-wmap-zoomhint {
+    position: absolute; right: 3px; bottom: 3px; padding: 0 4px;
+    background-color: rgba(17, 12, 11, 0.74); border-width: 1px; border-color: rgb(78, 64, 58);
+}
+.ec-wmap-zoomhint-t { color: var(--ec-gold); font-size: 12px; }
 .ec-wmap-tip {
     position: absolute; flex-direction: row; align-items: center;
     padding: 3px 8px; background-color: rgb(17, 12, 11);

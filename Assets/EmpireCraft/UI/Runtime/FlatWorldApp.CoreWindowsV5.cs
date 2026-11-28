@@ -144,9 +144,6 @@ namespace Orbis.Flat
             int rank = 1 + live.Count(z => z != r && SafeValue(() => z.PopulationCount(), 0) > SafeValue(() => r.PopulationCount(), 0));
             float stability = AverageStability(w, r);
             page.Add(Arc.PageHead("总览", r.Name + "：国势如何"));
-            var wikiRow = new VisualElement(); wikiRow.AddToClassList("ec-prow"); wikiRow.style.marginBottom = 4;
-            wikiRow.Add(Arc.Button("iconHistory", "查阅万国史馆（全史与历史疆域图）", Arc.ButtonKind.Gold, () => OpenNationWikiForRealm(r)));
-            page.Add(wikiRow);
             page.Add(Arc.KpiRow(("正统", books.Legitimacy.ToString(), books.Legitimacy < 50 ? "r" : null, false), ("稳定", stability.ToString("0"), Tone(stability, 70, 40), false),
                 ("国库", Arc.Count(books.Treasury), books.Treasury < 0 ? "r" : "y", true), ("名次", "天下第 " + rank, rank <= 3 ? "g" : null, false)));
             var grid = Arc.Grid(2);
