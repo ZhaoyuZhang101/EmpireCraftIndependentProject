@@ -10,7 +10,7 @@ namespace EmpireCraft.Core
     //
     // The members below the core fields are what the ported systems ask of an
     // entity (see Port/identity-members.json for the mod name each one answers to).
-    public sealed class Realm : Entity
+    public sealed partial class Realm : Entity
     {
         public int Id;
         public string Name;

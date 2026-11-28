@@ -84,6 +84,8 @@ IDENTITY = [
     (r"(?<![.\w])Realm\b", "ModRealm"),
     # Several systems also have a helper method of that name; calls through the class follow the declaration.
     (r"(?<=\.)Realm(?=\()", "ModRealm"),
+    # The chronicle's kind constant of that name, read from other files (NationWiki).
+    (r"\bWorldChronicle\.Realm\b", "WorldChronicle.ModRealm"),
     # ... except the one helper ported before the identity rewrite, which kept its name.
     (r"\bCorruptionRules\.ModRealm\(", "CorruptionRules.Realm("),
     (r"\bWorld\.world\.getCurWorldTime\(\)", "GameClock.Now"),
@@ -263,6 +265,10 @@ IDENTITY = [
     (r"(?<![.\w])DiplomacyRelation\b", "RealmRelation"),
     (r"(?<![.\w])OpinionAsset\b", "OpinionKind"),
     (r"\bDate\.getYearsSince\b", "GameClock.YearsSince"),
+    (r"\bDate\.getYear\b", "GameClock.YearOf"),
+    # The mod's world messages pass through ScreenFeedPatch on their way to the chronicle; here they pass through
+    # News.Add and WorldNews.Post (WorldChronicle.Relays: what is not where a message comes from).
+    (r"(?<![.\w])nameof\(ScreenFeedPatch\)", "nameof(News), nameof(WorldNews)"),
     (r"\bDate\.getCurrentYear\(\)", "GameClock.Year"),
     (r"\bDate\.getCurrentMonth\(\)", "GameClock.Month"),
 ]
@@ -427,7 +433,10 @@ def _member(text, name, lo, hi):
 def extract_source(text, types):
     """A stand-alone pseudo source file holding only the named type declarations."""
     namespace = re.search(r"^namespace\s+[\w.]+\s*;?\s*$", text, re.M)
-    parts = ["using System;", "using System.Collections.Generic;", "", namespace.group(0).strip() if namespace else "namespace EmpireCraft.Scripts;", ""]
+    # The source file's System usings come along (a lifted member may build text, say); the two every file has first.
+    usings = ["using System;", "using System.Collections.Generic;"]
+    usings += [u for u in dict.fromkeys(m.group(0).strip() for m in re.finditer(r"^using\s+System(?:\.[\w.]+)?\s*;", text, re.M)) if u not in usings]
+    parts = usings + ["", namespace.group(0).strip() if namespace else "namespace EmpireCraft.Scripts;", ""]
     for name in types:
         if "." in name:
             outer, inner = name.split(".", 1)

@@ -1,5 +1,6 @@
 // Generated from the EmpireCraft mod: Scripts/Layer/FallenEmpireRecords.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
@@ -19,6 +20,11 @@ public class FallenEmpireRecord
     public double fallen_at { get; set; } = -1d;
     public int years { get; set; }
     public string last_ruler { get; set; } = "";
+    // 国史条目用(见 NationWiki)：帝国法理(找前朝后继)、末都、亡于谁(末都落入之国)、余部(中央国还在、退为王国)；旧档没有
+    public long core_id { get; set; } = -1L;
+    public string capital { get; set; } = "";
+    public string fallen_by { get; set; } = "";
+    public string remnant { get; set; } = "";
 }
 
 public static class FallenEmpireRecords
@@ -60,7 +66,7 @@ public static class FallenEmpireRecords
         {
             name = last?.empire_full_name ?? "";
         }
-        Records.Add(new FallenEmpireRecord
+        var record = new FallenEmpireRecord
         {
             id = empire.data.id,
             name = string.IsNullOrWhiteSpace(name) ? last?.empire_full_name ?? empire.data.name ?? "" : name,
@@ -69,7 +75,34 @@ public static class FallenEmpireRecords
             fallen_at = known ? EmpireWorld.Current?.Now() ?? -1d : -1d,
             years = years < 1 ? 1 : years,
             last_ruler = ruler
-        });
+        };
+        if (known) NoteEnd(empire, record);
+        Records.Add(record);
+    }
+
+    // 亡时情形：末都(中央国的都城，中央国没了取原都)此刻在谁手里；中央国还在就是余部
+    private static void NoteEnd(Empire empire, FallenEmpireRecord record)
+    {
+        try
+        {
+            record.core_id = EmpireCoreManager.Get(empire)?.id ?? -1L;
+            Realm core = empire.CoreKingdom;
+            bool coreAlive = core?.Record != null && !core.IsGone();
+            City capital = coreAlive ? core.Capital : null;
+            if (capital?.Record == null || capital.IsGone()) capital = empire.OriginalCapital;
+            if (capital?.Record != null && !capital.IsGone())
+            {
+                record.capital = capital.GetCityName();
+                Realm holder = capital.Realm;
+                if (holder?.Record != null && !holder.IsGone() && holder != core && holder.GetEmpire() != empire)
+                    record.fallen_by = holder.GetKingdomFullName();
+            }
+            if (coreAlive) record.remnant = core.GetKingdomFullName();
+        }
+        catch (Exception)
+        {
+            // 取不到就只记年份
+        }
     }
 
     // 旧档：以前解散不从管理器移除，已亡帝国还留在管理器里，补进名录

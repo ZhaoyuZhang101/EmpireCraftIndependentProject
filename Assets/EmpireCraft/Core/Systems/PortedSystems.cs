@@ -118,7 +118,15 @@ namespace EmpireCraft.Core
             // A war ends through the mod's war end (WarPatch.end_war): the peace settled by the war's aim, the occupation the
             // two sides left in each other's cities cleared, the endings of rebellions and claims (see WorldOps.EndWar).
             WorldOps.EndWarHandler = (war, outcome) => WarPatch.end_war(Wars, war, outcome);
+            // Every world message goes into the chronicle as it is posted (the mod's ScreenFeedPatch did this for its
+            // world log); the history entry reads it (NationWiki).
+            if (!chronicleHooked)
+            {
+                chronicleHooked = true;
+                WorldNews.Posted += (message, item) => { if (Enabled) WorldChronicle.Note(message); };
+            }
         }
+        static bool chronicleHooked;
 
         // Called by EmpireSimulation after the skeleton and the books, with the world current and the random stream seeded.
         public static void Month(EmpireWorld w)

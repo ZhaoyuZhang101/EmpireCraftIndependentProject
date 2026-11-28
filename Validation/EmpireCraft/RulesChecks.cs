@@ -679,6 +679,62 @@ public static class RulesChecks
         Console.WriteLine("PASS regime variants (" + checks + " checks): TestVariant = " + (int)variant);
     }
 
+    // The history entry (NationWiki): world messages go into the chronicle; a living realm's entry has a lead, an infobox
+    // and its rulers (from the annals here); an empire's entry has its reigns, and once it is dissolved its entry as a
+    // fallen empire says when it fell, its last capital and what was left of it.
+    public static void NationWikiCheck()
+    {
+        checks = 0;
+        LM.Clear(); LM.LoadFile(Path.Combine(DataFolder(), "Locales", "ch.json")); LM.Language = "ch";
+        GameData.Folder = DataFolder(); RuleData.Load();
+        PortedSystems.Reset(); PortedSystems.Enabled = true;
+        WorldChronicle.ResetWorldState(); FallenEmpireRecords.ResetWorldState();
+        var map = FlatGenerator.Generate(256, 128, "EMPIRE-WIKI", TerrainPreset.Continents, default);
+        var w = Start(map); Run(w, 40);
+        Console.WriteLine("   chronicle: " + WorldChronicle.Entries.Count + " entries (" + string.Join(", ", WorldChronicle.Entries
+            .GroupBy(e => e.kind ?? "?").OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => g.Key + " " + g.Count())) + ")");
+        Check(WorldChronicle.Entries.Count > 0, "world messages go into the chronicle");
+        var realm = w.LiveRealms.OrderByDescending(r => r.past_rulers.Count).ThenBy(r => r.Id).First();
+        var article = NationWiki.For(realm);
+        Check(article != null && article.Title.Length > 0 && article.Lead.Length > 0, "a living realm has an entry with a lead");
+        Check(article.Facts.Any(f => f.label == LM.Get("nation_wiki_fact_founded")), "its infobox says when it was founded");
+        var rulers = article.Sections.First(s => s.Key == NationWiki.Rulers);
+        Check(rulers.Rows.Count > 0 && rulers.Rows.Count == realm.past_rulers.Count && rulers.Rows.Count(r => r.Current) == (realm.HasRuler() ? 1 : 0),
+              "its rulers come from the annals, the one reigning marked");
+        Show(article);
+
+        var (w2, realm2, empire, _, fault) = FoundOne(map);
+        Check(empire != null, "an empire is founded: " + fault);
+        Run(w2, 2);
+        var proclaimed = NationWiki.For(empire);
+        Check(proclaimed != null && proclaimed.Kind == LM.Get("nation_wiki_kind_empire") && proclaimed.Reigns.Count > 0 &&
+              proclaimed.Sections.First(s => s.Key == NationWiki.Rulers).Rows.Count == proclaimed.Reigns.Count, "a living empire's entry lists its reigns");
+        long id = empire.data.id;
+        w2.Empires.dissolveEmpire(empire);
+        var record = FallenEmpireRecords.Records.LastOrDefault();
+        Check(record != null && record.id == id && record.fallen_at >= 0d && record.capital.Length > 0 && record.remnant.Length > 0,
+              "a dissolved empire is recorded with when it fell, its last capital and its remnant");
+        var fallen = NationWiki.For(record);
+        Check(fallen != null && fallen.Status == LM.Get("nation_wiki_status_fallen") && fallen.Sections.Any(s => s.Key == NationWiki.Fall && !s.Empty) &&
+              fallen.Reigns.Count == proclaimed.Reigns.Count, "the fallen empire's entry tells of its fall and keeps its reigns");
+        Show(fallen);
+        int faults = PortedSystems.TotalFaults;
+        Check(faults == 0, "no ported system fails: " + string.Join("; ", PortedSystems.Slots.Where(s => s.Faults > 0).Select(s => s.Name + " x" + s.Faults + " " + s.LastFault)));
+        EmpireWorld.Current = null;
+        Console.WriteLine("PASS history entry (" + checks + " checks): " + article.Title + ", " + rulers.Rows.Count + " rulers; " + fallen.Title + " fallen");
+    }
+
+    static void Show(NationArticle article)
+    {
+        Console.WriteLine("   [" + article.Title + "] " + article.Span + " · " + article.Kind + " · " + article.Status);
+        Console.WriteLine("     " + article.Lead);
+        Console.WriteLine("     " + string.Join("; ", article.Facts.Select(f => f.label + " " + f.value)));
+        foreach (var section in article.Sections.Where(s => !s.Empty))
+            Console.WriteLine("     " + section.Title + ": " + section.Paragraphs.Count + " paragraphs, " + section.Rows.Count + " rows, " +
+                              section.Events.Count + " events" + (section.More > 0 ? " (+" + section.More + ")" : "") +
+                              (section.Events.Count > 0 ? " — " + section.Events[section.Events.Count - 1].date + " " + section.Events[section.Events.Count - 1].text : ""));
+    }
+
     // An empire founded by the ported code on a realm of the running world.
     // The same steps for every world it is used on: nothing may ask a realm anything before founding,
     // since the answers are cached on the realm (its regime, its culture) and would change the path.
