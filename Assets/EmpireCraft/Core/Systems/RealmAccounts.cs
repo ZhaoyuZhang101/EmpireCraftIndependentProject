@@ -192,6 +192,7 @@ namespace EmpireCraft.Core
                 using (FrameProfiler.Measure("empire.accounts.year")) RealmAccounts.Year(w);
             // The systems brought over from the mod, in their fixed order (see PortedSystems).
             PortedSystems.Month(w);
+            ChronicleTracker.TickMonth(w);
         }
     }
 
@@ -246,6 +247,7 @@ namespace EmpireCraft.Core
             // names given again from those peoples' word lists (the realms were founded before their peoples were known).
             CultureGeography.Assign(world);
             CultureNames.NameOpening(world);
+            ChronicleTracker.InitializeOpening(world);
             return world;
         }
     }

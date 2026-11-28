@@ -89,7 +89,7 @@ namespace EmpireCraft.Core
             var r=new Realm{Id=w.Realms.Count,World=w,Name=name,Color=color,FoundedMonth=w.Month};
             w.Realms.Add(r);w.LiveRealms.Add(r);
             Realm previous=city.Realm;
-            if(previous!=null)Detach(city);
+            if(previous!=null){ChronicleTracker.OnBeforeCityLoss(w,previous,city,r);Detach(city);}
             city.Realm=r;r.Cities.Add(city);r.Capital=city;w.TerritoryRevision++;
             r.Ruler=ruler;ruler.Throne=r;r.RulingClan=ruler.Clan;
             w.Annals.Add(w,previous!=null?AnnalKind.Secession:AnnalKind.RealmFounded,r.Id,previous!=null?city.Id:ruler.Id,previous!=null?previous.Id:city.Id);
@@ -115,7 +115,7 @@ namespace EmpireCraft.Core
         {
             Live(w,c);Live(w,to);
             Require(c.Realm!=to,"City already belongs to that realm");
-            Realm from=c.Realm;Detach(c);
+            Realm from=c.Realm;ChronicleTracker.OnBeforeCityLoss(w,from,c,to);Detach(c);
             c.Realm=to;to.Cities.Add(c);if(to.Capital==null)to.Capital=c;w.TerritoryRevision++;
             w.Annals.Add(w,AnnalKind.CityTransferred,c.Id,from.IdOf(),to.Id);
             AfterLoss(w,from);
@@ -162,6 +162,7 @@ namespace EmpireCraft.Core
             Require(r.Cities.Count==0,"A realm ends only after losing its last city");
             foreach(var war in r.Wars.ToArray())LeaveWar(w,war,r);
             if(r.Alliance!=null&&r.Alliance.Alive)LeaveAlliance(w,r.Alliance,r);
+            ChronicleTracker.OnBeforeRealmEnd(w,r);
             if(r.Ruler!=null)r.Ruler.Throne=null;
             r.EndedMonth=w.Month;r.Ruler=null;r.Capital=null;w.LiveRealms.Remove(r);
             w.Annals.Add(w,AnnalKind.RealmEnded,r.Id);

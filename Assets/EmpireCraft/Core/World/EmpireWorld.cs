@@ -23,6 +23,7 @@ namespace EmpireCraft.Core
         public readonly List<Person> Living=new List<Person>(); // living people, insertion order
         public readonly int[] TileCity;                        // city id per tile, -1 unclaimed
         public readonly Annals Annals=new Annals();
+        public readonly NationChronicle Chronicle=new NationChronicle();
         public readonly RealmLedger Ledger=new RealmLedger();   // books kept by RealmAccounts
         public readonly NewsLog News=new NewsLog();            // recent announcements of the ported systems (a feed, not saved)
         public readonly ulong Seed;

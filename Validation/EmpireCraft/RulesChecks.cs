@@ -597,7 +597,7 @@ public static class RulesChecks
         var bytes = EmpireSave.Encode(w);
         string before = State(w);
         int officesBefore = OfficeManager.Offices.Count;
-        Check(BitConverter.ToInt32(bytes, 4) == 8, "the current world with the ported systems running saves as version 8");
+        Check(BitConverter.ToInt32(bytes, 4) >= 8, "the current world with the ported systems running saves as version 8+");
         var loaded = EmpireSave.Decode(bytes, map.Clone());
         Check(loaded.PendingPortedState != null && loaded.PendingPortedState.Length > 0, "the ported state comes back with the section");
         Check(EmpireSave.Encode(loaded).SequenceEqual(bytes), "a loaded world that is not current yet saves what it was loaded from");
@@ -1340,6 +1340,104 @@ public static class RulesChecks
         Consistent(world, "after the runner");
         FrameClock.Reset(); FrameJobs.Reset(); SimulationFrameBudget.Reset();
         Console.WriteLine("PASS runner (" + checks + " checks): 40 years in " + frames + " frames, never more than " + worstBehind + " month behind; 20-year jump caught up in " + catchUp + " frames");
+    }
+
+    // Wikipedia-style Nation History Chronicle, RLE territory snapshots (Founding / Peak / Present / BeforeFall),
+    // dynastic predecessor->successor splitting, Simplified/Traditional script conversion, and EmpireSave v9 round-trip.
+    public static void Chronicle()
+    {
+        checks = 0;
+        var map = FlatGenerator.Generate(256, 128, "EMPIRE-WIKI", TerrainPreset.Continents, default);
+        var w = new EmpireWorld(map, 42);
+        w.Activate();
+        var sites = Enumerable.Range(0, map.Count).Where(w.Settleable).OrderByDescending(t => map.Fertility[t]).ToList();
+        var clanA = WorldOps.NewClan(w, "姬");
+        var clanB = WorldOps.NewClan(w, "姜");
+        var clanC = WorldOps.NewClan(w, "萧");
+        var founder = WorldOps.Birth(w, "文", Sex.Male, clanA, null, null, null, 32);
+        var realmA = WorldOps.FoundRealmAt(w, "晋朝", 0x338844, sites[0], "鄠阳", founder);
+        ChronicleTracker.InitializeOpening(w);
+
+        var pOld = w.Chronicle.ActiveForRealm(realmA.Id);
+        Check(pOld != null && pOld.FoundingSnapshot != null && pOld.FoundingSnapshot.HasTerritory, "founding territory snapshot recorded");
+        // Expand realmA by 3 cities so Peak grows past Founding.
+        int added = 0;
+        foreach (int t in sites)
+        {
+            if (added >= 3) break;
+            if (w.TileCity[t] >= 0 || w.Distance(t, sites[0]) < 12) continue;
+            var c = WorldOps.FoundCity(w, t, realmA, "州城" + (added + 1));
+            for (int d = 0; d < 4; d++)
+            {
+                int n = w.Map.Neighbor(t, d);
+                if (n >= 0 && w.Claimable(n) && w.TileCity[n] < 0) WorldOps.ClaimTile(w, c, n);
+            }
+            added++;
+        }
+        w.Month = 36;
+        ChronicleTracker.TickMonth(w);
+        Check(pOld.PeakProvinces >= 4 && pOld.PeakSnapshot != null && pOld.PeakSnapshot.DirectProvinces >= 4, "peak territory snapshot tracks expansion");
+
+        // Trigger dynastic transition (姬氏 -> 姜氏) and verify Predecessor -> Successor chain!
+        w.Month = 60;
+        var usurper = WorldOps.Birth(w, "显忠", Sex.Male, clanB, realmA.Capital, null, null, 38);
+        WorldOps.SetRuler(w, realmA, usurper);
+        ChronicleTracker.TickMonth(w);
+        var pNew = w.Chronicle.ActiveForRealm(realmA.Id);
+        Check(pNew != null && pNew.PolityId != pOld.PolityId && !pOld.Alive && pOld.SuccessorPolityId == pNew.PolityId && pNew.PredecessorPolityId == pOld.PolityId,
+            "NewDynasty splits into linked Predecessor -> Successor polities");
+        Check(pOld.BeforeFallSnapshot != null && pOld.BeforeFallSnapshot.HasTerritory, "fallen predecessor freezes non-empty BeforeFall snapshot");
+
+        // Create conqueror realmB and extinguish realmA to verify PreFallBuffer prevents 0-city empty BeforeFall map!
+        int farSite = sites.First(t => w.TileCity[t] < 0 && w.Distance(t, sites[0]) > 25);
+        var foeKing = WorldOps.Birth(w, "炎权", Sex.Male, clanC, null, null, null, 30);
+        var realmB = WorldOps.FoundRealmAt(w, "浪朝", 0xaa3333, farSite, "浪京", foeKing);
+        var war = WorldOps.StartWar(w, realmB, realmA, WarKinds.Normal, "易江之战");
+        w.Month = 72;
+        ChronicleTracker.TickMonth(w);
+        foreach (var city in realmA.Cities.ToArray()) WorldOps.TransferCity(w, city, realmB);
+        Check(!realmA.Alive && !pNew.Alive && pNew.BeforeFallSnapshot != null && pNew.BeforeFallSnapshot.HasTerritory,
+            "extinguished polity preserves non-empty BeforeFallSnapshot via PreFallBuffer");
+
+        // Compile Wikipedia articles in both Simplified & Traditional Chinese!
+        var artSimp = ChronicleCompiler.BuildArticle(w, pNew.PolityId, traditional: false);
+        var artTrad = ChronicleCompiler.BuildArticle(w, pNew.PolityId, traditional: true);
+        Check(artSimp != null && artSimp.Sections.Count == 13 && artSimp.Milestones.Count >= 1 && artSimp.Predecessor != null,
+            "compiled fallen Wikipedia article has 13 chapters, predecessor link, and milestones");
+        Check(artTrad.Title.Contains("晉") && artTrad.Sections[3].Title == "疆域與行政區劃" && artTrad.Sections[0].Title == "歷史",
+            "Traditional Chinese conversion accurately converts historical & UI terminology");
+        Check(artSimp.Sections[0].Eras.Any(e => e.HasMonarch && e.Lines.Any(l => l.YearLabel.Contains("时期 - 第 "))),
+            "monarch-ruled polity records History in '君主时期 - 第 X 年' format");
+        Check(artTrad.Sections[0].Eras.Any(e => e.HasMonarch && e.Lines.Any(l => l.YearLabel.Contains("時期 - 第 "))),
+            "Traditional Chinese History uses '君主時期 - 第 X 年' format");
+        // Verify monarchless polity records History strictly by pure Year ("第 X 年") without monarch prefix
+        var pLive = w.Chronicle.Get(w.Chronicle.PolityIdOfRealm(realmB.Id));
+        var savedRulers = pLive.Rulers.ToList();
+        pLive.Rulers.Clear();
+        var artNoMonarch = ChronicleCompiler.BuildArticle(w, pLive.PolityId, traditional: false);
+        Check(artNoMonarch.Sections[0].Eras.Count > 0 && artNoMonarch.Sections[0].Eras.All(e => !e.HasMonarch && e.Lines.All(l => l.YearLabel.StartsWith("第 ") && !l.YearLabel.Contains("时期"))),
+            "monarchless polity records History strictly by pure Year ('第 X 年')");
+        pLive.Rulers.AddRange(savedRulers);
+
+        var artLive = ChronicleCompiler.BuildArticle(w, w.Chronicle.PolityIdOfRealm(realmB.Id), traditional: false);
+        Check(artLive != null && artLive.Alive && artLive.Milestones.Any(m => m.Key == "present"),
+            "living polity exposes live Present territory milestone");
+
+        // Verify EmpireSave v9 deterministic round-trip & legacy v7 backfill!
+        var bytesV9 = EmpireSave.Encode(w);
+        Check(BitConverter.ToInt32(bytesV9, 4) == 9, "chronicle world encodes as EmpireSave v9");
+        var loadedV9 = EmpireSave.Decode(bytesV9, map.Clone());
+        Check(EmpireSave.Encode(loadedV9).SequenceEqual(bytesV9), "EmpireSave v9 chronicle round-trip is byte-identical");
+        Check(loadedV9.Chronicle.Polities.Count == w.Chronicle.Polities.Count &&
+              loadedV9.Chronicle.Get(pNew.PolityId).BeforeFallSnapshot.DirectTiles == pNew.BeforeFallSnapshot.DirectTiles,
+            "decoded v9 preserves polities and RLE territory snapshots");
+
+        var bytesV7 = EmpireSave.Encode(w, 7);
+        var loadedV7 = EmpireSave.Decode(bytesV7, map.Clone());
+        ChronicleTracker.EnsureInitialized(loadedV7);
+        Check(loadedV7.Chronicle.Polities.Count >= 2, "legacy v7 save backfills chronicle cleanly");
+        EmpireWorld.Current = null;
+        Console.WriteLine($"PASS chronicle wiki ({checks} checks): {w.Chronicle.Polities.Count} polities, v9={bytesV9.Length} bytes, Simp='{artSimp.Title}' / Trad='{artTrad.Title}'");
     }
 
     public static string Summary(EmpireWorld w)
