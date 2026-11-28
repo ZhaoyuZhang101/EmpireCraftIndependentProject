@@ -33,8 +33,10 @@ namespace Orbis.Flat
             if(preset == TerrainPreset.Earth && (earthHeights == null || earthHeights.LongLength != (long)width*height*sizeof(short)))
                 throw new ArgumentException("地球高程数据缺失或与地图大小不符。", nameof(earthHeights));
             var w=new WorldData(width,height,seed,preset);
+            var parallel=FlatWorkerPolicy.GenerationOptions(cancel);
             if(preset == TerrainPreset.Earth)
             {
+                FlatGenerationProgress.Report(0.08f,"读取地球全球高程、海湖与河道基准资料…");
                 if(geographicWater!=null)
                 {
                     w.WaterReference=FlatWaterReference.Read(width,earthHeights,geographicWater);
@@ -43,37 +45,57 @@ namespace Orbis.Flat
                     w.UsesGlobalStraits=w.WaterReference.UsesGlobalStraits;
                 }
                 if(geographicRivers!=null)w.RiverReference=FlatEarthRiverReference.Read(geographicRivers);
-                for(int y=0;y<height;y++)
+                FlatGenerationProgress.Report(0.24f,"多线程解码地球陆地与海床高程网格…");
+                bool usesSurveyedLakes=w.UsesSurveyedLakeBeds;
+                var waterRef=w.WaterReference;
+                int outOfRange=0;
+                Parallel.For(0,height,parallel,y=>
                 {
-                    cancel.ThrowIfCancellationRequested();
                     int source=(height-1-y)*width*2;
                     for(int x=0;x<width;x++,source+=2)
                     {
                         short metres=unchecked((short)(earthHeights[source] | earthHeights[source+1]<<8));
                         if(metres < HeightBands.MinimumBed || metres > HeightBands.MaximumBed)
-                            throw new ArgumentException("地球高程超过游戏支持的范围。", nameof(earthHeights));
+                        {
+                            Interlocked.Exchange(ref outOfRange,1);
+                            return;
+                        }
                         int tile=y*width+x;
-                        w.Elevation[tile]=w.UsesSurveyedLakeBeds?w.WaterReference.OriginalBed(tile):metres;
+                        w.Elevation[tile]=usesSurveyedLakes?waterRef.OriginalBed(tile):metres;
                     }
-                }
+                });
+                if(outOfRange!=0)throw new ArgumentException("地球高程超过游戏支持的范围。", nameof(earthHeights));
             }
             else
             {
+                FlatGenerationProgress.Report(0.06f,"多线程合成构造板块、微陆块与海沟造山带…");
                 w.Tectonics=FlatTectonics.Build(w,cancel);
+                FlatGenerationProgress.Report(0.22f,"多线程演化河流下切、裂谷盆地与山坡扩散…");
                 FlatErosion.Apply(w,cancel);
+                FlatGenerationProgress.Report(0.45f,"多线程雕琢冰川峡湾、冰蚀湖群与热带珊瑚礁…");
                 GlebaPlanetGeomorphology.Apply(w,cancel);
             }
             Rebuild(w,cancel);return w;
         }
         public static void Rebuild(WorldData w,CancellationToken cancel)
         {
+            FlatGenerationProgress.Report(0.50f,"识别全球大洋盆地与海岸距离场…");
             DetectWater(w,cancel);
+            FlatGenerationProgress.Report(0.54f,"多线程计算全球海洋环流、风带与十二月气候…");
             FlatClimate.Build(w,cancel);
             // Estimate lake supply from the climate without provisional flooding.
             // Recompute the fluxes if a modelled lake changes the evaporating area.
-            if(FlatHydrology.BuildDrainage(w,cancel))FlatClimate.Build(w,cancel);
+            FlatGenerationProgress.Report(0.66f,"求解全球汇水网络、内流湖泊与溢流通道…");
+            if(FlatHydrology.BuildDrainage(w,cancel))
+            {
+                FlatGenerationProgress.Report(0.71f,"按湖盆蒸发面积二次耦合修正区域气候…");
+                FlatClimate.Build(w,cancel);
+            }
+            FlatGenerationProgress.Report(0.76f,"汇算全球逐月河道流量与入海径流…");
             var discharge=FlatHydrology.RouteRainfall(w,cancel);
+            FlatGenerationProgress.Report(0.80f,"多线程合成生态群系、土壤基岩与河曲岸线…");
             FlatTerrainAnalysis.Build(w,cancel,true,riverDischarge:discharge);
+            FlatGenerationProgress.Report(0.88f,"校验聚落适居地与地形修订…");
             ReconcileSettlements(w);
             w.TerrainRevision++;w.MarkAllDirty();
         }

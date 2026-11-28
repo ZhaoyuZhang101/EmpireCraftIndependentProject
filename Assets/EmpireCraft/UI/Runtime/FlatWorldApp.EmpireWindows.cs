@@ -220,11 +220,11 @@ namespace Orbis.Flat
             new[] { new Color32(60, 48, 34, 255), new Color32(238, 218, 170, 255), new Color32(196, 52, 40, 255) },
             new[] { new Color32(32, 41, 50, 255), new Color32(218, 226, 232, 255), new Color32(104, 190, 150, 255) },
         };
-        static readonly string[] HudThemeNotes = { "黑漆朱边、金角像素框与像素字", "青铜星盘、刻度与星芒", "羊皮舆图、绳纹与罗盘", "石青底板、白玉与铆钉" };
+        static readonly string[] HudThemeNotes = { "黑漆朱边、金角立体框与朱金配色", "青铜星盘、刻度与星芒", "羊皮舆图、绳纹与罗盘", "石青底板、白玉与铆钉" };
 
         void BuildHudThemePage(VisualElement page)
         {
-            page.Add(Hud.Header("界面与布局", "主题、面板折叠与拖动位置均自动记住"));
+            page.Add(Hud.Header("界面与布局", "主题、字体字号、面板折叠与拖动位置均自动记住"));
             var row = new VisualElement(); row.AddToClassList("ec-two");
             for (int i = 0; i < HudThemes.Length; i++)
             {
@@ -239,6 +239,8 @@ namespace Orbis.Flat
                 row.Add(card);
             }
             page.Add(row);
+
+            BuildHudTypographyCard(page);
 
             var layout = Hud.Card("悬浮面板布局", "civ_atlas", "所有选单与略缩按钮均可折叠和拖动");
             layout.Add(Hud.Text("按住任意选单标题栏或握把可自由拖动，点击右上角「−」折叠为可拖动的略缩按钮；单击略缩按钮即在当前位置展开。", "ec-text"));
@@ -256,6 +258,122 @@ namespace Orbis.Flat
                 () => { root.ToggleInClassList("ec-classic"); CloseHudWindow(); }));
             classic.Add(b);
             page.Add(classic);
+        }
+
+        void BuildHudTypographyCard(VisualElement page)
+        {
+            var options = HudTypography.Options;
+            var card = Hud.Card("字体与字号", "iconHistory", "支持切换清晰字体与缩放全局字号，实时生效", true);
+
+            var fontChips = new List<(VisualElement chip, string id)>();
+            var sizeChips = new List<(VisualElement chip, int size)>();
+            DropdownField fontDropdown = null;
+            SliderInt sizeSlider = null;
+            Label sizeValLabel = null;
+            Label previewTitle = null;
+
+            void SyncTypographyUi()
+            {
+                var currentFont = HudTypography.FindOrDefault(hudFontId);
+                for (int i = 0; i < fontChips.Count; i++)
+                    fontChips[i].chip.EnableInClassList("ec-on", fontChips[i].id == hudFontId);
+                if (fontDropdown != null)
+                    fontDropdown.SetValueWithoutNotify(currentFont.DisplayLabel);
+                if (sizeSlider != null)
+                    sizeSlider.SetValueWithoutNotify(hudFontSize);
+                if (sizeValLabel != null)
+                    sizeValLabel.text = HudTypography.FormatSize(hudFontSize);
+                for (int i = 0; i < sizeChips.Count; i++)
+                    sizeChips[i].chip.EnableInClassList("ec-on", sizeChips[i].size == hudFontSize);
+                if (previewTitle != null)
+                    previewTitle.text = $"大夏王朝 · 乾元十二年（当前：{currentFont.Name} · {HudTypography.FormatSize(hudFontSize)}）";
+            }
+
+            var quickRow = new VisualElement();
+            quickRow.AddToClassList("ec-chipgrid");
+            for (int i = 0; i < options.Count; i++)
+            {
+                var opt = options[i];
+                if (!opt.QuickPreset) continue;
+                var cell = new VisualElement();
+                cell.AddToClassList("ec-chipcell");
+                var chip = Arc.Chip(opt.Name, opt.Id == hudFontId, () =>
+                {
+                    ApplyHudFont(opt.Id);
+                    SyncTypographyUi();
+                });
+                chip.tooltip = opt.DisplayLabel;
+                cell.Add(chip);
+                quickRow.Add(cell);
+                fontChips.Add((chip, opt.Id));
+            }
+            card.Add(quickRow);
+
+            var choices = new List<string>(options.Count);
+            for (int i = 0; i < options.Count; i++) choices.Add(options[i].DisplayLabel);
+            fontDropdown = new DropdownField("全部可用字体", choices, HudTypography.IndexOf(hudFontId));
+            fontDropdown.AddToClassList("ec-field");
+            fontDropdown.RegisterValueChangedCallback(_ =>
+            {
+                int idx = fontDropdown.index;
+                if (idx >= 0 && idx < options.Count)
+                {
+                    ApplyHudFont(options[idx].Id);
+                    SyncTypographyUi();
+                }
+            });
+            card.Add(fontDropdown);
+
+            var sliderRow = new VisualElement();
+            sliderRow.AddToClassList("ec-slider-row");
+            sizeSlider = new SliderInt("全局字体大小", HudTypography.MinFontSize, HudTypography.MaxFontSize) { value = hudFontSize };
+            sizeSlider.AddToClassList("ec-field");
+            sizeValLabel = Hud.Text(HudTypography.FormatSize(hudFontSize), "ec-slider-val");
+            sizeSlider.RegisterValueChangedCallback(e =>
+            {
+                ApplyHudFontSize(e.newValue);
+                SyncTypographyUi();
+            });
+            sliderRow.Add(sizeSlider);
+            sliderRow.Add(sizeValLabel);
+            card.Add(sliderRow);
+
+            var sizeRow = new VisualElement();
+            sizeRow.AddToClassList("ec-chipgrid");
+            for (int s = HudTypography.MinFontSize; s <= HudTypography.MaxFontSize; s++)
+            {
+                int targetSize = s;
+                var cell = new VisualElement();
+                cell.AddToClassList("ec-chipcell");
+                var chip = Arc.Chip($"{s}px {HudTypography.SizeTag(s)}", s == hudFontSize, () =>
+                {
+                    ApplyHudFontSize(targetSize);
+                    SyncTypographyUi();
+                });
+                cell.Add(chip);
+                sizeRow.Add(cell);
+                sizeChips.Add((chip, targetSize));
+            }
+            var resetCell = new VisualElement();
+            resetCell.AddToClassList("ec-chipcell");
+            resetCell.Add(Arc.Chip("恢复默认字体与字号", false, () =>
+            {
+                ApplyHudFont(HudTypography.DefaultFontId);
+                ApplyHudFontSize(HudTypography.DefaultFontSize);
+                SyncTypographyUi();
+            }));
+            sizeRow.Add(resetCell);
+            card.Add(sizeRow);
+
+            var preview = new VisualElement();
+            preview.AddToClassList("ec-font-preview");
+            previewTitle = Hud.Text("", "ec-font-preview-title");
+            preview.Add(previewTitle);
+            preview.Add(Hud.Text("城邑 24 座 · 人口 128.6 万 · 税赋 +1,850 · 井田制 / 郡县制 / 國野之制", "ec-font-preview-body"));
+            card.Add(preview);
+
+            SyncTypographyUi();
+            page.Add(card);
         }
 
         static DropdownField HudMirror(string label, DropdownField source, Action<int> onChanged = null)
@@ -280,6 +398,10 @@ namespace Orbis.Flat
             var two = new VisualElement(); two.AddToClassList("ec-two");
 
             var card = Hud.Card("云层与图面显示", "nat_cloud", null, true);
+            var lockToggle = new Toggle("锁定星球视角 (隐藏自转、固定所看地区，快捷键 L)") { value = hudGlobeSpinLocked };
+            lockToggle.AddToClassList("ec-field");
+            lockToggle.RegisterValueChangedCallback(e => SetHudGlobeSpinLock(e.newValue));
+            card.Add(lockToggle);
             card.Add(HudMirror("画面与云层质量", cloudQuality));
             card.Add(HudMirror("云层与云影", cloudToggle));
             if (volumetricToggle != null) card.Add(HudMirror("体积云", volumetricToggle));

@@ -223,6 +223,21 @@ float2 FlatFieldGradient(float2 cell,float useDepth)
     if(useDepth>.5)return float2(log2(1+max(0,west.b))-log2(1+max(0,east.b)),log2(1+max(0,south.b))-log2(1+max(0,north.b)))*680;
     return float2(east.r-west.r,north.r-south.r)*.5;
 }
+// Orthorectifies high-latitude procedural/imported land elevation & contours using
+// isotropic geodesic tangent-frame samples while keeping G shoreline identical to CPU picking.
+void FlatPolarRectifiedLand(float2 uv,float dryWeight,inout float height,inout float2 gradient)
+{
+    if(_FieldReady<.5||_EarthPolarReady>.5||dryWeight<=.001)return;
+    float absLat=abs(uv.y-.5)*3.141592654;
+    float polarWeight=smoothstep(.8726646,1.1170107,absLat)*saturate(dryWeight); // 50 deg -> 64 deg
+    [branch] if(polarWeight<=.001)return;
+    float4 west,east,south,north;
+    FlatGroundSamples(uv,.65,west,east,south,north);
+    float geodesicBed=(height*2+west.r+east.r+south.r+north.r)*(1.0/6.0);
+    float2 geodesicGrad=float2(east.r-west.r,north.r-south.r)*(1.0/1.30);
+    height=lerp(height,geodesicBed,polarWeight);
+    gradient=lerp(gradient,geodesicGrad,polarWeight*.65);
+}
 float2 FlatTerrainMetricGradient(float2 cell,float2 gradient)
 {
     float latitude=(cell.y*_MapSize.w-.5)*3.141592654;

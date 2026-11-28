@@ -37,7 +37,7 @@ float4 EDPhacelle(float2 p,float2 dir,float freq,float offsetCycles,float normal
     float offset=offsetCycles*TAU;
     float2 pInt=floor(p),pFrac=frac(p);
     float2 phase=0;float weight=0;
-    [unroll] for(int i=-1;i<=2;i++)
+    [loop] [fastopt] for(int i=-1;i<=2;i++)
     [unroll] for(int j=-1;j<=2;j++)
     {
         float2 g=float2(i,j);
@@ -74,7 +74,7 @@ float3 EDErosionFilter(float2 p,float3 hs,float fadeTarget,float pixelsPerUnit)
     float roundingForInput=lerp(rounding.y,rounding.x,saturate(fadeTarget+.5))*rounding.z;
     float combiMask=EDEaseOut(EDSmoothStart(slopeLength*onset.x,roundingForInput*onset.x));
     float2 gullySlope=lerp(hs.yz,hs.yz/slopeLength*assumedSlope.x,assumedSlope.y);
-    [unroll] for(int i=0;i<5;i++)
+    [loop] [fastopt] for(int i=0;i<5;i++)
     {
         // An octave whose stripes are under a few pixels apart only flickers: fade it out.
         float octave=smoothstep(2.5,7,pixelsPerUnit/freq);
@@ -100,19 +100,47 @@ float3 EDErosionFilter(float2 p,float3 hs,float fadeTarget,float pixelsPerUnit)
 float _ErosionTiles,_ErosionMetres,_ErosionSlope;
 
 // Lighting slope (metres per tile) with gullies and ridges added. landWeight fades the
-// detail out on water and along the shore.
+// detail out on water and along the shore. Above 34-51 deg latitude, evaluates in a
+// polar-stereographic chart via a single EDErosionFilter call site so D3D11 FXC never
+// duplicates the 5-octave Phacelle AST while high-latitude gullies stay 1:1 isotropic.
 float2 FlatErosionGradient(float2 cell,float height,float2 gradient,float pixelsPerTile,float landWeight)
 {
     float tiles=_ErosionTiles>0?_ErosionTiles:12,metres=_ErosionMetres>0?_ErosionMetres:1200,onset=_ErosionSlope>0?_ErosionSlope:50;
     float steep=smoothstep(onset,onset*3,length(gradient));
     float weight=saturate(_ErosionDetail)*saturate(landWeight)*smoothstep(3,8,pixelsPerTile)*steep;
     if(weight<=0)return gradient;
-    float4 west,east,south,north;FlatGroundSamples(cell*_MapSize.zw,2,west,east,south,north);
+    const float PI=3.14159265358979;
+    float2 uv=cell*_MapSize.zw;
+    float4 west,east,south,north;FlatGroundSamples(uv,2,west,east,south,north);
     // Ridges bias up and hollows down: local relief against the two-tile neighbourhood.
     float fadeTarget=(height-(west.r+east.r+south.r+north.r)*.25)/120;
-    float3 hs=float3(height/metres,gradient*(tiles/metres));
-    float3 delta=EDErosionFilter(cell/tiles,hs,fadeTarget,pixelsPerTile*tiles);
-    return gradient+delta.yz*(metres/tiles)*weight;
+    float lon=(uv.x-.5)*(2*PI),lat=(uv.y-.5)*PI;
+    float polarMix=smoothstep(.5934119,.8901179,abs(lat)); // 34 deg -> 51 deg
+    int firstMode=polarMix>=.999?1:0;
+    int lastMode=polarMix<=.001?0:1;
+    float hemi=lat>=0?1:-1;
+    float sinLon,cosLon,sinLat,cosLat;
+    sincos(lon,sinLon,cosLon);
+    sincos(lat,sinLat,cosLat);
+    float denom=1+abs(sinLat);
+    float kappa=2/denom;
+    float2 q=(_MapSize.x/PI)*(cosLat/denom)*float2(sinLon,-hemi*cosLon);
+    float2 eqAdded=0,polarAdded=0;
+    [loop] [fastopt] for(int mode=firstMode;mode<=lastMode;mode++)
+    {
+        bool polar=(mode==1);
+        float2 p=polar?(q/tiles):(cell/tiles);
+        float2 gIn=polar?(float2(gradient.x*cosLon-hemi*gradient.y*sinLon,hemi*gradient.x*sinLon+gradient.y*cosLon)/kappa):gradient;
+        float ppu=polar?((pixelsPerTile/kappa)*tiles):(pixelsPerTile*tiles);
+        float3 delta=EDErosionFilter(p,float3(height/metres,gIn*(tiles/metres)),fadeTarget,ppu);
+        if(polar)
+        {
+            float2 dGradQ=delta.yz*(metres/tiles)*kappa;
+            polarAdded=float2(dGradQ.x*cosLon+hemi*dGradQ.y*sinLon,-hemi*dGradQ.x*sinLon+dGradQ.y*cosLon);
+        }
+        else eqAdded=delta.yz*(metres/tiles);
+    }
+    return gradient+lerp(eqAdded,polarAdded,polarMix)*weight;
 }
 
 #endif

@@ -17,6 +17,9 @@ namespace Orbis.Flat
         // The lacquer theme is the house style (docs/design/ui-style.md) and comes first; the
         // key changed with it so an older saved index does not pick another theme.
         const string HudThemePref = "EmpireCraft.UiTheme2";
+        const string HudFontPref = "EmpireCraft.UiFont";
+        const string HudFontSizePref = "EmpireCraft.UiFontSize";
+        const string HudGlobeLockPref = "EmpireCraft.GlobeSpinLock";
         static readonly string[] HudThemes = { "lacquer", "star", "atlas", "slate" };
         static readonly string[] HudThemeNames = { "漆器朱", "星图青铜", "舆图羊皮", "石青白玉" };
         const int HudFeedRows = 5, HudCompactRows = 8;
@@ -44,8 +47,9 @@ namespace Orbis.Flat
             hudInfoPanel, hudLegendPanel, hudFeedPanel, hudBrushPanel, hudMinimapPanel;
         Label hudHeightLabel;
         List<HudMode> hudModeList;
-        int hudMode, hudCategory = -1, hudTheme;
-        bool hudInfoExpanded;
+        int hudMode, hudCategory = -1, hudTheme, hudFontSize = HudTypography.DefaultFontSize;
+        string hudFontId = HudTypography.DefaultFontId;
+        bool hudInfoExpanded, hudGlobeSpinLocked;
         string hudLastStatus, hudInfoSource;
         int hudInfoLastSelected = int.MinValue;
         IHudWindow hudWindow;
@@ -62,7 +66,12 @@ namespace Orbis.Flat
             app.Insert(app.IndexOf(viewport) + 1, hud);
             root.AddToClassList("ec-hud-on");
             hudTheme = Mathf.Clamp(PlayerPrefs.GetInt(HudThemePref, 0), 0, HudThemes.Length - 1);
+            hudFontId = HudTypography.FindOrDefault(PlayerPrefs.GetString(HudFontPref, HudTypography.DefaultFontId)).Id;
+            hudFontSize = HudTypography.ClampSize(PlayerPrefs.GetInt(HudFontSizePref, HudTypography.DefaultFontSize));
+            hudGlobeSpinLocked = PlayerPrefs.GetInt(HudGlobeLockPref, 0) != 0;
             ApplyHudTheme(hudTheme);
+            ApplyHudFont(hudFontId, save: false);
+            ApplyHudFontSize(hudFontSize, save: false);
 
             hudEra = hud.Q("ecEra");
             hudModes = hud.Q("ecModes"); hudModesBody = hud.Q("ecModesBody");
@@ -292,10 +301,44 @@ namespace Orbis.Flat
         {
             hudTheme = theme;
             for (int i = 0; i < HudThemes.Length; i++) root.EnableInClassList("theme-" + HudThemes[i], i == theme);
-            // The lacquer theme sets its text in the pixel font (inherited by the whole panel).
-            root.style.unityFontDefinition = HudThemes[theme] == "lacquer" && PixelFont.Definition.HasValue
-                ? new StyleFontDefinition(PixelFont.Definition.Value) : new StyleFontDefinition(StyleKeyword.Null);
+            ApplyHudFont(hudFontId, save: false);
             PlayerPrefs.SetInt(HudThemePref, theme);
+        }
+
+        void ApplyHudFont(string fontId, bool save = true)
+        {
+            var opt = HudTypography.FindOrDefault(fontId);
+            hudFontId = opt.Id;
+            var def = HudTypography.ResolveDefinition(opt.Id, font);
+            root.style.unityFontDefinition = def.font != null || def.fontAsset != null
+                ? new StyleFontDefinition(def)
+                : new StyleFontDefinition(StyleKeyword.Null);
+            root.EnableInClassList("ec-font-pixel", opt.IsPixel);
+            if (save) PlayerPrefs.SetString(HudFontPref, hudFontId);
+        }
+
+        void ApplyHudFontSize(int sizePx, bool save = true)
+        {
+            hudFontSize = HudTypography.ClampSize(sizePx);
+            for (int s = HudTypography.MinFontSize; s <= HudTypography.MaxFontSize; s++)
+                root.EnableInClassList("ec-fs-" + s, s == hudFontSize);
+            if (save) PlayerPrefs.SetInt(HudFontSizePref, hudFontSize);
+        }
+
+        public void SetHudGlobeSpinLock(bool locked, bool save = true)
+        {
+            hudGlobeSpinLocked = locked;
+            navigation?.SetGlobeSpinLocked(locked, CalendarDay);
+            if (save) PlayerPrefs.SetInt(HudGlobeLockPref, locked ? 1 : 0);
+            TickEmpireHud();
+        }
+
+        void ToggleHudGlobeSpinLock()
+        {
+            SetHudGlobeSpinLock(!hudGlobeSpinLocked);
+            SetStatus(hudGlobeSpinLocked
+                ? "已锁定星球视角：不再显示星球自转，镜头固定于当前所看地区（仍可自由拖动旋转，昼夜日照与云系照常流转）。"
+                : "已解除星球视角锁定：恢复显示星球自转。");
         }
 
         void HudKeys(KeyDownEvent e)
@@ -590,6 +633,7 @@ namespace Orbis.Flat
         void BuildHudViews()
         {
             AddHudView("civ_globe", "星球", Home, () => navigation && !navigation.IsFlat && !navigation.IsAtlas, "返回三维星球视图 (Home)");
+            AddHudView(null, "锁定", ToggleHudGlobeSpinLock, () => hudGlobeSpinLocked, "锁定星球视角：不再显示星球自转，把视角固定在当前地区 (快捷键 L)");
             AddHudView("civ_atlas", "总览", ToggleMode, () => navigation && navigation.IsAtlas, "展开或退出全球战略总览 (M)");
             AddHudView("civ_surface", "地表", Focus, () => navigation && navigation.IsFlat && !navigation.IsAtlas, "进入局部地表细看 (F)");
             hudDemoReturnBtn = Hud.Button("ec-vbtn", "iconHistory", "返回原局", () => { try { ExitIsolatedDemoWorld(); } catch (Exception e) { SetStatus(e.Message); Debug.LogException(e); } });
@@ -716,7 +760,12 @@ namespace Orbis.Flat
                 hudLastStatus = status;
                 if (!string.IsNullOrWhiteSpace(status))
                 {
-                    string when = World == null ? "开辟" : "第" + ((int)(CalendarDay / 360) + 1) + "年" + (World.Month + 1) + "月";
+                    string when = "开辟";
+                    if (World != null)
+                    {
+                        FlatSkyCalendar.DecomposeDate(CalendarDay, out long fy, out int fm, out int fd, out _, out _);
+                        when = $"第{fy}年{fm}月{fd}日";
+                    }
                     hudFeed.Insert(0, (when, status.Trim()));
                     if (hudFeed.Count > HudFeedRows) hudFeed.RemoveAt(hudFeed.Count - 1);
                     changed = true;
@@ -824,12 +873,12 @@ namespace Orbis.Flat
             if (World != null)
             {
                 double day = CalendarDay;
-                hudDate.text = "第 " + ((int)(day / 360) + 1) + " 年 · " + (World.Month + 1) + " 月";
-                float phase = (float)FlatSolarClock.Phase(day);
+                FlatSkyCalendar.DecomposeDate(day, out long hudYear, out int hudMonth, out int hudDay, out int hudHour, out int hudMinute);
+                hudDate.text = $"第 {hudYear} 年 · {hudMonth} 月 {hudDay} 日";
                 var coreHere = CoreHere();
                 long totalPop = coreHere != null ? CoreTotalPopulation(coreHere) : (long)Simulation.TotalPopulation();
-                hudDateSub.text = ((int)(phase * 24)).ToString("00") + ":" + ((int)(phase * 1440) % 60).ToString("00") +
-                    " · 人口 " + totalPop.ToString("N0") + (navigation ? " · " + navigation.ModeName : "");
+                string modeLabel = navigation ? (" · " + navigation.ModeName + (hudGlobeSpinLocked && !navigation.IsFlat ? " [定轴]" : "")) : "";
+                hudDateSub.text = $"{hudHour:00}:{hudMinute:00} · 人口 {totalPop:N0}{modeLabel}";
                 hudEraPanel?.SetPillContent("nat_daynight", hudDate.text);
             }
             else

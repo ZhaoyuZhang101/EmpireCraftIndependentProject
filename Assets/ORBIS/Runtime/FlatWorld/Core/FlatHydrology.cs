@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 namespace Orbis.Flat
 {
     internal sealed class FloodHeap
@@ -192,28 +193,34 @@ namespace Orbis.Flat
             var lengths=GroundLengths(w);
             var spillDistance=SpillDistances(w,lengths,cancel);
             uint routeSeed=FMath.Seed(w.Seed)^0x56a9d731u;
-            for(int i=0;i<w.Count;i++)
+            int missingSpill=-1;
+            Parallel.For(0,w.Height,FlatWorkerPolicy.GenerationOptions(cancel),row=>
             {
-                if((i&4095)==0)cancel.ThrowIfCancellationRequested();
-                if(w.Downstream[i]<0)continue;
-                int best=-1,bestDrop=0,bestLength=1,row=i/w.Width;
-                for(int d=0;d<8;d++)
+                int rowStart=row*w.Width;
+                for(int x=0;x<w.Width;x++)
                 {
-                    int n=RoutingNeighbor(w,i,d);
-                    if(n<0)continue;
-                    int drop=w.WaterLevel[i]-w.WaterLevel[n],length=lengths[row*8+d];
-                    if(drop<0||(drop==0&&spillDistance[i]-length!=spillDistance[n]))continue;
-                    // Compare grades as exact ratios. On flat water the receiver
-                    // is one full edge closer to the spill in ground distance.
-                    long grade=(long)drop*bestLength-(long)bestDrop*length;
-                    if(best<0||grade>0||(grade==0&&
-                        (w.Elevation[n]<w.Elevation[best]||(w.Elevation[n]==w.Elevation[best]&&
-                         FlatRoutePriority(w,n,routeSeed)<FlatRoutePriority(w,best,routeSeed)))))
-                    {best=n;bestDrop=drop;bestLength=length;}
+                    int i=rowStart+x;
+                    if(w.Downstream[i]<0)continue;
+                    int best=-1,bestDrop=0,bestLength=1;
+                    for(int d=0;d<8;d++)
+                    {
+                        int n=RoutingNeighbor(w,i,d);
+                        if(n<0)continue;
+                        int drop=w.WaterLevel[i]-w.WaterLevel[n],length=lengths[row*8+d];
+                        if(drop<0||(drop==0&&spillDistance[i]-length!=spillDistance[n]))continue;
+                        // Compare grades as exact ratios. On flat water the receiver
+                        // is one full edge closer to the spill in ground distance.
+                        long grade=(long)drop*bestLength-(long)bestDrop*length;
+                        if(best<0||grade>0||(grade==0&&
+                            (w.Elevation[n]<w.Elevation[best]||(w.Elevation[n]==w.Elevation[best]&&
+                             FlatRoutePriority(w,n,routeSeed)<FlatRoutePriority(w,best,routeSeed)))))
+                        {best=n;bestDrop=drop;bestLength=length;}
+                    }
+                    if(best<0){Interlocked.CompareExchange(ref missingSpill,i,-1);return;}
+                    w.Downstream[i]=best;
                 }
-                if(best<0)throw new InvalidOperationException("Missing hydrology spill at "+i);
-                w.Downstream[i]=best;
-            }
+            });
+            if(missingSpill>=0)throw new InvalidOperationException("Missing hydrology spill at "+missingSpill);
             RouteLakeBasins(w,spillDistance,cancel);
             return changed;
         }

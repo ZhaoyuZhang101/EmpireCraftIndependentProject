@@ -382,14 +382,18 @@ namespace Orbis.Flat
         // The offline circulation experiment can hold either forcing at its control.
         internal static void Build(WorldData w,CancellationToken cancel,int workers,bool seasonalWinds,bool oceanHeat)
         {
-            var options=FlatWorkerPolicy.Options(cancel,workers);
+            int effectiveWorkers=workers>0?workers:FlatWorkerPolicy.GenerationWorkers;
+            var options=FlatWorkerPolicy.Options(cancel,effectiveWorkers);
             var currents=oceanHeat?FlatOceanCirculation.Build(w,options):null;
+            FlatGenerationProgress.Report(0.55f,"正在并行解算海表洋流与纬向温度场…");
             BuildTemperature(w,options,currents);
-            var predictor=PredictRadiativeCloud(w,cancel,workers,seasonalWinds);
+            var predictor=PredictRadiativeCloud(w,cancel,effectiveWorkers,seasonalWinds);
+            FlatGenerationProgress.Report(0.60f,"正在并行解算云辐射收支与土壤热响应…");
             ApplyLandCloudRadiation(w,predictor,options);
             if(seasonalWinds)
                 ExoPlaSimSupplement.ApplyRadiativeSoilThermalResponse(w,predictor,w.PlanetClimate,options);
-            w.Moisture=FlatMoisture.BuildWithCirculation(w,cancel,workers,true,currents,seasonalWinds);
+            FlatGenerationProgress.Report(0.64f,"正在并行输送全球水汽与地形抬升降水…");
+            w.Moisture=FlatMoisture.BuildWithCirculation(w,cancel,effectiveWorkers,true,currents,seasonalWinds);
             FlatOrographicRainfall.Distribute(w,w.Moisture,options);
             Parallel.For(0,w.Height,options,y=>
             {

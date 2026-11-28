@@ -168,7 +168,8 @@ namespace Orbis.Flat
             for(int x=0;x<w.Width;x++){southBed+=w.Elevation[x];northBed+=w.Elevation[w.Count-w.Width+x];}
             southBed/=w.Width;northBed/=w.Width;
             float cellKm=40030f/w.Width; // Ground spacing of the spherical terrain footprint.
-            Parallel.For(0,w.Height,FlatWorkerPolicy.Options(cancel,workers),y=>
+            var parOptions=workers>0?FlatWorkerPolicy.Options(cancel,workers):FlatWorkerPolicy.GenerationOptions(cancel);
+            Parallel.For(0,w.Height,parOptions,y=>
             {
                 cancel.ThrowIfCancellationRequested();
                 var footprint=new FlatTerrainFootprint(w,y,southBed,northBed);

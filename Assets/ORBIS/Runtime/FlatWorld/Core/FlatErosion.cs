@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Orbis.Flat
 {
@@ -119,29 +120,37 @@ namespace Orbis.Flat
 
             // Couple rock erodibility to Gleba tectonic provinces + 3D bedding roughness
             uint seed = FMath.Seed(w.Seed) ^ 0x5e0d1a7bu;
+            var parallel = FlatWorkerPolicy.GenerationOptions(cancel);
             var strength = new float[n];
             var runoffWeight = new float[n];
-            for (int i = 0; i < n; i++)
+            float sphereRadius = (float)(width / (2 * Math.PI));
+            Parallel.For(0, height, parallel, y =>
             {
-                int y = i / width;
-                if (fixedCell[i]) continue;
-                double lat = ((y + .5) / height - .5) * Math.PI, lon = ((i % width + .5) / width - .5) * 2 * Math.PI;
-                float radius = (float)(width / (2 * Math.PI));
-                float x = (float)Math.Cos(lon) * rowScale[y] * radius;
-                float yy = (float)Math.Sin(lon) * rowScale[y] * radius;
-                float z = (float)Math.Sin(lat) * radius;
+                double lat = ((y + .5) / height - .5) * Math.PI;
+                float z = (float)Math.Sin(lat) * sphereRadius;
+                float rs = rowScale[y];
+                float zm = zonalMoisture[y];
+                int row = y * width;
+                for (int xIdx = 0; xIdx < width; xIdx++)
+                {
+                    int i = row + xIdx;
+                    if (fixedCell[i]) continue;
+                    double lon = ((xIdx + .5) / width - .5) * 2 * Math.PI;
+                    float x = (float)Math.Cos(lon) * rs * sphereRadius;
+                    float yy = (float)Math.Sin(lon) * rs * sphereRadius;
 
-                float fbmHard = (float)Math.Exp(Hardness * FlatTectonics.Fbm(x / 16f + .31f, yy / 16f + .43f, z / 16f + .21f, seed, 4));
-                float rockRes = (tec != null && tec.RockResistance != null) ? tec.RockResistance[i] : 1.0f;
-                // Inverse resistance: soft foreland/alluvial sediments incise smooth trunk channels; craton shields & LIPs resist
-                strength[i] = FMath.Clamp(fbmHard / Math.Max(.52f, rockRes), .38f, 2.15f);
+                    float fbmHard = (float)Math.Exp(Hardness * FlatTectonics.Fbm(x / 16f + .31f, yy / 16f + .43f, z / 16f + .21f, seed, 4));
+                    float rockRes = (tec != null && tec.RockResistance != null) ? tec.RockResistance[i] : 1.0f;
+                    // Inverse resistance: soft foreland/alluvial sediments incise smooth trunk channels; craton shields & LIPs resist
+                    strength[i] = FMath.Clamp(fbmHard / Math.Max(.52f, rockRes), .38f, 2.15f);
 
-                float jitterScale = (tec != null && (tec.Province[i] & GlebaTectonicProvince.ForelandBasin) != 0) ? .45f : 1.0f;
-                h[i] = Math.Max(1f, h[i] + Jitter * jitterScale * FlatTectonics.Fbm(x / 4f + .37f, yy / 4f + .19f, z / 4f + .53f, seed ^ 0x9e3779b9u, 4));
+                    float jitterScale = (tec != null && (tec.Province[i] & GlebaTectonicProvince.ForelandBasin) != 0) ? .45f : 1.0f;
+                    h[i] = Math.Max(1f, h[i] + Jitter * jitterScale * FlatTectonics.Fbm(x / 4f + .37f, yy / 4f + .19f, z / 4f + .53f, seed ^ 0x9e3779b9u, 4));
 
-                float orogRain = 1f + .32f * FMath.Clamp(h[i] / 2600f, 0f, 1.2f);
-                runoffWeight[i] = rowScale[y] * zonalMoisture[y] * orogRain;
-            }
+                    float orogRain = 1f + .32f * FMath.Clamp(h[i] / 2600f, 0f, 1.2f);
+                    runoffWeight[i] = rs * zm * orogRain;
+                }
+            });
 
             var receiver = new int[n];
             var length = new float[n];
@@ -155,30 +164,41 @@ namespace Orbis.Flat
             for (int iteration = 0; iteration < Iterations; iteration++)
             {
                 cancel.ThrowIfCancellationRequested();
+                if ((iteration & 7) == 0)
+                    FlatGenerationProgress.Report(0.23f + 0.21f * (iteration / (float)Iterations),
+                        $"多线程演化河流下切与山坡扩散 ({iteration + 1}/{Iterations})…");
                 var filled = Flood(w, h, fixedCell, surface, Epsilon);
                 for (int i = 0; i < n; i++) if (!fixedCell[i]) h[i] = filled[i];
 
-                // Steepest admissible descent matching FlatHydrology's diagonal bank rule
-                for (int i = 0; i < n; i++)
+                // Steepest admissible descent matching FlatHydrology's diagonal bank rule (disjoint per cell)
+                Parallel.For(0, height, parallel, y =>
                 {
-                    receiver[i] = i; length[i] = 1f;
-                    if (fixedCell[i]) continue;
-                    int y = i / width; float best = 0f;
-                    for (int d = 0; d < 8; d++)
+                    float rs = rowScale[y];
+                    float diagRun = (float)Math.Sqrt(rs * rs + 1f);
+                    int row = y * width;
+                    for (int xIdx = 0; xIdx < width; xIdx++)
                     {
-                        int m = Neighbor(w, i, d);
-                        if (m < 0) continue;
-                        if (d >= 4)
+                        int i = row + xIdx;
+                        receiver[i] = i; length[i] = 1f;
+                        if (fixedCell[i]) continue;
+                        float hi = h[i], best = 0f;
+                        for (int d = 0; d < 8; d++)
                         {
-                            int across = y * width + m % width, along = (m / width) * width + i % width;
-                            float side = h[across] + h[along];
-                            if (side < 2f * Math.Min(h[i], h[m]) || side > 2f * Math.Max(h[i], h[m])) continue;
+                            int m = Neighbor(w, i, d);
+                            if (m < 0) continue;
+                            float hm = h[m];
+                            if (d >= 4)
+                            {
+                                int across = row + m % width, along = (m / width) * width + xIdx;
+                                float side = h[across] + h[along];
+                                if (side < 2f * Math.Min(hi, hm) || side > 2f * Math.Max(hi, hm)) continue;
+                            }
+                            float run = d < 2 ? rs : d < 4 ? 1f : diagRun;
+                            float slope = (hi - hm) / run;
+                            if (slope > best) { best = slope; receiver[i] = m; length[i] = run; }
                         }
-                        float run = d < 2 ? rowScale[y] : d < 4 ? 1f : (float)Math.Sqrt(rowScale[y] * rowScale[y] + 1f);
-                        float slope = (h[i] - h[m]) / run;
-                        if (slope > best) { best = slope; receiver[i] = m; length[i] = run; }
                     }
-                }
+                });
 
                 Array.Clear(donorCount, 0, n);
                 for (int i = 0; i < n; i++) if (receiver[i] != i) donorCount[receiver[i]]++;
@@ -206,28 +226,33 @@ namespace Orbis.Flat
                 // Hillslope diffusion + Gleba 3.0-deg angle-of-repose talus thermal relaxation on steep alpine crests
                 Array.Copy(h, smooth, n);
                 bool thermalStep = (iteration & 7) == 7;
-                for (int i = 0; i < n; i++)
+                Parallel.For(0, height, parallel, row =>
                 {
-                    if (fixedCell[i]) continue;
-                    int row = i / width, x = i % width, dx = eastStride[row];
+                    int dx = eastStride[row];
                     float ew = eastWeight[row];
-                    int wNb = w.Index(x - dx, row), eNb = w.Index(x + dx, row);
-                    int sNb = w.SphereNeighbor(i, 2), nNb = w.SphereNeighbor(i, 3);
-                    float horizontal = smooth[wNb] + smooth[eNb];
-                    float vertical = smooth[sNb] + smooth[nNb];
-                    float average = (horizontal * ew + vertical) / (2f * (1f + ew));
-
-                    float diff = Diffusion;
-                    if (thermalStep)
+                    int rowBase = row * width;
+                    for (int x = 0; x < width; x++)
                     {
-                        float eSelf = Math.Max(0f, smooth[i]);
-                        float maxDrop = Math.Max(
-                            Math.Max(Math.Abs(eSelf - Math.Max(0f, smooth[wNb])), Math.Abs(eSelf - Math.Max(0f, smooth[eNb]))),
-                            Math.Max(Math.Abs(eSelf - Math.Max(0f, smooth[sNb])), Math.Abs(eSelf - Math.Max(0f, smooth[nNb]))));
-                        if (maxDrop > talusMaxDropM) diff = .32f; // Gleba `thermal_erosion` talus slump
+                        int i = rowBase + x;
+                        if (fixedCell[i]) continue;
+                        int wNb = w.Index(x - dx, row), eNb = w.Index(x + dx, row);
+                        int sNb = w.SphereNeighbor(i, 2), nNb = w.SphereNeighbor(i, 3);
+                        float horizontal = smooth[wNb] + smooth[eNb];
+                        float vertical = smooth[sNb] + smooth[nNb];
+                        float average = (horizontal * ew + vertical) / (2f * (1f + ew));
+
+                        float diff = Diffusion;
+                        if (thermalStep)
+                        {
+                            float eSelf = Math.Max(0f, smooth[i]);
+                            float maxDrop = Math.Max(
+                                Math.Max(Math.Abs(eSelf - Math.Max(0f, smooth[wNb])), Math.Abs(eSelf - Math.Max(0f, smooth[eNb]))),
+                                Math.Max(Math.Abs(eSelf - Math.Max(0f, smooth[sNb])), Math.Abs(eSelf - Math.Max(0f, smooth[nNb]))));
+                            if (maxDrop > talusMaxDropM) diff = .32f; // Gleba `thermal_erosion` talus slump
+                        }
+                        h[i] = Math.Max(1f, smooth[i] + diff * (average - smooth[i]));
                     }
-                    h[i] = Math.Max(1f, smooth[i] + diff * (average - smooth[i]));
-                }
+                });
             }
 
             // Remap onto tectonic source hypsometry (preserving global elevation quantiles, snowlines & plains share)

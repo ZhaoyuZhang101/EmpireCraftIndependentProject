@@ -118,7 +118,7 @@ namespace Orbis.Flat
             uint seed = FMath.Seed(w.Seed) ^ 0x7ec70a1cu;
             var preset = w.Preset;
             float scale = width / 512f;
-            var parallel = FlatWorkerPolicy.Options(cancel);
+            var parallel = FlatWorkerPolicy.GenerationOptions(cancel);
 
             var px = new float[n];
             var py = new float[n];

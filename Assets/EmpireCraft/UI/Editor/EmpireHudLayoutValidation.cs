@@ -60,7 +60,7 @@ namespace EmpireCraft.EditorTools
             return null;
         }
 
-        static int stage, waitFrames, failures, unityErrors;
+        static int stage, waitFrames, failures, unityErrors, fontWarnings;
         static readonly List<string> lines = new List<string>();
         static RenderTexture uiTarget;
         static int demoTile = -1;
@@ -72,6 +72,12 @@ namespace EmpireCraft.EditorTools
             {
                 unityErrors++;
                 lines.Add("UNITY_ERR: " + condition);
+            }
+            else if (type == LogType.Warning && condition != null &&
+                (condition.Contains("Unable to load font face") || condition.Contains("Can't Generate Mesh") || condition.Contains("No Font Asset")))
+            {
+                fontWarnings++;
+                if (fontWarnings <= 3) lines.Add("FONT_WARN: " + condition);
             }
         }
 
@@ -111,6 +117,7 @@ namespace EmpireCraft.EditorTools
                         if (--waitFrames > 0) return;
                         VerifyDeduplication(app);
                         VerifyDefaultNoOverlap(app);
+                        VerifyDateLockAndLoadingBar(app, nav);
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "01_default_clean.png"));
                         // Open unified settings window on page 0 (界面与布局)
                         Call(app, "OpenHudWorld", 0);
@@ -119,6 +126,20 @@ namespace EmpireCraft.EditorTools
                     case 2:
                         if (--waitFrames > 0) return;
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "02_settings_theme_layout.png"));
+                        // Test live rendered switch to Noto Serif SC + 16px large font size across a full frame
+                        Call(app, "ApplyHudFont", "noto_serif", false);
+                        Call(app, "ApplyHudFontSize", 16, false);
+                        stage = 20; waitFrames = 5;
+                        break;
+                    case 20:
+                        if (--waitFrames > 0) return;
+                        var modeLblLarge = Get<VisualElement>(app, "hud")?.Q("ecModes")?.Q<Label>(className: "ec-label");
+                        Check(modeLblLarge != null && modeLblLarge.resolvedStyle.fontSize >= 16.5f,
+                            $"Live font-size scaling resolved on rendered frame (16px preset -> mode label {modeLblLarge?.resolvedStyle.fontSize:F1}px)");
+                        VerifyDefaultNoOverlap(app);
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "02b_settings_serif_16px.png"));
+                        Call(app, "ApplyHudFont", HudTypography.DefaultFontId, false);
+                        Call(app, "ApplyHudFontSize", HudTypography.DefaultFontSize, false);
                         Get<ScrollWindow>(app, "hudWindow")?.Show(1);
                         stage = 3; waitFrames = 5;
                         break;
@@ -179,6 +200,7 @@ namespace EmpireCraft.EditorTools
                         if (--waitFrames > 0 || nav.UsingShaderPreview) return;
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "07_river_closeup_clear.png"));
                         Check(unityErrors == 0, "Zero new Unity console errors (" + unityErrors + ")");
+                        Check(fontWarnings == 0, "Zero UITK TextCore font mesh/face warnings (" + fontWarnings + ")");
                         Finish(outDir, failures == 0 ? 0 : 1);
                         break;
                 }
@@ -197,10 +219,13 @@ namespace EmpireCraft.EditorTools
             lines.Clear();
             failures = 0;
             unityErrors = 0;
+            fontWarnings = 0;
             lines.Add($"ENV Unity={Application.unityVersion} GPU={SystemInfo.graphicsDeviceName} API={SystemInfo.graphicsDeviceType}");
 
             Set(app, "paused", true);
             Call(app, "ResetHudLayout", false);
+            Call(app, "ApplyHudFont", HudTypography.DefaultFontId, false);
+            Call(app, "ApplyHudFontSize", HudTypography.DefaultFontSize, false);
             Call(app, "ApplyHudTheme", 0);
 
             var w = app.World;
@@ -333,6 +358,35 @@ namespace EmpireCraft.EditorTools
                     if (!string.IsNullOrEmpty(lbl.text) && lbl.text.Contains(expectedKeywords[p])) { found = true; break; }
                 Check(found, $"Settings page {p} contains unified control '{expectedKeywords[p]}'");
             }
+
+            // Verify typography controls on page 0 (font switching + global font-size scaling)
+            win.Show(0);
+            var root = Get<VisualElement>(app, "root");
+            var hud = Get<VisualElement>(app, "hud");
+            var modeLabel = hud.Q("ecModes")?.Q<Label>(className: "ec-label");
+            bool hasFontCard = false;
+            foreach (var lbl in win.Root.Query<Label>().ToList())
+                if (!string.IsNullOrEmpty(lbl.text) && lbl.text.Contains("字体与字号")) { hasFontCard = true; break; }
+            Check(hasFontCard, "Settings page 0 exposes '字体与字号' card with font switcher and size slider");
+            Check(!root.ClassListContains("ec-font-pixel"), "Default font on lacquer theme uses clean smooth CJK font instead of forced pixel font");
+
+            Call(app, "ApplyHudFont", "pixel", false);
+            Check(root.ClassListContains("ec-font-pixel"), "Switching to 'pixel' font enables pixel-font styling class");
+            Call(app, "ApplyHudFont", "noto_serif", false);
+            var serifDef = root.style.unityFontDefinition.value;
+            Check(!root.ClassListContains("ec-font-pixel") && (serifDef.fontAsset != null || serifDef.font != null),
+                "Switching to 'noto_serif' binds dynamic OS CJK FontAsset cleanly");
+            Call(app, "ApplyHudFont", HudTypography.DefaultFontId, false);
+
+            Call(app, "ApplyHudFontSize", 11, false);
+            root.MarkDirtyRepaint();
+            Check(root.ClassListContains("ec-fs-11"), "Applying 11px font size sets .ec-fs-11 token class on root");
+            Call(app, "ApplyHudFontSize", 17, false);
+            Check(root.ClassListContains("ec-fs-17") && !root.ClassListContains("ec-fs-11"),
+                "Applying 17px max font size sets .ec-fs-17 token class on root");
+            Call(app, "ApplyHudFontSize", HudTypography.DefaultFontSize, false);
+            if (modeLabel != null)
+                Check(modeLabel.resolvedStyle.fontSize >= 13f, $"Mode label resolved font size valid ({modeLabel.resolvedStyle.fontSize:F1}px)");
 
             // Test live mirror on page 1 (画面与显示 -> gridToggle)
             win.Show(1);
@@ -518,11 +572,46 @@ namespace EmpireCraft.EditorTools
             return best < 0 ? w.Count / 2 : best;
         }
 
+        static void VerifyDateLockAndLoadingBar(FlatWorldApp app, FlatScrollNavigator nav)
+        {
+            var hud = Get<VisualElement>(app, "hud");
+            var dateLabel = hud.Q<Label>("ecDate");
+            Check(dateLabel != null && dateLabel.text.Contains("年") && dateLabel.text.Contains("月") && dateLabel.text.Contains("日"),
+                $"Top-left era bar displays calendar down to day ('{dateLabel?.text}')");
+            var feedKey = hud.Q("ecFeed")?.Q<Label>(className: "ec-row-key");
+            Check(feedKey != null && feedKey.text.Contains("日"),
+                $"Bottom-left chronicle feed displays timestamp down to day ('{feedKey?.text}')");
+
+            var fill = Get<VisualElement>(app, "loadingProgressFill");
+            var meta = Get<Label>(app, "loadingProgressMeta");
+            Check(fill != null && meta != null, "Loading cover binds progress bar fill and thread/elapsed metadata");
+
+            // Verify globe spin lock freezes planet spin on region while calendar advances
+            nav.Home(app.CalendarDay);
+            app.SetHudGlobeSpinLock(true, save: false);
+            float lockedSpin0 = nav.DisplaySpin;
+            Quaternion rot0 = Get<Camera>(app, "viewCamera").transform.rotation;
+            nav.Tick(0.1f, app.CalendarDay + 0.37);
+            float lockedSpin1 = nav.DisplaySpin;
+            Quaternion rot1 = Get<Camera>(app, "viewCamera").transform.rotation;
+            Check(nav.GlobeSpinLocked && Mathf.Abs(lockedSpin1 - lockedSpin0) < 1e-5f && Quaternion.Angle(rot0, rot1) < 1e-3f,
+                $"Globe view lock keeps planet spin & viewed region stationary across +0.37 day (dSpin={Mathf.Abs(lockedSpin1 - lockedSpin0):E2})");
+            app.SetHudGlobeSpinLock(false, save: false);
+            Check(!nav.GlobeSpinLocked, "Globe view lock releases cleanly");
+            nav.Focus(demoTile, app.CalendarDay);
+            var navType = typeof(FlatScrollNavigator);
+            float tz = (float)navType.GetField("targetZoom", Private).GetValue(nav);
+            navType.GetField("zoom", Private).SetValue(nav, tz);
+            navType.GetField("zoomVelocity", Private)?.SetValue(nav, 0f);
+            nav.Tick(0, app.CalendarDay);
+            Call(app, "TickEmpireHud");
+        }
+
         static T Get<T>(object o, string name) where T : class => o.GetType().GetField(name, Private)?.GetValue(o) as T;
         static void Set(object o, string name, object value) => o.GetType().GetField(name, Private)?.SetValue(o, value);
         static void Call(object o, string name, params object[] args)
         {
-            var m = o.GetType().GetMethod(name, Private);
+            var m = o.GetType().GetMethod(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
             if (m == null) throw new MissingMethodException(o.GetType().Name, name);
             m.Invoke(o, args);
         }

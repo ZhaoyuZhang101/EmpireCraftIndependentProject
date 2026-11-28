@@ -39,7 +39,7 @@ namespace Orbis.Flat
             orbitRotation = atlasBookmark.orbit;
             if (!locked)
             {
-                float elapsed = (float)(FlatSolarClock.Phase(day) * Tau) - spin;
+                float elapsed = TargetSpin(day) - spin;
                 orbitRotation = Quaternion.AngleAxis(elapsed * Mathf.Rad2Deg, Vector3.up) * orbitRotation;
             }
             zoom = atlasBookmark.zoom;
@@ -192,7 +192,7 @@ namespace Orbis.Flat
             projection.AlignEast(right);
             locked = true;
             lockDay = day;
-            spin = (float)(FlatSolarClock.Phase(day) * Tau);
+            spin = TargetSpin(day);
             morph = 1;
             distance = End;
             zoom = Mathf.Clamp(ZoomForPixels(localPixels), MinZoom, 0);

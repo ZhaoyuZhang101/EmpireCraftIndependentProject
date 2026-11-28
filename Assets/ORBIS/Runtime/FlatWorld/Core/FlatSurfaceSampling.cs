@@ -1,5 +1,6 @@
 using System;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Orbis.Flat
 {
@@ -59,23 +60,29 @@ namespace Orbis.Flat
         {
             if(seeds==null||seeds.Length!=width*height||width<1||height<1)throw new ArgumentException("Invalid distance field.");
             var vertical=new float[seeds.Length];var result=new float[seeds.Length];
-            int extent=Math.Max(height,width*3);
-            var input=new double[extent];var output=new double[extent];
-            var sites=new int[extent];var breaks=new double[extent+1];
-            for(int x=0;x<width;x++)
-            {
-                if((x&31)==0)cancel.ThrowIfCancellationRequested();
-                for(int y=0;y<height;y++)input[y]=seeds[y*width+x]?0:1e12;
-                Transform1D(input,output,height,sites,breaks);
-                for(int y=0;y<height;y++)vertical[y*width+x]=(float)output[y];
-            }
-            for(int y=0;y<height;y++)
-            {
-                if((y&15)==0)cancel.ThrowIfCancellationRequested();
-                for(int x=0;x<width*3;x++)input[x]=vertical[y*width+x%width];
-                Transform1D(input,output,width*3,sites,breaks);
-                for(int x=0;x<width;x++)result[y*width+x]=(float)output[x+width];
-            }
+            var parallel=FlatWorkerPolicy.GenerationOptions(cancel);
+            Parallel.For(0,width,parallel,
+                ()=>(input:new double[height],output:new double[height],sites:new int[height],breaks:new double[height+1]),
+                (x,_,buf)=>
+                {
+                    for(int y=0;y<height;y++)buf.input[y]=seeds[y*width+x]?0:1e12;
+                    Transform1D(buf.input,buf.output,height,buf.sites,buf.breaks);
+                    for(int y=0;y<height;y++)vertical[y*width+x]=(float)buf.output[y];
+                    return buf;
+                },
+                _=>{});
+            int w3=width*3;
+            Parallel.For(0,height,parallel,
+                ()=>(input:new double[w3],output:new double[w3],sites:new int[w3],breaks:new double[w3+1]),
+                (y,_,buf)=>
+                {
+                    int row=y*width;
+                    for(int x=0;x<w3;x++)buf.input[x]=vertical[row+x%width];
+                    Transform1D(buf.input,buf.output,w3,buf.sites,buf.breaks);
+                    for(int x=0;x<width;x++)result[row+x]=(float)buf.output[x+width];
+                    return buf;
+                },
+                _=>{});
             return result;
         }
         static void Transform1D(double[] source,double[] target,int count,int[] sites,double[] breaks)
@@ -136,18 +143,22 @@ namespace Orbis.Flat
         public static float[] SmoothShore(float[] raw,bool[] wet,int width,int height)
         {
             var current=(float[])raw.Clone();var temp=new float[raw.Length];
+            var parallel=FlatWorkerPolicy.GenerationOptions(default);
             for(int pass=0;pass<2;pass++)
             {
-                for(int y=0;y<height;y++)for(int x=0;x<width;x++)
+                var src=current;var dst=temp;
+                Parallel.For(0,height,parallel,y=>
                 {
-                    float total=0;
-                    for(int dy=-1;dy<=1;dy++)for(int dx=-1;dx<=1;dx++)
+                    int y0=FMath.Clamp(y-1,0,height-1)*width,y1=y*width,y2=FMath.Clamp(y+1,0,height-1)*width;
+                    for(int x=0;x<width;x++)
                     {
-                        int n=FMath.Clamp(y+dy,0,height-1)*width+FMath.Wrap(x+dx,width);
-                        total+=current[n]*(dx==0?2:1)*(dy==0?2:1);
+                        int x0=x==0?width-1:x-1,x2=x+1==width?0:x+1;
+                        float total=(src[y0+x0]+2f*src[y0+x]+src[y0+x2])
+                                   +2f*(src[y1+x0]+2f*src[y1+x]+src[y1+x2])
+                                   +(src[y2+x0]+2f*src[y2+x]+src[y2+x2]);
+                        dst[y1+x]=total*(1f/16f);
                     }
-                    temp[y*width+x]=total/16;
-                }
+                });
                 var swap=current;current=temp;temp=swap;
             }
             for(int i=0;i<current.Length;i++)current[i]=wet[i]?Math.Max(.15f,current[i]):Math.Min(-.15f,current[i]);

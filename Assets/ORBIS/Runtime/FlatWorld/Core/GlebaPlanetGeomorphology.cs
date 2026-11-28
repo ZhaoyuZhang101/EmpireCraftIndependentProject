@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading;
+using System.Threading.Tasks;
 
 namespace Orbis.Flat
 {
@@ -38,9 +39,9 @@ namespace Orbis.Flat
                 globalOffsetC = 28f * (sRatio - 1f) + 3.1f * (float)(Math.Log(co2Ratio) / Math.Log(2.0));
             }
 
-            for (int y = 0; y < height; y++)
+            var parallel = FlatWorkerPolicy.GenerationOptions(cancel);
+            Parallel.For(0, height, parallel, y =>
             {
-                if ((y & 15) == 0) cancel.ThrowIfCancellationRequested();
                 double lat = ((y + .5) / height - .5) * Math.PI;
                 float cosLat = (float)Math.Cos(lat), sinLat = (float)Math.Sin(lat);
                 float aLat = (float)(Math.Abs(lat) * (180.0 / Math.PI));
@@ -87,7 +88,7 @@ namespace Orbis.Flat
                             true, elev, relief, aLat, tMean, tWarm, rainProxy);
                     }
                 }
-            }
+            });
 
             CarveGlacialFjords(w, isOcean, ux, uy, uz, absLatDeg, fbm6, lgmIceM, scale, seed, cancel);
             CarveGlacialShieldLakes(w, isOcean, oceanDist, ux, uy, uz, absLatDeg, fbm6, lgmIceM, scale, seed, cancel);

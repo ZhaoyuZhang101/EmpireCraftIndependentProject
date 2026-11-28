@@ -27,7 +27,7 @@ namespace Orbis.Flat
         FlatWildlifePresenter wildlife;
         FlatWorldMinimap minimap;
         internal FlatClimateStatisticsPanel ClimateStatisticsPanel { get; private set; }
-        VisualElement root,viewport,loadingCover;Label info,stats,notice,nations,loadingTitle,loadingDetail;Button modeButton,pauseButton,speedButton,returnOriginalButton;
+        VisualElement root,viewport,loadingCover,loadingProgressFill;Label info,stats,notice,nations,loadingTitle,loadingDetail,loadingProgressMeta;Button modeButton,pauseButton,speedButton,returnOriginalButton;
         sealed class StagedWorldInstall
         {
             public WorldData World;
@@ -106,7 +106,7 @@ namespace Orbis.Flat
         }
         void BindUI()
         {
-            viewport=root.Q("viewport");loadingCover=root.Q("loadingCover");loadingTitle=root.Q<Label>("loadingTitle");loadingDetail=root.Q<Label>("loadingDetail");info=root.Q<Label>("tileInfo");stats=root.Q<Label>("stats");notice=root.Q<Label>("notice");nations=root.Q<Label>("nations");
+            viewport=root.Q("viewport");loadingCover=root.Q("loadingCover");loadingTitle=root.Q<Label>("loadingTitle");loadingDetail=root.Q<Label>("loadingDetail");loadingProgressFill=root.Q("loadingProgressFill");loadingProgressMeta=root.Q<Label>("loadingProgressMeta");info=root.Q<Label>("tileInfo");stats=root.Q<Label>("stats");notice=root.Q<Label>("notice");nations=root.Q<Label>("nations");
             seedField=root.Q<TextField>("seed");seedField.value=initialSeed;seedField.maxLength=128;
             var sizes=Resources.Load<TextAsset>("ORBIS/FlatWorld/PlayerWidths");
             playerWidths=Array.ConvertAll(sizes.text.Split((char[])null,StringSplitOptions.RemoveEmptyEntries),int.Parse);
@@ -194,10 +194,11 @@ namespace Orbis.Flat
         }
         void MapShortcut(KeyDownEvent e)
         {
-            if((e.keyCode!=KeyCode.M&&e.keyCode!=KeyCode.Home)||e.ctrlKey||e.commandKey||e.altKey)return;
+            if((e.keyCode!=KeyCode.M&&e.keyCode!=KeyCode.Home&&e.keyCode!=KeyCode.L)||e.ctrlKey||e.commandKey||e.altKey)return;
             var target=e.target as VisualElement;
             if(target is TextField||target?.GetFirstAncestorOfType<TextField>()!=null||ClimateStatisticsPanel?.IsOpen==true)return;
             if(e.keyCode==KeyCode.Home)Home();
+            else if(e.keyCode==KeyCode.L){ToggleHudGlobeSpinLock();}
             else if(!mapKeyHeld){mapKeyHeld=true;ToggleMode();}
             e.StopPropagation();
         }
@@ -530,11 +531,32 @@ namespace Orbis.Flat
         void UpdateLoadingCover()
         {
             if(loadingCover==null)return;
-            bool show=!screenshotMode&&(World==null||stagedInstall!=null);
+            bool show=!screenshotMode&&(World==null||pending!=null||stagedInstall!=null);
             loadingCover.EnableInClassList("is-hidden",!show);
             if(!show)return;
-            if(loadingTitle!=null)loadingTitle.text=stagedInstall!=null?"正在预热完整地表…":"正在生成世界…";
-            if(loadingDetail!=null)loadingDetail.text=string.IsNullOrWhiteSpace(status)?"正在预热地形纹理、河网与地表着色器，就绪后自动进入完整画面。":status;
+            FlatGenerationProgress.Snapshot(out float progress,out string stageText,out double elapsedSec,out int workers);
+            float pct;
+            string titleText;
+            string detailText;
+            if(stagedInstall!=null)
+            {
+                titleText="正在预热完整地表…";
+                float skyFrac=Mathf.Clamp01(stagedInstall.SkyWarmupTicks/8f);
+                float surfFrac=stagedInstall.Map!=null&&stagedInstall.Map.InitialSurfaceReady?1f:0.35f;
+                pct=Mathf.Clamp(90f+surfFrac*4f+skyFrac*5f,90f,99f);
+                detailText=string.IsNullOrWhiteSpace(status)?"正在预热地形纹理、河网与地表着色器，就绪后自动进入完整画面。":status;
+            }
+            else
+            {
+                titleText="正在生成世界…";
+                pct=Mathf.Clamp(progress*100f,2f,89f);
+                detailText=!string.IsNullOrWhiteSpace(stageText)?stageText:(string.IsNullOrWhiteSpace(status)?"正在并行生成地形、水系与气候…":status);
+            }
+            if(loadingTitle!=null)loadingTitle.text=titleText;
+            if(loadingDetail!=null)loadingDetail.text=detailText;
+            if(loadingProgressFill!=null)loadingProgressFill.style.width=Length.Percent(pct);
+            if(loadingProgressMeta!=null)
+                loadingProgressMeta.text=$"{Mathf.RoundToInt(pct)}% · {Math.Max(1,workers)} 线程并行 · 已用时 {elapsedSec:F1}s";
         }
         void DisposeStagedInstall()
         {
@@ -548,6 +570,7 @@ namespace Orbis.Flat
         {
             DisposeStagedInstall();
             var task=pending;var old=cancellation;pending=null;cancellation=null;
+            FlatGenerationProgress.End();
             if(old==null)return;old.Cancel();
             if(task==null){old.Dispose();return;}
             task.ContinueWith(t=>{if(t.IsFaulted){var observed=t.Exception;}old.Dispose();},TaskScheduler.Default);
@@ -556,6 +579,7 @@ namespace Orbis.Flat
         {
             if(toolField?.value==SeaRouteToolName)ResetSeaRoute();
             CancelPending();cancellation=new CancellationTokenSource();var token=cancellation.Token;seedOnInstall=seed;
+            FlatGenerationProgress.Begin(text,FlatWorkerPolicy.GenerationWorkers);
             pending=Task.Run(async ()=>
             {
                 // A cancelled large build may still be unwinding a terrain or I/O pass.
@@ -565,6 +589,7 @@ namespace Orbis.Flat
                     token.ThrowIfCancellationRequested();
                     WorldData w=operation(token);
                     token.ThrowIfCancellationRequested();
+                    FlatGenerationProgress.Report(0.89f,"正在校验世界数据完整性与地形统计…");
                     FlatSave.Validate(w);
                     if(w.Facts==null)FlatTerrainAnalysis.Build(w,token,false);
                     return w;
@@ -743,6 +768,8 @@ namespace Orbis.Flat
             // Keep the provider active so Unity releases its native/GPU caches on destruction.
             // The shared lattice owns the visible terrain, and the provider's quad stays hidden.
             navObject.SetActive(true);globeObject.SetActive(true);
+            if(hudGlobeSpinLocked)navigation.SetGlobeSpinLocked(true,CalendarDay);
+            FlatGenerationProgress.End();
             selected=-1;editPickValid=false;activeNation=world.Nations.Count>0?0:-1;globeMode=true;lastClimatePeriod=(int)Math.Floor(world.Day/30);
             seedField.SetValueWithoutNotify(world.Seed);presetField.SetValueWithoutNotify(presetField.choices[(int)world.Preset]);
             int sizeIndex=Array.IndexOf(playerWidths,world.Width);
@@ -791,10 +818,11 @@ namespace Orbis.Flat
         }
         void Update()
         {
+            if(pending!=null&&!pending.IsCompleted)UpdateLoadingCover();
             if(pending!=null&&pending.IsCompleted)
             {
                 var completed=pending;pending=null;var source=cancellation;cancellation=null;
-                try{Install(completed.GetAwaiter().GetResult());}catch(OperationCanceledException){RecoverDemoIsolationOnAsyncAbort();SetStatus("已取消，保留原世界。");}catch(Exception e){RecoverDemoIsolationOnAsyncAbort();SetStatus("操作失败，保留原世界："+e.Message);Debug.LogException(e);}finally{source?.Dispose();}
+                try{Install(completed.GetAwaiter().GetResult());}catch(OperationCanceledException){FlatGenerationProgress.End();RecoverDemoIsolationOnAsyncAbort();SetStatus("已取消，保留原世界。");}catch(Exception e){FlatGenerationProgress.End();RecoverDemoIsolationOnAsyncAbort();SetStatus("操作失败，保留原世界："+e.Message);Debug.LogException(e);}finally{source?.Dispose();}
             }
             TickStagedInstall();
             if(World==null||!navigation)return;

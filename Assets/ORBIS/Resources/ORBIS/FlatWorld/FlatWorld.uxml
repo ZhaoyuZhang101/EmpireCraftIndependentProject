@@ -10,8 +10,14 @@
     <ui:VisualElement name="minimap" class="minimap"/>
    </ui:VisualElement>
    <ui:VisualElement name="loadingCover" class="loading-cover">
-    <ui:Label name="loadingTitle" text="正在准备世界…" class="loading-title"/>
-    <ui:Label name="loadingDetail" text="正在预热地形纹理、河网与地表着色器，就绪后自动进入完整画面。" class="loading-detail"/>
+    <ui:VisualElement name="loadingCard" class="loading-card">
+     <ui:Label name="loadingTitle" text="正在准备世界…" class="loading-title"/>
+     <ui:VisualElement name="loadingProgressTrack" class="loading-progress-track">
+      <ui:VisualElement name="loadingProgressFill" class="loading-progress-fill"/>
+     </ui:VisualElement>
+     <ui:Label name="loadingProgressMeta" text="0% · 多线程准备中…" class="loading-progress-meta"/>
+     <ui:Label name="loadingDetail" text="正在预热地形纹理、河网与地表着色器，就绪后自动进入完整画面。" class="loading-detail"/>
+    </ui:VisualElement>
    </ui:VisualElement>
   </ui:VisualElement>
   <ui:VisualElement class="header">

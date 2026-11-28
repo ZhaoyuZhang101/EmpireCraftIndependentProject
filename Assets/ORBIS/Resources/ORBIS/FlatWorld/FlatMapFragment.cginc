@@ -187,10 +187,15 @@
     #endif
     float inundatedWeight=saturate(waterMask-baseWaterMask);
     float landBed=field.r,landSurvey=0;
-    if(terrainView>.5)landSurvey=FlatEarthLandRelief(i.uv,1-baseWaterMask,landBed,terrainGradient);
+    if(terrainView>.5)
+    {
+     landSurvey=FlatEarthLandRelief(i.uv,1-baseWaterMask,landBed,terrainGradient);
+     if(landSurvey<.999)
+      FlatPolarRectifiedLand(i.uv,(1-baseWaterMask)*(1-landSurvey)*smoothstep(.05,.85,-field.g),landBed,terrainGradient);
+    }
     // Close views: gullies and ridges in the lighting slope (off unless _ErosionDetail > 0).
     if(terrainView>.5&&_ErosionDetail>0)
-     terrainGradient=FlatErosionGradient(cell,gridBed,terrainGradient,_PixelsPerTile,(1-waterMask)*smoothstep(.1,1.2,-field.g));
+     terrainGradient=FlatErosionGradient(cell,landBed,terrainGradient,_PixelsPerTile,(1-waterMask)*smoothstep(.1,1.2,-field.g));
     float polarIce=FlatPolarIceMask(i.uv,waterMask,0)*naturalView;
     float landSnow=FlatLandSnow(cell,_InfoTex)*(1-waterMask)*naturalView;
     float4 season=float4(1,1,0,.5);
@@ -350,8 +355,9 @@
     {
      float4 east=tex2D(_OwnerTex,uv+float2(_MapSize.z,0)),north=tex2D(_OwnerTex,uv+float2(0,_MapSize.w));
      float eastEdge=step(.002,abs(own.a-east.a)),northEdge=step(.002,abs(own.a-north.a));
-     float edgeWidth=min(.22,1/max(1,_PixelsPerTile));
-     float border=max(eastEdge*step(1-edgeWidth,f.x),northEdge*step(1-edgeWidth,f.y));
+     float2 pDx,pDy;FlatCellScreenDerivatives(cell,pDx,pDy);
+     float2 edgeWidth=clamp(1.25*sqrt(pDx*pDx+pDy*pDy),.002,.24);
+     float border=max(eastEdge*step(1-edgeWidth.x,f.x),northEdge*step(1-edgeWidth.y,f.y));
      col=lerp(col,own.rgb*illumination,.34*step(.001,own.a)*(1-waterMask*.8));
      col=lerp(col,FlatColor(float3(.87,.79,.57)),border*.70*step(.001,own.a));
     }

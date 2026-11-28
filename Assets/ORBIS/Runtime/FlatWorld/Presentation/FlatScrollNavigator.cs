@@ -19,9 +19,10 @@ namespace Orbis.Flat
         float distance=1+(float)PlanetScrollNavigationMath.HomeAltitude,morph,pixels=16,spin,zoom,targetZoom,zoomVelocity;
         Vector2 zoomScreen;bool zoomAnchor;Quaternion orbitRotation=Quaternion.Euler(18,0,0);
         PlanetVector zoomGroundAnchor;
-        double currentDay,lockDay;bool locked;Vector3 normal,east,north;Vector2 poles;int revision=-1;
+        double currentDay,lockDay;bool locked,globeSpinLocked;float globeLockedSpin;Vector3 normal,east,north;Vector2 poles;int revision=-1;
         PlanetLocation[] route=Array.Empty<PlanetLocation>();bool seaRoute;
         public IReadOnlyList<PlanetLocation> RoutePoints => route;
+        public bool GlobeSpinLocked => globeSpinLocked;
         const int Rings=128,Sectors=256;Vector2[] lattice;int[] triangles;
         float foldHeightWeight;
         readonly FlatPlantHeightCache plantHeights=new FlatPlantHeightCache();
@@ -95,6 +96,28 @@ namespace Orbis.Flat
         static Vector3 V(PlanetVector p)=>new Vector3((float)p.X,(float)p.Y,(float)p.Z);
         static Vector3 Reflect(Vector3 p){p.z=-p.z;return p;}
         Quaternion Spin=>Quaternion.AngleAxis(spin*Mathf.Rad2Deg,Vector3.up);
+        float TargetSpin(double day)=>globeSpinLocked?globeLockedSpin:(float)(FlatSolarClock.Phase(day)*Tau);
+        public void SetGlobeSpinLocked(bool value,double day)
+        {
+            if(globeSpinLocked==value)return;
+            if(value)
+            {
+                globeLockedSpin=spin;
+                globeSpinLocked=true;
+            }
+            else
+            {
+                float liveSpin=(float)(FlatSolarClock.Phase(day)*Tau);
+                if(!locked&&!IsFlat&&!atlasMode)
+                    orbitRotation=Quaternion.AngleAxis((liveSpin-spin)*Mathf.Rad2Deg,Vector3.up)*orbitRotation;
+                globeSpinLocked=false;
+            }
+            if(world!=null&&viewCamera)
+            {
+                Tick(0,day);
+                SyncMaterials();
+            }
+        }
         public void Initialize(WorldData data,Camera target,FlatMapRenderer renderer)
         {
             world=data;viewCamera=target;maps=renderer;projection=new PlanetLocalProjection(new PlanetLocation(0,0));
@@ -136,7 +159,7 @@ namespace Orbis.Flat
             if(nextMorph>0&&!locked)Capture(viewCamera.pixelRect.center,day);
             morph=nextMorph;
             var previousSpin=Spin;
-            spin=(float)(FlatSolarClock.Phase(locked?lockDay+(day-lockDay)*(1-morph)*(1-morph):day)*Tau);
+            spin=globeSpinLocked?globeLockedSpin:(float)(FlatSolarClock.Phase(locked?lockDay+(day-lockDay)*(1-morph)*(1-morph):day)*Tau);
             // While unfolding/folding, both camera endpoints belong to the same geographic
             // frame. Release this transport at the globe endpoint so idle cameras stay free.
             if(locked)orbitRotation=Spin*Quaternion.Inverse(previousSpin)*orbitRotation;
@@ -340,7 +363,7 @@ namespace Orbis.Flat
                 var center=atlas.CenterTile;
                 SetStrategicSurface(false);
                 projection=new PlanetLocalProjection(PlanetCoordinateSystem.FromMapUV(center.x/world.Width,center.y/world.Height));
-                locked=false;lockDay=day;spin=(float)(FlatSolarClock.Phase(day)*Tau);Frame();
+                locked=false;lockDay=day;spin=TargetSpin(day);Frame();
                 zoom=ZoomFor(HomeAltitude);zoomVelocity=0;
             }
             orbitRotation=Quaternion.LookRotation(-normal,north);zoomAnchor=false;targetZoom=ZoomFor(HomeAltitude);Tick(0,day);
@@ -349,14 +372,14 @@ namespace Orbis.Flat
         {
             OpenStrategic(day);
         }
-        public void Home(double day){GoGlobe(day);orbitRotation=Quaternion.Euler(18,0,0);Tick(0,day);}
+        public void Home(double day){GoGlobe(day);if(!globeSpinLocked)orbitRotation=Quaternion.Euler(18,0,0);Tick(0,day);}
         public void Recenter(PlanetLocation location,double day)
         {
             if(atlasMode){atlasEnterPending=false;atlas.Recenter(location,day);return;}
             StopZoom();
             projection=new PlanetLocalProjection(location);
             lockDay=day;locked=!IsGlobe;
-            spin=(float)(FlatSolarClock.Phase(day)*Tau);
+            spin=TargetSpin(day);
             Frame();
             orbitRotation=Quaternion.LookRotation(-normal,north);
             Tick(0,day);
