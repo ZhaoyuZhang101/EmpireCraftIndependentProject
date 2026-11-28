@@ -66,7 +66,7 @@ namespace EmpireCraft.EditorTools
             return null;
         }
 
-        static int stage, waitFrames, failures, unityErrors;
+        static int stage, waitFrames, lastFrame = -1, failures, unityErrors;
         static double playStartedAt = -1;
         static readonly List<string> lines = new List<string>();
         static RenderTexture uiTarget;
@@ -97,6 +97,8 @@ namespace EmpireCraft.EditorTools
             if (!hookInstalled) { Application.logMessageReceived += OnLog; hookInstalled = true; }
 
             if (!EditorApplication.isPlaying) return;
+            if (Time.frameCount == lastFrame) return;
+            lastFrame = Time.frameCount;
             if (playStartedAt < 0) playStartedAt = EditorApplication.timeSinceStartup;
             double elapsed = EditorApplication.timeSinceStartup - playStartedAt;
             if (elapsed > 600) { Finish(outDir, 3); return; }
@@ -126,9 +128,9 @@ namespace EmpireCraft.EditorTools
                         Check(wiki != null, "NationWikiWindow opened from FlatWorldApp.OpenNationWiki");
                         wiki.SetTraditional(false);
                         var cards = wiki.Root.Query(className: "ec-wiki-icard").ToList();
-                        var ctabs = wiki.Root.Query(className: "ec-wiki-ctab").ToList();
-                        Check(cards.Count >= 4, $"World index rendered polity cards (count={cards.Count})");
-                        Check(ctabs.Count >= 2, $"Culture filter bar rendered tabs (count={ctabs.Count})");
+                        var ctabs = wiki.Root.Query(className: "ec-arc-mi").ToList();
+                        Check(cards.Count >= 4, $"World index rendered Lacquer 2-col polity cards (count={cards.Count})");
+                        Check(ctabs.Count >= 2, $"Left rail rendered Lacquer culture menu items (count={ctabs.Count})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "01_wiki_index.png"));
 
                         // Open hero polity article in Simplified Chinese
@@ -141,14 +143,19 @@ namespace EmpireCraft.EditorTools
                     {
                         if (--waitFrames > 0) return;
                         var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
-                        var h1 = wiki.Root.Q<Label>(className: "ec-wiki-h1");
+                        var h1 = wiki.Root.Q<Label>(className: "ec-phead-t");
                         var toc = wiki.Root.Q("ecWikiToc");
                         var infobox = wiki.Root.Q("ecWikiInfobox");
                         var succLinks = wiki.Root.Query(className: "ec-wiki-succ-item").ToList();
-                        Check(h1 != null && !string.IsNullOrEmpty(h1.text), $"Simplified article title rendered ('{h1?.text}')");
+                        var railTocs = wiki.Root.Q(className: "ec-wiki-rail")?.Query(className: "ec-arc-mi").ToList();
+                        var evTags = wiki.Root.Query<Label>(className: "ec-wiki-evtag").ToList();
+                        Check(h1 != null && !string.IsNullOrEmpty(h1.text), $"Lacquer PageHead article title rendered ('{h1?.text}')");
                         Check(toc != null && wiki.RegisteredChapterIds.Count == 13, $"Clickable 2-column TOC registered all 13 chapters (actual={wiki.RegisteredChapterIds.Count})");
-                        Check(infobox != null && infobox.worldBound.width >= 280f, $"Right Infobox rendered cleanly (width={infobox?.worldBound.width:F0}px)");
-                        Check(succLinks.Count >= 1, $"Dynastic predecessor/successor strip rendered (links={succLinks.Count})");
+                        Check(railTocs != null && railTocs.Count >= 13, $"Sticky left-rail 13-chapter menu rendered (count={railTocs?.Count})");
+                        Check(evTags.Any(l => l.text != null && l.text.Contains("时期 - 第 ")),
+                            $"History section uses '君主时期 - 第 X 年' format (sample='{evTags.FirstOrDefault()?.text}')");
+                        Check(infobox != null && infobox.worldBound.width >= 260f, $"Right Lacquer Infobox rendered cleanly (width={infobox?.worldBound.width:F0}px)");
+                        Check(succLinks.Count >= 1, $"Dynastic predecessor/successor banner rendered (links={succLinks.Count})");
                         Check(wiki.Root.worldBound.width <= Width, $"Wiki window fits inside 1440px viewport (width={wiki.Root.worldBound.width:F0})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "02_wiki_article_simp.png"));
 
@@ -163,17 +170,20 @@ namespace EmpireCraft.EditorTools
                         if (--waitFrames > 0) return;
                         var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
                         var titleLbl = wiki.Root.Q<Label>(className: "ec-win-title");
-                        var tocTitle = wiki.Root.Q<Label>(className: "ec-wiki-toc-title");
-                        var sec4 = wiki.Root.Q("ecWikiSec_territory")?.Q<Label>(className: "ec-wiki-h2");
+                        var tocTitle = wiki.Root.Q("ecWikiToc")?.Q<Label>(className: "ec-ch-title");
+                        var sec4 = wiki.Root.Q("ecWikiSec_territory")?.Q<Label>(className: "ec-ch-title");
+                        var evTags = wiki.Root.Query<Label>(className: "ec-wiki-evtag").ToList();
                         Check(wiki.IsTraditional && titleLbl != null && titleLbl.text.Contains("萬國史館"),
                             $"Live Traditional toggle converted window title ('{titleLbl?.text}')");
                         Check(tocTitle != null && tocTitle.text == "目錄",
                             $"Live Traditional toggle converted TOC header ('{tocTitle?.text}')");
-                        Check(sec4 != null && sec4.text == "疆域與行政區劃",
+                        Check(sec4 != null && sec4.text.Contains("疆域與行政區劃"),
                             $"Live Traditional toggle converted Section 4 heading ('{sec4?.text}')");
+                        Check(evTags.Any(l => l.text != null && l.text.Contains("時期 - 第 ")),
+                            $"Live Traditional toggle converted monarch-period history tags ('{evTags.FirstOrDefault()?.text}')");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "03_wiki_article_trad.png"));
 
-                        // Switch back to Simplified & jump via clickable TOC to Section 4 (疆域与行政区划)
+                        // Switch back to Simplified & scroll to Ch 1 History (君主时期 - 年份) to capture dedicated shot
                         wiki.SetTraditional(false);
                         stage = 4; waitFrames = 5;
                         break;
@@ -183,11 +193,21 @@ namespace EmpireCraft.EditorTools
                     {
                         if (--waitFrames > 0) return;
                         var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
-                        // Pick the Peak ("最大疆域") milestone if available
+                        wiki.JumpToChapter("history", immediate: true);
+                        stage = 41; waitFrames = 5;
+                        break;
+                    }
+
+                    case 41:
+                    {
+                        if (--waitFrames > 0) return;
+                        var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "09_wiki_history_monarch_periods.png"));
+                        // Pick the Peak ("最大疆域") milestone & verify in-place switch + timelapse toggle
                         var art = ChronicleCompiler.BuildArticle(core, heroPolityId, false);
                         int peakIdx = art.Milestones.FindIndex(m => m.Key == "peak");
                         if (peakIdx >= 0) wiki.SelectMilestone(peakIdx);
-                        stage = 5; waitFrames = 5;
+                        stage = 5; waitFrames = 4;
                         break;
                     }
 
@@ -207,10 +227,11 @@ namespace EmpireCraft.EditorTools
                         var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
                         var backBtn = wiki.Root.Q(className: "ec-wiki-totoc");
                         var sec4 = wiki.Root.Q("ecWikiSec_territory");
-                        var scroll = wiki.Root.Q<ScrollView>(className: "ec-wiki-scroll");
+                        var scroll = wiki.Root.Q<ScrollView>(className: "ec-wiki-main");
                         var secMap = Get<HistoricalMapView>(wiki, "sectionMap");
                         var mapTex = secMap != null ? Get<Texture2D>(secMap, "texture") : null;
                         Check(wiki.CurrentScrollY > 250f, $"TOC jump scrolled directly to Section 4 (scrollY={wiki.CurrentScrollY:F0}px)");
+                        Check(wiki.ActiveChapterId == "territory", $"Sticky left-rail scroll-spy synced active chapter ('{wiki.ActiveChapterId}')");
                         if (sec4 != null && scroll != null)
                             Check(Mathf.Abs(sec4.worldBound.y - scroll.contentViewport.worldBound.y) < 80f,
                                 $"Section 4 heading aligned near top of scroll viewport (secY={sec4.worldBound.y:F0}, vpY={scroll.contentViewport.worldBound.y:F0})");
@@ -221,23 +242,22 @@ namespace EmpireCraft.EditorTools
                                 $"Section 4 large map contained inside wiki frame (mapXMax={secMap.Root.worldBound.xMax:F0}, winXMax={wiki.Root.worldBound.xMax:F0})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "04_wiki_section4_map_peak.png"));
 
-                        // Switch to Present ("现在") + enable 对比增减 diff overlay
+                        // Verify timelapse playback toggles cleanly and in-place milestone/diff switching preserves scroll!
+                        float scrollBeforeSwitch = wiki.CurrentScrollY;
+                        wiki.TogglePlayback();
+                        Check(wiki.IsPlayingTimelapse, "Timelapse playback (▶ 演进) starts cleanly");
+                        wiki.TogglePlayback();
+                        Check(!wiki.IsPlayingTimelapse, "Timelapse playback stops cleanly");
+
                         var art = ChronicleCompiler.BuildArticle(core, heroPolityId, false);
                         int presentIdx = art.Milestones.FindIndex(m => m.Key == "present");
                         Check(art.Milestones.Count >= 3 && presentIdx >= 0,
                             $"Living empire exposes all 3 distinct milestones ({string.Join(", ", art.Milestones.Select(m => m.Label))})");
                         if (presentIdx >= 0) wiki.SelectMilestone(presentIdx);
                         wiki.SetDiffEnabled(true);
-                        stage = 7; waitFrames = 6;
-                        break;
-                    }
-
-                    case 7:
-                    {
-                        if (--waitFrames > 0) return;
-                        var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
-                        wiki.JumpToChapter("territory", immediate: true);
-                        stage = 8; waitFrames = 6;
+                        Check(Mathf.Abs(wiki.CurrentScrollY - scrollBeforeSwitch) < 2f,
+                            $"In-place milestone & diff switching preserved scroll without rebuild jump (before={scrollBeforeSwitch:F0}, after={wiki.CurrentScrollY:F0})");
+                        stage = 8; waitFrames = 5;
                         break;
                     }
 
@@ -250,7 +270,7 @@ namespace EmpireCraft.EditorTools
 
                         // Jump via TOC to Section 12 (皇帝年表)
                         wiki.SetDiffEnabled(false);
-                        stage = 9; waitFrames = 5;
+                        stage = 9; waitFrames = 4;
                         break;
                     }
 
@@ -269,15 +289,18 @@ namespace EmpireCraft.EditorTools
                         if (--waitFrames > 0) return;
                         var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
                         var tbl = wiki.Root.Q("ecWikiEmperorTable");
-                        var scroll = wiki.Root.Q<ScrollView>(className: "ec-wiki-scroll");
+                        var scroll = wiki.Root.Q<ScrollView>(className: "ec-wiki-main");
                         var rows = tbl != null ? tbl.Query(className: "ec-wiki-erow").ToList() : new List<VisualElement>();
                         var abnormals = tbl != null ? tbl.Query(className: "ec-wiki-abnormal").ToList() : new List<VisualElement>();
                         Check(rows.Count >= 5, $"6-column Emperor Chronicle Table rendered header + monarchs (rows={rows.Count})");
-                        Check(abnormals.Count >= 1, $"Abnormal accession highlighted in crimson red (count={abnormals.Count})");
+                        Check(abnormals.Count >= 1, $"Abnormal accession highlighted in red #ff8a72 (count={abnormals.Count})");
                         if (tbl != null && scroll != null)
                             Check(tbl.worldBound.y >= scroll.contentViewport.worldBound.y - 20f && tbl.worldBound.y < scroll.contentViewport.worldBound.yMax - 80f,
                                 $"Emperor table clearly visible inside scroll viewport (tblY={tbl.worldBound.y:F0}, vpY={scroll.contentViewport.worldBound.y:F0}..{scroll.contentViewport.worldBound.yMax:F0})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "06_wiki_emperor_table.png"));
+
+                        // Verify JumpToPeriod from Emperor Table jumps cleanly back to that monarch's period in Ch 1!
+                        Check(wiki.JumpToPeriod("ruler_4", immediate: true), "JumpToPeriod('ruler_4') from Emperor Table succeeded");
 
                         // Navigate to the fallen dynasty and inspect its non-empty 灭亡前 territory map!
                         wiki.OpenArticle(fallenPolityId);

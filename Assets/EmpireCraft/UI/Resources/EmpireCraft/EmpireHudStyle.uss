@@ -571,245 +571,237 @@
 
 /* ===================================================================================
    万国史馆 Wikipedia-style Nation History Chronicle & Historical Territory Map
+   Strictly follows docs/design/ui-style.md (漆器朱 pixel style):
+     - Hard pixel edges (border-radius: 0), 4/8/12 spacing grid, 12/16/24 bitmap sizes,
+       no bold/italic, Lacquer nine-slice frames/buttons/badges/banners/wells,
+       single-level frames (card -> dark ec-list well), right-aligned figures,
+       red (#ff8a72) for alarms only, orange (#f0a050) for card verdicts.
    =================================================================================== */
-.ec-wiki-win { width: 1040px; height: 740px; top: 44px; padding: 8px; }
+.ec-wiki-win { width: 1120px; height: 760px; top: 44px; padding: 8px; }
+.ec-win-fwd { position: absolute; left: 74px; top: 2px; height: 30px; flex-direction: row; align-items: center; padding: 2px 8px; }
 .ec-win-script {
     position: absolute; right: 84px; top: 2px; height: 30px; min-width: 54px;
     align-items: center; justify-content: center; padding: 2px 8px;
 }
-.ec-wiki-cbar {
-    flex-direction: row; flex-wrap: wrap; align-items: center; flex-shrink: 0;
-    padding: 5px 8px 4px 8px; background-color: var(--ec-ins);
-    border-bottom-width: 1px; border-bottom-color: var(--ec-line);
+.theme-lacquer .ec-win-fwd, .theme-lacquer .ec-win-script, .theme-lacquer .ec-wiki-totoc {
+    background-image: resource("EmpireCraft/Frames/Lacquer/btn");
+    -unity-slice-left: 4; -unity-slice-right: 4; -unity-slice-top: 4; -unity-slice-bottom: 6; -unity-slice-type: sliced;
+    border-width: 0; background-color: rgba(0, 0, 0, 0);
 }
-.ec-wiki-ctab {
-    flex-direction: row; align-items: center; height: 24px; padding: 0 9px; margin: 0 4px 2px 0;
-    border-width: 1px; border-color: var(--ec-line); border-radius: 12px; background-color: var(--ec-page);
-}
-.ec-wiki-ctab:hover { border-color: var(--ec-gold); }
-.ec-wiki-ctab.ec-active { border-color: var(--ec-cyan); background-color: var(--ec-title); }
-.ec-wiki-ctab-t { color: var(--ec-sub); font-size: 12px; }
-.ec-wiki-ctab.ec-active > .ec-wiki-ctab-t { color: var(--ec-cyan); -unity-font-style: bold; }
-.ec-wiki-ctab-n { color: var(--ec-grey); font-size: 10px; margin-left: 4px; }
+.theme-lacquer .ec-win-fwd.ec-off { background-image: resource("EmpireCraft/Frames/Lacquer/btn_off"); opacity: 0.55; }
+.theme-lacquer .ec-wiki-win .ec-wiki-rail { width: 220px; flex-shrink: 0; margin-right: 8px; }
+.ec-wiki-rail { width: 220px; flex-shrink: 0; margin-right: 8px; }
+.ec-wiki-main { flex-grow: 1; min-width: 0; min-height: 0; }
+.ec-wiki-content { padding: 0 4px 56px 0; }
+.ec-wiki-win Label { margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; font-size: 12px; -unity-font-style: normal; }
+.ec-wiki-win .ec-kpi-n { font-size: 24px; }
+.ec-wiki-win .ec-phead-t { font-size: 16px; }
+.ec-wiki-win .ec-win-title { font-size: 16px; }
+.ec-wiki-win .ec-arc-id-name { font-size: 16px; }
 
-.ec-wiki-nav {
-    flex-direction: row; align-items: center; justify-content: space-between; flex-shrink: 0;
-    padding: 4px 10px; background-color: var(--ec-page);
-    border-bottom-width: 1px; border-bottom-color: var(--ec-line);
+/* Rail controls (search, filters, sticky TOC, quick actions) */
+.ec-wiki-rail-search { margin-bottom: 4px; }
+.ec-wiki-rail-search .unity-base-field__input {
+    background-color: var(--ec-ins); color: var(--ec-val); font-size: 12px;
+    border-width: 2px; border-color: rgb(12, 8, 7); min-height: 24px; padding: 2px 6px;
 }
-.ec-wiki-nav-l { flex-direction: row; align-items: center; }
-.ec-wiki-crumb { padding: 2px 8px; margin-right: 6px; border-radius: 3px; }
-.ec-wiki-crumb:hover { background-color: var(--ec-title); }
+.ec-wiki-rail-btns { flex-direction: row; margin-bottom: 4px; }
+.ec-wiki-rail-btns > .ec-pbtn { flex-grow: 1; flex-basis: 0; margin-right: 4px; }
+.ec-wiki-rail-chips { flex-direction: row; margin-bottom: 4px; }
+.ec-wiki-rail-chips > .ec-arc-chip { flex-grow: 1; flex-basis: 0; margin-left: 0; margin-right: 4px; align-items: center; }
+
+/* Toolbar, breadcrumbs, succession banner */
+.ec-wiki-bar { flex-direction: row; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.ec-wiki-bar > .ec-arc-chip { margin-left: 0; margin-right: 4px; margin-bottom: 4px; }
+.ec-banner {
+    flex-direction: row; align-items: center; min-height: 26px; padding: 3px 10px; margin: 4px 0 6px 0;
+    background-color: var(--ec-title); border-width: 2px; border-color: rgb(12, 8, 7);
+}
+.theme-lacquer .ec-banner {
+    background-image: resource("EmpireCraft/Frames/Lacquer/banner");
+    -unity-slice-left: 4; -unity-slice-right: 4; -unity-slice-top: 4; -unity-slice-bottom: 4; -unity-slice-type: sliced;
+    border-width: 0; background-color: rgba(0, 0, 0, 0);
+}
+.theme-lacquer .ec-banner.ec-banner-warn { background-image: resource("EmpireCraft/Frames/Lacquer/banner_r"); }
+.ec-banner > .ec-icon { margin-right: 6px; }
+.ec-banner-t { color: var(--ec-gold); font-size: 12px; }
+.ec-banner-n { color: var(--ec-sub); font-size: 12px; margin-left: auto; }
+.ec-wiki-crumb { padding: 2px 6px; margin-right: 4px; background-color: var(--ec-ins); border-width: 1px; border-color: rgb(12, 8, 7); }
+.ec-wiki-crumb:hover { border-color: var(--ec-gold); }
 .ec-wiki-crumb-t { color: var(--ec-gold); font-size: 12px; }
-.ec-wiki-chip {
-    height: 24px; padding: 0 9px; margin-right: 5px; justify-content: center;
-    border-width: 1px; border-color: var(--ec-line); border-radius: 3px; background-color: var(--ec-ins);
-}
-.ec-wiki-chip:hover { border-color: var(--ec-gold); }
-.ec-wiki-chip.ec-active { border-color: var(--ec-gold); background-color: var(--ec-title); }
-.ec-wiki-chip-t { color: var(--ec-sub); font-size: 11px; }
-.ec-wiki-chip.ec-active > .ec-wiki-chip-t { color: var(--ec-gold); }
-.ec-wiki-search-l { color: var(--ec-grey); font-size: 12px; margin-left: auto; margin-right: 6px; }
-.ec-wiki-search { width: 170px; margin: 0; }
-.ec-wiki-search .unity-base-field__input { background-color: var(--ec-ins); color: var(--ec-val); border-color: var(--ec-line); min-height: 22px; padding: 1px 6px; }
-
-.ec-wiki-scroll { flex-grow: 1; min-height: 0; background-color: var(--ec-page); }
-.ec-wiki-content { padding: 14px 20px 64px 20px; }
-.ec-wiki-win Label { margin-top: 0; margin-bottom: 0; padding-top: 0; padding-bottom: 0; }
-
-/* Title, subtitle, dynastic succession bar */
-.ec-wiki-h1 { color: var(--ec-val); font-size: 26px; -unity-font-style: bold; margin-bottom: 2px; }
-.ec-wiki-sub { color: var(--ec-grey); font-size: 12px; margin-bottom: 10px; white-space: normal; }
 .ec-wiki-succ {
-    flex-direction: row; align-items: center; padding: 6px 12px; margin-bottom: 12px;
-    background-color: var(--ec-ins); border-width: 1px; border-color: var(--ec-line); border-radius: 3px;
+    flex-direction: row; align-items: center; padding: 4px 10px; margin-bottom: 8px;
+    background-color: var(--ec-ins); border-width: 2px; border-color: rgb(12, 8, 7);
 }
-.ec-wiki-succ-item { padding: 2px 4px; border-radius: 2px; }
-.ec-wiki-succ-item:hover { background-color: var(--ec-title); }
+.theme-lacquer .ec-wiki-succ {
+    background-image: resource("EmpireCraft/Frames/Lacquer/banner");
+    -unity-slice-left: 4; -unity-slice-right: 4; -unity-slice-top: 4; -unity-slice-bottom: 4; -unity-slice-type: sliced;
+    border-width: 0; background-color: rgba(0, 0, 0, 0);
+}
+.ec-wiki-succ-item { padding: 2px 6px; }
+.ec-wiki-succ-item:hover > .ec-wiki-succ-link { color: rgb(255, 243, 200); }
 .ec-wiki-succ-link { color: var(--ec-gold); font-size: 12px; }
 
-/* Two-column top layout */
-.ec-wiki-top { flex-direction: row; align-items: flex-start; margin-bottom: 10px; }
-.ec-wiki-maincol { flex-grow: 1; flex-basis: 0; min-width: 0; margin-right: 16px; }
-.ec-wiki-infocol { width: 318px; flex-shrink: 0; }
+/* Article dual-column top */
+.ec-wiki-top { flex-direction: row; align-items: flex-start; margin-bottom: 8px; }
+.ec-wiki-maincol { flex-grow: 1; flex-basis: 0; min-width: 0; margin-right: 8px; }
+.ec-wiki-infocol { width: 288px; flex-shrink: 0; }
 
-.ec-wiki-p { color: var(--ec-val); font-size: 13px; white-space: normal; margin-bottom: 8px; }
+.ec-wiki-p { color: var(--ec-val); font-size: 12px; white-space: normal; margin-bottom: 6px; }
 
-/* Clickable 2-column Table of Contents */
-.ec-wiki-toc {
-    background-color: var(--ec-ins); border-width: 1px; border-color: var(--ec-line); border-radius: 4px;
-    padding: 10px 14px; margin: 10px 0 14px 0; max-width: 365px;
-}
-.ec-wiki-toc-title { color: var(--ec-val); font-size: 13px; -unity-font-style: bold; margin-bottom: 6px; }
+/* In-article clickable 2-column TOC inside single dark well */
+.ec-wiki-toc { padding: 6px 8px; margin-top: 4px; }
 .ec-wiki-toc-cols { flex-direction: row; }
-.ec-wiki-toc-col { flex-grow: 1; flex-basis: 0; margin-right: 10px; }
-.ec-wiki-toc-item { padding: 2px 3px; border-radius: 2px; margin-bottom: 2px; }
+.ec-wiki-toc-col { flex-grow: 1; flex-basis: 0; margin-right: 8px; }
+.ec-wiki-toc-item { padding: 2px 4px; margin-bottom: 2px; }
 .ec-wiki-toc-item:hover { background-color: var(--ec-title); }
 .ec-wiki-toc-link { color: var(--ec-cyan); font-size: 12px; }
 .ec-wiki-toc-item:hover > .ec-wiki-toc-link { color: var(--ec-gold); }
 
-/* Right Infobox */
-.ec-wiki-infobox {
-    background-color: var(--ec-ins); border-width: 1px; border-color: var(--ec-line); border-radius: 4px;
-    padding: 10px;
-}
-.ec-wiki-ib-head {
-    background-color: var(--ec-title); padding: 6px 8px; margin-bottom: 10px;
-    border-radius: 2px; align-items: center; justify-content: center;
-}
-.ec-wiki-ib-title { color: var(--ec-val); font-size: 16px; -unity-font-style: bold; -unity-text-align: middle-center; }
-.ec-wiki-emblems { flex-direction: row; justify-content: space-around; margin-bottom: 10px; }
+/* Right Infobox (single card_gold frame) */
+.ec-wiki-infobox { margin-bottom: 0; }
+.ec-wiki-emblems { flex-direction: row; justify-content: space-around; margin: 4px 0 8px 0; }
 .ec-wiki-emblem { align-items: center; }
 .ec-wiki-flag {
-    width: 84px; height: 54px; border-width: 2px; border-color: var(--ec-gold); border-radius: 2px;
+    width: 84px; height: 52px; border-width: 2px; border-color: rgb(12, 8, 7);
+    border-top-color: rgba(255, 255, 255, 0.35); border-left-color: rgba(255, 255, 255, 0.35);
     align-items: center; justify-content: center;
 }
-.ec-wiki-flag-glyph { color: rgb(255, 240, 192); font-size: 16px; -unity-font-style: bold; text-shadow: 1px 1px 0 rgb(0, 0, 0); }
+.ec-wiki-flag-glyph { color: rgb(255, 243, 200); font-size: 16px; text-shadow: 1px 1px 0 rgb(0, 0, 0); }
 .ec-wiki-seal {
-    width: 54px; height: 54px; background-color: rgb(154, 42, 36); border-width: 2px; border-color: var(--ec-gold);
-    border-radius: 4px; align-items: center; justify-content: center;
+    width: 52px; height: 52px; background-color: rgb(148, 38, 32);
+    border-width: 2px; border-color: rgb(12, 8, 7);
+    border-top-color: rgb(214, 172, 78); border-left-color: rgb(214, 172, 78);
+    align-items: center; justify-content: center;
 }
-.ec-wiki-seal-text { color: rgb(252, 232, 184); font-size: 12px; -unity-font-style: bold; -unity-text-align: middle-center; white-space: normal; }
-.ec-wiki-emblem-cap { color: var(--ec-grey); font-size: 11px; margin-top: 3px; }
+.ec-wiki-seal-text { color: rgb(255, 243, 200); font-size: 12px; -unity-text-align: middle-center; white-space: normal; }
+.ec-wiki-emblem-cap { color: var(--ec-grey); font-size: 12px; margin-top: 4px; }
 
-/* Infobox & Section Facts Table */
-.ec-wiki-facts { margin-top: 8px; border-top-width: 1px; border-color: var(--ec-line); }
-.ec-wiki-tbl { background-color: var(--ec-ins); border-width: 1px; border-color: var(--ec-line); border-radius: 3px; margin-bottom: 8px; }
-.ec-wiki-frow { flex-direction: row; align-items: center; padding: 4px 8px; min-height: 24px; }
-.ec-wiki-frow.ec-alt { background-color: rgba(255, 255, 255, 0.03); }
-.ec-wiki-fkey { color: var(--ec-grey); font-size: 12px; width: 92px; flex-shrink: 0; }
-.ec-wiki-fval { color: var(--ec-val); font-size: 12px; flex-grow: 1; white-space: normal; }
-.ec-wiki-fval-link { color: var(--ec-cyan); font-size: 12px; border-bottom-width: 1px; border-bottom-color: var(--ec-cyan); }
+/* Fact rows (strictly right-aligned values per ui-style.md §1.8) */
+.ec-wiki-frow { flex-direction: row; align-items: center; padding: 3px 6px; min-height: 22px; }
+.ec-wiki-frow.ec-alt { background-color: rgb(29, 22, 19); }
+.ec-wiki-fkey { color: var(--ec-grey); font-size: 12px; width: 80px; flex-shrink: 0; }
+.ec-wiki-fval { color: var(--ec-val); font-size: 12px; flex-grow: 1; white-space: normal; -unity-text-align: middle-right; }
+.ec-wiki-fval-link { color: var(--ec-cyan); font-size: 12px; margin-left: auto; -unity-text-align: middle-right; }
+.ec-click:hover > .ec-wiki-fval-link { color: var(--ec-gold); }
 
-/* Historical Territory Change Map Widget */
-.ec-wiki-mtabs { flex-direction: row; flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
-.ec-wiki-mtab {
-    height: 24px; padding: 0 10px; margin: 0 5px 3px 0; justify-content: center;
-    border-width: 1px; border-color: var(--ec-line); border-radius: 12px; background-color: var(--ec-page);
-}
-.ec-wiki-mtab:hover { border-color: var(--ec-gold); }
-.ec-wiki-mtab.ec-active { border-color: var(--ec-cyan); background-color: rgb(28, 56, 68); }
-.ec-wiki-mtab-diff { margin-left: auto; }
-.ec-wiki-mtab-t { color: var(--ec-sub); font-size: 11px; }
-.ec-wiki-mtab.ec-active > .ec-wiki-mtab-t { color: var(--ec-cyan); -unity-font-style: bold; }
+/* Historical Territory Change Map Widget (hard pixel border #0c0807) */
+.ec-wiki-mtabs { flex-direction: row; flex-wrap: wrap; align-items: center; margin-bottom: 4px; }
+.ec-wiki-mtabs > .ec-arc-chip { margin-left: 0; margin-right: 4px; margin-bottom: 4px; height: 24px; }
+.ec-wiki-mtabs-r { margin-left: auto; flex-direction: row; align-items: center; }
+.ec-wiki-mtabs-r > .ec-arc-chip { margin-left: 4px; margin-right: 0; margin-bottom: 4px; height: 24px; }
 
 .ec-wmap {
     position: relative; background-color: rgb(18, 28, 38);
-    border-width: 1px; border-color: var(--ec-line); border-radius: 3px;
-    overflow: hidden; margin-bottom: 6px; flex-shrink: 0;
+    border-width: 2px; border-color: rgb(12, 8, 7);
+    overflow: hidden; margin-bottom: 4px; flex-shrink: 0; align-self: center;
 }
 .ec-wmap-canvas { position: absolute; left: 0; right: 0; top: 0; bottom: 0; -unity-background-scale-mode: stretch-to-fill; }
-.ec-wmap-star { position: absolute; translate: -50% -50%; width: 18px; height: 18px; align-items: center; justify-content: center; }
-.ec-wmap-star-t { color: rgb(248, 214, 92); font-size: 15px; text-shadow: 1px 1px 0 rgb(0, 0, 0); }
+.ec-wmap-star { position: absolute; translate: -50% -50%; width: 16px; height: 16px; align-items: center; justify-content: center; }
+.ec-wmap-star-t { color: rgb(246, 212, 138); font-size: 16px; text-shadow: 1px 1px 0 rgb(0, 0, 0); }
 .ec-wmap-tip {
     position: absolute; flex-direction: row; align-items: center;
-    padding: 3px 8px; background-color: rgba(12, 18, 24, 0.94);
-    border-width: 1px; border-color: var(--ec-gold); border-radius: 3px;
+    padding: 3px 8px; background-color: rgb(17, 12, 11);
+    border-width: 2px; border-color: rgb(214, 172, 78);
 }
-.ec-wmap-tip-name { color: var(--ec-val); font-size: 12px; -unity-font-style: bold; margin-right: 6px; }
-.ec-wmap-tip-role { color: var(--ec-sub); font-size: 11px; }
+.ec-wmap-tip-name { color: var(--ec-gold); font-size: 12px; margin-right: 6px; }
+.ec-wmap-tip-role { color: var(--ec-sub); font-size: 12px; }
 
 .ec-wiki-mleg { flex-direction: row; flex-wrap: wrap; align-items: center; margin-bottom: 4px; }
-.ec-wiki-mleg-i { flex-direction: row; align-items: center; margin: 0 9px 3px 0; }
-.ec-wiki-mleg-sw { width: 10px; height: 10px; border-width: 1px; border-color: rgb(10, 14, 18); margin-right: 4px; flex-shrink: 0; }
+.ec-wiki-mleg-i { flex-direction: row; align-items: center; margin: 0 8px 2px 0; }
+.ec-wiki-mleg-sw { width: 8px; height: 8px; border-width: 1px; border-color: rgb(12, 8, 7); margin-right: 4px; flex-shrink: 0; }
 .ec-wiki-mleg-hatch { border-color: rgb(170, 232, 198); }
-.ec-wiki-mleg-star { color: rgb(248, 214, 92); font-size: 11px; }
-.ec-wiki-mleg-t { color: var(--ec-grey); font-size: 11px; }
-.ec-wiki-mapcap { color: var(--ec-sub); font-size: 11px; margin-bottom: 6px; }
+.ec-wiki-mleg-star { color: rgb(246, 212, 138); font-size: 12px; }
+.ec-wiki-mleg-t { color: var(--ec-sub); font-size: 12px; }
+.ec-wiki-mapcap { color: var(--ec-cyan); font-size: 12px; margin-bottom: 4px; }
 
-/* Sections, Eras, Wars, Emperor Table */
-.ec-wiki-sec { margin-top: 14px; padding: 4px 2px; border-radius: 3px; }
-.ec-wiki-sec.ec-wiki-flash { background-color: rgba(233, 200, 120, 0.14); }
-.ec-wiki-h2-row { border-bottom-width: 1px; border-bottom-color: var(--ec-line); padding-bottom: 4px; margin-bottom: 8px; }
-.ec-wiki-h2 { color: var(--ec-val); font-size: 18px; -unity-font-style: bold; }
+/* Sections, Monarch-Period History Blocks, Wars, 6-Col Emperor Table */
+.ec-wiki-sec { margin-bottom: 8px; }
+.ec-wiki-sec-q { color: var(--ec-sub); font-size: 12px; white-space: normal; margin-bottom: 6px; }
+.ec-wiki-sec.ec-wiki-flash { background-image: resource("EmpireCraft/Frames/Lacquer/card_gold"); }
 
-.ec-wiki-era-hd { flex-direction: row; align-items: center; margin: 6px 0 4px 0; }
-.ec-wiki-era-title { color: var(--ec-gold); font-size: 13px; -unity-font-style: bold; margin-right: 8px; }
-.ec-wiki-era-years { color: var(--ec-grey); font-size: 11px; }
-
-.ec-wiki-bullet {
-    border-left-width: 2px; border-left-color: var(--ec-line);
-    padding: 3px 8px; margin: 0 0 4px 2px;
+.ec-wiki-era { margin-bottom: 8px; }
+.ec-wiki-era-hd {
+    flex-direction: row; align-items: center; min-height: 26px; padding: 3px 8px; margin-bottom: 2px;
+    background-color: var(--ec-title); border-width: 2px; border-color: rgb(12, 8, 7);
 }
-.ec-wiki-bullet.ec-click:hover { border-left-color: var(--ec-gold); background-color: var(--ec-ins); }
-.ec-wiki-bullet-t { color: var(--ec-sub); font-size: 12px; white-space: normal; }
-
-.ec-wiki-war {
-    border-left-width: 2px; border-left-color: var(--ec-gold);
-    background-color: var(--ec-ins); padding: 6px 10px; margin-bottom: 6px; border-radius: 2px;
+.theme-lacquer .ec-wiki-era-hd {
+    background-image: resource("EmpireCraft/Frames/Lacquer/banner");
+    -unity-slice-left: 4; -unity-slice-right: 4; -unity-slice-top: 4; -unity-slice-bottom: 4; -unity-slice-type: sliced;
+    border-width: 0; background-color: rgba(0, 0, 0, 0);
 }
+.theme-lacquer .ec-wiki-era-hd.ec-wiki-era-warn {
+    background-image: resource("EmpireCraft/Frames/Lacquer/banner_r");
+}
+.ec-wiki-era-arrow { color: var(--ec-gold); font-size: 12px; width: 14px; flex-shrink: 0; }
+.ec-wiki-era-title { color: var(--ec-gold); font-size: 12px; margin-right: 6px; }
+.ec-wiki-era-years { color: var(--ec-sub); font-size: 12px; margin-left: auto; -unity-text-align: middle-right; }
+
+.ec-wiki-evrow { flex-direction: row; align-items: flex-start; padding: 3px 8px; min-height: 22px; }
+.ec-wiki-evrow.ec-alt { background-color: rgb(29, 22, 19); }
+.ec-wiki-evrow.ec-click:hover { background-color: var(--ec-title); }
+.ec-wiki-evtag { color: var(--ec-gold); font-size: 12px; width: 148px; flex-shrink: 0; margin-right: 8px; white-space: normal; }
+.ec-wiki-evtag-year { color: var(--ec-cyan); }
+.ec-wiki-evtext { color: var(--ec-val); font-size: 12px; flex-grow: 1; white-space: normal; }
+
+.ec-wiki-war { padding: 6px 8px; border-bottom-width: 1px; border-bottom-color: rgb(12, 8, 7); }
+.ec-wiki-war.ec-alt { background-color: rgb(29, 22, 19); }
 .ec-wiki-war-top { flex-direction: row; flex-wrap: wrap; align-items: center; margin-bottom: 2px; }
-.ec-wiki-war-title { color: var(--ec-val); font-size: 13px; -unity-font-style: bold; }
-.ec-wiki-war-body { color: var(--ec-sub); font-size: 12px; white-space: normal; }
-.ec-wiki-more { margin-top: 3px; align-self: flex-start; }
-.ec-wiki-more-t { color: var(--ec-gold); font-size: 11px; }
-.ec-wiki-war-detail { color: var(--ec-grey); font-size: 11px; white-space: normal; margin-top: 4px; padding-top: 4px; border-top-width: 1px; border-top-color: var(--ec-line); }
-.ec-wiki-dotted-link { color: var(--ec-val); font-size: 13px; border-bottom-width: 1px; border-bottom-color: var(--ec-grey); }
-.ec-click:hover > .ec-wiki-dotted-link { color: var(--ec-gold); border-bottom-color: var(--ec-gold); }
+.ec-wiki-war-title { color: var(--ec-gold); font-size: 12px; margin-right: 6px; }
+.ec-wiki-war-body { color: var(--ec-val); font-size: 12px; white-space: normal; }
+.ec-wiki-more { margin-top: 4px; align-self: flex-start; }
+.ec-wiki-more-t { color: var(--ec-cyan); font-size: 12px; }
+.ec-wiki-war-detail { color: var(--ec-sub); font-size: 12px; white-space: normal; margin-top: 4px; padding-top: 4px; border-top-width: 1px; border-top-color: var(--ec-line); }
+.ec-wiki-dotted-link { color: var(--ec-cyan); font-size: 12px; }
+.ec-click:hover > .ec-wiki-dotted-link { color: var(--ec-gold); }
 
-/* 6-Column Emperor Chronicle Table (Screenshot 3) */
-.ec-wiki-etbl { background-color: var(--ec-ins); border-width: 1px; border-color: var(--ec-line); border-radius: 3px; padding: 2px 0; }
-.ec-wiki-erow {
-    flex-direction: row; align-items: center; padding: 6px 12px;
-    border-bottom-width: 1px; border-bottom-color: rgba(255, 255, 255, 0.05);
-}
-.ec-wiki-ehd { background-color: var(--ec-title); padding: 5px 12px; }
-.ec-wiki-ehd Label { color: var(--ec-grey); font-size: 11px; }
-.ec-wiki-ec-num { width: 42px; color: var(--ec-grey); font-size: 12px; flex-shrink: 0; }
-.ec-wiki-ec-name { flex-grow: 2; flex-basis: 0; align-items: center; justify-content: center; -unity-text-align: middle-center; }
-.ec-wiki-ename { color: var(--ec-val); font-size: 13px; -unity-font-style: bold; }
-.ec-wiki-ec-reign { width: 110px; color: var(--ec-val); font-size: 12px; -unity-text-align: middle-center; flex-shrink: 0; }
-.ec-wiki-ec-yrs { width: 64px; color: var(--ec-sub); font-size: 12px; -unity-text-align: middle-center; flex-shrink: 0; }
-.ec-wiki-ec-acc { width: 140px; align-items: center; justify-content: center; -unity-text-align: middle-center; flex-shrink: 0; }
-.ec-wiki-ec-end { width: 110px; align-items: center; justify-content: center; -unity-text-align: middle-center; flex-shrink: 0; }
+/* 6-Column Emperor Chronicle Table (numbers right-aligned, names left-aligned per §1.8) */
+.ec-wiki-erow { flex-direction: row; align-items: center; padding: 5px 8px; min-height: 28px; }
+.ec-wiki-erow.ec-alt { background-color: rgb(29, 22, 19); }
+.ec-wiki-ehd { background-color: var(--ec-title); padding: 4px 8px; min-height: 22px; }
+.ec-wiki-ehd Label { color: var(--ec-grey); font-size: 12px; }
+.ec-wiki-ec-num { width: 32px; color: var(--ec-grey); font-size: 12px; -unity-text-align: middle-right; margin-right: 8px; flex-shrink: 0; }
+.ec-wiki-ec-name { flex-grow: 2; flex-basis: 0; align-items: flex-start; justify-content: center; -unity-text-align: middle-left; }
+.ec-wiki-ec-act { width: 58px; align-items: flex-end; justify-content: center; margin-right: 6px; flex-shrink: 0; }
+.ec-wiki-ename { color: var(--ec-val); font-size: 12px; }
+.ec-wiki-ec-reign { width: 84px; color: var(--ec-val); font-size: 12px; -unity-text-align: middle-right; flex-shrink: 0; }
+.ec-wiki-ec-yrs { width: 44px; color: var(--ec-gold); font-size: 12px; -unity-text-align: middle-right; margin-right: 8px; flex-shrink: 0; }
+.ec-wiki-ec-acc { width: 124px; align-items: center; justify-content: center; -unity-text-align: middle-center; flex-shrink: 0; }
+.ec-wiki-ec-end { width: 92px; align-items: center; justify-content: center; -unity-text-align: middle-center; flex-shrink: 0; }
 .ec-wiki-ecell-main { color: var(--ec-val); font-size: 12px; -unity-text-align: middle-center; }
-.ec-wiki-abnormal { color: rgb(232, 86, 86); -unity-font-style: bold; }
-.ec-wiki-esub { color: var(--ec-grey); font-size: 11px; margin-top: 1px; -unity-text-align: middle-center; }
+.ec-wiki-abnormal { color: rgb(255, 138, 114); }
+.ec-wiki-esub { color: var(--ec-grey); font-size: 12px; margin-top: 1px; }
 
 /* Population Chart, Flag Foldout, Links, Index Grid, Back-to-TOC */
 .ec-wiki-popchart {
-    flex-direction: row; align-items: flex-end; height: 76px; padding: 8px 10px 4px 10px;
-    background-color: var(--ec-ins); border-width: 1px; border-color: var(--ec-line); border-radius: 3px; margin-bottom: 8px;
+    flex-direction: row; align-items: flex-end; height: 68px; padding: 8px 8px 4px 8px;
+    background-color: var(--ec-ins); border-width: 2px; border-color: rgb(12, 8, 7); margin-bottom: 6px;
 }
-.ec-wiki-popbar-col { flex-grow: 1; max-width: 34px; height: 100%; justify-content: flex-end; margin: 0 2px; }
-.ec-wiki-popbar { width: 100%; background-color: var(--ec-cyan); border-top-width: 2px; border-top-color: var(--ec-gold); }
+.ec-wiki-popbar-col { flex-grow: 1; max-width: 28px; height: 100%; justify-content: flex-end; margin: 0 2px; }
+.ec-wiki-popbar { width: 100%; background-color: rgb(127, 216, 234); border-top-width: 2px; border-top-color: rgb(246, 212, 138); }
 
-.ec-wiki-fold { padding: 4px 6px; margin: 4px 0; align-self: flex-start; border-radius: 3px; }
+.ec-wiki-fold { padding: 4px 6px; margin: 4px 0; align-self: flex-start; }
 .ec-wiki-fold:hover { background-color: var(--ec-title); }
 .ec-wiki-fold-t { color: var(--ec-gold); font-size: 12px; }
-.ec-wiki-flags-row { flex-direction: row; flex-wrap: wrap; padding: 4px 6px; }
-.ec-wiki-flag-hist { flex-direction: row; align-items: center; margin: 0 12px 6px 0; padding: 4px 8px; background-color: var(--ec-ins); border-width: 1px; border-color: var(--ec-line); border-radius: 3px; }
-.ec-wiki-flag-sm { width: 22px; height: 14px; border-width: 1px; border-color: var(--ec-gold); margin-right: 6px; }
-.ec-wiki-flag-hist-t { color: var(--ec-sub); font-size: 11px; }
+.ec-wiki-flags-row { flex-direction: row; flex-wrap: wrap; padding: 4px; }
+.ec-wiki-flag-hist { flex-direction: row; align-items: center; margin: 0 8px 4px 0; padding: 4px 8px; background-color: var(--ec-ins); border-width: 2px; border-color: rgb(12, 8, 7); }
+.ec-wiki-flag-sm { width: 20px; height: 14px; border-width: 1px; border-color: rgb(12, 8, 7); margin-right: 6px; }
+.ec-wiki-flag-hist-t { color: var(--ec-sub); font-size: 12px; }
 
 .ec-wiki-links { flex-direction: row; flex-wrap: wrap; }
-.ec-wiki-linkchip {
-    flex-direction: row; align-items: center; padding: 4px 10px; margin: 0 6px 6px 0;
-    background-color: var(--ec-ins); border-width: 1px; border-color: var(--ec-line); border-radius: 12px;
-}
-.ec-wiki-linkchip.ec-click:hover { border-color: var(--ec-gold); background-color: var(--ec-title); }
-.ec-wiki-swatch-sm { width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
-.ec-wiki-linkchip-t { color: var(--ec-cyan); font-size: 12px; }
-.ec-wiki-linkchip-sub { color: var(--ec-grey); font-size: 11px; }
+.ec-wiki-links > .ec-arc-chip { margin-left: 0; margin-right: 4px; margin-bottom: 4px; flex-direction: row; align-items: center; }
+.ec-wiki-swatch-sm { width: 8px; height: 8px; border-width: 1px; border-color: rgb(12, 8, 7); margin-right: 6px; flex-shrink: 0; }
+.ec-wiki-linkchip-sub { color: var(--ec-grey); font-size: 12px; margin-left: 4px; }
 
-.ec-wiki-igrid { flex-direction: row; flex-wrap: wrap; margin: 4px -6px 10px 0; }
-.ec-wiki-icard {
-    width: 310px; padding: 8px 10px; margin: 0 6px 6px 0;
-    background-color: var(--ec-ins); border-width: 1px; border-color: var(--ec-line); border-radius: 4px;
-}
-.ec-wiki-icard:hover { border-color: var(--ec-gold); background-color: var(--ec-title); }
-.ec-wiki-icard-dead { opacity: 0.85; }
+.ec-wiki-icard { margin-bottom: 0; }
+.ec-wiki-icard:hover { background-image: resource("EmpireCraft/Frames/Lacquer/card_gold"); }
+.ec-wiki-icard-dead { opacity: 0.86; }
 .ec-wiki-icard-top { flex-direction: row; align-items: center; margin-bottom: 4px; }
-.ec-wiki-swatch { width: 14px; height: 14px; border-width: 1px; border-color: rgb(0, 0, 0); border-radius: 2px; margin-right: 6px; flex-shrink: 0; }
-.ec-wiki-icard-name { color: var(--ec-gold); font-size: 14px; -unity-font-style: bold; flex-grow: 1; }
-.ec-wiki-ibadge { font-size: 10px; padding: 1px 6px; border-radius: 8px; border-width: 1px; }
-.ec-wiki-ibadge-live { color: rgb(118, 224, 134); border-color: rgb(62, 130, 74); background-color: rgba(46, 106, 56, 0.25); }
-.ec-wiki-ibadge-dead { color: var(--ec-grey); border-color: var(--ec-line); background-color: rgba(90, 90, 90, 0.2); }
-.ec-wiki-icard-meta { color: var(--ec-sub); font-size: 11px; }
-.ec-wiki-icard-stat { color: var(--ec-cyan); font-size: 11px; margin-top: 3px; }
+.ec-wiki-icard-name { color: var(--ec-gold); font-size: 16px; flex-grow: 1; white-space: nowrap; overflow: hidden; }
 
 .ec-wiki-totoc {
-    position: absolute; right: 20px; bottom: 16px; height: 30px; padding: 0 12px;
+    position: absolute; right: 20px; bottom: 16px; height: 28px; padding: 0 10px;
     align-items: center; justify-content: center;
 }
+.ec-wiki-foot-hint { color: var(--ec-grey); font-size: 12px; margin-top: 8px; white-space: normal; }
 

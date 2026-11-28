@@ -17,6 +17,7 @@ namespace EmpireCraft.UI
         public readonly VisualElement Root;
         public Action<int> OnPickPolity;
         public Action OnMapClick;
+        public Action<string> OnHoverInfo;
 
         readonly VisualElement canvas, starMarker, tooltipBox;
         readonly Label tooltipName, tooltipRole;
@@ -107,14 +108,32 @@ namespace EmpireCraft.UI
             if (interactivePanZoom) Root.RegisterCallback<WheelEvent>(OnWheel);
         }
 
-        public void SetSnapshot(TerritorySnapshot snapshot, TerritorySnapshot compareAgainst, bool traditional)
+        public void SetSnapshot(TerritorySnapshot snapshot, TerritorySnapshot compareAgainst, bool traditional, bool preserveView = false)
         {
+            bool sameBox = preserveView && activeSnap != null && snapshot != null &&
+                activeSnap.BoxX == snapshot.BoxX && activeSnap.BoxY == snapshot.BoxY &&
+                activeSnap.BoxW == snapshot.BoxW && activeSnap.BoxH == snapshot.BoxH;
             activeSnap = snapshot;
             compareSnap = compareAgainst;
             this.traditional = traditional;
             decodedActive = snapshot != null ? snapshot.DecodeGrid() : null;
             decodedCompare = compareAgainst != null ? compareAgainst.DecodeGrid() : null;
-            ResetView();
+            if (!sameBox) ResetView();
+            Redraw();
+        }
+
+        public void ZoomBy(float factor)
+        {
+            if (activeSnap == null || !activeSnap.HasTerritory) return;
+            float maxW = Math.Max(activeSnap.BoxW * 1.4f, 16f);
+            float minW = Math.Max(12f, activeSnap.BoxW * 0.25f);
+            float newW = Mathf.Clamp(viewW * factor, minW, maxW);
+            float aspect = (float)texW / texH;
+            float newH = newW / aspect;
+            viewX += (viewW - newW) * 0.5f;
+            viewY += (viewH - newH) * 0.5f;
+            viewW = newW; viewH = newH;
+            ClampView();
             Redraw();
         }
 
@@ -320,17 +339,7 @@ namespace EmpireCraft.UI
         void OnWheel(WheelEvent e)
         {
             if (activeSnap == null || !activeSnap.HasTerritory) return;
-            float factor = e.delta.y > 0 ? 1.18f : 0.85f;
-            float maxW = Math.Max(activeSnap.BoxW * 1.4f, 16f);
-            float minW = Math.Max(12f, activeSnap.BoxW * 0.25f);
-            float newW = Mathf.Clamp(viewW * factor, minW, maxW);
-            float aspect = (float)texW / texH;
-            float newH = newW / aspect;
-            viewX += (viewW - newW) * 0.5f;
-            viewY += (viewH - newH) * 0.5f;
-            viewW = newW; viewH = newH;
-            ClampView();
-            Redraw();
+            ZoomBy(e.delta.y > 0 ? 1.18f : 0.85f);
             e.StopPropagation();
         }
 
@@ -359,18 +368,28 @@ namespace EmpireCraft.UI
         void UpdateTooltip(Vector2 localPos)
         {
             if (!TryHitPolity(localPos, out var entry)) { HideTooltip(); return; }
-            tooltipName.text = ChineseScript.Format(entry.NameAtTime, traditional);
-            string role = entry.SubRoleLabel + (entry.CityCount > 0 ? $" · {entry.CityCount} 省" : "");
-            tooltipRole.text = ChineseScript.Format(role, traditional);
+            string name = ChineseScript.Format(entry.NameAtTime, traditional);
+            string role = ChineseScript.Format(entry.SubRoleLabel + (entry.CityCount > 0 ? $" · {entry.CityCount} 省" : ""), traditional);
+            tooltipName.text = name;
+            tooltipRole.text = role;
             tooltipBox.RemoveFromClassList("ec-hidden");
             var r = Root.contentRect;
             float tx = Mathf.Clamp(localPos.x + 12f, 4f, Mathf.Max(4f, r.width - 170f));
             float ty = Mathf.Clamp(localPos.y - 28f, 4f, Mathf.Max(4f, r.height - 32f));
             tooltipBox.style.left = tx;
             tooltipBox.style.top = ty;
+            if (OnHoverInfo != null)
+            {
+                string hint = entry.PolityId >= 0 ? ChineseScript.Format(" · 点击查阅词条", traditional) : "";
+                OnHoverInfo($"{name}（{role}）{hint}");
+            }
         }
 
-        void HideTooltip() => tooltipBox.AddToClassList("ec-hidden");
+        void HideTooltip()
+        {
+            tooltipBox.AddToClassList("ec-hidden");
+            OnHoverInfo?.Invoke(null);
+        }
 
         public void Dispose()
         {

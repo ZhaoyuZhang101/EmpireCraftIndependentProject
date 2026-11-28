@@ -1344,6 +1344,19 @@ public static class RulesChecks
             "compiled fallen Wikipedia article has 13 chapters, predecessor link, and milestones");
         Check(artTrad.Title.Contains("晉") && artTrad.Sections[3].Title == "疆域與行政區劃" && artTrad.Sections[0].Title == "歷史",
             "Traditional Chinese conversion accurately converts historical & UI terminology");
+        Check(artSimp.Sections[0].Eras.Any(e => e.HasMonarch && e.Lines.Any(l => l.YearLabel.Contains("时期 - 第 "))),
+            "monarch-ruled polity records History in '君主时期 - 第 X 年' format");
+        Check(artTrad.Sections[0].Eras.Any(e => e.HasMonarch && e.Lines.Any(l => l.YearLabel.Contains("時期 - 第 "))),
+            "Traditional Chinese History uses '君主時期 - 第 X 年' format");
+        // Verify monarchless polity records History strictly by pure Year ("第 X 年") without monarch prefix
+        var pLive = w.Chronicle.Get(w.Chronicle.PolityIdOfRealm(realmB.Id));
+        var savedRulers = pLive.Rulers.ToList();
+        pLive.Rulers.Clear();
+        var artNoMonarch = ChronicleCompiler.BuildArticle(w, pLive.PolityId, traditional: false);
+        Check(artNoMonarch.Sections[0].Eras.Count > 0 && artNoMonarch.Sections[0].Eras.All(e => !e.HasMonarch && e.Lines.All(l => l.YearLabel.StartsWith("第 ") && !l.YearLabel.Contains("时期"))),
+            "monarchless polity records History strictly by pure Year ('第 X 年')");
+        pLive.Rulers.AddRange(savedRulers);
+
         var artLive = ChronicleCompiler.BuildArticle(w, w.Chronicle.PolityIdOfRealm(realmB.Id), traditional: false);
         Check(artLive != null && artLive.Alive && artLive.Milestones.Any(m => m.Key == "present"),
             "living polity exposes live Present territory milestone");

@@ -13,7 +13,11 @@ namespace EmpireCraft.Core
         Diplomacy = 3,
         Dynasty = 4,
         Culture = 5,
-        Fall = 6
+        Fall = 6,
+        War = 7,
+        Disaster = 8,
+        Ruler = 9,
+        Other = 10
     }
 
     public sealed class PolityEventEntry

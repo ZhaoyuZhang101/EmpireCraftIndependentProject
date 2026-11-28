@@ -8,52 +8,77 @@ using UnityEngine.UIElements;
 namespace EmpireCraft.UI
 {
     // Wikipedia-style Nation History Chronicle Window ("万国史馆"):
-    //   - Top culture filter bar (全览 / 华夏 / 西方 / ...) + 简/繁 live script toggle
-    //   - World index view (现存诸国 + 历代已亡王朝, sortable & searchable)
-    //   - Dual-column Wikipedia article view (lead prose, clickable 2-column TOC with smooth scroll,
-    //     infobox with flag/emblem + compact milestone map + facts, full-width Section 4 interactive
-    //     territory change map with 建国/最大疆域/现在/灭亡前 + gain/loss diff, 6-column Emperor Table,
-    //     collapsible flag history, and cross-article navigation stack).
-    // Implements IHudWindow so it inherits title-bar dragging & collapse-to-draggable-pill!
+    //   - Strictly follows docs/design/ui-style.md (漆器朱 pixel style):
+    //       * Hard pixel edges (zero border-radius), Lacquer nine-slice frames/buttons/badges/banners/wells,
+    //       * Fusion Pixel 12/16/24 bitmap hierarchy, 4/8/12 spacing grid, single-level frames,
+    //       * 220px sticky left rail (Arc.IdCard + culture menu / live scroll-spy 13-chapter TOC),
+    //       * PageHead + KpiRow + equal 2-col Arc.Grid cards + right-aligned numbers + orange Verdicts.
+    //   - History chapter records chronologically by "君主时期 - 第 X 年" (and "第 X 年" when monarchless),
+    //     with collapsible monarch blocks, category filter chips, and jump-from-Emperor-Table support.
+    //   - Interactive historical territory map (建国 / 最大疆域 / 现在 / 灭亡前) with in-place switching,
+    //     ▶ timelapse playback, 对比增减 gain/loss diff, +/-/reset zoom, hover info bar, and click-to-jump.
+    //   - Live Simplified / Traditional Chinese toggle (简体 / 繁體) + draggable/collapsible IHudWindow!
     public sealed class NationWikiWindow : IHudWindow
     {
         const string TraditionalPref = "EmpireCraft.WikiTraditional";
 
         public VisualElement Root { get; }
-        public bool CurrentIsLive => false; // Preserve reading scroll & expanded cards; manual/nav refresh.
+        public bool CurrentIsLive => false;
         public bool IsCollapsed => floating != null && floating.IsCollapsed;
         public HudFloatingPanel Floating => floating;
         public bool IsTraditional => traditional;
         public int CurrentPolityId => currentPolityId;
         public int ActiveMilestoneIndex => activeMilestoneIndex;
         public bool DiffEnabled => diffEnabled;
+        public bool IsPlayingTimelapse => timelapseAnim != null;
+        public string ActiveChapterId => activeChapterId;
+        public IReadOnlyCollection<string> RegisteredChapterIds => sectionAnchors.Keys;
+        public float CurrentScrollY => mainScroll.scrollOffset.y;
 
         readonly Func<EmpireWorld> getWorld;
         readonly Action close;
         readonly Action<int> onFocusRealm;
         readonly Action<int> onOpenPerson;
 
-        readonly VisualElement titleBar, scriptBtn, cultureBar, navStrip, contentHost, backToTocBtn;
+        readonly VisualElement titleBar, backBtn, fwdBtn, scriptBtn, backToTocBtn;
         readonly Label titleLabel;
-        readonly ScrollView mainScroll;
+        readonly ScrollView railScroll, mainScroll;
+        readonly VisualElement railHost, contentHost;
         HudFloatingPanel floating;
 
         readonly Stack<int> backStack = new Stack<int>();
         readonly Stack<int> forwardStack = new Stack<int>();
         readonly Dictionary<string, VisualElement> sectionAnchors = new Dictionary<string, VisualElement>();
+        readonly Dictionary<string, VisualElement> railTocItems = new Dictionary<string, VisualElement>();
+        readonly Dictionary<string, VisualElement> periodAnchors = new Dictionary<string, VisualElement>();
+        readonly List<string> sectionOrder = new List<string>();
 
+        // Live in-place territory map bindings (so milestone/diff/timelapse never rebuilds the article!)
+        WikiArticleModel activeArticle;
         HistoricalMapView infoboxMap, sectionMap;
+        readonly List<VisualElement> miniMilestoneChips = new List<VisualElement>();
+        readonly List<VisualElement> bigMilestoneChips = new List<VisualElement>();
+        VisualElement bigDiffChip, bigPlayChip, bigLegendHost;
+        Label miniCaptionLabel, bigCaptionLabel;
+        string bigBaseCaption = "";
+
         VisualElement tocAnchorElement;
-        IVisualElementScheduledItem scrollAnim, scrollRestoreAnim;
+        IVisualElementScheduledItem scrollAnim, scrollRestoreAnim, timelapseAnim;
 
         bool traditional;
         string cultureFilter = "";
+        int statusFilter; // 0 = all, 1 = living, 2 = fallen
         string searchQuery = "";
         int indexSort; // 0 = peak provinces, 1 = population, 2 = duration, 3 = founding year
         int currentPolityId = -1; // -1 = World Index ("全览")
         int activeMilestoneIndex;
         bool diffEnabled;
         bool flagHistoryExpanded;
+        string historyFilter = ""; // "" = all, "war", "territory", "ruler", "disaster"
+        string activeChapterId = "history";
+        bool suppressScrollSpy;
+        float pinScrollSpyUntil;
+        readonly HashSet<string> collapsedPeriods = new HashSet<string>();
         readonly HashSet<int> expandedWars = new HashSet<int>();
 
         public NationWikiWindow(
@@ -73,12 +98,16 @@ namespace EmpireCraft.UI
             Root.AddToClassList("ec-win");
             Root.AddToClassList("ec-wiki-win");
 
-            titleBar = new VisualElement { tooltip = "按住标题栏可拖动窗口" };
+            titleBar = new VisualElement { tooltip = T("按住标题栏可拖动窗口") };
             titleBar.AddToClassList("ec-win-tb");
             titleBar.Add(Hud.Icon("iconHistory"));
             titleLabel = Hud.Text(T("万国史馆"), "ec-win-title");
             titleBar.Add(titleLabel);
-            titleBar.Add(Hud.Button("ec-win-back", null, "‹ 返回", NavigateBack));
+
+            backBtn = Hud.Button("ec-win-back", null, T("‹ 返回"), NavigateBack);
+            titleBar.Add(backBtn);
+            fwdBtn = Hud.Button("ec-win-fwd", null, T("前进 ›"), NavigateForward);
+            titleBar.Add(fwdBtn);
 
             scriptBtn = Hud.Button("ec-win-script", null, traditional ? "繁體" : "简体", ToggleScript);
             scriptBtn.tooltip = "切换简体中文 / 繁體中文";
@@ -87,23 +116,27 @@ namespace EmpireCraft.UI
             titleBar.Add(Hud.Button("ec-win-close", null, "×", close));
             Root.Add(titleBar);
 
-            cultureBar = new VisualElement();
-            cultureBar.AddToClassList("ec-wiki-cbar");
-            Root.Add(cultureBar);
+            var body = new VisualElement();
+            body.AddToClassList("ec-win-body");
 
-            navStrip = new VisualElement();
-            navStrip.AddToClassList("ec-wiki-nav");
-            Root.Add(navStrip);
+            railScroll = new ScrollView(ScrollViewMode.Vertical);
+            railScroll.AddToClassList("ec-wiki-rail");
+            railScroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            railHost = new VisualElement();
+            railScroll.Add(railHost);
 
             mainScroll = new ScrollView(ScrollViewMode.Vertical);
-            mainScroll.AddToClassList("ec-wiki-scroll");
+            mainScroll.AddToClassList("ec-wiki-main");
             mainScroll.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
-            mainScroll.verticalScroller.valueChanged += _ => UpdateBackToTocVisibility();
+            mainScroll.verticalScroller.valueChanged += _ => OnMainScrolled();
 
             contentHost = new VisualElement();
             contentHost.AddToClassList("ec-wiki-content");
             mainScroll.Add(contentHost);
-            Root.Add(mainScroll);
+
+            body.Add(railScroll);
+            body.Add(mainScroll);
+            Root.Add(body);
 
             backToTocBtn = Hud.Button("ec-wiki-totoc", null, T("↑ 目录"), () => ScrollToElement(tocAnchorElement));
             backToTocBtn.AddToClassList("ec-hidden");
@@ -118,9 +151,11 @@ namespace EmpireCraft.UI
             traditional = value;
             PlayerPrefs.SetInt(TraditionalPref, traditional ? 1 : 0);
             Hud.SetText(scriptBtn, traditional ? "繁體" : "简体");
+            Hud.SetText(backBtn, T("‹ 返回"));
+            Hud.SetText(fwdBtn, T("前进 ›"));
             titleLabel.text = T("万国史馆");
             Hud.SetText(backToTocBtn, T("↑ 目录"));
-            Rebuild();
+            RebuildPreservingScroll();
         }
 
         void ToggleScript() => SetTraditional(!traditional);
@@ -142,11 +177,14 @@ namespace EmpireCraft.UI
                 onCollapsedChanged: onCollapsedChanged);
         }
 
-        public void SetCollapsed(bool collapsed) => floating?.SetCollapsed(collapsed, save: false);
+        public void SetCollapsed(bool collapsed)
+        {
+            if (collapsed) StopTimelapse();
+            floating?.SetCollapsed(collapsed, save: false);
+        }
 
         public void Show(int page)
         {
-            // page < 0 opens index; page >= 0 opens polityId directly.
             if (page < 0) OpenIndex();
             else OpenArticle(page, pushHistory: false);
         }
@@ -155,8 +193,7 @@ namespace EmpireCraft.UI
 
         public void OpenIndex(string culture = null)
         {
-            scrollAnim?.Pause();
-            scrollRestoreAnim?.Pause();
+            StopAllAnimations();
             if (currentPolityId >= 0) backStack.Push(currentPolityId);
             forwardStack.Clear();
             currentPolityId = -1;
@@ -168,17 +205,19 @@ namespace EmpireCraft.UI
         public void OpenArticle(int polityId, bool pushHistory = true)
         {
             if (polityId < 0) { OpenIndex(); return; }
-            scrollAnim?.Pause();
-            scrollRestoreAnim?.Pause();
+            StopAllAnimations();
             if (pushHistory && currentPolityId != polityId)
             {
                 backStack.Push(currentPolityId);
                 forwardStack.Clear();
             }
             currentPolityId = polityId;
-            activeMilestoneIndex = -1; // pick article default
+            activeMilestoneIndex = -1;
             diffEnabled = false;
             flagHistoryExpanded = false;
+            historyFilter = "";
+            activeChapterId = "history";
+            collapsedPeriods.Clear();
             expandedWars.Clear();
             mainScroll.scrollOffset = Vector2.zero;
             Rebuild();
@@ -186,8 +225,7 @@ namespace EmpireCraft.UI
 
         public void NavigateBack()
         {
-            scrollAnim?.Pause();
-            scrollRestoreAnim?.Pause();
+            StopAllAnimations();
             if (backStack.Count == 0)
             {
                 if (currentPolityId >= 0) { currentPolityId = -1; mainScroll.scrollOffset = Vector2.zero; Rebuild(); }
@@ -198,6 +236,8 @@ namespace EmpireCraft.UI
             currentPolityId = backStack.Pop();
             activeMilestoneIndex = -1;
             diffEnabled = false;
+            historyFilter = "";
+            collapsedPeriods.Clear();
             mainScroll.scrollOffset = Vector2.zero;
             Rebuild();
         }
@@ -205,12 +245,13 @@ namespace EmpireCraft.UI
         public void NavigateForward()
         {
             if (forwardStack.Count == 0) return;
-            scrollAnim?.Pause();
-            scrollRestoreAnim?.Pause();
+            StopAllAnimations();
             backStack.Push(currentPolityId);
             currentPolityId = forwardStack.Pop();
             activeMilestoneIndex = -1;
             diffEnabled = false;
+            historyFilter = "";
+            collapsedPeriods.Clear();
             mainScroll.scrollOffset = Vector2.zero;
             Rebuild();
         }
@@ -219,29 +260,128 @@ namespace EmpireCraft.UI
         {
             if (string.IsNullOrEmpty(chapterId) || !sectionAnchors.TryGetValue(chapterId, out var anchor) || anchor == null)
                 return false;
+            SetActiveRailToc(chapterId);
+            ScrollToElement(anchor, flash: true, immediate: immediate, pinChapterId: chapterId);
+            return true;
+        }
+
+        public bool JumpToPeriod(string periodKey, bool immediate = false)
+        {
+            if (string.IsNullOrEmpty(periodKey)) return false;
+            bool needRebuild = collapsedPeriods.Remove(periodKey) || !string.IsNullOrEmpty(historyFilter);
+            if (!string.IsNullOrEmpty(historyFilter)) historyFilter = "";
+            if (needRebuild)
+            {
+                Rebuild();
+                mainScroll.schedule.Execute(() =>
+                {
+                    if (periodAnchors.TryGetValue(periodKey, out var a))
+                    {
+                        SetActiveRailToc("history");
+                        ScrollToElement(a, flash: true, immediate: immediate);
+                    }
+                }).ExecuteLater(2);
+                return true;
+            }
+            if (!periodAnchors.TryGetValue(periodKey, out var anchor) || anchor == null) return false;
+            SetActiveRailToc("history");
             ScrollToElement(anchor, flash: true, immediate: immediate);
             return true;
         }
 
-        public void SelectMilestone(int index)
+        public void SetHistoryFilter(string filter)
         {
-            var w = getWorld?.Invoke();
-            if (w == null || currentPolityId < 0) return;
-            var art = ChronicleCompiler.BuildArticle(w, currentPolityId, traditional);
-            if (art == null || art.Milestones.Count == 0) return;
-            activeMilestoneIndex = Mathf.Clamp(index, 0, art.Milestones.Count - 1);
+            filter = filter ?? "";
+            if (historyFilter == filter) return;
+            historyFilter = filter;
             RebuildPreservingScroll();
+        }
+
+        public void SelectMilestone(int index, bool fromTimelapse = false)
+        {
+            if (!fromTimelapse) StopTimelapse();
+            if (activeArticle == null || activeArticle.Milestones.Count == 0) return;
+            int clamped = Mathf.Clamp(index, 0, activeArticle.Milestones.Count - 1);
+            activeMilestoneIndex = clamped;
+            SyncMapsInPlace(preserveView: fromTimelapse);
         }
 
         public void SetDiffEnabled(bool enabled)
         {
             if (diffEnabled == enabled) return;
             diffEnabled = enabled;
-            RebuildPreservingScroll();
+            SyncMapsInPlace(preserveView: true);
         }
 
-        public IReadOnlyCollection<string> RegisteredChapterIds => sectionAnchors.Keys;
-        public float CurrentScrollY => mainScroll.scrollOffset.y;
+        public void TogglePlayback()
+        {
+            if (timelapseAnim != null) { StopTimelapse(); return; }
+            if (activeArticle == null || activeArticle.Milestones.Count < 2) return;
+            // Start from Founding (index 0) and cycle through Peak -> Present/BeforeFall every 1.4s.
+            activeMilestoneIndex = 0;
+            SyncMapsInPlace(preserveView: false);
+            UpdatePlayChipLabel(playing: true);
+            timelapseAnim = Root.schedule.Execute(() =>
+            {
+                if (activeArticle == null || activeArticle.Milestones.Count < 2) { StopTimelapse(); return; }
+                int next = (activeMilestoneIndex + 1) % activeArticle.Milestones.Count;
+                SelectMilestone(next, fromTimelapse: true);
+            }).Every(1400);
+        }
+
+        void StopTimelapse()
+        {
+            timelapseAnim?.Pause();
+            timelapseAnim = null;
+            UpdatePlayChipLabel(playing: false);
+        }
+
+        void UpdatePlayChipLabel(bool playing)
+        {
+            if (bigPlayChip == null) return;
+            bigPlayChip.EnableInClassList("ec-on", playing);
+            var lbl = bigPlayChip.Q<Label>();
+            if (lbl != null) lbl.text = T(playing ? "❚❚ 暂停" : "▶ 演进");
+        }
+
+        void SyncMapsInPlace(bool preserveView)
+        {
+            if (activeArticle == null || activeArticle.Milestones.Count == 0) return;
+            int idx = Mathf.Clamp(activeMilestoneIndex, 0, activeArticle.Milestones.Count - 1);
+            var activeTab = activeArticle.Milestones[idx];
+
+            TerritorySnapshot compareSnap = null;
+            if (diffEnabled && activeArticle.Milestones.Count >= 2)
+            {
+                int baseIdx = idx == 0 ? activeArticle.Milestones.Count - 1 : 0;
+                compareSnap = activeArticle.Milestones[baseIdx].Snapshot;
+            }
+
+            infoboxMap?.SetSnapshot(activeTab.Snapshot, null, traditional, preserveView: false);
+            sectionMap?.SetSnapshot(activeTab.Snapshot, compareSnap, traditional, preserveView: preserveView);
+
+            for (int i = 0; i < miniMilestoneChips.Count; i++)
+                miniMilestoneChips[i].EnableInClassList("ec-on", i == idx);
+            for (int i = 0; i < bigMilestoneChips.Count; i++)
+                bigMilestoneChips[i].EnableInClassList("ec-on", i == idx);
+            bigDiffChip?.EnableInClassList("ec-on", diffEnabled);
+
+            if (miniCaptionLabel != null) miniCaptionLabel.text = activeTab.Caption;
+            bigBaseCaption = activeTab.Caption;
+            if (bigCaptionLabel != null) bigCaptionLabel.text = bigBaseCaption;
+            if (bigLegendHost != null)
+            {
+                bigLegendHost.Clear();
+                bigLegendHost.Add(BuildMapLegend(showDiff: diffEnabled && compareSnap != null));
+            }
+        }
+
+        void StopAllAnimations()
+        {
+            scrollAnim?.Pause(); scrollAnim = null;
+            scrollRestoreAnim?.Pause(); scrollRestoreAnim = null;
+            StopTimelapse();
+        }
 
         void RebuildPreservingScroll()
         {
@@ -251,22 +391,37 @@ namespace EmpireCraft.UI
             scrollRestoreAnim = mainScroll.schedule.Execute(() =>
             {
                 mainScroll.scrollOffset = pos;
-                UpdateBackToTocVisibility();
+                OnMainScrolled();
             });
             scrollRestoreAnim.ExecuteLater(1);
         }
 
+        void UpdateNavButtons()
+        {
+            fwdBtn.EnableInClassList("ec-off", forwardStack.Count == 0);
+            fwdBtn.pickingMode = forwardStack.Count > 0 ? PickingMode.Position : PickingMode.Ignore;
+        }
+
         void Rebuild()
         {
+            StopTimelapse();
             DisposeMaps();
-            cultureBar.Clear();
-            navStrip.Clear();
+            railHost.Clear();
             contentHost.Clear();
             sectionAnchors.Clear();
+            railTocItems.Clear();
+            periodAnchors.Clear();
+            sectionOrder.Clear();
+            miniMilestoneChips.Clear();
+            bigMilestoneChips.Clear();
+            bigDiffChip = null; bigPlayChip = null; bigLegendHost = null;
+            miniCaptionLabel = null; bigCaptionLabel = null;
             tocAnchorElement = null;
+            activeArticle = null;
             backToTocBtn.AddToClassList("ec-hidden");
             titleLabel.text = T("万国史馆");
             floating?.SetPillContent("iconHistory", T("万国史馆"));
+            UpdateNavButtons();
 
             var w = getWorld?.Invoke();
             if (w == null)
@@ -276,11 +431,9 @@ namespace EmpireCraft.UI
             }
 
             var index = ChronicleCompiler.BuildWorldIndex(w, traditional);
-            BuildCultureBar(index);
-
             if (currentPolityId < 0)
             {
-                BuildIndexView(index);
+                BuildIndexView(w, index);
                 return;
             }
 
@@ -288,64 +441,85 @@ namespace EmpireCraft.UI
             if (art == null)
             {
                 currentPolityId = -1;
-                BuildIndexView(index);
+                BuildIndexView(w, index);
                 return;
             }
 
+            activeArticle = art;
             if (activeMilestoneIndex < 0 || activeMilestoneIndex >= art.Milestones.Count)
                 activeMilestoneIndex = art.DefaultMilestoneIndex;
 
             BuildArticleView(w, art);
         }
 
-        void BuildCultureBar(WikiIndexModel index)
+        // =====================================================================
+        // World Index View ("全览") — Lacquer Wide-Window Rail + Equal 2-Col Grid
+        // =====================================================================
+        void BuildIndexView(EmpireWorld w, WikiIndexModel index)
         {
+            int liveTotal = index.Entries.Count(e => e.Alive);
+            int deadTotal = index.Entries.Count - liveTotal;
+
+            // --- Left Rail (220px): Identity + Search + Status + Culture Menu ---
+            railHost.Add(Arc.IdCard(
+                T("万国史馆"),
+                T($"收录古今 {index.Entries.Count} 政权"),
+                T($"现存 {liveTotal} · 已亡 {deadTotal}"),
+                tag: Arc.Badge(T($"第 {w.Year} 年"), "y")));
+
+            var filterCard = Arc.Card(T("检索与筛选"), "iconHistory");
+            var search = new TextField { value = searchQuery };
+            search.AddToClassList("ec-wiki-rail-search");
+            search.RegisterValueChangedCallback(e => { searchQuery = e.newValue ?? ""; Rebuild(); });
+            filterCard.Add(search);
+
+            var statusRow = new VisualElement();
+            statusRow.AddToClassList("ec-wiki-rail-chips");
+            string[] statusNames = { "全部", "现存", "已亡" };
+            for (int i = 0; i < statusNames.Length; i++)
+            {
+                int si = i;
+                statusRow.Add(Arc.Chip(T(statusNames[i]), statusFilter == si, () => { statusFilter = si; Rebuild(); }));
+            }
+            filterCard.Add(statusRow);
+            railHost.Add(filterCard);
+
+            railHost.Add(Arc.MenuHead(T("文明分类")));
             foreach (var (key, label, count) in index.CultureTabs)
             {
                 string k = key;
-                bool active = currentPolityId < 0 && cultureFilter == k;
-                var pill = new VisualElement();
-                pill.AddToClassList("ec-click");
-                pill.AddToClassList("ec-wiki-ctab");
-                if (active) pill.AddToClassList("ec-active");
-                pill.Add(Hud.Text(label, "ec-wiki-ctab-t"));
-                if (count > 0) pill.Add(Hud.Text(count.ToString(), "ec-wiki-ctab-n"));
-                pill.AddManipulator(new Clickable(() => OpenIndex(k)));
-                cultureBar.Add(pill);
+                railHost.Add(Arc.MenuItem(null, label, count.ToString(), cultureFilter == k, () =>
+                {
+                    cultureFilter = k;
+                    mainScroll.scrollOffset = Vector2.zero;
+                    Rebuild();
+                }));
             }
-        }
 
-        // =====================================================================
-        // World Index View ("全览")
-        // =====================================================================
-        void BuildIndexView(WikiIndexModel index)
-        {
-            // Navigation / Sort / Search strip
-            var sortRow = new VisualElement();
-            sortRow.AddToClassList("ec-wiki-nav-l");
+            // --- Right Main: PageHead + KpiRow + Sort Chips + Equal 2-Col Polity Grid ---
+            string headTitle = string.IsNullOrEmpty(cultureFilter) ? "万国史馆 · 全览" : cultureFilter + "诸国史馆";
+            contentHost.Add(Arc.PageHead(T(headTitle), T("历代兴亡、君主编年与历史疆域图总目")));
+            contentHost.Add(Arc.KpiRow(
+                (T("收录政权"), index.Entries.Count.ToString(), "y", true),
+                (T("现存诸国"), liveTotal.ToString(), "g", false),
+                (T("已亡王朝"), deadTotal.ToString(), "m", false),
+                (T("当前纪年"), T($"第 {w.Year} 年"), "c", false)));
+
+            var sortBar = new VisualElement();
+            sortBar.AddToClassList("ec-wiki-bar");
             string[] sorts = { "按极盛疆域", "按人口", "按国祚", "按立国先后" };
             for (int i = 0; i < sorts.Length; i++)
             {
                 int si = i;
-                var chip = new VisualElement();
-                chip.AddToClassList("ec-click");
-                chip.AddToClassList("ec-wiki-chip");
-                if (indexSort == si) chip.AddToClassList("ec-active");
-                chip.Add(Hud.Text(T(sorts[i]), "ec-wiki-chip-t"));
-                chip.AddManipulator(new Clickable(() => { indexSort = si; Rebuild(); }));
-                sortRow.Add(chip);
+                sortBar.Add(Arc.Chip(T(sorts[i]), indexSort == si, () => { indexSort = si; Rebuild(); }));
             }
-            navStrip.Add(sortRow);
-
-            var search = new TextField { value = searchQuery };
-            search.AddToClassList("ec-wiki-search");
-            search.RegisterValueChangedCallback(e => { searchQuery = e.newValue ?? ""; Rebuild(); });
-            navStrip.Add(Hud.Text(T("检索"), "ec-wiki-search-l"));
-            navStrip.Add(search);
+            contentHost.Add(sortBar);
 
             IEnumerable<WikiIndexEntry> filtered = index.Entries;
             if (!string.IsNullOrEmpty(cultureFilter))
                 filtered = filtered.Where(e => e.CultureKey == cultureFilter);
+            if (statusFilter == 1) filtered = filtered.Where(e => e.Alive);
+            else if (statusFilter == 2) filtered = filtered.Where(e => !e.Alive);
             if (!string.IsNullOrWhiteSpace(searchQuery))
             {
                 string q = searchQuery.Trim();
@@ -369,117 +543,123 @@ namespace EmpireCraft.UI
             var living = SortEntries(filtered.Where(e => e.Alive));
             var fallen = SortEntries(filtered.Where(e => !e.Alive));
 
-            var title = new Label(T(string.IsNullOrEmpty(cultureFilter) ? "万国史馆 · 全览" : cultureFilter + "诸国史馆"));
-            title.AddToClassList("ec-wiki-h1");
-            contentHost.Add(title);
-            contentHost.Add(Hud.Text(T($"收录古今政权 {living.Count + fallen.Count} 朝（现存 {living.Count}，已亡 {fallen.Count}）。点击任意国家查阅维基式全史、皇帝年表与历史疆域变化图。"), "ec-wiki-sub"));
-
-            if (living.Count == 0 && fallen.Count == 0)
-            {
-                contentHost.Add(Hud.Text(T("暂无符合条件的国家词条。"), "ec-empty"));
-                return;
-            }
-
             if (living.Count > 0)
             {
-                contentHost.Add(MakeIndexHeading(T($"现存诸国（{living.Count}）")));
-                contentHost.Add(MakeIndexGrid(living));
+                contentHost.Add(Arc.Banner("iconHistory", T("现存诸国"), T($"{living.Count} 国")));
+                var grid = Arc.Grid(2);
+                foreach (var e in living) Arc.GridAdd(grid, BuildIndexCard(e));
+                contentHost.Add(grid);
             }
             if (fallen.Count > 0)
             {
-                contentHost.Add(MakeIndexHeading(T($"历代已亡王朝（{fallen.Count}）")));
-                contentHost.Add(MakeIndexGrid(fallen));
+                contentHost.Add(Arc.Banner("iconHistory", T("历代已亡王朝"), T($"{fallen.Count} 朝")));
+                var grid = Arc.Grid(2);
+                foreach (var e in fallen) Arc.GridAdd(grid, BuildIndexCard(e));
+                contentHost.Add(grid);
             }
-        }
-
-        VisualElement MakeIndexHeading(string text)
-        {
-            var h = new Label(text);
-            h.AddToClassList("ec-wiki-h2");
-            return h;
-        }
-
-        VisualElement MakeIndexGrid(List<WikiIndexEntry> list)
-        {
-            var grid = new VisualElement();
-            grid.AddToClassList("ec-wiki-igrid");
-            foreach (var item in list)
+            if (living.Count == 0 && fallen.Count == 0)
             {
-                int pid = item.PolityId;
-                var card = new VisualElement();
-                card.AddToClassList("ec-click");
-                card.AddToClassList("ec-wiki-icard");
-                if (!item.Alive) card.AddToClassList("ec-wiki-icard-dead");
-
-                var top = new VisualElement { pickingMode = PickingMode.Ignore };
-                top.AddToClassList("ec-wiki-icard-top");
-                var swatch = new VisualElement { pickingMode = PickingMode.Ignore };
-                swatch.AddToClassList("ec-wiki-swatch");
-                swatch.style.backgroundColor = Hud.Rgb(item.Color);
-                top.Add(swatch);
-                top.Add(Hud.Text(item.Name, "ec-wiki-icard-name"));
-                var badge = Hud.Text(item.Alive ? T("现存") : T("已亡"), "ec-wiki-ibadge");
-                badge.AddToClassList(item.Alive ? "ec-wiki-ibadge-live" : "ec-wiki-ibadge-dead");
-                top.Add(badge);
-                card.Add(top);
-
-                card.Add(Hud.Text($"{item.CultureName} · {item.RegimeName} · {item.RulingClan}", "ec-wiki-icard-meta"));
-                card.Add(Hud.Text(item.Lifespan, "ec-wiki-icard-meta"));
-                string stat = item.Alive
-                    ? T($"现 {item.CurrentProvinces} 省 · 极盛 {item.PeakProvinces} 省 · 人口 {FormatCompact(item.CurrentPopulation)}")
-                    : T($"极盛 {item.PeakProvinces} 省 · 峰值人口 {FormatCompact(item.PeakPopulation)}");
-                card.Add(Hud.Text(stat, "ec-wiki-icard-stat"));
-
-                card.AddManipulator(new Clickable(() => OpenArticle(pid)));
-                grid.Add(card);
+                contentHost.Add(Hud.Text(T("当前筛选条件下暂无符合的国家记录。"), "ec-empty"));
             }
-            return grid;
+            contentHost.Add(Hud.Text(T("· 点选任意国家查阅维基全史、君主时期编年与历史疆域变化图；左栏可按文明与存亡筛选"), "ec-wiki-foot-hint"));
+        }
+
+        VisualElement BuildIndexCard(WikiIndexEntry e)
+        {
+            int pid = e.PolityId;
+            var card = new VisualElement();
+            card.AddToClassList("ec-frame");
+            card.AddToClassList("ec-card");
+            card.AddToClassList("ec-icard");
+            card.AddToClassList("ec-click");
+            card.AddToClassList("ec-wiki-icard");
+            if (!e.Alive) card.AddToClassList("ec-wiki-icard-dead");
+            card.AddManipulator(new Clickable(() => OpenArticle(pid)));
+
+            var top = new VisualElement { pickingMode = PickingMode.Ignore };
+            top.AddToClassList("ec-wiki-icard-top");
+            string flagGlyph = !string.IsNullOrEmpty(e.Name) ? e.Name.Substring(0, 1) : "国";
+            top.Add(Arc.Flag(e.Color, flagGlyph));
+            top.Add(Hud.Text(e.Name, "ec-wiki-icard-name"));
+            top.Add(Arc.Badge(T(e.Alive ? "现存" : "已亡"), e.Alive ? "g" : "m"));
+            card.Add(top);
+
+            var list = Arc.ListBlock();
+            string clanPart = string.IsNullOrEmpty(e.RulingClan) ? e.RegimeName : $"{e.RegimeName} · {e.RulingClan}";
+            Arc.ListRow(list, T(e.CultureName), null, T(clanPart));
+            Arc.ListRow(list, T("国祚"), null, e.Lifespan);
+            Arc.ListRow(list, T(e.Alive ? "现领 / 极盛" : "末年 / 极盛"), null, T($"{e.CurrentProvinces} 省 / {e.PeakProvinces} 省"));
+            card.Add(list);
+
+            int pop = e.Alive ? e.CurrentPopulation : e.PeakPopulation;
+            card.Add(Arc.Verdict(T($"极盛 {e.PeakProvinces} 省 · 人口 {FormatCompact(pop)}，点击查阅全史。"), e.Alive ? "o" : "m"));
+            return card;
         }
 
         // =====================================================================
-        // Wikipedia Article View (Screenshots 1, 2, 3)
+        // Wikipedia Article View — Sticky Left Rail TOC + Dual-Col Top + Full-Width Maps
         // =====================================================================
         void BuildArticleView(EmpireWorld w, WikiArticleModel art)
         {
-            // Breadcrumb & browser-like history controls
-            var left = new VisualElement(); left.AddToClassList("ec-wiki-nav-l");
-            var crumb = new VisualElement(); crumb.AddToClassList("ec-click"); crumb.AddToClassList("ec-wiki-crumb");
-            crumb.Add(Hud.Text(T("‹ 全览"), "ec-wiki-crumb-t"));
-            crumb.AddManipulator(new Clickable(() => OpenIndex("")));
-            left.Add(crumb);
+            // --- Left Rail (220px): Identity Card + Actions + Live Scroll-Spy TOC ---
+            string flagGlyph = !string.IsNullOrEmpty(art.Title) ? art.Title.Substring(0, 1) : "国";
+            string clanTail = string.IsNullOrEmpty(art.RulingClan) ? "" : " · " + art.RulingClan;
+            railHost.Add(Arc.IdCard(
+                art.Title,
+                $"{art.CultureName} · {art.RegimeName}{clanTail}",
+                art.Lifespan,
+                flag: art.Color,
+                flagText: flagGlyph,
+                tag: Arc.Badge(T(art.Alive ? "现存" : "已亡"), art.Alive ? "g" : "m")));
 
-            if (backStack.Count > 0)
-            {
-                var bk = new VisualElement(); bk.AddToClassList("ec-click"); bk.AddToClassList("ec-wiki-crumb");
-                bk.Add(Hud.Text(T("‹ 上一篇"), "ec-wiki-crumb-t"));
-                bk.AddManipulator(new Clickable(NavigateBack));
-                left.Add(bk);
-            }
-            if (forwardStack.Count > 0)
-            {
-                var fw = new VisualElement(); fw.AddToClassList("ec-click"); fw.AddToClassList("ec-wiki-crumb");
-                fw.Add(Hud.Text(T("下一篇 ›"), "ec-wiki-crumb-t"));
-                fw.AddManipulator(new Clickable(NavigateForward));
-                left.Add(fw);
-            }
-            navStrip.Add(left);
-
+            var railActions = new VisualElement();
+            railActions.AddToClassList("ec-wiki-rail-btns");
+            railActions.Add(Arc.Button(T("全览"), null, Arc.ButtonKind.Plain, () => OpenIndex("")));
             if (art.Alive && art.RealmId >= 0 && onFocusRealm != null)
             {
                 int rid = art.RealmId;
-                var locBtn = new VisualElement(); locBtn.AddToClassList("ec-click"); locBtn.AddToClassList("ec-wiki-chip");
-                locBtn.Add(Hud.Text(T("定位疆域"), "ec-wiki-chip-t"));
-                locBtn.AddManipulator(new Clickable(() => onFocusRealm(rid)));
-                navStrip.Add(locBtn);
+                railActions.Add(Arc.Button(T("定位疆域"), null, Arc.ButtonKind.Gold, () => onFocusRealm(rid)));
+            }
+            else
+            {
+                railActions.Add(Arc.Button(T("国已灭亡"), null, Arc.ButtonKind.Off, null));
+            }
+            railHost.Add(railActions);
+
+            railHost.Add(Arc.MenuHead(T("章节索引")));
+            foreach (var sec in art.Sections)
+            {
+                string sid = sec.Id;
+                string countNote = sec.Id == "history" ? sec.Eras.Count.ToString()
+                    : sec.Id == "wars" && sec.Wars.Count > 0 ? sec.Wars.Count.ToString()
+                    : sec.Id == "rulers" && sec.EmperorRows.Count > 0 ? sec.EmperorRows.Count.ToString()
+                    : sec.Id == "territory" && art.Milestones.Count > 0 ? art.Milestones.Count.ToString()
+                    : null;
+                var mi = Arc.MenuItem(null, $"{sec.Number}. {sec.Title}", countNote, sid == activeChapterId, () => JumpToChapter(sid));
+                mi.name = "ecWikiRailToc_" + sid;
+                railTocItems[sid] = mi;
+                sectionOrder.Add(sid);
+                railHost.Add(mi);
             }
 
-            // Title & Subtitle
-            var h1 = new Label(art.Title);
-            h1.AddToClassList("ec-wiki-h1");
-            contentHost.Add(h1);
-            contentHost.Add(Hud.Text(art.Subtitle, "ec-wiki-sub"));
+            if (art.Predecessor != null || art.Successor != null)
+            {
+                railHost.Add(Arc.MenuHead(T("世系承续")));
+                if (art.Predecessor != null)
+                {
+                    int preId = art.Predecessor.PolityId;
+                    railHost.Add(Arc.MenuItem(null, T("‹ 前身：") + art.Predecessor.Label, null, false, () => OpenArticle(preId)));
+                }
+                if (art.Successor != null)
+                {
+                    int sucId = art.Successor.PolityId;
+                    railHost.Add(Arc.MenuItem(null, T("后继：") + art.Successor.Label + " ›", null, false, () => OpenArticle(sucId)));
+                }
+            }
 
-            // Predecessor / Successor Strip (Screenshot 1)
+            // --- Right Main: PageHead + Succession Banner + KPIs ---
+            contentHost.Add(Arc.PageHead(art.Title, art.Subtitle));
+
             if (art.Predecessor != null || art.Successor != null)
             {
                 var succBar = new VisualElement();
@@ -506,7 +686,13 @@ namespace EmpireCraft.UI
                 contentHost.Add(succBar);
             }
 
-            // Top Two-Column Wikipedia Area: Left (Lead + TOC + Ch 1–3) | Right (Infobox)
+            contentHost.Add(Arc.KpiRow(
+                (T("极盛疆域"), T($"{art.PeakProvinces} 省"), "y", true),
+                (T(art.Alive ? "现领疆域" : "灭亡前"), T($"{art.CurrentProvinces} 省"), art.Alive ? "g" : "m", false),
+                (T("极盛人口"), T(FormatCompact(art.PeakPopulation)), "c", false),
+                (T("历战战绩"), T($"{art.WarsWon} 胜 {art.WarsLost} 败"), art.WarsLost > art.WarsWon ? "r" : null, false)));
+
+            // --- Top Two-Column Wikipedia Area: Left (Overview + In-Article TOC + Ch 1–3) | Right (Infobox) ---
             var topRow = new VisualElement();
             topRow.AddToClassList("ec-wiki-top");
             var leftCol = new VisualElement();
@@ -514,36 +700,50 @@ namespace EmpireCraft.UI
             var rightCol = new VisualElement();
             rightCol.AddToClassList("ec-wiki-infocol");
 
-            // Lead Paragraphs
+            // Lead Overview Card + Clickable 2-Column TOC
+            var leadCard = Arc.InfoCard(T("总览"), "iconHistory", Arc.Badge(T(art.Alive ? "现存" : "已亡"), art.Alive ? "g" : "m"));
             foreach (var para in art.LeadParagraphs)
-                leftCol.Add(Hud.Text(para, "ec-wiki-p"));
-
-            // Clickable 2-Column Table of Contents (TOC)
+                leadCard.Add(Hud.Text(para, "ec-wiki-p"));
             var toc = BuildTocBox(art);
             tocAnchorElement = toc;
-            leftCol.Add(toc);
+            leadCard.Add(toc);
+            leftCol.Add(leadCard);
 
-            // Ch 1..3 stay in left column beside Infobox (just like Screenshot 1!)
+            // Ch 1..3 beside Infobox
             for (int i = 0; i < art.Sections.Count && i < 3; i++)
                 leftCol.Add(BuildSectionElement(w, art, art.Sections[i]));
 
-            // Right Infobox
             rightCol.Add(BuildInfobox(w, art));
-
             topRow.Add(leftCol);
             topRow.Add(rightCol);
             contentHost.Add(topRow);
 
-            // Full-Width Sections Ch 4..13 (Large Territory Change Map + Politics..Emperor Table + See Also!)
-            for (int i = 3; i < art.Sections.Count; i++)
+            // Ch 4: Full-Width Large Interactive Historical Territory Map
+            if (art.Sections.Count > 3)
+                contentHost.Add(BuildSectionElement(w, art, art.Sections[3]));
+
+            // Ch 5–10: Equal 2-Column Lacquer Grid (ui-style.md §1.3 & §6!)
+            if (art.Sections.Count > 4)
+            {
+                var grid = Arc.Grid(2);
+                for (int i = 4; i < art.Sections.Count && i < 10; i++)
+                    Arc.GridAdd(grid, BuildSectionElement(w, art, art.Sections[i]));
+                contentHost.Add(grid);
+            }
+
+            // Ch 11..13: Full-Width Dynasty, 6-Col Emperor Table, See Also
+            for (int i = 10; i < art.Sections.Count; i++)
                 contentHost.Add(BuildSectionElement(w, art, art.Sections[i]));
+
+            contentHost.Add(Hud.Text(T("· 左侧目录随滚动同步高亮；疆域图支持滚轮缩放、拖拽平移与演进播放，点选邻国直达其史馆词条"), "ec-wiki-foot-hint"));
         }
 
         VisualElement BuildTocBox(WikiArticleModel art)
         {
-            var box = new VisualElement { name = "ecWikiToc" };
+            var box = Arc.ListBlock();
+            box.name = "ecWikiToc";
             box.AddToClassList("ec-wiki-toc");
-            box.Add(Hud.Text(T("目录"), "ec-wiki-toc-title"));
+            box.Add(Hud.Text(T("目录"), "ec-ch-title"));
 
             var cols = new VisualElement();
             cols.AddToClassList("ec-wiki-toc-cols");
@@ -569,32 +769,26 @@ namespace EmpireCraft.UI
         }
 
         // =====================================================================
-        // Right Infobox (Flag + Emblem + Compact Territory Map + Facts)
+        // Right Infobox (Single card_gold Frame: Flag + Seal + Compact Map + Facts)
         // =====================================================================
         VisualElement BuildInfobox(EmpireWorld w, WikiArticleModel art)
         {
-            var box = new VisualElement { name = "ecWikiInfobox" };
+            var box = Arc.InfoCard(art.Title, null, Arc.Badge(art.RegimeName, "y"));
+            box.name = "ecWikiInfobox";
+            box.AddToClassList("ec-on"); // gold-corner frame for focal infobox
             box.AddToClassList("ec-wiki-infobox");
 
-            var head = new VisualElement { pickingMode = PickingMode.Ignore };
-            head.AddToClassList("ec-wiki-ib-head");
-            head.Add(Hud.Text(art.Title, "ec-wiki-ib-title"));
-            box.Add(head);
-
-            // Flag & Imperial/Royal Seal Emblem Row
             var emblems = new VisualElement();
             emblems.AddToClassList("ec-wiki-emblems");
             emblems.Add(BuildFlagBadge(art));
             emblems.Add(BuildSealBadge(art));
             box.Add(emblems);
 
-            // Compact Territory Snapshot Map + Milestone Buttons
             if (art.Milestones.Count > 0)
             {
-                box.Add(BuildMilestoneTabs(art, includeDiffToggle: false));
-
+                box.Add(BuildMilestoneTabs(art, isLargeMap: false));
                 var activeTab = art.Milestones[activeMilestoneIndex];
-                infoboxMap = new HistoricalMapView(w.Width, w.Height, 292, 146, 2, interactivePanZoom: false);
+                infoboxMap = new HistoricalMapView(w.Width, w.Height, 256, 128, 2, interactivePanZoom: false);
                 infoboxMap.SetSnapshot(activeTab.Snapshot, null, traditional);
                 infoboxMap.OnMapClick = () => JumpToChapter("territory");
                 infoboxMap.OnPickPolity = pid =>
@@ -603,13 +797,12 @@ namespace EmpireCraft.UI
                     else OpenArticle(pid);
                 };
                 box.Add(infoboxMap.Root);
-                box.Add(BuildMapLegend(compact: true, showDiff: false));
-                box.Add(Hud.Text(activeTab.Caption, "ec-wiki-mapcap"));
+                box.Add(BuildMapLegend(showDiff: false));
+                miniCaptionLabel = Hud.Text(activeTab.Caption, "ec-wiki-mapcap");
+                box.Add(miniCaptionLabel);
             }
 
-            // Key-Value Fact Table
-            var table = new VisualElement();
-            table.AddToClassList("ec-wiki-facts");
+            var table = Arc.ListBlock();
             for (int i = 0; i < art.InfoboxFacts.Count; i++)
             {
                 var f = art.InfoboxFacts[i];
@@ -620,7 +813,7 @@ namespace EmpireCraft.UI
                 if (f.LinkPersonId >= 0 && onOpenPerson != null)
                 {
                     int pid = f.LinkPersonId;
-                    var link = new VisualElement(); link.AddToClassList("ec-click");
+                    var link = new VisualElement(); link.AddToClassList("ec-click"); link.style.marginLeft = StyleKeyword.Auto;
                     link.Add(Hud.Text(f.Value, "ec-wiki-fval-link"));
                     link.AddManipulator(new Clickable(() => onOpenPerson(pid)));
                     row.Add(link);
@@ -657,55 +850,64 @@ namespace EmpireCraft.UI
             seal.AddToClassList("ec-wiki-seal");
             string title = art.Title ?? "";
             string first = title.Length > 0 ? title.Substring(0, 1) : "国";
-            string sealText;
-            if (title.Length <= 2 || title.EndsWith("朝", StringComparison.Ordinal))
-                sealText = $"{first}朝\n之宝";
-            else
-                sealText = $"{title.Substring(0, Math.Min(2, title.Length))}\n国玺";
+            string sealText = (title.Length <= 2 || title.EndsWith("朝", StringComparison.Ordinal))
+                ? $"{first}朝\n之宝"
+                : $"{title.Substring(0, Math.Min(2, title.Length))}\n国玺";
             seal.Add(Hud.Text(T(sealText), "ec-wiki-seal-text"));
             wrap.Add(seal);
             wrap.Add(Hud.Text(T("国徽"), "ec-wiki-emblem-cap"));
             return wrap;
         }
 
-        VisualElement BuildMilestoneTabs(WikiArticleModel art, bool includeDiffToggle)
+        VisualElement BuildMilestoneTabs(WikiArticleModel art, bool isLargeMap)
         {
             var row = new VisualElement();
             row.AddToClassList("ec-wiki-mtabs");
+            var list = isLargeMap ? bigMilestoneChips : miniMilestoneChips;
+            list.Clear();
+
             for (int i = 0; i < art.Milestones.Count; i++)
             {
                 int idx = i;
                 var m = art.Milestones[i];
-                var btn = new VisualElement { name = (includeDiffToggle ? "ecWikiBigTab_" : "ecWikiMiniTab_") + m.Key };
-                btn.AddToClassList("ec-click");
-                btn.AddToClassList("ec-wiki-mtab");
-                if (i == activeMilestoneIndex) btn.AddToClassList("ec-active");
-                btn.Add(Hud.Text(m.Label, "ec-wiki-mtab-t"));
-                btn.AddManipulator(new Clickable(() => SelectMilestone(idx)));
-                row.Add(btn);
+                var chip = Arc.Chip(m.Label, i == activeMilestoneIndex, () => SelectMilestone(idx));
+                chip.name = (isLargeMap ? "ecWikiBigTab_" : "ecWikiMiniTab_") + m.Key;
+                list.Add(chip);
+                row.Add(chip);
             }
-            if (includeDiffToggle && art.Milestones.Count >= 2)
-            {
-                var diffBtn = new VisualElement { name = "ecWikiDiffBtn", tooltip = T("叠加显示相对首个里程碑的新拓领土（青绿）与丧失领土（暗红斜线）") };
-                diffBtn.AddToClassList("ec-click");
-                diffBtn.AddToClassList("ec-wiki-mtab");
-                diffBtn.AddToClassList("ec-wiki-mtab-diff");
-                if (diffEnabled) diffBtn.AddToClassList("ec-active");
-                diffBtn.Add(Hud.Text(T("对比增减"), "ec-wiki-mtab-t"));
-                diffBtn.AddManipulator(new Clickable(() => SetDiffEnabled(!diffEnabled)));
-                row.Add(diffBtn);
 
-                var resetBtn = new VisualElement { tooltip = T("重置地图缩放与视野") };
-                resetBtn.AddToClassList("ec-click");
-                resetBtn.AddToClassList("ec-wiki-mtab");
-                resetBtn.Add(Hud.Text(T("复位"), "ec-wiki-mtab-t"));
-                resetBtn.AddManipulator(new Clickable(() => { sectionMap?.ResetView(); sectionMap?.Redraw(); }));
-                row.Add(resetBtn);
+            if (isLargeMap)
+            {
+                var right = new VisualElement();
+                right.AddToClassList("ec-wiki-mtabs-r");
+                if (art.Milestones.Count >= 2)
+                {
+                    bigPlayChip = Arc.Chip(T(IsPlayingTimelapse ? "❚❚ 暂停" : "▶ 演进"), IsPlayingTimelapse, TogglePlayback);
+                    bigPlayChip.name = "ecWikiPlayBtn";
+                    bigPlayChip.tooltip = T("自动轮播建国、最大疆域与现在/灭亡前疆域演进");
+                    right.Add(bigPlayChip);
+
+                    bigDiffChip = Arc.Chip(T("对比增减"), diffEnabled, () => SetDiffEnabled(!diffEnabled));
+                    bigDiffChip.name = "ecWikiDiffBtn";
+                    bigDiffChip.tooltip = T("叠加显示相对首个里程碑的新拓领土（青绿）与丧失领土（暗红斜线）");
+                    right.Add(bigDiffChip);
+                }
+
+                var zoomIn = Arc.Chip("+", false, () => sectionMap?.ZoomBy(0.78f));
+                zoomIn.tooltip = T("放大疆域图");
+                right.Add(zoomIn);
+                var zoomOut = Arc.Chip("−", false, () => sectionMap?.ZoomBy(1.25f));
+                zoomOut.tooltip = T("缩小疆域图");
+                right.Add(zoomOut);
+                var resetBtn = Arc.Chip(T("复位"), false, () => { sectionMap?.ResetView(); sectionMap?.Redraw(); });
+                resetBtn.tooltip = T("重置地图缩放与视野");
+                right.Add(resetBtn);
+                row.Add(right);
             }
             return row;
         }
 
-        VisualElement BuildMapLegend(bool compact, bool showDiff)
+        VisualElement BuildMapLegend(bool showDiff)
         {
             var leg = new VisualElement { pickingMode = PickingMode.Ignore };
             leg.AddToClassList("ec-wiki-mleg");
@@ -721,16 +923,16 @@ namespace EmpireCraft.UI
                 it.Add(Hud.Text(T(label), "ec-wiki-mleg-t"));
                 leg.Add(it);
             }
-            AddSwatch(new Color32(43, 114, 67, 255), "朝廷直辖的本土");
+            AddSwatch(new Color32(43, 114, 67, 255), "朝廷直辖本土");
             AddSwatch(new Color32(77, 160, 91, 255), "王朝其他领土");
             AddSwatch(new Color32(215, 189, 122, 255), "封国·藩镇·都护府");
             AddSwatch(new Color32(204, 62, 58, 255), "帝国边界");
-            AddSwatch(new Color32(74, 146, 108, 255), "朝贡国·其他附庸（在边界外）", hatched: true);
+            AddSwatch(new Color32(74, 146, 108, 255), "朝贡国（边界外）", hatched: true);
 
             var star = new VisualElement { pickingMode = PickingMode.Ignore };
             star.AddToClassList("ec-wiki-mleg-i");
             star.Add(Hud.Text("★ ", "ec-wiki-mleg-star"));
-            star.Add(Hud.Text(T("都城 · 灰色深浅是邻国"), "ec-wiki-mleg-t"));
+            star.Add(Hud.Text(T("都城 · 灰块为邻国"), "ec-wiki-mleg-t"));
             leg.Add(star);
 
             if (showDiff)
@@ -742,27 +944,31 @@ namespace EmpireCraft.UI
         }
 
         // =====================================================================
-        // Individual Wikipedia Sections (Chapters 1..13)
+        // Individual Wikipedia Sections (Chapters 1..13) — Single-Level Lacquer Cards
         // =====================================================================
         VisualElement BuildSectionElement(EmpireWorld w, WikiArticleModel art, WikiSection sec)
         {
-            var wrap = new VisualElement { name = "ecWikiSec_" + sec.Id };
-            wrap.AddToClassList("ec-wiki-sec");
+            Label headTag = null;
+            if (sec.Id == "history") headTag = Arc.Badge(T($"{sec.Eras.Count} 时期"), "y");
+            else if (sec.Id == "wars" && sec.Wars.Count > 0) headTag = Arc.Badge(T($"{sec.Wars.Count} 场"), "c");
+            else if (sec.Id == "disasters" && sec.BulletItems.Count > 0) headTag = Arc.Badge(T($"{sec.BulletItems.Count} 次"), "o");
+            else if (sec.Id == "territory" && art.Milestones.Count > 0) headTag = Arc.Badge(T($"{art.Milestones.Count} 节点"), "c");
+            else if (sec.Id == "rulers" && sec.EmperorRows.Count > 0) headTag = Arc.Badge(T($"共 {sec.EmperorRows.Count} 位"), "y");
 
-            var head = new VisualElement { pickingMode = PickingMode.Ignore };
-            head.AddToClassList("ec-wiki-h2-row");
-            var h2 = new Label(sec.Title);
-            h2.AddToClassList("ec-wiki-h2");
-            head.Add(h2);
-            wrap.Add(head);
-            sectionAnchors[sec.Id] = wrap;
+            var card = Arc.InfoCard($"{sec.Number}. {sec.Title}", null, headTag);
+            card.name = "ecWikiSec_" + sec.Id;
+            card.AddToClassList("ec-wiki-sec");
+            sectionAnchors[sec.Id] = card;
 
-            // Section 4: Large Interactive Territory Change Map (Screenshot 2)
+            if (!string.IsNullOrEmpty(sec.Question))
+                card.Add(Hud.Text(sec.Question, "ec-wiki-sec-q"));
+
+            // Section 4: Full-Width Large Interactive Territory Change Map
             if (sec.HasTerritoryMap)
             {
                 if (art.Milestones.Count > 0)
                 {
-                    wrap.Add(BuildMilestoneTabs(art, includeDiffToggle: true));
+                    card.Add(BuildMilestoneTabs(art, isLargeMap: true));
                     var activeTab = art.Milestones[activeMilestoneIndex];
                     TerritorySnapshot compareSnap = null;
                     if (diffEnabled && art.Milestones.Count >= 2)
@@ -770,201 +976,337 @@ namespace EmpireCraft.UI
                         int baseIdx = activeMilestoneIndex == 0 ? art.Milestones.Count - 1 : 0;
                         compareSnap = art.Milestones[baseIdx].Snapshot;
                     }
-                    sectionMap = new HistoricalMapView(w.Width, w.Height, 920, 350, 2, interactivePanZoom: true);
+                    sectionMap = new HistoricalMapView(w.Width, w.Height, 816, 336, 2, interactivePanZoom: true);
                     sectionMap.SetSnapshot(activeTab.Snapshot, compareSnap, traditional);
                     sectionMap.OnPickPolity = pid => { if (pid >= 0 && pid != art.PolityId) OpenArticle(pid); };
-                    wrap.Add(sectionMap.Root);
-                    wrap.Add(BuildMapLegend(compact: false, showDiff: diffEnabled && compareSnap != null));
-                    wrap.Add(Hud.Text(activeTab.Caption, "ec-wiki-mapcap"));
+                    sectionMap.OnHoverInfo = info =>
+                    {
+                        if (bigCaptionLabel != null) bigCaptionLabel.text = string.IsNullOrEmpty(info) ? bigBaseCaption : info;
+                    };
+                    card.Add(sectionMap.Root);
+
+                    bigBaseCaption = activeTab.Caption;
+                    bigCaptionLabel = Hud.Text(bigBaseCaption, "ec-wiki-mapcap");
+                    card.Add(bigCaptionLabel);
+
+                    bigLegendHost = new VisualElement { pickingMode = PickingMode.Ignore };
+                    bigLegendHost.Add(BuildMapLegend(showDiff: diffEnabled && compareSnap != null));
+                    card.Add(bigLegendHost);
                 }
                 else
                 {
-                    wrap.Add(Hud.Text(T("暂无可用的历史疆域快照。"), "ec-wiki-p"));
+                    card.Add(Hud.Text(T("暂无可用的历史疆域快照。"), "ec-wiki-p"));
                 }
-                wrap.Add(Hud.Text(art.TerritorySummary, "ec-wiki-p"));
-                return wrap;
+                if (!string.IsNullOrEmpty(sec.Verdict)) card.Add(Arc.Verdict(sec.Verdict));
+                return card;
             }
 
-            // Section 1: Historical Era Blocks
-            foreach (var era in sec.Eras)
+            // Section 1: Monarch-Period–Year History ("君主时期 - 第 X 年" / monarchless "第 X 年")
+            if (sec.Id == "history")
             {
-                var eh = new VisualElement(); eh.AddToClassList("ec-wiki-era-hd");
-                eh.Add(Hud.Text(era.Heading, "ec-wiki-era-title"));
-                eh.Add(Hud.Text(era.Years, "ec-wiki-era-years"));
-                wrap.Add(eh);
-                if (!string.IsNullOrEmpty(era.Summary)) wrap.Add(Hud.Text(era.Summary, "ec-wiki-p"));
-                foreach (var line in era.Lines)
-                {
-                    var row = new VisualElement();
-                    row.AddToClassList("ec-wiki-bullet");
-                    row.Add(Hud.Text(line.Text, "ec-wiki-bullet-t"));
-                    if (line.LinkPolityId >= 0 && line.LinkPolityId != art.PolityId)
-                    {
-                        int targetPid = line.LinkPolityId;
-                        row.AddToClassList("ec-click");
-                        row.AddManipulator(new Clickable(() => OpenArticle(targetPid)));
-                    }
-                    wrap.Add(row);
-                }
+                BuildHistoryContent(card, art, sec);
+                if (!string.IsNullOrEmpty(sec.Verdict)) card.Add(Arc.Verdict(sec.Verdict));
+                return card;
             }
 
             // Plain Paragraphs
             foreach (var para in sec.Paragraphs)
-                wrap.Add(Hud.Text(para, "ec-wiki-p"));
+                card.Add(Hud.Text(para, "ec-wiki-p"));
 
-            // Bullet Items (Disasters, Diplomacy)
-            foreach (var b in sec.BulletItems)
+            // Bullet Items (Disasters, Diplomacy) inside dark well
+            if (sec.BulletItems.Count > 0)
             {
-                var row = new VisualElement();
-                row.AddToClassList("ec-wiki-bullet");
-                row.Add(Hud.Text(b, "ec-wiki-bullet-t"));
-                wrap.Add(row);
-            }
-
-            // Section 3: Wars (with clickable enemy + expandable 看战争记录 ›)
-            foreach (var war in sec.Wars)
-            {
-                var card = new VisualElement();
-                card.AddToClassList("ec-wiki-war");
-                var line1 = new VisualElement();
-                line1.AddToClassList("ec-wiki-war-top");
-                line1.Add(Hud.Text($"{war.Title}（{war.Years}）：", "ec-wiki-war-title"));
-                if (war.EnemyPolityId >= 0 && war.EnemyPolityId != art.PolityId)
+                var list = Arc.ListBlock();
+                for (int i = 0; i < sec.BulletItems.Count; i++)
                 {
-                    int ep = war.EnemyPolityId;
-                    var el = new VisualElement(); el.AddToClassList("ec-click");
-                    el.Add(Hud.Text(war.EnemyName, "ec-wiki-dotted-link"));
-                    el.AddManipulator(new Clickable(() => OpenArticle(ep)));
-                    line1.Add(el);
+                    var row = new VisualElement();
+                    row.AddToClassList("ec-wiki-evrow");
+                    if (i % 2 == 1) row.AddToClassList("ec-alt");
+                    row.Add(Hud.Text(sec.BulletItems[i], "ec-wiki-evtext"));
+                    list.Add(row);
                 }
-                card.Add(line1);
-                card.Add(Hud.Text(war.ResultSummary, "ec-wiki-war-body"));
-
-                int wid = war.WarId;
-                bool expanded = expandedWars.Contains(wid);
-                var more = new VisualElement(); more.AddToClassList("ec-click"); more.AddToClassList("ec-wiki-more");
-                more.Add(Hud.Text(expanded ? T("收起战争记录 ▴") : T("看战争记录 ›"), "ec-wiki-more-t"));
-                more.AddManipulator(new Clickable(() =>
-                {
-                    if (!expandedWars.Add(wid)) expandedWars.Remove(wid);
-                    RebuildPreservingScroll();
-                }));
-                card.Add(more);
-                if (expanded) card.Add(Hud.Text(war.DetailText, "ec-wiki-war-detail"));
-                wrap.Add(card);
+                card.Add(list);
             }
 
-            // Key-Value Tables (Polity, Military, Population, Economy, Culture)
-            if (sec.TableRows.Count > 0)
+            // Section 3: Wars (with clickable enemy + expandable 看战争记录 › inside dark well)
+            if (sec.Wars.Count > 0)
             {
-                var tbl = new VisualElement();
-                tbl.AddToClassList("ec-wiki-tbl");
-                for (int i = 0; i < sec.TableRows.Count; i++)
+                var list = Arc.ListBlock();
+                for (int i = 0; i < sec.Wars.Count; i++)
                 {
-                    var r = new VisualElement(); r.AddToClassList("ec-wiki-frow");
-                    if (i % 2 == 1) r.AddToClassList("ec-alt");
-                    r.Add(Hud.Text(sec.TableRows[i].Key, "ec-wiki-fkey"));
-                    r.Add(Hud.Text(sec.TableRows[i].Value, "ec-wiki-fval"));
-                    tbl.Add(r);
+                    var war = sec.Wars[i];
+                    var item = new VisualElement();
+                    item.AddToClassList("ec-wiki-war");
+                    if (i % 2 == 1) item.AddToClassList("ec-alt");
+
+                    var line1 = new VisualElement();
+                    line1.AddToClassList("ec-wiki-war-top");
+                    line1.Add(Hud.Text($"{war.Title}（{war.Years}）", "ec-wiki-war-title"));
+                    line1.Add(Arc.Badge(T(war.Won ? "获胜" : "战事"), war.Won ? "g" : "o"));
+                    if (war.EnemyPolityId >= 0 && war.EnemyPolityId != art.PolityId)
+                    {
+                        int ep = war.EnemyPolityId;
+                        var el = new VisualElement(); el.AddToClassList("ec-click"); el.style.marginLeft = 8;
+                        el.Add(Hud.Text(T("对手：") + war.EnemyName, "ec-wiki-dotted-link"));
+                        el.AddManipulator(new Clickable(() => OpenArticle(ep)));
+                        line1.Add(el);
+                    }
+                    item.Add(line1);
+                    item.Add(Hud.Text(war.ResultSummary, "ec-wiki-war-body"));
+
+                    int wid = war.WarId;
+                    bool expanded = expandedWars.Contains(wid);
+                    var toggle = new VisualElement();
+                    toggle.AddToClassList("ec-click");
+                    toggle.AddToClassList("ec-wiki-more");
+                    toggle.Add(Hud.Text(T(expanded ? "收起战争记录 ▴" : "看战争记录 ›"), "ec-wiki-more-t"));
+                    toggle.AddManipulator(new Clickable(() =>
+                    {
+                        if (!expandedWars.Add(wid)) expandedWars.Remove(wid);
+                        RebuildPreservingScroll();
+                    }));
+                    item.Add(toggle);
+                    if (expanded) item.Add(Hud.Text(war.DetailText, "ec-wiki-war-detail"));
+                    list.Add(item);
                 }
-                wrap.Add(tbl);
+                card.Add(list);
             }
 
-            // Population Mini Bar Chart (Section 8)
+            // Population Mini Bar Chart (Ch 8)
             if (sec.PopSeries.Count >= 2)
             {
-                var chart = new VisualElement();
-                chart.AddToClassList("ec-wiki-popchart");
                 int maxPop = Math.Max(1, sec.PopSeries.Max(pt => pt.Population));
-                int step = Math.Max(1, sec.PopSeries.Count / 16);
+                var chart = new VisualElement { pickingMode = PickingMode.Ignore };
+                chart.AddToClassList("ec-wiki-popchart");
+                int step = Math.Max(1, sec.PopSeries.Count / 20);
                 for (int i = 0; i < sec.PopSeries.Count; i += step)
                 {
                     var pt = sec.PopSeries[i];
-                    var barWrap = new VisualElement { tooltip = T($"第 {w.StartYear + pt.Month / 12} 年 · {pt.Population:N0} 人 · {pt.Cities} 省") };
-                    barWrap.AddToClassList("ec-wiki-popbar-col");
+                    var col = new VisualElement { tooltip = T($"第 {w.StartYear + pt.Month / 12} 年：{FormatCompact(pt.Population)}（{pt.Cities} 省）") };
+                    col.AddToClassList("ec-wiki-popbar-col");
                     var bar = new VisualElement { pickingMode = PickingMode.Ignore };
                     bar.AddToClassList("ec-wiki-popbar");
-                    bar.style.height = Length.Percent(Mathf.Clamp((float)pt.Population / maxPop * 100f, 6f, 100f));
-                    barWrap.Add(bar);
-                    chart.Add(barWrap);
+                    bar.style.height = Length.Percent(Mathf.Clamp((float)pt.Population / maxPop * 100f, 8f, 100f));
+                    col.Add(bar);
+                    chart.Add(col);
                 }
-                wrap.Add(chart);
+                card.Add(chart);
             }
 
-            // Section 11: Collapsible Flag History ("▸ 国旗变迁", Screenshot 3 top!)
+            // Key-Value Fact Tables (Ch 5, 7, 8, 9, 10) inside dark well
+            if (sec.TableRows.Count > 0)
+            {
+                var tbl = Arc.ListBlock();
+                for (int i = 0; i < sec.TableRows.Count; i++)
+                {
+                    var tr = sec.TableRows[i];
+                    var r = new VisualElement();
+                    r.AddToClassList("ec-wiki-frow");
+                    if (i % 2 == 1) r.AddToClassList("ec-alt");
+                    r.Add(Hud.Text(tr.Key, "ec-wiki-fkey"));
+                    r.Add(Hud.Text(tr.Value, "ec-wiki-fval"));
+                    tbl.Add(r);
+                }
+                card.Add(tbl);
+            }
+
+            // Collapsible ▸ 国旗变迁 (Ch 11)
             if (sec.FlagChanges.Count > 0)
             {
-                var toggle = new VisualElement(); toggle.AddToClassList("ec-click"); toggle.AddToClassList("ec-wiki-fold");
-                toggle.Add(Hud.Text((flagHistoryExpanded ? "▾ " : "▸ ") + T("国旗变迁") + $"（{sec.FlagChanges.Count}）", "ec-wiki-fold-t"));
-                toggle.AddManipulator(new Clickable(() => { flagHistoryExpanded = !flagHistoryExpanded; RebuildPreservingScroll(); }));
-                wrap.Add(toggle);
+                var fold = new VisualElement();
+                fold.AddToClassList("ec-click");
+                fold.AddToClassList("ec-wiki-fold");
+                fold.Add(Hud.Text(T((flagHistoryExpanded ? "▾ 国旗变迁" : "▸ 国旗变迁") + $"（{sec.FlagChanges.Count}）"), "ec-wiki-fold-t"));
+                fold.AddManipulator(new Clickable(() => { flagHistoryExpanded = !flagHistoryExpanded; RebuildPreservingScroll(); }));
+                card.Add(fold);
+
                 if (flagHistoryExpanded)
                 {
-                    var row = new VisualElement(); row.AddToClassList("ec-wiki-flags-row");
+                    var row = new VisualElement();
+                    row.AddToClassList("ec-wiki-flags-row");
                     foreach (var fc in sec.FlagChanges)
                     {
-                        var item = new VisualElement(); item.AddToClassList("ec-wiki-flag-hist");
-                        var sw = new VisualElement(); sw.AddToClassList("ec-wiki-flag-sm");
-                        sw.style.backgroundColor = Hud.Rgb(fc.Color);
+                        var item = new VisualElement();
+                        item.AddToClassList("ec-wiki-flag-hist");
+                        var sw = new VisualElement(); sw.AddToClassList("ec-wiki-flag-sm"); sw.style.backgroundColor = Hud.Rgb(fc.Color);
                         item.Add(sw);
                         item.Add(Hud.Text(T($"第 {w.StartYear + fc.Month / 12} 年 · {fc.Note}"), "ec-wiki-flag-hist-t"));
                         row.Add(item);
                     }
-                    wrap.Add(row);
+                    card.Add(row);
                 }
             }
 
-            // Section 12: 6-Column Emperor / Monarch Chronicle Table (exact match to Screenshot 3!)
+            // Section 12: 6-Column Emperor Chronicle Table
             if (sec.EmperorRows.Count > 0)
-                wrap.Add(BuildEmperorTable(sec.EmperorRows));
+                card.Add(BuildEmperorTable(sec.EmperorRows));
 
-            // Section 6 / 13: Cross-link Chips
+            // Clickable Polity Link Chips (Diplomacy & Section 13 参见)
             if (sec.Links.Count > 0)
             {
-                var chips = new VisualElement(); chips.AddToClassList("ec-wiki-links");
+                var chips = new VisualElement();
+                chips.AddToClassList("ec-wiki-links");
                 foreach (var lk in sec.Links)
                 {
                     int targetPid = lk.PolityId;
-                    var c = new VisualElement();
-                    c.AddToClassList("ec-wiki-linkchip");
-                    if (targetPid >= 0) { c.AddToClassList("ec-click"); c.AddManipulator(new Clickable(() => OpenArticle(targetPid))); }
+                    var c = Arc.Chip(lk.Label, false, targetPid >= 0 ? (Action)(() => OpenArticle(targetPid)) : null);
                     if (lk.Color != 0)
                     {
-                        var dot = new VisualElement { pickingMode = PickingMode.Ignore };
-                        dot.AddToClassList("ec-wiki-swatch-sm");
-                        dot.style.backgroundColor = Hud.Rgb(lk.Color);
-                        c.Add(dot);
+                        var sw = new VisualElement { pickingMode = PickingMode.Ignore };
+                        sw.AddToClassList("ec-wiki-swatch-sm");
+                        sw.style.backgroundColor = Hud.Rgb(lk.Color);
+                        c.Insert(0, sw);
                     }
-                    c.Add(Hud.Text(lk.Label, "ec-wiki-linkchip-t"));
-                    if (!string.IsNullOrEmpty(lk.Sub)) c.Add(Hud.Text(" · " + lk.Sub, "ec-wiki-linkchip-sub"));
+                    if (!string.IsNullOrEmpty(lk.Sub)) c.Add(Hud.Text("· " + lk.Sub, "ec-wiki-linkchip-sub"));
                     chips.Add(c);
                 }
-                wrap.Add(chips);
+                card.Add(chips);
             }
 
-            return wrap;
+            if (!string.IsNullOrEmpty(sec.Verdict))
+                card.Add(Arc.Verdict(sec.Verdict));
+            return card;
         }
 
+        // =====================================================================
+        // Section 1: Monarch-Period–Year History with Filters & Collapsible Eras
+        // =====================================================================
+        void BuildHistoryContent(VisualElement card, WikiArticleModel art, WikiSection sec)
+        {
+            var bar = new VisualElement();
+            bar.AddToClassList("ec-wiki-bar");
+            var filters = new (string key, string label)[]
+            {
+                ("", "全部"), ("war", "战事"), ("territory", "疆域"), ("ruler", "君位"), ("disaster", "灾异")
+            };
+            foreach (var (fk, fl) in filters)
+            {
+                string key = fk;
+                var chip = Arc.Chip(T(fl), historyFilter == key, () => SetHistoryFilter(key));
+                chip.name = "ecWikiHistFilter_" + (string.IsNullOrEmpty(key) ? "all" : key);
+                bar.Add(chip);
+            }
+
+            if (sec.Eras.Count > 1)
+            {
+                bool allCollapsed = sec.Eras.All(e => collapsedPeriods.Contains(e.PeriodKey));
+                var foldAll = Arc.Chip(T(allCollapsed ? "全部展开" : "全部收起"), false, () =>
+                {
+                    if (allCollapsed) collapsedPeriods.Clear();
+                    else foreach (var e in sec.Eras) collapsedPeriods.Add(e.PeriodKey);
+                    RebuildPreservingScroll();
+                });
+                foldAll.style.marginLeft = StyleKeyword.Auto;
+                bar.Add(foldAll);
+            }
+            card.Add(bar);
+
+            bool MatchesFilter(PolityEventCategory cat)
+            {
+                switch (historyFilter)
+                {
+                    case "war": return cat == PolityEventCategory.War;
+                    case "territory": return cat == PolityEventCategory.Expansion || cat == PolityEventCategory.Capital || cat == PolityEventCategory.Founding || cat == PolityEventCategory.Fall;
+                    case "ruler": return cat == PolityEventCategory.Ruler || cat == PolityEventCategory.Dynasty || cat == PolityEventCategory.Founding;
+                    case "disaster": return cat == PolityEventCategory.Disaster;
+                    default: return true;
+                }
+            }
+
+            int shownBlocks = 0;
+            foreach (var era in sec.Eras)
+            {
+                var lines = string.IsNullOrEmpty(historyFilter)
+                    ? era.Lines
+                    : era.Lines.Where(l => MatchesFilter(l.Category)).ToList();
+                if (!string.IsNullOrEmpty(historyFilter) && lines.Count == 0) continue;
+                shownBlocks++;
+
+                string pkey = era.PeriodKey;
+                bool isCollapsed = collapsedPeriods.Contains(pkey);
+
+                var wrap = new VisualElement { name = "ecWikiEra_" + pkey };
+                wrap.AddToClassList("ec-wiki-era");
+                if (!string.IsNullOrEmpty(pkey)) periodAnchors[pkey] = wrap;
+
+                var hd = new VisualElement();
+                hd.AddToClassList("ec-click");
+                hd.AddToClassList("ec-wiki-era-hd");
+                if (era.IsAbnormal) hd.AddToClassList("ec-wiki-era-warn");
+                hd.Add(Hud.Text(isCollapsed ? "▸" : "▾", "ec-wiki-era-arrow"));
+                hd.Add(Hud.Text(era.Heading, "ec-wiki-era-title"));
+                if (!string.IsNullOrEmpty(era.BadgeText))
+                    hd.Add(Arc.Badge(era.BadgeText, era.IsAbnormal ? "r" : (era.HasMonarch ? "y" : "c")));
+                hd.Add(Hud.Text(era.Years, "ec-wiki-era-years"));
+                hd.AddManipulator(new Clickable(() =>
+                {
+                    if (!collapsedPeriods.Add(pkey)) collapsedPeriods.Remove(pkey);
+                    RebuildPreservingScroll();
+                }));
+                wrap.Add(hd);
+
+                if (!isCollapsed)
+                {
+                    var list = Arc.ListBlock();
+                    for (int i = 0; i < lines.Count; i++)
+                    {
+                        var ln = lines[i];
+                        var row = new VisualElement();
+                        row.AddToClassList("ec-wiki-evrow");
+                        if (i % 2 == 1) row.AddToClassList("ec-alt");
+
+                        var tagLbl = Hud.Text(ln.YearLabel, "ec-wiki-evtag");
+                        if (!era.HasMonarch) tagLbl.AddToClassList("ec-wiki-evtag-year");
+                        row.Add(tagLbl);
+                        row.Add(Hud.Text(ln.Text, "ec-wiki-evtext"));
+
+                        if (ln.LinkPolityId >= 0 && ln.LinkPolityId != art.PolityId)
+                        {
+                            int targetPid = ln.LinkPolityId;
+                            row.AddToClassList("ec-click");
+                            row.AddManipulator(new Clickable(() => OpenArticle(targetPid)));
+                        }
+                        list.Add(row);
+                    }
+                    wrap.Add(list);
+                    if (!string.IsNullOrEmpty(era.Verdict))
+                        wrap.Add(Arc.Verdict(era.Verdict, era.IsAbnormal ? "r" : "o"));
+                }
+
+                card.Add(wrap);
+            }
+
+            if (shownBlocks == 0)
+                card.Add(Hud.Text(T("当前筛选分类下暂无历史记事。"), "ec-wiki-p"));
+        }
+
+        // =====================================================================
+        // Section 12: 6-Column Emperor Chronicle Table + Jump-to-Period
+        // =====================================================================
         VisualElement BuildEmperorTable(List<WikiEmperorRow> rows)
         {
-            var table = new VisualElement { name = "ecWikiEmperorTable" };
-            table.AddToClassList("ec-wiki-etbl");
+            var table = Arc.ListBlock();
+            table.name = "ecWikiEmperorTable";
 
             var hd = new VisualElement { pickingMode = PickingMode.Ignore };
             hd.AddToClassList("ec-wiki-erow");
             hd.AddToClassList("ec-wiki-ehd");
             hd.Add(Hud.Text("#", "ec-wiki-ec-num"));
             hd.Add(Hud.Text(T("皇帝"), "ec-wiki-ec-name"));
+            hd.Add(Hud.Text(T("史事"), "ec-wiki-ec-act"));
             hd.Add(Hud.Text(T("在位"), "ec-wiki-ec-reign"));
             hd.Add(Hud.Text(T("年"), "ec-wiki-ec-yrs"));
             hd.Add(Hud.Text(T("即位"), "ec-wiki-ec-acc"));
             hd.Add(Hud.Text(T("结局"), "ec-wiki-ec-end"));
             table.Add(hd);
 
-            foreach (var r in rows)
+            for (int i = 0; i < rows.Count; i++)
             {
+                var r = rows[i];
                 var row = new VisualElement();
                 row.AddToClassList("ec-wiki-erow");
+                if (i % 2 == 1) row.AddToClassList("ec-alt");
+
                 row.Add(Hud.Text(r.Order.ToString(), "ec-wiki-ec-num"));
 
                 var nameCell = new VisualElement(); nameCell.AddToClassList("ec-wiki-ec-name");
@@ -978,6 +1320,15 @@ namespace EmpireCraft.UI
                 nameCell.Add(nameLabel);
                 if (!string.IsNullOrEmpty(r.EraNote)) nameCell.Add(Hud.Text(r.EraNote, "ec-wiki-esub"));
                 row.Add(nameCell);
+
+                // Quick jump right to this monarch's "君主时期" history block in Ch 1!
+                var actCell = new VisualElement(); actCell.AddToClassList("ec-wiki-ec-act");
+                string pkey = "ruler_" + r.Order;
+                var jumpBtn = new VisualElement(); jumpBtn.AddToClassList("ec-click");
+                jumpBtn.Add(Hud.Text(T("时期 ›"), "ec-wiki-dotted-link"));
+                jumpBtn.AddManipulator(new Clickable(() => JumpToPeriod(pkey)));
+                actCell.Add(jumpBtn);
+                row.Add(actCell);
 
                 row.Add(Hud.Text(r.ReignYears, "ec-wiki-ec-reign"));
                 row.Add(Hud.Text(r.DurationYears.ToString(), "ec-wiki-ec-yrs"));
@@ -1002,24 +1353,31 @@ namespace EmpireCraft.UI
         }
 
         // =====================================================================
-        // Smooth Anchor Scrolling & Flash Highlight
+        // Smooth Anchor Scrolling, Live Scroll-Spy & Back-to-TOC Button
         // =====================================================================
-        void ScrollToElement(VisualElement target, bool flash = false, bool immediate = false)
+        void ScrollToElement(VisualElement target, bool flash = false, bool immediate = false, string pinChapterId = null)
         {
             if (target == null) return;
             scrollAnim?.Pause();
             scrollRestoreAnim?.Pause();
 
             float contentY = mainScroll.contentContainer.worldBound.y;
-            float targetTop = target.worldBound.y - contentY - 12f;
+            float targetTop = target.worldBound.y - contentY - 8f;
             float maxScroll = Mathf.Max(0f, mainScroll.contentContainer.layout.height - mainScroll.contentViewport.layout.height);
             float dest = Mathf.Clamp(targetTop, 0f, maxScroll);
             float start = mainScroll.scrollOffset.y;
 
+            if (!string.IsNullOrEmpty(pinChapterId))
+                pinScrollSpyUntil = Time.realtimeSinceStartup + 0.35f;
+
             if (immediate || Mathf.Abs(dest - start) < 2f || !Application.isPlaying)
             {
+                suppressScrollSpy = !string.IsNullOrEmpty(pinChapterId);
                 mainScroll.scrollOffset = new Vector2(0f, dest);
+                suppressScrollSpy = false;
                 UpdateBackToTocVisibility();
+                if (!string.IsNullOrEmpty(pinChapterId)) SetActiveRailToc(pinChapterId);
+                else UpdateScrollSpy();
             }
             else
             {
@@ -1029,8 +1387,12 @@ namespace EmpireCraft.UI
                 {
                     float u = Mathf.Clamp01((Time.realtimeSinceStartup - startedAt) / duration);
                     float ease = 1f - (1f - u) * (1f - u) * (1f - u);
+                    suppressScrollSpy = !string.IsNullOrEmpty(pinChapterId);
                     mainScroll.scrollOffset = new Vector2(0f, Mathf.Lerp(start, dest, ease));
+                    suppressScrollSpy = false;
                     UpdateBackToTocVisibility();
+                    if (!string.IsNullOrEmpty(pinChapterId)) SetActiveRailToc(pinChapterId);
+                    else UpdateScrollSpy();
                     if (u >= 1f) scrollAnim?.Pause();
                 }).Every(16);
             }
@@ -1042,11 +1404,53 @@ namespace EmpireCraft.UI
             }
         }
 
+        void OnMainScrolled()
+        {
+            UpdateBackToTocVisibility();
+            if (!suppressScrollSpy && Time.realtimeSinceStartup >= pinScrollSpyUntil) UpdateScrollSpy();
+        }
+
         void UpdateBackToTocVisibility()
         {
             if (tocAnchorElement == null || currentPolityId < 0) { backToTocBtn.AddToClassList("ec-hidden"); return; }
             bool show = mainScroll.scrollOffset.y > 260f;
             backToTocBtn.EnableInClassList("ec-hidden", !show);
+        }
+
+        void UpdateScrollSpy()
+        {
+            if (currentPolityId < 0 || sectionOrder.Count == 0) return;
+            float contentHeight = mainScroll.contentContainer.layout.height;
+            if (contentHeight <= 10f) return;
+            float contentY = mainScroll.contentContainer.worldBound.y;
+            float probeY = mainScroll.scrollOffset.y + 44f;
+            string current = sectionOrder[0];
+            for (int i = 0; i < sectionOrder.Count; i++)
+            {
+                string id = sectionOrder[i];
+                if (sectionAnchors.TryGetValue(id, out var el) && el != null && el.layout.height > 1f)
+                {
+                    float secTop = el.worldBound.y - contentY;
+                    if (secTop <= probeY) current = id;
+                }
+            }
+            SetActiveRailToc(current);
+        }
+
+        void SetActiveRailToc(string id)
+        {
+            if (string.IsNullOrEmpty(id)) return;
+            activeChapterId = id;
+            foreach (var kv in railTocItems)
+            {
+                bool on = kv.Key == id;
+                if (kv.Value.ClassListContains("ec-active") != on)
+                {
+                    kv.Value.EnableInClassList("ec-active", on);
+                    kv.Value.MarkDirtyRepaint();
+                }
+            }
+            railScroll.MarkDirtyRepaint();
         }
 
         static string FormatCompact(int count)
@@ -1057,8 +1461,7 @@ namespace EmpireCraft.UI
 
         public void Dispose()
         {
-            scrollAnim?.Pause();
-            scrollRestoreAnim?.Pause();
+            StopAllAnimations();
             DisposeMaps();
         }
 
