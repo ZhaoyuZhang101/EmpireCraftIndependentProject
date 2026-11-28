@@ -145,7 +145,7 @@ namespace Orbis.Flat
         public void Tick(float dt,double day)
         {
             currentDay=day;
-            if(revision!=world.TerrainRevision){poles=FlatGlobeGeometry.PolarHeights(world);revision=world.TerrainRevision;}
+            if(revision!=world.EffectiveTerrainRevision){poles=FlatGlobeGeometry.PolarHeights(world);revision=world.EffectiveTerrainRevision;}
             if(atlasMode){TickStrategic(dt,day);return;}
             bool wasFlat=morph>=1;
             float previousZoom=zoom;

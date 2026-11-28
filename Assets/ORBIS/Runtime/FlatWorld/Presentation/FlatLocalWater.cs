@@ -125,6 +125,15 @@ namespace Orbis.Flat
             stopped = false;
         }
 
+        public void NotifyLocalTerrainEdited()
+        {
+            // Refresh passive bathymetry patch & emit a gentle coastal wave ripple without aborting active storm scenarios.
+            passiveSolver = null;
+            ripple = true;
+            stopped = false;
+            age = Math.Max(age, 0.11f);
+        }
+
         public void BindSky(FlatSkyRenderer skyProvider) => sky = skyProvider;
 
         public int StartLiveStormHazard(int coastalTile, double calendarDay = double.NaN) =>

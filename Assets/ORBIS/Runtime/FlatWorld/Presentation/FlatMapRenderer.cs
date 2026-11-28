@@ -9,7 +9,7 @@ namespace Orbis.Flat
     {
         public WorldData World { get; private set; }
         public Texture2D TerrainTexture { get; private set; }
-        internal int PublishedTerrainRevision => dataRevision;
+        internal int PublishedTerrainRevision => unchecked(dataRevision * 397 ^ localDataRevision);
         public Texture2D DisplayTexture { get; private set; }
         public Texture2D OwnerTexture { get; private set; }
         public Texture2D InfoTexture { get; private set; }
@@ -39,7 +39,7 @@ namespace Orbis.Flat
         internal int LocalFocusTile { get; private set; } = -1;
         internal PlanetLocation? SelectedLocation { get; private set; }
         internal RectInt LocalEditFootprint { get; private set; }
-        Mesh mesh;MeshRenderer meshRenderer;int dataRevision=-1;
+        Mesh mesh;MeshRenderer meshRenderer;int dataRevision=-1,localDataRevision=-1;
         FlatTerrainFacts vegetationSource;
         bool vegetationMonthPair,riverPanelPair;
         int uploadedVegetationMonth=-1,uploadedRiverPanel=-1;
@@ -52,7 +52,8 @@ namespace Orbis.Flat
             get
             {
                 return World!=null&&renderJobs!=null&&!renderJobs.Pending&&VisibleLayer==Layer&&
-                    dataRevision==World.TerrainRevision&&(riverAtlas==null||riverAtlas.InitialFieldReady);
+                    dataRevision==World.TerrainRevision&&localDataRevision==World.LocalTerrainRevision&&
+                    (riverAtlas==null||riverAtlas.InitialFieldReady);
             }
         }
         public Texture2D RiverAtlasTexture {get{return riverAtlas==null?null:riverAtlas.Texture;}}
@@ -151,10 +152,10 @@ namespace Orbis.Flat
             renderJobs=new FlatMapRenderJobs(world);Flush(true);renderJobs.CompleteInitialWarmup();Flush();Select(-1);
         }
         public void SetLayer(MapLayer layer) { if(Layer==layer)return;Layer=layer;Flush(true); }
-        internal void CompleteLayerWarmup()
+        public void CompleteLayerWarmup()
         {
             if(World==null||renderJobs==null)return;
-            if(!renderJobs.Pending&&(VisibleLayer!=Layer||dataRevision!=World.TerrainRevision))Flush(true);
+            if(!renderJobs.Pending&&(VisibleLayer!=Layer||dataRevision!=World.TerrainRevision||localDataRevision!=World.LocalTerrainRevision))Flush(true);
             if(renderJobs.Pending){renderJobs.CompleteInitialWarmup();Flush();}
         }
         public void SetClimateYearOffset(int offset)
@@ -353,11 +354,65 @@ namespace Orbis.Flat
                 if(accepted)PublishCompleted();
             }
             riverAtlas.Tick(World.Facts.RiverCurves,World.TerrainRevision,dataRevision);
-            bool refreshData=dataRevision!=World.TerrainRevision;
-            if(refreshData)World.MarkAllDirty();
-            else earthRelief?.UpdateTreeBanks(Material,false);
+            bool fullRebuild=dataRevision!=World.TerrainRevision;
+            bool localTerrainDirty=!fullRebuild&&localDataRevision!=World.LocalTerrainRevision;
+            bool refreshData=fullRebuild||localTerrainDirty;
+            if(fullRebuild)World.MarkAllDirty();
+            else if(!localTerrainDirty)earthRelief?.UpdateTreeBanks(Material,false);
             renderJobs.Schedule(Layer,refreshData,ClimateYearOffset);
         }
+
+        public void FlushLocalTerrainEdit()
+        {
+            if(World==null||renderJobs==null)return;
+            if(renderJobs.Pending)
+            {
+                renderJobs.CompleteInitialWarmup();
+                if(renderJobs.TryComplete(World,Layer,out bool prevAccepted,ClimateYearOffset)&&prevAccepted)
+                    PublishCompleted();
+            }
+            LastUploadedChunks=0;
+            bool fullRebuild=dataRevision!=World.TerrainRevision;
+            if(fullRebuild)World.MarkAllDirty();
+            if(renderJobs.Schedule(Layer,true,ClimateYearOffset))
+            {
+                renderJobs.CompleteInitialWarmup();
+                if(renderJobs.TryComplete(World,Layer,out bool accepted,ClimateYearOffset)&&accepted)
+                    PublishCompleted();
+            }
+            LocalWater?.NotifyLocalTerrainEdited();
+        }
+
+        void UploadLocalVegetationChunks(IReadOnlyList<FlatMapRenderJobs.Chunk> chunks)
+        {
+            var facts=World?.Facts;
+            if(facts==null||!facts.VegetationSeasonsReady||!VegetationTexture||chunks==null||chunks.Count==0)return;
+            if(vegetationMonthPair)
+            {
+                int currentMonth=uploadedVegetationMonth;
+                uploadedVegetationMonth=-1;
+                if(currentMonth>=0)UploadVegetationMonths(currentMonth);
+                return;
+            }
+            var pixels=VegetationTexture.GetPixelData<byte>(0);
+            int atlasW=World.Width+2,atlasH=World.Height+2,stride=atlasW*3*4;
+            for(int ci=0;ci<chunks.Count;ci++)
+            {
+                var c=chunks[ci];
+                int rMin=Math.Max(0,c.Y),rMax=Math.Min(World.Height+1,c.Y+c.Height+1);
+                for(int m=0;m<12;m++)
+                {
+                    int panelStart=(m/3*atlasH*atlasW*3+m%3*atlasW)*4;
+                    for(int r=rMin;r<=rMax;r++)
+                    {
+                        int rowOffset=panelStart+r*stride;
+                        NativeArray<byte>.Copy(facts.VegetationSeasons,rowOffset,pixels,rowOffset,atlasW*4);
+                    }
+                }
+            }
+            VegetationTexture.Apply(false,false);
+        }
+
         void PublishCompleted()
         {
             long start=System.Diagnostics.Stopwatch.GetTimestamp();bool refreshData=renderJobs.RefreshData;
@@ -380,6 +435,7 @@ namespace Orbis.Flat
                 TerrainTexture.Apply(false,false);DisplayTexture.Apply(false,false);OwnerTexture.Apply(false,false);InfoTexture.Apply(false,false);
                 if(refreshData)
                 {
+                    bool fullRebuild=dataRevision!=renderJobs.CapturedTerrainRevision;
                     double southBed=0,southDepth=0,northBed=0,northDepth=0;
                     for(int x=0;x<World.Width;x++)
                     {
@@ -389,16 +445,32 @@ namespace Orbis.Flat
                     }
                     poleBedDepth=new Vector4((float)(southBed/World.Width),(float)(southDepth/World.Width),
                         (float)(northBed/World.Width),(float)(northDepth/World.Width));
-                    earthRelief?.UpdateCoverage(World);
-                    if(World.Width>FlatFoldHeights.Columns)
+                    if(fullRebuild)
                     {
-                        if(FoldHeights==null)FoldHeights=new FlatFoldHeights();
-                        FoldHeights.Rebuild(World);
+                        earthRelief?.UpdateCoverage(World);
+                        if(World.Width>FlatFoldHeights.Columns)
+                        {
+                            if(FoldHeights==null)FoldHeights=new FlatFoldHeights();
+                            FoldHeights.Rebuild(World);
+                        }
+                    }
+                    else
+                    {
+                        earthRelief?.UpdateCoverageChunks(World,renderJobs.Chunks);
+                        if(World.Width>FlatFoldHeights.Columns)
+                        {
+                            if(FoldHeights==null){FoldHeights=new FlatFoldHeights();FoldHeights.Rebuild(World);}
+                            else FoldHeights.UpdateChunks(World,renderJobs.Chunks);
+                        }
                     }
                     BindPolarTerrain(Material);
                     HydroTexture.Apply(false,false);MixingTexture.Apply(false,false);GeometryTexture.Apply(false,false);VisualTexture.Apply(false,false);EcologyTexture.Apply(false,false);
                     earthRelief?.UpdateTreeBanks(Material,true);
-                    dataRevision=renderJobs.CapturedTerrainRevision;RefreshVegetationSeasons();SetVegetationDay(World.Day);
+                    dataRevision=renderJobs.CapturedTerrainRevision;
+                    localDataRevision=renderJobs.CapturedLocalTerrainRevision;
+                    if(fullRebuild)RefreshVegetationSeasons();
+                    else UploadLocalVegetationChunks(renderJobs.Chunks);
+                    SetVegetationDay(World.Day);
                 }
             }
             // New dirties belong to the next snapshot; publication never clears them.

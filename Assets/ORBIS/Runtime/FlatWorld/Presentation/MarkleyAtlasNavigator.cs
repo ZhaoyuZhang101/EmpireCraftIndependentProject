@@ -208,7 +208,7 @@ namespace Orbis.Flat
         public void Tick(float dt, double day)
         {
             currentDay = day;
-            if(heightRevision!=world.TerrainRevision){polarHeights=FlatGlobeGeometry.PolarHeights(world);heightRevision=world.TerrainRevision;}
+            if(heightRevision!=world.EffectiveTerrainRevision){polarHeights=FlatGlobeGeometry.PolarHeights(world);heightRevision=world.EffectiveTerrainRevision;}
             if(IsFlat && targetPixels>0)
             {
                 Vector2 before=strategicZoomPoint;bool hit=zoomAnchor&&(hasStrategicZoomPoint||TryReliefPoint(zoomScreen,out before));

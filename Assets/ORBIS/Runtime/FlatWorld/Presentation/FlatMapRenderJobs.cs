@@ -50,13 +50,14 @@ namespace Orbis.Flat
         NativeArray<PackedColors> output;
         readonly List<Chunk> chunks=new List<Chunk>();
         JobHandle handle;
-        int terrainRevision,month,climatePeriod;
+        int terrainRevision,localTerrainRevision,month,climatePeriod;
         MapLayer layer;
         long started;
         bool disposed;
         public bool Pending {get;private set;}
         public bool RefreshData {get;private set;}
         public int CapturedTerrainRevision {get{return terrainRevision;}}
+        public int CapturedLocalTerrainRevision {get{return localTerrainRevision;}}
         public MapLayer CapturedLayer {get{return layer;}}
         public int ScheduledTiles {get;private set;}
         public int CapturedTiles {get;private set;}
@@ -140,7 +141,7 @@ namespace Orbis.Flat
             if(Pending)throw new InvalidOperationException("Only one render batch may be in flight.");
             if(source.DirtyChunks.Count==0)return false;
             long start=Stopwatch.GetTimestamp();
-            chunks.Clear();layer=requestedLayer;month=source.Month;terrainRevision=source.TerrainRevision;RefreshData=refreshData;
+            chunks.Clear();layer=requestedLayer;month=source.Month;terrainRevision=source.TerrainRevision;localTerrainRevision=source.LocalTerrainRevision;RefreshData=refreshData;
             climatePeriod=ClimatePeriod(source.Day,requestedLayer,climateYearOffset);
             int offset=0;CapturedTiles=0;
             foreach(int id in source.DirtyChunks)

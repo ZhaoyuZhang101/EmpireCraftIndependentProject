@@ -26,17 +26,18 @@ namespace Orbis.Flat
 
         VisualElement hud, hudEra, hudModes, hudModesBody, hudViews, hudViewsBody, hudRail, hudRailList,
             hudPop, hudPopGrid, hudPopIcon, hudInfo, hudInfoButtons, hudBrush, hudBrushBody,
-            hudTerrainBrushGroup, hudActiveToolGroup, hudWindows, hudLegend, hudClock, hudInfoIcon,
-            hudDemoReturnBtn, hudLegendResetBtn, hudInfoNationBtn, hudTerrainBrushDoneBtn;
+            hudTerrainBrushGroup, hudTerrainHeightGroup, hudActiveToolGroup, hudWindows, hudLegend, hudClock, hudInfoIcon,
+            hudDemoReturnBtn, hudLegendResetBtn, hudInfoNationBtn, hudTerrainBrushDoneBtn, hudBrushModeCycleBtn;
         ScrollView hudInfoRows, hudFeedRows;
         Label hudDate, hudDateSub, hudRailTitle, hudPopTitle, hudPopNote, hudPopHint,
-            hudInfoTitle, hudInfoNote, hudLegendTitle, hudLegendText, hudActiveToolName, hudActiveToolHint;
+            hudInfoTitle, hudInfoNote, hudLegendTitle, hudLegendText, hudActiveToolName, hudActiveToolHint, hudBrushSculptHint;
         VisualElement hudPause, hudSpeed, hudExpand;
         readonly List<VisualElement> hudModeButtons = new List<VisualElement>(), hudRailButtons = new List<VisualElement>();
         readonly List<(VisualElement el, HudTool tool)> hudToolButtons = new List<(VisualElement, HudTool)>();
         readonly List<(VisualElement el, HudTool tool)> hudDirectRailTools = new List<(VisualElement, HudTool)>();
         readonly List<(VisualElement el, Func<bool> on)> hudViewButtons = new List<(VisualElement, Func<bool>)>();
         readonly List<(VisualElement el, int brush)> hudBrushChips = new List<(VisualElement, int)>();
+        readonly List<(VisualElement el, FlatBrushMode mode)> hudBrushModeChips = new List<(VisualElement, FlatBrushMode)>();
         readonly List<(VisualElement row, Label key, Label val)> hudInfoPool = new List<(VisualElement, Label, Label)>();
         readonly List<(VisualElement row, Label key, Label val)> hudFeedPool = new List<(VisualElement, Label, Label)>();
         readonly List<(string when, string text)> hudFeed = new List<(string, string)>();
@@ -401,6 +402,37 @@ namespace Orbis.Flat
             };
         }
 
+        HudTool HudSculpt(string name, string icon, FlatBrushMode mode, string hint)
+        {
+            return new HudTool
+            {
+                Name = name,
+                Icon = icon,
+                Hint = hint,
+                ToolIndex = 3,
+                Run = () =>
+                {
+                    bool sameActive = toolField.index == 3 && activeBrushMode == mode;
+                    if (sameActive)
+                    {
+                        toolField.index = 0;
+                        SetStatus("已返回地图浏览模式。");
+                    }
+                    else
+                    {
+                        activeBrushMode = mode;
+                        toolField.index = 3;
+                        EnsureFlatSurfaceForTool();
+                        SetStatus(name + "：" + hint);
+                    }
+                    editPickValid = false;
+                    UpdateHUD();
+                    TickEmpireHud();
+                },
+                IsOn = () => toolField.index == 3 && activeBrushMode == mode
+            };
+        }
+
         static HudTool HudAction(string name, string icon, Action run, string hint, bool stayOpen = false)
         {
             return new HudTool { Name = name, Icon = icon, Hint = hint, Run = run, StayOpen = stayOpen };
@@ -453,11 +485,14 @@ namespace Orbis.Flat
                 HudLayer("文明版图", "iconNationLayer", MapLayer.Nations),
                 HudLayer("作物承载", "civ_farm", MapLayer.GlebaCrops)));
 
-            // 塑造: 1-click direct rail + bottom-center terrain brush bar.
+            // 塑造: 1-click direct rail + bottom-center real-time terrain sculpting bar.
             var shape = new HudMode { Name = "塑造", Icon = "nat_raise", RailTitle = "地形", Brush = true, DirectRail = true };
-            shape.Categories.Add(HudCat("地形", "nat_terrain", "高度编辑与重算",
-                HudEdit("定高笔刷", "nat_level", 3, "点击地块刷入目标高度（右键或 Esc 结束）"),
-                HudAction("重算", "nat_rebuild", RebuildFromHud, "重新计算全球排水、月均气候与生物群系。")));
+            shape.Categories.Add(HudCat("地形", "nat_terrain", "局部实时地形塑造与重算",
+                HudSculpt("定高笔刷", "nat_level", FlatBrushMode.SetHeight, "点击或按住左键连续涂抹目标高度，局部海岸、水深与群系即时刷新（Alt+拖拽平移，右键结束）"),
+                HudSculpt("隆起造山", "nat_raise", FlatBrushMode.Raise, "按住左键连续涂抹抬升山脉与海岛，实时生成沟壑侵蚀与高山雪线（Alt+拖拽平移，右键结束）"),
+                HudSculpt("下切开海", "nat_lake", FlatBrushMode.Lower, "按住左键连续开挖海峡、海湾或内陆湖盆，海水与岸线即时涌入更新（Alt+拖拽平移，右键结束）"),
+                HudSculpt("平滑地貌", "nat_relief", FlatBrushMode.Smooth, "按住左键柔化陡崖与地形阶梯，平滑局部坡面（Alt+拖拽平移，右键结束）"),
+                HudAction("重算", "nat_rebuild", RebuildFromHud, "可选手动重算全球大洋环流、长河汇水网络与十二月气候。")));
 
             hudToolPrompts[1] = ("建立文明", "点击无主可居住陆地建立新文明（右键或 Esc 结束）");
 
@@ -812,23 +847,45 @@ namespace Orbis.Flat
         {
             hudTerrainBrushGroup = new VisualElement();
             hudTerrainBrushGroup.AddToClassList("ec-bar-body");
+
+            hudBrushModeCycleBtn = Hud.Button("ec-chip", null, "定高 ▾", () =>
+            {
+                activeBrushMode = (FlatBrushMode)(((int)activeBrushMode + 1) & 3);
+                if (toolField != null && toolField.index != 3) { toolField.index = 3; EnsureFlatSurfaceForTool(); }
+                editPickValid = false;
+                UpdateHUD();
+                TickEmpireHud();
+            });
+            hudBrushModeCycleBtn.tooltip = "点击切换笔刷模式（定高 / 隆起 / 下切 / 平滑），也可在左侧地形栏直接点选";
+            hudTerrainBrushGroup.Add(hudBrushModeCycleBtn);
+
             hudTerrainBrushGroup.Add(Hud.Text("范围", "ec-brush-lab"));
             string[] names = { "1 格", "1 区", "3×3", "9×9" };
             for (int i = 0; i < names.Length; i++)
             {
                 int index = i;
-                var chip = Hud.Button("ec-chip", null, names[i], () => brushField.index = index);
+                var chip = Hud.Button("ec-chip", null, names[i], () => { brushField.index = index; editPickValid = false; TickEmpireHud(); });
                 hudBrushChips.Add((chip, i));
                 hudTerrainBrushGroup.Add(chip);
             }
-            hudTerrainBrushGroup.Add(Hud.Text("高度", "ec-brush-lab"));
-            hudTerrainBrushGroup.Add(Hud.Button("ec-chip", null, "−", () => heightField.index = Math.Max(0, heightField.index - 1)));
+
+            hudTerrainHeightGroup = new VisualElement();
+            hudTerrainHeightGroup.AddToClassList("ec-bar-body");
+            hudTerrainHeightGroup.Add(Hud.Text("高度", "ec-brush-lab"));
+            hudTerrainHeightGroup.Add(Hud.Button("ec-chip", null, "−", () => { heightField.index = Math.Max(0, heightField.index - 1); TickEmpireHud(); }));
             hudHeightLabel = Hud.Text("", "ec-label");
-            hudHeightLabel.style.minWidth = 108;
-            hudTerrainBrushGroup.Add(hudHeightLabel);
-            hudTerrainBrushGroup.Add(Hud.Button("ec-chip", null, "+", () => heightField.index = Math.Min(heightField.choices.Count - 1, heightField.index + 1)));
+            hudHeightLabel.style.minWidth = 86;
+            hudHeightLabel.style.unityTextAlign = TextAnchor.MiddleCenter;
+            hudTerrainHeightGroup.Add(hudHeightLabel);
+            hudTerrainHeightGroup.Add(Hud.Button("ec-chip", null, "+", () => { heightField.index = Math.Min(heightField.choices.Count - 1, heightField.index + 1); TickEmpireHud(); }));
+            hudTerrainBrushGroup.Add(hudTerrainHeightGroup);
+
+            hudBrushSculptHint = Hud.Text("按住左键连续涂抹 · Alt+拖拽平移", "ec-brush-hint");
+            hudBrushSculptHint.AddToClassList("ec-hidden");
+            hudTerrainBrushGroup.Add(hudBrushSculptHint);
+
             hudTerrainBrushDoneBtn = Hud.Button("ec-chip", null, "完成", CancelActiveHudTool);
-            hudTerrainBrushDoneBtn.tooltip = "退出定高笔刷 (右键 / Esc)";
+            hudTerrainBrushDoneBtn.tooltip = "退出地形笔刷 (右键 / Esc)";
             hudTerrainBrushGroup.Add(hudTerrainBrushDoneBtn);
             hudBrushBody.Add(hudTerrainBrushGroup);
 
@@ -858,10 +915,25 @@ namespace Orbis.Flat
             hudActiveToolGroup.EnableInClassList("ec-hidden", !showToolBanner);
             if (showTerrainBrush)
             {
+                string shortMode = activeBrushMode switch
+                {
+                    FlatBrushMode.Raise => "隆起 ▾",
+                    FlatBrushMode.Lower => "下切 ▾",
+                    FlatBrushMode.Smooth => "平滑 ▾",
+                    _ => "定高 ▾"
+                };
+                if (hudBrushModeCycleBtn != null)
+                {
+                    Hud.SetText(hudBrushModeCycleBtn, shortMode);
+                    Hud.State(hudBrushModeCycleBtn, false, activeTool == 3);
+                }
                 foreach (var (el, brush) in hudBrushChips) Hud.State(el, false, brushField.index == brush);
-                if (hudHeightLabel != null) hudHeightLabel.text = heightField.value;
+                bool isSetHeight = activeBrushMode == FlatBrushMode.SetHeight;
+                hudTerrainHeightGroup?.EnableInClassList("ec-hidden", !isSetHeight);
+                hudBrushSculptHint?.EnableInClassList("ec-hidden", isSetHeight);
+                if (isSetHeight && hudHeightLabel != null) hudHeightLabel.text = heightField.value;
                 hudTerrainBrushDoneBtn?.EnableInClassList("ec-hidden", activeTool != 3);
-                hudBrushPanel?.SetPillContent("nat_level", "笔刷");
+                hudBrushPanel?.SetPillContent("nat_level", FlatLocalTerrainBrush.ModeName(activeBrushMode));
             }
             else if (showCorePower)
             {

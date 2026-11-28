@@ -94,7 +94,7 @@ namespace Orbis.Flat
             m.SetVectorArray("_OrbisLightning",maps.Sky.LightningFlashes);
             m.SetTexture("_ScrollHeightTex",maps.VisualTexture);
             m.SetVector("_ScrollSourceSize",new Vector4(maps.World.Width,maps.World.Height,0,0));
-            if(poleRevision!=maps.World.TerrainRevision){poles=FlatGlobeGeometry.PolarHeights(maps.World);poleRevision=maps.World.TerrainRevision;}
+            if(poleRevision!=maps.World.EffectiveTerrainRevision){poles=FlatGlobeGeometry.PolarHeights(maps.World);poleRevision=maps.World.EffectiveTerrainRevision;}
             m.SetVector("_ScrollPoleHeights",poles);
             m.SetFloat("_ScrollHeightScale",FlatGlobeGeometry.HeightScale);
             m.SetFloat("_ScrollWeatherTime",(float)maps.Sky.RenderClock);

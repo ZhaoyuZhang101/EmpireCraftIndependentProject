@@ -12,13 +12,13 @@ namespace Orbis.Flat
         internal const int Columns = 256;
         const int Rows = Columns / 2, Subdivisions = 4;
         const int Width = Columns * Subdivisions, Height = Rows * Subdivisions;
+        readonly float[] knots = new float[Columns * Rows];
+        readonly float[] horizontal = new float[Width * Rows];
         readonly float[] metres = new float[Width * Height];
         internal Texture2D Texture { get; private set; }
 
         internal void Rebuild(WorldData world)
         {
-            var knots = new float[Columns * Rows];
-            var horizontal = new float[Width * Rows];
             var workers = FlatWorkerPolicy.Options(default);
             Parallel.For(0, Rows, workers, row =>
             {
@@ -37,6 +37,43 @@ namespace Orbis.Flat
             Parallel.For(0, Width, workers, x =>
                 ReconstructLine(horizontal, x, Width, Rows, false, metres, x, Width));
 
+            UploadTexture();
+        }
+
+        internal void UpdateChunks(WorldData world, System.Collections.Generic.IReadOnlyList<FlatMapRenderJobs.Chunk> chunks)
+        {
+            if (!Texture || chunks == null || chunks.Count == 0) { Rebuild(world); return; }
+            int minRow = Rows - 1, maxRow = 0;
+            for (int i = 0; i < chunks.Count; i++)
+            {
+                var c = chunks[i];
+                int r0 = Math.Max(0, c.Y * Rows / world.Height - 1);
+                int r1 = Math.Min(Rows - 1, (c.Y + c.Height) * Rows / world.Height + 1);
+                if (r0 < minRow) minRow = r0;
+                if (r1 > maxRow) maxRow = r1;
+            }
+            if (minRow > maxRow) return;
+            for (int row = minRow; row <= maxRow; row++)
+            {
+                int south = row * world.Height / Rows, north = (row + 1) * world.Height / Rows;
+                for (int column = 0; column < Columns; column++)
+                {
+                    int west = column * world.Width / Columns, east = (column + 1) * world.Width / Columns;
+                    double sum = 0;
+                    for (int y = south; y < north; y++)
+                        for (int x = west; x < east; x++)
+                            sum += FlatGlobeGeometry.SurfaceHeightAt(world, y * world.Width + x);
+                    knots[row * Columns + column] = (float)(sum / ((north - south) * (east - west)));
+                }
+                ReconstructLine(knots, row * Columns, 1, Columns, true, horizontal, row * Width, 1);
+            }
+            for (int x = 0; x < Width; x++)
+                ReconstructLine(horizontal, x, Width, Rows, false, metres, x, Width);
+            UploadTexture();
+        }
+
+        void UploadTexture()
+        {
             if (!Texture)
             {
                 var format = SystemInfo.SupportsTextureFormat(TextureFormat.RFloat) ? TextureFormat.RFloat : TextureFormat.RGBAHalf;

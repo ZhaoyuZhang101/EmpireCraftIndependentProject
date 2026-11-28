@@ -283,6 +283,53 @@ namespace Orbis.Flat
             coverage.Apply(false, false);
         }
 
+        internal void UpdateCoverageChunks(WorldData world, System.Collections.Generic.IReadOnlyList<FlatMapRenderJobs.Chunk> chunks)
+        {
+            if (chunks == null || chunks.Count == 0) return;
+            var reference = world.WaterReference;
+            var pixels = coverage.GetPixelData<byte>(0);
+            for (int cIdx = 0; cIdx < chunks.Count; cIdx++)
+            {
+                var c = chunks[cIdx];
+                int yMin = Math.Max(0, c.Y - 2), yMax = Math.Min(world.Height - 1, c.Y + c.Height + 1);
+                for (int y = yMin; y <= yMax; y++)
+                {
+                    for (int ox = -2; ox < c.Width + 2; ox++)
+                    {
+                        int x = FMath.Wrap(c.X + ox, world.Width);
+                        int i = y * world.Width + x;
+                        pixels[2 * i] = 255;
+                        pixels[2 * i + 1] = (byte)(world.Water[i] != WaterKind.Lake && world.CoastDistance[i] <= 2 &&
+                            reference.ContainsMarineShoreOrSea(i) ? 255 : 0);
+                    }
+                }
+            }
+            for (int cIdx = 0; cIdx < chunks.Count; cIdx++)
+            {
+                var c = chunks[cIdx];
+                int yMin = Math.Max(0, c.Y - 3), yMax = Math.Min(world.Height - 1, c.Y + c.Height + 2);
+                for (int y = yMin; y <= yMax; y++)
+                {
+                    for (int ox = -3; ox < c.Width + 3; ox++)
+                    {
+                        int x = FMath.Wrap(c.X + ox, world.Width);
+                        int i = y * world.Width + x;
+                        if (reference.MatchesOriginalBed(i, world.Elevation[i])) continue;
+                        if (y <= 1) poleCoverage.x = 0;
+                        if (y >= world.Height - 2) poleCoverage.y = 0;
+                        for (int dy = -1; dy <= 1; dy++)
+                        {
+                            int row = y + dy, column = x;
+                            if (row < 0 || row >= world.Height) { row = y; column += world.Width / 2; }
+                            for (int dx = -1; dx <= 1; dx++)
+                                pixels[2 * (row * world.Width + FMath.Wrap(column + dx, world.Width))] = 0;
+                        }
+                    }
+                }
+            }
+            coverage.Apply(false, false);
+        }
+
         internal void UpdateTreeBanks(Material surface, bool terrainChanged)
         {
             if (!treeBanks)

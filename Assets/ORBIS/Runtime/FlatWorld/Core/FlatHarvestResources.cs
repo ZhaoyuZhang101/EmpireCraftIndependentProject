@@ -46,21 +46,30 @@ namespace Orbis.Flat
             if (world?.Facts == null) return;
             var facts = world.Facts;
             for (int i = 0; i < world.Count; i++)
+                SyncTileFromFacts(world, i, preserveDepletion: false);
+        }
+
+        public void SyncTileFromFacts(WorldData world, int i, bool preserveDepletion = true)
+        {
+            if (world?.Facts == null || (uint)i >= (uint)world.Count) return;
+            var facts = world.Facts;
+            float c = facts.Canopy[i];
+            BaseCanopy[i] = c;
+            if (FlatTerrainAnalysis.AreaWater(world.Water[i]) || c < 0.18f || facts.Vegetation[i] == VegetationCover.Bare || facts.Vegetation[i] == VegetationCover.Ice)
             {
-                float c = facts.Canopy[i];
-                BaseCanopy[i] = c;
-                if (FlatTerrainAnalysis.AreaWater(world.Water[i]) || c < 0.18f || facts.Vegetation[i] == VegetationCover.Bare || facts.Vegetation[i] == VegetationCover.Ice)
-                {
-                    MaxWood[i] = 0;
-                    StandingWood[i] = 0;
-                    continue;
-                }
-                float speciesFactor = SpeciesTimberFactor(facts.Trees[i]);
-                // Reference Age of Empires: straggler/sparse woodland ~100-150 wood, dense forest ~250-550 wood per tile.
-                int maxW = Math.Clamp((int)Math.Round((90f + 460f * FMath.Clamp((c - 0.18f) / 0.78f, 0f, 1f)) * speciesFactor), 60, 650);
-                MaxWood[i] = (ushort)maxW;
-                StandingWood[i] = (ushort)maxW;
+                MaxWood[i] = 0;
+                StandingWood[i] = 0;
+                return;
             }
+            float speciesFactor = SpeciesTimberFactor(facts.Trees[i]);
+            // Reference Age of Empires: straggler/sparse woodland ~100-150 wood, dense forest ~250-550 wood per tile.
+            int maxW = Math.Clamp((int)Math.Round((90f + 460f * FMath.Clamp((c - 0.18f) / 0.78f, 0f, 1f)) * speciesFactor), 60, 650);
+            ushort prevMax = MaxWood[i];
+            MaxWood[i] = (ushort)maxW;
+            if (!preserveDepletion || prevMax == 0)
+                StandingWood[i] = (ushort)maxW;
+            else
+                StandingWood[i] = (ushort)Math.Clamp((int)Math.Round((double)StandingWood[i] * maxW / prevMax), 0, maxW);
         }
 
         static float SpeciesTimberFactor(TreeSpecies tree)
@@ -115,6 +124,12 @@ namespace Orbis.Flat
         {
             if (world == null) return null;
             return States.GetValue(world, w => new FlatHarvestState(w));
+        }
+
+        public static void SyncEditedTile(WorldData world, int tile)
+        {
+            if (world == null || !States.TryGetValue(world, out var state)) return;
+            state.SyncTileFromFacts(world, tile, preserveDepletion: true);
         }
 
         public static bool IsHuntable(WildlifeSpecies species) =>

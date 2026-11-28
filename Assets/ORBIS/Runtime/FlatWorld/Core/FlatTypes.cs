@@ -85,6 +85,8 @@ namespace Orbis.Flat
         public bool WildlifeInitialized;
         public double Day, ExpansionRemainder;
         public int Revision, TerrainRevision;
+        public int LocalTerrainRevision { get; private set; }
+        public int EffectiveTerrainRevision => unchecked(TerrainRevision * 397 ^ LocalTerrainRevision);
         public int TileRevision { get; private set; }
         public readonly HashSet<int> DirtyChunks=new HashSet<int>();
         public const int ChunkSide=32;
@@ -129,6 +131,8 @@ namespace Orbis.Flat
         { return id>=0&&id<Count&&(Water[id]==WaterKind.Land||Water[id]==WaterKind.River||Buildings[id]==Structure.Bridge); }
         public void Touch(int id)
         { DirtyChunks.Add((id/Width/ChunkSide)*ChunkWidth+(id%Width/ChunkSide));TileRevision++;Revision++; }
+        public void MarkLocalTerrainEdited()
+        { LocalTerrainRevision++;Revision++; }
         public void MarkAllDirty()
         { for(int y=0;y<(Height+31)/32;y++)for(int x=0;x<ChunkWidth;x++)DirtyChunks.Add(y*ChunkWidth+x);Revision++; }
         public WorldData Clone() => Clone(true);
@@ -136,7 +140,7 @@ namespace Orbis.Flat
         public WorldData CloneForTerrainRebuild() => Clone(false);
         WorldData Clone(bool copyDerivedCaches)
         {
-            var w=new WorldData(Width,Height,Seed,Preset){Day=Day,ExpansionRemainder=ExpansionRemainder,Revision=Revision,TerrainRevision=TerrainRevision,TileRevision=TileRevision,WildlifeInitialized=WildlifeInitialized};
+            var w=new WorldData(Width,Height,Seed,Preset){Day=Day,ExpansionRemainder=ExpansionRemainder,Revision=Revision,TerrainRevision=TerrainRevision,LocalTerrainRevision=LocalTerrainRevision,TileRevision=TileRevision,WildlifeInitialized=WildlifeInitialized};
             Array.Copy(Elevation,w.Elevation,Count);Array.Copy(WaterLevel,w.WaterLevel,Count);Array.Copy(Water,w.Water,Count);Array.Copy(Biomes,w.Biomes,Count);Array.Copy(Climates,w.Climates,Count);Array.Copy(Buildings,w.Buildings,Count);
             Array.Copy(Owner,w.Owner,Count);Array.Copy(ZoneOwner,w.ZoneOwner,ZoneCount);Array.Copy(Downstream,w.Downstream,Count);Array.Copy(DrainOrder,w.DrainOrder,Count);
             Array.Copy(Fertility,w.Fertility,Count);Array.Copy(Runoff,w.Runoff,Count);Array.Copy(Population,w.Population,Count);Array.Copy(CoastDistance,w.CoastDistance,Count);

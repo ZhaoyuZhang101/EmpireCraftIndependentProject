@@ -76,6 +76,14 @@ namespace Orbis.Flat
         bool pointerOnTerrain,editPickValid;
         bool mapKeyHeld;
         int editHit,editRevision;
+        FlatBrushMode activeBrushMode=FlatBrushMode.SetHeight;
+        bool paintingTerrain;
+        int lastBrushTile=-1,strokeEditedTiles;
+        public FlatBrushMode ActiveBrushMode
+        {
+            get { return activeBrushMode; }
+            set { activeBrushMode=value; editPickValid=false; UpdateHUD(); }
+        }
         public bool Busy { get { return pending!=null||stagedInstall!=null; } }
         public FlatScrollNavigator Navigation { get { return navigation; } }
         public bool GlobeMode { get { return globeMode; } }
@@ -152,24 +160,45 @@ namespace Orbis.Flat
             // Trickle-down sees the minimap and other overlays before they consume pointer events.
             root.RegisterCallback<PointerMoveEvent>(e=>{editPointer=e.position;pointerOnTerrain=e.target==viewport;},TrickleDown.TrickleDown);
             viewport.RegisterCallback<PointerOutEvent>(e=>{if(e.target==viewport)pointerOnTerrain=false;});
-            viewport.RegisterCallback<PointerDownEvent>(e=>{if(Busy)return;dragging=true;moved=false;pointer=e.pointerId;lastPointer=downPointer=e.position;viewport.CapturePointer(pointer);viewport.Focus();e.StopPropagation();});
+            viewport.RegisterCallback<PointerDownEvent>(e=>
+            {
+                if(Busy)return;
+                dragging=true;moved=false;pointer=e.pointerId;lastPointer=downPointer=e.position;
+                paintingTerrain=e.button==0&&(e.modifiers&EventModifiers.Alt)==0&&World!=null&&navigation&&navigation.IsFlat&&toolField!=null&&toolField.index==3;
+                lastBrushTile=-1;strokeEditedTiles=0;
+                viewport.CapturePointer(pointer);viewport.Focus();e.StopPropagation();
+                if(paintingTerrain)PaintAtScreen(e.position,true);
+            });
             viewport.RegisterCallback<PointerMoveEvent>(e=>
             {
-                if(!dragging||Busy)return;Vector2 now=e.position;if(Vector2.Distance(now,downPointer)>4)moved=true;
+                if(!dragging||Busy)return;Vector2 now=e.position;
+                if(paintingTerrain)
+                {
+                    editPointer=now;pointerOnTerrain=true;
+                    if(Vector2.Distance(now,downPointer)>2)moved=true;
+                    PaintAtScreen(now,false);
+                    lastPointer=now;
+                    return;
+                }
+                if(Vector2.Distance(now,downPointer)>4)moved=true;
                 if(moved){Vector2 delta=now-lastPointer;if(navigation)navigation.Drag(new Vector2(delta.x,-delta.y)*(Screen.height/Mathf.Max(1,root.resolvedStyle.height)));}
                 lastPointer=now;
             });
             viewport.RegisterCallback<PointerUpEvent>(e=>
             {
-                if(!dragging||e.pointerId!=pointer)return;dragging=false;viewport.ReleasePointer(pointer);pointer=-1;
+                if(!dragging||e.pointerId!=pointer)return;
+                bool wasPainting=paintingTerrain;
+                dragging=false;paintingTerrain=false;lastBrushTile=-1;
+                viewport.ReleasePointer(pointer);pointer=-1;
                 if(Busy)return;
+                if(wasPainting){FinishTerrainStrokeStatus();return;}
                 if(!moved&&e.button==0)Pick(e.position);else if(!moved&&e.button==1)
                 {
                     if(toolField.value==SeaRouteToolName){ResetSeaRoute();SetStatus("点击海面选择新的出发点。");}
                     else ShowRoute();
                 }
             });
-            viewport.RegisterCallback<PointerCaptureOutEvent>(e=>{dragging=false;pointer=-1;});
+            viewport.RegisterCallback<PointerCaptureOutEvent>(e=>{dragging=false;paintingTerrain=false;lastBrushTile=-1;pointer=-1;});
             viewport.RegisterCallback<WheelEvent>(e=>{if(Busy)return;Zoom(e.delta.y,e.mousePosition);e.StopPropagation();});
             root.RegisterCallback<KeyDownEvent>(MapShortcut,TrickleDown.TrickleDown);
             root.RegisterCallback<KeyUpEvent>(e=>{if(e.keyCode==KeyCode.M)mapKeyHeld=false;},TrickleDown.TrickleDown);
@@ -913,20 +942,31 @@ namespace Orbis.Flat
             {
                 map.SetLocalTarget(selected,default);editPickValid=false;return;
             }
-            if(!pointerOnTerrain||dragging||Busy||screenshotMode||ClimateStatisticsPanel!=null&&ClimateStatisticsPanel.IsOpen||
-               root.panel.Pick(editPointer)!=viewport)
+            if(!pointerOnTerrain||(dragging&&!paintingTerrain)||Busy||screenshotMode||ClimateStatisticsPanel!=null&&ClimateStatisticsPanel.IsOpen||
+               (!paintingTerrain&&root.panel.Pick(editPointer)!=viewport))
             {
                 map.SetLocalTarget(-1,default);editPickValid=false;return;
             }
             Vector2 screen=ScreenPoint(editPointer);
             var view=viewCamera.projectionMatrix*viewCamera.worldToCameraMatrix;
             var rect=viewCamera.pixelRect;
-            if(!editPickValid||screen!=lastEditScreen||!view.Equals(lastEditView)||rect!=lastEditViewport||World.TerrainRevision!=editRevision)
+            if(!editPickValid||screen!=lastEditScreen||!view.Equals(lastEditView)||rect!=lastEditViewport||World.EffectiveTerrainRevision!=editRevision)
             {
                 editHit=navigation.Pick(screen);lastEditScreen=screen;lastEditView=view;lastEditViewport=rect;
-                editRevision=World.TerrainRevision;editPickValid=true;
+                editRevision=World.EffectiveTerrainRevision;editPickValid=true;
             }
-            map.SetLocalTarget(editHit,EditFootprint(World,editHit,tool,brushField.index));
+            var footprint=tool==3&&activeBrushMode!=FlatBrushMode.SetHeight
+                ?SculptPreviewFootprint(World,editHit,brushField.index)
+                :EditFootprint(World,editHit,tool,brushField.index);
+            map.SetLocalTarget(editHit,footprint);
+        }
+        static RectInt SculptPreviewFootprint(WorldData world,int tile,int brush)
+        {
+            if(tile<0||tile>=world.Count)return default;
+            int x=tile%world.Width,y=tile/world.Width;
+            int radius=brush==0?1:brush==1?2:brush==2?2:5;
+            int low=Math.Max(0,y-radius),high=Math.Min(world.Height,y+radius+1);
+            return new RectInt(x-radius,low,2*radius+1,high-low);
         }
         public static RectInt EditFootprint(WorldData world,int tile,int tool,int brush)
         {
@@ -995,12 +1035,75 @@ namespace Orbis.Flat
         }
         void Paint()
         {
-            if(!Ready()||selected<0)return;solarClock.Flush(simulationStep);var copy=World.CloneForTerrainRebuild();int selection=heightField.index;
-            short meters=selection==0?(short)-2200:selection==1?(short)-600:selection==2?(short)-80:HeightBands.Preset(selection-2);
-            var footprint=EditFootprint(copy,selected,3,brushField.index);
-            for(int y=footprint.yMin;y<footprint.yMax;y++)for(int x=footprint.xMin;x<footprint.xMax;x++)
-                copy.Elevation[copy.Index(x,y)]=meters;
-            Queue(c=>{FlatGenerator.Rebuild(copy,c);return copy;},"应用预设高度并重算排水/气候；未完成的数据不会进入正在显示的世界…");
+            if(!Ready()||selected<0)return;
+            strokeEditedTiles=0;
+            var res=ApplyTerrainBrushStroke(selected,selected,true);
+            strokeEditedTiles+=res.ChangedTiles;
+            FinishTerrainStrokeStatus();
+        }
+        void PaintAtScreen(Vector2 panelPosition,bool initialPress)
+        {
+            if(World==null||Busy||!navigation)return;
+            if(!navigation.TryGetPlanetLocation(ScreenPoint(panelPosition),out var location))return;
+            int hit=FlatScrollMath.Tile(PlanetCoordinateSystem.MapU(location)*World.Width,
+                Math.Min(World.Height-.0001,PlanetCoordinateSystem.MapV(location)*World.Height),World.Width,World.Height);
+            if(hit<0)return;
+            if(!initialPress&&hit==lastBrushTile)return;
+            int fromTile=initialPress||lastBrushTile<0?hit:lastBrushTile;
+            lastBrushTile=hit;
+            selected=hit;
+            map?.Select(hit,location);
+            var res=ApplyTerrainBrushStroke(fromTile,hit,initialPress);
+            strokeEditedTiles+=res.ChangedTiles;
+        }
+        public FlatBrushStrokeResult ApplyTerrainBrushAtTile(int tile,FlatBrushMode? modeOverride=null)
+        {
+            if(World==null||Busy||tile<0||tile>=World.Count)return default;
+            var prev=activeBrushMode;
+            if(modeOverride.HasValue)activeBrushMode=modeOverride.Value;
+            try
+            {
+                selected=tile;
+                strokeEditedTiles=0;
+                var res=ApplyTerrainBrushStroke(tile,tile,true);
+                strokeEditedTiles=res.ChangedTiles;
+                FinishTerrainStrokeStatus();
+                return res;
+            }
+            finally { activeBrushMode=prev; }
+        }
+        FlatBrushStrokeResult ApplyTerrainBrushStroke(int fromTile,int toTile,bool initialPress)
+        {
+            short meters=FlatLocalTerrainBrush.PresetMeters(heightField!=null?heightField.index:3);
+            int brushIdx=brushField!=null?brushField.index:0;
+            float strength=initialPress?1f:0.65f;
+            var res=FlatLocalTerrainBrush.ApplyStroke(World,fromTile,toTile,brushIdx,activeBrushMode,meters,strength);
+            if(res.AnyChanged&&map!=null)
+            {
+                map.FlushLocalTerrainEdit();
+                editPickValid=false;
+                if(navigation)
+                {
+                    navigation.Tick(0,CalendarDay);
+                    UpdateLocalEditTarget();
+                    navigation.SyncMaterials();
+                }
+                hudInfoSource=null;
+                UpdateHUD();
+            }
+            return res;
+        }
+        void FinishTerrainStrokeStatus()
+        {
+            if(World==null||selected<0||selected>=World.Count)return;
+            string modeLabel=FlatLocalTerrainBrush.ModeName(activeBrushMode);
+            if(strokeEditedTiles>0)
+            {
+                short cur=World.Elevation[selected];
+                SetStatus($"{modeLabel}已局部即时生效：更新 {strokeEditedTiles} 格（当前地块海拔 {cur} m，海岸/地貌/群系已实时刷新；如需重算全球长河与大气环流可点「重算」）。");
+            }
+            UpdateHUD();
+            TickEmpireHud();
         }
         void ShowRoute()
         {

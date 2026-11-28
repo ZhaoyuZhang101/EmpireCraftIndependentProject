@@ -199,6 +199,23 @@ namespace EmpireCraft.EditorTools
                     case 7:
                         if (--waitFrames > 0 || nav.UsingShaderPreview) return;
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "07_river_closeup_clear.png"));
+                        VerifyRealtimeLocalTerrainBrush(app, map, nav);
+                        stage = 8; waitFrames = 4;
+                        break;
+                    case 8:
+                        if (--waitFrames > 0 || nav.UsingShaderPreview) return;
+                        {
+                            var hud8 = Get<VisualElement>(app, "hud");
+                            var brushEl = hud8?.Q("ecBrush");
+                            var feedEl = hud8?.Q("ecFeed");
+                            var miniEl = Get<VisualElement>(app, "viewport")?.Q("minimapFrame");
+                            if (brushEl != null && feedEl != null && miniEl != null)
+                            {
+                                Check(!brushEl.worldBound.Overlaps(feedEl.worldBound) && !brushEl.worldBound.Overlaps(miniEl.worldBound),
+                                    $"ecBrush bar fits cleanly between ecFeed and minimap (feedXMax={feedEl.worldBound.xMax:F0}, brushX={brushEl.worldBound.xMin:F0}..{brushEl.worldBound.xMax:F0}, miniXMin={miniEl.worldBound.xMin:F0})");
+                            }
+                        }
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "08_realtime_sculpt_brush.png"));
                         Check(unityErrors == 0, "Zero new Unity console errors (" + unityErrors + ")");
                         Check(fontWarnings == 0, "Zero UITK TextCore font mesh/face warnings (" + fontWarnings + ")");
                         Finish(outDir, failures == 0 ? 0 : 1);
@@ -639,6 +656,75 @@ namespace EmpireCraft.EditorTools
             navType.GetField("zoomVelocity", Private)?.SetValue(nav, 0f);
             nav.Tick(0, app.CalendarDay);
             Call(app, "TickEmpireHud");
+        }
+
+        static void VerifyRealtimeLocalTerrainBrush(FlatWorldApp app, FlatMapRenderer map, FlatScrollNavigator nav)
+        {
+            var worldBefore = app.World;
+            int globalRevBefore = worldBefore.TerrainRevision;
+            int localRevBefore = worldBefore.LocalTerrainRevision;
+
+            // Switch to 塑造 mode & Natural layer, locate an offshore ocean site near demoTile, and sculpt an island in real time!
+            Call(app, "ChooseLayer", MapLayer.Natural);
+            map.CompleteLayerWarmup();
+            Call(app, "SelectHudMode", 1);
+            var toolField = Get<DropdownField>(app, "toolField");
+            var brushField = Get<DropdownField>(app, "brushField");
+            var heightField = Get<DropdownField>(app, "heightField");
+            var loadingCover = Get<VisualElement>(app, "loadingCover");
+
+            int coastalSea = -1;
+            int cx = demoTile % worldBefore.Width, cy = demoTile / worldBefore.Width;
+            for (int r = 3; r <= 18 && coastalSea < 0; r++)
+            {
+                for (int dy = -r; dy <= r && coastalSea < 0; dy++)
+                {
+                    int y = Mathf.Clamp(cy + dy, 6, worldBefore.Height - 7);
+                    for (int dx = -r; dx <= r; dx++)
+                    {
+                        int t = worldBefore.Index(cx + dx, y);
+                        if (FlatTerrainAnalysis.Ocean(worldBefore.Water[t]) && worldBefore.Facts.ShoreDistance[t] >= 2.2f)
+                        {
+                            coastalSea = t;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (coastalSea < 0)
+            {
+                for (int i = 0; i < worldBefore.Count; i++)
+                    if (FlatTerrainAnalysis.Ocean(worldBefore.Water[i])) { coastalSea = i; break; }
+            }
+
+            nav.Focus(coastalSea, app.CalendarDay);
+            var navType = typeof(FlatScrollNavigator);
+            float tz = (float)navType.GetField("targetZoom", Private).GetValue(nav);
+            navType.GetField("zoom", Private).SetValue(nav, tz);
+            navType.GetField("zoomVelocity", Private)?.SetValue(nav, 0f);
+            nav.Tick(0, app.CalendarDay);
+
+            toolField.index = 3; // 定高笔刷
+            brushField.index = 2; // 3x3
+            heightField.index = 8; // L06 · 600 m
+            app.ActiveBrushMode = FlatBrushMode.SetHeight;
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var stroke = app.ApplyTerrainBrushAtTile(coastalSea, FlatBrushMode.SetHeight);
+            // Also apply a Raise peak at the center of the new island for eroded ridge relief
+            app.ApplyTerrainBrushAtTile(coastalSea, FlatBrushMode.Raise);
+            double ms = sw.Elapsed.TotalMilliseconds;
+            Call(app, "TickEmpireHud");
+
+            bool loadingHidden = loadingCover == null || loadingCover.ClassListContains("is-hidden") || loadingCover.resolvedStyle.display == DisplayStyle.None;
+            Check(ReferenceEquals(app.World, worldBefore) && !app.Busy && loadingHidden,
+                "Set-height & Raise brushes update live WorldData in-place with zero global rebuild or loading screen");
+            Check(worldBefore.TerrainRevision == globalRevBefore && worldBefore.LocalTerrainRevision >= localRevBefore + 2,
+                $"LocalTerrainRevision advanced ({localRevBefore} -> {worldBefore.LocalTerrainRevision}) while global TerrainRevision stayed {worldBefore.TerrainRevision}");
+            Check(stroke.AnyChanged && worldBefore.Elevation[coastalSea] > 600 && worldBefore.Water[coastalSea] == WaterKind.Land && worldBefore.Facts.ShoreDistance[coastalSea] < 0f,
+                $"Realtime brush sculpted sea into >600 m island immediately (elev={worldBefore.Elevation[coastalSea]} m, water={worldBefore.Water[coastalSea]}, shore={worldBefore.Facts.ShoreDistance[coastalSea]:F2})");
+            Check(map.LastUploadedChunks > 0 && map.LastUploadedChunks <= 8 && ms < 80.0,
+                $"Chunk-only GPU texture upload completed in {ms:F2} ms ({map.LastUploadedChunks} chunks uploaded)");
         }
 
         static T Get<T>(object o, string name) where T : class => o.GetType().GetField(name, Private)?.GetValue(o) as T;

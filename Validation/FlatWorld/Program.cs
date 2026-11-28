@@ -49,6 +49,7 @@ public static class Program {
     case "--cyclone": CycloneRegression.Run(); break;
     case "--water-hazards":
     case "--swe-hazards": WaterHazardsRegression.Run(args.Length>1 ? args[1] : null); break;
+    case "--local-brush": LocalBrushRegression.Run(); break;
     default: Console.WriteLine(FlatSelfTests.Run()); break;
    }
    return 0;
