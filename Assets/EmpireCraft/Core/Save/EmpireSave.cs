@@ -10,7 +10,7 @@ namespace EmpireCraft.Core
     // a bed fingerprint. Derived indices (tile owners, living list) are rebuilt.
     public static class EmpireSave
     {
-        public const int Version=8;
+        public const int Version=9;
         const uint Magic=0x44574345; // "ECWD"
         const int MaxEntities=4_000_000,MaxString=256;
 
@@ -27,12 +27,11 @@ namespace EmpireCraft.Core
         }
 
         // `version` below the current one writes that older layout (used to check old sections still load). Left out, it is
-        // version 8 when there is ported state to carry (the ported systems are on and this is the current world, or a loaded
-        // world still holds the state it was saved with), otherwise version 7: a skeleton world saves as it always did.
+        // version 9 when the world has chronicle history data, version 8 when there is ported state to carry, otherwise version 7.
         public static byte[] Encode(EmpireWorld w,int version=-1)
         {
             using var stream=new MemoryStream();using var b=new BinaryWriter(stream,Encoding.UTF8);
-            if(version<0)version=w.PendingPortedState!=null||PortedSave.Applies(w)?8:7;
+            if(version<0)version=w.Chronicle!=null&&w.Chronicle.HasData?9:(w.PendingPortedState!=null||PortedSave.Applies(w)?8:7);
             if(version<1||version>Version)throw new ArgumentOutOfRangeException(nameof(version));
             b.Write(Magic);b.Write(version);
             b.Write(w.Map.Seed??"");b.Write(w.Map.Width);b.Write(w.Map.Height);b.Write(MapFingerprint(w.Map));
@@ -123,6 +122,10 @@ namespace EmpireCraft.Core
             foreach(var r in w.Realms)b.Write(r.WarRenown);
             byte[] ported=w.PendingPortedState??PortedSave.Capture(w);
             b.Write(ported.Length);b.Write(ported);
+            if(version<9){b.Flush();return stream.ToArray();}
+            // Version 9: Wikipedia-style nation chronicle & RLE historical territory snapshots (compressed).
+            byte[] chronicle=w.Chronicle!=null?w.Chronicle.EncodeCompressed():Array.Empty<byte>();
+            b.Write(chronicle.Length);b.Write(chronicle);
             b.Flush();return stream.ToArray();
         }
 
@@ -269,6 +272,12 @@ namespace EmpireCraft.Core
                 foreach(var r in w.Realms)r.WarRenown=b.ReadInt32();
                 int length=b.ReadInt32();Check(length>=0&&length<=stream.Length-stream.Position,"Invalid ported state length");
                 if(length>0)w.PendingPortedState=b.ReadBytes(length);
+            }
+            if(version>=9)
+            {
+                int clen=b.ReadInt32();Check(clen>=0&&clen<=stream.Length-stream.Position,"Invalid chronicle length");
+                if(clen>0)w.Chronicle.DecodeCompressed(b.ReadBytes(clen));
+                w.Chronicle.LastSnapshotRevision=w.TerritoryRevision;
             }
             w.Diplomacy.Rebuild();
             Check(stream.Position==stream.Length,"Trailing bytes in EmpireCraft section");

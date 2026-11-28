@@ -1,0 +1,380 @@
+using System;
+using System.Collections.Generic;
+using EmpireCraft.Core;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace EmpireCraft.UI
+{
+    // Interactive 7-layer historical territory map renderer for 万国史馆 (Nation Wiki).
+    // Renders cropped RLE TerritorySnapshots into a crisp point-filtered Texture2D with:
+    //   1. CoreDirect (deep jade green)       4. TributaryExternal (45-deg hatched green)
+    //   2. DynastyOther (meadow green)        5. Neighbor (multi-shade slate greys)
+    //   3. VassalFief (warm sand gold)        6. Crimson 1px outer empire border
+    //   7. Golden capital star (★) + optional gain/loss diff overlay + hover polity tooltip!
+    public sealed class HistoricalMapView
+    {
+        public readonly VisualElement Root;
+        public Action<int> OnPickPolity;
+        public Action OnMapClick;
+
+        readonly VisualElement canvas, starMarker, tooltipBox;
+        readonly Label tooltipName, tooltipRole;
+        readonly int texW, texH, worldW, worldH;
+        readonly bool interactivePanZoom;
+        readonly Texture2D texture;
+        readonly Color32[] pixels;
+        readonly byte[] hitKeys;
+
+        TerritorySnapshot activeSnap, compareSnap;
+        byte[] decodedActive, decodedCompare;
+        bool traditional;
+
+        // Viewport in snapshot-box coordinates [0..BoxW, 0..BoxH].
+        float viewX, viewY, viewW, viewH;
+        bool dragging, moved;
+        int dragPointer = -1;
+        Vector2 downPos, lastPos;
+
+        // Reference-faithful 7-layer geopolitical palette
+        static readonly Color32 ColOcean = new Color32(23, 34, 46, 255);
+        static readonly Color32 ColUnclaimed = new Color32(40, 49, 59, 255);
+        static readonly Color32 ColCoreDirect = new Color32(43, 114, 67, 255);
+        static readonly Color32 ColDynastyOther = new Color32(77, 160, 91, 255);
+        static readonly Color32 ColVassalFief = new Color32(215, 189, 122, 255);
+        static readonly Color32 ColTribA = new Color32(74, 146, 108, 255);
+        static readonly Color32 ColTribB = new Color32(40, 82, 62, 255);
+        static readonly Color32[] ColNeighbors =
+        {
+            new Color32(55, 66, 78, 255),
+            new Color32(67, 79, 93, 255),
+            new Color32(79, 92, 107, 255),
+            new Color32(60, 71, 84, 255)
+        };
+        static readonly Color32 ColEmpireBorder = new Color32(204, 62, 58, 255);
+        static readonly Color32 ColInternalBorder = new Color32(22, 28, 35, 255);
+        static readonly Color32 ColCoastline = new Color32(31, 46, 61, 255);
+        static readonly Color32 ColDiffGain = new Color32(62, 212, 160, 255);
+        static readonly Color32 ColDiffLossA = new Color32(168, 66, 66, 255);
+        static readonly Color32 ColDiffLossB = new Color32(64, 34, 38, 255);
+
+        public HistoricalMapView(int worldWidth, int worldHeight, int displayWidth, int displayHeight, int texelScale, bool interactivePanZoom)
+        {
+            worldW = Math.Max(1, worldWidth);
+            worldH = Math.Max(1, worldHeight);
+            this.interactivePanZoom = interactivePanZoom;
+            int scale = Math.Max(1, texelScale);
+            texW = Math.Max(32, displayWidth / scale);
+            texH = Math.Max(20, displayHeight / scale);
+
+            texture = new Texture2D(texW, texH, TextureFormat.RGBA32, false)
+            {
+                filterMode = FilterMode.Point,
+                wrapMode = TextureWrapMode.Clamp,
+                name = "HistoricalTerritoryMap"
+            };
+            pixels = new Color32[texW * texH];
+            hitKeys = new byte[texW * texH];
+
+            Root = new VisualElement();
+            Root.AddToClassList("ec-wmap");
+            Root.style.width = displayWidth;
+            Root.style.height = displayHeight;
+
+            canvas = new VisualElement { pickingMode = PickingMode.Ignore };
+            canvas.AddToClassList("ec-wmap-canvas");
+            canvas.style.backgroundImage = new StyleBackground(texture);
+            Root.Add(canvas);
+
+            starMarker = new VisualElement { pickingMode = PickingMode.Ignore };
+            starMarker.AddToClassList("ec-wmap-star");
+            starMarker.Add(Hud.Text("★", "ec-wmap-star-t"));
+            Root.Add(starMarker);
+
+            tooltipBox = new VisualElement { pickingMode = PickingMode.Ignore };
+            tooltipBox.AddToClassList("ec-wmap-tip");
+            tooltipBox.AddToClassList("ec-hidden");
+            tooltipName = Hud.Text("", "ec-wmap-tip-name");
+            tooltipRole = Hud.Text("", "ec-wmap-tip-role");
+            tooltipBox.Add(tooltipName);
+            tooltipBox.Add(tooltipRole);
+            Root.Add(tooltipBox);
+
+            Root.RegisterCallback<PointerDownEvent>(OnPointerDown);
+            Root.RegisterCallback<PointerMoveEvent>(OnPointerMove);
+            Root.RegisterCallback<PointerUpEvent>(OnPointerUp);
+            Root.RegisterCallback<PointerLeaveEvent>(_ => { HideTooltip(); });
+            if (interactivePanZoom) Root.RegisterCallback<WheelEvent>(OnWheel);
+        }
+
+        public void SetSnapshot(TerritorySnapshot snapshot, TerritorySnapshot compareAgainst, bool traditional)
+        {
+            activeSnap = snapshot;
+            compareSnap = compareAgainst;
+            this.traditional = traditional;
+            decodedActive = snapshot != null ? snapshot.DecodeGrid() : null;
+            decodedCompare = compareAgainst != null ? compareAgainst.DecodeGrid() : null;
+            ResetView();
+            Redraw();
+        }
+
+        public void ResetView()
+        {
+            if (activeSnap == null || !activeSnap.HasTerritory)
+            {
+                viewX = 0; viewY = 0; viewW = 1; viewH = 1;
+                return;
+            }
+            float aspect = (float)texW / texH;
+            float bw = activeSnap.BoxW, bh = activeSnap.BoxH;
+            if (bw / bh < aspect) { viewH = bh; viewW = bh * aspect; }
+            else { viewW = bw; viewH = bw / aspect; }
+            viewX = (bw - viewW) * 0.5f;
+            viewY = (bh - viewH) * 0.5f;
+        }
+
+        public void Redraw()
+        {
+            if (activeSnap == null || decodedActive == null || !activeSnap.HasTerritory)
+            {
+                for (int i = 0; i < pixels.Length; i++) { pixels[i] = ColOcean; hitKeys[i] = 0; }
+                starMarker.AddToClassList("ec-hidden");
+                texture.SetPixels32(pixels);
+                texture.Apply(false, false);
+                return;
+            }
+
+            int bw = activeSnap.BoxW, bh = activeSnap.BoxH;
+            var pal = activeSnap.Palette;
+
+            // Pass 1: sample palette keys across viewport.
+            for (int py = 0; py < texH; py++)
+            {
+                // Texture2D y=0 is bottom; map tile y=0 is south (bottom).
+                float sy = viewY + (py + 0.5f) / texH * viewH;
+                int dy = Mathf.FloorToInt(sy);
+                int rowOut = py * texW;
+                for (int px = 0; px < texW; px++)
+                {
+                    float sx = viewX + (px + 0.5f) / texW * viewW;
+                    int dx = Mathf.FloorToInt(sx);
+                    byte key = (dx >= 0 && dx < bw && dy >= 0 && dy < bh) ? decodedActive[dy * bw + dx] : (byte)0;
+                    hitKeys[rowOut + px] = key;
+                }
+            }
+
+            // Pass 2: shade semantic 7 layers + optional diff + borders.
+            bool doDiff = compareSnap != null && decodedCompare != null && compareSnap != activeSnap;
+            for (int py = 0; py < texH; py++)
+            {
+                int rowOut = py * texW;
+                float sy = viewY + (py + 0.5f) / texH * viewH;
+                int dy = Mathf.FloorToInt(sy);
+                int worldTy = activeSnap.BoxY + dy;
+
+                for (int px = 0; px < texW; px++)
+                {
+                    byte key = hitKeys[rowOut + px];
+                    MapRelationKind rel = key < pal.Count ? pal[key].Relation : MapRelationKind.Ocean;
+                    Color32 col = Shade(rel, key, px, py);
+
+                    if (doDiff && dy >= 0 && dy < bh)
+                    {
+                        float sx = viewX + (px + 0.5f) / texW * viewW;
+                        int dx = Mathf.FloorToInt(sx);
+                        if (dx >= 0 && dx < bw)
+                        {
+                            int worldTx = (activeSnap.BoxX + dx) % worldW;
+                            byte cKey = compareSnap.SampleAtWorldTile(decodedCompare, worldW, worldTx, worldTy);
+                            MapRelationKind cRel = cKey < compareSnap.Palette.Count ? compareSnap.Palette[cKey].Relation : MapRelationKind.Ocean;
+                            bool nowMine = rel == MapRelationKind.CoreDirect || rel == MapRelationKind.DynastyOther;
+                            bool wasMine = cRel == MapRelationKind.CoreDirect || cRel == MapRelationKind.DynastyOther;
+                            if (nowMine && !wasMine) col = ColDiffGain;
+                            else if (!nowMine && wasMine) col = ((px + py) & 2) == 0 ? ColDiffLossA : ColDiffLossB;
+                        }
+                    }
+
+                    // Borders: check 4-neighbors
+                    bool inEmpire = IsInsideEmpireBorder(rel);
+                    bool edgeEmpire = false, edgeInternal = false, edgeCoast = false;
+                    CheckNeighbor(px - 1, py, key, rel, inEmpire, pal, ref edgeEmpire, ref edgeInternal, ref edgeCoast);
+                    CheckNeighbor(px + 1, py, key, rel, inEmpire, pal, ref edgeEmpire, ref edgeInternal, ref edgeCoast);
+                    CheckNeighbor(px, py - 1, key, rel, inEmpire, pal, ref edgeEmpire, ref edgeInternal, ref edgeCoast);
+                    CheckNeighbor(px, py + 1, key, rel, inEmpire, pal, ref edgeEmpire, ref edgeInternal, ref edgeCoast);
+
+                    if (edgeEmpire) col = ColEmpireBorder;
+                    else if (edgeInternal) col = ColInternalBorder;
+                    else if (edgeCoast && rel == MapRelationKind.Ocean) col = ColCoastline;
+
+                    pixels[rowOut + px] = col;
+                }
+            }
+
+            texture.SetPixels32(pixels);
+            texture.Apply(false, false);
+
+            // Position golden capital star marker (note UI y=0 is top, tile y=0 is bottom!).
+            if (activeSnap.CapitalTile >= 0)
+            {
+                int cx = activeSnap.CapitalTile % worldW;
+                int cy = activeSnap.CapitalTile / worldW;
+                int dx = (cx - activeSnap.BoxX + worldW) % worldW;
+                int dy = cy - activeSnap.BoxY;
+                float u = (dx + 0.5f - viewX) / Mathf.Max(0.01f, viewW);
+                float v = (dy + 0.5f - viewY) / Mathf.Max(0.01f, viewH);
+                if (u >= 0.02f && u <= 0.98f && v >= 0.02f && v <= 0.98f)
+                {
+                    starMarker.RemoveFromClassList("ec-hidden");
+                    starMarker.style.left = Length.Percent(u * 100f);
+                    starMarker.style.top = Length.Percent((1f - v) * 100f);
+                }
+                else starMarker.AddToClassList("ec-hidden");
+            }
+            else starMarker.AddToClassList("ec-hidden");
+        }
+
+        static bool IsInsideEmpireBorder(MapRelationKind rel) =>
+            rel == MapRelationKind.CoreDirect || rel == MapRelationKind.DynastyOther || rel == MapRelationKind.VassalFief;
+
+        void CheckNeighbor(int nx, int ny, byte key, MapRelationKind rel, bool inEmpire, List<SnapshotPolityEntry> pal,
+            ref bool edgeEmpire, ref bool edgeInternal, ref bool edgeCoast)
+        {
+            if (nx < 0 || nx >= texW || ny < 0 || ny >= texH) return;
+            byte nk = hitKeys[ny * texW + nx];
+            if (nk == key) return;
+            MapRelationKind nrel = nk < pal.Count ? pal[nk].Relation : MapRelationKind.Ocean;
+            if (inEmpire && !IsInsideEmpireBorder(nrel)) edgeEmpire = true;
+            else if (rel != MapRelationKind.Ocean && nrel != MapRelationKind.Ocean &&
+                     !(rel == MapRelationKind.CoreDirect && nrel == MapRelationKind.DynastyOther) &&
+                     !(rel == MapRelationKind.DynastyOther && nrel == MapRelationKind.CoreDirect))
+                edgeInternal = true;
+            else if (rel == MapRelationKind.Ocean && nrel != MapRelationKind.Ocean)
+                edgeCoast = true;
+        }
+
+        static Color32 Shade(MapRelationKind rel, byte key, int px, int py)
+        {
+            switch (rel)
+            {
+                case MapRelationKind.CoreDirect: return ColCoreDirect;
+                case MapRelationKind.DynastyOther: return ColDynastyOther;
+                case MapRelationKind.VassalFief: return ColVassalFief;
+                case MapRelationKind.TributaryExternal: return (((px + py) >> 1) & 1) == 0 ? ColTribA : ColTribB;
+                case MapRelationKind.Neighbor: return ColNeighbors[key % ColNeighbors.Length];
+                case MapRelationKind.Unclaimed: return ColUnclaimed;
+                default: return ColOcean;
+            }
+        }
+
+        void OnPointerDown(PointerDownEvent e)
+        {
+            if (e.button != 0) return;
+            if (e.clickCount >= 2 && interactivePanZoom) { ResetView(); Redraw(); e.StopPropagation(); return; }
+            dragging = true; moved = false; dragPointer = e.pointerId;
+            downPos = lastPos = e.localPosition;
+            Root.CapturePointer(dragPointer);
+            e.StopPropagation();
+        }
+
+        void OnPointerMove(PointerMoveEvent e)
+        {
+            if (dragging && e.pointerId == dragPointer && interactivePanZoom)
+            {
+                Vector2 cur = e.localPosition;
+                if (!moved && (cur - downPos).sqrMagnitude > 25f) moved = true;
+                if (moved)
+                {
+                    Vector2 delta = cur - lastPos;
+                    var r = Root.contentRect;
+                    if (r.width > 1 && r.height > 1)
+                    {
+                        viewX -= delta.x / r.width * viewW;
+                        viewY += delta.y / r.height * viewH; // inverted Y
+                        ClampView();
+                        Redraw();
+                    }
+                }
+                lastPos = cur;
+                e.StopPropagation();
+                return;
+            }
+            UpdateTooltip(e.localPosition);
+        }
+
+        void OnPointerUp(PointerUpEvent e)
+        {
+            if (!dragging || e.pointerId != dragPointer) return;
+            dragging = false;
+            Root.ReleasePointer(dragPointer);
+            dragPointer = -1;
+            if (!moved)
+            {
+                if (TryHitPolity(e.localPosition, out var entry) && entry.PolityId >= 0 && OnPickPolity != null)
+                    OnPickPolity(entry.PolityId);
+                else
+                    OnMapClick?.Invoke();
+            }
+            e.StopPropagation();
+        }
+
+        void OnWheel(WheelEvent e)
+        {
+            if (activeSnap == null || !activeSnap.HasTerritory) return;
+            float factor = e.delta.y > 0 ? 1.18f : 0.85f;
+            float maxW = Math.Max(activeSnap.BoxW * 1.4f, 16f);
+            float minW = Math.Max(12f, activeSnap.BoxW * 0.25f);
+            float newW = Mathf.Clamp(viewW * factor, minW, maxW);
+            float aspect = (float)texW / texH;
+            float newH = newW / aspect;
+            viewX += (viewW - newW) * 0.5f;
+            viewY += (viewH - newH) * 0.5f;
+            viewW = newW; viewH = newH;
+            ClampView();
+            Redraw();
+            e.StopPropagation();
+        }
+
+        void ClampView()
+        {
+            if (activeSnap == null) return;
+            float bw = activeSnap.BoxW, bh = activeSnap.BoxH;
+            viewX = Mathf.Clamp(viewX, -bw * 0.35f, bw * 1.35f - viewW);
+            viewY = Mathf.Clamp(viewY, -bh * 0.35f, bh * 1.35f - viewH);
+        }
+
+        bool TryHitPolity(Vector2 localPos, out SnapshotPolityEntry entry)
+        {
+            entry = default;
+            if (activeSnap == null || activeSnap.Palette == null) return false;
+            var r = Root.contentRect;
+            if (r.width <= 1 || r.height <= 1) return false;
+            int px = Mathf.Clamp(Mathf.FloorToInt(localPos.x / r.width * texW), 0, texW - 1);
+            int py = Mathf.Clamp(Mathf.FloorToInt((1f - localPos.y / r.height) * texH), 0, texH - 1);
+            byte key = hitKeys[py * texW + px];
+            if (key < 2 || key >= activeSnap.Palette.Count) return false;
+            entry = activeSnap.Palette[key];
+            return !string.IsNullOrEmpty(entry.NameAtTime);
+        }
+
+        void UpdateTooltip(Vector2 localPos)
+        {
+            if (!TryHitPolity(localPos, out var entry)) { HideTooltip(); return; }
+            tooltipName.text = ChineseScript.Format(entry.NameAtTime, traditional);
+            string role = entry.SubRoleLabel + (entry.CityCount > 0 ? $" · {entry.CityCount} 省" : "");
+            tooltipRole.text = ChineseScript.Format(role, traditional);
+            tooltipBox.RemoveFromClassList("ec-hidden");
+            var r = Root.contentRect;
+            float tx = Mathf.Clamp(localPos.x + 12f, 4f, Mathf.Max(4f, r.width - 170f));
+            float ty = Mathf.Clamp(localPos.y - 28f, 4f, Mathf.Max(4f, r.height - 32f));
+            tooltipBox.style.left = tx;
+            tooltipBox.style.top = ty;
+        }
+
+        void HideTooltip() => tooltipBox.AddToClassList("ec-hidden");
+
+        public void Dispose()
+        {
+            if (texture) UnityEngine.Object.Destroy(texture);
+        }
+    }
+}

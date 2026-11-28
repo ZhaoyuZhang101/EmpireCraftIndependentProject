@@ -1,0 +1,700 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using EmpireCraft.Core;
+using EmpireCraft.Presentation;
+using EmpireCraft.UI;
+using Orbis.Flat;
+using Orbis.Planet;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace EmpireCraft.EditorTools
+{
+    /// <summary>
+    /// Unity 6000 D3D11 Play-mode validation & screenshot capture for 万国史馆 (NationWikiWindow):
+    ///   1) World index (现存诸国 + 历代已亡王朝 + culture bar + sorting);
+    ///   2) Dual-column Wikipedia article in Simplified Chinese AND live Traditional Chinese (简/繁);
+    ///   3) Clickable 2-column TOC jumping cleanly to Section 4 (疆域与行政区划) and Section 12 (皇帝年表)
+    ///      plus floating ↑ 目录 return button;
+    ///   4) Historical territory change map with 建国 / 最大疆域 / 现在 / 灭亡前 milestones,
+    ///      对比增减 gain/loss diff overlay, and non-blank rendered pixels;
+    ///   5) 6-column Emperor Chronicle table with abnormal accession crimson highlight & age subtext;
+    ///   6) Fallen dynasty predecessor/successor navigation with non-empty 灭亡前 map;
+    ///   7) Window dragging & collapse into draggable thumbnail pill with non-blocking backdrop;
+    ///   8) Zero new Unity console errors.
+    ///
+    /// Command line:
+    ///   Unity.exe -batchmode -force-d3d11 -projectPath &lt;p&gt;
+    ///     -executeMethod EmpireCraft.EditorTools.NationWikiValidation.Run
+    ///     -ecWikiOut ValidationOutput/NationWiki
+    /// </summary>
+    [InitializeOnLoad]
+    public static class NationWikiValidation
+    {
+        const string Flag = "NationWikiVal.Out";
+        const int Width = 1440, Height = 900;
+        const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
+
+        static NationWikiValidation()
+        {
+            if (!string.IsNullOrEmpty(SessionState.GetString(Flag, "")))
+                EditorApplication.update += Step;
+        }
+
+        public static void Run()
+        {
+            string outDir = Arg("-ecWikiOut") ?? Path.GetFullPath("ValidationOutput/NationWiki");
+            Directory.CreateDirectory(outDir);
+            SessionState.SetString(Flag, outDir);
+            SessionState.SetFloat("NationWikiVal.Start", (float)EditorApplication.timeSinceStartup);
+            EditorSceneManager.OpenScene("Assets/ORBIS/Scenes/Orbis2DWorld.unity");
+            EditorApplication.update += Step;
+            EditorApplication.EnterPlaymode();
+        }
+
+        static string Arg(string name)
+        {
+            var args = Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length - 1; i++)
+                if (args[i] == name) return args[i + 1];
+            return null;
+        }
+
+        static int stage, waitFrames, failures, unityErrors;
+        static double playStartedAt = -1;
+        static readonly List<string> lines = new List<string>();
+        static RenderTexture uiTarget;
+        static bool hookInstalled;
+        static int heroPolityId = -1, fallenPolityId = -1, predecessorPolityId = -1;
+
+        static void OnLog(string condition, string stack, LogType type)
+        {
+            if (type == LogType.Error || type == LogType.Exception || type == LogType.Assert)
+            {
+                unityErrors++;
+                lines.Add("UNITY_ERR: " + condition);
+            }
+        }
+
+        static void Check(bool ok, string message)
+        {
+            if (!ok) failures++;
+            string line = (ok ? "PASS " : "FAIL ") + message;
+            lines.Add(line);
+            Debug.Log("[NationWikiVal] " + line);
+        }
+
+        static void Step()
+        {
+            string outDir = SessionState.GetString(Flag, "");
+            if (string.IsNullOrEmpty(outDir)) { EditorApplication.update -= Step; return; }
+            if (!hookInstalled) { Application.logMessageReceived += OnLog; hookInstalled = true; }
+
+            if (!EditorApplication.isPlaying) return;
+            if (playStartedAt < 0) playStartedAt = EditorApplication.timeSinceStartup;
+            double elapsed = EditorApplication.timeSinceStartup - playStartedAt;
+            if (elapsed > 600) { Finish(outDir, 3); return; }
+
+            var app = UnityEngine.Object.FindFirstObjectByType<FlatWorldApp>();
+            var map = app ? Get<FlatMapRenderer>(app, "map") : null;
+            var nav = app ? Get<FlatScrollNavigator>(app, "navigation") : null;
+            var cam = app ? Get<Camera>(app, "viewCamera") : null;
+            var core = EmpireCoreDriver.Instance ? EmpireCoreDriver.Instance.World : null;
+            if (!app || app.World == null || app.Busy || !map || !nav || !cam || !map.InitialSurfaceReady) return;
+            if (core == null || !ReferenceEquals(core.Map, app.World)) return;
+
+            try
+            {
+                switch (stage)
+                {
+                    case 0:
+                        SetupWorldAndChronicle(app, nav, map, core);
+                        app.OpenNationWiki(-1);
+                        stage = 1; waitFrames = 8;
+                        break;
+
+                    case 1:
+                    {
+                        if (--waitFrames > 0) return;
+                        var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
+                        Check(wiki != null, "NationWikiWindow opened from FlatWorldApp.OpenNationWiki");
+                        wiki.SetTraditional(false);
+                        var cards = wiki.Root.Query(className: "ec-wiki-icard").ToList();
+                        var ctabs = wiki.Root.Query(className: "ec-wiki-ctab").ToList();
+                        Check(cards.Count >= 4, $"World index rendered polity cards (count={cards.Count})");
+                        Check(ctabs.Count >= 2, $"Culture filter bar rendered tabs (count={ctabs.Count})");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "01_wiki_index.png"));
+
+                        // Open hero polity article in Simplified Chinese
+                        wiki.OpenArticle(heroPolityId);
+                        stage = 2; waitFrames = 8;
+                        break;
+                    }
+
+                    case 2:
+                    {
+                        if (--waitFrames > 0) return;
+                        var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
+                        var h1 = wiki.Root.Q<Label>(className: "ec-wiki-h1");
+                        var toc = wiki.Root.Q("ecWikiToc");
+                        var infobox = wiki.Root.Q("ecWikiInfobox");
+                        var succLinks = wiki.Root.Query(className: "ec-wiki-succ-item").ToList();
+                        Check(h1 != null && !string.IsNullOrEmpty(h1.text), $"Simplified article title rendered ('{h1?.text}')");
+                        Check(toc != null && wiki.RegisteredChapterIds.Count == 13, $"Clickable 2-column TOC registered all 13 chapters (actual={wiki.RegisteredChapterIds.Count})");
+                        Check(infobox != null && infobox.worldBound.width >= 280f, $"Right Infobox rendered cleanly (width={infobox?.worldBound.width:F0}px)");
+                        Check(succLinks.Count >= 1, $"Dynastic predecessor/successor strip rendered (links={succLinks.Count})");
+                        Check(wiki.Root.worldBound.width <= Width, $"Wiki window fits inside 1440px viewport (width={wiki.Root.worldBound.width:F0})");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "02_wiki_article_simp.png"));
+
+                        // Switch live to Traditional Chinese (繁體)
+                        wiki.SetTraditional(true);
+                        stage = 3; waitFrames = 8;
+                        break;
+                    }
+
+                    case 3:
+                    {
+                        if (--waitFrames > 0) return;
+                        var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
+                        var titleLbl = wiki.Root.Q<Label>(className: "ec-win-title");
+                        var tocTitle = wiki.Root.Q<Label>(className: "ec-wiki-toc-title");
+                        var sec4 = wiki.Root.Q("ecWikiSec_territory")?.Q<Label>(className: "ec-wiki-h2");
+                        Check(wiki.IsTraditional && titleLbl != null && titleLbl.text.Contains("萬國史館"),
+                            $"Live Traditional toggle converted window title ('{titleLbl?.text}')");
+                        Check(tocTitle != null && tocTitle.text == "目錄",
+                            $"Live Traditional toggle converted TOC header ('{tocTitle?.text}')");
+                        Check(sec4 != null && sec4.text == "疆域與行政區劃",
+                            $"Live Traditional toggle converted Section 4 heading ('{sec4?.text}')");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "03_wiki_article_trad.png"));
+
+                        // Switch back to Simplified & jump via clickable TOC to Section 4 (疆域与行政区划)
+                        wiki.SetTraditional(false);
+                        stage = 4; waitFrames = 5;
+                        break;
+                    }
+
+                    case 4:
+                    {
+                        if (--waitFrames > 0) return;
+                        var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
+                        // Pick the Peak ("最大疆域") milestone if available
+                        var art = ChronicleCompiler.BuildArticle(core, heroPolityId, false);
+                        int peakIdx = art.Milestones.FindIndex(m => m.Key == "peak");
+                        if (peakIdx >= 0) wiki.SelectMilestone(peakIdx);
+                        stage = 5; waitFrames = 5;
+                        break;
+                    }
+
+                    case 5:
+                    {
+                        if (--waitFrames > 0) return;
+                        var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
+                        bool jumped = wiki.JumpToChapter("territory", immediate: true);
+                        Check(jumped, "Clickable TOC JumpToChapter('territory') succeeded");
+                        stage = 6; waitFrames = 6;
+                        break;
+                    }
+
+                    case 6:
+                    {
+                        if (--waitFrames > 0) return;
+                        var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
+                        var backBtn = wiki.Root.Q(className: "ec-wiki-totoc");
+                        var sec4 = wiki.Root.Q("ecWikiSec_territory");
+                        var scroll = wiki.Root.Q<ScrollView>(className: "ec-wiki-scroll");
+                        var secMap = Get<HistoricalMapView>(wiki, "sectionMap");
+                        var mapTex = secMap != null ? Get<Texture2D>(secMap, "texture") : null;
+                        Check(wiki.CurrentScrollY > 250f, $"TOC jump scrolled directly to Section 4 (scrollY={wiki.CurrentScrollY:F0}px)");
+                        if (sec4 != null && scroll != null)
+                            Check(Mathf.Abs(sec4.worldBound.y - scroll.contentViewport.worldBound.y) < 80f,
+                                $"Section 4 heading aligned near top of scroll viewport (secY={sec4.worldBound.y:F0}, vpY={scroll.contentViewport.worldBound.y:F0})");
+                        Check(backBtn != null && !backBtn.ClassListContains("ec-hidden"), "Floating '↑ 目录' return button visible after scrolling past TOC");
+                        Check(HasMultiColorPixels(mapTex), "Section 4 large historical territory map rendered distinct land/empire/ocean pixels");
+                        if (secMap != null)
+                            Check(secMap.Root.worldBound.xMax <= wiki.Root.worldBound.xMax - 6f,
+                                $"Section 4 large map contained inside wiki frame (mapXMax={secMap.Root.worldBound.xMax:F0}, winXMax={wiki.Root.worldBound.xMax:F0})");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "04_wiki_section4_map_peak.png"));
+
+                        // Switch to Present ("现在") + enable 对比增减 diff overlay
+                        var art = ChronicleCompiler.BuildArticle(core, heroPolityId, false);
+                        int presentIdx = art.Milestones.FindIndex(m => m.Key == "present");
+                        Check(art.Milestones.Count >= 3 && presentIdx >= 0,
+                            $"Living empire exposes all 3 distinct milestones ({string.Join(", ", art.Milestones.Select(m => m.Label))})");
+                        if (presentIdx >= 0) wiki.SelectMilestone(presentIdx);
+                        wiki.SetDiffEnabled(true);
+                        stage = 7; waitFrames = 6;
+                        break;
+                    }
+
+                    case 7:
+                    {
+                        if (--waitFrames > 0) return;
+                        var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
+                        wiki.JumpToChapter("territory", immediate: true);
+                        stage = 8; waitFrames = 6;
+                        break;
+                    }
+
+                    case 8:
+                    {
+                        if (--waitFrames > 0) return;
+                        var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
+                        Check(wiki.DiffEnabled, "Territory change 对比增减 diff mode active");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "05_wiki_section4_map_diff.png"));
+
+                        // Jump via TOC to Section 12 (皇帝年表)
+                        wiki.SetDiffEnabled(false);
+                        stage = 9; waitFrames = 5;
+                        break;
+                    }
+
+                    case 9:
+                    {
+                        if (--waitFrames > 0) return;
+                        var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
+                        bool jumped = wiki.JumpToChapter("rulers", immediate: true);
+                        Check(jumped, "Clickable TOC JumpToChapter('rulers') succeeded");
+                        stage = 10; waitFrames = 6;
+                        break;
+                    }
+
+                    case 10:
+                    {
+                        if (--waitFrames > 0) return;
+                        var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
+                        var tbl = wiki.Root.Q("ecWikiEmperorTable");
+                        var scroll = wiki.Root.Q<ScrollView>(className: "ec-wiki-scroll");
+                        var rows = tbl != null ? tbl.Query(className: "ec-wiki-erow").ToList() : new List<VisualElement>();
+                        var abnormals = tbl != null ? tbl.Query(className: "ec-wiki-abnormal").ToList() : new List<VisualElement>();
+                        Check(rows.Count >= 5, $"6-column Emperor Chronicle Table rendered header + monarchs (rows={rows.Count})");
+                        Check(abnormals.Count >= 1, $"Abnormal accession highlighted in crimson red (count={abnormals.Count})");
+                        if (tbl != null && scroll != null)
+                            Check(tbl.worldBound.y >= scroll.contentViewport.worldBound.y - 20f && tbl.worldBound.y < scroll.contentViewport.worldBound.yMax - 80f,
+                                $"Emperor table clearly visible inside scroll viewport (tblY={tbl.worldBound.y:F0}, vpY={scroll.contentViewport.worldBound.y:F0}..{scroll.contentViewport.worldBound.yMax:F0})");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "06_wiki_emperor_table.png"));
+
+                        // Navigate to the fallen dynasty and inspect its non-empty 灭亡前 territory map!
+                        wiki.OpenArticle(fallenPolityId);
+                        stage = 11; waitFrames = 6;
+                        break;
+                    }
+
+                    case 11:
+                    {
+                        if (--waitFrames > 0) return;
+                        var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
+                        var art = ChronicleCompiler.BuildArticle(core, fallenPolityId, false);
+                        int bfIdx = art.Milestones.FindIndex(m => m.Key == "before_fall");
+                        Check(bfIdx >= 0 && art.Milestones[bfIdx].Snapshot != null && art.Milestones[bfIdx].Snapshot.HasTerritory,
+                            $"Fallen dynasty has non-empty 灭亡前 milestone map (milestones={string.Join(",", art.Milestones.Select(m => m.Label))})");
+                        if (bfIdx >= 0) wiki.SelectMilestone(bfIdx);
+                        stage = 12; waitFrames = 6;
+                        break;
+                    }
+
+                    case 12:
+                    {
+                        if (--waitFrames > 0) return;
+                        var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
+                        wiki.JumpToChapter("territory", immediate: true);
+                        stage = 13; waitFrames = 6;
+                        break;
+                    }
+
+                    case 13:
+                    {
+                        if (--waitFrames > 0) return;
+                        var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
+                        var secMap = Get<HistoricalMapView>(wiki, "sectionMap");
+                        var mapTex = secMap != null ? Get<Texture2D>(secMap, "texture") : null;
+                        Check(HasMultiColorPixels(mapTex), "Fallen dynasty 灭亡前 map rendered non-blank territory pixels");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "07_wiki_fallen_before_fall.png"));
+
+                        // Drag & collapse NationWikiWindow into its draggable thumbnail pill
+                        var winLayer = Get<VisualElement>(app, "hudWindows");
+                        wiki.SetCollapsed(true);
+                        wiki.Floating.MoveTo(new Vector2(640f, 110f), save: false);
+                        Check(wiki.IsCollapsed && winLayer.ClassListContains("ec-window-collapsed") && winLayer.pickingMode == PickingMode.Ignore,
+                            "Collapsed NationWikiWindow releases modal backdrop so world map stays interactive");
+                        Check(!wiki.Floating.Pill.ClassListContains("ec-hidden") && Vector2.Distance(wiki.Floating.CustomPosition, new Vector2(640f, 110f)) < 2f,
+                            $"Collapsed NationWikiWindow pill dragged to {wiki.Floating.CustomPosition}");
+                        stage = 14; waitFrames = 6;
+                        break;
+                    }
+
+                    case 14:
+                    {
+                        if (--waitFrames > 0) return;
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "08_wiki_collapsed_pill.png"));
+                        Check(unityErrors == 0, "Zero new Unity console errors (" + unityErrors + ")");
+                        Finish(outDir, failures == 0 ? 0 : 1);
+                        break;
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+                lines.Add("EXCEPTION: " + e);
+                failures++;
+                Finish(outDir, 2);
+            }
+        }
+
+        static void SetupWorldAndChronicle(FlatWorldApp app, FlatScrollNavigator nav, FlatMapRenderer map, EmpireWorld core)
+        {
+            lines.Clear();
+            failures = 0;
+            unityErrors = 0;
+            lines.Add($"ENV Unity={Application.unityVersion} GPU={SystemInfo.graphicsDeviceName} API={SystemInfo.graphicsDeviceType}");
+
+            Set(app, "paused", true);
+            Call(app, "ResetHudLayout", false);
+            Call(app, "ApplyHudTheme", 0);
+
+            var w = app.World;
+            int tile = PickLandCoastTile(w);
+            nav.Focus(tile, app.CalendarDay);
+            var navType = typeof(FlatScrollNavigator);
+            float tz = (float)navType.GetField("targetZoom", Private).GetValue(nav);
+            navType.GetField("zoom", Private).SetValue(nav, tz);
+            navType.GetField("zoomVelocity", Private)?.SetValue(nav, 0f);
+            nav.Tick(0, app.CalendarDay);
+
+            // Stage a rich multi-dynasty history inside the live EmpireWorld so all 4 map states
+            // (建国 / 最大疆域 / 现在 / 灭亡前), predecessor/successor links, wars, disasters,
+            // and 6-column Emperor Table with abnormal accession are authentically populated!
+            ChronicleTracker.EnsureInitialized(core);
+
+            // Advance 24 months so natural annals + snapshots accumulate
+            for (int m = 0; m < 24; m++) EmpireSimulation.Month(core);
+
+            // Pick a Huaxia realm (or largest realm with nearby continental neighbors) so the
+            // contiguous territory map, neighbors, and Chinese dynastic chronicle read vividly!
+            var live = core.LiveRealms.Where(r => r.Alive && r.Capital != null).ToList();
+            var hero = live.FirstOrDefault(r =>
+            {
+                var pr = core.Chronicle.ActiveForRealm(r.Id);
+                return pr != null && ((pr.CultureName ?? "").Contains("华夏") || (pr.CultureFamily ?? "").Contains("huaxia"));
+            }) ?? live.OrderByDescending(r => r.Cities.Count).First();
+
+            var nearby = live.Where(r => r != hero)
+                .OrderBy(r => core.Distance(hero.Capital.Tile, r.Capital.Tile))
+                .ToList();
+            var victim = nearby.Count > 0 ? nearby[0] : null;
+            var rival = nearby.Count > 1 ? nearby[1] : victim;
+
+            // Expand hero, victim, rival, and nearest neighbors via BFS ClaimTile so territories form
+            // crisp, contiguous continental provinces just like a mid-game grand strategy empire!
+            ExpandCityTerritory(core, hero.Capital, 46);
+            if (victim != null) ExpandCityTerritory(core, victim.Capital, 34);
+            if (rival != null) ExpandCityTerritory(core, rival.Capital, 32);
+            for (int n = 2; n < Math.Min(6, nearby.Count); n++)
+                ExpandCityTerritory(core, nearby[n].Capital, 28);
+
+            // 1. Trigger a dynastic transition on hero so hero has a Predecessor (前身)!
+            predecessorPolityId = core.Chronicle.PolityIdOfRealm(hero.Id);
+            var prevRecord = core.Chronicle.Get(predecessorPolityId);
+            hero.Name = "晋朝";
+            if (prevRecord != null) prevRecord.Name = "晋朝";
+            core.Month += 60; // Year 8
+            var newClan = WorldOps.NewClan(core, "姜");
+            var usurper = WorldOps.Birth(core, "显忠", Sex.Male, newClan, hero.Capital, ageYears: 34);
+            WorldOps.SetRuler(core, hero, usurper);
+            ChronicleTracker.TickMonth(core);
+
+            heroPolityId = core.Chronicle.PolityIdOfRealm(hero.Id);
+            var heroPolity = core.Chronicle.Get(heroPolityId);
+            heroPolity.Name = "晋朝";
+            heroPolity.FullName = "大晋帝国";
+            heroPolity.CultureName = "华夏";
+            heroPolity.ScriptName = "汉字";
+            heroPolity.ReligionName = "太一教";
+            heroPolity.FoundingNote = "姜显忠改朝为姜氏";
+            heroPolity.HeldTitles.Add("晋朝天命帝国");
+            // Capture Founding snapshot at initial size (Year 8, 1 core province)
+            heroPolity.FoundingSnapshot = TerritorySnapshot.Capture(core, hero, heroPolity.PolityId, core.Chronicle.PolityIdOfRealm);
+
+            // 2. Found 3 contiguous provinces around hero + conquer nearest neighbor `victim` to reach Peak (最大疆域)!
+            FoundNearbyProvinces(core, hero, new[] { "洛邑", "易江", "武关" }, 34);
+            core.Month += 18 * 12; // Year 26
+            ChronicleTracker.TickMonth(core);
+
+            if (victim != null && victim.Alive && victim.Cities.Count > 0)
+            {
+                fallenPolityId = core.Chronicle.PolityIdOfRealm(victim.Id);
+                var war = core.StartWar(hero, victim, WarKinds.Normal);
+                war.Name = (victim.Capital?.Name ?? victim.Name) + "吞并战";
+                core.Month += 36; // Year 29
+                ChronicleTracker.TickMonth(core);
+
+                var victimCities = victim.Cities.ToList();
+                for (int i = 0; i < victimCities.Count; i++)
+                    WorldOps.TransferCity(core, victimCities[i], hero);
+                if (war.Alive) core.EndWar(war, WarOutcome.Attackers);
+                core.Month += 12 * 12; // Year 41
+                ChronicleTracker.TickMonth(core);
+            }
+
+            // Capture Peak snapshot right at maximum continental expansion (5+ contiguous provinces!)
+            var peakSnap = TerritorySnapshot.Capture(core, hero, heroPolity.PolityId, core.Chronicle.PolityIdOfRealm);
+            if (peakSnap != null && peakSnap.HasTerritory)
+            {
+                heroPolity.PeakSnapshot = peakSnap;
+                heroPolity.PeakMonth = core.Month;
+                heroPolity.PeakProvinces = peakSnap.DirectProvinces;
+                heroPolity.PeakDirectTiles = peakSnap.DirectTiles;
+                heroPolity.PeakScore = peakSnap.Score;
+            }
+
+            // 3. Lose 2 border provinces to rival so Present (现在) is clearly distinct from Peak (最大疆域),
+            //    yielding all 3 milestones (建国 / 最大疆域 / 现在) AND vivid gain/loss diff overlay!
+            if (rival != null && rival.Alive && hero.Cities.Count > 3)
+            {
+                var outerCities = hero.Cities.Where(c => c.Alive && c != hero.Capital)
+                    .OrderByDescending(c => core.Distance(hero.Capital.Tile, c.Tile))
+                    .Take(2)
+                    .ToList();
+                core.Month += 36 * 12; // Year 77
+                foreach (var oc in outerCities)
+                    WorldOps.TransferCity(core, oc, rival);
+                ChronicleTracker.TickMonth(core);
+            }
+
+            // Advance world clock to Year 96 so all monarch reigns & disasters sit cleanly in the past!
+            core.Month = heroPolity.FoundedMonth + 90 * 12;
+            ChronicleTracker.TickMonth(core);
+
+            // Re-assert Imperial metadata & populate realistic multi-monarch succession + disaster + flag history
+            heroPolity.IsEmpire = true;
+            heroPolity.RegimeName = "帝国";
+            heroPolity.HeadTitle = "皇帝";
+            heroPolity.CultureName = "华夏";
+            heroPolity.ScriptName = "汉字";
+            heroPolity.ReligionName = "太一教";
+
+            int baseM = heroPolity.FoundedMonth;
+            heroPolity.Rulers.Clear();
+            heroPolity.Rulers.Add(new RulerReignRecord
+            {
+                Order = 1, PersonId = usurper.Id, Name = "姜显忠", EraName = "太元",
+                StartMonth = baseM, EndMonth = baseM + 19 * 12,
+                AccessionKind = "开国", AccessionAge = 34, IsAbnormalAccession = false,
+                EndKind = "去世", EndAge = 53, StartCities = 1, MaxCities = heroPolity.PeakProvinces, EndCities = heroPolity.PeakProvinces
+            });
+            heroPolity.Rulers.Add(new RulerReignRecord
+            {
+                Order = 2, PersonId = -1, Name = "姜杜纳", EraName = "永昌",
+                StartMonth = baseM + 19 * 12, EndMonth = baseM + 58 * 12,
+                AccessionKind = "继承", AccessionAge = 26, IsAbnormalAccession = false,
+                EndKind = "去世", EndAge = 65, StartCities = heroPolity.PeakProvinces, MaxCities = heroPolity.PeakProvinces, EndCities = heroPolity.PeakProvinces
+            });
+            heroPolity.Rulers.Add(new RulerReignRecord
+            {
+                Order = 3, PersonId = -1, Name = "姜珀萨", EraName = "天佑",
+                StartMonth = baseM + 58 * 12, EndMonth = baseM + 71 * 12,
+                AccessionKind = "宗室继位", AccessionAge = 46, IsAbnormalAccession = false,
+                EndKind = "哗变", EndAge = 59
+            });
+            heroPolity.Rulers.Add(new RulerReignRecord
+            {
+                Order = 4, PersonId = -1, Name = "姜米雷", EraName = "光熙",
+                StartMonth = baseM + 71 * 12, EndMonth = baseM + 72 * 12,
+                AccessionKind = "禁卫军拥立", AccessionAge = 56, IsAbnormalAccession = true,
+                EndKind = "去世", EndAge = 57
+            });
+            heroPolity.Rulers.Add(new RulerReignRecord
+            {
+                Order = 5, PersonId = -1, Name = "姜斯布纳", EraName = "乾兴",
+                StartMonth = baseM + 72 * 12, EndMonth = baseM + 86 * 12,
+                AccessionKind = "禁卫军拥立", AccessionAge = 41, IsAbnormalAccession = true,
+                EndKind = "驾崩", EndAge = 55
+            });
+            heroPolity.Rulers.Add(new RulerReignRecord
+            {
+                Order = 6, PersonId = hero.Ruler?.Id ?? -1, Name = "姜恩米三世", EraName = "贞明",
+                StartMonth = baseM + 86 * 12, EndMonth = -1,
+                AccessionKind = "幼主即位", AccessionAge = 12, IsAbnormalAccession = false,
+                EndKind = "—", EndAge = -1
+            });
+
+            heroPolity.Disasters.Clear();
+            heroPolity.Disasters.Add(new DisasterChronicleEntry
+            {
+                Month = baseM + 24 * 12,
+                RulerName = "姜杜纳",
+                Kind = "cold",
+                Level = 3,
+                CityCount = Math.Max(3, heroPolity.PeakProvinces - 1),
+                RegionName = (hero.Capital?.Name ?? "青山") + "一带"
+            });
+
+            heroPolity.FlagHistory.Clear();
+            heroPolity.FlagHistory.Add(new FlagChangeEntry { Month = baseM, Color = 0x337A48u, Note = "建国定旗" });
+            heroPolity.FlagHistory.Add(new FlagChangeEntry { Month = baseM + 20 * 12, Color = 0xC84638u, Note = "称帝改旗" });
+            heroPolity.FlagHistory.Add(new FlagChangeEntry { Month = baseM + 71 * 12, Color = 0xD49B3Au, Note = "中兴易帜" });
+
+            if (fallenPolityId < 0)
+                fallenPolityId = predecessorPolityId;
+
+            Call(app, "ChooseLayer", MapLayer.Nations);
+            Call(app, "UpdateHUD");
+            Call(app, "TickEmpireHud");
+
+            var panel = Get<PanelSettings>(app, "panel");
+            uiTarget = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32) { name = "NationWikiVal UI" };
+            panel.targetTexture = uiTarget;
+            panel.clearColor = true;
+            panel.colorClearValue = new Color(0, 0, 0, 0);
+        }
+
+        static void ExpandCityTerritory(EmpireWorld core, City city, int targetTiles)
+        {
+            if (city == null || !city.Alive) return;
+            var frontier = new Queue<int>();
+            var visited = new HashSet<int>();
+            foreach (int t in city.Tiles) { frontier.Enqueue(t); visited.Add(t); }
+            while (frontier.Count > 0 && city.Tiles.Count < targetTiles)
+            {
+                int cur = frontier.Dequeue();
+                for (int d = 0; d < 4 && city.Tiles.Count < targetTiles; d++)
+                {
+                    int nb = core.Map.Neighbor(cur, d);
+                    if (nb < 0 || !visited.Add(nb)) continue;
+                    if (!core.Claimable(nb) || core.TileCity[nb] >= 0) continue;
+                    WorldOps.ClaimTile(core, city, nb);
+                    frontier.Enqueue(nb);
+                }
+            }
+        }
+
+        static void FoundNearbyProvinces(EmpireWorld core, Realm realm, string[] names, int tilesPerCity)
+        {
+            if (realm?.Capital == null) return;
+            int capTile = realm.Capital.Tile;
+            var candidates = new List<(float dist, int tile)>();
+            for (int t = 0; t < core.TileCity.Length; t++)
+            {
+                if (core.TileCity[t] >= 0 || !core.Settleable(t)) continue;
+                float d = core.Distance(capTile, t);
+                if (d >= 5f && d <= 26f) candidates.Add((d, t));
+            }
+            candidates.Sort((a, b) => a.dist.CompareTo(b.dist));
+            int placed = 0;
+            var chosen = new List<int> { capTile };
+            foreach (var (_, t) in candidates)
+            {
+                if (placed >= names.Length) break;
+                if (core.TileCity[t] >= 0) continue;
+                if (chosen.Any(ct => core.Distance(ct, t) < 5.5f)) continue;
+                var city = WorldOps.FoundCity(core, t, realm, names[placed]);
+                ExpandCityTerritory(core, city, tilesPerCity);
+                chosen.Add(t);
+                placed++;
+            }
+        }
+
+        static bool HasMultiColorPixels(Texture2D tex)
+        {
+            if (!tex) return false;
+            var px = tex.GetPixels32();
+            var distinct = new HashSet<uint>();
+            for (int i = 0; i < px.Length; i++)
+            {
+                uint c = ((uint)px[i].r << 16) | ((uint)px[i].g << 8) | px[i].b;
+                distinct.Add(c);
+                if (distinct.Count >= 4) return true;
+            }
+            return false;
+        }
+
+        static void CaptureComposite(FlatWorldApp app, Camera camera, FlatScrollNavigator nav, string path)
+        {
+            var rt = RenderTexture.GetTemporary(Width, Height, 24, RenderTextureFormat.ARGB32);
+            var previous = camera.targetTexture;
+            var active = RenderTexture.active;
+            try
+            {
+                camera.targetTexture = rt;
+                nav.SetViewport(new Rect(0, 0, Width, Height));
+                nav.Tick(0, app.CalendarDay);
+                nav.SyncMaterials();
+                camera.Render();
+                var world = ReadRT(rt);
+                var ui = ReadRT(uiTarget);
+                var a = world.GetPixels32();
+                var b = ui.GetPixels32();
+                for (int i = 0; i < a.Length; i++)
+                {
+                    int k = 255 - b[i].a;
+                    a[i] = new Color32(
+                        (byte)Math.Min(255, b[i].r + a[i].r * k / 255),
+                        (byte)Math.Min(255, b[i].g + a[i].g * k / 255),
+                        (byte)Math.Min(255, b[i].b + a[i].b * k / 255), 255);
+                }
+                world.SetPixels32(a);
+                world.Apply();
+                File.WriteAllBytes(path, world.EncodeToPNG());
+                UnityEngine.Object.DestroyImmediate(world);
+                UnityEngine.Object.DestroyImmediate(ui);
+                Debug.Log("[NationWikiVal] Wrote " + path);
+            }
+            finally
+            {
+                camera.targetTexture = previous;
+                RenderTexture.active = active;
+                RenderTexture.ReleaseTemporary(rt);
+            }
+        }
+
+        static Texture2D ReadRT(RenderTexture src)
+        {
+            RenderTexture.active = src;
+            var tex = new Texture2D(Width, Height, TextureFormat.RGBA32, false);
+            tex.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
+            tex.Apply();
+            return tex;
+        }
+
+        static int PickLandCoastTile(WorldData w)
+        {
+            int best = -1; float flow = 0;
+            for (int i = 0; i < w.Count; i++)
+            {
+                if (w.Water[i] != WaterKind.River || w.CoastDistance[i] > 2) continue;
+                float lat = Math.Abs(w.Latitude(i));
+                if (lat < 15 || lat > 50) continue;
+                if (w.Runoff[i] > flow) { flow = w.Runoff[i]; best = i; }
+            }
+            return best < 0 ? w.Count / 2 : best;
+        }
+
+        static T Get<T>(object o, string name) where T : class => o.GetType().GetField(name, Private)?.GetValue(o) as T;
+        static void Set(object o, string name, object value) => o.GetType().GetField(name, Private)?.SetValue(o, value);
+        static void Call(object o, string name, params object[] args)
+        {
+            var m = o.GetType().GetMethod(name, Private);
+            if (m == null) throw new MissingMethodException(o.GetType().Name, name);
+            m.Invoke(o, args);
+        }
+
+        static void Finish(string outDir, int code)
+        {
+            EditorApplication.update -= Step;
+            if (hookInstalled) { Application.logMessageReceived -= OnLog; hookInstalled = false; }
+            SessionState.EraseString(Flag);
+            lines.Add($"SUMMARY failures={failures} unityErrors={unityErrors}");
+            lines.Add(code == 0 ? "RESULT: PASS" : $"RESULT: FAIL (code={code}, failures={failures})");
+            File.WriteAllLines(Path.Combine(outDir, "report.txt"), lines, Encoding.UTF8);
+            Debug.Log("[NationWikiVal] " + lines[lines.Count - 1]);
+            if (Application.isBatchMode) EditorApplication.Exit(code);
+            else EditorApplication.ExitPlaymode();
+        }
+    }
+}
