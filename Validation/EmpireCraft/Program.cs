@@ -27,14 +27,19 @@ public static class Program
             else if(args.Length>1&&args[0]=="--groups")
                 foreach(var name in args[1].Split(','))typeof(RulesChecks).GetMethod(name)!.Invoke(null,null);   // several groups in order, e.g. --groups Empires,CultureMap
             else if(args.Length>0&&args[0]=="--arise")
+            {
+                // EC_SKIP: ported systems to leave out by name, separated by |, to find which one a change comes from.
+                foreach(var name in (Environment.GetEnvironmentVariable("EC_SKIP")??"").Split('|'))if(name.Length>0)PortedSystems.Skip.Add(name);
                 RulesChecks.EmpiresArise(args.Length>1?int.Parse(args[1]):512,args.Length>2?int.Parse(args[2]):80);
+            }
+            else if(args.Length>0&&args[0]=="--wiki")RulesChecks.NationWikiCheck();
             else if(args.Length>0&&args[0]=="--fingerprint")
             {
                 // "bare": the skeleton alone, without the ported systems (they share the treasury on the ledger it fingerprints)
                 if(args.Length>3&&args[3]=="bare")PortedSystems.Enabled=false;
                 Fingerprint(args.Length>1?int.Parse(args[1]):256,args.Length>2?int.Parse(args[2]):75);
             }
-            else{Operations();Skeleton();RulesChecks.Rules();RulesChecks.MoreRules();RulesChecks.Generated();RulesChecks.Wars();RulesChecks.People();RulesChecks.Grid();RulesChecks.Beliefs();RulesChecks.HostSwitches();RulesChecks.FirstEntry();RulesChecks.NewsChecks();RulesChecks.MakingPeople();RulesChecks.Alliances();RulesChecks.Running();RulesChecks.Empires();RulesChecks.CultureMap();RulesChecks.EmpiresArise();RulesChecks.FullSave();RulesChecks.RegimeVariantsCheck();RulesChecks.Scheduling();RulesChecks.Data();RulesChecks.Accounts();RulesChecks.Runner();}
+            else{Operations();Skeleton();RulesChecks.Rules();RulesChecks.MoreRules();RulesChecks.Generated();RulesChecks.Wars();RulesChecks.People();RulesChecks.Grid();RulesChecks.Beliefs();RulesChecks.HostSwitches();RulesChecks.FirstEntry();RulesChecks.NewsChecks();RulesChecks.MakingPeople();RulesChecks.Alliances();RulesChecks.Running();RulesChecks.Empires();RulesChecks.CultureMap();RulesChecks.EmpiresArise();RulesChecks.FullSave();RulesChecks.RegimeVariantsCheck();RulesChecks.NationWikiCheck();RulesChecks.Scheduling();RulesChecks.Data();RulesChecks.Accounts();RulesChecks.Runner();}
             return 0;
         }
         catch(Exception e){Console.Error.WriteLine(e);return 1;}

@@ -70,7 +70,6 @@ public static class WorldChronicle
     }
 
     // 世界消息发出时(ScreenFeedPatch.BeforeNewHistory)
-#if EC_PENDING
     public static void Note(News message)
     {
         if (message == null || EmpireWorld.Current == null) return;
@@ -102,7 +101,6 @@ public static class WorldChronicle
             // 这条读不出来就不记
         }
     }
-#endif
 
     // ───────── 分类 ─────────
     public const string War = "war", Throne = "throne", ModRealm = "realm", Diplomacy = "dipl", Court = "court", Law = "law", Faith = "faith",
@@ -160,12 +158,10 @@ public static class WorldChronicle
     };
 
     // 转手发消息的(不是事情本身的出处)
-#if EC_PENDING
     private static readonly HashSet<string> Relays = new(StringComparer.Ordinal)
     {
-        nameof(WorldChronicle), nameof(ScreenFeedPatch), nameof(TranslateHelper), nameof(EventRecorder)
+        nameof(WorldChronicle), nameof(News), nameof(WorldNews), nameof(TranslateHelper), nameof(EventRecorder)
     };
-#endif
 
     private static readonly Dictionary<string, string> AssetKinds = new(StringComparer.Ordinal);
     private static readonly Dictionary<Type, string> TypeKinds = new();
@@ -186,7 +182,6 @@ public static class WorldChronicle
     }
 
     // 模组通用事件：调用栈上第一个不是转手的模组类型(嵌套的、编译器生成的取最外层)。一年几十条，取一次栈不碍事
-#if EC_PENDING
     private static string KindOfCaller()
     {
         try
@@ -219,7 +214,6 @@ public static class WorldChronicle
         }
         return Other;
     }
-#endif
 
     public static string KindOfType(Type type)
     {
