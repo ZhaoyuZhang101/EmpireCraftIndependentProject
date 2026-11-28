@@ -69,7 +69,7 @@ namespace Orbis.Flat
         readonly SemaphoreSlim worldWorker=new SemaphoreSlim(1,1);
         Task<WorldData> pending;CancellationTokenSource cancellation;bool seedOnInstall,paused,globeMode,dragging,moved;
         int selected=-1,activeNation=-1,pointer=-1,lastClimatePeriod=-1;float pixelsPerTile=2,speed=1,hudAge;
-        Vector2 pan,lastPointer,downPointer;string status="准备世界数据…";int[] route=new int[0];
+        Vector2 pan,lastPointer,downPointer,pendingDragDelta;string status="准备世界数据…";int[] route=new int[0];
         Vector2 editPointer,lastEditScreen;
         Matrix4x4 lastEditView;
         Rect lastEditViewport;
@@ -181,7 +181,7 @@ namespace Orbis.Flat
                     return;
                 }
                 if(Vector2.Distance(now,downPointer)>4)moved=true;
-                if(moved){Vector2 delta=now-lastPointer;if(navigation)navigation.Drag(new Vector2(delta.x,-delta.y)*(Screen.height/Mathf.Max(1,root.resolvedStyle.height)));}
+                if(moved){Vector2 delta=now-lastPointer;pendingDragDelta+=new Vector2(delta.x,-delta.y)*(Screen.height/Mathf.Max(1,root.resolvedStyle.height));}
                 lastPointer=now;
             });
             viewport.RegisterCallback<PointerUpEvent>(e=>
@@ -189,6 +189,7 @@ namespace Orbis.Flat
                 if(!dragging||e.pointerId!=pointer)return;
                 bool wasPainting=paintingTerrain;
                 dragging=false;paintingTerrain=false;lastBrushTile=-1;
+                if(navigation)navigation.IsPointerDragging=false;
                 viewport.ReleasePointer(pointer);pointer=-1;
                 if(Busy)return;
                 if(wasPainting){FinishTerrainStrokeStatus();return;}
@@ -198,7 +199,7 @@ namespace Orbis.Flat
                     else ShowRoute();
                 }
             });
-            viewport.RegisterCallback<PointerCaptureOutEvent>(e=>{dragging=false;paintingTerrain=false;lastBrushTile=-1;pointer=-1;});
+            viewport.RegisterCallback<PointerCaptureOutEvent>(e=>{dragging=false;paintingTerrain=false;lastBrushTile=-1;pendingDragDelta=Vector2.zero;if(navigation)navigation.IsPointerDragging=false;pointer=-1;});
             viewport.RegisterCallback<WheelEvent>(e=>{if(Busy)return;Zoom(e.delta.y,e.mousePosition);e.StopPropagation();});
             root.RegisterCallback<KeyDownEvent>(MapShortcut,TrickleDown.TrickleDown);
             root.RegisterCallback<KeyUpEvent>(e=>{if(e.keyCode==KeyCode.M)mapKeyHeld=false;},TrickleDown.TrickleDown);
@@ -876,7 +877,14 @@ namespace Orbis.Flat
                     World.MarkAllDirty();
             }
             map.Flush();if(animate)visualClock+=dt;if(!Busy)circulationClock+=dt;
-            UpdateViewportRect();navigation.Tick(dt,CalendarDay);
+            UpdateViewportRect();
+            navigation.IsPointerDragging=dragging&&!paintingTerrain;
+            if(pendingDragDelta.sqrMagnitude>0f)
+            {
+                navigation.Drag(pendingDragDelta);
+                pendingDragDelta=Vector2.zero;
+            }
+            navigation.Tick(dt,CalendarDay);
             UpdateLocalEditTarget();
             if(!screenshotMode)minimap.Tick(viewCamera);
             globeMode=!navigation.IsFlat;pixelsPerTile=navigation.PixelsPerTile;pan=navigation.CenterTile;

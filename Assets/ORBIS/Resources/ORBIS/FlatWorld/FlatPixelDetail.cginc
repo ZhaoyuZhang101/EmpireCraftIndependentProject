@@ -6,31 +6,37 @@ float PDBox(float2 p,float2 lo,float2 hi)
 {return step(lo.x,p.x)*step(lo.y,p.y)*(1-step(hi.x,p.x))*(1-step(hi.y,p.y));}
 #include "FlatTreePlacement.cginc"
 UNITY_DECLARE_TEX2D_NOSAMPLER(_EarthTreeBanks);
-float2 FlatCachedTreeBank(float2 id,float gridShore)
+float _TreeBankRiverReady;
+float4 FlatCachedTreeBankAndRiver(float2 id,float gridShore)
 {
- if(_EarthStraitReady+_EarthLakeReady<.5)return float2(gridShore,0);
+ if(_TreeBankRiverReady<.5 && _EarthStraitReady+_EarthLakeReady<.5)return float4(gridShore,0,8,0);
 #ifdef UNITY_SEPARATE_TEXTURE_SAMPLER
  id.x-=floor(id.x/_MapSize.x)*_MapSize.x;
- float2 bank=_EarthTreeBanks.Load(int3(id,0)).rg;
+ float4 bank=_EarthTreeBanks.Load(int3(id,0));
 #else
- float2 bank=FlatPresentationSample(_EarthTreeBanks,(id+.5)*_MapSize.zw,0).rg;
+ float4 bank=FlatPresentationSample(_EarthTreeBanks,(id+.5)*_MapSize.zw,0);
 #endif
- return bank.y>0?bank:float2(gridShore,0);
+ float2 coast=bank.y>0?bank.xy:float2(gridShore,0);
+ return float4(coast,bank.zw);
 }
+float2 FlatCachedTreeBank(float2 id,float gridShore)
+{return FlatCachedTreeBankAndRiver(id,gridShore).xy;}
 float3 PDPaint(float3 col,float3 ink,float mask){return lerp(col,FlatColor(ink),saturate(mask));}
 #include "FlatEcologyDetail.cginc"
 #include "FlatVegetationWind.cginc"
 #include "FlatVegetationArt.cginc"
 #include "FlatPlantProjection.cginc"
-float3 FlatVegetation(float3 col,float2 cell,float canopy,float pixelsPerTile,PDPlantView view)
+float3 FlatVegetation(float3 col,float2 cell,float canopy,float pixelsPerTile,PDPlantView view,float channelEdge)
 {
  if(_Vegetation<.5)return col;
  float4 plant=FlatCanopyPlacement(cell);
  float scale=lerp(1,FlatArtworkLatitudeScale(plant.y*_MapSize.w),_LocalPhysicalArtwork);
  float2 offset=PDPlantPixel(view,cell,plant.xy,scale)/16;
- float edge=FlatPlantRiverEdge(plant.xy,pixelsPerTile);
+ float edge=channelEdge>.70?8:FlatPlantRiverEdge(plant.xy,pixelsPerTile);
  return FlatCanopyColor(col,cell,canopy,pixelsPerTile,plant.zw,offset,edge);
 }
+float3 FlatVegetation(float3 col,float2 cell,float canopy,float pixelsPerTile,PDPlantView view)
+{return FlatVegetation(col,cell,canopy,pixelsPerTile,view,0);}
 #include "FlatAmbientLife.cginc"
 float PDTreeSizeAt(float2 id,float4 placement,float4 info,float4 ecology,bool directProbe)
 {
@@ -41,15 +47,14 @@ float PDTreeSizeAt(float2 id,float4 placement,float4 info,float4 ecology,bool di
  float2 canonical=id;canonical.x-=floor(canonical.x/_MapSize.x)*_MapSize.x;
  float occupancy=ecology.r<-.5?placement.w:PDHash(canonical+float2(39.17+ecology.a*17,87.23));
  if(occupancy>density||density<=0||field.g>-.18)return 0;
- // A root is a geographic point. Its surveyed bank must stay fixed while a
- // crown, shadow or reflection crosses pixels with different screen footprints.
- float2 bankSurvey;
+ // A root is a geographic point. Its surveyed bank and river clearance stay fixed
+ // while a crown, shadow or reflection crosses pixels with different screen footprints.
+ float4 cached=FlatCachedTreeBankAndRiver(id,field.g);
+ float2 bankSurvey=cached.xy;
 #ifdef ORBIS_DIRECT_TREE_BANK_TEST
  // Synthetic editor controls can put a root at an arbitrary point within the cell.
  if(directProbe)bankSurvey=FlatEarthTreeBank(uv,info.g,field.g);
- else
 #endif
- bankSurvey=FlatCachedTreeBank(id,field.g);
  float shore=bankSurvey.x;
  if(shore>=0)return 0;
  float size=placement.z;
@@ -63,7 +68,19 @@ float PDTreeSizeAt(float2 id,float4 placement,float4 info,float4 ecology,bool di
   float coastalSize=(1.5-shore*cellKm)/(length(float2(21,40))*pixelKm);
   size=lerp(size,min(size,coastalSize),surveyed);
  }
- float bank=FlatPlantRiverEdge(id+root,_PixelsPerTile);
+ float bank;
+#ifdef ORBIS_DIRECT_TREE_BANK_TEST
+ if(directProbe||_TreeBankRiverReady<.5)bank=FlatPlantRiverEdge(id+root,_PixelsPerTile);
+ else
+#else
+ [branch] if(_TreeBankRiverReady<.5)bank=FlatPlantRiverEdge(id+root,_PixelsPerTile);
+ else
+#endif
+ {
+  float2 edgeRadius=cached.zw;
+  float stage=edgeRadius.y>.00001?FlatRiverStage(id+root):1;
+  bank=edgeRadius.x+edgeRadius.y-FlatRiverDisplayRadius(FlatRiverActiveRadius(edgeRadius.y,stage),_PixelsPerTile);
+ }
  if(bank<.15)return 0;
  // Cap the whole map symbol at the geographic bank. The same sized tree
  // supplies its upright artwork, cast shadow and reflection.
@@ -302,7 +319,7 @@ float3 PixelProps(float3 col,float2 cell,float4 field,float waterMask,float stru
  {
   float2 dx,dy;FlatCellScreenDerivatives(cell,dx,dy);
   float extent=48*PDPlantArtSize(plantView,artworkScale)/plantView.chartPerPixel;
-  float2 reach=min(3,sqrt(dx*dx+dy*dy)*extent);
+  float2 reach=min(1.65,sqrt(dx*dx+dy*dy)*extent);
   // PDTreePlacement keeps the foot between these fractions of its owning tile.
   first=min(first,ceil(cell-reach-float2(.75,.64)));
   last=max(last,floor(cell+reach-float2(.25,.18)));

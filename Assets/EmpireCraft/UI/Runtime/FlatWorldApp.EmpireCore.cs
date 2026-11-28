@@ -10,19 +10,16 @@ using Action = System.Action;
 namespace Orbis.Flat
 {
     // The civilization HUD on the EmpireCraft core: the political map shows the core's
-    // realms (each city's tiles in its realm's colour), clicking a tile follows its realm,
-    // and the core's big news joins the chronicle strip. The archive windows that read the
-    // core are in FlatWorldApp.CoreWindows.cs. ORBIS's own seeded nations are no longer
-    // shown once the core runs.
-    //
-    // Values are read through Safe(): the ported systems are still being wired up, and a
-    // figure that throws must leave a dash, not break the window.
+    // realms (each city's tiles and claimed wilderness in its realm's colour, debounced
+    // during fast simulation), clicking a tile follows its realm, and the core's big news
+    // joins the chronicle strip.
     public sealed partial class FlatWorldApp
     {
         Realm activeRealm;
         int coreSelectedTile = -1;
         Texture2D coreOwners; Color32[] coreOwnerPixels;
         EmpireWorld coreOwnersWorld; int coreOwnersRevision = -1, coreOwnersYear = -1;
+        float lastCoreOwnersBuildTime = -10f;
         long coreNewsSeen; EmpireWorld coreNewsWorld;
 
         static EmpireWorld CoreWorld => EmpireCoreDriver.Instance ? EmpireCoreDriver.Instance.World : null;
@@ -54,9 +51,25 @@ namespace Orbis.Flat
         static string YearText(EmpireWorld w, int month) { int y = YearOf(w, month); return y >= 1 ? y.ToString() : "前" + (1 - y); }
         static string MonthName(int month) => MonthNames[((month % 12) + 12) % 12];
 
-        // ---------- political map ----------
-        // The owner texture keeps ORBIS's encoding: RGB is the realm's colour, alpha a realm
-        // number (1..255, 0 = unclaimed) the shader compares to draw borders.
+        // Resolves the realm controlling a tile: direct city ownership first, then de-jure wilderness ownership.
+        internal static Realm EffectiveRealmAt(EmpireWorld w, int tile)
+        {
+            if (w == null || tile < 0 || tile >= w.TileCity.Length) return null;
+            int c = w.TileCity[tile];
+            if (c >= 0 && c < w.Cities.Count)
+            {
+                var r = w.Cities[c].Realm;
+                return r != null && r.Alive ? r : null;
+            }
+            return SafeValue(() =>
+            {
+                var cell = w.CellAt(tile);
+                var r = cell != null && WildernessSystem.IsWild(cell) ? WildernessSystem.OwnerOf(cell) : null;
+                return r != null && r.Alive && !r.IsWild ? r : null;
+            }, null);
+        }
+
+        // ---------- political map (debounced during fast simulation) ----------
         void SyncCoreTerritory()
         {
             var w = CoreHere();
@@ -70,23 +83,26 @@ namespace Orbis.Flat
                 coreOwnerPixels = new Color32[size];
                 coreOwnersRevision = -1;
             }
-            // Realm colours can change too (a new dynasty, a renamed realm): repaint once a year as well.
-            if (!ReferenceEquals(w, coreOwnersWorld) || w.TerritoryRevision != coreOwnersRevision || w.Year != coreOwnersYear)
+            bool worldChanged = !ReferenceEquals(w, coreOwnersWorld);
+            if (worldChanged || w.TerritoryRevision != coreOwnersRevision || w.Year != coreOwnersYear)
             {
-                coreOwnersWorld = w; coreOwnersRevision = w.TerritoryRevision; coreOwnersYear = w.Year;
-                var tileCity = w.TileCity; var cities = w.Cities;
-                for (int t = 0; t < size && t < tileCity.Length; t++)
+                float now = Time.realtimeSinceStartup;
+                if (worldChanged || coreOwnersRevision < 0 || now - lastCoreOwnersBuildTime >= 0.45f)
                 {
-                    int c = tileCity[t];
-                    var realm = c < 0 || c >= cities.Count ? null : cities[c].Realm;
-                    coreOwnerPixels[t] = realm == null || !realm.Alive ? default
-                        : new Color32((byte)(realm.Color >> 16), (byte)(realm.Color >> 8), (byte)realm.Color, (byte)(realm.Id % 255 + 1));
+                    coreOwnersWorld = w; coreOwnersRevision = w.TerritoryRevision; coreOwnersYear = w.Year;
+                    lastCoreOwnersBuildTime = now;
+                    var tileCity = w.TileCity; var cities = w.Cities;
+                    for (int t = 0; t < size && t < tileCity.Length; t++)
+                    {
+                        int c = tileCity[t];
+                        var realm = c < 0 || c >= cities.Count ? null : cities[c].Realm;
+                        coreOwnerPixels[t] = realm == null || !realm.Alive ? default
+                            : new Color32((byte)(realm.Color >> 16), (byte)(realm.Color >> 8), (byte)realm.Color, (byte)(realm.Id % 255 + 1));
+                    }
+                    coreOwners.SetPixels32(coreOwnerPixels);
+                    coreOwners.Apply(false, false);
                 }
-                coreOwners.SetPixels32(coreOwnerPixels);
-                coreOwners.Apply(false, false);
             }
-            // ORBIS sets its own texture only when a material is made; the scroll surface and
-            // atlas copy the map material every frame, the globe binds its own slot.
             if (map.Material.GetTexture("_OwnerTex") != coreOwners) map.Material.SetTexture("_OwnerTex", coreOwners);
             var globeSurface = globe && globe.View ? globe.View.SurfaceMaterial : null;
             if (globeSurface && globeSurface.GetTexture("_FlatOwners") != coreOwners) globeSurface.SetTexture("_FlatOwners", coreOwners);

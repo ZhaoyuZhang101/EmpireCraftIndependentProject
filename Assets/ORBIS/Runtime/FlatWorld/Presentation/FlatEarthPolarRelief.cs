@@ -332,26 +332,7 @@ namespace Orbis.Flat
 
         internal void UpdateTreeBanks(Material surface, bool terrainChanged)
         {
-            if (!treeBanks)
-            {
-                if (!terrainChanged || (!lakes && !straits && (straitVersion != 1 || sharedOcean == null))) return;
-                var shader = Resources.Load<Shader>("ORBIS/FlatWorld/TreeBanks");
-                if (!shader || !shader.isSupported) return;
-                treeBankBake = new Material(shader);
-                var format = SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RGHalf) ? RenderTextureFormat.RGHalf :
-                    SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBHalf) ? RenderTextureFormat.ARGBHalf : RenderTextureFormat.ARGBFloat;
-                treeBanks = new RenderTexture(coverage.width, coverage.height, 0, format, RenderTextureReadWrite.Linear) {
-                    name = "Earth banks at geographic tree roots", filterMode = FilterMode.Point,
-                    wrapModeU = TextureWrapMode.Repeat, wrapModeV = TextureWrapMode.Clamp
-                };
-            }
-            if (!terrainChanged && treeBanks.IsCreated()) return;
-            // The caller has published both terrain fields and the player-edit mask.
-            treeBankBake.CopyPropertiesFromMaterial(surface);
-            var previous = RenderTexture.active;
-            try { Graphics.Blit(null, treeBanks, treeBankBake, 0); }
-            finally { RenderTexture.active = previous; }
-            surface.SetTexture("_EarthTreeBanks", treeBanks);
+            // Managed centrally by FlatMapRenderer so both Earth and procedural worlds cache tree-root river clearance.
         }
 
         internal void Bind(Material material)

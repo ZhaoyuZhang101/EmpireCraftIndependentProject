@@ -629,6 +629,13 @@ namespace Orbis.Flat
             if (IsFlat) return TryFlatPoint(screen, out tile) ? FlatScrollMath.Tile(tile.x, tile.y, world.Width, world.Height) : -1;
             Vector2 uv; return IsGlobe && TryGlobeUV(screen, out uv) ? FlatScrollMath.Tile(uv.x * world.Width, Math.Min(world.Height - .0001, uv.y * world.Height), world.Width, world.Height) : -1;
         }
+        internal bool TrySurfaceWorldPosition(PlanetLocation location,out Vector3 position)
+        {
+            if(!IsFlat){position=Vector3.zero;return false;}
+            var reference=new Vector2(pan.x/world.Width,pan.y/MapHeight);
+            position=ActorSurface(location,reference,ReliefParameters)+normal*.00015f;
+            return true;
+        }
         public bool TryActorSurface(PlanetLocation location,out Vector3 position,out Vector2 geographicEast,out Vector2 geographicNorth,out Vector4 cellAxes)
         {
             position=Vector3.zero;geographicEast=Vector2.right;geographicNorth=Vector2.up;

@@ -10,7 +10,7 @@ float4 PDGroundPlantLayout(float variation,float growth,float cover)
 }
 
 float3 PDGroundPlant(float3 col,PDPlantView view,float2 cell,float2 source,float2 cluster,
-                     float4 ecology,float cover,float growth,float patch,float detail)
+                     float4 ecology,float cover,float growth,float patch,float detail,float channelEdge)
 {
  float2 canonical=source;
  canonical.x-=floor(canonical.x/_MapSize.x)*_MapSize.x;
@@ -26,7 +26,7 @@ float3 PDGroundPlant(float3 col,PDPlantView view,float2 cell,float2 source,float
  float2 root=source+anchor;
  float2 p=floor(PDPlantPixel(view,cell,root,scale)+plant.xy)-plant.xy+.5;
  if(p.x< -4.5||p.x>5.5||p.y< -1||p.y>8)return col;
- if(FlatPlantRiverEdge(root,_PixelsPerTile)<=0)return col;
+ [branch] if(channelEdge<.55 && FlatPlantRiverEdge(root,_PixelsPerTile)<=0)return col;
  if(view.weight>0)
  {
   growth=FlatVegetationSeason(root).x;
@@ -84,7 +84,7 @@ float3 PDGroundPlant(float3 col,PDPlantView view,float2 cell,float2 source,float
  return col;
 }
 
-float3 PixelGround(float3 baseColor,float2 cell,float4 field,float waterMask,float2 heightGradient,float4 ecology,float rockWeathering,PDPlantView view)
+float3 PixelGround(float3 baseColor,float2 cell,float4 field,float waterMask,float2 heightGradient,float4 ecology,float rockWeathering,PDPlantView view,float channelEdge)
 {
  float2 id=floor(cell),uv=(id+.5)*_MapSize.zw;
  id.x-=floor(id.x/_MapSize.x)*_MapSize.x;
@@ -178,11 +178,11 @@ float3 PixelGround(float3 baseColor,float2 cell,float4 field,float waterMask,flo
    if(multiClump&&localCover>12.5)continue;
    float clumpDetail=multiClump?plantDetail:detail;
    [loop] [fastopt] for(int gy=firstY;gy<=lastY;gy++)
-    col=PDGroundPlant(col,view,cell,tile,multiClump?float2(gx-tile.x*4,gy):cluster,localEcology,localCover,growth,patch,clumpDetail);
+    col=PDGroundPlant(col,view,cell,tile,multiClump?float2(gx-tile.x*4,gy):cluster,localEcology,localCover,growth,patch,clumpDetail,channelEdge);
   }
  }
  #else
-  col=PDGroundPlant(col,view,cell,source,cluster,ecology,cover,growth,patch,detail);
+  col=PDGroundPlant(col,view,cell,source,cluster,ecology,cover,growth,patch,detail,channelEdge);
  #endif
 
  if(cover>12.5)return col;
@@ -196,8 +196,10 @@ float3 PixelGround(float3 baseColor,float2 cell,float4 field,float waterMask,flo
  col=PDPaint(col,lerp(float3(.51,.49,.40),float3(.60,.57,.46),variation),stone*pebbles);
  return col;
 }
+float3 PixelGround(float3 col,float2 cell,float4 field,float waterMask,float2 gradient,float4 ecology,float rockWeathering,PDPlantView view)
+{return PixelGround(col,cell,field,waterMask,gradient,ecology,rockWeathering,view,0);}
 float3 PixelGround(float3 col,float2 cell,float4 field,float waterMask,float2 gradient,float4 ecology,PDPlantView view)
-{return PixelGround(col,cell,field,waterMask,gradient,ecology,0,view);}
+{return PixelGround(col,cell,field,waterMask,gradient,ecology,0,view,0);}
 float3 PixelGround(float3 col,float2 cell,float4 field,float waterMask,float2 gradient,float4 ecology)
-{return PixelGround(col,cell,field,waterMask,gradient,ecology,PDGroundView());}
+{return PixelGround(col,cell,field,waterMask,gradient,ecology,0,PDGroundView(),0);}
 #endif

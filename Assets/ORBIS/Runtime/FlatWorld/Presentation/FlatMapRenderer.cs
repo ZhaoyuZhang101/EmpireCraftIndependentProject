@@ -46,6 +46,11 @@ namespace Orbis.Flat
         FlatMapRenderJobs renderJobs;
         FlatRiverAtlas riverAtlas;
         FlatEarthPolarRelief earthRelief;
+        RenderTexture treeBanksCache;
+        Material treeBankBakeMat;
+        int bakedTreeBankRevision = int.MinValue;
+        Texture bakedTreeBankRiverTex;
+        bool bakedTreeBankRiverReady;
         public bool RiverAtlasReady {get{return riverAtlas!=null&&riverAtlas.Ready;}}
         public bool InitialSurfaceReady
         {
@@ -358,8 +363,48 @@ namespace Orbis.Flat
             bool localTerrainDirty=!fullRebuild&&localDataRevision!=World.LocalTerrainRevision;
             bool refreshData=fullRebuild||localTerrainDirty;
             if(fullRebuild)World.MarkAllDirty();
-            else if(!localTerrainDirty)earthRelief?.UpdateTreeBanks(Material,false);
+            else if(!localTerrainDirty)EnsureTreeBanksCache(false);
             renderJobs.Schedule(Layer,refreshData,ClimateYearOffset);
+        }
+
+        void EnsureTreeBanksCache(bool forceBake)
+        {
+            if(World==null||!Material)return;
+            Texture currentRiverTex=riverAtlas!=null?riverAtlas.Texture:null;
+            bool currentRiverReady=riverAtlas!=null&&(riverAtlas.Ready||riverAtlas.InitialFieldReady);
+            int curRev=PublishedTerrainRevision;
+            if(!treeBanksCache)
+            {
+                var shader=Resources.Load<Shader>("ORBIS/FlatWorld/TreeBanks");
+                if(!shader||!shader.isSupported)
+                {
+                    Material.SetFloat("_TreeBankRiverReady",0);
+                    return;
+                }
+                treeBankBakeMat=new Material(shader){name="ORBIS tree bank & river clearance bake"};
+                var format=SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.ARGBHalf)
+                    ?RenderTextureFormat.ARGBHalf:RenderTextureFormat.ARGBFloat;
+                treeBanksCache=new RenderTexture(World.Width,World.Height,0,format,RenderTextureReadWrite.Linear)
+                {
+                    name="ORBIS cached tree-root shore & river clearance",
+                    filterMode=FilterMode.Point,
+                    wrapModeU=TextureWrapMode.Repeat,
+                    wrapModeV=TextureWrapMode.Clamp
+                };
+                forceBake=true;
+            }
+            if(!forceBake&&treeBanksCache.IsCreated()&&bakedTreeBankRevision==curRev&&
+               bakedTreeBankRiverTex==currentRiverTex&&bakedTreeBankRiverReady==currentRiverReady)
+                return;
+            treeBankBakeMat.CopyPropertiesFromMaterial(Material);
+            var previous=RenderTexture.active;
+            try{Graphics.Blit(null,treeBanksCache,treeBankBakeMat,0);}
+            finally{RenderTexture.active=previous;}
+            bakedTreeBankRevision=curRev;
+            bakedTreeBankRiverTex=currentRiverTex;
+            bakedTreeBankRiverReady=currentRiverReady;
+            Material.SetTexture("_EarthTreeBanks",treeBanksCache);
+            Material.SetFloat("_TreeBankRiverReady",1);
         }
 
         public void FlushLocalTerrainEdit()
@@ -465,9 +510,9 @@ namespace Orbis.Flat
                     }
                     BindPolarTerrain(Material);
                     HydroTexture.Apply(false,false);MixingTexture.Apply(false,false);GeometryTexture.Apply(false,false);VisualTexture.Apply(false,false);EcologyTexture.Apply(false,false);
-                    earthRelief?.UpdateTreeBanks(Material,true);
                     dataRevision=renderJobs.CapturedTerrainRevision;
                     localDataRevision=renderJobs.CapturedLocalTerrainRevision;
+                    EnsureTreeBanksCache(true);
                     if(fullRebuild)RefreshVegetationSeasons();
                     else UploadLocalVegetationChunks(renderJobs.Chunks);
                     SetVegetationDay(World.Day);
@@ -482,6 +527,11 @@ namespace Orbis.Flat
             target.SetVector("_PoleBedDepth",poleBedDepth);
             if(earthRelief!=null)earthRelief.Bind(target);
             else {target.SetFloat("_EarthPolarReady",0);target.SetFloat("_EarthLakeReady",0);target.SetFloat("_EarthStraitReady",0);}
+            if(treeBanksCache&&target.HasProperty("_EarthTreeBanks"))
+            {
+                target.SetTexture("_EarthTreeBanks",treeBanksCache);
+                if(target.HasProperty("_TreeBankRiverReady"))target.SetFloat("_TreeBankRiverReady",1);
+            }
         }
         internal static void ReleaseTexture(Texture2D texture)
         {
@@ -501,6 +551,8 @@ namespace Orbis.Flat
             earthRelief?.Dispose();
             riverAtlas?.Dispose();
             ReleaseRenderJobs();
+            if(treeBanksCache){treeBanksCache.Release();ReleaseTexture(null);if(Application.isPlaying)Destroy(treeBanksCache);else DestroyImmediate(treeBanksCache);}
+            if(treeBankBakeMat){if(Application.isPlaying)Destroy(treeBankBakeMat);else DestroyImmediate(treeBankBakeMat);}
             if(mesh)Destroy(mesh);
             if(Material)Destroy(Material);
             foreach(var texture in new[]{TerrainTexture,DisplayTexture,OwnerTexture,InfoTexture,HydroTexture,MixingTexture,GeometryTexture,VisualTexture,EcologyTexture,VegetationTexture,RiverSeasonTexture,lakeIceTexture,glebaWindFlowTex,glebaCurrentFlowTex,glebaBandsTex})

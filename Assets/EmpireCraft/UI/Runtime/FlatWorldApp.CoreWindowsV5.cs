@@ -51,16 +51,28 @@ namespace Orbis.Flat
             return box;
         }
 
-        MapPicker PoliticalMap(ref MapPicker picker, ref EmpireWorld world, EmpireWorld w, Func<Realm, Color32> colour, Action<Realm> pick)
+        EmpireWorld nationsStatsWorld; int nationsStatsRevision = -1, nationsLandCount, nationsHeldCount;
+
+        MapPicker PoliticalMap(ref MapPicker picker, ref EmpireWorld world, EmpireWorld w, Func<Realm, Color32> colour, Action<Realm> pick, int extraSalt = 0)
         {
             if (picker == null || !ReferenceEquals(world, w)) { world = w; picker = new MapPicker(w.Width, w.Height, 336, 128, 4); picker.ShowAll(); }
-            picker.KeyAt = t => { int c = w.TileCity[t]; if (c < 0) return -1; var r = w.Cities[c].Realm; return r != null && r.Alive ? r.Id : -1; };
+            picker.KeyAt = t => { var r = EffectiveRealmAt(w, t); return r != null ? r.Id : -1; };
+            picker.SubKeyAt = t => w.TileCity[t];
+            picker.KeyFromSubKey = c => { if (c < 0 || c >= w.Cities.Count) return -1; var r = w.Cities[c].Realm; return r != null && r.Alive ? r.Id : -1; };
             picker.IsWater = t => !w.Claimable(t);
+            picker.DataRevision = unchecked(w.TerritoryRevision * 397 ^ (w.Year * 17) ^ (activeRealm != null ? activeRealm.Id * 31 : 0) ^ extraSalt);
             picker.LookOf = id =>
             {
                 var r = id >= 0 && id < w.Realms.Count ? w.Realms[id] : null;
                 return r == null ? new MapPicker.Look { Fill = new Color32(74, 66, 54, 255) }
-                    : new MapPicker.Look { Fill = colour(r), Label = r.Name, Clickable = true, Edge = r == activeRealm ? MapPicker.Edge.Gold : MapPicker.Edge.Plain };
+                    : new MapPicker.Look
+                    {
+                        Fill = colour(r),
+                        Label = r.Name,
+                        Clickable = true,
+                        Edge = r == activeRealm ? MapPicker.Edge.Gold : MapPicker.Edge.Plain,
+                        CapitalTilePlusOne = r.Capital != null && r.Capital.Alive ? r.Capital.Tile + 1 : 0
+                    };
             };
             picker.Pick = id => { var r = id >= 0 && id < w.Realms.Count ? w.Realms[id] : null; if (r != null && r.Alive) pick(r); };
             picker.Redraw();
@@ -82,8 +94,16 @@ namespace Orbis.Flat
             if (realms.Count == 0) { page.Add(Arc.Empty("没有符合的国家。")); return; }
             var grid = Arc.Grid(2);
 
-            int held = 0, land = 0;
-            for (int t = 0; t < w.TileCity.Length; t++) { if (w.Settleable(t)) land++; if (w.TileCity[t] >= 0) held++; }
+            if (!ReferenceEquals(nationsStatsWorld, w) || nationsStatsRevision != w.TerritoryRevision)
+            {
+                nationsStatsWorld = w;
+                nationsStatsRevision = w.TerritoryRevision;
+                int heldCount = 0, landCount = 0;
+                for (int t = 0; t < w.TileCity.Length; t++) { if (w.Settleable(t)) landCount++; if (w.TileCity[t] >= 0) heldCount++; }
+                nationsLandCount = landCount;
+                nationsHeldCount = heldCount;
+            }
+            int held = nationsHeldCount, land = nationsLandCount;
             int bigTiles = biggest == null ? 0 : biggest.Cities.Sum(c => c.Tiles.Count);
             var map = Arc.InfoCard("天下简图", "iconTitleLayer", Arc.Badge("按国上色", "m"));
             map.Add(PoliticalMap(ref nationsMap, ref nationsMapWorld, w, r => Hud.Rgb(r.Color), r => { FocusCoreRealm(r); OpenCoreState(r); }).Root);
@@ -224,7 +244,7 @@ namespace Orbis.Flat
             var grid = Arc.Grid(2);
 
             var map = Arc.InfoCard("战场简图", "iconTitleLayer", Arc.Badge("红为交战", "m"));
-            map.Add(PoliticalMap(ref warsMap, ref warsMapWorld, w, r => involved.Contains(r) ? new Color32(200, 60, 44, 255) : new Color32(90, 120, 92, 255), r => { FocusCoreRealm(r); }).Root);
+            map.Add(PoliticalMap(ref warsMap, ref warsMapWorld, w, r => involved.Contains(r) ? new Color32(200, 60, 44, 255) : new Color32(90, 120, 92, 255), r => { FocusCoreRealm(r); }, live.Count * 97 + involved.Count * 13).Root);
             map.Add(Arc.Legend((new Color32(200, 60, 44, 255), "交战中"), (new Color32(90, 120, 92, 255), "和平")));
             map.Add(Arc.Verdict(live.Count == 0 ? "天下太平" : involved.Count + " 国卷入战事"));
             Arc.GridAdd(grid, map);

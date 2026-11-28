@@ -1,6 +1,7 @@
    // Map readability (globals, 0 = off): minimum on-screen width of main
    // channels when zoomed out, and a clear-water tint for river channels.
    float _RiverTint;
+   float _SmoothOwnerReady;
    float4 _SelectedPoint;
    // Invert the local UV-to-screen differential so the marker stays the same
    // screen size on the globe, on oblique atlas copies and across the date line.
@@ -246,10 +247,10 @@
      float rockWeathering=FlatRockWeathering(col,substrate.a,season.b);
      col=FlatEcotoneColor(col,cell,field.a,substrate.a);
      col=lerp(col,FlatSeasonGround(col,field.a,season),1-baseWaterMask);
-     if(_DetailWeight<1)col=lerp(FlatVegetation(col,cell,field.a,_PixelsPerTile,plantView),col,_DetailWeight);
+     if(_DetailWeight<1)col=lerp(FlatVegetation(col,cell,field.a,_PixelsPerTile,plantView,river.r),col,_DetailWeight);
      float4 landField=field;landField.r=landBed;
      col=FlatTerrainFine(col,cell,_PixelsPerTile*(1-step(.999,baseWaterMask)),terrainGradient,landField,substrate.xy,surfaceWetness,rockWeathering,terrainLight);
-     if(_DetailWeight>0)col=lerp(col,PixelGround(col,cell,landField,baseWaterMask,terrainGradient,FlatEcologyData(uv,info),rockWeathering,plantView),_DetailWeight);
+     if(_DetailWeight>0)col=lerp(col,PixelGround(col,cell,landField,baseWaterMask,terrainGradient,FlatEcologyData(uv,info),rockWeathering,plantView,river.r),_DetailWeight);
     }
     if(_DrawHeight>.5)
     {

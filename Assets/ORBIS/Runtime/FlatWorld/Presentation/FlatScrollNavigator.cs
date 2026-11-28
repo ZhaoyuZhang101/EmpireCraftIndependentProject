@@ -20,6 +20,8 @@ namespace Orbis.Flat
         Vector2 zoomScreen;bool zoomAnchor;Quaternion orbitRotation=Quaternion.Euler(18,0,0);
         PlanetVector zoomGroundAnchor;
         double currentDay,lockDay;bool locked,globeSpinLocked;float globeLockedSpin;Vector3 normal,east,north;Vector2 poles;int revision=-1;
+        float smoothedCenterHeight;bool hasCenterHeight;
+        public bool IsPointerDragging { get; set; }
         PlanetLocation[] route=Array.Empty<PlanetLocation>();bool seaRoute;
         public IReadOnlyList<PlanetLocation> RoutePoints => route;
         public bool GlobeSpinLocked => globeSpinLocked;
@@ -83,14 +85,19 @@ namespace Orbis.Flat
                     FlatGlobeGeometry.LocalHeightSpan,FlatGlobeGeometry.ReliefTilt,FlatGlobeGeometry.ReliefCameraHeight,offAxis);
             }
         }
+        float SampleTargetCenterHeight()
+        {
+            var center=projection.Center;
+            var uv=new Vector2((float)PlanetCoordinateSystem.MapU(center),(float)PlanetCoordinateSystem.MapV(center));
+            return FlatGlobeGeometry.Radius(FlatGlobeGeometry.SurfaceHeight(world,uv),uv.y,world.Height,poles)-1;
+        }
         Vector4 ReliefParameters
         {
             get
             {
-                var center=projection.Center;
-                var uv=new Vector2((float)PlanetCoordinateSystem.MapU(center),(float)PlanetCoordinateSystem.MapV(center));
-                float height=FlatGlobeGeometry.Radius(FlatGlobeGeometry.SurfaceHeight(world,uv),uv.y,world.Height,poles)-1;
-                return FlatGlobeGeometry.ReliefParameters(pixels,morph,height);
+                float target=SampleTargetCenterHeight();
+                if(!IsPointerDragging||!hasCenterHeight){smoothedCenterHeight=target;hasCenterHeight=true;}
+                return FlatGlobeGeometry.ReliefParameters(pixels,morph,smoothedCenterHeight);
             }
         }
         static Vector3 V(PlanetVector p)=>new Vector3((float)p.X,(float)p.Y,(float)p.Z);
@@ -169,10 +176,17 @@ namespace Orbis.Flat
             if(IsFlat)
             {
                 viewCamera.nearClipPlane=.001f;viewCamera.farClipPlane=80;
+                if(IsPointerDragging&&dt>0)
+                {
+                    float targetH=SampleTargetCenterHeight();
+                    if(!hasCenterHeight){smoothedCenterHeight=targetH;hasCenterHeight=true;}
+                    else smoothedCenterHeight=Mathf.Lerp(smoothedCenterHeight,targetH,1f-Mathf.Exp(-6.5f*dt));
+                }
                 // Keep the geography under the wheel cursor fixed while the chart scales.
+                // Pause north auto-alignment while pointer-dragging so the chart never twists under the cursor.
                 bool atlasHeading=atlasAligning||atlasExitPending;
                 bool anchored=zoomAnchor&&wasFlat&&zoom!=previousZoom;
-                if(!atlasHeading&&!zoomAnchor&&dt>0&&projection.AlignNorth(dt*Math.PI*.5))Frame();
+                if(!IsPointerDragging&&!atlasHeading&&!zoomAnchor&&dt>0&&projection.AlignNorth(dt*Math.PI*.5))Frame();
                 PlaceFlatCamera(altitude);
                 if(anchored)AnchorLocalPoint(zoomGroundAnchor,zoomScreen,altitude,atlasHeading);
                 if(TickAtlasDetail(dt,day,altitude))return;
@@ -320,7 +334,6 @@ namespace Orbis.Flat
                 orbitRotation=orbitRotation*Quaternion.Euler(-delta.y*.2f,delta.x*.25f,0);
                 Tick(0,currentDay);
             }
-            else if(IsFlat&&delta.sqrMagnitude>0&&TryReliefPoint(viewCamera.pixelRect.center-delta,out var point))PanBy(point);
             else PanBy(-delta/Mathf.Max(1,pixels));
         }
         public void PanBy(Vector2 delta)
@@ -570,6 +583,36 @@ namespace Orbis.Flat
                 var db=b-a;var dc=c-a;float divisor=(db.x*dc.y-db.y*dc.x)*sum;
                 axisX=(ab*dc.y-ac*db.y)/divisor;axisY=(ac*db.x-ab*dc.x)/divisor;
             }
+            return true;
+        }
+        public bool TryProjectLocationToScreen(PlanetLocation location,out Vector2 screenPoint)
+        {
+            screenPoint=Vector2.zero;
+            if(!viewCamera||world==null)return false;
+            Vector3 worldPos;
+            if(atlasMode)
+            {
+                if(!atlas||!atlas.TrySurfaceWorldPosition(location,out worldPos))return false;
+            }
+            else if(morph<=0f)
+            {
+                var dir=PlanetCoordinateSystem.SurfaceNormal(location);
+                Vector3 unit=Spin*Reflect(V(dir));
+                Vector3 toCam=viewCamera.transform.position-unit;
+                if(toCam.sqrMagnitude<1e-6f||Vector3.Dot(unit.normalized,toCam.normalized)<0.22f)return false;
+                var uv=new Vector2((float)PlanetCoordinateSystem.MapU(location),(float)PlanetCoordinateSystem.MapV(location));
+                float r=FlatGlobeGeometry.Radius(FlatGlobeGeometry.SurfaceHeight(world,uv),uv.y,world.Height,poles);
+                worldPos=unit*FoldSphereRadius(uv,r);
+            }
+            else
+            {
+                var dir=PlanetCoordinateSystem.SurfaceNormal(location);
+                if(!TryRenderedSurface(LocalPoint(dir),ReliefParameters,false,out worldPos,out _,out _))return false;
+                worldPos+=normal*.0002f;
+            }
+            Vector3 sp=viewCamera.WorldToScreenPoint(worldPos);
+            if(sp.z<=0f||!FMath.Finite(sp.x)||!FMath.Finite(sp.y))return false;
+            screenPoint=new Vector2(sp.x,sp.y);
             return true;
         }
         public bool TryActorSurface(PlanetLocation location,out Vector3 position,out Vector2 geographicEast,out Vector2 geographicNorth,out Vector4 cellAxes)

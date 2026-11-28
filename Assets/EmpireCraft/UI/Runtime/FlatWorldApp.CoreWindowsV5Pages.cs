@@ -34,12 +34,18 @@ namespace Orbis.Flat
 
         // A small map aimed at some tiles, keyed and coloured by the caller.
         MapPicker AimedMap(ref MapPicker picker, ref EmpireWorld world, ref object aimKey, EmpireWorld w, object aim, IEnumerable<int> tiles, float margin,
-                           Func<int, int> keyAt, Func<int, MapPicker.Look> look, Action<int> pick)
+                           Func<int, int> keyAt, Func<int, MapPicker.Look> look, Action<int> pick, bool citySubGeometry = false)
         {
             if (picker == null || !ReferenceEquals(world, w)) { world = w; picker = new MapPicker(w.Width, w.Height, 336, 128, 4); aimKey = null; }
-            picker.KeyAt = keyAt; picker.IsWater = t => !w.Claimable(t); picker.LookOf = look; picker.Pick = pick;
-            if (!Equals(aimKey, aim)) { aimKey = aim; picker.FocusOn(tiles, margin); }
-            picker.Redraw();
+            picker.KeyAt = keyAt;
+            picker.SubKeyAt = citySubGeometry ? (t => w.TileCity[t]) : null;
+            picker.KeyFromSubKey = citySubGeometry ? (c => c >= 0 && c < w.Cities.Count && w.Cities[c].Realm != null && w.Cities[c].Realm.Alive ? w.Cities[c].Realm.Id : -1) : null;
+            picker.IsWater = t => !w.Claimable(t);
+            picker.LookOf = look;
+            picker.Pick = pick;
+            picker.DataRevision = unchecked(w.TerritoryRevision * 397 ^ (w.Month * 7) ^ (aim != null ? aim.GetHashCode() : 0));
+            if (!Equals(aimKey, aim)) { aimKey = aim; picker.FocusOn(tiles, margin); picker.ForceRedraw(); }
+            else picker.Redraw();
             return picker;
         }
 
@@ -131,7 +137,7 @@ namespace Orbis.Flat
             var map = Arc.InfoCard("辖境", "iconTitleLayer", Arc.Badge("按城上色", "m"));
             map.Add(AimedMap(ref cityMap, ref cityMapWorld, ref cityMapAim, w, r, list.SelectMany(c => c.Tiles), .6f,
                 t => w.TileCity[t] >= 0 && ids.Contains(w.TileCity[t]) ? w.TileCity[t] : -1,
-                id => { var c = w.Cities[id]; var col = Color.Lerp(Hud.Rgb(r.Color), Color.white, (id * 37 % 5) * .08f); return new MapPicker.Look { Fill = col, Label = c.Name, Clickable = true, Edge = c.IsCapital() ? MapPicker.Edge.Gold : MapPicker.Edge.Plain }; },
+                id => { var c = w.Cities[id]; var col = Color.Lerp(Hud.Rgb(r.Color), Color.white, (id * 37 % 5) * .08f); return new MapPicker.Look { Fill = col, Label = c.Name, Clickable = true, Edge = c.IsCapital() ? MapPicker.Edge.Gold : MapPicker.Edge.Plain, CapitalTilePlusOne = c.IsCapital() ? c.Tile + 1 : 0 }; },
                 id => FocusCoreTile(w.Cities[id].Tile)).Root);
             var cap = list.FirstOrDefault(c => c.IsCapital());
             map.Add(Arc.Verdict(cap == null ? "无都城" : "都城" + cap.Name + "，辖 " + list.Count + " 城"));
@@ -262,9 +268,9 @@ namespace Orbis.Flat
                     var z = w.Realms[id];
                     Color32 fill = z == r ? new Color32(201, 162, 74, 255) : enemies.Contains(z) ? new Color32(200, 60, 44, 255) : allies.Contains(z) ? new Color32(90, 138, 94, 255)
                         : neighbours.Contains(z) ? (Color32)Color.Lerp(Hud.Rgb(z.Color), new Color(.24f, .2f, .17f), .35f) : Dim;
-                    return new MapPicker.Look { Fill = fill, Label = neighbours.Contains(z) || z == r ? z.Name : null, Clickable = z != r, Edge = z == r ? MapPicker.Edge.Gold : MapPicker.Edge.Plain };
+                    return new MapPicker.Look { Fill = fill, Label = neighbours.Contains(z) || z == r ? z.Name : null, Clickable = z != r, Edge = z == r ? MapPicker.Edge.Gold : MapPicker.Edge.Plain, CapitalTilePlusOne = (neighbours.Contains(z) || z == r) && z.Capital != null ? z.Capital.Tile + 1 : 0 };
                 },
-                id => { var z = w.Realms[id]; if (z != r && z.Alive) OpenCoreDiplomacy(r, z); }).Root);
+                id => { var z = w.Realms[id]; if (z != r && z.Alive) OpenCoreDiplomacy(r, z); }, citySubGeometry: true).Root);
             map.Add(Arc.Legend((new Color32(201, 162, 74, 255), "本国"), (new Color32(200, 60, 44, 255), "交战"), (new Color32(90, 138, 94, 255), "盟友"), (Dim, "远国")));
             map.Add(Arc.Verdict(enemies.Count > 0 ? "正与 " + enemies.Count + " 国交战" : "四境无战事"));
             Arc.GridAdd(grid, map);
@@ -377,8 +383,8 @@ namespace Orbis.Flat
             var map = Arc.InfoCard("战场", "iconTitleLayer", Arc.Badge(v.HasEnded() ? Outcome(v) : "进行中", v.HasEnded() ? "m" : "r"));
             map.Add(AimedMap(ref warMap, ref warMapWorld, ref warMapAim, w, v, att.Concat(def).SelectMany(r => r.Cities.SelectMany(c => c.Tiles)), .3f,
                 t => { int c = w.TileCity[t]; if (c < 0) return -1; var z = w.Cities[c].Realm; return z != null && z.Alive ? z.Id : -1; },
-                id => { var z = w.Realms[id]; return new MapPicker.Look { Fill = aSet.Contains(z) ? (Color32)ac : dSet.Contains(z) ? (Color32)dc : Dim, Label = aSet.Contains(z) || dSet.Contains(z) ? z.Name : null, Clickable = true }; },
-                id => FocusCoreRealm(w.Realms[id])).Root);
+                id => { var z = w.Realms[id]; bool inWar = aSet.Contains(z) || dSet.Contains(z); return new MapPicker.Look { Fill = aSet.Contains(z) ? (Color32)ac : dSet.Contains(z) ? (Color32)dc : Dim, Label = inWar ? z.Name : null, Clickable = true, CapitalTilePlusOne = inWar && z.Capital != null ? z.Capital.Tile + 1 : 0 }; },
+                id => FocusCoreRealm(w.Realms[id]), citySubGeometry: true).Root);
             map.Add(Arc.Legend((ac, "攻方"), (dc, "守方"), (Dim, "旁观")));
             map.Add(Arc.Verdict(att.Count + " 国攻 " + def.Count + " 国"));
             Arc.GridAdd(grid, map);

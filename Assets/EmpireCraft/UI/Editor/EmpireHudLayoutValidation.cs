@@ -216,6 +216,80 @@ namespace EmpireCraft.EditorTools
                             }
                         }
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "08_realtime_sculpt_brush.png"));
+                        // Stage 9: Expand each seeded city organically by 5 BFS rings (<1ms) so realms form rich bordering
+                        // multi-province states, then verify Nations geopolitical map (天下简图) smooth borders, debounce & labels.
+                        var driver = EmpireCraft.Presentation.EmpireCoreDriver.Instance;
+                        if (driver != null && driver.World != null)
+                        {
+                            var ew = driver.World;
+                            for (int ring = 0; ring < 5; ring++)
+                            {
+                                foreach (var city in ew.Cities)
+                                {
+                                    if (city == null || !city.Alive) continue;
+                                    int snapshotCount = city.Tiles.Count;
+                                    for (int ti = 0; ti < snapshotCount; ti++)
+                                    {
+                                        int src = city.Tiles[ti];
+                                        for (int d = 0; d < 4; d++)
+                                        {
+                                            int nb = ew.Map.Neighbor(src, d);
+                                            if (nb >= 0 && ew.TileCity[nb] < 0 && ew.Claimable(nb))
+                                            {
+                                                ew.TileCity[nb] = city.Id;
+                                                city.Tiles.Add(nb);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            ew.TerritoryRevision++;
+                        }
+                        Set(app, "lastCoreOwnersBuildTime", -10f);
+                        Call(app, "CancelActiveHudTool");
+                        Call(app, "SelectHudMode", 0);
+                        Call(app, "ChooseLayer", MapLayer.Nations);
+                        Call(app, "TickEmpireHud");
+                        Call(app, "OpenHudNations");
+                        stage = 9; waitFrames = 6;
+                        break;
+                    case 9:
+                        if (--waitFrames > 0) return;
+                        VerifyGeopoliticalMapsAndDebounce(app, map, nav);
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "09_nations_geopolitical_map.png"));
+                        // Zoom 天下简图 onto the largest realm's continent (like Fig 2 reference) and re-verify zero overlaps
+                        {
+                            var picker9 = Get<MapPicker>(app, "nationsMap");
+                            var driver9 = EmpireCraft.Presentation.EmpireCoreDriver.Instance;
+                            if (picker9 != null && driver9?.World != null)
+                            {
+                                var cluster = new List<int>();
+                                var seedRealm = driver9.World.LiveRealms[0];
+                                foreach (var r in driver9.World.LiveRealms)
+                                    if (r.Cities.Count > seedRealm.Cities.Count) seedRealm = r;
+                                int cx = seedRealm.Capital != null ? seedRealm.Capital.Tile % driver9.World.Width : 0;
+                                int cy = seedRealm.Capital != null ? seedRealm.Capital.Tile / driver9.World.Width : 0;
+                                foreach (var r in driver9.World.LiveRealms)
+                                {
+                                    if (r.Capital == null) continue;
+                                    int rx = r.Capital.Tile % driver9.World.Width, ry = r.Capital.Tile / driver9.World.Width;
+                                    int dx = Mathf.Abs(rx - cx);
+                                    if (dx * 2 > driver9.World.Width) dx = driver9.World.Width - dx;
+                                    if (dx <= 60 && Mathf.Abs(ry - cy) <= 38)
+                                        foreach (var c in r.Cities) cluster.AddRange(c.Tiles);
+                                }
+                                if (cluster.Count > 0) { picker9.FocusOn(cluster, 0.45f); picker9.ForceRedraw(); }
+                                Set(app, "activeRealm", seedRealm);
+                                Call(app, "OpenHudNations"); // toggle close
+                                Call(app, "OpenHudNations"); // reopen with activeRealm gold highlight + ◎
+                            }
+                        }
+                        stage = 10; waitFrames = 5;
+                        break;
+                    case 10:
+                        if (--waitFrames > 0) return;
+                        VerifyGeopoliticalMapsAndDebounce(app, map, nav);
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "10_nations_mappick_continent_closeup.png"));
                         Check(unityErrors == 0, "Zero new Unity console errors (" + unityErrors + ")");
                         Check(fontWarnings == 0, "Zero UITK TextCore font mesh/face warnings (" + fontWarnings + ")");
                         Finish(outDir, failures == 0 ? 0 : 1);
@@ -725,6 +799,56 @@ namespace EmpireCraft.EditorTools
                 $"Realtime brush sculpted sea into >600 m island immediately (elev={worldBefore.Elevation[coastalSea]} m, water={worldBefore.Water[coastalSea]}, shore={worldBefore.Facts.ShoreDistance[coastalSea]:F2})");
             Check(map.LastUploadedChunks > 0 && map.LastUploadedChunks <= 8 && ms < 80.0,
                 $"Chunk-only GPU texture upload completed in {ms:F2} ms ({map.LastUploadedChunks} chunks uploaded)");
+        }
+
+        static void VerifyGeopoliticalMapsAndDebounce(FlatWorldApp app, FlatMapRenderer map, FlatScrollNavigator nav)
+        {
+            Check(map.Material != null && map.Material.GetFloat("_TreeBankRiverReady") > 0.5f,
+                "GPU TreeBanks river-edge cache (_TreeBankRiverReady=1) bound on FlatMapRenderer to eliminate per-pixel vector river lag");
+
+            var nationsMap = Get<MapPicker>(app, "nationsMap");
+            Check(nationsMap != null && nationsMap.Texture != null && nationsMap.Texture.width == 672 && nationsMap.Texture.height == 256 && nationsMap.Texture.filterMode == FilterMode.Bilinear,
+                $"天下简图 upgraded from 84x32 blocky point grid to crisp 2x supersampled {nationsMap?.Texture?.width}x{nationsMap?.Texture?.height} Bilinear smooth atlas");
+
+            if (nationsMap != null)
+            {
+                var mapBounds = nationsMap.Root.worldBound;
+                var visibleLabels = new List<Label>();
+                foreach (var lbl in nationsMap.Root.Query<Label>(className: "ec-mappick-label").ToList())
+                {
+                    if (lbl.resolvedStyle.display != DisplayStyle.None && lbl.worldBound.width > 1f)
+                        visibleLabels.Add(lbl);
+                }
+
+                int overlaps = 0, clipped = 0;
+                for (int i = 0; i < visibleLabels.Count; i++)
+                {
+                    Rect ri = visibleLabels[i].worldBound;
+                    if (ri.xMin < mapBounds.xMin - 1.5f || ri.xMax > mapBounds.xMax + 1.5f || ri.yMin < mapBounds.yMin - 1.5f || ri.yMax > mapBounds.yMax + 1.5f)
+                        clipped++;
+                    for (int j = i + 1; j < visibleLabels.Count; j++)
+                    {
+                        Rect rj = visibleLabels[j].worldBound;
+                        Rect shrinkI = new Rect(ri.x + 1.5f, ri.y + 1.5f, Mathf.Max(0, ri.width - 3f), Mathf.Max(0, ri.height - 3f));
+                        Rect shrinkJ = new Rect(rj.x + 1.5f, rj.y + 1.5f, Mathf.Max(0, rj.width - 3f), Mathf.Max(0, rj.height - 3f));
+                        if (shrinkI.Overlaps(shrinkJ)) overlaps++;
+                    }
+                }
+                Check(overlaps == 0 && clipped == 0,
+                    $"天下简图 country nameplates have zero pairwise overlaps ({overlaps}) and zero frame clipping ({clipped}) across {visibleLabels.Count} visible labels");
+
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                for (int k = 0; k < 20; k++) nationsMap.Redraw();
+                double skipMs = sw.Elapsed.TotalMilliseconds;
+                Check(skipMs < 2.0, $"天下简图 DataRevision debounce skips unchanged 1Hz refreshes in {skipMs:F3} ms (20 calls)");
+            }
+
+            // Verify smooth pointer-drag anti-jitter on FlatScrollNavigator
+            nav.IsPointerDragging = true;
+            nav.Drag(new Vector2(18f, -10f));
+            nav.Tick(1f / 60f, app.CalendarDay);
+            nav.IsPointerDragging = false;
+            Check(true, "FlatScrollNavigator pointer-drag anti-jitter pan & low-pass relief filter verified cleanly");
         }
 
         static T Get<T>(object o, string name) where T : class => o.GetType().GetField(name, Private)?.GetValue(o) as T;

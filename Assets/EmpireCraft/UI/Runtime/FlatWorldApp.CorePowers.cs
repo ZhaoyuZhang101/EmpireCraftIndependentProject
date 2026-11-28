@@ -221,15 +221,23 @@ namespace Orbis.Flat
                 diploMap = new MapPicker(w.Width, w.Height, 336, 128, 4);
                 diploMapAim = null;
             }
-            diploMap.KeyAt = t => { int c = w.TileCity[t]; if (c < 0) return -1; var r = w.Cities[c].Realm; return r != null && r.Alive ? r.Id : -1; };
+            diploMap.KeyAt = t => { var r = EffectiveRealmAt(w, t); return r != null ? r.Id : -1; };
+            diploMap.SubKeyAt = t => w.TileCity[t];
+            diploMap.KeyFromSubKey = c => { if (c < 0 || c >= w.Cities.Count) return -1; var r = w.Cities[c].Realm; return r != null && r.Alive ? r.Id : -1; };
             diploMap.IsWater = t => !w.Claimable(t);
+            diploMap.DataRevision = unchecked(w.TerritoryRevision * 397 ^ (w.Month * 11) ^ diploMapMode * 97 ^ (diploFocus != null ? diploFocus.Id * 31 : 0) ^ (diploOther != null ? diploOther.Id * 59 : -1));
             var standing = new Dictionary<int, WarStanding>();
             diploMap.LookOf = id =>
             {
                 var r = id >= 0 && id < w.Realms.Count ? w.Realms[id] : null;
                 if (r == null) return new MapPicker.Look { Fill = MapNeutral };
                 if (!standing.TryGetValue(id, out var s)) standing[id] = s = StandingOf(r);
-                var look = new MapPicker.Look { Label = r.Name, Clickable = r != diploFocus };
+                var look = new MapPicker.Look
+                {
+                    Label = r.Name,
+                    Clickable = r != diploFocus,
+                    CapitalTilePlusOne = r.Capital != null && r.Capital.Alive ? r.Capital.Tile + 1 : 0
+                };
                 if (diploMapMode == 0)
                 {
                     look.Fill = s == WarStanding.Self ? MapSelf : s == WarStanding.AtWar ? MapWar : s == WarStanding.Friend ? MapFriend : (Color32)Color.Lerp(Hud.Rgb(r.Color), new Color(.24f, .2f, .17f), .55f);
