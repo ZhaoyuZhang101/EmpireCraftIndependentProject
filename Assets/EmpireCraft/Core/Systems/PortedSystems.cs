@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace EmpireCraft.Core
 {
@@ -34,10 +35,13 @@ namespace EmpireCraft.Core
         public static int TotalFaults { get { int total = 0; foreach (var slot in Order) total += slot.Faults; return total; } }
         public static void Reset() { Order.Clear(); ByName.Clear(); }
 
+        // Systems left out by name (to find which one a change in the world comes from); empty in play.
+        public static readonly HashSet<string> Skip = new HashSet<string>(StringComparer.Ordinal);
+
         static void Run(string name, Action body)
         {
             if (!ByName.TryGetValue(name, out Slot slot)) { slot = new Slot(name); ByName[name] = slot; Order.Add(slot); }
-            if (slot.Off) return;
+            if (slot.Off || Skip.Contains(name)) return;
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
@@ -71,6 +75,32 @@ namespace EmpireCraft.Core
 
         // The war manager the mod's war end is handed (it tells the windows that wars changed).
         static readonly WarManager Wars = new WarManager();
+
+        // The mod's routines for each realm, city and empire (its AI folder: GameAIKingdomBase, GameAICityBase,
+        // GameAIEmpireBase), found as the mod found them (every one of those kinds in the code), in name order. The mod ran
+        // them in the base game's realm and city AI cycle, several times a month; here once a month each. A routine whose
+        // entry is still suspended does nothing until it is ported. The realm's empire check keeps its own slot above.
+        static Type[] RealmRoutines, CityRoutines, EmpireRoutines;
+        static Type[] Routines(Type kind) => typeof(PortedSystems).Assembly.GetTypes()
+            .Where(type => !type.IsAbstract && kind.IsAssignableFrom(type) && type.GetConstructor(Type.EmptyTypes) != null &&
+                           type != typeof(EmpireCraftKingdomBehCheckEmpire))
+            .OrderBy(type => type.Name, StringComparer.Ordinal).ToArray();
+        static readonly Dictionary<Type, object> RoutineOf = new Dictionary<Type, object>();
+        static T Routine<T>(Type type) where T : class
+        {
+            if (!RoutineOf.TryGetValue(type, out object routine)) RoutineOf[type] = routine = Activator.CreateInstance(type);
+            return routine as T;
+        }
+        static string Short(Type type) => type.Name.Replace("EmpireCraft", "").Replace("Beh", " ");
+        static void Each(Type type, string subject, Func<BehResult> body)
+        {
+            try { body(); }
+            catch (Exception e)
+            {
+                string at = (e.StackTrace ?? "").Split('\n').FirstOrDefault()?.Trim() ?? "";
+                LogService.LogWarning($"[EmpireCraft] routine {Short(type)} failed for {subject}: {e.GetType().Name}: {e.Message} {at}");
+            }
+        }
 
         // The kinds of plot, and the decision system told of every plot started. Code, not data: done once.
         static void Prepare()
@@ -124,6 +154,18 @@ namespace EmpireCraft.Core
             // Each empire still stands (the mod's monthly liveness pass, EmpireManager.CheckLiveness): what can be repaired is,
             // an empire whose core realm holds no land is dissolved once the round is through.
             Run("empire liveness", () => w.Empires.CheckLiveness());
+            // The mod's routines for each realm, empire and city, one slot each (see RealmRoutines).
+            RealmRoutines ??= Routines(typeof(GameAIKingdomBase));
+            EmpireRoutines ??= Routines(typeof(GameAIEmpireBase));
+            CityRoutines ??= Routines(typeof(GameAICityBase));
+            // One realm's or city's failure is logged and the routine goes on with the rest (in the mod each ran in its own
+            // AI cycle, so one did not stop the others).
+            foreach (Type type in RealmRoutines)
+                Run("routine: " + Short(type), () => { var routine = Routine<RealmTask>(type); foreach (var realm in w.LiveRealms.ToArray()) if (realm.Alive) Each(type, realm.Name, () => routine.Execute(realm)); });
+            foreach (Type type in EmpireRoutines)
+                Run("routine: " + Short(type), () => { var routine = Routine<RealmTask>(type); foreach (var realm in w.LiveRealms.ToArray()) if (realm.Alive) Each(type, realm.Name, () => routine.Execute(realm)); });
+            foreach (Type type in CityRoutines)
+                Run("routine: " + Short(type), () => { var routine = Routine<CityTask>(type); foreach (var city in w.Cities.ToArray()) if (city.Alive && city.Realm != null) Each(type, city.Name, () => routine.Execute(city)); });
             // Plots under way move on, those due are weighed and started, finished ones take effect.
             Run("decisions", () => { for (int i = 0; i < DecisionSlices; i++) DecisionSystem.Tick(); });
             Run("plots sweep", () => w.Plots.Sweep());

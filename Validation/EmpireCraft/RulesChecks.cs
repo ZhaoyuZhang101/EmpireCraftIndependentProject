@@ -1005,6 +1005,7 @@ public static class RulesChecks
         {
             var (strong, weak) = WarSituation.Power(pair.a) >= WarSituation.Power(pair.b) ? (pair.a, pair.b) : (pair.b, pair.a);
             int handsBefore = w.Annals.Entries.Count(e => e.Kind == AnnalKind.CityTransferred);
+            int apart = (int)w.Distance(strong.Capital.Tile, weak.Capital.Tile);   // before the war: one side may be gone after it
             var trial = w.StartWar(strong, weak, WarKinds.Normal);
             int corpsSeen = 0;
             for (int m = 0; m < 120 && trial != null && trial.Alive; m++)
@@ -1019,7 +1020,7 @@ public static class RulesChecks
                     " need " + cap.GetRequiredFinishedCaptureRate(strong).ToString("0.00")));
             }
             Console.WriteLine("   trial war " + strong.Name + " (" + strong.Cities.Count + " cities, power " + WarSituation.Power(strong) + ") on " + weak.Name + " (" + weak.Cities.Count + ", " + WarSituation.Power(weak) + "), " +
-                (int)w.Distance(strong.Capital.Tile, weak.Capital.Tile) + " cells apart: " + (trial == null ? "not declared" : trial.Alive ? "still on after 10 years" : "ended " + trial.Outcome + " after " + trial.DurationMonths() + " months") +
+                apart + " cells apart: " + (trial == null ? "not declared" : trial.Alive ? "still on after 10 years" : "ended " + trial.Outcome + " after " + trial.DurationMonths() + " months") +
                 ", corps up to " + corpsSeen + ", cities changed hands " + (w.Annals.Entries.Count(e => e.Kind == AnnalKind.CityTransferred) - handsBefore));
             if (trial != null)
                 Console.WriteLine("   trial war aim " + WarGoalSystem.Get(trial) + ", chronicle: " + string.Join(" | ", (trial.GetOrCreate().chronicle ?? new List<WarChronicleEntry>()).Select(e => e.kind + ":" + e.text)));
@@ -1045,6 +1046,11 @@ public static class RulesChecks
         foreach (var x in normalWars.Where(x => x.Outcome == WarOutcome.Attackers).Take(4))
             Console.WriteLine("     " + x.Name + ": " + string.Join(" | ", (x.GetOrCreate().chronicle ?? new List<WarChronicleEntry>()).Select(e => e.kind + ":" + e.text)));
         Check(normalWars.Count > 0 && won > 0, "realms go to war and wars are won");
+        // Offices: the realm and city routines give every realm and city the office its regime sets (the mod's realm-type and
+        // office checks), and the routine slots that ran or failed.
+        var routineSlots = PortedSystems.Slots.Where(s => s.Name.StartsWith("routine: ")).ToList();
+        Console.WriteLine("   offices: realms " + w.LiveRealms.Count(r => r.GetOfficeID() >= 0) + "/" + w.LiveRealms.Count + ", cities " + w.Cities.Count(c => c.Alive && c.GetOfficeID() >= 0) + "/" + w.Cities.Count(c => c.Alive) +
+                          ", " + OfficeManager.Offices.Count + " in all; routines " + routineSlots.Count + " (" + string.Join(", ", routineSlots.Select(s => s.Name + (s.Faults > 0 ? " x" + s.Faults + " " + s.LastFault : "") + " " + (s.TotalMs / Math.Max(1, s.Runs)).ToString("0.0") + "ms")) + ")");
         // Where state settlement stands for each realm (why no new city is founded), and the land cities hold (the cap is per city).
         var cells = w.Cities.Where(c => c.Alive).Select(c => c.Zones.Count).OrderBy(x => x).ToList();
         Console.WriteLine("   settlement: " + string.Join(", ", w.LiveRealms.GroupBy(r => r.GetOrCreate().settlement?.status ?? "none").OrderByDescending(g => g.Count()).Select(g => g.Key + " " + g.Count())) +

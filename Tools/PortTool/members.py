@@ -34,6 +34,7 @@ DIRS = closure.DEFAULT_DIRS + ["Scripts/GameClassExtensions", "Scripts/AI", "Scr
         "Scripts/GamePatches/EmpirePeacePatch.cs",
         "Scripts/GamePatches/CityPatch.cs",
         "Scripts/GamePatches/WarPatch.cs",
+        "Scripts/GamePatches/ActorPatch.cs",
         "Scripts/GamePatches/CityExpansionPatch.cs"]
 
 

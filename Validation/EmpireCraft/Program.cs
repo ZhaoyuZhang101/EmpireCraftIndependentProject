@@ -27,7 +27,11 @@ public static class Program
             else if(args.Length>1&&args[0]=="--groups")
                 foreach(var name in args[1].Split(','))typeof(RulesChecks).GetMethod(name)!.Invoke(null,null);   // several groups in order, e.g. --groups Empires,CultureMap
             else if(args.Length>0&&args[0]=="--arise")
+            {
+                // EC_SKIP: ported systems to leave out by name, separated by |, to find which one a change comes from.
+                foreach(var name in (Environment.GetEnvironmentVariable("EC_SKIP")??"").Split('|'))if(name.Length>0)PortedSystems.Skip.Add(name);
                 RulesChecks.EmpiresArise(args.Length>1?int.Parse(args[1]):512,args.Length>2?int.Parse(args[2]):80);
+            }
             else if(args.Length>0&&args[0]=="--fingerprint")
             {
                 // "bare": the skeleton alone, without the ported systems (they share the treasury on the ledger it fingerprints)
