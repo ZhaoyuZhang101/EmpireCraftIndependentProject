@@ -216,13 +216,14 @@ namespace EmpireCraft.EditorTools
                             }
                         }
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "08_realtime_sculpt_brush.png"));
-                        // Stage 9: Expand each seeded city organically by 5 BFS rings (<1ms) so realms form rich bordering
-                        // multi-province states, then verify Nations geopolitical map (天下简图) smooth borders, debounce & labels.
+                        // Stage 9: Expand seeded cities organically (8-neighbor terrain-weighted growth) so neighboring realms
+                        // meet along natural curved frontiers, then verify 天下简图 smooth borders & labels.
                         var driver = EmpireCraft.Presentation.EmpireCoreDriver.Instance;
                         if (driver != null && driver.World != null)
                         {
                             var ew = driver.World;
-                            for (int ring = 0; ring < 5; ring++)
+                            int wW = ew.Width, wH = ew.Height;
+                            for (int ring = 0; ring < 11; ring++)
                             {
                                 foreach (var city in ew.Cities)
                                 {
@@ -230,14 +231,24 @@ namespace EmpireCraft.EditorTools
                                     int snapshotCount = city.Tiles.Count;
                                     for (int ti = 0; ti < snapshotCount; ti++)
                                     {
-                                        int src = city.Tiles[ti];
-                                        for (int d = 0; d < 4; d++)
+                                        int src = city.Tiles[ti], sx = src % wW, sy = src / wW;
+                                        for (int dy = -1; dy <= 1; dy++)
                                         {
-                                            int nb = ew.Map.Neighbor(src, d);
-                                            if (nb >= 0 && ew.TileCity[nb] < 0 && ew.Claimable(nb))
+                                            int ny = sy + dy;
+                                            if (ny < 0 || ny >= wH) continue;
+                                            for (int dx = -1; dx <= 1; dx++)
                                             {
-                                                ew.TileCity[nb] = city.Id;
-                                                city.Tiles.Add(nb);
+                                                if (dx == 0 && dy == 0) continue;
+                                                // Skip some diagonals via deterministic terrain hash so provinces grow organic rounded shapes, not diamonds or squares!
+                                                int nx = ((sx + dx) % wW + wW) % wW;
+                                                int nb = ny * wW + nx;
+                                                if (dx != 0 && dy != 0 && (((nb * 7919 + ring * 31) & 3) != 0)) continue;
+                                                if (ew.Map.Elevation[nb] > 2200 && (ring & 1) == 0) continue;
+                                                if (ew.TileCity[nb] < 0 && ew.Claimable(nb))
+                                                {
+                                                    ew.TileCity[nb] = city.Id;
+                                                    city.Tiles.Add(nb);
+                                                }
                                             }
                                         }
                                     }
@@ -263,10 +274,14 @@ namespace EmpireCraft.EditorTools
                             var driver9 = EmpireCraft.Presentation.EmpireCoreDriver.Instance;
                             if (picker9 != null && driver9?.World != null)
                             {
-                                var cluster = new List<int>();
                                 var seedRealm = driver9.World.LiveRealms[0];
                                 foreach (var r in driver9.World.LiveRealms)
                                     if (r.Cities.Count > seedRealm.Cities.Count) seedRealm = r;
+                                Set(app, "activeRealm", seedRealm);
+                                Call(app, "OpenHudNations"); // toggle close
+                                Call(app, "OpenHudNations"); // reopen with activeRealm gold highlight + ◎
+                                picker9 = Get<MapPicker>(app, "nationsMap");
+                                var cluster = new List<int>();
                                 int cx = seedRealm.Capital != null ? seedRealm.Capital.Tile % driver9.World.Width : 0;
                                 int cy = seedRealm.Capital != null ? seedRealm.Capital.Tile / driver9.World.Width : 0;
                                 foreach (var r in driver9.World.LiveRealms)
@@ -275,13 +290,10 @@ namespace EmpireCraft.EditorTools
                                     int rx = r.Capital.Tile % driver9.World.Width, ry = r.Capital.Tile / driver9.World.Width;
                                     int dx = Mathf.Abs(rx - cx);
                                     if (dx * 2 > driver9.World.Width) dx = driver9.World.Width - dx;
-                                    if (dx <= 60 && Mathf.Abs(ry - cy) <= 38)
+                                    if (dx <= 48 && Mathf.Abs(ry - cy) <= 30)
                                         foreach (var c in r.Cities) cluster.AddRange(c.Tiles);
                                 }
-                                if (cluster.Count > 0) { picker9.FocusOn(cluster, 0.45f); picker9.ForceRedraw(); }
-                                Set(app, "activeRealm", seedRealm);
-                                Call(app, "OpenHudNations"); // toggle close
-                                Call(app, "OpenHudNations"); // reopen with activeRealm gold highlight + ◎
+                                if (cluster.Count > 0 && picker9 != null) { picker9.FocusOn(cluster, 0.25f); picker9.ForceRedraw(); }
                             }
                         }
                         stage = 10; waitFrames = 5;

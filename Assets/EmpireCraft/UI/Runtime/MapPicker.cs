@@ -77,8 +77,8 @@ namespace EmpireCraft.UI
             CapGold = new Color32(252, 212, 90, 255),
             CapRim = new Color32(40, 26, 16, 255);
 
-        const float BorderNoiseAmp = 0.28f;
-        const float BorderNoiseCell = 2.6f;
+        const float BorderNoiseAmp = 0.34f;
+        const float BorderNoiseCell = 3.2f;
         const float DataDebounceSeconds = 0.45f;
 
         public MapPicker(int worldWidth, int worldHeight, int width = 336, int height = 128, int texelSize = 4)
@@ -219,11 +219,17 @@ namespace EmpireCraft.UI
                 }
             }
 
-            // Early-settlement province fill: just like Fig 2's geopolitical province map, if an organic land
-            // province cell (~6-9 tiles wide) contains tiles of a single city/realm and unclaimed hinterland,
-            // let unclaimed tiles within 2.5 tiles of that city inside the same Voronoi province reflect its county
-            // jurisdiction so newly founded states appear as clean organic provinces rather than 1px specks!
-            int radius = Mathf.Clamp(Mathf.RoundToInt(worldW / 180f), 1, 3);
+            // Early-settlement rounded footprint: when a newly founded city holds <= 4 tiles (Year 1),
+            // give it a small circular 2-tile seed on unclaimed land (without Voronoi facet clipping) so B-spline + noise
+            // turns early settlements into smooth organic droplets, while multi-tile cities use their exact organic tiles!
+            var subCounts = new Dictionary<int, int>();
+            for (int t = 0; t < worldCount; t++)
+            {
+                int s = worldSubSnap[t];
+                if (s >= 0) { subCounts.TryGetValue(s, out int cnt); subCounts[s] = cnt + 1; }
+            }
+
+            int seedRad = worldW >= 400 ? 2 : 1;
             Array.Copy(worldSubSnap, worldProvOwner, worldCount);
             for (int y = 0; y < worldH; y++)
             {
@@ -231,22 +237,21 @@ namespace EmpireCraft.UI
                 {
                     int t = y * worldW + x;
                     if (worldWaterSnap[t] || worldSubSnap[t] >= 0) continue;
-                    int myProv = SampleMacroZone(x + 0.5f, y + 0.5f, macroCell, worldW);
                     int bestSub = -1;
                     int bestDistSq = int.MaxValue;
-                    for (int dy = -radius; dy <= radius; dy++)
+                    for (int dy = -seedRad; dy <= seedRad; dy++)
                     {
                         int ny = y + dy;
                         if (ny < 0 || ny >= worldH) continue;
-                        for (int dx = -radius; dx <= radius; dx++)
+                        for (int dx = -seedRad; dx <= seedRad; dx++)
                         {
                             int d2 = dx * dx + dy * dy;
-                            if (d2 > radius * radius + 1 || d2 >= bestDistSq) continue;
+                            if (d2 > seedRad * seedRad + 1 || d2 >= bestDistSq) continue;
                             int nx = ((x + dx) % worldW + worldW) % worldW;
                             int nt = ny * worldW + nx;
                             int nSub = worldSubSnap[nt];
                             if (nSub < 0) continue;
-                            if (SampleMacroZone(nx + 0.5f, ny + 0.5f, macroCell, worldW) != myProv) continue;
+                            if (subCounts.TryGetValue(nSub, out int sc) && sc > 4) continue;
                             bestDistSq = d2;
                             bestSub = nSub;
                         }
@@ -562,12 +567,14 @@ namespace EmpireCraft.UI
                 }
             }
 
-            // Stamp golden capital rings (◎) onto texture pixels for substantial or active realms (like 梁朝 in Fig 2).
+            // Stamp golden capital rings (◎) onto texture pixels for major/imperial or active realms (like 梁朝 in Fig 2).
+            int largestCount = 0;
+            foreach (var kv in counts) if (kv.Value > largestCount) largestCount = kv.Value;
             foreach (var kv in counts)
             {
                 var look = lookFor(kv.Key);
-                if (kv.Value < 12 && look.Edge != Edge.Gold) continue;
-                if (look.CapitalTilePlusOne <= 0) continue;
+                bool showCap = look.Edge == Edge.Gold || (kv.Value >= 48 && kv.Value >= largestCount * 0.45f);
+                if (!showCap || look.CapitalTilePlusOne <= 0) continue;
                 int capTile = look.CapitalTilePlusOne - 1;
                 float capWx = (capTile % worldW) + 0.5f;
                 float capWy = (capTile / worldW) + 0.5f;
