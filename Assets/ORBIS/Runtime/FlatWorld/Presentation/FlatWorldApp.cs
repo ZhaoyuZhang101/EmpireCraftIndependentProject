@@ -25,6 +25,7 @@ namespace Orbis.Flat
         public double CalendarDay { get { return World==null?0:solarClock.RenderDay(World.Day); } }
         Camera viewCamera;FlatMapRenderer map;FlatGlobePresenter globe;UIDocument document;PanelSettings panel;Font font;
         FlatWildlifePresenter wildlife;
+        FlatTreePresenter trees;
         FlatWorldMinimap minimap;
         internal FlatClimateStatisticsPanel ClimateStatisticsPanel { get; private set; }
         VisualElement root,viewport,loadingCover,loadingProgressFill;Label info,stats,notice,nations,loadingTitle,loadingDetail,loadingProgressMeta;Button modeButton,pauseButton,speedButton,returnOriginalButton;
@@ -105,7 +106,9 @@ namespace Orbis.Flat
             var tree=Resources.Load<VisualTreeAsset>("ORBIS/FlatWorld/FlatWorld");if(!tree)throw new InvalidOperationException("FlatWorld.uxml is missing.");
             root=document.rootVisualElement;tree.CloneTree(root);
             font=OrbisSystemFont.Create();if(font)root.style.unityFontDefinition=FontDefinition.FromFont(font);
-            BindUI();Generate();
+            BindUI();
+            if (startInTownDemo) presetField.index=(int)TerrainPreset.Earth;
+            Generate();
         }
         void Bind(string id,Action action)
         {
@@ -145,11 +148,12 @@ namespace Orbis.Flat
             Bind("generate",Generate);Bind("seedCivs",()=>{if(Ready()){int n=Simulation.SeedNations(4);map.Flush();SetStatus("新增 "+n+" 个文明。领地按 4×4 Zone 扩展。 ");}});
             Bind("pause",()=>{paused=!paused;UpdateHUD();});Bind("speed",()=>{speed=speed==1?4:speed==4?12:speed==12?20:1;UpdateHUD();});
             Bind("atlas",OpenAtlas);
+            Bind("townDemo",OpenTownDemo);
             Bind("climateStatistics",()=>ShowClimateStatistics());
             Bind("confluence",()=>FocusRiver(true));Bind("mouth",()=>FocusRiver(false));
             Bind("mode",ToggleMode);Bind("home",Home);Bind("focus",Focus);Bind("save",Save);Bind("load",Load);
             Bind("export",()=>{if(Ready()){FlatRasterIO.Export(World,HeightPath);SetStatus("已导出高度、水体预览和透明河网图："+Path.ChangeExtension(HeightPath,"rivers.png"));}});
-            Bind("import",Import);Bind("rebuild",()=>{if(Ready()){solarClock.Flush(simulationStep);var copy=World.CloneForTerrainRebuild();Queue(c=>{FlatGenerator.Rebuild(copy,c);return copy;},"重新计算排水、月均气候与生物群系…");}});
+            Bind("import",Import);Bind("rebuild",()=>{if(Ready()){solarClock.Flush(simulationStep);townDemo?.CaptureWork();var copy=World.CloneForTerrainRebuild();Queue(c=>{FlatGenerator.Rebuild(copy,c);return copy;},"重新计算排水、月均气候与生物群系…");}});
             Bind("shot",()=>{if(World!=null&&!Busy)StartCoroutine(Capture());});
             Bind("folder",()=>Application.OpenURL(new Uri(Application.persistentDataPath+Path.DirectorySeparatorChar).AbsoluteUri));
             BindGroupedUI();
@@ -684,6 +688,7 @@ namespace Orbis.Flat
             try
             {
                 next.Initialize(world);next.GetComponent<MeshRenderer>().enabled=false;
+                next.Material.EnableKeyword("ORBIS_INSTANCE_FOREST");
                 next.SetLayer(targetLayer);
                 next.SetClimateYearOffset(climateYearField.index);
                 next.CompleteLayerWarmup();
@@ -797,6 +802,8 @@ namespace Orbis.Flat
                 if(navigation)navigation.Tick(0,CalendarDay);
                 throw;
             }
+            DisposeTownLayer();
+            trees?.Dispose(); trees=null;
             DestroyGlobe();if(navigation){navigation.gameObject.SetActive(false);Destroy(navigation.gameObject);}
             if(map){if(map.LocalWater)map.LocalWater.ClearHazard();map.gameObject.SetActive(false);Destroy(map.gameObject);}route=new int[0];
             if(next.LocalWater&&hazardLiveWeatherToggle!=null)next.LocalWater.AutoWeatherEvents=hazardLiveWeatherToggle.value;
@@ -804,6 +811,7 @@ namespace Orbis.Flat
             // Keep the provider active so Unity releases its native/GPU caches on destruction.
             // The shared lattice owns the visible terrain, and the provider's quad stays hidden.
             navObject.SetActive(true);globeObject.SetActive(true);
+            trees=new FlatTreePresenter(navObject.transform,world,nextNav,viewCamera);
             if(hudGlobeSpinLocked)navigation.SetGlobeSpinLocked(true,CalendarDay);
             FlatGenerationProgress.End();
             selected=-1;editPickValid=false;activeNation=world.Nations.Count>0?0:-1;globeMode=true;lastClimatePeriod=(int)Math.Floor(world.Day/30);
@@ -903,6 +911,8 @@ namespace Orbis.Flat
             if(globe)globe.Snapshot.settings.cloudQuality=Mathf.Clamp(cloudQuality.index,0,2);
             if(globe)globe.TickScroll(animate?dt:0,visualClock,CalendarDay,navigation.DisplaySpin,navigation.Morph,
                 cloudToggle.value,true,true,cloudToggle.value,sun,natural);
+            TickTownLayer(dt, animate, natural, sun);
+            trees?.Tick(natural);
             hudAge+=dt;if(hudAge>.25f){hudAge=0;UpdateHUD();}
         }
 
@@ -942,7 +952,12 @@ namespace Orbis.Flat
             return new Vector3(p.x/rootWidth*Screen.width,(1-p.y/rootHeight)*Screen.height,10);
         }
         void Zoom(float wheel,Vector2 position)
-        {if(World==null||!navigation)return;navigation.Wheel(wheel,ScreenPoint(position),CalendarDay);}
+        {
+            if(World==null||!navigation)return;
+            Vector2 screen=ScreenPoint(position);
+            if(townDemo)townDemo.BeforeWheel(screen,wheel);
+            navigation.Wheel(wheel,screen,CalendarDay);
+        }
         void UpdateLocalEditTarget()
         {
             int tool=toolField.index;
@@ -993,6 +1008,7 @@ namespace Orbis.Flat
         void Pick(Vector2 position)
         {
             if(World==null||Busy||!navigation)return;
+            if(townDemo && toolField.index==0 && corePower==CorePower.None && townDemo.Pick(ScreenPoint(position)))return;
             if(!navigation.TryGetPlanetLocation(ScreenPoint(position),out var location))return;
             if(toolField.value==SeaRouteToolName)
             {
@@ -1007,12 +1023,14 @@ namespace Orbis.Flat
             if(CorePowerPick(hit)){UpdateHUD();return;}
             if(toolField.value==HuntToolName)
             {
-                TryHuntAtLocation(location,hit);
+                HuntOrGather(ScreenPoint(position),location,hit);
                 return;
             }
             if(toolField.value==LumberToolName)
             {
-                TryChopWoodAtTile(hit);
+                if(trees!=null && trees.TryPick(ScreenPoint(position),out var tree)) HarvestPickedTree(tree,false);
+                else if(trees==null || !trees.CanPickIndividuals) TryChopWoodAtTile(hit);
+                else SetStatus("点击要采伐的树木。");
                 return;
             }
             var water=WaterAtLocation(location);
@@ -1151,7 +1169,7 @@ namespace Orbis.Flat
         {
             if(World==null||Busy)return;
             if(IsDemoWorldActive){SetStatus("演示模式已与原局隔离，禁止覆盖原局存档；请先点击「返回原局」。");return;}
-            solarClock.Flush(simulationStep);FlatSave.WriteAtomic(SavePath,World);
+            solarClock.Flush(simulationStep);townDemo?.CaptureWork();FlatSave.WriteAtomic(SavePath,World);
             SetStatus("已保存世界与连续日历相位；前一份存档保留 .bak："+SavePath);
         }
         void Load() {if(IsDemoWorldActive){SetStatus("演示模式已与原局隔离，请先点击「返回原局」再读取原局存档。");return;}string path=SavePath;Queue(c=>{c.ThrowIfCancellationRequested();return FlatSave.Read(path);},"校验并载入 2D 世界存档…");}
@@ -1336,6 +1354,7 @@ namespace Orbis.Flat
         {
             if(World==null||Busy){SetStatus("世界数据正在生成或重建；完成后才能应用行星气候。");return;}
             solarClock.Flush(simulationStep);
+            townDemo?.CaptureWork();
             var copy=World.CloneForTerrainRebuild();
             copy.PlanetClimate=activePlanetConfig.Clone();
             Queue(c=>{FlatGenerator.Rebuild(copy,c);return copy;},"按 ExoPlaSim 行星轨道与温室气体配置重算全球大气、洋流与生物群系…");
@@ -1365,6 +1384,7 @@ namespace Orbis.Flat
         {switch(w){case WaterKind.DeepOcean:return "深海";case WaterKind.MiddleOcean:return "中海";case WaterKind.ShallowOcean:return "浅海";case WaterKind.Lake:return "淡水湖";case WaterKind.River:return "淡水河流";default:return "陆地";}}
         void OnDestroy()
         {
+            DisposeTownLayer();trees?.Dispose();trees=null;
             CancelSeaRequest();CancelPending();ClimateStatisticsPanel?.Dispose();minimap?.Dispose();if(font)Destroy(font);if(panel)Destroy(panel);
         }
     }

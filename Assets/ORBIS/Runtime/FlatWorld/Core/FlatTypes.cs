@@ -83,6 +83,10 @@ namespace Orbis.Flat
         public List<Nation> Nations=new List<Nation>();
         public readonly List<WildlifeActor> Wildlife=new List<WildlifeActor>();
         public bool WildlifeInitialized;
+        // Only settlements with simulated local work have a record.
+        public readonly Dictionary<int,byte[]> TownWork = new Dictionary<int,byte[]>();
+        public readonly Dictionary<int,int> HabitatSurveyDay = new Dictionary<int,int>();
+        internal byte[] PendingTownStores;
         public double Day, ExpansionRemainder;
         public int Revision, TerrainRevision;
         public int LocalTerrainRevision { get; private set; }
@@ -130,7 +134,9 @@ namespace Orbis.Flat
         public bool Walkable(int id)
         { return id>=0&&id<Count&&(Water[id]==WaterKind.Land||Water[id]==WaterKind.River||Buildings[id]==Structure.Bridge); }
         public void Touch(int id)
-        { DirtyChunks.Add((id/Width/ChunkSide)*ChunkWidth+(id%Width/ChunkSide));TileRevision++;Revision++; }
+        { TouchAppearance(id); TileRevision++; }
+        public void TouchAppearance(int id)
+        { DirtyChunks.Add((id/Width/ChunkSide)*ChunkWidth+(id%Width/ChunkSide));Revision++; }
         public void MarkLocalTerrainEdited()
         { LocalTerrainRevision++;Revision++; }
         public void MarkAllDirty()
@@ -160,7 +166,9 @@ namespace Orbis.Flat
             w.Cyclones=Cyclones==null?null:Cyclones.Clone();
             w.PlanetClimate=PlanetClimate?.Clone();
             foreach(var actor in Wildlife)w.Wildlife.Add(actor.Clone());
-            foreach(var n in Nations)w.Nations.Add(n.Clone());return w;
+            foreach(var n in Nations)w.Nations.Add(n.Clone());
+            FlatTownStores.Copy(this,w);
+            return w;
         }
     }
 }

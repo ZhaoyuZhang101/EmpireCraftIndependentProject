@@ -2,6 +2,8 @@ Shader "ORBIS/Surface"
 {
  Properties
  {
+  [HideInInspector] _TownLightAtlas("Inhabited settlement lights",2D)="black"{}
+  [HideInInspector] _TownLightCatalog("Settlement catalogue ready",Float)=0
   [HideInInspector] _VegetationSeasonTex("Climate vegetation seasons",2D)="white"{}
   [HideInInspector] _LakeIceTex("Lake temperature history",2D)="white"{}
   [HideInInspector] _LakeIceSeason("Lake cooling months, blend and availability",Vector)=(0,1,0,0)
@@ -93,6 +95,7 @@ Shader "ORBIS/Surface"
    #include "FlatWorld/Water/FlatWater.cginc"
    #include "FlatWorld/FlatLakeIce.cginc"
    #include "FlatWorld/FlatCloudCover.cginc"
+   #include "FlatWorld/TownOrbitalLights.cginc"
    #ifdef ORBIS_DIAGNOSTIC
    #include "FlatWorld/FlatCirculationOverlay.cginc"
    #endif
@@ -258,7 +261,13 @@ Shader "ORBIS/Surface"
      col=lerp(col,own.rgb*illumination,.34*_FlatPolitical*step(.001,own.a)*(1-water*.8));
      col=lerp(col,FlatColor(float3(.88,.80,.60))*max(illumination,.15),border*.70*_FlatPolitical*step(.001,own.a));
      float settlement=1-step(.5,abs(floor(info.b+.5)-1));
-     col+=settlement*exp(-dot(f-.5,f-.5)*14)*night*_Night*_FlatNightLights*FlatColor(float3(.82,.42,.13))*.75;
+     if(night*_Night*_FlatNightLights>.0001)
+     {
+      float2 cover=0;
+      if(_Clouds*_SkyReady>.001)cover=FlatCloudColumn(uv).rg;
+      col+=TownNightEmission(uv,tileUV,pixelsPerTile,settlement*exp(-dot(f-.5,f-.5)*14)*.75,
+          night*_Night*_FlatNightLights,water,dot(radial,view),cover,_Clouds*_SkyReady);
+     }
     }
     else col+=_Settlement*_Night*night*float3(.9,.38,.09);
     col*=lerp(1,cloudShade,smoothstep(-.05,.18,dot(radial,sun)));

@@ -1,0 +1,283 @@
+using System;
+using System.Collections.Generic;
+using Orbis.Planet;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    public sealed partial class FlatScrollNavigator
+    {
+        const float TownPixelLimit = 2000;
+        const float TownTiltDegrees = 32;
+        bool townView, townAvailable, townZoomReturning, townOblique;
+        PlanetLocalProjection townFocusPath;
+        PlanetVector townFocusDelta;
+        float townFocusTime, townFocusDuration;
+        float townSurfaceRadius;
+        Vector4 townSurfaceRelief;
+        Vector3 sampleNormal,sampleEast;
+        float sampleSpin,sampleMorph,sampleFoldWeight;
+        int sampleTerrainRevision,samplePublishedRevision;
+        internal int TownSurfaceRevision { get; private set; }
+        Vector4 townFootprint, townGroundPlot;
+        static readonly int townFootprintId = Shader.PropertyToID("_TownFootprint");
+        static readonly int townGroundPlotId = Shader.PropertyToID("_TownGroundPlot");
+        Dictionary<int, Vector4> townVertices;
+
+        public bool TownViewActive => townView;
+        public bool TownZoomAvailable => townAvailable || townFocusPath != null;
+        public float NativeMaximumPixelsPerTile => Mathf.Max(96, EntryPixels * 4);
+        internal bool ObliqueTownMap => townOblique && !atlasMode && morph >= 1;
+
+        /// <summary>Set the default town footprint from its angular radius, or pass zero to clear it.</summary>
+        public void SetTownFootprint(PlanetLocation center, float angularRadius) =>
+            SetTownFootprint(center, angularRadius / 16f, angularRadius > 0 ? TownDemoView.GroundLayout(false) : Vector4.zero);
+
+        internal void SetTownFootprint(PlanetLocation center, float radiansPerMetre, Vector4 layout)
+        {
+            Vector4 next = Vector4.zero;
+            if (radiansPerMetre > 0 && FMath.Finite(radiansPerMetre))
+            {
+                Vector3 radial = V(PlanetCoordinateSystem.SurfaceNormal(center));
+                next = new Vector4(radial.x, radial.y, radial.z, 1f / radiansPerMetre);
+            }
+            if (next.Equals(townFootprint) && layout.Equals(townGroundPlot)) return;
+            townFootprint = next;
+            townGroundPlot = layout;
+            if (surface) BindTownGround(surface);
+            if (terrain && terrain.sharedMaterial && terrain.sharedMaterial != surface)
+                BindTownGround(terrain.sharedMaterial);
+        }
+
+        void BindTownGround(Material material)
+        {
+            material.SetVector(townFootprintId, townFootprint);
+            material.SetVector(townGroundPlotId, townGroundPlot);
+        }
+
+        public void SetTownZoomAvailable(bool available)
+        {
+            if (townAvailable == available) return;
+            townAvailable = available;
+            if (available) townZoomReturning = false;
+            else ReturnToNativeRange();
+        }
+
+        void ReturnToNativeRange()
+        {
+            if (TownZoomAvailable || world == null || !viewCamera || atlasMode) return;
+            float limit = MinZoom;
+            townZoomReturning = zoom < limit;
+            targetZoom = Mathf.Max(targetZoom, limit);
+            if (townZoomReturning && zoomVelocity < 0) zoomVelocity = 0;
+        }
+
+        public void BeginTownView(PlanetLocation loc, float pixelsPerTile, double day)
+        {
+            if (world == null || !viewCamera) return;
+            if (atlasMode) SetStrategicSurface(false);
+            detailFromAtlas = atlasAligning = atlasEnterPending = atlasExitPending = false;
+            townView = true;
+            townAvailable = true;
+            townZoomReturning = false;
+            townFocusPath = null;
+            zoomAnchor = false;
+            hasCenterHeight = false;
+            projection = new PlanetLocalProjection(loc);
+            lockDay = day;
+            locked = true;
+            spin = TargetSpin(day);
+            Frame();
+            orbitRotation = Quaternion.LookRotation(-normal, north);
+            zoom = targetZoom = TownZoom(pixelsPerTile);
+            zoomVelocity = 0;
+            Tick(0, day);
+            SyncMaterials();
+        }
+
+        public void FocusTownView(PlanetLocation loc, float pixelsPerTile, double day)
+        {
+            if (world == null || !viewCamera) return;
+            if (atlasMode)
+            {
+                var center = atlas.CenterTile;
+                var start = PlanetCoordinateSystem.FromMapUV(center.x / world.Width, center.y / world.Height);
+                BeginTownView(start, Mathf.Max(EntryPixels, atlas.PixelsPerTile), day);
+            }
+            townView = townAvailable = true;
+            townZoomReturning = false;
+            if (!locked) Capture(viewCamera.pixelRect.center, day);
+            zoomAnchor = false;
+            townFocusPath = new PlanetLocalProjection(projection.Center);
+            townFocusDelta = townFocusPath.Log(PlanetCoordinateSystem.SurfaceNormal(loc));
+            double arc = Math.Sqrt(PlanetVector.Dot(townFocusDelta, townFocusDelta));
+            townFocusTime = 0;
+            townFocusDuration = Mathf.Clamp(.28f + (float)arc * 1.3f, .28f, .8f);
+            targetZoom = TownZoom(pixelsPerTile);
+            zoomVelocity = 0;
+        }
+
+        public void EndTownView()
+        {
+            SetTownFootprint(default, 0);
+            if (!townView && !TownZoomAvailable) return;
+            townView = false;
+            townAvailable = false;
+            townFocusPath = null;
+            ReturnToNativeRange();
+        }
+
+        void CancelTownFocus()
+        {
+            if (townFocusPath == null) return;
+            townFocusPath = null;
+            ReturnToNativeRange();
+        }
+
+        float TownZoom(float requestedPixels)
+        {
+            float requested = FMath.Finite(requestedPixels) ? requestedPixels : 600;
+            return Mathf.Clamp(ZoomForPixels(Mathf.Clamp(requested, .01f, TownPixelLimit)), MinZoom, MaxZoom);
+        }
+
+        void AdvanceTownFocus(float dt)
+        {
+            if (dt <= 0) return;
+            townFocusTime = Mathf.Min(townFocusDuration, townFocusTime + dt);
+            float t = Mathf.SmoothStep(0, 1, townFocusTime / townFocusDuration);
+            var next = townFocusPath.Exp(townFocusDelta.X * t, townFocusDelta.Y * t);
+            var offset = projection.Log(next);
+            Quaternion previous = Quaternion.LookRotation(-normal, north);
+            projection.Move(offset.X, offset.Y);
+            Frame();
+            if (!IsFlat) orbitRotation = Quaternion.LookRotation(-normal, north) * Quaternion.Inverse(previous) * orbitRotation;
+            if (townFocusTime >= townFocusDuration) CancelTownFocus();
+        }
+
+        // The fold starts in the native overhead pose. Only the additional local zoom
+        // changes the viewing angle, so crossing into and out of the fold is continuous.
+        float TownTilt
+        {
+            get
+            {
+                float start = Mathf.Max(128, NativeMaximumPixelsPerTile);
+                float full = Mathf.Max(start + 1, Mathf.Min(TownPixelLimit, Mathf.Max(320, start * 2)));
+                return TownTiltDegrees * Mathf.Deg2Rad * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(start, full, pixels));
+            }
+        }
+
+        bool PlaceTownCamera()
+        {
+            float angle = TownTilt;
+            if (angle <= .00001f) return false;
+            var relief = ReliefParameters;
+            Vector3 ground = FlatGlobeGeometry.ReliefPosition(Vector2.zero, SampleTargetCenterHeight(), relief);
+            Vector3 aim = normal * (1 + ground.z) + east * ground.x + north * ground.y;
+            Vector3 toCity = north * .92718385f - east * .3746066f; // looking 22° west of north
+            Vector3 forward = -normal * Mathf.Cos(angle) + toCity * Mathf.Sin(angle);
+            viewCamera.transform.SetPositionAndRotation(aim - forward * EndGap, Quaternion.LookRotation(forward, north));
+            return true;
+        }
+
+        void IncludeTownCameraFootprint(ref float size, ref float reliefTilt)
+        {
+            float angle = TownTilt;
+            size /= Mathf.Cos(angle);
+            reliefTilt += Mathf.Tan(angle);
+        }
+
+        bool TryTownDrag(Vector2 delta, out Vector2 movement)
+        {
+            movement = default;
+            Vector2 center = viewCamera.pixelRect.center;
+            if (!TryProjectionPoint(center, out var start) || !TryProjectionPoint(center - delta, out var end)) return false;
+            movement = end - start;
+            return true;
+        }
+
+        Rect TownPickBounds(Vector2 projected, Vector4 relief, Ray ray)
+        {
+            // A tilted ray meets each possible terrain height at a different point on the
+            // chart. Bound the inverse relief transform at both ends before testing cells.
+            Vector2 direction = new Vector2(Vector3.Dot(ray.direction, east), Vector3.Dot(ray.direction, north))
+                / Vector3.Dot(ray.direction, normal);
+            float lo = HeightBands.MinimumBed * FlatGlobeGeometry.HeightScale * relief.w;
+            float hi = FlatGlobeGeometry.MaximumHeight * FlatGlobeGeometry.HeightScale * relief.w;
+            Rect a = FlatGlobeGeometry.ReliefBounds(projected + direction * lo, relief);
+            Rect b = FlatGlobeGeometry.ReliefBounds(projected + direction * hi, relief);
+            return Rect.MinMaxRect(Mathf.Min(a.xMin, b.xMin), Mathf.Min(a.yMin, b.yMin),
+                Mathf.Max(a.xMax, b.xMax), Mathf.Max(a.yMax, b.yMax));
+        }
+
+        void BindTownSurface(float radius, Vector4 relief)
+        {
+            // The sampled vertices are in world space. A changing sky does not move them,
+            // but a new chart, rotation, terrain edit or asynchronously published fold field does.
+            int currentTerrain=world.EffectiveTerrainRevision, published=maps.PublishedTerrainRevision;
+            if(townSurfaceRadius==radius && townSurfaceRelief.Equals(relief) && normal.Equals(sampleNormal)
+                && east.Equals(sampleEast) && spin==sampleSpin && morph==sampleMorph && foldHeightWeight==sampleFoldWeight
+                && currentTerrain==sampleTerrainRevision && published==samplePublishedRevision)return;
+            townSurfaceRadius = radius;
+            townSurfaceRelief = relief;
+            sampleNormal=normal;sampleEast=east;sampleSpin=spin;sampleMorph=morph;sampleFoldWeight=foldHeightWeight;
+            sampleTerrainRevision=currentTerrain;samplePublishedRevision=published;
+            unchecked { TownSurfaceRevision++; }
+            townVertices?.Clear();
+        }
+
+        Vector4 TownVertex(int index, Vector2 point)
+        {
+            if (townVertices == null) townVertices = new Dictionary<int, Vector4>(256);
+            if (!townVertices.TryGetValue(index, out var vertex))
+            {
+                vertex = ProjectedVertex(point, townSurfaceRelief);
+                townVertices.Add(index, vertex);
+            }
+            return vertex;
+        }
+
+        /// <summary>Position on the drawn terrain triangle. Local X is east, Y is surface up and Z is north.</summary>
+        public bool TryTownSurface(PlanetLocation loc, out Vector3 position, out Quaternion rotation)
+        {
+            position = default;
+            rotation = Quaternion.identity;
+            if (world == null || !viewCamera || projection == null) return false;
+            var geographic = PlanetCoordinateSystem.LocalFrame(loc, default, 1);
+            if (atlasMode) return TryAtlasTownSurface(loc, geographic, out position, out rotation);
+
+            bool cached = townSurfaceRadius > 0;
+            var point = LocalPoint(geographic.Up);
+            var relief = cached ? townSurfaceRelief : ReliefParameters;
+            if (!TryRenderedSurface(point, relief, true, out position, out var axisX, out var axisY, cached)) return false;
+            // The source sphere is reflected in Z on its way into Unity world space.
+            // Chart north cross east is the visible outward normal after that reflection.
+            Vector3 up = Vector3.Cross(axisY, axisX);
+            const double step = .0001;
+            var plus = projection.LocalLog(geographic.Up + geographic.North * step, morph);
+            var minus = projection.LocalLog(geographic.Up - geographic.North * step, morph);
+            Vector3 forward = axisX * (float)((plus.X - minus.X) / (2 * step))
+                            + axisY * (float)((plus.Y - minus.Y) / (2 * step));
+            if (up.sqrMagnitude < 1e-10f || forward.sqrMagnitude < 1e-10f) return false;
+            rotation = Quaternion.LookRotation(forward, up);
+            return true;
+        }
+
+        bool TryAtlasTownSurface(PlanetLocation loc, PlanetTangentFrame frame, out Vector3 position, out Quaternion rotation)
+        {
+            position = default;
+            rotation = Quaternion.identity;
+            if (!atlas || !atlas.TrySurfaceWorldPosition(loc, out position)) return false;
+            const double step = .0001;
+            var across = PlanetCoordinateSystem.FromWorld(frame.Up + frame.East * step, default, 1);
+            var along = PlanetCoordinateSystem.FromWorld(frame.Up + frame.North * step, default, 1);
+            if (!atlas.TrySurfaceWorldPosition(across, out var ex) || !atlas.TrySurfaceWorldPosition(along, out var ny)) return false;
+            Vector3 forward = (ny - position) / (float)step;
+            Vector3 up = Vector3.Cross(forward, (ex - position) / (float)step);
+            if (up.sqrMagnitude < 1e-10f || forward.sqrMagnitude < 1e-10f) return false;
+            rotation = Quaternion.LookRotation(forward, up);
+            // The atlas helper includes a small outward bias for its map markers.
+            position += viewCamera.transform.forward * .00015f;
+            return true;
+        }
+    }
+}

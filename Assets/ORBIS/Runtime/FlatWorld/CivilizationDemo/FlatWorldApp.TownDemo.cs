@@ -1,0 +1,49 @@
+using EmpireCraft.Core;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    public sealed partial class FlatWorldApp
+    {
+        public bool startInTownDemo;
+        TownCivilizationDemo townDemo;
+        bool townRequested;
+        internal float TownClockRate => speed;
+
+        void TickTownLayer(float dt, bool animate, bool natural, Vector3 sun)
+        {
+            var core = CoreHere();
+            if (townDemo && !ReferenceEquals(core, townDemo.Empire)) DisposeTownLayer();
+            if (core == null || Busy) { if (townDemo) townDemo.Suspend(); return; }
+            if (!townDemo)
+            {
+                var holder = new GameObject("地图上的城镇与村落");
+                holder.transform.SetParent(transform, false);
+                townDemo = holder.AddComponent<TownCivilizationDemo>();
+                townDemo.Initialize(this, core, map, viewCamera, viewport);
+                if (startInTownDemo && navigation.IsGlobe && townDemo.DemonstrationSite != null)
+                    navigation.Recenter(townDemo.DemonstrationSite.Location, CalendarDay);
+            }
+            if (townRequested) OpenTownDemo();
+            townDemo.Tick(dt, animate, natural, !screenshotMode, sun);
+        }
+
+        public void OpenTownDemo()
+        {
+            if (World == null || Busy || !townDemo) { townRequested = true; return; }
+            townRequested = false;
+            if (!townDemo.FocusRegion(selected)) { SetStatus("这个世界目前还没有聚落。"); return; }
+            if (map.Layer != MapLayer.Natural && map.Layer != MapLayer.Nations) layerField.index = (int)MapLayer.Natural;
+            viewport.Focus();
+            SetStatus("已定位聚落。向前滚动可走近街坊，点击居民查看职业和当前工作。");
+        }
+
+        void DisposeTownLayer()
+        {
+            if (!townDemo) return;
+            townDemo.Release();
+            Destroy(townDemo.gameObject);
+            townDemo = null;
+        }
+    }
+}

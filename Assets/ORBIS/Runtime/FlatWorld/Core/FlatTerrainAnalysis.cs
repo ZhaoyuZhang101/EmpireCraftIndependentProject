@@ -339,6 +339,7 @@ namespace Orbis.Flat
             BuildPlumes(w,f,cancel);FlatSurfaceSampling.BuildShore(w,f,cancel);
             f.GlebaGeography=GlebaGeographySupplement.Build(w,f,lakeRoots,cancel,workers);
             f.RiverCurves=FlatRiverCurves.Build(w,f,cancel);w.Facts=f;
+            FlatTownStores.Restore(w);
         }
         static void BuildPlumes(WorldData w,FlatTerrainFacts f,CancellationToken cancel)
         {

@@ -344,6 +344,7 @@ namespace Orbis.Flat
 
         void HudKeys(KeyDownEvent e)
         {
+            if (e.keyCode == KeyCode.Escape && townDemo && townDemo.HasSelection) { townDemo.ClearSelection(); e.StopPropagation(); return; }
             if (e.keyCode != KeyCode.Escape) return;
             if (hudWindow != null && !hudWindow.IsCollapsed) CloseHudWindow();
             else if (corePower != CorePower.None) ChooseCorePower(CorePower.None);
@@ -542,6 +543,7 @@ namespace Orbis.Flat
         {
             if (World == null || Busy) { SetStatus("世界数据正在生成或重建；请稍候。"); return; }
             solarClock.Flush(simulationStep);
+            townDemo?.CaptureWork();
             var copy = World.CloneForTerrainRebuild();
             Queue(c => { FlatGenerator.Rebuild(copy, c); return copy; }, "重新计算排水、月均气候与生物群系…");
         }
@@ -674,6 +676,7 @@ namespace Orbis.Flat
             AddHudView(null, "锁定", ToggleHudGlobeSpinLock, () => hudGlobeSpinLocked, "锁定星球视角：不再显示星球自转，把视角固定在当前地区 (快捷键 L)");
             AddHudView("civ_atlas", "总览", ToggleMode, () => navigation && navigation.IsAtlas, "展开或退出全球战略总览 (M)");
             AddHudView("civ_surface", "地表", Focus, () => navigation && navigation.IsFlat && !navigation.IsAtlas, "进入局部地表细看 (F)");
+            AddHudView("civ_nations", "城镇", OpenTownDemo, null, "在地表定位一座城镇，继续滚轮放大查看居民");
             hudDemoReturnBtn = Hud.Button("ec-vbtn", "iconHistory", "返回原局", () => { try { ExitIsolatedDemoWorld(); } catch (Exception e) { SetStatus(e.Message); Debug.LogException(e); } });
             hudDemoReturnBtn.AddToClassList("ec-demo-return");
             hudDemoReturnBtn.AddToClassList("ec-on");

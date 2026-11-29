@@ -6,6 +6,8 @@ namespace Orbis.Flat
 {
     public sealed class HarvestStockpile
     {
+        public int Grain;
+        public int Fruit;
         public int Wood;
         public int Meat;
         public int Pelts;
@@ -116,7 +118,7 @@ namespace Orbis.Flat
     ///   - Forested tiles hold standing timber (Wood) coupled directly to rendered canopy density (_VisualTex.a),
     ///     so chopping wood visibly thins and clears pixel trees on the map while forests slowly regenerate over seasons.
     /// </summary>
-    public static class FlatHarvestResources
+    public static partial class FlatHarvestResources
     {
         static readonly ConditionalWeakTable<WorldData, FlatHarvestState> States = new ConditionalWeakTable<WorldData, FlatHarvestState>();
 
@@ -124,6 +126,31 @@ namespace Orbis.Flat
         {
             if (world == null) return null;
             return States.GetValue(world, w => new FlatHarvestState(w));
+        }
+
+        public static bool TryGetExisting(WorldData world, out FlatHarvestState state)
+        {
+            state = null;
+            return world != null && States.TryGetValue(world, out state);
+        }
+
+        public static void StoreCargo(WorldData world, int realmId, int cityId, TownCargo cargo)
+        {
+            if (world == null || cargo.IsEmpty) return;
+            if (cargo.Wood < 0 || cargo.Meat < 0 || cargo.Pelts < 0 || cargo.Grain < 0 || cargo.Fruit < 0)
+                throw new ArgumentOutOfRangeException(nameof(cargo));
+            var state = Of(world);
+            Add(state.Camp);
+            if (realmId >= 0) Add(state.RealmStock(realmId));
+            if (cityId >= 0) Add(state.CityStock(cityId));
+
+            void Add(HarvestStockpile stock)
+            {
+                RecordWood(stock, cargo.Wood);
+                RecordMeat(stock, cargo.Meat, cargo.Pelts);
+                stock.Grain += cargo.Grain;
+                stock.Fruit += cargo.Fruit;
+            }
         }
 
         public static void SyncEditedTile(WorldData world, int tile)
@@ -212,20 +239,25 @@ namespace Orbis.Flat
         public static bool HuntActor(WorldData world, WildlifeActor actor, int realmId, int cityId, out int meat, out int pelts)
         {
             meat = 0; pelts = 0;
+            if (!TryTakeGame(world, actor, out var cargo)) return false;
+            meat = cargo.Meat; pelts = cargo.Pelts;
+            StoreCargo(world, realmId, cityId, cargo);
+            return true;
+        }
+
+        public static bool TryTakeGame(WorldData world, WildlifeActor actor, out TownCargo cargo)
+        {
+            cargo = default;
             if (world?.Wildlife == null || actor == null || !IsHuntable(actor.Species)) return false;
             int idx = world.Wildlife.IndexOf(actor);
             if (idx < 0) return false;
-            YieldOf(actor.Species, out meat, out pelts);
+            YieldOf(actor.Species, out cargo.Meat, out cargo.Pelts);
             actor.RequestToken++;
             actor.PathPending = false;
             actor.Path = null;
             actor.SegmentActive = false;
             world.Wildlife.RemoveAt(idx);
 
-            var state = Of(world);
-            RecordMeat(state.Camp, meat, pelts);
-            if (realmId >= 0) RecordMeat(state.RealmStock(realmId), meat, pelts);
-            if (cityId >= 0) RecordMeat(state.CityStock(cityId), meat, pelts);
             return true;
         }
 
@@ -250,6 +282,16 @@ namespace Orbis.Flat
         /// </summary>
         public static int HarvestWood(WorldData world, int tile, int requestedAmount, int realmId, int cityId, out int remainingWood, out int maxWood)
         {
+            int harvested = TakeStandingWood(world, tile, requestedAmount, out remainingWood, out maxWood);
+            if (harvested > 0) StoreCargo(world, realmId, cityId, new TownCargo { Wood = harvested });
+            return harvested;
+        }
+
+        public static int TakeStandingWood(WorldData world, int tile, int amount)
+            => TakeStandingWood(world, tile, amount, out _, out _);
+
+        static int TakeStandingWood(WorldData world, int tile, int requestedAmount, out int remainingWood, out int maxWood)
+        {
             remainingWood = 0; maxWood = 0;
             if (world?.Facts == null || tile < 0 || tile >= world.Count || requestedAmount <= 0) return 0;
             var state = Of(world);
@@ -264,13 +306,10 @@ namespace Orbis.Flat
 
             SyncTileCanopyVisual(world, state, tile);
 
-            RecordWood(state.Camp, harvested);
-            if (realmId >= 0) RecordWood(state.RealmStock(realmId), harvested);
-            if (cityId >= 0) RecordWood(state.CityStock(cityId), harvested);
             return harvested;
         }
 
-        static void SyncTileCanopyVisual(WorldData world, FlatHarvestState state, int tile)
+        internal static void SyncTileCanopyVisual(WorldData world, FlatHarvestState state, int tile)
         {
             int maxW = state.MaxWood[tile];
             if (maxW <= 0) return;
@@ -280,7 +319,7 @@ namespace Orbis.Flat
             if (Math.Abs(world.Facts.Canopy[tile] - visualCanopy) > 0.002f)
             {
                 world.Facts.Canopy[tile] = visualCanopy;
-                world.Touch(tile);
+                world.TouchAppearance(tile);
             }
         }
 

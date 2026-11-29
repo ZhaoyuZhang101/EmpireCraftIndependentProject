@@ -2,35 +2,25 @@ Shader "ORBIS/FlatWorld/WildlifeActors"
 {
  Properties
  {
+  [HideInInspector] _FlatSun ("Geographic sun direction", Vector) = (0,1,0,0)
+  [HideInInspector] _FlatDayNight ("Planetary day and night", Float) = 0
+  [HideInInspector] _FlatNightAdaptation ("Local dark adaptation", Float) = 0
+  [HideInInspector] _OrbisNightParams ("Night light settings", Vector) = (0,1,1,1)
+  [HideInInspector] _OrbisMoon ("Moon direction and brightness", Vector) = (0,1,0,0)
+  [HideInInspector] _OrbisMoonColor ("Moon colour and illuminated fraction", Vector) = (.90,.94,1,0)
+  [HideInInspector] _OrbisNightSkyColor ("Linear night sky colour", Vector) = (.040,.055,.080,0)
+  [HideInInspector] _OrbisAirglowColor ("Linear airglow colour", Vector) = (.014,.020,.028,0)
+  [HideInInspector] _FlatCloudShadows ("Cloud shadows enabled", Float) = 1
+  [HideInInspector] _SkyReady ("Sky cache ready", Float) = 0
+  [HideInInspector] _FlatAtmosphere ("Atmosphere enabled", Float) = 0
   [HideInInspector] _VegetationWindTex("Seasonal vegetation wind",2D)="black"{}
   [HideInInspector] _VegetationWindReady("Vegetation wind ready",Float)=0
   [HideInInspector] _VegetationWindBlend("Vegetation wind month blend",Float)=0
   _SkyTex("Climate cloud shadows",2D)="black"{}
-  _VisualTex("Terrain fields",2D)="black"{}
   _InfoTex("Terrain objects",2D)="black"{}
-  [HideInInspector] _EarthSurveyMask("Unedited Earth terrain",2D)="white"{}
-  [HideInInspector] _EarthOceanDirectory("Global marine coast directory",2D)="black"{}
-  [HideInInspector] _EarthOceanPages("Global marine banks",2D)="black"{}
-  [HideInInspector] _EarthTreeBanks("Surveyed banks at tree roots",2D)="black"{}
-  [HideInInspector] _EarthStraitShore("Regional marine shorelines",2D)="black"{}
-  [HideInInspector] _EarthStraitDetail("Surveyed strait banks",2D)="black"{}
-  [HideInInspector] _EarthStraitReady("Strait shoreline survey ready",Float)=0
-  [HideInInspector] _PlantHeightTex("Local terrain vertex heights",2D)="black"{}
-  [HideInInspector] _PlantLattice("Local height lattice",Vector)=(0,0,0,0)
-  [HideInInspector] _ScrollRelief("Terrain relief view",Vector)=(0,0,.72,0)
   [HideInInspector] _MapSize("World dimensions and inverse dimensions",Vector)=(1,1,1,1)
-  [HideInInspector] _FieldReady("Terrain and bed fields ready",Float)=0
-  [HideInInspector] _RiverAtlas("Continuous river field",2D)="black"{}
-  [HideInInspector] _RiverAtlasLayout("River field layout",Vector)=(0,0,0,0)
-  [HideInInspector] _RiverAtlasReady("River field ready",Float)=0
-  [HideInInspector] _RiverPreviewReady("Initial river field ready",Float)=0
-  [HideInInspector] _RiverSeasonTex("Seasonal river discharge",2D)="black"{}
-  [HideInInspector] _RiverSeasonReady("River seasons ready",Float)=0
-  [HideInInspector] _RiverSeason("Current and next discharge month",Vector)=(0,1,0,0)
-  _EcologyTex("Vegetation species",2D)="black"{}
-  _VegetationSeasonTex("Seasonal foliage",2D)="white"{}
-  [HideInInspector] _ClimateYearHeat("Regional temperature anomaly",Vector)=(0,0,0,0)
-  [HideInInspector] _ClimateYearRain("Regional rainfall anomaly",Vector)=(0,0,0,0)
+  [HideInInspector] _DetailWeight("Map artwork visibility",Float)=0
+  [HideInInspector] _LocalPhysicalArtwork("Local artwork metric",Float)=0
   [HideInInspector] _SkyClock("Sky time",Float)=0
   [HideInInspector] _CycloneNorth("Published northern cyclone",Vector)=(0,0,0,0)
   [HideInInspector] _CycloneSouth("Published southern cyclone",Vector)=(0,0,0,0)
@@ -44,24 +34,18 @@ Shader "ORBIS/FlatWorld/WildlifeActors"
    Blend SrcAlpha OneMinusSrcAlpha
    CGPROGRAM
    #pragma target 3.0
-   #pragma multi_compile_local __ ORBIS_ATLAS_PLANTS
    #pragma vertex vert
    #pragma fragment frag
    #include "UnityCG.cginc"
-   #define ORBIS_FLAT_NO_SWE
-   #pragma multi_compile_local_fragment __ ORBIS_RIVER_RASTER ORBIS_RIVER_VECTORS ORBIS_PREVIEW
-   #define ORBIS_SURFACE_RIVER_VARIANTS 1
-   #include "Water/FlatWater.cginc"
-   #ifdef ORBIS_ATLAS_PLANTS
-   #include "ScrollProjection.cginc"
-   #else
-   #define ORBIS_LOCAL_PLANTS 1
-   #include "LocalProjection.cginc"
-   #endif
+   #pragma multi_compile_local_fragment __ ORBIS_PREVIEW
+   #include "FlatSurfaceField.cginc"
    #include "FlatSkyComposite.cginc"
+   #include "FlatTreePlacement.cginc"
+   #include "FlatVegetationWind.cginc"
+   #include "FlatSettlementSilhouette.cginc"
+   #include "FlatWildlifeArt.cginc"
    sampler2D _InfoTex;
-   #include "FlatPixelDetail.cginc"
-   float _WildlifeOcclusionReady;
+   float _WildlifeOcclusionReady,_DetailWeight;
    struct appdata
    {
     float4 vertex:POSITION;float2 pixel:TEXCOORD0;
@@ -75,21 +59,10 @@ Shader "ORBIS/FlatWorld/WildlifeActors"
     float4 actor:TEXCOORD1;float4 state:TEXCOORD2;
     float4 geographic:TEXCOORD3;float4 motion:TEXCOORD4;
     float4 cellAxes:TEXCOORD5;
-    float2 projected:TEXCOORD6;
-    #ifdef ORBIS_ATLAS_PLANTS
-    float2 atlasUV:TEXCOORD7;
-    #endif
    };
    v2f vert(appdata v)
    {
     v2f o;o.pos=UnityObjectToClipPos(v.vertex);o.pixel=v.pixel;
-    float3 offset=mul(unity_ObjectToWorld,v.vertex).xyz-_ScrollNormal;
-    o.projected=float2(dot(offset,_ScrollRight),dot(offset,_ScrollUp));
-    #ifdef ORBIS_ATLAS_PLANTS
-    float relative=dot(offset,_ScrollNormal)-_ScrollRelief.y*_ScrollRelief.w;
-    float2 plane=o.projected*(1-relative/.18)-float2(0,relative*_ScrollRelief.z);
-    o.atlasUV=(plane/(6.283185307*_MapSize.z)+_ScrollPan.xy)/_ProjectionSize.xy;
-    #endif
     o.actor=v.actor;o.state=v.state;o.geographic=v.geographic;o.motion=v.motion;o.cellAxes=v.cellAxes;return o;
    }
    float4 AnimalArt(float2 pixel,float4 actor,float4 state,float2 environment,float2 wind)
@@ -132,20 +105,19 @@ Shader "ORBIS/FlatWorld/WildlifeActors"
     if(_WildlifeOcclusionReady>.5)
     {
      float2 cell=i.geographic.xy*_MapSize.xy+i.cellAxes.xy*i.pixel.x+i.cellAxes.zw*i.pixel.y;
-     float2 uv=(floor(cell)+.5)*_MapSize.zw;
-     float4 info=tex2Dlod(_InfoTex,float4(uv,0,0))*255;
-     float4 field=FlatField(cell);
-     // The difference cancels painted colour and preserves the exact alpha of
-     // existing tree/building artwork, including seasonal crowns and silhouettes.
-     #ifdef ORBIS_ATLAS_PLANTS
-     PDPlantView plantView=PDAtlasPlantView(i.projected,i.atlasUV);
-     #else
-     PDPlantView plantView=PDLocalPlantView(i.projected,0);
-     #endif
-     float3 covered=PixelProps(0,cell,field,0,floor(info.b+.5),1,plantView);
-     float3 open=PixelProps(1,cell,field,0,floor(info.b+.5),1,plantView)-covered;
-     float visible=step(.1,max(open.r,max(open.g,open.b)));
-     opacity*=lerp(1,visible,saturate(_DetailWeight));
+     float2 id=floor(cell);
+     id.x-=floor(id.x/_MapSize.x)*_MapSize.x;
+     float structure=round(tex2Dlod(_InfoTex,float4((id+.5)*_MapSize.zw,0,0)).b*255);
+     // Only painted buildings and fences need a silhouette. The terrain and physical trees write depth.
+     float cover=0;
+     [branch] if(structure==1)
+     {
+      float seed=PDHash(id+float2(17.3,53.7)),storm;
+      float2 wind=PDSettlementWind(id,seed,storm);
+      cover=PDSettlementOpacity(PDSettlementEvaluate(PDStructurePixel(cell),wind,seed));
+     }
+     else if(structure==2)cover=PDFarmFence(PDStructurePixel(cell));
+     opacity*=1-saturate(_DetailWeight)*cover;
      clip(opacity-.001);
     }
     #endif

@@ -1,0 +1,468 @@
+using System;
+using System.Collections.Generic;
+using Orbis.Planet;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Orbis.Flat
+{
+    /// <summary>A road on the current ORBIS terrain. The same geographic polyline drives its traffic.</summary>
+    public sealed class TownMapRoad : IDisposable
+    {
+        const double EarthRadius = 1.0;
+        const float GroundProbeStep = .018f;
+        const int Left = 1, Centre = 2, Right = 4;
+        static readonly int ShapeId = Shader.PropertyToID("_RoadShape");
+
+        readonly WorldData world;
+        readonly double tileAngle;
+        readonly Leg[] legs;
+        readonly double length;
+        readonly PlanetLocation first;
+        readonly Row[] rows;
+        readonly Vector3[] vertices;
+        readonly byte[] groundMask, stripMask;
+        readonly bool[] dryJoin;
+        readonly List<int> indices;
+        readonly Mesh mesh;
+        readonly Material material;
+        readonly GameObject root;
+        readonly MeshRenderer renderer;
+        int terrainRevision, tileRevision;
+        FlatGeographicSurface groundSurvey;
+        FlatTerrainFacts groundFacts;
+        bool sampledLand, disposed;
+        int projectedRevision;
+        FlatScrollNavigator projectedChart;
+        Matrix4x4 projectedTransform;
+
+        public bool HasPath => legs.Length != 0;
+
+        public TownMapRoad(Transform parent, WorldData w, PlanetLocation[] geographicPath, float tileAngle,
+            float halfWidthInTiles = .019f, float? startHalfWidthInTiles = null, float? endHalfWidthInTiles = null)
+        {
+            world = w ?? throw new ArgumentNullException(nameof(w));
+            if (!FMath.Finite(tileAngle) || tileAngle <= 0f) throw new ArgumentOutOfRangeException(nameof(tileAngle));
+            if (!FMath.Finite(halfWidthInTiles) || halfWidthInTiles <= 0f) throw new ArgumentOutOfRangeException(nameof(halfWidthInTiles));
+            float startWidth = startHalfWidthInTiles ?? halfWidthInTiles, endWidth = endHalfWidthInTiles ?? halfWidthInTiles;
+            if (!FMath.Finite(startWidth) || startWidth <= 0f) throw new ArgumentOutOfRangeException(nameof(startHalfWidthInTiles));
+            if (!FMath.Finite(endWidth) || endWidth <= 0f) throw new ArgumentOutOfRangeException(nameof(endHalfWidthInTiles));
+            this.tileAngle = tileAngle;
+            first = geographicPath != null && geographicPath.Length > 0 ? geographicPath[0] : default;
+            var stops = new List<PlanetLocation>();
+            if (geographicPath != null)
+            {
+                for (int i = 0; i < geographicPath.Length; i++)
+                {
+                    var point = geographicPath[i];
+                    if (!Finite(point.Longitude) || !Finite(point.Latitude) || Math.Abs(point.Latitude) > Math.PI * .5 + 1e-12)
+                        throw new ArgumentException("Invalid longitude or latitude in road path.", nameof(geographicPath));
+                    if (stops.Count == 0 || new Leg(stops[stops.Count - 1], point, 0).Angle > 1e-10) stops.Add(point);
+                }
+            }
+            legs = PreparePath(stops, tileAngle * Math.Max(halfWidthInTiles, Math.Max(startWidth, endWidth)));
+            length = legs.Length == 0 ? 0 : legs[legs.Length - 1].End;
+            rows = BuildRows(legs, tileAngle, halfWidthInTiles, startWidth, endWidth);
+            groundMask = new byte[rows.Length];
+            stripMask = new byte[rows.Length];
+            dryJoin = new bool[rows.Length];
+            vertices = new Vector3[rows.Length * 3];
+            indices = new List<int>(rows.Length * 12);
+            if (!HasPath) return;
+
+            var shader = Resources.Load<Shader>("ORBIS/FlatWorld/TownMapRoad");
+            if (!shader) throw new InvalidOperationException("Missing ORBIS/FlatWorld/TownMapRoad shader.");
+            try
+            {
+                root = new GameObject("城际驿道", typeof(MeshFilter), typeof(MeshRenderer));
+                root.transform.SetParent(parent, false);
+                if (parent) root.layer = parent.gameObject.layer;
+                mesh = new Mesh { name = "Geographic cart road", hideFlags = HideFlags.DontSave };
+                if (vertices.Length > 65535) mesh.indexFormat = IndexFormat.UInt32;
+                mesh.MarkDynamic();
+                mesh.vertices = vertices;
+                var uv = new Vector2[vertices.Length];
+                var geographicUp = new Vector3[vertices.Length];
+                for (int i = 0; i < rows.Length; i++)
+                {
+                    var n = PlanetCoordinateSystem.SurfaceNormal(rows[i].Center);
+                    var radial = new Vector3((float)n.X, (float)n.Y, (float)n.Z);
+                    for (int side = 0; side < 3; side++)
+                    {
+                        uv[i * 3 + side] = new Vector2(side - 1, (float)(rows[i].Distance / tileAngle));
+                        geographicUp[i * 3 + side] = radial;
+                    }
+                }
+                mesh.uv = uv;
+                // Shader uses canonical geographic normals for the map's day/night terminator.
+                mesh.normals = geographicUp;
+                material = new Material(shader) { name = "Worn stone and gravel road", hideFlags = HideFlags.DontSave };
+                material.SetVector(ShapeId, new Vector4((float)(length / tileAngle), startWidth, endWidth, halfWidthInTiles));
+                root.GetComponent<MeshFilter>().sharedMesh = mesh;
+                renderer = root.GetComponent<MeshRenderer>();
+                renderer.sharedMaterial = material;
+                renderer.shadowCastingMode = ShadowCastingMode.Off;
+                renderer.lightProbeUsage = LightProbeUsage.Off;
+                renderer.reflectionProbeUsage = ReflectionProbeUsage.Off;
+                renderer.enabled = false;
+            }
+            catch { Dispose(); throw; }
+        }
+
+        /// <summary>Arc-length progress over the same bounded, rounded route that the road mesh uses.</summary>
+        public PlanetLocation At(float progress)
+        {
+            if (!HasPath || !(progress > 0f)) return first;
+            if (progress >= 1f) return legs[legs.Length - 1].B;
+            double target = progress * length;
+            int lo = 0, hi = legs.Length - 1;
+            while (lo < hi)
+            {
+                int mid = lo + (hi - lo) / 2;
+                if (legs[mid].End < target) lo = mid + 1; else hi = mid;
+            }
+            var leg = legs[lo];
+            return leg.At((target - leg.Start) / leg.Angle);
+        }
+
+        /// <summary>Every centreline span, including both settlement approaches, has surveyed ground or a river bridge.</summary>
+        public bool HasContinuousGround()
+        {
+            if (disposed || !HasPath) return false;
+            RefreshGroundMask();
+            // Each join checks both of its endpoints and the geographic arc between them.
+            for (int i = 1; i < dryJoin.Length; i++)
+                if (!dryJoin[i]) return false;
+            return true;
+        }
+
+        static bool Finite(double v) => !double.IsNaN(v) && !double.IsInfinity(v);
+        static PlanetVector Cross(PlanetVector a, PlanetVector b) =>
+            new PlanetVector(a.Y*b.Z-a.Z*b.Y, a.Z*b.X-a.X*b.Z, a.X*b.Y-a.Y*b.X);
+        static double Magnitude(PlanetVector v) => Math.Sqrt(PlanetVector.Dot(v, v));
+        static PlanetVector Unit(PlanetVector v) => v * (1.0 / Math.Max(1e-15, Magnitude(v)));
+        static PlanetLocation Location(PlanetVector v) =>
+            new PlanetLocation(Math.Atan2(v.X, v.Z), Math.Atan2(v.Y, Math.Sqrt(v.X*v.X + v.Z*v.Z)));
+
+        readonly struct Leg
+        {
+            public readonly PlanetLocation A, B;
+            public readonly double Angle, Start;
+            public double End => Start + Angle;
+            readonly PlanetVector origin, tangent;
+
+            public Leg(PlanetLocation a, PlanetLocation b, double start)
+            {
+                A = a; B = b; Start = start;
+                origin = PlanetCoordinateSystem.SurfaceNormal(a);
+                var end = PlanetCoordinateSystem.SurfaceNormal(b);
+                double dot = PlanetVector.Dot(origin, end);
+                var perp = Cross(origin, end);
+                double sin = Magnitude(perp);
+                Angle = Math.Atan2(sin, dot);
+                // Exact antipodes have no preferred great circle. The local east axis is stable at both poles.
+                tangent = sin > 1e-14 ? Unit(Cross(perp, origin)) :
+                    PlanetCoordinateSystem.LocalFrame(a, default, EarthRadius).East;
+            }
+            public PlanetLocation At(double t)
+            {
+                if (t <= 0) return A;
+                if (t >= 1) return B;
+                double angle = Angle * t;
+                var p = Location(origin * Math.Cos(angle) + tangent * Math.Sin(angle));
+                p.Altitude = A.Altitude + (B.Altitude - A.Altitude) * t;
+                return p;
+            }
+        }
+
+        struct Row
+        {
+            public PlanetLocation Center, LeftEdge, RightEdge;
+            public double Distance;
+        }
+
+        Leg[] PreparePath(List<PlanetLocation> stops, double halfWidth)
+        {
+            if (stops.Count < 2) return Array.Empty<Leg>();
+            var points = new List<PlanetLocation> { stops[0] };
+            for (int i = 1; i + 1 < stops.Count; i++)
+            {
+                var incoming = new Leg(stops[i - 1], stops[i], 0);
+                var outgoing = new Leg(stops[i], stops[i + 1], 0);
+                var startNormal = PlanetCoordinateSystem.SurfaceNormal(incoming.A);
+                var pivot = PlanetCoordinateSystem.SurfaceNormal(incoming.B);
+                var endNormal = PlanetCoordinateSystem.SurfaceNormal(outgoing.B);
+                double cosine = PlanetVector.Dot(Unit(Cross(startNormal, pivot)), Unit(Cross(pivot, endNormal)));
+                int tile = TileAt(stops[i]);
+                // A gate can sit a few metres down the outgoing edge. Visiting the cell centre first
+                // produces a short U-turn with its two road shoulders crossing at the entrance.
+                bool head = i == 1 && incoming.Angle < Math.Min(.43 * tileAngle, outgoing.Angle * .48);
+                bool tail = i == stops.Count - 2 && outgoing.Angle < Math.Min(.43 * tileAngle, incoming.Angle * .48);
+                if (cosine < .55 && (head || tail))
+                {
+                    var a = head ? incoming.A : incoming.At(1 - Math.Min(.38 * incoming.Angle, .38 * tileAngle) / incoming.Angle);
+                    var b = tail ? outgoing.B : outgoing.At(Math.Min(.38 * outgoing.Angle, .38 * tileAngle) / outgoing.Angle);
+                    if (ClearSpan(new Leg(a, stops[i], 0), tile, 0) && ClearSpan(new Leg(stops[i], b, 0), tile, 0) &&
+                        ClearSpan(new Leg(a, b, 0), tile, halfWidth))
+                    {
+                        points.Add(head ? b : a);
+                        continue;
+                    }
+                }
+                if (cosine < .985 && cosine > -.93)
+                {
+                    double trim = Math.Min(.32 * tileAngle, .36 * Math.Min(incoming.Angle, outgoing.Angle));
+                    bool rounded = false;
+                    for (int attempt = 0; attempt < 2 && !rounded; attempt++, trim *= .5)
+                    {
+                        var a = incoming.At(1 - trim / incoming.Angle);
+                        var b = outgoing.At(trim / outgoing.Angle);
+                        rounded = ClearSpan(new Leg(a, stops[i], 0), tile, 0) && ClearSpan(new Leg(stops[i], b, 0), tile, 0) &&
+                            TryCorner(points, a, stops[i], b, cosine, tile, halfWidth);
+                    }
+                    if (rounded) continue;
+                }
+                points.Add(stops[i]);
+            }
+            points.Add(stops[stops.Count - 1]);
+            var result = new List<Leg>(points.Count - 1);
+            double distance = 0;
+            for (int i = 1; i < points.Count; i++)
+            {
+                var leg = new Leg(points[i - 1], points[i], distance);
+                if (leg.Angle <= 1e-10) continue;
+                result.Add(leg);
+                distance = leg.End;
+            }
+            return result.ToArray();
+        }
+
+        bool TryCorner(List<PlanetLocation> points, PlanetLocation entry, PlanetLocation bend, PlanetLocation exit,
+            double cosine, int tile, double halfWidth)
+        {
+            // A short quadratic lies wholly inside the corner's original A* tile. If its full
+            // width touches a surveyed bank or the tile boundary, retain the original path.
+            int count = Math.Max(3, (int)Math.Ceiling(Math.Acos(Math.Max(-1, Math.Min(1, cosine))) / (Math.PI / 18)));
+            var a = PlanetCoordinateSystem.SurfaceNormal(entry);
+            var b = PlanetCoordinateSystem.SurfaceNormal(bend);
+            var c = PlanetCoordinateSystem.SurfaceNormal(exit);
+            int original = points.Count;
+            points.Add(entry);
+            for (int j = 1; j <= count; j++)
+            {
+                double t = (double)j / count, s = 1 - t;
+                var p = j == count ? exit : Location(a * (s*s) + b * (2*s*t) + c * (t*t));
+                p.Altitude = entry.Altitude*s*s + bend.Altitude*2*s*t + exit.Altitude*t*t;
+                if (!ClearSpan(new Leg(points[points.Count - 1], p, 0), tile, halfWidth))
+                {
+                    points.RemoveRange(original, points.Count - original);
+                    return false;
+                }
+                points.Add(p);
+            }
+            return true;
+        }
+
+        static double Smooth01(double ratio)
+        {
+            double t = Math.Max(0, Math.Min(1, ratio));
+            return t * t * (3 - 2 * t);
+        }
+
+        static Row[] BuildRows(Leg[] path, double tile, double halfWidthInTiles, double startWidth, double endWidth)
+        {
+            if (path.Length == 0) return Array.Empty<Row>();
+            var result = new List<Row> { new Row { Center = path[0].A } };
+            foreach (var leg in path)
+            {
+                int steps = Math.Max(1, (int)Math.Ceiling(leg.Angle / (tile * .16)));
+                for (int j = 1; j <= steps; j++)
+                {
+                    double t = (double)j / steps;
+                    result.Add(new Row { Center = leg.At(t), Distance = leg.Start + leg.Angle * t });
+                }
+            }
+            var rows = result.ToArray();
+            double length = path[path.Length - 1].End, taper = Math.Min(.38 * tile, length * .45);
+            var normals = new PlanetVector[rows.Length];
+            for (int i = 0; i < rows.Length; i++) normals[i] = PlanetCoordinateSystem.SurfaceNormal(rows[i].Center);
+            for (int i = 0; i < rows.Length; i++)
+            {
+                var center = normals[i];
+                var before = i == 0 ? default : Unit(Cross(normals[i - 1], center));
+                var after = i + 1 == rows.Length ? before : Unit(Cross(center, normals[i + 1]));
+                if (i == 0) before = after;
+                var sum = before + after;
+                var across = Magnitude(sum) > 1e-7 ? Unit(sum) : after;
+                double width = halfWidthInTiles + (startWidth - halfWidthInTiles) * (1 - Smooth01(rows[i].Distance / taper))
+                    + (endWidth - halfWidthInTiles) * (1 - Smooth01((length - rows[i].Distance) / taper));
+                // A true reversal that could not be shortened safely pinches here instead of flipping the ribbon.
+                double half = PlanetVector.Dot(before, after) < -.93 ? 0 : tile * width / Math.Max(.70, PlanetVector.Dot(across, after));
+                var middle = center * Math.Cos(half);
+                var offset = across * Math.Sin(half);
+                rows[i].LeftEdge = Location(middle + offset);
+                rows[i].RightEdge = Location(middle - offset);
+            }
+            return rows;
+        }
+
+        int TileAt(PlanetLocation p)
+        {
+            double x = PlanetCoordinateSystem.MapU(p) * world.Width;
+            double y = Math.Min(world.Height - 1e-8, PlanetCoordinateSystem.MapV(p) * world.Height);
+            return FlatScrollMath.Tile(x, y, world.Width, world.Height);
+        }
+
+        bool IsRoadGround(PlanetLocation p, int requiredTile = -1)
+        {
+            double x = PlanetCoordinateSystem.MapU(p) * world.Width;
+            double y = Math.Min(world.Height - 1e-8, PlanetCoordinateSystem.MapV(p) * world.Height);
+            int tile = FlatScrollMath.Tile(x, y, world.Width, world.Height);
+            if (tile < 0 || (requiredTile >= 0 && tile != requiredTile)) return false;
+            var point = new FlatSeaPoint(PlanetCoordinateSystem.NearestOffset(p.Longitude, PlanetCoordinateSystem.Tau) * (180 / Math.PI),
+                Math.Max(-90, Math.Min(90, p.Latitude * (180 / Math.PI))));
+            var kind = FlatGeographicSurface.WaterAt(world, point);
+            if (kind != WaterKind.Land && kind != WaterKind.River) return false;
+            if (world.Buildings[tile] == Structure.Bridge) return true;
+            var curves = world.Facts?.RiverCurves;
+            // Adjacent probes cover overlapping discs. A stream narrower than their spacing
+            // still intersects a probe's signed bank-distance margin.
+            return curves == null ? kind == WaterKind.Land : curves.SampleMap((float)x, (float)y).Distance > GroundProbeStep * .51f;
+        }
+
+        bool ClearSpan(Leg span, int requiredTile, double halfWidth)
+        {
+            int steps = Math.Max(1, (int)Math.Ceiling(span.Angle / (tileAngle * GroundProbeStep)));
+            var across = halfWidth > 0 ? Unit(Cross(PlanetCoordinateSystem.SurfaceNormal(span.A),
+                PlanetCoordinateSystem.SurfaceNormal(span.B))) * Math.Sin(halfWidth) : default;
+            double radius = Math.Cos(halfWidth);
+            for (int j = 0; j <= steps; j++)
+            {
+                var p = span.At((double)j / steps);
+                if (!IsRoadGround(p, requiredTile)) return false;
+                if (halfWidth <= 0) continue;
+                var middle = PlanetCoordinateSystem.SurfaceNormal(p) * radius;
+                if (!IsRoadGround(Location(middle + across), requiredTile) || !IsRoadGround(Location(middle - across), requiredTile)) return false;
+            }
+            return true;
+        }
+
+        void RefreshGroundMask()
+        {
+            if (sampledLand && terrainRevision == world.EffectiveTerrainRevision && tileRevision == world.TileRevision &&
+                ReferenceEquals(groundSurvey, world.GeographicSurface) && ReferenceEquals(groundFacts, world.Facts)) return;
+            terrainRevision = world.EffectiveTerrainRevision;
+            tileRevision = world.TileRevision;
+            groundSurvey = world.GeographicSurface;
+            groundFacts = world.Facts;
+            sampledLand = true;
+            projectedChart = null;
+            for (int i = 0; i < rows.Length; i++)
+            {
+                var row = rows[i];
+                int bits = 0;
+                if (IsRoadGround(row.Center))
+                {
+                    bits = Centre;
+                    if (IsRoadGround(row.LeftEdge)) bits |= Left;
+                    if (IsRoadGround(row.RightEdge)) bits |= Right;
+                }
+                groundMask[i] = (byte)bits;
+                dryJoin[i] = i > 0 && (bits & groundMask[i - 1] & Centre) != 0;
+                if (!dryJoin[i]) continue;
+                // A stream or surveyed shoreline can cross the road between two dry mesh samples.
+                var span = new Leg(rows[i - 1].Center, row.Center, 0);
+                dryJoin[i] = ClearSpan(span, -1, 0);
+            }
+        }
+
+        public void Refresh(FlatScrollNavigator nav)
+        {
+            if (disposed || !renderer) return;
+            if (!nav) { renderer.enabled = false; return; }
+            RefreshGroundMask();
+            FlatSkyRenderer.CopySurfaceLighting(nav.SurfaceMaterial,material);
+            var worldToLocal = root.transform.worldToLocalMatrix;
+            if (!nav.IsAtlas && projectedChart==nav && projectedRevision==nav.TownSurfaceRevision
+                && projectedTransform.Equals(worldToLocal))
+            {
+                renderer.enabled=indices.Count!=0;
+                return;
+            }
+            projectedChart=nav.IsAtlas?null:nav;
+            projectedRevision=nav.TownSurfaceRevision;
+            projectedTransform=worldToLocal;
+            float tile = (float)tileAngle;
+            float lift = Mathf.Clamp(tile * .0025f, 1.5e-6f, .00013f);
+            float maxHalf = tile * .85f;
+            bool positionsChanged = false, topologyChanged = false;
+            int previousMask = 0;
+            for (int i = 0; i < rows.Length; i++)
+            {
+                var row = rows[i];
+                int k = i * 3, mask = 0;
+                if ((groundMask[i] & Centre) != 0 && TryVertex(nav, row.Center, worldToLocal, lift, k + 1, ref positionsChanged))
+                {
+                    mask = Centre;
+                    if ((groundMask[i] & Left) != 0 && TryVertex(nav, row.LeftEdge, worldToLocal, lift, k, ref positionsChanged) &&
+                        (vertices[k] - vertices[k + 1]).sqrMagnitude <= maxHalf * maxHalf) mask |= Left;
+                    if ((groundMask[i] & Right) != 0 && TryVertex(nav, row.RightEdge, worldToLocal, lift, k + 2, ref positionsChanged) &&
+                        (vertices[k + 2] - vertices[k + 1]).sqrMagnitude <= maxHalf * maxHalf) mask |= Right;
+                }
+                int join = dryJoin[i] ? mask & previousMask : 0;
+                if ((join & Centre) != 0)
+                {
+                    // The Markley atlas can wrap a valid neighbor to another sheet. A strip must end at that cut.
+                    float maxJump = Mathf.Max(tile * 1.4f, (float)(row.Distance - rows[i - 1].Distance) * 7f);
+                    if ((vertices[k + 1] - vertices[k - 2]).sqrMagnitude > maxJump * maxJump) join = 0;
+                }
+                join = (join & Centre) == 0 ? 0 : join & (Left | Right);
+                if (stripMask[i] != join) { stripMask[i] = (byte)join; topologyChanged = true; }
+                previousMask = mask;
+            }
+            if (positionsChanged) mesh.SetVertices(vertices);
+            if (topologyChanged)
+            {
+                indices.Clear();
+                for (int i = 1; i < rows.Length; i++)
+                {
+                    int start = (i - 1) * 3;
+                    if ((stripMask[i] & Left) != 0) AddHalf(start);
+                    if ((stripMask[i] & Right) != 0) AddHalf(start + 1);
+                }
+                mesh.SetTriangles(indices, 0, false);
+            }
+            if (positionsChanged || topologyChanged) mesh.RecalculateBounds();
+            renderer.enabled = indices.Count != 0;
+        }
+
+        bool TryVertex(FlatScrollNavigator nav, PlanetLocation loc, Matrix4x4 inverse, float lift, int slot, ref bool changed)
+        {
+            if (!nav.TryTownSurface(loc, out var ground, out var orientation)) return false;
+            var p = inverse.MultiplyPoint3x4(ground + orientation * (Vector3.up * lift));
+            // Unity's approximate Vector3 == tolerance is larger than some close-up overlay motions.
+            if (!vertices[slot].Equals(p)) { vertices[slot] = p; changed = true; }
+            return true;
+        }
+
+        void AddHalf(int a)
+        {
+            indices.Add(a); indices.Add(a + 3); indices.Add(a + 1);
+            indices.Add(a + 1); indices.Add(a + 3); indices.Add(a + 4);
+        }
+
+        public void Dispose()
+        {
+            if (disposed) return;
+            disposed = true;
+            if (renderer) renderer.enabled = false;
+            Release(root); Release(mesh); Release(material);
+        }
+
+        static void Release(UnityEngine.Object obj)
+        {
+            if (!obj) return;
+            if (Application.isPlaying) UnityEngine.Object.Destroy(obj); else UnityEngine.Object.DestroyImmediate(obj);
+        }
+    }
+}

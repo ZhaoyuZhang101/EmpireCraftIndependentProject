@@ -5,6 +5,21 @@ namespace Orbis.Flat
     /// <summary>Low-frequency visual weather shared by globe and local map.</summary>
     public sealed class FlatSkyRenderer : MonoBehaviour
     {
+        static readonly int[] surfaceLightVectors=Array.ConvertAll(new[] { "_FlatSun","_OrbisNightParams","_OrbisMoon",
+            "_OrbisMoonColor","_OrbisNightSkyColor","_OrbisAirglowColor" },Shader.PropertyToID);
+        static readonly int[] surfaceLightFloats=Array.ConvertAll(new[] { "_FlatDayNight","_FlatNightAdaptation",
+            "_FlatCloudShadows","_SkyReady","_SkyClock","_FlatAtmosphere" },Shader.PropertyToID);
+        static readonly int surfaceSkyTexture=Shader.PropertyToID("_SkyTex");
+
+        // Map objects consume the camera's published sky, including the same cloud column and moon ephemeris.
+        internal static void CopySurfaceLighting(Material source,Material target)
+        {
+            if(!source||!target)return;
+            foreach(int id in surfaceLightVectors)target.SetVector(id,source.GetVector(id));
+            foreach(int id in surfaceLightFloats)target.SetFloat(id,source.GetFloat(id));
+            target.SetTexture(surfaceSkyTexture,source.GetTexture(surfaceSkyTexture));
+        }
+
         public RenderTexture Texture { get; private set; }
         public RenderTexture ColumnTexture { get; private set; }
         RenderTexture weatherBack, columnBack, columnStrip;

@@ -1,0 +1,34 @@
+.town-screen {
+    position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden;
+    color: rgb(246, 237, 216);
+}
+.town-status, .town-inspector, .town-city-pin, .town-party-pin, .town-person-pin { position: absolute; }
+.town-status, .town-inspector {
+    background-color: rgba(30, 37, 32, .92); border-left-width: 2px; border-left-color: rgb(216, 172, 99);
+    padding: 8px 13px; border-radius: 3px;
+}
+.town-status { left: 112px; top: 17%; }
+.town-context { color: rgb(226, 195, 143); font-size: 12px; }
+.town-title { color: rgb(255, 247, 224); font-size: 22px; -unity-font-style: bold; margin: 1px 0 2px 0; }
+.town-summary, .town-work { font-size: 13px; color: rgb(239, 224, 191); }
+.town-track { height: 3px; margin-top: 5px; background-color: rgb(81, 84, 69); }
+.town-fill { height: 3px; background-color: rgb(220, 173, 94); }
+.town-controls, .town-row { flex-direction: row; margin-top: 4px; }
+.town-row { justify-content: space-between; align-items: center; }
+.town-action {
+    color: rgb(244, 234, 210); background-color: rgba(54, 60, 49, .92);
+    border-color: rgb(117, 111, 88); border-width: 1px; border-radius: 2px;
+    font-size: 12px; padding: 2px 6px; margin: 3px 4px 1px 0;
+}
+.town-action:hover { background-color: rgb(81, 84, 65); }
+.town-city-pin, .town-party-pin, .town-person-pin {
+    -unity-text-align: middle-center; background-color: rgba(35, 43, 38, .88); border-radius: 3px; margin: 0;
+    padding: 1px 7px; white-space: nowrap;
+}
+.town-city-pin { translate: -50% -100%; color: rgb(255, 238, 195); font-size: 15px; -unity-font-style: bold;
+    border-bottom-width: 1px; border-bottom-color: rgb(201, 169, 105); }
+.town-party-pin { translate: -50% 0; font-size: 12px; color: rgb(241, 235, 214); }
+.town-person-pin { translate: -50% -100%; font-size: 13px; color: rgb(253, 226, 154); }
+.town-inspector { left: 112px; bottom: 24%; min-width: 175px; }
+.town-actor-title { font-size: 19px; -unity-font-style: bold; }
+.town-secondary { font-size: 12px; color: rgb(197, 204, 183); margin-top: 3px; }

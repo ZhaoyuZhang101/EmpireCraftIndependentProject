@@ -201,7 +201,7 @@ namespace Orbis.Flat
             y = Math.Min(world.Height - 1e-8, Math.Max(0, y));
         }
 
-        static bool GroundPoint(WorldData world, double x, double y)
+        public static bool GroundPoint(WorldData world, double x, double y)
         {
             Fold(world, ref x, ref y);
             int tile = FlatScrollMath.Tile(x, y, world.Width, world.Height);

@@ -2,6 +2,16 @@ Shader "ORBIS/FlatWorld/LocalSurface"
 {
  Properties
  {
+  [HideInInspector] _FlatDayNight ("Planetary day and night", Float) = 0
+  [HideInInspector] _FlatNightAdaptation ("Local dark adaptation", Float) = 0
+  [HideInInspector] _OrbisNightParams ("Night light settings", Vector) = (0,1,1,1)
+  [HideInInspector] _OrbisMoon ("Moon direction and brightness", Vector) = (0,1,0,0)
+  [HideInInspector] _OrbisMoonColor ("Moon colour and illuminated fraction", Vector) = (.90,.94,1,0)
+  [HideInInspector] _OrbisNightSkyColor ("Linear night sky colour", Vector) = (.040,.055,.080,0)
+  [HideInInspector] _OrbisAirglowColor ("Linear airglow colour", Vector) = (.014,.020,.028,0)
+  [HideInInspector] _FlatAtmosphere ("Atmosphere enabled", Float) = 0
+  [HideInInspector] _TownLightAtlas("Inhabited settlement lights",2D)="black"{}
+  [HideInInspector] _TownLightCatalog("Settlement catalogue ready",Float)=0
   [HideInInspector] _VegetationWindTex("Seasonal vegetation wind",2D)="black"{}
   [HideInInspector] _VegetationWindReady("Vegetation wind ready",Float)=0
   [HideInInspector] _VegetationWindBlend("Vegetation wind month blend",Float)=0
@@ -17,6 +27,8 @@ Shader "ORBIS/FlatWorld/LocalSurface"
   [HideInInspector] _ClimateYearHeat("Regional temperature anomaly",Vector)=(0,0,0,0)
   [HideInInspector] _ClimateYearRain("Regional rainfall anomaly",Vector)=(0,0,0,0)
   [HideInInspector] _ScrollRelief("Terrain relief view",Vector)=(0,0,.72,0)
+  [HideInInspector] _TownFootprint("Settlement radial and metres per radian",Vector)=(0,0,0,0)
+  [HideInInspector] _TownGroundPlot("Surveyed yard and street lengths",Vector)=(0,0,0,0)
   [HideInInspector] _FoldHeightTex("Geographic fold elevations",2D)="black"{}
   [HideInInspector] _FoldHeightWeight("Fold geometry filter",Float)=0
   [HideInInspector] _PlantHeightTex("Local terrain vertex heights",2D)="black"{}
@@ -130,6 +142,7 @@ Shader "ORBIS/FlatWorld/LocalSurface"
    #pragma target 3.0
    #include "UnityCG.cginc"
    #pragma multi_compile_local_fragment __ ORBIS_RIVER_RASTER ORBIS_RIVER_VECTORS ORBIS_PREVIEW ORBIS_DIAGNOSTIC
+   #pragma multi_compile_local_fragment __ ORBIS_INSTANCE_FOREST
    #define ORBIS_SURFACE_RIVER_VARIANTS 1
    #define ORBIS_USE_FRAG_CYCLONE_WIND 1
    #include "Water/FlatWater.cginc"

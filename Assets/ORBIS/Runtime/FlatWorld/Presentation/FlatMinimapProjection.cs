@@ -16,6 +16,8 @@ namespace Orbis.Flat
         readonly Matrix4x4 viewProjection;
         readonly Quaternion spin, inverseSpin;
         readonly float morph, radius, aspect, halfTan;
+        readonly bool obliqueTown;
+        readonly Vector2 townRaySlope, townCenter, townRight, townUp;
         internal bool IsFlatAtlas => localChart == null && morph >= 1;
 
         internal FlatMinimapProjection(Camera camera, WorldData world, FlatScrollNavigator localChart,
@@ -41,6 +43,21 @@ namespace Orbis.Flat
             viewProjection = camera.projectionMatrix * camera.worldToCameraMatrix;
             spin = Quaternion.AngleAxis(spinRadians * Mathf.Rad2Deg, Vector3.up);
             inverseSpin = Quaternion.Inverse(spin);
+            obliqueTown = localChart != null && localChart.ObliqueTownMap;
+            townRaySlope = townCenter = townRight = townUp = Vector2.zero;
+            if (obliqueTown)
+            {
+                Vector3 ray = camera.transform.forward;
+                townRaySlope = new Vector2(Vector3.Dot(ray, east), Vector3.Dot(ray, north)) / Vector3.Dot(ray, normal);
+                townCenter = IntersectBasePlane(eye - normal, east, north, normal, townRaySlope);
+                townRight = IntersectBasePlane(right * halfSize.x, east, north, normal, townRaySlope);
+                townUp = IntersectBasePlane(up * halfSize.y, east, north, normal, townRaySlope);
+            }
+        }
+
+        static Vector2 IntersectBasePlane(Vector3 offset, Vector3 east, Vector3 north, Vector3 normal, Vector2 slope)
+        {
+            return new Vector2(Vector3.Dot(offset, east), Vector3.Dot(offset, north)) - slope * Vector3.Dot(offset, normal);
         }
 
         static Vector2 GeographicUV(PlanetVector direction)
@@ -84,10 +101,12 @@ namespace Orbis.Flat
             Vector2 point = projected;
             // Undo the same small relief displacement that shifts shorelines and peaks on
             // the detailed map. The footprint only needs sub-minimap-pixel accuracy.
-            for (int i = 0; relief.x > 0 && i < 3; i++)
+            for (int i = 0; relief.x > 0 && i < (obliqueTown ? 5 : 3); i++)
             {
-                float height = (Height(GeographicUV(Direction(point))) - relief.y) * relief.w;
-                Vector2 next = projected * (1 - height / FlatGlobeGeometry.ReliefCameraHeight) - Vector2.up * (height * relief.z);
+                float raw = Height(GeographicUV(Direction(point)));
+                float height = (raw - relief.y) * relief.w;
+                Vector2 atHeight = obliqueTown ? projected + townRaySlope * (raw * relief.w) : projected;
+                Vector2 next = atHeight * (1 - height / FlatGlobeGeometry.ReliefCameraHeight) - Vector2.up * (height * relief.z);
                 if ((next - point).sqrMagnitude < 1e-12f) break;
                 point = next;
             }
@@ -139,6 +158,7 @@ namespace Orbis.Flat
         internal Vector2 Sample(Vector2 ndc)
         {
             if (morph <= 0) return GlobeUV(ndc);
+            if (obliqueTown) return FlatUV(townCenter + townRight * ndc.x + townUp * ndc.y);
             var point = Vector2.Scale(ndc, halfSize);
             return morph >= 1 ? FlatUV(point) : FoldUV(ndc, point);
         }

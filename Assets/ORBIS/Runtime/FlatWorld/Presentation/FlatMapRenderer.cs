@@ -13,6 +13,7 @@ namespace Orbis.Flat
         public Texture2D DisplayTexture { get; private set; }
         public Texture2D OwnerTexture { get; private set; }
         public Texture2D InfoTexture { get; private set; }
+        public TownOrbitalLights TownLights { get; private set; }
         public Texture2D HydroTexture { get; private set; }
         public Texture2D MixingTexture { get; private set; }
         public Texture2D GeometryTexture { get; private set; }
@@ -124,6 +125,8 @@ namespace Orbis.Flat
             // its built-in scale: 12 tiles, 1200 m, from 50 m per tile). 0 turns it off.
             Shader.SetGlobalFloat("_ErosionDetail",1);
             Material=new Material(shader);Material.SetTexture("_MainTex",DisplayTexture);Material.SetTexture("_OwnerTex",OwnerTexture);Material.SetTexture("_InfoTex",InfoTexture);Material.SetVector("_MapSize",new Vector4(world.Width,world.Height,1f/world.Width,1f/world.Height));
+            TownLights=new TownOrbitalLights(world);
+            TownLights.Apply(Material);
             HydroTexture=MakeData(world.Width,world.Height,"Depth / downhill flow / river width",true);
             MixingTexture=MakeData(world.Width,world.Height,"River meander / sediment / freshwater / links",true);
             GeometryTexture=MakeData(world.Width,world.Height,"Metres / sediment material / soil wetness",true);
@@ -186,6 +189,7 @@ namespace Orbis.Flat
         }
         public void Configure(bool grid,float pixelsPerTile,float flowClock=0f)
         {
+            TownLights?.RefreshGround();
             circulationClock=flowClock;
             Material.SetFloat("_Grid",grid?1:0);Material.SetFloat("_PixelsPerTile",pixelsPerTile);
             SetVegetationDay(World.Day);
@@ -547,6 +551,7 @@ namespace Orbis.Flat
         }
         void OnDestroy()
         {
+            TownLights?.Dispose();
             FoldHeights?.Dispose();
             earthRelief?.Dispose();
             riverAtlas?.Dispose();

@@ -75,6 +75,7 @@ namespace Orbis.Flat
                 if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
                 Directory.CreateDirectory(tmp);
                 solarClock.Flush(simulationStep);
+                townDemo?.CaptureWork();
                 FlatSave.WriteAtomic(Path.Combine(tmp, "world.orbis"), World);
                 byte[] core = null;
                 if (w != null) { try { core = EmpireCoreDriver.EncodeCore(w); } catch (Exception e) { Debug.LogException(e); } }

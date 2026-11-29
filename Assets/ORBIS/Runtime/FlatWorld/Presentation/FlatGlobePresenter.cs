@@ -16,6 +16,7 @@ namespace Orbis.Flat
             viewCamera=target;maps=renderer;
             Snapshot=OrbisWorld.CreateFlatPresentation(world);
             View=gameObject.AddComponent<OrbisPlanetView>();View.Initialize(Snapshot,viewCamera,null,null,scrollPresentation);View.showRivers=false;
+            maps.TownLights?.Apply(View.SurfaceMaterial);
             View.SurfaceMaterial.SetFloat("_FlatWorldReady",1);View.SurfaceMaterial.SetTexture("_FlatTerrain",maps.TerrainTexture);View.SurfaceMaterial.SetTexture("_FlatDisplay",maps.DisplayTexture);View.SurfaceMaterial.SetTexture("_FlatOwners",maps.OwnerTexture);View.SurfaceMaterial.SetTexture("_FlatInfo",maps.InfoTexture);
             View.SurfaceMaterial.SetFloat("_FlatDiagnosticDisplay",maps.VisibleLayer>=MapLayer.SurfaceWinds?1:0);
             View.SurfaceMaterial.SetFloat("_RiverGlobeNarrowing",FlatRiverCurves.GlobeWidthReduction(world.Preset,0));

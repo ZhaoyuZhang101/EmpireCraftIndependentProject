@@ -3,6 +3,7 @@
    float _RiverTint;
    float _SmoothOwnerReady;
    float4 _SelectedPoint;
+   #include "TownOrbitalLights.cginc"
    // Invert the local UV-to-screen differential so the marker stays the same
    // screen size on the globe, on oblique atlas copies and across the date line.
    float FlatPointInk(float2 uv)
@@ -20,6 +21,7 @@
    #endif
    #include "FlatErosionDetail.cginc"
 #ifdef ORBIS_LOCAL_SURFACE
+   #include "TownGroundDetail.cginc"
    float4 _LocalFocus,_LocalEditFootprint;
    float FlatFocusCorners(float2 pixels,float radius)
    {
@@ -56,6 +58,7 @@
     float2 cell=float2(frac(uv.x),clamp(uv.y,0,1-_MapSize.w*.0001))*_MapSize.xy;
     float2 colorUV=lerp((floor(cell)+.5)*_MapSize.zw,FlatBlendUV(cell),_SmoothTerrain*naturalView);
     float3 colour=tex2D(_MainTex,colorUV).rgb;
+    float townPreviewWater=1;
     if(naturalView>.5 && _FieldReady>.5)
     {
      // Reconstruct smooth shorelines, continuous bathymetry and lightweight relief so
@@ -68,6 +71,7 @@
      float lake=FlatEarthLake(uv,kind,chart,field.g);
      float aa=FlatEarthShoreAA(uv,clamp(.65/max(1,_PixelsPerTile),.008,.28),chart);
      float wet=smoothstep(-aa,aa,field.g);
+     townPreviewWater=wet;
      float wetSupport;
      float4 areaOptics=FlatAreaWaterOptics(cell,_InfoTex,float4(max(.15,field.b),0,0,kind),wetSupport);
      float depth=max(0,lerp(max(0,field.b),areaOptics.r,saturate(wetSupport)));
@@ -83,6 +87,9 @@
      float3 lakeColor=lerp(float3(.28,.58,.64),float3(.14,.40,.52),smoothstep(4,140,depth));
      float3 localSun=FlatGeographicLight(uv,normalize(_FlatSun+float3(0,1e-7,0)));
      float3 reliefLight=lerp(normalize(float3(-.45,.60,.75)),localSun,_FlatDayNight*smoothstep(0,.16,localSun.z));
+     #ifdef ORBIS_LOCAL_SURFACE
+     colour=TownStreetVerge(colour,LocalDirection(i.uv),_PixelsPerTile,wet);
+     #endif
      colour*=lerp(FlatGradientRelief(gradient,reliefLight),1,wet);
      colour=lerp(colour,FlatColor(lerp(sea,lakeColor,inland)),wet);
     }
@@ -98,7 +105,22 @@
      float ink=FlatPresentationSample(_RiverOverview,uv,lod).r;
      colour=lerp(colour,FlatColor(float3(.15,.40,.56)),ink);
     }
-    if(naturalView>.5)colour*=FlatDayLight(FlatRadial(uv),uv);
+    if(naturalView>.5)
+    {
+     float3 radial=FlatRadial(uv);
+     colour*=FlatDayLight(radial,uv);
+     if(_TownLightCatalog>.5 && _FlatNightLights>.001)
+     {
+      float facing=1;
+      #ifdef ORBIS_SCROLL_SURFACE
+      float3 ray=normalize(_WorldSpaceCameraPos-i.world.xyz/max(1e-6,i.world.w));
+      float s=sin(_ScrollSpin),c=cos(_ScrollSpin);
+      facing=lerp(dot(radial,float3(c*ray.x-s*ray.z,ray.y,-s*ray.x-c*ray.z)),1,_ScrollMorph);
+      #endif
+      colour+=TownNightEmission(uv,(floor(cell)+.5)*_MapSize.zw,_PixelsPerTile,0,
+          (1-FlatDayWeight(radial))*_FlatNightLights,townPreviewWater,facing,FlatCloudColumn(uv).rg,_FlatClouds*_SkyReady);
+     }
+    }
     colour=lerp(colour,FlatColor(float3(1,.91,.61)),FlatPointInk(uv));
     #ifdef UNITY_COLORSPACE_GAMMA
     colour=GammaToLinearSpace(max(0,colour));
@@ -205,6 +227,7 @@
     float snowSurface=snowCover;
     float3 localSun=FlatGeographicLight(i.uv,normalize(_FlatSun+float3(0,1e-7,0)));
     float3 surfaceView=float3(0,0,1);
+    float townSurfaceFacing=1;
     #ifdef ORBIS_SCROLL_SURFACE
     // Transport the eye through the same sphere/plane rotation as the terrain.
     float3 world=i.world.xyz/max(1e-6,i.world.w);
@@ -218,6 +241,7 @@
     planeView=normalize(lerp(planeView,reliefView,_ScrollRelief.x));
     planeView.xy=chartRightGeographic*planeView.x+chartUpGeographic*planeView.y;
     surfaceView=lerp(sphereView,planeView,_ScrollMorph);
+    townSurfaceFacing=surfaceView.z;
     surfaceView=normalize(float3(surfaceView.xy,max(.02,surfaceView.z)));
     #endif
     float4 substrate=float4(0,0,0,geo.b);
@@ -251,6 +275,9 @@
      float4 landField=field;landField.r=landBed;
      col=FlatTerrainFine(col,cell,_PixelsPerTile*(1-step(.999,baseWaterMask)),terrainGradient,landField,substrate.xy,surfaceWetness,rockWeathering,terrainLight);
      if(_DetailWeight>0)col=lerp(col,PixelGround(col,cell,landField,baseWaterMask,terrainGradient,FlatEcologyData(uv,info),rockWeathering,plantView,river.r),_DetailWeight);
+     #ifdef ORBIS_LOCAL_SURFACE
+     col=TownStreetVerge(col,LocalDirection(chartCoordinate),_PixelsPerTile,waterMask);
+     #endif
     }
     if(_DrawHeight>.5)
     {
@@ -385,7 +412,7 @@
       else if(structure<2.5)mark=(1-step(.34,q.x))*(1-step(.30,q.y))*step(.45,frac((structureOffset.y+.5)*5));
       else if(structure<3.5)mark=1-step(.075,q.x);
       else mark=(1-step(.16,q.x))*(1-step(.42,q.y));
-      col=lerp(col,FlatColor(structure<1.5?float3(.96,.83,.53):float3(.73,.66,.46)),mark*.9*(1-_DetailWeight));
+      col=lerp(col,FlatColor(structure<1.5?float3(.96,.83,.53):float3(.73,.66,.46))*illumination,mark*.9*(1-_DetailWeight));
      }
      // Each prop quantizes in its latitude-corrected art frame. Quantizing the
      // geographic receiver first discards most crown rows near the poles.
@@ -394,11 +421,13 @@
       // Snow lies under branches and buildings. Frozen water hides aquatic life.
       float permanentIce=max(polarIce,landSnow*snowSurface/max(.00001,snowCover));
       col=lerp(col,PixelAmbientLife(col,cell,field,waterMask,info,illumination),_DetailWeight*(1-max(permanentIce,lakeIce)));
-      col=lerp(col,PixelProps(col,cell,field,waterMask,structure,illumination,plantView),_DetailWeight*(1-permanentIce));
+      float propWeight=_DetailWeight*(1-permanentIce);
+      if(propWeight>.0001)col=lerp(col,PixelProps(col,cell,field,waterMask,structure,illumination,plantView),propWeight);
      }
      float night=1-FlatDayWeight(FlatRadial(i.uv));
      float town=1-step(.5,abs(structure-1));
-     col+=town*exp(-dot(structureOffset,structureOffset)*14)*night*_FlatNightLights*FlatColor(float3(.82,.42,.13))*.75;
+     col+=TownNightEmission(i.uv,uv,_PixelsPerTile,town*exp(-dot(structureOffset,structureOffset)*14)*.75,
+         night*_FlatNightLights,waterMask,townSurfaceFacing,cloud.rg,_FlatClouds*_SkyReady);
      col=lerp(col,FlatSkyComposite(col,i.uv,cloud,_PixelsPerTile,weather,illumination),skyWeight);
     }
 #endif

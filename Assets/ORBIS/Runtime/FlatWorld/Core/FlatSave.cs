@@ -15,10 +15,11 @@ namespace Orbis.Flat
         // Same records as V4; only newly generated Earth maps adopt the strait beds.
         public const int StraitEarthVersion=5;
         public const int GlobalStraitEarthVersion=6;
+        const int TownEconomyVersion=7;
         const int TileRecordBytes=34+12*2*sizeof(float);
         const int MaxTiles=WorldData.MaxWidth*(WorldData.MaxWidth/2);
         // Grid data plus bounded header, nation names, wildlife and cyclone records.
-        public const int MaxFileBytes=MaxTiles*TileRecordBytes+MaxTiles/WorldData.TilesPerZone*sizeof(int)+64*1024;
+        public const int MaxFileBytes=MaxTiles*TileRecordBytes+MaxTiles/WorldData.TilesPerZone*sizeof(int)+64*1024+FlatTownStores.MaxBytes;
         const string Magic="ORBIS-FLAT-01";
         const int DigestBytes=32;
         const int WorldHeaderBytes=5*sizeof(int)+sizeof(byte)+2*sizeof(double);
@@ -74,11 +75,13 @@ namespace Orbis.Flat
                 +w.Count*TileRecordBytes+w.ZoneCount*sizeof(int)+sizeof(byte)+sizeof(int)+w.Wildlife.Count*WildlifeRecordBytes;
             foreach(var n in w.Nations)size+=NationRecordBytes+Encoding.UTF8.GetByteCount(n.Name);
             if(w.Cyclones!=null)size+=CycloneStateBytes;
+            var towns=FlatTownStores.Capture(w);
+            if(towns!=null)size=checked(size+sizeof(byte)*2+sizeof(int)+towns.Length);
             var file=new byte[size];
-            using(var stream=new MemoryStream(file,true))Write(stream,w);
+            using(var stream=new MemoryStream(file,true))Write(stream,w,towns);
             return file;
         }
-        static void Write(Stream stream,WorldData w)
+        static void Write(Stream stream,WorldData w,byte[] towns)
         {
             // Reserve the shared envelope and hash the completed payload in place.
             int payloadOffset=Magic.Length+sizeof(int)+DigestBytes;
@@ -86,7 +89,9 @@ namespace Orbis.Flat
             using(var b=new BinaryWriter(stream,Encoding.UTF8,true))
             {
                 int version=w.UsesGlobalStraits?GlobalStraitEarthVersion:w.UsesSurveyedStraits?StraitEarthVersion:w.UsesSurveyedLakeBeds?SurveyedEarthVersion:Version;
-                b.Write(version);b.Write(w.Width);b.Write(w.Height);StringWrite(b,w.Seed,512);b.Write((byte)w.Preset);b.Write(w.Day);b.Write(w.ExpansionRemainder);
+                b.Write(towns==null?version:TownEconomyVersion);
+                if(towns!=null)b.Write((byte)version);
+                b.Write(w.Width);b.Write(w.Height);StringWrite(b,w.Seed,512);b.Write((byte)w.Preset);b.Write(w.Day);b.Write(w.ExpansionRemainder);
                 b.Write(w.Nations.Count);
                 foreach(var n in w.Nations){StringWrite(b,n.Name,256);b.Write(n.Capital);b.Write(n.Color);b.Write(n.Food);b.Write(n.Refuges);b.Write(n.ExpansionClock);}
                 for(int i=0;i<w.Count;i++)
@@ -103,6 +108,7 @@ namespace Orbis.Flat
                     b.Write(a.X);b.Write(a.Y);b.Write(a.Hunger);b.Write(a.Fatigue);b.Write(a.Facing);b.Write(a.AnimationTime);b.Write(a.MoveSpeed);b.Write(a.RandomState);
                 }
                 var cyclones = w.Cyclones;
+                if(towns!=null)b.Write(cyclones!=null);
                 if (cyclones != null)
                 {
                     b.Write(cyclones.StepIndex);
@@ -111,6 +117,7 @@ namespace Orbis.Flat
                     WriteCycloneTrack(b, cyclones.PreviousNorth);
                     WriteCycloneTrack(b, cyclones.PreviousSouth);
                 }
+                if(towns!=null){b.Write(towns.Length);b.Write(towns);}
                 b.Flush();
                 int payloadSize=checked((int)stream.Position-payloadOffset);
                 Check(stream.Position==stream.Length&&stream.Length<=MaxFileBytes,"Unexpected save length.");
@@ -142,7 +149,10 @@ namespace Orbis.Flat
         }
         static WorldData ReadPayload(BinaryReader b)
         {
-            int version=b.ReadInt32();Check(version>=1&&version<=GlobalStraitEarthVersion,"Unsupported save version.");int width=b.ReadInt32(),height=b.ReadInt32();string seed=StringRead(b,512);var preset=(TerrainPreset)b.ReadByte();
+            int format=b.ReadInt32();
+            bool towns=format==TownEconomyVersion;
+            int version=towns?b.ReadByte():format;
+            Check(version>=(towns?Version:1)&&version<=GlobalStraitEarthVersion,"Unsupported save version.");int width=b.ReadInt32(),height=b.ReadInt32();string seed=StringRead(b,512);var preset=(TerrainPreset)b.ReadByte();
             Check(version<SurveyedEarthVersion||preset==TerrainPreset.Earth,"A surveyed Earth save requires the Earth preset.");
             Check(WorldData.SupportsDimensions(width,height),"Invalid world dimensions.");
             int countTiles=width*height;
@@ -171,14 +181,20 @@ namespace Orbis.Flat
             }
             // V3 appends one fixed-size state once the world simulation has initialized it.
             // A zero-length tail also distinguishes an untouched world from four inactive tracks.
-            if (version >= 3 && b.BaseStream.Position < b.BaseStream.Length)
+            if (towns ? b.ReadBoolean() : version >= 3 && b.BaseStream.Position < b.BaseStream.Length)
             {
-                Check(b.BaseStream.Length - b.BaseStream.Position == CycloneStateBytes, "Invalid cyclone state length.");
+                Check(towns || b.BaseStream.Length - b.BaseStream.Position == CycloneStateBytes, "Invalid cyclone state length.");
                 w.Cyclones = new FlatCycloneWeather
                 {
                     StepIndex = b.ReadInt64(), North = ReadCycloneTrack(b), South = ReadCycloneTrack(b),
                     PreviousNorth = ReadCycloneTrack(b), PreviousSouth = ReadCycloneTrack(b)
                 };
+            }
+            if(towns)
+            {
+                int length=b.ReadInt32();
+                Check(length>0&&length<=FlatTownStores.MaxBytes&&length==b.BaseStream.Length-b.BaseStream.Position,"Invalid town data length.");
+                w.PendingTownStores=b.ReadBytes(length);
             }
             Check(b.BaseStream.Position==b.BaseStream.Length,"Trailing data is not permitted.");Validate(w);
             w.Moisture=FlatMoisture.Build(w,System.Threading.CancellationToken.None);
@@ -249,7 +265,7 @@ namespace Orbis.Flat
             try
             {
                 using(var stream=new FileStream(temp,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,128*1024))
-                    Write(stream,world);
+                    Write(stream,world,FlatTownStores.Capture(world));
                 if(File.Exists(path))
                 {
                     try{File.Replace(temp,path,backup);return;}

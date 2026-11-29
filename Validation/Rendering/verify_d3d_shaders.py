@@ -76,10 +76,37 @@ SHADERS = [
     "Assets/ORBIS/Editor/GroundCoverProbe.shader",
     "Assets/ORBIS/Editor/VegetationDiversityProbe.shader",
     "Assets/ORBIS/Editor/AmbientLifeProbe.shader",
+    "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/TownGroundShadow.shader",
+    "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/RegionalRoof.shader",
 ]
 
 
+def verify_surface_light_properties():
+    # A runtime SetVector can mask an undeclared ShaderLab property until a fresh
+    # or pooled material is queried. These are the values CopySurfaceLighting reads.
+    vectors = "_FlatSun _OrbisNightParams _OrbisMoon _OrbisMoonColor _OrbisNightSkyColor _OrbisAirglowColor"
+    scalars = "_FlatDayNight _FlatNightAdaptation _FlatCloudShadows _SkyReady _SkyClock _FlatAtmosphere"
+    required = {name: "Vector" for name in vectors.split()}
+    required.update({name: "Float" for name in scalars.split()})
+    required["_SkyTex"] = "2D"
+    shaders = (
+        "FlatWorld/FlatMap", "FlatWorld/LocalSurface", "FlatWorld/ScrollSurface",
+        "FlatWorld/PhysicalTrees", "FlatWorld/TownMapRoad", "FlatWorld/WildlifeModels",
+        "FlatWorld/WildlifeActors", "CivilizationDemo/TownArchitecture",
+        "CivilizationDemo/Han/HanPixel", "CivilizationDemo/RegionalRoof", "CivilizationDemo/TownGroundShadow",
+    )
+    for name in shaders:
+        path = ROOT / "Assets/ORBIS/Resources/ORBIS" / (name + ".shader")
+        block = path.read_text(encoding="utf-8-sig").split("SubShader", 1)[0]
+        declarations = dict(re.findall(r'\b(_\w+)\s*\(\s*"[^"]*"\s*,\s*(\w+)', block))
+        for prop, kind in required.items():
+            if declarations.get(prop) != kind:
+                raise ValueError(f"{name} needs ShaderLab {kind} property {prop}")
+    print(f"PASS shared surface lighting declarations on {len(shaders)} shaders")
+
+
 def main():
+    verify_surface_light_properties()
     passed = 0
     for relative in SHADERS:
         path = ROOT / relative

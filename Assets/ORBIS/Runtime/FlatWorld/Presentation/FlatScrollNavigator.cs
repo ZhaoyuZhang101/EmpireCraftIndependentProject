@@ -73,16 +73,17 @@ namespace Orbis.Flat
         static float Altitude(float z)=>EndGap*Mathf.Exp(z*ZoomRate);
         float ZoomForPixels(float p)=>ZoomFor(EndGap*EntryPixels/p);
         static float FoldZoom=>ZoomFor(Start-1);
-        float MinZoom=>ZoomForPixels(Mathf.Max(96,EntryPixels*4));
+        float MinZoom=>ZoomForPixels(TownZoomAvailable ? Mathf.Max(TownPixelLimit,NativeMaximumPixelsPerTile) : NativeMaximumPixelsPerTile);
         static float MaxZoom=>ZoomFor(MaxAltitude);
         float Radius
         {
             get
             {
                 float offAxis=IsFlat||morph<=0||!viewCamera?0:Vector3.Angle(viewCamera.transform.rotation*Vector3.back,normal)*Mathf.Deg2Rad;
-                return (float)PlanetScrollNavigationMath.ComputeLocalRadius(
-                    viewCamera.orthographicSize,viewCamera.aspect,morph,
-                    FlatGlobeGeometry.LocalHeightSpan,FlatGlobeGeometry.ReliefTilt,FlatGlobeGeometry.ReliefCameraHeight,offAxis);
+                float size=viewCamera.orthographicSize,reliefTilt=FlatGlobeGeometry.ReliefTilt;
+                if(townOblique&&IsFlat)IncludeTownCameraFootprint(ref size,ref reliefTilt);
+                return (float)PlanetScrollNavigationMath.ComputeLocalRadius(size,viewCamera.aspect,morph,
+                    FlatGlobeGeometry.LocalHeightSpan,reliefTilt,FlatGlobeGeometry.ReliefCameraHeight,offAxis);
             }
         }
         float SampleTargetCenterHeight()
@@ -156,6 +157,7 @@ namespace Orbis.Flat
             if(atlasMode){TickStrategic(dt,day);return;}
             bool wasFlat=morph>=1;
             float previousZoom=zoom;
+            if(townFocusPath!=null)AdvanceTownFocus(dt);
             StepZoom(dt);
             // Morph is linear in altitude, so the apparent scale keeps the same log rate
             // through the fold as on the chart and the globe: no ease-out stall at either end.
@@ -222,16 +224,22 @@ namespace Orbis.Flat
             if(dt<=0)return;
             // Exact critically damped step: smooth start between wheel notches, no overshoot from rest, stable for any dt.
             double currentZoom=zoom,currentVelocity=zoomVelocity;
-            PlanetScrollNavigationMath.StepZoomSpring(ref currentZoom,ref currentVelocity,targetZoom,MinZoom,MaxZoom,dt);
+            float limit=MinZoom;
+            if(townZoomReturning&&zoom<limit)limit=zoom;
+            PlanetScrollNavigationMath.StepZoomSpring(ref currentZoom,ref currentVelocity,targetZoom,limit,MaxZoom,dt);
             zoom=(float)currentZoom;zoomVelocity=(float)currentVelocity;
+            if(townZoomReturning&&zoom>=MinZoom)townZoomReturning=false;
         }
-        void StopZoom(){targetZoom=zoom;zoomVelocity=0;zoomAnchor=false;atlasExitPending=false;}
+        void StopZoom(){CancelTownFocus();targetZoom=townZoomReturning?Mathf.Max(zoom,MinZoom):zoom;zoomVelocity=0;zoomAnchor=false;atlasExitPending=false;}
         void SetLocalZoomAnchor(Vector2 screen,PlanetVector ground)
         {zoomScreen=screen;zoomGroundAnchor=ground;zoomAnchor=true;}
         void PlaceFlatCamera(float altitude)
         {
             viewCamera.orthographicSize=altitude*HalfTan;pixels=viewCamera.pixelHeight*TileScale/(2*viewCamera.orthographicSize);
-            viewCamera.transform.SetPositionAndRotation(normal*(1+EndGap),Quaternion.LookRotation(-normal,north));viewCamera.ResetProjectionMatrix();
+            townOblique=(TownZoomAvailable||townZoomReturning)&&PlaceTownCamera();
+            if(!townOblique)
+                viewCamera.transform.SetPositionAndRotation(normal*(1+EndGap),Quaternion.LookRotation(-normal,north));
+            viewCamera.ResetProjectionMatrix();
         }
         void MoveCenter(Vector2 tiles)
         {
@@ -272,6 +280,7 @@ namespace Orbis.Flat
             foldHeightWeight=maps.FoldHeights==null || !IsTransitioning ? 0 :
                 Mathf.SmoothStep(0,1,Mathf.InverseLerp(.5f,2,cellsPerRing))*Mathf.SmoothStep(0,1,morph/.06f);
             var relief=ReliefParameters;
+            BindTownSurface(radius,relief);
             var mapSize=new Vector4(world.Width,world.Height,1f/world.Width,1f/world.Height);
             float riverNarrowing=FlatRiverCurves.GlobeWidthReduction(world.Preset,morph);
             var area=maps.LocalEditFootprint;
@@ -298,6 +307,7 @@ namespace Orbis.Flat
             target.SetFloat("_LocalPhysicalArtwork",1);
             target.SetVector("_LocalEditFootprint",footprint);
             target.SetVector("_LocalFocus",focus);
+            BindTownGround(target);
         }
         public void SyncMaterials()
         {
@@ -334,6 +344,7 @@ namespace Orbis.Flat
                 orbitRotation=orbitRotation*Quaternion.Euler(-delta.y*.2f,delta.x*.25f,0);
                 Tick(0,currentDay);
             }
+            else if(townOblique&&IsFlat&&TryTownDrag(delta,out var movement))PanBy(movement);
             else PanBy(-delta/Mathf.Max(1,pixels));
         }
         public void PanBy(Vector2 delta)
@@ -351,6 +362,7 @@ namespace Orbis.Flat
         {
             if(RouteAtlasWheel(wheel,screen,day))return;
             wheel=Mathf.Clamp(wheel,-24,24);if(Mathf.Abs(wheel)<.00001f)return;
+            CancelTownFocus();
             // Globe, fold and chart share one coordinate, so a burst of notches flows across
             // the fold without a pause. Reversing direction starts from the displayed zoom
             // and clears opposing spring velocity so fast wheel gestures never overshoot.
@@ -370,6 +382,7 @@ namespace Orbis.Flat
         public void Toggle(double day){if(IsFlat||(IsTransitioning&&targetZoom<FoldZoom))GoGlobe(day);else{Capture(viewCamera.pixelRect.center,day);zoomAnchor=false;targetZoom=0;}}
         public void GoGlobe(double day)
         {
+            CancelTownFocus();
             detailFromAtlas=false;atlasAligning=false;atlasExitPending=false;atlasEnterPending=false;
             if(atlasMode)
             {
@@ -409,6 +422,7 @@ namespace Orbis.Flat
         }
         public void Focus(PlanetLocation location,double day)
         {
+            CancelTownFocus();
             if(atlasMode){FocusStrategic(location);return;}
             atlasAligning=false;atlasExitPending=false;
             projection=new PlanetLocalProjection(location);lockDay=day;locked=true;Frame();
@@ -430,7 +444,7 @@ namespace Orbis.Flat
             unchecked{pickGeneration++;}
             if(pickGeneration==0){Array.Clear(pickVertexStamps,0,pickVertexStamps.Length);Array.Clear(pickCellStamps,0,pickCellStamps.Length);pickGeneration=1;}
             var projected=point*TileScale;
-            var bounds=FlatGlobeGeometry.ReliefBounds(projected,pickRelief);
+            var bounds=townOblique?TownPickBounds(projected,pickRelief,pickRay):FlatGlobeGeometry.ReliefBounds(projected,pickRelief);
             var closest=new Vector2(Mathf.Clamp(0,bounds.xMin,bounds.xMax),Mathf.Clamp(0,bounds.yMin,bounds.yMax));
             float minimum=closest.magnitude;
             float maximum=Mathf.Max(Mathf.Max(new Vector2(bounds.xMin,bounds.yMin).magnitude,new Vector2(bounds.xMax,bounds.yMin).magnitude),
@@ -560,17 +574,19 @@ namespace Orbis.Flat
             }
             return focus;
         }
-        bool TryRenderedSurface(Vector2 point,Vector4 relief,bool needAxes,out Vector3 position,out Vector3 axisX,out Vector3 axisY)
+        bool TryRenderedSurface(Vector2 point,Vector4 relief,bool needAxes,out Vector3 position,out Vector3 axisX,out Vector3 axisY,bool townSamples=false)
         {
             position=axisX=axisY=default;
-            float radius=Radius;
+            float radius=townSamples?townSurfaceRadius:Radius;
             if(!FlatGlobeGeometry.TryLatticeTriangle(point,radius,lattice,Rings,Sectors,out var face,out var barycentric))return false;
             if(IsFlat&&relief.x<=0)
             {
                 position=normal+east*point.x+north*point.y;axisX=east;axisY=north;return true;
             }
             var a=lattice[face.x]*radius;var b=lattice[face.y]*radius;var c=lattice[face.z]*radius;
-            var pa=ProjectedVertex(a,relief);var pb=ProjectedVertex(b,relief);var pc=ProjectedVertex(c,relief);
+            var pa=townSamples?TownVertex(face.x,a):ProjectedVertex(a,relief);
+            var pb=townSamples?TownVertex(face.y,b):ProjectedVertex(b,relief);
+            var pc=townSamples?TownVertex(face.z,c):ProjectedVertex(c,relief);
             // Undo the shader's clip-W weighting to forward-project a geographic point.
             var weights=Vector3.Scale(barycentric,new Vector3(pa.w,pb.w,pc.w));
             float sum=weights.x+weights.y+weights.z;

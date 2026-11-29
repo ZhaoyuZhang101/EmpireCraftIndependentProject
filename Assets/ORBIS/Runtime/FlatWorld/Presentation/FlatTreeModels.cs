@@ -1,0 +1,232 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    // Each species uses its own branching habit. Shared meshes are built once per silhouette/LOD.
+    internal static class FlatTreeModels
+    {
+        internal sealed class Shape
+        {
+            public Vector3[] Vertices, Normals, Anchors;
+            public Vector2[] Parts;
+            public Color32[] Colors;
+            public int[] Triangles;
+            public Mesh Upload(string name)
+            {
+                var m = new Mesh { name=name, hideFlags=HideFlags.DontSave };
+                m.vertices=Vertices; m.normals=Normals; m.colors32=Colors; m.uv=Parts;
+                m.SetUVs(1,new List<Vector3>(Anchors));m.triangles=Triangles;
+                m.bounds=new Bounds(new Vector3(0,.50f,0),new Vector3(1.70f,1.28f,1.70f));
+                return m;
+            }
+        }
+
+        internal static Shape Build(TreeSpecies species,int variant,bool detailed,bool stump)
+        { return new Builder(species,variant,detailed).Build(stump); }
+
+        sealed class Builder
+        {
+            readonly List<Vector3> positions=new List<Vector3>(),normals=new List<Vector3>(),anchors=new List<Vector3>();
+            readonly List<Color32> colors=new List<Color32>();
+            readonly List<Vector2> parts=new List<Vector2>();
+            readonly List<int> indices=new List<int>();
+            readonly TreeSpecies species;
+            readonly bool detailed;
+            readonly Color bark,leaves;
+            readonly float twist;
+            uint random;
+
+            public Builder(TreeSpecies species,int variant,bool detailed)
+            {
+                this.species=species;this.detailed=detailed;
+                random=unchecked(114007u+(uint)species*98167u+(uint)variant*17123u);
+                twist=Next()*6.28f;
+                Color[] barkColors={C(109,78,53),C(94,68,49),C(213,203,175),C(143,116,74),C(112,82,46),C(110,86,64),C(118,84,50),C(117,84,62)};
+                Color[] leafColors={C(94,142,64),C(49,105,74),C(149,172,68),C(88,153,82),C(126,148,69),C(111,152,87),C(109,144,68),C(52,128,77)};
+                bark=barkColors[(int)species];leaves=leafColors[(int)species];
+            }
+            static Color C(byte r,byte g,byte b)=>new Color32(r,g,b,255);
+            static Vector3 P(float a,float r,float y)=>new Vector3(Mathf.Cos(a)*r,y,Mathf.Sin(a)*r);
+            float Next(){random=FMath.Hash(random+0x9e3779b9u);return (random&65535)/65535f;}
+            float Between(float a,float b)=>Mathf.Lerp(a,b,Next());
+            static Vector3 Snap(Vector3 p)=>new Vector3(Mathf.Round(p.x*128),Mathf.Round(p.y*128),Mathf.Round(p.z*128))/128f;
+
+            void Face(Vector3 a,Vector3 b,Vector3 c,Color color,int kind,float group,Vector3 anchor,Vector3 inside)
+            {
+                a=Snap(a);b=Snap(b);c=Snap(c);
+                var n=Vector3.Cross(b-a,c-a);
+                if(n.sqrMagnitude<1e-10f)return;
+                if(Vector3.Dot(n,(a+b+c)/3-inside)<0){var old=b;b=c;c=old;n=-n;}
+                n.Normalize();int offset=positions.Count;
+                positions.Add(a);positions.Add(b);positions.Add(c);
+                Color32 col=color;var part=new Vector2(kind,group);
+                for(int j=0;j<3;j++){colors.Add(col);normals.Add(n);parts.Add(part);anchors.Add(anchor);indices.Add(offset+j);}
+            }
+            void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Color color,int kind,float group,Vector3 anchor,Vector3 inside)
+            { Face(a,b,c,color,kind,group,anchor,inside);Face(a,c,d,color,kind,group,anchor,inside); }
+
+            void Stem(Vector3 a,Vector3 b,float ra,float rb,Color? tint=null,int sides=5)
+            {
+                Vector3 axis=(b-a).normalized;
+                if(axis.sqrMagnitude<.01f)return;
+                Vector3 right=Vector3.Cross(axis,Mathf.Abs(axis.y)<.84f?Vector3.up:Vector3.forward).normalized;
+                Vector3 forward=Vector3.Cross(axis,right),mid=(a+b)*.5f;
+                Color col=tint??bark;
+                for(int i=0;i<sides;i++)
+                {
+                    float t=6.2831853f*i/sides+.19f,u=6.2831853f*(i+1)/sides+.19f;
+                    Vector3 d=right*Mathf.Cos(t)+forward*Mathf.Sin(t),e=right*Mathf.Cos(u)+forward*Mathf.Sin(u);
+                    Quad(a+d*ra,b+d*rb,b+e*rb,a+e*ra,col*(.86f+.18f*(i%3)/2),0,0,mid,mid);
+                    Face(b,b+d*rb,b+e*rb,col*1.13f,0,0,mid,mid);
+                }
+            }
+
+            // Staggered polygon rings produce stepped leaf masses with distinct light-facing planes.
+            void Crown(Vector3 centre,Vector3 size,float top=.42f,float baseRadius=.58f,int count=0)
+            {
+                int n=count>0?count:(detailed?7:5);
+                float phase=Next()*2.4f,group=Between(.02f,.63f);
+                Color tint=leaves*Between(.87f,1.13f);
+                var bottom=new Vector3[n];var rim=new Vector3[n];var upper=new Vector3[n];
+                for(int i=0;i<n;i++)
+                {
+                    float t=phase+i*6.2831853f/n,rough=Between(.86f,1.1f);
+                    var d=new Vector3(Mathf.Cos(t)*size.x,0,Mathf.Sin(t)*size.z)*rough;
+                    bottom[i]=centre+d*baseRadius-Vector3.up*size.y*.66f;
+                    rim[i]=centre+d+Vector3.up*size.y*Between(-.15f,.12f);
+                    upper[i]=centre+d*top+Vector3.up*size.y*Between(.54f,.84f);
+                }
+                for(int i=0;i<n;i++)
+                {
+                    int j=(i+1)%n;
+                    Face(centre-Vector3.up*size.y,bottom[j],bottom[i],tint*.69f,1,group,centre,centre);
+                    Quad(bottom[i],rim[i],rim[j],bottom[j],tint*.85f,1,group,centre,centre);
+                    Quad(rim[i],upper[i],upper[j],rim[j],tint*(.95f+.06f*(i%3)),1,group,centre,centre);
+                    Face(centre+Vector3.up*size.y,upper[i],upper[j],tint*1.1f,1,group,centre,centre);
+                }
+            }
+
+            void Fruit(Vector3 at,float radius)
+            {
+                Vector3 top=at+Vector3.up*radius,bottom=at-Vector3.up*radius;
+                Color col=species==TreeSpecies.Palm?C(151,107,58):species==TreeSpecies.Shrub?C(131,59,81):
+                    species==TreeSpecies.Tropical?C(223,155,56):C(193,95,60);
+                for(int i=0;i<4;i++)
+                {
+                    var p=at+P(i*1.5708f,radius,0);var q=at+P((i+1)*1.5708f,radius,0);
+                    Face(p,q,top,col,2,0,at,at);Face(q,p,bottom,col*.85f,2,0,at,at);
+                }
+            }
+
+            void Bough(Vector3 from,Vector3 to,float r,float reach,float height,bool hanging=false)
+            {
+                var mid=Vector3.Lerp(from,to,.58f)+Vector3.up*.045f;
+                Stem(from,mid,r,r*.63f);Stem(mid,to,r*.63f,r*.23f);
+                Crown(to,new Vector3(reach,height,reach*Between(.76f,1.06f)));
+                if(detailed)
+                {
+                    var tip=to+(to-from).normalized*reach*.50f+Vector3.up*height*.31f;
+                    Crown(tip,new Vector3(reach*.63f,height*.68f,reach*.60f));
+                    if(hanging)for(int j=0;j<3;j++)
+                    {
+                        var tiplet=to+P(twist+j*2.1f,reach*.72f,0);
+                        var baseLeaf=tiplet-Vector3.up*Between(.15f,.27f);
+                        Stem(tiplet,baseLeaf,.009f,.004f,bark*.80f,4);
+                        Crown((tiplet+baseLeaf)*.5f,new Vector3(.048f,(tiplet.y-baseLeaf.y)*.62f,.045f),.38f,.43f,4);
+                    }
+                }
+                if(species!=TreeSpecies.Birch&&species!=TreeSpecies.Willow)Fruit(to-Vector3.up*height*.82f,Between(.028f,.045f));
+            }
+
+            void Branching()
+            {
+                bool shrub=species==TreeSpecies.Shrub,flat=species==TreeSpecies.Acacia,willow=species==TreeSpecies.Willow,
+                    tropical=species==TreeSpecies.Tropical,birch=species==TreeSpecies.Birch;
+                var knee=P(twist,Between(.015f,.05f),shrub?.18f:.32f);
+                var fork=knee+P(twist+1.4f,.06f,shrub?.15f:tropical?.31f:.19f);
+                float girth=shrub?.108f:birch?.045f:tropical?.105f:.073f;
+                Stem(Vector3.zero,knee,girth,girth*.70f);Stem(knee,fork,girth*.70f,girth*.50f);
+                if(tropical&&detailed)for(int j=0;j<4;j++)Stem(P(twist+j*1.57f,.19f,.016f),knee,.045f,.065f);
+                if(birch&&detailed)for(int j=0;j<4;j++)
+                {
+                    var p=Vector3.Lerp(Vector3.zero,knee,.20f+j*.19f);
+                    Stem(p,p+Vector3.up*.018f,girth*(.96f-j*.06f),girth*(.94f-j*.06f),C(79,72,62),5);
+                }
+                int branches=detailed?(shrub?5:6):(shrub?3:4);
+                for(int j=0;j<branches;j++)
+                {
+                    float t=twist+6.2831853f*j/branches+Between(-.22f,.22f);
+                    float radial=flat?Between(.27f,.41f):shrub?Between(.23f,.36f):birch?Between(.12f,.21f):Between(.21f,.30f);
+                    float y=flat?Between(.72f,.80f):shrub?Between(.54f,.77f):birch?Between(.63f,.87f):Between(.65f,.86f);
+                    float reach=flat?.25f:shrub?.27f:birch?.16f:tropical?.24f:.205f;
+                    float height=flat?.132f:shrub?.215f:birch?.235f:.202f;
+                    Bough(Vector3.Lerp(knee,fork,.12f+.75f*(j%4)/3f),P(t,radial,y),girth*.52f,reach,height,willow);
+                }
+                var apex=P(twist+.6f,.045f,flat?.83f:.87f);
+                Stem(fork,apex,girth*.48f,.013f);
+                Crown(apex,new Vector3(flat?.31f:birch?.16f:.22f,flat?.13f:.16f,flat?.30f:.19f));
+            }
+
+            void Cone()
+            {
+                var top=P(twist,.018f,.98f);
+                Stem(Vector3.zero,top,.063f,.011f);
+                int tiers=detailed?5:3;
+                for(int j=0;j<tiers;j++)
+                {
+                    float f=j/(float)(tiers-1),r=Mathf.Lerp(.34f,.10f,f),y=Mathf.Lerp(.32f,.86f,f);
+                    Crown(new Vector3(top.x*f,y,top.z*f),new Vector3(r,.21f-f*.075f,r),.09f,.91f,detailed?8:5);
+                    if(detailed&&j<3)for(int i=0;i<3;i++)
+                        Stem(new Vector3(0,y+.05f,0),P(twist+i*2.1f+j,r*.92f,y-.12f),.019f,.006f);
+                }
+            }
+
+            void Palm()
+            {
+                var a=P(twist,.048f,.23f);var b=P(twist,.09f,.49f);var head=P(twist,.075f,.80f);
+                Stem(Vector3.zero,a,.074f,.060f);Stem(a,b,.060f,.045f);Stem(b,head,.045f,.040f);
+                if(detailed)for(int i=0;i<7;i++)
+                {
+                    var at=Vector3.Lerp(a,head,i/7f);
+                    float r=Mathf.Lerp(.057f,.043f,i/7f);Stem(at,at+Vector3.up*.015f,r,r*.97f,bark*.76f);
+                }
+                int count=detailed?10:7;
+                for(int i=0;i<count;i++)
+                {
+                    float ang=twist+i*6.2831853f/count,span=Between(.33f,.46f),group=Between(.05f,.53f);
+                    Vector3 dir=P(ang,1,0),side=P(ang+1.5708f,1,0),prev=head;
+                    int sections=detailed?6:3;
+                    for(int j=1;j<=sections;j++)
+                    {
+                        float u=j/(float)sections;
+                        var next=head+dir*(span*u)+Vector3.up*(.16f*Mathf.Sin(u*Mathf.PI)-.14f*u*u);
+                        float width=.083f*Mathf.Sin(Mathf.PI*(u-.5f/sections))*(i%2==0?1:.75f);
+                        var centre=(prev+next)*.5f+Vector3.up*.022f;
+                        Face(prev,centre+side*width,next,leaves*.97f,1,group,head,centre-Vector3.up);
+                        Face(prev,next,centre-side*width,leaves*1.11f,1,group,head,centre-Vector3.up);
+                        if(detailed)Stem(prev,next,.008f,.006f,C(135,155,82),3);
+                        prev=next;
+                    }
+                }
+                for(int j=0;j<5;j++)Fruit(head+P(twist+j*1.26f,.066f,-.060f),.047f);
+            }
+
+            public Shape Build(bool stump)
+            {
+                if(stump)
+                {
+                    var at=new Vector3(.012f,.139f,.005f);
+                    Stem(Vector3.zero,at,.10f,.078f,bark,7);Stem(at,at+Vector3.up*.008f,.071f,.065f,C(177,146,99),7);
+                    for(int j=0;j<5;j++)Stem(P(twist+j*1.26f,.14f,.015f),at*.58f,.022f,.052f);
+                }
+                else if(species==TreeSpecies.Pine)Cone();
+                else if(species==TreeSpecies.Palm)Palm();
+                else Branching();
+                return new Shape{Vertices=positions.ToArray(),Normals=normals.ToArray(),Colors=colors.ToArray(),Parts=parts.ToArray(),
+                    Anchors=anchors.ToArray(),Triangles=indices.ToArray()};
+            }
+        }
+    }
+}

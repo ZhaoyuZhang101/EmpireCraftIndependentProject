@@ -103,6 +103,23 @@ namespace Orbis.Flat
                 return false;
             }
 
+            return TryHuntTarget(target, fallbackTile);
+        }
+
+        void HuntOrGather(Vector2 screen, PlanetLocation location, int tile)
+        {
+            bool preyHit = wildlife.TryPickPrey(screen, out var prey, out float preyDistance);
+            if (trees != null && trees.TryPick(screen, out var tree, out float treeDistance)
+                && (!preyHit || treeDistance < preyDistance))
+                HarvestPickedTree(tree, true);
+            else if (preyHit) TryHuntTarget(prey, tile);
+            else if (trees==null || !trees.CanPickIndividuals)
+                TryHuntAtLocation(location, tile);
+            else SetStatus("点击可见的野鹿、兔、野禽或挂果的树。");
+        }
+
+        bool TryHuntTarget(WildlifeActor target, int fallbackTile)
+        {
             int actorTile = FlatWildlifeSimulation.Tile(World, target);
             var species = target.Species;
             int actorId = target.Id;
@@ -124,6 +141,21 @@ namespace Orbis.Flat
             if (World == null || tile < 0 || tile >= World.Count) return false;
             var loc = PlanetCoordinateSystem.FromMapUV((tile % World.Width + 0.5) / World.Width, (tile / World.Width + 0.5) / World.Height);
             return TryHuntAtLocation(loc, tile);
+        }
+
+        void HarvestPickedTree(FlatTreeInstance tree, bool fruit)
+        {
+            int amount;
+            bool taken = fruit ? FlatPhysicalTrees.TryGatherFruit(World, tree.Tile, tree.Slot, out amount)
+                : FlatPhysicalTrees.TryCut(World, tree.Tile, tree.Slot, out amount);
+            if (!taken) { SetStatus(fruit ? "这棵树目前没有成熟的果实。" : "这棵树已经被采伐。"); return; }
+            ResolveHarvestOwner(tree.Tile, out var realm, out var city, out int realmId, out int cityId, out var owner);
+            var cargo = fruit ? new TownCargo { Fruit = amount } : new TownCargo { Wood = amount };
+            FlatHarvestResources.StoreCargo(World, realmId, cityId, cargo);
+            if (!fruit) CreditHarvestToSimulation(realm, city, realmId, 0, amount);
+            map.Flush(); navigation.SyncMaterials(); hudInfoSource = null;
+            UpdateHUD(); TickEmpireHud();
+            SetStatus($"{(fruit ? "果实" : "木材")} +{amount}，已送到{owner}。");
         }
 
         public bool TryChopWoodAtTile(int tile, int requestedAmount = PlayerChopAmount)
@@ -174,7 +206,7 @@ namespace Orbis.Flat
             for (int cid = 0; cid < cityCount; cid++)
             {
                 var city = w.Cities[cid];
-                if (!city.Alive || city.Tiles.Count == 0) continue;
+                if (!city.Alive || city.Tiles.Count == 0 || townDemo && townDemo.WorksFor(cid)) continue;
                 int realmId = city.Realm != null && city.Realm.Alive ? city.Realm.Id : -1;
 
                 // 1) Lumberjacks harvest 4..18 wood/month from the richest wooded tile in city territory.

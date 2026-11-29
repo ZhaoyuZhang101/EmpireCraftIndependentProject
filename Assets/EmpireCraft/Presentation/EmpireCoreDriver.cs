@@ -103,7 +103,14 @@ namespace EmpireCraft.Presentation
                 EmpireWorld empire = null; Restored = false;
                 if (pending != null)
                 {
-                    try { empire = DecodeCore(pending, world); Restored = empire != null; }
+                    try
+                    {
+                        var saved = DecodeCore(pending, world);
+                        // Restore the saved rural and political records before the first map frame, even while paused.
+                        saved?.Activate();
+                        empire = saved;
+                        Restored = empire != null;
+                    }
                     catch (Exception e) { Debug.LogWarning("[EmpireCraft] saved core not used, opening afresh: " + e.Message); }
                 }
                 if (empire == null) empire = EmpireRunner.Open(world, FMath.Seed(world.Seed));

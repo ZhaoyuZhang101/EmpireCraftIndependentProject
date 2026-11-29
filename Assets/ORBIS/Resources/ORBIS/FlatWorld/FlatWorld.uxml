@@ -73,6 +73,7 @@
      </ui:Foldout>
     </ui:VisualElement>
     <ui:VisualElement name="panelCivs" class="tab-page is-hidden">
+     <ui:Button name="townDemo" text="定位城镇"/>
      <ui:Label text="文明" class="section"/><ui:Button name="seedCivs" text="播种文明" class="accent"/>
      <ui:Label text="在「操作」选择建立文明、扩张、农田、道路或桥梁，再点击地块。三层视图共用人口、领土与日历。" class="muted"/>
      <ui:Label name="nations" text="等待文明诞生。" class="nations"/>

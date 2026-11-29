@@ -1,0 +1,93 @@
+{
+  "source": "Han RT, class pingmin. FaceGen Han_Head_v1 crowd LOD, original garments, douli and sash.",
+  "command": "node Tools/CivilizationDemo/bake_han_villager.cjs <han_rt directory> [--check]",
+  "check": "python Tools/CivilizationDemo/verify_han_villager.py (requires NumPy)",
+  "space": "Metres, feet at ground, Unity +Y up and +Z forward. Navigation supplies root travel.",
+  "renderer": "Original 4-tone pigments and thresholds. Physical ink strokes, per-character pixel sampling and a silhouette pass replace Han RT's whole-canvas postprocess.",
+  "animation": "Source joint poses and 60 Hz source cloth integration; each loop is warmed for two full periods before sampling.",
+  "faceSeed": "ORBIS-pingmin#006",
+  "headVertices": 2110,
+  "headTriangles": 4314,
+  "sourceEllipsoids": 36,
+  "sourceClothAndHatTriangles": 182,
+  "sourceLineSegments": 24,
+  "meshVertices": 7420,
+  "meshTriangles": 13776,
+  "animationHandles": 245,
+  "clips": [
+    {
+      "name": "Idle",
+      "duration": 4,
+      "fps": 12,
+      "origin": "MOTION_CIVIL.idlePeace",
+      "first": 0,
+      "samples": 48
+    },
+    {
+      "name": "Walk",
+      "duration": 1,
+      "fps": 20,
+      "origin": "MOTION_CIVIL.wg.body + civilArms(walkArms)",
+      "first": 48,
+      "samples": 20
+    },
+    {
+      "name": "Work",
+      "duration": 2,
+      "fps": 15,
+      "origin": "ORBIS work gesture on the Han civilian rig",
+      "first": 68,
+      "samples": 30
+    }
+  ],
+  "pigmentRows": [
+    "skin_0",
+    "skin_1",
+    "skin_2",
+    "skin_3",
+    "skin_4",
+    "hair",
+    "hemp",
+    "hemp_dk",
+    "wraps",
+    "wraps_dk",
+    "straw",
+    "shoes",
+    "trousers",
+    "belt",
+    "band",
+    "d_bronze3",
+    "d_collar_in",
+    "d_collar_out",
+    "d_trim1",
+    "iris",
+    "lip",
+    "leather"
+  ],
+  "boundsMin": [
+    -0.3165612146258354,
+    -0.016936623491346836,
+    -0.40929233858454206
+  ],
+  "boundsMax": [
+    0.3162058610420854,
+    1.7756428718566895,
+    0.5944804523113065
+  ],
+  "sourceSha256": {
+    "han_rt.html": "8e9209ae60121e03a13b0c32cd41edf498d9d30ab5f38c2d8a5670d60adc25db",
+    "src/core.js": "5449d815e7c6e2a1befdf09ea3b9c071efddce9a6381679281aeb44af4ac81ab",
+    "src/body.js": "091a63e767d3ddb15e789b41939135c1fcd1e5130da8e2e1d514362ed19b5d4a",
+    "src/character.js": "5034d8ce8e872d522c31215a32233b57c793b8fe19c13cb50ddc8479e7bc5598",
+    "src/cloth_fast.js": "31639a616742a52f7f2b84bad4cd489e4b5efd21619fbbf0deaa1e1d3a7e2b7d",
+    "src/classes.js": "2cda88d584080c4e4caff886eac2b2757f6c650fbddb06afdfe90e70525e271e",
+    "src/daobing.js": "eef52b08cac47dabcf7629ea491acbb97e1b7f6e35dfdbe4f7a1da3952630c3a",
+    "src/head.js": "4720a7def16dcc0d21c6cc97564a3ed0a2bbe8b2fa9bd5f3ed90258ca79bd405",
+    "src/facegen-core.js": "e94242a28d267a61534a9ad2ab14de80e273f5ceb96cdd921face74d0aa12536",
+    "src/palette.js": "4e0da8eb0b009bd2df6a156502e6af9b189cbdb1325cd9afbddad091721829d8",
+    "src/renderer.js": "c183b63ea2a9eead4b3dfaad156cec65b0548ac84eaa2b16d7f6f3f27073bd9b",
+    "src/app.js": "a62f360e7f1c530399675bbb6fed8a0a7c9830fab29b7e38e26595890f0a7191"
+  },
+  "bakedBytes": 1651096,
+  "bakedSha256": "9b1d8b0d55a910eaa03cd763ab146103e72b499d92cf468b9328c69b92b35c97"
+}

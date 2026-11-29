@@ -2,8 +2,9 @@
 #define ORBIS_FLAT_PIXEL_DETAIL
 // Presentation only: 32 artwork pixels per authoritative Tile. No new simulation cells.
 float _DetailWeight;
-float PDBox(float2 p,float2 lo,float2 hi)
-{return step(lo.x,p.x)*step(lo.y,p.y)*(1-step(hi.x,p.x))*(1-step(hi.y,p.y));}
+// Camera-scoped forestry: 1 uses the ground canopy, 2 uses geographic instances, 3 hides vegetation.
+float _OrbisPhysicalTreeMode;
+#include "FlatSettlementSilhouette.cginc"
 #include "FlatTreePlacement.cginc"
 UNITY_DECLARE_TEX2D_NOSAMPLER(_EarthTreeBanks);
 float _TreeBankRiverReady;
@@ -28,7 +29,7 @@ float3 PDPaint(float3 col,float3 ink,float mask){return lerp(col,FlatColor(ink),
 #include "FlatPlantProjection.cginc"
 float3 FlatVegetation(float3 col,float2 cell,float canopy,float pixelsPerTile,PDPlantView view,float channelEdge)
 {
- if(_Vegetation<.5)return col;
+ if(_Vegetation<.5||_OrbisPhysicalTreeMode>1.5)return col;
  float4 plant=FlatCanopyPlacement(cell);
  float scale=lerp(1,FlatArtworkLatitudeScale(plant.y*_MapSize.w),_LocalPhysicalArtwork);
  float2 offset=PDPlantPixel(view,cell,plant.xy,scale)/16;
@@ -40,7 +41,7 @@ float3 FlatVegetation(float3 col,float2 cell,float canopy,float pixelsPerTile,PD
 #include "FlatAmbientLife.cginc"
 float PDTreeSizeAt(float2 id,float4 placement,float4 info,float4 ecology,bool directProbe)
 {
- if(info.b>.5||(info.g>.5&&info.g<4.5))return 0;
+ if((!directProbe&&_OrbisPhysicalTreeMode>.5)||info.b>.5||(info.g>.5&&info.g<4.5))return 0;
  float2 root=placement.xy/32,uv=(id+root)*_MapSize.zw;
  float4 field=FlatVisualSample(float4(uv,0,0));
  float density=saturate((field.a-.20)*1.25)*FlatTreeDensity(ecology.r);
@@ -92,51 +93,6 @@ float PDTreeSize(float2 id,float4 placement,float4 info,float4 ecology)
 bool PDTreeAvailable(float2 id,float4 placement,float4 info,float4 ecology)
 {return PDTreeSize(id,placement,info,ecology)>0;}
 static const float PDSettlementHeightProjection=.46947156;
-struct PDSettlementState
-{
- float wall,roof,eave,awning,pole,flag;
- float2 roofQ;
- float flagWave;
-};
-// Foundation & wall (y<=15) stay strictly pinned; roof eaves, side awning and gable flag flutter with published wind.
-// Uses a single sincos pair per evaluation to keep D3D11 fragment compile time and ALU compact.
-PDSettlementState PDSettlementEvaluate(float2 q,float2 wind,float seed)
-{
- PDSettlementState s=(PDSettlementState)0;
- s.wall=PDBox(q,float2(7,5),float2(26,16));
- float windMag=length(wind);
- float breeze=smoothstep(.15,.75,windMag);
- float storm=smoothstep(.55,1.85,windMag);
- float phase=_SkyClock*(4.2+6.8*storm)+seed*6.283185307;
- float sPhase,cPhase;
- sincos(phase,sPhase,cPhase);
- float roofLift=saturate((q.y-15.5)/12.5);
- float eaveOsc=(sPhase*.30+cPhase*.20)*storm;
- float2 roofShift=float2(clamp(wind.x*.22*storm+eaveOsc,-.95,.95),0)*roofLift;
- float2 rq=q-roofShift;
- s.roofQ=rq;
- float2 roof=rq-float2(16,21);
- s.roof=step(abs(roof.x),13)*step(abs(roof.y),6.8);
- float eaveFlutter=floor(sPhase*storm*.75+.5)*storm;
- s.eave=PDBox(float2(q.x,q.y-eaveFlutter*.4),float2(4,14),float2(28,16))*(1-s.wall);
- float awningSpan=saturate((q.x-25)*.25);
- float clothWave=lerp(sPhase,cPhase,awningSpan)*(breeze*.38+storm*.72);
- float awningDrop=lerp(.55,-.45,saturate(windMag*.45))+clothWave*awningSpan;
- float2 aq=float2(q.x-clamp(wind.x*.28*awningSpan,-.6,.9),q.y-awningDrop*awningSpan);
- s.awning=PDBox(aq,float2(25,11),float2(29.2,15))*(1-s.wall);
- s.pole=PDBox(q,float2(22.0,26),float2(23.1,30.6));
- float dirX=windMag>.08?(wind.x>=0?1:-1):(seed<.5?1:-1);
- float flagLen=lerp(1.8,5.4,saturate(breeze*.45+storm*.75));
- float along=(q.x-22.5)*dirX;
- float alongNorm=saturate(along/max(1.0,flagLen));
- float flagWave=lerp(sPhase,cPhase,alongNorm)*(breeze*.35+storm*.70)*alongNorm;
- float droop=lerp(-.95,.25*clamp(wind.y,-1.1,1.1),saturate(breeze*.55+storm*.65))*alongNorm;
- float fy=q.y-(29.3+droop+flagWave);
- float halfHeight=lerp(1.15,.50,alongNorm);
- s.flag=step(.2,along)*step(along,flagLen)*step(abs(fy),halfHeight);
- s.flagWave=flagWave;
- return s;
-}
 struct PDSettlementShadowWind
 {
  float2 roofShift;
@@ -244,6 +200,7 @@ float PixelPropShadow(float2 cell)
    float2 sWind=PDSettlementWind(canonicalRoot,sSeed,sStorm);
    mask=PDSettlementCastShadow(q,direction,sWind,sSeed)*.27;
   }
+  #ifndef ORBIS_INSTANCE_FOREST
   else if(info.b<.5&&!(info.g>.5&&info.g<4.5))
   {
    float4 placement=PDTreePlacement(root);
@@ -263,6 +220,7 @@ float PixelPropShadow(float2 cell)
    float2 wind=PDVegetationWind(root,placement.w);
    mask=PDTreeCastShadow(ground,localSun,species,placement.w,foliage,wind)*.30;
   }
+  #endif
   coverage=max(coverage,mask*daylight);
  }
  return coverage;
@@ -301,18 +259,15 @@ float4 PDSettlementArtwork(float2 q,float3 light,float2 wind,float seed)
  col=PDPaint(col,float3(.38,.31,.22)*light,s.pole);
  float3 flagCol=lerp(float3(.78,.20,.17),float3(.92,.72,.26),step(.5,frac(seed*5.3)))*(.88+.18*saturate(s.flagWave+.5));
  col=PDPaint(col,flagCol*light,s.flag);
- float alpha=max(max(wall,roofMask),max(max(s.eave,s.awning),max(s.pole,s.flag)));
- return float4(col,alpha);
+ return float4(col,PDSettlementOpacity(s));
 }
 float4 PDSettlementArtwork(float2 q,float3 light)
 {return PDSettlementArtwork(q,light,0,0);}
-float3 PixelProps(float3 col,float2 cell,float4 field,float waterMask,float structure,float3 light,PDPlantView plantView)
+#ifndef ORBIS_INSTANCE_FOREST
+float3 PDPaintGeographicTrees(float3 col,float2 cell,float3 light,PDPlantView plantView)
 {
- col*=1-PixelPropShadow(cell);
- float2 id=floor(cell),q=floor(frac(cell)*32);
- // A source is anchored in geographic cells. Its two art axes have equal ground units.
+ float2 id=floor(cell);
  float artworkScale=FlatArtworkLatitudeScale((id.y+.5)*_MapSize.w);
- q.y=floor(16+(frac(cell.y)-.5)*32/artworkScale);
  float nearestRoot=1e10;
  float2 first=id-1,last=id+1;
  if(plantView.weight>0)
@@ -351,6 +306,19 @@ float3 PixelProps(float3 col,float2 cell,float4 field,float waterMask,float stru
   if(art.a<.5)continue;
   nearestRoot=rootDepth;col=lerp(col,art.rgb,art.a);
  }
+ return col;
+}
+#endif
+float3 PixelProps(float3 col,float2 cell,float4 field,float waterMask,float structure,float3 light,PDPlantView plantView)
+{
+ if(_OrbisPhysicalTreeMode>.5&&_OrbisPhysicalTreeMode<1.5)
+  col=FlatVegetation(col,cell,field.a,_PixelsPerTile,plantView);
+ col*=1-PixelPropShadow(cell);
+ // Standalone maps paint their own trees. The geographic presenter supplies crowns and shadows for the game camera.
+ #ifndef ORBIS_INSTANCE_FOREST
+ col=PDPaintGeographicTrees(col,cell,light,plantView);
+ #endif
+ float2 id=floor(cell),q=PDStructurePixel(cell);
  if(structure>.5 && structure<1.5)
  {
   float2 canonicalId=id;canonicalId.x-=floor(canonicalId.x/_MapSize.x)*_MapSize.x;
@@ -365,9 +333,7 @@ float3 PixelProps(float3 col,float2 cell,float4 field,float waterMask,float stru
   col=PDPaint(col,lerp(float3(.28,.19,.105),float3(.43,.30,.16),step(1,fmod(q.y,5)))*light,plot);
   float crop=step(1,fmod(q.x,6))*(1-step(4,fmod(q.x,6)))*step(2,fmod(q.y,5))*(1-step(4,fmod(q.y,5)));
   col=PDPaint(col,float3(.36,.50,.16)*light,crop*plot);
-  float fence=(PDBox(q,float2(1,1),float2(31,2))+PDBox(q,float2(1,29),float2(31,30)));
-  float posts=(1-step(2,fmod(q.x,8)))*(PDBox(q,float2(0,0),float2(32,5))+PDBox(q,float2(0,27),float2(32,32)));
-  col=PDPaint(col,float3(.65,.50,.27)*light,saturate(fence+posts));
+  col=PDPaint(col,float3(.65,.50,.27)*light,PDFarmFence(q));
  }
  else if(structure>2.5)
  {

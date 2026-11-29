@@ -247,6 +247,7 @@ namespace EmpireCraft.Core
             // names given again from those peoples' word lists (the realms were founded before their peoples were known).
             CultureGeography.Assign(world);
             CultureNames.NameOpening(world);
+            SettlementGround.FoundOpeningVillages(world);
             ChronicleTracker.InitializeOpening(world);
             return world;
         }

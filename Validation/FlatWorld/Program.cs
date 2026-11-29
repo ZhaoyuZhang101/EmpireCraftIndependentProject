@@ -20,6 +20,7 @@ public static class Program {
     case "--river-widths": RiverMapRegression.CheckWidthFormat(); break;
     case "--river-survey-mouths": RiverMapRegression.RunMouths(args.Length>1?int.Parse(args[1]):512); break;
     case "--forest-stands": ForestStandRegression.Run(); break;
+    case "--town-stores": TownStoresRegression.Run(); break;
     case "--wildlife": WildlifeRegression.Run(); break;
     case "--bathymetry": BathymetryRegression.Run(); break;
     case "--polar-terrain": PolarTerrainRegression.Run(); break;

@@ -7,7 +7,7 @@ using Orbis.Planet;
 
 namespace Orbis.Flat
 {
-    /// <summary>Persistent simulated actors, batched into one view-dependent pixel-art mesh.</summary>
+    /// <summary>Persistent actors, with articulated field models and a distant map representation.</summary>
     public sealed class FlatWildlifePresenter : MonoBehaviour
     {
         static readonly string[] SpeciesNames={"","兔子","鹿","鸟","蝴蝶"};
@@ -29,6 +29,10 @@ namespace Orbis.Flat
         readonly FlatShaderPreview editorPreview = new FlatShaderPreview();
 #endif
         MeshRenderer display;
+        FlatWildlifeModel models;
+        struct MapHit { public WildlifeActor Actor; public Vector2 Center, Right, Up; public float Depth; }
+        readonly List<MapHit> mapHits=new List<MapHit>();
+        public int ModeledActors => models?.Count ?? 0;
         Vector2[] previousPositions,directions,stormWinds;
         int[] actorIds;
         float[] screenFacing;
@@ -111,6 +115,7 @@ namespace Orbis.Flat
             var go=new GameObject("Wildlife actor artwork",typeof(MeshFilter),typeof(MeshRenderer));go.transform.SetParent(transform,false);
             go.GetComponent<MeshFilter>().sharedMesh=mesh;display=go.GetComponent<MeshRenderer>();display.sharedMaterial=material;
             display.shadowCastingMode=ShadowCastingMode.Off;display.receiveShadows=false;display.enabled=false;
+            models=new FlatWildlifeModel(transform);
             map.Material.SetFloat("_WildlifeActors",1);
             Camera.onPreCull+=BeforeCameraRender;
         }
@@ -178,40 +183,51 @@ namespace Orbis.Flat
         {
             EnsureActorBuffers();
             VisibleActors=0;
-            bool visible=renderNatural&&navigation.IsFlat&&!navigation.UsingShaderPreview&&navigation.DetailWeight>.001f;
-            if(!visible){display.enabled=false;return;}
+            mapHits.Clear();
+            models.Begin(navigation.SurfaceMaterial);
+            bool visible=renderNatural&&navigation.IsFlat&&navigation.DetailWeight>.001f;
+            if(!visible){models.End();display.enabled=false;return;}
             material.CopyPropertiesFromMaterial(navigation.SurfaceMaterial);
             material.renderQueue=(int)RenderQueue.Transparent-10;
             material.SetFloat("_WildlifeOcclusionReady",1);
             material.SetFloat("_LocalPhysicalArtwork",navigation.IsAtlas?0:1);
-            if(navigation.IsAtlas)material.EnableKeyword("ORBIS_ATLAS_PLANTS");
-            else material.DisableKeyword("ORBIS_ATLAS_PLANTS");
 #if UNITY_EDITOR
+            if(navigation.UsingShaderPreview)material.EnableKeyword("ORBIS_PREVIEW");
             var draw = editorPreview.ForDraw(material, 0);
             if (display.sharedMaterial != draw) display.sharedMaterial = draw;
 #endif
             vertices.Clear();pixels.Clear();actors.Clear();states.Clear();geography.Clear();motion.Clear();cellMappings.Clear();indices.Clear();
-            float pixelScale=(float)(Math.PI*2/world.Width/32);
+            float tileAngle=(float)(PlanetCoordinateSystem.Tau/world.Width), pixelScale=tileAngle/32f;
+            float pixelsPerTile=navigation.PixelsPerTile;
+            float pixelsPerMetre=pixelsPerTile*FlatWildlifeModel.TilesPerMetre;
+            bool allowModels=!navigation.IsAtlas&&models.Supported;
+            var centre=navigation.LocalFrame.Up;
+            double reach=Math.Min(Math.PI,tileAngle*(3+.85*viewCamera.pixelRect.size.magnitude/pixelsPerTile));
+            double minimumDot=Math.Cos(reach);
+            var light=new PlanetVector(renderSun.x,renderSun.y,renderSun.z);
+            uint seed=FMath.Seed(world.Seed);
             Vector3 screenRight=viewCamera.transform.right*pixelScale,screenUp=viewCamera.transform.up*pixelScale;
             for(int i=0;i<world.Wildlife.Count;i++)
             {
                 var actor=world.Wildlife[i];
-                var current=new Vector2((float)actor.X,(float)actor.Y);
-                var delta=current-previousPositions[i];delta.x=(float)FlatScrollMath.Shortest(delta.x,world.Width);
-                if(motionAdvanced&&delta.sqrMagnitude>1e-12f)directions[i]=delta.normalized;
-                previousPositions[i]=current;
+                TrackTravel(i,actor);
                 var location=PlanetCoordinateSystem.FromMapUV(actor.X/world.Width,actor.Y/world.Height);
+                var frame=PlanetCoordinateSystem.LocalFrame(location,default,1);
+                if(!navigation.IsAtlas&&PlanetVector.Dot(centre,frame.Up)<minimumDot)continue;
+                var size=FlatWildlifeModel.Dimensions(actor.Species);
+                float variant=FMath.Unit((uint)actor.Id^seed);
+                int tile=FlatWildlifeSimulation.Tile(world,actor);
+                if(allowModels&&Mathf.Max(size.Length,size.Span)*pixelsPerMetre>=size.DetailPixels
+                    &&TryShowModel(i,actor,location,frame,light,size,pixelsPerMetre,tileAngle,variant,tile))continue;
                 if(!navigation.TryActorSurface(location,out var ground,out var east,out var north,out var cellAxes))continue;
                 var viewport=viewCamera.WorldToViewportPoint(ground);
                 if(viewport.z<0||viewport.x<-.1f||viewport.x>1.1f||viewport.y<-.1f||viewport.y>1.1f)continue;
-                int tile=FlatWildlifeSimulation.Tile(world,actor);
-                var frame=PlanetCoordinateSystem.LocalFrame(location,new PlanetVector(),1);
-                var light=new PlanetVector(renderSun.x,renderSun.y,renderSun.z);
                 float sunEast=(float)PlanetVector.Dot(frame.East,light),sunNorth=(float)PlanetVector.Dot(frame.North,light);
                 var sunChart=east*sunEast+north*sunNorth;
                 var travel=east*directions[i].x+north*directions[i].y;
                 var right=screenRight;var up=screenUp;
                 float facing=actor.Facing;
+                float span=actor.Species==WildlifeSpecies.Deer?8.5f:actor.Species==WildlifeSpecies.Rabbit?6.5f:6;
                 if(navigation.IsAtlas)
                 {
                     if(actor.MoveSpeed>.001f&&Math.Abs(travel.x)>.01f)screenFacing[i]=travel.x<0?-1:1;
@@ -228,6 +244,14 @@ namespace Orbis.Flat
                     travel=new Vector2(directions[i].x*latitudeScale,directions[i].y).normalized;
                     cellAxes=new Vector4(1f/32,0,0,latitudeScale/32);
                 }
+                // Measure the actual projected sprite axes, including an oblique atlas copy.
+                // Shadow, footfalls, occlusion lookup and pick footprint share this scale.
+                Vector3 rootPixel=viewCamera.WorldToScreenPoint(ground);
+                Vector2 projectedRight=viewCamera.WorldToScreenPoint(ground+right)-rootPixel;
+                Vector2 projectedUp=viewCamera.WorldToScreenPoint(ground+up)-rootPixel;
+                float artworkPixels=2*span*Mathf.Max(projectedRight.magnitude,projectedUp.magnitude);
+                float fit=Mathf.Min(1,size.DetailPixels/Mathf.Max(.001f,artworkPixels));
+                right*=fit;up*=fit;cellAxes*=fit;
                 // Presentation-only storm posture adjustments (never mutates authoritative simulation state or coordinates):
                 // stationary/sheltered actors turn to brace into gales; flying birds/butterflies hunker down in severe winds.
                 Vector2 localWind=stormWinds[i];
@@ -240,11 +264,15 @@ namespace Orbis.Flat
                     if(renderSpeed<=.001f&&Mathf.Abs(localWind.x)>.05f)
                         facing=localWind.x<0f?1f:-1f;
                 }
-                float variant=FMath.Unit((uint)actor.Id^FMath.Seed(world.Seed));
                 var actorData=new Vector4((float)actor.Species,facing,actor.AnimationTime,variant);
                 var stateData=new Vector4((float)actor.State,renderSpeed,navigation.DetailWeight,world.Facts.Wetness[tile]);
                 var geoData=new Vector4((float)(actor.X/world.Width),(float)(actor.Y/world.Height),sunChart.x,sunChart.y);
                 var motionData=new Vector4(travel.x,travel.y,actor.Activity,actor.LocalTemperature);
+                if(FlatHarvestResources.IsHuntable(actor.Species))
+                {
+                    mapHits.Add(new MapHit { Actor=actor,Center=rootPixel,Depth=rootPixel.z,
+                        Right=projectedRight*(fit*span),Up=projectedUp*(fit*(actor.Species==WildlifeSpecies.Bird?6:5)) });
+                }
                 int start=vertices.Count;
                 AddVertex(ground,right,up,new Vector2(-24,-24),actorData,stateData,geoData,motionData,cellAxes);
                 AddVertex(ground,right,up,new Vector2(24,-24),actorData,stateData,geoData,motionData,cellAxes);
@@ -253,10 +281,75 @@ namespace Orbis.Flat
                 indices.Add(start);indices.Add(start+2);indices.Add(start+1);indices.Add(start+1);indices.Add(start+2);indices.Add(start+3);
                 VisibleActors++;
             }
-            mesh.Clear();mesh.SetVertices(vertices);mesh.SetUVs(0,pixels);mesh.SetUVs(1,actors);mesh.SetUVs(2,states);
-            mesh.SetUVs(3,geography);mesh.SetUVs(4,motion);mesh.SetUVs(5,cellMappings);mesh.SetTriangles(indices,0);mesh.RecalculateBounds();
+            models.End();
             display.enabled=VisibleActors>0;
+            if(display.enabled)
+            {
+                mesh.Clear();mesh.SetVertices(vertices);mesh.SetUVs(0,pixels);mesh.SetUVs(1,actors);mesh.SetUVs(2,states);
+                mesh.SetUVs(3,geography);mesh.SetUVs(4,motion);mesh.SetUVs(5,cellMappings);mesh.SetTriangles(indices,0);mesh.RecalculateBounds();
+            }
+            VisibleActors+=models.Count;
         }
+        void TrackTravel(int i,WildlifeActor actor)
+        {
+            var current=new Vector2((float)actor.X,(float)actor.Y);
+            var delta=current-previousPositions[i];delta.x=(float)FlatScrollMath.Shortest(delta.x,world.Width);
+            if(motionAdvanced&&delta.sqrMagnitude>1e-12f)directions[i]=delta.normalized;
+            previousPositions[i]=current;
+        }
+
+        bool TryShowModel(int i,WildlifeActor actor,PlanetLocation location,PlanetTangentFrame frame,PlanetVector sun,
+            FlatWildlifeModel.SpeciesSize size,float pixelsPerMetre,float tileAngle,float variant,int tile)
+        {
+            if(!navigation.TryTownSurface(location,out var ground,out var terrainRotation))return false;
+            var p=viewCamera.WorldToViewportPoint(ground);
+            if(p.z<=0||p.x<-.1f||p.x>1.1f||p.y<-.1f||p.y>1.1f)return false;
+            var heading=new Vector2(directions[i].x*(float)Math.Cos(location.Latitude),directions[i].y);
+            if(stormModes[i]==StormModeSheltered&&stormWinds[i].sqrMagnitude>.01f)heading=-stormWinds[i];
+            if(heading.sqrMagnitude<1e-10f)heading=new Vector2(actor.Facing,0);
+            var yaw=Quaternion.Euler(0,Mathf.Atan2(heading.x,heading.y)*Mathf.Rad2Deg,0);
+            var rotation=terrainRotation*yaw;
+            if(!size.Resolves(Quaternion.Inverse(rotation)*viewCamera.transform.forward,pixelsPerMetre))return false;
+            var localSun=new Vector3((float)PlanetVector.Dot(sun,frame.East),(float)PlanetVector.Dot(sun,frame.Up),(float)PlanetVector.Dot(sun,frame.North));
+            models.Show(actor,ground,rotation,tileAngle*FlatWildlifeModel.TilesPerMetre,
+                new Vector2((float)(actor.X/world.Width),(float)(actor.Y/world.Height)),Quaternion.Inverse(yaw)*localSun,
+                stormModes[i],variant,world.Facts.Wetness[tile]);
+            return true;
+        }
+
+        public bool TryPickPrey(Vector2 screen,out WildlifeActor actor) => TryPickPrey(screen,out actor,out _);
+
+        public bool TryPickPrey(Vector2 screen,out WildlifeActor actor,out float rayDistance)
+        {
+            actor=null; rayDistance=float.PositiveInfinity;
+            if(!isActiveAndEnabled||!renderNatural||!navigation||!navigation.IsFlat||!viewCamera||!viewCamera.pixelRect.Contains(screen)) return false;
+            // Input can arrive after a zoom or atlas switch and before Camera.onPreCull.
+            RefreshArtwork();
+            var ray=viewCamera.ScreenPointToRay(screen);
+            models.TryPick(ray,world.Wildlife,out actor,out rayDistance);
+            float bestRadius=float.PositiveInfinity;
+            foreach(var hit in mapHits)
+            {
+                Vector2 p=screen-hit.Center;
+                float det=hit.Right.x*hit.Up.y-hit.Up.x*hit.Right.y;
+                if(Mathf.Abs(det)<.001f)continue;
+                float x=(p.x*hit.Up.y-p.y*hit.Up.x)/det,y=(hit.Right.x*p.y-hit.Right.y*p.x)/det;
+                float radius=x*x+y*y;
+                if(radius>1||!world.Wildlife.Contains(hit.Actor))continue;
+                var point=viewCamera.ScreenToWorldPoint(new Vector3(screen.x,screen.y,hit.Depth));
+                float distance=Vector3.Dot(point-ray.origin,ray.direction);
+                if(distance>=0&&(distance<rayDistance||distance==rayDistance&&radius<bestRadius))
+                {actor=hit.Actor;rayDistance=distance;bestRadius=radius;}
+            }
+            if(actor!=null&&navigation.TryGetPlanetLocation(screen,out var location)&&navigation.TryTownSurface(location,out var ground,out _))
+            {
+                float tolerance=(float)(PlanetCoordinateSystem.Tau/world.Width)*.0003f;
+                if(rayDistance>Vector3.Dot(ground-ray.origin,ray.direction)+tolerance)
+                { actor=null;rayDistance=float.PositiveInfinity; }
+            }
+            return actor!=null;
+        }
+
         void AddVertex(Vector3 centre,Vector3 right,Vector3 up,Vector2 pixel,Vector4 actor,Vector4 state,Vector4 geographic,Vector4 movement,Vector4 mapping)
         {
             vertices.Add(centre+right*pixel.x+up*pixel.y);pixels.Add(pixel);
@@ -284,12 +377,20 @@ namespace Orbis.Flat
             }
             return description.ToString();
         }
+        void OnDisable()
+        {
+            if(display) display.enabled=false;
+            if(models!=null){ models.Begin(null); models.End(); }
+            mapHits.Clear(); VisibleActors=0;
+        }
+
         void OnDestroy()
         {
 #if UNITY_EDITOR
             editorPreview.Dispose();
 #endif
             Camera.onPreCull-=BeforeCameraRender;
+            models?.Dispose();
             Simulation?.Dispose();
             if(mesh)Destroy(mesh);if(material)Destroy(material);
         }
