@@ -139,10 +139,18 @@ namespace Orbis.Flat
                 SyncMaterials();
             }
         }
+        internal static Shader LoadSurfaceShader()
+        {
+#if UNITY_EDITOR
+            return FlatEditorSurfaceCache.Resolve();
+#else
+            return Resources.Load<Shader>("ORBIS/FlatWorld/LocalSurface");
+#endif
+        }
         public void Initialize(WorldData data,Camera target,FlatMapRenderer renderer)
         {
             world=data;viewCamera=target;maps=renderer;projection=new PlanetLocalProjection(new PlanetLocation(0,0));
-            var shader=Resources.Load<Shader>("ORBIS/FlatWorld/LocalSurface");if(!shader)throw new InvalidOperationException("LocalSurface shader missing");
+            var shader=LoadSurfaceShader();if(!shader)throw new InvalidOperationException("LocalSurface shader missing");
             surface=new Material(shader);mesh=new Mesh{name="Geodesic local patch"};
             lattice=new Vector2[(Rings+1)*(Sectors+1)];var vertices=new Vector3[lattice.Length];
             for(int r=0;r<=Rings;r++)for(int s=0;s<=Sectors;s++){int i=r*(Sectors+1)+s;float a=Tau*s/Sectors;lattice[i]=new Vector2(Mathf.Cos(a),Mathf.Sin(a))*r/Rings;vertices[i]=lattice[i];}
@@ -331,6 +339,11 @@ namespace Orbis.Flat
         public void SyncMaterials()
         {
             if(atlasMode){atlas.SyncMaterials();return;}
+#if UNITY_EDITOR
+            // Rebind live materials after a shader include is edited during Play Mode.
+            var shader=LoadSurfaceShader();
+            if(surface.shader!=shader)surface.shader=shader;
+#endif
             surface.CopyPropertiesFromMaterial(maps.Material);Bind();
 #if UNITY_EDITOR
             var draw = editorPreview.ForDraw(surface, surface.FindPass("SCROLL_SURFACE"), surface.FindPass("SCROLL_DEPTH"));

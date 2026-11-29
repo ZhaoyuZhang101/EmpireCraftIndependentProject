@@ -17,11 +17,17 @@ namespace Orbis.Flat
 
         public static bool IsActive => Volatile.Read(ref active) != 0;
 
-        public static void Begin(string initialStage, int workerThreads)
+        public static void Begin(string initialStage, int workerThreads) => Begin(initialStage, workerThreads, false);
+
+        public static void Begin(string initialStage, int workerThreads, bool continueLoading)
         {
-            startTimestamp = Stopwatch.GetTimestamp();
+            if (!continueLoading || Interlocked.Read(ref startTimestamp) == 0)
+            {
+                Interlocked.Exchange(ref startTimestamp, Stopwatch.GetTimestamp());
+                Volatile.Write(ref permille, 15);
+            }
+            else Volatile.Write(ref permille, 890);
             Volatile.Write(ref workers, Math.Max(1, workerThreads));
-            Volatile.Write(ref permille, 15);
             stageText = initialStage ?? string.Empty;
             Volatile.Write(ref active, 1);
         }

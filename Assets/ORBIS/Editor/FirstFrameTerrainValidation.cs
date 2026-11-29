@@ -27,7 +27,7 @@ namespace Orbis.Editor
     ///   Unity.exe -batchmode -force-d3d11 -projectPath &lt;p&gt;
     ///     -executeMethod Orbis.Editor.FirstFrameTerrainValidation.Run
     ///     -firstFrameOut ValidationOutput/FirstFrame/After
-    ///     [-firstFrameAllowFail]
+    ///     [-firstFrameAllowFail] [-requireSurfaceCache]
     /// </summary>
     [InitializeOnLoad]
     public static class FirstFrameTerrainValidation
@@ -521,6 +521,12 @@ namespace Orbis.Editor
                 kwRaster, kwVectors, kwDiag,
                 riverReady, riverPreviewReady, riverOverviewReady, fieldReady,
                 nav.Morph, nav.PixelsPerTile, nav.DetailWeight, meanLuma, stdLuma);
+            bool cached = drawnMat && drawnMat.shader.name == "ORBIS/FlatWorld/LocalSurface" &&
+                drawnMat.shader != AssetDatabase.LoadAssetAtPath<Shader>(
+                    "Assets/ORBIS/Resources/ORBIS/FlatWorld/LocalSurface.shader");
+            line += " precompiled=" + cached;
+            if (HasArgument("-requireSurfaceCache") && !cached)
+                failures.Add(name + ": expected the precompiled terrain shader on the drawn surface.");
             report.Add(line);
             Debug.Log("[FirstFrameVal] " + line);
             if (requireFullFirstFrame && !frameOk)

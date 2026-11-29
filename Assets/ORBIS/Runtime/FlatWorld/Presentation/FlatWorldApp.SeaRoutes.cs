@@ -78,7 +78,7 @@ namespace Orbis.Flat
             Queue(c=>{
                 var data=prior??pendingSurvey.GetAwaiter().GetResult();
                 c.ThrowIfCancellationRequested();data.Attach(world);return world;
-            },"正在准备岛屿、海岸与通航水面…",seedOnInstall);
+            },"正在准备岛屿、海岸与通航水面…",seedOnInstall,continueLoading:true);
             return true;
         }
 

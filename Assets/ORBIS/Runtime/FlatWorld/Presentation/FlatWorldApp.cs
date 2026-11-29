@@ -34,14 +34,32 @@ namespace Orbis.Flat
             public WorldData World;
             public GameObject MapObject;
             public FlatMapRenderer Map;
-            public Material SurfaceProbe;
-            public int SurfacePass,DepthPass,SkyWarmupTicks;
+            public int SkyWarmupTicks;
+            public bool SkyReady,ShaderReady;
             public MapLayer TargetLayer;
             public bool SeedOnInstall,WasFlat;
             public Vector2 PreviousCenter;
             public int PreviousWidth,PreviousHeight;
         }
         StagedWorldInstall stagedInstall;
+#if UNITY_EDITOR
+        Material surfaceProbe;
+        int surfacePass,depthPass;
+        Material GetSurfaceProbe()
+        {
+            var shader=FlatScrollNavigator.LoadSurfaceShader();
+            if(!shader)throw new InvalidOperationException("Missing LocalSurface shader.");
+            if(!surfaceProbe || surfaceProbe.shader!=shader)
+            {
+                if(!surfaceProbe)surfaceProbe=new Material(shader){hideFlags=HideFlags.HideAndDontSave};
+                else surfaceProbe.shader=shader;
+                surfacePass=surfaceProbe.FindPass("SCROLL_SURFACE");
+                depthPass=surfaceProbe.FindPass("SCROLL_DEPTH");
+                if(surfacePass<0||depthPass<0)throw new InvalidOperationException("Missing LocalSurface shader pass.");
+            }
+            return surfaceProbe;
+        }
+#endif
         sealed class SavedSessionSnapshot
         {
             public WorldData World;
@@ -403,6 +421,7 @@ namespace Orbis.Flat
             seedOnInstall=false;
             try
             {
+                FlatGenerationProgress.Begin("正在准备演示地表…",FlatWorkerPolicy.GenerationWorkers);
                 Install(demoWorld);
             }
             catch
@@ -422,6 +441,7 @@ namespace Orbis.Flat
             // Preserve savedSession and return button until Install(original) succeeds!
             pendingDemoWorld=null;pendingDemoLabel=null;pendingDemoFocusTile=-1;pendingDemoHazard=FlatHazardKind.None;pendingDemoLiveWeather=false;pendingDemoPlan=null;
             seedOnInstall=false;
+            FlatGenerationProgress.Begin("正在恢复原世界地表…",FlatWorkerPolicy.GenerationWorkers);
             Install(savedSession.World);
             return savedSession==null||(stagedInstall!=null&&ReferenceEquals(stagedInstall.World,savedSession.World));
         }
@@ -565,10 +585,10 @@ namespace Orbis.Flat
             if(stagedInstall!=null)
             {
                 titleText="正在预热完整地表…";
-                float skyFrac=Mathf.Clamp01(stagedInstall.SkyWarmupTicks/8f);
-                float surfFrac=stagedInstall.Map!=null&&stagedInstall.Map.InitialSurfaceReady?1f:0.35f;
-                pct=Mathf.Clamp(90f+surfFrac*4f+skyFrac*5f,90f,99f);
-                detailText=string.IsNullOrWhiteSpace(status)?"正在预热地形纹理、河网与地表着色器，就绪后自动进入完整画面。":status;
+                bool surfaceReady=stagedInstall.Map.InitialSurfaceReady;
+                pct=90f+(surfaceReady?5f:0f)+(stagedInstall.SkyReady?4f:0f);
+                detailText=!surfaceReady?"正在上传地形纹理和河网…":
+                    !stagedInstall.SkyReady?"正在准备首帧云层…":"正在编译完整地表着色器…";
             }
             else
             {
@@ -580,13 +600,14 @@ namespace Orbis.Flat
             if(loadingDetail!=null)loadingDetail.text=detailText;
             if(loadingProgressFill!=null)loadingProgressFill.style.width=Length.Percent(pct);
             if(loadingProgressMeta!=null)
-                loadingProgressMeta.text=$"{Mathf.RoundToInt(pct)}% · {Math.Max(1,workers)} 线程并行 · 已用时 {elapsedSec:F1}s";
+                loadingProgressMeta.text=stagedInstall!=null
+                    ? $"{Mathf.RoundToInt(pct)}% · 已用时 {elapsedSec:F1}s"
+                    : $"{Mathf.RoundToInt(pct)}% · {Math.Max(1,workers)} 线程并行 · 已用时 {elapsedSec:F1}s";
         }
         void DisposeStagedInstall()
         {
             if(stagedInstall==null)return;
             var s=stagedInstall;stagedInstall=null;
-            if(s.SurfaceProbe)Destroy(s.SurfaceProbe);
             if(s.MapObject){s.MapObject.SetActive(false);Destroy(s.MapObject);}
             UpdateLoadingCover();
         }
@@ -599,11 +620,12 @@ namespace Orbis.Flat
             if(task==null){old.Dispose();return;}
             task.ContinueWith(t=>{if(t.IsFaulted){var observed=t.Exception;}old.Dispose();},TaskScheduler.Default);
         }
-        void Queue(Func<CancellationToken,WorldData> operation,string text,bool seed=false)
+        void Queue(Func<CancellationToken,WorldData> operation,string text,bool seed=false,bool continueLoading=false)
         {
             if(toolField?.value==SeaRouteToolName)ResetSeaRoute();
+            continueLoading &= FlatGenerationProgress.IsActive;
             CancelPending();cancellation=new CancellationTokenSource();var token=cancellation.Token;seedOnInstall=seed;
-            FlatGenerationProgress.Begin(text,FlatWorkerPolicy.GenerationWorkers);
+            FlatGenerationProgress.Begin(text,FlatWorkerPolicy.GenerationWorkers,continueLoading);
             pending=Task.Run(async ()=>
             {
                 // A cancelled large build may still be unwinding a terrain or I/O pass.
@@ -644,6 +666,15 @@ namespace Orbis.Flat
             }
             var climate=activePlanetConfig!=null&&!activePlanetConfig.IsStandardModernEarth?activePlanetConfig.Clone():null;
             Queue(c=>FlatGenerator.Generate(width,width/2,seed,preset,c,earthHeights,geographicWater,geographicRivers,climate),statusText,true);
+#if UNITY_EDITOR
+            // On a cache miss let Unity compile the usual river variant alongside world generation.
+            if(UnityEditor.EditorSettings.asyncShaderCompilation && layerField.index==(int)MapLayer.Natural)
+            {
+                var probe=GetSurfaceProbe();
+                probe.shaderKeywords=new[]{"ORBIS_INSTANCE_FOREST",preset==TerrainPreset.Earth?"ORBIS_RIVER_VECTORS":"ORBIS_RIVER_RASTER"};
+                FlatShaderPreview.WarmPassAsync(probe,surfacePass,depthPass);
+            }
+#endif
         }
         void Install(WorldData world)
         {
@@ -658,7 +689,7 @@ namespace Orbis.Flat
                 {
                     byte[] heights=dem.bytes,basins=water.bytes,lines=rivers.bytes;
                     Queue(c=>{FlatEarthRiverReference.Restore(world,heights,basins,lines,c);return world;},
-                        "恢复地球存档的河道与海湖资料…",seedOnInstall);
+                        "恢复地球存档的河道与海湖资料…",seedOnInstall,continueLoading:true);
                     return;
                 }
                 if(dem && water)world.WaterReference=FlatWaterReference.Read(world.Width,dem.bytes,water.bytes,world.UsesSurveyedLakeBeds,world.UsesSurveyedStraits,world.UsesGlobalStraits);
@@ -670,7 +701,6 @@ namespace Orbis.Flat
             else if(savedSession!=null&&ReferenceEquals(world,savedSession.World))targetLayer=savedSession.Layer;
             var nextObject=new GameObject("Authoritative 2D map / render-data provider");nextObject.transform.SetParent(transform,false);
             var next=nextObject.AddComponent<FlatMapRenderer>();
-            Material surfaceProbe=null;
             try
             {
                 next.Initialize(world);next.GetComponent<MeshRenderer>().enabled=false;
@@ -680,20 +710,15 @@ namespace Orbis.Flat
                 next.CompleteLayerWarmup();
                 next.Configure(gridToggle.value,16f,(float)circulationClock);
                 next.SetVegetationDay(world.Day);
-                var localShader=Resources.Load<Shader>("ORBIS/FlatWorld/LocalSurface");
-                if(localShader)surfaceProbe=new Material(localShader){hideFlags=HideFlags.HideAndDontSave};
             }
             catch
             {
-                if(surfaceProbe)Destroy(surfaceProbe);
                 Destroy(nextObject);
                 throw;
             }
             var staged=new StagedWorldInstall
             {
-                World=world,MapObject=nextObject,Map=next,SurfaceProbe=surfaceProbe,
-                SurfacePass=surfaceProbe?surfaceProbe.FindPass("SCROLL_SURFACE"):-1,
-                DepthPass=surfaceProbe?surfaceProbe.FindPass("SCROLL_DEPTH"):-1,
+                World=world,MapObject=nextObject,Map=next,
                 TargetLayer=targetLayer,SeedOnInstall=seedOnInstall,
                 WasFlat=navigation&&navigation.IsFlat,
                 PreviousCenter=navigation?navigation.CenterTile:Vector2.zero,
@@ -726,15 +751,20 @@ namespace Orbis.Flat
                     new Vector2(staged.World.Width*.5f,staged.World.Height*.5f),false);
                 skyReady=staged.Map.Sky.Ready||staged.SkyWarmupTicks>=8;
             }
-            bool shaderReady=true;
+            staged.SkyReady=skyReady;
+            bool surfaceReady=staged.Map.InitialSurfaceReady;
 #if UNITY_EDITOR
-            if(staged.SurfaceProbe&&staged.SurfacePass>=0)
+            // A new atlas briefly has no river keyword. Only compile the variant the first draw uses.
+            if(surfaceReady)
             {
-                staged.SurfaceProbe.CopyPropertiesFromMaterial(staged.Map.Material);
-                shaderReady=FlatShaderPreview.WarmPassAsync(staged.SurfaceProbe,staged.SurfacePass,staged.DepthPass);
+                var probe=GetSurfaceProbe();
+                probe.CopyPropertiesFromMaterial(staged.Map.Material);
+                staged.ShaderReady=FlatShaderPreview.WarmPassAsync(probe,surfacePass,depthPass);
             }
+#else
+            staged.ShaderReady=true;
 #endif
-            return staged.Map.InitialSurfaceReady&&skyReady&&shaderReady;
+            return surfaceReady&&skyReady&&staged.ShaderReady;
         }
         void TickStagedInstall()
         {
@@ -751,6 +781,7 @@ namespace Orbis.Flat
             catch(Exception e)
             {
                 DisposeStagedInstall();
+                FlatGenerationProgress.End();
                 RecoverDemoIsolationOnAsyncAbort();
                 SetStatus("地表预热失败，保留原世界："+e.Message);
                 Debug.LogException(e);
@@ -759,7 +790,6 @@ namespace Orbis.Flat
         void CommitStagedInstall(StagedWorldInstall staged)
         {
             var world=staged.World;var nextObject=staged.MapObject;var next=staged.Map;
-            if(staged.SurfaceProbe)Destroy(staged.SurfaceProbe);
             var simulation=new FlatSimulation(world);
             if(CoreEnabled)
             {
@@ -1369,6 +1399,9 @@ namespace Orbis.Flat
         {switch(w){case WaterKind.DeepOcean:return "深海";case WaterKind.MiddleOcean:return "中海";case WaterKind.ShallowOcean:return "浅海";case WaterKind.Lake:return "淡水湖";case WaterKind.River:return "淡水河流";default:return "陆地";}}
         void OnDestroy()
         {
+#if UNITY_EDITOR
+            if(surfaceProbe)Destroy(surfaceProbe);
+#endif
             DisposeTownLayer();trees?.Dispose();trees=null;
             CancelSeaRequest();CancelPending();ClimateStatisticsPanel?.Dispose();minimap?.Dispose();if(font)Destroy(font);if(panel)Destroy(panel);
         }

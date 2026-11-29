@@ -20,8 +20,12 @@ namespace Orbis.Flat
             if (!detailed || pass < 0) return true;
             if (depthPass >= 0 && depthPass != pass && !ShaderUtil.IsPassCompiled(detailed, depthPass))
                 ShaderUtil.CompilePass(detailed, depthPass, true);
-            if (!EditorSettings.asyncShaderCompilation || ShaderUtil.IsPassCompiled(detailed, pass))
-                return true;
+            if (ShaderUtil.IsPassCompiled(detailed, pass)) return true;
+            if (!EditorSettings.asyncShaderCompilation)
+            {
+                ShaderUtil.CompilePass(detailed, pass, true);
+                return ShaderUtil.IsPassCompiled(detailed, pass);
+            }
             bool previous = ShaderUtil.allowAsyncCompilation;
             try
             {
