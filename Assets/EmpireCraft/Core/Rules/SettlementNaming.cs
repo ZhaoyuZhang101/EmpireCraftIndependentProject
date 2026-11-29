@@ -120,7 +120,6 @@ public static class SettlementNaming
     #endregion
 
     // 给村镇起名并记下(已有名字直接返回)；used 为同城已用的名字
-#if EC_PENDING
     public static string Name(RuralSettlement settlement, City city, bool town, HashSet<string> used, long fallbackSeed)
     {
         if (settlement != null && !string.IsNullOrEmpty(settlement.name)) return settlement.name;
@@ -170,7 +169,6 @@ public static class SettlementNaming
     }
 
     private static long UrbanFabricKey(RuralSettlement settlement) => EmpireCraft.Core.UrbanFabric.PosKey(settlement.x, settlement.y);
-#endif
 
     private static string PickMode(Dictionary<string, float> modes, long seed)
     {

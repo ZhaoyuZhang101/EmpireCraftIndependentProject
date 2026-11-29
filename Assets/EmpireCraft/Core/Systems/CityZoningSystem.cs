@@ -499,7 +499,6 @@ public static class CityZoningSystem
 #endif
 
     // 这块地上的村镇(关城除外)并进城里(同迁城，见 RuralSettlementSystem.Absorb)，记下名字
-#if EC_PENDING
     private static void Absorb(Cell zone, ref List<string> names)
     {
         List<RuralSettlement> here = RuralSettlementSystem.InZone(zone);
@@ -512,7 +511,6 @@ public static class CityZoningSystem
         names ??= new List<string>();
         names.AddRange(found);
     }
-#endif
 
     // 住房、民居上限当场重算(城市面板、人口上限立刻跟着变)；拆掉的要等原版收走才不算，到时再对一次账
 #if EC_PENDING

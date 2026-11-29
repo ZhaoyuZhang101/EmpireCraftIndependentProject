@@ -119,6 +119,77 @@ namespace Orbis.Flat
             debt.Add(dl);
             debt.Add(Arc.Verdict(books.Unpaid > 0 ? "欠饷未清，军心不稳" : books.Pressure > 60 ? "积弊深重，恐生变乱" : "府库与人心尚稳"));
             Arc.GridAdd(grid, debt);
+
+            if (PortedSystems.Enabled && ReferenceEquals(EmpireWorld.Current, w))
+            {
+                try
+                {
+                    var crealm = CompanyRealm.Of(r);
+                    var form = crealm != null ? CompanySystem.RealmForm(crealm) : null;
+                    string term = form != null && form.guild ? "商号" : "公司";
+                    var own = crealm != null
+                        ? CompanySystem.All.Where(c => !CompanySystem.IsCharter(c) && CompanySystem.HostOf(c) == crealm).ToList()
+                        : new List<CompanyData>();
+                    int sitesCount = r.Cities.Where(c => c.Alive).Sum(c => FactorySystem.InCity(c).Count);
+                    var coCard = Arc.InfoCard(term + "与实业", "companies", Arc.Badge(own.Count + " 家", own.Count > 0 ? "y" : "m"));
+                    var cl = Arc.ListBlock();
+                    if (own.Count > 0)
+                    {
+                        int stCount = own.Count(c => c.state), pvCount = own.Count - stCount;
+                        long capSum = (long)own.Sum(c => Math.Max(0f, c.capital));
+                        long taxSum = (long)own.Sum(c => Math.Max(0f, c.tax_paid));
+                        long lentSum = own.Sum(c => CompanySystem.Lent(c));
+                        var topCo = own.OrderByDescending(CompanySystem.Worth).First();
+                        Arc.ListRow(cl, "私营 / 官办", null, pvCount + " / " + stCount + " 家");
+                        Arc.ListRow(cl, "头号" + term, CompanySystem.Licensed(topCo) ? Arc.Badge("皇商", "y") : null, topCo.short_name);
+                        Arc.ListRow(cl, "留存真钱资本", null, Arc.Count(capSum), null, null, "y");
+                        Arc.ListRow(cl, "年商税 / 借国债", null, Arc.Count(taxSum) + " / " + Arc.Count(lentSum));
+                        coCard.Add(cl);
+                        coCard.Add(Arc.Verdict("头号" + term + topCo.name + "，资本 " + Arc.Count((long)topCo.capital)));
+                    }
+                    else
+                    {
+                        Arc.ListRow(cl, "工坊厂区", null, sitesCount + " 处");
+                        Arc.ListRow(cl, "军需供应", null, Pct(CompanySystem.Munition(r)));
+                        coCard.Add(cl);
+                        coCard.Add(Arc.Verdict(sitesCount > 0 ? "已有工坊厂区，待年度对账结成" + term : "城邑尚以民间手工作坊与田赋为主"));
+                    }
+                    Arc.GridAdd(grid, coCard);
+
+                    var emp = r.GetEmpire();
+                    if (emp != null && (!emp.Alive || emp.CoreKingdom != r)) emp = null;
+                    var gentry = emp != null
+                        ? GentrySystem.Of(emp)
+                        : r.Cities.Where(c => c.Alive).SelectMany(GentrySystem.SeatedIn).Distinct().OrderByDescending(GentrySystem.Pedigree).ToList();
+                    long stateDebt = StateDebtSystem.Outstanding(r);
+                    var geCard = Arc.InfoCard("世家与公债", "specificClanIcon", Arc.Badge(gentry.Count + " 族", gentry.Count > 0 ? "o" : "m"));
+                    var gel = Arc.ListBlock();
+                    if (gentry.Count > 0)
+                    {
+                        var topG = gentry[0];
+                        var (lo, ll, lw) = GentrySystem.Legs(topG);
+                        Arc.ListRow(gel, GentrySystem.JunWang(topG), Arc.Badge(GentrySystem.GradeName(topG), "o"), "门第 " + Mathf.RoundToInt(GentrySystem.Pedigree(topG)));
+                        Arc.ListRow(gel, "官 · 田 · 商", null, $"{lo:0} · {ll:0} · {lw:0}");
+                        Arc.ListRow(gel, "首望家资", null, Arc.Count(GentrySystem.Wealth(topG)));
+                    }
+                    else
+                    {
+                        Arc.ListRow(gel, "国内世家", null, "尚无在册门阀");
+                    }
+                    if (emp != null)
+                    {
+                        var pic = GentrySystem.Picture(emp);
+                        int glv = GentrySystem.GripLevel(emp);
+                        if (pic.seats > 0)
+                            Arc.ListRow(gel, "中枢席位", glv >= 2 ? Arc.Badge("专权", "r") : glv == 1 ? Arc.Badge("势盛", "o") : null, pic.gentrySeats + " / " + pic.seats);
+                    }
+                    Arc.ListRow(gel, "未偿国债", stateDebt > 0 ? Arc.Badge("举债", "o") : null, Arc.Count(stateDebt));
+                    geCard.Add(gel);
+                    geCard.Add(Arc.Verdict(gentry.Count > 0 ? GentrySystem.JunWang(gentry[0]) + "居首，国内共 " + gentry.Count + " 大族" : stateDebt > 0 ? "国库负有公债，按期付息" : "门第未盛，公债清零"));
+                    Arc.GridAdd(grid, geCard);
+                }
+                catch { }
+            }
             page.Add(grid);
             if (periods == null || periods.Count == 0) page.Add(Arc.Note("· 国库尚无收支记录"));
             else page.Add(Arc.Note("· 上方切换近一月 / 近一年；点城去地图"));
@@ -597,7 +668,14 @@ namespace Orbis.Flat
             foreach (var c in clans.Take(10))
             {
                 var cc = c; ruling.TryGetValue(c, out var throne);
-                Arc.ListRow(gl, c.Surname + "氏", throne != null ? Arc.Badge(throne.Name + "王室", "y") : null, living[c] + " 人", null, throne != null ? Hud.Rgb(throne.Color) : (Color?)null, null,
+                Label tag = throne != null ? Arc.Badge(throne.Name + "王室", "y") : null;
+                if (tag == null && PortedSystems.Enabled && ReferenceEquals(EmpireWorld.Current, w))
+                {
+                    var sc = SafeValue(() => SpecificClanManager.Get(cc.Id), null);
+                    if (sc != null && GentrySystem.IsGentry(sc))
+                        tag = Arc.Badge(GentrySystem.GradeName(sc) + " · " + Mathf.RoundToInt(GentrySystem.Pedigree(sc)), "o");
+                }
+                Arc.ListRow(gl, c.Surname + "氏", tag, living[c] + " 人", null, throne != null ? Hud.Rgb(throne.Color) : (Color?)null, null,
                     () => { activeClan = cc; activePerson = null; x.Go("overview"); });
             }
             if (clans.Count == 0) Arc.ListRow(gl, "尚无在世的宗族", null, null);

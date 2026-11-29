@@ -702,6 +702,19 @@ public static class RulesChecks
         Check(rulers.Rows.Count > 0 && rulers.Rows.Count == realm.past_rulers.Count && rulers.Rows.Count(r => r.Current) == (realm.HasRuler() ? 1 : 0),
               "its rulers come from the annals, the one reigning marked");
         Show(article);
+        var unifiedRealm = ChronicleCompiler.BuildArticle(w, w.Chronicle.PolityIdOfRealm(realm.Id), traditional: false);
+        Check(unifiedRealm != null && unifiedRealm.Sections.Count == 13 &&
+              unifiedRealm.Sections[4].TableRows.Any(r => r.Key == "地方官署") &&
+              unifiedRealm.Sections[8].TableRows.Any(r => r.Key.Contains("商号") || r.Key.Contains("公司")),
+              "unified ChronicleCompiler article bridges realm offices (d59c1b16) and company economy (eccc31be)");
+
+        // CompanyMoneyRules & GentryRules pure arithmetic sanity (eccc31be)
+        Check(CompanyMoneyRules.Tax(1000f, 5000f, false, 0.15f, 0.3f, 0.3f) == 150 &&
+              CompanyMoneyRules.Tax(1000f, 5000f, true, 0.15f, 0.3f, 0.3f) == 0 &&
+              CompanyMoneyRules.Dividend(2000f, 200f, 200f, 4f, 0.5f) == 600f &&
+              CompanyMoneyRules.Lendable(1000f, 0.5f) == 500L &&
+              GentryRules.GripLevel(0.75f) == 2 && GentryRules.WealthPoints(2500f, false) > 0f,
+              "CompanyMoneyRules & GentryRules formulas match eccc31be");
 
         var (w2, realm2, empire, _, fault) = FoundOne(map);
         Check(empire != null, "an empire is founded: " + fault);
@@ -709,6 +722,10 @@ public static class RulesChecks
         var proclaimed = NationWiki.For(empire);
         Check(proclaimed != null && proclaimed.Kind == LM.Get("nation_wiki_kind_empire") && proclaimed.Reigns.Count > 0 &&
               proclaimed.Sections.First(s => s.Key == NationWiki.Rulers).Rows.Count == proclaimed.Reigns.Count, "a living empire's entry lists its reigns");
+        var unifiedEmpire = ChronicleCompiler.BuildArticle(w2, w2.Chronicle.PolityIdOfRealm(realm2.Id), traditional: false);
+        Check(unifiedEmpire != null && unifiedEmpire.InfoboxFacts.Any(f => f.Key == "称帝") &&
+              unifiedEmpire.Sections[4].TableRows.Any(r => r.Key == "中枢官署" || r.Key == "地方官署"),
+              "unified ChronicleCompiler empire article surfaces imperial proclamation and central/local offices");
         long id = empire.data.id;
         w2.Empires.dissolveEmpire(empire);
         var record = FallenEmpireRecords.Records.LastOrDefault();

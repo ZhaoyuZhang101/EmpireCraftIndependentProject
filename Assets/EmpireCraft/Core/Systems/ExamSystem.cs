@@ -132,6 +132,7 @@ public static class ExamSystem
                 if (newlyPassed)
                 {
                     item.Key.RecordPersonalHistory(PassedText(item.Key, "province"));
+                    GentrySystem.OnExamPassed(item.Key, false);
                 }
                 OfficeIdentity identity = EnsureExamIdentity(item.Key);
                 identity.TotalPerformance += 200;
@@ -146,6 +147,7 @@ public static class ExamSystem
                 if (newlyPassed)
                 {
                     item.Key.RecordPersonalHistory(PassedText(item.Key, "province"));
+                    GentrySystem.OnExamPassed(item.Key, false);
                 }
                 OfficeIdentity identity = EnsureExamIdentity(item.Key);
                 identity.TotalPerformance += 200;
@@ -183,6 +185,7 @@ public static class ExamSystem
                 if (newlyPassed)
                 {
                     item.Key.RecordPersonalHistory(PassedText(item.Key, "empire"));
+                    GentrySystem.OnExamPassed(item.Key, true);
                     if (examiner != null && examiner.Alive && examiner != item.Key)
                         PersonalTieSystem.MakePatron(item.Key, examiner, PersonalTieSystem.CauseExam);
                 }
@@ -198,6 +201,7 @@ public static class ExamSystem
                 if (newlyPassed)
                 {
                     item.Key.RecordPersonalHistory(PassedText(item.Key, "empire"));
+                    GentrySystem.OnExamPassed(item.Key, true);
                     if (examiner != null && examiner.Alive && examiner != item.Key)
                         PersonalTieSystem.MakePatron(item.Key, examiner, PersonalTieSystem.CauseExam);
                 }

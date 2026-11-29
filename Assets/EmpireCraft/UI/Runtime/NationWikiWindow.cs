@@ -1177,7 +1177,7 @@ namespace EmpireCraft.UI
             bar.AddToClassList("ec-wiki-bar");
             var filters = new (string key, string label)[]
             {
-                ("", "全部"), ("war", "战事"), ("territory", "疆域"), ("ruler", "君位"), ("disaster", "灾异")
+                ("", "全部"), ("war", "战事"), ("territory", "疆域"), ("ruler", "君位"), ("court", "朝政"), ("disaster", "灾异")
             };
             foreach (var (fk, fl) in filters)
             {
@@ -1208,6 +1208,7 @@ namespace EmpireCraft.UI
                     case "war": return cat == PolityEventCategory.War;
                     case "territory": return cat == PolityEventCategory.Expansion || cat == PolityEventCategory.Capital || cat == PolityEventCategory.Founding || cat == PolityEventCategory.Fall;
                     case "ruler": return cat == PolityEventCategory.Ruler || cat == PolityEventCategory.Dynasty || cat == PolityEventCategory.Founding;
+                    case "court": return cat == PolityEventCategory.Culture || cat == PolityEventCategory.Diplomacy || cat == PolityEventCategory.Other;
                     case "disaster": return cat == PolityEventCategory.Disaster;
                     default: return true;
                 }

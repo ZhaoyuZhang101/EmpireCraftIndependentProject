@@ -685,7 +685,40 @@ namespace EmpireCraft.Core
                                     if (!string.IsNullOrEmpty(h.miaohao_name)) match.TempleName = h.miaohao_name + (h.miaohao_suffix ?? "");
                                     if (!string.IsNullOrEmpty(h.shihao_name)) match.PosthumousName = h.shihao_name;
                                     if (!string.IsNullOrEmpty(h.year_name)) match.EraName = h.year_name;
+                                    if (h.wars_won > match.WarsWon) match.WarsWon = h.wars_won;
+                                    if (h.wars_lost > match.WarsLost) match.WarsLost = h.wars_lost;
                                 }
+                            }
+                        }
+                    }
+                }
+                if (FallenEmpireRecords.Records != null)
+                {
+                    foreach (var rec in FallenEmpireRecords.Records)
+                    {
+                        if (rec == null) continue;
+                        var p = ch.Polities.LastOrDefault(pp => pp != null &&
+                            ((rec.id >= 0 && pp.EmpireRecordId == rec.id) || (!pp.Alive && rec.core_id >= 0 && pp.RealmId == rec.core_id)));
+                        if (p == null) continue;
+                        if (p.EmpireRecordId < 0 && rec.id >= 0) p.EmpireRecordId = rec.id;
+                        if (string.IsNullOrEmpty(p.FallActorName) && !string.IsNullOrEmpty(rec.fallen_by))
+                        {
+                            p.FallActorName = rec.fallen_by;
+                            if (string.IsNullOrEmpty(p.FallCause) || p.FallCause == "国灭")
+                                p.FallCause = "亡于" + rec.fallen_by;
+                        }
+                        foreach (var h in FallenEmpireRecords.Histories(rec))
+                        {
+                            if (h == null) continue;
+                            var match = p.Rulers.FirstOrDefault(rr => rr.PersonId == h.id || (!string.IsNullOrEmpty(h.emperor) && rr.Name == h.emperor));
+                            if (match != null)
+                            {
+                                if (string.IsNullOrEmpty(match.TempleName) && !string.IsNullOrEmpty(h.miaohao_name))
+                                    match.TempleName = h.miaohao_name + (h.miaohao_suffix ?? "");
+                                if (string.IsNullOrEmpty(match.PosthumousName) && !string.IsNullOrEmpty(h.shihao_name))
+                                    match.PosthumousName = h.shihao_name;
+                                if (string.IsNullOrEmpty(match.EraName) && !string.IsNullOrEmpty(h.year_name))
+                                    match.EraName = h.year_name;
                             }
                         }
                     }

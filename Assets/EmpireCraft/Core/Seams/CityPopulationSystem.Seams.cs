@@ -29,6 +29,8 @@ namespace EmpireCraft.Core
             house.Founder = person;
             if (city.HasReligion()) person.SetReligion(city.Religion);
             person.SetCulture(Cultures.OfFamily(world, group.culture) ?? city.Culture);
+            var modName = person.GetModName();
+            if (modName != null) { modName.firstName = person.Name ?? ""; modName.familyName = house.Surname ?? ""; }
             return person;
         }
     }

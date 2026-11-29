@@ -18,6 +18,8 @@ namespace EmpireCraft.Core
 //   还：国库宽裕(可用资金为正)且没有限额拨款时，先还最早的一笔，最多拿出可用资金的一半。工业国打仗期间不还(战时公债)。
 //   战时公债：工业国打仗时，还能借的钱按两年摊进军费预算，兵多养了、花超的照上面借进国库(见 WarBondBudget)。
 //   债权城被毁：这笔债无人可还，作废并记违约。城易主仍照付(债权人是那里的百姓)。
+//   公司也借(用户 2026-11-29 公司"交税与借贷")：本国私企资本的几成同百姓的闲钱一起算、一起借，利息本金还进公司；
+//   公司没了的那笔作废、记违约；废债时一起按比例折(见 CompanySystem.Lenders)。
 //   正统：债务超过年经常收入、或一年内违约过，都损正统(见 MonarchyLegitimacy)。
 public static class StateDebtSystem
 {
@@ -187,6 +189,7 @@ public static class StateDebtSystem
         foreach (Realm member in realm)
             foreach (City city in member.Cities ?? new List<City>())
                 if (city?.Record != null && !city.IsGone()) total += CityLendable(city);
+        foreach (var (_, amount) in CompanySystem.Lenders(realm)) total += amount;
         if (LendableCache.Count > 2048) LendableCache.Clear();
         LendableCache[kingdom.Key] = (now, total);
         return total;
@@ -227,6 +230,9 @@ public static class StateDebtSystem
                 lenders.Add((city, amount));
                 lendable += amount;
             }
+        // 本国的公司(资本的几成，见 CompanySystem.Lenders)
+        List<(CompanyData company, long amount)> firms = CompanySystem.Lenders(realm);
+        foreach (var (_, amount) in firms) lendable += amount;
         if (lendable < MinimumLoan) return;
         double share = Math.Min(1d, target / (double)lendable);
         float rate = RateFor(kingdom);
@@ -254,6 +260,21 @@ public static class StateDebtSystem
             else bonds.Add(new StateBond { city_id = city.Key, principal = take, rate = rate, since = GameClock.Now });
             borrowed += take;
         }
+        foreach ((CompanyData company, long amount) in firms)
+        {
+            long take = (long)Math.Floor(amount * share);
+            if (take <= 0L || company.capital < take) continue;
+            company.capital -= take;
+            StateBond existing = bonds.Find(bond => bond.company_id == company.id);
+            if (existing != null)
+            {
+                existing.rate = StateDebtRules.MergedRate(existing.principal, existing.rate, take, rate);
+                existing.principal += take;
+            }
+            else bonds.Add(new StateBond { city_id = company.city_id, company_id = company.id, principal = take, rate = rate,
+                since = GameClock.Now });
+            borrowed += take;
+        }
         if (borrowed <= 0L) return;
         AddKingdomMoney(kingdom, borrowed, TreasuryCategory.Borrowing);
         // 向百姓举债是例行的事，不报世界提示(国债见国家窗口)
@@ -270,6 +291,33 @@ public static class StateDebtSystem
             StateBond bond = bonds[i];
             City creditor = EmpireWorld.Current.CityByKey(bond.city_id);
             if (bond.principal <= 0L) { bonds.RemoveAt(i); continue; }
+            // 借主是公司：公司没了作废，利息还进公司
+            CompanyData lender = bond.company_id > 0 ? CompanySystem.ById(bond.company_id) : null;
+            if (bond.company_id > 0)
+            {
+                if (lender == null)
+                {
+                    bonds.RemoveAt(i);
+                    defaulted = true;
+                    continue;
+                }
+                double owed = bond.interest_carry;
+                int interest = StateDebtRules.MonthlyInterest(bond.principal, bond.rate, ref owed);
+                bond.interest_carry = owed;
+                if (interest <= 0) continue;
+                int given = (int)Math.Min(interest, Math.Max(0L, kingdom.GetTreasuryBalance()));
+                if (given > 0)
+                {
+                    kingdom.SubMoney(given, TreasuryCategory.DebtInterest);
+                    lender.capital += given;
+                }
+                if (given < interest)
+                {
+                    bond.principal += interest - given;
+                    defaulted = true;
+                }
+                continue;
+            }
             if (creditor?.Record == null || creditor.IsGone())
             {
                 // 债权城没了：无人可还，作废
@@ -306,11 +354,13 @@ public static class StateDebtSystem
         {
             StateBond bond = bonds[i];
             City creditor = EmpireWorld.Current.CityByKey(bond.city_id);
-            if (creditor?.Record == null || creditor.IsGone()) continue;
+            CompanyData lender = bond.company_id > 0 ? CompanySystem.ById(bond.company_id) : null;
+            if (bond.company_id > 0 ? lender == null : creditor?.Record == null || creditor.IsGone()) continue;
             int repay = (int)Math.Min(int.MaxValue, Math.Min(spare, bond.principal));
             if (repay <= 0) break;
             kingdom.SubMoney(repay, TreasuryCategory.DebtPrincipal);
-            EnterpriseSystem.CashIn(CityPopulationSystem.Get(creditor), repay);
+            if (lender != null) lender.capital += repay;
+            else EnterpriseSystem.CashIn(CityPopulationSystem.Get(creditor), repay);
             bond.principal -= repay;
             spare -= repay;
         }
@@ -328,8 +378,10 @@ public static class StateDebtSystem
         if (keep >= 1d) return false;
         foreach (StateBond bond in bonds)
         {
+            long before = bond.principal;
             bond.principal = (long)Math.Floor(bond.principal * keep);
             bond.interest_carry = 0d;
+            if (bond.company_id > 0) CompanySystem.OnBondCut(bond.company_id, kingdom, before - bond.principal);
         }
         bonds.RemoveAll(bond => bond.principal <= 0L);
         FiscalDiagnostics.Count("国债废债重组");

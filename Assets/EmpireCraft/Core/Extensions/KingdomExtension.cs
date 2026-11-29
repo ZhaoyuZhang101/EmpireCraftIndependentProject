@@ -258,6 +258,8 @@ public static partial class KingdomExtension
         public EmpireCraft.Core.RealmTechState realm_tech;
         // 独立王国/部落自己推的制度改革(简化朝堂，见 InstitutionRealm)；没推过为空，用到时补全(InstitutionSystem.EnsureRealmState)
         public EmpireCraft.Core.InstitutionEmpireState institution_state;
+        // 不在帝国里的王国的公司轻账(见 CompanyRealm)；没有商号、公司时为空
+        public EmpireCraft.Core.CompanyLedger company_ledger;
         public long EmpireID = -1L;
         public double TimestampEmpire = -1L;
         public double TimestampBeFeifed = -1L;

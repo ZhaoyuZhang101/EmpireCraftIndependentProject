@@ -599,7 +599,6 @@ public static class RuralSettlementSystem
     public static long SeedAt(int x, int y) => At(x, y)?.seed ?? 0L;
 
     // 名字：没起过名的按所在城的文化起一个记下(见 SettlementNaming)；不在城里的写"村""镇"
-#if EC_PENDING
     public static string Label(RuralSettlement settlement)
     {
         if (!string.IsNullOrEmpty(settlement?.name)) return settlement.name;
@@ -614,7 +613,6 @@ public static class RuralSettlementSystem
             : settlement?.yurt == true ? settlement.town ? "settlement_kind_yurt_town" : "settlement_kind_yurt_village"
             : settlement?.town == true ? "settlement_kind_town" : "settlement_kind_village");
     }
-#endif
 
     // 立村、设镇、筑关(神力，手动)：返回提示文字。上帝说了算(用户 2026-10-20 "手动放置建筑时候不要有任何限制")——
     // 不看地形类别(丘陵、林地、旱地都行；游牧营地的城立的毡帐不限旱地)、不看离别的村镇、厂区多近，不看本城地块上限与原版能不能领；
@@ -701,7 +699,6 @@ public static class RuralSettlementSystem
     }
 
     // 毁弃：完好的毁为废墟，废墟彻底抹去；这里没有镇村时返回 null
-#if EC_PENDING
     public static string Raze(Cell tile) => Raze(Near(tile));
 
     public static string Raze(RuralSettlement settlement)
@@ -721,7 +718,6 @@ public static class RuralSettlementSystem
         if (city != null) GameView.Redraw(city);
         return string.Format(LM.Get("settlement_erased"), name);
     }
-#endif
 
     private static void Erase(RuralSettlement settlement)
     {
@@ -740,7 +736,6 @@ public static class RuralSettlementSystem
     // 改隶(神力，手动)：这处村镇连同它那一片地改归 target。不看接壤(隔着别城也行，成了飞地)、不看敌军占没占着
     // (占着的那几块地改隶时占领记录一并清掉，免得记在原城名下对不上)、不看地块上限；
     // 只留：城心与城区那几块地是原城的城池本身，不随村镇划走(全在城区里的村镇改隶不了)
-#if EC_PENDING
     public static string Assign(RuralSettlement settlement, City target)
     {
         Cell seat = settlement == null ? null : EmpireWorld.Current.CellAt(settlement.x, settlement.y)?.Zone;
@@ -768,7 +763,6 @@ public static class RuralSettlementSystem
         if (source != null) GameView.Redraw(source);
         return string.Format(LM.Get("settlement_assign_done"), name, targetName);
     }
-#endif
 
     #endregion
 

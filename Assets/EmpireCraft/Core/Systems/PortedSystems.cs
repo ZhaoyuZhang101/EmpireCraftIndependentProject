@@ -245,6 +245,7 @@ namespace EmpireCraft.Core
             Run("scan: jimi frontier", JimiSystem.TryMonthlyScan);
             Run("scan: internal boundaries", InternalBoundarySystem.TryYearlyScan);
             Run("scan: state debt", StateDebtSystem.TryMonthlyScan);
+            Run("scan: companies", () => { CompanySystem.TickKingdoms(); for (int slice = 0; slice < 64; slice++) CompanySystem.TickKingdoms(); });
             Run("scan: old capital restored", CoreCapitalRestorationSystem.TryMonthlyScan);
             Run("scan: feudal tribute", FeudalVassalService.TryYearlyTribute);
             Run("scan: great powers", GreatPowerDiplomacy.TryYearlyScan);
@@ -292,6 +293,7 @@ namespace EmpireCraft.Core
             Run("empire: consort kin", () => ConsortKinSystem.Yearly(empire));
             Run("empire: palace army", () => PalaceArmySystem.Yearly(empire));
             Run("empire: title centralisation", () => ModernTitleCentralization.Update(empire));
+            Run("empire: companies", () => CompanySystem.Update(empire, state));
             Run("empire: conglomerates", () => ConglomerateSystem.Update(empire, state));
             Run("empire: ancient schools", () => AncientSchoolsSystem.Yearly(empire));
             Run("empire: ethnic rank", () => EthnicRankSystem.Yearly(empire));

@@ -1,4 +1,4 @@
-// Ported from the EmpireCraft mod: Scripts/Data/StateBond.cs @ e770dbbe. Body kept line-for-line for three-way sync;
+// Ported from the EmpireCraft mod: Scripts/Data/StateBond.cs @ eccc31be. Body kept line-for-line for three-way sync;
 // see Port/manifest.json and Tools/PortTool.
 namespace EmpireCraft.Core
 {
@@ -7,6 +7,8 @@ namespace EmpireCraft.Core
 public sealed class StateBond
 {
     public long city_id = -1L;
+    // 借主是一家公司(CompanyData.id；0 = 那座城的百姓)：利息、本金还进公司的资本(见 StateDebtSystem、CompanySystem.Lenders)
+    public int company_id;
     public long principal;
     public float rate;
     public double since = -1d;

@@ -398,15 +398,20 @@ namespace EmpireCraft.Core
         public EcColor32(byte r, byte g, byte b, byte a) { this.r = r; this.g = g; this.b = b; this.a = a; }
     }
 
-    // The map's wilderness overlay and the town fabric drawn by hand are the client's; nothing is drawn or hand-laid here.
+    // The map's wilderness overlay, label overlay and the town fabric drawn by hand are the client's; nothing is drawn or hand-laid here.
     public static class WildernessOverlay
     {
         public static void MarkAround(Cell zone) { }
         public static void MarkZone(Cell zone) { }
     }
+    public static class MapLabelOverlay
+    {
+        public static void Invalidate(long cityId) { }
+    }
     public static class UrbanFabric
     {
         public static bool ManualGround(Cell tile) => false;
+        public static long PosKey(int x, int y) => x * 73856093L ^ y * 19349663L;
     }
 
     // Which free cell a city takes next as it grows. The base game's grower made a first pick and the mod hooked in on

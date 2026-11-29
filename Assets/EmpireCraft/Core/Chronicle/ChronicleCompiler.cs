@@ -368,9 +368,11 @@ namespace EmpireCraft.Core
             art.TerritorySummary = T($"{displayName}{(alive ? "目前" : "末年")}领有 {curProvinces} 省；极盛时（第 {peakYear} 年）达 {peakProvinces} 省，都城设在{capital}。{titleClause}{vassalTail}");
 
             // 3. Infobox Fact Table (matching Screenshot 1 right sidebar)
+            var ctx = BuildPortedContext(w, p, realm, alive);
             art.InfoboxFacts.Add(new WikiFactRow { Key = T("文明"), Value = T(culture) });
             if (!string.IsNullOrEmpty(clan)) art.InfoboxFacts.Add(new WikiFactRow { Key = T(p.IsRepublic ? "执政" : "王朝"), Value = T(clan) });
             art.InfoboxFacts.Add(new WikiFactRow { Key = T("国祚"), Value = T(alive ? $"第 {startY} 年至今（{spanYears} 年）" : $"第 {startY}–{endY} 年（{spanYears} 年）") });
+            if (!string.IsNullOrEmpty(ctx.ProclaimedText)) art.InfoboxFacts.Add(new WikiFactRow { Key = T("称帝"), Value = T(ctx.ProclaimedText) });
             art.InfoboxFacts.Add(new WikiFactRow { Key = T("都城"), Value = T(capital) });
             art.InfoboxFacts.Add(new WikiFactRow { Key = T("极盛"), Value = T($"{peakProvinces} 省（第 {peakYear} 年）") });
             art.InfoboxFacts.Add(new WikiFactRow { Key = T(p.IsRepublic ? "首任元首" : (p.IsEmpire ? "开国皇帝" : "开国君主")), Value = T(founderName), LinkPersonId = p.Rulers.Count > 0 ? p.Rulers[0].PersonId : -1 });
@@ -378,12 +380,19 @@ namespace EmpireCraft.Core
             art.InfoboxFacts.Add(new WikiFactRow { Key = T("政体"), Value = T(regime) });
             art.InfoboxFacts.Add(new WikiFactRow { Key = T("国教"), Value = T(string.IsNullOrEmpty(p.ReligionName) ? "多元信仰" : p.ReligionName) });
             art.InfoboxFacts.Add(new WikiFactRow { Key = T("文字"), Value = T(p.ScriptName) });
+            if (!alive && ctx.FallenEmpire != null)
+            {
+                if (!string.IsNullOrEmpty(ctx.FallenEmpire.fallen_by))
+                    art.InfoboxFacts.Add(new WikiFactRow { Key = T("亡于"), Value = T(ctx.FallenEmpire.fallen_by) });
+                if (!string.IsNullOrEmpty(ctx.FallenEmpire.remnant))
+                    art.InfoboxFacts.Add(new WikiFactRow { Key = T("王朝余部"), Value = T(ctx.FallenEmpire.remnant) });
+            }
 
             // 4. Build all 13 Wikipedia chapters & assign sequential TOC numbers.
             var sections = new List<WikiSection>(13);
 
             // Ch 1: 历史（按「君主时期 - 年份」编排；无君主时期按「年份」记录）
-            sections.Add(BuildHistorySection(w, p, alive, startY, endY, peakYear, capital, T));
+            sections.Add(BuildHistorySection(w, p, ctx, alive, startY, endY, peakYear, capital, T));
 
             // Ch 2: 天灾与饥疫
             sections.Add(BuildDisasterSection(w, p, T));
@@ -402,28 +411,28 @@ namespace EmpireCraft.Core
             });
 
             // Ch 5: 政治体制
-            sections.Add(BuildPolitySection(w, p, realm, alive, regime, T));
+            sections.Add(BuildPolitySection(w, p, ctx, realm, alive, regime, T));
 
             // Ch 6: 外交
-            sections.Add(BuildDiplomacySection(w, p, realm, alive, refSnap, T));
+            sections.Add(BuildDiplomacySection(w, p, ctx, realm, alive, refSnap, T));
 
             // Ch 7: 军事
-            sections.Add(BuildMilitarySection(w, p, realm, alive, wars, warsWon, warsLost, T));
+            sections.Add(BuildMilitarySection(w, p, ctx, realm, alive, wars, warsWon, warsLost, T));
 
             // Ch 8: 人口
             sections.Add(BuildPopulationSection(w, p, realm, alive, peakPop, T));
 
             // Ch 9: 经济
-            sections.Add(BuildEconomySection(w, p, realm, alive, T));
+            sections.Add(BuildEconomySection(w, p, ctx, realm, alive, T));
 
             // Ch 10: 文化与宗教
-            sections.Add(BuildCultureSection(w, p, culture, T));
+            sections.Add(BuildCultureSection(w, p, ctx, culture, T));
 
             // Ch 11: 改朝换代
-            sections.Add(BuildDynastySection(w, p, art, startY, endY, alive, T));
+            sections.Add(BuildDynastySection(w, p, ctx, art, startY, endY, alive, T));
 
             // Ch 12: 皇帝年表 (6-column table matching Screenshot 3)
-            sections.Add(BuildRulersSection(w, p, alive, headWord, T));
+            sections.Add(BuildRulersSection(w, p, ctx, alive, headWord, T));
 
             // Ch 13: 参见
             sections.Add(BuildSeeAlsoSection(w, p, art, wars, refSnap, T));
@@ -524,7 +533,7 @@ namespace EmpireCraft.Core
 
         // Records national history strictly by "君主时期 - 第 X 年" when ruled by a monarch,
         // and by "第 X 年" when monarchless (interregnum, republic, or rulerless period).
-        static WikiSection BuildHistorySection(EmpireWorld w, PolityRecord p, bool alive, int startY, int endY, int peakYear, string capital, Func<string, string> T)
+        static WikiSection BuildHistorySection(EmpireWorld w, PolityRecord p, PortedPolityContext ctx, bool alive, int startY, int endY, int peakYear, string capital, Func<string, string> T)
         {
             bool hasMonarchSystem = !p.IsRepublic && p.Rulers.Count > 0;
             var sec = new WikiSection
@@ -534,7 +543,7 @@ namespace EmpireCraft.Core
                 Question = T(hasMonarchSystem ? "按君主时期 - 年份编年记事" : "无君主政体，按年份编年记事")
             };
 
-            // 1. Merge PolityRecord events + disasters + wars into one chronological stream.
+            // 1. Merge PolityRecord events + disasters + wars + WorldChronicle entries into one chronological stream.
             var rawEvents = new List<(int month, int prio, PolityEventCategory cat, string text, int linkPid)>();
             var dedupe = new HashSet<string>(StringComparer.Ordinal);
 
@@ -577,6 +586,16 @@ namespace EmpireCraft.Core
                     bool lost = (isAtt && ws.Outcome == WarOutcome.Defenders) || (isDef && ws.Outcome == WarOutcome.Attackers);
                     string res = won ? "获胜" : lost ? "战败" : "议和";
                     AddRaw(ws.EndedMonth, 4, PolityEventCategory.War, $"{wname}结束，{p.Name}{res}。", enemyPid);
+                }
+            }
+            if (ctx != null && ctx.WorldEntries.Count > 0)
+            {
+                for (int i = 0; i < ctx.WorldEntries.Count; i++)
+                {
+                    var ce = ctx.WorldEntries[i];
+                    if (ce.kind == WorldChronicle.Law && !ce.major) continue;
+                    int cm = Math.Max(p.FoundedMonth, (int)Math.Floor(ce.t));
+                    AddRaw(cm, 5, MapChronicleCategory(ce.kind), ce.text, -1);
                 }
             }
 
@@ -837,17 +856,100 @@ namespace EmpireCraft.Core
             return sec;
         }
 
-        static WikiSection BuildPolitySection(EmpireWorld w, PolityRecord p, Realm realm, bool alive, string regime, Func<string, string> T)
+        static WikiSection BuildPolitySection(EmpireWorld w, PolityRecord p, PortedPolityContext ctx, Realm realm, bool alive, string regime, Func<string, string> T)
         {
-            var sec = new WikiSection { Id = "polity", Title = T("政治体制"), Question = T("政体形态、元首与法统状态") };
+            var sec = new WikiSection { Id = "polity", Title = T("政治体制"), Question = T("政体形态、官署朝堂、门阀与法统状态") };
             sec.TableRows.Add(new WikiFactRow { Key = T("政体类型"), Value = T(regime) });
             sec.TableRows.Add(new WikiFactRow { Key = T("国家元首"), Value = T(string.IsNullOrEmpty(p.HeadTitle) ? (p.IsEmpire ? "皇帝" : "君主") : p.HeadTitle) });
+
+            string courtVerdict = null;
+            if (ctx != null && ctx.PortedActive && alive && realm != null)
+            {
+                // 1. d59c1b16: Central court & provincial/city offices
+                try
+                {
+                    if (ctx.LiveEmpire?.data?.centerOffice is { } center)
+                    {
+                        int coreCount = center.CoreOffices?.Count ?? 0;
+                        int divCount = center.Divisions?.Count ?? 0;
+                        if (coreCount + divCount > 0)
+                            sec.TableRows.Add(new WikiFactRow { Key = T("中枢官署"), Value = T($"三公宰执 {coreCount} 席 · 诸部院曹 {divCount} 席") });
+                        var ministers = new List<string>();
+                        foreach (long oid in (center.CoreOffices ?? new List<long>()).Concat(center.Divisions ?? new List<long>()).Distinct())
+                        {
+                            if (!OfficeManager.Offices.TryGetValue(oid, out var off) || off == null) continue;
+                            var holder = off.GetActor();
+                            if (holder?.Record == null || holder.IsGone() || !holder.Alive) continue;
+                            string title = off.GetName(realm);
+                            ministers.Add(string.IsNullOrWhiteSpace(title) ? w.FullName(holder) : $"{title} {w.FullName(holder)}");
+                            if (ministers.Count >= 4) break;
+                        }
+                        if (ministers.Count > 0)
+                            sec.TableRows.Add(new WikiFactRow { Key = T("当朝重臣"), Value = T(string.Join("、", ministers)) });
+                    }
+                    int liveCities = 0, cityOffices = 0, staffedCities = 0;
+                    foreach (var c in realm.Cities)
+                    {
+                        if (!c.Alive) continue;
+                        liveCities++;
+                        long coid = c.GetOfficeID();
+                        if (coid >= 0 && OfficeManager.Offices.TryGetValue(coid, out var co) && co != null)
+                        {
+                            cityOffices++;
+                            var gov = co.GetActor();
+                            if (gov?.Record != null && !gov.IsGone() && gov.Alive) staffedCities++;
+                        }
+                    }
+                    long roid = realm.GetOfficeID();
+                    bool hasRealmOffice = roid >= 0 && OfficeManager.Offices.ContainsKey(roid);
+                    if (hasRealmOffice || cityOffices > 0)
+                        sec.TableRows.Add(new WikiFactRow { Key = T("地方官署"), Value = T($"{cityOffices}/{Math.Max(1, liveCities)} 省设署（在任主官 {staffedCities} 人）") });
+                }
+                catch { }
+
+                // 2. eccc31be: Gentry clans (官·田·商三足) & court grip (门阀把持与恩荫补官)
+                try
+                {
+                    var gentry = ctx.LiveEmpire != null
+                        ? GentrySystem.Of(ctx.LiveEmpire)
+                        : realm.Cities.Where(c => c.Alive).SelectMany(GentrySystem.SeatedIn).Distinct().OrderByDescending(GentrySystem.Pedigree).ToList();
+                    if (gentry != null && gentry.Count > 0)
+                    {
+                        var top = gentry[0];
+                        var (legOff, legLand, legWealth) = GentrySystem.Legs(top);
+                        string topDesc = $"{GentrySystem.JunWang(top)}（{GentrySystem.GradeName(top)} · 官{legOff:0}/田{legLand:0}/商{legWealth:0}）";
+                        sec.TableRows.Add(new WikiFactRow { Key = T("国内世家"), Value = T($"{gentry.Count} 族 · 首望 {topDesc}") });
+                    }
+                    if (ctx.LiveEmpire != null)
+                    {
+                        var pic = GentrySystem.Picture(ctx.LiveEmpire);
+                        int gripLv = GentrySystem.GripLevel(ctx.LiveEmpire);
+                        string gripWord = gripLv >= 2 ? "门阀专权" : gripLv == 1 ? "门阀势盛" : "皇权尚固";
+                        if (pic.seats > 0)
+                        {
+                            sec.TableRows.Add(new WikiFactRow { Key = T("中枢门阀"), Value = T($"占中枢 {pic.gentrySeats}/{pic.seats} 席 · {gripWord}") });
+                            if (gripLv >= 2) courtVerdict = "世家大族把持中枢奏议，皇权旁落，须防门阀专擅。";
+                        }
+                    }
+                    float mono = GentrySystem.Monopoly(realm);
+                    if (mono >= 0.05f)
+                        sec.TableRows.Add(new WikiFactRow { Key = T("仕途门第占比"), Value = T($"恩荫与门第补官约 {(mono * 100f):F0}%") });
+                }
+                catch { }
+            }
+
+            if (ctx != null)
+            {
+                foreach (var ce in ctx.WorldEntries.Where(e => e.kind == WorldChronicle.Court || (e.kind == WorldChronicle.Law && e.major)).Reverse().Take(5))
+                    sec.BulletItems.Add(T($"第 {YearOf(w, (int)Math.Floor(ce.t))} 年：{ce.text}"));
+            }
+
             if (alive && realm != null && realm.Id < w.Ledger.Realms.Count)
             {
                 var acct = w.Ledger.Realms[realm.Id];
                 sec.TableRows.Add(new WikiFactRow { Key = T("法统正统度"), Value = acct.Legitimacy + " / 100" });
                 sec.TableRows.Add(new WikiFactRow { Key = T("行政腐败"), Value = (acct.Corruption * 100f).ToString("F0") + "%" });
-                sec.Verdict = T(acct.Legitimacy < 50 ? "正统偏低，须防内乱与篡立。" : acct.Corruption > 0.35f ? "行政腐败偏高，国势渐耗。" : $"{p.Name}行{regime}，朝纲尚稳。");
+                sec.Verdict = T(courtVerdict ?? (acct.Legitimacy < 50 ? "正统偏低，须防内乱与篡立。" : acct.Corruption > 0.35f ? "行政腐败偏高，国势渐耗。" : $"{p.Name}行{regime}，官署齐备，朝纲尚稳。"));
             }
             else
             {
@@ -856,7 +958,7 @@ namespace EmpireCraft.Core
             return sec;
         }
 
-        static WikiSection BuildDiplomacySection(EmpireWorld w, PolityRecord p, Realm realm, bool alive, TerritorySnapshot refSnap, Func<string, string> T)
+        static WikiSection BuildDiplomacySection(EmpireWorld w, PolityRecord p, PortedPolityContext ctx, Realm realm, bool alive, TerritorySnapshot refSnap, Func<string, string> T)
         {
             var sec = new WikiSection { Id = "diplomacy", Title = T("外交"), Question = T("同盟、藩属与朝贡体系") };
             if (alive && realm != null && realm.HasAlliance())
@@ -876,22 +978,44 @@ namespace EmpireCraft.Core
                     }
                 }
             }
-            foreach (var ev in p.Events.Where(e => e.Category == PolityEventCategory.Diplomacy).Take(10))
-                sec.BulletItems.Add(T($"第 {YearOf(w, ev.Month)} 年：{ev.Text}"));
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var ev in p.Events.Where(e => e.Category == PolityEventCategory.Diplomacy).Take(8))
+            {
+                string line = $"第 {YearOf(w, ev.Month)} 年：{ev.Text}";
+                if (seen.Add(line)) sec.BulletItems.Add(T(line));
+            }
+            if (ctx != null)
+            {
+                foreach (var ce in ctx.WorldEntries.Where(e => e.kind == WorldChronicle.Diplomacy).Reverse().Take(6))
+                {
+                    string line = $"第 {YearOf(w, (int)Math.Floor(ce.t))} 年：{ce.text}";
+                    if (seen.Add(line)) sec.BulletItems.Add(T(line));
+                }
+            }
             sec.Verdict = sec.Links.Count > 0
                 ? T($"体系内含 {sec.Links.Count} 个藩属或朝贡国；点击可直达对应史馆词条。")
                 : T("外交以睦邻自守为主，未结长期大型同盟。");
             return sec;
         }
 
-        static WikiSection BuildMilitarySection(EmpireWorld w, PolityRecord p, Realm realm, bool alive, List<WikiWarItem> wars, int won, int lost, Func<string, string> T)
+        static WikiSection BuildMilitarySection(EmpireWorld w, PolityRecord p, PortedPolityContext ctx, Realm realm, bool alive, List<WikiWarItem> wars, int won, int lost, Func<string, string> T)
         {
-            var sec = new WikiSection { Id = "military", Title = T("军事"), Question = T("兵力峰值与历战成败") };
+            var sec = new WikiSection { Id = "military", Title = T("军事"), Question = T("兵力峰值、军需供应与历战成败") };
             int curWarriors = alive && realm != null ? realm.Warriors() : 0;
             int peakWarriors = Math.Max(p.PeakWarriors, curWarriors);
             sec.TableRows.Add(new WikiFactRow { Key = T("历史战绩"), Value = T($"{wars.Count} 战 · 胜 {won} 败 {lost}") });
             sec.TableRows.Add(new WikiFactRow { Key = T("极盛常备兵力"), Value = T($"{FormatCount(peakWarriors)} 人（第 {YearOf(w, p.PeakWarriorsMonth > 0 ? p.PeakWarriorsMonth : p.FoundedMonth)} 年）") });
             if (alive) sec.TableRows.Add(new WikiFactRow { Key = T("现有常备兵力"), Value = T($"{FormatCount(curWarriors)} 人") });
+            if (ctx != null && ctx.PortedActive && alive && realm != null)
+            {
+                try
+                {
+                    float mun = CompanySystem.Munition(realm);
+                    if (mun > 0.005f)
+                        sec.TableRows.Add(new WikiFactRow { Key = T("军需工坊供应"), Value = T($"{(mun * 100f):F0}%（战力加成 +{((CompanySystem.MunitionsFirepower(realm) - 1f) * 100f):F0}%）") });
+                }
+                catch { }
+            }
             sec.Verdict = T($"全朝累计对外用兵 {wars.Count} 次，胜率 {(wars.Count == 0 ? "—" : (100 * won / wars.Count) + "%")}。");
             return sec;
         }
@@ -917,37 +1041,113 @@ namespace EmpireCraft.Core
             return sec;
         }
 
-        static WikiSection BuildEconomySection(EmpireWorld w, PolityRecord p, Realm realm, bool alive, Func<string, string> T)
+        static WikiSection BuildEconomySection(EmpireWorld w, PolityRecord p, PortedPolityContext ctx, Realm realm, bool alive, Func<string, string> T)
         {
-            var sec = new WikiSection { Id = "economy", Title = T("经济"), Question = T("国库蓄积与财政盈亏") };
+            var sec = new WikiSection { Id = "economy", Title = T("经济"), Question = T("国库蓄积、商号公司资本与公债") };
             long curTreasury = alive && realm != null && realm.Id < w.Ledger.Realms.Count ? w.Ledger.Realms[realm.Id].Treasury : 0;
             long peakTreasury = Math.Max(p.PeakTreasury, curTreasury);
             sec.TableRows.Add(new WikiFactRow { Key = T("历史极盛国库"), Value = T($"{FormatCount(peakTreasury)}（第 {YearOf(w, p.PeakTreasuryMonth > 0 ? p.PeakTreasuryMonth : p.FoundedMonth)} 年）") });
+            string companyVerdict = null;
             if (alive && realm != null && realm.Id < w.Ledger.Realms.Count)
             {
                 var acct = w.Ledger.Realms[realm.Id];
                 sec.TableRows.Add(new WikiFactRow { Key = T("当前国库"), Value = T(FormatCount(curTreasury)) });
                 sec.TableRows.Add(new WikiFactRow { Key = T("财政状况"), Value = T(acct.InArrears ? "财政吃紧（欠饷）" : "收支平稳") });
-                sec.Verdict = T(acct.InArrears ? "当前国库吃紧，须节用开源。" : $"当前国库尚余 {FormatCount(curTreasury)}，财政平稳。");
+                if (ctx != null && ctx.PortedActive)
+                {
+                    try
+                    {
+                        var crealm = CompanyRealm.Of(realm);
+                        var form = crealm != null ? CompanySystem.RealmForm(crealm) : null;
+                        string term = form != null && form.guild ? "商号" : "公司";
+                        var own = crealm != null
+                            ? CompanySystem.All.Where(c => !CompanySystem.IsCharter(c) && CompanySystem.HostOf(c) == crealm).ToList()
+                            : new List<CompanyData>();
+                        int sitesCount = realm.Cities.Where(c => c.Alive).Sum(c => FactorySystem.InCity(c).Count);
+                        if (own.Count > 0)
+                        {
+                            int stCount = own.Count(c => c.state);
+                            int pvCount = own.Count - stCount;
+                            long capSum = (long)own.Sum(c => Math.Max(0f, c.capital));
+                            long taxSum = (long)own.Sum(c => Math.Max(0f, c.tax_paid));
+                            long divSum = (long)own.Sum(c => Math.Max(0f, c.dividend));
+                            long lentSum = own.Sum(c => CompanySystem.Lent(c));
+                            int contracts = own.Count(c => c.state && c.contractor_clan_id >= 0);
+                            var top = own.OrderByDescending(CompanySystem.Worth).First();
+                            string ownerNote = !string.IsNullOrEmpty(top.owner_name) ? $"东家 {top.owner_name} · " : (!string.IsNullOrEmpty(top.owner) ? $"{top.owner}氏 · " : "");
+                            sec.TableRows.Add(new WikiFactRow { Key = T($"本国{term}"), Value = T($"{own.Count} 家（私营 {pvCount} · 官办 {stCount}）") });
+                            sec.TableRows.Add(new WikiFactRow { Key = T($"头号{term}"), Value = T($"{top.name}（{ownerNote}资本 {FormatCount((long)top.capital)}）") });
+                            sec.TableRows.Add(new WikiFactRow { Key = T($"{term}留存真钱"), Value = T($"{FormatCount(capSum)}（年商税 {FormatCount(taxSum)} · 分红 {FormatCount(divSum)}）") });
+                            if (lentSum > 0)
+                                sec.TableRows.Add(new WikiFactRow { Key = T($"{term}借予国库"), Value = T(FormatCount(lentSum)) });
+                            if (contracts > 0)
+                                sec.TableRows.Add(new WikiFactRow { Key = T("官督商办"), Value = T($"世家承办官厂 {contracts} 处") });
+                            if (top.notes != null)
+                            {
+                                foreach (var note in Enumerable.Reverse(top.notes).Take(3))
+                                    if (note != null && !string.IsNullOrWhiteSpace(note.text))
+                                        sec.BulletItems.Add(T($"第 {YearOf(w, (int)Math.Floor(note.at))} 年：{note.text}"));
+                            }
+                            companyVerdict = $"国内现有{term} {own.Count} 家，共蓄真钱资本 {FormatCount(capSum)}，以{top.short_name}居首。";
+                        }
+                        else
+                        {
+                            sec.TableRows.Add(new WikiFactRow { Key = T($"工坊与{term}"), Value = T(sitesCount > 0 ? $"工坊厂区 {sitesCount} 处" : "民间手工作坊与田赋为主") });
+                        }
+                        long debt = StateDebtSystem.Outstanding(realm);
+                        if (debt > 0)
+                            sec.TableRows.Add(new WikiFactRow { Key = T("国债未偿余额"), Value = T(FormatCount(debt)) });
+                        if (crealm != null && StockMarketSystem.ExchangeOf(crealm) is { } ex)
+                            sec.TableRows.Add(new WikiFactRow { Key = T("证券交易所"), Value = T($"股指 {ex.index:F1}（上市 {own.Count(c => c.listed)} 家）") });
+                    }
+                    catch { }
+                }
+                sec.Verdict = T(acct.InArrears ? "当前国库吃紧，须节用开源。" : (companyVerdict ?? $"当前国库尚余 {FormatCount(curTreasury)}，财政平稳。"));
             }
             else
             {
                 sec.Verdict = T($"极盛时期国库存银 {FormatCount(peakTreasury)}。");
             }
+            if (ctx != null)
+            {
+                foreach (var ce in ctx.WorldEntries.Where(e => e.kind == WorldChronicle.Economy).Reverse().Take(4))
+                    sec.BulletItems.Add(T($"第 {YearOf(w, (int)Math.Floor(ce.t))} 年：{ce.text}"));
+            }
             return sec;
         }
 
-        static WikiSection BuildCultureSection(EmpireWorld w, PolityRecord p, string culture, Func<string, string> T)
+        static WikiSection BuildCultureSection(EmpireWorld w, PolityRecord p, PortedPolityContext ctx, string culture, Func<string, string> T)
         {
-            var sec = new WikiSection { Id = "culture", Title = T("文化与宗教"), Question = T("主体文明、文字与国教") };
+            var sec = new WikiSection { Id = "culture", Title = T("文化与宗教"), Question = T("主体文明、文字、国教与科技制度") };
             sec.TableRows.Add(new WikiFactRow { Key = T("主体文明"), Value = T(culture) });
             sec.TableRows.Add(new WikiFactRow { Key = T("通用文字"), Value = T(p.ScriptName) });
             sec.TableRows.Add(new WikiFactRow { Key = T("国教"), Value = T(string.IsNullOrEmpty(p.ReligionName) ? "多元信仰" : p.ReligionName) });
+            if (ctx != null && ctx.PortedActive && !string.IsNullOrEmpty(p.CultureId))
+            {
+                try
+                {
+                    string eraName = TechnologySystem.GetEraName(p.CultureId);
+                    var tech = TechnologySystem.GetState(p.CultureId);
+                    var inst = InstitutionSystem.GetOrCreateCultureState(p.CultureId);
+                    if (!string.IsNullOrEmpty(eraName))
+                        sec.TableRows.Add(new WikiFactRow { Key = T("文明时代"), Value = T(eraName) });
+                    if (tech?.researched_techs != null)
+                        sec.TableRows.Add(new WikiFactRow { Key = T("已研科技"), Value = T($"{tech.researched_techs.Count} 项") });
+                    if (inst?.enacted_node_ids != null)
+                        sec.TableRows.Add(new WikiFactRow { Key = T("已行制度"), Value = T($"{inst.enacted_node_ids.Count} 项") });
+                }
+                catch { }
+            }
+            if (ctx != null)
+            {
+                foreach (var ce in ctx.WorldEntries.Where(e => e.kind == WorldChronicle.Culture || e.kind == WorldChronicle.Faith).Reverse().Take(5))
+                    sec.BulletItems.Add(T($"第 {YearOf(w, (int)Math.Floor(ce.t))} 年：{ce.text}"));
+            }
             sec.Verdict = T($"{p.Name}承袭{culture}礼俗，通行{p.ScriptName}。");
             return sec;
         }
 
-        static WikiSection BuildDynastySection(EmpireWorld w, PolityRecord p, WikiArticleModel art, int startY, int endY, bool alive, Func<string, string> T)
+        static WikiSection BuildDynastySection(EmpireWorld w, PolityRecord p, PortedPolityContext ctx, WikiArticleModel art, int startY, int endY, bool alive, Func<string, string> T)
         {
             var sec = new WikiSection { Id = "dynasty", Title = T("改朝换代"), Question = T("法统承续与国旗变迁") };
             string lineage = art.Predecessor != null
@@ -958,13 +1158,20 @@ namespace EmpireCraft.Core
                 : (art.Successor != null
                     ? $"第 {endY} 年，改朝换代，由后继政权「{art.Successor.Label}」承续。"
                     : $"第 {endY} 年，{p.FallCause}。");
+            if (!alive && ctx?.FallenEmpire != null)
+            {
+                if (!string.IsNullOrEmpty(ctx.FallenEmpire.fallen_by) && !ending.Contains(ctx.FallenEmpire.fallen_by))
+                    ending += $"末都失陷，亡于{ctx.FallenEmpire.fallen_by}。";
+                if (!string.IsNullOrEmpty(ctx.FallenEmpire.remnant))
+                    ending += $"王朝余部退守为「{ctx.FallenEmpire.remnant}」。";
+            }
             sec.Paragraphs.Add(T(lineage + ending));
             sec.FlagChanges.AddRange(p.FlagHistory);
             sec.Verdict = T(art.Successor != null ? $"后继政权为「{art.Successor.Label}」，点击顶部或下方链接可续读。" : alive ? "王朝法统延绵至今。" : "国祚告终，史册长存。");
             return sec;
         }
 
-        static WikiSection BuildRulersSection(EmpireWorld w, PolityRecord p, bool alive, string headWord, Func<string, string> T)
+        static WikiSection BuildRulersSection(EmpireWorld w, PolityRecord p, PortedPolityContext ctx, bool alive, string headWord, Func<string, string> T)
         {
             string title = !string.IsNullOrEmpty(headWord) ? headWord + "年表" : (p.IsRepublic ? "元首年表" : (p.IsEmpire ? "皇帝年表" : "君主年表"));
             var sec = new WikiSection
@@ -982,15 +1189,28 @@ namespace EmpireCraft.Core
                 bool reigning = r.EndMonth < 0 && alive;
                 int ey = reigning ? w.Year : YearOf(w, r.EndMonth >= 0 ? r.EndMonth : w.Month);
                 int dur = Math.Max(1, ey - sy);
+                string temple = r.TempleName;
+                string posthumous = r.PosthumousName;
+                string era = r.EraName;
+                if (ctx?.ModWiki?.Reigns != null && (string.IsNullOrEmpty(temple) || string.IsNullOrEmpty(era)))
+                {
+                    var mh = ctx.ModWiki.Reigns.FirstOrDefault(h => h != null && (h.id == r.PersonId || (!string.IsNullOrEmpty(h.emperor) && h.emperor == r.Name)));
+                    if (mh != null)
+                    {
+                        if (string.IsNullOrEmpty(temple) && !string.IsNullOrEmpty(mh.miaohao_name)) temple = mh.miaohao_name + (mh.miaohao_suffix ?? "");
+                        if (string.IsNullOrEmpty(posthumous) && !string.IsNullOrEmpty(mh.shihao_name)) posthumous = mh.shihao_name;
+                        if (string.IsNullOrEmpty(era) && !string.IsNullOrEmpty(mh.year_name)) era = mh.year_name;
+                    }
+                }
                 string disp = r.Name;
-                if (!string.IsNullOrEmpty(r.TempleName)) disp = r.TempleName + " · " + r.Name;
-                else if (!string.IsNullOrEmpty(r.PosthumousName)) disp = r.PosthumousName + " · " + r.Name;
+                if (!string.IsNullOrEmpty(temple)) disp = temple + " · " + r.Name;
+                else if (!string.IsNullOrEmpty(posthumous)) disp = posthumous + " · " + r.Name;
                 sec.EmperorRows.Add(new WikiEmperorRow
                 {
                     Order = r.Order > 0 ? r.Order : i + 1,
                     PersonId = r.PersonId,
                     DisplayName = T(disp),
-                    EraNote = T(r.EraName ?? ""),
+                    EraNote = T(era ?? ""),
                     ReignYears = reigning ? $"{sy}–今" : $"{sy}–{ey}",
                     DurationYears = dur,
                     AccessionKind = T(string.IsNullOrEmpty(r.AccessionKind) ? "继承" : r.AccessionKind),
@@ -1004,6 +1224,83 @@ namespace EmpireCraft.Core
                 ? T("本政权无常设君主，史事按年份编排。")
                 : T($"共历 {p.Rulers.Count} 位{headWord}" + (abnormal > 0 ? $"，其中 {abnormal} 次非常规即位（标红警示）。" : "，传承大致平顺。"));
             return sec;
+        }
+
+        sealed class PortedPolityContext
+        {
+            public bool PortedActive;
+            public Empire LiveEmpire;
+            public FallenEmpireRecord FallenEmpire;
+            public NationArticle ModWiki;
+            public string ProclaimedText = "";
+            public List<ChronicleEntry> WorldEntries = new List<ChronicleEntry>();
+        }
+
+        static PortedPolityContext BuildPortedContext(EmpireWorld w, PolityRecord p, Realm realm, bool alive)
+        {
+            var ctx = new PortedPolityContext
+            {
+                PortedActive = PortedSystems.Enabled && ReferenceEquals(EmpireWorld.Current, w)
+            };
+            if (!ctx.PortedActive) return ctx;
+
+            try
+            {
+                if (alive && realm != null)
+                {
+                    var emp = realm.GetEmpire();
+                    if (emp != null && emp.Alive && emp.CoreKingdom == realm)
+                        ctx.LiveEmpire = emp;
+                }
+                if (FallenEmpireRecords.Records != null)
+                {
+                    if (p.EmpireRecordId >= 0)
+                        ctx.FallenEmpire = FallenEmpireRecords.Records.FirstOrDefault(r => r != null && r.id == p.EmpireRecordId);
+                    if (ctx.FallenEmpire == null && !alive && p.RealmId >= 0)
+                        ctx.FallenEmpire = FallenEmpireRecords.Records.LastOrDefault(r => r != null && r.core_id == p.RealmId);
+                }
+                if (ctx.LiveEmpire != null) ctx.ModWiki = NationWiki.For(ctx.LiveEmpire);
+                else if (ctx.FallenEmpire != null) ctx.ModWiki = NationWiki.For(ctx.FallenEmpire);
+                else if (alive && realm != null) ctx.ModWiki = NationWiki.For(realm);
+
+                if (ctx.LiveEmpire?.data != null && ctx.LiveEmpire.data.timestamp_established_time > 0)
+                    ctx.ProclaimedText = $"第 {YearOf(w, (int)Math.Floor(ctx.LiveEmpire.data.timestamp_established_time))} 年";
+                else if (ctx.FallenEmpire != null && ctx.FallenEmpire.established_at > 0)
+                    ctx.ProclaimedText = $"第 {YearOf(w, (int)Math.Floor(ctx.FallenEmpire.established_at))} 年";
+
+                if (p.RealmId >= 0 && WorldChronicle.Entries != null && WorldChronicle.Entries.Count > 0)
+                {
+                    int minM = p.FoundedMonth;
+                    int maxM = p.EndedMonth >= 0 ? p.EndedMonth : int.MaxValue;
+                    for (int i = 0; i < WorldChronicle.Entries.Count; i++)
+                    {
+                        var ce = WorldChronicle.Entries[i];
+                        if (ce == null || ce.kingdom != p.RealmId || string.IsNullOrWhiteSpace(ce.text)) continue;
+                        int m = (int)Math.Floor(ce.t);
+                        if (m >= minM && m <= maxM)
+                            ctx.WorldEntries.Add(ce);
+                    }
+                }
+            }
+            catch { }
+            return ctx;
+        }
+
+        static PolityEventCategory MapChronicleCategory(string kind)
+        {
+            switch (kind)
+            {
+                case WorldChronicle.War: return PolityEventCategory.War;
+                case WorldChronicle.Throne: return PolityEventCategory.Ruler;
+                case WorldChronicle.ModRealm: return PolityEventCategory.Expansion;
+                case WorldChronicle.Diplomacy: return PolityEventCategory.Diplomacy;
+                case WorldChronicle.Disaster: return PolityEventCategory.Disaster;
+                case WorldChronicle.Court:
+                case WorldChronicle.Law:
+                case WorldChronicle.Culture:
+                case WorldChronicle.Faith: return PolityEventCategory.Culture;
+                default: return PolityEventCategory.Other;
+            }
         }
 
         static WikiSection BuildSeeAlsoSection(EmpireWorld w, PolityRecord p, WikiArticleModel art, List<WikiWarItem> wars, TerritorySnapshot refSnap, Func<string, string> T)
