@@ -25,35 +25,65 @@ namespace Orbis.Flat
         static readonly int progressProperty = Shader.PropertyToID("_BuildProgress");
         static readonly int localNorthId = Shader.PropertyToID("_LocalNorth");
         static readonly int reliefId = Shader.PropertyToID("_ScrollRelief");
-        static readonly int chartCenterId = Shader.PropertyToID("_TownChartCenter");
-        static readonly int worldToPlanetId = Shader.PropertyToID("_TownWorldToPlanet");
         static Material lightingSource;
-        static Vector4 chartCenter;
-        static Matrix4x4 worldToPlanet;
+        static FlatSkyRenderer.ModelFrame lightFrame;
         static Material material;
         static MaterialPropertyBlock progressBlock;
 
-        internal static void BindMapLighting(Material surface, PlanetLocation center)
+        internal static Vector3 BindMapLighting(FlatScrollNavigator navigation, PlanetLocation center)
         {
-            lightingSource = surface;
-            if (!surface) return;
-            var up = PlanetCoordinateSystem.SurfaceNormal(center);
-            chartCenter = new Vector4((float)up.X, (float)up.Y, (float)up.Z, surface.GetFloat("_ScrollMorph"));
-            var inverseSpin = Quaternion.AngleAxis(-surface.GetFloat("_ScrollSpin") * Mathf.Rad2Deg, Vector3.up);
-            worldToPlanet = Matrix4x4.Scale(new Vector3(1, 1, -1)) * Matrix4x4.Rotate(inverseSpin);
+            Material surface = lightingSource = navigation.SurfaceMaterial;
+            if (!surface) return Vector3.zero;
+            var frame = PlanetCoordinateSystem.LocalFrame(center, default, 1);
+            var up = frame.Up;
+            // Markley lots supply their own projected east/up/north orientation.
+            lightFrame = new FlatSkyRenderer.ModelFrame(navigation.IsAtlas ? up : navigation.LocalFrame.Up,
+                navigation.IsAtlas ? -1 : navigation.Morph, navigation.DisplaySpin);
             ApplyMapLighting(material);
             ApplyMapLighting(roofMaterial);
             ApplyMapLighting(HanTownVillager.SharedMaterial);
+
+            // Unity supplies the shadow map. Match its central ray to FlatTerrainLight;
+            // each material evaluates sky and reflected light at its own footing.
+            Vector3 key;
+            if (surface.GetFloat("_FlatDayNight") < .5f)
+            {
+                var ray = frame.East * -.45 + frame.North * .60 + up * .75;
+                key = new Vector3((float)ray.X, (float)ray.Y, (float)ray.Z);
+            }
+            else
+            {
+                var normal = new Vector3((float)up.X, (float)up.Y, (float)up.Z);
+                Vector3 sun = surface.GetVector("_FlatSun");
+                Vector4 moon = surface.GetVector("_OrbisMoon");
+                float daylight = Mathf.SmoothStep(0, 1, Vector3.Dot(sun, normal) / .16f);
+                float moonlight = (1 - daylight) * Mathf.SmoothStep(0, 1, Vector3.Dot((Vector3)moon, normal) / .20f)
+                    * Mathf.Clamp01(moon.w * surface.GetVector("_OrbisNightParams").x / .12f) * .48f;
+                key = sun * daylight + (Vector3)moon * moonlight;
+            }
+            if (navigation.IsAtlas)
+            {
+                if (key.sqrMagnitude < 1e-8f || !navigation.TryTownSurface(center, out _, out var orientation))
+                    return Vector3.zero;
+                var planetKey = new PlanetVector(key.x, key.y, key.z);
+                var localKey = new Vector3((float)PlanetVector.Dot(planetKey, frame.East),
+                    (float)PlanetVector.Dot(planetKey, up), (float)PlanetVector.Dot(planetKey, frame.North));
+                return orientation * localKey;
+            }
+            return lightFrame.WorldToPlanet.transpose.MultiplyVector(key);
         }
 
-        internal static void ApplyMapLighting(Material target)
+        internal static void ApplyMapLighting(Material target, Material source = null)
         {
-            if (!target || !lightingSource) return;
-            FlatSkyRenderer.CopySurfaceLighting(lightingSource,target);
-            target.SetVector(localNorthId,lightingSource.GetVector(localNorthId));
-            target.SetVector(reliefId,lightingSource.GetVector(reliefId));
-            target.SetVector(chartCenterId, chartCenter);
-            target.SetMatrix(worldToPlanetId, worldToPlanet);
+            if (!source) source = lightingSource;
+            if (!target || !source) return;
+            FlatSkyRenderer.CopySurfaceLighting(source,target);
+            if (!lightFrame.IsAtlas)
+            {
+                target.SetVector(localNorthId,source.GetVector(localNorthId));
+                target.SetVector(reliefId,source.GetVector(reliefId));
+            }
+            lightFrame.Apply(target);
         }
 
         public static GameObject Building(Transform parent, TownBuildingKind kind, bool simplified)
@@ -105,11 +135,15 @@ namespace Orbis.Flat
         }
 
         public static void SetBuildProgress(GameObject building, float progress)
+            => SetBuildProgress(building, progress, Vector3.zero);
+
+        internal static void SetBuildProgress(GameObject building, float progress, Vector3 lotRadial)
         {
             if (!building || !building.TryGetComponent<MeshRenderer>(out var renderer)) return;
             if (progressBlock == null) progressBlock = new MaterialPropertyBlock();
             renderer.GetPropertyBlock(progressBlock);
             progressBlock.SetFloat(progressProperty, Mathf.Clamp01(progress));
+            if (lotRadial.sqrMagnitude > .5f) progressBlock.SetVector(roofRadial, lotRadial);
             renderer.SetPropertyBlock(progressBlock);
         }
 

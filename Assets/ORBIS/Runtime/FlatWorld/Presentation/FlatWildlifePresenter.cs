@@ -15,8 +15,8 @@ namespace Orbis.Flat
         static readonly string[] StormModeNames={"","顺风伏低行进","避风蹲伏","顶风俯身行进"};
         public const byte StormModeCalm=0,StormModeSeekingShelter=1,StormModeSheltered=2,StormModeBracingHeadwind=3;
         readonly List<Vector3> vertices=new List<Vector3>();
-        readonly List<Vector2> pixels=new List<Vector2>();
-        readonly List<Vector4> actors=new List<Vector4>(),states=new List<Vector4>(),geography=new List<Vector4>(),motion=new List<Vector4>(),cellMappings=new List<Vector4>();
+        readonly List<Vector2> pixels=new List<Vector2>(),geography=new List<Vector2>();
+        readonly List<Vector4> actors=new List<Vector4>(),states=new List<Vector4>(),motion=new List<Vector4>(),cellMappings=new List<Vector4>();
         readonly List<int> indices=new List<int>();
         readonly StringBuilder description=new StringBuilder(256);
         WorldData world;
@@ -37,7 +37,6 @@ namespace Orbis.Flat
         int[] actorIds;
         float[] screenFacing;
         byte[] stormModes;
-        Vector3 renderSun;
         bool renderNatural,motionAdvanced;
         public FlatWildlifeSimulation Simulation {get;private set;}
         public FlatWildlifePathfinder Pathfinder {get;private set;}
@@ -124,7 +123,7 @@ namespace Orbis.Flat
             Simulation.Tick(seconds,calendarDay,pathWaitSeconds>=0?pathWaitSeconds:seconds);
             EnsureActorBuffers();
             UpdateStormPresentationState();
-            renderSun=sun;renderNatural=natural;motionAdvanced=seconds>0;
+            renderNatural=natural;motionAdvanced=seconds>0;
         }
 
         // Pure presentation classification reusing pre-allocated buffers (zero GC, zero coordinate/path mutation).
@@ -184,7 +183,7 @@ namespace Orbis.Flat
             EnsureActorBuffers();
             VisibleActors=0;
             mapHits.Clear();
-            models.Begin(navigation.SurfaceMaterial);
+            models.Begin(navigation);
             bool visible=renderNatural&&navigation.IsFlat&&navigation.DetailWeight>.001f;
             if(!visible){models.End();display.enabled=false;return;}
             material.CopyPropertiesFromMaterial(navigation.SurfaceMaterial);
@@ -204,7 +203,6 @@ namespace Orbis.Flat
             var centre=navigation.LocalFrame.Up;
             double reach=Math.Min(Math.PI,tileAngle*(3+.85*viewCamera.pixelRect.size.magnitude/pixelsPerTile));
             double minimumDot=Math.Cos(reach);
-            var light=new PlanetVector(renderSun.x,renderSun.y,renderSun.z);
             uint seed=FMath.Seed(world.Seed);
             Vector3 screenRight=viewCamera.transform.right*pixelScale,screenUp=viewCamera.transform.up*pixelScale;
             for(int i=0;i<world.Wildlife.Count;i++)
@@ -218,12 +216,10 @@ namespace Orbis.Flat
                 float variant=FMath.Unit((uint)actor.Id^seed);
                 int tile=FlatWildlifeSimulation.Tile(world,actor);
                 if(allowModels&&Mathf.Max(size.Length,size.Span)*pixelsPerMetre>=size.DetailPixels
-                    &&TryShowModel(i,actor,location,frame,light,size,pixelsPerMetre,tileAngle,variant,tile))continue;
+                    &&TryShowModel(i,actor,location,size,pixelsPerMetre,tileAngle,variant,tile))continue;
                 if(!navigation.TryActorSurface(location,out var ground,out var east,out var north,out var cellAxes))continue;
                 var viewport=viewCamera.WorldToViewportPoint(ground);
                 if(viewport.z<0||viewport.x<-.1f||viewport.x>1.1f||viewport.y<-.1f||viewport.y>1.1f)continue;
-                float sunEast=(float)PlanetVector.Dot(frame.East,light),sunNorth=(float)PlanetVector.Dot(frame.North,light);
-                var sunChart=east*sunEast+north*sunNorth;
                 var travel=east*directions[i].x+north*directions[i].y;
                 var right=screenRight;var up=screenUp;
                 float facing=actor.Facing;
@@ -240,7 +236,6 @@ namespace Orbis.Flat
                     right=screenRight*eastPixel.x+screenUp*eastPixel.y;
                     up=screenRight*northPixel.x+screenUp*northPixel.y;
                     // Artwork, shadows, travel and the occluder's geographic lookup share these axes.
-                    sunChart=new Vector2(sunEast,sunNorth);
                     travel=new Vector2(directions[i].x*latitudeScale,directions[i].y).normalized;
                     cellAxes=new Vector4(1f/32,0,0,latitudeScale/32);
                 }
@@ -266,7 +261,7 @@ namespace Orbis.Flat
                 }
                 var actorData=new Vector4((float)actor.Species,facing,actor.AnimationTime,variant);
                 var stateData=new Vector4((float)actor.State,renderSpeed,navigation.DetailWeight,world.Facts.Wetness[tile]);
-                var geoData=new Vector4((float)(actor.X/world.Width),(float)(actor.Y/world.Height),sunChart.x,sunChart.y);
+                var geoData=new Vector2((float)(actor.X/world.Width),(float)(actor.Y/world.Height));
                 var motionData=new Vector4(travel.x,travel.y,actor.Activity,actor.LocalTemperature);
                 if(FlatHarvestResources.IsHuntable(actor.Species))
                 {
@@ -298,7 +293,7 @@ namespace Orbis.Flat
             previousPositions[i]=current;
         }
 
-        bool TryShowModel(int i,WildlifeActor actor,PlanetLocation location,PlanetTangentFrame frame,PlanetVector sun,
+        bool TryShowModel(int i,WildlifeActor actor,PlanetLocation location,
             FlatWildlifeModel.SpeciesSize size,float pixelsPerMetre,float tileAngle,float variant,int tile)
         {
             if(!navigation.TryTownSurface(location,out var ground,out var terrainRotation))return false;
@@ -310,9 +305,9 @@ namespace Orbis.Flat
             var yaw=Quaternion.Euler(0,Mathf.Atan2(heading.x,heading.y)*Mathf.Rad2Deg,0);
             var rotation=terrainRotation*yaw;
             if(!size.Resolves(Quaternion.Inverse(rotation)*viewCamera.transform.forward,pixelsPerMetre))return false;
-            var localSun=new Vector3((float)PlanetVector.Dot(sun,frame.East),(float)PlanetVector.Dot(sun,frame.Up),(float)PlanetVector.Dot(sun,frame.North));
+            var forward=yaw*Vector3.forward;
             models.Show(actor,ground,rotation,tileAngle*FlatWildlifeModel.TilesPerMetre,
-                new Vector2((float)(actor.X/world.Width),(float)(actor.Y/world.Height)),Quaternion.Inverse(yaw)*localSun,
+                new Vector2((float)(actor.X/world.Width),(float)(actor.Y/world.Height)),new Vector2(forward.x,forward.z),
                 stormModes[i],variant,world.Facts.Wetness[tile]);
             return true;
         }
@@ -350,7 +345,7 @@ namespace Orbis.Flat
             return actor!=null;
         }
 
-        void AddVertex(Vector3 centre,Vector3 right,Vector3 up,Vector2 pixel,Vector4 actor,Vector4 state,Vector4 geographic,Vector4 movement,Vector4 mapping)
+        void AddVertex(Vector3 centre,Vector3 right,Vector3 up,Vector2 pixel,Vector4 actor,Vector4 state,Vector2 geographic,Vector4 movement,Vector4 mapping)
         {
             vertices.Add(centre+right*pixel.x+up*pixel.y);pixels.Add(pixel);
             actors.Add(actor);states.Add(state);geography.Add(geographic);motion.Add(movement);

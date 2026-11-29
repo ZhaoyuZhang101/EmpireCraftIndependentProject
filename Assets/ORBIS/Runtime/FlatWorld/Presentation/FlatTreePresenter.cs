@@ -128,8 +128,11 @@ namespace Orbis.Flat
 
         void BindSky(Material ground)
         {
+            var frame=new FlatSkyRenderer.ModelFrame(nav.LocalFrame.Up,nav.Morph,nav.DisplaySpin);
             FlatSkyRenderer.CopySurfaceLighting(ground,material);
             FlatSkyRenderer.CopySurfaceLighting(ground,castShadow);
+            frame.Apply(material);
+            frame.Apply(castShadow);
         }
         void AfterCamera(Camera rendering)
         {

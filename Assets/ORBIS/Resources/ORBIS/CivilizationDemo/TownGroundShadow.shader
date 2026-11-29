@@ -39,8 +39,7 @@ Shader "ORBIS/CivilizationDemo/TownGroundShadow"
             #pragma fragment frag
             #pragma multi_compile_instancing
             #include "UnityCG.cginc"
-            #include "../FlatWorld/FlatSurfaceField.cginc"
-            #include "../FlatWorld/FlatSkyComposite.cginc"
+            #include "TownModelLighting.cginc"
             #include "TownLodDither.cginc"
 
             float _ShadowBlendOp;
@@ -63,8 +62,8 @@ Shader "ORBIS/CivilizationDemo/TownGroundShadow"
                 UNITY_SETUP_INSTANCE_ID(v);
                 float3 radial = UNITY_ACCESS_INSTANCED_PROP(Caster, _RoofRadial).xyz;
                 float2 uv = OrbisGeographicUV(radial);
-                float3 sun = normalize(_FlatSun + float3(0, 1e-7, 0));
-                float3 localSun = lerp(float3(.4, .82, .4), FlatGeographicLight(uv, sun).xzy, _FlatDayNight);
+                float4 sunShadow = FlatModelSunShadow(radial, uv);
+                float3 localSun = TownObjectRay(mul(sunShadow.xyz, TownWorldFrame(radial, uv)));
                 float3 projectedVertex = v.vertex.xyz;
                 // Each lot is oriented to the same surveyed terrain triangle as its building.
                 projectedVertex.xz -= localSun.xz * max(0, projectedVertex.y) / max(.27, localSun.y);
@@ -73,8 +72,7 @@ Shader "ORBIS/CivilizationDemo/TownGroundShadow"
                 o.pos = UnityObjectToClipPos(float4(projectedVertex, 1));
                 o.reveal = UNITY_ACCESS_INSTANCED_PROP(Caster, _BuildProgress) - v.buildHeight.x;
                 o.meshFraction = UNITY_ACCESS_INSTANCED_PROP(Caster, _RegionalModelFraction);
-                half cloud = FlatCloudShadowOpacity(uv, sun, _SkyReady * _FlatCloudShadows);
-                o.opacity = .37h * smoothstep(.012, .23, localSun.y) * (1 - .84h * cloud);
+                o.opacity = .37h * sunShadow.w * smoothstep(0, .12, localSun.y);
                 return o;
             }
             half4 frag(Varyings i) : SV_Target

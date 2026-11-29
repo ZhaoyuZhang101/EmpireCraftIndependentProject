@@ -38,8 +38,7 @@ Shader "ORBIS/FlatWorld/WildlifeActors"
    #pragma fragment frag
    #include "UnityCG.cginc"
    #pragma multi_compile_local_fragment __ ORBIS_PREVIEW
-   #include "FlatSurfaceField.cginc"
-   #include "FlatSkyComposite.cginc"
+   #include "FlatModelLighting.cginc"
    #include "FlatTreePlacement.cginc"
    #include "FlatVegetationWind.cginc"
    #include "FlatSettlementSilhouette.cginc"
@@ -50,20 +49,35 @@ Shader "ORBIS/FlatWorld/WildlifeActors"
    {
     float4 vertex:POSITION;float2 pixel:TEXCOORD0;
     float4 actor:TEXCOORD1;float4 state:TEXCOORD2;
-    float4 geographic:TEXCOORD3;float4 motion:TEXCOORD4;
+    float2 geographic:TEXCOORD3;float4 motion:TEXCOORD4;
     float4 cellAxes:TEXCOORD5;
    };
    struct v2f
    {
-    float4 pos:SV_POSITION;float2 pixel:TEXCOORD0;
+    float4 pos:SV_POSITION;float3 pixelShadow:TEXCOORD0;
     float4 actor:TEXCOORD1;float4 state:TEXCOORD2;
     float4 geographic:TEXCOORD3;float4 motion:TEXCOORD4;
     float4 cellAxes:TEXCOORD5;
+    half4 irradianceDirect:TEXCOORD6;half4 keyWarmth:TEXCOORD7;
    };
    v2f vert(appdata v)
    {
-    v2f o;o.pos=UnityObjectToClipPos(v.vertex);o.pixel=v.pixel;
-    o.actor=v.actor;o.state=v.state;o.geographic=v.geographic;o.motion=v.motion;o.cellAxes=v.cellAxes;return o;
+    v2f o;o.pos=UnityObjectToClipPos(v.vertex);
+    o.actor=v.actor;o.state=v.state;o.motion=v.motion;o.cellAxes=v.cellAxes;
+    float4 cast;
+    FlatModelLight light=FlatModelLighting(FlatRadial(v.geographic),v.geographic,cast);
+    // Invert the artwork-to-cell axes to project geographic directions on a rolled or sheared atlas.
+    float side=v.cellAxes.x*v.cellAxes.w-v.cellAxes.y*v.cellAxes.z<0?-1:1;
+    float2 east=float2(v.cellAxes.w,-v.cellAxes.y),north=float2(-v.cellAxes.z,v.cellAxes.x);
+    east*=side*rsqrt(max(1e-30,dot(east,east)));
+    north*=side*rsqrt(max(1e-30,dot(north,north)));
+    float2 projected=east*light.key.x+north*light.key.z;
+    projected*=sqrt(dot(light.key.xz,light.key.xz)/max(1e-20,dot(projected,projected)));
+    o.irradianceDirect=half4(light.irradiance,light.direct);
+    o.keyWarmth=half4(projected.x,light.key.y,projected.y,light.warmth);
+    o.pixelShadow=float3(v.pixel,.25*cast.w);
+    o.geographic=float4(v.geographic,clamp(-(east*cast.x+north*cast.z)/max(.35,cast.y),-2.6,2.6));
+    return o;
    }
    float4 AnimalArt(float2 pixel,float4 actor,float4 state,float2 environment,float2 wind)
    {
@@ -71,17 +85,14 @@ Shader "ORBIS/FlatWorld/WildlifeActors"
    }
    float4 frag(v2f i):SV_Target
    {
-    float3 radial=FlatRadial(i.geographic.xy);
-    float3 sun=FlatGeographicLight(i.geographic.xy,normalize(_FlatSun+float3(0,1e-7,0)));
-    float daylight=smoothstep(-.04,.18,sun.z);
     // Share the exact published cyclone wind with vegetation, settlements and rain (zero new samplers).
     float2 stormWind=FlatCycloneLocalWind(i.geographic.xy);
     float height=PDWildlifeHeight(i.actor,i.state,stormWind);
-    float2 cast=clamp(-i.geographic.zw/max(.35,sun.z),-2.6,2.6)*height;
-    float4 art=AnimalArt(i.pixel,i.actor,i.state,i.motion.zw,stormWind);
-    float shadow=AnimalArt(i.pixel-cast,i.actor,i.state,i.motion.zw,stormWind).a*daylight*.25;
-    float3 light=FlatDayLight(radial,i.geographic.xy);
-    float3 ink=FlatColor(art.rgb)*light;
+    float2 pixel=i.pixelShadow.xy;
+    float4 art=AnimalArt(pixel,i.actor,i.state,i.motion.zw,stormWind);
+    float shadow=0;
+    [branch] if(i.pixelShadow.z>.001)
+     shadow=AnimalArt(pixel-i.geographic.zw*height,i.actor,i.state,i.motion.zw,stormWind).a*i.pixelShadow.z;
     float particle=0;
     if(i.state.y>.001)
     {
@@ -90,21 +101,18 @@ Shader "ORBIS/FlatWorld/WildlifeActors"
       float age=frac(i.actor.z*.8+p*.25+i.actor.w);
       float2 side=float2(-i.motion.y,i.motion.x);
       float2 centre=-i.motion.xy*(4+age*10)+side*(frac(i.actor.w*17+p*1.618)*4-2);
-      float2 distance=abs(floor(i.pixel)-floor(centre));
+      float2 distance=abs(floor(pixel)-floor(centre));
       float mask=1-step(.8+age*.5,max(distance.x,distance.y));
       particle=max(particle,mask*(1-age)*(i.actor.x<2.5?lerp(.35,.14,i.state.w):.20));
      }
     }
-    float opacity=art.a+(1-art.a)*(particle+(1-particle)*shadow);
-    float3 trailColour=lerp(float3(.65,.58,.43),float3(.37,.35,.27),i.state.w);
-    if(i.actor.x>2.5)trailColour=i.actor.x>3.5?float3(.81,.73,.45):float3(.71,.74,.69);
-    float3 colour=ink*art.a+FlatColor(trailColour)*light*particle*(1-art.a);
-    opacity*=i.state.z;
+    float coverage=art.a+(1-art.a)*(particle+(1-particle)*shadow);
+    float opacity=coverage*i.state.z;
     clip(opacity-.001);
     #ifndef ORBIS_PREVIEW
     if(_WildlifeOcclusionReady>.5)
     {
-     float2 cell=i.geographic.xy*_MapSize.xy+i.cellAxes.xy*i.pixel.x+i.cellAxes.zw*i.pixel.y;
+     float2 cell=i.geographic.xy*_MapSize.xy+i.cellAxes.xy*pixel.x+i.cellAxes.zw*pixel.y;
      float2 id=floor(cell);
      id.x-=floor(id.x/_MapSize.x)*_MapSize.x;
      float structure=round(tex2Dlod(_InfoTex,float4((id+.5)*_MapSize.zw,0,0)).b*255);
@@ -121,11 +129,19 @@ Shader "ORBIS/FlatWorld/WildlifeActors"
      clip(opacity-.001);
     }
     #endif
-    colour/=max(.001,art.a+(1-art.a)*(particle+(1-particle)*shadow));
-    #ifdef UNITY_COLORSPACE_GAMMA
-    colour=GammaToLinearSpace(max(0,colour));
-    #endif
-    return float4(max(0,colour),opacity);
+    FlatModelLight light;
+    light.irradiance=i.irradianceDirect.rgb;light.direct=i.irradianceDirect.a;
+    light.key=i.keyWarmth.xyz;light.warmth=i.keyWarmth.w;
+    // The broad back and flanks turn toward the geographic key while markings stay on their artwork pixels.
+    half2 slope=clamp((floor(pixel)+.5)*float2(.095,.14),-.75,.75);
+    half3 normal=normalize(half3(slope.x,1,slope.y));
+    half3 indirect,direct;
+    FlatModelDiffuseParts(light,normal.y,dot(normal,light.key),indirect,direct);
+    float3 ink=GammaToLinearSpace(art.rgb)*(indirect+direct);
+    float3 trailColour=lerp(float3(.65,.58,.43),float3(.37,.35,.27),i.state.w);
+    if(i.actor.x>2.5)trailColour=i.actor.x>3.5?float3(.81,.73,.45):float3(.71,.74,.69);
+    float3 colour=ink*art.a+GammaToLinearSpace(trailColour)*light.irradiance*particle*(1-art.a);
+    return float4(max(0,colour)/max(.001,coverage),opacity);
    }
    ENDCG
   }

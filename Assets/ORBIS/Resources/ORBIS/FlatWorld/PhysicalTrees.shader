@@ -41,8 +41,7 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
             #pragma multi_compile_instancing
             #pragma instancing_options assumeuniformscaling maxcount:256
             #include "UnityCG.cginc"
-            #include "FlatSurfaceField.cginc"
-            #include "FlatSkyComposite.cginc"
+            #include "FlatModelLighting.cginc"
             float _TreeClock,_TreeContact,_TreeBlendOp,_TreeRegional;
             sampler2D _TreeAtlas;
             UNITY_INSTANCING_BUFFER_START(Forest)
@@ -56,96 +55,74 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
                 float4 pos:SV_POSITION;float3 local:TEXCOORD0;half3 tint:COLOR;
                 half4 light:TEXCOORD1;half3 season:TEXCOORD2;half3 illumination:TEXCOORD3;
             };
-            Out RegionalCrown(In v, float4 life, float4 geo, float4 flow)
-            {
-                Out o = (Out)0;
-                float2 uv = geo.xy * float2(.159154943,.318309886) + .5;
-                float3 radial = FlatRadial(uv);
-                float3 sun = normalize(_FlatSun + float3(0,1e-7,0));
-                float3 local = lerp(float3(-.42,.36,.83),FlatGeographicLight(uv,sun),_FlatDayNight); // east, north, altitude
-                float yawSin,yawCos;
-                sincos(geo.z,yawSin,yawCos);
-                float2 horizontal = float2(yawCos*local.x-yawSin*local.y,yawSin*local.x+yawCos*local.y);
-                float day = FlatDayWeight(radial);
-                half shade = FlatCloudShadowOpacity(uv,sun,_FlatCloudShadows*_SkyReady);
-                float height = lerp(.52,.07,flow.w);
-                float3 p = float3(v.vertex.x*.8,height,v.vertex.z*.8);
-                if (_TreeContact>.5)
-                {
-                    p.xz -= horizontal * height/max(.46,local.z);
-                    p.y = .013;
-                    o.light.x = .34h * smoothstep(.012,.23,local.z) * (1-.84h*shade);
-                }
-                else
-                {
-                    half3 sky = FlatDayLight(radial,uv) * (1-.52h*day*shade);
-                    #ifdef UNITY_COLORSPACE_GAMMA
-                        sky = GammaToLinearSpace(sky);
-                    #endif
-                    o.illumination = sky * lerp(.79h,.64h+.32h*saturate(local.z),day);
-                }
-                o.pos = UnityObjectToClipPos(float4(p,1));
-                o.local = float3(.5+.5*v.vertex.xz,lerp(2*saturate(life.x),3,flow.w));
-                o.season = half3(geo.w,life.x,life.y*(1-flow.w));
-                return o;
-            }
             Out vert(In i)
             {
                 UNITY_SETUP_INSTANCE_ID(i);
                 float4 life=UNITY_ACCESS_INSTANCED_PROP(Forest,_TreeLife), geo=UNITY_ACCESS_INSTANCED_PROP(Forest,_TreeGeo);
                 float4 motion=UNITY_ACCESS_INSTANCED_PROP(Forest,_TreeFlow);
-                UNITY_BRANCH if (_TreeRegional>.5) return RegionalCrown(i,life,geo,motion);
-                float2 flow=motion.xy;
-                float3 p=i.vertex.xyz;
-                float leaf=step(.5,i.part.x)*(1-step(1.5,i.part.x));
-                float fruit=step(1.5,i.part.x);
-                float expansion=saturate((life.x-i.part.y+.09)*3.7)*saturate(life.x*14);
-                p=lerp(i.anchor,p,lerp(1,expansion,leaf)*lerp(1,life.z,fruit));
-                float stem=max(0,p.y-.10),wave,derivative;
-                sincos(_TreeClock*1.9+geo.z*2.7+p.y*3.4,wave,derivative);
-                float flex=1+leaf*.27;
-                float2 crossFlow=float2(-flow.y,flow.x);
-                float2 bend=flow*(.66+.46*wave)+crossFlow*(.20*derivative);
-                p.xz+=bend*(stem*stem*flex);
-                float sl,cl,sa,ca,sy,cy;
-                sincos(geo.x,sl,cl);sincos(geo.y,sa,ca);sincos(geo.z,sy,cy);
-                float3 radial=float3(ca*sl,sa,ca*cl),east=float3(cl,0,-sl),north=float3(-sa*sl,ca,-sa*cl);
-                float3 sun=normalize(_FlatSun+float3(0,1e-7,0));
-                float2 uv=geo.xy*float2(.159154943,.318309886)+.5;
-                float altitude=dot(radial,sun);
-                float3 chartSun=lerp(float3(-.42,.83,.36),float3(dot(east,sun),altitude,dot(north,sun)),_FlatDayNight);
-                float3 key=normalize(float3(cy*chartSun.x-sy*chartSun.z,chartSun.y,sy*chartSun.x+cy*chartSun.z)+float3(0,1e-7,0));
-                half day=FlatDayWeight(radial);
                 Out o=(Out)0;
-                o.local=i.vertex.xyz;
-                if(_TreeContact>.5)
+                bool projecting=_TreeContact>.5;
+                float3 p,normal=0;
+                half leafTransmission=0;
+                UNITY_BRANCH if (_TreeRegional>.5)
                 {
-                    // Project the same wind-posed crown or branch used for the colour pass.
+                    p=float3(i.vertex.x*.8,lerp(.52,.07,motion.w),i.vertex.z*.8);
+                    // The four atlas corners describe a broad crown; a cut stump has a level top.
+                    float2 slope=i.vertex.xz*(.65*(1-motion.w));
+                    normal=normalize(float3(slope.x,1,slope.y));
+                    o.local=float3(.5+.5*i.vertex.xz,lerp(2*saturate(life.x),3,motion.w));
+                    o.season=half3(geo.w,life.x,life.y*(1-motion.w));
+                }
+                else
+                {
+                    float2 flow=motion.xy;
+                    float leaf=step(.5,i.part.x)*(1-step(1.5,i.part.x));
+                    float fruit=step(1.5,i.part.x);
+                    float expansion=saturate((life.x-i.part.y+.09)*3.7)*saturate(life.x*14);
+                    p=lerp(i.anchor,i.vertex.xyz,lerp(1,expansion,leaf)*lerp(1,life.z,fruit));
+                    float stem=max(0,p.y-.10),wave,derivative;
+                    sincos(_TreeClock*1.9+geo.z*2.7+p.y*3.4,wave,derivative);
+                    float flex=1+leaf*.27;
+                    float2 crossFlow=float2(-flow.y,flow.x);
+                    float2 bend=flow*(.66+.46*wave)+crossFlow*(.20*derivative);
+                    p.xz+=bend*(stem*stem*flex);
+                    UNITY_BRANCH if (!projecting)
+                    {
+                        float2 bendSlope=flow*(1.564*derivative)-crossFlow*(.68*wave);
+                        normal=i.normal;
+                        normal.y-=dot(normal.xz,2*stem*bend+stem*stem*bendSlope)*flex;
+                        normal=normalize(normal);
+                        o.local=i.vertex.xyz;
+                        o.light.zw=half2(normal.y,life.w);
+                        o.tint=i.color.rgb;
+                        o.season=half3(leaf,life.x,life.y);
+                        leafTransmission=leaf*(1-life.y);
+                    }
+                }
+                float2 uv=geo.xy*float2(.159154943,.318309886)+.5;
+                float3 radial=FlatRadial(uv);
+                float2 heading;
+                sincos(geo.z,heading.x,heading.y);
+                float3x3 frame=FlatModelObjectFrame(radial,uv,heading);
+                UNITY_BRANCH if (projecting)
+                {
+                    float4 cast=FlatModelSunShadow(radial,uv);
+                    float3 key=mul(cast.xyz,frame);
                     p.xz-=key.xz*p.y/max(.46,key.y);
                     p.y=.013;
-                    half cloud=FlatCloudShadowOpacity(uv,sun,_FlatCloudShadows*_SkyReady);
-                    o.light.x=.37h*smoothstep(.012,.23,key.y)*(1-.84h*cloud);
-                    o.pos=UnityObjectToClipPos(float4(p,1));
-                    return o;
+                    o.light.x=lerp(.37h,.34h,_TreeRegional)*cast.w*smoothstep(0,.12,key.y);
                 }
-                float3 normal=i.normal;
-                float2 bendSlope=flow*(1.564*derivative)-crossFlow*(.68*wave);
-                normal.y-=dot(normal.xz,2*stem*bend+stem*stem*bendSlope)*flex;
-                normal=normalize(normal);
-                half3 sky=FlatDayLight(radial,uv)*(1-.52h*day*FlatCloudShadowOpacity(uv,sun,_FlatCloudShadows*_SkyReady));
-                #ifdef UNITY_COLORSPACE_GAMMA
-                    sky=GammaToLinearSpace(sky);
-                #endif
-                half up=saturate(.5h+.5h*normal.y),cosine=dot(normal,key);
-                half ambient=lerp(.56h+.29h*up,.27h+.17h*up,day);
-                half direct=.63h*saturate(cosine)*day;
-                half transmitted=.16h*leaf*saturate(-cosine)*day*(1-life.y);
-                half dusk=exp(-abs(altitude)/.065h)*_FlatDayNight*_FlatAtmosphere;
-                o.illumination=sky*(ambient+direct*lerp(half3(1,1,1),half3(1.06h,.94h,.83h),dusk)
-                                    +transmitted*half3(1.08h,1,.66h));
+                else
+                {
+                    FlatModelLight light=FlatModelLighting(radial,uv);
+                    half cosine=dot(normal,mul(light.key,frame));
+                    half3 indirect,direct;
+                    FlatModelDiffuseParts(light,dot(normal,frame[1]),cosine,indirect,direct);
+                    half transmission=.16h*leafTransmission*saturate(-cosine)*light.direct;
+                    o.illumination=indirect+direct+light.irradiance*transmission*half3(1.08h,1,.66h);
+                }
                 o.pos=UnityObjectToClipPos(float4(p,1));
-                o.tint=i.color.rgb;o.light=half4(0,0,normal.y,life.w);
-                o.season=half3(leaf,life.x,life.y);return o;
+                return o;
             }
             float Hash3(float3 p)
             {

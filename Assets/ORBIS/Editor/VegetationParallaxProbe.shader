@@ -71,7 +71,7 @@ Shader "Hidden/ORBIS/VegetationParallaxProbe"
   #endif
   #ifdef ORBIS_PROBE_REEDS
   float4 ecology=float4(_ProbeCover,3,.7,salt);
-  float3 art=_ProbeKind>=2?PDGroundPlant(0,view,cell,_ProbeTile,cluster,ecology,_ProbeCover,1,1,1):
+  float3 art=_ProbeKind>=2?PDGroundPlant(0,view,cell,_ProbeTile,cluster,ecology,_ProbeCover,1,1,1,0):
                            PixelGround(0,cell,float4(1000,-4,0,1),0,0,ecology,view);
   #else
   float3 art=PixelProps(0,cell,0,0,0,1,view);

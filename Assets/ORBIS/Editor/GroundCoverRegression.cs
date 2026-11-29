@@ -100,6 +100,19 @@ namespace Orbis.Editor
                     }
                     Check(lines,inside,"ground cover="+cover+" keeps complete wind-bent leaves inside clump boundaries");
                 }
+                material.SetFloat("_ProbeMode",3);
+                material.SetVector("_MapSize",new Vector4(256,1,1f/256,1));
+                material.SetFloat("_PixelsPerTile",1024);
+                material.SetVector("_TownFootprint",Vector4.zero);
+                var regionalReeds=sample(10);
+                material.SetVector("_TownFootprint",new Vector4(0,0,1,256/(2*Mathf.PI*.017f)));
+                var townReeds=sample(10);
+                int regionalPixels=Array.FindAll(regionalReeds,p=>p.grayscale>.025f).Length;
+                int townPixels=Array.FindAll(townReeds,p=>p.grayscale>.025f).Length;
+                Check(lines,townPixels>8&&townPixels*10<regionalPixels,
+                    $"town reeds resolve as individual stalks ({townPixels} pixels, map symbol {regionalPixels})");
+                material.SetFloat("_PixelsPerTile",64);
+                Check(lines,Difference(regionalReeds,sample(10))<.000001,"regional zoom restores the full wetland symbol");
             }
             finally
             {

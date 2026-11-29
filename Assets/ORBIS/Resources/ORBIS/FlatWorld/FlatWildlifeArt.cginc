@@ -257,7 +257,10 @@ float4 PDWildlifeActorArt(float2 pixel,float4 actor,float4 state,float2 environm
   float lower=(1-step(1,dot(lowerPoint,lowerPoint)))*step(1,mirrored.x);
   float wings=max(upper,lower);
   if(hunker>.5)wings=PDWildlifeEllipse(p,float2(-1,0),float2(2.1,3.2+.25*step(0,breath)+gustTremble*.25));
-  float body=PDBox(p,float2(-.5,-3),float2(.6,4));
+  // The folded wings stay at rest while the tip of the abdomen pumps.
+  // At sprite LOD the same moving silhouette also supplies the ground shadow.
+  float abdomen=asleep*step(0,breath);
+  float body=PDBox(p,float2(-.5,-3-abdomen),float2(.6,4));
   float antenna=PDBox(mirrored,float2(1,3),float2(2,5))*(1-hunker);
   float nectar=PDBox(p,float2(0,3),float2(1,5+step(0,sin(clock*4))))*eating*(1-hunker);
   mask=max(wings,max(max(body,antenna),nectar));
