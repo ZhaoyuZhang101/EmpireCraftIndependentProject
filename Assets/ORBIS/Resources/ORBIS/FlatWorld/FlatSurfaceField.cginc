@@ -291,22 +291,26 @@ float4 FlatTerrainRelief(float2 cell,float height,float2 gradient,float4 light,f
 {
     if(_FieldReady<.5||_Relief<.01)return float4(1,1,1,0);
     float2 uv=cell*_MapSize.zw;
-    float4 west,east,south,north;FlatGroundSamples(uv,2,west,east,south,north);
-    float2 broadGradient=float2(east.r-west.r,north.r-south.r)*.25;
     // Final source rows have distinct longitude samples. Fade this wider stencil
     // before a sample enters that unresolved cap or crosses the pole.
     float polarDistance=min(uv.y,1-uv.y)*_MapSize.y;
     float stencilRows=4*_MapSize.y/_MapSize.x;
     float broadWeight=smoothstep(stencilRows+.5,stencilRows+1.5,polarDistance)*(1-surveyWeight);
-    float2 slope=lerp(gradient,broadGradient,.38*broadWeight);
+    float2 slope=gradient;
+    float form=0,enclosure=0;
+    [branch] if(broadWeight>0)
+    {
+        float4 west,east,south,north;FlatGroundSamples(uv,2,west,east,south,north);
+        float2 broadGradient=float2(east.r-west.r,north.r-south.r)*.25;
+        slope=lerp(gradient,broadGradient,.38*broadWeight);
+        float4 neighbours=float4(west.r,east.r,south.r,north.r);
+        form=(height-dot(neighbours,float4(.25,.25,.25,.25)))/220*broadWeight;
+        // Surrounding higher ground reduces sky light in valleys and on lower faces.
+        enclosure=dot(max(neighbours-height,0),float4(.25,.25,.25,.25))/400*broadWeight;
+    }
     float3 normal=normalize(float3(-slope/180,1));
     float direct=saturate(dot(normal,light.xyz));
     float face=(direct-saturate(light.z))*light.w;
-    float4 neighbours=float4(west.r,east.r,south.r,north.r);
-    float form=(height-dot(neighbours,float4(.25,.25,.25,.25)))/220*broadWeight;
-    // Surrounding higher ground reduces sky light in valleys and on lower faces.
-    // Reuse the geodesic stencil so the shadow follows the actual mountain mass.
-    float enclosure=dot(max(neighbours-height,0),float4(.25,.25,.25,.25))/400*broadWeight;
     float sky=1-.26*saturate(enclosure)-.12*(1-normal.z);
     // Diffuse sky softens the shadow side. A broader highlight roll-off keeps
     // differently inclined sunward slopes distinguishable under a grazing sun.

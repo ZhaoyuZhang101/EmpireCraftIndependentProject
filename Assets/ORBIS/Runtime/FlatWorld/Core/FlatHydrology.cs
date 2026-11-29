@@ -145,6 +145,9 @@ namespace Orbis.Flat
             RouteRainfall(w,cancel);
         }
         internal static bool BuildDrainage(WorldData w,CancellationToken cancel)
+            => BuildDrainage(w,cancel,FlatBasinStorage.NeedsWaterBalance(w,cancel));
+
+        internal static bool BuildDrainage(WorldData w,CancellationToken cancel,bool modelLakeSupply)
         {
             var spill=(short[])w.Elevation.Clone();
             var visited=new bool[w.Count];var heap=new FloodHeap();int cursor=0;
@@ -188,7 +191,7 @@ namespace Orbis.Flat
                 }
                 if(bank<short.MaxValue)foreach(int i in floor)spill[i]=bank;
             }
-            bool changed=FlatBasinStorage.Resolve(w,spill,cancel);
+            bool changed=FlatBasinStorage.Resolve(w,spill,cancel,modelLakeSupply);
             SeedSurfaceOutlets(w,visited,cancel);
             var lengths=GroundLengths(w);
             var spillDistance=SpillDistances(w,lengths,cancel);

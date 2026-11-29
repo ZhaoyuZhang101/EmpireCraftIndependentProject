@@ -96,7 +96,9 @@ namespace EmpireCraft.Core
             if (w == null || (uint)tile >= w.Count) return false;
             var kind = Water(w, x, y);
             if (w.Buildings[tile] == Structure.Bridge && (kind == WaterKind.River || kind == WaterKind.Land)) return true;
-            return kind == WaterKind.Land && RiverBank(w, tile, (float)x, (float)y) > .006f
+            if (kind != WaterKind.Land) return false;
+            if (FlatWaterGeometry.TryAreaOnlyCoverage(w, (float)x, (float)y, out float area)) return area < .1f;
+            return RiverBank(w, tile, (float)x, (float)y) > .006f
                 && FlatWaterGeometry.Coverage(w, (float)x, (float)y, out _) < .1f;
         }
 
@@ -108,7 +110,7 @@ namespace EmpireCraft.Core
             float x = tile % w.Width + .5f, y = tile / w.Width + .5f;
             var kind = Water(w, x, y);
             return (kind == WaterKind.Land || bridge && kind == WaterKind.River) &&
-                (bridge || RiverBank(w, tile, x, y) > .006f);
+                (bridge || w.Facts?.RiverCurves?.CanExcludeBank(x, y, .006f) == true || RiverBank(w, tile, x, y) > .006f);
         }
 
         public static bool RoadEdge(WorldData w, int from, int to)

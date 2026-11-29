@@ -136,6 +136,27 @@ public static class RiverMapRegression
         var basic=curves.Sample(x,y);
         Check(curves.Seasons!=null && basic.HalfWidth>.24f && Math.Abs(basic.HalfWidth-curves.SampleAtDay(x,y,60).HalfWidth)<.00001,
             "a distant terrain edit preserves an ungauged estuary at its reference stage");
+        CheckBankClearance(curves, x, y, 60);
+    }
+
+    static void CheckBankClearance(FlatRiverCurves curves, float x, float y, double day)
+    {
+        const float margin = .025f;
+        int excluded = 0, nearBank = 0;
+        // Include mask boundaries and centres on both sides of a real bend or estuary.
+        for (int row = -64; row <= 64; row++)
+        for (int col = -64; col <= 64; col++)
+        {
+            float u = ((int)x + col / 64f + curves.Width) % curves.Width;
+            float v = (int)y + row / 64f;
+            float edge = Math.Min(curves.SampleAtDay(u, v, day).Distance, curves.SampleMapAtDay(u, v, day).Distance);
+            if (edge <= margin) nearBank++;
+            if (!curves.CanExcludeBank(u, v, margin)) continue;
+            if (edge <= margin) throw new Exception($"Street clearance lost a river bank at {u}, {v}, day {day}");
+            excluded++;
+        }
+        Check(excluded > 0 && nearBank > 0,
+            $"river clearance retained all {nearBank} bank samples and excluded {excluded} dry samples");
     }
 
     static void CheckBendTangents(ushort fullWidth)
@@ -159,6 +180,7 @@ public static class RiverMapRegression
         w.RiverReference=FlatEarthRiverReference.Read(bytes.ToArray());
         w.Facts=new FlatTerrainFacts(w.Count);
         w.Facts.RiverCurves=FlatRiverCurves.Build(w,w.Facts,default);
+        CheckBankClearance(w.Facts.RiverCurves, 0, (60f / 180 + .5f) * w.Height, 0);
         var incoming=Sample(w,-179.01,60);
         var outgoing=Sample(w,-179,60.005);
         if(fullWidth==500)

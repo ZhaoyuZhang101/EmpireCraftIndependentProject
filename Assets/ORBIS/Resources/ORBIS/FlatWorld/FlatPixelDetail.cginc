@@ -182,6 +182,11 @@ float PixelPropShadow(float2 cell)
   float2 root=id+float2(column,row);
   if(root.y<0||root.y>=_MapSize.y)continue;
   float2 uv=(root+.5)*_MapSize.zw;
+  float4 info=tex2Dlod(_InfoTex,float4(uv,0,0))*255;
+  #ifdef ORBIS_INSTANCE_FOREST
+  // Tree instances cast their own shadows. A settlement is the only remaining caster here.
+  [branch] if(info.b<=.5||info.b>=1.5)continue;
+  #endif
   float scale=FlatArtworkLatitudeScale(uv.y);
   float2 q=(cell-root)*32;
   float3 localSun=FlatGeographicLight(uv,sun);
@@ -189,7 +194,6 @@ float PixelPropShadow(float2 cell)
   float daylight=smoothstep(-.04,.18,height);
   if(daylight<.001)continue;
   float2 direction=-localSun.xy/max(.25,height);
-  float4 info=tex2Dlod(_InfoTex,float4(uv,0,0))*255;
   float mask=0;
   if(info.b>.5&&info.b<1.5)
   {

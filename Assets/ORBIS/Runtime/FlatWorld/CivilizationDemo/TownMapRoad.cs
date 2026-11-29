@@ -327,7 +327,9 @@ namespace Orbis.Flat
             var curves = world.Facts?.RiverCurves;
             // Adjacent probes cover overlapping discs. A stream narrower than their spacing
             // still intersects a probe's signed bank-distance margin.
-            return curves == null ? kind == WaterKind.Land : curves.SampleMap((float)x, (float)y).Distance > GroundProbeStep * .51f;
+            if (curves == null) return kind == WaterKind.Land;
+            const float margin = GroundProbeStep * .51f;
+            return curves.CanExcludeBank((float)x, (float)y, margin) || curves.SampleMap((float)x, (float)y).Distance > margin;
         }
 
         bool ClearSpan(Leg span, int requiredTile, double halfWidth)

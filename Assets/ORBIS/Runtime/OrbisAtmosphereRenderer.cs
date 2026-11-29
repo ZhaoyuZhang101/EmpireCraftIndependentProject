@@ -79,6 +79,8 @@ namespace Orbis
         static readonly int IdAirSteps=Shader.PropertyToID("_AirSteps");
         static readonly int IdLightSteps=Shader.PropertyToID("_LightSteps");
         static readonly int IdCloudDebug=Shader.PropertyToID("_CloudDebug");
+        static readonly int IdSurfaceDebug=Shader.PropertyToID("_SurfaceDebug");
+        static readonly int IdExposure=Shader.PropertyToID("_Exposure");
         static readonly int IdCloudRefinement=Shader.PropertyToID("_CloudRefinement");
         static readonly int IdCloudLightSimple=Shader.PropertyToID("_CloudLightSimple");
         static readonly int IdClouds=Shader.PropertyToID("_Clouds");
@@ -288,7 +290,11 @@ namespace Orbis
         void DisplayOnly(RenderTexture source,RenderTexture destination)
         {
             hasPreviousState=false;
-            if(view&&display)view.BindOpticalSettings(display);
+            if(display)
+            {
+                display.SetFloat(IdExposure,view.world.settings.exposure);
+                display.SetInt(IdSurfaceDebug,view.world.settings.surfaceDebug);
+            }
             Present(source,destination,display);
         }
         void OnRenderImage(RenderTexture source,RenderTexture destination)

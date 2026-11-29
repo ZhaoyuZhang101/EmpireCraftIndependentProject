@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 
 namespace Orbis.Flat
 {
@@ -34,9 +35,21 @@ namespace Orbis.Flat
         const double Tau = 2 * Math.PI;
         static readonly ConditionalWeakTable<WorldData, State> Worlds = new ConditionalWeakTable<WorldData, State>();
         static readonly FlatTreeInstance[] Empty = Array.Empty<FlatTreeInstance>();
+        static readonly double[] BearingSin = new double[8], BearingCos = new double[8];
+        const int StandBatchSize = 1024;
+        static readonly ParallelOptions Workers = FlatWorkerPolicy.Options(default);
+        static FlatPhysicalTrees()
+        {
+            for (int i=0;i<8;i++)
+            {
+                BearingSin[i]=Math.Sin(i*Tau/8);
+                BearingCos[i]=Math.Cos(i*Tau/8);
+            }
+        }
         struct Dates { public double Regrow, Fruit; }
         sealed class Stand
         {
+            public int Tile;
             public Structure Structure;
             public WaterKind Water;
             public float Canopy;
@@ -51,6 +64,7 @@ namespace Orbis.Flat
             public readonly Dictionary<int, Stand> Stands = new Dictionary<int, Stand>();
             public readonly Queue<int> Oldest = new Queue<int>();
             public readonly List<FlatTreeInstance> Search = new List<FlatTreeInstance>();
+            public readonly List<Stand> Visited = new List<Stand>(), Missing = new List<Stand>();
             public int Revision, Terrain = int.MinValue;
             public uint Seed;
             public FlatTerrainFacts Facts;
@@ -115,7 +129,10 @@ namespace Orbis.Flat
             lock (state)
             {
                 FlatHarvestResources.TryGetExisting(w, out var stock);
-                var trees = StandAt(w, state, stock, tile);
+                CheckTerrain(w,state);
+                var stand = StandAt(w,state,stock,tile);
+                if(stand.Trees==null)stand.Trees=MakeStand(w,state,stand);
+                var trees=stand.Trees;
                 foreach (var t in trees)
                     if (t.Slot == slot) { tree = t; return Resolve(w, state, stock, trees, ref tree); }
                 return false;
@@ -133,17 +150,48 @@ namespace Orbis.Flat
 
         static void Collect(WorldData w, State state, double lon, double lat, double radius, List<FlatTreeInstance> output)
         {
-            double cap = Math.Cos(radius);
-            FlatHarvestResources.TryGetExisting(w, out var stock);
-            VisitTiles(w, lon, lat, radius, tile => {
-                var trees = StandAt(w, state, stock, tile);
-                foreach (var source in trees)
-                {
-                    var tree = source;
-                    if (CosDistance(lon, lat, tree.Longitude, tree.Latitude) + 1e-15 >= cap &&
-                        Resolve(w, state, stock, trees, ref tree)) output.Add(tree);
-                }
-            });
+            double cap=Math.Cos(radius), sin=Math.Sin(lat), cos=Math.Cos(lat);
+            FlatHarvestResources.TryGetExisting(w,out var stock);
+            CheckTerrain(w,state);
+            var visited=state.Visited;
+            var missing=state.Missing;
+            void FinishBatch()
+            {
+                // The caller retains the world tree lock. Workers read terrain and footprints,
+                // write only their own stand and join before any harvest state is resolved.
+                if(missing.Count>=64 && Workers.MaxDegreeOfParallelism>1)
+                    Parallel.For(0,missing.Count,Workers,i => {
+                        var stand=missing[i];
+                        stand.Trees=MakeStand(w,state,stand);
+                    });
+                else foreach(var stand in missing)stand.Trees=MakeStand(w,state,stand);
+                // Preserve geographic row/slot order, including nearest-tree ties.
+                foreach(var stand in visited)
+                    foreach(var source in stand.Trees)
+                    {
+                        var tree=source;
+                        double distance=sin*Math.Sin(tree.Latitude)+cos*Math.Cos(tree.Latitude)*Math.Cos(lon-tree.Longitude);
+                        if(distance+1e-15>=cap && Resolve(w,state,stock,stand.Trees,ref tree))output.Add(tree);
+                    }
+                visited.Clear();
+                missing.Clear();
+            }
+            try
+            {
+                VisitTiles(w,lon,lat,radius,tile => {
+                    var stand=StandAt(w,state,stock,tile);
+                    if(stand.Trees==Empty)return;
+                    visited.Add(stand);
+                    if(stand.Trees==null)missing.Add(stand);
+                    if(visited.Count==StandBatchSize)FinishBatch();
+                });
+                FinishBatch();
+            }
+            finally
+            {
+                visited.Clear();
+                missing.Clear();
+            }
         }
 
         public static bool TryFindNear(WorldData w, double longitude, double latitude, double maxRadiusRadians,
@@ -167,33 +215,38 @@ namespace Orbis.Flat
             }
         }
 
-        static FlatTreeInstance[] StandAt(WorldData w, State s, FlatHarvestState stock, int tile)
+        static void CheckTerrain(WorldData w, State s)
         {
-            var f = w.Facts;
+            var f=w.Facts;
             if (!ReferenceEquals(s.Facts,f) || !ReferenceEquals(s.Survey,w.GeographicSurface) || s.Terrain != w.EffectiveTerrainRevision)
             {
                 s.ClearStands(); s.Facts=f; s.Survey=w.GeographicSurface; s.Terrain=w.EffectiveTerrainRevision;
             }
+        }
+
+        static Stand StandAt(WorldData w,State s,FlatHarvestState stock,int tile)
+        {
+            var f=w.Facts;
             float canopy = stock != null && stock.MaxWood[tile] != 0 ? stock.BaseCanopy[tile] : f.Canopy[tile];
             if (s.Stands.TryGetValue(tile,out var stand) && stand.Structure == w.Buildings[tile] && stand.Water == w.Water[tile] &&
-                stand.Canopy == canopy && stand.Species == f.Trees[tile] && stand.Cover == f.Vegetation[tile]) return stand.Trees;
+                stand.Canopy == canopy && stand.Species == f.Trees[tile] && stand.Cover == f.Vegetation[tile]) return stand;
             if (stand == null)
             {
                 if (s.Oldest.Count >= 8192) s.Stands.Remove(s.Oldest.Dequeue());
                 s.Oldest.Enqueue(tile);
             }
-            stand = new Stand { Structure=w.Buildings[tile], Water=w.Water[tile], Canopy=canopy, Species=f.Trees[tile], Cover=f.Vegetation[tile] };
-            stand.Trees = MakeStand(w, s, tile, stand);
-            s.Stands[tile] = stand;
-            return stand.Trees;
+            stand = new Stand { Tile=tile, Structure=w.Buildings[tile], Water=w.Water[tile], Canopy=canopy, Species=f.Trees[tile], Cover=f.Vegetation[tile] };
+            if (stand.Structure != Structure.None || FlatTerrainAnalysis.AreaWater(stand.Water) || stand.Canopy < .18f ||
+                stand.Cover == VegetationCover.Bare || stand.Cover == VegetationCover.Ice) stand.Trees=Empty;
+            s.Stands[tile]=stand;
+            return stand;
         }
 
-        static FlatTreeInstance[] MakeStand(WorldData w, State state, int tile, Stand stand)
+        static FlatTreeInstance[] MakeStand(WorldData w,State state,Stand stand)
         {
-            if (stand.Structure != Structure.None || FlatTerrainAnalysis.AreaWater(stand.Water) || stand.Canopy < .18f ||
-                stand.Cover == VegetationCover.Bare || stand.Cover == VegetationCover.Ice) return Empty;
+            int tile=stand.Tile, col=tile%w.Width, row=tile/w.Width;
             double angle = Tau / w.Width;
-            double latitude = ((tile/w.Width+.5)/w.Height-.5)*Math.PI;
+            double latitude = ((row+.5)/w.Height-.5)*Math.PI;
             float density = FMath.Clamp((stand.Canopy-.15f)*1.38f,0,1) * (float)Math.Max(.035,Math.Cos(latitude));
             switch (stand.Cover)
             {
@@ -202,22 +255,28 @@ namespace Orbis.Flat
                 case VegetationCover.Savanna: density *= .65f; break;
                 case VegetationCover.Shrubland: density *= .79f; break;
             }
+            float baseHeight=stand.Species==TreeSpecies.Shrub?.064f:stand.Species==TreeSpecies.Tropical?.205f:
+                stand.Species==TreeSpecies.Pine?.186f:stand.Species==TreeSpecies.Acacia?.136f:.163f;
+            // Covers the widest mesh variant, outlying leaf clusters and wind movement.
+            float crownRatio=stand.Species==TreeSpecies.Acacia||stand.Species==TreeSpecies.Shrub?.73f:
+                stand.Species==TreeSpecies.Pine?.39f:stand.Species==TreeSpecies.Birch?.48f:.64f;
+            double maxReach=baseHeight*(.86f+.27f)*crownRatio+.008;
+            bool inland=InlandBounds(w,col,row,col+1,row+1,maxReach);
+            var rivers=w.Facts.RiverCurves;
+            bool checkRiver=rivers==null || rivers.SegmentCount==0 || rivers.TileSegmentCount(tile)>0;
             List<FlatTreeInstance> result = null;
             state.Towns.TryGetValue(tile,out var towns);
             for (int slot = 0; slot < SlotsPerTile; slot++)
             {
                 uint id = FMath.Hash(state.Seed ^ unchecked((uint)tile * 0x9e3779b9u + (uint)slot * 0x6a09e667u));
                 if (FMath.Unit(id ^ 0x7719u) >= density) continue;
-                double x = tile%w.Width + (slot%3 + .14 + .72*FMath.Unit(id^0x19a3u))/3;
-                double y = tile/w.Width + (slot/3 + .14 + .72*FMath.Unit(id^0x6c37u))/3;
+                double x = col + (slot%3 + .14 + .72*FMath.Unit(id^0x19a3u))/3;
+                double y = row + (slot/3 + .14 + .72*FMath.Unit(id^0x6c37u))/3;
                 float variation=FMath.Unit(id^0xbf67u), stature=.86f+.27f*FMath.Unit(id^0xe729u);
-                float height=(stand.Species==TreeSpecies.Shrub?.064f:stand.Species==TreeSpecies.Tropical?.205f:
-                    stand.Species==TreeSpecies.Pine?.186f:stand.Species==TreeSpecies.Acacia?.136f:.163f)*stature;
-                // Covers the widest mesh variant, outlying leaf clusters and wind movement.
-                float radius=height*(stand.Species==TreeSpecies.Acacia||stand.Species==TreeSpecies.Shrub?.73f:
-                    stand.Species==TreeSpecies.Pine?.39f:stand.Species==TreeSpecies.Birch?.48f:.64f);
+                float height=baseHeight*stature, radius=height*crownRatio;
                 double lon=(x/w.Width-.5)*Tau,lat=(y/w.Height-.5)*Math.PI;
-                if (!DryCrown(w, tile, x, y, lon, lat, radius)) continue;
+                if(checkRiver && FlatWaterGeometry.RiverDistance(w,tile,(float)(x-col),(float)(y-row))<=radius+.008f)continue;
+                if(!inland && !InlandBounds(w,x,y,x,y,radius+.008) && !DryCrown(w,lon,lat,radius))continue;
                 bool occupied=false;
                 if (towns!=null) foreach (var town in towns)
                     if (CosDistance(lon,lat,town.Longitude,town.Latitude) >= Math.Cos(Math.Min(Math.PI,town.Radius+radius*angle)))
@@ -234,17 +293,38 @@ namespace Orbis.Flat
             return result==null ? Empty : result.ToArray();
         }
 
-        static bool DryCrown(WorldData w,int tile,double x,double y,double lon,double lat,float radius)
+        // A 2:1 map has equal latitude and longitude tile angles. Bound the whole
+        // spherical crown, including float map-coordinate rounding at the largest map size.
+        static bool InlandBounds(WorldData w,double x0,double y0,double x1,double y1,double reach)
+        {
+            double marginY=reach+.001;
+            y0-=marginY; y1+=marginY;
+            double latitude=Math.Max(Math.Abs(y0/w.Height-.5),Math.Abs(y1/w.Height-.5))*Math.PI;
+            if(latitude>=Math.PI*.5)return false;
+            double marginX=reach/Math.Cos(latitude)+.001;
+            if(marginX>4)return false; // Near a pole the exact eight samples are cheaper.
+            x0-=marginX; x1+=marginX;
+            int col0=(int)Math.Floor(x0-.5),col1=(int)Math.Floor(x1-.5)+1;
+            int row0=Math.Max(0,(int)Math.Floor(y0-.5)),row1=Math.Min(w.Height-1,(int)Math.Floor(y1-.5)+1);
+            // Minmod interpolation is bounded by the enclosing four cell centres.
+            // Procedural shore detail can add at most .045 cells.
+            var atlas=w.GeographicSurface;
+            for(int row=row0;row<=row1;row++)
+                for(int col=col0;col<=col1;col++)
+                    if(w.Facts.ShoreDistance[w.Index(col,row)]>=-.10f)return false;
+            return atlas==null || atlas.DrySurveyBounds(w,x0,y0,x1,y1);
+        }
+
+        static bool DryCrown(WorldData w,double lon,double lat,float radius)
         {
             var point = new FlatSeaPoint(lon*180/Math.PI,lat*180/Math.PI);
             if (!FlatGeographicSurface.IsGroundAt(w,point)) return false;
-            if (FlatWaterGeometry.RiverDistance(w,tile,(float)(x-tile%w.Width),(float)(y-tile/w.Width)) <= radius+.008f) return false;
             // On surveyed coasts the true bank may lie wholly inside a coarse land cell.
             double step = (radius+.008)*Tau/w.Width, sn=Math.Sin(step), cs=Math.Cos(step), sl=Math.Sin(lat), cl=Math.Cos(lat);
             for (int i=0;i<8;i++)
             {
-                double bearing=i*Tau/8, targetLat=Math.Asin(Math.Max(-1,Math.Min(1,sl*cs+cl*sn*Math.Cos(bearing))));
-                double targetLon=Wrap(lon+Math.Atan2(Math.Sin(bearing)*sn*cl,cs-sl*Math.Sin(targetLat)));
+                double targetLat=Math.Asin(Math.Max(-1,Math.Min(1,sl*cs+cl*sn*BearingCos[i])));
+                double targetLon=Wrap(lon+Math.Atan2(BearingSin[i]*sn*cl,cs-sl*Math.Sin(targetLat)));
                 if (!FlatGeographicSurface.IsGroundAt(w,new FlatSeaPoint(targetLon*180/Math.PI,targetLat*180/Math.PI))) return false;
             }
             return true;

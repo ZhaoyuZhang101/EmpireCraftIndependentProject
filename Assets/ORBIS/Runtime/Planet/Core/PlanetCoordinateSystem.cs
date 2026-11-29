@@ -66,10 +66,12 @@ namespace Orbis.Planet
         }
         public static PlanetTangentFrame LocalFrame(PlanetLocation location, PlanetVector center, double radius)
         {
+            if(!(radius>0))throw new ArgumentOutOfRangeException(nameof(radius));
             double s=Math.Sin(location.Longitude),c=Math.Cos(location.Longitude);
             double sl=Math.Sin(location.Latitude),cl=Math.Cos(location.Latitude);
-            return new PlanetTangentFrame { Origin=ToWorld(location,center,radius),
-                Up=SurfaceNormal(location),East=new PlanetVector(c,0,-s),North=new PlanetVector(-sl*s,cl,-sl*c) };
+            var up=new PlanetVector(cl*s,sl,cl*c);
+            return new PlanetTangentFrame { Origin=center+up*(radius+location.Altitude),
+                Up=up,East=new PlanetVector(c,0,-s),North=new PlanetVector(-sl*s,cl,-sl*c) };
         }
     }
 

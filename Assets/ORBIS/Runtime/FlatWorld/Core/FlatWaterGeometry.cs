@@ -4,6 +4,7 @@ namespace Orbis.Flat
     public static class FlatWaterGeometry
     {
         public const int CurveSteps=8;
+        internal const float BankBlend = .025f;
         static float Smooth(float a,float b,float x) { float t=FMath.Clamp((x-a)/(b-a),0,1);return t*t*(3-2*t); }
         static void Edge(int direction,out float x,out float y)
         {x=direction==0?0:direction==1?1:.5f;y=direction==2?0:direction==3?1:.5f;}
@@ -187,19 +188,28 @@ namespace Orbis.Flat
             return result;
         }
         // Identical signed field, interpolation and Bezier chords to the rendering shader.
+        // Outside both river banks the full coverage field consists only of the shore.
+        public static bool TryAreaOnlyCoverage(WorldData w,float x,float y,out float coverage)
+        {
+            var curves=w.Facts?.RiverCurves;
+            coverage=0;
+            if(curves==null || !curves.CanExcludeBank(x,y,BankBlend))return false;
+            coverage=Smooth(-BankBlend,BankBlend,FlatSurfaceSampling.SampleShore(w,x,y));
+            return true;
+        }
         public static float Coverage(WorldData w,float x,float y,out float depth)
         {
             depth=0;if(w.Facts==null||y<0||y>=w.Height)return 0;
             int ix=(int)Math.Floor(x),iy=(int)Math.Floor(y),i=w.Index(ix,iy);if(i<0)return 0;
             float sd=FlatSurfaceSampling.SampleShore(w,x,y);
-            float area=Smooth(-.025f,.025f,sd);
+            float area=Smooth(-BankBlend,BankBlend,sd);
             var curves=w.Facts.RiverCurves;
             bool cached=curves!=null&&curves.SegmentCount>0;
             var sample=cached?curves.SampleMapAtDay(x,y,w.Day):default;
             float legacyDepth=0;
             float distance=cached?sample.Distance:LegacyRiver(w,i,x-ix,y-iy,out legacyDepth);
             if(!cached&&sd<=1.25f)distance=Math.Min(distance,MouthDistance(w,i,x-ix,y-iy));
-            float river=1-Smooth(-.025f,.025f,distance);
+            float river=1-Smooth(-BankBlend,BankBlend,distance);
             depth=river>area?(cached?sample.Depth:legacyDepth):Math.Max(.15f,FlatSurfaceSampling.Sample(w.Facts.Depth,w.Width,w.Height,x,y));
             if(area>.01f)depth*=FMath.Lerp(.05f,1,Smooth(0,1.5f,sd));
             return Math.Max(area,river);

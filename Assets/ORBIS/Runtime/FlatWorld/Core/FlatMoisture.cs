@@ -1421,12 +1421,16 @@ namespace Orbis.Flat
                         float evaporation=column.PotentialEvaporation[i]*(.60f+1.15f*(1-surfaceHumidity));
                         float openWaterEvap=sea*Math.Max(0,evaporation+column.PotentialEvaporation[i]*column.SeaHumidityContrast[i]);
                         openWaterEvap*=column.WindExchange[i];
-                        float soilAvail=Math.Min(1f,(totalSoil+0.18f*column.SeaBreezeResilience[i]*deepSoil[i])*inverseFieldWater[i]);
-                        float landEvap=Math.Min(totalSoil,evaporation*column.Transpiration[i]*land*soilAvail);
-                        float skinDraw=Math.Min(shallowSoil[i],landEvap*(0.55f+0.25f*(1f-column.SeaBreezeResilience[i])));
-                        float rootDraw=Math.Min(deepSoil[i],landEvap-skinDraw);
-                        skinDraw=Math.Min(shallowSoil[i],landEvap-rootDraw);
-                        landEvap=skinDraw+rootDraw;
+                        float skinDraw=0f,rootDraw=0f,landEvap=0f;
+                        if(land>0f)
+                        {
+                            float soilAvail=Math.Min(1f,(totalSoil+0.18f*column.SeaBreezeResilience[i]*deepSoil[i])*inverseFieldWater[i]);
+                            landEvap=Math.Min(totalSoil,evaporation*column.Transpiration[i]*land*soilAvail);
+                            skinDraw=Math.Min(shallowSoil[i],landEvap*(0.55f+0.25f*(1f-column.SeaBreezeResilience[i])));
+                            rootDraw=Math.Min(deepSoil[i],landEvap-skinDraw);
+                            skinDraw=Math.Min(shallowSoil[i],landEvap-rootDraw);
+                            landEvap=skinDraw+rootDraw;
+                        }
                         float organized=column.OrganizedFraction[i]*(openWaterEvap+air*dt/2);
                         nextMobile[i]=carried-released+organized;
                         air+=openWaterEvap+landEvap+released-organized;
@@ -1444,29 +1448,35 @@ namespace Orbis.Flat
                         float landConvection = Math.Max(0f, thermalMoisture - dynCond * column.ConvectiveShare[i]);
                         float condensed = largeScaleExcess + dynCond + landConvection;
                         float gross = Math.Max(0f, Math.Min(air, condensed + stormCloud));
-                        float skinMax=Math.Max(1e-4f,30f*land), deepMax=Math.Max(1e-4f,120f*land);
-                        float wettedSurface=sea+land*Math.Min(1,totalSoil*inverseFieldWater[i]);
-                        // The lifting condensation level rises with dew-point depression,
-                        // approximately proportional to -log(RH). Drops then traverse more
-                        // dry air. Use the existing fall depth above 60% RH and cap it at twice that depth.
-                        float fallDepth = 1f;
-                        if (exo != null && humidity < .61f)
-                            fallDepth += dryCloudBaseShare[i] * (FMath.Clamp(-(float)Math.Log(Math.Max(.05f, humidity)) / .51f, 1f, 2f) - 1f);
-                        float virga=SubcloudEvaporation(gross,air,cap,dt,wettedSurface,column.DryLayer[i]*fallDepth);
+                        float virga=0f;
+                        // Subcloud evaporation requires both falling rain and a humidity deficit
+                        // over exposed ground. A fully wetted cell has zero deficit in this model.
+                        if(land>0f && gross>0f && air<cap)
+                        {
+                            float wettedSurface=sea+land*Math.Min(1,totalSoil*inverseFieldWater[i]);
+                            // Dew-point depression increases fall depth, up to twice its value above 60% RH.
+                            float fallDepth=1f;
+                            if(exo!=null && humidity<.61f)
+                                fallDepth+=dryCloudBaseShare[i]*(FMath.Clamp(-(float)Math.Log(Math.Max(.05f,humidity))/.51f,1f,2f)-1f);
+                            virga=SubcloudEvaporation(gross,air,cap,dt,wettedSurface,column.DryLayer[i]*fallDepth);
+                        }
                         float rain=gross-virga;
                         next[i]=air-rain;
-                        // Exact mass-conserving 2-layer soil percolation (30 mm shallow skin + 120 mm deep root zone = 150 mm total;
-                        // gravity drainage only enters deep pore space so runoff strictly occurs when total profile exceeds 150 mm!)
-                        float nextShallow=shallowSoil[i]-skinDraw+rain*land;
-                        float baseDeep=deepSoil[i]-rootDraw;
-                        float deepRoom=Math.Max(0f,120f*land-baseDeep);
-                        float overflow=Math.Max(0f,nextShallow-30f*land);
-                        float gravityDrain=Math.Min(deepRoom,Math.Min(Math.Max(0f,nextShallow-overflow),0.12f*dt*Math.Max(0f,nextShallow-overflow)));
-                        float perc=overflow+gravityDrain;
-                        shallowSoil[i]=nextShallow-perc;
-                        float nextDeep=baseDeep+perc;
-                        float runoff=Math.Max(0f,nextDeep-120f*land);
-                        deepSoil[i]=nextDeep-runoff;
+                        float runoff=0f;
+                        if(land>0f)
+                        {
+                            // Gravity fills the deep pore space. Runoff starts when the 30 + 120 mm profile is full.
+                            float nextShallow=shallowSoil[i]-skinDraw+rain*land;
+                            float baseDeep=deepSoil[i]-rootDraw;
+                            float deepRoom=Math.Max(0f,120f*land-baseDeep);
+                            float overflow=Math.Max(0f,nextShallow-30f*land);
+                            float gravityDrain=Math.Min(deepRoom,Math.Min(Math.Max(0f,nextShallow-overflow),0.12f*dt*Math.Max(0f,nextShallow-overflow)));
+                            float perc=overflow+gravityDrain;
+                            shallowSoil[i]=nextShallow-perc;
+                            float nextDeep=baseDeep+perc;
+                            runoff=Math.Max(0f,nextDeep-120f*land);
+                            deepSoil[i]=nextDeep-runoff;
+                        }
                         if(record)
                         {
                             added+=openWaterEvap*area[i];removed+=(rain*sea+runoff)*area[i];
@@ -1482,6 +1492,7 @@ namespace Orbis.Flat
                                 exo.StratiformRain[a]+=rain*(1f-convFrac);
                                 exo.Snowfall[a]+=rain*column.SolidSnowFrac[i];
                                 exo.VirgaReevap[a]+=virga;
+                                float skinMax=Math.Max(1e-4f,30f*land), deepMax=Math.Max(1e-4f,120f*land);
                                 exo.ShallowSoil[a]+=(land>1e-4f?FMath.Clamp(shallowSoil[i]/skinMax,0f,1f):1f)/steps;
                                 exo.DeepSoil[a]+=(land>1e-4f?FMath.Clamp(deepSoil[i]/deepMax,0f,1f):1f)/steps;
                             }

@@ -93,21 +93,28 @@ float4 FlatAreaWaterOptics(float2 cell,sampler2D semantic,float4 fallback,out fl
 {
     float2 p=cell-.5,b=floor(p),t=frac(p);t=t*t*(3-2*t);
     float4 weights=float4((1-t.x)*(1-t.y),t.x*(1-t.y),(1-t.x)*t.y,t.x*t.y);
-    float4 optics=0;float wet=0;
+    float4 kinds;
+    float wet=0;
     [unroll] for(int k=0;k<4;k++)
     {
         float2 uv=(b+float2(k==1||k==3?1.5:.5,k>=2?1.5:.5))*_MapSize.zw;
-        float kind=floor(tex2Dlod(semantic,float4(uv,0,0)).g*255+.5);
-        float weight=weights[k]*step(.5,kind)*step(kind,4.5);
+        kinds[k]=floor(tex2Dlod(semantic,float4(uv,0,0)).g*255+.5);
+        weights[k]*=step(.5,kinds[k])*step(kinds[k],4.5);
+        wet+=weights[k];
+    }
+    // No wet source contributes depth or mixing to an entirely dry footprint.
+    wetSupport=wet;
+    [branch] if(wet<=1e-6)return fallback;
+    float4 optics=0;
+    [unroll] for(int k=0;k<4;k++)
+    {
+        float2 uv=(b+float2(k==1||k==3?1.5:.5,k>=2?1.5:.5))*_MapSize.zw;
         float depth=tex2Dlod(_HydroA,float4(uv,0,0)).r;
         float4 mixing=tex2Dlod(_HydroB,float4(uv,0,0));
-        optics+=float4(max(.15,depth),saturate(mixing.g),saturate(mixing.b),step(3.5,kind))*weight;
-        wet+=weight;
+        optics+=float4(max(.15,depth),saturate(mixing.g),saturate(mixing.b),step(3.5,kinds[k]))*weights[k];
     }
     // A reconstructed shoreline extends wet metadata across its dry semantic
     // cells. Normalization keeps land zeros and river depths out of basin optics.
-    wetSupport=wet;
-    if(wet<=1e-6)return fallback;
     optics/=wet;optics.a+=3;
     return optics;
 }
@@ -730,7 +737,7 @@ float2 FlatRiverSW3NormalDual(sampler2D tex,FlatRiverWaveUV channelUV,float phas
 }
 float3 FlatWaterShadeCore(float2 cell,float4 mixing,float4 field,float3 bottom,float3 light,
                      float3 localView,float3 localLight,float waveStrength,float basinKind,
-                     FlatCoastalSediment coast,FlatRiverSection channel,FlatSWEField swe,float inundated,
+                     FlatCoastalSediment coast,FlatRiverSection channel,FlatSWEField swe,float inundated,float coverage,
                      out FlatWaterSurfaceData surface)
 {
     float3 submergedGround=bottom;
@@ -902,6 +909,18 @@ float3 FlatWaterShadeCore(float2 cell,float4 mixing,float4 field,float3 bottom,f
     float gridBedWeight=ocean*(1-coast.surveyDepthWeight)*(1-inundated);
     if(_FieldReady>.5&&gridBedWeight>.001)
         depthRelief=lerp(1,FlatSampleSeabed(depthCell,localLight,measuredDepth),gridBedWeight);
+    // A shoreline pixel uses slopes from its whole derivative quad for its sun glint,
+    // and the polar bed survey filters its parallax lookup with screen derivatives.
+    // Finish both before skipping optics on a receiver with exactly zero water coverage.
+    float microFade=1-smoothstep(.8,2.8,footprint);
+    float3 glitterNormal=normalize(float3(-(slopes+microSlopes*microFade)*waveStrength,1));
+    float glint=FlatWaterSunSpecular(glitterNormal,localView,localLight,lerp(.026,.020,max(lake,river)));
+    float sheen=FlatWaterSunSpecular(normal,localView,localLight,.13);
+    [branch] if(coverage<=0)
+    {
+        surface=(FlatWaterSurfaceData)0;
+        return 0;
+    }
     if(_FieldReady>.5&&lakeOptics<1)
     {
         // Focused light follows the submerged river or coastal bed.
@@ -984,10 +1003,6 @@ float3 FlatWaterShadeCore(float2 cell,float4 mixing,float4 field,float3 bottom,f
         float waveFace=clamp(-2.6*dot(swe.slope,localLight.xy),-.18,.24);
         result*=1+waveFace*saturate(waveStrength)*smoothstep(0,.15,localLight.z);
     }
-    float microFade=1-smoothstep(.8,2.8,footprint);
-    float3 glitterNormal=normalize(float3(-(slopes+microSlopes*microFade)*waveStrength,1));
-    float glint=FlatWaterSunSpecular(glitterNormal,localView,localLight,lerp(.026,.020,max(lake,river)));
-    float sheen=FlatWaterSunSpecular(normal,localView,localLight,.13);
     float sunVisibility=smoothstep(0,.12,localLight.z);
     float sparkle=(glint*.78+sheen*.025)*sunVisibility*saturate(waveStrength);
     result+=light*FlatColor(float3(.96,.99,1))*sparkle;
@@ -1038,7 +1053,7 @@ float3 FlatWaterShade(float2 cell,float4 mixing,float4 field,float3 bottom,float
                      FlatCoastalSediment coast,FlatRiverSection channel,out FlatWaterSurfaceData surface)
 {
     FlatSWEField zeroSWE=(FlatSWEField)0;
-    return FlatWaterShadeCore(cell,mixing,field,bottom,light,localView,localLight,waveStrength,basinKind,coast,channel,zeroSWE,0,surface);
+    return FlatWaterShadeCore(cell,mixing,field,bottom,light,localView,localLight,waveStrength,basinKind,coast,channel,zeroSWE,0,1,surface);
 }
 float3 FlatWaterShade(float2 cell,float4 hydro,float4 mixing,float4 field,float3 bottom,float3 light,
                      float3 localView,float3 localLight,float waveStrength,float waterKind,float waterEdge,

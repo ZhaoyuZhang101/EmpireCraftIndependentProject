@@ -28,6 +28,9 @@ namespace Orbis.Flat
             => Generate(width,height,seed,preset,cancel,earthHeights,null);
 
         public static WorldData Generate(int width,int height,string seed,TerrainPreset preset,CancellationToken cancel,byte[] earthHeights,byte[] geographicWater,byte[] geographicRivers=null)
+            => Generate(width,height,seed,preset,cancel,earthHeights,geographicWater,geographicRivers,null);
+
+        public static WorldData Generate(int width,int height,string seed,TerrainPreset preset,CancellationToken cancel,byte[] earthHeights,byte[] geographicWater,byte[] geographicRivers,ExoPlaSimPlanetConfig planetClimate)
         {
             cancel.ThrowIfCancellationRequested();
             if(preset == TerrainPreset.Earth && (earthHeights == null || earthHeights.LongLength != (long)width*height*sizeof(short)))
@@ -75,20 +78,26 @@ namespace Orbis.Flat
                 FlatGenerationProgress.Report(0.45f,"多线程雕琢冰川峡湾、冰蚀湖群与热带珊瑚礁…");
                 GlebaPlanetGeomorphology.Apply(w,cancel);
             }
+            w.PlanetClimate=planetClimate;
             Rebuild(w,cancel);return w;
         }
         public static void Rebuild(WorldData w,CancellationToken cancel)
         {
             FlatGenerationProgress.Report(0.50f,"识别全球大洋盆地与海岸距离场…");
             DetectWater(w,cancel);
-            FlatGenerationProgress.Report(0.54f,"多线程计算全球海洋环流、风带与十二月气候…");
-            FlatClimate.Build(w,cancel);
-            // Estimate lake supply from the climate without provisional flooding.
-            // Recompute the fluxes if a modelled lake changes the evaporating area.
-            FlatGenerationProgress.Report(0.66f,"求解全球汇水网络、内流湖泊与溢流通道…");
-            if(FlatHydrology.BuildDrainage(w,cancel))
+            // An unchanged surveyed bed resolves lake stages from the survey and spill heights.
+            // Only modelled basins need provisional rainfall before their evaporating area is known.
+            bool modelLakeSupply=FlatBasinStorage.NeedsWaterBalance(w,cancel);
+            if(modelLakeSupply)
             {
-                FlatGenerationProgress.Report(0.71f,"按湖盆蒸发面积二次耦合修正区域气候…");
+                FlatGenerationProgress.Report(0.54f,"多线程计算全球海洋环流、风带与十二月气候…");
+                FlatClimate.Build(w,cancel);
+            }
+            FlatGenerationProgress.Report(modelLakeSupply?0.66f:0.52f,"求解全球汇水网络、内流湖泊与溢流通道…");
+            bool lakesChanged=FlatHydrology.BuildDrainage(w,cancel,modelLakeSupply);
+            if(!modelLakeSupply||lakesChanged)
+            {
+                FlatGenerationProgress.Report(modelLakeSupply?0.71f:0.54f,"按湖盆蒸发面积求解全球气候与水汽输送…");
                 FlatClimate.Build(w,cancel);
             }
             FlatGenerationProgress.Report(0.76f,"汇算全球逐月河道流量与入海径流…");

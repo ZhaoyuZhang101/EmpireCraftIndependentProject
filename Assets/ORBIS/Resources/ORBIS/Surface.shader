@@ -239,7 +239,7 @@ Shader "ORBIS/Surface"
      if(_ShowWater>.5)
      {
       FlatWaterSurfaceData waterSurface;
-      waterColor=FlatWaterShade(uv*_MapSize.xy,mixing,field,FlatMaterialColor(floor(geo.g+.5))*.72,illumination,localView,localLight,_WaveAmount*(1-waterIce),waterKind,coast,channel,waterSurface);
+      waterColor=FlatWaterShadeCore(uv*_MapSize.xy,mixing,field,FlatMaterialColor(floor(geo.g+.5))*.72,illumination,localView,localLight,_WaveAmount*(1-waterIce),waterKind,coast,channel,(FlatSWEField)0,0,water,waterSurface);
       [branch] if(water>.001&&lakeIce<.999)
        waterColor=FlatReflectWater(waterColor,uv*_MapSize.xy,field,field.r+field.b,localView,localLight,illumination,waterSurface,_Clouds*_SkyReady,0);
      }

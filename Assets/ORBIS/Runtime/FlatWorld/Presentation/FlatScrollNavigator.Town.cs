@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using Orbis.Planet;
 using UnityEngine;
 
@@ -22,7 +21,12 @@ namespace Orbis.Flat
         Vector4 townFootprint, townGroundPlot;
         static readonly int townFootprintId = Shader.PropertyToID("_TownFootprint");
         static readonly int townGroundPlotId = Shader.PropertyToID("_TownGroundPlot");
-        Dictionary<int, Vector4> townVertices;
+        struct TownVertexSample
+        {
+            public int Revision;
+            public Vector4 Position;
+        }
+        TownVertexSample[] townVertices;
 
         public bool TownViewActive => townView;
         public bool TownZoomAvailable => townAvailable || townFocusPath != null;
@@ -222,33 +226,46 @@ namespace Orbis.Flat
             sampleNormal=normal;sampleEast=east;sampleSpin=spin;sampleMorph=morph;sampleFoldWeight=foldHeightWeight;
             sampleTerrainRevision=currentTerrain;samplePublishedRevision=published;
             unchecked { TownSurfaceRevision++; }
-            townVertices?.Clear();
+            if (TownSurfaceRevision == 0)
+            {
+                if (townVertices != null) Array.Clear(townVertices, 0, townVertices.Length);
+                TownSurfaceRevision = 1;
+            }
         }
 
         Vector4 TownVertex(int index, Vector2 point)
         {
-            if (townVertices == null) townVertices = new Dictionary<int, Vector4>(256);
-            if (!townVertices.TryGetValue(index, out var vertex))
+            if (townVertices == null) townVertices = new TownVertexSample[lattice.Length];
+            ref var vertex = ref townVertices[index];
+            if (vertex.Revision != TownSurfaceRevision)
             {
-                vertex = ProjectedVertex(point, townSurfaceRelief);
-                townVertices.Add(index, vertex);
+                vertex.Position = ProjectedVertex(point, townSurfaceRelief);
+                vertex.Revision = TownSurfaceRevision;
             }
-            return vertex;
+            return vertex.Position;
         }
 
         /// <summary>Position on the drawn terrain triangle. Local X is east, Y is surface up and Z is north.</summary>
         public bool TryTownSurface(PlanetLocation loc, out Vector3 position, out Quaternion rotation)
+            => TryTownSurface(loc,null,default,0,out position,out rotation);
+
+        internal bool TryTownSurface(PlanetLocation loc,Camera visibilityCamera,Rect viewport,float margin,
+            out Vector3 position,out Quaternion rotation)
         {
             position = default;
             rotation = Quaternion.identity;
             if (world == null || !viewCamera || projection == null) return false;
             var geographic = PlanetCoordinateSystem.LocalFrame(loc, default, 1);
-            if (atlasMode) return TryAtlasTownSurface(loc, geographic, out position, out rotation);
+            if (atlasMode) return TryAtlasTownSurface(loc, geographic, out position, out rotation) &&
+                (!visibilityCamera || InViewport(visibilityCamera,viewport,margin,position));
 
             bool cached = townSurfaceRadius > 0;
             var point = LocalPoint(geographic.Up);
             var relief = cached ? townSurfaceRelief : ReliefParameters;
             if (!TryRenderedSurface(point, relief, true, out position, out var axisX, out var axisY, cached)) return false;
+            // Trees supply their full crown/shadow margin. Only visible roots need
+            // the two neighbouring chart inversions that orient the crown.
+            if (visibilityCamera && !InViewport(visibilityCamera,viewport,margin,position)) return false;
             // The source sphere is reflected in Z on its way into Unity world space.
             // Chart north cross east is the visible outward normal after that reflection.
             Vector3 up = Vector3.Cross(axisY, axisX);
@@ -260,6 +277,13 @@ namespace Orbis.Flat
             if (up.sqrMagnitude < 1e-10f || forward.sqrMagnitude < 1e-10f) return false;
             rotation = Quaternion.LookRotation(forward, up);
             return true;
+        }
+
+        static bool InViewport(Camera camera,Rect viewport,float margin,Vector3 position)
+        {
+            var s=camera.WorldToScreenPoint(position);
+            return !(s.z<=0 || s.x<viewport.xMin-margin || s.x>viewport.xMax+margin ||
+                     s.y<viewport.yMin-margin || s.y>viewport.yMax+margin);
         }
 
         bool TryAtlasTownSurface(PlanetLocation loc, PlanetTangentFrame frame, out Vector3 position, out Quaternion rotation)

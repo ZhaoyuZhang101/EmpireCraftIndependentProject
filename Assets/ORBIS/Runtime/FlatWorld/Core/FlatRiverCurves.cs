@@ -29,6 +29,15 @@ namespace Orbis.Flat
         readonly int[] tileOffsets,tileSegments,activeTiles;
         readonly float[] longitudeScale;
         readonly bool[] editedRiverTiles;
+        const int BankDivisions = 32;
+        readonly BankTile[] bankTiles = new BankTile[16];
+
+        sealed class BankTile
+        {
+            internal readonly int Index;
+            internal readonly uint[] Rows = new uint[BankDivisions];
+            internal BankTile(int index) { Index = index; }
+        }
         public bool HasSurvey { get; }
         public float MapWidthScale { get; }
         public FlatRiverStageField Seasons { get; private set; }
@@ -61,6 +70,59 @@ namespace Orbis.Flat
         public int TileSegmentIndex(int tile,int index) => tileSegments[tileOffsets[tile]+index];
         public Segment SegmentAt(int index) => segments[index];
         public Segment TileSegment(int tile,int index) => segments[TileSegmentIndex(tile,index)];
+
+        /// <summary>True when neither the physical nor the mapped bank can reach the
+        /// requested margin at any river stage. An inconclusive cell needs exact sampling.</summary>
+        public bool CanExcludeBank(float x, float y, float margin)
+        {
+            if (segments.Length == 0 || !(margin >= 0 && margin <= FlatWaterGeometry.BankBlend &&
+                x >= 0 && x < Width && y >= 0 && y < Height)) return false;
+            int col = (int)x, row = (int)y, tile = row * Width + col;
+            if (tileOffsets[tile] == tileOffsets[tile + 1]) return true;
+            int slot = (col + 7 * row) & (bankTiles.Length - 1);
+            var mask = Volatile.Read(ref bankTiles[slot]);
+            if (mask == null || mask.Index != tile)
+            {
+                mask = BuildBankTile(tile, col, row);
+                Volatile.Write(ref bankTiles[slot], mask);
+            }
+            int sx = (int)((x - col) * BankDivisions), sy = (int)((y - row) * BankDivisions);
+            return (mask.Rows[sy] & (1u << sx)) == 0;
+        }
+
+        BankTile BuildBankTile(int tile, int col, int row)
+        {
+            var mask = new BankTile(tile);
+            double metric = Math.Min(longitudeScale[row], longitudeScale[row + 1]);
+            double maximumStage = Seasons == null ? 1 : FlatRiverStageField.WidthScale(float.MaxValue);
+            // Keep roundoff in the wrapped, metric-scaled float projections inside the envelope.
+            double padding = FlatWaterGeometry.BankBlend + (Width + Height + 1) * 1e-6;
+            for (int k = tileOffsets[tile]; k < tileOffsets[tile + 1]; k++)
+            {
+                ref readonly var segment = ref segments[tileSegments[k]];
+                double ax = (double)segment.A.X - (col + .5);
+                if (ax > Width * .5) ax -= Width;
+                else if (ax < -Width * .5) ax += Width;
+                // The wrapped shortest direction can flip inside this cell.
+                if (Math.Abs(ax) + .5 >= Width * .5)
+                {
+                    Array.Fill(mask.Rows, uint.MaxValue);
+                    break;
+                }
+                ax += .5;
+                double bx = ax + ((double)segment.B.X - segment.A.X);
+                double ay = (double)segment.A.Y - row, by = (double)segment.B.Y - row;
+                double radius = Math.Max(segment.A.Radius, segment.B.Radius) * MapWidthScale * maximumStage + padding;
+                int left = Math.Max(0, (int)Math.Floor((Math.Min(ax, bx) - radius / metric) * BankDivisions));
+                int right = Math.Min(BankDivisions - 1, (int)Math.Floor((Math.Max(ax, bx) + radius / metric) * BankDivisions));
+                int bottom = Math.Max(0, (int)Math.Floor((Math.Min(ay, by) - radius) * BankDivisions));
+                int top = Math.Min(BankDivisions - 1, (int)Math.Floor((Math.Max(ay, by) + radius) * BankDivisions));
+                if (left > right) continue;
+                uint columns = (uint.MaxValue << left) & (uint.MaxValue >> (BankDivisions - 1 - right));
+                for (int i = bottom; i <= top; i++) mask.Rows[i] |= columns;
+            }
+            return mask;
+        }
 
         FlatRiverCurves(int width,int height,Segment[] segments,int[] offsets,int[] candidates,int[] active,
             bool hasSurvey,bool[] editedTiles,float mapWidthScale,TerrainPreset preset)

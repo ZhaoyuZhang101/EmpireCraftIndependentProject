@@ -338,15 +338,13 @@
      {
       FlatWaterSurfaceData waterSurface;
       float basinKindForWater=lerp(areaOptics.a,swe.hazardKind<1.5?4.0:3.0,inundatedWeight*step(.5,1-step(.01,wetSupport)));
-      waterColor=FlatWaterShadeCore(cell,mixing,field,bottom,illumination,waterView,waterLight,_WaveAmount*(1-waterIce),basinKindForWater,coast,channel,swe,inundatedWeight,waterSurface);
+      waterColor=FlatWaterShadeCore(cell,mixing,field,bottom,illumination,waterView,waterLight,_WaveAmount*(1-waterIce),basinKindForWater,coast,channel,swe,inundatedWeight,waterMask,waterSurface);
       // Emphasize channels only while their physical width is unresolved.
       // The optical weight also fades across the submerged bank at a mouth.
       float riverPixels=2*riverRadius*_PixelsPerTile;
       float exposedReach=max(1-smoothstep(-max(.04,aa),0,field.g),marineSupport);
       float tint=saturate(_RiverTint)*channel.influence*(1-inundatedWeight)*exposedReach*(1-smoothstep(1.5,5,riverPixels));
       waterColor=lerp(waterColor,FlatColor(float3(.17,.43,.62))*illumination,tint);
-      // Keep the normal derivatives above uniform across shorelines. Only the
-      // reflection lookup can be skipped for completely dry receivers.
       [branch] if(waterMask>.001&&lakeIce<.999)
       {
        // An optical bed below the coarse terrain still reflects at sea level.
@@ -397,8 +395,13 @@
      skyWeight=smoothstep(.08,.50,_ScrollMorph);
      #endif
      float4 cloud=FlatCloudColumn(i.uv);
-     FlatPrecipitation weather=FlatSamplePrecipitation(i.uv,cell,cloud,_PixelsPerTile,skyWeight);
-     col=lerp(col,FlatRainOnSurface(col,weather,waterMask,frozen,illumination),skyWeight);
+     FlatPrecipitation weather=(FlatPrecipitation)0;
+     // The globe uses volumetric weather. The surface overlay contributes only once unfolding starts.
+     [branch] if(skyWeight>0)
+     {
+      weather=FlatSamplePrecipitation(i.uv,cell,cloud,_PixelsPerTile,skyWeight);
+      col=lerp(col,FlatRainOnSurface(col,weather,waterMask,frozen,illumination),skyWeight);
+     }
      float structure=floor(info.b+.5);
      float2 structureOffset=f-.5;
      #ifdef ORBIS_LOCAL_SURFACE
@@ -428,7 +431,8 @@
      float town=1-step(.5,abs(structure-1));
      col+=TownNightEmission(i.uv,uv,_PixelsPerTile,town*exp(-dot(structureOffset,structureOffset)*14)*.75,
          night*_FlatNightLights,waterMask,townSurfaceFacing,cloud.rg,_FlatClouds*_SkyReady);
-     col=lerp(col,FlatSkyComposite(col,i.uv,cloud,_PixelsPerTile,weather,illumination),skyWeight);
+     [branch] if(skyWeight>0)
+      col=lerp(col,FlatSkyComposite(col,i.uv,cloud,_PixelsPerTile,weather,illumination),skyWeight);
     }
 #endif
 #ifdef ORBIS_LOCAL_SURFACE

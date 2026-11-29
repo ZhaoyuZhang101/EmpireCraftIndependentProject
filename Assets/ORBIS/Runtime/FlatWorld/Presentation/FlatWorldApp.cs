@@ -241,6 +241,10 @@ namespace Orbis.Flat
         {
             legend=root.Q<Label>("legend");waterStatus=root.Q<Label>("waterStatus");skyStatus=root.Q<Label>("skyStatus");
             contourToggle=root.Q<Toggle>("contours");contourToggle.value=true;
+            contourToggle.RegisterValueChangedCallback(e=>
+            {
+                if(map)map.Material.SetFloat("_ShowContours",e.newValue?1f:0f);
+            });
             cloudQuality=root.Q<DropdownField>("cloudQuality");cloudQuality.choices=new List<string>{"性能","均衡","精细"};cloudQuality.index=1;
             planetPresetField=root.Q<DropdownField>("planetPreset");
             planetCo2Slider=root.Q<SliderInt>("planetCo2");
@@ -504,20 +508,6 @@ namespace Orbis.Flat
             }
         }
         void ChooseLayer(MapLayer layer) { layerField.index=(int)layer; }
-        void ApplyWaterSettings(Material target)
-        {
-            if(!target)return;
-            Orbis.Planet.OrbisAssetVisuals.BindWater(target);
-            target.SetFloat("_ShowWater",true?1:0);target.SetFloat("_ShowBanks",true?1:0);
-            target.SetFloat("_WaveAmount",1f);
-            target.SetFloat("_SmoothTerrain",true?1:0);target.SetFloat("_Vegetation",true?1:0);
-            target.SetFloat("_Bathymetry",true?1:0);target.SetFloat("_Relief",true?1:0);
-            {
-                target.SetFloat("_ShowContours",contourToggle.value?1:0);
-                int interval=100;
-                target.SetFloat("_ContourInterval",interval);
-            }
-        }
         void BindSky(Material target,Vector3 sun)
         {
             // At the local-map endpoint the HP radial cache represents overhead
@@ -652,12 +642,8 @@ namespace Orbis.Flat
                 geographicRivers=rivers.bytes;
                 statusText="载入地球陆地和海床高程，生成河湖、气候与初始文明…";
             }
-            var cfgClone=activePlanetConfig?.Clone();
-            Queue(c=>{
-                var w=FlatGenerator.Generate(width,width/2,seed,preset,c,earthHeights,geographicWater,geographicRivers);
-                if(cfgClone!=null&&!cfgClone.IsStandardModernEarth){w.PlanetClimate=cfgClone;FlatGenerator.Rebuild(w,c);}
-                return w;
-            },statusText,true);
+            var climate=activePlanetConfig!=null&&!activePlanetConfig.IsStandardModernEarth?activePlanetConfig.Clone():null;
+            Queue(c=>FlatGenerator.Generate(width,width/2,seed,preset,c,earthHeights,geographicWater,geographicRivers,climate),statusText,true);
         }
         void Install(WorldData world)
         {
@@ -694,7 +680,6 @@ namespace Orbis.Flat
                 next.CompleteLayerWarmup();
                 next.Configure(gridToggle.value,16f,(float)circulationClock);
                 next.SetVegetationDay(world.Day);
-                ApplyWaterSettings(next.Material);
                 var localShader=Resources.Load<Shader>("ORBIS/FlatWorld/LocalSurface");
                 if(localShader)surfaceProbe=new Material(localShader){hideFlags=HideFlags.HideAndDontSave};
             }
@@ -731,7 +716,6 @@ namespace Orbis.Flat
             staged.Map.CompleteLayerWarmup();
             staged.Map.Configure(gridToggle.value,16f,(float)circulationClock);
             staged.Map.SetVegetationDay(staged.World.Day);
-            ApplyWaterSettings(staged.Map.Material);
             bool natural=staged.TargetLayer==MapLayer.Natural||staged.TargetLayer==MapLayer.Nations;
             bool skyNeeded=natural&&cloudToggle!=null&&cloudToggle.value;
             bool skyReady=!skyNeeded||staged.Map.Sky.Ready||staged.SkyWarmupTicks>=8;
@@ -832,6 +816,7 @@ namespace Orbis.Flat
         void SyncInitialPresentation()
         {
             if(World==null||!map||!navigation)return;
+            map.Material.SetFloat("_ShowContours",contourToggle.value?1f:0f);
             map.CompleteLayerWarmup();
             UpdateViewportRect();
             navigation.Tick(0,CalendarDay);
@@ -847,7 +832,7 @@ namespace Orbis.Flat
             if(hazardLiveWeatherToggle!=null)map.LocalWater.AutoWeatherEvents=hazardLiveWeatherToggle.value;
             bool flatWaterVisible=navigation.IsFlat&&waterView&&(pixelsPerTile>=6f||map.LocalWater.HasActiveHazard);
             map.LocalWater.Tick(0,pan.x,pan.y,flatWaterVisible,false,CalendarDay);
-            BindSky(map.Material,sun);ApplyWaterSettings(map.Material);navigation.SyncMaterials();
+            BindSky(map.Material,sun);navigation.SyncMaterials();
             if(wildlife)wildlife.Tick(0,CalendarDay,sun,natural,0);
             if(globe)
             {
@@ -906,7 +891,7 @@ namespace Orbis.Flat
             if(hazardLiveWeatherToggle!=null)map.LocalWater.AutoWeatherEvents=hazardLiveWeatherToggle.value;
             bool flatWaterVisible=navigation.IsFlat&&waterView&&(pixelsPerTile>=6f||map.LocalWater.HasActiveHazard);
             map.LocalWater.Tick(dt,pan.x,pan.y,flatWaterVisible,animate,CalendarDay);
-            BindSky(map.Material,sun);ApplyWaterSettings(map.Material);navigation.SyncMaterials();
+            BindSky(map.Material,sun);navigation.SyncMaterials();
             wildlife.Tick(animate?dt*speed:0,CalendarDay,sun,natural,animate?realDt:0);
             if(globe)globe.Snapshot.settings.cloudQuality=Mathf.Clamp(cloudQuality.index,0,2);
             if(globe)globe.TickScroll(animate?dt:0,visualClock,CalendarDay,navigation.DisplaySpin,navigation.Morph,

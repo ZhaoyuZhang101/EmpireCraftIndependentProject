@@ -103,7 +103,20 @@ namespace Orbis.Flat
         }
         static Vector3 V(PlanetVector p)=>new Vector3((float)p.X,(float)p.Y,(float)p.Z);
         static Vector3 Reflect(Vector3 p){p.z=-p.z;return p;}
-        Quaternion Spin=>Quaternion.AngleAxis(spin*Mathf.Rad2Deg,Vector3.up);
+        float lastSpin=float.NaN;
+        Quaternion spinRotation;
+        Quaternion Spin
+        {
+            get
+            {
+                if(spin!=lastSpin)
+                {
+                    spinRotation=Quaternion.AngleAxis(spin*Mathf.Rad2Deg,Vector3.up);
+                    lastSpin=spin;
+                }
+                return spinRotation;
+            }
+        }
         float TargetSpin(double day)=>globeSpinLocked?globeLockedSpin:(float)(FlatSolarClock.Phase(day)*Tau);
         public void SetGlobeSpinLocked(bool value,double day)
         {
@@ -130,12 +143,17 @@ namespace Orbis.Flat
         {
             world=data;viewCamera=target;maps=renderer;projection=new PlanetLocalProjection(new PlanetLocation(0,0));
             var shader=Resources.Load<Shader>("ORBIS/FlatWorld/LocalSurface");if(!shader)throw new InvalidOperationException("LocalSurface shader missing");
-            surface=new Material(shader);mesh=new Mesh{name="Geodesic local patch",indexFormat=IndexFormat.UInt32};
+            surface=new Material(shader);mesh=new Mesh{name="Geodesic local patch"};
             lattice=new Vector2[(Rings+1)*(Sectors+1)];var vertices=new Vector3[lattice.Length];
             for(int r=0;r<=Rings;r++)for(int s=0;s<=Sectors;s++){int i=r*(Sectors+1)+s;float a=Tau*s/Sectors;lattice[i]=new Vector2(Mathf.Cos(a),Mathf.Sin(a))*r/Rings;vertices[i]=lattice[i];}
             triangles=new int[Rings*Sectors*6];int k=0;
             for(int r=0;r<Rings;r++)for(int s=0;s<Sectors;s++){int a=r*(Sectors+1)+s,b=a+Sectors+1;triangles[k++]=a;triangles[k++]=b;triangles[k++]=a+1;triangles[k++]=a+1;triangles[k++]=b;triangles[k++]=b+1;}
-            mesh.vertices=vertices;mesh.uv=lattice;mesh.triangles=triangles;mesh.bounds=new Bounds(Vector3.zero,Vector3.one*20);
+            mesh.indexFormat=lattice.Length<=ushort.MaxValue?IndexFormat.UInt16:IndexFormat.UInt32;
+            mesh.vertices=vertices;mesh.uv=lattice;mesh.triangles=triangles;
+            // Neighbouring triangles reuse displaced vertices on the GPU. Picking keeps its row-major index array.
+            mesh.OptimizeIndexBuffers();
+            mesh.OptimizeReorderVertexBuffer();
+            mesh.bounds=new Bounds(Vector3.zero,Vector3.one*20);
             pickPositions=new Vector4[lattice.Length];pickVertexStamps=new int[lattice.Length];pickCellStamps=new int[Rings*Sectors];
             var go=new GameObject("Local spherical terrain",typeof(MeshFilter),typeof(MeshRenderer));go.transform.SetParent(transform,false);
             go.GetComponent<MeshFilter>().sharedMesh=mesh;terrain=go.GetComponent<MeshRenderer>();terrain.sharedMaterial=surface;terrain.shadowCastingMode=ShadowCastingMode.On;
@@ -146,6 +164,7 @@ namespace Orbis.Flat
         public void SetViewport(Rect rect)
         {
             if(!FMath.Finite(rect.x)||!FMath.Finite(rect.y)||!FMath.Finite(rect.width)||!FMath.Finite(rect.height)||rect.width<=8||rect.height<=8)return;
+            if(!atlasMode&&viewCamera.pixelRect.Equals(rect))return;
             viewCamera.pixelRect=rect;
             if(atlasMode&&atlas)atlas.SetViewport(rect);
             else if(surface)Bind();

@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using UnityEditor;
+using UnityEditor.Build;
 using UnityEditor.SceneManagement;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
@@ -8,6 +9,25 @@ using UnityEngine.SceneManagement;
 
 namespace Orbis.Editor
 {
+    // The editor reads these loose rule files directly. Ship the same data to the player.
+    sealed class EmpireRulesBuildProcessor : BuildPlayerProcessor
+    {
+        public override void PrepareForBuild(BuildPlayerContext context)
+        {
+            const string rules = "EmpireCraft/Data";
+            if (Directory.Exists(Path.Combine(Application.streamingAssetsPath, rules))) return;
+            string source = Path.Combine(Application.dataPath, rules);
+            var files = Directory.GetFiles(source, "*", SearchOption.AllDirectories);
+            Array.Sort(files, StringComparer.Ordinal);
+            foreach (string file in files)
+            {
+                if (file.EndsWith(".meta", StringComparison.OrdinalIgnoreCase)) continue;
+                string relative = file.Substring(source.Length + 1).Replace('\\', '/');
+                context.AddAdditionalPathToStreamingAssets(file, rules + "/" + relative);
+            }
+        }
+    }
+
     [InitializeOnLoad]
     public static class OrbisDemoEditor
     {

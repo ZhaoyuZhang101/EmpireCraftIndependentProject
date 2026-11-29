@@ -39,12 +39,14 @@ Shader "ORBIS/FlatWorld/SkyBake"
    float4 _RegionalCloudResponse_TexelSize,_RegionalCloudPoles;
    float _VisualTime,_MonthBlend,_ClimateRows,_GlebaCloudEnable,_RegionalEvapReady;
    float4 _CyclonePhase,_GlebaCirculationParams;
+   float4 _WeatherRows; // first row, strip height, inverse full height; zero for a full bake
    float4 _ClimatePoleSouth,_ClimatePoleNorth,_GlebaForcingPoleSouth,_GlebaForcingPoleNorth;
    float Hash3(float3 p){p=frac(p*.1031);p+=dot(p,p.yzx+33.33);return frac((p.x+p.y)*p.z);}
    float Corner(float3 cell,float3 offset)
    {
-    float id=floor(12*Hash3(cell));
-    float2 gradient=2*float2(fmod(id,2),fmod(floor(id*.5),2))-1;
+    float id=12*Hash3(cell);
+    // The low two bits of floor(id) select the two gradient signs.
+    float2 gradient=2*step(.5,frac(id*float2(.5,.25)))-1;
     float2 axes=id<4?offset.xy:(id<8?offset.xz:offset.yz);
     float weight=max(0,.6-dot(offset,offset));
     weight*=weight;
@@ -422,10 +424,14 @@ Shader "ORBIS/FlatWorld/SkyBake"
     float polarZoneStart=sin(clamp(polarLatRad*.98,.92,1.34));
     float polarZoneEnd=sin(clamp(polarLatRad*1.16,1.16,1.50));
     float highLatZone=smoothstep(polarZoneStart,polarZoneEnd,abs(radial.y));
-    float polarTroughWave=Fbm(pWave*2.55+hSeed+float3(23.1,9.4,15.7));
-    float polarSwirlLead=Noise3(p1*3.4+hSeed+float3(5.2,31.7,11.1));
-    float polarLead=smoothstep(.48,.80,1.0-(polarTroughWave*.65+polarSwirlLead*.35)+.12*(1.0-bandField1));
-    o.polarCarve=highLatZone*polarLead;
+    o.polarCarve=0;
+    [branch] if(highLatZone>0)
+    {
+     float polarTroughWave=Fbm(pWave*2.55+hSeed+float3(23.1,9.4,15.7));
+     float polarSwirlLead=Noise3(p1*3.4+hSeed+float3(5.2,31.7,11.1));
+     float polarLead=smoothstep(.48,.80,1.0-(polarTroughWave*.65+polarSwirlLead*.35)+.12*(1.0-bandField1));
+     o.polarCarve=highLatZone*polarLead;
+    }
 
     // Upper-tropospheric Rossby jet streaks & cirrus banners advected strictly by physical upper wind!
     float3 crossJet=normalize(cross(upper,jetAxis)+float3(1e-5,0,0));
@@ -559,6 +565,10 @@ Shader "ORBIS/FlatWorld/SkyBake"
    }
    float4 frag(v2f_img i):SV_Target
    {
+    // Powers-of-two full textures have exactly representable row centres.
+    // Reconstruct them from the strip's integer row, including its filter halo.
+    if(_WeatherRows.z>0)
+     i.uv.y=(floor(i.uv.y*_WeatherRows.y)+_WeatherRows.x+.5)*_WeatherRows.z;
     float4 monthly=UNITY_SAMPLE_TEX2D(_ClimateTex,i.uv);
     float poleBlend=_ClimateRows>0?smoothstep(0,1,min(i.uv.y,1-i.uv.y)*_ClimateRows):1;
     if(_ClimateRows>0)monthly=lerp(lerp(_ClimatePoleSouth,_ClimatePoleNorth,step(.5,i.uv.y)),monthly,poleBlend);

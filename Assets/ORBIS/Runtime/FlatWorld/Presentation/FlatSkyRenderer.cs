@@ -22,16 +22,20 @@ namespace Orbis.Flat
 
         public RenderTexture Texture { get; private set; }
         public RenderTexture ColumnTexture { get; private set; }
-        RenderTexture weatherBack, columnBack, columnStrip;
+        RenderTexture weatherBack, weatherStrip, columnBack, columnStrip;
         int pendingStrip = -1;
         const int ColumnStrips = 4;
+        // The radial column reads a cubic weather filter (two texels) after a
+        // latitude warp of at most .00105 * .95 UV (two more rows at 1024 high).
+        const int WeatherGuardRows = 4;
+        static readonly int weatherRowsId = Shader.PropertyToID("_WeatherRows");
         public double Clock { get; private set; }
         public bool Ready { get { return Texture && ColumnTexture && bake && hpColumn && rendered && Texture.IsCreated() && ColumnTexture.IsCreated(); } }
         public string Status { get; private set; } = "云层缓存等待启用。";
         public int CacheWidth { get; private set; }
         const int ClimateWidth = FlatSkyForcingCache.DefaultClimateWidth, ClimateHeight = FlatSkyForcingCache.DefaultClimateHeight;
         WorldData world;
-        Texture2D climate, hpHigh, wind, windBack, climateWind, glebaForcing, glebaAux, glebaUpperWind, glebaUpperWindBack;
+        Texture2D climate, hpHigh, wind, windBack, climateWind, bakeClimateWind, glebaForcing, glebaAux, glebaUpperWind, glebaUpperWindBack;
         Texture3D hpNoise, hpDetail;
         Material bake, hpColumn;
         readonly FlatSkyForcingScheduler forcingScheduler = new FlatSkyForcingScheduler(ClimateWidth, ClimateHeight);
@@ -41,6 +45,7 @@ namespace Orbis.Flat
         float[] upperWindFallback;
         double stagingWindDay;
         int stagingWindGeneration;
+        int bakeWindGeneration = -1;
         bool stagingWind, pendingForcingBake;
         bool publishedUpperWindReady, upperWindBackReady, upperWindStagingPending, stagingUpperWind;
         float debt, windBlend, stagingMonthBlend, publishedMonthBlend;
@@ -120,6 +125,8 @@ namespace Orbis.Flat
             wind = WeatherTexture("Visual cloud drift");
             windBack = WeatherTexture("Cloud drift staging");
             climateWind = WeatherTexture("Seasonal prevailing winds");
+            bakeClimateWind = WeatherTexture("Seasonal winds for staged weather");
+            bakeWindGeneration = -1;
             for (int x = 0; x < ClimateWidth; x++)
             {
                 float lon = ((x + .5f) / ClimateWidth - .5f) * 2 * Mathf.PI;
@@ -219,6 +226,7 @@ namespace Orbis.Flat
             ReleaseCache(Texture);
             ReleaseCache(ColumnTexture);
             ReleaseCache(weatherBack);
+            ReleaseCache(weatherStrip);
             ReleaseCache(columnBack);
             ReleaseCache(columnStrip);
             pendingStrip = -1;
@@ -241,6 +249,9 @@ namespace Orbis.Flat
                 { name = "HP integrated low/high map clouds", filterMode = FilterMode.Bilinear, wrapModeU = TextureWrapMode.Repeat, wrapModeV = TextureWrapMode.Clamp };
             if (!ColumnTexture.Create()) throw new InvalidOperationException("Cannot allocate HP cloud column cache.");
             weatherBack = NewCache(Texture.descriptor, "Weather staging");
+            var weatherStripDescriptor = Texture.descriptor;
+            weatherStripDescriptor.height = Texture.height / ColumnStrips + WeatherGuardRows;
+            weatherStrip = NewCache(weatherStripDescriptor, "Weather update strip");
             columnBack = NewCache(ColumnTexture.descriptor, "Cloud column staging");
             var strip = ColumnTexture.descriptor;
             strip.height = height / ColumnStrips;
@@ -291,8 +302,22 @@ namespace Orbis.Flat
             finally { RenderTexture.active = previous; GL.sRGBWrite = previousSRGB; }
         }
 
+        void RenderWeatherStrip()
+        {
+            int firstRow = pendingStrip * (weatherBack.height / ColumnStrips);
+            int rows = Math.Min(weatherStrip.height, weatherBack.height - firstRow);
+            bake.SetVector(weatherRowsId, new Vector4(firstRow, weatherStrip.height, 1f / weatherBack.height, 0f));
+            try
+            {
+                RenderCache(weatherStrip, bake);
+            }
+            finally { bake.SetVector(weatherRowsId, Vector4.zero); }
+            Graphics.CopyTexture(weatherStrip, 0, 0, 0, 0, weatherBack.width, rows, weatherBack, 0, 0, 0, firstRow);
+        }
+
         void RenderColumnStrip()
         {
+            RenderWeatherStrip();
             hpColumn.SetVector("_ColumnUVTransform", new Vector4(0, pendingStrip / (float)ColumnStrips, 1, 1f / ColumnStrips));
             RenderCache(columnStrip, hpColumn);
             Graphics.CopyTexture(columnStrip, 0, 0, 0, 0, columnStrip.width, columnStrip.height, columnBack, 0, 0, 0, pendingStrip * columnStrip.height);
@@ -424,20 +449,24 @@ namespace Orbis.Flat
                 stagingWindGeneration != cache.VisibleWindGeneration;
             if (stagingWind)
             {
+                float blend = Mathf.Clamp01(windBlend);
                 for (int y = 0; y < ClimateHeight; y++)
-                for (int x = 0; x < ClimateWidth; x++)
                 {
-                    int i = y * ClimateWidth + x;
-                    Color ends = seasonalWindPixels[i];
-                    float east = Mathf.Lerp(ends.r, ends.b, windBlend);
-                    float north = Mathf.Lerp(ends.g, ends.a, windBlend);
-                    var lon = longitudeBasis[x];
                     var lat = latitudeBasis[y];
-                    var velocity = Vector3.ClampMagnitude(new Vector3(
-                        east * lon.y - north * lat.x * lon.x,
-                        north * lat.y,
-                        -east * lon.x - north * lat.x * lon.y) * .014f, .025f);
-                    windPixels[i] = new Color(velocity.x, velocity.y, velocity.z, 0);
+                    int first = y * ClimateWidth;
+                    for (int x = 0; x < ClimateWidth; x++)
+                    {
+                        int i = first + x;
+                        ref readonly var ends = ref seasonalWindPixels[i];
+                        ref readonly var lon = ref longitudeBasis[x];
+                        float east = ends.r + (ends.b - ends.r) * blend;
+                        float north = ends.g + (ends.a - ends.g) * blend;
+                        var velocity = new Vector3(east * lon.y - north * lat.x * lon.x,
+                            north * lat.y, -east * lon.x - north * lat.x * lon.y) * .014f;
+                        if (velocity.sqrMagnitude > .025f * .025f)
+                            velocity = Vector3.ClampMagnitude(velocity, .025f);
+                        windPixels[i] = new Color(velocity.x, velocity.y, velocity.z, 0);
+                    }
                 }
                 SealPole(windPixels, ClimateWidth, ClimateHeight);
                 windBack.SetPixels(windPixels);
@@ -625,7 +654,14 @@ namespace Orbis.Flat
                 hpColumn.SetTexture("_ScrollUpperWindTex", activeUpperWind ? activeUpperWind : Texture2D.blackTexture);
                 hpColumn.SetFloat("_ScrollUpperWindReady", activeUpperWindReady && activeUpperWind ? 1f : 0f);
                 hpColumn.SetFloat("_ScrollMonthBlend", stagingMonthBlend);
-                RenderCache(weatherBack, bake);
+                // Vegetation can refresh climateWind during an in-flight bake.
+                // All four weather strips must sample the endpoints from this tick.
+                if (bakeWindGeneration != stagingWindGeneration)
+                {
+                    Graphics.CopyTexture(climateWind, bakeClimateWind);
+                    bakeWindGeneration = stagingWindGeneration;
+                }
+                bake.SetTexture("_ClimateWindTex", bakeClimateWind);
                 hpColumn.SetTexture("_ScrollWeatherTex", weatherBack);
                 hpColumn.SetFloat("_ScrollWeatherTime", (float)stagingWeatherTime);
                 pendingStrip = 0;
@@ -683,6 +719,7 @@ namespace Orbis.Flat
             Shader.SetGlobalVector("_OrbisCyclonePhase", Vector4.zero);
             regionalClimate?.Dispose();
             ReleaseCache(weatherBack);
+            ReleaseCache(weatherStrip);
             ReleaseCache(columnBack);
             ReleaseCache(columnStrip);
             ReleaseCache(Texture);
@@ -695,6 +732,7 @@ namespace Orbis.Flat
             if (wind) Destroy(wind);
             if (windBack) Destroy(windBack);
             if (climateWind) Destroy(climateWind);
+            if (bakeClimateWind) Destroy(bakeClimateWind);
             if (bake) Destroy(bake);
             if (hpColumn) Destroy(hpColumn);
             if (hpNoise) Destroy(hpNoise);

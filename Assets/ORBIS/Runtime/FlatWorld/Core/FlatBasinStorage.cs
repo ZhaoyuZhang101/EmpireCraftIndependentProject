@@ -8,14 +8,22 @@ namespace Orbis.Flat
     {
         // The priority flood supplies an upper bound. A closed depression needs
         // a water source to occupy any part of that capacity.
-        internal static bool Resolve(WorldData w, short[] spill, CancellationToken cancel)
+        internal static bool NeedsWaterBalance(WorldData w, CancellationToken cancel)
         {
             var reference = w.WaterReference;
-            bool model = reference == null;
-            if (!model)
-                for (int i = 0; i < w.Count && !model; i++)
-                    model = w.Elevation[i] != reference.OriginalBed(i);
-            short[] modelled = model ? Estimate(w, spill, cancel) : null;
+            if (reference == null) return true;
+            for (int i = 0; i < w.Count; i++)
+            {
+                if ((i & 4095) == 0) cancel.ThrowIfCancellationRequested();
+                if (!reference.MatchesOriginalBed(i, w.Elevation[i])) return true;
+            }
+            return false;
+        }
+
+        internal static bool Resolve(WorldData w, short[] spill, CancellationToken cancel, bool modelLakeSupply)
+        {
+            var reference = w.WaterReference;
+            short[] modelled = modelLakeSupply ? Estimate(w, spill, cancel) : null;
             bool changed = false;
             for (int i = 0; i < w.Count; i++)
             {

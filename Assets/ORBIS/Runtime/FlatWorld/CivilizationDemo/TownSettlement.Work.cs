@@ -293,7 +293,7 @@ namespace Orbis.Flat
 
         // Most street nodes are inside the continuously surveyed building plot.
         // Only a work trip beyond it samples the real river, bank, slope and land.
-        internal bool DryWorkSegment(Vector2 from, Vector2 to)
+        internal bool DryWorkSegment(Vector2 from, Vector2 to, Dictionary<Vector2, int> groundAt = null)
         {
             if (Site == null || WorkWorld == null) return true;
             var extents = EmpireCraft.Core.SettlementGround.PlotHalfExtents(Village);
@@ -305,10 +305,19 @@ namespace Orbis.Flat
             int last = -1;
             for (int i = 0; i <= steps; i++)
             {
-                var loc = Site.Offset(Vector2.Lerp(from, to, i/(float)steps));
-                double gx = PlanetCoordinateSystem.MapU(loc)*WorkWorld.Width, gy = PlanetCoordinateSystem.MapV(loc)*WorkWorld.Height;
-                int tile = WorkWorld.Index((int)gx, Math.Min(WorkWorld.Height-1, (int)gy));
-                if (!EmpireCraft.Core.SettlementGround.DryWorkPoint(WorkWorld, tile, gx, gy)) return false;
+                var position = Vector2.Lerp(from, to, i/(float)steps);
+                int tile;
+                // Adjacent street segments share endpoints. Cache their exact surveyed result
+                // only while building this district, before work or the river stage can advance.
+                if (groundAt == null || !groundAt.TryGetValue(position, out tile))
+                {
+                    var loc = Site.Offset(position);
+                    double gx = PlanetCoordinateSystem.MapU(loc)*WorkWorld.Width, gy = PlanetCoordinateSystem.MapV(loc)*WorkWorld.Height;
+                    tile = WorkWorld.Index((int)gx, Math.Min(WorkWorld.Height-1, (int)gy));
+                    if (!EmpireCraft.Core.SettlementGround.DryWorkPoint(WorkWorld, tile, gx, gy)) tile = -1;
+                    groundAt?.Add(position, tile);
+                }
+                if (tile < 0) return false;
                 if (last != -1 && last != tile && EmpireCraft.Core.SettlementGround.RoadGrade(WorkWorld,last,tile) > .22) return false;
                 last = tile;
             }

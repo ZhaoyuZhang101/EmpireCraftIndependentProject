@@ -21,6 +21,7 @@ namespace Orbis.Flat
         readonly Material material;
         readonly TextureFormat format;
         readonly int maximumTextureSize;
+        readonly bool floatGeometry;
         BuildOperation operation;
         Texture2D staging;
         Texture2D overview;
@@ -52,6 +53,7 @@ namespace Orbis.Flat
             format=SystemInfo.SupportsTextureFormat(TextureFormat.RGBAHalf)?TextureFormat.RGBAHalf:TextureFormat.RGBAFloat;
             if(!SystemInfo.SupportsTextureFormat(format))throw new NotSupportedException("River fields require RGBAHalf or RGBAFloat textures.");
             maximumTextureSize=SystemInfo.maxTextureSize;
+            floatGeometry=SystemInfo.SupportsTextureFormat(TextureFormat.RGBAFloat);
             Bind(material);
         }
 
@@ -120,7 +122,7 @@ namespace Orbis.Flat
             if(operation==null)
             {
                 if(curves==null||matches&&!publishedPreview||exhausted)return;
-                operation=new BuildOperation(curves,terrainRevision,maximumTextureSize,preview:!matches);
+                operation=new BuildOperation(curves,terrainRevision,maximumTextureSize,floatGeometry,preview:!matches);
             }
             if(uploadedTerrainRevision==operation.Revision && operation.Preview)
             {
@@ -193,7 +195,7 @@ namespace Orbis.Flat
             {
                 if(staging==null)
                 {
-                    var storage=block.Plan.IsGeometry&&SystemInfo.SupportsTextureFormat(TextureFormat.RGBAFloat)?TextureFormat.RGBAFloat:format;
+                    var storage=block.Plan.IsGeometry&&floatGeometry?TextureFormat.RGBAFloat:format;
                     staging=new Texture2D(block.Plan.Width,block.Plan.Height,storage,false,true)
                     {
                         name="Continuous global river distance / depth / tangent width",
@@ -248,19 +250,19 @@ namespace Orbis.Flat
             public bool UploadsEmpty {get{return uploads.Count==0;}}
             public Exception Error {get{return worker.IsFaulted?worker.Exception.GetBaseException():null;}}
 
-            public BuildOperation(FlatRiverCurves curves,int revision,int maximumTextureSize,bool preview)
+            public BuildOperation(FlatRiverCurves curves,int revision,int maximumTextureSize,bool floatGeometry,bool preview)
             {
                 Revision=revision;Preview=preview;
                 // Workers capture only the immutable graph and managed output buffers.
-                worker=Task.Run(()=>Bake(curves,maximumTextureSize,cancellation.Token));
+                worker=Task.Run(()=>Bake(curves,maximumTextureSize,floatGeometry,cancellation.Token));
             }
 
-            void Bake(FlatRiverCurves curves,int maximumTextureSize,CancellationToken cancel)
+            void Bake(FlatRiverCurves curves,int maximumTextureSize,bool floatGeometry,CancellationToken cancel)
             {
                 try
                 {
                     if(Preview)Interlocked.Exchange(ref overviewInk,curves.DrawOverview(cancel));
-                    if(curves.HasSurvey)Plan=BuildPlan.CreateGeometry(curves,maximumTextureSize,cancel);
+                    if(curves.HasSurvey)Plan=BuildPlan.CreateGeometry(curves,maximumTextureSize,floatGeometry,cancel);
                     int minimum=Preview?2:PreviewIntervals*2;
                     for(int intervals=Preview?PreviewIntervals:DetailIntervals;intervals>=minimum&&Plan==null;intervals/=2)
                         Plan=BuildPlan.Create(curves,maximumTextureSize,intervals,cancel);
@@ -325,19 +327,119 @@ namespace Orbis.Flat
                     Flow=new Color(a.FlowX*(2+bend.x),a.FlowY*(2+bend.x),b.FlowX*(2+bend.y),b.FlowY*(2+bend.y));
                 }
 
-                float Distance(float x,float y,float metric)
+                public float DistanceSquared(float x,float y,float metric,out float t)
                 {
                     float dx=(Ends.b-Ends.r)*metric,dy=Ends.a-Ends.g;
                     float px=(x-Ends.r)*metric,py=y-Ends.g;
-                    float t=Math.Max(0,Math.Min(1,(px*dx+py*dy)/Math.Max(1e-12f,dx*dx+dy*dy)));
+                    t=Math.Max(0,Math.Min(1,(px*dx+py*dy)/Math.Max(1e-12f,dx*dx+dy*dy)));
                     px-=t*dx;py-=t*dy;
-                    return (float)Math.Sqrt(px*px+py*py);
+                    return px*px+py*py;
                 }
 
                 public void Bounds(float x,float y,float minMetric,float maxMetric,out float lower,out float upper)
                 {
-                    lower=Distance(x,y,minMetric)-Math.Max(Section.r,Section.g);
-                    upper=Distance(x,y,maxMetric)-Math.Min(Section.r,Section.g);
+                    lower=(float)Math.Sqrt(DistanceSquared(x,y,minMetric,out _))-Math.Max(Section.r,Section.g);
+                    upper=(float)Math.Sqrt(DistanceSquared(x,y,maxMetric,out _))-Math.Min(Section.r,Section.g);
+                }
+            }
+
+            // Build the existing row-major leaf lists coarse-to-fine. The shader still visits the
+            // remaining segments in their original order, including equal-distance junctions.
+            sealed class CandidateGrid
+            {
+                readonly List<Color> body;
+                readonly int[][] levels;
+                readonly int[] witness=new int[4];
+                readonly Vector4[] distances,upperSquared=new Vector4[4];
+                readonly float[] upperDistance=new float[4],witnessRadius=new float[4];
+                Candidate[] candidates;
+                int divisions,header;
+                float metric0,metric1,sediment;
+
+                public CandidateGrid(List<Color> body,int depth,int capacity)
+                {
+                    this.body=body;levels=new int[depth+1][];
+                    for(int d=0;d<levels.Length;d++)levels[d]=new int[capacity];
+                    for(int i=0;i<capacity;i++)levels[0][i]=i;
+                    distances=new Vector4[capacity];
+                }
+                public int Capacity=>distances.Length;
+
+                public void Pack(Candidate[] segments,int count,int divisions,int first,float a,float b,float sediment)
+                {
+                    candidates=segments;this.divisions=divisions;header=first;metric0=a;metric1=b;this.sediment=sediment;
+                    Visit(0,count,0,0,divisions);
+                }
+                void Visit(int depth,int count,int x,int y,int span)
+                {
+                    var input=levels[depth];
+                    // A small list is cheaper to share than four further searches or copies.
+                    if(count<=4||span==1)
+                    {
+                        int start=body.Count;
+                        for(int i=0;i<count;i+=4)
+                            body.Add(new Color(input[i],i+1<count?input[i+1]:0,i+2<count?input[i+2]:0,i+3<count?input[i+3]:0));
+                        Color entry=Header(start+1,count,sediment);
+                        for(int row=y;row<y+span;row++)
+                            for(int col=x;col<x+span;col++)body[header+row*divisions+col]=entry;
+                        return;
+                    }
+                    int half=span/2;
+                    for(int j=0;j<2;j++)for(int i=0;i<2;i++)
+                    {
+                        int col=x+i*half,row=y+j*half;
+                        int kept=Filter(input,count,levels[depth+1],col,row,half);
+                        Visit(depth+1,kept,col,row,half);
+                    }
+                }
+
+                int Filter(int[] input,int count,int[] output,int col,int row,int span)
+                {
+                    float x=(float)col/divisions,y=(float)row/divisions,side=(float)span/divisions;
+                    float bottom=metric0+(metric1-metric0)*y,top=metric0+(metric1-metric0)*(y+side);
+                    float minMetric=Math.Max(.0001f,Math.Min(bottom,top)-2e-6f);
+                    float maxMetric=Math.Max(bottom,top)+2e-6f;
+                    var best=Vector4.one*float.MaxValue;
+                    for(int i=0;i<count;i++)
+                    {
+                        ref readonly var segment=ref candidates[input[i]];
+                        var d=new Vector4(segment.DistanceSquared(x,y,minMetric,out _),
+                            segment.DistanceSquared(x+side,y,minMetric,out _),segment.DistanceSquared(x,y+side,minMetric,out _),
+                            segment.DistanceSquared(x+side,y+side,minMetric,out _));
+                        distances[i]=d;
+                        for(int k=0;k<4;k++)if(d[k]<best[k]){best[k]=d[k];witness[k]=input[i];}
+                    }
+                    for(int k=0;k<4;k++)
+                    {
+                        ref readonly var other=ref candidates[witness[k]];
+                        other.DistanceSquared(x+(k%2)*side,y+(k/2)*side,maxMetric,out float t);
+                        float bx=other.Ends.r+(other.Ends.b-other.Ends.r)*t,by=other.Ends.g+(other.Ends.a-other.Ends.g)*t;
+                        float left=(x-bx)*maxMetric,right=(x+side-bx)*maxMetric,low=y-by,high=y+side-by;
+                        upperSquared[k]=new Vector4(left*left+low*low,right*right+low*low,left*left+high*high,right*right+high*high);
+                        upperDistance[k]=(float)Math.Sqrt(Math.Max(left*left,right*right)+Math.Max(low*low,high*high));
+                        witnessRadius[k]=Math.Min(other.Section.r,other.Section.g);
+                    }
+                    int kept=0;
+                    for(int i=0;i<count;i++)
+                    {
+                        ref readonly var segment=ref candidates[input[i]];
+                        var d=distances[i];float radius=Math.Max(segment.Section.r,segment.Section.g);
+                        bool dominated=false;
+                        for(int k=0;k<4&&!dominated;k++)
+                        {
+                            // For a fixed point B on a competing segment, |p-B|^2 - dist(p,A)^2
+                            // is convex in p (a maximum of affine functions for a fixed metric).
+                            // The larger longitude metric on B adds a convex quadratic. Its
+                            // maximum on the rectangle is at a corner. Bound the radius taper
+                            // and leave a margin for float projection and degenerate segments.
+                            float margin=Math.Max(0,radius-witnessRadius[k])+.0001f*(1+upperDistance[k]);
+                            float extra=margin*(2*upperDistance[k]+margin);
+                            var u=upperSquared[k];
+                            dominated=d.x>u.x+extra&&d.y>u.y+extra&&d.z>u.z+extra&&d.w>u.w+extra;
+                        }
+                        if(!dominated)output[kept++]=input[i];
+                    }
+                    return kept;
                 }
             }
 
@@ -409,7 +511,7 @@ namespace Orbis.Flat
                 return start;
             }
 
-            public static GeometryPages Create(FlatRiverCurves curves,int maximumTextureSize,CancellationToken cancel)
+            public static GeometryPages Create(FlatRiverCurves curves,int maximumTextureSize,bool floatGeometry,CancellationToken cancel)
             {
                 int width=curves.Width,height=curves.Height,groupColumns=(width+GroupSize-1)/GroupSize;
                 int groups=groupColumns*((height+GroupSize-1)/GroupSize);
@@ -423,21 +525,24 @@ namespace Orbis.Flat
                 var bends=StationBends(curves,cancel);
                 // Subdivision only limits the shader's candidate loop. On a
                 // smaller device keep exact banks with a coarser lookup first.
-                for(int ceiling=16;ceiling>=1;ceiling/=2)
+                int finest=floatGeometry?64:16;
+                for(int ceiling=finest;ceiling>=1;ceiling/=2)
                 {
-                    if(ceiling!=16){pages.Body.Clear();Array.Clear(pages.Groups,0,pages.Groups.Length);}
-                    if(pages.TryPack(curves,bends,groupColumns,budget,ceiling,cancel))return pages;
+                    if(ceiling!=finest){pages.Body.Clear();Array.Clear(pages.Groups,0,pages.Groups.Length);}
+                    if(pages.TryPack(curves,bends,groupColumns,budget,ceiling,floatGeometry,cancel))return pages;
                 }
                 return null;
             }
 
-            bool TryPack(FlatRiverCurves curves,Vector2[] bends,int groupColumns,long budget,int ceiling,CancellationToken cancel)
+            bool TryPack(FlatRiverCurves curves,Vector2[] bends,int groupColumns,long budget,int ceiling,bool floatGeometry,CancellationToken cancel)
             {
                 int width=curves.Width,height=curves.Height;
                 // On coarse worlds the same river surveys are concentrated in
                 // fewer tiles. Save leaf space for densely braided channels.
                 int candidatesPerDivision=curves.SegmentCount>(long)width*height/2?8:5;
                 var candidates=new Candidate[16];var lower=new float[16];
+                CandidateGrid grid=null;
+                int levels=0;for(int side=ceiling;side>1;side/=2)levels++;
                 for(int i=0;i<curves.ActiveTileCount;i++)
                 {
                     if((i&127)==0)cancel.ThrowIfCancellationRequested();
@@ -457,7 +562,10 @@ namespace Orbis.Flat
                     int entry=Groups[group]-1+y%GroupSize*GroupSize+x%GroupSize;
                     int divisions=1;
                     if(count>12)
-                        while(divisions<ceiling&&divisions*candidatesPerDivision<count)divisions*=2;
+                        // Reserve fine directories for tiles with more surveyed segments
+                        // than existing leaves. Sparse tiles keep their smaller directory.
+                        while(divisions<ceiling&&divisions*candidatesPerDivision<count&&
+                              (divisions<16||divisions*divisions<count))divisions*=2;
                     float sediment=curves.SampleMap(x+.5f,y+.5f).Sediment;
                     int cells=divisions*divisions,first=divisions==1?entry:Reserve(cells);
                     if(divisions>1)Body[entry]=Header(first+1,-divisions,sediment);
@@ -476,6 +584,14 @@ namespace Orbis.Flat
                         continue;
                     }
                     float a=Metric(y,height),b=Metric(y+1,height),minMetric=Math.Min(a,b),maxMetric=Math.Max(a,b);
+                    if(floatGeometry)
+                    {
+                        if(grid==null||grid.Capacity<count)grid=new CandidateGrid(Body,levels,candidates.Length);
+                        grid.Pack(candidates,count,divisions,first,a,b,sediment);
+                        if(Body.Count>budget)return false;
+                        continue;
+                    }
+                    // Half-float devices retain their original conservative leaf lists.
                     // A point in this subcell is at most half its diagonal from
                     // its centre. Lower/upper bounds include the full radius
                     // taper and latitude range; every possible winner survives.
@@ -521,9 +637,9 @@ namespace Orbis.Flat
                 Layout=new Vector4(width,rows,-GeometryPages.GroupSize,headerRows);
             }
 
-            public static BuildPlan CreateGeometry(FlatRiverCurves curves,int maximumTextureSize,CancellationToken cancel)
+            public static BuildPlan CreateGeometry(FlatRiverCurves curves,int maximumTextureSize,bool floatGeometry,CancellationToken cancel)
             {
-                var pages=GeometryPages.Create(curves,maximumTextureSize,cancel);
+                var pages=GeometryPages.Create(curves,maximumTextureSize,floatGeometry,cancel);
                 if(pages==null)return null;
                 int width=128,total=pages.Groups.Length+pages.Body.Count;
                 while(width<maximumTextureSize && width<4096 && width*width<total)width*=2;

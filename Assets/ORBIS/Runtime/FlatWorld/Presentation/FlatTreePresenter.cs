@@ -263,11 +263,9 @@ namespace Orbis.Flat
             foreach(var tree in candidates)
             {
                 float heightPx=tree.HeightInTiles*pixels;
-                if(!nav.TryTownSurface(new PlanetLocation(tree.Longitude,tree.Latitude),out var at,out var frame))continue;
-                var sp=camera.WorldToScreenPoint(at);
-                bool detailed=IsDrawingModels&&heightPx>=18;
                 float margin=heightPx*(regionalSprites?2.2f:ShadowReach)+3;
-                if(sp.z<=0||sp.x<rect.xMin-margin||sp.x>rect.xMax+margin||sp.y<rect.yMin-margin||sp.y>rect.yMax+margin)continue;
+                if(!nav.TryTownSurface(new PlanetLocation(tree.Longitude,tree.Latitude),camera,rect,margin,out var at,out var frame))continue;
+                bool detailed=IsDrawingModels&&heightPx>=18;
                 Vector3 up=frame*Vector3.up;
                 if(!nav.IsFlat&&Vector3.Dot(up,camera.transform.position-at)<=0)continue;
                 int variant=Math.Min(2,(int)(tree.Variation*3));

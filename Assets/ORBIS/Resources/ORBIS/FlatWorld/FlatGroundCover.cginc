@@ -15,7 +15,13 @@ float3 PDGroundPlant(float3 col,PDPlantView view,float2 cell,float2 source,float
  float2 canonical=source;
  canonical.x-=floor(canonical.x/_MapSize.x)*_MapSize.x;
  float seed=PDHash(canonical+cluster*.127+ecology.a*23);
- if(seed>(cover>9.5&&cover<10.5?.80:.48))return col;
+ bool wetland=cover>9.5&&cover<10.5;
+ float density=.48;
+ if(cover<.5)density=.10;
+ else if((cover>1.5&&cover<4.5)||cover>10.5)density=.28;
+ else if(cover>=4.5&&cover<=9.5)density=.24;
+ // Growth and patch support can only reduce this density. Reeds have their own lottery.
+ if(seed>(wetland?.80:density))return col;
  float variation=PDHash(canonical+cluster*.213+ecology.a*41+71);
  float4 plant=PDGroundPlantLayout(variation,growth,cover);
  float scale=FlatArtworkLatitudeScale((source.y+.5)*_MapSize.w);
@@ -33,9 +39,12 @@ float3 PDGroundPlant(float3 col,PDPlantView view,float2 cell,float2 source,float
   plant=PDGroundPlantLayout(variation,growth,cover);
   patch=FlatDetailNoise(FlatDetailPosition(root)*3.7+91);
  }
+ density*=lerp(.35,1,smoothstep(.25,.68,patch));
+ density*=lerp(.18,1,growth);
+ if(!wetland&&seed>density)return col;
  float height=plant.z;
- float forest=step(4.5,cover)*step(cover,9.5),wetness=saturate(ecology.b);
- float windHeight=cover>9.5&&cover<10.5?plant.w:height+1;
+ float wetness=saturate(ecology.b);
+ float windHeight=wetland?plant.w:height+1;
  float bend=saturate(p.y/max(1,windHeight));
  float2 wind=PDVegetationWind(canonical,variation);
  float windSq=dot(wind,wind);
@@ -45,12 +54,6 @@ float3 PDGroundPlant(float3 col,PDPlantView view,float2 cell,float2 source,float
  float stems=PDBox(p,float2(0,0),float2(1,height));
  stems=max(stems,PDBox(p,float2(-1,height-2),float2(0,height)));
  stems=max(stems,PDBox(p,float2(1,1),float2(2,height-1)));
- float density=forest>.5?.24:.48;
- if(cover<.5)density=.10;
- else if(cover>1.5&&cover<4.5)density=.28;
- else if(cover>10.5)density=.28;
- density*=lerp(.35,1,smoothstep(.25,.68,patch));
- density*=lerp(.18,1,growth);
  float3 grass=lerp(float3(.35,.43,.20),float3(.24,.41,.23),wetness);
  if(cover<.5)grass=float3(.47,.43,.28);
  if(cover>1.5&&cover<4.5)grass=lerp(float3(.46,.43,.23),float3(.52,.51,.28),variation);
@@ -68,7 +71,7 @@ float3 PDGroundPlant(float3 col,PDPlantView view,float2 cell,float2 source,float
  petal=lerp(petal,float3(.61,.51,.66),step(.72,variation));
  col=PDPaint(col,petal,blossom*flowers*detail*.9);
 
- if(cover>9.5&&cover<10.5)
+ if(wetland)
  {
   float reedHeight=plant.w;
   float reeds=PDBox(p,float2(0,0),float2(1,reedHeight));

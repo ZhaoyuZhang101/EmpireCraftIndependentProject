@@ -19,6 +19,7 @@ namespace Orbis.Flat
         readonly Dictionary<TownSettlement, District> districts = new Dictionary<TownSettlement, District>();
         Dictionary<int, RoadNode> roadNodes = new Dictionary<int, RoadNode>();
         PointGraph roadGraph;
+        RoadTraversal roadTraversal;
         WorldData roadWorld;
         FlatTerrainFacts roadFacts;
         FlatGeographicSurface roadShore;
@@ -40,8 +41,33 @@ namespace Orbis.Flat
 
         sealed class RoadNode : PointNode
         {
-            public readonly int Tile;
-            public RoadNode(AstarPath engine, int tile) : base(engine) { Tile = tile; }
+            public readonly int Tile, Order;
+            public RoadNode(AstarPath engine, int tile, int order) : base(engine) { Tile = tile; Order = order; }
+        }
+
+        sealed class RoadTraversal : ITraversalProvider
+        {
+            readonly WorldData world;
+            readonly Dictionary<long, bool> edges = new Dictionary<long, bool>();
+
+            public RoadTraversal(WorldData world) { this.world = world; }
+
+            public bool CanTraverse(Path path, GraphNode from, GraphNode to)
+            {
+                if (!DefaultITraversalProvider.CanTraverse(path, to)) return false;
+                var a = (RoadNode)from;
+                var b = (RoadNode)to;
+                // The original bidirectional connection samples from the later-added tile.
+                // Keep that direction for river-bank stepping even when the path approaches from the other end.
+                if (a.Order < b.Order) { var swap = a; a = b; b = swap; }
+                long key = ((long)a.Tile << 32) | (uint)b.Tile;
+                if (!edges.TryGetValue(key, out bool passable))
+                {
+                    passable = SettlementGround.RoadEdge(world, a.Tile, b.Tile);
+                    edges.Add(key, passable);
+                }
+                return passable;
+            }
         }
 
         public TownAstarNavigation(Transform owner)
@@ -66,11 +92,13 @@ namespace Orbis.Flat
             {
                 graph.name = "ORBIS town streets · " + town.Name;
                 graph.optimizeForSparseGraph = true;
+                graph.nodes = new PointNode[district.Cells.Length];
+                var groundAt = new Dictionary<Vector2, int>();
                 for (int z = 0; z < GridHeight; z++)
                 for (int x = 0; x < GridWidth; x++)
                 {
                     Vector2 p = GridPoint(x, z);
-                    if (!Clear(district, p, p)) continue;
+                    if (!Clear(district, p, p, groundAt)) continue;
                     var node = graph.AddNode((Int3)Ground(p));
                     district.Cells[z * GridWidth + x] = node;
                     // Only preceding neighbours are connected; each connection is bidirectional.
@@ -84,7 +112,7 @@ namespace Orbis.Flat
                         var other = district.Cells[nz * GridWidth + nx];
                         if (other == null) return;
                         Vector2 q = GridPoint(nx, nz);
-                        if (!Clear(district, p, q)) return;
+                        if (!Clear(district, p, q, groundAt)) return;
                         Vector2 middle = (p + q) * .5f;
                         float streetDistance = Mathf.Min(Mathf.Abs(middle.x), Mathf.Abs(middle.y));
                         float cost = Vector2.Distance(p, q) * Mathf.Lerp(1f, 1.85f,
@@ -144,16 +172,19 @@ namespace Orbis.Flat
             return enter <= leave;
         }
 
-        static bool Clear(District district, Vector2 a, Vector2 b)
+        static bool Clear(District district, Vector2 a, Vector2 b, Dictionary<Vector2, int> groundAt = null)
         {
             Vector2 delta = b - a;
+            float left = Mathf.Min(a.x, b.x), right = Mathf.Max(a.x, b.x);
+            float bottom = Mathf.Min(a.y, b.y), top = Mathf.Max(a.y, b.y);
             foreach (Rect box in district.Footprints)
             {
+                if (right < box.xMin || left > box.xMax || top < box.yMin || bottom > box.yMax) continue;
                 float enter = 0f, leave = 1f;
                 if (Overlap(box.xMin, box.xMax, a.x, delta.x, ref enter, ref leave)
                     && Overlap(box.yMin, box.yMax, a.y, delta.y, ref enter, ref leave)) return false;
             }
-            return district.Town == null || district.Town.DryWorkSegment(a, b);
+            return district.Town == null || district.Town.DryWorkSegment(a, b, groundAt);
         }
 
         internal bool CanWorkAt(TownSettlement town, Vector2 stance, Vector2 source) =>
@@ -234,7 +265,7 @@ namespace Orbis.Flat
                 || roadTileRevision != world.TileRevision || roadFacts != world.Facts || roadShore != world.GeographicSurface)
                 BuildRoadGraph(world, start);
             if (!roadNodes.TryGetValue(start, out var a) || !roadNodes.TryGetValue(goal, out var b)
-                || !TryPath(roadGraph, a, b, out var path)) return false;
+                || !TryPath(roadGraph, a, b, out var path, roadTraversal)) return false;
             try
             {
                 tiles = new int[path.path.Count];
@@ -268,18 +299,18 @@ namespace Orbis.Flat
             {
                 graph.name = "ORBIS overland town road";
                 graph.optimizeForSparseGraph = true;
+                graph.nodes = new PointNode[cells.Count];
                 foreach (int tile in cells)
                 {
                     if (!SettlementGround.RoadTile(world, tile)) continue;
                     var d = FlatPlanetPathfinder.Direction(world, tile);
                     var position = (Int3)new Vector3((float)d.X * 1000, (float)d.Y * 1000, (float)d.Z * 1000);
-                    var node = graph.AddNode(new RoadNode(engine, tile), position);
+                    var node = graph.AddNode(new RoadNode(engine, tile, nextNodes.Count), position);
                     nextNodes.Add(tile, node);
                     for (int edge = 0; edge < 4; edge++)
                     {
                         int other = world.SphereNeighbor(tile, edge);
                         if (!nextNodes.TryGetValue(other, out var neighbour)) continue;
-                        if (!SettlementGround.RoadEdge(world, tile, other)) continue;
                         double arc = FlatPlanetPathfinder.ArcLength(world, tile, other);
                         // A* positions and arc share radius 1000. Grade uses the physical distance in metres.
                         double grade = SettlementGround.RoadGrade(world, tile, other);
@@ -290,6 +321,9 @@ namespace Orbis.Flat
                 }
             });
             roadGraph = next;
+            // Each synchronous ABPath checks the surveyed shoreline and river banks only on
+            // edges it actually explores. Candidate destinations share the results until the graph is released.
+            roadTraversal = new RoadTraversal(world);
             roadNodes = nextNodes;
             roadStart = start; roadWorld = world; roadFacts = world.Facts; roadShore = world.GeographicSurface;
             roadTerrainRevision = world.EffectiveTerrainRevision; roadTileRevision = world.TileRevision;
@@ -302,11 +336,12 @@ namespace Orbis.Flat
         {
             FlatPlanetPathfinder.ReleasePointGraph(engine, roadGraph);
             roadGraph = null;
+            roadTraversal = null;
             roadNodes.Clear();
             roadStart = -1; roadWorld = null; roadFacts = null; roadShore = null;
         }
 
-        bool TryPath(PointGraph graph, PointNode start, PointNode goal, out ABPath path)
+        bool TryPath(PointGraph graph, PointNode start, PointNode goal, out ABPath path, ITraversalProvider traversal = null)
         {
             path = null;
             if (!engine || engine != AstarPath.active || graph == null || start == null || goal == null) return false;
@@ -315,6 +350,7 @@ namespace Orbis.Flat
             try
             {
                 query.nnConstraint.graphMask = GraphMask.FromGraph(graph);
+                query.traversalProvider = traversal;
                 query.heuristic = Heuristic.Euclidean;
                 query.heuristicScale = .95f;
                 AstarPath.StartPath(query);

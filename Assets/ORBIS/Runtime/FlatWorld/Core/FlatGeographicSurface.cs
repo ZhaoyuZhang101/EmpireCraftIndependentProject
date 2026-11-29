@@ -186,6 +186,38 @@ namespace Orbis.Flat
             if(NativePage(chart) || Regional!=null && Regional.RegionAt(p)!=0)return true;
             return lakePages!=null && lakePages[chart];
         }
+        bool DrySurveyPage(int chart,FlatSeaPoint p) =>
+            directory!=null && !NativePage(chart) && directory[4*chart+3]<128 &&
+            (Regional==null || Regional.RegionAt(p)==0) && (lakePages==null || !lakePages[chart]);
+
+        // Flat, negative ocean pages and lake codes outside the bank interpolation
+        // footprint cannot add water to an already dry model surface.
+        internal bool DrySurveyBounds(WorldData w,double x0,double y0,double x1,double y1)
+        {
+            if(directory==null || !coverage.TryGetValue(w,out var mask) || mask.Revision!=w.TerrainRevision)return false;
+            double v0=y0/w.Height,v1=y1/w.Height;
+            if(polar!=null && (v0<.25 || v1>.75))
+            {
+                // Use the same published marine mask as At, including after a local brush stroke.
+                int col0=(int)Math.Floor(x0-.5),col1=(int)Math.Floor(x1-.5)+1;
+                int row0=Math.Max(0,(int)Math.Floor(y0-.5)),row1=Math.Min(w.Height-1,(int)Math.Floor(y1-.5)+1);
+                for(int row=row0;row<=row1;row++)
+                    for(int col=col0;col<=col1;col++)
+                        if((mask.Cells[w.Index(col,row)]&2)!=0)return false;
+            }
+            int west=(int)Math.Floor(x0/w.Width*Columns),east=(int)Math.Floor(x1/w.Width*Columns);
+            int south=Math.Max(0,(int)Math.Floor(v0*Rows)),north=Math.Min(Rows-1,(int)Math.Floor(v1*Rows));
+            // At very coarse world resolutions it is cheaper to sample the crown directly.
+            if((long)(east-west+1)*(north-south+1)>256)return false;
+            for(int y=south;y<=north;y++)
+                for(int x=west;x<=east;x++)
+                {
+                    int wrapped=Mod(x,Columns),chart=y*Columns+wrapped;
+                    var middle=new FlatSeaPoint((wrapped+.5)/4-180,(y+.5)/4-90);
+                    if(!DrySurveyPage(chart,middle))return false;
+                }
+            return true;
+        }
         internal static double NextBoundary(double start,double delta,double scale,double t)
         {
             if(delta==0)return double.PositiveInfinity;
@@ -245,8 +277,7 @@ namespace Orbis.Flat
                 if(end<=t)return false;
                 var mid=Point((t+end)*.5);
                 int chart=DirectoryIndex(mid,out _,out _)/4;
-                if(modelDry && HasGlobal && !NativePage(chart) && directory[4*chart+3]<128 &&
-                   (Regional==null||Regional.RegionAt(mid)==0) && (lakePages==null||!lakePages[chart]))
+                if(modelDry && DrySurveyPage(chart,mid))
                 { t=end;continue; }
                 if(!Ground((t+end)*.5))return false;
                 int mesh=HasNativeBank(mid)?512:Math.Max(12,w.Width/45);
