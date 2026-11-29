@@ -118,6 +118,7 @@ namespace EmpireCraft.EditorTools
                 {
                     case 0:
                         SetupWorldAndChronicle(app, nav, map, core);
+                        VerifyHistoricalMapSampling();
                         app.OpenNationWiki(-1);
                         stage = 1; waitFrames = 8;
                         break;
@@ -710,6 +711,91 @@ namespace EmpireCraft.EditorTools
                 }
             }
             return count;
+        }
+
+        static void VerifyHistoricalMapSampling()
+        {
+            const int worldWidth = 64, left = 58, bottom = 8, width = 12, height = 8, scale = 12;
+            var world = new WorldData(worldWidth, 32, "Historical map validation", TerrainPreset.Continents);
+            world.Facts = new FlatTerrainFacts(world.Count);
+            for (int i = 0; i < world.Count; i++) { world.Elevation[i] = 350; world.Facts.ShoreDistance[i] = -2f; }
+            int flooded = world.Index(4, 12);
+            world.Water[flooded] = WaterKind.DeepOcean;
+            world.Elevation[flooded] = -1000;
+            world.Facts.ShoreDistance[flooded] = 0.7f;
+            int coast = world.Index(1, 11); // Shallow water center, with dry subpixels next to a claimed tile.
+            world.Water[coast] = WaterKind.ShallowOcean;
+            world.Elevation[coast] = -30;
+            world.Facts.ShoreDistance[coast] = 0.2f;
+
+            TerritorySnapshot Snapshot(short boxX, short boxW, bool earlier)
+            {
+                var snapshot = new TerritorySnapshot { BoxX = boxX, BoxY = bottom, BoxW = boxW, BoxH = height };
+                snapshot.Palette.Add(new SnapshotPolityEntry { Relation = MapRelationKind.Ocean });
+                snapshot.Palette.Add(new SnapshotPolityEntry { Relation = MapRelationKind.Unclaimed });
+                snapshot.Palette.Add(new SnapshotPolityEntry { Relation = MapRelationKind.CoreDirect });
+                snapshot.Palette.Add(new SnapshotPolityEntry { Relation = MapRelationKind.DynastyOther });
+                var cells = new byte[boxW * height];
+                for (int y = 0; y < height; y++)
+                for (int x = 0; x < boxW; x++)
+                {
+                    int wx = (boxX + x) % worldWidth, wy = bottom + y;
+                    byte key = 1;
+                    if (wx == 2 && wy == 9) key = 0; // Water in both archives, dry today.
+                    if (wx == 1 && wy == 11) key = 0;
+                    if (wx == 63 && (wy == 10 || wy == 11) || wx == 0 && wy == 11)
+                        key = earlier ? (byte)2 : (byte)3;
+                    if (earlier ? wx == 60 && wy == 13 : wx == 2 && wy == 14) key = 2;
+                    if (key >= 2) snapshot.DirectTiles++;
+                    cells[y * boxW + x] = key;
+                }
+                snapshot.RleRuns = TerritorySnapshot.EncodeRle(cells);
+                return snapshot;
+            }
+
+            var now = Snapshot(62, 8, false);
+            var then = Snapshot(58, 12, true);
+            var view = new HistoricalMapView(worldWidth, world.Height, width * scale, height * scale, 1, false, false, world);
+            try
+            {
+                view.SetSnapshot(now, then, false);
+                Set(view, "viewX", (float)(left - now.BoxX));
+                Set(view, "viewY", 0f);
+                Set(view, "viewW", (float)width);
+                Set(view, "viewH", (float)height);
+                view.Redraw();
+                var keys = Get<byte[]>(view, "hitKeys");
+                var colors = Get<Texture2D>(view, "texture").GetPixels32();
+                int Center(int x, int y) => ((y - bottom) * scale + scale / 2) * width * scale
+                    + (x - left) * scale + scale / 2;
+                bool Gain(Color32 c) => c.r == 66 && c.g == 218 && c.b == 164;
+                bool Loss(Color32 c) => c.r == 176 && c.g == 70 && c.b == 70 || c.r == 68 && c.g == 36 && c.b == 40;
+                Check(keys[Center(59, 11)] == 1, "Dry land continues beyond a historical snapshot crop without acquiring a polity");
+                Check(keys[Center(66, 9)] == 0 && keys[Center(68, 12)] == 1, "Historical sea and land survive subsequent terrain edits");
+                int dry = 0, wet = 0, wrongKey = 0;
+                for (int y = 0; y < scale; y++)
+                for (int x = 0; x < scale; x++)
+                {
+                    double tileX = 1 + (x + 0.5) / scale, tileY = 11 + (y + 0.5) / scale;
+                    var point = new FlatSeaPoint(tileX * 360 / worldWidth - 180, tileY * 180 / world.Height - 90);
+                    bool ground = FlatGeographicSurface.IsGroundAt(world, point);
+                    if (ground) dry++; else wet++;
+                    int pixel = ((11 - bottom) * scale + y) * width * scale + (65 - left) * scale + x;
+                    if (keys[pixel] != (ground ? 1 : 0)) wrongKey++;
+                }
+                Check(dry > 0 && wet > 0 && wrongKey == 0, $"Dry subpixels of archived water beside a claimed province stay unclaimed (dry={dry}, wet={wet}, wrong={wrongKey})");
+                Check(Gain(colors[Center(66, 14)]) && Loss(colors[Center(60, 13)]),
+                    "Diff locates a gain across the date line and a loss outside the active snapshot crop");
+                int falseDiff = 0;
+                for (int py = scale; py < 5 * scale; py++)
+                for (int px = 4 * scale; px < 8 * scale; px++)
+                {
+                    var color = colors[py * width * scale + px];
+                    if (Gain(color) || Loss(color)) falseDiff++;
+                }
+                Check(falseDiff == 0, $"Identical direct territory across a shifted archive crop has no gain/loss fringe (pixels={falseDiff})");
+            }
+            finally { view.Dispose(); }
         }
 
         static (int pixels, float maxAxisFill) MeasureEmpireFraming(Texture2D tex)

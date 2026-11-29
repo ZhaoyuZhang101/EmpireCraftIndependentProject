@@ -1,6 +1,6 @@
 using System;
-using System.Collections.Generic;
 using EmpireCraft.Core;
+using Orbis.Flat;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -26,9 +26,17 @@ namespace EmpireCraft.UI
         readonly Texture2D texture;
         readonly Color32[] pixels;
         readonly byte[] hitKeys;
+        readonly WorldData terrainWorld;
+        readonly PoliticalMapTerrain terrain;
+        readonly int[] westTiles;
+        readonly float[] eastWeights;
+        readonly MapRelationKind[] activeRelations = new MapRelationKind[256], compareRelations = new MapRelationKind[256];
 
         TerritorySnapshot activeSnap, compareSnap;
         byte[] decodedActive, decodedCompare;
+        int drawnTerrainRevision;
+        FlatTerrainFacts drawnFacts;
+        FlatGeographicSurface drawnSurvey;
         bool traditional;
 
         // Viewport in snapshot-box coordinates [0..BoxW, 0..BoxH].
@@ -61,6 +69,9 @@ namespace EmpireCraft.UI
         static readonly Color32 ColDiffLossB = new Color32(68, 36, 40, 255);
 
         public HistoricalMapView(int worldWidth, int worldHeight, int displayWidth, int displayHeight, int texelScale, bool interactivePanZoom, bool tightFraming = false)
+            : this(worldWidth, worldHeight, displayWidth, displayHeight, texelScale, interactivePanZoom, tightFraming, null) { }
+
+        public HistoricalMapView(int worldWidth, int worldHeight, int displayWidth, int displayHeight, int texelScale, bool interactivePanZoom, bool tightFraming, WorldData terrainWorld)
         {
             worldW = Math.Max(1, worldWidth);
             worldH = Math.Max(1, worldHeight);
@@ -78,6 +89,13 @@ namespace EmpireCraft.UI
             };
             pixels = new Color32[texW * texH];
             hitKeys = new byte[texW * texH];
+            westTiles = new int[texW];
+            eastWeights = new float[texW];
+            if (terrainWorld != null && terrainWorld.Width == worldW && terrainWorld.Height == worldH)
+            {
+                this.terrainWorld = terrainWorld;
+                terrain = new PoliticalMapTerrain(terrainWorld);
+            }
 
             Root = new VisualElement();
             Root.AddToClassList("ec-wmap");
@@ -121,28 +139,45 @@ namespace EmpireCraft.UI
 
         public void SetSnapshot(TerritorySnapshot snapshot, TerritorySnapshot compareAgainst, bool traditional, bool preserveView = false)
         {
-            bool sameBox = preserveView && activeSnap != null && snapshot != null &&
-                activeSnap.BoxX == snapshot.BoxX && activeSnap.BoxY == snapshot.BoxY &&
-                activeSnap.BoxW == snapshot.BoxW && activeSnap.BoxH == snapshot.BoxH;
-            activeSnap = snapshot;
-            compareSnap = compareAgainst;
+            var last = activeSnap;
+            bool sameLayers = last != null && last == snapshot && compareSnap == compareAgainst;
+            BindSnapshot(snapshot, ref activeSnap, ref decodedActive, activeRelations);
+            BindSnapshot(compareAgainst, ref compareSnap, ref decodedCompare, compareRelations);
             this.traditional = traditional;
-            decodedActive = snapshot != null ? snapshot.DecodeGrid() : null;
-            decodedCompare = compareAgainst != null ? compareAgainst.DecodeGrid() : null;
             if (zoomHint != null)
             {
                 var lbl = zoomHint.Q<Label>();
                 if (lbl != null) lbl.text = ChineseScript.Format("点图看大图", traditional);
             }
-            if (!sameBox) ResetView();
+            if (sameLayers && (preserveView || !interactivePanZoom) && drawnTerrainRevision == (terrainWorld?.EffectiveTerrainRevision ?? 0) &&
+                drawnFacts == terrainWorld?.Facts && drawnSurvey == terrainWorld?.GeographicSurface) return;
+            if (preserveView && last != null && last.HasTerritory && snapshot != null && snapshot.HasTerritory)
+            {
+                // Keep the same geographic window when a milestone's archive crop moves across the date line.
+                viewX += last.BoxX - snapshot.BoxX;
+                viewX -= worldW * Mathf.FloorToInt((viewX + (viewW - snapshot.BoxW) * 0.5f) / worldW + 0.5f);
+                viewY += last.BoxY - snapshot.BoxY;
+            }
+            else ResetView();
             Redraw();
+        }
+
+        static void BindSnapshot(TerritorySnapshot next, ref TerritorySnapshot current, ref byte[] grid, MapRelationKind[] relations)
+        {
+            if (next == current) return;
+            current = next;
+            grid = next?.DecodeGrid();
+            Array.Clear(relations, 0, relations.Length);
+            if (next?.Palette == null) return;
+            for (int i = 0; i < next.Palette.Count && i < relations.Length; i++)
+                relations[i] = next.Palette[i].Relation;
         }
 
         public void ZoomBy(float factor)
         {
             if (activeSnap == null || !activeSnap.HasTerritory) return;
             float maxW = Math.Max(activeSnap.BoxW * 1.4f, 16f);
-            float minW = Math.Max(12f, activeSnap.BoxW * 0.25f);
+            float minW = Mathf.Clamp(activeSnap.BoxW * 0.125f, 6f, 12f);
             float newW = Mathf.Clamp(viewW * factor, minW, maxW);
             float aspect = (float)texW / texH;
             float newH = newW / aspect;
@@ -193,9 +228,9 @@ namespace EmpireCraft.UI
             {
                 float spanX = maxX - minX + 1f;
                 float spanY = maxY - minY + 1f;
-                float margin = tightFraming ? 0.16f : 0.30f;
-                float padX = Mathf.Max(tightFraming ? 1.6f : 4.0f, spanX * margin);
-                float padY = Mathf.Max(tightFraming ? 1.3f : 2.8f, spanY * margin);
+                float margin = tightFraming ? 0.16f : 0.26f;
+                float padX = Mathf.Max(tightFraming ? 1.2f : 2f, spanX * margin);
+                float padY = Mathf.Max(tightFraming ? 1f : 1.6f, spanY * margin);
                 float wantW = spanX + padX * 2f;
                 float wantH = spanY + padY * 2f;
 
@@ -203,7 +238,7 @@ namespace EmpireCraft.UI
                 else wantH = wantW / aspect;
 
                 // Keep compact thumbnail zoomed nicely even for small 1-province realms.
-                float minViewW = tightFraming ? 9f : 15f;
+                float minViewW = tightFraming ? 7f : 10f;
                 if (wantW < minViewW) { wantW = minViewW; wantH = wantW / aspect; }
                 wantW = Mathf.Min(wantW, Math.Max(bw, bh * aspect));
                 wantH = wantW / aspect;
@@ -226,6 +261,9 @@ namespace EmpireCraft.UI
 
         public void Redraw()
         {
+            drawnTerrainRevision = terrainWorld?.EffectiveTerrainRevision ?? 0;
+            drawnFacts = terrainWorld?.Facts;
+            drawnSurvey = terrainWorld?.GeographicSurface;
             if (activeSnap == null || decodedActive == null || !activeSnap.HasTerritory)
             {
                 for (int i = 0; i < pixels.Length; i++) { pixels[i] = ColOcean; hitKeys[i] = 0; }
@@ -235,72 +273,74 @@ namespace EmpireCraft.UI
                 return;
             }
 
-            int bw = activeSnap.BoxW, bh = activeSnap.BoxH;
-            var pal = activeSnap.Palette;
+            bool doDiff = compareSnap != null && decodedCompare != null && compareSnap != activeSnap;
+            float originX = activeSnap.BoxX + viewX, originY = activeSnap.BoxY + viewY;
+            originX -= worldW * Mathf.FloorToInt(originX / worldW);
+            terrain?.Prepare(originX, originY, viewW, viewH, texW, texH);
+            for (int px = 0; px < texW; px++)
+            {
+                float x = originX + (px + 0.5f) / texW * viewW - 0.5f;
+                int west = Mathf.FloorToInt(x);
+                westTiles[px] = west;
+                eastWeights[px] = SmoothWeight(x - west);
+            }
 
-            // Pass 1: sample palette keys across viewport with crisp 45-deg sub-tile corner chamfering
-            // when zoomed in (>=2.5 px/tile), turning blocky grid staircases into organic cartographic
-            // coastlines & borders while keeping 100% hard pixel-art edges (zero blur).
-            bool smoothCorners = (texW / Mathf.Max(0.01f, viewW)) >= 2.5f;
-            const float CornerCut = 0.46f;
             for (int py = 0; py < texH; py++)
             {
-                // Texture2D y=0 is bottom; map tile y=0 is south (bottom).
-                float sy = viewY + (py + 0.5f) / texH * viewH;
-                int dy = Mathf.FloorToInt(sy);
-                float fy = sy - dy;
-                int rowOut = py * texW;
+                float y = originY + (py + 0.5f) / texH * viewH - 0.5f;
+                int south = Mathf.FloorToInt(y), lastWest = int.MinValue, modernLand = 0;
+                float northWeight = SmoothWeight(y - south);
+                SnapshotQuad now = default, then = default;
                 for (int px = 0; px < texW; px++)
                 {
-                    float sx = viewX + (px + 0.5f) / texW * viewW;
-                    int dx = Mathf.FloorToInt(sx);
-                    byte key = SampleKey(dx, dy, bw, bh);
-                    if (smoothCorners)
+                    int west = westTiles[px];
+                    if (west != lastWest)
                     {
-                        float fx = sx - dx;
-                        byte l = SampleKey(dx - 1, dy, bw, bh);
-                        byte r = SampleKey(dx + 1, dy, bw, bh);
-                        byte b = SampleKey(dx, dy - 1, bw, bh);
-                        byte t = SampleKey(dx, dy + 1, bw, bh);
-                        if ((1f - fx) + (1f - fy) < CornerCut && r == t && r != key) key = r;
-                        else if (fx + (1f - fy) < CornerCut && l == t && l != key) key = l;
-                        else if ((1f - fx) + fy < CornerCut && r == b && r != key) key = r;
-                        else if (fx + fy < CornerCut && l == b && l != key) key = l;
+                        lastWest = west;
+                        int x0 = FMath.Wrap(west, worldW), x1 = (x0 + 1) % worldW;
+                        modernLand = LandMask(x0, x1, south);
+                        now = ReadQuad(activeSnap, decodedActive, activeRelations, x0, x1, south, modernLand);
+                        if (doDiff) then = ReadQuad(compareSnap, decodedCompare, compareRelations, x0, x1, south, modernLand);
                     }
-                    hitKeys[rowOut + px] = key;
+                    float east = eastWeights[px];
+                    var weights = new Vector4((1f - east) * (1f - northWeight), east * (1f - northWeight),
+                                              (1f - east) * northWeight, east * northWeight);
+                    int pixel = py * texW + px;
+                    bool ground = terrain != null && terrain.IsLand(pixel);
+                    int nearest = (northWeight >= 0.5f ? 4 : 1) * (east >= 0.5f ? 2 : 1);
+                    byte key = now.Sample(weights, nearest, terrain != null, ground, modernLand);
+                    hitKeys[pixel] = key;
+                    var rel = activeRelations[key];
+                    Color32 col = Shade(rel, key, px, py);
+                    if (terrain != null && ground && key != 0)
+                    {
+                        int tone = Mathf.RoundToInt(terrain.Relief(pixel) * 11f);
+                        col = new Color32((byte)(col.r + tone), (byte)(col.g + tone), (byte)(col.b + tone), 255);
+                    }
+                    else if (terrain != null && !ground && key == 0)
+                    {
+                        int shelf = Mathf.RoundToInt(terrain.Shallowness(pixel) * 6f);
+                        col = new Color32((byte)(col.r + 2 * shelf / 3), (byte)(col.g + shelf), (byte)(col.b + 3 * shelf / 2), 255);
+                    }
+                    if (doDiff)
+                    {
+                        byte oldKey = then.Sample(weights, nearest, terrain != null, ground, modernLand);
+                        bool nowMine = IsDirect(rel), wasMine = IsDirect(compareRelations[oldKey]);
+                        if (nowMine && !wasMine) col = ColDiffGain;
+                        else if (!nowMine && wasMine) col = ((px + py) & 2) == 0 ? ColDiffLossA : ColDiffLossB;
+                    }
+                    pixels[pixel] = col;
                 }
             }
 
-            // Pass 2: shade semantic 7 layers + optional diff + borders.
-            bool doDiff = compareSnap != null && decodedCompare != null && compareSnap != activeSnap;
             for (int py = 0; py < texH; py++)
             {
                 int rowOut = py * texW;
-                float sy = viewY + (py + 0.5f) / texH * viewH;
-                int dy = Mathf.FloorToInt(sy);
-                int worldTy = activeSnap.BoxY + dy;
-
                 for (int px = 0; px < texW; px++)
                 {
-                    byte key = hitKeys[rowOut + px];
-                    MapRelationKind rel = key < pal.Count ? pal[key].Relation : MapRelationKind.Ocean;
-                    Color32 col = Shade(rel, key, px, py);
-
-                    if (doDiff && dy >= 0 && dy < bh)
-                    {
-                        float sx = viewX + (px + 0.5f) / texW * viewW;
-                        int dx = Mathf.FloorToInt(sx);
-                        if (dx >= 0 && dx < bw)
-                        {
-                            int worldTx = (activeSnap.BoxX + dx) % worldW;
-                            byte cKey = compareSnap.SampleAtWorldTile(decodedCompare, worldW, worldTx, worldTy);
-                            MapRelationKind cRel = cKey < compareSnap.Palette.Count ? compareSnap.Palette[cKey].Relation : MapRelationKind.Ocean;
-                            bool nowMine = rel == MapRelationKind.CoreDirect || rel == MapRelationKind.DynastyOther;
-                            bool wasMine = cRel == MapRelationKind.CoreDirect || cRel == MapRelationKind.DynastyOther;
-                            if (nowMine && !wasMine) col = ColDiffGain;
-                            else if (!nowMine && wasMine) col = ((px + py) & 2) == 0 ? ColDiffLossA : ColDiffLossB;
-                        }
-                    }
+                    int pixel = rowOut + px;
+                    byte key = hitKeys[pixel];
+                    MapRelationKind rel = activeRelations[key];
 
                     // Borders:
                     //   - Unbroken 8-connected 1px OUTER crimson empire rim so narrow peninsulas/islands
@@ -309,31 +349,29 @@ namespace EmpireCraft.UI
                     //   - Clean 1px coastline + subtle 2px shallow-water shelf around continents.
                     bool inEmpire = IsInsideEmpireBorder(rel);
                     bool edgeEmpireOuter = false, edgeInternal = false, edgeCoast = false, edgeShelf = false;
-                    CheckNeighbor(px - 1, py, key, rel, inEmpire, false, pal, ref edgeEmpireOuter, ref edgeInternal, ref edgeCoast);
-                    CheckNeighbor(px + 1, py, key, rel, inEmpire, true, pal, ref edgeEmpireOuter, ref edgeInternal, ref edgeCoast);
-                    CheckNeighbor(px, py - 1, key, rel, inEmpire, false, pal, ref edgeEmpireOuter, ref edgeInternal, ref edgeCoast);
-                    CheckNeighbor(px, py + 1, key, rel, inEmpire, true, pal, ref edgeEmpireOuter, ref edgeInternal, ref edgeCoast);
+                    CheckNeighbor(px - 1, py, key, rel, inEmpire, false, ref edgeEmpireOuter, ref edgeInternal, ref edgeCoast);
+                    CheckNeighbor(px + 1, py, key, rel, inEmpire, true, ref edgeEmpireOuter, ref edgeInternal, ref edgeCoast);
+                    CheckNeighbor(px, py - 1, key, rel, inEmpire, false, ref edgeEmpireOuter, ref edgeInternal, ref edgeCoast);
+                    CheckNeighbor(px, py + 1, key, rel, inEmpire, true, ref edgeEmpireOuter, ref edgeInternal, ref edgeCoast);
                     if (!inEmpire && !edgeEmpireOuter)
                     {
-                        if (IsEmpireAt(px - 1, py - 1, pal) || IsEmpireAt(px + 1, py - 1, pal) ||
-                            IsEmpireAt(px - 1, py + 1, pal) || IsEmpireAt(px + 1, py + 1, pal))
+                        if (IsEmpireAt(px - 1, py - 1) || IsEmpireAt(px + 1, py - 1) ||
+                            IsEmpireAt(px - 1, py + 1) || IsEmpireAt(px + 1, py + 1))
                             edgeEmpireOuter = true;
                     }
                     if (rel == MapRelationKind.Ocean && !edgeEmpireOuter && !edgeCoast)
                     {
-                        if (IsLandAt(px - 2, py, pal) || IsLandAt(px + 2, py, pal) ||
-                            IsLandAt(px, py - 2, pal) || IsLandAt(px, py + 2, pal) ||
-                            IsLandAt(px - 1, py - 1, pal) || IsLandAt(px + 1, py - 1, pal) ||
-                            IsLandAt(px - 1, py + 1, pal) || IsLandAt(px + 1, py + 1, pal))
+                        if (IsLandAt(px - 2, py) || IsLandAt(px + 2, py) ||
+                            IsLandAt(px, py - 2) || IsLandAt(px, py + 2) ||
+                            IsLandAt(px - 1, py - 1) || IsLandAt(px + 1, py - 1) ||
+                            IsLandAt(px - 1, py + 1) || IsLandAt(px + 1, py + 1))
                             edgeShelf = true;
                     }
 
-                    if (edgeEmpireOuter) col = ColEmpireBorder;
-                    else if (edgeInternal) col = ColInternalBorder;
-                    else if (edgeCoast && rel == MapRelationKind.Ocean) col = ColCoastline;
-                    else if (edgeShelf) col = ColOceanShallow;
-
-                    pixels[rowOut + px] = col;
+                    if (edgeEmpireOuter) pixels[pixel] = ColEmpireBorder;
+                    else if (edgeInternal) pixels[pixel] = ColInternalBorder;
+                    else if (edgeCoast && rel == MapRelationKind.Ocean) pixels[pixel] = ColCoastline;
+                    else if (edgeShelf) pixels[pixel] = ColOceanShallow;
                 }
             }
 
@@ -345,7 +383,8 @@ namespace EmpireCraft.UI
             {
                 int cx = activeSnap.CapitalTile % worldW;
                 int cy = activeSnap.CapitalTile / worldW;
-                int dx = (cx - activeSnap.BoxX + worldW) % worldW;
+                float dx = cx - activeSnap.BoxX;
+                dx -= worldW * Mathf.FloorToInt((dx + 0.5f - viewX - viewW * 0.5f) / worldW + 0.5f);
                 int dy = cy - activeSnap.BoxY;
                 float u = (dx + 0.5f - viewX) / Mathf.Max(0.01f, viewW);
                 float v = (dy + 0.5f - viewY) / Mathf.Max(0.01f, viewH);
@@ -360,33 +399,138 @@ namespace EmpireCraft.UI
             else starMarker.AddToClassList("ec-hidden");
         }
 
-        byte SampleKey(int dx, int dy, int bw, int bh) =>
-            (dx >= 0 && dx < bw && dy >= 0 && dy < bh) ? decodedActive[dy * bw + dx] : (byte)0;
+        static float SmoothWeight(float t) => t * t * (3f - 2f * t);
+
+        int LandMask(int west, int east, int south)
+        {
+            if (terrainWorld == null) return 0;
+            return (ModernLand(west, south) ? 1 : 0) | (ModernLand(east, south) ? 2 : 0) |
+                   (ModernLand(west, south + 1) ? 4 : 0) | (ModernLand(east, south + 1) ? 8 : 0);
+        }
+
+        bool ModernLand(int x, int y)
+        {
+            if (y < 0 || y >= worldH) return false;
+            var water = terrainWorld.Water[y * worldW + x];
+            return water == WaterKind.Land || water == WaterKind.River;
+        }
+
+        SnapshotQuad ReadQuad(TerritorySnapshot snap, byte[] grid, MapRelationKind[] relations, int west, int east, int south, int modernLand)
+        {
+            var sw = ReadCell(snap, grid, west, south, (modernLand & 1) != 0);
+            var se = ReadCell(snap, grid, east, south, (modernLand & 2) != 0);
+            var nw = ReadCell(snap, grid, west, south + 1, (modernLand & 4) != 0);
+            var ne = ReadCell(snap, grid, east, south + 1, (modernLand & 8) != 0);
+            return new SnapshotQuad(sw, se, nw, ne, relations);
+        }
+
+        (byte key, bool recorded) ReadCell(TerritorySnapshot snap, byte[] grid, int x, int y, bool modernLand)
+        {
+            int dx = x - snap.BoxX, dy = y - snap.BoxY;
+            if (dx < 0) dx += worldW;
+            if (dx < snap.BoxW && dy >= 0 && dy < snap.BoxH)
+                return (grid[dy * snap.BoxW + dx], true);
+
+            if (terrainWorld != null || y < 0 || y >= worldH || snap.BoxW <= 0 || snap.BoxH <= 0)
+                return (modernLand ? (byte)1 : (byte)0, false);
+
+            // Standalone archives without a terrain source can extend the closest recorded coast class only.
+            if (dx >= snap.BoxW) dx = dx - snap.BoxW + 1 < worldW - dx ? snap.BoxW - 1 : 0;
+            dy = Mathf.Clamp(dy, 0, snap.BoxH - 1);
+            return (grid[dy * snap.BoxW + dx] != 0 ? (byte)1 : (byte)0, false);
+        }
+
+        // Four adjacent recorded tile centers bound the interpolation. Corners use SW, SE, NW, NE bits.
+        readonly struct SnapshotQuad
+        {
+            readonly byte sw, se, nw, ne;
+            readonly int recorded, land, direct, swVotes, seVotes, nwVotes, neVotes;
+
+            public SnapshotQuad((byte key, bool recorded) a, (byte key, bool recorded) b,
+                (byte key, bool recorded) c, (byte key, bool recorded) d, MapRelationKind[] relations)
+            {
+                sw = a.key; se = b.key; nw = c.key; ne = d.key;
+                recorded = Mask(a.recorded, b.recorded, c.recorded, d.recorded);
+                land = Mask(sw != 0, se != 0, nw != 0, ne != 0);
+                direct = Mask(IsDirect(relations[sw]), IsDirect(relations[se]), IsDirect(relations[nw]), IsDirect(relations[ne]));
+                swVotes = Mask(true, sw == se, sw == nw, sw == ne);
+                seVotes = se == sw ? 0 : Mask(false, true, se == nw, se == ne);
+                nwVotes = nw == sw || nw == se ? 0 : Mask(false, false, true, nw == ne);
+                neVotes = ne == sw || ne == se || ne == nw ? 0 : 8;
+            }
+
+            static int Mask(bool a, bool b, bool c, bool d) =>
+                (a ? 1 : 0) | (b ? 2 : 0) | (c ? 4 : 0) | (d ? 8 : 0);
+
+            static float Coverage(int mask, Vector4 w) => mask == 15 ? 1f :
+                ((mask & 1) == 0 ? 0f : w.x) + ((mask & 2) == 0 ? 0f : w.y) +
+                ((mask & 4) == 0 ? 0f : w.z) + ((mask & 8) == 0 ? 0f : w.w);
+
+            public byte Sample(Vector4 weights, int nearest, bool hasTerrain, bool physicalLand, int modernLand)
+            {
+                if (hasTerrain)
+                {
+                    // Where recorded terrain was edited later, add/remove only the old cells' weighted footprint.
+                    if (land != modernLand)
+                    {
+                        float change = Coverage(land & ~modernLand, weights) - Coverage(modernLand & ~land, weights);
+                        physicalLand = (physicalLand ? 0.5f : -0.5f) + change > 0f;
+                    }
+                    if (!physicalLand) return 0;
+                }
+                else if (Coverage(land, weights) < 0.5f) return 0;
+
+                // A resolved island in a tile archived as water has no recorded political owner.
+                if ((recorded & land & nearest) == 0) return 1;
+                if (swVotes == 15) return sw;
+
+                // The two direct colors share one political footprint even when a province changes role.
+                int eligible = land;
+                if (direct != 0 && direct != land)
+                    eligible = 2f * Coverage(direct, weights) >= Coverage(land, weights) ? direct : land & ~direct;
+                byte owner = 1;
+                float best = 0f;
+                Choose(sw, swVotes & eligible, weights, ref owner, ref best);
+                Choose(se, seVotes & eligible, weights, ref owner, ref best);
+                Choose(nw, nwVotes & eligible, weights, ref owner, ref best);
+                Choose(ne, neVotes & eligible, weights, ref owner, ref best);
+                return owner;
+            }
+
+            static void Choose(byte key, int mask, Vector4 weights, ref byte owner, ref float best)
+            {
+                if (mask == 0) return;
+                float votes = Coverage(mask, weights);
+                if (votes > best) { best = votes; owner = key; }
+            }
+        }
+
+        static bool IsDirect(MapRelationKind rel) => rel == MapRelationKind.CoreDirect || rel == MapRelationKind.DynastyOther;
 
         static bool IsInsideEmpireBorder(MapRelationKind rel) =>
-            rel == MapRelationKind.CoreDirect || rel == MapRelationKind.DynastyOther || rel == MapRelationKind.VassalFief;
+            IsDirect(rel) || rel == MapRelationKind.VassalFief;
 
-        bool IsEmpireAt(int nx, int ny, List<SnapshotPolityEntry> pal)
+        bool IsEmpireAt(int nx, int ny)
         {
             if (nx < 0 || nx >= texW || ny < 0 || ny >= texH) return false;
             byte nk = hitKeys[ny * texW + nx];
-            return nk < pal.Count && IsInsideEmpireBorder(pal[nk].Relation);
+            return IsInsideEmpireBorder(activeRelations[nk]);
         }
 
-        bool IsLandAt(int nx, int ny, List<SnapshotPolityEntry> pal)
+        bool IsLandAt(int nx, int ny)
         {
             if (nx < 0 || nx >= texW || ny < 0 || ny >= texH) return false;
             byte nk = hitKeys[ny * texW + nx];
-            return nk < pal.Count && pal[nk].Relation != MapRelationKind.Ocean;
+            return activeRelations[nk] != MapRelationKind.Ocean;
         }
 
-        void CheckNeighbor(int nx, int ny, byte key, MapRelationKind rel, bool inEmpire, bool allowInternalHairline, List<SnapshotPolityEntry> pal,
+        void CheckNeighbor(int nx, int ny, byte key, MapRelationKind rel, bool inEmpire, bool allowInternalHairline,
             ref bool edgeEmpireOuter, ref bool edgeInternal, ref bool edgeCoast)
         {
             if (nx < 0 || nx >= texW || ny < 0 || ny >= texH) return;
             byte nk = hitKeys[ny * texW + nx];
             if (nk == key) return;
-            MapRelationKind nrel = nk < pal.Count ? pal[nk].Relation : MapRelationKind.Ocean;
+            MapRelationKind nrel = activeRelations[nk];
             if (!inEmpire && IsInsideEmpireBorder(nrel)) edgeEmpireOuter = true;
             else if (allowInternalHairline && rel != MapRelationKind.Ocean && nrel != MapRelationKind.Ocean &&
                      !(rel == MapRelationKind.CoreDirect && nrel == MapRelationKind.DynastyOther) &&

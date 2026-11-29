@@ -1,19 +1,14 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Orbis.Flat;
 using UnityEngine;
 using UnityEngine.UIElements;
 
 namespace EmpireCraft.UI
 {
-    // 天下简图 (docs/design/ui-style.md §5.6): 2x supersampled cartographic geopolitical map & picker:
-    //   1) Soft misty-blue ocean (#B8CEE0) with gentle coastal halo, zero horizontal scanlines;
-    //   2) Warm ivory-parchment landmass (#EAE3D2) partitioned into organic curved Voronoi provinces (#D4CDBC);
-    //   3) Smooth quadratic B-spline + low-frequency noise (SmoothBorders style) realm territories masked to coastlines,
-    //      with province-cell presence for newly founded settlements, crisp dark realm-tinted national borders,
-    //      subtle internal city/prefecture borders, and golden imperial/capital rings (◎);
-    //   4) Revision + time debounce (防抖), world-space hysteresis interior label anchors, margin clamping, and
-    //      strict AABB anti-overlap so dragging, zooming, or fast-forwarding never jitters or overlaps country names.
+    // 天下简图 (docs/design/ui-style.md §5.6). A supersampled political picker over the world's
+    // physical surface. Country and city boundaries share a hit map; capital symbols and labels are annotations.
     public sealed class MapPicker
     {
         public struct Look
@@ -33,12 +28,18 @@ namespace EmpireCraft.UI
             public int count;
         }
 
+        struct Palette
+        {
+            public Look look;
+            public Color32 fill, border, innerBorder;
+        }
+
         public readonly VisualElement Root;
         public Texture2D Texture => texture;    // the drawn map (save thumbnails use it)
         public Func<int, int> KeyAt;            // tile -> key (-1: nobody's)
         public Func<int, int> SubKeyAt;         // optional tile -> city/sub-key (-1: nobody's) for city-first smooth geometry
         public Func<int, int> KeyFromSubKey;    // optional sub-key -> key
-        public Func<int, bool> IsWater;
+        public Func<int, bool> IsWater;         // optional logical tile-water override for ownership / legacy maps
         public Func<int, Look> LookOf;          // key -> look
         public Action<int> Pick;                // a clickable key was clicked
         public Action<int> Hover;               // key under the pointer (-1 when off any key)
@@ -46,6 +47,8 @@ namespace EmpireCraft.UI
         public bool HarmonizeColors = true;
 
         readonly int worldW, worldH, displayW, displayH, tw, th, superScale;
+        readonly WorldData world;
+        readonly PoliticalMapTerrain terrain;
         readonly VisualElement image, labels;
         readonly Texture2D texture;
         readonly Color32[] pixels;
@@ -56,14 +59,17 @@ namespace EmpireCraft.UI
         readonly List<Label> labelPool = new List<Label>();
         readonly List<Rect> placedRects = new List<Rect>();
 
-        int[] worldKeySnap = Array.Empty<int>(), worldSubSnap = Array.Empty<int>(), worldProvOwner = Array.Empty<int>();
-        bool[] worldWaterSnap = Array.Empty<bool>();
+        readonly int[] worldKeySnap, worldSubSnap;
+        readonly Dictionary<int, int> firstOwnedTile = new Dictionary<int, int>();
+        Palette[] palettes = Array.Empty<Palette>();
 
         float x0, y0, rw, rh;                   // the view, in tiles (x wraps)
         bool pressed, dragged; Vector2 pressAt, lastAt;
-        bool hasDrawn, trailingScheduled;
+        bool hasDrawn, trailingScheduled, drawnUseSub;
         float drawnX0, drawnY0, drawnRw, drawnRh, lastDataDrawTime = -10f;
-        int drawnDataRevision = int.MinValue, snapDataRevision = int.MinValue, lastDragRedrawFrame = -1;
+        int drawnDataRevision, drawnTerrainRevision, lastDragRedrawFrame = -1;
+        FlatTerrainFacts drawnFacts;
+        FlatGeographicSurface drawnSurvey;
 
         static readonly Color32
             SeaDeep = new Color32(184, 206, 224, 255),
@@ -77,9 +83,15 @@ namespace EmpireCraft.UI
             CapGold = new Color32(252, 212, 90, 255),
             CapRim = new Color32(40, 26, 16, 255);
 
-        const float BorderNoiseAmp = 0.34f;
         const float BorderNoiseCell = 3.2f;
         const float DataDebounceSeconds = 0.45f;
+
+        public MapPicker(WorldData world, int width = 336, int height = 128, int texelSize = 4)
+            : this(world.Width, world.Height, width, height, texelSize)
+        {
+            this.world = world;
+            terrain = new PoliticalMapTerrain(world);
+        }
 
         public MapPicker(int worldWidth, int worldHeight, int width = 336, int height = 128, int texelSize = 4)
         {
@@ -108,6 +120,8 @@ namespace EmpireCraft.UI
             macroZones = new int[tw * th];
             gKey = new int[gw * gh];
             gDist = new int[gw * gh];
+            worldKeySnap = new int[worldW * worldH];
+            worldSubSnap = new int[worldKeySnap.Length];
 
             Root = new VisualElement(); Root.AddToClassList("ec-mappick");
             Root.style.width = displayW + 4; Root.style.height = displayH + 4;
@@ -174,91 +188,69 @@ namespace EmpireCraft.UI
             }).ExecuteLater(460);
         }
 
-        void RefreshWorldSnapshot(bool useSub, float macroCell)
+        void RefreshWorldSnapshot(bool useSub)
         {
-            int worldCount = worldW * worldH;
-            if (worldKeySnap.Length != worldCount)
+            // Resolve gameplay delegates on the main thread. Workers only read tile IDs and colours.
+            firstOwnedTile.Clear();
+            int maxKey = -1;
+            for (int t = 0; t < worldKeySnap.Length; t++)
             {
-                worldWaterSnap = new bool[worldCount];
-                worldKeySnap = new int[worldCount];
-                worldSubSnap = new int[worldCount];
-                worldProvOwner = new int[worldCount];
-                snapDataRevision = int.MinValue;
-            }
-
-            if (DataRevision >= 0 && snapDataRevision == DataRevision) return;
-            snapDataRevision = DataRevision;
-
-            // Snapshot delegates on the main thread once so Parallel.For pixel passes are 100% lock-free & thread-safe.
-            var provSubWinner = new Dictionary<int, int>();
-            var provConflict = new HashSet<int>();
-
-            for (int t = 0; t < worldCount; t++)
-            {
-                bool water = IsWater != null && IsWater(t);
-                worldWaterSnap[t] = water;
-                if (water)
+                bool water = IsWater != null ? IsWater(t)
+                    : world != null && world.Water[t] != WaterKind.Land && world.Water[t] != WaterKind.River;
+                int key = -2, sub = -1;
+                if (!water)
                 {
-                    worldKeySnap[t] = -2;
-                    worldSubSnap[t] = -2;
-                    continue;
-                }
-                if (useSub)
-                {
-                    int sub = SubKeyAt(t);
-                    int key = sub >= 0 ? KeyFromSubKey(sub) : KeyAt(t);
-                    if (sub < 0 && key >= 0) sub = 100000 + key;
-                    worldSubSnap[t] = sub;
-                    worldKeySnap[t] = key;
-                }
-                else
-                {
-                    int key = KeyAt(t);
-                    worldKeySnap[t] = key;
-                    worldSubSnap[t] = key;
-                }
-            }
-
-            // Early-settlement rounded footprint: when a newly founded city holds <= 4 tiles (Year 1),
-            // give it a small circular 2-tile seed on unclaimed land (without Voronoi facet clipping) so B-spline + noise
-            // turns early settlements into smooth organic droplets, while multi-tile cities use their exact organic tiles!
-            var subCounts = new Dictionary<int, int>();
-            for (int t = 0; t < worldCount; t++)
-            {
-                int s = worldSubSnap[t];
-                if (s >= 0) { subCounts.TryGetValue(s, out int cnt); subCounts[s] = cnt + 1; }
-            }
-
-            int seedRad = worldW >= 400 ? 2 : 1;
-            Array.Copy(worldSubSnap, worldProvOwner, worldCount);
-            for (int y = 0; y < worldH; y++)
-            {
-                for (int x = 0; x < worldW; x++)
-                {
-                    int t = y * worldW + x;
-                    if (worldWaterSnap[t] || worldSubSnap[t] >= 0) continue;
-                    int bestSub = -1;
-                    int bestDistSq = int.MaxValue;
-                    for (int dy = -seedRad; dy <= seedRad; dy++)
+                    sub = useSub ? SubKeyAt(t) : -1;
+                    key = sub >= 0 ? KeyFromSubKey(sub) : KeyAt(t);
+                    if (key >= 0)
                     {
-                        int ny = y + dy;
-                        if (ny < 0 || ny >= worldH) continue;
-                        for (int dx = -seedRad; dx <= seedRad; dx++)
-                        {
-                            int d2 = dx * dx + dy * dy;
-                            if (d2 > seedRad * seedRad + 1 || d2 >= bestDistSq) continue;
-                            int nx = ((x + dx) % worldW + worldW) % worldW;
-                            int nt = ny * worldW + nx;
-                            int nSub = worldSubSnap[nt];
-                            if (nSub < 0) continue;
-                            if (subCounts.TryGetValue(nSub, out int sc) && sc > 4) continue;
-                            bestDistSq = d2;
-                            bestSub = nSub;
-                        }
+                        firstOwnedTile.TryAdd(key, t);
+                        maxKey = Mathf.Max(maxKey, key);
                     }
-                    if (bestSub >= 0) worldProvOwner[t] = bestSub;
+                    else { key = -1; sub = -1; }
+                }
+                worldKeySnap[t] = key;
+                worldSubSnap[t] = sub;
+            }
+            if (maxKey >= palettes.Length) Array.Resize(ref palettes, maxKey + 1);
+        }
+
+        void RefreshPalettes()
+        {
+            foreach (int key in firstOwnedTile.Keys)
+            {
+                Look look = LookOf(key);
+                Color32 fill = HarmonizeColors ? LerpColor(look.Fill, ParchmentTint, 0.08f) : look.Fill;
+                palettes[key] = new Palette
+                {
+                    look = look,
+                    fill = fill,
+                    border = look.Edge == Edge.White ? WhiteEdge : look.Edge == Edge.Gold ? GoldEdge : LerpColor(fill, DarkInk, 0.65f),
+                    innerBorder = LerpColor(fill, DarkInk, 0.18f)
+                };
+            }
+        }
+
+        int InterpolatedTile(ReadOnlySpan<int> tiles, ReadOnlySpan<float> weights)
+        {
+            // The containing tile comes first and wins ties. City IDs distinguish internal boundaries;
+            // a tile without a city still carries its caller-supplied realm or wilderness ownership.
+            int bestTile = tiles[0];
+            float bestWeight = 0f;
+            for (int i = 0; i < tiles.Length; i++)
+            {
+                int tile = tiles[i], key = worldKeySnap[tile], sub = worldSubSnap[tile];
+                if (key == -2) continue;
+                float weight = 0f;
+                for (int j = 0; j < tiles.Length; j++)
+                    if (worldKeySnap[tiles[j]] == key && worldSubSnap[tiles[j]] == sub) weight += weights[j];
+                if (weight > bestWeight)
+                {
+                    bestWeight = weight;
+                    bestTile = tile;
                 }
             }
+            return bestTile;
         }
 
         void RedrawInternal(bool force)
@@ -270,11 +262,16 @@ namespace EmpireCraft.UI
                 || Mathf.Abs(y0 - drawnY0) > 1e-4f
                 || Mathf.Abs(rw - drawnRw) > 1e-4f
                 || Mathf.Abs(rh - drawnRh) > 1e-4f;
+            bool useSub = SubKeyAt != null && KeyFromSubKey != null;
+            int terrainRevision = world?.EffectiveTerrainRevision ?? 0;
+            bool terrainChanged = !hasDrawn || terrainRevision != drawnTerrainRevision
+                || !ReferenceEquals(drawnFacts, world?.Facts) || !ReferenceEquals(drawnSurvey, world?.GeographicSurface);
+            bool dataChanged = !hasDrawn || DataRevision != drawnDataRevision || useSub != drawnUseSub;
 
             float now = Time.realtimeSinceStartup;
-            if (!force && !viewChanged && DataRevision >= 0)
+            if (!force && !viewChanged && !terrainChanged && useSub == drawnUseSub && DataRevision != -1)
             {
-                if (DataRevision == drawnDataRevision) return;
+                if (!dataChanged) return;
                 if (now - lastDataDrawTime < DataDebounceSeconds)
                 {
                     ScheduleTrailingRedraw();
@@ -282,177 +279,70 @@ namespace EmpireCraft.UI
                 }
             }
 
-            hasDrawn = true;
-            drawnX0 = x0; drawnY0 = y0; drawnRw = rw; drawnRh = rh;
-            if (DataRevision != drawnDataRevision || lastDataDrawTime < 0f) lastDataDrawTime = now;
-            drawnDataRevision = DataRevision;
-
-            bool useSub = SubKeyAt != null && KeyFromSubKey != null;
+            if (dataChanged || terrainChanged || DataRevision == -1) RefreshWorldSnapshot(useSub);
+            RefreshPalettes();
+            terrain?.Prepare(x0, y0, rw, rh, tw, th);
             float macroScale = Mathf.Max(5f, worldW / 44f);
-            RefreshWorldSnapshot(useSub, macroScale);
-
-            // Pre-evaluate Look palettes for all keys present in the snapshot on the main thread.
-            var looks = new Dictionary<int, Look>();
-            var fills = new Dictionary<int, Color32>();
-            var borders = new Dictionary<int, Color32>();
-            var innerBorders = new Dictionary<int, Color32>();
-
-            Look LookFor(int key)
-            {
-                if (!looks.TryGetValue(key, out var l))
-                {
-                    looks[key] = l = LookOf(key);
-                    Color32 baseFill = HarmonizeColors ? LerpColor(l.Fill, ParchmentTint, 0.08f) : l.Fill;
-                    fills[key] = baseFill;
-                    borders[key] = l.Edge == Edge.White ? WhiteEdge
-                        : l.Edge == Edge.Gold ? GoldEdge
-                        : LerpColor(baseFill, DarkInk, 0.65f);
-                    innerBorders[key] = LerpColor(baseFill, DarkInk, 0.18f);
-                }
-                return l;
-            }
-
-            // Build fast array lookup tables for Parallel.For.
-            int maxKey = -1, maxSub = -1;
-            int worldCount = worldW * worldH;
-            for (int t = 0; t < worldCount; t++)
-            {
-                int k = worldKeySnap[t];
-                if (k > maxKey) maxKey = k;
-                int s = worldProvOwner[t];
-                if (s >= 100000)
-                {
-                    int rk = s - 100000;
-                    if (rk > maxKey) maxKey = rk;
-                }
-                else if (s > maxSub)
-                {
-                    maxSub = s;
-                }
-            }
-            if (useSub)
-            {
-                for (int s = 0; s <= maxSub; s++)
-                {
-                    int rk = KeyFromSubKey(s);
-                    if (rk > maxKey) maxKey = rk;
-                }
-            }
-            int[] subToKeyTable = useSub ? new int[Mathf.Max(0, maxSub + 1)] : Array.Empty<int>();
-            for (int s = 0; s < subToKeyTable.Length; s++) subToKeyTable[s] = KeyFromSubKey(s);
-
-            Color32[] fillTable = new Color32[Mathf.Max(0, maxKey + 1)];
-            Color32[] borderTable = new Color32[Mathf.Max(0, maxKey + 1)];
-            Color32[] innerTable = new Color32[Mathf.Max(0, maxKey + 1)];
-            for (int k = 0; k <= maxKey; k++)
-            {
-                LookFor(k);
-                fillTable[k] = fills[k];
-                borderTable[k] = borders[k];
-                innerTable[k] = innerBorders[k];
-            }
-
-            bool[] waterSnap = worldWaterSnap;
-            int[] provSubSnap = worldProvOwner;
-            int[] keySnap = worldKeySnap;
             int wW = worldW, wH = worldH, texW = tw, texH = th;
             float vx0 = x0, vy0 = y0, vrw = rw, vrh = rh;
 
-            // Pass 1 (Parallel): Smooth quadratic B-spline coastlines, SmoothBorders territory ownership, and Voronoi provinces.
-            Parallel.For(0, texH, j =>
+            var workers = FlatWorkerPolicy.Options(default);
+            Parallel.For(0, texH, workers, j =>
             {
-                Span<int> candIds = stackalloc int[9];
-                Span<float> candWeights = stackalloc float[9];
-
-                float wy = Mathf.Clamp(vy0 + (j + 0.5f) * vrh / texH, 0.001f, wH - 0.001f);
-                int zy = Mathf.FloorToInt(wy);
-                float ty = wy - (zy + 0.5f);
-                float ay0 = 0.5f * (0.5f - ty) * (0.5f - ty), ay1 = 0.75f - ty * ty, ay2 = 0.5f * (0.5f + ty) * (0.5f + ty);
+                Span<int> tiles = stackalloc int[4];
+                Span<float> weights = stackalloc float[4];
+                float wy = Mathf.Clamp(vy0 + (j + 0.5f) * vrh / texH, 0f, wH - 0.001f);
+                int zy = (int)wy, tileRow = zy * wW;
+                float dy = wy - (zy + 0.5f);
+                int nearRow = Mathf.Clamp(zy + (dy < 0f ? -1 : 1), 0, wH - 1) * wW;
+                float fy = Mathf.Abs(dy);
+                fy = fy * fy * (3f - 2f * fy);
                 int row = j * texW;
 
                 for (int i = 0; i < texW; i++)
                 {
                     int k = row + i;
                     float wx = vx0 + (i + 0.5f) * vrw / texW;
-                    int zx = Mathf.FloorToInt(wx);
-                    float tx = wx - (zx + 0.5f);
-                    float ax0 = 0.5f * (0.5f - tx) * (0.5f - tx), ax1 = 0.75f - tx * tx, ax2 = 0.5f * (0.5f + tx) * (0.5f + tx);
-
-                    float landW = 0f;
-                    int count = 0;
-
-                    for (int dj = -1; dj <= 1; dj++)
+                    wx -= Mathf.Floor(wx / wW) * wW;
+                    if (wx >= wW) wx = 0f;
+                    int zx = (int)wx, tile = tileRow + zx;
+                    int key = worldKeySnap[tile];
+                    bool land = terrain != null ? terrain.IsLand(k) : key != -2;
+                    if (!land)
                     {
-                        int ny = Mathf.Clamp(zy + dj, 0, wH - 1);
-                        float wyWeight = dj < 0 ? ay0 : dj == 0 ? ay1 : ay2;
-                        for (int di = -1; di <= 1; di++)
-                        {
-                            int nx = ((zx + di) % wW + wW) % wW;
-                            int tile = ny * wW + nx;
-                            if (waterSnap[tile]) continue;
-                            float w = wyWeight * (di < 0 ? ax0 : di == 0 ? ax1 : ax2);
-                            landW += w;
-                            int id = useSub ? provSubSnap[tile] : (provSubSnap[tile] >= 0 ? provSubSnap[tile] : keySnap[tile]);
-                            int idx = 0;
-                            while (idx < count && candIds[idx] != id) idx++;
-                            if (idx == count)
-                            {
-                                candIds[count] = id;
-                                candWeights[count] = 0f;
-                                count++;
-                            }
-                            candWeights[idx] += w;
-                        }
-                    }
-
-                    float canonWx = wx - Mathf.Floor(wx / wW) * wW;
-                    float coastScore = landW + 0.08f * (BorderNoise(canonWx, wy, 131071) - 0.5f);
-                    if (count == 0 || coastScore < 0.45f)
-                    {
-                        keys[k] = -2;
-                        subKeys[k] = -2;
-                        macroZones[k] = -1;
-                        pixels[k] = LerpColor(SeaDeep, SeaShallow, Mathf.Clamp01(landW * 2.4f));
+                        keys[k] = subKeys[k] = -2;
+                        pixels[k] = terrain != null ? LerpColor(SeaDeep, SeaShallow, terrain.Shallowness(k)) : SeaDeep;
                         continue;
                     }
 
-                    int chosen = candIds[0];
-                    if (count > 1)
+                    // Round political junctions within claimed terrain. The physical mask alone decides water.
+                    // Surveyed islands in a logical ocean tile and all unclaimed land keep their neutral fill.
+                    if (key >= 0)
                     {
-                        float bestScore = float.MinValue;
-                        for (int c = 0; c < count; c++)
+                        float dx = wx - (zx + 0.5f);
+                        float fx = Mathf.Abs(dx);
+                        fx = fx * fx * (3f - 2f * fx);
+                        float centreWeight = (1f - fx) * (1f - fy);
+                        if (centreWeight < 0.5f)
                         {
-                            int cid = candIds[c];
-                            float normW = candWeights[c] / Mathf.Max(1e-4f, landW);
-                            float n = BorderNoise(canonWx, wy, cid * 7919 + 17);
-                            float score = normW + (cid >= 0 ? 0.08f : 0f) + BorderNoiseAmp * (n - 0.5f);
-                            if (score > bestScore)
-                            {
-                                bestScore = score;
-                                chosen = cid;
-                            }
+                            int nx = zx + (dx < 0f ? -1 : 1);
+                            if (nx < 0) nx = wW - 1;
+                            else if (nx == wW) nx = 0;
+                            tiles[0] = tile; tiles[1] = tileRow + nx; tiles[2] = nearRow + zx; tiles[3] = nearRow + nx;
+                            weights[0] = centreWeight; weights[1] = fx * (1f - fy); weights[2] = (1f - fx) * fy; weights[3] = fx * fy;
+                            tile = InterpolatedTile(tiles, weights);
+                            key = worldKeySnap[tile];
                         }
                     }
 
-                    int finalKey;
-                    if (chosen < 0) finalKey = -1;
-                    else if (chosen >= 100000) finalKey = chosen - 100000;
-                    else if (useSub) finalKey = chosen < subToKeyTable.Length ? subToKeyTable[chosen] : -1;
-                    else finalKey = chosen;
-
-                    keys[k] = finalKey;
-                    subKeys[k] = chosen;
-
-                    if (finalKey < 0 || finalKey >= fillTable.Length)
-                    {
-                        keys[k] = -1;
-                        macroZones[k] = SampleMacroZone(canonWx, wy, macroScale, wW);
-                        pixels[k] = WildLand;
-                    }
+                    keys[k] = key >= 0 ? key : -1;
+                    subKeys[k] = worldSubSnap[tile];
+                    float relief = terrain != null ? terrain.Relief(k) : 0f;
+                    if (key >= 0) pixels[k] = Shade(palettes[key].fill, relief, 11f);
                     else
                     {
-                        macroZones[k] = -1;
-                        pixels[k] = fillTable[finalKey];
+                        macroZones[k] = SampleMacroZone(wx, wy, macroScale, wW);
+                        pixels[k] = Shade(WildLand, relief, 14f);
                     }
                 }
             });
@@ -460,31 +350,34 @@ namespace EmpireCraft.UI
             // Pass 2 (Parallel): Crisp realm-tinted outer borders (1.5px at 2x supersample), subtle internal city
             // borders, and organic Voronoi province lines on unclaimed cream land.
             int borderRadius = superScale; // 2 texels at 2x supersample = crisp ~1.2px display stroke
-            Color32[] baseSnapshot = (Color32[])pixels.Clone();
-            Parallel.For(0, texH, j =>
+            Parallel.For(0, texH, workers, j =>
             {
                 int row = j * texW;
                 for (int i = 0; i < texW; i++)
                 {
                     int k = row + i, key = keys[k];
-                    if (key == -2) continue;
+                    bool immediateEdge = (i + 1 < texW && keys[k + 1] != key)
+                                      || (i > 0 && keys[k - 1] != key)
+                                      || (j + 1 < texH && keys[k + texW] != key)
+                                      || (j > 0 && keys[k - texW] != key);
+                    if (key == -2)
+                    {
+                        if (immediateEdge) pixels[k] = LerpColor(pixels[k], SeaShallow, 0.5f);
+                        continue;
+                    }
 
                     if (key < 0)
                     {
                         int mz = macroZones[k];
                         bool meshEdge = (i + 1 < texW && keys[k + 1] == -1 && macroZones[k + 1] != mz)
                                      || (j + 1 < texH && keys[k + texW] == -1 && macroZones[k + texW] != mz);
-                        if (meshEdge) pixels[k] = WildMesh;
+                        if (meshEdge) pixels[k] = LerpColor(pixels[k], WildMesh, 0.75f);
                         continue;
                     }
 
-                    bool immediateEdge = (i + 1 < texW && keys[k + 1] != key)
-                                      || (i > 0 && keys[k - 1] != key)
-                                      || (j + 1 < texH && keys[k + texW] != key)
-                                      || (j > 0 && keys[k - texW] != key);
                     if (immediateEdge)
                     {
-                        pixels[k] = borderTable[key];
+                        pixels[k] = palettes[key].border;
                         continue;
                     }
 
@@ -500,7 +393,7 @@ namespace EmpireCraft.UI
                                        || (i > 0 && j > 0 && keys[k - texW - 1] != key);
                         if (secondRing)
                         {
-                            pixels[k] = LerpColor(baseSnapshot[k], borderTable[key], 0.62f);
+                            pixels[k] = LerpColor(pixels[k], palettes[key].border, 0.62f);
                             continue;
                         }
                     }
@@ -512,20 +405,26 @@ namespace EmpireCraft.UI
                                     || (j + 1 < texH && keys[k + texW] == key && subKeys[k + texW] != sk);
                         if (subEdge)
                         {
-                            pixels[k] = innerTable[key];
+                            pixels[k] = palettes[key].innerBorder;
                         }
                     }
                 }
             });
 
             // Pass 3: Capital ring markers (◎) + debounced collision-free country nameplates.
-            PlaceCapitalsAndLabels(LookFor);
+            PlaceCapitalsAndLabels();
 
             texture.SetPixels32(pixels);
             texture.Apply(false, false);
+
+            hasDrawn = true;
+            drawnX0 = x0; drawnY0 = y0; drawnRw = rw; drawnRh = rh;
+            drawnDataRevision = DataRevision; drawnTerrainRevision = terrainRevision; drawnUseSub = useSub;
+            drawnFacts = world?.Facts; drawnSurvey = world?.GeographicSurface;
+            if (dataChanged || terrainChanged) lastDataDrawTime = now;
         }
 
-        void PlaceCapitalsAndLabels(Func<int, Look> lookFor)
+        void PlaceCapitalsAndLabels()
         {
             int stepX = Mathf.Max(1, tw / gw), stepY = Mathf.Max(1, th / gh);
             var counts = new Dictionary<int, int>();
@@ -567,21 +466,6 @@ namespace EmpireCraft.UI
                 }
             }
 
-            // Stamp golden capital rings (◎) onto texture pixels for major/imperial or active realms (like 梁朝 in Fig 2).
-            int largestCount = 0;
-            foreach (var kv in counts) if (kv.Value > largestCount) largestCount = kv.Value;
-            foreach (var kv in counts)
-            {
-                var look = lookFor(kv.Key);
-                bool showCap = look.Edge == Edge.Gold || (kv.Value >= 48 && kv.Value >= largestCount * 0.45f);
-                if (!showCap || look.CapitalTilePlusOne <= 0) continue;
-                int capTile = look.CapitalTilePlusOne - 1;
-                float capWx = (capTile % worldW) + 0.5f;
-                float capWy = (capTile / worldW) + 0.5f;
-                if (TryWorldToDisplay(capWx, capWy, out float cdx, out float cdy))
-                    StampCapitalRing(cdx * superScale, cdy * superScale);
-            }
-
             var sumXY = new Dictionary<int, (float sx, float sy, float sw)>();
             for (int gy = 0; gy < gh; gy++)
             {
@@ -595,7 +479,7 @@ namespace EmpireCraft.UI
                 }
             }
 
-            var bestPole = new Dictionary<int, (int gx, int gy, int dist, float score)>();
+            var bestPole = new Dictionary<int, (float x, float y, int dist, float score)>();
             for (int gy = 0; gy < gh; gy++)
             {
                 for (int gx = 0; gx < gw; gx++)
@@ -608,14 +492,44 @@ namespace EmpireCraft.UI
                     float dx = gx - mx, dy = gy - my;
                     float score = d - 0.025f * Mathf.Sqrt(dx * dx + dy * dy);
                     if (!bestPole.TryGetValue(key, out var b) || score > b.score)
-                        bestPole[key] = (gx, gy, d, score);
+                        bestPole[key] = ((gx + 0.5f) * displayW / gw, (gy + 0.5f) * displayH / gh, d, score);
+                }
+            }
+
+            // A small realm can fit between samples on the label grid. Anchor its name to its actual
+            // capital (or to an owned tile for city maps). Symbols never change the underlying hit map.
+            int largestCount = 0;
+            foreach (int count in counts.Values) largestCount = Mathf.Max(largestCount, count);
+            var markedCapitals = new Dictionary<int, Vector2>();
+            foreach (var entry in firstOwnedTile)
+            {
+                int key = entry.Key;
+                var look = palettes[key].look;
+                counts.TryGetValue(key, out int count);
+                int cap = look.CapitalTilePlusOne - 1;
+                bool hasCapital = cap >= 0 && cap < worldKeySnap.Length && worldKeySnap[cap] == key;
+                bool prominent = look.Edge == Edge.Gold || (count >= 48 && count >= largestCount * 0.45f);
+                bool showCapital = hasCapital && (prominent || count <= 2);
+                bool needsAnchor = count <= 1 && !string.IsNullOrEmpty(look.Label);
+                if (!showCapital && !needsAnchor) continue;
+                int tile = hasCapital ? cap : entry.Value;
+                if (!TryOwnedTileAnchor(tile, key, out var anchor)) continue;
+                if (needsAnchor)
+                {
+                    bestPole[key] = (anchor.x, anchor.y, 1, 0f);
+                    if (count == 0) counts.Add(key, 1);
+                }
+                if (showCapital)
+                {
+                    markedCapitals[key] = anchor;
+                    StampCapitalRing(anchor.x * superScale, anchor.y * superScale, prominent ? 1f : 0.6f);
                 }
             }
 
             var order = new List<KeyValuePair<int, int>>(counts);
             order.Sort((a, b) =>
             {
-                var la = lookFor(a.Key); var lb = lookFor(b.Key);
+                var la = palettes[a.Key].look; var lb = palettes[b.Key].look;
                 int pa = a.Value * (la.Edge == Edge.Gold ? 4 : la.Edge == Edge.White ? 2 : 1);
                 int pb = b.Value * (lb.Edge == Edge.Gold ? 4 : lb.Edge == Edge.White ? 2 : 1);
                 int cmp = pb.CompareTo(pa);
@@ -640,14 +554,13 @@ namespace EmpireCraft.UI
             {
                 if (usedLabels >= 16) break;
                 int key = kv.Key, gCount = kv.Value;
-                var look = lookFor(key);
-                if (gCount < 2 && look.Edge == Edge.Plain) continue;
+                var look = palettes[key].look;
                 string text = look.Label;
                 if (string.IsNullOrEmpty(text) || !bestPole.TryGetValue(key, out var pole)) continue;
 
                 // Display-space coordinates (0..displayW, 0..displayH bottom-up for candDy).
-                float candDx = (pole.gx + 0.5f) / gw * displayW;
-                float candDy = (pole.gy + 0.5f) / gh * displayH;
+                float candDx = pole.x;
+                float candDy = pole.y;
                 float candWx = x0 + candDx / displayW * rw;
                 candWx -= Mathf.Floor(candWx / worldW) * worldW;
                 float candWy = Mathf.Clamp(y0 + candDy / displayH * rh, 0.5f, worldH - 0.5f);
@@ -677,15 +590,11 @@ namespace EmpireCraft.UI
 
                 float baseCx = useDx;
                 float baseCy = displayH - useDy;
-                if ((gCount >= 12 || look.Edge == Edge.Gold) && look.CapitalTilePlusOne > 0)
+                if (markedCapitals.TryGetValue(key, out var capital))
                 {
-                    int capTile = look.CapitalTilePlusOne - 1;
-                    if (TryWorldToDisplay((capTile % worldW) + 0.5f, (capTile / worldW) + 0.5f, out float capDx, out float capDy))
-                    {
-                        float capCy = displayH - capDy;
-                        if (Mathf.Abs(baseCx - capDx) < 18f && Mathf.Abs(baseCy - capCy) < 10f)
-                            baseCy = capCy + 11f <= displayH - 9f ? capCy + 11f : capCy - 11f;
-                    }
+                    float capCy = displayH - capital.y;
+                    if (Mathf.Abs(baseCx - capital.x) < 18f && Mathf.Abs(baseCy - capCy) < 10f)
+                        baseCy = capCy + 11f <= displayH - 9f ? capCy + 11f : capCy - 11f;
                 }
 
                 float labelW = EstimateLabelWidth(text);
@@ -765,9 +674,41 @@ namespace EmpireCraft.UI
             return dxOut >= 2f && dxOut <= displayW - 2f && dyOut >= 2f && dyOut <= displayH - 2f;
         }
 
-        void StampCapitalRing(float cpx, float cpy)
+        bool TryOwnedTileAnchor(int tile, int key, out Vector2 anchor)
         {
-            float scale = superScale;
+            anchor = default;
+            if (!TryWorldToDisplay(tile % worldW + 0.5f, tile / worldW + 0.5f, out float dx, out float dy)) return false;
+            float cx = dx * superScale, cy = dy * superScale;
+            float halfW = tw / (2f * rw), halfH = th / (2f * rh);
+            // Only texels whose centres fall inside this tile can host its marker. At overview
+            // scale a whole tile may fit between texels; at survey scale its centre may be a strait.
+            int left = Mathf.Max(0, Mathf.CeilToInt(cx - halfW - 0.5f));
+            int right = Mathf.Min(tw - 1, Mathf.CeilToInt(cx + halfW - 0.5f) - 1);
+            int bottom = Mathf.Max(0, Mathf.CeilToInt(cy - halfH - 0.5f));
+            int top = Mathf.Min(th - 1, Mathf.CeilToInt(cy + halfH - 0.5f) - 1);
+            int ix = (int)cx, iy = (int)cy;
+            if (ix >= left && ix <= right && iy >= bottom && iy <= top && keys[iy * tw + ix] == key)
+            {
+                anchor = new Vector2((ix + 0.5f) / superScale, (iy + 0.5f) / superScale);
+                return true;
+            }
+            float best = float.PositiveInfinity;
+            for (int y = bottom; y <= top; y++)
+                for (int x = left; x <= right; x++)
+                {
+                    if (keys[y * tw + x] != key) continue;
+                    float tx = x + 0.5f - cx, ty = y + 0.5f - cy;
+                    float distance = tx * tx + ty * ty;
+                    if (distance >= best) continue;
+                    best = distance;
+                    anchor = new Vector2((x + 0.5f) / superScale, (y + 0.5f) / superScale);
+                }
+            return best < float.PositiveInfinity;
+        }
+
+        void StampCapitalRing(float cpx, float cpy, float size)
+        {
+            float scale = superScale * size;
             float maxR = 3.5f * scale;
             int xMin = Mathf.Max(1, Mathf.FloorToInt(cpx - maxR - 1f));
             int xMax = Mathf.Min(tw - 2, Mathf.CeilToInt(cpx + maxR + 1f));
@@ -858,6 +799,13 @@ namespace EmpireCraft.UI
                 h ^= h >> 16;
                 return (h & 0xFFFFFFu) / 16777215f;
             }
+        }
+
+        static Color32 Shade(Color32 color, float relief, float amplitude)
+        {
+            int delta = Mathf.RoundToInt(relief * amplitude);
+            return new Color32((byte)Mathf.Clamp(color.r + delta, 0, 255), (byte)Mathf.Clamp(color.g + delta, 0, 255),
+                (byte)Mathf.Clamp(color.b + delta, 0, 255), color.a);
         }
 
         static Color32 LerpColor(Color32 a, Color32 b, float t)

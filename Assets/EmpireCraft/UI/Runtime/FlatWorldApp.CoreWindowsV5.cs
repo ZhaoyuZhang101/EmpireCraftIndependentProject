@@ -55,7 +55,7 @@ namespace Orbis.Flat
 
         MapPicker PoliticalMap(ref MapPicker picker, ref EmpireWorld world, EmpireWorld w, Func<Realm, Color32> colour, Action<Realm> pick, int extraSalt = 0)
         {
-            if (picker == null || !ReferenceEquals(world, w)) { world = w; picker = new MapPicker(w.Width, w.Height, 336, 128, 4); picker.ShowAll(); }
+            if (picker == null || !ReferenceEquals(world, w)) { world = w; picker = new MapPicker(w.Map); picker.ShowAll(); }
             picker.KeyAt = t => { var r = EffectiveRealmAt(w, t); return r != null ? r.Id : -1; };
             picker.SubKeyAt = t => w.TileCity[t];
             picker.KeyFromSubKey = c => { if (c < 0 || c >= w.Cities.Count) return -1; var r = w.Cities[c].Realm; return r != null && r.Alive ? r.Id : -1; };

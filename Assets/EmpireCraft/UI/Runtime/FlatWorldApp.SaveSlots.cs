@@ -124,7 +124,7 @@ namespace Orbis.Flat
         {
             try
             {
-                var picker = new MapPicker(w.Width, w.Height, 148, 56, 4);
+                var picker = new MapPicker(w.Map, 148, 56, 4);
                 picker.KeyAt = t => { int c = w.TileCity[t]; if (c < 0) return -1; var r = w.Cities[c].Realm; return r != null && r.Alive ? r.Id : -1; };
                 picker.IsWater = t => !w.Claimable(t);
                 picker.LookOf = id => new MapPicker.Look { Fill = id >= 0 && id < w.Realms.Count ? (Color32)Hud.Rgb(w.Realms[id].Color) : new Color32(74, 66, 54, 255) };

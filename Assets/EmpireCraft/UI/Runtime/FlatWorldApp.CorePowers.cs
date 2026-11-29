@@ -218,7 +218,7 @@ namespace Orbis.Flat
             if (diploMap == null || !ReferenceEquals(diploMapWorld, w))
             {
                 diploMapWorld = w;
-                diploMap = new MapPicker(w.Width, w.Height, 336, 128, 4);
+                diploMap = new MapPicker(w.Map);
                 diploMapAim = null;
             }
             diploMap.KeyAt = t => { var r = EffectiveRealmAt(w, t); return r != null ? r.Id : -1; };

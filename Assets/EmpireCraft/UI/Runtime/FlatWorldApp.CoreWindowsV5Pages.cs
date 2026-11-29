@@ -36,7 +36,7 @@ namespace Orbis.Flat
         MapPicker AimedMap(ref MapPicker picker, ref EmpireWorld world, ref object aimKey, EmpireWorld w, object aim, IEnumerable<int> tiles, float margin,
                            Func<int, int> keyAt, Func<int, MapPicker.Look> look, Action<int> pick, bool citySubGeometry = false)
         {
-            if (picker == null || !ReferenceEquals(world, w)) { world = w; picker = new MapPicker(w.Width, w.Height, 336, 128, 4); aimKey = null; }
+            if (picker == null || !ReferenceEquals(world, w)) { world = w; picker = new MapPicker(w.Map); aimKey = null; }
             picker.KeyAt = keyAt;
             picker.SubKeyAt = citySubGeometry ? (t => w.TileCity[t]) : null;
             picker.KeyFromSubKey = citySubGeometry ? (c => c >= 0 && c < w.Cities.Count && w.Cities[c].Realm != null && w.Cities[c].Realm.Alive ? w.Cities[c].Realm.Id : -1) : null;
