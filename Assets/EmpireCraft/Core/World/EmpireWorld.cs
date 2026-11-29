@@ -98,7 +98,7 @@ namespace EmpireCraft.Core
         public Clan NewClan(Person founder,bool announce=false)
         {
             if(founder==null)return null;
-            var clan=WorldOps.NewClan(this,Names.Surname(this,founder.Id*31+Month,Names.PeopleOf(founder)),founder);founder.Clan=clan;return clan;
+            var clan=WorldOps.NewClan(this,Names.Surname(this,founder.Id*31+Month,Names.PeopleOf(founder)),founder);founder.SetClan(clan);return clan;
         }
         // Null when there can be no such war: one of them is gone, they are the same realm, or they stand in one alliance.
         public War StartWar(Realm attacker,Realm defender,WarKind kind=null,bool log=true)

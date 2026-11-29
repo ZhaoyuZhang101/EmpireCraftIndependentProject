@@ -234,6 +234,13 @@ public static class RulesChecks
         Check(EmpireSave.Decode(EmpireSave.Encode(w, 3), w.Map).People[ruler.Id].Renown == 0, "a version-3 section loads people without attributes");
         var child = ruler.Children.FirstOrDefault();
         if (child != null) { child.JoinCity(other.City); Check(child.City == other.City && child.Realm == other.Realm, "a person who moves belongs to the new city's realm"); }
+        var deadChild = WorldOps.Birth(w, "夭子", Sex.Male, ruler.Clan, ruler.City, father: ruler, ageYears: 1);
+        WorldOps.Death(w, deadChild);
+        Check(ruler.Children.Contains(deadChild) && !ruler.GetChildren().Contains(deadChild) && !ruler.GetChildren(false).Contains(deadChild), "GetChildren only yields living children");
+        SpecificClanManager.CheckSpecificClan(ruler, false);
+        Check(ruler.GetPersonalIdentity() != null, "CheckSpecificClan succeeds on a parent with deceased children");
+        var branch = w.NewClan(ruler);
+        Check(ruler.Clan == branch && ruler.Throne.RulingClan == branch && EmpireInvariants.Check(w).Count == 0 && EmpireSave.Decode(EmpireSave.Encode(w), w.Map).Realms[ruler.Throne.Id].RulingClan.Id == branch.Id, "changing a reigning ruler's clan keeps Throne.RulingClan and save invariants consistent");
         EmpireWorld.Current = null;
         Console.WriteLine("PASS people (" + checks + " checks)");
     }

@@ -281,6 +281,15 @@ namespace EmpireCraft.Core
             }
             w.Diplomacy.Rebuild();
             Check(stream.Position==stream.Length,"Trailing bytes in EmpireCraft section");
+            foreach(var r in w.Realms)
+                if(r.Alive&&r.Ruler!=null&&r.Ruler.Clan!=null&&r.RulingClan!=r.Ruler.Clan)
+                    r.RulingClan=r.Ruler.Clan;
+            foreach(var p in w.People)
+                if(p.Father!=null&&p.Father.BirthMonth>p.BirthMonth-12*12)
+                {
+                    p.Father.Children.Remove(p);
+                    p.Father=null;
+                }
             var errors=EmpireInvariants.Check(w,1);
             Check(errors.Count==0,"Inconsistent EmpireCraft section: "+(errors.Count>0?errors[0]:""));
             return w;

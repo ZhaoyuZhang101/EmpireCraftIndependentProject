@@ -645,8 +645,8 @@
 .ec-hud-on .loading-progress-meta { color: var(--ec-gold); font-size: var(--ec-fs-12); }
 .ec-hud-on .loading-detail { color: var(--ec-sub); font-size: var(--ec-fs-12); }
 .theme-lacquer .loading-card {
-    background-image: resource("EmpireCraft/Frames/Lacquer/panel");
-    -unity-slice-left: 14; -unity-slice-right: 14; -unity-slice-top: 14; -unity-slice-bottom: 14;
+    background-image: resource("EmpireCraft/Frames/Lacquer/window");
+    -unity-slice-left: 10; -unity-slice-right: 10; -unity-slice-top: 10; -unity-slice-bottom: 10;
     border-width: 0; background-color: rgba(0, 0, 0, 0);
 }
 .theme-lacquer .loading-progress-track {

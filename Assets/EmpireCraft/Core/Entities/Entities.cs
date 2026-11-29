@@ -258,7 +258,7 @@ namespace EmpireCraft.Core
 
         public override long Key=>Id;
         public Person Record=>this;
-        public double BirthStamp{get{return BirthMonth;}set{BirthMonth=(int)System.Math.Floor(value);}}
+        public double BirthStamp{get{return BirthMonth;}set{BirthMonth=(int)System.Math.Floor(value);EnsureFatherAge();}}
         // The realm this person reigns over, kept by WorldOps (not saved; rebuilt on load).
         public Realm Throne;
         // A ruler belongs to the realm of the throne, anyone else to the realm of the home city.
@@ -287,22 +287,29 @@ namespace EmpireCraft.Core
         public int Age()=>(int)(((Alive?GameClock.Now:DeathMonth)-BirthMonth)/12);
         public bool IsAdult()=>Age()>=AdultAge;
         // Years added to someone's age. A birth month is the true birth here, so adding years moves it back and none are kept apart.
-        public int AgeOvergrowth{get{return 0;}set{BirthMonth-=value*12;}}
+        public int AgeOvergrowth{get{return 0;}set{BirthMonth-=value*12;EnsureFatherAge();}}
         public void RefreshAge(){}
+        void EnsureFatherAge(){var p=this;for(int i=0;i<64&&p.Father!=null&&p.Father.BirthMonth>p.BirthMonth-12*12;i++,p=p.Father)p.Father.BirthMonth=p.BirthMonth-12*12;}
         // Parents by key, as the ported code stores them; writing one links the child both ways.
-        public long ParentKey1{get{return Father==null?-1L:Father.Key;}set{Father=ParentByKey(value,Father);}}
-        public long ParentKey2{get{return Mother==null?-1L:Mother.Key;}set{Mother=ParentByKey(value,Mother);}}
-        Person ParentByKey(long key,Person current)
+        public long ParentKey1{get{return Father==null?-1L:Father.Key;}set{Father=ParentByKey(value,Father,true);EnsureFatherAge();}}
+        public long ParentKey2{get{return Mother==null?-1L:Mother.Key;}set{Mother=ParentByKey(value,Mother,false);}}
+        Person ParentByKey(long key,Person current,bool isFather)
         {
             var world=EmpireWorld.Current;
             Person parent=world==null||key<0||key>=world.People.Count?null:world.People[(int)key];
             if(parent==this)parent=null;
+            if(isFather&&parent!=null){for(var anc=parent.Father;anc!=null;anc=anc.Father)if(anc==this){parent=null;break;}}
             if(current!=null&&current!=parent)current.Children.Remove(this);
             if(parent!=null&&!parent.Children.Contains(this))parent.Children.Add(this);
             return parent;
         }
         public bool IsParentOf(Person other)=>other!=null&&(other.Father==this||other.Mother==this);
-        public void SetClan(Clan clan){Clan=clan;}
+        public void SetClan(Clan clan)
+        {
+            if(clan==null)return;
+            Clan=clan;
+            if(Throne!=null&&Throne.Alive&&Throne.Ruler==this)Throne.RulingClan=clan;
+        }
         // Persons on record are not fought over on a map: they are hale, carry no spoils, and nobody follows them with a camera.
         public int GetHealth()=>100;
         public int GetMaxHealth()=>100;
@@ -407,8 +414,8 @@ namespace EmpireCraft.Core
         public bool HasCity()=>City!=null;
         public bool HasSpouse()=>Spouse!=null;
         public bool HasDied()=>!Alive;
-        public IEnumerable<Person> GetChildren()=>Children;
-        public IEnumerable<Person> GetChildren(bool livingOnly){foreach(var child in Children)if(!livingOnly||child.Alive)yield return child;}
+        public IEnumerable<Person> GetChildren(){foreach(var child in Children)if(child!=null&&child.Alive)yield return child;}
+        public IEnumerable<Person> GetChildren(bool pOnlyCurrentFamily){foreach(var child in Children)if(child!=null&&child.Alive)yield return child;}
         public Tint GetColor(){var realm=Realm;return realm==null?null:realm.GetColor();}
         // The faith and the culture held, if any; set by whichever system converts or assimilates.
         public Religion Religion;public Culture Culture;
