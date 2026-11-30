@@ -31,6 +31,7 @@ namespace Orbis.Flat
         TownAstarNavigation paths;
         TownRoadNetwork roads;
         TownBuildingShadows buildingShadows;
+        readonly TownGroundPaving paving = new TownGroundPaving();
         TownDemoHud hud;
         Light sunlight;
         TownSite near, showcase;
@@ -317,12 +318,18 @@ namespace Orbis.Flat
         void SetDetail(TownDemoView next)
         {
             if (next == detailed) return;
-            if (detailed != null) detailed.ReleaseResidents();
+            if (detailed != null)
+            {
+                if (ReferenceEquals(host.World, empire.Map)) detailed.Town.AdvanceTo(host.CalendarDay, paused ? 0 : rate);
+                detailed.ReleaseResidents();
+            }
             StopWork();
             detailed = next;
             person = -1; showStore = false; hudIn = 0;
             if (next != null && working != next.Town)
             {
+                // Catch up the unseen interval before the crew takes ownership of its beds.
+                next.Town.AdvanceTo(host.CalendarDay, paused ? 0 : rate);
                 BindWork(next.Site, next.Town);
                 paths.BindTown(working);
             }
@@ -406,7 +413,12 @@ namespace Orbis.Flat
                 detailed.Town.AdvanceTo(host.CalendarDay, paused ? 0 : rate);
                 RunWork(dt, advancing, sun);
             }
-            if (RegionVisible && focus != null) nav.SetTownFootprint(focus.Location, focus.Scale, TownDemoView.GroundLayout(focus.Village, states[focus.Key].LayoutPlan));
+            if (RegionVisible && focus != null)
+            {
+                var town = states[focus.Key];
+                var mask = nav.PixelsPerTile > 96 ? paving.For(town) : null;
+                nav.SetTownFootprint(focus.Location, focus.Scale, TownDemoView.GroundLayout(focus.Village, town.LayoutPlan), mask);
+            }
             else nav.SetTownFootprint(default, 0);
             Vector3 shadowDirection = TownArchitecture.BindMapLighting(nav, center, detailed != null);
             buildingShadows.Bind(nav.SurfaceMaterial);
@@ -439,6 +451,14 @@ namespace Orbis.Flat
         {
             if (detailed != null && detailed.Town.AssignGuard(person, arm)) hudIn = 0;
         }
+        internal void AssignFieldTroop(TownGuardRole arm)
+        {
+            if (detailed != null && detailed.Town.AssignFieldTroop(person,arm)) hudIn=0;
+        }
+        internal void Recruit(TownGuardRole arm)
+        {
+            if (detailed != null && detailed.Town.Recruit(arm)) hudIn=0;
+        }
         internal void ChangeShift()
         {
             if (detailed != null && detailed.Town.ChangeWatchShift(person)) hudIn = 0;
@@ -464,6 +484,7 @@ namespace Orbis.Flat
             views.Clear(); hud?.Root.RemoveFromHierarchy();
             if (map && map.TownLights != null) map.TownLights.Clear();
             if (nav) { nav.SetTownZoomAvailable(false); nav.SetTownFootprint(default, 0); }
+            paving.Dispose();
         }
 
         void OnDestroy() => Release();

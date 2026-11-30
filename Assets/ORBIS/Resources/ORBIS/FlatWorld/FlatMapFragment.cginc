@@ -88,7 +88,7 @@
      float3 localSun=FlatGeographicLight(uv,normalize(_FlatSun+float3(0,1e-7,0)));
      float3 reliefLight=lerp(normalize(float3(-.45,.60,.75)),localSun,_FlatDayNight*smoothstep(0,.16,localSun.z));
      #ifdef ORBIS_LOCAL_SURFACE
-     colour=TownStreetVerge(colour,LocalDirection(i.uv),_PixelsPerTile,wet);
+     colour=TownGroundAlbedo(colour,LocalDirection(i.uv),_PixelsPerTile,wet);
      #endif
      colour*=lerp(FlatGradientRelief(gradient,reliefLight),1,wet);
      colour=lerp(colour,FlatColor(lerp(sea,lakeColor,inland)),wet);
@@ -276,7 +276,7 @@
      col=FlatTerrainFine(col,cell,_PixelsPerTile*(1-step(.999,baseWaterMask)),terrainGradient,landField,substrate.xy,surfaceWetness,rockWeathering,terrainLight);
      if(_DetailWeight>0)col=lerp(col,PixelGround(col,cell,landField,baseWaterMask,terrainGradient,FlatEcologyData(uv,info),rockWeathering,plantView,river.r),_DetailWeight);
      #ifdef ORBIS_LOCAL_SURFACE
-     col=TownStreetVerge(col,LocalDirection(chartCoordinate),_PixelsPerTile,waterMask);
+     col=TownGroundAlbedo(col,LocalDirection(chartCoordinate),_PixelsPerTile,waterMask);
      #endif
     }
     if(_DrawHeight>.5)

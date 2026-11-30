@@ -18,6 +18,11 @@ Shader "ORBIS/CivilizationDemo/TownGroundShadow"
         [PerRendererData] _RoofRadial ("Geographic footing", Vector) = (0,0,1,0)
         [PerRendererData] _BuildProgress ("Construction progress", Range(0,1)) = 1
         [PerRendererData] _RegionalModelFraction ("Compact mesh fraction", Float) = 1
+        [HideInInspector] _HanAtlas ("Resident pose atlas", 2D) = "white" {}
+        [PerRendererData] _HanPose ("Resident pose", Vector) = (0,0,1,0)
+        [PerRendererData] _HanClip ("Resident clip", Vector) = (0,1,0,0)
+        [PerRendererData] _HanPreviousClip ("Previous resident clip", Vector) = (0,1,0,0)
+        [PerRendererData] _HanLook ("Resident appearance", Vector) = (0,0,0,1)
         [HideInInspector] _ShadowStencilWrite ("Shadow stencil write mask", Float) = 1
         [HideInInspector] _ShadowStencilTest ("Shadow stencil comparison", Float) = 6
         [HideInInspector] _ShadowBlendOp ("Shadow blend operation", Float) = 0
@@ -38,6 +43,7 @@ Shader "ORBIS/CivilizationDemo/TownGroundShadow"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_instancing
+            #pragma multi_compile_local _ TOWN_HAN_POSE
             #include "UnityCG.cginc"
             #include "TownModelLighting.cginc"
             #include "TownLodDither.cginc"
@@ -49,7 +55,12 @@ Shader "ORBIS/CivilizationDemo/TownGroundShadow"
                 UNITY_DEFINE_INSTANCED_PROP(float, _RegionalModelFraction)
             UNITY_INSTANCING_BUFFER_END(Caster)
 
-            struct Input { float4 vertex : POSITION; float2 buildHeight : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            #if defined(TOWN_HAN_POSE)
+                #include "Han/HanTownPose.cginc"
+                #define CasterVertex HanVertex
+            #else
+                struct CasterVertex { float4 vertex : POSITION; float2 buildHeight : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
+            #endif
             struct Varyings
             {
                 float4 pos : SV_POSITION;
@@ -57,21 +68,27 @@ Shader "ORBIS/CivilizationDemo/TownGroundShadow"
                 half opacity : TEXCOORD1;
                 half meshFraction : TEXCOORD2;
             };
-            Varyings vert(Input v)
+            Varyings vert(CasterVertex v)
             {
                 UNITY_SETUP_INSTANCE_ID(v);
+                Varyings o;
+                #if defined(TOWN_HAN_POSE)
+                    applyPose(v, currentPose());
+                    o.reveal = visiblePart(v.part.w, UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanLook).w);
+                    o.meshFraction = 1;
+                #else
+                    o.reveal = UNITY_ACCESS_INSTANCED_PROP(Caster, _BuildProgress) - v.buildHeight.x;
+                    o.meshFraction = UNITY_ACCESS_INSTANCED_PROP(Caster, _RegionalModelFraction);
+                #endif
                 float3 radial = UNITY_ACCESS_INSTANCED_PROP(Caster, _RoofRadial).xyz;
                 float2 uv = OrbisGeographicUV(radial);
                 float4 sunShadow = FlatModelSunShadow(radial, uv);
                 float3 localSun = TownObjectRay(mul(sunShadow.xyz, TownWorldFrame(radial, uv)));
                 float3 projectedVertex = v.vertex.xyz;
-                // Each lot is oriented to the same surveyed terrain triangle as its building.
+                // The model's local ground plane is its surveyed terrain triangle.
                 projectedVertex.xz -= localSun.xz * max(0, projectedVertex.y) / max(.27, localSun.y);
                 projectedVertex.y = .013;
-                Varyings o;
                 o.pos = UnityObjectToClipPos(float4(projectedVertex, 1));
-                o.reveal = UNITY_ACCESS_INSTANCED_PROP(Caster, _BuildProgress) - v.buildHeight.x;
-                o.meshFraction = UNITY_ACCESS_INSTANCED_PROP(Caster, _RegionalModelFraction);
                 o.opacity = .37h * sunShadow.w * smoothstep(0, .12, localSun.y);
                 return o;
             }

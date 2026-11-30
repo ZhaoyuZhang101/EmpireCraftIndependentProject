@@ -15,7 +15,20 @@ namespace Orbis.Flat
         {
             if (role == GuardRole || !bodyMesh) return;
             if ((byte)role > (byte)TownGuardRole.Artillery) role = TownGuardRole.Civilian;
-            bodyMesh.sharedMesh = role == TownGuardRole.Civilian ? civilianMesh : assets.GuardModel(cultureFamily, role);
+            IdentityLease next = null;
+            Mesh model = civilianMesh;
+            if (role != TownGuardRole.Civilian)
+            {
+                if (AppearanceIndex == 0) model = assets.GuardModel(cultureFamily, role);
+                else
+                {
+                    next = assets.AcquireIdentity(cultureFamily, AppearanceIndex, role);
+                    model = next.Mesh;
+                }
+            }
+            bodyMesh.sharedMesh = model;
+            assets.ReturnIdentity(dutyLease);
+            dutyLease = next;
             GuardRole = role;
             SetMotion(travelSpeed, requestedWork);
         }
@@ -32,18 +45,22 @@ namespace Orbis.Flat
                 public Mesh Mesh;
             }
 
-            public Mesh GuardModel(string family, TownGuardRole role)
+            public Mesh GuardModel(string family, TownGuardRole role) => BuildGuardModel(family, role, 0, null, default);
+
+            private Mesh BuildGuardModel(string family, TownGuardRole role, int appearance, HairMesh hair, Bounds identityBounds)
             {
                 if (guardBytes == null) LoadGuardIndex();
                 if (!guardKits.TryGetValue((family, role), out var kit)) kit = guardKits[("Neutral", role)];
-                if (kit.Mesh) return kit.Mesh;
+                if (appearance == 0 && kit.Mesh) return kit.Mesh;
                 using var packed = new MemoryStream(guardBytes, kit.Offset, kit.Length, false);
                 using var data = new BinaryReader(new BufferedStream(new DeflateStream(packed, CompressionMode.Decompress), 32768));
                 int v = data.ReadInt32(), i = data.ReadInt32();
                 Vector3 lower = Read3(data), upper = Read3(data);
-                kit.Mesh = ReadMesh(data, v, i, lower, upper, family + " · " + role, data.ReadBytes(35),
-                    role == TownGuardRole.Cavalry);
-                return kit.Mesh;
+                if (appearance != 0) { lower = identityBounds.min; upper = identityBounds.max; }
+                var mesh = ReadMesh(data, v, i, lower, upper, family + " · " + role, data.ReadBytes(35),
+                    role == TownGuardRole.Cavalry, appearance, hair);
+                if (appearance == 0) kit.Mesh = mesh;
+                return mesh;
             }
 
             private void LoadGuardIndex()

@@ -543,6 +543,8 @@ namespace Orbis.Flat
         void BuildHudFilesPage(VisualElement page)
         {
             page.Add(Hud.Header("存档与高度图", Application.persistentDataPath));
+            var two = new VisualElement(); two.AddToClassList("ec-two");
+            void OpenDirectory() => Application.OpenURL(new Uri(Application.persistentDataPath + Path.DirectorySeparatorChar).AbsoluteUri);
             if (CoreEnabled)
             {
                 // With the core on, saves are slots holding the world and the realms together.
@@ -550,18 +552,21 @@ namespace Orbis.Flat
                 slots.Add(Hud.Text("世界与列国一起存，可存多份，每十年自动存一份。", "ec-text"));
                 var sb = new VisualElement(); sb.AddToClassList("ec-btns");
                 sb.Add(Hud.Button("ec-btn", null, "打开存档窗口", OpenCoreSaves));
+                sb.Add(Hud.Button("ec-btn", null, "打开目录", OpenDirectory));
                 slots.Add(sb);
-                page.Add(slots);
+                two.Add(slots);
             }
-            var two = new VisualElement(); two.AddToClassList("ec-two");
-            var save = Hud.Card("世界存档", "iconHistory", null, true);
-            save.Add(Hud.Row("存档文件", Path.GetFileName(SavePath), false));
-            var b = new VisualElement(); b.AddToClassList("ec-btns");
-            b.Add(Hud.Button("ec-btn", null, "保存", Save));
-            b.Add(Hud.Button("ec-btn", null, "读取", () => { Load(); CloseHudWindow(); }));
-            b.Add(Hud.Button("ec-btn", null, "打开目录", () => Application.OpenURL(new Uri(Application.persistentDataPath + Path.DirectorySeparatorChar).AbsoluteUri)));
-            save.Add(b);
-            two.Add(save);
+            else
+            {
+                var save = Hud.Card("世界存档", "iconHistory", null, true);
+                save.Add(Hud.Row("存档文件", Path.GetFileName(SavePath), false));
+                var b = new VisualElement(); b.AddToClassList("ec-btns");
+                b.Add(Hud.Button("ec-btn", null, "保存", Save));
+                b.Add(Hud.Button("ec-btn", null, "读取", () => { Load(); CloseHudWindow(); }));
+                b.Add(Hud.Button("ec-btn", null, "打开目录", OpenDirectory));
+                save.Add(b);
+                two.Add(save);
+            }
 
             var raster = Hud.Card("高度图导入 / 导出", "nat_relief");
             var path = new TextField("文件路径") { value = pathField.value };

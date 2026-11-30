@@ -29,6 +29,8 @@ Shader "ORBIS/FlatWorld/LocalSurface"
   [HideInInspector] _ScrollRelief("Terrain relief view",Vector)=(0,0,.72,0)
   [HideInInspector] _TownFootprint("Settlement radial and metres per radian",Vector)=(0,0,0,0)
   [HideInInspector] _TownGroundPlot("Surveyed yard and street lengths",Vector)=(0,0,0,0)
+  [HideInInspector] _TownGroundEast("Town east and courtyard mask ready",Vector)=(0,0,0,0)
+  [HideInInspector] _TownPaving("Surveyed courtyard materials",2D)="black"{}
   [HideInInspector] _FoldHeightTex("Geographic fold elevations",2D)="black"{}
   [HideInInspector] _FoldHeightWeight("Fold geometry filter",Float)=0
   [HideInInspector] _PlantHeightTex("Local terrain vertex heights",2D)="black"{}

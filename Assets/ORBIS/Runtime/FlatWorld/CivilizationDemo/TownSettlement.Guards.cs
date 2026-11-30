@@ -27,39 +27,73 @@ namespace Orbis.Flat
             _ => "市民"
         };
 
-        internal bool CanEquip(TownGuardRole role)
+        internal static bool IsFieldTroop(TownGuardRole role) => role is TownGuardRole.Archer or TownGuardRole.Cavalry or TownGuardRole.Artillery;
+
+        static CorpsArmSystem.Arm CorpsArm(TownGuardRole role) => role switch
         {
-            if (role <= TownGuardRole.Archer) return true;
-            if (role > TownGuardRole.Artillery || Site?.City?.Realm == null) return false;
-            string culture = TechnologySystem.GetCultureOf(Site.City.Realm);
-            if (string.IsNullOrEmpty(culture) || !TechnologySystem.IsActiveFor(culture)) return false;
-            return role == TownGuardRole.Cavalry ? TechnologySystem.HasTech(culture, "ironworking") :
-                TechnologySystem.HasTech(culture, "gunpowder") || TechnologySystem.HasTech(culture, CorpsArmSystem.HeavyCannonTech);
+            TownGuardRole.Archer => CorpsArmSystem.Arm.Archer,
+            TownGuardRole.Cavalry => CorpsArmSystem.Arm.Cavalry,
+            TownGuardRole.Artillery => CorpsArmSystem.Arm.Artillery,
+            _ => CorpsArmSystem.Arm.Infantry
+        };
+
+        City RecruitingCity => Village ? null : Site?.City;
+        internal CorpsSystem.RecruitQuote RecruitmentQuote(TownGuardRole role) => CorpsSystem.QuoteRecruit(RecruitingCity,CorpsArm(role));
+        internal bool Recruit(TownGuardRole role) => IsFieldTroop(role) && CorpsSystem.TryRecruit(RecruitingCity,CorpsArm(role));
+        internal int Recruited(TownGuardRole role)
+        {
+            var city = RecruitingCity;
+            if (city == null || role == TownGuardRole.Civilian || role > TownGuardRole.Artillery) return 0;
+            if (role == TownGuardRole.Infantry) return city.Warriors();
+            int count = CorpsSystem.HomeMuster(city,CorpsArm(role));
+            return role == TownGuardRole.Artillery ? (int)System.Math.Min(int.MaxValue,
+                (long)count + CorpsSystem.HomeMuster(city,CorpsArmSystem.Arm.HeavyArtillery)) : count;
         }
+
+        internal int Represented(TownGuardRole role)
+        {
+            int count = 0;
+            foreach (var member in roster) if (member.GuardRole == role) count++;
+            return count;
+        }
+        internal bool CanEquip(TownGuardRole role) => role is TownGuardRole.Civilian or TownGuardRole.Infantry ||
+            IsFieldTroop(role) && Represented(role) < Recruited(role);
 
         // The paid garrison supplies the initial watch in a founded city. Manual
         // assignments move existing citizens between jobs, never adding army strength.
         TownGuardRole InitialGuardRole(int index)
         {
             if (Village || Site?.City == null || index % 5 != 1 || index / 5 >= Site.City.Warriors()) return TownGuardRole.Civilian;
-            if (index == 1) return TownGuardRole.Infantry;
-            if (index == 6) return CanEquip(TownGuardRole.Cavalry) ? TownGuardRole.Cavalry : TownGuardRole.Archer;
-            return CanEquip(TownGuardRole.Artillery) ? TownGuardRole.Artillery : TownGuardRole.Archer;
+            return TownGuardRole.Infantry;
         }
 
         internal bool AssignGuard(int index, TownGuardRole role)
         {
-            if ((uint)index >= People.Length || !CanEquip(role)) return false;
+            if (role != TownGuardRole.Civilian && role != TownGuardRole.Infantry) return false;
+            return AssignRole(index,role);
+        }
+
+        internal bool AssignFieldTroop(int index, TownGuardRole role) => IsFieldTroop(role) && AssignRole(index,role);
+
+        bool AssignRole(int index, TownGuardRole role)
+        {
+            if (IsFieldTroop(role)) RefreshMilitaryAssignments(true);
+            if ((uint)index >= People.Length || People[index].GuardRole == role || !CanEquip(role)) return false;
             var person = People[index];
-            if (person.GuardRole == role) return false;
-            if (person.GuardRole == TownGuardRole.Civilian && role != TownGuardRole.Civilian)
+            SetRole(person,role);
+            return true;
+        }
+
+        void SetRole(Resident person, TownGuardRole role)
+        {
+            person.NightShift = false;
+            if (role == TownGuardRole.Infantry)
             {
                 int day = 0, night = 0;
-                foreach (var member in People)
-                    if (member.GuardRole != TownGuardRole.Civilian) { if (member.NightShift) night++; else day++; }
+                foreach (var member in roster)
+                    if (member!=null && member.GuardRole == TownGuardRole.Infantry) { if (member.NightShift) night++; else day++; }
                 person.NightShift = day > night;
             }
-            if (role == TownGuardRole.Civilian) person.NightShift = false;
             person.GuardRole = role;
             person.AtPost = false;
             person.PostAttempt = 0;
@@ -67,12 +101,40 @@ namespace Orbis.Flat
             person.AtWall = person.Walking = false;
             ChangeWork(person, person.Carrying.IsEmpty ? Activity.Collect : Activity.Unload);
             person.Remaining = .5f;
-            return true;
+        }
+
+        // The standing field army may march or take losses while the town is on screen or away.
+        // Keep the oldest active representatives first; parked identities remain in the same roster.
+        double nextMilitaryReview;
+        void RefreshMilitaryAssignments(bool force = false)
+        {
+            var world=RecruitingCity?.World;
+            if (navigation==null || world==null || !ReferenceEquals(world,EmpireWorld.Current) || world.PendingPortedState!=null) return;
+            double now=Time.realtimeSinceStartupAsDouble;
+            if (!force && now<nextMilitaryReview) return;
+            nextMilitaryReview=now+.50;
+            int archers = -1, cavalry = -1, artillery = -1;
+            foreach (var person in roster)
+            {
+                if (!IsFieldTroop(person.GuardRole)) continue;
+                bool Available(ref int remaining)
+                {
+                    if (remaining < 0) remaining = Recruited(person.GuardRole);
+                    if (remaining == 0) return false;
+                    remaining--;
+                    return true;
+                }
+                bool keep = person.GuardRole switch {
+                    TownGuardRole.Archer => Available(ref archers),
+                    TownGuardRole.Cavalry => Available(ref cavalry), TownGuardRole.Artillery => Available(ref artillery), _ => false
+                };
+                if (!keep) SetRole(person,TownGuardRole.Civilian);
+            }
         }
 
         internal bool ChangeWatchShift(int index)
         {
-            if ((uint)index >= People.Length || People[index].GuardRole == TownGuardRole.Civilian) return false;
+            if ((uint)index >= People.Length || People[index].GuardRole != TownGuardRole.Infantry) return false;
             var person = People[index];
             person.NightShift = !person.NightShift;
             person.AtPost = false;
@@ -80,7 +142,71 @@ namespace Orbis.Flat
             return true;
         }
 
-        bool OnWatch(Resident person) => person.GuardRole != TownGuardRole.Civilian && IsNight == person.NightShift;
+        bool OnWatch(Resident person) => person.GuardRole == TownGuardRole.Infantry && IsNight == person.NightShift;
+
+        static Rect MilitaryFootprint(TownGuardRole role) => role switch
+        {
+            TownGuardRole.Cavalry => Rect.MinMaxRect(-.405f,-1.005f,.405f,1.025f),
+            TownGuardRole.Artillery => Rect.MinMaxRect(-.375f,-.415f,.855f,1.535f),
+            _ => Rect.MinMaxRect(-.22f,-.19f,.22f,.21f)
+        };
+
+        void Muster(Resident person, float dt, bool firstNight)
+        {
+            person.AtPost=false;
+            if (!person.Carrying.IsEmpty)
+            {
+                if (person.Task != Activity.Unload) ChangeWork(person,Activity.Unload);
+                Unload(person,dt);
+                return;
+            }
+            if (IsNight) { ReturnHome(person,dt,firstNight); return; }
+            if (person.Task != Activity.Muster) ChangeWork(person,Activity.Muster);
+            if (person.WorkingAtSource)
+            {
+                if ((person.Position-person.WorkPoint).sqrMagnitude<.0025f &&
+                    TryGetStrollArea(person.Destination,out var standing) && standing.Contains(person.Position)) return;
+                person.WorkingAtSource=false;
+            }
+            if (!person.HasGoal)
+            {
+                person.RouteRetry -= dt;
+                if (person.RouteRetry>0 || navigation==null || !navigation.CanRequestResidentPath) return;
+                var preferred = person.GuardRole switch {
+                    TownGuardRole.Cavalry=>TownBuildingKind.Granary, TownGuardRole.Artillery=>TownBuildingKind.Workshop, _=>TownBuildingKind.Hall
+                };
+                int first=0;
+                for (int i=0;i<Completed;i++) if (Lots[i].Kind==preferred) { first=i; break; }
+                int slot=person.Index+person.PostAttempt;
+                for (int i=0;i<Completed;i++)
+                {
+                    int lot=(first+person.PostAttempt/3+i)%Completed;
+                    if (!TryGetStrollArea(lot,out var yard)) continue;
+                    var point=new Vector2(Mathf.Lerp(yard.xMin,yard.xMax,.25f+.25f*(slot%3)),
+                        Mathf.Lerp(yard.yMin,yard.yMax,.30f+.40f*((slot/3)%2)));
+                    // Troops face the street with the yard behind them. Check the cart or entire
+                    // horse at its final position, including static store racks and future gates.
+                    var shape=MilitaryFootprint(person.GuardRole);
+                    var standing=new Rect(point-shape.max,shape.size);
+                    if (!navigation.CanFormUp(this,standing)) continue;
+                    bool occupied=false;
+                    foreach (var other in People)
+                    {
+                        if (other==person || other.Task!=Activity.Muster || !other.HasGoal && !other.WorkingAtSource) continue;
+                        var otherShape=MilitaryFootprint(other.GuardRole);
+                        if (standing.Overlaps(new Rect(other.WorkPoint-otherShape.max,otherShape.size))) { occupied=true; break; }
+                    }
+                    if (occupied) continue;
+                    if (StartTrip(person,Activity.Muster,point,0)) person.Destination=lot;
+                    break;
+                }
+                if (!person.HasGoal) { person.PostAttempt=(person.PostAttempt+1)%(TownFortifications.Sides*4); person.RouteRetry=.55f; return; }
+            }
+            if (!person.HasGoal || !Travel(person,person.WorkPoint,dt)) return;
+            person.WorkingAtSource=true;
+            person.Walking=false;
+            person.Facing=Vector2.down;
+        }
 
         // A guard stands beside the portal on the town side. Surveyed footprints can
         // obstruct a particular flank, so test alternatives with the resident A* budget.
@@ -90,8 +216,7 @@ namespace Orbis.Flat
             var gate = FortificationLayout.Sections[TownFortifications.GateSection(person.WatchGate)];
             float flank = ((person.Index / 4 + attempt) % 2 == 0 ? 1f : -1f) *
                 (TownFortifications.PortalHalf + 1f + (person.Index >= 8 ? 1.45f : 0f));
-            float clearance = person.GuardRole == TownGuardRole.Artillery ? 2.15f : person.GuardRole == TownGuardRole.Cavalry ? 1.75f : 1.45f;
-            float depth = clearance + (attempt % 4 < 2 ? 0 : 1.35f);
+            float depth = 1.45f + (attempt % 4 < 2 ? 0 : 1.35f);
             return gate.Center + gate.Inward * depth + gate.Tangent * flank;
         }
 

@@ -107,7 +107,7 @@ namespace Orbis.Editor
                     string family = families[index];
                     var group = InScene(family);
                     var person = HanTownVillager.Create(group.transform, 0, family);
-                    var twin = HanTownVillager.Create(group.transform, 3, family);
+                    var twin = HanTownVillager.Create(group.transform, 6, family);
                     twin.gameObject.SetActive(false);
                     var filter = person.GetComponent<MeshFilter>();
                     var twinFilter = twin.GetComponent<MeshFilter>();

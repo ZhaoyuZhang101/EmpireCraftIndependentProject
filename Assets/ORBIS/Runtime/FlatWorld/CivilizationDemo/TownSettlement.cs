@@ -4,6 +4,24 @@ using UnityEngine;
 
 namespace Orbis.Flat
 {
+    // The roster is persisted in index order, including all legacy saves. Name
+    // generation and the visual wardrobe therefore recover the same identity.
+    internal readonly struct TownResidentIdentity
+    {
+        internal readonly int Subject, Appearance;
+        internal bool Female => (Appearance & 1) != 0;
+
+        internal TownResidentIdentity(int settlementKey, int index)
+        {
+            Subject = unchecked(settlementKey * 397 ^ (index + 1) * 65537);
+            uint place = unchecked((uint)settlementKey * 2654435761u);
+            place ^= place >> 16;
+            uint sex = (uint)index & 1u;
+            uint rotation = (place >> (sex == 0 ? 0 : 11)) % 3u;
+            Appearance = (int)((((uint)index / 2u % 3u + rotation) % 3u) * 2u + sex);
+        }
+    }
+
     // The demo owns this state for the life of the play session. Both map scales read it.
     internal sealed partial class TownSettlement
     {
@@ -22,7 +40,7 @@ namespace Orbis.Flat
             }
         }
 
-        internal enum Activity { Collect, Deliver, Build, Return, Visit, Rest, GoHome, Sleep, Farm, Forage, Fell, Hunt, Unload, Guard }
+        internal enum Activity { Collect, Deliver, Build, Return, Visit, Rest, GoHome, Sleep, Farm, Forage, Fell, Hunt, Unload, Guard, Muster }
 
         internal sealed partial class Resident
         {
@@ -145,9 +163,9 @@ namespace Orbis.Flat
             var world = Site?.City?.World;
             if (world != null)
             {
-                int subject = unchecked(Site.Key * 397 ^ (i + 1) * 65537);
-                string surname = Names.Surname(world, subject, Site.Family);
-                string given = Names.Given(world, i % 2 == 0 ? Sex.Male : Sex.Female, subject, Site.Family);
+                var identity = new TownResidentIdentity(Site.Key, i);
+                string surname = Names.Surname(world, identity.Subject, Site.Family);
+                string given = Names.Given(world, identity.Female ? Sex.Female : Sex.Male, identity.Subject, Site.Family);
                 bool joined = given.EndsWith("·", StringComparison.Ordinal) || given.EndsWith("・", StringComparison.Ordinal);
                 name = CultureNames.GivenFirst(Site.Family) ? given + (joined ? "" : " ") + surname : surname + given;
             }
@@ -191,13 +209,18 @@ namespace Orbis.Flat
         internal void RefreshCensus()
         {
             if (navigation != null && People.Length != CrewSize(Village, Site?.Population ?? 6)) ActivateResidents();
+            if (navigation != null) RefreshMilitaryAssignments();
         }
 
         internal void BindNavigation(TownAstarNavigation service)
         {
             navigation = service;
-            if (service != null) ActivateResidents();
-            foreach (Resident person in People) ClearRoute(person);
+            if (service != null) { ActivateResidents(); RefreshMilitaryAssignments(true); }
+            foreach (Resident person in People)
+            {
+                ClearRoute(person);
+                if (service == null) person.Walking = false;
+            }
             if (service == null)
             {
                 People = Array.Empty<Resident>();
@@ -228,20 +251,14 @@ namespace Orbis.Flat
                 if (person.RouteRetry > 0 || !navigation.CanRequestResidentPath) return false;
                 if (!navigation.TryFindLocal(this, person.Position, goal, out var path))
                 {
-                    // Keep the resident at a valid position. Re-query a blocked worksite;
-                    // an off-duty visitor can choose another destination on the next tick.
+                    // Keep the resident on a valid footing while the workplace is unreachable.
                     person.RouteRetry = 1.2f + .09f * person.Index;
-                    if (person.Task == Activity.Visit)
-                    {
-                        person.VisitOffset++;
-                        person.Task = Activity.Rest;
-                        person.Remaining = person.RouteRetry;
-                    }
                     return false;
                 }
                 person.Route = path;
             }
             float distance = dt * (2.05f + (person.Index % 3) * .21f);
+            if (person.Task == Activity.Visit) distance *= .67f;
             if (person.GuardRole == TownGuardRole.Cavalry) distance *= CorpsArmSystem.Speed(CorpsArmSystem.Arm.Cavalry);
             if (person.GuardRole == TownGuardRole.Artillery) distance *= CorpsArmSystem.Speed(CorpsArmSystem.Arm.Artillery);
             while (person.Waypoint < person.Route.Length && distance > 0)
@@ -290,7 +307,8 @@ namespace Orbis.Flat
             {
                 var person = People[(first + offset) % count];
                 person.Walking = false;
-                if (person.GuardRole != TownGuardRole.Civilian) { Watch(person, dt, firstNight); continue; }
+                if (person.GuardRole == TownGuardRole.Infantry) { Watch(person, dt, firstNight); continue; }
+                if (IsFieldTroop(person.GuardRole)) { Muster(person,dt,firstNight); continue; }
                 if (IsNight) { ReturnHome(person, dt, firstNight); continue; }
                 if (person.Sleeping || person.Task == Activity.GoHome)
                 {
@@ -328,18 +346,11 @@ namespace Orbis.Flat
                         }
                         break;
                     case Activity.Visit:
-                        person.Destination = (person.Index + person.Visits * 3 + person.VisitOffset + 1) % Lots.Length;
-                        if (Travel(person, Door(Lots[person.Destination], person.Index), dt))
-                        {
-                            person.Task = Activity.Rest;
-                            person.Remaining = 2 + person.Index;
-                            person.Visits++;
-                            person.VisitOffset = 0;
-                        }
+                        Stroll(person,dt);
                         break;
                     case Activity.Rest:
                         person.Remaining -= dt;
-                        if (person.Remaining <= 0) ChangeWork(person, Site == null ? Activity.Visit : Activity.Collect);
+                        if (person.Remaining <= 0) ChangeWork(person, Site == null && Current == null ? Activity.Visit : Activity.Collect);
                         break;
                 }
             }
@@ -352,7 +363,10 @@ namespace Orbis.Flat
                 string gate = TownFortifications.GateNames[person.WatchGate];
                 return person.AtPost ? "正在" + gate + "值守" : "正前往" + gate + "换岗";
             }
-            if (person.GuardRole != TownGuardRole.Civilian && person.Task == Activity.GoHome) return "已交班，正在回家休息";
+            if (person.Task == Activity.Muster) return person.WorkingAtSource ? "在"+StrollPlace(person.Destination)+"集结待命" :
+                person.HasGoal ? "前往"+StrollPlace(person.Destination)+"集结" : "正在准备集结";
+            if (person.GuardRole != TownGuardRole.Civilian && person.Task == Activity.GoHome)
+                return person.GuardRole == TownGuardRole.Infantry ? "已交班，正在回家休息" : "已收操，正在回家休息";
             if (!IsNight && person.AttendingWall) return person.HammeringWall ? "正在修筑城防" : "正前往城墙工地";
             switch (person.Task)
             {
@@ -367,8 +381,8 @@ namespace Orbis.Flat
                 case Activity.Deliver: return "运送材料至" + Current?.Name;
                 case Activity.Build: return "正在营建" + Current?.Name;
                 case Activity.Return: return "沿街返回" + Lots[0].Name;
-                case Activity.Visit: return "前往" + Lots[person.Destination].Name;
-                default: return "在" + Lots[person.Destination].Name + "歇脚";
+                case Activity.Visit: return person.HasGoal ? "沿街散步，前往" + StrollPlace(person.Destination) : "准备沿街散步";
+                default: return "在" + StrollPlace(person.Destination) + "歇脚";
             }
         }
     }

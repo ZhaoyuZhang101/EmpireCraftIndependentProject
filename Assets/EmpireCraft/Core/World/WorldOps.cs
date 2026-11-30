@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Orbis.Flat;
 
 namespace EmpireCraft.Core
 {
@@ -89,7 +90,7 @@ namespace EmpireCraft.Core
             var r=new Realm{Id=w.Realms.Count,World=w,Name=name,Color=color,FoundedMonth=w.Month};
             w.Realms.Add(r);w.LiveRealms.Add(r);
             Realm previous=city.Realm;
-            if(previous!=null){ChronicleTracker.OnBeforeCityLoss(w,previous,city,r);Detach(city);}
+            if(previous!=null){ChronicleTracker.OnBeforeCityLoss(w,previous,city,r);TransferWarehouse(w,city,previous,r);Detach(city);}
             city.Realm=r;r.Cities.Add(city);r.Capital=city;w.TerritoryRevision++;
             r.Ruler=ruler;ruler.Throne=r;r.RulingClan=ruler.Clan;
             w.Annals.Add(w,previous!=null?AnnalKind.Secession:AnnalKind.RealmFounded,r.Id,previous!=null?city.Id:ruler.Id,previous!=null?previous.Id:city.Id);
@@ -115,10 +116,29 @@ namespace EmpireCraft.Core
         {
             Live(w,c);Live(w,to);
             Require(c.Realm!=to,"City already belongs to that realm");
-            Realm from=c.Realm;ChronicleTracker.OnBeforeCityLoss(w,from,c,to);Detach(c);
+            Realm from=c.Realm;ChronicleTracker.OnBeforeCityLoss(w,from,c,to);TransferWarehouse(w,c,from,to);Detach(c);
             c.Realm=to;to.Cities.Add(c);if(to.Capital==null)to.Capital=c;w.TerritoryRevision++;
             w.Annals.Add(w,AnnalKind.CityTransferred,c.Id,from.IdOf(),to.Id);
             AfterLoss(w,from);
+        }
+
+        // City and world totals already include this warehouse. Move only the
+        // realm's share; harvest history stays with the realm that produced it.
+        static void TransferWarehouse(EmpireWorld w, City city, Realm from, Realm to)
+        {
+            if (from == null || !FlatHarvestResources.TryGetExisting(w.Map,out var stores) ||
+                !stores.Cities.TryGetValue(city.Id,out var local) || !stores.Realms.TryGetValue(from.Id,out var old)) return;
+            var next=stores.RealmStock(to.Id);
+            void Transfer(int held, ref int source, ref int destination)
+            {
+                int count=Math.Min(held,Math.Min(source,int.MaxValue-destination));
+                source-=count; destination+=count;
+            }
+            Transfer(local.Grain,ref old.Grain,ref next.Grain);
+            Transfer(local.Wood,ref old.Wood,ref next.Wood);
+            Transfer(local.Pelts,ref old.Pelts,ref next.Pelts);
+            Transfer(local.Fruit,ref old.Fruit,ref next.Fruit);
+            Transfer(local.Meat,ref old.Meat,ref next.Meat);
         }
 
         public static void MoveCapital(EmpireWorld w,Realm r,City c)

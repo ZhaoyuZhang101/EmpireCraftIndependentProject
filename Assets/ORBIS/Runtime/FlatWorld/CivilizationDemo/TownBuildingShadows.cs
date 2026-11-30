@@ -6,7 +6,7 @@ using UnityEngine.Rendering;
 namespace Orbis.Flat
 {
     // The geographic map shades its own terrain. Project the currently visible
-    // construction mesh into that receiver's tangent plane using the same sky.
+    // model into that receiver's tangent plane using the same sky.
     internal sealed class TownBuildingShadows : IDisposable
     {
         internal struct Caster
@@ -23,10 +23,12 @@ namespace Orbis.Flat
         static readonly int fractionId = Shader.PropertyToID("_RegionalModelFraction");
         static readonly int sunId = Shader.PropertyToID("_FlatSun");
         static readonly int dayNightId = Shader.PropertyToID("_FlatDayNight");
+        static readonly int atlasId = Shader.PropertyToID("_HanAtlas");
         readonly Camera camera;
-        Material surface, material;
+        Material surface, material, residentMaterial;
+        Texture residentAtlas;
         Vector3 sun;
-        bool geographicSun, prepared;
+        bool geographicSun, prepared, residentsPrepared;
         bool? stencil;
 
         internal TownBuildingShadows(Camera camera) { this.camera = camera; }
@@ -34,7 +36,7 @@ namespace Orbis.Flat
         internal void Bind(Material ground)
         {
             surface = ground;
-            prepared = false;
+            prepared = residentsPrepared = false;
             if (!ground) return;
             geographicSun = ground.GetFloat(dayNightId) > .5f;
             sun = ground.GetVector(sunId);
@@ -53,29 +55,40 @@ namespace Orbis.Flat
             bool hasStencil = GraphicsFormatUtility.IsStencilFormat(format);
             if (hasStencil != stencil)
             {
-                material.SetInt("_ShadowStencilWrite", hasStencil ? 1 : 0);
-                material.SetInt("_ShadowStencilTest", (int)(hasStencil ? CompareFunction.NotEqual : CompareFunction.Always));
-                material.SetInt("_ShadowBlendOp", (int)(hasStencil ? BlendOp.Add : BlendOp.Min));
+                ConfigureStencil(material, hasStencil);
+                if (residentMaterial) ConfigureStencil(residentMaterial, hasStencil);
                 stencil = hasStencil;
             }
             TownArchitecture.ApplyMapLighting(material, surface);
             prepared = true;
         }
 
+        static void ConfigureStencil(Material target, bool hasStencil)
+        {
+            target.SetInt("_ShadowStencilWrite", hasStencil ? 1 : 0);
+            target.SetInt("_ShadowStencilTest", (int)(hasStencil ? CompareFunction.NotEqual : CompareFunction.Always));
+            target.SetInt("_ShadowBlendOp", (int)(hasStencil ? BlendOp.Add : BlendOp.Min));
+        }
+
+        bool Lit(Vector3 radial) => surface && (!geographicSun || Vector3.Dot(radial, sun) > .012f);
+
+        static void CacheBounds(ref Caster caster, GameObject source, Mesh mesh)
+        {
+            caster.Source = source;
+            caster.Mesh = mesh;
+            var bounds = mesh.bounds;
+            caster.Centre = new Vector3(bounds.center.x, .013f, bounds.center.z);
+            // At grazing angles even an offscreen tower or rider can cast into the view.
+            caster.Radius = new Vector2(bounds.extents.x, bounds.extents.z).magnitude + Mathf.Max(0, bounds.max.y) / .27f;
+        }
+
         internal void Draw(ref Caster caster, GameObject model, Vector3 radial, float progress, float fraction)
         {
-            if (!model || !surface || progress <= 0 || fraction <= 0 ||
-                (geographicSun && Vector3.Dot(radial, sun) <= .012f)) return;
+            if (!model || progress <= 0 || fraction <= 0 || !Lit(radial)) return;
             if (!prepared) Prepare();
             if (caster.Source != model)
             {
-                caster.Source = model;
-                caster.Mesh = model.GetComponent<MeshFilter>().sharedMesh;
-                var bounds = caster.Mesh.bounds;
-                caster.Centre = new Vector3(bounds.center.x, .013f, bounds.center.z);
-                // Match the grazing-angle clamp in the vertex shader. An offscreen
-                // tower can still cast into the view, including on a tilted chart.
-                caster.Radius = new Vector2(bounds.extents.x, bounds.extents.z).magnitude + Mathf.Max(0, bounds.max.y) / .27f;
+                CacheBounds(ref caster, model, model.GetComponent<MeshFilter>().sharedMesh);
                 if (caster.Properties == null) caster.Properties = new MaterialPropertyBlock();
                 caster.Properties.SetVector(radialId, radial);
                 caster.LastProgress = -1;
@@ -87,9 +100,43 @@ namespace Orbis.Flat
                 caster.LastProgress = progress;
                 caster.LastFraction = fraction;
             }
-            var t = model.transform;
-            var draw = new RenderParams(material) {
-                camera = camera, layer = model.layer, matProps = caster.Properties,
+            Submit(ref caster, material, caster.Properties);
+        }
+
+        internal void DrawResident(ref Caster caster, HanTownVillager actor, Vector3 radial)
+        {
+            if (!Lit(radial)) return;
+            if (!prepared) Prepare();
+            if (!residentsPrepared)
+            {
+                if (!residentMaterial)
+                {
+                    residentMaterial = new Material(material) { name = "Settlement resident ground shadows", hideFlags = HideFlags.DontSave };
+                    residentMaterial.EnableKeyword("TOWN_HAN_POSE");
+                }
+                TownArchitecture.ApplyMapLighting(residentMaterial, surface);
+                residentsPrepared = true;
+            }
+            // Equipping the first guard widens the shared atlas during this very frame.
+            var atlas = HanTownVillager.PoseAtlas;
+            if (residentAtlas != atlas)
+            {
+                residentAtlas = atlas;
+                residentMaterial.SetTexture(atlasId, atlas);
+            }
+            var mesh = actor.PoseMesh;
+            if (caster.Mesh != mesh || caster.Source != actor.gameObject)
+                CacheBounds(ref caster, actor.gameObject, mesh);
+            var properties = actor.PoseProperties;
+            properties.SetVector(radialId, radial);
+            Submit(ref caster, residentMaterial, properties);
+        }
+
+        void Submit(ref Caster caster, Material target, MaterialPropertyBlock properties)
+        {
+            var t = caster.Source.transform;
+            var draw = new RenderParams(target) {
+                camera = camera, layer = caster.Source.layer, matProps = properties,
                 worldBounds = new Bounds(t.TransformPoint(caster.Centre), Vector3.one * (2 * caster.Radius * t.lossyScale.x)),
                 shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false, lightProbeUsage = LightProbeUsage.Off
             };
@@ -98,8 +145,17 @@ namespace Orbis.Flat
 
         public void Dispose()
         {
-            if (material) UnityEngine.Object.Destroy(material);
-            surface = material = null;
+            Release(material);
+            Release(residentMaterial);
+            surface = material = residentMaterial = null;
+            residentAtlas = null;
+        }
+
+        static void Release(Material item)
+        {
+            if (!item) return;
+            if (Application.isPlaying) UnityEngine.Object.Destroy(item);
+            else UnityEngine.Object.DestroyImmediate(item);
         }
     }
 }

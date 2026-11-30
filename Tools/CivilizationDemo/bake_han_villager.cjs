@@ -251,7 +251,7 @@ const report = {
   command: "node Tools/CivilizationDemo/bake_han_villager.cjs <han_rt directory> [--check]",
   check: "python Tools/CivilizationDemo/verify_han_villager.py (requires NumPy)",
   space: "Metres, feet at ground, Unity +Y up and +Z forward. Navigation supplies root travel.",
-  renderer: "Original 4-tone pigments and thresholds. Physical ink strokes, per-character pixel sampling and a silhouette pass replace Han RT's whole-canvas postprocess.",
+  renderer: "Original pigment ramps. The base pigment receives the town's geographic light; character pixels, fabric patterns and a distance-scaled ink silhouette preserve the Han RT look.",
   animation: "Source joint poses and 60 Hz source cloth integration; each loop is warmed for two full periods before sampling.",
   faceSeed: seed, headVertices: kit.lod.n, headTriangles: kit.lod.idx.length / 3,
   sourceEllipsoids: shapeCount[0], sourceClothAndHatTriangles: shapeCount[1], sourceLineSegments: shapeCount[2],

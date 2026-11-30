@@ -27,7 +27,7 @@ namespace EmpireCraft.Core
 //     寻路按代价走(路上的地块代价 1，路外按兵种加价，山地沼泽丛林再加)，所以宁可绕一段路走大道；
 //   · 飞机直线飞越高山与海面，不必去港口登船；陆军照旧绕开高山、跨海要登船。
 // 战力(纯净地图模式，见 FrontSystem.Firepower)：人物、载具都是数据，不靠 WarBox 的实体载具，按兵种定火力倍数。
-public static class CorpsArmSystem
+public static partial class CorpsArmSystem
 {
     // 追加在末尾，保持存档里的兵种编号不变
     public enum Arm { Infantry, Archer, Chariot, Cavalry, Musket, Rifle, Artillery, Mechanized, Tank, Helicopter, Fighter, Bomber, Militia, HeavyArtillery }
@@ -76,6 +76,7 @@ public static class CorpsArmSystem
     private const float RefreshSeconds = 2f;
     private static readonly Dictionary<string, (float at, List<(Arm arm, int weight)> mix, int total)> Mixes = new();
 
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     public static Arm Of(CorpsData corps)
     {
         if (corps == null) return Arm.Infantry;
@@ -93,6 +94,7 @@ public static class CorpsArmSystem
         corps.arm = (int)picked;
         return picked;
     }
+#endif
 
     private static Arm Pick(CorpsData corps)
     {
@@ -175,16 +177,21 @@ public static class CorpsArmSystem
         return CommodityMarketSystem.CanEquip(kingdom, next.ToString()) ? next : current;
     }
 
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     public static bool CanRefit(CorpsData corps) => corps != null && !corps.militia && UpgradeOf(corps) != Of(corps);
+#endif
 
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     public static int RefitCost(CorpsData corps)
     {
         if (!CanRefit(corps)) return 0;
         double annual = CityStabilityRules.CorpsAnnual(Mathf.Max(0f, corps.strength) * Upkeep(UpgradeOf(corps)), false);
         return (int)Math.Min(int.MaxValue, Math.Ceiling(annual * RefitYears));
     }
+#endif
 
     // 换装：从本国国库出钱；钱不够不换
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     public static bool Refit(Realm kingdom, CorpsData corps)
     {
         if (kingdom?.Record == null || kingdom.IsGone() || !CanRefit(corps)) return false;
@@ -198,6 +205,7 @@ public static class CorpsArmSystem
             MoneyDisplay.Format(cost)));
         return true;
     }
+#endif
 
     // 每月：视财力换装一支，前线的军优先，其次兵多的(骑士团的军由骑士团自己管)
     public static void Monthly(Realm kingdom, List<CorpsData> list)

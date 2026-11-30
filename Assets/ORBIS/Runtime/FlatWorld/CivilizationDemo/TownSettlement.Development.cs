@@ -49,6 +49,7 @@ namespace Orbis.Flat
             double from = DevelopmentDay;
             DevelopmentDay = day;
             if (workRate <= 0 || double.IsNaN(from) || day <= from || Site == null) return;
+            AdvanceBackgroundFields(from, day);
             if (Current == null && (FortificationsStarted && CompletedFortificationTier == FortificationTargetTier ||
                 !FortificationsStarted && (Village || CampFortifications(Site.ArchitectureFamily)))) return;
             double lit = DaylightDays(from, day, Site.Location.Longitude, Site.Location.Latitude);

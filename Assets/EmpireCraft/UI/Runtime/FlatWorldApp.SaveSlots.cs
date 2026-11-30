@@ -63,22 +63,30 @@ namespace Orbis.Flat
         }
 
         // Writes one slot; returns null or the reason it failed.
-        string WriteSlot(string name, bool auto)
+        static string NewSlotPath(string root, bool auto) => Path.Combine(root,
+            (auto ? "auto_" : "save_") + DateTime.Now.ToString("yyyyMMdd_HHmmss") + "_" + Guid.NewGuid().ToString("N"));
+
+        string WriteSlot(string name, bool auto) => WriteSlot(name, auto, NewSlotPath(SavesRoot, auto));
+
+        string WriteSlot(string name, bool auto, string dir)
         {
             var w = CoreHere();
             if (World == null || Busy) return "世界还没就绪";
+            if (CoreEnabled && (w == null || !ReferenceEquals(EmpireWorld.Current, w))) return "列国尚未就绪";
+            string tmp = dir + ".tmp";
             try
             {
-                Directory.CreateDirectory(SavesRoot);
-                string id = (auto ? "auto_" : "save_") + DateTime.Now.ToString("yyyyMMdd_HHmmss");
-                string dir = Path.Combine(SavesRoot, id), tmp = dir + ".tmp";
-                if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
-                Directory.CreateDirectory(tmp);
                 solarClock.Flush(simulationStep);
                 townDemo?.CaptureWork();
-                FlatSave.WriteAtomic(Path.Combine(tmp, "world.orbis"), World);
                 byte[] core = null;
-                if (w != null) { try { core = EmpireCoreDriver.EncodeCore(w); } catch (Exception e) { Debug.LogException(e); } }
+                if (w != null)
+                {
+                    try { core = EmpireCoreDriver.EncodeCore(w); }
+                    catch (Exception e) { Debug.LogWarning("[EmpireCraft] 存档未写入：" + e.Message); return "列国保存失败：" + e.Message; }
+                    if (core == null || core.Length == 0) return "列国存档为空";
+                }
+                Directory.CreateDirectory(tmp);
+                FlatSave.WriteAtomic(Path.Combine(tmp, "world.orbis"), World);
                 if (core != null) File.WriteAllBytes(Path.Combine(tmp, "core.ecs"), core);
                 var meta = new SlotMeta
                 {
@@ -95,6 +103,19 @@ namespace Orbis.Flat
                 return null;
             }
             catch (Exception e) { Debug.LogException(e); return e.Message; }
+            finally
+            {
+                try { if (Directory.Exists(tmp)) Directory.Delete(tmp, true); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+        }
+
+        string OverwriteSlot(Slot slot)
+        {
+            string failed = WriteSlot(slot.meta.name, false, NewSlotPath(Path.GetDirectoryName(slot.dir), false));
+            if (failed == null) try { Directory.Delete(slot.dir, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            return failed;
         }
 
         void PruneAutos()
@@ -159,6 +180,13 @@ namespace Orbis.Flat
         }
 
         // ---------- window ----------
+        bool OpenSlotsForCoreWorld()
+        {
+            if (!CoreEnabled) return false;
+            if (hudWindowKey != "saves") OpenCoreSaves();
+            return true;
+        }
+
         void OpenCoreSaves()
         {
             if (hudWindowKey == "saves") { CloseHudWindow(); return; }
@@ -242,8 +270,7 @@ namespace Orbis.Flat
             var buttons = new List<VisualElement> { Arc.Grow(Arc.Button("读取", null, Arc.ButtonKind.Gold, () => LoadSlot(slot)), 2) };
             if (!m.auto) buttons.Add(Arc.Grow(Arc.Button("覆盖", null, Arc.ButtonKind.Plain, () =>
             {
-                string failed = WriteSlot(m.name, false);
-                if (failed == null) try { Directory.Delete(slot.dir, true); } catch (Exception) { }
+                string failed = OverwriteSlot(slot);
                 saveToastBad = failed != null; saveToast = failed == null ? "已覆盖「" + m.name + "」" : "覆盖没成：" + failed;
                 x.Refresh();
             }), 1));

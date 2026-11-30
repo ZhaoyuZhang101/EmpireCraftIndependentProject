@@ -17,10 +17,11 @@ namespace Orbis.Editor
     {
         const string AtlasPath = "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/RegionalRoofs.png";
         const string SheetPath = "ValidationOutput/TownCultureArchitecture/architecture.png";
+        const string HouseSheetPath = "ValidationOutput/TownCultureArchitecture/houses.png";
         const int Tile = TownArchitecture.RegionalTilePixels;
         const int Width = Tile * TownArchitecture.RegionalColumns;
         const int Height = Tile * TownArchitecture.RegionalBankRows * 2;
-        const int Label = 96, CellW = 128, CellH = 86, Header = 25;
+        const int Label = 96, CellW = 128, CellH = 86, Header = 25, HouseW = 185, HouseH = 125;
 
         static string[] Families()
         {
@@ -52,6 +53,8 @@ namespace Orbis.Editor
                 var kinds=(TownBuildingKind[])Enum.GetValues(typeof(TownBuildingKind));
                 int sheetWidth=Label+CellW*kinds.Length, sheetHeight=Header+CellH*families.Length;
                 var sheet=new Color32[sheetWidth*sheetHeight];
+                int houseWidth=Label+HouseW*TownArchitecture.HouseForms, houseHeight=Header+HouseH*families.Length;
+                var houseSheet=new Color32[houseWidth*houseHeight];
                 var atlas=bake ? new Color32[Width*Height] : null;
                 var addresses=new HashSet<int>();
                 var plans=new HashSet<ulong>();
@@ -67,24 +70,37 @@ namespace Orbis.Editor
                 }
                 var background=new Color32(38,43,47,255);
                 for(int i=0;i<sheet.Length;i++) sheet[i]=background;
+                for(int i=0;i<houseSheet.Length;i++) houseSheet[i]=background;
                 DrawName(sheet,sheetWidth,7,sheetHeight-16,"CULTURE");
+                DrawName(houseSheet,houseWidth,7,houseHeight-16,"CULTURE");
+                for(int h=0;h<TownArchitecture.HouseForms;h++)
+                    DrawName(houseSheet,houseWidth,Label+h*HouseW+8,houseHeight-16,"COTTAGE "+(char)('A'+h));
                 for(int k=0;k<kinds.Length;k++)
                     DrawName(sheet,sheetWidth,Label+k*CellW+8,sheetHeight-16,kinds[k].ToString());
 
                 for(int f=0;f<families.Length;f++)
                 {
                     string family=families[f]; int bottom=sheetHeight-Header-(f+1)*CellH;
+                    int houseBottom=houseHeight-Header-(f+1)*HouseH;
+                    var previousCoverage=new Color32[TownArchitecture.HouseForms][];
+                    var previousHeights=new Color32[TownArchitecture.HouseForms][];
+                    Color32 row=(f&1)==0 ? new Color32(55,60,62,255) : new Color32(48,53,56,255);
                     for(int i=bottom*sheetWidth;i<(bottom+CellH-1)*sheetWidth;i++)
-                        sheet[i]=(f&1)==0 ? new Color32(55,60,62,255) : new Color32(48,53,56,255);
+                        sheet[i]=row;
+                    for(int i=houseBottom*houseWidth;i<(houseBottom+HouseH-1)*houseWidth;i++) houseSheet[i]=row;
                     DrawName(sheet,sheetWidth,7,bottom+CellH/2-3,family);
-                    foreach(var kind in kinds)
+                    DrawName(houseSheet,houseWidth,7,houseBottom+HouseH/2-3,family);
+                    for(int column=0;column<kinds.Length+TownArchitecture.HouseForms-1;column++)
                     {
+                        int variant=Mathf.Max(0,column-kinds.Length+1);
+                        var kind=variant==0 ? kinds[column] : TownBuildingKind.Cottage;
                         int k=(int)kind;
-                        int tile=TownArchitecture.RegionalTileIndex(kind,family);
-                        if (!addresses.Add(tile)) throw new Exception("Repeated culture tile: "+family+" "+kind);
+                        int tile=TownArchitecture.RegionalTileIndex(kind,family,variant);
+                        if (tile<0 || tile>=TownArchitecture.RegionalColumns*TownArchitecture.RegionalBankRows || !addresses.Add(tile))
+                            throw new Exception("Invalid or repeated culture tile: "+family+" "+kind+" "+variant);
                         int tileX=tile%TownArchitecture.RegionalColumns*Tile, tileY=tile/TownArchitecture.RegionalColumns*Tile;
-                        GameObject near=TownArchitecture.Building(holder.transform,kind,false,family);
-                        GameObject far=TownArchitecture.Building(holder.transform,kind,true,family);
+                        GameObject near=TownArchitecture.Building(holder.transform,kind,false,family,variant);
+                        GameObject far=TownArchitecture.Building(holder.transform,kind,true,family,variant);
                         try
                         {
                             Mesh close=near.GetComponent<MeshFilter>().sharedMesh, compact=far.GetComponent<MeshFilter>().sharedMesh;
@@ -96,6 +112,25 @@ namespace Orbis.Editor
                                 throw new Exception("Town lighting/material mismatch: "+close.name);
                             Raster top=Raster.Plan(compact,Tile,4);
                             BakeTile(top,out var albedo,out var normal);
+                            if (kind==TownBuildingKind.Cottage)
+                            {
+                                VerifyHouseBounds(close); VerifyHouseBounds(compact);
+                                for(int h=0;h<variant;h++)
+                                    VerifyHouseDifference(family,h,variant,previousCoverage[h],previousHeights[h],albedo,normal);
+                                previousCoverage[variant]=albedo; previousHeights[variant]=normal;
+                                if (!bake)
+                                {
+                                    var repeat=variant==0 ? TownArchitecture.Building(holder.transform,kind,true,family) :
+                                        TownArchitecture.Building(holder.transform,kind,true,family,variant);
+                                    try
+                                    {
+                                        if (repeat.GetComponent<MeshFilter>().sharedMesh!=compact)
+                                            throw new Exception("Unshared cottage mesh: "+compact.name);
+                                    }
+                                    finally { Object.DestroyImmediate(repeat); }
+                                    Raster.Portrait(close,HouseW-8,HouseH-8,2).DrawPortrait(houseSheet,houseWidth,Label+variant*HouseW+4,houseBottom+4);
+                                }
+                            }
                             ulong plan=14695981039346656037UL;
                             for(int pixel=0;pixel<albedo.Length;pixel++)
                                 plan=unchecked((plan^(uint)(albedo[pixel].a | normal[pixel].a<<8))*1099511628211UL);
@@ -112,11 +147,11 @@ namespace Orbis.Editor
                                 }
                             if (painted<24 || differences>Tile*Tile*.013f)
                                 throw new Exception($"Stale roof tile {tile} for {compact.name}, coverage={painted} differing pixels={differences}");
-                            Raster perspective=Raster.Portrait(close,CellW-6,CellH-6,2);
-                            perspective.DrawPortrait(sheet,sheetWidth,Label+k*CellW+3,bottom+3);
+                            if (!bake && variant==0)
+                                Raster.Portrait(close,CellW-6,CellH-6,2).DrawPortrait(sheet,sheetWidth,Label+k*CellW+3,bottom+3);
                             if (!bake && SystemInfo.graphicsDeviceType!=GraphicsDeviceType.Null)
                             {
-                                var roof=TownArchitecture.RegionalRoof(holder.transform,kind,new PlanetLocation(.13,.22),family);
+                                var roof=TownArchitecture.RegionalRoof(holder.transform,kind,new PlanetLocation(.13,.22),family,variant);
                                 if (!roof) throw new Exception("Missing regional shader or atlas: "+compact.name);
                                 var uv=roof.GetComponent<MeshFilter>().sharedMesh.uv;
                                 var block=new MaterialPropertyBlock(); roof.GetComponent<Renderer>().GetPropertyBlock(block);
@@ -135,8 +170,10 @@ namespace Orbis.Editor
                     CheckAlias("persia","Persepolis"); CheckAlias("yurt","Youmu"); CheckAlias("nomad","Youmu");
                     CheckAlias("woodland","Ojibwe"); CheckAlias("Nvzhen","Manzhou"); CheckAlias("Culture_华夏","Huaxia");
                     CheckAlias(null,"Neutral"); CheckAlias("unlisted-family","Neutral"); CheckAlias("Huaxia"," HUAXIA ");
+                    VerifyHouseAssignments();
                     Save(SheetPath,sheetWidth,sheetHeight,sheet);
-                    Debug.Log($"Cultural buildings PASS | {families.Length} styles, {addresses.Count*2} model meshes, {addresses.Count} verified roof tiles | {Path.GetFullPath(SheetPath)}");
+                    Save(HouseSheetPath,houseWidth,houseHeight,houseSheet);
+                    Debug.Log($"Cultural buildings PASS | {families.Length} styles, {families.Length*TownArchitecture.HouseForms} houses, {addresses.Count*2} model meshes, {addresses.Count} verified roof tiles | {Path.GetFullPath(SheetPath)} | {Path.GetFullPath(HouseSheetPath)}");
                 }
             }
             finally { if (saved) Object.DestroyImmediate(saved); Object.DestroyImmediate(holder); }
@@ -146,6 +183,65 @@ namespace Orbis.Editor
         {
             if (TownArchitecture.RegionalTileIndex(TownBuildingKind.Hall,alias) != TownArchitecture.RegionalTileIndex(TownBuildingKind.Hall,key))
                 throw new Exception("Unexpected architecture alias "+alias);
+            for(int h=0;h<TownArchitecture.HouseForms;h++)
+                if (TownArchitecture.RegionalTileIndex(TownBuildingKind.Cottage,alias,h)!=TownArchitecture.RegionalTileIndex(TownBuildingKind.Cottage,key,h))
+                    throw new Exception("Unexpected house alias "+alias);
+        }
+
+        static void VerifyHouseAssignments()
+        {
+            var permutations=new HashSet<int>();
+            for(int key=-32;key<=32;key++)
+            {
+                int a=TownArchitecture.HouseVariant(key,0), b=TownArchitecture.HouseVariant(key,1), c=TownArchitecture.HouseVariant(key,2);
+                if (a==b || b==c || a==c || a!=TownArchitecture.HouseVariant(key,3)) throw new Exception("Repeated house at site "+key);
+                permutations.Add(100*a+10*b+c);
+            }
+            if (permutations.Count!=6) throw new Exception("Missing cottage permutations");
+            foreach (bool village in new[]{true,false})
+            {
+                int key=village ? -771 : 284;
+                var town=new TownSettlement("House survey",Vector2.zero,true,village,key);
+                for(byte plan=0;plan<=2;plan++)
+                {
+                    town.RestoreLayout(true,plan);
+                    var assigned=new HashSet<int>(); int ordinal=0;
+                    foreach(var lot in town.Lots)
+                        if (lot.Kind==TownBuildingKind.Cottage && !assigned.Add(TownArchitecture.HouseVariant(key,ordinal++)))
+                            throw new Exception("Duplicate dwelling in layout "+plan);
+                    if (assigned.Count!=(village?2:3)) throw new Exception("Unsampled residential lot in layout "+plan);
+                }
+            }
+        }
+
+        static void VerifyHouseBounds(Mesh mesh)
+        {
+            var lot=new TownSettlement.Lot(TownBuildingKind.Cottage,"",0,0,1);
+            Rect surveyed=TownAstarNavigation.Footprint(lot);
+            Bounds bounds=mesh.bounds;
+            if (bounds.max.y>3.75f || bounds.min.x<surveyed.xMin || bounds.max.x>surveyed.xMax ||
+                bounds.min.z<surveyed.yMin || bounds.max.z>surveyed.yMax)
+                throw new Exception("Cottage outside surveyed lot: "+mesh.name+" "+bounds);
+            const float radius=.18f;
+            foreach(var v in mesh.vertices)
+                if (v.y<.85f && (v.x-radius<surveyed.xMin || v.x+radius>surveyed.xMax || v.z-radius<surveyed.yMin || v.z+radius>surveyed.yMax))
+                    throw new Exception("Cottage intrudes into a walking lane: "+mesh.name+" "+v);
+            for(int i=0;i<TownSettlement.MaxCrew;i++)
+                if (TownSettlement.Door(lot,i).y+radius>bounds.min.z)
+                    throw new Exception("Cottage intrudes into its door queue: "+mesh.name);
+        }
+
+        static void VerifyHouseDifference(string family,int first,int second,Color32[] coverA,Color32[] heightA,Color32[] coverB,Color32[] heightB)
+        {
+            int occupied=0, changed=0;
+            for(int i=0;i<coverA.Length;i++)
+            {
+                if (coverA[i].a==0 && coverB[i].a==0) continue;
+                occupied++;
+                if (Mathf.Abs(coverA[i].a-coverB[i].a)>96 || Mathf.Abs(heightA[i].a-heightB[i].a)>14) changed++;
+            }
+            if (changed<occupied*.20f)
+                throw new Exception($"Similar house masses in {family} {first}/{second}: {changed}/{occupied} roof pixels");
         }
 
         static bool Matches(Color32 a, Color32 b)

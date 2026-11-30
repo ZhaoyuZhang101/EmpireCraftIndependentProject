@@ -25,7 +25,7 @@ namespace Orbis.Flat
         {
             using var stream = new MemoryStream();
             using var w = new BinaryWriter(stream);
-            w.Write(0x33574E54); w.Write(Village); w.Write(observedSun); w.Write(IsNight); w.Write(GameDay);
+            w.Write(0x34574E54); w.Write(Village); w.Write(observedSun); w.Write(IsNight); w.Write(GameDay);
             w.Write(Completed); w.Write(Lots.Length);
             foreach (var lot in Lots) w.Write(lot.Done);
             w.Write(Beds.Length);
@@ -58,7 +58,8 @@ namespace Orbis.Flat
             {
                 int version = r.ReadInt32();
                 bool legacy = version == 0x31574E54;
-                bool hasDistricts = version == 0x33574E54;
+                bool paidFieldTroops = version == 0x34574E54;
+                bool hasDistricts = paidFieldTroops || version == 0x33574E54;
                 if ((!legacy && !hasDistricts && version != 0x32574E54) || r.ReadBoolean() != Village) return;
                 bool hadSun = r.ReadBoolean(), night = r.ReadBoolean();
                 double day = r.ReadDouble();
@@ -92,10 +93,18 @@ namespace Orbis.Flat
                         if (p.GuardRole > TownGuardRole.Artillery || p.PostAttempt >= TownFortifications.Sides * 4 ||
                             p.GuardRole == TownGuardRole.Civilian && (p.NightShift || p.Task == Activity.Guard)) return;
                     }
-                    if (p.Task < Activity.Collect || p.Task > (hasDistricts ? Activity.Guard : Activity.Unload) || !ValidPoint(p.Position) || !ValidPoint(p.Facing) ||
+                    if (p.Task < Activity.Collect || p.Task > (paidFieldTroops ? Activity.Muster : hasDistricts ? Activity.Guard : Activity.Unload) || !ValidPoint(p.Position) || !ValidPoint(p.Facing) ||
                         !ValidPoint(p.WorkPoint) || !FMath.Finite(p.Remaining) || p.Loads < 0 || p.Visits < 0 || p.JobCycle < 0 ||
                         (uint)p.Destination >= Lots.Length || (uint)p.Bed >= Beds.Length || p.Carrying.Wood < 0 ||
                         p.Carrying.Grain < 0 || p.Carrying.Fruit < 0 || p.Carrying.Meat < 0 || p.Carrying.Pelts < 0) return;
+                    if (!paidFieldTroops && IsFieldTroop(p.GuardRole))
+                    {
+                        // V3 assigned equipment freely to sentries. These citizens never entered a paid field unit.
+                        p.GuardRole = TownGuardRole.Civilian; p.NightShift = false; p.PostAttempt = 0;
+                        if (p.Task == Activity.Guard) { p.Task = Activity.Collect; p.WorkingAtSource = false; }
+                    }
+                    if (paidFieldTroops && (p.Task == Activity.Guard && p.GuardRole != TownGuardRole.Infantry ||
+                        p.Task == Activity.Muster && !IsFieldTroop(p.GuardRole) || p.NightShift && p.GuardRole != TownGuardRole.Infantry)) return;
                     if (!p.Carrying.IsEmpty && p.Task != Activity.Sleep && p.Task != Activity.GoHome) p.Task = Activity.Unload;
                     if (legacy && (p.Task == Activity.Deliver || p.Task == Activity.Build))
                     {

@@ -20,6 +20,25 @@ namespace EmpireCraft.Core
 
         public static void ResetWorldState() => Synced.Clear();
 
+        // Before the first monthly census a founded city's people live in the
+        // opening head count. Quote that very cohort without modifying the books.
+        internal static PopGroup OpeningCohort(City city)
+        {
+            if (city.Population < 1d || Synced.ContainsKey(city.Id) || CityPopulationSystem.Get(city).groups.Count != 0) return null;
+            string species = city.GetSpecies();
+            return string.IsNullOrEmpty(species) ? null : new PopGroup { size=(float)city.Population,
+                social_class=SocialClass.Peasant, culture=CultureService.GetMainCulture(city,initialize:false) ?? "",
+                species=species, ideology=IdeologyPopulationSystem.GetDominant(city) };
+        }
+
+        // A player's between-month recruit is already out of the groups. Publish
+        // the same delta to the saved head count without replaying it next month.
+        internal static void MilitaryTransfer(City city, float civilianChange)
+        {
+            city.Population = Math.Max(0d,city.Population+civilianChange);
+            if (Synced.TryGetValue(city.Id,out double previous)) Synced[city.Id] = Math.Max(0d,previous+civilianChange);
+        }
+
         public static void Before(EmpireWorld w)
         {
             if (!CityPopulationSystem.AbstractPopulationEnabled) return;

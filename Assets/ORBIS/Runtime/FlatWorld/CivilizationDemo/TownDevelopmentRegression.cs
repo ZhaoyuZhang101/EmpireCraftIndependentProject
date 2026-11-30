@@ -2,6 +2,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using EmpireCraft.Core;
 using UnityEngine;
 
 namespace Orbis.Flat
@@ -47,10 +48,12 @@ namespace Orbis.Flat
             for (double d = 121.37; d < 493.88; d += .373)
                 split += TownSettlement.DaylightDays(d, Math.Min(493.88, d + .373), .8, 1.09);
             Check(Math.Abs(all - split) < 1e-8, "Daylight scheduling depends on batch boundaries");
+            CheckBackgroundFields();
             var root = new GameObject("Town development regression");
             try
             {
                 using var nav = new TownAstarNavigation(root.transform);
+                CheckFieldHandoff(nav);
                 var near = new TownSettlement("观察", Vector2.zero, false);
                 var far = new TownSettlement("未查看", Vector2.zero, false);
                 nav.BindTown(near);
@@ -94,6 +97,136 @@ namespace Orbis.Flat
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
             Debug.Log("Town development PASS | independent daylight construction, bounded A*, legacy crew and cargo, wall save round trip");
+            Debug.Log("Town field harvest PASS | unvisited harvest 24, active carrier 7 plus offscreen 17, save restored once, drought and rural livelihoods, 12000-day stagger");
+        }
+
+        static TownSettlement FieldFixture(RuralSettlement rural = null, bool offCenter = false)
+        {
+            var map = new WorldData(64, 32, "town crops", TerrainPreset.Continents);
+            int tile = map.Index(32, 16);
+            for (int i = 0; i < map.Count; i++)
+            {
+                map.DrainOrder[i] = i;
+                map.Biomes[i] = Biome.Grassland;
+                map.Climates[i] = Koppen.Cfb;
+                map.Elevation[i] = map.WaterLevel[i] = 100;
+            }
+            bool village = rural != null;
+            Check(SettlementGround.TryFooting(map, tile, village, out var ground), "No test farmland");
+            var city = new City { Id = 3, Tile = tile, Population = 20 };
+            // The second surveyed footing in a riverside tile sits at 0.34 of its width.
+            Orbis.Planet.PlanetLocation? offset = offCenter ? Orbis.Planet.PlanetCoordinateSystem.FromMapUV(
+                (32 + .34) / map.Width, (16 + .5) / map.Height) : (Orbis.Planet.PlanetLocation?)null;
+            var site = new TownSite(village ? -7 : city.Id, tile, "田畦", "农业", village, 1, ground, city, unsurveyed: offset, rural: rural);
+            var town = new TownSettlement(site.Name, Vector2.zero, true, village, site.Key);
+            town.BindWorksite(map, site, 2, city.Id);
+            town.DevelopmentDay = 0;
+            return town;
+        }
+
+        // Uses an isolated warehouse and never binds a street graph or creates a worker.
+        internal static void CheckBackgroundFields()
+        {
+            var town = FieldFixture();
+            var site = town.Site;
+            var city = site.City;
+            var map = town.WorkWorld;
+            var stores = FlatHarvestResources.Of(map);
+            var local = stores.CityStock(city.Id);
+            town.AdvanceTo(6, 1);
+            Check(town.People.Length == 0 && town.Beds.All(b => b.Sown) && local.Grain == 0,
+                "An unvisited, populated seat did not sow its surveyed beds before harvesting");
+            town.AdvanceTo(24, 1);
+            Check(local.Grain == 24 && stores.RealmStock(2).Grain == 24 && stores.Camp.Grain == 24 &&
+                town.Beds.All(b => !b.Sown), "Ripe unvisited beds did not deliver their exact local harvest");
+            map.Day = 24;
+            map.TownWork[site.Key] = town.CaptureWork();
+            var loaded = FlatSave.Decode(FlatSave.Encode(map));
+            FlatTerrainAnalysis.Build(loaded, default, false);
+            var restored = new TownSettlement(site.Name, Vector2.zero, true, false, site.Key);
+            restored.BindWorksite(loaded, site, 2, city.Id);
+            restored.RestoreWork(loaded.TownWork[site.Key]);
+            restored.DevelopmentDay = loaded.Day;
+            local = FlatHarvestResources.Of(loaded).CityStock(city.Id);
+            restored.AdvanceTo(24, 1);
+            restored.AdvanceTo(30, 1);
+            Check(local.Grain == 24 && restored.Beds.All(b => b.Sown), "Loading or resowing paid a crop twice");
+            city.Population = 0;
+            restored.AdvanceTo(60, 1);
+            Check(local.Grain == 24 && restored.People.Length == 0, "An empty town harvested without workers");
+            city.Population = 1;
+            var previous = EmpireWorld.Current;
+            try
+            {
+                if (previous == null) EmpireWorld.Current = new EmpireWorld(loaded, 1);
+                var record = city.GetOrCreate();
+                record.disaster_kind = "drought"; record.disaster_level = DisasterSystem.Major;
+                record.disaster_until = GameClock.Now + 36;
+                restored.AdvanceTo(66, 1);
+                Check(local.Grain == 26 && restored.Beds.Count(b => b.Sown) == 2, "Drought or the one-worker limit was ignored");
+            }
+            finally { EmpireWorld.Current = previous; }
+            loaded.Biomes[site.Tile] = Biome.Desert;
+            restored.AdvanceTo(120, 1);
+            Check(local.Grain == 26, "Non-arable ground produced a crop");
+            var rural = new RuralSettlement { trade = LivelihoodSystem.Pasture, trade_manual = true };
+            var village = FieldFixture(rural);
+            village.AdvanceTo(60, 1);
+            Check(village.Beds.All(b => !b.Sown), "A pastoral village was counted as farmland");
+            rural.trade = LivelihoodSystem.Farm;
+            village.AdvanceTo(84, 1);
+            Check(FlatHarvestResources.Of(village.WorkWorld).CityStock(city.Id).Grain == 24, "A farming village did not supply its parent city");
+            var jumped = FieldFixture(offCenter: true);
+            var staggered = FieldFixture(offCenter: true);
+            jumped.AdvanceTo(12000, 1);
+            for (double day = .75; day <= 12000; day += .75) staggered.AdvanceTo(day, 1);
+            Check(FlatHarvestResources.Of(jumped.WorkWorld).Camp.Grain == 12000 &&
+                FlatHarvestResources.Of(staggered.WorkWorld).Camp.Grain == 12000 &&
+                jumped.Beds.Select(b => b.SownDay).SequenceEqual(staggered.Beds.Select(b => b.SownDay)),
+                "Batch boundaries changed accumulated crops");
+            var capped = FieldFixture();
+            var filled = FlatHarvestResources.Of(capped.WorkWorld);
+            filled.Camp.Grain = int.MaxValue - 9;
+            capped.AdvanceTo(48, 1);
+            Check(filled.Camp.Grain == int.MaxValue && filled.CityStock(capped.CityId).Grain == 9 &&
+                filled.RealmStock(capped.RealmId).Grain == 9, "Large background harvest overflowed or broke warehouse totals");
+        }
+
+        static void CheckFieldHandoff(TownAstarNavigation nav)
+        {
+            var town = FieldFixture();
+            var stock = FlatHarvestResources.Of(town.WorkWorld).CityStock(town.CityId);
+            town.AdvanceTo(6, 1);
+            nav.BindTown(town);
+            try
+            {
+                town.AdvanceTo(30, 1);
+                Check(stock.Grain == 0 && town.Beds.All(b => b.Sown), "Background hands harvested from an active town");
+                var farmer = town.People[1];
+                farmer.Task = TownSettlement.Activity.Farm; farmer.Bed = 0;
+                farmer.WorkingAtSource = true; farmer.Remaining = 0;
+                nav.BeginResidentFrame(0);
+                town.Tick(.05f, 30, 1);
+                Check(stock.Grain == 0 && farmer.Carrying.Grain == 7 && !town.Beds[0].Sown, "Foreground harvest did not stay with its carrier");
+            }
+            finally { nav.UnbindTown(town); }
+            town.AdvanceTo(36, 1);
+            Check(stock.Grain == 17 && town.People.Length == 0, "The background collected the carrier's grain a second time");
+            town.RestoreWork(town.CaptureWork());
+            nav.BindTown(town);
+            try
+            {
+                var farmer = town.People[1];
+                Check(farmer.Carrying.Grain == 7, "Switching views or restoring lost carried grain");
+                farmer.Position = town.WarehouseDoor(farmer.Index);
+                for (int i = 0; i < 50 && farmer.Carrying.Grain > 0; i++)
+                {
+                    nav.BeginResidentFrame(2);
+                    town.Tick(.1f, 36, 1);
+                }
+                Check(stock.Grain == 24 && farmer.Carrying.IsEmpty, "The returning carrier did not unload exactly once");
+            }
+            finally { nav.UnbindTown(town); }
         }
 
         static void CheckGuardRecords(TownAstarNavigation nav)
@@ -105,9 +238,9 @@ namespace Orbis.Flat
             nav.BindTown(town);
             var person = town.People[0];
             Check(person.Name == "旧城木匠" && person.GuardRole == TownGuardRole.Civilian, "V2 civilian migration");
-            Check(!town.AssignGuard(0, TownGuardRole.Artillery) && !town.AssignGuard(0, TownGuardRole.Cavalry),
-                "An unresearched arm was available");
-            Check(town.AssignGuard(0, TownGuardRole.Archer), "Cannot assign a resident to the watch");
+            Check(!town.AssignGuard(0, TownGuardRole.Artillery) && !town.AssignGuard(0, TownGuardRole.Cavalry) &&
+                !town.AssignGuard(0, TownGuardRole.Archer), "A non-infantry arm was assigned to a gate shift");
+            Check(town.AssignGuard(0, TownGuardRole.Infantry), "Cannot assign a resident to the infantry watch");
             Check(!person.NightShift && town.ChangeWatchShift(0) && person.NightShift, "Cannot change the new guard's shift");
             Check(person.Trade == "木匠" && person.Carrying.Wood == 3 && person.Task == TownSettlement.Activity.Unload,
                 "Guard assignment lost the original trade or undelivered cargo");
@@ -118,25 +251,36 @@ namespace Orbis.Flat
             var loaded = new TownSettlement("已读", Vector2.zero, false);
             loaded.RestoreWork(payload);
             Check(loaded.CaptureWork().SequenceEqual(payload) && loaded.People.Length == 0 &&
-                loaded.FortificationTargetTier == 2 && loaded.CompletedFortificationTier == 1, "V3 guard and unfinished upgrade round trip");
+                loaded.FortificationTargetTier == 2 && loaded.CompletedFortificationTier == 1, "Infantry and unfinished upgrade round trip");
             foreach (int trim in new[] {1, 6, 13, payload.Length / 2})
             {
                 loaded.RestoreWork(payload.Take(payload.Length - trim).ToArray());
-                Check(loaded.CaptureWork().SequenceEqual(payload), "Truncated V3 partially mutated the town");
+                Check(loaded.CaptureWork().SequenceEqual(payload), "Truncated guard record partially mutated the town");
             }
             nav.BindTown(loaded);
-            Check(loaded.People[0].GuardRole == TownGuardRole.Archer && loaded.People[0].NightShift && loaded.AssignGuard(0, TownGuardRole.Civilian) &&
+            Check(loaded.People[0].GuardRole == TownGuardRole.Infantry && loaded.People[0].NightShift && loaded.AssignGuard(0, TownGuardRole.Civilian) &&
                 loaded.People[0].Name == person.Name && loaded.People[0].Trade == person.Trade &&
                 loaded.People[0].Carrying.Wood == 3, "Retiring the guard replaced the citizen or its cargo");
             nav.UnbindTown(loaded);
+            foreach (var oldRole in new[] { TownGuardRole.Archer, TownGuardRole.Cavalry, TownGuardRole.Artillery })
+            {
+                var veteran = new TownSettlement("旧城值班", Vector2.zero, false);
+                veteran.RestoreWork(LegacyTwo(oldRole));
+                nav.BindTown(veteran);
+                var worker = veteran.People[0];
+                Check(worker.Name == "旧城木匠" && worker.Age == 30 && worker.Carrying.Wood == 3 &&
+                    worker.GuardRole == TownGuardRole.Civilian && !worker.NightShift && veteran.GateClosed(1) &&
+                    veteran.Recruited(oldRole) == 0, "A V3 specialist watchman lost cargo or became a free field unit");
+                nav.UnbindTown(veteran);
+            }
         }
 
         // Independent shipped V2 record: one named worker carrying lumber and a completed wall.
-        static byte[] LegacyTwo()
+        static byte[] LegacyTwo(TownGuardRole? v3Watch = null)
         {
             using var stream = new MemoryStream();
             using var w = new BinaryWriter(stream);
-            w.Write(0x32574E54); w.Write(false); w.Write(true); w.Write(false); w.Write(20.5);
+            w.Write(v3Watch.HasValue ? 0x33574E54 : 0x32574E54); w.Write(false); w.Write(true); w.Write(false); w.Write(20.5);
             w.Write(1); w.Write(8);
             for (int i = 0; i < 8; i++) w.Write(i == 0 ? 1f : 0f);
             w.Write(3); for (int i = 0; i < 3; i++) w.Write(double.NaN);
@@ -145,7 +289,9 @@ namespace Orbis.Flat
             for (int k = 0; k < 8; k++) w.Write(0);
             w.Write(0f); w.Write(0f); w.Write(false);
             w.Write(3); for (int k = 0; k < 4; k++) w.Write(0);
+            if (v3Watch.HasValue) { w.Write((byte)v3Watch.Value); w.Write(true); w.Write((byte)0); }
             w.Write(true); w.Write(120f); w.Write((byte)2); w.Write(0d); w.Write(true);
+            if (v3Watch.HasValue) { w.Write((byte)0); w.Write((byte)1); w.Write(0f); }
             return stream.ToArray();
         }
 

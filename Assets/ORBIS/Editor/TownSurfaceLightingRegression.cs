@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using Orbis.Flat;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -17,6 +19,7 @@ namespace Orbis.Editor
             bool async = ShaderUtil.allowAsyncCompilation;
             ShaderUtil.allowAsyncCompilation = false;
             var material = new Material(Resources.Load<Shader>("ORBIS/CivilizationDemo/TownArchitecture"));
+            Material resident = null;
             var mesh = new Mesh();
             var target = RenderTexture.GetTemporary(16, 16, 24, RenderTextureFormat.ARGBFloat, RenderTextureReadWrite.Linear);
             var pixel = new Texture2D(1, 1, TextureFormat.RGBAFloat, false, true);
@@ -103,6 +106,60 @@ namespace Orbis.Editor
                       fullMoon < -.02f && Mathf.Abs(newMoon) < .015f && cartographic < -.05f))
                     throw new Exception("Town surface lighting mismatch | " + result);
                 Debug.Log("PASS town surface lighting | " + result);
+
+                // Put the same undyed linen pigment on a surveyed facade and on
+                // the Han RT skinning pass. Compare actual linear camera pixels.
+                var actor = HanTownVillager.Create(face.transform, 0);
+                resident = new Material(actor.GetComponent<MeshRenderer>().sharedMaterial);
+                actor.gameObject.SetActive(false);
+                resident.SetMatrix("_TownWorldToPlanet", Matrix4x4.identity);
+                resident.SetVector("_TownChartCenter", new Vector4(0,0,1,0));
+                resident.SetVector("_HanPose", new Vector4(0,0,1,0));
+                resident.SetVector("_HanLook", new Vector4(2,0,6,0));
+                var hemp = new Color32(154,146,127,255); // Pingmin's material row 6, base colour.
+                mesh.colors32 = new[] { hemp, hemp, hemp, hemp };
+                var swatch = new Vector4(0,6,6,0);
+                mesh.SetUVs(0, new List<Vector4> { swatch, swatch, swatch, swatch });
+                var probe = face.GetComponent<MeshRenderer>();
+                float worst = 0;
+                string worstCase = null;
+                void Compare(string label, Vector3 solar, Texture cloud, Vector4 lunar, float dayNight)
+                {
+                    foreach (var shaderMaterial in new[] { material, resident })
+                    {
+                        shaderMaterial.SetVector("_FlatSun", solar);
+                        shaderMaterial.SetVector("_OrbisMoon", lunar);
+                        shaderMaterial.SetVector("_OrbisNightParams", Vector4.one);
+                        shaderMaterial.SetVector("_OrbisMoonColor", Color.white);
+                        shaderMaterial.SetVector("_OrbisNightSkyColor", new Vector4(.04f,.055f,.08f,0));
+                        shaderMaterial.SetVector("_OrbisAirglowColor", Vector4.zero);
+                        shaderMaterial.SetFloat("_FlatDayNight", dayNight);
+                        shaderMaterial.SetFloat("_FlatAtmosphere", 1);
+                        shaderMaterial.SetFloat("_SkyReady", 1);
+                        shaderMaterial.SetFloat("_FlatCloudShadows", 1);
+                        shaderMaterial.SetTexture("_SkyTex", cloud);
+                    }
+                    foreach (var normal in new[] { Vector3.right, Vector3.left, Vector3.forward })
+                    {
+                        probe.sharedMaterial = material;
+                        Sample(normal);
+                        Color facade = pixel.GetPixel(0,0);
+                        probe.sharedMaterial = resident;
+                        Sample(normal);
+                        Color cloth = pixel.GetPixel(0,0);
+                        float delta = Mathf.Max(Mathf.Abs(cloth.r - facade.r), Mathf.Abs(cloth.g - facade.g),
+                            Mathf.Abs(cloth.b - facade.b)) / Mathf.Max(.0001f, facade.maxColorComponent);
+                        if (delta > worst) { worst = delta; worstCase = $"{label} {normal}: cloth={cloth.grayscale:F5}, facade={facade.grayscale:F5}"; }
+                    }
+                }
+                Compare("sunrise", rising, Texture2D.blackTexture, Vector4.zero, 1);
+                Compare("sunset", setting, Texture2D.blackTexture, Vector4.zero, 1);
+                Compare("overcast", rising, Texture2D.whiteTexture, Vector4.zero, 1);
+                Compare("moonlit", Vector3.back, Texture2D.blackTexture, new Vector4(setting.x,setting.y,setting.z,.12f), 1);
+                Compare("moonless", Vector3.back, Texture2D.blackTexture, Vector4.zero, 1);
+                Compare("map", rising, Texture2D.blackTexture, Vector4.zero, 0);
+                if (worst > .035f) throw new Exception($"Resident / facade lighting diverged by {worst:P2} | {worstCase}");
+                Debug.Log($"PASS resident / facade radiance | 18 comparisons, max relative RGB difference {worst:P2} | {worstCase}");
             }
             finally
             {
@@ -112,6 +169,7 @@ namespace Orbis.Editor
                 UnityEngine.Object.DestroyImmediate(pixel);
                 UnityEngine.Object.DestroyImmediate(mesh);
                 UnityEngine.Object.DestroyImmediate(material);
+                if (resident) UnityEngine.Object.DestroyImmediate(resident);
                 ShaderUtil.allowAsyncCompilation = async;
             }
         }

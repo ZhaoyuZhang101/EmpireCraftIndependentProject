@@ -1170,6 +1170,7 @@ public static partial class CorpsSystem
     }
 
     // 穿越降临带来的军(见 TransmigrantSystem.Land)：在落脚的城就地成军，按手动组建的军算(不按军制裁撤)，兵种直接给定
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     public static CorpsData RaiseLanding(Realm kingdom, City home, float people, CorpsArmSystem.Arm arm)
     {
         if (!Enabled || kingdom == null || home == null) return null;
@@ -1178,6 +1179,7 @@ public static partial class CorpsSystem
         corps.arm = (int)arm;
         return corps;
     }
+#endif
 
     // 事件编成的地方部队(见 TransmigrantSystem.Events)：按本国此刻该用的建制(或指定的建制，如团练成勇营)，不占手动组建的钱
     public static CorpsData RaiseStanding(Realm kingdom, City home, float people, string formation = null)
@@ -1243,6 +1245,7 @@ public static partial class CorpsSystem
         !Of(kingdom).Any(part => part.parent_id == corps.id);
 
     // 这支军能并进哪一支(没有为 null)
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     public static CorpsData MergeTarget(Realm kingdom, CorpsData corps)
     {
         if (!Enabled || kingdom?.Record == null || kingdom.IsGone() || !Mergeable(kingdom, corps)) return null;
@@ -1261,6 +1264,7 @@ public static partial class CorpsSystem
         }
         return best;
     }
+#endif
 
     public static CorpsData MergeManual(Realm kingdom, CorpsData corps)
     {
@@ -1309,6 +1313,7 @@ public static partial class CorpsSystem
         return ++data.corps_serial;
     }
 
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     private static CorpsData Raise(Realm kingdom, City home, int legions, float people, double now, bool militia = false,
         bool manual = false, string formation = null, long orderId = -1L)
     {
@@ -1327,6 +1332,7 @@ public static partial class CorpsSystem
         FormationSystem.Ensure(kingdom, corps);
         return corps;
     }
+#endif
 
     // 骑士团的军：在驻地城组建、补员、解散(见 PapacySystem.Orders)
     public static CorpsData RaiseOrderCorps(Realm host, City home, float people, long orderId)
@@ -1393,6 +1399,7 @@ public static partial class CorpsSystem
         return Mathf.Max(0f, corps.full - held);
     }
 
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     private static void Reinforce(Realm kingdom, CorpsData corps, float amount, City only = null)
     {
         // 缺额够一个人就至少补一个：以前按满编的成数算不到一人就不补，满编十几二十人的小军永远补不上(8/22 一挂好多年)
@@ -1443,8 +1450,10 @@ public static partial class CorpsSystem
         corps.strength += taken;
         if (taken > 0f) CityPopulationSystem.InvalidateHouseholdCaches();
     }
+#endif
 
     // 退伍：按来源还回人口
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     private static void Demobilize(Realm kingdom, CorpsData corps, float amount)
     {
         amount = Mathf.Min(amount, corps.strength);
@@ -1473,6 +1482,7 @@ public static partial class CorpsSystem
         corps.strength = Mathf.Max(0f, corps.strength - amount);
         CityPopulationSystem.InvalidateHouseholdCaches();
     }
+#endif
 
     // 能不能分出渡海先遣军：义军、骑士团的军、先遣军自己、已在船上的不分
     public static bool CanDetach(CorpsData corps) =>
@@ -1558,6 +1568,7 @@ public static partial class CorpsSystem
     // 残军合并(群友 2026-11-22 "要是能合并军团就好了")：同一军镇的两支军都在待命、站在同一块地上，合起来还装得进
     // 其中一支的满编，就并成一支(留兵多的那支的番号)。战时才并——平时多出来的军本来就解散。
     // 分着渡海先遣军的不并(先遣军要并回原军)
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     private static void MergeRemnants(Realm kingdom, List<CorpsData> group, Dictionary<long, float> awayByParent)
     {
         if (group == null || group.Count < 2) return;
@@ -1579,6 +1590,7 @@ public static partial class CorpsSystem
             }
         }
     }
+#endif
 
     public static void Disband(Realm kingdom, CorpsData corps)
     {
@@ -1624,6 +1636,7 @@ public static partial class CorpsSystem
     // 开启军团模式前征召的实体兵(一团一个)：超出守兵额的并入本国军团，实体并回人口
     private const int MaxAbsorbPerKingdom = 12;
 
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     private static void AbsorbLegacyLegions(Realm kingdom)
     {
         int absorbed = 0;
@@ -1659,6 +1672,7 @@ public static partial class CorpsSystem
             }
         }
     }
+#endif
 
     private static void AddContribution(this CorpsData corps, LegionPopulationContribution origin)
     {

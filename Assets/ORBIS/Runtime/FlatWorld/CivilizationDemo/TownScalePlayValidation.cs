@@ -3,6 +3,7 @@ using System;
 using System.Collections;
 using System.IO;
 using System.Linq;
+using EmpireCraft.Core;
 using Unity.Profiling;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -94,7 +95,11 @@ namespace Orbis.Flat
             var app = Object.FindFirstObjectByType<FlatWorldApp>();
             TownDevelopmentRegression.Run();
             TownDistrictLayoutRegression.Run();
-            Report("PASS daylight, V1/V2 migration, V3 guard/upgrade saves and surveyed district routes");
+            TownGroundRegression.Run();
+            TownStrollingRegression.Run();
+            TownMilitaryRegression.Run();
+            Report("PASS six legacy/zoned city and village layouts, courtyard materials at the doors, ground cache and construction reset");
+            Report("PASS daylight, V1–V3 migration, infantry and upgrade saves, surveyed district routes");
             camera = Camera.main;
             target = new RenderTexture(1280, 720, 24) { name = "Town Play Mode measurement" };
             target.Create(); camera.targetTexture = target;
@@ -133,7 +138,17 @@ namespace Orbis.Flat
                 Stage("measuring street-level Play Mode, census " + population);
                 var streetSample = Measure($"population={population} actors={count}", paths, cpu, 2);
                 while (streetSample.MoveNext()) yield return null;
-                if (population == 5000) Screenshot("street.png");
+                if (population == 5000)
+                {
+                    Screenshot("street.png");
+                    for (int shot = 0; shot < 16; shot++)
+                    {
+                        for (int frame = 0; frame < 12; frame++) yield return null;
+                        Screenshot($"walk-{shot:00}.png");
+                    }
+                    var lighting = CheckResidentDayNight(app, site, view);
+                    while (lighting.MoveNext()) yield return null;
+                }
                 nav.Focus(site.Location, app.CalendarDay);
                 while (layer.DetailView != null || paths.BoundTownCount != 0) yield return null;
                 yield return null;
@@ -159,6 +174,7 @@ namespace Orbis.Flat
             for (int i = 0; i < 30; i++) yield return null;
             Require(town.GateClosed(0), "South gate HUD action did not close the gate");
             Screenshot("walls.png");
+            CheckCourtyardImage(town, site, nav);
             Stage("changing census while a gate closes");
             var returning = CheckReturningResident(town, paths);
             while (returning.MoveNext()) yield return null;
@@ -168,10 +184,12 @@ namespace Orbis.Flat
             Stage("upgrading an occupied city and assigning its watch");
             var guardChecks = CheckWatchAndWalls(app, layer, town);
             while (guardChecks.MoveNext()) yield return null;
+            var recruitment = CheckPaidFieldTroops(app, layer, town);
+            while (recruitment.MoveNext()) yield return null;
             Stage("measuring a full street watch");
             foreach (var p in town.People)
             {
-                var role = (TownGuardRole)(1 + p.Index % 4);
+                var role = TownGuardRole.Infantry;
                 if (p.GuardRole != role) Require(town.AssignGuard(p.Index, role), "Full watch assignment failed");
                 if (p.NightShift) town.ChangeWatchShift(p.Index);
             }
@@ -183,7 +201,7 @@ namespace Orbis.Flat
             Require(town.People.All(p => p.AtPost) && town.People.Select(p => p.GuardPost).Distinct().Count() == town.People.Length,
                 "Full watch did not reach distinct stations");
             for (int i = 0; i < 24; i++) yield return null;
-            var watchSample = Measure("population=5000 tier=3 guards=12 (three of each arm)", paths, cpu, 2);
+            var watchSample = Measure($"population={site.Population} tier=3 infantry guards=12", paths, cpu, 2);
             while (watchSample.MoveNext()) yield return null;
             Screenshot("fortified-district.png");
             int frameLimit = Application.targetFrameRate, sync = QualitySettings.vSyncCount;
@@ -192,7 +210,7 @@ namespace Orbis.Flat
                 QualitySettings.vSyncCount = 0;
                 Application.targetFrameRate = -1;
                 for (int i = 0; i < 24; i++) yield return null;
-                var uncapped = Measure("uncapped population=5000 tier=3 guards=12", paths, cpu, 2);
+                var uncapped = Measure($"uncapped population={site.Population} tier=3 guards=12", paths, cpu, 2);
                 while (uncapped.MoveNext()) yield return null;
             }
             finally { Application.targetFrameRate = frameLimit; QualitySettings.vSyncCount = sync; }
@@ -234,6 +252,10 @@ namespace Orbis.Flat
             Stage("four-gate routing in cities and villages");
             TownFortificationRegression.Run();
             Report("PASS gate detours / full closure / reopening");
+            Stage("reloading the staffed field army and its supplying warehouse");
+            var savedArmy = TownFieldSaveRegression.Run(app, layer, site.Key);
+            while (savedArmy.MoveNext()) yield return null;
+            Report("PASS paired world.orbis and core.ecs reload, supplies, treasury, army strength, origins and street representative");
         }
 
         static IEnumerator Measure(string label, TownAstarNavigation paths, ProfilerRecorder cpu, int maxAllowedSearches)
@@ -336,22 +358,21 @@ namespace Orbis.Flat
             EmpireCraft.Core.TechnologySystem.TryYearlyScan();
             EmpireCraft.Core.TechnologySystem.ForceResearch(culture, "ironworking");
             EmpireCraft.Core.TechnologySystem.ForceResearch(culture, "gunpowder");
-            Require(town.CanEquip(TownGuardRole.Cavalry) && town.CanEquip(TownGuardRole.Artillery),
-                "Research did not unlock the district's cavalry or artillery for " + culture);
             for (int i = 0; i < 16; i++) yield return null;
-            foreach (var role in new[] { TownGuardRole.Infantry, TownGuardRole.Archer, TownGuardRole.Cavalry, TownGuardRole.Artillery })
+            foreach (var role in new[] { TownGuardRole.Archer, TownGuardRole.Cavalry, TownGuardRole.Artillery })
             {
-                Submit(root, "townGuard" + role);
-                if (resident.NightShift)
-                {
-                    for (int i = 0; i < 15; i++) yield return null;
-                    Submit(root, "townGuardShift");
-                }
-                for (int i = 0; i < 16; i++) yield return null;
-                var actor = view.Actors[resident.Index];
-                Require(resident.GuardRole == role && actor.GuardRole == role && actor.gameObject.activeInHierarchy &&
-                    view.Actors.Length == count && site.City.Warriors() == garrison, "Changing role created another actor, altered the garrison or failed to render " + role);
+                Require(root.Q<Button>("townGuard" + role) == null && !town.AssignGuard(resident.Index, role),
+                    "Research allowed a non-infantry gate shift");
             }
+            Submit(root, "townGuardInfantry");
+            if (resident.NightShift)
+            {
+                for (int i = 0; i < 15; i++) yield return null;
+                Submit(root, "townGuardShift");
+            }
+            for (int i = 0; i < 16; i++) yield return null;
+            Require(resident.GuardRole == TownGuardRole.Infantry && view.Actors[resident.Index].GuardRole == TownGuardRole.Infantry &&
+                view.Actors.Length == count && site.City.Warriors() == garrison, "Assigning a city watch shift changed army size or identity");
             // Reach the gate via the installed point graph, including the first trip to
             // the warehouse when the selected worker was in the middle of a delivery.
             for (int tick = 0; tick < 1800 && !resident.AtPost; tick++)
@@ -383,17 +404,212 @@ namespace Orbis.Flat
             for (int i = 0; i < 16; i++) yield return null;
             Require(resident.Name == identity && resident.Trade == trade && resident.GuardRole == TownGuardRole.Civilian &&
                 view.Actors[resident.Index].GuardRole == TownGuardRole.Civilian, "Retirement replaced the citizen or left military equipment");
-            Report("PASS tier 1→2→3 via HUD, previous wall and gate retained; all four arms equipped on one real citizen, stood watch outside the portal, then returned to work");
+            Report("PASS tier 1→2→3 via HUD, infantry-only gate watch, day/night shifts and civilian retirement");
         }
 
-        static void Screenshot(string filename)
+        static IEnumerator CheckPaidFieldTroops(FlatWorldApp app, TownCivilizationDemo layer, TownSettlement town)
+        {
+            Stage("recruiting cavalry and artillery from the city warehouse");
+            var city = town.Site.City;
+            var realm = city.Realm;
+            var root = app.GetComponentInChildren<UIDocument>().rootVisualElement;
+            var paths = layer.ResidentNavigation;
+            var stock = layer.Warehouse;
+            var culture = TechnologySystem.GetCultureOf(realm);
+            (int, int, int, int) Balance() => (realm.GetMoney(), stock.Grain, stock.Wood, stock.Pelts);
+            // Stock a real city in the transient test world through the normal delivery ledger.
+            realm.AddMoney(200, TreasuryCategory.Military);
+            CityPopulationSystem.AddBackground(city, SocialClass.Peasant, culture, "human", default, 32);
+            FlatHarvestResources.StoreCargo(app.World, realm.Id, city.Id, new TownCargo { Grain = 30, Wood = 24, Pelts = 5 });
+            Require(stock != null, "Focused city warehouse missing");
+            layer.TogglePause();
+            bool previousPause = app.SetFieldSaveTestPause(true);
+            try
+            {
+                foreach (var role in new[] { TownGuardRole.Cavalry, TownGuardRole.Artillery })
+                {
+                    Submit(root, "townRecruitMenu");
+                    int initialCount = town.Recruited(role);
+                    int funds = realm.GetMoney(), grain = stock.Grain, wood = stock.Wood, pelts = stock.Pelts;
+                    // Remove just the city's wood. Balances at other cities and in the national total cannot pay for this one.
+                    try
+                    {
+                        stock.Wood = 0;
+                        for (int i = 0; i < 14; i++) yield return null;
+                        var disabled = root.Q<Button>("townRecruit" + role);
+                        Require(disabled != null && disabled.resolvedStyle.display != DisplayStyle.None && !disabled.enabledInHierarchy &&
+                            !town.Recruit(role) && stock.Grain == grain && stock.Pelts == pelts &&
+                            realm.GetMoney() == funds && town.Recruited(role) == initialCount,
+                            "Unfunded field recruitment spent resources or raised troops: " + role);
+                    }
+                    finally { stock.Wood = wood; }
+                    for (int i = 0; i < 14; i++) yield return null;
+                    var quote = town.RecruitmentQuote(role);
+                    Require(quote.CanRecruit, "Funded recruitment unavailable: " + role + " | " + quote.Reason);
+                    funds = realm.GetMoney(); grain = stock.Grain; wood = stock.Wood; pelts = stock.Pelts;
+                    Submit(root, "townRecruit" + role);
+                    Require(town.Recruited(role) == initialCount + 1 && realm.GetMoney() == funds - quote.Gold &&
+                        stock.Grain == grain - quote.Grain && stock.Wood == wood - quote.Wood && stock.Pelts == pelts - quote.Pelts,
+                        "HUD recruit did not debit the quoted cost once and muster exactly one " + role);
+                    var view = layer.DetailView;
+                    var person = town.People.First(p =>
+                    {
+                        if (p.HiddenInside || p.GuardRole != TownGuardRole.Civilian) return false;
+                        var actor = view.Actors[p.Index];
+                        var pixel = camera.WorldToScreenPoint(actor.transform.TransformPoint(actor.LocalModelBounds.center));
+                        return camera.pixelRect.Contains(pixel) && view.Hit(camera,pixel) == p.Index && layer.Pick(pixel);
+                    });
+                    for (int i = 0; i < 14; i++) yield return null;
+                    var beforeAssignment = Balance();
+                    Submit(root, "townField" + role);
+                    Require(person.GuardRole == role && !town.ChangeWatchShift(person.Index) && !town.AssignGuard(person.Index,role),
+                        "A field representative acquired a gate shift");
+                    Require(Balance() == beforeAssignment && town.Recruited(role) == initialCount + 1,
+                        "Equipping an already funded field representative changed its muster or receipts");
+                    for (int i = 0; i < 1700 && !person.WorkingAtSource; i++)
+                    {
+                        paths.BeginResidentFrame(2);
+                        town.Tick(.05f, app.CalendarDay, 1);
+                    }
+                    Require(person.Task == TownSettlement.Activity.Muster && person.WorkingAtSource && !person.AtPost &&
+                        town.TryGetStrollArea(person.Destination, out var court) && court.Contains(person.Position),
+                        "Paid field unit did not assemble in the town yard");
+                    for (int i = 0; i < 16; i++) yield return null;
+                    Require(view.Actors[person.Index].GuardRole == role, "Assembled unit lacks its rendered equipment");
+                    // Other workers may have delivered wood or grain during the walk to the yard.
+                    var beforeRelease = Balance();
+                    Submit(root, "townGuardCivilian");
+                    Require(person.GuardRole == TownGuardRole.Civilian && town.Recruited(role) == initialCount + 1 && Balance() == beforeRelease,
+                        "Changing the representative paid twice or erased an enlisted unit");
+                    for (int i = 0; i < 14; i++) yield return null;
+                    Report($"PASS {role}: shortage blocked, one field soldier raised for silver {quote.Gold}, grain {quote.Grain}, wood {quote.Wood}, pelts {quote.Pelts}; assembled in courtyard and kept army slot after street role release");
+                }
+            }
+            finally { layer.TogglePause(); app.SetFieldSaveTestPause(previousPause); }
+        }
+
+        static void CheckCourtyardImage(TownSettlement town, TownSite site, FlatScrollNavigator nav)
+        {
+            var layout = TownDemoView.GroundLayout(site.Village, town.LayoutPlan);
+            var mask = nav.TownPavingMask;
+            Require(mask, "City camera has no active courtyard map");
+            if (Environment.GetCommandLineArgs().Contains("-requireSurfaceCache"))
+            {
+                var source = AssetDatabase.LoadAssetAtPath<Shader>("Assets/ORBIS/Resources/ORBIS/FlatWorld/LocalSurface.shader");
+                Require(!nav.UsingShaderPreview && nav.SurfaceMaterial.shader != source,
+                    "The street camera did not use the precompiled terrain shader");
+                Report("PASS street camera uses the shipped D3D11 terrain shader");
+            }
+            camera.Render();
+            var initial = Capture(null, true);
+            Color32[] without;
+            try
+            {
+                nav.SetTownFootprint(site.Location, site.Scale, layout);
+                camera.Render();
+                without = Capture("courtyards-off.png", true);
+            }
+            finally { nav.SetTownFootprint(site.Location, site.Scale, layout, mask); }
+            camera.Render();
+            var withPaving = Capture("courtyards-on.png", true);
+            int probes = 0, changed = 0, outside = 0, stable = 0;
+            void Probe(Vector2 point, bool inside)
+            {
+                if (!nav.TryTownSurface(site.Offset(point), out var ground, out _)) return;
+                var at = camera.WorldToViewportPoint(ground);
+                if (at.z <= 0 || at.x < .01f || at.x > .99f || at.y < .01f || at.y > .99f) return;
+                int x = Mathf.FloorToInt(at.x * target.width), y = Mathf.FloorToInt(at.y * target.height);
+                int total = 0, restored = 0;
+                for (int dy = -2; dy <= 2; dy++)
+                for (int dx = -2; dx <= 2; dx++)
+                {
+                    int index = x + dx + (y + dy) * target.width;
+                    var a = without[index]; var b = withPaving[index];
+                    total += Math.Abs(b.r-a.r) + Math.Abs(b.g-a.g) + Math.Abs(b.b-a.b);
+                    var before = initial[index];
+                    restored += Math.Abs(before.r-b.r) + Math.Abs(before.g-b.g) + Math.Abs(before.b-b.b);
+                }
+                if (inside) { probes++; if (total > 25 * 12 && restored < 25 * 6) changed++; }
+                else { outside++; if (total < 25 * 6) stable++; }
+            }
+            for (int i = 0; i < town.Completed; i++)
+            {
+                if (!town.TryGetStrollArea(i, out var court)) continue;
+                Probe(court.center, true);
+                Probe(court.center + Vector2.right * court.width * .27f, true);
+            }
+            for (int sign = -1; sign <= 1; sign += 2)
+            for (int i = -1; i <= 1; i++)
+            {
+                Probe(new Vector2(layout.x * .55f * i, sign * (layout.y + 1.5f)), false);
+                Probe(new Vector2(sign * (layout.x + 1.5f), layout.y * .55f * i), false);
+            }
+            Require(changed >= 2 && changed * 2 >= probes && outside >= 2 && stable * 4 >= outside * 3,
+                $"Courtyard pixel comparison failed: {changed}/{probes} changed, {stable}/{outside} outside controls steady");
+            Report($"PASS same-frame paving toggle: {changed}/{probes} resident destinations changed on camera, {stable}/{outside} outside controls steady");
+        }
+
+        // Change only the solar clock on the real street camera. Hiding the
+        // visible residents for a second render isolates their pixels and the
+        // street immediately behind them, including cropped or partly hidden people.
+        static IEnumerator CheckResidentDayNight(FlatWorldApp app, TownSite site, TownDemoView view)
+        {
+            Stage("comparing a street resident and the ground through the solar cycle");
+            bool previousPause = app.SetFieldSaveTestPause(true);
+            double savedDay = app.World.Day;
+            var bodies = view.Actors.Select(a => a.GetComponent<MeshRenderer>()).Where(r => r.enabled).ToArray();
+            float dayActor = 0, dayGround = 0;
+            try
+            {
+                foreach (var (hour, name) in new[] { (12, "noon"), (17, "evening"), (0, "night") })
+                {
+                    app.World.Day = Math.Floor(savedDay) + hour / 24.0 - site.Location.Longitude / (2 * Math.PI);
+                    for (int i = 0; i < 10; i++) yield return null;
+                    camera.Render();
+                    var on = Capture("lighting-" + name + ".png", true);
+                    foreach (var body in bodies) body.enabled = false;
+                    camera.Render();
+                    var off = Capture(null, true);
+                    foreach (var body in bodies) body.enabled = true;
+                    int count = 0;
+                    float personLight = 0, groundLight = 0;
+                    for (int p = 0; p < on.Length; p++)
+                    {
+                        var a = on[p];
+                        var b = off[p];
+                        if (Math.Abs(a.r-b.r) + Math.Abs(a.g-b.g) + Math.Abs(a.b-b.b) < 10) continue;
+                        personLight += .2126f * a.r + .7152f * a.g + .0722f * a.b;
+                        groundLight += .2126f * b.r + .7152f * b.g + .0722f * b.b;
+                        count++;
+                    }
+                    Require(count >= 50 && count < on.Length / 10, $"Unexpected resident silhouette coverage at {name}: {count}");
+                    personLight /= count;
+                    groundLight /= count;
+                    Report($"{name} | resident={personLight:F1} street={groundLight:F1} on screen (0–255), {count} silhouette pixels");
+                    if (hour == 12) { dayActor = personLight; dayGround = groundLight; }
+                    if (hour == 0) Require(personLight < .85f * dayActor && groundLight < .85f * dayGround,
+                        "The resident or the street missed the night exposure");
+                }
+            }
+            finally
+            {
+                foreach (var body in bodies) if (body) body.enabled = true;
+                app.World.Day = savedDay;
+                app.SetFieldSaveTestPause(previousPause);
+            }
+        }
+
+        static void Screenshot(string filename) => Capture(filename, false);
+
+        static Color32[] Capture(string filename, bool readPixels)
         {
             var old = RenderTexture.active; RenderTexture.active = target;
             var pixels = new Texture2D(target.width, target.height, TextureFormat.RGB24, false);
             try
             {
                 pixels.ReadPixels(new Rect(0, 0, target.width, target.height), 0, 0);
-                File.WriteAllBytes(Path.Combine(Folder, filename), pixels.EncodeToPNG());
+                if (filename != null) File.WriteAllBytes(Path.Combine(Folder, filename), pixels.EncodeToPNG());
+                return readPixels ? pixels.GetPixels32() : null;
             }
             finally { RenderTexture.active = old; Object.Destroy(pixels); }
         }

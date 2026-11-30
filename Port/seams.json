@@ -55,7 +55,12 @@
   "TransmigrantSystem": [
     "EnsureBases"
   ],
-  "CorpsSystem": [],
+  "CorpsSystem": [
+    "Raise", "RaiseLanding", "Reinforce", "Demobilize", "MergeTarget", "MergeRemnants", "AbsorbLegacyLegions"
+  ],
+  "CorpsArmSystem": [
+    "Of", "CanRefit", "RefitCost", "Refit"
+  ],
   "StateSettlementSystem": [
     "ModeChanged"
   ],

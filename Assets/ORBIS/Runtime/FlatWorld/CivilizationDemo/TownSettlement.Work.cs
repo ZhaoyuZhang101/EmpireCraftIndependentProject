@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using EmpireCraft.Core;
 using Orbis.Planet;
 using UnityEngine;
 
@@ -29,6 +30,8 @@ namespace Orbis.Flat
         }
 
         internal const int CropDays = 18;
+        // Unseen field hands visit the same beds every sixth day, at local noon.
+        const int FieldShiftDays = 6;
         internal const float GatheringRadius = 42f;
         internal readonly bool Village;
         internal CropBed[] Beds { get; private set; }
@@ -97,13 +100,65 @@ namespace Orbis.Flat
             return false;
         }
 
+        bool HasFieldWorkers() => Site?.City?.Alive == true && Site.City.PopulationCount() > 0 &&
+            Site.Scale > 0 && Land.KindOf(WorkWorld, Site.Tile).CanBeFarm &&
+            (!Village || LivelihoodSystem.Of(Site.Rural) == LivelihoodSystem.Farm);
+
+        static int GrainPerBed(int index, float harvestFactor) =>
+            (int)Math.Floor((7 + index) * harvestFactor + .5f);
+
+        void DeliverCargo(TownCargo cargo)
+        {
+            if (WorkWorld == null) return;
+            // Conquest can change the receiver before the next site-catalog refresh.
+            var city = Site?.City?.World?.CityAt(Site.Tile);
+            int realmId = city?.Realm?.Id ?? RealmId, cityId = city?.Id ?? CityId;
+            if (cargo.Grain > 0)
+            {
+                var stores = FlatHarvestResources.Of(WorkWorld);
+                int fullest = Math.Max(stores.Camp.Grain, Math.Max(stores.RealmStock(realmId).Grain, stores.CityStock(cityId).Grain));
+                cargo.Grain = Math.Min(cargo.Grain, int.MaxValue - fullest);
+            }
+            FlatHarvestResources.StoreCargo(WorkWorld, realmId, cityId, cargo);
+        }
+
+        void AdvanceBackgroundFields(double from, double until)
+        {
+            if (navigation != null) return;
+            // At a surveyed bank the longitude is often fractional. Fix local noon
+            // to 1/65536 day so the same shift stays exact throughout the saved calendar.
+            double noon = Math.Round((.5 - Site.Location.Longitude / (2 * Math.PI)) * 65536) / 65536;
+            double phase = noon + FMath.Hash(unchecked((uint)Site.Key)) % FieldShiftDays;
+            double first = phase + (Math.Floor((from - phase) / FieldShiftDays) + 1) * FieldShiftDays;
+            if (first > until || !HasFieldWorkers()) return;
+            int bedsWorked = Math.Min(Beds.Length, Site.City.PopulationCount());
+            int grain = 0;
+            float factor = DisasterSystem.HarvestFactor(Site.City);
+            // A cut frees the bed. It is next sown one shift later, so even a long
+            // calendar jump takes one calculation per bed, independently of frame count.
+            const int cycleDays = CropDays + FieldShiftDays;
+            for (int i = 0; i < bedsWorked; i++)
+            {
+                var bed = Beds[i];
+                if (!bed.Sown) bed.SownDay = first;
+                double harvest = first + Math.Max(0, Math.Ceiling((bed.SownDay + CropDays - first) / FieldShiftDays)) * FieldShiftDays;
+                if (harvest > until) continue;
+                int cuts = 1 + (int)Math.Floor((until - harvest) / cycleDays);
+                grain += cuts * GrainPerBed(i, factor);
+                double nextSowing = harvest + (cuts - 1d) * cycleDays + FieldShiftDays;
+                bed.SownDay = nextSowing <= until ? nextSowing : double.NaN;
+            }
+            if (grain > 0) DeliverCargo(new TownCargo { Grain = grain });
+        }
+
         bool StartFarm(Resident person)
         {
+            if (!HasFieldWorkers()) return false;
             for (int j = 0; j < Beds.Length; j++)
             {
                 int i = (j + person.Index + person.JobCycle) % Beds.Length;
                 var bed = Beds[i];
-                if (ReservedBed(person, i) || bed.Sown && bed.Growth(GameDay) < 1) continue;
+                if (ReservedBed(person, i) || bed.Sown && GameDay < bed.SownDay + CropDays) continue;
                 if (!StartTrip(person, Activity.Farm, FieldDoor(bed), bed.Sown ? 2.4f : 1.85f)) continue;
                 person.Bed = i;
                 return true;
@@ -208,11 +263,20 @@ namespace Orbis.Flat
         {
             if (!person.Carrying.IsEmpty) { ChangeWork(person, Activity.Unload); return; }
             if (navigation == null || !navigation.CanRequestResidentPath) return;
+            int cycle = person.JobCycle++;
+            // Stagger daytime breaks across the working crew. The resident on an active building
+            // shift continues deliveries while other representatives are available for a walk.
+            if ((person.Index+cycle)%5 == 2 && (Current == null || person.Index%3 != 0 || People.Length < 3))
+            {
+                person.VisitOffset = 0;
+                ChangeWork(person,Activity.Visit);
+                return;
+            }
             // Keep an active building crew. Other residents alternate real food and
             // material jobs, returning to construction whenever no source is reachable.
             if (Site != null && (Current == null || person.Index % 3 != 0))
             {
-                int first = (person.Index + person.JobCycle++) % 4;
+                int first = (person.Index + cycle) % 4;
                 for (int i = 0; i < 4; i++)
                 {
                     if (!navigation.CanRequestResidentPath) return;
@@ -226,7 +290,52 @@ namespace Orbis.Flat
                 }
             }
             if (Current != null) person.Destination = Completed;
+            person.VisitOffset = 0;
             ChangeWork(person, Current == null ? Activity.Visit : Activity.Deliver);
+        }
+
+        void Stroll(Resident person, float dt)
+        {
+            if (person.HasGoal)
+            {
+                if (!Travel(person,person.RouteGoal,dt)) return;
+                person.Walking = false;
+                ChangeWork(person,Activity.Rest);
+                person.Visits++;
+                person.VisitOffset = 0;
+                person.Remaining = 2f + ((person.Index+person.Visits)%4)*.65f;
+                return;
+            }
+            person.RouteRetry -= dt;
+            if (person.RouteRetry > 0 || navigation == null || !navigation.CanRequestResidentPath) return;
+            // Sample three different points per courtyard before giving up. One unsuccessful
+            // route draws at most one A* request per tick, even with sealed gates or wet ground.
+            while (person.VisitOffset < Completed*3)
+            {
+                int attempt = person.VisitOffset++;
+                int lot = (person.Index + person.Visits + attempt)%Completed;
+                if (!TryGetStrollArea(lot,out var yard)) continue;
+                int point = (person.Index*2 + person.Visits*4 + (attempt/Completed)*5)%9;
+                var goal = new Vector2(Mathf.Lerp(yard.xMin,yard.xMax,(point%3+.5f)/3f),
+                    Mathf.Lerp(yard.yMin,yard.yMax,(point/3+.5f)/3f));
+                if (StartTrip(person,Activity.Visit,goal,0)) person.Destination = lot;
+                else person.RouteRetry = .42f + person.Index*.03f;
+                return;
+            }
+            person.VisitOffset = 0;
+            ChangeWork(person,Activity.Collect);
+            person.Remaining = 1.2f;
+        }
+
+        string StrollPlace(int lot)
+        {
+            var building = Lots[lot];
+            return building.Kind switch
+            {
+                TownBuildingKind.Hall or TownBuildingKind.Market => building.Name+"广场",
+                TownBuildingKind.Cottage or TownBuildingKind.Workshop => building.Name+"院落",
+                _ => building.Name+"前场"
+            };
         }
 
         void FinishProduction(Resident person)
@@ -235,11 +344,14 @@ namespace Orbis.Flat
             if (person.Task == Activity.Farm)
             {
                 var bed = Beds[person.Bed];
-                if (!bed.Sown) bed.SownDay = GameDay;
-                else if (bed.Growth(GameDay) >= 1)
+                if (HasFieldWorkers())
                 {
-                    cargo.Grain = 7 + person.Bed;
-                    bed.SownDay = double.NaN;
+                    if (!bed.Sown) bed.SownDay = GameDay;
+                    else if (GameDay >= bed.SownDay + CropDays)
+                    {
+                        cargo.Grain = GrainPerBed(person.Bed, DisasterSystem.HarvestFactor(Site.City));
+                        bed.SownDay = double.NaN;
+                    }
                 }
             }
             else if (person.Task == Activity.Hunt)
@@ -298,7 +410,7 @@ namespace Orbis.Flat
         {
             if (person.Carrying.IsEmpty) { ChangeWork(person, Activity.Collect); return; }
             if (!Travel(person, WarehouseDoor(person.Index), dt)) return;
-            FlatHarvestResources.StoreCargo(WorkWorld, RealmId, CityId, person.Carrying);
+            DeliverCargo(person.Carrying);
             person.Carrying = default;
             person.Loads++;
             ChangeWork(person, Activity.Collect);

@@ -13,6 +13,7 @@ namespace Orbis.Flat
         public readonly string Name, Realm;
         public readonly string Family, ArchitectureFamily;
         internal readonly City City;
+        internal readonly RuralSettlement Rural;
         // Rural places have no independent census in the empire simulation.
         internal int Population => Village ? 0 : Math.Max(0, City?.PopulationCount() ?? 0);
         public readonly bool Village;
@@ -22,10 +23,10 @@ namespace Orbis.Flat
 
         internal TownSite(int key, int tile, string name, string realm, bool village, float strength,
             SettlementGround.Footing ground, City city = null, string family = null, string architecture = null,
-            PlanetLocation? unsurveyed = null)
+            PlanetLocation? unsurveyed = null, RuralSettlement rural = null)
         {
             Key = key; Tile = tile; Name = name; Realm = realm; Village = village; Strength = strength;
-            City = city; Family = family; ArchitectureFamily = architecture;
+            City = city; Rural = rural; Family = family; ArchitectureFamily = architecture;
             RiverScore = ground.RiverScore; Scale = ground.Scale;
             Location = unsurveyed ?? new PlanetLocation(ground.Longitude, ground.Latitude);
             chart = new PlanetLocalProjection(Location);
@@ -154,13 +155,14 @@ namespace Orbis.Flat
             name = string.IsNullOrWhiteSpace(name) ? (village ? "村落" : "城邑") : name;
             string family = Names.PeopleOf(city);
             string architecture = ArchitectureFor(city, rural, family);
-            if (!records.TryGetValue(key, out var site) || !site.Matches(tile, name, realm, strength, ground, city, family, architecture))
+            if (!records.TryGetValue(key, out var site) || site.Rural != rural ||
+                !site.Matches(tile, name, realm, strength, ground, city, family, architecture))
             {
                 // Ledgers exist even where an island has no surveyed dry space for a
                 // 3D district. Such seats use their tile's sun and have no map objects.
                 PlanetLocation? unsurveyed = cached.HasValue ? (PlanetLocation?)null :
                     PlanetCoordinateSystem.FromMapUV((tile % core.Width + .5) / core.Width, (tile / core.Width + .5) / core.Height);
-                site = new TownSite(key, tile, name, realm, village, strength, ground, city, family, architecture, unsurveyed);
+                site = new TownSite(key, tile, name, realm, village, strength, ground, city, family, architecture, unsurveyed, rural);
                 records[key] = site;
             }
             activeKeys.Add(key);

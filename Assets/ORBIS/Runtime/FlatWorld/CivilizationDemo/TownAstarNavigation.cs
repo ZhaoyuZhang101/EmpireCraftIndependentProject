@@ -268,6 +268,13 @@ namespace Orbis.Flat
         internal bool CanWorkAt(TownSettlement town, Vector2 stance, Vector2 source) =>
             districts.TryGetValue(town, out var district) && Clear(district, stance, source);
 
+        internal bool CanFormUp(TownSettlement town,Rect footing)
+        {
+            if (!districts.TryGetValue(town,out var district)) return false;
+            foreach (var obstacle in district.Footprints) if (footing.Overlaps(obstacle)) return false;
+            return town.FortificationLayout.ClearOfPerimeter(footing) && town.DryWorkSegment(footing.min,footing.max);
+        }
+
         static PointNode AccessNode(District district, Vector2 position, uint? area = null)
         {
             int x = Mathf.RoundToInt(position.x / Cell) + HalfX, z = Mathf.RoundToInt(position.y / Cell) + HalfZ;

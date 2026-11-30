@@ -8,20 +8,23 @@ namespace Orbis.Flat
     {
         internal const int RegionalTilePixels = 64, RegionalColumns = 16, RegionalBankRows = 16;
         internal const float RegionalTileMetres = 9, RegionalHeightMetres = 5;
-        static readonly Mesh[] regionalRoofs = new Mesh[CultureCount * Kinds];
+        static readonly Mesh[] regionalRoofs = new Mesh[Prototypes];
         static readonly int roofRadial = Shader.PropertyToID("_RoofRadial");
         static readonly int modelFraction = Shader.PropertyToID("_RegionalModelFraction");
         static Material roofMaterial;
 
         // The 64-pixel tiles depict a nine-metre square centred on the compact mesh pivot.
         // The lower atlas half contains colour and coverage, the upper half normals and coverage-weighted mesh heights.
-        internal static int RegionalTileIndex(TownBuildingKind kind, string family)
-            => (int)StyleOf(family) * Kinds + KindIndex(kind);
+        internal static int RegionalTileIndex(TownBuildingKind kind, string family, int houseVariant = 0)
+            => PrototypeIndex(StyleOf(family), kind, houseVariant);
 
         internal static GameObject RegionalRoof(Transform parent, TownBuildingKind kind, PlanetLocation location)
             => RegionalRoof(parent, kind, location, "Huaxia");
 
         public static GameObject RegionalRoof(Transform parent, TownBuildingKind kind, PlanetLocation location, string family)
+            => RegionalRoof(parent, kind, location, family, 0);
+
+        public static GameObject RegionalRoof(Transform parent, TownBuildingKind kind, PlanetLocation location, string family, int houseVariant)
         {
             if (!roofMaterial)
             {
@@ -33,7 +36,7 @@ namespace Orbis.Flat
                 roofMaterial.SetTexture("_RoofAtlas", atlas);
                 ApplyMapLighting(roofMaterial);
             }
-            int index = RegionalTileIndex(kind, family);
+            int index = RegionalTileIndex(kind, family, houseVariant);
             // Conservative ceilings for the baked compact models, in local metres.
             float maxHeight = kind == TownBuildingKind.Hall || kind == TownBuildingKind.Watchtower ? RegionalHeightMetres : 3.75f;
             if (!regionalRoofs[index])
@@ -41,7 +44,8 @@ namespace Orbis.Flat
                 Vector2 span = new Vector2(1f / RegionalColumns, .5f / RegionalBankRows);
                 Vector2 tile = new Vector2(index % RegionalColumns * span.x, index / RegionalColumns * span.y);
                 const float half = RegionalTileMetres * .5f, height = .06f;
-                var mesh = new Mesh { name = StyleOf(family) + " " + kind + " regional plan", hideFlags = HideFlags.DontSaveInEditor | HideFlags.DontSaveInBuild };
+                string form = kind == TownBuildingKind.Cottage && houseVariant > 0 ? " " + (char)('A' + houseVariant) : "";
+                var mesh = new Mesh { name = StyleOf(family) + " " + kind + form + " regional plan", hideFlags = HideFlags.DontSaveInEditor | HideFlags.DontSaveInBuild };
                 mesh.vertices = new[] { new Vector3(-half, height, -half), new Vector3(-half, height, half),
                     new Vector3(half, height, half), new Vector3(half, height, -half) };
                 mesh.uv = new[] { tile, tile + new Vector2(0, span.y), tile + span, tile + new Vector2(span.x, 0) };

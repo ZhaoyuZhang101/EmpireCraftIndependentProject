@@ -147,8 +147,7 @@ namespace Orbis.Flat
         static bool EquipmentInDoorway(Resident person, Vector2 offset, TownFortifications.Section gate)
         {
             // Authored metre envelopes over every animation, relative to the same pivot and yaw as the resident renderer.
-            var footprint = person.GuardRole == TownGuardRole.Cavalry ?
-                Rect.MinMaxRect(-.405f,-1.005f,.405f,1.025f) : Rect.MinMaxRect(-.375f,-.415f,.855f,1.535f);
+            var footprint = MilitaryFootprint(person.GuardRole);
             var forward = person.Facing.sqrMagnitude > .0001f ? person.Facing.normalized : Vector2.up;
             var right = new Vector2(forward.y,-forward.x);
             var body = footprint.size*.5f;

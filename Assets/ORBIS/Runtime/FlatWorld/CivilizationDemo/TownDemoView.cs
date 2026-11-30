@@ -12,6 +12,7 @@ namespace Orbis.Flat
             public Transform Root;
             public PlanetLocation Location;
             public Vector3 Radial;
+            public int HouseVariant;
             public TownBuildingShadows.Caster BuildingShadow, ScaffoldShadow;
             public GameObject Regional, Compact, Detailed, Scaffold;
             public float LastProgress = -1, LastBlend = -1, LastScale = -1;
@@ -28,6 +29,7 @@ namespace Orbis.Flat
         readonly float tilesPerMetre;
         readonly TownMapRoad[] streets;
         readonly TownFortificationView fortifications;
+        TownBuildingShadows.Caster[] residentShadows;
         Transform people;
         TownWorksiteView worksite;
         Matrix4x4 lastFrame;
@@ -59,13 +61,15 @@ namespace Orbis.Flat
                 streets[i].SetDistrict(street.Use);
             }
             plots = new Plot[state.Lots.Length];
+            int nextCottage = 0;
             for (int i = 0; i < plots.Length; i++)
             {
                 var lot = state.Lots[i];
                 var holder = Child(Root, lot.Name);
                 var location = site.Offset(lot.Position);
                 var up = PlanetCoordinateSystem.SurfaceNormal(location);
-                plots[i] = new Plot { Root = holder, Location = location, Radial = new Vector3((float)up.X, (float)up.Y, (float)up.Z) };
+                plots[i] = new Plot { Root = holder, Location = location, Radial = new Vector3((float)up.X, (float)up.Y, (float)up.Z),
+                    HouseVariant = lot.Kind == TownBuildingKind.Cottage ? TownArchitecture.HouseVariant(site.Key, nextCottage++) : 0 };
             }
         }
 
@@ -105,9 +109,10 @@ namespace Orbis.Flat
         {
             people = Child(Root, "居民");
             Actors = new HanTownVillager[Town.People.Length];
+            residentShadows = new TownBuildingShadows.Caster[Actors.Length];
             for (int i = 0; i < Actors.Length; i++)
             {
-                Actors[i] = HanTownVillager.Create(people, i, Site.Family);
+                Actors[i] = HanTownVillager.Create(people, Town.People[i].Index, Site.Family, Site.Key);
                 Actors[i].gameObject.name = Town.People[i].Name;
             }
         }
@@ -120,7 +125,7 @@ namespace Orbis.Flat
                 people.gameObject.SetActive(false);
                 Object.Destroy(people.gameObject);
             }
-            people = null; Actors = null;
+            people = null; Actors = null; residentShadows = null;
             worksite?.Dispose(); worksite = null;
         }
 
@@ -159,18 +164,18 @@ namespace Orbis.Flat
                 float blend = detailed || lot.Progress < 1 ? 1 : compactBlend;
                 if (blend < 1 && !plot.Regional)
                 {
-                    plot.Regional = TownArchitecture.RegionalRoof(plot.Root, lot.Kind, plot.Location, Site.ArchitectureFamily);
+                    plot.Regional = TownArchitecture.RegionalRoof(plot.Root, lot.Kind, plot.Location, Site.ArchitectureFamily, plot.HouseVariant);
                     plot.LastBlend = plot.LastScale = -1;
                     if (!plot.Regional) blend = 1;
                 }
                 if (!detailed && blend > 0 && lot.Progress > 0 && !plot.Compact)
                 {
-                    plot.Compact = TownArchitecture.Building(plot.Root, lot.Kind, true, Site.ArchitectureFamily);
+                    plot.Compact = TownArchitecture.Building(plot.Root, lot.Kind, true, Site.ArchitectureFamily, plot.HouseVariant);
                     plot.LastBlend = plot.LastScale = plot.LastProgress = -1;
                 }
                 if (detailed && !plot.Detailed)
                 {
-                    plot.Detailed = TownArchitecture.Building(plot.Root, lot.Kind, false, Site.ArchitectureFamily);
+                    plot.Detailed = TownArchitecture.Building(plot.Root, lot.Kind, false, Site.ArchitectureFamily, plot.HouseVariant);
                     plot.LastProgress = -1;
                 }
                 if (detailed && i == Town.Completed && !plot.Scaffold)
@@ -211,11 +216,14 @@ namespace Orbis.Flat
                 var person = Town.People[i];
                 var actor = Actors[i];
                 if (person.HiddenInside) { Show(actor.gameObject, false); continue; }
-                if (!Place(actor.transform, nav, Site.Offset(person.Position), Site.Scale)) continue;
+                var location = Site.Offset(person.Position);
+                if (!Place(actor.transform, nav, location, Site.Scale)) continue;
                 if (actor.GuardRole != person.GuardRole) actor.SetGuardRole(person.GuardRole);
                 if (person.Facing.sqrMagnitude > .0001f)
                     actor.transform.rotation *= Quaternion.Euler(0, Mathf.Atan2(person.Facing.x, person.Facing.y) * Mathf.Rad2Deg, 0);
                 actor.SetMotion(running && person.Walking ? 1f : 0f, running && person.Working);
+                var up = PlanetCoordinateSystem.SurfaceNormal(location);
+                shadows.DrawResident(ref residentShadows[i], actor, new Vector3((float)up.X, (float)up.Y, (float)up.Z));
             }
         }
 

@@ -19,7 +19,9 @@ namespace Orbis.Flat
         const uint Skin = 0xd0a078, Hair = 0x453a34;
 
         const int Kinds = (int)TownBuildingKind.Watchtower + 1;
-        static readonly Mesh[] buildings = new Mesh[CultureCount * Kinds * 2];
+        internal const int HouseForms = 3;
+        const int Prototypes = CultureCount * (Kinds + HouseForms - 1);
+        static readonly Mesh[] buildings = new Mesh[Prototypes * 2];
         static readonly Mesh[] scaffolds = new Mesh[3];
         static readonly Mesh[] parties = new Mesh[2];
         static readonly int progressProperty = Shader.PropertyToID("_BuildProgress");
@@ -90,17 +92,32 @@ namespace Orbis.Flat
             => Building(parent, kind, simplified, "Huaxia");
 
         public static GameObject Building(Transform parent, TownBuildingKind kind, bool simplified, string family)
+            => Building(parent, kind, simplified, family, 0);
+
+        public static GameObject Building(Transform parent, TownBuildingKind kind, bool simplified, string family, int houseVariant)
         {
             var style = StyleOf(family);
-            return Instance(parent, kind.ToString(), BuildingMesh(style, kind, simplified));
+            return Instance(parent, kind.ToString(), BuildingMesh(style, kind, simplified, houseVariant));
         }
 
-        static Mesh BuildingMesh(CultureStyle style, TownBuildingKind kind, bool simplified)
+        // The first bank retains the six original addresses for every culture. Extra
+        // cottage plans occupy one bank per form, after all the original addresses.
+        static int PrototypeIndex(CultureStyle style, TownBuildingKind kind, int houseVariant)
         {
-            int index = ((int)style * 2 + (simplified ? 1 : 0)) * Kinds + KindIndex(kind);
+            int k = KindIndex(kind);
+            if (kind != TownBuildingKind.Cottage || houseVariant == 0) return (int)style * Kinds + k;
+            if ((uint)houseVariant >= HouseForms) throw new ArgumentOutOfRangeException(nameof(houseVariant));
+            return CultureCount * (Kinds + houseVariant - 1) + (int)style;
+        }
+
+        static Mesh BuildingMesh(CultureStyle style, TownBuildingKind kind, bool simplified, int houseVariant)
+        {
+            int index = PrototypeIndex(style, kind, houseVariant) * 2 + (simplified ? 1 : 0);
             if (buildings[index]) return buildings[index];
             var art = new Form(simplified);
-            if (style == CultureStyle.Huaxia)
+            bool alternateHouse = kind == TownBuildingKind.Cottage && houseVariant != 0;
+            if (alternateHouse) AlternateHouse(art, style, houseVariant);
+            else if (style == CultureStyle.Huaxia)
             {
                 switch (kind)
                 {
@@ -113,7 +130,8 @@ namespace Orbis.Flat
                 }
             }
             else CultureBuilding(art, style, kind);
-            return buildings[index] = art.Finish(style + " " + kind + (simplified ? " · atlas" : " · local"));
+            string form = alternateHouse ? " " + (char)('A' + houseVariant) : "";
+            return buildings[index] = art.Finish(style + " " + kind + form + (simplified ? " · atlas" : " · local"));
         }
 
         public static GameObject Scaffold(Transform parent, TownBuildingKind kind)

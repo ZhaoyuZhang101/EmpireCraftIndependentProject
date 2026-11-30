@@ -1184,10 +1184,17 @@ namespace Orbis.Flat
         {
             if(World==null||Busy)return;
             if(IsDemoWorldActive){SetStatus("演示模式已与原局隔离，禁止覆盖原局存档；请先点击「返回原局」。");return;}
+            if(OpenSlotsForCoreWorld())return;
             solarClock.Flush(simulationStep);townDemo?.CaptureWork();FlatSave.WriteAtomic(SavePath,World);
             SetStatus("已保存世界与连续日历相位；前一份存档保留 .bak："+SavePath);
         }
-        void Load() {if(IsDemoWorldActive){SetStatus("演示模式已与原局隔离，请先点击「返回原局」再读取原局存档。");return;}string path=SavePath;Queue(c=>{c.ThrowIfCancellationRequested();return FlatSave.Read(path);},"校验并载入 2D 世界存档…");}
+        void Load()
+        {
+            if(IsDemoWorldActive){SetStatus("演示模式已与原局隔离，请先点击「返回原局」再读取原局存档。");return;}
+            if(OpenSlotsForCoreWorld())return;
+            string path=SavePath;
+            Queue(c=>{c.ThrowIfCancellationRequested();return FlatSave.Read(path);},"校验并载入 2D 世界存档…");
+        }
         void Import()
         {
             if(Busy)return;

@@ -114,6 +114,12 @@ namespace Orbis.Flat
             return result;
         }
 
+        internal bool ClearOfPerimeter(Rect footing)
+        {
+            foreach (var barrier in barriers) if (barrier.Bounds.Overlaps(footing)) return false;
+            return true;
+        }
+
         internal uint Intersections(Vector2 a, Vector2 b, uint active)
         {
             if (active == 0) return 0;

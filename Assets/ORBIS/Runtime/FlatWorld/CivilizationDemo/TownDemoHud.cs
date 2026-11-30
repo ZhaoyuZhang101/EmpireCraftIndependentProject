@@ -16,6 +16,9 @@ namespace Orbis.Flat
         readonly Button buildWall;
         readonly Button changeShift;
         readonly Button[] guardRoles = new Button[(int)TownGuardRole.Artillery + 1];
+        readonly VisualElement recruitment;
+        readonly Button[] recruitButtons = new Button[3];
+        readonly Label[] recruitCosts = new Label[3];
         readonly Button[] gates = new Button[TownFortifications.Sides];
         readonly List<Label> cities = new List<Label>(), parties = new List<Label>();
         readonly List<Rect> occupied = new List<Rect>();
@@ -35,7 +38,7 @@ namespace Orbis.Flat
             work = Text(status, "town-work");
             track = Box(status, "town-track"); fill = Box(track, "town-fill");
             controls = Box(status, "town-controls");
-            Action(controls, "仓库", owner.ToggleWarehouse);
+            Action(controls, "仓库·募兵", owner.ToggleWarehouse).name = "townRecruitMenu";
             pause = Action(controls, "暂停劳作", owner.TogglePause);
             rate = Action(controls, "1×", owner.CycleRate);
             restart = Action(controls, "从议事厅重建", owner.Restart);
@@ -66,12 +69,27 @@ namespace Orbis.Flat
             personInfo = Text(inspector, "town-summary");
             personTask = Text(inspector, "town-work");
             personLoads = Text(inspector, "town-secondary");
+            recruitment = Box(inspector,"town-recruitment");
+            for (int i=0; i<recruitButtons.Length; i++)
+            {
+                var role=(TownGuardRole)((int)TownGuardRole.Archer+i);
+                var line=Box(recruitment,"town-row");
+                line.style.flexWrap=Wrap.Wrap;
+                recruitButtons[i]=Action(line,"招募"+TownSettlement.RoleName(role),()=>owner.Recruit(role));
+                recruitButtons[i].name="townRecruit"+role;
+                recruitCosts[i]=Text(line,"town-secondary");
+                recruitCosts[i].style.whiteSpace=WhiteSpace.Normal;
+            }
+            recruitment.RegisterCallback<PointerDownEvent>(e=>e.StopPropagation());
             guardControls = Box(inspector, "town-controls");
+            guardControls.style.flexWrap=Wrap.Wrap;
             for (int i = 0; i < guardRoles.Length; i++)
             {
                 var role = (TownGuardRole)i;
-                guardRoles[i] = Action(guardControls, i == 0 ? "恢复原职" : TownSettlement.RoleName(role), () => owner.AssignGuard(role));
-                guardRoles[i].name = "townGuard" + role;
+                bool field=TownSettlement.IsFieldTroop(role);
+                guardRoles[i] = Action(guardControls, i == 0 ? "恢复原职" : field ? "编入"+TownSettlement.RoleName(role) : "派作步哨",
+                    () => { if (field) owner.AssignFieldTroop(role); else owner.AssignGuard(role); });
+                guardRoles[i].name = (field ? "townField" : "townGuard") + role;
             }
             changeShift = Action(guardControls, "", owner.ChangeShift);
             changeShift.name = "townGuardShift";
@@ -153,6 +171,7 @@ namespace Orbis.Flat
             var person = view != null && (uint)personIndex < view.Town.People.Length ? view.Town.People[personIndex] : null;
             Visible(inspector, view != null && (showStore || person != null)); Visible(selected, person != null && !person.HiddenInside);
             Visible(guardControls, person != null && !showStore);
+            Visible(recruitment,showStore && view!=null && !view.Town.Village);
             if (view == null) return;
             var site = view.Site;
             var town = view.Town;
@@ -185,27 +204,46 @@ namespace Orbis.Flat
             Fortifications(town);
             if (showStore && stock != null)
             {
-                personName.text = "仓库";
+                personName.text = site.Village ? "仓库" : "仓库与募兵";
                 personInfo.text = site.Village ? site.Name + " · 村庄交货处" : site.Name + " · 城市仓储";
                 personTask.text = $"谷物 {stock.Grain}　果实 {stock.Fruit}　肉食 {stock.Meat}";
                 personLoads.text = $"木材 {stock.Wood}　兽皮 {stock.Pelts}";
+                if (!town.Village)
+                {
+                    for (int i=0;i<recruitButtons.Length;i++)
+                    {
+                        var role=(TownGuardRole)((int)TownGuardRole.Archer+i);
+                        var quote=town.RecruitmentQuote(role);
+                        if (i==0) personLoads.text += $"　国库 {quote.Funds} 银";
+                        string cost=$"银{quote.Gold} 粮{quote.Grain} 木{quote.Wood}"+(quote.Pelts>0?$" 皮{quote.Pelts}":"");
+                        string status=quote.CanRecruit ? "" : "\n"+quote.Reason;
+                        recruitCosts[i].text=$"{cost}　驻城{town.Recruited(role)} / 已分派{town.Represented(role)}{status}";
+                        recruitButtons[i].SetEnabled(quote.CanRecruit);
+                        recruitButtons[i].tooltip=quote.Reason;
+                    }
+                }
                 return;
             }
             if (person == null) return;
             personName.text = selected.text = person.Name;
             bool serving = person.GuardRole != TownGuardRole.Civilian;
-            Visible(changeShift, serving);
+            bool infantry=person.GuardRole==TownGuardRole.Infantry;
+            Visible(changeShift, infantry);
             changeShift.text = person.NightShift ? "改值日哨" : "改值夜哨";
-            var job = serving ? TownSettlement.RoleName(person.GuardRole) + (person.NightShift ? " · 夜哨" : " · 日哨") + "（原职" + person.Trade + "）" : person.Trade;
+            var duty=infantry ? (person.NightShift ? " · 夜哨" : " · 日哨") : " · 驻地部队";
+            var job = serving ? TownSettlement.RoleName(person.GuardRole) + duty + "（原职" + person.Trade + "）" : person.Trade;
             var workplace = person.AtPost ? town.FortificationLayout.Sections[TownFortifications.GateSection(person.WatchGate)].Center : person.Position;
             personInfo.text = job + "  ·  " + person.Age + " 岁  ·  " + town.DistrictLabelAt(workplace);
             for (int i = 0; i < guardRoles.Length; i++)
             {
                 var role = (TownGuardRole)i;
-                bool unlocked = town.CanEquip(role);
+                bool field=TownSettlement.IsFieldTroop(role);
+                int available=field ? Mathf.Max(0,town.Recruited(role)-town.Represented(role)) : 0;
+                bool unlocked=!field || available>0;
                 Visible(guardRoles[i], i != 0 || serving);
                 guardRoles[i].SetEnabled(unlocked && role != person.GuardRole);
-                guardRoles[i].tooltip = unlocked ? "" : role == TownGuardRole.Cavalry ? "本国文化需掌握冶铁" : "本国文化需掌握火药";
+                guardRoles[i].tooltip = unlocked ? "" : "驻地没有空余兵额，可到仓库募兵";
+                if (field) guardRoles[i].text = "编入"+TownSettlement.RoleName(role)+" "+available;
             }
             personTask.text = town.Describe(person);
             var load = person.Carrying;

@@ -7,7 +7,7 @@ using Orbis.Flat;
 
 // Port phase 1: the rule sets brought over from the mod, their data files, the
 // host layer they run on, and the ledger that runs them on a world.
-public static class RulesChecks
+public static partial class RulesChecks
 {
     static int checks;
     static void Check(bool ok, string message) { checks++; if (!ok) throw new Exception(message); }

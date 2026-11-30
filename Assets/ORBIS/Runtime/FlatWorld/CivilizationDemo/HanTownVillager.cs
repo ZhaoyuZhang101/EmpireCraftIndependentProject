@@ -20,6 +20,9 @@ namespace Orbis.Flat
         private static SharedAssets assets;
         private static int owners;
         internal static Material SharedMaterial => assets?.Material;
+        internal Mesh PoseMesh => bodyMesh.sharedMesh;
+        internal MaterialPropertyBlock PoseProperties => properties;
+        internal static Texture PoseAtlas => assets?.PoseAtlas;
         // A live map keeps the shared atlas warm between visits, without constructing
         // any resident or loading any art before the first street-level visit.
         internal static void RetainCache() => owners++;
@@ -36,6 +39,7 @@ namespace Orbis.Flat
         private Motion motion;
         private MeshFilter bodyMesh;
         private Mesh civilianMesh;
+        private IdentityLease civilianLease, dutyLease;
         private string cultureFamily;
         private bool requestedWork;
         private float phaseSeconds, walkPhase, clockStart, travelSpeed;
@@ -43,26 +47,37 @@ namespace Orbis.Flat
 
         public static HanTownVillager Create(Transform parent, int variant) => Create(parent, variant, "Huaxia");
 
-        public static HanTownVillager Create(Transform parent, int variant, string family)
+        public int AppearanceIndex { get; private set; }
+        public bool IsFemale => (AppearanceIndex & 1) != 0;
+
+        public static HanTownVillager Create(Transform parent, int variant, string family) => Create(parent, variant, family, 0);
+
+        public static HanTownVillager Create(Transform parent, int variant, string family, int settlementKey)
         {
             if (assets == null) assets = new SharedAssets();
-            int style = (int)((uint)variant % 6u);
-            assets.Model(family, style, out var mesh, out var look, out var familyName);
+            var identity = new TownResidentIdentity(settlementKey, variant);
+            uint seed = unchecked((uint)identity.Subject * 2654435761u);
+            int style = (int)((settlementKey == 0 ? (uint)variant : seed >> 8) % 6u);
+            assets.Model(family, style, identity.Appearance == 0, out var mesh, out var look, out var familyName);
+            string normalized = familyName == "Han RT" ? "Huaxia" : familyName;
+            var lease = identity.Appearance == 0 ? null : assets.AcquireIdentity(normalized, identity.Appearance, TownGuardRole.Civilian);
+            if (identity.Female) look.y = 0;
             var root = new GameObject(familyName + " · 平民");
             root.transform.SetParent(parent, false);
             if (parent) root.layer = parent.gameObject.layer;
             var actor = root.AddComponent<HanTownVillager>();
             actor.body = root.AddComponent<MeshRenderer>();
             actor.bodyMesh = root.AddComponent<MeshFilter>();
-            actor.bodyMesh.sharedMesh = actor.civilianMesh = mesh;
-            actor.cultureFamily = familyName == "Han RT" ? "Huaxia" : familyName;
+            actor.bodyMesh.sharedMesh = actor.civilianMesh = lease?.Mesh ?? mesh;
+            actor.civilianLease = lease;
+            actor.AppearanceIndex = identity.Appearance;
+            actor.cultureFamily = normalized;
             actor.body.sharedMaterial = assets.Material;
             actor.body.shadowCastingMode = ShadowCastingMode.On;
             actor.body.receiveShadows = true;
             actor.body.lightProbeUsage = LightProbeUsage.Off;
             actor.body.reflectionProbeUsage = ReflectionProbeUsage.Off;
             actor.properties = new MaterialPropertyBlock();
-            uint seed = unchecked((uint)variant * 2654435761u);
             actor.phaseSeconds = ((seed >> 8) & 65535u) / 65536f * 4f;
             actor.walkPhase = Mathf.Repeat(actor.phaseSeconds, 1f);
             actor.properties.SetVector(LookId, look);
@@ -106,7 +121,10 @@ namespace Orbis.Flat
 
         private void OnDestroy()
         {
-            if (properties != null) ReleaseCache();
+            if (properties == null) return;
+            assets.ReturnIdentity(civilianLease);
+            assets.ReturnIdentity(dutyLease);
+            ReleaseCache();
         }
 
         private readonly struct Clip
@@ -133,6 +151,7 @@ namespace Orbis.Flat
             public readonly Material Material;
             public readonly Clip[] Clips;
             private Texture2D ramps, poses;
+            public Texture PoseAtlas => poses;
             private readonly byte[] civilianPalette;
             private readonly byte[] wardrobe;
             private readonly Dictionary<string, Outfit> outfits = new Dictionary<string, Outfit>(StringComparer.OrdinalIgnoreCase);
@@ -187,7 +206,7 @@ namespace Orbis.Flat
                 original = ReadMesh(data, vertices, indices, lower, upper, "Han RT · Pingmin");
                 poses = Texture(controls * 3, frames, TextureFormat.RGBAFloat,
                     data.ReadBytes(checked(controls * 3 * frames * 16)), "Han RT pose atlas");
-                Material = new Material(shader) { name = "Town residents · 四阶像素", enableInstancing = true };
+                Material = new Material(shader) { name = "Town residents · 地表光照像素", enableInstancing = true };
                 Material.SetTexture("_HanAtlas", poses);
                 Material.SetTexture("_HanPalette", ramps);
                 TownArchitecture.ApplyMapLighting(Material);
@@ -226,7 +245,7 @@ namespace Orbis.Flat
                 return new BinaryReader(new BufferedStream(inflated, 32768));
             }
 
-            public void Model(string family, int style, out Mesh mesh, out Vector4 look, out string familyName)
+            public void Model(string family, int style, bool needOriginal, out Mesh mesh, out Vector4 look, out string familyName)
             {
                 family = family?.Trim();
                 float accessories = style == 2 || style == 5 ? 0f : 1f;
@@ -238,7 +257,7 @@ namespace Orbis.Flat
                     return;
                 }
                 if (family == null || !outfits.TryGetValue(family, out var outfit)) outfit = outfits["Neutral"];
-                if (!outfit.Mesh)
+                if (needOriginal && !outfit.Mesh)
                 {
                     using var data = OpenGeometry(outfit.Offset, outfit.Length);
                     int vertices = data.ReadInt32(), indices = data.ReadInt32();
@@ -253,30 +272,35 @@ namespace Orbis.Flat
             }
 
             private Mesh ReadMesh(BinaryReader data, int vertices, int indices, Vector3 lower, Vector3 upper, string name,
-                byte[] limbPigments = null, bool mounted = false)
+                byte[] limbPigments = null, bool mounted = false, int appearance = 0, HairMesh hair = null)
             {
                 int bodyCount = limbPigments == null ? 0 : sharedBody.Length;
                 int bodyIndices = limbPigments == null ? 0 : sharedFaces.Length;
-                vertices += bodyCount;
+                int hairStart = vertices + bodyCount;
+                vertices = hairStart + (hair?.Points.Length ?? 0);
                 var points = new Vector3[vertices];
                 var normals = new Vector3[vertices];
                 var parts = new List<Vector4>(vertices);
                 var garment = new List<Vector4>(vertices);
                 for (int i = 0; i < vertices; i++)
                 {
-                    Vertex v = i < bodyCount ? sharedBody[i] : new Vertex(data);
+                    Vertex v = i < bodyCount ? sharedBody[i] : i < hairStart ? new Vertex(data) : hair.Points[i-hairStart];
                     if (i < bodyCount && v.Part.x < limbPigments.Length)
                         v.Part.y = v.Part.z = limbPigments[(int)v.Part.x];
                     if (mounted && i < bodyCount)
                         v.Part.x = v.Part.x < 35 ? 245 + v.Part.x : 280 + v.Part.x - 242;
+                    if (mounted && i >= hairStart) v.Part.x = 280;
+                    if (appearance != 0 && v.Part.x < 283) ShapeVertex(ref v, appearance);
                     points[i] = v.Position;
                     normals[i] = v.Normal;
                     parts.Add(v.Part);
                     garment.Add(v.Garment);
                 }
-                var faces = new int[bodyIndices + indices];
+                int hairFaces = bodyIndices + indices;
+                var faces = new int[hairFaces + (hair?.Faces.Length ?? 0)];
                 if (bodyIndices != 0) sharedFaces.CopyTo(faces, 0);
-                for (int i = bodyIndices; i < faces.Length; i++) faces[i] = data.ReadUInt16();
+                for (int i = bodyIndices; i < hairFaces; i++) faces[i] = data.ReadUInt16();
+                for (int i = hairFaces; i < faces.Length; i++) faces[i] = hairStart + hair.Faces[i-hairFaces];
                 var mesh = new Mesh { name = name, vertices = points, normals = normals };
                 mesh.SetUVs(0, parts);
                 mesh.SetUVs(1, garment);
@@ -307,6 +331,7 @@ namespace Orbis.Flat
             {
                 foreach (var outfit in outfits.Values) if (outfit.Mesh) Free(outfit.Mesh);
                 ReleaseGuardMeshes();
+                ReleaseIdentities();
                 foreach (UnityEngine.Object item in new UnityEngine.Object[] { original, Material, poses, ramps }) Free(item);
             }
 

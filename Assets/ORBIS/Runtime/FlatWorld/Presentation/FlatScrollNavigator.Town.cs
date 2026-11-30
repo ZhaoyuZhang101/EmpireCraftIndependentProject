@@ -19,8 +19,13 @@ namespace Orbis.Flat
         int sampleTerrainRevision,samplePublishedRevision;
         internal int TownSurfaceRevision { get; private set; }
         Vector4 townFootprint, townGroundPlot;
+        Vector4 townGroundEast;
+        Texture2D townPaving;
+        internal Texture2D TownPavingMask => townPaving;
         static readonly int townFootprintId = Shader.PropertyToID("_TownFootprint");
         static readonly int townGroundPlotId = Shader.PropertyToID("_TownGroundPlot");
+        static readonly int townGroundEastId = Shader.PropertyToID("_TownGroundEast");
+        static readonly int townPavingId = Shader.PropertyToID("_TownPaving");
         struct TownVertexSample
         {
             public int Revision;
@@ -37,17 +42,21 @@ namespace Orbis.Flat
         public void SetTownFootprint(PlanetLocation center, float angularRadius) =>
             SetTownFootprint(center, angularRadius / 16f, angularRadius > 0 ? TownDemoView.GroundLayout(false) : Vector4.zero);
 
-        internal void SetTownFootprint(PlanetLocation center, float radiansPerMetre, Vector4 layout)
+        internal void SetTownFootprint(PlanetLocation center, float radiansPerMetre, Vector4 layout, Texture2D paving = null)
         {
-            Vector4 next = Vector4.zero;
+            Vector4 next = Vector4.zero, eastBasis = Vector4.zero;
             if (radiansPerMetre > 0 && FMath.Finite(radiansPerMetre))
             {
-                Vector3 radial = V(PlanetCoordinateSystem.SurfaceNormal(center));
+                var frame = PlanetCoordinateSystem.LocalFrame(center, default, 1);
+                Vector3 radial = V(frame.Up);
                 next = new Vector4(radial.x, radial.y, radial.z, 1f / radiansPerMetre);
+                eastBasis = new Vector4((float)frame.East.X, 0, (float)frame.East.Z, paving ? 1 : 0);
             }
-            if (next.Equals(townFootprint) && layout.Equals(townGroundPlot)) return;
+            if (next.Equals(townFootprint) && layout.Equals(townGroundPlot) && eastBasis.Equals(townGroundEast) && paving == townPaving) return;
             townFootprint = next;
             townGroundPlot = layout;
+            townGroundEast = eastBasis;
+            townPaving = paving;
             if (surface) BindTownGround(surface);
             if (terrain && terrain.sharedMaterial && terrain.sharedMaterial != surface)
                 BindTownGround(terrain.sharedMaterial);
@@ -57,6 +66,8 @@ namespace Orbis.Flat
         {
             material.SetVector(townFootprintId, townFootprint);
             material.SetVector(townGroundPlotId, townGroundPlot);
+            material.SetVector(townGroundEastId, townGroundEast);
+            material.SetTexture(townPavingId, townPaving);
         }
 
         public void SetTownZoomAvailable(bool available)
