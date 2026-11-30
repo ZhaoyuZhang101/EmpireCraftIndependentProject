@@ -318,12 +318,17 @@ namespace Orbis.Flat
             }
             DeployAtBreach(dt);
             Lot site = Current;
+            if (!IsNight) TryStartAutomaticFortifications();
+            int wallSection = FortificationBuildingSection;
+            var foreman = !IsNight && wallSection >= 0 ? FindWallBuilder(site != null) : null;
+            float buildingWork = 0, wallWork = 0;
             int count = People.Length, first = nextResident;
             if (count > 0 && navigation != null && navigation.CanRequestResidentPath) nextResident = (first + 1) % count;
             for (int offset = 0; offset < count; offset++)
             {
                 var person = People[(first + offset) % count];
                 person.Walking = false;
+                if (person != foreman) LeaveWallWork(person);
                 if (person.OnWallWalk) { WalkRampart(person, dt); continue; }
                 if (person.GuardRole == TownGuardRole.Infantry) { Watch(person, dt, firstNight); continue; }
                 if (IsFieldTroop(person.GuardRole)) { Muster(person,dt,firstNight); continue; }
@@ -333,7 +338,15 @@ namespace Orbis.Flat
                     ChangeWork(person, person.Carrying.IsEmpty ? Activity.Collect : Activity.Unload);
                     person.Remaining = .35f + person.Index * .13f;
                 }
-                if (TryAttendFortification(person, dt)) continue;
+                if (person == foreman)
+                {
+                    bool hammering = person.HammeringWall && person.WallSection == wallSection;
+                    if (TryAttendFortification(person, dt))
+                    {
+                        if (hammering && person.HammeringWall) wallWork += dt * WallWorkPerSecond;
+                        continue;
+                    }
+                }
                 if (IsProduction(person.Task)) { Produce(person, dt); continue; }
                 if (person.Task == Activity.Unload) { Unload(person, dt); continue; }
                 switch (person.Task)
@@ -344,17 +357,34 @@ namespace Orbis.Flat
                         if (person.Remaining <= 0) NextTask(person);
                         break;
                     case Activity.Deliver:
-                        if (site != null && Travel(person, Door(site, person.Index), dt))
+                        if (site == null || person.Destination != Completed)
                         {
-                            person.Task = Activity.Build;
+                            ChangeWork(person, Activity.Return);
+                            break;
+                        }
+                        if (Travel(person, Door(site, person.Index), dt))
+                        {
+                            ChangeWork(person, Activity.Build);
+                            person.Walking = false;
                             person.Remaining = 2.1f + .19f * person.Index;
                             person.Facing = (site.Position - person.Position).normalized;
                             person.Loads++;
                         }
                         break;
                     case Activity.Build:
+                        if (site == null || person.Destination != Completed)
+                        {
+                            ChangeWork(person, Activity.Return);
+                            break;
+                        }
+                        if (!AtBuildingDoor(person, site))
+                        {
+                            ChangeWork(person, Activity.Deliver);
+                            break;
+                        }
+                        buildingWork += Mathf.Clamp(person.Remaining, 0, dt) * BuildingWorkPerSecond;
                         person.Remaining -= dt;
-                        if (person.Remaining <= 0) person.Task = Activity.Return;
+                        if (person.Remaining <= 0) ChangeWork(person, Activity.Return);
                         break;
                     case Activity.Return:
                         if (Travel(person, Depot(person.Index), dt))
@@ -372,6 +402,8 @@ namespace Orbis.Flat
                         break;
                 }
             }
+            if (buildingWork > 0) CreditBuildingWork(site, buildingWork);
+            if (wallWork > 0) CreditWallSection(wallSection, wallWork);
         }
 
         public string Describe(Resident person)

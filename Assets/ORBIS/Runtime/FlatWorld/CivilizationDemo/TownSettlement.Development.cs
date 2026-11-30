@@ -7,6 +7,7 @@ namespace Orbis.Flat
         internal double DevelopmentDay = double.NaN;
         double pendingWorkSeconds;
         const double WorkQuantum = .25;
+        const float BuildingWorkPerSecond = 1.25f;
 
         // Game solar noon follows FlatSkyRenderer.Sun(180, day, true). Integrate the
         // daylight window analytically, taking declination at the middle of each day.
@@ -57,6 +58,7 @@ namespace Orbis.Flat
             if (months > 0) FeedHouseholds(months);
             ServeMeals(from, day);
             AdvanceBackgroundFields(from, day);
+            if (navigation != null) return;
             if (Current == null && (FortificationsStarted && CompletedFortificationTier == FortificationTargetTier ||
                 !FortificationsStarted && (Village || CampFortifications(Site.ArchitectureFamily)))) return;
             double lit = DaylightDays(from, day, Site.Location.Longitude, Site.Location.Latitude);
@@ -65,14 +67,14 @@ namespace Orbis.Flat
 
         internal void AdvanceDevelopment(double daylightSeconds, int population)
         {
-            if (daylightSeconds <= 0 || double.IsNaN(daylightSeconds) || double.IsInfinity(daylightSeconds) ||
+            if (navigation != null || daylightSeconds <= 0 || double.IsNaN(daylightSeconds) || double.IsInfinity(daylightSeconds) ||
                 !Village && population <= 0) return;
             pendingWorkSeconds += daylightSeconds;
             double quanta = Math.Floor((pendingWorkSeconds + 1e-9) / WorkQuantum);
             pendingWorkSeconds = Math.Max(0, pendingWorkSeconds - quanta * WorkQuantum);
             double seconds = quanta * WorkQuantum;
-            // The building crew is a share of the workforce. Quarter-second quanta
-            // and binary rates give reproducible progress independent of frame rate.
+            // Towns outside the street simulation use census-based labor shifts.
+            // Quarter-second quanta make their catch-up independent of frame rate.
             float productivity = Village ? .5f : population < 100 ? .625f : population < 1000 ? 1f : 1.5f;
             while (seconds > 0)
             {
@@ -82,15 +84,36 @@ namespace Orbis.Flat
                     slice = Math.Min(slice, Math.Ceiling((lot.Work - lot.Done) / (productivity * WorkQuantum)) * WorkQuantum);
                 AdvanceFortifications((float)Math.Min(slice, TownFortifications.TotalWork + TownFortifications.AllUpgradeWork));
                 if (lot == null) return;
-                lot.Done = Math.Min(lot.Work, lot.Done + (float)slice * productivity);
-                if (lot.Done >= lot.Work)
-                {
-                    Completed++;
-                    foreach (var p in People)
-                        if (p.Task == Activity.Deliver || p.Task == Activity.Build) ChangeWork(p, Activity.Return);
-                }
+                CreditBuildingWork(lot, (float)slice * productivity);
                 seconds -= slice;
             }
         }
+
+        void CreditBuildingWork(Lot lot, float work)
+        {
+            lot.Done = Math.Min(lot.Work, lot.Done + work);
+            if (lot.Done < lot.Work) return;
+            Completed++;
+            foreach (var person in People)
+                if (person.Task == Activity.Deliver || person.Task == Activity.Build)
+                    ChangeWork(person, Activity.Return);
+        }
+
+        internal int BuildersAtSite
+        {
+            get
+            {
+                var lot = Current;
+                if (IsNight || lot == null) return 0;
+                int count = 0;
+                foreach (var person in People)
+                    if (person.GuardRole == TownGuardRole.Civilian && person.Task == Activity.Build &&
+                        person.Destination == Completed && AtBuildingDoor(person, lot)) count++;
+                return count;
+            }
+        }
+
+        static bool AtBuildingDoor(Resident person, Lot lot) =>
+            (person.Position - Door(lot, person.Index)).sqrMagnitude < .0025f;
     }
 }

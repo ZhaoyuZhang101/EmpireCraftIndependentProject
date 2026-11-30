@@ -4,6 +4,8 @@ namespace Orbis.Flat
 {
     internal sealed partial class TownSettlement
     {
+        const float WallWorkPerSecond = 2.5f;
+
         internal sealed partial class Resident
         {
             internal int WallSection = -1, WallApproach;
@@ -75,8 +77,7 @@ namespace Orbis.Flat
             int previousTier = CompletedFortificationTier;
             if (!FortificationsStarted)
             {
-                if (Village || Completed < 3 || CampFortifications(Site?.ArchitectureFamily)) return;
-                StartFortifications();
+                if (!TryStartAutomaticFortifications()) return;
             }
             if (FortificationWork < TownFortifications.TotalWork)
             {
@@ -89,6 +90,35 @@ namespace Orbis.Flat
                 FortificationUpgradeWork = Mathf.Min(limit, FortificationUpgradeWork + daylightSeconds);
             }
             if (CompletedFortificationTier != previousTier) PublishWallWatch();
+        }
+
+        bool TryStartAutomaticFortifications() => !FortificationsStarted && !Village &&
+            Completed >= 3 && !CampFortifications(Site?.ArchitectureFamily) && StartFortifications();
+
+        Resident FindWallBuilder(bool hasBuilding)
+        {
+            Resident first = null;
+            foreach (var person in People)
+            {
+                if (person.GuardRole != TownGuardRole.Civilian) continue;
+                if (first != null) return first;
+                first = person;
+            }
+            return hasBuilding ? null : first;
+        }
+
+        void CreditWallSection(int section, float work)
+        {
+            int tier = FortificationTargetTier;
+            float perSection = tier switch
+            {
+                1 => TownFortifications.SecondsPerSection,
+                2 => TownFortifications.TierTwoWork / TownFortifications.SectionCount,
+                _ => TownFortifications.TierThreeWork / TownFortifications.SectionCount
+            };
+            float limit = (section + 1) * perSection + (tier == 3 ? TownFortifications.TierTwoWork : 0);
+            float current = tier == 1 ? FortificationWork : FortificationUpgradeWork;
+            AdvanceFortifications(Mathf.Min(work, limit - current));
         }
 
         internal bool GateBuilt(int side) => (uint)side < TownFortifications.Sides &&
@@ -235,17 +265,20 @@ namespace Orbis.Flat
             PublishWallWatch();
         }
 
-        // When a town is observed its foreman actually walks to the working scaffold.
-        // The crew's construction clock is shared with unobserved towns and never advances here.
-        internal bool TryAttendFortification(Resident person, float dt)
+        static void LeaveWallWork(Resident person)
         {
-            if (person.Index != 0) return false;
+            if (person.WallSection < 0) return;
+            if (person.AttendingWall) ClearRoute(person);
+            person.WallSection = -1;
+            person.AtWall = false;
+        }
+
+        bool TryAttendFortification(Resident person, float dt)
+        {
             int sectionIndex = FortificationBuildingSection;
             if (sectionIndex < 0 || !person.Carrying.IsEmpty)
             {
-                if (person.AttendingWall) ClearRoute(person);
-                person.WallSection = -1;
-                person.AtWall = false;
+                LeaveWallWork(person);
                 return false;
             }
             // Finish the current delivery/harvest and begin the assignment after returning to the depot.

@@ -112,6 +112,12 @@ namespace Orbis.Flat
             var paths = layer.ResidentNavigation;
             var nav = app.Navigation;
             Report($"{Application.unityVersion} | {SystemInfo.graphicsDeviceType} {SystemInfo.graphicsDeviceName} | {SystemInfo.processorType} | 1280x720 | Earth {app.World.Width} | {site.Name} ({site.Family})");
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "-townBuilding") >= 0)
+            {
+                var construction = CheckConstructionOnCamera(app, layer, site, town);
+                while (construction.MoveNext()) yield return null;
+                yield break;
+            }
             if (Array.IndexOf(Environment.GetCommandLineArgs(), "-townBreach") >= 0)
             {
                 var siege = CheckBreachBattle(app, layer, site);
@@ -335,18 +341,60 @@ namespace Orbis.Flat
             button.SendEvent(submit);
         }
 
+        static IEnumerator CheckConstructionOnCamera(FlatWorldApp app, TownCivilizationDemo layer, TownSite site, TownSettlement town)
+        {
+            Stage("watching a real construction crew arrive");
+            app.SetFieldSaveTestPause(true);
+            app.World.Day = Math.Ceiling(app.World.Day) + .5 - site.Location.Longitude / (2 * Math.PI);
+            app.Navigation.BeginTownView(site.Location, 1260, app.CalendarDay);
+            while (layer.DetailView?.Site.Key != site.Key || layer.DetailView.Actors == null) yield return null;
+            var view = layer.DetailView;
+            town.RestartFromHall();
+            var lot = town.Current;
+            app.SetFieldSaveTestPause(false);
+            float before = lot.Done;
+            int steps = 0, inView = 0;
+            while (steps++ < 1400 && lot.Progress < .22f)
+            {
+                bool present = town.BuildersAtSite > 0;
+                yield return null;
+                if (lot.Done > before) Require(present || town.BuildersAtSite > 0, "Visible construction advanced with an empty site");
+                before = lot.Done;
+            }
+            for (int i = 0; i < town.People.Length; i++)
+            {
+                var worker = town.People[i];
+                var actor = view.Actors[i];
+                if (worker.Task != TownSettlement.Activity.Build || !actor.gameObject.activeInHierarchy) continue;
+                Vector3 point = camera.WorldToScreenPoint(actor.transform.position);
+                if (point.z > 0 && camera.pixelRect.Contains(point)) inView++;
+            }
+            Require(inView > 0 && lot.Progress is > .1f and < 1, "No visible worker at a partially built parcel");
+            camera.Render();
+            Screenshot("builders-at-work.png");
+            Report($"PASS {inView} real workers rendered at {lot.Name}, progress {lot.Progress:P1}");
+        }
+
         static IEnumerator CheckWatchAndWalls(FlatWorldApp app, TownCivilizationDemo layer, TownSettlement town)
         {
             var site = town.Site;
             var root = app.GetComponentInChildren<UIDocument>().rootVisualElement;
             for (int targetTier = 2; targetTier <= 3; targetTier++)
             {
+                var upgrade = root.Q<Button>("townBuildWall");
+                while (upgrade.resolvedStyle.display == DisplayStyle.None) yield return null;
+                Report($"Request reinforcement {targetTier} with existing tier {town.CompletedFortificationTier}");
                 Submit(root, "townBuildWall");
                 Require(town.FortificationTargetTier == targetTier && town.CompletedFortificationTier == targetTier - 1 &&
                     town.GateClosed(0) && !town.GatePassable(0), "Upgrading removed a standing defensive circuit");
-                app.World.Day += 7;
-                for (int i = 0; i < 28; i++) yield return null;
-                Require(town.CompletedFortificationTier == targetTier && town.GateClosed(0), "Calendar did not finish reinforcement " + targetTier);
+                var work = layer.ResidentNavigation;
+                for (int i = 0; i < 7500 && town.CompletedFortificationTier < targetTier; i++)
+                {
+                    work.BeginResidentFrame(2);
+                    town.Tick(.05f, app.CalendarDay, 1);
+                    if (i % 120 == 119) yield return null;
+                }
+                Require(town.CompletedFortificationTier == targetTier && town.GateClosed(0), "Masons did not finish reinforcement " + targetTier);
             }
             app.World.Day = Math.Ceiling(app.World.Day) + .5 - site.Location.Longitude / (2 * Math.PI);
             for (int i = 0; i < 24; i++) yield return null;

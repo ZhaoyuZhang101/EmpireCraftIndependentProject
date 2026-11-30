@@ -68,7 +68,7 @@ namespace Orbis.Flat
             Require(walked && travelledStreet && reachedYard && backAtWork,
                 $"Civilian did not walk from a working shift to its visible yard and return: village={town.Village}, layout={town.LayoutPlan}");
 
-            town.AdvanceDevelopment(1800,600);
+            for (int i = 0; i < 4200 && town.Completed < town.Lots.Length; i++) Tick(town, paths, 1);
             Require(town.Completed==town.Lots.Length,"Expected finished neighborhoods");
             var seen=new HashSet<TownDistrict>();
             var reached=new HashSet<int>();

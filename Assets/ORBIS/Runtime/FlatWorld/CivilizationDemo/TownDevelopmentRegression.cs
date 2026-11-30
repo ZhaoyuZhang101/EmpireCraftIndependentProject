@@ -57,19 +57,43 @@ namespace Orbis.Flat
                 var near = new TownSettlement("观察", Vector2.zero, false);
                 var far = new TownSettlement("未查看", Vector2.zero, false);
                 nav.BindTown(near);
+                var firstLot = near.Current;
+                near.AdvanceDevelopment(5, 1000);
+                Check(firstLot.Done == 0, "Observed construction advanced with every worker still at the depot");
+                nav.BeginResidentFrame(0);
+                for (int i = 0; i < 40; i++) near.Tick(.05f);
+                Check(firstLot.Done == 0 && near.BuildersAtSite == 0, "A blocked worker built before finding a route");
+                int workingFrames = 0;
                 for (int frame = 0; frame < 1600; frame++)
                 {
-                    near.AdvanceDevelopment(.05, 1000);
+                    var lot = near.Current;
+                    float done = lot?.Done ?? 0;
+                    bool workersPresent = near.BuildersAtSite > 0;
                     nav.BeginResidentFrame(2);
                     near.Tick(.05f, frame / 2400d, 1);
+                    if (lot != null && lot.Done > done)
+                    {
+                        Check(workersPresent, "A building grew before a real worker reached the construction parcel");
+                        workingFrames++;
+                    }
                     Check(nav.ResidentSearchesThisFrame <= nav.ResidentRequestsThisFrame && nav.ResidentRequestsThisFrame <= 2,
                         "Resident A* request cap exceeded");
                 }
                 far.AdvanceDevelopment(80, 1000);
-                Check(far.People.Length == 0 && near.Completed == far.Completed && near.Completed > 1 &&
-                    Math.Abs(far.FortificationWork - near.FortificationWork) < 1e-6 &&
-                    near.Lots.Select(b => b.Done).SequenceEqual(far.Lots.Select(b => b.Done)), "Construction depends on camera/individuals");
+                Check(far.People.Length == 0 && far.Completed > 1 && near.Completed > 1 && workingFrames > 20,
+                    "Expected both visible construction and offscreen development");
+                var beforeNight = near.Lots.Select(lot => lot.Done).ToArray();
+                float wallBeforeNight = near.FortificationWork;
+                near.Tick(0, 1, -1);
+                for (int i = 0; i < 40; i++)
+                {
+                    nav.BeginResidentFrame(2);
+                    near.Tick(.05f, 1, -1);
+                }
+                Check(beforeNight.SequenceEqual(near.Lots.Select(lot => lot.Done)) && wallBeforeNight == near.FortificationWork,
+                    "Construction continued after the crew went home");
                 nav.UnbindTown(near);
+                CheckWallLabor(nav);
                 var recovered = new TownSettlement("重建", Vector2.zero, false);
                 recovered.RestoreWork(far.CaptureWork());
                 Check(recovered.People.Length == 0 && recovered.CaptureWork().SequenceEqual(far.CaptureWork()), "Unvisited save round trip");
@@ -81,9 +105,9 @@ namespace Orbis.Flat
                 var carrier = legacy.People[5];
                 Check(carrier.Name == "陶安" && carrier.Age == 18 && carrier.Carrying.Wood == 7 && carrier.Task == TownSettlement.Activity.Unload,
                     "V1 carrier lost when current settlement template has four workers");
+                nav.UnbindTown(legacy);
                 legacy.AdvanceDevelopment(400, 5000);
                 Check(legacy.SetGateClosed(0, true), "Gate save setup");
-                nav.UnbindTown(legacy);
                 byte[] payload = legacy.CaptureWork();
                 recovered.RestoreWork(payload);
                 Check(recovered.CaptureWork().SequenceEqual(payload), "Fortifications or resident identity changed on load");
@@ -96,8 +120,33 @@ namespace Orbis.Flat
                 CheckGuardRecords(nav);
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
-            Debug.Log("Town development PASS | independent daylight construction, bounded A*, legacy crew and cargo, wall save round trip");
+            Debug.Log("Town development PASS | workers arrived before lot and wall progress, nighttime halt, offscreen development, bounded A*, legacy crew and cargo");
             Debug.Log("Town field harvest PASS | unvisited harvest 24, active carrier 7 plus offscreen 17, save restored once, drought and rural livelihoods, 12000-day stagger");
+        }
+
+        static void CheckWallLabor(TownAstarNavigation nav)
+        {
+            var town = new TownSettlement("城墙工地", Vector2.zero, true);
+            town.StartFortifications();
+            nav.BindTown(town);
+            try
+            {
+                town.AdvanceDevelopment(120, 600);
+                Check(town.FortificationWork == 0, "Observed wall advanced without builders");
+                for (int i = 0; i < 1800 && town.FortificationWork < TownFortifications.SecondsPerSection; i++)
+                {
+                    float before = town.FortificationWork;
+                    int section = town.FortificationBuildingSection;
+                    bool loaderArrived = town.People.Any(p => p.HammeringWall && p.WallSection == section);
+                    nav.BeginResidentFrame(2);
+                    town.Tick(.05f);
+                    if (town.FortificationWork > before)
+                        Check(loaderArrived && town.FortificationWork <= (section + 1) * TownFortifications.SecondsPerSection,
+                            "Wall section advanced without a mason at its scaffold");
+                }
+                Check(town.FortificationWork == TownFortifications.SecondsPerSection, "Wall builder could not finish the first section");
+            }
+            finally { nav.UnbindTown(town); }
         }
 
         static TownSettlement FieldFixture(RuralSettlement rural = null, bool offCenter = false)
@@ -245,9 +294,9 @@ namespace Orbis.Flat
             Check(person.Trade == "木匠" && person.Carrying.Wood == 3 && person.Task == TownSettlement.Activity.Unload,
                 "Guard assignment lost the original trade or undelivered cargo");
             Check(town.TryUpgradeFortifications(), "Cannot upgrade a migrated wall");
+            nav.UnbindTown(town);
             town.AdvanceDevelopment(49, 800);
             var payload = town.CaptureWork();
-            nav.UnbindTown(town);
             var loaded = new TownSettlement("已读", Vector2.zero, false);
             loaded.RestoreWork(payload);
             Check(loaded.CaptureWork().SequenceEqual(payload) && loaded.People.Length == 0 &&

@@ -339,8 +339,11 @@ namespace Orbis.Flat
             }
             name.text = site.Name;
             var lot = town.Current;
+            int builders = town.BuildersAtSite;
             work.text = lot == null ? town.Completed + " 座建筑已落成" :
-                town.DistrictLabelAt(lot.Position) + " · 营建" + lot.Name + "  " + Mathf.FloorToInt(lot.Progress * 100) + "%   ·   已建 " + town.Completed + "/" + town.Lots.Length;
+                town.DistrictLabelAt(lot.Position) + " · 营建" + lot.Name + "  " + Mathf.FloorToInt(lot.Progress * 100) + "% · " +
+                (builders > 0 ? builders + " 人施工" : town.IsNight ? "夜间停工" : "等待工人到场") +
+                " · 已建 " + town.Completed + "/" + town.Lots.Length;
             if (town.IsNight)
             {
                 int sleeping = 0, sentries = 0;
