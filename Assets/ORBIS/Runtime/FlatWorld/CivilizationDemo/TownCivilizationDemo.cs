@@ -513,7 +513,7 @@ namespace Orbis.Flat
                 view.Refresh(nav, view == detailed, advancing, buildingShadows, cameraView, remainder, advancing ? dt * host.TownClockRate * rate : 0f);
                 if (names && view != detailed && activeBattle == null && nav.TryProjectLocationToScreen(site.Offset(new Vector2(0, 7)), out var point))
                     hud.Pin(true, site.Name, point, -3);
-                if (names && view == detailed) { hud.PinMonarch(view, cameraView); hud.PinStreetPerson(view, inspected); }
+                if (names && view == detailed) { hud.PinMonarch(view, cameraView); hud.PinStreetPerson(view, inspected); view.PinNotableFamilies(cameraView, hud); }
 
                 if (names && view == detailed) view.PinAcademyDebates(cameraView, hud, host);
             }
@@ -575,6 +575,11 @@ namespace Orbis.Flat
                 OpenPerson(TownPersonRef.Recorded(detailed.PalaceRuler.Id), true);
                 return true;
             }
+            if (detailed.TryHitNotableFamilyMember(cameraView, screen, out var vipRef, out _))
+            {
+                OpenPerson(vipRef, false);
+                return true;
+            }
             if (detailed.TryPickStreetPerson(cameraView, screen, out var streetPerson))
             {
                 OpenPerson(streetPerson);
@@ -590,7 +595,8 @@ namespace Orbis.Flat
             }
             if (detailed.HitPalace(cameraView, screen))
             {
-                OpenPerson(TownPersonRef.Recorded(detailed.PalaceRuler.Id), true);
+                ClosePerson();
+                host?.OpenRoyalCourt(detailed.Site.City?.Realm, detailed.Site.ArchitectureFamily, detailed.Site.Family);
                 return true;
             }
             ClosePerson();
@@ -599,9 +605,32 @@ namespace Orbis.Flat
                 host.OpenAcademyInterior(debate);
                 return true;
             }
+            if (person < 0 && detailed.TryHitBuildingLot(cameraView, screen, out int clickedLot))
+            {
+                if (clickedLot == 0 && detailed.IsCapitalSeat && detailed.Site.City?.Realm != null)
+                {
+                    host?.OpenRoyalCourt(detailed.Site.City.Realm, detailed.Site.ArchitectureFamily, detailed.Site.Family);
+                    return true;
+                }
+                var snap = detailed.BuildBuildingInteriorSnapshot(clickedLot);
+                if (snap != null && host != null)
+                {
+                    host.OpenBuildingInterior(snap);
+                    return true;
+                }
+            }
             showStore = person < 0 && detailed.HitWarehouse(cameraView, screen);
             hudIn = 0;
             return person >= 0 || showStore;
+        }
+
+        internal void OpenRoyalCourtForDetailed()
+        {
+            if (detailed == null || host == null) return;
+            var realm = detailed.Site.City?.Realm;
+            if (realm == null || !realm.Alive) return;
+            ClosePerson();
+            host.OpenRoyalCourt(realm, detailed.Site.ArchitectureFamily, detailed.Site.Family);
         }
 
         internal void ClearSelection() { ClosePerson(); hud.SelectScholar(null); showStore = false; }

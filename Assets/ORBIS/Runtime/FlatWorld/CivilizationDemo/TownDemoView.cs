@@ -122,6 +122,7 @@ namespace Orbis.Flat
         internal void ReleaseResidents(bool keepCrowd = false)
         {
             InDetail = false;
+            ReleaseNotableFamilies();
             ReleasePalace();
             if (!keepCrowd) ReleaseCrowd();
             ReleaseCombat();
@@ -225,6 +226,7 @@ namespace Orbis.Flat
             }
             RefreshAcademyPlot(nav, detailed, shadows);
             if (detailed) RefreshPalace(nav, running, shadows);
+            if (detailed) RefreshNotableFamilies(nav, running, shadows);
             if (detailed && worksite == null) worksite = new TownWorksiteView(Root, Town);
             worksite?.SetVisible(detailed);
             if (!detailed) return;

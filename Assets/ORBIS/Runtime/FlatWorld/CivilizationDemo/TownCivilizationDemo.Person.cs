@@ -7,7 +7,7 @@ namespace Orbis.Flat
     {
         internal string Name, Role, Activity, Family;
         internal int Age, Health, Satiety;
-        internal bool Female, MayReadGenealogy;
+        internal bool Female, MayReadGenealogy, CanOpenRoyalCourt;
         internal Person Record;
         internal TownPersonRef Spouse;
     }
@@ -55,15 +55,23 @@ namespace Orbis.Flat
             {
                 if ((uint)inspected.Id >= empire.People.Count) return false;
                 var p = empire.People[inspected.Id];
-                if (!p.Alive || (!palaceAudience && (p.City != detailed.Site.City || p.IsRuler()))) return false;
-                if (!palaceAudience && empire.AW3?.Schools?.Memberships?.TryGetValue(p.Id, out var member) == true &&
+                bool isNotable = detailed.TryFindNotableMember(p.Id, out var vipGroup, out var vipMember);
+                if (!p.Alive || (!palaceAudience && !isNotable && (p.City != detailed.Site.City || p.IsRuler()))) return false;
+                if (!palaceAudience && !isNotable && empire.AW3?.Schools?.Memberships?.TryGetValue(p.Id, out var member) == true &&
                     member != null && member.Active && member.InTransit) return false;
-                string activity = palaceAudience ? "在王宫前庭接见来访者" : "在街上行走";
-                if (!palaceAudience && detailed.TryGetPedestrian(inspected, out var resident)) activity = resident.Activity;
+                string activity = palaceAudience ? "在王宫前庭接见来访者"
+                    : isNotable && vipMember != null ? $"{vipGroup.HouseholdTitle} · {vipMember.OutdoorActivity}"
+                    : "在街上行走";
+                if (!palaceAudience && !isNotable && detailed.TryGetPedestrian(inspected, out var resident)) activity = resident.Activity;
                 string standing = PersonHousehold.Standing(empire, p, out bool canRead);
+                if (isNotable && vipMember != null && !string.IsNullOrEmpty(vipMember.KinshipTitle))
+                    standing = $"{vipGroup.HouseholdTitle} · {vipMember.KinshipTitle}";
+                bool canCourt = detailed.IsCapitalSeat && (palaceAudience || p.IsRuler() ||
+                    (isNotable && vipGroup?.Standing == NotableStandingKind.Royal));
                 profile = new TownPersonProfile { Name = p.Name, Age = empire.AgeOf(p), Female = p.Sex == Sex.Female,
                     Health = p.Health, Satiety = p.Nutrition, Role = standing, Activity = activity,
-                    Family = PersonHousehold.Immediate(empire, p), MayReadGenealogy = canRead, Record = p };
+                    Family = PersonHousehold.Immediate(empire, p), MayReadGenealogy = canRead || isNotable,
+                    CanOpenRoyalCourt = canCourt, Record = p };
                 return true;
             }
             if (town.LocalRecord(inspected.Id) is TownSettlement.Resident pLocal)

@@ -2516,6 +2516,100 @@ public static partial class RulesChecks
         Console.WriteLine($"PASS road workers & demand travel ({checks} checks): bypass={bypassPath.Length}t, forcedPass={forcedPassPath.Length}t, caravan/village/migrants verified");
     }
 
+    public static void CityFamiliesInteriorsAndCourt()
+    {
+        checks = 0;
+        var map = FlatGenerator.Generate(128, 64, "CITY-INTERIOR-COURT-TEST", TerrainPreset.Continents, default);
+        var w = Start(map);
+        w.Activate();
+        var realm = w.LiveRealms.First(r => r.Alive && r.Capital != null && r.Ruler != null && r.Ruler.Alive);
+        var cap = realm.Capital;
+        var ruler = realm.Ruler;
+        var clan = ruler.Clan ?? w.Clans[0];
+
+        // 1. Ensure Monarch + Royal Family (Spouse + Prince + Princess) & Official Family exist in the capital!
+        var spouse = ruler.Spouse;
+        if (spouse == null || !spouse.Alive)
+        {
+            spouse = WorldOps.Birth(w, "清漪", ruler.Sex == Sex.Male ? Sex.Female : Sex.Male, clan, cap, ageYears: 28);
+            WorldOps.Marry(w, ruler, spouse);
+        }
+        var prince = WorldOps.Birth(w, "弘景", Sex.Male, clan, cap, father: ruler.Sex == Sex.Male ? ruler : spouse, mother: ruler.Sex == Sex.Female ? ruler : spouse, ageYears: 11);
+        var princess = WorldOps.Birth(w, "明月", Sex.Female, clan, cap, father: ruler.Sex == Sex.Male ? ruler : spouse, mother: ruler.Sex == Sex.Female ? ruler : spouse, ageYears: 8);
+
+        var govClan = w.Clans.Count > 1 ? w.Clans[1] : clan;
+        var gov = WorldOps.Birth(w, "谢安", Sex.Male, govClan, cap, ageYears: 36);
+        var govWife = WorldOps.Birth(w, "刘婉", Sex.Female, govClan, cap, ageYears: 32);
+        WorldOps.Marry(w, gov, govWife);
+        var govSon = WorldOps.Birth(w, "谢琰", Sex.Male, govClan, cap, father: gov, mother: govWife, ageYears: 9);
+        cap.SetLeader(gov);
+
+        var families = CityNotableFamilyRegistry.Collect(w, cap, maxFamilies: 4, maxMembersPerFamily: 5);
+        Check(families.Count >= 2, $"CityNotableFamilyRegistry returns Royal + Governor families (count={families.Count})");
+        var royalGrp = families[0];
+        Check(royalGrp.Standing == NotableStandingKind.Royal && royalGrp.Members.Count >= 4 && royalGrp.Members.Any(m => m.IsChild),
+            $"Royal family includes Monarch, Spouse & minor children (members={royalGrp.Members.Count}, badge='{royalGrp.FamilyBadge}')");
+        var govGrp = families.FirstOrDefault(g => g.Standing == NotableStandingKind.Governor);
+        Check(govGrp != null && govGrp.Members.Count >= 3 && govGrp.Members.Any(m => m.PersonId == govWife.Id) && govGrp.Members.Any(m => m.PersonId == govSon.Id),
+            $"Governor family includes Leader, Spouse & Son (members={govGrp?.Members.Count})");
+
+        // 2. Building Interior Snapshots across all 6 building types (Cottage, Workshop, Market, Granary, Watchtower, Hall)
+        var harvest = FlatHarvestResources.Of(w.Map);
+        var stock = harvest.CityStock(cap.Id);
+        stock.Grain = 34; stock.Wood = 26; stock.Meat = 14; stock.Fruit = 11; stock.Pelts = 5;
+        var locals = new List<BuildingLocalCandidate>
+        {
+            new BuildingLocalCandidate { LocalId = 0, Name = "周木匠", Trade = "木匠", Kinship = "配偶 阿兰", Age = 33 },
+            new BuildingLocalCandidate { LocalId = 1, Name = "陈铁锤", Trade = "铁匠", Kinship = "城中匠户", Age = 29 },
+            new BuildingLocalCandidate { LocalId = 2, Name = "王掌柜", Trade = "商贩", Kinship = "里坊居民", Age = 41 }
+        };
+
+        foreach (BuildingInteriorKind kind in Enum.GetValues(typeof(BuildingInteriorKind)))
+        {
+            var snap = BuildingInteriorBuilder.Build(w, cap, lotIndex: (int)kind + 1, kind, kind.ToString(), "Huaxia", "Huaxia", families, locals, isNight: false);
+            Check(snap != null && snap.Occupants.Count >= 3 && snap.Occupants.All(o => !string.IsNullOrEmpty(o.Name) && !string.IsNullOrEmpty(o.ActivityTitle) && !string.IsNullOrEmpty(o.SpeechLine)),
+                $"BuildingInterior[{kind}] populated with {snap?.Occupants.Count} active named occupants");
+        }
+        var cottageSnap = BuildingInteriorBuilder.Build(w, cap, 1, BuildingInteriorKind.Cottage, "民居", "Huaxia", "Huaxia", families, locals, isNight: false);
+        Check(cottageSnap.Occupants.Any(o => o.RecordedPersonId == gov.Id || o.RecordedPersonId == govWife.Id || o.RecordedPersonId == govSon.Id),
+            $"Residence Cottage interior houses real VIP family members ({cottageSnap.BuildingName})");
+        var granarySnap = BuildingInteriorBuilder.Build(w, cap, 2, BuildingInteriorKind.Granary, "粮仓", "Huaxia", "Huaxia", families, locals, isNight: false);
+        Check(granarySnap.GrainStock == 34 && granarySnap.WoodStock == 26,
+            $"Granary interior mirrors real HarvestStockpile (Grain={granarySnap.GrainStock}, Wood={granarySnap.WoodStock})");
+
+        // 3. CK3-Style Royal Court Session, AI Lord Auto-Ruling, Real Ledger Mutation & Event Rotation!
+        var ra = w.Ledger.Realm(realm.Id);
+        var ca = w.Ledger.City(cap.Id);
+        ra.Treasury = 120;
+        ca.Stability = 62f;
+        int renownBefore = ruler.Renown;
+
+        var court = CK3CourtEventEngine.OpenSession(w, realm, "Huaxia", "Huaxia");
+        Check(court != null && court.Grandeur >= 15 && court.Grandeur <= 100 && court.RoyalAttendants.Count >= 2 && court.Courtiers.Count >= 4,
+            $"CK3 Royal Court opened cleanly (grandeur={court?.Grandeur}, royals={court?.RoyalAttendants.Count}, courtiers={court?.Courtiers.Count})");
+        Check(court.ActiveEvent != null && court.ActiveEvent.Choices.Count == 3,
+            $"First CK3 Court event ready ('{court.ActiveEvent?.Title}', choices={court.ActiveEvent?.Choices.Count})");
+
+        int firstKind = (int)court.ActiveEvent.Kind;
+        long treBefore = ra.Treasury;
+        float stabBefore = ca.Stability;
+        int autoIdx = CK3CourtEventEngine.PickLordAutoChoice(w, court);
+        var rec1 = CK3CourtEventEngine.ResolveChoice(w, court, autoIdx, byAutoLord: true);
+        Check(rec1 != null && rec1.AutoRuledByLord && court.EventsResolved == 1 && court.DecreeLog.Count == 1,
+            $"Lord autonomously rules on first petition ('{rec1?.ChosenLabel}' -> '{rec1?.EffectSummary}')");
+        Check(ra.Treasury != treBefore || Math.Abs(ca.Stability - stabBefore) > 0.01f || ruler.Renown != renownBefore,
+            $"CK3 Royal Court decree mutates real EmpireWorld ledger/renown (Treasury {treBefore}->{ra.Treasury}, Stab {stabBefore:0}->{ca.Stability:0}, Renown {renownBefore}->{ruler.Renown})");
+
+        var nextEv = CK3CourtEventEngine.AdvanceToNextEvent(w, court);
+        Check(nextEv != null && nextEv.SequenceId == 2 && (int)nextEv.Kind != firstKind && nextEv.Choices.Count == 3,
+            $"AdvanceToNextEvent cycles to distinct second petition ('{nextEv?.Title}')");
+        var rec2 = CK3CourtEventEngine.ResolveChoice(w, court, 0, byAutoLord: false);
+        Check(rec2 != null && !rec2.AutoRuledByLord && court.EventsResolved == 2 && court.DecreeLog.Count == 2,
+            $"Player direct ruling succeeds and prepends to live DecreeLog (total={court.DecreeLog.Count})");
+
+        Console.WriteLine($"PASS city families, building interiors & CK3 royal court ({checks} checks): families={families.Count}, courtGrandeur={court.Grandeur}, decrees={court.EventsResolved}");
+    }
+
     public static string Summary(EmpireWorld w)
     {
         int realms = 0, cities = 0, restless = 0, arrears = 0; double stability = 0, corruption = 0, strain = 0, legitimacy = 0; long treasury = 0;

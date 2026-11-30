@@ -8,7 +8,7 @@ namespace Orbis.Flat
         TownCivilizationDemo profileOwner;
         VisualElement profileWindow, healthBar, satietyBar;
         Label profileTitle, profileRole, profileActivity, healthText, satietyText, familyText, treeText;
-        Button genealogyButton, spouseButton;
+        Button genealogyButton, spouseButton, courtButton;
         ScrollView profileScroll;
         TownPersonRef displayedPerson;
         bool showingTree;
@@ -44,6 +44,7 @@ namespace Orbis.Flat
             Text(body, "town-profile-label").text = "家庭成员";
             familyText = Text(body, "town-profile-note"); familyText.name = "townPersonFamily";
             spouseButton = Action(body, "", owner.InspectSpouse); spouseButton.name = "townPersonSpouse";
+            courtButton = Action(body, "入殿观朝（宫廷朝会）", owner.OpenRoyalCourtForDetailed); courtButton.name = "townOpenRoyalCourt";
             genealogyButton = Action(body, "查看族谱", ToggleGenealogy); genealogyButton.name = "townPersonGenealogy";
             treeText = Text(body, "town-profile-note"); treeText.name = "townPersonTree";
             treePages = Box(body, "town-controls");
@@ -96,6 +97,7 @@ namespace Orbis.Flat
             Visible(familyText, !profile.Spouse.IsValid);
             Visible(spouseButton, profile.Spouse.IsValid);
             if (profile.Spouse.IsValid) spouseButton.text = profile.Family;
+            Visible(courtButton, profile.CanOpenRoyalCourt);
             if (!profile.MayReadGenealogy) showingTree = false;
             Visible(genealogyButton, profile.MayReadGenealogy);
             Visible(treeText, showingTree);
