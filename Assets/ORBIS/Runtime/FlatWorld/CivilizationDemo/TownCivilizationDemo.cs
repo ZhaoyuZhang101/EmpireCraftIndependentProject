@@ -70,6 +70,7 @@ namespace Orbis.Flat
         internal TownDemoView DetailView => detailed;
         internal TownArmyMapLayer ArmyMap => armies;
         internal TownBattlefieldView ActiveFieldBattle => activeBattle;
+        internal TownRoadNetwork Roads => roads;
 #if UNITY_EDITOR
         internal TownAstarNavigation ResidentNavigation => paths;
         internal TownSettlement DevelopmentAt(int key) => states[key];
@@ -517,7 +518,8 @@ namespace Orbis.Flat
                 if (names && view == detailed) view.PinAcademyDebates(cameraView, hud, host);
             }
             TownWatchLighting.Bind(detailed, cameraView);
-            roads.Draw(nav, center, ViewRadius(), elapsed, cameraView, hud, RegionVisible && activeBattle == null, names && detailed == null && activeBattle == null);
+            roads.Draw(nav, center, ViewRadius(), elapsed, cameraView, hud, RegionVisible && activeBattle == null, names && detailed == null && activeBattle == null,
+                empire, dt * rate, advancing);
             roads.DrawScholars(empire, states, nav, center, ViewRadius(), host.CalendarDay, cameraView, hud, showHud && activeBattle == null);
 
             // CK3 World/Region Map Army Tokens & 3D Representative Soldiers + Directional March Arrows
@@ -552,6 +554,11 @@ namespace Orbis.Flat
         internal bool Pick(Vector2 screen)
         {
             if (activeBattle != null && activeBattle.HitRegiment(cameraView, screen)) return true;
+            if (detailed == null && roads != null && roads.TryInspectRoadEntity(cameraView, screen, out var roadSummary))
+            {
+                host?.SetTownStatus(roadSummary);
+                return true;
+            }
             var journey = roads.HitScholar(cameraView, screen);
             if (journey != null) { ClosePerson(); showStore = false; hud.SelectScholar(journey); return true; }
             hud.SelectScholar(null);

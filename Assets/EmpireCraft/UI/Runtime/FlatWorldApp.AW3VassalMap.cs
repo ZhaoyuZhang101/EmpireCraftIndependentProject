@@ -404,9 +404,9 @@ namespace Orbis.Flat
             var beiwei = BeiweiFont.Definition;
             aw3PlacedBoxes.Clear();
 
-            // 1) Country / Suzerain calligraphy labels
+            // 1) Country / Suzerain calligraphy labels (Civilization observation shows ONLY country names in FZbeiwei!)
             int usedCountry = 0;
-            bool showCountries = aw3PoliticalMode != AW3PoliticalMapMode.CityDistricts;
+            bool showCountries = true;
             bool inVassalDrill = aw3PoliticalMode == AW3PoliticalMapMode.VassalHierarchical && aw3VassalFocusKey >= 0L;
             if (showCountries)
             {
@@ -465,47 +465,9 @@ namespace Orbis.Flat
             HideLabelPool(aw3CountryPool, usedCountry);
             Aw3VisibleCountryLabels = usedCountry;
 
-            // 2) City calligraphy labels (always on in CityDistricts mode; emerge on close zoom otherwise)
-            int usedCity = 0;
-            bool allowCities = aw3PoliticalMode == AW3PoliticalMapMode.CityDistricts || navigation.PixelsPerTile >= 15f;
-            if (allowCities)
-            {
-                var list = aw3LabelPlan.CityLabels;
-                int maxCities = 42;
-                for (int i = 0; i < list.Count && usedCity < maxCities; i++)
-                {
-                    var e = list[i];
-                    if (string.IsNullOrWhiteSpace(e.DisplayName) || !e.IsFocusMember) continue;
-                    if (!ProjectLabelEntry(w, e, camRect, scaleX, scaleY, panelW, panelH,
-                            out float px, out float py, out float angleDeg, out float localPxPerTile, out float limbFade))
-                        continue;
-
-                    float geoPx = e.TileSize * localPxPerTile * 0.82f;
-                    float cityFloor = aw3PoliticalMode == AW3PoliticalMapMode.CityDistricts && e.AreaTiles >= 8
-                        ? Mathf.Sqrt(e.AreaTiles) * 1.35f : 0f;
-                    float rawPx = Mathf.Max(geoPx, cityFloor);
-                    float minRaw = aw3PoliticalMode == AW3PoliticalMapMode.CityDistricts ? 9.0f : 10.5f;
-                    if (rawPx < minRaw) continue;
-                    float fontPx = Mathf.Clamp(rawPx, 12f, 24f);
-                    float boxW = Mathf.Max(22f, e.DisplayName.Length * fontPx * 0.85f);
-                    float boxH = fontPx * 1.08f;
-                    var box = new Rect(px - boxW * 0.5f, py - boxH * 0.5f, boxW, boxH);
-                    if (OverlapsPlaced(box)) continue;
-                    aw3PlacedBoxes.Add(box);
-
-                    var lbl = AcquireLabel(aw3CityPool, usedCity++, "ec-aw3-lbl-city", beiwei);
-                    lbl.text = e.DisplayName;
-                    lbl.style.fontSize = fontPx;
-                    lbl.style.left = px;
-                    lbl.style.top = py;
-                    lbl.style.rotate = new StyleRotate(new Rotate(Angle.Degrees(angleDeg)));
-                    lbl.EnableInClassList("ec-aw3-lbl-enemy", e.IsEnemy);
-                    lbl.style.opacity = (aw3PoliticalMode == AW3PoliticalMapMode.CityDistricts ? 0.94f : 0.84f) * limbFade;
-                    lbl.RemoveFromClassList("ec-hidden");
-                }
-            }
-            HideLabelPool(aw3CityPool, usedCity);
-            Aw3VisibleCityLabels = usedCity;
+            // 2) City calligraphy labels disabled in Civilization Observation: only country names use FZbeiwei calligraphy!
+            HideLabelPool(aw3CityPool, 0);
+            Aw3VisibleCityLabels = 0;
         }
 
         bool ProjectLabelEntry(

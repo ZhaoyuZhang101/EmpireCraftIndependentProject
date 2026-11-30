@@ -202,8 +202,8 @@ namespace EmpireCraft.EditorTools
                     {
                         if (--waitFrames > 0) return;
                         Call(app, "UpdateAW3MapLabels");
-                        Check(app.Aw3PoliticalMode == AW3PoliticalMapMode.CityDistricts && app.Aw3VisibleCityLabels >= 1,
-                            $"Local surface CityDistricts renders FZbeiwei city labels (visible={app.Aw3VisibleCityLabels})");
+                        Check(app.Aw3PoliticalMode == AW3PoliticalMapMode.CityDistricts && app.Aw3VisibleCityLabels == 0 && app.Aw3VisibleCountryLabels >= 1,
+                            $"Local surface civilization observation shows ONLY FZbeiwei country names (countries={app.Aw3VisibleCountryLabels}, cities={app.Aw3VisibleCityLabels})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "04_local_surface_cities_beiwei.png"));
 
                         var town = UnityEngine.Object.FindFirstObjectByType<TownCivilizationDemo>();

@@ -116,7 +116,9 @@ namespace EmpireCraft.Core
         public static bool RoadEdge(WorldData w, int from, int to)
         {
             if (!FlatGeographicSurface.GroundEdge(w, from, to)) return false;
-            if (RoadGrade(w, from, to) > .22) return false;
+            // Allow mountain passes up to steep grade (0.45) when no flat bypass exists;
+            // RoadTerrainCost heavily penalizes elevation delta so flat plains are always strongly preferred.
+            if (RoadGrade(w, from, to) > .45) return false;
             if (w.Buildings[from] == Structure.Bridge || w.Buildings[to] == Structure.Bridge) return true;
             if (w.Facts == null) return true;
             double x = from % w.Width + .5, y = from / w.Width + .5;
@@ -141,6 +143,70 @@ namespace EmpireCraft.Core
                 radians = 2 * Math.Asin(Math.Cos(lat) * Math.Sin(meridian * .5));
             }
             return Math.Abs(w.Elevation[a] - w.Elevation[b]) / Math.Max(1, 6371008.8 * radians);
+        }
+
+        /// <summary>
+        /// Terrain- & elevation-delta-aware road traversal multiplier:
+        ///   - Flat lowlands (deltaH <= 85m, elev <= 400m): 1.0x (strongly preferred)
+        ///   - Hills: smooth quadratic rise (1.0x .. 5.5x)
+        ///   - Mountains / steep height jumps (deltaH > 350m or elev > 1100m): strong bounded penalty (9x .. 20x)
+        ///     so roads naturally curve around mountain ranges on flat land, yet still thread a mountain pass
+        ///     cleanly when no flat bypass exists.
+        /// </summary>
+        public static double RoadTerrainCost(WorldData w, int a, int b)
+        {
+            if (w == null || (uint)a >= (uint)w.Count || (uint)b >= (uint)w.Count) return 1.0;
+            double ea = Math.Max(0.0, w.Elevation[a]);
+            double eb = Math.Max(0.0, w.Elevation[b]);
+            double deltaH = Math.Abs(ea - eb);
+            double maxElev = Math.Max(ea, eb);
+            double grade = RoadGrade(w, a, b);
+
+            double cost = 1.0 + 10.0 * grade;
+            if (deltaH > 85.0)
+            {
+                double dh = Math.Min(2.2, (deltaH - 85.0) / 320.0);
+                cost += 2.2 * dh * dh;
+            }
+            if (maxElev > 400.0)
+            {
+                double he = Math.Min(2.0, (maxElev - 400.0) / 800.0);
+                cost += 1.2 * he * he;
+            }
+            if (deltaH > 350.0 || maxElev > 1100.0)
+            {
+                double steep = Math.Min(1.5, Math.Max(0.0, (deltaH - 350.0) / 500.0));
+                double high = Math.Min(1.5, Math.Max(0.0, (maxElev - 1100.0) / 1100.0));
+                cost += 4.5 + 3.2 * steep + 2.0 * high;
+            }
+            return Math.Min(22.0, cost);
+        }
+
+        public static bool IsMountainRoadSegment(WorldData w, int a, int b)
+        {
+            if (w == null || (uint)a >= (uint)w.Count || (uint)b >= (uint)w.Count) return false;
+            double deltaH = Math.Abs(w.Elevation[a] - w.Elevation[b]);
+            double maxElev = Math.Max(w.Elevation[a], w.Elevation[b]);
+            return deltaH >= 320.0 || maxElev >= 1050.0;
+        }
+
+        public static float RoadBuildSpeedFactor(WorldData w, int a, int b)
+        {
+            if (w == null || (uint)a >= (uint)w.Count || (uint)b >= (uint)w.Count) return 1f;
+            if (IsMountainRoadSegment(w, a, b)) return 0.26f;
+            double deltaH = Math.Abs(w.Elevation[a] - w.Elevation[b]);
+            double maxElev = Math.Max(w.Elevation[a], w.Elevation[b]);
+            if (deltaH >= 110.0 || maxElev >= 450.0) return 0.55f;
+            return 1.0f;
+        }
+
+        public static string RoadTerrainWorkLabel(WorldData w, int a, int b)
+        {
+            if (IsMountainRoadSegment(w, a, b)) return "开山筑栈道";
+            if (w != null && (uint)a < (uint)w.Count && (uint)b < (uint)w.Count &&
+                (Math.Abs(w.Elevation[a] - w.Elevation[b]) >= 110.0 || Math.Max(w.Elevation[a], w.Elevation[b]) >= 450.0))
+                return "丘陵整道";
+            return "平原铺路";
         }
 
         static bool ClearReach(WorldData w, double x, double y, double dx, double dy)

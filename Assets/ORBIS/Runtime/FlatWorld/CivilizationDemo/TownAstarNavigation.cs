@@ -12,7 +12,7 @@ namespace Orbis.Flat
     {
         const float Cell = .75f;
         const int HalfX = 26, HalfZ = 20, GridWidth = 2 * HalfX + 1, GridHeight = 2 * HalfZ + 1;
-        const int RoadRadius = 16;
+        const int RoadRadius = 20;
         readonly AstarPath engine;
         static readonly ConditionalWeakTable<TownSettlement, TownAstarNavigation> owners =
             new ConditionalWeakTable<TownSettlement, TownAstarNavigation>();
@@ -424,10 +424,10 @@ namespace Orbis.Flat
                         int other = world.SphereNeighbor(tile, edge);
                         if (!nextNodes.TryGetValue(other, out var neighbour)) continue;
                         double arc = FlatPlanetPathfinder.ArcLength(world, tile, other);
-                        // A* positions and arc share radius 1000. Grade uses the physical distance in metres.
-                        double grade = SettlementGround.RoadGrade(world, tile, other);
+                        // Strongly prefer flat lowlands & valleys so roads curve around mountains unless crossing is mandatory.
+                        double terrainMul = SettlementGround.RoadTerrainCost(world, tile, other);
                         bool existing = RoadOrBridge(world.Buildings[tile]) && RoadOrBridge(world.Buildings[other]);
-                        double cost = arc * (existing ? 1 : 1.25) * (1 + 10 * grade);
+                        double cost = arc * (existing ? 0.78 : 1.25) * terrainMul;
                         GraphNode.Connect(node, neighbour, (uint)Math.Max(1, Math.Ceiling(1000 * cost)));
                     }
                 }

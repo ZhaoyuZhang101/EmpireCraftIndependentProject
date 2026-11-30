@@ -36,8 +36,21 @@ namespace Orbis.Flat
         int projectedRevision;
         FlatScrollNavigator projectedChart;
         Matrix4x4 projectedTransform;
+        float builtProgress = 1f;
+        float projectedBuildProgress = -1f;
 
         public bool HasPath => legs.Length != 0;
+        public float BuiltProgress => builtProgress;
+        public double TotalLength => length;
+
+        /// <summary>Sets how much of this road (0..1 from start to end) has been physically constructed by road workers.</summary>
+        public void SetBuildProgress(float progress)
+        {
+            float clamped = Mathf.Clamp01(progress);
+            if (Mathf.Abs(clamped - builtProgress) <= 0.0005f) return;
+            builtProgress = clamped;
+            projectedChart = null;
+        }
 
         internal void SetDistrict(TownDistrict district)
         {
@@ -392,7 +405,7 @@ namespace Orbis.Flat
             FlatSkyRenderer.CopySurfaceLighting(nav.SurfaceMaterial,material);
             var worldToLocal = root.transform.worldToLocalMatrix;
             if (!nav.IsAtlas && projectedChart==nav && projectedRevision==nav.TownSurfaceRevision
-                && projectedTransform.Equals(worldToLocal))
+                && projectedTransform.Equals(worldToLocal) && Mathf.Abs(projectedBuildProgress - builtProgress) <= 0.0005f)
             {
                 renderer.enabled=indices.Count!=0;
                 return;
@@ -400,6 +413,8 @@ namespace Orbis.Flat
             projectedChart=nav.IsAtlas?null:nav;
             projectedRevision=nav.TownSurfaceRevision;
             projectedTransform=worldToLocal;
+            projectedBuildProgress=builtProgress;
+            double builtCutoff = length * builtProgress + 1e-6;
             float tile = (float)tileAngle;
             float lift = Mathf.Clamp(tile * .0025f, 1.5e-6f, .00013f);
             float maxHalf = tile * .85f;
@@ -409,7 +424,8 @@ namespace Orbis.Flat
             {
                 var row = rows[i];
                 int k = i * 3, mask = 0;
-                if ((groundMask[i] & Centre) != 0 && TryVertex(nav, row.Center, worldToLocal, lift, k + 1, ref positionsChanged))
+                bool builtRow = builtProgress >= 0.9995f || row.Distance <= builtCutoff;
+                if (builtRow && (groundMask[i] & Centre) != 0 && TryVertex(nav, row.Center, worldToLocal, lift, k + 1, ref positionsChanged))
                 {
                     mask = Centre;
                     if ((groundMask[i] & Left) != 0 && TryVertex(nav, row.LeftEdge, worldToLocal, lift, k, ref positionsChanged) &&

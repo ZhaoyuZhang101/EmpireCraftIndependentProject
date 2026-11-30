@@ -2396,6 +2396,126 @@ public static partial class RulesChecks
         Console.WriteLine($"PASS rts battle & siege ({checks} checks): salvos={bat.SalvosFired}, sorties={siege.SortiesLaunched}, arrows={field.TotalArrowVolleys}, cannons={field.TotalCannonSalvos}, melee={field.TotalMeleeHits}");
     }
 
+    public static void RoadWorkersAndDemandTravel()
+    {
+        checks = 0;
+
+        // 1. Terrain-Aware Road A*: flat detour MUST bypass mountain barrier; mountain pass ONLY used when no flat route exists!
+        var flatMap = FlatGenerator.Generate(64, 32, "ROAD-TERRAIN-TEST", TerrainPreset.Continents, default);
+        flatMap.Facts = null;
+        flatMap.GeographicSurface = null;
+        for (int i = 0; i < flatMap.Count; i++)
+        {
+            flatMap.Water[i] = WaterKind.Land;
+            flatMap.Elevation[i] = 60; // Flat plain
+            flatMap.Buildings[i] = Structure.None;
+        }
+        // Build a 3-tile tall mountain wall directly between A (20,16) and B (28,16) at X=24, Y=15..17 (leaving flat plains at Y=14 and Y=18!)
+        for (int y = 15; y <= 17; y++) flatMap.Elevation[y * 64 + 24] = 1650;
+        int startTile = 16 * 64 + 20, goalTile = 16 * 64 + 28;
+        Check(OverlandRoadPlanner.TryFindPath(flatMap, startTile, goalTile, 20, out var bypassPath),
+            "OverlandRoadPlanner finds path around mountain block");
+        bool crossedMountain = bypassPath.Any(t => flatMap.Elevation[t] > 800);
+        Check(!crossedMountain && bypassPath.Length > 9,
+            $"Flat-preferring road cleanly curves around mountain barrier (tiles={bypassPath.Length}, maxElev={bypassPath.Max(t => flatMap.Elevation[t])}m)");
+
+        // Now seal the eastern basin (X=25..31, Y=13..19) completely with DeepOcean on all 4 sides
+        // (so even polar wraparound cannot bypass it), leaving ONLY a single steep mountain pass at (24,16) (1450m)!
+        for (int y = 12; y <= 20; y++)
+        {
+            int westWall = y * 64 + 24;
+            if (y == 16) { flatMap.Water[westWall] = WaterKind.Land; flatMap.Elevation[westWall] = 1450; }
+            else { flatMap.Water[westWall] = WaterKind.DeepOcean; flatMap.Elevation[westWall] = -500; }
+            flatMap.Water[y * 64 + 32] = WaterKind.DeepOcean; flatMap.Elevation[y * 64 + 32] = -500;
+        }
+        for (int x = 24; x <= 32; x++)
+        {
+            flatMap.Water[12 * 64 + x] = WaterKind.DeepOcean; flatMap.Elevation[12 * 64 + x] = -500;
+            flatMap.Water[20 * 64 + x] = WaterKind.DeepOcean; flatMap.Elevation[20 * 64 + x] = -500;
+        }
+        flatMap.GeographicSurface = null;
+        Check(OverlandRoadPlanner.TryFindPath(flatMap, startTile, goalTile, 20, out var forcedPassPath),
+            "OverlandRoadPlanner still connects cities via mountain pass when NO flat bypass exists");
+        Check(forcedPassPath.Contains(16 * 64 + 24),
+            "Forced mountain pass road threads through the pass tile (1450m)");
+
+        // 2. Worker Road Construction Progress: grows gradually behind workers & builds slower on mountains than plains!
+        var flatProj = RoadConstructionProject.Create(1, flatMap, 1, 2, "平原甲", "平原乙", "大齐", "Huaxia", bypassPath, startAlreadyBuilt: false);
+        var mtProj = RoadConstructionProject.Create(2, flatMap, 1, 2, "山前城", "山后城", "大齐", "Huaxia", forcedPassPath, startAlreadyBuilt: false);
+        Check(!flatProj.Completed && flatProj.Progress < 0.2f && mtProj.UsesMountainPass,
+            $"New road starts unbuilt (progress={flatProj.Progress:P0}) and flags mountain pass (mtSegs={mtProj.MountainSegmentCount})");
+        float p0 = flatProj.Progress;
+        for (int k = 0; k < 40; k++) flatProj.Tick(flatMap, 0.25f, stampWorldRoad: true);
+        Check(flatProj.Progress > p0 + 0.2f, $"Workers progressively advance road construction ({p0:P0} -> {flatProj.Progress:P0})");
+        for (int k = 0; k < 200 && !flatProj.Completed; k++) flatProj.Tick(flatMap, 0.25f, stampWorldRoad: true);
+        Check(flatProj.Completed && flatProj.StampedTilesCount >= bypassPath.Length - 2,
+            $"Road construction reaches 100% and stamps {flatProj.StampedTilesCount} genuine road tiles onto WorldData");
+
+        // 3. Demand-Driven Caravans, Village Supply & Population Migration (STRICT ZERO-DEMAND = ZERO-FAKE-ANIMATION!)
+        var map = FlatGenerator.Generate(256, 128, "DEMAND-TRADE-TEST", TerrainPreset.Continents, default);
+        var w = new EmpireWorld(map, 42);
+        var sites = Enumerable.Range(0, map.Count).Where(w.Settleable).OrderByDescending(t => map.Fertility[t]).ToList();
+        var clan = WorldOps.NewClan(w, "赵");
+        var king = WorldOps.Birth(w, "衡", Sex.Male, clan, null, null, null, 35);
+        var realm = WorldOps.FoundRealmAt(w, "大齐", 0xC94B38u, sites[0], "临淄", king);
+        int farTile = sites.First(t => w.Distance(t, sites[0]) >= 8);
+        var cityB = WorldOps.FoundCity(w, farTile, realm, "即墨");
+        var cityA = realm.Capital;
+        cityA.Population = 180; cityB.Population = 180;
+        var harvest = FlatHarvestResources.Of(w.Map);
+        var stA = harvest.CityStock(cityA.Id);
+        var stB = harvest.CityStock(cityB.Id);
+        stA.Wood = 10; stA.Grain = 10; stB.Wood = 10; stB.Grain = 10;
+
+        // Balanced zero-demand check: NO fake caravan or traveler may depart!
+        var noNeed = OverlandEconomyDirector.TryCreateDemandDispatch(
+            w, cityA.Id, false, cityA.Name, cityA.Id, realm.Name, "Huaxia",
+            cityB.Id, false, cityB.Name, cityB.Id, realm.Name, "Huaxia", 20f);
+        Check(noNeed == null, "Strict anti-fake-animation rule: balanced settlements with zero surplus/deficit spawn ZERO dispatches");
+
+        // Inter-city trade demand: City A has Wood surplus (34), City B has Grain surplus (34) -> Caravan departs & exchanges real stock!
+        stA.Wood = 34; stA.Grain = 8;
+        stB.Wood = 6; stB.Grain = 34;
+        var caravan = OverlandEconomyDirector.TryCreateDemandDispatch(
+            w, cityA.Id, false, cityA.Name, cityA.Id, realm.Name, "Huaxia",
+            cityB.Id, false, cityB.Name, cityB.Id, realm.Name, "Huaxia", 16f);
+        Check(caravan != null && caravan.Kind == OverlandDispatchKind.InterCityCaravan && caravan.OutboundCargo.Wood > 0,
+            $"Surplus/deficit triggers real InterCityCaravan ({caravan?.DemandReason})");
+        int woodAfterDepart = stA.Wood;
+        Check(woodAfterDepart < 34, $"Caravan deducts real wood from City A stockpile on departure (34 -> {woodAfterDepart})");
+        for (int k = 0; k < 200 && !caravan.IsFinished; k++) OverlandEconomyDirector.TickDispatch(w, caravan, 0.25f, 1.0f);
+        Check(caravan.IsFinished && stB.Wood > 6 && stA.Grain > 8,
+            $"Caravan completes round-trip with genuine bilateral resource transfer (B.Wood 6->{stB.Wood}, A.Grain 8->{stA.Grain})");
+
+        // Village -> City procurement & supply check!
+        int vKey = -101;
+        var stV = harvest.CityStock(OverlandEconomyDirector.StockIdForSite(vKey, true));
+        stV.Pelts = 5; stV.Wood = 18; stV.Grain = 4;
+        var vTrip = OverlandEconomyDirector.TryCreateDemandDispatch(
+            w, vKey, true, "古桑村", -1, realm.Name, "Huaxia",
+            cityB.Id, false, cityB.Name, cityB.Id, realm.Name, "Huaxia", 14f);
+        Check(vTrip != null && vTrip.Kind == OverlandDispatchKind.VillageToCitySupply && !vTrip.OutboundCargo.IsEmpty,
+            $"Village surplus triggers real VillageToCitySupply ({vTrip?.DemandReason})");
+        int cityBWoodBefore = stB.Wood;
+        for (int k = 0; k < 200 && !vTrip.IsFinished; k++) OverlandEconomyDirector.TickDispatch(w, vTrip, 0.25f, 1.0f);
+        Check(vTrip.IsFinished && stB.Wood > cityBWoodBefore && stV.Grain > 4,
+            $"Village supply transfers wood to city ({cityBWoodBefore}->{stB.Wood}) and brings grain back to village (4->{stV.Grain})");
+
+        // Population migration check: balanced stockpiles, but City A overcrowded (420) vs City B (120) -> real migrants transfer!
+        stA.Wood = 10; stA.Grain = 10; stB.Wood = 10; stB.Grain = 10;
+        cityA.Population = 420; cityB.Population = 120;
+        var mig = OverlandEconomyDirector.TryCreateDemandDispatch(
+            w, cityA.Id, false, cityA.Name, cityA.Id, realm.Name, "Huaxia",
+            cityB.Id, false, cityB.Name, cityB.Id, realm.Name, "Huaxia", 18f);
+        Check(mig != null && mig.Kind == OverlandDispatchKind.PopulationMigration && mig.MigrantsCount >= 8 && cityA.Population == 420 - mig.MigrantsCount,
+            $"Demographic pressure triggers real PopulationMigration ({mig?.MigrantsCount} people deducted from {cityA.Name})");
+        for (int k = 0; k < 200 && !mig.IsFinished; k++) OverlandEconomyDirector.TickDispatch(w, mig, 0.25f, 1.0f);
+        Check(mig.IsFinished && cityB.Population == 120 + mig.MigrantsCount,
+            $"Migrants settle one-way in {cityB.Name} (Pop 120 -> {cityB.Population}, total conserved = {cityA.Population + cityB.Population})");
+
+        Console.WriteLine($"PASS road workers & demand travel ({checks} checks): bypass={bypassPath.Length}t, forcedPass={forcedPassPath.Length}t, caravan/village/migrants verified");
+    }
+
     public static string Summary(EmpireWorld w)
     {
         int realms = 0, cities = 0, restless = 0, arrears = 0; double stability = 0, corruption = 0, strain = 0, legitimacy = 0; long treasury = 0;
