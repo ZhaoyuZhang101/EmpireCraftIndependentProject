@@ -1,0 +1,260 @@
+using System;
+using System.Collections.Generic;
+using Newtonsoft.Json;
+
+namespace EmpireCraft.Core
+{
+    // Pure C# serializable state models for AW3 Phase 1A (Hundred Schools, Academies,
+    // Master Lineage with preserved deceased nodes, Travelling Guest Ministers, Debates,
+    // City Ledgers, and Realm Dominant-School Policy Snapshots).
+    // Lives strictly per-world on EmpireWorld.AW3.Schools — zero static cross-world leaks.
+
+    public enum AW3SchoolStanding : byte
+    {
+        Member = 0,
+        Disciple = 1,
+        Teacher = 2,
+        Leader = 3,
+        CanonicalMaster = 4
+    }
+
+    public enum AW3MembershipSource : byte
+    {
+        CanonicalDescent = 0,
+        DirectDiscipleship = 1,
+        LaterDiscipleship = 2,
+        EliteEnrollment = 3,
+        AcademyAdmission = 4
+    }
+
+    public enum AW3DebateOutcome : byte
+    {
+        Draw = 0,
+        NarrowFirstWin = 1,
+        DecisiveFirstWin = 2,
+        NarrowSecondWin = 3,
+        DecisiveSecondWin = 4
+    }
+
+    public sealed class AW3MasterLineageNode
+    {
+        public int PersonId = -1;
+        public string DisplayName = "";
+        public string CanonicalMasterId = "";
+        public int Generation = 1;
+        public int MentorPersonId = -1;
+        public string MentorName = "";
+        public int OriginRealmId = -1;
+        public string OriginCityName = "";
+        public int TookOfficeMonth;
+        public int EndedMonth = -1; // -1 while living / sitting master
+        public bool Alive = true;
+        public bool IsCanonical;
+        public bool IsCurrentMaster;
+        public int DirectDisciples;
+        public int DebateWins;
+        public List<string> Works = new List<string>();
+    }
+
+    public sealed class AW3SchoolRecord
+    {
+        public string SchoolId = "";
+        public int FoundedMonth;
+        public int OriginCityId = -1;
+        public string OriginCityName = "";
+        public int OriginRealmId = -1;
+        public string OriginRealmName = "";
+        public int FounderPersonId = -1;
+        public string FounderName = "";
+        public int CurrentMasterPersonId = -1;
+        public float Prestige = 25f; // 0..100
+        public int TotalFollowers;
+        public List<string> Works = new List<string>();
+        // Full succession history — deceased masters are preserved as lineage nodes!
+        public List<AW3MasterLineageNode> MasterLineage = new List<AW3MasterLineageNode>();
+    }
+
+    public sealed class AW3AcademyRecord
+    {
+        public long AcademyId;
+        public string SchoolId = "";
+        public int CityId = -1;
+        public int RealmId = -1;
+        public string Name = "";
+        public int FoundedMonth;
+        public int Level = 1; // 1..3
+        public int ScholarCount;
+        public int StudentTally; // Lightweight numerical tally (no actor spam!)
+        public int LastLectureYear = -1;
+    }
+
+    public sealed class AW3ScholarMembership
+    {
+        public int PersonId = -1;
+        public string SchoolId = "";
+        public int MentorPersonId = -1;
+        public AW3SchoolStanding Standing = AW3SchoolStanding.Member;
+        public AW3MembershipSource Source = AW3MembershipSource.EliteEnrollment;
+        public int Generation = 1;
+        public int JoinedMonth;
+        public float Reputation = 15f; // 0..100
+        public int DebateWins;
+        public int LecturesGiven;
+        public int LastLectureYear = -1;
+        public string CanonicalMasterId = "";
+        public int HomeRealmId = -1;
+        public int ResidenceCityId = -1;
+        public int PreviousCityId = -1;
+        public int LastTravelYear = -1;
+        public bool IsNoble;
+        public bool Active = true;
+    }
+
+    public sealed class AW3GuestMinisterRecord
+    {
+        public long RecordId;
+        public int PersonId = -1;
+        public string PersonName = "";
+        public string SchoolId = "";
+        public int OriginRealmId = -1;
+        public string OriginRealmName = "";
+        public int HostRealmId = -1;
+        public string HostRealmName = "";
+        public int HostCityId = -1;
+        public string OfficeId = "";
+        public string OfficeTitle = "";
+        public int StartMonth;
+        public int TermEndMonth;
+        public int EndedMonth = -1;
+        public bool Active = true;
+        public int Renewals;
+        public string EndReason = "";
+        public float ContributionScore;
+    }
+
+    public sealed class AW3SchoolDebateRecord
+    {
+        public long DebateId;
+        public int Month;
+        public int CityId = -1;
+        public string CityName = "";
+        public int RealmId = -1;
+        public string RealmName = "";
+        public string TopicId = "";
+        public string TopicName = "";
+        public string FirstSchoolId = "";
+        public string SecondSchoolId = "";
+        public int FirstSpeakerId = -1;
+        public string FirstSpeakerName = "";
+        public int SecondSpeakerId = -1;
+        public string SecondSpeakerName = "";
+        public float FirstScore;
+        public float SecondScore;
+        public AW3DebateOutcome Outcome = AW3DebateOutcome.Draw;
+        public float PrestigeShift;
+        public string Summary = "";
+    }
+
+    public sealed class AW3CitySchoolLedger
+    {
+        public int CityId = -1;
+        public string SchoolId = "";
+        public float Tradition;      // Slow-decaying long-term cultural root (0..1)
+        public float ActivePresence; // Medium-decaying active academy/scholar presence (0..1)
+        public float Momentum;       // Fast-decaying recent lecture/debate surge (0..1)
+        public int LastLectureYear = -1;
+        public int FollowerEstimate;
+
+        [JsonIgnore]
+        public float CombinedInfluence => Tradition * 0.45f + ActivePresence * 0.35f + Momentum * 0.20f;
+    }
+
+    public sealed class AW3RealmSchoolSnapshot
+    {
+        public int RealmId = -1;
+        public string DominantSchoolId = "";
+        public float DominantShare;
+        public Dictionary<string, float> SchoolShares = new Dictionary<string, float>(StringComparer.Ordinal);
+        public float Livelihood = 0.5f;
+        public float War = 0.5f;
+        public float Aggression = 0.5f;
+        public float Peace = 0.5f;
+        public float Order = 0.5f;
+        public float Commerce = 0.5f;
+        public float Technology = 0.5f;
+        public bool Contending;          // Synergy with AncientSchoolsSystem.Contending
+        public string OrthodoxSchoolId = ""; // Synergy with AncientSchoolsSystem.Orthodox
+        public int ActiveAcademies;
+        public int ActiveGuestMinisters;
+        public int UpdatedMonth = -1;
+
+        public AW3PolicyWeights ToWeights() =>
+            new AW3PolicyWeights(Livelihood, War, Aggression, Peace, Order, Commerce, Technology);
+    }
+
+    public sealed class AW3SchoolWorldState
+    {
+        public const int MaxPersistedDebates = 160;
+        public const int MaxPersistedHistoricalGuests = 200;
+
+        public int EligibleYear;
+        public int LastProcessedYear = -1;
+
+        // Spawned canonical master IDs -> PersonId (ensures each of the 84 historical masters descends at most once).
+        public Dictionary<string, int> SpawnedCanonicalMasters = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        // Last descent eligible year per school (fair round-robin wave selection).
+        public Dictionary<string, int> LastDescentYearBySchool = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        // Founded schools (schoolId -> record).
+        public Dictionary<string, AW3SchoolRecord> Schools = new Dictionary<string, AW3SchoolRecord>(StringComparer.Ordinal);
+
+        // City academies (academyId -> record).
+        public List<AW3AcademyRecord> Academies = new List<AW3AcademyRecord>();
+
+        // Real Person memberships (personId -> membership).
+        public Dictionary<int, AW3ScholarMembership> Memberships = new Dictionary<int, AW3ScholarMembership>();
+
+        // Active & historical guest ministers.
+        public List<AW3GuestMinisterRecord> GuestMinisters = new List<AW3GuestMinisterRecord>();
+
+        // Chronological debate log.
+        public List<AW3SchoolDebateRecord> Debates = new List<AW3SchoolDebateRecord>();
+
+        // Per-city, per-school influence ledgers keyed by "{cityId}:{schoolId}".
+        public Dictionary<string, AW3CitySchoolLedger> CityLedgers = new Dictionary<string, AW3CitySchoolLedger>(StringComparer.Ordinal);
+
+        // Cached realm dominant school & AI policy weights (realmId -> snapshot).
+        public Dictionary<int, AW3RealmSchoolSnapshot> RealmSnapshots = new Dictionary<int, AW3RealmSchoolSnapshot>();
+
+        [JsonIgnore]
+        public bool HasData =>
+            EligibleYear > 0 ||
+            LastProcessedYear >= 0 ||
+            SpawnedCanonicalMasters.Count > 0 ||
+            Schools.Count > 0 ||
+            Academies.Count > 0 ||
+            Memberships.Count > 0 ||
+            GuestMinisters.Count > 0 ||
+            Debates.Count > 0 ||
+            CityLedgers.Count > 0 ||
+            RealmSnapshots.Count > 0;
+
+        public void Clear()
+        {
+            EligibleYear = 0;
+            LastProcessedYear = -1;
+            SpawnedCanonicalMasters.Clear();
+            LastDescentYearBySchool.Clear();
+            Schools.Clear();
+            Academies.Clear();
+            Memberships.Clear();
+            GuestMinisters.Clear();
+            Debates.Clear();
+            CityLedgers.Clear();
+            RealmSnapshots.Clear();
+        }
+
+        public static string LedgerKey(int cityId, string schoolId) => cityId.ToString() + ":" + (schoolId ?? "");
+    }
+}

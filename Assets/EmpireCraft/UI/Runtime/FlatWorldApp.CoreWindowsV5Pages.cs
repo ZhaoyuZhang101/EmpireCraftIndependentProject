@@ -437,7 +437,70 @@ namespace Orbis.Flat
             Arc.GridAdd(grid, speed);
             page.Add(grid);
 
-            // 万国史馆 entry card cleanly anchored inside the 文明 tab
+            // Equal 2-column grid pairing 百家学派馆 (AW3 Phase 1A) & 万国史馆 inside 国务 -> 文明 (docs/design/ui-style.md §1.3)
+            var cultureApps = Arc.Grid(2);
+
+            bool schoolsEnabled = AW3FeatureGate.IsEnabledForRealm(w, r, AW3FeatureGate.SchoolsFeature);
+            var schoolSnap = AW3SchoolAdapter.GetRealmSnapshot(w, r.Id);
+            var realmAcads = AW3SchoolAdapter.GetRealmAcademies(w, r.Id);
+            var realmGuests = AW3SchoolAdapter.GetGuestMinisters(w, r.Id, activeOnly: true);
+            var realmDebates = AW3SchoolAdapter.GetRecentDebates(w, r.Id, limit: 3);
+            var worldSchools = AW3SchoolAdapter.GetSchoolsRanked(w);
+
+            Label schoolBadge = !schoolsEnabled
+                ? Arc.Badge("非诸子文化圈", "m")
+                : (schoolSnap != null && !string.IsNullOrEmpty(schoolSnap.DominantSchoolId))
+                    ? Arc.Badge(AW3SchoolCatalog.SchoolName(schoolSnap.DominantSchoolId) + "主导", "y")
+                    : Arc.Badge(worldSchools.Count >= 3 ? "百家争鸣" : "诸子初兴", "c");
+            var scCard = Arc.InfoCard("百家学派", "TabInstitutions", schoolBadge);
+            if (schoolSnap != null && schoolSnap.SchoolShares.Count > 0)
+            {
+                scCard.Add(ShareBar(schoolSnap.SchoolShares
+                    .OrderByDescending(kv => kv.Value)
+                    .Select(kv => (AW3SchoolCatalog.SchoolName(kv.Key), (double)kv.Value))
+                    .ToList(), 4));
+            }
+            var scl = Arc.ListBlock();
+            if (schoolsEnabled)
+            {
+                string trend = schoolSnap != null && !string.IsNullOrEmpty(schoolSnap.OrthodoxSchoolId)
+                    ? "定于一尊（" + AW3SchoolCatalog.SchoolName(schoolSnap.OrthodoxSchoolId) + "）"
+                    : (schoolSnap != null && schoolSnap.Contending || worldSchools.Count >= 3) ? "百家争鸣" : "诸子渐兴";
+                Arc.ListRow(scl, "学风与书院", Arc.Badge(trend, "c"), $"书院 {realmAcads.Count} 处 · 在任客卿 {realmGuests.Count} 人");
+                if (realmGuests.Count > 0)
+                {
+                    var g = realmGuests[0];
+                    int gPid = g.PersonId;
+                    Arc.ListRow(scl, $"客卿 {g.PersonName}（{AW3SchoolCatalog.SchoolShortName(g.SchoolId)}）",
+                        Arc.Badge(g.OfficeTitle, "g"), $"{g.OriginRealmName}来仕",
+                        null, null, null, () => { if (gPid >= 0 && gPid < w.People.Count) OpenCoreClan(w.People[gPid].Clan, w.People[gPid]); });
+                }
+                else if (realmDebates.Count > 0)
+                {
+                    var d = realmDebates[0];
+                    Arc.ListRow(scl, $"近辩 · {d.TopicName}", Arc.Badge("第 " + (w.StartYear + d.Month / 12) + " 年", "o"), d.CityName);
+                }
+                else
+                {
+                    Arc.ListRow(scl, "天下已兴学派", null, $"共 {worldSchools.Count} / {AW3SchoolCatalog.Schools.Count} 家");
+                }
+                scCard.Add(scl);
+                scCard.Add(Arc.Verdict(schoolSnap != null && !string.IsNullOrEmpty(schoolSnap.DominantSchoolId)
+                    ? $"{r.Name}以{AW3SchoolCatalog.SchoolName(schoolSnap.DominantSchoolId)}占 {schoolSnap.DominantShare * 100f:0}%，左右朝政风向。"
+                    : "查阅诸子掌门谱系、跨国游学客卿与学派大辩论。"));
+                scCard.Add(Arc.Button("打开百家学派馆", "TabInstitutions", Arc.ButtonKind.Gold, () => OpenAW3SchoolsWindow(r, 0), big: true));
+            }
+            else
+            {
+                Arc.ListRow(scl, "文化圈适配", Arc.Badge(CultureOf(r), "m"), "默认启用华夏文化线");
+                Arc.ListRow(scl, "天下诸子概况", null, $"已兴 {worldSchools.Count} 家 · 辩论 {w.AW3.Schools.Debates.Count} 场");
+                scCard.Add(scl);
+                scCard.Add(Arc.Verdict("非华夏文化默认未启诸子学派（可在 CultureRule 启用 aw3_schools），仍可浏览天下诸子。", "m"));
+                scCard.Add(Arc.Button("浏览天下学派馆", "TabInstitutions", Arc.ButtonKind.Plain, () => OpenAW3SchoolsWindow(null, 0), big: true));
+            }
+            Arc.GridAdd(cultureApps, scCard);
+
+            // 万国史馆 entry card cleanly anchored alongside 百家学派 inside the 文明 tab
             ChronicleTracker.EnsureInitialized(w);
             int pid = w.Chronicle.PolityIdOfRealm(r.Id);
             var polity = w.Chronicle.Get(pid);
@@ -448,15 +511,17 @@ namespace Orbis.Flat
             Arc.ListRow(wl, r.Name + " 编年与疆域", Arc.Badge(CultureOf(r), "c"), $"历 {Math.Max(1, rulerCount)} 君 · 极盛 {peakProv} 省");
             Arc.ListRow(wl, "收录古今诸国", null, $"共 {w.Chronicle.Polities.Count} 政权（现存 {w.LiveRealms.Count}）");
             wikiCard.Add(wl);
-            wikiCard.Add(Arc.Verdict("查阅本国按「君主时期 - 年份」编排的全史、皇帝年表及建国/极盛/现在/灭亡前疆域变化图。"));
+            wikiCard.Add(Arc.Verdict("查阅本国按「君主时期 - 年份」编排的全史、皇帝年表及疆域变化图。"));
             var wikiBtns = Arc.Row(
                 Arc.Grow(Arc.Button($"查阅 {r.Name} 史馆", "EmperorQuest", Arc.ButtonKind.Gold, () => OpenNationWikiForRealm(r), big: true), 1),
                 Arc.Grow(Arc.Button("万国史馆 · 全览", "iconHistory", Arc.ButtonKind.Plain, () => OpenNationWiki(-1), big: true), 1));
             wikiBtns[0].style.marginRight = 8;
             wikiCard.Add(wikiBtns);
-            page.Add(wikiCard);
+            Arc.GridAdd(cultureApps, wikiCard);
 
-            page.Add(Arc.Note("· 科技与制度按民族共享；点同族之国看它的国务，或在上方进入万国史馆"));
+            page.Add(cultureApps);
+
+            page.Add(Arc.Note("· 科技与制度按民族共享；点同族之国看它的国务，或在上方进入百家学派馆与万国史馆"));
         }
 
         // ---------- 战争 · 概况（一场） ----------

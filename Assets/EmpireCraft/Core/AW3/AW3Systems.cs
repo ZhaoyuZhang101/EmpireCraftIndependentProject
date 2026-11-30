@@ -13,15 +13,14 @@ namespace EmpireCraft.Core
         public static void Month(EmpireWorld w)
         {
             if (!Enabled || w == null || w.AW3 == null) return;
-            // Phase 0 intentionally keeps Monthly a deterministic zero-allocation no-op until
-            // Phase 1A (Hundred Schools) & Phase 1B (Court/Exams/Bureaus/Harem) plug in.
+            AW3SchoolAdapter.Month(w);
         }
 
         // Yearly pass (invoked when w.Month % 12 == 0).
         public static void Year(EmpireWorld w)
         {
             if (!Enabled || w == null || w.AW3 == null) return;
-            // Phase 1A+ annual school/exam/unrest ticks attach here.
+            AW3SchoolAdapter.Year(w);
         }
     }
 }

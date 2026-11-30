@@ -1565,6 +1565,182 @@ public static class RulesChecks
         Console.WriteLine($"PASS aw3 phase0 ({checks} checks): v10={bytesV10.Length} bytes, datelineX={dlPlace.Centroid.X:F1}, diagAngle={diagPlace.Angle:F1}");
     }
 
+    // AW3 Phase 1A: 14 Hundred Schools, 84 historical masters, master lineage succession with
+    // preserved deceased nodes, academies, elite/commoner enrollment, travelling guest ministers,
+    // inter-school debates, NationChronicle Section 10 (Simp & Trad), 2-run determinism, and Save v10.
+    public static void AW3Phase1ASchools()
+    {
+        checks = 0;
+        // 1. Catalog integrity
+        Check(AW3SchoolCatalog.Schools.Count == 14, "AW3SchoolCatalog registers all 14 Hundred Schools");
+        Check(AW3SchoolCatalog.Masters.Count == 84, "AW3SchoolCatalog registers all 84 canonical historical masters");
+        foreach (var s in AW3SchoolCatalog.Schools)
+            Check(AW3SchoolCatalog.GetMastersForSchool(s.Id).Count == 6, $"school '{s.Id}' has 6 canonical masters");
+
+        var baseMap = FlatGenerator.Generate(128, 64, "AW3-PHASE1A", TerrainPreset.Continents, default);
+
+        // 2. Non-Huaxia isolation: zero AW3 state mutation when no realm is enabled
+        {
+            var nonHx = new EmpireWorld(baseMap.Clone(), 9100);
+            nonHx.Activate();
+            var sites = Enumerable.Range(0, baseMap.Count).Where(nonHx.Settleable).Take(20).ToList();
+            var c = WorldOps.NewClan(nonHx, "亚历山大");
+            var k = WorldOps.Birth(nonHx, "一世", Sex.Male, c, null, null, null, 30);
+            var r = WorldOps.FoundRealmAt(nonHx, "海西国", 0x336699, sites[0], "海西城", k);
+            var cult = nonHx.Cultures.NewCulture(k);
+            cult.Name = "WesternTest"; cult.Family = "WesternTest";
+            r.SetCulture(cult);
+            for (int y = 0; y < 5; y++)
+            {
+                nonHx.Month += 12;
+                AW3Systems.Month(nonHx);
+                AW3Systems.Year(nonHx);
+            }
+            Check(!nonHx.AW3.HasData, "non-Huaxia world leaves AW3State empty (HasData == false)");
+            // Opt-in override enables AW3 schools on non-Huaxia cleanly
+            nonHx.AW3.CultureFeatureOverrides["WesternTest:schools"] = true;
+            nonHx.Month += 12;
+            AW3Systems.Year(nonHx);
+            Check(nonHx.AW3.Schools.Schools.Count >= 1, "per-world culture feature opt-in activates AW3 schools cleanly");
+        }
+
+        // Helper to build an identical Spring & Autumn 4-realm Huaxia world for simulation + determinism checks
+        EmpireWorld BuildSpringAutumnWorld(ulong seed)
+        {
+            var w = new EmpireWorld(baseMap.Clone(), seed);
+            w.Activate();
+            var sites = Enumerable.Range(0, baseMap.Count).Where(w.Settleable)
+                .OrderByDescending(t => baseMap.Fertility[t]).ToList();
+            var chosenSites = new List<int>();
+            foreach (int s in sites)
+            {
+                if (chosenSites.All(p => w.Distance(p, s) > 10f)) chosenSites.Add(s);
+                if (chosenSites.Count >= 4) break;
+            }
+            var hxCulture = w.Cultures.NewCulture(null);
+            hxCulture.Name = "华夏"; hxCulture.Family = "Huaxia";
+            var names = new[] { ("鲁国", "曲阜", "姬", 0x3A8A4Eu), ("齐国", "临淄", "姜", 0x2F6F9Fu), ("秦国", "咸阳", "嬴", 0x7A4C3Au), ("楚国", "郢都", "芈", 0xB44335u) };
+            for (int i = 0; i < 4; i++)
+            {
+                var clan = WorldOps.NewClan(w, names[i].Item3);
+                var ruler = WorldOps.Birth(w, "公" + (i + 1), Sex.Male, clan, null, null, null, 28 + i);
+                ruler.Intelligence = 14; ruler.Diplomacy = 14;
+                var realm = WorldOps.FoundRealmAt(w, names[i].Item1, names[i].Item4, chosenSites[i], names[i].Item2, ruler);
+                realm.SetCulture(hxCulture);
+                realm.Capital.Population = 1800 + i * 250;
+                // Add a couple of noble clan adults per realm for elite enrollment
+                for (int n = 0; n < 3; n++)
+                {
+                    var noble = WorldOps.Birth(w, "子" + (n + 1), Sex.Male, clan, realm.Capital, null, null, 20 + n * 2);
+                    noble.Intelligence = 13 + n; noble.Diplomacy = 12 + n;
+                }
+            }
+            ChronicleTracker.EnsureInitialized(w);
+            return w;
+        }
+
+        // 3. Full 12-year simulation across 4 Huaxia polities
+        var w1 = BuildSpringAutumnWorld(424242UL);
+        for (int m = 1; m <= 12 * 12; m++)
+        {
+            w1.Month = m;
+            AW3Systems.Month(w1);
+            if (m % 12 == 0) AW3Systems.Year(w1);
+        }
+
+        var st = w1.AW3.Schools;
+        Check(st.Schools.Count >= 8, $"12y Huaxia simulation founds >= 8 Hundred Schools (got {st.Schools.Count})");
+        Check(st.Schools.ContainsKey(AW3SchoolId.Ru), "Confucianism (儒家) descended in Wave 1");
+        Check(st.Schools[AW3SchoolId.Ru].OriginRealmName == "鲁国",
+            $"Confucius (孔丘) preferred-state home matched 鲁国 (got {st.Schools[AW3SchoolId.Ru].OriginRealmName})");
+        Check(st.Academies.Count >= 6, $"academies established across Huaxia cities (got {st.Academies.Count})");
+        Check(st.Academies.All(a => a.StudentTally > 0), "academies track numerical StudentTally without actor explosion");
+        Check(st.Memberships.Count >= 16, $"masters + elite/commoner scholars enrolled (got {st.Memberships.Count})");
+        Check(st.GuestMinisters.Count >= 2, $"cross-state travelling guest ministers (游学客卿) appointed (got {st.GuestMinisters.Count})");
+        Check(st.GuestMinisters.Any(g => g.OriginRealmId != g.HostRealmId), "guest ministers serve in foreign host courts");
+        Check(st.Debates.Count >= 3, $"inter-school debates (学派大辩论) resolved (got {st.Debates.Count})");
+        Check(st.RealmSnapshots.Count == 4, "all 4 living Huaxia realms have dominant-school AI policy snapshots");
+        var luSnap = AW3SchoolAdapter.GetRealmSnapshot(w1, 0);
+        Check(luSnap != null && !string.IsNullOrEmpty(luSnap.DominantSchoolId) &&
+              Math.Abs(luSnap.SchoolShares.Values.Sum() - 1f) < 0.02f,
+            "realm snapshot school shares are normalized to 1.0");
+
+        // 4. Master death & lineage succession with preserved deceased master node!
+        var ru = st.Schools[AW3SchoolId.Ru];
+        int founderId = ru.CurrentMasterPersonId;
+        var founderPerson = w1.People[founderId];
+        Check(founderPerson.Alive && ru.MasterLineage.Count >= 1, "Ru founder is alive before death test");
+        // Guarantee Ru has a living disciple to inherit cleanly
+        var ruDiscipleClan = WorldOps.NewClan(w1, "颜");
+        var ruDisciple = WorldOps.Birth(w1, "回", Sex.Male, ruDiscipleClan, w1.Realms[0].Capital, null, null, 26);
+        ruDisciple.Intelligence = 19; ruDisciple.Diplomacy = 16;
+        st.Memberships[ruDisciple.Id] = new AW3ScholarMembership
+        {
+            PersonId = ruDisciple.Id, SchoolId = AW3SchoolId.Ru, MentorPersonId = founderId,
+            Standing = AW3SchoolStanding.Teacher, Source = AW3MembershipSource.DirectDiscipleship,
+            Generation = 2, JoinedMonth = w1.Month - 24, Reputation = 78f,
+            HomeRealmId = 0, ResidenceCityId = w1.Realms[0].Capital.Id, Active = true
+        };
+        WorldOps.Death(w1, founderPerson);
+        w1.Month++;
+        AW3Systems.Month(w1);
+        var deceasedNode = ru.MasterLineage.FirstOrDefault(n => n.PersonId == founderId);
+        var successorNode = ru.MasterLineage.FirstOrDefault(n => n.IsCurrentMaster);
+        Check(deceasedNode != null && !deceasedNode.Alive && !deceasedNode.IsCurrentMaster && deceasedNode.EndedMonth >= 0,
+            "deceased school master is preserved in MasterLineage with Alive=false & EndedMonth");
+        Check(successorNode != null && successorNode.Alive && successorNode.PersonId == ruDisciple.Id &&
+              successorNode.MentorPersonId == founderId && successorNode.Generation >= 2,
+            "best living direct disciple inherits as sitting school master with mentor link");
+        Check(w1.Chronicle.ActiveForRealm(0).Events.Any(e => e.Text.Contains("掌门传灯")),
+            "master succession event bridged cleanly into NationChronicle");
+
+        // 5. Guest minister term completion & Nation Wiki Section 10 (Simplified & Traditional)
+        var activeGuest = st.GuestMinisters.FirstOrDefault(g => g.Active);
+        Check(activeGuest != null, "at least one guest minister is actively serving");
+        int origEnd = activeGuest.TermEndMonth;
+        w1.Month = origEnd + 1;
+        AW3Systems.Month(w1);
+        Check(!activeGuest.Active || activeGuest.Renewals > 0,
+            "guest minister reaching TermEndMonth cleanly renews or retires");
+
+        int luPid = w1.Chronicle.PolityIdOfRealm(0);
+        var artSimp = ChronicleCompiler.BuildArticle(w1, luPid, traditional: false);
+        var artTrad = ChronicleCompiler.BuildArticle(w1, luPid, traditional: true);
+        var sec10S = artSimp.Sections.FirstOrDefault(s => s.Id == "culture");
+        var sec10T = artTrad.Sections.FirstOrDefault(s => s.Id == "culture");
+        Check(sec10S != null && sec10S.TableRows.Any(r => r.Key == "主导学派") && sec10S.TableRows.Any(r => r.Key == "书院与学舍"),
+            "NationWiki Section 10 compiles AW3 Hundred Schools rows in Simplified Chinese");
+        Check(sec10T != null && sec10T.TableRows.Any(r => r.Key == "主導學派") && sec10T.TableRows.Any(r => r.Key == "書院與學舍"),
+            "NationWiki Section 10 compiles AW3 Hundred Schools rows in Traditional Chinese");
+
+        // 6. Save v10 round-trip & 2-run byte-identical determinism!
+        var bytesV10 = EmpireSave.Encode(w1);
+        Check(BitConverter.ToInt32(bytesV10, 4) == 10, "AW3 Phase 1A world encodes as EmpireSave v10");
+        var loaded = EmpireSave.Decode(bytesV10, baseMap.Clone());
+        Check(EmpireSave.Encode(loaded).SequenceEqual(bytesV10), "EmpireSave v10 Phase 1A round-trip is byte-identical");
+        Check(loaded.AW3.Schools.Schools[AW3SchoolId.Ru].MasterLineage.Any(n => !n.Alive && n.PersonId == founderId),
+            "decoded Save v10 preserves deceased master lineage nodes");
+
+        byte[] RunDeterminismPass()
+        {
+            var dw = BuildSpringAutumnWorld(777888UL);
+            dw.Activate();
+            for (int m = 1; m <= 10 * 12; m++)
+            {
+                dw.Month = m;
+                AW3Systems.Month(dw);
+                if (m % 12 == 0) AW3Systems.Year(dw);
+            }
+            return EmpireSave.Encode(dw);
+        }
+        var bA = RunDeterminismPass();
+        var bB = RunDeterminismPass();
+        Check(bA.SequenceEqual(bB), "2-run AW3 Phase 1A simulation produces byte-identical EmpireSave v10 output");
+
+        EmpireWorld.Current = null;
+        Console.WriteLine($"PASS aw3 phase1a schools ({checks} checks): schools={st.Schools.Count}, academies={st.Academies.Count}, guests={st.GuestMinisters.Count}, debates={st.Debates.Count}, v10={bytesV10.Length} bytes");
+    }
+
     public static string Summary(EmpireWorld w)
     {
         int realms = 0, cities = 0, restless = 0, arrears = 0; double stability = 0, corruption = 0, strain = 0, legitimacy = 0; long treasury = 0;

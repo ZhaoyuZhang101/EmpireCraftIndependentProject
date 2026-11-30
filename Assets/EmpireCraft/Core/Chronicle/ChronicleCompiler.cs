@@ -1138,12 +1138,49 @@ namespace EmpireCraft.Core
                 }
                 catch { }
             }
+            // AW3 Phase 1A: Enrich Section 10 (文化与宗教) with Hundred Schools, Academies, Guest Ministers & Debates.
+            string schoolVerdict = null;
+            if (w?.AW3?.Schools != null && w.AW3.Schools.HasData && p.RealmId >= 0)
+            {
+                var snap = AW3SchoolAdapter.GetRealmSnapshot(w, p.RealmId);
+                var acads = AW3SchoolAdapter.GetRealmAcademies(w, p.RealmId);
+                var guests = AW3SchoolAdapter.GetGuestMinisters(w, p.RealmId, activeOnly: false);
+                var debates = AW3SchoolAdapter.GetRecentDebates(w, p.RealmId, limit: 6);
+                if (snap != null && !string.IsNullOrEmpty(snap.DominantSchoolId))
+                {
+                    string domName = AW3SchoolCatalog.SchoolName(snap.DominantSchoolId);
+                    string trend = !string.IsNullOrEmpty(snap.OrthodoxSchoolId)
+                        ? $"定于一尊（独尊{AW3SchoolCatalog.SchoolName(snap.OrthodoxSchoolId)}）"
+                        : snap.Contending ? "百家争鸣" : "诸子渐兴";
+                    sec.TableRows.Add(new WikiFactRow { Key = T("主导学派"), Value = T($"{domName}（占比 {snap.DominantShare * 100f:0}% · {trend}）") });
+                    schoolVerdict = $"{p.Name}承袭{culture}礼俗，学术以{domName}居首（{trend}）。";
+                }
+                if (acads.Count > 0)
+                {
+                    int totalStudents = acads.Sum(a => a.StudentTally);
+                    sec.TableRows.Add(new WikiFactRow { Key = T("书院与学舍"), Value = T($"{acads.Count} 处（生徒约 {totalStudents} 人，代表：{acads[0].Name}）") });
+                }
+                if (guests.Count > 0)
+                {
+                    int activeG = guests.Count(g => g.Active && g.HostRealmId == p.RealmId);
+                    int hostedG = guests.Count(g => g.HostRealmId == p.RealmId);
+                    var topG = guests.FirstOrDefault(g => g.HostRealmId == p.RealmId) ?? guests[0];
+                    string gNote = topG != null ? $"，代表：{topG.PersonName}（{AW3SchoolCatalog.SchoolName(topG.SchoolId)}·{topG.OfficeTitle}）" : "";
+                    sec.TableRows.Add(new WikiFactRow { Key = T("游学客卿"), Value = T($"在任 {activeG} 人 · 历聘 {hostedG} 人{gNote}") });
+                }
+                if (debates.Count > 0)
+                {
+                    sec.TableRows.Add(new WikiFactRow { Key = T("学派大辩论"), Value = T($"录得 {debates.Count} 场") });
+                    foreach (var d in debates.Take(3))
+                        sec.BulletItems.Add(T($"第 {YearOf(w, d.Month)} 年：{d.Summary}"));
+                }
+            }
             if (ctx != null)
             {
                 foreach (var ce in ctx.WorldEntries.Where(e => e.kind == WorldChronicle.Culture || e.kind == WorldChronicle.Faith).Reverse().Take(5))
                     sec.BulletItems.Add(T($"第 {YearOf(w, (int)Math.Floor(ce.t))} 年：{ce.text}"));
             }
-            sec.Verdict = T($"{p.Name}承袭{culture}礼俗，通行{p.ScriptName}。");
+            sec.Verdict = T(schoolVerdict ?? $"{p.Name}承袭{culture}礼俗，通行{p.ScriptName}。");
             return sec;
         }
 

@@ -28,6 +28,9 @@ namespace EmpireCraft.Core
         // (schools, careers, exam sessions, bureaus, treaties, etc. added in Phases 1–3).
         public long NextRecordId = 1;
 
+        // Phase 1A: Hundred Schools, Academies, Master Lineage, Guest Ministers & Debates.
+        public AW3SchoolWorldState Schools = new AW3SchoolWorldState();
+
         // Extensible versioned module payloads populated incrementally across Phases 1–3
         // (kept null/empty when unused so bare worlds never bloat saves).
         public Dictionary<string, string> ModulePayloads = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -37,6 +40,7 @@ namespace EmpireCraft.Core
             CultureFeatureOverrides.Count > 0 ||
             BridgedEventCounts.Count > 0 ||
             ModulePayloads.Count > 0 ||
+            (Schools != null && Schools.HasData) ||
             NextRecordId > 1;
 
         public long TakeId() => NextRecordId++;
@@ -47,6 +51,7 @@ namespace EmpireCraft.Core
             CultureFeatureOverrides.Clear();
             BridgedEventCounts.Clear();
             ModulePayloads.Clear();
+            Schools.Clear();
             NextRecordId = 1;
         }
 
@@ -59,7 +64,8 @@ namespace EmpireCraft.Core
                 NextRecordId = NextRecordId,
                 CultureFeatureOverrides = SortDict(CultureFeatureOverrides),
                 BridgedEventCounts = SortDict(BridgedEventCounts),
-                ModulePayloads = SortDict(ModulePayloads)
+                ModulePayloads = SortDict(ModulePayloads),
+                Schools = Schools != null && Schools.HasData ? EncodeSchools(Schools) : null
             };
             string json = JsonConvert.SerializeObject(dto, Formatting.None);
             byte[] utf8 = Encoding.UTF8.GetBytes(json);
@@ -88,6 +94,8 @@ namespace EmpireCraft.Core
                 foreach (var kv in dto.BridgedEventCounts) BridgedEventCounts[kv.Key] = kv.Value;
             if (dto.ModulePayloads != null)
                 foreach (var kv in dto.ModulePayloads) ModulePayloads[kv.Key] = kv.Value;
+            if (dto.Schools != null)
+                DecodeSchools(dto.Schools, Schools);
         }
 
         static SortedDictionary<TKey, TVal> SortDict<TKey, TVal>(Dictionary<TKey, TVal> source)
@@ -98,6 +106,97 @@ namespace EmpireCraft.Core
             return sorted;
         }
 
+        static SortedDictionary<string, TVal> SortOrdinal<TVal>(Dictionary<string, TVal> source)
+        {
+            var sorted = new SortedDictionary<string, TVal>(StringComparer.Ordinal);
+            if (source != null)
+                foreach (var kv in source) sorted[kv.Key] = kv.Value;
+            return sorted;
+        }
+
+        static SchoolsDto EncodeSchools(AW3SchoolWorldState s)
+        {
+            var snaps = new SortedDictionary<int, AW3RealmSchoolSnapshot>();
+            foreach (var kv in s.RealmSnapshots)
+            {
+                var orig = kv.Value;
+                if (orig == null) continue;
+                // Copy with deterministically sorted shares dictionary.
+                var copy = new AW3RealmSchoolSnapshot
+                {
+                    RealmId = orig.RealmId,
+                    DominantSchoolId = orig.DominantSchoolId,
+                    DominantShare = orig.DominantShare,
+                    Livelihood = orig.Livelihood,
+                    War = orig.War,
+                    Aggression = orig.Aggression,
+                    Peace = orig.Peace,
+                    Order = orig.Order,
+                    Commerce = orig.Commerce,
+                    Technology = orig.Technology,
+                    Contending = orig.Contending,
+                    OrthodoxSchoolId = orig.OrthodoxSchoolId,
+                    ActiveAcademies = orig.ActiveAcademies,
+                    ActiveGuestMinisters = orig.ActiveGuestMinisters,
+                    UpdatedMonth = orig.UpdatedMonth
+                };
+                if (orig.SchoolShares != null)
+                    foreach (var sk in SortOrdinal(orig.SchoolShares)) copy.SchoolShares[sk.Key] = sk.Value;
+                snaps[kv.Key] = copy;
+            }
+            return new SchoolsDto
+            {
+                EligibleYear = s.EligibleYear,
+                LastProcessedYear = s.LastProcessedYear,
+                SpawnedCanonicalMasters = SortOrdinal(s.SpawnedCanonicalMasters),
+                LastDescentYearBySchool = SortOrdinal(s.LastDescentYearBySchool),
+                Schools = SortOrdinal(s.Schools),
+                Academies = s.Academies,
+                Memberships = SortDict(s.Memberships),
+                GuestMinisters = s.GuestMinisters,
+                Debates = s.Debates,
+                CityLedgers = SortOrdinal(s.CityLedgers),
+                RealmSnapshots = snaps
+            };
+        }
+
+        static void DecodeSchools(SchoolsDto dto, AW3SchoolWorldState dst)
+        {
+            dst.Clear();
+            dst.EligibleYear = dto.EligibleYear;
+            dst.LastProcessedYear = dto.LastProcessedYear;
+            if (dto.SpawnedCanonicalMasters != null)
+                foreach (var kv in dto.SpawnedCanonicalMasters) dst.SpawnedCanonicalMasters[kv.Key] = kv.Value;
+            if (dto.LastDescentYearBySchool != null)
+                foreach (var kv in dto.LastDescentYearBySchool) dst.LastDescentYearBySchool[kv.Key] = kv.Value;
+            if (dto.Schools != null)
+                foreach (var kv in dto.Schools) dst.Schools[kv.Key] = kv.Value;
+            if (dto.Academies != null) dst.Academies.AddRange(dto.Academies);
+            if (dto.Memberships != null)
+                foreach (var kv in dto.Memberships) dst.Memberships[kv.Key] = kv.Value;
+            if (dto.GuestMinisters != null) dst.GuestMinisters.AddRange(dto.GuestMinisters);
+            if (dto.Debates != null) dst.Debates.AddRange(dto.Debates);
+            if (dto.CityLedgers != null)
+                foreach (var kv in dto.CityLedgers) dst.CityLedgers[kv.Key] = kv.Value;
+            if (dto.RealmSnapshots != null)
+                foreach (var kv in dto.RealmSnapshots) dst.RealmSnapshots[kv.Key] = kv.Value;
+        }
+
+        sealed class SchoolsDto
+        {
+            public int EligibleYear;
+            public int LastProcessedYear;
+            public SortedDictionary<string, int> SpawnedCanonicalMasters;
+            public SortedDictionary<string, int> LastDescentYearBySchool;
+            public SortedDictionary<string, AW3SchoolRecord> Schools;
+            public List<AW3AcademyRecord> Academies;
+            public SortedDictionary<int, AW3ScholarMembership> Memberships;
+            public List<AW3GuestMinisterRecord> GuestMinisters;
+            public List<AW3SchoolDebateRecord> Debates;
+            public SortedDictionary<string, AW3CitySchoolLedger> CityLedgers;
+            public SortedDictionary<int, AW3RealmSchoolSnapshot> RealmSnapshots;
+        }
+
         sealed class SerializedDto
         {
             public int SchemaVersion;
@@ -105,6 +204,7 @@ namespace EmpireCraft.Core
             public SortedDictionary<string, bool> CultureFeatureOverrides;
             public SortedDictionary<int, int> BridgedEventCounts;
             public SortedDictionary<string, string> ModulePayloads;
+            public SchoolsDto Schools;
         }
     }
 }
