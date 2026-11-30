@@ -357,6 +357,7 @@ namespace EmpireCraft.UI
                 compareSnap = activeArticle.Milestones[baseIdx].Snapshot;
             }
 
+            bigBaseCaption = activeTab.Caption;
             infoboxMap?.SetSnapshot(activeTab.Snapshot, null, traditional, preserveView: false);
             sectionMap?.SetSnapshot(activeTab.Snapshot, compareSnap, traditional, preserveView: preserveView);
 
@@ -367,8 +368,7 @@ namespace EmpireCraft.UI
             bigDiffChip?.EnableInClassList("ec-on", diffEnabled);
 
             if (miniCaptionLabel != null) miniCaptionLabel.text = activeTab.Caption;
-            bigBaseCaption = activeTab.Caption;
-            if (bigCaptionLabel != null) bigCaptionLabel.text = bigBaseCaption;
+            if (bigCaptionLabel != null && sectionMap?.HasHover != true) bigCaptionLabel.text = bigBaseCaption;
             if (bigLegendHost != null)
             {
                 bigLegendHost.Clear();

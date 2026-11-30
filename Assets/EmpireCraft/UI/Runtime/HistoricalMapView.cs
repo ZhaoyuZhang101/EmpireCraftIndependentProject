@@ -19,6 +19,7 @@ namespace EmpireCraft.UI
         public Action<int> OnPickPolity;
         public Action OnMapClick;
         public Action<string> OnHoverInfo;
+        public bool HasHover => tooltipKey >= 0;
 
         readonly VisualElement canvas, starMarker, tooltipBox, zoomHint;
         readonly MapGestureRedraw gestureRedraw;
@@ -46,6 +47,10 @@ namespace EmpireCraft.UI
         bool dragging, moved;
         int dragPointer = -1;
         Vector2 downPos, lastPos;
+        Vector2? pointerOnPanel;
+        TerritorySnapshot tooltipSnapshot;
+        int tooltipKey = -1;
+        bool tooltipTraditional;
 
         // Reference-faithful 7-layer geopolitical palette with crisp continent/sea separation
         static readonly Color32 ColOcean = new Color32(22, 34, 46, 255);
@@ -132,11 +137,20 @@ namespace EmpireCraft.UI
             tooltipBox.Add(tooltipName);
             tooltipBox.Add(tooltipRole);
             Root.Add(tooltipBox);
+            tooltipBox.RegisterCallback<GeometryChangedEvent>(e =>
+            {
+                if (tooltipKey >= 0 && pointerOnPanel.HasValue && e.newRect.size != e.oldRect.size)
+                    PositionTooltip(Root.WorldToLocal(pointerOnPanel.Value));
+            });
 
             Root.RegisterCallback<PointerDownEvent>(OnPointerDown);
             Root.RegisterCallback<PointerMoveEvent>(OnPointerMove);
             Root.RegisterCallback<PointerUpEvent>(OnPointerUp);
-            Root.RegisterCallback<PointerLeaveEvent>(_ => { HideTooltip(); });
+            Root.RegisterCallback<PointerLeaveEvent>(_ => { pointerOnPanel = null; HideTooltip(); });
+            Root.RegisterCallback<PointerCaptureOutEvent>(e =>
+            {
+                if (e.pointerId == dragPointer) { dragging = false; dragPointer = -1; RefreshTooltip(); }
+            });
             if (interactivePanZoom) Root.RegisterCallback<WheelEvent>(OnWheel);
         }
 
@@ -153,7 +167,11 @@ namespace EmpireCraft.UI
                 if (lbl != null) lbl.text = ChineseScript.Format("点图看大图", traditional);
             }
             if (sameLayers && (preserveView || !interactivePanZoom) && drawnTerrainRevision == (terrainWorld?.EffectiveTerrainRevision ?? 0) &&
-                drawnFacts == terrainWorld?.Facts && drawnSurvey == terrainWorld?.GeographicSurface) return;
+                drawnFacts == terrainWorld?.Facts && drawnSurvey == terrainWorld?.GeographicSurface)
+            {
+                RefreshTooltip();
+                return;
+            }
             if (preserveView && last != null && last.HasTerritory && snapshot != null && snapshot.HasTerritory)
             {
                 // Keep the same geographic window when a milestone's archive crop moves across the date line.
@@ -275,6 +293,7 @@ namespace EmpireCraft.UI
             {
                 for (int i = 0; i < pixels.Length; i++) { pixels[i] = ColOcean; hitKeys[i] = 0; }
                 starMarker.AddToClassList("ec-hidden");
+                HideTooltip();
                 texture.SetPixels32(pixels);
                 texture.Apply(false, false);
                 return;
@@ -406,6 +425,7 @@ namespace EmpireCraft.UI
                 else starMarker.AddToClassList("ec-hidden");
             }
             else starMarker.AddToClassList("ec-hidden");
+            RefreshTooltip();
         }
 
         static float SmoothWeight(float t) => t * t * (3f - 2f * t);
@@ -569,6 +589,7 @@ namespace EmpireCraft.UI
             gestureRedraw.Flush();
             if (e.clickCount >= 2 && interactivePanZoom) { ResetView(); Redraw(); e.StopPropagation(); return; }
             dragging = true; moved = false; dragPointer = e.pointerId;
+            HideTooltip();
             downPos = lastPos = e.localPosition;
             Root.CapturePointer(dragPointer);
             e.StopPropagation();
@@ -597,19 +618,22 @@ namespace EmpireCraft.UI
                 e.StopPropagation();
                 return;
             }
-            UpdateTooltip(e.localPosition);
+            pointerOnPanel = e.position;
+            RefreshTooltip();
         }
 
         void OnPointerUp(PointerUpEvent e)
         {
             if (!dragging || e.pointerId != dragPointer) return;
+            if (pointerOnPanel.HasValue) pointerOnPanel = e.position;
             dragging = false;
             gestureRedraw.Flush();
             Root.ReleasePointer(dragPointer);
             dragPointer = -1;
+            RefreshTooltip();
             if (!moved)
             {
-                if (TryHitPolity(e.localPosition, out var entry) && entry.PolityId >= 0 && OnPickPolity != null)
+                if (TryHitPolity(e.localPosition, out _, out var entry) && entry.PolityId >= 0 && OnPickPolity != null)
                     OnPickPolity(entry.PolityId);
                 else
                     OnMapClick?.Invoke();
@@ -620,6 +644,7 @@ namespace EmpireCraft.UI
         void OnWheel(WheelEvent e)
         {
             if (activeSnap == null || !activeSnap.HasTerritory) return;
+            if (pointerOnPanel.HasValue) pointerOnPanel = e.mousePosition;
             ZoomBy(e.delta.y > 0 ? 1.18f : 0.85f, true);
             e.StopPropagation();
         }
@@ -634,42 +659,62 @@ namespace EmpireCraft.UI
             viewY = minY > maxY ? (bh - viewH) * 0.5f : Mathf.Clamp(viewY, minY, maxY);
         }
 
-        bool TryHitPolity(Vector2 localPos, out SnapshotPolityEntry entry)
+        bool TryHitPolity(Vector2 localPos, out int key, out SnapshotPolityEntry entry)
         {
+            key = -1;
             entry = default;
             if (activeSnap == null || activeSnap.Palette == null) return false;
             var r = Root.contentRect;
-            if (r.width <= 1 || r.height <= 1) return false;
-            int px = Mathf.Clamp(Mathf.FloorToInt(localPos.x / r.width * texW), 0, texW - 1);
-            int py = Mathf.Clamp(Mathf.FloorToInt((1f - localPos.y / r.height) * texH), 0, texH - 1);
-            byte key = hitKeys[py * texW + px];
+            if (r.width <= 1 || r.height <= 1 || !r.Contains(localPos)) return false;
+            int px = Mathf.Clamp(Mathf.FloorToInt((localPos.x - r.xMin) / r.width * texW), 0, texW - 1);
+            int py = texH - 1 - Mathf.Clamp(Mathf.FloorToInt((localPos.y - r.yMin) / r.height * texH), 0, texH - 1);
+            key = hitKeys[py * texW + px];
             if (key < 2 || key >= activeSnap.Palette.Count) return false;
             entry = activeSnap.Palette[key];
             return !string.IsNullOrEmpty(entry.NameAtTime);
         }
 
-        void UpdateTooltip(Vector2 localPos)
+        void RefreshTooltip()
         {
-            if (!TryHitPolity(localPos, out var entry)) { HideTooltip(); return; }
-            string name = ChineseScript.Format(entry.NameAtTime, traditional);
-            string role = ChineseScript.Format(entry.SubRoleLabel + (entry.CityCount > 0 ? $" · {entry.CityCount} 省" : ""), traditional);
-            tooltipName.text = name;
-            tooltipRole.text = role;
-            tooltipBox.RemoveFromClassList("ec-hidden");
-            var r = Root.contentRect;
-            float tx = Mathf.Clamp(localPos.x + 12f, 4f, Mathf.Max(4f, r.width - 170f));
-            float ty = Mathf.Clamp(localPos.y - 28f, 4f, Mathf.Max(4f, r.height - 32f));
-            tooltipBox.style.left = tx;
-            tooltipBox.style.top = ty;
-            if (OnHoverInfo != null)
+            if (!pointerOnPanel.HasValue || dragging || Root.panel == null) return;
+            Vector2 localPos = Root.WorldToLocal(pointerOnPanel.Value);
+            if (!TryHitPolity(localPos, out int key, out var entry)) { HideTooltip(); return; }
+            if (key != tooltipKey || tooltipSnapshot != activeSnap || tooltipTraditional != traditional)
             {
-                string hint = entry.PolityId >= 0 ? ChineseScript.Format(" · 点击查阅词条", traditional) : "";
-                OnHoverInfo($"{name}（{role}）{hint}");
+                tooltipKey = key;
+                tooltipSnapshot = activeSnap;
+                tooltipTraditional = traditional;
+                tooltipName.text = ChineseScript.Format(entry.NameAtTime, traditional);
+                tooltipRole.text = ChineseScript.Format(entry.SubRoleLabel + (entry.CityCount > 0 ? $" · {entry.CityCount} 省" : ""), traditional);
+                tooltipBox.RemoveFromClassList("ec-hidden");
+                if (OnHoverInfo != null)
+                {
+                    string hint = entry.PolityId >= 0 ? ChineseScript.Format(" · 点击查阅词条", traditional) : "";
+                    OnHoverInfo($"{tooltipName.text}（{tooltipRole.text}）{hint}");
+                }
             }
+            PositionTooltip(localPos);
+        }
+
+        void PositionTooltip(Vector2 localPos)
+        {
+            var r = Root.contentRect;
+            var size = tooltipBox.layout.size;
+            if (!(size.x > 0f && size.y > 0f)) return;
+            Vector2 cursor = localPos - r.min;
+            float x = cursor.x + 10f;
+            if (x + size.x > r.width - 2f) x = cursor.x - size.x - 10f;
+            float y = cursor.y - size.y - 4f;
+            if (y < 2f) y = cursor.y + 8f;
+            tooltipBox.style.left = Mathf.Clamp(x, 2f, Mathf.Max(2f, r.width - size.x - 2f));
+            tooltipBox.style.top = Mathf.Clamp(y, 2f, Mathf.Max(2f, r.height - size.y - 2f));
         }
 
         void HideTooltip()
         {
+            if (tooltipKey < 0) return;
+            tooltipKey = -1;
+            tooltipSnapshot = null;
             tooltipBox.AddToClassList("ec-hidden");
             OnHoverInfo?.Invoke(null);
         }

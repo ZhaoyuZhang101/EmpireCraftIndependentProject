@@ -503,7 +503,7 @@ namespace EmpireCraft.EditorTools
                 var root = overview ? picker.Root : history.Root;
                 float x = (p % w + .5f) / w, y = 1f - (p / w + .5f) / h;
                 var local = overview ? new Vector2(2 + x * PickerWidth, 2 + y * PickerHeight)
-                    : new Vector2(x * root.contentRect.width, y * root.contentRect.height);
+                    : root.contentRect.min + new Vector2(x * root.contentRect.width, y * root.contentRect.height);
                 var pointer = root.LocalToWorld(local);
                 SendInput(root, EventType.MouseDown, pointer);
                 SendInput(root, EventType.MouseUp, pointer);
@@ -864,11 +864,11 @@ namespace EmpireCraft.EditorTools
             {
                 int p = Array.IndexOf(hkeys, key);
                 if (p < 0) { valid = false; continue; }
-                var local = new Vector2((p % HistoryWidth + 0.5f) * bounds.width / HistoryWidth,
+                var local = bounds.min + new Vector2((p % HistoryWidth + 0.5f) * bounds.width / HistoryWidth,
                     (HistoryHeight - p / HistoryWidth - 0.5f) * bounds.height / HistoryHeight);
-                var args = new object[] { local, default(SnapshotPolityEntry) };
+                var args = new object[] { local, -1, default(SnapshotPolityEntry) };
                 bool picked = (bool)historyHit.Invoke(history, args);
-                valid &= key == 0 ? !picked : picked && ((SnapshotPolityEntry)args[1]).PolityId == current.Palette[key].PolityId;
+                valid &= key == 0 ? !picked : picked && (int)args[1] == key && ((SnapshotPolityEntry)args[2]).PolityId == current.Palette[key].PolityId;
             }
             Check(valid, region + " current and archived pointer hit tests on sea and two polities");
         }

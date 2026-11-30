@@ -535,7 +535,12 @@
     -unity-text-outline-width: 0; text-shadow: 1px 1px 0 rgba(18, 14, 10, 0.95);
 }
 .ec-mappick-label.ec-mappick-label-gold { color: rgb(255, 238, 176); }
+.ec-mappick-label.ec-domain-star { color: rgb(255, 214, 108); font-size: 18px; }
+.ec-li.ec-domain-open { border-left-width: 2px; border-left-color: var(--ec-gold); }
+.ec-li.ec-domain-hover { background-color: rgba(214, 172, 78, 0.24); }
+.ec-domain-detail { color: var(--ec-sub); padding: 5px 12px; white-space: normal; }
 .ec-font-pixel .ec-mappick-label { -unity-text-outline-width: 0; text-shadow: 1px 1px 0 rgb(18, 14, 11); }
+.ec-domain-map .ec-mappick-label { -unity-text-outline-color: rgb(39, 31, 24); -unity-text-outline-width: 1px; }
 .ec-mapmodes { justify-content: flex-end; margin-bottom: 2px; }
 .ec-mapmodes > .ec-arc-chip { min-height: 22px; }
 
@@ -794,10 +799,11 @@
 .ec-wmap-zoomhint-t { color: var(--ec-gold); font-size: 12px; }
 .ec-wmap-tip {
     position: absolute; flex-direction: row; align-items: center;
+    max-width: 98%; flex-wrap: wrap;
     padding: 3px 8px; background-color: rgb(17, 12, 11);
     border-width: 2px; border-color: rgb(214, 172, 78);
 }
-.ec-wmap-tip-name { color: var(--ec-gold); font-size: 12px; margin-right: 6px; }
+.ec-wmap-tip-name { color: var(--ec-gold); font-size: 12px; margin-right: 6px; max-width: 100%; white-space: normal; }
 .ec-wmap-tip-role { color: var(--ec-sub); font-size: 12px; }
 
 .ec-wiki-mleg { flex-direction: row; flex-wrap: wrap; align-items: center; margin-bottom: 4px; }

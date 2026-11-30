@@ -203,7 +203,21 @@ namespace Orbis.Flat
         void OpenCoreState(Realm realm, string page = "overview")
         {
             if (realm != null) activeRealm = realm;
-            var win = new ArchiveWindow("国务", "TabEmpire", CloseHudWindow, "overview", "finance", "cities", "lineage", "foreign", "culture");
+            var win = new ArchiveWindow("国务", "TabEmpire", CloseHudWindow, "overview", "finance", "cities", "lineage", "foreign", "culture", "domain");
+            ImperialDomainView domain = null;
+            win.RefreshMainInPlace = () =>
+            {
+                if (win.Page != "domain" || domain?.panel == null) return false;
+                var world = CoreHere();
+                if (world != domain.World || domain.Empire.CoreKingdom?.Alive != true ||
+                    EmpireMembershipService.MapEmpire(StateRealm(world)) != domain.Empire) return false;
+                domain.Refresh();
+                return true;
+            };
+            win.Root.RegisterCallback<DetachFromPanelEvent>(e =>
+            {
+                if (e.target == win.Root) { domain?.Dispose(); domain = null; }
+            });
             win.Rail = (x, rail) =>
             {
                 var w = CoreHere(); var r = StateRealm(w);
@@ -237,6 +251,8 @@ namespace Orbis.Flat
                 rail.Add(key);
                 var menu = Arc.Card();
                 menu.Add(Arc.MenuItem("TabEmpire", "总览", null, x.Page == "overview", () => x.Go("overview")));
+                if (EmpireMembershipService.MapEmpire(r)?.CoreKingdom != null)
+                    menu.Add(Arc.MenuItem("iconTitleLayer", "帝国疆域", null, x.Page == "domain", () => x.Go("domain")));
                 menu.Add(Arc.MenuItem("wealth_layer", "财政", null, x.Page == "finance", () => x.Go("finance")));
                 menu.Add(Arc.MenuItem("place_city", "城池", r.Cities.Count.ToString(), x.Page == "cities", () => x.Go("cities")));
                 menu.Add(Arc.MenuItem("TabDynasty", "世系", null, x.Page == "lineage", () => x.Go("lineage")));
@@ -250,6 +266,17 @@ namespace Orbis.Flat
                 if (r == null) { NoCore(w, into, "尚未选中国家。"); return; }
                 switch (x.Page)
                 {
+                    case "domain":
+                        var empire = EmpireMembershipService.MapEmpire(r);
+                        if (empire?.CoreKingdom == null) { into.Add(Arc.Empty("该国当前未归属帝国。")); break; }
+                        if (domain == null || domain.Empire != empire || domain.World != w)
+                        {
+                            domain?.Dispose();
+                            domain = new ImperialDomainView(w, empire);
+                        }
+                        else domain.Refresh();
+                        into.Add(domain);
+                        break;
                     case "finance": BuildStateFinanceV5(w, r, into, x); break;
                     case "cities": BuildStateCitiesV5(w, r, into); break;
                     case "lineage": BuildStateLineageV5(w, r, into); break;

@@ -17,6 +17,7 @@ namespace EmpireCraft.UI
             public Edge Edge;
             public string Label;            // name written on the map (null: none)
             public bool Clickable;
+            public bool InDomain;
             public int CapitalTilePlusOne;  // 0: none, >0: tile + 1
         }
 
@@ -52,6 +53,9 @@ namespace EmpireCraft.UI
         readonly VisualElement image, labels;
         readonly MapGestureRedraw gestureRedraw;
         readonly Texture2D texture;
+        MapRegionHighlight domainHighlight;
+        Label capitalStar;
+        Vector2? pointerOnPanel;
         readonly Color32[] pixels;
         readonly int[] keys, subKeys, macroZones;
         readonly int zoneColumns;
@@ -69,6 +73,7 @@ namespace EmpireCraft.UI
         readonly List<KeyValuePair<int, int>> labelOrder = new List<KeyValuePair<int, int>>();
 
         readonly int[] worldKeySnap, worldSubSnap;
+        bool[] occupiedColumns;
         readonly Dictionary<int, int> firstOwnedTile = new Dictionary<int, int>();
         Palette[] palettes = Array.Empty<Palette>();
 
@@ -153,8 +158,35 @@ namespace EmpireCraft.UI
             Root.RegisterCallback<PointerDownEvent>(OnDown);
             Root.RegisterCallback<PointerMoveEvent>(OnMove);
             Root.RegisterCallback<PointerUpEvent>(OnUp);
-            Root.RegisterCallback<PointerLeaveEvent>(_ => { pressed = false; Hover?.Invoke(-1); });
+            Root.RegisterCallback<PointerLeaveEvent>(_ =>
+            {
+                pointerOnPanel = null;
+                if (!Root.HasPointerCapture(activePointer)) pressed = false;
+                domainHighlight?.SetKey(-1);
+                Hover?.Invoke(-1);
+            });
+            Root.RegisterCallback<PointerCaptureOutEvent>(e => { if (e.pointerId == activePointer) pressed = false; });
             Root.RegisterCallback<WheelEvent>(OnWheel);
+        }
+
+        public void EnableDomainOverlay()
+        {
+            if (domainHighlight != null) return;
+            domainHighlight = new MapRegionHighlight(keys, tw, th);
+            image.Add(domainHighlight);
+            capitalStar = Hud.Text("★", "ec-wmap-star-t");
+            capitalStar.name = "ecDomainCapital";
+            capitalStar.AddToClassList("ec-mappick-label");
+            capitalStar.AddToClassList("ec-domain-star");
+            capitalStar.pickingMode = PickingMode.Ignore;
+            labels.Add(capitalStar);
+            hasDrawn = false;
+        }
+
+        public void Dispose()
+        {
+            gestureRedraw.Cancel();
+            if (texture) UnityEngine.Object.Destroy(texture);
         }
 
         // ---------- view ----------
@@ -168,14 +200,26 @@ namespace EmpireCraft.UI
         // Aim at a set of tiles (with a margin), keeping the picture's proportions.
         public void FocusOn(IEnumerable<int> tiles, float margin = .35f)
         {
-            float minX = float.MaxValue, maxX = float.MinValue, minY = float.MaxValue, maxY = float.MinValue; int n = 0;
+            occupiedColumns ??= new bool[worldW];
+            Array.Clear(occupiedColumns, 0, worldW);
+            int minX = worldW, maxX = -1, minY = worldH, maxY = -1;
             foreach (int t in tiles)
             {
-                if (t < 0) continue;
-                float x = t % worldW, y = t / worldW;
-                minX = Mathf.Min(minX, x); maxX = Mathf.Max(maxX, x); minY = Mathf.Min(minY, y); maxY = Mathf.Max(maxY, y); n++;
+                if (t < 0 || t >= worldKeySnap.Length) continue;
+                int x = t % worldW, y = t / worldW;
+                occupiedColumns[x] = true;
+                minX = Mathf.Min(minX, x); maxX = Mathf.Max(maxX, x); minY = Mathf.Min(minY, y); maxY = Mathf.Max(maxY, y);
             }
-            if (n == 0) { ShowAll(); return; }
+            if (maxX < 0) { ShowAll(); return; }
+            // Put the unoccupied longitude gap outside the frame, including for island empires across the date line.
+            int start = minX, end = maxX, gap = minX + worldW - maxX, previous = minX;
+            for (int x = minX + 1; x <= maxX; x++)
+            {
+                if (!occupiedColumns[x]) continue;
+                if (x - previous > gap) { gap = x - previous; start = x; end = previous + worldW; }
+                previous = x;
+            }
+            minX = start; maxX = end;
             float w = (maxX - minX + 1) * (1 + 2 * margin), h = (maxY - minY + 1) * (1 + 2 * margin);
             float aspect = (float)displayW / displayH;
             if (w / h < aspect) w = h * aspect; else h = w / aspect;
@@ -194,6 +238,13 @@ namespace EmpireCraft.UI
         // ---------- drawing & debounce ----------
         public void Redraw() => RedrawInternal(false);
         public void ForceRedraw() => RedrawInternal(true);
+        public void FrameDomain() => RedrawInternal(true, frameDomain: true);
+
+        IEnumerable<int> DomainTiles()
+        {
+            for (int tile = 0; tile < worldKeySnap.Length; tile++)
+                if (DomainOwns(worldKeySnap[tile])) yield return tile;
+        }
 
         void ScheduleTrailingRedraw()
         {
@@ -271,7 +322,7 @@ namespace EmpireCraft.UI
             return bestTile;
         }
 
-        void RedrawInternal(bool force)
+        void RedrawInternal(bool force, bool frameDomain = false)
         {
             if (KeyAt == null || LookOf == null) return;
 
@@ -300,11 +351,13 @@ namespace EmpireCraft.UI
 
             if (dataChanged || terrainChanged || DataRevision == -1) RefreshWorldSnapshot(useSub);
             if (force || dataChanged || terrainChanged || paletteChanged || DataRevision == -1) RefreshPalettes();
+            if (frameDomain) FocusOn(DomainTiles(), .25f);
             terrain?.Prepare(x0, y0, rw, rh, tw, th);
             int wW = worldW, wH = worldH, texW = tw, texH = th;
             float vx0 = x0, vy0 = y0, vrw = rw, vrh = rh;
 
             var workers = FlatWorkerPolicy.Options(default);
+            bool drawDomain = domainHighlight != null;
             Parallel.For(0, texH, workers, j =>
             {
                 Span<int> tiles = stackalloc int[4];
@@ -374,6 +427,11 @@ namespace EmpireCraft.UI
                 for (int i = 0; i < texW; i++)
                 {
                     int k = row + i, key = keys[k];
+                    if (drawDomain && !DomainOwns(key) && TouchesDomain(i, j, k))
+                    {
+                        pixels[k] = DomainBorder;
+                        continue;
+                    }
                     bool immediateEdge = (i + 1 < texW && keys[k + 1] != key)
                                       || (i > 0 && keys[k - 1] != key)
                                       || (j + 1 < texH && keys[k + texW] != key)
@@ -434,6 +492,11 @@ namespace EmpireCraft.UI
 
             texture.SetPixelData(pixels, 0);
             texture.Apply(false, false);
+            if (drawDomain)
+            {
+                domainHighlight.MarkDirtyRepaint();
+                UpdateDomainHover();
+            }
 
             hasDrawn = true;
             drawnX0 = x0; drawnY0 = y0; drawnRw = rw; drawnRh = rh;
@@ -441,6 +504,19 @@ namespace EmpireCraft.UI
             drawnHarmonize = HarmonizeColors;
             drawnFacts = world?.Facts; drawnSurvey = world?.GeographicSurface;
             if (dataChanged || terrainChanged) lastDataDrawTime = now;
+        }
+
+        public static readonly Color32 DomainBorder = new Color32(205, 64, 57, 255);
+
+        bool DomainOwns(int key) => key >= 0 && key < palettes.Length && palettes[key].look.InDomain;
+
+        bool TouchesDomain(int x, int y, int pixel)
+        {
+            for (int d = 1; d <= superScale; d++)
+                if ((x >= d && DomainOwns(keys[pixel - d])) || (x + d < tw && DomainOwns(keys[pixel + d])) ||
+                    (y >= d && DomainOwns(keys[pixel - d * tw])) || (y + d < th && DomainOwns(keys[pixel + d * tw])))
+                    return true;
+            return false;
         }
 
         void PlaceCapitalsAndLabels()
@@ -520,6 +596,7 @@ namespace EmpireCraft.UI
             int largestCount = 0;
             foreach (int count in counts.Values) largestCount = Mathf.Max(largestCount, count);
             markedCapitals.Clear();
+            if (capitalStar != null) capitalStar.style.display = DisplayStyle.None;
             foreach (var entry in firstOwnedTile)
             {
                 int key = entry.Key;
@@ -528,11 +605,11 @@ namespace EmpireCraft.UI
                 int cap = look.CapitalTilePlusOne - 1;
                 bool hasCapital = cap >= 0 && cap < worldKeySnap.Length && worldKeySnap[cap] == key;
                 bool prominent = look.Edge == Edge.Gold || (count >= 48 && count >= largestCount * 0.45f);
-                bool showCapital = hasCapital && (prominent || count <= 2);
+                bool showCapital = hasCapital && (capitalStar != null || prominent || count <= 2);
                 bool needsAnchor = count <= 1 && !string.IsNullOrEmpty(look.Label);
                 if (!showCapital && !needsAnchor) continue;
                 int tile = hasCapital ? cap : entry.Value;
-                if (!TryOwnedTileAnchor(tile, key, out var anchor)) continue;
+                if (!TryOwnedTileAnchor(tile, key, out var anchor, projectSubpixel: capitalStar != null && showCapital)) continue;
                 if (needsAnchor)
                 {
                     bestPole[key] = (anchor.x, anchor.y, 1, 0f);
@@ -541,7 +618,13 @@ namespace EmpireCraft.UI
                 if (showCapital)
                 {
                     markedCapitals[key] = anchor;
-                    StampCapitalRing(anchor.x * superScale, anchor.y * superScale, prominent ? 1f : 0.6f);
+                    if (capitalStar != null)
+                    {
+                        capitalStar.style.left = anchor.x;
+                        capitalStar.style.top = displayH - anchor.y;
+                        capitalStar.style.display = DisplayStyle.Flex;
+                    }
+                    else StampCapitalRing(anchor.x * superScale, anchor.y * superScale, prominent ? 1f : 0.6f);
                 }
             }
 
@@ -694,7 +777,7 @@ namespace EmpireCraft.UI
             return dxOut >= 2f && dxOut <= displayW - 2f && dyOut >= 2f && dyOut <= displayH - 2f;
         }
 
-        bool TryOwnedTileAnchor(int tile, int key, out Vector2 anchor)
+        bool TryOwnedTileAnchor(int tile, int key, out Vector2 anchor, bool projectSubpixel)
         {
             anchor = default;
             if (!TryWorldToDisplay(tile % worldW + 0.5f, tile / worldW + 0.5f, out float dx, out float dy)) return false;
@@ -723,7 +806,14 @@ namespace EmpireCraft.UI
                     best = distance;
                     anchor = new Vector2((x + 0.5f) / superScale, (y + 0.5f) / superScale);
                 }
-            return best < float.PositiveInfinity;
+            if (best < float.PositiveInfinity) return true;
+            // A small inland capital may fall between sample centres in an empire-wide view.
+            if (projectSubpixel && (left > right || bottom > top) && keys[iy * tw + ix] == key)
+            {
+                anchor = new Vector2(dx, dy);
+                return true;
+            }
+            return false;
         }
 
         void StampCapitalRing(float cpx, float cpy, float size)
@@ -837,6 +927,17 @@ namespace EmpireCraft.UI
         }
 
         // ---------- input ----------
+        int activePointer;
+
+        void UpdateDomainHover()
+        {
+            int id = !pressed && pointerOnPanel.HasValue && Root.panel != null
+                ? KeyUnder(Root.WorldToLocal(pointerOnPanel.Value)) : -1;
+            if (!DomainOwns(id)) id = -1;
+            domainHighlight.SetKey(id);
+            Hover?.Invoke(id);
+        }
+
         int KeyUnder(Vector2 local)
         {
             int i = Mathf.FloorToInt((local.x - 2f) * superScale);
@@ -850,18 +951,22 @@ namespace EmpireCraft.UI
             if (e.button != 0) return;
             gestureRedraw.Flush();
             pressed = true; dragged = false; pressAt = lastAt = e.localPosition;
+            activePointer = e.pointerId;
             Root.CapturePointer(e.pointerId);
             e.StopPropagation();
         }
 
         void OnMove(PointerMoveEvent e)
         {
+            if (domainHighlight != null) pointerOnPanel = e.position;
             if (pressed)
             {
+                if (activePointer != e.pointerId) return;
                 Vector2 p = e.localPosition;
                 if (!dragged && (p - pressAt).sqrMagnitude > 9f) dragged = true;
                 if (dragged)
                 {
+                    if (domainHighlight != null) UpdateDomainHover();
                     Vector2 d = p - lastAt; lastAt = p;
                     float nx = x0 - d.x * rw / displayW;
                     float ny = Mathf.Clamp(y0 + d.y * rh / displayH, 0, Mathf.Max(0, worldH - rh));
@@ -873,13 +978,15 @@ namespace EmpireCraft.UI
                 }
                 return;
             }
-            Hover?.Invoke(KeyUnder(e.localPosition));
+            if (domainHighlight != null) UpdateDomainHover();
+            else Hover?.Invoke(KeyUnder(e.localPosition));
         }
 
         void OnUp(PointerUpEvent e)
         {
-            if (!pressed) return;
+            if (!pressed || activePointer != e.pointerId) return;
             pressed = false;
+            if (domainHighlight != null) { pointerOnPanel = e.position; UpdateDomainHover(); }
             if (Root.HasPointerCapture(e.pointerId)) Root.ReleasePointer(e.pointerId);
             if (dragged)
             {
@@ -893,6 +1000,7 @@ namespace EmpireCraft.UI
 
         void OnWheel(WheelEvent e)
         {
+            if (domainHighlight != null) pointerOnPanel = e.mousePosition;
             float f = e.delta.y > 0 ? 1.25f : .8f;
             float px = Mathf.Clamp(e.localMousePosition.x - 2f, 0f, displayW);
             float py = Mathf.Clamp(displayH - (e.localMousePosition.y - 2f), 0f, displayH);

@@ -33,6 +33,7 @@ namespace EmpireCraft.UI
         // Page keys in menu order, so Show(int) can address them (review captures use it).
         public readonly List<string> Pages = new List<string>();
         public Action<ArchiveWindow, VisualElement> Rail, Main;
+        public Func<bool> RefreshMainInPlace;
 
         readonly VisualElement titleBar;
         readonly ScrollView rail, main;
@@ -117,7 +118,12 @@ namespace EmpireCraft.UI
         public void Refresh()
         {
             Vector2 a = main.scrollOffset, b = rail.scrollOffset;
-            Rebuild();
+            if (RefreshMainInPlace?.Invoke() == true)
+            {
+                rail.Clear();
+                Fill(Rail, rail.contentContainer);
+            }
+            else Rebuild();
             main.scrollOffset = a; rail.scrollOffset = b;
         }
 

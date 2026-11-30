@@ -73,6 +73,8 @@ namespace EmpireCraft.EditorTools
         static bool hookInstalled;
         static int heroPolityId = -1, fallenPolityId = -1, predecessorPolityId = -1;
         static Realm heroRealm;
+        static Realm firstMember, secondMember;
+        static Texture2D beforeDomainHover;
 
         static void OnLog(string condition, string stack, LogType type)
         {
@@ -119,6 +121,7 @@ namespace EmpireCraft.EditorTools
                     case 0:
                         SetupWorldAndChronicle(app, nav, map, core);
                         VerifyHistoricalMapSampling();
+                        VerifyCapitalBetweenMapSamples();
                         app.OpenNationWiki(-1);
                         stage = 1; waitFrames = 8;
                         break;
@@ -168,10 +171,22 @@ namespace EmpireCraft.EditorTools
                         if (miniMap != null && infobox != null)
                             Check(miniMap.Root.worldBound.xMax <= infobox.worldBound.xMax - 2f,
                                 $"Right Infobox thumbnail contained cleanly inside gold card (mapXMax={miniMap.Root.worldBound.xMax:F0}, boxXMax={infobox.worldBound.xMax:F0})");
+                        Check(HoverCountry(miniMap, MapRelationKind.CoreDirect, false),
+                            "Infobox map shows the historical name and role of the hovered home country");
                         Check(succLinks.Count >= 1, $"Dynastic predecessor/successor banner rendered (links={succLinks.Count})");
                         Check(wiki.Root.worldBound.width <= Width, $"Wiki window fits inside 1440px viewport (width={wiki.Root.worldBound.width:F0})");
+                        stage = 21; waitFrames = 4;
+                        break;
+                    }
+                    case 21:
+                    {
+                        if (--waitFrames > 0) return;
+                        var wiki = Get<NationWikiWindow>(app, "nationWikiWindow");
+                        var mini = Get<HistoricalMapView>(wiki, "infoboxMap");
+                        var tip = mini.Root.Q(className: "ec-wmap-tip");
+                        Check(!tip.ClassListContains("ec-hidden") && mini.Root.worldBound.Contains(tip.worldBound.min)
+                            && mini.Root.worldBound.Contains(tip.worldBound.max), "The rendered infobox tooltip fits inside its thumbnail");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "02_wiki_article_simp.png"));
-
                         // Switch live to Traditional Chinese (繁體)
                         wiki.SetTraditional(true);
                         stage = 3; waitFrames = 8;
@@ -253,6 +268,26 @@ namespace EmpireCraft.EditorTools
                         if (secMap != null)
                             Check(secMap.Root.worldBound.xMax <= wiki.Root.worldBound.xMax - 6f,
                                 $"Section 4 large map contained inside wiki frame (mapXMax={secMap.Root.worldBound.xMax:F0}, winXMax={wiki.Root.worldBound.xMax:F0})");
+                        Check(HoverCountry(secMap, MapRelationKind.Neighbor, false),
+                            "Large history map shows the historical name and role of the hovered neighboring country");
+                        if (secMap != null)
+                        {
+                            var current = Get<TerritorySnapshot>(secMap, "activeSnap");
+                            var renamed = current.Clone();
+                            for (int i = 0; i < renamed.Palette.Count; i++)
+                            {
+                                var entry = renamed.Palette[i];
+                                if (entry.Relation != MapRelationKind.Neighbor) continue;
+                                entry.NameAtTime += "新朝"; renamed.Palette[i] = entry;
+                            }
+                            secMap.SetSnapshot(renamed, null, false, preserveView: true);
+                            Check(secMap.Root.Q<Label>(className: "ec-wmap-tip-name").text.EndsWith("新朝"),
+                                "Switching a milestone refreshes a stationary pointer's historical country name");
+                            secMap.SetSnapshot(null, null, false);
+                            Check(secMap.Root.Q(className: "ec-wmap-tip").ClassListContains("ec-hidden"),
+                                "Clearing the current map snapshot clears the hovered name without moving the pointer");
+                            secMap.SetSnapshot(current, null, false);
+                        }
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "04_wiki_section4_map_peak.png"));
 
                         // Verify timelapse playback toggles cleanly and in-place milestone/diff switching preserves scroll!
@@ -418,6 +453,59 @@ namespace EmpireCraft.EditorTools
                         var lbls = winLayer != null ? winLayer.Query<Label>().ToList() : new List<Label>();
                         bool strayInOverview = lbls.Any(l => l.text != null && l.text.Contains("万国史馆"));
                         Check(!strayInOverview, "国务 -> 总览 kept clean v5 layout (no stray 万国史馆 button)");
+                        var empire = heroRealm.GetEmpire() ?? ModClass.EMPIRE_MANAGER.NewEmpire(heroRealm, allowCultureRival: true);
+                        Check(empire?.CoreKingdom == heroRealm, "Test empire has a living sovereign and an actual capital");
+                        var subjects = core.LiveRealms.Where(r => r != heroRealm && r.Alive && r.Capital != null && !r.IsInEmpire())
+                            .OrderBy(r => core.Distance(heroRealm.Capital.Tile, r.Capital.Tile)).Take(2).ToList();
+                        firstMember = subjects[0]; secondMember = subjects[1];
+                        firstMember.EmpireJoin(empire); secondMember.EmpireJoin(empire);
+                        Call(app, "OpenCoreState", firstMember, "domain");
+                        stage = 18; waitFrames = 6;
+                        break;
+                    }
+                    case 18:
+                    {
+                        if (--waitFrames > 0) return;
+                        var window = Get<ArchiveWindow>(app, "hudWindow");
+                        var panel = window?.Root.Q("ecImperialDomain");
+                        Check(panel != null && window.Page == "domain", "A member state's State window opens the imperial domain overview");
+                        if (panel == null) { Finish(outDir, 1); break; }
+                        VerifyImperialDomain(panel, window);
+                        stage = 19; waitFrames = 3;
+                        break;
+                    }
+                    case 19:
+                    {
+                        if (--waitFrames > 0) return;
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "12_imperial_domain.png"));
+                        var panel = Get<ArchiveWindow>(app, "hudWindow").Root.Q("ecImperialDomain");
+                        var picker = Get<MapPicker>(panel, "picker");
+                        beforeDomainHover = ReadRT(uiTarget);
+                        var (target, point) = MemberPoint(picker, secondMember.Id);
+                        using (var move = PointerMoveEvent.GetPooled(new Event { type = EventType.MouseMove, mousePosition = point }))
+                        { move.target = target; target.SendEvent(move); }
+                        stage = 20; waitFrames = 3;
+                        break;
+                    }
+                    case 20:
+                    {
+                        if (--waitFrames > 0) return;
+                        var win = Get<ArchiveWindow>(app, "hudWindow");
+                        var panel = win.Root.Q("ecImperialDomain");
+                        var picker = Get<MapPicker>(panel, "picker");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "13_imperial_hover.png"));
+                        VerifyRenderedHighlight(picker, beforeDomainHover);
+                        UnityEngine.Object.DestroyImmediate(beforeDomainHover);
+                        int oldMapRevision = picker.DataRevision, oldTerritoryRevision = core.TerritoryRevision;
+                        var region = WildernessSystem.Regions.FirstOrDefault();
+                        if (region != null) WildernessSystem.SetNeutral(region, !region.Neutral);
+                        else WildernessSystem.ResetWorldState();
+                        win.Refresh();
+                        Check(core.TerritoryRevision == oldTerritoryRevision && picker.DataRevision != oldMapRevision,
+                            "A wilderness-only revision invalidates live imperial ownership");
+                        firstMember.EmpireLeave();
+                        win.Refresh();
+                        Check(win.Root.Q("ecImperialDomain") == null, "Leaving the empire removes its map and roster from the former member's page");
                         Check(unityErrors == 0, "Zero new Unity console errors (" + unityErrors + ")");
                         Finish(outDir, failures == 0 ? 0 : 1);
                         break;
@@ -841,6 +929,153 @@ namespace EmpireCraft.EditorTools
                 }
             }
             return false;
+        }
+
+        static bool HoverCountry(HistoricalMapView map, MapRelationKind relation, bool traditional)
+        {
+            if (map == null || map.Root.panel == null) return false;
+            var snapshot = Get<TerritorySnapshot>(map, "activeSnap");
+            var hits = Get<byte[]>(map, "hitKeys");
+            var texture = Get<Texture2D>(map, "texture");
+            var rect = map.Root.contentRect;
+            if (snapshot == null || rect.width <= 1 || rect.height <= 1) return false;
+            for (int i = 0; i < hits.Length; i++)
+            {
+                int key = hits[i];
+                if (key >= snapshot.Palette.Count || snapshot.Palette[key].Relation != relation) continue;
+                var entry = snapshot.Palette[key];
+                if (string.IsNullOrEmpty(entry.NameAtTime)) continue;
+                var local = rect.min + new Vector2((i % texture.width + .5f) * rect.width / texture.width,
+                    (1f - (i / texture.width + .5f) / texture.height) * rect.height);
+                var point = map.Root.LocalToWorld(local);
+                var target = map.Root.panel.Pick(point);
+                if (target == null || (target != map.Root && !map.Root.Contains(target))) continue;
+                using var move = PointerMoveEvent.GetPooled(new Event { type = EventType.MouseMove, mousePosition = point });
+                move.target = target;
+                target.SendEvent(move);
+                var tip = map.Root.Q(className: "ec-wmap-tip");
+                string role = entry.SubRoleLabel + (entry.CityCount > 0 ? $" · {entry.CityCount} 省" : "");
+                return !tip.ClassListContains("ec-hidden") &&
+                    tip.Q<Label>(className: "ec-wmap-tip-name").text == ChineseScript.Format(entry.NameAtTime, traditional) &&
+                    tip.Q<Label>(className: "ec-wmap-tip-role").text == ChineseScript.Format(role, traditional);
+            }
+            return false;
+        }
+
+        static void VerifyImperialDomain(VisualElement panel, ArchiveWindow window)
+        {
+            var picker = Get<MapPicker>(panel, "picker");
+            var row = panel.Q("ecDomainRealm_" + firstMember.Id);
+            var other = panel.Q("ecDomainRealm_" + secondMember.Id);
+            Check(picker != null && row != null && other != null && panel.Q("ecDomainRealm_" + heroRealm.Id) != null,
+                "The roster includes the sovereign and both real member realms");
+            if (picker == null || row == null || other == null) return;
+            Check(!picker.LookOf(firstMember.Id).Fill.Equals(picker.LookOf(secondMember.Id).Fill),
+                "Member states retain distinct realm colors");
+            var star = picker.Root.Q<Label>("ecDomainCapital");
+            Check(star != null && star.text == "★" && star.resolvedStyle.display != DisplayStyle.None, "The imperial capital star is visible");
+            var outsider = heroRealm.World.LiveRealms.First(r => r.Alive && EmpireMembershipService.MapEmpire(r) != heroRealm.GetEmpire());
+            Check(!picker.LookOf(outsider.Id).Clickable && panel.Q("ecDomainRealm_" + outsider.Id) == null,
+                "Independent countries stay outside the member roster and cannot open an entry");
+            var texture = picker.Texture;
+            var keys = Get<int[]>(picker, "keys");
+            var colors = texture.GetPixels32();
+            int width = texture.width, height = texture.height;
+            int rim = 0, internalRed = 0;
+            bool InDomain(int key) => key >= 0 && panel.Q("ecDomainRealm_" + key) != null;
+            var memberIds = keys.Distinct().Where(InDomain).ToHashSet();
+            for (int i = width + 1; i < keys.Length - width - 1; i++)
+            {
+                var c = colors[i];
+                if (!c.Equals(MapPicker.DomainBorder)) continue;
+                if (!memberIds.Contains(keys[i]) && memberIds.Contains(keys[i + 1])) rim++;
+                if (memberIds.Contains(keys[i]) && memberIds.Contains(keys[i + 1]) && keys[i] != keys[i + 1]) internalRed++;
+            }
+            Check(rim > 0 && internalRed == 0, $"Red outlines the imperial union and spares internal borders (outer={rim}, internal={internalRed})");
+            int index = Array.IndexOf(keys, firstMember.Id);
+            Check(index >= 0, "The member has pickable territory in the rendered view");
+            if (index < 0) return;
+            var (hit, point) = MemberPoint(picker, firstMember.Id);
+            Check(hit != null && (hit == picker.Root || picker.Root.Contains(hit)), "The imperial map receives panel pointer events");
+            if (hit == null) return;
+            using (var move = PointerMoveEvent.GetPooled(new Event { type = EventType.MouseMove, mousePosition = point }))
+            { move.target = hit; hit.SendEvent(move); }
+            Check(row.ClassListContains("ec-domain-hover") && !other.ClassListContains("ec-domain-hover"), "Hover highlights only the pointed member");
+            using (var down = PointerDownEvent.GetPooled(new Event { type = EventType.MouseDown, mousePosition = point, button = 0 }))
+            { down.target = hit; hit.SendEvent(down); }
+            using (var up = PointerUpEvent.GetPooled(new Event { type = EventType.MouseUp, mousePosition = point, button = 0 }))
+            { up.target = hit; hit.SendEvent(up); }
+            var detail = panel.Q("ecDomainDetails_" + firstMember.Id);
+            Check(detail != null && detail.Query<Label>().ToList().Any(l => l.text.Contains(firstMember.Capital.Name)) &&
+                panel.Q("ecDomainDetails_" + secondMember.Id) == null, "Picking a member opens its own capital and ruler details below the map");
+            using (var leave = PointerLeaveEvent.GetPooled()) { leave.target = picker.Root; picker.Root.SendEvent(leave); }
+            Check(!row.ClassListContains("ec-domain-hover") && detail != null, "Leaving the map clears hover and keeps the expanded entry");
+            window.Refresh();
+            Check(window.Root.Q("ecImperialDomain") == panel && panel.Q("ecDomainDetails_" + firstMember.Id) != null,
+                "A live HUD refresh preserves the selected member");
+        }
+
+        static void VerifyCapitalBetweenMapSamples()
+        {
+            // Four world tiles per display pixel. No sample centre falls inside capital tile (121,55).
+            var picker = new MapPicker(256, 128, 64, 32, 1);
+            try
+            {
+                picker.EnableDomainOverlay();
+                picker.IsWater = _ => false;
+                picker.KeyAt = _ => 0;
+                picker.LookOf = _ => new MapPicker.Look { InDomain = true, CapitalTilePlusOne = 55 * 256 + 122 };
+                picker.ForceRedraw();
+                var star = picker.Root.Q<Label>("ecDomainCapital");
+                Check(star.style.display.value == DisplayStyle.Flex &&
+                    Mathf.Abs(star.style.left.value.value - 121.5f / 4f) < .1f,
+                    "A subpixel inland capital is marked at its true position in a broad imperial view");
+                picker.FocusOn(new[] { 55 * 256 + 254, 55 * 256 + 1 }, .25f);
+                float span = (float)typeof(MapPicker).GetField("rw", Private).GetValue(picker);
+                Check(span <= 16.01f, "An island domain straddling the date line fits the short longitude arc");
+            }
+            finally { picker.Dispose(); }
+        }
+
+        static (VisualElement, Vector2) MemberPoint(MapPicker picker, int id)
+        {
+            int i = Array.IndexOf(Get<int[]>(picker, "keys"), id);
+            int w = picker.Texture.width, h = picker.Texture.height;
+            if (i < 0) throw new InvalidOperationException($"No rendered tile for member {id}.");
+            var image = picker.Root.Q(className: "ec-mappick-img");
+            var point = image.LocalToWorld(new Vector2((i % w + .5f) / w * image.layout.width,
+                (h - 1 - i / w + .5f) / h * image.layout.height));
+            return (picker.Root.panel.Pick(point), point);
+        }
+
+        static void VerifyRenderedHighlight(MapPicker picker, Texture2D before)
+        {
+            var after = ReadRT(uiTarget);
+            var previous = before.GetPixels32();
+            var current = after.GetPixels32();
+            var box = picker.Root.Q(className: "ec-mappick-img").worldBound;
+            var keys = Get<int[]>(picker, "keys");
+            int w = picker.Texture.width, h = picker.Texture.height;
+            int inside = 0, brighter = 0, outside = 0, changed = 0;
+            for (int y = Mathf.CeilToInt(box.yMin + 1); y < box.yMax - 1; y++)
+            for (int x = Mathf.CeilToInt(box.xMin + 1); x < box.xMax - 1; x++)
+            {
+                int px = Mathf.FloorToInt((x + .5f - box.xMin) / box.width * w);
+                int py = h - 1 - Mathf.FloorToInt((y + .5f - box.yMin) / box.height * h);
+                int k = py * w + px, id = keys[k];
+                if (keys[k - 1] != id || keys[k + 1] != id || keys[k - w] != id || keys[k + w] != id) continue;
+                int pixel = (Height - 1 - y) * Width + x;
+                var a = previous[pixel]; var b = current[pixel];
+                if (id == secondMember.Id)
+                {
+                    inside++;
+                    if ((int)b.r + b.g + b.b > a.r + a.g + a.b + 6) brighter++;
+                }
+                else { outside++; if (!a.Equals(b)) changed++; }
+            }
+            UnityEngine.Object.DestroyImmediate(after);
+            Check(inside > 10 && brighter > inside * .6f && outside > 100 && changed < outside * .005f,
+                $"Rendered hover brightens the member and preserves surrounding land and sea (member={brighter}/{inside}, outside={changed}/{outside})");
         }
 
         static bool HasMultiColorPixels(Texture2D tex)
