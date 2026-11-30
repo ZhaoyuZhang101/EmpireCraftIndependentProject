@@ -748,6 +748,74 @@ public static partial class RulesChecks
         Console.WriteLine("PASS history entry (" + checks + " checks): " + article.Title + ", " + rulers.Rows.Count + " rulers; " + fallen.Title + " fallen");
     }
 
+    // The god's powers (GodOps): a realm founded on free land comes with a family, hinterland, a people and its names;
+    // a city grows by the expansion rules; refusals carry their reason.
+    public static void GodPowersCheck()
+    {
+        checks = 0;
+        LM.Clear(); LM.LoadFile(Path.Combine(DataFolder(), "Locales", "ch.json")); LM.Language = "ch";
+        GameData.Folder = DataFolder(); RuleData.Load();
+        PortedSystems.Reset(); PortedSystems.Enabled = true;
+        WorldChronicle.ResetWorldState(); FallenEmpireRecords.ResetWorldState();
+        var map = FlatGenerator.Generate(256, 128, "EMPIRE-GOD", TerrainPreset.Continents, default);
+        var w = Start(map); Run(w, 5);
+        int site = -1; float far = -1f;
+        for (int t = 0; t < w.TileCity.Length; t++)
+        {
+            if (GodOps.CanFoundRealm(w, t) != null || WildernessSystem.IsWild(w.CellAt(t))) continue;
+            float near = float.MaxValue; foreach (var c in w.Cities) if (c.Alive) near = Math.Min(near, w.Distance(c.Tile, t));
+            float score = EmpireBootstrap.SiteScore(w, t);
+            if (near >= 6 && score > far) { far = score; site = t; }
+        }
+        Check(site >= 0, "a free site for a realm is found");
+        int cities = w.Cities.Count(c => c.Alive);
+        var realm = GodOps.FoundRealmByGod(w, site, out string reason);
+        Check(realm != null && reason == null, "the god founds a realm: " + reason);
+        var city = realm.Capital;
+        Check(city != null && city.Tile == site && w.Cities.Count(c => c.Alive) == cities + 1, "its capital stands on the chosen tile");
+        Check(realm.Ruler != null && realm.Ruler.Alive && realm.RulingClan == realm.Ruler.Clan && realm.Ruler.Spouse != null, "a ruling family is seated");
+        Check(city.Tiles.Count > 4, "the capital has hinterland");
+        Check(realm.HasCulture() && city.HasCulture() && realm.Ruler.HasCulture(), "the realm, its capital and its ruler have a people");
+        Check(w.Cities.Count(c => c.Alive && c.Name == city.Name) == 1, "the capital's name is its own");
+        Check(city.Population >= 600, "the capital is peopled as at the opening");
+        string full = realm.GetKingdomFullName();
+        Console.WriteLine("   full names: " + full + "; " + string.Join("; ", w.LiveRealms.Take(4).Select(r => r.GetKingdomFullName())));
+        Check(!w.LiveRealms.Any(r => r.Capital != null && r.GetKingdomFullName().StartsWith(r.Capital.Name + "国 ")), "no realm's name doubles 国 with its kind");
+        Check(GodOps.FoundRealmByGod(w, site, out reason) == null && reason == "god_fail_owned", "a tile that is a city's is refused");
+        int water = Enumerable.Range(0, w.TileCity.Length).First(t => w.Map.Water[t] != Orbis.Flat.WaterKind.Land);
+        Check(GodOps.CanFoundRealm(w, water) == "god_fail_water", "water is refused");
+        var open = GodOps.ClaimableTiles(w, city);
+        Console.WriteLine("   founded " + realm.Name + " (" + realm.Culture?.Family + ") at " + city.Name + ", ruler " + Names.Full(realm.Ruler) +
+                          ", " + city.Tiles.Count + " tiles, " + open.Count + " more claimable");
+        if (open.Count > 0)
+        {
+            int tile = open[0];
+            Check(GodOps.ClaimTileByGod(w, city, tile, out reason) && w.TileCity[tile] == city.Id, "the city takes a free neighbouring tile: " + reason);
+        }
+        int lone = Enumerable.Range(0, w.TileCity.Length).First(t => w.Claimable(t) && w.TileCity[t] < 0 && w.Distance(t, site) > 20);
+        Check(GodOps.CanClaimTile(w, city, lone) == "god_fail_not_adjacent", "a tile away from the city is refused");
+        var reasons = new Dictionary<string, int>();
+        foreach (var c in w.Cities)
+        {
+            if (!c.Alive) continue;
+            foreach (int t in c.Tiles.ToArray())
+                for (int d = 0; d < 4; d++)
+                {
+                    int n = w.Map.Neighbor(t, d);
+                    if (n < 0 || w.TileCity[n] >= 0 || !w.Claimable(n)) continue;
+                    string why = GodOps.CanClaimTile(w, c, n) ?? "ok";
+                    reasons.TryGetValue(why, out int k); reasons[why] = k + 1;
+                }
+        }
+        Console.WriteLine("   frontier tiles: " + string.Join(", ", reasons.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => p.Key + " " + p.Value)));
+        Run(w, 10);
+        Check(realm.Alive || realm.EndedMonth >= 0, "the realm lives on in the world");
+        int faults = PortedSystems.TotalFaults;
+        Check(faults == 0, "no ported system fails: " + string.Join("; ", PortedSystems.Slots.Where(s => s.Faults > 0).Select(s => s.Name + " x" + s.Faults + " " + s.LastFault)));
+        EmpireWorld.Current = null;
+        Console.WriteLine("PASS god powers (" + checks + " checks)");
+    }
+
     static void Show(NationArticle article)
     {
         Console.WriteLine("   [" + article.Title + "] " + article.Span + " · " + article.Kind + " · " + article.Status);

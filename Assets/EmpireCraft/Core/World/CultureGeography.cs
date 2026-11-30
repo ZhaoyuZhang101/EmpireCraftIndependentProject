@@ -130,7 +130,56 @@ namespace EmpireCraft.Core
             return chosen;
         }
 
-        static void Apply(EmpireWorld w, Realm realm, string family)
+        // The people of a realm founded at this site once the world runs (GodOps): on Earth the homeland that holds it; else the
+        // people of the nearest realm on its landmass, as the opening gives one people to a block of neighbouring realms;
+        // with no realm on the landmass, the homeland that fits the land around the site best. Null when the culture rules
+        // or the regime templates are not loaded.
+        public static string FamilyForSite(EmpireWorld w, int tile)
+        {
+            if (w == null || tile < 0 || tile >= w.TileCity.Length || OnomasticsRule.ALL_CULTURE_RULE.Count == 0 || RegimeManager.regimes == null) return null;
+            var pool = LoadHomelands();
+            if (pool.Count == 0) return null;
+            if (w.Map.Preset == TerrainPreset.Earth) { var home = OnEarth(w, tile, pool); if (home != null) return home.Family; }
+            int mass = w.LandmassOf(tile);
+            Realm nearest = null; float best = float.MaxValue;
+            foreach (var realm in w.LiveRealms)
+            {
+                if (realm.Capital == null || !realm.HasCulture() || realm.Culture.Family == null || w.LandmassOf(realm.Capital.Tile) != mass) continue;
+                float d = w.Distance(realm.Capital.Tile, tile);
+                if (d < best || d == best && nearest != null && realm.Id < nearest.Id) { best = d; nearest = realm; }
+            }
+            if (nearest != null) return nearest.Culture.Family;
+            // The land within three tiles of the site, described as a region is.
+            var land = new Land(); var m = w.Map; int cells = 0; double lat = 0, abs = 0, height = 0, coast = 0, river = 0;
+            for (int dy = -3; dy <= 3; dy++)
+                for (int dx = -3; dx <= 3; dx++)
+                {
+                    int y = tile / w.Width + dy; if (y < 0 || y >= m.Height || dx * dx + dy * dy > 9) continue;
+                    int t = y * w.Width + ((tile % w.Width + dx) % w.Width + w.Width) % w.Width;
+                    if (w.LandmassOf(t) != mass) continue;
+                    cells++;
+                    land.Climate.TryGetValue(m.Climates[t], out float n); land.Climate[m.Climates[t]] = n + 1;
+                    float l = m.Latitude(t); lat += l; abs += Math.Abs(l); height += m.Elevation[t];
+                    if (m.CoastDistance != null && m.CoastDistance[t] <= 2) coast++;
+                    if (m.Water[t] == WaterKind.River) river++;
+                }
+            if (cells > 0)
+            {
+                foreach (var key in land.Climate.Keys.ToList()) land.Climate[key] /= cells;
+                land.Latitude = (float)(lat / cells); land.AbsLatitude = (float)(abs / cells); land.Height = (float)(height / cells);
+                land.Coast = (float)(coast / cells); land.River = (float)(river / cells);
+            }
+            int size = 0, largest = 0; var sizes = new Dictionary<int, int>();
+            for (int t = 0; t < w.TileCity.Length; t++) { int k = w.LandmassOf(t); if (k < 0) continue; sizes.TryGetValue(k, out int c); sizes[k] = c + 1; }
+            foreach (var pair in sizes) { if (pair.Value > largest) largest = pair.Value; if (pair.Key == mass) size = pair.Value; }
+            land.Island = size * 4 < largest;
+            Homeland chosen = null; double top = double.MinValue;
+            foreach (var home in pool) { double score = Fit(home, land); if (score > top) { top = score; chosen = home; } }
+            return chosen?.Family;
+        }
+
+        // Gives a realm, its cities and its people the culture of this people, and the realm the regime and institutions of it.
+        internal static void Apply(EmpireWorld w, Realm realm, string family)
         {
             CultureService.SetRealmCulture(realm, family, updatePoliticalSystem: true, allowLegacyInstitutions: false);
             var culture = realm.Culture;

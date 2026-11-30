@@ -14122,5 +14122,19 @@
   "nation_wiki_more": "另有{0}條記載未列。",
   "nation_wiki_none": "史無記載。",
   "nation_wiki_gone": "此國已不存",
-  "nation_wiki_footnote": "本條目據史書與編年歸納而成；編年只留最近數千條，早年小事或已散佚。"
+  "nation_wiki_footnote": "本條目據史書與編年歸納而成；編年只留最近數千條，早年小事或已散佚。",
+  "god_fail_tile": "這裡沒有可用的地",
+  "god_fail_water": "水面與河上不能立國",
+  "god_fail_uninhabitable": "冰蓋高峰，無人能居",
+  "god_fail_barren": "地勢太高或土地太貧瘠，立不了國",
+  "god_fail_owned": "這塊地已歸某城",
+  "god_fail_plot": "此處縣址已設縣城",
+  "god_fail_no_city": "這座城已不在",
+  "god_fail_not_adjacent": "這塊地不挨著本城",
+  "god_fail_wild": "無人區，城不領",
+  "god_fail_plateau_edge": "隔著高原外緣",
+  "god_fail_river": "隔著大河",
+  "god_fail_mountain": "再往裡是山腹，城只領山邊一圈",
+  "god_fail_ridge": "隔著山脊，沒有山口",
+  "god_fail_unreachable": "與城心不在同一塊陸地上"
 }

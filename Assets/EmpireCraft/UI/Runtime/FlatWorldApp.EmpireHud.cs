@@ -538,7 +538,11 @@ namespace Orbis.Flat
                     HudWindow("名人", "famous_talents", () => OpenHudClans(1), "按名望排列的人物。"),
                     HudWindow("史书", "iconHistory", OpenCoreAnnals, "天下大事与编年。"),
                     HudWindow("万国史馆", "EmperorQuest", () => OpenNationWiki(-1), "万国史馆：维基式各国全史、君主编年与历史疆域变化图。"),
-                    HudCorePower("外交", "diplomacy", CorePower.Diplomacy, "先点本国，再点另一国：宣战、议和、停战。"),
+                    HudCorePower("建立文明", "actor_create_kingdom", CorePower.Found, "点一块无主、能住人的地，按开局的规矩立一个新国。"),
+                    HudCorePower("扩张", "wild_develop", CorePower.Expand, "先点本国一座城，再点它旁边的无主地。"),
+                    HudCorePower("外交", "diplomacy", CorePower.Diplomacy, "先点本国，再点另一国：宣战、议和、停战、同盟与附庸。"),
+                    HudCorePower("结盟", "plot_kingdom_start_join_taken_alliance", CorePower.Ally, "先点本国，再点对方：直接结盟。"),
+                    HudCorePower("附庸", "force_vassal", CorePower.Vassal, "先点宗主，再点要立为附庸的国。"),
                     HudCorePower("停战", "plot_force_stop_war", CorePower.Truce, "先点交战的一方，再点它的敌国；同一国点两下，它所有的仗都停。"),
                     HudCorePower("称帝", "create_empire", CorePower.Empire, "点一国，它即称帝；已在别国帝国里的先脱离。"),
                     HudCorePower("立君", "ChineseCrown", CorePower.Crown, "点一国，在名单里挑人立为君主。")));

@@ -178,6 +178,8 @@ namespace EmpireCraft.Core
                 var r=new Realm{Id=i,World=w,Name=Text(b),Color=b.ReadUInt32()};
                 int capital=Ref(b,cities),ruler=Ref(b,people),house=Ref(b,clans),previous=Ref(b,people);
                 r.Capital=capital<0?null:w.Cities[capital];r.Ruler=ruler<0?null:w.People[ruler];
+                // Older saves named a realm after its capital with 国 added, and the regime's suffix came on top ("某某国 部落"): back to the bare name.
+                if(r.Capital!=null&&r.Name==r.Capital.Name+"国")r.Name=r.Capital.Name;
                 r.RulingClan=house<0?null:w.Clans[house];r.PreviousRuler=previous<0?null:w.People[previous];
                 r.FoundedMonth=b.ReadInt32();r.EndedMonth=b.ReadInt32();
                 int list=Count(b);for(int k=0;k<list;k++)r.Cities.Add(w.Cities[Id(b,cities)]);

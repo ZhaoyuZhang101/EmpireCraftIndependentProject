@@ -87,18 +87,19 @@ namespace EmpireCraft.Core
             }
         }
 
-        // A realm founded at a site with a ruling family: ruler, spouse and children.
-        static Realm FoundHouse(EmpireWorld w,int tile)
+        // A realm founded at a site with a ruling family: ruler, spouse and children. Named from a people's word lists
+        // when it is given (a realm founded once the world runs, see GodOps); the opening names them after (CultureNames).
+        internal static Realm FoundHouse(EmpireWorld w,int tile,string people=null,string capitalName=null)
         {
-            Clan clan=WorldOps.NewClan(w,Names.Surname(w,tile));
+            Clan clan=WorldOps.NewClan(w,Names.Surname(w,people!=null?w.Clans.Count:tile,people));
             int age=24+w.Pick(Stream,tile,24,1);
-            Person ruler=WorldOps.Birth(w,Names.Given(w,Sex.Male,tile*7+1),Sex.Male,clan,null,null,null,age);
+            Person ruler=WorldOps.Birth(w,Names.Given(w,Sex.Male,people!=null?w.People.Count:tile*7+1,people),Sex.Male,clan,null,null,null,age);
             clan.Founder=ruler;
-            string capital=Names.Place(w,tile);
+            string capital=capitalName??Names.Place(w,tile,people);
             Realm realm=WorldOps.FoundRealmAt(w,Names.RealmOf(capital),Names.Color(w,tile),tile,capital,ruler);
             City city=realm.Capital;ruler.City=city;
-            Clan wifeClan=WorldOps.NewClan(w,Names.Surname(w,tile*7+2));
-            Person wife=WorldOps.Birth(w,Names.Given(w,Sex.Female,tile*7+3),Sex.Female,wifeClan,city,null,null,Math.Max(16,age-2-w.Pick(Stream,tile,6,2)));
+            Clan wifeClan=WorldOps.NewClan(w,Names.Surname(w,people!=null?w.Clans.Count:tile*7+2,people));
+            Person wife=WorldOps.Birth(w,Names.Given(w,Sex.Female,people!=null?w.People.Count:tile*7+3,people),Sex.Female,wifeClan,city,null,null,Math.Max(16,age-2-w.Pick(Stream,tile,6,2)));
             WorldOps.Marry(w,ruler,wife);
             int children=w.Pick(Stream,tile,4,3);
             for(int k=0;k<children;k++)
@@ -106,7 +107,7 @@ namespace EmpireCraft.Core
                 int childAge=Math.Max(0,age-20-k*3);
                 if(childAge>w.AgeOf(wife)-15)continue;
                 var sex=w.Chance(Stream,tile,10+k)<.5?Sex.Male:Sex.Female;
-                WorldOps.Birth(w,Names.Given(w,sex,tile*7+20+k),sex,clan,city,ruler,wife,childAge);
+                WorldOps.Birth(w,Names.Given(w,sex,people!=null?w.People.Count:tile*7+20+k,people),sex,clan,city,ruler,wife,childAge);
             }
             return realm;
         }

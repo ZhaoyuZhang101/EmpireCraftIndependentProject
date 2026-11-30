@@ -34,6 +34,7 @@ public static class Program
             }
             else if(args.Length>0&&args[0]=="--wiki")RulesChecks.NationWikiCheck();
             else if(args.Length>0&&args[0]=="--chronicle")RulesChecks.Chronicle();
+            else if(args.Length>0&&args[0]=="--god")RulesChecks.GodPowersCheck();
             else if(args.Length>0&&args[0]=="--aw3")RulesChecks.AW3Phase0();
             else if(args.Length>0&&args[0]=="--aw3-schools")RulesChecks.AW3Phase1ASchools();
             else if(args.Length>0&&args[0]=="--aw3-court")RulesChecks.AW3Phase1BCourt();
