@@ -84,11 +84,13 @@ namespace Orbis.Flat
                     return read.GetPixels32();
                 }
                 Color32[] Capture(string name, int frame, Vector3 sun, bool cloudy = false, bool compareBody = true,
-                                  int column = -1, bool duplicate = false, bool building = false, bool person = true)
+                                  int column = -1, bool duplicate = false, bool building = false, bool person = true, bool raised = false)
                 {
                     // RenderMesh submissions live until end-of-frame. Each measurement
                     // uses the same camera and caster cache in a fresh section of space.
                     root.transform.SetPositionAndRotation(Vector3.right * (24 * ++shot), survey);
+                    actor.transform.localPosition = raised ? Vector3.up * 1.25f : Vector3.zero;
+                    actor.transform.localRotation = Quaternion.Euler(raised ? 17 : 0, 28, raised ? -11 : 0);
                     surface.SetVector("_FlatSun", sun);
                     surface.SetTexture("_SkyTex", cloudy ? Texture2D.whiteTexture : Texture2D.blackTexture);
                     shadows.Bind(surface);
@@ -110,7 +112,8 @@ namespace Orbis.Flat
                         camera.ResetWorldToCameraMatrix();
                     }
                     if (building) shadows.Draw(ref staticCaster, block, radial, 1, 1);
-                    if (person) shadows.DrawResident(ref caster, actor, radial);
+                    Vector4 groundPlane = raised ? TownBuildingShadows.TerrainPlane(actor.transform, root.transform.position, root.transform.up, 1) : default;
+                    if (person) shadows.DrawResident(ref caster, actor, radial, groundPlane);
                     if (duplicate) shadows.DrawResident(ref caster, actor, radial);
                     var actual = Read();
                     if (expected != null)
@@ -174,6 +177,12 @@ namespace Orbis.Flat
                 var overlap = Capture("depth-only overlap", 55, east, compareBody: false, duplicate: true);
                 Check(Darkness(dither) > .70 * Darkness(single) && Darkness(dither) < 1.30 * Darkness(single)
                       && Changed(dither, overlap) < 10, "Depth-only fallback lost coverage or accumulated overlap");
+                camera.targetTexture = stencilled;
+                actor.SetGuardRole(TownGuardRole.Infantry);
+                actor.SetWallPose(false, .47f);
+                var raisedEast = Capture("raised attacking infantry on a tilted section", -1, east, raised: true);
+                var raisedWest = Capture("raised pose at opposite sun azimuth", -1, west, raised: true);
+                Check(CentreX(raisedWest) - CentreX(raisedEast) > 45, "Raised silhouettes stayed at deck elevation above the terrain");
                 Directory.CreateDirectory("ValidationOutput/TownStreets");
                 File.WriteAllBytes("ValidationOutput/TownStreets/resident-ground-shadows.png", sheet.EncodeToPNG());
                 Debug.Log($"PASS town resident ground shadows | {matches} body/render comparisons, worst mismatch {worst:P2}; "

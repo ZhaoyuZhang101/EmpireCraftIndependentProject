@@ -116,6 +116,7 @@ namespace Orbis.Flat
                     state = new TownSettlement(site.Name, Vector2.zero, Established(site), site.Village, site.Key);
                     BindState(site, state, out _);
                     if (empire.Map.TownWork.TryGetValue(site.Key, out var saved)) state.RestoreWork(saved);
+                    state.PublishWallWatch();
                     state.DevelopmentDay = host.CalendarDay;
                     states.Add(site.Key, state);
                 }
@@ -123,6 +124,7 @@ namespace Orbis.Flat
                 {
                     state.AdvanceTo(host.CalendarDay, paused ? 0 : rate);
                     BindState(site, state, out _);
+                    state.PublishWallWatch();
                 }
             }
             for (int i = 0; i < locations.Length; i++)
@@ -440,7 +442,16 @@ namespace Orbis.Flat
         internal bool Pick(Vector2 screen)
         {
             if (detailed == null) return false;
-            person = detailed.Hit(cameraView, screen);
+            int hit = detailed.Hit(cameraView, screen);
+            if (hit < 0 && (uint)person < detailed.Town.People.Length &&
+                detailed.Town.People[person].GuardRole == TownGuardRole.Infantry &&
+                detailed.TryHitWall(cameraView, screen, out int wall))
+            {
+                detailed.Town.OrderWallPost(person, wall);
+                hudIn = 0;
+                return true;
+            }
+            person = hit;
             showStore = person < 0 && detailed.HitWarehouse(cameraView, screen);
             hudIn = 0;
             return person >= 0 || showStore;
@@ -463,6 +474,8 @@ namespace Orbis.Flat
         {
             if (detailed != null && detailed.Town.ChangeWatchShift(person)) hudIn = 0;
         }
+        internal void AutoWallPost() { if (detailed != null && detailed.Town.OrderWallPost(person, -1)) hudIn = 0; }
+        internal void ToggleWallDrill() { if (detailed != null && detailed.Town.ToggleWallDrill()) hudIn = 0; }
         internal void ToggleWarehouse() { person = -1; showStore = !showStore; hudIn = 0; }
         internal void CycleRate() { FlushDevelopment(); rate = rate == 1 ? 3 : 1; hudIn = 0; }
         internal void TogglePause() { FlushDevelopment(); paused = !paused; hudIn = 0; }

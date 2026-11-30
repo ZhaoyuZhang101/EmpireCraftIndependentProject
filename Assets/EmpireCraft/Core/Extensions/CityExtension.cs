@@ -10,7 +10,7 @@ using Newtonsoft.Json;
 namespace EmpireCraft.Core
 {
 
-public static class CityExtension
+public static partial class CityExtension
 {
     // 正统自动扩张最低门槛
     private const int OccupySpreadMinMandate = 80;
@@ -52,7 +52,7 @@ public static class CityExtension
     // 按各自实际已经被谁占领来分别易主，完全没被触碰过的城市保留在原王国，
     // 交由既有的继承人机制处理。
     private const float KingDeathWholeKingdomSurrenderChance = 0.5f;
-    public class CityExtraData: ExtraDataBase
+    public partial class CityExtraData: ExtraDataBase
     {
         // 八旗多元制(见 BannerSystem)：开局就在旗下的旧地、满城、旗地占城中土地几成
         public bool banner_home;
@@ -1056,6 +1056,7 @@ public static class CityExtension
 
         return removedAny;
     }
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     public static Realm GetTileZoneOccupier(this City city, Cell tileZone)
     {
         if (city == null || tileZone == null)
@@ -1078,6 +1079,7 @@ public static class CityExtension
         ownerMap.TryGetValue(tileZoneId, out var occupier);
         return EmpireWorld.Current.RealmByKey(occupier);
     }
+#endif
     public static bool IsTileZoneOccupied(this City city, Cell tileZone)
     {
         return city.GetTileZoneOccupier(tileZone) != null;

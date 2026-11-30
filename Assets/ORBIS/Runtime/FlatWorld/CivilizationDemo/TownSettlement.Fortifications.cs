@@ -72,6 +72,7 @@ namespace Orbis.Flat
         internal void AdvanceFortifications(float daylightSeconds)
         {
             if (!FMath.Finite(daylightSeconds) || daylightSeconds <= 0) return;
+            int previousTier = CompletedFortificationTier;
             if (!FortificationsStarted)
             {
                 if (Village || Completed < 3 || CampFortifications(Site?.ArchitectureFamily)) return;
@@ -87,6 +88,7 @@ namespace Orbis.Flat
                 float limit = FortificationTargetTier == 2 ? TownFortifications.TierTwoWork : TownFortifications.AllUpgradeWork;
                 FortificationUpgradeWork = Mathf.Min(limit, FortificationUpgradeWork + daylightSeconds);
             }
+            if (CompletedFortificationTier != previousTier) PublishWallWatch();
         }
 
         internal bool GateBuilt(int side) => (uint)side < TownFortifications.Sides &&
@@ -131,6 +133,7 @@ namespace Orbis.Flat
             var gate = FortificationLayout.Sections[TownFortifications.GateSection(side)];
             foreach (var person in People)
             {
+                if (person.OnWallWalk) continue;
                 var offset = person.Position - gate.Center;
                 if (person.GuardRole is TownGuardRole.Cavalry or TownGuardRole.Artillery)
                 {
@@ -226,7 +229,11 @@ namespace Orbis.Flat
             FortificationUpgradeWork = upgradeWork;
         }
 
-        internal void ResetFortifications() => RestoreFortifications(false, 0, 0);
+        internal void ResetFortifications()
+        {
+            RestoreFortifications(false, 0, 0);
+            PublishWallWatch();
+        }
 
         // When a town is observed its foreman actually walks to the working scaffold.
         // The crew's construction clock is shared with unobserved towns and never advances here.

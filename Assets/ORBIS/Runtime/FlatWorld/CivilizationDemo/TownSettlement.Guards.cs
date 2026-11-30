@@ -13,7 +13,7 @@ namespace Orbis.Flat
             internal TownGuardRole GuardRole;
             internal bool AtPost;
             internal int PostAttempt;
-            internal int WatchGate => (Index + PostAttempt / 4) % TownFortifications.Sides;
+            internal int WatchGate => WallSide >= 0 ? WallSide : (Index + PostAttempt / 4) % TownFortifications.Sides;
             internal Vector2 GuardPost;
             internal bool NightShift;
         }
@@ -86,6 +86,10 @@ namespace Orbis.Flat
 
         void SetRole(Resident person, TownGuardRole role)
         {
+            if (!person.OnWallWalk) ReleaseWallPost(person);
+            person.OrderedWallSection = -1;
+            person.WallOrderFeedback = null;
+            person.WallFighting = false;
             person.NightShift = false;
             if (role == TownGuardRole.Infantry)
             {
@@ -101,6 +105,7 @@ namespace Orbis.Flat
             person.AtWall = person.Walking = false;
             ChangeWork(person, person.Carrying.IsEmpty ? Activity.Collect : Activity.Unload);
             person.Remaining = .5f;
+            PublishWallWatch();
         }
 
         // The standing field army may march or take losses while the town is on screen or away.
@@ -142,7 +147,7 @@ namespace Orbis.Flat
             return true;
         }
 
-        bool OnWatch(Resident person) => person.GuardRole == TownGuardRole.Infantry && IsNight == person.NightShift;
+        bool OnWatch(Resident person) => person.GuardRole == TownGuardRole.Infantry && (WallContactActive || IsNight == person.NightShift);
 
         static Rect MilitaryFootprint(TownGuardRole role) => role switch
         {
@@ -230,6 +235,7 @@ namespace Orbis.Flat
             }
             if (!OnWatch(person))
             {
+                if (person.WallSide >= 0) ReleaseWallPost(person);
                 person.AtPost = false;
                 ReturnHome(person, dt, firstNight);
                 return;
@@ -240,6 +246,7 @@ namespace Orbis.Flat
                 person.AtPost = false;
                 person.RouteRetry = 0;
             }
+            if (TryWallWatch(person, dt)) return;
             if (person.AtPost && (person.Position - person.GuardPost).sqrMagnitude < .0025f) return;
             person.AtPost = false;
             if (!person.HasGoal)

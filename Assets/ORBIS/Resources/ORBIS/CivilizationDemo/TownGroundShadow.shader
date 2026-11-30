@@ -23,6 +23,9 @@ Shader "ORBIS/CivilizationDemo/TownGroundShadow"
         [PerRendererData] _HanClip ("Resident clip", Vector) = (0,1,0,0)
         [PerRendererData] _HanPreviousClip ("Previous resident clip", Vector) = (0,1,0,0)
         [PerRendererData] _HanLook ("Resident appearance", Vector) = (0,0,0,1)
+        [PerRendererData] _HanFooting ("Resident geographic footing", Vector) = (0,0,0,0)
+        [PerRendererData] _HanMapNorth ("Atlas north at the footing", Vector) = (0,0,0,0)
+        [PerRendererData] _TownGroundPlane ("Terrain receiver in actor coordinates", Vector) = (0,0,0,0)
         [HideInInspector] _ShadowStencilWrite ("Shadow stencil write mask", Float) = 1
         [HideInInspector] _ShadowStencilTest ("Shadow stencil comparison", Float) = 6
         [HideInInspector] _ShadowBlendOp ("Shadow blend operation", Float) = 0
@@ -53,6 +56,7 @@ Shader "ORBIS/CivilizationDemo/TownGroundShadow"
                 UNITY_DEFINE_INSTANCED_PROP(float4, _RoofRadial)
                 UNITY_DEFINE_INSTANCED_PROP(float, _BuildProgress)
                 UNITY_DEFINE_INSTANCED_PROP(float, _RegionalModelFraction)
+                UNITY_DEFINE_INSTANCED_PROP(float4, _TownGroundPlane)
             UNITY_INSTANCING_BUFFER_END(Caster)
 
             #if defined(TOWN_HAN_POSE)
@@ -83,13 +87,35 @@ Shader "ORBIS/CivilizationDemo/TownGroundShadow"
                 float3 radial = UNITY_ACCESS_INSTANCED_PROP(Caster, _RoofRadial).xyz;
                 float2 uv = OrbisGeographicUV(radial);
                 float4 sunShadow = FlatModelSunShadow(radial, uv);
-                float3 localSun = TownObjectRay(mul(sunShadow.xyz, TownWorldFrame(radial, uv)));
+                float3 north = 0;
+                #if defined(TOWN_HAN_POSE)
+                    north = UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanMapNorth).xyz;
+                #endif
+                float3 localSun = TownObjectRay(mul(sunShadow.xyz, TownWorldFrame(radial, uv, north)));
                 float3 projectedVertex = v.vertex.xyz;
-                // The model's local ground plane is its surveyed terrain triangle.
-                projectedVertex.xz -= localSun.xz * max(0, projectedVertex.y) / max(.27, localSun.y);
-                projectedVertex.y = .013;
+                float incidence = localSun.y;
+                #if defined(TOWN_HAN_POSE)
+                float4 receiver = UNITY_ACCESS_INSTANCED_PROP(Caster, _TownGroundPlane);
+                if (dot(receiver.xyz, receiver.xyz) > .5)
+                {
+                    // A figure on stairs, a wall or a climbing rung casts down
+                    // onto the real terrain even when the deck tilts differently.
+                    incidence = dot(localSun, receiver.xyz);
+                    float height = dot(projectedVertex, receiver.xyz) - receiver.w;
+                    float3 along = localSun - incidence * receiver.xyz;
+                    projectedVertex -= receiver.xyz * height + along * max(0, height) / max(.27, incidence);
+                    // Depth bias lifts the finished silhouette straight off the
+                    // sampled triangle; it must not shorten the solar projection.
+                    projectedVertex += receiver.xyz * .038;
+                }
+                else
+                #endif
+                {
+                    projectedVertex.xz -= localSun.xz * max(0, projectedVertex.y) / max(.27, incidence);
+                    projectedVertex.y = .013;
+                }
                 o.pos = UnityObjectToClipPos(float4(projectedVertex, 1));
-                o.opacity = .37h * sunShadow.w * smoothstep(0, .12, localSun.y);
+                o.opacity = .37h * sunShadow.w * smoothstep(0, .12, incidence);
                 return o;
             }
             half4 frag(Varyings i) : SV_Target

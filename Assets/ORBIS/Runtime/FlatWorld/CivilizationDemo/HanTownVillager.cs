@@ -91,6 +91,7 @@ namespace Orbis.Flat
         public void SetMotion(float walking01, bool working)
         {
             if (properties == null) return;
+            ClearWallPose();
             float speed = Mathf.Clamp01(walking01);
             requestedWork = working;
             Motion next = speed > .04f ? Motion.Walk : working && GuardRole == TownGuardRole.Civilian ? Motion.Work : Motion.Idle;
@@ -122,6 +123,7 @@ namespace Orbis.Flat
         private void OnDestroy()
         {
             if (properties == null) return;
+            ClearWallPose();
             assets.ReturnIdentity(civilianLease);
             assets.ReturnIdentity(dutyLease);
             ReleaseCache();
@@ -272,7 +274,7 @@ namespace Orbis.Flat
             }
 
             private Mesh ReadMesh(BinaryReader data, int vertices, int indices, Vector3 lower, Vector3 upper, string name,
-                byte[] limbPigments = null, bool mounted = false, int appearance = 0, HairMesh hair = null)
+                byte[] limbPigments = null, bool mounted = false, int appearance = 0, HairMesh hair = null, bool infantry = false)
             {
                 int bodyCount = limbPigments == null ? 0 : sharedBody.Length;
                 int bodyIndices = limbPigments == null ? 0 : sharedFaces.Length;
@@ -291,6 +293,14 @@ namespace Orbis.Flat
                         v.Part.x = v.Part.x < 35 ? 245 + v.Part.x : 280 + v.Part.x - 242;
                     if (mounted && i >= hairStart) v.Part.x = 280;
                     if (appearance != 0 && v.Part.x < 283) ShapeVertex(ref v, appearance);
+                    // Hands and the equipment they hold share bind-space handles in
+                    // older kits. Duplicate only the two prop channels, after fitting
+                    // their shapes, so climbing hands can leave the equipment slung.
+                    if (infantry && i >= bodyCount && i < hairStart)
+                    {
+                        if (v.Part.x == 27) v.Part.x = CivilianHandles + extraGuardHandles;
+                        else if (v.Part.x == 32) v.Part.x = CivilianHandles + extraGuardHandles + 1;
+                    }
                     points[i] = v.Position;
                     normals[i] = v.Normal;
                     parts.Add(v.Part);

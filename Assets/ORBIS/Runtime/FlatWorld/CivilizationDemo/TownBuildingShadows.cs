@@ -24,6 +24,7 @@ namespace Orbis.Flat
         static readonly int sunId = Shader.PropertyToID("_FlatSun");
         static readonly int dayNightId = Shader.PropertyToID("_FlatDayNight");
         static readonly int atlasId = Shader.PropertyToID("_HanAtlas");
+        static readonly int terrainPlaneId = Shader.PropertyToID("_TownGroundPlane");
         readonly Camera camera;
         Material surface, material, residentMaterial;
         Texture residentAtlas;
@@ -103,7 +104,13 @@ namespace Orbis.Flat
             Submit(ref caster, material, caster.Properties);
         }
 
-        internal void DrawResident(ref Caster caster, HanTownVillager actor, Vector3 radial)
+        internal static Vector4 TerrainPlane(Transform actor, Vector3 ground, Vector3 up, float scale)
+        {
+            var local = actor.InverseTransformDirection(up);
+            return new Vector4(local.x, local.y, local.z, Vector3.Dot(ground - actor.position, up) / scale);
+        }
+
+        internal void DrawResident(ref Caster caster, HanTownVillager actor, Vector3 radial, Vector4 terrain = default)
         {
             if (!Lit(radial)) return;
             if (!prepared) Prepare();
@@ -129,15 +136,22 @@ namespace Orbis.Flat
                 CacheBounds(ref caster, actor.gameObject, mesh);
             var properties = actor.PoseProperties;
             properties.SetVector(radialId, radial);
-            Submit(ref caster, residentMaterial, properties);
+            properties.SetVector(terrainPlaneId, terrain);
+            float reach = Mathf.Abs(terrain.w) * 4.8f;
+            if (actor.HasWallPose)
+            {
+                var bounds = actor.LocalModelBounds;
+                reach += Mathf.Max(0, bounds.extents.magnitude + bounds.max.y / .27f - caster.Radius);
+            }
+            Submit(ref caster, residentMaterial, properties, reach);
         }
 
-        void Submit(ref Caster caster, Material target, MaterialPropertyBlock properties)
+        void Submit(ref Caster caster, Material target, MaterialPropertyBlock properties, float extraRadius = 0)
         {
             var t = caster.Source.transform;
             var draw = new RenderParams(target) {
                 camera = camera, layer = caster.Source.layer, matProps = properties,
-                worldBounds = new Bounds(t.TransformPoint(caster.Centre), Vector3.one * (2 * caster.Radius * t.lossyScale.x)),
+                worldBounds = new Bounds(t.TransformPoint(caster.Centre), Vector3.one * (2 * (caster.Radius + extraRadius) * t.lossyScale.x)),
                 shadowCastingMode = ShadowCastingMode.Off, receiveShadows = false, lightProbeUsage = LightProbeUsage.Off
             };
             Graphics.RenderMesh(draw, caster.Mesh, 0, t.localToWorldMatrix);

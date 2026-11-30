@@ -114,12 +114,15 @@ namespace Orbis.Flat
 
         void ResetBuildings(int completed)
         {
+            EndWallContact();
             Completed = completed;
             for (int i = 0; i < Lots.Length; i++) Lots[i].Done = i < Completed ? Lots[i].Work : 0;
             ResetFortifications();
             pendingWorkSeconds = 0;
             foreach (var person in roster)
             {
+                ReleaseWallPost(person);
+                person.OrderedWallSection = -1;
                 person.Position = Depot(person.Index);
                 person.Facing = Vector2.down;
                 person.Destination = person.Loads = person.Visits = 0;
@@ -181,6 +184,7 @@ namespace Orbis.Flat
         {
             int count = CrewSize(Village, Site?.Population ?? 6);
             int previousCount = People.Length;
+            for (int i = count; i < roster.Length; i++) ParkWallPost(roster[i]);
             for (int i = count; i < previousCount; i++)
             {
                 ClearRoute(People[i]);
@@ -201,6 +205,7 @@ namespace Orbis.Flat
             }
             // A gate may have closed or a wall risen while this representative was absent.
             if (count > previousCount) navigation.ClearOccupiedWallSites(this, 0, previousCount);
+            for (int i = previousCount; i < count; i++) RestoreWallFooting(People[i]);
             foreach (var p in People)
                 if ((p.Task == Activity.Deliver || p.Task == Activity.Build) && (Current == null || p.Destination != Completed))
                     ChangeWork(p, Activity.Return);
@@ -215,6 +220,7 @@ namespace Orbis.Flat
         internal void BindNavigation(TownAstarNavigation service)
         {
             navigation = service;
+            contactPoll = 0;
             if (service != null) { ActivateResidents(); RefreshMilitaryAssignments(true); }
             foreach (Resident person in People)
             {
@@ -223,6 +229,9 @@ namespace Orbis.Flat
             }
             if (service == null)
             {
+                wallPassages = null;
+                EndWallContact();
+                foreach (var p in roster) p.WallFighting = false;
                 People = Array.Empty<Resident>();
                 observedSun = false;
             }
@@ -289,6 +298,7 @@ namespace Orbis.Flat
         public void Tick(float dt, double gameDay, float sunAltitude)
         {
             GameDay = gameDay;
+            UpdateWallContact(dt);
             bool firstNight = !observedSun && sunAltitude < -.055f;
             if (sunAltitude < -.055f) IsNight = true;
             else if (sunAltitude > .015f) IsNight = false;
@@ -296,7 +306,7 @@ namespace Orbis.Flat
             if (dt <= 0)
             {
                 if (firstNight) foreach (var person in People)
-                    if (!OnWatch(person) && (person.GuardRole == TownGuardRole.Civilian || person.Carrying.IsEmpty))
+                    if (!person.OnWallWalk && !OnWatch(person) && (person.GuardRole == TownGuardRole.Civilian || person.Carrying.IsEmpty))
                         ReturnHome(person, 0, true);
                 return;
             }
@@ -307,6 +317,7 @@ namespace Orbis.Flat
             {
                 var person = People[(first + offset) % count];
                 person.Walking = false;
+                if (person.OnWallWalk) { WalkRampart(person, dt); continue; }
                 if (person.GuardRole == TownGuardRole.Infantry) { Watch(person, dt, firstNight); continue; }
                 if (IsFieldTroop(person.GuardRole)) { Muster(person,dt,firstNight); continue; }
                 if (IsNight) { ReturnHome(person, dt, firstNight); continue; }
@@ -358,6 +369,14 @@ namespace Orbis.Flat
 
         public string Describe(Resident person)
         {
+            if (person.WallSide >= 0)
+            {
+                string side = TownFortifications.GateNames[person.WallSide].Substring(0, 1) + "墙";
+                if (person.WallFighting) return "正在" + side + (WallDrillActive ? "与训练对手交锋" : "迎击攻城步兵");
+                if (person.OnWallWalk && (!WantsWall(person) || person.WallOrder != WallOrderFor(person))) return "正沿" + side + "的内梯下城";
+                if (person.AtPost) return "在" + side + (WallContactSide == person.WallSide ? "墙头迎敌" : "墙头值守");
+                return person.OnWallWalk ? "正沿" + side + "的步道前往战位" : "正沿街前往" + side + "内梯";
+            }
             if (person.Task == Activity.Guard)
             {
                 string gate = TownFortifications.GateNames[person.WatchGate];

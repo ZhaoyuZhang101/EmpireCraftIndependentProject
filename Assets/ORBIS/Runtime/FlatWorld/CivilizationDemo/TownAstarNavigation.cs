@@ -189,6 +189,7 @@ namespace Orbis.Flat
             for (int i = firstResident; i < town.People.Length; i++)
             {
                 var person = town.People[i];
+                if (person.OnWallWalk) continue;
                 var p = person.Position;
                 if (district.Town.FortificationLayout.Intersections(p, p, newWalls) == 0) continue;
                 // A wall can rise under a walker between steps or while that town was offscreen.

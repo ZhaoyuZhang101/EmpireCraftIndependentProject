@@ -17,13 +17,21 @@ float3 TownFooting()
     return normalize(lerp(planetPoint, flatRadial, _TownChartCenter.w));
 }
 
-float3x3 TownWorldFrame(float3 radial, float2 uv)
+float3x3 TownWorldFrame(float3 radial, float2 uv, float3 atlasNorth)
 {
     float3x3 frame = float3x3(UnityObjectToWorldDir(float3(1,0,0)), UnityObjectToWorldDir(float3(0,1,0)),
                               UnityObjectToWorldDir(float3(0,0,1)));
     if (FlatModelHasChartFrame()) frame = FlatModelWorldFrame(radial, uv);
+    else if (dot(atlasNorth, atlasNorth) > .5)
+    {
+        // The Markley chart is surveyed independently at each section. Its
+        // geographic north stays fixed when a resident turns to face a visitor.
+        float3 east = normalize(cross(frame[1], atlasNorth));
+        frame = float3x3(east, frame[1], cross(east, frame[1]));
+    }
     return frame;
 }
+float3x3 TownWorldFrame(float3 radial, float2 uv) { return TownWorldFrame(radial, uv, 0); }
 
 float3 TownObjectRay(float3 worldRay)
 {
@@ -31,7 +39,7 @@ float3 TownObjectRay(float3 worldRay)
     return ray * rsqrt(max(dot(ray,ray), 1e-16));
 }
 
-FlatModelLight TownModelLight(float3 lotRadial, out float3 worldKey, out float3 worldUp)
+FlatModelLight TownModelLight(float3 lotRadial, float3 atlasNorth, out float3 worldKey, out float3 worldUp)
 {
     if (dot(_TownChartCenter.xyz, _TownChartCenter.xyz) < .5)
     {
@@ -50,10 +58,15 @@ FlatModelLight TownModelLight(float3 lotRadial, out float3 worldKey, out float3 
     if (dot(radial,radial) < .5) radial = _TownChartCenter.w < 0 ? _TownChartCenter.xyz : TownFooting();
     float2 uv = OrbisGeographicUV(radial);
     FlatModelLight light = FlatModelLighting(radial, uv);
-    float3x3 frame = TownWorldFrame(radial, uv);
+    float3x3 frame = TownWorldFrame(radial, uv, atlasNorth);
     worldKey = mul(light.key, frame);
     worldUp = frame[1];
     return light;
+}
+
+FlatModelLight TownModelLight(float3 lotRadial, out float3 worldKey, out float3 worldUp)
+{
+    return TownModelLight(lotRadial, 0, worldKey, worldUp);
 }
 
 FlatModelLight TownModelLight(out float3 worldKey, out float3 worldUp)

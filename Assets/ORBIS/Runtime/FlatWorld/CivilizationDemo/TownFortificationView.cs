@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace Orbis.Flat
 {
-    internal sealed class TownFortificationView : IDisposable
+    internal sealed partial class TownFortificationView : IDisposable
     {
         sealed class Anchor
         {
@@ -18,6 +18,7 @@ namespace Orbis.Flat
             internal bool Placed;
             internal float Progress = -1, Opening = -1;
             internal int Tier, Rebuilt, LeafTier, PairTier;
+            internal byte Plan;
             internal bool PairOpen;
             internal Vector3 LeafScale;
             internal TownBuildingShadows.Caster BodyShadow, LeftShadow, RightShadow, PairShadow;
@@ -90,12 +91,11 @@ namespace Orbis.Flat
                 int tier = Mathf.Max(1, town.FortificationSectionTier(i));
                 if (anchor == null)
                     anchor = sections[i] = NewAnchor(local, section, section.Gate ? TownFortifications.GateNames[section.Side] : "墙段");
-                if (anchor.Tier != tier)
+                if (anchor.Tier != tier || anchor.Plan != town.LayoutPlan)
                 {
-                    var part = section.Gate ? TownArchitecture.FortPart.Gatehouse : TownArchitecture.FortPart.Curtain;
                     Replace(ref anchor.Body, ref anchor.BodyShadow, anchor.Root, section.Gate ? "门楼" : "墙身",
-                        TownArchitecture.FortMesh(site.ArchitectureFamily, town.Village, part, section.Length, false, tier));
-                    anchor.Tier = tier;
+                        TownArchitecture.FortSectionMesh(site.ArchitectureFamily,town.Village,section.Side,i%TownFortifications.SectionsPerSide,false,tier,town.LayoutPlan));
+                    anchor.Tier = tier; anchor.Plan = town.LayoutPlan;
                 }
                 if (!Place(anchor, nav)) continue;
                 ApplyProgress(anchor, progress);
@@ -189,8 +189,6 @@ namespace Orbis.Flat
         void DrawSides(FlatScrollNavigator nav, TownBuildingShadows shadows)
         {
             if (!regional) regional = TownDemoView.Child(root, "区域城垣");
-            float pixels = town.WorkWorld == null ? 1 : site.Scale * town.WorkWorld.Width * nav.PixelsPerTile / (2 * Mathf.PI);
-            float width = Mathf.Clamp(1.2f / Mathf.Max(.001f, pixels), 1, 3.5f);
             int current = town.FortificationBuildingSection;
             bool scaffoldVisible = false;
             for (int side = 0; side < sides.Length; side++)
@@ -213,19 +211,16 @@ namespace Orbis.Flat
                 }
                 if (anchor == null)
                     anchor = sides[side] = NewAnchor(regional, gate, TownFortifications.GateNames[side]);
-                if (anchor.Tier != tier || anchor.Rebuilt != rebuilt)
+                if (anchor.Tier != tier || anchor.Rebuilt != rebuilt || anchor.Plan != town.LayoutPlan)
                 {
                     Replace(ref anchor.Body, ref anchor.BodyShadow, anchor.Root, "城垣",
-                        TownArchitecture.FortSideMesh(site.ArchitectureFamily, town.Village, side, tier, rebuilt));
-                    anchor.Tier = tier; anchor.Rebuilt = rebuilt;
+                        TownArchitecture.FortSideMesh(site.ArchitectureFamily, town.Village, side, tier, rebuilt, town.LayoutPlan));
+                    anchor.Tier = tier; anchor.Rebuilt = rebuilt; anchor.Plan = town.LayoutPlan;
                 }
                 if (!Place(anchor, nav)) continue;
-                // Preserve all four surveyed portals and the perimeter while keeping sub-pixel walls legible.
-                var scale = new Vector3(1, Mathf.Min(1.8f, width), width);
-                if (anchor.Body.transform.localScale != scale) anchor.Body.transform.localScale = scale;
                 ApplyProgress(anchor, progress);
                 shadows?.Draw(ref anchor.BodyShadow, anchor.Body, anchor.Radial, progress, 1);
-                DrawLeaves(anchor, side, town.GatePresentationTier(side), true, scale, shadows);
+                DrawLeaves(anchor, side, town.GatePresentationTier(side), true, Vector3.one, shadows);
                 if (current >= first && current < first + TownFortifications.SectionsPerSide)
                 {
                     var section = town.FortificationLayout.Sections[current];

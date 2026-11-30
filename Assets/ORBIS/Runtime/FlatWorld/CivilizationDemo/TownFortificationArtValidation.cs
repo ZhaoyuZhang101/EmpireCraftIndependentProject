@@ -57,6 +57,8 @@ namespace Orbis.Editor
                             throw new InvalidDataException($"Undifferentiated wall or gate geometry: {family}, tier {tier}, regional={regional}");
                         ValidateGate(family,false,tier,regional);
                         ValidateGate(family,true,tier,regional);
+                        TownWallWalkRegression.Geometry(family,false,tier,regional);
+                        TownWallWalkRegression.Geometry(family,true,tier,regional);
                         var raster = new Card(W-3,H-3,15.9f);
                         foreach (var piece in pieces) raster.Draw(piece.mesh,piece.pose);
                         raster.Copy(pixels,width,Label+(tier-1)*W+1,bottom+1);
@@ -92,8 +94,7 @@ namespace Orbis.Editor
             else for(int i=0;i<TownFortifications.SectionsPerSide;i++)
             {
                 var s=layout.Sections[i];
-                yield return (TownArchitecture.FortMesh(family,village,s.Gate?TownArchitecture.FortPart.Gatehouse:TownArchitecture.FortPart.Curtain,
-                    s.Length,false,tier),Matrix4x4.Translate(Vector3.right*s.Center.x));
+                yield return (TownArchitecture.FortSectionMesh(family,village,0,i,false,tier),Matrix4x4.Translate(Vector3.right*s.Center.x));
             }
             var leaf=TownArchitecture.FortMesh(family,village,TownArchitecture.FortPart.Leaf,0,regional,tier);
             for(int i=0;i<2;i++)

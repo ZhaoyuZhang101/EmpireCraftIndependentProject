@@ -18925,6 +18925,9 @@
       "lines": 83,
       "sha256": "c5e30602ebee9661a892ea759d0b8ac3fd64b8683e60923fcbe0a7d29c1fc859",
       "kind": "source",
+      "notes": [
+        "The ORBIS zone_id property remembers the last actual cell for the approach to a settlement. The JSON address is unchanged; previous_zone_id is optional in old saves."
+      ],
       "changes": [
         "file-scoped namespace opened as a block (body not re-indented)",
         "namespace EmpireCraft.Core"

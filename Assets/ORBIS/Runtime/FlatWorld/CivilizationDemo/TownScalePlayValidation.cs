@@ -16,7 +16,7 @@ namespace Orbis.Flat
     // Run with -batchmode -force-d3d11 -executeMethod Orbis.Flat.TownScalePlayValidation.Run.
     // A dedicated render target forces the game camera to draw in batch Play Mode.
     [InitializeOnLoad]
-    public static class TownScalePlayValidation
+    public static partial class TownScalePlayValidation
     {
         const string Key = "Orbis.ValidateTownScale";
         const int Samples = 150;
@@ -214,6 +214,8 @@ namespace Orbis.Flat
                 while (uncapped.MoveNext()) yield return null;
             }
             finally { Application.targetFrameRate = frameLimit; QualitySettings.vSyncCount = sync; }
+            var wallEncounter = CheckWallEncounter(app, layer, site);
+            while (wallEncounter.MoveNext()) yield return null;
             Stage("saving the live Earth world");
             layer.CaptureWork();
             var loadedWorld = FlatSave.Decode(FlatSave.Encode(app.World));

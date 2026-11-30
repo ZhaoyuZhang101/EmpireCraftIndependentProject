@@ -14,7 +14,7 @@ namespace Orbis.Flat
         readonly Label wallStatus;
         readonly VisualElement wallControls, guardControls;
         readonly Button buildWall;
-        readonly Button changeShift;
+        readonly Button changeShift, autoPost, wallDrill;
         readonly Button[] guardRoles = new Button[(int)TownGuardRole.Artillery + 1];
         readonly VisualElement recruitment;
         readonly Button[] recruitButtons = new Button[3];
@@ -44,6 +44,7 @@ namespace Orbis.Flat
             restart = Action(controls, "从议事厅重建", owner.Restart);
             wallStatus = Text(status, "town-secondary");
             wallControls = Box(status, "town-controls");
+            wallControls.style.flexWrap = Wrap.Wrap;
             buildWall = Action(wallControls, "修筑城墙", () =>
             {
                 var town = owner.DetailView?.Town;
@@ -62,6 +63,8 @@ namespace Orbis.Flat
                 });
                 gates[side].name = "townGate" + side;
             }
+            wallDrill = Action(wallControls, "城防演练", owner.ToggleWallDrill);
+            wallDrill.name = "townWallDrill";
             inspector = Box(Root, "town-inspector");
             var row = Box(inspector, "town-row");
             personName = Text(row, "town-actor-title");
@@ -93,6 +96,8 @@ namespace Orbis.Flat
             }
             changeShift = Action(guardControls, "", owner.ChangeShift);
             changeShift.name = "townGuardShift";
+            autoPost = Action(guardControls, "恢复自动驻防", owner.AutoWallPost);
+            autoPost.name = "townAutoWallPost";
             guardControls.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
             selected = Text(Root, "town-person-pin");
             Visible(status, false); Visible(inspector, false); Visible(selected, false);
@@ -229,6 +234,7 @@ namespace Orbis.Flat
             bool serving = person.GuardRole != TownGuardRole.Civilian;
             bool infantry=person.GuardRole==TownGuardRole.Infantry;
             Visible(changeShift, infantry);
+            Visible(autoPost, infantry && person.OrderedWallSection >= 0);
             changeShift.text = person.NightShift ? "改值日哨" : "改值夜哨";
             var duty=infantry ? (person.NightShift ? " · 夜哨" : " · 日哨") : " · 驻地部队";
             var job = serving ? TownSettlement.RoleName(person.GuardRole) + duty + "（原职" + person.Trade + "）" : person.Trade;
@@ -248,6 +254,11 @@ namespace Orbis.Flat
             personTask.text = town.Describe(person);
             var load = person.Carrying;
             personLoads.text = load.IsEmpty ? "当前空手" : "携带　" + TownSettlement.CargoLabel(load);
+            if (infantry && person.WallOrderFeedback != null) personLoads.text += "　" + person.WallOrderFeedback;
+            else if (infantry && town.FortificationsStarted)
+                personLoads.text += person.OrderedWallSection >= 0 ?
+                    "　指定驻防 · " + TownFortifications.GateNames[person.OrderedWallSection / TownFortifications.SectionsPerSide] :
+                    "　点击已完工的城墙可指定驻防";
             if (person.HiddenInside) return;
             var actor = view.Actors[personIndex];
             var bounds = actor.LocalModelBounds;
@@ -293,7 +304,18 @@ namespace Orbis.Flat
                 gates[side].tooltip = occupied ? "居民正在通过" : "";
                 gates[side].SetEnabled(!occupied);
             }
-            Visible(wallControls, anyControl);
+            Visible(wallDrill, tier > 0);
+            if (tier > 0)
+            {
+                bool manned = town.Represented(TownGuardRole.Infantry) > 0;
+                wallDrill.text = town.WallDrillActive ? "结束演练" : "城防演练";
+                wallDrill.SetEnabled(town.WallDrillActive || manned && !town.WallContactActive);
+                wallDrill.tooltip = manned ? "调动守卫练习登墙接敌，演练不产生伤亡" : "先选一位市民派作步哨";
+                if (town.WallContactActive)
+                    wallStatus.text += " · " + (town.WallContactSide >= 0 ? TownFortifications.GateNames[town.WallContactSide] : "本城") +
+                        (town.WallDrillActive ? "演练中" : "遭遇攻城部队");
+            }
+            Visible(wallControls, anyControl || tier > 0);
         }
     }
 }

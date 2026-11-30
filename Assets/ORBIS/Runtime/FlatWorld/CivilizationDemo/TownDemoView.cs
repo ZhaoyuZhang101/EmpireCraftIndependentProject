@@ -5,7 +5,7 @@ namespace Orbis.Flat
 {
     // A settlement has one geographic layout. Each building and resident stands on
     // the sampled terrain triangle even while the chart moves under the camera.
-    internal sealed class TownDemoView
+    internal sealed partial class TownDemoView
     {
         sealed class Plot
         {
@@ -120,8 +120,10 @@ namespace Orbis.Flat
         internal void ReleaseResidents()
         {
             InDetail = false;
+            ReleaseWallOpponents();
             if (people)
             {
+                foreach (var actor in Actors) actor.ClearWallPose();
                 people.gameObject.SetActive(false);
                 Object.Destroy(people.gameObject);
             }
@@ -131,7 +133,7 @@ namespace Orbis.Flat
 
         public void Refresh(FlatScrollNavigator nav, bool detailed, bool running, TownBuildingShadows shadows)
         {
-            if (detailed && Actors != null && Actors.Length != Town.People.Length) ReleaseResidents();
+            if (Actors != null && (!detailed || Actors.Length != Town.People.Length)) ReleaseResidents();
             InDetail = detailed;
             fortifications.Refresh(nav, detailed, shadows);
             foreach (var street in streets) street.Refresh(nav);
@@ -211,19 +213,36 @@ namespace Orbis.Flat
             worksite?.SetVisible(detailed);
             if (!detailed) return;
             worksite.Draw(nav);
+            int atParapet = DrawWallOpponents(nav, running, shadows);
             for (int i = 0; i < Actors.Length; i++)
             {
                 var person = Town.People[i];
                 var actor = Actors[i];
-                if (person.HiddenInside) { Show(actor.gameObject, false); continue; }
+                if (person.HiddenInside) { actor.ClearWallPose(); Show(actor.gameObject, false); continue; }
                 var location = Site.Offset(person.Position);
-                if (!Place(actor.transform, nav, location, Site.Scale)) continue;
-                if (actor.GuardRole != person.GuardRole) actor.SetGuardRole(person.GuardRole);
+                bool raised = person.WallGuardSection >= 0;
+                if (raised)
+                {
+                    if (!fortifications.TryWallPoint(person.WallGuardSection, person.Position, person.WallHeight, out var feet, out var wallFrame))
+                    {
+                        actor.ClearWallPose(); Show(actor.gameObject, false); continue;
+                    }
+                    SetFooting(actor.transform, feet, wallFrame);
+                }
+                else if (!Place(actor.transform, nav, location, Site.Scale)) continue;
+                if (actor.GuardRole != person.DisplayGuardRole) actor.SetGuardRole(person.DisplayGuardRole);
+                var frameNorth = actor.transform.forward;
                 if (person.Facing.sqrMagnitude > .0001f)
                     actor.transform.rotation *= Quaternion.Euler(0, Mathf.Atan2(person.Facing.x, person.Facing.y) * Mathf.Rad2Deg, 0);
-                actor.SetMotion(running && person.Walking ? 1f : 0f, running && person.Working);
-                var up = PlanetCoordinateSystem.SurfaceNormal(location);
-                shadows.DrawResident(ref residentShadows[i], actor, new Vector3((float)up.X, (float)up.Y, (float)up.Z));
+                bool contact = person.WallFighting && person.WallSide == Town.WallContactSide &&
+                    (uint)person.WallSlot < TownWallWalk.SlotsPerSide && (atParapet & 1 << person.WallSlot) != 0;
+                if (contact) actor.SetWallPose(false, person.WallStrikePhase);
+                else actor.SetMotion(running && person.Walking ? 1f : 0f, running && person.Working);
+                var radial = GeographicUp(location);
+                actor.SetMapFooting(raised || nav.IsAtlas ? radial : Vector3.zero, nav.IsAtlas ? frameNorth : Vector3.zero);
+                if (raised && nav.TryTownSurface(location, out var ground, out var survey))
+                    shadows.DrawResident(ref residentShadows[i], actor, radial, TownBuildingShadows.TerrainPlane(actor.transform, ground, survey * Vector3.up, Site.Scale));
+                else if (!raised) shadows.DrawResident(ref residentShadows[i], actor, radial);
             }
         }
 
@@ -279,6 +298,6 @@ namespace Orbis.Flat
             return false;
         }
 
-        public void Dispose() { fortifications.Dispose(); worksite?.Dispose(); foreach (var street in streets) street.Dispose(); if (Root) { Root.gameObject.SetActive(false); Object.Destroy(Root.gameObject); } }
+        public void Dispose() { ReleaseResidents(); fortifications.Dispose(); foreach (var street in streets) street.Dispose(); if (Root) { Root.gameObject.SetActive(false); Object.Destroy(Root.gameObject); } }
     }
 }

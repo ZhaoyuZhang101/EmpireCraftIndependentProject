@@ -7,10 +7,8 @@ namespace Orbis.Flat
     {
         internal enum FortPart { Curtain, Gatehouse, Leaf, ShutGate, Scaffold, GateScaffold }
         enum GateMechanism { Swing, Lift, Slide }
-        static readonly Dictionary<(CultureStyle, bool, FortPart, float, bool, int), Mesh> fortParts =
-            new Dictionary<(CultureStyle, bool, FortPart, float, bool, int), Mesh>();
-        static readonly Dictionary<(CultureStyle, bool, int, int, int), Mesh> fortSides =
-            new Dictionary<(CultureStyle, bool, int, int, int), Mesh>();
+        static readonly Dictionary<(CultureStyle, bool, FortPart, float, bool, int, int, bool), Mesh> fortParts = new();
+        static readonly Dictionary<(CultureStyle, bool, int, int, int, bool), Mesh> fortSides = new();
         static readonly Dictionary<(CultureStyle, bool, int, bool), Mesh> fortDoors =
             new Dictionary<(CultureStyle, bool, int, bool), Mesh>();
 
@@ -28,10 +26,17 @@ namespace Orbis.Flat
         internal static Mesh FortMesh(string family, bool village, FortPart part, float length, bool simple, int tier = 1) =>
             FortMesh(StyleOf(family), village, part, length, simple, tier);
 
-        static Mesh FortMesh(CultureStyle style, bool village, FortPart part, float length, bool simple, int tier)
+        internal static Mesh FortSectionMesh(string family, bool village, int side, int index, bool simple, int tier, byte plan = 1)
+        {
+            var section = TownFortifications.For(village).Sections[side*TownFortifications.SectionsPerSide+index];
+            return FortMesh(StyleOf(family), village, section.Gate ? FortPart.Gatehouse : FortPart.Curtain, section.Length,
+                simple, tier, index-2, section.Gate && TownWallWalk.HasGateBridge(village,plan,side));
+        }
+
+        static Mesh FortMesh(CultureStyle style, bool village, FortPart part, float length, bool simple, int tier, int wing = 0, bool bridge = false)
         {
             tier = Mathf.Clamp(tier, 1, TownFortifications.MaxTier);
-            var key = (style, village, part, length, simple, tier);
+            var key = (style, village, part, length, simple, tier, wing, bridge);
             if (fortParts.TryGetValue(key, out var mesh) && mesh) return mesh;
             var art = new Form(simple);
             var palette = style == CultureStyle.Huaxia ? new Pigments(Earth, Timber, Slate, Lacquer, Stone) : Palette(style);
@@ -40,10 +45,12 @@ namespace Orbis.Flat
             switch (part)
             {
                 case FortPart.Curtain:
-                    Curtain(art, palette, style, length, timber, village, tier);
+                    Curtain(art, palette, style, length, timber, village, tier, wing);
+                    WallGallery(art, palette, length, timber, village, wing);
                     break;
                 case FortPart.Gatehouse:
                     Gatehouse(art, palette, style, timber, village, tier);
+                    if (bridge) GateGallery(art,palette,village);
                     break;
                 case FortPart.Leaf:
                     GateLeaf(art, palette, style, village, tier);
@@ -76,12 +83,12 @@ namespace Orbis.Flat
         }
 
         // One cached, progressively revealed draw per regional side. All five sections reuse the actual metre layout.
-        internal static Mesh FortSideMesh(string family, bool village, int side, int tier = 1, int rebuilt = TownFortifications.SectionsPerSide)
+        internal static Mesh FortSideMesh(string family, bool village, int side, int tier = 1, int rebuilt = TownFortifications.SectionsPerSide, byte plan = 1)
         {
             var style = StyleOf(family);
             if (tier <= 1) { tier = 1; rebuilt = TownFortifications.SectionsPerSide; }
             else if (rebuilt == 0) { tier--; rebuilt = TownFortifications.SectionsPerSide; }
-            var key = (style, village, village ? side : side % 2, tier, rebuilt);
+            var key = (style, village, village ? side : side % 2, tier, rebuilt, TownWallWalk.HasGateBridge(village,plan,side));
             if (fortSides.TryGetValue(key, out var mesh) && mesh) return mesh;
             var layout = TownFortifications.For(village);
             var pieces = new CombineInstance[TownFortifications.SectionsPerSide];
@@ -91,7 +98,7 @@ namespace Orbis.Flat
                 var section = layout.Sections[side * pieces.Length + j];
                 float center = Vector2.Dot(section.Center - entry.Center, entry.Tangent);
                 pieces[j] = new CombineInstance {
-                    mesh = FortMesh(style, village, section.Gate ? FortPart.Gatehouse : FortPart.Curtain, section.Length, true, j < rebuilt ? tier : tier - 1),
+                    mesh = FortSectionMesh(family, village, side, j, true, j < rebuilt ? tier : tier - 1, plan),
                     transform = Matrix4x4.Translate(Vector3.right * center)
                 };
             }
@@ -147,13 +154,19 @@ namespace Orbis.Flat
             rotation = Quaternion.Euler(0, angle, 0);
         }
 
-        static float WallHeight(bool village, int tier) => (village ? 1.46f : 1.76f) + .69f * (tier - 1);
+        static float WallHeight(bool village, int tier) => TownWallWalk.DeckHeight(village) - .18f + .045f * (tier - 1);
         static float GateSpring(bool village, int tier) => (village ? 2.55f : 2.67f) + .16f * (tier - 1);
 
-        static void Curtain(Form a, Pigments p, CultureStyle style, float length, bool timber, bool village, int tier)
+        static void Curtain(Form a, Pigments p, CultureStyle style, float length, bool timber, bool village, int tier, int wing)
         {
-            float h = WallHeight(village, tier), d = village ? .54f : .62f;
-            // The base always fits the original walkability strip. Brackets and galleries project only at head height.
+            const float skin = -.245f;
+            float h = WallHeight(village, tier), d = village ? .19f : .21f;
+            float entry = TownWallWalk.PostX(length, wing);
+            bool OverStair(float x,float halfWidth) => Mathf.Abs(wing)==1 &&
+                (x-TownWallWalk.EntryX(length,wing))*wing > -halfWidth-.20f &&
+                (x-TownWallWalk.LandingX(length,wing))*wing < halfWidth+.20f;
+            // The outer curtain leaves an inner recess for a real stair. Its ground
+            // projection stays inside the wall strip already blocked on the town grid.
             if (timber)
             {
                 int count = Mathf.CeilToInt(length / (a.simple ? .55f : .35f));
@@ -161,25 +174,26 @@ namespace Orbis.Flat
                 for (int i = 0; i < count; i++)
                 {
                     float x = -length * .5f + (i + .5f) * step, top = h + (i % 3) * .055f;
+                    if (Mathf.Abs(x-entry) < step*.51f+.26f) top = h-.27f;
                     uint wood = Shade(p.beam, i % 4 * 6 - 5);
-                    a.Round(x, -.12f, 0, step * .57f, d * .42f, top + .12f, 1, wood, a.simple ? 4 : 7);
-                    a.Round(x, top, 0, step * .57f, d * .42f, .24f, .04f, Shade(wood, 17), a.simple ? 4 : 7);
+                    a.Round(x, -.12f, skin, step * .57f, d * .42f, top + .12f, 1, wood, a.simple ? 4 : 7);
+                    a.Round(x, top, skin, step * .57f, d * .42f, .24f, .04f, Shade(wood, 17), a.simple ? 4 : 7);
                 }
-                a.Box(0, .45f, .21f, length, .14f, .12f, Shade(p.beam, -12));
-                a.Box(0, h - .36f, .21f, length, .15f, .12f, Shade(p.beam, -12));
-                if (tier >= 2) a.Box(0, -.10f, 0, length, tier == 2 ? .55f : .94f, d, p.baseStone);
+                a.Box(0, .45f, skin+.09f, length, .14f, .06f, Shade(p.beam, -12));
+                a.Box(0, h - .36f, skin+.09f, length, .15f, .06f, Shade(p.beam, -12));
+                if (tier >= 2) a.Box(0, -.10f, skin, length, tier == 2 ? .55f : .94f, d, p.baseStone);
             }
             else
             {
-                Taper(a, 0, -.14f, 0, length, d, h + .14f, length, d * .81f, Shade(p.wall, -9));
-                a.Box(0, -.12f, 0, length, .48f, d + .025f, p.baseStone);
+                Taper(a, 0, -.14f, skin, length, d, h + .14f, length, d * .81f, Shade(p.wall, -9));
+                a.Box(0, -.12f, skin, length, .48f, d + .025f, p.baseStone);
                 if (!a.simple)
                 {
                     int courses = 3 + tier, blocks = Mathf.Max(2, Mathf.RoundToInt(length / 1.14f));
                     for (int j = 0; j < courses; j++)
                     {
                         float y = .46f + (h - .54f) * j / courses;
-                        float front = -Mathf.Lerp(d * .5f, d * .405f, y / h);
+                        float front = skin-Mathf.Lerp(d * .5f, d * .405f, y / h);
                         a.Box(0, y, front, length, .026f, .03f, Shade(p.wall, -29));
                         for (int i = 0; i < blocks; i++)
                             a.Box(-length * .5f + length * (i + .22f + .43f * (j & 1)) / blocks,
@@ -187,33 +201,107 @@ namespace Orbis.Flat
                     }
                 }
             }
-            a.Box(0, h - .08f, 0, length, .16f, d + .07f, timber ? p.beam : p.baseStone);
+            a.Box(0, h - .08f, skin, length, .16f, d + .04f, timber ? p.beam : p.baseStone);
             int bays = Mathf.Max(2, Mathf.RoundToInt(length / (tier == 1 ? 1.40f : 1.14f)));
             float spacing = length / bays;
             for (int i = 0; i < bays; i++)
-                Crown(a, style, p, -length * .5f + spacing * (i + .5f), h + .08f, spacing * .70f, tier);
-            if (tier < 2) return;
-            a.Box(0, h - .52f, .14f, length, .17f, .86f, timber ? p.beam : p.baseStone);
-            for (int i = 0; i < bays; i++)
             {
-                float x = -length * .5f + (i + .5f) * spacing;
-                a.Beam(P(x, h - .88f, .21f), P(x, h - .49f, .52f), .14f, .13f, p.beam);
+                float x = -length*.5f + spacing*(i+.5f);
+                if (Mathf.Abs(x-entry) > spacing*.38f+.26f && !OverStair(x,spacing*.40f))
+                    Crown(a,style,p,x,h+.08f,spacing*.70f,tier,skin);
             }
-            if (tier == 3)
+            // Short rebuilt stretches keep an outboard bastion clear of the ladder landing.
+            if (tier < 3) return;
+            float bastion = Mathf.Min(1.20f, length*.30f);
+            float tower = entry >= 0 ? -(length-bastion)*.43f : (length-bastion)*.43f;
+            if (Mathf.Abs(tower-entry) > bastion*.5f+.28f && !OverStair(tower,bastion*.5f))
             {
-                float bastion = Mathf.Min(1.60f, length * .55f);
-                Taper(a, 0, h - .67f, 0, bastion * .66f, .62f, .46f, bastion, 1.04f, p.baseStone);
-                a.Box(0, h - .22f, 0, bastion, .56f, 1.04f, timber ? p.beam : p.wall);
-                for (int sign = -1; sign <= 1; sign += 2)
-                    Crown(a, style, p, sign * bastion * .31f, h + .34f, bastion * .38f, tier);
+                Taper(a,tower,h-.48f,skin,bastion*.78f,.24f,.35f,bastion,.34f,p.baseStone);
+                a.Box(tower,h-.15f,skin,bastion,.41f,.35f,timber?p.beam:p.wall);
+                Crown(a,style,p,tower,h+.26f,bastion*.68f,tier,skin);
             }
         }
 
+        static void WallGallery(Form a, Pigments p, float length, bool timber, bool village, int wing)
+        {
+            float height = TownWallWalk.DeckHeight(village), depth = TownWallWalk.DeckDepth, width = TownWallWalk.DeckWidth;
+            uint flooring = timber ? LightWood : p.baseStone;
+            a.Box(0,height-.12f,depth,length,.12f,width,flooring);
+            int bays = Mathf.Max(2,Mathf.CeilToInt(length/(timber?1.23f:1.45f)));
+            float bay = length/bays;
+            for (int i=0;i<bays;i++)
+            {
+                float x = -length*.5f+(i+.5f)*bay;
+                bool stairwell=Mathf.Abs(wing)==1 &&
+                    (x-TownWallWalk.EntryX(length,wing))*wing>-.27f && (x-TownWallWalk.LandingX(length,wing))*wing<.27f;
+                if (!stairwell)
+                    a.Beam(P(x,height-.58f,-.12f),P(x,height-.16f,depth+.22f),.10f,.12f,timber?p.beam:p.baseStone);
+                if (!a.simple)
+                    a.Box(x,height-.002f,depth,.018f,.004f,width*.98f,Shade(flooring,-20));
+            }
+            // The inside handrail has a gap at the gate end for the overhead gate passage.
+            float railStart=-length*.5f, railEnd=length*.5f;
+            if (wing==-1) railEnd-=.68f;
+            if (wing==1) railStart+=.68f;
+            float railZ=depth+width*.5f-.012f, railLength=railEnd-railStart;
+            a.Box((railStart+railEnd)*.5f,height+.45f,railZ,railLength,.055f,.065f,p.beam);
+            for (int i=0;i<=bays;i++)
+                a.Box(Mathf.Lerp(railStart+.035f,railEnd-.035f,i/(float)bays),height,railZ,.060f,.48f,.064f,p.beam);
+
+            // A flat fighting bay connects the outer lip to the rear gallery.
+            float post=TownWallWalk.PostX(length,wing);
+            a.Box(post,height-.10f,(TownWallWalk.OuterLip+depth)*.5f,.47f,.10f,depth-TownWallWalk.OuterLip,flooring);
+            if (Mathf.Abs(wing)!=1) return;
+            float foot=TownWallWalk.EntryX(length,wing), landing=TownWallWalk.LandingX(length,wing);
+            var low=P(foot,0,TownWallWalk.StairDepth); var high=P(landing,height,TownWallWalk.StairDepth);
+            GallerySpan(a,low,high,TownWallWalk.StairWidth,.08f,timber?p.beam:p.baseStone);
+            // Solid stone/wood treads flank the inclined centre board. Their top
+            // edges meet the real walking plane without a jump between height samples.
+            int steps=Mathf.CeilToInt(height/.215f);
+            float stride=Mathf.Abs(landing-foot)/steps;
+            for (int i=1;i<=steps;i++)
+            {
+                var edge=Vector3.Lerp(low,high,i/(float)steps);
+                for (int j=-1;j<=1;j+=2)
+                    a.Box(edge.x-wing*stride*.5f,edge.y-.055f,edge.z+j*.13f,stride,.055f,.095f,flooring);
+            }
+            a.Box(landing+wing*.14f,height-.10f,(TownWallWalk.StairDepth+depth)*.5f,
+                .28f,.10f,depth-TownWallWalk.StairDepth+TownWallWalk.StairWidth,flooring);
+        }
+
+        static void GallerySpan(Form a,Vector3 start,Vector3 end,float width,float thickness,uint color)
+        {
+            var edge=new Vector3(end.z-start.z,0,start.x-end.x).normalized*(width*.5f);
+            var down=Vector3.down*thickness;
+            var left=start-edge; var right=start+edge; var farLeft=end-edge; var farRight=end+edge;
+            a.Quad(left,right,farRight,farLeft,Vector3.up,color);
+            a.Quad(left+down,farLeft+down,farRight+down,right+down,Vector3.down,Shade(color,-18));
+            a.Quad(left,farLeft,farLeft+down,left+down,-edge,color);
+            a.Quad(right,right+down,farRight+down,farRight,edge,color);
+            a.Quad(left,left+down,right+down,right,start-end,color);
+            a.Quad(farLeft,farRight,farRight+down,farLeft+down,end-start,color);
+        }
+
+        static void GateGallery(Form a,Pigments p,bool village)
+        {
+            float h=TownWallWalk.DeckHeight(village), end=TownWallWalk.BridgeEnd, bend=TownWallWalk.BridgeBend, z=TownWallWalk.BridgeDepth;
+            void Span(float x1,float z1,float x2,float z2) => GallerySpan(a,P(x1,h,z1),P(x2,h,z2),.48f,.11f,p.beam);
+            for (int sign=-1;sign<=1;sign+=2)
+            {
+                Span(sign*end,TownWallWalk.DeckDepth,sign*end,1.26f);
+                Span(sign*end,1.26f,sign*bend,z);
+                a.Box(sign*end,h-.11f,1.26f,.48f,.11f,.48f,p.beam);
+                a.Box(sign*bend,h-.11f,z,.48f,.11f,.48f,p.beam);
+                // Cantilever the bridge from the existing piers above mounted headroom.
+                a.Beam(P(sign*1.91f,h-.18f,.32f),P(sign*bend,h-.12f,z),.12f,.11f,p.beam);
+            }
+            Span(-bend,z,bend,z);
+        }
+
         // Repeated parapets retain their relief and profile in the regional mesh.
-        static void Crown(Form a, CultureStyle s, Pigments p, float x, float y, float w, int tier)
+        static void Crown(Form a, CultureStyle s, Pigments p, float x, float y, float w, int tier, float z = -.07f)
         {
             float h = .28f + tier * .085f;
-            const float z = -.07f;
             void Box(float dx, float dy, float width, float height, float depth, uint color) =>
                 a.Box(x + dx, y + dy, z, width, height, depth, color);
             void Cone(float dx, float dy, float radius, float height, int sides, uint color) =>

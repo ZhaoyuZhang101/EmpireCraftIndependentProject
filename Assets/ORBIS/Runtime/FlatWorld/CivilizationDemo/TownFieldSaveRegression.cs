@@ -109,8 +109,15 @@ namespace Orbis.Flat
                 layer.ResidentNavigation.BeginResidentFrame(2);
                 town.Tick(.02f, app.CalendarDay, 1);
             }
-            for (int frame = 0; frame < 120; frame++)
+            for (int frame = 0; frame < 240; frame++)
             {
+                // A former sentry assigned cavalry or artillery carries that equipment
+                // only after walking back down to the courtyard.
+                if (indices.Any(i => town.People[i].OnWallWalk))
+                {
+                    layer.ResidentNavigation.BeginResidentFrame(2);
+                    town.Tick(.1f, app.CalendarDay, 1);
+                }
                 yield return null;
                 var actors = layer.DetailView?.Actors;
                 if (actors != null && indices.Select((index, slot) => actors[index].isActiveAndEnabled &&

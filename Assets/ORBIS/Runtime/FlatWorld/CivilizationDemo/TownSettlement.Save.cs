@@ -25,7 +25,8 @@ namespace Orbis.Flat
         {
             using var stream = new MemoryStream();
             using var w = new BinaryWriter(stream);
-            w.Write(0x34574E54); w.Write(Village); w.Write(observedSun); w.Write(IsNight); w.Write(GameDay);
+            bool hasWallOrders = Array.Exists(roster, p => p.WallSide >= 0 || p.OrderedWallSection >= 0);
+            w.Write(hasWallOrders ? 0x35574E54 : 0x34574E54); w.Write(Village); w.Write(observedSun); w.Write(IsNight); w.Write(GameDay);
             w.Write(Completed); w.Write(Lots.Length);
             foreach (var lot in Lots) w.Write(lot.Done);
             w.Write(Beds.Length);
@@ -46,6 +47,15 @@ namespace Orbis.Flat
             w.Write(FortificationsStarted); w.Write(FortificationWork); w.Write(ClosedGateMask);
             w.Write(pendingWorkSeconds); w.Write(establishedLayout);
             w.Write(LayoutPlan); w.Write((byte)FortificationTargetTier); w.Write(FortificationUpgradeWork);
+            if (hasWallOrders)
+            {
+                foreach (var p in roster)
+                {
+                    w.Write((sbyte)p.OrderedWallSection); w.Write((sbyte)p.WallSide);
+                    w.Write((sbyte)p.WallSlot); w.Write((sbyte)p.WallOrder);
+                    w.Write(p.OnWallWalk); w.Write(p.WallProgress);
+                }
+            }
             w.Flush(); return stream.ToArray();
         }
 
@@ -58,7 +68,8 @@ namespace Orbis.Flat
             {
                 int version = r.ReadInt32();
                 bool legacy = version == 0x31574E54;
-                bool paidFieldTroops = version == 0x34574E54;
+                bool hasWallOrders = version == 0x35574E54;
+                bool paidFieldTroops = version == 0x34574E54 || hasWallOrders;
                 bool hasDistricts = paidFieldTroops || version == 0x33574E54;
                 if ((!legacy && !hasDistricts && version != 0x32574E54) || r.ReadBoolean() != Village) return;
                 bool hadSun = r.ReadBoolean(), night = r.ReadBoolean();
@@ -123,6 +134,25 @@ namespace Orbis.Flat
                 byte plan = hasDistricts ? r.ReadByte() : (byte)0;
                 int targetTier = hasDistricts ? r.ReadByte() : started ? 1 : 0;
                 float upgradeWork = hasDistricts ? r.ReadSingle() : 0;
+                if (hasWallOrders)
+                {
+                    foreach (var p in back)
+                    {
+                        p.OrderedWallSection = r.ReadSByte(); p.WallSide = r.ReadSByte(); p.WallSlot = r.ReadSByte();
+                        p.WallOrder = r.ReadSByte(); p.OnWallWalk = r.ReadBoolean(); p.WallProgress = r.ReadSingle();
+                        if (p.OrderedWallSection < -1 || p.OrderedWallSection >= TownFortifications.SectionCount ||
+                            p.OrderedWallSection >= 0 && p.GuardRole != TownGuardRole.Infantry ||
+                            p.WallSide < -1 || p.WallSide >= TownFortifications.Sides ||
+                            p.WallSlot < -1 || p.WallSlot >= TownWallWalk.SlotsPerSide ||
+                            (p.WallSide < 0) != (p.WallSlot < 0) || (p.WallSide < 0) != (p.WallOrder < 0) ||
+                            p.WallOrder < -1 || p.WallOrder >= TownFortifications.Sides + TownFortifications.SectionCount ||
+                            !FMath.Finite(p.WallProgress) || p.WallProgress < 0 || p.WallProgress > 1 ||
+                            p.OnWallWalk && p.WallSide < 0 || !p.OnWallWalk && p.WallProgress != 0) return;
+                        if (p.WallSide >= 0 &&
+                            (TownFortifications.Progress(wallWork, TownWallWalk.StairSection(p.WallSide,p.WallSlot)) < 1 ||
+                             TownFortifications.Progress(wallWork, TownWallWalk.PostSection(p.WallSide,p.WallSlot)) < 1)) return;
+                    }
+                }
                 if (!ValidLayoutPlan(plan) || !ValidFortificationTiers(started, wallWork, targetTier, upgradeWork) ||
                     !ValidFortifications(started, wallWork, closed) || !(partial >= 0 && partial < WorkQuantum) || stream.Position != stream.Length) return;
                 var previousNav = navigation;
@@ -135,7 +165,9 @@ namespace Orbis.Flat
                 pendingWorkSeconds = partial;
                 RestoreFortifications(started, wallWork, closed);
                 RestoreFortificationTiers(targetTier, upgradeWork);
+                wallPassages = null;
                 previousNav?.BindTown(this);
+                PublishWallWatch();
             }
             catch (IOException) { }
             catch (FormatException) { }

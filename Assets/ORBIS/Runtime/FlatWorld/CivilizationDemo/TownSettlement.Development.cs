@@ -48,6 +48,7 @@ namespace Orbis.Flat
             SampleGateMotion();
             double from = DevelopmentDay;
             DevelopmentDay = day;
+            if (Site?.City?.World is EmpireCraft.Core.EmpireWorld world && watchMonth != world.Month) PublishWallWatch();
             if (workRate <= 0 || double.IsNaN(from) || day <= from || Site == null) return;
             AdvanceBackgroundFields(from, day);
             if (Current == null && (FortificationsStarted && CompletedFortificationTier == FortificationTargetTier ||

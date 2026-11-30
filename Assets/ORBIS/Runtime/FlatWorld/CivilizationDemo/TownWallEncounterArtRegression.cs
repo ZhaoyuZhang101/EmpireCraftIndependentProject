@@ -1,0 +1,137 @@
+#if UNITY_EDITOR
+using System;
+using System.IO;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using Object = UnityEngine.Object;
+
+namespace Orbis.Flat
+{
+    public static class TownWallEncounterArtRegression
+    {
+        const int Width = 288, Height = 204;
+
+        [MenuItem("Tools/ORBIS/Civilization/Validate wall encounter poses")]
+        public static void Run()
+        {
+            var scene = EditorSceneManager.NewPreviewScene();
+            bool async = ShaderUtil.allowAsyncCompilation;
+            var previous = RenderTexture.active;
+            var target = RenderTexture.GetTemporary(Width, Height, 24, RenderTextureFormat.ARGB32);
+            var image = new Texture2D(Width, Height, TextureFormat.RGBA32, false);
+            var sheet = new Texture2D(Width * 5, Height, TextureFormat.RGB24, false);
+            var root = new GameObject("Wall encounter art review") { layer = 30 };
+            SceneManager.MoveGameObjectToScene(root, scene);
+            Material material = null;
+            Vector4 oldCenter = default;
+            try
+            {
+                ShaderUtil.allowAsyncCompilation = false;
+                var camera = TownDemoView.Child(root.transform, "Camera").gameObject.AddComponent<Camera>();
+                camera.scene = scene;
+                camera.enabled = false;
+                camera.cullingMask = 1 << root.layer;
+                camera.clearFlags = CameraClearFlags.SolidColor;
+                camera.backgroundColor = new Color(.11f, .14f, .16f, 0);
+                camera.orthographic = true;
+                camera.orthographicSize = 1.43f;
+                camera.aspect = (float)Width / Height;
+                camera.allowMSAA = camera.allowHDR = false;
+                camera.renderingPath = RenderingPath.Forward;
+                camera.targetTexture = target;
+                camera.transform.position = new Vector3(.8f, 2.1f, 5.8f);
+                camera.transform.LookAt(new Vector3(0, 1.02f, 0));
+                var lamp = TownDemoView.Child(root.transform, "Daylight").gameObject.AddComponent<Light>();
+                lamp.type = LightType.Directional;
+                lamp.transform.rotation = Quaternion.Euler(40, -32, 0);
+                var defender = HanTownVillager.Create(root.transform, 2, "Huaxia");
+                var visitor = HanTownVillager.Create(root.transform, 1, "Roma");
+                defender.SetGuardRole(TownGuardRole.Infantry);
+                visitor.SetGuardRole(TownGuardRole.Infantry);
+                material = HanTownVillager.SharedMaterial;
+                oldCenter = material.GetVector("_TownChartCenter");
+                material.SetVector("_TownChartCenter", Vector4.zero);
+                var normalAtlas = HanTownVillager.PoseAtlas;
+                var normalBounds = defender.LocalModelBounds;
+                defender.transform.SetPositionAndRotation(new Vector3(-.64f, 0, -.07f), Quaternion.Euler(0, 90, 0));
+                visitor.transform.SetPositionAndRotation(new Vector3(.62f, -.08f, .07f), Quaternion.Euler(0, -90, 0));
+                Require(normalAtlas.height == 98 && defender.PoseMesh != visitor.PoseMesh && defender.CultureFamily != visitor.CultureFamily,
+                    "Normal guard frames or opposing cultural figures");
+                for (int slot = 0; slot < TownWallWalk.SlotsPerSide; slot++)
+                {
+                    float arrival = 3.15f + slot * .36f;
+                    Require(!TownWallEncounter.AtParapet(arrival - .01f, slot) && TownWallEncounter.AtParapet(arrival + .01f, slot), "Staggered arrivals");
+                    Require(TownWallEncounter.StrikePhase(arrival - .01f, slot) == 0 &&
+                        Mathf.Abs(TownWallEncounter.StrikePhase(arrival + .75f, slot) - .5f) < .001f, "Pauseable beat clock");
+                }
+
+                Color32[] Sample(int column)
+                {
+                    camera.Render(); RenderTexture.active = target;
+                    image.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
+                    var pixels = image.GetPixels32();
+                    int ink = 0;
+                    foreach (var p in pixels) if (p.a > 128) ink++;
+                    Require(ink > 800, "Empty guard render");
+                    sheet.SetPixels32(column * Width, 0, Width, Height, pixels);
+                    return pixels;
+                }
+                Color32[] Exchange(int column, float phase)
+                {
+                    defender.SetWallPose(false, phase);
+                    visitor.SetWallPose(false, phase + .5f);
+                    int id = Shader.PropertyToID("_HanPose");
+                    var row = defender.PoseProperties.GetVector(id);
+                    Require(row.x >= 98 && row.y < 122 && row.w == 0 && !defender.IsClimbingWall, "Infantry fixed exchange frames");
+                    return Sample(column);
+                }
+                var brace = Exchange(0, .18f);
+                var strike = Exchange(1, .47f);
+                var recover = Exchange(2, .77f);
+                Require(Changed(brace, strike) > 160 && Changed(strike, recover) > 120 && Changed(recover, brace) > 85,
+                    "The brace, contact and recovery silhouettes must all read");
+                defender.gameObject.SetActive(false);
+                visitor.transform.SetPositionAndRotation(Vector3.zero, Quaternion.Euler(0, -67, 0));
+                visitor.SetWallPose(true, .105f);
+                var reach = Sample(3);
+                visitor.SetWallPose(true, .23f);
+                var step = Sample(4);
+                Require(visitor.IsClimbingWall && Changed(reach, step) > 140, "Alternating climbing limbs");
+                Require(HanTownVillager.PoseAtlas.height == 165 && root.GetComponentsInChildren<HanTownVillager>(true).Length == 2 &&
+                    defender.GetComponentsInChildren<MeshRenderer>(true).Length == 1, "Bounded actors and shared atlas");
+                defender.SetMotion(0, false);
+                visitor.SetMotion(0, false);
+                Require(HanTownVillager.PoseAtlas == normalAtlas && defender.LocalModelBounds == normalBounds &&
+                    defender.PoseProperties.GetVector(Shader.PropertyToID("_HanPose")).w == 1, "Release special poses and restore ordinary playback");
+                sheet.Apply(false);
+                var output = Path.GetFullPath("ValidationOutput/TownStreets/wall-encounter-poses.png");
+                Directory.CreateDirectory(Path.GetDirectoryName(output));
+                File.WriteAllBytes(output, sheet.EncodeToPNG());
+                Debug.Log("PASS wall encounter art: paired brace, strike, recovery, alternating climbs, cultural meshes, " +
+                    "fitted renderer bounds, normal atlas/playback restored. " + output);
+            }
+            finally
+            {
+                if (material) material.SetVector("_TownChartCenter", oldCenter);
+                RenderTexture.active = previous;
+                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(image); Object.DestroyImmediate(sheet);
+                RenderTexture.ReleaseTemporary(target);
+                EditorSceneManager.ClosePreviewScene(scene);
+                ShaderUtil.allowAsyncCompilation = async;
+            }
+        }
+
+        static int Changed(Color32[] a, Color32[] b)
+        {
+            int n = 0;
+            for (int i = 0; i < a.Length; i++)
+                if (Mathf.Abs(a[i].r - b[i].r) + Mathf.Abs(a[i].g - b[i].g) + Mathf.Abs(a[i].b - b[i].b) > 35) n++;
+            return n;
+        }
+        static void Require(bool valid, string label) { if (!valid) throw new InvalidOperationException(label); }
+    }
+}
+#endif

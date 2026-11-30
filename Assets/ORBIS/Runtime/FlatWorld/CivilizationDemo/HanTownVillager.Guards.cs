@@ -9,12 +9,13 @@ namespace Orbis.Flat
     public sealed partial class HanTownVillager
     {
         public TownGuardRole GuardRole { get; private set; }
-        public Bounds LocalModelBounds => bodyMesh ? bodyMesh.sharedMesh.bounds : default;
+        public Bounds LocalModelBounds => HasWallPose ? body.localBounds : bodyMesh ? bodyMesh.sharedMesh.bounds : default;
 
         public void SetGuardRole(TownGuardRole role)
         {
             if (role == GuardRole || !bodyMesh) return;
             if ((byte)role > (byte)TownGuardRole.Artillery) role = TownGuardRole.Civilian;
+            ClearWallPose();
             IdentityLease next = null;
             Mesh model = civilianMesh;
             if (role != TownGuardRole.Civilian)
@@ -37,6 +38,7 @@ namespace Orbis.Flat
         {
             private const int CivilianHandles = 245;
             private byte[] guardBytes;
+            private int guardPoseOffset, guardPoseLength, extraGuardHandles, guardFrames;
             private Dictionary<(string, TownGuardRole), GuardKit> guardKits;
 
             private sealed class GuardKit
@@ -58,7 +60,7 @@ namespace Orbis.Flat
                 Vector3 lower = Read3(data), upper = Read3(data);
                 if (appearance != 0) { lower = identityBounds.min; upper = identityBounds.max; }
                 var mesh = ReadMesh(data, v, i, lower, upper, family + " · " + role, data.ReadBytes(35),
-                    role == TownGuardRole.Cavalry, appearance, hair);
+                    role == TownGuardRole.Cavalry, appearance, hair, role == TownGuardRole.Infantry);
                 if (appearance == 0) kit.Mesh = mesh;
                 return mesh;
             }
@@ -77,12 +79,11 @@ namespace Orbis.Flat
                 var palette = new byte[civilianPalette.Length + checked(rows * 16)];
                 civilianPalette.CopyTo(palette, 0);
                 data.ReadBytes(rows * 16).CopyTo(palette, civilianPalette.Length);
-                int packedSize = data.ReadInt32();
-                byte[] additional;
-                using (var packed = new MemoryStream(bytes, (int)data.BaseStream.Position, packedSize, false))
-                using (var posesReader = new BinaryReader(new DeflateStream(packed, CompressionMode.Decompress)))
-                    additional = posesReader.ReadBytes(checked(extraHandles * 3 * frames * 16));
-                data.BaseStream.Position += packedSize;
+                guardPoseLength = data.ReadInt32();
+                guardPoseOffset = (int)data.BaseStream.Position;
+                extraGuardHandles = extraHandles;
+                guardFrames = frames;
+                data.BaseStream.Position += guardPoseLength;
                 var records = new Dictionary<(string, TownGuardRole), GuardKit>();
                 for (int n = 0; n < kits; n++)
                 {
@@ -94,16 +95,7 @@ namespace Orbis.Flat
                 // The civilian rows stay at their original indices. The actor shader,
                 // ink outline and shadow caster can address the seated/horse/cart
                 // channels in precisely the same texture and instancing batch.
-                byte[] civilian = Resources.Load<TextAsset>(ResourcePath + "Pingmin").bytes;
-                int baseStride = poses.width * 16, extraStride = extraHandles * 3 * 16;
-                int stride = baseStride + extraStride, offset = civilian.Length - baseStride * frames;
-                var atlas = new byte[checked(stride * frames)];
-                for (int frame = 0; frame < frames; frame++)
-                {
-                    Buffer.BlockCopy(civilian, offset + frame * baseStride, atlas, frame * stride, baseStride);
-                    Buffer.BlockCopy(additional, frame * extraStride, atlas, frame * stride + baseStride, extraStride);
-                }
-                var newPoses = Texture((CivilianHandles + extraHandles) * 3, frames, TextureFormat.RGBAFloat, atlas, "Town people and mounts");
+                var newPoses = BuildGuardAtlas(bytes, null);
                 var newRamps = Texture(4, palette.Length / 16, TextureFormat.RGBA32, palette, "Town civilian and duty pigments");
                 Material.SetTexture("_HanAtlas", newPoses);
                 Material.SetTexture("_HanPalette", newRamps);
@@ -113,6 +105,29 @@ namespace Orbis.Flat
                 ramps = newRamps;
                 guardKits = records;
                 guardBytes = bytes;
+            }
+
+            private Texture2D BuildGuardAtlas(byte[] kit, byte[] wallFrames)
+            {
+                int originalStride = CivilianHandles * 48, extraStride = extraGuardHandles * 48;
+                int stride = originalStride + extraStride + 2 * 48;
+                using var packed = new MemoryStream(kit, guardPoseOffset, guardPoseLength, false);
+                using var reader = new BinaryReader(new DeflateStream(packed, CompressionMode.Decompress));
+                byte[] additional = reader.ReadBytes(checked(extraStride * guardFrames));
+                byte[] civilian = Resources.Load<TextAsset>(ResourcePath + "Pingmin").bytes;
+                int offset = civilian.Length - originalStride * guardFrames;
+                var atlas = new byte[checked(stride * guardFrames + (wallFrames?.Length ?? 0))];
+                for (int frame = 0; frame < guardFrames; frame++)
+                {
+                    Buffer.BlockCopy(civilian, offset + frame * originalStride, atlas, frame * stride, originalStride);
+                    Buffer.BlockCopy(additional, frame * extraStride, atlas, frame * stride + originalStride, extraStride);
+                    int props = frame * stride + originalStride + extraStride;
+                    Buffer.BlockCopy(civilian, offset + frame * originalStride + 27 * 48, atlas, props, 48);
+                    Buffer.BlockCopy(civilian, offset + frame * originalStride + 32 * 48, atlas, props + 48, 48);
+                }
+                wallFrames?.CopyTo(atlas, stride * guardFrames);
+                return Texture(stride / 16, atlas.Length / stride, TextureFormat.RGBAFloat, atlas,
+                    wallFrames == null ? "Town people and mounts" : "Town people, mounts and wall encounters");
             }
 
             private void ReleaseGuardMeshes()

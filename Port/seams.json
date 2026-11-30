@@ -36,6 +36,13 @@
     "AddMoney",
     "SubMoney"
   ],
+  "CityExtension": [
+    "GetTileZoneOccupier"
+  ],
+  "CityExtraData": [],
+  "RuralSettlementSystem": [
+    "FortFactor"
+  ],
   "NuclearDoctrineSystem": [
     "TryStrike"
   ],

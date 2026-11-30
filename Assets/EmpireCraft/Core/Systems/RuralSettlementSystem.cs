@@ -55,7 +55,7 @@ namespace EmpireCraft.Core
 //   不看地形类别、旱地、离别处多近、钱、打仗、固定城乡格局、地块上限，毡帐不限旱地、能改行、能升有墙的大营，村镇样式任意互换
 //   (见 Place、SetTier、SetTrade、SetStyle、Assign)；AI 新建、自动增长、按村镇扩张照旧守上面这些规矩(UrbanFabric.PlaceCountryside)。
 //   只留真做不到的(画不出来、按格认的会撞、城池本身划不走)，见各处说明。
-public static class RuralSettlementSystem
+public static partial class RuralSettlementSystem
 {
     private const float VillageWeight = 1f, TownWeight = 3f, CityWeight = 6f, RuinedOutputLoss = 0.6f, BurnPopulationLoss = 0.5f;
     private const float VillageBurn = 0.35f, TownBurn = 0.25f, RaidVillageBurn = 0.7f, RaidTownBurn = 0.5f;
@@ -463,6 +463,7 @@ public static class RuralSettlementSystem
     #endregion
 
     // 关城守御：敌军攻的那块地所在的一片(见 CityDistricts)里有完好的关城，守方战力按等级多三成、六成、九成
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     public static float FortFactor(City city, Cell zone)
     {
         if (All.Count == 0 || city?.Zones == null || zone == null) return 1f;
@@ -472,6 +473,7 @@ public static class RuralSettlementSystem
                 if (settlement.fort && settlement.ruined_at < 0d) best = Math.Max(best, Math.Max(1, Math.Min(3, settlement.size)));
         return 1f + 0.3f * best;
     }
+#endif
 
     // 改档位(窗口里的升级、降级)：镇三格见方，有墙大镇四格(城大的五格)；毡帐的也能升到有墙的大营(调用的地方自己定上限)
     public static void SetTier(RuralSettlement settlement, int tier)

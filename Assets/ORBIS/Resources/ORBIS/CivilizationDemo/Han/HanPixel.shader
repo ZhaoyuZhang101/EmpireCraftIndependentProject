@@ -22,6 +22,8 @@ Shader "ORBIS/Civilization/Han RT Pixel"
         [HideInInspector] _HanClip ("First frame, count, rate, phase", Vector) = (0,1,0,0)
         [HideInInspector] _HanPreviousClip ("Previous playback", Vector) = (0,1,0,0)
         _HanLook ("Skin, beard, tunic, straw hat", Vector) = (2,0,6,1)
+        [PerRendererData] _HanFooting ("Geographic footing", Vector) = (0,0,0,0)
+        [PerRendererData] _HanMapNorth ("Atlas north at the footing", Vector) = (0,0,0,0)
     }
     SubShader
     {
@@ -75,7 +77,8 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             o.part = v.part;
             o.fabric = v.fabric;
             float3 worldKey, worldUp;
-            FlatModelLight light = TownModelLight(worldKey, worldUp);
+            FlatModelLight light = TownModelLight(UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanFooting).xyz,
+                UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanMapNorth).xyz, worldKey, worldUp);
             o.worldKey = worldKey;
             o.irradianceAndDirect = half4(light.irradiance, light.direct);
             o.localKeyAndWarmth = half4(light.key, light.warmth);

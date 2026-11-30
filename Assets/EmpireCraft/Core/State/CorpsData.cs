@@ -29,7 +29,19 @@ public sealed class CorpsData
     // 进攻或防守的那座城(战线段)
     public long sector_city_id = -1L;
     // 所在地块(地图兵牌位置)与要开往的地块
-    public int zone_id = -1;
+    private int currentZone = -1;
+    // Keep the last actual movement across the seat tile, including after a save.
+    // Original saves contain zone_id alone and have no known entry bearing.
+    public int previous_zone_id = -1;
+    public int zone_id
+    {
+        get => currentZone;
+        set
+        {
+            if (currentZone >= 0 && currentZone != value) previous_zone_id = currentZone;
+            currentZone = value;
+        }
+    }
     public int target_zone_id = -1;
     // 堑壕：在同一段防守越久越高(0~0.3)
     public float entrench;
