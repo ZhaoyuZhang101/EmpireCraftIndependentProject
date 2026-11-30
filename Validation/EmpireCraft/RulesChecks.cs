@@ -2081,6 +2081,13 @@ public static class RulesChecks
             $"scholars travel via real multi-month dedicated transport journeys (total={st.Journeys.Count}, modes={st.Journeys.Select(j => j.TransportMode).Distinct().Count()})");
         Check(st.Debates.Count >= 1 && st.Debates.All(d => d.AcademyId > 0 && d.BothPresentVerified && !string.IsNullOrEmpty(d.AcademyName) && d.AcademyLevel >= 1),
             $"every debate & exchange occurs strictly inside a real academy with both speakers verified physically present ({st.Debates.Count} sessions, exchanges={st.Debates.Count(d => d.IsGrandExchange)})");
+        var sampleDebate = st.Debates.FirstOrDefault(d => !d.IsGrandExchange) ?? st.Debates[0];
+        var sampleScript = AW3DebateDialogue.BuildScript(w1, sampleDebate);
+        Check(sampleScript != null && sampleScript.Lines.Count == 7 &&
+              sampleScript.Lines.Any(l => l.SpeakerSlot == 0 && !string.IsNullOrEmpty(l.SpeechText)) &&
+              sampleScript.Lines.Any(l => l.SpeakerSlot == 1 && !string.IsNullOrEmpty(l.SpeechText)) &&
+              Math.Abs(sampleScript.Lines[sampleScript.Lines.Count - 1].FirstScoreAfter - sampleDebate.FirstScore) < 0.1f,
+            $"AW3DebateDialogue builds 7-round interactive back-and-forth interior dialogue script for '{sampleScript?.AcademyName}'");
 
         // 4b. Cross-School / Cross-Civilization Mutual Influence Edges (strictly from real in-academy presence & travel!)
         var crossEdges = AW3SchoolAdapter.GetInfluenceEdges(w1, crossCivOnly: true);

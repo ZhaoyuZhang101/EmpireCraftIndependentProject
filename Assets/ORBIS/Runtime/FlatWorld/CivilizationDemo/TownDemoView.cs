@@ -237,6 +237,27 @@ namespace Orbis.Flat
             shadows.Draw(ref academyPlot.BuildingShadow, detailed ? academyPlot.Detailed : academyPlot.Compact, academyPlot.Radial, 1f, 1f);
         }
 
+        public bool TryGetAcademyLocation(out PlanetLocation location)
+        {
+            if (academyPlot != null && academyPlot.Root && academyPlot.Root.gameObject.activeSelf)
+            {
+                location = academyPlot.Location;
+                return true;
+            }
+            location = default;
+            return false;
+        }
+
+        public bool HitAcademy(Camera camera, Vector2 screen)
+        {
+            if (academyPlot == null || !academyPlot.Root || !academyPlot.Root.gameObject.activeInHierarchy) return false;
+            var modelObj = InDetail ? academyPlot.Detailed : academyPlot.Compact;
+            if (!modelObj || !modelObj.activeInHierarchy) return false;
+            var renderer = modelObj.GetComponentInChildren<MeshRenderer>();
+            if (!renderer) return false;
+            return renderer.bounds.IntersectRay(camera.ScreenPointToRay(screen));
+        }
+
         static void Show(GameObject obj, bool visible)
         {
             if (obj && obj.activeSelf != visible) obj.SetActive(visible);

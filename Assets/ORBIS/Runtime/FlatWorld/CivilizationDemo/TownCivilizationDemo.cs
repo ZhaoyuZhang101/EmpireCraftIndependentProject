@@ -365,6 +365,19 @@ namespace Orbis.Flat
                 view.Refresh(nav, view == detailed, advancing, buildingShadows);
                 if (names && view != detailed && nav.TryProjectLocationToScreen(site.Offset(new Vector2(0, 7)), out var point))
                     hud.Pin(true, site.Name, point, -3);
+
+                // Clickable Debate / Grand Exchange Bubble directly over any visible 3D Academy!
+                if (names && !site.Village && view.TryGetAcademyLocation(out var acadLoc))
+                {
+                    var latestDebate = AW3SchoolAdapter.GetCityLatestDebate(empire, site.Key);
+                    if (latestDebate != null && nav.TryProjectLocationToScreen(acadLoc, out var acadPt))
+                    {
+                        var capturedDebate = latestDebate;
+                        string bTitle = $"{latestDebate.TopicName} · {latestDebate.FirstSpeakerName}×{latestDebate.SecondSpeakerName}";
+                        string bSub = $"{latestDebate.AcademyName} · 点击入殿观辩";
+                        hud.PinDebateBubble(bTitle, bSub, latestDebate.IsGrandExchange, acadPt, () => host.OpenAcademyInterior(capturedDebate));
+                    }
+                }
             }
             roads.Draw(nav, center, ViewRadius(), elapsed, cameraView, hud, RegionVisible, names && detailed == null);
             hud.EndPins();
@@ -375,6 +388,15 @@ namespace Orbis.Flat
         {
             if (detailed == null) return false;
             person = detailed.Hit(cameraView, screen);
+            if (person < 0 && detailed.HitAcademy(cameraView, screen))
+            {
+                var latestDebate = AW3SchoolAdapter.GetCityLatestDebate(empire, detailed.Site.Key);
+                if (latestDebate != null)
+                {
+                    host.OpenAcademyInterior(latestDebate);
+                    return true;
+                }
+            }
             showStore = person < 0 && detailed.HitWarehouse(cameraView, screen);
             hudIn = 0;
             return person >= 0 || showStore;

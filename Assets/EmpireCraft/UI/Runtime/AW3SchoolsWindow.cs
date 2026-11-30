@@ -40,6 +40,7 @@ namespace EmpireCraft.UI
         readonly Action<int> onFocusRealm;
         readonly Action<int> onFocusTile;
         readonly Action<int> onOpenPerson;
+        readonly Action<AW3SchoolDebateRecord> onOpenInterior;
 
         readonly VisualElement titleBar, scriptBtn;
         readonly Label titleLabel;
@@ -92,13 +93,15 @@ namespace EmpireCraft.UI
             Action close,
             Action<int> onFocusRealm = null,
             Action<int> onFocusTile = null,
-            Action<int> onOpenPerson = null)
+            Action<int> onOpenPerson = null,
+            Action<AW3SchoolDebateRecord> onOpenInterior = null)
         {
             this.getWorld = getWorld;
             this.close = close;
             this.onFocusRealm = onFocusRealm;
             this.onFocusTile = onFocusTile;
             this.onOpenPerson = onOpenPerson;
+            this.onOpenInterior = onOpenInterior;
             traditional = PlayerPrefs.GetInt(TraditionalPref, 0) == 1;
 
             Root = new VisualElement();
@@ -1208,6 +1211,13 @@ namespace EmpireCraft.UI
                     featured.SecondSpeakerId >= 0 && onOpenPerson != null ? (Action)(() => onOpenPerson(featured.SecondSpeakerId)) : null);
                 featCard.Add(fl);
                 featCard.Add(Arc.Verdict(T(featured.Summary)));
+                if (onOpenInterior != null)
+                {
+                    var captured = featured;
+                    string btnLabel = featured.IsGrandExchange ? "进入学院室内观摩会讲" : "进入学院室内观辩（看双方发言）";
+                    featCard.Add(Arc.Button(T(btnLabel), "TabInstitutions", Arc.ButtonKind.Gold,
+                        () => onOpenInterior(captured), big: true));
+                }
             }
             Arc.GridAdd(grid, featCard);
 

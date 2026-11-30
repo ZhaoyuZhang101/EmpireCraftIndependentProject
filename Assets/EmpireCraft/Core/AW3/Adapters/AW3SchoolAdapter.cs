@@ -139,6 +139,30 @@ namespace EmpireCraft.Core
             return list;
         }
 
+        public static AW3SchoolDebateRecord GetCityLatestDebate(EmpireWorld w, int cityId)
+        {
+            if (w?.AW3?.Schools?.Debates == null || cityId < 0) return null;
+            var src = w.AW3.Schools.Debates;
+            for (int i = src.Count - 1; i >= 0; i--)
+            {
+                var d = src[i];
+                if (d != null && d.CityId == cityId) return d;
+            }
+            return null;
+        }
+
+        public static AW3SchoolDebateRecord GetAcademyLatestDebate(EmpireWorld w, long academyId)
+        {
+            if (w?.AW3?.Schools?.Debates == null || academyId <= 0) return null;
+            var src = w.AW3.Schools.Debates;
+            for (int i = src.Count - 1; i >= 0; i--)
+            {
+                var d = src[i];
+                if (d != null && d.AcademyId == academyId) return d;
+            }
+            return null;
+        }
+
         public static List<AW3AcademyRecord> GetRealmAcademies(EmpireWorld w, int realmId)
         {
             var list = new List<AW3AcademyRecord>();
