@@ -51,6 +51,52 @@ namespace EmpireCraft.Core
         Suzerain = 3          // 宗主文教
     }
 
+    public enum AW3TravelTransportMode : byte
+    {
+        FootRetinue = 0,  // 徒步负笈
+        Carriage = 1,     // 轺车书舆
+        CamelCaravan = 2, // 驼队商旅
+        SteppeHorse = 3,  // 骏马毡车
+        RiverBoat = 4,    // 舟楫航渡
+        OceanShip = 5     // 航海商船
+    }
+
+    public enum AW3TravelPurpose : byte
+    {
+        LectureTour = 0,   // 游学讲学
+        AcademyDebate = 1, // 赴院论道
+        GrandExchange = 2, // 跨文明会讲
+        GuestOffice = 3,   // 赴任客卿
+        ReturnHome = 4     // 归乡讲学
+    }
+
+    public sealed class AW3ScholarJourneyRecord
+    {
+        public long JourneyId;
+        public int PersonId = -1;
+        public string PersonName = "";
+        public string SchoolId = "";
+        public int FromCityId = -1;
+        public string FromCityName = "";
+        public int ToCityId = -1;
+        public string ToCityName = "";
+        public long TargetAcademyId = -1;
+        public string TargetAcademyName = "";
+        public AW3TravelTransportMode TransportMode = AW3TravelTransportMode.Carriage;
+        public AW3TravelPurpose Purpose = AW3TravelPurpose.AcademyDebate;
+        public int DepartureMonth;
+        public int ArrivalMonth;
+        public float Distance;
+        public bool Active = true;
+
+        public float ProgressAt(int currentMonth)
+        {
+            int span = Math.Max(1, ArrivalMonth - DepartureMonth);
+            float t = (currentMonth - DepartureMonth) / (float)span;
+            return t < 0f ? 0f : (t > 1f ? 1f : t);
+        }
+    }
+
     public sealed class AW3SchoolInfluenceEdge
     {
         public string SourceSchoolId = "";
@@ -121,11 +167,16 @@ namespace EmpireCraft.Core
         public int CityId = -1;
         public int RealmId = -1;
         public string Name = "";
+        public AW3CivCircle CivCircle = AW3CivCircle.Huaxia;
+        public string ArchitectureFamily = "Huaxia";
+        public string TierTitle = "精舍";
         public int FoundedMonth;
         public int Level = 1; // 1..3
         public int ScholarCount;
         public int StudentTally; // Lightweight numerical tally (no actor spam!)
         public int LastLectureYear = -1;
+        public int DebatesHosted;
+        public int ExchangesHosted;
     }
 
     public sealed class AW3ScholarMembership
@@ -145,9 +196,14 @@ namespace EmpireCraft.Core
         public int HomeRealmId = -1;
         public int ResidenceCityId = -1;
         public int PreviousCityId = -1;
+        public long CurrentAcademyId = -1; // Real academy the scholar is currently attending/residing in
+        public long ActiveJourneyId = -1;  // >= 0 while traveling between cities via dedicated transport
         public int LastTravelYear = -1;
         public bool IsNoble;
         public bool Active = true;
+
+        [JsonIgnore]
+        public bool InTransit => ActiveJourneyId >= 0;
     }
 
     public sealed class AW3GuestMinisterRecord
@@ -180,6 +236,11 @@ namespace EmpireCraft.Core
         public string CityName = "";
         public int RealmId = -1;
         public string RealmName = "";
+        public long AcademyId = -1;       // Required real academy venue
+        public string AcademyName = "";
+        public int AcademyLevel = 1;
+        public bool IsGrandExchange;      // true = 学院大交流/会讲; false = 学院大辩论
+        public bool BothPresentVerified;  // true = both scholars verified physically present in venue academy
         public string TopicId = "";
         public string TopicName = "";
         public string FirstSchoolId = "";
@@ -245,6 +306,7 @@ namespace EmpireCraft.Core
     {
         public const int MaxPersistedDebates = 160;
         public const int MaxPersistedHistoricalGuests = 200;
+        public const int MaxPersistedHistoricalJourneys = 160;
 
         public int EligibleYear;
         public int LastProcessedYear = -1;
@@ -282,6 +344,9 @@ namespace EmpireCraft.Core
         // Foreign-civilization schools formally adopted by realms (realmId -> list of adoptions).
         public Dictionary<int, List<AW3RealmAdoptedSchool>> AdoptedSchoolsByRealm = new Dictionary<int, List<AW3RealmAdoptedSchool>>();
 
+        // Active & recent scholar travel journeys between cities/academies via dedicated transport.
+        public List<AW3ScholarJourneyRecord> Journeys = new List<AW3ScholarJourneyRecord>();
+
         [JsonIgnore]
         public bool HasData =>
             EligibleYear > 0 ||
@@ -295,7 +360,8 @@ namespace EmpireCraft.Core
             CityLedgers.Count > 0 ||
             RealmSnapshots.Count > 0 ||
             InfluenceEdges.Count > 0 ||
-            AdoptedSchoolsByRealm.Count > 0;
+            AdoptedSchoolsByRealm.Count > 0 ||
+            Journeys.Count > 0;
 
         public void Clear()
         {
@@ -312,6 +378,7 @@ namespace EmpireCraft.Core
             RealmSnapshots.Clear();
             InfluenceEdges.Clear();
             AdoptedSchoolsByRealm.Clear();
+            Journeys.Clear();
         }
 
         public static string LedgerKey(int cityId, string schoolId) => cityId.ToString() + ":" + (schoolId ?? "");

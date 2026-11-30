@@ -2070,9 +2070,21 @@ public static class RulesChecks
             $"Western realm state religion synced to strongest school ('{romaSnap?.StateReligionName}')");
         Check(EmpireInvariants.Check(w1).Count == 0, "multi-civ school-backed religions satisfy 100% of EmpireInvariants");
 
-        // 4. Cross-School / Cross-Civilization Mutual Influence Edges
+        // 4. Real-Presence Academy Debates/Exchanges, Dedicated Scholar Transport Journeys, & Multi-Civ Tiered Academies!
+        Check(st.Academies.Count >= 5 && st.Academies.Select(a => a.CivCircle).Distinct().Count() >= 4,
+            $"multiple civilizations erected native academies ({st.Academies.Count} academies across {st.Academies.Select(a => a.CivCircle).Distinct().Count()} civs)");
+        Check(st.Academies.All(a => a.Level >= 1 && a.Level <= 3 && !string.IsNullOrEmpty(a.TierTitle) && !string.IsNullOrEmpty(a.ArchitectureFamily)),
+            "every academy carries valid Level (1..3), ArchitectureFamily, and civilization-authentic TierTitle");
+        Check(st.Academies.Any(a => a.Level >= 2),
+            $"academies organically upgrade to higher tiers (maxLevel={st.Academies.Max(a => a.Level)})");
+        Check(st.Journeys.Count >= 2 && st.Journeys.All(j => j.DepartureMonth < j.ArrivalMonth && j.FromCityId != j.ToCityId),
+            $"scholars travel via real multi-month dedicated transport journeys (total={st.Journeys.Count}, modes={st.Journeys.Select(j => j.TransportMode).Distinct().Count()})");
+        Check(st.Debates.Count >= 1 && st.Debates.All(d => d.AcademyId > 0 && d.BothPresentVerified && !string.IsNullOrEmpty(d.AcademyName) && d.AcademyLevel >= 1),
+            $"every debate & exchange occurs strictly inside a real academy with both speakers verified physically present ({st.Debates.Count} sessions, exchanges={st.Debates.Count(d => d.IsGrandExchange)})");
+
+        // 4b. Cross-School / Cross-Civilization Mutual Influence Edges (strictly from real in-academy presence & travel!)
         var crossEdges = AW3SchoolAdapter.GetInfluenceEdges(w1, crossCivOnly: true);
-        Check(crossEdges.Count >= 2, $"cross-civilization school influence edges developed naturally (count={crossEdges.Count})");
+        Check(crossEdges.Count >= 2, $"cross-civilization school influence edges developed via real scholar travel & academy sessions (count={crossEdges.Count})");
 
         // 5. Foreign Civilization School Adoption (both Steppe adopting 华夏·儒家 AND Huaxia adopting 天竺·中观因明!)
         var steppePreAd = AW3SchoolAdapter.GetActiveAdoptedSchool(w1, steppeRealm.Id);
@@ -2169,8 +2181,10 @@ public static class RulesChecks
         Check(EmpireSave.Encode(loaded).SequenceEqual(bytesV10), "EmpireSave v10 multi-civ round-trip is byte-identical");
         Check(loaded.AW3.Schools.InfluenceEdges.Count == st.InfluenceEdges.Count &&
               loaded.AW3.Schools.AdoptedSchoolsByRealm.Count == st.AdoptedSchoolsByRealm.Count &&
+              loaded.AW3.Schools.Journeys.Count == st.Journeys.Count &&
+              loaded.AW3.Schools.Debates.All(d => d.AcademyId > 0 && d.BothPresentVerified) &&
               loaded.AW3.Schools.RealmSnapshots[4].StateReligionName == "儒教",
-            "decoded Save v10 preserves cross-civ influence edges, foreign adoptions, and school-backed state religions");
+            "decoded Save v10 preserves journeys, academy venues, cross-civ influence edges, foreign adoptions, and school-backed state religions");
 
         byte[] RunDet()
         {

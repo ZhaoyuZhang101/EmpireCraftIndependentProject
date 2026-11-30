@@ -175,7 +175,8 @@ namespace EmpireCraft.Core
                 CityLedgers = SortOrdinal(s.CityLedgers),
                 RealmSnapshots = snaps,
                 InfluenceEdges = SortOrdinal(s.InfluenceEdges),
-                AdoptedSchoolsByRealm = SortDict(s.AdoptedSchoolsByRealm)
+                AdoptedSchoolsByRealm = SortDict(s.AdoptedSchoolsByRealm),
+                Journeys = s.Journeys
             };
         }
 
@@ -203,6 +204,7 @@ namespace EmpireCraft.Core
                 foreach (var kv in dto.InfluenceEdges) dst.InfluenceEdges[kv.Key] = kv.Value;
             if (dto.AdoptedSchoolsByRealm != null)
                 foreach (var kv in dto.AdoptedSchoolsByRealm) dst.AdoptedSchoolsByRealm[kv.Key] = kv.Value ?? new List<AW3RealmAdoptedSchool>();
+            if (dto.Journeys != null) dst.Journeys.AddRange(dto.Journeys);
         }
 
         sealed class SchoolsDto
@@ -220,6 +222,7 @@ namespace EmpireCraft.Core
             public SortedDictionary<int, AW3RealmSchoolSnapshot> RealmSnapshots;
             public SortedDictionary<string, AW3SchoolInfluenceEdge> InfluenceEdges;
             public SortedDictionary<int, List<AW3RealmAdoptedSchool>> AdoptedSchoolsByRealm;
+            public List<AW3ScholarJourneyRecord> Journeys;
         }
 
         static CourtDto EncodeCourt(AW3CourtWorldState c)

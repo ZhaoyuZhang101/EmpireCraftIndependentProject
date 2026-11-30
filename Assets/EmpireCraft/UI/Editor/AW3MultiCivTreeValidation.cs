@@ -177,6 +177,34 @@ namespace EmpireCraft.EditorTools
                     {
                         if (--waitFrames > 0) return;
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "03_lineage_tree_foreign_adopt.png"));
+                        var sw = app.Aw3SchoolsWindow;
+                        sw.SetFocusRealm(luRealm.Id, preferRealmScope: false);
+                        sw.Show(2);
+                        stage = 36; waitFrames = 6;
+                        break;
+                    }
+
+                    case 36:
+                    {
+                        if (--waitFrames > 0) return;
+                        var sw = app.Aw3SchoolsWindow;
+                        var labels = sw?.Root.Query<Label>().ToList() ?? new List<Label>();
+                        bool hasTransport = labels.Any(l => l.text.Contains("游学交通与在途队伍"));
+                        Check(hasTransport, "Page 2 (游学客卿) renders dedicated 游学交通与在途队伍 card");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "03b_scholar_journeys_transport.png"));
+                        sw.Show(3);
+                        stage = 37; waitFrames = 6;
+                        break;
+                    }
+
+                    case 37:
+                    {
+                        if (--waitFrames > 0) return;
+                        var sw = app.Aw3SchoolsWindow;
+                        var labels = sw?.Root.Query<Label>().ToList() ?? new List<Label>();
+                        bool hasPresent = labels.Any(l => l.text.Contains("双方亲临在场")) && labels.Any(l => l.text.Contains("举办学院与在场"));
+                        Check(hasPresent, "Page 3 (学派辩论) confirms every debate/exchange occurred inside a real Academy with 双方亲临在场");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "03c_academy_debates_exchanges.png"));
 
                         // Open 国务 -> 文明 for non-Huaxia Steppe realm (already adopted Huaxia Confucianism -> State Religion = 儒教!)
                         Call(app, "OpenCoreState", steppeRealm, "culture");

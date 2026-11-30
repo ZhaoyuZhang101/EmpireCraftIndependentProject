@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Orbis.Flat;
 
 namespace EmpireCraft.Core
 {
@@ -24,6 +25,7 @@ namespace EmpireCraft.Core
             if (!st.HasData) return;
 
             ProcessMasterDeathsAndSuccession(w, st);
+            ProcessActiveJourneys(w, st);
             ProcessActiveGuestMinisters(w, st);
         }
 
@@ -39,17 +41,19 @@ namespace EmpireCraft.Core
             st.LastProcessedYear = w.Year;
             if (enabledRealms.Count == 0)
             {
-                // Keep existing state consistent if all Huaxia realms fell.
+                // Keep existing state consistent if all enabled realms fell.
                 ProcessMasterDeathsAndSuccession(w, st);
+                ProcessActiveJourneys(w, st);
                 ProcessActiveGuestMinisters(w, st);
                 return;
             }
 
             st.EligibleYear++;
 
-            // Staged annual pipeline mirroring AW3 HistoricalSchoolAnnualStageId + Multi-Civ Influence & Adoption:
-            //   Descent -> AcademyExpansion -> EliteEnrollment -> TravelAndLecture -> GuestOffice -> Debate -> CrossCivInfluence -> ForeignAdoption -> Decay & Snapshot
+            // Staged annual pipeline:
+            //   Arrivals -> Descent -> AcademyExpansion -> EliteEnrollment -> TravelDispatch&Lecture -> GuestOffice -> InAcademyDebates&Exchanges -> CoPresenceInfluence -> Decay&Snapshot -> ForeignAdoption
             ProcessMasterDeathsAndSuccession(w, st);
+            ProcessActiveJourneys(w, st);
             RunCanonicalDescent(w, st, enabledRealms);
             RunAcademyExpansion(w, st, enabledRealms);
             RunEliteEnrollment(w, st, enabledRealms);
@@ -155,6 +159,112 @@ namespace EmpireCraft.Core
                 c = b.StudentTally.CompareTo(a.StudentTally);
                 return c != 0 ? c : a.AcademyId.CompareTo(b.AcademyId);
             });
+            return list;
+        }
+
+        public static AW3AcademyRecord GetCityPrimaryAcademy(EmpireWorld w, int cityId)
+        {
+            if (w?.AW3?.Schools == null || cityId < 0) return null;
+            AW3AcademyRecord best = null;
+            var list = w.AW3.Schools.Academies;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var a = list[i];
+                if (a == null || a.CityId != cityId) continue;
+                if (best == null || a.Level > best.Level ||
+                    (a.Level == best.Level && a.StudentTally > best.StudentTally) ||
+                    (a.Level == best.Level && a.StudentTally == best.StudentTally && a.AcademyId < best.AcademyId))
+                    best = a;
+            }
+            return best;
+        }
+
+        public static List<AW3ScholarMembership> GetAcademyPresentScholars(EmpireWorld w, long academyId)
+        {
+            var list = new List<AW3ScholarMembership>();
+            if (w?.AW3?.Schools == null || academyId < 0) return list;
+            AW3AcademyRecord acad = null;
+            for (int i = 0; i < w.AW3.Schools.Academies.Count; i++)
+                if (w.AW3.Schools.Academies[i].AcademyId == academyId) { acad = w.AW3.Schools.Academies[i]; break; }
+            if (acad == null) return list;
+            foreach (var kv in w.AW3.Schools.Memberships)
+            {
+                var m = kv.Value;
+                if (m == null || !m.Active || m.InTransit) continue;
+                if (m.ResidenceCityId != acad.CityId) continue;
+                var p = PersonById(w, m.PersonId);
+                if (p == null || !p.Alive) continue;
+                if (m.CurrentAcademyId == academyId || string.Equals(m.SchoolId, acad.SchoolId, StringComparison.Ordinal))
+                    list.Add(m);
+            }
+            list.Sort((a, b) =>
+            {
+                int c = b.Standing.CompareTo(a.Standing);
+                if (c != 0) return c;
+                c = b.Reputation.CompareTo(a.Reputation);
+                return c != 0 ? c : a.PersonId.CompareTo(b.PersonId);
+            });
+            return list;
+        }
+
+        public static List<AW3ScholarJourneyRecord> GetActiveJourneys(EmpireWorld w, int realmId = -1)
+        {
+            var list = new List<AW3ScholarJourneyRecord>();
+            if (w?.AW3?.Schools?.Journeys == null) return list;
+            var src = w.AW3.Schools.Journeys;
+            for (int i = 0; i < src.Count; i++)
+            {
+                var j = src[i];
+                if (j == null || !j.Active) continue;
+                if (realmId >= 0)
+                {
+                    var fc = CityById(w, j.FromCityId);
+                    var tc = CityById(w, j.ToCityId);
+                    if ((fc == null || fc.Realm == null || fc.Realm.Id != realmId) &&
+                        (tc == null || tc.Realm == null || tc.Realm.Id != realmId))
+                        continue;
+                }
+                list.Add(j);
+            }
+            list.Sort((a, b) => a.ArrivalMonth.CompareTo(b.ArrivalMonth) != 0 ? a.ArrivalMonth.CompareTo(b.ArrivalMonth) : a.JourneyId.CompareTo(b.JourneyId));
+            return list;
+        }
+
+        public static List<AW3ScholarJourneyRecord> GetRecentJourneys(EmpireWorld w, int realmId = -1, int limit = 24)
+        {
+            var list = new List<AW3ScholarJourneyRecord>();
+            if (w?.AW3?.Schools?.Journeys == null) return list;
+            var src = w.AW3.Schools.Journeys;
+            for (int i = src.Count - 1; i >= 0 && list.Count < limit; i--)
+            {
+                var j = src[i];
+                if (j == null) continue;
+                if (realmId >= 0)
+                {
+                    var fc = CityById(w, j.FromCityId);
+                    var tc = CityById(w, j.ToCityId);
+                    if ((fc == null || fc.Realm == null || fc.Realm.Id != realmId) &&
+                        (tc == null || tc.Realm == null || tc.Realm.Id != realmId))
+                        continue;
+                }
+                list.Add(j);
+            }
+            list.Sort((a, b) => b.Active.CompareTo(a.Active) != 0 ? b.Active.CompareTo(a.Active) : b.DepartureMonth.CompareTo(a.DepartureMonth));
+            return list;
+        }
+
+        public static List<AW3ScholarJourneyRecord> GetJourneysBetweenCities(EmpireWorld w, int cityA, int cityB)
+        {
+            var list = new List<AW3ScholarJourneyRecord>();
+            if (w?.AW3?.Schools?.Journeys == null || cityA < 0 || cityB < 0) return list;
+            var src = w.AW3.Schools.Journeys;
+            for (int i = 0; i < src.Count; i++)
+            {
+                var j = src[i];
+                if (j == null || !j.Active) continue;
+                if ((j.FromCityId == cityA && j.ToCityId == cityB) || (j.FromCityId == cityB && j.ToCityId == cityA))
+                    list.Add(j);
+            }
             return list;
         }
 
@@ -772,20 +882,52 @@ namespace EmpireCraft.Core
                     continue;
                 }
                 acad.RealmId = city.Realm.Id;
+                string fam = ResolveCityArchitectureFamily(city, city.Realm);
+                AW3CivCircle civ = AW3FeatureGate.ResolveRealmCivCircle(city.Realm);
+                acad.CivCircle = civ;
+                acad.ArchitectureFamily = fam;
                 var ledger = GetOrCreateLedger(st, city.Id, acad.SchoolId);
                 int residentScholars = CountCitySchoolScholars(w, st, city.Id, acad.SchoolId);
-                acad.ScholarCount = residentScholars;
-                int targetStudents = 35 + acad.Level * 45 + residentScholars * 18 + (int)(ledger.CombinedInfluence * 140f);
+                int totalPresent = CountCityAllPresentScholars(w, st, city.Id);
+                acad.ScholarCount = Math.Max(residentScholars, totalPresent > 0 ? Math.Min(totalPresent, residentScholars + 2) : 0);
+                int targetStudents = 35 + acad.Level * 55 + acad.ScholarCount * 18 + (int)(ledger.CombinedInfluence * 140f);
                 acad.StudentTally = Math.Max(15, (acad.StudentTally * 2 + targetStudents) / 3);
-                if (acad.Level < 3 && ledger.Tradition >= (acad.Level == 1 ? 0.42f : 0.72f))
+
+                bool canUpgrade2 = acad.Level == 1 && (ledger.Tradition >= 0.34f || acad.DebatesHosted + acad.ExchangesHosted >= 1 || residentScholars >= 3);
+                bool canUpgrade3 = acad.Level == 2 && (ledger.Tradition >= 0.58f || acad.DebatesHosted + acad.ExchangesHosted >= 3 || (city.IsCapital() && residentScholars >= 4));
+                if (canUpgrade2 || canUpgrade3)
+                {
                     acad.Level++;
+                    acad.TierTitle = AW3SchoolCatalog.AcademyTierTitle(fam, civ, acad.Level);
+                    acad.Name = city.Name + acad.TierTitle;
+                    AW3ChronicleBridge.RecordRealmEvent(w, city.Realm, PolityEventCategory.Culture,
+                        $"学院升格：{city.Name}{acad.TierTitle}（{AW3SchoolCatalog.AcademyTierRankName(acad.Level)}）落成扩建，可容诸邦学者大辩论与会讲。",
+                        postToNews: acad.Level >= 3, targetCityId: city.Id);
+                }
+                else if (string.IsNullOrEmpty(acad.TierTitle))
+                {
+                    acad.TierTitle = AW3SchoolCatalog.AcademyTierTitle(fam, civ, acad.Level);
+                    if (string.IsNullOrEmpty(acad.Name)) acad.Name = city.Name + acad.TierTitle;
+                }
             }
 
-            // Resident teachers/masters in cities without their school's academy can found up to 3 new branch academies/year.
+            // Ensure all stationary living scholars in cities with an academy are checked into their academy!
+            foreach (var kv in st.Memberships)
+            {
+                var m = kv.Value;
+                if (m == null || !m.Active || m.InTransit) continue;
+                var p = PersonById(w, m.PersonId);
+                if (p == null || !p.Alive) continue;
+                var ownAcad = FindCityAcademyForSchool(st, m.ResidenceCityId, m.SchoolId) ?? GetCityPrimaryAcademy(w, m.ResidenceCityId);
+                m.CurrentAcademyId = ownAcad != null ? ownAcad.AcademyId : -1;
+            }
+
+            // Resident teachers/masters (stationary, not in transit) can found up to 3 new branch academies/year.
             var teachers = CollectQualifiedTeachers(w, st);
             for (int i = 0; i < teachers.Count && newAcademies < 3; i++)
             {
                 var mem = teachers[i];
+                if (mem.InTransit) continue;
                 var city = CityById(w, mem.ResidenceCityId);
                 if (city == null || !city.Alive || city.Realm == null || !city.Realm.Alive) continue;
                 if (!AW3FeatureGate.IsEnabledForRealm(w, city.Realm, AW3FeatureGate.SchoolsFeature)) continue;
@@ -941,6 +1083,127 @@ namespace EmpireCraft.Core
             }
         }
 
+        static void ProcessActiveJourneys(EmpireWorld w, AW3SchoolWorldState st)
+        {
+            if (st.Journeys == null || st.Journeys.Count == 0) return;
+            for (int i = 0; i < st.Journeys.Count; i++)
+            {
+                var j = st.Journeys[i];
+                if (j == null || !j.Active) continue;
+
+                var person = PersonById(w, j.PersonId);
+                st.Memberships.TryGetValue(j.PersonId, out var mem);
+                var toCity = CityById(w, j.ToCityId);
+
+                if (person == null || !person.Alive || mem == null || !mem.Active || toCity == null || !toCity.Alive)
+                {
+                    j.Active = false;
+                    if (mem != null && mem.ActiveJourneyId == j.JourneyId) mem.ActiveJourneyId = -1;
+                    continue;
+                }
+
+                if (w.Month < j.ArrivalMonth) continue;
+
+                // Arrived physically at the destination city & academy!
+                j.Active = false;
+                mem.ActiveJourneyId = -1;
+                mem.PreviousCityId = j.FromCityId;
+                mem.ResidenceCityId = toCity.Id;
+                if (person.Throne == null) person.City = toCity;
+
+                var targetAcad = FindAcademyById(st, j.TargetAcademyId) ?? GetCityPrimaryAcademy(w, toCity.Id);
+                mem.CurrentAcademyId = targetAcad != null ? targetAcad.AcademyId : -1;
+
+                // Physical arrival brings fresh active presence to the host city!
+                var led = GetOrCreateLedger(st, toCity.Id, mem.SchoolId);
+                led.ActivePresence = AW3SchoolRules.Clamp01(led.ActivePresence + 0.08f);
+                led.Momentum = AW3SchoolRules.Clamp01(led.Momentum + 0.07f);
+                led.FollowerEstimate += 24;
+            }
+        }
+
+        static AW3TravelTransportMode SelectTransportMode(EmpireWorld w, City from, City to, AW3ScholarMembership mem, AW3CivCircle originCiv)
+        {
+            if (w != null && from != null && to != null)
+            {
+                int lmA = w.LandmassOf(from.Tile);
+                int lmB = w.LandmassOf(to.Tile);
+                if (lmA != lmB || lmA < 0 || lmB < 0)
+                    return AW3TravelTransportMode.OceanShip;
+
+                float dist = w.Distance(from.Tile, to.Tile);
+                if (w.Map?.Water != null && w.Map?.CoastDistance != null &&
+                    from.Tile >= 0 && from.Tile < w.Map.Count && to.Tile >= 0 && to.Tile < w.Map.Count)
+                {
+                    bool waterNearFrom = w.Map.Water[from.Tile] == WaterKind.River || w.Map.CoastDistance[from.Tile] <= 1;
+                    bool waterNearTo = w.Map.Water[to.Tile] == WaterKind.River || w.Map.CoastDistance[to.Tile] <= 1;
+                    if (waterNearFrom && waterNearTo && dist >= 7f)
+                        return AW3TravelTransportMode.RiverBoat;
+                }
+
+                if (w.Map?.Biomes != null && from.Tile >= 0 && from.Tile < w.Map.Count && to.Tile >= 0 && to.Tile < w.Map.Count)
+                {
+                    if (w.Map.Biomes[from.Tile] == Biome.Desert || w.Map.Biomes[to.Tile] == Biome.Desert || originCiv == AW3CivCircle.Islamic)
+                        return AW3TravelTransportMode.CamelCaravan;
+                    if (w.Map.Biomes[from.Tile] == Biome.Steppe || w.Map.Biomes[to.Tile] == Biome.Steppe || originCiv == AW3CivCircle.Steppe)
+                        return AW3TravelTransportMode.SteppeHorse;
+                }
+            }
+            if (originCiv == AW3CivCircle.Islamic) return AW3TravelTransportMode.CamelCaravan;
+            if (originCiv == AW3CivCircle.Steppe) return AW3TravelTransportMode.SteppeHorse;
+            return (mem != null && (mem.Standing >= AW3SchoolStanding.Teacher || mem.Reputation >= 28f))
+                ? AW3TravelTransportMode.Carriage
+                : AW3TravelTransportMode.FootRetinue;
+        }
+
+        static AW3ScholarJourneyRecord DispatchScholarJourney(
+            EmpireWorld w, AW3SchoolWorldState st, AW3ScholarMembership mem, Person p,
+            City fromCity, City toCity, AW3AcademyRecord targetAcademy, AW3TravelPurpose purpose)
+        {
+            if (w == null || st == null || mem == null || p == null || fromCity == null || toCity == null || fromCity.Id == toCity.Id)
+                return null;
+            if (mem.InTransit) return null;
+
+            float dist = Math.Max(1f, w.Distance(fromCity.Tile, toCity.Tile));
+            AW3CivCircle civ = fromCity.Realm != null ? AW3FeatureGate.ResolveRealmCivCircle(fromCity.Realm) : AW3SchoolCatalog.SchoolCivCircle(mem.SchoolId);
+            var mode = SelectTransportMode(w, fromCity, toCity, mem, civ);
+            float speedPerMonth;
+            switch (mode)
+            {
+                case AW3TravelTransportMode.OceanShip: speedPerMonth = 7.5f; break;
+                case AW3TravelTransportMode.SteppeHorse: speedPerMonth = 6.5f; break;
+                case AW3TravelTransportMode.Carriage: speedPerMonth = 5.5f; break;
+                case AW3TravelTransportMode.RiverBoat: speedPerMonth = 5.0f; break;
+                case AW3TravelTransportMode.CamelCaravan: speedPerMonth = 4.5f; break;
+                default: speedPerMonth = 3.5f; break;
+            }
+            int travelMonths = Math.Max(2, Math.Min(11, 1 + (int)Math.Ceiling(dist / speedPerMonth)));
+            var rec = new AW3ScholarJourneyRecord
+            {
+                JourneyId = w.AW3.TakeId(),
+                PersonId = p.Id,
+                PersonName = ScholarDisplayName(w, p.Id),
+                SchoolId = mem.SchoolId,
+                FromCityId = fromCity.Id,
+                FromCityName = fromCity.Name,
+                ToCityId = toCity.Id,
+                ToCityName = toCity.Name,
+                TargetAcademyId = targetAcademy != null ? targetAcademy.AcademyId : -1,
+                TargetAcademyName = targetAcademy != null ? targetAcademy.Name : (toCity.Name + "学馆"),
+                TransportMode = mode,
+                Purpose = purpose,
+                DepartureMonth = w.Month,
+                ArrivalMonth = w.Month + travelMonths,
+                Distance = dist,
+                Active = true
+            };
+            st.Journeys.Add(rec);
+            mem.ActiveJourneyId = rec.JourneyId;
+            mem.CurrentAcademyId = -1;
+            mem.LastTravelYear = w.Year;
+            return rec;
+        }
+
         static void RunTravelAndLectures(EmpireWorld w, AW3SchoolWorldState st, List<Realm> enabledRealms)
         {
             var teachers = CollectQualifiedTeachers(w, st);
@@ -950,7 +1213,7 @@ namespace EmpireCraft.Core
             for (int i = 0; i < st.GuestMinisters.Count; i++)
                 if (st.GuestMinisters[i].Active) activeGuestIds.Add(st.GuestMinisters[i].PersonId);
 
-            // Build all enabled target cities once for travel evaluation.
+            // Build all enabled target cities once for travel evaluation (strongly prioritizing cities with real academies!).
             var allCities = new List<City>();
             for (int rIdx = 0; rIdx < enabledRealms.Count; rIdx++)
                 for (int cIdx = 0; cIdx < enabledRealms[rIdx].Cities.Count; cIdx++)
@@ -961,29 +1224,38 @@ namespace EmpireCraft.Core
             allCities.Sort((a, b) => a.Id.CompareTo(b.Id));
 
             int lecturesDone = 0;
+            int dispatchesDone = 0;
             for (int i = 0; i < teachers.Count; i++)
             {
                 var mem = teachers[i];
+                if (mem.InTransit) continue; // Physically en route — cannot depart again or lecture until arrival!
                 var p = PersonById(w, mem.PersonId);
                 if (p == null || !p.Alive) continue;
 
-                // Travelling scholars (游学诸侯): non-rulers, non-city-leaders, not currently serving as guest minister.
+                // Travelling scholars (游学诸侯 / 赴院论道与大交流): dispatch via real dedicated transport!
                 bool canTravel = !p.IsRuler() && !p.IsCityLeader() && !activeGuestIds.Contains(p.Id) &&
-                                 (mem.LastTravelYear < 0 || w.Year - mem.LastTravelYear >= 3);
-                if (canTravel && allCities.Count > 1 && w.Chance(StreamTravel, p.Id, w.Year) < 0.45)
+                                 dispatchesDone < 6 &&
+                                 (mem.LastTravelYear < 0 || w.Year - mem.LastTravelYear >= 2);
+                if (canTravel && allCities.Count > 1 && w.Chance(StreamTravel, p.Id, w.Year) < 0.62)
                 {
                     var curCity = CityById(w, mem.ResidenceCityId) ?? p.City;
+                    var myCiv = AW3SchoolCatalog.SchoolCivCircle(mem.SchoolId);
                     var travelPool = new List<AW3TravelCandidate>(allCities.Count);
                     for (int cIdx = 0; cIdx < allCities.Count; cIdx++)
                     {
                         var target = allCities[cIdx];
+                        if (curCity != null && target.Id == curCity.Id) continue;
                         var tr = target.Realm;
                         if (tr == null || !tr.Alive) continue;
+                        var targetAcad = GetCityPrimaryAcademy(w, target.Id);
                         st.CityLedgers.TryGetValue(AW3SchoolWorldState.LedgerKey(target.Id, mem.SchoolId), out var led);
                         float underrep = 1f - (led != null ? led.CombinedInfluence : 0f);
-                        int rivals = CountCityOtherSchoolScholars(w, st, target.Id, mem.SchoolId);
+                        // Boost cities hosting real academies (especially Lv.2/Lv.3 & rival/cross-civ academies!)
+                        int academyBonus = targetAcad != null ? targetAcad.Level : 0;
+                        bool crossCivVenue = targetAcad != null && AW3SchoolCatalog.SchoolCivCircle(targetAcad.SchoolId) != myCiv;
+                        int rivals = CountCityOtherSchoolScholars(w, st, target.Id, mem.SchoolId) + academyBonus + (crossCivVenue ? 2 : 0);
                         bool openSlot = CountActiveGuestsInRealm(st, tr.Id) < AW3SchoolRules.MaxGuestMinistersPerRealm;
-                        bool receptive = tr.Ruler != null && tr.Ruler.Intelligence >= 10;
+                        bool receptive = (tr.Ruler != null && tr.Ruler.Intelligence >= 10) || targetAcad != null;
                         float dist = curCity != null ? w.Distance(curCity.Tile, target.Tile) : 10f;
                         travelPool.Add(new AW3TravelCandidate(
                             target.Id, tr.Id, target.PopulationCount(), target.IsCapital(),
@@ -991,18 +1263,27 @@ namespace EmpireCraft.Core
                     }
                     var dest = AW3SchoolRules.SelectTravelDestination(
                         p.Id, mem.ResidenceCityId, mem.PreviousCityId, mem.LastTravelYear, w.Year, travelPool);
-                    if (dest.HasValue)
+                    if (dest.HasValue && curCity != null)
                     {
-                        mem.PreviousCityId = mem.ResidenceCityId;
-                        mem.ResidenceCityId = dest.Value.CityId;
-                        mem.LastTravelYear = w.Year;
                         var destCity = CityById(w, dest.Value.CityId);
-                        if (destCity != null && destCity.Alive && p.Throne == null)
-                            p.City = destCity;
+                        if (destCity != null && destCity.Alive && destCity.Id != curCity.Id)
+                        {
+                            var targetAcad = GetCityPrimaryAcademy(w, destCity.Id);
+                            AW3TravelPurpose purpose = targetAcad != null && AW3SchoolCatalog.SchoolCivCircle(targetAcad.SchoolId) != myCiv
+                                ? AW3TravelPurpose.GrandExchange
+                                : targetAcad != null
+                                    ? AW3TravelPurpose.AcademyDebate
+                                    : AW3TravelPurpose.LectureTour;
+                            if (DispatchScholarJourney(w, st, mem, p, curCity, destCity, targetAcad, purpose) != null)
+                            {
+                                dispatchesDone++;
+                                continue; // Scholar has set off via dedicated transport!
+                            }
+                        }
                     }
                 }
 
-                // Lectures: boost local city school ledger + reputation + promote gifted disciples!
+                // Lectures: only stationary scholars physically present in a city!
                 if (lecturesDone >= AW3SchoolRules.MaxWorldLecturesPerYear) continue;
                 int cd = mem.Standing == AW3SchoolStanding.CanonicalMaster
                     ? AW3SchoolRules.CanonicalLectureCooldownYears
@@ -1012,7 +1293,9 @@ namespace EmpireCraft.Core
                 var lecCity = CityById(w, mem.ResidenceCityId) ?? p.City;
                 if (lecCity == null || !lecCity.Alive || lecCity.Realm == null || !lecCity.Realm.Alive) continue;
 
-                float synergy = SchoolSynergyMultiplier(lecCity.Realm, mem.SchoolId);
+                var lecAcad = FindCityAcademyForSchool(st, lecCity.Id, mem.SchoolId) ?? GetCityPrimaryAcademy(w, lecCity.Id);
+                float acadMul = lecAcad != null ? (1f + (lecAcad.Level - 1) * 0.22f) : 0.85f;
+                float synergy = SchoolSynergyMultiplier(lecCity.Realm, mem.SchoolId) * acadMul;
                 var ledger = GetOrCreateLedger(st, lecCity.Id, mem.SchoolId);
                 float baseGain = mem.Standing == AW3SchoolStanding.CanonicalMaster ? 0.14f : 0.08f;
                 ledger.Tradition = AW3SchoolRules.Clamp01(ledger.Tradition + baseGain * 0.45f * synergy);
@@ -1020,6 +1303,11 @@ namespace EmpireCraft.Core
                 ledger.Momentum = AW3SchoolRules.Clamp01(ledger.Momentum + baseGain * 1.10f * synergy);
                 ledger.LastLectureYear = w.Year;
                 ledger.FollowerEstimate += (int)Math.Round((45 + mem.Reputation * 0.9f) * synergy);
+                if (lecAcad != null)
+                {
+                    lecAcad.LastLectureYear = w.Year;
+                    mem.CurrentAcademyId = lecAcad.AcademyId;
+                }
 
                 mem.LastLectureYear = w.Year;
                 mem.LecturesGiven++;
@@ -1055,6 +1343,7 @@ namespace EmpireCraft.Core
                 for (int i = 0; i < teachers.Count; i++)
                 {
                     var m = teachers[i];
+                    if (m.InTransit) continue; // Physically traveling — cannot accept office mid-journey!
                     if (activeGuestIds.Contains(m.PersonId)) continue;
                     if (m.HomeRealmId == host.Id) continue; // True 游学客卿 comes from another polity!
                     var p = PersonById(w, m.PersonId);
@@ -1062,10 +1351,10 @@ namespace EmpireCraft.Core
 
                     var resCity = CityById(w, m.ResidenceCityId);
                     bool alreadyInHost = resCity != null && resCity.Realm == host;
-                    // Either already residing in host, or a notable scholar invited abroad.
+                    // Prefer foreign scholars already physically present in host; otherwise invite renowned scholar (dispatches real journey if distant).
                     if (!alreadyInHost && m.Reputation < 32f) continue;
 
-                    float score = m.Reputation * 0.65f + p.Intelligence * 2.2f + p.Diplomacy * 1.5f + (alreadyInHost ? 22f : 0f);
+                    float score = m.Reputation * 0.65f + p.Intelligence * 2.2f + p.Diplomacy * 1.5f + (alreadyInHost ? 32f : 0f);
                     if (m.Standing == AW3SchoolStanding.CanonicalMaster) score += 15f;
                     if (score > bestScore || (Math.Abs(score - bestScore) < 1e-3f && best != null && m.PersonId < best.PersonId))
                     {
@@ -1076,6 +1365,14 @@ namespace EmpireCraft.Core
 
                 if (best == null) continue;
                 var scholar = PersonById(w, best.PersonId);
+                var originCity = CityById(w, best.ResidenceCityId) ?? scholar.City;
+                // If the invited scholar is not yet in the host realm, dispatch a dedicated GuestOffice journey toward host capital's academy first!
+                if (originCity != null && originCity.Realm != host)
+                {
+                    var capAcad = GetCityPrimaryAcademy(w, host.Capital.Id);
+                    DispatchScholarJourney(w, st, best, scholar, originCity, host.Capital, capAcad, AW3TravelPurpose.GuestOffice);
+                    continue;
+                }
                 var originRealm = best.HomeRealmId >= 0 && best.HomeRealmId < w.Realms.Count ? w.Realms[best.HomeRealmId] : null;
                 var schoolDef = AW3SchoolCatalog.FindSchool(best.SchoolId);
                 int termYears = AW3SchoolRules.GuestTermYears(scholar.Id, host.Id, w.Year);
@@ -1207,36 +1504,63 @@ namespace EmpireCraft.Core
 
         static void RunSchoolDebates(EmpireWorld w, AW3SchoolWorldState st, List<Realm> enabledRealms)
         {
-            if (st.Schools.Count < 2) return;
+            if (st.Schools.Count < 2 || st.Academies.Count == 0) return;
 
-            // Group living scholars by city (and fallback by realm capital) to find rival pairs.
-            var byRealm = new Dictionary<int, List<AW3ScholarMembership>>();
+            // STRICT REAL-PRESENCE RULE:
+            //   1. Every Grand Debate (大辩论) & Grand Academic Exchange (大交流/会讲) MUST occur inside a real built Academy!
+            //   2. BOTH participating scholars MUST be physically present in that Academy's city (same ResidenceCityId)
+            //      and NOT currently in transit (!InTransit)!
+            var presentByCity = new Dictionary<int, List<AW3ScholarMembership>>();
             foreach (var kv in st.Memberships)
             {
                 var m = kv.Value;
-                if (m == null || !m.Active || m.Standing < AW3SchoolStanding.Disciple) continue;
+                if (m == null || !m.Active || m.InTransit || m.Standing < AW3SchoolStanding.Disciple) continue;
                 var p = PersonById(w, m.PersonId);
                 if (p == null || !p.Alive) continue;
-                var c = CityById(w, m.ResidenceCityId) ?? p.City;
+                var c = CityById(w, m.ResidenceCityId);
                 if (c == null || !c.Alive || c.Realm == null || !c.Realm.Alive) continue;
                 if (!AW3FeatureGate.IsEnabledForRealm(w, c.Realm, AW3FeatureGate.SchoolsFeature)) continue;
-                if (!byRealm.TryGetValue(c.Realm.Id, out var list))
-                    byRealm[c.Realm.Id] = list = new List<AW3ScholarMembership>();
+                if (!presentByCity.TryGetValue(c.Id, out var list))
+                    presentByCity[c.Id] = list = new List<AW3ScholarMembership>();
                 list.Add(m);
             }
 
             bool anyContending = false;
             for (int i = 0; i < enabledRealms.Count; i++)
                 if (IsCultureContending(enabledRealms[i])) { anyContending = true; break; }
-            int maxDebates = AW3SchoolRules.MaxWorldDebatesPerYear + (anyContending ? 1 : 0);
+            int maxSessions = AW3SchoolRules.MaxWorldDebatesPerYear + (anyContending ? 2 : 1);
 
-            int debatesHeld = 0;
-            for (int rIdx = 0; rIdx < enabledRealms.Count && debatesHeld < maxDebates; rIdx++)
+            // Rank academies by Level desc -> cross-school diversity -> AcademyId so higher-tier academies host grander sessions.
+            var venueAcademies = new List<AW3AcademyRecord>();
+            var usedCityIds = new HashSet<int>();
+            for (int i = 0; i < st.Academies.Count; i++)
             {
-                var realm = enabledRealms[rIdx];
-                if (!byRealm.TryGetValue(realm.Id, out var members) || members.Count < 2) continue;
+                var a = st.Academies[i];
+                if (a == null) continue;
+                if (!presentByCity.TryGetValue(a.CityId, out var crowd) || crowd.Count < 2) continue;
+                venueAcademies.Add(a);
+            }
+            venueAcademies.Sort((a, b) =>
+            {
+                int c = b.Level.CompareTo(a.Level);
+                if (c != 0) return c;
+                int ca = presentByCity.TryGetValue(a.CityId, out var la) ? la.Count : 0;
+                int cb = presentByCity.TryGetValue(b.CityId, out var lb) ? lb.Count : 0;
+                c = cb.CompareTo(ca);
+                return c != 0 ? c : a.AcademyId.CompareTo(b.AcademyId);
+            });
 
-                // Sort highest reputation/standing first, pick two from distinct schools!
+            int sessionsHeld = 0;
+            for (int vIdx = 0; vIdx < venueAcademies.Count && sessionsHeld < maxSessions; vIdx++)
+            {
+                var academy = venueAcademies[vIdx];
+                if (!usedCityIds.Add(academy.CityId)) continue; // At most one grand session per city per year
+                var venueCity = CityById(w, academy.CityId);
+                if (venueCity == null || !venueCity.Alive || venueCity.Realm == null || !venueCity.Realm.Alive) continue;
+                var realm = venueCity.Realm;
+                if (!presentByCity.TryGetValue(venueCity.Id, out var members) || members.Count < 2) continue;
+
+                // Sort physically present scholars by standing & reputation desc.
                 members.Sort((a, b) =>
                 {
                     int c = b.Standing.CompareTo(a.Standing);
@@ -1245,28 +1569,29 @@ namespace EmpireCraft.Core
                     return c != 0 ? c : a.PersonId.CompareTo(b.PersonId);
                 });
 
+                // Pick two scholars from DISTINCT schools who are BOTH physically present in this academy's city!
+                // Prefer: (1) a host academy scholar + a visiting cross-civ scholar, (2) any two distinct schools physically present.
                 AW3ScholarMembership first = null, second = null;
-                // Prefer same-city rivals; fall back to two schools within the same realm (held at capital).
-                for (int i = 0; i < members.Count && first == null; i++)
+                int bestPairScore = -1;
+                for (int i = 0; i < members.Count; i++)
                 {
                     for (int j = i + 1; j < members.Count; j++)
                     {
-                        if (string.Equals(members[i].SchoolId, members[j].SchoolId, StringComparison.Ordinal)) continue;
-                        if (members[i].ResidenceCityId == members[j].ResidenceCityId)
+                        var a = members[i];
+                        var b = members[j];
+                        if (string.Equals(a.SchoolId, b.SchoolId, StringComparison.Ordinal)) continue;
+                        if (a.ResidenceCityId != venueCity.Id || b.ResidenceCityId != venueCity.Id) continue;
+                        if (a.InTransit || b.InTransit) continue;
+                        int score = 0;
+                        if (string.Equals(a.SchoolId, academy.SchoolId, StringComparison.Ordinal) ||
+                            string.Equals(b.SchoolId, academy.SchoolId, StringComparison.Ordinal)) score += 20;
+                        if (AW3SchoolCatalog.SchoolCivCircle(a.SchoolId) != AW3SchoolCatalog.SchoolCivCircle(b.SchoolId)) score += 30;
+                        score += (int)a.Standing * 4 + (int)b.Standing * 4;
+                        if (score > bestPairScore)
                         {
-                            first = members[i]; second = members[j]; break;
-                        }
-                    }
-                }
-                if (first == null)
-                {
-                    first = members[0];
-                    for (int j = 1; j < members.Count; j++)
-                    {
-                        if (!string.Equals(members[j].SchoolId, first.SchoolId, StringComparison.Ordinal))
-                        {
-                            second = members[j];
-                            break;
+                            bestPairScore = score;
+                            first = a;
+                            second = b;
                         }
                     }
                 }
@@ -1274,10 +1599,12 @@ namespace EmpireCraft.Core
 
                 var p1 = PersonById(w, first.PersonId);
                 var p2 = PersonById(w, second.PersonId);
-                if (p1 == null || p2 == null) continue;
+                if (p1 == null || !p1.Alive || p2 == null || !p2.Alive) continue;
 
-                var venueCity = CityById(w, first.ResidenceCityId) ?? realm.Capital;
-                if (venueCity == null || !venueCity.Alive) continue;
+                // Check both speakers physically into the hosting academy for this session!
+                first.CurrentAcademyId = academy.AcademyId;
+                second.CurrentAcademyId = academy.AcademyId;
+                academy.LastLectureYear = w.Year;
 
                 string topicId = AW3SchoolRules.SelectDebateTopic(first.SchoolId, second.SchoolId, w.Year + realm.Id * 7 + first.PersonId);
                 string topicName = AW3DebateTopicId.DisplayName(topicId);
@@ -1286,6 +1613,13 @@ namespace EmpireCraft.Core
                 var def2 = AW3SchoolCatalog.FindSchool(second.SchoolId);
                 var led1 = GetOrCreateLedger(st, venueCity.Id, first.SchoolId);
                 var led2 = GetOrCreateLedger(st, venueCity.Id, second.SchoolId);
+
+                float levelMul = academy.Level >= 3 ? 1.45f : (academy.Level == 2 ? 1.22f : 1.0f);
+                bool crossCiv = def1 != null && def2 != null && def1.OriginCivCircle != def2.OriginCivCircle;
+                float sim = def1 != null && def2 != null ? AW3SchoolRules.PolicySimilarity(def1.Direction, def2.Direction) : 0.5f;
+                // Balanced ~50/50 split between Grand Academic Exchange (大交流/会讲) and Grand Academy Debate (大辩论)!
+                bool isGrandExchange = (crossCiv && ((w.Year + (int)academy.AcademyId + sessionsHeld) % 2 == 0)) ||
+                                       (!crossCiv && sim >= 0.72f && academy.Level >= 2 && (w.Year + (int)academy.AcademyId) % 2 == 0);
 
                 var prof1 = new AW3DebateSpeakerProfile(
                     p1.Id, first.SchoolId, first.Reputation,
@@ -1304,51 +1638,79 @@ namespace EmpireCraft.Core
 
                 double score1 = AW3SchoolRules.ScoreDebateSpeaker(prof1, topicId, led1, w.Chance(StreamDebate, p1.Id, w.Year));
                 double score2 = AW3SchoolRules.ScoreDebateSpeaker(prof2, topicId, led2, w.Chance(StreamDebate, p2.Id, w.Year + 13));
-                var outcome = AW3SchoolRules.ResolveDebateOutcome(score1, score2);
-
-                var d1 = AW3SchoolRules.DebateDeltas(outcome, true);
-                var d2 = AW3SchoolRules.DebateDeltas(outcome, false);
-                ApplyDebateDeltas(st, venueCity.Id, first, p1, d1, outcome == AW3DebateOutcome.NarrowFirstWin || outcome == AW3DebateOutcome.DecisiveFirstWin);
-                ApplyDebateDeltas(st, venueCity.Id, second, p2, d2, outcome == AW3DebateOutcome.NarrowSecondWin || outcome == AW3DebateOutcome.DecisiveSecondWin);
-
-                // Every inter-school debate strengthens mutual influence (especially cross-civilization debates!).
-                bool firstWonDebate = outcome == AW3DebateOutcome.NarrowFirstWin || outcome == AW3DebateOutcome.DecisiveFirstWin;
-                bool secondWonDebate = outcome == AW3DebateOutcome.NarrowSecondWin || outcome == AW3DebateOutcome.DecisiveSecondWin;
-                float gain12 = firstWonDebate ? 14f : (secondWonDebate ? 6f : 10f);
-                float gain21 = secondWonDebate ? 14f : (firstWonDebate ? 6f : 10f);
-                RecordSchoolInfluence(w, st, first.SchoolId, second.SchoolId, gain12, fromDebate: true, outcome: outcome,
-                    customContext: $"因于{venueCity.Name}论「{topicName}」");
-                RecordSchoolInfluence(w, st, second.SchoolId, first.SchoolId, gain21, fromDebate: true, outcome: outcome,
-                    customContext: $"因于{venueCity.Name}论「{topicName}」");
+                var outcome = isGrandExchange ? AW3DebateOutcome.Draw : AW3SchoolRules.ResolveDebateOutcome(score1, score2);
 
                 string s1Name = AW3SchoolCatalog.SchoolName(first.SchoolId);
                 string s2Name = AW3SchoolCatalog.SchoolName(second.SchoolId);
                 string p1Name = ScholarDisplayName(w, p1.Id);
                 string p2Name = ScholarDisplayName(w, p2.Id);
+                string tierRank = AW3SchoolCatalog.AcademyTierRankName(academy.Level);
+
                 string outcomeText;
-                float shift = Math.Abs(d1.schoolPrestige);
-                switch (outcome)
+                float shift;
+                if (isGrandExchange)
                 {
-                    case AW3DebateOutcome.DecisiveFirstWin:
-                        outcomeText = $"{s1Name}{p1Name}辞锋折服众人，大胜{s2Name}{p2Name}";
-                        break;
-                    case AW3DebateOutcome.NarrowFirstWin:
-                        outcomeText = $"{s1Name}{p1Name}略胜{s2Name}{p2Name}一筹";
-                        break;
-                    case AW3DebateOutcome.DecisiveSecondWin:
-                        outcomeText = $"{s2Name}{p2Name}力压群儒，大胜{s1Name}{p1Name}";
-                        shift = Math.Abs(d2.schoolPrestige);
-                        break;
-                    case AW3DebateOutcome.NarrowSecondWin:
-                        outcomeText = $"{s2Name}{p2Name}险胜{s1Name}{p1Name}";
-                        shift = Math.Abs(d2.schoolPrestige);
-                        break;
-                    default:
-                        outcomeText = $"{s1Name}{p1Name}与{s2Name}{p2Name}难分伯仲，各有所得";
-                        break;
+                    academy.ExchangesHosted++;
+                    academy.StudentTally += 18 * academy.Level;
+                    // Mutual uplift inside the academy!
+                    var mutualD = (0.045f * levelMul, 0.08f * levelMul, 0.11f * levelMul, 3.5f * levelMul, 2.2f * levelMul);
+                    ApplyDebateDeltas(st, venueCity.Id, first, p1, mutualD, won: false);
+                    ApplyDebateDeltas(st, venueCity.Id, second, p2, mutualD, won: false);
+                    p1.AddRenown(10);
+                    p2.AddRenown(10);
+                    float infGain = (crossCiv ? 18f : 13f) * levelMul;
+                    RecordSchoolInfluence(w, st, first.SchoolId, second.SchoolId, infGain, fromDebate: false, outcome: AW3DebateOutcome.Draw,
+                        customContext: $"于{academy.Name}（{tierRank}）面对面会讲「{topicName}」");
+                    RecordSchoolInfluence(w, st, second.SchoolId, first.SchoolId, infGain, fromDebate: false, outcome: AW3DebateOutcome.Draw,
+                        customContext: $"于{academy.Name}（{tierRank}）面对面会讲「{topicName}」");
+                    shift = mutualD.Item5;
+                    outcomeText = $"{s1Name}{p1Name}与{s2Name}{p2Name}齐聚讲堂会讲切磋，学理互鉴";
+                }
+                else
+                {
+                    academy.DebatesHosted++;
+                    academy.StudentTally += 14 * academy.Level;
+                    var d1 = AW3SchoolRules.DebateDeltas(outcome, true);
+                    var d2 = AW3SchoolRules.DebateDeltas(outcome, false);
+                    var sd1 = (d1.tradition * levelMul, d1.active * levelMul, d1.momentum * levelMul, d1.reputation * levelMul, d1.schoolPrestige * levelMul);
+                    var sd2 = (d2.tradition * levelMul, d2.active * levelMul, d2.momentum * levelMul, d2.reputation * levelMul, d2.schoolPrestige * levelMul);
+                    bool firstWon = outcome == AW3DebateOutcome.NarrowFirstWin || outcome == AW3DebateOutcome.DecisiveFirstWin;
+                    bool secondWon = outcome == AW3DebateOutcome.NarrowSecondWin || outcome == AW3DebateOutcome.DecisiveSecondWin;
+                    ApplyDebateDeltas(st, venueCity.Id, first, p1, sd1, firstWon);
+                    ApplyDebateDeltas(st, venueCity.Id, second, p2, sd2, secondWon);
+
+                    float gain12 = (firstWon ? 15f : (secondWon ? 7f : 11f)) * levelMul;
+                    float gain21 = (secondWon ? 15f : (firstWon ? 7f : 11f)) * levelMul;
+                    RecordSchoolInfluence(w, st, first.SchoolId, second.SchoolId, gain12, fromDebate: true, outcome: outcome,
+                        customContext: $"于{academy.Name}（{tierRank}）同堂论辩「{topicName}」");
+                    RecordSchoolInfluence(w, st, second.SchoolId, first.SchoolId, gain21, fromDebate: true, outcome: outcome,
+                        customContext: $"于{academy.Name}（{tierRank}）同堂论辩「{topicName}」");
+
+                    shift = Math.Abs(sd1.Item5);
+                    switch (outcome)
+                    {
+                        case AW3DebateOutcome.DecisiveFirstWin:
+                            outcomeText = $"{s1Name}{p1Name}辞锋折服众人，大胜{s2Name}{p2Name}";
+                            break;
+                        case AW3DebateOutcome.NarrowFirstWin:
+                            outcomeText = $"{s1Name}{p1Name}略胜{s2Name}{p2Name}一筹";
+                            break;
+                        case AW3DebateOutcome.DecisiveSecondWin:
+                            outcomeText = $"{s2Name}{p2Name}力压群儒，大胜{s1Name}{p1Name}";
+                            shift = Math.Abs(sd2.Item5);
+                            break;
+                        case AW3DebateOutcome.NarrowSecondWin:
+                            outcomeText = $"{s2Name}{p2Name}险胜{s1Name}{p1Name}";
+                            shift = Math.Abs(sd2.Item5);
+                            break;
+                        default:
+                            outcomeText = $"{s1Name}{p1Name}与{s2Name}{p2Name}难分伯仲，各有所得";
+                            break;
+                    }
                 }
 
-                string summary = $"于{venueCity.Name}论「{topicName}」：{outcomeText}。";
+                string kindLabel = isGrandExchange ? "学院大交流" : "学院大辩论";
+                string summary = $"于{academy.Name}（{tierRank}）论「{topicName}」：{outcomeText}。";
                 st.Debates.Add(new AW3SchoolDebateRecord
                 {
                     DebateId = w.AW3.TakeId(),
@@ -1357,6 +1719,11 @@ namespace EmpireCraft.Core
                     CityName = venueCity.Name,
                     RealmId = realm.Id,
                     RealmName = realm.Name,
+                    AcademyId = academy.AcademyId,
+                    AcademyName = academy.Name,
+                    AcademyLevel = academy.Level,
+                    IsGrandExchange = isGrandExchange,
+                    BothPresentVerified = true,
                     TopicId = topicId,
                     TopicName = topicName,
                     FirstSchoolId = first.SchoolId,
@@ -1373,12 +1740,12 @@ namespace EmpireCraft.Core
                 });
 
                 AW3ChronicleBridge.RecordRealmEvent(w, realm, PolityEventCategory.Culture,
-                    $"学派大辩论（{topicName}）：{outcomeText}（{venueCity.Name}）。",
-                    postToNews: outcome == AW3DebateOutcome.DecisiveFirstWin || outcome == AW3DebateOutcome.DecisiveSecondWin,
+                    $"{kindLabel}（{topicName}）：{outcomeText}（场地：{academy.Name}·{tierRank}，双方学者亲临在场）。",
+                    postToNews: isGrandExchange || outcome == AW3DebateOutcome.DecisiveFirstWin || outcome == AW3DebateOutcome.DecisiveSecondWin,
                     targetPersonId: score1 >= score2 ? p1.Id : p2.Id,
                     targetCityId: venueCity.Id);
 
-                debatesHeld++;
+                sessionsHeld++;
             }
         }
 
@@ -1405,123 +1772,55 @@ namespace EmpireCraft.Core
         {
             if (st.Schools.Count < 2) return;
 
-            // 1) Cross-realm & cross-civilization border/trade diffusion: neighboring cities and
-            //    allied/vassal capitals gently diffuse their strongest schools across frontiers!
-            var activeCities = new List<City>();
-            for (int rIdx = 0; rIdx < enabledRealms.Count; rIdx++)
+            // STRICT REAL-PRESENCE PRINCIPLE:
+            // Cross-school and cross-civilization academic exchanges only happen where REAL academies stand and
+            // REAL stationary scholars from different schools are physically present together!
+            var scholarsByCity = new Dictionary<int, List<AW3ScholarMembership>>();
+            foreach (var kv in st.Memberships)
             {
-                var r = enabledRealms[rIdx];
-                for (int cIdx = 0; cIdx < r.Cities.Count; cIdx++)
-                {
-                    var c = r.Cities[cIdx];
-                    if (c != null && c.Alive) activeCities.Add(c);
-                }
-            }
-            activeCities.Sort((a, b) => a.Id.CompareTo(b.Id));
-
-            // Identify strongest school per city once.
-            var topSchoolByCity = new Dictionary<int, (string schoolId, float inf)>();
-            for (int i = 0; i < activeCities.Count; i++)
-            {
-                var c = activeCities[i];
-                string bestId = null;
-                float bestInf = 0.14f;
-                for (int sIdx = 0; sIdx < AW3SchoolCatalog.Schools.Count; sIdx++)
-                {
-                    string sid = AW3SchoolCatalog.Schools[sIdx].Id;
-                    if (!st.CityLedgers.TryGetValue(AW3SchoolWorldState.LedgerKey(c.Id, sid), out var led)) continue;
-                    float comb = led.CombinedInfluence;
-                    if (comb > bestInf)
-                    {
-                        bestInf = comb;
-                        bestId = sid;
-                    }
-                }
-                if (!string.IsNullOrEmpty(bestId))
-                    topSchoolByCity[c.Id] = (bestId, bestInf);
+                var m = kv.Value;
+                if (m == null || !m.Active || m.InTransit) continue;
+                var p = PersonById(w, m.PersonId);
+                if (p == null || !p.Alive) continue;
+                if (m.ResidenceCityId < 0) continue;
+                if (!scholarsByCity.TryGetValue(m.ResidenceCityId, out var list))
+                    scholarsByCity[m.ResidenceCityId] = list = new List<AW3ScholarMembership>();
+                list.Add(m);
             }
 
-            // Diffuse from each city to its nearest 2 foreign-realm cities within contact range!
-            for (int i = 0; i < activeCities.Count; i++)
+            // 1) Co-presence of scholars inside cities that host real academies generates organic in-academy influence & exchange!
+            var seenCities = new HashSet<int>();
+            for (int i = 0; i < st.Academies.Count; i++)
             {
-                var src = activeCities[i];
-                if (!topSchoolByCity.TryGetValue(src.Id, out var srcTop)) continue;
-                var srcRealm = src.Realm;
-                if (srcRealm == null || !srcRealm.Alive) continue;
+                var acad = st.Academies[i];
+                if (acad == null || !seenCities.Add(acad.CityId)) continue;
+                var city = CityById(w, acad.CityId);
+                if (city == null || !city.Alive) continue;
+                if (!scholarsByCity.TryGetValue(city.Id, out var crowd) || crowd.Count < 2) continue;
 
-                var neighbors = new List<(City city, float dist, bool alliedOrVassal)>();
-                for (int j = 0; j < activeCities.Count; j++)
-                {
-                    if (i == j) continue;
-                    var dst = activeCities[j];
-                    var dstRealm = dst.Realm;
-                    if (dstRealm == null || !dstRealm.Alive || dstRealm.Id == srcRealm.Id) continue;
-                    float dist = w.Distance(src.Tile, dst.Tile);
-                    var srcSuz = ResolveSuzerainRealm(srcRealm);
-                    var dstSuz = ResolveSuzerainRealm(dstRealm);
-                    bool diplomaticLink = (srcRealm.Alliance != null && srcRealm.Alliance == dstRealm.Alliance) ||
-                                          srcSuz == dstRealm || dstSuz == srcRealm;
-                    if (!diplomaticLink && dist > 36f) continue;
-                    neighbors.Add((dst, dist, diplomaticLink));
-                }
-                neighbors.Sort((a, b) =>
-                {
-                    int c = b.alliedOrVassal.CompareTo(a.alliedOrVassal);
-                    if (c != 0) return c;
-                    c = a.dist.CompareTo(b.dist);
-                    return c != 0 ? c : a.city.Id.CompareTo(b.city.Id);
-                });
+                var distinctSchools = new List<string>();
+                for (int k = 0; k < crowd.Count; k++)
+                    if (!distinctSchools.Contains(crowd[k].SchoolId)) distinctSchools.Add(crowd[k].SchoolId);
+                if (distinctSchools.Count < 2) continue;
+                distinctSchools.Sort(StringComparer.Ordinal);
 
-                int diffused = 0;
-                for (int k = 0; k < neighbors.Count && diffused < 2; k++)
+                float levelMul = acad.Level >= 3 ? 1.40f : (acad.Level == 2 ? 1.18f : 1.0f);
+                int cap = Math.Min(4, distinctSchools.Count);
+                for (int a = 0; a < cap; a++)
                 {
-                    var nb = neighbors[k];
-                    float rate = nb.alliedOrVassal ? 0.085f : Math.Max(0.025f, 0.075f * (1f - nb.dist / 42f));
-                    var dstLed = GetOrCreateLedger(st, nb.city.Id, srcTop.schoolId);
-                    dstLed.Tradition = AW3SchoolRules.Clamp01(dstLed.Tradition + rate * 0.45f * srcTop.inf);
-                    dstLed.ActivePresence = AW3SchoolRules.Clamp01(dstLed.ActivePresence + rate * 0.90f * srcTop.inf);
-                    dstLed.Momentum = AW3SchoolRules.Clamp01(dstLed.Momentum + rate * 0.65f * srcTop.inf);
-                    dstLed.FollowerEstimate = Math.Max(dstLed.FollowerEstimate, 15 + (int)(rate * 220f));
-
-                    // Record mutual influence when two distinct schools meet across cities/civilizations!
-                    if (topSchoolByCity.TryGetValue(nb.city.Id, out var dstTop) &&
-                        !string.Equals(dstTop.schoolId, srcTop.schoolId, StringComparison.Ordinal))
+                    for (int b = a + 1; b < cap; b++)
                     {
-                        bool crossCiv = AW3SchoolCatalog.SchoolCivCircle(srcTop.schoolId) !=
-                                        AW3SchoolCatalog.SchoolCivCircle(dstTop.schoolId);
-                        float delta = (nb.alliedOrVassal ? 6.5f : 4.0f) * (crossCiv ? 1.25f : 0.85f);
-                        string ctx = crossCiv ? "经由跨文明商路与边邑交汇" : "经由列国文教交流";
-                        RecordSchoolInfluence(w, st, srcTop.schoolId, dstTop.schoolId, delta, fromDebate: false, outcome: null, customContext: ctx);
-                    }
-                    diffused++;
-                }
-            }
-
-            // 2) Co-presence inside the same city also breeds cross-school mutual influence!
-            for (int i = 0; i < activeCities.Count; i++)
-            {
-                var city = activeCities[i];
-                var present = new List<(string sid, float inf)>();
-                for (int sIdx = 0; sIdx < AW3SchoolCatalog.Schools.Count; sIdx++)
-                {
-                    string sid = AW3SchoolCatalog.Schools[sIdx].Id;
-                    if (!st.CityLedgers.TryGetValue(AW3SchoolWorldState.LedgerKey(city.Id, sid), out var led)) continue;
-                    if (led.CombinedInfluence >= 0.10f) present.Add((sid, led.CombinedInfluence));
-                }
-                if (present.Count < 2) continue;
-                present.Sort((a, b) => b.inf.CompareTo(a.inf) != 0 ? b.inf.CompareTo(a.inf) : string.CompareOrdinal(a.sid, b.sid));
-                int topCount = Math.Min(3, present.Count);
-                for (int a = 0; a < topCount; a++)
-                {
-                    for (int b = a + 1; b < topCount; b++)
-                    {
-                        RecordSchoolInfluence(w, st, present[a].sid, present[b].sid, 3.2f, false, null, $"于{city.Name}同城讲学交融");
-                        RecordSchoolInfluence(w, st, present[b].sid, present[a].sid, 2.4f, false, null, $"于{city.Name}同城讲学交融");
+                        bool crossCiv = AW3SchoolCatalog.SchoolCivCircle(distinctSchools[a]) !=
+                                        AW3SchoolCatalog.SchoolCivCircle(distinctSchools[b]);
+                        float gain = (crossCiv ? 6.2f : 3.8f) * levelMul;
+                        string ctx = $"于{acad.Name}同院切磋交流";
+                        RecordSchoolInfluence(w, st, distinctSchools[a], distinctSchools[b], gain, false, null, ctx);
+                        RecordSchoolInfluence(w, st, distinctSchools[b], distinctSchools[a], gain * 0.85f, false, null, ctx);
                     }
                 }
             }
 
-            // 3) Gentle annual decay + Syncretism prestige synergy on existing influence edges.
+            // 2) Gentle annual decay + Syncretism prestige synergy on existing influence edges.
             var edgeKeys = new List<string>(st.InfluenceEdges.Keys);
             edgeKeys.Sort(StringComparer.Ordinal);
             for (int i = 0; i < edgeKeys.Count; i++)
@@ -1982,6 +2281,23 @@ namespace EmpireCraft.Core
                     else i++;
                 }
             }
+
+            int inactiveJourneys = 0;
+            for (int i = 0; i < st.Journeys.Count; i++)
+                if (!st.Journeys[i].Active) inactiveJourneys++;
+            if (inactiveJourneys > AW3SchoolWorldState.MaxPersistedHistoricalJourneys)
+            {
+                int toDrop = inactiveJourneys - AW3SchoolWorldState.MaxPersistedHistoricalJourneys;
+                for (int i = 0; i < st.Journeys.Count && toDrop > 0; )
+                {
+                    if (!st.Journeys[i].Active)
+                    {
+                        st.Journeys.RemoveAt(i);
+                        toDrop--;
+                    }
+                    else i++;
+                }
+            }
         }
 
         // ---------- Helpers ----------
@@ -2025,8 +2341,48 @@ namespace EmpireCraft.Core
             return "";
         }
 
+        static string ResolveCityArchitectureFamily(City city, Realm realm)
+        {
+            if (city?.Culture != null && !string.IsNullOrWhiteSpace(city.Culture.Family))
+                return city.Culture.Family;
+            string fam = AW3FeatureGate.ResolveCultureFamily(realm);
+            return string.IsNullOrWhiteSpace(fam) ? "Huaxia" : fam;
+        }
+
+        static AW3AcademyRecord FindAcademyById(AW3SchoolWorldState st, long academyId)
+        {
+            if (st == null || academyId < 0) return null;
+            for (int i = 0; i < st.Academies.Count; i++)
+                if (st.Academies[i].AcademyId == academyId) return st.Academies[i];
+            return null;
+        }
+
+        static AW3AcademyRecord FindCityAcademyForSchool(AW3SchoolWorldState st, int cityId, string schoolId)
+        {
+            if (st == null || cityId < 0) return null;
+            for (int i = 0; i < st.Academies.Count; i++)
+                if (st.Academies[i].CityId == cityId && string.Equals(st.Academies[i].SchoolId, schoolId, StringComparison.Ordinal))
+                    return st.Academies[i];
+            return null;
+        }
+
+        static int CountCityAllPresentScholars(EmpireWorld w, AW3SchoolWorldState st, int cityId)
+        {
+            int c = 0;
+            foreach (var kv in st.Memberships)
+            {
+                var m = kv.Value;
+                if (!m.Active || m.InTransit || m.ResidenceCityId != cityId) continue;
+                var p = PersonById(w, m.PersonId);
+                if (p != null && p.Alive) c++;
+            }
+            return c;
+        }
+
         static void EnsureOrUpgradeAcademy(EmpireWorld w, AW3SchoolWorldState st, string schoolId, City city, Realm realm)
         {
+            string fam = ResolveCityArchitectureFamily(city, realm);
+            AW3CivCircle civ = AW3FeatureGate.ResolveRealmCivCircle(realm);
             for (int i = 0; i < st.Academies.Count; i++)
             {
                 var existing = st.Academies[i];
@@ -2034,19 +2390,25 @@ namespace EmpireCraft.Core
                 {
                     existing.Level = Math.Min(3, existing.Level + 1);
                     existing.RealmId = realm.Id;
-                    existing.StudentTally += 30;
+                    existing.CivCircle = civ;
+                    existing.ArchitectureFamily = fam;
+                    existing.TierTitle = AW3SchoolCatalog.AcademyTierTitle(fam, civ, existing.Level);
+                    existing.Name = city.Name + existing.TierTitle;
+                    existing.StudentTally += 30 * existing.Level;
                     return;
                 }
             }
-            var def = AW3SchoolCatalog.FindSchool(schoolId);
-            string title = def != null ? def.AcademyTitle : "书院";
+            string tierTitle = AW3SchoolCatalog.AcademyTierTitle(fam, civ, 1);
             st.Academies.Add(new AW3AcademyRecord
             {
                 AcademyId = w.AW3.TakeId(),
                 SchoolId = schoolId,
                 CityId = city.Id,
                 RealmId = realm.Id,
-                Name = city.Name + title,
+                Name = city.Name + tierTitle,
+                CivCircle = civ,
+                ArchitectureFamily = fam,
+                TierTitle = tierTitle,
                 FoundedMonth = w.Month,
                 Level = 1,
                 ScholarCount = 1,
@@ -2094,7 +2456,7 @@ namespace EmpireCraft.Core
             foreach (var kv in st.Memberships)
             {
                 var m = kv.Value;
-                if (!m.Active || m.ResidenceCityId != cityId || !string.Equals(m.SchoolId, schoolId, StringComparison.Ordinal)) continue;
+                if (!m.Active || m.InTransit || m.ResidenceCityId != cityId || !string.Equals(m.SchoolId, schoolId, StringComparison.Ordinal)) continue;
                 var p = PersonById(w, m.PersonId);
                 if (p != null && p.Alive) c++;
             }
@@ -2107,7 +2469,7 @@ namespace EmpireCraft.Core
             foreach (var kv in st.Memberships)
             {
                 var m = kv.Value;
-                if (!m.Active || m.ResidenceCityId != cityId || string.Equals(m.SchoolId, schoolId, StringComparison.Ordinal)) continue;
+                if (!m.Active || m.InTransit || m.ResidenceCityId != cityId || string.Equals(m.SchoolId, schoolId, StringComparison.Ordinal)) continue;
                 var p = PersonById(w, m.PersonId);
                 if (p != null && p.Alive) c++;
             }

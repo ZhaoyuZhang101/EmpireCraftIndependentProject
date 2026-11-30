@@ -1,3 +1,4 @@
+using EmpireCraft.Core;
 using Orbis.Planet;
 using UnityEngine;
 
@@ -23,6 +24,9 @@ namespace Orbis.Flat
         public HanTownVillager[] Actors { get; private set; }
         public bool InDetail { get; private set; }
         readonly Plot[] plots;
+        readonly Plot academyPlot;
+        TownArchitecture.AcademyStyle academyStyle;
+        int academyLevel;
         readonly float tilesPerMetre;
         readonly TownMapRoad[] streets;
         Transform people;
@@ -55,6 +59,14 @@ namespace Orbis.Flat
                 var location = site.Offset(lot.Position);
                 var up = PlanetCoordinateSystem.SurfaceNormal(location);
                 plots[i] = new Plot { Root = holder, Location = location, Radial = new Vector3((float)up.X, (float)up.Y, (float)up.Z) };
+            }
+            if (!site.Village)
+            {
+                var acadHolder = Child(Root, "文明学院");
+                var acadLoc = site.Offset(new Vector2(5.4f, 10.6f));
+                var acadUp = PlanetCoordinateSystem.SurfaceNormal(acadLoc);
+                academyPlot = new Plot { Root = acadHolder, Location = acadLoc, Radial = new Vector3((float)acadUp.X, (float)acadUp.Y, (float)acadUp.Z) };
+                acadHolder.gameObject.SetActive(false);
             }
         }
 
@@ -166,6 +178,7 @@ namespace Orbis.Flat
                 if (detailed && i == Town.Completed)
                     shadows.Draw(ref plot.ScaffoldShadow, plot.Scaffold, plot.Radial, 1, 1);
             }
+            RefreshAcademyPlot(nav, detailed, regionalScale, shadows);
             if (detailed && worksite == null) worksite = new TownWorksiteView(Root, Town);
             worksite?.SetVisible(detailed);
             if (!detailed) return;
@@ -180,6 +193,48 @@ namespace Orbis.Flat
                     actor.transform.rotation *= Quaternion.Euler(0, Mathf.Atan2(person.Facing.x, person.Facing.y) * Mathf.Rad2Deg, 0);
                 actor.SetMotion(running && person.Walking ? 1f : 0f, running && person.Working);
             }
+        }
+
+        void RefreshAcademyPlot(FlatScrollNavigator nav, bool detailed, float regionalScale, TownBuildingShadows shadows)
+        {
+            if (academyPlot == null) return;
+            var empire = EmpireWorld.Current;
+            var acad = empire != null ? AW3SchoolAdapter.GetCityPrimaryAcademy(empire, Site.Key) : null;
+            if (acad == null)
+            {
+                Show(academyPlot.Root.gameObject, false);
+                return;
+            }
+            if (!Place(academyPlot.Root, nav, academyPlot.Location, Site.Scale)) return;
+            var style = TownArchitecture.ResolveAcademyStyle(acad.ArchitectureFamily, acad.CivCircle);
+            int level = Mathf.Clamp(acad.Level, 1, TownArchitecture.AcademyTierCount);
+            if (academyStyle != style || academyLevel != level)
+            {
+                if (academyPlot.Compact) { Object.Destroy(academyPlot.Compact); academyPlot.Compact = null; }
+                if (academyPlot.Detailed) { Object.Destroy(academyPlot.Detailed); academyPlot.Detailed = null; }
+                academyStyle = style;
+                academyLevel = level;
+                academyPlot.LastScale = -1;
+            }
+            if (!detailed && !academyPlot.Compact)
+            {
+                academyPlot.Compact = TownArchitecture.Academy(academyPlot.Root, style, level, true);
+                TownArchitecture.SetBuildProgress(academyPlot.Compact, 1f, academyPlot.Radial);
+                academyPlot.LastScale = -1;
+            }
+            if (detailed && !academyPlot.Detailed)
+            {
+                academyPlot.Detailed = TownArchitecture.Academy(academyPlot.Root, style, level, false);
+                TownArchitecture.SetBuildProgress(academyPlot.Detailed, 1f, academyPlot.Radial);
+            }
+            Show(academyPlot.Compact, !detailed);
+            Show(academyPlot.Detailed, detailed);
+            if (academyPlot.LastScale != regionalScale)
+            {
+                if (academyPlot.Compact) academyPlot.Compact.transform.localScale = Vector3.one * regionalScale;
+                academyPlot.LastScale = regionalScale;
+            }
+            shadows.Draw(ref academyPlot.BuildingShadow, detailed ? academyPlot.Detailed : academyPlot.Compact, academyPlot.Radial, 1f, 1f);
         }
 
         static void Show(GameObject obj, bool visible)

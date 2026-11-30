@@ -486,33 +486,36 @@ namespace EmpireCraft.UI
                 : T("前往「传承谱系树」浏览他国文明学派，并可主动诏令本国采纳外邦学派。")));
             Arc.GridAdd(grid, crossCard);
 
-            // Card 4: Academies & Latest Pulse
-            var acadCard = Arc.InfoCard(T("书院学舍与传道动态"), "place_city", Arc.Badge(academies.Count + T(" 处"), "c"));
+            // Card 4: Academies & Latest Pulse (Tiered Multi-Civ Academies + Real-Presence Debates/Exchanges)
+            var acadCard = Arc.InfoCard(T("各文明等级学院与传道动态"), "place_city", Arc.Badge(academies.Count + T(" 院"), "c"));
             var al = Arc.ListBlock();
             foreach (var a in academies.Take(4))
             {
                 var city = a.CityId >= 0 && a.CityId < w.Cities.Count ? w.Cities[a.CityId] : null;
                 int tile = city != null ? city.Tile : -1;
-                string sShort = T(AW3SchoolCatalog.SchoolShortName(a.SchoolId));
-                Arc.ListRow(al, T(a.Name), Arc.Badge(sShort + " · Lv." + a.Level, "c"),
-                    T($"{a.StudentTally} 生徒"), null, SchoolColor(a.SchoolId), null,
+                string tierRank = AW3SchoolCatalog.AcademyTierRankName(a.Level);
+                string civShort = AW3SchoolCatalog.CivCircleShortName(a.CivCircle);
+                int presentCnt = AW3SchoolAdapter.GetAcademyPresentScholars(w, a.AcademyId).Count;
+                Arc.ListRow(al, T(a.Name), Arc.Badge(T($"{civShort}·{tierRank}"), a.Level >= 3 ? "y" : (a.Level == 2 ? "g" : "c")),
+                    T($"在场{presentCnt}儒 · {a.StudentTally}生"), null, SchoolColor(a.SchoolId), null,
                     tile >= 0 && onFocusTile != null ? (Action)(() => onFocusTile(tile)) : null);
             }
             foreach (var d in debates.Take(2))
             {
                 long did = d.DebateId;
-                bool crossD = AW3SchoolCatalog.SchoolCivCircle(d.FirstSchoolId) != AW3SchoolCatalog.SchoolCivCircle(d.SecondSchoolId);
-                string tag = crossD ? T("跨文明辩") : T("第" + YearOf(w, d.Month) + "年");
-                Arc.ListRow(al, T($"{d.TopicName} · {AW3SchoolCatalog.SchoolShortName(d.FirstSchoolId)} vs {AW3SchoolCatalog.SchoolShortName(d.SecondSchoolId)}"),
-                    Arc.Badge(tag, crossD ? "y" : "o"), T(d.CityName), null, null, null,
+                string tag = d.IsGrandExchange ? T("学院大交流") : T("学院大辩论");
+                string venue = !string.IsNullOrEmpty(d.AcademyName) ? d.AcademyName : d.CityName;
+                Arc.ListRow(al, T($"{d.TopicName} · {AW3SchoolCatalog.SchoolShortName(d.FirstSchoolId)} × {AW3SchoolCatalog.SchoolShortName(d.SecondSchoolId)}"),
+                    Arc.Badge(tag, d.IsGrandExchange ? "g" : "y"), T(venue), null, null, null,
                     () => { selectedDebateId = did; Show(3); });
             }
-            if (al.childCount == 0) Arc.ListRow(al, T("尚无建成书院或辩论动态"), null, "—");
+            if (al.childCount == 0) Arc.ListRow(al, T("尚无建成学院或会讲动态"), null, "—");
             acadCard.Add(al);
             int totalStudents = academies.Sum(a => a.StudentTally);
+            int activeTravelCnt = AW3SchoolAdapter.GetActiveJourneys(w, activeRealmId).Count;
             acadCard.Add(Arc.Verdict(academies.Count == 0
-                ? T("待先贤开坛设馆后，各文明城邑将兴办书院精舍。")
-                : T($"共 {academies.Count} 处学宫育才（诸生约 {totalStudents} 人）；点书院跳转城池，点辩论复盘。")));
+                ? T("待先贤开坛设馆后，各文明城邑将兴办一至三阶学院。")
+                : T($"共 {academies.Count} 座学院（诸生约 {totalStudents} 人，在途游学 {activeTravelCnt} 队）；所有大辩论与大交流均在学院内双方亲临进行。")));
             Arc.GridAdd(grid, acadCard);
 
             contentHost.Add(grid);
@@ -1016,14 +1019,45 @@ namespace EmpireCraft.UI
             var allGuests = AW3SchoolAdapter.GetGuestMinisters(w, activeRealmId, activeOnly: false);
             var activeGuests = allGuests.Where(g => g.Active).ToList();
             var pastGuests = allGuests.Where(g => !g.Active).ToList();
+            var recentJourneys = AW3SchoolAdapter.GetRecentJourneys(w, activeRealmId, limit: 12);
+            int activeJourneyCount = recentJourneys.Count(j => j.Active);
             int totalRenewals = allGuests.Sum(g => g.Renewals);
-            int hostCount = allGuests.Select(g => g.HostRealmId).Distinct().Count();
 
             contentHost.Add(Arc.KpiRow(
-                (T("在任客卿"), activeGuests.Count + T(" 人"), "g", true),
+                (T("在途游学"), activeJourneyCount + T(" 队"), activeJourneyCount > 0 ? "c" : "m", true),
+                (T("在任客卿"), activeGuests.Count + T(" 人"), "g", false),
                 (T("历聘总计"), allGuests.Count + T(" 人次"), "y", false),
-                (T("获准续任"), totalRenewals + T(" 次"), "c", false),
-                (T("礼聘诸侯"), hostCount + T(" 国"), null, false)));
+                (T("获准续任"), totalRenewals + T(" 次"), null, false)));
+
+            // Full-width Card: Active Scholar Travel & Dedicated Transport (游学交通与在途队伍)
+            var journeyCard = Arc.InfoCard(T("游学交通与在途队伍"), "place_city",
+                Arc.Badge(T($"在途 {activeJourneyCount} · 近期 {recentJourneys.Count}"), activeJourneyCount > 0 ? "c" : "m"));
+            var jl = Arc.ListBlock();
+            if (recentJourneys.Count == 0)
+            {
+                Arc.ListRow(jl, T("当前尚无游学行程；学者将乘轺车、驼队或舟楫奔赴各文明学院论道会讲"), null, "—");
+            }
+            else
+            {
+                foreach (var j in recentJourneys.Take(6))
+                {
+                    int pid = j.PersonId;
+                    string transport = AW3SchoolCatalog.TransportModeName(j.TransportMode);
+                    string purpose = AW3SchoolCatalog.TravelPurposeName(j.Purpose);
+                    int remMonths = Math.Max(0, j.ArrivalMonth - w.Month);
+                    string statusText = j.Active
+                        ? T($"{purpose} · 余 {remMonths} 月")
+                        : T($"已抵 {j.TargetAcademyName}");
+                    Arc.ListRow(jl,
+                        T($"{j.PersonName}（{j.FromCityName} → {j.TargetAcademyName}）"),
+                        Arc.Badge(T(transport), j.Active ? "y" : "m"),
+                        statusText, null, SchoolColor(j.SchoolId), null,
+                        onOpenPerson != null ? (Action)(() => onOpenPerson(pid)) : null);
+                }
+            }
+            journeyCard.Add(jl);
+            journeyCard.Add(Arc.Verdict(T("学者须经实际车马、驼队或航船交通抵院入驻后，方能与驻院诸儒展开面对面的大辩论与大交流。")));
+            contentHost.Add(journeyCard);
 
             var grid = Arc.Grid(2);
 
@@ -1128,24 +1162,26 @@ namespace EmpireCraft.UI
                 ? allDebates
                 : allDebates.Where(d => string.Equals(d.TopicId, debateTopicFilter, StringComparison.Ordinal)).ToList();
 
+            int exchangeCount = filtered.Count(d => d.IsGrandExchange);
             int crossCivDebates = filtered.Count(d => AW3SchoolCatalog.SchoolCivCircle(d.FirstSchoolId) != AW3SchoolCatalog.SchoolCivCircle(d.SecondSchoolId));
             string hotTopic = topTopics.Count > 0 ? AW3DebateTopicId.DisplayName(topTopics[0]) : "—";
             string topWinSchool = FindTopDebateSchool(filtered);
 
             contentHost.Add(Arc.KpiRow(
-                (T("辩论场次"), filtered.Count + T(" 场"), "y", true),
-                (T("跨文明辩"), crossCivDebates + T(" 场"), crossCivDebates > 0 ? "g" : "m", false),
-                (T("最热议题"), T(hotTopic), "c", false),
+                (T("学院场次"), filtered.Count + T(" 场"), "y", true),
+                (T("学院大交流"), exchangeCount + T(" 场"), exchangeCount > 0 ? "g" : "m", false),
+                (T("跨文明交锋"), crossCivDebates + T(" 场"), crossCivDebates > 0 ? "c" : "m", false),
                 (T("常胜学派"), T(topWinSchool), "o", false)));
 
             var grid = Arc.Grid(2);
 
             var featured = filtered.FirstOrDefault(d => d.DebateId == selectedDebateId) ?? filtered.FirstOrDefault();
-            var featCard = Arc.InfoCard(T("焦点辩论复盘"), "TabWarfare",
-                featured != null ? Arc.Badge(T(featured.TopicName), "c") : Arc.Badge(T("暂无"), "m"));
+            string featKind = featured != null ? (featured.IsGrandExchange ? "学院大交流" : "学院大辩论") : "暂无";
+            var featCard = Arc.InfoCard(T("焦点辩论与会讲复盘"), "TabWarfare",
+                featured != null ? Arc.Badge(T($"{featKind} · {featured.TopicName}"), featured.IsGrandExchange ? "g" : "c") : Arc.Badge(T("暂无"), "m"));
             if (featured == null)
             {
-                featCard.Add(Arc.Verdict(T("尚无学派辩论记录；当两家以上学派汇聚同城或同国时将展开大辩论。"), "m"));
+                featCard.Add(Arc.Verdict(T("尚无学院辩论或会讲记录；须有两家以上学派学者真实齐聚同一座学院后方能召开。"), "m"));
             }
             else
             {
@@ -1158,9 +1194,13 @@ namespace EmpireCraft.UI
                     featured.FirstScore.ToString("0.0"), featured.SecondScore.ToString("0.0"), c1, c2));
 
                 var fl = Arc.ListBlock();
-                Arc.ListRow(fl, T("辩论时间与地点"), Arc.Badge(T("第 " + YearOf(w, featured.Month) + " 年"), "y"), T($"{featured.RealmName} · {featured.CityName}"));
-                Arc.ListRow(fl, T("论战议题"), null, T(featured.TopicName));
-                Arc.ListRow(fl, T("辩论赛果"), Arc.Badge(T(OutcomeLabel(featured.Outcome)), OutcomeTone(featured.Outcome)),
+                string venueDisplay = !string.IsNullOrEmpty(featured.AcademyName)
+                    ? $"{featured.AcademyName}·{AW3SchoolCatalog.AcademyTierRankName(featured.AcademyLevel)}"
+                    : featured.CityName;
+                Arc.ListRow(fl, T("举办学院与在场"), Arc.Badge(T(featured.BothPresentVerified ? "双方亲临在场" : "城邑讲堂"), "g"), null);
+                Arc.ListRow(fl, T("学院场地"), Arc.Badge(T(AW3SchoolCatalog.AcademyTierRankName(featured.AcademyLevel)), featured.AcademyLevel >= 3 ? "y" : "c"), T(!string.IsNullOrEmpty(featured.AcademyName) ? featured.AcademyName : featured.CityName));
+                Arc.ListRow(fl, T("时间与国度"), Arc.Badge(T("第 " + YearOf(w, featured.Month) + " 年"), "y"), T($"{featured.RealmName} · {featured.CityName}"));
+                Arc.ListRow(fl, T("议题与赛果"), Arc.Badge(T(featured.IsGrandExchange ? "会讲互鉴" : OutcomeLabel(featured.Outcome)), featured.IsGrandExchange ? "g" : OutcomeTone(featured.Outcome)),
                     T($"声望变动 ±{featured.PrestigeShift:0.0}"));
                 Arc.ListRow(fl, T("正方主辩"), Arc.Badge(s1, "c"), featured.FirstSpeakerName, null, c1, null,
                     featured.FirstSpeakerId >= 0 && onOpenPerson != null ? (Action)(() => onOpenPerson(featured.FirstSpeakerId)) : null);
@@ -1171,11 +1211,11 @@ namespace EmpireCraft.UI
             }
             Arc.GridAdd(grid, featCard);
 
-            var logCard = Arc.InfoCard(T("辩论编年录"), "iconHistory", Arc.Badge(filtered.Count + T(" 录"), "o"));
+            var logCard = Arc.InfoCard(T("学院辩论与大交流编年录"), "iconHistory", Arc.Badge(filtered.Count + T(" 录"), "o"));
             var dl = Arc.ListBlock();
             if (filtered.Count == 0)
             {
-                Arc.ListRow(dl, T("暂无符合筛选的辩论"), null, "—");
+                Arc.ListRow(dl, T("暂无符合筛选的记录"), null, "—");
             }
             else
             {
@@ -1183,11 +1223,13 @@ namespace EmpireCraft.UI
                 {
                     long did = d.DebateId;
                     bool isSel = featured != null && d.DebateId == featured.DebateId;
-                    bool crossD = AW3SchoolCatalog.SchoolCivCircle(d.FirstSchoolId) != AW3SchoolCatalog.SchoolCivCircle(d.SecondSchoolId);
-                    string pair = T($"{AW3SchoolCatalog.SchoolShortName(d.FirstSchoolId)}·{d.FirstSpeakerName} vs {AW3SchoolCatalog.SchoolShortName(d.SecondSchoolId)}·{d.SecondSpeakerName}");
-                    string right = T($"第 {YearOf(w, d.Month)} 年 · {d.CityName}");
-                    string bText = crossD ? T("跨文明·" + d.TopicName) : T(d.TopicName);
-                    Arc.ListRow(dl, pair, Arc.Badge(bText, isSel || crossD ? "y" : "c"), right,
+                    string s1Short = AW3SchoolCatalog.SchoolShortName(d.FirstSchoolId);
+                    string s2Short = AW3SchoolCatalog.SchoolShortName(d.SecondSchoolId);
+                    string pair = T($"{s1Short} × {s2Short}");
+                    string venueName = !string.IsNullOrEmpty(d.AcademyName) ? d.AcademyName : d.CityName;
+                    string right = T($"第{YearOf(w, d.Month)}年 · {venueName}");
+                    string bText = d.IsGrandExchange ? T("大交流·" + d.TopicName) : T("大辩论·" + d.TopicName);
+                    Arc.ListRow(dl, pair, Arc.Badge(bText, d.IsGrandExchange ? "g" : (isSel ? "y" : "o")), right,
                         null, null, isSel ? "y" : null,
                         () => { selectedDebateId = did; Refresh(); });
                 }

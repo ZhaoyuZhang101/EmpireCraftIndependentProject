@@ -554,6 +554,97 @@ namespace EmpireCraft.Core
             return null;
         }
 
+        // Authentic Lv.1 / Lv.2 / Lv.3 academy architectural tier names for every civilization culture style.
+        public static string AcademyTierTitle(string architectureFamily, AW3CivCircle civ, int level)
+        {
+            int tier = Math.Max(1, Math.Min(3, level));
+            string fam = (architectureFamily ?? "").Trim();
+            if (fam.StartsWith("Culture_", StringComparison.OrdinalIgnoreCase))
+                fam = fam.Substring("Culture_".Length);
+
+            switch (fam.ToLowerInvariant())
+            {
+                case "huaxia": case "china": case "shanhai": case "aosong": case "华夏": case "華夏":
+                    return tier == 1 ? "精舍乡塾" : tier == 2 ? "州府书院" : "皇家太学";
+                case "japan": case "日本":
+                    return tier == 1 ? "寺子私塾" : tier == 2 ? "藩校讲堂" : "大学寮学问所";
+                case "xizang": case "tibet": case "青藏":
+                    return tier == 1 ? "经堂学舍" : tier == 2 ? "扎仓辩经院" : "大寺显密学院";
+                case "manzhou": case "nvzhen": case "jurchen": case "女真":
+                    return tier == 1 ? "八旗义学" : tier == 2 ? "旗学讲堂" : "国子大书院";
+                case "roma": case "罗马": case "羅馬":
+                    return tier == 1 ? "柱廊学舍" : tier == 2 ? "吕克昂博学院" : "缪斯大图书馆";
+                case "frankish": case "germanic": case "western": case "emperor": case "elffancy":
+                case "法兰克": case "日耳曼": case "剑与魔法": case "帝皇": case "精灵幻想":
+                    return tier == 1 ? "修院经堂" : tier == 2 ? "博雅学院" : "皇家大学堂";
+                case "slavonic": case "斯拉夫":
+                    return tier == 1 ? "木构经舍" : tier == 2 ? "金顶神学院" : "帝国大科学院";
+                case "viking": case "维京":
+                    return tier == 1 ? "符文诗厅" : tier == 2 ? "律法长屋院" : "圣木智慧大厅";
+                case "arab": case "arabic": case "persepolis": case "persia": case "kosher":
+                case "阿拉伯": case "波斯": case "犹太":
+                    return tier == 1 ? "库塔布学塾" : tier == 2 ? "四拱经学院" : "智慧宫大书院";
+                case "egypt": case "埃及":
+                    return tier == 1 ? "书吏学堂" : tier == 2 ? "生命之屋" : "双碑神庙书库";
+                case "india": case "印度":
+                    return tier == 1 ? "森林精舍" : tier == 2 ? "僧伽蓝书院" : "那烂陀大寺学院";
+                case "youmu": case "wintercamp": case "nomad": case "nomad_winter": case "yurt": case "游牧":
+                    return tier == 1 ? "穹庐帐塾" : tier == 2 ? "汗廷大帐书院" : "金顶万邦讲坛";
+                case "aztec": case "阿兹特克":
+                    return tier == 1 ? "祭司学舍" : tier == 2 ? "卡尔梅卡克院" : "太阳观星大学院";
+                case "swahili": case "bantu": case "zulu": case "斯瓦希里": case "班图": case "祖鲁":
+                    return tier == 1 ? "泥砖经舍" : tier == 2 ? "桑科雷学院" : "廷巴克图大书院";
+                case "ojibwe": case "woodland": case "奥吉布瓦":
+                    return tier == 1 ? "桦皮学堂" : tier == 2 ? "图腾议事书舍" : "联盟智慧圣堂";
+            }
+
+            switch (civ)
+            {
+                case AW3CivCircle.Western: return tier == 1 ? "柱廊学舍" : tier == 2 ? "博雅学院" : "皇家大学堂";
+                case AW3CivCircle.Islamic: return tier == 1 ? "库塔布学塾" : tier == 2 ? "四拱经学院" : "智慧宫大书院";
+                case AW3CivCircle.Dharmic: return tier == 1 ? "森林精舍" : tier == 2 ? "僧伽蓝书院" : "那烂陀大寺学院";
+                case AW3CivCircle.EastAsiaRim: return tier == 1 ? "寺子私塾" : tier == 2 ? "藩校讲堂" : "大学寮学问所";
+                case AW3CivCircle.Steppe: return tier == 1 ? "穹庐帐塾" : tier == 2 ? "汗廷大帐书院" : "金顶万邦讲坛";
+                case AW3CivCircle.AmericasAfrica: return tier == 1 ? "阶台学舍" : tier == 2 ? "观星书院" : "太阳大书院";
+                default: return tier == 1 ? "精舍乡塾" : tier == 2 ? "州府书院" : "皇家太学";
+            }
+        }
+
+        public static string AcademyTierRankName(int level)
+        {
+            switch (Math.Max(1, Math.Min(3, level)))
+            {
+                case 1: return "一阶";
+                case 2: return "二阶";
+                default: return "三阶";
+            }
+        }
+
+        public static string TransportModeName(AW3TravelTransportMode mode)
+        {
+            switch (mode)
+            {
+                case AW3TravelTransportMode.Carriage: return "轺车书舆";
+                case AW3TravelTransportMode.CamelCaravan: return "驼队商旅";
+                case AW3TravelTransportMode.SteppeHorse: return "骏马毡车";
+                case AW3TravelTransportMode.RiverBoat: return "舟楫航渡";
+                case AW3TravelTransportMode.OceanShip: return "航海商船";
+                default: return "徒步负笈";
+            }
+        }
+
+        public static string TravelPurposeName(AW3TravelPurpose purpose)
+        {
+            switch (purpose)
+            {
+                case AW3TravelPurpose.AcademyDebate: return "赴院论道";
+                case AW3TravelPurpose.GrandExchange: return "跨文明会讲";
+                case AW3TravelPurpose.GuestOffice: return "赴任客卿";
+                case AW3TravelPurpose.ReturnHome: return "归乡讲学";
+                default: return "游学讲学";
+            }
+        }
+
         static AW3SchoolDefinition[] BuildSchools()
         {
             return new[]
