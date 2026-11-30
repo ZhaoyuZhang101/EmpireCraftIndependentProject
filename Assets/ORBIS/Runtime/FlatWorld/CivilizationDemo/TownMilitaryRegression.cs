@@ -39,16 +39,12 @@ namespace Orbis.Flat
                 Require(!town.AssignGuard(index,role) && !town.AssignFieldTroop(index,role) && !town.Recruit(role) && town.Recruited(role)==0,
                     "An unfunded field specialist bypassed the recruitment desk");
             }
-            guard.GuardRole=TownGuardRole.Cavalry; guard.NightShift=true; guard.Task=TownSettlement.Activity.Guard;
-            guard.Carrying=new TownCargo {Wood=3,Grain=4};
-            var identity=guard.Name; var trade=guard.Trade;
+            guard.GuardRole=TownGuardRole.Cavalry;
             Require(!town.ChangeWatchShift(index),"A field soldier can take a gate shift");
-            var previous=town.CaptureWork();
-            // The V3 layout is byte-for-byte the same as V4. Its free assignments imply no enlisted corps.
-            previous[3]=0x33;
-            town.RestoreWork(previous);
-            var restored=town.People[index];
-            Require(restored.Name==identity && restored.Trade==trade && restored.Carrying.Wood==3 && restored.Carrying.Grain==4 &&
+            town.RestoreWork(TownDevelopmentRegression.LegacyWatchRecord(TownGuardRole.Cavalry,town.Village));
+            var restored=town.People[0];
+            Require(restored.Name=="旧城木匠" && restored.Trade=="木匠" && restored.Age==30 && restored.Carrying.Wood==3 && restored.Carrying.Grain==4 &&
+                town.Recruited(TownGuardRole.Cavalry)==0 &&
                 restored.GuardRole==TownGuardRole.Civilian && !restored.NightShift && restored.Task==TownSettlement.Activity.Unload,
                 "Migration lost an old military citizen, cargo or original job");
         }

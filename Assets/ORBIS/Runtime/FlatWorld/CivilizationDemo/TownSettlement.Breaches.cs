@@ -187,7 +187,9 @@ namespace Orbis.Flat
                 inside = PlanPoint(stair);
             }
             p.AtPost = p.WallFighting = false;
+            bool falling = p.WallHeight > 0;
             p.WallHeight = Mathf.Max(0, p.WallHeight - dt * 4.5f);
+            if (falling && p.WallHeight == 0 && !WallDrillActive) p.Health = Mathf.Max(1, p.Health - 12);
             p.Position = Vector2.MoveTowards(p.Position, inside, dt * 3.5f);
             if (p.WallHeight <= 0 && (inside - p.Position).sqrMagnitude < .0025f) ReleaseWallPost(p);
         }

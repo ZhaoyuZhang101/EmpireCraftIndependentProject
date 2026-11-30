@@ -1,0 +1,98 @@
+using EmpireCraft.Core;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal struct TownPersonProfile
+    {
+        internal string Name, Role, Activity, Family;
+        internal int Age, Health, Satiety;
+        internal bool Female, MayReadGenealogy;
+        internal Person Record;
+        internal TownPersonRef Spouse;
+    }
+
+    public sealed partial class TownCivilizationDemo
+    {
+        TownPersonRef inspected;
+        bool palaceAudience;
+        internal TownPersonRef Inspected => inspected;
+
+#if UNITY_EDITOR
+        internal void SubmitPeopleForCapture() => detailed?.Refresh(nav, true, false, buildingShadows, cameraView, remainder, 0);
+#endif
+
+        void OpenPerson(TownPersonRef identity, bool atPalace = false)
+        {
+            inspected = identity;
+            palaceAudience = atPalace;
+            person = !identity.IsRecorded && identity.Id < detailed.Town.People.Length ? identity.Id : -1;
+            showStore = false;
+            hudIn = 0;
+        }
+
+        internal void ClosePerson()
+        {
+            inspected = default;
+            palaceAudience = false;
+            person = -1;
+            hudIn = 0;
+            hud?.HideProfile();
+        }
+
+        internal bool TryReadPerson(out TownPersonProfile profile)
+        {
+            profile = default;
+            if (!inspected.IsValid || detailed == null) return false;
+            var town = detailed.Town;
+            if (palaceAudience)
+            {
+                var monarch = detailed.PalaceRuler;
+                if (monarch == null) { ClosePerson(); return false; }
+                inspected = TownPersonRef.Recorded(monarch.Id);
+            }
+            if (inspected.IsRecorded)
+            {
+                if ((uint)inspected.Id >= empire.People.Count) return false;
+                var p = empire.People[inspected.Id];
+                if (!p.Alive || (!palaceAudience && (p.City != detailed.Site.City || p.IsRuler()))) return false;
+                if (!palaceAudience && empire.AW3?.Schools?.Memberships?.TryGetValue(p.Id, out var member) == true &&
+                    member != null && member.Active && member.InTransit) return false;
+                string activity = palaceAudience ? "在王宫前庭接见来访者" : "在街上行走";
+                if (!palaceAudience && detailed.TryGetPedestrian(inspected, out var resident)) activity = resident.Activity;
+                string standing = PersonHousehold.Standing(empire, p, out bool canRead);
+                profile = new TownPersonProfile { Name = p.Name, Age = empire.AgeOf(p), Female = p.Sex == Sex.Female,
+                    Health = p.Health, Satiety = p.Nutrition, Role = standing, Activity = activity,
+                    Family = PersonHousehold.Immediate(empire, p), MayReadGenealogy = canRead, Record = p };
+                return true;
+            }
+            if (town.LocalRecord(inspected.Id) is TownSettlement.Resident pLocal)
+            {
+                var p = pLocal;
+                var spouse = town.LocalRecord(p.SpouseIndex);
+                profile = new TownPersonProfile { Name = p.Name, Age = p.Age,
+                    Female = new TownResidentIdentity(detailed.Site.Key, p.Index).Female, Health = p.Health,
+                    Satiety = p.Satiety, Role = p.GuardRole == TownGuardRole.Civilian ? p.Trade : TownSettlement.RoleName(p.GuardRole),
+                    Activity = town.Describe(p), Family = spouse == null ? "暂无亲属登记" : "配偶　" + spouse.Name,
+                    Spouse = spouse == null ? default : TownPersonRef.Local(spouse.Index) };
+                if (!p.Carrying.IsEmpty) profile.Activity += "　携带 " + TownSettlement.CargoLabel(p.Carrying);
+                if (!string.IsNullOrEmpty(p.WallOrderFeedback)) profile.Activity += "　" + p.WallOrderFeedback;
+                return true;
+            }
+            var entry = town.StreetRecord(inspected.Id);
+            if (entry == null) return false;
+            var partner = town.StreetRecord(entry.SpouseIndex);
+            string whereabouts = detailed.TryGetPedestrian(inspected, out var street) ? street.Activity : "现居" + detailed.Site.Name;
+            profile = new TownPersonProfile { Name = entry.Name, Age = entry.Age, Female = entry.Female,
+                Health = entry.Health, Satiety = entry.Satiety, Role = entry.Trade, Activity = whereabouts,
+                Family = partner == null ? "暂无亲属登记" : "配偶　" + partner.Name,
+                Spouse = partner == null ? default : TownPersonRef.Local(partner.Id) };
+            return true;
+        }
+
+        internal void InspectSpouse()
+        {
+            if (TryReadPerson(out var profile) && profile.Spouse.IsValid) OpenPerson(profile.Spouse);
+        }
+    }
+}

@@ -28,6 +28,7 @@ namespace EmpireCraft.EditorTools
     public static class AW3AcademyInteriorValidation
     {
         const string Flag = "AW3InteriorVal.Out";
+        const string MapFlag = "AW3InteriorVal.SchoolMap";
         const int Width = 1440, Height = 900;
         const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
 
@@ -47,6 +48,12 @@ namespace EmpireCraft.EditorTools
             EditorApplication.EnterPlaymode();
         }
 
+        public static void RunMap()
+        {
+            SessionState.SetBool(MapFlag, true);
+            Run();
+        }
+
         static string Arg(string name)
         {
             var args = Environment.GetCommandLineArgs();
@@ -60,6 +67,7 @@ namespace EmpireCraft.EditorTools
         static readonly List<string> lines = new List<string>();
         static RenderTexture uiTarget;
         static bool hookInstalled;
+        static System.Collections.IEnumerator mapChecks;
         static AW3SchoolDebateRecord huaxiaDebate, islamicExchange, romaDebate;
         static PlanetLocation showCityLocation;
 
@@ -101,6 +109,21 @@ namespace EmpireCraft.EditorTools
 
             try
             {
+                if (SessionState.GetBool(MapFlag, false))
+                {
+                    var town = Get<TownCivilizationDemo>(app, "townDemo");
+                    if (!town) return;
+                    if (mapChecks == null)
+                    {
+                        typeof(FlatWorldApp).GetField("paused", Private).SetValue(app,true);
+                        BindCapturePanel(app);
+                        mapChecks = town.VerifyAcademyMap(Check, file => CaptureComposite(app,cam,nav,Path.Combine(outDir,file)));
+                    }
+                    if (mapChecks.MoveNext()) return;
+                    Check(unityErrors == 0, $"Unity console errors during the map run: {unityErrors}");
+                    Finish(outDir, failures == 0 && unityErrors == 0 ? 0 : 1);
+                    return;
+                }
                 switch (stage)
                 {
                     case 0:
@@ -438,8 +461,14 @@ namespace EmpireCraft.EditorTools
             if (field != null) field.SetValue(app, showCity.Tile);
             app.OpenTownDemo();
 
+            BindCapturePanel(app);
+        }
+
+        static void BindCapturePanel(FlatWorldApp app)
+        {
             var panel = Get<PanelSettings>(app, "panel");
             uiTarget = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32) { name = "AW3InteriorVal UI" };
+            uiTarget.Create();
             panel.targetTexture = uiTarget;
             panel.clearColor = true;
             panel.colorClearValue = new Color(0, 0, 0, 0);
@@ -496,6 +525,7 @@ namespace EmpireCraft.EditorTools
         static void Finish(string outDir, int exitCode)
         {
             SessionState.EraseString(Flag);
+            SessionState.EraseBool(MapFlag);
             EditorApplication.update -= Step;
             if (hookInstalled) { Application.logMessageReceived -= OnLog; hookInstalled = false; }
             lines.Add($"SUMMARY failures={failures} unityErrors={unityErrors} exit={exitCode}");

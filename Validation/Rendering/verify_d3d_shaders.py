@@ -21,7 +21,7 @@ OUTPUT.mkdir(parents=True, exist_ok=True)
 def expand(source, directory):
     def include(match):
         name = match.group(1)
-        path = directory / name
+        path = (ROOT if name.startswith("Assets/") else directory) / name
         if not path.exists():
             path = HEADERS / name
         return expand(path.read_text(encoding="utf-8-sig"), path.parent)
@@ -78,9 +78,11 @@ SHADERS = [
     "Assets/ORBIS/Editor/VegetationDiversityProbe.shader",
     "Assets/ORBIS/Editor/AmbientLifeProbe.shader",
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/TownGroundShadow.shader",
+    "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/TownAcademyInterior.shader",
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/TownVolleyGlint.shader",
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/RegionalRoof.shader",
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/Han/HanPixel.shader",
+    "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/Han/TownCrowdPicking.shader",
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/Han/CombatImpact.shader",
 ]
 
@@ -124,7 +126,9 @@ def main():
                 continue
             expanded = expand(shared + "\n" + source, path.parent)
             poses = ("", "TOWN_HAN_POSE") if "#pragma multi_compile_local _ TOWN_HAN_POSE" in source else ("",)
-            for gamma, stage, pose in product((False, True), ("vertex", "fragment"), poses):
+            # The picking pass sends workers individually and street residents in instances.
+            instances = (False, True) if path.name == "TownCrowdPicking.shader" and "#pragma multi_compile_instancing" in source else (False,)
+            for gamma, stage, pose, instanced in product((False, True), ("vertex", "fragment"), poses, instances):
                 entry = re.search(rf"#pragma\s+{stage}\s+(\w+)", source).group(1)
                 profile = b"vs_5_0" if stage == "vertex" else b"ps_5_0"
                 defines = (
@@ -141,6 +145,8 @@ def main():
                     defines += "#define UNITY_COLORSPACE_GAMMA 1\n"
                 if pose:
                     defines += f"#define {pose} 1\n"
+                if instanced:
+                    defines += "#define INSTANCING_ON 1\n"
                 data = (defines + expanded).encode("utf-8")
                 shader, errors = ctypes.c_void_p(), ctypes.c_void_p()
                 try:
@@ -152,7 +158,7 @@ def main():
                     if result < 0:
                         diagnostics = blob_bytes(errors).decode("utf-8", errors="replace")
                         (OUTPUT / "failed.hlsl").write_bytes(data)
-                        raise RuntimeError(f"{relative} pass {index}, {stage}, gamma={gamma}, pose={pose}\n{diagnostics}")
+                        raise RuntimeError(f"{relative} pass {index}, {stage}, gamma={gamma}, pose={pose}, instanced={instanced}\n{diagnostics}")
                     passed += 1
                 finally:
                     release(shader)

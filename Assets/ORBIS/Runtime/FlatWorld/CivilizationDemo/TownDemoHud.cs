@@ -1,11 +1,12 @@
 using System;
 using System.Collections.Generic;
+using EmpireCraft.Core;
 using UnityEngine;
 using UnityEngine.UIElements;
 
 namespace Orbis.Flat
 {
-    internal sealed class TownDemoHud
+    internal sealed partial class TownDemoHud
     {
         public readonly VisualElement Root;
         readonly VisualElement status, inspector, fill, track, controls;
@@ -26,6 +27,7 @@ namespace Orbis.Flat
         int cityCount, partyCount, bubbleCount;
         TownSite contextSite;
         int contextPopulation;
+        bool contextCapital;
 
         sealed class DebateBubbleSlot
         {
@@ -111,6 +113,8 @@ namespace Orbis.Flat
             autoPost.name = "townAutoWallPost";
             guardControls.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
             selected = Text(Root, "town-person-pin");
+            InitializeProfile(owner);
+            InitializeScholarCard();
             Visible(status, false); Visible(inspector, false); Visible(selected, false);
             // Let unadorned map pixels and all nameplates use the native map gestures.
             controls.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
@@ -144,42 +148,77 @@ namespace Orbis.Flat
 
         public void BeginPins()
         {
+            monarchPinned = false;
+            streetPersonPinned = false;
             cityCount = partyCount = bubbleCount = 0;
+            scholarOnScreen = false;
             occupied.Clear();
         }
 
         Vector2 Local(Vector2 screen)
         {
-            var point = RuntimePanelUtils.ScreenToPanel(Root.panel, new Vector2(screen.x, Screen.height - screen.y));
+            // Invert FlatWorldApp.ScreenPoint, including when the live panel targets a differently sized texture.
+            var panelRoot = Root.panel.visualTree;
+            var size = panelRoot.contentRect.size;
+            var point = panelRoot.LocalToWorld(new Vector2(screen.x * size.x / Mathf.Max(1,Screen.width),
+                (1f-screen.y / Mathf.Max(1,Screen.height))*size.y));
             return Root.WorldToLocal(point);
         }
 
-        public void Pin(bool isCity, string caption, Vector2 screen, float lift)
+        public void Pin(bool isCity, string caption, Vector2 screen, float lift, AW3ScholarJourneyRecord journey = null)
         {
             if (Root.panel == null) return;
+            bool scholar = journey != null;
             var pos = Local(screen);
             pos.y += lift;
-            float width = Mathf.Clamp(caption.IndexOf('\n') >= 0 ? 104 : caption.Length * 14 + 14, 40, 155);
+            float width = scholar ? 160 : Mathf.Clamp(caption.IndexOf('\n') >= 0 ? 104 : caption.Length * 14 + 14, 40, 155);
             float height = isCity ? 22 : 35;
             var rect = new Rect(pos.x - width * .5f, pos.y - (isCity ? height : 0), width, height);
             if (rect.xMin < 2 || rect.xMax > Root.layout.width - 2 || rect.yMin < 1 || rect.yMax > Root.layout.height) return;
             for (int i = 0; i < occupied.Count; i++)
-                if (occupied[i].Overlaps(rect)) return;
+            {
+                if (!occupied[i].Overlaps(rect)) continue;
+                if (!scholar) return;
+                rect.y = occupied[i].yMax + 2;
+                if (rect.yMax > Root.layout.height) return;
+                pos.y = rect.y;
+                i = -1;
+            }
             occupied.Add(rect);
             var list = isCity ? cities : parties;
             int index = isCity ? cityCount++ : partyCount++;
-            if (index == list.Count) list.Add(Text(Root, isCity ? "town-city-pin" : "town-party-pin"));
+            if (index == list.Count)
+            {
+                var added = Text(Root, isCity ? "town-city-pin" : "town-party-pin");
+                if (!isCity) BindScholarLabel(added);
+                list.Add(added);
+            }
             var label = list[index];
+            if (!isCity)
+            {
+                label.name = scholar ? "town-scholar-journey" : "";
+                label.userData = journey;
+                label.pickingMode = scholar ? PickingMode.Position : PickingMode.Ignore;
+                label.style.width = scholar ? new StyleLength(width) : new StyleLength(StyleKeyword.Null);
+                label.tooltip = scholar ? caption : "";
+            }
             if (label.text != caption) label.text = caption;
             Visible(label, true);
             label.style.left = pos.x; label.style.top = pos.y;
         }
 
-        public void PinDebateBubble(string title, string sub, bool isExchange, Vector2 screen, Action onClick)
+        public void PinDebateBubble(AW3SchoolDebateRecord debate, string title, string sub, Vector2 screen, Action onClick)
         {
             if (Root.panel == null || onClick == null) return;
+            bool isExchange = debate.IsGrandExchange;
             var pos = Local(screen);
-            const float width = 232f, height = 46f;
+            const float width = 232f;
+            float height = 46f;
+            if (bubbleCount < debateBubbles.Count)
+            {
+                float measured = debateBubbles[bubbleCount].Container.layout.height;
+                if (measured > 0 && FMath.Finite(measured)) height = measured;
+            }
             float left = Mathf.Clamp(pos.x - width * .5f, 8f, Mathf.Max(8f, Root.layout.width - width - 8f));
             float top = Mathf.Clamp(pos.y - height - 14f, 8f, Mathf.Max(8f, Root.layout.height - height - 16f));
             var rect = new Rect(left, top, width, height);
@@ -188,7 +227,7 @@ namespace Orbis.Flat
             int idx = bubbleCount++;
             if (idx == debateBubbles.Count)
             {
-                var box = new VisualElement { pickingMode = PickingMode.Position };
+                var box = new VisualElement { name = "town-academy-debate", pickingMode = PickingMode.Position };
                 box.style.position = Position.Absolute;
                 box.style.width = width;
                 box.style.overflow = Overflow.Visible;
@@ -242,12 +281,13 @@ namespace Orbis.Flat
 
                 var slot = new DebateBubbleSlot { Container = box, Tail = tail, Tag = tag, Title = ttl, Sub = subLbl };
                 box.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
-                box.RegisterCallback<ClickEvent>(e => { e.StopPropagation(); slot.OnClick?.Invoke(); });
+                box.AddManipulator(new Clickable(() => slot.OnClick?.Invoke()));
                 Root.Add(box);
                 debateBubbles.Add(slot);
             }
 
             var b = debateBubbles[idx];
+            b.Container.userData = debate;
             b.OnClick = onClick;
             Color accent = isExchange ? new Color32(94, 174, 124, 255) : new Color32(218, 172, 74, 255);
             b.Container.style.borderTopColor = accent;
@@ -268,6 +308,10 @@ namespace Orbis.Flat
 
         public void EndPins()
         {
+            if (!monarchPinned) Visible(monarchPin, false);
+            if (!streetPersonPinned) Visible(streetPersonPin, false);
+            Visible(scholarCard, scholarOnScreen);
+            if (selectedJourney != null && !selectedJourney.Active) SelectScholar(null);
             for (int i = cityCount; i < cities.Count; i++) Visible(cities[i], false);
             for (int i = partyCount; i < parties.Count; i++) Visible(parties[i], false);
             for (int i = bubbleCount; i < debateBubbles.Count; i++) Visible(debateBubbles[i].Container, false);
@@ -277,7 +321,8 @@ namespace Orbis.Flat
         {
             Visible(status, view != null);
             var person = view != null && (uint)personIndex < view.Town.People.Length ? view.Town.People[personIndex] : null;
-            Visible(inspector, view != null && (showStore || person != null)); Visible(selected, person != null && !person.HiddenInside);
+            RefreshProfile(view);
+            Visible(inspector, view != null && showStore); Visible(selected, person != null && !person.HiddenInside);
             Visible(guardControls, person != null && !showStore);
             Visible(recruitment,showStore && view!=null && !view.Town.Village);
             if (view == null) return;
@@ -285,11 +330,12 @@ namespace Orbis.Flat
             var town = view.Town;
             restart.text = site.Village ? "从村舍重建" : "从议事厅重建";
             int population = site.Population;
-            if (contextSite != site || contextPopulation != population)
+            if (contextSite != site || contextPopulation != population || contextCapital != view.IsCapitalSeat)
             {
                 contextSite = site;
                 contextPopulation = population;
-                realmName.text = site.Village ? site.Realm + "  /  村落" : $"{site.Realm}  /  城邑　人口 {population:N0}";
+                contextCapital = view.IsCapitalSeat;
+                realmName.text = site.Village ? site.Realm + "  /  村落" : $"{site.Realm}  /  {(contextCapital ? "首都 · 王宫" : "城邑")}　人口 {population:N0}";
             }
             name.text = site.Name;
             var lot = town.Current;

@@ -126,6 +126,8 @@ void applyPose(inout HanVertex v, float4 pose)
 }
 float visiblePart(float pattern, float hat)
 {
-    return pattern == 4 ? hat - .5 : 1;
+    // The street LOD's delivery basket shares the hand rig and its own visibility bit.
+    if (pattern == 19) return hat - 1.5;
+    return pattern == 4 ? (hat >= 2 ? hat - 2 : hat) - .5 : 1;
 }
 #endif

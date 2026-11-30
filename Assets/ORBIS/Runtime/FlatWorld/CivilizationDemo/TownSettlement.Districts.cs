@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace Orbis.Flat
 {
-    internal enum TownDistrict { MainStreet, Civic, Housing, Trade, Production, Farming, Defence, CropSoil, Outside }
+    internal enum TownDistrict { MainStreet, Civic, Housing, Trade, Production, Farming, Defence, CropSoil, Outside, Education }
 
     internal readonly struct TownStreet
     {
@@ -95,6 +95,9 @@ namespace Orbis.Flat
             if (Mathf.Abs(point.x) >= (float)extents.East - 1.0f || Mathf.Abs(point.y) >= (float)extents.North - .9f)
                 return TownDistrict.Defence;
 
+            foreach (var parcel in AcademyParcels)
+                if (parcel.Footprint.Contains(point)) return TownDistrict.Education;
+
             TownDistrict nearest = TownDistrict.Farming;
             Vector2 field = Beds[1].Position;
             float distance = RectangleDistance(point, field + Vector2.down * .20f, 2.01f, 1.37f);
@@ -126,7 +129,7 @@ namespace Orbis.Flat
             {
                 districtNames = new[] { "主街", "市政区", "居民区", Village ? "村口集市" : "集市商贸区",
                     Village ? "村仓区" : "仓储工坊区", "农业区", Village ? "寨防区" : "城防区", "田畦",
-                    Village ? "村外郊野" : "城外郊野" };
+                    Village ? "村外郊野" : "城外郊野", "文化教育区" };
                 namedLanguage = language; namedSite = Site;
                 if (!Village && Site?.City != null && !string.IsNullOrEmpty(GameData.Folder))
                 {

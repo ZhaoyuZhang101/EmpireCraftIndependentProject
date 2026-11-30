@@ -26,7 +26,10 @@ namespace Orbis.Flat
             using var stream = new MemoryStream();
             using var w = new BinaryWriter(stream);
             bool hasWallOrders = Array.Exists(roster, p => p.WallSide >= 0 || p.OrderedWallSection >= 0);
-            w.Write(hasWallOrders ? 0x35574E54 : 0x34574E54); w.Write(Village); w.Write(observedSun); w.Write(IsNight); w.Write(GameDay);
+            bool hasHouseholds = districtHealth != 100 || districtNutrition != 100 || streetRegister != null ||
+                Array.Exists(roster, p => p.Health != 100 || p.Nutrition != 100 || p.Satiety != 100 || p.SpouseIndex >= 0);
+            w.Write(hasHouseholds ? 0x36574E54 : hasWallOrders ? 0x35574E54 : 0x34574E54);
+            w.Write(Village); w.Write(observedSun); w.Write(IsNight); w.Write(GameDay);
             w.Write(Completed); w.Write(Lots.Length);
             foreach (var lot in Lots) w.Write(lot.Done);
             w.Write(Beds.Length);
@@ -47,6 +50,7 @@ namespace Orbis.Flat
             w.Write(FortificationsStarted); w.Write(FortificationWork); w.Write(ClosedGateMask);
             w.Write(pendingWorkSeconds); w.Write(establishedLayout);
             w.Write(LayoutPlan); w.Write((byte)FortificationTargetTier); w.Write(FortificationUpgradeWork);
+            if (hasHouseholds) w.Write(hasWallOrders);
             if (hasWallOrders)
             {
                 foreach (var p in roster)
@@ -56,20 +60,27 @@ namespace Orbis.Flat
                     w.Write(p.OnWallWalk); w.Write(p.WallProgress);
                 }
             }
+            if (hasHouseholds)
+            {
+                w.Write((byte)districtHealth); w.Write((byte)districtNutrition);
+                foreach (var p in roster) { w.Write((byte)p.Health); w.Write((byte)p.Nutrition); w.Write((byte)p.Satiety); w.Write((sbyte)p.SpouseIndex); }
+                WriteStreetRegister(w);
+            }
             w.Flush(); return stream.ToArray();
         }
 
         public void RestoreWork(byte[] data)
         {
-            if (data == null || data.Length == 0 || data.Length > 16384) return;
+            if (data == null || data.Length == 0 || data.Length > 65536) return;
             using var stream = new MemoryStream(data, false);
             using var r = new BinaryReader(stream);
             try
             {
                 int version = r.ReadInt32();
                 bool legacy = version == 0x31574E54;
+                bool hasHouseholds = version == 0x36574E54;
                 bool hasWallOrders = version == 0x35574E54;
-                bool paidFieldTroops = version == 0x34574E54 || hasWallOrders;
+                bool paidFieldTroops = version == 0x34574E54 || hasWallOrders || hasHouseholds;
                 bool hasDistricts = paidFieldTroops || version == 0x33574E54;
                 if ((!legacy && !hasDistricts && version != 0x32574E54) || r.ReadBoolean() != Village) return;
                 bool hadSun = r.ReadBoolean(), night = r.ReadBoolean();
@@ -134,6 +145,7 @@ namespace Orbis.Flat
                 byte plan = hasDistricts ? r.ReadByte() : (byte)0;
                 int targetTier = hasDistricts ? r.ReadByte() : started ? 1 : 0;
                 float upgradeWork = hasDistricts ? r.ReadSingle() : 0;
+                if (hasHouseholds) hasWallOrders = r.ReadBoolean();
                 if (hasWallOrders)
                 {
                     foreach (var p in back)
@@ -153,6 +165,21 @@ namespace Orbis.Flat
                              TownFortifications.Progress(wallWork, TownWallWalk.PostSection(p.WallSide,p.WallSlot)) < 1)) return;
                     }
                 }
+                int streetHealth = 100, streetSatiety = 100;
+                StreetPerson[] savedStreet = null;
+                if (hasHouseholds)
+                {
+                    streetHealth = r.ReadByte(); streetSatiety = r.ReadByte();
+                    if (streetHealth > 100 || streetSatiety > 100) return;
+                    foreach (var p in back)
+                    {
+                        p.Health = r.ReadByte(); p.Nutrition = r.ReadByte(); p.Satiety = r.ReadByte(); p.SpouseIndex = r.ReadSByte();
+                        if (p.Health > 100 || p.Nutrition > 100 || p.Satiety > 100 || p.SpouseIndex < -1 || p.SpouseIndex >= count || p.SpouseIndex == p.Index) return;
+                    }
+                    foreach (var p in back)
+                        if (p.SpouseIndex >= 0 && back[p.SpouseIndex].SpouseIndex != p.Index) return;
+                    if (!ReadStreetRegister(r, out savedStreet)) return;
+                }
                 if (!ValidLayoutPlan(plan) || !ValidFortificationTiers(started, wallWork, targetTier, upgradeWork) ||
                     !ValidFortifications(started, wallWork, closed) || !(partial >= 0 && partial < WorkQuantum) || stream.Position != stream.Length) return;
                 var previousNav = navigation;
@@ -161,6 +188,7 @@ namespace Orbis.Flat
                 for (int i = 0; i < Lots.Length; i++) Lots[i].Done = progress[i];
                 for (int i = 0; i < Beds.Length; i++) Beds[i].SownDay = sowing[i];
                 roster = back;
+                districtHealth = streetHealth; districtNutrition = streetSatiety; streetRegister = savedStreet;
                 observedSun = hadSun; IsNight = night; GameDay = day; Completed = completed;
                 pendingWorkSeconds = partial;
                 RestoreFortifications(started, wallWork, closed);

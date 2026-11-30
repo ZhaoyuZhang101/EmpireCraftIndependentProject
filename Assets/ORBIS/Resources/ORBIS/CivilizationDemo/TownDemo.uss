@@ -32,3 +32,20 @@
 .town-inspector { left: 112px; bottom: 24%; min-width: 175px; }
 .town-actor-title { font-size: 19px; -unity-font-style: bold; }
 .town-secondary { font-size: 12px; color: rgb(197, 204, 183); margin-top: 3px; }
+.town-profile {
+    position: absolute; right: 3%; top: 18%; width: 275px; max-width: 44%; max-height: 66%;
+    padding: 10px 14px 12px 14px; background-color: rgba(30, 37, 32, .97);
+    border-left-width: 2px; border-left-color: rgb(216, 172, 99); border-radius: 3px;
+}
+.town-profile-scroll { flex-shrink: 1; min-height: 0; margin-top: 8px; }
+.town-profile-note { white-space: normal; font-size: 13px; color: rgb(239, 230, 210); margin: 2px 2px 5px 0; }
+.town-profile-label { color: rgb(226, 195, 143); font-size: 13px; -unity-font-style: bold; margin-top: 7px; }
+.town-vital-track { height: 4px; margin: 2px 3px 5px 0; background-color: rgb(80, 82, 68); }
+.town-health-fill { height: 4px; background-color: rgb(139, 178, 140); }
+.town-satiety-fill { height: 4px; background-color: rgb(220, 173, 94); }
+.town-monarch-pin {
+    position: absolute; translate: -50% -100%; margin: 0; padding: 1px 5px;
+    color: rgb(255, 231, 167); background-color: rgba(65, 39, 32, .92);
+    border-bottom-width: 1px; border-bottom-color: rgb(226, 181, 99);
+    border-radius: 2px; font-size: 12px; -unity-text-align: middle-center; white-space: nowrap;
+}

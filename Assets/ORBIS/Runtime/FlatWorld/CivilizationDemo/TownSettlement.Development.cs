@@ -52,6 +52,10 @@ namespace Orbis.Flat
             else if (CompletedFortificationTier > 0 && frontStampAtRead != EmpireCraft.Core.FrontSystem.TerritoryStamp)
                 ReadWallDamage();
             if (workRate <= 0 || double.IsNaN(from) || day <= from || Site == null) return;
+            int months = (int)Math.Min(110, Math.Floor(day / EmpireCraft.Core.EmpireRunner.DaysPerMonth) -
+                Math.Floor(from / EmpireCraft.Core.EmpireRunner.DaysPerMonth));
+            if (months > 0) FeedHouseholds(months);
+            ServeMeals(from, day);
             AdvanceBackgroundFields(from, day);
             if (Current == null && (FortificationsStarted && CompletedFortificationTier == FortificationTargetTier ||
                 !FortificationsStarted && (Village || CampFortifications(Site.ArchitectureFamily)))) return;

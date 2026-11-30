@@ -836,7 +836,7 @@ namespace Orbis.Flat
                 navigation.Focus(y*world.Width+x,CalendarDay);
             }
             if(root.focusController?.focusedElement==null)viewport.Focus();
-            SetStatus("世界就绪：默认星球。滚轮进入局部地表，拖动可连续穿过日期线和极区；全球总览独立打开。");
+            SetStatus("世界就绪。滚轮放大进入局部地表，在「观察 → 人文 → 文明版图」查看各国疆域。");
             CompleteIsolatedDemoInstall(world);
             SyncInitialPresentation();
         }

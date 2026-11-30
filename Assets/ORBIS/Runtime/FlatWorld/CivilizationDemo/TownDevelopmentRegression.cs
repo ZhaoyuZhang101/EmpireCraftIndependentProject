@@ -232,7 +232,7 @@ namespace Orbis.Flat
         static void CheckGuardRecords(TownAstarNavigation nav)
         {
             var town = new TownSettlement("守门值班", Vector2.zero, false);
-            town.RestoreWork(LegacyTwo());
+            town.RestoreWork(LegacyWatchRecord());
             Check(town.LayoutPlan == 0 && town.Lots[1].Position.x == 7 &&
                 town.CompletedFortificationTier == 1 && town.GateClosed(1), "V2 lost its established street plan or closed gate");
             nav.BindTown(town);
@@ -265,7 +265,7 @@ namespace Orbis.Flat
             foreach (var oldRole in new[] { TownGuardRole.Archer, TownGuardRole.Cavalry, TownGuardRole.Artillery })
             {
                 var veteran = new TownSettlement("旧城值班", Vector2.zero, false);
-                veteran.RestoreWork(LegacyTwo(oldRole));
+                veteran.RestoreWork(LegacyWatchRecord(oldRole));
                 nav.BindTown(veteran);
                 var worker = veteran.People[0];
                 Check(worker.Name == "旧城木匠" && worker.Age == 30 && worker.Carrying.Wood == 3 &&
@@ -275,20 +275,22 @@ namespace Orbis.Flat
             }
         }
 
-        // Independent shipped V2 record: one named worker carrying lumber and a completed wall.
-        static byte[] LegacyTwo(TownGuardRole? v3Watch = null)
+        // Both shipped layouts store one named carrier here. V3 adds the unpaid watch assignment.
+        internal static byte[] LegacyWatchRecord(TownGuardRole? v3Watch = null, bool village = false)
         {
             using var stream = new MemoryStream();
             using var w = new BinaryWriter(stream);
-            w.Write(v3Watch.HasValue ? 0x33574E54 : 0x32574E54); w.Write(false); w.Write(true); w.Write(false); w.Write(20.5);
-            w.Write(1); w.Write(8);
-            for (int i = 0; i < 8; i++) w.Write(i == 0 ? 1f : 0f);
+            w.Write(v3Watch.HasValue ? 0x33574E54 : 0x32574E54); w.Write(village); w.Write(true); w.Write(false); w.Write(20.5);
+            int lots = village ? 4 : 8;
+            w.Write(1); w.Write(lots);
+            for (int i = 0; i < lots; i++) w.Write(i == 0 ? 1f : 0f);
             w.Write(3); for (int i = 0; i < 3; i++) w.Write(double.NaN);
-            w.Write(1); w.Write("旧城木匠"); w.Write("木匠"); w.Write(30); w.Write((byte)TownSettlement.Activity.Unload);
+            w.Write(1); w.Write("旧城木匠"); w.Write("木匠"); w.Write(30);
+            w.Write((byte)(v3Watch.HasValue ? TownSettlement.Activity.Guard : TownSettlement.Activity.Unload));
             for (int k = 0; k < 5; k++) w.Write(0f);
             for (int k = 0; k < 8; k++) w.Write(0);
             w.Write(0f); w.Write(0f); w.Write(false);
-            w.Write(3); for (int k = 0; k < 4; k++) w.Write(0);
+            w.Write(3); w.Write(v3Watch.HasValue ? 4 : 0); for (int k = 0; k < 3; k++) w.Write(0);
             if (v3Watch.HasValue) { w.Write((byte)v3Watch.Value); w.Write(true); w.Write((byte)0); }
             w.Write(true); w.Write(120f); w.Write((byte)2); w.Write(0d); w.Write(true);
             if (v3Watch.HasValue) { w.Write((byte)0); w.Write((byte)1); w.Write(0f); }

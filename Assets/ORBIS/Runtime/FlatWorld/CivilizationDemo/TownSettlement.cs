@@ -195,7 +195,11 @@ namespace Orbis.Flat
             {
                 int first = roster.Length;
                 Array.Resize(ref roster, count);
-                for (int i = first; i < count; i++) roster[i] = NewResident(i);
+                for (int i = first; i < count; i++)
+                {
+                    roster[i] = NewResident(i);
+                    RegisterHousehold(i);
+                }
             }
             if (count == roster.Length) People = roster;
             else

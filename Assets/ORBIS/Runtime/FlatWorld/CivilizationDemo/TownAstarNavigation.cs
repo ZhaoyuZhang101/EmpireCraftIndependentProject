@@ -98,11 +98,14 @@ namespace Orbis.Flat
             if (disposed) throw new ObjectDisposedException(nameof(TownAstarNavigation));
             if (town == null) throw new ArgumentNullException(nameof(town));
             if (districts.ContainsKey(town)) return;
-            var footprints = new Rect[town.Lots.Length + town.Beds.Length + 1];
+            var campuses = town.AcademyParcels;
+            int rack = town.Lots.Length + town.Beds.Length;
+            var footprints = new Rect[rack + 1 + campuses.Length];
             for (int i = 0; i < town.Lots.Length; i++) footprints[i] = Footprint(town.Lots[i]);
             for (int i = 0; i < town.Beds.Length; i++)
                 footprints[town.Lots.Length + i] = new Rect(town.Beds[i].Position - new Vector2(.54f, 1.02f), new Vector2(1.08f, 2.04f));
-            footprints[footprints.Length - 1] = new Rect(town.WarehouseRack - new Vector2(.76f, .52f), new Vector2(1.52f, 1.04f));
+            footprints[rack] = new Rect(town.WarehouseRack - new Vector2(.76f, .52f), new Vector2(1.52f, 1.04f));
+            for (int i = 0; i < campuses.Length; i++) footprints[rack+1+i] = campuses[i].Footprint;
             var district = new District(footprints) { Town = town, ActiveWalls = ActiveWalls(town) };
             var walls = town.FortificationLayout;
             // Future building plots are reserved from the outset, including space for their scaffolding.

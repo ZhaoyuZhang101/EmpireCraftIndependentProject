@@ -10,7 +10,7 @@ namespace Orbis.Flat
 {
     // Presentation on the regular camera and terrain. The empire owns the seat,
     // village, territory and country; local construction belongs to this play session.
-    public sealed class TownCivilizationDemo : MonoBehaviour
+    public sealed partial class TownCivilizationDemo : MonoBehaviour
     {
         const float Step = .05f;
         const int MaxResidentSteps = 4, MaxResidentPaths = 2, BackgroundBatch = 4;
@@ -44,6 +44,7 @@ namespace Orbis.Flat
         int developmentCursor;
         FlatTerrainFacts workFacts;
         float tileAngle, elapsed, remainder, refreshIn, hudIn;
+        PlanetLocation lastVisibleCenter;
         int? wheelSite;
         int person = -1, rate = 1;
         bool geometryLast, paused, released, suspended;
@@ -51,7 +52,7 @@ namespace Orbis.Flat
         internal EmpireWorld Empire => empire;
         internal bool RegionVisible => nav && nav.IsFlat && !nav.IsAtlas && nav.PixelsPerTile >= Mathf.Clamp(nav.ReturnPixelsPerTile, 18, 40);
         internal bool ModelsVisible => nav && nav.PixelsPerTile >= Mathf.Clamp(nav.ReturnPixelsPerTile * .18f, 7f, 16f);
-        internal bool HasSelection => person >= 0 || showStore;
+        internal bool HasSelection => inspected.IsValid || person >= 0 || showStore;
         internal bool WorksFor(int cityId) => working != null && working.People.Length > 0 && workCity == cityId;
         internal void CaptureWork()
         {
@@ -327,7 +328,7 @@ namespace Orbis.Flat
             }
             StopWork();
             detailed = next;
-            person = -1; showStore = false; hudIn = 0;
+            ClearSelection();
             if (next != null && working != next.Town)
             {
                 // Catch up the unseen interval before the crew takes ownership of its beds.
@@ -395,7 +396,12 @@ namespace Orbis.Flat
             var center = PlanetCoordinateSystem.FromMapUV(xy.x / empire.Width, xy.y / empire.Height);
             if (nav.IsGlobe && nav.TryGetPlanetLocation(cameraView.pixelRect.center, out var front)) center = front;
             refreshIn -= dt;
-            if (refreshIn <= 0) { FindVisible(center); refreshIn = .18f; }
+            if (refreshIn <= 0 || TownRoadNetwork.Separation(lastVisibleCenter, center) > ViewRadius() * .45f)
+            {
+                FindVisible(center);
+                lastVisibleCenter = center;
+                refreshIn = .18f;
+            }
             TownSite focus = near;
             bool aimed = RegionVisible && wheelSite.HasValue && views.TryGetValue(wheelSite.Value, out var pointed)
                 && nav.TryProjectLocationToScreen(pointed.Site.Location, out var screen) && cameraView.pixelRect.Contains(screen);
@@ -430,34 +436,43 @@ namespace Orbis.Flat
             foreach (var site in visible)
             {
                 var view = views[site.Key];
-                view.Refresh(nav, view == detailed, advancing, buildingShadows, cameraView, remainder);
+                view.Refresh(nav, view == detailed, advancing, buildingShadows, cameraView, remainder, advancing ? dt * host.TownClockRate * rate : 0f);
                 if (names && view != detailed && nav.TryProjectLocationToScreen(site.Offset(new Vector2(0, 7)), out var point))
                     hud.Pin(true, site.Name, point, -3);
+                if (names && view == detailed) { hud.PinMonarch(view, cameraView); hud.PinStreetPerson(view, inspected); }
 
-                // Clickable Debate / Grand Exchange Bubble ONLY pops up directly above the 3D Academy roof
-                // when observing the city up close (detailed 3D city view) — never at distant map/region zoom!
-                if (names && view == detailed && !site.Village && view.TryGetAcademyRoofScreenPoint(cameraView, out var acadPt))
-                {
-                    var latestDebate = AW3SchoolAdapter.GetCityLatestDebate(empire, site.Key);
-                    if (latestDebate != null)
-                    {
-                        var capturedDebate = latestDebate;
-                        string bTitle = $"{latestDebate.TopicName} · {latestDebate.FirstSpeakerName}×{latestDebate.SecondSpeakerName}";
-                        string bSub = $"{latestDebate.AcademyName} · 点击入殿观辩";
-                        hud.PinDebateBubble(bTitle, bSub, latestDebate.IsGrandExchange, acadPt, () => host.OpenAcademyInterior(capturedDebate));
-                    }
-                }
+                if (names && nav.PixelsPerTile >= 96f) view.PinAcademyDebates(cameraView,hud,host);
             }
             roads.Draw(nav, center, ViewRadius(), elapsed, cameraView, hud, RegionVisible, names && detailed == null);
+            roads.DrawScholars(empire, states, nav, center, ViewRadius(), host.CalendarDay, cameraView, hud, showHud);
             hud.EndPins();
             if ((hudIn -= dt) <= 0 || !names) { hud.Detail(names ? detailed : null, person, paused, rate, cameraView, detailed == null ? null : Warehouse, showStore); hudIn = .1f; }
         }
 
         internal bool Pick(Vector2 screen)
         {
-            if (detailed == null) return false;
-            int hit = detailed.Hit(cameraView, screen);
-            if (hit < 0 && (uint)person < detailed.Town.People.Length &&
+            var journey = roads.HitScholar(cameraView, screen);
+            if (journey != null) { ClosePerson(); showStore = false; hud.SelectScholar(journey); return true; }
+            hud.SelectScholar(null);
+            if (detailed == null)
+            {
+                if (RegionVisible && nav.PixelsPerTile >= 96f)
+                    foreach (var view in views.Values)
+                        if (view.HitAcademyDebate(cameraView,screen) is AW3SchoolDebateRecord session)
+                        { host.OpenAcademyInterior(session); return true; }
+                return false;
+            }
+            if (detailed.HitMonarch(cameraView, screen))
+            {
+                OpenPerson(TownPersonRef.Recorded(detailed.PalaceRuler.Id), true);
+                return true;
+            }
+            if (detailed.TryPickStreetPerson(cameraView, screen, out var streetPerson))
+            {
+                OpenPerson(streetPerson);
+                return true;
+            }
+            if ((uint)person < detailed.Town.People.Length &&
                 detailed.Town.People[person].GuardRole == TownGuardRole.Infantry &&
                 detailed.TryHitWall(cameraView, screen, out int wall))
             {
@@ -465,22 +480,23 @@ namespace Orbis.Flat
                 hudIn = 0;
                 return true;
             }
-            person = hit;
-            if (person < 0 && detailed.HitAcademy(cameraView, screen))
+            if (detailed.HitPalace(cameraView, screen))
             {
-                var latestDebate = AW3SchoolAdapter.GetCityLatestDebate(empire, detailed.Site.Key);
-                if (latestDebate != null)
-                {
-                    host.OpenAcademyInterior(latestDebate);
-                    return true;
-                }
+                OpenPerson(TownPersonRef.Recorded(detailed.PalaceRuler.Id), true);
+                return true;
+            }
+            ClosePerson();
+            if (person < 0 && detailed.HitAcademyDebate(cameraView,screen) is AW3SchoolDebateRecord debate)
+            {
+                host.OpenAcademyInterior(debate);
+                return true;
             }
             showStore = person < 0 && detailed.HitWarehouse(cameraView, screen);
             hudIn = 0;
             return person >= 0 || showStore;
         }
 
-        internal void ClearSelection() { person = -1; showStore = false; hudIn = 0; }
+        internal void ClearSelection() { ClosePerson(); hud.SelectScholar(null); showStore = false; }
         internal void AssignGuard(TownGuardRole arm)
         {
             if (detailed != null && detailed.Town.AssignGuard(person, arm)) hudIn = 0;
@@ -499,7 +515,7 @@ namespace Orbis.Flat
         }
         internal void AutoWallPost() { if (detailed != null && detailed.Town.OrderWallPost(person, -1)) hudIn = 0; }
         internal void ToggleWallDrill() { if (detailed != null && detailed.Town.ToggleWallDrill()) hudIn = 0; }
-        internal void ToggleWarehouse() { person = -1; showStore = !showStore; hudIn = 0; }
+        internal void ToggleWarehouse() { ClosePerson(); showStore = !showStore; }
         internal void CycleRate() { FlushDevelopment(); rate = rate == 1 ? 3 : 1; hudIn = 0; }
         internal void TogglePause() { FlushDevelopment(); paused = !paused; hudIn = 0; }
         internal void Restart()

@@ -1,0 +1,91 @@
+using System.Collections.Generic;
+using Orbis.Planet;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    // One surveyed polyline is shared by everyone walking this street. Only these
+    // fixed ground samples need reprojecting when the camera's terrain chart changes.
+    internal sealed class TownCrowdRoute
+    {
+        struct Node
+        {
+            internal Vector2 Local;
+            internal Vector2 Across, Heading;
+            internal PlanetLocation Location;
+            internal float Distance;
+            internal Vector3 Ground;
+            internal Quaternion Frame;
+            internal bool Placed;
+        }
+
+        readonly Node[] nodes;
+        internal readonly TownDistrict District;
+        internal readonly float Width, Length;
+
+        internal TownCrowdRoute(TownStreet street, TownSite site)
+        {
+            District = street.Use;
+            Width = street.HalfWidth;
+            var result = new List<Node>();
+            result.Add(new Node { Local = street.Points[0], Location = site.Offset(street.Points[0]) });
+            float distance = 0;
+            for (int i = 1; i < street.Points.Length; i++)
+            {
+                Vector2 a = street.Points[i - 1], b = street.Points[i];
+                float span = Vector2.Distance(a, b);
+                if (span < .001f) continue;
+                int pieces = Mathf.CeilToInt(span / 2.6f);
+                for (int j = 1; j <= pieces; j++)
+                {
+                    float t = j / (float)pieces;
+                    var local = Vector2.LerpUnclamped(a, b, t);
+                    result.Add(new Node { Local = local, Distance = distance + t * span, Location = site.Offset(local) });
+                }
+                distance += span;
+            }
+            Length = distance;
+            nodes = result.ToArray();
+            for (int i = 0; i < nodes.Length && nodes.Length > 1; i++)
+            {
+                int a = Mathf.Max(0, i - 1), b = Mathf.Min(nodes.Length - 1, i + 1);
+                Vector2 approach = (nodes[i == 0 ? b : i].Local - nodes[a].Local).normalized;
+                Vector2 leave = (nodes[b].Local - nodes[i == b ? a : i].Local).normalized;
+                var heading = (approach + leave).normalized;
+                if (heading.sqrMagnitude < .01f) heading = leave;
+                nodes[i].Heading = heading;
+                nodes[i].Across = new Vector2(heading.y, -heading.x) / Mathf.Max(.72f, Vector2.Dot(heading, approach));
+            }
+        }
+
+        internal void Project(FlatScrollNavigator nav)
+        {
+            for (int i = 0; i < nodes.Length; i++)
+            {
+                ref var node = ref nodes[i];
+                node.Placed = nav.TryTownSurface(node.Location, out node.Ground, out node.Frame);
+            }
+        }
+
+        internal bool Sample(float distance, float lane, float scale, out Vector2 position, out Vector2 forward,
+            out Vector3 ground, out Quaternion frame)
+        {
+            int lo = 0, hi = nodes.Length - 1;
+            while (hi > lo + 1)
+            {
+                int mid = (lo + hi) / 2;
+                if (nodes[mid].Distance < distance) lo = mid;
+                else hi = mid;
+            }
+            ref var a = ref nodes[lo];
+            ref var b = ref nodes[hi];
+            float t = Mathf.InverseLerp(a.Distance, b.Distance, distance);
+            forward = Vector2.LerpUnclamped(a.Heading, b.Heading, t).normalized;
+            Vector2 across = Vector2.LerpUnclamped(a.Across, b.Across, t) * lane;
+            position = Vector2.LerpUnclamped(a.Local, b.Local, t) + across;
+            frame = Quaternion.LerpUnclamped(a.Frame, b.Frame, t);
+            ground = Vector3.LerpUnclamped(a.Ground, b.Ground, t) + frame * (new Vector3(across.x, .025f, across.y) * scale);
+            return a.Placed && b.Placed;
+        }
+    }
+}

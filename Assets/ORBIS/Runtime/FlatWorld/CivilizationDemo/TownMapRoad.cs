@@ -150,7 +150,7 @@ namespace Orbis.Flat
         static PlanetLocation Location(PlanetVector v) =>
             new PlanetLocation(Math.Atan2(v.X, v.Z), Math.Atan2(v.Y, Math.Sqrt(v.X*v.X + v.Z*v.Z)));
 
-        readonly struct Leg
+        internal readonly struct Leg
         {
             public readonly PlanetLocation A, B;
             public readonly double Angle, Start;

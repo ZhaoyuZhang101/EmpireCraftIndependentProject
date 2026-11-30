@@ -20,7 +20,7 @@ namespace Orbis.Flat
     {
         const string Key = "Orbis.ValidateTownScale";
         const int Samples = 150;
-        static string Folder => Path.GetFullPath("ValidationOutput/TownScale");
+        static string Folder => Path.GetFullPath(SessionState.GetBool(PalaceKey, false) ? "ValidationOutput/TownPalace" : "ValidationOutput/TownScale");
         static IEnumerator checks;
         static int lastFrame = -1, renders;
         static double deadline;
@@ -69,7 +69,7 @@ namespace Orbis.Flat
                 Require(EditorApplication.timeSinceStartup < deadline, "Timed out during " + phase);
                 if (!EditorApplication.isPlaying || lastFrame == Time.frameCount) return;
                 lastFrame = Time.frameCount;
-                checks ??= Inspect();
+                checks ??= SessionState.GetBool(PalaceKey, false) ? InspectPalace() : Inspect();
                 if (checks.MoveNext()) return;
                 Finish(0, "PASS");
             }
@@ -81,6 +81,8 @@ namespace Orbis.Flat
             Report(status); Debug.Log(status);
             EditorApplication.update -= Tick; Application.logMessageReceived -= OnLog; Camera.onPostRender -= OnRender;
             SessionState.EraseBool(Key);
+            RestorePalaceCapture();
+            SessionState.EraseBool(PalaceKey);
             if (camera) camera.targetTexture = null;
             if (target) Object.Destroy(target);
             EditorApplication.Exit(code);

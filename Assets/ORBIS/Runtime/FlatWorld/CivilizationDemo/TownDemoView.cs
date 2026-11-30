@@ -27,9 +27,6 @@ namespace Orbis.Flat
         public HanTownVillager[] Actors { get; private set; }
         public bool InDetail { get; private set; }
         readonly Plot[] plots;
-        readonly Plot academyPlot;
-        TownArchitecture.AcademyStyle academyStyle;
-        int academyLevel;
         readonly float tilesPerMetre;
         readonly TownMapRoad[] streets;
         readonly TownFortificationView fortifications;
@@ -75,14 +72,7 @@ namespace Orbis.Flat
                 plots[i] = new Plot { Root = holder, Location = location, Radial = new Vector3((float)up.X, (float)up.Y, (float)up.Z),
                     HouseVariant = lot.Kind == TownBuildingKind.Cottage ? TownArchitecture.HouseVariant(site.Key, nextCottage++) : 0 };
             }
-            if (!site.Village)
-            {
-                var acadHolder = Child(Root, "文明学院");
-                var acadLoc = site.Offset(new Vector2(5.4f, 10.6f));
-                var acadUp = PlanetCoordinateSystem.SurfaceNormal(acadLoc);
-                academyPlot = new Plot { Root = acadHolder, Location = acadLoc, Radial = new Vector3((float)acadUp.X, (float)acadUp.Y, (float)acadUp.Z) };
-                acadHolder.gameObject.SetActive(false);
-            }
+            venueWorld=world; venueAngle=angle;
         }
 
         public bool Rebind(TownSite next)
@@ -129,9 +119,11 @@ namespace Orbis.Flat
             }
         }
 
-        internal void ReleaseResidents()
+        internal void ReleaseResidents(bool keepCrowd = false)
         {
             InDetail = false;
+            ReleasePalace();
+            if (!keepCrowd) ReleaseCrowd();
             ReleaseCombat();
             ReleaseWallOpponents();
             ReleaseBreachOpponents();
@@ -147,9 +139,10 @@ namespace Orbis.Flat
             worksite?.Dispose(); worksite = null;
         }
 
-        public void Refresh(FlatScrollNavigator nav, bool detailed, bool running, TownBuildingShadows shadows, Camera camera, float tickRemainder)
+        public void Refresh(FlatScrollNavigator nav, bool detailed, bool running, TownBuildingShadows shadows, Camera camera, float tickRemainder,
+            float crowdDelta = 0)
         {
-            if (Actors != null && (!detailed || Actors.Length != Town.People.Length)) ReleaseResidents();
+            if (Actors != null && (!detailed || Actors.Length != Town.People.Length)) ReleaseResidents(detailed);
             InDetail = detailed;
             // The district advances A* at 20 Hz. Its fractional clock keeps HanRT's 60 Hz
             // poses and the cannon flight in phase between district updates, including pause.
@@ -229,10 +222,12 @@ namespace Orbis.Flat
                 if (detailed && i == Town.Completed)
                     shadows.Draw(ref plot.ScaffoldShadow, plot.Scaffold, plot.Radial, 1, 1);
             }
-            RefreshAcademyPlot(nav, detailed, regionalScale, shadows);
+            RefreshAcademyPlot(nav, detailed, shadows);
+            if (detailed) RefreshPalace(nav, running, shadows);
             if (detailed && worksite == null) worksite = new TownWorksiteView(Root, Town);
             worksite?.SetVisible(detailed);
             if (!detailed) return;
+            DrawCrowd(nav, camera, running ? crowdDelta : 0);
             worksite.Draw(nav);
             DrawVolley(nav, shadows);
             int atBreach = DrawBreachOpponents(nav, running, shadows);
@@ -268,85 +263,6 @@ namespace Orbis.Flat
                 else if (!raised) shadows.DrawResident(ref residentShadows[i], actor, radial);
             }
             FinishCombatFrame(camera);
-        }
-
-        void RefreshAcademyPlot(FlatScrollNavigator nav, bool detailed, float regionalScale, TownBuildingShadows shadows)
-        {
-            if (academyPlot == null) return;
-            var empire = EmpireWorld.Current;
-            var acad = empire != null ? AW3SchoolAdapter.GetCityPrimaryAcademy(empire, Site.Key) : null;
-            if (acad == null)
-            {
-                Show(academyPlot.Root.gameObject, false);
-                return;
-            }
-            if (!Place(academyPlot.Root, nav, academyPlot.Location, Site.Scale)) return;
-            var style = TownArchitecture.ResolveAcademyStyle(acad.ArchitectureFamily, acad.CivCircle);
-            int level = Mathf.Clamp(acad.Level, 1, TownArchitecture.AcademyTierCount);
-            if (academyStyle != style || academyLevel != level)
-            {
-                if (academyPlot.Compact) { Object.Destroy(academyPlot.Compact); academyPlot.Compact = null; }
-                if (academyPlot.Detailed) { Object.Destroy(academyPlot.Detailed); academyPlot.Detailed = null; }
-                academyStyle = style;
-                academyLevel = level;
-                academyPlot.LastScale = -1;
-            }
-            if (!detailed && !academyPlot.Compact)
-            {
-                academyPlot.Compact = TownArchitecture.Academy(academyPlot.Root, style, level, true);
-                TownArchitecture.SetBuildProgress(academyPlot.Compact, 1f, academyPlot.Radial);
-                academyPlot.LastScale = -1;
-            }
-            if (detailed && !academyPlot.Detailed)
-            {
-                academyPlot.Detailed = TownArchitecture.Academy(academyPlot.Root, style, level, false);
-                TownArchitecture.SetBuildProgress(academyPlot.Detailed, 1f, academyPlot.Radial);
-            }
-            Show(academyPlot.Compact, !detailed);
-            Show(academyPlot.Detailed, detailed);
-            if (academyPlot.LastScale != regionalScale)
-            {
-                if (academyPlot.Compact) academyPlot.Compact.transform.localScale = Vector3.one * regionalScale;
-                academyPlot.LastScale = regionalScale;
-            }
-            shadows.Draw(ref academyPlot.BuildingShadow, detailed ? academyPlot.Detailed : academyPlot.Compact, academyPlot.Radial, 1f, 1f);
-        }
-
-        public bool TryGetAcademyLocation(out PlanetLocation location)
-        {
-            if (academyPlot != null && academyPlot.Root && academyPlot.Root.gameObject.activeSelf)
-            {
-                location = academyPlot.Location;
-                return true;
-            }
-            location = default;
-            return false;
-        }
-
-        public bool TryGetAcademyRoofScreenPoint(Camera camera, out Vector2 screen)
-        {
-            screen = default;
-            if (!camera || !InDetail || academyPlot == null || !academyPlot.Root || !academyPlot.Root.gameObject.activeInHierarchy)
-                return false;
-            if (!academyPlot.Detailed || !academyPlot.Detailed.activeInHierarchy) return false;
-            float roofY = academyLevel >= 3 ? 6.8f : academyLevel == 2 ? 5.4f : 4.2f;
-            var mf = academyPlot.Detailed.GetComponentInChildren<MeshFilter>();
-            if (mf && mf.sharedMesh) roofY = Mathf.Max(2.8f, mf.sharedMesh.bounds.max.y + 0.55f);
-            Vector3 worldTop = academyPlot.Root.TransformPoint(new Vector3(0f, roofY, 0f));
-            Vector3 pt = camera.WorldToScreenPoint(worldTop);
-            if (pt.z <= 0f || !camera.pixelRect.Contains(pt)) return false;
-            screen = new Vector2(pt.x, pt.y);
-            return true;
-        }
-
-        public bool HitAcademy(Camera camera, Vector2 screen)
-        {
-            if (academyPlot == null || !academyPlot.Root || !academyPlot.Root.gameObject.activeInHierarchy) return false;
-            var modelObj = InDetail ? academyPlot.Detailed : academyPlot.Compact;
-            if (!modelObj || !modelObj.activeInHierarchy) return false;
-            var renderer = modelObj.GetComponentInChildren<MeshRenderer>();
-            if (!renderer) return false;
-            return renderer.bounds.IntersectRay(camera.ScreenPointToRay(screen));
         }
 
         static void Show(GameObject obj, bool visible)
@@ -401,6 +317,6 @@ namespace Orbis.Flat
             return false;
         }
 
-        public void Dispose() { ReleaseResidents(); fortifications.Dispose(); foreach (var street in streets) street.Dispose(); if (Root) { Root.gameObject.SetActive(false); Object.Destroy(Root.gameObject); } }
+        public void Dispose() { ReleaseAcademies(); ReleaseResidents(); fortifications.Dispose(); foreach (var street in streets) street.Dispose(); if (Root) { Root.gameObject.SetActive(false); Object.Destroy(Root.gameObject); } }
     }
 }

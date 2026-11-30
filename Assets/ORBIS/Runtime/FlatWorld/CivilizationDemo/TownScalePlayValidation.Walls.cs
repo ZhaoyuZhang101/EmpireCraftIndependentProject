@@ -40,9 +40,6 @@ namespace Orbis.Flat
                 Require(Enumerable.Range(0,4).All(slot => !view.WallOpponent(slot)), "An attacker was visible in peacetime");
                 var seat = world.CellAt(site.Tile);
                 var approaches = new[] { seat.Down, seat.Right, seat.Up, seat.Left };
-                int side = Array.FindIndex(approaches, cell => cell != null && cell != seat && !cell.IsWater);
-                Require(side >= 0, $"No land approach to the test city at ({seat.X},{seat.Y})");
-                var entry = approaches[side];
 
                 var guard = town.People.First(p =>
                 {
@@ -50,24 +47,34 @@ namespace Orbis.Flat
                     Vector3 pixel = camera.WorldToScreenPoint(actor.transform.TransformPoint(actor.LocalModelBounds.center));
                     return pixel.z > 0 && camera.pixelRect.Contains(pixel) && view.Hit(camera, pixel) == p.Index && layer.Pick(pixel);
                 });
-                int destination = -1;
-                for (int slot = 0; slot < TownWallWalk.SlotsPerSide && destination < 0; slot++)
+                int destination = -1, side = -1;
+                for (int candidate = 0; candidate < approaches.Length && destination < 0; candidate++)
                 {
-                    if (town.People.Any(p => p.WallSide == side && p.WallSlot == slot)) continue;
-                    int section = TownWallWalk.PostSection(side, slot);
-                    var shape = town.FortificationLayout.Sections[section];
-                    if (!nav.TryTownSurface(site.Offset(shape.Center), out var anchor, out var orientation)) continue;
-                    Vector3 pixel = camera.WorldToScreenPoint(anchor + orientation * Vector3.up * (site.Scale * 1.3f));
-                    for (int dy = -16; dy <= 16 && destination < 0; dy += 4)
-                    for (int dx = -16; dx <= 16 && destination < 0; dx += 4)
+                    var cell = approaches[candidate];
+                    if (cell == null || cell == seat || cell.IsWater) continue;
+                    for (int slot = 0; slot < TownWallWalk.SlotsPerSide && destination < 0; slot++)
                     {
-                        Vector2 click = (Vector2)pixel + new Vector2(dx,dy);
-                        if (view.Hit(camera,click) >= 0 || !view.TryHitWall(camera,click,out var hit) || hit != section) continue;
-                        Require(layer.Pick(click) && guard.OrderedWallSection == section, "Clicking a completed wall did not order the selected infantry");
-                        destination = section;
+                        if (town.People.Any(p => p.WallSide == candidate && p.WallSlot == slot)) continue;
+                        int section = TownWallWalk.PostSection(candidate, slot);
+                        var shape = town.FortificationLayout.Sections[section];
+                        if (!nav.TryTownSurface(site.Offset(shape.Center), out var anchor, out var orientation)) continue;
+                        Vector3 pixel = camera.WorldToScreenPoint(anchor + orientation * Vector3.up * (site.Scale * 1.3f));
+                        for (int dy = -16; dy <= 16 && destination < 0; dy += 4)
+                        for (int dx = -16; dx <= 16 && destination < 0; dx += 4)
+                        {
+                            Vector2 click = (Vector2)pixel + new Vector2(dx,dy);
+                            if (!camera.pixelRect.Contains(click) || view.Hit(camera,click) >= 0 ||
+                                !view.TryHitWall(camera,click,out var hit) || hit != section) continue;
+                            Require(layer.Pick(click) && guard.OrderedWallSection == section, "Clicking a completed wall did not order the selected infantry");
+                            destination = section;
+                            side = candidate;
+                        }
                     }
                 }
-                Require(destination >= 0, "Could not select an available wall on the army's approach");
+                Require(destination >= 0, "Could not select a visible free wall on any land approach. Land sides: " +
+                    string.Join(",", Enumerable.Range(0, approaches.Length).Where(i => approaches[i] != null && !approaches[i].IsWater)) +
+                    "; occupied (side/slot): " + string.Join(", ", town.People.Select(p => $"{p.WallSide}/{p.WallSlot}")));
+                var entry = approaches[side];
                 if (record)
                 {
                     // Catch up to the foot of the chosen stair. Record the ascent and watch change on the running game clock.
