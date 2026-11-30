@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using EmpireCraft.Core;
 using Orbis.Planet;
 using UnityEngine;
 
@@ -15,6 +16,8 @@ namespace Orbis.Flat
             public TownMapRoad Road;
             public readonly Transform[] Parties = new Transform[2];
             public readonly string[] Captions = new string[2];
+            public Transform ScholarParty;
+            public AW3TravelTransportMode ScholarMode = (AW3TravelTransportMode)255;
             public float TravelSeconds;
         }
 
@@ -145,6 +148,49 @@ namespace Orbis.Flat
                     var point = camera.WorldToScreenPoint(party.position);
                     if (point.z > 0) hud.Pin(false, link.Captions[i], point, 9);
                 }
+
+                // Dedicated Scholar Travel Transport on inter-city roads (游学书车 / 驼队 / 负笈行旅)!
+                var empire = EmpireWorld.Current;
+                AW3ScholarJourneyRecord journey = null;
+                if (empire != null && !link.A.Village && !link.B.Village)
+                {
+                    var between = AW3SchoolAdapter.GetJourneysBetweenCities(empire, link.A.Key, link.B.Key);
+                    if (between.Count > 0) journey = between[0];
+                }
+                if (journey != null && nearby && showParties)
+                {
+                    if (!link.ScholarParty || link.ScholarMode != journey.TransportMode)
+                    {
+                        if (link.ScholarParty) UnityEngine.Object.Destroy(link.ScholarParty.gameObject);
+                        link.ScholarMode = journey.TransportMode;
+                        link.ScholarParty = TownArchitecture.ScholarParty(root, journey.TransportMode).transform;
+                    }
+                    bool forward = journey.FromCityId == link.A.Key;
+                    float jProg = journey.ProgressAt(empire.Month);
+                    float progress = forward ? jProg : 1f - jProg;
+                    var loc = link.Road.At(progress);
+                    float scale = Mathf.Lerp(angle / 16f, link.A.Scale, Mathf.InverseLerp(100, 420, nav.PixelsPerTile));
+                    if (TownDemoView.Place(link.ScholarParty, nav, loc, scale))
+                    {
+                        var ahead = link.Road.At(Mathf.Clamp01(progress + (forward ? .003f : -.003f)));
+                        var frame = PlanetCoordinateSystem.LocalFrame(loc, default, 1);
+                        var dir = frame.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(ahead));
+                        link.ScholarParty.rotation *= Quaternion.Euler(0, (float)Math.Atan2(dir.X, dir.Y) * Mathf.Rad2Deg, 0);
+                        if (labels)
+                        {
+                            var pt = camera.WorldToScreenPoint(link.ScholarParty.position);
+                            if (pt.z > 0)
+                            {
+                                string cap = $"游学 · {AW3SchoolCatalog.TransportModeName(journey.TransportMode)}\n{journey.PersonName} → {journey.TargetAcademyName}";
+                                hud.Pin(false, cap, pt, 10);
+                            }
+                        }
+                    }
+                }
+                else if (link.ScholarParty && link.ScholarParty.gameObject.activeSelf)
+                {
+                    link.ScholarParty.gameObject.SetActive(false);
+                }
             }
         }
 
@@ -166,6 +212,7 @@ namespace Orbis.Flat
         {
             link.Road.Dispose();
             foreach (var p in link.Parties) if (p) UnityEngine.Object.Destroy(p.gameObject);
+            if (link.ScholarParty) UnityEngine.Object.Destroy(link.ScholarParty.gameObject);
         }
 
         public void Clear() { foreach (var link in links) Remove(link); links.Clear(); tried.Clear(); }

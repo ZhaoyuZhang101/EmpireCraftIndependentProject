@@ -10,7 +10,7 @@ namespace EmpireCraft.Core
     // a bed fingerprint. Derived indices (tile owners, living list) are rebuilt.
     public static class EmpireSave
     {
-        public const int Version=9;
+        public const int Version=10;
         const uint Magic=0x44574345; // "ECWD"
         const int MaxEntities=4_000_000,MaxString=256;
 
@@ -27,11 +27,12 @@ namespace EmpireCraft.Core
         }
 
         // `version` below the current one writes that older layout (used to check old sections still load). Left out, it is
-        // version 9 when the world has chronicle history data, version 8 when there is ported state to carry, otherwise version 7.
+        // version 10 when AW3 fusion state has data, version 9 when the world has chronicle history data, version 8 when there
+        // is ported state to carry, otherwise version 7.
         public static byte[] Encode(EmpireWorld w,int version=-1)
         {
             using var stream=new MemoryStream();using var b=new BinaryWriter(stream,Encoding.UTF8);
-            if(version<0)version=w.Chronicle!=null&&w.Chronicle.HasData?9:(w.PendingPortedState!=null||PortedSave.Applies(w)?8:7);
+            if(version<0)version=w.AW3!=null&&w.AW3.HasData?10:(w.Chronicle!=null&&w.Chronicle.HasData?9:(w.PendingPortedState!=null||PortedSave.Applies(w)?8:7));
             if(version<1||version>Version)throw new ArgumentOutOfRangeException(nameof(version));
             b.Write(Magic);b.Write(version);
             b.Write(w.Map.Seed??"");b.Write(w.Map.Width);b.Write(w.Map.Height);b.Write(MapFingerprint(w.Map));
@@ -126,6 +127,10 @@ namespace EmpireCraft.Core
             // Version 9: Wikipedia-style nation chronicle & RLE historical territory snapshots (compressed).
             byte[] chronicle=w.Chronicle!=null?w.Chronicle.EncodeCompressed():Array.Empty<byte>();
             b.Write(chronicle.Length);b.Write(chronicle);
+            if(version<10){b.Flush();return stream.ToArray();}
+            // Version 10: AncientWarfare 3.0 fusion state (compressed JSON in-memory tables).
+            byte[] aw3=w.AW3!=null?w.AW3.EncodeCompressed():Array.Empty<byte>();
+            b.Write(aw3.Length);b.Write(aw3);
             b.Flush();return stream.ToArray();
         }
 
@@ -278,6 +283,11 @@ namespace EmpireCraft.Core
                 int clen=b.ReadInt32();Check(clen>=0&&clen<=stream.Length-stream.Position,"Invalid chronicle length");
                 if(clen>0)w.Chronicle.DecodeCompressed(b.ReadBytes(clen));
                 w.Chronicle.LastSnapshotRevision=w.TerritoryRevision;
+            }
+            if(version>=10)
+            {
+                int aw3Len=b.ReadInt32();Check(aw3Len>=0&&aw3Len<=stream.Length-stream.Position,"Invalid AW3 fusion length");
+                if(aw3Len>0)w.AW3.DecodeCompressed(b.ReadBytes(aw3Len));
             }
             w.Diplomacy.Rebuild();
             Check(stream.Position==stream.Length,"Trailing bytes in EmpireCraft section");

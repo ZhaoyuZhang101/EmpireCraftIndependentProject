@@ -84,21 +84,18 @@ namespace Orbis.Flat
                 coreOwnersRevision = -1;
             }
             bool worldChanged = !ReferenceEquals(w, coreOwnersWorld);
-            if (worldChanged || w.TerritoryRevision != coreOwnersRevision || w.Year != coreOwnersYear)
+            long activeKey = activeRealm != null && activeRealm.Alive ? activeRealm.Key : -1L;
+            bool modeChanged = aw3PoliticalMode != coreOwnersMode || aw3VassalFocusKey != coreOwnersFocusKey ||
+                               (aw3PoliticalMode == AW3PoliticalMapMode.VassalHierarchical && activeKey != coreOwnersActiveKey);
+            if (worldChanged || modeChanged || w.TerritoryRevision != coreOwnersRevision || w.Year != coreOwnersYear)
             {
                 float now = Time.realtimeSinceStartup;
-                if (worldChanged || coreOwnersRevision < 0 || now - lastCoreOwnersBuildTime >= 0.45f)
+                if (worldChanged || modeChanged || coreOwnersRevision < 0 || now - lastCoreOwnersBuildTime >= 0.45f)
                 {
                     coreOwnersWorld = w; coreOwnersRevision = w.TerritoryRevision; coreOwnersYear = w.Year;
+                    coreOwnersMode = aw3PoliticalMode; coreOwnersFocusKey = aw3VassalFocusKey; coreOwnersActiveKey = activeKey;
                     lastCoreOwnersBuildTime = now;
-                    var tileCity = w.TileCity; var cities = w.Cities;
-                    for (int t = 0; t < size && t < tileCity.Length; t++)
-                    {
-                        int c = tileCity[t];
-                        var realm = c < 0 || c >= cities.Count ? null : cities[c].Realm;
-                        coreOwnerPixels[t] = realm == null || !realm.Alive ? default
-                            : new Color32((byte)(realm.Color >> 16), (byte)(realm.Color >> 8), (byte)realm.Color, (byte)(realm.Id % 255 + 1));
-                    }
+                    PaintCoreTerritoryPixels(w, coreOwnerPixels);
                     coreOwners.SetPixels32(coreOwnerPixels);
                     coreOwners.Apply(false, false);
                 }
@@ -116,6 +113,7 @@ namespace Orbis.Flat
             var w = CoreHere();
             if (w == null || selected < 0 || selected >= w.TileCity.Length) return;
             var realm = SafeValue(() => w.RealmAt(selected), null);
+            HandleAW3MapSelection(realm);
             if (realm != null && realm.Alive && realm != activeRealm) { activeRealm = realm; hudWindow?.Refresh(); }
         }
 

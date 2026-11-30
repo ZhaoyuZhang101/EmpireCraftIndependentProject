@@ -1,0 +1,128 @@
+{
+  "upstream_repo": "https://github.com/monpai-lover/AncientWarfare3.0",
+  "upstream_branch": "master",
+  "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+  "fusion_strategy": "Route 1: EmpireCraft backbone + modular AW3 feature fusion (no SQLite, no WorldBox UI/patches, no monkey race)",
+  "files": [
+    {
+      "phase": "Phase 0",
+      "upstream_path": "Code/core/policy/HierarchicalVassalHierarchyIndex.cs",
+      "destination": "Assets/EmpireCraft/Core/AW3/Rules/Map/AW3VassalHierarchyIndex.cs",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "Direct pure-C# port of cycle-safe suzerain/vassal hierarchy index + EmpireWorld empire/vassal resolver."
+    },
+    {
+      "phase": "Phase 0",
+      "upstream_path": "Code/core/policy/HierarchicalVassalMapModeGeometry.cs",
+      "destination": "Assets/EmpireCraft/Core/AW3/Rules/Map/AW3TerritoryLabelGeometry.cs",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "Pure-C# port (UnityEngine Vector2/Vector2Int replaced with AW3Vec2/AW3TileCoord) + ORBIS horizontal date-line unwrapping for spherical maps."
+    },
+    {
+      "phase": "Phase 0",
+      "upstream_path": "Code/core/policy/HierarchicalVassalMapModeRules.cs",
+      "destination": "Assets/EmpireCraft/Core/AW3/Rules/Map/AW3TerritoryLabelGeometry.cs",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "Label size scaling, gap level calculation for 2-char Chinese state names, suzerain darkening, and CanDrill rule."
+    },
+    {
+      "phase": "Phase 0",
+      "upstream_path": "fonts/FZbeiwei.ttf",
+      "destination": "Assets/EmpireCraft/UI/Resources/EmpireCraft/Fonts/FZbeiwei.ttf",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "FZbeiwei (北魏楷书) calligraphy font loaded dynamically as SDF FontAsset via BeiweiFont.cs for adaptive map labels."
+    },
+    {
+      "phase": "Phase 1A",
+      "upstream_path": "Code/core/court/CourtSchoolRegistry.cs",
+      "destination": "Assets/EmpireCraft/Core/AW3/Rules/Schools/AW3SchoolCatalog.cs",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "All 14 Hundred Schools definitions, hex colors, 7-axis policy directions, and preferred offices."
+    },
+    {
+      "phase": "Phase 1A",
+      "upstream_path": "Code/content/schools/HistoricalSchoolMasterRegistry.cs",
+      "destination": "Assets/EmpireCraft/Core/AW3/Rules/Schools/AW3SchoolCatalog.cs",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "All 84 canonical historical masters (6 per school across Waves 1-5) with classic works, preferred states, and ability profiles."
+    },
+    {
+      "phase": "Phase 1A",
+      "upstream_path": "Code/core/schools/HistoricalSchoolRules.cs",
+      "destination": "Assets/EmpireCraft/Core/AW3/Rules/Schools/AW3SchoolRules.cs",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "Pure deterministic wave descent, preferred-state home selection, travel destination scoring, and lineage succession rules."
+    },
+    {
+      "phase": "Phase 1A",
+      "upstream_path": "Code/core/schools/HistoricalSchoolDebateRules.cs",
+      "destination": "Assets/EmpireCraft/Core/AW3/Rules/Schools/AW3SchoolRules.cs",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "Debate topic intersection, multi-factor speaker scoring, outcome resolution, and ledger/reputation deltas."
+    },
+    {
+      "phase": "Phase 1A",
+      "upstream_path": "Code/core/schools/HistoricalSchoolEliteEnrollmentRules.cs",
+      "destination": "Assets/EmpireCraft/Core/AW3/Rules/Schools/AW3SchoolRules.cs",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "Priority-ordered noble/ruler/leader and academy commoner enrollment quotas."
+    },
+    {
+      "phase": "Phase 1A",
+      "upstream_path": "Code/core/schools/SchoolGuestOfficeRules.cs",
+      "destination": "Assets/EmpireCraft/Core/AW3/Rules/Schools/AW3SchoolRules.cs",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "Cross-state guest minister (游学客卿) term duration and renewal rules."
+    },
+    {
+      "phase": "Phase 1A",
+      "upstream_path": "Code/core/schools/SchoolLineageService.cs + SchoolGuestOfficeService.cs + HistoricalSchoolDebateService.cs",
+      "destination": "Assets/EmpireCraft/Core/AW3/Adapters/AW3SchoolAdapter.cs",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "Unified per-world pure-C# runtime adapter replacing SQLite stores with EmpireWorld.AW3.Schools (EmpireSave v10) and bridging into NationChronicle."
+    },
+    {
+      "phase": "Phase 1B",
+      "upstream_path": "Code/core/court/OfficialCareerRankRules.cs + OfficialCareerHistoryRules.cs + CourtMeritRewardRules.cs",
+      "destination": "Assets/EmpireCraft/Core/AW3/Rules/Court/AW3CourtCatalog.cs + AW3CourtRules.cs",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "18-tier Nine-Rank civil titles, 12-turn military merit ladder, evaluation grades, promotion deltas, merit noble rewards, and permanent career biographies."
+    },
+    {
+      "phase": "Phase 1B",
+      "upstream_path": "Code/core/court/CivilServiceExamRules.cs",
+      "destination": "Assets/EmpireCraft/Core/AW3/Rules/Court/AW3CourtRules.cs",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "Three-stage Imperial (乡试/会试/殿试) and Tribute (郡试/国试) exam rules, social-origin guarantees, and dominant-school AI ranking adjustment."
+    },
+    {
+      "phase": "Phase 1B",
+      "upstream_path": "Code/core/court/CourtBureauRules.cs + LocalCourtOfficeRules.cs + Code/core/lineage/MilitaryGovernorateCreationRules.cs",
+      "destination": "Assets/EmpireCraft/Core/AW3/Rules/Court/AW3CourtRules.cs + AW3CourtAdapter.cs",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "Civil Prefecture (民州) vs Military Commandery (军府) 3-slot local bureaus, preferred-school synergy, and bureau efficiency."
+    },
+    {
+      "phase": "Phase 1B",
+      "upstream_path": "Code/core/lineage/RulerHouseholdRankRules.cs + RulerHouseholdRules.cs + RulerHouseholdPregnancyRules.cs",
+      "destination": "Assets/EmpireCraft/Core/AW3/Rules/Court/AW3CourtCatalog.cs + AW3CourtRules.cs + AW3CourtAdapter.cs",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "Imperial/Royal harem fixed seat ladder (1 Principal Wife + up to 9 Consorts), attribute-first consort scoring, and legitimate vs consort births."
+    }
+  ]
+}

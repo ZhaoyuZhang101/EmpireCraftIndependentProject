@@ -313,7 +313,90 @@ namespace Orbis.Flat
             len.Add(Arc.Verdict(lengths.Count == 0 ? "—" : "平均在位 " + avg.ToString("0") + " 年" + (avg < 5 ? "，君位更迭频繁" : "")));
             Arc.GridAdd(grid, len);
             page.Add(grid);
-            page.Add(Arc.Note("· 点君主看他的宗族"));
+
+            // Full-width visual political structure tree right inside 国务 -> 世系 (AW3 style)
+            bool courtEnabled = AW3FeatureGate.IsEnabledForRealm(w, r, AW3FeatureGate.CourtFeature);
+            var courtSnap = AW3CourtAdapter.GetRealmSnapshot(w, r.Id);
+            var realmExams = AW3CourtAdapter.GetExamSessions(w, r.Id, limit: 2);
+            var realmHarem = AW3CourtAdapter.GetHaremSeats(w, r.Id, activeOnly: true);
+
+            if (courtEnabled && courtSnap != null)
+            {
+                var courtOrgTree = AW3OrgTreeLayout.BuildCentralCourtTree(w, r, nodeWidth: 106f, nodeHeight: 56f, gapX: 7f, gapY: 22f);
+                var orgCard = Arc.InfoCard("政治官制架构树", "governance_layer",
+                    Arc.Badge($"中枢 {courtSnap.CentralFilled}/{courtSnap.CentralSlots} · {courtOrgTree.Nodes.Count} 节点", "y"));
+                orgCard.Add(ArcOrgTree.Build(courtOrgTree, s => s, null, node =>
+                {
+                    if (node.PersonId >= 0 && node.PersonId < w.People.Count)
+                        OpenCoreClan(w.People[node.PersonId].Clan, w.People[node.PersonId]);
+                    else if (node.CityId >= 0)
+                        OpenAW3CourtWindow(r, 2);
+                    else
+                        OpenAW3CourtWindow(r, 0);
+                }, minHeight: 190f, maxHeight: 270f, compactFont: true));
+                orgCard.Add(Arc.Verdict("以树状图直观呈现「君主 → 三公宰执 → 诸卿与民州/军府」政治结构；点节点查人物宗族。"));
+                page.Add(orgCard);
+            }
+
+            // Equal 2-col AW3 Phase 1B cards inside 国务 -> 世系: 朝堂科举与官署 + 中宫与后宫 (docs/design/ui-style.md §1.3)
+            var courtGrid = Arc.Grid(2);
+
+            var cCard = Arc.InfoCard("朝堂科举与官署", "governance_layer",
+                !courtEnabled ? Arc.Badge("非华夏官制", "m")
+                    : courtSnap != null ? Arc.Badge(courtSnap.ExamMode == AW3ExamMode.Imperial ? "三阶科举" : "诸侯贡举", "y")
+                    : Arc.Badge("官制初立", "c"));
+            var clist = Arc.ListBlock();
+            if (courtEnabled && courtSnap != null)
+            {
+                Arc.ListRow(clist, "中枢与九品百官", Arc.Badge($"中枢 {courtSnap.CentralFilled}/{courtSnap.CentralSlots}", "y"), $"在任 {courtSnap.ActiveOfficials} 人 · 候补 {courtSnap.WaitingReserveCount} 人");
+                Arc.ListRow(clist, "民州与军府建制", Arc.Badge($"署效 {courtSnap.AvgBureauEfficiency:0}%", "c"), $"民州 {courtSnap.CivilPrefectures} 署 · 军府 {courtSnap.MilitaryCommanderies} 镇");
+                if (realmExams.Count > 0 && realmExams[0].TopLaureates.Count > 0)
+                {
+                    var top = realmExams[0].TopLaureates[0];
+                    Arc.ListRow(clist, $"近科放榜（第 {realmExams[0].Year} 年）", Arc.Badge(top.HonorTitle, "g"), $"{top.PersonName} · 取 {realmExams[0].FinalPassed} 人");
+                }
+                cCard.Add(clist);
+                cCard.Add(Arc.Verdict($"九品考课晋秩与地方官署运行中，下科拟于第 {courtSnap.NextExamYear} 年开考。"));
+                cCard.Add(Arc.Button("打开朝堂官署录", "governance_layer", Arc.ButtonKind.Gold, () => OpenAW3CourtWindow(r, 0), big: true));
+            }
+            else
+            {
+                Arc.ListRow(clist, "官制适配", Arc.Badge(CultureOf(r), "m"), "默认启用华夏文化线");
+                Arc.ListRow(clist, "天下科举概况", null, $"历开 {w.AW3.Court.ExamSessions.Count} 科 · 官署 {w.AW3.Court.Bureaus.Count} 处");
+                cCard.Add(clist);
+                cCard.Add(Arc.Verdict("非华夏文化默认未启九品科举官制（可在 CultureRule 启用 aw3_court），仍可浏览天下朝堂。", "m"));
+                cCard.Add(Arc.Button("浏览天下朝堂录", "governance_layer", Arc.ButtonKind.Plain, () => OpenAW3CourtWindow(null, 0), big: true));
+            }
+            Arc.GridAdd(courtGrid, cCard);
+
+            var empress = realmHarem.FirstOrDefault(h => h.Kind == AW3HaremKind.PrincipalWife);
+            int consorts = realmHarem.Count(h => h.Kind == AW3HaremKind.Consort);
+            var hCard = Arc.InfoCard("中宫与后宫", "TabDynasty",
+                !courtEnabled ? Arc.Badge("未启后宫制", "m")
+                    : empress != null ? Arc.Badge(empress.Title + "在位", "y") : Arc.Badge("中宫暂缺", "o"));
+            var hlist = Arc.ListBlock();
+            if (courtEnabled && courtSnap != null)
+            {
+                Arc.ListRow(hlist, "中宫主位", empress != null ? Arc.Badge(empress.Title, "y") : Arc.Badge("虚悬", "m"), empress != null ? $"{empress.ConsortName}（{empress.OriginClanName}）" : "待册立");
+                Arc.ListRow(hlist, "妃嫔席位与育嗣", Arc.Badge($"{consorts}/{courtSnap.ConsortCapacity} 席", "c"), $"后宫育嗣 {realmHarem.Sum(h => h.ChildrenBorn)} 人");
+                hCard.Add(hlist);
+                hCard.Add(Arc.Verdict(empress != null
+                    ? $"{empress.Title}{empress.ConsortName}主理内廷，正室所出为嫡出，诸妃所出为庶出。"
+                    : "查阅后宫固定位份、宠爱度及历代王室嫡庶子嗣谱。"));
+                hCard.Add(Arc.Button("查阅后宫妃嫔", "TabDynasty", Arc.ButtonKind.Gold, () => OpenAW3CourtWindow(r, 3), big: true));
+            }
+            else
+            {
+                Arc.ListRow(hlist, "内廷制度", Arc.Badge(CultureOf(r), "m"), "默认启用华夏后宫位份");
+                Arc.ListRow(hlist, "天下后宫录", null, $"在册后妃 {w.AW3.Court.HaremSeats.Count(h => h.Active)} 位");
+                hCard.Add(hlist);
+                hCard.Add(Arc.Verdict("非华夏文化默认未启后宫位份制，仍可查阅诸夏列国宫闱档案。", "m"));
+                hCard.Add(Arc.Button("浏览天下后宫录", "TabDynasty", Arc.ButtonKind.Plain, () => OpenAW3CourtWindow(null, 3), big: true));
+            }
+            Arc.GridAdd(courtGrid, hCard);
+            page.Add(courtGrid);
+
+            page.Add(Arc.Note("· 点君主看他的宗族，或在下方进入朝堂官署录与后宫妃嫔"));
         }
 
         // ---------- 国务 · 外交战事 ----------
@@ -376,7 +459,25 @@ namespace Orbis.Flat
             near.Add(Arc.Verdict(worst == null ? "—" : opinions[worst] < 0 ? "与" + worst.Name + "最恶，当心边衅" : "四邻尚睦"));
             Arc.GridAdd(grid, near);
             page.Add(grid);
-            page.Add(Arc.Note("· 点图上或名单里的邻国，进两国的外交"));
+
+            // Full-width visual Suzerain / Vassal / Alliance / Provincial political tree inside 国务 -> 外交战事
+            var vassalTree = AW3OrgTreeLayout.BuildVassalHierarchyTree(w, r, nodeWidth: 118f, nodeHeight: 58f, gapX: 10f, gapY: 24f);
+            if (vassalTree.Nodes.Count > 1)
+            {
+                var vCard = Arc.InfoCard("政统与藩属架构树", "civ_nations",
+                    Arc.Badge($"{vassalTree.MaxDepth + 1}级 · {vassalTree.Nodes.Count}节点", "y"));
+                vCard.Add(ArcOrgTree.Build(vassalTree, s => s, "realm_" + r.Id, node =>
+                {
+                    if (node.RealmId >= 0 && node.RealmId < w.Realms.Count && node.RealmId != r.Id && w.Realms[node.RealmId].Alive)
+                        OpenCoreState(w.Realms[node.RealmId]);
+                    else if (node.CityId >= 0 && node.CityId < w.Cities.Count && w.Cities[node.CityId].Alive)
+                        FocusCoreTile(w.Cities[node.CityId].Tile);
+                }, minHeight: 165f, maxHeight: 245f, compactFont: true));
+                vCard.Add(Arc.Verdict("宗主、封国、盟邦与直辖州城一目了然；点藩属或盟邦卡片可直切对方国务。"));
+                page.Add(vCard);
+            }
+
+            page.Add(Arc.Note("· 点图上、树中或名单里的邻国与藩属，进入外交或对方国务"));
         }
 
         // ---------- 国务 · 文明 ----------
@@ -437,7 +538,86 @@ namespace Orbis.Flat
             Arc.GridAdd(grid, speed);
             page.Add(grid);
 
-            // 万国史馆 entry card cleanly anchored inside the 文明 tab
+            // Equal 2-column grid pairing 百家学派馆 (AW3 Phase 1A) & 万国史馆 inside 国务 -> 文明 (docs/design/ui-style.md §1.3)
+            var cultureApps = Arc.Grid(2);
+
+            bool schoolsEnabled = AW3FeatureGate.IsEnabledForRealm(w, r, AW3FeatureGate.SchoolsFeature);
+            var schoolSnap = AW3SchoolAdapter.GetRealmSnapshot(w, r.Id);
+            var realmAcads = AW3SchoolAdapter.GetRealmAcademies(w, r.Id);
+            var realmGuests = AW3SchoolAdapter.GetGuestMinisters(w, r.Id, activeOnly: true);
+            var realmDebates = AW3SchoolAdapter.GetRecentDebates(w, r.Id, limit: 3);
+            var worldSchools = AW3SchoolAdapter.GetSchoolsRanked(w);
+            var adoptedSchool = AW3SchoolAdapter.GetActiveAdoptedSchool(w, r.Id);
+
+            Label schoolBadge = !schoolsEnabled
+                ? Arc.Badge("未启学派", "m")
+                : (schoolSnap != null && !string.IsNullOrEmpty(schoolSnap.StateReligionName))
+                    ? Arc.Badge("国教·" + schoolSnap.StateReligionName, "y")
+                    : (schoolSnap != null && !string.IsNullOrEmpty(schoolSnap.DominantSchoolId))
+                        ? Arc.Badge(AW3SchoolCatalog.SchoolName(schoolSnap.DominantSchoolId) + "主导", "y")
+                        : Arc.Badge(worldSchools.Count >= 3 ? "百家争鸣" : "学派初兴", "c");
+            var scCard = Arc.InfoCard("百家学派与国教", "TabInstitutions", schoolBadge);
+            if (schoolSnap != null && schoolSnap.SchoolShares.Count > 0)
+            {
+                scCard.Add(ShareBar(schoolSnap.SchoolShares
+                    .OrderByDescending(kv => kv.Value)
+                    .Select(kv => (AW3SchoolCatalog.SchoolName(kv.Key), (double)kv.Value))
+                    .ToList(), 4));
+            }
+            var scl = Arc.ListBlock();
+            if (schoolsEnabled)
+            {
+                AW3CivCircle realmCiv = AW3FeatureGate.ResolveRealmCivCircle(r);
+                string relDisplay = schoolSnap != null && !string.IsNullOrEmpty(schoolSnap.StateReligionName)
+                    ? $"{schoolSnap.StateReligionName}（{AW3SchoolCatalog.SchoolName(schoolSnap.StateReligionSchoolId)}）"
+                    : "待学派兴起定宗";
+                Arc.ListRow(scl, "文明学派与国教", Arc.Badge(AW3SchoolCatalog.CivCircleShortName(realmCiv) + "圈", "c"), relDisplay);
+                if (adoptedSchool != null && !string.IsNullOrEmpty(adoptedSchool.SchoolId))
+                {
+                    string srcCiv = AW3SchoolCatalog.CivCircleShortName(adoptedSchool.SourceCivCircle);
+                    Arc.ListRow(scl, "采纳外邦学派",
+                        Arc.Badge(AW3SchoolRules.AdoptionSourceName(adoptedSchool.Source), "y"),
+                        $"{srcCiv}·{AW3SchoolCatalog.SchoolName(adoptedSchool.SchoolId)}");
+                }
+                else if (realmGuests.Count > 0)
+                {
+                    var g = realmGuests[0];
+                    int gPid = g.PersonId;
+                    Arc.ListRow(scl, $"客卿 {g.PersonName}（{AW3SchoolCatalog.SchoolShortName(g.SchoolId)}）",
+                        Arc.Badge(g.OfficeTitle, "g"), $"{g.OriginRealmName}来仕",
+                        null, null, null, () => { if (gPid >= 0 && gPid < w.People.Count) OpenCoreClan(w.People[gPid].Clan, w.People[gPid]); });
+                }
+                else if (realmDebates.Count > 0)
+                {
+                    var d = realmDebates[0];
+                    Arc.ListRow(scl, $"近辩 · {d.TopicName}", Arc.Badge("第 " + (w.StartYear + d.Month / 12) + " 年", "o"), d.CityName);
+                }
+                else
+                {
+                    Arc.ListRow(scl, "书院与学舍", null, $"本国 {realmAcads.Count} 处 · 天下 {worldSchools.Count} 派");
+                }
+                scCard.Add(scl);
+                string scVerdict;
+                if (adoptedSchool != null && !string.IsNullOrEmpty(adoptedSchool.SchoolId))
+                    scVerdict = $"{r.Name}兼采{AW3SchoolCatalog.CivCircleShortName(adoptedSchool.SourceCivCircle)}之{AW3SchoolCatalog.SchoolName(adoptedSchool.SchoolId)}，当前奉「{schoolSnap?.StateReligionName ?? "诸子"}」为国教。";
+                else if (schoolSnap != null && !string.IsNullOrEmpty(schoolSnap.DominantSchoolId))
+                    scVerdict = $"{r.Name}以{AW3SchoolCatalog.SchoolName(schoolSnap.DominantSchoolId)}占 {schoolSnap.DominantShare * 100f:0}%，衍生「{schoolSnap.StateReligionName}」为国教。";
+                else
+                    scVerdict = "查阅各文明学派传承谱系树、跨邦交融、采纳外邦与国教演进。";
+                scCard.Add(Arc.Verdict(scVerdict));
+                scCard.Add(Arc.Button("打开百家学派馆", "TabInstitutions", Arc.ButtonKind.Gold, () => OpenAW3SchoolsWindow(r, 0), big: true));
+            }
+            else
+            {
+                Arc.ListRow(scl, "文化圈适配", Arc.Badge(CultureOf(r), "m"), "未映射学派圈");
+                Arc.ListRow(scl, "天下学派概况", null, $"已兴 {worldSchools.Count} 派 · 辩论 {w.AW3.Schools.Debates.Count} 场");
+                scCard.Add(scl);
+                scCard.Add(Arc.Verdict("当前自定义文化未映射至默认学派圈（可在 CultureRule 启用 aw3_schools），仍可浏览天下学派。", "m"));
+                scCard.Add(Arc.Button("浏览天下学派馆", "TabInstitutions", Arc.ButtonKind.Plain, () => OpenAW3SchoolsWindow(null, 0), big: true));
+            }
+            Arc.GridAdd(cultureApps, scCard);
+
+            // 万国史馆 entry card cleanly anchored alongside 百家学派 inside the 文明 tab
             ChronicleTracker.EnsureInitialized(w);
             int pid = w.Chronicle.PolityIdOfRealm(r.Id);
             var polity = w.Chronicle.Get(pid);
@@ -448,15 +628,17 @@ namespace Orbis.Flat
             Arc.ListRow(wl, r.Name + " 编年与疆域", Arc.Badge(CultureOf(r), "c"), $"历 {Math.Max(1, rulerCount)} 君 · 极盛 {peakProv} 省");
             Arc.ListRow(wl, "收录古今诸国", null, $"共 {w.Chronicle.Polities.Count} 政权（现存 {w.LiveRealms.Count}）");
             wikiCard.Add(wl);
-            wikiCard.Add(Arc.Verdict("查阅本国按「君主时期 - 年份」编排的全史、皇帝年表及建国/极盛/现在/灭亡前疆域变化图。"));
+            wikiCard.Add(Arc.Verdict("查阅本国按「君主时期 - 年份」编排的全史、皇帝年表及疆域变化图。"));
             var wikiBtns = Arc.Row(
                 Arc.Grow(Arc.Button($"查阅 {r.Name} 史馆", "EmperorQuest", Arc.ButtonKind.Gold, () => OpenNationWikiForRealm(r), big: true), 1),
                 Arc.Grow(Arc.Button("万国史馆 · 全览", "iconHistory", Arc.ButtonKind.Plain, () => OpenNationWiki(-1), big: true), 1));
             wikiBtns[0].style.marginRight = 8;
             wikiCard.Add(wikiBtns);
-            page.Add(wikiCard);
+            Arc.GridAdd(cultureApps, wikiCard);
 
-            page.Add(Arc.Note("· 科技与制度按民族共享；点同族之国看它的国务，或在上方进入万国史馆"));
+            page.Add(cultureApps);
+
+            page.Add(Arc.Note("· 科技与制度按民族共享；点同族之国看它的国务，或在上方进入百家学派馆与万国史馆"));
         }
 
         // ---------- 战争 · 概况（一场） ----------

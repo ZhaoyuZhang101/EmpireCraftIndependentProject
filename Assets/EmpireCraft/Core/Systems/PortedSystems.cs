@@ -253,6 +253,7 @@ namespace EmpireCraft.Core
             Run("scan: institution realms", InstitutionSystem.TryYearlyKingdomScan);
             Run("scan: papacy", PapacySystem.TryYearlyDiagnose);
             Run("scan: legacy institutions", LegacyInstitutionSystem.TryYearlyScan);
+            Run("aw3: monthly", () => AW3Systems.Month(w));
 
             if (w.Month % 12 != 0) { Run("population out", () => PopulationBridge.After(w)); return; }
             // Realms, cities and people that came about during the year take the culture of where they are.
@@ -262,6 +263,7 @@ namespace EmpireCraft.Core
             Run("road treaties", RoadTreatySystem.Yearly);
             foreach (var empire in w.Empires.list.ToArray())
                 if (empire.Alive && empire.CoreKingdom != null && empire.CoreKingdom.Alive) EmpireYear(empire);
+            Run("aw3: yearly", () => AW3Systems.Year(w));
             Run("population out", () => PopulationBridge.After(w));
         }
 

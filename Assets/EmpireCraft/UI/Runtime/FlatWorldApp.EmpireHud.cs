@@ -116,6 +116,7 @@ namespace Orbis.Flat
             BuildHudInfoButtons();
             BuildHudBrush();
             InstallFloatingPanels();
+            InitAW3MapOverlay();
 
             hudModeList = BuildHudModes();
             for (int i = 0; i < hudModeList.Count; i++)
@@ -482,8 +483,35 @@ namespace Orbis.Flat
                 HudLayer("河口悬沙", "deposit_clear", MapLayer.Sediment), HudLayer("含水层", "nat_lake", MapLayer.GlebaHydroGeo),
                 HudAction("寻汇流", "nat_strait", () => FocusRiver(true), "依次定位两条以上河道相汇之处。", stayOpen: true),
                 HudAction("寻河口", "nat_find_mouth", () => FocusRiver(false), "依次定位河流入海之处。", stayOpen: true)));
-            see.Categories.Add(HudCat("人文", "iconNationLayer", "政区与农耕承载",
-                HudLayer("文明版图", "iconNationLayer", MapLayer.Nations),
+            see.Categories.Add(HudCat("人文", "iconNationLayer", "政区、宗主附庸与农耕承载",
+                new HudTool
+                {
+                    Name = "文明版图", Icon = "iconNationLayer",
+                    Hint = "标准列国版图（各国原色 + 北魏楷书大字标注）。",
+                    Run = () => SetAW3PoliticalMode(EmpireCraft.Core.AW3PoliticalMapMode.Standard),
+                    IsOn = () => layerField.index == (int)MapLayer.Nations && aw3PoliticalMode == EmpireCraft.Core.AW3PoliticalMapMode.Standard
+                },
+                new HudTool
+                {
+                    Name = "宗主双层", Icon = "TabEmpire",
+                    Hint = "AW3 双层附庸图：顶层合并宗主与附庸，选中宗主可下钻查看诸侯并高亮交战敌国。",
+                    Run = () => SetAW3PoliticalMode(EmpireCraft.Core.AW3PoliticalMapMode.VassalHierarchical),
+                    IsOn = () => layerField.index == (int)MapLayer.Nations && aw3PoliticalMode == EmpireCraft.Core.AW3PoliticalMapMode.VassalHierarchical
+                },
+                new HudTool
+                {
+                    Name = "城市辖区", Icon = "place_city",
+                    Hint = "按城池辖区着色并绘制城界与北魏楷书城名。",
+                    Run = () => SetAW3PoliticalMode(EmpireCraft.Core.AW3PoliticalMapMode.CityDistricts),
+                    IsOn = () => layerField.index == (int)MapLayer.Nations && aw3PoliticalMode == EmpireCraft.Core.AW3PoliticalMapMode.CityDistricts
+                },
+                new HudTool
+                {
+                    Name = "北魏标字", Icon = "iconHistory", StayOpen = true,
+                    Hint = "开启或关闭文明版图上的 FZbeiwei 北魏楷书领土自适应大字标注。",
+                    Run = ToggleAW3MapLabels,
+                    IsOn = () => aw3MapLabelsEnabled
+                },
                 HudLayer("作物承载", "civ_farm", MapLayer.GlebaCrops)));
 
             // 塑造: 1-click direct rail + bottom-center real-time terrain sculpting bar.
@@ -672,10 +700,9 @@ namespace Orbis.Flat
         // ---------- top-right view navigation + settings ----------
         void BuildHudViews()
         {
-            AddHudView("civ_globe", "星球", Home, () => navigation && !navigation.IsFlat && !navigation.IsAtlas, "返回三维星球视图 (Home)");
+            AddHudView("civ_globe", "星球", Home, () => navigation && !navigation.IsFlat, "返回三维星球视图 (Home)");
             AddHudView(null, "锁定", ToggleHudGlobeSpinLock, () => hudGlobeSpinLocked, "锁定星球视角：不再显示星球自转，把视角固定在当前地区 (快捷键 L)");
-            AddHudView("civ_atlas", "总览", ToggleMode, () => navigation && navigation.IsAtlas, "展开或退出全球战略总览 (M)");
-            AddHudView("civ_surface", "地表", Focus, () => navigation && navigation.IsFlat && !navigation.IsAtlas, "进入局部地表细看 (F)");
+            AddHudView("civ_surface", "地表", Focus, () => navigation && navigation.IsFlat, "进入局部地表细看 (F)");
             AddHudView("civ_nations", "城镇", OpenTownDemo, null, "在地表定位一座城镇，继续滚轮放大查看居民");
             hudDemoReturnBtn = Hud.Button("ec-vbtn", "iconHistory", "返回原局", () => { try { ExitIsolatedDemoWorld(); } catch (Exception e) { SetStatus(e.Message); Debug.LogException(e); } });
             hudDemoReturnBtn.AddToClassList("ec-demo-return");
@@ -1004,6 +1031,7 @@ namespace Orbis.Flat
             hudMinimapPanel?.SetLogicalVisible(World != null && minimap != null && minimap.Bound);
 
             SyncCoreTerritory();
+            SyncAW3LegendControls();
             StepCoreHarvestIfNeeded();
             if (CoreEnabled) TickAutosave();
             FollowCoreSelection();

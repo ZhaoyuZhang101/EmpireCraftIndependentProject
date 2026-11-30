@@ -433,6 +433,20 @@ namespace Orbis.Flat
                 view.Refresh(nav, view == detailed, advancing, buildingShadows, cameraView, remainder);
                 if (names && view != detailed && nav.TryProjectLocationToScreen(site.Offset(new Vector2(0, 7)), out var point))
                     hud.Pin(true, site.Name, point, -3);
+
+                // Clickable Debate / Grand Exchange Bubble ONLY pops up directly above the 3D Academy roof
+                // when observing the city up close (detailed 3D city view) — never at distant map/region zoom!
+                if (names && view == detailed && !site.Village && view.TryGetAcademyRoofScreenPoint(cameraView, out var acadPt))
+                {
+                    var latestDebate = AW3SchoolAdapter.GetCityLatestDebate(empire, site.Key);
+                    if (latestDebate != null)
+                    {
+                        var capturedDebate = latestDebate;
+                        string bTitle = $"{latestDebate.TopicName} · {latestDebate.FirstSpeakerName}×{latestDebate.SecondSpeakerName}";
+                        string bSub = $"{latestDebate.AcademyName} · 点击入殿观辩";
+                        hud.PinDebateBubble(bTitle, bSub, latestDebate.IsGrandExchange, acadPt, () => host.OpenAcademyInterior(capturedDebate));
+                    }
+                }
             }
             roads.Draw(nav, center, ViewRadius(), elapsed, cameraView, hud, RegionVisible, names && detailed == null);
             hud.EndPins();
@@ -452,6 +466,15 @@ namespace Orbis.Flat
                 return true;
             }
             person = hit;
+            if (person < 0 && detailed.HitAcademy(cameraView, screen))
+            {
+                var latestDebate = AW3SchoolAdapter.GetCityLatestDebate(empire, detailed.Site.Key);
+                if (latestDebate != null)
+                {
+                    host.OpenAcademyInterior(latestDebate);
+                    return true;
+                }
+            }
             showStore = person < 0 && detailed.HitWarehouse(cameraView, screen);
             hudIn = 0;
             return person >= 0 || showStore;

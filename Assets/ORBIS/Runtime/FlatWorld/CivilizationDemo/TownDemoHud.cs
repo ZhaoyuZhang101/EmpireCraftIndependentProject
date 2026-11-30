@@ -21,10 +21,21 @@ namespace Orbis.Flat
         readonly Label[] recruitCosts = new Label[3];
         readonly Button[] gates = new Button[TownFortifications.Sides];
         readonly List<Label> cities = new List<Label>(), parties = new List<Label>();
+        readonly List<DebateBubbleSlot> debateBubbles = new List<DebateBubbleSlot>();
         readonly List<Rect> occupied = new List<Rect>();
-        int cityCount, partyCount;
+        int cityCount, partyCount, bubbleCount;
         TownSite contextSite;
         int contextPopulation;
+
+        sealed class DebateBubbleSlot
+        {
+            public VisualElement Container;
+            public VisualElement Tail;
+            public Label Tag;
+            public Label Title;
+            public Label Sub;
+            public Action OnClick;
+        }
 
         public TownDemoHud(VisualElement viewport, TownCivilizationDemo owner)
         {
@@ -133,7 +144,7 @@ namespace Orbis.Flat
 
         public void BeginPins()
         {
-            cityCount = partyCount = 0;
+            cityCount = partyCount = bubbleCount = 0;
             occupied.Clear();
         }
 
@@ -164,10 +175,102 @@ namespace Orbis.Flat
             label.style.left = pos.x; label.style.top = pos.y;
         }
 
+        public void PinDebateBubble(string title, string sub, bool isExchange, Vector2 screen, Action onClick)
+        {
+            if (Root.panel == null || onClick == null) return;
+            var pos = Local(screen);
+            const float width = 232f, height = 46f;
+            float left = Mathf.Clamp(pos.x - width * .5f, 8f, Mathf.Max(8f, Root.layout.width - width - 8f));
+            float top = Mathf.Clamp(pos.y - height - 14f, 8f, Mathf.Max(8f, Root.layout.height - height - 16f));
+            var rect = new Rect(left, top, width, height);
+            occupied.Add(rect);
+
+            int idx = bubbleCount++;
+            if (idx == debateBubbles.Count)
+            {
+                var box = new VisualElement { pickingMode = PickingMode.Position };
+                box.style.position = Position.Absolute;
+                box.style.width = width;
+                box.style.overflow = Overflow.Visible;
+                box.style.backgroundColor = (Color)new Color32(28, 21, 17, 242);
+                box.style.borderTopWidth = 2;
+                box.style.borderBottomWidth = 2;
+                box.style.borderLeftWidth = 4;
+                box.style.borderRightWidth = 2;
+                box.style.paddingLeft = 8;
+                box.style.paddingRight = 8;
+                box.style.paddingTop = 4;
+                box.style.paddingBottom = 5;
+
+                var topRow = new VisualElement { pickingMode = PickingMode.Ignore };
+                topRow.style.flexDirection = FlexDirection.Row;
+                topRow.style.alignItems = Align.Center;
+                topRow.style.marginBottom = 2;
+
+                var tag = new Label("") { pickingMode = PickingMode.Ignore };
+                tag.style.fontSize = 10;
+                tag.style.color = (Color)new Color32(246, 237, 218, 255);
+                tag.style.paddingLeft = 4;
+                tag.style.paddingRight = 4;
+                tag.style.marginRight = 5;
+                topRow.Add(tag);
+
+                var ttl = new Label("") { pickingMode = PickingMode.Ignore };
+                ttl.style.fontSize = 11;
+                ttl.style.color = (Color)new Color32(244, 212, 128, 255);
+                ttl.style.overflow = Overflow.Hidden;
+                ttl.style.whiteSpace = WhiteSpace.NoWrap;
+                ttl.style.textOverflow = TextOverflow.Ellipsis;
+                ttl.style.flexShrink = 1;
+                topRow.Add(ttl);
+                box.Add(topRow);
+
+                var subLbl = new Label("") { pickingMode = PickingMode.Ignore };
+                subLbl.style.fontSize = 10;
+                subLbl.style.color = (Color)new Color32(214, 202, 184, 255);
+                subLbl.style.overflow = Overflow.Hidden;
+                subLbl.style.whiteSpace = WhiteSpace.NoWrap;
+                subLbl.style.textOverflow = TextOverflow.Ellipsis;
+                box.Add(subLbl);
+
+                var tail = new VisualElement { pickingMode = PickingMode.Ignore };
+                tail.style.position = Position.Absolute;
+                tail.style.width = 10;
+                tail.style.height = 10;
+                tail.style.bottom = -6;
+                box.Add(tail);
+
+                var slot = new DebateBubbleSlot { Container = box, Tail = tail, Tag = tag, Title = ttl, Sub = subLbl };
+                box.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
+                box.RegisterCallback<ClickEvent>(e => { e.StopPropagation(); slot.OnClick?.Invoke(); });
+                Root.Add(box);
+                debateBubbles.Add(slot);
+            }
+
+            var b = debateBubbles[idx];
+            b.OnClick = onClick;
+            Color accent = isExchange ? new Color32(94, 174, 124, 255) : new Color32(218, 172, 74, 255);
+            b.Container.style.borderTopColor = accent;
+            b.Container.style.borderBottomColor = accent;
+            b.Container.style.borderRightColor = accent;
+            b.Container.style.borderLeftColor = accent;
+            b.Tail.style.backgroundColor = accent;
+            b.Tail.style.left = Mathf.Round(Mathf.Clamp(pos.x - left - 5f, 18f, width - 28f));
+            b.Tag.style.backgroundColor = isExchange ? (Color)new Color32(46, 108, 74, 255) : (Color)new Color32(148, 56, 44, 255);
+            b.Tag.text = isExchange ? "会讲" : "辩论";
+            b.Title.text = title;
+            b.Sub.text = sub;
+            b.Container.tooltip = "点击进入学院室内观看双方学者互相发言";
+            b.Container.style.left = Mathf.Round(left);
+            b.Container.style.top = Mathf.Round(top);
+            Visible(b.Container, true);
+        }
+
         public void EndPins()
         {
             for (int i = cityCount; i < cities.Count; i++) Visible(cities[i], false);
             for (int i = partyCount; i < parties.Count; i++) Visible(parties[i], false);
+            for (int i = bubbleCount; i < debateBubbles.Count; i++) Visible(debateBubbles[i].Container, false);
         }
 
         public void Detail(TownDemoView view, int personIndex, bool paused, int speed, Camera camera, HarvestStockpile stock, bool showStore)

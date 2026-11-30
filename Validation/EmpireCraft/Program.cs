@@ -34,13 +34,28 @@ public static class Program
             }
             else if(args.Length>0&&args[0]=="--wiki")RulesChecks.NationWikiCheck();
             else if(args.Length>0&&args[0]=="--chronicle")RulesChecks.Chronicle();
+            else if(args.Length>0&&args[0]=="--aw3")RulesChecks.AW3Phase0();
+            else if(args.Length>0&&args[0]=="--aw3-schools")RulesChecks.AW3Phase1ASchools();
+            else if(args.Length>0&&args[0]=="--aw3-court")RulesChecks.AW3Phase1BCourt();
+            else if(args.Length>0&&args[0]=="--aw3-multiciv")RulesChecks.AW3MultiCivSchoolsAndTree();
             else if(args.Length>0&&args[0]=="--fingerprint")
             {
                 // "bare": the skeleton alone, without the ported systems (they share the treasury on the ledger it fingerprints)
                 if(args.Length>3&&args[3]=="bare")PortedSystems.Enabled=false;
                 Fingerprint(args.Length>1?int.Parse(args[1]):256,args.Length>2?int.Parse(args[2]):75);
             }
-            else{Operations();Skeleton();RulesChecks.Rules();RulesChecks.MoreRules();RulesChecks.Generated();RulesChecks.Wars();RulesChecks.People();RulesChecks.Grid();RulesChecks.Beliefs();RulesChecks.HostSwitches();RulesChecks.FirstEntry();RulesChecks.NewsChecks();RulesChecks.MakingPeople();RulesChecks.Alliances();RulesChecks.Running();RulesChecks.Empires();RulesChecks.CultureMap();RulesChecks.EmpiresArise();RulesChecks.FullSave();RulesChecks.RegimeVariantsCheck();RulesChecks.NationWikiCheck();RulesChecks.Scheduling();RulesChecks.Data();RulesChecks.Accounts();RulesChecks.Runner();RulesChecks.Chronicle();RulesChecks.FieldRecruitment();RulesChecks.TownWalls();RulesChecks.TownWallArtillery();}
+            else
+            {
+                Operations(); Skeleton(); RulesChecks.Rules(); RulesChecks.MoreRules(); RulesChecks.Generated();
+                RulesChecks.Wars(); RulesChecks.People(); RulesChecks.Grid(); RulesChecks.Beliefs();
+                RulesChecks.HostSwitches(); RulesChecks.FirstEntry(); RulesChecks.NewsChecks(); RulesChecks.MakingPeople();
+                RulesChecks.Alliances(); RulesChecks.Running(); RulesChecks.Empires(); RulesChecks.CultureMap();
+                RulesChecks.EmpiresArise(); RulesChecks.FullSave(); RulesChecks.RegimeVariantsCheck(); RulesChecks.NationWikiCheck();
+                RulesChecks.Scheduling(); RulesChecks.Data(); RulesChecks.Accounts(); RulesChecks.Runner(); RulesChecks.Chronicle();
+                RulesChecks.FieldRecruitment(); RulesChecks.TownWalls(); RulesChecks.TownWallArtillery();
+                RulesChecks.AW3Phase0(); RulesChecks.AW3Phase1ASchools(); RulesChecks.AW3Phase1BCourt();
+                RulesChecks.AW3MultiCivSchoolsAndTree();
+            }
             return 0;
         }
         catch(Exception e){Console.Error.WriteLine(e);return 1;}
