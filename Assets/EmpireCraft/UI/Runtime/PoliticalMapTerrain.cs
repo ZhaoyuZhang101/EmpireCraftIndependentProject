@@ -70,27 +70,41 @@ namespace EmpireCraft.UI
                     return;
                 }
                 double latitude = tileY * 180 / world.Height - 90;
+                var groundRow = FlatGeographicSurface.PrepareGroundRow(world, latitude);
                 float eastScale = (float)(exaggeration * world.Width / (2 * circumference *
                     Math.Max(.08, Math.Cos(latitude * Math.PI / 180))));
                 int basis = (int)Math.Floor(tileY - .5);
                 float fy = (float)(tileY - .5 - basis);
                 int south = Row(basis - 1), lower = Row(basis), upper = Row(basis + 1), north = Row(basis + 2);
+                int lastSlopeColumn = -1, lastDepthColumn = -1;
+                float lowerLeft = 0, lowerRight = 0, upperLeft = 0, upperRight = 0;
+                int depthSW = 0, depthSE = 0, depthNW = 0, depthNE = 0;
                 for (int px = 0; px < columnCount; px++)
                 {
                     var c = columns[px];
                     int i = start + px;
-                    land[i] = FlatGeographicSurface.IsGroundAt(world, new FlatSeaPoint(c.Longitude, latitude));
+                    land[i] = groundRow.IsGroundAt(c.Longitude);
                     if (!land[i])
                     {
-                        float depth = FMath.Lerp(FMath.Lerp(Depth(lower + c.Left), Depth(lower + c.Right), c.Fraction),
-                            FMath.Lerp(Depth(upper + c.Left), Depth(upper + c.Right), c.Fraction), fy);
+                        if (lastDepthColumn != c.Left)
+                        {
+                            depthSW = Depth(lower + c.Left); depthSE = Depth(lower + c.Right);
+                            depthNW = Depth(upper + c.Left); depthNE = Depth(upper + c.Right);
+                            lastDepthColumn = c.Left;
+                        }
+                        float depth = FMath.Lerp(FMath.Lerp(depthSW, depthSE, c.Fraction), FMath.Lerp(depthNW, depthNE, c.Fraction), fy);
                         tone[i] = (sbyte)Math.Round(127f / (1f + depth / 450f));
                         continue;
                     }
-                    float lowerLeft = SlopeTowardLight(south, lower, upper, c.West, c.Left, c.Right, eastScale, northScale);
-                    float lowerRight = SlopeTowardLight(south, lower, upper, c.Left, c.Right, c.East, eastScale, northScale);
-                    float upperLeft = SlopeTowardLight(lower, upper, north, c.West, c.Left, c.Right, eastScale, northScale);
-                    float upperRight = SlopeTowardLight(lower, upper, north, c.Left, c.Right, c.East, eastScale, northScale);
+                    // Every texel between the same four DEM centres shares their gradients.
+                    if (lastSlopeColumn != c.Left)
+                    {
+                        lowerLeft = SlopeTowardLight(south, lower, upper, c.West, c.Left, c.Right, eastScale, northScale);
+                        lowerRight = SlopeTowardLight(south, lower, upper, c.Left, c.Right, c.East, eastScale, northScale);
+                        upperLeft = SlopeTowardLight(lower, upper, north, c.West, c.Left, c.Right, eastScale, northScale);
+                        upperRight = SlopeTowardLight(lower, upper, north, c.Left, c.Right, c.East, eastScale, northScale);
+                        lastSlopeColumn = c.Left;
+                    }
                     float tilt = FMath.Lerp(FMath.Lerp(lowerLeft, lowerRight, c.Fraction), FMath.Lerp(upperLeft, upperRight, c.Fraction), fy);
                     tone[i] = (sbyte)Math.Round(127 * tilt / (1 + Math.Abs(tilt)));
                 }

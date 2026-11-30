@@ -61,6 +61,7 @@ public static class SeaRouteRegression
         var random=FlatGenerator.Generate(256,128,"shore-archipelago-2026",TerrainPreset.Archipelago,default);
         FlatSeaPoint CellPoint(double x,double y)=>new FlatSeaPoint(x*360/random.Width-180,y*180/random.Height-90);
         var nav=new FlatSeaNavigation(random);
+        CheckGroundRows(random);
         // All three points lie in procedural shallow-sea tile 8928.
         double column=224+1.5/7;
         var a=CellPoint(column,34+.5/7);var b=CellPoint(column,34+6.5/7);var inland=CellPoint(column,34.5);
@@ -74,6 +75,7 @@ public static class SeaRouteRegression
         const int westBalaton=99608,eastBalaton=99609;
         Require(FlatWildlifeSimulation.CanStep(earth,westBalaton,eastBalaton,false),"Expected two coarse walkable cells beside Lake Balaton.");
         surface.Attach(earth);
+        CheckGroundRows(earth);
         Require(!FlatWildlifeSimulation.CanStep(earth,westBalaton,eastBalaton,false) && FlatWildlifeSimulation.CanStep(earth,westBalaton,eastBalaton,true),
             "Ground animal crossed a surveyed lake or a flying animal lost its path.");
         const int west=97923,east=97924;
@@ -84,12 +86,33 @@ public static class SeaRouteRegression
         Require(!FlatGeographicSurface.GroundEdge(earth,west,east),"Removed bridge left a passable cached edge.");
         var gyaros=new FlatSeaPoint(24.71146,37.61164);
         Require(FlatGeographicSurface.IsGroundAt(earth,gyaros),"Missing Gyaros before edit.");
+        var islandRow=FlatGeographicSurface.PrepareGroundRow(earth,gyaros.Latitude);
+        Require(islandRow.IsGroundAt(gyaros.Longitude),"Political map omitted Gyaros before the edit.");
         earth.Elevation[92963]=-2200;
         FlatGenerator.Rebuild(earth,default);
         var edited=new FlatSeaNavigation(earth);
         Require(!FlatGeographicSurface.IsGroundAt(earth,gyaros) && edited.IsWater(gyaros),"Rebuilt edit retained the original island.");
+        Require(!islandRow.IsGroundAt(gyaros.Longitude),"A reused map row retained the submerged island.");
+        CheckGroundRows(earth);
         Require(edited.SegmentIsWater(new FlatSeaPoint(24.63468,37.61164),new FlatSeaPoint(24.76622,37.61164)),"Submerged island still blocked a route.");
         Console.WriteLine("PASS generated archipelago sub-cell selection and detour, Lake Balaton wildlife and flight, lake bridge construction/removal, Earth elevation edit and route invalidation");
+    }
+
+    static void CheckGroundRows(WorldData world)
+    {
+        // Sample multiple positions inside a survey page as well as exact page edges.
+        // Include polar clips, the wrap seam, a surveyed strait and an inland lake.
+        foreach (double lat in new[] { -90, -71.25, -10.375, 0, 37.61164, 41.11, 46.85, 71.25, 90 })
+        {
+            var row=FlatGeographicSurface.PrepareGroundRow(world,lat);
+            for(int index=0;index<=2880;index++)
+            {
+                double lon=index*.125-180;
+                bool expected=FlatGeographicSurface.IsGroundAt(world,new FlatSeaPoint(lon,lat));
+                if(row.IsGroundAt(lon)!=expected)
+                    throw new Exception($"Map row differs from ground picking at ({lon}, {lat}) in {world.Preset}.");
+            }
+        }
     }
 
     static void CheckModelLegs(WorldData w,FlatSeaPoint[] path)

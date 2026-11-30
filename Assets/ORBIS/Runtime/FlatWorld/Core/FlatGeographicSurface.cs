@@ -21,7 +21,7 @@ namespace Orbis.Flat
             internal int Revision;
             internal byte[] Cells;
             internal byte[][] GroundEdges;
-            internal bool South = true, North = true;
+            internal bool South = true, North = true, Pristine = true;
         }
 
         sealed class RawField
@@ -137,6 +137,7 @@ namespace Orbis.Flat
                 for (int i = 0; i < w.Count; i++)
                 {
                     if (w.WaterReference.MatchesOriginalBed(i,w.Elevation[i])) continue;
+                    m.Pristine = false;
                     int x = i % w.Width, y = i / w.Width;
                     if (y <= 1) m.South = false;
                     if (y >= w.Height - 2) m.North = false;
@@ -287,15 +288,18 @@ namespace Orbis.Flat
             }
             return true;
         }
+        double OceanFine(int i,double x,double y)
+        {
+            int slot=(directory[i]|directory[i+1]<<8)-1;
+            if(slot<0)return (directory[i+3]>=128?127:-127)/32.0;
+            int tile=slot/4,start=4*(tile/128*32*4096+tile%128*32)+slot%4;
+            return (Page(banks,start,4096,4,.5+x*30,.5+y*30)-128)/32;
+        }
         double Ocean(FlatSeaPoint p,double cellKm,out double weight)
         {
-            int i=DirectoryIndex(p,out var x,out var y),slot=(directory[i]|directory[i+1]<<8)-1;
-            double fine=(directory[i+3]>=128?127:-127)/32.0;
-            if(slot>=0)
-            {
-                int tile=slot/4, start=4*(tile/128*32*4096+tile%128*32)+slot%4;
-                fine=(Page(banks,start,4096,4,.5+x*30,.5+y*30)-128)/32;
-            }
+            int i=DirectoryIndex(p,out var x,out var y);
+            double fine=OceanFine(i,x,y);
+            if(Math.Abs(fine)<=1.5){weight=1;return fine;}
             double gx=(Wrap(p.Longitude)+180)*4-.5,gy=(p.Latitude+90)*4-.5;
             double broad=(Grid(directory,Columns,Rows,gx,gy,4,2)+256*Grid(directory,Columns,Rows,gx,gy,4,3)-32768)/32;
             double km=Math.Sign(fine)*Lerp(Math.Abs(fine),Math.Max(Math.Abs(fine),Math.Sign(fine)*broad),Smooth(1.5,3.96,Math.Abs(fine)));
@@ -331,6 +335,133 @@ namespace Orbis.Flat
         public static bool IsGroundAt(WorldData world,FlatSeaPoint point)
         { var kind=WaterAt(world,point);return kind==WaterKind.Land || kind==WaterKind.River; }
 
+        /// <summary>Samples ground along one latitude. Each worker should keep its own row.</summary>
+        public static GroundRow PrepareGroundRow(WorldData world,double latitude)
+        {
+            if(world==null)throw new ArgumentNullException(nameof(world));
+            if(!(latitude>=-90 && latitude<=90))throw new ArgumentOutOfRangeException(nameof(latitude));
+            return new GroundRow(world,latitude);
+        }
+
+        public struct GroundRow
+        {
+            readonly WorldData world;
+            readonly double latitude,modelY;
+            readonly int tileRow;
+            FlatGeographicSurface surface;
+            Coverage mask;
+            readonly int chartRow, broadSouth, broadNorth;
+            readonly double chartFractionY, atlasY, fullDistanceCode;
+            int lastChart;
+            bool globalOnly, fullPage, inlandBanks, nativeBanks, dryPage;
+
+            internal GroundRow(WorldData world,double latitude)
+            {
+                this.world=world;this.latitude=latitude;
+                modelY=(latitude+90)*world.Height/180;
+                tileRow=Math.Min((int)modelY,world.Height-1)*world.Width;
+                surface=world.GeographicSurface;mask=surface?.MaskFor(world);
+                double chartY=(latitude+90)*4;
+                int by=(int)Math.Floor(chartY-.5);
+                broadSouth=Math.Max(0,Math.Min(Rows-1,by))*Columns*4;
+                broadNorth=Math.Max(0,Math.Min(Rows-1,by+1))*Columns*4;
+                chartY=Clamp(chartY,0,Rows-1e-8);
+                chartRow=(int)chartY*Columns;chartFractionY=chartY-(int)chartY;
+                atlasY=(latitude+90)/180*world.Height;
+                fullDistanceCode=(1.5*(EarthKm/world.Width)+20)*32-1;
+                lastChart=-1;globalOnly=fullPage=inlandBanks=nativeBanks=dryPage=false;
+            }
+
+            public bool IsGroundAt(double longitude)
+            {
+                if(!(longitude>=-180 && longitude<=180))throw new ArgumentOutOfRangeException(nameof(longitude));
+                if(surface!=world.GeographicSurface || mask!=null && mask.Revision!=world.TerrainRevision)
+                { surface=world.GeographicSurface;mask=surface?.MaskFor(world);lastChart=-1; }
+                double degreesX=Wrap(longitude)+180,modelX=degreesX*world.Width/360;
+                int col=(int)modelX,tile=tileRow+(col==world.Width?0:col);
+                if(surface==null)return ModelGround(world,tile,modelX,modelY);
+                var point=new FlatSeaPoint(longitude,latitude);
+                if(world.UsesSurveyedStraits && world.UsesGlobalStraits && surface.directory!=null &&
+                    world.Water[tile]!=WaterKind.Lake && TryOceanPage(point,degreesX,modelX,tile,out bool ground))
+                    return ground;
+                var kind=surface.At(world,point,tile,mask,true,out _,out _);
+                return kind==WaterKind.Land || kind==WaterKind.River;
+            }
+
+            bool TryOceanPage(FlatSeaPoint point,double degreesX,double modelX,int tile,out bool ground)
+            {
+                double pageX=degreesX*4;
+                int col=(int)pageX,chart=chartRow+col;
+                if(lastChart!=chart)
+                {
+                    lastChart=chart;globalOnly=surface.Regional==null || surface.Regional.RegionAt(point)==0;
+                    if(globalOnly)
+                    {
+                        int entry=4*chart;
+                        inlandBanks=surface.lakePages!=null && surface.lakePages[chart];
+                        nativeBanks=surface.NativePage(chart);dryPage=surface.directory[entry+3]<128;
+                        fullPage=mask.Pristine && FullOceanWeight(col);
+                    }
+                }
+                ground=false;
+                if(!globalOnly)return false;
+                double atlasX=degreesX/360*world.Width;
+                var kind=world.Water[tile];
+                if(fullPage)
+                {
+                    double fine=surface.OceanFine(4*chart,pageX-col,chartFractionY);
+                    if(fine>1e-6)return true;
+                    if(fine< -1e-6 && !inlandBanks && (Marine(kind) || !MayTouchLake(world,atlasX,atlasY)))
+                    {ground=true;return true;}
+                }
+                // With no detailed bank, the ocean sign is fixed for the entire page.
+                // A dry lake neighbourhood cannot add water, or remove supported marine water.
+                if(nativeBanks || inlandBanks || surface.polar!=null && Math.Abs(latitude)>45 ||
+                    !dryPage && !Marine(kind) || (float)atlasX!=(float)modelX || (float)atlasY!=(float)modelY)
+                    return false;
+                ground=dryPage;
+                return UniformModel(world,tile,(float)atlasX,(float)atlasY,ground);
+            }
+
+            // The two rows and three columns enclose every bilinear ocean distance in
+            // this page at this latitude. Keep one code of slack at the full-weight cutoff.
+            bool FullOceanWeight(int col)
+            {
+                var directory=surface.directory;
+                for(int dx=-1;dx<=1;dx++)
+                {
+                    int x=4*Mod(col+dx,Columns)+2;
+                    int a=directory[broadSouth+x]+256*directory[broadSouth+x+1]-32768;
+                    int b=directory[broadNorth+x]+256*directory[broadNorth+x+1]-32768;
+                    if(Math.Abs(a)>fullDistanceCode || Math.Abs(b)>fullDistanceCode)return false;
+                }
+                return true;
+            }
+        }
+
+        static bool UniformModel(WorldData w,int tile,float x,float y,bool ground)
+        {
+            var shore=w.Facts?.ShoreDistance;
+            if(shore==null)return ground==(w.Water[tile]==WaterKind.Land || w.Water[tile]==WaterKind.River);
+            CellCorners(w,x,y,out int a,out int b,out int c,out int d);
+            // The two monotone cubic interpolations stay between these four centres.
+            if(ground)return shore[tile]<2 && shore[a]<-.05f && shore[b]<-.05f && shore[c]<-.05f && shore[d]<-.05f;
+            return shore[tile]>-2 && shore[a]>.05f && shore[b]>.05f && shore[c]>.05f && shore[d]>.05f;
+        }
+        static bool ModelGround(WorldData w,int tile,double x,double y)
+        {
+            if(w.Facts==null)return w.Water[tile]==WaterKind.Land || w.Water[tile]==WaterKind.River;
+            var shore=w.Facts.ShoreDistance;
+            if(Math.Abs(shore[tile])>=2)return shore[tile]<=0;
+            float fx=(float)x,fy=(float)y;
+            bool ground=shore[tile]<=0;
+            if(UniformModel(w,tile,fx,fy,ground))return ground;
+            float distance=FlatSurfaceSampling.Sample(shore,w.Width,w.Height,fx,fy);
+            // Detail is bounded by .045 cells. Where it can cross zero its fade is exactly zero.
+            if(Math.Abs(distance)>.05f)return distance<=0;
+            return distance+FlatSurfaceSampling.ShoreDetail(fx,fy,w.Width,w.Height)<=0;
+        }
+
         internal static WaterKind ModelAt(WorldData w,FlatSeaPoint p,out double shoreCells)
         {
             int tile=Tile(w,p);var kind=w.Water[tile];
@@ -347,9 +478,12 @@ namespace Orbis.Flat
         }
 
         internal WaterKind At(WorldData w,FlatSeaPoint p,out double signedKm,out bool covered)
+            => At(w,p,Tile(w,p),MaskFor(w),false,out signedKm,out covered);
+
+        WaterKind At(WorldData w,FlatSeaPoint p,int tile,Coverage mask,bool groundOnly,out double signedKm,out bool covered)
         {
             double u=(Wrap(p.Longitude)+180)/360,v=(p.Latitude+90)/180,x=u*w.Width,y=v*w.Height,cellKm=EarthKm/w.Width;
-            int tile=Tile(w,p);var kind=w.Water[tile];
+            var kind=w.Water[tile];
             double strait=0,km=0;
             if(w.UsesSurveyedStraits && kind!=WaterKind.Lake)
             {
@@ -360,9 +494,17 @@ namespace Orbis.Flat
                     km=(km*strait+global*fill)/Math.Max(.00001,strait+fill);strait+=fill;
                 }
             }
-            double lakeCode=lake==null?-32:Lake(u,v);
-            var mask=MaskFor(w);MaskAt(mask,w,x,y,out double eligible,out double marine);
+            MaskAt(mask,w,x,y,out double eligible,out double marine);
             strait*=eligible;
+            // Full survey weight replaces the model and polar surface. Only a nearby lake
+            // can reclaim dry ground. Retain the original blend at sub-millimetre crossings
+            // where rounding grid + (km - grid) can change the sign.
+            bool fullGroundTest=groundOnly && strait==1 && Math.Abs(km)>1e-6;
+            if(fullGroundTest && km>0)
+            { signedKm=km;covered=true;return WaterKind.ShallowOcean; }
+            double lakeCode=lake==null?-32:Lake(u,v);
+            if(fullGroundTest && lakeCode<=0 && (Marine(kind) || !NearbyLake(w,x,y)))
+            { signedKm=km;covered=true;return WaterKind.Land; }
             double polarWeight=0,polarKm=0;
             if(polar!=null && kind!=WaterKind.Lake && strait<.99999 && marine>0 && Math.Abs(p.Latitude)>45)
             {
@@ -380,6 +522,9 @@ namespace Orbis.Flat
             signedKm=Marine(kind)||kind==WaterKind.Lake?cellKm:-cellKm;
             if(!covered)
             {
+                if(groundOnly)
+                    return ModelGround(w,tile,(Wrap(p.Longitude)+180)*w.Width/360,(p.Latitude+90)*w.Height/180)
+                        ?WaterKind.Land:WaterKind.ShallowOcean;
                 var model=ModelAt(w,p,out double cells);signedKm=cells*cellKm;return model;
             }
             double grid=0;
@@ -406,6 +551,7 @@ namespace Orbis.Flat
         }
         static bool NearbyLake(WorldData w,double x,double y)
         {
+            if(!MayTouchLake(w,x,y))return false;
             x-=.5;y-=.5;int cx=(int)Math.Floor(x),cy=(int)Math.Floor(y);
             double sx=Smooth(0,1,x-cx),sy=Smooth(0,1,y-cy),wet=0,lakes=0;
             for(int j=0;j<2;j++)for(int i=0;i<2;i++)
@@ -415,6 +561,20 @@ namespace Orbis.Flat
                 double weight=(i==0?1-sx:sx)*(j==0?1-sy:sy);wet+=weight;if(c==WaterKind.Lake)lakes+=weight;
             }
             return wet>1e-6 && 2*lakes>wet;
+        }
+        static bool MayTouchLake(WorldData w,double x,double y)
+        {
+            CellCorners(w,x,y,out int a,out int b,out int c,out int d);
+            return w.Water[a]==WaterKind.Lake || w.Water[b]==WaterKind.Lake ||
+                w.Water[c]==WaterKind.Lake || w.Water[d]==WaterKind.Lake;
+        }
+        static void CellCorners(WorldData w,double x,double y,out int a,out int b,out int c,out int d)
+        {
+            int west=(int)Math.Floor(x-.5),row=(int)Math.Floor(y-.5);
+            if(west<0)west+=w.Width;
+            int east=west+1==w.Width?0:west+1;
+            int south=FMath.Clamp(row,0,w.Height-1)*w.Width,north=FMath.Clamp(row+1,0,w.Height-1)*w.Width;
+            a=south+west;b=south+east;c=north+west;d=north+east;
         }
     }
 }

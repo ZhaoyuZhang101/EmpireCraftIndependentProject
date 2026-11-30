@@ -50,14 +50,23 @@ namespace EmpireCraft.UI
         readonly WorldData world;
         readonly PoliticalMapTerrain terrain;
         readonly VisualElement image, labels;
+        readonly MapGestureRedraw gestureRedraw;
         readonly Texture2D texture;
         readonly Color32[] pixels;
         readonly int[] keys, subKeys, macroZones;
+        readonly int zoneColumns;
+        readonly float zoneWidth;
+        readonly Vector2[] zoneSites;
         readonly int gw, gh;
         readonly int[] gKey, gDist;
         readonly Dictionary<int, AnchorEntry> anchorCache = new Dictionary<int, AnchorEntry>();
         readonly List<Label> labelPool = new List<Label>();
         readonly List<Rect> placedRects = new List<Rect>();
+        readonly Dictionary<int, int> counts = new Dictionary<int, int>();
+        readonly Dictionary<int, (float sx, float sy, float sw)> sumXY = new Dictionary<int, (float, float, float)>();
+        readonly Dictionary<int, (float x, float y, int dist, float score)> bestPole = new Dictionary<int, (float, float, int, float)>();
+        readonly Dictionary<int, Vector2> markedCapitals = new Dictionary<int, Vector2>();
+        readonly List<KeyValuePair<int, int>> labelOrder = new List<KeyValuePair<int, int>>();
 
         readonly int[] worldKeySnap, worldSubSnap;
         readonly Dictionary<int, int> firstOwnedTile = new Dictionary<int, int>();
@@ -65,9 +74,9 @@ namespace EmpireCraft.UI
 
         float x0, y0, rw, rh;                   // the view, in tiles (x wraps)
         bool pressed, dragged; Vector2 pressAt, lastAt;
-        bool hasDrawn, trailingScheduled, drawnUseSub;
+        bool hasDrawn, trailingScheduled, drawnUseSub, drawnHarmonize;
         float drawnX0, drawnY0, drawnRw, drawnRh, lastDataDrawTime = -10f;
-        int drawnDataRevision, drawnTerrainRevision, lastDragRedrawFrame = -1;
+        int drawnDataRevision, drawnTerrainRevision;
         FlatTerrainFacts drawnFacts;
         FlatGeographicSurface drawnSurvey;
 
@@ -97,6 +106,14 @@ namespace EmpireCraft.UI
         {
             worldW = Mathf.Max(1, worldWidth);
             worldH = Mathf.Max(1, worldHeight);
+            zoneColumns = Mathf.Max(4, Mathf.RoundToInt(worldW / Mathf.Max(5f, worldW / 44f)));
+            zoneWidth = (float)worldW / zoneColumns;
+            int zoneRows = Mathf.FloorToInt(worldH / zoneWidth) + 3; // One neighbour row beyond either pole.
+            zoneSites = new Vector2[zoneRows * zoneColumns];
+            for (int row = 0; row < zoneRows; row++)
+                for (int col = 0; col < zoneColumns; col++)
+                    zoneSites[row * zoneColumns + col] = new Vector2(
+                        .16f + .68f * Hash01(col, row - 1, 4177), .16f + .68f * Hash01(col, row - 1, 8831));
             int block = Mathf.Max(1, texelSize);
             displayW = Mathf.Max(8, width / block) * block;
             displayH = Mathf.Max(8, height / block) * block;
@@ -130,6 +147,7 @@ namespace EmpireCraft.UI
             image.style.backgroundImage = new StyleBackground(texture);
             labels = new VisualElement { pickingMode = PickingMode.Ignore }; labels.AddToClassList("ec-mappick-labels");
             Root.Add(image); Root.Add(labels);
+            gestureRedraw = new MapGestureRedraw(Root, Redraw);
 
             ShowAll();
             Root.RegisterCallback<PointerDownEvent>(OnDown);
@@ -184,7 +202,7 @@ namespace EmpireCraft.UI
             Root.schedule.Execute(() =>
             {
                 trailingScheduled = false;
-                if (Root.panel != null) RedrawInternal(true);
+                if (Root.panel != null) RedrawInternal(false);
             }).ExecuteLater(460);
         }
 
@@ -267,9 +285,10 @@ namespace EmpireCraft.UI
             bool terrainChanged = !hasDrawn || terrainRevision != drawnTerrainRevision
                 || !ReferenceEquals(drawnFacts, world?.Facts) || !ReferenceEquals(drawnSurvey, world?.GeographicSurface);
             bool dataChanged = !hasDrawn || DataRevision != drawnDataRevision || useSub != drawnUseSub;
+            bool paletteChanged = !hasDrawn || HarmonizeColors != drawnHarmonize;
 
             float now = Time.realtimeSinceStartup;
-            if (!force && !viewChanged && !terrainChanged && useSub == drawnUseSub && DataRevision != -1)
+            if (!force && !viewChanged && !terrainChanged && !paletteChanged && useSub == drawnUseSub && DataRevision != -1)
             {
                 if (!dataChanged) return;
                 if (now - lastDataDrawTime < DataDebounceSeconds)
@@ -280,9 +299,8 @@ namespace EmpireCraft.UI
             }
 
             if (dataChanged || terrainChanged || DataRevision == -1) RefreshWorldSnapshot(useSub);
-            RefreshPalettes();
+            if (force || dataChanged || terrainChanged || paletteChanged || DataRevision == -1) RefreshPalettes();
             terrain?.Prepare(x0, y0, rw, rh, tw, th);
-            float macroScale = Mathf.Max(5f, worldW / 44f);
             int wW = worldW, wH = worldH, texW = tw, texH = th;
             float vx0 = x0, vy0 = y0, vrw = rw, vrh = rh;
 
@@ -341,7 +359,7 @@ namespace EmpireCraft.UI
                     if (key >= 0) pixels[k] = Shade(palettes[key].fill, relief, 11f);
                     else
                     {
-                        macroZones[k] = SampleMacroZone(wx, wy, macroScale, wW);
+                        macroZones[k] = SampleMacroZone(wx, wy);
                         pixels[k] = Shade(WildLand, relief, 14f);
                     }
                 }
@@ -414,12 +432,13 @@ namespace EmpireCraft.UI
             // Pass 3: Capital ring markers (◎) + debounced collision-free country nameplates.
             PlaceCapitalsAndLabels();
 
-            texture.SetPixels32(pixels);
+            texture.SetPixelData(pixels, 0);
             texture.Apply(false, false);
 
             hasDrawn = true;
             drawnX0 = x0; drawnY0 = y0; drawnRw = rw; drawnRh = rh;
             drawnDataRevision = DataRevision; drawnTerrainRevision = terrainRevision; drawnUseSub = useSub;
+            drawnHarmonize = HarmonizeColors;
             drawnFacts = world?.Facts; drawnSurvey = world?.GeographicSurface;
             if (dataChanged || terrainChanged) lastDataDrawTime = now;
         }
@@ -427,7 +446,7 @@ namespace EmpireCraft.UI
         void PlaceCapitalsAndLabels()
         {
             int stepX = Mathf.Max(1, tw / gw), stepY = Mathf.Max(1, th / gh);
-            var counts = new Dictionary<int, int>();
+            counts.Clear();
             for (int gy = 0; gy < gh; gy++)
             {
                 int sy = Mathf.Min(th - 1, gy * stepY + stepY / 2);
@@ -466,7 +485,7 @@ namespace EmpireCraft.UI
                 }
             }
 
-            var sumXY = new Dictionary<int, (float sx, float sy, float sw)>();
+            sumXY.Clear();
             for (int gy = 0; gy < gh; gy++)
             {
                 for (int gx = 0; gx < gw; gx++)
@@ -479,7 +498,7 @@ namespace EmpireCraft.UI
                 }
             }
 
-            var bestPole = new Dictionary<int, (float x, float y, int dist, float score)>();
+            bestPole.Clear();
             for (int gy = 0; gy < gh; gy++)
             {
                 for (int gx = 0; gx < gw; gx++)
@@ -500,7 +519,7 @@ namespace EmpireCraft.UI
             // capital (or to an owned tile for city maps). Symbols never change the underlying hit map.
             int largestCount = 0;
             foreach (int count in counts.Values) largestCount = Mathf.Max(largestCount, count);
-            var markedCapitals = new Dictionary<int, Vector2>();
+            markedCapitals.Clear();
             foreach (var entry in firstOwnedTile)
             {
                 int key = entry.Key;
@@ -526,8 +545,9 @@ namespace EmpireCraft.UI
                 }
             }
 
-            var order = new List<KeyValuePair<int, int>>(counts);
-            order.Sort((a, b) =>
+            labelOrder.Clear();
+            foreach (var entry in counts) labelOrder.Add(entry);
+            labelOrder.Sort((a, b) =>
             {
                 var la = palettes[a.Key].look; var lb = palettes[b.Key].look;
                 int pa = a.Value * (la.Edge == Edge.Gold ? 4 : la.Edge == Edge.White ? 2 : 1);
@@ -550,7 +570,7 @@ namespace EmpireCraft.UI
                 new Vector2(0f, 20f)
             };
 
-            foreach (var kv in order)
+            foreach (var kv in labelOrder)
             {
                 if (usedLabels >= 16) break;
                 int key = kv.Key, gCount = kv.Value;
@@ -743,12 +763,9 @@ namespace EmpireCraft.UI
             return w;
         }
 
-        static int SampleMacroZone(float wx, float wy, float cellSize, int worldW)
+        int SampleMacroZone(float wx, float wy)
         {
-            // Jittered 2D Voronoi (Worley) cells with wrapped X give organic curved polygonal land provinces (like Fig 2).
-            int cols = Mathf.Max(4, Mathf.RoundToInt(worldW / cellSize));
-            float cellW = (float)worldW / cols;
-            float fx = wx / cellW, fy = wy / cellW;
+            float fx = wx / zoneWidth, fy = wy / zoneWidth;
             int bx = Mathf.FloorToInt(fx), by = Mathf.FloorToInt(fy);
             float lx = fx - bx, ly = fy - by;
 
@@ -762,11 +779,12 @@ namespace EmpireCraft.UI
                 int cy = by + dj;
                 for (int di = -1; di <= 1; di++)
                 {
-                    int cx = ((bx + di) % cols + cols) % cols;
-                    float jx = 0.16f + 0.68f * Hash01(cx, cy, 4177);
-                    float jy = 0.16f + 0.68f * Hash01(cx, cy, 8831);
-                    float dx = (di + jx) - (lx + warpX);
-                    float dy = (dj + jy) - (ly + warpY);
+                    int cx = bx + di;
+                    if (cx < 0) cx += zoneColumns;
+                    else if (cx >= zoneColumns) cx -= zoneColumns;
+                    var site = zoneSites[(cy + 1) * zoneColumns + cx];
+                    float dx = (di + site.x) - (lx + warpX);
+                    float dy = (dj + site.y) - (ly + warpY);
                     float d2 = dx * dx + dy * dy;
                     if (d2 < bestDistSq)
                     {
@@ -830,6 +848,7 @@ namespace EmpireCraft.UI
         void OnDown(PointerDownEvent e)
         {
             if (e.button != 0) return;
+            gestureRedraw.Flush();
             pressed = true; dragged = false; pressAt = lastAt = e.localPosition;
             Root.CapturePointer(e.pointerId);
             e.StopPropagation();
@@ -844,16 +863,12 @@ namespace EmpireCraft.UI
                 if (dragged)
                 {
                     Vector2 d = p - lastAt; lastAt = p;
-                    x0 -= d.x * rw / displayW;
-                    y0 = Mathf.Clamp(y0 + d.y * rh / displayH, 0, Mathf.Max(0, worldH - rh));
-                    if (Time.frameCount != lastDragRedrawFrame)
+                    float nx = x0 - d.x * rw / displayW;
+                    float ny = Mathf.Clamp(y0 + d.y * rh / displayH, 0, Mathf.Max(0, worldH - rh));
+                    if (nx != x0 || ny != y0)
                     {
-                        lastDragRedrawFrame = Time.frameCount;
-                        RedrawInternal(true);
-                    }
-                    else
-                    {
-                        ScheduleTrailingRedraw();
+                        x0 = nx; y0 = ny;
+                        gestureRedraw.Request();
                     }
                 }
                 return;
@@ -868,7 +883,7 @@ namespace EmpireCraft.UI
             if (Root.HasPointerCapture(e.pointerId)) Root.ReleasePointer(e.pointerId);
             if (dragged)
             {
-                RedrawInternal(true);
+                gestureRedraw.Flush();
                 return;
             }
             int key = KeyUnder(e.localPosition);
@@ -884,10 +899,11 @@ namespace EmpireCraft.UI
             float cx = x0 + px * rw / displayW, cy = y0 + py * rh / displayH;
             float nw = Mathf.Clamp(rw * f, Mathf.Min(worldW, 16f), worldW), nh = nw * displayH / displayW;
             if (nh > worldH) { nh = worldH; nw = nh * displayW / displayH; }
+            if (nw == rw && nh == rh) { e.StopPropagation(); return; }
             x0 = cx - (cx - x0) * nw / rw;
             y0 = Mathf.Clamp(cy - (cy - y0) * nh / rh, 0, Mathf.Max(0, worldH - nh));
             rw = nw; rh = nh;
-            RedrawInternal(true);
+            gestureRedraw.Request();
             e.StopPropagation();
         }
     }

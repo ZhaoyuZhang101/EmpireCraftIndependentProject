@@ -44,6 +44,7 @@ namespace Orbis.Flat
         {
             float distance=Sample(facts.ShoreDistance,world.Width,world.Height,x,y);
             float fade=FMath.Clamp((Math.Abs(distance)-.2f)/.7f,0,1);fade=fade*fade*(3-2*fade);
+            if(fade==1f)return distance;
             return distance+ShoreDetail(x,y,world.Width,world.Height)*(1-fade);
         }
         static float Row(float[] values,int w,int h,int x,int y,float t)

@@ -1,4 +1,5 @@
 using System;
+using System.Threading.Tasks;
 using EmpireCraft.Core;
 using Orbis.Flat;
 using UnityEngine;
@@ -20,6 +21,7 @@ namespace EmpireCraft.UI
         public Action<string> OnHoverInfo;
 
         readonly VisualElement canvas, starMarker, tooltipBox, zoomHint;
+        readonly MapGestureRedraw gestureRedraw;
         readonly Label tooltipName, tooltipRole;
         readonly int texW, texH, worldW, worldH;
         readonly bool interactivePanZoom, tightFraming;
@@ -102,6 +104,7 @@ namespace EmpireCraft.UI
             if (tightFraming) Root.AddToClassList("ec-wmap-compact");
             Root.style.width = displayWidth;
             Root.style.height = displayHeight;
+            gestureRedraw = new MapGestureRedraw(Root, Redraw);
 
             canvas = new VisualElement { pickingMode = PickingMode.Ignore };
             canvas.AddToClassList("ec-wmap-canvas");
@@ -173,7 +176,9 @@ namespace EmpireCraft.UI
                 relations[i] = next.Palette[i].Relation;
         }
 
-        public void ZoomBy(float factor)
+        public void ZoomBy(float factor) => ZoomBy(factor, false);
+
+        void ZoomBy(float factor, bool fromWheel)
         {
             if (activeSnap == null || !activeSnap.HasTerritory) return;
             float maxW = Math.Max(activeSnap.BoxW * 1.4f, 16f);
@@ -181,11 +186,13 @@ namespace EmpireCraft.UI
             float newW = Mathf.Clamp(viewW * factor, minW, maxW);
             float aspect = (float)texW / texH;
             float newH = newW / aspect;
+            if (newW == viewW && newH == viewH) return;
             viewX += (viewW - newW) * 0.5f;
             viewY += (viewH - newH) * 0.5f;
             viewW = newW; viewH = newH;
             ClampView();
-            Redraw();
+            if (fromWheel) gestureRedraw.Request();
+            else Redraw();
         }
 
         public void ResetView()
@@ -285,7 +292,8 @@ namespace EmpireCraft.UI
                 eastWeights[px] = SmoothWeight(x - west);
             }
 
-            for (int py = 0; py < texH; py++)
+            var workers = FlatWorkerPolicy.Options(default);
+            Parallel.For(0, texH, workers, py =>
             {
                 float y = originY + (py + 0.5f) / texH * viewH - 0.5f;
                 int south = Mathf.FloorToInt(y), lastWest = int.MinValue, modernLand = 0;
@@ -331,9 +339,10 @@ namespace EmpireCraft.UI
                     }
                     pixels[pixel] = col;
                 }
-            }
+            });
 
-            for (int py = 0; py < texH; py++)
+            // Finish all ownership rows before reading neighbouring rows for the shoreline and borders.
+            Parallel.For(0, texH, workers, py =>
             {
                 int rowOut = py * texW;
                 for (int px = 0; px < texW; px++)
@@ -373,9 +382,9 @@ namespace EmpireCraft.UI
                     else if (edgeCoast && rel == MapRelationKind.Ocean) pixels[pixel] = ColCoastline;
                     else if (edgeShelf) pixels[pixel] = ColOceanShallow;
                 }
-            }
+            });
 
-            texture.SetPixels32(pixels);
+            texture.SetPixelData(pixels, 0);
             texture.Apply(false, false);
 
             // Position golden capital star marker (note UI y=0 is top, tile y=0 is bottom!).
@@ -557,6 +566,7 @@ namespace EmpireCraft.UI
         void OnPointerDown(PointerDownEvent e)
         {
             if (e.button != 0) return;
+            gestureRedraw.Flush();
             if (e.clickCount >= 2 && interactivePanZoom) { ResetView(); Redraw(); e.StopPropagation(); return; }
             dragging = true; moved = false; dragPointer = e.pointerId;
             downPos = lastPos = e.localPosition;
@@ -576,10 +586,11 @@ namespace EmpireCraft.UI
                     var r = Root.contentRect;
                     if (r.width > 1 && r.height > 1)
                     {
+                        float prevX = viewX, prevY = viewY;
                         viewX -= delta.x / r.width * viewW;
                         viewY += delta.y / r.height * viewH; // inverted Y
                         ClampView();
-                        Redraw();
+                        if (prevX != viewX || prevY != viewY) gestureRedraw.Request();
                     }
                 }
                 lastPos = cur;
@@ -593,6 +604,7 @@ namespace EmpireCraft.UI
         {
             if (!dragging || e.pointerId != dragPointer) return;
             dragging = false;
+            gestureRedraw.Flush();
             Root.ReleasePointer(dragPointer);
             dragPointer = -1;
             if (!moved)
@@ -608,7 +620,7 @@ namespace EmpireCraft.UI
         void OnWheel(WheelEvent e)
         {
             if (activeSnap == null || !activeSnap.HasTerritory) return;
-            ZoomBy(e.delta.y > 0 ? 1.18f : 0.85f);
+            ZoomBy(e.delta.y > 0 ? 1.18f : 0.85f, true);
             e.StopPropagation();
         }
 
@@ -664,6 +676,7 @@ namespace EmpireCraft.UI
 
         public void Dispose()
         {
+            gestureRedraw.Cancel();
             if (texture) UnityEngine.Object.Destroy(texture);
         }
     }
