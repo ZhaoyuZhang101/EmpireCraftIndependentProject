@@ -239,6 +239,9 @@ namespace Orbis.Flat
             }
             near = visible.Count > 0 ? visible[0] : null;
             roads.CheckTerrain();
+            // Finding and sampling a new A* corridor can block navigation. Existing roads
+            // keep drawing while the camera moves; survey the next one after it comes to rest.
+            if (nav.IsPointerDragging || nav.IsZoomMoving) return;
             foreach (var site in visible)
             {
                 if (!roads.NeedsDiscovery(site)) continue;
