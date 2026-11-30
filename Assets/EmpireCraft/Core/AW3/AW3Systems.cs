@@ -14,6 +14,7 @@ namespace EmpireCraft.Core
         {
             if (!Enabled || w == null || w.AW3 == null) return;
             AW3SchoolAdapter.Month(w);
+            AW3CourtAdapter.Month(w);
         }
 
         // Yearly pass (invoked when w.Month % 12 == 0).
@@ -21,6 +22,7 @@ namespace EmpireCraft.Core
         {
             if (!Enabled || w == null || w.AW3 == null) return;
             AW3SchoolAdapter.Year(w);
+            AW3CourtAdapter.Year(w);
         }
     }
 }

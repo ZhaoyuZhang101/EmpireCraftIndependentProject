@@ -31,6 +31,9 @@ namespace EmpireCraft.Core
         // Phase 1A: Hundred Schools, Academies, Master Lineage, Guest Ministers & Debates.
         public AW3SchoolWorldState Schools = new AW3SchoolWorldState();
 
+        // Phase 1B: Official Careers, Three-Stage Civil Exams, Civil/Military Bureaus & Harem.
+        public AW3CourtWorldState Court = new AW3CourtWorldState();
+
         // Extensible versioned module payloads populated incrementally across Phases 1–3
         // (kept null/empty when unused so bare worlds never bloat saves).
         public Dictionary<string, string> ModulePayloads = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -41,6 +44,7 @@ namespace EmpireCraft.Core
             BridgedEventCounts.Count > 0 ||
             ModulePayloads.Count > 0 ||
             (Schools != null && Schools.HasData) ||
+            (Court != null && Court.HasData) ||
             NextRecordId > 1;
 
         public long TakeId() => NextRecordId++;
@@ -52,6 +56,7 @@ namespace EmpireCraft.Core
             BridgedEventCounts.Clear();
             ModulePayloads.Clear();
             Schools.Clear();
+            Court.Clear();
             NextRecordId = 1;
         }
 
@@ -65,7 +70,8 @@ namespace EmpireCraft.Core
                 CultureFeatureOverrides = SortDict(CultureFeatureOverrides),
                 BridgedEventCounts = SortDict(BridgedEventCounts),
                 ModulePayloads = SortDict(ModulePayloads),
-                Schools = Schools != null && Schools.HasData ? EncodeSchools(Schools) : null
+                Schools = Schools != null && Schools.HasData ? EncodeSchools(Schools) : null,
+                Court = Court != null && Court.HasData ? EncodeCourt(Court) : null
             };
             string json = JsonConvert.SerializeObject(dto, Formatting.None);
             byte[] utf8 = Encoding.UTF8.GetBytes(json);
@@ -96,6 +102,8 @@ namespace EmpireCraft.Core
                 foreach (var kv in dto.ModulePayloads) ModulePayloads[kv.Key] = kv.Value;
             if (dto.Schools != null)
                 DecodeSchools(dto.Schools, Schools);
+            if (dto.Court != null)
+                DecodeCourt(dto.Court, Court);
         }
 
         static SortedDictionary<TKey, TVal> SortDict<TKey, TVal>(Dictionary<TKey, TVal> source)
@@ -197,6 +205,54 @@ namespace EmpireCraft.Core
             public SortedDictionary<int, AW3RealmSchoolSnapshot> RealmSnapshots;
         }
 
+        static CourtDto EncodeCourt(AW3CourtWorldState c)
+        {
+            return new CourtDto
+            {
+                LastProcessedYear = c.LastProcessedYear,
+                LastPregnancyMonth = c.LastPregnancyMonth,
+                Careers = SortDict(c.Careers),
+                Bureaus = SortDict(c.Bureaus),
+                ExamSessions = c.ExamSessions,
+                HaremSeats = c.HaremSeats,
+                RealmSnapshots = SortDict(c.RealmSnapshots),
+                ExamAnchorYears = SortDict(c.ExamAnchorYears),
+                LastMeritRewardYears = SortDict(c.LastMeritRewardYears)
+            };
+        }
+
+        static void DecodeCourt(CourtDto dto, AW3CourtWorldState dst)
+        {
+            dst.Clear();
+            dst.LastProcessedYear = dto.LastProcessedYear;
+            dst.LastPregnancyMonth = dto.LastPregnancyMonth;
+            if (dto.Careers != null)
+                foreach (var kv in dto.Careers) dst.Careers[kv.Key] = kv.Value;
+            if (dto.Bureaus != null)
+                foreach (var kv in dto.Bureaus) dst.Bureaus[kv.Key] = kv.Value;
+            if (dto.ExamSessions != null) dst.ExamSessions.AddRange(dto.ExamSessions);
+            if (dto.HaremSeats != null) dst.HaremSeats.AddRange(dto.HaremSeats);
+            if (dto.RealmSnapshots != null)
+                foreach (var kv in dto.RealmSnapshots) dst.RealmSnapshots[kv.Key] = kv.Value;
+            if (dto.ExamAnchorYears != null)
+                foreach (var kv in dto.ExamAnchorYears) dst.ExamAnchorYears[kv.Key] = kv.Value;
+            if (dto.LastMeritRewardYears != null)
+                foreach (var kv in dto.LastMeritRewardYears) dst.LastMeritRewardYears[kv.Key] = kv.Value;
+        }
+
+        sealed class CourtDto
+        {
+            public int LastProcessedYear;
+            public int LastPregnancyMonth;
+            public SortedDictionary<int, AW3OfficialCareerRecord> Careers;
+            public SortedDictionary<int, AW3CityBureauRecord> Bureaus;
+            public List<AW3ExamSessionRecord> ExamSessions;
+            public List<AW3HaremSeatRecord> HaremSeats;
+            public SortedDictionary<int, AW3RealmCourtSnapshot> RealmSnapshots;
+            public SortedDictionary<int, int> ExamAnchorYears;
+            public SortedDictionary<int, int> LastMeritRewardYears;
+        }
+
         sealed class SerializedDto
         {
             public int SchemaVersion;
@@ -205,6 +261,7 @@ namespace EmpireCraft.Core
             public SortedDictionary<int, int> BridgedEventCounts;
             public SortedDictionary<string, string> ModulePayloads;
             public SchoolsDto Schools;
+            public CourtDto Court;
         }
     }
 }

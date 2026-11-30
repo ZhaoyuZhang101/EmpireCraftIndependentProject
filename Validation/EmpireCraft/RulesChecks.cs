@@ -1741,6 +1741,193 @@ public static class RulesChecks
         Console.WriteLine($"PASS aw3 phase1a schools ({checks} checks): schools={st.Schools.Count}, academies={st.Academies.Count}, guests={st.GuestMinisters.Count}, debates={st.Debates.Count}, v10={bytesV10.Length} bytes");
     }
 
+    // AW3 Phase 1B: Nine-Rank official careers & permanent biography, Three-Stage Civil Exams
+    // (乡试/会试/殿试 + 状元/榜眼/探花), Civil Prefecture (民州) vs Military Commandery (军府)
+    // local bureaus, Imperial/Royal Harem (固定位份 + 嫡出/庶出), Wiki Section 5 (Simp & Trad),
+    // Save v10 round-trip, and 2-run byte-identical determinism.
+    public static void AW3Phase1BCourt()
+    {
+        checks = 0;
+        // 1. Pure rules sanity
+        Check(AW3CourtCatalog.CivilNamedRanks.Length == 18 && AW3CourtCatalog.MilitaryMeritTurns.Length == 12,
+            "AW3CourtCatalog defines 18 civil scattered ranks & 12 military merit turns");
+        Check(AW3CourtRules.ConsortCapacity(AW3RealmCourtTier.Empire) == 9 &&
+              AW3CourtRules.ConsortCapacity(AW3RealmCourtTier.Kingdom) == 4 &&
+              AW3CourtRules.ConsortCapacity(AW3RealmCourtTier.Lower) == 2,
+            "Harem consort capacities match AW3 RulerHouseholdRules (Empire=9, Kingdom=4, Lower=2)");
+        Check(AW3CourtRules.ConsortScore(92, 0, false) > AW3CourtRules.ConsortScore(61, 0, true),
+            "Harem consort scoring prioritizes attributes over noble status (AW3 parity)");
+        Check(!AW3CourtRules.IsHaremCandidateEligible(AW3HaremCandidateClass.Commoner, AW3HaremKind.PrincipalWife) &&
+              AW3CourtRules.IsHaremCandidateEligible(AW3HaremCandidateClass.Commoner, AW3HaremKind.Consort),
+            "Commoner eligible for Consort but not PrincipalWife by default");
+
+        var baseMap = FlatGenerator.Generate(128, 64, "AW3-PHASE1B", TerrainPreset.Continents, default);
+
+        // 2. Non-Huaxia isolation & per-world opt-in
+        {
+            var nonHx = new EmpireWorld(baseMap.Clone(), 9200);
+            nonHx.Activate();
+            var sites = Enumerable.Range(0, baseMap.Count).Where(nonHx.Settleable).Take(10).ToList();
+            var c = WorldOps.NewClan(nonHx, "凯撒");
+            var k = WorldOps.Birth(nonHx, "一世", Sex.Male, c, null, null, null, 28);
+            var r = WorldOps.FoundRealmAt(nonHx, "西海国", 0x445588, sites[0], "西海城", k);
+            var cult = nonHx.Cultures.NewCulture(k); cult.Name = "WestCourt"; cult.Family = "WestCourt";
+            r.SetCulture(cult);
+            for (int y = 0; y < 4; y++) { nonHx.Month += 12; AW3Systems.Month(nonHx); AW3Systems.Year(nonHx); }
+            Check(!nonHx.AW3.HasData, "non-Huaxia world leaves AW3 Court state empty (HasData == false)");
+            nonHx.AW3.CultureFeatureOverrides["WestCourt:court"] = true;
+            nonHx.Month += 12; AW3Systems.Year(nonHx);
+            Check(nonHx.AW3.Court.HasData && nonHx.AW3.Court.Bureaus.Count >= 1,
+                "per-world aw3_court opt-in activates official court & bureau cleanly");
+        }
+
+        EmpireWorld BuildCourtWorld(ulong seed)
+        {
+            var w = new EmpireWorld(baseMap.Clone(), seed);
+            w.Activate();
+            var hx = w.Cultures.NewCulture(null); hx.Name = "华夏"; hx.Family = "Huaxia";
+            var sites = Enumerable.Range(0, baseMap.Count).Where(w.Settleable)
+                .OrderByDescending(t => baseMap.Fertility[t]).ToList();
+
+            // Build Empire-scale 秦国 (5 cities, some bordering rival 齐国 so both 民州 & 军府 appear!)
+            var qinClan = WorldOps.NewClan(w, "嬴");
+            var qinKing = WorldOps.Birth(w, "政", Sex.Male, qinClan, null, null, null, 26);
+            qinKing.SetCulture(hx); qinKing.Intelligence = 17; qinKing.Diplomacy = 15; qinKing.Stewardship = 16;
+            var qin = WorldOps.FoundRealmAt(w, "大秦", 0x7A4C3Au, sites[0], "咸阳", qinKing);
+            qin.SetCulture(hx); qin.Capital.SetCulture(hx); qin.Capital.Population = 3200;
+
+            var qinCityNames = new[] { "洛阳", "函谷", "巴蜀", "南郡" };
+            var usedSeats = new List<int> { sites[0] };
+            int placed = 0;
+            foreach (int t in sites)
+            {
+                if (placed >= qinCityNames.Length) break;
+                if (w.TileCity[t] >= 0) continue;
+                float dCap = w.Distance(sites[0], t);
+                if (dCap < 3f || dCap > 14f) continue;
+                if (usedSeats.Any(u => w.Distance(u, t) < 3f)) continue;
+                var extra = WorldOps.FoundCity(w, t, qin, qinCityNames[placed++]);
+                extra.SetCulture(hx); extra.Population = 1600;
+                usedSeats.Add(t);
+            }
+
+            // Place neighboring rival 齐国 directly adjacent to one of Qin's outer cities so NeighbourRealms > 0!
+            int rivalSeat = -1;
+            foreach (var c in qin.Cities.Skip(1))
+            {
+                for (int d = 0; d < 4 && rivalSeat < 0; d++)
+                {
+                    int nb = baseMap.Neighbor(c.Tile, d);
+                    if (nb >= 0 && w.Settleable(nb) && w.TileCity[nb] < 0) rivalSeat = nb;
+                }
+                if (rivalSeat >= 0) break;
+            }
+            if (rivalSeat < 0) rivalSeat = sites.First(t => w.TileCity[t] < 0);
+            var qiClan = WorldOps.NewClan(w, "姜");
+            var qiKing = WorldOps.Birth(w, "小白", Sex.Male, qiClan, null, null, null, 29);
+            qiKing.SetCulture(hx);
+            var qi = WorldOps.FoundRealmAt(w, "齐国", 0x2F6F9Fu, rivalSeat, "临淄", qiKing);
+            qi.SetCulture(hx); qi.Capital.SetCulture(hx); qi.Capital.Population = 2400;
+
+            // Seed adult nobles & court ladies in Qin
+            var gentrySurnames = new[] { "李", "王", "蒙", "白", "赵", "冯" };
+            for (int i = 0; i < 12; i++)
+            {
+                var gc = WorldOps.NewClan(w, gentrySurnames[i % gentrySurnames.Length]);
+                var city = qin.Cities[i % qin.Cities.Count];
+                var person = WorldOps.Birth(w, "贤" + (i + 1), i < 9 ? Sex.Male : Sex.Female, gc, city, null, null, 22 + (i % 8));
+                person.SetCulture(hx);
+                person.Intelligence = 13 + (i % 6);
+                person.Stewardship = 13 + ((i + 2) % 6);
+                person.Warfare = 12 + ((i + 3) % 7);
+                person.Diplomacy = 13 + ((i + 1) % 6);
+            }
+            ChronicleTracker.EnsureInitialized(w);
+            return w;
+        }
+
+        // 3. Run 12 simulated years (Schools Phase 1A + Court Phase 1B together!)
+        var w1 = BuildCourtWorld(515151UL);
+        for (int m = 1; m <= 12 * 12; m++)
+        {
+            w1.Month = m;
+            AW3Systems.Month(w1);
+            if (m % 12 == 0) AW3Systems.Year(w1);
+        }
+
+        var ct = w1.AW3.Court;
+        var qinSnap = AW3CourtAdapter.GetRealmSnapshot(w1, 0);
+        var qinOfficials = AW3CourtAdapter.GetRealmOfficials(w1, 0, activeOnly: true);
+        var qinBureaus = AW3CourtAdapter.GetRealmBureaus(w1, 0);
+        var qinExams = AW3CourtAdapter.GetExamSessions(w1, 0);
+        var qinHarem = AW3CourtAdapter.GetHaremSeats(w1, 0, activeOnly: true);
+
+        Check(qinSnap != null && qinSnap.Tier == AW3RealmCourtTier.Empire && qinSnap.ExamMode == AW3ExamMode.Imperial,
+            $"5-city 大秦 resolves to Empire tier & Imperial 3-stage exam mode");
+        Check(qinSnap.CentralFilled >= 5, $"Central court seats staffed ({qinSnap.CentralFilled}/{qinSnap.CentralSlots})");
+        Check(qinOfficials.Count >= 8 && qinOfficials.All(o => o.Rank >= 1 && o.Rank <= 18),
+            $"Officials hold valid Nine-Rank career ranks 1..18 (count={qinOfficials.Count})");
+        Check(qinExams.Count >= 3, $"Three-stage Imperial Civil Exams ran across 12y (sessions={qinExams.Count})");
+        Check(qinExams.Any(e => e.TopLaureates.Count >= 3 && e.TopLaureates[0].HonorTitle == "状元" &&
+                                e.TopLaureates[1].HonorTitle == "榜眼" && e.TopLaureates[2].HonorTitle == "探花"),
+            "Imperial exam awards 状元 / 榜眼 / 探花 honors");
+        Check(qinBureaus.Any(b => b.Kind == AW3BureauKind.CivilPrefecture) &&
+              qinBureaus.Any(b => b.Kind == AW3BureauKind.MilitaryCommandery),
+            $"Local bureaus distinguish Civil Prefecture (民州={qinSnap.CivilPrefectures}) & Military Commandery (军府={qinSnap.MilitaryCommanderies})");
+        Check(qinBureaus.All(b => b.Slots.Count == 3 && b.Efficiency >= 50f),
+            $"All local bureaus have 3 slots & healthy efficiency (avg={qinSnap.AvgBureauEfficiency:F1}%)");
+        Check(qinHarem.Any(h => h.Kind == AW3HaremKind.PrincipalWife && h.Title == "皇后") &&
+              qinHarem.Count(h => h.Kind == AW3HaremKind.Consort) >= 3,
+            $"Imperial harem maintains Principal Wife (皇后) + fixed consorts (count={qinHarem.Count(h => h.Kind == AW3HaremKind.Consort)})");
+
+        // 4. Deceased official permanent career history preservation!
+        var topOfficial = qinOfficials.First(o => !string.IsNullOrEmpty(o.CurrentOfficeId) && o.History.Count > 0);
+        int deadOffId = topOfficial.PersonId;
+        WorldOps.Death(w1, w1.People[deadOffId]);
+        w1.Month++;
+        AW3Systems.Month(w1);
+        var archivedCareer = ct.Careers[deadOffId];
+        Check(!archivedCareer.Active && archivedCareer.History.Count > 0 &&
+              archivedCareer.History.Last().EndReason == "卒于任所",
+            "deceased official career is archived with EndReason='卒于任所' while preserving permanent History");
+
+        // 5. Nation Wiki Section 5 (政治体制) in Simplified & Traditional Chinese!
+        int qinPid = w1.Chronicle.PolityIdOfRealm(0);
+        var artS = ChronicleCompiler.BuildArticle(w1, qinPid, traditional: false);
+        var artT = ChronicleCompiler.BuildArticle(w1, qinPid, traditional: true);
+        var sec5S = artS.Sections.FirstOrDefault(s => s.Id == "polity");
+        var sec5T = artT.Sections.FirstOrDefault(s => s.Id == "polity");
+        Check(sec5S != null && sec5S.TableRows.Any(r => r.Key == "科举取士") && sec5S.TableRows.Any(r => r.Key == "后宫位份"),
+            "NationWiki Section 5 compiles AW3 Court/Exam/Bureau/Harem rows in Simplified Chinese");
+        Check(sec5T != null && sec5T.TableRows.Any(r => r.Key == "科舉取士") && sec5T.TableRows.Any(r => r.Key == "後宮位份"),
+            "NationWiki Section 5 compiles AW3 Court/Exam/Bureau/Harem rows in Traditional Chinese");
+
+        // 6. Save v10 round-trip & 2-run byte-identical determinism!
+        var bytesV10 = EmpireSave.Encode(w1);
+        Check(BitConverter.ToInt32(bytesV10, 4) == 10, "AW3 Phase 1B world encodes as EmpireSave v10");
+        var loaded = EmpireSave.Decode(bytesV10, baseMap.Clone());
+        Check(EmpireSave.Encode(loaded).SequenceEqual(bytesV10), "EmpireSave v10 Phase 1B round-trip is byte-identical");
+        Check(loaded.AW3.Court.Careers[deadOffId].History.Count == archivedCareer.History.Count &&
+              loaded.AW3.Court.ExamSessions.Count == ct.ExamSessions.Count &&
+              loaded.AW3.Court.HaremSeats.Count == ct.HaremSeats.Count,
+            "decoded Save v10 preserves career biographies, exam rolls, bureaus, and harem seats");
+
+        byte[] RunDet()
+        {
+            var dw = BuildCourtWorld(888999UL);
+            dw.Activate();
+            for (int m = 1; m <= 9 * 12; m++)
+            {
+                dw.Month = m; AW3Systems.Month(dw); if (m % 12 == 0) AW3Systems.Year(dw);
+            }
+            return EmpireSave.Encode(dw);
+        }
+        Check(RunDet().SequenceEqual(RunDet()), "2-run AW3 Phase 1A+1B simulation produces byte-identical EmpireSave v10 output");
+
+        EmpireWorld.Current = null;
+        Console.WriteLine($"PASS aw3 phase1b court ({checks} checks): officials={qinOfficials.Count}, exams={qinExams.Count}, bureaus={qinBureaus.Count} (mil={qinSnap.MilitaryCommanderies}), harem={qinHarem.Count}, v10={bytesV10.Length} bytes");
+    }
+
     public static string Summary(EmpireWorld w)
     {
         int realms = 0, cities = 0, restless = 0, arrears = 0; double stability = 0, corruption = 0, strain = 0, legitimacy = 0; long treasury = 0;

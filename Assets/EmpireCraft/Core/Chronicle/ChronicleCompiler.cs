@@ -938,6 +938,47 @@ namespace EmpireCraft.Core
                 catch { }
             }
 
+            // AW3 Phase 1B: Enrich Section 5 (政治体制) with Nine-Rank Official Careers, Civil Exams, Bureaus & Harem.
+            if (w?.AW3?.Court != null && w.AW3.Court.HasData && p.RealmId >= 0)
+            {
+                var cSnap = AW3CourtAdapter.GetRealmSnapshot(w, p.RealmId);
+                var exams = AW3CourtAdapter.GetExamSessions(w, p.RealmId, limit: 6);
+                var harem = AW3CourtAdapter.GetHaremSeats(w, p.RealmId, activeOnly: true);
+                if (cSnap != null)
+                {
+                    sec.TableRows.Add(new WikiFactRow
+                    {
+                        Key = T("官品与中枢"),
+                        Value = T($"在任官员 {cSnap.ActiveOfficials} 人（中枢 {cSnap.CentralFilled}/{cSnap.CentralSlots} 席 · 候补 {cSnap.WaitingReserveCount} 人）")
+                    });
+                    sec.TableRows.Add(new WikiFactRow
+                    {
+                        Key = T("民州与军府"),
+                        Value = T($"民州 {cSnap.CivilPrefectures} 署 · 军府 {cSnap.MilitaryCommanderies} 镇（平均署效 {cSnap.AvgBureauEfficiency:0}%）")
+                    });
+                    string modeWord = cSnap.ExamMode == AW3ExamMode.Imperial ? "三阶殿试科举" : "诸侯贡举";
+                    string lastTop = exams.Count > 0 && exams[0].TopLaureates.Count > 0
+                        ? $"，近科{exams[0].TopLaureates[0].HonorTitle} {exams[0].TopLaureates[0].PersonName}"
+                        : "";
+                    sec.TableRows.Add(new WikiFactRow
+                    {
+                        Key = T("科举取士"),
+                        Value = T($"{modeWord} · 历开 {exams.Count} 科{lastTop}")
+                    });
+                    var empress = harem.FirstOrDefault(h => h.Kind == AW3HaremKind.PrincipalWife);
+                    string empNote = empress != null ? $"{empress.Title} {empress.ConsortName} · " : "";
+                    sec.TableRows.Add(new WikiFactRow
+                    {
+                        Key = T("后宫位份"),
+                        Value = T($"{empNote}现位妃嫔 {cSnap.ActiveConsorts}/{cSnap.ConsortCapacity} 席")
+                    });
+                    foreach (var ex in exams.Take(2))
+                        sec.BulletItems.Add(T($"第 {ex.Year} 年：{ex.Summary}"));
+                    if (string.IsNullOrEmpty(courtVerdict))
+                        courtVerdict = $"行九品官制与{modeWord}，分设民州 {cSnap.CivilPrefectures} 署、军府 {cSnap.MilitaryCommanderies} 镇。";
+                }
+            }
+
             if (ctx != null)
             {
                 foreach (var ce in ctx.WorldEntries.Where(e => e.kind == WorldChronicle.Court || (e.kind == WorldChronicle.Law && e.major)).Reverse().Take(5))

@@ -313,7 +313,70 @@ namespace Orbis.Flat
             len.Add(Arc.Verdict(lengths.Count == 0 ? "—" : "平均在位 " + avg.ToString("0") + " 年" + (avg < 5 ? "，君位更迭频繁" : "")));
             Arc.GridAdd(grid, len);
             page.Add(grid);
-            page.Add(Arc.Note("· 点君主看他的宗族"));
+
+            // Equal 2-col AW3 Phase 1B cards inside 国务 -> 世系: 朝堂科举与官署 + 中宫与后宫 (docs/design/ui-style.md §1.3)
+            var courtGrid = Arc.Grid(2);
+            bool courtEnabled = AW3FeatureGate.IsEnabledForRealm(w, r, AW3FeatureGate.CourtFeature);
+            var courtSnap = AW3CourtAdapter.GetRealmSnapshot(w, r.Id);
+            var realmExams = AW3CourtAdapter.GetExamSessions(w, r.Id, limit: 2);
+            var realmHarem = AW3CourtAdapter.GetHaremSeats(w, r.Id, activeOnly: true);
+
+            var cCard = Arc.InfoCard("朝堂科举与官署", "governance_layer",
+                !courtEnabled ? Arc.Badge("非华夏官制", "m")
+                    : courtSnap != null ? Arc.Badge(courtSnap.ExamMode == AW3ExamMode.Imperial ? "三阶科举" : "诸侯贡举", "y")
+                    : Arc.Badge("官制初立", "c"));
+            var clist = Arc.ListBlock();
+            if (courtEnabled && courtSnap != null)
+            {
+                Arc.ListRow(clist, "中枢与九品百官", Arc.Badge($"中枢 {courtSnap.CentralFilled}/{courtSnap.CentralSlots}", "y"), $"在任 {courtSnap.ActiveOfficials} 人 · 候补 {courtSnap.WaitingReserveCount} 人");
+                Arc.ListRow(clist, "民州与军府建制", Arc.Badge($"署效 {courtSnap.AvgBureauEfficiency:0}%", "c"), $"民州 {courtSnap.CivilPrefectures} 署 · 军府 {courtSnap.MilitaryCommanderies} 镇");
+                if (realmExams.Count > 0 && realmExams[0].TopLaureates.Count > 0)
+                {
+                    var top = realmExams[0].TopLaureates[0];
+                    Arc.ListRow(clist, $"近科放榜（第 {realmExams[0].Year} 年）", Arc.Badge(top.HonorTitle, "g"), $"{top.PersonName} · 取 {realmExams[0].FinalPassed} 人");
+                }
+                cCard.Add(clist);
+                cCard.Add(Arc.Verdict($"九品考课晋秩与地方官署运行中，下科拟于第 {courtSnap.NextExamYear} 年开考。"));
+                cCard.Add(Arc.Button("打开朝堂官署录", "governance_layer", Arc.ButtonKind.Gold, () => OpenAW3CourtWindow(r, 0), big: true));
+            }
+            else
+            {
+                Arc.ListRow(clist, "官制适配", Arc.Badge(CultureOf(r), "m"), "默认启用华夏文化线");
+                Arc.ListRow(clist, "天下科举概况", null, $"历开 {w.AW3.Court.ExamSessions.Count} 科 · 官署 {w.AW3.Court.Bureaus.Count} 处");
+                cCard.Add(clist);
+                cCard.Add(Arc.Verdict("非华夏文化默认未启九品科举官制（可在 CultureRule 启用 aw3_court），仍可浏览天下朝堂。", "m"));
+                cCard.Add(Arc.Button("浏览天下朝堂录", "governance_layer", Arc.ButtonKind.Plain, () => OpenAW3CourtWindow(null, 0), big: true));
+            }
+            Arc.GridAdd(courtGrid, cCard);
+
+            var empress = realmHarem.FirstOrDefault(h => h.Kind == AW3HaremKind.PrincipalWife);
+            int consorts = realmHarem.Count(h => h.Kind == AW3HaremKind.Consort);
+            var hCard = Arc.InfoCard("中宫与后宫", "TabDynasty",
+                !courtEnabled ? Arc.Badge("未启后宫制", "m")
+                    : empress != null ? Arc.Badge(empress.Title + "在位", "y") : Arc.Badge("中宫暂缺", "o"));
+            var hlist = Arc.ListBlock();
+            if (courtEnabled && courtSnap != null)
+            {
+                Arc.ListRow(hlist, "中宫主位", empress != null ? Arc.Badge(empress.Title, "y") : Arc.Badge("虚悬", "m"), empress != null ? $"{empress.ConsortName}（{empress.OriginClanName}）" : "待册立");
+                Arc.ListRow(hlist, "妃嫔席位与育嗣", Arc.Badge($"{consorts}/{courtSnap.ConsortCapacity} 席", "c"), $"后宫育嗣 {realmHarem.Sum(h => h.ChildrenBorn)} 人");
+                hCard.Add(hlist);
+                hCard.Add(Arc.Verdict(empress != null
+                    ? $"{empress.Title}{empress.ConsortName}主理内廷，正室所出为嫡出，诸妃所出为庶出。"
+                    : "查阅后宫固定位份、宠爱度及历代王室嫡庶子嗣谱。"));
+                hCard.Add(Arc.Button("查阅后宫妃嫔", "TabDynasty", Arc.ButtonKind.Gold, () => OpenAW3CourtWindow(r, 3), big: true));
+            }
+            else
+            {
+                Arc.ListRow(hlist, "内廷制度", Arc.Badge(CultureOf(r), "m"), "默认启用华夏后宫位份");
+                Arc.ListRow(hlist, "天下后宫录", null, $"在册后妃 {w.AW3.Court.HaremSeats.Count(h => h.Active)} 位");
+                hCard.Add(hlist);
+                hCard.Add(Arc.Verdict("非华夏文化默认未启后宫位份制，仍可查阅诸夏列国宫闱档案。", "m"));
+                hCard.Add(Arc.Button("浏览天下后宫录", "TabDynasty", Arc.ButtonKind.Plain, () => OpenAW3CourtWindow(null, 3), big: true));
+            }
+            Arc.GridAdd(courtGrid, hCard);
+            page.Add(courtGrid);
+
+            page.Add(Arc.Note("· 点君主看他的宗族，或在下方进入朝堂官署录与后宫妃嫔"));
         }
 
         // ---------- 国务 · 外交战事 ----------

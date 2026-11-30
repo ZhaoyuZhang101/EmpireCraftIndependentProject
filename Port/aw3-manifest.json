@@ -91,6 +91,38 @@
       "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
       "port_date": "2026-11-30",
       "notes": "Unified per-world pure-C# runtime adapter replacing SQLite stores with EmpireWorld.AW3.Schools (EmpireSave v10) and bridging into NationChronicle."
+    },
+    {
+      "phase": "Phase 1B",
+      "upstream_path": "Code/core/court/OfficialCareerRankRules.cs + OfficialCareerHistoryRules.cs + CourtMeritRewardRules.cs",
+      "destination": "Assets/EmpireCraft/Core/AW3/Rules/Court/AW3CourtCatalog.cs + AW3CourtRules.cs",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "18-tier Nine-Rank civil titles, 12-turn military merit ladder, evaluation grades, promotion deltas, merit noble rewards, and permanent career biographies."
+    },
+    {
+      "phase": "Phase 1B",
+      "upstream_path": "Code/core/court/CivilServiceExamRules.cs",
+      "destination": "Assets/EmpireCraft/Core/AW3/Rules/Court/AW3CourtRules.cs",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "Three-stage Imperial (乡试/会试/殿试) and Tribute (郡试/国试) exam rules, social-origin guarantees, and dominant-school AI ranking adjustment."
+    },
+    {
+      "phase": "Phase 1B",
+      "upstream_path": "Code/core/court/CourtBureauRules.cs + LocalCourtOfficeRules.cs + Code/core/lineage/MilitaryGovernorateCreationRules.cs",
+      "destination": "Assets/EmpireCraft/Core/AW3/Rules/Court/AW3CourtRules.cs + AW3CourtAdapter.cs",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "Civil Prefecture (民州) vs Military Commandery (军府) 3-slot local bureaus, preferred-school synergy, and bureau efficiency."
+    },
+    {
+      "phase": "Phase 1B",
+      "upstream_path": "Code/core/lineage/RulerHouseholdRankRules.cs + RulerHouseholdRules.cs + RulerHouseholdPregnancyRules.cs",
+      "destination": "Assets/EmpireCraft/Core/AW3/Rules/Court/AW3CourtCatalog.cs + AW3CourtRules.cs + AW3CourtAdapter.cs",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "Imperial/Royal harem fixed seat ladder (1 Principal Wife + up to 9 Consorts), attribute-first consort scoring, and legitimate vs consort births."
     }
   ]
 }
