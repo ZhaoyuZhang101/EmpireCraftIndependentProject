@@ -20,6 +20,7 @@ Shader "ORBIS/CivilizationDemo/TownGroundShadow"
         [PerRendererData] _RegionalModelFraction ("Compact mesh fraction", Float) = 1
         [HideInInspector] _HanAtlas ("Resident pose atlas", 2D) = "white" {}
         [PerRendererData] _HanPose ("Resident pose", Vector) = (0,0,1,0)
+        [PerRendererData] _HanImpact ("Source recoil and local shudder", Vector) = (0,0,0,0)
         [PerRendererData] _HanClip ("Resident clip", Vector) = (0,1,0,0)
         [PerRendererData] _HanPreviousClip ("Previous resident clip", Vector) = (0,1,0,0)
         [PerRendererData] _HanLook ("Resident appearance", Vector) = (0,0,0,1)

@@ -183,6 +183,11 @@ namespace Orbis.Flat
                 var raisedEast = Capture("raised attacking infantry on a tilted section", -1, east, raised: true);
                 var raisedWest = Capture("raised pose at opposite sun azimuth", -1, west, raised: true);
                 Check(CentreX(raisedWest) - CentreX(raisedEast) > 45, "Raised silhouettes stayed at deck elevation above the terrain");
+                actor.SetHanCombatPose("hurt", .075f);
+                var held = Capture("held Han action on the deck", -1, east, raised: true);
+                actor.SetHanCombatPose("hurt", .075f, 1, -1, new Vector2(.015f, -.007f));
+                var impact = Capture("same held frame with source impact", -1, east, raised: true);
+                Check(Changed(held, impact) > 35, "Body recoil did not move its projected shadow");
                 Directory.CreateDirectory("ValidationOutput/TownStreets");
                 File.WriteAllBytes("ValidationOutput/TownStreets/resident-ground-shadows.png", sheet.EncodeToPNG());
                 Debug.Log($"PASS town resident ground shadows | {matches} body/render comparisons, worst mismatch {worst:P2}; "

@@ -33,6 +33,17 @@
         5,
         0
       ],
+      "floorExtent": 4,
+      "leftFacingAirFrames": 0,
+      "sourceEffects": {
+        "sparks": 0,
+        "radialLines": [],
+        "slashes": 0,
+        "rings": [],
+        "dust": 0,
+        "glyphs": []
+      },
+      "pcmSamples": 12480,
       "pcmSha256": "51aa4479ff94f8c31de9bb25fde4ca913a9d7c4bffddc740a99d95e811775fa5"
     },
     "Hit": {
@@ -45,6 +56,24 @@
         15,
         6
       ],
+      "floorExtent": 4,
+      "leftFacingAirFrames": 0,
+      "sourceEffects": {
+        "sparks": 9,
+        "radialLines": [
+          9
+        ],
+        "slashes": 1,
+        "rings": [
+          [
+            0.75,
+            0
+          ]
+        ],
+        "dust": 6,
+        "glyphs": []
+      },
+      "pcmSamples": 12480,
       "pcmSha256": "a629838f8fcddf492fe4436d3303640dbaee56c0dc369c04e9807ac431dd7497"
     },
     "Heavy": {
@@ -57,6 +86,24 @@
         16,
         6
       ],
+      "floorExtent": 4,
+      "leftFacingAirFrames": 0,
+      "sourceEffects": {
+        "sparks": 13,
+        "radialLines": [
+          12
+        ],
+        "slashes": 1,
+        "rings": [
+          [
+            0.95,
+            0
+          ]
+        ],
+        "dust": 6,
+        "glyphs": []
+      },
+      "pcmSamples": 12480,
       "pcmSha256": "78b43f3bbab4bcf161061cef2c6df1850e667953f344e23034bc42cfaa7584d7"
     },
     "Block": {
@@ -69,6 +116,29 @@
         16,
         6
       ],
+      "floorExtent": 4,
+      "leftFacingAirFrames": 5,
+      "sourceEffects": {
+        "sparks": 12,
+        "radialLines": [
+          8
+        ],
+        "slashes": 0,
+        "rings": [
+          [
+            0.8,
+            0
+          ]
+        ],
+        "dust": 0,
+        "glyphs": [
+          [
+            "block",
+            "格"
+          ]
+        ]
+      },
+      "pcmSamples": 12480,
       "pcmSha256": "e938b4863cc855be9152b4bed6369de3ba526aea54b21763ac7cd353336b247b"
     },
     "Parry": {
@@ -81,9 +151,116 @@
         19,
         9
       ],
+      "floorExtent": 4,
+      "leftFacingAirFrames": 6,
+      "sourceEffects": {
+        "sparks": 22,
+        "radialLines": [
+          14
+        ],
+        "slashes": 0,
+        "rings": [
+          [
+            1.2,
+            0
+          ],
+          [
+            1.9,
+            -0.07
+          ]
+        ],
+        "dust": 0,
+        "glyphs": [
+          [
+            "parry",
+            "彈"
+          ]
+        ]
+      },
+      "pcmSamples": 12480,
       "pcmSha256": "e938b4863cc855be9152b4bed6369de3ba526aea54b21763ac7cd353336b247b"
+    },
+    "GuardBreak": {
+      "clip": "atk1",
+      "sound": [
+        "block"
+      ],
+      "frames": 21,
+      "visibleAirGround": [
+        20,
+        6
+      ],
+      "floorExtent": 4,
+      "leftFacingAirFrames": 6,
+      "sourceEffects": {
+        "sparks": 18,
+        "radialLines": [
+          12
+        ],
+        "slashes": 0,
+        "rings": [
+          [
+            1.1,
+            0
+          ]
+        ],
+        "dust": 0,
+        "glyphs": [
+          [
+            "break",
+            "破"
+          ]
+        ]
+      },
+      "pcmSamples": 12480,
+      "pcmSha256": "e938b4863cc855be9152b4bed6369de3ba526aea54b21763ac7cd353336b247b"
+    },
+    "Slam": {
+      "clip": "atk5",
+      "sound": [
+        "kill",
+        "impact"
+      ],
+      "frames": 19,
+      "visibleAirGround": [
+        18,
+        13
+      ],
+      "floorExtent": 6.4,
+      "leftFacingAirFrames": 16,
+      "sourceEffects": {
+        "sparks": 13,
+        "radialLines": [
+          12,
+          18
+        ],
+        "slashes": 1,
+        "rings": [
+          [
+            0.95,
+            0
+          ],
+          [
+            2.1,
+            -0.04
+          ],
+          [
+            2.9,
+            -0.12
+          ]
+        ],
+        "dust": 18,
+        "glyphs": [
+          [
+            "power",
+            "破"
+          ]
+        ]
+      },
+      "pcmSamples": 20160,
+      "pcmSha256": "3cf7cb366a875a64fde26c37f0bb8307c3db2be8b7b036750a1ca7ada7d6b63e"
     }
   },
-  "bakedSha256": "dfee469710b0aefea7ea4a7d7fd580be33ed81090467df581374e46a232b377f",
+  "bakedSha256": "d8d7f91b9fddf9e62ed47f9cec15f7e135b0471822ccb4b3dd5e2e96e0dc47c6",
   "policy": "Original combat resolution, feedback.ingest, render, advance, PixelRenderer.readTarget and OfflineAudioContext. Ground rings and camera-facing contact marks occupy separate atlas cells. Campaign owns hit points."
 }

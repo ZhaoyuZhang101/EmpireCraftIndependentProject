@@ -3,7 +3,11 @@
 (function (root) {
     'use strict';
     const dt = 1 / 60;
-    const swing = 0, hit = 1, heavy = 2, block = 3, parry = 4;
+    const swing = 0, hit = 1, heavy = 2, block = 3, parry = 4, guardBreak = 5, slam = 6;
+    function randomStream(seed) {
+        let state = seed >>> 0;
+        return () => ((state = (Math.imul(1664525, state) + 1013904223) >>> 0) / 4294967296);
+    }
     function create(seed) {
         const actors = [0, 1].map(i => {
             const c = HanController.create('daobing', {id: i + 1, pos: [0, i, 0], heading: i * Math.PI});
@@ -14,9 +18,8 @@
             };
             return c;
         });
-        let random = seed >>> 0;
-        const rng = () => ((random = (Math.imul(1664525, random) + 1013904223) >>> 0) / 4294967296);
-        const p = {actors, rng, source: 0, output: [], leader: seed & 1, attacks: 0,
+        const rng = randomStream(seed);
+        const p = {actors, rng, poseRandom: randomStream(seed ^ 0x32cde19), source: 0, output: [], leader: seed & 1, attacks: 0,
                    length: 1 + Math.floor(rng() * 5), last: null, defense: 0, delay: .12 * rng()};
         p.solver = HanCombat.createCombat({
             all: () => actors,
@@ -24,13 +27,16 @@
             sound(name, args) {
                 const source = p.source;
                 if (name === 'swing') p.output.push(2 * swing + source);
-                if (name === 'impact') p.output.push(2 * (args[1] ? heavy : hit) + (1-source));
+                if (name === 'impact') {
+                    const power = p.solver.fx.nums.some(n => n.kind === 'power');
+                    p.output.push(2 * (power ? slam : args[1] ? heavy : hit) + (1-source));
+                }
                 if (name === 'block') {
                     const nums = p.solver.fx.nums;
                     const kind = nums.length ? nums[nums.length-1].kind : '';
                     // A perfect dodge has its own motion and a deflection sound but no blade contact.
                     if (kind === 'perfect' || kind === 'dodge') return;
-                    p.output.push(2 * (kind === 'parry' ? parry : block) + (1-source));
+                    p.output.push(2 * (kind === 'break' ? guardBreak : kind === 'parry' ? parry : block) + (1-source));
                 }
             }
         });
@@ -71,8 +77,17 @@
     }
 
     function step(p, ticks, separation, headingA, headingB, controls) {
+        // Character.impact chooses its recoil side using Math.random. Each close duel
+        // has its own cosmetic stream, independent of combat rolls and slot scheduling.
+        const previous = Math.random;
+        Math.random = p.poseRandom;
+        try { return advance(p, ticks, separation, headingA, headingB, controls); }
+        finally { Math.random = previous; }
+    }
+
+    function advance(p, ticks, separation, headingA, headingB, controls) {
         const a = p.actors[0], b = p.actors[1], out = p.output;
-        out.length = 4;
+        out.length = 12;
         b.pos[1] = separation; a.heading = headingA; b.heading = headingB;
         for (let i = 0; i < ticks; i++) {
             let inputs = controls < 0 ? decide(p) : controls;
@@ -90,6 +105,12 @@
             const c = p.actors[side], a = c.action;
             out[2*side] = a ? a.name : c.guardOn ? 'guard' : 'idleCombat';
             out[2*side+1] = a ? a.t : c.time;
+            const j = c.hitstop > 0 && c.shudder ? Math.sin(c.hitAge * 190) * c.shAmp * Math.min(1, c.hitstop / .05) : 0;
+            const cos = Math.cos(c.heading), sin = Math.sin(c.heading), offset = 4 + side*4;
+            out[offset] = c.rec;
+            out[offset+1] = c.recSide;
+            out[offset+2] = j ? j * (cos*c.hitDir[0] + sin*c.hitDir[1]) : 0;
+            out[offset+3] = j ? j * (-sin*c.hitDir[0] + cos*c.hitDir[1]) : 0;
         }
         return out;
     }

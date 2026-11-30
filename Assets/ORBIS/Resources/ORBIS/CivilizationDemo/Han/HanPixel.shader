@@ -19,6 +19,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
         [NoScaleOffset] _HanAtlas ("Han RT pose atlas", 2D) = "black" {}
         [NoScaleOffset] _HanPalette ("Han RT palette", 2D) = "white" {}
         _HanPose ("Pose override or transition clock", Vector) = (0,0,1,0)
+        [PerRendererData] _HanImpact ("Source recoil and local shudder", Vector) = (0,0,0,0)
         [HideInInspector] _HanClip ("First frame, count, rate, phase", Vector) = (0,1,0,0)
         [HideInInspector] _HanPreviousClip ("Previous playback", Vector) = (0,1,0,0)
         _HanLook ("Skin, beard, tunic, straw hat", Vector) = (2,0,6,1)

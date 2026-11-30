@@ -17,6 +17,7 @@ namespace Orbis.Flat
             TownSiegeArtRegression.Run();
             TownWallEncounterArtRegression.Run();
             TownHanImpactRegression.Run();
+            TownResidentShadowRegression.Run();
             Orbis.Editor.TownFortificationArtValidation.Run();
         }
 
@@ -141,6 +142,7 @@ namespace Orbis.Flat
             Require(FrontSystem.Controller(seat) == controller && town.ActiveBreachSection == section, "Guns captured the test city or guards ignored the opening");
             var assault = Company(enemy, "attack", CorpsArmSystem.Arm.Infantry, 45, approaches[side]);
             var shape = town.FortificationLayout.Sections[section];
+            if (record) nav.FocusTownView(site.Offset(shape.Center + shape.Inward * .65f), 3950, app.CalendarDay);
             int outside = 0, inside = 0;
             bool exchanged = false;
             int framesInContact = 0;
@@ -176,16 +178,40 @@ namespace Orbis.Flat
                 string.Join(" / ", town.People.Select(p => $"{p.Index} wall={p.WallSide} order={p.OrderedWallSection} breach={p.BreachPost} pos={p.Position} fight={p.BreachFighting}")));
             camera.Render(); Screenshot("breach-engagement.png");
             Report("PASS two enemy infantry crossed the wall plane into the city, two sentries intercepted on foot, other wall stations remained manned");
+            var session = view.HanSession;
+            Require(session != null, "Close infantry are missing their combat session");
             if (!record)
             {
                 app.SetFieldSaveTestPause(false);
                 using var cpu = Unity.Profiling.ProfilerRecorder.StartNew(Unity.Profiling.ProfilerCategory.Scripts, "ORBIS.Towns.Tick", 1);
                 int oldContacts = view.HanContacts;
                 var sample = Measure("two active HanRT duels at a breach", paths, cpu, 2);
-                while (sample.MoveNext()) yield return null;
+                float lastTick = town.WallContactSeconds, lastRender = view.PresentedCombatClock;
+                int betweenTicks = 0;
+                while (sample.MoveNext())
+                {
+                    yield return null;
+                    if (town.WallContactSeconds == lastTick && view.PresentedCombatClock > lastRender) betweenTicks++;
+                    lastTick = town.WallContactSeconds; lastRender = view.PresentedCombatClock;
+                }
                 Require(view.HanContacts > oldContacts, "Performance sample lost its fighting pairs");
-                Report($"HanRT source initialization on the worker {TownHanDuel.StartupMilliseconds:F1} ms; {view.HanContacts-oldContacts} contacts during the sample");
+                Require(betweenTicks > 0, "Strike presentation remained locked to the district's 20 Hz clock");
+                Report($"HanRT source initialization on the worker {session.StartupMilliseconds:F1} ms; {view.HanContacts-oldContacts} contacts, {betweenTicks} visual advances between district ticks");
                 app.SetFieldSaveTestPause(true);
+                nav.Focus(site.Location, app.CalendarDay);
+                while (layer.DetailView != null || paths.BoundTownCount != 0) yield return null;
+                for (int i = 0; i < 90 && !session.Retired; i++) yield return null;
+                Require(session.Retired && view.HanSession == null && !view.BreachOpponent(0) && !view.BreachOpponent(1) &&
+                    town.People.Length == 0 && view.HanVisibleCues == 0, "Live assault retained actors, interpreter, worker jobs or voices on zoom-out");
+                nav.BeginTownView(site.Offset(shape.Center), 2650, app.CalendarDay);
+                while (layer.DetailView?.Site.Key != site.Key || layer.DetailView.Actors == null) yield return null;
+                view = layer.DetailView;
+                int returningContacts = view.HanContacts;
+                for (int i = 0; i < 1200 && view.HanContacts == returningContacts; i++) { Step(); yield return null; }
+                Require(view.HanContacts > returningContacts && view.HanSession != null && view.HanSession != session &&
+                    town.WallDamageStage(section) == 3 && !view.VolleyCrew, "Returning to the siege replayed the salvo or failed to resume infantry contact");
+                session = view.HanSession;
+                Report("PASS live fight zoom-out retired the interpreter, voices and both pairs; zoom-in resumed infantry contact at the saved breach");
             }
             foreach (var p in town.People) town.AssignGuard(p.Index, TownGuardRole.Civilian);
             for (int i = 0; i < 1500; i++)
@@ -203,6 +229,8 @@ namespace Orbis.Flat
             byte[] work = town.CaptureWork();
             nav.Focus(site.Location, app.CalendarDay);
             while (layer.DetailView != null || paths.BoundTownCount != 0) yield return null;
+            for (int i = 0; i < 60 && !session.Retired; i++) yield return null;
+            Require(view.HanSession == null && session.Retired, "Strategic view retained the close combat interpreter or a queued job");
             int counted = paths.ResidentPathsFound;
             // A background city can already have published its roster for the new
             // month when the split-frame campaign finishes resolving that month.
@@ -232,6 +260,7 @@ namespace Orbis.Flat
 
     internal sealed partial class TownDemoView
     {
+        internal float PresentedCombatClock => combatClock;
         internal int DisplayedWallDamage(int section) => fortifications.DisplayedWallDamage(section);
     }
 

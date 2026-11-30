@@ -84,6 +84,19 @@
     }
   },
   "defence": "guard uses the original held upper-body layer. block is the shield class clip. guardBreak starts hurt at 0.075 s.",
+  "impact": {
+    "source": "Character.pose with live rec and recSide",
+    "levels": [
+      -0.6,
+      0.6,
+      1.2
+    ],
+    "sides": [
+      -1,
+      1
+    ],
+    "feet": "Original clip's foot and toe channels stay planted."
+  },
   "models": 168,
-  "sha256": "6dd1773484ba02d1959e8b8fe6d83c6c48d5f39fa16b407425e54166f30e93fb"
+  "sha256": "75fa604b167e752bae1530b48485f5c2d643e68f9c73626bf48f6ea682060007"
 }

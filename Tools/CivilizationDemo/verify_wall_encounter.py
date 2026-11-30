@@ -39,7 +39,7 @@ def check_contacts(vertices, frames):
 def verify(path=None, source=None):
     data = (path or HAN / "WallEncounterPoses.bytes").read_bytes()
     magic, clip_count, controls, count = struct.unpack_from("<4s3H", data)
-    assert magic == b"WEP3", "Missing Han RT source clip table"
+    assert magic == b"WEP4", "Missing Han source recoil samples"
     at, frame_count, clips = 10, 0, {}
     for _ in range(clip_count):
         length = data[at]
@@ -104,6 +104,8 @@ def verify(path=None, source=None):
         check_contacts(deform(core, heights, shape) if look else core, climb)
     at = frames.nbytes
     seen = set()
+    lower = np.full((controls,3), np.inf)
+    upper = -lower.copy()
     for _ in range(count):
         length = raw[at]
         family = raw[at + 1:at + 1 + length].decode("ascii")
@@ -123,13 +125,45 @@ def verify(path=None, source=None):
         unique = np.unique(np.c_[vertices[:, :3], handles], axis=0)
         h = np.searchsorted(ids, unique[:, 3])
         assert np.all(ids[h] == unique[:, 3])
+        np.minimum.at(lower, h, unique[:,:3])
+        np.maximum.at(upper, h, unique[:,:3])
         points = np.c_[unique[:, :3], np.ones(len(unique))]
         for i, frame in enumerate(frames):
             posed = np.einsum("vij,vj->vi", frame[h], points)
             assert np.allclose([posed.min(0), posed.max(0)], box[i], atol=.002), (family, look, i, "fitted click and cull bounds")
-    assert len(seen) == count and at == len(raw)
+    active = clips["climb"][0].start
+    pads = np.frombuffer(raw, "<f4", active*3, at).reshape(active,3)
+    at += pads.nbytes
+    variants = np.frombuffer(raw, "<f4", active*6*controls*12, at).reshape(active,6,controls,3,4)
+    assert len(seen) == count and at + variants.nbytes == len(raw)
+    feet = [7,8,16,17]
+    # Check every corner of each rigid body part across all bound appearances,
+    # independently of how conservative a fitted box is for a particular weapon.
+    corners = np.array([np.where([x,y,z], upper, lower) for x in (0,1) for y in (0,1) for z in (0,1)])
+    corners = np.concatenate((corners, np.ones((*corners.shape[:2], 1))), axis=2)
+    for group, (amplitude, side) in enumerate((a,s) for a in (-.6,.6,1.2) for s in (-1,1)):
+        poses = variants[:,group]
+        assert np.array_equal(poses[:,feet], frames[:active,feet]), "Source recoil moved planted footwear"
+        delta = poses - frames[:active]
+        assert np.max(np.abs(delta[:,35])) > .1, "Head did not respond to impact"
+        extent = np.max(np.abs(np.einsum("fhij,khj->fkhi", delta, corners)), axis=(1,2))
+        assert np.all(extent <= pads * abs(amplitude) + 1e-5), "Recoil can escape renderer or shadow bounds"
+        if source:
+            original = np.concatenate([clip[3] for clip in combat_samples(source,amplitude,side)])
+            original[:,feet] = frames[:active,feet]
+            assert np.allclose(poses, original, atol=1e-6, rtol=0), "Baked recoil differs from original Character.pose"
+    if source:
+        # Verify blends at the live controller's light/heavy victim and attacker
+        # amplitudes, between the reference samples. Head and gear are metres.
+        for amplitude, side, a, b, t in ((.7,-1,2,4,1/6), (1.,1,3,5,2/3), (-.4,1,-1,1,2/3)):
+            original = np.concatenate([clip[3] for clip in combat_samples(source,amplitude,side)])
+            low = frames[:active] if a < 0 else variants[:,a]
+            diff = low * (1-t) + variants[:,b] * t - original
+            for handle, point in ((35, [.02,1.62,0,1]), (39, tip)):
+                assert np.max(np.linalg.norm(diff[:,handle] @ point, axis=1)) < .01
     print(f"{count} infantry models, {len(clips)-1} Han actions, {frame_count-len(climb)} source frames, "
-          f"{len(climb)} climbing frames. Every skinned mesh fits its per-frame bounds; source grips and rung contacts passed.")
+          f"{len(climb)} climbing frames, {active*6} signed source recoil samples, planted feet, "
+          "per-frame culling and shadow envelopes, and original rung contacts passed.")
 
 
 if __name__ == "__main__":

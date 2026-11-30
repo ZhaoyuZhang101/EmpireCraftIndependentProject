@@ -36,7 +36,7 @@ namespace Orbis.Flat
                 }
                 if (breachMen == null)
                 {
-                    TownHanDuel.Warm();
+                    WarmCombat();
                     viewedBreach = panel; breachFamily = family;
                     breachRoot = Child(Root, "缺口突入步兵");
                     breachMen = new HanTownVillager[TownBreachApproach.Slots];

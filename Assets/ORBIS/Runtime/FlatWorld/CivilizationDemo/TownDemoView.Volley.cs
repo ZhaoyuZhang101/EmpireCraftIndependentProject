@@ -41,7 +41,7 @@ namespace Orbis.Flat
             bool newVolley = volleyCue.Observe(Town.LastVolleyMonth);
             uint opened = Town.WallBreachMask & ~observedBreaches;
             observedBreaches = Town.WallBreachMask;
-            float now = Town.WallContactSeconds;
+            float now = combatClock;
             float step = Town.WallContactActive ? Mathf.Clamp(now - previousVolleyClock, 0, .18f) :
                 running ? Mathf.Min(Time.deltaTime,.18f) : 0;
             previousVolleyClock = now;

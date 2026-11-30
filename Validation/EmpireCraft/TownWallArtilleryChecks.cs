@@ -189,6 +189,37 @@ public static partial class RulesChecks
         Check(Stages() == expected && Volley(out loaded) && loaded.Month == first.Month,"Peace and elapsed years never replay old bombardments");
 
         Restore(initial);
+        gun.zone_id = seat-1;
+        for (int month = 0; month < 3; month++)
+        {
+            world.Month = month; gun.org = guard.org = 100;
+            ResolveMonth();
+        }
+        Check(Volley(out var westernShot) && westernShot.Section / 5 == 3 &&
+            TownWallDefense.DamageStage(city,cityId,seat,westernShot.Section) == 3,"The battery opened a western breach");
+        gun.zone_id = seat+1; gun.org = guard.org = 100;
+        foot.task = "attack"; foot.zone_id = seat-1; foot.strength = 3; foot.org = 100;
+        world.Month++;
+        ResolveMonth();
+        Check(Volley(out var eastShot) && eastShot.Section / 5 == 1 && gun.strength > foot.strength &&
+            TownWallDefense.BreachTargets(city,foe,new System.Collections.Generic.List<Cell> { world.CellAt(seat) },
+                CorpsSystem.Of(foe))?.Contains(world.CellAt(seat)) == true,
+            "The stronger battery fired in the east, while the western infantry can enter the breach in this campaign");
+        Check(Contact(out contact) && contact.Side == 3 && contact.CorpsId == foot.id && contact.HasAssaultInfantry &&
+            Volley(out loaded) && loaded.Section == eastShot.Section && loaded.Month == eastShot.Month,
+            "The near-town contact must show the real western infantry and keep the independent eastern volley");
+        var third = world.Realms[neutral.Id];
+        WorldOps.StartWar(world,third,owner);
+        var westernRifles = Add(third,Arm.Rifle,seat-1,seat,4,"attack");
+        foot.task = "retreat";
+        Check(Contact(out contact) && contact.Side == 3 && contact.CorpsId == westernRifles.id && contact.RealmId == third.Id &&
+            contact.HasAssaultInfantry && Volley(out loaded) && loaded.RealmId == foeId,
+            "The breach assault identifies the actual infantry realm even when a different realm owns the battery");
+        westernRifles.embarked = true;
+        Check(Contact(out contact) && contact.Side == 1 && contact.CorpsId == gun.id && !contact.HasAssaultInfantry,
+            "When the western infantry withdraw or embark only the real eastern battery remains");
+
+        Restore(initial);
         ResolveMonth();
         TownWallDefense.Sync(city,cityId,seat,0,0);
         TownWallDefense.Sync(city,cityId,seat,3,0);

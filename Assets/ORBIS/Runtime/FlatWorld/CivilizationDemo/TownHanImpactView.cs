@@ -6,7 +6,7 @@ using Object = UnityEngine.Object;
 
 namespace Orbis.Flat
 {
-    internal enum TownHanImpactKind { Swing, Hit, Heavy, Block, Parry }
+    internal enum TownHanImpactKind { Swing=0, Hit=1, Heavy=2, Block=3, Parry=4, GuardBreak=5, Slam=6 }
 
     // Upper marks face the camera. Ground rings follow the actual tangent plane at the actor's feet.
     internal sealed class TownHanImpactView : IDisposable
@@ -29,15 +29,15 @@ namespace Orbis.Flat
             internal TownHanImpactKind Kind;
             internal Vector3 LocalDirection;
             internal float Age;
-            internal int Frame = -1;
+            internal int Frame = -1, PairSlot;
             internal bool Mirrored, Active;
         }
 
         internal TownHanImpactView(Transform owner) { this.owner = owner; }
 
-        internal bool Play(TownHanImpactKind kind, Transform feet, Vector3 attackDirection, Camera camera)
+        internal bool Play(TownHanImpactKind kind, Transform feet, Vector3 attackDirection, Camera camera, int pairSlot = -1)
         {
-            if ((uint)kind > (int)TownHanImpactKind.Parry || !owner || !feet || !camera || !feet.gameObject.activeInHierarchy)
+            if ((uint)kind > (int)TownHanImpactKind.Slam || !owner || !feet || !camera || !feet.gameObject.activeInHierarchy)
                 return false;
             Vector3 screen = camera.WorldToViewportPoint(feet.position);
             if (screen.z < camera.nearClipPlane || screen.z > camera.farClipPlane ||
@@ -56,6 +56,7 @@ namespace Orbis.Flat
             voice.Audio.Stop();
             voice.Root.gameObject.SetActive(true);
             voice.Kind = kind; voice.Feet = feet; voice.Age = 0; voice.Active = true; voice.Frame = -1;
+            voice.PairSlot = pairSlot;
             Vector3 tangent = Vector3.ProjectOnPlane(attackDirection,feet.up);
             voice.LocalDirection = feet.InverseTransformDirection(tangent.sqrMagnitude > 1e-10f ? tangent.normalized : feet.forward);
             UpdateVoice(voice,camera);
@@ -77,13 +78,24 @@ namespace Orbis.Flat
                 if (!camera || !voice.Feet || !voice.Feet.gameObject.activeInHierarchy ||
                     voice.Age*data.Fps >= data.Frames[(int)voice.Kind])
                 {
-                    voice.Active=false; voice.Feet=null; voice.Audio.Stop();
-                    voice.Root.gameObject.SetActive(false); ActiveCount--;
+                    Stop(voice);
                     continue;
                 }
                 UpdateVoice(voice,camera);
                 if (voice.Audio.isPlaying) voice.Audio.volume=Gain(voice.Feet,camera);
             }
+        }
+
+        internal void StopPair(int slot)
+        {
+            foreach (var voice in voices)
+                if (voice != null && voice.Active && voice.PairSlot == slot) Stop(voice);
+        }
+
+        void Stop(Voice voice)
+        {
+            voice.Active=false; voice.Feet=null; voice.Audio.Stop();
+            voice.Root.gameObject.SetActive(false); ActiveCount--;
         }
 
         // The source attenuates by distance on the ground from the camera's focus. Planet-camera
@@ -129,15 +141,23 @@ namespace Orbis.Flat
             var observer = camera.transform;
             air.SetPositionAndRotation(feet.position+up*(data.Chest*scale)-observer.forward*(.16f*scale),observer.rotation);
             floor.SetPositionAndRotation(feet.position+up*(.025f*scale),Quaternion.LookRotation(-up,Vector3.Cross(direction,up)));
-            float width = data.Extent*scale/Mathf.Max(1e-8f,v.Root.lossyScale.y);
-            air.localScale=floor.localScale=Vector3.one*width;
             int kind=(int)v.Kind, frame=Mathf.Min(data.Frames[kind]-1,(int)(v.Age*data.Fps));
+            float localMetre=scale/Mathf.Max(1e-8f,v.Root.lossyScale.y);
+            air.localScale=Vector3.one*(data.AirExtent*localMetre);
+            floor.localScale=Vector3.one*(data.FloorExtent[kind]*localMetre);
             bool mirrored = Vector3.Dot(direction,observer.right) < 0;
             if (v.Frame==frame && v.Mirrored==mirrored) return;
             v.Frame=frame; v.Mirrored=mirrored;
-            int cell=data.First[kind]+2*frame;
-            SetCell(v.Air,cell,mirrored); SetCell(v.Floor,cell+1,false);
-            v.Floor.enabled=v.Kind!=TownHanImpactKind.Swing;
+            int cell=data.First[kind]+frame;
+            if (mirrored && data.LeftFrames[kind]>0)
+            {
+                // Left-facing geometry and the upright glyph share one draw. The glyph alone uses the regular cell.
+                int leftCell=frame<data.LeftFrames[kind] ? data.LeftFirst[kind]+frame : cell;
+                SetCell(v.Air,leftCell,false);
+            }
+            else SetCell(v.Air,cell,mirrored);
+            v.Floor.enabled=frame<data.FloorFrames[kind];
+            if (v.Floor.enabled) SetCell(v.Floor,cell+data.Frames[kind],false);
             void SetCell(MeshRenderer layer,int index,bool flip)
             {
                 float w=1f/data.Columns,h=1f/data.Rows;
@@ -176,8 +196,9 @@ namespace Orbis.Flat
             static Bank shared;
             int users;
             internal int Columns,Rows;
-            internal float Fps,Extent,Chest,Hearing;
-            internal int[] First,Frames,Sounds;
+            internal float Fps,AirExtent,Chest,Hearing;
+            internal float[] FloorExtent;
+            internal int[] First,Frames,Sounds,FloorFrames,LeftFirst,LeftFrames;
             internal AudioClip[] Clips;
             internal Mesh Quad;
             internal Material Material;
@@ -202,16 +223,20 @@ namespace Orbis.Flat
                 var shader=Resources.Load<Shader>(path+"CombatImpact");
                 if (!file || !shader) throw new InvalidDataException("Missing Han MMO combat feedback");
                 using var reader=new BinaryReader(new MemoryStream(file.bytes,false));
-                if (reader.ReadUInt32()!=0x31584648) throw new InvalidDataException("Unexpected Han feedback version");
+                if (reader.ReadUInt32()!=0x32584648) throw new InvalidDataException("Unexpected Han feedback version");
                 Columns=reader.ReadByte(); Rows=reader.ReadByte(); int kinds=reader.ReadByte(),sounds=reader.ReadByte();
-                Fps=reader.ReadSingle(); Extent=reader.ReadSingle(); Chest=reader.ReadSingle(); Hearing=reader.ReadSingle();
-                if (kinds!=(int)TownHanImpactKind.Parry+1 || sounds==0 || Columns<1 || Rows<1 || Fps<=0 || Extent<=0 || Hearing<=0)
+                Fps=reader.ReadSingle(); AirExtent=reader.ReadSingle(); Chest=reader.ReadSingle(); Hearing=reader.ReadSingle();
+                if (kinds!=(int)TownHanImpactKind.Slam+1 || sounds==0 || Columns<1 || Rows<1 || Fps<=0 || AirExtent<=0 || Hearing<=0)
                     throw new InvalidDataException("Invalid Han feedback header");
                 First=new int[kinds]; Frames=new int[kinds]; Sounds=new int[kinds];
+                FloorFrames=new int[kinds]; FloorExtent=new float[kinds]; LeftFirst=new int[kinds]; LeftFrames=new int[kinds];
                 for (int i=0;i<kinds;i++)
                 {
                     First[i]=reader.ReadUInt16(); Frames[i]=reader.ReadByte(); Sounds[i]=reader.ReadByte();
-                    if (Frames[i]==0 || First[i]+Frames[i]*2>Columns*Rows || Sounds[i]>=sounds)
+                    FloorFrames[i]=reader.ReadByte(); FloorExtent[i]=reader.ReadSingle();
+                    LeftFirst[i]=reader.ReadUInt16(); LeftFrames[i]=reader.ReadByte();
+                    if (Frames[i]==0 || FloorFrames[i]>Frames[i] || First[i]+Frames[i]+FloorFrames[i]>Columns*Rows || Sounds[i]>=sounds ||
+                        !(FloorExtent[i]>0) || LeftFrames[i]>Frames[i] || LeftFirst[i]+LeftFrames[i]>Columns*Rows)
                         throw new InvalidDataException("Invalid Han feedback clip");
                 }
                 atlas=new Texture2D(2,2,TextureFormat.RGBA32,false) { name="Han MMO combat frames",

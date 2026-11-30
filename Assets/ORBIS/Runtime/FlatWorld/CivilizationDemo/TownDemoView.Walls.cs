@@ -116,7 +116,7 @@ namespace Orbis.Flat
             Show(pair.Actor.gameObject, age >= 0);
             Show(pair.Ladder, age >= 0);
             if (age < 0) return false;
-            TownHanDuel.Warm();
+            WarmCombat();
 
             var baseWorld = baseGround + baseFrame * Vector3.up * (.025f * Site.Scale);
             var rail = top - baseWorld;

@@ -4,6 +4,7 @@ sampler2D _HanAtlas;
 float4 _HanAtlas_TexelSize;
 UNITY_INSTANCING_BUFFER_START(HanPeople)
     UNITY_DEFINE_INSTANCED_PROP(float4, _HanPose)
+    UNITY_DEFINE_INSTANCED_PROP(float4, _HanImpact)
     UNITY_DEFINE_INSTANCED_PROP(float4, _HanClip)
     UNITY_DEFINE_INSTANCED_PROP(float4, _HanPreviousClip)
     UNITY_DEFINE_INSTANCED_PROP(float4, _HanLook)
@@ -27,6 +28,34 @@ void sampleRows(float handle, float frame, out float4 x, out float4 y, out float
     y = tex2Dlod(_HanAtlas, float4(uv + float2(_HanAtlas_TexelSize.x, 0), 0, 0));
     z = tex2Dlod(_HanAtlas, float4(uv + float2(2 * _HanAtlas_TexelSize.x, 0), 0, 0));
 }
+float impactHandle(float handle, float group)
+{
+    if (group == 0) return handle;
+    float compact = handle < 35 ? handle : (handle < 245 ? handle - 207 : handle - 263);
+    float slot = (group - 1) * 40 + compact;
+    return 35 + slot + (slot >= 207 ? 3 : 0);
+}
+float3 impactChannels(float handle, float4 impact)
+{
+    if (impact.x == 0) return float3(handle, handle, 0);
+    // Ascending pairs are the original Character.pose at -.6, +.6 and +1.2.
+    // Each pair has one sample for each recSide. A zero amplitude is the base clip.
+    float groupA = impact.x > .6 ? 3 + impact.y : 0;
+    float groupB = (impact.x < 0 ? 1 : (impact.x <= .6 ? 3 : 5)) + impact.y;
+    float t = saturate(abs(impact.x) / .6 - (impact.x > .6 ? 1 : 0));
+    float b = impactHandle(handle, groupB);
+    return t >= 1 ? float3(b, b, 0) : float3(impactHandle(handle, groupA), b, t);
+}
+void sampleImpact(float3 channels, float frame, out float4 x, out float4 y, out float4 z)
+{
+    sampleRows(channels.x, frame, x, y, z);
+    UNITY_BRANCH if (channels.z > 0)
+    {
+        float4 a, b, c;
+        sampleRows(channels.y, frame, a, b, c);
+        x = lerp(x, a, channels.z); y = lerp(y, b, channels.z); z = lerp(z, c, channels.z);
+    }
+}
 float sampledFrame(float4 playback, float elapsed)
 {
     return playback.x + floor(frac(playback.w + elapsed * playback.z) * playback.y);
@@ -45,11 +74,13 @@ float4 currentPose()
 void applyPose(inout HanVertex v, float4 pose)
 {
     float4 x, y, z;
-    sampleRows(v.part.x, pose.y, x, y, z);
+    float4 impact = UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanImpact);
+    float3 channels = impactChannels(v.part.x, impact);
+    sampleImpact(channels, pose.y, x, y, z);
     UNITY_BRANCH if (pose.x != pose.y)
     {
         float4 previousX, previousY, previousZ;
-        sampleRows(v.part.x, pose.x, previousX, previousY, previousZ);
+        sampleImpact(channels, pose.x, previousX, previousY, previousZ);
         if (v.part.w == 5)
         {
             // Opposing wheel angles cannot be blended as affine rows:
@@ -70,7 +101,24 @@ void applyPose(inout HanVertex v, float4 pose)
             z = lerp(previousZ, z, pose.z);
         }
     }
+    float bindHeight = v.vertex.y;
     v.vertex = float4(dot(x, v.vertex), dot(y, v.vertex), dot(z, v.vertex), 1);
+    UNITY_BRANCH if (any(impact.zw != 0))
+    {
+        // Keep the animated boots on their original footing as the source
+        // shudder shifts the upper body, shield and weapon along the impact.
+        float handle = v.part.x;
+        float weight = handle >= 18 ? 1 : 0;
+        if (handle < 18 && fmod(handle, 9) < 7)
+        {
+            float leg = saturate((bindHeight - .12) / .78);
+            weight = leg * leg * (3 - 2 * leg);
+            float slope = 6 * leg * (1 - leg) / .78;
+            x.y += slope * impact.z;
+            z.y += slope * impact.w;
+        }
+        v.vertex.xz += weight * impact.zw;
+    }
     // A cloth triangle can shear. Transform its normal with the cofactor matrix.
     float3 n = float3(dot(cross(y.xyz, z.xyz), v.normal),
                       dot(cross(z.xyz, x.xyz), v.normal), dot(cross(x.xyz, y.xyz), v.normal));

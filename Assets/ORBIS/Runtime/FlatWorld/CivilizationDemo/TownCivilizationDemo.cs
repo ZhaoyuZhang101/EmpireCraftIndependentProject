@@ -430,7 +430,7 @@ namespace Orbis.Flat
             foreach (var site in visible)
             {
                 var view = views[site.Key];
-                view.Refresh(nav, view == detailed, advancing, buildingShadows, cameraView);
+                view.Refresh(nav, view == detailed, advancing, buildingShadows, cameraView, remainder);
                 if (names && view != detailed && nav.TryProjectLocationToScreen(site.Offset(new Vector2(0, 7)), out var point))
                     hud.Pin(true, site.Name, point, -3);
             }

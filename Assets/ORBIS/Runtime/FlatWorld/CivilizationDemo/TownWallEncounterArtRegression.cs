@@ -23,6 +23,7 @@ namespace Orbis.Flat
             var image = new Texture2D(Width, Height, TextureFormat.RGBA32, false);
             var sheet = new Texture2D(Width * 5, Height, TextureFormat.RGB24, false);
             var combatSheet = new Texture2D(Width * 7, Height * 2, TextureFormat.RGB24, false);
+            var recoilSheet = new Texture2D(Width * 4, Height, TextureFormat.RGB24, false);
             var root = new GameObject("Wall encounter art review") { layer = 30 };
             SceneManager.MoveGameObjectToScene(root, scene);
             Material material = null;
@@ -131,16 +132,31 @@ namespace Orbis.Flat
                 var guardBreak = visitor.PoseProperties.GetVector(poseId);
                 visitor.SetHanCombatPose("hurt", .075f);
                 Require(visitor.PoseProperties.GetVector(poseId) == guardBreak, "Original guard-break snap time");
+                var held = Sample(0, recoilSheet);
+                var footing = visitor.transform.position;
+                var baseBox = visitor.LocalModelBounds;
+                visitor.SetHanCombatPose("hurt", .075f, 1, -1, new Vector2(.014f, -.008f));
+                var recoiled = Sample(1, recoilSheet);
+                Require(visitor.PoseProperties.GetVector(poseId) == guardBreak && visitor.transform.position == footing &&
+                    visitor.LocalModelBounds.Contains(baseBox.min) && visitor.LocalModelBounds.Contains(baseBox.max) &&
+                    Changed(held, recoiled) > 100, "Source recoil must move the body during a frozen frame at fixed footing");
+                visitor.SetHanCombatPose("hurt", .075f, 1, 1, Vector2.zero);
+                Require(Changed(recoiled, Sample(2, recoilSheet)) > 70, "Opposite source recoil side");
+                visitor.SetHanCombatPose("hurt", .075f, -.4f, 1, Vector2.zero);
+                Require(Changed(recoiled, Sample(3, recoilSheet)) > 100, "Signed attacker recoil");
                 defender.SetMotion(0, false);
                 visitor.SetMotion(0, false);
                 Require(HanTownVillager.PoseAtlas == normalAtlas && defender.LocalModelBounds == normalBounds &&
+                    visitor.PoseProperties.GetVector(Shader.PropertyToID("_HanImpact")) == Vector4.zero &&
                     defender.PoseProperties.GetVector(Shader.PropertyToID("_HanPose")).w == 1, "Release special poses and restore ordinary playback");
                 sheet.Apply(false);
                 combatSheet.Apply(false);
+                recoilSheet.Apply(false);
                 var output = Path.GetFullPath("ValidationOutput/TownStreets/wall-encounter-poses.png");
                 Directory.CreateDirectory(Path.GetDirectoryName(output));
                 File.WriteAllBytes(output, sheet.EncodeToPNG());
                 File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(output), "han-mmo-combat-poses.png"), combatSheet.EncodeToPNG());
+                File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(output), "han-mmo-hit-recoil.png"), recoilSheet.EncodeToPNG());
                 Debug.Log("PASS wall encounter art: paired brace, strike, recovery, alternating climbs, cultural meshes, " +
                     "14 original Han MMO actions, frozen pose bounds and original guard break, normal atlas/playback restored. " + output);
             }
@@ -151,6 +167,7 @@ namespace Orbis.Flat
                 Object.DestroyImmediate(root);
                 Object.DestroyImmediate(image); Object.DestroyImmediate(sheet);
                 Object.DestroyImmediate(combatSheet);
+                Object.DestroyImmediate(recoilSheet);
                 RenderTexture.ReleaseTemporary(target);
                 EditorSceneManager.ClosePreviewScene(scene);
                 ShaderUtil.allowAsyncCompilation = async;

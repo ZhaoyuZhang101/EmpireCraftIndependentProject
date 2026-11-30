@@ -134,10 +134,10 @@ namespace EmpireCraft.Core
             var world = EmpireWorld.Current;
             if (!IsSite(world, city, siteKey, tile) || world.LiveWars.Count == 0) return false;
             var site = world.CellAt(tile);
-            return FindContact(city,site,out contact,out _);
+            return FindContact(city,site,DamageStages(city,siteKey,tile),out contact,out _);
         }
 
-        static bool FindContact(City city, Cell site, out TownWallContact contact, out int approachedFaces)
+        static bool FindContact(City city, Cell site, ulong damage, out TownWallContact contact, out int approachedFaces)
         {
             var controller = FrontSystem.Controller(site);
             contact = default;
@@ -146,6 +146,7 @@ namespace EmpireCraft.Core
             int nearest = int.MaxValue;
             CorpsData best = null;
             int bestSide = -1;
+            bool bestAtBreach = false;
             foreach (var realm in city.World.LiveRealms)
             {
                 if (realm == controller || !realm.Alive ||
@@ -155,13 +156,21 @@ namespace EmpireCraft.Core
                 foreach (var corps in record.corps)
                 {
                     if (corps == null || corps.kingdom_id != realm.Id || !Approach(city,site,corps,out int side,out int distance)) continue;
+                    bool atBreach = false;
                     if (side >= 0)
                     {
                         approachedFaces |= 1 << side;
-                        if (AssaultInfantry(corps)) infantryFaces |= 1 << side;
+                        if (AssaultInfantry(corps))
+                        {
+                            infantryFaces |= 1 << side;
+                            atBreach = BreachOnFace(damage,side);
+                        }
                     }
-                    if (!Preferred(corps,distance,best,nearest)) continue;
-                    best = corps; nearest = distance; bestSide = side;
+                    // The campaign lets these infantry enter from their own face even
+                    // when a larger battery is firing at a different wall.
+                    if (bestAtBreach && !atBreach) continue;
+                    if (atBreach == bestAtBreach && !Preferred(corps,distance,best,nearest)) continue;
+                    best = corps; nearest = distance; bestSide = side; bestAtBreach = atBreach;
                 }
                 if (best != null && best.kingdom_id == realm.Id)
                     contact = new TownWallContact(bestSide,realm.Id,best.id,bestSide >= 0 && (infantryFaces & (1 << bestSide)) != 0);
@@ -217,7 +226,7 @@ namespace EmpireCraft.Core
         {
             var post = target == null ? null : PostAt(city,target.Index);
             if (post == null || target.World != city.World || post.watch <= 0 || FrontSystem.Controller(target) != city.Realm ||
-                !FindContact(city,target,out _,out int faces)) return 1f;
+                !FindContact(city,target,post.damage,out _,out int faces)) return 1f;
             for (int side = 0; side < 4; side++)
                 if ((faces & (1 << side)) != 0 && BreachOnFace(post.damage,side)) return 1f;
             // Post assignments improve the real defending force (or existing militia).

@@ -12,8 +12,10 @@ namespace Orbis.Flat
         }
         Contact[] contacts;
         int occupied;
-        float priorCombatClock;
+        float combatClock, priorCombatClock;
         TownHanImpactView impacts;
+        internal TownHanDuel.Session HanSession { get; private set; }
+        void WarmCombat() => HanSession ??= new TownHanDuel.Session();
         internal int HanContacts { get; private set; }
         internal int HanSwings { get; private set; }
         internal int HanDeflections { get; private set; }
@@ -24,11 +26,13 @@ namespace Orbis.Flat
             contacts ??= new Contact[TownWallWalk.SlotsPerSide];
             var contact = contacts[slot];
             var actor = Actors[guard.Index];
-            float clock = Town.WallContactSeconds;
+            float clock = combatClock;
             if (contact == null || contact.Enemy != enemy || contact.Guard != actor || clock < priorCombatClock)
             {
+                if (contact != null) impacts?.StopPair(slot);
+                WarmCombat();
                 int seed = unchecked(Site.Key * 397 ^ guard.Index * 971 ^ slot ^ Town.WallContactSide);
-                contacts[slot] = contact = new Contact { Guard = actor, Enemy = enemy, Duel = new TownHanDuel(seed, clock) };
+                contacts[slot] = contact = new Contact { Guard = actor, Enemy = enemy, Duel = new TownHanDuel(HanSession, seed, clock) };
             }
 
             // Project the ORBIS headings onto the pair's horizontal HanRT reference frame.
@@ -39,22 +43,31 @@ namespace Orbis.Flat
             float enemyYaw = bearing - Mathf.Atan2(enemyFacing.x, enemyFacing.y);
             contact.Events = contact.Duel.Advance(clock, delta.magnitude, guardYaw, enemyYaw);
             var frame = contact.Duel.Current;
-            actor.SetHanCombatPose(frame?.Guard.Name ?? "idleCombat", frame?.Guard.Seconds ?? 0);
-            enemy.SetHanCombatPose(frame?.Enemy.Name ?? "idleCombat", frame?.Enemy.Seconds ?? 0);
+            ApplyCombatPose(actor, frame?.Guard ?? default);
+            ApplyCombatPose(enemy, frame?.Enemy ?? default);
             occupied |= 1 << slot;
         }
 
+        static void ApplyCombatPose(HanTownVillager actor, TownHanDuel.Pose pose) =>
+            actor.SetHanCombatPose(pose.Name ?? "idleCombat", pose.Seconds, pose.Recoil, pose.Side, pose.Shudder);
+
         void FinishCombatFrame(Camera camera)
         {
-            float clock = Town.WallContactSeconds;
+            float clock = combatClock;
             float dt = Mathf.Clamp(clock - priorCombatClock, 0, .18f);
             priorCombatClock = clock;
+            if (!Town.WallHasAssaultInfantry || !Town.WallContactActive) { ReleaseCombat(); return; }
             if (contacts == null) return;
-            if (occupied == 0) { ReleaseCombat(); return; }
+            if (occupied == 0) { ClearContactViews(); return; }
             impacts?.Tick(camera, dt);
             for (int i = 0; i < contacts.Length; i++)
             {
-                if ((occupied & (1 << i)) == 0) { contacts[i] = null; continue; }
+                if ((occupied & (1 << i)) == 0)
+                {
+                    if (contacts[i] != null) impacts?.StopPair(i);
+                    contacts[i] = null;
+                    continue;
+                }
                 var pair = contacts[i];
                 if (pair.Events == null) continue;
                 foreach (int item in pair.Events)
@@ -71,7 +84,7 @@ namespace Orbis.Flat
                     Vector3 direction = other.transform.position - anchor.transform.position;
                     if (kind != TownHanImpactKind.Swing) direction = -direction;
                     impacts ??= new TownHanImpactView(Root);
-                    impacts.Play(kind, anchor.transform, direction, camera);
+                    impacts.Play(kind, anchor.transform, direction, camera, i);
                 }
                 pair.Events = null;
             }
@@ -79,6 +92,13 @@ namespace Orbis.Flat
         }
 
         void ReleaseCombat()
+        {
+            ClearContactViews();
+            HanSession?.Dispose();
+            HanSession = null;
+        }
+
+        void ClearContactViews()
         {
             contacts = null;
             occupied = 0;

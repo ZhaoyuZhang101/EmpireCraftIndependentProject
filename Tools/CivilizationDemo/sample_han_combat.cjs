@@ -4,6 +4,7 @@
 const path = require("node:path");
 const assert = require("node:assert/strict");
 const src = path.resolve(process.argv[2], "game/apps/web/src/han3d");
+const recoil = Number(process.argv[3] || 0), recoilSide = Number(process.argv[4] || 1);
 const H = require(path.join(src, "core.js"));
 const B = require(path.join(src, "body.js"));
 const HC = require(path.join(src, "character.js"));
@@ -55,6 +56,8 @@ for (const name of [...chain, "dashAtk", "spinAtk", "hurt", "guard", "block", "i
   const cls = name === "block" ? shield : dao;
   const ch = new HC.Character({ cls, look: cls.look, mode: "combat" });
   ch.clothAuthoring = true;
+  ch.rec = recoil;
+  ch.recSide = recoilSide;
   const idle = name === "guard" || name === "idleCombat";
   const clip = idle ? ch.M.idleCombat : ch.M[name];
   const rate = idle ? 15 : 60;

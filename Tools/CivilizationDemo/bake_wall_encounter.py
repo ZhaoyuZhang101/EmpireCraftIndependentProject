@@ -119,15 +119,39 @@ def fitted_handles(v, core_count, duty_count):
     return handles
 
 
-def combat_samples(source):
+def combat_samples(source, recoil=0, side=1):
     sampler = Path(__file__).with_name("sample_han_combat.cjs")
-    sample = json.loads(subprocess.check_output(["node", str(sampler), str(source)]))
+    sample = json.loads(subprocess.check_output(["node", str(sampler), str(source), str(recoil), str(side)]))
     inverse_bind = np.linalg.inv(sample["bind"])
     clips = []
     for clip in sample["clips"]:
         frames = (np.asarray(clip["frames"]) @ inverse_bind)[:, :, :3, :].astype("<f4")
         clips.append((clip["name"], clip["duration"], clip["loop"], frames))
     return clips
+
+
+RECOIL_LEVELS = (-.6, .6, 1.2)
+FEET = (7, 8, 16, 17)
+
+
+def recoil_samples(source, base, lower, upper):
+    # A linear affine displacement reaches its extrema at a corner of each
+    # handle's bind-space box. These boxes include every vertex of all 168 kits.
+    axes = np.array([[i & 1, i & 2, i & 4] for i in range(8)], dtype=bool)
+    positions = np.where(axes[None,:,:], upper[:,None,:], lower[:,None,:])
+    corners = np.concatenate((positions, np.ones((*positions.shape[:2], 1))), axis=2)
+    pads = np.zeros((len(base), 3))
+    variants = []
+    for level in RECOIL_LEVELS:
+        for side in (-1, 1):
+            posed = np.concatenate([clip[3] for clip in combat_samples(source, level, side)])
+            # The source IK may clamp the ankle when a leg reaches full extension.
+            # The town keeps the underlying clip's boots at their original footing.
+            posed[:, FEET] = base[:, FEET]
+            displacement = np.einsum("fhij,hqj->fhqi", posed-base, corners)
+            pads = np.maximum(pads, np.max(np.abs(displacement), axis=(1,2)) / abs(level))
+            variants.append(posed)
+    return pads.astype("<f4").tobytes(), np.stack(variants, axis=1).astype("<f4").tobytes()
 
 
 def build(source, destination=None):
@@ -140,6 +164,8 @@ def build(source, destination=None):
     families = sorted(family for (family, role) in models if role == 1)
     core_count = len(body()[0])
     blocks = [frames.tobytes()]
+    lower = np.full((len(CONTROLS),3), np.inf)
+    upper = -lower.copy()
     for family in families:
         for look in range(6):
             v = models[family, 1][0]
@@ -150,6 +176,8 @@ def build(source, destination=None):
             # duplicate vertices per handle makes even the full wardrobe cheap to bake.
             vh = np.unique(np.c_[v[:, :3], fitted_handles(v, core_count, duty_count)], axis=0)
             h = np.searchsorted(CONTROLS, vh[:, 3])
+            np.minimum.at(lower, h, vh[:,:3])
+            np.maximum.at(upper, h, vh[:,:3])
             pts = np.c_[vh[:, :3], np.ones(len(vh))]
             bounds = []
             for sample in frames:
@@ -157,9 +185,11 @@ def build(source, destination=None):
                 bounds.extend([posed.min(0), posed.max(0)])
             name = family.encode("ascii")
             blocks.extend([bytes([len(name)]) + name + bytes([look]), np.asarray(bounds, dtype="<f4").tobytes()])
+    assert np.all(np.isfinite(lower)) and np.all(np.isfinite(upper))
+    blocks.extend(recoil_samples(source, frames[:-CLIMBS], lower, upper))
     compressor = zlib.compressobj(9, wbits=-15)
     content = compressor.compress(b"".join(blocks)) + compressor.flush()
-    header = struct.pack("<4s3H", b"WEP3", len(clips), len(CONTROLS), len(families)*6)
+    header = struct.pack("<4s3H", b"WEP4", len(clips), len(CONTROLS), len(families)*6)
     for name, duration, loop, samples in clips:
         encoded = name.encode("ascii")
         header += bytes([len(encoded)]) + encoded + struct.pack("<fH?", duration, len(samples), loop)
@@ -177,6 +207,8 @@ def build(source, destination=None):
         "clips": {name: {"seconds": duration, "samples": len(samples), "loop": loop}
                   for name, duration, loop, samples in clips if name != "climb"},
         "defence": "guard uses the original held upper-body layer. block is the shield class clip. guardBreak starts hurt at 0.075 s.",
+        "impact": {"source": "Character.pose with live rec and recSide", "levels": list(RECOIL_LEVELS),
+                   "sides": [-1,1], "feet": "Original clip's foot and toe channels stay planted."},
         "models": len(families) * 6,
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest()
     }

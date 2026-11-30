@@ -135,10 +135,13 @@ namespace Orbis.Flat
             worksite?.Dispose(); worksite = null;
         }
 
-        public void Refresh(FlatScrollNavigator nav, bool detailed, bool running, TownBuildingShadows shadows, Camera camera)
+        public void Refresh(FlatScrollNavigator nav, bool detailed, bool running, TownBuildingShadows shadows, Camera camera, float tickRemainder)
         {
             if (Actors != null && (!detailed || Actors.Length != Town.People.Length)) ReleaseResidents();
             InDetail = detailed;
+            // The district advances A* at 20 Hz. Its fractional clock keeps HanRT's 60 Hz
+            // poses and the cannon flight in phase between district updates, including pause.
+            combatClock = detailed && Town.WallContactActive ? Town.WallContactSeconds + tickRemainder : 0;
             int awaitingImpact = detailed ? PrepareVolley(running) : -1;
             fortifications.Refresh(nav, detailed, shadows, awaitingImpact);
             foreach (var street in streets) street.Refresh(nav);
