@@ -1,3 +1,5 @@
+using System;
+using Orbis.Planet;
 using UnityEngine;
 namespace Orbis.Flat
 {
@@ -101,10 +103,13 @@ namespace Orbis.Flat
             }
             return true;
         }
-        public static Rect ReliefBounds(Vector2 projected,Vector4 relief)
+        public static Rect ReliefBounds(Vector2 projected,Vector4 relief) =>
+            ReliefBounds(projected,relief,HeightBands.MinimumBed,MaximumHeight);
+
+        internal static Rect ReliefBounds(Vector2 projected,Vector4 relief,float minMetres,float maxMetres)
         {
-            float minimum=(HeightBands.MinimumBed*HeightScale-relief.y)*relief.w;
-            float maximum=(MaximumHeight*HeightScale-relief.y)*relief.w;
+            float minimum=(minMetres*HeightScale-relief.y)*relief.w;
+            float maximum=(maxMetres*HeightScale-relief.y)*relief.w;
             var near=projected*(1-maximum/ReliefCameraHeight)-Vector2.up*(maximum*relief.z);
             var far=projected*(1-minimum/ReliefCameraHeight)-Vector2.up*(minimum*relief.z);
             // World-space float rounding can straddle the centre fan's sector
@@ -113,6 +118,43 @@ namespace Orbis.Flat
             return Rect.MinMaxRect(Mathf.Min(near.x,far.x)-padding,Mathf.Min(near.y,far.y)-padding,
                                   Mathf.Max(near.x,far.x)+padding,Mathf.Max(near.y,far.y)+padding);
         }
+        // Bilinear height samples and the polar blend are bounded by their contributing
+        // cell-centre heights. Inspect those samples in the ray's geographic footprint.
+        internal static bool TryLocalHeightRange(WorldData world, PlanetLocation center, double angularRadius,
+            Vector2 poles, out Vector2 metres)
+        {
+            metres = default;
+            double v = PlanetCoordinateSystem.MapV(center);
+            double latitudeExtent = angularRadius / Math.PI;
+            int width = world.Width, height = world.Height;
+            int bottom = Math.Max(0, (int)Math.Floor((v - latitudeExtent) * height - .5));
+            int top = Math.Min(height - 1, (int)Math.Floor((v + latitudeExtent) * height - .5) + 1);
+            int left = 0, right = width - 1;
+            if (Math.Abs(center.Latitude) + angularRadius < Math.PI * .5)
+            {
+                double longitudeExtent = Math.Asin(Math.Min(1, Math.Sin(angularRadius) / Math.Cos(center.Latitude)));
+                double middle = PlanetCoordinateSystem.MapU(center) * width - .5;
+                double columns = longitudeExtent * width / PlanetCoordinateSystem.Tau;
+                left = (int)Math.Floor(middle - columns);
+                right = (int)Math.Floor(middle + columns) + 1;
+            }
+            // Use the global bounds when the disk includes many columns near a pole.
+            if ((long)(right - left + 1) * (top - bottom + 1) > 512) return false;
+            float low = float.PositiveInfinity, high = float.NegativeInfinity;
+            for (int y = bottom; y <= top; y++)
+            for (int x = left; x <= right; x++)
+            {
+                float heightAtCell = SurfaceHeightAt(world, y * width + FMath.Wrap(x, width));
+                low = Mathf.Min(low, heightAtCell);
+                high = Mathf.Max(high, heightAtCell);
+            }
+            if (bottom == 0) { low = Mathf.Min(low, poles.x); high = Mathf.Max(high, poles.x); }
+            if (top == height - 1) { low = Mathf.Min(low, poles.y); high = Mathf.Max(high, poles.y); }
+            // A vertex first round-trips its height through a float sphere radius.
+            metres = new Vector2(Mathf.Max(HeightBands.MinimumBed, low - .1f), Mathf.Min(MaximumHeight, high + .1f));
+            return true;
+        }
+
         public static bool IntersectTriangle(Ray ray,Vector3 a,Vector3 b,Vector3 c,out Vector3 weights,out float distance)
         {
             weights=Vector3.zero;distance=0;

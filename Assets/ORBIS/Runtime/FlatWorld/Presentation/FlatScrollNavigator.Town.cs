@@ -210,16 +210,16 @@ namespace Orbis.Flat
             return true;
         }
 
-        Rect TownPickBounds(Vector2 projected, Vector4 relief, Ray ray)
+        Rect TownPickBounds(Vector2 projected, Vector4 relief, Ray ray, float minMetres, float maxMetres)
         {
             // A tilted ray meets each possible terrain height at a different point on the
             // chart. Bound the inverse relief transform at both ends before testing cells.
             Vector2 direction = new Vector2(Vector3.Dot(ray.direction, east), Vector3.Dot(ray.direction, north))
                 / Vector3.Dot(ray.direction, normal);
-            float lo = HeightBands.MinimumBed * FlatGlobeGeometry.HeightScale * relief.w;
-            float hi = FlatGlobeGeometry.MaximumHeight * FlatGlobeGeometry.HeightScale * relief.w;
-            Rect a = FlatGlobeGeometry.ReliefBounds(projected + direction * lo, relief);
-            Rect b = FlatGlobeGeometry.ReliefBounds(projected + direction * hi, relief);
+            float lo = minMetres * FlatGlobeGeometry.HeightScale * relief.w;
+            float hi = maxMetres * FlatGlobeGeometry.HeightScale * relief.w;
+            Rect a = FlatGlobeGeometry.ReliefBounds(projected + direction * lo, relief, minMetres, maxMetres);
+            Rect b = FlatGlobeGeometry.ReliefBounds(projected + direction * hi, relief, minMetres, maxMetres);
             return Rect.MinMaxRect(Mathf.Min(a.xMin, b.xMin), Mathf.Min(a.yMin, b.yMin),
                 Mathf.Max(a.xMax, b.xMax), Mathf.Max(a.yMax, b.yMax));
         }

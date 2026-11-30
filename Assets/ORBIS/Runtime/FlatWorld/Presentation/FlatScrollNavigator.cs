@@ -477,7 +477,16 @@ namespace Orbis.Flat
             unchecked{pickGeneration++;}
             if(pickGeneration==0){Array.Clear(pickVertexStamps,0,pickVertexStamps.Length);Array.Clear(pickCellStamps,0,pickCellStamps.Length);pickGeneration=1;}
             var projected=point*TileScale;
-            var bounds=townOblique?TownPickBounds(projected,pickRelief,pickRay):FlatGlobeGeometry.ReliefBounds(projected,pickRelief);
+            var bounds = PickBounds(projected, HeightBands.MinimumBed, FlatGlobeGeometry.MaximumHeight);
+            // The inverse stereographic map does not increase angular distances. Include
+            // the whole lattice cells touching the original rectangle, plus float rounding.
+            float cellPadding = 2f * pickRadius * (1f / Rings + Tau / Sectors) + 4e-6f;
+            var midpoint = bounds.center;
+            var direction = projection.StereographicExp(midpoint.x, midpoint.y);
+            var location = PlanetCoordinateSystem.FromWorld(direction, default, 1);
+            if (FlatGlobeGeometry.TryLocalHeightRange(world, location, bounds.size.magnitude * .5f + cellPadding,
+                    poles, out var heights))
+                bounds = PickBounds(projected, heights.x, heights.y);
             var closest=new Vector2(Mathf.Clamp(0,bounds.xMin,bounds.xMax),Mathf.Clamp(0,bounds.yMin,bounds.yMax));
             float minimum=closest.magnitude;
             float maximum=Mathf.Max(Mathf.Max(new Vector2(bounds.xMin,bounds.yMin).magnitude,new Vector2(bounds.xMax,bounds.yMin).magnitude),
@@ -501,6 +510,10 @@ namespace Orbis.Flat
             point=pickHit/TileScale;
             return true;
         }
+        Rect PickBounds(Vector2 point, float minMetres, float maxMetres) =>
+            townOblique ? TownPickBounds(point, pickRelief, pickRay, minMetres, maxMetres) :
+                FlatGlobeGeometry.ReliefBounds(point, pickRelief, minMetres, maxMetres);
+
         void PickRingArc(int ring,int first,int last,Rect bounds)
         {
             for(int sector=first;sector<=last;sector++)
