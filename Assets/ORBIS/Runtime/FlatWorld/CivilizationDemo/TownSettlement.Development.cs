@@ -1,0 +1,87 @@
+using System;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class TownSettlement
+    {
+        internal double DevelopmentDay = double.NaN;
+        double pendingWorkSeconds;
+        const double WorkQuantum = .25;
+
+        // Game solar noon follows FlatSkyRenderer.Sun(180, day, true). Integrate the
+        // daylight window analytically, taking declination at the middle of each day.
+        // Batching the same calendar interval at a different zoom gives the same exposure.
+        internal static double DaylightDays(double from, double until, double longitude, double latitude)
+        {
+            if (until <= from) return 0;
+            double cycles = Math.Floor((until - from) / 360);
+            // Opposite orbital seasons have complementary day lengths over a full year.
+            double total = cycles * 180;
+            from += cycles * 360;
+            double offset = longitude / (2 * Math.PI);
+            double tanLatitude = Math.Tan(latitude);
+            while (from < until)
+            {
+                double day = Math.Floor(from), end = Math.Min(day + 1, until);
+                double season = (day % 360 + .5 - 80) * Math.PI / 180;
+                double declination = Math.Asin(Math.Sin(23.44 * Math.PI / 180) * Math.Sin(season));
+                double cosine = -tanLatitude * Math.Tan(declination);
+                if (cosine <= -1) total += end - from;
+                else if (cosine < 1)
+                {
+                    double halfDay = Math.Acos(cosine) / (2 * Math.PI);
+                    total += LitUntil(end - day + offset, halfDay) - LitUntil(from - day + offset, halfDay);
+                }
+                from = end;
+            }
+            return total;
+        }
+
+        static double LitUntil(double phase, double halfDay)
+        {
+            double cycle = Math.Floor(phase);
+            return 2 * halfDay * cycle + Math.Max(0, Math.Min(2 * halfDay, phase - cycle - .5 + halfDay));
+        }
+
+        internal void AdvanceTo(double day, int workRate)
+        {
+            double from = DevelopmentDay;
+            DevelopmentDay = day;
+            if (workRate <= 0 || double.IsNaN(from) || day <= from || Site == null) return;
+            if (Current == null && (FortificationWork >= TownFortifications.TotalWork ||
+                !FortificationsStarted && (Village || CampFortifications(Site.ArchitectureFamily)))) return;
+            double lit = DaylightDays(from, day, Site.Location.Longitude, Site.Location.Latitude);
+            AdvanceDevelopment(lit * FlatWorldApp.CalendarSecondsPerDay * workRate, Site.Population);
+        }
+
+        internal void AdvanceDevelopment(double daylightSeconds, int population)
+        {
+            if (daylightSeconds <= 0 || double.IsNaN(daylightSeconds) || double.IsInfinity(daylightSeconds) ||
+                !Village && population <= 0) return;
+            pendingWorkSeconds += daylightSeconds;
+            double quanta = Math.Floor((pendingWorkSeconds + 1e-9) / WorkQuantum);
+            pendingWorkSeconds = Math.Max(0, pendingWorkSeconds - quanta * WorkQuantum);
+            double seconds = quanta * WorkQuantum;
+            // The building crew is a share of the workforce. Quarter-second quanta
+            // and binary rates give reproducible progress independent of frame rate.
+            float productivity = Village ? .5f : population < 100 ? .625f : population < 1000 ? 1f : 1.5f;
+            while (seconds > 0)
+            {
+                var lot = Current;
+                double slice = seconds;
+                if (lot != null)
+                    slice = Math.Min(slice, Math.Ceiling((lot.Work - lot.Done) / (productivity * WorkQuantum)) * WorkQuantum);
+                AdvanceFortifications((float)Math.Min(slice, TownFortifications.TotalWork));
+                if (lot == null) return;
+                lot.Done = Math.Min(lot.Work, lot.Done + (float)slice * productivity);
+                if (lot.Done >= lot.Work)
+                {
+                    Completed++;
+                    foreach (var p in People)
+                        if (p.Task == Activity.Deliver || p.Task == Activity.Build) ChangeWork(p, Activity.Return);
+                }
+                seconds -= slice;
+            }
+        }
+    }
+}

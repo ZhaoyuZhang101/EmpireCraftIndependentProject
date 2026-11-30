@@ -1,3 +1,5 @@
+using System;
+using EmpireCraft.Core;
 using UnityEngine;
 
 namespace Orbis.Flat
@@ -48,17 +50,33 @@ namespace Orbis.Flat
 
         public readonly string Name;
         public readonly Vector2 Origin;
-        public readonly Lot[] Lots;
-        public readonly Resident[] People;
+        public Lot[] Lots { get; private set; }
+        public Resident[] People { get; private set; } = Array.Empty<Resident>();
+        // Retain only the visited representatives' identities and undelivered cargo.
+        // People is the active, possibly smaller, slice used by the detail simulation.
+        Resident[] roster = Array.Empty<Resident>();
+        internal const int MaxCrew = 12;
         TownAstarNavigation navigation;
-        readonly int initialCompleted;
+        int nextResident;
+        bool establishedLayout;
+        int InitialCompleted => establishedLayout ? (Village ? 3 : 4) : 1;
         public int Completed { get; private set; }
         public Lot Current => Completed < Lots.Length ? Lots[Completed] : null;
 
         public TownSettlement(string name, Vector2 origin, bool established, bool village = false)
         {
             Name = name; Origin = origin; Village = village;
-            Lots = village ? new[] {
+            SetLayout(established);
+            var field = village ? new Vector2(-5.75f, 3.65f) : new Vector2(-4.7f, 9.9f);
+            Beds = new[] { new CropBed(field + Vector2.left * 1.30f), new CropBed(field), new CropBed(field + Vector2.right * 1.30f) };
+            granaryIndex = System.Array.FindIndex(Lots, lot => lot.Kind == TownBuildingKind.Granary);
+            Restart();
+        }
+
+        void SetLayout(bool established)
+        {
+            establishedLayout = established;
+            Lots = Village ? new[] {
                 new Lot(TownBuildingKind.Cottage, "村舍", 0, 4.2f, 1),
                 new Lot(TownBuildingKind.Cottage, "农家院", -5.5f, -3.7f, 12),
                 new Lot(TownBuildingKind.Granary, "村仓", 5.8f, 3.8f, 15),
@@ -73,23 +91,9 @@ namespace Orbis.Flat
                 new Lot(TownBuildingKind.Cottage, "里巷民居", established ? 12 : -13, -4.1f, 15),
                 new Lot(TownBuildingKind.Cottage, "南里民居", established ? 3.7f : -3.7f, -9.3f, 15)
             };
-            People = village
-                ? new[] { new Resident("陈谷", "农户", 33, 0), new Resident("阿禾", "脚夫", 25, 1),
-                          new Resident("木生", "木匠", 40, 2) }
-                : established
-                ? new[] { new Resident("杜仲", "木匠", 34, 0), new Resident("柳青", "泥瓦匠", 28, 1),
-                          new Resident("周禾", "脚夫", 21, 2), new Resident("蔡石", "石匠", 42, 3) }
-                : new[] { new Resident("沈舟", "木匠", 31, 0), new Resident("阿棠", "泥瓦匠", 26, 1),
-                          new Resident("田丰", "脚夫", 22, 2), new Resident("许衡", "石匠", 37, 3),
-                          new Resident("林秋", "木匠", 29, 4), new Resident("陶安", "学徒", 18, 5) };
-            var field = village ? new Vector2(-5.75f, 3.65f) : new Vector2(-4.7f, 9.9f);
-            Beds = new[] { new CropBed(field + Vector2.left * 1.30f), new CropBed(field), new CropBed(field + Vector2.right * 1.30f) };
-            granaryIndex = System.Array.FindIndex(Lots, lot => lot.Kind == TownBuildingKind.Granary);
-            initialCompleted = established ? (village ? 3 : 4) : 1;
-            Restart();
         }
 
-        public void Restart() => ResetBuildings(initialCompleted);
+        public void Restart() => ResetBuildings(InitialCompleted);
 
         public void RestartFromHall() => ResetBuildings(1);
 
@@ -97,7 +101,9 @@ namespace Orbis.Flat
         {
             Completed = completed;
             for (int i = 0; i < Lots.Length; i++) Lots[i].Done = i < Completed ? Lots[i].Work : 0;
-            foreach (var person in People)
+            ResetFortifications();
+            pendingWorkSeconds = 0;
+            foreach (var person in roster)
             {
                 person.Position = Depot(person.Index);
                 person.Facing = Vector2.down;
@@ -109,18 +115,92 @@ namespace Orbis.Flat
             }
         }
 
-        static Vector2 Depot(int i) => new Vector2(-2.15f + .85f * i, .98f - (i % 2) * .32f);
+        static Vector2 Depot(int i) => new Vector2(-2.15f + .85f * (i % 6), .98f - (i % 2) * .32f - i / 6 * .48f);
         static Vector2 Door(Lot lot, int i)
         {
             float doorX = lot.Kind == TownBuildingKind.Cottage ? .48f : lot.Kind == TownBuildingKind.Workshop ? -.91f : 0f;
             float apron = lot.Kind == TownBuildingKind.Hall ? 3.58f : lot.Kind == TownBuildingKind.Cottage ? 2.35f : 2.65f;
-            return lot.Position + new Vector2(doorX + (i - 2.5f) * .33f, -apron);
+            float secondRow = lot.Position.y < -8 ? .12f : -.36f;
+            return lot.Position + new Vector2(doorX + (i % 6 - 2.5f) * .33f, -apron + i / 6 * secondRow);
+        }
+
+        static readonly string[] trades = { "木匠", "泥瓦匠", "农户", "石匠", "脚夫", "学徒" };
+        static readonly string[] legacyVillage = { "陈谷", "阿禾", "木生" };
+        static readonly string[] legacyEstablished = { "杜仲", "柳青", "周禾", "蔡石" };
+        static readonly string[] legacyNew = { "沈舟", "阿棠", "田丰", "许衡", "林秋", "陶安" };
+        static readonly string[] legacyVillageTrades = { "农户", "脚夫", "木匠" };
+        static readonly string[] legacyCityTrades = { "木匠", "泥瓦匠", "脚夫", "石匠", "木匠", "学徒" };
+        static readonly int[] legacyVillageAges = { 33, 25, 40 }, legacyEstablishedAges = { 34, 28, 21, 42 },
+            legacyNewAges = { 31, 26, 22, 37, 29, 18 };
+
+        Resident NewResident(int i, bool legacy = false, int oldCount = 0)
+        {
+            if (legacy)
+            {
+                var names = Village ? legacyVillage : oldCount == 4 ? legacyEstablished : legacyNew;
+                return new Resident(names[i], (Village ? legacyVillageTrades : legacyCityTrades)[i],
+                    (Village ? legacyVillageAges : oldCount == 4 ? legacyEstablishedAges : legacyNewAges)[i], i);
+            }
+            string name = "居民 " + (i + 1);
+            var world = Site?.City?.World;
+            if (world != null)
+            {
+                int subject = unchecked(Site.Key * 397 ^ (i + 1) * 65537);
+                string surname = Names.Surname(world, subject, Site.Family);
+                string given = Names.Given(world, i % 2 == 0 ? Sex.Male : Sex.Female, subject, Site.Family);
+                bool joined = given.EndsWith("·", StringComparison.Ordinal) || given.EndsWith("・", StringComparison.Ordinal);
+                name = CultureNames.GivenFirst(Site.Family) ? given + (joined ? "" : " ") + surname : surname + given;
+            }
+            return new Resident(name, trades[i % trades.Length], 20 + (i * 7 + 11) % 28, i);
+        }
+
+        internal static int CrewSize(bool village, int population) => village ? 3 :
+            Math.Min(Math.Max(0, population), population < 100 ? 6 : population < 1000 ? 8 : MaxCrew);
+
+        void ActivateResidents()
+        {
+            int count = CrewSize(Village, Site?.Population ?? 6);
+            int previousCount = People.Length;
+            for (int i = count; i < previousCount; i++)
+            {
+                ClearRoute(People[i]);
+                People[i].Walking = false;
+            }
+            if (roster.Length < count)
+            {
+                int first = roster.Length;
+                Array.Resize(ref roster, count);
+                for (int i = first; i < count; i++) roster[i] = NewResident(i);
+            }
+            if (count == roster.Length) People = roster;
+            else
+            {
+                var active = new Resident[count];
+                Array.Copy(roster, active, count);
+                People = active;
+            }
+            // A gate may have closed or a wall risen while this representative was absent.
+            if (count > previousCount) navigation.ClearOccupiedWallSites(this, 0, previousCount);
+            foreach (var p in People)
+                if ((p.Task == Activity.Deliver || p.Task == Activity.Build) && (Current == null || p.Destination != Completed))
+                    ChangeWork(p, Activity.Return);
+        }
+
+        internal void RefreshCensus()
+        {
+            if (navigation != null && People.Length != CrewSize(Village, Site?.Population ?? 6)) ActivateResidents();
         }
 
         internal void BindNavigation(TownAstarNavigation service)
         {
             navigation = service;
+            if (service != null) ActivateResidents();
             foreach (Resident person in People) ClearRoute(person);
+            if (service == null)
+            {
+                People = Array.Empty<Resident>();
+                observedSun = false;
+            }
         }
 
         static void ClearRoute(Resident person)
@@ -143,7 +223,7 @@ namespace Orbis.Flat
             if (person.Route == null)
             {
                 person.RouteRetry -= dt;
-                if (person.RouteRetry > 0) return false;
+                if (person.RouteRetry > 0 || !navigation.CanRequestResidentPath) return false;
                 if (!navigation.TryFindLocal(this, person.Position, goal, out var path))
                 {
                     // Keep the resident at a valid position. Re-query a blocked worksite;
@@ -198,8 +278,11 @@ namespace Orbis.Flat
                 return;
             }
             Lot site = Current;
-            foreach (Resident person in People)
+            int count = People.Length, first = nextResident;
+            if (count > 0 && navigation != null && navigation.CanRequestResidentPath) nextResident = (first + 1) % count;
+            for (int offset = 0; offset < count; offset++)
             {
+                var person = People[(first + offset) % count];
                 person.Walking = false;
                 if (IsNight) { ReturnHome(person, dt, firstNight); continue; }
                 if (person.Sleeping || person.Task == Activity.GoHome)
@@ -207,6 +290,7 @@ namespace Orbis.Flat
                     ChangeWork(person, person.Carrying.IsEmpty ? Activity.Collect : Activity.Unload);
                     person.Remaining = .35f + person.Index * .13f;
                 }
+                if (TryAttendFortification(person, dt)) continue;
                 if (IsProduction(person.Task)) { Produce(person, dt); continue; }
                 if (person.Task == Activity.Unload) { Unload(person, dt); continue; }
                 switch (person.Task)
@@ -226,7 +310,6 @@ namespace Orbis.Flat
                         }
                         break;
                     case Activity.Build:
-                        if (site != null) site.Done = Mathf.Min(site.Work, site.Done + dt * (1 + .08f * (person.Index % 3)));
                         person.Remaining -= dt;
                         if (person.Remaining <= 0) person.Task = Activity.Return;
                         break;
@@ -253,14 +336,11 @@ namespace Orbis.Flat
                         break;
                 }
             }
-            if (site == null || site.Done < site.Work) return;
-            Completed++;
-            foreach (Resident person in People)
-                if (person.Task == Activity.Deliver || person.Task == Activity.Build) ChangeWork(person, Activity.Return);
         }
 
         public string Describe(Resident person)
         {
+            if (!IsNight && person.AttendingWall) return person.HammeringWall ? "正在修筑城防" : "正前往城墙工地";
             switch (person.Task)
             {
                 case Activity.Sleep: return "在" + Lots[HomeLot(person)].Name + "内歇息";

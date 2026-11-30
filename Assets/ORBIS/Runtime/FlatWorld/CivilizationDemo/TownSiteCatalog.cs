@@ -11,17 +11,23 @@ namespace Orbis.Flat
     {
         public readonly int Key, Tile;
         public readonly string Name, Realm;
+        public readonly string Family, ArchitectureFamily;
+        internal readonly City City;
+        // Rural places have no independent census in the empire simulation.
+        internal int Population => Village ? 0 : Math.Max(0, City?.PopulationCount() ?? 0);
         public readonly bool Village;
         public readonly PlanetLocation Location;
         public readonly float Strength, RiverScore, Scale;
         readonly PlanetLocalProjection chart;
 
         internal TownSite(int key, int tile, string name, string realm, bool village, float strength,
-            SettlementGround.Footing ground)
+            SettlementGround.Footing ground, City city = null, string family = null, string architecture = null,
+            PlanetLocation? unsurveyed = null)
         {
             Key = key; Tile = tile; Name = name; Realm = realm; Village = village; Strength = strength;
+            City = city; Family = family; ArchitectureFamily = architecture;
             RiverScore = ground.RiverScore; Scale = ground.Scale;
-            Location = new PlanetLocation(ground.Longitude, ground.Latitude);
+            Location = unsurveyed ?? new PlanetLocation(ground.Longitude, ground.Latitude);
             chart = new PlanetLocalProjection(Location);
         }
 
@@ -38,10 +44,12 @@ namespace Orbis.Flat
             return new Vector2((float)(point.X / Scale), (float)(point.Y / Scale));
         }
 
-        internal bool Matches(int tile, string name, string realm, float strength, SettlementGround.Footing ground)
+        internal bool Matches(int tile, string name, string realm, float strength, SettlementGround.Footing ground,
+            City city, string family, string architecture)
         {
-            return tile == Tile && name == Name && realm == Realm && strength == Strength && Scale == ground.Scale
-                && RiverScore == ground.RiverScore && Location.Longitude == ground.Longitude && Location.Latitude == ground.Latitude;
+            return City == city && Family == family && ArchitectureFamily == architecture &&
+                tile == Tile && name == Name && realm == Realm && strength == Strength && Scale == ground.Scale
+                && RiverScore == ground.RiverScore && (Scale == 0 || Location.Longitude == ground.Longitude && Location.Latitude == ground.Latitude);
         }
     }
 
@@ -49,6 +57,7 @@ namespace Orbis.Flat
     {
         readonly EmpireWorld core;
         public readonly List<TownSite> Sites = new List<TownSite>();
+        internal readonly List<TownSite> Settlements = new List<TownSite>();
         public int Revision { get; private set; }
         readonly Dictionary<int, TownSite> records = new Dictionary<int, TownSite>();
         readonly Dictionary<int, SettlementGround.Footing?> footingCache = new Dictionary<int, SettlementGround.Footing?>();
@@ -69,8 +78,8 @@ namespace Orbis.Flat
             if (!ReferenceEquals(EmpireWorld.Current, core))
             {
                 count = -1;
-                if (Sites.Count == 0) return false;
-                Sites.Clear(); records.Clear(); footingCache.Clear(); Revision++;
+                if (Settlements.Count == 0) return false;
+                Sites.Clear(); Settlements.Clear(); records.Clear(); footingCache.Clear(); Revision++;
                 return true;
             }
             var world = core.Map;
@@ -94,7 +103,7 @@ namespace Orbis.Flat
                     core.TileCity[city.Tile] != city.Id) continue;
                 float population = (float)Math.Log10(Math.Max(1, city.Population));
                 float strength = Mathf.Clamp(.33f + Mathf.Round(population * 2) * .045f + (city.IsCapital() ? .12f : 0), .3f, 1);
-                Add(city.Id, city.Tile, city.Name, city.Realm?.Name, false, strength);
+                Add(city.Id, city.Tile, city.Name, city, null, strength);
             }
             foreach (var place in RuralSettlementSystem.Save())
             {
@@ -104,30 +113,54 @@ namespace Orbis.Flat
                 var city = core.CityAt(tile);
                 string label = !string.IsNullOrWhiteSpace(place.name) ? place.name :
                     (city?.Name ?? "") + (place.town ? "镇" : "村");
-                Add(-place.id, tile, label, city?.Realm?.Name, true, place.town ? .43f : .26f);
+                Add(-place.id, tile, label, city, place, place.town ? .43f : .26f);
             }
-            bool changed = next.Count != Sites.Count;
-            for (int i = 0; !changed && i < next.Count; i++) changed = !ReferenceEquals(next[i], Sites[i]);
+            bool changed = next.Count != Settlements.Count;
+            for (int i = 0; !changed && i < next.Count; i++) changed = !ReferenceEquals(next[i], Settlements[i]);
             if (!changed) return false;
-            foreach (var site in Sites) if (!activeKeys.Contains(site.Key)) records.Remove(site.Key);
-            Sites.Clear(); Sites.AddRange(next); Revision++;
+            foreach (var site in Settlements) if (!activeKeys.Contains(site.Key)) records.Remove(site.Key);
+            Settlements.Clear(); Settlements.AddRange(next);
+            Sites.Clear();
+            foreach (var site in next) if (site.Scale > 0) Sites.Add(site);
+            Revision++;
             return true;
         }
 
-        void Add(int key, int tile, string name, string realm, bool village, float strength)
+        internal static string ArchitectureFor(City city, RuralSettlement rural, string family)
         {
+            if (rural?.yurt == true) return "yurt";
+            if (!string.IsNullOrEmpty(rural?.style)) return rural.style;
+            if (city == null) return family;
+            var data = city.GetOrCreate();
+            string style = data.map_style;
+            if (style == "nomad" && data.map_style_camp == 2) return CityStyleSystem.WinterCamp;
+            if (string.IsNullOrEmpty(style)) return family;
+            if (data.map_style_by_hand || style != CityStyleSystem.Family(family)) return style;
+            return family;
+        }
+
+        void Add(int key, int tile, string name, City city, RuralSettlement rural, float strength)
+        {
+            bool village = rural != null;
+            string realm = city?.Realm?.Name;
             int address = tile * 2 + (village ? 1 : 0);
             if (!footingCache.TryGetValue(address, out var cached))
             {
                 cached = SettlementGround.TryFooting(core.Map, tile, village, out var footing) ? footing : (SettlementGround.Footing?)null;
                 footingCache.Add(address, cached);
             }
-            if (!cached.HasValue) return;
+            var ground = cached.GetValueOrDefault();
             realm = string.IsNullOrWhiteSpace(realm) ? "无所属" : realm;
             name = string.IsNullOrWhiteSpace(name) ? (village ? "村落" : "城邑") : name;
-            if (!records.TryGetValue(key, out var site) || !site.Matches(tile, name, realm, strength, cached.Value))
+            string family = Names.PeopleOf(city);
+            string architecture = ArchitectureFor(city, rural, family);
+            if (!records.TryGetValue(key, out var site) || !site.Matches(tile, name, realm, strength, ground, city, family, architecture))
             {
-                site = new TownSite(key, tile, name, realm, village, strength, cached.Value);
+                // Ledgers exist even where an island has no surveyed dry space for a
+                // 3D district. Such seats use their tile's sun and have no map objects.
+                PlanetLocation? unsurveyed = cached.HasValue ? (PlanetLocation?)null :
+                    PlanetCoordinateSystem.FromMapUV((tile % core.Width + .5) / core.Width, (tile / core.Width + .5) / core.Height);
+                site = new TownSite(key, tile, name, realm, village, strength, ground, city, family, architecture, unsurveyed);
                 records[key] = site;
             }
             activeKeys.Add(key);

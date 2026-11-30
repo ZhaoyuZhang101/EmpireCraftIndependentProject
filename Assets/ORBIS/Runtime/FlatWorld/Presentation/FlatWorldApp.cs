@@ -888,7 +888,7 @@ namespace Orbis.Flat
             PublishSeaRoute();
             if(ClimateStatisticsPanel!=null && ClimateStatisticsPanel.IsOpen) ClimateStatisticsPanel.Tick(World,World.Day);
             float realDt=Mathf.Max(0,Time.unscaledDeltaTime),dt=Mathf.Min(realDt,.10f);bool animate=!paused&&!Busy;
-            solarClock.Advance(realDt,speed,120f,!animate,simulationStep);
+            solarClock.Advance(realDt,speed,CalendarSecondsPerDay,!animate,simulationStep);
             int period=(int)Math.Floor(World.Day/30);
             if(period!=lastClimatePeriod)
             {

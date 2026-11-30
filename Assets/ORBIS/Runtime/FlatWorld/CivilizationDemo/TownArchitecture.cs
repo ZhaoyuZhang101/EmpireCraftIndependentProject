@@ -19,7 +19,7 @@ namespace Orbis.Flat
         const uint Skin = 0xd0a078, Hair = 0x453a34;
 
         const int Kinds = (int)TownBuildingKind.Watchtower + 1;
-        static readonly Mesh[] buildings = new Mesh[Kinds * 2];
+        static readonly Mesh[] buildings = new Mesh[CultureCount * Kinds * 2];
         static readonly Mesh[] scaffolds = new Mesh[3];
         static readonly Mesh[] parties = new Mesh[2];
         static readonly int progressProperty = Shader.PropertyToID("_BuildProgress");
@@ -30,7 +30,7 @@ namespace Orbis.Flat
         static Material material;
         static MaterialPropertyBlock progressBlock;
 
-        internal static Vector3 BindMapLighting(FlatScrollNavigator navigation, PlanetLocation center)
+        internal static Vector3 BindMapLighting(FlatScrollNavigator navigation, PlanetLocation center, bool showResidents)
         {
             Material surface = lightingSource = navigation.SurfaceMaterial;
             if (!surface) return Vector3.zero;
@@ -41,7 +41,7 @@ namespace Orbis.Flat
                 navigation.IsAtlas ? -1 : navigation.Morph, navigation.DisplaySpin);
             ApplyMapLighting(material);
             ApplyMapLighting(roofMaterial);
-            ApplyMapLighting(HanTownVillager.SharedMaterial);
+            if (showResidents) ApplyMapLighting(HanTownVillager.SharedMaterial);
 
             // Unity supplies the shadow map. Match its central ray to FlatTerrainLight;
             // each material evaluates sky and reflected light at its own footing.
@@ -87,12 +87,21 @@ namespace Orbis.Flat
         }
 
         public static GameObject Building(Transform parent, TownBuildingKind kind, bool simplified)
+            => Building(parent, kind, simplified, "Huaxia");
+
+        public static GameObject Building(Transform parent, TownBuildingKind kind, bool simplified, string family)
         {
-            int index = KindIndex(kind) + (simplified ? Kinds : 0);
-            string name = kind.ToString();
-            if (!buildings[index])
+            var style = StyleOf(family);
+            return Instance(parent, kind.ToString(), BuildingMesh(style, kind, simplified));
+        }
+
+        static Mesh BuildingMesh(CultureStyle style, TownBuildingKind kind, bool simplified)
+        {
+            int index = ((int)style * 2 + (simplified ? 1 : 0)) * Kinds + KindIndex(kind);
+            if (buildings[index]) return buildings[index];
+            var art = new Form(simplified);
+            if (style == CultureStyle.Huaxia)
             {
-                var art = new Form(simplified);
                 switch (kind)
                 {
                     case TownBuildingKind.Hall: Hall(art); break;
@@ -102,9 +111,9 @@ namespace Orbis.Flat
                     case TownBuildingKind.Market: Market(art); break;
                     case TownBuildingKind.Watchtower: Watchtower(art); break;
                 }
-                buildings[index] = art.Finish(name + (simplified ? " · atlas" : " · local"));
             }
-            return Instance(parent, name, buildings[index]);
+            else CultureBuilding(art, style, kind);
+            return buildings[index] = art.Finish(style + " " + kind + (simplified ? " · atlas" : " · local"));
         }
 
         public static GameObject Scaffold(Transform parent, TownBuildingKind kind)

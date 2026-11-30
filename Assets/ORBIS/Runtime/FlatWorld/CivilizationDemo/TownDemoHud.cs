@@ -11,9 +11,15 @@ namespace Orbis.Flat
         readonly VisualElement status, inspector, fill, track, controls;
         readonly Label name, realmName, work, personName, personInfo, personTask, personLoads, selected;
         readonly Button pause, rate, restart;
+        readonly Label wallStatus;
+        readonly VisualElement wallControls;
+        readonly Button buildWall;
+        readonly Button[] gates = new Button[TownFortifications.Sides];
         readonly List<Label> cities = new List<Label>(), parties = new List<Label>();
         readonly List<Rect> occupied = new List<Rect>();
         int cityCount, partyCount;
+        TownSite contextSite;
+        int contextPopulation;
 
         public TownDemoHud(VisualElement viewport, TownCivilizationDemo owner)
         {
@@ -31,6 +37,20 @@ namespace Orbis.Flat
             pause = Action(controls, "暂停劳作", owner.TogglePause);
             rate = Action(controls, "1×", owner.CycleRate);
             restart = Action(controls, "从议事厅重建", owner.Restart);
+            wallStatus = Text(status, "town-secondary");
+            wallControls = Box(status, "town-controls");
+            buildWall = Action(wallControls, "修筑城墙", () => owner.DetailView?.Town.StartFortifications());
+            buildWall.name = "townBuildWall";
+            for (int side = 0; side < gates.Length; side++)
+            {
+                int gate = side;
+                gates[side] = Action(wallControls, "", () =>
+                {
+                    var town = owner.DetailView?.Town;
+                    if (town != null) town.SetGateClosed(gate, !town.GateClosed(gate));
+                });
+                gates[side].name = "townGate" + side;
+            }
             inspector = Box(Root, "town-inspector");
             var row = Box(inspector, "town-row");
             personName = Text(row, "town-actor-title");
@@ -42,6 +62,7 @@ namespace Orbis.Flat
             Visible(status, false); Visible(inspector, false); Visible(selected, false);
             // Let unadorned map pixels and all nameplates use the native map gestures.
             controls.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
+            wallControls.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
             row.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
         }
 
@@ -117,7 +138,13 @@ namespace Orbis.Flat
             var site = view.Site;
             var town = view.Town;
             restart.text = site.Village ? "从村舍重建" : "从议事厅重建";
-            realmName.text = site.Realm + (site.Village ? "  /  村落" : "  /  城邑");
+            int population = site.Population;
+            if (contextSite != site || contextPopulation != population)
+            {
+                contextSite = site;
+                contextPopulation = population;
+                realmName.text = site.Village ? site.Realm + "  /  村落" : $"{site.Realm}  /  城邑　人口 {population:N0}";
+            }
             name.text = site.Name;
             var lot = town.Current;
             work.text = lot == null ? town.Completed + " 座建筑已落成" :
@@ -126,12 +153,13 @@ namespace Orbis.Flat
             {
                 int sleeping = 0;
                 foreach (var resident in town.People) if (resident.Sleeping) sleeping++;
-                work.text = $"夜间 · {sleeping}/{town.People.Length} 位居民已回屋";
+                work.text = $"夜间 · 街区居民回屋 {sleeping}/{town.People.Length}";
             }
             Visible(track, lot != null && !town.IsNight);
             if (lot != null) fill.style.width = Length.Percent(lot.Progress * 100);
             pause.text = paused ? "继续劳作" : "暂停劳作";
             rate.text = speed + "×";
+            Fortifications(town);
             if (showStore && stock != null)
             {
                 personName.text = "仓库";
@@ -152,6 +180,41 @@ namespace Orbis.Flat
             var local = Local(point);
             Visible(selected, point.z > 0 && Root.contentRect.Contains(local));
             selected.style.left = local.x; selected.style.top = local.y - 2;
+        }
+
+        void Fortifications(TownSettlement town)
+        {
+            string wall = town.Village || town.CampFortifications(town.Site?.ArchitectureFamily) ? "寨墙" : "城墙";
+            buildWall.text = "修筑" + wall;
+            Visible(buildWall, !town.FortificationsStarted);
+            Visible(wallStatus, town.FortificationsStarted);
+            if (town.FortificationsStarted)
+            {
+                int sections = Mathf.FloorToInt(town.FortificationWork / TownFortifications.SecondsPerSection);
+                if (sections == TownFortifications.SectionCount) wallStatus.text = wall + "已合围";
+                else
+                {
+                    var section = town.FortificationLayout.Sections[sections];
+                    string site = section.Gate ? TownFortifications.GateNames[section.Side] + "楼" :
+                        TownFortifications.GateNames[section.Side].Substring(0, 1) + "侧" + wall;
+                    string stage = TownFortifications.Progress(town.FortificationWork, sections) < .4f ? "立架打基" :
+                        wall == "寨墙" ? "架设木栅" : "筑墙";
+                    wallStatus.text = $"{site} · {stage}　{sections}/{TownFortifications.SectionCount} 段完成";
+                }
+            }
+            bool anyControl = !town.FortificationsStarted;
+            for (int side = 0; side < gates.Length; side++)
+            {
+                bool built = town.GateBuilt(side);
+                Visible(gates[side], built);
+                if (!built) continue;
+                anyControl = true;
+                bool closed = town.GateClosed(side), occupied = !closed && town.DoorwayOccupied(side);
+                gates[side].text = (closed ? "开" : "关") + TownFortifications.GateNames[side];
+                gates[side].tooltip = occupied ? "居民正在通过" : "";
+                gates[side].SetEnabled(!occupied);
+            }
+            Visible(wallControls, anyControl);
         }
     }
 }

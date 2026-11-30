@@ -47,6 +47,7 @@ Shader "ORBIS/CivilizationDemo/RegionalRoof"
             // divided by five metres, premultiplied by the coverage from the colour bank.
             static const float TileMetres = 9;
             static const float HeightMetres = 5;
+            static const float2 TileSpan = float2(1.0/16.0, 1.0/32.0);
 
             struct In { float4 vertex : POSITION; float2 uv : TEXCOORD0; UNITY_VERTEX_INPUT_INSTANCE_ID };
             struct Out
@@ -81,7 +82,7 @@ Shader "ORBIS/CivilizationDemo/RegionalRoof"
                 o.sunRay.xy = shade > 0 ? ray.xz * (maxHeight / TileMetres) / max(.27, ray.y) : 0;
                 o.sunRay.z = maxHeight / HeightMetres;
                 float2 corner = v.vertex.xz / TileMetres + .5;
-                o.tileShadeFraction = float4(v.uv - .25 * corner, shade, UNITY_ACCESS_INSTANCED_PROP(Roof, _RegionalModelFraction));
+                o.tileShadeFraction = float4(v.uv - TileSpan * corner, shade, UNITY_ACCESS_INSTANCED_PROP(Roof, _RegionalModelFraction));
                 // Extend just the downsun edges, while keeping UVs in the original lot coordinate system.
                 float2 downSun = -o.sunRay.xy;
                 float2 extension = lerp(min(0, downSun), max(0, downSun), corner);
@@ -93,7 +94,7 @@ Shader "ORBIS/CivilizationDemo/RegionalRoof"
 
             float2 AtlasUV(float2 plan, float2 tile, float2 inset)
             {
-                return tile + clamp(.25 * plan, inset, .25 - inset);
+                return tile + clamp(TileSpan * plan, inset, TileSpan - inset);
             }
 
             half ShadowCoverage(float2 plan, float3 sunRay, float2 tile, float2 inset, float lod)
@@ -128,7 +129,7 @@ Shader "ORBIS/CivilizationDemo/RegionalRoof"
             {
                 if (i.tileShadeFraction.w > 0) clip(TownLodThreshold(i.pos.xy) - i.tileShadeFraction.w);
                 // A sixteen-texel mip footprint always fits inside a single 64-texel tile.
-                float2 tilePixels = .25 * _RoofAtlas_TexelSize.zw;
+                float2 tilePixels = TileSpan * _RoofAtlas_TexelSize.zw;
                 float width = max(length(ddx(i.plan) * tilePixels), length(ddy(i.plan) * tilePixels));
                 float lod = min(4.0, log2(max(1.0, width)));
                 float2 inset = .5 * exp2(ceil(lod)) * _RoofAtlas_TexelSize.xy;

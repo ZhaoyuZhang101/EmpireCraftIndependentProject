@@ -25,6 +25,11 @@ namespace Orbis.Flat
         FlatGeographicSurface roadShore;
         int roadStart = -1, roadTerrainRevision, roadTileRevision;
         bool disposed;
+        int residentSearchLimit = int.MaxValue;
+        internal int ResidentSearchesThisFrame { get; private set; }
+        internal int ResidentRequestsThisFrame { get; private set; }
+        internal bool CanRequestResidentPath => ResidentRequestsThisFrame < residentSearchLimit;
+        internal int FortificationUpdates { get; private set; }
         internal int ResidentPathsFound { get; private set; }
         internal int RoadPathsFound { get; private set; }
         internal int BoundTownCount => districts.Count;
@@ -36,6 +41,11 @@ namespace Orbis.Flat
             public PointGraph Graph;
             public readonly PointNode[] Cells = new PointNode[GridWidth * GridHeight];
             public readonly Rect[] Footprints;
+            // Only edges and nodes touching a possible obstruction need to be retained for updates.
+            public readonly List<(PointNode node, uint blockers)> WallNodes = new List<(PointNode, uint)>();
+            public readonly List<(PointNode a, PointNode b, uint cost, uint blockers)> WallEdges =
+                new List<(PointNode, PointNode, uint, uint)>();
+            public uint ActiveWalls;
             public District(Rect[] footprints) { Footprints = footprints; }
         }
 
@@ -76,6 +86,13 @@ namespace Orbis.Flat
             engine = FlatPlanetPathfinder.SharedEngine(owner);
         }
 
+        internal void BeginResidentFrame(int maxSearches)
+        {
+            residentSearchLimit = Math.Max(0, maxSearches);
+            ResidentSearchesThisFrame = 0;
+            ResidentRequestsThisFrame = 0;
+        }
+
         public void BindTown(TownSettlement town)
         {
             if (disposed) throw new ObjectDisposedException(nameof(TownAstarNavigation));
@@ -86,7 +103,8 @@ namespace Orbis.Flat
             for (int i = 0; i < town.Beds.Length; i++)
                 footprints[town.Lots.Length + i] = new Rect(town.Beds[i].Position - new Vector2(.54f, 1.02f), new Vector2(1.08f, 2.04f));
             footprints[footprints.Length - 1] = new Rect(town.WarehouseRack - new Vector2(.76f, .52f), new Vector2(1.52f, 1.04f));
-            var district = new District(footprints) { Town = town };
+            var district = new District(footprints) { Town = town, ActiveWalls = town.FortificationBlockMask };
+            var walls = town.FortificationLayout;
             // Future building plots are reserved from the outset, including space for their scaffolding.
             district.Graph = FlatPlanetPathfinder.ReplacePointGraph(engine, null, graph =>
             {
@@ -97,10 +115,16 @@ namespace Orbis.Flat
                 for (int z = 0; z < GridHeight; z++)
                 for (int x = 0; x < GridWidth; x++)
                 {
-                    Vector2 p = GridPoint(x, z);
-                    if (!Clear(district, p, p, groundAt)) continue;
+                    Vector2 p = GridPoint(district, x, z);
+                    if (!ClearGround(district, p, p, groundAt)) continue;
                     var node = graph.AddNode((Int3)Ground(p));
                     district.Cells[z * GridWidth + x] = node;
+                    uint nodeWalls = walls.Intersections(p, p, uint.MaxValue);
+                    if (nodeWalls != 0)
+                    {
+                        district.WallNodes.Add((node, nodeWalls));
+                        if ((nodeWalls & district.ActiveWalls) != 0) node.Walkable = false;
+                    }
                     // Only preceding neighbours are connected; each connection is bidirectional.
                     Connect(x - 1, z);
                     Connect(x, z - 1);
@@ -111,13 +135,16 @@ namespace Orbis.Flat
                         if (nx < 0 || nx >= GridWidth || nz < 0) return;
                         var other = district.Cells[nz * GridWidth + nx];
                         if (other == null) return;
-                        Vector2 q = GridPoint(nx, nz);
-                        if (!Clear(district, p, q, groundAt)) return;
+                        Vector2 q = GridPoint(district, nx, nz);
+                        if (!ClearGround(district, p, q, groundAt)) return;
                         Vector2 middle = (p + q) * .5f;
                         float streetDistance = Mathf.Min(Mathf.Abs(middle.x), Mathf.Abs(middle.y));
                         float cost = Vector2.Distance(p, q) * Mathf.Lerp(1f, 1.85f,
                             Mathf.InverseLerp(.9f, 2.5f, streetDistance));
-                        GraphNode.Connect(node, other, (uint)Mathf.CeilToInt(cost * 1000));
+                        uint edgeCost = (uint)Mathf.CeilToInt(cost * 1000);
+                        uint edgeWalls = walls.Intersections(p, q, uint.MaxValue);
+                        if (edgeWalls != 0) district.WallEdges.Add((node, other, edgeCost, edgeWalls));
+                        if ((edgeWalls & district.ActiveWalls) == 0) GraphNode.Connect(node, other, edgeCost);
                     }
                 }
             });
@@ -125,6 +152,59 @@ namespace Orbis.Flat
             districts.Add(town, district);
             owners.Add(town, this);
             town.BindNavigation(this);
+        }
+
+        internal void UpdateFortifications(TownSettlement town)
+        {
+            if (!districts.TryGetValue(town, out var district) || !engine || engine != AstarPath.active) return;
+            uint previous = district.ActiveWalls, next = town.FortificationBlockMask;
+            if (previous == next) return;
+            engine.AddWorkItem(() =>
+            {
+                foreach (var entry in district.WallNodes)
+                    if (((entry.blockers & previous) == 0) != ((entry.blockers & next) == 0))
+                        entry.node.Walkable = (entry.blockers & next) == 0;
+                foreach (var edge in district.WallEdges)
+                {
+                    bool passable = (edge.blockers & next) == 0;
+                    if (passable == ((edge.blockers & previous) == 0)) continue;
+                    if (passable) GraphNode.Connect(edge.a, edge.b, edge.cost);
+                    else GraphNode.Disconnect(edge.a, edge.b);
+                }
+                district.ActiveWalls = next;
+            });
+            engine.FlushWorkItems();
+            FortificationUpdates++;
+            ClearOccupiedWallSites(town, previous);
+        }
+
+        internal void ClearOccupiedWallSites(TownSettlement town, uint previous, int firstResident = 0)
+        {
+            var district = districts[town];
+            uint newWalls = district.ActiveWalls & ~previous;
+            if (newWalls == 0) return;
+            for (int i = firstResident; i < town.People.Length; i++)
+            {
+                var person = town.People[i];
+                var p = person.Position;
+                if (district.Town.FortificationLayout.Intersections(p, p, newWalls) == 0) continue;
+                // A wall can rise under a walker between steps or while that town was offscreen.
+                // Move to the nearest free footing, respecting existing barriers and the real terrain.
+                int x = Mathf.RoundToInt(p.x / Cell) + HalfX, z = Mathf.RoundToInt(p.y / Cell) + HalfZ;
+                float nearest = float.PositiveInfinity;
+                for (int iz = Mathf.Max(0, z - 3); iz <= Mathf.Min(GridHeight - 1, z + 3); iz++)
+                for (int ix = Mathf.Max(0, x - 3); ix <= Mathf.Min(GridWidth - 1, x + 3); ix++)
+                {
+                    var node = district.Cells[iz * GridWidth + ix];
+                    if (node == null || !node.Walkable) continue;
+                    var q = GridPoint(district, ix, iz);
+                    float distance = (q - p).sqrMagnitude;
+                    if (distance >= nearest || district.Town.FortificationLayout.Intersections(p, q, previous) != 0 ||
+                        !ClearGround(district, p, q)) continue;
+                    person.Position = q;
+                    nearest = distance;
+                }
+            }
         }
 
         public void UnbindTown(TownSettlement town)
@@ -154,7 +234,14 @@ namespace Orbis.Flat
                 lot.Position.x + half.x, lot.Position.y + half.y);
         }
 
-        static Vector2 GridPoint(int x, int z) => new Vector2((x - HalfX) * Cell, (z - HalfZ) * Cell);
+        static Vector2 GridPoint(District district, int x, int z)
+        {
+            float north = (z - HalfZ) * Cell;
+            // The original south cottage porch and the surveyed wall enclose a narrow lane.
+            // Sample it between the two footprints so every porch remains usable behind shut gates.
+            if (!district.Town.Village && z == HalfZ - 15) north = district.Town.FortificationLayout.SouthLane;
+            return new Vector2((x - HalfX) * Cell, north);
+        }
         static Vector3 Ground(Vector2 p) => new Vector3(p.x, 0, p.y);
         static Vector2 Local(PointNode n)
         {
@@ -162,35 +249,22 @@ namespace Orbis.Flat
             return new Vector2(p.x, p.z);
         }
 
-        // Segment/rectangle slab intersection also blocks diagonal cuts through footprint corners.
-        static bool Overlap(float lo, float hi, float at, float delta, ref float enter, ref float leave)
-        {
-            if (Mathf.Abs(delta) < .00001f) return at >= lo && at <= hi;
-            float a = (lo - at) / delta, b = (hi - at) / delta;
-            enter = Mathf.Max(enter, Mathf.Min(a, b));
-            leave = Mathf.Min(leave, Mathf.Max(a, b));
-            return enter <= leave;
-        }
-
-        static bool Clear(District district, Vector2 a, Vector2 b, Dictionary<Vector2, int> groundAt = null)
+        static bool ClearGround(District district, Vector2 a, Vector2 b, Dictionary<Vector2, int> groundAt = null)
         {
             Vector2 delta = b - a;
-            float left = Mathf.Min(a.x, b.x), right = Mathf.Max(a.x, b.x);
-            float bottom = Mathf.Min(a.y, b.y), top = Mathf.Max(a.y, b.y);
+            var lo = Vector2.Min(a, b); var hi = Vector2.Max(a, b);
             foreach (Rect box in district.Footprints)
-            {
-                if (right < box.xMin || left > box.xMax || top < box.yMin || bottom > box.yMax) continue;
-                float enter = 0f, leave = 1f;
-                if (Overlap(box.xMin, box.xMax, a.x, delta.x, ref enter, ref leave)
-                    && Overlap(box.yMin, box.yMax, a.y, delta.y, ref enter, ref leave)) return false;
-            }
-            return district.Town == null || district.Town.DryWorkSegment(a, b, groundAt);
+                if (TownFortifications.Intersects(box, a, delta, lo, hi)) return false;
+            return district.Town.DryWorkSegment(a, b, groundAt);
         }
+
+        static bool Clear(District district, Vector2 a, Vector2 b) =>
+            district.Town.FortificationLayout.Intersections(a, b, district.ActiveWalls) == 0 && ClearGround(district, a, b);
 
         internal bool CanWorkAt(TownSettlement town, Vector2 stance, Vector2 source) =>
             districts.TryGetValue(town, out var district) && Clear(district, stance, source);
 
-        static PointNode AccessNode(District district, Vector2 position)
+        static PointNode AccessNode(District district, Vector2 position, uint? area = null)
         {
             int x = Mathf.RoundToInt(position.x / Cell) + HalfX, z = Mathf.RoundToInt(position.y / Cell) + HalfZ;
             PointNode result = null;
@@ -199,8 +273,8 @@ namespace Orbis.Flat
             for (int ix = Mathf.Max(0, x - 2); ix <= Mathf.Min(GridWidth - 1, x + 2); ix++)
             {
                 var n = district.Cells[iz * GridWidth + ix];
-                if (n == null) continue;
-                Vector2 p = GridPoint(ix, iz);
+                if (n == null || !n.Walkable || area.HasValue && n.Area != area.Value) continue;
+                Vector2 p = GridPoint(district, ix, iz);
                 float distance = (p - position).sqrMagnitude;
                 if (distance >= closest || !Clear(district, position, p)) continue;
                 closest = distance;
@@ -212,8 +286,8 @@ namespace Orbis.Flat
             void Gate(int ix, int iz)
             {
                 var node = district.Cells[iz * GridWidth + ix];
-                if (node == null) return;
-                var point = GridPoint(ix, iz);
+                if (node == null || !node.Walkable || area.HasValue && node.Area != area.Value) return;
+                var point = GridPoint(district, ix, iz);
                 float distance = (point - position).sqrMagnitude;
                 if (distance >= closest || !Clear(district, position, point)) return;
                 closest = distance;
@@ -227,10 +301,21 @@ namespace Orbis.Flat
         public bool TryFindLocal(TownSettlement town, Vector2 start, Vector2 goal, out Vector2[] points)
         {
             points = Array.Empty<Vector2>();
-            if (disposed || !districts.TryGetValue(town, out var district)) return false;
+            if (disposed || !CanRequestResidentPath || !districts.TryGetValue(town, out var district)) return false;
+            // Failed access-node probes can be more expensive than the path itself
+            // when gates are shut. They draw from the same per-frame budget.
+            ResidentRequestsThisFrame++;
             var a = AccessNode(district, start);
             var b = AccessNode(district, goal);
-            if (!TryPath(district.Graph, a, b, out var path)) return false;
+            if (a == null || b == null) return false;
+            if (a.Area != b.Area)
+            {
+                // A job across the grid boundary may have multiple dry approaches on different banks.
+                var alternate = AccessNode(district, goal, a.Area);
+                if (alternate != null) b = alternate;
+                else if ((a = AccessNode(district, start, b.Area)) == null) return false;
+            }
+            if (!TryPath(district.Graph, a, b, out var path, resident: true)) return false;
             try
             {
                 var route = new List<Vector2>(path.path.Count + 1);
@@ -341,7 +426,8 @@ namespace Orbis.Flat
             roadStart = -1; roadWorld = null; roadFacts = null; roadShore = null;
         }
 
-        bool TryPath(PointGraph graph, PointNode start, PointNode goal, out ABPath path, ITraversalProvider traversal = null)
+        bool TryPath(PointGraph graph, PointNode start, PointNode goal, out ABPath path, ITraversalProvider traversal = null,
+            bool resident = false)
         {
             path = null;
             if (!engine || engine != AstarPath.active || graph == null || start == null || goal == null) return false;
@@ -353,6 +439,7 @@ namespace Orbis.Flat
                 query.traversalProvider = traversal;
                 query.heuristic = Heuristic.Euclidean;
                 query.heuristicScale = .95f;
+                if (resident) ResidentSearchesThisFrame++;
                 AstarPath.StartPath(query);
                 query.BlockUntilCalculated();
                 if (query.error || query.path == null || query.path.Count == 0

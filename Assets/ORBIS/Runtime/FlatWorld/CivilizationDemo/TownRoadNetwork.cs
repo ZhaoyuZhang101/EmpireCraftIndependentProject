@@ -68,11 +68,7 @@ namespace Orbis.Flat
                 foreach (var other in candidates)
                 {
                     if (!paths.TryFindRoad(map, anchor.Tile, other.Tile, out var tiles) || tiles.Length < 2) continue;
-                    var points = new PlanetLocation[tiles.Length + 2];
-                    points[0] = anchor.Offset(new Vector2(0, -1.5f));
-                    for (int i = 0; i < tiles.Length; i++)
-                        points[i + 1] = PlanetCoordinateSystem.FromMapUV((tiles[i] % map.Width + .5) / map.Width, (tiles[i] / map.Width + .5) / map.Height);
-                    points[points.Length - 1] = other.Offset(new Vector2(0, -1.5f));
+                    var points = GateRoad(anchor, other, tiles);
                     var road = new TownMapRoad(root, map, points, angle,
                         startHalfWidthInTiles: .63f * anchor.Scale / angle, endHalfWidthInTiles: .63f * other.Scale / angle);
                     if (!road.HasContinuousGround()) { road.Dispose(); continue; }
@@ -93,6 +89,35 @@ namespace Orbis.Flat
                 }
             }
             finally { if (paths.HasRoadGraph) paths.ReleaseRoad(); }
+        }
+
+        PlanetLocation[] GateRoad(TownSite a, TownSite b, int[] tiles)
+        {
+            // Intermediate A* tiles stay on the geographic route. At a settlement
+            // approach the gate along its normal so a curved road cannot cut the wall.
+            var points = new PlanetLocation[tiles.Length + 2];
+            for (int i = 1; i < tiles.Length - 1; i++)
+                points[i + 1] = PlanetCoordinateSystem.FromMapUV(
+                    (tiles[i] % map.Width + .5) / map.Width, (tiles[i] / map.Width + .5) / map.Height);
+            void End(TownSite site, PlanetLocation toward, int i, int step)
+            {
+                Vector2 direction = site.LocalMetres(toward);
+                var layout = TownFortifications.For(site.Village);
+                var gate = layout.Sections[TownFortifications.GateSection(0)];
+                float best = float.NegativeInfinity;
+                for (int side = 0; side < TownFortifications.Sides; side++)
+                {
+                    var candidate = layout.Sections[TownFortifications.GateSection(side)];
+                    float score = Vector2.Dot(direction, -candidate.Inward) /
+                        Vector2.Dot(candidate.Center, -candidate.Inward);
+                    if (score > best) { best = score; gate = candidate; }
+                }
+                points[i] = site.Offset(gate.Center);
+                points[i + step] = site.Offset(gate.Center - gate.Inward * 1.9f);
+            }
+            End(a, tiles.Length > 2 ? points[2] : b.Location, 0, 1);
+            End(b, tiles.Length > 2 ? points[points.Length - 3] : a.Location, points.Length - 1, -1);
+            return points;
         }
 
         public void Draw(FlatScrollNavigator nav, PlanetLocation center, float visibleRadius, float time, Camera camera, TownDemoHud hud, bool showParties, bool labels)

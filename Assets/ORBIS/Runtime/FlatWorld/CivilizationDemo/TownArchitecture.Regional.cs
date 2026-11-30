@@ -6,14 +6,22 @@ namespace Orbis.Flat
 {
     public static partial class TownArchitecture
     {
-        static readonly Mesh[] regionalRoofs = new Mesh[Kinds];
+        internal const int RegionalTilePixels = 64, RegionalColumns = 16, RegionalBankRows = 16;
+        internal const float RegionalTileMetres = 9, RegionalHeightMetres = 5;
+        static readonly Mesh[] regionalRoofs = new Mesh[CultureCount * Kinds];
         static readonly int roofRadial = Shader.PropertyToID("_RoofRadial");
         static readonly int modelFraction = Shader.PropertyToID("_RegionalModelFraction");
         static Material roofMaterial;
 
         // The 64-pixel tiles depict a nine-metre square centred on the compact mesh pivot.
         // The lower atlas half contains colour and coverage, the upper half normals and coverage-weighted mesh heights.
+        internal static int RegionalTileIndex(TownBuildingKind kind, string family)
+            => (int)StyleOf(family) * Kinds + KindIndex(kind);
+
         internal static GameObject RegionalRoof(Transform parent, TownBuildingKind kind, PlanetLocation location)
+            => RegionalRoof(parent, kind, location, "Huaxia");
+
+        public static GameObject RegionalRoof(Transform parent, TownBuildingKind kind, PlanetLocation location, string family)
         {
             if (!roofMaterial)
             {
@@ -25,17 +33,18 @@ namespace Orbis.Flat
                 roofMaterial.SetTexture("_RoofAtlas", atlas);
                 ApplyMapLighting(roofMaterial);
             }
-            int index = KindIndex(kind);
+            int index = RegionalTileIndex(kind, family);
             // Conservative ceilings for the baked compact models, in local metres.
-            float maxHeight = kind == TownBuildingKind.Hall || kind == TownBuildingKind.Watchtower ? 5f : 3f;
+            float maxHeight = kind == TownBuildingKind.Hall || kind == TownBuildingKind.Watchtower ? RegionalHeightMetres : 3.75f;
             if (!regionalRoofs[index])
             {
-                Vector2 tile = new Vector2(index % 4, index / 4) * .25f;
-                const float half = 4.5f, height = .06f;
-                var mesh = new Mesh { name = kind + " regional plan", hideFlags = HideFlags.DontSaveInEditor | HideFlags.DontSaveInBuild };
+                Vector2 span = new Vector2(1f / RegionalColumns, .5f / RegionalBankRows);
+                Vector2 tile = new Vector2(index % RegionalColumns * span.x, index / RegionalColumns * span.y);
+                const float half = RegionalTileMetres * .5f, height = .06f;
+                var mesh = new Mesh { name = StyleOf(family) + " " + kind + " regional plan", hideFlags = HideFlags.DontSaveInEditor | HideFlags.DontSaveInBuild };
                 mesh.vertices = new[] { new Vector3(-half, height, -half), new Vector3(-half, height, half),
                     new Vector3(half, height, half), new Vector3(half, height, -half) };
-                mesh.uv = new[] { tile, tile + new Vector2(0, .25f), tile + new Vector2(.25f, .25f), tile + new Vector2(.25f, 0) };
+                mesh.uv = new[] { tile, tile + new Vector2(0, span.y), tile + span, tile + new Vector2(span.x, 0) };
                 mesh.triangles = new[] { 0, 1, 2, 0, 2, 3 };
                 // The vertex shader extends the quad towards the ground shadow. Include every
                 // azimuth in Unity's CPU bounds so an offscreen roof can still shade a visible road.

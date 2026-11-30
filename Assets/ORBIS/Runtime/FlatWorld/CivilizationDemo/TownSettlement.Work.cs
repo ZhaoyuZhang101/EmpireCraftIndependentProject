@@ -12,7 +12,7 @@ namespace Orbis.Flat
             public TownCargo Carrying;
             public bool Sleeping => Task == Activity.Sleep;
             public bool HiddenInside => Sleeping;
-            public bool Working => Task == Activity.Build || WorkingAtSource;
+            public bool Working => Task == Activity.Build || WorkingAtSource || HammeringWall;
             internal int JobCycle, Bed, TreeTile, TreeSlot, PreyId;
             internal Vector2 WorkPoint;
             internal bool WorkingAtSource;
@@ -44,8 +44,8 @@ namespace Orbis.Flat
         public void BindWorksite(WorldData world, TownSite site, int realmId, int cityId)
         {
             if (world == null || site == null) throw new ArgumentNullException(world == null ? nameof(world) : nameof(site));
+            if (WorkWorld != world) GameDay = world.Day;
             WorkWorld = world; Site = site; RealmId = realmId; CityId = cityId;
-            GameDay = world.Day;
         }
 
         // The rack stands at the receiving side of the granary parcel, including
@@ -128,17 +128,20 @@ namespace Orbis.Flat
             bool TrySide(Vector2 direction)
             {
                 var stance = root + direction * .78f;
-                return navigation != null && navigation.CanWorkAt(this, stance, root) && StartTrip(person, job, stance, duration);
+                return navigation != null && navigation.CanRequestResidentPath &&
+                    navigation.CanWorkAt(this, stance, root) && StartTrip(person, job, stance, duration);
             }
             return TrySide(near) || TrySide(side) || TrySide(-side) || TrySide(-near);
         }
 
-        readonly List<FlatTreeInstance> nearbyTrees = new List<FlatTreeInstance>();
-        readonly List<(FlatTreeInstance tree, Vector2 point, float distance)> treeTargets = new List<(FlatTreeInstance, Vector2, float)>();
-        readonly List<(WildlifeActor animal, Vector2 point, float distance)> gameTargets = new List<(WildlifeActor, Vector2, float)>();
+        List<FlatTreeInstance> nearbyTrees;
+        List<(FlatTreeInstance tree, Vector2 point, float distance)> treeTargets;
+        List<(WildlifeActor animal, Vector2 point, float distance)> gameTargets;
 
         bool StartTree(Resident person, bool fruit)
         {
+            nearbyTrees ??= new List<FlatTreeInstance>();
+            treeTargets ??= new List<(FlatTreeInstance, Vector2, float)>();
             FlatPhysicalTrees.CollectNear(WorkWorld, Site.Location.Longitude, Site.Location.Latitude,
                 GatheringRadius * Site.Scale, nearbyTrees);
             treeTargets.Clear();
@@ -156,6 +159,7 @@ namespace Orbis.Flat
             treeTargets.Sort((a, b) => a.distance.CompareTo(b.distance));
             foreach (var target in treeTargets)
             {
+                if (!navigation.CanRequestResidentPath) break;
                 if (!StartAtSource(person, fruit ? Activity.Forage : Activity.Fell, target.point, fruit ? 1.7f : 3.1f)) continue;
                 person.TreeTile = target.tree.Tile; person.TreeSlot = target.tree.Slot;
                 return true;
@@ -175,6 +179,7 @@ namespace Orbis.Flat
 
         bool StartHunt(Resident person)
         {
+            gameTargets ??= new List<(WildlifeActor, Vector2, float)>();
             gameTargets.Clear();
             foreach (var animal in WorkWorld.Wildlife)
             {
@@ -188,6 +193,7 @@ namespace Orbis.Flat
             gameTargets.Sort((a, b) => a.distance.CompareTo(b.distance));
             foreach (var target in gameTargets)
             {
+                if (!navigation.CanRequestResidentPath) break;
                 if (!StartAtSource(person, Activity.Hunt, target.point, .65f)) continue;
                 person.PreyId = target.animal.Id;
                 return true;
@@ -198,12 +204,15 @@ namespace Orbis.Flat
         void NextTask(Resident person)
         {
             if (!person.Carrying.IsEmpty) { ChangeWork(person, Activity.Unload); return; }
+            if (navigation == null || !navigation.CanRequestResidentPath) return;
             // Keep an active building crew. Other residents alternate real food and
             // material jobs, returning to construction whenever no source is reachable.
             if (Site != null && (Current == null || person.Index % 3 != 0))
             {
                 int first = (person.Index + person.JobCycle++) % 4;
                 for (int i = 0; i < 4; i++)
+                {
+                    if (!navigation.CanRequestResidentPath) return;
                     switch ((first + i) % 4)
                     {
                         case 0: if (StartFarm(person)) return; break;
@@ -211,7 +220,9 @@ namespace Orbis.Flat
                         case 2: if (StartTree(person, false)) return; break;
                         case 3: if (StartHunt(person)) return; break;
                     }
+                }
             }
+            if (Current != null) person.Destination = Completed;
             ChangeWork(person, Current == null ? Activity.Visit : Activity.Deliver);
         }
 

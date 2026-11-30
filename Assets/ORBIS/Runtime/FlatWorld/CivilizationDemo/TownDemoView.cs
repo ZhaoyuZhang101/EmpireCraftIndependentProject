@@ -15,6 +15,8 @@ namespace Orbis.Flat
             public TownBuildingShadows.Caster BuildingShadow, ScaffoldShadow;
             public GameObject Regional, Compact, Detailed, Scaffold;
             public float LastProgress = -1, LastBlend = -1, LastScale = -1;
+            public int SurfaceRevision = -1;
+            public bool Placed;
         }
 
         public readonly TownSettlement Town;
@@ -25,8 +27,11 @@ namespace Orbis.Flat
         readonly Plot[] plots;
         readonly float tilesPerMetre;
         readonly TownMapRoad[] streets;
+        readonly TownFortificationView fortifications;
         Transform people;
         TownWorksiteView worksite;
+        Matrix4x4 lastFrame;
+        FlatScrollNavigator lastChart;
 
         // Surveyed plot half-sizes, street half-length, and south street length, in settlement metres.
         internal static Vector4 GroundLayout(bool village)
@@ -40,13 +45,25 @@ namespace Orbis.Flat
             Town = state;
             Site = site;
             Root = Child(parent, site.Name);
+            fortifications = new TownFortificationView(Root, Town, Site);
             float angle = Mathf.PI * 2 / world.Width;
             tilesPerMetre = site.Scale / angle;
             float halfWidth = .63f * site.Scale / angle;
-            var layout = GroundLayout(site.Village);
-            var crossStreet = new[] { site.Offset(new Vector2(-layout.z, -1)), site.Offset(new Vector2(0, -1.5f)), site.Offset(new Vector2(layout.z, -1)) };
-            var hallStreet = new[] { site.Offset(new Vector2(0, -layout.w)), site.Offset(new Vector2(0, -1.5f)), site.Offset(new Vector2(0, 1.8f)) };
-            streets = new[] { new TownMapRoad(Root, world, crossStreet, angle, halfWidth), new TownMapRoad(Root, world, hallStreet, angle, halfWidth) };
+            var wall = state.FortificationLayout;
+            Vector2 Gate(int side) => wall.Sections[TownFortifications.GateSection(side)].Center;
+            var junction = new Vector2(0, -1.5f);
+            float streetArm = GroundLayout(site.Village).z;
+            float laneX = site.Village ? 2.83f : 4.95f;
+            var eastJunction = new Vector2(laneX, -1.5f + .5f * laneX / streetArm);
+            float northLane = site.Village ? 6.85f : 8.7f;
+            TownMapRoad Street(params Vector2[] points) => new TownMapRoad(Root, world,
+                System.Array.ConvertAll(points, site.Offset), angle, halfWidth);
+            streets = new[] {
+                Street(Gate(3), new Vector2(-streetArm, -1), junction, new Vector2(streetArm, -1), Gate(1)),
+                Street(Gate(0), junction, new Vector2(0, 1.8f)),
+                Street(eastJunction, new Vector2(eastJunction.x, northLane),
+                    new Vector2(Gate(2).x, northLane), Gate(2))
+            };
             plots = new Plot[state.Lots.Length];
             for (int i = 0; i < plots.Length; i++)
             {
@@ -60,8 +77,9 @@ namespace Orbis.Flat
 
         public bool Rebind(TownSite next)
         {
-            if (!SameGround(Site, next)) return false;
+            if (!SameGround(Site, next) || Site.ArchitectureFamily != next.ArchitectureFamily || Site.Family != next.Family) return false;
             Site = next; Root.name = next.Name;
+            fortifications.Rebind(next);
             return true;
         }
 
@@ -95,20 +113,38 @@ namespace Orbis.Flat
             Actors = new HanTownVillager[Town.People.Length];
             for (int i = 0; i < Actors.Length; i++)
             {
-                Actors[i] = HanTownVillager.Create(people, i);
+                Actors[i] = HanTownVillager.Create(people, i, Site.Family);
                 Actors[i].gameObject.name = Town.People[i].Name;
             }
         }
 
+        internal void ReleaseResidents()
+        {
+            InDetail = false;
+            if (people)
+            {
+                people.gameObject.SetActive(false);
+                Object.Destroy(people.gameObject);
+            }
+            people = null; Actors = null;
+            worksite?.Dispose(); worksite = null;
+        }
+
         public void Refresh(FlatScrollNavigator nav, bool detailed, bool running, TownBuildingShadows shadows)
         {
+            if (detailed && Actors != null && Actors.Length != Town.People.Length) ReleaseResidents();
             InDetail = detailed;
+            fortifications.Refresh(nav, detailed, shadows);
             foreach (var street in streets) street.Refresh(nav);
             if (detailed && Actors == null) CreateResidents();
             if (people && people.gameObject.activeSelf != detailed) people.gameObject.SetActive(detailed);
             float pixelsPerMetre = nav.PixelsPerTile * tilesPerMetre;
             float compactBlend = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(1.55f, 2.35f, pixelsPerMetre));
             float regionalScale = Mathf.Clamp(.70f / Mathf.Max(.001f, pixelsPerMetre), 1, 3.5f);
+            var frame = Root.localToWorldMatrix;
+            if (lastChart != nav || !lastFrame.Equals(frame) || nav.IsAtlas)
+                foreach (var plot in plots) plot.SurfaceRevision = -1;
+            lastChart = nav; lastFrame = frame;
             for (int i = 0; i < plots.Length; i++)
             {
                 var plot = plots[i];
@@ -118,23 +154,29 @@ namespace Orbis.Flat
                     if (plot.Root.gameObject.activeSelf) plot.Root.gameObject.SetActive(false);
                     continue;
                 }
-                if (!Place(plot.Root, nav, plot.Location, Site.Scale)) continue;
+                if (plot.SurfaceRevision != nav.TownSurfaceRevision)
+                {
+                    plot.Placed = Place(plot.Root, nav, plot.Location, Site.Scale);
+                    plot.SurfaceRevision = nav.TownSurfaceRevision;
+                }
+                Show(plot.Root.gameObject, plot.Placed);
+                if (!plot.Placed) continue;
                 // The compact mesh preserves the exact rising construction cut at every scale.
                 float blend = detailed || lot.Progress < 1 ? 1 : compactBlend;
                 if (blend < 1 && !plot.Regional)
                 {
-                    plot.Regional = TownArchitecture.RegionalRoof(plot.Root, lot.Kind, plot.Location);
+                    plot.Regional = TownArchitecture.RegionalRoof(plot.Root, lot.Kind, plot.Location, Site.ArchitectureFamily);
                     plot.LastBlend = plot.LastScale = -1;
                     if (!plot.Regional) blend = 1;
                 }
                 if (!detailed && blend > 0 && lot.Progress > 0 && !plot.Compact)
                 {
-                    plot.Compact = TownArchitecture.Building(plot.Root, lot.Kind, true);
+                    plot.Compact = TownArchitecture.Building(plot.Root, lot.Kind, true, Site.ArchitectureFamily);
                     plot.LastBlend = plot.LastScale = plot.LastProgress = -1;
                 }
                 if (detailed && !plot.Detailed)
                 {
-                    plot.Detailed = TownArchitecture.Building(plot.Root, lot.Kind, false);
+                    plot.Detailed = TownArchitecture.Building(plot.Root, lot.Kind, false, Site.ArchitectureFamily);
                     plot.LastProgress = -1;
                 }
                 if (detailed && i == Town.Completed && !plot.Scaffold)
@@ -222,6 +264,6 @@ namespace Orbis.Flat
             return false;
         }
 
-        public void Dispose() { worksite?.Dispose(); foreach (var street in streets) street.Dispose(); if (Root) { Root.gameObject.SetActive(false); Object.Destroy(Root.gameObject); } }
+        public void Dispose() { fortifications.Dispose(); worksite?.Dispose(); foreach (var street in streets) street.Dispose(); if (Root) { Root.gameObject.SetActive(false); Object.Destroy(Root.gameObject); } }
     }
 }

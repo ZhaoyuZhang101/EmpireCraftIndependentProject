@@ -9,6 +9,7 @@ namespace Orbis.Flat
         TownCivilizationDemo townDemo;
         bool townRequested;
         internal float TownClockRate => speed;
+        internal const float CalendarSecondsPerDay = 120f;
 
         void TickTownLayer(float dt, bool animate, bool natural, Vector3 sun)
         {

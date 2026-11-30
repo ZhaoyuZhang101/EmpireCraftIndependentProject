@@ -4,6 +4,7 @@ using EmpireCraft.Core;
 using Orbis.Planet;
 using UnityEngine;
 using UnityEngine.UIElements;
+using Unity.Profiling;
 
 namespace Orbis.Flat
 {
@@ -12,7 +13,9 @@ namespace Orbis.Flat
     public sealed class TownCivilizationDemo : MonoBehaviour
     {
         const float Step = .05f;
+        const int MaxResidentSteps = 4, MaxResidentPaths = 2, BackgroundBatch = 4;
         const int ObjectLayer = 30;
+        static readonly ProfilerMarker tickMarker = new ProfilerMarker("ORBIS.Towns.Tick");
         readonly Dictionary<int, TownSettlement> states = new Dictionary<int, TownSettlement>();
         readonly Dictionary<int, TownDemoView> views = new Dictionary<int, TownDemoView>();
         readonly List<TownSite> visible = new List<TownSite>();
@@ -37,26 +40,39 @@ namespace Orbis.Flat
         int workCity = -1, lastHabitatDay = -1;
         bool showStore, sampleWorkClock;
         int workTerrain;
+        int developmentCursor;
         FlatTerrainFacts workFacts;
         float tileAngle, elapsed, remainder, refreshIn, hudIn;
         int? wheelSite;
         int person = -1, rate = 1;
         bool geometryLast, paused, released, suspended;
+        bool residentCacheHeld;
         internal EmpireWorld Empire => empire;
         internal bool RegionVisible => nav && nav.IsFlat && !nav.IsAtlas && nav.PixelsPerTile >= Mathf.Clamp(nav.ReturnPixelsPerTile, 18, 40);
         internal bool ModelsVisible => nav && nav.PixelsPerTile >= Mathf.Clamp(nav.ReturnPixelsPerTile * .18f, 7f, 16f);
         internal bool HasSelection => person >= 0 || showStore;
-        internal bool WorksFor(int cityId) => working != null && workCity == cityId;
+        internal bool WorksFor(int cityId) => working != null && working.People.Length > 0 && workCity == cityId;
         internal void CaptureWork()
         {
-            if (working != null && workSite != null) empire.Map.TownWork[workSite.Key] = working.CaptureWork();
+            if (empire == null) return;
+            double now = host && ReferenceEquals(host.World, empire.Map) ? host.CalendarDay : empire.Map.Day;
+            foreach (var entry in states)
+            {
+                entry.Value.AdvanceTo(now, paused ? 0 : rate);
+                empire.Map.TownWork[entry.Key] = entry.Value.CaptureWork();
+            }
         }
         internal TownSite DemonstrationSite => showcase;
         internal TownDemoView DetailView => detailed;
+#if UNITY_EDITOR
+        internal TownAstarNavigation ResidentNavigation => paths;
+        internal TownSettlement DevelopmentAt(int key) => states[key];
+#endif
 
         internal void Initialize(FlatWorldApp app, EmpireWorld core, FlatMapRenderer renderer, Camera camera, VisualElement viewport)
         {
             host = app; empire = core; map = renderer; nav = app.Navigation; cameraView = camera;
+            HanTownVillager.RetainCache(); residentCacheHeld = true;
             gameObject.layer = ObjectLayer;
             tileAngle = Mathf.PI * 2 / core.Width;
             paths = new TownAstarNavigation(transform);
@@ -91,11 +107,28 @@ namespace Orbis.Flat
             var strengths = new float[locations.Length];
             var footprints = new FlatTreeFootprint[locations.Length];
             visibleKeys.Clear();
+            foreach (var site in catalog.Settlements)
+            {
+                visibleKeys.Add(site.Key);
+                if (!states.TryGetValue(site.Key, out var state))
+                {
+                    state = new TownSettlement(site.Name, Vector2.zero, Established(site), site.Village);
+                    BindState(site, state, out _);
+                    if (empire.Map.TownWork.TryGetValue(site.Key, out var saved)) state.RestoreWork(saved);
+                    state.DevelopmentDay = host.CalendarDay;
+                    states.Add(site.Key, state);
+                }
+                else if (!ReferenceEquals(state.Site, site))
+                {
+                    state.AdvanceTo(host.CalendarDay, paused ? 0 : rate);
+                    BindState(site, state, out _);
+                }
+            }
             for (int i = 0; i < locations.Length; i++)
             {
                 var site = catalog.Sites[i];
                 footprints[i] = new FlatTreeFootprint(site.Location.Longitude, site.Location.Latitude, site.Scale * (site.Village ? 12 : 16));
-                locations[i] = site.Location; strengths[i] = site.Strength; visibleKeys.Add(site.Key);
+                locations[i] = site.Location; strengths[i] = site.Strength;
             }
             evict.Clear();
             foreach (var pair in states) if (!visibleKeys.Contains(pair.Key)) evict.Add(pair.Key);
@@ -198,14 +231,7 @@ namespace Orbis.Flat
             foreach (var site in visible)
             {
                 if (views.ContainsKey(site.Key)) continue;
-                if (!states.TryGetValue(site.Key, out var state))
-                {
-                    state = new TownSettlement(site.Name, Vector2.zero, Established(site), site.Village);
-                    states.Add(site.Key, state);
-                    BindState(site, state, out _);
-                    if (empire.Map.TownWork.TryGetValue(site.Key, out var work)) state.RestoreWork(work);
-                }
-                views.Add(site.Key, new TownDemoView(transform, site, state, map.World));
+                views.Add(site.Key, new TownDemoView(transform, site, states[site.Key], map.World));
             }
             near = visible.Count > 0 ? visible[0] : null;
             roads.CheckTerrain();
@@ -251,9 +277,23 @@ namespace Orbis.Flat
         void StopWork()
         {
             if (working == null) return;
-            CaptureWork();
             paths.UnbindTown(working);
             working = null; workSite = null; workCity = -1; remainder = 0;
+        }
+
+        void AdvanceBackground(double day)
+        {
+            var sites = catalog.Settlements;
+            for (int i = 0; i < Math.Min(sites.Count, BackgroundBatch); i++)
+            {
+                if (developmentCursor >= sites.Count) developmentCursor = 0;
+                states[sites[developmentCursor++].Key].AdvanceTo(day, paused ? 0 : rate);
+            }
+        }
+
+        void FlushDevelopment()
+        {
+            foreach (var state in states.Values) state.AdvanceTo(host.CalendarDay, paused ? 0 : rate);
         }
 
         void RunWork(float dt, bool advance, Vector3 sun)
@@ -264,7 +304,9 @@ namespace Orbis.Flat
             double now = host.CalendarDay;
             if (sampleWorkClock) { working.Tick(0, now, altitude); sampleWorkClock = false; }
             if (!advance) return;
-            remainder += Mathf.Min(.25f, dt) * host.TownClockRate * rate;
+            // The calendar drives construction. Street movement has a bounded visual
+            // catch-up so a fast-forward or a stalled frame cannot flood local A*.
+            remainder = Mathf.Min(MaxResidentSteps * Step, remainder + dt * host.TownClockRate * rate);
             while (remainder >= Step)
             {
                 working.Tick(Step, now, altitude);
@@ -275,11 +317,12 @@ namespace Orbis.Flat
         void SetDetail(TownDemoView next)
         {
             if (next == detailed) return;
+            if (detailed != null) detailed.ReleaseResidents();
+            StopWork();
             detailed = next;
             person = -1; showStore = false; hudIn = 0;
             if (next != null && working != next.Town)
             {
-                StopWork();
                 BindWork(next.Site, next.Town);
                 paths.BindTown(working);
             }
@@ -289,6 +332,7 @@ namespace Orbis.Flat
         {
             if (suspended || released) return;
             suspended = true;
+            SetDetail(null);
             hud.Root.style.display = DisplayStyle.None;
             foreach (var view in views.Values) view.Root.gameObject.SetActive(false);
             roads.Hide(); sunlight.enabled = false;
@@ -298,7 +342,9 @@ namespace Orbis.Flat
 
         internal void Tick(float dt, bool animate, bool natural, bool showHud, Vector3 sun)
         {
+            using var sample = tickMarker.Auto();
             if (released) return;
+            if (!ReferenceEquals(EmpireWorld.Current, empire)) { Suspend(); return; }
             if (suspended)
             {
                 suspended = false;
@@ -307,6 +353,8 @@ namespace Orbis.Flat
                 refreshIn = 0;
             }
             if (catalog.Refresh()) PublishCatalog();
+            AdvanceBackground(host.CalendarDay);
+            paths.BeginResidentFrame(MaxResidentPaths);
             int day = (int)Math.Floor(host.CalendarDay);
             if (day != lastHabitatDay)
             {
@@ -314,7 +362,6 @@ namespace Orbis.Flat
                 foreach (var site in catalog.Sites) TownHabitat.Survey(empire.Map, site, day);
             }
             bool advancing = animate && !paused;
-            RunWork(dt, advancing, sun);
             bool local = natural && ModelsVisible;
             bool names = showHud && RegionVisible;
             hud.BeginPins();
@@ -352,9 +399,16 @@ namespace Orbis.Flat
             nav.SetTownZoomAvailable(overTown);
             float detailLimit = Mathf.Max(280f, Mathf.Min(760, nav.NativeMaximumPixelsPerTile * 1.1f));
             SetDetail(overTown && nav.PixelsPerTile >= detailLimit * (detailed == null ? 1 : .91f) ? views[focus.Key] : null);
+            if (detailed != null)
+            {
+                detailed.Town.RefreshCensus();
+                if (person >= detailed.Town.People.Length) ClearSelection();
+                detailed.Town.AdvanceTo(host.CalendarDay, paused ? 0 : rate);
+                RunWork(dt, advancing, sun);
+            }
             if (RegionVisible && focus != null) nav.SetTownFootprint(focus.Location, focus.Scale, TownDemoView.GroundLayout(focus.Village));
             else nav.SetTownFootprint(default, 0);
-            Vector3 shadowDirection = TownArchitecture.BindMapLighting(nav, center);
+            Vector3 shadowDirection = TownArchitecture.BindMapLighting(nav, center, detailed != null);
             buildingShadows.Bind(nav.SurfaceMaterial);
             sunlight.enabled = views.Count > 0 && shadowDirection.sqrMagnitude > 1e-8f;
             if (sunlight.enabled) sunlight.transform.rotation = Quaternion.LookRotation(-shadowDirection);
@@ -382,11 +436,12 @@ namespace Orbis.Flat
 
         internal void ClearSelection() { person = -1; showStore = false; hudIn = 0; }
         internal void ToggleWarehouse() { person = -1; showStore = !showStore; hudIn = 0; }
-        internal void CycleRate() { rate = rate == 1 ? 3 : 1; hudIn = 0; }
-        internal void TogglePause() { paused = !paused; hudIn = 0; }
+        internal void CycleRate() { FlushDevelopment(); rate = rate == 1 ? 3 : 1; hudIn = 0; }
+        internal void TogglePause() { FlushDevelopment(); paused = !paused; hudIn = 0; }
         internal void Restart()
         {
             if (detailed == null) return;
+            FlushDevelopment();
             detailed.Town.RestartFromHall(); ClearSelection(); remainder = 0; rate = 1; paused = false;
         }
 
@@ -394,8 +449,10 @@ namespace Orbis.Flat
         {
             if (released) return;
             released = true;
+            CaptureWork();
             SetDetail(null); StopWork(); paths?.Dispose(); roads?.Dispose(); buildingShadows?.Dispose();
             foreach (var view in views.Values) view.Dispose();
+            if (residentCacheHeld) { HanTownVillager.ReleaseCache(); residentCacheHeld = false; }
             views.Clear(); hud?.Root.RemoveFromHierarchy();
             if (map && map.TownLights != null) map.TownLights.Clear();
             if (nav) { nav.SetTownZoomAvailable(false); nav.SetTownFootprint(default, 0); }

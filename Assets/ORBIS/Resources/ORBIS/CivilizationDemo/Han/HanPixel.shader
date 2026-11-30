@@ -2,6 +2,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
 {
     Properties
     {
+        [HideInInspector] _TownChartCenter ("Surface chart centre and unfolding", Vector) = (0,0,0,0)
         [HideInInspector] _FlatSun ("Geographic sun direction", Vector) = (0,1,0,0)
         [HideInInspector] _FlatDayNight ("Planetary day and night", Float) = 0
         [HideInInspector] _FlatNightAdaptation ("Local dark adaptation", Float) = 0
@@ -17,7 +18,9 @@ Shader "ORBIS/Civilization/Han RT Pixel"
         [HideInInspector] _SkyTex ("Geographic cloud column", 2D) = "black" {}
         [NoScaleOffset] _HanAtlas ("Han RT pose atlas", 2D) = "black" {}
         [NoScaleOffset] _HanPalette ("Han RT palette", 2D) = "white" {}
-        _HanPose ("Source pose, destination pose, transition", Vector) = (0,0,1,0)
+        _HanPose ("Pose override or transition clock", Vector) = (0,0,1,0)
+        [HideInInspector] _HanClip ("First frame, count, rate, phase", Vector) = (0,1,0,0)
+        [HideInInspector] _HanPreviousClip ("Previous playback", Vector) = (0,1,0,0)
         _HanLook ("Skin, beard, tunic, straw hat", Vector) = (2,0,6,1)
     }
     SubShader
@@ -34,6 +37,8 @@ Shader "ORBIS/Civilization/Han RT Pixel"
         float4 _HanAtlas_TexelSize, _HanPalette_TexelSize;
         UNITY_INSTANCING_BUFFER_START(HanPeople)
             UNITY_DEFINE_INSTANCED_PROP(float4, _HanPose)
+            UNITY_DEFINE_INSTANCED_PROP(float4, _HanClip)
+            UNITY_DEFINE_INSTANCED_PROP(float4, _HanPreviousClip)
             UNITY_DEFINE_INSTANCED_PROP(float4, _HanLook)
         UNITY_INSTANCING_BUFFER_END(HanPeople)
 
@@ -67,6 +72,21 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             x = tex2Dlod(_HanAtlas, float4(uv, 0, 0));
             y = tex2Dlod(_HanAtlas, float4(uv + float2(_HanAtlas_TexelSize.x, 0), 0, 0));
             z = tex2Dlod(_HanAtlas, float4(uv + float2(2 * _HanAtlas_TexelSize.x, 0), 0, 0));
+        }
+        float sampledFrame(float4 playback, float elapsed)
+        {
+            return playback.x + floor(frac(playback.w + elapsed * playback.z) * playback.y);
+        }
+        float4 currentPose()
+        {
+            float4 pose = UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanPose);
+            if (pose.w == 0) return pose; // Fixed inspection frame, including prefab previews.
+            float elapsed = max(0, _Time.y - pose.x);
+            float current = sampledFrame(UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanClip), elapsed);
+            float blend = saturate(pose.z + elapsed * pose.y);
+            if (blend >= 1) return float4(current, current, 1, 0);
+            float previous = sampledFrame(UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanPreviousClip), elapsed);
+            return float4(previous, current, blend * blend * (3 - 2 * blend), 0);
         }
         void applyPose(inout HanVertex v, float4 pose)
         {
@@ -110,7 +130,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             UNITY_SETUP_INSTANCE_ID(v);
             HanVaryings o;
             o.look = UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanLook);
-            applyPose(v, UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanPose));
+            applyPose(v, currentPose());
             o.part = v.part;
             o.fabric = v.fabric;
             float3 worldKey, worldUp;
@@ -269,7 +289,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             HanShadow vertShadow(HanVertex v)
             {
                 UNITY_SETUP_INSTANCE_ID(v);
-                applyPose(v, UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanPose));
+                applyPose(v, currentPose());
                 HanShadow o;
                 o.visibility = visiblePart(v.part.w, UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanLook).w);
                 TRANSFER_SHADOW_CASTER_NORMALOFFSET(o)

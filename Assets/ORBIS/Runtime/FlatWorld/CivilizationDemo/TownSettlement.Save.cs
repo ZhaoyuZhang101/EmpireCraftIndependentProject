@@ -25,14 +25,15 @@ namespace Orbis.Flat
         {
             using var stream = new MemoryStream();
             using var w = new BinaryWriter(stream);
-            w.Write(0x31574E54); w.Write(Village); w.Write(observedSun); w.Write(IsNight); w.Write(GameDay);
+            w.Write(0x32574E54); w.Write(Village); w.Write(observedSun); w.Write(IsNight); w.Write(GameDay);
             w.Write(Completed); w.Write(Lots.Length);
             foreach (var lot in Lots) w.Write(lot.Done);
             w.Write(Beds.Length);
             foreach (var bed in Beds) w.Write(bed.SownDay);
-            w.Write(People.Length);
-            foreach (var p in People)
+            w.Write(roster.Length);
+            foreach (var p in roster)
             {
+                w.Write(p.Name); w.Write(p.Trade); w.Write(p.Age);
                 w.Write((byte)p.Task); w.Write(p.Position.x); w.Write(p.Position.y);
                 w.Write(p.Facing.x); w.Write(p.Facing.y); w.Write(p.Remaining);
                 w.Write(p.Loads); w.Write(p.Visits); w.Write(p.JobCycle); w.Write(p.Destination);
@@ -41,6 +42,8 @@ namespace Orbis.Flat
                 w.Write(p.Carrying.Wood); w.Write(p.Carrying.Grain); w.Write(p.Carrying.Fruit);
                 w.Write(p.Carrying.Meat); w.Write(p.Carrying.Pelts);
             }
+            w.Write(FortificationsStarted); w.Write(FortificationWork); w.Write(ClosedGateMask);
+            w.Write(pendingWorkSeconds); w.Write(establishedLayout);
             w.Flush(); return stream.ToArray();
         }
 
@@ -51,7 +54,9 @@ namespace Orbis.Flat
             using var r = new BinaryReader(stream);
             try
             {
-                if (r.ReadInt32() != 0x31574E54 || r.ReadBoolean() != Village) return;
+                int version = r.ReadInt32();
+                bool legacy = version == 0x31574E54;
+                if ((!legacy && version != 0x32574E54) || r.ReadBoolean() != Village) return;
                 bool hadSun = r.ReadBoolean(), night = r.ReadBoolean();
                 double day = r.ReadDouble();
                 int completed = r.ReadInt32();
@@ -65,33 +70,52 @@ namespace Orbis.Flat
                 if (r.ReadInt32() != Beds.Length) return;
                 var sowing = new double[Beds.Length];
                 for (int i = 0; i < sowing.Length; i++) { sowing[i] = r.ReadDouble(); if (double.IsInfinity(sowing[i])) return; }
-                if (r.ReadInt32() != People.Length) return;
-                var back = new Resident[People.Length];
+                int count = r.ReadInt32();
+                if ((uint)count > MaxCrew || legacy && (Village ? count != 3 : count != 4 && count != 6)) return;
+                var back = new Resident[count];
                 for (int i = 0; i < back.Length; i++)
                 {
-                    var actor = People[i];
-                    var p = new Resident(actor.Name, actor.Trade, actor.Age, i) {
-                        Task = (Activity)r.ReadByte(), Position = ReadPoint(r), Facing = ReadPoint(r), Remaining = r.ReadSingle(),
-                        Loads = r.ReadInt32(), Visits = r.ReadInt32(), JobCycle = r.ReadInt32(), Destination = r.ReadInt32(),
-                        Bed = r.ReadInt32(), TreeTile = r.ReadInt32(), TreeSlot = r.ReadInt32(), PreyId = r.ReadInt32(),
-                        WorkPoint = ReadPoint(r), WorkingAtSource = r.ReadBoolean(),
-                        Carrying = new TownCargo { Wood = r.ReadInt32(), Grain = r.ReadInt32(), Fruit = r.ReadInt32(),
-                            Meat = r.ReadInt32(), Pelts = r.ReadInt32() }
-                    };
+                    var p = legacy ? NewResident(i, true, count) : new Resident(r.ReadString(), r.ReadString(), r.ReadInt32(), i);
+                    if (p.Name.Length > 512 || p.Trade.Length > 128 || (uint)p.Age > 150) return;
+                    p.Task = (Activity)r.ReadByte(); p.Position = ReadPoint(r); p.Facing = ReadPoint(r); p.Remaining = r.ReadSingle();
+                    p.Loads = r.ReadInt32(); p.Visits = r.ReadInt32(); p.JobCycle = r.ReadInt32(); p.Destination = r.ReadInt32();
+                    p.Bed = r.ReadInt32(); p.TreeTile = r.ReadInt32(); p.TreeSlot = r.ReadInt32(); p.PreyId = r.ReadInt32();
+                    p.WorkPoint = ReadPoint(r); p.WorkingAtSource = r.ReadBoolean();
+                    p.Carrying = new TownCargo { Wood = r.ReadInt32(), Grain = r.ReadInt32(), Fruit = r.ReadInt32(),
+                        Meat = r.ReadInt32(), Pelts = r.ReadInt32() };
                     if (p.Task < Activity.Collect || p.Task > Activity.Unload || !ValidPoint(p.Position) || !ValidPoint(p.Facing) ||
                         !ValidPoint(p.WorkPoint) || !FMath.Finite(p.Remaining) || p.Loads < 0 || p.Visits < 0 || p.JobCycle < 0 ||
                         (uint)p.Destination >= Lots.Length || (uint)p.Bed >= Beds.Length || p.Carrying.Wood < 0 ||
                         p.Carrying.Grain < 0 || p.Carrying.Fruit < 0 || p.Carrying.Meat < 0 || p.Carrying.Pelts < 0) return;
                     if (!p.Carrying.IsEmpty && p.Task != Activity.Sleep && p.Task != Activity.GoHome) p.Task = Activity.Unload;
+                    if (legacy && (p.Task == Activity.Deliver || p.Task == Activity.Build))
+                    {
+                        if (completed < Lots.Length) p.Destination = completed;
+                        else p.Task = Activity.Return;
+                    }
                     back[i] = p;
                 }
-                if (stream.Position != stream.Length) return;
+                bool started = !legacy && r.ReadBoolean();
+                float wallWork = legacy ? 0 : r.ReadSingle();
+                byte closed = legacy ? (byte)0 : r.ReadByte();
+                double partial = legacy ? 0 : r.ReadDouble();
+                // In V1 the 4- and 6-person urban crews uniquely identified the two
+                // different street plans. A founding date can cross a month on reload.
+                bool established = legacy ? (Village ? establishedLayout : count == 4) : r.ReadBoolean();
+                if (!ValidFortifications(started, wallWork, closed) || !(partial >= 0 && partial < WorkQuantum) || stream.Position != stream.Length) return;
+                var previousNav = navigation;
+                previousNav?.UnbindTown(this);
+                if (established != establishedLayout) SetLayout(established);
                 for (int i = 0; i < Lots.Length; i++) Lots[i].Done = progress[i];
                 for (int i = 0; i < Beds.Length; i++) Beds[i].SownDay = sowing[i];
-                for (int i = 0; i < People.Length; i++) People[i] = back[i];
+                roster = back;
                 observedSun = hadSun; IsNight = night; GameDay = day; Completed = completed;
+                pendingWorkSeconds = partial;
+                RestoreFortifications(started, wallWork, closed);
+                previousNav?.BindTown(this);
             }
-            catch (EndOfStreamException) { }
+            catch (IOException) { }
+            catch (FormatException) { }
         }
 
         static Vector2 ReadPoint(BinaryReader r) => new Vector2(r.ReadSingle(), r.ReadSingle());
