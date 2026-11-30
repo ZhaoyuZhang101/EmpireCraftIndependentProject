@@ -96,9 +96,25 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             {
                 float4 previousX, previousY, previousZ;
                 sampleRows(v.part.x, pose.x, previousX, previousY, previousZ);
-                x = lerp(previousX, x, pose.z);
-                y = lerp(previousY, y, pose.z);
-                z = lerp(previousZ, z, pose.z);
+                if (v.part.w == 5)
+                {
+                    // Opposing wheel angles cannot be blended as affine rows:
+                    // the rim would collapse to its axle as a walking guard stops.
+                    float2 a = float2(previousY.y, previousZ.y), b = float2(y.y, z.y);
+                    float angle = atan2(a.x * b.y - a.y * b.x, dot(a, b)) * pose.z;
+                    float s, c;
+                    sincos(angle, s, c);
+                    float2 turn = float2(c * a.x - s * a.y, s * a.x + c * a.y);
+                    float2 axle = v.fabric.xy;
+                    y = float4(0, turn.x, -turn.y, axle.x - dot(float2(turn.x,-turn.y),axle));
+                    z = float4(0, turn.y, turn.x, axle.y - dot(turn.yx,axle));
+                }
+                else
+                {
+                    x = lerp(previousX, x, pose.z);
+                    y = lerp(previousY, y, pose.z);
+                    z = lerp(previousZ, z, pose.z);
+                }
             }
             v.vertex = float4(dot(x, v.vertex), dot(y, v.vertex), dot(z, v.vertex), 1);
             // A cloth triangle can shear. Transform its normal with the cofactor matrix.

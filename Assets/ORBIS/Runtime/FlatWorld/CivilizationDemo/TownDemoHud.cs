@@ -12,8 +12,10 @@ namespace Orbis.Flat
         readonly Label name, realmName, work, personName, personInfo, personTask, personLoads, selected;
         readonly Button pause, rate, restart;
         readonly Label wallStatus;
-        readonly VisualElement wallControls;
+        readonly VisualElement wallControls, guardControls;
         readonly Button buildWall;
+        readonly Button changeShift;
+        readonly Button[] guardRoles = new Button[(int)TownGuardRole.Artillery + 1];
         readonly Button[] gates = new Button[TownFortifications.Sides];
         readonly List<Label> cities = new List<Label>(), parties = new List<Label>();
         readonly List<Rect> occupied = new List<Rect>();
@@ -39,7 +41,13 @@ namespace Orbis.Flat
             restart = Action(controls, "从议事厅重建", owner.Restart);
             wallStatus = Text(status, "town-secondary");
             wallControls = Box(status, "town-controls");
-            buildWall = Action(wallControls, "修筑城墙", () => owner.DetailView?.Town.StartFortifications());
+            buildWall = Action(wallControls, "修筑城墙", () =>
+            {
+                var town = owner.DetailView?.Town;
+                if (town == null) return;
+                if (town.FortificationsStarted) town.TryUpgradeFortifications();
+                else town.StartFortifications();
+            });
             buildWall.name = "townBuildWall";
             for (int side = 0; side < gates.Length; side++)
             {
@@ -58,6 +66,16 @@ namespace Orbis.Flat
             personInfo = Text(inspector, "town-summary");
             personTask = Text(inspector, "town-work");
             personLoads = Text(inspector, "town-secondary");
+            guardControls = Box(inspector, "town-controls");
+            for (int i = 0; i < guardRoles.Length; i++)
+            {
+                var role = (TownGuardRole)i;
+                guardRoles[i] = Action(guardControls, i == 0 ? "恢复原职" : TownSettlement.RoleName(role), () => owner.AssignGuard(role));
+                guardRoles[i].name = "townGuard" + role;
+            }
+            changeShift = Action(guardControls, "", owner.ChangeShift);
+            changeShift.name = "townGuardShift";
+            guardControls.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
             selected = Text(Root, "town-person-pin");
             Visible(status, false); Visible(inspector, false); Visible(selected, false);
             // Let unadorned map pixels and all nameplates use the native map gestures.
@@ -132,8 +150,9 @@ namespace Orbis.Flat
         public void Detail(TownDemoView view, int personIndex, bool paused, int speed, Camera camera, HarvestStockpile stock, bool showStore)
         {
             Visible(status, view != null);
-            var person = view != null && personIndex >= 0 ? view.Town.People[personIndex] : null;
+            var person = view != null && (uint)personIndex < view.Town.People.Length ? view.Town.People[personIndex] : null;
             Visible(inspector, view != null && (showStore || person != null)); Visible(selected, person != null && !person.HiddenInside);
+            Visible(guardControls, person != null && !showStore);
             if (view == null) return;
             var site = view.Site;
             var town = view.Town;
@@ -148,12 +167,16 @@ namespace Orbis.Flat
             name.text = site.Name;
             var lot = town.Current;
             work.text = lot == null ? town.Completed + " 座建筑已落成" :
-                "营建" + lot.Name + "  " + Mathf.FloorToInt(lot.Progress * 100) + "%   ·   已建 " + town.Completed + "/" + town.Lots.Length;
+                town.DistrictLabelAt(lot.Position) + " · 营建" + lot.Name + "  " + Mathf.FloorToInt(lot.Progress * 100) + "%   ·   已建 " + town.Completed + "/" + town.Lots.Length;
             if (town.IsNight)
             {
-                int sleeping = 0;
-                foreach (var resident in town.People) if (resident.Sleeping) sleeping++;
-                work.text = $"夜间 · 街区居民回屋 {sleeping}/{town.People.Length}";
+                int sleeping = 0, sentries = 0;
+                foreach (var resident in town.People)
+                {
+                    if (resident.Sleeping) sleeping++;
+                    if (resident.Task == TownSettlement.Activity.Guard && resident.AtPost) sentries++;
+                }
+                work.text = $"夜间 · 回屋 {sleeping} 人　值哨 {sentries} 人";
             }
             Visible(track, lot != null && !town.IsNight);
             if (lot != null) fill.style.width = Length.Percent(lot.Progress * 100);
@@ -170,13 +193,27 @@ namespace Orbis.Flat
             }
             if (person == null) return;
             personName.text = selected.text = person.Name;
-            personInfo.text = person.Trade + "  ·  " + person.Age + " 岁  ·  " + site.Name;
+            bool serving = person.GuardRole != TownGuardRole.Civilian;
+            Visible(changeShift, serving);
+            changeShift.text = person.NightShift ? "改值日哨" : "改值夜哨";
+            var job = serving ? TownSettlement.RoleName(person.GuardRole) + (person.NightShift ? " · 夜哨" : " · 日哨") + "（原职" + person.Trade + "）" : person.Trade;
+            var workplace = person.AtPost ? town.FortificationLayout.Sections[TownFortifications.GateSection(person.WatchGate)].Center : person.Position;
+            personInfo.text = job + "  ·  " + person.Age + " 岁  ·  " + town.DistrictLabelAt(workplace);
+            for (int i = 0; i < guardRoles.Length; i++)
+            {
+                var role = (TownGuardRole)i;
+                bool unlocked = town.CanEquip(role);
+                Visible(guardRoles[i], i != 0 || serving);
+                guardRoles[i].SetEnabled(unlocked && role != person.GuardRole);
+                guardRoles[i].tooltip = unlocked ? "" : role == TownGuardRole.Cavalry ? "本国文化需掌握冶铁" : "本国文化需掌握火药";
+            }
             personTask.text = town.Describe(person);
             var load = person.Carrying;
             personLoads.text = load.IsEmpty ? "当前空手" : "携带　" + TownSettlement.CargoLabel(load);
             if (person.HiddenInside) return;
-            var actor = view.Actors[personIndex].transform;
-            var point = camera.WorldToScreenPoint(actor.TransformPoint(Vector3.up * 1.85f));
+            var actor = view.Actors[personIndex];
+            var bounds = actor.LocalModelBounds;
+            var point = camera.WorldToScreenPoint(actor.transform.TransformPoint(bounds.center + Vector3.up * bounds.extents.y));
             var local = Local(point);
             Visible(selected, point.z > 0 && Root.contentRect.Contains(local));
             selected.style.left = local.x; selected.style.top = local.y - 2;
@@ -185,13 +222,17 @@ namespace Orbis.Flat
         void Fortifications(TownSettlement town)
         {
             string wall = town.Village || town.CampFortifications(town.Site?.ArchitectureFamily) ? "寨墙" : "城墙";
-            buildWall.text = "修筑" + wall;
-            Visible(buildWall, !town.FortificationsStarted);
+            int tier = town.CompletedFortificationTier, targetTier = town.FortificationTargetTier;
+            bool canBuild = !town.FortificationsStarted || tier == targetTier && tier < 3;
+            buildWall.text = town.FortificationsStarted ? "升至" + (tier + 1) + "级" : "修筑" + wall;
+            Visible(buildWall, canBuild);
             Visible(wallStatus, town.FortificationsStarted);
             if (town.FortificationsStarted)
             {
                 int sections = Mathf.FloorToInt(town.FortificationWork / TownFortifications.SecondsPerSection);
-                if (sections == TownFortifications.SectionCount) wallStatus.text = wall + "已合围";
+                if (sections == TownFortifications.SectionCount)
+                    wallStatus.text = targetTier > tier ? $"{wall} {tier} → {targetTier} 级 · 加固 {Mathf.FloorToInt(town.FortificationTierProgress * 100)}%" :
+                        $"{tier} 级{wall} · 已合围";
                 else
                 {
                     var section = town.FortificationLayout.Sections[sections];
@@ -202,7 +243,7 @@ namespace Orbis.Flat
                     wallStatus.text = $"{site} · {stage}　{sections}/{TownFortifications.SectionCount} 段完成";
                 }
             }
-            bool anyControl = !town.FortificationsStarted;
+            bool anyControl = canBuild;
             for (int side = 0; side < gates.Length; side++)
             {
                 bool built = town.GateBuilt(side);

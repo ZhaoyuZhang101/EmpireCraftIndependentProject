@@ -112,6 +112,7 @@ namespace Orbis.Flat
                 graph.optimizeForSparseGraph = true;
                 graph.nodes = new PointNode[district.Cells.Length];
                 var groundAt = new Dictionary<Vector2, int>();
+                var streetDistances = town.LayoutPlan == 0 ? null : new float[district.Cells.Length];
                 for (int z = 0; z < GridHeight; z++)
                 for (int x = 0; x < GridWidth; x++)
                 {
@@ -119,6 +120,7 @@ namespace Orbis.Flat
                     if (!ClearGround(district, p, p, groundAt)) continue;
                     var node = graph.AddNode((Int3)Ground(p));
                     district.Cells[z * GridWidth + x] = node;
+                    if (streetDistances != null) streetDistances[z * GridWidth + x] = town.StreetDistance(p);
                     uint nodeWalls = walls.Intersections(p, p, uint.MaxValue);
                     if (nodeWalls != 0)
                     {
@@ -138,7 +140,8 @@ namespace Orbis.Flat
                         Vector2 q = GridPoint(district, nx, nz);
                         if (!ClearGround(district, p, q, groundAt)) return;
                         Vector2 middle = (p + q) * .5f;
-                        float streetDistance = Mathf.Min(Mathf.Abs(middle.x), Mathf.Abs(middle.y));
+                        float streetDistance = streetDistances == null ? Mathf.Min(Mathf.Abs(middle.x), Mathf.Abs(middle.y)) :
+                            (streetDistances[z * GridWidth + x] + streetDistances[nz * GridWidth + nx]) * .5f;
                         float cost = Vector2.Distance(p, q) * Mathf.Lerp(1f, 1.85f,
                             Mathf.InverseLerp(.9f, 2.5f, streetDistance));
                         uint edgeCost = (uint)Mathf.CeilToInt(cost * 1000);
@@ -216,7 +219,7 @@ namespace Orbis.Flat
             FlatPlanetPathfinder.ReleasePointGraph(engine, district.Graph);
         }
 
-        static Rect Footprint(TownSettlement.Lot lot)
+        internal static Rect Footprint(TownSettlement.Lot lot)
         {
             // Ground-level bounds of TownArchitecture, including porch, front steps,
             // props and a 0.36 m resident capsule. Local building fronts face -Z.
@@ -239,7 +242,8 @@ namespace Orbis.Flat
             float north = (z - HalfZ) * Cell;
             // The original south cottage porch and the surveyed wall enclose a narrow lane.
             // Sample it between the two footprints so every porch remains usable behind shut gates.
-            if (!district.Town.Village && z == HalfZ - 15) north = district.Town.FortificationLayout.SouthLane;
+            if (district.Town.LayoutPlan == 0 && !district.Town.Village && z == HalfZ - 15)
+                north = district.Town.FortificationLayout.SouthLane;
             return new Vector2((x - HalfX) * Cell, north);
         }
         static Vector3 Ground(Vector2 p) => new Vector3(p.x, 0, p.y);

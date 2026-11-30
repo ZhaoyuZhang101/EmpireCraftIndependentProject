@@ -13,6 +13,7 @@ namespace Orbis.Flat
         const float GroundProbeStep = .018f;
         const int Left = 1, Centre = 2, Right = 4;
         static readonly int ShapeId = Shader.PropertyToID("_RoadShape");
+        static readonly int DistrictId = Shader.PropertyToID("_TownDistrict");
 
         readonly WorldData world;
         readonly double tileAngle;
@@ -37,6 +38,11 @@ namespace Orbis.Flat
         Matrix4x4 projectedTransform;
 
         public bool HasPath => legs.Length != 0;
+
+        internal void SetDistrict(TownDistrict district)
+        {
+            if (material) material.SetFloat(DistrictId, (int)district);
+        }
 
         public TownMapRoad(Transform parent, WorldData w, PlanetLocation[] geographicPath, float tileAngle,
             float halfWidthInTiles = .019f, float? startHalfWidthInTiles = null, float? endHalfWidthInTiles = null)

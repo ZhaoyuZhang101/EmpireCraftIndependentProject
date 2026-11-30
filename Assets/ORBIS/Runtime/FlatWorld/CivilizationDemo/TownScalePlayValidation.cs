@@ -93,7 +93,8 @@ namespace Orbis.Flat
             while (!layer || layer.DemonstrationSite == null);
             var app = Object.FindFirstObjectByType<FlatWorldApp>();
             TownDevelopmentRegression.Run();
-            Report("PASS daylight, v1/v2 saves and camera-independent construction");
+            TownDistrictLayoutRegression.Run();
+            Report("PASS daylight, V1/V2 migration, V3 guard/upgrade saves and surveyed district routes");
             camera = Camera.main;
             target = new RenderTexture(1280, 720, 24) { name = "Town Play Mode measurement" };
             target.Create(); camera.targetTexture = target;
@@ -159,10 +160,42 @@ namespace Orbis.Flat
             Require(town.GateClosed(0), "South gate HUD action did not close the gate");
             Screenshot("walls.png");
             Stage("changing census while a gate closes");
-            CheckReturningResident(town, paths);
+            var returning = CheckReturningResident(town, paths);
+            while (returning.MoveNext()) yield return null;
             var context = app.GetComponentInChildren<UIDocument>().rootVisualElement.Q<Label>(className: "town-context");
             Require(context.text.Contains("人口 " + site.Population.ToString("N0")), "Town HUD omitted the city census");
             Report("PASS parked resident clears old route, returns on walkable ground and retains identity");
+            Stage("upgrading an occupied city and assigning its watch");
+            var guardChecks = CheckWatchAndWalls(app, layer, town);
+            while (guardChecks.MoveNext()) yield return null;
+            Stage("measuring a full street watch");
+            foreach (var p in town.People)
+            {
+                var role = (TownGuardRole)(1 + p.Index % 4);
+                if (p.GuardRole != role) Require(town.AssignGuard(p.Index, role), "Full watch assignment failed");
+                if (p.NightShift) town.ChangeWatchShift(p.Index);
+            }
+            for (int tick = 0; tick < 1800 && town.People.Any(p => !p.AtPost); tick++)
+            {
+                paths.BeginResidentFrame(2);
+                town.Tick(.05f, app.CalendarDay, 1);
+            }
+            Require(town.People.All(p => p.AtPost) && town.People.Select(p => p.GuardPost).Distinct().Count() == town.People.Length,
+                "Full watch did not reach distinct stations");
+            for (int i = 0; i < 24; i++) yield return null;
+            var watchSample = Measure("population=5000 tier=3 guards=12 (three of each arm)", paths, cpu, 2);
+            while (watchSample.MoveNext()) yield return null;
+            Screenshot("fortified-district.png");
+            int frameLimit = Application.targetFrameRate, sync = QualitySettings.vSyncCount;
+            try
+            {
+                QualitySettings.vSyncCount = 0;
+                Application.targetFrameRate = -1;
+                for (int i = 0; i < 24; i++) yield return null;
+                var uncapped = Measure("uncapped population=5000 tier=3 guards=12", paths, cpu, 2);
+                while (uncapped.MoveNext()) yield return null;
+            }
+            finally { Application.targetFrameRate = frameLimit; QualitySettings.vSyncCount = sync; }
             Stage("saving the live Earth world");
             layer.CaptureWork();
             var loadedWorld = FlatSave.Decode(FlatSave.Encode(app.World));
@@ -172,7 +205,8 @@ namespace Orbis.Flat
             var saved = loadedWorld.TownWork[site.Key];
             var loaded = new TownSettlement(site.Name, Vector2.zero, false);
             loaded.RestoreWork(saved);
-            Require(loaded.GateClosed(0) && loaded.People.Length == 0 && loaded.CaptureWork().SequenceEqual(saved),
+            Require(loaded.GateClosed(0) && loaded.CompletedFortificationTier == 3 && loaded.LayoutPlan == town.LayoutPlan &&
+                loaded.People.Length == 0 && loaded.CaptureWork().SequenceEqual(saved),
                 "Loading the game save lost the gate or the parked crew");
             Report($"world save round trip: {loadedWorld.TownWork.Count} settlements, closed south gate and resident records intact");
             Stage("all founded cities at 5000 residents on the globe");
@@ -222,13 +256,20 @@ namespace Orbis.Flat
             Report($"{label} renders={renders - frames} samples={Samples} avgFPS={Samples * 1000.0 / sum:F1} frameP50ms={frameTimes[Samples / 2]:F2} frameP95ms={frameTimes[Samples * 95 / 100]:F2} townCPUp50ms={townTimes[Samples / 2]:F3} townCPUp95ms={townTimes[Samples * 95 / 100]:F3} residentAstarMax={maxSearches}");
         }
 
-        static void CheckReturningResident(TownSettlement town, TownAstarNavigation paths)
+        static IEnumerator CheckReturningResident(TownSettlement town, TownAstarNavigation paths)
         {
             var city = town.Site.City;
             double population = city.Population;
             try
             {
                 Require(town.People.Length == TownSettlement.MaxCrew && town.SetGateClosed(0, false), "Census gate setup");
+                bool intermediate = false;
+                while (!town.GatePassable(0))
+                {
+                    yield return null;
+                    intermediate |= town.GateOpening(0) > 0 && town.GateOpening(0) < 1;
+                }
+                Require(intermediate, "No rendered intermediate opening frame");
                 var gate = town.FortificationLayout.Sections[TownFortifications.GateSection(0)];
                 var resident = town.People[town.People.Length - 1];
                 resident.Position = gate.Center;
@@ -250,6 +291,99 @@ namespace Orbis.Flat
                 city.Population = population;
                 town.RefreshCensus();
             }
+        }
+
+        static void Submit(VisualElement root, string buttonName)
+        {
+            var button = root.Q<Button>(buttonName);
+            Require(button != null && button.enabledInHierarchy && button.resolvedStyle.display != DisplayStyle.None,
+                "Missing or disabled HUD action " + buttonName);
+            using var submit = NavigationSubmitEvent.GetPooled();
+            submit.target = button;
+            button.SendEvent(submit);
+        }
+
+        static IEnumerator CheckWatchAndWalls(FlatWorldApp app, TownCivilizationDemo layer, TownSettlement town)
+        {
+            var site = town.Site;
+            var root = app.GetComponentInChildren<UIDocument>().rootVisualElement;
+            for (int targetTier = 2; targetTier <= 3; targetTier++)
+            {
+                Submit(root, "townBuildWall");
+                Require(town.FortificationTargetTier == targetTier && town.CompletedFortificationTier == targetTier - 1 &&
+                    town.GateClosed(0) && !town.GatePassable(0), "Upgrading removed a standing defensive circuit");
+                app.World.Day += 7;
+                for (int i = 0; i < 28; i++) yield return null;
+                Require(town.CompletedFortificationTier == targetTier && town.GateClosed(0), "Calendar did not finish reinforcement " + targetTier);
+            }
+            app.World.Day = Math.Ceiling(app.World.Day) + .5 - site.Location.Longitude / (2 * Math.PI);
+            for (int i = 0; i < 24; i++) yield return null;
+            var view = layer.DetailView;
+            var resident = town.People.FirstOrDefault(p =>
+            {
+                if (p.HiddenInside || p.GuardRole != TownGuardRole.Civilian) return false;
+                var actor = view.Actors[p.Index];
+                var pixel = camera.WorldToScreenPoint(actor.transform.TransformPoint(actor.LocalModelBounds.center));
+                return camera.pixelRect.Contains(pixel) && view.Hit(camera, pixel) == p.Index && layer.Pick(pixel);
+            });
+            Require(resident != null, "Cannot select a rendered civilian in the district");
+            string identity = resident.Name, trade = resident.Trade;
+            int count = view.Actors.Length, garrison = site.City.Warriors();
+            var paths = layer.ResidentNavigation;
+            int solves = paths.ResidentPathsFound;
+            // Exercise real research and the equipment gate in this transient batch world.
+            var culture = EmpireCraft.Core.TechnologySystem.GetCultureOf(site.City.Realm);
+            EmpireCraft.Core.TechnologySystem.TryYearlyScan();
+            EmpireCraft.Core.TechnologySystem.ForceResearch(culture, "ironworking");
+            EmpireCraft.Core.TechnologySystem.ForceResearch(culture, "gunpowder");
+            Require(town.CanEquip(TownGuardRole.Cavalry) && town.CanEquip(TownGuardRole.Artillery),
+                "Research did not unlock the district's cavalry or artillery for " + culture);
+            for (int i = 0; i < 16; i++) yield return null;
+            foreach (var role in new[] { TownGuardRole.Infantry, TownGuardRole.Archer, TownGuardRole.Cavalry, TownGuardRole.Artillery })
+            {
+                Submit(root, "townGuard" + role);
+                if (resident.NightShift)
+                {
+                    for (int i = 0; i < 15; i++) yield return null;
+                    Submit(root, "townGuardShift");
+                }
+                for (int i = 0; i < 16; i++) yield return null;
+                var actor = view.Actors[resident.Index];
+                Require(resident.GuardRole == role && actor.GuardRole == role && actor.gameObject.activeInHierarchy &&
+                    view.Actors.Length == count && site.City.Warriors() == garrison, "Changing role created another actor, altered the garrison or failed to render " + role);
+            }
+            // Reach the gate via the installed point graph, including the first trip to
+            // the warehouse when the selected worker was in the middle of a delivery.
+            for (int tick = 0; tick < 1800 && !resident.AtPost; tick++)
+            {
+                paths.BeginResidentFrame(2);
+                town.Tick(.05f, app.CalendarDay, 1);
+                Require(paths.ResidentRequestsThisFrame <= 2, "Watch exceeded local route budget");
+            }
+            Require(resident.AtPost && paths.ResidentPathsFound > solves && resident.Carrying.IsEmpty, "Guard did not reach a reachable station after unloading");
+            var section = town.FortificationLayout.Sections[TownFortifications.GateSection(resident.WatchGate)];
+            Require(Mathf.Abs(Vector2.Dot(resident.Position - section.Center, section.Tangent)) > TownFortifications.PortalHalf,
+                "A stationary guard obstructed the gate");
+            for (int i = 0; i < 12; i++) yield return null;
+            Screenshot("garrison.png");
+            Submit(root, "townGuardShift");
+            for (int tick = 0; tick < 1200 && !resident.Sleeping; tick++)
+            {
+                paths.BeginResidentFrame(2);
+                town.Tick(.05f, app.CalendarDay, 1);
+            }
+            Require(resident.NightShift && resident.Sleeping, "Night guard did not go home between shifts");
+            for (int tick = 0; tick < 1200 && !resident.AtPost; tick++)
+            {
+                paths.BeginResidentFrame(2);
+                town.Tick(.05f, app.CalendarDay + .5, -1);
+            }
+            Require(resident.AtPost && resident.Task == TownSettlement.Activity.Guard, "Night guard did not relieve the day watch");
+            Submit(root, "townGuardCivilian");
+            for (int i = 0; i < 16; i++) yield return null;
+            Require(resident.Name == identity && resident.Trade == trade && resident.GuardRole == TownGuardRole.Civilian &&
+                view.Actors[resident.Index].GuardRole == TownGuardRole.Civilian, "Retirement replaced the citizen or left military equipment");
+            Report("PASS tier 1→2→3 via HUD, previous wall and gate retained; all four arms equipped on one real citizen, stood watch outside the portal, then returned to work");
         }
 
         static void Screenshot(string filename)

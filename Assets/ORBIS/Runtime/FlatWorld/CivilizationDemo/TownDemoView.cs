@@ -34,10 +34,11 @@ namespace Orbis.Flat
         FlatScrollNavigator lastChart;
 
         // Surveyed plot half-sizes, street half-length, and south street length, in settlement metres.
-        internal static Vector4 GroundLayout(bool village)
+        internal static Vector4 GroundLayout(bool village, byte plan = 0)
         {
             var extent = EmpireCraft.Core.SettlementGround.PlotHalfExtents(village);
-            return new Vector4((float)extent.East, (float)extent.North, village ? 8f : 12f, village ? 6.5f : 8.4f);
+            return new Vector4((float)extent.East, (float)extent.North, plan == 0 ? (village ? 8f : 12f) : 0f,
+                plan == 0 ? (village ? 6.5f : 8.4f) : 0f);
         }
 
         public TownDemoView(Transform parent, TownSite site, TownSettlement state, WorldData world)
@@ -48,22 +49,15 @@ namespace Orbis.Flat
             fortifications = new TownFortificationView(Root, Town, Site);
             float angle = Mathf.PI * 2 / world.Width;
             tilesPerMetre = site.Scale / angle;
-            float halfWidth = .63f * site.Scale / angle;
-            var wall = state.FortificationLayout;
-            Vector2 Gate(int side) => wall.Sections[TownFortifications.GateSection(side)].Center;
-            var junction = new Vector2(0, -1.5f);
-            float streetArm = GroundLayout(site.Village).z;
-            float laneX = site.Village ? 2.83f : 4.95f;
-            var eastJunction = new Vector2(laneX, -1.5f + .5f * laneX / streetArm);
-            float northLane = site.Village ? 6.85f : 8.7f;
-            TownMapRoad Street(params Vector2[] points) => new TownMapRoad(Root, world,
-                System.Array.ConvertAll(points, site.Offset), angle, halfWidth);
-            streets = new[] {
-                Street(Gate(3), new Vector2(-streetArm, -1), junction, new Vector2(streetArm, -1), Gate(1)),
-                Street(Gate(0), junction, new Vector2(0, 1.8f)),
-                Street(eastJunction, new Vector2(eastJunction.x, northLane),
-                    new Vector2(Gate(2).x, northLane), Gate(2))
-            };
+            var plan = state.Streets;
+            streets = new TownMapRoad[plan.Length];
+            for (int i = 0; i < plan.Length; i++)
+            {
+                var street = plan[i];
+                streets[i] = new TownMapRoad(Root, world, System.Array.ConvertAll(street.Points, site.Offset),
+                    angle, street.HalfWidth * tilesPerMetre);
+                streets[i].SetDistrict(street.Use);
+            }
             plots = new Plot[state.Lots.Length];
             for (int i = 0; i < plots.Length; i++)
             {
@@ -218,6 +212,7 @@ namespace Orbis.Flat
                 var actor = Actors[i];
                 if (person.HiddenInside) { Show(actor.gameObject, false); continue; }
                 if (!Place(actor.transform, nav, Site.Offset(person.Position), Site.Scale)) continue;
+                if (actor.GuardRole != person.GuardRole) actor.SetGuardRole(person.GuardRole);
                 if (person.Facing.sqrMagnitude > .0001f)
                     actor.transform.rotation *= Quaternion.Euler(0, Mathf.Atan2(person.Facing.x, person.Facing.y) * Mathf.Rad2Deg, 0);
                 actor.SetMotion(running && person.Walking ? 1f : 0f, running && person.Working);
@@ -234,13 +229,25 @@ namespace Orbis.Flat
             if (!InDetail || Actors == null) return -1;
             int hit = -1;
             float nearestDepth = float.MaxValue;
+            bool exact = false;
+            var ray = camera.ScreenPointToRay(screen);
             for (int i = 0; i < Actors.Length; i++)
             {
                 var t = Actors[i].transform;
                 if (!t.gameObject.activeInHierarchy) continue;
-                Vector3 feet = camera.WorldToScreenPoint(t.position), head = camera.WorldToScreenPoint(t.TransformPoint(Vector3.up * 1.8f));
+                var bounds = Actors[i].LocalModelBounds;
+                var localRay = new Ray(t.InverseTransformPoint(ray.origin), t.InverseTransformVector(ray.direction).normalized);
+                if (bounds.IntersectRay(localRay, out float entry))
+                {
+                    float depth = camera.WorldToScreenPoint(t.TransformPoint(localRay.GetPoint(entry))).z;
+                    if (depth > 0 && (!exact || depth < nearestDepth)) { exact = true; nearestDepth = depth; hit = i; }
+                    continue;
+                }
+                if (exact) continue;
+                Vector3 feet = camera.WorldToScreenPoint(t.position),
+                    head = camera.WorldToScreenPoint(t.TransformPoint(bounds.center + Vector3.up * bounds.extents.y));
                 if (feet.z <= 0 || feet.z >= nearestDepth) continue;
-                // The touchscreen-sized minimum also makes the first detail notch usable.
+                // Retain a minimum hit target at the first street-level zoom notch.
                 Vector2 bottom = feet, axis = (Vector2)head - bottom;
                 float height = Mathf.Max(1, axis.sqrMagnitude);
                 float along = Mathf.Clamp01(Vector2.Dot(screen - bottom, axis) / height);

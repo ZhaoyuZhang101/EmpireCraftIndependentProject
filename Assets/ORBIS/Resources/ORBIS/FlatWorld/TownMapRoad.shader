@@ -16,6 +16,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
         [HideInInspector] _FlatNightAdaptation("Local dark adaptation", Float) = 0
         [HideInInspector] _SkyTex("Geographic cloud column", 2D) = "black" {}
         [HideInInspector] _RoadShape("Length and half widths in tiles", Vector) = (1,.019,.019,.019)
+        [HideInInspector] _TownDistrict("Parcel surface", Float) = 0
     }
     SubShader
     {
@@ -36,6 +37,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
             #include "FlatSurfaceField.cginc"
             #include "FlatSkyComposite.cginc"
             float4 _RoadShape;
+            half _TownDistrict;
             struct In
             {
                 float4 vertex : POSITION;
@@ -99,6 +101,34 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                 float grain = Noise(ground * 11.6) - .5;
                 float gravel = smoothstep(.76,.94,Noise(ground * 18.3 + 2.1));
                 base = base * (1 + .16 * grain * detail) + half3(.077,.069,.051) * gravel * detail;
+                // TownDistrict values come from the surveyed street/parcel, shared at every zoom.
+                // Civic flagstones and the staggered market setts keep distinct joint scales.
+                if (_TownDistrict == 1 || _TownDistrict == 3)
+                {
+                    bool civic = _TownDistrict == 1;
+                    float2 cell = ground * (civic ? float2(2.1,1.3) : float2(3.7,2.9));
+                    cell.x += .5 * fmod(abs(floor(cell.y)),2);
+                    float2 seams = abs(frac(cell+.5)-.5) / max(fwidth(cell),.025);
+                    float joint = 1-smoothstep(.0,1.05,min(seams.x,seams.y));
+                    half3 stone = civic ? half3(.69,.67,.60) : half3(.72,.54,.36);
+                    base = stone*(.94+.09*Hash(floor(cell)))*(1-.30*joint*detail);
+                }
+                else if (_TownDistrict == 2) base *= half3(.91,.88,.82);
+                else if (_TownDistrict == 4) base = lerp(half3(.41,.365,.32),half3(.64,.57,.47),dry*.52+ruts*.46);
+                else if (_TownDistrict == 5) base = lerp(half3(.41,.40,.26),half3(.61,.54,.35),dry);
+                else if (_TownDistrict == 6) base = lerp(half3(.44,.46,.43),half3(.61,.60,.53),dry+gravel*.2);
+                else if (_TownDistrict == 7)
+                {
+                    // Three cultivated beds, with ridges running north/south as on the close soil meshes.
+                    float across = (along-.5*_RoadShape.x)/_RoadShape.w;
+                    float bed = abs(frac(across/1.2381+.5)-.5);
+                    float foot = max(fwidth(across),.02);
+                    float gap = smoothstep(.29,.39+foot*.05,bed);
+                    float ridge = .5+.5*cos(across*32.99);
+                    base = lerp(half3(.37,.255,.17),half3(.56,.39,.24),ridge*detail+.17*(1-detail));
+                    base = lerp(base,half3(.43,.42,.28),gap);
+                    alpha = (1-smoothstep(.88,1+pixel,abs(x)))*(1-smoothstep(1.66,1.81+foot,abs(across)));
+                }
                 // The ORBIS native camera consumes linear scene radiance even in its Gamma project.
                 half3 radiance = GammaToLinearSpace(base) * i.illumination;
                 return fixed4(radiance, alpha * lerp(.83h, .89h, i.daylight));

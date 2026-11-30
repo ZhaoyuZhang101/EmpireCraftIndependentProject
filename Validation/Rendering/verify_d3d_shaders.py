@@ -56,6 +56,7 @@ SHADERS = [
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/FlatMap.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/LocalSurface.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/WildlifeActors.shader",
+    "Assets/ORBIS/Resources/ORBIS/FlatWorld/TownMapRoad.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/ScrollSurface.shader",
     "Assets/ORBIS/Resources/ORBIS/Surface.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/TreeBanks.shader",

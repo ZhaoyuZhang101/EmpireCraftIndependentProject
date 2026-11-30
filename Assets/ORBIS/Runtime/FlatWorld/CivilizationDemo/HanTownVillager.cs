@@ -9,7 +9,7 @@ namespace Orbis.Flat
 {
     /// <summary>A town resident on the Han RT rig. The returned root faces +Z and stands at ground level.</summary>
     [DisallowMultipleComponent]
-    public sealed class HanTownVillager : MonoBehaviour
+    public sealed partial class HanTownVillager : MonoBehaviour
     {
         private const string ResourcePath = "ORBIS/CivilizationDemo/Han/";
         private const float TransitionSeconds = .16f;
@@ -34,6 +34,10 @@ namespace Orbis.Flat
         private MeshRenderer body;
         private MaterialPropertyBlock properties;
         private Motion motion;
+        private MeshFilter bodyMesh;
+        private Mesh civilianMesh;
+        private string cultureFamily;
+        private bool requestedWork;
         private float phaseSeconds, walkPhase, clockStart, travelSpeed;
         private Vector4 clip;
 
@@ -49,7 +53,9 @@ namespace Orbis.Flat
             if (parent) root.layer = parent.gameObject.layer;
             var actor = root.AddComponent<HanTownVillager>();
             actor.body = root.AddComponent<MeshRenderer>();
-            root.AddComponent<MeshFilter>().sharedMesh = mesh;
+            actor.bodyMesh = root.AddComponent<MeshFilter>();
+            actor.bodyMesh.sharedMesh = actor.civilianMesh = mesh;
+            actor.cultureFamily = familyName == "Han RT" ? "Huaxia" : familyName;
             actor.body.sharedMaterial = assets.Material;
             actor.body.shadowCastingMode = ShadowCastingMode.On;
             actor.body.receiveShadows = true;
@@ -71,7 +77,8 @@ namespace Orbis.Flat
         {
             if (properties == null) return;
             float speed = Mathf.Clamp01(walking01);
-            Motion next = speed > .04f ? Motion.Walk : working ? Motion.Work : Motion.Idle;
+            requestedWork = working;
+            Motion next = speed > .04f ? Motion.Walk : working && GuardRole == TownGuardRole.Civilian ? Motion.Work : Motion.Idle;
             if (next == motion && (next != Motion.Walk || Mathf.Approximately(speed, travelSpeed))) return;
 
             // Preserve the fractional stride across speed changes. _Time.y shares
@@ -120,12 +127,13 @@ namespace Orbis.Flat
 
         // All families share a palette texture, material and 3x4 pose atlas. Only
         // families present in a detailed town allocate their own GPU costume mesh.
-        private sealed class SharedAssets
+        private sealed partial class SharedAssets
         {
             private readonly Mesh original;
             public readonly Material Material;
             public readonly Clip[] Clips;
-            private readonly Texture2D ramps, poses;
+            private Texture2D ramps, poses;
+            private readonly byte[] civilianPalette;
             private readonly byte[] wardrobe;
             private readonly Dictionary<string, Outfit> outfits = new Dictionary<string, Outfit>(StringComparer.OrdinalIgnoreCase);
             private Vertex[] sharedBody;
@@ -174,6 +182,7 @@ namespace Orbis.Flat
                 var palette = new byte[originalPalette.Length + extraPalette.Length];
                 originalPalette.CopyTo(palette, 0);
                 extraPalette.CopyTo(palette, originalPalette.Length);
+                civilianPalette = palette;
                 ramps = Texture(4, palette.Length / 16, TextureFormat.RGBA32, palette, "Town resident pigments");
                 original = ReadMesh(data, vertices, indices, lower, upper, "Han RT · Pingmin");
                 poses = Texture(controls * 3, frames, TextureFormat.RGBAFloat,
@@ -244,7 +253,7 @@ namespace Orbis.Flat
             }
 
             private Mesh ReadMesh(BinaryReader data, int vertices, int indices, Vector3 lower, Vector3 upper, string name,
-                byte[] limbPigments = null)
+                byte[] limbPigments = null, bool mounted = false)
             {
                 int bodyCount = limbPigments == null ? 0 : sharedBody.Length;
                 int bodyIndices = limbPigments == null ? 0 : sharedFaces.Length;
@@ -258,6 +267,8 @@ namespace Orbis.Flat
                     Vertex v = i < bodyCount ? sharedBody[i] : new Vertex(data);
                     if (i < bodyCount && v.Part.x < limbPigments.Length)
                         v.Part.y = v.Part.z = limbPigments[(int)v.Part.x];
+                    if (mounted && i < bodyCount)
+                        v.Part.x = v.Part.x < 35 ? 245 + v.Part.x : 280 + v.Part.x - 242;
                     points[i] = v.Position;
                     normals[i] = v.Normal;
                     parts.Add(v.Part);
@@ -295,6 +306,7 @@ namespace Orbis.Flat
             public void Release()
             {
                 foreach (var outfit in outfits.Values) if (outfit.Mesh) Free(outfit.Mesh);
+                ReleaseGuardMeshes();
                 foreach (UnityEngine.Object item in new UnityEngine.Object[] { original, Material, poses, ramps }) Free(item);
             }
 

@@ -16,8 +16,11 @@ namespace Orbis.Flat
             internal FlatScrollNavigator Chart;
             internal int Revision;
             internal bool Placed;
-            internal float Progress = -1, DoorAngle = -1;
-            internal TownBuildingShadows.Caster BodyShadow, LeftShadow, RightShadow;
+            internal float Progress = -1, Opening = -1;
+            internal int Tier, Rebuilt, LeafTier, PairTier;
+            internal bool PairOpen;
+            internal Vector3 LeafScale;
+            internal TownBuildingShadows.Caster BodyShadow, LeftShadow, RightShadow, PairShadow;
         }
 
         readonly Transform parent;
@@ -25,9 +28,14 @@ namespace Orbis.Flat
         TownSite site;
         Transform root, local, regional;
         readonly Anchor[] sections = new Anchor[TownFortifications.SectionCount], sides = new Anchor[TownFortifications.Sides];
-        GameObject scaffold;
-        TownBuildingShadows.Caster scaffoldShadow;
-        int scaffoldSection = -1;
+        sealed class WorkFrame
+        {
+            internal GameObject Object;
+            internal TownBuildingShadows.Caster Shadow;
+            internal int Section = -1, Tier = -1;
+            internal float Progress = -1;
+        }
+        readonly WorkFrame localFrame = new WorkFrame(), regionalFrame = new WorkFrame();
         Matrix4x4 parentFrame;
 
         internal TownFortificationView(Transform parent, TownSettlement town, TownSite site)
@@ -43,6 +51,7 @@ namespace Orbis.Flat
 
         internal void Refresh(FlatScrollNavigator nav, bool detailed, TownBuildingShadows shadows = null)
         {
+            town.SampleGateMotion();
             if (!town.FortificationsStarted)
             {
                 if (root) Show(root.gameObject, false);
@@ -66,7 +75,7 @@ namespace Orbis.Flat
         void DrawSections(FlatScrollNavigator nav, TownBuildingShadows shadows)
         {
             if (!local) local = TownDemoView.Child(root, "分段营建");
-            int current = Mathf.FloorToInt(town.FortificationWork / TownFortifications.SecondsPerSection);
+            int current = town.FortificationBuildingSection;
             bool scaffoldVisible = false;
             for (int i = 0; i < sections.Length; i++)
             {
@@ -78,60 +87,100 @@ namespace Orbis.Flat
                     continue;
                 }
                 var section = town.FortificationLayout.Sections[i];
+                int tier = Mathf.Max(1, town.FortificationSectionTier(i));
                 if (anchor == null)
-                {
                     anchor = sections[i] = NewAnchor(local, section, section.Gate ? TownFortifications.GateNames[section.Side] : "墙段");
+                if (anchor.Tier != tier)
+                {
                     var part = section.Gate ? TownArchitecture.FortPart.Gatehouse : TownArchitecture.FortPart.Curtain;
-                    anchor.Body = TownArchitecture.FortModel(anchor.Root, section.Gate ? "门楼" : "墙身",
-                        TownArchitecture.FortMesh(site.ArchitectureFamily, town.Village, part, section.Length, false));
+                    Replace(ref anchor.Body, ref anchor.BodyShadow, anchor.Root, section.Gate ? "门楼" : "墙身",
+                        TownArchitecture.FortMesh(site.ArchitectureFamily, town.Village, part, section.Length, false, tier));
+                    anchor.Tier = tier;
                 }
                 if (!Place(anchor, nav)) continue;
                 ApplyProgress(anchor, progress);
                 shadows?.Draw(ref anchor.BodyShadow, anchor.Body, anchor.Radial, progress, 1);
-                if (section.Gate) DrawLeaves(anchor, section.Side, shadows);
+                if (section.Gate) DrawLeaves(anchor, section.Side, town.GatePresentationTier(section.Side), false, Vector3.one, shadows);
                 if (i != current) continue;
-                if (scaffoldSection != i)
-                {
-                    var mesh = TownArchitecture.FortMesh(null, town.Village, TownArchitecture.FortPart.Scaffold, section.Length, false);
-                    if (!scaffold) scaffold = TownArchitecture.FortModel(anchor.Root, "城墙脚手架", mesh);
-                    else
-                    {
-                        scaffold.transform.SetParent(anchor.Root, false);
-                        scaffold.GetComponent<MeshFilter>().sharedMesh = mesh;
-                    }
-                    TownArchitecture.SetBuildProgress(scaffold, 1, anchor.Radial);
-                    scaffoldShadow.Source = null;
-                    scaffoldSection = i;
-                }
                 scaffoldVisible = true;
-                shadows?.Draw(ref scaffoldShadow, scaffold, anchor.Radial, 1, 1);
+                DrawWork(localFrame, anchor, i, Vector3.zero, false, shadows);
             }
-            if (scaffold) Show(scaffold, scaffoldVisible);
+            if (localFrame.Object) Show(localFrame.Object, scaffoldVisible);
         }
 
-        void DrawLeaves(Anchor anchor, int side, TownBuildingShadows shadows)
+        void DrawWork(WorkFrame frame, Anchor anchor, int i, Vector3 position, bool simple, TownBuildingShadows shadows)
+        {
+            var section = town.FortificationLayout.Sections[i];
+            int tier = town.FortificationTargetTier;
+            if (frame.Section != i || frame.Tier != tier || !frame.Object)
+            {
+                var part = section.Gate ? TownArchitecture.FortPart.GateScaffold : TownArchitecture.FortPart.Scaffold;
+                var mesh = TownArchitecture.FortMesh(null, town.Village, part, section.Length, simple, tier);
+                Replace(ref frame.Object, ref frame.Shadow, anchor.Root, "城墙脚手架", mesh);
+                frame.Object.transform.SetParent(anchor.Root, false);
+                frame.Object.transform.localPosition = position;
+                frame.Section = i; frame.Tier = tier; frame.Progress = -1;
+            }
+            float stage = Mathf.Clamp01(town.FortificationSectionWork - i);
+            float reveal = tier == 1 ? 1 : .51f + .49f * stage;
+            if (frame.Progress != reveal)
+            {
+                TownArchitecture.SetBuildProgress(frame.Object, reveal, anchor.Radial);
+                frame.Progress = reveal;
+            }
+            shadows?.Draw(ref frame.Shadow, frame.Object, anchor.Radial, reveal, 1);
+        }
+
+        static void Replace(ref GameObject obj, ref TownBuildingShadows.Caster caster, Transform root, string label, Mesh mesh)
+        {
+            if (!obj) obj = TownArchitecture.FortModel(root, label, mesh);
+            else obj.GetComponent<MeshFilter>().sharedMesh = mesh;
+            caster.Source = null;
+        }
+
+        void DrawLeaves(Anchor anchor, int side, int tier, bool simple, Vector3 scale, TownBuildingShadows shadows)
         {
             bool built = town.GateBuilt(side);
-            if (built && !anchor.Left)
+            float opening = town.GateOpening(side);
+            bool pair = simple && built && (opening == 0 || opening == 1);
+            if (pair)
             {
-                var mesh = TownArchitecture.FortMesh(site.ArchitectureFamily, town.Village, TownArchitecture.FortPart.Leaf, 0, false);
-                anchor.Left = TownArchitecture.FortModel(anchor.Root, "左门扇", mesh).transform;
-                anchor.Right = TownArchitecture.FortModel(anchor.Root, "右门扇", mesh).transform;
-                anchor.Left.localPosition = Vector3.left * TownFortifications.PortalHalf;
-                anchor.Right.localPosition = Vector3.right * TownFortifications.PortalHalf;
+                bool open = opening == 1;
+                if (!anchor.Shut || anchor.PairTier != tier || anchor.PairOpen != open)
+                {
+                    Replace(ref anchor.Shut, ref anchor.PairShadow, anchor.Root, "城门",
+                        TownArchitecture.RegionalGateDoors(site.ArchitectureFamily, town.Village, tier, open));
+                    TownArchitecture.SetBuildProgress(anchor.Shut, 1, anchor.Radial);
+                    anchor.PairTier = tier; anchor.PairOpen = open;
+                }
+                if (anchor.Shut.transform.localScale != scale) anchor.Shut.transform.localScale = scale;
+                shadows?.Draw(ref anchor.PairShadow, anchor.Shut, anchor.Radial, 1, 1);
+            }
+            if (anchor.Shut) Show(anchor.Shut, pair);
+            bool dynamic = built && !pair;
+            if (dynamic && (!anchor.Left || anchor.LeafTier != tier))
+            {
+                var mesh = TownArchitecture.FortMesh(site.ArchitectureFamily, town.Village, TownArchitecture.FortPart.Leaf, 0, simple, tier);
+                var left = anchor.Left ? anchor.Left.gameObject : null; var right = anchor.Right ? anchor.Right.gameObject : null;
+                Replace(ref left, ref anchor.LeftShadow, anchor.Root, "左门扇", mesh);
+                Replace(ref right, ref anchor.RightShadow, anchor.Root, "右门扇", mesh);
+                anchor.Left = left.transform; anchor.Right = right.transform;
                 TownArchitecture.SetBuildProgress(anchor.Left.gameObject, 1, anchor.Radial);
                 TownArchitecture.SetBuildProgress(anchor.Right.gameObject, 1, anchor.Radial);
+                anchor.LeafTier = tier; anchor.Opening = -1;
             }
             if (!anchor.Left) return;
-            Show(anchor.Left.gameObject, built); Show(anchor.Right.gameObject, built);
-            if (!built) { anchor.DoorAngle = -1; return; }
-            float target = town.GateClosed(side) ? 0 : 90;
-            float angle = anchor.DoorAngle < 0 ? target : Mathf.MoveTowards(anchor.DoorAngle, target, 275 * Time.unscaledDeltaTime);
-            if (angle != anchor.DoorAngle)
+            Show(anchor.Left.gameObject, dynamic); Show(anchor.Right.gameObject, dynamic);
+            if (!dynamic) { anchor.Opening = -1; return; }
+            if (opening != anchor.Opening || anchor.LeafScale != scale)
             {
-                anchor.DoorAngle = angle;
-                anchor.Left.localRotation = Quaternion.Euler(0, -angle, 0);
-                anchor.Right.localRotation = Quaternion.Euler(0, 180 + angle, 0);
+                anchor.Opening = opening; anchor.LeafScale = scale;
+                Pose(anchor.Left,true); Pose(anchor.Right,false);
+                void Pose(Transform t, bool left)
+                {
+                    TownArchitecture.FortLeafPose(site.ArchitectureFamily,tier,left,opening,out var p,out var q);
+                    t.localPosition = Vector3.Scale(p,scale); t.localRotation = q; t.localScale = scale;
+                }
             }
             shadows?.Draw(ref anchor.LeftShadow, anchor.Left.gameObject, anchor.Radial, 1, 1);
             shadows?.Draw(ref anchor.RightShadow, anchor.Right.gameObject, anchor.Radial, 1, 1);
@@ -142,6 +191,8 @@ namespace Orbis.Flat
             if (!regional) regional = TownDemoView.Child(root, "区域城垣");
             float pixels = town.WorkWorld == null ? 1 : site.Scale * town.WorkWorld.Width * nav.PixelsPerTile / (2 * Mathf.PI);
             float width = Mathf.Clamp(1.2f / Mathf.Max(.001f, pixels), 1, 3.5f);
+            int current = town.FortificationBuildingSection;
+            bool scaffoldVisible = false;
             for (int side = 0; side < sides.Length; side++)
             {
                 float progress = Mathf.Clamp01((town.FortificationWork / TownFortifications.SecondsPerSection
@@ -152,12 +203,21 @@ namespace Orbis.Flat
                     if (anchor != null) Show(anchor.Root.gameObject, false);
                     continue;
                 }
-                if (anchor == null)
+                var gate = town.FortificationLayout.Sections[TownFortifications.GateSection(side)];
+                int first = side * TownFortifications.SectionsPerSide;
+                int tier = Mathf.Max(1, town.FortificationSectionTier(first)), rebuilt = TownFortifications.SectionsPerSide;
+                if (tier > 1)
                 {
-                    var gate = town.FortificationLayout.Sections[TownFortifications.GateSection(side)];
+                    rebuilt = 0;
+                    while (rebuilt < TownFortifications.SectionsPerSide && town.FortificationSectionTier(first + rebuilt) == tier) rebuilt++;
+                }
+                if (anchor == null)
                     anchor = sides[side] = NewAnchor(regional, gate, TownFortifications.GateNames[side]);
-                    anchor.Body = TownArchitecture.FortModel(anchor.Root, "城垣",
-                        TownArchitecture.FortSideMesh(site.ArchitectureFamily, town.Village, side));
+                if (anchor.Tier != tier || anchor.Rebuilt != rebuilt)
+                {
+                    Replace(ref anchor.Body, ref anchor.BodyShadow, anchor.Root, "城垣",
+                        TownArchitecture.FortSideMesh(site.ArchitectureFamily, town.Village, side, tier, rebuilt));
+                    anchor.Tier = tier; anchor.Rebuilt = rebuilt;
                 }
                 if (!Place(anchor, nav)) continue;
                 // Preserve all four surveyed portals and the perimeter while keeping sub-pixel walls legible.
@@ -165,20 +225,15 @@ namespace Orbis.Flat
                 if (anchor.Body.transform.localScale != scale) anchor.Body.transform.localScale = scale;
                 ApplyProgress(anchor, progress);
                 shadows?.Draw(ref anchor.BodyShadow, anchor.Body, anchor.Radial, progress, 1);
-                bool closed = town.GateClosed(side);
-                if (closed && !anchor.Shut)
+                DrawLeaves(anchor, side, town.GatePresentationTier(side), true, scale, shadows);
+                if (current >= first && current < first + TownFortifications.SectionsPerSide)
                 {
-                    anchor.Shut = TownArchitecture.FortModel(anchor.Root, "闭合的城门",
-                        TownArchitecture.FortMesh(site.ArchitectureFamily, town.Village, TownArchitecture.FortPart.ShutGate, 0, true));
-                    TownArchitecture.SetBuildProgress(anchor.Shut, 1, anchor.Radial);
-                }
-                if (anchor.Shut)
-                {
-                    Show(anchor.Shut, closed);
-                    if (closed && anchor.Shut.transform.localScale != scale) anchor.Shut.transform.localScale = scale;
-                    if (closed) shadows?.Draw(ref anchor.LeftShadow, anchor.Shut, anchor.Radial, 1, 1);
+                    var section = town.FortificationLayout.Sections[current];
+                    DrawWork(regionalFrame, anchor, current, Vector3.right * Vector2.Dot(section.Center - gate.Center,gate.Tangent), true, shadows);
+                    scaffoldVisible = true;
                 }
             }
+            if (regionalFrame.Object) Show(regionalFrame.Object, scaffoldVisible);
         }
 
         Anchor NewAnchor(Transform holder, TownFortifications.Section section, string name)
@@ -221,7 +276,9 @@ namespace Orbis.Flat
                 root.gameObject.SetActive(false);
                 UnityEngine.Object.Destroy(root.gameObject);
             }
-            root = local = regional = null; scaffold = null; scaffoldSection = -1;
+            root = local = regional = null;
+            localFrame.Object = regionalFrame.Object = null;
+            localFrame.Section = regionalFrame.Section = -1;
             Array.Clear(sections, 0, sections.Length); Array.Clear(sides, 0, sides.Length);
         }
     }

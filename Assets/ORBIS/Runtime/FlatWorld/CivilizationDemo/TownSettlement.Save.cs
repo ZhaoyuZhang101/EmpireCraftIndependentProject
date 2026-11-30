@@ -25,7 +25,7 @@ namespace Orbis.Flat
         {
             using var stream = new MemoryStream();
             using var w = new BinaryWriter(stream);
-            w.Write(0x32574E54); w.Write(Village); w.Write(observedSun); w.Write(IsNight); w.Write(GameDay);
+            w.Write(0x33574E54); w.Write(Village); w.Write(observedSun); w.Write(IsNight); w.Write(GameDay);
             w.Write(Completed); w.Write(Lots.Length);
             foreach (var lot in Lots) w.Write(lot.Done);
             w.Write(Beds.Length);
@@ -41,9 +41,11 @@ namespace Orbis.Flat
                 w.Write(p.WorkPoint.x); w.Write(p.WorkPoint.y); w.Write(p.WorkingAtSource);
                 w.Write(p.Carrying.Wood); w.Write(p.Carrying.Grain); w.Write(p.Carrying.Fruit);
                 w.Write(p.Carrying.Meat); w.Write(p.Carrying.Pelts);
+                w.Write((byte)p.GuardRole); w.Write(p.NightShift); w.Write((byte)p.PostAttempt);
             }
             w.Write(FortificationsStarted); w.Write(FortificationWork); w.Write(ClosedGateMask);
             w.Write(pendingWorkSeconds); w.Write(establishedLayout);
+            w.Write(LayoutPlan); w.Write((byte)FortificationTargetTier); w.Write(FortificationUpgradeWork);
             w.Flush(); return stream.ToArray();
         }
 
@@ -56,7 +58,8 @@ namespace Orbis.Flat
             {
                 int version = r.ReadInt32();
                 bool legacy = version == 0x31574E54;
-                if ((!legacy && version != 0x32574E54) || r.ReadBoolean() != Village) return;
+                bool hasDistricts = version == 0x33574E54;
+                if ((!legacy && !hasDistricts && version != 0x32574E54) || r.ReadBoolean() != Village) return;
                 bool hadSun = r.ReadBoolean(), night = r.ReadBoolean();
                 double day = r.ReadDouble();
                 int completed = r.ReadInt32();
@@ -83,7 +86,13 @@ namespace Orbis.Flat
                     p.WorkPoint = ReadPoint(r); p.WorkingAtSource = r.ReadBoolean();
                     p.Carrying = new TownCargo { Wood = r.ReadInt32(), Grain = r.ReadInt32(), Fruit = r.ReadInt32(),
                         Meat = r.ReadInt32(), Pelts = r.ReadInt32() };
-                    if (p.Task < Activity.Collect || p.Task > Activity.Unload || !ValidPoint(p.Position) || !ValidPoint(p.Facing) ||
+                    if (hasDistricts)
+                    {
+                        p.GuardRole = (TownGuardRole)r.ReadByte(); p.NightShift = r.ReadBoolean(); p.PostAttempt = r.ReadByte();
+                        if (p.GuardRole > TownGuardRole.Artillery || p.PostAttempt >= TownFortifications.Sides * 4 ||
+                            p.GuardRole == TownGuardRole.Civilian && (p.NightShift || p.Task == Activity.Guard)) return;
+                    }
+                    if (p.Task < Activity.Collect || p.Task > (hasDistricts ? Activity.Guard : Activity.Unload) || !ValidPoint(p.Position) || !ValidPoint(p.Facing) ||
                         !ValidPoint(p.WorkPoint) || !FMath.Finite(p.Remaining) || p.Loads < 0 || p.Visits < 0 || p.JobCycle < 0 ||
                         (uint)p.Destination >= Lots.Length || (uint)p.Bed >= Beds.Length || p.Carrying.Wood < 0 ||
                         p.Carrying.Grain < 0 || p.Carrying.Fruit < 0 || p.Carrying.Meat < 0 || p.Carrying.Pelts < 0) return;
@@ -102,16 +111,21 @@ namespace Orbis.Flat
                 // In V1 the 4- and 6-person urban crews uniquely identified the two
                 // different street plans. A founding date can cross a month on reload.
                 bool established = legacy ? (Village ? establishedLayout : count == 4) : r.ReadBoolean();
-                if (!ValidFortifications(started, wallWork, closed) || !(partial >= 0 && partial < WorkQuantum) || stream.Position != stream.Length) return;
+                byte plan = hasDistricts ? r.ReadByte() : (byte)0;
+                int targetTier = hasDistricts ? r.ReadByte() : started ? 1 : 0;
+                float upgradeWork = hasDistricts ? r.ReadSingle() : 0;
+                if (!ValidLayoutPlan(plan) || !ValidFortificationTiers(started, wallWork, targetTier, upgradeWork) ||
+                    !ValidFortifications(started, wallWork, closed) || !(partial >= 0 && partial < WorkQuantum) || stream.Position != stream.Length) return;
                 var previousNav = navigation;
                 previousNav?.UnbindTown(this);
-                if (established != establishedLayout) SetLayout(established);
+                RestoreLayout(established, plan);
                 for (int i = 0; i < Lots.Length; i++) Lots[i].Done = progress[i];
                 for (int i = 0; i < Beds.Length; i++) Beds[i].SownDay = sowing[i];
                 roster = back;
                 observedSun = hadSun; IsNight = night; GameDay = day; Completed = completed;
                 pendingWorkSeconds = partial;
                 RestoreFortifications(started, wallWork, closed);
+                RestoreFortificationTiers(targetTier, upgradeWork);
                 previousNav?.BindTown(this);
             }
             catch (IOException) { }

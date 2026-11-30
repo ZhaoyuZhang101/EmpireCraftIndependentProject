@@ -5,11 +5,14 @@ namespace Orbis.Flat
 {
     public static partial class TownArchitecture
     {
-        internal enum FortPart { Curtain, Gatehouse, Leaf, ShutGate, Scaffold }
-        static readonly Dictionary<(CultureStyle, bool, FortPart, float, bool), Mesh> fortParts =
-            new Dictionary<(CultureStyle, bool, FortPart, float, bool), Mesh>();
-        static readonly Dictionary<(CultureStyle, bool, int), Mesh> fortSides =
-            new Dictionary<(CultureStyle, bool, int), Mesh>();
+        internal enum FortPart { Curtain, Gatehouse, Leaf, ShutGate, Scaffold, GateScaffold }
+        enum GateMechanism { Swing, Lift, Slide }
+        static readonly Dictionary<(CultureStyle, bool, FortPart, float, bool, int), Mesh> fortParts =
+            new Dictionary<(CultureStyle, bool, FortPart, float, bool, int), Mesh>();
+        static readonly Dictionary<(CultureStyle, bool, int, int, int), Mesh> fortSides =
+            new Dictionary<(CultureStyle, bool, int, int, int), Mesh>();
+        static readonly Dictionary<(CultureStyle, bool, int, bool), Mesh> fortDoors =
+            new Dictionary<(CultureStyle, bool, int, bool), Mesh>();
 
         internal static bool CampWallStyle(string family)
         {
@@ -22,12 +25,13 @@ namespace Orbis.Flat
 
         internal static GameObject FortModel(Transform parent, string label, Mesh mesh) => Instance(parent, label, mesh);
 
-        internal static Mesh FortMesh(string family, bool village, FortPart part, float length, bool simple) =>
-            FortMesh(StyleOf(family), village, part, length, simple);
+        internal static Mesh FortMesh(string family, bool village, FortPart part, float length, bool simple, int tier = 1) =>
+            FortMesh(StyleOf(family), village, part, length, simple, tier);
 
-        static Mesh FortMesh(CultureStyle style, bool village, FortPart part, float length, bool simple)
+        static Mesh FortMesh(CultureStyle style, bool village, FortPart part, float length, bool simple, int tier)
         {
-            var key = (style, village, part, length, simple);
+            tier = Mathf.Clamp(tier, 1, TownFortifications.MaxTier);
+            var key = (style, village, part, length, simple, tier);
             if (fortParts.TryGetValue(key, out var mesh) && mesh) return mesh;
             var art = new Form(simple);
             var palette = style == CultureStyle.Huaxia ? new Pigments(Earth, Timber, Slate, Lacquer, Stone) : Palette(style);
@@ -36,29 +40,48 @@ namespace Orbis.Flat
             switch (part)
             {
                 case FortPart.Curtain:
-                    Curtain(art, palette, length, timber, village);
+                    Curtain(art, palette, style, length, timber, village, tier);
                     break;
                 case FortPart.Gatehouse:
-                    Gatehouse(art, palette, style, timber, village);
+                    Gatehouse(art, palette, style, timber, village, tier);
                     break;
                 case FortPart.Leaf:
-                    GateLeaf(art, palette, village);
+                    GateLeaf(art, palette, style, village, tier);
                     break;
                 case FortPart.ShutGate:
-                    art.Box(0, .04f, 0, 2 * TownFortifications.PortalHalf, village ? 1.53f : 1.88f, .20f, palette.beam);
+                    art.Box(0, .04f, 0, 2 * TownFortifications.PortalHalf, GateSpring(village,tier)-.12f, .20f, palette.beam);
+                    break;
+                case FortPart.GateScaffold:
+                    GateScaffold(art,village,tier);
                     break;
                 case FortPart.Scaffold:
                     WallScaffold(art, length);
+                    if (tier > 1)
+                    {
+                        float lift = .68f * tier;
+                        art.Box(0, 1.1f + lift, .98f, length * .89f, .12f, .55f, LightWood);
+                        for (int sign = -1; sign <= 1; sign += 2)
+                        {
+                            art.Box(sign * length * .4f, 1.4f, .78f, .11f, lift + .53f, .11f, Timber);
+                            art.Beam(P(sign * length * .4f, 1.84f + lift, .79f), P(0, 2.32f + lift, .79f), .09f, .09f, Timber);
+                        }
+                        int blocks = Mathf.Max(2, Mathf.RoundToInt(length / .91f));
+                        for (int i = 0; i < blocks; i++)
+                            art.Box(length * ((i + .5f) / blocks - .5f) * .79f, 1.21f + lift, .99f,
+                                length * .77f / blocks, .19f + (i % 3) * .09f, .29f, StoneCap);
+                    }
                     break;
             }
-            return fortParts[key] = art.Finish(style + " " + part + (simple ? " · regional" : ""));
+            return fortParts[key] = art.Finish(style + " " + part + " " + tier + (simple ? " · regional" : ""));
         }
 
         // One cached, progressively revealed draw per regional side. All five sections reuse the actual metre layout.
-        internal static Mesh FortSideMesh(string family, bool village, int side)
+        internal static Mesh FortSideMesh(string family, bool village, int side, int tier = 1, int rebuilt = TownFortifications.SectionsPerSide)
         {
             var style = StyleOf(family);
-            var key = (style, village, village ? side : side % 2);
+            if (tier <= 1) { tier = 1; rebuilt = TownFortifications.SectionsPerSide; }
+            else if (rebuilt == 0) { tier--; rebuilt = TownFortifications.SectionsPerSide; }
+            var key = (style, village, village ? side : side % 2, tier, rebuilt);
             if (fortSides.TryGetValue(key, out var mesh) && mesh) return mesh;
             var layout = TownFortifications.For(village);
             var pieces = new CombineInstance[TownFortifications.SectionsPerSide];
@@ -68,7 +91,7 @@ namespace Orbis.Flat
                 var section = layout.Sections[side * pieces.Length + j];
                 float center = Vector2.Dot(section.Center - entry.Center, entry.Tangent);
                 pieces[j] = new CombineInstance {
-                    mesh = FortMesh(style, village, section.Gate ? FortPart.Gatehouse : FortPart.Curtain, section.Length, true),
+                    mesh = FortMesh(style, village, section.Gate ? FortPart.Gatehouse : FortPart.Curtain, section.Length, true, j < rebuilt ? tier : tier - 1),
                     transform = Matrix4x4.Translate(Vector3.right * center)
                 };
             }
@@ -83,118 +106,332 @@ namespace Orbis.Flat
             return fortSides[key] = mesh;
         }
 
-        static void Curtain(Form a, Pigments p, float length, bool timber, bool village)
+        // Two leaves are a single shared regional draw once a gate reaches either stop.
+        internal static Mesh RegionalGateDoors(string family, bool village, int tier, bool open)
         {
-            float height = village ? 1.7f : 2.15f;
-            if (timber)
+            var style = StyleOf(family);
+            var key = (style, village, tier, open);
+            if (fortDoors.TryGetValue(key, out var mesh) && mesh) return mesh;
+            var leaf = FortMesh(style, village, FortPart.Leaf, 0, true, tier);
+            var pair = new CombineInstance[2];
+            for (int i = 0; i < 2; i++)
             {
-                if (a.simple) a.Box(0, -.08f, 0, length, height, .55f, p.beam);
-                else
-                {
-                    int count = Mathf.CeilToInt(length / .37f);
-                    float step = length / count;
-                    for (int i = 0; i < count; i++)
-                    {
-                        float x = -length * .5f + (i + .5f) * step, top = height + (i % 3) * .085f;
-                        uint wood = Shade(p.beam, i % 4 * 5 - 5);
-                        a.Round(x, -.11f, 0, step * .58f, .24f, top, 1, wood, 6);
-                        a.Round(x, top - .11f, 0, step * .58f, .24f, .29f, .04f, Shade(wood, 13), 6);
-                    }
-                }
-                a.Box(0, .49f, .23f, length, .14f, .13f, Shade(p.beam, -12));
-                a.Box(0, height - .45f, .23f, length, .14f, .13f, Shade(p.beam, -12));
-                return;
+                FortLeafPose(family,tier,i==0,open?1:0,out var p,out var q);
+                pair[i] = new CombineInstance { mesh = leaf, transform = Matrix4x4.TRS(p,q,Vector3.one) };
             }
-            a.Box(0, -.18f, 0, length, .65f, TownFortifications.WallHalfDepth * 2, p.baseStone);
-            a.Box(0, .44f, 0, length, 1.58f, .57f, Shade(p.wall, -12));
-            a.Box(0, 1.95f, 0, length, .17f, .65f, p.baseStone);
-            int merlons = Mathf.Max(3, Mathf.RoundToInt(length / .91f));
-            float spacing = length / merlons;
-            for (int i = 0; i < merlons; i++)
-                a.Box(-length * .5f + spacing * (i + .5f), 2.10f, -.14f, spacing * .58f, .33f, .39f, p.wall);
-            if (a.simple) return;
-            for (int course = 0; course < 3; course++)
-                a.Box(0, .52f + course * .43f, -.287f, length, .032f, .012f, Shade(p.wall, -26));
+            mesh = new Mesh { name = style + " gate leaves " + tier + (open ? " open" : " shut"), hideFlags = HideFlags.DontSave };
+            mesh.CombineMeshes(pair, true, true, false);
+            return fortDoors[key] = mesh;
         }
 
-        static void Gatehouse(Form a, Pigments p, CultureStyle style, bool timber, bool village)
+        static GateMechanism Mechanism(CultureStyle style, int tier)
         {
-            const float portal = TownFortifications.PortalHalf, outer = TownFortifications.GateHalf;
-            float width = outer - portal, pier = (outer + portal) * .5f;
-            bool tiled = style is CultureStyle.Huaxia or CultureStyle.Japan or CultureStyle.Manzhou or CultureStyle.Shanhai;
-            float spring = village ? 1.75f : 2.08f;
-            for (int sign = -1; sign <= 1; sign += 2)
+            if (tier < 2) return GateMechanism.Swing;
+            if (style is CultureStyle.Corporate or CultureStyle.Aosong or CultureStyle.China) return GateMechanism.Slide;
+            if (style is CultureStyle.Western or CultureStyle.Frankish or CultureStyle.Emperor ||
+                tier == 3 && style is CultureStyle.Roma or CultureStyle.Persepolis) return GateMechanism.Lift;
+            return GateMechanism.Swing;
+        }
+
+        internal static void FortLeafPose(string family, int tier, bool left, float opening, out Vector3 position, out Quaternion rotation)
+        {
+            const float half = TownFortifications.PortalHalf;
+            float side = left ? -1 : 1, angle = left ? 0 : 180;
+            position = Vector3.right * (side * half);
+            switch (Mechanism(StyleOf(family), tier))
             {
-                float x = sign * pier;
-                a.Box(x, -.13f, 0, width, .48f, .66f, p.baseStone);
-                a.Box(x, .30f, 0, width - .07f, timber ? spring + .20f : 2.55f, .73f, timber ? p.beam : p.wall);
-                if (timber)
-                {
-                    a.Box(x, spring, 0, width, .20f, .86f, Shade(p.beam, -12));
-                    if (!a.simple) a.Beam(P(sign * (outer - .07f), .42f, -.38f),
-                        P(sign * (portal + .05f), spring, -.38f), .13f, .11f, p.trim);
-                }
-                else a.Box(x, 2.73f, 0, width + .12f, .18f, .91f, p.baseStone);
+                case GateMechanism.Slide: position.x += side * (half + .11f) * opening; break;
+                case GateMechanism.Lift: position.y += (2.60f + (tier-2) * .12f) * opening; break;
+                default: angle += side * 90 * opening; break;
             }
+            rotation = Quaternion.Euler(0, angle, 0);
+        }
+
+        static float WallHeight(bool village, int tier) => (village ? 1.46f : 1.76f) + .69f * (tier - 1);
+        static float GateSpring(bool village, int tier) => (village ? 2.55f : 2.67f) + .16f * (tier - 1);
+
+        static void Curtain(Form a, Pigments p, CultureStyle style, float length, bool timber, bool village, int tier)
+        {
+            float h = WallHeight(village, tier), d = village ? .54f : .62f;
+            // The base always fits the original walkability strip. Brackets and galleries project only at head height.
             if (timber)
             {
-                a.Box(0, spring + .34f, 0, 2 * outer + .12f, .30f, .44f, p.beam);
-                a.Box(0, spring + .61f, 0, 2 * outer + .30f, .13f, .64f, p.trim);
-                if (!a.simple) for (int sign = -1; sign <= 1; sign += 2)
-                    a.Beam(P(sign * (portal + .06f), spring - .12f, -.17f),
-                        P(sign * (portal - .43f), spring + .40f, -.17f), .15f, .13f, p.beam);
-            }
-            else if (tiled)
-            {
-                a.Box(0, 2.40f, 0, 2 * outer, .33f, .82f, p.beam);
-                a.Box(0, 2.70f, 0, 2 * outer + .20f, .14f, .94f, p.trim);
-                foreach (float x in new[] { -1.77f, -.64f, .64f, 1.77f })
-                    a.Box(x, 2.81f, 0, .15f, .64f, .58f, p.beam);
-                Roof(a, new RoofShape(0, 0, outer + .37f, .84f, 3.43f, .76f, .78f, .14f), p.roof, p.trim);
-            }
-            else if (style is CultureStyle.Aztec or CultureStyle.Xizang or CultureStyle.Egypt)
-            {
-                a.Box(0, 2.58f, 0, 2 * outer, .43f, .77f, p.wall);
-                a.Box(0, 2.98f, 0, 2 * outer + .14f, .19f, .91f, p.trim);
-                for (int sign = -1; sign <= 1; sign += 2)
-                    a.Box(sign * pier, 3.14f, 0, width - .10f, .34f, .73f, p.wall);
+                int count = Mathf.CeilToInt(length / (a.simple ? .55f : .35f));
+                float step = length / count;
+                for (int i = 0; i < count; i++)
+                {
+                    float x = -length * .5f + (i + .5f) * step, top = h + (i % 3) * .055f;
+                    uint wood = Shade(p.beam, i % 4 * 6 - 5);
+                    a.Round(x, -.12f, 0, step * .57f, d * .42f, top + .12f, 1, wood, a.simple ? 4 : 7);
+                    a.Round(x, top, 0, step * .57f, d * .42f, .24f, .04f, Shade(wood, 17), a.simple ? 4 : 7);
+                }
+                a.Box(0, .45f, .21f, length, .14f, .12f, Shade(p.beam, -12));
+                a.Box(0, h - .36f, .21f, length, .15f, .12f, Shade(p.beam, -12));
+                if (tier >= 2) a.Box(0, -.10f, 0, length, tier == 2 ? .55f : .94f, d, p.baseStone);
             }
             else
             {
-                // A masonry arch leaves the full width clear at head height.
-                int count = a.simple ? 6 : 12;
-                float cap = spring + .87f;
-                for (int i = 0; i < count; i++)
+                Taper(a, 0, -.14f, 0, length, d, h + .14f, length, d * .81f, Shade(p.wall, -9));
+                a.Box(0, -.12f, 0, length, .48f, d + .025f, p.baseStone);
+                if (!a.simple)
                 {
-                    float x0 = -portal + i * (2 * portal / count), x1 = -portal + (i + 1) * (2 * portal / count);
-                    float Arch(float x) => spring + .61f * Mathf.Sqrt(Mathf.Max(0, 1 - x * x / (portal * portal)));
-                    float y0 = Arch(x0), y1 = Arch(x1);
-                    uint stone = Shade(p.baseStone, i % 2 == 0 ? 5 : -3);
-                    for (int sign = -1; sign <= 1; sign += 2)
+                    int courses = 3 + tier, blocks = Mathf.Max(2, Mathf.RoundToInt(length / 1.14f));
+                    for (int j = 0; j < courses; j++)
                     {
-                        float z = sign * .37f;
-                        a.Quad(P(x0, y0, z), P(x1, y1, z), P(x1, cap, z), P(x0, cap, z), Vector3.forward * sign, stone);
+                        float y = .46f + (h - .54f) * j / courses;
+                        float front = -Mathf.Lerp(d * .5f, d * .405f, y / h);
+                        a.Box(0, y, front, length, .026f, .03f, Shade(p.wall, -29));
+                        for (int i = 0; i < blocks; i++)
+                            a.Box(-length * .5f + length * (i + .22f + .43f * (j & 1)) / blocks,
+                                y, front + .007f, .026f, (h - .54f) / courses, .032f, Shade(p.wall, -23));
                     }
-                    a.Quad(P(x0, y0, -.37f), P(x0, y0, .37f), P(x1, y1, .37f), P(x1, y1, -.37f), Vector3.down, stone);
                 }
-                a.Box(0, cap - .01f, 0, 2 * outer + .14f, .17f, .89f, p.baseStone);
-                for (int i = -2; i <= 2; i++) a.Box(i * .88f, cap + .15f, 0, .46f, .30f, .57f, p.wall);
+            }
+            a.Box(0, h - .08f, 0, length, .16f, d + .07f, timber ? p.beam : p.baseStone);
+            int bays = Mathf.Max(2, Mathf.RoundToInt(length / (tier == 1 ? 1.40f : 1.14f)));
+            float spacing = length / bays;
+            for (int i = 0; i < bays; i++)
+                Crown(a, style, p, -length * .5f + spacing * (i + .5f), h + .08f, spacing * .70f, tier);
+            if (tier < 2) return;
+            a.Box(0, h - .52f, .14f, length, .17f, .86f, timber ? p.beam : p.baseStone);
+            for (int i = 0; i < bays; i++)
+            {
+                float x = -length * .5f + (i + .5f) * spacing;
+                a.Beam(P(x, h - .88f, .21f), P(x, h - .49f, .52f), .14f, .13f, p.beam);
+            }
+            if (tier == 3)
+            {
+                float bastion = Mathf.Min(1.60f, length * .55f);
+                Taper(a, 0, h - .67f, 0, bastion * .66f, .62f, .46f, bastion, 1.04f, p.baseStone);
+                a.Box(0, h - .22f, 0, bastion, .56f, 1.04f, timber ? p.beam : p.wall);
+                for (int sign = -1; sign <= 1; sign += 2)
+                    Crown(a, style, p, sign * bastion * .31f, h + .34f, bastion * .38f, tier);
             }
         }
 
-        static void GateLeaf(Form a, Pigments p, bool village)
+        // Repeated parapets retain their relief and profile in the regional mesh.
+        static void Crown(Form a, CultureStyle s, Pigments p, float x, float y, float w, int tier)
+        {
+            float h = .28f + tier * .085f;
+            const float z = -.07f;
+            void Box(float dx, float dy, float width, float height, float depth, uint color) =>
+                a.Box(x + dx, y + dy, z, width, height, depth, color);
+            void Cone(float dx, float dy, float radius, float height, int sides, uint color) =>
+                a.Round(x + dx, y + dy, z, radius, radius, height, .04f, color, sides);
+            void Cap(float dy, float width, float height, float top, uint color) =>
+                Taper(a, x, y + dy, z, width, .38f, height, top, .23f, color);
+            void Horn(float sign, float rise, uint color) =>
+                a.Beam(P(x + sign * w * .11f, y + h * .54f, z), P(x + sign * w * .47f, y + rise, z), .082f, .10f, color);
+            switch (s)
+            {
+                case CultureStyle.Huaxia: Box(0, 0, w, h, .34f, p.wall); Box(0, h, w + .10f, .07f, .39f, p.baseStone); break;
+                case CultureStyle.Japan: Box(0, 0, w * .75f, h, .27f, p.wall); Cap(h, w + .18f, .17f, w * .78f, p.roof); break;
+                case CultureStyle.Manzhou: Box(0, 0, .14f, h + .15f, .18f, p.beam); Horn(-1, h, p.trim); Horn(1, h, p.trim); break;
+                case CultureStyle.Xizang: Cap(0, w, h, w * .69f, p.wall); Box(0, h - .09f, w * .78f, .12f, .30f, p.trim); Box(0, h + .02f, .065f, .25f, .055f, p.beam); break;
+                case CultureStyle.Shanhai: Cap(0, w * .70f, h * .7f, w * .32f, p.roof); Horn(-1, h + .23f, p.trim); Horn(1, h + .23f, p.trim); break;
+                case CultureStyle.China: Box(-w * .31f, 0, .15f, h, .27f, p.baseStone); Box(w * .31f, 0, .15f, h, .27f, p.baseStone); Box(0, h, w, .10f, .30f, p.trim); break;
+                case CultureStyle.Aosong: Box(0, h, w, .075f, .28f, p.beam); a.Beam(P(x-w*.42f,y,z),P(x+w*.42f,y+h,z),.075f,.12f,p.trim); break;
+                case CultureStyle.Youmu: Cone(-w*.20f,0,.10f,h+.23f,5,p.beam); Cone(w*.20f,0,.09f,h,5,p.beam); Box(0,h*.48f,w*.64f,.07f,.14f,p.trim); break;
+                case CultureStyle.WinterCamp: Box(0,0,w*.76f,h,.32f,p.beam); Cap(h,w+.13f,.22f,.04f,p.roof); break;
+                case CultureStyle.India: a.Round(x,y,z,w*.23f,.16f,h,.83f,p.wall,8); a.Round(x,y+h,z,w*.32f,.21f,.15f,.49f,p.roof,8); Cone(0,h+.15f,.05f,.18f,6,p.trim); break;
+                case CultureStyle.Arab: Box(0,0,w,h*.38f,.34f,p.wall); Box(0,h*.38f,w*.72f,h*.35f,.31f,p.wall); Cap(h*.72f,w*.51f,.24f,.04f,p.wall); break;
+                case CultureStyle.Kosher: Box(-w*.26f,0,w*.41f,h,.34f,p.baseStone); Box(w*.26f,0,w*.41f,h,.34f,p.baseStone); Box(0,h*.71f,w,.14f,.36f,p.wall); break;
+                case CultureStyle.Persepolis: Box(0,0,w*.38f,h*.62f,.32f,p.wall); Horn(-1,h+.08f,p.beam); Horn(1,h+.08f,p.beam); break;
+                case CultureStyle.Egypt: Cap(0,w*.64f,h,w,p.wall); Box(0,h,w+.08f,.085f,.42f,p.trim); break;
+                case CultureStyle.Swahili: a.Round(x,y,z,w*.30f,.17f,h,.65f,p.wall,8); Cone(0,h,w*.18f,.23f,8,p.wall); break;
+                case CultureStyle.Bantu: for(int j=-1;j<=1;j++) a.Round(x+j*w*.24f,y,z,.09f,.12f,h+.09f*(1-j*j),.68f,p.beam,5); break;
+                case CultureStyle.Zulu: a.Round(x,y,z,w*.32f,.09f,h*.55f,1.3f,p.trim,6); Cone(0,h*.55f,w*.35f,h*.58f,5,p.beam); break;
+                case CultureStyle.Ojibwe: Cap(0,w*.77f,h*.50f,w*.65f,p.wall); a.Beam(P(x-w*.34f,y+h*.35f,z),P(x,y+h+.09f,z),.11f,.14f,p.beam); Horn(1,h,p.beam); break;
+                case CultureStyle.Aztec: Box(0,0,w,h*.37f,.38f,p.wall); Box(-w*.14f,h*.36f,w*.7f,h*.39f,.34f,p.wall); Box(-w*.28f,h*.75f,w*.43f,h*.36f,.29f,p.trim); break;
+                case CultureStyle.Roma: Cap(0,w,h*.7f,w*.88f,p.wall); a.Round(x,y+h*.69f,z,w*.44f,.18f,.13f,.76f,p.roof,8); break;
+                case CultureStyle.Germanic: Box(0,0,w*.84f,h,.28f,p.wall); a.Beam(P(x-w*.4f,y,z-.15f),P(x+w*.4f,y+h,z-.15f),.087f,.062f,p.beam); break;
+                case CultureStyle.Viking: Box(0,0,.13f,h*.73f,.16f,p.beam); Horn(1,h+.19f,p.trim); Cone(w*.47f,h+.11f,.082f,.17f,5,p.trim); break;
+                case CultureStyle.Slavonic: a.Round(x,y,z,w*.26f,.16f,h,.87f,p.beam,6); Cap(h,w*.76f,.23f,w*.12f,p.roof); break;
+                case CultureStyle.Frankish: a.Round(x,y,z,w*.23f,.19f,h,.96f,p.wall,8); Cone(0,h,w*.34f,.30f,8,p.roof); break;
+                case CultureStyle.Western: Box(0,0,w*.85f,h,.34f,p.baseStone); Box(-w*.24f,h,w*.33f,.15f,.35f,p.wall); Box(w*.24f,h,w*.33f,.15f,.35f,p.wall); break;
+                case CultureStyle.Emperor: Cap(0,w*.89f,h*.67f,w*.35f,p.baseStone); Cone(0,h*.67f,w*.20f,h+.17f,4,p.trim); break;
+                case CultureStyle.ElfFancy: Horn(-1,h+.11f,p.roof); Horn(1,h+.28f,p.roof); Cap(0,w*.37f,h*.68f,w*.17f,p.beam); break;
+                case CultureStyle.Corporate: Box(0,0,w*.89f,.10f,.28f,p.beam); Box(w*.25f,.08f,.10f,h,.27f,p.baseStone); Box(0,h,w*.94f,.13f,.32f,p.trim); break;
+                default: Box(0,0,w*.74f,h,.30f,p.baseStone); break;
+            }
+        }
+
+        static void Gatehouse(Form a, Pigments p, CultureStyle s, bool timber, bool village, int tier)
+        {
+            const float portal = TownFortifications.PortalHalf, outer = TownFortifications.GateHalf;
+            float pier = (outer + portal) * .5f, width = outer - portal;
+            float spring = GateSpring(village,tier);
+            bool arch = !timber && s is CultureStyle.Roma or CultureStyle.Frankish or CultureStyle.Western or CultureStyle.India or
+                CultureStyle.Arab or CultureStyle.Kosher or CultureStyle.Persepolis or CultureStyle.Swahili or CultureStyle.Emperor;
+            float crown = spring + (arch ? .80f : .22f), deck = crown + .19f;
+            for (int sign = -1; sign <= 1; sign += 2)
+            {
+                float x = sign * pier;
+                Taper(a,x,-.12f,0,width,.66f,deck+.12f,width-.09f,.59f,timber?p.beam:p.wall);
+                a.Box(x,-.12f,0,width,.45f,.66f,p.baseStone);
+                a.Box(x,spring-.06f,0,width+.09f,.16f,.75f,p.trim);
+                if (tier >= 2)
+                {
+                    a.Beam(P(x,spring-.44f,-.28f),P(x,spring+.04f,-.54f),.18f,.17f,p.beam);
+                    a.Box(x,spring+.05f,0,width+.17f,.23f,1.04f,p.baseStone);
+                }
+            }
+            if (arch)
+            {
+                int count = a.simple ? 8 : 14;
+                float Arc(float x) => spring + .62f * Mathf.Sqrt(Mathf.Max(0,1-x*x/(portal*portal)));
+                for (int i = 0; i < count; i++)
+                {
+                    float x0=-portal+i*2*portal/count,x1=-portal+(i+1)*2*portal/count,y0=Arc(x0),y1=Arc(x1);
+                    uint stone=Shade(p.baseStone,(i%3)*6-5);
+                    for (int sign=-1;sign<=1;sign+=2)
+                    {
+                        float z=sign*.35f;
+                        a.Quad(P(x0,y0,z),P(x1,y1,z),P(x1,crown,z),P(x0,crown,z),Vector3.forward*sign,stone);
+                    }
+                    a.Quad(P(x0,y0,-.35f),P(x0,y0,.35f),P(x1,y1,.35f),P(x1,y1,-.35f),Vector3.down,stone);
+                }
+            }
+            else a.Box(0,spring,0,2*outer,.25f,.67f,p.beam);
+            a.Box(0,crown-.03f,0,2*outer+.17f,.23f,1.03f,p.beam);
+            float w = tier == 1 ? 2.35f : tier == 2 ? 3.95f : 2.86f;
+            float d = tier == 1 ? .98f : tier == 2 ? 1.29f : 1.49f;
+            var watch = new Bay(TownBuildingKind.Watchtower,0,deck,0,w,d,.53f + .31f*(tier-1));
+            if (s == CultureStyle.Huaxia)
+            {
+                Shell(a,watch,p,true);
+                Roof(a,new RoofShape(0,0,w*.58f+.12f,d*.58f+.13f,watch.Top,.58f,.75f,.17f),Slate,StoneCap);
+                if (tier == 3) Roof(a,new RoofShape(0,0,w*.44f,d*.43f,watch.Top+.51f,.54f,.77f,.11f),Slate,StoneCap);
+            }
+            else Pavilion(a,s,p,watch);
+            if (tier < 2) return;
+            for (int sign=-1;sign<=1;sign+=2)
+            {
+                float x=sign*pier;
+                a.Box(x,deck,0,.87f,.43f,1.0f,p.baseStone);
+                Crown(a,s,p,x,deck+.43f,.74f,tier);
+                if (tier < 3) continue;
+                Taper(a,x,deck+.38f,0,1.03f,1.14f,.85f,.83f,.88f,p.wall);
+                a.Box(x,deck+1.20f,0,1.09f,.15f,1.16f,p.beam);
+                Crown(a,s,p,x,deck+1.35f,.96f,3);
+                a.Box(x,deck+.68f,-.53f,.11f,.36f,.041f,Shade(p.beam,-29));
+            }
+            if (Mechanism(s,tier)==GateMechanism.Lift)
+            {
+                for(int sign=-1;sign<=1;sign+=2)
+                {
+                    a.Box(sign*(portal+.10f),.10f,-.10f,.115f,deck+1.34f,.16f,p.beam);
+                    a.Box(sign*portal*.52f,deck+.63f,-.36f,.048f,.73f,.05f,p.beam);
+                    a.Box(sign*portal*.52f,deck+1.26f,-.18f,.31f,.24f,.37f,p.trim);
+                }
+                a.Box(0,deck+1.27f,-.10f,2*portal+.33f,.18f,.23f,p.trim);
+            }
+            else if (Mechanism(s,tier)==GateMechanism.Slide)
+            {
+                a.Box(0,spring+.07f,-.37f,2*outer+.86f,.16f,.16f,p.baseStone);
+                for(int sign=-1;sign<=1;sign+=2)
+                {
+                    a.Box(sign*(outer-.21f),.37f,-.31f,.32f,spring-.41f,.13f,p.beam);
+                    a.Box(sign*(outer-.21f),spring-.17f,-.36f,.48f,.31f,.29f,p.trim);
+                }
+            }
+        }
+
+        static void GateLeaf(Form a, Pigments p, CultureStyle style, bool village, int tier)
         {
             const float width = TownFortifications.PortalHalf;
-            float height = village ? 1.55f : 1.93f;
-            // Back the plank joints with timber; the close face stays solid right through the centre seam.
-            a.Box(width * .5f, .04f, 0, width, height, .102f, Shade(p.beam, -19));
-            for (int i = 0; i < 5; i++)
-                a.Box(width * (i + .5f) / 5, .04f, 0, width / 5 - .009f, height, .12f, Shade(p.beam, (i % 3) * 5));
-            for (int face = -1; face <= 1; face += 2)
+            float height = GateSpring(village,tier) - .12f;
+            var mechanism = Mechanism(style,tier);
+            float solid = mechanism == GateMechanism.Lift ? 1.07f : height;
+            a.Box(width*.5f,.04f,0,width,solid,.102f,Shade(p.beam,-19));
+            int planks = a.simple ? 3 : 5 + tier;
+            for (int i=0;i<planks;i++)
             {
-                a.Box(width * .5f, .30f, face * .066f, width, .115f, .052f, p.trim);
-                a.Box(width * .5f, height - .24f, face * .066f, width, .115f, .052f, p.trim);
-                a.Beam(P(.12f, .38f, face * .066f), P(width - .12f, height - .16f, face * .066f), .10f, .045f, p.trim);
+                float plank = width/planks;
+                a.Box(plank*(i+.5f),.04f,0,mechanism==GateMechanism.Lift ? plank*.28f : plank-.008f,
+                    height,.12f,Shade(p.beam,(i%3)*6));
+            }
+            for (int face=-1;face<=1;face+=2)
+            {
+                float z=face*.071f;
+                a.Box(width*.5f,.28f,z,width,.115f,.049f,p.trim);
+                a.Box(width*.5f,height-.21f,z,width,.115f,.049f,p.trim);
+                if(mechanism==GateMechanism.Swing)
+                    a.Beam(P(.11f,.35f,z),P(width-.11f,height-.11f,z),.107f,.047f,p.trim);
+                if(tier>=2) a.Box(width*.5f,height*.55f,z,width,.09f,.064f,p.baseStone);
+                if(tier==3&&!a.simple) for(int i=0;i<4;i++)
+                    a.Box((i+.5f)*width/4,height*.55f-.02f,face*.107f,.055f,.13f,.032f,p.trim);
+            }
+            // Street-side fastenings stay within the timber's swept capsule.
+            // Their silhouette at hand height can be read when the gatehouse roof overhangs the leaves.
+            const float front = -.09f;
+            if (style is CultureStyle.Huaxia or CultureStyle.Shanhai or CultureStyle.Japan or CultureStyle.Manzhou)
+            {
+                int columns = a.simple ? 2 : 3 + tier, rows = a.simple ? 2 : 2 + tier;
+                for (int r=0;r<rows;r++)
+                for (int c=0;c<columns;c++)
+                    a.Box(width*(c+.5f)/columns,.19f+(height-.42f)*(r+.5f)/rows,front,
+                        style==CultureStyle.Japan?.11f:.058f,.059f,.038f,p.trim);
+                float cx = width*.78f, cy = height*.46f;
+                for(int i=0;i<8;i++)
+                {
+                    float angle=i*Mathf.PI*.25f, next=(i+1)*Mathf.PI*.25f;
+                    a.Beam(P(cx+.09f*Mathf.Cos(angle),cy+.11f*Mathf.Sin(angle),front-.018f),
+                        P(cx+.09f*Mathf.Cos(next),cy+.11f*Mathf.Sin(next),front-.018f),.028f,.025f,p.baseStone);
+                }
+            }
+            else if (style is CultureStyle.Arab or CultureStyle.Kosher or CultureStyle.India or CultureStyle.Persepolis or CultureStyle.Swahili)
+            {
+                float cx=width*.56f, y=height*.55f;
+                for(int sign=-1;sign<=1;sign+=2)
+                {
+                    a.Beam(P(cx+sign*width*.27f,y-.21f,front),P(cx+sign*width*.27f,y+.12f,front),.052f,.027f,p.trim);
+                    a.Beam(P(cx+sign*width*.27f,y+.12f,front),P(cx,y+.41f,front),.052f,.027f,p.trim);
+                }
+            }
+            else if (style is CultureStyle.Bantu or CultureStyle.Zulu or CultureStyle.Ojibwe or CultureStyle.Viking or CultureStyle.Youmu or CultureStyle.WinterCamp)
+            {
+                int ribs=a.simple?2:3+tier;
+                for(int i=0;i<ribs;i++)
+                {
+                    float x=width*(i+.5f)/ribs;
+                    a.Beam(P(x-.085f,.48f,front),P(x+.085f,height-.34f,front),.049f,.031f,p.trim);
+                }
+            }
+            else if (style is CultureStyle.Corporate or CultureStyle.China or CultureStyle.Aosong)
+            {
+                for(int i=0;i<2+tier;i++)
+                    a.Box(width*.52f,height*.46f+i*.095f,front,width*.55f,.044f,.038f,p.baseStone);
+            }
+            else if (tier>=2)
+            {
+                for(int sign=-1;sign<=1;sign+=2)
+                {
+                    a.Beam(P(width*.53f,.56f,front),P(width*(.53f+sign*.21f),height*.56f,front),.064f,.032f,p.trim);
+                    a.Beam(P(width*(.53f+sign*.21f),height*.56f,front),P(width*.53f,height-.34f,front),.064f,.032f,p.trim);
+                }
+            }
+        }
+
+        static void GateScaffold(Form a, bool village, int tier)
+        {
+            // Split the low staging across the piers. Only the high walkway spans the active road.
+            const float pier = TownFortifications.PortalHalf + .56f;
+            float top = GateSpring(village,tier) + .40f + (tier-1)*.27f;
+            a.Box(0,top,1.02f,2*pier+.52f,.12f,.50f,LightWood);
+            a.Box(0,top+.50f,1.23f,2*pier+.52f,.065f,.07f,Timber);
+            for (int sign=-1; sign<=1; sign+=2)
+            {
+                float x = sign*pier;
+                for (int edge=-1; edge<=1; edge+=2)
+                {
+                    float post = x+edge*.25f;
+                    a.Box(post,-.05f,.79f,.09f,top+.17f,.09f,Timber);
+                    a.Box(post,-.05f,1.24f,.09f,top+.63f,.09f,Timber);
+                    a.Beam(P(post,.18f,.79f),P(post,top-.12f,1.23f),.075f,.075f,LightWood);
+                }
+                a.Box(x,top*.48f,1.02f,.64f,.10f,.54f,LightWood);
+                for (int i=0;i<tier;i++) a.Box(x,i*.20f,1.79f,.47f,.20f,.36f,i%2==0?Stone:Earth);
             }
         }
 

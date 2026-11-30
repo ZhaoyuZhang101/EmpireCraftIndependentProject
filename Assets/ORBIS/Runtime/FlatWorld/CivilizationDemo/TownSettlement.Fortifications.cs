@@ -19,6 +19,31 @@ namespace Orbis.Flat
         internal float FortificationWork { get; private set; }
         internal byte ClosedGateMask { get; private set; }
         internal uint FortificationBlockMask { get; private set; }
+        internal int FortificationTargetTier { get; private set; }
+        internal float FortificationUpgradeWork { get; private set; }
+        internal int CompletedFortificationTier => FortificationWork < TownFortifications.TotalWork ? 0 :
+            FortificationUpgradeWork < TownFortifications.TierTwoWork ? 1 :
+            FortificationUpgradeWork < TownFortifications.AllUpgradeWork ? 2 : 3;
+        internal float FortificationSectionWork => FortificationTargetTier switch
+        {
+            1 => FortificationWork / TownFortifications.SecondsPerSection,
+            2 => FortificationUpgradeWork / (TownFortifications.TierTwoWork / TownFortifications.SectionCount),
+            3 => (FortificationUpgradeWork - TownFortifications.TierTwoWork) / (TownFortifications.TierThreeWork / TownFortifications.SectionCount),
+            _ => 0
+        };
+        internal float FortificationTierProgress => FortificationSectionWork / TownFortifications.SectionCount;
+        internal int FortificationSectionTier(int i)
+        {
+            if (TownFortifications.Progress(FortificationWork, i) < 1) return 0;
+            if (FortificationUpgradeWork < (i + 1) * (TownFortifications.TierTwoWork / TownFortifications.SectionCount)) return 1;
+            return FortificationUpgradeWork < TownFortifications.TierTwoWork + (i + 1) * (TownFortifications.TierThreeWork / TownFortifications.SectionCount) ? 2 : 3;
+        }
+        internal int FortificationBuildingSection => !FortificationsStarted || CompletedFortificationTier >= FortificationTargetTier ?
+            -1 : Mathf.Clamp(Mathf.FloorToInt(FortificationSectionWork), 0, TownFortifications.SectionCount - 1);
+        float[] gatePositions;
+        byte[] movingTiers;
+        byte movingGates;
+        double gateSampleTime;
         string checkedCampFamily;
         bool camp;
 
@@ -33,24 +58,72 @@ namespace Orbis.Flat
         {
             if (FortificationsStarted) return false;
             FortificationsStarted = true;
+            FortificationTargetTier = 1;
+            return true;
+        }
+
+        internal bool TryUpgradeFortifications()
+        {
+            if (!FortificationsStarted || CompletedFortificationTier != FortificationTargetTier || FortificationTargetTier >= TownFortifications.MaxTier) return false;
+            FortificationTargetTier++;
             return true;
         }
 
         internal void AdvanceFortifications(float daylightSeconds)
         {
-            if (!FMath.Finite(daylightSeconds) || daylightSeconds <= 0 || FortificationWork >= TownFortifications.TotalWork) return;
+            if (!FMath.Finite(daylightSeconds) || daylightSeconds <= 0) return;
             if (!FortificationsStarted)
             {
                 if (Village || Completed < 3 || CampFortifications(Site?.ArchitectureFamily)) return;
                 StartFortifications();
             }
-            FortificationWork = Mathf.Min(TownFortifications.TotalWork, FortificationWork + daylightSeconds);
-            UpdateFortificationTopology();
+            if (FortificationWork < TownFortifications.TotalWork)
+            {
+                FortificationWork = Mathf.Min(TownFortifications.TotalWork, FortificationWork + daylightSeconds);
+                UpdateFortificationTopology();
+            }
+            else if (FortificationTargetTier >= 2)
+            {
+                float limit = FortificationTargetTier == 2 ? TownFortifications.TierTwoWork : TownFortifications.AllUpgradeWork;
+                FortificationUpgradeWork = Mathf.Min(limit, FortificationUpgradeWork + daylightSeconds);
+            }
         }
 
         internal bool GateBuilt(int side) => (uint)side < TownFortifications.Sides &&
             TownFortifications.Progress(FortificationWork, TownFortifications.GateSection(side)) >= 1;
         internal bool GateClosed(int side) => (ClosedGateMask & (1 << side)) != 0;
+        internal bool GatePassable(int side) => (uint)side < TownFortifications.Sides && ((ClosedGateMask | movingGates) & (1 << side)) == 0;
+        internal int GatePresentationTier(int side) => (movingGates & (1 << side)) != 0 ? movingTiers[side] :
+            Mathf.Max(1,FortificationSectionTier(TownFortifications.GateSection(side)));
+        internal float GateOpening(int side)
+        {
+            float t = gatePositions == null ? GateClosed(side) ? 0 : 1 : gatePositions[side];
+            return t * t * (3 - 2 * t);
+        }
+
+        internal void SampleGateMotion()
+        {
+            if (movingGates == 0) return;
+            double now = Time.realtimeSinceStartupAsDouble;
+            AdvanceGateMotion((float)(now - gateSampleTime));
+            gateSampleTime = now;
+        }
+
+        internal void AdvanceGateMotion(float seconds)
+        {
+            if (movingGates == 0 || !(seconds > 0)) return;
+            byte before = movingGates;
+            for (int side = 0; side < TownFortifications.Sides; side++)
+            {
+                int bit = 1 << side;
+                if ((movingGates & bit) == 0) continue;
+                float target = GateClosed(side) ? 0 : 1;
+                if (target == 0 && DoorwayOccupied(side)) continue;
+                gatePositions[side] = Mathf.MoveTowards(gatePositions[side], target, seconds / TownFortifications.GateTravelSeconds);
+                if (gatePositions[side] == target) movingGates &= (byte)~bit;
+            }
+            if (before != movingGates) UpdateFortificationTopology();
+        }
 
         internal bool DoorwayOccupied(int side)
         {
@@ -59,6 +132,11 @@ namespace Orbis.Flat
             foreach (var person in People)
             {
                 var offset = person.Position - gate.Center;
+                if (person.GuardRole is TownGuardRole.Cavalry or TownGuardRole.Artillery)
+                {
+                    if (EquipmentInDoorway(person,offset,gate)) return true;
+                    continue;
+                }
                 float depth = Vector2.Dot(offset, gate.Inward);
                 if (depth >= -.30f && depth <= TownFortifications.PortalHalf + .18f &&
                     Mathf.Abs(Vector2.Dot(offset, gate.Tangent)) <= TownFortifications.PortalHalf + .18f) return true;
@@ -66,10 +144,45 @@ namespace Orbis.Flat
             return false;
         }
 
+        static bool EquipmentInDoorway(Resident person, Vector2 offset, TownFortifications.Section gate)
+        {
+            // Authored metre envelopes over every animation, relative to the same pivot and yaw as the resident renderer.
+            var footprint = person.GuardRole == TownGuardRole.Cavalry ?
+                Rect.MinMaxRect(-.405f,-1.005f,.405f,1.025f) : Rect.MinMaxRect(-.375f,-.415f,.855f,1.535f);
+            var forward = person.Facing.sqrMagnitude > .0001f ? person.Facing.normalized : Vector2.up;
+            var right = new Vector2(forward.y,-forward.x);
+            var body = footprint.size*.5f;
+            var center = offset + right*footprint.center.x + forward*footprint.center.y;
+            const float half = TownFortifications.PortalHalf, fittings = .13f;
+            var sweep = new Vector2(half+fittings,half*.5f+fittings);
+            var difference = center - gate.Inward*(half*.5f);
+            bool Overlap(Vector2 axis)
+            {
+                float equipment = body.x*Mathf.Abs(Vector2.Dot(right,axis)) + body.y*Mathf.Abs(Vector2.Dot(forward,axis));
+                float doors = sweep.x*Mathf.Abs(Vector2.Dot(gate.Tangent,axis)) + sweep.y*Mathf.Abs(Vector2.Dot(gate.Inward,axis));
+                return Mathf.Abs(Vector2.Dot(difference,axis)) <= equipment+doors;
+            }
+            return Overlap(gate.Tangent) && Overlap(gate.Inward) && Overlap(right) && Overlap(forward);
+        }
+
         internal bool SetGateClosed(int side, bool closed)
         {
             if (!GateBuilt(side) || GateClosed(side) == closed || closed && DoorwayOccupied(side)) return false;
             int bit = 1 << side;
+            if (navigation != null)
+            {
+                SampleGateMotion();
+                if (gatePositions == null)
+                {
+                    gatePositions = new float[TownFortifications.Sides];
+                    movingTiers = new byte[TownFortifications.Sides];
+                    for (int i = 0; i < gatePositions.Length; i++) gatePositions[i] = GateClosed(i) ? 0 : 1;
+                }
+                if ((movingGates & bit) == 0) movingTiers[side] = (byte)GatePresentationTier(side);
+                movingGates |= (byte)bit;
+                gateSampleTime = Time.realtimeSinceStartupAsDouble;
+            }
+            else if (gatePositions != null) gatePositions[side] = closed ? 0 : 1;
             ClosedGateMask = (byte)(closed ? ClosedGateMask | bit : ClosedGateMask & ~bit);
             UpdateFortificationTopology();
             return true;
@@ -90,7 +203,28 @@ namespace Orbis.Flat
             FortificationsStarted = started;
             FortificationWork = work;
             ClosedGateMask = closedGateMask;
+            FortificationTargetTier = started ? 1 : 0;
+            FortificationUpgradeWork = 0;
+            movingGates = 0; gatePositions = null; movingTiers = null;
             UpdateFortificationTopology();
+        }
+
+        internal static bool ValidFortificationTiers(bool started, float baseWork, int target, float upgradeWork)
+        {
+            if (!FMath.Finite(baseWork) || baseWork < 0 || baseWork > TownFortifications.TotalWork ||
+                !FMath.Finite(upgradeWork) || upgradeWork < 0) return false;
+            if (!started) return target == 0 && baseWork == 0 && upgradeWork == 0;
+            if (target == 1) return upgradeWork == 0;
+            if (baseWork != TownFortifications.TotalWork) return false;
+            return target == 2 ? upgradeWork <= TownFortifications.TierTwoWork :
+                target == 3 && upgradeWork >= TownFortifications.TierTwoWork && upgradeWork <= TownFortifications.AllUpgradeWork;
+        }
+
+        internal void RestoreFortificationTiers(int target, float upgradeWork)
+        {
+            if (!ValidFortificationTiers(FortificationsStarted, FortificationWork, target, upgradeWork)) return;
+            FortificationTargetTier = target;
+            FortificationUpgradeWork = upgradeWork;
         }
 
         internal void ResetFortifications() => RestoreFortifications(false, 0, 0);
@@ -100,8 +234,8 @@ namespace Orbis.Flat
         internal bool TryAttendFortification(Resident person, float dt)
         {
             if (person.Index != 0) return false;
-            int sectionIndex = Mathf.FloorToInt(FortificationWork / TownFortifications.SecondsPerSection);
-            if (!FortificationsStarted || sectionIndex >= TownFortifications.SectionCount || !person.Carrying.IsEmpty)
+            int sectionIndex = FortificationBuildingSection;
+            if (sectionIndex < 0 || !person.Carrying.IsEmpty)
             {
                 if (person.AttendingWall) ClearRoute(person);
                 person.WallSection = -1;
@@ -124,7 +258,13 @@ namespace Orbis.Flat
                 // Try both sides and both ends; some sections back onto an existing cottage.
                 int attempt = person.WallApproach++ % 6, along = attempt / 2;
                 float offset = along == 0 ? 0 : section.Length * (along == 1 ? .31f : -.31f);
-                var stance = section.Center + section.Tangent * offset + section.Inward * (attempt % 2 == 0 ? 1.78f : -1.05f);
+                float depth = attempt % 2 == 0 ? 1.78f : -1.05f;
+                if (section.Gate)
+                {
+                    offset = (attempt < 3 ? 1 : -1)*(TownFortifications.PortalHalf+.56f);
+                    depth = attempt%3 == 0 ? 1.78f : attempt%3 == 1 ? -1.05f : 2.20f;
+                }
+                var stance = section.Center + section.Tangent * offset + section.Inward * depth;
                 if (!navigation.TryFindLocal(this, person.Position, stance, out var path))
                 {
                     person.WallRetry = .32f;
@@ -144,7 +284,7 @@ namespace Orbis.Flat
 
         void UpdateFortificationTopology()
         {
-            uint next = TownFortifications.BlockMask(FortificationWork, ClosedGateMask);
+            uint next = TownFortifications.BlockMask(FortificationWork, ClosedGateMask, movingGates);
             if (next == FortificationBlockMask) return;
             FortificationBlockMask = next;
             if (navigation == null) return;

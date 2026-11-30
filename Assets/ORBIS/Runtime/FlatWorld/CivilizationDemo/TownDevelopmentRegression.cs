@@ -90,9 +90,63 @@ namespace Orbis.Flat
                 Check(recovered.People[5].Name == carrier.Name && recovered.People[5].Carrying.Wood == 7 &&
                     recovered.GateClosed(0), "Re-entering lost carried cargo or closed gate");
                 nav.UnbindTown(recovered);
+                CheckGuardRecords(nav);
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
             Debug.Log("Town development PASS | independent daylight construction, bounded A*, legacy crew and cargo, wall save round trip");
+        }
+
+        static void CheckGuardRecords(TownAstarNavigation nav)
+        {
+            var town = new TownSettlement("守门值班", Vector2.zero, false);
+            town.RestoreWork(LegacyTwo());
+            Check(town.LayoutPlan == 0 && town.Lots[1].Position.x == 7 &&
+                town.CompletedFortificationTier == 1 && town.GateClosed(1), "V2 lost its established street plan or closed gate");
+            nav.BindTown(town);
+            var person = town.People[0];
+            Check(person.Name == "旧城木匠" && person.GuardRole == TownGuardRole.Civilian, "V2 civilian migration");
+            Check(!town.AssignGuard(0, TownGuardRole.Artillery) && !town.AssignGuard(0, TownGuardRole.Cavalry),
+                "An unresearched arm was available");
+            Check(town.AssignGuard(0, TownGuardRole.Archer), "Cannot assign a resident to the watch");
+            Check(!person.NightShift && town.ChangeWatchShift(0) && person.NightShift, "Cannot change the new guard's shift");
+            Check(person.Trade == "木匠" && person.Carrying.Wood == 3 && person.Task == TownSettlement.Activity.Unload,
+                "Guard assignment lost the original trade or undelivered cargo");
+            Check(town.TryUpgradeFortifications(), "Cannot upgrade a migrated wall");
+            town.AdvanceDevelopment(49, 800);
+            var payload = town.CaptureWork();
+            nav.UnbindTown(town);
+            var loaded = new TownSettlement("已读", Vector2.zero, false);
+            loaded.RestoreWork(payload);
+            Check(loaded.CaptureWork().SequenceEqual(payload) && loaded.People.Length == 0 &&
+                loaded.FortificationTargetTier == 2 && loaded.CompletedFortificationTier == 1, "V3 guard and unfinished upgrade round trip");
+            foreach (int trim in new[] {1, 6, 13, payload.Length / 2})
+            {
+                loaded.RestoreWork(payload.Take(payload.Length - trim).ToArray());
+                Check(loaded.CaptureWork().SequenceEqual(payload), "Truncated V3 partially mutated the town");
+            }
+            nav.BindTown(loaded);
+            Check(loaded.People[0].GuardRole == TownGuardRole.Archer && loaded.People[0].NightShift && loaded.AssignGuard(0, TownGuardRole.Civilian) &&
+                loaded.People[0].Name == person.Name && loaded.People[0].Trade == person.Trade &&
+                loaded.People[0].Carrying.Wood == 3, "Retiring the guard replaced the citizen or its cargo");
+            nav.UnbindTown(loaded);
+        }
+
+        // Independent shipped V2 record: one named worker carrying lumber and a completed wall.
+        static byte[] LegacyTwo()
+        {
+            using var stream = new MemoryStream();
+            using var w = new BinaryWriter(stream);
+            w.Write(0x32574E54); w.Write(false); w.Write(true); w.Write(false); w.Write(20.5);
+            w.Write(1); w.Write(8);
+            for (int i = 0; i < 8; i++) w.Write(i == 0 ? 1f : 0f);
+            w.Write(3); for (int i = 0; i < 3; i++) w.Write(double.NaN);
+            w.Write(1); w.Write("旧城木匠"); w.Write("木匠"); w.Write(30); w.Write((byte)TownSettlement.Activity.Unload);
+            for (int k = 0; k < 5; k++) w.Write(0f);
+            for (int k = 0; k < 8; k++) w.Write(0);
+            w.Write(0f); w.Write(0f); w.Write(false);
+            w.Write(3); for (int k = 0; k < 4; k++) w.Write(0);
+            w.Write(true); w.Write(120f); w.Write((byte)2); w.Write(0d); w.Write(true);
+            return stream.ToArray();
         }
 
         // The shipped V1 payload did not write identities or wall state. Build it

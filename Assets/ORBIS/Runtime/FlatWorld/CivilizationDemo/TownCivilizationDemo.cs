@@ -112,7 +112,7 @@ namespace Orbis.Flat
                 visibleKeys.Add(site.Key);
                 if (!states.TryGetValue(site.Key, out var state))
                 {
-                    state = new TownSettlement(site.Name, Vector2.zero, Established(site), site.Village);
+                    state = new TownSettlement(site.Name, Vector2.zero, Established(site), site.Village, site.Key);
                     BindState(site, state, out _);
                     if (empire.Map.TownWork.TryGetValue(site.Key, out var saved)) state.RestoreWork(saved);
                     state.DevelopmentDay = host.CalendarDay;
@@ -406,7 +406,7 @@ namespace Orbis.Flat
                 detailed.Town.AdvanceTo(host.CalendarDay, paused ? 0 : rate);
                 RunWork(dt, advancing, sun);
             }
-            if (RegionVisible && focus != null) nav.SetTownFootprint(focus.Location, focus.Scale, TownDemoView.GroundLayout(focus.Village));
+            if (RegionVisible && focus != null) nav.SetTownFootprint(focus.Location, focus.Scale, TownDemoView.GroundLayout(focus.Village, states[focus.Key].LayoutPlan));
             else nav.SetTownFootprint(default, 0);
             Vector3 shadowDirection = TownArchitecture.BindMapLighting(nav, center, detailed != null);
             buildingShadows.Bind(nav.SurfaceMaterial);
@@ -435,6 +435,14 @@ namespace Orbis.Flat
         }
 
         internal void ClearSelection() { person = -1; showStore = false; hudIn = 0; }
+        internal void AssignGuard(TownGuardRole arm)
+        {
+            if (detailed != null && detailed.Town.AssignGuard(person, arm)) hudIn = 0;
+        }
+        internal void ChangeShift()
+        {
+            if (detailed != null && detailed.Town.ChangeWatchShift(person)) hudIn = 0;
+        }
         internal void ToggleWarehouse() { person = -1; showStore = !showStore; hudIn = 0; }
         internal void CycleRate() { FlushDevelopment(); rate = rate == 1 ? 3 : 1; hudIn = 0; }
         internal void TogglePause() { FlushDevelopment(); paused = !paused; hudIn = 0; }

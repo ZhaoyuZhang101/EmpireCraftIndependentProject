@@ -31,7 +31,8 @@ float TownStreetDistance(float2 metres)
 
 float3 TownStreetVerge(float3 nativeAlbedo, float3 radial, float pixelsPerTile, float water)
 {
-    if (_TownFootprint.w <= 0 || pixelsPerTile <= 96) return nativeAlbedo;
+    // Zoned streets draw their own shoulders at their actual surveyed positions.
+    if (_TownFootprint.w <= 0 || _TownGroundPlot.z <= 0 || pixelsPerTile <= 96) return nativeAlbedo;
     float3 up = _TownFootprint.xyz;
     float3 east = float3(up.z, 0, -up.x) * rsqrt(max(1e-12, dot(up.xz, up.xz)));
     float3 delta = (radial - up) * _TownFootprint.w;

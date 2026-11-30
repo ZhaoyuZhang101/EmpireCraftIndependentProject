@@ -31,7 +31,7 @@ namespace Orbis.Flat
         internal const int CropDays = 18;
         internal const float GatheringRadius = 42f;
         internal readonly bool Village;
-        internal readonly CropBed[] Beds;
+        internal CropBed[] Beds { get; private set; }
         internal WorldData WorkWorld { get; private set; }
         internal TownSite Site { get; private set; }
         internal int RealmId { get; private set; } = -1;
@@ -39,7 +39,7 @@ namespace Orbis.Flat
         internal double GameDay { get; private set; }
         internal bool IsNight { get; private set; }
         bool observedSun;
-        readonly int granaryIndex;
+        int granaryIndex;
 
         public void BindWorksite(WorldData world, TownSite site, int realmId, int cityId)
         {
@@ -50,9 +50,12 @@ namespace Orbis.Flat
 
         // The rack stands at the receiving side of the granary parcel, including
         // while its permanent building is under construction.
-        internal Vector2 WarehouseRack => Lots[granaryIndex].Position + new Vector2(1.65f, -3.54f);
+        // The unloading door and the rack flank the service lane. On a reflected city
+        // plan they change sides together so warehouse carts never block that lane.
+        float ReceivingSide => LayoutPlan == 2 && !Village ? -1f : 1f;
+        internal Vector2 WarehouseRack => Lots[granaryIndex].Position + new Vector2(ReceivingSide * 1.65f, -3.54f);
         internal Vector2 WarehouseDoor(int index) =>
-            Lots[granaryIndex].Position + new Vector2(-.52f - .10f * (index % 3), -3.35f);
+            Lots[granaryIndex].Position + new Vector2(ReceivingSide * (-.52f - .10f * (index % 3)), -3.35f);
         internal static Vector2 FieldDoor(CropBed bed) => bed.Position + new Vector2(0, -1.30f);
         internal int HomeLot(Resident person)
         {

@@ -7,6 +7,9 @@ namespace Orbis.Flat
     {
         internal const int Sides = 4, SectionsPerSide = 5, SectionCount = Sides * SectionsPerSide;
         internal const float SecondsPerSection = 6f, TotalWork = SectionCount * SecondsPerSection;
+        internal const int MaxTier = 3;
+        internal const float TierTwoWork = 180f, TierThreeWork = 240f, AllUpgradeWork = TierTwoWork + TierThreeWork;
+        internal const float GateTravelSeconds = .64f;
         internal const float GateHalf = 2.28f, PortalHalf = 1.44f, WallHalfDepth = .33f;
         const float ResidentRadius = .18f, SolidAt = .40f;
         internal static readonly string[] GateNames = { "南门", "东门", "北门", "西门" };
@@ -43,13 +46,14 @@ namespace Orbis.Flat
         }
 
         internal readonly Section[] Sections = new Section[SectionCount];
-        readonly Barrier[] barriers = new Barrier[SectionCount + 4 * Sides];
+        readonly Barrier[] barriers = new Barrier[SectionCount + 5 * Sides];
         readonly Vector2 inner, outer;
         internal readonly float SouthLane;
         internal static TownFortifications For(bool village) => village ? rural : urban;
         internal static int GateSection(int side) => side * SectionsPerSide + 2;
         internal static uint DoorBit(int side) => 1u << (SectionCount + side);
         static uint FoldedLeafBit(int side) => 1u << (SectionCount + Sides + side);
+        static uint SweepBit(int side) => 1u << (SectionCount + 2 * Sides + side);
         internal static float Progress(float work, int section) => Mathf.Clamp01(work / SecondsPerSection - section);
 
         TownFortifications(bool village)
@@ -88,6 +92,7 @@ namespace Orbis.Flat
                         barriers[barrier++] = new Barrier(section, -PortalHalf - .07f, -PortalHalf + .07f, 0, PortalHalf, FoldedLeafBit(side));
                         barriers[barrier++] = new Barrier(section, PortalHalf - .07f, PortalHalf + .07f, 0, PortalHalf, FoldedLeafBit(side));
                         barriers[barrier++] = new Barrier(section, -PortalHalf, PortalHalf, -.12f, .12f, DoorBit(side));
+                        barriers[barrier++] = new Barrier(section, -PortalHalf, PortalHalf, -.12f, PortalHalf, SweepBit(side));
                     }
                     else barriers[barrier++] = new Barrier(section, -length * .5f, length * .5f,
                         -curtainDepth, curtainDepth, 1u << i);
@@ -95,13 +100,17 @@ namespace Orbis.Flat
             }
         }
 
-        internal static uint BlockMask(float work, byte closed)
+        internal static uint BlockMask(float work, byte closed, byte moving = 0)
         {
             // One mask covers independently operable doorways and raised masonry, including overlapping corners.
             int solid = Mathf.Clamp(Mathf.FloorToInt(work / SecondsPerSection + 1 - SolidAt), 0, SectionCount);
-            uint result = ((1u << solid) - 1u) | ((uint)closed << SectionCount);
+            int barred = closed | moving;
+            uint result = ((1u << solid) - 1u) | ((uint)barred << SectionCount);
             for (int side = 0; side < Sides; side++)
-                if ((closed & (1 << side)) == 0 && Progress(work, GateSection(side)) >= 1) result |= FoldedLeafBit(side);
+            {
+                if ((barred & (1 << side)) != 0) result |= SweepBit(side);
+                else if (Progress(work, GateSection(side)) >= 1) result |= FoldedLeafBit(side);
+            }
             return result;
         }
 

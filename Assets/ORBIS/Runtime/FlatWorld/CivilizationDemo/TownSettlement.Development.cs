@@ -45,10 +45,11 @@ namespace Orbis.Flat
 
         internal void AdvanceTo(double day, int workRate)
         {
+            SampleGateMotion();
             double from = DevelopmentDay;
             DevelopmentDay = day;
             if (workRate <= 0 || double.IsNaN(from) || day <= from || Site == null) return;
-            if (Current == null && (FortificationWork >= TownFortifications.TotalWork ||
+            if (Current == null && (FortificationsStarted && CompletedFortificationTier == FortificationTargetTier ||
                 !FortificationsStarted && (Village || CampFortifications(Site.ArchitectureFamily)))) return;
             double lit = DaylightDays(from, day, Site.Location.Longitude, Site.Location.Latitude);
             AdvanceDevelopment(lit * FlatWorldApp.CalendarSecondsPerDay * workRate, Site.Population);
@@ -71,7 +72,7 @@ namespace Orbis.Flat
                 double slice = seconds;
                 if (lot != null)
                     slice = Math.Min(slice, Math.Ceiling((lot.Work - lot.Done) / (productivity * WorkQuantum)) * WorkQuantum);
-                AdvanceFortifications((float)Math.Min(slice, TownFortifications.TotalWork));
+                AdvanceFortifications((float)Math.Min(slice, TownFortifications.TotalWork + TownFortifications.AllUpgradeWork));
                 if (lot == null) return;
                 lot.Done = Math.Min(lot.Work, lot.Done + (float)slice * productivity);
                 if (lot.Done >= lot.Work)
