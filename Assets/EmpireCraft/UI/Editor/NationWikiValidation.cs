@@ -481,9 +481,7 @@ namespace EmpireCraft.EditorTools
                         var panel = Get<ArchiveWindow>(app, "hudWindow").Root.Q("ecImperialDomain");
                         var picker = Get<MapPicker>(panel, "picker");
                         beforeDomainHover = ReadRT(uiTarget);
-                        var (target, point) = MemberPoint(picker, secondMember.Id);
-                        using (var move = PointerMoveEvent.GetPooled(new Event { type = EventType.MouseMove, mousePosition = point }))
-                        { move.target = target; target.SendEvent(move); }
+                        HoverDomainAt(picker, secondMember.Id);
                         stage = 20; waitFrames = 3;
                         break;
                     }
@@ -494,6 +492,11 @@ namespace EmpireCraft.EditorTools
                         var panel = win.Root.Q("ecImperialDomain");
                         var picker = Get<MapPicker>(panel, "picker");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "13_imperial_hover.png"));
+                        var tip = picker.Root.Q(className: "ec-wmap-tip");
+                        Check(ShowsDomainName(tip, secondMember.Name) && tip.resolvedStyle.display != DisplayStyle.None &&
+                            tip.worldBound.width > 0 && picker.Root.worldBound.Contains(tip.worldBound.min) &&
+                            picker.Root.worldBound.Contains(tip.worldBound.max),
+                            "The on-map tooltip fits inside the map and names the newly hovered country");
                         VerifyRenderedHighlight(picker, beforeDomainHover);
                         UnityEngine.Object.DestroyImmediate(beforeDomainHover);
                         int oldMapRevision = picker.DataRevision, oldTerritoryRevision = core.TerritoryRevision;
@@ -974,6 +977,11 @@ namespace EmpireCraft.EditorTools
                 "Member states retain distinct realm colors");
             var star = picker.Root.Q<Label>("ecDomainCapital");
             Check(star != null && star.text == "★" && star.resolvedStyle.display != DisplayStyle.None, "The imperial capital star is visible");
+            var annotations = picker.Root.Q(className: "ec-mappick-labels");
+            Check(annotations.Query<Label>().ToList().All(l => l == star || l.resolvedStyle.display == DisplayStyle.None),
+                "The idle imperial map draws no permanent country nameplates");
+            var tip = picker.Root.Q(className: "ec-wmap-tip");
+            Check(tip != null && tip.resolvedStyle.display == DisplayStyle.None, "The country tooltip starts hidden");
             var outsider = heroRealm.World.LiveRealms.First(r => r.Alive && EmpireMembershipService.MapEmpire(r) != heroRealm.GetEmpire());
             Check(!picker.LookOf(outsider.Id).Clickable && panel.Q("ecDomainRealm_" + outsider.Id) == null,
                 "Independent countries stay outside the member roster and cannot open an entry");
@@ -995,20 +1003,27 @@ namespace EmpireCraft.EditorTools
             int index = Array.IndexOf(keys, firstMember.Id);
             Check(index >= 0, "The member has pickable territory in the rendered view");
             if (index < 0) return;
-            var (hit, point) = MemberPoint(picker, firstMember.Id);
+            int neighbor = keys.First(key => key >= 0 && !memberIds.Contains(key));
+            HoverDomainAt(picker, neighbor);
+            Check(ShowsDomainName(tip, heroRealm.World.Realms[neighbor].Name),
+                "A neighboring country's territory shows its name on hover");
+            HoverDomainAt(picker, -2);
+            Check(tip != null && tip.ClassListContains("ec-hidden"), "Water clears the country tooltip");
+            var (hit, point) = HoverDomainAt(picker, firstMember.Id);
             Check(hit != null && (hit == picker.Root || picker.Root.Contains(hit)), "The imperial map receives panel pointer events");
             if (hit == null) return;
-            using (var move = PointerMoveEvent.GetPooled(new Event { type = EventType.MouseMove, mousePosition = point }))
-            { move.target = hit; hit.SendEvent(move); }
+            Check(ShowsDomainName(tip, firstMember.Name), "Hovering a member shows its country name at the pointer");
             Check(row.ClassListContains("ec-domain-hover") && !other.ClassListContains("ec-domain-hover"), "Hover highlights only the pointed member");
             using (var down = PointerDownEvent.GetPooled(new Event { type = EventType.MouseDown, mousePosition = point, button = 0 }))
             { down.target = hit; hit.SendEvent(down); }
+            Check(tip != null && tip.ClassListContains("ec-hidden"), "Holding the map to pan hides the tooltip");
             using (var up = PointerUpEvent.GetPooled(new Event { type = EventType.MouseUp, mousePosition = point, button = 0 }))
             { up.target = hit; hit.SendEvent(up); }
             var detail = panel.Q("ecDomainDetails_" + firstMember.Id);
             Check(detail != null && detail.Query<Label>().ToList().Any(l => l.text.Contains(firstMember.Capital.Name)) &&
                 panel.Q("ecDomainDetails_" + secondMember.Id) == null, "Picking a member opens its own capital and ruler details below the map");
             using (var leave = PointerLeaveEvent.GetPooled()) { leave.target = picker.Root; picker.Root.SendEvent(leave); }
+            Check(tip != null && tip.ClassListContains("ec-hidden"), "Leaving the imperial map dismisses the country tooltip");
             Check(!row.ClassListContains("ec-domain-hover") && detail != null, "Leaving the map clears hover and keeps the expanded entry");
             window.Refresh();
             Check(window.Root.Q("ecImperialDomain") == panel && panel.Q("ecDomainDetails_" + firstMember.Id) != null,
@@ -1037,15 +1052,22 @@ namespace EmpireCraft.EditorTools
             finally { picker.Dispose(); }
         }
 
-        static (VisualElement, Vector2) MemberPoint(MapPicker picker, int id)
+        static bool ShowsDomainName(VisualElement tip, string name) =>
+            tip != null && !tip.ClassListContains("ec-hidden") && tip.Q<Label>(className: "ec-wmap-tip-name")?.text == name;
+
+        static (VisualElement, Vector2) HoverDomainAt(MapPicker picker, int id)
         {
             int i = Array.IndexOf(Get<int[]>(picker, "keys"), id);
             int w = picker.Texture.width, h = picker.Texture.height;
-            if (i < 0) throw new InvalidOperationException($"No rendered tile for member {id}.");
+            if (i < 0) throw new InvalidOperationException($"No rendered tile for map key {id}.");
             var image = picker.Root.Q(className: "ec-mappick-img");
             var point = image.LocalToWorld(new Vector2((i % w + .5f) / w * image.layout.width,
                 (h - 1 - i / w + .5f) / h * image.layout.height));
-            return (picker.Root.panel.Pick(point), point);
+            var hit = picker.Root.panel.Pick(point);
+            if (hit == null) return (null, point);
+            using (var move = PointerMoveEvent.GetPooled(new Event { type = EventType.MouseMove, mousePosition = point }))
+            { move.target = hit; hit.SendEvent(move); }
+            return (hit, point);
         }
 
         static void VerifyRenderedHighlight(MapPicker picker, Texture2D before)
@@ -1054,12 +1076,15 @@ namespace EmpireCraft.EditorTools
             var previous = before.GetPixels32();
             var current = after.GetPixels32();
             var box = picker.Root.Q(className: "ec-mappick-img").worldBound;
+            var tip = picker.Root.Q(className: "ec-wmap-tip");
             var keys = Get<int[]>(picker, "keys");
             int w = picker.Texture.width, h = picker.Texture.height;
             int inside = 0, brighter = 0, outside = 0, changed = 0;
             for (int y = Mathf.CeilToInt(box.yMin + 1); y < box.yMax - 1; y++)
             for (int x = Mathf.CeilToInt(box.xMin + 1); x < box.xMax - 1; x++)
             {
+                // The floating label legitimately covers some territory. Compare the exposed map pixels.
+                if (tip != null && tip.worldBound.Contains(new Vector2(x + .5f, y + .5f))) continue;
                 int px = Mathf.FloorToInt((x + .5f - box.xMin) / box.width * w);
                 int py = h - 1 - Mathf.FloorToInt((y + .5f - box.yMin) / box.height * h);
                 int k = py * w + px, id = keys[k];

@@ -21,9 +21,9 @@ namespace EmpireCraft.UI
         public Action<string> OnHoverInfo;
         public bool HasHover => tooltipKey >= 0;
 
-        readonly VisualElement canvas, starMarker, tooltipBox, zoomHint;
+        readonly VisualElement canvas, starMarker, zoomHint;
         readonly MapGestureRedraw gestureRedraw;
-        readonly Label tooltipName, tooltipRole;
+        readonly MapHoverTooltip tooltip;
         readonly int texW, texH, worldW, worldH;
         readonly bool interactivePanZoom, tightFraming;
         readonly Texture2D texture;
@@ -129,19 +129,8 @@ namespace EmpireCraft.UI
                 Root.Add(zoomHint);
             }
 
-            tooltipBox = new VisualElement { pickingMode = PickingMode.Ignore };
-            tooltipBox.AddToClassList("ec-wmap-tip");
-            tooltipBox.AddToClassList("ec-hidden");
-            tooltipName = Hud.Text("", "ec-wmap-tip-name");
-            tooltipRole = Hud.Text("", "ec-wmap-tip-role");
-            tooltipBox.Add(tooltipName);
-            tooltipBox.Add(tooltipRole);
-            Root.Add(tooltipBox);
-            tooltipBox.RegisterCallback<GeometryChangedEvent>(e =>
-            {
-                if (tooltipKey >= 0 && pointerOnPanel.HasValue && e.newRect.size != e.oldRect.size)
-                    PositionTooltip(Root.WorldToLocal(pointerOnPanel.Value));
-            });
+            tooltip = new MapHoverTooltip(includeRelation: true);
+            Root.Add(tooltip);
 
             Root.RegisterCallback<PointerDownEvent>(OnPointerDown);
             Root.RegisterCallback<PointerMoveEvent>(OnPointerMove);
@@ -684,30 +673,16 @@ namespace EmpireCraft.UI
                 tooltipKey = key;
                 tooltipSnapshot = activeSnap;
                 tooltipTraditional = traditional;
-                tooltipName.text = ChineseScript.Format(entry.NameAtTime, traditional);
-                tooltipRole.text = ChineseScript.Format(entry.SubRoleLabel + (entry.CityCount > 0 ? $" · {entry.CityCount} 省" : ""), traditional);
-                tooltipBox.RemoveFromClassList("ec-hidden");
+                string name = ChineseScript.Format(entry.NameAtTime, traditional);
+                string role = ChineseScript.Format(entry.SubRoleLabel + (entry.CityCount > 0 ? $" · {entry.CityCount} 省" : ""), traditional);
+                tooltip.Show(name, role);
                 if (OnHoverInfo != null)
                 {
                     string hint = entry.PolityId >= 0 ? ChineseScript.Format(" · 点击查阅词条", traditional) : "";
-                    OnHoverInfo($"{tooltipName.text}（{tooltipRole.text}）{hint}");
+                    OnHoverInfo($"{name}（{role}）{hint}");
                 }
             }
-            PositionTooltip(localPos);
-        }
-
-        void PositionTooltip(Vector2 localPos)
-        {
-            var r = Root.contentRect;
-            var size = tooltipBox.layout.size;
-            if (!(size.x > 0f && size.y > 0f)) return;
-            Vector2 cursor = localPos - r.min;
-            float x = cursor.x + 10f;
-            if (x + size.x > r.width - 2f) x = cursor.x - size.x - 10f;
-            float y = cursor.y - size.y - 4f;
-            if (y < 2f) y = cursor.y + 8f;
-            tooltipBox.style.left = Mathf.Clamp(x, 2f, Mathf.Max(2f, r.width - size.x - 2f));
-            tooltipBox.style.top = Mathf.Clamp(y, 2f, Mathf.Max(2f, r.height - size.y - 2f));
+            tooltip.PositionAt(pointerOnPanel.Value);
         }
 
         void HideTooltip()
@@ -715,7 +690,7 @@ namespace EmpireCraft.UI
             if (tooltipKey < 0) return;
             tooltipKey = -1;
             tooltipSnapshot = null;
-            tooltipBox.AddToClassList("ec-hidden");
+            tooltip.Hide();
             OnHoverInfo?.Invoke(null);
         }
 

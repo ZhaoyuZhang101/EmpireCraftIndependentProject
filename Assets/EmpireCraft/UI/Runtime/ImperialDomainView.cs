@@ -98,8 +98,8 @@ namespace EmpireCraft.UI
 
         MapPicker.Look LookOf(int id)
         {
-            if (!members.Contains(id)) return new MapPicker.Look { Fill = new Color32(173, 172, 158, 255) };
             var realm = World.Realms[id];
+            if (!members.Contains(id)) return new MapPicker.Look { Fill = new Color32(173, 172, 158, 255), Label = realm.Name };
             var capital = realm == Empire.CoreKingdom ? realm.Capital : null;
             return new MapPicker.Look
             {
@@ -114,14 +114,12 @@ namespace EmpireCraft.UI
             if (rows.TryGetValue(hovered, out var previous)) previous.RemoveFromClassList("ec-domain-hover");
             hovered = id;
             if (rows.TryGetValue(id, out var row)) row.AddToClassList("ec-domain-hover");
-            UpdateLegend();
         }
 
         void UpdateLegend()
         {
             var capital = Empire.CoreKingdom.Capital;
-            string selection = hovered >= 0 ? World.Realms[hovered].Name + " · " + Role(World.Realms[hovered]) : "点击境内国家可展开名册";
-            legend.text = $"红线为帝国疆界　★ 京师 · {(capital != null && capital.Alive ? capital.Name : "未定")}　　{selection}";
+            legend.text = $"红线为帝国疆界　★ 京师 · {(capital != null && capital.Alive ? capital.Name : "未定")}　　点击境内国家可展开名册";
         }
 
         void SelectRealm(int id, bool fromMap)

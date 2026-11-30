@@ -15,7 +15,7 @@ namespace EmpireCraft.UI
         {
             public Color32 Fill;
             public Edge Edge;
-            public string Label;            // name written on the map (null: none)
+            public string Label;            // country name (hover-only on the imperial map)
             public bool Clickable;
             public bool InDomain;
             public int CapitalTilePlusOne;  // 0: none, >0: tile + 1
@@ -54,6 +54,7 @@ namespace EmpireCraft.UI
         readonly MapGestureRedraw gestureRedraw;
         readonly Texture2D texture;
         MapRegionHighlight domainHighlight;
+        MapHoverTooltip domainTooltip;
         Label capitalStar;
         Vector2? pointerOnPanel;
         readonly Color32[] pixels;
@@ -163,6 +164,7 @@ namespace EmpireCraft.UI
                 pointerOnPanel = null;
                 if (!Root.HasPointerCapture(activePointer)) pressed = false;
                 domainHighlight?.SetKey(-1);
+                domainTooltip?.Hide();
                 Hover?.Invoke(-1);
             });
             Root.RegisterCallback<PointerCaptureOutEvent>(e => { if (e.pointerId == activePointer) pressed = false; });
@@ -174,12 +176,24 @@ namespace EmpireCraft.UI
             if (domainHighlight != null) return;
             domainHighlight = new MapRegionHighlight(keys, tw, th);
             image.Add(domainHighlight);
+            labels.Clear();
+            labelPool.Clear();
             capitalStar = Hud.Text("★", "ec-wmap-star-t");
             capitalStar.name = "ecDomainCapital";
             capitalStar.AddToClassList("ec-mappick-label");
             capitalStar.AddToClassList("ec-domain-star");
             capitalStar.pickingMode = PickingMode.Ignore;
+            capitalStar.style.display = DisplayStyle.None;
             labels.Add(capitalStar);
+            domainTooltip = new MapHoverTooltip();
+            Root.Add(domainTooltip);
+            Root.RegisterCallback<DetachFromPanelEvent>(e =>
+            {
+                if (e.target != Root) return;
+                pressed = false;
+                pointerOnPanel = null;
+                UpdateDomainHover();
+            });
             hasDrawn = false;
         }
 
@@ -487,8 +501,8 @@ namespace EmpireCraft.UI
                 }
             });
 
-            // Pass 3: Capital ring markers (◎) + debounced collision-free country nameplates.
-            PlaceCapitalsAndLabels();
+            if (drawDomain) PlaceDomainCapital();
+            else PlaceCapitalsAndLabels();
 
             texture.SetPixelData(pixels, 0);
             texture.Apply(false, false);
@@ -517,6 +531,21 @@ namespace EmpireCraft.UI
                     (y >= d && DomainOwns(keys[pixel - d * tw])) || (y + d < th && DomainOwns(keys[pixel + d * tw])))
                     return true;
             return false;
+        }
+
+        void PlaceDomainCapital()
+        {
+            foreach (int key in firstOwnedTile.Keys)
+            {
+                int tile = palettes[key].look.CapitalTilePlusOne - 1;
+                if (tile < 0 || tile >= worldKeySnap.Length || worldKeySnap[tile] != key) continue;
+                if (!TryOwnedTileAnchor(tile, key, out var anchor, projectSubpixel: true)) continue;
+                capitalStar.style.left = anchor.x;
+                capitalStar.style.top = displayH - anchor.y;
+                capitalStar.style.display = DisplayStyle.Flex;
+                return;
+            }
+            capitalStar.style.display = DisplayStyle.None;
         }
 
         void PlaceCapitalsAndLabels()
@@ -596,7 +625,6 @@ namespace EmpireCraft.UI
             int largestCount = 0;
             foreach (int count in counts.Values) largestCount = Mathf.Max(largestCount, count);
             markedCapitals.Clear();
-            if (capitalStar != null) capitalStar.style.display = DisplayStyle.None;
             foreach (var entry in firstOwnedTile)
             {
                 int key = entry.Key;
@@ -605,11 +633,11 @@ namespace EmpireCraft.UI
                 int cap = look.CapitalTilePlusOne - 1;
                 bool hasCapital = cap >= 0 && cap < worldKeySnap.Length && worldKeySnap[cap] == key;
                 bool prominent = look.Edge == Edge.Gold || (count >= 48 && count >= largestCount * 0.45f);
-                bool showCapital = hasCapital && (capitalStar != null || prominent || count <= 2);
+                bool showCapital = hasCapital && (prominent || count <= 2);
                 bool needsAnchor = count <= 1 && !string.IsNullOrEmpty(look.Label);
                 if (!showCapital && !needsAnchor) continue;
                 int tile = hasCapital ? cap : entry.Value;
-                if (!TryOwnedTileAnchor(tile, key, out var anchor, projectSubpixel: capitalStar != null && showCapital)) continue;
+                if (!TryOwnedTileAnchor(tile, key, out var anchor, projectSubpixel: false)) continue;
                 if (needsAnchor)
                 {
                     bestPole[key] = (anchor.x, anchor.y, 1, 0f);
@@ -618,13 +646,7 @@ namespace EmpireCraft.UI
                 if (showCapital)
                 {
                     markedCapitals[key] = anchor;
-                    if (capitalStar != null)
-                    {
-                        capitalStar.style.left = anchor.x;
-                        capitalStar.style.top = displayH - anchor.y;
-                        capitalStar.style.display = DisplayStyle.Flex;
-                    }
-                    else StampCapitalRing(anchor.x * superScale, anchor.y * superScale, prominent ? 1f : 0.6f);
+                    StampCapitalRing(anchor.x * superScale, anchor.y * superScale, prominent ? 1f : 0.6f);
                 }
             }
 
@@ -933,9 +955,16 @@ namespace EmpireCraft.UI
         {
             int id = !pressed && pointerOnPanel.HasValue && Root.panel != null
                 ? KeyUnder(Root.WorldToLocal(pointerOnPanel.Value)) : -1;
-            if (!DomainOwns(id)) id = -1;
-            domainHighlight.SetKey(id);
-            Hover?.Invoke(id);
+            string name = id >= 0 && id < palettes.Length ? palettes[id].look.Label : null;
+            if (string.IsNullOrEmpty(name)) domainTooltip.Hide();
+            else
+            {
+                domainTooltip.Show(name);
+                domainTooltip.PositionAt(pointerOnPanel.Value);
+            }
+            int member = DomainOwns(id) ? id : -1;
+            domainHighlight.SetKey(member);
+            Hover?.Invoke(member);
         }
 
         int KeyUnder(Vector2 local)
@@ -952,6 +981,7 @@ namespace EmpireCraft.UI
             gestureRedraw.Flush();
             pressed = true; dragged = false; pressAt = lastAt = e.localPosition;
             activePointer = e.pointerId;
+            if (domainHighlight != null) UpdateDomainHover();
             Root.CapturePointer(e.pointerId);
             e.StopPropagation();
         }
