@@ -21,8 +21,8 @@ namespace Orbis.Flat
 
         void SampleNightWatch(double day, float altitude)
         {
-            // A large calendar jump can skip the dawn that ends a manual night order.
-            if (day < GameDay || day - GameDay >= 1)
+            // Two night samples can straddle an entire local daylight window.
+            if (day < GameDay || altitude <= 0 && (nightGateOverrides != 0 || nightWatchFilled) && ElapsedDaylight(day))
             {
                 nightGateOverrides = 0;
                 nightWatchFilled = false;
@@ -57,6 +57,14 @@ namespace Orbis.Flat
                 if ((nightClosedGates & bit) != 0 && MoveGate(side, false))
                     nightClosedGates &= (byte)~bit;
             }
+        }
+
+        bool ElapsedDaylight(double day)
+        {
+            if (day <= GameDay) return false;
+            if (Site == null) return day - GameDay >= 1;
+            var site = Site.Location;
+            return DaylightDays(GameDay, day, site.Longitude, site.Latitude) > 0;
         }
 
         void TryFillNightWatch()
