@@ -118,6 +118,7 @@ namespace Orbis.Flat
                 var location = site.Offset(guard.GuardPost);
                 nav.BeginTownView(location, 3000, app.CalendarDay);
                 bool sawClimb = false, sawStrike = false;
+                int contactsBeforeAssault = view.HanContacts;
                 if (record) app.SetFieldSaveTestPause(false);
                 int attackFrames = record ? 192 : 80;
                 for (int frame = 0; frame < attackFrames; frame++)
@@ -136,7 +137,8 @@ namespace Orbis.Flat
                     if (record) { camera.Render(); Screenshot($"WallFilm/attack-{frame:D4}.png"); }
                 }
                 if (record) app.SetFieldSaveTestPause(true);
-                Require(sawClimb && sawStrike && !town.WallDrillActive && town.WallContactSide == side, "Missing real approach, climb or exchange");
+                Require(sawClimb && sawStrike && view.HanContacts > contactsBeforeAssault && !town.WallDrillActive && town.WallContactSide == side,
+                    "Missing real approach, climb or original HanRT contact at parapet");
                 camera.Render(); Screenshot("wall-defence.png");
                 Require(attacking.strength == 80, "Local combat charged the campaign a second casualty");
                 attacking.task = "retreat";

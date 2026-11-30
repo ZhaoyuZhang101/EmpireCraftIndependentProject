@@ -110,6 +110,12 @@ namespace Orbis.Flat
             var paths = layer.ResidentNavigation;
             var nav = app.Navigation;
             Report($"{Application.unityVersion} | {SystemInfo.graphicsDeviceType} {SystemInfo.graphicsDeviceName} | {SystemInfo.processorType} | 1280x720 | Earth {app.World.Width} | {site.Name} ({site.Family})");
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "-townBreach") >= 0)
+            {
+                var siege = CheckBreachBattle(app, layer, site);
+                while (siege.MoveNext()) yield return null;
+                yield break;
+            }
             Stage("advancing a never-visited city from the globe");
             Require(town.People.Length == 0 && paths.BoundTownCount == 0 && layer.DetailView == null, "Offscreen crew or A* graph exists at startup");
             float before = town.Current?.Done ?? 0;

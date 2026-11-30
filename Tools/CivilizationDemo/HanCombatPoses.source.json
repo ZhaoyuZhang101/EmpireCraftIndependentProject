@@ -1,0 +1,89 @@
+{
+  "source": "https://github.com/monpai-lover/han-mmo",
+  "commit": "c861f065207cbd66ce41b8a0e699ee62dc18769b",
+  "directory": "game/apps/web/src/han3d/",
+  "sourceGitBlobs": {
+    "core.js": "97f66f52b7a2304b41d35aff7047756cb7b9662b",
+    "body.js": "a4f86eb3cde34a5f9e459348fc8376d77d674e2d",
+    "daobing.js": "05ecd95dde726eb4573d57273a307c894713f0a3",
+    "classes.js": "26b8522678e27bb33931a9f1ea4b056adc90115d",
+    "character.js": "22933da9805a62af08ae4398c091bdc96982206a",
+    "palette.js": "8e688a4fca94d84c7f6b75a08c7df88f18b36c4b",
+    "cloth_fast.js": "550add34491e787ab6457ca94d26781456662ac6"
+  },
+  "clips": {
+    "atk1": {
+      "seconds": 0.933,
+      "samples": 57,
+      "loop": false
+    },
+    "atk2": {
+      "seconds": 0.68,
+      "samples": 42,
+      "loop": false
+    },
+    "atk3": {
+      "seconds": 0.8,
+      "samples": 49,
+      "loop": false
+    },
+    "atk4": {
+      "seconds": 0.85,
+      "samples": 52,
+      "loop": false
+    },
+    "atk5": {
+      "seconds": 1.15,
+      "samples": 70,
+      "loop": false
+    },
+    "dashAtk": {
+      "seconds": 0.7,
+      "samples": 43,
+      "loop": false
+    },
+    "spinAtk": {
+      "seconds": 0.75,
+      "samples": 46,
+      "loop": false
+    },
+    "hurt": {
+      "seconds": 0.5,
+      "samples": 31,
+      "loop": false
+    },
+    "guard": {
+      "seconds": 1.6,
+      "samples": 25,
+      "loop": true
+    },
+    "block": {
+      "seconds": 0.3,
+      "samples": 19,
+      "loop": false
+    },
+    "idleCombat": {
+      "seconds": 1.6,
+      "samples": 25,
+      "loop": true
+    },
+    "dodge": {
+      "seconds": 0.46,
+      "samples": 29,
+      "loop": false
+    },
+    "dodgeBack": {
+      "seconds": 0.42,
+      "samples": 27,
+      "loop": false
+    },
+    "death": {
+      "seconds": 1.17,
+      "samples": 72,
+      "loop": false
+    }
+  },
+  "defence": "guard uses the original held upper-body layer. block is the shield class clip. guardBreak starts hurt at 0.075 s.",
+  "models": 168,
+  "sha256": "6dd1773484ba02d1959e8b8fe6d83c6c48d5f39fa16b407425e54166f30e93fb"
+}

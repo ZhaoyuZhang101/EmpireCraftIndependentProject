@@ -14,6 +14,7 @@ namespace Orbis.Flat
         const float ResidentRadius = .18f, SolidAt = .40f;
         internal static readonly string[] GateNames = { "南门", "东门", "北门", "西门" };
         static readonly TownFortifications urban = new TownFortifications(false), rural = new TownFortifications(true);
+        static readonly uint curtainBits = CurtainBits();
 
         internal readonly struct Section
         {
@@ -32,9 +33,9 @@ namespace Orbis.Flat
         readonly struct Barrier
         {
             internal readonly Rect Bounds;
-            internal readonly uint Bit;
+            internal readonly ulong Bit;
 
-            internal Barrier(Section section, float left, float right, float front, float back, uint bit)
+            internal Barrier(Section section, float left, float right, float front, float back, ulong bit)
             {
                 var a = section.Center + section.Tangent * left + section.Inward * front;
                 var b = section.Center + section.Tangent * right + section.Inward * back;
@@ -46,7 +47,7 @@ namespace Orbis.Flat
         }
 
         internal readonly Section[] Sections = new Section[SectionCount];
-        readonly Barrier[] barriers = new Barrier[SectionCount + 5 * Sides];
+        readonly Barrier[] barriers = new Barrier[SectionCount + 5 * Sides + 2 * (SectionCount - Sides)];
         readonly Vector2 inner, outer;
         internal readonly float SouthLane;
         internal static TownFortifications For(bool village) => village ? rural : urban;
@@ -55,13 +56,36 @@ namespace Orbis.Flat
         static uint FoldedLeafBit(int side) => 1u << (SectionCount + Sides + side);
         static uint SweepBit(int side) => 1u << (SectionCount + 2 * Sides + side);
         internal static float Progress(float work, int section) => Mathf.Clamp01(work / SecondsPerSection - section);
+        internal static float CurtainHalfDepth(bool village) => village ? .28f : WallHalfDepth;
+        internal static float BreachEndWidth(float length) => Mathf.Min(.78f, length * .19f);
+        internal Vector2 BreachPoint(int section, float inwardOffset) =>
+            Sections[section].Center + Sections[section].Inward * inwardOffset;
+        internal float BreachClearHalfWidth(int section) =>
+            Sections[section].Length * .5f - BreachEndWidth(Sections[section].Length) - ResidentRadius;
+
+        static uint CurtainBits()
+        {
+            uint bits = (1u << SectionCount) - 1;
+            for (int side = 0; side < Sides; side++) bits &= ~(1u << GateSection(side));
+            return bits;
+        }
+
+        // Low bits select full curtains and gate components. High bits select only the two surviving ends.
+        internal static ulong TraversalMask(uint solid, uint breaches, float work = TotalWork) =>
+            breaches == 0 ? solid : solid | ((ulong)(breaches & curtainBits & RaisedSections(work)) << 32);
+
+        static uint RaisedSections(float work)
+        {
+            int count = Mathf.Clamp(Mathf.FloorToInt(work / SecondsPerSection + 1 - SolidAt), 0, SectionCount);
+            return (1u << count) - 1u;
+        }
 
         TownFortifications(bool village)
         {
             // The full foundation stays within the existing river/sea-surveyed rectangle.
             // A clear apron remains outside the ring, within the original A* grid on all four sides.
             var survey = EmpireCraft.Core.SettlementGround.PlotHalfExtents(village);
-            float inset = village ? .34f : .38f, curtainDepth = village ? .28f : WallHalfDepth;
+            float inset = village ? .34f : .38f, curtainDepth = CurtainHalfDepth(village);
             float east = (float)survey.East - inset, north = (float)survey.North - inset;
             outer = new Vector2(east, north) + Vector2.one * (WallHalfDepth + ResidentRadius);
             inner = new Vector2(east, north) - Vector2.one * (PortalHalf + ResidentRadius);
@@ -94,24 +118,29 @@ namespace Orbis.Flat
                         barriers[barrier++] = new Barrier(section, -PortalHalf, PortalHalf, -.12f, .12f, DoorBit(side));
                         barriers[barrier++] = new Barrier(section, -PortalHalf, PortalHalf, -.12f, PortalHalf, SweepBit(side));
                     }
-                    else barriers[barrier++] = new Barrier(section, -length * .5f, length * .5f,
-                        -curtainDepth, curtainDepth, 1u << i);
+                    else
+                    {
+                        float extent = length * .5f, end = BreachEndWidth(length);
+                        ulong remains = 1ul << (32 + i);
+                        barriers[barrier++] = new Barrier(section, -extent, extent, -curtainDepth, curtainDepth, 1u << i);
+                        barriers[barrier++] = new Barrier(section, -extent, -extent + end, -curtainDepth, curtainDepth, remains);
+                        barriers[barrier++] = new Barrier(section, extent - end, extent, -curtainDepth, curtainDepth, remains);
+                    }
                 }
             }
         }
 
-        internal static uint BlockMask(float work, byte closed, byte moving = 0)
+        internal static uint BlockMask(float work, byte closed, byte moving = 0, uint breaches = 0)
         {
             // One mask covers independently operable doorways and raised masonry, including overlapping corners.
-            int solid = Mathf.Clamp(Mathf.FloorToInt(work / SecondsPerSection + 1 - SolidAt), 0, SectionCount);
             int barred = closed | moving;
-            uint result = ((1u << solid) - 1u) | ((uint)barred << SectionCount);
+            uint result = RaisedSections(work) | ((uint)barred << SectionCount);
             for (int side = 0; side < Sides; side++)
             {
                 if ((barred & (1 << side)) != 0) result |= SweepBit(side);
                 else if (Progress(work, GateSection(side)) >= 1) result |= FoldedLeafBit(side);
             }
-            return result;
+            return result & ~(breaches & curtainBits);
         }
 
         internal bool ClearOfPerimeter(Rect footing)
@@ -120,14 +149,16 @@ namespace Orbis.Flat
             return true;
         }
 
-        internal uint Intersections(Vector2 a, Vector2 b, uint active)
+        internal uint Intersections(Vector2 a, Vector2 b, uint active) => (uint)Intersections(a, b, (ulong)active);
+
+        internal ulong Intersections(Vector2 a, Vector2 b, ulong active)
         {
             if (active == 0) return 0;
             var lo = Vector2.Min(a, b); var hi = Vector2.Max(a, b);
             if (lo.x > -inner.x && hi.x < inner.x && lo.y > -inner.y && hi.y < inner.y ||
                 lo.x > outer.x || hi.x < -outer.x || lo.y > outer.y || hi.y < -outer.y) return 0;
             var delta = b - a;
-            uint hits = 0;
+            ulong hits = 0;
             foreach (var barrier in barriers)
             {
                 if ((active & barrier.Bit) == 0 || (hits & barrier.Bit) != 0) continue;

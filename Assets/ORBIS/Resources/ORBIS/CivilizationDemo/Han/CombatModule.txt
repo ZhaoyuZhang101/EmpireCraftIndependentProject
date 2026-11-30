@@ -1,0 +1,2468 @@
+// Generated from monpai-lover/han-mmo @ c861f065207cbd66ce41b8a0e699ee62dc18769b with sync_han_combat.py.
+var window = globalThis;
+
+// game/apps/web/src/han3d/core.js
+// ============================================================================
+// HAN CORE — rig / animation / cloth, ported 1:1 from the Python engine.
+// Character space: x right, y forward, z up, metres, ground z = 0.
+// Pure math (no rendering) so it can be unit-tested in node.
+// ============================================================================
+const V = {
+  add: (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]],
+  sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]],
+  mul: (a, s) => [a[0] * s, a[1] * s, a[2] * s],
+  dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2],
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+  len: (a) => Math.hypot(a[0], a[1], a[2]),
+  norm: (a) => { const l = Math.max(Math.hypot(a[0], a[1], a[2]), 1e-9); return [a[0] / l, a[1] / l, a[2] / l]; },
+  lerp: (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t],
+};
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+const smoothstep = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+const lerp = (a, b, t) => a + (b - a) * t;
+const D2R = Math.PI / 180;
+
+// 3x3 matrices, row-major [[..],[..],[..]]
+const M = {
+  mul(A, B) {
+    const C = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++)
+      C[i][j] = A[i][0] * B[0][j] + A[i][1] * B[1][j] + A[i][2] * B[2][j];
+    return C;
+  },
+  vec: (A, v) => [A[0][0] * v[0] + A[0][1] * v[1] + A[0][2] * v[2],
+                  A[1][0] * v[0] + A[1][1] * v[1] + A[1][2] * v[2],
+                  A[2][0] * v[0] + A[2][1] * v[1] + A[2][2] * v[2]],
+  tvec: (A, v) => [A[0][0] * v[0] + A[1][0] * v[1] + A[2][0] * v[2],
+                   A[0][1] * v[0] + A[1][1] * v[1] + A[2][1] * v[2],
+                   A[0][2] * v[0] + A[1][2] * v[1] + A[2][2] * v[2]],
+  T: (A) => [[A[0][0], A[1][0], A[2][0]], [A[0][1], A[1][1], A[2][1]], [A[0][2], A[1][2], A[2][2]]],
+  cols: (x, y, z) => [[x[0], y[0], z[0]], [x[1], y[1], z[1]], [x[2], y[2], z[2]]],
+  I: () => [[1, 0, 0], [0, 1, 0], [0, 0, 1]],
+};
+function rx(d) { const r = d * D2R, c = Math.cos(r), s = Math.sin(r); return [[1, 0, 0], [0, c, -s], [0, s, c]]; }
+function ry(d) { const r = d * D2R, c = Math.cos(r), s = Math.sin(r); return [[c, 0, s], [0, 1, 0], [-s, 0, c]]; }
+function rz(d) { const r = d * D2R, c = Math.cos(r), s = Math.sin(r); return [[c, -s, 0], [s, c, 0], [0, 0, 1]]; }
+// yaw+ turn left, pitch+ lean forward, roll+ lean right
+function euler(y = 0, p = 0, r = 0) { return M.mul(M.mul(rz(y), rx(-p)), ry(r)); }
+
+class Frame {
+  constructor(o, R) { this.o = o; this.R = R || M.I(); }
+  p(l) { return V.add(this.o, M.vec(this.R, l)); }
+  v(d) { return M.vec(this.R, d); }
+  toLocal(p) { return M.tvec(this.R, V.sub(p, this.o)); }
+  lv(d) { return M.tvec(this.R, d); }
+}
+function frameFromAxis(o, zAxis, xHint) {
+  const z = V.norm(zAxis);
+  let x = V.sub(xHint, V.mul(z, V.dot(xHint, z)));
+  if (V.len(x) < 1e-6) {
+    const alt = Math.abs(z[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+    x = V.sub(alt, V.mul(z, V.dot(alt, z)));
+  }
+  x = V.norm(x);
+  const y = V.cross(z, x);
+  return new Frame(o, M.cols(x, y, z));
+}
+function twoBoneIK(a, target, l1, l2, pole) {
+  const d = V.sub(target, a);
+  let dist = V.len(d);
+  const dn = V.mul(d, 1 / Math.max(dist, 1e-9));
+  dist = clamp(dist, Math.abs(l1 - l2) + 1e-4, (l1 + l2) * 0.9995);
+  const ca = clamp((l1 * l1 + dist * dist - l2 * l2) / (2 * l1 * dist), -1, 1);
+  const sa = Math.sqrt(1 - ca * ca);
+  let pn = V.sub(pole, V.mul(dn, V.dot(pole, dn)));
+  if (V.len(pn) < 1e-6) pn = V.sub([0, 1, 0], V.mul(dn, dn[1]));
+  pn = V.norm(pn);
+  const mid = V.add(a, V.add(V.mul(dn, l1 * ca), V.mul(pn, l1 * sa)));
+  return [mid, V.add(a, V.mul(dn, dist))];
+}
+
+// ---------------------------------------------------------------- rig
+const P = { hip_w: 0.092, thigh: 0.45, shin: 0.43, ankle_h: 0.075, spine_base: 0.10, neck_z: 0.385,
+            sh_w: 0.175, sh_z: 0.345, upper: 0.285, fore: 0.255, head_c: [0, 0.012, 0.165] };
+const SHAPES = { root: 3, root_rot: 3, spine: 3, head: 3, fL: 3, fL_rot: 3, fR: 3, fR_rot: 3,
+  hL: 3, hL_dir: 3, hL_pole: 3, hL_edge: 3, hR: 3, hR_dir: 3, hR_pole: 3, hR_edge: 3, grip: 2,
+  hiltR: 2,      // [weight, insertion 0..1]  right hand on the sheathed hilt (draw / sheathe)
+  scabL: 1 };    // weight: left hand steadies the scabbard mouth
+const DIR_KEYS = new Set(["hL_dir", "hR_dir", "hL_pole", "hR_pole", "hL_edge", "hR_edge"]);
+const UPPER_KEYS = ["spine", "head", "hL", "hL_dir", "hL_pole", "hL_edge", "hR", "hR_dir", "hR_pole", "hR_edge",
+                    "grip", "hiltR", "scabL"];
+
+function neutral() {
+  const c = {};
+  for (const k in SHAPES) c[k] = new Array(SHAPES[k]).fill(0);
+  c.root = [0, 0, 0.93]; c.fL = [-0.11, 0, 0.075]; c.fR = [0.11, 0, 0.075];
+  c.hL = [-0.22, 0.02, -0.21]; c.hR = [0.22, 0.02, -0.21];
+  c.hL_dir = [0, 0.3, -1]; c.hR_dir = [0, 0.3, -1]; c.hL_pole = [-0.4, -1, 0]; c.hR_pole = [0.4, -1, 0];
+  c.hL_edge = [0, 1, 0]; c.hR_edge = [0, 1, 0]; c.grip = [1, 1];
+  return c;
+}
+const cloneC = (c) => { const o = {}; for (const k in c) o[k] = c[k].slice(); return o; };
+function merged(base, part) { const c = cloneC(base); for (const k in part) c[k] = part[k].slice(); return c; }
+function blendC(a, b, t, keys) {
+  const o = cloneC(a);
+  for (const k of (keys || Object.keys(a))) {
+    const x = a[k], y = b[k]; if (!x || !y) continue;
+    const r = x.map((v, i) => v + (y[i] - v) * t);
+    o[k] = DIR_KEYS.has(k) ? V.norm(r) : r;
+  }
+  return o;
+}
+
+// scabbard hangs from the left hip: mouth + axis (pointing into the scabbard), pelvis space
+const SCAB_MOUTH = [-0.205, 0.05, 0.035];
+const SCAB_AXIS = V.norm([-0.10, -0.60, -0.79]);
+const SCAB_LEN = 0.82;
+function sheathFrames(pel) {
+  const mouth = pel.p(SCAB_MOUTH), d = pel.v(SCAB_AXIS);
+  const up = pel.v([0, 0, 1]);
+  return { mouth, d, edge: V.norm(V.sub(up, V.mul(d, V.dot(up, d)))) };
+}
+
+function solve(c) {
+  const J = {}, F = {};
+  const pel = new Frame(c.root.slice(), euler(...c.root_rot));
+  F.pelvis = pel; J.pelvis = pel.o;
+  const s0 = pel.p([0, -0.005, P.spine_base]);
+  const [sy, sp, sr] = c.spine;
+  F.waist = new Frame(s0, M.mul(pel.R, euler(sy * 0.45, sp * 0.45, sr * 0.45)));
+  const chest = new Frame(s0, M.mul(pel.R, euler(sy, sp, sr)));
+  F.chest = chest;
+  const neck = chest.p([0, -0.012, P.neck_z]); J.neck = neck;
+  const head = new Frame(neck, M.mul(chest.R, euler(...c.head))); F.head = head; J.head = head.p(P.head_c);
+
+  // weapon sockets -> override hand targets (in chest space) by weight
+  const sh = sheathFrames(pel); F.sheath = sh;
+  const hand = { L: { p: c.hL, d: c.hL_dir, e: c.hL_edge }, R: { p: c.hR, d: c.hR_dir, e: c.hR_edge } };
+  const w = c.hiltR ? c.hiltR[0] : 0;
+  if (w > 1e-4) {
+    const ins = c.hiltR[1];
+    const hc = V.sub(sh.mouth, V.mul(sh.d, 0.095 + 0.80 * (1 - ins)));   // grip centre slides along the axis
+    const wrist = V.sub(hc, V.mul(sh.d, 0.05));
+    hand.R = { p: V.lerp(c.hR, chest.toLocal(wrist), w), d: V.norm(V.lerp(c.hR_dir, chest.lv(sh.d), w)),
+               e: V.norm(V.lerp(c.hR_edge, chest.lv(sh.edge), w)) };
+  }
+  const wl = c.scabL ? c.scabL[0] : 0;
+  if (wl > 1e-4) {
+    const grab = V.add(V.add(sh.mouth, V.mul(sh.d, 0.07)), pel.v([-0.035, 0.0, 0.0]));
+    const wrist = V.sub(grab, V.mul(V.norm(V.add(sh.d, pel.v([0, 0, -0.4]))), 0.05));
+    hand.L = { p: V.lerp(c.hL, chest.toLocal(wrist), wl), d: V.norm(V.lerp(c.hL_dir, chest.lv(V.norm(V.add(sh.d, pel.v([0.2, 0.3, -0.3])))), wl)),
+               e: V.norm(V.lerp(c.hL_edge, chest.lv(pel.v([1, 0, 0])), wl)) };
+  }
+  for (const [side, sg] of [["L", -1], ["R", 1]]) {
+    const hl = hand[side].p;
+    const lift = clamp((hl[2] - 0.25) / 0.35, 0, 1) * 0.045;
+    const fwd = clamp((hl[1] - 0.35) / 0.25, 0, 1) * 0.035;
+    const shp = chest.p([sg * P.sh_w, -0.015 + fwd, P.sh_z + lift]); J["sh" + side] = shp;
+    const target = chest.p(hl);
+    const pole = chest.v(V.norm(c["h" + side + "_pole"]));
+    const [elb, wri] = twoBoneIK(shp, target, P.upper, P.fore, pole);
+    J["elb" + side] = elb; J["wri" + side] = wri;
+    const fdir = V.norm(V.sub(wri, elb));
+    const wdir = chest.v(V.norm(hand[side].d));
+    const edge = chest.v(V.norm(hand[side].e));
+    const hc = V.add(wri, V.mul(V.norm(V.add(V.mul(fdir, 0.75), V.mul(wdir, 0.25))), 0.055));
+    J["hand" + side] = hc;
+    F["hand" + side] = frameFromAxis(hc, wdir, edge);
+    F["fore" + side] = frameFromAxis(elb, fdir, edge);
+  }
+  for (const [side, sg] of [["L", -1], ["R", 1]]) {
+    const hip = pel.p([sg * P.hip_w, 0, -0.02]); J["hip" + side] = hip;
+    const [yaw, pitch, toe] = c["f" + side + "_rot"];
+    let ff = new Frame(c["f" + side].slice(), M.mul(rz(yaw), rx(-pitch)));
+    const pole = V.add(ff.v([sg * 0.18, 1, 0]), pel.v([0, 0.6, 0]));
+    const [knee, ank] = twoBoneIK(hip, ff.o, P.thigh, P.shin, pole);
+    J["knee" + side] = knee; J["ank" + side] = ank;
+    if (V.len(V.sub(ank, ff.o)) > 1e-4) ff = new Frame(ank, ff.R);
+    F["foot" + side] = ff;
+    const ball = ff.p([0, 0.12, -0.062]); J["ball" + side] = ball;
+    const tf = new Frame(ball, M.mul(ff.R, rx(toe))); F["toe" + side] = tf;
+    J["toe" + side] = tf.p([0, 0.065, 0]);
+  }
+  return { j: J, fr: F, c };
+}
+
+const BALL = [0, 0.12, -0.07], HEEL = [0, -0.045, -0.07];
+const ankleFromBall = (g, yaw, pitch) => V.sub(g, M.vec(M.mul(rz(yaw), rx(-pitch)), BALL));
+const ankleFromHeel = (g, yaw, pitch) => V.sub(g, M.vec(M.mul(rz(yaw), rx(-pitch)), HEEL));
+// author hands in character axes; stored chest-relative (follows the torso power chain)
+const chestSpace = (rr, sp, v) => M.tvec(M.mul(euler(...rr), euler(...sp)), v);
+function handKey(rr, sp, side, o) {
+  const out = {};
+  for (const [k, v] of [["", o.pos], ["_dir", o.dir], ["_edge", o.edge], ["_pole", o.pole]])
+    if (v) out["h" + side + k] = chestSpace(rr, sp, v);
+  return out;
+}
+
+// ---------------------------------------------------------------- clips
+const EASE = { lin: (u) => u, in: (u) => u * u, out: (u) => 1 - (1 - u) ** 2, inout: (u) => u * u * (3 - 2 * u),
+  in3: (u) => u ** 3, out3: (u) => 1 - (1 - u) ** 3, snap: (u) => 1 - (1 - u) ** 4, whip: (u) => u ** 2.2, hold: () => 0 };
+function cr(p0, p1, p2, p3, u, t) {
+  const u2 = u * u, u3 = u2 * u;
+  return p1.map((_, i) => {
+    const m1 = (p2[i] - p0[i]) * t, m2 = (p3[i] - p1[i]) * t;
+    return (2 * u3 - 3 * u2 + 1) * p1[i] + (u3 - 2 * u2 + u) * m1 + (-2 * u3 + 3 * u2) * p2[i] + (u3 - u2) * m2;
+  });
+}
+class Clip {
+  constructor(keys, duration, { loop = false, base = null, tension = 0.5, events = {} } = {}) {
+    this.duration = duration; this.loop = loop; this.tension = tension; this.events = events;
+    let prev = base ? cloneC(base) : neutral();
+    this.keys = keys.map(([t, d, e]) => { const cur = merged(prev, d); prev = cur; return [t, cur, e || "inout"]; });
+    this.times = this.keys.map((k) => k[0]);
+  }
+  sample(t) {
+    const K = this.keys, n = K.length;
+    if (this.loop) t = ((t % this.duration) + this.duration) % this.duration;
+    t = clamp(t, K[0][0], K[n - 1][0]);
+    let i = 0; while (i < n - 2 && this.times[i + 1] <= t) i++;
+    const t0 = K[i][0], t1 = K[i + 1][0];
+    let u = t1 <= t0 ? 0 : (t - t0) / (t1 - t0);
+    u = EASE[K[i + 1][2]](clamp(u, 0, 1));
+    const at = (j) => this.loop ? (j >= n ? K[j % (n - 1)][1] : j >= 0 ? K[j][1] : K[n - 1 + j][1]) : K[clamp(j, 0, n - 1)][1];
+    const k0 = at(i - 1), k1 = at(i), k2 = at(i + 1), k3 = at(i + 2), out = {};
+    for (const key in k1) {
+      const v = cr(k0[key], k1[key], k2[key], k3[key], u, this.tension);
+      out[key] = DIR_KEYS.has(key) ? V.norm(v) : v;
+    }
+    return out;
+  }
+}
+
+// ---------------------------------------------------------------- gait
+class Gait {
+  constructor(o) {
+    Object.assign(this, { heel_strike: 14, toe_off: 28, run: false }, o);
+    this.stride = this.reach_front + this.reach_back;
+    this.speed = this.stride / (this.stance * this.period);
+  }
+  foot(p, side) {
+    const b = this.stance, yf = this.reach_front, yb = this.reach_back;
+    const x = side === "L" ? -this.width : this.width, yaw = side === "L" ? 5 : -5;
+    if (p < b) {
+      const u = p / b, y = yf - (yf + yb) * u;
+      if (u < 0.14) {
+        const k = smoothstep(u / 0.14), pitch = -this.heel_strike * (1 - k);
+        return [ankleFromHeel([x, y - 0.045, 0], yaw, pitch), [yaw, pitch, 0]];
+      }
+      const ls = this.run ? 0.45 : 0.62;
+      if (u < ls) return [[x, y, 0.075], [yaw, 0, 0]];
+      const k = (u - ls) / (1 - ls), pitch = this.toe_off * k ** 1.3;
+      return [ankleFromBall([x, y + 0.12, 0], yaw, pitch), [yaw, pitch, pitch]];
+    }
+    const v = (p - b) / (1 - b);
+    const [a0] = this.foot(b - 1e-6, side), [a1] = this.foot(0, side);
+    const y = lerp(a0[1], a1[1], smoothstep(v) * 0.85 + v * 0.15);
+    const arc = Math.sin(Math.PI * Math.min(1, v ** 0.75)) ** 1.1;
+    const z = lerp(a0[2], a1[2], v) + this.lift * arc;
+    const pitch = lerp(this.toe_off, -this.heel_strike, smoothstep(v * 1.1)) + 12 * Math.sin(Math.PI * v) * (1 - v);
+    const toe = this.toe_off * Math.max(0, 1 - v * 2.5);
+    return [[x, y, z], [yaw, pitch, toe]];
+  }
+  body(t) {
+    const c = neutral();
+    const [aL, rL] = this.foot(((t % 1) + 1) % 1, "L"), [aR, rR] = this.foot((((t + 0.5) % 1) + 1) % 1, "R");
+    c.fL = aL; c.fR = aR; c.fL_rot = rL; c.fR_rot = rR;
+    const w = 2 * Math.PI * t;
+    const bob = this.run ? -this.bob * Math.cos(2 * w - 2 * Math.PI * this.stance) : -this.bob * Math.cos(2 * w - 0.35);
+    c.root = [-this.sway * Math.sin(w + 0.3), 0, this.pelvis_z + bob];
+    c.root_rot = [-this.hip_yaw * Math.cos(w), this.lean, this.sway * 40 * Math.sin(w + 0.3) * 0.25];
+    c.spine = [this.hip_yaw * 1.55 * Math.cos(w), this.lean * 0.3 + 1.5 * Math.cos(2 * w), -this.sway * 40 * Math.sin(w + 0.3) * 0.3];
+    c.head = [-this.hip_yaw * 0.35 * Math.cos(w), -this.lean * 0.9, 0];
+    return c;
+  }
+}
+const walkGait = () => new Gait({ period: 1.0, stance: 0.6, reach_front: 0.34, reach_back: 0.38, lift: 0.085, width: 0.095,
+  pelvis_z: 0.905, bob: 0.016, sway: 0.022, hip_yaw: 7, lean: 3 });
+const runGait = () => new Gait({ period: 2 / 3, stance: 0.36, reach_front: 0.30, reach_back: 0.46, lift: 0.20, width: 0.07,
+  pelvis_z: 0.875, bob: 0.028, sway: 0.014, hip_yaw: 11, lean: 13, heel_strike: 8, toe_off: 40, run: true });
+
+// ---------------------------------------------------------------- cloth
+const GRAV = [0, 0, -9.81];
+function pushCaps(x, caps) {           // x: array of [x,y,z] (mutated)
+  for (const [a, b, r] of caps) {
+    const ab = V.sub(b, a), L2 = Math.max(V.dot(ab, ab), 1e-9);
+    for (let i = 0; i < x.length; i++) {
+      const p = x[i];
+      const t = clamp(V.dot(V.sub(p, a), ab) / L2, 0, 1);
+      const cp = V.add(a, V.mul(ab, t)), d = V.sub(p, cp), dist = V.len(d);
+      if (dist < r) { const n = V.mul(d, 1 / Math.max(dist, 1e-6)); x[i] = V.add(cp, V.mul(n, r)); }
+    }
+  }
+}
+function pushElls(x, ells) {
+  for (const [fr, rad] of ells) for (let i = 0; i < x.length; i++) {
+    const q = fr.toLocal(x[i]), s = [q[0] / rad[0], q[1] / rad[1], q[2] / rad[2]], n = V.len(s);
+    if (n < 1) { const k = 1 / Math.max(n, 1e-6); x[i] = fr.p([s[0] * k * rad[0], s[1] * k * rad[1], s[2] * k * rad[2]]); }
+  }
+}
+class Skirt {
+  constructor(rowsZ, radii, N = 26, centerY = 0, shapeK = [1, .10, .06, .045, .035, .03, .03], drag = 1.6, damping = 0.985) {
+    this.R = rowsZ.length; this.N = N; this.drag = drag; this.damping = damping;
+    this.rest = rowsZ.map((z, i) => Array.from({ length: N }, (_, j) => {
+      const ph = 2 * Math.PI * j / N; return [radii[i][0] * Math.sin(ph), radii[i][1] * Math.cos(ph) + centerY, z];
+    }));
+    this.k = rowsZ.map((_, i) => shapeK[Math.min(i, shapeK.length - 1)]);
+    this.vlen = []; for (let i = 0; i < this.R - 1; i++) this.vlen.push(this.rest[i].map((p, j) => V.len(V.sub(this.rest[i + 1][j], p))));
+    this.hlen = this.rest.map((row) => row.map((p, j) => V.len(V.sub(row[(j + 1) % N], p))));
+    this.x = null;
+  }
+  target(pose) { const fr = pose.fr.pelvis; return this.rest.map((row) => row.map((p) => fr.p(p))); }
+  reset(pose) { this.x = this.target(pose); this.xp = this.x.map((r) => r.map((p) => p.slice())); }
+  step(pose, dt, caps, ells, wind) {
+    const tgt = this.target(pose), x = this.x, xp = this.xp, R = this.R, N = this.N;
+    const xn = x.map((row, i) => row.map((p, j) => {
+      const vel = V.mul(V.sub(p, xp[i][j]), 1 / dt);
+      const acc = V.add(GRAV, V.mul(V.sub(wind, vel), this.drag));
+      let q = V.add(p, V.add(V.mul(vel, dt * this.damping), V.mul(acc, dt * dt)));
+      return V.add(q, V.mul(V.sub(tgt[i][j], q), this.k[i]));
+    }));
+    xn[0] = tgt[0];
+    for (let it = 0; it < 4; it++) {
+      for (let i = 0; i < R - 1; i++) for (let j = 0; j < N; j++) {
+        const d = V.sub(xn[i + 1][j], xn[i][j]), L = Math.max(V.len(d), 1e-9);
+        const corr = V.mul(d, 1 - this.vlen[i][j] / L);
+        if (i === 0) xn[i + 1][j] = V.sub(xn[i + 1][j], corr);
+        else { const h = V.mul(corr, 0.5); xn[i + 1][j] = V.sub(xn[i + 1][j], h); xn[i][j] = V.add(xn[i][j], h); }
+      }
+      for (let i = 1; i < R; i++) for (let j = 0; j < N; j++) {
+        const j2 = (j + 1) % N, d = V.sub(xn[i][j2], xn[i][j]), L = Math.max(V.len(d), 1e-9);
+        const over = Math.max(L - this.hlen[i][j] * 1.06, 0) / L;
+        if (over > 0) { const c = V.mul(d, over * 0.5); xn[i][j] = V.add(xn[i][j], c); xn[i][j2] = V.sub(xn[i][j2], c); }
+      }
+      for (let i = 1; i < R; i++) { pushCaps(xn[i], caps); pushElls(xn[i], ells); for (const p of xn[i]) p[2] = Math.max(p[2], 0.012); }
+      xn[0] = tgt[0];
+    }
+    this.xp = x; this.x = xn;
+  }
+}
+class Rope {
+  constructor(frame, anchor, n, seg, width, { drag = 2.2, damping = 0.98, restDir = [0, 0, -1], side = [1, 0, 0] } = {}) {
+    Object.assign(this, { frame, anchor, n, seg, width, drag, damping, restDir, side }); this.x = null;
+  }
+  anchorPt(pose) { const fr = this.frameOf(pose); return [fr.p(this.anchor), fr]; }
+  frameOf(pose) { return typeof this.frame === "function" ? this.frame(pose) : pose.fr[this.frame]; }
+  reset(pose) {
+    const [a, fr] = this.anchorPt(pose), d = fr.v(this.restDir);
+    this.x = Array.from({ length: this.n }, (_, i) => V.add(a, V.mul(d, i * this.seg))); this.xp = this.x.map((p) => p.slice());
+  }
+  step(pose, dt, caps, ells, wind) {
+    const [a] = this.anchorPt(pose), x = this.x, xp = this.xp;
+    const xn = x.map((p, i) => {
+      const vel = V.mul(V.sub(p, xp[i]), 1 / dt), acc = V.add(GRAV, V.mul(V.sub(wind, vel), this.drag));
+      return V.add(p, V.add(V.mul(vel, dt * this.damping), V.mul(acc, dt * dt)));
+    });
+    xn[0] = a;
+    for (let it = 0; it < 4; it++) {
+      for (let i = 1; i < this.n; i++) {
+        const d = V.sub(xn[i], xn[i - 1]), L = V.len(d);
+        if (L > 1e-9) {
+          const corr = V.mul(d, 1 - this.seg / L);
+          if (i === 1) xn[i] = V.sub(xn[i], corr); else { const h = V.mul(corr, 0.5); xn[i] = V.sub(xn[i], h); xn[i - 1] = V.add(xn[i - 1], h); }
+        }
+      }
+      xn[0] = a;
+      const rest = xn.slice(1); pushCaps(rest, caps); pushElls(rest, ells);
+      for (let i = 1; i < this.n; i++) { xn[i] = rest[i - 1]; xn[i][2] = Math.max(xn[i][2], 0.01); }
+    }
+    this.xp = x; this.x = xn;
+  }
+}
+function collisionShapes(pose) {
+  const J = pose.j, caps = [];
+  for (const s of "LR") { caps.push([J["hip" + s], J["knee" + s], 0.098], [J["knee" + s], J["ank" + s], 0.07], [J["ank" + s], J["toe" + s], 0.055]); }
+  const pel = pose.fr.pelvis;
+  return [caps, [[new Frame(pel.p([0, 0, 0.02]), pel.R), [0.165, 0.125, 0.12]]]];
+}
+const armCaps = (pose) => ["L", "R"].flatMap((s) => [[pose.j["sh" + s], pose.j["elb" + s], 0.06], [pose.j["elb" + s], pose.j["wri" + s], 0.055]]);
+
+const HAN = { V, M, clamp, smoothstep, lerp, rx, ry, rz, euler, Frame, frameFromAxis, twoBoneIK, P, neutral, cloneC,
+  merged, blendC, solve, handKey, chestSpace, Clip, EASE, Gait, walkGait, runGait, Skirt, Rope, collisionShapes, armCaps,
+  sheathFrames, SCAB_MOUTH, SCAB_AXIS, SCAB_LEN, UPPER_KEYS, DIR_KEYS };
+if (typeof module !== "undefined") module.exports = HAN;
+else window.HAN=HAN;
+
+
+// game/apps/web/src/han3d/cloth_fast.js
+// ============================================================================
+// Allocation-free Skirt / Rope. Same Verlet + constraint algorithm and the
+// same parameters as core.js (verified against the Python sprite engine);
+// only the data layout changed (typed arrays) so dozens of characters can
+// run cloth every frame. x[i][j] are Float64Array(3) views, so drawing code
+// is unchanged.
+// ============================================================================
+(function (root) {
+"use strict";
+const H = root.HAN || (typeof require !== "undefined" ? require("./core.js") : null);
+const G = -9.81;
+
+function views(buf, rows, cols) { const out = []; for (let i = 0; i < rows; i++) { const r = []; for (let j = 0; j < cols; j++) r.push(buf.subarray((i * cols + j) * 3, (i * cols + j) * 3 + 3)); out.push(r); } return out; }
+
+// capsules get a bounding-sphere early-out (exactly the same result, far fewer square roots)
+function prepCaps(caps) {
+  const out = new Float64Array(caps.length * 9);
+  for (let c = 0; c < caps.length; c++) { const a = caps[c][0], b = caps[c][1], r = caps[c][2], o = c * 9;
+    out[o] = a[0]; out[o + 1] = a[1]; out[o + 2] = a[2]; out[o + 3] = b[0] - a[0]; out[o + 4] = b[1] - a[1]; out[o + 5] = b[2] - a[2]; out[o + 6] = r;
+    const hl = 0.5 * Math.hypot(out[o + 3], out[o + 4], out[o + 5]) + r; out[o + 7] = hl * hl; out[o + 8] = caps[c][3] || 0; }
+  return out;
+}
+// side (cap slot 8): 0 = push out along the nearest normal (original behaviour)
+//   +1 = always leave on the side AWAY from the cloth's axis (legs: the robe can never end up between the legs)
+//   -1 = always leave on the side TOWARD the axis (hands, forearms, scabbard: they rest on the robe, never inside it)
+function collide(buf, from, to, capsP, ells, floorZ, ax) {
+  const nc = capsP.length / 9;
+  for (let q = from; q < to; q++) {
+    const o = q * 3; let px = buf[o], py = buf[o + 1], pz = buf[o + 2];
+    for (let c = 0; c < nc; c++) {
+      const k = c * 9, ax = capsP[k], ay = capsP[k + 1], az = capsP[k + 2], abx = capsP[k + 3], aby = capsP[k + 4], abz = capsP[k + 5], r = capsP[k + 6];
+      const mx = px - ax - abx * 0.5, my = py - ay - aby * 0.5, mz = pz - az - abz * 0.5;
+      if (mx * mx + my * my + mz * mz >= capsP[k + 7]) continue;
+      const L2 = Math.max(abx * abx + aby * aby + abz * abz, 1e-9);
+      let t = ((px - ax) * abx + (py - ay) * aby + (pz - az) * abz) / L2; t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const cx = ax + abx * t, cy = ay + aby * t, cz = az + abz * t, dx = px - cx, dy = py - cy, dz = pz - cz;
+      const d2 = dx * dx + dy * dy + dz * dz;
+      if (d2 < r * r) {
+        const d = Math.max(Math.sqrt(d2), 1e-6); let nx = dx / d, ny = dy / d, nz = dz / d; const side = capsP[k + 8];
+        if (side && ax) {                                    // radial direction from the cloth axis through the particle
+          let rx = px - ax[0], ry = py - ax[1], rz = pz - ax[2]; const h = rx * ax[3] + ry * ax[4] + rz * ax[5];
+          rx -= ax[3] * h; ry -= ax[4] * h; rz -= ax[5] * h; const rl = Math.hypot(rx, ry, rz);
+          if (rl > 1e-6) { rx /= rl; ry /= rl; rz /= rl; const dn = (nx * rx + ny * ry + nz * rz) * side;
+            if (dn < 0) { nx -= 2 * dn * side * rx; ny -= 2 * dn * side * ry; nz -= 2 * dn * side * rz; } }
+        }
+        px = cx + nx * r; py = cy + ny * r; pz = cz + nz * r;
+      }
+    }
+    for (let e = 0; e < ells.length; e++) {
+      const fr = ells[e][0], rad = ells[e][1], R = fr.R, O = fr.o;
+      const vx = px - O[0], vy = py - O[1], vz = pz - O[2];
+      const lx = (R[0][0] * vx + R[1][0] * vy + R[2][0] * vz) / rad[0], ly = (R[0][1] * vx + R[1][1] * vy + R[2][1] * vz) / rad[1], lz = (R[0][2] * vx + R[1][2] * vy + R[2][2] * vz) / rad[2];
+      const n2 = lx * lx + ly * ly + lz * lz;
+      if (n2 < 1) { const n = Math.sqrt(n2), kk = 1 / Math.max(n, 1e-6), sx = lx * kk * rad[0], sy = ly * kk * rad[1], sz = lz * kk * rad[2];
+        px = O[0] + R[0][0] * sx + R[0][1] * sy + R[0][2] * sz; py = O[1] + R[1][0] * sx + R[1][1] * sy + R[1][2] * sz; pz = O[2] + R[2][0] * sx + R[2][1] * sy + R[2][2] * sz; }
+    }
+    if (pz < floorZ) pz = floorZ;
+    buf[o] = px; buf[o + 1] = py; buf[o + 2] = pz;
+  }
+}
+
+// Leg hull: in every column direction u the cloth must lie outside the convex hull of the leg cross-sections
+// at that height (support function of the leg capsules, each sampled as 6 spheres so any leg orientation works).
+// Robust against the robe slipping *between* the legs, which nearest-surface pushes cannot prevent.
+const HG = { sph: new Float64Array(0), proj: new Float64Array(0) };
+function hullGrid(xn, R, N, dir, legs, pf, row0) {
+  if (!legs || !legs.length) return;
+  const O = pf.o, Rm = pf.R, zx = Rm[0][2], zy = Rm[1][2], zz = Rm[2][2], ns = legs.length * 6;
+  if (HG.sph.length < ns * 2) HG.sph = new Float64Array(ns * 2);
+  if (HG.proj.length < ns * N) HG.proj = new Float64Array(ns * N);
+  const sph = HG.sph, proj = HG.proj;
+  for (let c = 0, k = 0; c < legs.length; c++) { const a = legs[c][0], b = legs[c][1], r = legs[c][2];
+    for (let q = 0; q < 6; q++, k++) { const t = q / 5, cx = a[0] + (b[0] - a[0]) * t - O[0], cy = a[1] + (b[1] - a[1]) * t - O[1], cz = a[2] + (b[2] - a[2]) * t - O[2];
+      sph[k * 2] = cx * zx + cy * zy + cz * zz; sph[k * 2 + 1] = r;
+      for (let j = 0; j < N; j++) { const lx = dir[j * 2], ly = dir[j * 2 + 1];
+        proj[k * N + j] = cx * (Rm[0][0] * lx + Rm[0][1] * ly) + cy * (Rm[1][0] * lx + Rm[1][1] * ly) + cz * (Rm[2][0] * lx + Rm[2][1] * ly); } } }
+  for (let j = 0; j < N; j++) {
+    const lx = dir[j * 2], ly = dir[j * 2 + 1];
+    const ux = Rm[0][0] * lx + Rm[0][1] * ly, uy = Rm[1][0] * lx + Rm[1][1] * ly, uz = Rm[2][0] * lx + Rm[2][1] * ly;
+    for (let i = row0; i < R; i++) {
+      const o = (i * N + j) * 3, px = xn[o] - O[0], py = xn[o + 1] - O[1], pz = xn[o + 2] - O[2];
+      const cur = px * ux + py * uy + pz * uz, hp = px * zx + py * zy + pz * zz; let need = -1e9;
+      for (let k = 0; k < ns; k++) { const dz = hp - sph[k * 2], r = sph[k * 2 + 1]; if (dz * dz >= r * r) continue;
+        const sup = proj[k * N + j] + Math.sqrt(r * r - dz * dz); if (sup > need) need = sup; }
+      if (cur < need) { const kk = need - cur; xn[o] += ux * kk; xn[o + 1] += uy * kk; xn[o + 2] += uz * kk; }
+    }
+  }
+}
+
+class Skirt {
+  constructor(rowsZ, radii, N = 26, centerY = 0, shapeK = [1, .10, .06, .045, .035, .03, .03], drag = 1.6, damping = 0.985) {
+    this.R = rowsZ.length; this.N = N; this.drag = drag; this.damping = damping; const n = this.R * N;
+    this.rest = new Float64Array(n * 3);
+    for (let i = 0; i < this.R; i++) for (let j = 0; j < N; j++) { const ph = 2 * Math.PI * j / N, o = (i * N + j) * 3;
+      this.rest[o] = radii[i][0] * Math.sin(ph); this.rest[o + 1] = radii[i][1] * Math.cos(ph) + centerY; this.rest[o + 2] = rowsZ[i]; }
+    this.k = rowsZ.map((_, i) => shapeK[Math.min(i, shapeK.length - 1)]);
+    this.dir = new Float64Array(N * 2); for (let j = 0; j < N; j++) { const ph = 2 * Math.PI * j / N; this.dir[j * 2] = Math.sin(ph); this.dir[j * 2 + 1] = Math.cos(ph); }
+    const d = (a, b) => Math.hypot(this.rest[a * 3] - this.rest[b * 3], this.rest[a * 3 + 1] - this.rest[b * 3 + 1], this.rest[a * 3 + 2] - this.rest[b * 3 + 2]);
+    this.vlen = new Float64Array(n); this.hlen = new Float64Array(n);
+    for (let i = 0; i < this.R; i++) for (let j = 0; j < N; j++) { const a = i * N + j;
+      if (i < this.R - 1) this.vlen[a] = d(a, a + N); this.hlen[a] = d(a, i * N + (j + 1) % N); }
+    this.bufs = [new Float64Array(n * 3), new Float64Array(n * 3), new Float64Array(n * 3)]; this.tgt = new Float64Array(n * 3);
+    this.V = this.bufs.map((b) => views(b, this.R, N)); this.cur = 0; this.x = this.V[0]; this.floorZ = 0.012;
+  }
+  target(pose) { const f = pose.fr.pelvis, R = f.R, O = f.o, r = this.rest, t = this.tgt;
+    for (let q = 0; q < r.length; q += 3) { const x = r[q], y = r[q + 1], z = r[q + 2];
+      t[q] = O[0] + R[0][0] * x + R[0][1] * y + R[0][2] * z; t[q + 1] = O[1] + R[1][0] * x + R[1][1] * y + R[1][2] * z; t[q + 2] = O[2] + R[2][0] * x + R[2][1] * y + R[2][2] * z; }
+    return t; }
+  reset(pose) { const t = this.target(pose); for (const b of this.bufs) b.set(t); this.cur = 0; this.x = this.V[0]; }
+  // Leg hull: in every column direction u the robe must lie outside the convex hull of the leg cross-sections
+  // at that height (support function of the capsules). Robust against the robe slipping *between* the legs,
+  // which plain nearest-surface pushes cannot prevent when a leg swings through a coarse cloth ring.
+  hull(xn, legs, pf) { hullGrid(xn, this.R, this.N, this.dir, legs, pf, 1); }
+  step(pose, dt, caps, ells, wind, legs) {
+    const tgt = this.target(pose), x = this.bufs[this.cur], xp = this.bufs[(this.cur + 2) % 3], xn = this.bufs[(this.cur + 1) % 3];
+    const R = this.R, N = this.N, n = R * N, dr = this.drag, dm = this.damping, dt2 = dt * dt;
+    for (let i = 0; i < R; i++) { const k = this.k[i];
+      for (let j = 0; j < N; j++) { const o = (i * N + j) * 3;
+        for (let c = 0; c < 3; c++) { const vel = (x[o + c] - xp[o + c]) / dt, acc = (c === 2 ? G : 0) + (wind[c] - vel) * dr;
+          const q = x[o + c] + vel * dt * dm + acc * dt2; xn[o + c] = q + (tgt[o + c] - q) * k; } } }
+    for (let q = 0; q < N * 3; q++) xn[q] = tgt[q];
+    const cp = caps.prepped || prepCaps(caps), pf = pose.fr.pelvis, ax = [pf.o[0], pf.o[1], pf.o[2], pf.R[0][2], pf.R[1][2], pf.R[2][2]];
+    for (let it = 0; it < 4; it++) {
+      for (let i = 0; i < R - 1; i++) for (let j = 0; j < N; j++) {
+        const a = (i * N + j) * 3, b = a + N * 3; const dx = xn[b] - xn[a], dy = xn[b + 1] - xn[a + 1], dz = xn[b + 2] - xn[a + 2];
+        const L = Math.max(Math.hypot(dx, dy, dz), 1e-9), s = 1 - this.vlen[i * N + j] / L;
+        if (i === 0) { xn[b] -= dx * s; xn[b + 1] -= dy * s; xn[b + 2] -= dz * s; }
+        else { const h = 0.5 * s; xn[b] -= dx * h; xn[b + 1] -= dy * h; xn[b + 2] -= dz * h; xn[a] += dx * h; xn[a + 1] += dy * h; xn[a + 2] += dz * h; }
+      }
+      for (let i = 1; i < R; i++) for (let j = 0; j < N; j++) {
+        const a = (i * N + j) * 3, b = (i * N + (j + 1) % N) * 3; const dx = xn[b] - xn[a], dy = xn[b + 1] - xn[a + 1], dz = xn[b + 2] - xn[a + 2];
+        const L = Math.max(Math.hypot(dx, dy, dz), 1e-9), over = Math.max(L - this.hlen[i * N + j] * 1.06, 0) / L;
+        if (over > 0) { const h = over * 0.5; xn[a] += dx * h; xn[a + 1] += dy * h; xn[a + 2] += dz * h; xn[b] -= dx * h; xn[b + 1] -= dy * h; xn[b + 2] -= dz * h; }
+      }
+      if (it >= 2) this.hull(xn, legs, pf); collide(xn, N, n, cp, ells, this.floorZ, ax);
+      for (let q = 0; q < N * 3; q++) xn[q] = tgt[q];
+    }
+    this.cur = (this.cur + 1) % 3; this.x = this.V[this.cur];
+  }
+}
+
+class Rope {
+  constructor(frame, anchor, n, seg, width, { drag = 2.2, damping = 0.98, restDir = [0, 0, -1], side = [1, 0, 0] } = {}) {
+    Object.assign(this, { frame, anchor, n, seg, width, drag, damping, restDir, side });
+    this.bufs = [new Float64Array(n * 3), new Float64Array(n * 3), new Float64Array(n * 3)]; this.V = this.bufs.map((b) => views(b, 1, n)[0]); this.cur = 0; this.x = this.V[0]; this.floorZ = 0.01;
+  }
+  frameOf(pose) { return typeof this.frame === "function" ? this.frame(pose) : pose.fr[this.frame]; }
+  reset(pose) { const fr = this.frameOf(pose), a = fr.p(this.anchor), d = fr.v(this.restDir);
+    for (const b of this.bufs) for (let i = 0; i < this.n; i++) for (let c = 0; c < 3; c++) b[i * 3 + c] = a[c] + d[c] * i * this.seg;
+    this.cur = 0; this.x = this.V[0]; }
+  step(pose, dt, caps, ells, wind) {
+    const a = this.frameOf(pose).p(this.anchor), x = this.bufs[this.cur], xp = this.bufs[(this.cur + 2) % 3], xn = this.bufs[(this.cur + 1) % 3], n = this.n;
+    for (let q = 0; q < n * 3; q++) { const c = q % 3, vel = (x[q] - xp[q]) / dt, acc = (c === 2 ? G : 0) + (wind[c] - vel) * this.drag;
+      xn[q] = x[q] + vel * dt * this.damping + acc * dt * dt; }
+    xn[0] = a[0]; xn[1] = a[1]; xn[2] = a[2];
+    const cp = caps.prepped || prepCaps(caps);
+    for (let it = 0; it < 4; it++) {
+      for (let i = 1; i < n; i++) { const p = i * 3, o = p - 3, dx = xn[p] - xn[o], dy = xn[p + 1] - xn[o + 1], dz = xn[p + 2] - xn[o + 2], L = Math.hypot(dx, dy, dz);
+        if (L > 1e-9) { const s = 1 - this.seg / L;
+          if (i === 1) { xn[p] -= dx * s; xn[p + 1] -= dy * s; xn[p + 2] -= dz * s; }
+          else { const h = 0.5 * s; xn[p] -= dx * h; xn[p + 1] -= dy * h; xn[p + 2] -= dz * h; xn[o] += dx * h; xn[o + 1] += dy * h; xn[o + 2] += dz * h; } } }
+      xn[0] = a[0]; xn[1] = a[1]; xn[2] = a[2];
+      collide(xn, 1, n, cp, ells, this.floorZ);
+    }
+    this.cur = (this.cur + 1) % 3; this.x = this.V[this.cur];
+  }
+}
+const API = { Skirt, Rope, prepCaps, hullGrid, collide };
+if (typeof module !== "undefined" && module.exports) module.exports = API; else root.HanCloth = API;
+})(typeof window !== "undefined" ? window : globalThis);
+
+// game/apps/web/src/han3d/body.js
+// ============================================================================
+// BODY — the sprite engine's humanoid (humanoid.py) and 刀兵 props
+// (units/daobing.py) re-expressed as GPU draw lists. Same primitives, same
+// dimensions, same materials: analytic ellipsoids (now instanced spheres),
+// two-sided cloth triangles and 3D line decals. Only the old ellipsoid head
+// is gone — Han_Head_v1 (with the face system) is drawn in its place.
+// ============================================================================
+(function (root) {
+"use strict";
+const H = root.HAN || (typeof require !== "undefined" ? require("./core.js") : null);
+const { V, M, Frame, frameFromAxis, rz, clamp } = H;
+
+// render groups (inner-outline separation), as in humanoid.py
+const G = { GROUND: 0, HEAD: 1, TORSO: 2, ARM_L: 3, ARM_R: 4, LEG_L: 5, LEG_R: 6, SKIRT: 7, WEAPON: 8, RIBBON: 9, PROP: 10, SCENE: 11 };
+const SH = { FLAT: 0, LAMELLAR: 1, WRAPS: 2, CUFF: 3, BUN: 4 };
+
+class DrawList {
+  constructor(options={}) { this.ell = new Float32Array(32 * (options.compact?16:256)); this.nEll = 0; this.tri = new Float32Array(10 * 3 * (options.compact?64:1024)); this.nTri = 0;
+    this.line = new Float32Array(12 * (options.compact?64:512)); this.nLine = 0; this.blobs = []; }
+  clear() { this.nEll = 0; this.nTri = 0; this.nLine = 0; this.blobs.length = 0; }
+  mark() { return [this.nEll, this.nTri, this.nLine, this.blobs.length]; }
+  // Copy original records verbatim when a crowd pose is displayed across several render frames.
+  append(other) {
+    for(const [name,count,stride] of [['ell','nEll',32],['tri','nTri',30],['line','nLine',12]]){this._grow(name,(this[count]+other[count])*stride);this[name].set(other[name].subarray(0,other[count]*stride),this[count]*stride);this[count]+=other[count];}
+    for(const blob of other.blobs)this.blobs.push(blob.slice());
+  }
+  // uniform scale of everything emitted since `m` about point o (player body proportions)
+  scaleAbout(m, o, k) {
+    if (k === 1) return;
+    const sc = (a, i) => { for (let c = 0; c < 3; c++) a[i + c] = o[c] + (a[i + c] - o[c]) * k; };
+    for (let i = m[0]; i < this.nEll; i++) { const b = i * 32; sc(this.ell, b); sc(this.ell, b + 16); for (const q of [4, 5, 6, 8, 9, 10, 12, 13, 14]) this.ell[b + q] *= k; }
+    for (let i = m[1] * 3; i < this.nTri * 3; i++) sc(this.tri, i * 10);
+    for (let i = m[2]; i < this.nLine; i++) { sc(this.line, i * 12); sc(this.line, i * 12 + 4); }
+    for (let i = m[3]; i < this.blobs.length; i++) { const bl = this.blobs[i]; bl[0] = o[0] + (bl[0] - o[0]) * k; bl[1] = o[1] + (bl[1] - o[1]) * k; bl[2] *= k; }
+  }
+  // move everything emitted since `m` by d (per-character texel snapping)
+  translate(m, d) {
+    if (!d[0] && !d[1] && !d[2]) return;
+    for (let i = m[0]; i < this.nEll; i++) { const o = i * 32; for (let c = 0; c < 3; c++) { this.ell[o + c] += d[c]; this.ell[o + 16 + c] += d[c]; } }
+    for (let i = m[1] * 3; i < this.nTri * 3; i++) { const o = i * 10; for (let c = 0; c < 3; c++) this.tri[o + c] += d[c]; }
+    for (let i = m[2]; i < this.nLine; i++) { const o = i * 12; for (let c = 0; c < 3; c++) { this.line[o + c] += d[c]; this.line[o + 4 + c] += d[c]; } }
+    for (let i = m[3]; i < this.blobs.length; i++) { this.blobs[i][0] += d[0]; this.blobs[i][1] += d[1]; }
+  }
+  _grow(name, need) { if (this[name].length < need) { const a = new Float32Array(Math.max(need, this[name].length * 2)); a.set(this[name]); this[name] = a; } }
+  // c: centre, A: 3x3 row-major whose COLUMNS are the semi-axes, fr: pattern frame
+  ellipsoid(c, A, mat, grp, sh = SH.FLAT, fr = null, params = null, bias = 0) {
+    params = params || [0, 0, 0, 0];
+    this._grow("ell", (this.nEll + 1) * 32); const e = this.ell, o = this.nEll++ * 32;
+    const F = fr || new Frame(c, A);
+    e.set([c[0], c[1], c[2], mat, A[0][0], A[1][0], A[2][0], grp, A[0][1], A[1][1], A[2][1], sh, A[0][2], A[1][2], A[2][2], bias,
+      F.o[0], F.o[1], F.o[2], params[0], F.R[0][0], F.R[1][0], F.R[2][0], params[1], F.R[0][1], F.R[1][1], F.R[2][1], params[2],
+      F.R[0][2], F.R[1][2], F.R[2][2], params[3]], o);
+  }
+  triangle(p0, p1, p2, matOut, matIn, grp, bias = 0) {
+    const ax = p1[0] - p0[0], ay = p1[1] - p0[1], az = p1[2] - p0[2], bx = p2[0] - p0[0], by = p2[1] - p0[1], bz = p2[2] - p0[2];
+    let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx; const l = Math.hypot(nx, ny, nz);
+    if (!(l > 1e-12)) return; nx /= l; ny /= l; nz /= l;
+    this._grow("tri", (this.nTri + 1) * 30); const t = this.tri; let o = this.nTri++ * 30; const mi = matIn == null ? matOut : matIn;
+    for (let v = 0; v < 3; v++) { const p = v === 0 ? p0 : v === 1 ? p1 : p2;
+      t[o++] = p[0]; t[o++] = p[1]; t[o++] = p[2]; t[o++] = nx; t[o++] = ny; t[o++] = nz; t[o++] = matOut; t[o++] = mi; t[o++] = grp; t[o++] = bias; }
+  }
+  quad(a, b, c, d, matOut, matIn, grp, bias = 0) { this.triangle(a, b, c, matOut, matIn, grp, bias); this.triangle(a, c, d, matOut, matIn, grp, bias); }
+  // polyline decal: width in *pixels at 54 px/m*, scaled by the renderer with pixel density like the sprite engine
+  polyline(pts, mat, { width = 1, tol = 0.03, onSurface = true, widthPerM = 0, grp = 2 } = {}) {
+    for (let i = 0; i + 1 < pts.length; i++) {
+      this._grow("line", (this.nLine + 1) * 12); const l = this.line, o = this.nLine++ * 12, a = pts[i], b = pts[i + 1];
+      l.set([a[0], a[1], a[2], mat, b[0], b[1], b[2], width, tol, onSurface ? 1 : 0, widthPerM, grp], o);
+    }
+  }
+}
+
+// ------------------------------------------------------------------ world-space pose
+function worldPose(pose, pos, heading) {
+  const R = rz(heading * 180 / Math.PI), tp = (p) => V.add(pos, M.vec(R, p)), tf = (f) => new Frame(tp(f.o), M.mul(R, f.R));
+  const j = {}, fr = {};
+  for (const k in pose.j) j[k] = tp(pose.j[k]);
+  for (const k in pose.fr) { const f = pose.fr[k]; fr[k] = f instanceof Frame ? tf(f) : { mouth: tp(f.mouth), d: M.vec(R, f.d), edge: M.vec(R, f.edge) }; }
+  return { j, fr, c: pose.c };
+}
+
+// ------------------------------------------------------------------ primitives (humanoid.py)
+const lerp = (a, b, t) => a + (b - a) * t;
+const diagR = (R, r) => [[R[0][0] * r[0], R[0][1] * r[1], R[0][2] * r[2]], [R[1][0] * r[0], R[1][1] * r[1], R[1][2] * r[2]], [R[2][0] * r[0], R[2][1] * r[1], R[2][2] * r[2]]];
+function segEllipsoids(dl, a, b, ra, rb, mat, grp, n = 3, sh = SH.FLAT, params, xHint = [1, 0, 0], flat = 1, bias = 0) {
+  const L = V.len(V.sub(b, a)); if (L < 1e-6) return;
+  const fr = frameFromAxis(a, V.sub(b, a), xHint);
+  for (let i = 0; i < n; i++) {
+    const t = (i + 0.5) / n, r = lerp(ra, rb, t), half = L / (2 * n) * 1.45 + r * 0.35;
+    dl.ellipsoid(fr.p([0, 0, L * t]), diagR(fr.R, [r, r * flat, half]), mat, grp, sh, fr, params, bias);
+  }
+}
+const ell = (dl, fr, c, r, mat, grp, sh = SH.FLAT, params, bias = 0) => dl.ellipsoid(fr.p(c), diagR(fr.R, r), mat, grp, sh, fr, params, bias);
+function surfY(c, r, x, z, pad = 0.004) { const k = 1 - ((x - c[0]) / r[0]) ** 2 - ((z - c[2]) / r[2]) ** 2; return c[1] + r[1] * Math.sqrt(Math.max(k, 0)) + pad; }
+
+// ------------------------------------------------------------------ costume
+function daobingCostume(pal) {
+  const id = (n) => pal.id(n);
+  return { skin: id("skin_0"), hair: id("hair"), robe: id("robe"), robe_in: id("robe_in"), trim: id("trim"), trousers: id("trousers"),
+    wraps: id("wraps"), wraps_dk: id("wraps_dk"), shoes: id("shoes"), belt: id("belt"), bronze: id("bronze"), band: id("band"),
+    armor: id("armor"), armor_dk: id("armor_dk"), lace: id("lace"), steel: id("steel"), grip: id("grip"), scabbard: id("scabbard"),
+    d_collar_in: id("d_collar_in"), d_collar_out: id("d_collar_out"), d_bronze3: id("d_bronze3"), d_bronze2: id("d_bronze2"),
+    d_trim1: id("d_trim1"), d_steel2: id("d_steel2"), pauldrons: true, sleeveCuff: 0.058 };
+}
+const lam = (c, row = 0.052, col = 0.046) => [c.lace, c.armor_dk, row, col];
+
+function buildLegs(dl, P, c) {
+  const J = P.j;
+  for (const [s, grp] of [["L", G.LEG_L], ["R", G.LEG_R]]) {
+    const hip = J["hip" + s], kn = J["knee" + s], an = J["ank" + s];
+    segEllipsoids(dl, hip, kn, 0.084, 0.062, c.trousers, grp, 3);
+    dl.ellipsoid(kn, [[0.058, 0, 0], [0, 0.058, 0], [0, 0, 0.058]], c.trousers, grp);
+    if (c.bareShin) { dl.ellipsoid(kn, [[0.064, 0, 0], [0, 0.064, 0], [0, 0, 0.05]], c.trousers, grp); segEllipsoids(dl, kn, V.add(an, V.mul(V.sub(kn, an), 0.06)), 0.045, 0.034, c.skin, grp, 3); }   // trousers rolled to the knee
+    else if (c.noWraps) segEllipsoids(dl, kn, V.add(an, V.mul(V.sub(kn, an), 0.06)), 0.056, 0.046, c.trousers, grp, 3);
+    else segEllipsoids(dl, kn, V.add(an, V.mul(V.sub(kn, an), 0.06)), 0.054, 0.041, c.wraps, grp, 3, SH.WRAPS, [c.wraps_dk, 0, 0, 0]);
+    const ff = P.fr["foot" + s], tf = P.fr["toe" + s];
+    ell(dl, ff, [0, 0.03, -0.035], [0.043, 0.098, 0.04], c.shoes, grp);
+    ell(dl, tf, [0, 0.022, 0.004], [0.04, 0.046, 0.028], c.shoes, grp);
+  }
+}
+function buildTorso(dl, P, c) {
+  const pel = P.fr.pelvis, wai = P.fr.waist, ch = P.fr.chest;
+  const w = c.bodyW || 1;
+  if (c.noArmor) {
+    ell(dl, ch, [0, 0.0, 0.245], [0.168 * w, 0.112, 0.155], c.robe, G.TORSO);
+    ell(dl, wai, [0, 0.0, 0.08], [0.152 * w, 0.105, 0.12], c.robe, G.TORSO);
+    ell(dl, pel, [0, -0.004, 0.02], [0.16 * w, 0.118, 0.1], c.robe, G.TORSO);
+    ell(dl, ch, [0, -0.01, 0.325], [0.175 * w, 0.094, 0.066], c.robe, G.TORSO);
+  } else {
+    ell(dl, ch, [0, 0.004, 0.235], [0.180 * w, 0.126, 0.16], c.armor, G.TORSO, SH.LAMELLAR, lam(c));
+    ell(dl, wai, [0, 0.0, 0.085], [0.165 * w, 0.117, 0.12], c.armor, G.TORSO, SH.LAMELLAR, lam(c));
+    ell(dl, pel, [0, -0.004, 0.02], [0.172 * w, 0.128, 0.11], c.armor, G.TORSO, SH.LAMELLAR, lam(c));
+    // upper-chest / collar dome: its top used to sit 5 cm above the shoulder line (sh_z 0.345) and swallowed the whole neck, so the head
+    // sat straight on the armor. Now flatter, topping out at the shoulder line so the model's neck shows.
+    ell(dl, ch, [0, -0.01, 0.302], [0.185 * w, 0.098, 0.048], c.armor, G.TORSO, SH.LAMELLAR, lam(c, 0.045));
+  }
+  ell(dl, wai, [0, 0, -0.005], [0.142, 0.108, 0.024], c.belt, G.TORSO);
+  dl.polyline([wai.p([-0.018, 0.113, -0.003]), wai.p([0.02, 0.113, 0])], c.d_bronze3, { tol: 0.03 });
+  const cy = c.noArmor ? [0, 0, 0.245] : [0, 0.004, 0.235], cr = c.noArmor ? [0.168, 0.112, 0.155] : [0.180, 0.126, 0.16], cp = (x, z) => ch.p([x, surfY(cy, cr, x, z, 0.006), z]);
+  dl.polyline([cp(0.045, 0.372), cp(0.012, 0.334)], c.d_collar_in, { tol: 0.035 });
+  dl.polyline([cp(-0.05, 0.372), cp(-0.01, 0.345), cp(0.03, 0.318)], c.d_collar_in, { tol: 0.035 });
+  dl.polyline([cp(-0.06, 0.365), cp(-0.018, 0.334), cp(0.03, 0.305)], c.d_collar_out, { tol: 0.035, widthPerM: 0.011 });
+}
+function buildArms(dl, P, c) {
+  const J = P.j;
+  for (const [s, grp] of [["L", G.ARM_L], ["R", G.ARM_R]]) {
+    const sh = J["sh" + s], el = J["elb" + s], wr = J["wri" + s];
+    // with a shoulder cap the sleeve starts a little way down the arm: its round start-ball used to poke out of the top of the cap as a red disc
+    const capped = c.pauldrons && !c.noArmor, aDir = V.norm(V.sub(el, sh));
+    segEllipsoids(dl, capped ? V.add(sh, V.mul(aDir, 0.05)) : sh, el, capped ? 0.054 : 0.058, 0.05, c.robe, grp, 2);
+    const L = V.len(V.sub(wr, el));
+    if (c.rolled) { segEllipsoids(dl, el, wr, 0.041, 0.034, c.skin, grp, 2); dl.ellipsoid(el, [[0.055, 0, 0], [0, 0.055, 0], [0, 0, 0.055]], c.robe, grp); }   // sleeves rolled up
+    else segEllipsoids(dl, el, wr, 0.047, c.sleeveCuff, c.robe, grp, 2, SH.CUFF, [c.trim, L, 0, 0]);
+    if (c.wideSleeve) {                         // 廣袖: the sleeve bag hangs below the forearm
+      const mid = V.lerp(el, wr, 0.62), down = V.norm(V.sub(V.mul(P.fr.chest.v([0, 0, -1]), 1), V.mul(V.norm(V.sub(wr, el)), V.dot(P.fr.chest.v([0, 0, -1]), V.norm(V.sub(wr, el))))));
+      const fr = frameFromAxis(V.add(mid, V.mul(down, 0.05)), V.sub(wr, el), down);
+      dl.ellipsoid(fr.o, diagR(fr.R, [0.1, 0.05, 0.13]), c.robe, grp, SH.CUFF, frameFromAxis(el, V.sub(wr, el), down), [c.trim, L + 0.02, 0, 0]);
+    }
+    const hf = P.fr["hand" + s], g = P.c.grip[s === "L" ? 0 : 1];
+    if (!c.noHands) dl.ellipsoid(hf.o, diagR(hf.R, [0.034, 0.04, 0.046 + 0.012 * (1 - g)]), c.skin, grp);
+    if (c.pauldrons && !c.noArmor) {
+      const fr = frameFromAxis(sh, V.sub(el, sh), P.fr.chest.v([s === "R" ? 1 : -1, 0, 0]));
+      // shoulder cap: a low dome over the deltoid (was a 7.4 cm ball that stood proud of the shoulder line and made the arms look puffed)
+      dl.ellipsoid(fr.p([0, 0, 0.05]), diagR(fr.R, [0.066, 0.064, 0.078]), c.armor, grp, SH.LAMELLAR, fr, lam(c, 0.045));
+    }
+  }
+}
+// with a mesh body only the 廣袖 sleeve bags remain primitives (they hang free of the arm)
+function meshExtras(dl, P, c) {
+  if (!c.wideSleeve) return;
+  for (const [s, grp] of [["L", G.ARM_L], ["R", G.ARM_R]]) {
+    const el = P.j["elb" + s], wr = P.j["wri" + s], L = V.len(V.sub(wr, el)), fd = V.norm(V.sub(wr, el));
+    const mid = V.lerp(el, wr, 0.6), dn0 = P.fr.chest.v([0, 0, -1]), down = V.norm(V.sub(dn0, V.mul(fd, V.dot(dn0, fd))));
+    const fr = frameFromAxis(V.add(mid, V.mul(down, 0.055)), V.sub(wr, el), down);
+    dl.ellipsoid(fr.o, diagR(fr.R, [0.085, 0.045, 0.12]), c.robe, grp, SH.CUFF, frameFromAxis(el, V.sub(wr, el), down), [c.trim, L + 0.02, 0, 0]);
+  }
+}
+// neck filler + topknot bun; the Han head itself is a separate mesh draw
+function buildNeckAndBun(dl, P, c, look) {
+  const Hf = P.fr.head, ch = P.fr.chest;
+  if (!c.noNeck && !c.meshBody) segEllipsoids(dl, ch.p([0, -0.01, 0.345]), Hf.p([0, 0.0, 0.10]), 0.050, 0.046, c.skin, G.HEAD, 2);
+  const mh = dl.mark();
+  if (look.hair === "bun_low" && !c.hideBun) {         // 婦人: low 圓髻 at the nape, gold 簪 with a pendant, red tie
+    ell(dl, Hf, [0, -0.112, 0.178], [0.052, 0.04, 0.044], c.hair, G.HEAD, SH.BUN, [c.band, 0, 0.178, 0]);
+    ell(dl, Hf, [0, -0.096, 0.214], [0.042, 0.034, 0.03], c.hair, G.HEAD);
+    ell(dl, Hf, [0, -0.1, 0.152], [0.03, 0.02, 0.012], c.band, G.HEAD);
+    dl.polyline([Hf.p([-0.036, -0.122, 0.2]), Hf.p([0.04, -0.138, 0.188])], c.d_bronze3, { tol: 0.03, onSurface: false, grp: G.HEAD });
+    dl.polyline([Hf.p([0.04, -0.138, 0.188]), Hf.p([0.044, -0.142, 0.165]), Hf.p([0.045, -0.142, 0.148])], c.d_bronze2, { tol: 0.03, onSurface: false, grp: G.HEAD });
+    dl.ellipsoid(Hf.p([0.045, -0.142, 0.144]), [[0.007, 0, 0], [0, 0.007, 0], [0, 0, 0.007]], c.bronze, G.HEAD);
+  }
+  if (look.hair === "zongjiao") {                        // 總角: two buns tied with red cord
+    for (const s of [-1, 1]) { ell(dl, Hf, [s * 0.062, -0.012, 0.248], [0.034, 0.033, 0.036], c.hair, G.HEAD, SH.BUN, [c.band, 1, 0.24, 0]);
+      ell(dl, Hf, [s * 0.052, -0.012, 0.222], [0.022, 0.022, 0.009], c.band, G.HEAD); }
+  }
+  if (look.hair === "topknot" && !c.hideBun) ell(dl, Hf, [0, -0.030, 0.272], [0.034, 0.034, 0.038], c.hair, G.HEAD, SH.BUN, [c.band, look.band ? 1 : 0, 0.272, 0]);
+  if (look.hair === "bun_f" && !c.hideBun) {           // 高髻 with a gold hairpin
+    ell(dl, Hf, [0, -0.02, 0.285], [0.05, 0.042, 0.046], c.hair, G.HEAD);
+    ell(dl, Hf, [0, -0.06, 0.25], [0.042, 0.03, 0.035], c.hair, G.HEAD);
+    dl.polyline([Hf.p([-0.07, -0.03, 0.29]), Hf.p([0.075, -0.01, 0.305])], c.d_bronze3, { tol: 0.03, onSurface: false, grp: G.HEAD });
+    dl.polyline([Hf.p([0.075, -0.01, 0.305]), Hf.p([0.085, 0.0, 0.29]), Hf.p([0.082, 0.002, 0.27])], c.d_bronze2, { tol: 0.03, onSurface: false, grp: G.HEAD });
+  }
+  headScale(dl, mh, P, look);
+}
+// hair / headgear follow the head when a people class enlarges it (child) or a shape target shrinks the skull
+function headScale(dl, m, P, look) { const k = ((look && look.headK) || 1) * ((look && look.headFit) || 1); if (k !== 1) dl.scaleAbout(m, P.fr.head.p([0, -0.035, 0.012]), k); }
+
+// ------------------------------------------------------------------ cloth (cloth.py quads / strips)
+// Render-time refinement: the simulated ring (6 x 26) is drawn at 2x in both directions (Catmull-Rom
+// around, linear down), and every drawn point is pushed clear of the legs' hull and of hands /
+// forearms / scabbard. Removes the flat-chord cuts that let knees and hands show through the robe.
+const RF = { grid: null, dir: null };
+const RF1 = { grid: null, dir: null };
+function refineSkirt(sk, P, refine = true) {
+  const C = root.HanCloth || (typeof require !== "undefined" ? require("./cloth_fast.js") : null);
+  const R = sk.R, N = sk.N, x = sk.x;
+  if (!refine) {                  // crowd LOD: simulated ring as-is, only the final push-out
+    if (!RF1.grid || RF1.grid.length !== R * N * 3) { RF1.grid = new Float64Array(R * N * 3); RF1.dir = sk.dir; }
+    const g = RF1.grid; for (let i = 0; i < R; i++) for (let j = 0; j < N; j++) g.set(x[i][j], (i * N + j) * 3);
+    return pushSkirt(C, g, R, N, sk.dir, P);
+  }
+  const R2 = 2 * R - 1, N2 = 2 * N;
+  if (!RF.grid || RF.grid.length !== R2 * N2 * 3) { RF.grid = new Float64Array(R2 * N2 * 3); RF.dir = new Float64Array(N2 * 2);
+    for (let j = 0; j < N2; j++) { const ph = 2 * Math.PI * j / N2; RF.dir[j * 2] = Math.sin(ph); RF.dir[j * 2 + 1] = Math.cos(ph); } }
+  const g = RF.grid;
+  for (let i = 0; i < R; i++) for (let j = 0; j < N; j++) {
+    const p0 = x[i][(j - 1 + N) % N], p1 = x[i][j], p2 = x[i][(j + 1) % N], p3 = x[i][(j + 2) % N], o = ((2 * i) * N2 + 2 * j) * 3;
+    for (let c = 0; c < 3; c++) { g[o + c] = p1[c]; g[o + 3 + c] = (-p0[c] + 9 * p1[c] + 9 * p2[c] - p3[c]) / 16; }
+  }
+  for (let i = 0; i < R - 1; i++) for (let j = 0; j < N2; j++) { const a = ((2 * i) * N2 + j) * 3, b = a + 2 * N2 * 3, m = a + N2 * 3;
+    for (let c = 0; c < 3; c++) g[m + c] = 0.5 * (g[a + c] + g[b + c]); }
+  return pushSkirt(C, g, R2, N2, RF.dir, P);
+}
+function pushSkirt(C, g, R2, N2, dir, P) {
+  const J = P.j, legs = [], arms = [];
+  for (const s of "LR") { legs.push([J["hip" + s], J["knee" + s], 0.094], [J["knee" + s], J["ank" + s], 0.068]);
+    arms.push([J["hand" + s], J["hand" + s], 0.044, -1], [J["elb" + s], J["wri" + s], 0.062, -1]); }
+  const sh = P.fr.sheath; arms.push([sh.mouth, V.add(sh.mouth, V.mul(sh.d, H.SCAB_LEN)), 0.026, -1]);
+  const pf = P.fr.pelvis, ax = [pf.o[0], pf.o[1], pf.o[2], pf.R[0][2], pf.R[1][2], pf.R[2][2]];
+  C.hullGrid(g, R2, N2, dir, legs, pf, 1);
+  C.collide(g, N2, R2 * N2, C.prepCaps(arms), [], 0.012, ax);
+  return { g, R2, N2 };
+}
+function skirtQuads(dl, sk, c, P, refine) {
+  const { g, R2, N2 } = refineSkirt(sk, P, refine), f = refine ? 2 : 1, pt = (i, j) => { const o = (i * N2 + j) * 3; return g.subarray(o, o + 3); };
+  for (let i = 0; i < R2 - 1; i++) for (let j = 0; j < N2; j++) {
+    const j2 = (j + 1) % N2, hem = i >= R2 - (refine ? 3 : 2);
+    const hm = c.hem != null ? c.hem : c.trim;
+    dl.quad(pt(i, j), pt(i, j2), pt(i + 1, j2), pt(i + 1, j), hem ? hm : (c.skirt != null ? c.skirt : c.robe), hem ? hm : (c.skirt_in != null ? c.skirt_in : c.robe_in), G.SKIRT);
+  }
+  const col = f * (Math.round((38 * Math.PI / 180) / (2 * Math.PI) * sk.N) % sk.N), line = [];
+  for (let i = f; i < R2; i++) line.push(pt(i, col));
+  dl.polyline(line, c.d_trim1, { tol: 0.02, grp: G.SKIRT });
+  // the hem has a thickness: a folded band under the edge and the lining a hem-width inside it
+  const pf = P.fr.pelvis, ax = pf.o, inn = (p, d) => { const dx = p[0] - ax[0], dy = p[1] - ax[1], l = Math.hypot(dx, dy) || 1; return [p[0] - dx / l * d, p[1] - dy / l * d, p[2]]; };
+  const hm = c.hem != null ? c.hem : c.trim, lin = c.skirt_in != null ? c.skirt_in : c.robe_in;
+  for (let j = 0; j < N2; j++) { const j2 = (j + 1) % N2, a = pt(R2 - 1, j), b = pt(R2 - 1, j2), u = pt(R2 - 2, j), w = pt(R2 - 2, j2);
+    dl.quad(a, inn(a, 0.009), inn(b, 0.009), b, hm, hm, G.SKIRT); dl.quad(inn(a, 0.009), inn(u, 0.009), inn(w, 0.009), inn(b, 0.009), lin, lin, G.SKIRT); }
+  return g;
+}
+function ropeStrips(dl, rope, P, mat) {
+  const fr = rope.frameOf(P), side = fr.v(rope.side), pts = rope.x;
+  for (let i = 0; i < rope.n - 1; i++) {
+    const d = V.sub(pts[i + 1], pts[i]); let s = V.sub(side, V.mul(d, V.dot(side, d) / Math.max(V.dot(d, d), 1e-9)));
+    s = V.mul(V.norm(s), rope.width * 0.5); const tw = 1 - 0.25 * i / Math.max(rope.n - 2, 1);
+    dl.quad(V.sub(pts[i], s), V.add(pts[i], s), V.add(pts[i + 1], V.mul(s, tw)), V.sub(pts[i + 1], V.mul(s, tw)), mat, mat, G.RIBBON);
+  }
+}
+
+// ------------------------------------------------------------------ 刀兵 props
+const BLADE0 = 0.075, BLADE1 = 0.86;
+// sword frame: in the right hand, or resting in the scabbard (hilt out at the mouth)
+function swordFrame(P, inHand) {
+  if (inHand) return P.fr.handR;
+  const sh = P.fr.sheath, x = V.norm(V.cross(sh.edge, sh.d));
+  return new Frame(V.sub(sh.mouth, V.mul(sh.d, 0.095)), M.cols(sh.edge, V.cross(sh.d, sh.edge), sh.d));
+}
+function buildDaoProps(dl, P, c, inHand) {
+  const hf = swordFrame(P, inHand);
+  segEllipsoids(dl, hf.p([0, 0, -0.085]), hf.p([0, 0, 0.07]), 0.017, 0.017, c.grip, G.WEAPON, 2);
+  const ring = []; for (let k = 0; k <= 12; k++) { const a = 2 * Math.PI * k / 12; ring.push(hf.p([0.034 * Math.cos(a), 0, -0.118 + 0.03 * Math.sin(a)])); }
+  dl.polyline(ring, c.d_bronze2, { tol: 0.03, onSurface: false, grp: G.WEAPON });
+  dl.ellipsoid(hf.p([0, 0, 0.072]), diagR(hf.R, [0.024, 0.016, 0.008]), c.bronze, G.WEAPON);
+  if (inHand) {
+    const z0 = BLADE0, z1 = BLADE1, ws = -0.012, we = 0.022;
+    const s0 = hf.p([ws, 0, z0]), s1 = hf.p([ws, 0, z1 - 0.07]), e0 = hf.p([we, 0, z0]), e1 = hf.p([we, 0, z1 - 0.1]), tip = hf.p([0, 0, z1]);
+    dl.quad(s0, e0, e1, s1, c.steel, c.steel, G.WEAPON); dl.triangle(s1, e1, tip, c.steel, c.steel, G.WEAPON);
+    dl.polyline([hf.p([0.004, 0, z0]), hf.p([0.004, 0, z1 - 0.03])], c.d_steel2, { tol: 0.04, onSurface: false, grp: G.WEAPON });
+  }
+  // scabbard at the left hip (the sheath frame of the rig, so draw/sheathe line up with it)
+  const sh = P.fr.sheath, a = sh.mouth, L = H.SCAB_LEN;
+  segEllipsoids(dl, a, V.add(a, V.mul(sh.d, L)), 0.017, 0.014, c.scabbard, G.PROP, 5, SH.FLAT, null, sh.edge, 0.7);
+  dl.ellipsoid(V.add(a, V.mul(sh.d, L)), [[0.017, 0, 0], [0, 0.017, 0], [0, 0, 0.017]], c.bronze, G.PROP);
+  dl.ellipsoid(a, diagR(frameFromAxis(a, sh.d, sh.edge).R, [0.021, 0.02, 0.012]), c.bronze, G.PROP);
+}
+function bladeSegment(P) { const hf = P.fr.handR; return [hf.p([0, 0, BLADE0 + 0.08 + (BLADE1 - BLADE0 - 0.08) * 0.5]), hf.p([0, 0, BLADE1])]; }
+
+function shadowBlobs(P, dl) {
+  const J = P.j, gz = P.groundZ || 0;
+  for (const [n, r] of [["pelvis", 0.2], ["neck", 0.16], ["head", 0.12], ["kneeL", 0.08], ["kneeR", 0.08], ["ankL", 0.075], ["ankR", 0.075], ["ballL", 0.07], ["ballR", 0.07]]) {
+    const p = J[n], h = p[2] - gz; let k = clamp(1.15 - 0.2 * h, 0.6, 1.15);
+    if (n.startsWith("ank") || n.startsWith("ball")) { k *= clamp(1 - (h - (n.startsWith("ank") ? 0.075 : 0.03)) * 6, 0, 1); if (k < 0.25) continue; }
+    dl.blobs.push([p[0], p[1], r * k]);
+  }
+}
+
+// cls (optional): class definition with props(dl, P, c, state) and headgear(dl, P, c, look)
+function buildCharacter(dl, P, costume, look, cloth, inHand, detail = true, cls = null, state = null) {
+  if (costume.meshBody) meshExtras(dl, P, costume);
+  else { if (!(cls && cls.noLegs)) buildLegs(dl, P, costume); buildTorso(dl, P, costume); buildArms(dl, P, costume); }
+  buildNeckAndBun(dl, P, costume, look);
+  if (cloth) { if (cloth.skirt) skirtQuads(dl, cloth.skirt, costume, P, detail); cloth.ropes.forEach((r) => ropeStrips(dl, r, P, r.mat != null ? costume[r.mat] : costume.band)); }
+  if (cls && cls.headgear) { const mh = dl.mark(); cls.headgear(dl, P, costume, look); headScale(dl, mh, P, look); }
+  if (cls && cls.props) cls.props(dl, P, costume, state || { inHand }); else buildDaoProps(dl, P, costume, inHand);
+  if (!(cls && cls.noShadow)) shadowBlobs(P, dl);
+}
+
+// cloth set for the 刀兵 (units/daobing.py make_cloth)
+function daobingCloth() {
+  const C = root.HanCloth || (typeof require !== "undefined" ? require("./cloth_fast.js") : H);
+  const skirt = new C.Skirt([0.03, -0.09, -0.21, -0.32, -0.41, -0.465],
+    [[0.158, 0.122], [0.19, 0.155], [0.214, 0.178], [0.232, 0.196], [0.245, 0.21], [0.25, 0.215]], 26, -0.005);
+  const ropes = [
+    new C.Rope("waist", [-0.075, 0.105, -0.01], 6, 0.05, 0.034, { side: [1, 0, 0] }),
+    new C.Rope("waist", [-0.10, 0.09, -0.01], 5, 0.05, 0.03, { side: [1, 0.3, 0] }),
+    new C.Rope("head", [0.02, -0.075, 0.235], 5, 0.042, 0.024, { side: [1, 0, 0], restDir: [0, -0.4, -1] }),
+    new C.Rope("head", [-0.02, -0.075, 0.235], 5, 0.04, 0.022, { side: [1, 0, 0], restDir: [0, -0.4, -1] }),
+    new C.Rope("handR", [0, 0, -0.125], 4, 0.034, 0.022, { side: [1, 0, 0], drag: 3.0 }),
+  ];
+  return { skirt, ropes };
+}
+
+const API = { segEllipsoids, ell, diagR, surfY, buildDaoProps, shadowBlobs, refineSkirt, G, SH, DrawList, worldPose, buildCharacter, daobingCostume, daobingCloth, bladeSegment, swordFrame };
+if (typeof module !== "undefined" && module.exports) module.exports = API; else root.HanBody = API;
+})(typeof window !== "undefined" ? window : globalThis);
+
+
+// game/apps/web/src/han3d/daobing.js
+// ============================================================================
+// 刀兵 motion set. Keys are the same data as the Python prototype; new clips
+// (peace set, draw/sheathe, second combo hit) are authored the same way.
+// ============================================================================
+function makeDaobing(H) {
+  const { neutral, merged, handKey, Clip, walkGait, runGait } = H;
+
+  const GUARD = merged(neutral(), {
+    root: [0, -0.02, 0.885], root_rot: [-18, 6, 0], spine: [12, 4, -2], head: [8, -6, 0],
+    fL: [-0.13, 0.20, 0.075], fL_rot: [8, 0, 0], fR: [0.16, -0.20, 0.075], fR_rot: [-35, 0, 0],
+    hR: [0.10, 0.30, 0.07], hR_dir: [0.22, 0.52, 0.82], hR_edge: [0, 0.3, -1], hR_pole: [0.6, -0.8, -0.3],
+    hL: [-0.13, 0.25, 0.19], hL_dir: [0.1, 0.7, 0.6], hL_edge: [1, 0, 0], hL_pole: [-0.7, -0.6, -0.3],
+    grip: [0.35, 1.0] });
+
+  // relaxed out-of-combat stance: weight on the right leg, left hand on the scabbard
+  const PEACE = merged(neutral(), {
+    root: [0.02, 0, 0.915], root_rot: [4, 0, 2.5], spine: [-3, 1, -2], head: [-4, 2, 0],
+    fL: [-0.12, 0.05, 0.075], fL_rot: [10, 0, 0], fR: [0.10, -0.03, 0.075], fR_rot: [-12, 0, 0],
+    hR: [0.25, 0.02, -0.235], hR_dir: [0.12, 0.25, -1], hR_pole: [0.4, -1, 0], hR_edge: [0, 1, 0],
+    grip: [0.6, 0.55], scabL: [1] });
+
+  const idleCombat = new Clip([
+    [0.0, {}],
+    [0.45, { root: [-0.010, -0.02, 0.890], spine: [12, 2.5, -2.5], head: [16, -6, 1], hR: [0.10, 0.305, 0.085], hR_dir: [0.24, 0.5, 0.83], hL: [-0.13, 0.255, 0.205] }],
+    [0.8, { root: [-0.014, -0.02, 0.892], spine: [11, 2.0, -2.5], head: [12, -7, 1], hR: [0.105, 0.31, 0.09], hL: [-0.125, 0.26, 0.21] }],
+    [1.2, { root: [0.006, -0.02, 0.886], spine: [12, 3.5, -1.5], head: [-2, -5, -1], hR: [0.10, 0.30, 0.075], hR_dir: [0.2, 0.53, 0.82], hL: [-0.13, 0.25, 0.19] }],
+    [1.6, H.cloneC(GUARD)]], 1.6, { loop: true, base: GUARD });
+
+  const idlePeace = new Clip([
+    [0.0, {}],
+    [1.1, { root: [0.024, 0.004, 0.918], spine: [-3, 0, -2.4], head: [-2, 1, 0], hR: [0.253, 0.03, -0.23] }, "inout"],
+    [2.0, { root: [0.020, 0.0, 0.913], spine: [-4, 1.5, -1.5], head: [18, 3, 1], hR: [0.25, 0.015, -0.236] }, "inout"],   // glance left
+    [2.9, { root: [0.022, -0.004, 0.917], spine: [-3, 0.5, -2], head: [14, 0, 1] }, "inout"],
+    [3.8, { root: [0.018, 0.0, 0.914], spine: [-2, 1, -2], head: [-16, 3, -1] }, "inout"],                                   // glance right
+    [4.8, H.cloneC(PEACE)]], 4.8, { loop: true, base: PEACE, tension: 0.4 });
+
+  // locomotion: body from the gait, arms from the mode
+  const wg = walkGait(), rg = runGait();
+  function walkArms(c, ph, combat) {
+    const w = 2 * Math.PI * ph, fwdL = -Math.cos(w);
+    if (combat) {
+      c.hL = [-0.245, 0.03 + 0.15 * fwdL, -0.19 + 0.05 * Math.max(0, fwdL)];
+      c.hL_dir = [0.05, 0.35 + 0.3 * fwdL, -1]; c.hL_pole = [-0.4, -1, 0]; c.grip = [0.4, 1];
+      c.hR = [0.225, 0.11 + 0.06 * Math.cos(w), -0.12 + 0.02 * Math.cos(w)];
+      c.hR_dir = [0.12, 0.8, -0.5]; c.hR_edge = [0, 0, -1]; c.hR_pole = [0.6, -1, -0.2];
+      c.head = [c.head[0], c.head[1] - 2, c.head[2]];
+    } else {
+      const fwdR = -fwdL;
+      c.hR = [0.245, 0.03 + 0.16 * fwdR, -0.2 + 0.05 * Math.max(0, fwdR)];
+      c.hR_dir = [-0.05, 0.35 + 0.3 * fwdR, -1]; c.hR_pole = [0.4, -1, 0]; c.grip = [0.6, 0.5];
+      c.scabL = [1];
+    }
+    return c;
+  }
+  function runArms(c, ph, combat) {
+    const w = 2 * Math.PI * ph, fwdL = -Math.cos(w);
+    if (combat) {
+      c.hL = [-0.2, 0.10 + 0.21 * fwdL, -0.06 + 0.1 * Math.max(0, fwdL)];
+      c.hL_dir = [0.1, 0.8, 0.2 + 0.4 * fwdL]; c.hL_pole = [-0.3, -1, -0.4]; c.grip = [0.9, 1];
+      c.hR = [0.205, 0.20 + 0.09 * Math.cos(w), -0.06 + 0.03 * Math.cos(w)];
+      c.hR_dir = [0.06, 0.85, -0.2]; c.hR_edge = [0, 0.2, -1]; c.hR_pole = [0.5, -1, -0.3];
+    } else {
+      const fwdR = -fwdL;
+      c.hR = [0.2, 0.10 + 0.22 * fwdR, -0.08 + 0.12 * Math.max(0, fwdR)];
+      c.hR_dir = [-0.1, 0.8, 0.2 + 0.4 * fwdR]; c.hR_pole = [0.3, -1, -0.4]; c.grip = [0.9, 0.9];
+      c.scabL = [1];                         // hold the scabbard so it doesn't flap
+    }
+    return c;
+  }
+
+  // ---- attacks -------------------------------------------------------------
+  function K(root, rr, sp, hd, R, L, extra) {
+    const d = { root, root_rot: rr, spine: sp, head: hd };
+    if (R) Object.assign(d, handKey(rr, sp, "R", R));
+    if (L) Object.assign(d, handKey(rr, sp, "L", L));
+    return Object.assign(d, extra || {});
+  }
+  // 斜劈 diagonal cut with a lunge (identical keys to the sprite version)
+  const atk1 = new Clip([
+    [0.0, {}],
+    [0.10, K([0.02, -0.05, 0.875], [-26, 0, 1], [-6, -2, 2], [26, -6, -1],
+      { pos: [0.24, 0.06, 0.34], dir: [0.1, -0.1, 1], edge: [0, 1, 0], pole: [0.9, -0.3, -0.4] }, { pos: [-0.08, 0.36, 0.2] },
+      { fL: [-0.13, 0.21, 0.09], fL_rot: [8, -5, 0] }), "inout"],
+    [0.20, K([0.03, -0.10, 0.862], [-34, -4, 4], [-14, -8, 5], [42, -2, -4],
+      { pos: [0.21, -0.10, 0.54], dir: [0.18, -0.68, 0.72], edge: [0, 0.6, 0.8], pole: [1, 0.1, -0.2] },
+      { pos: [-0.06, 0.44, 0.2], pole: [-0.8, -0.2, -0.4] }, { grip: [0.2, 1], fL: [-0.12, 0.28, 0.14], fL_rot: [5, -10, 0] }), "out"],
+    [0.267, K([0.0, 0.10, 0.84], [-6, 8, 0], [6, 6, -2], [6, -2, 0],
+      { pos: [0.16, 0.24, 0.56], dir: [-0.12, 0.62, 0.78], edge: [0, 0.9, -0.4], pole: [0.9, -0.2, -0.4] }, { pos: [-0.2, 0.2, 0.1] },
+      { fL: [-0.13, 0.48, 0.09], fL_rot: [5, -12, 0] }), "whip"],
+    [0.333, K([-0.02, 0.26, 0.79], [12, 14, -3], [8, 12, -4], [-14, -12, 0],
+      { pos: [-0.02, 0.50, 0.14], dir: [-0.62, 0.72, -0.3], edge: [0, 0.3, -1], pole: [0.6, -0.3, -0.8] }, { pos: [-0.25, -0.02, -0.02] },
+      { grip: [1, 1], fL: [-0.14, 0.60, 0.075], fL_rot: [5, 0, 0], fR: [0.16, -0.2, 0.09], fR_rot: [-30, 15, 15] }), "lin"],
+    [0.40, K([-0.03, 0.30, 0.775], [22, 18, -4], [18, 16, -6], [-26, -14, 2],
+      { pos: [-0.24, 0.36, -0.1], dir: [-0.66, 0.34, -0.66], edge: [-0.3, -0.2, -1], pole: [0.6, 0.2, -0.8] }, { pos: [-0.27, -0.08, 0.0] },
+      { fR: [0.16, -0.18, 0.11], fR_rot: [-28, 22, 22] }), "out3"],
+    [0.52, K([-0.02, 0.28, 0.785], [18, 15, -3], [14, 12, -4], [-20, -12, 1],
+      { pos: [-0.2, 0.38, -0.06], dir: [-0.58, 0.44, -0.68], pole: [0.6, 0.2, -0.8] }), "inout"],
+    [0.72, { root: [0.0, 0.08, 0.86], root_rot: [-8, 8, 0], spine: [6, 5, 0], head: [4, -4, 0],
+      hR: [0.14, 0.34, 0.14], hR_dir: [0.1, 0.62, 0.72], hR_edge: [0, 0.3, -1], hR_pole: [0.6, -0.8, -0.3],
+      hL: [-0.12, 0.22, 0.16], hL_pole: [-0.7, -0.6, -0.3], grip: [0.35, 1],
+      fL: [-0.13, 0.36, 0.12], fL_rot: [5, -5, 0], fR: [0.16, -0.2, 0.075], fR_rot: [-35, 0, 0] }, "inout"],
+    [0.933, H.cloneC(GUARD), "inout"]], 0.933,
+    { base: GUARD, tension: 0.35, events: { swing: 0.2, hit: 0.31, combo: [0.30, 0.62], smear: [0.21, 0.42] } });
+
+  // 反撩 rising backhand, chained from the diagonal cut's follow-through
+  const A1_END = atk1.sample(0.46);
+  const atk2 = new Clip([
+    [0.0, {}],
+    [0.09, K([-0.03, 0.26, 0.79], [30, 18, -4], [24, 16, -6], [-28, -14, 2],
+      { pos: [-0.30, 0.16, -0.14], dir: [-0.55, -0.45, -0.65], edge: [0.6, 0.3, 0.7], pole: [0.5, 0.5, -0.8] },
+      { pos: [-0.22, 0.05, 0.06] }, { grip: [0.6, 1] }), "out"],
+    [0.18, K([0.0, 0.30, 0.80], [-2, 16, 2], [-8, 12, 4], [8, -10, 0],
+      { pos: [0.12, 0.56, 0.14], dir: [0.45, 0.85, 0.2], edge: [0.35, -0.2, 0.9], pole: [0.8, -0.4, -0.4] },
+      { pos: [-0.26, -0.04, -0.04] }, { fR: [0.18, -0.10, 0.075], fR_rot: [-20, 0, 0] }), "whip"],
+    [0.25, K([0.02, 0.28, 0.81], [-22, 12, 5], [-20, 6, 7], [22, -4, -3],
+      { pos: [0.34, 0.30, 0.44], dir: [0.55, 0.15, 0.82], edge: [0.2, -0.95, 0.2], pole: [0.9, -0.3, 0.1] },
+      { pos: [-0.24, 0.02, -0.06] }), "out3"],
+    [0.36, K([0.01, 0.24, 0.82], [-18, 10, 4], [-16, 6, 6], [18, -5, -2],
+      { pos: [0.30, 0.30, 0.38], dir: [0.5, 0.2, 0.84], edge: [0.2, -0.95, 0.2], pole: [0.9, -0.3, 0.1] }), "inout"],
+    [0.52, { fL: [-0.13, 0.30, 0.13], fL_rot: [5, -6, 0] }, "inout"],
+    [0.68, H.cloneC(GUARD), "inout"]], 0.68,
+    { base: A1_END, tension: 0.35, events: { swing: 0.10, hit: 0.19, smear: [0.10, 0.28] } });
+
+  const hurt = new Clip([
+    [0.0, {}],
+    [0.08, { root: [0, -0.11, 0.87], root_rot: [-12, -6, 3], spine: [20, -16, 4], head: [18, -20, 10],
+      hR: [0.2, 0.16, 0.22], hR_dir: [0.1, 0.3, 0.95], hL: [-0.22, 0.12, 0.2], grip: [0.1, 1] }, "snap"],
+    [0.22, { root: [0, -0.09, 0.86], root_rot: [-14, -2, 2], spine: [16, -10, 3], head: [14, -12, 6] }, "out"],
+    [0.5, H.cloneC(GUARD), "inout"]], 0.5, { base: GUARD, tension: 0.3 });
+
+  const death = new Clip([
+    [0.0, {}],
+    [0.09, { root: [0, -0.12, 0.87], root_rot: [-10, -8, 3], spine: [22, -18, 5], head: [16, -24, 12],
+      hR: [0.24, 0.1, 0.2], hR_dir: [0.2, 0.2, 0.95], hL: [-0.25, 0.12, 0.18], grip: [0.1, 1] }, "snap"],
+    [0.30, { root: [0.03, -0.22, 0.80], root_rot: [-4, -12, 6], spine: [18, -22, 8], head: [10, -26, 14],
+      fL: [-0.12, -0.10, 0.13], fL_rot: [0, -10, 0], hR: [0.26, 0.02, 0.05], hR_dir: [0.3, 0.3, -0.9], hL: [-0.27, 0.05, 0.04], grip: [0, 0.8] }, "out"],
+    [0.46, { root: [0.02, -0.06, 0.56], root_rot: [-2, -24, 6], spine: [14, -22, 6], head: [8, -18, 10],
+      fL: [-0.13, -0.04, 0.075], fL_rot: [0, 0, 0], fR: [0.17, 0.10, 0.075], fR_rot: [-30, 0, 0], hR: [0.3, 0.02, 0.05], hL: [-0.3, 0.05, 0.08] }, "inout"],
+    [0.70, { root: [0.02, 0.10, 0.16], root_rot: [-4, -80, 5], spine: [10, -8, 2], head: [14, -20, 8],
+      fL: [-0.15, 0.86, 0.07], fL_rot: [4, -45, 0], fR: [0.16, 0.80, 0.09], fR_rot: [-25, -40, 0],
+      hR: [0.42, -0.02, 0.22], hR_dir: [0.6, -0.1, 0.5], hR_edge: [0, 1, 0], hL: [-0.38, 0.0, 0.14], hL_dir: [-0.5, 0, 0.5] }, "in"],
+    [0.80, { root: [0.02, 0.09, 0.20], root_rot: [-5, -76, 5], spine: [10, -2, 2], head: [18, -6, 10] }, "out"],
+    [1.0, { root: [0.02, 0.08, 0.14], root_rot: [-6, -84, 6], spine: [10, -6, 2], head: [28, -12, 16], hR: [0.44, -0.04, 0.2], hL: [-0.38, -0.03, 0.12] }, "inout"],
+    [1.17, {}, "lin"]], 1.17, { base: GUARD, tension: 0.3, events: { drop: 0.70 } });
+
+  // 拔刀: right hand crosses to the hilt, pulls the blade out *along the scabbard axis*,
+  // then whips it round into guard. Weapon parent switches at `grab`.
+  const draw = new Clip([
+    [0.0, {}],
+    [0.13, { root_rot: [10, 2, 1], spine: [12, 6, -2], head: [-6, 14, 0], hiltR: [1, 1], grip: [0.6, 0.3] }, "out"],
+    [0.30, { root_rot: [4, 3, 0], spine: [-4, 6, -1], head: [2, 4, 0], hiltR: [1, 0], grip: [0.6, 1] }, "snap"],
+    [0.44, K([0, -0.01, 0.89], [-14, 5, 0], [8, 4, -2], [6, -5, 0],
+      { pos: [0.22, 0.30, 0.30], dir: [0.3, 0.75, 0.6], edge: [0, 0.3, -1], pole: [0.8, -0.6, -0.3] },
+      { pos: [-0.14, 0.2, 0.08] }, { hiltR: [0, 0], scabL: [0], grip: [0.35, 1], fL: [-0.13, 0.19, 0.075], fR: [0.16, -0.19, 0.075], fR_rot: [-30, 0, 0] }), "out3"],
+    [0.62, H.cloneC(GUARD), "inout"]], 0.62, { base: PEACE, tension: 0.4, events: { grab: 0.14, ring: 0.24 } });
+
+  // 收刀: flick the blade clean, bring the tip to the scabbard mouth, slide it home
+  const sheathe = new Clip([
+    [0.0, {}],
+    [0.16, K([0, -0.02, 0.885], [-20, 6, 0], [10, 4, -2], [8, -6, 0],
+      { pos: [0.30, 0.30, 0.02], dir: [0.55, 0.55, -0.62], edge: [0.3, 0.3, 1], pole: [0.8, -0.6, -0.2] }, null, { grip: [0.35, 1] }), "snap"],
+    [0.40, { root: [0.01, 0, 0.9], root_rot: [8, 2, 1], spine: [6, 4, -1], head: [-4, 12, 0], hiltR: [1, 0], scabL: [1], grip: [0.6, 1],
+      fL: [-0.12, 0.08, 0.075], fL_rot: [8, 0, 0], fR: [0.11, -0.05, 0.075], fR_rot: [-14, 0, 0] }, "inout"],
+    [0.62, { hiltR: [1, 1], spine: [9, 5, -2] }, "inout"],
+    [0.86, merged(PEACE, { hiltR: [0, 1] }), "inout"]], 0.86, { base: GUARD, tension: 0.4, events: { home: 0.63, clack: 0.62 } });
+
+  // ---- defence: dodge (forward dive / backstep) built on a guard stance G, so every class can reuse it with its own stance (hands stay on
+  // the weapon / bow); only the body and feet move.
+  function makeDodge(G) {
+    const dk = (o) => merged(G, o);
+    const dodge = new Clip([                                    // 閃: coil low, dive forward along the dash, skid out, back to guard
+      [0.0, {}],
+      [0.07, dk({ root: [0, -0.06, 0.74], root_rot: [16, 0, 0], spine: [24, 0, 0], head: [-10, 0, 0], fL: [-0.14, 0.04, 0.075], fR: [0.14, -0.14, 0.075] }), "out"],
+      [0.18, dk({ root: [0, 0.22, 0.50], root_rot: [58, 0, 0], spine: [36, 0, 0], head: [-34, 0, 0], fL: [-0.12, -0.05, 0.28], fL_rot: [-30, 0, 0], fR: [0.12, -0.12, 0.34], fR_rot: [-40, 0, 0] }), "snap"],
+      [0.30, dk({ root: [0, 0.34, 0.46], root_rot: [64, 0, 0], spine: [40, 0, 0], head: [-38, 0, 0], fL: [-0.13, 0.16, 0.075], fR: [0.13, -0.10, 0.075] }), "inout"],
+      [0.46, H.cloneC(G), "inout"]], 0.46, { base: G, tension: 0.35, events: { dash: 0.06 } });
+    const dodgeBack = new Clip([                                // 後閃: crouch, hop back facing the enemy, absorb the landing
+      [0.0, {}],
+      [0.06, dk({ root: [0, 0.0, 0.80], root_rot: [-4, 0, 0], spine: [18, 0, 0], head: [10, 0, 0], fL: [-0.13, 0.16, 0.075], fR: [0.14, -0.2, 0.075] }), "out"],
+      [0.16, dk({ root: [0, -0.30, 0.94], root_rot: [-24, 0, 0], spine: [-10, 0, 0], head: [6, 0, 0], fL: [-0.13, -0.10, 0.26], fL_rot: [-20, 0, 0], fR: [0.14, -0.30, 0.22], fR_rot: [-30, 0, 0] }), "snap"],
+      [0.28, dk({ root: [0, -0.26, 0.80], root_rot: [-16, 4, 0], spine: [14, 4, 0], fL: [-0.13, -0.02, 0.075], fR: [0.15, -0.30, 0.075] }), "out"],
+      [0.42, H.cloneC(G), "inout"]], 0.42, { base: G, tension: 0.35, events: { dash: 0.05 } });
+    return { dodge, dodgeBack };
+  }
+  const { dodge, dodgeBack } = makeDodge(GUARD);
+  // held guard (blended over the upper body while the button is down): blade up across the body, left hand bracing it
+  const guardPose = merged(GUARD, { root_rot: [-14, 8, 0], spine: [16, 6, -2], head: [10, -4, 0],
+    hR: [0.12, 0.28, 0.30], hR_dir: [0.35, 0.35, 0.95], hR_edge: [0, 1, 0], hR_pole: [0.9, -0.3, -0.4],
+    hL: [-0.08, 0.26, 0.26], hL_dir: [0.2, 0.7, 0.6], hL_edge: [1, 0, 0], hL_pole: [-0.7, -0.6, -0.3], grip: [1, 1] });
+
+
+  // ---- sword combo, part 2. Every strike has the same four beats: coil (wind-up), a short
+  // held beat with the blade cocked, a fast release that ends on the hit, and a slower settle.
+  // The held beat plus the TEMPO table in character.js give the 頓挫 (stop-and-snap) rhythm.
+  // 橫掃 flat sweep right-to-left, chained from the rising backhand
+  const A2_END = atk2.sample(0.36);
+  const atk3 = new Clip([
+    [0.0, {}],
+    [0.11, K([0.0, -0.04, 0.87], [-42, 4, 0], [-22, 4, 2], [32, -4, 0],
+      { pos: [0.42, 0.02, 0.30], dir: [0.95, -0.25, 0.1], edge: [0, 1, 0], pole: [0.9, -0.2, -0.3] },
+      { pos: [-0.06, 0.30, 0.18], pole: [-0.8, -0.2, -0.4] }, { grip: [0.5, 1], fL: [-0.13, 0.26, 0.09], fL_rot: [6, -6, 0] }), "out"],
+    [0.19, K([0.0, -0.05, 0.865], [-48, 4, 1], [-26, 5, 2], [36, -4, 0],
+      { pos: [0.44, -0.02, 0.31], dir: [0.92, -0.35, 0.12], edge: [0.1, 1, 0], pole: [0.9, -0.2, -0.3] },
+      { pos: [-0.04, 0.32, 0.18] }), "inout"],
+    [0.27, K([0.0, 0.14, 0.84], [8, 10, 0], [12, 8, 0], [-8, -6, 0],
+      { pos: [0.06, 0.58, 0.26], dir: [0.05, 1, 0.05], edge: [-1, 0, 0], pole: [0.8, -0.4, -0.3] },
+      { pos: [-0.22, 0.10, 0.06] }, { grip: [1, 1], fL: [-0.14, 0.44, 0.075], fL_rot: [5, -10, 0], fR: [0.16, -0.18, 0.09], fR_rot: [-28, 10, 0] }), "snap"],
+    [0.35, K([-0.02, 0.18, 0.83], [42, 12, -2], [30, 9, -3], [-26, -6, 0],
+      { pos: [-0.42, 0.24, 0.20], dir: [-0.95, 0.25, 0.0], edge: [-0.2, -1, 0], pole: [0.4, -0.2, -0.9] },
+      { pos: [-0.28, -0.08, 0.02] }), "out3"],
+    [0.50, K([-0.01, 0.16, 0.84], [34, 10, -2], [24, 8, -2], [-20, -6, 0],
+      { pos: [-0.34, 0.30, 0.16], dir: [-0.85, 0.45, -0.2], edge: [-0.2, -1, 0], pole: [0.4, -0.2, -0.9] }), "inout"],
+    [0.80, H.cloneC(GUARD), "inout"]], 0.80,
+    { base: A2_END, tension: 0.35, events: { swing: 0.21, hit: 0.27, combo: [0.30, 0.62], smear: [0.20, 0.38], lunge: [0.20, 0.35, 0.14] } });
+
+  // 突刺 chambered lunge thrust: blade drawn back at the hip, the whole body drives it out
+  const A3_END = atk3.sample(0.50);
+  const atk4 = new Clip([
+    [0.0, {}],
+    [0.12, K([0.0, -0.08, 0.86], [-34, -4, 0], [-18, -2, 0], [26, 0, 0],
+      { pos: [0.24, -0.14, 0.14], dir: [0.05, 1, 0.05], edge: [1, 0, 0], pole: [0.9, -0.5, -0.2] },
+      { pos: [-0.02, 0.36, 0.22], pole: [-0.8, -0.3, -0.4] }, { grip: [0.6, 1], fL: [-0.13, 0.20, 0.09], fL_rot: [5, -4, 0] }), "out"],
+    [0.21, K([0.0, -0.10, 0.85], [-38, -6, 0], [-20, -3, 0], [28, 0, 0],
+      { pos: [0.25, -0.17, 0.13], dir: [0.04, 1, 0.06], edge: [1, 0, 0], pole: [0.9, -0.5, -0.2] },
+      { pos: [0.0, 0.38, 0.22] }), "in"],
+    [0.27, K([0.0, 0.30, 0.79], [-4, 18, 0], [4, 12, 0], [-2, -10, 0],
+      { pos: [0.04, 0.70, 0.22], dir: [0.0, 1, 0.02], edge: [1, 0, 0], pole: [0.9, -0.3, -0.4] },
+      { pos: [-0.26, -0.16, 0.04], pole: [-0.6, -0.6, -0.4] }, { grip: [1, 1], fL: [-0.13, 0.70, 0.075], fL_rot: [5, -6, 0], fR: [0.16, -0.24, 0.09], fR_rot: [-40, 0, 0] }), "snap"],
+    [0.40, K([0.0, 0.32, 0.79], [-2, 18, 0], [4, 12, 0], [-2, -10, 0],
+      { pos: [0.04, 0.68, 0.22], dir: [0.0, 1, 0.02], edge: [1, 0, 0], pole: [0.9, -0.3, -0.4] }), "out"],
+    [0.60, K([0.0, 0.22, 0.83], [-10, 10, 0], [6, 8, 0], [4, -6, 0],
+      { pos: [0.14, 0.44, 0.16], dir: [0.1, 0.8, 0.5], edge: [0, 0.3, -1], pole: [0.6, -0.8, -0.3] },
+      { pos: [-0.14, 0.18, 0.12] }), "inout"],
+    [0.85, H.cloneC(GUARD), "inout"]], 0.85,
+    { base: A3_END, tension: 0.35, events: { swing: 0.24, hit: 0.28, combo: [0.38, 0.68], smear: [0.23, 0.36], lunge: [0.22, 0.55, 0.10] } });
+
+  // 躍斬 the finisher: both hands on the hilt, crouch, leap, and cleave straight down
+  const A4_END = atk4.sample(0.60), TWO = (p) => ({ pos: [p[0] - 0.08, p[1] - 0.02, p[2] - 0.04], pole: [-0.8, -0.2, -0.3] });
+  const atk5 = new Clip([
+    [0.0, {}],
+    [0.15, K([0.0, -0.04, 0.72], [-12, -6, 0], [-14, -10, 0], [14, 10, 0],
+      { pos: [0.10, -0.02, 0.62], dir: [0.05, -0.55, 0.83], edge: [0, 1, 0.2], pole: [0.9, 0.2, -0.3] },
+      TWO([0.10, -0.02, 0.62]), { grip: [0.8, 1], fL: [-0.14, 0.18, 0.075], fR: [0.16, -0.16, 0.075], fR_rot: [-25, 0, 0] }), "out"],
+    [0.24, K([0.0, -0.05, 0.70], [-14, -8, 0], [-16, -12, 0], [16, 12, 0],
+      { pos: [0.10, -0.04, 0.64], dir: [0.05, -0.62, 0.78], edge: [0, 1, 0.2], pole: [0.9, 0.2, -0.3] },
+      TWO([0.10, -0.04, 0.64])), "inout"],
+    [0.34, K([0.0, 0.22, 1.10], [-6, -14, 0], [-6, -18, 0], [18, 14, 0],
+      { pos: [0.06, -0.06, 0.74], dir: [0.0, -0.80, 0.60], edge: [0, 1, 0.2], pole: [0.9, 0.2, -0.2] },
+      TWO([0.06, -0.06, 0.74]), { fL: [-0.13, 0.40, 0.30], fL_rot: [-20, 0, 0], fR: [0.15, 0.05, 0.36], fR_rot: [-40, 0, 0] }), "out"],
+    [0.42, K([0.0, 0.48, 0.66], [0, 34, 0], [2, 34, 0], [0, -24, 0],
+      { pos: [0.02, 0.60, -0.16], dir: [0.0, 0.55, -0.83], edge: [0, 0.2, -1], pole: [0.9, -0.2, -0.4] },
+      TWO([0.02, 0.60, -0.16]), { grip: [1, 1], fL: [-0.15, 0.70, 0.075], fL_rot: [5, -6, 0], fR: [0.16, 0.12, 0.075], fR_rot: [-35, 0, 0] }), "snap"],
+    [0.62, K([0.0, 0.46, 0.67], [0, 30, 0], [2, 30, 0], [0, -20, 0],
+      { pos: [0.03, 0.58, -0.14], dir: [0.0, 0.6, -0.8], edge: [0, 0.2, -1], pole: [0.9, -0.2, -0.4] },
+      TWO([0.03, 0.58, -0.14])), "out"],
+    [0.92, K([0.0, 0.30, 0.82], [-10, 10, 0], [6, 8, 0], [4, -6, 0],
+      { pos: [0.14, 0.40, 0.14], dir: [0.15, 0.7, 0.6], edge: [0, 0.3, -1], pole: [0.6, -0.8, -0.3] },
+      { pos: [-0.13, 0.22, 0.14], pole: [-0.7, -0.6, -0.3] }), "inout"],
+    [1.15, H.cloneC(GUARD), "inout"]], 1.15,
+    { base: A4_END, tension: 0.3, events: { swing: 0.38, hit: 0.42, smear: [0.36, 0.48], lunge: [0.27, 0.55, 0.15] } });
+
+  // 疾步斬 attack out of a run: no stop, the body keeps its momentum through a long low cut
+  const dashAtk = new Clip([
+    [0.0, {}],
+    [0.07, K([0.0, 0.0, 0.80], [-30, 22, 0], [-14, 14, 0], [20, -10, 0],
+      { pos: [0.30, 0.04, 0.40], dir: [0.4, -0.5, 0.75], edge: [0, 0.7, 0.7], pole: [0.9, -0.1, -0.3] },
+      { pos: [-0.24, -0.06, 0.08] }, { grip: [0.6, 1], fL: [-0.13, 0.30, 0.10], fR: [0.16, -0.26, 0.12], fR_rot: [-35, 0, 0] }), "out"],
+    [0.16, K([0.0, 0.26, 0.76], [24, 20, 0], [18, 14, 0], [-14, -10, 0],
+      { pos: [-0.30, 0.46, 0.0], dir: [-0.7, 0.55, -0.45], edge: [-0.4, -0.3, -1], pole: [0.5, 0.1, -0.9] },
+      { pos: [-0.30, -0.14, 0.04] }, { grip: [1, 1], fL: [-0.15, 0.60, 0.075], fR: [0.16, -0.30, 0.09], fR_rot: [-40, 0, 0] }), "snap"],
+    [0.32, K([0.0, 0.30, 0.78], [22, 18, 0], [16, 12, 0], [-12, -8, 0],
+      { pos: [-0.30, 0.42, 0.02], dir: [-0.7, 0.5, -0.5], edge: [-0.4, -0.3, -1], pole: [0.5, 0.1, -0.9] }), "out"],
+    [0.70, H.cloneC(GUARD), "inout"]], 0.70,
+    { base: GUARD, tension: 0.35, events: { swing: 0.10, hit: 0.16, combo: [0.26, 0.55], smear: [0.08, 0.28], lunge: [0.0, 1.1, 0.20] } });
+
+  // 迴旋斬 counter out of a dodge: one full turn with the blade held out flat, two hits
+  const spinAtk = new Clip([
+    [0.0, {}],
+    [0.08, K([0.0, -0.02, 0.80], [-40, 6, 0], [-18, 6, 0], [26, -4, 0],
+      { pos: [0.40, 0.10, 0.22], dir: [0.95, 0.2, 0.0], edge: [0, 1, 0], pole: [0.9, -0.2, -0.3] },
+      { pos: [-0.30, -0.04, 0.12] }, { grip: [0.8, 1] }), "out"],
+    [0.24, K([0.0, 0.0, 0.79], [-200, 6, 0], [-30, 6, 0], [0, 0, 0],
+      { pos: [0.44, 0.08, 0.22], dir: [1, 0.1, 0.0], edge: [0, 1, 0], pole: [0.9, -0.2, -0.3] },
+      { pos: [-0.32, -0.04, 0.12] }, { fL: [-0.13, -0.05, 0.075], fR: [0.14, 0.04, 0.075] }), "lin"],
+    [0.40, K([0.0, 0.02, 0.80], [-370, 8, 0], [-20, 6, 0], [-10, 0, 0],
+      { pos: [0.42, 0.14, 0.22], dir: [0.95, 0.3, 0.0], edge: [0, 1, 0], pole: [0.9, -0.2, -0.3] },
+      { pos: [-0.30, -0.04, 0.12] }, { fL: [-0.13, 0.18, 0.075], fR: [0.16, -0.18, 0.075] }), "out"],
+    [0.52, K([0.0, 0.0, 0.83], [-378, 8, 0], [-14, 6, 0], [-8, 0, 0],
+      { pos: [0.20, 0.40, 0.18], dir: [0.4, 0.8, 0.3], edge: [0, 0.3, -1], pole: [0.7, -0.7, -0.3] }), "inout"],
+    [0.75, merged(H.cloneC(GUARD), { root_rot: [-378, 6, 0] }), "inout"]], 0.75,
+    { base: GUARD, tension: 0.3, events: { swing: 0.10, hits: [0.20, 0.36], smear: [0.08, 0.44], unwind: 360 } });
+
+  return { GUARD, PEACE, idleCombat, idlePeace, wg, rg, walkArms, runArms, atk1, atk2, atk3, atk4, atk5, dashAtk, spinAtk, chain: ["atk1", "atk2", "atk3", "atk4", "atk5"], hurt, death, draw, sheathe, dodge, dodgeBack, makeDodge, guardPose };
+}
+if (typeof module !== "undefined") module.exports = makeDaobing;
+else window.makeDaobing=makeDaobing;
+
+
+// game/apps/web/src/han3d/character.js
+// ============================================================================
+// CHARACTER — one 刀兵 in the world. Logic runs in character space (the
+// verified rig + clips), cloth runs in WORLD space so turning and stopping
+// swing the robe and ribbons with real inertia (the sprite engine could only
+// simulate in place). No per-direction assets: heading is a continuous angle.
+// ============================================================================
+(function (root) {
+"use strict";
+const H = root.HAN || (typeof require !== "undefined" ? require("./core.js") : null);
+const B = root.HanBody || (typeof require !== "undefined" ? require("./body.js") : null);
+const makeDaobing = root.makeDaobing || (typeof require !== "undefined" ? require("./daobing.js") : null);
+const { V, clamp, blendC, cloneC, merged, neutral, solve, UPPER_KEYS } = H;
+const D = makeDaobing(H);
+const TAU = Math.PI * 2;
+const wrap = (a) => ((a + Math.PI) % TAU + TAU) % TAU - Math.PI;
+const smooth = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+
+// portrait pose (units/daobing.py portrait_controls): blade on the right shoulder, left hand on the belt
+function portraitControls() {
+  const rr = [0, 0, 0], sp = [4, 0, 0];
+  const d = merged(neutral(), { root: [0, 0, 0.905], root_rot: rr, spine: sp, head: [2, 0, 0], fL: [-0.12, 0.05, 0.075], fR: [0.12, -0.05, 0.075], fR_rot: [-15, 0, 0], grip: [0.2, 1.0] });
+  Object.assign(d, H.handKey(rr, sp, "R", { pos: [0.17, 0.20, 0.02], dir: [0.30, -0.12, 0.95], edge: [0, 1, 0], pole: [0.9, -0.3, -0.5] }));
+  Object.assign(d, H.handKey(rr, sp, "L", { pos: [-0.16, 0.10, -0.24], dir: [0.5, 0.2, -0.5], pole: [-0.9, -0.3, 0] }));
+  return d;
+}
+
+const TUNE = { walkSpeed: D.wg.speed, runSpeed: D.rg.speed, accel: 7.0, decel: 11.0, turnRate: 11.0, maxTurn: 12.0,
+  fade: 0.14, comboFrom: 0.30, comboTo: 0.62 };
+// Attack tempo: clip-time speed per phase. Hold the cocked blade a beat, fire the strike fast, let the
+// follow-through settle slowly -> the same keys read as a heavier, snappier blow.
+const TEMPO = {
+  atk1: [[0, 0.9], [0.17, 0.62], [0.205, 1.45], [0.36, 1.2], [0.42, 0.75]],
+  atk2: [[0, 1.15], [0.08, 0.7], [0.10, 1.5], [0.26, 0.8]],
+  hurt: [[0, 1.25], [0.09, 0.8]],
+  atk3: [[0, 1.0], [0.11, 0.5], [0.19, 1.6], [0.35, 1.0], [0.5, 0.8]],
+  atk4: [[0, 1.0], [0.12, 0.45], [0.21, 1.9], [0.30, 0.55], [0.42, 0.9]],
+  atk5: [[0, 0.95], [0.15, 0.5], [0.24, 1.25], [0.34, 1.9], [0.43, 0.35], [0.62, 0.85]],
+  dashAtk: [[0, 1.3], [0.07, 1.6], [0.17, 0.8]],
+  spinAtk: [[0, 1.1], [0.08, 1.5], [0.44, 0.8]],
+};
+const tempoAt = (name, t) => { const T = TEMPO[name]; if (!T) return 1; let r = 1; for (const [a, v] of T) if (t >= a) r = v; return r; };
+// impact tuning (seconds / m/s)
+// hit hold = ANIMATION hold only (pose clock stops, world time keeps running); no white flash.
+// rec* = how hard the body recoils into the held pose and springs back; shudder = tremble amplitude in metres
+// defence tuning: dodge i-frames are in clip seconds; guard parry window in seconds since the guard went up; stamina in points
+const DEFENCE = { stamina: 100, regen: 28, regenDelay: 0.7, dodgeCost: 18, dodgeMin: 12, dodge: { dist: 2.7, dur: 0.30, i0: 0.05, i1: 0.30 }, back: { dist: 2.1, dur: 0.26, i0: 0.04, i1: 0.26 },
+  perfectDodge: 0.14, guardCone: 70, parryWindow: 0.2, guardSpeed: 0.55, chip: 0.12, costMul: 0.9, breakStun: 0.9, counterWindow: 1.3, counterMul: 1.6, stunMul: 1.4 };
+// bow charge (蓄力): hold the attack at full draw; time = seconds to reach full charge, drain = stamina/s once full (the arms tire and it is loosed by itself at 0)
+const CHARGE = { time: 1.1, drain: 9, pull: 0.04, tremble: 0.0035 };
+// Per-attack feel. reach (m) / arc (deg) replace the class values for that swing; dmg multiplies the
+// roll; stop = attacker hit-hold, vstop = victim hit-hold (s); kick = camera punch; knock = knock-back
+// multiplier; flash = white impact frame on the victim (s); slow = world slow-motion after the hit (s).
+const ATTACKS = {
+  atk1:    { reach: 1.55, arc: 80,  dmg: 1.0,  stop: 0.07, vstop: 0.10, kick: 2.2, knock: 1.0, flash: 0.035 },
+  atk2:    { reach: 1.5,  arc: 95,  dmg: 1.2,  stop: 0.09, vstop: 0.12, kick: 2.8, knock: 1.15, flash: 0.04, heavy: true },
+  atk3:    { reach: 1.75, arc: 150, dmg: 1.15, stop: 0.09, vstop: 0.12, kick: 3.0, knock: 1.4, flash: 0.04 },
+  atk4:    { reach: 2.35, arc: 28,  dmg: 1.45, stop: 0.12, vstop: 0.15, kick: 3.8, knock: 1.8, flash: 0.05, heavy: true, pierce: true },
+  atk5:    { reach: 1.95, arc: 75,  dmg: 2.3,  stop: 0.18, vstop: 0.24, kick: 6.5, knock: 2.6, flash: 0.07, heavy: true, slam: true, slow: 0.16 },
+  dashAtk: { reach: 1.95, arc: 70,  dmg: 1.3,  stop: 0.08, vstop: 0.12, kick: 3.4, knock: 1.9, flash: 0.045, heavy: true },
+  spinAtk: { reach: 1.7,  arc: 180, dmg: 0.85, stop: 0.06, vstop: 0.09, kick: 2.4, knock: 1.25, flash: 0.035 },
+};
+D.attacks = ATTACKS;
+const IMPACT = { hitstop: 0.10, hitstopHeavy: 0.14, hitstopKill: 0.20, flash: 0, rec: 0.7, recHeavy: 1.0, recKill: 1.15, recAttacker: -0.4, shudder: 0.02, shudderAtk: 0.01, knock: 3.2, knockHeavy: 4.2, knockDeath: 5.6 };
+
+class Character {
+  constructor(opts = {}) {
+    this.id = opts.id || "char";
+    this.pos = (opts.pos || [0, 0, 0]).slice(); this.heading = opts.heading || 0; this.vel = [0, 0, 0];
+    this.speed = 0; this.phase = 0; this.mode = opts.mode || "combat";
+    this.inHand = this.mode === "combat";
+    this.action = null;            // {name, clip, t, mask}
+    this.queued = null; this.dead = false;
+    this.fadeFrom = null; this.fadeT = 1; this.fadeLen = TUNE.fade;
+    this.time = opts.time ?? Math.random() * 10; this.animFps = 0;
+    // class: motion set, cloth, tuning and per-frame pose hook (defaults = 刀兵)
+    this.cls = opts.cls || null; this.M = (this.cls && this.cls.motion) || D;
+    this.tune = Object.assign({}, TUNE, (this.cls && this.cls.tune) || {});
+    if (this.cls && this.cls.alwaysCombat) this.mode = "combat";
+    if (this.cls && this.cls.noWeapon) this.mode = "peace";
+    this.inHand = this.mode === "combat";
+    this.clothAcc = 0; this.clothReady = false; const self = this;
+    if (this.cls && this.cls.cloth) this.cloth = this.cls.cloth(this);
+    else { this.cloth = B.daobingCloth(); this.cloth.ropes[4].frame = (P) => B.swordFrame(P, self.inHand); }   // tassel hangs from the pommel ring
+    this.trail = []; this.lastPose = null; this.out = null;
+    this.face = opts.face || { style: { preset: "original", mix: 0, ab: 0 }, params: {}, appearance: { skin: 0.34, eye: 0.22, brow: 0.2 } };
+    this.look = opts.look || { hair: "topknot", band: true, beard: "goatee" };
+    this.head = null; this.headVersion = 0;
+    this.events = [];
+    this.stats = { turnLag: 0 };
+    this.charge = 0; this.charging = false; this.holdInput = false; this.stamina = DEFENCE.stamina; this.stamDelay = 0; this.guardOn = false; this.guardAge = 99; this.guardK = 0; this.dash = null; this.dodgeQ = null; this.counter = 0; this.stun = 0; this.stagger = 0;
+    this.hitstop = 0; this.flash = 0; this.kb = [0, 0]; this.shudder = 0; this.rec = 0; this.recV = 0; this.recSide = 1; this.hitDir = [0, 1]; this.hitAge = 0; this.shAmp = 0; this.hp = opts.hp || (opts.cls && opts.cls.hp) || 100; this.maxHp = this.hp;
+    this.accS = 0; this.turnS = 0; this.prevSpeed = 0; this.prevHeading = this.heading; this.deadTime = 0;
+  }
+  // ---------------------------------------------------------------- input -> intent
+  // input: {move:[x,y] world (length 0..1), walk:bool, attack:bool (edge), toggle:bool (edge), hurt, die, revive}
+  update(dt, input = {}) {
+    if(this._clothRevive)this._clothRevive.age+=dt;
+    this.flash = Math.max(0, this.flash - dt); this.holdInput = !!input.hold;
+    // 頓幀 is an animation hold, not a time stop: while hitstop > 0 only the POSE clocks (action, gait, idle, crossfade, recoil spring)
+    // stand still. Movement, knockback slide, AI, cloth and every other character keep running in real time.
+    const hold = this.hitstop > 0, adt = hold ? 0 : dt;
+    this.hitAge += dt;
+    if (hold) { this.hitstop = Math.max(0, this.hitstop - dt); if (!this.hitstop) this.shudder = 0; }
+    this.stepRecoil(adt);
+    this.time += adt;
+    if (this.dead) this.deadTime += dt;
+    if (input.revive && this.dead) this.revive();
+    if (input.die && !this.dead) this.startAction("death", this.M.death, "full");
+    if (this.dead) input = {};
+    if (input.hurt && !this.dead) this.startAction("hurt", this.M.hurt, this.speed > 0.4 ? "upper" : "full");
+
+    // --- action requests (buffered so a press during a busy window is not lost)
+    if (input.attack) this.queued = { kind: "attack", t: this.time };
+    if (input.toggle) this.queued = { kind: "toggle", t: this.time };
+    if (this.queued && this.time - this.queued.t > 0.35) this.queued = null;
+    // --- defence: stamina, held guard, dodge (buffered 0.22 s so a press just before the window opens still dodges)
+    if (this.stamDelay > 0) this.stamDelay -= dt; else if (!this.guardOn) this.stamina = Math.min(DEFENCE.stamina, this.stamina + DEFENCE.regen * dt);
+    this.stun = Math.max(0, this.stun - dt); this.stagger = Math.max(0, this.stagger - dt); this.counter = Math.max(0, this.counter - dt);
+    const cls0 = this.cls || {}, ac0 = this.action;
+    const wantGuard = !!input.guard && this.mode === "combat" && !cls0.noGuard && !this.dead && !this.stagger && !(ac0 && !["block"].includes(ac0.name) && ac0.mask === "full") && this.stamina > 0;
+    if (wantGuard && !this.guardOn) this.guardAge = 0; this.guardOn = wantGuard; this.guardAge += dt;
+    this.guardK += ((this.guardOn ? 1 : 0) - this.guardK) * (1 - Math.exp(-dt * 14));
+    if (input.dodge) this.dodgeQ = { t: this.time, mv: input.move ? input.move.slice() : [0, 0] };
+    if (this.dodgeQ) { if (this.time - this.dodgeQ.t > 0.22 || this.dead) this.dodgeQ = null; else if (this.tryDodge(this.dodgeQ.mv)) this.dodgeQ = null; }
+    this.consumeQueue();
+
+    // --- locomotion: heading turns toward the input, speed follows heading (natural arcs, braking on reversals)
+    const mv = input.move || [0, 0], mag = Math.min(1, Math.hypot(mv[0], mv[1]));
+    const busy = this.action && this.action.mask === "full";
+    let want = 0;
+    if (mag > 0.05 && !busy && !this.dead) {
+      const target = Math.atan2(-mv[0], mv[1]), diff = wrap(target - this.heading);
+      const rate = Math.min(this.tune.maxTurn, this.tune.turnRate * Math.abs(diff) + 3.0);   // rad/s: fast start, soft landing
+      this.heading = wrap(this.heading + clamp(diff, -rate * dt, rate * dt));
+      this.stats.turnLag = Math.abs(wrap(target - this.heading));
+      const align = Math.max(0, Math.cos(Math.min(Math.abs(diff), Math.PI) * 0.75));  // brake while turning hard
+      want = (input.walk ? this.tune.walkSpeed : this.tune.runSpeed) * mag * (0.25 + 0.75 * align);
+      if (this.action && this.action.mask === "upper") want = Math.min(want, this.tune.walkSpeed);
+      if (this.guardOn) want = Math.min(want, this.tune.walkSpeed * DEFENCE.guardSpeed);
+    } else this.stats.turnLag = 0;
+    // input.face = [x, y]: keep turning toward a world point even while the action is running (archers track their target through the draw so the
+    // bow, the body and the arrow all point at it). faceBias compensates the bow arm's fixed offset from the heading.
+    if (input.face && !this.dead && !(this.action && ["hurt", "dodge", "dodgeBack"].includes(this.action.name))) {
+      const want2 = Math.atan2(-(input.face[0] - this.pos[0]), input.face[1] - this.pos[1]) - (input.faceBias || 0), df = wrap(want2 - this.heading), rt = input.faceRate || 9;
+      this.heading = wrap(this.heading + clamp(df, -rt * dt, rt * dt)); this.faceErr = Math.abs(wrap(want2 - this.heading));
+    } else this.faceErr = 0;
+    const a = want > this.speed ? this.tune.accel : this.tune.decel;
+    this.speed += clamp(want - this.speed, -a * dt, a * dt);
+    const fwd = [-Math.sin(this.heading), Math.cos(this.heading), 0];
+    this.vel = V.mul(fwd, this.speed); if(!this.visualOnly)this.pos = V.add(this.pos, V.mul(this.vel, dt));
+    // knockback slide from hits (decays fast)
+    if(!this.visualOnly){this.pos[0] += this.kb[0] * dt; this.pos[1] += this.kb[1] * dt;}
+    if (this.dash) {                                           // dodge dash: cubic ease-out displacement after the crouch (delay)
+      const d = this.dash, e = (u) => 1 - Math.pow(1 - Math.max(0, Math.min(1, u)), 3), t0 = d.t; d.t += dt;
+      const step = d.dist * (e((d.t - d.delay) / d.dur) - e((t0 - d.delay) / d.dur)); if(!this.visualOnly){this.pos[0] += d.dir[0] * step; this.pos[1] += d.dir[1] * step;}
+      if (d.t >= d.delay + d.dur) this.dash = null;
+    }
+    if (this.hop > 0) { this.hopT = (this.hopT || 0) + dt; const u = this.hopT / 0.34; this.pos[2] = u < 1 ? this.hop * 4 * u * (1 - u) : 0; if (u >= 1) { this.hop = 0; this.hopT = 0; } } const kd = Math.exp(-9 * dt); this.kb[0] *= kd; this.kb[1] *= kd;
+    // smoothed acceleration / turn rate for body lean (weight shift when starting, braking and cornering)
+    if (dt > 0) { const k = 1 - Math.exp(-dt * 10);
+      this.accS += ((this.speed - this.prevSpeed) / dt - this.accS) * k; this.turnS += (wrap(this.heading - this.prevHeading) / dt - this.turnS) * k; }
+    this.prevSpeed = this.speed; this.prevHeading = this.heading;
+
+    // --- phase: shared normalised gait phase, rate interpolated walk <-> run so feet don't skate
+    const rb = this.runBlend();
+    const natural = H.lerp(this.tune.walkSpeed, this.tune.runSpeed, rb), period = H.lerp(this.M.wg.period, this.M.rg.period, rb);
+    this.phase = (this.phase + adt * (this.speed / natural) / period) % 1;
+
+    // --- advance action
+    if (this.action) {
+      const ac = this.action, t0 = ac.t; ac.t = Number.isFinite(input.actionTime) ? Math.max(ac.t,input.actionTime) : ac.t + adt * tempoAt(ac.name, ac.t);
+      const ev = ac.clip.events || {};
+      if (ev.hold !== undefined && !ac.held && ac.t >= ev.hold) {                 // full draw: stay here while the attack stays held; charge builds
+        if (this.holdInput && !this.dead && this.stamina > 0) {
+          ac.t = ev.hold; this.charging = true; this.charge = Math.min(1, this.charge + dt / CHARGE.time);
+          if (this.charge >= 1) { this.stamina = Math.max(0, this.stamina - CHARGE.drain * dt); this.stamDelay = DEFENCE.regenDelay; }
+        } else { ac.held = true; this._clothChargeRelease={action:ac,amount:this.charge};this.charging = false; } // retain the offline release track
+      }
+      if (ev.swing !== undefined && t0 < ev.swing && ac.t >= ev.swing) this.events.push({ type: "swing", name: ac.name });
+      if (ev.release !== undefined && t0 < ev.release && ac.t >= ev.release) { this.events.push({ type: "release", name: ac.name, charge: this.charge }); this.charge = 0; this.charging = false; }
+      if (ac.name === "draw" && ac.t >= (ev.grab || 0.14)) this.inHand = true;
+      if (ac.name === "sheathe" && ac.t >= (ev.home || 0.63)) this.inHand = false;
+      const hitTimes = ev.hits || (ev.hit !== undefined ? [ev.hit] : []), A = (this.M.attacks || {})[ac.name];
+      for (let k = 0; k < hitTimes.length; k++) if (!(ac.hitMask & (1 << k)) && ac.t >= hitTimes[k]) {
+        ac.hitMask = (ac.hitMask || 0) | (1 << k); ac.hitDone = true; this.events.push({ type: "hit", name: ac.name, heavy: A ? !!A.heavy : ac.name === "atk2", A, k }); }
+      if (ev.lunge && !ac.lunged && ac.t >= ev.lunge[0] && !this.dead) { ac.lunged = true;      // the step that carries the strike
+        this.dash = { dir: [-Math.sin(this.heading), Math.cos(this.heading)], t: 0, delay: 0, dur: ev.lunge[2], dist: (this.lungeClamp || ((c, d) => d))(this, ev.lunge[1] * (ac.mask === "upper" ? 0.5 : 1)) }; }
+      if (ac.t >= ac.clip.duration) {
+        if (ac.name === "death") { ac.t = ac.clip.duration; this.dead = true; }
+        else { if (ac.name === "draw") this.mode = "combat"; if (ac.name === "sheathe") this.mode = "peace"; if (ac.name === "dodge" || ac.name === "dodgeBack") this.lastDodgeEnd = this.time;
+          this.action = null; this.startFade(); if (ev.unwind && this.fadeFrom) this.fadeFrom = { ...this.fadeFrom, root_rot: [this.fadeFrom.root_rot[0] + ev.unwind, this.fadeFrom.root_rot[1], this.fadeFrom.root_rot[2]] }; }
+      }
+    }
+    this.fadeT = Math.min(1, this.fadeT + dt / this.fadeLen);          // the short crossfade into the hit pose runs in real time (it is what makes the held pose the IMPACT pose)
+    this.pose(dt);
+  }
+  // ---------------------------------------------------------------- being hit
+  // from: attacker position. Face the attacker, snap into the hurt (or death) clip, slide back, flash, freeze.
+  receiveHit(from, heavy, lethal = true, dmg = null, kbMul = 1) {
+    if (this.dead) return null;
+    const cls = this.cls || {};
+    const dx = this.pos[0] - from[0], dy = this.pos[1] - from[1], d = Math.hypot(dx, dy) || 1;
+    if (!cls.noFaceOnHit) { this.heading = Math.atan2(dx / d, -dy / d); this.prevHeading = this.heading; }       // face the attacker
+    if (lethal) this.hp -= dmg == null ? (heavy ? 2 : 1) : dmg;
+    const dies = lethal && this.hp <= 0, k = (dies ? IMPACT.knockDeath : heavy ? IMPACT.knockHeavy : IMPACT.knock) * kbMul * (cls.kbScale || 1);
+    this.kb = [dx / d * k, dy / d * k]; if (!cls.rider) this.speed = 0;
+    this.startAction(dies ? "death" : "hurt", dies ? this.M.death : this.M.hurt, "full", 0.02);
+    if (this.action) this.action.t = dies ? 0.085 : 0.075;       // jump to the snap-into-impact key: the hit pose is what freezes, not the pose before the hit
+    this.dash = null; this.guardOn = false; this.guardK = 0; this.stamDelay = DEFENCE.regenDelay;
+    this.hitstop = dies ? IMPACT.hitstopKill : heavy ? IMPACT.hitstopHeavy : IMPACT.hitstop;
+    this.impact([dx / d, dy / d], dies ? IMPACT.recKill : heavy ? IMPACT.recHeavy : IMPACT.rec, IMPACT.shudder);
+    this.queued = null; this.deadTime = 0; if (dies) this.hop = 0.22;
+    return { dies };
+  }
+  revive() { this.dead = false; this.action = null; this.hp = this.maxHp; this.startFade(); this.mode = this.cls?.noWeapon?'peace':'combat'; this.inHand = this.mode==='combat';this._clothRevive={age:0,mode:this.mode}; }
+  runBlend() { return clamp((this.speed - this.tune.walkSpeed) / (this.tune.runSpeed - this.tune.walkSpeed), 0, 1); }
+  consumeQueue() {
+    const q = this.queued; if (!q || this.dead) return;
+    const ac = this.action;
+    const cls = this.cls || {};
+    if (q.kind === "attack" && cls.noAttack) { this.queued = null; return; }
+    if (q.kind === "toggle" && (cls.alwaysCombat || cls.noWeapon)) { this.queued = null; return; }
+    if (q.kind === "attack") {
+      if (this.mode !== "combat") { if (!ac) { this.startAction("draw", this.M.draw, this.speed > 0.4 ? "upper" : "full"); } return; }
+      // a chain of strikes: each press inside the current strike's combo window plays the next one.
+      // Out of a run the opener is the dash cut; right after a dodge it is the spinning counter.
+      const chain = this.M.chain || ["atk1", "atk2"];
+      if (!ac) {
+        let name = chain[0];
+        if (this.M.dashAtk && this.speed > this.tune.runSpeed * 0.7) name = "dashAtk";
+        else if (this.M.spinAtk && this.time - (this.lastDodgeEnd ?? -9) < 0.45) name = "spinAtk";
+        this.startAction(name, this.M[name], name === "dashAtk" || name === "spinAtk" || this.speed <= 0.4 ? "full" : "upper"); this.queued = null;
+      } else {
+        const i = ac.name === "dashAtk" ? 0 : chain.indexOf(ac.name), next = chain[i + 1], w = (ac.clip.events && ac.clip.events.combo) || [this.tune.comboFrom, this.tune.comboTo];
+        if (i >= 0 && next && this.M[next] && ac.t >= w[0] && ac.t <= w[1]) { this.startAction(next, this.M[next], ac.mask, 0.05); this.queued = null; }
+      }
+    } else if (q.kind === "toggle" && !ac) {
+      if (this.mode === "combat") this.startAction("sheathe", this.M.sheathe, this.speed > 0.4 ? "upper" : "full");
+      else this.startAction("draw", this.M.draw, this.speed > 0.4 ? "upper" : "full");
+      this.queued = null;
+    }
+  }
+  startAction(name, clip, mask, fade) { this._clothRevive=null;this._clothChargeRelease=null;this.charge = 0; this.charging = false; if (this.cls && this.cls.upperOnly) mask = "upper"; this.startFade(fade); this.action = { name, clip, t: 0, mask }; this.trail.length = 0; }
+  startFade(len) { if (this.out) { this.fadeFrom = cloneC(this.out); this.fadeT = 0; this.fadeLen = len || this.tune.fade; } }
+
+  // ---------------------------------------------------------------- pose = locomotion layer (+ action layer) (+ crossfade)
+  sampleTime(t) { return this.animFps ? Math.floor(t * this.animFps) / this.animFps : t; }
+  // ---------------------------------------------------------------- defence
+  // i-frames: the dodge clip's early-to-mid window (see DEFENCE); getters are read by the combat resolver
+  get invuln() { const a = this.action; if (!a || this.dead) return false; const w = a.name === "dodge" ? DEFENCE.dodge : a.name === "dodgeBack" ? DEFENCE.back : null; return !!w && a.t >= w.i0 && a.t <= w.i1; }
+  get dodgeAge() { const a = this.action; return a && (a.name === "dodge" || a.name === "dodgeBack") ? a.t - (a.name === "dodge" ? DEFENCE.dodge.i0 : DEFENCE.back.i0) : 99; }
+  // returns true when a dodge started. mv = desired world direction (or zero: backstep away from where we face)
+  tryDodge(mv) {
+    const cls = this.cls || {}, ac = this.action;
+    if (cls.noDodge || this.dead || this.stagger > 0 || this.hitstop > 0 || this.stamina < DEFENCE.dodgeMin || !this.M.dodge) return false;
+    const hit = ac && ac.clip.events && ac.clip.events.hit || 0;
+    const free = !ac || ((ac.name === "atk1" || ac.name === "atk2") && ac.t >= hit + 0.04) || ac.name === "draw" || ac.name === "sheathe" || ac.name === "block";
+    if (!free) return false;
+    const fwd = [-Math.sin(this.heading), Math.cos(this.heading)], l = Math.hypot(mv[0], mv[1]);
+    let dir, back;
+    if (l > 0.2) { dir = [mv[0] / l, mv[1] / l]; back = this.mode === "combat" && dir[0] * fwd[0] + dir[1] * fwd[1] < -0.35; }
+    else { dir = [-fwd[0], -fwd[1]]; back = true; }
+    if (!back) this.heading = wrap(Math.atan2(-dir[0], dir[1]));            // dive toward the pressed direction
+    const W = back ? DEFENCE.back : DEFENCE.dodge, clip = back ? this.M.dodgeBack : this.M.dodge;
+    this.startAction(back ? "dodgeBack" : "dodge", clip, "full", 0.04);
+    this.dash = { dir, t: 0, delay: clip.events && clip.events.dash || 0.06, dur: W.dur - (clip.events && clip.events.dash || 0.06) * 0.0 - 0.04, dist: W.dist };
+    this.stamina -= DEFENCE.dodgeCost; this.stamDelay = DEFENCE.regenDelay; this.speed = 0; this.queued = null; this.guardOn = false; this.guardK = 0;
+    this.events.push({ type: "dodge", dir, back });
+    return true;
+  }
+  // a hit was stopped by the held guard: the stamina it costs; false = guard broken
+  guardAbsorb(cost) { this.stamina -= cost; this.stamDelay = DEFENCE.regenDelay + 0.3; if (this.stamina <= 0) { this.stamina = 0; return false; } return true; }
+  // guard broken: staggered and open for a while (extra damage taken, see app.js)
+  guardBreak(dirAway) {
+    this.guardOn = false; this.guardK = 0; this.stagger = DEFENCE.breakStun; this.stun = DEFENCE.breakStun;
+    this.startAction("hurt", this.M.hurt, "full", 0.02); if (this.action) this.action.t = 0.075; this.hitstop = IMPACT.hitstopHeavy; this.impact(dirAway, IMPACT.recHeavy, IMPACT.shudder);
+  }
+  // hit reaction layered on the pose (visual only). amp > 0: body recoils along the blow; amp < 0: attacker leans into it.
+  // The recoil value is held while the animation is held and springs back with an overshoot when it is released.
+  impact(dir, amp, shake) {
+    this.hitDir = dir; this.rec = amp; this.recV = 0; this.recSide = Math.random() < 0.5 ? 1 : -1; this.hitAge = 0; this.shAmp = shake; this.shudder = 1;
+  }
+  stepRecoil(adt) {
+    if (!adt || (!this.rec && !this.recV)) return;
+    this.recV += (-520 * this.rec - 19 * this.recV) * adt; this.rec += this.recV * adt;
+    if (Math.abs(this.rec) < 0.003 && Math.abs(this.recV) < 0.03) { this.rec = 0; this.recV = 0; }
+  }
+  locomotion() {
+    const combat = this.mode === "combat";
+    const idle = combat ? this.M.idleCombat.sample(this.sampleTime(this.time)) : this.M.idlePeace.sample(this.sampleTime(this.time));
+    const ph = this.animFps ? Math.floor(this.phase * 12) / 12 : this.phase;
+    const walk = this.M.walkArms(this.M.wg.body(ph), ph, combat), run = this.M.runArms(this.M.rg.body(ph), ph, combat);
+    const loco = blendC(walk, run, this.runBlend());
+    return blendC(idle, loco, smooth(this.speed / (this.tune.walkSpeed * 0.7)));
+  }
+  pose(dt) {
+    let c = this.locomotion();
+    const ac = this.action;
+    if (this.guardK > 0.02 && this.M.guardPose && !this.dead && !(ac && ac.mask === "full" && ac.name !== "block")) c = blendC(c, this.M.guardPose, smooth(this.guardK) * 0.95, UPPER_KEYS);
+    if (ac) {
+      const a = merged(neutral(), ac.clip.sample(this.sampleTime(ac.t)));
+      c = ac.mask === "full" ? a : blendC(c, a, 1, UPPER_KEYS);
+    }
+    if (this.fadeFrom && this.fadeT < 1) c = blendC(this.fadeFrom, c, smooth(this.fadeT));
+    this.out = c;
+    if (this.cls && this.cls.post) c = this.cls.post(c, this);
+    // weight shift layered on top: lean into acceleration, back when braking, into the turn when cornering
+    if (!this.dead && !(ac && ac.mask === "full")) {
+      const pitch = clamp(this.accS * 1.5, -9, 7), roll = clamp(-this.turnS * this.speed * 1.6, -8, 8);
+      c = { ...c, root_rot: [c.root_rot[0], c.root_rot[1] + pitch, c.root_rot[2] + roll], spine: [c.spine[0], c.spine[1] + pitch * 0.35, c.spine[2] + roll * 0.3] };
+    }
+    if (this.rec && c.root && c.root_rot && c.spine && c.head) {      // sink, lean and twist along the blow (same directions as the hurt clip's snap key)
+      const r = this.rec, sd = this.recSide;
+      c = { ...c, root: [c.root[0], c.root[1] - 0.05 * r, c.root[2] - 0.03 * (r > 0 ? r : r * 0.5)], root_rot: [c.root_rot[0] - 8 * r, c.root_rot[1] - 4 * r * sd, c.root_rot[2] + 2 * r * sd],
+        spine: [c.spine[0] + 12 * r, c.spine[1] - 9 * r * sd, c.spine[2] + 2 * r * sd], head: [c.head[0] + 10 * r, c.head[1] - 12 * r * sd, c.head[2] + 4 * r * sd] };
+    }
+    if (this.charge > 0.01 && c.hR && this.action && this.action.name === "atk1") {            // drawn further back as the charge builds; trembles at full
+      const k = this.charge, tr = k >= 1 ? CHARGE.tremble * (0.6 + 0.4 * Math.sin(this.time * 9)) : CHARGE.tremble * 0.25 * k, ph = this.time * 61;
+      c = { ...c, hR: [c.hR[0] + tr * Math.sin(ph), c.hR[1] - CHARGE.pull * k, c.hR[2] + tr * Math.cos(ph * 1.3)] };
+      if (c.hL) c.hL = [c.hL[0] + tr * 0.5 * Math.sin(ph * 0.9), c.hL[1], c.hL[2] + tr * 0.5 * Math.cos(ph)];
+    }
+    const local = solve(c);
+    // hit shudder: a fast tremble along the blow while the animation is held (fades out with the hold)
+    let pos = this.pos;
+    if (this.hitstop > 0 && this.shudder) { const j = Math.sin(this.hitAge * 190) * this.shAmp * Math.min(1, this.hitstop / 0.05); pos = [pos[0] + this.hitDir[0] * j, pos[1] + this.hitDir[1] * j, pos[2]]; }
+    const P = B.worldPose(local, pos, this.heading);
+    this.lastPose = P;
+    this.stepCloth(P, dt);
+    // blade trail for the smear (sub-frame samples come from successive frames)
+    const ev = ac && ac.clip.events && ac.clip.events.smear;
+    if (ev && ac.t >= ev[0] && ac.t <= ev[1] + 0.05 && this.inHand) {
+      const full=this.kit?.p3d?.model;if(full?.fullBody)full.bones(P,this.out?.grip,{k:this.scale||1,o:this.pos,snap:[0,0,0]},this,true);
+      this.trail.push({t:this.time,seg:this.actualBladeSegment||B.bladeSegment(P)});
+    }
+    while (this.trail.length && this.time - this.trail[0].t > 0.085) this.trail.shift();
+    if (!ev) this.trail.length = 0;
+    return P;
+  }
+  stepCloth(P, dt) {
+    if((this.activeClothModel||this.kit?.p3d?.model)?.fullBody){this.clothReady=true;return;}
+    if(!this.clothAuthoring){const cache=root.HanProceduralCloth||require('./procedural_cloth_cache.js');cache.sample(this,P);return;}
+    const { skirt, ropes } = this.cloth;
+    if (!this.clothReady) { skirt.reset(P); ropes.forEach((r) => r.reset(P)); this.clothReady = true; return; }
+    let [caps, ells] = H.collisionShapes(P); if (this.cls && this.cls.extraElls) ells = ells.concat(this.cls.extraElls(this, P));
+    const _u = 0, capsArm = caps.concat(H.armCaps(P)), wind = [0, 0, 0];
+    // robe colliders: legs keep the robe outside (+1); hands, forearms and the scabbard keep it underneath (-1)
+    const J = P.j, sh = P.fr.sheath, skirtCaps = [], legs = caps;
+    for (const s of "LR") skirtCaps.push([J["hand" + s], J["hand" + s], 0.046, -1], [J["elb" + s], J["wri" + s], 0.062, -1]);
+    skirtCaps.push([sh.mouth, H.V.add(sh.mouth, H.V.mul(sh.d, H.SCAB_LEN)), 0.03, -1]);
+    const C = root.HanCloth || require("./cloth_fast.js"); skirtCaps.prepped = C.prepCaps(skirtCaps); capsArm.prepped = C.prepCaps(capsArm);
+    this.clothAcc += Math.min(dt, 0.1); const h = this.clothStep || 1 / 120;
+    while (this.clothAcc >= h) { skirt.step(P, h, skirtCaps, ells, wind, legs); for (const r of ropes) r.step(P, h, capsArm, ells, wind); this.clothAcc -= h; }
+  }
+  // settle cloth for a held pose (portraits)
+  settle(controls, seconds = 1.2) {
+    const P = B.worldPose(solve(controls), this.pos, this.heading); this.lastPose = P; this.clothReady = false; this.stepCloth(P, 0);
+    for (let t = 0; t < seconds; t += 1 / 60) this.stepCloth(P, 1 / 60);
+    return P;
+  }
+  // server correction / respawn: move without dragging world-space cloth across the map
+  teleport(pos, heading) { this.pos = pos.slice(); if (heading != null) this.heading = heading; this.clothReady = false; this.trail.length = 0;root.HanProceduralCloth?.reset(this); }
+  status() { const ac = this.action; return { mode: this.mode, action: ac ? ac.name : null, t: ac ? ac.t : 0, speed: this.speed, heading: this.heading, dead: this.dead, inHand: this.inHand, guard: this.guardOn, charge: this.charge, stamina: this.stamina, invuln: this.invuln }; }
+}
+
+const API = { Character, TUNE, TEMPO, IMPACT, DEFENCE, CHARGE, D, ATTACKS, portraitControls, wrap };
+if (typeof module !== "undefined" && module.exports) module.exports = API; else root.HanChar = API;
+})(typeof window !== "undefined" ? window : globalThis);
+
+
+// game/apps/web/src/han3d/classes.js
+// ============================================================================
+// CLASSES — 刀兵 / 盾兵 / 弓兵 / 騎兵 / 平民 / 官員 on the same rig, renderer and
+// cloth. Each class = costume (palette names) + headgear + props + motion set
+// (+ a per-frame pose hook). 騎兵 adds a procedural horse (4 IK legs, gait
+// blending walk -> trot -> gallop, mane / tail cloth) and a seated rider.
+// ============================================================================
+(function (root) {
+"use strict";
+const H = root.HAN || require("./core.js");
+const B = root.HanBody || require("./body.js");
+const C = root.HanCloth || require("./cloth_fast.js");
+const HC = root.HanChar || require("./character.js");
+const { V, M, Frame, frameFromAxis, merged, neutral, handKey, Clip, cloneC, blendC, clamp, rz, rx, euler, twoBoneIK } = H;
+const { G, SH, segEllipsoids, ell, diagR } = B;
+const D = HC.D;
+const smooth = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+const lerpA = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+const DIRK = new Set(["hL_dir", "hR_dir", "hL_pole", "hR_pole", "hL_edge", "hR_edge"]);
+function override(c, keys, w) { if (w <= 0) return c; const o = { ...c }; for (const k in keys) { const v = lerpA(c[k], keys[k], w); o[k] = DIRK.has(k) ? V.norm(v) : v; } return o; }
+function K(root_, rr, sp, hd, R, L, extra) {
+  const d = { root: root_, root_rot: rr, spine: sp, head: hd };
+  if (R) Object.assign(d, handKey(rr, sp, "R", R)); if (L) Object.assign(d, handKey(rr, sp, "L", L));
+  return Object.assign(d, extra || {});
+}
+
+// ---------------------------------------------------------------- costumes
+function costume(pal, over) {
+  const c = B.daobingCostume(pal), o = { ...c };
+  for (const k in over) o[k] = typeof over[k] === "string" && pal.index[over[k]] !== undefined ? pal.id(over[k]) : over[k];
+  for (const n of ["iron", "shield", "shield_dk", "bow", "leather", "fletch", "straw", "silk_blk", "bamboo", "horse", "horse_dk", "hoof", "saddle", "d_cyan", "d_white", "d_gold", "d_red",
+    "bamboo_dk", "veg", "gourd", "load", "toy_green", "ru_blue", "jade", "wood", "kerchief_w"]) if (o[n] === undefined || typeof o[n] !== "number") o[n] = pal.id(n);
+  if (o.d_gold_m === undefined) o.d_gold_m = pal.id("gold_paper"); if (o.kerchief === undefined) o.kerchief = pal.id("kerchief_w");
+  return o;
+}
+
+// ---------------------------------------------------------------- headgear (head frame: x right, y fwd, z up)
+function helmet(dl, P, c) {
+  const Hf = P.fr.head;
+  ell(dl, Hf, [0, -0.004, 0.19], [0.101, 0.118, 0.105], c.iron, G.HEAD, SH.HELMET || 6, [c.bronze, 0.205, 0.11, 0.013]);
+  ell(dl, Hf, [0, -0.01, 0.302], [0.018, 0.018, 0.026], c.bronze, G.HEAD);                 // finial
+  for (const s of [-1, 1]) ell(dl, Hf, [s * 0.098, 0.02, 0.13], [0.012, 0.045, 0.05], c.iron, G.HEAD);   // cheek guards
+}
+function wrap(dl, P, c) {                                                                     // 赤幘 head wrap (archer)
+  const Hf = P.fr.head;
+  ell(dl, Hf, [0, -0.004, 0.19], [0.094, 0.11, 0.098], c.band, G.HEAD, 5, [c.lace, 0.208, 0.125, 0.012]);
+  ell(dl, Hf, [0, -0.1, 0.235], [0.04, 0.03, 0.035], c.band, G.HEAD);
+}
+function guan(dl, P, c) {                                                                     // 進賢冠 (official)
+  const Hf = P.fr.head, S = c.silk_blk;
+  ell(dl, Hf, [0, -0.02, 0.255], [0.07, 0.085, 0.045], S, G.HEAD);
+  const q = (a, b, cc, d) => dl.quad(Hf.p(a), Hf.p(b), Hf.p(cc), Hf.p(d), S, S, G.HEAD);
+  q([-0.05, 0.07, 0.25], [0.05, 0.07, 0.25], [0.05, -0.04, 0.40], [-0.05, -0.04, 0.40]);         // slanted front plate
+  q([-0.05, -0.04, 0.40], [0.05, -0.04, 0.40], [0.05, -0.08, 0.27], [-0.05, -0.08, 0.27]);        // back
+  for (const s of [-1, 1]) dl.polyline([Hf.p([s * 0.085, 0.03, 0.2]), Hf.p([s * 0.07, 0.07, 0.07]), Hf.p([0, 0.09, 0.03])], c.d_trim1, { tol: 0.03, onSurface: false, grp: G.HEAD });
+}
+function douli(dl, P, c) {                                                                    // 斗笠 straw hat (commoner)
+  const Hf = P.fr.head, n = 16, apex = Hf.p([0, 0, 0.37]), rim = [];
+  for (let i = 0; i <= n; i++) { const a = i / n * Math.PI * 2; rim.push(Hf.p([Math.cos(a) * 0.27, Math.sin(a) * 0.27, 0.235])); }
+  for (let i = 0; i < n; i++) dl.triangle(apex, rim[i + 1], rim[i], c.straw, c.straw, G.HEAD);
+  dl.polyline(rim, c.d_trim1, { tol: 0.03, onSurface: false, grp: G.HEAD });
+}
+const HEADGEAR = { helmet, wrap, guan, douli };
+
+// ---------------------------------------------------------------- props
+function shieldProp(dl, P, c) {
+  const hf = P.fr.handL, o = hf.p([0, 0.035, 0.02]), X = hf.v([1, 0, 0]), Z = hf.v([0, 0, 1]), Y = hf.v([0, 1, 0]);
+  const pt = (u, v, f = 0) => V.add(V.add(o, V.mul(X, u)), V.add(V.mul(Z, v), V.mul(Y, f)));
+  const N = 22, ring = [], inner = [];
+  for (let i = 0; i < N; i++) {                         // 盾: tall shield, rounded top, slightly bowed
+    const a = i / N * Math.PI * 2, cu = Math.cos(a), sv = Math.sin(a), r = Math.pow(Math.abs(cu) ** 4 + Math.abs(sv) ** 4, -0.25);
+    const u = 0.24 * cu * r, v = (sv > 0 ? 0.44 : 0.36) * sv * r, bow = 0.035 * (1 - (u / 0.24) ** 2);
+    ring.push(pt(u, v + 0.03, bow)); inner.push(pt(u * 0.8, (v + 0.03) * 0.86, bow + 0.004));
+  }
+  const ctr = pt(0, 0.03, 0.045);
+  for (let i = 0; i < N; i++) { const j = (i + 1) % N;
+    dl.quad(ring[i], ring[j], inner[j], inner[i], c.shield_dk, c.leather, G.PROP); dl.triangle(inner[i], inner[j], ctr, c.shield, c.leather, G.PROP); }
+  dl.polyline(ring.concat([ring[0]]), c.d_bronze2, { tol: 0.02, onSurface: false, grp: G.PROP });
+  dl.ellipsoid(pt(0, 0.03, 0.05), diagR(hf.R, [0.05, 0.03, 0.05]), c.bronze, G.PROP);
+  dl.polyline([pt(0, 0.33, 0.035), pt(0, 0.12, 0.05)], c.d_bronze3, { tol: 0.02, onSurface: false, grp: G.PROP });   // 盾 ridge
+  dl.polyline([pt(0, -0.06, 0.05), pt(0, -0.28, 0.035)], c.d_bronze3, { tol: 0.02, onSurface: false, grp: G.PROP });
+}
+function bowProp(dl, P, c, st) {
+  const hf = P.fr.handL, L = 0.64, n = 8, pts = [];
+  const draw = st.drawAmt || 0;
+  for (let i = 0; i <= n; i++) { const t = i / n * 2 - 1, z = t * L, rec = 0.05 * (1 - t * t) + (Math.abs(t) > 0.85 ? -0.03 * (Math.abs(t) - 0.85) / 0.15 : 0);
+    pts.push(hf.p([0, rec + draw * 0.06 * (1 - t * t), z * (1 - draw * 0.05)])); }
+  for (let i = 0; i < n; i++) B.segEllipsoids(dl, pts[i], pts[i + 1], 0.013, 0.013, c.bow, G.WEAPON, 1);
+  const top = pts[n], bot = pts[0];
+  if (draw > 0.02) {
+    const nock = P.fr.handR.p([0, 0, 0.02]);
+    dl.polyline([top, nock, bot], c.d_collar_in, { tol: 0.03, onSurface: false, grp: G.WEAPON });
+    const d = V.norm(V.sub(hf.o, nock)), tip = V.add(nock, V.mul(d, 0.78));           // nocked arrow
+    dl.polyline([nock, tip], c.d_bronze2, { tol: 0.03, onSurface: false, grp: G.WEAPON });
+    dl.polyline([nock, V.add(nock, V.mul(d, 0.08))], c.d_white, { width: 2, tol: 0.03, onSurface: false, grp: G.WEAPON });
+  } else dl.polyline([top, bot], c.d_collar_in, { tol: 0.03, onSurface: false, grp: G.WEAPON });
+  // quiver on the right hip, fletchings out of the top
+  const pel = P.fr.pelvis, qa = pel.p([0.19, -0.1, 0.12]), qb = pel.p([0.21, 0.0, -0.3]);
+  B.segEllipsoids(dl, qa, qb, 0.045, 0.035, c.leather, G.PROP, 3);
+  for (const dx of [-0.018, 0, 0.018]) dl.polyline([V.add(qa, pel.v([dx, -0.01, 0.0])), V.add(qa, pel.v([dx, -0.03, 0.09]))], c.d_white, { width: 2, tol: 0.03, onSurface: false, grp: G.PROP });
+}
+function spearProp(dl, P, c) {
+  const hf = P.fr.handR, a = hf.p([0, 0, -1.05]), b = hf.p([0, 0, 1.62]), tip = hf.p([0, 0, 1.9]);
+  B.segEllipsoids(dl, a, b, 0.014, 0.014, c.bow, G.WEAPON, 6);
+  const s0 = hf.p([-0.028, 0, 1.62]), s1 = hf.p([0.028, 0, 1.62]);
+  dl.triangle(s0, s1, tip, c.steel, c.steel, G.WEAPON);
+  dl.ellipsoid(hf.p([0, 0, 1.6]), diagR(hf.R, [0.034, 0.034, 0.04]), c.band, G.WEAPON);   // red tassel ring
+}
+function slipsProp(dl, P, c) {
+  const a = P.j.handL, b = P.j.handR, m = V.lerp(a, b, 0.5), fr = frameFromAxis(V.add(m, P.fr.chest.v([0, 0.03, 0.04])), P.fr.chest.v([0, 0.3, 1]), V.sub(b, a));
+  dl.ellipsoid(fr.o, diagR(fr.R, [0.07, 0.02, 0.1]), c.bamboo, G.PROP);
+  for (const u of [-0.04, 0, 0.04]) dl.polyline([fr.p([u, 0.021, -0.09]), fr.p([u, 0.021, 0.09])], c.d_trim1, { tol: 0.01, grp: G.PROP });
+}
+
+// ---------------------------------------------------------------- motion sets
+// 盾兵: dao in the right hand, shield held in front by the left; a shield bash as the second strike
+const SHIELD_UP = { hL: [-0.1, 0.33, 0.08], hL_dir: [0.05, 0.2, 1], hL_edge: [1, 0, 0.05], hL_pole: [-0.8, -0.3, -0.5] };
+const SHIELD_LOW = { hL: [-0.24, 0.07, -0.13], hL_dir: [0.0, 0.15, 1], hL_edge: [1, 0, 0], hL_pole: [-0.5, -1, 0] };
+const shieldBash = new Clip([
+  [0.0, {}],
+  [0.11, { root: [0, -0.05, 0.88], root_rot: [-26, 4, 0], spine: [-10, 2, 0], head: [16, -4, 0], hL: [-0.12, 0.2, 0.1], fL: [-0.13, 0.22, 0.09] }, "out"],
+  [0.19, { root: [0, 0.24, 0.84], root_rot: [18, 12, 0], spine: [12, 10, 0], head: [-6, -8, 0], hL: [-0.02, 0.56, 0.12], fL: [-0.13, 0.55, 0.075], fL_rot: [5, 0, 0] }, "snap"],
+  [0.34, { root: [0, 0.22, 0.845], root_rot: [14, 10, 0], spine: [10, 8, 0] }, "inout"],
+  [0.62, cloneC(merged(D.GUARD, SHIELD_UP)), "inout"]], 0.62, { base: merged(D.GUARD, SHIELD_UP), tension: 0.35, events: { swing: 0.12, hit: 0.19 } });
+const blockClip = new Clip([
+  [0.0, {}],
+  [0.06, { root: [0, -0.09, 0.87], root_rot: [-24, -6, 0], spine: [-6, -10, 0], hL: [-0.08, 0.26, 0.1] }, "snap"],
+  [0.3, cloneC(merged(D.GUARD, SHIELD_UP)), "inout"]], 0.3, { base: merged(D.GUARD, SHIELD_UP), tension: 0.3 });
+const MOTION_SHIELD = { ...D, attacks: { ...HC.ATTACKS, atk2: { ...HC.ATTACKS.atk2, reach: 1.3, arc: 70, knock: 1.6 } }, atk2: shieldBash, block: blockClip, guardPose: merged(merged(D.GUARD, SHIELD_UP), { root_rot: [-20, -6, 0], spine: [8, -8, 0], hL: [-0.04, 0.38, 0.12] }) };   // shield braced out front
+
+// 弓兵: turn side-on, raise the bow, draw to the chin, loose, follow through
+const A_GUARD = merged(neutral(), { root: [0, 0, 0.9], root_rot: [-8, 0, 0], spine: [-4, 2, 0], head: [10, -2, 0],
+  fL: [-0.12, 0.1, 0.075], fL_rot: [10, 0, 0], fR: [0.12, -0.08, 0.075], fR_rot: [-20, 0, 0],
+  hL: [-0.2, 0.18, -0.1], hL_dir: [0.05, 0.4, 1], hL_edge: [1, 0, 0], hL_pole: [-0.5, -1, -0.2],
+  hR: [0.21, 0.06, -0.2], hR_dir: [0, 0.3, -1], hR_pole: [0.4, -1, 0], grip: [1, 0.4] });
+const AIM = { rr: [-72, 2, 0], sp: [-10, 1, 0] };
+const aimK = (L, R, extra) => K([0, -0.02, 0.9], AIM.rr, AIM.sp, [74, -4, 0], R, L, Object.assign({ fL: [-0.14, 0.2, 0.075], fL_rot: [-60, 0, 0], fR: [0.14, -0.14, 0.075], fR_rot: [-80, 0, 0] }, extra || {}));
+const bowShot = new Clip([
+  [0.0, {}],
+  [0.2, aimK({ pos: [-0.08, 0.5, 0.3], dir: [0, 0.1, 1], edge: [1, 0, 0], pole: [-0.6, -0.3, -0.6] }, { pos: [-0.04, 0.44, 0.3], dir: [0, 1, 0], edge: [0, 0, 1], pole: [0.6, -0.5, -0.5] }), "out"],
+  [0.46, aimK({ pos: [-0.07, 0.66, 0.33], dir: [0, 0.08, 1], edge: [1, 0, 0], pole: [-0.6, -0.3, -0.6] }, { pos: [0.0, 0.12, 0.47], dir: [0, 1, 0.1], edge: [0, 0, 1], pole: [0.9, -0.3, 0.2] }), "inout"],
+  [0.6, aimK({ pos: [-0.07, 0.665, 0.335] }, { pos: [0.0, 0.1, 0.475] }), "lin"],
+  [0.68, aimK({ pos: [-0.07, 0.68, 0.34] }, { pos: [0.12, -0.08, 0.47], dir: [0.3, -0.5, 0.2], pole: [0.9, -0.2, 0.2] }), "snap"],
+  [1.0, cloneC(A_GUARD), "inout"]], 1.0, { base: A_GUARD, tension: 0.35, events: { swing: 0.6, release: 0.6, hold: 0.5 } });
+const aIdle = new Clip([[0, {}], [0.9, { root: [0.004, 0, 0.903], spine: [-4, 1, 0], head: [6, -2, 0] }], [1.8, cloneC(A_GUARD)]], 1.8, { loop: true, base: A_GUARD });
+function archerArms(fn) { return (c, ph, combat) => { const o = fn(c, ph, false); o.hL = [-0.2, 0.16 + 0.05 * Math.cos(2 * Math.PI * ph), -0.1]; o.hL_dir = [0.05, 0.4, 1]; o.hL_edge = [1, 0, 0]; o.hL_pole = [-0.5, -1, -0.2]; o.scabL = [0]; return o; }; }
+const MOTION_ARCHER = { ...D, ...D.makeDodge(A_GUARD), chain: ["atk1"], attacks: null, dashAtk: null, spinAtk: null, guardPose: merged(A_GUARD, { root_rot: [-10, 0, 0], head: [10, -2, 0] }), GUARD: A_GUARD, idleCombat: aIdle, idlePeace: aIdle, atk1: bowShot, atk2: null,
+  walkArms: archerArms(D.walkArms), runArms: archerArms(D.runArms) };
+
+// civilians: no weapon; the left arm mirrors the right instead of steadying a scabbard
+function civilArms(fn) { return (c, ph, combat) => { const o = fn(c, ph, false), w = 2 * Math.PI * ph, fwdL = -Math.cos(w);
+  o.scabL = [0]; o.hL = [-o.hR[0], (combat ? 0.03 : 0.03) + (o === o ? 0.16 * fwdL : 0), o.hR[2]]; o.hL_dir = [-o.hR_dir[0], o.hR_dir[1], o.hR_dir[2]]; o.hL_pole = [-0.4, -1, 0]; return o; }; }
+const C_PEACE = merged(D.PEACE, { scabL: [0], hL: [-0.235, 0.02, -0.24], hL_dir: [-0.12, 0.25, -1], hL_pole: [-0.4, -1, 0] });
+const cIdle = new Clip([[0, {}], [1.3, { root: [0.02, 0.003, 0.917], spine: [-3, 0, -2], head: [14, 2, 0] }, "inout"], [2.8, { root: [0.018, 0, 0.914], head: [-12, 3, 0] }, "inout"], [4.0, cloneC(C_PEACE)]], 4.0, { loop: true, base: C_PEACE, tension: 0.4 });
+const MOTION_CIVIL = { ...D, chain: [], attacks: null, dashAtk: null, spinAtk: null, GUARD: C_PEACE, PEACE: C_PEACE, idleCombat: cIdle, idlePeace: cIdle, walkArms: civilArms(D.walkArms), runArms: civilArms(D.runArms), atk1: null, atk2: null };
+// officials walk with the hands joined in the sleeves, holding bamboo slips
+const CLASP = { hL: [-0.04, 0.22, 0.02], hL_dir: [0.7, 0.5, 0.1], hL_edge: [0, 0, 1], hL_pole: [-0.6, -1, -0.3], hR: [0.04, 0.23, 0.03], hR_dir: [-0.7, 0.5, 0.1], hR_edge: [0, 0, 1], hR_pole: [0.6, -1, -0.3], scabL: [0] };
+
+// ---------------------------------------------------------------- cloth sets
+function robeCloth(rows, radii, ropes) {
+  return (ch) => ({ skirt: new C.Skirt(rows, radii, 26, -0.005), ropes: ropes(ch) });
+}
+const KNEE = [[0.03, -0.09, -0.21, -0.32, -0.41, -0.465], [[0.158, 0.122], [0.19, 0.155], [0.214, 0.178], [0.232, 0.196], [0.245, 0.21], [0.25, 0.215]]];
+const ANKLE = [[0.03, -0.12, -0.3, -0.48, -0.64, -0.77, -0.83], [[0.158, 0.122], [0.195, 0.16], [0.225, 0.19], [0.25, 0.21], [0.27, 0.23], [0.285, 0.245], [0.29, 0.25]]];
+const SHORT = [[0.03, -0.1, -0.2, -0.3], [[0.158, 0.122], [0.19, 0.155], [0.21, 0.172], [0.222, 0.182]]];
+const sash = () => [new C.Rope("waist", [-0.075, 0.105, -0.01], 6, 0.05, 0.034, { side: [1, 0, 0] }), new C.Rope("waist", [-0.10, 0.09, -0.01], 5, 0.05, 0.03, { side: [1, 0.3, 0] })];
+const headTails = () => [new C.Rope("head", [0.02, -0.075, 0.235], 5, 0.042, 0.024, { side: [1, 0, 0], restDir: [0, -0.4, -1] }), new C.Rope("head", [-0.02, -0.075, 0.235], 5, 0.04, 0.022, { side: [1, 0, 0], restDir: [0, -0.4, -1] })];
+function plume() { const r = []; for (const [x, n] of [[-0.012, 6], [0.012, 6], [0, 7]]) { const p = new C.Rope("head", [x, -0.02, 0.31], n, 0.045, 0.05, { side: [1, 0, 0], restDir: [0, -1, 0.15], drag: 3.2, damping: 0.96 }); r.push(p); } return r; }
+function tassel(ch) { const r = new C.Rope("handR", [0, 0, -0.125], 4, 0.034, 0.022, { side: [1, 0, 0], drag: 3.0 }); r.frame = (P) => B.swordFrame(P, ch.inHand); return r; }
+
+// ---------------------------------------------------------------- horse (騎兵)
+// horse space = character space: x right, y forward, z up, origin on the ground under the saddle
+const GAITS = [ // speed, period, duty, lift, bob, pitch(deg), phase offsets LF RF LH RH
+  { v: 0.0, T: 1.1, duty: 0.7, lift: 0.08, bob: 0.008, pitch: 0.5, off: [0.25, 0.75, 0.0, 0.5] },
+  { v: 1.8, T: 1.0, duty: 0.64, lift: 0.11, bob: 0.014, pitch: 1.0, off: [0.25, 0.75, 0.0, 0.5] },
+  { v: 4.0, T: 0.62, duty: 0.44, lift: 0.17, bob: 0.035, pitch: 1.5, off: [0.0, 0.5, 0.5, 0.0] },
+  { v: 7.5, T: 0.46, duty: 0.34, lift: 0.26, bob: 0.05, pitch: 5.0, off: [0.62, 0.52, 0.12, 0.0] }];
+function gaitAt(v) {
+  let i = 0; while (i < GAITS.length - 2 && v > GAITS[i + 1].v) i++;
+  const a = GAITS[i], b = GAITS[i + 1], t = smooth((v - a.v) / (b.v - a.v));
+  const off = a.off.map((o, k) => { let d = b.off[k] - o; d -= Math.round(d); return o + d * t; });
+  return { T: a.T + (b.T - a.T) * t, duty: a.duty + (b.duty - a.duty) * t, lift: a.lift + (b.lift - a.lift) * t, bob: a.bob + (b.bob - a.bob) * t, pitch: a.pitch + (b.pitch - a.pitch) * t, off };
+}
+const LEGS = [{ n: "LF", x: -0.13, y: 0.5, z: 1.0, l1: 0.52, l2: 0.5, pole: [0, 1, 0] }, { n: "RF", x: 0.13, y: 0.5, z: 1.0, l1: 0.52, l2: 0.5, pole: [0, 1, 0] },
+  { n: "LH", x: -0.14, y: -0.5, z: 1.03, l1: 0.55, l2: 0.52, pole: [0, -1, 0] }, { n: "RH", x: 0.14, y: -0.5, z: 1.03, l1: 0.55, l2: 0.52, pole: [0, -1, 0] }];
+class Horse {
+  constructor(opts={}) { this.phase = opts.phase ?? Math.random(); this.v = 0; this.g = gaitAt(0); this.t = 0; }
+  step(v, dt) { this.v = v; this.g = gaitAt(v); this.phase = (this.phase + dt / this.g.T) % 1; this.t += dt; }
+  // local frame of the horse body (pitch + bob) and leg joints, all in horse space
+  pose() {
+    const g = this.g, ph = this.phase, w = 2 * Math.PI * ph, gallop = clamp((this.v - 4.5) / 3, 0, 1);
+    const bob = -g.bob * Math.cos(2 * w) * (1 - gallop) + g.bob * Math.sin(w) * gallop;
+    const pitch = g.pitch * Math.sin(w) * (0.3 + gallop);
+    const body = new Frame([0, 0, bob], rx(-pitch));
+    const stride = this.v * g.T * g.duty, legs = {};             // hoof sweep during stance = body travel while planted
+    for (const [k, L] of LEGS.entries()) {
+      const p = (ph + g.off[k]) % 1, anchor = body.p([L.x, L.y, L.z]);
+      let fy, fz;
+      if (p < g.duty) { const u = p / g.duty; fy = stride * (0.5 - u); fz = 0; }
+      else { const u = (p - g.duty) / (1 - g.duty); fy = stride * (-0.5 + smooth(u)); fz = g.lift * Math.sin(Math.PI * u) ** 1.2; }
+      const hoof = [L.x * 1.05, L.y + fy, 0.045 + fz];
+      const [knee, end] = twoBoneIK(anchor, hoof, L.l1, L.l2, body.v(L.pole));
+      legs[L.n] = { anchor, knee, hoof: end };
+    }
+    return { body, legs, saddle: body.p([0, -0.04, 1.34]), bob, pitch };
+  }
+}
+function buildHorse(dl, hp, F, c) {                 // F: horse -> world Frame
+  const b = hp.body, W = (p) => F.p(b.p(p)), Wf = (fr) => new Frame(F.p(fr.o), M.mul(F.R, fr.R));
+  const bodyF = Wf(b), C1 = c.horse, CD = c.horse_dk;
+  ell(dl, bodyF, [0, 0.05, 1.05], [0.25, 0.62, 0.29], C1, G.PROP);
+  ell(dl, bodyF, [0, 0.52, 1.07], [0.23, 0.26, 0.28], C1, G.PROP);
+  ell(dl, bodyF, [0, -0.5, 1.09], [0.26, 0.3, 0.28], C1, G.PROP);
+  const nod = 6 * Math.sin(2 * Math.PI * hp.phase) * clamp(hp.v / 4, 0.3, 1);
+  const neckA = W([0, 0.6, 1.2]), neckB = F.p(b.p(M.vec(rx(nod), [0, 0.95, 1.56])));
+  segEllipsoids(dl, neckA, neckB, 0.15, 0.1, C1, G.PROP, 3);
+  const hA = neckB, hB = V.add(neckB, F.v(b.v(M.vec(rx(nod), [0, 0.27, -0.22]))));
+  segEllipsoids(dl, V.lerp(hA, hB, -0.1), hB, 0.09, 0.062, C1, G.PROP, 2, SH.FLAT, null, F.v([1, 0, 0]));
+  dl.ellipsoid(V.lerp(hA, hB, 1.02), diagR(frameFromAxis(hB, V.sub(hB, hA), F.v([1, 0, 0])).R, [0.058, 0.05, 0.06]), CD, G.PROP);
+  for (const s of [-1, 1]) { const e = V.add(hA, F.v([s * 0.045, 0.02, 0.1])); dl.ellipsoid(e, diagR(frameFromAxis(e, F.v(b.v([0, -0.2, 1])), F.v([1, 0, 0])).R, [0.018, 0.012, 0.045]), C1, G.PROP);
+    dl.polyline([V.add(V.lerp(hA, hB, 0.35), F.v([s * 0.062, 0, 0.01])), V.add(V.lerp(hA, hB, 0.35), F.v([s * 0.064, 0.012, 0.012]))], c.d_trim1, { tol: 0.03, grp: G.PROP }); }
+  for (const L of Object.values(hp.legs)) {
+    const a = F.p(L.anchor), k = F.p(L.knee), h = F.p(L.hoof);
+    segEllipsoids(dl, a, k, 0.085, 0.045, C1, G.PROP, 2);
+    segEllipsoids(dl, k, h, 0.036, 0.032, C1, G.PROP, 2);
+    dl.ellipsoid(V.add(h, F.v([0, 0.012, -0.012])), diagR(F.R, [0.045, 0.058, 0.034]), c.hoof, G.PROP);
+    dl.blobs.push([h[0], h[1], 0.07]);
+  }
+  // saddle blanket + saddle
+  const q = (p0, p1, p2, p3, m) => dl.quad(W(p0), W(p1), W(p2), W(p3), m, m, G.PROP);
+  for (const s of [-1, 1]) { q([s * 0.2, 0.26, 1.33], [s * 0.2, -0.26, 1.33], [s * 0.29, -0.3, 1.02], [s * 0.29, 0.3, 1.02], c.saddle);
+    dl.polyline([W([s * 0.29, 0.3, 1.02]), W([s * 0.29, -0.3, 1.02])], c.d_bronze3, { tol: 0.03, onSurface: false, grp: G.PROP }); }
+  q([-0.2, 0.26, 1.33], [0.2, 0.26, 1.33], [0.2, -0.26, 1.33], [-0.2, -0.26, 1.33], c.saddle);
+  ell(dl, bodyF, [0, -0.03, 1.36], [0.16, 0.22, 0.05], c.leather, G.PROP);
+  for (const s of [-1, 1]) dl.blobs.push([...W([0, s * 0.35, 0]).slice(0, 2), 0.32]);
+  return { mouth: V.lerp(hA, hB, 0.95) };
+}
+
+// ---------------------------------------------------------------- the rider
+const RIDER_ARMS = { hL: [-0.06, 0.38, -0.06], hL_dir: [0.2, 0.8, -0.3], hL_edge: [0, 0, 1], hL_pole: [-0.7, -0.5, -0.4],
+  hR: [0.2, 0.12, -0.02], hR_dir: [-0.05, 1, 0.22], hR_edge: [0, 0, 1], hR_pole: [0.8, -0.5, -0.3], grip: [0.8, 1] };
+const R_GUARD = merged(neutral(), Object.assign({ root: [0, -0.04, 1.44], spine: [0, 3, 0], head: [0, -4, 0] }, RIDER_ARMS));
+const spearThrust = new Clip([
+  [0.0, {}],
+  [0.12, { spine: [-22, -4, 0], head: [18, -4, 0], hR: [0.26, -0.12, 0.06], hR_dir: [0.05, 1, 0.1] }, "out"],
+  [0.22, { spine: [24, 10, 0], head: [-10, -6, 0], hR: [0.12, 0.62, 0.08], hR_dir: [-0.1, 1, 0.02] }, "snap"],
+  [0.36, { spine: [20, 8, 0], hR: [0.13, 0.58, 0.06] }, "inout"],
+  [0.62, cloneC(R_GUARD), "inout"]], 0.62, { base: R_GUARD, tension: 0.35, events: { swing: 0.13, hit: 0.22, smear: [0.13, 0.3] } });
+const riderHurt = new Clip([[0, {}], [0.08, { spine: [18, -18, 6], head: [16, -20, 10], hR: [0.26, 0.05, 0.12] }, "snap"], [0.5, cloneC(R_GUARD), "inout"]], 0.5, { base: R_GUARD });
+const riderDeath = new Clip([[0, {}], [0.1, { spine: [18, -20, 8], head: [16, -22, 12] }, "snap"], [0.7, { spine: [8, 42, 10], head: [10, 30, 10], hL: [-0.18, 0.2, -0.35], hR: [0.2, 0.15, -0.36], hR_dir: [0, 0.3, -1] }, "inout"], [1.0, {}, "lin"]], 1.0, { base: R_GUARD });
+// 騎槍衝鋒: at gallop the rider couches the lance - shaft level, tucked under the right arm, point forward - and the lance itself does the damage on contact.
+// engaged above LANCE.on m/s, released below LANCE.off (hysteresis); the pose is blended over the arms/torso only so the horse's seat is untouched.
+const LANCE = { on: 5.4, off: 4.6, full: 7.0, cd: 0.9, dmg: 1.5, dmgMax: 1.9, slow: 0.82 };
+const COUCH = merged(R_GUARD, { spine: [-10, 17, 0], head: [0, -12, 0], hR: [0.23, 0.03, -0.1], hR_dir: [-0.16, 1, 0.26], hR_edge: [0, 0, 1], hL: [-0.04, 0.34, -0.08], hL_dir: [0.15, 0.85, -0.25], grip: [0.9, 1] });
+const COUCH_KEYS = ["spine", "head", "hR", "hR_dir", "hR_edge", "hL", "hL_dir", "grip"];
+// 槍兵: a long spear held in both hands at the right hip, point forward; thrust as the attack
+const SPEAR_ARMS = { hR: [0.2, 0.0, -0.1], hR_dir: [-0.12, 1, 0.22], hR_edge: [0, 0, 1], hR_pole: [0.8, -0.5, -0.3],
+  hL: [0.13, 0.36, -0.03], hL_dir: [-0.6, 0.7, 0.1], hL_edge: [0, 0, 1], hL_pole: [-0.7, -0.6, -0.3], grip: [0.8, 1] };
+const SPEAR_GUARD = merged(D.GUARD, SPEAR_ARMS);
+const spearThrustFoot = new Clip([
+  [0.0, {}],
+  [0.14, { root_rot: [-10, 10, 0], spine: [-10, -8, 0], head: [12, -2, 0], hR: [0.24, -0.16, -0.07], hL: [0.17, 0.2, -0.04] }, "out"],
+  [0.24, { root: [0, 0.06, 0.875], root_rot: [-24, -6, 0], spine: [22, 8, 0], head: [-6, -6, 0], hR: [0.13, 0.42, 0.0], hR_dir: [-0.08, 1, 0.08], hL: [0.08, 0.62, 0.03] }, "snap"],
+  [0.38, { root: [0, 0.05, 0.878], root_rot: [-22, -4, 0], spine: [18, 6, 0], hR: [0.14, 0.38, 0.0], hL: [0.09, 0.6, 0.03] }, "inout"],
+  [0.66, cloneC(SPEAR_GUARD), "inout"]], 0.66, { base: SPEAR_GUARD, tension: 0.35, events: { swing: 0.15, hit: 0.24 } });
+const MOTION_SPEAR = { ...D, ...D.makeDodge(SPEAR_GUARD), GUARD: SPEAR_GUARD, atk1: spearThrustFoot, atk2: null, chain: ["atk1"], attacks: null, dashAtk: null, spinAtk: null,
+  guardPose: merged(SPEAR_GUARD, { root_rot: [-12, 0, 0], hR: [0.18, 0.1, 0.04], hR_dir: [-0.15, 0.8, 0.6], hL: [0.1, 0.36, 0.25], hL_dir: [-0.6, 0.6, 0.4] }) };
+const MOTION_RIDER = { ...D, chain: ["atk1"], attacks: null, dashAtk: null, spinAtk: null, GUARD: R_GUARD, atk1: spearThrust, atk2: null, hurt: riderHurt, death: riderDeath };
+
+// ---------------------------------------------------------------- 庶民與官員 (婦人 / 農民 / 工人 / 小孩 / 小吏 / 官 / 大官)
+// Heads: MakeHuman (CC0) age / gender / build targets carried over onto Han_Head_v1, see `face` below.
+// Officials wear the supplied 進賢冠 (文官) and 鶡冠 (武官, feathered) meshes, a sword at the hip, and walk with free arms.
+const PHEAD = [0, -0.035, 0.012];                        // Han head origin in the rig head frame (head.js OFF)
+const hdown = (P) => P.fr.chest.v([0, 0, -1]);
+function kerchief(dl, P, c) {                                                                 // 巾: cloth wrapped over the crown, knot at the back
+  const Hf = P.fr.head, m = c.kerchief;
+  ell(dl, Hf, [0, -0.008, 0.19], [0.094, 0.11, 0.096], m, G.HEAD);
+  ell(dl, Hf, [0, -0.112, 0.2], [0.034, 0.026, 0.03], m, G.HEAD);
+  for (const s of [-1, 1]) ell(dl, Hf, [s * 0.022, -0.128, 0.165], [0.016, 0.01, 0.04], m, G.HEAD);
+}
+function jieze(dl, P, c) {                                                                    // 介幘: the clerk's black cap with the raised back
+  const Hf = P.fr.head, S = c.silk_blk;
+  ell(dl, Hf, [0, -0.006, 0.19], [0.096, 0.113, 0.1], S, G.HEAD);
+  const q = (a, b, cc, d) => dl.quad(Hf.p(a), Hf.p(b), Hf.p(cc), Hf.p(d), S, S, G.HEAD);
+  q([-0.07, -0.05, 0.25], [0.07, -0.05, 0.25], [0.06, -0.075, 0.335], [-0.06, -0.075, 0.335]);       // 介 (the raised back plate)
+  q([-0.06, -0.075, 0.335], [0.06, -0.075, 0.335], [0.07, -0.1, 0.24], [-0.07, -0.1, 0.24]);
+  for (const s of [-1, 1]) q([s * 0.07, -0.05, 0.25], [s * 0.06, -0.075, 0.335], [s * 0.07, -0.1, 0.24], [s * 0.075, -0.07, 0.235]);
+}
+Object.assign(HEADGEAR, { kerchief, jieze });
+
+// ---- props
+function basketProp(dl, P, c) {                                                               // 竹籃 hung on the left forearm
+  const hf = P.fr.handL, dn = hdown(P), f = P.fr.chest.v([0, 1, 0]);
+  const top = V.add(hf.o, V.mul(dn, 0.07)), mid = V.add(top, V.mul(dn, 0.08));
+  const fr = frameFromAxis(mid, V.mul(dn, -1), f);
+  dl.ellipsoid(fr.o, diagR(fr.R, [0.12, 0.085, 0.075]), c.bamboo, G.PROP, SH.WRAPS, fr, [c.wraps_dk, 0, 0, 0]);
+  const rim = []; for (let k = 0; k <= 16; k++) { const a = k / 16 * Math.PI * 2; rim.push(fr.p([Math.cos(a) * 0.118, Math.sin(a) * 0.083, 0.06])); }
+  dl.polyline(rim, c.d_bronze2, { tol: 0.03, onSurface: false, grp: G.PROP });
+  const arc = []; for (let k = 0; k <= 8; k++) { const a = k / 8 * Math.PI; arc.push(fr.p([Math.cos(a) * 0.11, 0, 0.06 + Math.sin(a) * 0.13])); }
+  dl.polyline(arc, c.bamboo_dk, { width: 2, tol: 0.03, onSurface: false, grp: G.PROP });
+  ell(dl, fr, [0.04, 0.01, 0.07], [0.05, 0.04, 0.03], c.veg, G.PROP);                         // greens / a gourd in the basket
+  ell(dl, fr, [-0.045, -0.015, 0.07], [0.038, 0.034, 0.034], c.gourd, G.PROP);
+}
+function hoeProp(dl, P, c) {                                                                  // 鋤 over the right shoulder, blade hanging behind
+  const hand = P.fr.handR.o, sh = V.add(P.j.shR, P.fr.chest.v([-0.03, 0, c.meshBody ? 0.022 : 0.075])), u = V.norm(V.sub(sh, hand));   // the mesh body's shoulder sits lower than the rig's
+  const a = V.add(hand, V.mul(u, -0.16)), b = V.add(hand, V.mul(u, 1.18));
+  segEllipsoids(dl, a, b, 0.016, 0.014, c.wood, G.PROP, 6);
+  const dn = hdown(P), side = V.norm(V.cross(u, dn)), e = V.add(b, V.mul(dn, 0.02));
+  const p0 = V.add(e, V.mul(side, -0.065)), p1 = V.add(e, V.mul(side, 0.065)), p2 = V.add(V.add(p1, V.mul(dn, 0.2)), V.mul(u, -0.03)), p3 = V.add(V.add(p0, V.mul(dn, 0.2)), V.mul(u, -0.03));
+  dl.quad(p0, p1, p2, p3, c.iron, c.iron, G.PROP);
+  dl.polyline([p3, p2], c.d_steel2, { tol: 0.03, onSurface: false, grp: G.PROP });
+  dl.ellipsoid(e, diagR(frameFromAxis(e, u, side).R, [0.024, 0.024, 0.03]), c.iron, G.PROP);
+}
+function poleProp(dl, P, c, st) {                                                              // 扁擔 on the right shoulder, a basket hung from each end
+  const ch = st.ch, t = ch ? ch.time : 0, sp = ch ? ch.speed : 0, ph = ch ? ch.phase : 0;
+  const hand = P.fr.handR.o, sh = V.add(P.j.shR, P.fr.chest.v([-0.045, 0, c.meshBody ? 0.025 : 0.08])), u = V.norm(V.sub(hand, sh)), dn = hdown(P);
+  const bounce = 0.02 + 0.035 * Math.min(sp, 2) * Math.abs(Math.sin(2 * Math.PI * ph));      // the pole flexes with each step
+  const pts = []; for (let k = 0; k <= 8; k++) { const s = -0.8 + 1.6 * k / 8; pts.push(V.add(V.add(sh, V.mul(u, s)), V.mul(dn, bounce * (s / 0.8) ** 2))); }
+  for (let k = 0; k < 8; k++) segEllipsoids(dl, pts[k], pts[k + 1], 0.016, 0.016, c.bamboo, G.PROP, 1);
+  const side = V.norm(V.cross(u, dn));
+  for (const [end, sgn] of [[pts[8], 1], [pts[0], -1]]) {
+    const sw = 0.05 * Math.sin(t * 2.6 + sgn) + 0.06 * Math.min(sp, 2) * -sgn * 0.5;         // swing + drag behind when walking
+    const bc = V.add(V.add(V.add(end, V.mul(dn, 0.5)), V.mul(side, 0.035 * Math.sin(t * 1.7 + sgn))), V.mul(u, sw));
+    const fr = frameFromAxis(bc, V.mul(dn, -1), u);
+    dl.ellipsoid(fr.o, diagR(fr.R, [0.16, 0.16, 0.12]), c.bamboo, G.PROP, SH.WRAPS, fr, [c.wraps_dk, 0, 0, 0]);
+    ell(dl, fr, [0, 0, 0.09], [0.135, 0.135, 0.05], c.load, G.PROP);
+    for (const a of [0.5, 2.1, 3.7, 5.3]) dl.polyline([fr.p([Math.cos(a) * 0.15, Math.sin(a) * 0.15, 0.1]), end], c.d_trim1, { tol: 0.03, onSurface: false, grp: G.PROP });
+  }
+}
+function apronProp(dl, P, c) {                                                                 // leather apron hanging over the thighs
+  const w = P.fr.waist, f = P.fr.chest.v([0, 1, 0]), J = P.j;
+  const col = (s, x) => { const hip = s === "R" ? J.hipR : J.hipL, kn = s === "R" ? J.kneeR : J.kneeL, top = w.p([x, 0.112, -0.02]);
+    return [top, V.add(V.lerp(hip, kn, 0.45), V.mul(f, 0.085)), V.add(V.lerp(hip, kn, 0.95), V.mul(f, 0.07))]; };
+  const L = col("R", 0.115), Rr = col("L", -0.115);
+  for (let k = 0; k < 2; k++) dl.quad(L[k], Rr[k], Rr[k + 1], L[k + 1], c.leather, c.leather, G.SKIRT);
+  dl.polyline([L[2], Rr[2]], c.d_trim1, { tol: 0.03, grp: G.SKIRT });
+  for (const s of [-1, 1]) dl.polyline([w.p([s * 0.115, 0.112, -0.02]), w.p([s * 0.15, 0.0, 0.0])], c.d_trim1, { tol: 0.03, grp: G.SKIRT });
+}
+function pinwheelProp(dl, P, c, st) {                                                           // 風車 spinning on a stick
+  const hf = P.fr.handR, a = hf.p([0, 0, -0.04]), top = hf.p([0, 0, 0.34]), ch = st.ch;
+  segEllipsoids(dl, a, top, 0.008, 0.007, c.bamboo, G.PROP, 3);
+  const f = V.norm(P.fr.chest.v([0, 1, 0])), up = hf.v([0, 0, 1]), x = V.norm(V.cross(up, f)), y = V.cross(f, x);
+  const spin = ch ? ch.time * (5 + 9 * Math.min(ch.speed, 3)) : 0.4, hub = V.add(top, V.mul(f, 0.012)), mats = [c.band, c.d_gold_m, c.toy_green, c.ru_blue];
+  for (let k = 0; k < 4; k++) {
+    const th = spin + k * Math.PI / 2, d1 = V.add(V.mul(x, Math.cos(th)), V.mul(y, Math.sin(th))), d2 = V.add(V.mul(x, Math.cos(th + 1.1)), V.mul(y, Math.sin(th + 1.1)));
+    dl.triangle(hub, V.add(hub, V.mul(d1, 0.115)), V.add(V.add(hub, V.mul(d2, 0.07)), V.mul(f, -0.012)), mats[k], mats[k], G.PROP);
+  }
+  dl.ellipsoid(hub, [[0.01, 0, 0], [0, 0.01, 0], [0, 0, 0.01]], c.bronze, G.PROP);
+}
+function scrollProp(dl, P, c) {                                                                 // 小吏: a rolled bundle of slips in the left hand, 書刀 at the belt
+  const hf = P.fr.handL, a = hf.p([0, 0.01, -0.13]), b = hf.p([0, 0.01, 0.15]);
+  segEllipsoids(dl, a, b, 0.034, 0.034, c.bamboo, G.PROP, 3, SH.WRAPS, [c.bamboo_dk, 0, 0, 0]);
+  for (const z of [-0.07, 0.08]) { const ring = []; for (let k = 0; k <= 10; k++) { const t = k / 10 * Math.PI * 2; ring.push(hf.p([Math.cos(t) * 0.037, 0.01 + Math.sin(t) * 0.037, z])); } dl.polyline(ring, c.d_red, { tol: 0.02, onSurface: false, grp: G.PROP }); }
+  const w = P.fr.waist, k0 = w.p([0.13, 0.08, -0.03]), k1 = w.p([0.15, 0.06, -0.2]);
+  segEllipsoids(dl, k0, k1, 0.012, 0.009, c.scabbard, G.PROP, 2);
+  dl.ellipsoid(k0, [[0.014, 0, 0], [0, 0.014, 0], [0, 0, 0.014]], c.bronze, G.PROP);
+}
+// 綬 (rank ribbon) + 印 (seal) + 佩玉 (jade pendants): drawn for officials besides the sword
+function regalia(dl, P, c, rank) {
+  const w = P.fr.waist, pel = P.fr.pelvis, dn = hdown(P);
+  const seal = w.p([0.105, 0.1, -0.035]);
+  dl.ellipsoid(seal, diagR(w.R, [0.016, 0.014, 0.016]), rank > 1 ? c.bronze : c.iron, G.PROP);
+  dl.polyline([w.p([0.09, 0.11, -0.005]), seal], c.d_trim1, { tol: 0.02, onSurface: false, grp: G.PROP });
+  if (rank > 1) {                                                                               // 佩玉: 珩 + two 璜, strung on red cord
+    const top = w.p([-0.085, 0.115, -0.02]), sw = P.fr.chest.v([0.012 * Math.sin((P.c && P.c.tPhase) || 0), 0, 0]);
+    const p1 = V.add(V.add(top, V.mul(dn, 0.1)), sw), p2 = V.add(V.add(top, V.mul(dn, 0.21)), V.mul(sw, 2));
+    dl.polyline([top, p1, p2], c.d_red, { tol: 0.02, onSurface: false, grp: G.PROP });
+    dl.ellipsoid(p1, diagR(w.R, [0.032, 0.008, 0.012]), c.jade, G.PROP);
+    for (const s of [-1, 1]) dl.ellipsoid(V.add(p2, w.v([s * 0.022, 0, 0])), diagR(w.R, [0.018, 0.008, 0.012]), c.jade, G.PROP);
+  }
+}
+function officialProps(rank, extra) {
+  return (dl, P, c, st) => { B.buildDaoProps(dl, P, c, st.inHand); regalia(dl, P, c, rank); if (extra) extra(dl, P, c, st); };
+}
+
+// ---- motion: overrides layered on the locomotion (no clasped hands anywhere)
+const FOLD = { hL: [-0.035, 0.17, -0.06], hL_dir: [0.95, 0.25, -0.15], hL_edge: [0, 0, 1], hL_pole: [-0.7, -1, -0.3],
+  hR: [0.03, 0.185, -0.05], hR_dir: [-0.95, 0.25, -0.15], hR_edge: [0, 0, 1], hR_pole: [0.7, -1, -0.3] };
+const BASKET_ARM = { hL: [-0.2, 0.17, -0.02], hL_dir: [0.12, 1, -0.05], hL_edge: [0, 0, 1], hL_pole: [-0.9, -0.3, -0.5] };
+const HOE_ARM = { hR: [0.15, 0.3, 0.2], hR_dir: [0.0, -0.85, 0.5], hR_edge: [1, 0, 0], hR_pole: [0.9, -0.2, -0.5] };
+const POLE_ARM = { hR: [0.15, 0.32, 0.39], hR_dir: [0, 1, -0.05], hR_edge: [0, 0, 1], hR_pole: [0.9, -0.3, -0.4] };
+const WHEEL_ARM = { hR: [0.17, 0.27, 0.1], hR_dir: [0.05, 0.25, 1], hR_edge: [1, 0, 0], hR_pole: [0.8, -0.5, -0.4] };
+const SCROLL_ARM = { hL: [-0.205, 0.12, -0.11], hL_dir: [0.1, 0.95, -0.25], hL_edge: [1, 0, 0], hL_pole: [-0.6, -1, -0.2] };
+const quiet = (ch) => { const n = ch.action && ch.action.name; return n === "death" || n === "hurt"; };
+const idleK = (ch) => 1 - smooth((ch.speed || 0) / (((ch.tune && ch.tune.walkSpeed) || 1.4) * 0.6));
+function holdPost(keys, base) { return (c, ch) => { if (quiet(ch)) return c; if (base) c = base(c, ch); return override(c, keys, 1); }; }
+const furenPost = (c, ch) => { if (quiet(ch)) return c;
+  if (ch.look && ch.look.basket) return override(override(c, { hR: FOLD.hR, hR_dir: FOLD.hR_dir, hR_edge: FOLD.hR_edge, hR_pole: FOLD.hR_pole }, idleK(ch) * 0.9), BASKET_ARM, 1);
+  return override(c, FOLD, 0.25 + 0.75 * idleK(ch)); };
+const childIdle = new Clip([[0, {}], [0.45, { root: [0.0, 0.0, 0.93], spine: [-5, 3, 2], head: [10, 8, 6] }, "inout"], [0.9, { root: [0.02, 0.01, 0.915], spine: [-2, -2, -3], head: [-6, -10, -4] }, "inout"],
+  [1.4, { root: [0.0, 0.0, 0.925], head: [16, 2, 0] }, "inout"], [2.0, cloneC(C_PEACE)]], 2.0, { loop: true, base: C_PEACE, tension: 0.45 });
+const MOTION_CHILD = { ...MOTION_CIVIL, idlePeace: childIdle, idleCombat: childIdle };
+// 文官: the sword stays sheathed, left hand on the scabbard while walking (the 刀兵 peace set), never attacks
+const MOTION_SCHOLAR = { ...D, atk1: null, atk2: null };
+
+// ---- per-class people data: MakeHuman head-shape pair, face-slider bias, beard / skin / hair, body proportion
+// shapes: two MakeHuman targets per class, mixed per NPC by seed (age / build variety)
+const PEOPLE = {
+  furen:   { shapes: ["mh_furen_a", "mh_furen_b"], bias: { jaw_width: -0.35, chin_width: -0.25, brow_proj: -0.45, lip_thickness: 0.25, eye_size: 0.12, nose_width: -0.2, cheek_fullness: 0.15 }, beard: ["none"], skin: [0.0, 0.3], hairStyle: 1, headK: 1.06, hair: "bun_low" },
+  nongmin: { shapes: ["mh_nongmin_a", "mh_nongmin_b"], bias: { cheek_hollow: 0.35, cheekbone_proj: 0.3, brow_proj: 0.25, jaw_angle: 0.2 }, beard: ["stubble", "goatee", "full", "stubble"], skin: [0.72, 1.0] },
+  gongren: { shapes: ["mh_gongren_a", "mh_gongren_b"], bias: { jaw_width: 0.4, jaw_angle: 0.35, chin_width: 0.25, nose_width: 0.2, brow_proj: 0.2 }, beard: ["stubble", "none", "full"], skin: [0.5, 0.85] },
+  xiaohai: { shapes: ["mh_xiaohai_m", "mh_xiaohai_f"], pick: true, bias: { eye_size: 0.35, nose_length: -0.35, nose_bridge: -0.4, nose_tip_size: -0.2, cheek_fullness: 0.45, jaw_angle: -0.3, brow_proj: -0.5, chin_projection: -0.2 }, beard: ["none"], skin: [0.15, 0.5], hairStyle: 1, headK: 1.5, hair: "zongjiao", neckDrop: 0.05 },
+  xiaoli:  { shapes: ["mh_xiaoli_a", "mh_xiaoli_b"], bias: { cheek_hollow: 0.25, jaw_width: -0.15, chin_length: 0.15 }, beard: ["none", "goatee", "none"], skin: [0.25, 0.5] },
+  guanyuan:{ shapes: ["mh_guan_a", "mh_guan_b"], bias: { cheek_fullness: 0.15, chin_length: 0.1 }, beard: ["goatee", "full", "goatee"], skin: [0.15, 0.4], hat: "jinxianguan" },
+  wuguan:  { shapes: ["mh_guan_a", "mh_guan_b"], bias: { jaw_width: 0.35, brow_proj: 0.35, jaw_angle: 0.3, cheekbone_proj: 0.2 }, beard: ["full", "goatee", "full"], skin: [0.4, 0.75], hat: "feather_crown" },
+  daguan:  { shapes: ["mh_daguan_a", "mh_daguan_b"], bias: { cheek_fullness: 0.45, jaw_width: 0.25, chin_width: 0.2, cheek_hollow: -0.3 }, beard: ["full", "goatee", "full"], skin: [0.1, 0.35], gray: 0.45, hat: "jinxianguan" },
+  dajiang: { shapes: ["mh_daguan_a", "mh_daguan_b"], bias: { jaw_width: 0.4, brow_proj: 0.4, cheekbone_proj: 0.25, cheek_fullness: 0.15 }, beard: ["full"], skin: [0.35, 0.7], gray: 0.6, hat: "feather_crown" },
+};
+// face + look for one person of class `key` (deterministic from the seed)
+function personalize(key, seed, face, look, rngFor) {
+  const p = PEOPLE[key]; if (!p) return { face, look };
+  const r = rngFor(seed + ":people"), t = r(), shape = {};
+  if (p.pick) shape[p.shapes[t < 0.5 ? 0 : 1]] = 1; else { shape[p.shapes[0]] = 1 - t; shape[p.shapes[1]] = t; }
+  const params = { ...face.params }; for (const k in p.bias) params[k] = (params[k] || 0) * 0.6 + p.bias[k];
+  if (p.beard[0] === "none" && p.beard.length === 1) for (const k of ["asym_jaw"]) params[k] = (params[k] || 0) * 0.5;
+  const skin = p.skin[0] + (p.skin[1] - p.skin[0]) * r();
+  const girl = p.pick && t >= 0.5;
+  const nl = { ...look, beard: p.beard[Math.floor(r() * p.beard.length)], hair: p.hair || look.hair || "topknot", band: false,
+    hairStyle: p.hairStyle || 0, headK: p.headK || 1, headFit: 1, neckDrop: p.neckDrop, hat: p.hat || null, girl,
+    hairMat: p.gray && t > 1 - p.gray ? (t > 0.85 ? "hair_white" : "hair_gray") : null,
+    basket: key === "furen" && r() < 0.6, rouge: key === "furen", hatOn: !!p.hat, robeAlt: r() < 0.5 };
+  return { face: { ...face, params, appearance: { ...face.appearance, skin }, shape }, look: nl };
+}
+
+// ---------------------------------------------------------------- class table
+const CLASSES = {
+  daobing: { key: "daobing", name: "刀兵", sub: "環首刀・札甲・赤幘", seal: "刀", reach: 1.55, arc: 80, dmg: [18, 26], hp: 100, costume: {},
+    card: { bg: [[92, 60, 34], [148, 102, 52], [194, 148, 78]] }, headgear: null, look: { hair: "topknot", band: true } },
+  dunbing: { key: "dunbing", name: "盾兵", sub: "鐵胄・長盾・環首刀", seal: "盾", reach: 1.45, arc: 75, dmg: [14, 20], hp: 150, canBlock: true,
+    costume: {}, card: { bg: [[38, 54, 66], [64, 88, 104], [104, 132, 146]] }, headgear: "helmet", look: { hair: "topknot", band: false }, hideBun: true },
+  gongbing: { key: "gongbing", name: "弓兵", sub: "長弓・箭箙・赤幘", seal: "弓", reach: 22, dmg: [20, 30], hp: 80, ranged: true,
+    costume: { noArmor: true, robe: "robe" }, card: { bg: [[110, 36, 30], [150, 54, 42], [196, 88, 66]] }, headgear: "wrap", look: { hair: "topknot", band: false }, hideBun: true },
+  qibing: { key: "qibing", name: "騎兵", sub: "戰馬・長矛・札甲", seal: "騎", reach: 2.75, arc: 55, dmg: [34, 48], hp: 180, rider: true,
+    costume: {}, card: { bg: [[70, 24, 22], [120, 40, 32], [170, 70, 52]] }, headgear: "helmet", look: { hair: "topknot", band: false }, hideBun: true },
+  qiangbing: { key: "qiangbing", name: "槍兵", sub: "長矛・赤幘", seal: "槍", reach: 2.4, arc: 40, dmg: [22, 30], hp: 110,
+    costume: {}, card: { bg: [[54, 40, 70], [88, 66, 110], [132, 104, 150]] }, headgear: null, look: { hair: "topknot", band: true } },
+  pingmin: { key: "pingmin", name: "平民", sub: "麻衣・斗笠", seal: "民", hp: 60, civilian: true,
+    costume: { noArmor: true, robe: "hemp", robe_in: "hemp_dk", trim: "hemp_dk", noWraps: false }, card: { bg: [[70, 72, 64], [110, 112, 100], [158, 158, 140]] }, headgear: "douli", look: { hair: "topknot", band: false } },
+  guanyuan: { key: "guanyuan", name: "官", sub: "進賢冠・絳袍・佩劍・青綬", seal: "官", hp: 70, civilian: true, official: true, people: true,
+    costume: { noArmor: true, robe: "robe_off", trim: "silk_blk", wideSleeve: true, sleeveCuff: 0.07, noWraps: true, d_collar_out: "silk_blk", shou: "qingshou" }, card: { bg: [[80, 20, 22], [128, 34, 34], [176, 64, 54]] },
+    headgear: null, look: { hair: "topknot", band: false }, hideBun: true },
+  furen: { key: "furen", name: "婦人", sub: "襦裙・圓髻・竹籃", seal: "婦", hp: 50, civilian: true, people: true, scale: 0.93,
+    costume: { noArmor: true, robe: "ru_blue", robe_in: "ru_blue_dk", trim: "ru_trim", skirt: "skirt_red", skirt_in: "skirt_red_dk", hem: "ru_trim", trousers: "skirt_red", noWraps: true, bodyW: 0.86, sleeveCuff: 0.064, shoes: "shoes_f", d_collar_out: "ru_trim", d_collar_in: "d_collar_in" },
+    card: { bg: [[92, 50, 58], [138, 80, 90], [190, 132, 140]] }, headgear: null, look: { hair: "bun_low", band: false } },
+  nongmin: { key: "nongmin", name: "農民", sub: "短褐・斗笠・鋤", seal: "農", hp: 60, civilian: true, people: true,
+    costume: { noArmor: true, robe: "hemp", robe_in: "hemp_dk", trim: "hemp_dk", trousers: "hemp_dk", bareShin: true, shoes: "straw", kerchief: "hemp_dk" },
+    card: { bg: [[70, 66, 40], [110, 104, 64], [160, 152, 104]] }, headgear: "douli", look: { hair: "topknot", band: false } },
+  gongren: { key: "gongren", name: "工人", sub: "短打・頭巾・扁擔", seal: "工", hp: 70, civilian: true, people: true,
+    costume: { noArmor: true, robe: "indigo", robe_in: "indigo_dk", trim: "indigo_dk", trousers: "indigo_dk", rolled: true, bodyW: 1.08, kerchief: "kerchief_w", d_collar_out: "kerchief_w" },
+    card: { bg: [[30, 40, 66], [48, 64, 104], [86, 108, 150]] }, headgear: "kerchief", look: { hair: "topknot", band: false }, hideBun: true },
+  xiaohai: { key: "xiaohai", name: "小孩", sub: "總角・短襦・風車", seal: "童", hp: 30, civilian: true, people: true, scale: 0.6,
+    costume: { noArmor: true, robe: "child_red", robe_in: "child_red_dk", trim: "child_trim", trousers: "child_green", noWraps: true, sleeveCuff: 0.052, d_collar_out: "child_trim" },
+    card: { bg: [[110, 40, 30], [160, 64, 44], [214, 120, 80]] }, headgear: null, look: { hair: "zongjiao", band: false } },
+  xiaoli: { key: "xiaoli", name: "小吏", sub: "介幘・皂衣・簡牘・書刀", seal: "吏", hp: 60, civilian: true, official: true, people: true,
+    costume: { noArmor: true, robe: "zao", robe_in: "zao_dk", trim: "silk_blk", trousers: "zao_dk", noWraps: true, sleeveCuff: 0.064, d_collar_out: "silk_blk" },
+    card: { bg: [[34, 32, 36], [62, 58, 64], [110, 104, 112]] }, headgear: "jieze", look: { hair: "topknot", band: false }, hideBun: true },
+  wuguan: { key: "wuguan", name: "武官", sub: "鶡冠・絳衣・佩劍・青綬", seal: "武", reach: 1.55, arc: 80, dmg: [18, 28], hp: 130, official: true, people: true,
+    costume: { noArmor: true, robe: "robe_off", trim: "silk_blk", bodyW: 1.05, d_collar_out: "silk_blk", shou: "qingshou" }, card: { bg: [[60, 16, 18], [104, 28, 28], [150, 52, 44]] },
+    headgear: null, look: { hair: "topknot", band: false }, hideBun: true },
+  daguan: { key: "daguan", name: "大官", sub: "進賢冠・玄袍・金印紫綬・佩玉", seal: "卿", hp: 80, civilian: true, official: true, people: true,
+    costume: { noArmor: true, robe: "xuan", robe_in: "xuan_in", trim: "xuan_trim", wideSleeve: true, sleeveCuff: 0.08, noWraps: true, bodyW: 1.16, d_collar_out: "xuan_trim", shou: "zi" },
+    card: { bg: [[34, 26, 50], [60, 46, 86], [104, 84, 136]] }, headgear: null, look: { hair: "topknot", band: false }, hideBun: true },
+  dajiang: { key: "dajiang", name: "大將", sub: "鶡冠・札甲・金印紫綬", seal: "將", reach: 1.6, arc: 85, dmg: [22, 32], hp: 170, official: true, people: true,
+    costume: { trim: "xuan_trim", bodyW: 1.08, shou: "zi", robe: "xuan", robe_in: "xuan_in" }, card: { bg: [[40, 20, 30], [80, 34, 44], [130, 64, 70]] },
+    headgear: null, look: { hair: "topknot", band: false }, hideBun: true },
+};
+
+
+// ---- people classes: motion / props / cloth / tuning
+const civ = (cls) => { cls.noWeapon = true; cls.noAttack = true; cls.noDodge = true; cls.noGuard = true; };
+const shou = (len) => new C.Rope("waist", [0.1, 0.1, -0.03], len, 0.05, 0.045, { side: [1, 0, 0] });
+const rows = (R, ropes) => (ch) => ({ skirt: new C.Skirt(R[0], R[1], 26, -0.005), ropes: ropes(ch) });
+const tie = (mat, x = -0.075) => { const r = new C.Rope("waist", [x, 0.105, -0.01], 7, 0.05, 0.03, { side: [1, 0, 0] }); r.mat = mat; return r; };
+const PEOPLE_SETUP = {
+  furen: (cls) => { cls.motion = MOTION_CIVIL; civ(cls); cls.post = furenPost; cls.tune = { walkSpeed: 1.15, runSpeed: 3.0 };
+    cls.props = (dl, P, c, st) => { if (st.ch && st.ch.look && st.ch.look.basket) basketProp(dl, P, c); };
+    cls.cloth = rows(ANKLE, () => [tie("trim"), tie("band", -0.1)]); },
+  nongmin: (cls) => { cls.motion = MOTION_CIVIL; civ(cls); cls.post = holdPost(HOE_ARM); cls.props = (dl, P, c) => hoeProp(dl, P, c);
+    cls.headgear = (dl, P, c, look) => { if (!look.noHeadgear) (look.robeAlt ? kerchief : douli)(dl, P, c); };
+    cls.cloth = rows(SHORT, () => [tie("trim")]); },
+  gongren: (cls) => { cls.motion = MOTION_CIVIL; civ(cls); cls.post = holdPost(POLE_ARM); cls.tune = { walkSpeed: 1.25, runSpeed: 2.8 };
+    cls.props = (dl, P, c, st) => { apronProp(dl, P, c); poleProp(dl, P, c, st); };
+    cls.cloth = rows(SHORT, () => [tie("kerchief")]); },
+  xiaohai: (cls) => { cls.motion = MOTION_CHILD; civ(cls); cls.post = holdPost(WHEEL_ARM); cls.tune = { walkSpeed: 1.0, runSpeed: 2.9 };
+    cls.props = (dl, P, c, st) => pinwheelProp(dl, P, c, st); cls.cloth = rows(SHORT, () => [tie("band")]); },
+  xiaoli: (cls) => { cls.motion = MOTION_CIVIL; civ(cls); cls.post = holdPost(SCROLL_ARM); cls.props = (dl, P, c) => scrollProp(dl, P, c);
+    cls.cloth = rows(KNEE, () => [tie("silk_blk")]); },
+  guanyuan: (cls) => { cls.motion = MOTION_SCHOLAR; civ(cls); cls.props = officialProps(1); cls.tune = { runSpeed: 2.4 };
+    cls.cloth = (ch) => { const r = rows(ANKLE, () => [tie("silk_blk"), (() => { const x = shou(7); x.mat = "shou"; return x; })()])(ch); const t = tassel(ch); r.ropes.push(t); return r; }; },
+  daguan: (cls) => { cls.motion = MOTION_SCHOLAR; civ(cls); cls.props = officialProps(2); cls.tune = { walkSpeed: 1.0, runSpeed: 2.2 };
+    cls.cloth = (ch) => { const r = rows(ANKLE, () => [tie("trim"), (() => { const x = shou(9); x.mat = "shou"; return x; })()])(ch); r.ropes.push(tassel(ch)); return r; }; },
+  wuguan: (cls) => { cls.props = officialProps(1);
+    cls.cloth = (ch) => { const r = rows(KNEE, () => [tie("silk_blk"), (() => { const x = shou(6); x.mat = "shou"; return x; })()])(ch); r.ropes.push(tassel(ch)); return r; }; },
+  dajiang: (cls) => { cls.props = officialProps(2);
+    cls.cloth = (ch) => { const r = rows(KNEE, () => [tie("trim"), (() => { const x = shou(8); x.mat = "shou"; return x; })()])(ch); r.ropes.push(tassel(ch)); return r; }; },
+};
+
+// Build the runtime class object (needs the palette for costume ids)
+function makeClass(key, pal) {
+  const def = CLASSES[key], cos = costume(pal, def.costume);
+  if (def.hideBun) cos.hideBun = true;
+  const cls = { ...def, cos, cardColors: { bg: def.card.bg, frame: [[40, 28, 20], [146, 112, 58], [214, 180, 108]], lacquer: [28, 20, 17], accent: [178, 42, 32] } };
+  const hg = def.headgear && HEADGEAR[def.headgear];
+  cls.headgear = hg ? (dl, P, c, look) => { if (!look.noHeadgear) hg(dl, P, c); } : null;
+  if (key === "daobing") { cls.props = null; }
+  if (key === "dunbing") {
+    cls.motion = MOTION_SHIELD;
+    cls.props = (dl, P, c, st) => { B.buildDaoProps(dl, P, c, st.inHand); shieldProp(dl, P, c); };
+    cls.post = (c, ch) => { const a = ch.action, n = a && a.name;
+      if (n === "atk2" || n === "death" || n === "block") return c;
+      return override(c, ch.mode === "combat" ? SHIELD_UP : SHIELD_LOW, n === "hurt" ? 0.5 : 1); };
+    cls.cloth = (ch) => ({ skirt: new C.Skirt(KNEE[0], KNEE[1], 26, -0.005), ropes: [...sash(), ...plume().map((r) => (r.mat = "band", r)), tassel(ch)] });
+  }
+  if (key === "gongbing") {
+    cls.motion = MOTION_ARCHER; cls.alwaysCombat = true; cls.aimBias = 4.1 * Math.PI / 180;   // the bow arm points 4.1 deg off the heading in the aim pose
+    cls.props = (dl, P, c, st) => bowProp(dl, P, c, st);
+    cls.cloth = (ch) => ({ skirt: new C.Skirt(KNEE[0], KNEE[1], 26, -0.005), ropes: [...sash(), ...headTails()] });
+  }
+  if (key === "qiangbing") {
+    cls.motion = MOTION_SPEAR; cls.alwaysCombat = true;
+    cls.props = (dl, P, c) => spearProp(dl, P, c);
+    cls.post = (c, ch) => { const n = ch.action && ch.action.name; if (n === "atk1" || n === "death") return c; return override(c, ch.guardK > 0.02 ? {} : SPEAR_ARMS, n === "hurt" ? 0.5 : 1); };
+    cls.cloth = (ch) => ({ skirt: new C.Skirt(KNEE[0], KNEE[1], 26, -0.005), ropes: sash() });
+  }
+  if (PEOPLE_SETUP[key]) PEOPLE_SETUP[key](cls);
+  if (key === "pingmin") {
+    cls.motion = MOTION_CIVIL; cls.noWeapon = true; cls.noAttack = true; cls.noDodge = true; cls.noGuard = true;
+    cls.props = key === "guanyuan" ? (dl, P, c) => slipsProp(dl, P, c) : () => {};
+    cls.tune = key === "guanyuan" ? { runSpeed: 2.0 } : {};
+    cls.post = key === "guanyuan" ? (c, ch) => (ch.action && ch.action.name !== "atk1" ? c : override(c, CLASP, 1)) : null;
+    const rows = key === "guanyuan" ? ANKLE : SHORT;
+    cls.cloth = (ch) => ({ skirt: new C.Skirt(rows[0], rows[1], 26, -0.005), ropes: key === "guanyuan" ? sash() : [sash()[0]] });
+  }
+  if (key === "qibing") {
+    cls.motion = MOTION_RIDER; cls.alwaysCombat = true; cls.noDodge = true; cls.noGuard = true; cls.upperOnly = true; cls.noFaceOnHit = true; cls.kbScale = 0.35;
+    cls.tune = { walkSpeed: 1.8, runSpeed: 7.2, accel: 3.2, decel: 4.5, turnRate: 3.5, maxTurn: 3.0 };
+    cls.props = (dl, P, c, st) => {
+      const ch = st.ch;
+      if (ch && ch.horse) {
+        const F = new Frame(ch.pos, rz(ch.heading * 180 / Math.PI)), h = buildHorse(dl, ch.hpose, F, c);
+        if (!ch.dead) for (const s of [-1, 1]) dl.polyline([V.add(h.mouth, F.v([s * 0.06, 0, 0])), P.j.handL], c.d_trim1, { tol: 0.03, onSurface: false, grp: G.PROP });
+      }
+      spearProp(dl, P, c);
+    };
+    cls.cloth = (ch) => !ch.horseFrameW ? { skirt: new C.Skirt(KNEE[0], KNEE[1], 26, -0.005), ropes: plume().map((r) => (r.mat = "band", r)) } : ({ skirt: new C.Skirt(KNEE[0], KNEE[1], 26, -0.005), ropes: [...plume().map((r) => (r.mat = "band", r)),
+      new C.Rope((P) => ch.horseFrameW("tail"), [0, 0, 0], 7, 0.08, 0.07, { side: [1, 0, 0], restDir: [0, -0.3, -1], drag: 2.4 }),
+      ...[0.2, 0.45, 0.7].map((t) => new C.Rope((P) => ch.horseFrameW("mane" + t), [0, 0, 0], 4, 0.05, 0.055, { side: [0, 1, 0], restDir: [0.5, 0, -1], drag: 2.8 }))].map((r, i) => (i >= 3 && (r.mat = "horse_dk"), r)) });
+    cls.extraElls = (ch, P) => !ch.horseFrameW ? [] : [[new Frame(ch.horseFrameW("barrel").o, ch.horseFrameW("barrel").R), [0.27, 0.66, 0.31]]];
+  }
+  return cls;
+}
+
+// A rider: the rig sits in the saddle, the horse carries the character's position / heading
+class Rider extends HC.Character {
+  constructor(opts) { super(opts); this.horse = new Horse({phase:opts.time!==undefined?0:undefined}); this.hpose = this.horse.pose(); this.couched = false; this.chargeK = 0; }
+  update(dt, input) {
+    this._dt = this.hitstop > 0 ? 0 : dt;
+    const ok = !this.dead && !(this.action && (this.action.name === "hurt" || this.action.name === "death"));
+    this.couched = ok && this.speed > (this.couched ? LANCE.off : LANCE.on);
+    this.chargeK += ((this.couched ? 1 : 0) - this.chargeK) * (1 - Math.exp(-dt * 8));
+    super.update(dt, input);
+  }
+  // world position of the horse's nose and of the middle of its head (follows the nod and the body pitch): anchors for the charge speed lines
+  horseHeadW() {
+    const F = new Frame(this.pos, rz(this.heading * 180 / Math.PI)), b = this.hpose.body, bw = new Frame(F.p(b.o), M.mul(F.R, b.R));
+    return { nose: bw.p([0, 1.24, 1.36]), head: bw.p([0, 1.08, 1.46]) };
+  }
+  horseFrameW(part) {
+    const F = new Frame(this.pos, rz(this.heading * 180 / Math.PI)), b = this.hpose.body, bw = new Frame(F.p(b.o), M.mul(F.R, b.R));
+    if (part === "barrel") return new Frame(bw.p([0, 0.05, 1.05]), bw.R);
+    if (part === "tail") return new Frame(bw.p([0, -0.8, 1.2]), bw.R);
+    const t = +part.slice(4); return new Frame(bw.p([0, 0.6 + 0.35 * t, 1.3 + 0.32 * t]), bw.R);
+  }
+  locomotion() {
+    this.horse.step(this.dead ? 0 : this.speed, this._dt || 0); const hp = this.hpose = this.horse.pose(); hp.phase = this.horse.phase; hp.v = this.horse.v;
+    const s = hp.saddle, lean = clamp(this.accS * 1.2, -6, 6);
+    const c = merged(R_GUARD, { root: [s[0], s[1], s[2] + 0.1], root_rot: [0, -hp.pitch + lean, clamp(-this.turnS * this.speed * 0.8, -10, 10)],
+      fL: [-0.3, 0.12, s[2] - 0.6], fR: [0.3, 0.12, s[2] - 0.6], fL_rot: [20, 10, 0], fR_rot: [-20, 10, 0] });
+    const gallop = clamp((this.speed - 4) / 3, 0, 1); c.spine = [0, 3 + 10 * gallop, 0]; c.head = [0, -4 - 8 * gallop, 0];
+    if (this.chargeK > 0.01) return blendC(c, COUCH, smooth(this.chargeK), COUCH_KEYS);       // lance couched
+    return c;
+  }
+}
+
+// portrait pose per class (the 刀兵 keeps the blade-on-shoulder pose of the sprite engine)
+function portraitControls(cls) {
+  if (cls.key === "daobing") return HC.portraitControls();
+  let c = cloneC((cls.motion || D).GUARD);
+  if (cls.key === "qibing") c = merged(c, { root: [0, 0, 0.905], fL: [-0.12, 0.05, 0.075], fR: [0.12, -0.05, 0.075], hR_dir: [0.05, 0.25, 1] });
+  if (cls.key === "gongbing") c = merged(c, { hL: [-0.24, 0.2, -0.04], hL_dir: [0.45, 0.35, 1] });
+  if (cls.post) c = cls.post(c, { mode: "combat", action: null });
+  return c;
+}
+const FULL_BODY_PROPS = { dunbing: (dl, P, c) => shieldProp(dl, P, c), gongbing: (dl, P, c, st) => bowProp(dl, P, c, st), qiangbing: (dl, P, c) => spearProp(dl, P, c), qibing: (dl, P, c) => spearProp(dl, P, c), guanyuan: (dl, P, c) => slipsProp(dl, P, c) };
+const API = { portraitControls, CLASSES, makeClass, Rider, Horse, gaitAt, LANCE, KEYS: Object.keys(CLASSES), FULL_BODY_PROPS, MOTION_SPEAR, PEOPLE, personalize, PEOPLE_KEYS: ["furen", "nongmin", "gongren", "xiaohai", "xiaoli", "guanyuan", "wuguan", "daguan", "dajiang"] };
+if (typeof module !== "undefined" && module.exports) module.exports = API; else root.HanClasses = API;
+})(typeof window !== "undefined" ? window : globalThis);
+
+
+// game/apps/web/src/han3d/controller.js
+// Headless authority and prediction reuse the original Character/Rider update methods.
+(function(root){'use strict';
+const HC=root.HanChar||(typeof require!=='undefined'?require('./character.js'):null),CL=root.HanClasses||(typeof require!=='undefined'?require('./classes.js'):null),H=root.HAN||(typeof require!=='undefined'?require('./core.js'):null);
+const FIELDS=['time','speed','phase','heading','mode','inHand','dead','hp','maxHp','charge','charging','holdInput','stamina','stamDelay','guardOn','guardAge','guardK','counter','stun','stagger','hitstop','flash','rec','recV','recSide','hitAge','shAmp','shudder','accS','turnS','prevSpeed','prevHeading','deadTime','lastDodgeEnd','hop','hopT','couched','chargeK','pos','vel','kb','hitDir','dash','queued','dodgeQ','actionSerial','actionTick','out','fadeFrom','fadeT','fadeLen'];
+function create(key,opts={}){
+  const cls={...CL.makeClass(key,{id:()=>0,index:new Proxy({},{get:()=>0})}),...opts.cls,cloth:()=>({skirt:null,ropes:[]})},Base=cls.rider?CL.Rider:HC.Character;
+  class Headless extends Base {
+    stepCloth(){} // Authoring and playback are client-only; never solve cloth in authority/prediction.
+    pose(dt){if(this.cls.ranged||this.cls.rider)return super.pose(dt);const p=this.pos;this.lastPose={j:{neck:[p[0],p[1],1.5],pelvis:[p[0],p[1],.9]},fr:{handL:new H.Frame([p[0],p[1],1],H.M.I())}};}
+  }
+  const c=new Headless({...opts,time:0,cls});c.clsKey=key;c.time=0;c.events=[];return c;
+}
+// Controller state contains plain numbers, arrays and records. Copy these
+// directly; the host encodes JSON once at the network/checkpoint boundary.
+function copy(v){if(v===null)return null;if(typeof v==='number')return Number.isFinite(v)?v:null;if(typeof v!=='object')return v;if(Array.isArray(v))return v.map(x=>x===undefined?null:copy(x));const out={};for(const k of Object.keys(v))if(v[k]!==undefined)out[k]=copy(v[k]);return out;}
+function save(c){const s={};for(const k of FIELDS)if(c[k]!==undefined)s[k]=copy(c[k]);s.action=null;if(c.action){s.action={};for(const k of Object.keys(c.action))if(k!=='clip'&&c.action[k]!==undefined)s.action[k]=copy(c.action[k]);}if(c.horse)s.horse={phase:copy(c.horse.phase),v:copy(c.horse.v),t:copy(c.horse.t)};return s;}
+function restore(c,s){if(!s)return c;for(const k of FIELDS)if(s[k]!==undefined)c[k]=Array.isArray(s[k])?s[k].slice():s[k]&&typeof s[k]==='object'?JSON.parse(JSON.stringify(s[k])):s[k];c.action=s.action?{...s.action,clip:c.M[s.action.name]||c.M.hurt}:null;if(c.horse&&s.horse)Object.assign(c.horse,s.horse);return c;}
+function advance(c,dt,input,move){let remaining=Math.max(0,dt);while(remaining>1e-9){const h=Math.min(1/60,remaining),before=c.pos.slice();c.update(h,input);if(move)move(c,before);input={...input,attack:false,toggle:false,dodge:false};remaining-=h;}return c;}
+const API={create,save,restore,advance};if(typeof module!=='undefined'&&module.exports)module.exports=API;else root.HanController=API;
+})(typeof window!=='undefined'?window:globalThis);
+
+
+// game/apps/web/src/han3d/combat.js
+// Extracted directly from supplied han rt app.js.
+// Source SHA-256: 553abda7c09120513581413e0a0eb01bad7cd11e4927628775b9d87720e148b6
+// Regenerate: node tools/import-original-combat.cjs <original app.js>
+(function(root){'use strict';
+const H=root.HAN||(typeof require!=='undefined'?require('./core.js'):null),HC=root.HanChar||(typeof require!=='undefined'?require('./character.js'):null),CL=root.HanClasses||(typeof require!=='undefined'?require('./classes.js'):null);
+function createCombat(env){
+const {V,clamp}=H,all=env.all,camT=[0,0,0],dist2cam=c=>{env.observePosition?.(c.pos);return 1;};let player=null;
+const sfx=new Proxy({},{get:(_,name)=>(...args)=>env.sound?.(name,args)}),kickCam=(dir,amp)=>env.kick?.(dir,amp);
+const fx={rng:()=>Math.random(),sparks:[],dust:[],arrows:[],stars:[],lines:[],streaks:[],rush:[],slashes:[],rings:[],nums:[],stuck:[]};
+const fwdOf = (c) => [-Math.sin(c.heading), Math.cos(c.heading)];
+function rollDmg(cls, mul = 1, force) { const [a, b] = cls.dmg || [15, 20], crit = force || fx.rng() < 0.15; return { dmg: Math.round((a + (b - a) * fx.rng()) * mul * (crit ? 1.8 : 1)), crit }; }
+let curAttack = null;
+function resolveEvents(c) {
+  env.observe?.(c);
+  const cls = c.cls; if (cls.rider) lanceContact(c);
+  for (const e of c.events) {
+    if (e.type === "swing") sfx.swing(dist2cam(c));
+    if (e.type === "release") fireArrow(c, e);
+    if (e.type === "dodge") { dodgeFX(c, e); continue; }
+    if (e.type !== "hit") continue;
+    const f = fwdOf(c), victims = [], charge = cls.rider && c.speed > 4;
+    const A = e.A || {}, reach = (A.reach || cls.reach || 1.5) + (charge ? 0.4 : 0), cosA = Math.cos((A.arc || cls.arc || 80) * Math.PI / 180);
+    for (const o of all()) {
+      if (o === c || o.dead) continue;
+      const dx = o.pos[0] - c.pos[0], dy = o.pos[1] - c.pos[1], d = Math.hypot(dx, dy), r = o.cls.rider ? 0.5 : 0;
+      if (d - r > reach || d < 1e-3 || (dx * f[0] + dy * f[1]) / d < cosA || !env.canContact(c,o)) continue;
+      victims.push(o);
+    }
+    curAttack = e.A || null; const landed = strike(c, victims, e, charge); curAttack = null;
+    if (landed && A.slow && (c === player || victims.includes(player) || dist2cam(c) < 9)) fx.slowT = Math.max(fx.slowT || 0, A.slow);
+    if (landed) { c.hitstop = A.stop || (e.heavy || charge ? HC.IMPACT.hitstopHeavy : HC.IMPACT.hitstop); const fw = fwdOf(c); c.impact([fw[0], fw[1]], HC.IMPACT.recAttacker, HC.IMPACT.shudderAtk); }   // blade stops in the target, attacker leans in
+  }
+  c.events.length = 0;
+}
+function strike(c, victims, e, charge, lance) {
+  const cls = c.cls; let landed = false;
+  for (const v of victims) {
+    const vc = v.cls, vf = fwdOf(v), toA = [c.pos[0] - v.pos[0], c.pos[1] - v.pos[1]], dd = Math.hypot(...toA) || 1;
+    const facing = (vf[0] * toA[0] + vf[1] * toA[1]) / dd > Math.cos(70 * Math.PI / 180);
+    const busy = v.action && !["hurt", "block"].includes(v.action.name);
+    if (v.invuln) { dodgeMiss(v, c); continue; }                                         // 閃避: i-frames, the blow whiffs
+    if (v.guardOn && guardFacing(v, c)) { const g = guardHit(v, c, e, charge, cls); if (g === "parry") landed = true; continue; }   // 格擋 / 彈反
+    if (vc.canBlock && v.mode === "combat" && facing && !busy && !lance && !(charge && e.heavy)) { block(v, c); continue; }
+    const counter = c.counter > 0, heavy = e.heavy || charge, r = rollDmg(cls, (curAttack && curAttack.dmg || (e.heavy ? 1.5 : 1)) * (lance ? lance : charge ? 1.4 : 1) * (counter ? HC.DEFENCE.counterMul : 1) * (v.stun > 0 ? HC.DEFENCE.stunMul : 1), counter);
+    if (counter) { c.counter = 0; fx.nums.push({ p: V.add(c.pos, [0, 0, 2.15]), text: "反擊", kind: "counter", age: 0, life: 0.9 }); }
+    const res = v.receiveHit(c.pos, heavy, v !== player, r.dmg, (lance ? 2.3 : charge ? 1.5 : 1) * (curAttack && curAttack.knock || 1)); if (!res) continue;
+    if (curAttack) { v.hitstop = Math.max(v.hitstop, res.dies ? curAttack.vstop + 0.08 : curAttack.vstop); v.flash = Math.max(v.flash, curAttack.flash || 0); }
+    else v.flash = Math.max(v.flash, heavy ? 0.05 : 0.035);           // every class gets the white impact frame
+    landed = true; hitFX(v, c, heavy, r, res.dies, cls.rider ? "pierce" : "slash"); if (lance) lanceFX(c, v, r, res.dies);
+  }
+  return landed;
+}
+let simT = 0;
+function segDist(a0, a1, b0, b1) {                                   // closest distance between segments a0-a1 and b0-b1 (Ericson)
+  const d1 = V.sub(a1, a0), d2 = V.sub(b1, b0), r = V.sub(a0, b0), a = V.dot(d1, d1), e = V.dot(d2, d2), f = V.dot(d2, r); let s, t;
+  const c = V.dot(d1, r), b = V.dot(d1, d2), den = a * e - b * b;
+  s = den > 1e-9 ? Math.max(0, Math.min(1, (b * f - c * e) / den)) : 0; t = (b * s + f) / e;
+  if (t < 0) { t = 0; s = Math.max(0, Math.min(1, -c / a)); } else if (t > 1) { t = 1; s = Math.max(0, Math.min(1, (b - c) / a)); }
+  return V.len(V.sub(V.add(a0, V.mul(d1, s)), V.add(b0, V.mul(d2, t))));
+}
+function lanceTip(c) { const hf = c.lastPose.fr.handR; return { base: hf.p([0, 0, 0.7]), tip: hf.p([0, 0, 1.98]) }; }
+function lanceContact(c) {
+  const L = CL.LANCE; if (!c.couched || c.chargeK < 0.7 || c.dead || !c.lastPose) return;
+  const { base, tip } = lanceTip(c), hits = c._lanceHit || (c._lanceHit = new Map()), f = fwdOf(c), victims = [];
+  for (const o of all()) {
+    if (o === c || o.dead) continue; const last = hits.get(o); if (last !== undefined && simT - last < L.cd) continue;
+    const rid = o.cls.rider; if ((o.pos[0] - c.pos[0]) * f[0] + (o.pos[1] - c.pos[1]) * f[1] < 0.2) continue;       // only what is in front of the rider
+    const d = segDist(base, tip, [o.pos[0], o.pos[1], 0.1], [o.pos[0], o.pos[1], rid ? 2.2 : 1.75]); if (d < (rid ? 0.62 : 0.4) && env.canContact(c,o)) victims.push(o);
+  }
+  if (!victims.length) return;
+  const k = clamp((c.speed - L.on) / (L.full - L.on), 0, 1), mul = L.dmg + (L.dmgMax - L.dmg) * k;
+  for (const v of victims) hits.set(v, simT);
+  if (strike(c, victims, { heavy: false, lance: true }, true, mul)) {
+    c.speed *= L.slow; c.hitstop = HC.IMPACT.hitstopHeavy; const fw = fwdOf(c); c.impact([fw[0], fw[1]], -0.6, HC.IMPACT.shudderAtk);
+  }
+}
+function lanceFX(c, v, r, dies) {
+  env.observe?.(c,v);
+  const f = fwdOf(c), top = V.add(v.pos, [0, 0, 2.2]), hp = V.add(v.pos, [0, 0, 1.15]);
+  impactLines(hp, dies ? 16 : 12, 0.9, false); fx.rings.push({ p: [v.pos[0], v.pos[1], 0.01], age: 0, life: 0.34, r: 1.5 }); fx.rings.push({ p: [v.pos[0], v.pos[1], 0.01], age: -0.08, life: 0.38, r: 2.2 });
+  fx.slashes.push({ p: V.sub(hp, V.mul([f[0], f[1], 0], 0.7)), d: [f[0], f[1], 0], age: 0, life: 0.3, len: 1.9 });
+  fx.nums.push({ p: top, text: "突刺", kind: "lance", age: 0, life: 1.0 });
+  for (let i = 0; i < 6; i++) fx.dust.push({ follow: v, delay: i * 0.015, age: 0, life: 0.45, p: null, v: [f[0] * (1 + fx.rng()) + (fx.rng() - 0.5), f[1] * (1 + fx.rng()) + (fx.rng() - 0.5), 0.4 + fx.rng() * 0.5] });
+  if (env.observed?.(c,v) || c === player || v === player) kickCam([f[0], f[1]], dies ? 6 : 5);
+}
+const unit2 = (a, b) => { const x = b[0] - a[0], y = b[1] - a[1], l = Math.hypot(x, y) || 1; return [x / l, y / l]; };
+function guardFacing(v, c) { const f = fwdOf(v), t = unit2(v.pos, c.pos); return f[0] * t[0] + f[1] * t[1] > Math.cos(HC.DEFENCE.guardCone * Math.PI / 180); }
+function dodgeMiss(v, att) {
+  env.observe?.(att,v);
+  const D = HC.DEFENCE, perfect = v.dodgeAge <= D.perfectDodge, top = V.add(v.pos, [0, 0, 1.95]);
+  fx.nums.push({ p: top, text: "閃", kind: perfect ? "perfect" : "dodge", age: 0, life: perfect ? 0.95 : 0.7 });
+  if (perfect) { v.counter = D.counterWindow; v.stamina = Math.min(D.stamina, v.stamina + 14); fx.rings.push({ p: [v.pos[0], v.pos[1], 0.01], age: 0, life: 0.34, r: 1.0, cyan: true }); impactLines(V.add(v.pos, [0, 0, 1.0]), 8, 0.5, true); sfx.block(dist2cam(v)); }
+}
+function guardHit(v, att, e, charge, acls) {
+  env.observe?.(att,v);
+  const D = HC.DEFENCE, toA = unit2(v.pos, att.pos), away = [-toA[0], -toA[1]], mid = [(v.pos[0] + att.pos[0]) / 2, (v.pos[1] + att.pos[1]) / 2, 1.15];
+  const heavy = e.heavy || charge, parry = v.guardAge <= D.parryWindow && !charge;
+  if (parry) {
+    att.hitstop = 0.26; att.stun = 0.9; att.startAction("hurt", att.M.hurt, "full", 0.02); if (att.action) att.action.t = 0.075;           // the attacker's blade is knocked aside: staggered, open to a counter
+    att.impact(toA, 1.0, 0.016); att.kb = [(att.pos[0] - v.pos[0]) * 2.0, (att.pos[1] - v.pos[1]) * 2.0];
+    v.hitstop = 0.14; v.impact(away, 0.35, 0.01); v.counter = D.counterWindow; v.stamina = Math.min(D.stamina, v.stamina + 10);
+    burst(mid, away, 22, true); impactLines(mid, 14, 0.75, true); fx.rings.push({ p: [v.pos[0], v.pos[1], 0.01], age: 0, life: 0.34, r: 1.2, cyan: true }); fx.rings.push({ p: [v.pos[0], v.pos[1], 0.01], age: -0.07, life: 0.34, r: 1.9, cyan: true });
+    fx.nums.push({ p: V.add(v.pos, [0, 0, 2.0]), text: "彈", kind: "parry", age: 0, life: 0.95 });
+    if (env.observed?.(att,v) || v === player || att === player) kickCam(away, 4.5); sfx.block(dist2cam(v)); return "parry";
+  }
+  const r = rollDmg(acls, (e.heavy ? 1.5 : 1) * (charge ? 1.4 : 1)), cost = Math.round(r.dmg * D.costMul * (heavy ? 1.3 : 1) * (charge ? 1.4 : 1));
+  const ok = v.guardAbsorb(cost);
+  burst(mid, away, ok ? 12 : 18, true); impactLines(mid, ok ? 8 : 12, ok ? 0.45 : 0.65, true); fx.rings.push({ p: [v.pos[0], v.pos[1], 0.01], age: 0, life: 0.28, r: ok ? 0.8 : 1.1, cyan: true });
+  v.kb = [away[0] * (ok ? 1.6 : 2.6), away[1] * (ok ? 1.6 : 2.6)]; v.hitstop = ok ? 0.1 : 0.16; v.impact(away, ok ? 0.5 : 0.9, 0.012);
+  att.hitstop = 0.12; att.impact([-away[0], -away[1]], -0.3, 0.008);
+  if (ok) {
+    v.hp = Math.max(1, v.hp - Math.max(1, Math.round(r.dmg * D.chip)));
+    fx.nums.push({ p: V.add(v.pos, [0, 0, 1.9]), text: "格", kind: "block", age: 0, life: 0.8 });
+  } else { v.guardBreak(away); fx.nums.push({ p: V.add(v.pos, [0, 0, 2.0]), text: "破", kind: "break", age: 0, life: 1.0 }); if (env.observed?.(att,v) || v === player) kickCam(away, 4); }
+  if (env.observed?.(att,v) || v === player || att === player) kickCam(away, ok ? 2.4 : 3.5); sfx.block(dist2cam(v)); return ok ? "block" : "break";
+}
+function dodgeFX(c, e) {
+  env.observe?.(c);                                  // dust at the feet at take-off, a whoosh; the streaks follow the dash (see stepFX)
+  for (let i = 0; i < 5; i++) fx.dust.push({ follow: c, delay: i * 0.02, age: 0, life: 0.4 + fx.rng() * 0.2, p: null, v: [-e.dir[0] * (0.3 + fx.rng() * 0.7) + (fx.rng() - 0.5) * 0.5, -e.dir[1] * (0.3 + fx.rng() * 0.7) + (fx.rng() - 0.5) * 0.5, 0.3 + fx.rng() * 0.4] });
+  fx.rings.push({ p: [c.pos[0], c.pos[1], 0.01], age: 0, life: 0.22, r: 0.55 }); sfx.swing(dist2cam(c));
+}
+function block(v, attacker) {
+  env.observe?.(attacker,v);
+  v.startAction("block", v.M.block || v.M.hurt, "full", 0.03); v.kb = [(v.pos[0] - attacker.pos[0]) * 0.9, (v.pos[1] - attacker.pos[1]) * 0.9]; v.hitstop = 0.12;
+  attacker.hitstop = 0.16; attacker.startAction("hurt", attacker.M.hurt, "upper", 0.02); if (attacker.action) attacker.action.t = 0.075;             // 彈刀: the blade bounces off
+  const dirA = [attacker.pos[0] - v.pos[0], attacker.pos[1] - v.pos[1]], la = Math.hypot(...dirA) || 1, dn = [dirA[0] / la, dirA[1] / la];
+  v.impact([-dn[0], -dn[1]], 0.45, 0.012); attacker.impact(dn, 0.8, 0.014);
+  const P = v.lastPose, p = P.fr.handL.p([0, 0.08, 0.05]);
+  burst(p, dirA, 14, true);
+  impactLines(p, 10, 0.55, true); fx.rings.push({ p: [v.pos[0], v.pos[1], 0.01], age: 0, life: 0.26, r: 0.7, cyan: true });
+  fx.nums.push({ p: V.add(v.pos, [0, 0, 1.9]), text: "格", age: 0, life: 0.8, kind: "block" });
+  if (env.observed?.(attacker,v) || attacker === player || v === player) kickCam([-dn[0], -dn[1]], 2.5);
+  sfx.block(dist2cam(v));
+}
+function impactLines(p, n, len, cyan) {
+  const lines = [], a0 = fx.rng() * 6.283;
+  for (let i = 0; i < n; i++) { const a = a0 + (i + (fx.rng() - 0.5) * 0.7) / n * 6.283, r0 = 0.10 + fx.rng() * 0.08; lines.push({ a, r0, r1: r0 + len * (0.55 + 0.45 * fx.rng()) * (i % 3 === 0 ? 1.25 : 1) }); }
+  fx.lines.push({ p, lines, age: 0, life: 0.24, cyan: !!cyan });
+}
+function hitFX(v, att, heavy, r, dies, kind) {
+  env.observe?.(att,v);
+  env.onHit?.(v,att,r,dies,kind);
+  const P = v.lastPose, a = P.j.neck, b = P.j.pelvis, toward = [att.pos[0] - v.pos[0], att.pos[1] - v.pos[1]], l = Math.hypot(...toward) || 1;
+  const hp = [a[0] * 0.55 + b[0] * 0.45 + toward[0] / l * 0.12, a[1] * 0.55 + b[1] * 0.45 + toward[1] / l * 0.12, a[2] * 0.55 + b[2] * 0.45];
+  burst(hp, toward, dies ? 18 : heavy ? 13 : 9, false);
+  impactLines(hp, dies ? 15 : heavy ? 12 : 9, dies ? 0.8 : heavy ? 0.7 : 0.58, false);
+  let dir = [0.7, 0, -0.7];
+  if (att.trail && att.trail.length >= 2) { const t = att.trail, q0 = t[t.length - 2].seg[1], q1 = t[t.length - 1].seg[1]; dir = V.norm(V.sub(q1, q0)); }
+  else if (kind === "pierce" || kind === "arrow") dir = V.norm([-toward[0], -toward[1], 0]);
+  if (kind !== "arrow") fx.slashes.push({ p: hp, d: dir, age: 0, life: dies ? 0.3 : 0.22, len: kind === "pierce" ? 0.55 : dies ? 1.0 : 0.8 });
+  fx.rings.push({ p: [v.pos[0], v.pos[1], 0.01], age: 0, life: 0.3, r: dies ? 1.2 : heavy ? 0.95 : 0.75 }); if (dies) fx.rings.push({ p: [v.pos[0], v.pos[1], 0.01], age: -0.09, life: 0.34, r: 1.8 });
+  for (let i = 0; i < (dies ? 10 : 6); i++) fx.dust.push({ follow: v, delay: i * 0.03, age: 0, life: 0.5 + fx.rng() * 0.2, p: null, v: [(fx.rng() - 0.5) * 0.6, (fx.rng() - 0.5) * 0.6, 0.4 + fx.rng() * 0.5] });
+  fx.nums.push({ p: V.add(v.pos, [(fx.rng() - 0.5) * 0.3, 0, 1.85]), text: String(r.dmg), crit: r.crit, age: 0, life: 0.95, burst: true });
+  const involved = env.observed?.(att,v) || att === player || v === player, d = dist2cam(v);
+  const kd = [v.pos[0] - att.pos[0], v.pos[1] - att.pos[1]];
+  if (dies) { kickCam(kd, 5); sfx.kill(d); fx.nums.push({ p: V.add(v.pos, [0, 0, 2.25]), text: "擊殺", age: 0, life: 1.1, kind: "kill" }); }
+  else if (involved || r.crit) kickCam(kd, curAttack ? curAttack.kick * (r.crit ? 1.25 : 1) : heavy || r.crit ? 3.5 : 2.2);
+  if (curAttack && curAttack.slam) {          // 躍斬: ground shock under the blade, a second ring, flying dust, a deep thud
+    fx.rings.push({ p: [v.pos[0], v.pos[1], 0.01], age: -0.04, life: 0.42, r: 2.1 }); fx.rings.push({ p: [v.pos[0], v.pos[1], 0.01], age: -0.12, life: 0.5, r: 2.9 });
+    impactLines(hp, 18, 1.0, false); for (let i = 0; i < 12; i++) { const a = i / 12 * 6.283; fx.dust.push({ follow: v, delay: i * 0.008, age: 0, life: 0.6, p: null, v: [Math.cos(a) * 1.6, Math.sin(a) * 1.6, 0.5 + fx.rng() * 0.6] }); }
+    if (!dies) sfx.kill(d * 1.2); fx.nums.push({ p: V.add(v.pos, [0, 0, 2.3]), text: "破", age: 0, life: 0.9, kind: "power" });
+  } else if (curAttack && curAttack.pierce) fx.slashes.push({ p: hp, d: V.norm([-toward[0], -toward[1], 0]), age: 0, life: 0.24, len: 1.3 });
+  sfx.impact(d, heavy || r.crit);
+  for (const o of all()) if (o.cls.civilian && Math.hypot(o.pos[0] - v.pos[0], o.pos[1] - v.pos[1]) < 5) { o.ai.flee = 3; o.ai.from = v.pos.slice(); }
+}
+function burst(p, toward, n, cyan) {
+  const l = Math.hypot(toward[0], toward[1]) || 1, bx = toward[0] / l, by = toward[1] / l;
+  for (let i = 0; i < n; i++) {
+    const a = (fx.rng() - 0.5) * 2.4, sp = 2.4 + fx.rng() * 3.6, ca = Math.cos(a), sa = Math.sin(a);
+    fx.sparks.push({ p: p.slice(), v: [(bx * ca - by * sa) * sp, (bx * sa + by * ca) * sp, 0.6 + fx.rng() * 2.6], life: 0.12 + fx.rng() * 0.14, age: 0, hot: fx.rng() < 0.5, cyan });
+  }
+}
+const AIM = { boost: 18, dmg: 1.1, range: 20, keep: 26, cone: 55 * Math.PI / 180, tol: 22 * Math.PI / 180, speed: 24, g: 4.2 };
+const bearing = (from, to) => Math.atan2(-(to[0] - from[0]), to[1] - from[1]);
+// Aim uses projectile visibility when supplied by the environment. Melee contact remains separate.
+const aimClear = (c, o) => (env.canAim || env.canContact)(c, o);
+const aimValid = (c, o) => o && o !== c && !o.dead && Math.hypot(o.pos[0] - c.pos[0], o.pos[1] - c.pos[1]) <= AIM.keep && aimClear(c,o);
+function aimCandidates(c,contact=true) { return all().filter((o) => o !== c && !o.dead && Math.hypot(o.pos[0] - c.pos[0], o.pos[1] - c.pos[1]) <= AIM.range && (!contact || aimClear(c,o))).sort((a, b) => Math.hypot(a.pos[0] - c.pos[0], a.pos[1] - c.pos[1]) - Math.hypot(b.pos[0] - c.pos[0], b.pos[1] - c.pos[1])); }
+function cycleTarget(dir = 1) {                       // T: nearest first, then the next, ..., finally back to automatic (archers only)
+  if (!player.cls.ranged) { player.aimManual = null; return; }
+  const list = aimCandidates(player); if (!list.length) { player.aimManual = null; return; }
+  const i = list.indexOf(player.aimManual);
+  if (!player.aimManual) player.aimManual = dir > 0 ? list[0] : list[list.length - 1];
+  else if (i < 0) player.aimManual = list[0];
+  else { const j = i + dir; player.aimManual = j < 0 || j >= list.length ? null : list[j]; }
+}
+function setManualTarget(o) { if (!player.cls.ranged) { player.aimManual = null; return; } player.aimManual = o === player || player.aimManual === o ? null : o; }
+function aimUpdate(inp) {
+  const cls = player.cls; if (!cls.ranged) { player.aimTarget = player.aimManual = player.aimAuto = null; return inp; }
+  if (player.mode !== "combat" || player.dead) { player.aimTarget = null; return inp; }
+  if (player.aimManual && !aimValid(player, player.aimManual)) player.aimManual = null;
+  let t = player.aimManual;
+  if (!t) {                                            // automatic: closest to where we face, with hysteresis
+    const f = bearing([0, 0], [-Math.sin(player.heading), Math.cos(player.heading)]), cur = player.aimAuto;
+    const score = (o) => { const d = Math.hypot(o.pos[0] - player.pos[0], o.pos[1] - player.pos[1]), a = Math.abs(HC.wrap(bearing(player.pos, o.pos) - f - (cls.aimBias || 0))); return a > AIM.cone ? Infinity : a * 8 + d; };
+    let best = null, bs = Infinity; for (const o of aimCandidates(player,false)) { const sc = score(o) * (o === cur ? 0.7 : 1); if (sc < bs && aimClear(player,o)) { bs = sc; best = o; } }
+    t = player.aimAuto = best;
+  }
+  player.aimTarget = t;
+  if (t && (inp.attack || (player.action && player.action.name === "atk1"))) { inp.face = [t.pos[0], t.pos[1]]; inp.faceBias = cls.aimBias || 0; }
+  return inp;
+}
+function aimPoint(o, T) { const rid = o.cls.rider, v = o.vel || [0, 0, 0]; return [o.pos[0] + v[0] * T, o.pos[1] + v[1] * T, (rid ? 1.45 : 1.1)]; }
+function fireArrow(c, ev) {
+  env.observe?.(c);
+  const ch = ev && ev.charge || 0;
+  const P = c.lastPose, hf = P.fr.handL, bw = V.norm([P.j.handL[0] - P.j.shL[0], P.j.handL[1] - P.j.shL[1], 0]), p = V.add(hf.o, [bw[0] * 0.3, bw[1] * 0.3, 0.02]), sp = AIM.speed + AIM.boost * ch;
+  let v = V.mul(V.norm([bw[0], bw[1], 0.035]), sp);                            // default: along the bow, i.e. exactly where the archer visibly points
+  const t = c === player ? player.aimTarget : c.ai && c.ai.target;
+  if (aimValid(c, t)) {
+    // iterate: flight time -> lead -> elevation that cancels the drop. The arrow only leaves the bow's line if the archer really is facing the target
+    let q = aimPoint(t, 0), T = 0;
+    for (let i = 0; i < 3; i++) { const dx = q[0] - p[0], dy = q[1] - p[1], dz = q[2] - p[2], dd = Math.hypot(dx, dy) || 1; let th = Math.atan2(dz, dd);
+      for (let k = 0; k < 3; k++) { T = dd / (sp * Math.cos(th)); th = Math.asin(Math.max(-0.9, Math.min(0.9, (dz + 0.5 * AIM.g * T * T) / T / sp))); }
+      q = aimPoint(t, T); }
+    const dx = q[0] - p[0], dy = q[1] - p[1], dd = Math.hypot(dx, dy) || 1, dz = q[2] - p[2];
+    if (Math.abs(HC.wrap(Math.atan2(-dx, dy) - Math.atan2(-bw[0], bw[1]))) < AIM.tol) {
+      let th = Math.atan2(dz, dd), Tt = T; for (let k = 0; k < 4; k++) { Tt = dd / (sp * Math.cos(th)); th = Math.asin(Math.max(-0.9, Math.min(0.9, (dz + 0.5 * AIM.g * Tt * Tt) / Tt / sp))); }
+      v = [dx / dd * sp * Math.cos(th), dy / dd * sp * Math.cos(th), sp * Math.sin(th)];
+    }
+  }
+  fx.arrows.push({ p, v, age: 0, owner: c, target: t || null, charge: ch, pierce: ch >= 0.95 ? 1 : 0, hit: new Set() }); sfx.bow(dist2cam(c));
+  if (ch >= 0.95) { fx.nums.push({ p: V.add(c.pos, [0, 0, 2.05]), text: "強射", kind: "power", age: 0, life: 0.8 }); if (env.observed?.(c) || c === player) kickCam([-bw[0], -bw[1]], 2.2); }
+}
+function stepFX(dt) {
+  for (const s of fx.sparks) { s.age += dt; s.v[2] -= 9.8 * dt; for (let k = 0; k < 3; k++) s.p[k] += s.v[k] * dt; if (s.p[2] < 0.01) { s.p[2] = 0.01; s.v[2] *= -0.3; } }
+  for (const d of fx.dust) { d.age += dt; if (!d.p && d.age >= d.delay) { const f = d.follow.pos; d.p = [f[0] + (fx.rng() - 0.5) * 0.3, f[1] + (fx.rng() - 0.5) * 0.3, 0.03]; }
+    if (d.p) { for (let k = 0; k < 3; k++) d.p[k] += d.v[k] * dt; d.v[2] *= 0.96; } }
+  for (const a of fx.arrows) {
+    if (a.done) continue; a.age += dt; const p0 = a.p.slice(); a.v[2] -= 4.2 * dt; a.p = V.add(a.p, V.mul(a.v, dt));
+    // swept test along this step's segment (a fast, fully drawn arrow covers ~0.7 m per frame - more than a body is wide), earliest contact first
+    const pEnd = a.p.slice(), cands = [], wall=env.projectileBoundary?.(p0,pEnd); if(wall!=null)for(let i=0;i<3;i++)pEnd[i]=p0[i]+(pEnd[i]-p0[i])*wall;
+    for (const o of all()) {
+      if (o === a.owner || o.dead || !env.canContact(a.owner,o,true) || o.invuln || a.hit.has(o)) continue; const rid = o.cls.rider, rad = rid ? 0.45 : 0.24, z0 = rid ? 0.3 : 0.05, z1 = rid ? 2.2 : 1.7;
+      for (let i = 1; i <= 12; i++) { const t = i / 12, x = p0[0] + (pEnd[0] - p0[0]) * t, y = p0[1] + (pEnd[1] - p0[1]) * t, z = p0[2] + (pEnd[2] - p0[2]) * t, dx = x - o.pos[0], dy = y - o.pos[1]; if (dx * dx + dy * dy < rad * rad && z > z0 && z < z1) { cands.push([t, o]); break; } }
+    }
+    cands.sort((x, y) => x[0] - y[0]);
+    for (const [tt, o] of cands) {
+      env.observe?.(a.owner,o);
+      a.p = V.lerp(p0, pEnd, tt);
+      {
+        a.done = true; const vc = o.cls, vf = fwdOf(o), dv = V.norm(a.v), facing = -(vf[0] * dv[0] + vf[1] * dv[1]) > 0.5;
+        if (o.guardOn && facing) { const D = HC.DEFENCE, ok = o.guardAbsorb(Math.round(14 * D.costMul)); burst(a.p, [-dv[0], -dv[1]], 8, true); sfx.block(dist2cam(o)); o.impact([dv[0], dv[1]], 0.35, 0.008); o.hitstop = 0.06;
+          fx.nums.push({ p: V.add(o.pos, [0, 0, 1.9]), text: ok ? "格" : "破", kind: ok ? "block" : "break", age: 0, life: 0.8 }); if (!ok) o.guardBreak([dv[0], dv[1]]);
+          fx.stuck.push({ host: o, local: toLocal(o, a.p), dir: toLocalDir(o, dv), age: 0, life: 2.5, onShield: true }); break; }
+        if (vc.canBlock && o.mode === "combat" && facing && !(o.action && o.action.name !== "block")) {
+          burst(a.p, [-dv[0], -dv[1]], 8, true); sfx.block(dist2cam(o)); o.startAction("block", o.M.block, "full", 0.03);
+          fx.stuck.push({ host: o, local: toLocal(o, a.p), dir: toLocalDir(o, dv), age: 0, life: 2.5, onShield: true }); break; }
+        const r = rollDmg(a.owner.cls, 1 + AIM.dmg * a.charge), res = o.receiveHit(a.p.map((x, i) => x - dv[i] * 2), a.charge >= 0.6, o !== player, r.dmg, 0.6 + 0.9 * a.charge);
+        if (res) hitFX(o, { id:a.owner.id, pos: V.sub(a.p, V.mul(dv, 2)), trail: null }, a.charge >= 0.6, r, res.dies, "arrow");
+        if (a.pierce > 0) { a.pierce--; a.hit.add(o); a.done = false; a.v = V.mul(a.v, 0.85); sfx.thunk(dist2cam(o)); continue; }               // a full draw goes through the first target
+        fx.stuck.push({ host: o, local: toLocal(o, a.p), dir: toLocalDir(o, dv), age: 0, life: 2.5 }); sfx.thunk(dist2cam(o)); break;
+      }
+    }
+    if (!a.done) a.p = pEnd; if(wall!=null){a.p=pEnd;a.done=true;}
+    if (!a.done && a.p[2] <= 0.02) { a.done = true; fx.stuck.push({ host: null, p: a.p, d: V.norm(a.v), age: 0, life: 3 }); sfx.thunk(dist2cam({pos:a.p}) * 1.5); }
+    if (a.age > 1.6) a.done = true;
+  }
+  simT += dt;
+  for (const L of [fx.stars, fx.lines, fx.streaks, fx.rush, fx.slashes, fx.rings, fx.nums, fx.stuck]) for (const e of L) e.age += dt;
+  for (const c of all()) {                                  // speed streaks behind a dodging character: thin lines at three heights that shrink away
+    if (c.dash && c.dash.t > c.dash.delay) { const prev = c._sp; if (prev) for (const z of [0.35, 0.95, 1.45]) { const o = (fx.rng() < 0.5 ? -1 : 1) * (0.28 + fx.rng() * 0.3), dx = c.pos[0] - prev[0], dy = c.pos[1] - prev[1], dl = Math.hypot(dx, dy) || 1, nx = -dy / dl * o, ny = dx / dl * o; fx.streaks.push({ a: [prev[0] + nx, prev[1] + ny, z + (fx.rng() - 0.5) * 0.15], b: [c.pos[0] + nx, c.pos[1] + ny, z], age: 0, life: 0.2 }); } c._sp = c.pos.slice(); } else c._sp = null;
+  }
+  for (const c of all()) {                                  // charge speed lines: rush toward the horse's head from in front of it (see emitFX)
+    if (!(c.couched && c.chargeK > 0.8 && c.speed > 5) || c.dead) continue;
+    const n = (fx.rng() < 0.75 ? 1 : 0) + (c.speed > 6.6 && fx.rng() < 0.6 ? 1 : 0);
+    for (let i = 0; i < n; i++) fx.rush.push({ o: c, lat: (fx.rng() - 0.5) * 0.95, dz: (fx.rng() - 0.62) * 0.7, d0: -0.05 + fx.rng() * 0.17, len: 0.4 + fx.rng() * 0.5, age: 0, life: 0.15 + fx.rng() * 0.06 });
+  }
+  fx.sparks = fx.sparks.filter((s) => s.age < s.life); fx.dust = fx.dust.filter((d) => d.age < d.delay + d.life);
+  fx.arrows = fx.arrows.filter((a) => !a.done); fx.stars = fx.stars.filter((e) => e.age < e.life); fx.lines = fx.lines.filter((e) => e.age < e.life); fx.streaks = fx.streaks.filter((e) => e.age < e.life); fx.rush = fx.rush.filter((e) => e.age < e.life && !e.o.dead); fx.slashes = fx.slashes.filter((e) => e.age < e.life);
+  fx.rings = fx.rings.filter((e) => e.age < e.life); fx.nums = fx.nums.filter((e) => e.age < e.life); fx.stuck = fx.stuck.filter((e) => e.age < e.life && !(e.host && e.host.dead === false && e.host.hp >= e.host.maxHp));
+}
+const toLocal = (o, p) => { const c = Math.cos(-o.heading), s = Math.sin(-o.heading), dx = p[0] - o.pos[0], dy = p[1] - o.pos[1]; return [dx * c - dy * s, dx * s + dy * c, p[2] - o.pos[2]]; };
+const toLocalDir = (o, d) => { const c = Math.cos(-o.heading), s = Math.sin(-o.heading); return [d[0] * c - d[1] * s, d[0] * s + d[1] * c, d[2]]; };
+const toWorld = (o, l) => { const c = Math.cos(o.heading), s = Math.sin(o.heading); return [o.pos[0] + l[0] * c - l[1] * s, o.pos[1] + l[0] * s + l[1] * c, o.pos[2] + l[2]]; };
+return {resolveEvents,strike,guardHit,dodgeMiss,block,stepFX,fireArrow,lanceContact,fx,AIM,targetInput(c,input,cycle,manual){player=c;try{if(cycle)cycleTarget(cycle);if(manual)setManualTarget(manual);return aimUpdate(input);}finally{player=null;}},
+ save(){return {simT,arrows:fx.arrows.map(a=>({...a,owner:a.owner.id,target:a.target?.id,hit:[...a.hit].map(c=>c.id)}))};},
+ restore(saved){simT=saved?.simT||0;const byId=new Map(all().map(c=>[c.id,c]));fx.arrows=(saved?.arrows||[]).map(a=>({...a,owner:byId.get(a.owner),target:byId.get(a.target),hit:new Set(a.hit.map(id=>byId.get(id)).filter(Boolean))})).filter(a=>a.owner);},
+ clearVisuals(){for(const key of ['sparks','dust','stars','lines','streaks','rush','slashes','rings','nums','stuck'])fx[key].length=0;}
+};}
+const API={createCombat};if(typeof module!=='undefined'&&module.exports)module.exports=API;else root.HanCombat=API;
+})(typeof window!=='undefined'?window:globalThis);

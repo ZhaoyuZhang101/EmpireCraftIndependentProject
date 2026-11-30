@@ -17,9 +17,10 @@ namespace Orbis.Flat
             internal int Revision;
             internal bool Placed;
             internal float Progress = -1, Opening = -1;
-            internal int Tier, Rebuilt, LeafTier, PairTier;
+            internal int Tier, Rebuilt, LeafTier, PairTier, Damage;
             internal byte Plan;
-            internal bool PairOpen;
+            internal bool PairOpen, BridgeUnavailable;
+            internal Mesh DamagedSide;
             internal Vector3 LeafScale;
             internal TownBuildingShadows.Caster BodyShadow, LeftShadow, RightShadow, PairShadow;
         }
@@ -50,7 +51,7 @@ namespace Orbis.Flat
             site = next;
         }
 
-        internal void Refresh(FlatScrollNavigator nav, bool detailed, TownBuildingShadows shadows = null)
+        internal void Refresh(FlatScrollNavigator nav, bool detailed, TownBuildingShadows shadows = null, int awaitingImpact = -1)
         {
             town.SampleGateMotion();
             if (!town.FortificationsStarted)
@@ -67,17 +68,22 @@ namespace Orbis.Flat
                 foreach (var anchor in sides) if (anchor != null) anchor.Chart = null;
                 parentFrame = frame;
             }
+            bool hadDetail = local && local.gameObject.activeInHierarchy;
             if (local) Show(local.gameObject, detailed);
             if (regional) Show(regional.gameObject, !detailed);
-            if (detailed) DrawSections(nav, shadows);
+            if (detailed) DrawSections(nav, shadows, hadDetail ? awaitingImpact : -1);
             else DrawSides(nav, shadows);
         }
 
-        void DrawSections(FlatScrollNavigator nav, TownBuildingShadows shadows)
+        void DrawSections(FlatScrollNavigator nav, TownBuildingShadows shadows, int awaitingImpact)
         {
             if (!local) local = TownDemoView.Child(root, "分段营建");
             int current = town.FortificationBuildingSection;
             bool scaffoldVisible = false;
+            var pending = (uint)awaitingImpact < sections.Length ? sections[awaitingImpact] : null;
+            bool holdHit = pending != null && pending.Placed && pending.Body && pending.Body.activeInHierarchy;
+            uint visibleBreaches = town.WallBreachMask;
+            if (holdHit && pending.Damage < 3) visibleBreaches &= ~(1u << awaitingImpact);
             for (int i = 0; i < sections.Length; i++)
             {
                 float progress = TownFortifications.Progress(town.FortificationWork, i);
@@ -89,19 +95,24 @@ namespace Orbis.Flat
                 }
                 var section = town.FortificationLayout.Sections[i];
                 int tier = Mathf.Max(1, town.FortificationSectionTier(i));
+                int damage = holdHit && i == awaitingImpact ? anchor.Damage : town.WallDamageStage(i);
+                bool bridgeUnavailable = section.Gate && TownWallWalk.HasGateBridge(town.Village, town.LayoutPlan, section.Side) &&
+                    (visibleBreaches & (1u << (i - 1) | 1u << (i + 1))) != 0;
                 if (anchor == null)
                     anchor = sections[i] = NewAnchor(local, section, section.Gate ? TownFortifications.GateNames[section.Side] : "墙段");
-                if (anchor.Tier != tier || anchor.Plan != town.LayoutPlan)
+                if (anchor.Tier != tier || anchor.Plan != town.LayoutPlan || anchor.Damage != damage || anchor.BridgeUnavailable != bridgeUnavailable)
                 {
                     Replace(ref anchor.Body, ref anchor.BodyShadow, anchor.Root, section.Gate ? "门楼" : "墙身",
-                        TownArchitecture.FortSectionMesh(site.ArchitectureFamily,town.Village,section.Side,i%TownFortifications.SectionsPerSide,false,tier,town.LayoutPlan));
+                        TownArchitecture.FortSectionMesh(site.ArchitectureFamily,town.Village,section.Side,
+                            i%TownFortifications.SectionsPerSide,false,tier,town.LayoutPlan,damage,!bridgeUnavailable));
                     anchor.Tier = tier; anchor.Plan = town.LayoutPlan;
+                    anchor.Damage = damage; anchor.BridgeUnavailable = bridgeUnavailable;
                 }
                 if (!Place(anchor, nav)) continue;
                 ApplyProgress(anchor, progress);
                 shadows?.Draw(ref anchor.BodyShadow, anchor.Body, anchor.Radial, progress, 1);
                 if (section.Gate) DrawLeaves(anchor, section.Side, town.GatePresentationTier(section.Side), false, Vector3.one, shadows);
-                if (i != current) continue;
+                if (i != current || damage == 3) continue;
                 scaffoldVisible = true;
                 DrawWork(localFrame, anchor, i, Vector3.zero, false, shadows);
             }
@@ -203,6 +214,9 @@ namespace Orbis.Flat
                 }
                 var gate = town.FortificationLayout.Sections[TownFortifications.GateSection(side)];
                 int first = side * TownFortifications.SectionsPerSide;
+                int damage = 0;
+                for (int j = 0; j < TownFortifications.SectionsPerSide; j++)
+                    damage |= town.WallDamageStage(first + j) << (2 * j);
                 int tier = Mathf.Max(1, town.FortificationSectionTier(first)), rebuilt = TownFortifications.SectionsPerSide;
                 if (tier > 1)
                 {
@@ -211,17 +225,25 @@ namespace Orbis.Flat
                 }
                 if (anchor == null)
                     anchor = sides[side] = NewAnchor(regional, gate, TownFortifications.GateNames[side]);
-                if (anchor.Tier != tier || anchor.Rebuilt != rebuilt || anchor.Plan != town.LayoutPlan)
+                if (anchor.Tier != tier || anchor.Rebuilt != rebuilt || anchor.Plan != town.LayoutPlan || anchor.Damage != damage)
                 {
-                    Replace(ref anchor.Body, ref anchor.BodyShadow, anchor.Root, "城垣",
-                        TownArchitecture.FortSideMesh(site.ArchitectureFamily, town.Village, side, tier, rebuilt, town.LayoutPlan));
+                    var mesh = TownArchitecture.FortSideMesh(site.ArchitectureFamily, town.Village, side, tier, rebuilt,
+                        town.LayoutPlan, damage, anchor.DamagedSide);
+                    Replace(ref anchor.Body, ref anchor.BodyShadow, anchor.Root, "城垣", mesh);
+                    if (damage != 0) anchor.DamagedSide = mesh;
+                    else if (anchor.DamagedSide)
+                    {
+                        UnityEngine.Object.Destroy(anchor.DamagedSide);
+                        anchor.DamagedSide = null;
+                    }
                     anchor.Tier = tier; anchor.Rebuilt = rebuilt; anchor.Plan = town.LayoutPlan;
+                    anchor.Damage = damage;
                 }
                 if (!Place(anchor, nav)) continue;
                 ApplyProgress(anchor, progress);
                 shadows?.Draw(ref anchor.BodyShadow, anchor.Body, anchor.Radial, progress, 1);
                 DrawLeaves(anchor, side, town.GatePresentationTier(side), true, Vector3.one, shadows);
-                if (current >= first && current < first + TownFortifications.SectionsPerSide)
+                if (current >= first && current < first + TownFortifications.SectionsPerSide && town.WallDamageStage(current) != 3)
                 {
                     var section = town.FortificationLayout.Sections[current];
                     DrawWork(regionalFrame, anchor, current, Vector3.right * Vector2.Dot(section.Center - gate.Center,gate.Tangent), true, shadows);
@@ -274,6 +296,8 @@ namespace Orbis.Flat
             root = local = regional = null;
             localFrame.Object = regionalFrame.Object = null;
             localFrame.Section = regionalFrame.Section = -1;
+            foreach (var anchor in sides)
+                if (anchor != null && anchor.DamagedSide) UnityEngine.Object.Destroy(anchor.DamagedSide);
             Array.Clear(sections, 0, sections.Length); Array.Clear(sides, 0, sides.Length);
         }
     }

@@ -92,6 +92,22 @@ namespace Orbis.Flat
                             town.RestoreFortifications(true,TownFortifications.TotalWork,gates);
                             town.RestoreFortificationTiers(2,TownFortifications.TierTwoWork*.42f);
                             paths.BeginResidentFrame(int.MaxValue);
+                            if (village && plan==0 && gates==15)
+                            {
+                                // These four curtains share the alley between the historic granary and the north gate.
+                                for (int panel=8;panel<=11;panel++)
+                                {
+                                    var footing=town.FortificationLayout.BreachPoint(panel,.74f);
+                                    if (!paths.TryFindLocal(town,town.WarehouseDoor(0),footing,out _))
+                                        throw new InvalidOperationException("Closed gates isolated the inner face of village wall "+panel);
+                                }
+                            }
+                            if (village && plan==2 && gates==15)
+                            {
+                                var northFurrow=(town.Beds[0].Position+town.Beds[1].Position)*.5f+Vector2.up*.10f;
+                                if (!paths.TryFindLocal(town,town.WarehouseDoor(0),northFurrow,out _))
+                                    throw new InvalidOperationException("The north field path isolated a breach station");
+                            }
                             for(int side=0;side<4;side++)
                             for(int slot=0;slot<4;slot++)
                             {

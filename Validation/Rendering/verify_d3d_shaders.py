@@ -78,8 +78,10 @@ SHADERS = [
     "Assets/ORBIS/Editor/VegetationDiversityProbe.shader",
     "Assets/ORBIS/Editor/AmbientLifeProbe.shader",
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/TownGroundShadow.shader",
+    "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/TownVolleyGlint.shader",
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/RegionalRoof.shader",
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/Han/HanPixel.shader",
+    "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/Han/CombatImpact.shader",
 ]
 
 

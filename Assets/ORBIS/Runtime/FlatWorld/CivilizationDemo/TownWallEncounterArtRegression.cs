@@ -22,6 +22,7 @@ namespace Orbis.Flat
             var target = RenderTexture.GetTemporary(Width, Height, 24, RenderTextureFormat.ARGB32);
             var image = new Texture2D(Width, Height, TextureFormat.RGBA32, false);
             var sheet = new Texture2D(Width * 5, Height, TextureFormat.RGB24, false);
+            var combatSheet = new Texture2D(Width * 7, Height * 2, TextureFormat.RGB24, false);
             var root = new GameObject("Wall encounter art review") { layer = 30 };
             SceneManager.MoveGameObjectToScene(root, scene);
             Material material = null;
@@ -67,7 +68,7 @@ namespace Orbis.Flat
                         Mathf.Abs(TownWallEncounter.StrikePhase(arrival + .75f, slot) - .5f) < .001f, "Pauseable beat clock");
                 }
 
-                Color32[] Sample(int column)
+                Color32[] Sample(int tile, Texture2D destination)
                 {
                     camera.Render(); RenderTexture.active = target;
                     image.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
@@ -75,7 +76,9 @@ namespace Orbis.Flat
                     int ink = 0;
                     foreach (var p in pixels) if (p.a > 128) ink++;
                     Require(ink > 800, "Empty guard render");
-                    sheet.SetPixels32(column * Width, 0, Width, Height, pixels);
+                    int columns = destination.width / Width;
+                    int row = destination.height / Height - 1 - tile / columns;
+                    destination.SetPixels32(tile % columns * Width, row * Height, Width, Height, pixels);
                     return pixels;
                 }
                 Color32[] Exchange(int column, float phase)
@@ -84,8 +87,8 @@ namespace Orbis.Flat
                     visitor.SetWallPose(false, phase + .5f);
                     int id = Shader.PropertyToID("_HanPose");
                     var row = defender.PoseProperties.GetVector(id);
-                    Require(row.x >= 98 && row.y < 122 && row.w == 0 && !defender.IsClimbingWall, "Infantry fixed exchange frames");
-                    return Sample(column);
+                    Require(row.x >= 98 && row.y < 155 && row.w == 0 && !defender.IsClimbingWall, "Legacy exchange samples original atk1");
+                    return Sample(column, sheet);
                 }
                 var brace = Exchange(0, .18f);
                 var strike = Exchange(1, .47f);
@@ -95,22 +98,51 @@ namespace Orbis.Flat
                 defender.gameObject.SetActive(false);
                 visitor.transform.SetPositionAndRotation(Vector3.zero, Quaternion.Euler(0, -67, 0));
                 visitor.SetWallPose(true, .105f);
-                var reach = Sample(3);
+                var reach = Sample(3, sheet);
                 visitor.SetWallPose(true, .23f);
-                var step = Sample(4);
+                var step = Sample(4, sheet);
                 Require(visitor.IsClimbingWall && Changed(reach, step) > 140, "Alternating climbing limbs");
-                Require(HanTownVillager.PoseAtlas.height == 165 && root.GetComponentsInChildren<HanTownVillager>(true).Length == 2 &&
+                Require(HanTownVillager.PoseAtlas.height == 728 && root.GetComponentsInChildren<HanTownVillager>(true).Length == 2 &&
                     defender.GetComponentsInChildren<MeshRenderer>(true).Length == 1, "Bounded actors and shared atlas");
+                var clips = new[] { ("atk1", .31f), ("atk2", .19f), ("atk3", .27f), ("atk4", .26f),
+                    ("atk5", .38f), ("dashAtk", .24f), ("spinAtk", .35f), ("hurt", .075f), ("guard", .65f),
+                    ("block", .06f), ("idleCombat", .5f), ("dodge", .21f), ("dodgeBack", .15f), ("death", .78f) };
+                int poseId = Shader.PropertyToID("_HanPose");
+                float previousRow = -1;
+                Color32[] idle = null, guard = null;
+                for (int i = 0; i < clips.Length; i++)
+                {
+                    var (name, time) = clips[i];
+                    visitor.SetHanCombatPose(name, time);
+                    var row = visitor.PoseProperties.GetVector(poseId);
+                    Require(visitor.HasWallPose && !visitor.IsClimbingWall && row.w == 0 && row.x > previousRow,
+                        "Han source action row " + name);
+                    previousRow = row.x;
+                    var pixels = Sample(i, combatSheet);
+                    if (name == "guard") guard = pixels;
+                    if (name == "idleCombat") idle = pixels;
+                    var box = visitor.LocalModelBounds;
+                    visitor.SetHanCombatPose(name, time);
+                    Require(visitor.PoseProperties.GetVector(poseId) == row && visitor.LocalModelBounds == box,
+                        "Hitstop changed the pose or culling bounds " + name);
+                }
+                Require(Changed(guard, idle) > 85, "Original held guard and idle silhouettes");
+                visitor.SetHanCombatPose("guardBreak", 0);
+                var guardBreak = visitor.PoseProperties.GetVector(poseId);
+                visitor.SetHanCombatPose("hurt", .075f);
+                Require(visitor.PoseProperties.GetVector(poseId) == guardBreak, "Original guard-break snap time");
                 defender.SetMotion(0, false);
                 visitor.SetMotion(0, false);
                 Require(HanTownVillager.PoseAtlas == normalAtlas && defender.LocalModelBounds == normalBounds &&
                     defender.PoseProperties.GetVector(Shader.PropertyToID("_HanPose")).w == 1, "Release special poses and restore ordinary playback");
                 sheet.Apply(false);
+                combatSheet.Apply(false);
                 var output = Path.GetFullPath("ValidationOutput/TownStreets/wall-encounter-poses.png");
                 Directory.CreateDirectory(Path.GetDirectoryName(output));
                 File.WriteAllBytes(output, sheet.EncodeToPNG());
+                File.WriteAllBytes(Path.Combine(Path.GetDirectoryName(output), "han-mmo-combat-poses.png"), combatSheet.EncodeToPNG());
                 Debug.Log("PASS wall encounter art: paired brace, strike, recovery, alternating climbs, cultural meshes, " +
-                    "fitted renderer bounds, normal atlas/playback restored. " + output);
+                    "14 original Han MMO actions, frozen pose bounds and original guard break, normal atlas/playback restored. " + output);
             }
             finally
             {
@@ -118,6 +150,7 @@ namespace Orbis.Flat
                 RenderTexture.active = previous;
                 Object.DestroyImmediate(root);
                 Object.DestroyImmediate(image); Object.DestroyImmediate(sheet);
+                Object.DestroyImmediate(combatSheet);
                 RenderTexture.ReleaseTemporary(target);
                 EditorSceneManager.ClosePreviewScene(scene);
                 ShaderUtil.allowAsyncCompilation = async;

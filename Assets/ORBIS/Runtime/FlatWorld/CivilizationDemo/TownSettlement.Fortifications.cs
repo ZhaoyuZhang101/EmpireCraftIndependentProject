@@ -290,7 +290,7 @@ namespace Orbis.Flat
 
         void UpdateFortificationTopology()
         {
-            uint next = TownFortifications.BlockMask(FortificationWork, ClosedGateMask, movingGates);
+            uint next = TownFortifications.BlockMask(FortificationWork, ClosedGateMask, movingGates, WallBreachMask);
             if (next == FortificationBlockMask) return;
             FortificationBlockMask = next;
             if (navigation == null) return;

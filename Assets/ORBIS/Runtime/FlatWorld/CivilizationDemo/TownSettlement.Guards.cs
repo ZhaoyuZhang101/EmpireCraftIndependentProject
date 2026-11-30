@@ -86,6 +86,7 @@ namespace Orbis.Flat
 
         void SetRole(Resident person, TownGuardRole role)
         {
+            LeaveBreach(person);
             if (!person.OnWallWalk) ReleaseWallPost(person);
             person.OrderedWallSection = -1;
             person.WallOrderFeedback = null;
@@ -246,6 +247,7 @@ namespace Orbis.Flat
                 person.AtPost = false;
                 person.RouteRetry = 0;
             }
+            if (person.BreachPost >= 0) { HoldBreach(person, dt); return; }
             if (TryWallWatch(person, dt)) return;
             if (person.AtPost && (person.Position - person.GuardPost).sqrMagnitude < .0025f) return;
             person.AtPost = false;

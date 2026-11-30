@@ -42,10 +42,10 @@ namespace Orbis.Flat
             public readonly PointNode[] Cells = new PointNode[GridWidth * GridHeight];
             public readonly Rect[] Footprints;
             // Only edges and nodes touching a possible obstruction need to be retained for updates.
-            public readonly List<(PointNode node, uint blockers)> WallNodes = new List<(PointNode, uint)>();
-            public readonly List<(PointNode a, PointNode b, uint cost, uint blockers)> WallEdges =
-                new List<(PointNode, PointNode, uint, uint)>();
-            public uint ActiveWalls;
+            public readonly List<(PointNode node, ulong blockers)> WallNodes = new List<(PointNode, ulong)>();
+            public readonly List<(PointNode a, PointNode b, uint cost, ulong blockers)> WallEdges =
+                new List<(PointNode, PointNode, uint, ulong)>();
+            public ulong ActiveWalls;
             public District(Rect[] footprints) { Footprints = footprints; }
         }
 
@@ -103,7 +103,7 @@ namespace Orbis.Flat
             for (int i = 0; i < town.Beds.Length; i++)
                 footprints[town.Lots.Length + i] = new Rect(town.Beds[i].Position - new Vector2(.54f, 1.02f), new Vector2(1.08f, 2.04f));
             footprints[footprints.Length - 1] = new Rect(town.WarehouseRack - new Vector2(.76f, .52f), new Vector2(1.52f, 1.04f));
-            var district = new District(footprints) { Town = town, ActiveWalls = town.FortificationBlockMask };
+            var district = new District(footprints) { Town = town, ActiveWalls = ActiveWalls(town) };
             var walls = town.FortificationLayout;
             // Future building plots are reserved from the outset, including space for their scaffolding.
             district.Graph = FlatPlanetPathfinder.ReplacePointGraph(engine, null, graph =>
@@ -121,7 +121,7 @@ namespace Orbis.Flat
                     var node = graph.AddNode((Int3)Ground(p));
                     district.Cells[z * GridWidth + x] = node;
                     if (streetDistances != null) streetDistances[z * GridWidth + x] = town.StreetDistance(p);
-                    uint nodeWalls = walls.Intersections(p, p, uint.MaxValue);
+                    ulong nodeWalls = walls.Intersections(p, p, ulong.MaxValue);
                     if (nodeWalls != 0)
                     {
                         district.WallNodes.Add((node, nodeWalls));
@@ -145,7 +145,7 @@ namespace Orbis.Flat
                         float cost = Vector2.Distance(p, q) * Mathf.Lerp(1f, 1.85f,
                             Mathf.InverseLerp(.9f, 2.5f, streetDistance));
                         uint edgeCost = (uint)Mathf.CeilToInt(cost * 1000);
-                        uint edgeWalls = walls.Intersections(p, q, uint.MaxValue);
+                        ulong edgeWalls = walls.Intersections(p, q, ulong.MaxValue);
                         if (edgeWalls != 0) district.WallEdges.Add((node, other, edgeCost, edgeWalls));
                         if ((edgeWalls & district.ActiveWalls) == 0) GraphNode.Connect(node, other, edgeCost);
                     }
@@ -157,10 +157,13 @@ namespace Orbis.Flat
             town.BindNavigation(this);
         }
 
+        static ulong ActiveWalls(TownSettlement town) =>
+            TownFortifications.TraversalMask(town.FortificationBlockMask, town.WallBreachMask, town.FortificationWork);
+
         internal void UpdateFortifications(TownSettlement town)
         {
             if (!districts.TryGetValue(town, out var district) || !engine || engine != AstarPath.active) return;
-            uint previous = district.ActiveWalls, next = town.FortificationBlockMask;
+            ulong previous = district.ActiveWalls, next = ActiveWalls(town);
             if (previous == next) return;
             engine.AddWorkItem(() =>
             {
@@ -181,10 +184,10 @@ namespace Orbis.Flat
             ClearOccupiedWallSites(town, previous);
         }
 
-        internal void ClearOccupiedWallSites(TownSettlement town, uint previous, int firstResident = 0)
+        internal void ClearOccupiedWallSites(TownSettlement town, ulong previous, int firstResident = 0)
         {
             var district = districts[town];
-            uint newWalls = district.ActiveWalls & ~previous;
+            ulong newWalls = district.ActiveWalls & ~previous;
             if (newWalls == 0) return;
             for (int i = firstResident; i < town.People.Length; i++)
             {
@@ -245,7 +248,16 @@ namespace Orbis.Flat
             // Sample it between the two footprints so every porch remains usable behind shut gates.
             if (district.Town.LayoutPlan == 0 && !district.Town.Village && z == HalfZ - 15)
                 north = district.Town.FortificationLayout.SouthLane;
-            return new Vector2((x - HalfX) * Cell, north);
+            // In the original village the granary's back (5.57 m) and the north gate
+            // sweep (5.84 m) leave a narrow centreline to the northeast alley.
+            if (district.Town.LayoutPlan == 0 && district.Town.Village && z == HalfZ + 8 &&
+                x >= HalfX + 5 && x <= HalfX + 6) north = 5.70f;
+            float east = (x - HalfX) * Cell;
+            // The second village plan has a north-south footpath between its first two beds.
+            if (district.Town.LayoutPlan == 2 && district.Town.Village && x == HalfX - 2 &&
+                z >= HalfZ + 7 && z <= HalfZ + 9)
+                east = (district.Town.Beds[0].Position.x + district.Town.Beds[1].Position.x) * .5f;
+            return new Vector2(east, north);
         }
         static Vector3 Ground(Vector2 p) => new Vector3(p.x, 0, p.y);
         static Vector2 Local(PointNode n)

@@ -52,7 +52,8 @@ namespace Orbis.Flat
         static Vector2 PlanPoint(Vector3 position) => new Vector2(position.x, position.z);
 
         bool BuiltPost(int side, int slot) => FortificationSectionTier(TownWallWalk.StairSection(side, slot)) > 0 &&
-            FortificationSectionTier(TownWallWalk.PostSection(side, slot)) > 0;
+            FortificationSectionTier(TownWallWalk.PostSection(side, slot)) > 0 &&
+            (WallBreachMask & (1u << TownWallWalk.StairSection(side, slot) | 1u << TownWallWalk.PostSection(side, slot))) == 0;
 
         WallPassage Passage(int side, int slot)
         {
@@ -75,6 +76,7 @@ namespace Orbis.Flat
                 if ((i < roster.Length ? roster[i].GuardRole : InitialGuardRole(i)) == TownGuardRole.Infantry) watches++;
             TownWallDefense.Sync(city, Site.Key, Site.Tile, tier, watches);
             watchMonth = city.World.Month;
+            ReadWallDamage();
         }
 
         void UpdateWallContact(float dt)
@@ -86,8 +88,10 @@ namespace Orbis.Flat
             {
                 contactMonth = city?.World?.Month ?? -1;
                 contactPoll = .4f;
+                ReadWallDamage();
                 if (city != null && TownWallDefense.TryGetContact(city, Site.Key, Site.Tile, out var contact))
                 {
+                    WallHasAssaultInfantry = contact.HasAssaultInfantry;
                     bool newForce = WallDrillActive || contactCorps != contact.CorpsId || contactRealm != contact.RealmId;
                     int side = contact.Side >= 0 || newForce ? contact.Side : WallContactSide;
                     bool changed = newForce || WallContactSide != side;
@@ -113,6 +117,8 @@ namespace Orbis.Flat
             contactCorps = contactRealm = -1;
             WallEnemyFamily = null;
             WallDrillActive = false;
+            WallHasAssaultInfantry = false;
+            breachAssault?.Clear();
         }
 
         void StartEncounterClock()
@@ -139,6 +145,7 @@ namespace Orbis.Flat
                     if (Passage(side, 0) == null && Passage(side, 1) == null) continue;
                     WallContactSide = side;
                     WallDrillActive = true;
+                    WallHasAssaultInfantry = true;
                     StartEncounterClock();
                     WallEnemyFamily = Site?.Family;
                     return true;
@@ -185,7 +192,7 @@ namespace Orbis.Flat
         }
 
         int WallOrderFor(Resident p) => p.OrderedWallSection >= 0 ? TownFortifications.Sides + p.OrderedWallSection : DesiredSide(p);
-        bool WantsWall(Resident p) => OnWatch(p) && p.Carrying.IsEmpty;
+        bool WantsWall(Resident p) => OnWatch(p) && p.Carrying.IsEmpty && p.BreachPost < 0;
 
         bool ClaimedWallSlot(Resident person, int side, int slot)
         {
@@ -266,8 +273,7 @@ namespace Orbis.Flat
             var passage = Passage(p.WallSide, p.WallSlot);
             if (passage == null)
             {
-                p.Position = PlanPoint(TownWallWalk.StairFoot(Village, p.WallSide, p.WallSlot));
-                ReleaseWallPost(p);
+                LeaveBrokenWalk(p, dt);
                 return;
             }
             bool up = WantsWall(p) && p.WallOrder == WallOrderFor(p);
@@ -280,7 +286,8 @@ namespace Orbis.Flat
             p.WallGuardSection = SectionUnderFoot(p);
             p.AtPost = up && next == 1;
             float encounter = WallEncounterSeconds(p);
-            p.WallFighting = p.AtPost && WallContactSide == p.WallSide && TownWallEncounter.AtParapet(encounter, p.WallSlot);
+            p.WallFighting = p.AtPost && WallHasAssaultInfantry && ActiveBreachSection < 0 &&
+                WallContactSide == p.WallSide && TownWallEncounter.AtParapet(encounter, p.WallSlot);
             p.WallStrikePhase = p.WallFighting ? TownWallEncounter.StrikePhase(encounter, p.WallSlot) : 0;
             if (p.AtPost) p.Facing = -FortificationLayout.Sections[p.WallGuardSection].Inward;
             if (!up && next == 0) ReleaseWallPost(p);
@@ -290,7 +297,12 @@ namespace Orbis.Flat
         {
             if (p.WallSide < 0) return;
             var passage = Passage(p.WallSide, p.WallSlot);
-            if (passage == null) { ReleaseWallPost(p); return; }
+            if (passage == null)
+            {
+                if (p.OnWallWalk) LeaveBrokenWalk(p, 60);
+                else ReleaseWallPost(p);
+                return;
+            }
             p.GuardPost = PlanPoint(passage.Points[passage.Points.Length - 1]);
             if (!p.OnWallWalk) return;
             var point = passage.Sample(p.WallProgress);

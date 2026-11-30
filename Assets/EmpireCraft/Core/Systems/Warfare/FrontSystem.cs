@@ -1667,6 +1667,7 @@ public static partial class FrontSystem
     }
 
     // 先挑攻方军团挨着的(Advance 只推这些)，城池放后，不隔城墙的在先(见 FrontSystem.Wall)
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     private static Cell FrontZone(City city, Realm attacker, List<CorpsData> spearheads)
     {
         List<Cell> targets = AttackZones(attacker, city, spearheads);
@@ -1678,6 +1679,7 @@ public static partial class FrontSystem
             .ThenByDescending(candidate => (candidate.Neighbours ?? Array.Empty<Cell>())
                 .Count(neighbour => Friendly(attacker, Controller(neighbour)))).FirstOrDefault() ?? center;
     }
+#endif
 
     // 攻方占领紧挨着进攻军团的地块(部队没到的地方不推进)；占下后离它最近的进攻军团进驻。守军还在时留下城中最后一块
     private static int Advance(City city, Realm attacker, int count, bool defended, List<CorpsData> spearheads)
@@ -1730,6 +1732,7 @@ public static partial class FrontSystem
         !CityDistricts.SameDistrict(city, candidate, center) ? 1 : defended ? 2 : 0;
 
     // 守军还在、城外还有别的片没打下：城区那片(主城池)先不打，只打城外
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     private static List<Cell> Outskirts(City city, Realm attacker, List<Cell> targets, Cell center, bool defended)
     {
         if (!defended || center == null) return targets;
@@ -1737,6 +1740,7 @@ public static partial class FrontSystem
                                                   !TerrainSystem.Impassable(zone) && !CityDistricts.SameDistrict(city, zone, center));
         return outsideLeft ? targets.Where(zone => !CityDistricts.SameDistrict(city, zone, center)).ToList() : targets;
     }
+#endif
 
     // 拿下一块地：它那一片里还不归攻方的地块一并占下(平滑国界下直接翻过去)
     private static void OccupyDistrict(City city, Realm attacker, Realm owner, Cell taken)

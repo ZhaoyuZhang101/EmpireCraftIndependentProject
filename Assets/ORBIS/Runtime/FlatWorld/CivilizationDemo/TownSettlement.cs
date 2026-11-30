@@ -121,6 +121,7 @@ namespace Orbis.Flat
             pendingWorkSeconds = 0;
             foreach (var person in roster)
             {
+                LeaveBreach(person);
                 ReleaseWallPost(person);
                 person.OrderedWallSection = -1;
                 person.Position = Depot(person.Index);
@@ -184,7 +185,7 @@ namespace Orbis.Flat
         {
             int count = CrewSize(Village, Site?.Population ?? 6);
             int previousCount = People.Length;
-            for (int i = count; i < roster.Length; i++) ParkWallPost(roster[i]);
+            for (int i = count; i < roster.Length; i++) { LeaveBreach(roster[i]); ParkWallPost(roster[i]); }
             for (int i = count; i < previousCount; i++)
             {
                 ClearRoute(People[i]);
@@ -221,7 +222,7 @@ namespace Orbis.Flat
         {
             navigation = service;
             contactPoll = 0;
-            if (service != null) { ActivateResidents(); RefreshMilitaryAssignments(true); }
+            if (service != null) { ReadWallDamage(); ActivateResidents(); RefreshMilitaryAssignments(true); }
             foreach (Resident person in People)
             {
                 ClearRoute(person);
@@ -231,7 +232,8 @@ namespace Orbis.Flat
             {
                 wallPassages = null;
                 EndWallContact();
-                foreach (var p in roster) p.WallFighting = false;
+                ActiveBreachSection = -1;
+                foreach (var p in roster) { p.WallFighting = false; LeaveBreach(p); }
                 People = Array.Empty<Resident>();
                 observedSun = false;
             }
@@ -310,6 +312,7 @@ namespace Orbis.Flat
                         ReturnHome(person, 0, true);
                 return;
             }
+            DeployAtBreach(dt);
             Lot site = Current;
             int count = People.Length, first = nextResident;
             if (count > 0 && navigation != null && navigation.CanRequestResidentPath) nextResident = (first + 1) % count;
@@ -369,6 +372,12 @@ namespace Orbis.Flat
 
         public string Describe(Resident person)
         {
+            if (person.BreachPost >= 0 && ActiveBreachSection >= 0)
+            {
+                string face = TownFortifications.GateNames[ActiveBreachSection / TownFortifications.SectionsPerSide].Substring(0, 1);
+                return person.BreachFighting ? "正在" + face + "墙缺口迎击敌军" : person.AtPost ?
+                    "正在" + face + "墙缺口驻守" : "正赶往" + face + "墙缺口增援";
+            }
             if (person.WallSide >= 0)
             {
                 string side = TownFortifications.GateNames[person.WallSide].Substring(0, 1) + "墙";

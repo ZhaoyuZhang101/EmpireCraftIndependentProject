@@ -43,6 +43,10 @@
   "RuralSettlementSystem": [
     "FortFactor"
   ],
+  "FrontSystem": [
+    "FrontZone",
+    "Outskirts"
+  ],
   "NuclearDoctrineSystem": [
     "TryStrike"
   ],

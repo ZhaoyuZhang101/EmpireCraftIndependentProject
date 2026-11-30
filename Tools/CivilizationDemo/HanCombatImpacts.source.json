@@ -1,0 +1,89 @@
+{
+  "repository": "https://github.com/monpai-lover/han-mmo",
+  "ref": "refs/heads/codex/main-integration",
+  "commit": "c861f065207cbd66ce41b8a0e699ee62dc18769b",
+  "sourceDirectory": "game/apps/web/src/han3d",
+  "sourceSha256": {
+    "facegen-core.js": "7768189d6dc504ab78e8a1d2d3a1f436e8c86117b13e48bbd8c45227249d89b5",
+    "core.js": "4f1526d303ef3522012c511a8c31bb5efa783b7bad346dd379e54d7b9a0a986d",
+    "daobing.js": "82491591c8a18dade1a7ad77ed14ccdecba268f7ff30554f18ee31b80823af85",
+    "palette.js": "687877e3a3481dcd57ee58192de1a9197a4a76ed85e4291b02f2b31c2abcce6f",
+    "cloth_fast.js": "a70419dbe9fbf2a78f479a1587b7cc3f48b337e53a9e71aa7fb475a84ffd200b",
+    "body.js": "1d9ac9043cf8361ab1067084c341f6ee82f37abca8be5479bee140c4c7589a5d",
+    "head.js": "e2935d6d7e17d7ee460a93135e3cb6b6d2a1081fc1c5e665cd57c66e10aebd95",
+    "character.js": "2f7d248e81c275ee111c7d12c9c61e239d00001fcbfc18666e98050313af7ec7",
+    "classes.js": "66f436170d110760d32f5f5d9a2621b50cd4b7ac6fe522dd7a622fc03985ff8b",
+    "crowd_visibility.js": "80755c41fc0d7dcc1f4a1ec56b69996b9f3fa7cebf917d49570feb134b069aad",
+    "renderer.js": "a69ebd38072908823ad85672b4273a3cf8cd1b7eb60d7f7e1b38282e59e9a5bc",
+    "combat.js": "4f9d7e1ccc58a4f0c6c7857054308a3a6eb92f3109ac4a1e90af506401c788a6",
+    "feedback.js": "adb07739bffaada6a64bcbbde9acf8d9250dac8466c8d1bbfa94845eabc8ad48"
+  },
+  "seeds": [
+    "ORBIS-Han-hit-v1",
+    "ORBIS-Han-sample-v1"
+  ],
+  "events": {
+    "Swing": {
+      "clip": "atk1",
+      "sound": [
+        "swing"
+      ],
+      "frames": 6,
+      "visibleAirGround": [
+        5,
+        0
+      ],
+      "pcmSha256": "51aa4479ff94f8c31de9bb25fde4ca913a9d7c4bffddc740a99d95e811775fa5"
+    },
+    "Hit": {
+      "clip": "atk1",
+      "sound": [
+        "impact"
+      ],
+      "frames": 18,
+      "visibleAirGround": [
+        15,
+        6
+      ],
+      "pcmSha256": "a629838f8fcddf492fe4436d3303640dbaee56c0dc369c04e9807ac431dd7497"
+    },
+    "Heavy": {
+      "clip": "atk2",
+      "sound": [
+        "impact"
+      ],
+      "frames": 18,
+      "visibleAirGround": [
+        16,
+        6
+      ],
+      "pcmSha256": "78b43f3bbab4bcf161061cef2c6df1850e667953f344e23034bc42cfaa7584d7"
+    },
+    "Block": {
+      "clip": "atk1",
+      "sound": [
+        "block"
+      ],
+      "frames": 17,
+      "visibleAirGround": [
+        16,
+        6
+      ],
+      "pcmSha256": "e938b4863cc855be9152b4bed6369de3ba526aea54b21763ac7cd353336b247b"
+    },
+    "Parry": {
+      "clip": "atk1",
+      "sound": [
+        "block"
+      ],
+      "frames": 20,
+      "visibleAirGround": [
+        19,
+        9
+      ],
+      "pcmSha256": "e938b4863cc855be9152b4bed6369de3ba526aea54b21763ac7cd353336b247b"
+    }
+  },
+  "bakedSha256": "dfee469710b0aefea7ea4a7d7fd580be33ed81090467df581374e46a232b377f",
+  "policy": "Original combat resolution, feedback.ingest, render, advance, PixelRenderer.readTarget and OfflineAudioContext. Ground rings and camera-facing contact marks occupy separate atlas cells. Campaign owns hit points."
+}

@@ -281,7 +281,7 @@ namespace Orbis.Flat
                 int sections = Mathf.FloorToInt(town.FortificationWork / TownFortifications.SecondsPerSection);
                 if (sections == TownFortifications.SectionCount)
                     wallStatus.text = targetTier > tier ? $"{wall} {tier} → {targetTier} 级 · 加固 {Mathf.FloorToInt(town.FortificationTierProgress * 100)}%" :
-                        $"{tier} 级{wall} · 已合围";
+                        $"{tier} 级{wall}" + (town.WallBreachMask == 0 ? " · 已合围" : "");
                 else
                 {
                     var section = town.FortificationLayout.Sections[sections];
@@ -307,6 +307,12 @@ namespace Orbis.Flat
             Visible(wallDrill, tier > 0);
             if (tier > 0)
             {
+                for (int face = 0; face < TownFortifications.Sides; face++)
+                {
+                    uint breached = town.WallBreachMask >> (face * TownFortifications.SectionsPerSide);
+                    if ((breached & 31) != 0)
+                        wallStatus.text += " · " + TownFortifications.GateNames[face].Substring(0, 1) + "墙有缺口";
+                }
                 bool manned = town.Represented(TownGuardRole.Infantry) > 0;
                 wallDrill.text = town.WallDrillActive ? "结束演练" : "城防演练";
                 wallDrill.SetEnabled(town.WallDrillActive || manned && !town.WallContactActive);

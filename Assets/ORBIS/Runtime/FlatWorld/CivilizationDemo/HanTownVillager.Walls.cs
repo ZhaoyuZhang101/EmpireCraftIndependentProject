@@ -30,19 +30,38 @@ namespace Orbis.Flat
             if (GuardRole != TownGuardRole.Infantry) return;
             wallPoseBounds ??= assets.AcquireWallPoses(cultureFamily, AppearanceIndex);
             IsClimbingWall = climbing;
-            int count = climbing ? assets.ClimbFrames : assets.StrikeFrames;
-            int first = climbing ? assets.StrikeFrames : 0;
-            float t = climbing ? Mathf.Clamp01(phase) * (count - 1) : Mathf.Repeat(phase, 1) * count;
-            int a = Mathf.FloorToInt(t) % count, b = climbing ? Mathf.Min(a + 1, count - 1) : (a + 1) % count;
-            var sample = new Vector4(assets.FirstWallFrame + first + a, assets.FirstWallFrame + first + b, t - Mathf.Floor(t), 0);
+            var clip = assets.EncounterClip(climbing ? "climb" : "atk1");
+            ApplyEncounterPose(clip, climbing ? Mathf.Clamp01(phase) : Mathf.Repeat(phase, 1));
+        }
+
+        // sourceSeconds is the Han character's action clock, including its tempo
+        // changes and hitstop. Each actor uploads a block only when its pose changes.
+        internal void SetHanCombatPose(string action, float sourceSeconds)
+        {
+            if (GuardRole != TownGuardRole.Infantry) return;
+            wallPoseBounds ??= assets.AcquireWallPoses(cultureFamily, AppearanceIndex);
+            IsClimbingWall = false;
+            if (action == "guardBreak") { action = "hurt"; sourceSeconds += .075f; }
+            if (action == "parry") action = "guard";
+            var clip = assets.EncounterClip(action);
+            float phase = Mathf.Max(0, sourceSeconds) / clip.Duration;
+            ApplyEncounterPose(clip, clip.Loop ? Mathf.Repeat(phase, 1) : Mathf.Clamp01(phase));
+        }
+
+        private void ApplyEncounterPose(EncounterAnimation clip, float phase)
+        {
+            float t = phase * (clip.Count - 1);
+            int index = Mathf.FloorToInt(t);
+            int a = clip.First + index, b = clip.First + Mathf.Min(index + 1, clip.Count - 1);
+            var sample = new Vector4(assets.FirstWallFrame + a, assets.FirstWallFrame + b, t - index, 0);
             if (lastWallSample == sample) return;
             lastWallSample = sample;
             properties.SetVector(PoseId, sample);
             body.SetPropertyBlock(properties);
             // Vertex rows are linearly interpolated by all four passes. The union
             // of adjacent fitted frames contains each intermediate pose as well.
-            var bounds = wallPoseBounds[first + a];
-            bounds.Encapsulate(wallPoseBounds[first + b]);
+            var bounds = wallPoseBounds[a];
+            bounds.Encapsulate(wallPoseBounds[b]);
             bounds.Expand(.03f);
             body.localBounds = bounds;
         }
@@ -61,14 +80,31 @@ namespace Orbis.Flat
             assets.ReleaseWallPoses();
         }
 
+        private readonly struct EncounterAnimation
+        {
+            public readonly int First, Count;
+            public readonly float Duration;
+            public readonly bool Loop;
+
+            public EncounterAnimation(BinaryReader header, int first)
+            {
+                First = first;
+                Duration = header.ReadSingle();
+                Count = header.ReadUInt16();
+                Loop = header.ReadBoolean();
+                if (Count < 2 || !(Duration > 0)) throw new InvalidDataException("Invalid encounter animation.");
+            }
+        }
+
         private sealed partial class SharedAssets
         {
             private Texture2D normalGuardAtlas;
             private int wallUsers;
             private Dictionary<(string, int), Bounds[]> wallBounds;
+            private Dictionary<string, EncounterAnimation> encounterClips;
             public int FirstWallFrame => guardFrames;
-            public int StrikeFrames { get; private set; }
-            public int ClimbFrames { get; private set; }
+            public EncounterAnimation EncounterClip(string action) =>
+                action != null && encounterClips.TryGetValue(action, out var clip) ? clip : encounterClips["idleCombat"];
 
             public Bounds[] AcquireWallPoses(string family, int look)
             {
@@ -84,10 +120,16 @@ namespace Orbis.Flat
                 var file = Resources.Load<TextAsset>(ResourcePath + "WallEncounterPoses");
                 if (!file) throw new InvalidDataException("Missing wall encounter poses.");
                 using var header = new BinaryReader(new MemoryStream(file.bytes, false));
-                if (header.ReadUInt32() != 0x32504557u) throw new InvalidDataException("Unknown wall encounter pose format.");
-                StrikeFrames = header.ReadUInt16();
-                ClimbFrames = header.ReadUInt16();
-                int handles = header.ReadUInt16(), entries = header.ReadUInt16(), frames = StrikeFrames + ClimbFrames;
+                if (header.ReadUInt32() != 0x33504557u) throw new InvalidDataException("Unknown wall encounter pose format.");
+                int count = header.ReadUInt16(), handles = header.ReadUInt16(), entries = header.ReadUInt16(), frames = 0;
+                var clips = new Dictionary<string, EncounterAnimation>(count, StringComparer.Ordinal);
+                for (int i = 0; i < count; i++)
+                {
+                    var name = header.ReadString();
+                    var clip = new EncounterAnimation(header, frames);
+                    clips.Add(name, clip);
+                    frames += clip.Count;
+                }
                 var ids = new ushort[handles];
                 for (int i = 0; i < handles; i++) ids[i] = header.ReadUInt16();
                 using var data = new BinaryReader(new BufferedStream(new DeflateStream(header.BaseStream, CompressionMode.Decompress), 32768));
@@ -110,6 +152,7 @@ namespace Orbis.Flat
                 normalGuardAtlas = poses;
                 poses = expanded;
                 Material.SetTexture("_HanAtlas", expanded);
+                encounterClips = clips;
                 wallBounds = fits;
             }
 
@@ -122,6 +165,7 @@ namespace Orbis.Flat
                 Material.SetTexture("_HanAtlas", poses);
                 Free(expanded);
                 wallBounds = null;
+                encounterClips = null;
             }
         }
     }

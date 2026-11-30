@@ -10,7 +10,7 @@ using UnityEngine;
 namespace Orbis.Editor
 {
     // Orthographic views of the actual vertex-coloured game geometry. Works with a null graphics device.
-    public static class TownFortificationArtValidation
+    public static partial class TownFortificationArtValidation
     {
         const string Output = "ValidationOutput/TownFortifications";
         const int Label = 113, W = 238, H = 132, Header = 32;
@@ -25,6 +25,7 @@ namespace Orbis.Editor
             if (registered.Length < 27) throw new InvalidDataException("Missing registered culture rules");
             var families = registered.Concat(new[] { "nomad_winter", "Neutral" }).ToArray();
             Directory.CreateDirectory(Output);
+            CheckBreachBarriers();
             int width = Label + W * 3, height = Header + H * families.Length;
             for (int lod = 0; lod < 2; lod++)
             {
@@ -59,6 +60,8 @@ namespace Orbis.Editor
                         ValidateGate(family,true,tier,regional);
                         TownWallWalkRegression.Geometry(family,false,tier,regional);
                         TownWallWalkRegression.Geometry(family,true,tier,regional);
+                        CheckWallDamage(family,false,tier,regional,row);
+                        CheckWallDamage(family,true,tier,regional,row);
                         var raster = new Card(W-3,H-3,15.9f);
                         foreach (var piece in pieces) raster.Draw(piece.mesh,piece.pose);
                         raster.Copy(pixels,width,Label+(tier-1)*W+1,bottom+1);
@@ -84,7 +87,9 @@ namespace Orbis.Editor
                 }
             }
             Save("gate-motion.png",motionWidth,motionHeight,motions);
-            Debug.Log($"Fortification art PASS | {registered.Length} registered cultures x 3 tiers, plus winter camp and fallback; near/regional, settlements/villages, intact openings, distinct geometry, intermediate gate poses | {Path.GetFullPath(Output)}");
+            CheckDamagedRegionalSide();
+            DrawWallDamage();
+            Debug.Log($"Fortification art PASS | {registered.Length} registered cultures x 3 tiers, plus winter camp and fallback; near/regional, settlements/villages, intact gates, tiered fractures, traversable breaches, blocked remnants | {Path.GetFullPath(Output)}");
         }
 
         static IEnumerable<(Mesh mesh, Matrix4x4 pose)> Example(string family, bool village, int tier, bool regional, float opening)
@@ -161,9 +166,10 @@ namespace Orbis.Editor
         }
 
         // Sweep the entire mounted rider and artillery cross section through the gate, including thin underside faces.
-        internal static bool ObstructsPassage(IReadOnlyList<Vector3> vertices, IReadOnlyList<int> indices, Matrix4x4 pose)
+        internal static bool ObstructsPassage(IReadOnlyList<Vector3> vertices, IReadOnlyList<int> indices, Matrix4x4 pose,
+            float halfWidth = .86f)
         {
-            const float halfWidth = .86f, bottom = .01f, top = 2.45f;
+            const float bottom = .01f, top = 2.45f;
             const float middle = (top + bottom) * .5f, halfHeight = (top - bottom) * .5f;
             for (int i = 0; i < indices.Count; i += 3)
             {

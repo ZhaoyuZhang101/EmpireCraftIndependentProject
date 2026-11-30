@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Newtonsoft.Json;
+using Arm = EmpireCraft.Core.CorpsArmSystem.Arm;
 
 namespace EmpireCraft.Core
 {
@@ -10,8 +11,16 @@ namespace EmpireCraft.Core
         // A force first recorded on the seat itself may have no known approach (-1).
         public readonly int Side, RealmId;
         public readonly long CorpsId;
-        internal TownWallContact(int side, int realmId, long corpsId)
-        { Side = side; RealmId = realmId; CorpsId = corpsId; }
+        public readonly bool HasAssaultInfantry;
+        internal TownWallContact(int side, int realmId, long corpsId, bool hasAssaultInfantry)
+        { Side = side; RealmId = realmId; CorpsId = corpsId; HasAssaultInfantry = hasAssaultInfantry; }
+    }
+
+    public readonly struct TownWallVolley
+    {
+        public readonly int Month, Section, RealmId;
+        internal TownWallVolley(int month, int section, int realmId)
+        { Month = month; Section = section; RealmId = realmId; }
     }
 
     public static partial class CorpsArmSystem
@@ -25,6 +34,8 @@ namespace EmpireCraft.Core
         public sealed class TownWallPost
         {
             public int site_key, tier, watch;
+            public ulong damage;
+            public int last_volley_month = -1, last_volley_section = -1, last_volley_realm = -1;
         }
 
         public partial class CityExtraData
@@ -50,7 +61,7 @@ namespace EmpireCraft.Core
         }
     }
 
-    public static class TownWallDefense
+    public static partial class TownWallDefense
     {
         static bool IsSite(EmpireWorld world, City city, int key, int tile)
         {
@@ -68,15 +79,53 @@ namespace EmpireCraft.Core
             if (!IsSite(EmpireWorld.Current, city, siteKey, tile)) return;
             var data = ExtensionManager<City,CityExtension.CityExtraData>.GetOrCreate(city, true);
             int tier = Math.Max(0, Math.Min(3, completedTier)), watch = Math.Max(0, Math.Min(12, infantry));
-            if (tier == 0 || watch == 0)
+            if (tier == 0)
             {
-                if (data?.town_wall_posts?.Remove(tile) == true && data.town_wall_posts.Count == 0) data.town_wall_posts = null;
+                if (data?.town_wall_posts == null || !data.town_wall_posts.TryGetValue(tile, out var removed)) return;
+                if (removed != null && removed.site_key == siteKey && removed.last_volley_month == city.World.Month)
+                {
+                    // A rebuild starts intact but the campaign has already spent this month's volley here.
+                    removed.tier = 0; removed.watch = 0; removed.damage = 0;
+                }
+                else if (data.town_wall_posts.Remove(tile) && data.town_wall_posts.Count == 0) data.town_wall_posts = null;
                 return;
             }
             data ??= city.GetOrCreate();
             var posts = data.town_wall_posts ??= new Dictionary<int,CityExtension.TownWallPost>();
-            if (!posts.TryGetValue(tile, out var post) || post == null) posts[tile] = post = new CityExtension.TownWallPost();
-            post.site_key = siteKey; post.tier = tier; post.watch = watch;
+            if (!posts.TryGetValue(tile, out var post) || post == null || post.site_key != siteKey)
+                posts[tile] = post = new CityExtension.TownWallPost { site_key = siteKey };
+            post.tier = tier; post.watch = watch;
+        }
+
+        static CityExtension.TownWallPost PostAt(City city, int tile)
+        {
+            if (city == null || !ExtensionManager<City,CityExtension.CityExtraData>._table.TryGetValue(city, out var data) ||
+                data.town_wall_posts == null || !data.town_wall_posts.TryGetValue(tile,out var post) || post == null ||
+                post.tier <= 0 || !IsSite(EmpireWorld.Current,city,post.site_key,tile)) return null;
+            return post;
+        }
+
+        public static ulong DamageStages(City city, int siteKey, int tile)
+        {
+            var post = PostAt(city,tile);
+            return post != null && post.site_key == siteKey ? post.damage : 0;
+        }
+
+        static int Stage(ulong damage, int section) => (int)((damage >> (section * 2)) & 3);
+
+        public static int DamageStage(City city, int siteKey, int tile, int section) =>
+            (uint)section < 20 ? Stage(DamageStages(city,siteKey,tile),section) : 0;
+
+        public static bool TryGetLastVolley(City city, int siteKey, int tile, out TownWallVolley volley)
+        {
+            var post = PostAt(city,tile);
+            if (post != null && post.site_key == siteKey && post.last_volley_month >= 0)
+            {
+                volley = new TownWallVolley(post.last_volley_month,post.last_volley_section,post.last_volley_realm);
+                return true;
+            }
+            volley = default;
+            return false;
         }
 
         public static bool TryGetContact(City city, int siteKey, int tile, out TownWallContact contact)
@@ -85,34 +134,57 @@ namespace EmpireCraft.Core
             var world = EmpireWorld.Current;
             if (!IsSite(world, city, siteKey, tile) || world.LiveWars.Count == 0) return false;
             var site = world.CellAt(tile);
+            return FindContact(city,site,out contact,out _);
+        }
+
+        static bool FindContact(City city, Cell site, out TownWallContact contact, out int approachedFaces)
+        {
             var controller = FrontSystem.Controller(site);
-            if (controller == null) return false;
+            contact = default;
+            approachedFaces = 0;
+            if (controller == null || city.World.LiveWars.Count == 0) return false;
             int nearest = int.MaxValue;
-            float strongest = 0;
-            foreach (var realm in world.LiveRealms)
+            CorpsData best = null;
+            int bestSide = -1;
+            foreach (var realm in city.World.LiveRealms)
             {
                 if (realm == controller || !realm.Alive ||
                     !ExtensionManager<Realm,KingdomExtension.KingdomExtraData>._table.TryGetValue(realm, out var record) ||
-                    record.corps == null) continue;
+                    record.corps == null || !Hostile(realm,controller)) continue;
+                int infantryFaces = 0;
                 foreach (var corps in record.corps)
                 {
-                    // A sector may cover a capital and multiple villages. A marching
-                    // counter or an order elsewhere in that sector isn't an assault on this site.
-                    if (corps == null || corps.id < 0 || corps.kingdom_id != realm.Id || corps.task != "attack" || corps.sector_city_id != city.Id ||
-                        corps.target_zone_id != tile || corps.embarked || !(corps.strength >= 1) || !(corps.org > 0) ||
-                        (uint)corps.zone_id >= world.Map.Count || CorpsArmSystem.RecordedAircraft(corps.arm)) continue;
-                    var at = world.CellAt(corps.zone_id);
-                    // The campaign can advance only ground with a spearhead on it or beside it.
-                    int distance = (int)CorpsSystem.ZoneDistance(at, site);
-                    if (distance > 1 || distance > nearest || at.IsWater || !Hostile(realm,controller)) continue;
-                    if (distance == nearest && (corps.strength < strongest ||
-                        corps.strength == strongest && corps.id >= contact.CorpsId)) continue;
-                    nearest = distance; strongest = corps.strength;
-                    var from = distance != 0 ? at : world.CellAt(corps.previous_zone_id);
-                    contact = new TownWallContact(Gate(site, from), realm.Id, corps.id);
+                    if (corps == null || corps.kingdom_id != realm.Id || !Approach(city,site,corps,out int side,out int distance)) continue;
+                    if (side >= 0)
+                    {
+                        approachedFaces |= 1 << side;
+                        if (AssaultInfantry(corps)) infantryFaces |= 1 << side;
+                    }
+                    if (!Preferred(corps,distance,best,nearest)) continue;
+                    best = corps; nearest = distance; bestSide = side;
                 }
+                if (best != null && best.kingdom_id == realm.Id)
+                    contact = new TownWallContact(bestSide,realm.Id,best.id,bestSide >= 0 && (infantryFaces & (1 << bestSide)) != 0);
             }
-            return nearest != int.MaxValue;
+            return best != null;
+        }
+
+        static bool Preferred(CorpsData corps, int distance, CorpsData best, int nearest) => best == null || distance < nearest ||
+            distance == nearest && (corps.strength > best.strength || corps.strength == best.strength && corps.id < best.id);
+
+        static bool AssaultInfantry(CorpsData corps) => !corps.militia &&
+            (corps.arm == -1 || (Arm)corps.arm is Arm.Infantry or Arm.Musket or Arm.Rifle);
+
+        static bool Approach(City city, Cell site, CorpsData corps, out int side, out int distance)
+        {
+            side = -1; distance = int.MaxValue;
+            if (corps.id < 0 || corps.task != "attack" || corps.sector_city_id != city.Id || corps.target_zone_id != site.Index ||
+                corps.embarked || !(corps.strength >= 1) || !(corps.org > 0) || CorpsArmSystem.RecordedAircraft(corps.arm)) return false;
+            var at = city.World.CellAt(corps.zone_id);
+            if (at == null || at.IsWater || CorpsSystem.ZoneDistance(at,site) > 1) return false;
+            distance = at == site ? 0 : 1;
+            side = Gate(site,distance == 0 ? city.World.CellAt(corps.previous_zone_id) : at);
+            return true;
         }
 
         static bool Hostile(Realm a, Realm b)
@@ -143,11 +215,11 @@ namespace EmpireCraft.Core
 
         internal static float BattleFactor(City city, Cell target)
         {
-            if (city == null || target == null ||
-                !ExtensionManager<City,CityExtension.CityExtraData>._table.TryGetValue(city, out var data) ||
-                data.town_wall_posts == null || !data.town_wall_posts.TryGetValue(target.Index, out var post) || post == null ||
-                post.tier <= 0 || post.watch <= 0 || FrontSystem.Controller(target) != city.Realm ||
-                !TryGetContact(city, post.site_key, target.Index, out _)) return 1f;
+            var post = target == null ? null : PostAt(city,target.Index);
+            if (post == null || target.World != city.World || post.watch <= 0 || FrontSystem.Controller(target) != city.Realm ||
+                !FindContact(city,target,out _,out int faces)) return 1f;
+            for (int side = 0; side < 4; side++)
+                if ((faces & (1 << side)) != 0 && BreachOnFace(post.damage,side)) return 1f;
             // Post assignments improve the real defending force (or existing militia).
             // Six guards exhaust the bonus; the front handles breaching and casualties once.
             return 1f + Math.Min(6, post.watch) * (.015f + .005f * Math.Min(3,post.tier));

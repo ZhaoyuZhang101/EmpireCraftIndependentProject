@@ -1,6 +1,9 @@
-"""Bake two infantry performances and the fitted bounds of each shipping uniform and identity."""
+"""Bake original Han RT combat, rung contacts and per-frame bounds for each infantry uniform."""
+import json
+import hashlib
 import math
 import struct
+import subprocess
 import zlib
 import argparse
 from pathlib import Path
@@ -15,31 +18,8 @@ from verify_resident_wardrobe import HAN
 
 SHIELD, STAFF = 301, 302
 CONTROLS = [*range(35), 242, 243, 244, SHIELD, STAFF]
-STRIKES, CLIMBS = 24, 43
+CLIMBS = 43
 RAIL_LENGTH, RUNGS, GRIP_DEPTH = 3.0, 9, .225
-# A planted guard winds up behind the shield, extends, then brings both hands back.
-# Each key is (time, torso pitch, rear hand upper/forearm pitch, prop pitch,
-# shield upper/forearm pitch, shield pitch, lateral and forward weight shift).
-BEATS = np.array([
-    (0,     3,   8,-46, 17, -30,-59,  2, -.008, .00),
-    (.18,  -7,  22,-34, -8, -44,-83, -8, -.040,-.06),
-    (.31,  -6,  19,-36, -4, -44,-82, -8, -.036,-.05),
-    (.47,  12, -58,-85, 66, -24,-51,  9,  .032, .11),
-    (.54,  11, -55,-83, 64, -24,-51,  9,  .030, .10),
-    (.77,   1,  -6,-40, 29, -28,-56,  5,  .008, .01),
-    (1,     3,   8,-46, 17, -30,-59,  2, -.008, .00),
-])
-
-
-def beat(phase):
-    k = min(len(BEATS) - 2, np.searchsorted(BEATS[1:, 0], phase))
-    t = (phase - BEATS[k, 0]) / (BEATS[k+1, 0] - BEATS[k, 0])
-    t = t * t * (3 - 2*t)
-    return BEATS[k, 1:] * (1-t) + BEATS[k+1, 1:] * t
-
-
-def offset_pitch(degrees, displacement):
-    return turn_x(math.radians(degrees), [0, 0, 0])[:3, :3] @ displacement
 
 
 def transform(matrix, p):
@@ -87,14 +67,11 @@ def rotate_axis(degrees, axis):
     return m
 
 
-def frame(phase, climbing):
+def climb_frame(phase):
     pose = {h: IDENTITY for h in CONTROLS}
-    pitch, upper, lower, tool, shield_upper, shield_lower, shield, sway, lean = beat(phase)
-    wave = math.cos(math.tau * phase * 4.25)
-    if climbing:
-        pitch, sway, lean = 3, .015 * wave, .012
-    hip_shift = np.array([sway, -.026, lean * .72])
-    torso = translate(hip_shift) @ turn_x(math.radians(pitch), [.026, .91, 0])
+    sway = .015 * math.cos(math.tau * phase * 4.25)
+    hip_shift = np.array([sway, -.026, .012 * .72])
+    torso = translate(hip_shift) @ turn_x(math.radians(3), [.026, .91, 0])
     for h in (18, 19, 20, 21, 22, 33, 34, 242, 243, 244):
         # The eyes, hair and helmet all follow the same three-dimensional head.
         pose[h] = torso
@@ -104,17 +81,13 @@ def frame(phase, climbing):
         shoulder = np.array([-.146 if left else .203, 1.382, -.014])
         elbow = np.array([-.180 if left else .237, 1.088, -.012])
         palm = np.array([-.212 if left else .272, .771, .014])
-        a, b, wrist = (shield_upper, shield_lower, shield) if left else (upper, lower, tool)
         sh = transform(torso, shoulder)
-        el = sh + offset_pitch(a, elbow - shoulder)
-        pa = el + offset_pitch(b, palm - elbow)
-        if climbing:
-            height, depth = rail_target(phase, side, True)
-            crest = ease(.65 if left else .72, .88 if left else .94, phase)
-            grip = np.array([side*.19, height, depth])
-            pa = grip * (1-crest) + np.array([side*.23, 1.00, .18]) * crest
-            el = elbow_between(sh, pa, side)
-            wrist = -30 + 18*crest
+        height, depth = rail_target(phase, side, True)
+        crest = ease(.65 if left else .72, .88 if left else .94, phase)
+        grip = np.array([side*.19, height, depth])
+        pa = grip * (1-crest) + np.array([side*.23, 1.00, .18]) * crest
+        el = elbow_between(sh, pa, side)
+        wrist = -30 + 18*crest
         for i in range(2):
             pose[arm + i] = aim(shoulder, elbow, sh, el)
         for i in (2, 3):
@@ -125,23 +98,16 @@ def frame(phase, climbing):
         knee = np.array([-.133 if left else .141, .488 if left else .465, .167 if left else .147])
         ankle = np.array([-.122 if left else .106, .084, .055 if left else .001])
         hi = hip + hip_shift
-        if climbing:
-            height, depth = rail_target(phase, side, False)
-            knee_target = knee + [sway*.55, .05 + .27*height, .11+.17*height]
-            # Keep the toe pad over the rung, accounting for the original staggered feet.
-            foot = ankle + [0, height + .011, depth - (.18 if left else .10)]
-        else:
-            knee_target = knee + [sway*.50 + side*.012, -.018, .035 + lean*.65 - side*.045]
-            foot = ankle + [side*.018, 0, -side*.085]
+        height, depth = rail_target(phase, side, False)
+        knee_target = knee + [sway*.55, .05 + .27*height, .11+.17*height]
+        # Keep the toe pad over the rung, accounting for the original staggered feet.
+        foot = ankle + [0, height + .011, depth - (.18 if left else .10)]
         for i in range(9):
             pose[leg+i] = (aim(hip, knee, hi, knee_target) if i < 4 else
                            aim(knee, ankle, knee_target, foot) if i < 7 else translate(foot-ankle))
-    if climbing:
-        center = np.array([-.248, .984, .117])
-        pose[SHIELD] = torso @ translate([-.035, 1.16, -.205]) @ rotate_axis(189, 1) @ translate(-center)
-        pose[STAFF] = torso @ translate([.153, .795, -.225]) @ rotate_axis(-11, 2) @ translate([-.272, -.771, -.014])
-    else:
-        pose[SHIELD], pose[STAFF] = pose[27], pose[32]
+    center = np.array([-.248, .984, .117])
+    pose[SHIELD] = torso @ translate([-.035, 1.16, -.205]) @ rotate_axis(189, 1) @ translate(-center)
+    pose[STAFF] = torso @ translate([.153, .795, -.225]) @ rotate_axis(-11, 2) @ translate([-.272, -.771, -.014])
     return [pose[h][:3] for h in CONTROLS]
 
 
@@ -153,9 +119,22 @@ def fitted_handles(v, core_count, duty_count):
     return handles
 
 
-def build(destination=None):
-    frames = np.array([frame(i / (n-1 if clip else n), clip) for clip, n in ((False, STRIKES), (True, CLIMBS))
-                       for i in range(n)], dtype="<f4")
+def combat_samples(source):
+    sampler = Path(__file__).with_name("sample_han_combat.cjs")
+    sample = json.loads(subprocess.check_output(["node", str(sampler), str(source)]))
+    inverse_bind = np.linalg.inv(sample["bind"])
+    clips = []
+    for clip in sample["clips"]:
+        frames = (np.asarray(clip["frames"]) @ inverse_bind)[:, :, :3, :].astype("<f4")
+        clips.append((clip["name"], clip["duration"], clip["loop"], frames))
+    return clips
+
+
+def build(source, destination=None):
+    clips = combat_samples(source)
+    climb = np.array([climb_frame(i / (CLIMBS-1)) for i in range(CLIMBS)], dtype="<f4")
+    clips.append(("climb", 1., False, climb))
+    frames = np.concatenate([clip[3] for clip in clips])
     models, _, _ = load()
     heights, shapes, identities = read_identities()
     families = sorted(family for (family, role) in models if role == 1)
@@ -180,13 +159,35 @@ def build(destination=None):
             blocks.extend([bytes([len(name)]) + name + bytes([look]), np.asarray(bounds, dtype="<f4").tobytes()])
     compressor = zlib.compressobj(9, wbits=-15)
     content = compressor.compress(b"".join(blocks)) + compressor.flush()
-    header = struct.pack("<4s4H", b"WEP2", STRIKES, CLIMBS, len(CONTROLS), len(families)*6)
+    header = struct.pack("<4s3H", b"WEP3", len(clips), len(CONTROLS), len(families)*6)
+    for name, duration, loop, samples in clips:
+        encoded = name.encode("ascii")
+        header += bytes([len(encoded)]) + encoded + struct.pack("<fH?", duration, len(samples), loop)
     path = destination or HAN / "WallEncounterPoses.bytes"
     path.write_bytes(header + np.asarray(CONTROLS, dtype="<u2").tobytes() + content)
-    print(f"{path.name} {path.stat().st_size:,} bytes")
+    upstream = "game/apps/web/src/han3d/"
+    inputs = ["core.js", "body.js", "daobing.js", "classes.js", "character.js", "palette.js", "cloth_fast.js"]
+    commit = subprocess.check_output(["git", "-C", str(source), "rev-parse", "HEAD"], text=True).strip()
+    manifest = {
+        "source": "https://github.com/monpai-lover/han-mmo",
+        "commit": commit,
+        "directory": upstream,
+        "sourceGitBlobs": {name: subprocess.check_output(["git", "-C", str(source), "hash-object",
+                            upstream + name], text=True).strip() for name in inputs},
+        "clips": {name: {"seconds": duration, "samples": len(samples), "loop": loop}
+                  for name, duration, loop, samples in clips if name != "climb"},
+        "defence": "guard uses the original held upper-body layer. block is the shield class clip. guardBreak starts hurt at 0.075 s.",
+        "models": len(families) * 6,
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest()
+    }
+    report = path.with_suffix(".source.json") if destination else Path(__file__).with_name("HanCombatPoses.source.json")
+    report.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
+    print(f"{path.name} {path.stat().st_size:,} bytes, {len(frames)} frames and {manifest['models']} fitted models")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--han-source", type=Path, required=True, help="Han MMO checkout containing game/apps/web/src/han3d")
     parser.add_argument("--output", type=Path)
-    build(parser.parse_args().output)
+    args = parser.parse_args()
+    build(args.han_source, args.output)

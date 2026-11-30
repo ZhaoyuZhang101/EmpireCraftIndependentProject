@@ -120,7 +120,11 @@ namespace Orbis.Flat
         internal void ReleaseResidents()
         {
             InDetail = false;
+            ReleaseCombat();
             ReleaseWallOpponents();
+            ReleaseBreachOpponents();
+            EndVolley();
+            volleyCue.Reset(); observedResident = null;
             if (people)
             {
                 foreach (var actor in Actors) actor.ClearWallPose();
@@ -131,11 +135,12 @@ namespace Orbis.Flat
             worksite?.Dispose(); worksite = null;
         }
 
-        public void Refresh(FlatScrollNavigator nav, bool detailed, bool running, TownBuildingShadows shadows)
+        public void Refresh(FlatScrollNavigator nav, bool detailed, bool running, TownBuildingShadows shadows, Camera camera)
         {
             if (Actors != null && (!detailed || Actors.Length != Town.People.Length)) ReleaseResidents();
             InDetail = detailed;
-            fortifications.Refresh(nav, detailed, shadows);
+            int awaitingImpact = detailed ? PrepareVolley(running) : -1;
+            fortifications.Refresh(nav, detailed, shadows, awaitingImpact);
             foreach (var street in streets) street.Refresh(nav);
             if (detailed && Actors == null) CreateResidents();
             if (people && people.gameObject.activeSelf != detailed) people.gameObject.SetActive(detailed);
@@ -213,6 +218,8 @@ namespace Orbis.Flat
             worksite?.SetVisible(detailed);
             if (!detailed) return;
             worksite.Draw(nav);
+            DrawVolley(nav, shadows);
+            int atBreach = DrawBreachOpponents(nav, running, shadows);
             int atParapet = DrawWallOpponents(nav, running, shadows);
             for (int i = 0; i < Actors.Length; i++)
             {
@@ -236,14 +243,15 @@ namespace Orbis.Flat
                     actor.transform.rotation *= Quaternion.Euler(0, Mathf.Atan2(person.Facing.x, person.Facing.y) * Mathf.Rad2Deg, 0);
                 bool contact = person.WallFighting && person.WallSide == Town.WallContactSide &&
                     (uint)person.WallSlot < TownWallWalk.SlotsPerSide && (atParapet & 1 << person.WallSlot) != 0;
-                if (contact) actor.SetWallPose(false, person.WallStrikePhase);
-                else actor.SetMotion(running && person.Walking ? 1f : 0f, running && person.Working);
+                bool breach = person.BreachFighting && (uint)person.BreachPost < TownBreachApproach.Slots && (atBreach & 1 << person.BreachPost) != 0;
+                if (!breach && !contact) actor.SetMotion(running && person.Walking ? 1f : 0f, running && person.Working);
                 var radial = GeographicUp(location);
                 actor.SetMapFooting(raised || nav.IsAtlas ? radial : Vector3.zero, nav.IsAtlas ? frameNorth : Vector3.zero);
                 if (raised && nav.TryTownSurface(location, out var ground, out var survey))
                     shadows.DrawResident(ref residentShadows[i], actor, radial, TownBuildingShadows.TerrainPlane(actor.transform, ground, survey * Vector3.up, Site.Scale));
                 else if (!raised) shadows.DrawResident(ref residentShadows[i], actor, radial);
             }
+            FinishCombatFrame(camera);
         }
 
         static void Show(GameObject obj, bool visible)

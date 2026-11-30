@@ -48,7 +48,8 @@ namespace Orbis.Flat
 
         int DrawWallOpponents(FlatScrollNavigator nav, bool running, TownBuildingShadows shadows)
         {
-            if (!Town.WallContactActive) { ReleaseWallOpponents(); return 0; }
+            if (!Town.WallContactActive || !Town.WallHasAssaultInfantry || Town.ActiveBreachSection >= 0)
+            { ReleaseWallOpponents(); return 0; }
             int side = Town.WallContactSide;
             string family = (Town.WallDrillActive ? Site.Family : Town.WallEnemyFamily) ?? "Neutral";
             float seconds = Town.WallContactSeconds;
@@ -59,6 +60,7 @@ namespace Orbis.Flat
             {
                 int slot = person.WallSlot;
                 if (person.GuardRole != TownGuardRole.Infantry || person.WallSide != side || (uint)slot >= TownWallWalk.SlotsPerSide) continue;
+                if ((Town.WallBreachMask & 1u << TownWallWalk.PostSection(side, slot)) != 0) continue;
                 int bit = 1 << slot;
                 if ((used & bit) != 0) continue;
                 used |= bit;
@@ -114,6 +116,7 @@ namespace Orbis.Flat
             Show(pair.Actor.gameObject, age >= 0);
             Show(pair.Ladder, age >= 0);
             if (age < 0) return false;
+            TownHanDuel.Warm();
 
             var baseWorld = baseGround + baseFrame * Vector3.up * (.025f * Site.Scale);
             var rail = top - baseWorld;
@@ -155,7 +158,7 @@ namespace Orbis.Flat
                 SetFooting(actor.transform, baseWorld + rail * along + Vector3.Lerp(approachOffset, standingOffset, crest), orientation);
                 actor.transform.localScale = Vector3.one * rungScale;
                 if (!atLip) actor.SetWallPose(true, climb);
-                else if (defender.WallFighting) actor.SetWallPose(false, defender.WallStrikePhase + .5f);
+                else if (defender.WallFighting) DrawCombatPair(defender, actor, slot, chart, section.Inward);
                 else actor.SetMotion(0, false);
             }
             var footing = Site.Offset(chart);

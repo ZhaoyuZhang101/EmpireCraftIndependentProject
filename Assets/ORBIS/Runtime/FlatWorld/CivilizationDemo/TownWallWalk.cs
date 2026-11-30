@@ -65,9 +65,9 @@ namespace Orbis.Flat
                 (side == 1 ? Hand(slot) > 0 : Hand(slot) < 0);
             int entry = bridge ? (slot ^ 1) : slot;
             int section = StairSection(side, entry), destination = PostSection(side, slot);
-            if (town.FortificationSectionTier(section) == 0 || town.FortificationSectionTier(destination) == 0 ||
-                town.FortificationSectionTier(StairSection(side, slot)) == 0 ||
+            if (!Standing(section) || !Standing(destination) || !Standing(StairSection(side, slot)) ||
                 bridge && !town.GateBuilt(side)) return false;
+            bool Standing(int i) => town.FortificationSectionTier(i) > 0 && town.WallDamageStage(i) < 3;
             float height = DeckHeight(village);
             var stair = Stair(village, side, entry);
             int hand = Hand(entry);

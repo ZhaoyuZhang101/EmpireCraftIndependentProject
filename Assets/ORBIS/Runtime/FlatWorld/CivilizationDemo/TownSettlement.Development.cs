@@ -49,6 +49,8 @@ namespace Orbis.Flat
             double from = DevelopmentDay;
             DevelopmentDay = day;
             if (Site?.City?.World is EmpireCraft.Core.EmpireWorld world && watchMonth != world.Month) PublishWallWatch();
+            else if (CompletedFortificationTier > 0 && frontStampAtRead != EmpireCraft.Core.FrontSystem.TerritoryStamp)
+                ReadWallDamage();
             if (workRate <= 0 || double.IsNaN(from) || day <= from || Site == null) return;
             AdvanceBackgroundFields(from, day);
             if (Current == null && (FortificationsStarted && CompletedFortificationTier == FortificationTargetTier ||
