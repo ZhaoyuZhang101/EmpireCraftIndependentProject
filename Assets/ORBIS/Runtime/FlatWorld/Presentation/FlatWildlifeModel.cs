@@ -9,12 +9,13 @@ namespace Orbis.Flat
     internal sealed partial class FlatWildlifeModel : IDisposable
     {
         static readonly int PoseId=Shader.PropertyToID("_FaunaPose"), GeoId=Shader.PropertyToID("_FaunaGeo"),
-            SunId=Shader.PropertyToID("_FaunaLocalSun"), TrailId=Shader.PropertyToID("_FaunaTrail"), AtlasId=Shader.PropertyToID("_FaunaBones");
+            HeadingId=Shader.PropertyToID("_FaunaHeading"), TrailId=Shader.PropertyToID("_FaunaTrail"), AtlasId=Shader.PropertyToID("_FaunaBones");
         readonly Shape[] shapes=new Shape[5];
         readonly Transform root;
         readonly Shader shader;
         readonly MaterialPropertyBlock block=new MaterialPropertyBlock();
-        Material surface;
+        FlatScrollNavigator navigator;
+        FlatSkyRenderer.ModelFrame lightFrame;
         internal int Count { get; private set; }
         internal bool Supported => shader && shader.isSupported;
 
@@ -89,9 +90,9 @@ namespace Orbis.Flat
             root.SetParent(parent,false);
         }
 
-        internal void Begin(Material source)
+        internal void Begin(FlatScrollNavigator navigation)
         {
-            Count=0; surface=source;
+            Count=0; navigator=navigation;
             for(int j=1;j<shapes.Length;j++) if(shapes[j]!=null) shapes[j].Used=0;
         }
 
@@ -106,13 +107,18 @@ namespace Orbis.Flat
         }
 
         internal void Show(WildlifeActor actor,Vector3 ground,Quaternion rotation,float scale,
-            Vector2 uv,Vector3 localSun,byte storm,float variant,float wetness)
+            Vector2 uv,Vector2 heading,byte storm,float variant,float wetness)
         {
             int id=(int)actor.Species;
             if(id<=0 || id>=shapes.Length) return;
             Shape shape=shapes[id] ?? (shapes[id]=new Shape(actor.Species,shader));
             int index=shape.Used++;
-            if(index==0) FlatSkyRenderer.CopySurfaceLighting(surface,shape.Material);
+            if(index==0)
+            {
+                if(Count==0) lightFrame=new FlatSkyRenderer.ModelFrame(navigator.LocalFrame.Up,navigator.Morph,navigator.DisplaySpin);
+                FlatSkyRenderer.CopySurfaceLighting(navigator.SurfaceMaterial,shape.Material);
+                lightFrame.Apply(shape.Material);
+            }
             if(index==shape.Pool.Count)
             {
                 var go=new GameObject(actor.Species+" · 地表个体");
@@ -145,7 +151,7 @@ namespace Orbis.Flat
             instance.FromPrevious=Mathf.SmoothStep(0,1,Mathf.Clamp01(elapsed/.19f));
             block.SetVector(PoseId,new Vector4(instance.Current,instance.Next,instance.Blend,instance.Previous));
             block.SetVector(GeoId,new Vector4(uv.x,uv.y,variant,instance.FromPrevious));
-            block.SetVector(SunId,new Vector4(localSun.x,localSun.y,localSun.z,0));
+            block.SetVector(HeadingId,new Vector4(heading.x,heading.y,0,0));
             bool flying=actor.Species==WildlifeSpecies.Bird||actor.Species==WildlifeSpecies.Butterfly;
             float trailSpeed=flying&&storm!=FlatWildlifePresenter.StormModeCalm?0:actor.MoveSpeed;
             block.SetVector(TrailId,new Vector4(clock,trailSpeed,wetness,shape.Art.Length));

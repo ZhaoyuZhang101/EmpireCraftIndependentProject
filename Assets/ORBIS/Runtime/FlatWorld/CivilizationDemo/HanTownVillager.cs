@@ -36,7 +36,7 @@ namespace Orbis.Flat
             root.AddComponent<MeshFilter>().sharedMesh = assets.Mesh;
             actor.body.sharedMaterial = assets.Material;
             actor.body.shadowCastingMode = ShadowCastingMode.On;
-            actor.body.receiveShadows = false;
+            actor.body.receiveShadows = true;
             actor.body.lightProbeUsage = LightProbeUsage.Off;
             actor.body.reflectionProbeUsage = ReflectionProbeUsage.Off;
             actor.properties = new MaterialPropertyBlock();

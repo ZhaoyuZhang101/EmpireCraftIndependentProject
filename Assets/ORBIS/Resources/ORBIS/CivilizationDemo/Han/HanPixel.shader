@@ -25,36 +25,10 @@ Shader "ORBIS/Civilization/Han RT Pixel"
         Tags { "Queue"="Geometry" "RenderType"="Opaque" "DisableBatching"="True" }
         CGINCLUDE
         #include "UnityCG.cginc"
-        #include "../../FlatWorld/FlatSurfaceField.cginc"
-        #include "../../FlatWorld/FlatSkyComposite.cginc"
-
-        float4x4 _TownWorldToPlanet;
-        float4 _TownChartCenter;
-        float3 _LocalNorth;
-
-        half3 TownMapIrradiance(out half day)
-        {
-            day = 1;
-            if (dot(_TownChartCenter.xyz, _TownChartCenter.xyz) < .5) return 1;
-            float3 planetPoint = mul((float3x3)_TownWorldToPlanet, unity_ObjectToWorld._m03_m13_m23);
-            float altitude = dot(planetPoint, _TownChartCenter.xyz);
-            float relief = altitude - 1 - _ScrollRelief.y * _ScrollRelief.w;
-            // Undo FlatReliefPosition and the local stereographic chart at the object's footing.
-            float3 tangent = (planetPoint - _TownChartCenter.xyz * altitude) * (1 - relief / .18)
-                           - _LocalNorth * (relief * _ScrollRelief.z);
-            float q = .25 * dot(tangent, tangent);
-            float3 chartRadial = (_TownChartCenter.xyz * (1 - q) + tangent) / (1 + q);
-            float3 radial = normalize(lerp(planetPoint, chartRadial, _TownChartCenter.w));
-            float2 uv = OrbisGeographicUV(radial);
-            radial = FlatRadial(uv);
-            day = FlatDayWeight(radial);
-            half3 irradiance = FlatDayLight(radial, uv);
-            irradiance *= 1 - .52h * day * FlatCloudShadowOpacity(uv, normalize(_FlatSun + float3(0, 1e-7, 0)), _FlatCloudShadows * _SkyReady);
-            #ifdef UNITY_COLORSPACE_GAMMA
-                irradiance = GammaToLinearSpace(irradiance);
-            #endif
-            return irradiance;
-        }
+        #include "../TownModelLighting.cginc"
+        #ifdef UNITY_PASS_FORWARDBASE
+            #include "AutoLight.cginc"
+        #endif
 
         sampler2D _HanAtlas, _HanPalette;
         float4 _HanAtlas_TexelSize, _HanPalette_TexelSize;
@@ -74,13 +48,17 @@ Shader "ORBIS/Civilization/Han RT Pixel"
         struct HanVaryings
         {
             float4 pos : SV_POSITION;
-            float3 viewNormal : TEXCOORD0;
+            float4 worldNormalAndUp : TEXCOORD0;
             nointerpolation float4 part : TEXCOORD1;
             float4 fabric : TEXCOORD2;
             nointerpolation float4 look : TEXCOORD3;
-            float2 pixelAndVisibility : TEXCOORD4;
-            nointerpolation half3 irradiance : TEXCOORD5;
-            nointerpolation half3 key : TEXCOORD6;
+            float4 pixelAndEye : TEXCOORD4;
+            nointerpolation half4 irradianceAndDirect : TEXCOORD5;
+            nointerpolation half4 localKeyAndWarmth : TEXCOORD6;
+            nointerpolation half3 worldKey : TEXCOORD7;
+            #ifdef UNITY_PASS_FORWARDBASE
+                SHADOW_COORDS(8)
+            #endif
         };
 
         void sampleRows(float handle, float frame, out float4 x, out float4 y, out float4 z)
@@ -135,14 +113,22 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             applyPose(v, UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanPose));
             o.part = v.part;
             o.fabric = v.fabric;
-            float3 view = UnityObjectToViewPos(v.vertex);
-            float3 n = mul((float3x3)UNITY_MATRIX_V, UnityObjectToWorldNormal(v.normal));
-            o.viewNormal = float3(n.x, -n.y, -n.z); // original renderer basis: right, down, forward
+            float3 worldKey, worldUp;
+            FlatModelLight light = TownModelLight(worldKey, worldUp);
+            o.worldKey = worldKey;
+            o.irradianceAndDirect = half4(light.irradiance, light.direct);
+            o.localKeyAndWarmth = half4(light.key, light.warmth);
+            float3 worldNormal = UnityObjectToWorldNormal(v.normal);
+            o.worldNormalAndUp = float4(worldNormal, dot(worldNormal, worldUp));
+            float3 worldPosition = mul(unity_ObjectToWorld, v.vertex).xyz;
+            float3 view = UnityWorldToViewPos(worldPosition);
             float block = pixelBlock(-view.z);
+            o.pixelAndEye = float4(block, lerp(UnityWorldSpaceViewDir(worldPosition), UNITY_MATRIX_V[2].xyz, unity_OrthoParams.w));
             o.pos = UnityObjectToClipPos(v.vertex);
             snapToCharacterGrid(o.pos, block);
             if (outline)
             {
+                float3 n = mul((float3x3)UNITY_MATRIX_V, worldNormal);
                 float2 direction = n.xy * rsqrt(max(dot(n.xy, n.xy), .0001));
                 float width = clamp(block * .70, .44, 3.0);
                 o.pos.xy += direction * width * (2.0 / _ScreenParams.xy) * o.pos.w;
@@ -151,12 +137,9 @@ Shader "ORBIS/Civilization/Han RT Pixel"
                 float4 behind = mul(UNITY_MATRIX_P, float4(view - float3(0, 0, .035 * modelUnit), 1));
                 o.pos.z = behind.z / behind.w * o.pos.w;
             }
-            o.pixelAndVisibility = float2(block, visiblePart(v.part.w, o.look.w));
-            half day;
-            o.irradiance = TownMapIrradiance(day);
-            float3 keyWorld = lerp(UnityObjectToWorldDir(float3(0, 1, 0)), _WorldSpaceLightPos0.xyz, day);
-            float3 keyView = mul((float3x3)UNITY_MATRIX_V, keyWorld);
-            o.key = normalize(float3(keyView.x, -keyView.y, -keyView.z) + float3(0, -.0001, 0));
+            #ifdef UNITY_PASS_FORWARDBASE
+                TRANSFER_SHADOW(o);
+            #endif
             return o;
         }
         HanVaryings vertBody(HanVertex v) { return hanVertex(v, false); }
@@ -193,34 +176,56 @@ Shader "ORBIS/Civilization/Han RT Pixel"
                 && p.y > .061 && p.y < .084) return 20;
             return skin;
         }
+        FlatModelLight pixelLight(HanVaryings i)
+        {
+            FlatModelLight light;
+            light.irradiance = i.irradianceAndDirect.rgb;
+            light.direct = i.irradianceAndDirect.w;
+            light.key = i.localKeyAndWarmth.xyz;
+            light.warmth = i.localKeyAndWarmth.w;
+            return light;
+        }
+        #ifdef UNITY_PASS_FORWARDBASE
         float4 fragBody(HanVaryings i, bool front : SV_IsFrontFace) : SV_Target
         {
-            clip(i.pixelAndVisibility.y);
-            float block = i.pixelAndVisibility.x;
+            clip(visiblePart(i.part.w, i.look.w));
+            float block = i.pixelAndEye.x;
             float2 delta = (floor(i.pos.xy / block) + .5) * block - i.pos.xy;
-            float3 n = normalize(i.viewNormal + ddx(i.viewNormal) * delta.x + ddy(i.viewNormal) * delta.y);
+            // Resample the posed normal and its up projection at the same character pixel.
+            float4 n = i.worldNormalAndUp + ddx(i.worldNormalAndUp) * delta.x + ddy(i.worldNormalAndUp) * delta.y;
+            n *= (front ? 1 : -1) * rsqrt(max(dot(n.xyz, n.xyz), 1e-8));
             float3 p = i.fabric.xyz + ddx(i.fabric.xyz) * delta.x + ddy(i.fabric.xyz) * delta.y;
             float row = remapPigment(front ? i.part.y : i.part.z, i.look);
             float bias = front ? 0 : -.25;
-            if (!front) n = -n;
             if (i.part.w == 1 && frac(p.z / .05 + atan2(p.x, p.y) * (.9 / 6.2831853)) < .3) row = 9;
             if (i.part.w == 2 && p.z > i.fabric.w) row = 7;
             if (i.part.w == 3) row = facePigment(p, i.look.x, i.look.y);
-            float3 key = i.key;
-            float lighting = dot(n, key) + bias;
+            FlatModelLight light = pixelLight(i);
+            half lightCosine = dot(n.xyz, i.worldKey);
+            half shadow = SHADOW_ATTENUATION(i);
+            half3 indirect, direct;
+            FlatModelDiffuseParts(light, n.w, lightCosine, indirect, direct);
+            // The sky-facing side retains a low pigment step even when the key is fully occluded.
+            float skyTone = -.16 + .18 * n.w;
+            float lighting = lerp(skyTone, lightCosine, saturate(light.direct * shadow)) + bias;
             float tone = step(-.22, lighting) + step(.18, lighting) + step(.64, lighting);
-            if (tone < 2 && dot(n, normalize(float3(.8, -.2, .55))) > .55) tone += 1;
             float4 pigment = palette(row, tone);
-            float3 rgb = pigment.rgb;
-            if (pigment.a > .5 && dot(n, normalize(key - float3(0, 0, 1))) > .93)
-                rgb = saturate(rgb + 60.0 / 255.0);
-            return float4(GammaToLinearSpace(rgb) * i.irradiance, 1);
+            half3 albedo = GammaToLinearSpace(pigment.rgb);
+            half3 litPigment = albedo;
+            float3 halfway = i.worldKey + normalize(i.pixelAndEye.yzw);
+            float gloss = dot(n.xyz, halfway) * rsqrt(max(dot(halfway, halfway), 1e-8));
+            if (pigment.a > .5 && lightCosine > 0 && gloss > .93)
+                litPigment = GammaToLinearSpace(saturate(pigment.rgb + 60.0 / 255.0));
+            return float4(albedo * indirect + litPigment * direct * shadow, 1);
         }
+        #endif
         float4 fragInk(HanVaryings i) : SV_Target
         {
-            clip(i.pixelAndVisibility.y);
+            clip(visiblePart(i.part.w, i.look.w));
             float3 rgb = palette(remapPigment(i.part.y, i.look), 0).rgb * (.62 * .7);
-            return float4(GammaToLinearSpace(rgb) * i.irradiance, 1);
+            half3 indirect, direct;
+            FlatModelDiffuseParts(pixelLight(i), 0, 0, indirect, direct);
+            return float4(GammaToLinearSpace(rgb) * indirect, 1);
         }
         ENDCG
 
@@ -233,6 +238,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             #pragma target 3.5
             #pragma vertex vertBody
             #pragma fragment fragBody
+            #pragma multi_compile_fwdbase nolightmap nodirlightmap nodynlightmap novertexlight
             #pragma multi_compile_instancing
             ENDCG
         }

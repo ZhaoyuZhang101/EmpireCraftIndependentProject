@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using Orbis.Planet;
 namespace Orbis.Flat
 {
     /// <summary>Low-frequency visual weather shared by globe and local map.</summary>
@@ -10,6 +11,28 @@ namespace Orbis.Flat
         static readonly int[] surfaceLightFloats=Array.ConvertAll(new[] { "_FlatDayNight","_FlatNightAdaptation",
             "_FlatCloudShadows","_SkyReady","_SkyClock","_FlatAtmosphere" },Shader.PropertyToID);
         static readonly int surfaceSkyTexture=Shader.PropertyToID("_SkyTex");
+        static readonly int chartCenterId=Shader.PropertyToID("_TownChartCenter");
+        static readonly int worldToPlanetId=Shader.PropertyToID("_TownWorldToPlanet");
+
+        internal readonly struct ModelFrame
+        {
+            readonly Vector4 center;
+            internal readonly Matrix4x4 WorldToPlanet;
+            internal bool IsAtlas => center.w < 0;
+
+            internal ModelFrame(PlanetVector up, float morph, float spin)
+            {
+                center = new Vector4((float)up.X, (float)up.Y, (float)up.Z, morph);
+                var inverseSpin = Quaternion.AngleAxis(-spin * Mathf.Rad2Deg, Vector3.up);
+                WorldToPlanet = Matrix4x4.Scale(new Vector3(1, 1, -1)) * Matrix4x4.Rotate(inverseSpin);
+            }
+
+            internal void Apply(Material target)
+            {
+                target.SetVector(chartCenterId, center);
+                target.SetMatrix(worldToPlanetId, WorldToPlanet);
+            }
+        }
 
         // Map objects consume the camera's published sky, including the same cloud column and moon ephemeris.
         internal static void CopySurfaceLighting(Material source,Material target)

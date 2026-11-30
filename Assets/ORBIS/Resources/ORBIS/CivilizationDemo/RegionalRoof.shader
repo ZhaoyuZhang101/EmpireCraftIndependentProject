@@ -33,8 +33,7 @@ Shader "ORBIS/CivilizationDemo/RegionalRoof"
             #pragma fragment frag
             #pragma multi_compile_instancing
             #include "UnityCG.cginc"
-            #include "../FlatWorld/FlatSurfaceField.cginc"
-            #include "../FlatWorld/FlatSkyComposite.cginc"
+            #include "TownModelLighting.cginc"
             #include "TownLodDither.cginc"
 
             sampler2D _RoofAtlas;
@@ -55,8 +54,10 @@ Shader "ORBIS/CivilizationDemo/RegionalRoof"
                 float4 pos : SV_POSITION;
                 float2 plan : TEXCOORD0;
                 half3 irradiance : TEXCOORD1;
-                half4 keyDay : TEXCOORD2;
+                half4 keyDirect : TEXCOORD2;
                 float4 tileShadeFraction : TEXCOORD3;
+                half4 upElevation : TEXCOORD5;
+                half warmth : TEXCOORD6;
                 float3 sunRay : TEXCOORD4; // XY is in tile units, Z is in encoded height units.
             };
             Out vert(In v)
@@ -65,20 +66,19 @@ Shader "ORBIS/CivilizationDemo/RegionalRoof"
                 Out o;
                 float4 footing = UNITY_ACCESS_INSTANCED_PROP(Roof, _RoofRadial);
                 float3 radial = footing.xyz;
-                float2 geo = OrbisFastWeatherUV(radial);
-                float3 sun = normalize(_FlatSun + float3(0, 1e-7, 0));
-                float3 key = normalize(lerp(float3(.4, .82, .4), FlatGeographicLight(geo, sun).xzy, _FlatDayNight));
-                half day = FlatDayWeight(radial);
-                half cloud = FlatCloudShadowOpacity(geo, sun, _FlatCloudShadows * _SkyReady);
-                half3 sky = FlatDayLight(radial, geo) * (1 - .52h * day * cloud);
-                #ifdef UNITY_COLORSPACE_GAMMA
-                sky = GammaToLinearSpace(sky);
-                #endif
-                o.irradiance = sky;
-                o.keyDay = half4(key, day);
-                half shade = .37h * smoothstep(.012, .23, key.y) * (1 - .84h * cloud);
+                float2 geo = OrbisGeographicUV(radial);
+                float4 sunShadow;
+                FlatModelLight light = FlatModelLighting(radial, geo, sunShadow);
+                float3x3 frame = TownWorldFrame(radial, geo);
+                o.keyDirect = half4(TownObjectRay(mul(light.key, frame)), light.direct);
+                o.upElevation = half4(TownObjectRay(frame[1]), light.key.y);
+                o.irradiance = light.irradiance;
+                o.warmth = light.warmth;
+
+                float3 ray = TownObjectRay(mul(sunShadow.xyz, frame));
+                half shade = .37h * sunShadow.w * smoothstep(0, .12, ray.y);
                 float maxHeight = footing.w;
-                o.sunRay.xy = shade > 0 ? key.xz * (maxHeight / TileMetres) / max(.27, key.y) : 0;
+                o.sunRay.xy = shade > 0 ? ray.xz * (maxHeight / TileMetres) / max(.27, ray.y) : 0;
                 o.sunRay.z = maxHeight / HeightMetres;
                 float2 corner = v.vertex.xz / TileMetres + .5;
                 o.tileShadeFraction = float4(v.uv - .25 * corner, shade, UNITY_ACCESS_INSTANCED_PROP(Roof, _RegionalModelFraction));
@@ -139,10 +139,14 @@ Shader "ORBIS/CivilizationDemo/RegionalRoof"
                     float2 uv = AtlasUV(i.plan, tile, inset);
                     roof = tex2Dlod(_RoofAtlas, float4(uv, 0, lod));
                     half3 normal = normalize(tex2Dlod(_RoofAtlas, float4(uv + float2(0, .5), 0, lod)).rgb * 2 - 1);
-                    half day = i.keyDay.w, up = saturate(.5h + .5h * normal.y);
-                    half ambient = lerp(.55h + .29h * up, .27h + .15h * up, day);
-                    half direct = .61h * day * saturate(dot(normal, i.keyDay.xyz));
-                    roof.rgb = GammaToLinearSpace(roof.rgb) * i.irradiance * (ambient + direct);
+                    FlatModelLight light;
+                    light.irradiance = i.irradiance;
+                    light.key = half3(0, i.upElevation.w, 0);
+                    light.direct = i.keyDirect.w;
+                    light.warmth = i.warmth;
+                    half3 indirect, direct;
+                    FlatModelDiffuseParts(light, dot(normal, i.upElevation.xyz), dot(normal, i.keyDirect.xyz), indirect, direct);
+                    roof.rgb = GammaToLinearSpace(roof.rgb) * (indirect + direct);
                 }
                 half shadow = 0;
                 if (i.tileShadeFraction.z > 0 && roof.a < 1)

@@ -68,7 +68,6 @@ namespace Orbis.Flat
             sunlight.type = LightType.Directional; sunlight.shadows = LightShadows.Soft;
             sunlight.shadowBias = .012f; sunlight.shadowNormalBias = .02f;
             sunlight.cullingMask = 1 << ObjectLayer; sunlight.renderMode = LightRenderMode.ForcePixel;
-            sunlight.color = new Color(1f, .95f, .84f); sunlight.intensity = 1.12f;
             sunlight.enabled = false;
             catalog.Refresh();
             PublishCatalog();
@@ -355,17 +354,10 @@ namespace Orbis.Flat
             SetDetail(overTown && nav.PixelsPerTile >= detailLimit * (detailed == null ? 1 : .91f) ? views[focus.Key] : null);
             if (RegionVisible && focus != null) nav.SetTownFootprint(focus.Location, focus.Scale, TownDemoView.GroundLayout(focus.Village));
             else nav.SetTownFootprint(default, 0);
-            TownArchitecture.BindMapLighting(nav.SurfaceMaterial, center);
+            Vector3 shadowDirection = TownArchitecture.BindMapLighting(nav, center);
             buildingShadows.Bind(nav.SurfaceMaterial);
-            sunlight.enabled = views.Count > 0;
-            var direction = Quaternion.AngleAxis(nav.DisplaySpin * Mathf.Rad2Deg, Vector3.up) * new Vector3(sun.x, sun.y, -sun.z);
-            if (nav.SurfaceMaterial.GetFloat("_FlatDayNight") < .5f)
-            {
-                var frame = nav.LocalFrame;
-                var noon = frame.Up * .82 + frame.North * .4 + frame.East * .40;
-                direction = Quaternion.AngleAxis(nav.DisplaySpin * Mathf.Rad2Deg, Vector3.up) * new Vector3((float)noon.X, (float)noon.Y, -(float)noon.Z);
-            }
-            if (direction.sqrMagnitude > 0) sunlight.transform.rotation = Quaternion.LookRotation(-direction);
+            sunlight.enabled = views.Count > 0 && shadowDirection.sqrMagnitude > 1e-8f;
+            if (sunlight.enabled) sunlight.transform.rotation = Quaternion.LookRotation(-shadowDirection);
             if (advancing) elapsed += dt * rate;
             foreach (var site in visible)
             {

@@ -158,8 +158,8 @@ namespace Orbis.Flat
                 Show(plot.Scaffold, detailed && i == Town.Completed);
                 if (lot.Progress != plot.LastProgress)
                 {
-                    TownArchitecture.SetBuildProgress(plot.Compact, lot.Progress);
-                    TownArchitecture.SetBuildProgress(plot.Detailed, lot.Progress);
+                    TownArchitecture.SetBuildProgress(plot.Compact, lot.Progress, plot.Radial);
+                    TownArchitecture.SetBuildProgress(plot.Detailed, lot.Progress, plot.Radial);
                     plot.LastProgress = lot.Progress;
                 }
                 shadows.Draw(ref plot.BuildingShadow, detailed ? plot.Detailed : plot.Compact, plot.Radial, lot.Progress, blend);

@@ -20,22 +20,21 @@ Shader "ORBIS/FlatWorld/WildlifeModels"
         [PerRendererData] _FaunaPose ("Current frames, interpolation, previous frame", Vector) = (0,1,0,0)
         [PerRendererData] _FaunaGeo ("Geographic UV, coat variation, transition", Vector) = (.5,.5,.5,1)
         [PerRendererData] _FaunaTrail ("Simulation time, speed, wetness, length", Vector) = (0,0,0,1)
-        [PerRendererData] _FaunaLocalSun ("Sun in animal space", Vector) = (.4,.82,.4,0)
+        [PerRendererData] _FaunaHeading ("Forward heading, east and north", Vector) = (0,1,0,0)
     }
     SubShader
     {
         Tags { "RenderType"="Opaque" "Queue"="Geometry+12" }
         CGINCLUDE
         #include "UnityCG.cginc"
-        #include "FlatSurfaceField.cginc"
-        #include "FlatSkyComposite.cginc"
+        #include "FlatModelLighting.cginc"
         sampler2D _FaunaBones;
         float4 _FaunaBones_TexelSize;
         float _FaunaSpecies;
         UNITY_INSTANCING_BUFFER_START(Fauna)
             UNITY_DEFINE_INSTANCED_PROP(float4, _FaunaPose)
             UNITY_DEFINE_INSTANCED_PROP(float4, _FaunaGeo)
-            UNITY_DEFINE_INSTANCED_PROP(float4, _FaunaLocalSun)
+            UNITY_DEFINE_INSTANCED_PROP(float4, _FaunaHeading)
             UNITY_DEFINE_INSTANCED_PROP(float4, _FaunaTrail)
         UNITY_INSTANCING_BUFFER_END(Fauna)
         struct AnimalVertex
@@ -80,7 +79,7 @@ Shader "ORBIS/FlatWorld/WildlifeModels"
             #pragma instancing_options assumeuniformscaling
             #pragma multi_compile_fwdbase nolightmap nodirlightmap nodynlightmap novertexlight
             #include "AutoLight.cginc"
-            struct Body { float4 pos:SV_POSITION; half3 diffuse:COLOR0; half2 shade:TEXCOORD0; SHADOW_COORDS(1) };
+            struct Body { float4 pos:SV_POSITION; half3 indirect:COLOR0; half3 direct:TEXCOORD0; SHADOW_COORDS(1) };
             Body vertexBody(AnimalVertex v)
             {
                 UNITY_SETUP_INSTANCE_ID(v);
@@ -89,12 +88,11 @@ Shader "ORBIS/FlatWorld/WildlifeModels"
                 float4 geo=UNITY_ACCESS_INSTANCED_PROP(Fauna,_FaunaGeo);
                 Skin(v,geo);
                 o.pos=UnityObjectToClipPos(v.vertex);
-                float3 radial=FlatRadial(geo.xy),sun=normalize(_FlatSun+float3(0,1e-7,0));
-                half day=FlatDayWeight(radial);
-                half3 sky=FlatDayLight(radial,geo.xy)*(1-.52h*day*FlatCloudShadowOpacity(geo.xy,sun,_FlatCloudShadows*_SkyReady));
-                #ifdef UNITY_COLORSPACE_GAMMA
-                    sky=GammaToLinearSpace(sky);
-                #endif
+                float3 radial=FlatRadial(geo.xy);
+                FlatModelLight light=FlatModelLighting(radial,geo.xy);
+                float2 heading=UNITY_ACCESS_INSTANCED_PROP(Fauna,_FaunaHeading).xy;
+                float3x3 frame=FlatModelObjectFrame(radial,geo.xy,heading);
+                float3 key=mul(light.key,frame);
                 half3 pigment=v.color.rgb;
                 if(_FaunaSpecies>3.5 && v.part.x>=12 && v.part.x<=13 && geo.z>.58)
                 {
@@ -103,15 +101,14 @@ Shader "ORBIS/FlatWorld/WildlifeModels"
                 }
                 half warm=geo.z-.5h;
                 pigment*=1+warm*half3(.14h,.055h,-.085h);
-                o.diffuse=GammaToLinearSpace(saturate(pigment))*sky;
-                float3 key=normalize(lerp(float3(-.42,.83,.36),UNITY_ACCESS_INSTANCED_PROP(Fauna,_FaunaLocalSun).xyz,_FlatDayNight)+float3(0,1e-7,0));
-                half up=saturate(.5+.5*v.normal.y);
-                o.shade.x=lerp(.56h+.29h*up,.27h+.17h*up,day);
-                o.shade.y=.63h*saturate(dot(v.normal,key))*day;
+                pigment=GammaToLinearSpace(saturate(pigment));
+                FlatModelDiffuseParts(light,dot(v.normal,frame[1]),dot(v.normal,key),o.indirect,o.direct);
+                o.indirect*=pigment;
+                o.direct*=pigment;
                 TRANSFER_SHADOW(o);
                 return o;
             }
-            half4 fragBody(Body i):SV_Target { return half4(i.diffuse*(i.shade.x+i.shade.y*SHADOW_ATTENUATION(i)),1); }
+            half4 fragBody(Body i):SV_Target { return half4(i.indirect+i.direct*SHADOW_ATTENUATION(i),1); }
             ENDCG
         }
 
@@ -148,19 +145,21 @@ Shader "ORBIS/FlatWorld/WildlifeModels"
                     o.uvOpacity=half4(v.part.yz,(1-age)*amount,1);
                     half3 art=_FaunaSpecies<2.5?lerp(half3(.65,.58,.43),half3(.37,.35,.27),trail.z):
                              _FaunaSpecies>3.5?half3(.81,.73,.45):half3(.71,.74,.69);
-                    o.pigment=FlatColor(art)*FlatDayLight(FlatRadial(geo.xy),geo.xy);
-                    #ifdef UNITY_COLORSPACE_GAMMA
-                        o.pigment=GammaToLinearSpace(o.pigment);
-                    #endif
+                    FlatModelLight light=FlatModelLighting(FlatRadial(geo.xy),geo.xy);
+                    o.pigment=GammaToLinearSpace(art)*light.irradiance;
                     return o;
                 }
-                float3 sun=UNITY_ACCESS_INSTANCED_PROP(Fauna,_FaunaLocalSun).xyz;
+                float3 radial=FlatRadial(geo.xy);
+                float4 cast=FlatModelSunShadow(radial,geo.xy);
+                float2 heading=UNITY_ACCESS_INSTANCED_PROP(Fauna,_FaunaHeading).xy;
+                float3 key=mul(cast.xyz,FlatModelObjectFrame(radial,geo.xy,heading));
+                cast.w*=smoothstep(0,.12,key.y);
                 float4 pose=UNITY_ACCESS_INSTANCED_PROP(Fauna,_FaunaPose);
                 float rise=max(0,BlendedRow(0,1,pose,geo.w).w);
-                float2 shift=-sun.xz/max(.4,sun.y)*min(.25,rise+.12*abs(v.vertex.z));
-                v.vertex.xz=v.vertex.xz*(1+rise*.27)+shift;
+                float2 shift=-key.xz/max(.4,key.y)*min(.25,rise+.12*abs(v.vertex.z));
+                v.vertex.xz=v.vertex.xz*(1+rise*.27)+shift*cast.w;
                 o.pos=UnityObjectToClipPos(v.vertex);
-                o.uvOpacity=half4(v.part.yz,lerp(.045,.31,FlatDayWeight(FlatRadial(geo.xy)))/(1+rise*1.3),0);
+                o.uvOpacity=half4(v.part.yz,lerp(.045,.31,cast.w)/(1+rise*1.3),0);
                 o.pigment=half3(.003h,.004h,.005h);
                 return o;
             }

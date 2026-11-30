@@ -17,6 +17,7 @@ Shader "ORBIS/CivilizationDemo/TownArchitecture"
         [HideInInspector] _SkyTex ("Geographic cloud column", 2D) = "black" {}
         [PerRendererData] _BuildProgress ("Construction progress", Range(0, 1)) = 1
         [PerRendererData] _RegionalModelFraction ("Compact mesh fraction", Float) = 1
+        [PerRendererData] _RoofRadial ("Surveyed lot footing", Vector) = (0,0,0,0)
     }
     SubShader
     {
@@ -32,42 +33,13 @@ Shader "ORBIS/CivilizationDemo/TownArchitecture"
             #pragma multi_compile_instancing
             #include "UnityCG.cginc"
             #include "TownLodDither.cginc"
-            #include "Lighting.cginc"
             #include "AutoLight.cginc"
-            #include "../FlatWorld/FlatSurfaceField.cginc"
-            #include "../FlatWorld/FlatSkyComposite.cginc"
-
-            float4x4 _TownWorldToPlanet;
-            float4 _TownChartCenter;
-            float3 _LocalNorth;
-
-            half3 TownMapIrradiance(out half day)
-            {
-                day = 1;
-                if (dot(_TownChartCenter.xyz, _TownChartCenter.xyz) < .5) return 1;
-                float3 planetPoint = mul((float3x3)_TownWorldToPlanet, unity_ObjectToWorld._m03_m13_m23);
-                float altitude = dot(planetPoint, _TownChartCenter.xyz);
-                float relief = altitude - 1 - _ScrollRelief.y * _ScrollRelief.w;
-                // Undo FlatReliefPosition and the local stereographic chart at the object's footing.
-                float3 tangent = (planetPoint - _TownChartCenter.xyz * altitude) * (1 - relief / .18)
-                               - _LocalNorth * (relief * _ScrollRelief.z);
-                float q = .25 * dot(tangent, tangent);
-                float3 chartRadial = (_TownChartCenter.xyz * (1 - q) + tangent) / (1 + q);
-                float3 radial = normalize(lerp(planetPoint, chartRadial, _TownChartCenter.w));
-                float2 uv = OrbisGeographicUV(radial);
-                radial = FlatRadial(uv);
-                day = FlatDayWeight(radial);
-                half3 irradiance = FlatDayLight(radial, uv);
-                irradiance *= 1 - .52h * day * FlatCloudShadowOpacity(uv, normalize(_FlatSun + float3(0, 1e-7, 0)), _FlatCloudShadows * _SkyReady);
-                #ifdef UNITY_COLORSPACE_GAMMA
-                    irradiance = GammaToLinearSpace(irradiance);
-                #endif
-                return irradiance;
-            }
+            #include "TownModelLighting.cginc"
 
             UNITY_INSTANCING_BUFFER_START(Town)
                 UNITY_DEFINE_INSTANCED_PROP(float, _BuildProgress)
                 UNITY_DEFINE_INSTANCED_PROP(float, _RegionalModelFraction)
+                UNITY_DEFINE_INSTANCED_PROP(float4, _RoofRadial)
             UNITY_INSTANCING_BUFFER_END(Town)
 
             struct appdata
@@ -82,8 +54,8 @@ Shader "ORBIS/CivilizationDemo/TownArchitecture"
             {
                 float4 pos : SV_POSITION;
                 fixed3 albedo : COLOR0;
-                half ambient : TEXCOORD0;
-                half sunlight : TEXCOORD1;
+                half3 indirect : TEXCOORD0;
+                half3 direct : TEXCOORD1;
                 float reveal : TEXCOORD2;
                 SHADOW_COORDS(3)
                 half modelFraction : TEXCOORD4;
@@ -93,14 +65,11 @@ Shader "ORBIS/CivilizationDemo/TownArchitecture"
                 UNITY_SETUP_INSTANCE_ID(v);
                 v2f o;
                 o.pos = UnityObjectToClipPos(v.vertex);
-                half day;
-                half3 irradiance = TownMapIrradiance(day);
-                // Mesh swatches are sRGB bytes. ORBIS presents a linear HDR scene even in Gamma.
-                o.albedo = GammaToLinearSpace(v.color.rgb) * irradiance;
+                float3 worldKey, worldUp;
+                FlatModelLight light = TownModelLight(UNITY_ACCESS_INSTANCED_PROP(Town,_RoofRadial).xyz, worldKey, worldUp);
                 half3 n = UnityObjectToWorldNormal(v.normal);
-                half up = saturate(.5h + .5h * dot(n, UnityObjectToWorldDir(float3(0, 1, 0))));
-                o.ambient = lerp(.55h + .29h * up, .27h + .15h * up, day);
-                o.sunlight = .61h * day * saturate(dot(n, _WorldSpaceLightPos0.xyz));
+                o.albedo = GammaToLinearSpace(v.color.rgb);
+                FlatModelDiffuseParts(light, dot(n,worldUp), dot(n,worldKey), o.indirect, o.direct);
                 o.reveal = UNITY_ACCESS_INSTANCED_PROP(Town, _BuildProgress) - v.buildHeight.x;
                 o.modelFraction = UNITY_ACCESS_INSTANCED_PROP(Town, _RegionalModelFraction);
                 TRANSFER_SHADOW(o);
@@ -110,7 +79,7 @@ Shader "ORBIS/CivilizationDemo/TownArchitecture"
             {
                 clip(i.reveal);
                 if (i.modelFraction < 1) clip(i.modelFraction - TownLodThreshold(i.pos.xy));
-                half3 light = i.ambient + min(_LightColor0.rgb, 1) * i.sunlight * SHADOW_ATTENUATION(i);
+                half3 light = i.indirect + i.direct * SHADOW_ATTENUATION(i);
                 return half4(i.albedo * light, 1);
             }
             ENDCG
@@ -131,6 +100,7 @@ Shader "ORBIS/CivilizationDemo/TownArchitecture"
             UNITY_INSTANCING_BUFFER_START(Town)
                 UNITY_DEFINE_INSTANCED_PROP(float, _BuildProgress)
                 UNITY_DEFINE_INSTANCED_PROP(float, _RegionalModelFraction)
+                UNITY_DEFINE_INSTANCED_PROP(float4, _RoofRadial)
             UNITY_INSTANCING_BUFFER_END(Town)
 
             struct v2f

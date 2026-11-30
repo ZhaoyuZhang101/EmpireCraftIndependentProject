@@ -9,13 +9,13 @@ float _FlatNightAdaptation;
 float4 _OrbisNightParams,_OrbisMoon,_OrbisMoonColor,_OrbisNightSkyColor,_OrbisAirglowColor;
 float FlatDayWeight(float3 radial)
 { return lerp(1,smoothstep(-.13,.18,dot(radial,normalize(_FlatSun+float3(0,1e-7,0)))),_FlatDayNight); }
-float3 FlatDayLight(float3 radial,float2 uv)
+float3 FlatDayLight(float3 radial,float2 uv,out float moonTransmission)
 {
     float day=FlatDayWeight(radial);
     float4 overhead=FlatCloudColumn(uv);
     float cover=saturate(overhead.r*.8+overhead.g*.25)*_FlatCloudShadows*_SkyReady;
     float moonAltitude=saturate(dot(radial,_OrbisMoon.xyz));
-    float moonTransmission=exp(-cover*max(0,_OrbisNightParams.w)*2/max(.20,moonAltitude));
+    moonTransmission=exp(-cover*max(0,_OrbisNightParams.w)*2/max(.20,moonAltitude));
     // Gradual dark adaptation while unfolding; ambient light retains map readability
     // at new moon. Direct moonlight still vanishes below the local horizon.
     float adaptation=lerp(1,2.5,saturate(_FlatNightAdaptation));
@@ -30,6 +30,11 @@ float3 FlatDayLight(float3 radial,float2 uv)
     nightLight=LinearToGammaSpace(max(0,nightLight));
     #endif
     return lerp(nightLight,float3(.94,.97,1),day);
+}
+float3 FlatDayLight(float3 radial,float2 uv)
+{
+    float moonTransmission;
+    return FlatDayLight(radial,uv,moonTransmission);
 }
 #include "FlatPrecipitation.cginc"
 float3 FlatSkyComposite(float3 col,float2 uv,float4 cloud,float pixelsPerTile,FlatPrecipitation weather,float3 light)

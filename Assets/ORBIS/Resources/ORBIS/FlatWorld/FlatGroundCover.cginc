@@ -1,6 +1,49 @@
 #ifndef ORBIS_FLAT_GROUND_COVER
 #define ORBIS_FLAT_GROUND_COVER
 
+#ifdef ORBIS_LOCAL_SURFACE
+#include "TownGroundDetail.cginc"
+
+// Close to a settlement, a reed shares the residents' metre scale. Keep the
+// same geographic root, seasonal growth and wind as the regional map symbol.
+void PDPaintTownGroundPlant(inout float3 ground, float2 metres, float pixelSize, float2 wind,
+                         float height, float variation, float3 leaves, bool reed, float flowers, float detail)
+{
+ float aa=max(.002,pixelSize*.65);
+ // The regional symbol covers several metres; most of those fragments are bare
+ // ground at this LOD. Bound all three curved stalks including their seed heads.
+ float2 reach=height*(float2(.24,1)+abs(wind)*float2(.16,.055))+float2(.11,.10)+aa;
+ [branch] if(abs(metres.x)<=reach.x && metres.y>=-aa && metres.y<=reach.y)
+ {
+  float stems=0, seedHeads=0, petals=0;
+  [unroll] for(int stalk=-1;stalk<=1;stalk++)
+  {
+   float fan=(float)stalk;
+   float h=height*(1-.20*abs(fan)+.08*fan*(variation-.5));
+   float t=saturate(metres.y/h);
+   float2 lean=float2(fan*.18+(variation-.5)*.12,0)+wind*float2(.16,.055);
+   float2 base=float2(fan*.065,0), tip=base+float2(0,h)+h*lean;
+   float2 p=metres-base-h*lean*t*t;
+   float width=lerp(reed?.021:.040,reed?.015:.004,t);
+   float edge=max(abs(p.x)-width,max(-p.y,p.y-h));
+   stems=max(stems,1-smoothstep(-aa,aa,edge));
+   float2 crown=metres-tip;
+   if(reed)
+    seedHeads=max(seedHeads,1-smoothstep(-aa,aa,length(float2(crown.x,max(0,abs(crown.y)-.055)))-.035));
+   else if(flowers>0)
+    petals=max(petals,1-smoothstep(-aa,aa,length(crown)-.043));
+  }
+  ground=PDPaint(ground,leaves,stems*detail);
+  if(reed) ground=PDPaint(ground,float3(.37,.29,.17),seedHeads*detail);
+  else if(flowers>0)
+  {
+   float3 petal=lerp(float3(.84,.79,.59),float3(.61,.51,.66),smoothstep(.35,.75,variation));
+   ground=PDPaint(ground,petal,petals*flowers*detail);
+  }
+ }
+}
+#endif
+
 float4 PDGroundPlantLayout(float variation,float growth,float cover)
 {
  bool wetland=cover>9.5&&cover<10.5;
@@ -30,7 +73,8 @@ float3 PDGroundPlant(float3 col,PDPlantView view,float2 cell,float2 source,float
  // A partial clump at a latitude-row edge is owned by the tile containing its root.
  if(view.weight>0&&(anchor.y<0||anchor.y>=1))return col;
  float2 root=source+anchor;
- float2 p=floor(PDPlantPixel(view,cell,root,scale)+plant.xy)-plant.xy+.5;
+ float2 offset=PDPlantPixel(view,cell,root,scale);
+ float2 p=floor(offset+plant.xy)-plant.xy+.5;
  if(p.x< -4.5||p.x>5.5||p.y< -1||p.y>8)return col;
  [branch] if(channelEdge<.55 && FlatPlantRiverEdge(root,_PixelsPerTile)<=0)return col;
  if(view.weight>0)
@@ -47,6 +91,33 @@ float3 PDGroundPlant(float3 col,PDPlantView view,float2 cell,float2 source,float
  float windHeight=wetland?plant.w:height+1;
  float bend=saturate(p.y/max(1,windHeight));
  float2 wind=PDVegetationWind(canonical,variation);
+ float3 grass=lerp(float3(.35,.43,.20),float3(.24,.41,.23),wetness);
+ if(cover<.5)grass=float3(.47,.43,.28);
+ if(cover>1.5&&cover<4.5)grass=lerp(float3(.46,.43,.23),float3(.52,.51,.28),variation);
+ if(cover>10.5)grass=lerp(float3(.41,.47,.31),float3(.55,.55,.38),variation);
+ grass=lerp(float3(.48,.40,.24),grass,growth);
+ float meadow=(1-step(.5,abs(cover-1)))+(1-step(.5,abs(cover-11)));
+ float flowerChoice=PDHash(canonical+cluster*.329+ecology.a*29+101);
+ float flowers=meadow*step(flowerChoice,.13)*step(seed,density)*smoothstep(.22,.60,wetness)*growth*growth;
+ float3 reedColor=lerp(float3(.47,.40,.25),lerp(float3(.24,.35,.20),float3(.43,.48,.23),variation),growth);
+ #ifdef ORBIS_LOCAL_SURFACE
+ float closeWeight=0;
+ float3 closeColor=col;
+ [branch] if(_TownFootprint.w>0 && _PixelsPerTile>96)
+ {
+  float tileRadians=6.283185307*_MapSize.z;
+  float metresPerArtPixel=tileRadians*scale*_TownFootprint.w/32;
+  float metresPerPixel=lerp(tileRadians/_PixelsPerTile,view.chartPerPixel,view.weight)*_TownFootprint.w;
+  closeWeight=smoothstep(4,10,metresPerArtPixel/max(1e-5,metresPerPixel))*smoothstep(96,192,_PixelsPerTile);
+  if(closeWeight>0)
+  {
+   float h=(wetland?lerp(.48,1.22,growth):lerp(.15,.46,growth))*lerp(.82,1.12,variation);
+   PDPaintTownGroundPlant(closeColor,offset*metresPerArtPixel,metresPerPixel,wind,h,variation,
+                          wetland?reedColor:grass,wetland,flowers,detail);
+   if(closeWeight>=1)return closeColor;
+  }
+ }
+ #endif
  float windSq=dot(wind,wind);
  // Root (p.y<=0) stays strictly pinned (bend==0); strong storm gusts lean and flatten blade tips downwind.
  p-=float2(wind.x*1.02,wind.y*.42)*bend*bend;
@@ -54,17 +125,9 @@ float3 PDGroundPlant(float3 col,PDPlantView view,float2 cell,float2 source,float
  float stems=PDBox(p,float2(0,0),float2(1,height));
  stems=max(stems,PDBox(p,float2(-1,height-2),float2(0,height)));
  stems=max(stems,PDBox(p,float2(1,1),float2(2,height-1)));
- float3 grass=lerp(float3(.35,.43,.20),float3(.24,.41,.23),wetness);
- if(cover<.5)grass=float3(.47,.43,.28);
- if(cover>1.5&&cover<4.5)grass=lerp(float3(.46,.43,.23),float3(.52,.51,.28),variation);
- if(cover>10.5)grass=lerp(float3(.41,.47,.31),float3(.55,.55,.38),variation);
- grass=lerp(float3(.48,.40,.24),grass,growth);
  col=PDPaint(col,grass*.90,stems*step(seed,density)*detail*.58);
  col=PDPaint(col,grass*1.13,PDBox(p,float2(0,height-1),float2(1,height))*step(seed,density)*detail);
 
- float meadow=(1-step(.5,abs(cover-1)))+(1-step(.5,abs(cover-11)));
- float flowerChoice=PDHash(canonical+cluster*.329+ecology.a*29+101);
- float flowers=meadow*step(flowerChoice,.13)*step(seed,density)*smoothstep(.22,.60,wetness)*growth*growth;
  float blossom=PDBox(p,float2(-1,height),float2(2,height+1));
  blossom=max(blossom,PDBox(p,float2(0,height-1),float2(1,height+2)));
  float3 petal=lerp(float3(.84,.79,.59),float3(.81,.65,.22),step(.33,variation));
@@ -77,14 +140,17 @@ float3 PDGroundPlant(float3 col,PDPlantView view,float2 cell,float2 source,float
   float reeds=PDBox(p,float2(0,0),float2(1,reedHeight));
   reeds=max(reeds,PDBox(p,float2(2,0),float2(3,reedHeight-1)));
   reeds=max(reeds,PDBox(p,float2(-1,1),float2(0,reedHeight-2)));
-  float3 reedColor=lerp(float3(.47,.40,.25),lerp(float3(.24,.35,.20),float3(.43,.48,.23),variation),growth);
   col=PDPaint(col,reedColor,reeds*step(seed,.80)*detail);
   float heads=PDBox(p,float2(0,reedHeight-1),float2(1,reedHeight+1));
   heads=max(heads,PDBox(p,float2(2,reedHeight-2),float2(3,reedHeight)));
   col=PDPaint(col,float3(.37,.29,.17),heads*step(seed,.80)*detail);
  }
 
+ #ifdef ORBIS_LOCAL_SURFACE
+ return lerp(col,closeColor,closeWeight);
+ #else
  return col;
+ #endif
 }
 
 float3 PixelGround(float3 baseColor,float2 cell,float4 field,float waterMask,float2 heightGradient,float4 ecology,float rockWeathering,PDPlantView view,float channelEdge)

@@ -58,7 +58,7 @@ namespace Orbis.Flat
                 material.SetInt("_ShadowBlendOp", (int)(hasStencil ? BlendOp.Add : BlendOp.Min));
                 stencil = hasStencil;
             }
-            FlatSkyRenderer.CopySurfaceLighting(surface, material);
+            TownArchitecture.ApplyMapLighting(material, surface);
             prepared = true;
         }
 

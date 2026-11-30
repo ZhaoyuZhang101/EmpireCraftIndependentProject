@@ -10,11 +10,19 @@ Shader "Hidden/ORBIS/GroundCoverProbe"
  #include "../Resources/ORBIS/FlatWorld/Water/FlatWater.cginc"
  #include "../Resources/ORBIS/FlatWorld/FlatSkyComposite.cginc"
  sampler2D _InfoTex;
+ #define ORBIS_LOCAL_SURFACE 1
  #include "../Resources/ORBIS/FlatWorld/FlatPixelDetail.cginc"
  float4 _ProbeOrigin,_ProbeSpan;
  float _ProbeWater,_ProbeMode,_ProbeCover;
  float4 frag(v2f_img i):SV_Target
  {
+  if(_ProbeMode>2.5)
+  {
+   // One equatorial wetland clump with a deterministic occupied root (seed 0).
+   float4 layout=PDGroundPlantLayout(PDHash(float2(71,71)),1,10);
+   float2 cell=(layout.xy+(i.uv-float2(.5,.12))*8)/32;
+   return float4(PDGroundPlant(0,PDGroundView(),cell,0,0,float4(10,11,.8,0),10,1,1,1,1),1);
+  }
   if(_ProbeMode>1.5)return PDGroundPlantLayout(i.uv.x,i.uv.y,_ProbeCover);
   if(_ProbeMode>.5)
   {
