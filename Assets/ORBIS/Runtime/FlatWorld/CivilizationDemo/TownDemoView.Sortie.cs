@@ -22,11 +22,15 @@ namespace Orbis.Flat
         Mesh siegeRingMesh;
         Material siegeGlintMat;
         float sortieImpactCooldown;
-        int siegeSelectedUnitId = 1; // Default highlight Siege Battery or Sortie Cavalry
+        int siegeSelectedUnitId = -1; // Nothing selected until clicked (hover shows compact HP bar tooltip!)
+        int siegeHoveredUnitId = -1;
+        int siegeForcedHoverUnitId = -1;
         int siegeLastTickFrame = -1;
 
         internal RtsSiegeTacticalSim SiegeSim => siegeSim;
         internal int SelectedSiegeUnitId { get => siegeSelectedUnitId; set => siegeSelectedUnitId = value; }
+        internal int HoveredSiegeUnitId => siegeHoveredUnitId;
+        internal int ForcedHoverSiegeUnitId { get => siegeForcedHoverUnitId; set => siegeForcedHoverUnitId = value; }
 
         internal void TriggerManualSortie()
         {
@@ -201,42 +205,70 @@ namespace Orbis.Flat
                 siegeSelectionRing.SetActive(false);
         }
 
-        internal void PinSiegeRtsBars(Camera camera, TownDemoHud hud)
+        Vector3 SiegeUnitAnchorWorld(RtsUnit u)
         {
-            if (!InDetail || siegeSim == null || !camera || hud == null) return;
+            if (u == siegeSim.SiegeBattery?.Unit && volley != null && volley.Crew && volley.Crew.gameObject.activeInHierarchy)
+                return volley.Crew.transform.TransformPoint(new Vector3(0f, 2.35f, 0f));
+            if (sortieActors.TryGetValue(u.UnitId, out var arr) && arr.Length > 0 && arr[0] && arr[0].gameObject.activeInHierarchy)
+                return arr[0].transform.TransformPoint(new Vector3(0f, 2.25f, 0f));
+            var loc = Site.Offset(new Vector2(u.X, u.Z));
+            if (lastChart && lastChart.TryTownSurface(loc, out var ground, out var rot))
+                return ground + rot * (Vector3.up * (Site.Scale * 2.4f));
+            return Vector3.zero;
+        }
+
+        internal bool TryHitSiegeUnit(Camera camera, Vector2 screen)
+        {
+            if (!InDetail || siegeSim == null || !camera) return false;
+            int found = FindSiegeUnitAtScreen(camera, screen, 48f);
+            if (found >= 0) { siegeSelectedUnitId = found; return true; }
+            return false;
+        }
+
+        int FindSiegeUnitAtScreen(Camera camera, Vector2 screen, float maxDist)
+        {
+            if (siegeSim == null || !camera) return -1;
+            float best = maxDist;
+            int found = -1;
             for (int i = 0; i < siegeSim.Units.Count; i++)
             {
                 var u = siegeSim.Units[i];
                 if (!u.IsAlive) continue;
                 if (u.IsSortieUnit && u.Action == RtsUnitAction.Idle && !siegeSim.SortieActive) continue;
+                Vector3 worldTop = SiegeUnitAnchorWorld(u);
+                if (worldTop == Vector3.zero) continue;
+                Vector3 pt = camera.WorldToScreenPoint(worldTop);
+                if (pt.z <= 0f) continue;
+                float d = Vector2.Distance(screen, new Vector2(pt.x, pt.y));
+                if (d < best) { best = d; found = u.UnitId; }
+            }
+            return found;
+        }
 
-                // Anchor smoothly over the unit's live 3D position (using actual battery/sortie world transform!)
-                Vector3 worldTop;
-                if (u == siegeSim.SiegeBattery?.Unit && volley != null && volley.Crew && volley.Crew.gameObject.activeInHierarchy)
-                {
-                    worldTop = volley.Crew.transform.TransformPoint(new Vector3(0f, 2.35f, 0f));
-                }
-                else if (sortieActors.TryGetValue(u.UnitId, out var arr) && arr.Length > 0 && arr[0] && arr[0].gameObject.activeInHierarchy)
-                {
-                    worldTop = arr[0].transform.TransformPoint(new Vector3(0f, 2.25f, 0f));
-                }
-                else
-                {
-                    var loc = Site.Offset(new Vector2(u.X, u.Z));
-                    if (!lastChart || !lastChart.TryTownSurface(loc, out var ground, out var rot)) continue;
-                    worldTop = ground + rot * (Vector3.up * (Site.Scale * 2.4f));
-                }
+        internal void PinSiegeRtsBars(Camera camera, TownDemoHud hud)
+        {
+            if (!InDetail || siegeSim == null || !camera || hud == null) return;
 
+            // Hover-only Health Bar Tooltip (detailed stats open in bottom-center RTS console only after clicking!)
+            siegeHoveredUnitId = siegeForcedHoverUnitId;
+            if (siegeHoveredUnitId < 0)
+                siegeHoveredUnitId = FindSiegeUnitAtScreen(camera, Input.mousePosition, 48f);
+
+            if (siegeHoveredUnitId < 0) return;
+            for (int i = 0; i < siegeSim.Units.Count; i++)
+            {
+                var u = siegeSim.Units[i];
+                if (u.UnitId != siegeHoveredUnitId || !u.IsAlive) continue;
+                if (u.IsSortieUnit && u.Action == RtsUnitAction.Idle && !siegeSim.SortieActive) continue;
+                Vector3 worldTop = SiegeUnitAnchorWorld(u);
+                if (worldTop == Vector3.zero) continue;
                 Vector3 pt = camera.WorldToScreenPoint(worldTop);
                 if (pt.z <= 0f || !camera.pixelRect.Contains(pt)) continue;
-                var captured = u;
-                bool showReload = u.Arm == RtsArmType.Artillery || u.Arm == RtsArmType.Archer;
-                hud.PinRtsUnitBar(
-                    captured,
-                    selected: siegeSelectedUnitId == u.UnitId,
-                    showReload: showReload,
-                    screen: pt,
-                    onClick: () => siegeSelectedUnitId = captured.UnitId);
+                var spec = RtsFormationSpec.ForRegiment(u.SoldiersAlive, u.Arm);
+                hud.PinHoverHealthTooltip(
+                    $"[{RtsUnit.ArmShortGlyph(u.Arm)}] {u.Name} · {spec.DisplayName}",
+                    (int)u.Hp, (int)u.MaxHp, u.HpRatio, u.MoraleRatio, u.TeamRgb, pt);
+                break;
             }
         }
 

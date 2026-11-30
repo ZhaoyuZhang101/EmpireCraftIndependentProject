@@ -7,18 +7,21 @@ using UnityEngine.UIElements;
 namespace Orbis.Flat
 {
     /// <summary>
-    /// Lacquer ("漆器朱") CK3 Grand Map Army Tokens + Battle Badges + Real-Time Total War RTS Battlefield HUD:
-    ///   - CK3 Army Banner Tokens (兵牌) with realm color stripe, arm glyph, troop count, HP & Morale dual mini-bars
-    ///   - Clickable Map Battle/Siege Badges that seamlessly zoom into live 3D real-time battles
-    ///   - Overhead RTS Unit Status Bars (HP, Morale, Reload progress bar, live Action state) for Siege & Field Battles
-    ///   - Total War Top Balance-of-Power Bar & Bottom-Right RTS Unit Inspector + Tactical Orders (全军突围 / 冲锋 / 包抄 / 集火炮兵)
+    /// Classic RTS + CK3 Battle HUD:
+    ///   - Hover Tooltip Health Bar: moving mouse over any army phalanx, regiment, or siege battery
+    ///     shows a crisp compact Health Bar Tooltip (zero permanent screen-cluttering overhead cards!).
+    ///   - Bottom-Center Classic RTS Unit Console (shown ONLY after clicking/selecting a unit!):
+    ///     Left = Live 3D Animated Unit Portrait ("大头贴" via RtsUnitPortraitStage),
+    ///     Center = Unit Identity, Phalanx Tier, HP/Morale/Reload Bars & Combat Stats ("兵种信息"),
+    ///     Right = Prominent Live Tactical State Pill & Orders ("状态").
+    ///   - Slim Top-Center Total War Balance-of-Power Banner during active Field / Siege battles.
     /// </summary>
     internal sealed partial class TownDemoHud
     {
-        sealed class ArmyTokenSlot
+        sealed class ArmyChipSlot
         {
-            public VisualElement Box, Stripe, HpFill, MoraleFill;
-            public Label ArmGlyph, Strength, RealmTask;
+            public VisualElement Box, Stripe;
+            public Label Glyph, Strength;
             public Action OnClick;
         }
 
@@ -29,64 +32,130 @@ namespace Orbis.Flat
             public Action OnClick;
         }
 
-        sealed class RtsUnitBarSlot
-        {
-            public VisualElement Box, Stripe, HpFill, MoraleFill, ReloadTrack, ReloadFill;
-            public Label Title, State;
-            public Action OnClick;
-        }
-
-        readonly List<ArmyTokenSlot> armyTokens = new List<ArmyTokenSlot>();
+        readonly List<ArmyChipSlot> armyChips = new List<ArmyChipSlot>();
         readonly List<BattleBadgeSlot> battleBadges = new List<BattleBadgeSlot>();
-        readonly List<RtsUnitBarSlot> rtsBars = new List<RtsUnitBarSlot>();
         readonly List<Rect> battlePinRects = new List<Rect>();
-        int armyTokenCount, battleBadgeCount, rtsBarCount;
+        int armyChipCount, battleBadgeCount;
 
-        // Top Total-War Battle Banner & Bottom-Right RTS Unit Inspector + Orders
+        // Hover-Only Compact Health Bar Tooltip (one single active tooltip above the hovered unit!)
+        VisualElement hoverTipBox, hoverTipStripe, hoverTipHpFill, hoverTipMorFill;
+        Label hoverTipTitle, hoverTipHpText;
+        bool hoverTipShownThisFrame;
+
+        // Top-Center Balance-of-Power Banner
         VisualElement battleBanner, battleBarA, battleBarB;
         Label battleTitle, battleLeftLbl, battleRightLbl, battleTicker;
         Button battleExitBtn;
-        VisualElement rtsCard, rtsOrdersRow, rtsHpFill, rtsMorFill, rtsReloadTrack, rtsReloadFill;
-        Label rtsName, rtsMeta, rtsStats, rtsCombatLine, rtsStateTag;
+
+        // Bottom-Center Classic RTS Unit Console (大头贴 + 兵种信息 + 状态)
+        VisualElement rtsConsole, rtsPortraitFrame, rtsOrdersRow;
+        Image rtsPortraitImage;
+        Label rtsPortraitArmTag;
+        VisualElement rtsHpFill, rtsMorFill, rtsReloadTrack, rtsReloadFill;
+        Label rtsName, rtsFormationBadge, rtsHpText, rtsMorText, rtsReloadText, rtsStatsLine, rtsStatePill, rtsStatusDetail;
+        RtsUnitPortraitStage portraitStage;
+
         Action onExitBattleCallback;
+        Action onDeselectCallback;
         Action<RtsTacticalOrder> onBattleOrderCallback;
         Action onSortieOrderCallback, onRecallOrderCallback;
         bool battleHudInitialized;
-        bool lastOrdersWereSiege;
-        bool battleOrdersBuilt;
+        int lastConsoleOrderMode = -1; // 0 = map, 1 = field, 2 = siege
+
+        internal bool IsHoverTooltipVisible => hoverTipBox != null && hoverTipBox.style.display == DisplayStyle.Flex;
+        internal bool IsBottomRtsConsoleVisible => rtsConsole != null && rtsConsole.style.display == DisplayStyle.Flex;
+        internal string BottomRtsConsoleName => rtsName?.text ?? "";
 
         void EnsureBattleHud()
         {
             if (battleHudInitialized) return;
             battleHudInitialized = true;
 
-            // 1. Top-Center Total War Balance-of-Power Banner (cleanly below top toolbar!)
+            // 1. Hover-Only Compact Health Bar Tooltip (鼠标悬停兵模显示简洁血条 Tooltip)
+            hoverTipBox = new VisualElement { name = "rtsHoverHealthTooltip", pickingMode = PickingMode.Ignore };
+            hoverTipBox.style.position = Position.Absolute;
+            hoverTipBox.style.width = 166;
+            hoverTipBox.style.flexDirection = FlexDirection.Row;
+            hoverTipBox.style.backgroundColor = (Color)new Color32(22, 17, 14, 240);
+            SetBorder(hoverTipBox, 1, new Color32(226, 184, 88, 255));
+
+            hoverTipStripe = new VisualElement { pickingMode = PickingMode.Ignore };
+            hoverTipStripe.style.width = 4;
+            hoverTipBox.Add(hoverTipStripe);
+
+            var tipBody = new VisualElement { pickingMode = PickingMode.Ignore };
+            tipBody.style.flexGrow = 1;
+            tipBody.style.paddingLeft = 6;
+            tipBody.style.paddingRight = 6;
+            tipBody.style.paddingTop = 3;
+            tipBody.style.paddingBottom = 4;
+
+            var tipTop = new VisualElement { pickingMode = PickingMode.Ignore };
+            tipTop.style.flexDirection = FlexDirection.Row;
+            tipTop.style.justifyContent = Justify.SpaceBetween;
+            tipTop.style.alignItems = Align.Center;
+            tipTop.style.marginBottom = 2;
+
+            hoverTipTitle = new Label("") { pickingMode = PickingMode.Ignore };
+            hoverTipTitle.style.fontSize = 10;
+            hoverTipTitle.style.color = (Color)new Color32(248, 238, 216, 255);
+            hoverTipTitle.style.overflow = Overflow.Hidden;
+            hoverTipTitle.style.whiteSpace = WhiteSpace.NoWrap;
+            hoverTipTitle.style.textOverflow = TextOverflow.Ellipsis;
+            hoverTipTitle.style.flexShrink = 1;
+            tipTop.Add(hoverTipTitle);
+
+            hoverTipHpText = new Label("") { pickingMode = PickingMode.Ignore };
+            hoverTipHpText.style.fontSize = 9;
+            hoverTipHpText.style.color = (Color)new Color32(214, 198, 172, 255);
+            hoverTipHpText.style.marginLeft = 4;
+            hoverTipHpText.style.flexShrink = 0;
+            tipTop.Add(hoverTipHpText);
+            tipBody.Add(tipTop);
+
+            var tipHpTrack = new VisualElement { pickingMode = PickingMode.Ignore };
+            tipHpTrack.style.height = 6;
+            tipHpTrack.style.backgroundColor = (Color)new Color32(14, 10, 9, 255);
+            hoverTipHpFill = new VisualElement { pickingMode = PickingMode.Ignore };
+            hoverTipHpFill.style.height = Length.Percent(100);
+            tipHpTrack.Add(hoverTipHpFill);
+            tipBody.Add(tipHpTrack);
+
+            var tipMorTrack = new VisualElement { pickingMode = PickingMode.Ignore };
+            tipMorTrack.style.height = 2;
+            tipMorTrack.style.marginTop = 2;
+            tipMorTrack.style.backgroundColor = (Color)new Color32(14, 10, 9, 255);
+            hoverTipMorFill = new VisualElement { pickingMode = PickingMode.Ignore };
+            hoverTipMorFill.style.height = Length.Percent(100);
+            hoverTipMorFill.style.backgroundColor = (Color)new Color32(94, 156, 218, 255);
+            tipMorTrack.Add(hoverTipMorFill);
+            tipBody.Add(tipMorTrack);
+
+            hoverTipBox.Add(tipBody);
+            Visible(hoverTipBox, false);
+            Root.Add(hoverTipBox);
+
+            // 2. Top-Center Total War Balance-of-Power Banner
             battleBanner = new VisualElement { name = "rtsBattleBanner", pickingMode = PickingMode.Position };
             battleBanner.style.position = Position.Absolute;
             battleBanner.style.top = 66;
             battleBanner.style.left = Length.Percent(50);
             battleBanner.style.marginLeft = -245;
             battleBanner.style.width = 490;
-            battleBanner.style.backgroundColor = (Color)new Color32(28, 21, 17, 240);
-            battleBanner.style.borderTopWidth = 2;
-            battleBanner.style.borderBottomWidth = 2;
-            battleBanner.style.borderLeftWidth = 2;
-            battleBanner.style.borderRightWidth = 2;
+            battleBanner.style.backgroundColor = (Color)new Color32(28, 21, 17, 238);
+            SetBorder(battleBanner, 2, new Color32(154, 62, 48, 255));
             battleBanner.style.borderTopColor = (Color)new Color32(212, 168, 76, 255);
-            battleBanner.style.borderBottomColor = (Color)new Color32(154, 62, 48, 255);
-            battleBanner.style.borderLeftColor = (Color)new Color32(154, 62, 48, 255);
-            battleBanner.style.borderRightColor = (Color)new Color32(154, 62, 48, 255);
             battleBanner.style.paddingLeft = 10;
             battleBanner.style.paddingRight = 10;
-            battleBanner.style.paddingTop = 6;
-            battleBanner.style.paddingBottom = 6;
+            battleBanner.style.paddingTop = 5;
+            battleBanner.style.paddingBottom = 5;
             battleBanner.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
 
             var topRow = new VisualElement();
             topRow.style.flexDirection = FlexDirection.Row;
             topRow.style.justifyContent = Justify.SpaceBetween;
             topRow.style.alignItems = Align.Center;
-            topRow.style.marginBottom = 4;
+            topRow.style.marginBottom = 3;
 
             battleTitle = new Label("实时战场交锋");
             battleTitle.style.fontSize = 12;
@@ -119,13 +188,9 @@ namespace Orbis.Flat
 
             var barTrack = new VisualElement();
             barTrack.style.flexDirection = FlexDirection.Row;
-            barTrack.style.height = 8;
+            barTrack.style.height = 7;
             barTrack.style.backgroundColor = (Color)new Color32(16, 12, 10, 255);
-            barTrack.style.borderTopWidth = 1;
-            barTrack.style.borderBottomWidth = 1;
-            barTrack.style.borderTopColor = (Color)new Color32(94, 76, 62, 255);
-            barTrack.style.borderBottomColor = (Color)new Color32(94, 76, 62, 255);
-            barTrack.style.marginBottom = 4;
+            barTrack.style.marginBottom = 3;
             battleBarA = new VisualElement();
             battleBarA.style.height = Length.Percent(100);
             battleBarA.style.width = Length.Percent(50);
@@ -143,125 +208,210 @@ namespace Orbis.Flat
             Visible(battleBanner, false);
             Root.Add(battleBanner);
 
-            // 2. Top-Right RTS Unit Inspector & Tactical Command Card (leaves entire center/south 3D battlefield unobstructed!)
-            rtsCard = new VisualElement { name = "rtsUnitInspector", pickingMode = PickingMode.Position };
-            rtsCard.style.position = Position.Absolute;
-            rtsCard.style.top = 66;
-            rtsCard.style.right = 14;
-            rtsCard.style.width = 336;
-            rtsCard.style.backgroundColor = (Color)new Color32(26, 20, 16, 242);
-            rtsCard.style.borderTopWidth = 2;
-            rtsCard.style.borderBottomWidth = 2;
-            rtsCard.style.borderLeftWidth = 4;
-            rtsCard.style.borderRightWidth = 2;
-            rtsCard.style.borderTopColor = (Color)new Color32(212, 168, 76, 255);
-            rtsCard.style.borderBottomColor = (Color)new Color32(94, 76, 62, 255);
-            rtsCard.style.borderRightColor = (Color)new Color32(94, 76, 62, 255);
-            rtsCard.style.borderLeftColor = (Color)new Color32(204, 82, 66, 255);
-            rtsCard.style.paddingLeft = 10;
-            rtsCard.style.paddingRight = 10;
-            rtsCard.style.paddingTop = 7;
-            rtsCard.style.paddingBottom = 7;
-            rtsCard.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
+            // 3. Bottom-Center Classic RTS Unit Console (大头贴 + 兵种信息 + 状态 — 点选兵种后显示!)
+            portraitStage = new RtsUnitPortraitStage(200);
 
-            var head = new VisualElement();
-            head.style.flexDirection = FlexDirection.Row;
-            head.style.justifyContent = Justify.SpaceBetween;
-            head.style.alignItems = Align.Center;
-            head.style.marginBottom = 4;
+            rtsConsole = new VisualElement { name = "rtsBottomCenterConsole", pickingMode = PickingMode.Position };
+            rtsConsole.style.position = Position.Absolute;
+            rtsConsole.style.bottom = 14;
+            rtsConsole.style.left = Length.Percent(50);
+            rtsConsole.style.marginLeft = -332;
+            rtsConsole.style.width = 664;
+            rtsConsole.style.minHeight = 136;
+            rtsConsole.style.flexDirection = FlexDirection.Row;
+            rtsConsole.style.alignItems = Align.Stretch;
+            rtsConsole.style.backgroundColor = (Color)new Color32(24, 18, 15, 245);
+            SetBorder(rtsConsole, 2, new Color32(216, 174, 82, 255));
+            rtsConsole.style.borderBottomColor = (Color)new Color32(118, 86, 56, 255);
+            rtsConsole.style.paddingLeft = 10;
+            rtsConsole.style.paddingRight = 10;
+            rtsConsole.style.paddingTop = 8;
+            rtsConsole.style.paddingBottom = 8;
+            rtsConsole.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
+
+            // [Left Column]: Live 3D Unit Portrait ("大头贴")
+            rtsPortraitFrame = new VisualElement { name = "rtsUnitPortraitFrame" };
+            rtsPortraitFrame.style.position = Position.Relative;
+            rtsPortraitFrame.style.width = 104;
+            rtsPortraitFrame.style.height = 116;
+            rtsPortraitFrame.style.marginRight = 10;
+            rtsPortraitFrame.style.flexShrink = 0;
+            rtsPortraitFrame.style.backgroundColor = (Color)new Color32(16, 12, 10, 255);
+            SetBorder(rtsPortraitFrame, 2, new Color32(226, 186, 88, 255));
+            rtsPortraitFrame.style.overflow = Overflow.Hidden;
+
+            rtsPortraitImage = new Image { image = portraitStage.Texture, scaleMode = ScaleMode.ScaleAndCrop };
+            rtsPortraitImage.style.width = Length.Percent(100);
+            rtsPortraitImage.style.height = Length.Percent(100);
+            rtsPortraitFrame.Add(rtsPortraitImage);
+
+            rtsPortraitArmTag = new Label("步兵");
+            rtsPortraitArmTag.style.position = Position.Absolute;
+            rtsPortraitArmTag.style.left = 0;
+            rtsPortraitArmTag.style.right = 0;
+            rtsPortraitArmTag.style.bottom = 0;
+            rtsPortraitArmTag.style.unityTextAlign = TextAnchor.MiddleCenter;
+            rtsPortraitArmTag.style.fontSize = 10;
+            rtsPortraitArmTag.style.color = (Color)new Color32(248, 224, 146, 255);
+            rtsPortraitArmTag.style.backgroundColor = (Color)new Color32(20, 14, 12, 218);
+            rtsPortraitArmTag.style.paddingTop = 2;
+            rtsPortraitArmTag.style.paddingBottom = 2;
+            rtsPortraitFrame.Add(rtsPortraitArmTag);
+            rtsConsole.Add(rtsPortraitFrame);
+
+            // [Center Column]: Unit Info, Phalanx Formation & HP/Morale/Reload Bars ("兵种信息")
+            var centerCol = new VisualElement();
+            centerCol.style.flexGrow = 1;
+            centerCol.style.flexDirection = FlexDirection.Column;
+            centerCol.style.marginRight = 10;
+            centerCol.style.paddingRight = 10;
+            centerCol.style.borderRightWidth = 1;
+            centerCol.style.borderRightColor = (Color)new Color32(82, 64, 50, 255);
+
+            var titleRow = new VisualElement();
+            titleRow.style.flexDirection = FlexDirection.Row;
+            titleRow.style.justifyContent = Justify.SpaceBetween;
+            titleRow.style.alignItems = Align.Center;
+            titleRow.style.marginBottom = 4;
+
             rtsName = new Label("");
-            rtsName.style.fontSize = 12;
-            rtsName.style.color = (Color)new Color32(246, 212, 128, 255);
-            rtsStateTag = new Label("");
-            rtsStateTag.style.fontSize = 10;
-            rtsStateTag.style.color = (Color)new Color32(246, 237, 218, 255);
-            rtsStateTag.style.backgroundColor = (Color)new Color32(138, 52, 40, 255);
-            rtsStateTag.style.paddingLeft = 5;
-            rtsStateTag.style.paddingRight = 5;
-            rtsStateTag.style.paddingTop = 1;
-            rtsStateTag.style.paddingBottom = 1;
-            head.Add(rtsName);
-            head.Add(rtsStateTag);
-            rtsCard.Add(head);
+            rtsName.style.fontSize = 13;
+            rtsName.style.color = (Color)new Color32(248, 218, 134, 255);
+            titleRow.Add(rtsName);
 
-            rtsMeta = new Label("");
-            rtsMeta.style.fontSize = 10;
-            rtsMeta.style.color = (Color)new Color32(198, 184, 164, 255);
-            rtsMeta.style.marginBottom = 4;
-            rtsCard.Add(rtsMeta);
+            rtsFormationBadge = new Label("");
+            rtsFormationBadge.style.fontSize = 10;
+            rtsFormationBadge.style.color = (Color)new Color32(236, 226, 206, 255);
+            rtsFormationBadge.style.backgroundColor = (Color)new Color32(58, 42, 32, 255);
+            rtsFormationBadge.style.paddingLeft = 5;
+            rtsFormationBadge.style.paddingRight = 5;
+            rtsFormationBadge.style.paddingTop = 1;
+            rtsFormationBadge.style.paddingBottom = 1;
+            titleRow.Add(rtsFormationBadge);
+            centerCol.Add(titleRow);
 
-            // Dual HP + Morale + Reload Bars inside RTS Inspector
-            var barsRow = new VisualElement();
-            barsRow.style.flexDirection = FlexDirection.Row;
-            barsRow.style.marginBottom = 4;
-            barsRow.Add(MakeStatBar("血量", new Color32(92, 178, 102, 255), out rtsHpFill));
-            barsRow.Add(MakeStatBar("士气", new Color32(92, 152, 216, 255), out rtsMorFill));
-            rtsReloadTrack = MakeStatBar("装填", new Color32(228, 176, 66, 255), out rtsReloadFill);
-            barsRow.Add(rtsReloadTrack);
-            rtsCard.Add(barsRow);
+            // Thick HP Bar + Morale Bar + Reload Bar
+            centerCol.Add(MakeLabeledBar("生命", new Color32(94, 184, 104, 255), out rtsHpFill, out rtsHpText));
+            centerCol.Add(MakeLabeledBar("士气", new Color32(92, 154, 218, 255), out rtsMorFill, out rtsMorText));
+            rtsReloadTrack = MakeLabeledBar("装填", new Color32(232, 180, 64, 255), out rtsReloadFill, out rtsReloadText);
+            centerCol.Add(rtsReloadTrack);
 
-            rtsStats = new Label("");
-            rtsStats.style.fontSize = 11;
-            rtsStats.style.color = (Color)new Color32(242, 232, 212, 255);
-            rtsStats.style.whiteSpace = WhiteSpace.Normal;
-            rtsStats.style.marginBottom = 2;
-            rtsCard.Add(rtsStats);
+            rtsStatsLine = new Label("");
+            rtsStatsLine.style.fontSize = 11;
+            rtsStatsLine.style.color = (Color)new Color32(238, 228, 208, 255);
+            rtsStatsLine.style.marginTop = 4;
+            rtsStatsLine.style.whiteSpace = WhiteSpace.Normal;
+            centerCol.Add(rtsStatsLine);
+            rtsConsole.Add(centerCol);
 
-            rtsCombatLine = new Label("");
-            rtsCombatLine.style.fontSize = 10;
-            rtsCombatLine.style.color = (Color)new Color32(194, 178, 156, 255);
-            rtsCombatLine.style.whiteSpace = WhiteSpace.Normal;
-            rtsCombatLine.style.marginBottom = 5;
-            rtsCard.Add(rtsCombatLine);
+            // [Right Column]: Live Tactical Status Pill + Quick RTS Orders ("状态")
+            var rightCol = new VisualElement();
+            rightCol.style.width = 198;
+            rightCol.style.flexShrink = 0;
+            rightCol.style.flexDirection = FlexDirection.Column;
+            rightCol.style.justifyContent = Justify.SpaceBetween;
+
+            var statusTop = new VisualElement();
+            statusTop.style.flexDirection = FlexDirection.Row;
+            statusTop.style.justifyContent = Justify.SpaceBetween;
+            statusTop.style.alignItems = Align.Center;
+            statusTop.style.marginBottom = 4;
+
+            var stLbl = new Label("当前状态");
+            stLbl.style.fontSize = 10;
+            stLbl.style.color = (Color)new Color32(182, 166, 146, 255);
+            statusTop.Add(stLbl);
+
+            var closeBtn = new Button(() => onDeselectCallback?.Invoke()) { text = "×" };
+            closeBtn.AddToClassList("town-action");
+            closeBtn.style.fontSize = 10;
+            closeBtn.style.paddingLeft = 5;
+            closeBtn.style.paddingRight = 5;
+            closeBtn.style.paddingTop = 0;
+            closeBtn.style.paddingBottom = 0;
+            statusTop.Add(closeBtn);
+            rightCol.Add(statusTop);
+
+            rtsStatePill = new Label("列阵待命");
+            rtsStatePill.style.fontSize = 12;
+            rtsStatePill.style.unityTextAlign = TextAnchor.MiddleCenter;
+            rtsStatePill.style.color = (Color)new Color32(252, 244, 224, 255);
+            rtsStatePill.style.backgroundColor = (Color)new Color32(142, 54, 40, 255);
+            SetBorder(rtsStatePill, 1, new Color32(226, 184, 88, 255));
+            rtsStatePill.style.paddingTop = 3;
+            rtsStatePill.style.paddingBottom = 3;
+            rtsStatePill.style.marginBottom = 4;
+            rightCol.Add(rtsStatePill);
+
+            rtsStatusDetail = new Label("");
+            rtsStatusDetail.style.fontSize = 10;
+            rtsStatusDetail.style.color = (Color)new Color32(204, 188, 166, 255);
+            rtsStatusDetail.style.whiteSpace = WhiteSpace.Normal;
+            rtsStatusDetail.style.marginBottom = 4;
+            rightCol.Add(rtsStatusDetail);
 
             rtsOrdersRow = new VisualElement();
             rtsOrdersRow.style.flexDirection = FlexDirection.Row;
             rtsOrdersRow.style.flexWrap = Wrap.Wrap;
-            rtsCard.Add(rtsOrdersRow);
+            rightCol.Add(rtsOrdersRow);
 
-            Visible(rtsCard, false);
-            Root.Add(rtsCard);
+            rtsConsole.Add(rightCol);
+            Visible(rtsConsole, false);
+            Root.Add(rtsConsole);
         }
 
-        static VisualElement MakeStatBar(string title, Color32 fillCol, out VisualElement fill)
+        static VisualElement MakeLabeledBar(string title, Color32 fillCol, out VisualElement fill, out Label readout)
         {
-            var col = new VisualElement();
-            col.style.flexGrow = 1;
-            col.style.marginRight = 6;
+            var row = new VisualElement();
+            row.style.flexDirection = FlexDirection.Row;
+            row.style.alignItems = Align.Center;
+            row.style.marginBottom = 3;
+
             var lbl = new Label(title);
-            lbl.style.fontSize = 9;
-            lbl.style.color = (Color)new Color32(186, 172, 152, 255);
-            lbl.style.marginBottom = 1;
+            lbl.style.width = 28;
+            lbl.style.fontSize = 10;
+            lbl.style.color = (Color)new Color32(190, 174, 152, 255);
+            row.Add(lbl);
+
             var track = new VisualElement();
-            track.style.height = 6;
-            track.style.backgroundColor = (Color)new Color32(16, 12, 10, 255);
+            track.style.flexGrow = 1;
+            track.style.height = 8;
+            track.style.backgroundColor = (Color)new Color32(14, 10, 9, 255);
+            SetBorder(track, 1, new Color32(70, 56, 46, 255));
             fill = new VisualElement();
             fill.style.height = Length.Percent(100);
             fill.style.width = Length.Percent(100);
             fill.style.backgroundColor = (Color)fillCol;
             track.Add(fill);
-            col.Add(lbl);
-            col.Add(track);
-            return col;
+            row.Add(track);
+
+            readout = new Label("");
+            readout.style.width = 76;
+            readout.style.marginLeft = 6;
+            readout.style.fontSize = 10;
+            readout.style.unityTextAlign = TextAnchor.MiddleRight;
+            readout.style.color = (Color)new Color32(232, 220, 198, 255);
+            row.Add(readout);
+            return row;
         }
 
         internal void BeginBattlePins()
         {
-            armyTokenCount = battleBadgeCount = rtsBarCount = 0;
+            armyChipCount = battleBadgeCount = 0;
+            hoverTipShownThisFrame = false;
             battlePinRects.Clear();
         }
 
         Rect PlaceNonOverlappingPin(float desiredLeft, float desiredTop, float w, float h, float minTop, float maxRightMargin)
         {
             float maxLeft = Mathf.Max(8f, Root.layout.width - w - maxRightMargin);
-            float maxTop = Mathf.Max(minTop, Root.layout.height - h - 14f);
+            float maxTop = Mathf.Max(minTop, Root.layout.height - h - 160f);
             float lx = Mathf.Clamp(desiredLeft, 8f, maxLeft);
             float ty = Mathf.Clamp(desiredTop, minTop, maxTop);
             var candidate = new Rect(lx, ty, w, h);
 
-            // Try clean vertical/horizontal nudges if colliding with an earlier pin so ZERO cards stack!
-            float[] dx = { 0f, 0f, 0f, -w * 0.65f, w * 0.65f, 0f, -w * 0.9f, w * 0.9f };
-            float[] dy = { 0f, -(h + 6f), (h + 6f), 0f, 0f, -2f * (h + 6f), -(h + 6f), -(h + 6f) };
+            float[] dx = { 0f, 0f, 0f, -w * 0.7f, w * 0.7f };
+            float[] dy = { 0f, -(h + 5f), (h + 5f), 0f, 0f };
             for (int attempt = 0; attempt < dx.Length; attempt++)
             {
                 var r = new Rect(
@@ -269,9 +419,7 @@ namespace Orbis.Flat
                     Mathf.Clamp(ty + dy[attempt], minTop, maxTop), w, h);
                 bool hit = false;
                 for (int i = 0; i < battlePinRects.Count; i++)
-                {
                     if (battlePinRects[i].Overlaps(r)) { hit = true; break; }
-                }
                 if (!hit) { candidate = r; break; }
             }
             battlePinRects.Add(candidate);
@@ -280,126 +428,95 @@ namespace Orbis.Flat
 
         internal void EndBattlePins()
         {
-            for (int i = armyTokenCount; i < armyTokens.Count; i++) Visible(armyTokens[i].Box, false);
+            for (int i = armyChipCount; i < armyChips.Count; i++) Visible(armyChips[i].Box, false);
             for (int i = battleBadgeCount; i < battleBadges.Count; i++) Visible(battleBadges[i].Box, false);
-            for (int i = rtsBarCount; i < rtsBars.Count; i++) Visible(rtsBars[i].Box, false);
+            if (hoverTipBox != null && !hoverTipShownThisFrame) Visible(hoverTipBox, false);
         }
 
-        /// <summary>CK3-style grand map army banner token (兵牌) with troop strength, arm glyph, task, and HP/Morale bars.</summary>
-        internal void PinArmyToken(long corpsId, string realm, string armGlyph, int strength, string task,
-            float hpRatio, float moraleRatio, uint realmRgb, bool selected, Vector2 screen, Action onClick)
+        /// <summary>
+        /// Compact Hover-Only Health Bar Tooltip displayed right over whichever unit/phalanx the cursor hovers!
+        /// </summary>
+        internal void PinHoverHealthTooltip(string title, int currentHp, int maxHp, float hpRatio, float moraleRatio, uint teamRgb, Vector2 screen)
+        {
+            EnsureBattleHud();
+            if (Root.panel == null) return;
+            var pos = Local(screen);
+            const float width = 166f, height = 34f;
+            float left = Mathf.Clamp(pos.x - width * 0.5f, 10f, Mathf.Max(10f, Root.layout.width - width - 10f));
+            bool bannerActive = battleBanner != null && battleBanner.style.display == DisplayStyle.Flex;
+            float bannerMinTop = bannerActive && left + width > Root.layout.width * 0.5f - 255f && left < Root.layout.width * 0.5f + 255f ? 156f : 68f;
+            float top = Mathf.Clamp(pos.y - height - 10f, bannerMinTop, Mathf.Max(bannerMinTop, Root.layout.height - height - 166f));
+
+            hoverTipStripe.style.backgroundColor = RgbColor(teamRgb);
+            hoverTipTitle.text = title;
+            hoverTipHpText.text = $"{currentHp}/{maxHp}";
+            hoverTipHpFill.style.width = Length.Percent(Mathf.Clamp01(hpRatio) * 100f);
+            hoverTipHpFill.style.backgroundColor = HpBarColor(hpRatio);
+            hoverTipMorFill.style.width = Length.Percent(Mathf.Clamp01(moraleRatio) * 100f);
+            hoverTipBox.style.left = Mathf.Round(left);
+            hoverTipBox.style.top = Mathf.Round(top);
+            hoverTipShownThisFrame = true;
+            Visible(hoverTipBox, true);
+            hoverTipBox.BringToFront();
+        }
+
+        /// <summary>Ultra-compact unobtrusive map army chip ([步] 1,200); hover reveals HP tooltip, click opens bottom-center RTS console!</summary>
+        internal void PinArmyCompactChip(long corpsId, string armGlyph, int strength, uint realmRgb, bool selected, Vector2 screen, Action onClick)
         {
             if (Root.panel == null) return;
             var pos = Local(screen);
-            const float width = 128f, height = 38f;
-            var placed = PlaceNonOverlappingPin(pos.x - width * 0.5f, pos.y - height - 12f, width, height, 66f, 12f);
-            float left = placed.x, top = placed.y;
+            const float width = 66f, height = 20f;
+            var placed = PlaceNonOverlappingPin(pos.x - width * 0.5f, pos.y - height - 6f, width, height, 66f, 12f);
 
-            int idx = armyTokenCount++;
-            if (idx == armyTokens.Count)
+            int idx = armyChipCount++;
+            if (idx == armyChips.Count)
             {
                 var box = new VisualElement { pickingMode = PickingMode.Position };
                 box.style.position = Position.Absolute;
                 box.style.width = width;
+                box.style.height = height;
                 box.style.flexDirection = FlexDirection.Row;
-                box.style.backgroundColor = (Color)new Color32(28, 21, 17, 238);
-                box.style.borderTopWidth = 2;
-                box.style.borderBottomWidth = 2;
-                box.style.borderLeftWidth = 1;
-                box.style.borderRightWidth = 2;
+                box.style.alignItems = Align.Center;
+                box.style.backgroundColor = (Color)new Color32(24, 18, 15, 224);
+                SetBorder(box, 1, new Color32(130, 102, 72, 255));
 
                 var stripe = new VisualElement { pickingMode = PickingMode.Ignore };
-                stripe.style.width = 5;
+                stripe.style.width = 4;
+                stripe.style.height = Length.Percent(100);
                 box.Add(stripe);
 
-                var inner = new VisualElement { pickingMode = PickingMode.Ignore };
-                inner.style.flexGrow = 1;
-                inner.style.paddingLeft = 5;
-                inner.style.paddingRight = 5;
-                inner.style.paddingTop = 3;
-                inner.style.paddingBottom = 3;
-
-                var r1 = new VisualElement { pickingMode = PickingMode.Ignore };
-                r1.style.flexDirection = FlexDirection.Row;
-                r1.style.alignItems = Align.Center;
-                r1.style.justifyContent = Justify.SpaceBetween;
-
                 var glyph = new Label("步") { pickingMode = PickingMode.Ignore };
-                glyph.style.fontSize = 10;
+                glyph.style.fontSize = 9;
                 glyph.style.color = (Color)new Color32(246, 212, 128, 255);
-                glyph.style.backgroundColor = (Color)new Color32(58, 34, 28, 255);
-                glyph.style.paddingLeft = 3;
-                glyph.style.paddingRight = 3;
-                glyph.style.marginRight = 4;
+                glyph.style.marginLeft = 4;
+                glyph.style.marginRight = 3;
+                box.Add(glyph);
 
                 var str = new Label("") { pickingMode = PickingMode.Ignore };
-                str.style.fontSize = 11;
+                str.style.fontSize = 10;
                 str.style.color = (Color)new Color32(248, 240, 224, 255);
+                box.Add(str);
 
-                var rt = new Label("") { pickingMode = PickingMode.Ignore };
-                rt.style.fontSize = 9;
-                rt.style.color = (Color)new Color32(208, 192, 168, 255);
-                rt.style.overflow = Overflow.Hidden;
-                rt.style.whiteSpace = WhiteSpace.NoWrap;
-                rt.style.textOverflow = TextOverflow.Ellipsis;
-                rt.style.flexShrink = 1;
-
-                var leftGrp = new VisualElement { pickingMode = PickingMode.Ignore };
-                leftGrp.style.flexDirection = FlexDirection.Row;
-                leftGrp.style.alignItems = Align.Center;
-                leftGrp.Add(glyph);
-                leftGrp.Add(str);
-                r1.Add(leftGrp);
-                r1.Add(rt);
-                inner.Add(r1);
-
-                // Dual RTS HP + Morale mini-bars right on the CK3 token!
-                var hpTrack = new VisualElement { pickingMode = PickingMode.Ignore };
-                hpTrack.style.height = 4;
-                hpTrack.style.marginTop = 3;
-                hpTrack.style.backgroundColor = (Color)new Color32(14, 10, 9, 255);
-                var hpFill = new VisualElement { pickingMode = PickingMode.Ignore };
-                hpFill.style.height = Length.Percent(100);
-                hpTrack.Add(hpFill);
-                inner.Add(hpTrack);
-
-                var morTrack = new VisualElement { pickingMode = PickingMode.Ignore };
-                morTrack.style.height = 3;
-                morTrack.style.marginTop = 2;
-                morTrack.style.backgroundColor = (Color)new Color32(14, 10, 9, 255);
-                var morFill = new VisualElement { pickingMode = PickingMode.Ignore };
-                morFill.style.height = Length.Percent(100);
-                morFill.style.backgroundColor = (Color)new Color32(94, 156, 218, 255);
-                morTrack.Add(morFill);
-                inner.Add(morTrack);
-
-                box.Add(inner);
-
-                var slot = new ArmyTokenSlot { Box = box, Stripe = stripe, ArmGlyph = glyph, Strength = str, RealmTask = rt, HpFill = hpFill, MoraleFill = morFill };
+                var slot = new ArmyChipSlot { Box = box, Stripe = stripe, Glyph = glyph, Strength = str };
                 box.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
                 box.RegisterCallback<ClickEvent>(e => { e.StopPropagation(); slot.OnClick?.Invoke(); });
                 Root.Add(box);
-                armyTokens.Add(slot);
+                armyChips.Add(slot);
             }
 
-            var s = armyTokens[idx];
+            var s = armyChips[idx];
             s.OnClick = onClick;
             Color teamCol = RgbColor(realmRgb);
-            Color border = selected ? (Color)new Color32(246, 206, 92, 255) : (Color)new Color32(138, 108, 76, 255);
+            Color border = selected ? (Color)new Color32(246, 206, 92, 255) : (Color)new Color32(126, 98, 70, 255);
             s.Box.style.borderTopColor = border;
             s.Box.style.borderBottomColor = border;
             s.Box.style.borderRightColor = border;
             s.Box.style.borderLeftColor = teamCol;
             s.Stripe.style.backgroundColor = teamCol;
-            s.ArmGlyph.text = armGlyph;
+            s.Glyph.text = armGlyph;
             s.Strength.text = strength.ToString("N0");
-            s.RealmTask.text = $"{realm}·{task}";
-            s.HpFill.style.width = Length.Percent(Mathf.Clamp01(hpRatio) * 100f);
-            s.HpFill.style.backgroundColor = HpBarColor(hpRatio);
-            s.MoraleFill.style.width = Length.Percent(Mathf.Clamp01(moraleRatio) * 100f);
-            s.Box.style.left = Mathf.Round(left);
-            s.Box.style.top = Mathf.Round(top);
-            s.Box.tooltip = $"{realm}军团（{strength:N0}人 · {task}）— 点击查看军团RTS属性";
+            s.Box.style.left = Mathf.Round(placed.x);
+            s.Box.style.top = Mathf.Round(placed.y);
             Visible(s.Box, true);
         }
 
@@ -491,128 +608,15 @@ namespace Orbis.Flat
             Visible(b.Box, true);
         }
 
-        /// <summary>Overhead RTS Unit Status Bar (HP + Morale + Reload + Live State) in close-up Siege & Field Battles.</summary>
-        internal void PinRtsUnitBar(RtsUnit unit, bool selected, bool showReload, Vector2 screen, Action onClick)
-        {
-            if (Root.panel == null || unit == null) return;
-            var pos = Local(screen);
-            const float width = 126f;
-            float height = showReload ? 54f : 46f;
-            var placed = PlaceNonOverlappingPin(pos.x - width * 0.5f, pos.y - height - 8f, width, height, 156f, 360f);
-            float left = placed.x, top = placed.y;
-
-            int idx = rtsBarCount++;
-            if (idx == rtsBars.Count)
-            {
-                var box = new VisualElement { pickingMode = PickingMode.Position };
-                box.style.position = Position.Absolute;
-                box.style.width = width;
-                box.style.flexDirection = FlexDirection.Row;
-                box.style.backgroundColor = (Color)new Color32(24, 18, 15, 236);
-                box.style.borderTopWidth = 1;
-                box.style.borderBottomWidth = 2;
-                box.style.borderLeftWidth = 1;
-                box.style.borderRightWidth = 1;
-
-                var stripe = new VisualElement { pickingMode = PickingMode.Ignore };
-                stripe.style.width = 4;
-                box.Add(stripe);
-
-                var body = new VisualElement { pickingMode = PickingMode.Ignore };
-                body.style.flexGrow = 1;
-                body.style.paddingLeft = 5;
-                body.style.paddingRight = 5;
-                body.style.paddingTop = 2;
-                body.style.paddingBottom = 3;
-
-                var ttl = new Label("") { pickingMode = PickingMode.Ignore };
-                ttl.style.fontSize = 10;
-                ttl.style.color = (Color)new Color32(248, 238, 218, 255);
-                ttl.style.overflow = Overflow.Hidden;
-                ttl.style.whiteSpace = WhiteSpace.NoWrap;
-                ttl.style.textOverflow = TextOverflow.Ellipsis;
-                body.Add(ttl);
-
-                var hpT = new VisualElement { pickingMode = PickingMode.Ignore };
-                hpT.style.height = 4; hpT.style.marginTop = 2;
-                hpT.style.backgroundColor = (Color)new Color32(14, 10, 9, 255);
-                var hpF = new VisualElement { pickingMode = PickingMode.Ignore };
-                hpF.style.height = Length.Percent(100);
-                hpT.Add(hpF);
-                body.Add(hpT);
-
-                var morT = new VisualElement { pickingMode = PickingMode.Ignore };
-                morT.style.height = 3; morT.style.marginTop = 2;
-                morT.style.backgroundColor = (Color)new Color32(14, 10, 9, 255);
-                var morF = new VisualElement { pickingMode = PickingMode.Ignore };
-                morF.style.height = Length.Percent(100);
-                morF.style.backgroundColor = (Color)new Color32(94, 156, 218, 255);
-                morT.Add(morF);
-                body.Add(morT);
-
-                var relT = new VisualElement { pickingMode = PickingMode.Ignore };
-                relT.style.height = 3; relT.style.marginTop = 2;
-                relT.style.backgroundColor = (Color)new Color32(14, 10, 9, 255);
-                var relF = new VisualElement { pickingMode = PickingMode.Ignore };
-                relF.style.height = Length.Percent(100);
-                relF.style.backgroundColor = (Color)new Color32(238, 184, 64, 255);
-                relT.Add(relF);
-                body.Add(relT);
-
-                var st = new Label("") { pickingMode = PickingMode.Ignore };
-                st.style.fontSize = 9;
-                st.style.marginTop = 2;
-                st.style.color = (Color)new Color32(236, 204, 126, 255);
-                body.Add(st);
-
-                box.Add(body);
-
-                var slot = new RtsUnitBarSlot
-                {
-                    Box = box, Stripe = stripe, Title = ttl, State = st,
-                    HpFill = hpF, MoraleFill = morF, ReloadTrack = relT, ReloadFill = relF
-                };
-                box.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
-                box.RegisterCallback<ClickEvent>(e => { e.StopPropagation(); slot.OnClick?.Invoke(); });
-                Root.Add(box);
-                rtsBars.Add(slot);
-            }
-
-            var bar = rtsBars[idx];
-            bar.OnClick = onClick;
-            Color teamCol = RgbColor(unit.TeamRgb);
-            Color border = selected ? (Color)new Color32(246, 208, 92, 255) : (Color)new Color32(104, 84, 66, 255);
-            bar.Box.style.borderTopColor = border;
-            bar.Box.style.borderBottomColor = border;
-            bar.Box.style.borderRightColor = border;
-            bar.Box.style.borderLeftColor = teamCol;
-            bar.Stripe.style.backgroundColor = teamCol;
-            bar.Title.text = $"[{RtsUnit.ArmShortGlyph(unit.Arm)}] {unit.Name} ({unit.SoldiersAlive})";
-            bar.HpFill.style.width = Length.Percent(unit.HpRatio * 100f);
-            bar.HpFill.style.backgroundColor = HpBarColor(unit.HpRatio);
-            bar.MoraleFill.style.width = Length.Percent(unit.MoraleRatio * 100f);
-            bar.MoraleFill.style.backgroundColor = unit.Action == RtsUnitAction.Routing
-                ? (Color)new Color32(224, 72, 62, 255) : (Color)new Color32(94, 156, 218, 255);
-            Visible(bar.ReloadTrack, showReload);
-            if (showReload) bar.ReloadFill.style.width = Length.Percent(unit.ReloadProgress * 100f);
-            bar.State.text = $"{RtsUnit.ActionLabel(unit.Action, unit.ReloadProgress)} · 血 {(int)unit.Hp}/{(int)unit.MaxHp}";
-            bar.Box.style.left = Mathf.Round(left);
-            bar.Box.style.top = Mathf.Round(top);
-            Visible(bar.Box, true);
-        }
-
-        internal void UpdateFieldBattleHud(TownBattlefieldView battle, Action onExit)
+        internal void UpdateFieldBattleHud(TownBattlefieldView battle, float dt, Action onExit)
         {
             EnsureBattleHud();
-            if (battle == null)
-            {
-                Visible(battleBanner, false);
-                Visible(rtsCard, false);
-                return;
-            }
+            if (battle == null) { HideBattleHud(); return; }
             onExitBattleCallback = onExit;
+            onDeselectCallback = () => battle.SelectedUnitId = -1;
             onBattleOrderCallback = o => battle.Sim.PlayerOrder = o;
-            battle.Sim.Summary(out int aAlive, out int dAlive, out float aHp, out float dHp, out float aMor, out float dMor);
+
+            battle.Sim.Summary(out int aAlive, out int dAlive, out _, out _, out float aMor, out float dMor);
             float total = Mathf.Max(1f, aAlive + dAlive);
             float aPct = Mathf.Clamp(aAlive / total * 100f, 8f, 92f);
 
@@ -625,27 +629,34 @@ namespace Orbis.Flat
             battleBarA.style.backgroundColor = RgbColor(battle.Sim.AttackerRgb);
             battleBarB.style.width = Length.Percent(100f - aPct);
             battleBarB.style.backgroundColor = RgbColor(battle.Sim.DefenderRgb);
-            battleTicker.text = $"用时 {battle.Sim.Elapsed:0.0}s · 箭雨 {battle.Sim.TotalArrowVolleys} 轮 · 炮击 {battle.Sim.TotalCannonSalvos} 发 · 白刃交锋 {battle.Sim.TotalMeleeHits} 次 · 点击任意兵牌查看RTS属性";
+            battleTicker.text = $"用时 {battle.Sim.Elapsed:0.0}s · 箭雨 {battle.Sim.TotalArrowVolleys} 轮 · 炮击 {battle.Sim.TotalCannonSalvos} 发 · 悬停兵阵看血条，点选部队显示下方控制台";
             Visible(battleBanner, true);
 
+            // ONLY show Bottom-Center RTS Console when a unit is explicitly SELECTED!
             RtsUnit sel = null;
-            for (int i = 0; i < battle.Sim.Units.Count; i++)
-                if (battle.Sim.Units[i].UnitId == battle.SelectedUnitId) { sel = battle.Sim.Units[i]; break; }
-            if (sel == null && battle.Sim.Units.Count > 0) sel = battle.Sim.Units[0];
-            ShowRtsInspector(sel, isSiege: false);
+            if (battle.SelectedUnitId >= 0)
+            {
+                for (int i = 0; i < battle.Sim.Units.Count; i++)
+                    if (battle.Sim.Units[i].UnitId == battle.SelectedUnitId) { sel = battle.Sim.Units[i]; break; }
+            }
+            if (sel != null)
+            {
+                var spec = RtsFormationSpec.ForRegiment(sel.SoldiersAlive, sel.Arm);
+                ShowBottomRtsConsole(sel, spec.DisplayName, null, orderMode: 1, dt);
+            }
+            else
+            {
+                Visible(rtsConsole, false);
+            }
         }
 
-        internal void UpdateSiegeBattleHud(TownDemoView detailView, Action onExit)
+        internal void UpdateSiegeBattleHud(TownDemoView detailView, float dt, Action onExit)
         {
             EnsureBattleHud();
             var sim = detailView?.SiegeSim;
-            if (sim == null)
-            {
-                Visible(battleBanner, false);
-                Visible(rtsCard, false);
-                return;
-            }
+            if (sim == null) { HideBattleHud(); return; }
             onExitBattleCallback = onExit;
+            onDeselectCallback = () => detailView.SelectedSiegeUnitId = -1;
             onSortieOrderCallback = () => detailView.TriggerManualSortie();
             onRecallOrderCallback = () => detailView.TriggerManualRecall();
 
@@ -671,62 +682,120 @@ namespace Orbis.Flat
             string batStatus = sim.SiegeBattery != null && sim.SiegeBattery.Unit.IsAlive
                 ? $"敌炮：{RtsUnit.ActionLabel(sim.SiegeBattery.Unit.Action, sim.SiegeBattery.Unit.ReloadProgress)}（已射 {sim.SiegeBattery.SalvosFired} 发）"
                 : "敌炮已摧毁";
-            battleTicker.text = $"{sim.TacticalBanner} · {batStatus} · 突围 {sim.SortiesLaunched} 次";
+            battleTicker.text = $"{sim.TacticalBanner} · {batStatus} · 突围 {sim.SortiesLaunched} 次 · 悬停看血条，点选看兵种详情";
             Visible(battleBanner, true);
 
+            // ONLY show Bottom-Center RTS Console when a siege unit is explicitly SELECTED!
             RtsUnit sel = null;
-            for (int i = 0; i < sim.Units.Count; i++)
-                if (sim.Units[i].UnitId == detailView.SelectedSiegeUnitId) { sel = sim.Units[i]; break; }
-            if (sel == null && sim.Units.Count > 0) sel = sim.Units[0];
-            ShowRtsInspector(sel, isSiege: true);
+            if (detailView.SelectedSiegeUnitId >= 0)
+            {
+                for (int i = 0; i < sim.Units.Count; i++)
+                    if (sim.Units[i].UnitId == detailView.SelectedSiegeUnitId) { sel = sim.Units[i]; break; }
+            }
+            if (sel != null)
+            {
+                var spec = RtsFormationSpec.ForRegiment(sel.SoldiersAlive, sel.Arm);
+                ShowBottomRtsConsole(sel, spec.DisplayName, null, orderMode: 2, dt);
+            }
+            else
+            {
+                Visible(rtsConsole, false);
+            }
+        }
+
+        internal void UpdateMapArmyHud(TownArmyMapLayer armyMap, float dt)
+        {
+            EnsureBattleHud();
+            Visible(battleBanner, false);
+            if (armyMap == null || !armyMap.TryGetSelectedCorpsSnapshot(out var unit, out string formationName, out string taskLabel))
+            {
+                Visible(rtsConsole, false);
+                return;
+            }
+            onDeselectCallback = () => armyMap.SelectedCorpsId = -1;
+            ShowBottomRtsConsole(unit, formationName, taskLabel, orderMode: 0, dt);
         }
 
         internal void HideBattleHud()
         {
             if (!battleHudInitialized) return;
             Visible(battleBanner, false);
-            Visible(rtsCard, false);
+            Visible(rtsConsole, false);
+            Visible(hoverTipBox, false);
         }
 
-        void ShowRtsInspector(RtsUnit u, bool isSiege)
+        void ShowBottomRtsConsole(RtsUnit u, string formationDisplay, string statusOverride, int orderMode, float dt)
         {
-            if (u == null) { Visible(rtsCard, false); return; }
-            rtsCard.style.borderLeftColor = RgbColor(u.TeamRgb);
-            rtsName.text = $"{u.Name}（{u.RealmName} · {RtsUnit.ArmLabel(u.Arm)}）";
-            rtsStateTag.text = RtsUnit.ActionLabel(u.Action, u.ReloadProgress);
-            rtsMeta.text = $"阵型：{RtsUnit.FormationLabel(u.Formation)} · 在阵 {u.SoldiersAlive}/{u.SoldiersMax} 人 · 击杀 {u.Kills}";
+            if (u == null) { Visible(rtsConsole, false); return; }
+
+            bool inCombat = u.Action is RtsUnitAction.Melee or RtsUnitAction.Charging or RtsUnitAction.Firing or RtsUnitAction.SortieEngage or RtsUnitAction.SortieCharge;
+            portraitStage?.SyncAndRender(u.Arm, u.TeamRgb, inCombat, dt);
+
+            Color teamCol = RgbColor(u.TeamRgb);
+            rtsPortraitFrame.style.borderTopColor = teamCol;
+            rtsPortraitFrame.style.borderBottomColor = teamCol;
+            rtsPortraitFrame.style.borderLeftColor = teamCol;
+            rtsPortraitFrame.style.borderRightColor = teamCol;
+            rtsPortraitArmTag.text = $"{RtsUnit.ArmLabel(u.Arm)} · {u.RealmName}";
+
+            rtsName.text = u.Name;
+            rtsFormationBadge.text = $"阵型：{formationDisplay}";
+
             rtsHpFill.style.width = Length.Percent(u.HpRatio * 100f);
             rtsHpFill.style.backgroundColor = HpBarColor(u.HpRatio);
+            rtsHpText.text = $"{(int)u.Hp}/{(int)u.MaxHp} ({u.SoldiersAlive}人)";
+
             rtsMorFill.style.width = Length.Percent(u.MoraleRatio * 100f);
+            rtsMorFill.style.backgroundColor = u.Action == RtsUnitAction.Routing
+                ? (Color)new Color32(224, 72, 62, 255) : (Color)new Color32(94, 156, 218, 255);
+            rtsMorText.text = $"{(int)u.Morale}/{(int)u.MaxMorale}";
+
             bool hasReload = u.Arm == RtsArmType.Artillery || u.Arm == RtsArmType.Archer;
             Visible(rtsReloadTrack, hasReload);
-            if (hasReload) rtsReloadFill.style.width = Length.Percent(u.ReloadProgress * 100f);
-
-            string ammoStr = u.MaxAmmo > 0 ? $" · 弹药 {u.Ammo}/{u.MaxAmmo} · 装填 {(int)(u.ReloadProgress * 100f)}%" : "";
-            rtsStats.text = $"血量 {(int)u.Hp}/{(int)u.MaxHp} · 士气 {(int)u.Morale}/{(int)u.MaxMorale} · 攻 {u.Attack:0} · 防 {u.Defense:0} · 甲 {u.Armor:0}{ammoStr}";
-            rtsCombatLine.text = u.Side == 0 ? "阵营：进攻方 · 实时RTS独立血量与士气演算" : "阵营：城防/守军 · 实时RTS独立血量与主动突围AI";
-
-            if (!battleOrdersBuilt || lastOrdersWereSiege != isSiege)
+            if (hasReload)
             {
-                lastOrdersWereSiege = isSiege;
-                battleOrdersBuilt = true;
+                rtsReloadFill.style.width = Length.Percent(u.ReloadProgress * 100f);
+                rtsReloadText.text = u.Action == RtsUnitAction.Reloading ? $"{(int)(u.ReloadProgress * 100f)}%" : "已就绪";
+            }
+
+            string ammoPart = u.MaxAmmo > 0 ? $"  ·  弹药 {u.Ammo}/{u.MaxAmmo}" : "";
+            rtsStatsLine.text = $"攻 {u.Attack:0}  ·  防 {u.Defense:0}  ·  甲 {u.Armor:0}  ·  射程 {u.Range:0.0}  ·  击杀 {u.Kills}{ammoPart}";
+
+            string stateText = !string.IsNullOrEmpty(statusOverride) ? statusOverride : RtsUnit.ActionLabel(u.Action, u.ReloadProgress);
+            rtsStatePill.text = stateText;
+            rtsStatePill.style.backgroundColor = u.Action == RtsUnitAction.Routing
+                ? (Color)new Color32(162, 42, 36, 255)
+                : inCombat
+                    ? (Color)new Color32(146, 56, 38, 255)
+                    : u.Action == RtsUnitAction.Reloading
+                        ? (Color)new Color32(124, 92, 34, 255)
+                        : (Color)new Color32(46, 86, 62, 255);
+
+            string sideDesc = orderMode == 0
+                ? $"常人比例方阵 · 随兵力自动略缩"
+                : (u.Side == 0 ? "阵营：进攻方 · 实时RTS演算" : "阵营：守方 · 实时RTS演算");
+            rtsStatusDetail.text = sideDesc;
+
+            if (lastConsoleOrderMode != orderMode)
+            {
+                lastConsoleOrderMode = orderMode;
                 rtsOrdersRow.Clear();
-                if (isSiege)
+                if (orderMode == 2)
                 {
-                    AddOrderBtn("主动突围（扑击敌炮）", () => onSortieOrderCallback?.Invoke(), highlight: true);
-                    AddOrderBtn("鸣金收兵（回城固守）", () => onRecallOrderCallback?.Invoke(), highlight: false);
+                    AddOrderBtn("主动突围", () => onSortieOrderCallback?.Invoke(), highlight: true);
+                    AddOrderBtn("鸣金回城", () => onRecallOrderCallback?.Invoke(), highlight: false);
                 }
-                else
+                else if (orderMode == 1)
                 {
-                    AddOrderBtn("全军冲锋", () => onBattleOrderCallback?.Invoke(RtsTacticalOrder.Charge), highlight: true);
-                    AddOrderBtn("稳步推进", () => onBattleOrderCallback?.Invoke(RtsTacticalOrder.Advance), highlight: false);
-                    AddOrderBtn("两翼包抄", () => onBattleOrderCallback?.Invoke(RtsTacticalOrder.Flank), highlight: false);
-                    AddOrderBtn("集火炮兵", () => onBattleOrderCallback?.Invoke(RtsTacticalOrder.FocusArtillery), highlight: false);
-                    AddOrderBtn("固守阵线", () => onBattleOrderCallback?.Invoke(RtsTacticalOrder.Hold), highlight: false);
-                    AddOrderBtn("鸣金收兵", () => onBattleOrderCallback?.Invoke(RtsTacticalOrder.Recall), highlight: false);
+                    AddOrderBtn("冲锋", () => onBattleOrderCallback?.Invoke(RtsTacticalOrder.Charge), highlight: true);
+                    AddOrderBtn("推进", () => onBattleOrderCallback?.Invoke(RtsTacticalOrder.Advance), highlight: false);
+                    AddOrderBtn("包抄", () => onBattleOrderCallback?.Invoke(RtsTacticalOrder.Flank), highlight: false);
+                    AddOrderBtn("集火炮", () => onBattleOrderCallback?.Invoke(RtsTacticalOrder.FocusArtillery), highlight: false);
+                    AddOrderBtn("固守", () => onBattleOrderCallback?.Invoke(RtsTacticalOrder.Hold), highlight: false);
                 }
             }
-            Visible(rtsCard, true);
+
+            Visible(rtsConsole, true);
         }
 
         void AddOrderBtn(string label, Action onClick, bool highlight)
@@ -734,21 +803,36 @@ namespace Orbis.Flat
             var b = new Button(onClick) { text = label };
             b.AddToClassList("town-action");
             b.style.fontSize = 10;
-            b.style.marginRight = 5;
+            b.style.marginRight = 4;
             b.style.marginTop = 2;
-            b.style.paddingLeft = 7;
-            b.style.paddingRight = 7;
+            b.style.paddingLeft = 6;
+            b.style.paddingRight = 6;
             b.style.paddingTop = 2;
             b.style.paddingBottom = 2;
             if (highlight)
             {
                 b.style.backgroundColor = (Color)new Color32(146, 52, 40, 255);
-                b.style.borderTopColor = (Color)new Color32(236, 192, 92, 255);
-                b.style.borderBottomColor = (Color)new Color32(236, 192, 92, 255);
-                b.style.borderLeftColor = (Color)new Color32(236, 192, 92, 255);
-                b.style.borderRightColor = (Color)new Color32(236, 192, 92, 255);
+                SetBorder(b, 1, new Color32(236, 192, 92, 255));
             }
             rtsOrdersRow.Add(b);
+        }
+
+        internal void DisposeBattleHud()
+        {
+            portraitStage?.Dispose();
+            portraitStage = null;
+        }
+
+        static void SetBorder(VisualElement el, float width, Color32 color)
+        {
+            el.style.borderTopWidth = width;
+            el.style.borderBottomWidth = width;
+            el.style.borderLeftWidth = width;
+            el.style.borderRightWidth = width;
+            el.style.borderTopColor = (Color)color;
+            el.style.borderBottomColor = (Color)color;
+            el.style.borderLeftColor = (Color)color;
+            el.style.borderRightColor = (Color)color;
         }
 
         static Color RgbColor(uint rgb) =>

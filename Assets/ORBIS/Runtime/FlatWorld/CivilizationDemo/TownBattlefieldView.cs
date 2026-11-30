@@ -40,7 +40,9 @@ namespace Orbis.Flat
 
         public readonly RtsFieldBattleSim Sim;
         public readonly TownArmyMapLayer.FieldBattleEncounter Encounter;
-        public int SelectedUnitId { get; set; }
+        public int SelectedUnitId { get; set; } = -1;
+        public int HoveredUnitId { get; private set; } = -1;
+        public int ForcedHoverUnitId { get; set; } = -1;
         public bool Paused { get; set; }
         public PlanetLocation Center => center;
 
@@ -78,7 +80,7 @@ namespace Orbis.Flat
             Sim = new RtsFieldBattleSim(
                 encounter.AttackerRealm.Name, aFam, aRgb, encounter.AttackerTotal, encounter.AttackerCorps?.id ?? -1, encounter.AttackerRealm.Id,
                 encounter.DefenderRealm.Name, dFam, dRgb, encounter.DefenderTotal, encounter.DefenderCorps?.id ?? -1, encounter.DefenderRealm.Id);
-            SelectedUnitId = Sim.Units.Count > 0 ? Sim.Units[0].UnitId : -1;
+            SelectedUnitId = -1; // Nothing selected until clicked (hover shows compact HP tooltip!)
 
             for (int i = 0; i < Sim.Units.Count; i++)
                 CreateRegimentVisual(Sim.Units[i]);
@@ -86,7 +88,7 @@ namespace Orbis.Flat
 
         void CreateRegimentVisual(RtsUnit u)
         {
-            int count = Mathf.Clamp(u.VisualModels, 2, 5);
+            int count = Mathf.Clamp(RtsFormationSpec.ForRegiment(u.SoldiersMax, u.Arm).ModelCount, 2, 15);
             var soldiers = new HanTownVillager[count];
             var sh = new TownBuildingShadows.Caster[count];
             TownGuardRole role = u.Arm switch
@@ -171,15 +173,18 @@ namespace Orbis.Flat
                 Vector2 right = new Vector2(-fwd.y, fwd.x);
                 float yaw = Mathf.Atan2(fwd.x, fwd.y) * Mathf.Rad2Deg;
 
-                int aliveVis = Mathf.Clamp(Mathf.CeilToInt(rv.Soldiers.Length * u.HpRatio), 1, rv.Soldiers.Length);
+                // Dynamically shrink/reshape normal-human-scale phalanx based on live surviving troop count!
+                var spec = RtsFormationSpec.ForRegiment(u.SoldiersAlive, u.Arm);
+                int aliveVis = Mathf.Clamp(spec.ModelCount, 1, rv.Soldiers.Length);
+                u.VisualModels = aliveVis;
                 Sim.Batteries.TryGetValue(u.UnitId, out var bat);
 
                 for (int s = 0; s < rv.Soldiers.Length; s++)
                 {
                     var actor = rv.Soldiers[s];
                     if (s >= aliveVis) { actor.gameObject.SetActive(false); continue; }
-                    Vector2 localOff = FormationSlotOffset(u.Arm, s, rv.Soldiers.Length);
-                    Vector2 pos = new Vector2(u.X, u.Z) + right * localOff.x + fwd * localOff.y;
+                    spec.SlotOffset(s, out float lat, out float dep);
+                    Vector2 pos = new Vector2(u.X, u.Z) + right * lat + fwd * dep;
                     var loc = OffsetMetres(pos.x, pos.y);
                     if (!TownDemoView.Place(actor.transform, nav, loc, scale)) continue;
                     var north = actor.transform.forward;
@@ -216,8 +221,9 @@ namespace Orbis.Flat
                     shadows?.DrawResident(ref rv.Shadows[s], actor, radial);
                 }
 
-                // Place 3D Heraldic Regiment Standard slightly behind the regiment center
-                var flagLoc = OffsetMetres(u.X - fwd.x * 0.85f, u.Z - fwd.y * 0.85f);
+                // Place 3D Heraldic Regiment Standard cleanly behind the phalanx
+                float backDist = spec.Rows * spec.DepthSpacing * 0.5f + 0.65f;
+                var flagLoc = OffsetMetres(u.X - fwd.x * backDist, u.Z - fwd.y * backDist);
                 if (TownDemoView.Place(rv.BannerGo.transform, nav, flagLoc, scale))
                     rv.BannerGo.transform.rotation *= Quaternion.Euler(0f, yaw, 0f);
 
@@ -228,18 +234,25 @@ namespace Orbis.Flat
                     var dir = rv.Soldiers[0].transform.forward;
                     impacts.Play(u.Side == 0 ? TownHanImpactKind.Swing : TownHanImpactKind.Hit, rv.Soldiers[0].transform, dir, camera, u.UnitId);
                 }
+            }
 
-                // Pin RTS Overhead Unit Bar (HP + Morale + Reload/Action Badge!) directly over the regiment!
-                if (hud != null && camera && rv.BannerGo.activeInHierarchy)
+            // Detect Hover over any regiment (mouse position or forced validation hover) -> show ONLY compact HP bar Tooltip!
+            HoveredUnitId = ForcedHoverUnitId;
+            if (HoveredUnitId < 0 && camera)
+                HoveredUnitId = FindRegimentAtScreen(camera, Input.mousePosition, maxPixelRadius: 56f);
+
+            if (hud != null && camera && HoveredUnitId >= 0 && regiments.TryGetValue(HoveredUnitId, out var hrv) &&
+                hrv.Unit.IsAlive && hrv.BannerGo.activeInHierarchy)
+            {
+                var hu = hrv.Unit;
+                var hSpec = RtsFormationSpec.ForRegiment(hu.SoldiersAlive, hu.Arm);
+                Vector3 top = hrv.BannerGo.transform.TransformPoint(new Vector3(0f, 3.05f, 0f));
+                Vector3 scr = camera.WorldToScreenPoint(top);
+                if (scr.z > 0f && camera.pixelRect.Contains(scr))
                 {
-                    Vector3 top = rv.BannerGo.transform.TransformPoint(new Vector3(0f, 3.15f, 0f));
-                    Vector3 scr = camera.WorldToScreenPoint(top);
-                    if (scr.z > 0f && camera.pixelRect.Contains(scr))
-                    {
-                        var cap = u;
-                        bool showReload = u.Arm == RtsArmType.Artillery || u.Arm == RtsArmType.Archer;
-                        hud.PinRtsUnitBar(cap, selected: SelectedUnitId == u.UnitId, showReload: showReload, screen: scr, onClick: () => SelectedUnitId = cap.UnitId);
-                    }
+                    hud.PinHoverHealthTooltip(
+                        $"[{RtsUnit.ArmShortGlyph(hu.Arm)}] {hu.Name} · {hSpec.DisplayName}",
+                        (int)hu.Hp, (int)hu.MaxHp, hu.HpRatio, hu.MoraleRatio, hu.TeamRgb, scr);
                 }
             }
 
@@ -324,21 +337,30 @@ namespace Orbis.Flat
             return item;
         }
 
-        public bool HitRegiment(Camera camera, Vector2 screen)
+        int FindRegimentAtScreen(Camera camera, Vector2 screen, float maxPixelRadius)
         {
-            if (!camera) return false;
-            float best = 48f;
+            if (!camera) return -1;
+            float best = maxPixelRadius;
             int found = -1;
             foreach (var pair in regiments)
             {
                 var rv = pair.Value;
                 if (!rv.Unit.IsAlive || !rv.BannerGo.activeInHierarchy) continue;
-                Vector3 scr = camera.WorldToScreenPoint(rv.BannerGo.transform.position);
+                Vector3 centerWorld = rv.Soldiers.Length > 0 && rv.Soldiers[0] && rv.Soldiers[0].gameObject.activeInHierarchy
+                    ? rv.Soldiers[0].transform.position : rv.BannerGo.transform.position;
+                Vector3 scr = camera.WorldToScreenPoint(centerWorld);
                 if (scr.z <= 0f) continue;
                 float d = Vector2.Distance(screen, new Vector2(scr.x, scr.y));
                 if (d < best) { best = d; found = rv.Unit.UnitId; }
             }
+            return found;
+        }
+
+        public bool HitRegiment(Camera camera, Vector2 screen)
+        {
+            int found = FindRegimentAtScreen(camera, screen, 56f);
             if (found >= 0) { SelectedUnitId = found; return true; }
+            SelectedUnitId = -1; // Clicking empty battlefield clears bottom RTS selection cleanly
             return false;
         }
 

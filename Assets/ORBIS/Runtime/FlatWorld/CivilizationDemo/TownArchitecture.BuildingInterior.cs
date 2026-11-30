@@ -627,5 +627,54 @@ namespace Orbis.Flat
                 LeftArm = lArmPivot
             };
         }
+
+        public static GameObject BuildPortraitBackdrop(Transform parent, uint teamRgb, uint accentRgb, int layer)
+        {
+            var a = new Form(false);
+            uint darkBg = Shade(teamRgb, -42);
+            // Warm dark stone niche + heraldic faction tapestry behind the RTS bust
+            a.Box(0f, 0.55f, 0.62f, 2.20f, 1.85f, 0.12f, darkBg);
+            a.Box(0f, 0.72f, 0.55f, 0.96f, 1.48f, 0.06f, teamRgb);
+            a.Box(0f, 0.78f, 0.51f, 0.80f, 1.32f, 0.04f, Shade(teamRgb, -14));
+            a.Box(0f, 1.98f, 0.52f, 1.12f, 0.08f, 0.08f, accentRgb);
+            for (int s = -1; s <= 1; s += 2)
+                a.Box(s * 0.62f, 0.58f, 0.56f, 0.10f, 1.65f, 0.10f, DarkWood);
+            return InteriorInstance(parent, "PortraitBackdrop", a.Finish("PortraitBackdrop"), layer);
+        }
+
+        public static GameObject BuildPortraitArmProp(Transform parent, RtsArmType arm, uint teamRgb, int layer)
+        {
+            var a = new Form(false);
+            switch (arm)
+            {
+                case RtsArmType.Archer:
+                    // Quiver with fletched arrows peeking over left shoulder + wooden bow arc!
+                    a.Round(-0.24f, 0.92f, 0.18f, 0.08f, 0.08f, 0.52f, 0.85f, DarkWood, 8);
+                    for (int k = -1; k <= 1; k++)
+                        a.Box(-0.24f + k * 0.04f, 1.38f, 0.18f, 0.03f, 0.18f, 0.03f, Linen);
+                    a.Box(0.36f, 0.86f, -0.06f, 0.045f, 0.82f, 0.055f, 0x8e6238u);
+                    break;
+
+                case RtsArmType.Cavalry:
+                    // Tall Cavalry Lance + Crimson Pennant beside shoulder
+                    a.Box(-0.38f, 0.60f, 0.05f, 0.045f, 1.35f, 0.045f, DarkWood);
+                    a.Box(-0.38f, 1.88f, 0.05f, 0.07f, 0.22f, 0.04f, 0xd4dae0u);
+                    a.Box(-0.22f, 1.56f, 0.06f, 0.34f, 0.22f, 0.025f, teamRgb);
+                    break;
+
+                case RtsArmType.Artillery:
+                    // Gleaming Bronze Cannon Barrel + Iron Wheel rim right behind/beside gunner!
+                    a.Round(0.34f, 0.96f, -0.10f, 0.11f, 0.11f, 0.58f, 0.82f, 0xb88c42u, 10);
+                    a.Round(0.34f, 0.96f, -0.38f, 0.13f, 0.13f, 0.08f, 1f, Gold, 10);
+                    a.Round(-0.34f, 0.86f, 0.14f, 0.24f, 0.06f, 0.24f, 1f, DarkWood, 10);
+                    break;
+
+                default: // Infantry shield rim peeking on left
+                    a.Box(-0.34f, 0.72f, -0.14f, 0.28f, 0.56f, 0.06f, Shade(teamRgb, -8));
+                    a.Box(-0.34f, 0.74f, -0.17f, 0.22f, 0.48f, 0.03f, Gold);
+                    break;
+            }
+            return InteriorInstance(parent, $"PortraitProp_{arm}", a.Finish($"PortraitProp_{arm}"), layer);
+        }
     }
 }

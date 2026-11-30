@@ -19,6 +19,127 @@ namespace EmpireCraft.Core
         Battery = 3
     }
 
+    public enum RtsFormationTier : byte
+    {
+        Skirmish = 0,     // 散兵小队 (2x1 / 1-2人模)
+        Company = 1,      // 轻营小阵 (2x2 / 3-4人模)
+        Standard = 2,     // 标准战阵 (3x2 / 5-6人模)
+        MainPhalanx = 3,  // 主力方阵 (4x3 / 7-12人模)
+        GrandPhalanx = 4  // 大军重阵 (5x3 / 9-15人模)
+    }
+
+    /// <summary>
+    /// Troop-count-driven condensed phalanx layout:
+    /// Dynamically shrinks or expands visible normal-human-sized soldier formations as headcount varies
+    /// across marching armies on the map and live regiments in 3D field/siege battles!
+    /// </summary>
+    public readonly struct RtsFormationSpec
+    {
+        public readonly RtsFormationTier Tier;
+        public readonly RtsArmType Arm;
+        public readonly int Columns;
+        public readonly int Rows;
+        public readonly int ModelCount;
+        public readonly float LateralSpacing;
+        public readonly float DepthSpacing;
+        public readonly string DisplayName;
+
+        public RtsFormationSpec(RtsFormationTier tier, RtsArmType arm, int cols, int rows, int models, float lat, float dep, string name)
+        {
+            Tier = tier;
+            Arm = arm;
+            Columns = cols;
+            Rows = rows;
+            ModelCount = models;
+            LateralSpacing = lat;
+            DepthSpacing = dep;
+            DisplayName = name;
+        }
+
+        public static RtsFormationSpec ForArmyStrength(int troops, RtsArmType arm)
+        {
+            int n = Math.Max(1, troops);
+            if (arm == RtsArmType.Artillery)
+            {
+                if (n < 180) return new RtsFormationSpec(RtsFormationTier.Skirmish, arm, 2, 1, 2, 1.05f, 0.90f, "单炮轻阵 (2模)");
+                if (n < 600) return new RtsFormationSpec(RtsFormationTier.Company, arm, 3, 1, 3, 1.05f, 0.90f, "炮兵连阵 (3模)");
+                return new RtsFormationSpec(RtsFormationTier.Standard, arm, 2, 2, 4, 1.15f, 1.05f, "重炮大阵 (4模)");
+            }
+            if (arm == RtsArmType.Cavalry)
+            {
+                if (n < 150) return new RtsFormationSpec(RtsFormationTier.Skirmish, arm, 2, 1, 2, 1.10f, 1.05f, "轻骑游哨 (2骑)");
+                if (n < 400) return new RtsFormationSpec(RtsFormationTier.Company, arm, 3, 2, 3, 1.10f, 1.05f, "锋矢轻骑 (3骑)");
+                if (n < 900) return new RtsFormationSpec(RtsFormationTier.Standard, arm, 3, 2, 5, 1.10f, 1.05f, "突击楔阵 (5骑)");
+                if (n < 1600) return new RtsFormationSpec(RtsFormationTier.MainPhalanx, arm, 4, 3, 7, 1.08f, 1.02f, "铁骑大楔 (7骑)");
+                return new RtsFormationSpec(RtsFormationTier.GrandPhalanx, arm, 5, 3, 9, 1.05f, 1.00f, "万骑重阵 (9骑)");
+            }
+            if (n < 150) return new RtsFormationSpec(RtsFormationTier.Skirmish, arm, 2, 1, 2, 0.88f, 0.88f, "散兵小队 (2×1)");
+            if (n < 400) return new RtsFormationSpec(RtsFormationTier.Company, arm, 2, 2, 4, 0.85f, 0.86f, "百人小阵 (2×2)");
+            if (n < 800) return new RtsFormationSpec(RtsFormationTier.Standard, arm, 3, 2, 6, 0.82f, 0.84f, "标准方阵 (3×2)");
+            if (n < 1500) return new RtsFormationSpec(RtsFormationTier.MainPhalanx, arm, 4, 3, 12, 0.78f, 0.82f, "主力方阵 (4×3)");
+            return new RtsFormationSpec(RtsFormationTier.GrandPhalanx, arm, 5, 3, 15, 0.76f, 0.80f, "大军重阵 (5×3)");
+        }
+
+        public static RtsFormationSpec ForRegiment(int soldiersAlive, RtsArmType arm)
+        {
+            int n = Math.Max(0, soldiersAlive);
+            if (n == 0) return new RtsFormationSpec(RtsFormationTier.Skirmish, arm, 1, 1, 0, 0.85f, 0.85f, "已溃散");
+            if (arm == RtsArmType.Artillery)
+            {
+                if (n <= 25) return new RtsFormationSpec(RtsFormationTier.Skirmish, arm, 2, 1, 2, 1.10f, 0.90f, "残编炮位 (2模)");
+                return new RtsFormationSpec(RtsFormationTier.Company, arm, 3, 1, 3, 1.10f, 0.90f, "满编炮连 (3模)");
+            }
+            if (arm == RtsArmType.Cavalry)
+            {
+                if (n <= 20) return new RtsFormationSpec(RtsFormationTier.Skirmish, arm, 2, 1, 2, 1.15f, 1.05f, "残骑散阵 (2骑)");
+                if (n <= 55) return new RtsFormationSpec(RtsFormationTier.Company, arm, 3, 2, 3, 1.12f, 1.05f, "轻骑楔阵 (3骑)");
+                if (n <= 110) return new RtsFormationSpec(RtsFormationTier.Standard, arm, 3, 2, 5, 1.10f, 1.02f, "锋矢铁骑 (5骑)");
+                return new RtsFormationSpec(RtsFormationTier.MainPhalanx, arm, 4, 3, 7, 1.08f, 1.00f, "重骑大楔 (7骑)");
+            }
+            if (n <= 25) return new RtsFormationSpec(RtsFormationTier.Skirmish, arm, 2, 1, 2, 0.90f, 0.88f, "残编散兵 (2×1)");
+            if (n <= 65) return new RtsFormationSpec(RtsFormationTier.Company, arm, 2, 2, 4, 0.85f, 0.86f, "轻营小阵 (2×2)");
+            if (n <= 125) return new RtsFormationSpec(RtsFormationTier.Standard, arm, 3, 2, 6, 0.82f, 0.84f, "标准战阵 (3×2)");
+            if (n <= 210) return new RtsFormationSpec(RtsFormationTier.MainPhalanx, arm, 4, 3, 12, 0.78f, 0.82f, "主力方阵 (4×3)");
+            return new RtsFormationSpec(RtsFormationTier.GrandPhalanx, arm, 5, 3, 15, 0.76f, 0.80f, "重型大方阵 (5×3)");
+        }
+
+        public void SlotOffset(int index, out float lateral, out float depth)
+        {
+            if (ModelCount <= 1 || index <= 0 && Arm == RtsArmType.Artillery)
+            {
+                lateral = 0f;
+                depth = 0f;
+                return;
+            }
+            if (Arm == RtsArmType.Artillery)
+            {
+                // Slot 0 = Cannon + Gunner at center; Slots 1..3 = Escort crew flanking behind!
+                int e = index - 1;
+                lateral = e == 0 ? 1.08f : (e == 1 ? -1.08f : 0f);
+                depth = e == 2 ? -1.05f : -0.45f;
+                return;
+            }
+            if (Arm == RtsArmType.Cavalry)
+            {
+                // Classic triangular Wedge / V-Chevron formation!
+                if (index == 0) { lateral = 0f; depth = 0.85f; return; }
+                int pair = (index - 1) / 2 + 1;
+                float side = (index & 1) == 1 ? -1f : 1f;
+                lateral = side * pair * LateralSpacing;
+                depth = 0.85f - pair * DepthSpacing;
+                return;
+            }
+            // Disciplined multi-rank rectangular Phalanx (front rank leads at +depth, rear ranks follow!)
+            int cols = Math.Max(1, Columns);
+            int row = index / cols;
+            int col = index % cols;
+            int rowCount = Math.Max(1, (ModelCount + cols - 1) / cols);
+            int colsInRow = (row == rowCount - 1) ? Math.Max(1, ModelCount - row * cols) : cols;
+            lateral = (col - (colsInRow - 1) * 0.5f) * LateralSpacing;
+            depth = ((rowCount - 1) * 0.5f - row) * DepthSpacing;
+        }
+    }
+
     public enum RtsUnitAction : byte
     {
         Idle = 0,
@@ -202,7 +323,7 @@ namespace EmpireCraft.Core
                     u.Attack = 24f; u.Defense = 20f; u.Armor = 16f;
                     u.Speed = 2.4f; u.Range = 1.65f;
                     u.Formation = RtsFormation.Line;
-                    u.VisualModels = 5;
+                    u.VisualModels = RtsFormationSpec.ForRegiment(count, arm).ModelCount;
                     break;
                 case RtsArmType.Archer:
                     u.MaxHp = u.Hp = 240f * scale;
@@ -211,14 +332,14 @@ namespace EmpireCraft.Core
                     u.Ammo = u.MaxAmmo = 30;
                     u.ReloadSeconds = 2.2f;
                     u.Formation = RtsFormation.Line;
-                    u.VisualModels = 4;
+                    u.VisualModels = RtsFormationSpec.ForRegiment(count, arm).ModelCount;
                     break;
                 case RtsArmType.Cavalry:
                     u.MaxHp = u.Hp = 320f * scale;
                     u.Attack = 31f; u.Defense = 15f; u.Armor = 14f;
                     u.Speed = 4.5f; u.Range = 1.95f;
                     u.Formation = RtsFormation.Wedge;
-                    u.VisualModels = 3;
+                    u.VisualModels = RtsFormationSpec.ForRegiment(count, arm).ModelCount;
                     break;
                 case RtsArmType.Artillery:
                     u.MaxHp = u.Hp = 220f * scale;
@@ -227,7 +348,7 @@ namespace EmpireCraft.Core
                     u.Ammo = u.MaxAmmo = 24;
                     u.ReloadSeconds = 3.2f;
                     u.Formation = RtsFormation.Battery;
-                    u.VisualModels = 2;
+                    u.VisualModels = RtsFormationSpec.ForRegiment(count, arm).ModelCount;
                     break;
             }
             return u;

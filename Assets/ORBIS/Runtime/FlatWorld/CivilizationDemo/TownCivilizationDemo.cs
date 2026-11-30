@@ -71,6 +71,7 @@ namespace Orbis.Flat
         internal TownArmyMapLayer ArmyMap => armies;
         internal TownBattlefieldView ActiveFieldBattle => activeBattle;
         internal TownRoadNetwork Roads => roads;
+        internal TownDemoHud BattleHud => hud;
 #if UNITY_EDITOR
         internal TownAstarNavigation ResidentNavigation => paths;
         internal TownSettlement DevelopmentAt(int key) => states[key];
@@ -358,8 +359,8 @@ namespace Orbis.Flat
             if (encounter == null || !nav) return;
             CloseFieldBattle(returnToMap: false);
             SetDetail(null);
-            nav.BeginTownView(encounter.Location, 1480f, host.CalendarDay);
-            activeBattle = new TownBattlefieldView(transform, encounter, tileAngle / 22f);
+            nav.BeginTownView(encounter.Location, 2150f, host.CalendarDay);
+            activeBattle = new TownBattlefieldView(transform, encounter, tileAngle / 62f);
             armies?.HideAll();
             host?.SetTownStatus($"已进入实时野战：{encounter.AttackerRealm.Name} vs {encounter.DefenderRealm.Name}（模仿全战视角，可下达战术指令或滚轮退回大地图）。");
         }
@@ -530,16 +531,20 @@ namespace Orbis.Flat
                 onOpenSiegeBattle: OpenSiegeBattle,
                 onSelectCorps: (r, c) => host?.SetTownStatus($"选中军团：{r.Name} 第{Math.Max(1, c.serial)}军（{Mathf.RoundToInt(c.strength):N0}人 · 士气 {c.org:0}）"));
 
-            // Live Total War 3D Field Battlefield OR Close-Up City Siege RTS Overlay!
+            // Live Total War 3D Field Battlefield, Siege RTS Console, OR Selected Map Army Phalanx Console!
             if (activeBattle != null)
             {
                 activeBattle.TickAndDraw(dt, advancing, nav, cameraView, buildingShadows, hud);
-                hud.UpdateFieldBattleHud(activeBattle, () => CloseFieldBattle(returnToMap: true));
+                hud.UpdateFieldBattleHud(activeBattle, dt, () => CloseFieldBattle(returnToMap: true));
             }
             else if (detailed != null && detailed.SiegeSim != null)
             {
                 detailed.PinSiegeRtsBars(cameraView, hud);
-                hud.UpdateSiegeBattleHud(detailed, () => nav.Focus(detailed.Site.Location, host.CalendarDay));
+                hud.UpdateSiegeBattleHud(detailed, dt, () => nav.Focus(detailed.Site.Location, host.CalendarDay));
+            }
+            else if (armies != null && detailed == null)
+            {
+                hud.UpdateMapArmyHud(armies, dt);
             }
             else
             {
@@ -553,12 +558,21 @@ namespace Orbis.Flat
 
         internal bool Pick(Vector2 screen)
         {
-            if (activeBattle != null && activeBattle.HitRegiment(cameraView, screen)) return true;
+            if (activeBattle != null)
+            {
+                return activeBattle.HitRegiment(cameraView, screen);
+            }
+            if (detailed == null && armies != null && armies.TryPickArmy(cameraView, screen, out var pickedRealm, out var pickedCorps))
+            {
+                host?.SetTownStatus($"选中军团：{pickedRealm.Name} 第{Math.Max(1, pickedCorps.serial)}军（{Mathf.RoundToInt(pickedCorps.strength):N0}人）");
+                return true;
+            }
             if (detailed == null && roads != null && roads.TryInspectRoadEntity(cameraView, screen, out var roadSummary))
             {
                 host?.SetTownStatus(roadSummary);
                 return true;
             }
+            if (detailed == null && armies != null) armies.SelectedCorpsId = -1;
             var journey = roads.HitScholar(cameraView, screen);
             if (journey != null) { ClosePerson(); showStore = false; hud.SelectScholar(journey); return true; }
             hud.SelectScholar(null);
@@ -570,6 +584,12 @@ namespace Orbis.Flat
                         { host.OpenAcademyInterior(session); return true; }
                 return false;
             }
+            if (detailed.SiegeSim != null && detailed.TryHitSiegeUnit(cameraView, screen))
+            {
+                ClosePerson();
+                return true;
+            }
+            if (detailed.SiegeSim != null) detailed.SelectedSiegeUnitId = -1;
             if (detailed.HitMonarch(cameraView, screen))
             {
                 OpenPerson(TownPersonRef.Recorded(detailed.PalaceRuler.Id), true);
@@ -672,6 +692,7 @@ namespace Orbis.Flat
             SetDetail(null); StopWork(); paths?.Dispose(); roads?.Dispose(); armies?.Dispose(); buildingShadows?.Dispose();
             foreach (var view in views.Values) view.Dispose();
             if (residentCacheHeld) { HanTownVillager.ReleaseCache(); residentCacheHeld = false; }
+            hud?.DisposeBattleHud();
             views.Clear(); hud?.Root.RemoveFromHierarchy();
             if (map && map.TownLights != null) map.TownLights.Clear();
             if (nav) { nav.SetTownZoomAvailable(false); nav.SetTownFootprint(default, 0); }

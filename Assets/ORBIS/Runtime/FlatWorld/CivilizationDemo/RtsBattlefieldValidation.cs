@@ -121,13 +121,33 @@ namespace Orbis.Flat
                         if (waitFrames > 6) { waitFrames = 6; return; }
                         if (--waitFrames > 0) return;
 
-                        Check(armyMap != null && armyMap.VisibleArmyCount >= 3,
-                            $"CK3 world map renders {armyMap?.VisibleArmyCount ?? 0} 3D representative army stacks with directional arrows & tokens");
+                        // Verify normal-human-scale phalanx model counts scale with troop strength (1850 -> 15 models vs 540 -> 6 models)!
+                        if (armyMap != null)
+                        {
+                            armyMap.ForcedHoverCorpsId = defFieldCorps.id;
+                            armyMap.SelectedCorpsId = -1;
+                        }
+                        stage = 15; waitFrames = 3;
+                        break;
+                    }
+
+                    case 15:
+                    {
+                        if (--waitFrames > 0) return;
+                        var armyMap = townDemo.ArmyMap;
+                        var hud = townDemo.BattleHud;
+                        int grandModels = armyMap?.ActivePhalanxModelsFor(defFieldCorps.id) ?? 0;
+                        int stdModels = armyMap?.ActivePhalanxModelsFor(atkSiegeInfCorps.id) ?? 0;
+                        Check(armyMap != null && armyMap.VisibleArmyCount >= 3 && grandModels == 15 && stdModels == 6,
+                            $"Map armies render normal-human-scale phalanxes scaled by headcount (1850->{grandModels} models, 540->{stdModels} models)");
+                        Check(hud != null && hud.IsHoverTooltipVisible && !hud.IsBottomRtsConsoleVisible,
+                            $"Hover shows compact HP bar tooltip while unselected keeps bottom-center RTS console hidden");
                         Check(armyMap != null && armyMap.ActiveFieldBattles.Count >= 1 && armyMap.ActiveSieges.Count >= 1,
                             $"CK3 world map detects active Field Battles ({armyMap?.ActiveFieldBattles.Count ?? 0}) & City Sieges ({armyMap?.ActiveSieges.Count ?? 0})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "01_ck3_map_armies_and_arrows.png"));
 
                         // Seamless zoom into Total War Real-Time 3D Field Battlefield!
+                        if (armyMap != null) armyMap.ForcedHoverCorpsId = -1;
                         if (armyMap != null && armyMap.ActiveFieldBattles.Count > 0)
                             townDemo.OpenFieldBattle(armyMap.ActiveFieldBattles[0]);
                         stage = 2; waitFrames = 14;
@@ -138,8 +158,25 @@ namespace Orbis.Flat
                     {
                         if (--waitFrames > 0) return;
                         var battle = townDemo.ActiveFieldBattle;
+                        if (battle != null)
+                        {
+                            battle.SelectedUnitId = -1;
+                            var inf = battle.Sim.Units.FirstOrDefault(u => u.Arm == RtsArmType.Infantry && u.IsAlive);
+                            if (inf != null) battle.ForcedHoverUnitId = inf.UnitId;
+                        }
+                        stage = 25; waitFrames = 3;
+                        break;
+                    }
+
+                    case 25:
+                    {
+                        if (--waitFrames > 0) return;
+                        var battle = townDemo.ActiveFieldBattle;
+                        var hud = townDemo.BattleHud;
                         Check(battle != null && battle.Sim.Units.Count == 10,
-                            $"Total War 3D Field Battlefield opened with {battle?.Sim.Units.Count ?? 0} RTS regiments");
+                            $"Total War 3D Field Battlefield opened with {battle?.Sim.Units.Count ?? 0} human-scale dynamic phalanx regiments");
+                        Check(hud != null && hud.IsHoverTooltipVisible && !hud.IsBottomRtsConsoleVisible,
+                            $"Unselected battlefield shows ONLY Hover HP Tooltip (bottom-center RTS console hidden until clicked!)");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "02_field_battle_total_war_opening.png"));
 
                         // Command Charge & advance 8.5 seconds of live Total War combat (arrows, cannonballs, melee, cavalry flank!)
@@ -147,9 +184,12 @@ namespace Orbis.Flat
                         {
                             battle.Sim.PlayerOrder = RtsTacticalOrder.Charge;
                             for (int k = 0; k < 170; k++) battle.Sim.Tick(0.05f);
-                            // Select Artillery or Cavalry to showcase live RTS Unit Inspector stats
-                            var art = battle.Sim.Units.FirstOrDefault(u => u.Arm == RtsArmType.Artillery && u.IsAlive);
-                            if (art != null) battle.SelectedUnitId = art.UnitId;
+                            // Click/Select Artillery (or Infantry) to open Bottom-Center RTS Console (大头贴 + 兵种信息 + 状态) & hover enemy!
+                            var sel = battle.Sim.Units.FirstOrDefault(u => u.Arm == RtsArmType.Artillery && u.IsAlive)
+                                ?? battle.Sim.Units.FirstOrDefault(u => u.IsAlive);
+                            var hov = battle.Sim.Units.FirstOrDefault(u => u.IsAlive && sel != null && u.Side != sel.Side);
+                            if (sel != null) battle.SelectedUnitId = sel.UnitId;
+                            if (hov != null) battle.ForcedHoverUnitId = hov.UnitId;
                         }
                         stage = 3; waitFrames = 8;
                         break;
@@ -159,8 +199,11 @@ namespace Orbis.Flat
                     {
                         if (--waitFrames > 0) return;
                         var battle = townDemo.ActiveFieldBattle;
+                        var hud = townDemo.BattleHud;
                         Check(battle != null && battle.Sim.TotalArrowVolleys >= 1 && battle.Sim.TotalCannonSalvos >= 1 && battle.Sim.TotalMeleeHits >= 4,
                             $"Real-time field clash resolved arrows={battle?.Sim.TotalArrowVolleys}, cannons={battle?.Sim.TotalCannonSalvos}, melee={battle?.Sim.TotalMeleeHits}");
+                        Check(hud != null && hud.IsBottomRtsConsoleVisible && hud.IsHoverTooltipVisible,
+                            $"Selected unit opens Bottom-Center 3D Portrait RTS Console ('{hud?.BottomRtsConsoleName}') + Hover HP Tooltip on enemy");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "03_field_battle_clash_and_projectiles.png"));
 
                         // Now transition seamlessly into the besieged walled 3D city (攻城战：进攻方 vs 城内守军) at local noon!
@@ -208,6 +251,7 @@ namespace Orbis.Flat
                         if (detail?.SiegeSim != null)
                         {
                             detail.SelectedSiegeUnitId = detail.SiegeSim.SiegeBattery.Unit.UnitId;
+                            detail.ForcedHoverSiegeUnitId = detail.SiegeSim.SiegeBattery.Unit.UnitId;
                             for (int k = 0; k < 56; k++)
                             {
                                 detail.SiegeSim.SiegeBattery.Tick(0.05f, hasTarget: true, underMeleeAttack: false);
@@ -219,17 +263,26 @@ namespace Orbis.Flat
                                 }
                             }
                         }
+                        stage = 45; waitFrames = 3;
+                        break;
+                    }
+
+                    case 45:
+                    {
+                        if (--waitFrames > 0) return;
+                        var detail = townDemo.DetailView;
                         Check(detail != null && detail.HasPersistentSiegeBattery && batteryReloadChecks > 0 && batteryVisibleDuringReload == batteryReloadChecks,
                             $"Siege artillery crew stays 100% visible throughout reload ({batteryVisibleDuringReload}/{batteryReloadChecks} reload ticks, zero vanishing!)");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "04_siege_artillery_reloading_persistent.png"));
 
-                        // Trigger & advance Active Garrison Sortie (守军主动突围扑击敌炮 — pause mid-clash so both sortie riders & battery are live in frame!)
+                        // Trigger & advance Active Garrison Sortie (守军主动突围扑击敌炮 — select Sortie Cavalry for bottom-center 3D portrait!)
                         if (detail?.SiegeSim != null)
                         {
                             detail.TriggerManualSortie();
                             for (int k = 0; k < 78; k++)
                                 detail.SiegeSim.Tick(0.05f, enemyArtilleryActive: true);
                             detail.SelectedSiegeUnitId = detail.SiegeSim.SortieCavalry.UnitId;
+                            detail.ForcedHoverSiegeUnitId = detail.SiegeSim.SiegeBattery.Unit.UnitId;
                         }
                         stage = 5; waitFrames = 8;
                         break;
@@ -330,7 +383,7 @@ namespace Orbis.Flat
             {
                 id = 91002, serial = 2, kingdom_id = attackerRealm.Id, home_city_id = attackerRealm.Capital.Id,
                 arm = (int)CorpsArmSystem.Arm.Archer,
-                strength = 960f, full = 1000f, org = 95f,
+                strength = 540f, full = 700f, org = 95f,
                 task = "march", sector_city_id = siegeCity.Id,
                 zone_id = marchFromTile, target_zone_id = fieldTileA, march_progress = 0.30f
             };
@@ -338,7 +391,7 @@ namespace Orbis.Flat
             {
                 id = 91003, serial = 3, kingdom_id = attackerRealm.Id, home_city_id = attackerRealm.Capital.Id,
                 arm = (int)CorpsArmSystem.Arm.Cavalry,
-                strength = 1340f, full = 1400f, org = 90f,
+                strength = 1150f, full = 1400f, org = 90f,
                 task = "attack", sector_city_id = siegeCity.Id,
                 zone_id = fieldTileB, target_zone_id = fieldTileA, march_progress = 0.35f
             };
@@ -346,7 +399,7 @@ namespace Orbis.Flat
             {
                 id = 92001, serial = 1, kingdom_id = defenderRealm.Id, home_city_id = siegeCity.Id,
                 arm = (int)CorpsArmSystem.Arm.Infantry,
-                strength = 1260f, full = 1350f, org = 94f,
+                strength = 1850f, full = 2000f, org = 94f,
                 task = "attack", sector_city_id = siegeCity.Id,
                 zone_id = fieldTileA, target_zone_id = fieldTileB, march_progress = 0.35f
             };

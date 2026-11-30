@@ -44,14 +44,22 @@ namespace Orbis.Flat
             public TownGuardRole Role;
             public uint RealmRgb;
             public Transform Root;
-            public HanTownVillager Soldier;
+            public HanTownVillager[] Soldiers;
+            public TownBuildingShadows.Caster[] Shadows;
+            public int ActivePhalanxCount;
+            public RtsFormationTier LastTier;
             public GameObject BannerGo;
             public Mesh BannerMesh;
             public GameObject ArrowGo;
             public Mesh ArrowMesh;
-            public TownBuildingShadows.Caster Shadow;
             public bool SeenThisFrame;
+            public Vector3 LastScreenPos;
+            public bool OnScreen;
+            public Realm LastRealm;
+            public CorpsData LastCorps;
         }
+
+        const int MaxPhalanxModels = 15;
 
         readonly Transform root;
         readonly WorldData map;
@@ -67,6 +75,59 @@ namespace Orbis.Flat
         public readonly List<SiegeBattleEncounter> ActiveSieges = new List<SiegeBattleEncounter>();
         public int VisibleArmyCount { get; private set; }
         public long SelectedCorpsId { get; set; } = -1;
+        public long HoveredCorpsId { get; private set; } = -1;
+        public long ForcedHoverCorpsId { get; set; } = -1;
+
+        public bool TryGetSelectedCorpsSnapshot(out RtsUnit unit, out string formationName, out string taskLabel)
+        {
+            unit = null;
+            formationName = "";
+            taskLabel = "";
+            if (SelectedCorpsId < 0 || !visuals.TryGetValue(SelectedCorpsId, out var vis) || vis.LastCorps == null || vis.LastRealm == null || !vis.LastRealm.Alive)
+                return false;
+            var corps = vis.LastCorps;
+            var realm = vis.LastRealm;
+            RtsArmType arm = RtsUnit.FromCorpsArm(corps.arm);
+            int strength = Math.Max(1, Mathf.RoundToInt(corps.strength));
+            int full = Math.Max(strength, Mathf.RoundToInt(corps.full));
+            var spec = RtsFormationSpec.ForArmyStrength(strength, arm);
+            formationName = spec.DisplayName;
+            bool inBattle = IsInFieldBattle(corps.id);
+            taskLabel = inBattle ? "野战激战中"
+                : corps.task == "attack" ? "进攻敌阵"
+                : corps.task == "march" ? "全军行军"
+                : corps.task == "retreat" ? "溃退撤离"
+                : corps.task == "defend" ? "布防警戒" : "原地驻防";
+            unit = RtsUnit.Create((int)(corps.id & 0x7fffffff), 0, arm, $"{realm.Name} 第{Math.Max(1, corps.serial)}军",
+                realm.Name, vis.CultureFamily, vis.RealmRgb, full, 0f, 0f, corps.id, realm.Id);
+            unit.Hp = unit.MaxHp * (full > 0 ? Mathf.Clamp01(strength / (float)full) : 1f);
+            unit.Morale = Mathf.Clamp(corps.org, 0f, 100f);
+            unit.Action = inBattle ? RtsUnitAction.Melee
+                : corps.task == "attack" ? RtsUnitAction.Charging
+                : corps.task == "march" ? RtsUnitAction.Marching
+                : corps.task == "retreat" ? RtsUnitAction.Routing : RtsUnitAction.Idle;
+            unit.VisualModels = spec.ModelCount;
+            return true;
+        }
+
+        public int ActivePhalanxModelsFor(long corpsId) =>
+            visuals.TryGetValue(corpsId, out var v) ? v.ActivePhalanxCount : 0;
+
+        public bool TryPickArmy(Camera camera, Vector2 screen, out Realm pickedRealm, out CorpsData pickedCorps)
+        {
+            pickedRealm = null;
+            pickedCorps = null;
+            if (!camera) return false;
+            float best = 44f;
+            foreach (var v in visuals.Values)
+            {
+                if (!v.SeenThisFrame || !v.OnScreen || v.LastCorps == null || v.LastRealm == null) continue;
+                float d = Vector2.Distance(screen, new Vector2(v.LastScreenPos.x, v.LastScreenPos.y));
+                if (d < best) { best = d; pickedRealm = v.LastRealm; pickedCorps = v.LastCorps; }
+            }
+            if (pickedCorps != null) { SelectedCorpsId = pickedCorps.id; return true; }
+            return false;
+        }
 
         public TownArmyMapLayer(Transform parent, WorldData world)
         {
@@ -183,12 +244,15 @@ namespace Orbis.Flat
                 VisibleArmyCount++;
                 var vis = EnsureVisual(realm, corps);
                 vis.SeenThisFrame = true;
+                vis.LastRealm = realm;
+                vis.LastCorps = corps;
 
-                // Scale so 3D representative soldier & heraldic flag read crisply like CK3 across zoom tiers!
+                // Normal human scale matching real town residents (tileAngle / 65f), with a subtle readability floor when far out!
                 float ppt = Mathf.Max(8f, nav.PixelsPerTile);
+                float humanScale = tileAngle / 65f;
                 float worldScale = nav.IsGlobe
-                    ? Mathf.Clamp(0.022f * (nav.Distance - 0.72f), 0.010f, 0.042f)
-                    : Mathf.Clamp(tileAngle * (44f / ppt), tileAngle * 0.14f, tileAngle * 0.92f);
+                    ? Mathf.Clamp(0.0065f * (nav.Distance - 0.72f), 0.0032f, 0.0115f)
+                    : Mathf.Clamp(tileAngle * (9.5f / ppt), humanScale, tileAngle * 0.088f);
 
                 // Compute heading toward target tile (or east-west default)
                 float headingDeg = 0f;
@@ -210,53 +274,112 @@ namespace Orbis.Flat
 
                 Quaternion facingRot = surfaceRot * Quaternion.Euler(0f, headingDeg, 0f);
                 if (!vis.Root.gameObject.activeSelf) vis.Root.gameObject.SetActive(true);
-                vis.Root.SetPositionAndRotation(worldPos + radialUp * (worldScale * 0.03f), facingRot);
+                vis.Root.SetPositionAndRotation(worldPos + radialUp * (worldScale * 0.025f), facingRot);
                 vis.Root.localScale = Vector3.one * worldScale;
+
+                // Dynamic condensed phalanx layout scaled by real corps troop strength!
+                RtsArmType arm = RtsUnit.FromCorpsArm(corps.arm);
+                int strengthInt = Math.Max(1, Mathf.RoundToInt(corps.strength));
+                var phalanx = RtsFormationSpec.ForArmyStrength(strengthInt, arm);
+                int showModels = Mathf.Clamp(phalanx.ModelCount, 1, vis.Soldiers.Length);
+                vis.ActivePhalanxCount = showModels;
+                vis.LastTier = phalanx.Tier;
 
                 bool inFieldBattle = IsInFieldBattle(corps.id);
                 bool marching = hasTarget && (corps.task == "march" || corps.task == "attack" || corps.task == "retreat");
-                vis.Soldier.SetMapFooting(radialUp, nav.IsAtlas ? surfaceRot * Vector3.forward : Vector3.zero);
-                vis.Soldier.SetMotion(marching ? 1f : 0f, inFieldBattle);
-                if (shadows != null && !nav.IsGlobe)
-                    shadows.DrawResident(ref vis.Shadow, vis.Soldier, radialUp);
+                for (int s = 0; s < vis.Soldiers.Length; s++)
+                {
+                    var soldier = vis.Soldiers[s];
+                    if (s >= showModels)
+                    {
+                        if (soldier.gameObject.activeSelf) soldier.gameObject.SetActive(false);
+                        continue;
+                    }
+                    if (!soldier.gameObject.activeSelf) soldier.gameObject.SetActive(true);
+                    phalanx.SlotOffset(s, out float lat, out float dep);
+                    soldier.transform.localPosition = new Vector3(lat, 0f, dep);
+                    soldier.transform.localRotation = Quaternion.identity;
+                    soldier.transform.localScale = Vector3.one;
+                    soldier.SetMapFooting(radialUp, nav.IsAtlas ? surfaceRot * Vector3.forward : Vector3.zero);
+                    soldier.SetMotion(marching ? 1f : 0f, inFieldBattle);
+                    if (shadows != null && !nav.IsGlobe)
+                        shadows.DrawResident(ref vis.Shadows[s], soldier, radialUp);
+                }
+
+                // Position compact standard flag cleanly behind the phalanx
+                float bannerBack = -(phalanx.Rows * phalanx.DepthSpacing * 0.5f + 0.55f);
+                vis.BannerGo.transform.localPosition = new Vector3(0f, 0f, bannerBack);
+
+                Vector3 centerScr = camera.WorldToScreenPoint(vis.Root.position);
+                vis.LastScreenPos = centerScr;
+                vis.OnScreen = centerScr.z > 0f && camRect.Contains(centerScr);
 
                 // 4. Draw CK3 3D Directional Movement Arrow when army has a movement target!
                 if (hasTarget && (corps.task == "march" || corps.task == "attack" || corps.task == "retreat" || corps.task == "defend"))
                 {
-                    UpdateDirectionArrow(vis, nav, loc, targetLoc, corps.task, worldScale, time);
+                    UpdateDirectionArrow(vis, nav, loc, targetLoc, corps.task, worldScale * 2.2f, time);
                 }
                 else if (vis.ArrowGo && vis.ArrowGo.activeSelf)
                 {
                     vis.ArrowGo.SetActive(false);
                 }
+            }
 
-                // 5. Pin CK3 Unit Banner Token (兵牌) directly above the 3D representative soldier's standard!
-                if (showLabels && hud != null)
+            // Detect mouse hover over any visible marching army phalanx (for Hover Health Bar Tooltip!)
+            HoveredCorpsId = ForcedHoverCorpsId;
+            if (HoveredCorpsId < 0)
+            {
+                Vector2 mouse = Input.mousePosition;
+                float bestHover = 42f;
+                foreach (var v in visuals.Values)
                 {
-                    Vector3 headWorld = vis.Root.TransformPoint(new Vector3(0f, 2.75f, 0f));
+                    if (!v.SeenThisFrame || !v.OnScreen) continue;
+                    float d = Vector2.Distance(mouse, new Vector2(v.LastScreenPos.x, v.LastScreenPos.y));
+                    if (d < bestHover) { bestHover = d; HoveredCorpsId = v.CorpsId; }
+                }
+            }
+
+            // Pin ONLY compact Hover Health Bar Tooltip (for hovered army) + ultra-slim clickable emblem pill
+            if (showLabels && hud != null)
+            {
+                foreach (var v in visuals.Values)
+                {
+                    if (!v.SeenThisFrame || !v.OnScreen || v.LastCorps == null || v.LastRealm == null) continue;
+                    var corps = v.LastCorps;
+                    var realm = v.LastRealm;
+                    RtsArmType arm = RtsUnit.FromCorpsArm(corps.arm);
+                    int strengthInt = Math.Max(1, Mathf.RoundToInt(corps.strength));
+                    var phalanx = RtsFormationSpec.ForArmyStrength(strengthInt, arm);
+                    float hpRatio = corps.full > 1f ? Mathf.Clamp01(corps.strength / corps.full) : 1f;
+                    float moraleRatio = Mathf.Clamp01(corps.org / 100f);
+                    bool hovered = HoveredCorpsId == corps.id;
+                    bool selected = SelectedCorpsId == corps.id;
+
+                    Vector3 headWorld = v.Root.TransformPoint(new Vector3(0f, 2.55f, 0f));
                     Vector3 headScr = camera.WorldToScreenPoint(headWorld);
-                    if (headScr.z > 0f && camRect.Contains(headScr))
+                    if (headScr.z <= 0f || !camRect.Contains(headScr)) continue;
+
+                    if (hovered)
                     {
-                        var capturedRealm = realm;
-                        var capturedCorps = corps;
-                        RtsArmType arm = RtsUnit.FromCorpsArm(corps.arm);
-                        float hpRatio = corps.full > 1f ? Mathf.Clamp01(corps.strength / corps.full) : 1f;
-                        float moraleRatio = Mathf.Clamp01(corps.org / 100f);
-                        string taskText = inFieldBattle ? "激战"
-                            : corps.task == "attack" ? "进攻"
-                            : corps.task == "march" ? "行军"
-                            : corps.task == "retreat" ? "溃退"
-                            : corps.task == "defend" ? "布防" : "驻防";
-                        bool selected = SelectedCorpsId == corps.id;
-                        hud.PinArmyToken(
-                            corps.id,
-                            realm.Name,
-                            RtsUnit.ArmShortGlyph(arm),
-                            Mathf.RoundToInt(corps.strength),
-                            taskText,
+                        hud.PinHoverHealthTooltip(
+                            $"[{RtsUnit.ArmShortGlyph(arm)}] {realm.Name} · {phalanx.DisplayName}",
+                            strengthInt,
+                            Math.Max(strengthInt, Mathf.RoundToInt(corps.full)),
                             hpRatio,
                             moraleRatio,
-                            RealmRgbOf(realm),
+                            v.RealmRgb,
+                            headScr);
+                    }
+                    else
+                    {
+                        // Ultra-compact unobtrusive emblem chip (click to inspect in Bottom-Center RTS Console; hover for HP bar!)
+                        var capturedRealm = realm;
+                        var capturedCorps = corps;
+                        hud.PinArmyCompactChip(
+                            corps.id,
+                            RtsUnit.ArmShortGlyph(arm),
+                            strengthInt,
+                            v.RealmRgb,
                             selected,
                             headScr,
                             () =>
@@ -400,18 +523,29 @@ namespace Orbis.Flat
 
             if (visuals.TryGetValue(corps.id, out var v))
             {
-                if (v.Role != role) { v.Role = role; v.Soldier.SetGuardRole(role); }
+                if (v.Role != role)
+                {
+                    v.Role = role;
+                    for (int s = 0; s < v.Soldiers.Length; s++)
+                        v.Soldiers[s].SetGuardRole(arm == RtsArmType.Artillery && s > 0 ? TownGuardRole.Infantry : role);
+                }
                 return v;
             }
 
-            var holder = TownDemoView.Child(root, $"军团_{realm.Name}_{corps.id}");
-            var soldier = HanTownVillager.Create(holder, (int)(corps.id & 0x7fff), family, (int)(corps.id ^ 0x51a7));
-            soldier.SetGuardRole(role);
-            soldier.name = $"{realm.Name}·{RtsUnit.ArmLabel(arm)}代表模";
+            var holder = TownDemoView.Child(root, $"军团方阵_{realm.Name}_{corps.id}");
+            var soldiers = new HanTownVillager[MaxPhalanxModels];
+            var shadowsArr = new TownBuildingShadows.Caster[MaxPhalanxModels];
+            for (int s = 0; s < MaxPhalanxModels; s++)
+            {
+                soldiers[s] = HanTownVillager.Create(holder, (int)((corps.id * 17 + s) & 0x7fff), family, (int)(corps.id ^ (0x51a7 + s * 37)));
+                soldiers[s].SetGuardRole(arm == RtsArmType.Artillery && s > 0 ? TownGuardRole.Infantry : role);
+                soldiers[s].name = $"{realm.Name}·{RtsUnit.ArmLabel(arm)}_{s + 1}";
+                soldiers[s].gameObject.SetActive(false);
+            }
 
-            // 3D Heraldic Pedestal + Tall Realm Flagpole (CK3 standing army figure style!)
+            // Compact Heraldic Standard Flagpole behind the phalanx
             var bannerMesh = BuildBannerAndPedestalMesh(rgb);
-            var bannerGo = new GameObject("军旗与台座") { layer = root.gameObject.layer };
+            var bannerGo = new GameObject("军旗") { layer = root.gameObject.layer };
             bannerGo.transform.SetParent(holder, false);
             bannerGo.AddComponent<MeshFilter>().sharedMesh = bannerMesh;
             var br = bannerGo.AddComponent<MeshRenderer>();
@@ -438,7 +572,8 @@ namespace Orbis.Flat
                 Role = role,
                 RealmRgb = rgb,
                 Root = holder,
-                Soldier = soldier,
+                Soldiers = soldiers,
+                Shadows = shadowsArr,
                 BannerGo = bannerGo,
                 BannerMesh = bannerMesh,
                 ArrowGo = arrowGo,

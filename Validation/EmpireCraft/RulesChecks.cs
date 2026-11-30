@@ -2393,6 +2393,20 @@ public static partial class RulesChecks
         Check(field.Batteries.Values.All(b => !b.Unit.IsAlive || b.CrewVisible),
             "Field artillery crews never vanish while alive and reloading");
 
+        // 4. Dynamic Troop-Scaled Condensed Phalanx Formations (军内人数不同 -> 略缩不同方阵状态)
+        var fSkirmish = RtsFormationSpec.ForArmyStrength(90, RtsArmType.Infantry);
+        var fCompany = RtsFormationSpec.ForArmyStrength(260, RtsArmType.Infantry);
+        var fStandard = RtsFormationSpec.ForArmyStrength(560, RtsArmType.Infantry);
+        var fMain = RtsFormationSpec.ForArmyStrength(1150, RtsArmType.Infantry);
+        var fGrand = RtsFormationSpec.ForArmyStrength(2100, RtsArmType.Infantry);
+        Check(fSkirmish.ModelCount == 2 && fCompany.ModelCount == 4 && fStandard.ModelCount == 6 && fMain.ModelCount == 12 && fGrand.ModelCount == 15,
+            $"Army phalanx scales across 5 distinct tiers with troop headcount ({fSkirmish.ModelCount}->{fCompany.ModelCount}->{fStandard.ModelCount}->{fMain.ModelCount}->{fGrand.ModelCount})");
+        var regFull = RtsFormationSpec.ForRegiment(180, RtsArmType.Infantry);
+        var regDamaged = RtsFormationSpec.ForRegiment(80, RtsArmType.Infantry);
+        var regRemnant = RtsFormationSpec.ForRegiment(18, RtsArmType.Infantry);
+        Check(regFull.ModelCount > regDamaged.ModelCount && regDamaged.ModelCount > regRemnant.ModelCount && regRemnant.ModelCount == 2,
+            $"Battlefield regiment phalanx dynamically contracts as casualties mount ({regFull.DisplayName} -> {regDamaged.DisplayName} -> {regRemnant.DisplayName})");
+
         Console.WriteLine($"PASS rts battle & siege ({checks} checks): salvos={bat.SalvosFired}, sorties={siege.SortiesLaunched}, arrows={field.TotalArrowVolleys}, cannons={field.TotalCannonSalvos}, melee={field.TotalMeleeHits}");
     }
 
