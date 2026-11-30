@@ -158,6 +158,10 @@ namespace EmpireCraft.EditorTools
                     new View { Name = "18_powers_civ", Frames = 30, Setup = () => { Call("CloseHudWindow"); Call("SelectHudMode", 2); Call("ShowHudCategory", 1); } },
                     // The 外交 power the way a click on the map runs it: choose the power, click one capital, then the other.
                     new View { Name = "19_diplo_war", Frames = 60, Setup = () => { Call("ShowHudCategory", -1); Power("Diplomacy"); Call("CorePowerPick", Largest().Capital.Tile); Call("CorePowerPick", Second(Largest()).Capital.Tile); } },
+                    new View { Name = "20a_diplo_alliance", Frames = 30, Setup = () => Window.Show(3) },
+                    new View { Name = "20b_diplo_subjects", Frames = 30, Setup = () => Window.Show(4) },
+                    new View { Name = "20c_diplo_access", Frames = 30, Setup = () => Window.Show(5) },
+                    new View { Name = "20d_diplo_opinion", Frames = 30, Setup = () => Window.Show(6) },
                     new View { Name = "20_diplo_overview", Frames = 30, Setup = () => Window.Show(0) },
                     new View { Name = "21_diplo_pair", Frames = 30, Setup = () => Window.Show(1) },
                     new View { Name = "22_crown", Frames = 30, Setup = () => Call("OpenCoreCrown", Largest()) },
@@ -165,6 +169,19 @@ namespace EmpireCraft.EditorTools
                     new View { Name = "23_declare", Frames = 60, Setup = () => { Call("OpenCoreDiplomacy", Largest(), Second(Largest())); Press("以「"); } },
                     new View { Name = "24_truce", Frames = 60, Setup = () => Press("停战") },
                     new View { Name = "25_crown_done", Frames = 60, Setup = () => { Call("OpenCoreCrown", Largest()); if (!Press("立为君主")) Press("改朝立之"); } },
+                    // 建立文明 on the first free settleable tile, 扩张 from the largest realm's capital to a free neighbour.
+                    new View { Name = "26a_found", Frames = 60, Setup = () =>
+                        {
+                            Call("CloseHudWindow"); Power("Found");
+                            int free = -1; for (int t = 0; t < core.TileCity.Length && free < 0; t++) if (core.TileCity[t] < 0 && core.Settleable(t)) free = t;
+                            if (free >= 0) Call("CorePowerPick", free);
+                            texts.AppendLine("[found] tile " + free + " → status: " + Field("status"));
+                            Power("Expand"); var cap = Largest().Capital; Call("CorePowerPick", cap.Tile);
+                            int nb = -1; foreach (int t in cap.Tiles) for (int d = 0; d < 4 && nb < 0; d++) { int n = core.Map.Neighbor(t, d); if (n >= 0 && core.TileCity[n] < 0 && core.Claimable(n)) nb = n; }
+                            if (nb >= 0) Call("CorePowerPick", nb);
+                            texts.AppendLine("[expand] tile " + nb + " → status: " + Field("status"));
+                            Power("None"); Call("OpenHudNations");
+                        } },
                     new View { Name = "26_empire", Frames = 90, Setup = () => { Call("CloseHudWindow"); Power("Empire"); Call("CorePowerPick", Second(Largest()).Capital.Tile); Power("None"); Call("OpenHudNations"); } },
                     // Saves: write a slot, load it back (the world reloads), and check the core came back as saved.
                     new View { Name = "27_saves", Frames = 60, Setup = () => { Call("CloseHudWindow"); Call("OpenCoreSaves"); savedYear = core.Year; savedRealms = core.LiveRealms.Count; Press("存档"); } },

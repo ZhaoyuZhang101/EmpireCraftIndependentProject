@@ -33,6 +33,7 @@ public static class Program
                 RulesChecks.EmpiresArise(args.Length>1?int.Parse(args[1]):512,args.Length>2?int.Parse(args[2]):80);
             }
             else if(args.Length>0&&args[0]=="--wiki")RulesChecks.NationWikiCheck();
+            else if(args.Length>0&&args[0]=="--god")RulesChecks.GodPowersCheck();
             else if(args.Length>0&&args[0]=="--fingerprint")
             {
                 // "bare": the skeleton alone, without the ported systems (they share the treasury on the ledger it fingerprints)

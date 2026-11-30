@@ -16,7 +16,7 @@ namespace Orbis.Flat
     // (DiplomacyActions, EmpireManager, WorldOps.SetRuler); the windows only show and call them.
     public sealed partial class FlatWorldApp
     {
-        enum CorePower { None, Diplomacy, Truce, Empire, Crown }
+        enum CorePower { None, Diplomacy, Truce, Empire, Crown, Ally, Vassal, Found, Expand }
 
         CorePower corePower;
         Realm powerFirst;
@@ -51,6 +51,10 @@ namespace Orbis.Flat
                 case CorePower.Truce: SetStatus("停战：先点交战的一方，再点它的敌国；同一国点两下，它所有的仗都停。"); break;
                 case CorePower.Empire: SetStatus("称帝：点一国，它即称帝。"); break;
                 case CorePower.Crown: SetStatus("立君：点一国，挑人立为君主。"); break;
+                case CorePower.Ally: SetStatus("结盟：先点本国，再点对方。"); break;
+                case CorePower.Vassal: SetStatus("附庸：先点宗主，再点要立为附庸的国。"); break;
+                case CorePower.Found: SetStatus("建立文明：点一块无主、能住人的地。"); break;
+                case CorePower.Expand: SetStatus("扩张：先点本国一座城，再点它旁边的无主地。"); break;
             }
         }
 
@@ -60,6 +64,8 @@ namespace Orbis.Flat
             if (corePower == CorePower.None) return false;
             var w = CoreHere();
             if (w == null || tile < 0 || tile >= w.TileCity.Length) return true;
+            if (corePower == CorePower.Found) { CoreFoundRealm(w, tile); return true; }
+            if (corePower == CorePower.Expand) { CoreExpandPick(w, tile); return true; }
             var realm = SafeValue(() => w.RealmAt(tile), null);
             if (realm == null || !realm.Alive) { SetStatus("这里无主。"); return true; }
             switch (corePower)
@@ -81,6 +87,12 @@ namespace Orbis.Flat
                 case CorePower.Crown:
                     OpenCoreCrown(realm);
                     corePower = CorePower.None;
+                    return true;
+                case CorePower.Ally:
+                case CorePower.Vassal:
+                    if (powerFirst == null || !powerFirst.Alive) { powerFirst = realm; SetStatus((corePower == CorePower.Ally ? "结盟" : "附庸") + "：已选" + realm.Name + "，再点对方。"); return true; }
+                    if (realm != powerFirst) CoreQuickAction(corePower == CorePower.Ally ? "diplomacy_act_ally" : "diplomacy_act_vassalize", powerFirst, realm);
+                    powerFirst = null;
                     return true;
             }
             return true;
@@ -149,7 +161,7 @@ namespace Orbis.Flat
             var w = CoreHere();
             if (w == null || focus == null) return;
             diploFocus = focus; diploOther = other; diploToast = null; diploMapAim = null;
-            var win = new ArchiveWindow("外交", "diplomacy", CloseHudWindow, "overview", "pair", "war");
+            var win = new ArchiveWindow("外交", "diplomacy", CloseHudWindow, "overview", "pair", "war", "alliance", "subjects", "access", "opinion");
             win.Rail = (x, rail) => BuildDiploRail(x, rail);
             win.Main = (x, page) => BuildDiploPage(x, page);
             OpenHudWindow("diplomacy", win, other == null ? 0 : 2);
@@ -168,11 +180,16 @@ namespace Orbis.Flat
             menu.Add(Arc.MenuItem("iconKingdom", "总览", SafeValue(() => w.LiveRealms.Count - 1, 0).ToString(), x.Page == "overview", () => x.Go("overview")));
             menu.Add(Arc.MenuItem("TabDependencies", "两国", null, x.Page == "pair", diploOther == null ? null : (Action)(() => x.Go("pair"))));
             menu.Add(Arc.MenuItem("TabWarfare", "战与和", null, x.Page == "war", diploOther == null ? null : (Action)(() => x.Go("war"))));
+            foreach (var p in DiploActionPages)
+            {
+                var key = p.key;
+                menu.Add(Arc.MenuItem(p.icon, p.title, null, x.Page == key, diploOther == null ? null : (Action)(() => x.Go(key))));
+            }
             rail.Add(menu);
             rail.Add(Arc.Steps("怎么用", "iconQuestionMark", "在图上点别的国即换作对方",
                 (Arc.StepState.Done, "点本国"),
                 (diploOther != null ? Arc.StepState.Done : Arc.StepState.Now, "点对方（图上也能点）"),
-                (diploOther != null ? Arc.StepState.Now : Arc.StepState.Todo, "挑目标，按「宣战」")));
+                (diploOther != null ? Arc.StepState.Now : Arc.StepState.Todo, x.Page == "war" ? "挑目标，按「宣战」" : "在左栏挑一页，按「执行」")));
         }
 
         void BuildDiploPage(ArchiveWindow x, VisualElement page)
@@ -185,7 +202,8 @@ namespace Orbis.Flat
             {
                 case "overview": BuildDiploOverview(w, x, page); break;
                 case "pair": BuildDiploPair(w, x, page); break;
-                default: BuildDiploWar(w, x, page); break;
+                case "war": BuildDiploWar(w, x, page); break;
+                default: BuildDiploActions(w, x, page, pageKey); break;
             }
         }
 

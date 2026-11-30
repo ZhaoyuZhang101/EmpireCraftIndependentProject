@@ -30,7 +30,9 @@ namespace EmpireCraft.Core
             }
             return Lead[0]+Tail[0];
         }
-        public static string RealmOf(string capital)=>capital+"国";
+        // A realm is named after its capital as it stands: the kind of realm (国, 王国, 部落 ...) is added where its full name is
+        // written (GetKingdomFullName), so a 国 here doubled up with it ("某某国 部落").
+        public static string RealmOf(string capital)=>capital;
         // The people of what is being named: a person's own, else that of the city they live in; a city's, else its realm's.
         public static string PeopleOf(Person p)=>p?.Culture?.Family??PeopleOf(p?.City);
         public static string PeopleOf(City c)=>c?.Culture?.Family??c?.Realm?.Culture?.Family;

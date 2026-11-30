@@ -13834,5 +13834,19 @@
   "nation_wiki_more": "{0} more entries not shown.",
   "nation_wiki_none": "Nothing is recorded.",
   "nation_wiki_gone": "This realm no longer exists",
-  "nation_wiki_footnote": "Compiled from the annals and the world chronicle; the chronicle keeps only recent entries, so minor early events may be lost."
+  "nation_wiki_footnote": "Compiled from the annals and the world chronicle; the chronicle keeps only recent entries, so minor early events may be lost.",
+  "god_fail_tile": "No usable land here",
+  "god_fail_water": "No realm can be founded on water or a river",
+  "god_fail_uninhabitable": "Ice cap or high peaks: nobody can live here",
+  "god_fail_barren": "Too high or too barren to found a realm",
+  "god_fail_owned": "This land already belongs to a city",
+  "god_fail_plot": "This county site already has its county town",
+  "god_fail_no_city": "That city no longer exists",
+  "god_fail_not_adjacent": "This land does not border the city",
+  "god_fail_wild": "Wilderness: cities do not take it",
+  "god_fail_plateau_edge": "Across the rim of a plateau",
+  "god_fail_river": "Across a great river",
+  "god_fail_mountain": "Deeper into the mountains: a city takes only the ring at their foot",
+  "god_fail_ridge": "Across a ridge with no pass",
+  "god_fail_unreachable": "Not on the same landmass as the city's seat"
 }

@@ -205,8 +205,8 @@ namespace Orbis.Flat
 
             var civ = new HudMode { Name = "文明", Icon = "civ_mode" };
             civ.Categories.Add(HudCat("列国", "civ_nations", "立国与扩张",
-                CoreEnabled ? HudLater("建立文明", "actor_create_kingdom") : HudEdit("建立文明", "actor_create_kingdom", 1, "点击可居住的无主区域建立文明。"),
-                CoreEnabled ? HudLater("扩张", "wild_develop") : HudEdit("扩张", "wild_develop", 2, "先点本国地块，再点相邻的无主区域；耗粮 60。"),
+                CoreEnabled ? HudCorePower("建立文明", "actor_create_kingdom", CorePower.Found, "点一块无主、能住人的地，按开局的规矩立一个新国。") : HudEdit("建立文明", "actor_create_kingdom", 1, "点击可居住的无主区域建立文明。"),
+                CoreEnabled ? HudCorePower("扩张", "wild_develop", CorePower.Expand, "先点本国一座城，再点它旁边的无主地。") : HudEdit("扩张", "wild_develop", 2, "先点本国地块，再点相邻的无主区域；耗粮 60。"),
                 CoreEnabled ? HudLater("播种文明", "population_add") : HudAction("播种文明", "population_add", SeedNationsFromHud, "在世界上随机新增 4 个文明。"),
                 HudWindow("列国榜", "empire_list", OpenHudNations, CoreEnabled ? "列国的民族、政体、城池与人口，各民族的时代与制度。" : "各文明的疆域、人口与存粮。"),
                 CoreEnabled ? HudLater("路径", "road_connect") : HudEdit("路径", "road_connect", 7, "显示从首都到所点地块的陆路。"),
@@ -227,7 +227,8 @@ namespace Orbis.Flat
             civ.Categories.Add(HudCat("宗教", "TabPapacy", "教会与教派", HudLater("宗教", "TabPapacy"), HudLater("圣地", "iconToolHolyCity")));
             civ.Categories.Add(HudCat("外交", "diplomacy", "盟约与往来",
                 CoreEnabled ? HudCorePower("外交", "diplomacy", CorePower.Diplomacy, "先点本国，再点另一国：宣战、议和、停战。") : HudLater("外交", "diplomacy"),
-                HudLater("结盟", "plot_kingdom_start_join_taken_alliance")));
+                CoreEnabled ? HudCorePower("结盟", "plot_kingdom_start_join_taken_alliance", CorePower.Ally, "先点本国，再点对方：直接结盟。") : HudLater("结盟", "plot_kingdom_start_join_taken_alliance"),
+                CoreEnabled ? HudCorePower("附庸", "force_vassal", CorePower.Vassal, "先点宗主，再点要立为附庸的国。") : HudLater("附庸", "force_vassal")));
             civ.Categories.Add(HudCat("征伐", "TabWarfare", "战争与军团",
                 HudWindow("战争", "TabWarfare", OpenHudWar, "列出正在进行的战争。"),
                 HudLater("军团", "corps_command"),
