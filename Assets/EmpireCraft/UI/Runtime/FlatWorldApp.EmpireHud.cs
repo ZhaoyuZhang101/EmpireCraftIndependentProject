@@ -700,10 +700,9 @@ namespace Orbis.Flat
         // ---------- top-right view navigation + settings ----------
         void BuildHudViews()
         {
-            AddHudView("civ_globe", "星球", Home, () => navigation && !navigation.IsFlat && !navigation.IsAtlas, "返回三维星球视图 (Home)");
+            AddHudView("civ_globe", "星球", Home, () => navigation && !navigation.IsFlat, "返回三维星球视图 (Home)");
             AddHudView(null, "锁定", ToggleHudGlobeSpinLock, () => hudGlobeSpinLocked, "锁定星球视角：不再显示星球自转，把视角固定在当前地区 (快捷键 L)");
-            AddHudView("civ_atlas", "总览", ToggleMode, () => navigation && navigation.IsAtlas, "展开或退出全球战略总览 (M)");
-            AddHudView("civ_surface", "地表", Focus, () => navigation && navigation.IsFlat && !navigation.IsAtlas, "进入局部地表细看 (F)");
+            AddHudView("civ_surface", "地表", Focus, () => navigation && navigation.IsFlat, "进入局部地表细看 (F)");
             AddHudView("civ_nations", "城镇", OpenTownDemo, null, "在地表定位一座城镇，继续滚轮放大查看居民");
             hudDemoReturnBtn = Hud.Button("ec-vbtn", "iconHistory", "返回原局", () => { try { ExitIsolatedDemoWorld(); } catch (Exception e) { SetStatus(e.Message); Debug.LogException(e); } });
             hudDemoReturnBtn.AddToClassList("ec-demo-return");

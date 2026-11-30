@@ -93,7 +93,6 @@ namespace Orbis.Flat
         Matrix4x4 lastEditView;
         Rect lastEditViewport;
         bool pointerOnTerrain,editPickValid;
-        bool mapKeyHeld;
         int editHit,editRevision;
         FlatBrushMode activeBrushMode=FlatBrushMode.SetHeight;
         bool paintingTerrain;
@@ -165,11 +164,10 @@ namespace Orbis.Flat
             modeButton=root.Q<Button>("mode");pauseButton=root.Q<Button>("pause");speedButton=root.Q<Button>("speed");
             Bind("generate",Generate);Bind("seedCivs",()=>{if(Ready()){int n=Simulation.SeedNations(4);map.Flush();SetStatus("新增 "+n+" 个文明。领地按 4×4 Zone 扩展。 ");}});
             Bind("pause",()=>{paused=!paused;UpdateHUD();});Bind("speed",()=>{speed=speed==1?4:speed==4?12:speed==12?20:1;UpdateHUD();});
-            Bind("atlas",OpenAtlas);
             Bind("townDemo",OpenTownDemo);
             Bind("climateStatistics",()=>ShowClimateStatistics());
             Bind("confluence",()=>FocusRiver(true));Bind("mouth",()=>FocusRiver(false));
-            Bind("mode",ToggleMode);Bind("home",Home);Bind("focus",Focus);Bind("save",Save);Bind("load",Load);
+            Bind("home",Home);Bind("focus",Focus);Bind("save",Save);Bind("load",Load);
             Bind("export",()=>{if(Ready()){FlatRasterIO.Export(World,HeightPath);SetStatus("已导出高度、水体预览和透明河网图："+Path.ChangeExtension(HeightPath,"rivers.png"));}});
             Bind("import",Import);Bind("rebuild",()=>{if(Ready()){solarClock.Flush(simulationStep);townDemo?.CaptureWork();var copy=World.CloneForTerrainRebuild();Queue(c=>{FlatGenerator.Rebuild(copy,c);return copy;},"重新计算排水、月均气候与生物群系…");}});
             Bind("shot",()=>{if(World!=null&&!Busy)StartCoroutine(Capture());});
@@ -224,7 +222,6 @@ namespace Orbis.Flat
             viewport.RegisterCallback<PointerCaptureOutEvent>(e=>{dragging=false;paintingTerrain=false;lastBrushTile=-1;pendingDragDelta=Vector2.zero;if(navigation)navigation.IsPointerDragging=false;pointer=-1;});
             viewport.RegisterCallback<WheelEvent>(e=>{if(Busy)return;Zoom(e.delta.y,e.mousePosition);e.StopPropagation();});
             root.RegisterCallback<KeyDownEvent>(MapShortcut,TrickleDown.TrickleDown);
-            root.RegisterCallback<KeyUpEvent>(e=>{if(e.keyCode==KeyCode.M)mapKeyHeld=false;},TrickleDown.TrickleDown);
             viewport.RegisterCallback<KeyDownEvent>(e=>
             {
                 if(e.keyCode==KeyCode.Space){paused=!paused;UpdateHUD();}
@@ -246,15 +243,14 @@ namespace Orbis.Flat
         }
         void MapShortcut(KeyDownEvent e)
         {
-            if((e.keyCode!=KeyCode.M&&e.keyCode!=KeyCode.Home&&e.keyCode!=KeyCode.L)||e.ctrlKey||e.commandKey||e.altKey)return;
+            if((e.keyCode!=KeyCode.Home&&e.keyCode!=KeyCode.L)||e.ctrlKey||e.commandKey||e.altKey)return;
             var target=e.target as VisualElement;
             if(target is TextField||target?.GetFirstAncestorOfType<TextField>()!=null||ClimateStatisticsPanel?.IsOpen==true)return;
             if(e.keyCode==KeyCode.Home)Home();
             else if(e.keyCode==KeyCode.L){ToggleHudGlobeSpinLock();}
-            else if(!mapKeyHeld){mapKeyHeld=true;ToggleMode();}
             e.StopPropagation();
         }
-        void OnApplicationFocus(bool focused){if(!focused)mapKeyHeld=false;}
+        void OnApplicationFocus(bool focused) { }
         void BindGroupedUI()
         {
             legend=root.Q<Label>("legend");waterStatus=root.Q<Label>("waterStatus");skyStatus=root.Q<Label>("skyStatus");
@@ -950,7 +946,7 @@ namespace Orbis.Flat
         void OpenAtlas()
         {
             if(World==null||Busy||!navigation)return;
-            navigation.OpenAtlas(CalendarDay);viewport.Focus();UpdateHUD();SetStatus("在全球战略图上滚轮放大可进入局部地表，F 聚焦选中地块，M 返回进入总览前的视图。");
+            Home();viewport.Focus();UpdateHUD();SetStatus("已返回三维星球视图，滚轮放大可无缝深入局部地表。");
         }
         public void ShowClimateStatistics(FlatBiomeStatistics biomeReferences=null)
         {
@@ -1159,8 +1155,8 @@ namespace Orbis.Flat
         void ToggleMode()
         {
             if(World==null||!navigation)return;
-            navigation.ToggleStrategic(CalendarDay);viewport.Focus();UpdateHUD();
-            SetStatus(navigation.IsAtlas?"在全球战略图上滚轮放大可进入局部地表，F 聚焦地块，M 返回原视图。":"已返回进入总览时的位置和比例。");
+            navigation.Toggle(CalendarDay);viewport.Focus();UpdateHUD();
+            SetStatus(navigation.IsFlat?"已进入局部地表视图，Home 返回三维星球。":"已返回三维星球视图。");
         }
         void DestroyGlobe()
         {
@@ -1216,7 +1212,7 @@ namespace Orbis.Flat
             FlatSkyCalendar.DecomposeDate(CalendarDay,out long hudYear,out int hudMonth,out int hudDay,out int hudHour,out int hudMinute);
             stats.text="第 "+hudYear+" 年 / "+hudMonth+" 月 "+hudDay+" 日 · "+hudHour.ToString("00")+":"+hudMinute.ToString("00")+"    "+World.Width+" × "+World.Height+" Tiles    "+World.ZoneCount.ToString("N0")+" Zones    人口 "+Simulation.TotalPopulation().ToString("N0")+("    "+navigation.ModeName+(paused?" · 已暂停":" · 同一世界时钟"))+(IsDemoWorldActive?"    [隔离演示："+activeDemoLabel+"]":"");
             if(returnOriginalButton!=null)returnOriginalButton.EnableInClassList("is-hidden",!IsDemoWorldActive);
-            modeButton.text=navigation.HasStrategicReturn?"M  返回原视图":"M  全球总览";pauseButton.text=paused?"继续":"暂停";speedButton.text=speed+"×";
+            if(modeButton!=null)modeButton.text=navigation.IsFlat?"返回星球":"进入地表";pauseButton.text=paused?"继续":"暂停";speedButton.text=speed+"×";
             Array.Clear(zoneCounts,0,zoneCounts.Length);for(int z=0;z<World.ZoneCount;z++){int ownerId=World.ZoneOwner[z];if(ownerId>=0)zoneCounts[ownerId]++;}
             var text=nationText;text.Clear();for(int c=0;c<World.Nations.Count;c++){var n=World.Nations[c];int zones=zoneCounts[c];text.Append(c==activeNation?"● ":"○ ").Append(n.Name).Append(" · ").Append(zones).Append("区 · 粮 ").Append(n.Food.ToString("N0")).Append('\n');}nations.text=text.ToString();
             skyStatus.text=map.Sky.Status+(globeMode&&globe.View.UsingSurfaceFallback?"\n警告：球体当前为简化 fallback，需检查 Shader。":"")+(navigation&&navigation.UsingShaderPreview?"\n地表高精度着色器编译中（当前为平滑预览，就绪后自动切换）。":"");

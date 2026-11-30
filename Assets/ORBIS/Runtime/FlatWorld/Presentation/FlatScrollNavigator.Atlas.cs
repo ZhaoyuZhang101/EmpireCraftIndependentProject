@@ -28,28 +28,8 @@ namespace Orbis.Flat
 
         public void ToggleStrategic(double day)
         {
-            if (!HasStrategicReturn) { OpenStrategic(day); return; }
-            SetStrategicSurface(false);
-            detailFromAtlas = atlasAligning = atlasEnterPending = atlasExitPending = false;
-            projection = new PlanetLocalProjection(PlanetCoordinateSystem.FromWorld(atlasBookmark.frame.Up, default, 1));
-            projection.AlignEast(atlasBookmark.frame.East);
-            lockDay = atlasBookmark.day;
-            locked = atlasBookmark.locked;
-            spin = atlasBookmark.spin;
-            orbitRotation = atlasBookmark.orbit;
-            if (!locked)
-            {
-                float elapsed = TargetSpin(day) - spin;
-                orbitRotation = Quaternion.AngleAxis(elapsed * Mathf.Rad2Deg, Vector3.up) * orbitRotation;
-            }
-            zoom = atlasBookmark.zoom;
-            targetZoom = atlasBookmark.targetZoom;
-            zoomVelocity = atlasBookmark.zoomVelocity;
-            zoomAnchor = atlasBookmark.zoomAnchor;
-            zoomScreen = atlasBookmark.zoomScreen;
-            zoomGroundAnchor = atlasBookmark.groundAnchor;
-            Tick(0, day);
-            SyncMaterials();
+            // Flat unfolded strategic atlas has been retired; toggle cleanly between 3D Globe and Local Surface.
+            Toggle(day);
         }
 
         void OpenStrategic(double day)

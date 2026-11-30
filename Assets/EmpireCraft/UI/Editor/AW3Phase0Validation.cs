@@ -109,8 +109,8 @@ namespace EmpireCraft.EditorTools
                 {
                     case 0:
                         SetupWorld(app, nav, core);
-                        // Open Strategic Atlas on Standard Nations layer with FZbeiwei calligraphy
-                        nav.OpenAtlas(app.CalendarDay);
+                        // Open 3D Globe on Standard Nations layer with FZbeiwei calligraphy
+                        nav.GoGlobe(app.CalendarDay);
                         app.SetAW3PoliticalMode(AW3PoliticalMapMode.Standard);
                         stage = 1; waitFrames = 10;
                         break;

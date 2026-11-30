@@ -348,7 +348,7 @@ namespace EmpireCraft.EditorTools
                 }
             }
 
-            nav.OpenAtlas(app.CalendarDay);
+            nav.GoGlobe(app.CalendarDay);
             Call(app, "TickEmpireHud");
 
             var panel = Get<PanelSettings>(app, "panel");
