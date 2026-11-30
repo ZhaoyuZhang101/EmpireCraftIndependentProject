@@ -115,11 +115,12 @@ namespace EmpireCraft.EditorTools
                         if (--waitFrames > 0) return;
                         var hudWin = Get<IHudWindow>(app, "hudWindow");
                         var labels = hudWin?.Root.Query<Label>().ToList() ?? new List<Label>();
+                        bool hasOrgTree = labels.Any(l => l.text.Contains("政治官制架构树"));
                         bool hasCourtCard = labels.Any(l => l.text.Contains("朝堂科举与官署"));
                         bool hasHaremCard = labels.Any(l => l.text.Contains("中宫与后宫"));
-                        Check(hasCourtCard && hasHaremCard, "国务 -> 世系 renders symmetrical 朝堂科举与官署 & 中宫与后宫 Lacquer cards");
+                        Check(hasOrgTree && hasCourtCard && hasHaremCard, "国务 -> 世系 renders embedded 政治官制架构树 + symmetrical 朝堂科举与官署 & 中宫与后宫 cards");
                         var mainScroll = hudWin?.Root.Q<ScrollView>(className: "ec-win-main");
-                        if (mainScroll != null) mainScroll.scrollOffset = new Vector2(0, 340f);
+                        if (mainScroll != null) mainScroll.scrollOffset = new Vector2(0, 440f);
                         stage = 10; waitFrames = 4;
                         break;
                     }
@@ -128,6 +129,28 @@ namespace EmpireCraft.EditorTools
                     {
                         if (--waitFrames > 0) return;
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "01_state_lineage_court_harem_cards.png"));
+                        Call(app, "OpenCoreState", focusRealm, "foreign");
+                        stage = 11; waitFrames = 8;
+                        break;
+                    }
+
+                    case 11:
+                    {
+                        if (--waitFrames > 0) return;
+                        var hudWin = Get<IHudWindow>(app, "hudWindow");
+                        var labels = hudWin?.Root.Query<Label>().ToList() ?? new List<Label>();
+                        bool hasVassalOrg = labels.Any(l => l.text.Contains("政统与藩属架构树"));
+                        Check(hasVassalOrg, "国务 -> 外交战事 renders embedded 政统与藩属架构树");
+                        var mainScroll = hudWin?.Root.Q<ScrollView>(className: "ec-win-main");
+                        if (mainScroll != null) mainScroll.scrollOffset = new Vector2(0, 420f);
+                        stage = 12; waitFrames = 4;
+                        break;
+                    }
+
+                    case 12:
+                    {
+                        if (--waitFrames > 0) return;
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "01b_state_foreign_vassal_tree.png"));
                         app.OpenAW3CourtWindow(focusRealm, 0);
                         stage = 2; waitFrames = 8;
                         break;
@@ -137,11 +160,29 @@ namespace EmpireCraft.EditorTools
                     {
                         if (--waitFrames > 0) return;
                         var cw = app.Aw3CourtWindow;
-                        Check(cw != null && cw.CurrentPage == 0, "AW3CourtWindow opened on Page 0 (朝堂官场)");
+                        var labels = cw?.Root.Query<Label>().ToList() ?? new List<Label>();
+                        bool hasCourtTree = labels.Any(l => l.text.Contains("中枢朝堂官制树")) && labels.Any(l => l.text.Contains("丞相"));
+                        Check(cw != null && cw.CurrentPage == 0 && hasCourtTree, "AW3CourtWindow Page 0 renders 中枢朝堂官制树 (君主->三公->诸卿/州府)");
                         Check(cw != null && cw.Root.worldBound.width > 700f && cw.Root.worldBound.height > 480f,
                             $"AW3CourtWindow layout bounds valid ({cw?.Root.worldBound.width:F0}x{cw?.Root.worldBound.height:F0})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "02_court_window_careers.png"));
 
+                        // Toggle Page 0 tree mode to 帝国藩属与政统树!
+                        cw.SetCourtTreeMode(1);
+                        stage = 25; waitFrames = 6;
+                        break;
+                    }
+
+                    case 25:
+                    {
+                        if (--waitFrames > 0) return;
+                        var cw = app.Aw3CourtWindow;
+                        var labels = cw?.Root.Query<Label>().ToList() ?? new List<Label>();
+                        bool hasVassalTree = labels.Any(l => l.text.Contains("帝国藩属与政统树"));
+                        Check(hasVassalTree, "AW3CourtWindow Page 0 toggles cleanly to 帝国藩属与政统树");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "02b_court_window_vassal_tree.png"));
+
+                        cw.SetCourtTreeMode(0);
                         cw.Show(1);
                         stage = 3; waitFrames = 6;
                         break;
@@ -166,10 +207,12 @@ namespace EmpireCraft.EditorTools
                         if (--waitFrames > 0) return;
                         var cw = app.Aw3CourtWindow;
                         var bureaus = AW3CourtAdapter.GetRealmBureaus(core, focusRealm.Id);
+                        var labels = cw.Root.Query<Label>().ToList();
                         bool hasCiv = bureaus.Any(b => b.Kind == AW3BureauKind.CivilPrefecture);
                         bool hasMil = bureaus.Any(b => b.Kind == AW3BureauKind.MilitaryCommandery);
-                        Check(cw.CurrentPage == 2 && hasCiv && hasMil,
-                            $"Page 2 (地方官署) renders real 民州 ({bureaus.Count(b => b.Kind == AW3BureauKind.CivilPrefecture)}) & 军府 ({bureaus.Count(b => b.Kind == AW3BureauKind.MilitaryCommandery)}) local bureaus");
+                        bool hasBureauTree = labels.Any(l => l.text.Contains("地方官署三级管辖树"));
+                        Check(cw.CurrentPage == 2 && hasCiv && hasMil && hasBureauTree,
+                            $"Page 2 (地方官署) renders 地方官署三级管辖树 with 民州 ({bureaus.Count(b => b.Kind == AW3BureauKind.CivilPrefecture)}) & 军府 ({bureaus.Count(b => b.Kind == AW3BureauKind.MilitaryCommandery)})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "04_court_window_bureaus.png"));
 
                         cw.Show(3);
@@ -184,7 +227,9 @@ namespace EmpireCraft.EditorTools
                         var labels = cw.Root.Query<Label>().ToList();
                         bool hasEmpress = labels.Any(l => l.text == "皇后");
                         bool hasConsort = labels.Any(l => l.text.EndsWith("妃"));
-                        Check(cw.CurrentPage == 3 && hasEmpress && hasConsort, "Page 3 (后宫妃嫔) renders 皇后 + fixed consort seats & royal children");
+                        bool hasHaremTree = labels.Any(l => l.text.Contains("中宫后宫与嫡庶世系树"));
+                        Check(cw.CurrentPage == 3 && hasEmpress && hasConsort && hasHaremTree,
+                            "Page 3 (后宫妃嫔) renders 中宫后宫与嫡庶世系树 + 皇后 & fixed consort seats & royal children");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "05_court_window_harem.png"));
 
                         // Verify Traditional Chinese toggle + collapsible floating pill

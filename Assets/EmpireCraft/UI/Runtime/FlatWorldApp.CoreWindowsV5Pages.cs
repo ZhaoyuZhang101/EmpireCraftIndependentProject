@@ -314,12 +314,32 @@ namespace Orbis.Flat
             Arc.GridAdd(grid, len);
             page.Add(grid);
 
-            // Equal 2-col AW3 Phase 1B cards inside 国务 -> 世系: 朝堂科举与官署 + 中宫与后宫 (docs/design/ui-style.md §1.3)
-            var courtGrid = Arc.Grid(2);
+            // Full-width visual political structure tree right inside 国务 -> 世系 (AW3 style)
             bool courtEnabled = AW3FeatureGate.IsEnabledForRealm(w, r, AW3FeatureGate.CourtFeature);
             var courtSnap = AW3CourtAdapter.GetRealmSnapshot(w, r.Id);
             var realmExams = AW3CourtAdapter.GetExamSessions(w, r.Id, limit: 2);
             var realmHarem = AW3CourtAdapter.GetHaremSeats(w, r.Id, activeOnly: true);
+
+            if (courtEnabled && courtSnap != null)
+            {
+                var courtOrgTree = AW3OrgTreeLayout.BuildCentralCourtTree(w, r, nodeWidth: 106f, nodeHeight: 56f, gapX: 7f, gapY: 22f);
+                var orgCard = Arc.InfoCard("政治官制架构树", "governance_layer",
+                    Arc.Badge($"中枢 {courtSnap.CentralFilled}/{courtSnap.CentralSlots} · {courtOrgTree.Nodes.Count} 节点", "y"));
+                orgCard.Add(ArcOrgTree.Build(courtOrgTree, s => s, null, node =>
+                {
+                    if (node.PersonId >= 0 && node.PersonId < w.People.Count)
+                        OpenCoreClan(w.People[node.PersonId].Clan, w.People[node.PersonId]);
+                    else if (node.CityId >= 0)
+                        OpenAW3CourtWindow(r, 2);
+                    else
+                        OpenAW3CourtWindow(r, 0);
+                }, minHeight: 190f, maxHeight: 270f, compactFont: true));
+                orgCard.Add(Arc.Verdict("以树状图直观呈现「君主 → 三公宰执 → 诸卿与民州/军府」政治结构；点节点查人物宗族。"));
+                page.Add(orgCard);
+            }
+
+            // Equal 2-col AW3 Phase 1B cards inside 国务 -> 世系: 朝堂科举与官署 + 中宫与后宫 (docs/design/ui-style.md §1.3)
+            var courtGrid = Arc.Grid(2);
 
             var cCard = Arc.InfoCard("朝堂科举与官署", "governance_layer",
                 !courtEnabled ? Arc.Badge("非华夏官制", "m")
@@ -439,7 +459,25 @@ namespace Orbis.Flat
             near.Add(Arc.Verdict(worst == null ? "—" : opinions[worst] < 0 ? "与" + worst.Name + "最恶，当心边衅" : "四邻尚睦"));
             Arc.GridAdd(grid, near);
             page.Add(grid);
-            page.Add(Arc.Note("· 点图上或名单里的邻国，进两国的外交"));
+
+            // Full-width visual Suzerain / Vassal / Alliance / Provincial political tree inside 国务 -> 外交战事
+            var vassalTree = AW3OrgTreeLayout.BuildVassalHierarchyTree(w, r, nodeWidth: 118f, nodeHeight: 58f, gapX: 10f, gapY: 24f);
+            if (vassalTree.Nodes.Count > 1)
+            {
+                var vCard = Arc.InfoCard("政统与藩属架构树", "civ_nations",
+                    Arc.Badge($"{vassalTree.MaxDepth + 1}级 · {vassalTree.Nodes.Count}节点", "y"));
+                vCard.Add(ArcOrgTree.Build(vassalTree, s => s, "realm_" + r.Id, node =>
+                {
+                    if (node.RealmId >= 0 && node.RealmId < w.Realms.Count && node.RealmId != r.Id && w.Realms[node.RealmId].Alive)
+                        OpenCoreState(w.Realms[node.RealmId]);
+                    else if (node.CityId >= 0 && node.CityId < w.Cities.Count && w.Cities[node.CityId].Alive)
+                        FocusCoreTile(w.Cities[node.CityId].Tile);
+                }, minHeight: 165f, maxHeight: 245f, compactFont: true));
+                vCard.Add(Arc.Verdict("宗主、封国、盟邦与直辖州城一目了然；点藩属或盟邦卡片可直切对方国务。"));
+                page.Add(vCard);
+            }
+
+            page.Add(Arc.Note("· 点图上、树中或名单里的邻国与藩属，进入外交或对方国务"));
         }
 
         // ---------- 国务 · 文明 ----------

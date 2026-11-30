@@ -51,6 +51,12 @@ namespace EmpireCraft.UI
         long selectedExamSessionId = -1;
         int selectedBureauCityId = -1;
         int bureauFilter; // 0=all, 1=civil, 2=military
+        int courtTreeMode; // 0=Central Court Org Tree (中枢官制树), 1=Vassal Hierarchy Tree (帝国藩属树)
+        bool compactTreeMode;
+        string selectedTreeNodeId = "";
+
+        public int CourtTreeMode => courtTreeMode;
+        public void SetCourtTreeMode(int mode) { courtTreeMode = Mathf.Clamp(mode, 0, 1); Refresh(); }
 
         static readonly Color32 MeterGold = new Color32(214, 172, 78, 255);
         static readonly Color32 MeterCyan = new Color32(127, 216, 234, 255);
@@ -267,6 +273,73 @@ namespace EmpireCraft.UI
                 (T("候补举子"), reserve + T(" 人"), reserve > 0 ? "g" : "m", false),
                 (T("历代归档"), archived + T(" 人"), null, false)));
 
+            // Full-Width Visual Political Organization Tree (中枢官制树 / 帝国藩属树)
+            Realm treeRealm = ResolveTreeRealm(w, focusRealm, seated);
+            if (treeRealm != null)
+            {
+                float nw = compactTreeMode ? 98f : 108f;
+                float nh = compactTreeMode ? 52f : 58f;
+                float gx = compactTreeMode ? 6f : 7f;
+                float gy = compactTreeMode ? 20f : 24f;
+                var orgTree = courtTreeMode == 1
+                    ? AW3OrgTreeLayout.BuildVassalHierarchyTree(w, treeRealm, nw, nh, gx, gy)
+                    : AW3OrgTreeLayout.BuildCentralCourtTree(w, treeRealm, nw, nh, gx, gy);
+
+                var treeCard = Arc.InfoCard(
+                    T(courtTreeMode == 1 ? $"{treeRealm.Name} · 帝国藩属与政统树" : $"{treeRealm.Name} · 中枢朝堂官制树"),
+                    "governance_layer",
+                    Arc.Badge(T($"{orgTree.MaxDepth + 1}级 · {orgTree.Nodes.Count}席"), "y"));
+
+                var bar = new VisualElement();
+                bar.style.flexDirection = FlexDirection.Row;
+                bar.style.justifyContent = Justify.SpaceBetween;
+                bar.style.alignItems = Align.Center;
+                bar.style.marginBottom = 6;
+                var modeChips = Arc.Row(
+                    Arc.Chip(T("中枢官制树"), courtTreeMode == 0, () => { courtTreeMode = 0; selectedTreeNodeId = ""; Refresh(); }),
+                    Arc.Chip(T("帝国藩属树"), courtTreeMode == 1, () => { courtTreeMode = 1; selectedTreeNodeId = ""; Refresh(); }));
+                modeChips[0].style.marginRight = 4;
+                bar.Add(modeChips);
+                var scaleChips = Arc.Row(
+                    Arc.Chip(T("标准"), !compactTreeMode, () => { compactTreeMode = false; Refresh(); }),
+                    Arc.Chip(T("紧凑"), compactTreeMode, () => { compactTreeMode = true; Refresh(); }));
+                scaleChips[0].style.marginRight = 4;
+                bar.Add(scaleChips);
+                treeCard.Add(bar);
+
+                string activeNodeId = selectedTreeNodeId;
+                if (string.IsNullOrEmpty(activeNodeId) && selectedOfficerPersonId >= 0)
+                {
+                    var matchedNode = orgTree.Nodes.FirstOrDefault(n => n.PersonId == selectedOfficerPersonId);
+                    if (matchedNode != null) activeNodeId = matchedNode.NodeId;
+                }
+
+                treeCard.Add(ArcOrgTree.Build(orgTree, T, activeNodeId, node =>
+                {
+                    selectedTreeNodeId = node.NodeId;
+                    if (courtTreeMode == 1 && node.RealmId >= 0 && node.RealmId != treeRealm.Id && onFocusRealm != null)
+                    {
+                        onFocusRealm(node.RealmId);
+                        return;
+                    }
+                    if (node.PersonId >= 0)
+                    {
+                        selectedOfficerPersonId = node.PersonId;
+                        Refresh();
+                    }
+                    else if (node.CityId >= 0)
+                    {
+                        selectedBureauCityId = node.CityId;
+                        Show(2);
+                    }
+                }, minHeight: 196f, maxHeight: 300f, compactFont: compactTreeMode));
+
+                treeCard.Add(Arc.Verdict(T(courtTreeMode == 1
+                    ? "金色主脉示宗主与核心封藩；点击藩属国卡片可跳转聚焦对应国境。"
+                    : "君主统摄三公（丞相·大司马·御史大夫），下领诸卿与边镇州府；点击树中官员节点即可在下方查阅履历。")));
+                contentHost.Add(treeCard);
+            }
+
             var grid = Arc.Grid(2);
 
             // Card 1: Officials Roster (Central + Top Local + Deceased Notable)
@@ -474,6 +547,39 @@ namespace EmpireCraft.UI
             var grid = Arc.Grid(2);
             var selected = filtered.FirstOrDefault(b => b.CityId == selectedBureauCityId) ?? filtered.FirstOrDefault();
 
+            // Full-Width Visual Local Administration Tree (中央朝廷 -> 民州/军府 -> 三槽僚属)
+            Realm bureauRealm = focusRealm ?? (selected != null && selected.RealmId >= 0 && selected.RealmId < w.Realms.Count ? w.Realms[selected.RealmId] : null);
+            if (bureauRealm != null && bureauRealm.Alive)
+            {
+                var bTree = AW3OrgTreeLayout.BuildLocalBureausTree(
+                    w, bureauRealm, bureauFilter, selected != null ? selected.CityId : -1,
+                    nodeWidth: compactTreeMode ? 98f : 108f,
+                    nodeHeight: compactTreeMode ? 52f : 58f,
+                    gapX: compactTreeMode ? 6f : 7f,
+                    gapY: compactTreeMode ? 20f : 24f);
+                var bTreeCard = Arc.InfoCard(
+                    T($"{bureauRealm.Name} · 地方官署三级管辖树"),
+                    "place_city",
+                    Arc.Badge(T($"民州 {civCount} · 军府 {milCount}"), "c"));
+                bTreeCard.Add(Arc.Legend(
+                    ((Color)MeterGold, T("中央统辖与当前展开州府")),
+                    ((Color)MeterCyan, T("内地民州（民政仓廪）")),
+                    ((Color)MeterRed, T("边镇军府（专司防务）"))));
+                string selBureauNode = selected != null ? "bureau_" + selected.CityId : "";
+                bTreeCard.Add(ArcOrgTree.Build(bTree, T, selBureauNode, node =>
+                {
+                    if (node.NodeId.StartsWith("slot_", StringComparison.Ordinal) && node.PersonId >= 0 && onOpenPerson != null)
+                        onOpenPerson(node.PersonId);
+                    else if (node.CityId >= 0)
+                    {
+                        selectedBureauCityId = node.CityId;
+                        Refresh();
+                    }
+                }, minHeight: 196f, maxHeight: 300f, compactFont: compactTreeMode));
+                bTreeCard.Add(Arc.Verdict(T("点击树中任一民州或军府可展开其三槽属官分支；点击属官节点可直达其宗族人物卡。")));
+                contentHost.Add(bTreeCard);
+            }
+
             // Card 1: Bureau List
             var listCard = Arc.InfoCard(T("民州与军府名录"), "place_city", Arc.Badge(filtered.Count + T(" 处"), "c"));
             var bl = Arc.ListBlock();
@@ -569,6 +675,34 @@ namespace EmpireCraft.UI
                 (T("妃席上限"), cap + T(" 席"), null, false),
                 (T("后宫育嗣"), totalChildren + T(" 人"), totalChildren > 0 ? "g" : "m", false)));
 
+            // Full-Width Visual Imperial/Royal Harem & Legitimate/Consort Offspring Tree!
+            Realm haremRealm = focusRealm ?? (activeSeats.Count > 0 && activeSeats[0].RealmId >= 0 && activeSeats[0].RealmId < w.Realms.Count ? w.Realms[activeSeats[0].RealmId] : null);
+            if (haremRealm != null && haremRealm.Alive)
+            {
+                var hTree = AW3OrgTreeLayout.BuildHaremTree(
+                    w, haremRealm,
+                    nodeWidth: compactTreeMode ? 98f : 108f,
+                    nodeHeight: compactTreeMode ? 52f : 58f,
+                    gapX: compactTreeMode ? 6f : 7f,
+                    gapY: compactTreeMode ? 20f : 24f);
+                var hTreeCard = Arc.InfoCard(
+                    T($"{haremRealm.Name} · 中宫后宫与嫡庶世系树"),
+                    "TabDynasty",
+                    Arc.Badge(T($"{hTree.MaxDepth + 1}代 · {hTree.Nodes.Count}人"), "y"));
+                hTreeCard.Add(Arc.Legend(
+                    ((Color)MeterGold, T("帝王 / 中宫正室 / 嫡出子嗣")),
+                    (new Color32(196, 106, 132, 255), T("固定妃席（德/丽/庄/贤等妃）")),
+                    ((Color)MeterCyan, T("庶出皇子与公主"))));
+                hTreeCard.Add(ArcOrgTree.Build(hTree, T, selectedTreeNodeId, node =>
+                {
+                    selectedTreeNodeId = node.NodeId;
+                    if (node.PersonId >= 0 && onOpenPerson != null) onOpenPerson(node.PersonId);
+                    else Refresh();
+                }, minHeight: 196f, maxHeight: 300f, compactFont: compactTreeMode));
+                hTreeCard.Add(Arc.Verdict(T("金色主脉标示中宫皇后与嫡出正统子嗣，旁支列固定妃席与庶出宗室；点击节点查阅人物宗族。")));
+                contentHost.Add(hTreeCard);
+            }
+
             var grid = Arc.Grid(2);
 
             // Card 1: Active Principal Wife & Fixed Imperial/Royal Consort Seats
@@ -651,6 +785,17 @@ namespace EmpireCraft.UI
                 m[0].style.marginRight = 6;
             }
             return m;
+        }
+
+        static Realm ResolveTreeRealm(EmpireWorld w, Realm focusRealm, List<AW3OfficialCareerRecord> seated)
+        {
+            if (focusRealm != null && focusRealm.Alive) return focusRealm;
+            if (seated != null && seated.Count > 0)
+            {
+                int rid = seated[0].RealmId;
+                if (rid >= 0 && rid < w.Realms.Count && w.Realms[rid].Alive) return w.Realms[rid];
+            }
+            return w.LiveRealms.FirstOrDefault(r => r != null && r.Alive);
         }
 
         static Color SchoolColor(string schoolId)

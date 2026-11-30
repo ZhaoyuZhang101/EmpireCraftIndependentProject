@@ -1881,6 +1881,35 @@ public static class RulesChecks
               qinHarem.Count(h => h.Kind == AW3HaremKind.Consort) >= 3,
             $"Imperial harem maintains Principal Wife (皇后) + fixed consorts (count={qinHarem.Count(h => h.Kind == AW3HaremKind.Consort)})");
 
+        // 3b. Visual Political Structure Trees (Central Court, Local Bureaus, Harem, Vassal Hierarchy) — multi-tier & strict zero-overlap!
+        bool OrgTreeNoOverlap(AW3OrgTreeModel tm)
+        {
+            for (int i = 0; i < tm.Nodes.Count; i++)
+            {
+                var a = tm.Nodes[i];
+                for (int j = i + 1; j < tm.Nodes.Count; j++)
+                {
+                    var b = tm.Nodes[j];
+                    if (a.X < b.X + b.Width - 0.5f && a.X + a.Width > b.X + 0.5f &&
+                        a.Y < b.Y + b.Height - 0.5f && a.Y + a.Height > b.Y + 0.5f)
+                        return false;
+                }
+            }
+            return true;
+        }
+        var tCourt = AW3OrgTreeLayout.BuildCentralCourtTree(w1, w1.Realms[0]);
+        var tBureau = AW3OrgTreeLayout.BuildLocalBureausTree(w1, w1.Realms[0], 0, qinBureaus[0].CityId);
+        var tHarem = AW3OrgTreeLayout.BuildHaremTree(w1, w1.Realms[0]);
+        var tVassal = AW3OrgTreeLayout.BuildVassalHierarchyTree(w1, w1.Realms[0]);
+        Check(tCourt.MaxDepth >= 2 && tCourt.Nodes.Count >= 7 && tCourt.Edges.Count == tCourt.Nodes.Count - 1 && OrgTreeNoOverlap(tCourt),
+            $"CentralCourt org tree renders 3 tiers ({tCourt.Nodes.Count} nodes) with zero overlap");
+        Check(tBureau.MaxDepth >= 2 && tBureau.Nodes.Count >= 6 && tBureau.Edges.Count == tBureau.Nodes.Count - 1 && OrgTreeNoOverlap(tBureau),
+            $"LocalBureaus org tree renders 3 tiers (Central -> Bureaus -> 3 Slots, {tBureau.Nodes.Count} nodes) with zero overlap");
+        Check(tHarem.MaxDepth >= 1 && tHarem.Nodes.Count >= 4 && tHarem.Edges.Count == tHarem.Nodes.Count - 1 && OrgTreeNoOverlap(tHarem),
+            $"ImperialHarem org tree renders Ruler -> Empress/Consorts -> Offspring ({tHarem.Nodes.Count} nodes) with zero overlap");
+        Check(tVassal.MaxDepth >= 1 && tVassal.Nodes.Count >= 2 && tVassal.Edges.Count == tVassal.Nodes.Count - 1 && OrgTreeNoOverlap(tVassal),
+            $"VassalHierarchy org tree renders polity/provincial tree ({tVassal.Nodes.Count} nodes) with zero overlap");
+
         // 4. Deceased official permanent career history preservation!
         var topOfficial = qinOfficials.First(o => !string.IsNullOrEmpty(o.CurrentOfficeId) && o.History.Count > 0);
         int deadOffId = topOfficial.PersonId;
