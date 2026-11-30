@@ -86,6 +86,8 @@ namespace Orbis.Flat
 
         void SetRole(Resident person, TownGuardRole role)
         {
+            if (IsNight && (role == TownGuardRole.Infantry || person.GuardRole == TownGuardRole.Infantry))
+                nightWatchFilled = true;
             LeaveBreach(person);
             if (!person.OnWallWalk) ReleaseWallPost(person);
             person.OrderedWallSection = -1;

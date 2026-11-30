@@ -25,6 +25,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
         _HanLook ("Skin, beard, tunic, straw hat", Vector) = (2,0,6,1)
         [PerRendererData] _HanFooting ("Geographic footing", Vector) = (0,0,0,0)
         [PerRendererData] _HanMapNorth ("Atlas north at the footing", Vector) = (0,0,0,0)
+        [PerRendererData] _HanNightWatch ("Raised watch torch", Float) = 0
     }
     SubShader
     {
@@ -32,6 +33,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
         CGINCLUDE
         #include "UnityCG.cginc"
         #include "../TownModelLighting.cginc"
+        #include "../TownWatchLighting.cginc"
         #ifdef UNITY_PASS_FORWARDBASE
             #include "AutoLight.cginc"
         #endif
@@ -52,6 +54,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             nointerpolation half3 worldKey : TEXCOORD7;
             #ifdef UNITY_PASS_FORWARDBASE
                 SHADOW_COORDS(8)
+                float3 worldPosition : TEXCOORD9;
             #endif
         };
 
@@ -104,6 +107,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
                 o.pos.z = behind.z / behind.w * o.pos.w;
             }
             #ifdef UNITY_PASS_FORWARDBASE
+                o.worldPosition = worldPosition;
                 TRANSFER_SHADOW(o);
             #endif
             return o;
@@ -174,7 +178,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             // contain painted lighting and would count the sun and shadows twice.
             float4 pigment = palette(row, 2);
             half3 albedo = GammaToLinearSpace(pigment.rgb);
-            half3 colour = albedo * (indirect + direct * shadow);
+            half3 colour = albedo * (indirect + direct * shadow + TownWatchDiffuse(i.worldPosition, n.xyz));
             if (pigment.a > .5 && lightCosine > 0)
             {
                 float3 halfway = i.worldKey + normalize(i.pixelAndEye.yzw);

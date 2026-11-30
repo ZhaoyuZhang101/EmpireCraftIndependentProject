@@ -35,6 +35,7 @@ Shader "ORBIS/CivilizationDemo/TownArchitecture"
             #include "TownLodDither.cginc"
             #include "AutoLight.cginc"
             #include "TownModelLighting.cginc"
+            #include "TownWatchLighting.cginc"
 
             UNITY_INSTANCING_BUFFER_START(Town)
                 UNITY_DEFINE_INSTANCED_PROP(float, _BuildProgress)
@@ -59,6 +60,8 @@ Shader "ORBIS/CivilizationDemo/TownArchitecture"
                 float reveal : TEXCOORD2;
                 SHADOW_COORDS(3)
                 half modelFraction : TEXCOORD4;
+                float3 world : TEXCOORD5;
+                half3 normal : TEXCOORD6;
             };
             v2f vert(appdata v)
             {
@@ -68,6 +71,8 @@ Shader "ORBIS/CivilizationDemo/TownArchitecture"
                 float3 worldKey, worldUp;
                 FlatModelLight light = TownModelLight(UNITY_ACCESS_INSTANCED_PROP(Town,_RoofRadial).xyz, worldKey, worldUp);
                 half3 n = UnityObjectToWorldNormal(v.normal);
+                o.world = mul(unity_ObjectToWorld, v.vertex).xyz;
+                o.normal = n;
                 o.albedo = GammaToLinearSpace(v.color.rgb);
                 FlatModelDiffuseParts(light, dot(n,worldUp), dot(n,worldKey), o.indirect, o.direct);
                 o.reveal = UNITY_ACCESS_INSTANCED_PROP(Town, _BuildProgress) - v.buildHeight.x;
@@ -79,7 +84,7 @@ Shader "ORBIS/CivilizationDemo/TownArchitecture"
             {
                 clip(i.reveal);
                 if (i.modelFraction < 1) clip(i.modelFraction - TownLodThreshold(i.pos.xy));
-                half3 light = i.indirect + i.direct * SHADOW_ATTENUATION(i);
+                half3 light = i.indirect + i.direct * SHADOW_ATTENUATION(i) + TownWatchDiffuse(i.world, normalize(i.normal));
                 return half4(i.albedo * light, 1);
             }
             ENDCG

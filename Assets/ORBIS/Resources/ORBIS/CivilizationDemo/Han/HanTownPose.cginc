@@ -2,6 +2,7 @@
 #define ORBIS_HAN_TOWN_POSE
 sampler2D _HanAtlas;
 float4 _HanAtlas_TexelSize;
+float4x4 _HanWatchUpper, _HanWatchFore, _HanWatchHand;
 UNITY_INSTANCING_BUFFER_START(HanPeople)
     UNITY_DEFINE_INSTANCED_PROP(float4, _HanPose)
     UNITY_DEFINE_INSTANCED_PROP(float4, _HanImpact)
@@ -10,6 +11,7 @@ UNITY_INSTANCING_BUFFER_START(HanPeople)
     UNITY_DEFINE_INSTANCED_PROP(float4, _HanLook)
     UNITY_DEFINE_INSTANCED_PROP(float4, _HanFooting)
     UNITY_DEFINE_INSTANCED_PROP(float4, _HanMapNorth)
+    UNITY_DEFINE_INSTANCED_PROP(float, _HanNightWatch)
 UNITY_INSTANCING_BUFFER_END(HanPeople)
 
 struct HanVertex
@@ -75,9 +77,18 @@ void applyPose(inout HanVertex v, float4 pose)
 {
     float4 x, y, z;
     float4 impact = UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanImpact);
-    float3 channels = impactChannels(v.part.x, impact);
-    sampleImpact(channels, pose.y, x, y, z);
-    UNITY_BRANCH if (pose.x != pose.y)
+    float handle = v.part.x;
+    bool holdingTorch = UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanNightWatch) > .5;
+    // Staff equipment has its own handle. The watch swaps it for the torch in the raised fist.
+    if (holdingTorch && handle == 302) v.part.w = -1;
+    float3 channels = impactChannels(handle, impact);
+    UNITY_BRANCH if (holdingTorch && handle >= 28 && handle <= 32)
+    {
+        float4x4 arm = handle < 30 ? _HanWatchUpper : (handle < 32 ? _HanWatchFore : _HanWatchHand);
+        x = arm[0]; y = arm[1]; z = arm[2];
+    }
+    else sampleImpact(channels, holdingTorch ? 0 : pose.y, x, y, z);
+    UNITY_BRANCH if (!holdingTorch && pose.x != pose.y)
     {
         float4 previousX, previousY, previousZ;
         sampleImpact(channels, pose.x, previousX, previousY, previousZ);
@@ -107,7 +118,6 @@ void applyPose(inout HanVertex v, float4 pose)
     {
         // Keep the animated boots on their original footing as the source
         // shudder shifts the upper body, shield and weapon along the impact.
-        float handle = v.part.x;
         float weight = handle >= 18 ? 1 : 0;
         if (handle < 18 && fmod(handle, 9) < 7)
         {
@@ -126,6 +136,7 @@ void applyPose(inout HanVertex v, float4 pose)
 }
 float visiblePart(float pattern, float hat)
 {
+    if (pattern < 0) return -1;
     // The street LOD's delivery basket shares the hand rig and its own visibility bit.
     if (pattern == 19) return hat - 1.5;
     return pattern == 4 ? (hat >= 2 ? hat - 2 : hat) - .5 : 1;
