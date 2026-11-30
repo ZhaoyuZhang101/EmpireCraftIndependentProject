@@ -120,13 +120,15 @@ namespace Orbis.Flat
 
         void SyncAW3Visibility()
         {
+            if (aw3LabelLayer == null) return;
             var layer = (MapLayer)layerField.index;
             if (layer != MapLayer.Nations) aw3ReturnLayer = layer;
-            if (layer == MapLayer.Nations && aw3MapLabelsEnabled) aw3Projection.Resume();
+            bool visible = layer == MapLayer.Nations && (!map || !map.InSettlementDetail);
+            if (visible && aw3MapLabelsEnabled) aw3Projection.Resume();
             else aw3Projection.Pause();
             // Resolve pooled labels immediately, including while terrain textures are changing.
             UpdateAW3MapLabels();
-            if (layer == MapLayer.Nations) aw3HoverUpdate.Resume();
+            if (visible) aw3HoverUpdate.Resume();
             else { aw3HoverUpdate.Pause(); aw3HoverTip.Hide(); }
         }
 
@@ -134,7 +136,7 @@ namespace Orbis.Flat
         {
             var w = CoreHere();
             if (w != null && !Busy && pointerOnTerrain && !dragging && !screenshotMode &&
-                navigation && map && map.VisibleLayer == MapLayer.Nations && toolField.index == 0 &&
+                navigation && map && map.ShowsPoliticalTerrain && toolField.index == 0 &&
                 corePower == CorePower.None && root.panel?.Pick(editPointer) == viewport)
             {
                 int tile = navigation.Pick(ScreenPoint(editPointer));
@@ -378,7 +380,7 @@ namespace Orbis.Flat
             bool visible = w != null && !Busy && !screenshotMode && aw3MapLabelsEnabled &&
                            layerField.index == (int)MapLayer.Nations &&
                            navigation != null && viewCamera != null && map != null &&
-                           map.VisibleLayer == MapLayer.Nations;
+                           map.ShowsPoliticalTerrain;
 
             if (!visible)
             {

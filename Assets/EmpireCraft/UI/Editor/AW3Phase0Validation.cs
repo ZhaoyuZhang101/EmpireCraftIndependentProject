@@ -206,6 +206,29 @@ namespace EmpireCraft.EditorTools
                             $"Local surface CityDistricts renders FZbeiwei city labels (visible={app.Aw3VisibleCityLabels})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "04_local_surface_cities_beiwei.png"));
 
+                        var town = UnityEngine.Object.FindFirstObjectByType<TownCivilizationDemo>();
+                        var site = town?.GetType().GetProperty("DemonstrationSite", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(town);
+                        if (site == null) throw new InvalidOperationException("No actual settlement to enter");
+                        var point = (PlanetLocation)site.GetType().GetField("Location").GetValue(site);
+                        nav.BeginTownView(point, 1450, app.CalendarDay);
+                        stage = 12; waitFrames = 18;
+                        break;
+                    }
+
+                    case 12:
+                    {
+                        if (--waitFrames > 0) return;
+                        Call(app, "UpdateAW3MapLabels");
+                        Call(app, "UpdateAW3Hover");
+                        var surface = nav.SurfaceMaterial;
+                        Check(nav.IsFlat && nav.TownViewActive && map.VisibleLayer == MapLayer.Nations &&
+                            surface.GetFloat("_Natural") == 1 && surface.GetFloat("_Political") == 0,
+                            "Detailed settlement draws natural ground while retaining the civilization layer");
+                        Check(app.Aw3MapLabelsEnabled && app.Aw3VisibleCountryLabels == 0 && app.Aw3VisibleCityLabels == 0 &&
+                            Get<VisualElement>(app, "hud").Q("ecTerritoryHover").ClassListContains("ec-hidden"),
+                            "Detailed settlement hides Beiwei lettering and territory tooltip");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "07_city_natural_ground.png"));
+
                         // Switch to 3D Globe on Standard mode facing the suzerain hemisphere to verify multi-nation projection + back-face culling
                         app.SetAW3PoliticalMode(AW3PoliticalMapMode.Standard);
                         FaceCapitalOnGlobe(app, nav, core);
@@ -217,7 +240,8 @@ namespace EmpireCraft.EditorTools
                     {
                         if (--waitFrames > 0) return;
                         Call(app, "UpdateAW3MapLabels");
-                        Check(nav.IsGlobe && app.Aw3VisibleCountryLabels >= 2 && app.Aw3VisibleCountryLabels < 15,
+                        Check(nav.IsGlobe && nav.SurfaceMaterial.GetFloat("_Political") == 1 &&
+                            app.Aw3VisibleCountryLabels >= 2 && app.Aw3VisibleCountryLabels < 15,
                             $"3D Globe projects FZbeiwei labels with back-face culling (visible={app.Aw3VisibleCountryLabels})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "05_globe_beiwei_labels.png"));
                         var hud = Get<VisualElement>(app, "hud");

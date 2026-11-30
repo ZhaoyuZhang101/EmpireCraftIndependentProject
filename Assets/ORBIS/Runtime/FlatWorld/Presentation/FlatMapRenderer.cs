@@ -343,12 +343,30 @@ namespace Orbis.Flat
         }
         void ConfigureLayer()
         {
-            Material.SetFloat("_Natural",VisibleLayer==MapLayer.Natural?1:0);Material.SetFloat("_Political",VisibleLayer==MapLayer.Nations?1:0);
+            BindTerrainPalette();
             Material.SetFloat("_DrawHeight",VisibleLayer==MapLayer.Height?1:0);
             Material.SetFloat("_RiverMap",VisibleLayer==MapLayer.Rivers?1:0);
             Material.SetFloat("_WaterView",VisibleLayer==MapLayer.Natural||VisibleLayer==MapLayer.Nations||VisibleLayer==MapLayer.Water?1:0);
             double period=World.Day/30,whole=Math.Floor(period);int month=(int)((whole%12+12)%12);
             UpdateClimateLayers(World.Day,month,(float)(period-whole),Material);
+        }
+
+        internal bool InSettlementDetail { get; private set; }
+        internal bool ShowsPoliticalTerrain => VisibleLayer == MapLayer.Nations && !InSettlementDetail;
+
+        internal bool SetSettlementDetail(bool active)
+        {
+            if (InSettlementDetail == active) return false;
+            InSettlementDetail = active;
+            BindTerrainPalette();
+            return true;
+        }
+
+        void BindTerrainPalette()
+        {
+            bool natural = VisibleLayer == MapLayer.Natural || VisibleLayer == MapLayer.Nations && InSettlementDetail;
+            Material.SetFloat("_Natural", natural ? 1 : 0);
+            Material.SetFloat("_Political", ShowsPoliticalTerrain ? 1 : 0);
         }
         public void Flush(bool force=false)
         {
