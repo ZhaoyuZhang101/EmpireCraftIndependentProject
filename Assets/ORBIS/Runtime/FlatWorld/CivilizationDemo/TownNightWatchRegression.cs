@@ -65,7 +65,24 @@ namespace Orbis.Flat
                 Require(town.ClosedGateMask == 1 && paths.BoundTownCount == 0, "An offscreen settlement failed its dawn schedule.");
             }
             finally { UnityEngine.Object.DestroyImmediate(root); }
-            Debug.Log("PASS town night gate schedule | occupied entry, moving gate topology, saves, manual orders, alert and offscreen dawn");
+            CheckSkippedDaylight();
+            Debug.Log("PASS town night gate schedule | occupied entry, moving topology, saves, manual orders, alert, offscreen dawn and skipped daylight");
+        }
+
+        static void CheckSkippedDaylight()
+        {
+            var map = new WorldData(64, 32, "night gate clock", TerrainPreset.Continents);
+            var site = new TownSite(0, 0, "夜间城防", "城邦", false, 1, default);
+            var town = new TownSettlement(site.Name, Vector2.zero, true);
+            town.BindWorksite(map, site, -1, 0);
+            town.StartFortifications();
+            town.AdvanceFortifications(TownFortifications.TotalWork);
+            town.Tick(0, 41 + 22d / 24, -.5f);
+            Require(town.SetGateClosed(0, false), "Could not manually reopen the first night gate.");
+            town.Tick(0, 42 + 4d / 24, -.5f);
+            Require(!town.GateClosed(0), "A local midnight erased the manual order in the same night.");
+            town.Tick(0, 42 + 22d / 24, -.5f);
+            Require(town.GateClosed(0), "A skipped local dawn carried a manual opening into the next night.");
         }
 
         static void Require(bool ok, string message)
