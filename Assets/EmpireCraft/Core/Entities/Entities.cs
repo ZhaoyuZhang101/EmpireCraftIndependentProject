@@ -310,18 +310,16 @@ namespace EmpireCraft.Core
             Clan=clan;
             if(Throne!=null&&Throne.Alive&&Throne.Ruler==this)Throne.RulingClan=clan;
         }
-        // Persons on record are not fought over on a map: they are hale, carry no spoils, and nobody follows them with a camera.
-        public int GetHealth()=>100;
+        byte health=100, nutrition=100;
+        public int GetHealth()=>health;
         public int GetMaxHealth()=>100;
-        // Health as the ported code reads and writes it: persons on record are always hale (see GetHealth).
-        public int Health{get{return 100;}set{}}
-        public void SetHealth(int health){}
-        // Persons on record do no work on a map, carry no soldier's duty as units, are never hungry and have no passing statuses.
+        public int Health{get=>health;set=>health=(byte)System.Math.Max(0,System.Math.Min(GetMaxHealth(),value));}
+        public void SetHealth(int value)=>Health=value;
         public void EndJob(){}
         public void StopBeingWarrior(){}
         public bool HasStatus(string status)=>false;
         public void FinishStatusEffect(string status){}
-        public int Nutrition{get{return 100;}set{}}
+        public int Nutrition{get=>nutrition;set=>nutrition=(byte)System.Math.Max(0,System.Math.Min(GetMaxNutrition(),value));}
         public int GetMaxNutrition()=>100;
         public int Loot;
         public bool IsFavorite()=>false;

@@ -78,6 +78,7 @@ namespace EmpireCraft.Core
         public string SchoolId = "";
         public int FromCityId = -1;
         public string FromCityName = "";
+        public long FromAcademyId = -1;
         public int ToCityId = -1;
         public string ToCityName = "";
         public long TargetAcademyId = -1;
@@ -89,10 +90,12 @@ namespace EmpireCraft.Core
         public float Distance;
         public bool Active = true;
 
-        public float ProgressAt(int currentMonth)
+        public float ProgressAt(int currentMonth) => ProgressAt((double)currentMonth);
+
+        public float ProgressAt(double currentMonth)
         {
             int span = Math.Max(1, ArrivalMonth - DepartureMonth);
-            float t = (currentMonth - DepartureMonth) / (float)span;
+            float t = (float)((currentMonth - DepartureMonth) / span);
             return t < 0f ? 0f : (t > 1f ? 1f : t);
         }
     }

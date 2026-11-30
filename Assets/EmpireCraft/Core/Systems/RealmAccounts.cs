@@ -192,6 +192,7 @@ namespace EmpireCraft.Core
                 using (FrameProfiler.Measure("empire.accounts.year")) RealmAccounts.Year(w);
             // The systems brought over from the mod, in their fixed order (see PortedSystems).
             PortedSystems.Month(w);
+            PersonalVitals.Month(w);
             ChronicleTracker.TickMonth(w);
         }
     }
@@ -218,6 +219,7 @@ namespace EmpireCraft.Core
         }
 
         public int MonthsBehind(double day) => Math.Max(0, (int)Math.Floor((day - _originDay) / DaysPerMonth) - World.Month);
+        public double MapMonth(double day) => Math.Max(World.Month, Math.Min(World.Month + 1d, (day - _originDay) / DaysPerMonth));
 
         public int Frame(double day)
         {

@@ -371,7 +371,7 @@ namespace EmpireCraft.Core
                 else
                 {
                     // Tribute mode Stage 2: 国试
-                    int natCap = Math.Max(2, Math.Min(stage1Pass.Count, Math.Max(3, realm.Cities.Count + 1)));
+                    int natCap = Math.Min(stage1Pass.Count, Math.Max(3, realm.Cities.Count + 1));
                     for (int i = 0; i < natCap; i++)
                     {
                         var c = stage1Pass[i].cand;

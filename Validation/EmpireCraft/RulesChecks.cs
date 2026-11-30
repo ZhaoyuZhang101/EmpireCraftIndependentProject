@@ -1764,6 +1764,26 @@ public static partial class RulesChecks
 
         var baseMap = FlatGenerator.Generate(128, 64, "AW3-PHASE1B", TerrainPreset.Continents, default);
 
+        // A city of mostly minors can have just one eligible candidate for the tribute exam.
+        {
+            var w = new EmpireWorld(baseMap.Clone(), 9181);
+            w.Activate();
+            var clan = WorldOps.NewClan(w, "梁");
+            var king = WorldOps.Birth(w, "成", Sex.Male, clan, null, null, null, 35);
+            int site = Enumerable.Range(0, baseMap.Count).First(w.Settleable);
+            var realm = WorldOps.FoundRealmAt(w, "梁", 0x337755, site, "梁城", king);
+            var culture = w.Cultures.NewCulture(king);
+            culture.Family = "Huaxia";
+            realm.SetCulture(culture);
+            var adult = WorldOps.Birth(w, "安", Sex.Female, clan, realm.Capital, null, null, 25);
+            for (int i = 0; i < 48; i++)
+                WorldOps.Birth(w, "童" + i, Sex.Male, clan, realm.Capital, null, null, 5);
+            AW3CourtAdapter.Year(w);
+            var exam = w.AW3.Court.ExamSessions.Single();
+            Check(exam.ApplicantCount == 1 && exam.FinalPassed == 1 && exam.TopLaureates[0].PersonId == adult.Id,
+                "a tribute exam with one eligible adult admits only its actual finalist");
+        }
+
         // 2. Non-Huaxia isolation & per-world opt-in
         {
             var nonHx = new EmpireWorld(baseMap.Clone(), 9200);
@@ -2079,9 +2099,38 @@ public static partial class RulesChecks
             $"academies organically upgrade to higher tiers (maxLevel={st.Academies.Max(a => a.Level)})");
         Check(st.Journeys.Count >= 2 && st.Journeys.All(j => j.DepartureMonth < j.ArrivalMonth && j.FromCityId != j.ToCityId),
             $"scholars travel via real multi-month dedicated transport journeys (total={st.Journeys.Count}, modes={st.Journeys.Select(j => j.TransportMode).Distinct().Count()})");
+        Check(AW3SchoolRules.TravelMonths(5, AW3TravelTransportMode.Carriage) == 2 &&
+              AW3SchoolRules.TravelMonths(90, AW3TravelTransportMode.Carriage) == 18 &&
+              st.Journeys.Any(j => j.FromAcademyId > 0 && st.Academies.Any(a => a.AcademyId == j.FromAcademyId && a.CityId == j.FromCityId)),
+            "A long-distance study tour crosses the year at its normal travel speed and departs its recorded academy");
+        var channelMap = new WorldData(64,32,"SCHOLAR-SHIPPING",TerrainPreset.Continents);
+        Array.Fill(channelMap.Water,WaterKind.DeepOcean);
+        int portA = channelMap.Index(10,15), portB = channelMap.Index(17,15);
+        channelMap.Water[portA] = channelMap.Water[portB] = WaterKind.Land;
+        var channelWorld = new EmpireWorld(channelMap,997);
+        var vessel = new AW3ScholarRoute(channelWorld,portA,portB,AW3TravelTransportMode.OceanShip);
+        vessel.Step(1);
+        Check(!vessel.Finished,"Scholar routing observes its per-frame search budget");
+        while (!vessel.Finished) vessel.Step(24);
+        var road = new AW3ScholarRoute(channelWorld,portA,portB,AW3TravelTransportMode.Carriage);
+        while (!road.Finished) road.Step(24);
+        Check(vessel.Tiles.First()==portA && vessel.Tiles.Last()==portB &&
+              vessel.Tiles.Skip(1).Take(vessel.Tiles.Length-2).All(tile=>channelMap.Water[tile]==WaterKind.DeepOcean) &&
+              road.Tiles.Length==0,"An ocean-going scholar crosses the channel and a carriage cannot drive across it");
         Check(st.Debates.Count >= 1 && st.Debates.All(d => d.AcademyId > 0 && d.BothPresentVerified && !string.IsNullOrEmpty(d.AcademyName) && d.AcademyLevel >= 1),
             $"every debate & exchange occurs strictly inside a real academy with both speakers verified physically present ({st.Debates.Count} sessions, exchanges={st.Debates.Count(d => d.IsGrandExchange)})");
         var sampleDebate = st.Debates.FirstOrDefault(d => !d.IsGrandExchange) ?? st.Debates[0];
+        int actualMonth = w1.Month;
+        var activeDebate = st.Debates.Last(d => d.AcademyId == sampleDebate.AcademyId);
+        w1.Month = activeDebate.Month;
+        Check(AW3SchoolAdapter.GetActiveAcademyDebate(w1, activeDebate.CityId, activeDebate.AcademyId) == activeDebate &&
+              AW3SchoolAdapter.GetActiveAcademyDebate(w1, -1, activeDebate.AcademyId) == null,
+            "A roof pin can open only its recorded academy and city during the debate month");
+        w1.Month++;
+        Check(AW3SchoolAdapter.GetActiveAcademyDebate(w1, activeDebate.CityId, activeDebate.AcademyId) == null &&
+              AW3SchoolAdapter.GetAcademyLatestDebate(w1, activeDebate.AcademyId) == activeDebate,
+            "An expired debate leaves the roof while its historical transcript remains available");
+        w1.Month = actualMonth;
         var sampleScript = AW3DebateDialogue.BuildScript(w1, sampleDebate);
         Check(sampleScript != null && sampleScript.Lines.Count == 7 &&
               sampleScript.Lines.Any(l => l.SpeakerSlot == 0 && !string.IsNullOrEmpty(l.SpeechText)) &&

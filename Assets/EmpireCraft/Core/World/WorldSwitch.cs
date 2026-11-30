@@ -86,6 +86,9 @@ namespace EmpireCraft.Core
             // The lookups of persons by key go with it: keys start again from 0 in each world, so a lookup left over
             // would pair a person of this world with someone of another (and give him that one's birthday and age).
             SpecificClanManager.RebuildCache();
+            // Some founders and court households are named before the first monthly tick.
+            // Those legacy calls use the host stream as well as the world's keyed draws.
+            EcRandom.Seed(next.Seed, next.Month);
         }
     }
 }

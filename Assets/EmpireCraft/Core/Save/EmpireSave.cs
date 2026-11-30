@@ -10,7 +10,7 @@ namespace EmpireCraft.Core
     // a bed fingerprint. Derived indices (tile owners, living list) are rebuilt.
     public static class EmpireSave
     {
-        public const int Version=10;
+        public const int Version=11;
         const uint Magic=0x44574345; // "ECWD"
         const int MaxEntities=4_000_000,MaxString=256;
 
@@ -27,12 +27,14 @@ namespace EmpireCraft.Core
         }
 
         // `version` below the current one writes that older layout (used to check old sections still load). Left out, it is
-        // version 10 when AW3 fusion state has data, version 9 when the world has chronicle history data, version 8 when there
+        // version 11 with personal vitals, version 10 with AW3 fusion data, version 9 with chronicle history, version 8 when there
         // is ported state to carry, otherwise version 7.
         public static byte[] Encode(EmpireWorld w,int version=-1)
         {
             using var stream=new MemoryStream();using var b=new BinaryWriter(stream,Encoding.UTF8);
-            if(version<0)version=w.AW3!=null&&w.AW3.HasData?10:(w.Chronicle!=null&&w.Chronicle.HasData?9:(w.PendingPortedState!=null||PortedSave.Applies(w)?8:7));
+            int vitalCount=0;
+            if(version<0||version>=11)foreach(var p in w.People)if(p.Health!=100||p.Nutrition!=100)vitalCount++;
+            if(version<0)version=vitalCount>0?11:(w.AW3!=null&&w.AW3.HasData?10:(w.Chronicle!=null&&w.Chronicle.HasData?9:(w.PendingPortedState!=null||PortedSave.Applies(w)?8:7)));
             if(version<1||version>Version)throw new ArgumentOutOfRangeException(nameof(version));
             b.Write(Magic);b.Write(version);
             b.Write(w.Map.Seed??"");b.Write(w.Map.Width);b.Write(w.Map.Height);b.Write(MapFingerprint(w.Map));
@@ -131,6 +133,12 @@ namespace EmpireCraft.Core
             // Version 10: AncientWarfare 3.0 fusion state (compressed JSON in-memory tables).
             byte[] aw3=w.AW3!=null?w.AW3.EncodeCompressed():Array.Empty<byte>();
             b.Write(aw3.Length);b.Write(aw3);
+            if(version>=11)
+            {
+                b.Write(vitalCount);
+                foreach(var p in w.People)
+                    if(p.Health!=100||p.Nutrition!=100){b.Write(p.Id);b.Write((byte)p.Health);b.Write((byte)p.Nutrition);}
+            }
             b.Flush();return stream.ToArray();
         }
 
@@ -288,6 +296,16 @@ namespace EmpireCraft.Core
             {
                 int aw3Len=b.ReadInt32();Check(aw3Len>=0&&aw3Len<=stream.Length-stream.Position,"Invalid AW3 fusion length");
                 if(aw3Len>0)w.AW3.DecodeCompressed(b.ReadBytes(aw3Len));
+            }
+            if(version>=11)
+            {
+                int count=Count(b),last=-1;Check(count<=people,"Too many personal vital records");
+                for(int i=0;i<count;i++)
+                {
+                    int id=Id(b,people),health=b.ReadByte(),nutrition=b.ReadByte();
+                    Check(id>last&&health<=100&&nutrition<=100,"Invalid personal vital record");
+                    w.People[id].Health=health;w.People[id].Nutrition=nutrition;last=id;
+                }
             }
             w.Diplomacy.Rebuild();
             Check(stream.Position==stream.Length,"Trailing bytes in EmpireCraft section");

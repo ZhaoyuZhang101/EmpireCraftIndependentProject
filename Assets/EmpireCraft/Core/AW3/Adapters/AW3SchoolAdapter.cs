@@ -163,6 +163,18 @@ namespace EmpireCraft.Core
             return null;
         }
 
+        // Sessions are resolved and dated by campaign month. The history windows keep
+        // their full archive. A map venue only advertises a session during that month.
+        public static AW3SchoolDebateRecord GetActiveAcademyDebate(EmpireWorld w, int cityId, long academyId)
+        {
+            if (!AW3Systems.Enabled || cityId < 0 || academyId <= 0 || w?.AW3?.Schools == null) return null;
+            var academy = FindAcademyById(w.AW3.Schools, academyId);
+            if (academy == null || academy.CityId != cityId || CityById(w, cityId)?.Alive != true) return null;
+            var debate = GetAcademyLatestDebate(w, academyId);
+            return debate != null && debate.BothPresentVerified && debate.CityId == cityId && debate.Month == w.Month
+                ? debate : null;
+        }
+
         public static List<AW3AcademyRecord> GetRealmAcademies(EmpireWorld w, int realmId)
         {
             var list = new List<AW3AcademyRecord>();
@@ -218,7 +230,8 @@ namespace EmpireCraft.Core
                 if (m.ResidenceCityId != acad.CityId) continue;
                 var p = PersonById(w, m.PersonId);
                 if (p == null || !p.Alive) continue;
-                if (m.CurrentAcademyId == academyId || string.Equals(m.SchoolId, acad.SchoolId, StringComparison.Ordinal))
+                if (m.CurrentAcademyId == academyId ||
+                    (m.CurrentAcademyId < 0 && string.Equals(m.SchoolId, acad.SchoolId, StringComparison.Ordinal)))
                     list.Add(m);
             }
             list.Sort((a, b) =>
@@ -1107,6 +1120,13 @@ namespace EmpireCraft.Core
             }
         }
 
+        public static AW3AcademyRecord GetJourneyDestinationAcademy(EmpireWorld w, AW3ScholarJourneyRecord journey)
+        {
+            if (journey == null || w?.AW3?.Schools == null) return null;
+            var academy = FindAcademyById(w.AW3.Schools, journey.TargetAcademyId);
+            return academy != null && academy.CityId == journey.ToCityId ? academy : GetCityPrimaryAcademy(w,journey.ToCityId);
+        }
+
         static void ProcessActiveJourneys(EmpireWorld w, AW3SchoolWorldState st)
         {
             if (st.Journeys == null || st.Journeys.Count == 0) return;
@@ -1119,7 +1139,8 @@ namespace EmpireCraft.Core
                 st.Memberships.TryGetValue(j.PersonId, out var mem);
                 var toCity = CityById(w, j.ToCityId);
 
-                if (person == null || !person.Alive || mem == null || !mem.Active || toCity == null || !toCity.Alive)
+                if (person == null || !person.Alive || mem == null || !mem.Active || mem.ActiveJourneyId != j.JourneyId ||
+                    toCity == null || !toCity.Alive)
                 {
                     j.Active = false;
                     if (mem != null && mem.ActiveJourneyId == j.JourneyId) mem.ActiveJourneyId = -1;
@@ -1135,8 +1156,10 @@ namespace EmpireCraft.Core
                 mem.ResidenceCityId = toCity.Id;
                 if (person.Throne == null) person.City = toCity;
 
-                var targetAcad = FindAcademyById(st, j.TargetAcademyId) ?? GetCityPrimaryAcademy(w, toCity.Id);
+                var targetAcad = GetJourneyDestinationAcademy(w,j);
                 mem.CurrentAcademyId = targetAcad != null ? targetAcad.AcademyId : -1;
+                j.TargetAcademyId = mem.CurrentAcademyId;
+                j.TargetAcademyName = targetAcad?.Name ?? toCity.Name;
 
                 // Physical arrival brings fresh active presence to the host city!
                 var led = GetOrCreateLedger(st, toCity.Id, mem.SchoolId);
@@ -1191,17 +1214,7 @@ namespace EmpireCraft.Core
             float dist = Math.Max(1f, w.Distance(fromCity.Tile, toCity.Tile));
             AW3CivCircle civ = fromCity.Realm != null ? AW3FeatureGate.ResolveRealmCivCircle(fromCity.Realm) : AW3SchoolCatalog.SchoolCivCircle(mem.SchoolId);
             var mode = SelectTransportMode(w, fromCity, toCity, mem, civ);
-            float speedPerMonth;
-            switch (mode)
-            {
-                case AW3TravelTransportMode.OceanShip: speedPerMonth = 7.5f; break;
-                case AW3TravelTransportMode.SteppeHorse: speedPerMonth = 6.5f; break;
-                case AW3TravelTransportMode.Carriage: speedPerMonth = 5.5f; break;
-                case AW3TravelTransportMode.RiverBoat: speedPerMonth = 5.0f; break;
-                case AW3TravelTransportMode.CamelCaravan: speedPerMonth = 4.5f; break;
-                default: speedPerMonth = 3.5f; break;
-            }
-            int travelMonths = Math.Max(2, Math.Min(11, 1 + (int)Math.Ceiling(dist / speedPerMonth)));
+            int travelMonths = AW3SchoolRules.TravelMonths(dist, mode);
             var rec = new AW3ScholarJourneyRecord
             {
                 JourneyId = w.AW3.TakeId(),
@@ -1210,10 +1223,11 @@ namespace EmpireCraft.Core
                 SchoolId = mem.SchoolId,
                 FromCityId = fromCity.Id,
                 FromCityName = fromCity.Name,
+                FromAcademyId = mem.CurrentAcademyId,
                 ToCityId = toCity.Id,
                 ToCityName = toCity.Name,
                 TargetAcademyId = targetAcademy != null ? targetAcademy.AcademyId : -1,
-                TargetAcademyName = targetAcademy != null ? targetAcademy.Name : (toCity.Name + "学馆"),
+                TargetAcademyName = targetAcademy?.Name ?? toCity.Name,
                 TransportMode = mode,
                 Purpose = purpose,
                 DepartureMonth = w.Month,

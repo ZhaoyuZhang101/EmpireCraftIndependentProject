@@ -47,7 +47,7 @@ public static class Program
             else
             {
                 Operations(); Skeleton(); RulesChecks.Rules(); RulesChecks.MoreRules(); RulesChecks.Generated();
-                RulesChecks.Wars(); RulesChecks.People(); RulesChecks.Grid(); RulesChecks.Beliefs();
+                RulesChecks.Wars(); RulesChecks.People(); RulesChecks.PersonalVitals(); RulesChecks.Grid(); RulesChecks.Beliefs();
                 RulesChecks.HostSwitches(); RulesChecks.FirstEntry(); RulesChecks.NewsChecks(); RulesChecks.MakingPeople();
                 RulesChecks.Alliances(); RulesChecks.Running(); RulesChecks.Empires(); RulesChecks.CultureMap();
                 RulesChecks.EmpiresArise(); RulesChecks.FullSave(); RulesChecks.RegimeVariantsCheck(); RulesChecks.NationWikiCheck();

@@ -340,6 +340,20 @@ namespace EmpireCraft.Core
             return v;
         }
 
+        public static int TravelMonths(float distance, AW3TravelTransportMode mode)
+        {
+            float speed = mode switch
+            {
+                AW3TravelTransportMode.OceanShip => 7.5f,
+                AW3TravelTransportMode.SteppeHorse => 6.5f,
+                AW3TravelTransportMode.Carriage => 5.5f,
+                AW3TravelTransportMode.RiverBoat => 5f,
+                AW3TravelTransportMode.CamelCaravan => 4.5f,
+                _ => 3.5f
+            };
+            return Math.Max(2, Math.Min(24, 1 + (int)Math.Ceiling(distance / speed)));
+        }
+
         // Ported from AW3 HistoricalSchoolRules.ScoreTravelDestination.
         public static float ScoreTravelDestination(
             int residenceCityId, int previousCityId, int lastTravelYear, int currentYear,
