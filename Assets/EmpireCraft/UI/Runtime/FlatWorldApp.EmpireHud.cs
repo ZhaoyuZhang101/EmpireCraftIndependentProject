@@ -487,28 +487,28 @@ namespace Orbis.Flat
                 new HudTool
                 {
                     Name = "文明版图", Icon = "iconNationLayer",
-                    Hint = "标准列国版图（各国原色 + 北魏楷书大字标注）。",
-                    Run = () => SetAW3PoliticalMode(EmpireCraft.Core.AW3PoliticalMapMode.Standard),
+                    Hint = "以各国颜色显示疆域，北魏大字标出国名。再点一次返回先前图层。",
+                    Run = () => ToggleAW3PoliticalMode(EmpireCraft.Core.AW3PoliticalMapMode.Standard),
                     IsOn = () => layerField.index == (int)MapLayer.Nations && aw3PoliticalMode == EmpireCraft.Core.AW3PoliticalMapMode.Standard
                 },
                 new HudTool
                 {
                     Name = "宗主双层", Icon = "TabEmpire",
                     Hint = "AW3 双层附庸图：顶层合并宗主与附庸，选中宗主可下钻查看诸侯并高亮交战敌国。",
-                    Run = () => SetAW3PoliticalMode(EmpireCraft.Core.AW3PoliticalMapMode.VassalHierarchical),
+                    Run = () => ToggleAW3PoliticalMode(EmpireCraft.Core.AW3PoliticalMapMode.VassalHierarchical),
                     IsOn = () => layerField.index == (int)MapLayer.Nations && aw3PoliticalMode == EmpireCraft.Core.AW3PoliticalMapMode.VassalHierarchical
                 },
                 new HudTool
                 {
                     Name = "城市辖区", Icon = "place_city",
                     Hint = "按城池辖区着色并绘制城界与北魏楷书城名。",
-                    Run = () => SetAW3PoliticalMode(EmpireCraft.Core.AW3PoliticalMapMode.CityDistricts),
+                    Run = () => ToggleAW3PoliticalMode(EmpireCraft.Core.AW3PoliticalMapMode.CityDistricts),
                     IsOn = () => layerField.index == (int)MapLayer.Nations && aw3PoliticalMode == EmpireCraft.Core.AW3PoliticalMapMode.CityDistricts
                 },
                 new HudTool
                 {
-                    Name = "北魏标字", Icon = "iconHistory", StayOpen = true,
-                    Hint = "开启或关闭文明版图上的 FZbeiwei 北魏楷书领土自适应大字标注。",
+                    Name = "北魏大字", Icon = "iconHistory", StayOpen = true,
+                    Hint = "在版图上常驻国名与城名。关闭后可悬停查看国名，下次启动会沿用设置。",
                     Run = ToggleAW3MapLabels,
                     IsOn = () => aw3MapLabelsEnabled
                 },

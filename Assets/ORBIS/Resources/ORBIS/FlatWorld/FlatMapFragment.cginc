@@ -4,6 +4,7 @@
    float _SmoothOwnerReady;
    float4 _SelectedPoint;
    #include "TownOrbitalLights.cginc"
+   #include "FlatTerritory.cginc"
    // Invert the local UV-to-screen differential so the marker stays the same
    // screen size on the globe, on oblique atlas copies and across the date line.
    float FlatPointInk(float2 uv)
@@ -93,11 +94,6 @@
      colour*=lerp(FlatGradientRelief(gradient,reliefLight),1,wet);
      colour=lerp(colour,FlatColor(lerp(sea,lakeColor,inland)),wet);
     }
-    if(_Political>.5)
-    {
-     float4 owner=tex2D(_OwnerTex,uv);
-     colour=lerp(colour,owner.rgb,.34*step(.001,owner.a));
-    }
     if(_RiverOverviewReady>.5 && (_RiverMap>.5 || _WaterView>.5))
     {
      float2 dx=ddx(uv),dy=ddy(uv);dx.x-=round(dx.x);dy.x-=round(dy.x);
@@ -108,7 +104,10 @@
     if(naturalView>.5)
     {
      float3 radial=FlatRadial(uv);
-     colour*=FlatDayLight(radial,uv);
+     float3 light=FlatDayLight(radial,uv);
+     colour*=light;
+     if(_Political>.5)
+      colour=FlatTerritoryTint(colour,tex2D(_OwnerTex,uv),townPreviewWater,light,1,0);
      if(_TownLightCatalog>.5 && _FlatNightLights>.001)
      {
       float facing=1;
@@ -384,8 +383,7 @@
      float2 pDx,pDy;FlatCellScreenDerivatives(cell,pDx,pDy);
      float2 edgeWidth=clamp(1.25*sqrt(pDx*pDx+pDy*pDy),.002,.24);
      float border=max(eastEdge*step(1-edgeWidth.x,f.x),northEdge*step(1-edgeWidth.y,f.y));
-     col=lerp(col,own.rgb*illumination,.34*step(.001,own.a)*(1-waterMask*.8));
-     col=lerp(col,FlatColor(float3(.87,.79,.57)),border*.70*step(.001,own.a));
+     col=FlatTerritoryTint(col,own,waterMask,illumination,terrainRelief.rgb,border);
     }
 
     if(naturalView>.5)

@@ -96,6 +96,7 @@ Shader "ORBIS/Surface"
    #include "FlatWorld/FlatLakeIce.cginc"
    #include "FlatWorld/FlatCloudCover.cginc"
    #include "FlatWorld/TownOrbitalLights.cginc"
+   #include "FlatWorld/FlatTerritory.cginc"
    #ifdef ORBIS_DIAGNOSTIC
    #include "FlatWorld/FlatCirculationOverlay.cginc"
    #endif
@@ -255,11 +256,13 @@ Shader "ORBIS/Surface"
      strength*=FlatGentleContourWeight(terrainGradient);
      col=lerp(col,FlatColor(float3(.31,.30,.24))*illumination,contour*strength*lerp(.23,.42,major));
      float2 f=frac(uv*_MapSize.xy),tileUV=(floor(uv*_MapSize.xy)+.5)*_MapSize.zw;
-     float4 adjacentE=tex2D(_FlatOwners,tileUV+float2(_MapSize.z,0)),adjacentN=tex2D(_FlatOwners,tileUV+float2(0,_MapSize.w));
-     float ew=min(.22,1/max(1,pixelsPerTile));
-     float border=max(step(.002,abs(own.a-adjacentE.a))*step(1-ew,f.x),step(.002,abs(own.a-adjacentN.a))*step(1-ew,f.y));
-     col=lerp(col,own.rgb*illumination,.34*_FlatPolitical*step(.001,own.a)*(1-water*.8));
-     col=lerp(col,FlatColor(float3(.88,.80,.60))*max(illumination,.15),border*.70*_FlatPolitical*step(.001,own.a));
+     if(_FlatPolitical>.5)
+     {
+      float4 adjacentE=tex2D(_FlatOwners,tileUV+float2(_MapSize.z,0)),adjacentN=tex2D(_FlatOwners,tileUV+float2(0,_MapSize.w));
+      float ew=min(.22,1/max(1,pixelsPerTile));
+      float border=max(step(.002,abs(own.a-adjacentE.a))*step(1-ew,f.x),step(.002,abs(own.a-adjacentN.a))*step(1-ew,f.y));
+      col=FlatTerritoryTint(col,own,water,illumination,terrainRelief.rgb,border);
+     }
      float settlement=1-step(.5,abs(floor(info.b+.5)-1));
      if(night*_Night*_FlatNightLights>.0001)
      {

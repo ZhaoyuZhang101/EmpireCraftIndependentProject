@@ -20,7 +20,7 @@ namespace EmpireCraft.EditorTools
     /// Unity 6000 D3D11 Play-mode validation & visual capture for AW3 Phase 0:
     ///   1) FZbeiwei (北魏楷书) SDF font loading + adaptive rotated country/city calligraphy labels;
     ///   2) Dual-layer hierarchical vassal political map (列国 / 宗主顶层合并附庸 + 敌国染赤 / 下钻诸侯 / 城市辖区);
-    ///   3) Smooth projection across Global Strategic Atlas, Zoomed Local Surface, and 3D Globe;
+    ///   3) Projection and visible territory ink on the globe and zoomed local surface;
     ///   4) Zero HUD legend/feed overlap & zero new Unity console errors.
     ///
     /// Command line:
@@ -61,10 +61,15 @@ namespace EmpireCraft.EditorTools
 
         static int stage, waitFrames, lastFrame = -1, failures, unityErrors;
         static double playStartedAt = -1;
+        static double wildernessCheckedAfter;
         static readonly List<string> lines = new List<string>();
         static RenderTexture uiTarget;
         static bool hookInstalled;
         static Realm suzerainRealm;
+        static Realm newIslandRealm;
+        const string LabelsPref = "EmpireCraft.Map.TerritoryNames";
+        static int originalLabelPref;
+        static bool savedLabelPref;
 
         static void OnLog(string condition, string stack, LogType type)
         {
@@ -109,26 +114,42 @@ namespace EmpireCraft.EditorTools
                 {
                     case 0:
                         SetupWorld(app, nav, core);
-                        // Open 3D Globe on Standard Nations layer with FZbeiwei calligraphy
-                        nav.GoGlobe(app.CalendarDay);
+                        originalLabelPref = PlayerPrefs.GetInt(LabelsPref, -1);
+                        savedLabelPref = true;
+                        Check(app.Aw3MapLabelsEnabled == (originalLabelPref != 0), "Startup shows territory names by default and respects a saved choice");
+                        if (!app.Aw3MapLabelsEnabled) app.ToggleAW3MapLabels();
+                        FaceCapitalOnGlobe(app, nav, core);
+                        FoundVisibleNeighbour(core, nav, cam, .32f, "岷国", 0xC94364, 180);
+                        newIslandRealm = FoundVisibleNeighbour(core, nav, cam, .67f, "越国", 0x6452C0, 1);
+                        Call(app, "ChooseLayer", MapLayer.Natural);
+                        stage = 7; waitFrames = 5;
+                        break;
+
+                    case 7:
+                        if (--waitFrames > 0 || map.VisibleLayer != MapLayer.Natural) return;
+                        Check(app.Aw3VisibleCountryLabels == 0 && app.Aw3VisibleCityLabels == 0 &&
+                              Get<VisualElement>(app, "hud").Q("ecTerritoryHover").ClassListContains("ec-hidden"),
+                            "Natural observation shows neither political names nor territory tooltip");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "00_globe_natural.png"));
                         app.SetAW3PoliticalMode(AW3PoliticalMapMode.Standard);
                         stage = 1; waitFrames = 10;
                         break;
 
                     case 1:
                     {
-                        if (--waitFrames > 0) return;
+                        if (--waitFrames > 0 || map.VisibleLayer != MapLayer.Nations || nav.UsingShaderPreview) return;
                         Call(app, "UpdateAW3MapLabels");
                         Check(BeiweiFont.Asset != null && BeiweiFont.Definition.HasValue,
                             $"FZbeiwei SDF calligraphy font loaded cleanly ('{BeiweiFont.Asset?.name}')");
                         Check(app.Aw3VisibleCountryLabels >= 4,
-                            $"Strategic Atlas renders adaptive FZbeiwei country labels (visible={app.Aw3VisibleCountryLabels})");
+                            $"Globe renders adaptive FZbeiwei country labels (visible={app.Aw3VisibleCountryLabels})");
                         var legend = Get<VisualElement>(app, "hudLegend");
                         var feed = Get<VisualElement>(app, "hud")?.Q("ecFeed");
                         if (legend != null && feed != null)
                             Check(legend.worldBound.yMax <= feed.worldBound.yMin - 4f,
                                 $"Legend with AW3 sub-mode bar stays disjoint from bottom-left feed (legendYMax={legend.worldBound.yMax:F1}, feedYMin={feed.worldBound.yMin:F1})");
-                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "01_atlas_beiwei_standard.png"));
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "01_globe_beiwei_standard.png"));
+                        CheckTerritoryPixels(app, nav, cam, core, map);
 
                         // Switch to AW3 Dual-Layer Vassal root mode (宗主顶层)
                         app.SetAW3PoliticalMode(AW3PoliticalMapMode.VassalHierarchical, -1L);
@@ -145,9 +166,13 @@ namespace EmpireCraft.EditorTools
                         var h = AW3VassalMapResolver.BuildHierarchy(core, -1L);
                         Check(suzerainRealm != null && h.CanDrill(suzerainRealm.Key) && h.GetDirectChildren(suzerainRealm.Key).Count >= 2,
                             $"Suzerain '{suzerainRealm?.Name}' folds {h.GetDirectChildren(suzerainRealm?.Key ?? -1L).Count} direct vassals at root level");
-                        Check(app.Aw3VisibleCountryLabels >= 3,
-                            $"Suzerain root layer renders unified FZbeiwei labels (visible={app.Aw3VisibleCountryLabels})");
-                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "02_atlas_vassal_suzerain.png"));
+                        var rootNames = Get<List<Label>>(app, "aw3CountryPool")
+                            .Where(label => !label.ClassListContains("ec-hidden"))
+                            .Select(label => string.Concat(label.text.Where(c => !char.IsWhiteSpace(c)))).ToList();
+                        Check(rootNames.Contains(suzerainRealm.Name) && rootNames.Any(n => n == "岷国" || n == "越国") &&
+                              !rootNames.Contains("河西藩") && !rootNames.Contains("荆南府"),
+                            "Globe labels the suzerain and an independent neighbour and folds both vassals: " + string.Join(", ", rootNames));
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "02_globe_vassal_suzerain.png"));
 
                         // Drill down into the suzerain empire to reveal direct vassals
                         app.DrillActiveVassalSuzerain();
@@ -163,7 +188,7 @@ namespace EmpireCraft.EditorTools
                             $"Drilled cleanly into suzerain '{suzerainRealm.Name}' (focusKey={app.Aw3VassalFocusKey})");
                         Check(app.Aw3VisibleCountryLabels >= 2,
                             $"Drill-down layer renders distinct labels for core & direct vassals (visible={app.Aw3VisibleCountryLabels})");
-                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "03_atlas_vassal_drilldown.png"));
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "03_globe_vassal_drilldown.png"));
 
                         // Focus local surface around suzerain capital in CityDistricts mode
                         nav.Focus(suzerainRealm.Capital.Tile, app.CalendarDay);
@@ -183,10 +208,7 @@ namespace EmpireCraft.EditorTools
 
                         // Switch to 3D Globe on Standard mode facing the suzerain hemisphere to verify multi-nation projection + back-face culling
                         app.SetAW3PoliticalMode(AW3PoliticalMapMode.Standard);
-                        nav.GoGlobe(app.CalendarDay);
-                        var capTile = suzerainRealm.Capital.Tile;
-                        nav.Recenter(PlanetCoordinateSystem.FromMapUV((capTile % core.Width + 0.5) / core.Width, (capTile / core.Width + 0.5) / core.Height), app.CalendarDay);
-                        SnapZoom(nav);
+                        FaceCapitalOnGlobe(app, nav, core);
                         stage = 5; waitFrames = 10;
                         break;
                     }
@@ -198,7 +220,77 @@ namespace EmpireCraft.EditorTools
                         Check(nav.IsGlobe && app.Aw3VisibleCountryLabels >= 2 && app.Aw3VisibleCountryLabels < 15,
                             $"3D Globe projects FZbeiwei labels with back-face culling (visible={app.Aw3VisibleCountryLabels})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "05_globe_beiwei_labels.png"));
-
+                        var hud = Get<VisualElement>(app, "hud");
+                        Click(hud.Q("ecTerritoryNames"));
+                        Check(!app.Aw3MapLabelsEnabled && app.Aw3VisibleCountryLabels == 0 && app.Aw3VisibleCityLabels == 0 &&
+                              PlayerPrefs.GetInt(LabelsPref, -1) == 0 && map.VisibleLayer == MapLayer.Nations,
+                            "Clicking the label switch hides lettering immediately and preserves territory shading");
+                        Check(HoverTerritory(app, core, nav), "A real viewport pointer over an owned tile shows its country's name");
+                        stage = 6; waitFrames = 4;
+                        break;
+                    }
+                    case 6:
+                    {
+                        if (--waitFrames > 0) return;
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "06_globe_hover.png"));
+                        Call(app, "ChooseLayer", MapLayer.Height);
+                        app.SetAW3PoliticalMode(AW3PoliticalMapMode.Standard);
+                        Click(Get<VisualElement>(app, "hud").Q("ecTerritoryStandard"));
+                        Check(Get<DropdownField>(app, "layerField").index == (int)MapLayer.Height && !app.Aw3MapLabelsEnabled,
+                            "Clicking the selected political mode restores the previous terrain layer with names still off");
+                        Click(Get<VisualElement>(app, "hud").Q("ecTerritoryNames"));
+                        Call(app, "ChooseLayer", MapLayer.Natural);
+                        stage = 8; waitFrames = 4;
+                        break;
+                    }
+                    case 8:
+                    {
+                        if (--waitFrames > 0 || map.VisibleLayer != MapLayer.Natural) return;
+                        Check(app.Aw3MapLabelsEnabled && app.Aw3VisibleCountryLabels == 0 && app.Aw3VisibleCityLabels == 0,
+                            "Returning to natural terrain hides the enabled political labels");
+                        int seat = newIslandRealm.Capital.Tile;
+                        nav.Recenter(PlanetCoordinateSystem.FromMapUV((seat % core.Width + .5) / core.Width,
+                            (seat / core.Width + .5) / core.Height), app.CalendarDay);
+                        app.SetAW3PoliticalMode(AW3PoliticalMapMode.Standard);
+                        stage = 9; waitFrames = 5;
+                        break;
+                    }
+                    case 9:
+                    {
+                        if (--waitFrames > 0 || map.VisibleLayer != MapLayer.Nations) return;
+                        Call(app, "UpdateAW3MapLabels");
+                        Check(Get<List<Label>>(app, "aw3CountryPool").Any(label => !label.ClassListContains("ec-hidden") &&
+                            string.Concat(label.text.Where(c => !char.IsWhiteSpace(c))) == newIslandRealm.Name),
+                            "A newly founded, one-tile realm can be identified on the political globe");
+                        WildernessSystem.EnsureBuilt();
+                        wildernessCheckedAfter = EditorApplication.timeSinceStartup + .55;
+                        stage = 10;
+                        break;
+                    }
+                    case 10:
+                    {
+                        if (EditorApplication.timeSinceStartup < wildernessCheckedAfter) return;
+                        int claimed = 0, matched = 0, neutral = 0, neutralClear = 0;
+                        Call(app, "SyncCoreTerritory");
+                        var territoryPixels = Get<Texture2D>(app, "coreOwners").GetPixels32();
+                        foreach (var region in WildernessSystem.Regions)
+                        foreach (int t in region.Zones)
+                        {
+                            if (core.TileCity[t] >= 0 || core.Map.Water[t] != WaterKind.Land) continue;
+                            var owner = WildernessSystem.OwnerOf(core.CellAt(t));
+                            var ink = territoryPixels[t];
+                            if (owner == null || !owner.Alive || owner.IsWild)
+                            {
+                                neutral++;
+                                if (ink.a == 0) neutralClear++;
+                                continue;
+                            }
+                            claimed++;
+                            if (ink.a != 0 && ink.r == (byte)(owner.Color >> 16) &&
+                                ink.g == (byte)(owner.Color >> 8) && ink.b == (byte)owner.Color) matched++;
+                        }
+                        Check(claimed > 0 && matched == claimed && neutralClear == neutral,
+                            $"Territory agrees with the wilderness system (claimed {matched}/{claimed}, neutral {neutralClear}/{neutral})");
                         Check(unityErrors == 0, "Zero new Unity console errors (" + unityErrors + ")");
                         Finish(outDir, failures == 0 ? 0 : 1);
                         break;
@@ -283,6 +375,177 @@ namespace EmpireCraft.EditorTools
             panel.colorClearValue = new Color(0, 0, 0, 0);
         }
 
+        static void FaceCapitalOnGlobe(FlatWorldApp app, FlatScrollNavigator nav, EmpireWorld core)
+        {
+            nav.GoGlobe(app.CalendarDay);
+            // Recenter cancels an in-flight zoom. Finish the actual globe transition first.
+            SnapZoom(nav);
+            int tile = suzerainRealm.Capital.Tile;
+            nav.Recenter(PlanetCoordinateSystem.FromMapUV((tile % core.Width + 0.5) / core.Width,
+                (tile / core.Width + 0.5) / core.Height), app.CalendarDay);
+        }
+
+        // Exercise independent states on the visible hemisphere, even when the generated
+        // neighbours closest to our capital have both become its vassals.
+        static Realm FoundVisibleNeighbour(EmpireWorld core, FlatScrollNavigator nav, Camera cam, float x, string name, uint color, int size)
+        {
+            var occupied = new List<Vector2>();
+            foreach (var realm in core.LiveRealms)
+                if (realm.Capital != null && Project(core, nav, realm.Capital.Tile, out var pos)) occupied.Add(pos);
+            Rect rect = cam.pixelRect;
+            Vector2 goal = rect.min + Vector2.Scale(rect.size, new Vector2(x, .6f));
+            int best = -1;
+            float bestScore = float.PositiveInfinity;
+            for (int tile = 0; tile < core.TileCity.Length; tile++)
+            {
+                if (core.TileCity[tile] >= 0 || !core.Settleable(tile) || !Project(core, nav, tile, out var point) || !rect.Contains(point)) continue;
+                float spacing = occupied.Min(p => Vector2.Distance(p, point)) / rect.height;
+                float score = Vector2.Distance(goal, point) / rect.height + 4f * Mathf.Max(0, .18f - spacing);
+                if (score >= bestScore) continue;
+                best = tile; bestScore = score;
+            }
+            if (best < 0) throw new InvalidOperationException("No visible land for " + name);
+            var clan = WorldOps.NewClan(core, name);
+            var ruler = WorldOps.Birth(core, name, Sex.Female, clan, null, null, null, 31);
+            var neighbour = WorldOps.FoundRealmAt(core, name, color, best, name + "京", ruler);
+            ExpandCity(core, neighbour.Capital, size);
+            return neighbour;
+        }
+
+        static bool Project(EmpireWorld core, FlatScrollNavigator nav, int tile, out Vector2 screen)
+        {
+            return nav.TryProjectLocationToScreen(PlanetCoordinateSystem.FromMapUV(
+                (tile % core.Width + .5) / core.Width, (tile / core.Width + .5) / core.Height), out screen);
+        }
+
+        // Toggle just the surveyed ownership texture for a second render of the same
+        // frame. Terrain, sun, camera, UI-free readback and the selected layer are identical.
+        static void CheckTerritoryPixels(FlatWorldApp app, FlatScrollNavigator nav, Camera cam, EmpireWorld core, FlatMapRenderer map)
+        {
+            var owners = Get<Texture2D>(app, "coreOwners");
+            var draw = Get<MeshRenderer>(nav, "terrain").sharedMaterial;
+            Check(draw.GetTexture("_OwnerTex") == owners && map.VisibleLayer == MapLayer.Nations,
+                $"Globe draws the live owners on {draw.shader.name}, political={draw.GetFloat("_Political")}");
+            var original = owners.GetPixels32();
+            Color32[] ink, control, swapped;
+            var screenPixels = new int[original.Length];
+            try
+            {
+                ink = CapturePixels(app, cam, nav, () =>
+                {
+                    // Project using the same 1440x900 target and lens used for readback.
+                    for (int tile = 0; tile < screenPixels.Length; tile++)
+                    {
+                        screenPixels[tile] = -1;
+                        if (!Project(core, nav, tile, out var pos)) continue;
+                        int x = Mathf.FloorToInt(pos.x), y = Mathf.FloorToInt(pos.y);
+                        if ((uint)x < Width && (uint)y < Height) screenPixels[tile] = y * Width + x;
+                    }
+                });
+                var testPalette = new Color32[original.Length];
+                owners.SetPixels32(testPalette);
+                owners.Apply(false);
+                control = CapturePixels(app, cam, nav);
+                for (int i = 0; i < original.Length; i++)
+                {
+                    var p = original[i];
+                    testPalette[i] = new Color32(p.b, p.g, p.r, p.a);
+                }
+                owners.SetPixels32(testPalette);
+                owners.Apply(false);
+                swapped = CapturePixels(app, cam, nav);
+            }
+            finally { owners.SetPixels32(original); owners.Apply(false); }
+
+            var deltas = new Dictionary<int, List<int>>();
+            var hueResponse = new Dictionary<int, List<int>>();
+            for (int tile = 0; tile < original.Length; tile++)
+            {
+                var owner = core.RealmAt(tile);
+                if (owner == null && core.Map.Water[tile] == WaterKind.Land && WildernessSystem.Regions.Count > 0)
+                    owner = WildernessSystem.OwnerOf(core.CellAt(tile));
+                int id = owner?.Id ?? (core.Map.Water[tile] == WaterKind.Land ? -1 : -2);
+                if (id >= 0 && core.Map.Water[tile] != WaterKind.Land) continue;
+                int pixel = screenPixels[tile];
+                if (pixel < 0) continue;
+                bool interior = true;
+                for (int d = 0; d < 4; d++)
+                {
+                    int n = core.Map.Neighbor(tile, d);
+                    if (n < 0 || original[n].a != original[tile].a) { interior = false; break; }
+                }
+                if (!interior) continue;
+                var a = ink[pixel]; var b = control[pixel];
+                int diff = Math.Max(Math.Abs(a.r - b.r), Math.Max(Math.Abs(a.g - b.g), Math.Abs(a.b - b.b)));
+                if (!deltas.TryGetValue(id, out var list)) deltas.Add(id, list = new List<int>());
+                list.Add(diff);
+                int redBlue = original[tile].r - original[tile].b;
+                if (id >= 0 && Math.Abs(redBlue) >= 40)
+                {
+                    var alt = swapped[pixel];
+                    if (!hueResponse.TryGetValue(id, out var hues)) hueResponse.Add(id, hues = new List<int>());
+                    hues.Add(Math.Sign(redBlue) * (a.r - a.b - alt.r + alt.b));
+                }
+            }
+            int legible = 0;
+            foreach (var pair in deltas)
+            {
+                pair.Value.Sort();
+                int n = pair.Value.Count, median = pair.Value[n / 2], p95 = pair.Value[(n - 1) * 95 / 100];
+                if (pair.Key >= 0 && n >= 8 && median >= 32) legible++;
+                lines.Add($"Pixel sample {(pair.Key >= 0 ? core.Realms[pair.Key].Name : pair.Key == -1 ? "unclaimed" : "water")}: n={n} median={median} p95={p95}");
+            }
+            Check(legible >= 2, $"At least two distinct realms have clearly visible interior ink (median >= 32/255, realms={legible})");
+            int paletteMatches = 0;
+            foreach (var sample in hueResponse.Values)
+            {
+                sample.Sort();
+                if (sample.Count >= 8 && sample[sample.Count / 2] >= 24) paletteMatches++;
+            }
+            Check(paletteMatches >= 2, $"Rendered hue follows the real realm palette ({paletteMatches} distinct territories)");
+            foreach (int id in new[] { -1, -2 })
+                Check(deltas.TryGetValue(id, out var list) && list.Count >= 8 && list[(list.Count - 1) * 95 / 100] <= 3,
+                    id == -1 ? "Unclaimed land keeps its terrain colour" : "Open water keeps its water colour");
+        }
+
+        static void Click(VisualElement button)
+        {
+            Vector2 p = button.worldBound.center;
+            using var down = PointerDownEvent.GetPooled(new Event { type = EventType.MouseDown, mousePosition = p, button = 0 });
+            down.target = button;
+            button.SendEvent(down);
+            using var up = PointerUpEvent.GetPooled(new Event { type = EventType.MouseUp, mousePosition = p, button = 0 });
+            up.target = button;
+            button.SendEvent(up);
+        }
+
+        static bool HoverTerritory(FlatWorldApp app, EmpireWorld core, FlatScrollNavigator nav)
+        {
+            var viewport = Get<VisualElement>(app, "viewport");
+            var ui = Get<VisualElement>(app, "root");
+            var tip = Get<VisualElement>(app, "hud").Q("ecTerritoryHover");
+            // Project tiles belonging to actual live realms. Ignore positions occluded by a window.
+            foreach (var city in core.Cities)
+            {
+                if (!city.Alive || city.Realm == null || !city.Realm.Alive) continue;
+                foreach (int tile in city.Tiles)
+                {
+                    var loc = PlanetCoordinateSystem.FromMapUV((tile % core.Width + 0.5) / core.Width,
+                        (tile / core.Width + 0.5) / core.Height);
+                    if (!nav.TryProjectLocationToScreen(loc, out Vector2 screen)) continue;
+                    var point = ui.LocalToWorld(new Vector2(screen.x / Screen.width * ui.layout.width,
+                        (1f - screen.y / Screen.height) * ui.layout.height));
+                    if (ui.panel.Pick(point) != viewport || nav.Pick(screen) != tile) continue;
+                    using var move = PointerMoveEvent.GetPooled(new Event { type = EventType.MouseMove, mousePosition = point });
+                    move.target = viewport;
+                    viewport.SendEvent(move);
+                    Call(app, "UpdateAW3Hover");
+                    return !tip.ClassListContains("ec-hidden") && tip.Q<Label>().text == city.Realm.Name;
+                }
+            }
+            return false;
+        }
+
         static void SnapZoom(FlatScrollNavigator nav)
         {
             var t = typeof(FlatScrollNavigator);
@@ -312,10 +575,11 @@ namespace EmpireCraft.EditorTools
             }
         }
 
-        static void CaptureComposite(FlatWorldApp app, Camera camera, FlatScrollNavigator nav, string path)
+        static Texture2D RenderWorld(FlatWorldApp app, Camera camera, FlatScrollNavigator nav, Action beforeRender = null)
         {
             var rt = RenderTexture.GetTemporary(Width, Height, 24, RenderTextureFormat.ARGB32);
             var previous = camera.targetTexture;
+            Rect previousRect = camera.pixelRect;
             var active = RenderTexture.active;
             try
             {
@@ -323,8 +587,32 @@ namespace EmpireCraft.EditorTools
                 nav.SetViewport(new Rect(0, 0, Width, Height));
                 nav.Tick(0, app.CalendarDay);
                 nav.SyncMaterials();
+                beforeRender?.Invoke();
                 camera.Render();
-                var world = ReadRT(rt);
+                return ReadRT(rt);
+            }
+            finally
+            {
+                camera.targetTexture = previous;
+                nav.SetViewport(previousRect);
+                RenderTexture.active = active;
+                RenderTexture.ReleaseTemporary(rt);
+            }
+        }
+
+        static Color32[] CapturePixels(FlatWorldApp app, Camera camera, FlatScrollNavigator nav, Action beforeRender = null)
+        {
+            var world = RenderWorld(app, camera, nav, beforeRender);
+            try { return world.GetPixels32(); }
+            finally { UnityEngine.Object.DestroyImmediate(world); }
+        }
+
+        static void CaptureComposite(FlatWorldApp app, Camera camera, FlatScrollNavigator nav, string path)
+        {
+            var active = RenderTexture.active;
+            var world = RenderWorld(app, camera, nav);
+            try
+            {
                 var ui = ReadRT(uiTarget);
                 var a = world.GetPixels32();
                 var b = ui.GetPixels32();
@@ -345,9 +633,7 @@ namespace EmpireCraft.EditorTools
             }
             finally
             {
-                camera.targetTexture = previous;
                 RenderTexture.active = active;
-                RenderTexture.ReleaseTemporary(rt);
             }
         }
 
@@ -371,6 +657,11 @@ namespace EmpireCraft.EditorTools
 
         static void Finish(string outDir, int code)
         {
+            if (savedLabelPref)
+            {
+                if (originalLabelPref < 0) PlayerPrefs.DeleteKey(LabelsPref);
+                else PlayerPrefs.SetInt(LabelsPref, originalLabelPref);
+            }
             EditorApplication.update -= Step;
             if (hookInstalled) { Application.logMessageReceived -= OnLog; hookInstalled = false; }
             SessionState.EraseString(Flag);

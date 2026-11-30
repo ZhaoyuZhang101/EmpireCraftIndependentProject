@@ -18,7 +18,11 @@ namespace Orbis.Flat
     {
         AW3PoliticalMapMode aw3PoliticalMode = AW3PoliticalMapMode.Standard;
         long aw3VassalFocusKey = -1L;
-        bool aw3MapLabelsEnabled = true;
+        const string Aw3LabelsPreference = "EmpireCraft.Map.TerritoryNames";
+        bool aw3MapLabelsEnabled;
+        MapLayer aw3ReturnLayer = MapLayer.Natural;
+        IVisualElementScheduledItem aw3Projection, aw3HoverUpdate;
+        MapHoverTooltip aw3HoverTip;
 
         AW3MapLabelPlan aw3LabelPlan;
         EmpireWorld aw3LabelWorld;
@@ -43,10 +47,13 @@ namespace Orbis.Flat
         void InitAW3MapOverlay()
         {
             if (hud == null) return;
+            aw3MapLabelsEnabled = PlayerPrefs.GetInt(Aw3LabelsPreference, 1) != 0;
 
             aw3LabelLayer = new VisualElement { name = "ecMapLabels", pickingMode = PickingMode.Ignore };
             aw3LabelLayer.AddToClassList("ec-aw3-labels");
             hud.Insert(0, aw3LabelLayer);
+            aw3HoverTip = new MapHoverTooltip { name = "ecTerritoryHover" };
+            hud.Insert(1, aw3HoverTip);
 
             // Compact political sub-mode controls tucked cleanly inside ecLegend (only visible on MapLayer.Nations).
             var legendScroll = hud.Q("ecLegendScroll");
@@ -55,10 +62,12 @@ namespace Orbis.Flat
                 aw3LegendBar = new VisualElement { name = "ecAw3LegendBar" };
                 aw3LegendBar.AddToClassList("ec-aw3-lbar");
                 aw3LegendBar.AddToClassList("ec-hidden");
-                aw3BtnStd = Hud.MiniButton("列国", "标准列国版图（各国原色）", () => SetAW3PoliticalMode(AW3PoliticalMapMode.Standard));
-                aw3BtnVassal = Hud.MiniButton("宗主", "AW3 双层附庸图：宗主层合并附庸，点选宗主可下钻查看诸侯", () => SetAW3PoliticalMode(AW3PoliticalMapMode.VassalHierarchical));
-                aw3BtnCity = Hud.MiniButton("城辖", "城市辖区视图：展示各城疆域边界与城名", () => SetAW3PoliticalMode(AW3PoliticalMapMode.CityDistricts));
-                aw3BtnLabels = Hud.MiniButton("标字", "开启/关闭北魏楷书领土自适应大字标注", ToggleAW3MapLabels);
+                aw3BtnStd = Hud.MiniButton("列国", "各国疆域着色，再点一次返回先前图层", () => ToggleAW3PoliticalMode(AW3PoliticalMapMode.Standard));
+                aw3BtnStd.name = "ecTerritoryStandard";
+                aw3BtnVassal = Hud.MiniButton("宗主", "查看宗主与附庸，再点一次返回先前图层", () => ToggleAW3PoliticalMode(AW3PoliticalMapMode.VassalHierarchical));
+                aw3BtnCity = Hud.MiniButton("城辖", "查看城市辖区，再点一次返回先前图层", () => ToggleAW3PoliticalMode(AW3PoliticalMapMode.CityDistricts));
+                aw3BtnLabels = Hud.MiniButton("北魏大字", "常驻国名与城名。关闭后可悬停查看国名。", ToggleAW3MapLabels);
+                aw3BtnLabels.name = "ecTerritoryNames";
                 aw3BtnDrill = Hud.MiniButton("下钻", "下钻查看当前宗主国下辖诸侯/附庸", DrillActiveVassalSuzerain);
                 aw3BtnUp = Hud.MiniButton("顶层", "返回宗主顶层视图（点海面/空白地亦可返回）", ExitAW3VassalDrill);
                 aw3BtnDrill.AddToClassList("ec-hidden");
@@ -73,7 +82,18 @@ namespace Orbis.Flat
             }
 
             // 60 Hz UI Toolkit frame-synced label projection so calligraphy glides cleanly with pan/zoom/spin.
-            aw3LabelLayer.schedule.Execute(UpdateAW3MapLabels).Every(16);
+            aw3Projection = aw3LabelLayer.schedule.Execute(UpdateAW3MapLabels).Every(16);
+            aw3HoverUpdate = hud.schedule.Execute(UpdateAW3Hover).Every(80);
+            layerField.RegisterValueChangedCallback(_ => SyncAW3Visibility());
+            SyncAW3Visibility();
+        }
+
+        void ToggleAW3PoliticalMode(AW3PoliticalMapMode mode)
+        {
+            if (layerField.index == (int)MapLayer.Nations && aw3PoliticalMode == mode)
+                ChooseLayer(aw3ReturnLayer);
+            else
+                SetAW3PoliticalMode(mode);
         }
 
         public void SetAW3PoliticalMode(AW3PoliticalMapMode mode, long focusRealmKey = -1L)
@@ -93,8 +113,40 @@ namespace Orbis.Flat
         public void ToggleAW3MapLabels()
         {
             aw3MapLabelsEnabled = !aw3MapLabelsEnabled;
+            PlayerPrefs.SetInt(Aw3LabelsPreference, aw3MapLabelsEnabled ? 1 : 0);
+            SyncAW3Visibility();
             SyncAW3LegendControls();
+        }
+
+        void SyncAW3Visibility()
+        {
+            var layer = (MapLayer)layerField.index;
+            if (layer != MapLayer.Nations) aw3ReturnLayer = layer;
+            if (layer == MapLayer.Nations && aw3MapLabelsEnabled) aw3Projection.Resume();
+            else aw3Projection.Pause();
+            // Resolve pooled labels immediately, including while terrain textures are changing.
             UpdateAW3MapLabels();
+            if (layer == MapLayer.Nations) aw3HoverUpdate.Resume();
+            else { aw3HoverUpdate.Pause(); aw3HoverTip.Hide(); }
+        }
+
+        void UpdateAW3Hover()
+        {
+            var w = CoreHere();
+            if (w != null && !Busy && pointerOnTerrain && !dragging && !screenshotMode &&
+                navigation && map && map.VisibleLayer == MapLayer.Nations && toolField.index == 0 &&
+                corePower == CorePower.None && root.panel?.Pick(editPointer) == viewport)
+            {
+                int tile = navigation.Pick(ScreenPoint(editPointer));
+                var realm = EffectiveRealmAt(w, tile);
+                if (realm != null && realm.Alive)
+                {
+                    aw3HoverTip.Show(realm.Name);
+                    aw3HoverTip.PositionAt(editPointer);
+                    return;
+                }
+            }
+            aw3HoverTip.Hide();
         }
 
         public void DrillActiveVassalSuzerain()
@@ -188,10 +240,10 @@ namespace Orbis.Flat
                 for (int t = 0; t < size; t++)
                 {
                     int c = tileCity[t];
-                    var realm = c < 0 || c >= cities.Count ? null : cities[c].Realm;
-                    pixels[t] = realm == null || !realm.Alive ? default
-                        : new Color32((byte)(realm.Color >> 16), (byte)(realm.Color >> 8), (byte)realm.Color, (byte)(realm.Id % 255 + 1));
+                    var realm = c < 0 || c >= cities.Count || !cities[c].Alive ? null : cities[c].Realm;
+                    pixels[t] = realm == null || !realm.Alive ? default : RealmInk(realm);
                 }
+                PaintClaimedWilderness(w, pixels, null);
                 return;
             }
 
@@ -275,8 +327,26 @@ namespace Orbis.Flat
             for (int t = 0; t < size; t++)
             {
                 int c = tileCity[t];
-                var realm = c < 0 || c >= cities.Count ? null : cities[c].Realm;
+                var realm = c < 0 || c >= cities.Count || !cities[c].Alive ? null : cities[c].Realm;
                 pixels[t] = realm != null && realm.Alive && realmTints.TryGetValue(realm.Id, out var tint) ? tint : default;
+            }
+            PaintClaimedWilderness(w, pixels, realmTints);
+        }
+
+        static Color32 RealmInk(Realm realm) => new Color32((byte)(realm.Color >> 16), (byte)(realm.Color >> 8),
+            (byte)realm.Color, (byte)(realm.Id % 255 + 1));
+
+        static void PaintClaimedWilderness(EmpireWorld world, Color32[] pixels, Dictionary<int, Color32> vassalTints)
+        {
+            // Visit the registered wilderness only. The city-district layer shows direct city land.
+            foreach (var region in WildernessSystem.Regions)
+            foreach (int tile in region.Zones)
+            {
+                if ((uint)tile >= pixels.Length || world.TileCity[tile] >= 0) continue;
+                var realm = ClaimedWildernessAt(world, tile);
+                if (realm == null) continue;
+                if (vassalTints == null) pixels[tile] = RealmInk(realm);
+                else if (vassalTints.TryGetValue(realm.Id, out var tint)) pixels[tile] = tint;
             }
         }
 
@@ -305,7 +375,8 @@ namespace Orbis.Flat
         {
             if (aw3LabelLayer == null) return;
             var w = CoreHere();
-            bool visible = w != null && !Busy && aw3MapLabelsEnabled &&
+            bool visible = w != null && !Busy && !screenshotMode && aw3MapLabelsEnabled &&
+                           layerField.index == (int)MapLayer.Nations &&
                            navigation != null && viewCamera != null && map != null &&
                            map.VisibleLayer == MapLayer.Nations;
 
@@ -358,7 +429,10 @@ namespace Orbis.Flat
                             Mathf.Sqrt(Mathf.Max(1f, e.AreaTiles)) * Mathf.Lerp(1.55f, 2.15f, Mathf.InverseLerp(1.0f, 6.0f, localPxPerTile)) * lengthShrink * drillScale)
                         : 0f;
                     float rawPx = localPxPerTile < 10f ? Mathf.Max(geoPx, prominencePx) : geoPx;
-                    if (rawPx < 9.5f) continue;
+                    // A newly settled polity may occupy a single subpixel tile from orbit.
+                    // Keep its name legible in open space; the area-sorted collision pass
+                    // still gives established neighbours first use of the screen.
+                    if (rawPx < 9.5f && !navigation.IsGlobe) continue;
                     float maxCountryPx = (inVassalDrill && localPxPerTile < 4f) ? 22f : 52f;
                     float fontPx = Mathf.Clamp(rawPx, 12f, maxCountryPx);
                     float boxScale = inVassalDrill ? 0.68f : 0.84f;
@@ -491,7 +565,7 @@ namespace Orbis.Flat
             screenAngleDeg = eastAngleDeg - e.AngleDeg;
             while (screenAngleDeg > 90f) screenAngleDeg -= 180f;
             while (screenAngleDeg < -90f) screenAngleDeg += 180f;
-            return localPxPerTile > 0.4f;
+            return localPxPerTile > 0.4f || (e.IsCountry && navigation.IsGlobe);
         }
 
         bool OverlapsPlaced(Rect candidate)

@@ -19,6 +19,7 @@ namespace Orbis.Flat
         int coreSelectedTile = -1;
         Texture2D coreOwners; Color32[] coreOwnerPixels;
         EmpireWorld coreOwnersWorld; int coreOwnersRevision = -1, coreOwnersYear = -1;
+        int coreWildernessVersion = -1;
         float lastCoreOwnersBuildTime = -10f;
         long coreNewsSeen; EmpireWorld coreNewsWorld;
 
@@ -58,22 +59,27 @@ namespace Orbis.Flat
             int c = w.TileCity[tile];
             if (c >= 0 && c < w.Cities.Count)
             {
-                var r = w.Cities[c].Realm;
+                var r = w.Cities[c].Alive ? w.Cities[c].Realm : null;
                 return r != null && r.Alive ? r : null;
             }
-            return SafeValue(() =>
-            {
-                var cell = w.CellAt(tile);
-                var r = cell != null && WildernessSystem.IsWild(cell) ? WildernessSystem.OwnerOf(cell) : null;
-                return r != null && r.Alive && !r.IsWild ? r : null;
-            }, null);
+            return ClaimedWildernessAt(w, tile);
+        }
+
+        static Realm ClaimedWildernessAt(EmpireWorld w, int tile)
+        {
+            if (w != EmpireWorld.Current || WildernessSystem.Regions.Count == 0 ||
+                FlatTerrainAnalysis.AreaWater(w.Map.Water[tile])) return null;
+            var cell = w.CellAt(tile);
+            var realm = WildernessSystem.IsWild(cell) ? WildernessSystem.OwnerOf(cell) : null;
+            return realm != null && realm.Alive && !realm.IsWild ? realm : null;
         }
 
         // ---------- political map (debounced during fast simulation) ----------
         void SyncCoreTerritory()
         {
+            if (!map || map.Material == null || (map.Layer != MapLayer.Nations && map.VisibleLayer != MapLayer.Nations)) return;
             var w = CoreHere();
-            if (w == null || !map || map.Material == null) return;
+            if (w == null) return;
             int size = w.Width * w.Height;
             if (coreOwners == null || coreOwners.width != w.Width || coreOwners.height != w.Height)
             {
@@ -87,12 +93,14 @@ namespace Orbis.Flat
             long activeKey = activeRealm != null && activeRealm.Alive ? activeRealm.Key : -1L;
             bool modeChanged = aw3PoliticalMode != coreOwnersMode || aw3VassalFocusKey != coreOwnersFocusKey ||
                                (aw3PoliticalMode == AW3PoliticalMapMode.VassalHierarchical && activeKey != coreOwnersActiveKey);
-            if (worldChanged || modeChanged || w.TerritoryRevision != coreOwnersRevision || w.Year != coreOwnersYear)
+            if (worldChanged || modeChanged || w.TerritoryRevision != coreOwnersRevision || w.Year != coreOwnersYear ||
+                coreWildernessVersion != WildernessSystem.Version)
             {
                 float now = Time.realtimeSinceStartup;
                 if (worldChanged || modeChanged || coreOwnersRevision < 0 || now - lastCoreOwnersBuildTime >= 0.45f)
                 {
                     coreOwnersWorld = w; coreOwnersRevision = w.TerritoryRevision; coreOwnersYear = w.Year;
+                    coreWildernessVersion = WildernessSystem.Version;
                     coreOwnersMode = aw3PoliticalMode; coreOwnersFocusKey = aw3VassalFocusKey; coreOwnersActiveKey = activeKey;
                     lastCoreOwnersBuildTime = now;
                     PaintCoreTerritoryPixels(w, coreOwnerPixels);
@@ -112,7 +120,7 @@ namespace Orbis.Flat
             coreSelectedTile = selected;
             var w = CoreHere();
             if (w == null || selected < 0 || selected >= w.TileCity.Length) return;
-            var realm = SafeValue(() => w.RealmAt(selected), null);
+            var realm = EffectiveRealmAt(w, selected);
             HandleAW3MapSelection(realm);
             if (realm != null && realm.Alive && realm != activeRealm) { activeRealm = realm; hudWindow?.Refresh(); }
         }
@@ -123,7 +131,11 @@ namespace Orbis.Flat
             var w = CoreHere();
             if (w == null || tile < 0 || tile >= w.TileCity.Length) return null;
             var city = w.CityAt(tile);
-            if (city == null || !city.Alive) return "无主之地";
+            if (city == null || !city.Alive)
+            {
+                var owner = EffectiveRealmAt(w, tile);
+                return owner != null ? owner.Name + " · " + WildernessSystem.RegionOf(w.CellAt(tile)).Name : "无主之地";
+            }
             return city.Realm != null && city.Realm.Alive ? city.Realm.Name + " · " + city.Name : city.Name;
         }
 

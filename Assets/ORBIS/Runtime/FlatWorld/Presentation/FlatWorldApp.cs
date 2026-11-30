@@ -524,16 +524,17 @@ namespace Orbis.Flat
             }
         }
         void ChooseLayer(MapLayer layer) { layerField.index=(int)layer; }
+        bool ShowWeatherClouds => cloudToggle.value && map.VisibleLayer != MapLayer.Nations;
         void BindSky(Material target,Vector3 sun)
         {
             // At the local-map endpoint the HP radial cache represents overhead
             // clouds while the globe endpoint keeps the full 3D HP ray marcher.
             // The map is below the cloud shell: show its projected translucent
             // shadow, not a gray overhead cloud sprite pasted onto the ground.
-            map.Sky.Bind(target,sun,cloudToggle.value,cloudToggle.value,true,true,true,true,true,0);
+            bool showWeather = map.VisibleLayer != MapLayer.Nations;
+            map.Sky.Bind(target,sun,ShowWeatherClouds,ShowWeatherClouds,true,true,showWeather,showWeather,true,0);
             if(globe&&globe.Snapshot!=null)OrbisNightLighting.Bind(target,globe.Snapshot.settings,sun,CalendarDay);
             target.SetFloat("_FlatNightAdaptation",navigation?Mathf.SmoothStep(0,1,navigation.Morph):1);
-            target.SetFloat("_FlatCloudShadows",cloudToggle.value?1:0);
         }
         void FocusRiver(bool confluence)
         {
@@ -864,7 +865,7 @@ namespace Orbis.Flat
             {
                 globe.Snapshot.settings.cloudQuality=Mathf.Clamp(cloudQuality.index,0,2);
                 globe.TickScroll(0,visualClock,CalendarDay,navigation.DisplaySpin,navigation.Morph,
-                    cloudToggle.value,true,true,cloudToggle.value,sun,natural);
+                    ShowWeatherClouds,true,true,ShowWeatherClouds,sun,natural);
             }
             minimap.Bind(navigation,map);
             if(!screenshotMode)minimap.Tick(viewCamera);
@@ -921,7 +922,7 @@ namespace Orbis.Flat
             wildlife.Tick(animate?dt*speed:0,CalendarDay,sun,natural,animate?realDt:0);
             if(globe)globe.Snapshot.settings.cloudQuality=Mathf.Clamp(cloudQuality.index,0,2);
             if(globe)globe.TickScroll(animate?dt:0,visualClock,CalendarDay,navigation.DisplaySpin,navigation.Morph,
-                cloudToggle.value,true,true,cloudToggle.value,sun,natural);
+                ShowWeatherClouds,true,true,ShowWeatherClouds,sun,natural);
             TickTownLayer(dt, animate, natural, sun);
             trees?.Tick(natural);
             hudAge+=dt;if(hudAge>.25f){hudAge=0;UpdateHUD();}
