@@ -22,6 +22,7 @@ namespace Orbis.Flat
         double currentDay,lockDay;bool locked,globeSpinLocked;float globeLockedSpin;Vector3 normal,east,north;Vector2 poles;int revision=-1;
         float smoothedCenterHeight;bool hasCenterHeight;
         public bool IsPointerDragging { get; set; }
+        internal bool IsZoomMoving => !atlasMode && (zoom != targetZoom || townFocusPath != null);
         PlanetLocation[] route=Array.Empty<PlanetLocation>();bool seaRoute;
         public IReadOnlyList<PlanetLocation> RoutePoints => route;
         public bool GlobeSpinLocked => globeSpinLocked;
