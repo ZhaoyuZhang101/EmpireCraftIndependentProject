@@ -341,6 +341,7 @@ namespace Orbis.Flat
             {
                 foreach (var outfit in outfits.Values) if (outfit.Mesh) Free(outfit.Mesh);
                 ReleaseGuardMeshes();
+                ReleaseWatchTorches();
                 ReleaseIdentities();
                 foreach (UnityEngine.Object item in new UnityEngine.Object[] { original, Material, poses, ramps }) Free(item);
             }

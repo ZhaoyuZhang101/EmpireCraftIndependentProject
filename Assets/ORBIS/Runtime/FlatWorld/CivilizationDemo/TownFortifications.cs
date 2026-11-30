@@ -51,6 +51,7 @@ namespace Orbis.Flat
         readonly Vector2 inner, outer;
         internal readonly float SouthLane;
         internal static TownFortifications For(bool village) => village ? rural : urban;
+        internal bool IsWithinWall(Vector2 position) => Mathf.Abs(position.x) < inner.x && Mathf.Abs(position.y) < inner.y;
         internal static int GateSection(int side) => side * SectionsPerSide + 2;
         internal static uint DoorBit(int side) => 1u << (SectionCount + side);
         static uint FoldedLeafBit(int side) => 1u << (SectionCount + Sides + side);

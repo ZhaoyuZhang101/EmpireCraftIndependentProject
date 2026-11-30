@@ -36,6 +36,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
             #include "UnityCG.cginc"
             #include "FlatSurfaceField.cginc"
             #include "FlatSkyComposite.cginc"
+            #include "../CivilizationDemo/TownWatchLighting.cginc"
             float4 _RoadShape;
             half _TownDistrict;
             struct In
@@ -50,12 +51,14 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                 float2 road : TEXCOORD0;
                 half daylight : TEXCOORD1;
                 half3 illumination : TEXCOORD2;
+                float3 world : TEXCOORD3;
             };
             Out vert(In v)
             {
                 Out o;
                 o.pos = UnityObjectToClipPos(v.vertex);
                 o.road = v.road;
+                o.world = mul(unity_ObjectToWorld, v.vertex).xyz;
                 float2 uv = OrbisFastWeatherUV(v.radial);
                 o.daylight = FlatDayWeight(v.radial);
                 o.illumination = FlatDayLight(v.radial,uv) * (1-.52h*o.daylight*
@@ -130,7 +133,14 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                     alpha = (1-smoothstep(.88,1+pixel,abs(x)))*(1-smoothstep(1.66,1.81+foot,abs(across)));
                 }
                 // The ORBIS native camera consumes linear scene radiance even in its Gamma project.
-                half3 radiance = GammaToLinearSpace(base) * i.illumination;
+                half3 light = i.illumination;
+                UNITY_BRANCH if (_TownWatchLightA.w > 0)
+                {
+                    float3 normal = normalize(cross(ddx(i.world), ddy(i.world)));
+                    normal *= dot(normal, UnityWorldSpaceViewDir(i.world)) < 0 ? -1 : 1;
+                    light += TownWatchDiffuse(i.world, normal);
+                }
+                half3 radiance = GammaToLinearSpace(base) * light;
                 return fixed4(radiance, alpha * lerp(.83h, .89h, i.daylight));
             }
             ENDCG

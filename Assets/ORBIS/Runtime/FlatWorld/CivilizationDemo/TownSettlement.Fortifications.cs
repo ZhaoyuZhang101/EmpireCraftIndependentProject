@@ -169,6 +169,15 @@ namespace Orbis.Flat
 
         internal bool SetGateClosed(int side, bool closed)
         {
+            if (!MoveGate(side, closed)) return false;
+            int bit = 1 << side;
+            nightClosedGates &= (byte)~bit;
+            nightGateOverrides = (byte)(IsNight && !closed ? nightGateOverrides | bit : nightGateOverrides & ~bit);
+            return true;
+        }
+
+        bool MoveGate(int side, bool closed)
+        {
             if (!GateBuilt(side) || GateClosed(side) == closed || closed && DoorwayOccupied(side)) return false;
             int bit = 1 << side;
             if (navigation != null)
@@ -205,6 +214,8 @@ namespace Orbis.Flat
             FortificationsStarted = started;
             FortificationWork = work;
             ClosedGateMask = closedGateMask;
+            nightClosedGates = nightGateOverrides = 0;
+            nightWatchFilled = false;
             FortificationTargetTier = started ? 1 : 0;
             FortificationUpgradeWork = 0;
             movingGates = 0; gatePositions = null; movingTiers = null;

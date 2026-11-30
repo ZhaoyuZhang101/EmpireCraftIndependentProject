@@ -47,7 +47,7 @@ namespace Orbis.Flat
                 w.Write(p.Carrying.Meat); w.Write(p.Carrying.Pelts);
                 w.Write((byte)p.GuardRole); w.Write(p.NightShift); w.Write((byte)p.PostAttempt);
             }
-            w.Write(FortificationsStarted); w.Write(FortificationWork); w.Write(ClosedGateMask);
+            w.Write(FortificationsStarted); w.Write(FortificationWork); w.Write(ManualGateMask);
             w.Write(pendingWorkSeconds); w.Write(establishedLayout);
             w.Write(LayoutPlan); w.Write((byte)FortificationTargetTier); w.Write(FortificationUpgradeWork);
             if (hasHouseholds) w.Write(hasWallOrders);

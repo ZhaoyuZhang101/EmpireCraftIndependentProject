@@ -20,7 +20,9 @@ namespace Orbis.Flat
     {
         const string Key = "Orbis.ValidateTownScale";
         const int Samples = 150;
-        static string Folder => Path.GetFullPath(SessionState.GetBool(PalaceKey, false) ? "ValidationOutput/TownPalace" : "ValidationOutput/TownScale");
+        static readonly bool nightWatchRequested = Array.IndexOf(Environment.GetCommandLineArgs(), "-townNightWatch") >= 0;
+        static string Folder => Path.GetFullPath(nightWatchRequested ? "ValidationOutput/NightWatch" :
+            SessionState.GetBool(PalaceKey, false) ? "ValidationOutput/TownPalace" : "ValidationOutput/TownScale");
         static IEnumerator checks;
         static int lastFrame = -1, renders;
         static double deadline;
@@ -112,6 +114,12 @@ namespace Orbis.Flat
             var paths = layer.ResidentNavigation;
             var nav = app.Navigation;
             Report($"{Application.unityVersion} | {SystemInfo.graphicsDeviceType} {SystemInfo.graphicsDeviceName} | {SystemInfo.processorType} | 1280x720 | Earth {app.World.Width} | {site.Name} ({site.Family})");
+            if (nightWatchRequested)
+            {
+                var watch = CheckNightWatch(app, layer, site);
+                while (watch.MoveNext()) yield return null;
+                yield break;
+            }
             if (Array.IndexOf(Environment.GetCommandLineArgs(), "-townBreach") >= 0)
             {
                 var siege = CheckBreachBattle(app, layer, site);

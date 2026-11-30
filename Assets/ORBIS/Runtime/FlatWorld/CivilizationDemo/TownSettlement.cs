@@ -175,7 +175,13 @@ namespace Orbis.Flat
             }
             var arm = InitialGuardRole(i);
             return new Resident(name, trades[i % trades.Length], 20 + (i * 7 + 11) % 28, i, Depot(i))
-                { GuardRole = arm, NightShift = arm != TownGuardRole.Civilian && i == 6 };
+            {
+                GuardRole = arm,
+                // A one-guard garrison posts that infantryman at night. Larger
+                // garrisons keep the two existing watches without adding residents.
+                NightShift = arm == TownGuardRole.Infantry && (i == 6 && !roster[1].NightShift || i == 1 &&
+                    (Site.City.Warriors() < 2 || CrewSize(Village, Site.Population) <= 6))
+            };
         }
 
         internal static int CrewSize(bool village, int population) => village ? 3 :
@@ -303,11 +309,9 @@ namespace Orbis.Flat
 
         public void Tick(float dt, double gameDay, float sunAltitude)
         {
-            GameDay = gameDay;
             UpdateWallContact(dt);
-            bool firstNight = !observedSun && sunAltitude < -.055f;
-            if (sunAltitude < -.055f) IsNight = true;
-            else if (sunAltitude > .015f) IsNight = false;
+            bool firstNight = !observedSun && sunAltitude < NightWatchStart;
+            SampleNightWatch(gameDay, sunAltitude);
             observedSun = true;
             if (dt <= 0)
             {

@@ -285,13 +285,15 @@ namespace Orbis.Flat
             working = null; workSite = null; workCity = -1; remainder = 0;
         }
 
-        void AdvanceBackground(double day)
+        void AdvanceBackground(double day, Vector3 sun)
         {
             var sites = catalog.Settlements;
             for (int i = 0; i < Math.Min(sites.Count, BackgroundBatch); i++)
             {
                 if (developmentCursor >= sites.Count) developmentCursor = 0;
-                states[sites[developmentCursor++].Key].AdvanceTo(day, paused ? 0 : rate);
+                var town = states[sites[developmentCursor++].Key];
+                town.AdvanceTo(day, paused ? 0 : rate);
+                if (town != working) town.SampleNightWatch(day, sun);
             }
         }
 
@@ -302,11 +304,15 @@ namespace Orbis.Flat
 
         void RunWork(float dt, bool advance, Vector3 sun)
         {
-            if (working == null || (!advance && !sampleWorkClock)) return;
+            if (working == null) return;
             var up = PlanetCoordinateSystem.SurfaceNormal(workSite.Location);
             float altitude = (float)(up.X * sun.x + up.Y * sun.y + up.Z * sun.z);
             double now = host.CalendarDay;
-            if (sampleWorkClock) { working.Tick(0, now, altitude); sampleWorkClock = false; }
+            if (sampleWorkClock || !advance)
+            {
+                working.Tick(0, now, altitude);
+                sampleWorkClock = false;
+            }
             if (!advance) return;
             // The calendar drives construction. Street movement has a bounded visual
             // catch-up so a fast-forward or a stalled frame cannot flood local A*.
@@ -346,6 +352,7 @@ namespace Orbis.Flat
             hud.Root.style.display = DisplayStyle.None;
             foreach (var view in views.Values) view.Root.gameObject.SetActive(false);
             roads.Hide(); sunlight.enabled = false;
+            TownWatchLighting.Clear();
             nav.SetTownZoomAvailable(false);
             nav.SetTownFootprint(default, 0);
         }
@@ -363,7 +370,7 @@ namespace Orbis.Flat
                 refreshIn = 0;
             }
             if (catalog.Refresh()) PublishCatalog();
-            AdvanceBackground(host.CalendarDay);
+            AdvanceBackground(host.CalendarDay, sun);
             paths.BeginResidentFrame(MaxResidentPaths);
             int day = (int)Math.Floor(host.CalendarDay);
             if (day != lastHabitatDay)
@@ -387,6 +394,7 @@ namespace Orbis.Flat
                 }
                 nav.SetTownZoomAvailable(false);
                 sunlight.enabled = false;
+                TownWatchLighting.Clear();
                 hud.EndPins(); hud.Detail(null, -1, false, 1, cameraView, null, false);
                 geometryLast = false; wheelSite = null; refreshIn = 0;
                 return;
@@ -436,6 +444,7 @@ namespace Orbis.Flat
             foreach (var site in visible)
             {
                 var view = views[site.Key];
+                if (view != detailed) view.Town.SampleNightWatch(host.CalendarDay, sun);
                 view.Refresh(nav, view == detailed, advancing, buildingShadows, cameraView, remainder, advancing ? dt * host.TownClockRate * rate : 0f);
                 if (names && view != detailed && nav.TryProjectLocationToScreen(site.Offset(new Vector2(0, 7)), out var point))
                     hud.Pin(true, site.Name, point, -3);
@@ -443,6 +452,7 @@ namespace Orbis.Flat
 
                 if (names && nav.PixelsPerTile >= 96f) view.PinAcademyDebates(cameraView,hud,host);
             }
+            TownWatchLighting.Bind(detailed, cameraView);
             roads.Draw(nav, center, ViewRadius(), elapsed, cameraView, hud, RegionVisible, names && detailed == null);
             roads.DrawScholars(empire, states, nav, center, ViewRadius(), host.CalendarDay, cameraView, hud, showHud);
             hud.EndPins();
@@ -529,6 +539,7 @@ namespace Orbis.Flat
         {
             if (released) return;
             released = true;
+            TownWatchLighting.Clear();
             CaptureWork();
             SetDetail(null); StopWork(); paths?.Dispose(); roads?.Dispose(); buildingShadows?.Dispose();
             foreach (var view in views.Values) view.Dispose();

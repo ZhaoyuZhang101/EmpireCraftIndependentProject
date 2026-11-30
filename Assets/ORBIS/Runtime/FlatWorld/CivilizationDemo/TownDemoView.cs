@@ -256,6 +256,8 @@ namespace Orbis.Flat
                     (uint)person.WallSlot < TownWallWalk.SlotsPerSide && (atParapet & 1 << person.WallSlot) != 0;
                 bool breach = person.BreachFighting && (uint)person.BreachPost < TownBreachApproach.Slots && (atBreach & 1 << person.BreachPost) != 0;
                 if (!breach && !contact) actor.SetMotion(running && person.Walking ? 1f : 0f, running && person.Working);
+                actor.SetNightWatchTorch(Town.IsNight && person.GuardRole == TownGuardRole.Infantry &&
+                    person.Task == TownSettlement.Activity.Guard && person.AtPost && !person.WallFighting && !person.BreachFighting);
                 var radial = GeographicUp(location);
                 actor.SetMapFooting(raised || nav.IsAtlas ? radial : Vector3.zero, nav.IsAtlas ? frameNorth : Vector3.zero);
                 if (raised && nav.TryTownSurface(location, out var ground, out var survey))

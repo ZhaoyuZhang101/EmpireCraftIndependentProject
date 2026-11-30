@@ -9,12 +9,13 @@ namespace Orbis.Flat
     public sealed partial class HanTownVillager
     {
         public TownGuardRole GuardRole { get; private set; }
-        public Bounds LocalModelBounds => HasWallPose ? body.localBounds : bodyMesh ? bodyMesh.sharedMesh.bounds : default;
+        public Bounds LocalModelBounds => HasWallPose || holdingWatchTorch ? body.localBounds : bodyMesh ? bodyMesh.sharedMesh.bounds : default;
 
         public void SetGuardRole(TownGuardRole role)
         {
             if (role == GuardRole || !bodyMesh) return;
             if ((byte)role > (byte)TownGuardRole.Artillery) role = TownGuardRole.Civilian;
+            SetNightWatchTorch(false);
             ClearWallPose();
             IdentityLease next = null;
             Mesh model = civilianMesh;
