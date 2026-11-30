@@ -247,9 +247,9 @@ namespace Orbis.Flat
         static Vector2 GridPoint(District district, int x, int z)
         {
             float north = (z - HalfZ) * Cell;
-            // The original south cottage porch and the surveyed wall enclose a narrow lane.
-            // Sample it between the two footprints so every porch remains usable behind shut gates.
-            if (district.Town.LayoutPlan == 0 && !district.Town.Village && z == HalfZ - 15)
+            // Southern cottage porches and academy parcels leave a narrow lane inside the city wall.
+            // Keep a row in that lane so both stair entrances remain connected after construction.
+            if (!district.Town.Village && z == HalfZ - 15)
                 north = district.Town.FortificationLayout.SouthLane;
             // In the original village the granary's back (5.57 m) and the north gate
             // sweep (5.84 m) leave a narrow centreline to the northeast alley.
