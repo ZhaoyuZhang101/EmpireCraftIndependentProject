@@ -193,30 +193,33 @@ namespace EmpireCraft.Core
             IReadOnlyDictionary<string, int> spawnedMasters,
             IReadOnlyDictionary<string, int> lastDescentYearBySchool,
             ISet<string> occupiedSchools,
-            int limit = MaxDescentsPerEligibleYear)
+            int limit = MaxDescentsPerEligibleYear,
+            AW3CivCircle? filterCiv = null)
         {
             var result = new List<AW3HistoricalMasterDefinition>();
             if (eligibleYear <= 0 || limit <= 0) return result;
             int cap = Math.Min(MaxDescentsPerEligibleYear, limit);
 
+            var poolSchools = filterCiv.HasValue
+                ? AW3SchoolCatalog.GetSchoolsForCiv(filterCiv.Value)
+                : AW3SchoolCatalog.Schools;
+
             var spawnedCountBySchool = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (var s in AW3SchoolCatalog.Schools) spawnedCountBySchool[s.Id] = 0;
+            for (int i = 0; i < poolSchools.Count; i++) spawnedCountBySchool[poolSchools[i].Id] = 0;
             if (spawnedMasters != null)
             {
                 foreach (var kv in spawnedMasters)
                 {
                     var def = AW3SchoolCatalog.FindMaster(kv.Key);
-                    if (def != null)
-                    {
-                        spawnedCountBySchool.TryGetValue(def.SchoolId, out int c);
-                        spawnedCountBySchool[def.SchoolId] = c + 1;
-                    }
+                    if (def != null && spawnedCountBySchool.ContainsKey(def.SchoolId))
+                        spawnedCountBySchool[def.SchoolId]++;
                 }
             }
 
             var nextCandidates = new List<AW3HistoricalMasterDefinition>();
-            foreach (var s in AW3SchoolCatalog.Schools)
+            for (int si = 0; si < poolSchools.Count; si++)
             {
+                var s = poolSchools[si];
                 if (occupiedSchools != null && occupiedSchools.Contains(s.Id)) continue;
                 var roster = AW3SchoolCatalog.GetMastersForSchool(s.Id);
                 AW3HistoricalMasterDefinition next = null;
@@ -233,8 +236,9 @@ namespace EmpireCraft.Core
 
             var localCounts = new Dictionary<string, int>(spawnedCountBySchool, StringComparer.Ordinal);
             var localLastYears = new Dictionary<string, int>(StringComparer.Ordinal);
-            foreach (var s in AW3SchoolCatalog.Schools)
+            for (int si = 0; si < poolSchools.Count; si++)
             {
+                var s = poolSchools[si];
                 int ly = -1;
                 if (lastDescentYearBySchool != null && lastDescentYearBySchool.TryGetValue(s.Id, out int v)) ly = v;
                 localLastYears[s.Id] = ly;
@@ -583,6 +587,82 @@ namespace EmpireCraft.Core
                 return new AW3PolicyWeights(0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f);
             float inv = 1f / sum;
             return new AW3PolicyWeights(liv * inv, war * inv, agg * inv, peace * inv, ord * inv, com * inv, tech * inv);
+        }
+
+        // Cross-school policy similarity (0..1) across the 7 AW3 axes.
+        public static float PolicySimilarity(AW3PolicyWeights a, AW3PolicyWeights b)
+        {
+            float diff =
+                Math.Abs(a.Livelihood - b.Livelihood) +
+                Math.Abs(a.War - b.War) +
+                Math.Abs(a.Aggression - b.Aggression) +
+                Math.Abs(a.Peace - b.Peace) +
+                Math.Abs(a.Order - b.Order) +
+                Math.Abs(a.Commerce - b.Commerce) +
+                Math.Abs(a.Technology - b.Technology);
+            return Clamp01(1f - diff / 7f);
+        }
+
+        public static AW3PolicyWeights BlendPolicyWeights(AW3PolicyWeights baseWeights, AW3PolicyWeights partner, float blendFraction)
+        {
+            float t = Clamp01(blendFraction);
+            float k = 1f - t;
+            return new AW3PolicyWeights(
+                baseWeights.Livelihood * k + partner.Livelihood * t,
+                baseWeights.War * k + partner.War * t,
+                baseWeights.Aggression * k + partner.Aggression * t,
+                baseWeights.Peace * k + partner.Peace * t,
+                baseWeights.Order * k + partner.Order * t,
+                baseWeights.Commerce * k + partner.Commerce * t,
+                baseWeights.Technology * k + partner.Technology * t);
+        }
+
+        public static AW3SchoolInfluenceKind EvaluateInfluenceKind(
+            AW3PolicyWeights source, AW3PolicyWeights target, bool fromDebate, AW3DebateOutcome? outcome = null)
+        {
+            float sim = PolicySimilarity(source, target);
+            if (fromDebate && outcome.HasValue)
+            {
+                if (outcome.Value == AW3DebateOutcome.Draw && sim >= 0.62f)
+                    return AW3SchoolInfluenceKind.Syncretism;
+                if ((outcome.Value == AW3DebateOutcome.DecisiveFirstWin || outcome.Value == AW3DebateOutcome.DecisiveSecondWin) && sim < 0.62f)
+                    return AW3SchoolInfluenceKind.Rivalry;
+            }
+            if (sim >= 0.72f) return AW3SchoolInfluenceKind.Syncretism;
+            if (sim < 0.52f && fromDebate) return AW3SchoolInfluenceKind.Rivalry;
+            return AW3SchoolInfluenceKind.Inspiration;
+        }
+
+        public static bool ShouldNaturallyAdoptForeignSchool(
+            AW3CivCircle realmCiv, AW3CivCircle schoolCiv, float foreignShare,
+            bool hasForeignGuest, bool hasSuzerainSchool, float schoolPrestige)
+        {
+            if (realmCiv == schoolCiv) return false;
+            if (foreignShare >= 0.24f) return true;
+            if (hasForeignGuest && foreignShare >= 0.14f && schoolPrestige >= 35f) return true;
+            if (hasSuzerainSchool && foreignShare >= 0.12f) return true;
+            return false;
+        }
+
+        public static string InfluenceKindName(AW3SchoolInfluenceKind kind)
+        {
+            switch (kind)
+            {
+                case AW3SchoolInfluenceKind.Syncretism: return "思想会通";
+                case AW3SchoolInfluenceKind.Rivalry: return "论争激荡";
+                default: return "启迪借鉴";
+            }
+        }
+
+        public static string AdoptionSourceName(AW3AdoptionSource src)
+        {
+            switch (src)
+            {
+                case AW3AdoptionSource.GuestMinister: return "客卿引荐";
+                case AW3AdoptionSource.RoyalDecree: return "诏令采纳";
+                case AW3AdoptionSource.Suzerain: return "宗主文教";
+                default: return "民间传入";
+            }
         }
 
         static double TopicAbility(AW3DebateSpeakerProfile s, string topicId)

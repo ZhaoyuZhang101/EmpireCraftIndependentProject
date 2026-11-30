@@ -133,8 +133,17 @@ namespace EmpireCraft.Core
                 var copy = new AW3RealmSchoolSnapshot
                 {
                     RealmId = orig.RealmId,
+                    NativeCivCircle = orig.NativeCivCircle,
                     DominantSchoolId = orig.DominantSchoolId,
                     DominantShare = orig.DominantShare,
+                    StateReligionSchoolId = orig.StateReligionSchoolId,
+                    StateReligionName = orig.StateReligionName,
+                    StateReligionShare = orig.StateReligionShare,
+                    StateReligionIsForeign = orig.StateReligionIsForeign,
+                    AdoptedSchoolId = orig.AdoptedSchoolId,
+                    AdoptedFromCivName = orig.AdoptedFromCivName,
+                    ForeignSchoolShare = orig.ForeignSchoolShare,
+                    IncomingInfluenceCount = orig.IncomingInfluenceCount,
                     Livelihood = orig.Livelihood,
                     War = orig.War,
                     Aggression = orig.Aggression,
@@ -164,7 +173,9 @@ namespace EmpireCraft.Core
                 GuestMinisters = s.GuestMinisters,
                 Debates = s.Debates,
                 CityLedgers = SortOrdinal(s.CityLedgers),
-                RealmSnapshots = snaps
+                RealmSnapshots = snaps,
+                InfluenceEdges = SortOrdinal(s.InfluenceEdges),
+                AdoptedSchoolsByRealm = SortDict(s.AdoptedSchoolsByRealm)
             };
         }
 
@@ -188,6 +199,10 @@ namespace EmpireCraft.Core
                 foreach (var kv in dto.CityLedgers) dst.CityLedgers[kv.Key] = kv.Value;
             if (dto.RealmSnapshots != null)
                 foreach (var kv in dto.RealmSnapshots) dst.RealmSnapshots[kv.Key] = kv.Value;
+            if (dto.InfluenceEdges != null)
+                foreach (var kv in dto.InfluenceEdges) dst.InfluenceEdges[kv.Key] = kv.Value;
+            if (dto.AdoptedSchoolsByRealm != null)
+                foreach (var kv in dto.AdoptedSchoolsByRealm) dst.AdoptedSchoolsByRealm[kv.Key] = kv.Value ?? new List<AW3RealmAdoptedSchool>();
         }
 
         sealed class SchoolsDto
@@ -203,6 +218,8 @@ namespace EmpireCraft.Core
             public List<AW3SchoolDebateRecord> Debates;
             public SortedDictionary<string, AW3CitySchoolLedger> CityLedgers;
             public SortedDictionary<int, AW3RealmSchoolSnapshot> RealmSnapshots;
+            public SortedDictionary<string, AW3SchoolInfluenceEdge> InfluenceEdges;
+            public SortedDictionary<int, List<AW3RealmAdoptedSchool>> AdoptedSchoolsByRealm;
         }
 
         static CourtDto EncodeCourt(AW3CourtWorldState c)

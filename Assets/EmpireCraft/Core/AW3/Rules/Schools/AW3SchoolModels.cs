@@ -36,6 +36,45 @@ namespace EmpireCraft.Core
         DecisiveSecondWin = 4
     }
 
+    public enum AW3SchoolInfluenceKind : byte
+    {
+        Inspiration = 0, // 启迪借鉴
+        Syncretism = 1,  // 思想会通
+        Rivalry = 2      // 论争激荡
+    }
+
+    public enum AW3AdoptionSource : byte
+    {
+        NaturalDiffusion = 0, // 民间传入
+        GuestMinister = 1,    // 客卿引荐
+        RoyalDecree = 2,      // 诏令采纳
+        Suzerain = 3          // 宗主文教
+    }
+
+    public sealed class AW3SchoolInfluenceEdge
+    {
+        public string SourceSchoolId = "";
+        public string TargetSchoolId = "";
+        public float Strength; // 0..100
+        public AW3SchoolInfluenceKind Kind = AW3SchoolInfluenceKind.Inspiration;
+        public bool CrossCiv;
+        public int Interactions;
+        public int LastUpdatedYear;
+        public string Note = "";
+    }
+
+    public sealed class AW3RealmAdoptedSchool
+    {
+        public int RealmId = -1;
+        public string SchoolId = "";
+        public AW3CivCircle SourceCivCircle = AW3CivCircle.Huaxia;
+        public AW3CivCircle RealmCivCircle = AW3CivCircle.Huaxia;
+        public int AdoptedMonth;
+        public AW3AdoptionSource Source = AW3AdoptionSource.NaturalDiffusion;
+        public bool Active = true;
+        public string Note = "";
+    }
+
     public sealed class AW3MasterLineageNode
     {
         public int PersonId = -1;
@@ -67,6 +106,7 @@ namespace EmpireCraft.Core
         public int FounderPersonId = -1;
         public string FounderName = "";
         public int CurrentMasterPersonId = -1;
+        public long LinkedReligionKey = -1L; // Religion entity backed by this school (宗教作为学派子系统)
         public float Prestige = 25f; // 0..100
         public int TotalFollowers;
         public List<string> Works = new List<string>();
@@ -172,8 +212,17 @@ namespace EmpireCraft.Core
     public sealed class AW3RealmSchoolSnapshot
     {
         public int RealmId = -1;
+        public AW3CivCircle NativeCivCircle = AW3CivCircle.Huaxia;
         public string DominantSchoolId = "";
         public float DominantShare;
+        public string StateReligionSchoolId = ""; // Strongest school serving as this realm's State Religion
+        public string StateReligionName = "";
+        public float StateReligionShare;
+        public bool StateReligionIsForeign;
+        public string AdoptedSchoolId = "";
+        public string AdoptedFromCivName = "";
+        public float ForeignSchoolShare;
+        public int IncomingInfluenceCount;
         public Dictionary<string, float> SchoolShares = new Dictionary<string, float>(StringComparer.Ordinal);
         public float Livelihood = 0.5f;
         public float War = 0.5f;
@@ -200,7 +249,7 @@ namespace EmpireCraft.Core
         public int EligibleYear;
         public int LastProcessedYear = -1;
 
-        // Spawned canonical master IDs -> PersonId (ensures each of the 84 historical masters descends at most once).
+        // Spawned canonical master IDs -> PersonId (ensures each historical master descends at most once).
         public Dictionary<string, int> SpawnedCanonicalMasters = new Dictionary<string, int>(StringComparer.Ordinal);
 
         // Last descent eligible year per school (fair round-robin wave selection).
@@ -227,6 +276,12 @@ namespace EmpireCraft.Core
         // Cached realm dominant school & AI policy weights (realmId -> snapshot).
         public Dictionary<int, AW3RealmSchoolSnapshot> RealmSnapshots = new Dictionary<int, AW3RealmSchoolSnapshot>();
 
+        // Cross-school / cross-civilization mutual influence edges keyed by "{sourceSchoolId}->{targetSchoolId}".
+        public Dictionary<string, AW3SchoolInfluenceEdge> InfluenceEdges = new Dictionary<string, AW3SchoolInfluenceEdge>(StringComparer.Ordinal);
+
+        // Foreign-civilization schools formally adopted by realms (realmId -> list of adoptions).
+        public Dictionary<int, List<AW3RealmAdoptedSchool>> AdoptedSchoolsByRealm = new Dictionary<int, List<AW3RealmAdoptedSchool>>();
+
         [JsonIgnore]
         public bool HasData =>
             EligibleYear > 0 ||
@@ -238,7 +293,9 @@ namespace EmpireCraft.Core
             GuestMinisters.Count > 0 ||
             Debates.Count > 0 ||
             CityLedgers.Count > 0 ||
-            RealmSnapshots.Count > 0;
+            RealmSnapshots.Count > 0 ||
+            InfluenceEdges.Count > 0 ||
+            AdoptedSchoolsByRealm.Count > 0;
 
         public void Clear()
         {
@@ -253,8 +310,11 @@ namespace EmpireCraft.Core
             Debates.Clear();
             CityLedgers.Clear();
             RealmSnapshots.Clear();
+            InfluenceEdges.Clear();
+            AdoptedSchoolsByRealm.Clear();
         }
 
         public static string LedgerKey(int cityId, string schoolId) => cityId.ToString() + ":" + (schoolId ?? "");
+        public static string InfluenceKey(string sourceSchoolId, string targetSchoolId) => (sourceSchoolId ?? "") + "->" + (targetSchoolId ?? "");
     }
 }

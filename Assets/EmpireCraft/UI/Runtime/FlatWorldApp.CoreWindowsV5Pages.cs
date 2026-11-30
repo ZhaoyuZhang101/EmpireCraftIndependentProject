@@ -509,13 +509,16 @@ namespace Orbis.Flat
             var realmGuests = AW3SchoolAdapter.GetGuestMinisters(w, r.Id, activeOnly: true);
             var realmDebates = AW3SchoolAdapter.GetRecentDebates(w, r.Id, limit: 3);
             var worldSchools = AW3SchoolAdapter.GetSchoolsRanked(w);
+            var adoptedSchool = AW3SchoolAdapter.GetActiveAdoptedSchool(w, r.Id);
 
             Label schoolBadge = !schoolsEnabled
-                ? Arc.Badge("非诸子文化圈", "m")
-                : (schoolSnap != null && !string.IsNullOrEmpty(schoolSnap.DominantSchoolId))
-                    ? Arc.Badge(AW3SchoolCatalog.SchoolName(schoolSnap.DominantSchoolId) + "主导", "y")
-                    : Arc.Badge(worldSchools.Count >= 3 ? "百家争鸣" : "诸子初兴", "c");
-            var scCard = Arc.InfoCard("百家学派", "TabInstitutions", schoolBadge);
+                ? Arc.Badge("未启学派", "m")
+                : (schoolSnap != null && !string.IsNullOrEmpty(schoolSnap.StateReligionName))
+                    ? Arc.Badge("国教·" + schoolSnap.StateReligionName, "y")
+                    : (schoolSnap != null && !string.IsNullOrEmpty(schoolSnap.DominantSchoolId))
+                        ? Arc.Badge(AW3SchoolCatalog.SchoolName(schoolSnap.DominantSchoolId) + "主导", "y")
+                        : Arc.Badge(worldSchools.Count >= 3 ? "百家争鸣" : "学派初兴", "c");
+            var scCard = Arc.InfoCard("百家学派与国教", "TabInstitutions", schoolBadge);
             if (schoolSnap != null && schoolSnap.SchoolShares.Count > 0)
             {
                 scCard.Add(ShareBar(schoolSnap.SchoolShares
@@ -526,11 +529,19 @@ namespace Orbis.Flat
             var scl = Arc.ListBlock();
             if (schoolsEnabled)
             {
-                string trend = schoolSnap != null && !string.IsNullOrEmpty(schoolSnap.OrthodoxSchoolId)
-                    ? "定于一尊（" + AW3SchoolCatalog.SchoolName(schoolSnap.OrthodoxSchoolId) + "）"
-                    : (schoolSnap != null && schoolSnap.Contending || worldSchools.Count >= 3) ? "百家争鸣" : "诸子渐兴";
-                Arc.ListRow(scl, "学风与书院", Arc.Badge(trend, "c"), $"书院 {realmAcads.Count} 处 · 在任客卿 {realmGuests.Count} 人");
-                if (realmGuests.Count > 0)
+                AW3CivCircle realmCiv = AW3FeatureGate.ResolveRealmCivCircle(r);
+                string relDisplay = schoolSnap != null && !string.IsNullOrEmpty(schoolSnap.StateReligionName)
+                    ? $"{schoolSnap.StateReligionName}（{AW3SchoolCatalog.SchoolName(schoolSnap.StateReligionSchoolId)}）"
+                    : "待学派兴起定宗";
+                Arc.ListRow(scl, "文明学派与国教", Arc.Badge(AW3SchoolCatalog.CivCircleShortName(realmCiv) + "圈", "c"), relDisplay);
+                if (adoptedSchool != null && !string.IsNullOrEmpty(adoptedSchool.SchoolId))
+                {
+                    string srcCiv = AW3SchoolCatalog.CivCircleShortName(adoptedSchool.SourceCivCircle);
+                    Arc.ListRow(scl, "采纳外邦学派",
+                        Arc.Badge(AW3SchoolRules.AdoptionSourceName(adoptedSchool.Source), "y"),
+                        $"{srcCiv}·{AW3SchoolCatalog.SchoolName(adoptedSchool.SchoolId)}");
+                }
+                else if (realmGuests.Count > 0)
                 {
                     var g = realmGuests[0];
                     int gPid = g.PersonId;
@@ -545,20 +556,25 @@ namespace Orbis.Flat
                 }
                 else
                 {
-                    Arc.ListRow(scl, "天下已兴学派", null, $"共 {worldSchools.Count} / {AW3SchoolCatalog.Schools.Count} 家");
+                    Arc.ListRow(scl, "书院与学舍", null, $"本国 {realmAcads.Count} 处 · 天下 {worldSchools.Count} 派");
                 }
                 scCard.Add(scl);
-                scCard.Add(Arc.Verdict(schoolSnap != null && !string.IsNullOrEmpty(schoolSnap.DominantSchoolId)
-                    ? $"{r.Name}以{AW3SchoolCatalog.SchoolName(schoolSnap.DominantSchoolId)}占 {schoolSnap.DominantShare * 100f:0}%，左右朝政风向。"
-                    : "查阅诸子掌门谱系、跨国游学客卿与学派大辩论。"));
+                string scVerdict;
+                if (adoptedSchool != null && !string.IsNullOrEmpty(adoptedSchool.SchoolId))
+                    scVerdict = $"{r.Name}兼采{AW3SchoolCatalog.CivCircleShortName(adoptedSchool.SourceCivCircle)}之{AW3SchoolCatalog.SchoolName(adoptedSchool.SchoolId)}，当前奉「{schoolSnap?.StateReligionName ?? "诸子"}」为国教。";
+                else if (schoolSnap != null && !string.IsNullOrEmpty(schoolSnap.DominantSchoolId))
+                    scVerdict = $"{r.Name}以{AW3SchoolCatalog.SchoolName(schoolSnap.DominantSchoolId)}占 {schoolSnap.DominantShare * 100f:0}%，衍生「{schoolSnap.StateReligionName}」为国教。";
+                else
+                    scVerdict = "查阅各文明学派传承谱系树、跨邦交融、采纳外邦与国教演进。";
+                scCard.Add(Arc.Verdict(scVerdict));
                 scCard.Add(Arc.Button("打开百家学派馆", "TabInstitutions", Arc.ButtonKind.Gold, () => OpenAW3SchoolsWindow(r, 0), big: true));
             }
             else
             {
-                Arc.ListRow(scl, "文化圈适配", Arc.Badge(CultureOf(r), "m"), "默认启用华夏文化线");
-                Arc.ListRow(scl, "天下诸子概况", null, $"已兴 {worldSchools.Count} 家 · 辩论 {w.AW3.Schools.Debates.Count} 场");
+                Arc.ListRow(scl, "文化圈适配", Arc.Badge(CultureOf(r), "m"), "未映射学派圈");
+                Arc.ListRow(scl, "天下学派概况", null, $"已兴 {worldSchools.Count} 派 · 辩论 {w.AW3.Schools.Debates.Count} 场");
                 scCard.Add(scl);
-                scCard.Add(Arc.Verdict("非华夏文化默认未启诸子学派（可在 CultureRule 启用 aw3_schools），仍可浏览天下诸子。", "m"));
+                scCard.Add(Arc.Verdict("当前自定义文化未映射至默认学派圈（可在 CultureRule 启用 aw3_schools），仍可浏览天下学派。", "m"));
                 scCard.Add(Arc.Button("浏览天下学派馆", "TabInstitutions", Arc.ButtonKind.Plain, () => OpenAW3SchoolsWindow(null, 0), big: true));
             }
             Arc.GridAdd(cultureApps, scCard);

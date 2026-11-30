@@ -47,8 +47,8 @@ namespace EmpireCraft.Core
 
             st.EligibleYear++;
 
-            // Staged annual pipeline mirroring AW3 HistoricalSchoolAnnualStageId:
-            //   Descent -> AcademyExpansion -> EliteEnrollment -> TravelAndLecture -> GuestOffice -> Debate -> Decay & Snapshot
+            // Staged annual pipeline mirroring AW3 HistoricalSchoolAnnualStageId + Multi-Civ Influence & Adoption:
+            //   Descent -> AcademyExpansion -> EliteEnrollment -> TravelAndLecture -> GuestOffice -> Debate -> CrossCivInfluence -> ForeignAdoption -> Decay & Snapshot
             ProcessMasterDeathsAndSuccession(w, st);
             RunCanonicalDescent(w, st, enabledRealms);
             RunAcademyExpansion(w, st, enabledRealms);
@@ -56,7 +56,9 @@ namespace EmpireCraft.Core
             RunTravelAndLectures(w, st, enabledRealms);
             RunGuestMinisterAppointments(w, st, enabledRealms);
             RunSchoolDebates(w, st, enabledRealms);
+            RunCrossCivDiffusionAndInfluence(w, st, enabledRealms);
             RunDecayAndSnapshots(w, st, enabledRealms);
+            RunForeignSchoolAdoption(w, st, enabledRealms);
             TrimHistory(st);
         }
 
@@ -194,6 +196,229 @@ namespace EmpireCraft.Core
                 return c != 0 ? c : a.PersonId.CompareTo(b.PersonId);
             });
             return list;
+        }
+
+        public static AW3LineageTreeModel BuildLineageTree(
+            EmpireWorld w, string schoolId,
+            int maxExtraDisciples = AW3LineageTreeLayout.DefaultMaxExtraDisciples,
+            float nodeWidth = AW3LineageTreeLayout.DefaultNodeWidth,
+            float nodeHeight = AW3LineageTreeLayout.DefaultNodeHeight,
+            float gapX = AW3LineageTreeLayout.DefaultGapX,
+            float gapY = AW3LineageTreeLayout.DefaultGapY)
+        {
+            return AW3LineageTreeLayout.Build(w, schoolId, maxExtraDisciples, nodeWidth, nodeHeight, gapX, gapY);
+        }
+
+        public static List<AW3SchoolInfluenceEdge> GetInfluenceEdges(EmpireWorld w, string schoolId = null, bool crossCivOnly = false)
+        {
+            var list = new List<AW3SchoolInfluenceEdge>();
+            if (w?.AW3?.Schools?.InfluenceEdges == null) return list;
+            foreach (var kv in w.AW3.Schools.InfluenceEdges)
+            {
+                var e = kv.Value;
+                if (e == null || e.Strength <= 0.5f) continue;
+                if (crossCivOnly && !e.CrossCiv) continue;
+                if (!string.IsNullOrEmpty(schoolId) &&
+                    !string.Equals(e.SourceSchoolId, schoolId, StringComparison.Ordinal) &&
+                    !string.Equals(e.TargetSchoolId, schoolId, StringComparison.Ordinal))
+                    continue;
+                list.Add(e);
+            }
+            list.Sort((a, b) =>
+            {
+                int c = b.CrossCiv.CompareTo(a.CrossCiv);
+                if (c != 0) return c;
+                c = b.Strength.CompareTo(a.Strength);
+                if (c != 0) return c;
+                c = string.CompareOrdinal(a.SourceSchoolId, b.SourceSchoolId);
+                return c != 0 ? c : string.CompareOrdinal(a.TargetSchoolId, b.TargetSchoolId);
+            });
+            return list;
+        }
+
+        public static List<AW3RealmAdoptedSchool> GetRealmAdoptedSchools(EmpireWorld w, int realmId, bool activeOnly = false)
+        {
+            var list = new List<AW3RealmAdoptedSchool>();
+            if (w?.AW3?.Schools?.AdoptedSchoolsByRealm == null || realmId < 0) return list;
+            if (!w.AW3.Schools.AdoptedSchoolsByRealm.TryGetValue(realmId, out var src) || src == null) return list;
+            for (int i = 0; i < src.Count; i++)
+            {
+                var a = src[i];
+                if (a == null) continue;
+                if (activeOnly && !a.Active) continue;
+                list.Add(a);
+            }
+            list.Sort((a, b) =>
+            {
+                int c = b.Active.CompareTo(a.Active);
+                if (c != 0) return c;
+                c = b.AdoptedMonth.CompareTo(a.AdoptedMonth);
+                return c != 0 ? c : string.CompareOrdinal(a.SchoolId, b.SchoolId);
+            });
+            return list;
+        }
+
+        public static AW3RealmAdoptedSchool GetActiveAdoptedSchool(EmpireWorld w, int realmId)
+        {
+            var list = GetRealmAdoptedSchools(w, realmId, activeOnly: true);
+            return list.Count > 0 ? list[0] : null;
+        }
+
+        public static List<Realm> GetRealmsFollowingSchoolReligion(EmpireWorld w, string schoolId)
+        {
+            var list = new List<Realm>();
+            if (w?.AW3?.Schools?.RealmSnapshots == null || string.IsNullOrEmpty(schoolId)) return list;
+            for (int i = 0; i < w.LiveRealms.Count; i++)
+            {
+                var r = w.LiveRealms[i];
+                if (r == null || !r.Alive) continue;
+                if (w.AW3.Schools.RealmSnapshots.TryGetValue(r.Id, out var snap) &&
+                    snap != null && string.Equals(snap.StateReligionSchoolId, schoolId, StringComparison.Ordinal))
+                    list.Add(r);
+            }
+            list.Sort((a, b) => b.Cities.Count.CompareTo(a.Cities.Count) != 0 ? b.Cities.Count.CompareTo(a.Cities.Count) : a.Id.CompareTo(b.Id));
+            return list;
+        }
+
+        public static List<AW3RealmAdoptedSchool> GetAllAdoptedSchools(EmpireWorld w, bool activeOnly = true)
+        {
+            var list = new List<AW3RealmAdoptedSchool>();
+            if (w?.AW3?.Schools?.AdoptedSchoolsByRealm == null) return list;
+            foreach (var kv in w.AW3.Schools.AdoptedSchoolsByRealm)
+            {
+                if (kv.Value == null) continue;
+                for (int i = 0; i < kv.Value.Count; i++)
+                {
+                    var a = kv.Value[i];
+                    if (a == null) continue;
+                    if (activeOnly && !a.Active) continue;
+                    var r = a.RealmId >= 0 && a.RealmId < w.Realms.Count ? w.Realms[a.RealmId] : null;
+                    if (activeOnly && (r == null || !r.Alive)) continue;
+                    list.Add(a);
+                }
+            }
+            list.Sort((a, b) =>
+            {
+                int c = b.Active.CompareTo(a.Active);
+                if (c != 0) return c;
+                c = b.AdoptedMonth.CompareTo(a.AdoptedMonth);
+                if (c != 0) return c;
+                c = a.RealmId.CompareTo(b.RealmId);
+                return c != 0 ? c : string.CompareOrdinal(a.SchoolId, b.SchoolId);
+            });
+            return list;
+        }
+
+        // Formal adoption of a foreign civilization's school (triggered naturally by diffusion/guests/suzerain
+        // OR actively by the player via AW3SchoolsWindow). Updates capital ledger, academy, cross-civ influence,
+        // realm snapshot, and NationChronicle!
+        public static bool AdoptForeignSchool(
+            EmpireWorld w, Realm realm, string schoolId,
+            AW3AdoptionSource source = AW3AdoptionSource.RoyalDecree)
+        {
+            if (w?.AW3?.Schools == null || realm == null || !realm.Alive || string.IsNullOrEmpty(schoolId))
+                return false;
+            var schoolDef = AW3SchoolCatalog.FindSchool(schoolId);
+            if (schoolDef == null) return false;
+            var st = w.AW3.Schools;
+            if (!st.Schools.ContainsKey(schoolId)) return false;
+
+            AW3CivCircle realmCiv = AW3FeatureGate.ResolveRealmCivCircle(realm);
+            if (schoolDef.OriginCivCircle == realmCiv) return false; // Must be a foreign civilization's school!
+
+            if (!st.AdoptedSchoolsByRealm.TryGetValue(realm.Id, out var list))
+                st.AdoptedSchoolsByRealm[realm.Id] = list = new List<AW3RealmAdoptedSchool>();
+
+            // Already actively adopted this exact school? Allow RoyalDecree to elevate a natural adoption!
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (list[i].Active && string.Equals(list[i].SchoolId, schoolId, StringComparison.Ordinal))
+                {
+                    if (source == AW3AdoptionSource.RoyalDecree && list[i].Source != AW3AdoptionSource.RoyalDecree)
+                    {
+                        list[i].Source = AW3AdoptionSource.RoyalDecree;
+                        var capUp = realm.Capital ?? realm.Cities.FirstOrDefault(c => c != null && c.Alive);
+                        if (capUp != null && capUp.Alive)
+                        {
+                            var ledUp = GetOrCreateLedger(st, capUp.Id, schoolId);
+                            ledUp.Tradition = AW3SchoolRules.Clamp01(ledUp.Tradition + 0.22f);
+                            ledUp.ActivePresence = AW3SchoolRules.Clamp01(ledUp.ActivePresence + 0.25f);
+                            ledUp.Momentum = AW3SchoolRules.Clamp01(ledUp.Momentum + 0.22f);
+                        }
+                        RecomputeRealmSnapshot(w, st, realm);
+                        return true;
+                    }
+                    return false;
+                }
+            }
+
+            // Retire previous active foreign adoption cleanly (preserving history!).
+            for (int i = 0; i < list.Count; i++)
+                if (list[i].Active) list[i].Active = false;
+
+            string srcCivName = AW3SchoolCatalog.CivCircleShortName(schoolDef.OriginCivCircle);
+            string dstCivName = AW3SchoolCatalog.CivCircleShortName(realmCiv);
+            string srcLabel = AW3SchoolRules.AdoptionSourceName(source);
+            string note = $"{realm.Name}（{dstCivName}）经由{srcLabel}采纳{srcCivName}之【{schoolDef.Name}】，兼容并蓄。";
+
+            list.Add(new AW3RealmAdoptedSchool
+            {
+                RealmId = realm.Id,
+                SchoolId = schoolId,
+                SourceCivCircle = schoolDef.OriginCivCircle,
+                RealmCivCircle = realmCiv,
+                AdoptedMonth = w.Month,
+                Source = source,
+                Active = true,
+                Note = note
+            });
+
+            // Boost capital ledger & establish/upgrade branch academy for the adopted foreign school.
+            var cap = realm.Capital ?? realm.Cities.FirstOrDefault(c => c != null && c.Alive);
+            if (cap != null && cap.Alive)
+            {
+                var led = GetOrCreateLedger(st, cap.Id, schoolId);
+                float boost = source == AW3AdoptionSource.RoyalDecree ? 0.45f : 0.22f;
+                led.Tradition = AW3SchoolRules.Clamp01(led.Tradition + boost * 0.90f);
+                led.ActivePresence = AW3SchoolRules.Clamp01(led.ActivePresence + boost);
+                led.Momentum = AW3SchoolRules.Clamp01(led.Momentum + boost * 0.95f);
+                led.LastLectureYear = w.Year;
+                led.FollowerEstimate = Math.Max(led.FollowerEstimate + 140, 140);
+
+                if (HasAcademy(st, cap.Id, schoolId) || CountCityAcademies(st, cap.Id) < AW3SchoolRules.MaxAcademiesPerCity)
+                    EnsureOrUpgradeAcademy(w, st, schoolId, cap, realm);
+            }
+
+            // Strengthen cross-civilization influence between the adopted foreign school and this realm's native school!
+            var existingSnap = GetRealmSnapshot(w, realm.Id);
+            string nativePartner = existingSnap != null && !string.IsNullOrEmpty(existingSnap.DominantSchoolId) &&
+                                   !string.Equals(existingSnap.DominantSchoolId, schoolId, StringComparison.Ordinal)
+                ? existingSnap.DominantSchoolId
+                : null;
+            if (string.IsNullOrEmpty(nativePartner))
+            {
+                var civSchools = AW3SchoolCatalog.GetSchoolsForCiv(realmCiv);
+                for (int i = 0; i < civSchools.Count; i++)
+                    if (st.Schools.ContainsKey(civSchools[i].Id)) { nativePartner = civSchools[i].Id; break; }
+            }
+            if (!string.IsNullOrEmpty(nativePartner))
+            {
+                RecordSchoolInfluence(w, st, schoolId, nativePartner, 18f, fromDebate: false, outcome: null,
+                    customContext: $"因{realm.Name}采纳外邦学派");
+                RecordSchoolInfluence(w, st, nativePartner, schoolId, 10f, fromDebate: false, outcome: null,
+                    customContext: $"因{realm.Name}会通中外学术");
+            }
+
+            if (st.Schools.TryGetValue(schoolId, out var sRec))
+                sRec.Prestige = Math.Min(100f, sRec.Prestige + 3.5f);
+
+            // Recompute realm snapshot immediately so UI & Wiki reflect the adoption on the very same frame!
+            RecomputeRealmSnapshot(w, st, realm);
+
+            AW3ChronicleBridge.RecordRealmEvent(w, realm, PolityEventCategory.Culture,
+                $"采纳外邦学派：{note}",
+                postToNews: true, targetCityId: cap != null ? cap.Id : -1);
+            return true;
         }
 
         // ---------- Internal Simulation Stages ----------
@@ -340,13 +565,41 @@ namespace EmpireCraft.Core
                 if (p != null && p.Alive) occupiedSchools.Add(m.SchoolId);
             }
 
-            var due = AW3SchoolRules.SelectDueMasters(
-                st.EligibleYear,
-                st.SpawnedCanonicalMasters,
-                st.LastDescentYearBySchool,
-                occupiedSchools,
-                AW3SchoolRules.MaxDescentsPerEligibleYear);
-            if (due.Count == 0) return;
+            // Group enabled realms by their civilization circle so every civilization circle spawns
+            // its own native schools & historical masters (preserving 2/yr for single-civ worlds
+            // and up to 6/yr across multi-civ worlds!).
+            var realmsByCiv = new Dictionary<AW3CivCircle, List<Realm>>();
+            for (int rIdx = 0; rIdx < enabledRealms.Count; rIdx++)
+            {
+                var r = enabledRealms[rIdx];
+                AW3CivCircle civ = AW3FeatureGate.ResolveRealmCivCircle(r);
+                if (!realmsByCiv.TryGetValue(civ, out var list))
+                    realmsByCiv[civ] = list = new List<Realm>();
+                list.Add(r);
+            }
+            if (realmsByCiv.Count == 0) return;
+
+            var duePairs = new List<(AW3HistoricalMasterDefinition def, List<Realm> civRealms)>();
+            int perCivCap = realmsByCiv.Count == 1 ? AW3SchoolRules.MaxDescentsPerEligibleYear
+                : realmsByCiv.Count <= 3 ? 2 : 1;
+            const int GlobalMultiCivCap = 6;
+
+            for (int ci = 0; ci < AW3SchoolCatalog.AllCivCircles.Length && duePairs.Count < GlobalMultiCivCap; ci++)
+            {
+                var civ = AW3SchoolCatalog.AllCivCircles[ci];
+                if (!realmsByCiv.TryGetValue(civ, out var civRealms) || civRealms.Count == 0) continue;
+                int room = Math.Min(perCivCap, GlobalMultiCivCap - duePairs.Count);
+                var due = AW3SchoolRules.SelectDueMasters(
+                    st.EligibleYear,
+                    st.SpawnedCanonicalMasters,
+                    st.LastDescentYearBySchool,
+                    occupiedSchools,
+                    room,
+                    filterCiv: civ);
+                for (int i = 0; i < due.Count; i++)
+                    duePairs.Add((due[i], civRealms));
+            }
+            if (duePairs.Count == 0) return;
 
             var masterCountByCity = new Dictionary<int, int>();
             foreach (var kv in st.Memberships)
@@ -359,13 +612,14 @@ namespace EmpireCraft.Core
                 masterCountByCity[m.ResidenceCityId] = c + 1;
             }
 
-            for (int i = 0; i < due.Count; i++)
+            for (int i = 0; i < duePairs.Count; i++)
             {
-                var def = due[i];
+                var def = duePairs[i].def;
+                var civRealms = duePairs[i].civRealms;
                 var cityCandidates = new List<AW3HomeCityCandidate>();
-                for (int rIdx = 0; rIdx < enabledRealms.Count; rIdx++)
+                for (int rIdx = 0; rIdx < civRealms.Count; rIdx++)
                 {
-                    var realm = enabledRealms[rIdx];
+                    var realm = civRealms[rIdx];
                     for (int cIdx = 0; cIdx < realm.Cities.Count; cIdx++)
                     {
                         var city = realm.Cities[cIdx];
@@ -652,8 +906,10 @@ namespace EmpireCraft.Core
                     var city = CityById(w, acad.CityId);
                     if (city != null && city.Alive)
                     {
-                        string surname = Names.Surname(w, w.Year * 97 + city.Id * 13 + (int)acad.AcademyId, "Huaxia");
-                        string given = Names.Given(w, Sex.Male, w.Year * 131 + city.Id * 7, "Huaxia");
+                        string cultFam = AW3FeatureGate.ResolveCultureFamily(realm);
+                        if (string.IsNullOrWhiteSpace(cultFam)) cultFam = "Huaxia";
+                        string surname = Names.Surname(w, w.Year * 97 + city.Id * 13 + (int)acad.AcademyId, cultFam);
+                        string given = Names.Given(w, Sex.Male, w.Year * 131 + city.Id * 7, cultFam);
                         var clan = FindOrCreateClan(w, surname);
                         var disciple = WorldOps.Birth(w, given, Sex.Male, clan, city, null, null, 22);
                         if (realm.Culture != null && realm.Culture.Alive) disciple.SetCulture(realm.Culture);
@@ -869,6 +1125,15 @@ namespace EmpireCraft.Core
                 led.Momentum = AW3SchoolRules.Clamp01(led.Momentum + 0.14f);
                 led.FollowerEstimate += 55;
 
+                // Guest minister also seeds mutual influence with the host realm's dominant school!
+                var hostSnap = GetRealmSnapshot(w, host.Id);
+                if (hostSnap != null && !string.IsNullOrEmpty(hostSnap.DominantSchoolId) &&
+                    !string.Equals(hostSnap.DominantSchoolId, best.SchoolId, StringComparison.Ordinal))
+                {
+                    RecordSchoolInfluence(w, st, best.SchoolId, hostSnap.DominantSchoolId, 11f,
+                        fromDebate: false, outcome: null, customContext: $"因客卿{scholarName}入仕{host.Name}");
+                }
+
                 string sName = AW3SchoolCatalog.SchoolName(best.SchoolId);
                 string evText = $"游学客卿：{sName}{scholarName}（原籍{rec.OriginRealmName}）入仕{host.Name}，拜为{officeTitle}（任期 {termYears} 年）。";
                 AW3ChronicleBridge.RecordRealmEvent(w, host, PolityEventCategory.Culture, evText,
@@ -1046,6 +1311,16 @@ namespace EmpireCraft.Core
                 ApplyDebateDeltas(st, venueCity.Id, first, p1, d1, outcome == AW3DebateOutcome.NarrowFirstWin || outcome == AW3DebateOutcome.DecisiveFirstWin);
                 ApplyDebateDeltas(st, venueCity.Id, second, p2, d2, outcome == AW3DebateOutcome.NarrowSecondWin || outcome == AW3DebateOutcome.DecisiveSecondWin);
 
+                // Every inter-school debate strengthens mutual influence (especially cross-civilization debates!).
+                bool firstWonDebate = outcome == AW3DebateOutcome.NarrowFirstWin || outcome == AW3DebateOutcome.DecisiveFirstWin;
+                bool secondWonDebate = outcome == AW3DebateOutcome.NarrowSecondWin || outcome == AW3DebateOutcome.DecisiveSecondWin;
+                float gain12 = firstWonDebate ? 14f : (secondWonDebate ? 6f : 10f);
+                float gain21 = secondWonDebate ? 14f : (firstWonDebate ? 6f : 10f);
+                RecordSchoolInfluence(w, st, first.SchoolId, second.SchoolId, gain12, fromDebate: true, outcome: outcome,
+                    customContext: $"因于{venueCity.Name}论「{topicName}」");
+                RecordSchoolInfluence(w, st, second.SchoolId, first.SchoolId, gain21, fromDebate: true, outcome: outcome,
+                    customContext: $"因于{venueCity.Name}论「{topicName}」");
+
                 string s1Name = AW3SchoolCatalog.SchoolName(first.SchoolId);
                 string s2Name = AW3SchoolCatalog.SchoolName(second.SchoolId);
                 string p1Name = ScholarDisplayName(w, p1.Id);
@@ -1126,6 +1401,246 @@ namespace EmpireCraft.Core
                 sRec.Prestige = Math.Max(5f, Math.Min(100f, sRec.Prestige + d.schoolPrestige));
         }
 
+        static void RunCrossCivDiffusionAndInfluence(EmpireWorld w, AW3SchoolWorldState st, List<Realm> enabledRealms)
+        {
+            if (st.Schools.Count < 2) return;
+
+            // 1) Cross-realm & cross-civilization border/trade diffusion: neighboring cities and
+            //    allied/vassal capitals gently diffuse their strongest schools across frontiers!
+            var activeCities = new List<City>();
+            for (int rIdx = 0; rIdx < enabledRealms.Count; rIdx++)
+            {
+                var r = enabledRealms[rIdx];
+                for (int cIdx = 0; cIdx < r.Cities.Count; cIdx++)
+                {
+                    var c = r.Cities[cIdx];
+                    if (c != null && c.Alive) activeCities.Add(c);
+                }
+            }
+            activeCities.Sort((a, b) => a.Id.CompareTo(b.Id));
+
+            // Identify strongest school per city once.
+            var topSchoolByCity = new Dictionary<int, (string schoolId, float inf)>();
+            for (int i = 0; i < activeCities.Count; i++)
+            {
+                var c = activeCities[i];
+                string bestId = null;
+                float bestInf = 0.14f;
+                for (int sIdx = 0; sIdx < AW3SchoolCatalog.Schools.Count; sIdx++)
+                {
+                    string sid = AW3SchoolCatalog.Schools[sIdx].Id;
+                    if (!st.CityLedgers.TryGetValue(AW3SchoolWorldState.LedgerKey(c.Id, sid), out var led)) continue;
+                    float comb = led.CombinedInfluence;
+                    if (comb > bestInf)
+                    {
+                        bestInf = comb;
+                        bestId = sid;
+                    }
+                }
+                if (!string.IsNullOrEmpty(bestId))
+                    topSchoolByCity[c.Id] = (bestId, bestInf);
+            }
+
+            // Diffuse from each city to its nearest 2 foreign-realm cities within contact range!
+            for (int i = 0; i < activeCities.Count; i++)
+            {
+                var src = activeCities[i];
+                if (!topSchoolByCity.TryGetValue(src.Id, out var srcTop)) continue;
+                var srcRealm = src.Realm;
+                if (srcRealm == null || !srcRealm.Alive) continue;
+
+                var neighbors = new List<(City city, float dist, bool alliedOrVassal)>();
+                for (int j = 0; j < activeCities.Count; j++)
+                {
+                    if (i == j) continue;
+                    var dst = activeCities[j];
+                    var dstRealm = dst.Realm;
+                    if (dstRealm == null || !dstRealm.Alive || dstRealm.Id == srcRealm.Id) continue;
+                    float dist = w.Distance(src.Tile, dst.Tile);
+                    var srcSuz = ResolveSuzerainRealm(srcRealm);
+                    var dstSuz = ResolveSuzerainRealm(dstRealm);
+                    bool diplomaticLink = (srcRealm.Alliance != null && srcRealm.Alliance == dstRealm.Alliance) ||
+                                          srcSuz == dstRealm || dstSuz == srcRealm;
+                    if (!diplomaticLink && dist > 36f) continue;
+                    neighbors.Add((dst, dist, diplomaticLink));
+                }
+                neighbors.Sort((a, b) =>
+                {
+                    int c = b.alliedOrVassal.CompareTo(a.alliedOrVassal);
+                    if (c != 0) return c;
+                    c = a.dist.CompareTo(b.dist);
+                    return c != 0 ? c : a.city.Id.CompareTo(b.city.Id);
+                });
+
+                int diffused = 0;
+                for (int k = 0; k < neighbors.Count && diffused < 2; k++)
+                {
+                    var nb = neighbors[k];
+                    float rate = nb.alliedOrVassal ? 0.085f : Math.Max(0.025f, 0.075f * (1f - nb.dist / 42f));
+                    var dstLed = GetOrCreateLedger(st, nb.city.Id, srcTop.schoolId);
+                    dstLed.Tradition = AW3SchoolRules.Clamp01(dstLed.Tradition + rate * 0.45f * srcTop.inf);
+                    dstLed.ActivePresence = AW3SchoolRules.Clamp01(dstLed.ActivePresence + rate * 0.90f * srcTop.inf);
+                    dstLed.Momentum = AW3SchoolRules.Clamp01(dstLed.Momentum + rate * 0.65f * srcTop.inf);
+                    dstLed.FollowerEstimate = Math.Max(dstLed.FollowerEstimate, 15 + (int)(rate * 220f));
+
+                    // Record mutual influence when two distinct schools meet across cities/civilizations!
+                    if (topSchoolByCity.TryGetValue(nb.city.Id, out var dstTop) &&
+                        !string.Equals(dstTop.schoolId, srcTop.schoolId, StringComparison.Ordinal))
+                    {
+                        bool crossCiv = AW3SchoolCatalog.SchoolCivCircle(srcTop.schoolId) !=
+                                        AW3SchoolCatalog.SchoolCivCircle(dstTop.schoolId);
+                        float delta = (nb.alliedOrVassal ? 6.5f : 4.0f) * (crossCiv ? 1.25f : 0.85f);
+                        string ctx = crossCiv ? "经由跨文明商路与边邑交汇" : "经由列国文教交流";
+                        RecordSchoolInfluence(w, st, srcTop.schoolId, dstTop.schoolId, delta, fromDebate: false, outcome: null, customContext: ctx);
+                    }
+                    diffused++;
+                }
+            }
+
+            // 2) Co-presence inside the same city also breeds cross-school mutual influence!
+            for (int i = 0; i < activeCities.Count; i++)
+            {
+                var city = activeCities[i];
+                var present = new List<(string sid, float inf)>();
+                for (int sIdx = 0; sIdx < AW3SchoolCatalog.Schools.Count; sIdx++)
+                {
+                    string sid = AW3SchoolCatalog.Schools[sIdx].Id;
+                    if (!st.CityLedgers.TryGetValue(AW3SchoolWorldState.LedgerKey(city.Id, sid), out var led)) continue;
+                    if (led.CombinedInfluence >= 0.10f) present.Add((sid, led.CombinedInfluence));
+                }
+                if (present.Count < 2) continue;
+                present.Sort((a, b) => b.inf.CompareTo(a.inf) != 0 ? b.inf.CompareTo(a.inf) : string.CompareOrdinal(a.sid, b.sid));
+                int topCount = Math.Min(3, present.Count);
+                for (int a = 0; a < topCount; a++)
+                {
+                    for (int b = a + 1; b < topCount; b++)
+                    {
+                        RecordSchoolInfluence(w, st, present[a].sid, present[b].sid, 3.2f, false, null, $"于{city.Name}同城讲学交融");
+                        RecordSchoolInfluence(w, st, present[b].sid, present[a].sid, 2.4f, false, null, $"于{city.Name}同城讲学交融");
+                    }
+                }
+            }
+
+            // 3) Gentle annual decay + Syncretism prestige synergy on existing influence edges.
+            var edgeKeys = new List<string>(st.InfluenceEdges.Keys);
+            edgeKeys.Sort(StringComparer.Ordinal);
+            for (int i = 0; i < edgeKeys.Count; i++)
+            {
+                var edge = st.InfluenceEdges[edgeKeys[i]];
+                if (edge == null) continue;
+                if (w.Year - edge.LastUpdatedYear >= 4)
+                    edge.Strength = Math.Max(0f, edge.Strength - 1.2f);
+                if (edge.Strength < 1f)
+                {
+                    st.InfluenceEdges.Remove(edgeKeys[i]);
+                    continue;
+                }
+                if (edge.Kind == AW3SchoolInfluenceKind.Syncretism && edge.Strength >= 25f)
+                {
+                    if (st.Schools.TryGetValue(edge.SourceSchoolId, out var sA))
+                        sA.Prestige = Math.Min(100f, sA.Prestige + 0.35f);
+                    if (st.Schools.TryGetValue(edge.TargetSchoolId, out var sB))
+                        sB.Prestige = Math.Min(100f, sB.Prestige + 0.35f);
+                }
+            }
+        }
+
+        static void RunForeignSchoolAdoption(EmpireWorld w, AW3SchoolWorldState st, List<Realm> enabledRealms)
+        {
+            if (st.Schools.Count < 2) return;
+
+            for (int rIdx = 0; rIdx < enabledRealms.Count; rIdx++)
+            {
+                var realm = enabledRealms[rIdx];
+                if (GetActiveAdoptedSchool(w, realm.Id) != null) continue; // Already adopted a foreign school!
+                if (!st.RealmSnapshots.TryGetValue(realm.Id, out var snap) || snap == null || snap.SchoolShares.Count == 0)
+                    continue;
+
+                AW3CivCircle realmCiv = AW3FeatureGate.ResolveRealmCivCircle(realm);
+                var suzerain = ResolveSuzerainRealm(realm);
+                string suzerainDominant = null;
+                if (suzerain != null && suzerain.Alive &&
+                    st.RealmSnapshots.TryGetValue(suzerain.Id, out var ovSnap) && ovSnap != null)
+                    suzerainDominant = ovSnap.DominantSchoolId;
+
+                string bestForeignId = null;
+                float bestScore = -1f;
+                AW3AdoptionSource bestSource = AW3AdoptionSource.NaturalDiffusion;
+
+                foreach (var kv in snap.SchoolShares.OrderByDescending(x => x.Value).ThenBy(x => x.Key, StringComparer.Ordinal))
+                {
+                    var def = AW3SchoolCatalog.FindSchool(kv.Key);
+                    if (def == null || def.OriginCivCircle == realmCiv) continue;
+                    if (!st.Schools.TryGetValue(kv.Key, out var sRec)) continue;
+
+                    bool hasGuest = false;
+                    for (int g = 0; g < st.GuestMinisters.Count; g++)
+                    {
+                        var gm = st.GuestMinisters[g];
+                        if (gm.Active && gm.HostRealmId == realm.Id && string.Equals(gm.SchoolId, kv.Key, StringComparison.Ordinal))
+                        { hasGuest = true; break; }
+                    }
+                    bool isSuzerainSchool = !string.IsNullOrEmpty(suzerainDominant) &&
+                                            string.Equals(suzerainDominant, kv.Key, StringComparison.Ordinal);
+
+                    if (!AW3SchoolRules.ShouldNaturallyAdoptForeignSchool(
+                            realmCiv, def.OriginCivCircle, kv.Value, hasGuest, isSuzerainSchool, sRec.Prestige))
+                        continue;
+
+                    float score = kv.Value * 100f + sRec.Prestige * 0.25f + (hasGuest ? 12f : 0f) + (isSuzerainSchool ? 15f : 0f);
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        bestForeignId = kv.Key;
+                        bestSource = isSuzerainSchool ? AW3AdoptionSource.Suzerain
+                            : hasGuest ? AW3AdoptionSource.GuestMinister
+                            : AW3AdoptionSource.NaturalDiffusion;
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(bestForeignId))
+                    AdoptForeignSchool(w, realm, bestForeignId, bestSource);
+            }
+        }
+
+        static void RecordSchoolInfluence(
+            EmpireWorld w, AW3SchoolWorldState st,
+            string sourceSchoolId, string targetSchoolId,
+            float strengthDelta, bool fromDebate, AW3DebateOutcome? outcome,
+            string customContext)
+        {
+            if (string.IsNullOrEmpty(sourceSchoolId) || string.IsNullOrEmpty(targetSchoolId) ||
+                string.Equals(sourceSchoolId, targetSchoolId, StringComparison.Ordinal))
+                return;
+            var sDef = AW3SchoolCatalog.FindSchool(sourceSchoolId);
+            var tDef = AW3SchoolCatalog.FindSchool(targetSchoolId);
+            if (sDef == null || tDef == null) return;
+
+            string key = AW3SchoolWorldState.InfluenceKey(sourceSchoolId, targetSchoolId);
+            if (!st.InfluenceEdges.TryGetValue(key, out var edge))
+            {
+                edge = new AW3SchoolInfluenceEdge
+                {
+                    SourceSchoolId = sourceSchoolId,
+                    TargetSchoolId = targetSchoolId,
+                    CrossCiv = sDef.OriginCivCircle != tDef.OriginCivCircle
+                };
+                st.InfluenceEdges[key] = edge;
+            }
+
+            edge.CrossCiv = sDef.OriginCivCircle != tDef.OriginCivCircle;
+            edge.Strength = Math.Min(100f, edge.Strength + Math.Max(0.5f, strengthDelta));
+            edge.Interactions++;
+            edge.LastUpdatedYear = w.Year;
+            edge.Kind = AW3SchoolRules.EvaluateInfluenceKind(sDef.Direction, tDef.Direction, fromDebate, outcome);
+
+            string sPrefix = edge.CrossCiv ? AW3SchoolCatalog.CivCircleShortName(sDef.OriginCivCircle) + "·" : "";
+            string tPrefix = edge.CrossCiv ? AW3SchoolCatalog.CivCircleShortName(tDef.OriginCivCircle) + "·" : "";
+            string kindWord = AW3SchoolRules.InfluenceKindName(edge.Kind);
+            string ctx = string.IsNullOrEmpty(customContext) ? "彼此切磋" : customContext;
+            edge.Note = $"{ctx}，{sPrefix}{sDef.Name}与{tPrefix}{tDef.Name}{kindWord}。";
+        }
+
         static void RunDecayAndSnapshots(EmpireWorld w, AW3SchoolWorldState st, List<Realm> enabledRealms)
         {
             // Decay city ledgers & prune dead cities.
@@ -1163,77 +1678,286 @@ namespace EmpireCraft.Core
 
             // Recompute realm snapshots & 7-axis AI policy weights.
             for (int rIdx = 0; rIdx < enabledRealms.Count; rIdx++)
-            {
-                var realm = enabledRealms[rIdx];
-                var weightsBySchool = new Dictionary<string, float>(StringComparer.Ordinal);
+                RecomputeRealmSnapshot(w, st, enabledRealms[rIdx]);
+        }
 
-                for (int cIdx = 0; cIdx < realm.Cities.Count; cIdx++)
+        static void RecomputeRealmSnapshot(EmpireWorld w, AW3SchoolWorldState st, Realm realm)
+        {
+            if (realm == null || !realm.Alive) return;
+            AW3CivCircle nativeCiv = AW3FeatureGate.ResolveRealmCivCircle(realm);
+            var weightsBySchool = new Dictionary<string, float>(StringComparer.Ordinal);
+
+            for (int cIdx = 0; cIdx < realm.Cities.Count; cIdx++)
+            {
+                var city = realm.Cities[cIdx];
+                if (city == null || !city.Alive) continue;
+                float cityWeight = 1f + Math.Min(4f, city.PopulationCount() / 1500f) + (city.IsCapital() ? 1.5f : 0f);
+                for (int sIdx = 0; sIdx < AW3SchoolCatalog.Schools.Count; sIdx++)
                 {
-                    var city = realm.Cities[cIdx];
-                    if (city == null || !city.Alive) continue;
-                    float cityWeight = 1f + Math.Min(4f, city.PopulationCount() / 1500f) + (city.IsCapital() ? 1.5f : 0f);
-                    for (int sIdx = 0; sIdx < AW3SchoolCatalog.Schools.Count; sIdx++)
+                    string sid = AW3SchoolCatalog.Schools[sIdx].Id;
+                    if (!st.CityLedgers.TryGetValue(AW3SchoolWorldState.LedgerKey(city.Id, sid), out var led)) continue;
+                    if (led.CombinedInfluence <= 0.001f) continue;
+                    weightsBySchool.TryGetValue(sid, out float cur);
+                    weightsBySchool[sid] = cur + led.CombinedInfluence * cityWeight;
+                }
+            }
+
+            // Active guest ministers directly amplify their school's voice at court!
+            int activeGuests = 0;
+            for (int gIdx = 0; gIdx < st.GuestMinisters.Count; gIdx++)
+            {
+                var g = st.GuestMinisters[gIdx];
+                if (g == null || !g.Active || g.HostRealmId != realm.Id) continue;
+                activeGuests++;
+                weightsBySchool.TryGetValue(g.SchoolId, out float cur);
+                weightsBySchool[g.SchoolId] = cur + 0.55f;
+            }
+
+            // Formally adopted foreign civilization school receives royal/state patronage weight!
+            var adopted = GetActiveAdoptedSchool(w, realm.Id);
+            string adoptedSchoolId = "";
+            string adoptedCivName = "";
+            if (adopted != null && !string.IsNullOrEmpty(adopted.SchoolId))
+            {
+                adoptedSchoolId = adopted.SchoolId;
+                adoptedCivName = AW3SchoolCatalog.CivCircleShortName(adopted.SourceCivCircle);
+                weightsBySchool.TryGetValue(adoptedSchoolId, out float cur);
+                weightsBySchool[adoptedSchoolId] = cur + (adopted.Source == AW3AdoptionSource.RoyalDecree ? 1.45f : 0.85f);
+            }
+
+            float totalWeight = 0f;
+            foreach (var kv in weightsBySchool) totalWeight += kv.Value;
+
+            var shares = new Dictionary<string, float>(StringComparer.Ordinal);
+            string dominantId = "";
+            float dominantShare = 0f;
+            float foreignShare = 0f;
+            if (totalWeight > 1e-5f)
+            {
+                foreach (var kv in weightsBySchool.OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal))
+                {
+                    float sh = kv.Value / totalWeight;
+                    shares[kv.Key] = sh;
+                    if (AW3SchoolCatalog.SchoolCivCircle(kv.Key) != nativeCiv)
+                        foreignShare += sh;
+                    if (string.IsNullOrEmpty(dominantId))
                     {
-                        string sid = AW3SchoolCatalog.Schools[sIdx].Id;
-                        if (!st.CityLedgers.TryGetValue(AW3SchoolWorldState.LedgerKey(city.Id, sid), out var led)) continue;
-                        if (led.CombinedInfluence <= 0.001f) continue;
-                        weightsBySchool.TryGetValue(sid, out float cur);
-                        weightsBySchool[sid] = cur + led.CombinedInfluence * cityWeight;
+                        dominantId = kv.Key;
+                        dominantShare = sh;
                     }
                 }
+            }
 
-                // Active guest ministers directly amplify their school's voice at court!
-                int activeGuests = 0;
-                for (int gIdx = 0; gIdx < st.GuestMinisters.Count; gIdx++)
+            var policy = AW3SchoolRules.AggregatePolicyWeights(shares);
+
+            // Apply subtle deterministic doctrine resonance from incoming cross-school influence edges!
+            int incomingCount = 0;
+            if (!string.IsNullOrEmpty(dominantId))
+            {
+                string bestPartner = null;
+                float bestStr = 12f;
+                foreach (var kv in st.InfluenceEdges)
                 {
-                    var g = st.GuestMinisters[gIdx];
-                    if (g == null || !g.Active || g.HostRealmId != realm.Id) continue;
-                    activeGuests++;
-                    weightsBySchool.TryGetValue(g.SchoolId, out float cur);
-                    weightsBySchool[g.SchoolId] = cur + 0.55f;
-                }
-
-                float totalWeight = 0f;
-                foreach (var kv in weightsBySchool) totalWeight += kv.Value;
-
-                var shares = new Dictionary<string, float>(StringComparer.Ordinal);
-                string dominantId = "";
-                float dominantShare = 0f;
-                if (totalWeight > 1e-5f)
-                {
-                    foreach (var kv in weightsBySchool.OrderByDescending(p => p.Value).ThenBy(p => p.Key, StringComparer.Ordinal))
+                    var e = kv.Value;
+                    if (e == null || e.Strength < 12f) continue;
+                    if (string.Equals(e.TargetSchoolId, dominantId, StringComparison.Ordinal))
                     {
-                        float sh = kv.Value / totalWeight;
-                        shares[kv.Key] = sh;
-                        if (string.IsNullOrEmpty(dominantId))
+                        incomingCount++;
+                        if (e.Kind != AW3SchoolInfluenceKind.Rivalry && e.Strength > bestStr)
                         {
-                            dominantId = kv.Key;
-                            dominantShare = sh;
+                            bestStr = e.Strength;
+                            bestPartner = e.SourceSchoolId;
                         }
                     }
                 }
-
-                var policy = AW3SchoolRules.AggregatePolicyWeights(shares);
-                var snap = new AW3RealmSchoolSnapshot
+                if (!string.IsNullOrEmpty(bestPartner))
                 {
-                    RealmId = realm.Id,
-                    DominantSchoolId = dominantId,
-                    DominantShare = dominantShare,
-                    SchoolShares = shares,
-                    Livelihood = policy.Livelihood,
-                    War = policy.War,
-                    Aggression = policy.Aggression,
-                    Peace = policy.Peace,
-                    Order = policy.Order,
-                    Commerce = policy.Commerce,
-                    Technology = policy.Technology,
-                    Contending = IsCultureContending(realm),
-                    OrthodoxSchoolId = OrthodoxSchoolIdFor(realm),
-                    ActiveAcademies = GetRealmAcademies(w, realm.Id).Count,
-                    ActiveGuestMinisters = activeGuests,
-                    UpdatedMonth = w.Month
-                };
-                st.RealmSnapshots[realm.Id] = snap;
+                    var pDef = AW3SchoolCatalog.FindSchool(bestPartner);
+                    if (pDef != null)
+                    {
+                        float resonance = Math.Min(0.14f, bestStr / 600f);
+                        policy = AW3SchoolRules.BlendPolicyWeights(policy, pDef.Direction, resonance);
+                    }
+                }
+            }
+
+            // Determine State Religion (宗教作为学派子系统: 本国最强学派自动成为其国教!).
+            st.RealmSnapshots.TryGetValue(realm.Id, out var prevSnap);
+            string prevStateSchoolId = prevSnap != null ? prevSnap.StateReligionSchoolId : "";
+            string orthoId = OrthodoxSchoolIdFor(realm);
+            string stateSchoolId = ResolveStateReligionSchoolId(
+                dominantId, dominantShare, orthoId, adoptedSchoolId, adopted, shares, prevStateSchoolId);
+            string stateRelName = !string.IsNullOrEmpty(stateSchoolId)
+                ? AW3SchoolCatalog.SchoolReligionTitle(stateSchoolId) : "";
+            float stateRelShare = !string.IsNullOrEmpty(stateSchoolId) && shares.TryGetValue(stateSchoolId, out float srs)
+                ? srs : 0f;
+            bool stateRelForeign = !string.IsNullOrEmpty(stateSchoolId) &&
+                                   AW3SchoolCatalog.SchoolCivCircle(stateSchoolId) != nativeCiv;
+
+            var snap = new AW3RealmSchoolSnapshot
+            {
+                RealmId = realm.Id,
+                NativeCivCircle = nativeCiv,
+                DominantSchoolId = dominantId,
+                DominantShare = dominantShare,
+                StateReligionSchoolId = stateSchoolId,
+                StateReligionName = stateRelName,
+                StateReligionShare = stateRelShare,
+                StateReligionIsForeign = stateRelForeign,
+                AdoptedSchoolId = adoptedSchoolId,
+                AdoptedFromCivName = adoptedCivName,
+                ForeignSchoolShare = AW3SchoolRules.Clamp01(foreignShare),
+                IncomingInfluenceCount = incomingCount,
+                SchoolShares = shares,
+                Livelihood = policy.Livelihood,
+                War = policy.War,
+                Aggression = policy.Aggression,
+                Peace = policy.Peace,
+                Order = policy.Order,
+                Commerce = policy.Commerce,
+                Technology = policy.Technology,
+                Contending = IsCultureContending(realm),
+                OrthodoxSchoolId = orthoId,
+                ActiveAcademies = GetRealmAcademies(w, realm.Id).Count,
+                ActiveGuestMinisters = activeGuests,
+                UpdatedMonth = w.Month
+            };
+            st.RealmSnapshots[realm.Id] = snap;
+
+            // Bind the strongest school's Religion entity onto Realm, Ruler, Cities & NationChronicle!
+            if (!string.IsNullOrEmpty(stateSchoolId))
+                SyncRealmStateReligion(w, st, realm, stateSchoolId, prevStateSchoolId);
+        }
+
+        static string ResolveStateReligionSchoolId(
+            string dominantId, float dominantShare, string orthoId,
+            string adoptedSchoolId, AW3RealmAdoptedSchool adopted,
+            Dictionary<string, float> shares, string prevStateSchoolId)
+        {
+            if (!string.IsNullOrEmpty(orthoId)) return orthoId;
+            if (adopted != null && adopted.Active && !string.IsNullOrEmpty(adoptedSchoolId))
+            {
+                shares.TryGetValue(adoptedSchoolId, out float adShare);
+                if (adopted.Source == AW3AdoptionSource.RoyalDecree && adShare >= 0.14f)
+                    return adoptedSchoolId;
+                if (string.Equals(dominantId, adoptedSchoolId, StringComparison.Ordinal))
+                    return adoptedSchoolId;
+            }
+            if (string.IsNullOrEmpty(dominantId)) return prevStateSchoolId ?? "";
+            if (string.IsNullOrEmpty(prevStateSchoolId) ||
+                string.Equals(prevStateSchoolId, dominantId, StringComparison.Ordinal))
+                return dominantId;
+
+            // Small hysteresis (8% margin & >= 30% share) prevents noisy year-to-year flips on close ties.
+            shares.TryGetValue(prevStateSchoolId, out float prevShare);
+            if (prevShare <= 0.01f || (dominantShare >= 0.30f && dominantShare - prevShare >= 0.08f))
+                return dominantId;
+            return prevStateSchoolId;
+        }
+
+        static Religion EnsureSchoolReligion(EmpireWorld w, AW3SchoolWorldState st, string schoolId, Realm fallbackRealm)
+        {
+            if (w == null || st == null || string.IsNullOrEmpty(schoolId)) return null;
+            var def = AW3SchoolCatalog.FindSchool(schoolId);
+            if (def == null) return null;
+            st.Schools.TryGetValue(schoolId, out var rec);
+
+            Religion rel = null;
+            if (rec != null && rec.LinkedReligionKey >= 0L)
+                rel = w.Religions.Get(rec.LinkedReligionKey);
+
+            if (rel == null || !rel.Alive)
+            {
+                Person founder = rec != null ? PersonById(w, rec.FounderPersonId) : null;
+                if (founder == null) founder = fallbackRealm?.Ruler;
+                rel = w.Religions.NewReligion(founder, withDefaults: false);
+                if (rel == null) return null;
+                rel.Name = def.ReligionTitle;
+                if (rec != null) rec.LinkedReligionKey = rel.Key;
+            }
+            else if (string.IsNullOrEmpty(rel.Name))
+            {
+                rel.Name = def.ReligionTitle;
+            }
+
+            // Sync EmpireCraft ReligionExtraData safely so ported religion systems see consistent Faith,
+            // Holy City (school origin city), and Religious Head (current school master)!
+            try
+            {
+                if (EmpireWorld.Current == w && rel.data != null)
+                {
+                    var extra = rel.GetOrCreate();
+                    if (extra != null)
+                    {
+                        if (string.IsNullOrEmpty(extra.Faith)) extra.Faith = def.FaithTypeName;
+                        if (rec != null)
+                        {
+                            var originCity = CityById(w, rec.OriginCityId);
+                            if (originCity != null && originCity.Alive) extra.CityID = originCity.Key;
+                            var master = PersonById(w, rec.CurrentMasterPersonId);
+                            if (master != null && master.Alive) extra.LeaderID = master.Key;
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            return rel;
+        }
+
+        static void SyncRealmStateReligion(
+            EmpireWorld w, AW3SchoolWorldState st, Realm realm,
+            string stateSchoolId, string prevStateSchoolId)
+        {
+            var rel = EnsureSchoolReligion(w, st, stateSchoolId, realm);
+            if (rel == null || !rel.Alive) return;
+
+            bool changed = !string.Equals(prevStateSchoolId, stateSchoolId, StringComparison.Ordinal);
+            bool realmRelChanged = realm.Religion != rel;
+
+            if (realmRelChanged) realm.SetReligion(rel);
+            if (realm.Ruler != null && realm.Ruler.Alive && realm.Ruler.Religion != rel)
+                realm.Ruler.SetReligion(rel);
+
+            // Each city adopts its locally strongest school's religion, defaulting to the realm's state religion!
+            for (int i = 0; i < realm.Cities.Count; i++)
+            {
+                var city = realm.Cities[i];
+                if (city == null || !city.Alive) continue;
+                string cityTopSchool = stateSchoolId;
+                float bestInf = 0.20f;
+                for (int sIdx = 0; sIdx < AW3SchoolCatalog.Schools.Count; sIdx++)
+                {
+                    string sid = AW3SchoolCatalog.Schools[sIdx].Id;
+                    if (!st.CityLedgers.TryGetValue(AW3SchoolWorldState.LedgerKey(city.Id, sid), out var led)) continue;
+                    if (led.CombinedInfluence > bestInf)
+                    {
+                        bestInf = led.CombinedInfluence;
+                        cityTopSchool = sid;
+                    }
+                }
+                var cityRel = string.Equals(cityTopSchool, stateSchoolId, StringComparison.Ordinal)
+                    ? rel
+                    : (EnsureSchoolReligion(w, st, cityTopSchool, realm) ?? rel);
+                if (cityRel != null && city.Religion != cityRel)
+                    city.SetReligion(cityRel);
+            }
+
+            // Update NationChronicle PolityRecord.ReligionName immediately!
+            var polity = w.Chronicle?.ActiveForRealm(realm.Id);
+            if (polity != null) polity.ReligionName = rel.Name;
+
+            if (changed)
+            {
+                var def = AW3SchoolCatalog.FindSchool(stateSchoolId);
+                string civShort = def != null ? AW3SchoolCatalog.CivCircleShortName(def.OriginCivCircle) : "诸子";
+                string sName = def != null ? def.Name : stateSchoolId;
+                string text = string.IsNullOrEmpty(prevStateSchoolId)
+                    ? $"奉派为教：{realm.Name}以【{civShort}·{sName}】势冠全国，奉「{rel.Name}」为国教。"
+                    : $"改奉国教：{realm.Name}因【{civShort}·{sName}】兴盛，由「{AW3SchoolCatalog.SchoolReligionTitle(prevStateSchoolId)}」改奉「{rel.Name}」为国教。";
+                AW3ChronicleBridge.RecordRealmEvent(w, realm, PolityEventCategory.Culture, text,
+                    postToNews: !string.IsNullOrEmpty(prevStateSchoolId),
+                    targetCityId: realm.Capital != null ? realm.Capital.Id : -1);
             }
         }
 
@@ -1428,6 +2152,19 @@ namespace EmpireCraft.Core
                 if (string.Equals(w.Clans[i].Surname, clean, StringComparison.Ordinal))
                     return w.Clans[i];
             return WorldOps.NewClan(w, clean);
+        }
+
+        static Realm ResolveSuzerainRealm(Realm realm)
+        {
+            if (realm == null || !realm.Alive) return null;
+            try
+            {
+                var emp = realm.GetEmpire();
+                if (emp != null && emp.Alive && emp.CoreKingdom != null && emp.CoreKingdom.Alive && emp.CoreKingdom != realm)
+                    return emp.CoreKingdom;
+            }
+            catch { }
+            return null;
         }
 
         static Person PersonById(EmpireWorld w, int id) =>

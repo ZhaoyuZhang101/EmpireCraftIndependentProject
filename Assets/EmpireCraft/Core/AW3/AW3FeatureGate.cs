@@ -43,6 +43,13 @@ namespace EmpireCraft.Core
 
             if (IsHuaxiaCulture(key)) return true;
 
+            // Multi-civilization schools (2026-11-30): every recognized EmpireCraft civilization circle
+            // has its own native schools (Huaxia, Western, Islamic, Dharmic, EastAsiaRim, Steppe,
+            // AmericasAfrica), while synthetic/unknown test culture names stay off unless opted in.
+            if (string.Equals(feature, SchoolsFeature, StringComparison.OrdinalIgnoreCase) &&
+                AW3SchoolCatalog.ResolveCivCircle(key).HasValue)
+                return true;
+
             // Opt-in via CultureRule.jsonc -> setting.political_traits without editing generated CultureRules.cs.
             try
             {
@@ -80,16 +87,23 @@ namespace EmpireCraft.Core
 
         public static string ResolveCultureFamily(Realm realm)
         {
-            if (realm == null) return "";
-            if (realm.Culture != null && realm.Culture.Alive && !string.IsNullOrWhiteSpace(realm.Culture.Family))
+            if (realm == null || !realm.HasCulture()) return "";
+            if (!string.IsNullOrWhiteSpace(realm.Culture.Family))
                 return realm.Culture.Family;
-            try
-            {
-                string id = CultureService.GetRealmCulture(realm);
-                if (!string.IsNullOrWhiteSpace(id)) return id;
-            }
-            catch { }
-            return realm.Culture?.Name ?? "";
+            if (!string.IsNullOrWhiteSpace(realm.Culture.Name))
+                return realm.Culture.Name;
+            return "";
+        }
+
+        public static AW3CivCircle? TryResolveRealmCivCircle(Realm realm)
+        {
+            string family = ResolveCultureFamily(realm);
+            return AW3SchoolCatalog.ResolveCivCircle(family);
+        }
+
+        public static AW3CivCircle ResolveRealmCivCircle(Realm realm)
+        {
+            return TryResolveRealmCivCircle(realm) ?? AW3CivCircle.Huaxia;
         }
     }
 }

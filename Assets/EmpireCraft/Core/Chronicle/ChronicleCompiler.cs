@@ -353,8 +353,13 @@ namespace EmpireCraft.Core
             string endTerritoryPhrase = alive ? $"现领有 {curProvinces} 省" : $"灭亡前领有 {curProvinces} 省";
             art.LeadParagraphs.Add(T($"极盛时领有 {peakProvinces} 省，人口最多时约 {FormatPop(peakPop)}；{endTerritoryPhrase}{vassalClause}。"));
 
-            // Para 4: wars, faith, script
-            string faithClause = string.IsNullOrEmpty(p.ReligionName) ? "" : $"国中奉{p.ReligionName}为国教、";
+            // Para 4: wars, faith (backed by strongest school when AW3 schools are active), script
+            var topSchoolSnap = (w?.AW3?.Schools != null && w.AW3.Schools.HasData && p.RealmId >= 0)
+                ? AW3SchoolAdapter.GetRealmSnapshot(w, p.RealmId) : null;
+            string effectiveRel = topSchoolSnap != null && !string.IsNullOrEmpty(topSchoolSnap.StateReligionName)
+                ? topSchoolSnap.StateReligionName
+                : p.ReligionName;
+            string faithClause = string.IsNullOrEmpty(effectiveRel) ? "" : $"国中奉{effectiveRel}为国教、";
             string warClause = wars.Count == 0
                 ? $"{displayName}立国以来尚未爆发重大对外战事。"
                 : $"{displayName}一共打过 {wars.Count} 场战争，胜 {warsWon} 败 {warsLost}" + (keyWar != null ? $"，以{keyWar.Title}最为关键。" : "。");
@@ -378,7 +383,10 @@ namespace EmpireCraft.Core
             art.InfoboxFacts.Add(new WikiFactRow { Key = T(p.IsRepublic ? "首任元首" : (p.IsEmpire ? "开国皇帝" : "开国君主")), Value = T(founderName), LinkPersonId = p.Rulers.Count > 0 ? p.Rulers[0].PersonId : -1 });
             art.InfoboxFacts.Add(new WikiFactRow { Key = T("战争"), Value = T($"{wars.Count} 场 · 胜 {warsWon} 败 {warsLost}") });
             art.InfoboxFacts.Add(new WikiFactRow { Key = T("政体"), Value = T(regime) });
-            art.InfoboxFacts.Add(new WikiFactRow { Key = T("国教"), Value = T(string.IsNullOrEmpty(p.ReligionName) ? "多元信仰" : p.ReligionName) });
+            string infoboxRel = topSchoolSnap != null && !string.IsNullOrEmpty(topSchoolSnap.StateReligionName)
+                ? $"{topSchoolSnap.StateReligionName}（{AW3SchoolCatalog.SchoolName(topSchoolSnap.StateReligionSchoolId)}）"
+                : (string.IsNullOrEmpty(p.ReligionName) ? "多元信仰" : p.ReligionName);
+            art.InfoboxFacts.Add(new WikiFactRow { Key = T("国教"), Value = T(infoboxRel) });
             art.InfoboxFacts.Add(new WikiFactRow { Key = T("文字"), Value = T(p.ScriptName) });
             if (!alive && ctx.FallenEmpire != null)
             {
@@ -1162,7 +1170,22 @@ namespace EmpireCraft.Core
             var sec = new WikiSection { Id = "culture", Title = T("文化与宗教"), Question = T("主体文明、文字、国教与科技制度") };
             sec.TableRows.Add(new WikiFactRow { Key = T("主体文明"), Value = T(culture) });
             sec.TableRows.Add(new WikiFactRow { Key = T("通用文字"), Value = T(p.ScriptName) });
-            sec.TableRows.Add(new WikiFactRow { Key = T("国教"), Value = T(string.IsNullOrEmpty(p.ReligionName) ? "多元信仰" : p.ReligionName) });
+            var earlySchoolSnap = (w?.AW3?.Schools != null && w.AW3.Schools.HasData && p.RealmId >= 0)
+                ? AW3SchoolAdapter.GetRealmSnapshot(w, p.RealmId) : null;
+            string religionRowVal;
+            if (earlySchoolSnap != null && !string.IsNullOrEmpty(earlySchoolSnap.StateReligionName))
+            {
+                var relSchoolDef = AW3SchoolCatalog.FindSchool(earlySchoolSnap.StateReligionSchoolId);
+                string relOrigin = relSchoolDef != null
+                    ? $"{AW3SchoolCatalog.CivCircleShortName(relSchoolDef.OriginCivCircle)}·{relSchoolDef.Name}"
+                    : earlySchoolSnap.StateReligionSchoolId;
+                religionRowVal = $"{earlySchoolSnap.StateReligionName}（源于最强学派【{relOrigin}】）";
+            }
+            else
+            {
+                religionRowVal = string.IsNullOrEmpty(p.ReligionName) ? "多元信仰" : p.ReligionName;
+            }
+            sec.TableRows.Add(new WikiFactRow { Key = T("国教"), Value = T(religionRowVal) });
             if (ctx != null && ctx.PortedActive && !string.IsNullOrEmpty(p.CultureId))
             {
                 try
@@ -1179,7 +1202,8 @@ namespace EmpireCraft.Core
                 }
                 catch { }
             }
-            // AW3 Phase 1A: Enrich Section 10 (文化与宗教) with Hundred Schools, Academies, Guest Ministers & Debates.
+            // AW3 Multi-Civilization Schools: Enrich Section 10 (文化与宗教) with native/foreign schools,
+            // cross-civilization school adoption, mutual influence edges, academies, guest ministers & debates.
             string schoolVerdict = null;
             if (w?.AW3?.Schools != null && w.AW3.Schools.HasData && p.RealmId >= 0)
             {
@@ -1187,14 +1211,42 @@ namespace EmpireCraft.Core
                 var acads = AW3SchoolAdapter.GetRealmAcademies(w, p.RealmId);
                 var guests = AW3SchoolAdapter.GetGuestMinisters(w, p.RealmId, activeOnly: false);
                 var debates = AW3SchoolAdapter.GetRecentDebates(w, p.RealmId, limit: 6);
+                var adopted = AW3SchoolAdapter.GetActiveAdoptedSchool(w, p.RealmId);
+                if (snap != null)
+                {
+                    sec.TableRows.Add(new WikiFactRow { Key = T("文明学派圈"), Value = T(AW3SchoolCatalog.CivCircleName(snap.NativeCivCircle)) });
+                }
                 if (snap != null && !string.IsNullOrEmpty(snap.DominantSchoolId))
                 {
+                    var domDef = AW3SchoolCatalog.FindSchool(snap.DominantSchoolId);
                     string domName = AW3SchoolCatalog.SchoolName(snap.DominantSchoolId);
+                    bool domForeign = domDef != null && domDef.OriginCivCircle != snap.NativeCivCircle;
+                    string domPrefix = domForeign ? AW3SchoolCatalog.CivCircleShortName(domDef.OriginCivCircle) + "·" : "";
                     string trend = !string.IsNullOrEmpty(snap.OrthodoxSchoolId)
                         ? $"定于一尊（独尊{AW3SchoolCatalog.SchoolName(snap.OrthodoxSchoolId)}）"
-                        : snap.Contending ? "百家争鸣" : "诸子渐兴";
-                    sec.TableRows.Add(new WikiFactRow { Key = T("主导学派"), Value = T($"{domName}（占比 {snap.DominantShare * 100f:0}% · {trend}）") });
-                    schoolVerdict = $"{p.Name}承袭{culture}礼俗，学术以{domName}居首（{trend}）。";
+                        : snap.Contending ? "百家争鸣" : "学派初兴";
+                    sec.TableRows.Add(new WikiFactRow { Key = T("主导学派"), Value = T($"{domPrefix}{domName}（占比 {snap.DominantShare * 100f:0}% · {trend}）") });
+                    schoolVerdict = $"{p.Name}承袭{culture}礼俗，学术以{domPrefix}{domName}居首（{trend}）。";
+                }
+                if (adopted != null && !string.IsNullOrEmpty(adopted.SchoolId))
+                {
+                    string srcCiv = AW3SchoolCatalog.CivCircleShortName(adopted.SourceCivCircle);
+                    string aSchool = AW3SchoolCatalog.SchoolName(adopted.SchoolId);
+                    string aVia = AW3SchoolRules.AdoptionSourceName(adopted.Source);
+                    sec.TableRows.Add(new WikiFactRow { Key = T("采纳外邦学派"), Value = T($"【{srcCiv}·{aSchool}】（{aVia} · 第 {YearOf(w, adopted.AdoptedMonth)} 年）") });
+                    schoolVerdict = $"{p.Name}本属{AW3SchoolCatalog.CivCircleName(adopted.RealmCivCircle)}，兼采{srcCiv}之{aSchool}（{aVia}），兼容并蓄。";
+                }
+                if (snap != null && !string.IsNullOrEmpty(snap.DominantSchoolId))
+                {
+                    var edges = AW3SchoolAdapter.GetInfluenceEdges(w, snap.DominantSchoolId, crossCivOnly: false);
+                    if (edges.Count > 0)
+                    {
+                        var topE = edges[0];
+                        string sName = AW3SchoolCatalog.CivCircleShortName(AW3SchoolCatalog.SchoolCivCircle(topE.SourceSchoolId)) + "·" + AW3SchoolCatalog.SchoolName(topE.SourceSchoolId);
+                        string tName = AW3SchoolCatalog.CivCircleShortName(AW3SchoolCatalog.SchoolCivCircle(topE.TargetSchoolId)) + "·" + AW3SchoolCatalog.SchoolName(topE.TargetSchoolId);
+                        string kindW = AW3SchoolRules.InfluenceKindName(topE.Kind);
+                        sec.TableRows.Add(new WikiFactRow { Key = T("学派交融影响"), Value = T($"{sName} → {tName}（{kindW} · 强度 {topE.Strength:0}）") });
+                    }
                 }
                 if (acads.Count > 0)
                 {
