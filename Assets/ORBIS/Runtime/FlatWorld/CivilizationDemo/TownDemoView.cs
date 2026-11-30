@@ -127,6 +127,7 @@ namespace Orbis.Flat
             ReleaseCombat();
             ReleaseWallOpponents();
             ReleaseBreachOpponents();
+            ReleaseSiegeSortie();
             EndVolley();
             volleyCue.Reset(); observedResident = null;
             if (people)
@@ -230,6 +231,7 @@ namespace Orbis.Flat
             DrawCrowd(nav, camera, running ? crowdDelta : 0);
             worksite.Draw(nav);
             DrawVolley(nav, shadows);
+            DrawSiegeSortie(nav, running, shadows, camera);
             int atBreach = DrawBreachOpponents(nav, running, shadows);
             int atParapet = DrawWallOpponents(nav, running, shadows);
             for (int i = 0; i < Actors.Length; i++)

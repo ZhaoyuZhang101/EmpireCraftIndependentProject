@@ -2327,6 +2327,75 @@ public static partial class RulesChecks
         Console.WriteLine($"PASS aw3 multiciv+religion+tree ({checks} checks): civs={activeCivs.Count}, schools={st.Schools.Count}, crossEdges={crossEdges.Count}, treeNodes={tree.Nodes.Count}, v10={bytesV10.Length} bytes");
     }
 
+    public static void RtsBattleAndSiege()
+    {
+        checks = 0;
+
+        // 1. Persistent Siege Artillery Battery FSM: NEVER vanishes during reload across multiple salvos!
+        var gun = RtsUnit.Create(1, 0, RtsArmType.Artillery, "红夷大炮连", "大齐", "Huaxia", 0xC94B38u, 48, 0f, -8f);
+        var bat = new RtsArtilleryBatteryFsm(gun, initialReloadFraction: 0.25f);
+        bool sawReload = false, sawAim = false, sawFire = false, alwaysVisible = true;
+        for (int step = 0; step < 300; step++) // 15 seconds at 20 Hz
+        {
+            bat.Tick(0.05f, hasTarget: true, underMeleeAttack: false);
+            if (!bat.CrewVisible) alwaysVisible = false;
+            if (gun.Action == RtsUnitAction.Reloading) sawReload = true;
+            if (gun.Action == RtsUnitAction.Aiming) sawAim = true;
+            if (gun.Action == RtsUnitAction.Firing) sawFire = true;
+        }
+        Check(alwaysVisible && sawReload && sawAim && sawFire && bat.SalvosFired >= 3,
+            $"Persistent artillery FSM stays visible across reload/aim/fire cycles (salvos={bat.SalvosFired}, ammo={gun.Ammo}/{gun.MaxAmmo})");
+
+        // Interruption when garrison sortie hits battery: pauses reload, enters Disrupted, crew STILL visible!
+        bat.Tick(0.10f, hasTarget: true, underMeleeAttack: true);
+        Check(bat.CrewVisible && gun.Action == RtsUnitAction.Disrupted,
+            "Sortie melee contact interrupts artillery reload into Disrupted state without vanishing");
+
+        // 2. Active Garrison Sortie AI (autonomous sortie against besieging artillery + manual recall)
+        var siege = new RtsSiegeTacticalSim(
+            "罗马", "Roma", 0x9C3E38u,
+            "大齐", "Huaxia", 0xC98D32u,
+            gateX: 0f, gateZ: -5.5f, outDirX: 0f, outDirZ: -1f,
+            batteryX: 1.4f, batteryZ: -11.2f, wallX: 1.4f, wallZ: -5.5f);
+        bool sawSortieCharge = false, sawSortieEngage = false, sawBatteryDisrupted = false;
+        float initBatHp = siege.SiegeBattery.Unit.Hp;
+        for (int step = 0; step < 260; step++) // 13 seconds
+        {
+            siege.Tick(0.05f, enemyArtilleryActive: true);
+            if (siege.SortieCavalry.Action == RtsUnitAction.SortieCharge || siege.SortieInfantry.Action == RtsUnitAction.SortieCharge)
+                sawSortieCharge = true;
+            if (siege.SortieCavalry.Action == RtsUnitAction.SortieEngage || siege.SortieInfantry.Action == RtsUnitAction.SortieEngage)
+                sawSortieEngage = true;
+            if (siege.SiegeBattery.Unit.Action == RtsUnitAction.Disrupted)
+                sawBatteryDisrupted = true;
+        }
+        Check(siege.SortiesLaunched >= 1 && sawSortieCharge && sawSortieEngage,
+            $"Garrison autonomously launches sortie and engages besiegers (sorties={siege.SortiesLaunched})");
+        Check(sawBatteryDisrupted && siege.SiegeBattery.Unit.Hp < initBatHp,
+            $"Sortie strike force disrupts besieging artillery and damages battery ({initBatHp:0} -> {siege.SiegeBattery.Unit.Hp:0})");
+        siege.OrderRecall();
+        Check(siege.SortieCavalry.Action == RtsUnitAction.SortieFallback || !siege.SortieCavalry.IsAlive,
+            "Manual recall orders surviving sortie squad back to city gate");
+
+        // 3. Total War Real-Time Multi-Regiment Field Battle Simulation
+        var field = new RtsFieldBattleSim(
+            "大齐", "Huaxia", 0xC94B38u, 1200, 101, 1,
+            "大食", "Arab", 0x2F8A66u, 1100, 202, 2);
+        Check(field.Units.Count == 10 && field.Batteries.Count == 2,
+            $"Total War field battle deploys {field.Units.Count} RTS regiments with {field.Batteries.Count} persistent batteries");
+        field.PlayerOrder = RtsTacticalOrder.Charge;
+        for (int step = 0; step < 360; step++) field.Tick(0.05f); // 18 seconds
+        field.Summary(out int aAlive, out int dAlive, out float aHp, out float dHp, out float aMor, out float dMor);
+        Check(field.TotalArrowVolleys >= 2 && field.TotalCannonSalvos >= 2 && field.TotalMeleeHits >= 10,
+            $"Real-time field battle resolves arrows={field.TotalArrowVolleys}, cannons={field.TotalCannonSalvos}, melee={field.TotalMeleeHits}");
+        Check(aHp < 0.99f && dHp < 0.99f && aAlive < 1200 && dAlive < 1100,
+            $"Both sides take authentic RTS HP/soldier/morale casualties (A={aAlive} {aHp:P0} mor={aMor:0}, D={dAlive} {dHp:P0} mor={dMor:0})");
+        Check(field.Batteries.Values.All(b => !b.Unit.IsAlive || b.CrewVisible),
+            "Field artillery crews never vanish while alive and reloading");
+
+        Console.WriteLine($"PASS rts battle & siege ({checks} checks): salvos={bat.SalvosFired}, sorties={siege.SortiesLaunched}, arrows={field.TotalArrowVolleys}, cannons={field.TotalCannonSalvos}, melee={field.TotalMeleeHits}");
+    }
+
     public static string Summary(EmpireWorld w)
     {
         int realms = 0, cities = 0, restless = 0, arrears = 0; double stability = 0, corruption = 0, strain = 0, legitimacy = 0; long treasury = 0;

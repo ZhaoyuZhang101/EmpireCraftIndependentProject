@@ -1,3 +1,4 @@
+using EmpireCraft.Core;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -9,15 +10,17 @@ namespace Orbis.Flat
         {
             internal Transform Root;
             internal HanTownVillager Crew;
+            internal HanTownVillager LoaderLeft, LoaderRight;
             internal GameObject Flash, Round;
             internal GameObject[] Puffs, Chips;
             internal Mesh[] Meshes;
             internal Material Glow;
-            internal TownBuildingShadows.Caster CrewShadow;
+            internal TownBuildingShadows.Caster CrewShadow, LoaderLeftShadow, LoaderRightShadow;
             internal Vector2 Battery, Target;
             internal float Height, Age;
             internal int Section;
             internal bool OpensBreach;
+            internal bool PersistentBattery;
         }
         Volley volley;
         TownVolleyCue volleyCue;
@@ -26,8 +29,17 @@ namespace Orbis.Flat
         uint observedBreaches;
         internal HanTownVillager VolleyCrew => volley?.Crew;
         internal int VolleyCount { get; private set; }
-        internal int VolleyPhase => volley == null ? 0 : TownVolleyCue.Phase(volley.Age);
+        internal int VolleyPhase => volley == null ? 0
+            : volley.PersistentBattery && siegeSim?.SiegeBattery != null
+                ? (siegeSim.SiegeBattery.Unit.Action == RtsUnitAction.Firing ? 3
+                    : siegeSim.SiegeBattery.Unit.Action == RtsUnitAction.Aiming ? 2
+                    : siegeSim.SiegeBattery.Unit.Action == RtsUnitAction.Reloading ? 1 : 4)
+                : TownVolleyCue.Phase(volley.Age);
         internal Vector3 VolleyImpactPoint { get; private set; }
+        internal bool HasPersistentSiegeBattery => volley != null && volley.Root && volley.Crew && volley.Crew.gameObject.activeInHierarchy;
+        internal Vector2 SiegeBatteryChart => volley != null ? volley.Battery : default;
+        internal Vector2 SiegeTargetChart => volley != null ? volley.Target : default;
+        internal int SiegeBatterySection => volley != null ? volley.Section : -1;
 
         int PrepareVolley(bool running)
         {
@@ -43,16 +55,65 @@ namespace Orbis.Flat
             observedBreaches = Town.WallBreachMask;
             float now = combatClock;
             float step = Town.WallContactActive ? Mathf.Clamp(now - previousVolleyClock, 0, .18f) :
-                running ? Mathf.Min(Time.deltaTime,.18f) : 0;
+                running ? Mathf.Min(Time.deltaTime, .18f) : 0;
             previousVolleyClock = now;
             if (Town.WallDrillActive) { EndVolley(); return -1; }
-            if (newVolley && (uint)panel < TownFortifications.SectionCount)
+
+            // Determine whether an active siege bombardment/contact keeps a persistent siege battery deployed!
+            bool siegeActive = Town.WallContactActive && !Town.WallDrillActive;
+            int activePanel = (uint)panel < TownFortifications.SectionCount ? panel
+                : (siegeActive && Town.WallContactSide >= 0 ? Town.WallContactSide * TownFortifications.SectionsPerSide + 1 : -1);
+
+            if (newVolley && (uint)activePanel < TownFortifications.SectionCount)
             {
-                EndVolley();
-                BeginVolley(panel, (opened & 1u << panel) != 0);
-                step = 0;
+                if (volley == null || volley.Section != activePanel)
+                {
+                    EndVolley();
+                    BeginVolley(activePanel, (opened & 1u << activePanel) != 0, persistent: true);
+                }
+                else
+                {
+                    volley.OpensBreach = (opened & 1u << activePanel) != 0;
+                    volley.Age = 0f;
+                    siegeSim?.SiegeBattery?.TriggerImmediateSalvo();
+                    VolleyCount++;
+                }
+                step = 0f;
             }
+            else if (volley == null && siegeActive && (uint)activePanel < TownFortifications.SectionCount)
+            {
+                // Deploy persistent siege artillery battery for any active siege so crew & gun stay visible!
+                BeginVolley(activePanel, opensBreach: false, persistent: true);
+                step = 0f;
+            }
+
             if (volley == null) return -1;
+
+            // Keep siege battery persistently deployed & visibly reloading (NEVER vanish between shots!).
+            // Only retire when siege & bombardment have genuinely ended or the battery was destroyed by a garrison sortie!
+            if (volley.PersistentBattery)
+            {
+                EnsureSiegeSim();
+                if (siegeSim != null)
+                {
+                    TickSiegeSimOnce(step, siegeActive || (uint)panel < TownFortifications.SectionCount);
+                    var fsm = siegeSim.SiegeBattery;
+                    if (fsm != null && fsm.JustFiredThisTick) VolleyCount++;
+                    if (fsm != null && !fsm.Unit.IsAlive)
+                    {
+                        // Destroyed by garrison sortie!
+                        EndVolley();
+                        return -1;
+                    }
+                    if (!siegeActive && (uint)panel >= TownFortifications.SectionCount && (fsm == null || fsm.FlashAge > 2.5f))
+                    {
+                        EndVolley();
+                        return -1;
+                    }
+                    return fsm != null && fsm.FlightProgress >= 0f && fsm.FlightProgress < 1f ? volley.Section : -1;
+                }
+            }
+
             volley.Age += step;
             if (volley.Age >= TownVolleyCue.End) { EndVolley(); return -1; }
             return volley.Age < TownVolleyCue.Impact ? volley.Section : -1;
@@ -64,122 +125,190 @@ namespace Orbis.Flat
             var fire = volley;
             var wall = Town.FortificationLayout.Sections[fire.Section];
             var footing = Site.Offset(fire.Battery);
-            if (!nav.TryTownSurface(footing, out var ground, out var survey) ||
-                !fortifications.TryWallPoint(fire.Section, fire.Target, 0, out var abutment, out var wallFrame))
+            if (!nav.TryTownSurface(footing, out var ground, out var survey))
             {
-                Show(fire.Root.gameObject,false);
+                Show(fire.Root.gameObject, false);
                 return;
             }
-            Show(fire.Root.gameObject,true);
-            // The ordinary raised-footing query rejects a collapsed walkway.
-            // Its ground anchor still carries the rubble and impact dust.
-            var impact = abutment + wallFrame*Vector3.up*(fire.Height*Site.Scale);
+            if (!fortifications.TryWallPoint(fire.Section, fire.Target, 0, out var abutment, out var wallFrame))
+            {
+                if (!nav.TryTownSurface(Site.Offset(fire.Target), out abutment, out wallFrame))
+                {
+                    abutment = ground;
+                    wallFrame = survey;
+                }
+            }
+            Show(fire.Root.gameObject, true);
+            var impact = abutment + wallFrame * Vector3.up * (fire.Height * Site.Scale);
             VolleyImpactPoint = impact;
             var radial = GeographicUp(footing);
             var delta = fire.Target - fire.Battery;
-            var heading = survey * Quaternion.Euler(0, Mathf.Atan2(delta.x,delta.y)*Mathf.Rad2Deg, 0);
-            float age = fire.Age, flashAge = age-TownVolleyCue.Flash;
-            float recoil = flashAge < 0 ? 0 : Mathf.Sin(Mathf.PI*Mathf.Clamp01(flashAge/.37f))*.14f;
-            SetFooting(fire.Crew.transform, ground + (survey*Vector3.up*.025f - heading*Vector3.forward*recoil)*Site.Scale, heading);
-            fire.Crew.SetMapFooting(radial, nav.IsAtlas ? survey*Vector3.forward : Vector3.zero);
-            fire.Crew.SetArtilleryCue(age < TownVolleyCue.Flash ? Mathf.Lerp(.08f,.74f,Mathf.SmoothStep(0,1,age/TownVolleyCue.Flash)) :
-                Mathf.Lerp(.74f,.98f,Mathf.Clamp01(flashAge/.58f)));
-            shadows.DrawResident(ref fire.CrewShadow,fire.Crew,radial);
+            var heading = survey * Quaternion.Euler(0, Mathf.Atan2(delta.x, delta.y) * Mathf.Rad2Deg, 0);
+
+            // Drive continuous persistent RTS artillery animation (Reload -> Aim -> Fire -> Recover -> Reload, or Disrupted!)
+            float flashAge, impactAge, flight, cuePose;
+            bool inFlight;
+            var fsm = fire.PersistentBattery ? siegeSim?.SiegeBattery : null;
+            if (fsm != null)
+            {
+                flashAge = fsm.FlashAge;
+                impactAge = fsm.ImpactAge;
+                flight = Mathf.Clamp01(fsm.FlightProgress);
+                inFlight = fsm.FlightProgress > 0.02f && fsm.FlightProgress < 1f;
+                cuePose = fsm.CrewAnimationCue();
+            }
+            else
+            {
+                float age = fire.Age;
+                flashAge = age - TownVolleyCue.Flash;
+                impactAge = age - TownVolleyCue.Impact;
+                flight = Mathf.Clamp01(flashAge / (TownVolleyCue.Impact - TownVolleyCue.Flash));
+                inFlight = flashAge > .035f && age < TownVolleyCue.Impact;
+                cuePose = age < TownVolleyCue.Flash
+                    ? Mathf.Lerp(.08f, .74f, Mathf.SmoothStep(0, 1, age / TownVolleyCue.Flash))
+                    : Mathf.Lerp(.74f, .98f, Mathf.Clamp01(flashAge / .58f));
+            }
+
+            float recoil = flashAge < 0f || flashAge > 0.45f ? 0f : Mathf.Sin(Mathf.PI * Mathf.Clamp01(flashAge / .37f)) * .16f;
+            SetFooting(fire.Crew.transform, ground + (survey * Vector3.up * .025f - heading * Vector3.forward * recoil) * Site.Scale, heading);
+            fire.Crew.SetMapFooting(radial, nav.IsAtlas ? survey * Vector3.forward : Vector3.zero);
+            fire.Crew.SetArtilleryCue(cuePose);
+            shadows.DrawResident(ref fire.CrewShadow, fire.Crew, radial);
+
+            // Persistent flanking artillery loaders/escorts stay visibly working beside the gun during reload!
+            bool reloading = fsm != null && (fsm.Unit.Action == RtsUnitAction.Reloading || fsm.Unit.Action == RtsUnitAction.Aiming);
+            bool disrupted = fsm != null && fsm.Unit.Action == RtsUnitAction.Disrupted;
+            PlaceCrewHelper(fire.LoaderLeft, ref fire.LoaderLeftShadow, nav, shadows, fire.Battery, delta, -1.05f, -0.35f, reloading, disrupted);
+            PlaceCrewHelper(fire.LoaderRight, ref fire.LoaderRightShadow, nav, shadows, fire.Battery, delta, +1.15f, -0.55f, reloading, disrupted);
 
             // Authored socket on the existing solid ceremonial carriage prop.
-            var muzzle = fire.Crew.transform.TransformPoint(new Vector3(.408f,.843f,1.502f));
-            var up = wallFrame*Vector3.up;
-            var right = wallFrame*new Vector3(wall.Tangent.x,0,wall.Tangent.y);
-            var outward = wallFrame*new Vector3(-wall.Inward.x,0,-wall.Inward.y);
-            float flight = Mathf.Clamp01(flashAge/(TownVolleyCue.Impact - TownVolleyCue.Flash));
-            var launch = heading * Quaternion.Euler(-10,0,0);
-            PlaceEffect(fire.Flash, flashAge >= 0 && flashAge < .14f, muzzle, launch,
-                .65f+.47f*Mathf.Sin(Mathf.PI*Mathf.Clamp01(flashAge/.14f)));
-            // This curve connects two painted points over the short animation.
-            var roundPoint = Vector3.Lerp(muzzle, impact, flight) + up*(4*flight*(1-flight)*1.05f*Site.Scale);
-            PlaceEffect(fire.Round, flashAge > .035f && age < TownVolleyCue.Impact, roundPoint, heading, 1.18f);
-            float impactAge = age-TownVolleyCue.Impact;
+            var muzzle = fire.Crew.transform.TransformPoint(new Vector3(.408f, .843f, 1.502f));
+            var up = wallFrame * Vector3.up;
+            var right = wallFrame * new Vector3(wall.Tangent.x, 0, wall.Tangent.y);
+            var outward = wallFrame * new Vector3(-wall.Inward.x, 0, -wall.Inward.y);
+            var launch = heading * Quaternion.Euler(-10, 0, 0);
+            PlaceEffect(fire.Flash, flashAge >= 0f && flashAge < .16f, muzzle, launch,
+                .65f + .52f * Mathf.Sin(Mathf.PI * Mathf.Clamp01(flashAge / .16f)));
+            var roundPoint = Vector3.Lerp(muzzle, impact, flight) + up * (4f * flight * (1f - flight) * 1.15f * Site.Scale);
+            PlaceEffect(fire.Round, inFlight, roundPoint, heading, 1.24f);
+
             for (int i = 0; i < fire.Puffs.Length; i++)
             {
                 bool nearWall = i >= 2;
-                int j = nearWall ? i-2 : i;
-                float t = (nearWall ? impactAge : flashAge) - j*.085f;
-                float life = nearWall ? .93f : .74f;
-                float u = Mathf.Clamp01(t/life);
+                int j = nearWall ? i - 2 : i;
+                float t = (nearWall ? impactAge : flashAge) - j * .085f;
+                float life = nearWall ? .95f : .78f;
+                float u = Mathf.Clamp01(t / life);
                 var center = nearWall ? impact : muzzle;
-                var drift = nearWall ? outward : launch*Vector3.forward;
-                var at = center + (up*(.14f+.56f*u) + drift*(.17f+.56f*u) + right*((j==0 ? -.15f:.18f)*(.35f+u)))*Site.Scale;
-                float size = Mathf.Pow(Mathf.Max(0,Mathf.Sin(Mathf.PI*u)),.68f)*(nearWall ? .91f:.65f);
-                PlaceEffect(fire.Puffs[i], t >= 0 && t < life, at, wallFrame*Quaternion.Euler(0,39*i,0), size);
+                var drift = nearWall ? outward : launch * Vector3.forward;
+                var at = center + (up * (.14f + .58f * u) + drift * (.17f + .58f * u) + right * ((j == 0 ? -.15f : .18f) * (.35f + u))) * Site.Scale;
+                float size = Mathf.Pow(Mathf.Max(0, Mathf.Sin(Mathf.PI * u)), .68f) * (nearWall ? .94f : .68f);
+                PlaceEffect(fire.Puffs[i], t >= 0f && t < life, at, wallFrame * Quaternion.Euler(0, 39 * i, 0), size);
             }
             for (int i = 0; i < fire.Chips.Length; i++)
             {
-                float t = impactAge - i*.025f;
-                float u = Mathf.Clamp01(t/.59f);
-                var at = impact + (right*((i-1.5f)*.61f*u) + outward*((.56f+.11f*i)*u)
-                    + up*(Mathf.Sin(Mathf.PI*u)*(.72f+.12f*i)-.62f*u))*Site.Scale;
-                PlaceEffect(fire.Chips[i], t >= 0 && t < .59f, at, wallFrame*Quaternion.Euler(151*u,47*i,117*u), 1-.76f*u);
+                float t = impactAge - i * .025f;
+                float u = Mathf.Clamp01(t / .62f);
+                var at = impact + (right * ((i - 1.5f) * .61f * u) + outward * ((.56f + .11f * i) * u)
+                    + up * (Mathf.Sin(Mathf.PI * u) * (.72f + .12f * i) - .62f * u)) * Site.Scale;
+                PlaceEffect(fire.Chips[i], t >= 0f && t < .62f, at, wallFrame * Quaternion.Euler(151 * u, 47 * i, 117 * u), 1 - .76f * u);
             }
+        }
+
+        void PlaceCrewHelper(HanTownVillager helper, ref TownBuildingShadows.Caster shadow, FlatScrollNavigator nav, TownBuildingShadows shadows,
+            Vector2 battery, Vector2 aimDelta, float lateral, float back, bool reloading, bool disrupted)
+        {
+            if (!helper) return;
+            Vector2 fwd = aimDelta.sqrMagnitude > 1e-4f ? aimDelta.normalized : Vector2.up;
+            Vector2 side = new Vector2(-fwd.y, fwd.x);
+            Vector2 pos = battery + side * lateral + fwd * back;
+            var loc = Site.Offset(pos);
+            if (!Place(helper.transform, nav, loc, Site.Scale)) return;
+            var north = helper.transform.forward;
+            Vector2 face = disrupted ? -fwd : (battery - pos);
+            if (face.sqrMagnitude > 1e-4f)
+                helper.transform.rotation *= Quaternion.Euler(0f, Mathf.Atan2(face.x, face.y) * Mathf.Rad2Deg, 0f);
+            helper.SetMotion(0f, reloading || disrupted);
+            var radial = GeographicUp(loc);
+            helper.SetMapFooting(radial, nav.IsAtlas ? north : Vector3.zero);
+            shadows.DrawResident(ref shadow, helper, radial);
         }
 
         void PlaceEffect(GameObject part, bool visible, Vector3 at, Quaternion turn, float size)
         {
-            Show(part,visible);
+            Show(part, visible);
             if (!visible) return;
-            part.transform.SetPositionAndRotation(at,turn);
-            part.transform.localScale = Vector3.one*(Site.Scale*size);
+            part.transform.SetPositionAndRotation(at, turn);
+            part.transform.localScale = Vector3.one * (Site.Scale * size);
         }
 
-        void BeginVolley(int panel, bool opensBreach)
+        void BeginVolley(int panel, bool opensBreach, bool persistent = true)
         {
             var layout = Town.FortificationLayout;
             var wall = layout.Sections[panel];
-            var aim = layout.BreachPoint(panel,-.17f);
+            var aim = layout.BreachPoint(panel, -.17f);
             bool open = (Town.WallBreachMask & 1u << panel) != 0;
-            if (open) aim += wall.Tangent*(layout.BreachClearHalfWidth(panel)+.22f);
+            if (open) aim += wall.Tangent * (layout.BreachClearHalfWidth(panel) + .22f);
             Vector2 battery = default;
             bool grounded = false;
-            for (int i=0; i<7 && !grounded; i++)
+            for (int i = 0; i < 7 && !grounded; i++)
             {
-                float lateral = i==0 ? .48f : (i%2==0 ? -1:1)*(.65f+i*.30f);
-                battery = aim - wall.Inward*(4.75f-.30f*i) + wall.Tangent*lateral;
-                grounded = Town.DryWorkSegment(battery,battery+wall.Inward*1.50f);
+                float lateral = i == 0 ? .48f : (i % 2 == 0 ? -1 : 1) * (.65f + i * .30f);
+                battery = aim - wall.Inward * (4.75f - .30f * i) + wall.Tangent * lateral;
+                grounded = Town.DryWorkSegment(battery, battery + wall.Inward * 1.50f);
             }
-            if (!grounded) return;
-            string family = Town.LastVolleyFamily ?? "Neutral";
-            var root = Child(Root,"攻城火炮齐射");
-            var fire = volley = new Volley { Root = root, Age = 0, Section = panel, OpensBreach = opensBreach, Battery = battery, Target = aim,
-                Height = open ? .48f : TownWallWalk.DeckHeight(Town.Village)*.59f,
-                Crew = HanTownVillager.Create(root,0,family,Site.Key ^ 7367),
-                Meshes = new[] { TownArchitecture.VolleyFlash(),TownArchitecture.VolleyShot(),TownArchitecture.VolleySmoke(),
+            if (!grounded) battery = aim - wall.Inward * 4.5f;
+            string family = Town.LastVolleyFamily ?? Town.WallEnemyFamily ?? "Neutral";
+            var root = Child(Root, "攻城火炮阵地");
+            var fire = volley = new Volley
+            {
+                Root = root,
+                Age = 0,
+                Section = panel,
+                OpensBreach = opensBreach,
+                PersistentBattery = persistent,
+                Battery = battery,
+                Target = aim,
+                Height = open ? .48f : TownWallWalk.DeckHeight(Town.Village) * .59f,
+                Crew = HanTownVillager.Create(root, 0, family, Site.Key ^ 7367),
+                LoaderLeft = HanTownVillager.Create(root, 1, family, Site.Key ^ 7371),
+                LoaderRight = HanTownVillager.Create(root, 2, family, Site.Key ^ 7379),
+                Meshes = new[] { TownArchitecture.VolleyFlash(), TownArchitecture.VolleyShot(), TownArchitecture.VolleySmoke(),
                     TownArchitecture.VolleyDebris(Town.Village || TownArchitecture.CampWallStyle(Site.ArchitectureFamily)) },
-                Puffs = new GameObject[4], Chips = new GameObject[4] };
+                Puffs = new GameObject[4],
+                Chips = new GameObject[4]
+            };
             fire.Crew.SetGuardRole(TownGuardRole.Artillery);
-            fire.Crew.name = "攻城火炮兵 · " + fire.Crew.CultureFamily;
+            fire.Crew.name = "攻城火炮主炮 · " + fire.Crew.CultureFamily;
+            fire.LoaderLeft.SetGuardRole(TownGuardRole.Infantry);
+            fire.LoaderLeft.name = "炮兵装填手 · 左";
+            fire.LoaderRight.SetGuardRole(TownGuardRole.Infantry);
+            fire.LoaderRight.name = "炮兵护卫 · 右";
+
             var at = GeographicUp(Site.Offset(aim));
             var origin = GeographicUp(Site.Offset(battery));
             GameObject Part(string label, int mesh, Vector3 radial)
             {
-                var part = TownArchitecture.FortModel(root,label,fire.Meshes[mesh]);
-                TownArchitecture.SetBuildProgress(part,1,radial);
+                var part = TownArchitecture.FortModel(root, label, fire.Meshes[mesh]);
+                TownArchitecture.SetBuildProgress(part, 1, radial);
                 var renderer = part.GetComponent<MeshRenderer>();
                 renderer.shadowCastingMode = ShadowCastingMode.Off;
-                Show(part,false);
+                Show(part, false);
                 return part;
             }
-            fire.Flash = Part("炮口焰",0,origin);
+            fire.Flash = Part("炮口焰", 0, origin);
             fire.Glow = new Material(Resources.Load<Shader>("ORBIS/CivilizationDemo/TownVolleyGlint")) { hideFlags = HideFlags.DontSave };
             fire.Flash.GetComponent<MeshRenderer>().sharedMaterial = fire.Glow;
-            fire.Round = Part("弹丸",1,at);
-            for (int i=0;i<fire.Puffs.Length;i++) fire.Puffs[i] = Part(i<2 ? "炮烟" : "墙体扬尘",2,i<2 ? origin:at);
-            for (int i=0;i<fire.Chips.Length;i++) fire.Chips[i] = Part("墙体碎屑",3,at);
+            fire.Round = Part("弹丸", 1, at);
+            for (int i = 0; i < fire.Puffs.Length; i++) fire.Puffs[i] = Part(i < 2 ? "炮烟" : "墙体扬尘", 2, i < 2 ? origin : at);
+            for (int i = 0; i < fire.Chips.Length; i++) fire.Chips[i] = Part("墙体碎屑", 3, at);
             VolleyCount++;
         }
 
         void EndVolley()
         {
             if (volley == null) return;
-            Show(volley.Root.gameObject,false);
+            Show(volley.Root.gameObject, false);
             Object.Destroy(volley.Root.gameObject);
             foreach (var mesh in volley.Meshes) Object.Destroy(mesh);
             Object.Destroy(volley.Glow);

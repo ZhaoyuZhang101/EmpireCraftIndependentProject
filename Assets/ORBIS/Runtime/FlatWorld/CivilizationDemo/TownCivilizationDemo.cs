@@ -33,6 +33,8 @@ namespace Orbis.Flat
         TownBuildingShadows buildingShadows;
         readonly TownGroundPaving paving = new TownGroundPaving();
         TownDemoHud hud;
+        TownArmyMapLayer armies;
+        TownBattlefieldView activeBattle;
         Light sunlight;
         TownSite near, showcase;
         TownDemoView detailed;
@@ -66,6 +68,8 @@ namespace Orbis.Flat
         }
         internal TownSite DemonstrationSite => showcase;
         internal TownDemoView DetailView => detailed;
+        internal TownArmyMapLayer ArmyMap => armies;
+        internal TownBattlefieldView ActiveFieldBattle => activeBattle;
 #if UNITY_EDITOR
         internal TownAstarNavigation ResidentNavigation => paths;
         internal TownSettlement DevelopmentAt(int key) => states[key];
@@ -82,6 +86,7 @@ namespace Orbis.Flat
             buildingShadows = new TownBuildingShadows(camera);
             catalog = new TownSiteCatalog(core);
             hud = new TownDemoHud(viewport, this);
+            armies = new TownArmyMapLayer(transform, core.Map);
             sunlight = TownDemoView.Child(transform, "聚落日照").gameObject.AddComponent<Light>();
             sunlight.type = LightType.Directional; sunlight.shadows = LightShadows.Soft;
             sunlight.shadowBias = .012f; sunlight.shadowNormalBias = .02f;
@@ -347,14 +352,45 @@ namespace Orbis.Flat
             }
         }
 
+        internal void OpenFieldBattle(TownArmyMapLayer.FieldBattleEncounter encounter)
+        {
+            if (encounter == null || !nav) return;
+            CloseFieldBattle(returnToMap: false);
+            SetDetail(null);
+            nav.BeginTownView(encounter.Location, 1480f, host.CalendarDay);
+            activeBattle = new TownBattlefieldView(transform, encounter, tileAngle / 22f);
+            armies?.HideAll();
+            host?.SetTownStatus($"已进入实时野战：{encounter.AttackerRealm.Name} vs {encounter.DefenderRealm.Name}（模仿全战视角，可下达战术指令或滚轮退回大地图）。");
+        }
+
+        internal void OpenSiegeBattle(TownArmyMapLayer.SiegeBattleEncounter siege)
+        {
+            if (siege == null || !nav) return;
+            CloseFieldBattle(returnToMap: false);
+            nav.BeginTownView(siege.Location, 1080f, host.CalendarDay);
+            refreshIn = 0f;
+            host?.SetTownStatus($"已进入{siege.CityName}攻城战场（进攻方 vs 城内守军）：可点击炮兵或守军单位查看RTS属性并下达主动突围指令。");
+        }
+
+        internal void CloseFieldBattle(bool returnToMap = true)
+        {
+            if (activeBattle == null) return;
+            var loc = activeBattle.Center;
+            activeBattle.Dispose();
+            activeBattle = null;
+            hud?.HideBattleHud();
+            if (returnToMap && nav) nav.Focus(loc, host.CalendarDay);
+        }
+
         internal void Suspend()
         {
             if (suspended || released) return;
             suspended = true;
+            CloseFieldBattle(returnToMap: false);
             SetDetail(null);
             hud.Root.style.display = DisplayStyle.None;
             foreach (var view in views.Values) view.Root.gameObject.SetActive(false);
-            roads.Hide(); sunlight.enabled = false;
+            roads.Hide(); armies?.HideAll(); sunlight.enabled = false;
             TownWatchLighting.Clear();
             nav.SetTownZoomAvailable(false);
             nav.SetTownFootprint(default, 0);
@@ -385,10 +421,12 @@ namespace Orbis.Flat
             bool local = natural && ModelsVisible;
             bool names = showHud && RegionVisible;
             hud.BeginPins();
+            hud.BeginBattlePins();
             if (!local)
             {
                 if (geometryLast)
                 {
+                    CloseFieldBattle(returnToMap: false);
                     SetDetail(null);
                     foreach (var view in views.Values) view.Dispose();
                     views.Clear(); visible.Clear(); near = null;
@@ -396,9 +434,23 @@ namespace Orbis.Flat
                     nav.SetTownFootprint(default, 0);
                 }
                 nav.SetTownZoomAvailable(false);
-                sunlight.enabled = false;
                 TownWatchLighting.Clear();
-                hud.EndPins(); hud.Detail(null, -1, false, 1, cameraView, null, false);
+
+                // Even at Globe / Nations wide strategic zoom, render CK3 3D representative soldiers, march arrows & army tokens!
+                var mapXy = nav.CenterTile;
+                var mapCenter = PlanetCoordinateSystem.FromMapUV(mapXy.x / empire.Width, mapXy.y / empire.Height);
+                if (nav.IsGlobe && nav.TryGetPlanetLocation(cameraView.pixelRect.center, out var globeFront)) mapCenter = globeFront;
+                Vector3 mapSun = TownArchitecture.BindMapLighting(nav, mapCenter, showResidents: true);
+                armies?.Draw(empire, nav, cameraView, hud, null, mapCenter, nav.IsGlobe ? 1.55f : ViewRadius(), elapsed,
+                    suppressForCloseView: false, showLabels: showHud,
+                    onOpenFieldBattle: OpenFieldBattle, onOpenSiegeBattle: OpenSiegeBattle,
+                    onSelectCorps: (r, c) => host?.SetTownStatus($"选中军团：{r.Name} 第{Math.Max(1, c.serial)}军（{Mathf.RoundToInt(c.strength):N0}人 · 士气 {c.org:0}）"));
+                sunlight.enabled = armies != null && armies.VisibleArmyCount > 0 && mapSun.sqrMagnitude > 1e-8f;
+                if (sunlight.enabled) sunlight.transform.rotation = Quaternion.LookRotation(-mapSun);
+
+                hud.HideBattleHud();
+                hud.EndPins(); hud.EndBattlePins();
+                hud.Detail(null, -1, false, 1, cameraView, null, false);
                 geometryLast = false; wheelSite = null; refreshIn = 0;
                 return;
             }
@@ -422,9 +474,17 @@ namespace Orbis.Flat
             float radius = focus == null ? 0 : focus.Scale * (focus.Village ? 13 : 18) / tileAngle;
             float inputMargin = Mathf.Clamp(100f / nav.PixelsPerTile, .07f, .3f);
             bool overTown = RegionVisible && (aimed || distance < radius + inputMargin + (detailed == null ? 0 : .06f));
-            nav.SetTownZoomAvailable(overTown);
             float detailLimit = Mathf.Max(280f, Mathf.Min(760, nav.NativeMaximumPixelsPerTile * 1.1f));
-            SetDetail(overTown && nav.PixelsPerTile >= detailLimit * (detailed == null ? 1 : .91f) ? views[focus.Key] : null);
+            bool overFieldBattle = activeBattle != null || (RegionVisible && armies != null && armies.TryFindBattleNear(center, tileAngle * 1.15f, out _));
+            nav.SetTownZoomAvailable(overTown || overFieldBattle);
+            if (activeBattle != null && (!nav.IsFlat || nav.PixelsPerTile < detailLimit * 0.62f))
+                CloseFieldBattle(returnToMap: false);
+            if (activeBattle == null && !overTown && RegionVisible && nav.PixelsPerTile >= detailLimit * 0.95f &&
+                armies != null && armies.TryFindBattleNear(center, tileAngle * 1.15f, out var zoomEncounter))
+            {
+                OpenFieldBattle(zoomEncounter);
+            }
+            SetDetail(activeBattle == null && overTown && nav.PixelsPerTile >= detailLimit * (detailed == null ? 1 : .91f) ? views[focus.Key] : null);
             if (detailed != null)
             {
                 detailed.Town.RefreshCensus();
@@ -439,9 +499,10 @@ namespace Orbis.Flat
                 nav.SetTownFootprint(focus.Location, focus.Scale, TownDemoView.GroundLayout(focus.Village, town.LayoutPlan), mask);
             }
             else nav.SetTownFootprint(default, 0);
-            Vector3 shadowDirection = TownArchitecture.BindMapLighting(nav, center, detailed != null);
+            bool needResidentLight = detailed != null || activeBattle != null || (armies != null && armies.VisibleArmyCount > 0);
+            Vector3 shadowDirection = TownArchitecture.BindMapLighting(nav, activeBattle != null ? activeBattle.Center : center, needResidentLight || true);
             buildingShadows.Bind(nav.SurfaceMaterial);
-            sunlight.enabled = views.Count > 0 && shadowDirection.sqrMagnitude > 1e-8f;
+            sunlight.enabled = (views.Count > 0 || activeBattle != null || (armies != null && armies.VisibleArmyCount > 0)) && shadowDirection.sqrMagnitude > 1e-8f;
             if (sunlight.enabled) sunlight.transform.rotation = Quaternion.LookRotation(-shadowDirection);
             if (advancing) elapsed += dt * rate;
             foreach (var site in visible)
@@ -449,21 +510,48 @@ namespace Orbis.Flat
                 var view = views[site.Key];
                 if (view != detailed) view.Town.SampleNightWatch(host.CalendarDay, sun);
                 view.Refresh(nav, view == detailed, advancing, buildingShadows, cameraView, remainder, advancing ? dt * host.TownClockRate * rate : 0f);
-                if (names && view != detailed && nav.TryProjectLocationToScreen(site.Offset(new Vector2(0, 7)), out var point))
+                if (names && view != detailed && activeBattle == null && nav.TryProjectLocationToScreen(site.Offset(new Vector2(0, 7)), out var point))
                     hud.Pin(true, site.Name, point, -3);
                 if (names && view == detailed) { hud.PinMonarch(view, cameraView); hud.PinStreetPerson(view, inspected); }
 
-                if (names && nav.PixelsPerTile >= 96f) view.PinAcademyDebates(cameraView,hud,host);
+                if (names && view == detailed) view.PinAcademyDebates(cameraView, hud, host);
             }
             TownWatchLighting.Bind(detailed, cameraView);
-            roads.Draw(nav, center, ViewRadius(), elapsed, cameraView, hud, RegionVisible, names && detailed == null);
-            roads.DrawScholars(empire, states, nav, center, ViewRadius(), host.CalendarDay, cameraView, hud, showHud);
+            roads.Draw(nav, center, ViewRadius(), elapsed, cameraView, hud, RegionVisible && activeBattle == null, names && detailed == null && activeBattle == null);
+            roads.DrawScholars(empire, states, nav, center, ViewRadius(), host.CalendarDay, cameraView, hud, showHud && activeBattle == null);
+
+            // CK3 World/Region Map Army Tokens & 3D Representative Soldiers + Directional March Arrows
+            armies?.Draw(empire, nav, cameraView, hud, buildingShadows, center, ViewRadius(), elapsed,
+                suppressForCloseView: detailed != null || activeBattle != null,
+                showLabels: showHud && detailed == null && activeBattle == null,
+                onOpenFieldBattle: OpenFieldBattle,
+                onOpenSiegeBattle: OpenSiegeBattle,
+                onSelectCorps: (r, c) => host?.SetTownStatus($"选中军团：{r.Name} 第{Math.Max(1, c.serial)}军（{Mathf.RoundToInt(c.strength):N0}人 · 士气 {c.org:0}）"));
+
+            // Live Total War 3D Field Battlefield OR Close-Up City Siege RTS Overlay!
+            if (activeBattle != null)
+            {
+                activeBattle.TickAndDraw(dt, advancing, nav, cameraView, buildingShadows, hud);
+                hud.UpdateFieldBattleHud(activeBattle, () => CloseFieldBattle(returnToMap: true));
+            }
+            else if (detailed != null && detailed.SiegeSim != null)
+            {
+                detailed.PinSiegeRtsBars(cameraView, hud);
+                hud.UpdateSiegeBattleHud(detailed, () => nav.Focus(detailed.Site.Location, host.CalendarDay));
+            }
+            else
+            {
+                hud.HideBattleHud();
+            }
+
             hud.EndPins();
+            hud.EndBattlePins();
             if ((hudIn -= dt) <= 0 || !names) { hud.Detail(names ? detailed : null, person, paused, rate, cameraView, detailed == null ? null : Warehouse, showStore); hudIn = .1f; }
         }
 
         internal bool Pick(Vector2 screen)
         {
+            if (activeBattle != null && activeBattle.HitRegiment(cameraView, screen)) return true;
             var journey = roads.HitScholar(cameraView, screen);
             if (journey != null) { ClosePerson(); showStore = false; hud.SelectScholar(journey); return true; }
             hud.SelectScholar(null);
@@ -544,7 +632,8 @@ namespace Orbis.Flat
             released = true;
             TownWatchLighting.Clear();
             CaptureWork();
-            SetDetail(null); StopWork(); paths?.Dispose(); roads?.Dispose(); buildingShadows?.Dispose();
+            CloseFieldBattle(returnToMap: false);
+            SetDetail(null); StopWork(); paths?.Dispose(); roads?.Dispose(); armies?.Dispose(); buildingShadows?.Dispose();
             foreach (var view in views.Values) view.Dispose();
             if (residentCacheHeld) { HanTownVillager.ReleaseCache(); residentCacheHeld = false; }
             views.Clear(); hud?.Root.RemoveFromHierarchy();

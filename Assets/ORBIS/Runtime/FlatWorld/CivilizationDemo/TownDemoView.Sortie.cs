@@ -1,0 +1,287 @@
+using System;
+using System.Collections.Generic;
+using EmpireCraft.Core;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Orbis.Flat
+{
+    /// <summary>
+    /// Active Garrison Sortie (主动突围) & RTS Siege Unit Overlay inside close-up 3D walled cities:
+    ///   - Coordinates Garrison Sortie Cavalry & Sortie Guard Infantry bursting out through the nearest gate
+    ///     to smash besieging artillery batteries and flank assault troops (autonomous AI + player commands!)
+    ///   - Renders real-time RTS HP/Morale/Reload bars & ground selection ring for all siege combatants
+    /// </summary>
+    internal sealed partial class TownDemoView
+    {
+        RtsSiegeTacticalSim siegeSim;
+        Transform sortieRoot;
+        readonly Dictionary<int, HanTownVillager[]> sortieActors = new Dictionary<int, HanTownVillager[]>();
+        readonly Dictionary<int, TownBuildingShadows.Caster[]> sortieShadows = new Dictionary<int, TownBuildingShadows.Caster[]>();
+        GameObject siegeSelectionRing;
+        Mesh siegeRingMesh;
+        Material siegeGlintMat;
+        float sortieImpactCooldown;
+        int siegeSelectedUnitId = 1; // Default highlight Siege Battery or Sortie Cavalry
+        int siegeLastTickFrame = -1;
+
+        internal RtsSiegeTacticalSim SiegeSim => siegeSim;
+        internal int SelectedSiegeUnitId { get => siegeSelectedUnitId; set => siegeSelectedUnitId = value; }
+
+        internal void TriggerManualSortie()
+        {
+            EnsureSiegeSim();
+            siegeSim?.OrderSortie();
+        }
+
+        internal void TriggerManualRecall()
+        {
+            siegeSim?.OrderRecall();
+        }
+
+        void EnsureSiegeSim()
+        {
+            if (siegeSim != null) return;
+            if (!Town.WallContactActive && volley == null) return;
+            var layout = Town.FortificationLayout;
+            int side = Town.WallContactSide >= 0 ? Town.WallContactSide
+                : (volley != null ? volley.Section / TownFortifications.SectionsPerSide : 0);
+            side = Mathf.Clamp(side, 0, TownFortifications.Sides - 1);
+            var gate = layout.Sections[TownFortifications.GateSection(side)];
+            Vector2 outDir = -gate.Inward;
+            Vector2 bat = volley != null ? volley.Battery : gate.Center + outDir * 5.2f + gate.Tangent * 1.4f;
+            Vector2 wallPt = volley != null ? volley.Target : gate.Center + gate.Tangent * 1.4f;
+
+            string defRealm = Site.Realm ?? "守城军";
+            string defFam = Site.Family ?? "Huaxia";
+            uint defRgb = TownArmyMapLayer.RealmRgbOf(Site.City?.Realm);
+
+            string atkRealm = "攻城军";
+            string atkFam = Town.LastVolleyFamily ?? Town.WallEnemyFamily ?? "Roma";
+            uint atkRgb = 0xC94B38u;
+            var city = Site.City;
+            if (city != null && TownWallDefense.TryGetContact(city, Site.Key, Site.Tile, out var c))
+            {
+                var enemyRealm = city.World.RealmByKey(c.RealmId);
+                if (enemyRealm != null) { atkRealm = enemyRealm.Name; atkRgb = TownArmyMapLayer.RealmRgbOf(enemyRealm); }
+            }
+
+            siegeSim = new RtsSiegeTacticalSim(
+                atkRealm, atkFam, atkRgb,
+                defRealm, defFam, defRgb,
+                gate.Center.x, gate.Center.y, outDir.x, outDir.y,
+                bat.x, bat.y, wallPt.x, wallPt.y);
+
+            // Auto-open the sortie gate so defenders stream out cleanly without clipping closed doors!
+            if (Town.GateClosed(side)) Town.SetGateClosed(side, false);
+        }
+
+        void TickSiegeSimOnce(float step, bool enemyArtilleryActive)
+        {
+            if (siegeSim == null || siegeLastTickFrame == Time.frameCount) return;
+            siegeLastTickFrame = Time.frameCount;
+            siegeSim.Tick(step, enemyArtilleryActive);
+        }
+
+        void DrawSiegeSortie(FlatScrollNavigator nav, bool running, TownBuildingShadows shadows, Camera camera)
+        {
+            if (Town.WallContactActive && !Town.WallDrillActive && siegeSim == null) EnsureSiegeSim();
+            if (siegeSim == null) return;
+            if (!Town.WallContactActive && volley == null)
+            {
+                ReleaseSiegeSortie();
+                return;
+            }
+            if (running) TickSiegeSimOnce(Mathf.Min(Time.deltaTime, 0.10f), volley != null);
+
+            if (!sortieRoot)
+            {
+                sortieRoot = Child(Root, "城防突围部队");
+                var shader = Resources.Load<Shader>("ORBIS/CivilizationDemo/TownVolleyGlint");
+                if (!shader) shader = Shader.Find("Sprites/Default");
+                siegeGlintMat = new Material(shader) { hideFlags = HideFlags.DontSave };
+            }
+
+            sortieImpactCooldown = Mathf.Max(0f, sortieImpactCooldown - Time.deltaTime);
+
+            // Render Sortie Cavalry (2 riders) & Sortie Guard Infantry (3 guards) bursting out of the city gate!
+            DrawSortieSquad(siegeSim.SortieCavalry, TownGuardRole.Cavalry, 2, nav, running, shadows, camera);
+            DrawSortieSquad(siegeSim.SortieInfantry, TownGuardRole.Infantry, 3, nav, running, shadows, camera);
+
+            // Draw crisp 3D ground selection ring under whichever RTS siege unit is currently selected
+            DrawSiegeSelectionRing(nav);
+        }
+
+        void DrawSortieSquad(RtsUnit unit, TownGuardRole role, int modelCount, FlatScrollNavigator nav, bool running, TownBuildingShadows shadows, Camera camera)
+        {
+            if (unit == null) return;
+            if (!sortieActors.TryGetValue(unit.UnitId, out var actors))
+            {
+                actors = new HanTownVillager[modelCount];
+                var sh = new TownBuildingShadows.Caster[modelCount];
+                for (int i = 0; i < modelCount; i++)
+                {
+                    actors[i] = HanTownVillager.Create(sortieRoot, 200 + unit.UnitId * 8 + i, unit.CultureFamily, Site.Key ^ (9103 + i * 31));
+                    actors[i].SetGuardRole(role);
+                    actors[i].name = $"{unit.Name}_{i + 1}";
+                }
+                sortieActors[unit.UnitId] = actors;
+                sortieShadows[unit.UnitId] = sh;
+            }
+
+            var casterArr = sortieShadows[unit.UnitId];
+            bool visible = unit.IsAlive && (unit.Action != RtsUnitAction.Idle || siegeSim.SortieActive);
+            Vector2 fwd = new Vector2(unit.FacingX, unit.FacingZ);
+            if (fwd.sqrMagnitude < 1e-4f) fwd = Vector2.down;
+            fwd.Normalize();
+            Vector2 right = new Vector2(-fwd.y, fwd.x);
+
+            int aliveModels = Mathf.Clamp(Mathf.CeilToInt(modelCount * unit.HpRatio), 0, modelCount);
+            for (int i = 0; i < actors.Length; i++)
+            {
+                var actor = actors[i];
+                bool showThis = visible && i < aliveModels;
+                if (!showThis) { Show(actor.gameObject, false); continue; }
+
+                // Tight wedge/column formation offsets so riders & guards stream cleanly through the gate!
+                float lat = (i - (modelCount - 1) * 0.5f) * (role == TownGuardRole.Cavalry ? 0.92f : 0.62f);
+                float depth = role == TownGuardRole.Cavalry ? -Mathf.Abs(lat) * 0.45f : -((i % 2) * 0.45f);
+                Vector2 chart = new Vector2(unit.X, unit.Z) + right * lat + fwd * depth;
+                var loc = Site.Offset(chart);
+                if (!Place(actor.transform, nav, loc, Site.Scale)) continue;
+
+                var north = actor.transform.forward;
+                actor.transform.rotation *= Quaternion.Euler(0f, Mathf.Atan2(fwd.x, fwd.y) * Mathf.Rad2Deg, 0f);
+                bool moving = unit.Action is RtsUnitAction.SortieAssemble or RtsUnitAction.SortieCharge or RtsUnitAction.SortieFallback or RtsUnitAction.Routing;
+                bool fighting = unit.Action == RtsUnitAction.SortieEngage;
+                actor.SetMotion(running && moving ? 1f : 0f, fighting);
+
+                var radial = GeographicUp(loc);
+                actor.SetMapFooting(radial, nav.IsAtlas ? north : Vector3.zero);
+                shadows.DrawResident(ref casterArr[i], actor, radial);
+
+                // Spark real HanRT clash impacts when sortie units hack into the besieging battery!
+                if (fighting && i == 0 && sortieImpactCooldown <= 0f && volley != null && volley.Crew && camera)
+                {
+                    sortieImpactCooldown = 0.52f;
+                    impacts ??= new TownHanImpactView(Root);
+                    Vector3 dir = volley.Crew.transform.position - actor.transform.position;
+                    impacts.Play(TownHanImpactKind.Hit, volley.Crew.transform, dir, camera, 12);
+                    impacts.Play(TownHanImpactKind.Swing, actor.transform, dir, camera, 13);
+                }
+            }
+        }
+
+        void DrawSiegeSelectionRing(FlatScrollNavigator nav)
+        {
+            if (siegeSim == null) return;
+            RtsUnit sel = null;
+            for (int i = 0; i < siegeSim.Units.Count; i++)
+                if (siegeSim.Units[i].UnitId == siegeSelectedUnitId && siegeSim.Units[i].IsAlive) { sel = siegeSim.Units[i]; break; }
+            if (sel == null)
+            {
+                if (siegeSelectionRing) siegeSelectionRing.SetActive(false);
+                return;
+            }
+            if (!siegeSelectionRing)
+            {
+                siegeRingMesh = BuildSelectionRingMesh(new Color32(246, 208, 92, 255));
+                siegeSelectionRing = new GameObject("RTS选中光环") { layer = Root.gameObject.layer };
+                siegeSelectionRing.transform.SetParent(sortieRoot, false);
+                siegeSelectionRing.AddComponent<MeshFilter>().sharedMesh = siegeRingMesh;
+                var r = siegeSelectionRing.AddComponent<MeshRenderer>();
+                r.sharedMaterial = siegeGlintMat;
+                r.shadowCastingMode = ShadowCastingMode.Off;
+                r.receiveShadows = false;
+            }
+            var loc = Site.Offset(new Vector2(sel.X, sel.Z));
+            if (Place(siegeSelectionRing.transform, nav, loc, Site.Scale * (sel.Arm == RtsArmType.Artillery ? 1.55f : 1.25f)))
+                siegeSelectionRing.SetActive(true);
+            else
+                siegeSelectionRing.SetActive(false);
+        }
+
+        internal void PinSiegeRtsBars(Camera camera, TownDemoHud hud)
+        {
+            if (!InDetail || siegeSim == null || !camera || hud == null) return;
+            for (int i = 0; i < siegeSim.Units.Count; i++)
+            {
+                var u = siegeSim.Units[i];
+                if (!u.IsAlive) continue;
+                if (u.IsSortieUnit && u.Action == RtsUnitAction.Idle && !siegeSim.SortieActive) continue;
+
+                // Anchor smoothly over the unit's live 3D position (using actual battery/sortie world transform!)
+                Vector3 worldTop;
+                if (u == siegeSim.SiegeBattery?.Unit && volley != null && volley.Crew && volley.Crew.gameObject.activeInHierarchy)
+                {
+                    worldTop = volley.Crew.transform.TransformPoint(new Vector3(0f, 2.35f, 0f));
+                }
+                else if (sortieActors.TryGetValue(u.UnitId, out var arr) && arr.Length > 0 && arr[0] && arr[0].gameObject.activeInHierarchy)
+                {
+                    worldTop = arr[0].transform.TransformPoint(new Vector3(0f, 2.25f, 0f));
+                }
+                else
+                {
+                    var loc = Site.Offset(new Vector2(u.X, u.Z));
+                    if (!lastChart || !lastChart.TryTownSurface(loc, out var ground, out var rot)) continue;
+                    worldTop = ground + rot * (Vector3.up * (Site.Scale * 2.4f));
+                }
+
+                Vector3 pt = camera.WorldToScreenPoint(worldTop);
+                if (pt.z <= 0f || !camera.pixelRect.Contains(pt)) continue;
+                var captured = u;
+                bool showReload = u.Arm == RtsArmType.Artillery || u.Arm == RtsArmType.Archer;
+                hud.PinRtsUnitBar(
+                    captured,
+                    selected: siegeSelectedUnitId == u.UnitId,
+                    showReload: showReload,
+                    screen: pt,
+                    onClick: () => siegeSelectedUnitId = captured.UnitId);
+            }
+        }
+
+        internal static Mesh BuildSelectionRingMesh(Color32 color)
+        {
+            const int segs = 24;
+            float rIn = 0.86f, rOut = 1.06f, y = 0.08f;
+            var verts = new Vector3[segs * 2];
+            var cols = new Color32[segs * 2];
+            var tris = new int[segs * 6];
+            for (int i = 0; i < segs; i++)
+            {
+                float a = i * Mathf.PI * 2f / segs;
+                float c = Mathf.Cos(a), s = Mathf.Sin(a);
+                verts[i * 2] = new Vector3(c * rIn, y, s * rIn);
+                verts[i * 2 + 1] = new Vector3(c * rOut, y, s * rOut);
+                cols[i * 2] = color;
+                cols[i * 2 + 1] = color;
+                int next = (i + 1) % segs;
+                int t = i * 6;
+                tris[t] = i * 2; tris[t + 1] = next * 2; tris[t + 2] = i * 2 + 1;
+                tris[t + 3] = i * 2 + 1; tris[t + 4] = next * 2; tris[t + 5] = next * 2 + 1;
+            }
+            var mesh = new Mesh { name = "RtsSelectionRing" };
+            mesh.SetVertices(verts);
+            mesh.SetColors(cols);
+            mesh.SetTriangles(tris, 0);
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        void ReleaseSiegeSortie()
+        {
+            if (sortieRoot)
+            {
+                sortieRoot.gameObject.SetActive(false);
+                UnityEngine.Object.Destroy(sortieRoot.gameObject);
+                sortieRoot = null;
+            }
+            if (siegeRingMesh) { UnityEngine.Object.Destroy(siegeRingMesh); siegeRingMesh = null; }
+            if (siegeGlintMat) { UnityEngine.Object.Destroy(siegeGlintMat); siegeGlintMat = null; }
+            siegeSelectionRing = null;
+            sortieActors.Clear();
+            sortieShadows.Clear();
+            siegeSim = null;
+        }
+    }
+}
