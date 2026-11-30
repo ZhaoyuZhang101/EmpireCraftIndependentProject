@@ -186,13 +186,8 @@
 .ec-hud-on.ec-fs-16 .ec-vbtn, .ec-hud-on.ec-fs-17 .ec-vbtn { padding: 3px 6px 3px 5px; margin: 0 1px; }
 
 /* ---------- left perimeter rail + compact layer popout ---------- */
-<<<<<<< HEAD
 .ec-rail { position: absolute; left: 12px; top: 68px; min-width: 84px; padding: 6px 6px 6px 6px; }
-.ec-rail.ec-rail-dense { min-width: 106px; }
-=======
-.ec-rail { position: absolute; left: 12px; top: 68px; width: 84px; padding: 6px 6px 6px 6px; }
-.ec-rail.ec-rail-dense { width: 112px; }
->>>>>>> b6b5095403dd307f5064e6c05ac5df8d33d69f02
+.ec-rail.ec-rail-dense { min-width: 112px; }
 .ec-rail-hd {
     flex-direction: row; align-items: center; justify-content: space-between;
     border-bottom-width: 1px; border-bottom-color: var(--ec-line);
@@ -903,3 +898,53 @@
     align-items: center; justify-content: center;
 }
 .ec-wiki-foot-hint { color: var(--ec-grey); font-size: 12px; margin-top: 8px; white-space: normal; }
+
+/* ===================================================================================
+   AW3 Phase 0 — FZbeiwei Adaptive Calligraphy Map Labels & Dual Vassal Legend Strip
+   =================================================================================== */
+.ec-aw3-labels {
+    position: absolute; left: 0; right: 0; top: 0; bottom: 0;
+    overflow: hidden;
+}
+.ec-aw3-lbl {
+    position: absolute;
+    translate: -50% -50%;
+    white-space: nowrap;
+    -unity-text-align: middle-center;
+    -unity-font-style: normal;
+    -unity-text-outline-width: 0.65px;
+    -unity-text-outline-color: rgba(14, 9, 7, 0.94);
+    text-shadow: 1.5px 1.5px 0 rgba(10, 7, 5, 0.92);
+}
+.ec-aw3-lbl-country {
+    color: rgb(252, 246, 232);
+    letter-spacing: 1px;
+}
+.ec-aw3-lbl-country.ec-aw3-lbl-suzerain {
+    color: rgb(255, 228, 140);
+}
+.ec-aw3-lbl-country.ec-aw3-lbl-enemy {
+    color: rgb(255, 206, 192);
+    -unity-text-outline-color: rgba(112, 18, 14, 0.96);
+}
+.ec-aw3-lbl-city {
+    color: rgb(242, 236, 220);
+    -unity-text-outline-width: 0.45px;
+    text-shadow: 1px 1px 0 rgba(10, 7, 5, 0.90);
+}
+.ec-aw3-lbl-city.ec-aw3-lbl-enemy {
+    color: rgb(255, 198, 184);
+}
+.ec-aw3-lbar {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    margin-bottom: 3px;
+}
+.ec-aw3-lbar > .ec-mini-btn {
+    margin-left: 0;
+    margin-right: 3px;
+    min-width: 34px;
+    height: 19px;
+    padding: 0 5px;
+}

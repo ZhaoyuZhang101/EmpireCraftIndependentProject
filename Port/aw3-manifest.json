@@ -1,0 +1,40 @@
+{
+  "upstream_repo": "https://github.com/monpai-lover/AncientWarfare3.0",
+  "upstream_branch": "master",
+  "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+  "fusion_strategy": "Route 1: EmpireCraft backbone + modular AW3 feature fusion (no SQLite, no WorldBox UI/patches, no monkey race)",
+  "files": [
+    {
+      "phase": "Phase 0",
+      "upstream_path": "Code/core/policy/HierarchicalVassalHierarchyIndex.cs",
+      "destination": "Assets/EmpireCraft/Core/AW3/Rules/Map/AW3VassalHierarchyIndex.cs",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "Direct pure-C# port of cycle-safe suzerain/vassal hierarchy index + EmpireWorld empire/vassal resolver."
+    },
+    {
+      "phase": "Phase 0",
+      "upstream_path": "Code/core/policy/HierarchicalVassalMapModeGeometry.cs",
+      "destination": "Assets/EmpireCraft/Core/AW3/Rules/Map/AW3TerritoryLabelGeometry.cs",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "Pure-C# port (UnityEngine Vector2/Vector2Int replaced with AW3Vec2/AW3TileCoord) + ORBIS horizontal date-line unwrapping for spherical maps."
+    },
+    {
+      "phase": "Phase 0",
+      "upstream_path": "Code/core/policy/HierarchicalVassalMapModeRules.cs",
+      "destination": "Assets/EmpireCraft/Core/AW3/Rules/Map/AW3TerritoryLabelGeometry.cs",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "Label size scaling, gap level calculation for 2-char Chinese state names, suzerain darkening, and CanDrill rule."
+    },
+    {
+      "phase": "Phase 0",
+      "upstream_path": "fonts/FZbeiwei.ttf",
+      "destination": "Assets/EmpireCraft/UI/Resources/EmpireCraft/Fonts/FZbeiwei.ttf",
+      "source_commit": "7084d80ddf0abc3125f07458c67c37e9be1ad4d0",
+      "port_date": "2026-11-30",
+      "notes": "FZbeiwei (北魏楷书) calligraphy font loaded dynamically as SDF FontAsset via BeiweiFont.cs for adaptive map labels."
+    }
+  ]
+}

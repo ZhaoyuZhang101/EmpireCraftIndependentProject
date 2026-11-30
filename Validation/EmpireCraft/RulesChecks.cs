@@ -1464,6 +1464,107 @@ public static class RulesChecks
         Console.WriteLine($"PASS chronicle wiki ({checks} checks): {w.Chronicle.Polities.Count} polities, v9={bytesV9.Length} bytes, Simp='{artSimp.Title}' / Trad='{artTrad.Title}'");
     }
 
+    // AW3 Phase 0 foundation: per-world AW3State + EmpireSave v10, Huaxia default & opt-in feature gate,
+    // cycle-safe hierarchical vassal index, and date-line-safe adaptive territory label geometry.
+    public static void AW3Phase0()
+    {
+        checks = 0;
+        // 1. Hierarchical vassal index: root folding, drill-down focus, and cycle safety
+        var raw = new Dictionary<long, long>
+        {
+            [1] = -1, // Suzerain Empire
+            [2] = 1,  // Direct vassal A
+            [3] = 2,  // Sub-vassal of A
+            [4] = 1,  // Direct vassal B
+            [5] = -1, // Independent realm
+            [6] = 7,  // Corrupt cycle 6 <-> 7 must never infinite-loop
+            [7] = 6
+        };
+        var rootIdx = AW3VassalHierarchyIndex.Build(raw, -1L);
+        Check(rootIdx.IsRoot && rootIdx.ResolveRepresentative(1) == 1 && rootIdx.ResolveRepresentative(2) == 1 && rootIdx.ResolveRepresentative(3) == 1,
+            "root vassal mode folds multi-tier vassals into top suzerain");
+        Check(rootIdx.ResolveRepresentative(5) == 5 && rootIdx.ResolveRepresentative(6) == 6 && rootIdx.ResolveRepresentative(7) == 7,
+            "independent realms and corrupt cycles resolve safely without hanging");
+        Check(rootIdx.CanDrill(1) && rootIdx.GetDirectChildren(1).Count == 2 && !rootIdx.CanDrill(5),
+            "CanDrill reports true only for suzerains with direct vassals");
+        var focusIdx = AW3VassalHierarchyIndex.Build(raw, 1L);
+        Check(!focusIdx.IsRoot && focusIdx.ResolveRepresentative(1) == 1 && focusIdx.ResolveRepresentative(2) == 2 &&
+              focusIdx.ResolveRepresentative(3) == 2 && focusIdx.ResolveRepresentative(4) == 4 && focusIdx.ResolveRepresentative(5) == -1L,
+            "drill-down focus separates direct vassals while excluding unrelated realms");
+
+        // 2. AW3 territory label geometry: PCA angle, envelope sizing, 2-char gap spacing, and spherical date-line unwrap
+        var wideRect = new List<AW3TileCoord>();
+        for (int y = 20; y < 30; y++)
+            for (int x = 10; x < 42; x++)
+                wideRect.Add(new AW3TileCoord(x, y));
+        var rectPlace = AW3TerritoryLabelGeometry.CalculateLabelPlacement(wideRect, "晋朝", 256);
+        Check(rectPlace.Area == 320 && Math.Abs(rectPlace.Centroid.X - 25.5f) < 3f && Math.Abs(rectPlace.Centroid.Y - 24.5f) < 2f,
+            "rectangular territory places centroid cleanly inside heartland");
+        Check(Math.Abs(rectPlace.Angle) < 5f && rectPlace.Size >= 1.25f && rectPlace.GapLevel >= 2,
+            "horizontal territory yields near-zero angle, readable size, and 2-char Chinese gap");
+        Check(AW3TerritoryLabelGeometry.FormatNameWithGap("晋朝", rectPlace.GapLevel).Contains(" "),
+            "2-char Chinese name receives adaptive space gap across wide territory");
+
+        var diagBand = new List<AW3TileCoord>();
+        for (int i = 0; i < 24; i++)
+            for (int wOff = -2; wOff <= 2; wOff++)
+                diagBand.Add(new AW3TileCoord(40 + i, 40 + i + wOff));
+        var diagPlace = AW3TerritoryLabelGeometry.CalculateLabelPlacement(diagBand, "大周帝国", 256);
+        Check(diagPlace.Angle > 25f && diagPlace.Angle <= 35f,
+            "NE-SW territory tilts label cleanly along principal axis clamped to 35 deg (angle=" + diagPlace.Angle.ToString("0.0") + ")");
+
+        // Date-line crossing empire (x = 250..255 and x = 0..7 on width 256)
+        var dateline = new List<AW3TileCoord>();
+        for (int y = 50; y < 60; y++)
+        {
+            for (int x = 250; x < 256; x++) dateline.Add(new AW3TileCoord(x, y));
+            for (int x = 0; x < 8; x++) dateline.Add(new AW3TileCoord(x, y));
+        }
+        var dlPlace = AW3TerritoryLabelGeometry.CalculateLabelPlacement(dateline, "东瀛", 256);
+        Check(dlPlace.Area == 140 && (dlPlace.Centroid.X >= 250f || dlPlace.Centroid.X <= 8f),
+            "date-line crossing territory stays one connected component with centroid near seam (x=" + dlPlace.Centroid.X.ToString("0.0") + ")");
+
+        // 3. AW3FeatureGate, AW3ChronicleBridge, AW3TerritoryLabelBuilder, and EmpireSave v10 deterministic round-trip
+        var map = FlatGenerator.Generate(256, 128, "AW3-PHASE0", TerrainPreset.Continents, default);
+        var w = new EmpireWorld(map, 108); w.Activate();
+        var sites = Enumerable.Range(0, map.Count).Where(w.Settleable).OrderByDescending(t => map.Fertility[t]).ToList();
+        var clan = WorldOps.NewClan(w, "姬");
+        var king = WorldOps.Birth(w, "发", Sex.Male, clan, null, null, null, 32);
+        var realm = WorldOps.FoundRealmAt(w, "周朝", 0x3A8A4E, sites[0], "镐京", king);
+        for (int d = 0; d < 4; d++)
+        {
+            int n = map.Neighbor(sites[0], d);
+            if (n >= 0 && w.Claimable(n) && w.TileCity[n] < 0) WorldOps.ClaimTile(w, realm.Capital, n);
+        }
+
+        // Feature gate: Huaxia enabled by default, others opt-in via override / CultureRule
+        Check(AW3FeatureGate.IsEnabledForCulture(w, "Huaxia") && AW3FeatureGate.IsEnabledForCulture(w, "华夏"),
+            "AW3 features default enabled for Huaxia culture line");
+        Check(!AW3FeatureGate.IsEnabledForCulture(w, "UnknownNonHuaxia"),
+            "AW3 features default off for non-Huaxia cultures without opt-in");
+        w.AW3.CultureFeatureOverrides["UnknownNonHuaxia"] = true;
+        Check(AW3FeatureGate.IsEnabledForCulture(w, "UnknownNonHuaxia"),
+            "per-world culture override enables AW3 features cleanly");
+
+        // Chronicle bridge + EmpireSave v10 round-trip
+        AW3ChronicleBridge.RecordRealmEvent(w, realm, PolityEventCategory.Culture, "稷下学宫开坛论道，百家蜂起。");
+        Check(w.AW3.HasData && w.Chronicle.ActiveForRealm(realm.Id).Events.Any(e => e.Text.Contains("稷下学宫")),
+            "AW3ChronicleBridge writes fusion events into NationChronicle (万国史馆)");
+        var plan = AW3TerritoryLabelBuilder.Build(w, AW3PoliticalMapMode.VassalHierarchical, -1L, realm);
+        Check(plan.CountryLabels.Count == 1 && plan.CityLabels.Count == 1 && plan.CountryLabels[0].DisplayName == "周朝",
+            "AW3TerritoryLabelBuilder builds country and city placements cleanly");
+
+        var bytesV10 = EmpireSave.Encode(w);
+        Check(BitConverter.ToInt32(bytesV10, 4) == 10, "world with AW3 fusion state encodes as EmpireSave v10");
+        var loadedV10 = EmpireSave.Decode(bytesV10, map.Clone());
+        Check(EmpireSave.Encode(loadedV10).SequenceEqual(bytesV10), "EmpireSave v10 AW3 round-trip is byte-identical");
+        Check(loadedV10.AW3.CultureFeatureOverrides.TryGetValue("UnknownNonHuaxia", out bool ov) && ov &&
+              loadedV10.AW3.BridgedEventCounts.Count == 1,
+            "decoded EmpireSave v10 preserves AW3State overrides and bridged event counts");
+        EmpireWorld.Current = null;
+        Console.WriteLine($"PASS aw3 phase0 ({checks} checks): v10={bytesV10.Length} bytes, datelineX={dlPlace.Centroid.X:F1}, diagAngle={diagPlace.Angle:F1}");
+    }
+
     public static string Summary(EmpireWorld w)
     {
         int realms = 0, cities = 0, restless = 0, arrears = 0; double stability = 0, corruption = 0, strain = 0, legitimacy = 0; long treasury = 0;

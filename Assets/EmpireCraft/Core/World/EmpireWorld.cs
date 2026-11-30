@@ -24,6 +24,7 @@ namespace EmpireCraft.Core
         public readonly int[] TileCity;                        // city id per tile, -1 unclaimed
         public readonly Annals Annals=new Annals();
         public readonly NationChronicle Chronicle=new NationChronicle();
+        public readonly AW3State AW3=new AW3State();            // per-world AncientWarfare 3.0 fusion state (EmpireSave v10)
         public readonly RealmLedger Ledger=new RealmLedger();   // books kept by RealmAccounts
         public readonly NewsLog News=new NewsLog();            // recent announcements of the ported systems (a feed, not saved)
         public readonly ulong Seed;
