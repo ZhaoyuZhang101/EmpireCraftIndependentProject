@@ -248,6 +248,22 @@ namespace Orbis.Flat
             return false;
         }
 
+        public bool TryGetAcademyRoofScreenPoint(Camera camera, out Vector2 screen)
+        {
+            screen = default;
+            if (!camera || !InDetail || academyPlot == null || !academyPlot.Root || !academyPlot.Root.gameObject.activeInHierarchy)
+                return false;
+            if (!academyPlot.Detailed || !academyPlot.Detailed.activeInHierarchy) return false;
+            float roofY = academyLevel >= 3 ? 6.8f : academyLevel == 2 ? 5.4f : 4.2f;
+            var mf = academyPlot.Detailed.GetComponentInChildren<MeshFilter>();
+            if (mf && mf.sharedMesh) roofY = Mathf.Max(2.8f, mf.sharedMesh.bounds.max.y + 0.55f);
+            Vector3 worldTop = academyPlot.Root.TransformPoint(new Vector3(0f, roofY, 0f));
+            Vector3 pt = camera.WorldToScreenPoint(worldTop);
+            if (pt.z <= 0f || !camera.pixelRect.Contains(pt)) return false;
+            screen = new Vector2(pt.x, pt.y);
+            return true;
+        }
+
         public bool HitAcademy(Camera camera, Vector2 screen)
         {
             if (academyPlot == null || !academyPlot.Root || !academyPlot.Root.gameObject.activeInHierarchy) return false;

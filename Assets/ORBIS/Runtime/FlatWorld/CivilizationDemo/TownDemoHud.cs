@@ -19,6 +19,7 @@ namespace Orbis.Flat
         sealed class DebateBubbleSlot
         {
             public VisualElement Container;
+            public VisualElement Tail;
             public Label Tag;
             public Label Title;
             public Label Sub;
@@ -116,9 +117,9 @@ namespace Orbis.Flat
         {
             if (Root.panel == null || onClick == null) return;
             var pos = Local(screen);
-            const float width = 186f, height = 44f;
+            const float width = 232f, height = 46f;
             float left = Mathf.Clamp(pos.x - width * .5f, 8f, Mathf.Max(8f, Root.layout.width - width - 8f));
-            float top = Mathf.Clamp(pos.y - height - 22f, 8f, Mathf.Max(8f, Root.layout.height - height - 8f));
+            float top = Mathf.Clamp(pos.y - height - 14f, 8f, Mathf.Max(8f, Root.layout.height - height - 16f));
             var rect = new Rect(left, top, width, height);
             occupied.Add(rect);
 
@@ -128,15 +129,16 @@ namespace Orbis.Flat
                 var box = new VisualElement { pickingMode = PickingMode.Position };
                 box.style.position = Position.Absolute;
                 box.style.width = width;
-                box.style.backgroundColor = (Color)new Color32(28, 21, 17, 240);
+                box.style.overflow = Overflow.Visible;
+                box.style.backgroundColor = (Color)new Color32(28, 21, 17, 242);
                 box.style.borderTopWidth = 2;
                 box.style.borderBottomWidth = 2;
                 box.style.borderLeftWidth = 4;
                 box.style.borderRightWidth = 2;
-                box.style.paddingLeft = 7;
-                box.style.paddingRight = 7;
+                box.style.paddingLeft = 8;
+                box.style.paddingRight = 8;
                 box.style.paddingTop = 4;
-                box.style.paddingBottom = 4;
+                box.style.paddingBottom = 5;
 
                 var topRow = new VisualElement { pickingMode = PickingMode.Ignore };
                 topRow.style.flexDirection = FlexDirection.Row;
@@ -169,7 +171,14 @@ namespace Orbis.Flat
                 subLbl.style.textOverflow = TextOverflow.Ellipsis;
                 box.Add(subLbl);
 
-                var slot = new DebateBubbleSlot { Container = box, Tag = tag, Title = ttl, Sub = subLbl };
+                var tail = new VisualElement { pickingMode = PickingMode.Ignore };
+                tail.style.position = Position.Absolute;
+                tail.style.width = 10;
+                tail.style.height = 10;
+                tail.style.bottom = -6;
+                box.Add(tail);
+
+                var slot = new DebateBubbleSlot { Container = box, Tail = tail, Tag = tag, Title = ttl, Sub = subLbl };
                 box.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
                 box.RegisterCallback<ClickEvent>(e => { e.StopPropagation(); slot.OnClick?.Invoke(); });
                 Root.Add(box);
@@ -183,6 +192,8 @@ namespace Orbis.Flat
             b.Container.style.borderBottomColor = accent;
             b.Container.style.borderRightColor = accent;
             b.Container.style.borderLeftColor = accent;
+            b.Tail.style.backgroundColor = accent;
+            b.Tail.style.left = Mathf.Round(Mathf.Clamp(pos.x - left - 5f, 18f, width - 28f));
             b.Tag.style.backgroundColor = isExchange ? (Color)new Color32(46, 108, 74, 255) : (Color)new Color32(148, 56, 44, 255);
             b.Tag.text = isExchange ? "会讲" : "辩论";
             b.Title.text = title;

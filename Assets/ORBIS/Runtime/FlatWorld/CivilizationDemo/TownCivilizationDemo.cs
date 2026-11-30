@@ -366,11 +366,12 @@ namespace Orbis.Flat
                 if (names && view != detailed && nav.TryProjectLocationToScreen(site.Offset(new Vector2(0, 7)), out var point))
                     hud.Pin(true, site.Name, point, -3);
 
-                // Clickable Debate / Grand Exchange Bubble directly over any visible 3D Academy!
-                if (names && !site.Village && view.TryGetAcademyLocation(out var acadLoc))
+                // Clickable Debate / Grand Exchange Bubble ONLY pops up directly above the 3D Academy roof
+                // when observing the city up close (detailed 3D city view) — never at distant map/region zoom!
+                if (names && view == detailed && !site.Village && view.TryGetAcademyRoofScreenPoint(cameraView, out var acadPt))
                 {
                     var latestDebate = AW3SchoolAdapter.GetCityLatestDebate(empire, site.Key);
-                    if (latestDebate != null && nav.TryProjectLocationToScreen(acadLoc, out var acadPt))
+                    if (latestDebate != null)
                     {
                         var capturedDebate = latestDebate;
                         string bTitle = $"{latestDebate.TopicName} · {latestDebate.FirstSpeakerName}×{latestDebate.SecondSpeakerName}";

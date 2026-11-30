@@ -61,6 +61,7 @@ namespace EmpireCraft.EditorTools
         static RenderTexture uiTarget;
         static bool hookInstalled;
         static AW3SchoolDebateRecord huaxiaDebate, islamicExchange, romaDebate;
+        static PlanetLocation showCityLocation;
 
         static void OnLog(string condition, string stack, LogType type)
         {
@@ -109,12 +110,29 @@ namespace EmpireCraft.EditorTools
 
                     case 1:
                     {
-                        // Wait until globe->surface transition settles on the 3D town AND the clickable debate bubble renders!
+                        // Step 1A: Verify at distant region view (~141 km, not zoomed into city interior),
+                        // the Debate Bubble MUST STAY HIDDEN so it never clutters the regional map!
+                        if (!nav.IsFlat && --waitFrames > 0) return;
+                        if (waitFrames > 8) { waitFrames = 8; return; }
+                        if (--waitFrames > 0) return;
                         var viewport = Get<VisualElement>(app, "viewport");
-                        var bubbleLabels = viewport?.Query<Label>().ToList() ?? new List<Label>();
-                        bool hasBubble = bubbleLabels.Any(l => l.text.Contains("点击入殿观辩"));
-                        if ((!nav.IsFlat || !hasBubble) && --waitFrames > 0) return;
-                        Check(hasBubble, "Clickable floating Debate Bubble ('点击入殿观辩') renders above 3D Academy on local town surface");
+                        bool hasBubbleRegion = HasVisibleDebateBubble(viewport);
+                        Check(!hasBubbleRegion, "Distant region view hides Debate Bubble (only appears when inspecting city interior up close)");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "01a_region_view_no_bubble.png"));
+
+                        // Now zoom directly into close-up 3D city-interior street view!
+                        nav.BeginTownView(showCityLocation, 1180f, app.CalendarDay);
+                        stage = 15; waitFrames = 30;
+                        break;
+                    }
+
+                    case 15:
+                    {
+                        // Step 1B: Wait for close-up 3D city buildings + Lv.3 Academy + Debate Bubble directly above Academy roof!
+                        var viewport = Get<VisualElement>(app, "viewport");
+                        bool hasBubbleClose = HasVisibleDebateBubble(viewport);
+                        if (!hasBubbleClose && --waitFrames > 0) return;
+                        Check(hasBubbleClose, "Close-up 3D city interior view pops clickable Debate Bubble directly over 3D Academy roof");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "01_town_academy_debate_bubble.png"));
 
                         // Click into Huaxia Lv.3 Imperial Academy Interior!
@@ -264,6 +282,10 @@ namespace EmpireCraft.EditorTools
             }
             if (showCity == null || !showCity.Alive) showCity = realms[0].Capital;
             if (realms.Count > 0 && realms[0].Culture != null) showCity.SetCulture(realms[0].Culture);
+            if (showObj != null && showObj.GetType().GetField("Location")?.GetValue(showObj) is PlanetLocation sloc)
+                showCityLocation = sloc;
+            else
+                showCityLocation = PlanetCoordinateSystem.FromMapUV((showCity.Tile % core.Width + 0.5f) / core.Width, (showCity.Tile / core.Width + 0.5f) / core.Height);
 
             var hxAcad = AW3SchoolAdapter.GetCityPrimaryAcademy(core, showCity.Id);
             if (hxAcad == null)
@@ -480,6 +502,19 @@ namespace EmpireCraft.EditorTools
             File.WriteAllLines(Path.Combine(outDir, "report.txt"), lines);
             if (uiTarget) { uiTarget.Release(); UnityEngine.Object.DestroyImmediate(uiTarget); uiTarget = null; }
             EditorApplication.Exit(exitCode);
+        }
+
+        static bool HasVisibleDebateBubble(VisualElement viewport)
+        {
+            if (viewport == null) return false;
+            foreach (var l in viewport.Query<Label>().ToList())
+            {
+                if (!l.text.Contains("点击入殿观辩")) continue;
+                var p = l.parent;
+                if (p != null && p.resolvedStyle.display != DisplayStyle.None && p.visible)
+                    return true;
+            }
+            return false;
         }
 
         static T Get<T>(object target, string name) where T : class =>
