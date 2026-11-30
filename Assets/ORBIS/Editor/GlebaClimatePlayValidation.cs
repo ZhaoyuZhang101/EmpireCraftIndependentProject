@@ -120,29 +120,25 @@ namespace Orbis.Editor
             typeof(FlatWorldApp).GetField("selected", Private).SetValue(app, southChina);
             app.SendMessage("UpdateHUD", SendMessageOptions.RequireReceiver);
             string hud = ui.Q<Label>("tileInfo").text;
-            Require(hud.Contains("[Gleba") && hud.Contains("[ExoPlaSim") && ui.Q<Label>("planetSummary").text.Contains("ppm"), "Tile or planetary climate diagnostics missing from the HUD.");
+            Require(hud.Contains("[环流 · 急流 · 洋流]") && hud.Contains("[ExoPlaSim") && ui.Q<Label>("planetSummary").text.Contains("ppm"), "Tile or planetary climate diagnostics missing from the HUD.");
 
             Begin("January HP cloud bake");
             w.Day = 14;
-            while (!map.Sky.Ready || map.Sky.RegionalClimateStep != (long)(w.Day * 4)) yield return null;
+            while (!PublishedSeason(map.Sky, app.CalendarDay)) yield return null;
             var bake = (Material)typeof(FlatSkyRenderer).GetField("bake", Private).GetValue(map.Sky);
             Require(bake.GetFloat("_GlebaCloudEnable") > .5f, "Weather-scale forcing disabled.");
-            var forcing = (Texture2D)bake.GetTexture("_CloudSynopticTex");
-            var auxiliary = (Texture2D)bake.GetTexture("_CloudSynopticAuxTex");
-            var upperWind = (Texture2D)bake.GetTexture("_UpperWindTex");
-            Require(forcing && auxiliary && upperWind, "Cloud fields missing from the live sky material.");
-            int liftJan = Fingerprint(forcing), auxJan = Fingerprint(auxiliary), jetJan = Fingerprint(upperWind);
-            double beltJan = IndianConvergenceLatitude(forcing);
+            var jan = ReadPublishedForcing(map.Sky, bake);
             int cloudJan = CloudFingerprint(map.Sky.ColumnTexture);
             Begin("July HP cloud bake");
             w.Day = 194;
-            while (map.Sky.RegionalClimateStep != (long)(w.Day * 4)) yield return null;
-            Require(liftJan != Fingerprint(forcing) && auxJan != Fingerprint(auxiliary) && jetJan != Fingerprint(upperWind), "Cloud forcing textures stayed fixed through the season change.");
+            while (!PublishedSeason(map.Sky, app.CalendarDay)) yield return null;
+            var jul = ReadPublishedForcing(map.Sky, bake);
+            Record($"January/July synoptic {jan.lift:X8}/{jul.lift:X8}, auxiliary {jan.aux:X8}/{jul.aux:X8}, upper wind {jan.jet:X8}/{jul.jet:X8}");
+            Require(jan.lift != jul.lift && jan.aux != jul.aux && jan.jet != jul.jet, "Cloud forcing textures stayed fixed through the season change.");
             int cloudJul = CloudFingerprint(map.Sky.ColumnTexture);
             Require(cloudJan != cloudJul, "GPU cloud column did not respond to the season change.");
-            double beltJul = IndianConvergenceLatitude(forcing);
-            Require(beltJul - beltJan > 10.0, "The Indian monsoon cloud belt failed to migrate north.");
-            Record($"Indian sector convergence latitude, January/July {beltJan:F2}/{beltJul:F2} degrees");
+            Require(jul.belt - jan.belt > 10.0, "The Indian monsoon cloud belt failed to migrate north.");
+            Record($"Indian sector convergence latitude, January/July {jan.belt:F2}/{jul.belt:F2} degrees");
             Record($"January/July HP cloud GPU hashes {cloudJan:X8}/{cloudJul:X8}, all three forcing textures changed");
 
             var layers = ui.Q<DropdownField>("layer");
@@ -179,14 +175,27 @@ namespace Orbis.Editor
             CheckMap(w, map, app.Navigation.SurfaceMaterial, MapLayer.ExoConvectiveRain);
             while (!DrawingDetailedSurface(app.Navigation)) yield return null;
             SaveView(app, "unity-climate-local-rain.png");
-            Begin("strategic atlas climate");
-            app.Navigation.OpenAtlas(app.CalendarDay);
+            Begin("return to globe with winds");
+            app.Navigation.GoGlobe(app.CalendarDay);
             layers.index = (int)MapLayer.SurfaceWinds;
-            while (!app.Navigation.IsAtlas || map.VisibleLayer != MapLayer.SurfaceWinds || map.PreparationPending) yield return null;
+            while (!app.Navigation.IsGlobe || map.VisibleLayer != MapLayer.SurfaceWinds || map.PreparationPending) yield return null;
             CheckMap(w, map, app.Navigation.SurfaceMaterial, MapLayer.SurfaceWinds);
             while (!DrawingDetailedSurface(app.Navigation)) yield return null;
-            SaveView(app, "unity-climate-atlas-winds.png");
-            Record("Diagnostic map and material checked on globe, local terrain and strategic atlas");
+            SaveView(app, "unity-climate-globe-winds.png");
+            Record("Diagnostic map and material checked on globe, local terrain and the return to globe");
+        }
+
+        static bool PublishedSeason(FlatSkyRenderer sky, double day) =>
+            sky.Ready && sky.UpperWindReady && Math.Abs(sky.PublishedCalendarDay - day) < 1e-7 &&
+            sky.RegionalClimateStep == (long)Math.Floor(day * 4);
+
+        static (int lift, int aux, int jet, double belt) ReadPublishedForcing(FlatSkyRenderer sky, Material bake)
+        {
+            var forcing = (Texture2D)bake.GetTexture("_CloudSynopticTex");
+            var auxiliary = (Texture2D)bake.GetTexture("_CloudSynopticAuxTex");
+            var upperWind = (Texture2D)bake.GetTexture("_UpperWindTex");
+            Require(forcing && auxiliary && upperWind && upperWind == sky.UpperWind, "Live sky material is missing its published cloud fields.");
+            return (Fingerprint(forcing), Fingerprint(auxiliary), Fingerprint(upperWind), IndianConvergenceLatitude(forcing));
         }
 
         // The green channel is the actual deep-convection forcing read by the HP weather bake.
