@@ -275,8 +275,9 @@ namespace Orbis.Flat
                     {
                         if (--waitFrames > 0) return;
                         var roads = townDemo.Roads;
-                        Check(railLink != null && roads.RailwayCount >= 1 && roads.HighwayCount >= 1 && roads.ActiveTrainCount >= 1,
-                            $"Intercity double-track railway + expressway run beside the old road with a live train (links={roads?.Links.Count}, rails={roads?.RailwayCount}, highways={roads?.HighwayCount}, trains={roads?.ActiveTrainCount})");
+                        Check(railLink != null && roads.RailwayCount >= 1 && roads.HighwayCount >= 1 && roads.ActiveTrainCount >= 1
+                            && railLink.Road.Style == TownMapRoad.SurfaceStyle.CityAsphalt,
+                            $"Intercity corridor upgraded in-place to Expressway + parallel Railway with zero dirt road (links={roads?.Links.Count}, rails={roads?.RailwayCount}, highways={roads?.HighwayCount}, trains={roads?.ActiveTrainCount}, baseRoadStyle={railLink?.Road.Style})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "06_regional_railway_expressway.png"));
                         lines.Add("RAIL " + roads?.DescribeRail(railLink));
                         if (roads != null && roads.TryGetTrainLocation(out var trainLoc))

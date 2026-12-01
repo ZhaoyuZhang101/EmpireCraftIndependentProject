@@ -26,6 +26,7 @@ namespace Orbis.Flat
             public Transform WorkerCart;
             public readonly List<OverlandDispatch> Dispatches = new List<OverlandDispatch>();
             public readonly Dictionary<int, Transform> DispatchActors = new Dictionary<int, Transform>();
+            public readonly Dictionary<int, bool> DispatchModern = new Dictionary<int, bool>();
             public float TravelSeconds;
             public float NextDemandPoll;
         }
@@ -241,6 +242,11 @@ namespace Orbis.Flat
                         }
                     }
                 }
+                else if (link.Workers != null || link.WorkerCart)
+                {
+                    link.Road.SetBuildProgress(1f);
+                    ReleaseRoadWorkers(link);
+                }
 
                 link.Road.Refresh(nearby ? nav : null);
                 // Industrial railways & modern expressways paralleling the old post road
@@ -266,6 +272,7 @@ namespace Orbis.Flat
                             {
                                 if (blockedActor) UnityEngine.Object.Destroy(blockedActor.gameObject);
                                 link.DispatchActors.Remove(d.Id);
+                                link.DispatchModern.Remove(d.Id);
                             }
                             link.Dispatches.RemoveAt(di);
                         }
@@ -287,9 +294,10 @@ namespace Orbis.Flat
                             if (created != null)
                             {
                                 link.Dispatches.Add(created);
-                                var actor = TownArchitecture.Party(root, cart: created.UsesWagon).transform;
-                                actor.name = $"{created.KindTitle()}_{created.Id}_{created.FromName}->{created.ToName}";
+                                bool modern = LinkUsesModernVehicles(link);
+                                var actor = CreateDispatchActor(created, modern);
                                 link.DispatchActors[created.Id] = actor;
+                                link.DispatchModern[created.Id] = modern;
                             }
                         }
                     }
@@ -308,12 +316,21 @@ namespace Orbis.Flat
                             {
                                 if (doneActor) UnityEngine.Object.Destroy(doneActor.gameObject);
                                 link.DispatchActors.Remove(d.Id);
+                                link.DispatchModern.Remove(d.Id);
                             }
                             link.Dispatches.RemoveAt(di);
                             continue;
                         }
 
                         ActiveDispatchCount++;
+                        bool wantModern = LinkUsesModernVehicles(link);
+                        if (!link.DispatchModern.TryGetValue(d.Id, out bool isModern) || isModern != wantModern)
+                        {
+                            if (link.DispatchActors.TryGetValue(d.Id, out var oldActor) && oldActor)
+                                UnityEngine.Object.Destroy(oldActor.gameObject);
+                            link.DispatchActors[d.Id] = CreateDispatchActor(d, wantModern);
+                            link.DispatchModern[d.Id] = wantModern;
+                        }
                         if (!link.DispatchActors.TryGetValue(d.Id, out var actor) || !actor) continue;
                         if (!nearby || !showParties)
                         {
@@ -326,6 +343,7 @@ namespace Orbis.Flat
                         float townScale = Mathf.Max(link.A.Scale, link.B.Scale);
                         if (townScale <= 0f) townScale = angle / 65f;
                         float scale = Mathf.Max(townScale * 1.2f, angle * 7.0f / Mathf.Max(1f, nav.PixelsPerTile));
+                        if (wantModern) scale = Mathf.Min(scale * .55f, HighwayHalfWidthTiles * angle * .26f / .56f);
                         if (!TownDemoView.Place(actor, nav, loc, scale)) continue;
 
                         bool movingIncreasing = (d.ForwardOnLink && d.Phase == OverlandPhase.Outbound) ||
@@ -334,6 +352,8 @@ namespace Orbis.Flat
                         var frame = PlanetCoordinateSystem.LocalFrame(loc, default, 1);
                         var dir = frame.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(ahead));
                         actor.rotation *= Quaternion.Euler(0f, (float)Math.Atan2(dir.X, dir.Y) * Mathf.Rad2Deg, 0f);
+                        float laneOff = wantModern ? DispatchLaneOffsetRadians(link) : 0f;
+                        if (laneOff != 0f) actor.position += actor.right * laneOff;
 
                         if (labels)
                         {
@@ -343,6 +363,27 @@ namespace Orbis.Flat
                     }
                 }
             }
+        }
+
+        Transform CreateDispatchActor(OverlandDispatch d, bool modern)
+        {
+            Transform tr;
+            if (modern)
+            {
+                var kind = d.UsesWagon || d.PartySize >= 8
+                    ? TownArchitecture.ModernVehicle.Bus
+                    : (d.Id & 1) == 0 ? TownArchitecture.ModernVehicle.SedanWhite : TownArchitecture.ModernVehicle.SedanNavy;
+                var holder = TownDemoView.Child(root, $"{d.KindTitle()}_{d.Id}_{d.FromName}->{d.ToName}");
+                var model = TownArchitecture.ModernVehicleObject(holder, kind);
+                model.transform.localScale = Vector3.one * (kind == TownArchitecture.ModernVehicle.Bus ? 1.0f : 1.15f);
+                tr = holder;
+            }
+            else
+            {
+                tr = TownArchitecture.Party(root, cart: d.UsesWagon).transform;
+                tr.name = $"{d.KindTitle()}_{d.Id}_{d.FromName}->{d.ToName}";
+            }
+            return tr;
         }
 
         void DrawRoadWorkers(Link link, FlatScrollNavigator nav, Camera camera, TownDemoHud hud, bool visible, bool labels, float time)
@@ -457,6 +498,7 @@ namespace Orbis.Flat
             ReleaseRoadWorkers(link);
             foreach (var tr in link.DispatchActors.Values) if (tr) UnityEngine.Object.Destroy(tr.gameObject);
             link.DispatchActors.Clear();
+            link.DispatchModern.Clear();
             link.Dispatches.Clear();
         }
 

@@ -36,6 +36,7 @@ namespace Orbis.Flat
         FarmNode[] nodes;
         readonly List<TownMapRoad> ringLanes = new List<TownMapRoad>();
         int builtLayoutGeneration = -1;
+        bool builtModern;
         Matrix4x4 lastFrame;
         FlatScrollNavigator lastChart;
         bool disposed;
@@ -65,10 +66,12 @@ namespace Orbis.Flat
             var farms = town.Farmsteads;
             if (farms.Length == 0 || town.UrbanExpansionTier <= 0) { Hide(); return; }
 
-            if (builtLayoutGeneration != town.ExpansionLayoutGeneration)
+            bool modernNow = town.IsModernMetropolis;
+            if (builtLayoutGeneration != town.ExpansionLayoutGeneration || builtModern != modernNow)
             {
                 ResetVisuals();
                 builtLayoutGeneration = town.ExpansionLayoutGeneration;
+                builtModern = modernNow;
             }
             if (!root) root = TownDemoView.Child(parent, "城郊农庄");
             if (nodes == null || nodes.Length != farms.Length) { ClearNodes(); nodes = new FarmNode[farms.Length]; }
@@ -119,14 +122,19 @@ namespace Orbis.Flat
                 float fieldP = Mathf.Clamp01((progress - .35f) / .65f);
                 if (Mathf.Abs(node.LastProgress - progress) > 1e-4f)
                 {
-                    if (!node.House && detailed) node.House = TownArchitecture.Building(node.HouseRoot, TownBuildingKind.Cottage, false, site.ArchitectureFamily, farm.HouseVariant);
+                    if (!node.House && detailed)
+                        node.House = builtModern
+                            ? TownArchitecture.ModernBuilding(node.HouseRoot, TownBuildingKind.Cottage, false, farm.HouseVariant, suburban: true)
+                            : TownArchitecture.Building(node.HouseRoot, TownBuildingKind.Cottage, false, site.ArchitectureFamily, farm.HouseVariant);
                     TownArchitecture.SetBuildProgress(node.House, houseP, node.Radial);
                     TownArchitecture.SetBuildProgress(node.HouseCompact, houseP, node.Radial);
                     node.LastProgress = progress;
                 }
                 if (detailed && !node.House)
                 {
-                    node.House = TownArchitecture.Building(node.HouseRoot, TownBuildingKind.Cottage, false, site.ArchitectureFamily, farm.HouseVariant);
+                    node.House = builtModern
+                        ? TownArchitecture.ModernBuilding(node.HouseRoot, TownBuildingKind.Cottage, false, farm.HouseVariant, suburban: true)
+                        : TownArchitecture.Building(node.HouseRoot, TownBuildingKind.Cottage, false, site.ArchitectureFamily, farm.HouseVariant);
                     TownArchitecture.SetBuildProgress(node.House, houseP, node.Radial);
                 }
                 Show(node.House, detailed);
@@ -146,6 +154,7 @@ namespace Orbis.Flat
                 {
                     node.Spur = new TownMapRoad(root, world, Array.ConvertAll(farm.SpurPoints, site.Offset), angle, .30f * tilesPerMetre);
                     node.Spur.SetDistrict(TownDistrict.Farming);
+                    node.Spur.SetSurfaceStyle(builtModern ? TownMapRoad.SurfaceStyle.CityAsphalt : TownMapRoad.SurfaceStyle.Historic);
                 }
                 node.Spur?.Refresh(nav);
 
@@ -154,11 +163,14 @@ namespace Orbis.Flat
                 if (showPeople && !node.Farmer)
                 {
                     node.Farmer = HanTownVillager.Create(node.Root, 9000 + i * 2, site.Family, site.Key ^ (7717 + i * 131));
-                    node.Farmer.SetLife(farm.Crop == FarmCrop.Orchard ? TownProfession.Woodcutter : TownProfession.Farmer, 0);
+                    var prof = farm.Crop == FarmCrop.Orchard ? TownProfession.Woodcutter : TownProfession.Farmer;
+                    node.Farmer.SetLife(prof, 0);
+                    if (builtModern) node.Farmer.SetModernOutfit(HanTownVillager.ModernOutfitFor(prof, 9000 + i * 2));
                     if (i % 3 == 1)
                     {
                         node.Helper = HanTownVillager.Create(node.Root, 9001 + i * 2, site.Family, site.Key ^ (9119 + i * 37));
                         node.Helper.SetLife(TownProfession.Child, 1);
+                        if (builtModern) node.Helper.SetModernOutfit(HanTownVillager.ModernOutfitFor(TownProfession.Child, 9001 + i * 2));
                     }
                 }
                 if (node.Farmer) Show(node.Farmer.gameObject, showPeople);
@@ -180,6 +192,7 @@ namespace Orbis.Flat
                     if (lane.Points == null || lane.Points.Length < 2) continue;
                     var road = new TownMapRoad(root, world, Array.ConvertAll(lane.Points, site.Offset), angle, lane.HalfWidth * tilesPerMetre);
                     road.SetDistrict(TownDistrict.Farming);
+                    road.SetSurfaceStyle(builtModern ? TownMapRoad.SurfaceStyle.CityAsphalt : TownMapRoad.SurfaceStyle.Historic);
                     ringLanes.Add(road);
                 }
             }
@@ -233,7 +246,9 @@ namespace Orbis.Flat
             node.Ground = Model(node.FieldRoot, TownArchitecture.FarmFieldMesh(farm.Crop, farm.FieldWidth, farm.FieldDepth, 0), "田垄");
             node.Crop = Model(node.FieldRoot, TownArchitecture.FarmFieldMesh(farm.Crop, farm.FieldWidth, farm.FieldDepth, 1), "作物");
             node.Ripe = Model(node.FieldRoot, TownArchitecture.FarmFieldMesh(farm.Crop, farm.FieldWidth, farm.FieldDepth, 2), "成熟");
-            node.HouseCompact = TownArchitecture.Building(node.HouseRoot, TownBuildingKind.Cottage, true, site.ArchitectureFamily, farm.HouseVariant);
+            node.HouseCompact = builtModern
+                ? TownArchitecture.ModernBuilding(node.HouseRoot, TownBuildingKind.Cottage, true, farm.HouseVariant, suburban: true)
+                : TownArchitecture.Building(node.HouseRoot, TownBuildingKind.Cottage, true, site.ArchitectureFamily, farm.HouseVariant);
             return node;
         }
 

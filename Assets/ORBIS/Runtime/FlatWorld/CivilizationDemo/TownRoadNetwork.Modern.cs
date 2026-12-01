@@ -37,9 +37,21 @@ namespace Orbis.Flat
 
         TownModernStage StageOf(TownSite site)
         {
-            if (site == null || site.Village) return TownModernStage.Historic;
+            if (site == null) return TownModernStage.Historic;
             var s = SettlementOf?.Invoke(site);
             return s?.ModernStage ?? TownModernStage.Historic;
+        }
+
+        internal bool LinkUsesModernVehicles(Link link)
+        {
+            if (link == null) return false;
+            return StageOf(link.A) >= TownModernStage.Metropolis || StageOf(link.B) >= TownModernStage.Metropolis;
+        }
+
+        internal float DispatchLaneOffsetRadians(Link link)
+        {
+            if (link == null || !modernLinks.TryGetValue(link, out var m) || m.Highway == null) return 0f;
+            return .48f * HighwayHalfWidthTiles * angle;
         }
 
         float StationRadians(TownSite site)
@@ -84,12 +96,17 @@ namespace Orbis.Flat
         void DrawModernTransport(Link link, FlatScrollNavigator nav, bool nearby, float simDt, bool showParties)
         {
             if (link.Road == null || !link.Road.HasPath) return;
-            if (link.Construction != null && !link.Construction.Completed) return;
             var a = StageOf(link.A);
             var b = StageOf(link.B);
-            // A village on a branch line is served by the industrial city at the other end.
-            if (link.A.Village) a = b;
-            if (link.B.Village) b = a;
+            // A village on a branch line shares the technological era of the connected city.
+            if (link.A.Village && b > a) a = b;
+            if (link.B.Village && a > b) b = a;
+            // Any intercity road serving a modern metropolis is paved as asphalt (never left as ancient dirt).
+            bool anyModern = a >= TownModernStage.Metropolis || b >= TownModernStage.Metropolis;
+            var baseStyle = anyModern ? TownMapRoad.SurfaceStyle.CityAsphalt : TownMapRoad.SurfaceStyle.Historic;
+            if (link.Road.Style != baseStyle) link.Road.SetSurfaceStyle(baseStyle);
+
+            if (link.Construction != null && !link.Construction.Completed) return;
             bool wantRail = a >= TownModernStage.Industrial && b >= TownModernStage.Industrial;
             bool wantHighway = a >= TownModernStage.Metropolis && b >= TownModernStage.Metropolis;
             if (!wantRail && !wantHighway)
@@ -338,9 +355,11 @@ namespace Orbis.Flat
         void BuildHighway(Link link, ModernLink m)
         {
             m.HighwayBuilt = true;
-            var path = ParallelCorridor(link, -.165f, taperEnds: true);
+            // Upgrade the existing intercity corridor IN PLACE along its exact centreline (no duplicate dirt road alongside).
+            var path = ParallelCorridor(link, 0f, taperEnds: false);
             if (path == null) return;
-            var hw = new TownMapRoad(root, map, path, angle, HighwayHalfWidthTiles);
+            var hw = new TownMapRoad(root, map, path, angle, HighwayHalfWidthTiles,
+                startHalfWidthInTiles: .022f, endHalfWidthInTiles: .022f);
             hw.SetSurfaceStyle(TownMapRoad.SurfaceStyle.Expressway);
             hw.SetRenderQueueOffset(2);
             m.Highway = hw;

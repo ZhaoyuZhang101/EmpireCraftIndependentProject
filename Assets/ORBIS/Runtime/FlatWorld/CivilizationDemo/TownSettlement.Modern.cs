@@ -22,7 +22,6 @@ namespace Orbis.Flat
         {
             get
             {
-                if (Village) return TownModernStage.Historic;
                 if (ModernStageOverride >= 0)
                     return (TownModernStage)Mathf.Clamp(ModernStageOverride, 0, (int)TownModernStage.Metropolis);
                 int frame = Time.frameCount;

@@ -46,14 +46,28 @@ namespace Orbis.Flat
             }
         }
 
+        static int EffectiveModernVariant(TownBuildingKind kind, int variant, bool suburban)
+        {
+            int v = ((variant % ModernVariants) + ModernVariants) % ModernVariants;
+            if (!suburban) return v;
+            // Satellite villages & suburban farmsteads use tasteful low-rise modern townhouses/shops rather than high-rise towers.
+            switch (kind)
+            {
+                case TownBuildingKind.Cottage: return (v & 1) == 0 ? 3 : 1; // RooftopTownhouse or ShopHouseTerrace
+                case TownBuildingKind.Workshop: return 1;                   // BrickLoft
+                case TownBuildingKind.Market: return (v & 1) == 0 ? 0 : 2;  // ConvenienceStreet or CornerCafe
+                default: return 0;                                          // Supermarket
+            }
+        }
+
         /// <summary>
         /// Instantiates the modern-metropolis prototype for a lot kind. Returns null for heritage landmarks
         /// (palace hall, watch tower) so the caller keeps the historic culture building.
         /// </summary>
-        internal static GameObject ModernBuilding(Transform parent, TownBuildingKind kind, bool simplified, int variant)
+        internal static GameObject ModernBuilding(Transform parent, TownBuildingKind kind, bool simplified, int variant, bool suburban = false)
         {
             if (IsHeritageKind(kind)) return null;
-            int v = ((variant % ModernVariants) + ModernVariants) % ModernVariants;
+            int v = EffectiveModernVariant(kind, variant, suburban);
             var key = ((int)kind, v, simplified);
             if (!modernBuildings.TryGetValue(key, out var mesh) || !mesh)
             {
@@ -150,10 +164,10 @@ namespace Orbis.Flat
         }
 
         /// <summary>Warm/cool lit windows, shopfronts & signboards shown on modern buildings at night.</summary>
-        internal static GameObject ModernGlowObject(Transform parent, TownBuildingKind kind, int variant)
+        internal static GameObject ModernGlowObject(Transform parent, TownBuildingKind kind, int variant, bool suburban = false)
         {
             if (IsHeritageKind(kind)) return null;
-            int v = ((variant % ModernVariants) + ModernVariants) % ModernVariants;
+            int v = EffectiveModernVariant(kind, variant, suburban);
             var key = ((int)kind, v);
             if (!modernGlows.TryGetValue(key, out var mesh) || !mesh)
             {

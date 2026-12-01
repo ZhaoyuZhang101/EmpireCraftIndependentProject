@@ -220,14 +220,14 @@ namespace Orbis.Flat
                 if (!detailed && blend > 0 && lot.Progress > 0 && !plot.Compact)
                 {
                     plot.Compact = modernPlot
-                        ? TownArchitecture.ModernBuilding(plot.Root, lot.Kind, true, modernVariant)
+                        ? TownArchitecture.ModernBuilding(plot.Root, lot.Kind, true, modernVariant, Town.Village)
                         : TownArchitecture.Building(plot.Root, lot.Kind, true, Site.ArchitectureFamily, plot.HouseVariant);
                     plot.LastBlend = plot.LastScale = plot.LastProgress = -1;
                 }
                 if (detailed && !plot.Detailed)
                 {
                     plot.Detailed = modernPlot
-                        ? TownArchitecture.ModernBuilding(plot.Root, lot.Kind, false, modernVariant)
+                        ? TownArchitecture.ModernBuilding(plot.Root, lot.Kind, false, modernVariant, Town.Village)
                         : TownArchitecture.Building(plot.Root, lot.Kind, false, Site.ArchitectureFamily, plot.HouseVariant);
                     plot.LastProgress = -1;
                 }
@@ -250,7 +250,7 @@ namespace Orbis.Flat
                     plot.LastScale = regionalScale;
                 }
                 bool glowing = modernPlot && detailed && lot.Progress >= 1 && Town.IsNight;
-                if (glowing && !plot.Glow) plot.Glow = TownArchitecture.ModernGlowObject(plot.Root, lot.Kind, modernVariant);
+                if (glowing && !plot.Glow) plot.Glow = TownArchitecture.ModernGlowObject(plot.Root, lot.Kind, modernVariant, Town.Village);
                 Show(plot.Glow, glowing);
                 Show(plot.Detailed, detailed && lot.Progress > 0);
                 Show(plot.Scaffold, detailed && i == Town.Completed);
