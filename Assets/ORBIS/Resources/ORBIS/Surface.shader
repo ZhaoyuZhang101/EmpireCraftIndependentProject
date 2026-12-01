@@ -44,7 +44,7 @@ Shader "ORBIS/Surface"
   [HideInInspector] _FlatPolitical("2D political tint",Float)=0
   _Tint("Tint",Color)=(1,1,1,1)
   _TerrainAtlas("Biome albedo",2D)="white"{}
-  _FlatTerrain("Shared 2D terrain",2D)="white"{} _FlatDisplay("Shared 2D display",2D)="white"{} _FlatOwners("Shared owners",2D)="black"{} _FlatInfo("Shared semantics",2D)="black"{}
+  _FlatTerrain("Shared 2D terrain",2D)="white"{} _FlatDisplay("Shared 2D display",2D)="white"{} _FlatOwners("Shared owners",2D)="black"{} [HideInInspector] _FlatCities("Shared city districts",2D)="black"{} _FlatInfo("Shared semantics",2D)="black"{}
   [HideInInspector] _GlebaWindFlowTex("Gleba two-month surface wind flow",2D)="black"{}
   [HideInInspector] _GlebaCurrentFlowTex("Gleba two-month ocean current flow",2D)="black"{}
   [HideInInspector] _GlebaBandsTex("Gleba circulation front latitudes",2D)="black"{}
@@ -96,6 +96,7 @@ Shader "ORBIS/Surface"
    #include "FlatWorld/FlatLakeIce.cginc"
    #include "FlatWorld/FlatCloudCover.cginc"
    #include "FlatWorld/TownOrbitalLights.cginc"
+   UNITY_DECLARE_TEX2D_NOSAMPLER(_FlatCities);
    #include "FlatWorld/FlatTerritory.cginc"
    #ifdef ORBIS_DIAGNOSTIC
    #include "FlatWorld/FlatCirculationOverlay.cginc"
@@ -258,10 +259,7 @@ Shader "ORBIS/Surface"
      float2 f=frac(uv*_MapSize.xy),tileUV=(floor(uv*_MapSize.xy)+.5)*_MapSize.zw;
      if(_FlatPolitical>.5)
      {
-      float4 adjacentE=tex2D(_FlatOwners,tileUV+float2(_MapSize.z,0)),adjacentN=tex2D(_FlatOwners,tileUV+float2(0,_MapSize.w));
-      float ew=min(.22,1/max(1,pixelsPerTile));
-      float border=max(step(.002,abs(own.a-adjacentE.a))*step(1-ew,f.x),step(.002,abs(own.a-adjacentN.a))*step(1-ew,f.y));
-      col=FlatTerritoryTint(col,own,water,illumination,terrainRelief.rgb,border);
+      col=FlatTerritoryTint(col,FlatTerritoryAt(_FlatOwners,_FlatCities,uv*_MapSize.xy),water,illumination,uv*_MapSize.xy);
      }
      float settlement=1-step(.5,abs(floor(info.b+.5)-1));
      if(night*_Night*_FlatNightLights>.0001)

@@ -4,6 +4,7 @@
    float _SmoothOwnerReady;
    float4 _SelectedPoint;
    #include "TownOrbitalLights.cginc"
+   UNITY_DECLARE_TEX2D_NOSAMPLER(_CityTex);
    #include "FlatTerritory.cginc"
    // Invert the local UV-to-screen differential so the marker stays the same
    // screen size on the globe, on oblique atlas copies and across the date line.
@@ -107,7 +108,7 @@
      float3 light=FlatDayLight(radial,uv);
      colour*=light;
      if(_Political>.5)
-      colour=FlatTerritoryTint(colour,tex2D(_OwnerTex,uv),townPreviewWater,light,1,0);
+      colour=FlatTerritoryTint(colour,FlatTerritoryAt(_OwnerTex,_CityTex,cell),townPreviewWater,light,cell);
      if(_TownLightCatalog>.5 && _FlatNightLights>.001)
      {
       float facing=1;
@@ -378,12 +379,7 @@
     col=lerp(col,FlatColor(float3(.075,.27,.36))*illumination,depthContour*depthContourStrength*contourStrength*lerp(.12,.23,depthMajor));
     if(_Political>.5)
     {
-     float4 east=tex2D(_OwnerTex,uv+float2(_MapSize.z,0)),north=tex2D(_OwnerTex,uv+float2(0,_MapSize.w));
-     float eastEdge=step(.002,abs(own.a-east.a)),northEdge=step(.002,abs(own.a-north.a));
-     float2 pDx,pDy;FlatCellScreenDerivatives(cell,pDx,pDy);
-     float2 edgeWidth=clamp(1.25*sqrt(pDx*pDx+pDy*pDy),.002,.24);
-     float border=max(eastEdge*step(1-edgeWidth.x,f.x),northEdge*step(1-edgeWidth.y,f.y));
-     col=FlatTerritoryTint(col,own,waterMask,illumination,terrainRelief.rgb,border);
+     col=FlatTerritoryTint(col,FlatTerritoryAt(_OwnerTex,_CityTex,cell),waterMask,illumination,cell);
     }
 
     if(naturalView>.5)

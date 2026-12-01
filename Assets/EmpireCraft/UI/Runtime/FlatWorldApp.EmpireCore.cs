@@ -18,6 +18,8 @@ namespace Orbis.Flat
         Realm activeRealm;
         int coreSelectedTile = -1;
         Texture2D coreOwners; Color32[] coreOwnerPixels;
+        // One pixel per tile for the administrative map's district lines: R,G = city index + 1, B = 255 on sea.
+        Texture2D coreCities; Color32[] coreCityPixels;
         EmpireWorld coreOwnersWorld; int coreOwnersRevision = -1, coreOwnersYear = -1;
         int coreWildernessVersion = -1;
         float lastCoreOwnersBuildTime = -10f;
@@ -88,6 +90,10 @@ namespace Orbis.Flat
                 { name = "EmpireCraft realm colours", filterMode = FilterMode.Point, wrapModeU = TextureWrapMode.Repeat, wrapModeV = TextureWrapMode.Clamp, anisoLevel = 0 };
                 coreOwnerPixels = new Color32[size];
                 coreOwnersRevision = -1;
+                if (coreCities) Destroy(coreCities);
+                coreCities = new Texture2D(w.Width, w.Height, TextureFormat.RGBA32, false, false)
+                { name = "EmpireCraft city districts", filterMode = FilterMode.Point, wrapModeU = TextureWrapMode.Repeat, wrapModeV = TextureWrapMode.Clamp, anisoLevel = 0 };
+                coreCityPixels = new Color32[size];
             }
             bool worldChanged = !ReferenceEquals(w, coreOwnersWorld);
             long activeKey = activeRealm != null && activeRealm.Alive ? activeRealm.Key : -1L;
@@ -106,11 +112,19 @@ namespace Orbis.Flat
                     PaintCoreTerritoryPixels(w, coreOwnerPixels);
                     coreOwners.SetPixels32(coreOwnerPixels);
                     coreOwners.Apply(false, false);
+                    PaintCoreCityPixels(w, coreCityPixels);
+                    coreCities.SetPixels32(coreCityPixels);
+                    coreCities.Apply(false, false);
                 }
             }
             if (map.Material.GetTexture("_OwnerTex") != coreOwners) map.Material.SetTexture("_OwnerTex", coreOwners);
+            if (map.Material.GetTexture("_CityTex") != coreCities) map.Material.SetTexture("_CityTex", coreCities);
+            // Dashed county lines on the realm map, solid ones on the district map, none on the suzerain map.
+            Shader.SetGlobalFloat("_TerritoryCityLines", aw3PoliticalMode == AW3PoliticalMapMode.CityDistricts ? 2f :
+                aw3PoliticalMode == AW3PoliticalMapMode.Standard ? 1f : 0f);
             var globeSurface = globe && globe.View ? globe.View.SurfaceMaterial : null;
             if (globeSurface && globeSurface.GetTexture("_FlatOwners") != coreOwners) globeSurface.SetTexture("_FlatOwners", coreOwners);
+            if (globeSurface && globeSurface.GetTexture("_FlatCities") != coreCities) globeSurface.SetTexture("_FlatCities", coreCities);
         }
 
         // Clicking a tile on the map makes its realm the one the windows show.

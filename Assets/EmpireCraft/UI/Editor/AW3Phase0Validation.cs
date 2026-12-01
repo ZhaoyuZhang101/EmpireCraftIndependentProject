@@ -168,7 +168,7 @@ namespace EmpireCraft.EditorTools
                             $"Suzerain '{suzerainRealm?.Name}' folds {h.GetDirectChildren(suzerainRealm?.Key ?? -1L).Count} direct vassals at root level");
                         var rootNames = Get<List<Label>>(app, "aw3CountryPool")
                             .Where(label => !label.ClassListContains("ec-hidden"))
-                            .Select(label => string.Concat(label.text.Where(c => !char.IsWhiteSpace(c)))).ToList();
+                            .Select(label => string.Concat(System.Text.RegularExpressions.Regex.Replace(label.text, "<[^>]+>", "").Where(c => !char.IsWhiteSpace(c)))).ToList();
                         Check(rootNames.Contains(suzerainRealm.Name) && rootNames.Any(n => n == "岷国" || n == "越国") &&
                               !rootNames.Contains("河西藩") && !rootNames.Contains("荆南府"),
                             "Globe labels the suzerain and an independent neighbour and folds both vassals: " + string.Join(", ", rootNames));
@@ -190,10 +190,16 @@ namespace EmpireCraft.EditorTools
                             $"Drill-down layer renders distinct labels for core & direct vassals (visible={app.Aw3VisibleCountryLabels})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "03_globe_vassal_drilldown.png"));
 
-                        // Focus local surface around suzerain capital in CityDistricts mode
-                        nav.Focus(suzerainRealm.Capital.Tile, app.CalendarDay);
-                        SnapZoom(nav);
+                        // Focus local surface on the suzerain's own name in CityDistricts mode. Hinterlands follow the
+                        // terrain now, so a realm's name can sit well away from its capital.
                         app.SetAW3PoliticalMode(AW3PoliticalMapMode.CityDistricts);
+                        Call(app, "UpdateAW3MapLabels");
+                        var namePlan = Get<AW3MapLabelPlan>(app, "aw3LabelPlan");
+                        var nameEntry = namePlan?.CountryLabels.FirstOrDefault(e => e.EntityKey == suzerainRealm.Key);
+                        int nameTile = nameEntry == null ? suzerainRealm.Capital.Tile
+                            : Mathf.Clamp((int)nameEntry.TileY, 0, core.Height - 1) * core.Width + ((int)nameEntry.TileX % core.Width + core.Width) % core.Width;
+                        nav.Focus(nameTile, app.CalendarDay);
+                        SnapZoom(nav);
                         stage = 4; waitFrames = 10;
                         break;
                     }
@@ -244,6 +250,21 @@ namespace EmpireCraft.EditorTools
                             app.Aw3VisibleCountryLabels >= 2 && app.Aw3VisibleCountryLabels < 15,
                             $"3D Globe projects FZbeiwei labels with back-face culling (visible={app.Aw3VisibleCountryLabels})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "05_globe_beiwei_labels.png"));
+                        // 铭牌字体 window (TerritoryFonts): opens from the legend's 字体 button.
+                        Click(Get<VisualElement>(app, "hud").Q("ecTerritoryFonts"));
+                        stage = 13; waitFrames = 10;
+                        break;
+                    }
+
+                    case 13:
+                    {
+                        if (--waitFrames > 0) return;
+                        Check(Get<string>(app, "hudWindowKey") == "fonts", "The 字体 button opens the territory font window");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "08_fonts_window.png"));
+                        lines.Add("[fonts] choice=" + TerritoryFonts.Choice + " resolved=" + (TerritoryFonts.Resolved() ?? "game") +
+                                  " traditional=" + string.Join(",", TerritoryFonts.Traditional().Select(t => t.name + ":" + t.style)) +
+                                  " seal=" + TerritoryFonts.Seal.HasValue + " sealText=" + TerritoryFonts.SealText("大秦晋"));
+                        Click(Get<VisualElement>(app, "hud").Q("ecTerritoryFonts"));
                         var hud = Get<VisualElement>(app, "hud");
                         Click(hud.Q("ecTerritoryNames"));
                         Check(!app.Aw3MapLabelsEnabled && app.Aw3VisibleCountryLabels == 0 && app.Aw3VisibleCityLabels == 0 &&
@@ -284,7 +305,7 @@ namespace EmpireCraft.EditorTools
                         if (--waitFrames > 0 || map.VisibleLayer != MapLayer.Nations) return;
                         Call(app, "UpdateAW3MapLabels");
                         Check(Get<List<Label>>(app, "aw3CountryPool").Any(label => !label.ClassListContains("ec-hidden") &&
-                            string.Concat(label.text.Where(c => !char.IsWhiteSpace(c))) == newIslandRealm.Name),
+                            string.Concat(System.Text.RegularExpressions.Regex.Replace(label.text, "<[^>]+>", "").Where(c => !char.IsWhiteSpace(c))) == newIslandRealm.Name),
                             "A newly founded, one-tile realm can be identified on the political globe");
                         WildernessSystem.EnsureBuilt();
                         wildernessCheckedAfter = EditorApplication.timeSinceStartup + .55;
