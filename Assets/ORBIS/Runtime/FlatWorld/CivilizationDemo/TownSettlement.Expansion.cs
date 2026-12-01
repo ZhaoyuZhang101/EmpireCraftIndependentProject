@@ -537,9 +537,11 @@ namespace Orbis.Flat
 
                 // --- Phase 3: Unlock Outer Ring (外城巨郭 + 三期外城墙 / 海岛重垣) ---
                 bool canOut = outerDryLotCount > 0 || (TerrainArchetype == TownTerrainArchetype.Island && ExpansionRings[1].DryFraction >= 0.5f);
+                bool middleReady = ExpansionRings[0].Completed
+                    || (WallsAreCeremonial && CountCompletedExpansionLots(1) >= Math.Max(1, middleDryLotCount / 2));
                 if (UrbanExpansionTier < 2 &&
                     UrbanGrowthWork >= OuterRingTriggerWork &&
-                    ExpansionRings[0].Completed &&
+                    middleReady &&
                     canOut)
                 {
                     UrbanExpansionTier = 2;
@@ -802,8 +804,9 @@ namespace Orbis.Flat
             return new Vector4(43.0f, 32.4f, 0f, 0f);
         }
 
-        internal float UrbanOuterRadiusMetres => Village ? 13f
-            : IsModernMetropolis ? (UrbanExpansionTier >= 2 ? 130f : UrbanExpansionTier == 1 ? 94f : 72f)
+        internal float UrbanOuterRadiusMetres => Village
+            ? (IsModernMetropolis ? 66f : 13f)
+            : IsModernMetropolis ? (ModernMaturity >= 2 ? 286f : ModernMaturity == 1 ? 204f : 136f)
             : UrbanExpansionTier switch
         {
             2 => ActiveFarmsteadCount > 0 ? 59f : 45f,

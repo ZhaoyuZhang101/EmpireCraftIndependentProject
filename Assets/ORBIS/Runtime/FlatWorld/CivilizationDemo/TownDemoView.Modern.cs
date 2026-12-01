@@ -87,7 +87,7 @@ namespace Orbis.Flat
 
         void RefreshModernTransit(FlatScrollNavigator nav, bool detailed, bool running, TownBuildingShadows shadows, float dt)
         {
-            if (!builtModern || Town.Village)
+            if (!builtModern)
             {
                 if (transit != null) { transit.Dispose(); transit = null; }
                 return;

@@ -21,14 +21,27 @@ namespace Orbis.Flat
             public float Progress, Dir, Pause;
         }
 
+        internal sealed class ConurbationNode
+        {
+            public Transform Root;
+            public PlanetLocation Location;
+            public Quaternion Yaw;
+            public Vector3 Scale;
+            public int SurfaceRevision = -1;
+            public bool Placed;
+        }
+
         internal sealed class ModernLink
         {
             public TownMapRoad Rail, Highway;
-            public Transform TrainRoot, TrafficRoot, StationA, StationB;
+            public Transform TrainRoot, TrafficRoot, StationA, StationB, ConurbationRoot;
             public TrainConsist[] Trains;
             public float LastCarSpan;
             public readonly List<(Transform car, float progress, float dir, float speed, float laneBias)> HighwayTraffic = new List<(Transform, float, float, float, float)>();
-            public bool RailBuilt, HighwayBuilt;
+            public readonly List<ConurbationNode> ConurbationBlocks = new List<ConurbationNode>();
+            public readonly List<TownMapRoad> ConurbationRoads = new List<TownMapRoad>();
+            public bool RailBuilt, HighwayBuilt, ConurbationBuilt;
+            public int ConurbationRev = -1;
         }
 
         /// <summary>Resolves the live settlement simulation for a site (for technological age & urban radius).</summary>
@@ -40,6 +53,8 @@ namespace Orbis.Flat
         internal int RailwayCount { get; private set; }
         internal int HighwayCount { get; private set; }
         internal int ActiveTrainCount { get; private set; }
+        internal int ConurbationCount { get; private set; }
+        internal int ConurbationBlockCount { get; private set; }
 
         TownModernStage StageOf(TownSite site)
         {
@@ -85,7 +100,7 @@ namespace Orbis.Flat
 
         void BeginModernFrame()
         {
-            RailwayCount = HighwayCount = ActiveTrainCount = 0;
+            RailwayCount = HighwayCount = ActiveTrainCount = ConurbationCount = ConurbationBlockCount = 0;
         }
 
         internal bool HasRailway(Link link) => link != null && modernLinks.TryGetValue(link, out var m) && m.Rail != null;
@@ -124,6 +139,7 @@ namespace Orbis.Flat
             bool betweenCities = !link.A.Village && !link.B.Village;
             bool wantRail = betweenCities && a >= TownModernStage.Industrial && b >= TownModernStage.Industrial;
             bool wantHighway = a >= TownModernStage.Metropolis && b >= TownModernStage.Metropolis;
+            bool wantConurbation = betweenCities && wantHighway && link.Road.TotalLength <= angle * 26.0;
             if (!wantRail && !wantHighway)
             {
                 if (modernLinks.TryGetValue(link, out var stale)) { DisposeModern(stale); modernLinks.Remove(link); }
@@ -138,6 +154,16 @@ namespace Orbis.Flat
             if (!wantRail && m.RailBuilt) { ClearRail(m); m.RailBuilt = false; }
             if (wantHighway && !m.HighwayBuilt) BuildHighway(link, m);
             if (!wantHighway && m.HighwayBuilt) { m.Highway?.Dispose(); m.Highway = null; ClearTraffic(m); m.HighwayBuilt = false; }
+            int conurbRev = (SettlementOf?.Invoke(link.A)?.UrbanLayoutRevision ?? 0) * 97
+                ^ (SettlementOf?.Invoke(link.B)?.UrbanLayoutRevision ?? 0) * 31
+                ^ (links.Count * 13);
+            if (wantConurbation && m.Highway != null && (!m.ConurbationBuilt || m.ConurbationRev != conurbRev))
+            {
+                if (m.ConurbationBuilt) ClearConurbation(m);
+                BuildConurbationBelt(link, m);
+                m.ConurbationRev = conurbRev;
+            }
+            if (!wantConurbation && m.ConurbationBuilt) { ClearConurbation(m); m.ConurbationBuilt = false; m.ConurbationRev = -1; }
 
             float townScale = Mathf.Max(link.A.Scale, link.B.Scale);
             if (townScale <= 0f) townScale = angle / 65f;
@@ -156,6 +182,12 @@ namespace Orbis.Flat
                 PlaceStation(m.StationB, nav, m.Rail, 1f, nearby, stationScale);
             }
             if (m.Highway != null) { m.Highway.Refresh(nearby ? nav : null); HighwayCount++; }
+            if (m.ConurbationBuilt && m.ConurbationBlocks.Count > 0)
+            {
+                ConurbationCount++;
+                ConurbationBlockCount += m.ConurbationBlocks.Count;
+                RefreshConurbation(m, nav, nearby && nav != null && nav.PixelsPerTile >= 14f);
+            }
 
             bool show = nearby && showParties;
 
@@ -428,11 +460,320 @@ namespace Orbis.Flat
             m.HighwayTraffic.Clear();
         }
 
+        bool IsConurbationLand(PlanetLocation loc, float padRadians)
+        {
+            bool DryAt(double lon, double lat)
+            {
+                var pt = new FlatSeaPoint(PlanetCoordinateSystem.NearestOffset(lon, PlanetCoordinateSystem.Tau) * (180 / Math.PI),
+                    Math.Max(-90, Math.Min(90, lat * (180 / Math.PI))));
+                return FlatGeographicSurface.WaterAt(map, pt) == WaterKind.Land;
+            }
+            double cosLat = Math.Max(.25, Math.Cos(loc.Latitude));
+            double dLon = padRadians / cosLat;
+            return DryAt(loc.Longitude, loc.Latitude)
+                && DryAt(loc.Longitude + dLon, loc.Latitude + padRadians)
+                && DryAt(loc.Longitude - dLon, loc.Latitude + padRadians)
+                && DryAt(loc.Longitude + dLon, loc.Latitude - padRadians)
+                && DryAt(loc.Longitude - dLon, loc.Latitude - padRadians);
+        }
+
+        /// <summary>
+        /// Builds an organic Google-Earth Twin-City Conurbation Belt (有机双城连片都市圈带, e.g. 长安—青冈都市圈)
+        /// using the EXACT SAME ~20m uniform plot size as Modern Metropolises and Modern Village Townships, with
+        /// smooth undulating width, village-hub bulges, green park pockets & strict clearance from all branch highways!
+        /// </summary>
+        void BuildConurbationBelt(Link link, ModernLink m)
+        {
+            m.ConurbationBuilt = true;
+            if (m.Highway == null || m.Highway.TotalLength <= angle * .5) return;
+            var sa = SettlementOf?.Invoke(link.A);
+            var sb = SettlementOf?.Invoke(link.B);
+            if (sa != null && !sa.ConurbationPartnerNames.Contains(link.B.Name)) sa.ConurbationPartnerNames.Add(link.B.Name);
+            if (sb != null && !sb.ConurbationPartnerNames.Contains(link.A.Name)) sb.ConurbationPartnerNames.Add(link.A.Name);
+
+            var beltRoot = m.ConurbationRoot = TownDemoView.Child(root, $"都市圈连片带_{link.A.Name}-{link.B.Name}");
+            double len = m.Highway.TotalLength;
+            float townScale = Mathf.Max(link.A.Scale, link.B.Scale);
+            if (townScale <= 0f) townScale = angle / 65f;
+
+            // EXACT SAME plot pitch & block footprint as TownModernTransitView (~23.0m pitch = 0.39 tiles, 19.6m block)!
+            float stepTiles = .39f;
+            int steps = Mathf.Clamp(Mathf.FloorToInt((float)(len / (angle * stepTiles))), 6, 56);
+            float hubA = ((sa?.StationCoreRadiusToward(link.A.LocalMetres(link.B.Location)) ?? 116f) + 18f) * link.A.Scale;
+            float hubB = ((sb?.StationCoreRadiusToward(link.B.LocalMetres(link.A.Location)) ?? 116f) + 18f) * link.B.Scale;
+
+            // Collect ALL village centers near the corridor (from both cities + all linked village sites)
+            var avoidVillages = new List<PlanetLocation>(16);
+            void AddVillage(PlanetLocation vLoc)
+            {
+                for (int i = 0; i < avoidVillages.Count; i++)
+                    if (Separation(avoidVillages[i], vLoc) < .15 * angle) return;
+                avoidVillages.Add(vLoc);
+            }
+            if (sa?.NeighborVillagesMetres != null)
+                for (int i = 0; i < sa.NeighborVillagesMetres.Length; i++)
+                    AddVillage(link.A.Offset(sa.NeighborVillagesMetres[i].Offset));
+            if (sb?.NeighborVillagesMetres != null)
+                for (int i = 0; i < sb.NeighborVillagesMetres.Length; i++)
+                    AddVillage(link.B.Offset(sb.NeighborVillagesMetres[i].Offset));
+            for (int i = 0; i < links.Count; i++)
+            {
+                var other = links[i];
+                if (other == null) continue;
+                if (other.A.Village) AddVillage(other.A.Location);
+                if (other.B.Village) AddVillage(other.B.Location);
+            }
+
+            // Sample ALL OTHER highway/road polylines near the corridor so ZERO blocks ever sit on a branch ramp!
+            var branchRoadSamples = new List<PlanetLocation>(160);
+            for (int i = 0; i < links.Count; i++)
+            {
+                var other = links[i];
+                if (other == null || ReferenceEquals(other, link) || other.Road == null || !other.Road.HasPath) continue;
+                // Only consider roads touching or near this corridor
+                double minDist = Math.Min(
+                    Math.Min(Separation(other.A.Location, link.A.Location), Separation(other.A.Location, link.B.Location)),
+                    Math.Min(Separation(other.B.Location, link.A.Location), Separation(other.B.Location, link.B.Location)));
+                if (minDist > len + angle * 4.0) continue;
+                int samples = Mathf.Clamp(Mathf.CeilToInt((float)(other.Road.TotalLength / (angle * .16))), 8, 44);
+                for (int k = 1; k < samples; k++)
+                    branchRoadSamples.Add(other.Road.At(k / (float)samples));
+            }
+
+            // 5 lateral bands on BOTH sides at IDENTICAL 0.41-tile (~24m) spacing!
+            float[] westLaterals = { -.38f, -.80f, -1.22f, -1.64f, -2.06f };
+            float[] eastLaterals = { .52f, .94f, 1.36f, 1.78f, 2.20f };
+            var leftFrontage = new List<PlanetLocation>();
+            var rightFrontage = new List<PlanetLocation>();
+            uint rng = unchecked((uint)((link.A.Key * 73856093) ^ (link.B.Key * 19349663) ^ 0x517cc1b7));
+            float NextRand() { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return (rng & 0xffffff) / 16777216f; }
+            float pA = (rng & 0xff) * .0245f;
+            float pB = ((rng >> 8) & 0xff) * .0245f;
+            float pC = ((rng >> 16) & 0xff) * .0245f;
+
+            // Uniform ~19.5m block footprint matching TownModernTransitView's inner & outer superblocks identically!
+            float blockWMetres = 19.6f;
+            float xzScale = (blockWMetres / 15.8f) * townScale;
+            float yScale = .86f * townScale;
+
+            bool InsideCityOwnSprawl(TownSite citySite, TownSettlement st, PlanetLocation loc)
+            {
+                if (st == null || citySite == null || citySite.Scale <= 0f) return false;
+                var local = citySite.LocalMetres(loc);
+                float dist = local.magnitude;
+                float reach = st.ModernOuterRadiusAt(Mathf.Atan2(local.y, local.x));
+                // Handoff right at the feathered outer skirt (reach - 18m) so city grid & corridor weave together with ZERO moat!
+                return dist < Mathf.Max(110f, reach - 18f);
+            }
+
+            bool HitsBranchRoad(PlanetLocation loc)
+            {
+                double minClear = .24 * angle;
+                for (int i = 0; i < branchRoadSamples.Count; i++)
+                    if (Separation(loc, branchRoadSamples[i]) < minClear) return true;
+                return false;
+            }
+
+            float NearestVillageTiles(PlanetLocation loc)
+            {
+                double best = double.MaxValue;
+                for (int i = 0; i < avoidVillages.Count; i++)
+                {
+                    double d = Separation(loc, avoidVillages[i]);
+                    if (d < best) best = d;
+                }
+                return best < double.MaxValue ? (float)(best / angle) : 99f;
+            }
+
+            for (int si = 1; si < steps; si++)
+            {
+                float t = si / (float)steps;
+                var c = m.Highway.At(t);
+                var ahead = m.Highway.At(Mathf.Clamp01(t + .005f));
+                var behind = m.Highway.At(Mathf.Clamp01(t - .005f));
+                var frame = PlanetCoordinateSystem.LocalFrame(c, default, 1);
+                var d = frame.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(ahead))
+                      - frame.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(behind));
+                double dx = d.X, dy = d.Y, dl = Math.Sqrt(dx * dx + dy * dy);
+                if (dl < 1e-12) continue;
+                dx /= dl; dy /= dl;
+                float corridorYaw = (float)Math.Atan2(dx, dy) * Mathf.Rad2Deg;
+                double cosLat = Math.Max(.25, Math.Cos(c.Latitude));
+
+                PlanetLocation OffsetSide(float latTiles)
+                {
+                    double east = dy * latTiles * angle, north = -dx * latTiles * angle;
+                    return new PlanetLocation(c.Longitude + east / cosLat, Math.Max(-1.48, Math.Min(1.48, c.Latitude + north)));
+                }
+
+                bool inOpenCorridor = !InsideCityOwnSprawl(link.A, sa, c) && !InsideCityOwnSprawl(link.B, sb, c);
+                if (inOpenCorridor)
+                {
+                    var lf = OffsetSide(-.60f);
+                    var rf = OffsetSide(.74f);
+                    if (IsConurbationLand(lf, .04f * angle) && !HitsBranchRoad(lf)) leftFrontage.Add(lf);
+                    if (IsConurbationLand(rf, .04f * angle) && !HitsBranchRoad(rf)) rightFrontage.Add(rf);
+                }
+
+                // Smooth organic corridor half-width envelope on West & East flanks (bulges near cities & villages, meanders in middle!)
+                float endProximity = Mathf.Pow(Mathf.Max(0f, 1f - Mathf.Min(t, 1f - t) * 2.4f), 1.4f);
+                float westWave = 1.15f + .55f * Mathf.Sin(t * 9.5f + pA) + .35f * Mathf.Cos(t * 17.0f + pB) + .55f * endProximity;
+                float eastWave = 1.25f + .50f * Mathf.Cos(t * 8.2f + pB) + .35f * Mathf.Sin(t * 15.5f + pC) + .50f * endProximity;
+
+                void TryPlaceSide(float[] lats, float envTiles, bool isEast)
+                {
+                    for (int tier = 0; tier < lats.Length; tier++)
+                    {
+                        float lat = lats[tier];
+                        var loc = OffsetSide(lat);
+                        double sepA = Separation(loc, link.A.Location);
+                        double sepB = Separation(loc, link.B.Location);
+                        if (sepA < hubA || sepB < hubB) continue;
+                        if (InsideCityOwnSprawl(link.A, sa, loc) || InsideCityOwnSprawl(link.B, sb, loc)) continue;
+                        if (!IsConurbationLand(loc, .14f * angle)) continue;
+
+                        float vDistTiles = NearestVillageTiles(loc);
+                        // Respect every village's own 34m (~0.58-tile) modern township core — ZERO empty moat and ZERO double-stacking!
+                        if (vDistTiles < .58f) continue;
+                        if (HitsBranchRoad(loc)) continue;
+
+                        // Smooth organic outer silhouette: bulge warmly around engulfed corridor villages, feather organically elsewhere!
+                        float localReach = envTiles + (vDistTiles < 2.2f ? .85f * (1f - vDistTiles / 2.2f) : 0f);
+                        float absLat = Mathf.Abs(lat) - (isEast ? .14f : 0f);
+                        float edgeRatio = absLat / Mathf.Max(.75f, localReach);
+                        float cluster = .50f
+                            + .28f * Mathf.Sin(si * .42f + tier * .85f + (isEast ? pB : pA))
+                            + .22f * Mathf.Cos(si * .25f - tier * .65f + pC);
+                        if (edgeRatio > 1.22f) continue;
+                        if (tier == 0 && cluster < .14f) continue; // Occasional green park / interchange breathing room!
+                        if (edgeRatio > .68f && cluster < Mathf.Lerp(.20f, .76f, (edgeRatio - .68f) / .54f)) continue;
+
+                        float roll = NextRand();
+                        bool nearVillage = vDistTiles < 1.35f;
+                        TownArchitecture.ModernBlockKind kind;
+                        if (edgeRatio > .86f)
+                        {
+                            // Feathered green-lawn exurban skirt dissolving smoothly into countryside
+                            kind = roll < .78f ? TownArchitecture.ModernBlockKind.SuburbanGreenEdge
+                                : TownArchitecture.ModernBlockKind.SuburbanTownhouses;
+                        }
+                        else if (nearVillage)
+                        {
+                            // Soft low-rise townhouses & parks wrapping smoothly into corridor villages!
+                            kind = roll < .54f ? TownArchitecture.ModernBlockKind.SuburbanTownhouses
+                                : roll < .84f ? TownArchitecture.ModernBlockKind.SuburbanGreenEdge
+                                : TownArchitecture.ModernBlockKind.CityPark;
+                        }
+                        else if (tier == 0)
+                        {
+                            // Highway & railway frontage: rail-side logistics, commercial sub-centers, residential slabs & green parks
+                            kind = roll < .32f ? TownArchitecture.ModernBlockKind.IndustrialLogistics
+                                : roll < .52f ? TownArchitecture.ModernBlockKind.CommercialMall
+                                : roll < .76f ? TownArchitecture.ModernBlockKind.ResidentialSlabs
+                                : roll < .90f ? TownArchitecture.ModernBlockKind.SuburbanTownhouses
+                                : TownArchitecture.ModernBlockKind.CityPark;
+                        }
+                        else if (tier == 1)
+                        {
+                            kind = roll < .48f ? TownArchitecture.ModernBlockKind.SuburbanTownhouses
+                                : roll < .68f ? TownArchitecture.ModernBlockKind.MidRiseUrbanGrid
+                                : roll < .84f ? TownArchitecture.ModernBlockKind.SuburbanGreenEdge
+                                : TownArchitecture.ModernBlockKind.CityPark;
+                        }
+                        else
+                        {
+                            kind = roll < .54f ? TownArchitecture.ModernBlockKind.SuburbanGreenEdge
+                                : roll < .88f ? TownArchitecture.ModernBlockKind.SuburbanTownhouses
+                                : TownArchitecture.ModernBlockKind.CityPark;
+                        }
+
+                        var holder = TownDemoView.Child(beltRoot, $"都市圈_{si}_{(isEast ? "E" : "W")}{tier}_{kind}");
+                        var model = TownArchitecture.ModernBlockObject(holder, kind, simplified: true);
+                        TownArchitecture.SetRegionBlend(model, 1f);
+                        float yawSnap = corridorYaw + (((si + tier) & 1) == 0 ? 0f : 180f);
+                        float yMul = kind == TownArchitecture.ModernBlockKind.SuburbanTownhouses || kind == TownArchitecture.ModernBlockKind.SuburbanGreenEdge
+                            ? (.86f + NextRand() * .16f) : (.78f + NextRand() * .18f);
+                        m.ConurbationBlocks.Add(new ConurbationNode
+                        {
+                            Root = holder,
+                            Location = loc,
+                            Yaw = Quaternion.Euler(0f, yawSnap, 0f),
+                            Scale = new Vector3(xzScale, yScale * yMul, xzScale)
+                        });
+                    }
+                }
+
+                TryPlaceSide(westLaterals, westWave, isEast: false);
+                TryPlaceSide(eastLaterals, eastWave, isEast: true);
+
+                // Every 3rd step in the open corridor, add a clean cross-corridor collector street linking both flanks
+                if (inOpenCorridor && (si % 3) == 0)
+                {
+                    var wPt = OffsetSide(-Mathf.Clamp(westWave * .85f, .70f, 1.45f));
+                    var ePt = OffsetSide(Mathf.Clamp(eastWave * .85f + .14f, .84f, 1.60f));
+                    if (IsConurbationLand(wPt, .04f * angle) && IsConurbationLand(ePt, .04f * angle)
+                        && !HitsBranchRoad(wPt) && !HitsBranchRoad(ePt))
+                    {
+                        var cross = new TownMapRoad(beltRoot, map, new[] { wPt, c, ePt }, angle, .030f);
+                        cross.SetSurfaceStyle(TownMapRoad.SurfaceStyle.UrbanCollector);
+                        m.ConurbationRoads.Add(cross);
+                    }
+                }
+            }
+
+            if (leftFrontage.Count >= 3)
+            {
+                var rL = new TownMapRoad(beltRoot, map, leftFrontage.ToArray(), angle, .034f);
+                rL.SetSurfaceStyle(TownMapRoad.SurfaceStyle.CityAsphalt);
+                m.ConurbationRoads.Add(rL);
+            }
+            if (rightFrontage.Count >= 3)
+            {
+                var rR = new TownMapRoad(beltRoot, map, rightFrontage.ToArray(), angle, .034f);
+                rR.SetSurfaceStyle(TownMapRoad.SurfaceStyle.CityAsphalt);
+                m.ConurbationRoads.Add(rR);
+            }
+        }
+
+        void RefreshConurbation(ModernLink m, FlatScrollNavigator nav, bool visible)
+        {
+            if (m.ConurbationRoot && m.ConurbationRoot.gameObject.activeSelf != visible)
+                m.ConurbationRoot.gameObject.SetActive(visible);
+            if (!visible) return;
+            for (int i = 0; i < m.ConurbationRoads.Count; i++)
+                m.ConurbationRoads[i].Refresh(nav);
+            for (int i = 0; i < m.ConurbationBlocks.Count; i++)
+            {
+                var b = m.ConurbationBlocks[i];
+                if (b.SurfaceRevision != nav.TownSurfaceRevision || nav.IsAtlas)
+                {
+                    b.Placed = TownDemoView.Place(b.Root, nav, b.Location, 1f);
+                    if (b.Placed)
+                    {
+                        b.Root.rotation *= b.Yaw;
+                        b.Root.localScale = b.Scale;
+                    }
+                    b.SurfaceRevision = nav.TownSurfaceRevision;
+                }
+                if (b.Root.gameObject.activeSelf != b.Placed) b.Root.gameObject.SetActive(b.Placed);
+            }
+        }
+
+        static void ClearConurbation(ModernLink m)
+        {
+            for (int i = 0; i < m.ConurbationRoads.Count; i++) m.ConurbationRoads[i].Dispose();
+            m.ConurbationRoads.Clear();
+            m.ConurbationBlocks.Clear();
+            if (m.ConurbationRoot) UnityEngine.Object.Destroy(m.ConurbationRoot.gameObject);
+            m.ConurbationRoot = null;
+        }
+
         static void DisposeModern(ModernLink m)
         {
             ClearRail(m);
             m.Highway?.Dispose();
             ClearTraffic(m);
+            ClearConurbation(m);
             m.Highway = null;
         }
 

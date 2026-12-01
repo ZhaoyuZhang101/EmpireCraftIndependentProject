@@ -546,6 +546,10 @@ namespace Orbis.Flat
                 }
                 if (town.AnnexedVillageNames.Count > 0)
                     summary += $"  |  已并入原村：{string.Join("·", town.AnnexedVillageNames)}";
+                if (town.EngulfedVillageNames.Count > 0)
+                    summary += $"  |  都市圈包入村镇：{string.Join("·", town.EngulfedVillageNames)}";
+                if (town.ConurbationPartnerNames.Count > 0)
+                    summary += $"  |  连片都市圈：{town.Site?.City?.Name ?? town.Site?.Name ?? town.Name}—{string.Join("—", town.ConurbationPartnerNames)}";
                 if (town.Site?.City != null)
                 {
                     int subCount = 0;

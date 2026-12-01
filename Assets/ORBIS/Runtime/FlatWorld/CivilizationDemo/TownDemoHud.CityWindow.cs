@@ -637,10 +637,17 @@ namespace Orbis.Flat
                 if (!found) HideTraitTooltip();
             }
 
-            // Populate Tab 3 Demographics, Annexation & Suburban Villages
-            wbAnnexedNote.text = town.AnnexedVillageNames.Count > 0
+            // Populate Tab 3 Demographics, Annexation, Engulfed Villages & Twin-City Conurbation
+            string conurbText = town.ConurbationPartnerNames.Count > 0
+                ? $"\n已形成跨城连片都市圈：{site.Name}—{string.Join("—", town.ConurbationPartnerNames)}都市圈"
+                : "";
+            string engulfedText = town.EngulfedVillageNames.Count > 0
+                ? $"\n城区已包裹内嵌周边村镇：{string.Join("、", town.EngulfedVillageNames)}"
+                : "";
+            wbAnnexedNote.text = (town.AnnexedVillageNames.Count > 0
                 ? $"已撤村并区原村落（人口与库存已并入主城）：{string.Join("、", town.AnnexedVillageNames)}"
-                : (town.Village ? "当前为郊区卫星村落，通过高速公路直连主城。" : "尚未发生撤村并区（现代都市扩张时将自动吞并近郊 3.25 格内村落）。");
+                : (town.Village ? "当前为郊区卫星村落，通过高速公路直连主城。" : "尚未发生撤村并区（现代都市扩张时将自动吞并近郊 3.25 格内村落）。"))
+                + engulfedText + conurbText;
             wbSuburbsSummary.text = town.Village
                 ? $"本村当前常住人口 {site.Population:N0} 人 · 所属主城：{site.City?.Name ?? "无"}"
                 : $"主城人口 {site.Population:N0} 人  |  外围卫星村镇 {subCount} 处  |  累计郊区外迁落户 {outMig} 人";

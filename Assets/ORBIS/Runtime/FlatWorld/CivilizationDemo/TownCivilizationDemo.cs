@@ -54,7 +54,7 @@ namespace Orbis.Flat
         bool geometryLast, paused, released, suspended;
         bool residentCacheHeld, suppressBattleAutoReopen;
         internal EmpireWorld Empire => empire;
-        internal bool RegionVisible => nav && nav.IsFlat && !nav.IsAtlas && nav.PixelsPerTile >= Mathf.Clamp(nav.ReturnPixelsPerTile, 18, 40);
+        internal bool RegionVisible => nav && nav.IsFlat && !nav.IsAtlas && nav.PixelsPerTile >= Mathf.Clamp(nav.ReturnPixelsPerTile, 18, 26);
         internal bool ModelsVisible => nav && nav.PixelsPerTile >= Mathf.Clamp(nav.ReturnPixelsPerTile * .18f, 7f, 16f);
         internal bool IsCityWindowOpen => cityWindowKey.HasValue && byKey.ContainsKey(cityWindowKey.Value);
         internal TownSite CityWindowSite => cityWindowKey.HasValue && byKey.TryGetValue(cityWindowKey.Value, out var s) ? s : null;
@@ -181,30 +181,53 @@ namespace Orbis.Flat
                 }
             }
             int tierSum = 0;
-            var neighborBuf = new List<Vector2>(8);
+            var neighborCityBuf = new List<Vector2>(8);
+            var neighborVillageBuf = new List<(Vector2 Offset, string Name)>(8);
             for (int i = 0; i < locations.Length; i++)
             {
                 var site = catalog.Sites[i];
                 var st = states[site.Key];
-                neighborBuf.Clear();
-                if (!site.Village && site.Scale > 0f)
+                neighborCityBuf.Clear();
+                neighborVillageBuf.Clear();
+                if (site.Scale > 0f)
                 {
                     for (int j = 0; j < catalog.Settlements.Count; j++)
                     {
                         var other = catalog.Settlements[j];
                         if (other.Key == site.Key) continue;
-                        if (TownRoadNetwork.Separation(site.Location, other.Location) > tileAngle * 5.0) continue;
-                        neighborBuf.Add(site.LocalMetres(other.Location));
+                        double sep = TownRoadNetwork.Separation(site.Location, other.Location);
+                        if (site.Village)
+                        {
+                            // Villages track nearby cities/villages so their modern township skirt stays clear of city cores & other village centers
+                            if (!other.Village && sep <= tileAngle * 8.0)
+                                neighborCityBuf.Add(site.LocalMetres(other.Location));
+                            else if (other.Village && sep <= tileAngle * 4.0)
+                                neighborVillageBuf.Add((site.LocalMetres(other.Location), other.Name));
+                        }
+                        else if (other.Village)
+                        {
+                            if (sep <= tileAngle * 7.5)
+                                neighborVillageBuf.Add((site.LocalMetres(other.Location), other.Name));
+                        }
+                        else if (sep <= tileAngle * 14.0)
+                        {
+                            neighborCityBuf.Add(site.LocalMetres(other.Location));
+                        }
                     }
                 }
-                var nextNeighbors = neighborBuf.Count > 0 ? neighborBuf.ToArray() : Array.Empty<Vector2>();
-                bool neighborsChanged = st.NeighborOffsetsMetres == null || st.NeighborOffsetsMetres.Length != nextNeighbors.Length;
-                for (int k = 0; !neighborsChanged && k < nextNeighbors.Length; k++)
-                    if ((st.NeighborOffsetsMetres[k] - nextNeighbors[k]).sqrMagnitude > 1f) neighborsChanged = true;
-                st.NeighborOffsetsMetres = nextNeighbors;
+                var nextCities = neighborCityBuf.Count > 0 ? neighborCityBuf.ToArray() : Array.Empty<Vector2>();
+                var nextVillages = neighborVillageBuf.Count > 0 ? neighborVillageBuf.ToArray() : Array.Empty<(Vector2 Offset, string Name)>();
+                bool neighborsChanged = st.NeighborOffsetsMetres == null || st.NeighborOffsetsMetres.Length != nextCities.Length
+                    || st.NeighborVillagesMetres == null || st.NeighborVillagesMetres.Length != nextVillages.Length;
+                for (int k = 0; !neighborsChanged && k < nextCities.Length; k++)
+                    if ((st.NeighborOffsetsMetres[k] - nextCities[k]).sqrMagnitude > 1f) neighborsChanged = true;
+                for (int k = 0; !neighborsChanged && k < nextVillages.Length; k++)
+                    if ((st.NeighborVillagesMetres[k].Offset - nextVillages[k].Offset).sqrMagnitude > 1f) neighborsChanged = true;
+                st.NeighborOffsetsMetres = nextCities;
+                st.NeighborVillagesMetres = nextVillages;
                 if (neighborsChanged) st.NeighborRevision++;
                 tierSum += st.UrbanExpansionTier + (st.ActiveFarmsteadCount > 0 ? 100 : 0) + (int)st.ModernStage * 1000;
-                float clearRadius = site.Village ? 12f : Mathf.Max(16f, st.UrbanOuterRadiusMetres - 1f);
+                float clearRadius = site.Village ? st.UrbanOuterRadiusMetres : Mathf.Max(16f, st.UrbanOuterRadiusMetres - 1f);
                 footprints[i] = new FlatTreeFootprint(site.Location.Longitude, site.Location.Latitude, site.Scale * clearRadius);
                 locations[i] = site.Location; strengths[i] = site.Strength;
             }
@@ -290,12 +313,15 @@ namespace Orbis.Flat
             visible.Clear();
             float reach = ViewRadius();
             var rect = cameraView.pixelRect;
-            float margin = nav.PixelsPerTile * .64f;
-            rect = Rect.MinMaxRect(rect.xMin - margin, rect.yMin - margin, rect.xMax + margin, rect.yMax + margin);
+            float villageMargin = nav.PixelsPerTile * 1.65f;
+            float cityMargin = nav.PixelsPerTile * 5.6f;
+            var villageRect = Rect.MinMaxRect(rect.xMin - villageMargin, rect.yMin - villageMargin, rect.xMax + villageMargin, rect.yMax + villageMargin);
+            var cityRect = Rect.MinMaxRect(rect.xMin - cityMargin, rect.yMin - cityMargin, rect.xMax + cityMargin, rect.yMax + cityMargin);
             foreach (var site in catalog.Sites)
             {
-                if (TownRoadNetwork.Separation(site.Location, center) > reach) continue;
-                if (nav.TryProjectLocationToScreen(site.Location, out var point) && rect.Contains(point)) visible.Add(site);
+                if (TownRoadNetwork.Separation(site.Location, center) > reach + (site.Village ? tileAngle * 1.4f : tileAngle * 5.4f)) continue;
+                if (nav.TryProjectLocationToScreen(site.Location, out var point) && (site.Village ? villageRect : cityRect).Contains(point))
+                    visible.Add(site);
             }
             visible.Sort((a, b) => TownRoadNetwork.Separation(a.Location, center).CompareTo(TownRoadNetwork.Separation(b.Location, center)));
             if (visible.Count > 24) visible.RemoveRange(24, visible.Count - 24);

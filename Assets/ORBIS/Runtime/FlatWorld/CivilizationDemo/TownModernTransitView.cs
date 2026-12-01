@@ -62,6 +62,7 @@ namespace Orbis.Flat
             public TownBuildingShadows.Caster Shadow;
             public int SurfaceRevision = -1;
             public bool Placed;
+            public bool SimplifiedOnly;
         }
 
         sealed class IntersectionNode
@@ -133,7 +134,7 @@ namespace Orbis.Flat
         {
             ActiveVehicleCount = ActiveTramCount = 0;
             if (disposed) return;
-            bool showMetropolis = detailed || (nav != null && nav.PixelsPerTile >= 34f);
+            bool showMetropolis = detailed || (nav != null && nav.PixelsPerTile >= 18f);
             if (!showMetropolis)
             {
                 if (root && root.gameObject.activeSelf) root.gameObject.SetActive(false);
@@ -262,20 +263,21 @@ namespace Orbis.Flat
                 if (b.Root.gameObject.activeSelf != b.Placed) b.Root.gameObject.SetActive(b.Placed);
                 if (!b.Placed) continue;
 
-                if (!detailed && !b.Compact)
+                bool useDetailed = detailed && !b.SimplifiedOnly;
+                if (!useDetailed && !b.Compact)
                 {
                     b.Compact = TownArchitecture.ModernBlockObject(b.Root, b.Kind, simplified: true);
                     TownArchitecture.SetRegionBlend(b.Compact, 1f);
                 }
-                if (detailed && !b.Detailed)
+                if (useDetailed && !b.Detailed)
                     b.Detailed = TownArchitecture.ModernBlockObject(b.Root, b.Kind, simplified: false);
 
-                Show(b.Compact, !detailed);
-                Show(b.Detailed, detailed);
-                bool glowing = detailed && night;
+                Show(b.Compact, !useDetailed);
+                Show(b.Detailed, useDetailed);
+                bool glowing = useDetailed && night;
                 if (glowing && !b.Glow) b.Glow = TownArchitecture.ModernBlockGlowObject(b.Root, b.Kind);
                 Show(b.Glow, glowing);
-                shadows?.Draw(ref b.Shadow, detailed ? b.Detailed : b.Compact, b.Radial, 1f, 1f);
+                shadows?.Draw(ref b.Shadow, useDetailed ? b.Detailed : b.Compact, b.Radial, 1f, 1f);
             }
         }
 
@@ -351,10 +353,60 @@ namespace Orbis.Flat
         bool ClearOfNeighbors(Vector2 pos, float minClearance)
         {
             var neighbors = town.NeighborOffsetsMetres;
-            if (neighbors == null) return true;
-            float sq = minClearance * minClearance;
-            for (int i = 0; i < neighbors.Length; i++)
-                if ((pos - neighbors[i]).sqrMagnitude < sq) return false;
+            if (neighbors != null)
+            {
+                float sq = minClearance * minClearance;
+                for (int i = 0; i < neighbors.Length; i++)
+                    if ((pos - neighbors[i]).sqrMagnitude < sq) return false;
+            }
+            return ClearOfVillages(pos, 33f);
+        }
+
+        bool ClearOfVillages(Vector2 pos, float villageClearance)
+        {
+            var villages = town.NeighborVillagesMetres;
+            if (villages == null) return true;
+            float sq = villageClearance * villageClearance;
+            for (int i = 0; i < villages.Length; i++)
+                if ((pos - villages[i].Offset).sqrMagnitude < sq) return false;
+            return true;
+        }
+
+        float NearestVillageDistance(Vector2 pos)
+        {
+            var villages = town.NeighborVillagesMetres;
+            if (villages == null || villages.Length == 0) return float.MaxValue;
+            float best = float.MaxValue;
+            for (int i = 0; i < villages.Length; i++)
+            {
+                float d = Vector2.Distance(pos, villages[i].Offset);
+                if (d < best) best = d;
+            }
+            return best;
+        }
+
+        /// <summary>Smooth 2D multi-frequency organic cluster noise in [0, 1] for natural Google-Earth suburban edges.</summary>
+        float OrganicNoise(Vector2 pos)
+        {
+            uint s = unchecked((uint)(site.Key * 2654435761u));
+            float p1 = (s & 0xff) * .0245f;
+            float p2 = ((s >> 8) & 0xff) * .0245f;
+            float p3 = ((s >> 16) & 0xff) * .0245f;
+            float p4 = ((s >> 24) & 0xff) * .0245f;
+            float n = .50f
+                + .23f * Mathf.Sin(pos.x * .036f + p1) * Mathf.Cos(pos.y * .033f + p2)
+                + .15f * Mathf.Sin((pos.x + pos.y) * .024f + p3)
+                + .12f * Mathf.Cos((pos.x - pos.y) * .047f + p4);
+            return Mathf.Clamp01(n);
+        }
+
+        bool ClearOfRailAndHighwaySpine(Vector2 center, float halfW, float halfH, float r3N)
+        {
+            // Keep ONLY the narrow southward rail + station + expressway slot clear
+            // (expressway centreline is x = 0 hw=4.2m; double-track railway & station sit East at x in [+7, +20]):
+            // leaving x < -4.5m completely open closes the west-side notch right beside the expressway!
+            if (center.y - halfH < -r3N + 2f && center.x + halfW > -4.6f && center.x - halfW < 20.5f)
+                return false;
             return true;
         }
 
@@ -424,11 +476,17 @@ namespace Orbis.Flat
             var archetype = DetectArchetype(site, out string archetypeLabel);
             town.ModernArchetypeLabel = archetypeLabel;
 
-            root = TownDemoView.Child(parent, "现代都市多圈层街区与交通");
+            root = TownDemoView.Child(parent, town.Village ? "现代村镇社区" : "现代都市多圈层街区与交通");
             roadsRoot = TownDemoView.Child(root, "四级现代路网");
             intersectionsRoot = TownDemoView.Child(root, "现代路口与斑马线");
             sprawlRoot = TownDemoView.Child(root, "百城分型街区群");
             vehiclesRoot = TownDemoView.Child(root, "车流");
+
+            if (town.Village)
+            {
+                RebuildModernVillageTownship(archetype);
+                return;
+            }
 
             // 1) Inner widened historic streets (for downtown car & bus flow, strictly inside asphalt carriageway |x| <= 0.56)
             var streets = town.ActiveCrowdStreets();
@@ -490,30 +548,45 @@ namespace Orbis.Flat
                 });
             }
 
-            // 2) Construct a 5-ring non-uniform orthogonal metropolis grid around the preserved ancient city walls:
-            //    Rings 1..3 (19.5m -> 21.0m -> 22.0m) = Mature Urban Built-Up Core encircled by the smooth Ring Expressway;
-            //    Ring 4 (22.5m, OUTSIDE the Ring Expressway) = Connected Feathered Low-Rise Suburban Fringe & Rail-Side Industrial Belt!
+            // 2) Construct ONE UNIFIED orthogonal metropolis grid around the preserved ancient city walls
+            //    with IDENTICAL plot size (~19-21m block / 22-23m grid pitch) from Downtown CBD all the way out
+            //    to the outer suburban villages and regional plains! Zero abrupt plot-size jumps!
             float wallE = town.UrbanExpansionTier >= 2 ? 41.5f : town.UrbanExpansionTier == 1 ? 29.5f : 17.5f;
             float wallN = town.UrbanExpansionTier >= 2 ? 31.5f : town.UrbanExpansionTier == 1 ? 22.0f : 13.0f;
-            // Impervious weathered stone/concrete ground apron inside the ancient walls (y=0.02m, strictly beneath roads!)
-            // so even from 45km Google-Earth altitude the historic core reads as dense city fabric framed by a green moat park.
             oldTownApron = TownDemoView.Child(root, "老城硬化底盘");
             TownArchitecture.ModernOldTownGroundObject(oldTownApron);
             oldTownApronScale = new Vector3(wallE - .8f, 1f, wallN - .8f);
             oldTownApronRev = -1;
             float ringE = wallE + 4.5f;
             float ringN = wallN + 4.5f;
-            const float d1 = 19.5f, d2 = 21.0f, d3 = 22.0f, d4 = 22.5f;
-            float r1E = ringE + d1, r2E = r1E + d2, r3E = r2E + d3, r4E = r3E + d4;
-            float r1N = ringN + d1, r2N = r1N + d2, r3N = r2N + d3, r4N = r3N + d4;
+            const float d1 = 20.5f, d2 = 21.5f, d3 = 22.0f, dOuter = 23.0f;
+            float r1E = ringE + d1, r2E = r1E + d2, r3E = r2E + d3;
+            float r1N = ringN + d1, r2N = r1N + d2, r3N = r2N + d3;
 
+            int maturity = town.ModernMaturity;
+            int maxRing = maturity >= 2 ? 11 : maturity == 1 ? 7 : 4;
             PrecomputeOuterReach(wallE, wallN);
 
-            var xs = new[] { -r4E, -r3E, -r2E, -r1E, -ringE, -ringE * .5f, 0f, ringE * .5f, ringE, r1E, r2E, r3E, r4E };
-            var zs = new[] { -r4N, -r3N, -r2N, -r1N, -ringN, -ringN * .5f, 0f, ringN * .5f, ringN, r1N, r2N, r3N, r4N };
+            var xList = new List<float>(maxRing * 2 + 5);
+            var zList = new List<float>(maxRing * 2 + 5);
+            float RingPos(float r0, int k) => k <= 0 ? r0
+                : k == 1 ? r0 + d1
+                : k == 2 ? r0 + d1 + d2
+                : k == 3 ? r0 + d1 + d2 + d3
+                : r0 + d1 + d2 + d3 + (k - 3) * dOuter;
+            for (int k = maxRing; k >= 1; k--) xList.Add(-RingPos(ringE, k));
+            xList.Add(-ringE); xList.Add(-ringE * .5f); xList.Add(0f); xList.Add(ringE * .5f); xList.Add(ringE);
+            for (int k = 1; k <= maxRing; k++) xList.Add(RingPos(ringE, k));
+
+            for (int k = maxRing; k >= 1; k--) zList.Add(-RingPos(ringN, k));
+            zList.Add(-ringN); zList.Add(-ringN * .5f); zList.Add(0f); zList.Add(ringN * .5f); zList.Add(ringN);
+            for (int k = 1; k <= maxRing; k++) zList.Add(RingPos(ringN, k));
+
+            var xs = xList.ToArray();
+            var zs = zList.ToArray();
             int nx = xs.Length - 1, nz = zs.Length - 1;
-            const int innerX0 = 4, innerX1 = 8; // xs[4] = -ringE .. xs[8] = +ringE
-            const int innerZ0 = 4, innerZ1 = 8; // zs[4] = -ringN .. zs[8] = +ringN
+            int innerX0 = maxRing, innerX1 = maxRing + 4;
+            int innerZ0 = maxRing, innerZ1 = maxRing + 4;
 
             bool IsInsideWallBox(int ix, int iz) => ix >= innerX0 && ix < innerX1 && iz >= innerZ0 && iz < innerZ1;
             int RingDepth(int ix, int iz)
@@ -523,14 +596,14 @@ namespace Orbis.Flat
                 return Math.Max(dx, dz);
             }
 
-            // 3) Evaluate dry, near-bank, neighbour-clear cells split into:
-            //    zone=1 (Mature Core Urban inside Ring Expressway) vs zone=2 (Feathered Suburban/Industrial Fringe outside Ring Expressway)
-            int maturity = town.ModernMaturity;
+            // 3) Smooth 5-zone Google-Earth urban-to-rural density gradient across the unified grid:
+            //    zone=1 (Dense CBD & Inner Core), zone=2 (Mid-Ring Residential & Mixed),
+            //    zone=3 (Outer Garden Suburbs & Village Fusion), zone=4 (Feathered Exurban Rural-Edge Scatter)
             int coreMaxRing = maturity >= 2 ? 3 : maturity == 1 ? 2 : 1;
-            var cellZone = new byte[nx, nz]; // 0 = empty, 1 = core urban, 2 = outer suburban/industrial fringe
+            var cellZone = new byte[nx, nz];
             float activeAreaSqM = 0f;
-            var coreCells = new List<(int ix, int iz, float dist, Vector2 center, int ring)>(56);
-            var fringeCells = new List<(int ix, int iz, float dist, Vector2 center, int ring)>(36);
+            var coreCells = new List<(int ix, int iz, float dist, Vector2 center, int ring)>(72);
+            var fringeCells = new List<(int ix, int iz, float dist, Vector2 center, int ring, byte zone)>(220);
 
             for (int ix = 0; ix < nx; ix++)
             for (int iz = 0; iz < nz; iz++)
@@ -543,24 +616,48 @@ namespace Orbis.Flat
                 var center = new Vector2(cx, cz);
                 float dist = center.magnitude;
                 float reach = OuterReachAt(center);
-                if (dist > reach + 3f) continue;
-                if (!IsCellDry(center, cw * .36f, ch * .36f) || !ClearOfNeighbors(center, 34f)) continue;
+                if (dist > reach * 1.12f) continue;
+                if (!IsCellDry(center, cw * .36f, ch * .36f) || !ClearOfNeighbors(center, 40f)) continue;
+                if (!ClearOfRailAndHighwaySpine(center, cw * .45f, ch * .45f, r3N)) continue;
 
                 int ring = RingDepth(ix, iz);
-                // Keep mature dense core inside Ring Expressway (~82% of reach & ring <= coreMaxRing);
-                // everything beyond forms the organic feathered low-rise suburban & industrial fringe!
-                bool isCore = ring <= coreMaxRing && dist <= reach * .83f + 4f;
-                if (!isCore)
+                float u = dist / Mathf.Max(68f, reach);
+                float noise = OrganicNoise(center);
+                // Smoothly boost density along highway axes & around nearby villages so suburban tentacles wrap organically!
+                float nearVillDist = NearestVillageDistance(center);
+                bool nearHighwayAxis = Mathf.Abs(cx) <= ringE * .85f || Mathf.Abs(cz) <= ringN * .85f;
+                float boost = (nearVillDist < 92f ? .24f : 0f) + (nearHighwayAxis ? .10f : 0f);
+
+                byte z;
+                if (ring <= coreMaxRing && u <= .54f)
                 {
-                    // Feathered organic edge: drop ~20% of isolated extreme diagonal corner cells (except along cardinal highway ribbons)
-                    bool onHighwayRibbon = Mathf.Abs(cx) <= ringE * .75f || Mathf.Abs(cz) <= ringN * .75f;
-                    uint chash = unchecked((uint)(ix * 73856093 ^ iz * 19349663 ^ site.Key * 83492791));
-                    if (!onHighwayRibbon && ring >= 4 && (chash % 5u) == 0u) continue;
+                    z = 1;
                 }
-                cellZone[ix, iz] = isCore ? (byte)1 : (byte)2;
+                else if (u <= .70f)
+                {
+                    // Mid-ring urban & inner residential: NEVER punch empty dark holes inside the urban grid!
+                    // (Low-noise pockets become lush formal CityParks in the zoning pass instead!)
+                    z = 2;
+                }
+                else if (u <= .93f)
+                {
+                    // Outer garden suburbs & village fusion belt: smooth clustered organic falloff!
+                    float thr = Mathf.Lerp(.18f, .54f, (u - .70f) / .23f);
+                    if (noise + boost < thr) continue;
+                    z = 3;
+                }
+                else
+                {
+                    // Feathered exurban cottages dissolving softly into green countryside!
+                    float thr = Mathf.Lerp(.54f, .78f, (u - .93f) / .19f);
+                    if (noise + boost < thr) continue;
+                    z = 4;
+                }
+
+                cellZone[ix, iz] = z;
                 activeAreaSqM += cw * ch;
-                if (isCore) coreCells.Add((ix, iz, dist, center, ring));
-                else fringeCells.Add((ix, iz, dist, center, ring));
+                if (z == 1) coreCells.Add((ix, iz, dist, center, ring));
+                else fringeCells.Add((ix, iz, dist, center, ring, z));
             }
 
             // Guarantee at least a few outer fringe cells exist on mature metropolises when dry land allows
@@ -572,12 +669,12 @@ namespace Orbis.Flat
                 {
                     var c = coreCells[i];
                     cellZone[c.ix, c.iz] = 2;
-                    fringeCells.Add(c);
+                    fringeCells.Add((c.ix, c.iz, c.dist, c.center, c.ring, 2));
                 }
                 coreCells.RemoveRange(0, convert);
             }
 
-            // Prune any disconnected floating fringe islands so outer suburban blocks always attach organically to the city!
+            // Prune disconnected islands: zones 1..3 stay connected to the city core; zone 4 allows soft 1-cell rural scatter!
             var connected = new bool[nx, nz];
             var bfs = new Queue<(int x, int z)>();
             for (int i = 0; i < coreCells.Count; i++)
@@ -593,26 +690,37 @@ namespace Orbis.Flat
                 {
                     int nx0 = cx0 + ox[d], nz0 = cz0 + oz[d];
                     if (nx0 < 0 || nx0 >= nx || nz0 < 0 || nz0 >= nz || connected[nx0, nz0] || cellZone[nx0, nz0] == 0) continue;
+                    if (cellZone[nx0, nz0] == 4) continue;
                     connected[nx0, nz0] = true;
                     bfs.Enqueue((nx0, nz0));
                 }
             }
+            // Allow zone 4 exurban cells adjacent (within 1 diagonal step) to connected city/suburbs
             for (int i = fringeCells.Count - 1; i >= 0; i--)
             {
                 var c = fringeCells[i];
-                if (!connected[c.ix, c.iz])
+                if (connected[c.ix, c.iz]) continue;
+                bool touchesEdge = false;
+                if (c.zone == 4)
+                {
+                    for (int dx0 = -1; dx0 <= 1 && !touchesEdge; dx0++)
+                    for (int dz0 = -1; dz0 <= 1 && !touchesEdge; dz0++)
+                    {
+                        int tx = c.ix + dx0, tz = c.iz + dz0;
+                        if (tx >= 0 && tx < nx && tz >= 0 && tz < nz && connected[tx, tz]) touchesEdge = true;
+                    }
+                }
+                if (!touchesEdge)
                 {
                     cellZone[c.ix, c.iz] = 0;
                     fringeCells.RemoveAt(i);
                 }
             }
 
-            // 4) 4-Tier Google-Earth Visual Road Hierarchy:
-            //    0 = absent
-            //    1 = Secondary Urban Collector & Suburban Street (UrbanCollector, 2.05m hw — calm gray asphalt, NO yellow stripes!)
-            //    2 = Primary Urban Arterial & Ring-Wall Parkway (CityAsphalt, 2.95m hw — pale sidewalks + clean intersections)
-            //    3 = Grand Cardinal Light-Rail Boulevard (CityAsphalt, 4.10m hw + LightRail median OUTSIDE ancient walls!)
-            //    + Separate Smooth Rounded 6-Lane Ring Expressway Beltway (Expressway, 4.35m hw — ZERO 90-degree stair-step zig-zags!)
+            // 4) 4-Tier Google-Earth Visual Road Hierarchy across the unified grid:
+            //    - Dense core & mid-ring (zones 1..2): full orthogonal arterial + collector streets
+            //    - Outer suburbs (zone 3): internal collector streets & arterials ONLY between adjacent built blocks (NO hard rural cliff road!)
+            //    - Exurban scatter (zone 4): soft green-lawn plots with NO heavy asphalt border!
             var hEdge = new byte[nx, nz + 1];
             var vEdge = new byte[nx + 1, nz];
             bool IsCoreOrWall(int ix, int iz) =>
@@ -626,15 +734,16 @@ namespace Orbis.Flat
                 bool wBelow = iz > 0 && IsInsideWallBox(ix, iz - 1);
                 bool wAbove = iz < nz && IsInsideWallBox(ix, iz);
                 if (zBelow == 0 && zAbove == 0) continue;
+                if ((zBelow == 0 || zBelow == 4) && (zAbove == 0 || zAbove == 4)) continue;
                 var mid = new Vector2((xs[ix] + xs[ix + 1]) * .5f, zs[iz]);
                 if (!IsDry(mid)) continue;
                 bool touchesCore = zBelow == 1 || zAbove == 1;
                 bool isMainAxis = Mathf.Abs(zs[iz]) < .1f;
-                // Do not draw a hard closed road border along the outermost countryside-facing edge of Ring-4 suburban fringe blocks!
-                if (!touchesCore && !isMainAxis && (zBelow == 0 || zAbove == 0)) continue;
+                // No closed hard road rim along the outer rural edge of suburbs!
+                if (!touchesCore && !isMainAxis && (zBelow == 0 || zAbove == 0 || zBelow == 4 || zAbove == 4)) continue;
                 bool isWallRing = (wBelow && zAbove > 0) || (wAbove && zBelow > 0);
                 bool isCorePerimeter = (zBelow == 1 && !IsCoreOrWall(ix, iz)) || (zAbove == 1 && !IsCoreOrWall(ix, iz - 1));
-                bool isPrimaryGrid = touchesCore && (iz == 2 || iz == 10);
+                bool isPrimaryGrid = ((iz - innerZ0) % 3 == 0) && (zBelow > 0 && zBelow <= 3) && (zAbove > 0 && zAbove <= 3);
                 hEdge[ix, iz] = (isMainAxis && touchesCore) ? (byte)3
                     : (isWallRing || isPrimaryGrid || isMainAxis || isCorePerimeter) ? (byte)2
                     : (byte)1;
@@ -647,14 +756,17 @@ namespace Orbis.Flat
                 bool wLeft = ix > 0 && IsInsideWallBox(ix - 1, iz);
                 bool wRight = ix < nx && IsInsideWallBox(ix, iz);
                 if (zLeft == 0 && zRight == 0) continue;
+                if ((zLeft == 0 || zLeft == 4) && (zRight == 0 || zRight == 4)) continue;
                 var mid = new Vector2(xs[ix], (zs[iz] + zs[iz + 1]) * .5f);
                 if (!IsDry(mid)) continue;
                 bool touchesCore = zLeft == 1 || zRight == 1;
                 bool isMainAxis = Mathf.Abs(xs[ix]) < .1f;
-                if (!touchesCore && !isMainAxis && (zLeft == 0 || zRight == 0)) continue;
+                // Avoid drawing a duplicate vertical city road on top of the southward intercity expressway/railway spine!
+                if (isMainAxis && mid.y < -r3N + 2f) continue;
+                if (!touchesCore && !isMainAxis && (zLeft == 0 || zRight == 0 || zLeft == 4 || zRight == 4)) continue;
                 bool isWallRing = (wLeft && zRight > 0) || (wRight && zLeft > 0);
                 bool isCorePerimeter = (zLeft == 1 && !IsCoreOrWall(ix, iz)) || (zRight == 1 && !IsCoreOrWall(ix - 1, iz));
-                bool isPrimaryGrid = touchesCore && (ix == 2 || ix == 10);
+                bool isPrimaryGrid = ((ix - innerX0) % 3 == 0) && (zLeft > 0 && zLeft <= 3) && (zRight > 0 && zRight <= 3);
                 vEdge[ix, iz] = (isMainAxis && touchesCore) ? (byte)3
                     : (isWallRing || isPrimaryGrid || isMainAxis || isCorePerimeter) ? (byte)2
                     : (byte)1;
@@ -706,10 +818,12 @@ namespace Orbis.Flat
                         railLanes.Add(MakeLane(new[] { ra, rb }, 1.05f, loop: false, checkDry: true));
                     }
                 }
-                streetLanes.Add(lane);
+                Vector2 runMid = Vector2.Lerp(a, b, .5f);
+                if (runMid.magnitude <= Mathf.Max(r3E, r3N) + 52f)
+                    streetLanes.Add(lane);
                 // Register walkable inner/mid-ring boulevards & collectors for sidewalk pedestrians
                 if (SidewalkBoulevards.Count < 14 && lane.Length >= 16f &&
-                    Vector2.Lerp(a, b, .5f).magnitude <= Mathf.Max(r2E, r2N) + 8f)
+                    runMid.magnitude <= Mathf.Max(r2E, r2N) + 8f)
                 {
                     SidewalkBoulevards.Add((new[] { a, b }, hw, kind >= 2 ? TownDistrict.Trade : TownDistrict.Housing));
                 }
@@ -740,7 +854,8 @@ namespace Orbis.Flat
                 }
             }
 
-            // 5B) Place clean weathered-asphalt + 4-way zebra crosswalk Intersection Decks at EVERY orthogonal grid crossing!
+            // 5B) Place clean weathered-asphalt + 4-way zebra crosswalk Intersection Decks across the inner 4 urban rings!
+            float deckRadius = Mathf.Max(r3E, r3N) + 32f;
             for (int ix = 0; ix <= nx; ix++)
             for (int iz = 0; iz <= nz; iz++)
             {
@@ -752,7 +867,7 @@ namespace Orbis.Flat
                 bool hasH = kE > 0 || kW > 0;
                 if (!hasV || !hasH) continue;
                 var pos = new Vector2(xs[ix], zs[iz]);
-                if (!IsDry(pos)) continue;
+                if (pos.magnitude > deckRadius || !IsDry(pos)) continue;
                 byte mask = 0;
                 if (kN > 0) mask |= 1;
                 if (kS > 0) mask |= 2;
@@ -857,13 +972,18 @@ namespace Orbis.Flat
             int cbdBlocks = 0, indBlocks = 0, subFringeBlocks = 0, civicParkBlocks = 0;
             totalBuildings = 0;
 
-            void PlaceSuperblock(int ix, int iz, TownArchitecture.ModernBlockKind kind, float heightScale)
+            void PlaceSuperblock(int ix, int iz, TownArchitecture.ModernBlockKind kind, float heightScale, bool simplifiedOnly = false)
             {
                 // Pad strictly outside the paved concrete sidewalks (|x| in [0.72, 0.985]) so zero buildings clip sidewalks!
                 float padL = EdgeHalfWidth(vEdge[ix, iz]) * .98f;
                 float padR = EdgeHalfWidth(vEdge[ix + 1, iz]) * .98f;
                 float padB = EdgeHalfWidth(hEdge[ix, iz]) * .98f;
                 float padT = EdgeHalfWidth(hEdge[ix, iz + 1]) * .98f;
+                // Keep outer open-sided plots identical in footprint to street-bounded plots (no oversized corner plots!)
+                if (padL < 1.2f) padL = 1.6f;
+                if (padR < 1.2f) padR = 1.6f;
+                if (padB < 1.2f) padB = 1.6f;
+                if (padT < 1.2f) padT = 1.6f;
                 float xMin = xs[ix] + padL, xMax = xs[ix + 1] - padR;
                 float zMin = zs[iz] + padB, zMax = zs[iz + 1] - padT;
                 float innerW = xMax - xMin, innerH = zMax - zMin;
@@ -871,14 +991,15 @@ namespace Orbis.Flat
 
                 float sx = innerW / BlockUnitSize;
                 float sz = innerH / BlockUnitSize;
-                float sy = Mathf.Clamp((sx + sz) * .5f * heightScale, .72f, 1.32f);
+                float sy = Mathf.Clamp((sx + sz) * .5f * heightScale, .68f, 1.30f);
                 int qRot = kind == TownArchitecture.ModernBlockKind.ResidentialSlabs ? (Rand() < .85f ? 0 : 2)
                     : kind == TownArchitecture.ModernBlockKind.IndustrialLogistics ? ((ix + iz) & 1) * 2
                     : (int)(Rand() * 4f) & 3;
                 if ((qRot & 1) != 0) { float tmp = sx; sx = sz; sz = tmp; }
 
                 var pos = new Vector2((xMin + xMax) * .5f, (zMin + zMax) * .5f);
-                town.ModernBuildingFootprints.Add(Rect.MinMaxRect(xMin, zMin, xMax, zMax));
+                if (!simplifiedOnly)
+                    town.ModernBuildingFootprints.Add(Rect.MinMaxRect(xMin, zMin, xMax, zMax));
                 var loc = site.Offset(pos);
                 var up = PlanetCoordinateSystem.SurfaceNormal(loc);
                 blocks.Add(new SuperblockNode
@@ -888,7 +1009,8 @@ namespace Orbis.Flat
                     Radial = new Vector3((float)up.X, (float)up.Y, (float)up.Z),
                     Yaw = Quaternion.Euler(0f, qRot * 90f, 0f),
                     LocalScaleMul = new Vector3(sx, sy, sz),
-                    Kind = kind
+                    Kind = kind,
+                    SimplifiedOnly = simplifiedOnly
                 });
                 totalBuildings += TownArchitecture.ModernBlockBuildingCount(kind);
             }
@@ -959,44 +1081,109 @@ namespace Orbis.Flat
                 PlaceSuperblock(c.ix, c.iz, kind, hScale);
             }
 
-            // Place Outer Feathered Suburban Fringe & Rail-Side Industrial Belt (OUTSIDE the Ring Expressway!)
-            int fringeIndCap = Math.Max(2, fringeCells.Count / 4);
+            // Place Smoothly Graded Mid-Ring, Suburban & Village-Fusion Blocks (ALL using the exact same ~20m plot size!)
+            int fringeIndCap = Math.Max(4, fringeCells.Count / 8);
             int fringeInd = 0;
             for (int i = 0; i < fringeCells.Count; i++)
             {
                 var c = fringeCells[i];
-                // Count orthogonal urban/fringe neighbors to identify true outer perimeter cells for soft green feathering
                 int adj = 0;
                 if (c.ix > 0 && cellZone[c.ix - 1, c.iz] > 0) adj++;
                 if (c.ix + 1 < nx && cellZone[c.ix + 1, c.iz] > 0) adj++;
                 if (c.iz > 0 && cellZone[c.ix, c.iz - 1] > 0) adj++;
                 if (c.iz + 1 < nz && cellZone[c.ix, c.iz + 1] > 0) adj++;
 
-                bool nearTransitCorridor = (Mathf.Abs(c.center.x) < 52f && c.center.y < -ringN - d1)
-                    || (Mathf.Abs(c.center.y) < 38f && c.center.x < -r2E);
+                float nearVillDist = NearestVillageDistance(c.center);
+                bool nearVillageFusion = nearVillDist < 78f;
+                bool nearTransitCorridor = (Mathf.Abs(c.center.x) < 62f && c.center.y < -ringN - d1)
+                    || (Mathf.Abs(c.center.y) < 42f && c.center.x < -r2E);
+
                 TownArchitecture.ModernBlockKind kind;
-                if (nearTransitCorridor && fringeInd < fringeIndCap && (adj >= 2 || fringeInd == 0))
+                float hScale = c.zone == 2 ? (.84f + Rand() * .14f) : (.78f + Rand() * .14f);
+                float roll = Rand();
+                if (c.zone == 4)
+                {
+                    // Soft scattered exurban green cottages dissolving seamlessly into the countryside
+                    kind = TownArchitecture.ModernBlockKind.SuburbanGreenEdge;
+                    subFringeBlocks++;
+                }
+                else if (nearVillageFusion)
+                {
+                    // Gentle low-rise garden townhouses & parks around engulfed villages so city-village fusion feels organic!
+                    kind = roll < .56f ? TownArchitecture.ModernBlockKind.SuburbanTownhouses
+                        : roll < .86f ? TownArchitecture.ModernBlockKind.SuburbanGreenEdge
+                        : TownArchitecture.ModernBlockKind.CityPark;
+                    if (kind == TownArchitecture.ModernBlockKind.CityPark) civicParkBlocks++;
+                    else subFringeBlocks++;
+                }
+                else if (nearTransitCorridor && fringeInd < fringeIndCap && c.zone <= 3 && (adj >= 2 || fringeInd == 0) && roll < .38f)
                 {
                     kind = TownArchitecture.ModernBlockKind.IndustrialLogistics;
                     fringeInd++;
                     indBlocks++;
                 }
-                else if (adj <= 2 || Rand() < .36f)
+                else if (c.zone == 2)
                 {
-                    // Soft feathered rural edge (zero hard concrete box!)
+                    // Low-noise organic mid-ring pockets become lush formal urban CityParks (no empty void holes!)
+                    if (c.ring >= 4 && OrganicNoise(c.center) < .21f)
+                    {
+                        kind = TownArchitecture.ModernBlockKind.CityPark;
+                        civicParkBlocks++;
+                    }
+                    else
+                    {
+                        // Mid-ring urban-to-suburban transition: gradual step-down from urban blocks to garden townhouses & parks
+                        kind = archetype switch
+                        {
+                            UrbanArchetype.European => roll < .34f ? TownArchitecture.ModernBlockKind.EuropeanCourtyard
+                                : roll < .66f ? TownArchitecture.ModernBlockKind.SuburbanTownhouses
+                                : roll < .82f ? TownArchitecture.ModernBlockKind.MidRiseUrbanGrid
+                                : roll < .92f ? TownArchitecture.ModernBlockKind.CommercialMall
+                                : TownArchitecture.ModernBlockKind.CityPark,
+                            UrbanArchetype.American => roll < .56f ? TownArchitecture.ModernBlockKind.SuburbanTownhouses
+                                : roll < .78f ? TownArchitecture.ModernBlockKind.MidRiseUrbanGrid
+                                : roll < .90f ? TownArchitecture.ModernBlockKind.CommercialMall
+                                : TownArchitecture.ModernBlockKind.CityPark,
+                            _ => roll < .28f ? TownArchitecture.ModernBlockKind.ResidentialSlabs
+                                : roll < .58f ? TownArchitecture.ModernBlockKind.SuburbanTownhouses
+                                : roll < .78f ? TownArchitecture.ModernBlockKind.MidRiseUrbanGrid
+                                : roll < .90f ? TownArchitecture.ModernBlockKind.CommercialMall
+                                : TownArchitecture.ModernBlockKind.CityPark
+                        };
+                        if (kind == TownArchitecture.ModernBlockKind.CityPark) civicParkBlocks++;
+                        else subFringeBlocks++;
+                    }
+                }
+                else if (adj <= 2 || roll < .44f)
+                {
+                    // Outer garden suburb feathered perimeter
                     kind = TownArchitecture.ModernBlockKind.SuburbanGreenEdge;
                     subFringeBlocks++;
                 }
                 else
                 {
-                    // Low-rise green-lawn pitched-roof suburban neighborhood
-                    kind = Rand() < .86f
+                    kind = roll < .82f
                         ? TownArchitecture.ModernBlockKind.SuburbanTownhouses
                         : TownArchitecture.ModernBlockKind.CityPark;
                     if (kind == TownArchitecture.ModernBlockKind.CityPark) civicParkBlocks++;
                     else subFringeBlocks++;
                 }
-                PlaceSuperblock(c.ix, c.iz, kind, .88f + Rand() * .14f);
+                PlaceSuperblock(c.ix, c.iz, kind, hScale, simplifiedOnly: c.ring >= 5);
+            }
+
+            // Record every nearby village now surrounded/engulfed inside the metropolis's built-up expanse!
+            town.EngulfedVillageNames.Clear();
+            var nearV = town.NeighborVillagesMetres;
+            if (nearV != null)
+            {
+                for (int i = 0; i < nearV.Length; i++)
+                {
+                    var off = nearV[i].Offset;
+                    float dist = off.magnitude;
+                    float reachAt = OuterReachAt(off);
+                    if (dist <= reachAt + 34f && !town.EngulfedVillageNames.Contains(nearV[i].Name))
+                        town.EngulfedVillageNames.Add(nearV[i].Name);
+                }
             }
 
             town.ModernSprawlBuildingCount = totalBuildings;
@@ -1070,6 +1257,201 @@ namespace Orbis.Flat
                     Speed = tramSpeeds[i % tramSpeeds.Length]
                 });
             }
+        }
+
+        /// <summary>
+        /// Builds a real Modern Suburban Village / Satellite Township (现代卫星村镇, ~110-135m diameter) around a village's
+        /// historic core using the EXACT SAME ~20m uniform plot size as Modern Metropolises, so villages look genuinely
+        /// populated and merge organically into surrounding metropolitan sprawl with zero abrupt seam!
+        /// </summary>
+        void RebuildModernVillageTownship(UrbanArchetype archetype)
+        {
+            const float coreHalf = 11.5f;
+            const float step = 22.0f; // Matches the metropolis ~20m plot size identically!
+            // Paved village town-square apron beneath the historic village core so it reads as a real township hub!
+            oldTownApron = TownDemoView.Child(root, "村镇中心硬化地坪");
+            TownArchitecture.ModernOldTownGroundObject(oldTownApron);
+            oldTownApronScale = new Vector3(coreHalf + 1.0f, 1f, coreHalf + 1.0f);
+            oldTownApronRev = -1;
+
+            var vx = new[] { -coreHalf - 3f * step, -coreHalf - 2f * step, -coreHalf - step, -coreHalf, coreHalf, coreHalf + step, coreHalf + 2f * step, coreHalf + 3f * step };
+            var vz = new[] { -coreHalf - 3f * step, -coreHalf - 2f * step, -coreHalf - step, -coreHalf, coreHalf, coreHalf + step, coreHalf + 2f * step, coreHalf + 3f * step };
+            int vnx = vx.Length - 1, vnz = vz.Length - 1;
+            const int cIdx = 3; // [vx[3]..vx[4]] = [-11.5..+11.5] village historic heart
+
+            // Detect if this village sits inside an engulfing metropolis so its Ring-1 township fits snugly inside
+            // the metropolis's 33m clearance with ZERO empty grass moat and ZERO double-stacking!
+            bool engulfedByCity = false;
+            var nearCities = town.NeighborOffsetsMetres;
+            if (nearCities != null)
+            {
+                for (int i = 0; i < nearCities.Length; i++)
+                    if (nearCities[i].magnitude < 305f) { engulfedByCity = true; break; }
+            }
+            float maxRadius = engulfedByCity ? 35f : 68f;
+
+            var vActive = new byte[vnx, vnz]; // 0 = empty, 1 = village town ring, 2 = feathered green farm/suburb skirt
+            float areaSqM = 0f;
+            int subCount = 0, parkCount = 0;
+            bool placedMarket = false, placedPark = false;
+
+            for (int ix = 0; ix < vnx; ix++)
+            for (int iz = 0; iz < vnz; iz++)
+            {
+                if (ix == cIdx && iz == cIdx) continue;
+                float cx = (vx[ix] + vx[ix + 1]) * .5f;
+                float cz = (vz[iz] + vz[iz + 1]) * .5f;
+                float cw = vx[ix + 1] - vx[ix];
+                float ch = vz[iz + 1] - vz[iz];
+                var center = new Vector2(cx, cz);
+                float dist = center.magnitude;
+                float reach = town.ModernOuterRadiusAt(Mathf.Atan2(cz, cx));
+                float cap = Mathf.Min(maxRadius, reach);
+                if (dist > cap + 6f) continue;
+                if (!IsCellDry(center, cw * .36f, ch * .36f)) continue;
+                // Keep clear of any neighboring city's inner core or another village's center
+                bool hitsNeighbor = false;
+                if (nearCities != null)
+                    for (int i = 0; i < nearCities.Length; i++)
+                        if ((center - nearCities[i]).sqrMagnitude < 118f * 118f) { hitsNeighbor = true; break; }
+                var otherVillages = town.NeighborVillagesMetres;
+                if (!hitsNeighbor && otherVillages != null)
+                    for (int i = 0; i < otherVillages.Length; i++)
+                        if ((center - otherVillages[i].Offset).sqrMagnitude < 46f * 46f) { hitsNeighbor = true; break; }
+                if (hitsNeighbor) continue;
+
+                int ring = Math.Max(Math.Abs(ix - cIdx), Math.Abs(iz - cIdx));
+                float noise = OrganicNoise(center);
+                if (ring >= 2)
+                {
+                    if (engulfedByCity) continue;
+                    float u = dist / Mathf.Max(40f, cap);
+                    if (noise < Mathf.Lerp(.28f, .64f, Mathf.Clamp01((u - .58f) / .48f))) continue;
+                    vActive[ix, iz] = 2;
+                }
+                else
+                {
+                    // Cozy organic village cluster around the core (~85% of Ring 1 cells)
+                    if (Math.Abs(ix - cIdx) == 1 && Math.Abs(iz - cIdx) == 1 && noise < .28f) continue;
+                    vActive[ix, iz] = 1;
+                }
+                areaSqM += cw * ch;
+            }
+
+            // Calm village collector lanes between built village blocks (NO harsh perimeter wall!)
+            var vh = new byte[vnx, vnz + 1];
+            var vv = new byte[vnx + 1, vnz];
+            for (int ix = 0; ix < vnx; ix++)
+            for (int iz = 0; iz <= vnz; iz++)
+            {
+                bool b0 = iz > 0 && (vActive[ix, iz - 1] == 1 || (ix == cIdx && iz - 1 == cIdx));
+                bool b1 = iz < vnz && (vActive[ix, iz] == 1 || (ix == cIdx && iz == cIdx));
+                if (!b0 || !b1) continue;
+                if (!IsDry(new Vector2((vx[ix] + vx[ix + 1]) * .5f, vz[iz]))) continue;
+                vh[ix, iz] = 1;
+            }
+            for (int ix = 0; ix <= vnx; ix++)
+            for (int iz = 0; iz < vnz; iz++)
+            {
+                bool l0 = ix > 0 && (vActive[ix - 1, iz] == 1 || (ix - 1 == cIdx && iz == cIdx));
+                bool l1 = ix < vnx && (vActive[ix, iz] == 1 || (ix == cIdx && iz == cIdx));
+                if (!l0 || !l1) continue;
+                if (!IsDry(new Vector2(vx[ix], (vz[iz] + vz[iz + 1]) * .5f))) continue;
+                vv[ix, iz] = 1;
+            }
+            for (int iz = 0; iz <= vnz; iz++)
+            {
+                int ix = 0;
+                while (ix < vnx)
+                {
+                    if (vh[ix, iz] == 0) { ix++; continue; }
+                    int s = ix;
+                    while (ix < vnx && vh[ix, iz] != 0) ix++;
+                    var a = new Vector2(vx[s], vz[iz]);
+                    var b = new Vector2(vx[ix], vz[iz]);
+                    AddRoad(new[] { a, Vector2.Lerp(a, b, .5f), b }, 1.85f, TownMapRoad.SurfaceStyle.UrbanCollector, queueOffset: 0);
+                }
+            }
+            for (int ix = 0; ix <= vnx; ix++)
+            {
+                int iz = 0;
+                while (iz < vnz)
+                {
+                    if (vv[ix, iz] == 0) { iz++; continue; }
+                    int s = iz;
+                    while (iz < vnz && vv[ix, iz] != 0) iz++;
+                    var a = new Vector2(vx[ix], vz[s]);
+                    var b = new Vector2(vx[ix], vz[iz]);
+                    AddRoad(new[] { a, Vector2.Lerp(a, b, .5f), b }, 1.85f, TownMapRoad.SurfaceStyle.UrbanCollector, queueOffset: 0);
+                }
+            }
+
+            totalBuildings = 0;
+            for (int ix = 0; ix < vnx; ix++)
+            for (int iz = 0; iz < vnz; iz++)
+            {
+                byte z = vActive[ix, iz];
+                if (z == 0) continue;
+                float pad = 1.75f;
+                float xMin = vx[ix] + pad, xMax = vx[ix + 1] - pad;
+                float zMin = vz[iz] + pad, zMax = vz[iz + 1] - pad;
+                float innerW = xMax - xMin, innerH = zMax - zMin;
+                if (innerW < 5.5f || innerH < 5.5f) continue;
+
+                float roll = Rand();
+                TownArchitecture.ModernBlockKind kind;
+                if (z == 2)
+                {
+                    kind = roll < .78f ? TownArchitecture.ModernBlockKind.SuburbanGreenEdge
+                        : TownArchitecture.ModernBlockKind.SuburbanTownhouses;
+                    subCount++;
+                }
+                else if (!placedMarket && (ix == cIdx || iz == cIdx))
+                {
+                    // Local village market / community centre facing the central square
+                    kind = TownArchitecture.ModernBlockKind.CommercialMall;
+                    placedMarket = true;
+                    subCount++;
+                }
+                else if (!placedPark && roll < .22f)
+                {
+                    kind = TownArchitecture.ModernBlockKind.CityPark;
+                    placedPark = true;
+                    parkCount++;
+                }
+                else
+                {
+                    kind = roll < .66f ? TownArchitecture.ModernBlockKind.SuburbanTownhouses
+                        : TownArchitecture.ModernBlockKind.SuburbanGreenEdge;
+                    subCount++;
+                }
+
+                float sx = innerW / BlockUnitSize;
+                float sz = innerH / BlockUnitSize;
+                float sy = kind == TownArchitecture.ModernBlockKind.CommercialMall ? .68f : (.78f + Rand() * .14f);
+                int qRot = (int)(Rand() * 4f) & 3;
+                if ((qRot & 1) != 0) { float tmp = sx; sx = sz; sz = tmp; }
+
+                var pos = new Vector2((xMin + xMax) * .5f, (zMin + zMax) * .5f);
+                var loc = site.Offset(pos);
+                var up = PlanetCoordinateSystem.SurfaceNormal(loc);
+                blocks.Add(new SuperblockNode
+                {
+                    Root = TownDemoView.Child(sprawlRoot, $"村镇社区_{ix}_{iz}_{kind}"),
+                    Location = loc,
+                    Radial = new Vector3((float)up.X, (float)up.Y, (float)up.Z),
+                    Yaw = Quaternion.Euler(0f, qRot * 90f, 0f),
+                    LocalScaleMul = new Vector3(sx, sy, sz),
+                    Kind = kind,
+                    SimplifiedOnly = z >= 2
+                });
+                totalBuildings += TownArchitecture.ModernBlockBuildingCount(kind);
+            }
+
+            town.ModernSprawlBuildingCount = totalBuildings;
+            town.ModernSprawlAreaSqM = areaSqM;
+            town.ModernSuburbanFringeBlocks = subCount;
+            town.ModernCivicParkBlocks = parkCount;
         }
 
         static bool TrySegmentCross(Vector2 a, Vector2 b, Vector2 c, Vector2 d, out Vector2 hit)

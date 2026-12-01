@@ -197,8 +197,10 @@ namespace Orbis.Flat
                         var town = detail.Town;
                         Check(town.ModernStage == TownModernStage.Metropolis && detail.IsModernPresentation,
                             $"Real tech unlock turns the city into a Modern Metropolis (stage={town.ModernStage}, presentation={detail.IsModernPresentation})");
-                        Check(detail.ModernParcelCount >= 100 && detail.ModernSprawlCount >= 40 && town.InternalAreaSqM >= 14000f,
-                            $"Sprawling modern metropolis built beyond the ancient walls (totalModern={detail.ModernParcelCount}, outerSprawl={detail.ModernSprawlCount}, area={town.InternalAreaSqM:0}m²)");
+                        Check(detail.ModernParcelCount >= 100 && detail.ModernSprawlCount >= 40 && town.InternalAreaSqM >= 55000f,
+                            $"Sprawling modern metropolis built across the plains beyond the ancient walls (totalModern={detail.ModernParcelCount}, outerSprawl={detail.ModernSprawlCount}, area={town.InternalAreaSqM:0}m²)");
+                        Check(town.EngulfedVillageNames.Count >= 1,
+                            $"Metropolis outer sprawl engulfs surrounding suburban village(s) [{string.Join(",", town.EngulfedVillageNames)}] directly inside the urban fabric");
                         Check(town.ModernCbdBlocks >= 2 && town.ModernIndustrialBlocks >= 2 && town.ModernSuburbanFringeBlocks >= 2 && town.ModernCivicParkBlocks >= 2,
                             $"100-city multi-ring zoning active ({town.ModernArchetypeLabel}: CBD={town.ModernCbdBlocks}, Industrial={town.ModernIndustrialBlocks}, SuburbanFringe={town.ModernSuburbanFringeBlocks}, Civic/Parks={town.ModernCivicParkBlocks})");
                         detail.MeasureModernSidewalkCompliance(out int totalPeds, out int onSidewalk, out int onCarriageway);
@@ -270,12 +272,38 @@ namespace Orbis.Flat
                             railLink = touching.FirstOrDefault(l => !l.A.Village && !l.B.Village)
                                        ?? roads.Links.FirstOrDefault(l => !l.A.Village && !l.B.Village);
                             villageLink = touching.FirstOrDefault(l => l.A.Village || l.B.Village);
-                            foreach (var l in touching)
+                            void GrowToMatureMetropolis(TownSite s)
                             {
-                                foreach (var site in new[] { l.A, l.B })
+                                if (s == null) return;
+                                try
                                 {
-                                    try { townDemo.DevelopmentAt(site.Key).ModernStageOverride = (int)TownModernStage.Metropolis; } catch { }
+                                    var st = townDemo.DevelopmentAt(s.Key);
+                                    if (!s.Village && st.UrbanExpansionTier < 2)
+                                    {
+                                        st.AdvanceDevelopment(3000f, 1);
+                                        st.RestoreFortifications(true, TownFortifications.TotalWork, 0);
+                                        st.RestoreFortificationTiers(2, TownFortifications.TierTwoWork);
+                                        for (int k = 0; k < 40; k++)
+                                        {
+                                            st.TriggerNextUrbanExpansion();
+                                            st.AdvanceUrbanGrowth(600f, 9000, liveForeground: true);
+                                            if (st.UrbanExpansionTier >= 2 && st.CountCompletedExpansionLots(2) >= Math.Max(1, st.CountDryExpansionLots(2) * 3 / 4)) break;
+                                        }
+                                    }
+                                    if (s.City != null)
+                                        UnlockCultureTech(s.City, "industrialization", "electricity", "motorization", "computing");
+                                    st.ModernStageOverride = (int)TownModernStage.Metropolis;
                                 }
+                                catch { }
+                            }
+                            var partnerKey = railLink != null ? (railLink.A.Key == targetSite.Key ? railLink.B.Key : railLink.A.Key) : -1;
+                            var regionalLinks = roads.Links.Where(l =>
+                                l.A.Key == targetSite.Key || l.B.Key == targetSite.Key ||
+                                (partnerKey >= 0 && (l.A.Key == partnerKey || l.B.Key == partnerKey))).ToList();
+                            foreach (var l in regionalLinks)
+                            {
+                                GrowToMatureMetropolis(l.A);
+                                GrowToMatureMetropolis(l.B);
                                 if (l.Construction != null)
                                 {
                                     for (int k = 0; k < 6000 && !l.Construction.Completed; k++)
@@ -283,12 +311,10 @@ namespace Orbis.Flat
                                     l.Road.SetBuildProgress(1f);
                                 }
                             }
-                            if (railLink != null && !touching.Contains(railLink))
+                            if (railLink != null && !regionalLinks.Contains(railLink))
                             {
-                                foreach (var site in new[] { railLink.A, railLink.B })
-                                {
-                                    try { townDemo.DevelopmentAt(site.Key).ModernStageOverride = (int)TownModernStage.Metropolis; } catch { }
-                                }
+                                GrowToMatureMetropolis(railLink.A);
+                                GrowToMatureMetropolis(railLink.B);
                                 if (railLink.Construction != null)
                                 {
                                     for (int k = 0; k < 6000 && !railLink.Construction.Completed; k++)
@@ -296,11 +322,10 @@ namespace Orbis.Flat
                                     railLink.Road.SetBuildProgress(1f);
                                 }
                             }
-                            // Frame the expanded metropolis (now engulfing the annexed inner village), its newly emerged outer
-                            // suburban villages connected by expressways, and the southward city-to-city railway + expressway.
-                            nav.FocusTownView(targetSite.Offset(new Vector2(-45f, -55f)), 74f, app.CalendarDay);
+                            // Frame the expanded metropolis + enlarged modern suburban villages (阿颜觉罗村 / 赫舍里村) + southward corridor.
+                            nav.FocusTownView(targetSite.Offset(new Vector2(-24f, -135f)), 58f, app.CalendarDay);
                         }
-                        stage = 4; waitFrames = 30;
+                        stage = 4; waitFrames = 36;
                         break;
                     }
 
@@ -312,6 +337,9 @@ namespace Orbis.Flat
                             && roads.HasRailway(railLink) && roads.HasHighway(railLink) && roads.ActiveTrainCount >= 1
                             && railLink.Road.Style == TownMapRoad.SurfaceStyle.CityAsphalt,
                             $"City-to-city corridor ({railLink?.A.Name}↔{railLink?.B.Name}) runs Double-Track Railway + Train + Expressway (links={roads?.Links.Count}, rails={roads?.RailwayCount}, highways={roads?.HighwayCount}, trains={roads?.ActiveTrainCount})");
+                        var targetTown = townDemo.DevelopmentAt(targetSite.Key);
+                        Check(roads != null && roads.ConurbationCount >= 1 && roads.ConurbationBlockCount >= 16 && targetTown.ConurbationPartnerNames.Count >= 1,
+                            $"Twin-city continuous conurbation stitched together ({targetCity?.Name ?? targetSite.Name}↔{string.Join(",", targetTown.ConurbationPartnerNames)}: corridors={roads?.ConurbationCount}, conurbationBlocks={roads?.ConurbationBlockCount})");
                         if (villageLink != null)
                         {
                             Check(roads.HasHighway(villageLink) && !roads.HasRailway(villageLink),
@@ -395,9 +423,9 @@ namespace Orbis.Flat
                         if (--waitFrames > 0) return;
                         Check(!townDemo.IsCityWindowOpen && !townDemo.BattleHud.IsCityWindowVisible,
                             "Closing WorldBox City Window returns to a clean unobstructed view");
-                        // Capture mid-altitude Google Earth exterior panorama (~10-15 km view framing the entire metropolis exterior)
-                        nav.FocusTownView(targetSite.Offset(new Vector2(-38f, -34f)), 162f, app.CalendarDay);
-                        stage = 65; waitFrames = 18;
+                        // Capture mid-altitude Google Earth exterior panorama framing the entire massive metropolis & merged villages
+                        nav.FocusTownView(targetSite.Offset(new Vector2(-36f, -40f)), 72f, app.CalendarDay);
+                        stage = 65; waitFrames = 24;
                         break;
                     }
 
@@ -405,6 +433,23 @@ namespace Orbis.Flat
                     {
                         if (--waitFrames > 0) return;
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "10_city_exterior_metropolis_panorama.png"));
+                        // Capture wide Twin-City Conurbation panorama at full Flat-surface zoom so BOTH metropolises & nameplates show!
+                        if (railLink != null)
+                        {
+                            var a = railLink.A.Location;
+                            var b = railLink.B.Location;
+                            var mid = new PlanetLocation((a.Longitude + b.Longitude) * .5, (a.Latitude + b.Latitude) * .5);
+                            float wideZoom = Mathf.Max(33.5f, nav.ReturnPixelsPerTile + 1.2f);
+                            nav.FocusTownView(mid, wideZoom, app.CalendarDay);
+                        }
+                        stage = 7; waitFrames = 36;
+                        break;
+                    }
+
+                    case 7:
+                    {
+                        if (--waitFrames > 0) return;
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "11_twin_city_conurbation.png"));
                         Check(unityErrors == 0, $"Zero Unity console errors during modern metropolis validation (got {unityErrors})");
                         Finish(outDir, failures == 0 && unityErrors == 0 ? 0 : 1);
                         break;

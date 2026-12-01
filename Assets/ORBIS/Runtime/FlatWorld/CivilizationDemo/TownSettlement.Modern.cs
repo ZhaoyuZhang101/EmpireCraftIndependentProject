@@ -15,10 +15,13 @@ namespace Orbis.Flat
     {
         // Optional test/preview override (-1 = automatic from real civilization technology).
         internal int ModernStageOverride = -1;
-        // Neighbouring settlements (in local east/north metres) used to shape the modern outer metropolis around adjacent towns.
+        // Neighbouring cities (for midpoint merging) and nearby villages (engulfed inside metropolitan sprawl).
         internal Vector2[] NeighborOffsetsMetres = System.Array.Empty<Vector2>();
+        internal (Vector2 Offset, string Name)[] NeighborVillagesMetres = System.Array.Empty<(Vector2, string)>();
         internal int NeighborRevision;
         internal readonly System.Collections.Generic.List<string> AnnexedVillageNames = new System.Collections.Generic.List<string>();
+        internal readonly System.Collections.Generic.List<string> EngulfedVillageNames = new System.Collections.Generic.List<string>();
+        internal readonly System.Collections.Generic.List<string> ConurbationPartnerNames = new System.Collections.Generic.List<string>();
         internal float ModernSprawlAreaSqM;
         internal int ModernSprawlBuildingCount;
         internal int ModernCbdBlocks, ModernIndustrialBlocks, ModernSuburbanFringeBlocks, ModernCivicParkBlocks;
@@ -147,23 +150,53 @@ namespace Orbis.Flat
         }
 
         /// <summary>
-        /// Organic outer radius (metres) of the Modern Metropolis envelope (core + feathered suburban fringe) at angle
-        /// <paramref name="thetaRad"/>. Uses subtle multi-harmonic lobes calibrated to 100 Google-Earth metropolises
-        /// while gracefully yielding around neighboring settlements so intercity rail stations stay clear.
+        /// Organic outer radius (metres) of the full Modern Metropolis expanse (unified-plot-scale urban & suburban grid
+        /// with natural directional growth lobes toward nearby suburban villages and neighbouring cities).
         /// </summary>
         internal float ModernOuterRadiusAt(float thetaRad)
         {
-            if (Village) return 14f;
-            int mat = ModernMaturity;
-            float innerFloor = UrbanExpansionTier >= 2 ? 66f : UrbanExpansionTier == 1 ? 50f : 38f;
-            float baseOuter = mat >= 2 ? 132f : mat == 1 ? 102f : 78f;
-            // Gentle per-city organic radial modulation (±8%) so metropolitan edges avoid rigid cookie-cutter boxes.
             uint seed = unchecked((uint)((Site?.Key ?? 17) * 747796405 + 2891336453));
             float p1 = (seed & 0xff) * (Mathf.PI * 2f / 256f);
             float p2 = ((seed >> 8) & 0xff) * (Mathf.PI * 2f / 256f);
-            float organic = 1f + .055f * Mathf.Sin(thetaRad * 2f + p1) + .040f * Mathf.Cos(thetaRad * 3f + p2);
+            float p3 = ((seed >> 16) & 0xff) * (Mathf.PI * 2f / 256f);
+            if (Village)
+            {
+                if (!IsModernMetropolis) return 14f;
+                // Modern suburban satellite villages grow into real 110-135m diameter rural townships!
+                float vWave = 1f + .11f * Mathf.Sin(thetaRad * 2f + p1) + .08f * Mathf.Cos(thetaRad * 3f + p2);
+                return 62f * vWave;
+            }
+            int mat = ModernMaturity;
+            float innerFloor = UrbanExpansionTier >= 2 ? 78f : UrbanExpansionTier == 1 ? 58f : 42f;
+            float baseOuter = mat >= 2 ? 256f : mat == 1 ? 188f : 128f;
+            // Multi-harmonic organic urban silhouette (±13%) so the metropolis never ends in a rigid box or circle!
+            float organic = 1f
+                + .075f * Mathf.Sin(thetaRad * 2f + p1)
+                + .055f * Mathf.Cos(thetaRad * 3f + p2)
+                + .032f * Mathf.Sin(thetaRad * 5f + p3);
             float r = baseOuter * organic;
             var dir = new Vector2(Mathf.Cos(thetaRad), Mathf.Sin(thetaRad));
+
+            // Natural Google-Earth suburban growth lobes stretching smoothly toward surrounding villages!
+            var villages = NeighborVillagesMetres;
+            if (villages != null && mat >= 1)
+            {
+                float lobeBoost = 0f;
+                for (int i = 0; i < villages.Length; i++)
+                {
+                    var off = villages[i].Offset;
+                    float d = off.magnitude;
+                    if (d < 40f || d > 360f) continue;
+                    float cos = Vector2.Dot(dir, off / d);
+                    if (cos <= .45f) continue;
+                    float w = Mathf.SmoothStep(.45f, .96f, cos);
+                    lobeBoost = Mathf.Max(lobeBoost, w * (mat >= 2 ? 42f : 26f));
+                }
+                r += lobeBoost;
+            }
+
+            // Only neighbouring CITIES bound each other at their midpoint (so two close cities seamlessly touch & merge
+            // into a twin-city conurbation!); nearby VILLAGES are organically engulfed inside the sprawling urban fabric!
             var neighbors = NeighborOffsetsMetres;
             if (neighbors != null)
             {
@@ -171,26 +204,33 @@ namespace Orbis.Flat
                 {
                     var off = neighbors[i];
                     float d = off.magnitude;
-                    if (d < 20f || d > 235f) continue;
+                    if (d < 30f || d > 680f) continue;
                     float cos = Vector2.Dot(dir, off / d);
-                    if (cos <= .22f) continue;
-                    // Keep ~72m clearance for the neighbouring town + intercity railway station & expressway corridor.
-                    float limit = Mathf.Max(innerFloor, d - 72f);
-                    float blend = Mathf.SmoothStep(.22f, .90f, cos);
+                    if (cos <= .25f) continue;
+                    float limit = Mathf.Max(innerFloor, d * .50f);
+                    float blend = Mathf.SmoothStep(.25f, .88f, cos);
                     r = Mathf.Min(r, Mathf.Lerp(r, limit, blend));
                 }
             }
             return r;
         }
 
-        /// <summary>Directional outer urban radius (metres) used for placing intercity stations & highway junctions.</summary>
-        internal float UrbanOuterRadiusToward(Vector2 localDir)
+        /// <summary>
+        /// Inner urban core radius (metres) used for placing central intercity rail stations right at the edge of the
+        /// dense downtown/mid-ring hub (so mainline trains cut through outer suburbs into the central city hub station!).
+        /// </summary>
+        internal float StationCoreRadiusToward(Vector2 localDir)
         {
-            if (Village) return 13f;
-            if (IsModernMetropolis)
-                return ModernOuterRadiusAt(Mathf.Atan2(localDir.y, localDir.x));
-            return UrbanOuterRadiusMetres;
+            if (Village) return IsModernMetropolis ? 22f : 13f;
+            if (!IsModernMetropolis) return UrbanOuterRadiusMetres;
+            int mat = ModernMaturity;
+            float coreR = mat >= 2 ? 116f : mat == 1 ? 92f : 74f;
+            float outer = ModernOuterRadiusAt(Mathf.Atan2(localDir.y, localDir.x));
+            return Mathf.Min(coreR, outer);
         }
+
+        /// <summary>Directional outer urban radius (metres) used for placing intercity stations & highway junctions.</summary>
+        internal float UrbanOuterRadiusToward(Vector2 localDir) => StationCoreRadiusToward(localDir);
 
         internal TownModernStage ModernStage
         {
