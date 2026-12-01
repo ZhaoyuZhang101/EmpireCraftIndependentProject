@@ -231,6 +231,10 @@ namespace Orbis.Flat
                     Mathf.Abs(x-entry) > spacing*.38f+.26f && !OverStair(x,spacing*.40f))
                     Crown(a,style,p,x,h+.08f,spacing*.70f,tier,skin);
             }
+            // Civilization-specific exterior curtain defenses (护城河 / 扇坡石垣 / 马面 / 双壕拒马 / 干壕斜坡 / 鹿砦土壕)
+            if (damage < 3)
+                AddCivCurtainDefenses(a, p, style, length, tier, h, skin, wing, village, seawall: false, isExpansion: false);
+
             // Short rebuilt stretches keep an outboard bastion clear of the ladder landing.
             if (tier < 3) return;
             float bastion = Mathf.Min(1.20f, length*.30f);
@@ -418,6 +422,9 @@ namespace Orbis.Flat
                 if (tier == 3) Roof(a,new RoofShape(0,0,w*.44f,d*.43f,watch.Top+.51f,.54f,.77f,.11f),Slate,StoneCap);
             }
             else Pavilion(a,s,p,watch);
+            // Civilization-specific exterior gatehouse defenses (瓮城箭楼 / 护城河石桥 / 吊桥双圆塔 / 升形虎口 / 塔门等)
+            AddCivGateDefenses(a, p, s, tier, spring, village, seawall: false, harborPier: false);
+
             if (tier < 2) return;
             for (int sign=-1;sign<=1;sign+=2)
             {
@@ -454,75 +461,93 @@ namespace Orbis.Flat
         static void GateLeaf(Form a, Pigments p, CultureStyle style, bool village, int tier)
         {
             const float width = TownFortifications.PortalHalf;
-            float height = GateSpring(village,tier) - .12f;
-            var mechanism = Mechanism(style,tier);
+            float height = GateSpring(village, tier) - .12f;
+            var mechanism = Mechanism(style, tier);
+            bool rusticTimber = village || style is CultureStyle.Youmu or CultureStyle.WinterCamp or CultureStyle.Ojibwe
+                or CultureStyle.Bantu or CultureStyle.Zulu or CultureStyle.Viking or CultureStyle.Slavonic or CultureStyle.Germanic;
+            bool redLacquerGate = !village && style is CultureStyle.Huaxia or CultureStyle.Shanhai or CultureStyle.Manzhou;
+            uint slabCol = redLacquerGate ? BlendHex(Lacquer, DarkWood, 0.28f) : Shade(p.beam, -16);
+            uint bandCol = redLacquerGate ? 0x3b332d : (rusticTimber ? Shade(p.beam, -26) : Shade(p.baseStone, -24));
+            uint studCol = redLacquerGate ? Gold : p.trim;
+
             float solid = mechanism == GateMechanism.Lift ? 1.07f : height;
-            a.Box(width*.5f,.04f,0,width,solid,.102f,Shade(p.beam,-19));
+            a.Box(width * .5f, .04f, 0, width, solid, .102f, slabCol);
             int planks = a.simple ? 3 : 5 + tier;
-            for (int i=0;i<planks;i++)
+            for (int i = 0; i < planks; i++)
             {
-                float plank = width/planks;
-                a.Box(plank*(i+.5f),.04f,0,mechanism==GateMechanism.Lift ? plank*.28f : plank-.008f,
-                    height,.12f,Shade(p.beam,(i%3)*6));
+                float plank = width / planks;
+                a.Box(plank * (i + .5f), .04f, 0, mechanism == GateMechanism.Lift ? plank * .28f : plank - .008f,
+                    height, .12f, Shade(slabCol, (i % 3) * 5 - 3));
             }
-            for (int face=-1;face<=1;face+=2)
+
+            // Build symmetrical structural vertical stiles, horizontal iron strap rails & cultural hardware on BOTH faces
+            // so the right leaf (rotated 180 deg around Y in FortLeafPose) displays identical flush exterior studs & knockers!
+            for (int face = -1; face <= 1; face += 2)
             {
-                float z=face*.071f;
-                a.Box(width*.5f,.28f,z,width,.115f,.049f,p.trim);
-                a.Box(width*.5f,height-.21f,z,width,.115f,.049f,p.trim);
-                if(mechanism==GateMechanism.Swing)
-                    a.Beam(P(.11f,.35f,z),P(width-.11f,height-.11f,z),.107f,.047f,p.trim);
-                if(tier>=2) a.Box(width*.5f,height*.55f,z,width,.09f,.064f,p.baseStone);
-                if(tier==3&&!a.simple) for(int i=0;i<4;i++)
-                    a.Box((i+.5f)*width/4,height*.55f-.02f,face*.107f,.055f,.13f,.032f,p.trim);
-            }
-            // Street-side fastenings stay within the timber's swept capsule.
-            // Their silhouette at hand height can be read when the gatehouse roof overhangs the leaves.
-            const float front = -.09f;
-            if (style is CultureStyle.Huaxia or CultureStyle.Shanhai or CultureStyle.Japan or CultureStyle.Manzhou)
-            {
-                int columns = a.simple ? 2 : 3 + tier, rows = a.simple ? 2 : 2 + tier;
-                for (int r=0;r<rows;r++)
-                for (int c=0;c<columns;c++)
-                    a.Box(width*(c+.5f)/columns,.19f+(height-.42f)*(r+.5f)/rows,front,
-                        style==CultureStyle.Japan?.11f:.058f,.059f,.038f,p.trim);
-                float cx = width*.78f, cy = height*.46f;
-                for(int i=0;i<8;i++)
+                float z = face * .071f;
+                // Plumb outer hinge stile + center meeting stile (makes closed double doors read dead-flat & squarely shut!)
+                a.Box(.055f, .04f, z, .11f, height, .046f, bandCol);
+                a.Box(width - .048f, .04f, z, .096f, height, .048f, bandCol);
+                // Bottom threshold rail, mid lock bar & top lintel rail
+                a.Box(width * .5f, .18f, z, width, .11f, .048f, bandCol);
+                a.Box(width * .5f, height - .18f, z, width, .11f, .048f, bandCol);
+                a.Box(width * .5f, height * .52f, z, width, .095f, .054f, bandCol);
+                // Heavy wrought-iron hinge straps on the outer hinge edge
+                a.Box(width * .20f, .44f, z, width * .36f, .085f, .054f, bandCol);
+                a.Box(width * .20f, height - .48f, z, width * .36f, .085f, .054f, bandCol);
+                if (tier == 3 && !a.simple)
+                    for (int i = 0; i < 4; i++)
+                        a.Box((i + .5f) * width / 4, height * .52f - .015f, face * .098f, .052f, .12f, .030f, studCol);
+
+                float front = face * .092f;
+                if (style is CultureStyle.Huaxia or CultureStyle.Shanhai or CultureStyle.Japan or CultureStyle.Manzhou)
                 {
-                    float angle=i*Mathf.PI*.25f, next=(i+1)*Mathf.PI*.25f;
-                    a.Beam(P(cx+.09f*Mathf.Cos(angle),cy+.11f*Mathf.Sin(angle),front-.018f),
-                        P(cx+.09f*Mathf.Cos(next),cy+.11f*Mathf.Sin(next),front-.018f),.028f,.025f,p.baseStone);
+                    // Orderly rows of gilded bronze gate studs (门钉) + lion-head knocker ring (铺首衔环) on BOTH leaves!
+                    int columns = a.simple ? 2 : 3 + tier, rows = a.simple ? 2 : 2 + tier;
+                    for (int r = 0; r < rows; r++)
+                    for (int c = 0; c < columns; c++)
+                        a.Box(.16f + (width - .32f) * (c + .5f) / columns, .34f + (height - .68f) * (r + .5f) / rows, front,
+                            style == CultureStyle.Japan ? .095f : .058f, .058f, .036f, studCol);
+                    float cx = width * .76f, cy = height * .46f;
+                    a.Box(cx, cy, front, .16f, .16f, .028f, bandCol);
+                    for (int i = 0; i < 8; i++)
+                    {
+                        float ang = i * Mathf.PI * .25f, next = (i + 1) * Mathf.PI * .25f;
+                        a.Beam(P(cx + .09f * Mathf.Cos(ang), cy + .10f * Mathf.Sin(ang), front + face * .016f),
+                            P(cx + .09f * Mathf.Cos(next), cy + .10f * Mathf.Sin(next), front + face * .016f), .028f, .025f, Gold);
+                    }
                 }
-            }
-            else if (style is CultureStyle.Arab or CultureStyle.Kosher or CultureStyle.India or CultureStyle.Persepolis or CultureStyle.Swahili)
-            {
-                float cx=width*.56f, y=height*.55f;
-                for(int sign=-1;sign<=1;sign+=2)
+                else if (style is CultureStyle.Arab or CultureStyle.Kosher or CultureStyle.India or CultureStyle.Persepolis or CultureStyle.Swahili)
                 {
-                    a.Beam(P(cx+sign*width*.27f,y-.21f,front),P(cx+sign*width*.27f,y+.12f,front),.052f,.027f,p.trim);
-                    a.Beam(P(cx+sign*width*.27f,y+.12f,front),P(cx,y+.41f,front),.052f,.027f,p.trim);
+                    float cx = width * .52f, y = height * .52f;
+                    for (int sign = -1; sign <= 1; sign += 2)
+                    {
+                        a.Beam(P(cx + sign * width * .26f, y - .22f, front), P(cx + sign * width * .26f, y + .14f, front), .050f, .026f, p.trim);
+                        a.Beam(P(cx + sign * width * .26f, y + .14f, front), P(cx, y + .42f, front), .050f, .026f, p.trim);
+                    }
                 }
-            }
-            else if (style is CultureStyle.Bantu or CultureStyle.Zulu or CultureStyle.Ojibwe or CultureStyle.Viking or CultureStyle.Youmu or CultureStyle.WinterCamp)
-            {
-                int ribs=a.simple?2:3+tier;
-                for(int i=0;i<ribs;i++)
+                else if (rusticTimber)
                 {
-                    float x=width*(i+.5f)/ribs;
-                    a.Beam(P(x-.085f,.48f,front),P(x+.085f,height-.34f,front),.049f,.031f,p.trim);
+                    int ribs = a.simple ? 2 : 3 + tier;
+                    for (int i = 0; i < ribs; i++)
+                    {
+                        float x = .18f + (width - .36f) * (i + .5f) / ribs;
+                        a.Box(x, .32f, front, .058f, height - .62f, .030f, bandCol);
+                    }
                 }
-            }
-            else if (style is CultureStyle.Corporate or CultureStyle.China or CultureStyle.Aosong)
-            {
-                for(int i=0;i<2+tier;i++)
-                    a.Box(width*.52f,height*.46f+i*.095f,front,width*.55f,.044f,.038f,p.baseStone);
-            }
-            else if (tier>=2)
-            {
-                for(int sign=-1;sign<=1;sign+=2)
+                else if (style is CultureStyle.Corporate or CultureStyle.China or CultureStyle.Aosong)
                 {
-                    a.Beam(P(width*.53f,.56f,front),P(width*(.53f+sign*.21f),height*.56f,front),.064f,.032f,p.trim);
-                    a.Beam(P(width*(.53f+sign*.21f),height*.56f,front),P(width*.53f,height-.34f,front),.064f,.032f,p.trim);
+                    for (int i = 0; i < 2 + tier; i++)
+                        a.Box(width * .50f, height * .42f + i * .10f, front, width * .58f, .042f, .036f, p.baseStone);
+                }
+                else if (tier >= 2)
+                {
+                    // European / Roman iron diamond boss & vertical iron straps
+                    for (int sign = -1; sign <= 1; sign += 2)
+                    {
+                        a.Beam(P(width * .50f, .62f, front), P(width * (.50f + sign * .20f), height * .54f, front), .056f, .028f, p.trim);
+                        a.Beam(P(width * (.50f + sign * .20f), height * .54f, front), P(width * .50f, height - .38f, front), .056f, .028f, p.trim);
+                    }
                 }
             }
         }

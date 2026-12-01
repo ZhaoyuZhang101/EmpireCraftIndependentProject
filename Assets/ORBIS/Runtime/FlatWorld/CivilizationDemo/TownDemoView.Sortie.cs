@@ -35,7 +35,11 @@ namespace Orbis.Flat
         internal void TriggerManualSortie()
         {
             EnsureSiegeSim();
-            siegeSim?.OrderSortie();
+            if (siegeSim == null) return;
+            siegeSim.OrderSortie();
+            int sortieSide = Town.WallContactSide >= 0 ? Town.WallContactSide
+                : (volley != null ? volley.Section / TownFortifications.SectionsPerSide : 0);
+            EnforceSiegeGateLockdown(Mathf.Clamp(sortieSide, 0, TownFortifications.Sides - 1), siegeSim.SortieActive);
         }
 
         internal void TriggerManualRecall()

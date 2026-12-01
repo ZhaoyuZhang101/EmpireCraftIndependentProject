@@ -256,12 +256,13 @@ namespace Orbis.Flat
                         if (detail == null && --waitFrames > 0) return;
                         if (detail != null)
                         {
-                            // Ensure Tier 2 stone city walls are completely built so ramparts, gates, artillery & sortie shine!
+                            // Ensure Tier 2 stone city walls are completely built so ramparts, gates, Wengcheng barbican, moat, artillery & sortie shine!
                             if (!detail.Town.FortificationsStarted) detail.Town.StartFortifications();
                             if (detail.Town.CompletedFortificationTier < 2)
                             {
                                 detail.Town.RestoreLayout(true, detail.Town.LayoutPlan);
-                                detail.Town.TryUpgradeFortifications();
+                                detail.Town.RestoreFortifications(true, TownFortifications.TotalWork, 0);
+                                detail.Town.RestoreFortificationTiers(2, TownFortifications.TierTwoWork);
                             }
                             app.World.Day = Math.Ceiling(app.World.Day) + 6.48 - siegeLoc.Longitude / (2.0 * Math.PI);
                             detail.Town.AdvanceTo(app.CalendarDay, 1);
@@ -286,6 +287,7 @@ namespace Orbis.Flat
                         batteryVisibleDuringReload = 0;
                         if (detail?.SiegeSim != null)
                         {
+                            detail.Town.AdvanceGateMotion(1.2f); // Finish closing animation so closed gate sits 100% flush shut!
                             detail.SelectedSiegeUnitId = detail.SiegeSim.SiegeBattery.Unit.UnitId;
                             detail.ForcedHoverSiegeUnitId = detail.SiegeSim.SiegeBattery.Unit.UnitId;
                             for (int k = 0; k < 56; k++)
@@ -327,6 +329,7 @@ namespace Orbis.Flat
                         if (detail?.SiegeSim != null)
                         {
                             detail.TriggerManualSortie();
+                            detail.Town.AdvanceGateMotion(1.2f); // Let the sortie gate swing fully open to 90 deg flush inside the archway!
                             for (int k = 0; k < 78; k++)
                                 detail.SiegeSim.Tick(0.05f, enemyArtilleryActive: true);
                             detail.SelectedSiegeUnitId = detail.SiegeSim.SortieCavalry.UnitId;

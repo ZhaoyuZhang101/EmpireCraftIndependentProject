@@ -500,19 +500,22 @@ namespace Orbis.Flat
             }
             if (town.FortificationsStarted)
             {
+                string civFort = !town.Village
+                    ? $" · 特色城防：{TownArchitecture.CivFortFeatureName(town.Site?.ArchitectureFamily)}"
+                    : "";
                 if (town.InnerWallDemolished)
                 {
                     int standing = town.ActiveWallEraCount;
                     string demoNote = town.MiddleWallDemolished ? "已拆一期·二期旧内墙拓地" : "已拆一期古垣拓地";
-                    wallStatus.text = standing == 1 ? $"{demoNote} · 独垣合围" : $"{demoNote} · 现存 {standing} 道城墙";
+                    wallStatus.text = (standing == 1 ? $"{demoNote} · 独垣合围" : $"{demoNote} · 现存 {standing} 道城墙") + civFort;
                 }
                 else
                 {
                     int sections = Mathf.FloorToInt(town.FortificationWork / TownFortifications.SecondsPerSection);
                     if (sections == TownFortifications.SectionCount)
-                        wallStatus.text = targetTier > tier ? $"{wall} {tier} → {targetTier} 级 · 加固 {Mathf.FloorToInt(town.FortificationTierProgress * 100)}%" :
+                        wallStatus.text = (targetTier > tier ? $"{wall} {tier} → {targetTier} 级 · 加固 {Mathf.FloorToInt(town.FortificationTierProgress * 100)}%" :
                             $"{tier} 级{wall}" + (town.WallBreachMask == 0 ? " · 已合围" : "") +
-                            (town.ActiveWallEraCount >= 2 ? $" · 共 {town.ActiveWallEraCount} 期城墙" : "");
+                            (town.ActiveWallEraCount >= 2 ? $" · 共 {town.ActiveWallEraCount} 期城墙" : "")) + civFort;
                     else
                     {
                         var section = town.FortificationLayout.Sections[sections];
@@ -520,7 +523,7 @@ namespace Orbis.Flat
                             TownFortifications.GateNames[section.Side].Substring(0, 1) + "侧" + wall;
                         string stage = TownFortifications.Progress(town.FortificationWork, sections) < .4f ? "立架打基" :
                             wall == "寨墙" ? "架设木栅" : "筑墙";
-                        wallStatus.text = $"{site} · {stage}　{sections}/{TownFortifications.SectionCount} 段完成";
+                        wallStatus.text = $"{site} · {stage}　{sections}/{TownFortifications.SectionCount} 段完成{civFort}";
                     }
                 }
 

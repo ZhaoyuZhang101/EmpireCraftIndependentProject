@@ -40,6 +40,7 @@ namespace Orbis.Flat
             public bool Placed;
             public float Progress = -1f;
             public bool LastGateClosed;
+            public bool LastDoorSimple;
             public bool HasPier;
             public TownBuildingShadows.Caster BodyShadow, DoorShadow;
         }
@@ -462,7 +463,7 @@ namespace Orbis.Flat
                 }
                 shadows?.Draw(ref anchor.BodyShadow, anchor.Body, anchor.Radial, progress, 1f);
 
-                if (sec.Gate) DrawRingGateDoors(anchor, ring, sec.Side, shadows, remain);
+                if (sec.Gate) DrawRingGateDoors(anchor, ring, sec.Side, shadows, remain, simple: false);
 
                 if (i == current && progress < 1f && remain >= 0.99f)
                 {
@@ -536,11 +537,11 @@ namespace Orbis.Flat
                     anchor.Progress = progress;
                 }
                 shadows?.Draw(ref anchor.BodyShadow, anchor.Body, anchor.Radial, progress, 1f);
-                DrawRingGateDoors(anchor, ring, side, shadows, remain);
+                DrawRingGateDoors(anchor, ring, side, shadows, remain, simple: true);
             }
         }
 
-        void DrawRingGateDoors(WallAnchor anchor, TownSettlement.ExpansionWallRing ring, int side, TownBuildingShadows shadows, float remain)
+        void DrawRingGateDoors(WallAnchor anchor, TownSettlement.ExpansionWallRing ring, int side, TownBuildingShadows shadows, float remain, bool simple)
         {
             bool built = ring.GateBuilt(side) && remain >= 0.85f;
             if (!built)
@@ -549,14 +550,15 @@ namespace Orbis.Flat
                 return;
             }
             bool closed = ring.GateClosed(side) && !town.IsWallRingCaptured(ring.Era);
-            if (!anchor.GateDoors || anchor.LastGateClosed != closed)
+            if (!anchor.GateDoors || anchor.LastGateClosed != closed || anchor.LastDoorSimple != simple)
             {
-                var mesh = TownArchitecture.RegionalGateDoors(site.ArchitectureFamily, false, ring.Era, !closed);
+                var mesh = TownArchitecture.ExpansionGateDoors(site.ArchitectureFamily, ring.Era, !closed, simple);
                 if (!anchor.GateDoors) anchor.GateDoors = TownArchitecture.FortModel(anchor.Root, "外城门", mesh);
                 else anchor.GateDoors.GetComponent<MeshFilter>().sharedMesh = mesh;
                 TownArchitecture.SetBuildProgress(anchor.GateDoors, 1f, anchor.Radial);
                 anchor.DoorShadow.Source = null;
                 anchor.LastGateClosed = closed;
+                anchor.LastDoorSimple = simple;
             }
             Show(anchor.GateDoors, true);
             shadows?.Draw(ref anchor.DoorShadow, anchor.GateDoors, anchor.Radial, 1f, 1f);
