@@ -4,7 +4,7 @@ using UnityEngine;
 
 namespace Orbis.Flat
 {
-    internal enum TownStreetDuty { Errand, Market, Porter, Artisan, Neighbour, Farmer }
+    internal enum TownStreetDuty { Errand, Market, Porter, Artisan, Neighbour, Farmer, Play }
     internal enum TownStreetMotion { Idle, Walk, Work }
 
     internal sealed class TownCrowdResident
@@ -30,21 +30,25 @@ namespace Orbis.Flat
         readonly TownStreetDuty duty;
         readonly float start, end, stride, stop, phase, lane, pairedSide;
         internal readonly float PoseOffset;
+        internal readonly int AgeClass;              // 0 adult, 1 child, 2 teen, 3 small child
+        internal readonly TownProfession Profession;
+        // Children dash between doorsteps: the accelerated walk cycle plus a forward lean reads as running.
+        internal bool Running => Motion == TownStreetMotion.Walk && stride > 1.5f;
 
         internal string Trade => duty switch
         {
             TownStreetDuty.Market => "摊商", TownStreetDuty.Porter => "搬运工", TownStreetDuty.Artisan => "工匠",
-            TownStreetDuty.Farmer => "农户", TownStreetDuty.Neighbour => "街坊", _ => "居民"
+            TownStreetDuty.Farmer => "农户", TownStreetDuty.Neighbour => "街坊", TownStreetDuty.Play => "孩童", _ => "居民"
         };
 
         internal string Activity => AtNight ? (Motion == TownStreetMotion.Walk ? "沿夜街赶路" : "在街角等候") : Motion == TownStreetMotion.Walk ? duty switch
         {
             TownStreetDuty.Market => "往返集市", TownStreetDuty.Porter => Carrying ? "提篮沿街送货" : "空手返回取货", TownStreetDuty.Artisan => "前往工坊",
-            TownStreetDuty.Farmer => "沿田边小路行走", TownStreetDuty.Neighbour => "赴街口相会", _ => "沿街办事"
+            TownStreetDuty.Farmer => "沿田边小路行走", TownStreetDuty.Neighbour => "赴街口相会", TownStreetDuty.Play => "在街巷追逐嬉戏", _ => "沿街办事"
         } : duty switch
         {
             TownStreetDuty.Market => "照看摊位", TownStreetDuty.Porter => "搬卸货物", TownStreetDuty.Artisan => "整理工具",
-            TownStreetDuty.Farmer => "查看农具", TownStreetDuty.Neighbour => "与街坊交谈", _ => "在路旁歇脚"
+            TownStreetDuty.Farmer => "查看农具", TownStreetDuty.Neighbour => "与街坊交谈", TownStreetDuty.Play => "蹲在路边玩耍", _ => "在路旁歇脚"
         };
 
         internal TownCrowdResident(TownSite site, int slot, Person record, TownCrowdRoute route, uint seed, bool meeting)
@@ -54,7 +58,9 @@ namespace Orbis.Flat
             Record = record;
             var identity = new TownResidentIdentity(site.Key, record?.Id ?? local);
             Female = record == null ? identity.Female : record.Sex == Sex.Female;
-            localAge = 18 + (int)(seed % 42);
+            // Roughly one street local in five is a child (small children, children and teens).
+            bool youngster = record == null && !meeting && Fraction(seed + 21) < .2f;
+            localAge = youngster ? 4 + (int)(seed % 12) : 18 + (int)(seed % 42);
             if (record == null)
             {
                 var world = site.City?.World;
@@ -78,6 +84,15 @@ namespace Orbis.Flat
                 TownDistrict.Farming => TownStreetDuty.Farmer, TownDistrict.Housing => TownStreetDuty.Errand,
                 TownDistrict.Civic => TownStreetDuty.Errand, _ => (TownStreetDuty)(seed % 4)
             };
+            int ageNow = record != null ? record.Age() : localAge;
+            AgeClass = HanTownVillager.AgeClassFor(ageNow);
+            if (AgeClass != 0 && !meeting)
+            {
+                duty = TownStreetDuty.Play;
+                // Small children toddle, children & teens sprint (1.7–2.4 m/s) between short pauses.
+                stride = AgeClass == 3 ? 1.05f + .25f * Fraction(seed + 4) : 1.7f + .7f * Fraction(seed + 4);
+            }
+            Profession = AgeClass != 0 ? TownProfession.Child : HanTownVillager.ProfessionOf(Trade, (int)(seed >> 3));
             // The ends of a street may be gate leaves or doorsteps. Stop indoors of
             // both gate lines and distribute destinations along the usable street.
             float inset = Mathf.Min(route.Length * .2f, 1.65f);
@@ -91,7 +106,8 @@ namespace Orbis.Flat
             stop = duty switch
             {
                 TownStreetDuty.Neighbour => 6.2f, TownStreetDuty.Market => 8f + 4f * Fraction(seed + 9),
-                TownStreetDuty.Porter => 2.8f, TownStreetDuty.Errand => 1.1f, _ => 3.5f + 2f * Fraction(seed + 9)
+                TownStreetDuty.Porter => 2.8f, TownStreetDuty.Errand => 1.1f, TownStreetDuty.Play => 1.4f + 1.6f * Fraction(seed + 9),
+                _ => 3.5f + 2f * Fraction(seed + 9)
             };
             phase = Fraction(schedule + 7) * (2 * (end - start) / stride + stop + .6f);
         }

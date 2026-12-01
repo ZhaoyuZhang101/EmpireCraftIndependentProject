@@ -93,12 +93,12 @@ namespace Orbis.Flat
             var extents = SettlementGround.PlotHalfExtents(Village);
             if (Mathf.Abs(point.x) > (float)extents.East + .75f || Mathf.Abs(point.y) > (float)extents.North + .75f)
             {
-                if (!Village && UrbanExpansionTier > 0)
+                if (!Village && UrbanExpansionTier > 0 && ExpansionRings.Length >= UrbanExpansionTier)
                 {
-                    var outerLayout = TownFortifications.ForRing(UrbanExpansionTier);
-                    if (Mathf.Abs(point.x) <= outerLayout.HalfEast + .85f && Mathf.Abs(point.y) <= outerLayout.HalfNorth + .85f)
+                    var outerLayout = ExpansionRings[UrbanExpansionTier - 1].Layout;
+                    if (outerLayout.OutlineContains(point, -.85f))
                     {
-                        if (Mathf.Abs(point.x) >= outerLayout.HalfEast - 1.0f || Mathf.Abs(point.y) >= outerLayout.HalfNorth - .95f)
+                        if (!outerLayout.OutlineContains(point, 1.0f))
                             return TownDistrict.Defence;
                         TownDistrict nearestExp = TownDistrict.Housing;
                         float bestD = float.PositiveInfinity;

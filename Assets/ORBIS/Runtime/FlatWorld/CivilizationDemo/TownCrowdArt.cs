@@ -143,8 +143,14 @@ namespace Orbis.Flat
                 var clip = assets.Clips[(int)person.Motion].Playback(1, person.AnimationTime(clock));
                 float sample = clip.x + Mathf.Floor(clip.y * clip.w);
                 batch.Poses[i] = person.BlendPose(sample, clock);
-                batch.Looks[i] = looks[sex, person.Style];
-                if (person.Carrying) batch.Looks[i].w += 2;
+                var look = looks[sex, person.Style];
+                // Occupation garment pigment & props, then pack life stage (child proportions) and running lean.
+                int row = GarmentRow(person.Profession, person.Style);
+                if (row >= 0) look.z = row;
+                float hat = ProfessionHat(person.Profession, look.w);
+                if (person.Carrying && hat < 2f) hat += 2f;
+                look.w = PackLookW(hat, person.AgeClass, person.Running);
+                batch.Looks[i] = look;
                 batch.Matrices[i] = matrix;
                 batch.Ids[i] = (Color)ReadbackColor(slot);
             }

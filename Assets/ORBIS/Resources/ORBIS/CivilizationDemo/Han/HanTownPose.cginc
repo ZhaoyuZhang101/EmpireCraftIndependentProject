@@ -133,10 +133,39 @@ void applyPose(inout HanVertex v, float4 pose)
     float3 n = float3(dot(cross(y.xyz, z.xyz), v.normal),
                       dot(cross(z.xyz, x.xyz), v.normal), dot(cross(x.xyz, y.xyz), v.normal));
     v.normal = n * rsqrt(max(dot(n, n), 1e-12));
+
+    // Body code packed in the tens of _HanLook.w (units keep the hat/basket flags):
+    //   bits 0-1 age class (0 adult, 1 child, 2 teen, 3 small child), bit 2 running lean.
+    float bodyCode = floor(max(0, UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanLook).w) / 10);
+    UNITY_BRANCH if (bodyCode > 0)
+    {
+        float ageClass = fmod(bodyCode, 4);
+        bool running = bodyCode >= 4;
+        UNITY_BRANCH if (ageClass > 0)
+        {
+            // Child proportions: shorter limbs & torso, relatively larger head (head keeps more of its size).
+            float bodyScale = ageClass == 1 ? .64 : (ageClass == 2 ? .84 : .52);
+            float headScale = ageClass == 1 ? .82 : (ageClass == 2 ? .92 : .76);
+            float widthBody = ageClass == 1 ? .70 : (ageClass == 2 ? .86 : .62);
+            const float neck = 1.42;
+            float y0 = v.vertex.y;
+            float headT = smoothstep(neck - .06, neck + .06, y0);
+            v.vertex.y = y0 < neck ? y0 * bodyScale : neck * bodyScale + (y0 - neck) * headScale;
+            v.vertex.xz *= lerp(widthBody, headScale, headT);
+        }
+        if (running)
+        {
+            // Forward lean & slightly crouched stride for a run built on the accelerated walk cycle.
+            float h = max(0, v.vertex.y);
+            v.vertex.z += h * .20;
+            v.vertex.y -= h * .03;
+        }
+    }
 }
 float visiblePart(float pattern, float hat)
 {
     if (pattern < 0) return -1;
+    hat = fmod(max(0, hat), 10); // strip the packed body code
     // The street LOD's delivery basket shares the hand rig and its own visibility bit.
     if (pattern == 19) return hat - 1.5;
     return pattern == 4 ? (hat >= 2 ? hat - 2 : hat) - .5 : 1;

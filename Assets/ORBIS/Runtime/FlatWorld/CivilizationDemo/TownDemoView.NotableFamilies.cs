@@ -58,12 +58,14 @@ namespace Orbis.Flat
                 ComputeFamilyMemberPose(item.Group, item.MemberIndex, notableClock, out pos, out walking, out yawDeg);
 
                 var loc = Site.Offset(pos);
-                float memberScale = item.Member.IsChild ? Site.Scale * 0.72f : Site.Scale * 1.08f;
+                // Children keep the family's 1.08 footing scale: the rig itself reshapes them with child proportions.
+                float memberScale = Site.Scale * 1.08f;
                 if (!Place(item.Actor.transform, nav, loc, memberScale)) continue;
 
                 var north = item.Actor.transform.forward;
                 item.Actor.transform.rotation *= Quaternion.Euler(0f, yawDeg, 0f);
-                item.Actor.SetMotion(running && walking ? 0.65f : 0f, false);
+                // Little ones scamper (run) to keep up with the adults' stroll.
+                item.Actor.SetMotion(running && walking ? (item.Member.IsChild ? 1.45f : 0.65f) : 0f, false);
                 var radial = GeographicUp(loc);
                 item.Actor.SetMapFooting(nav.IsAtlas ? radial : Vector3.zero, nav.IsAtlas ? north : Vector3.zero);
                 shadows.DrawResident(ref item.Shadow, item.Actor, radial);
@@ -87,6 +89,10 @@ namespace Orbis.Flat
                     var actor = HanTownVillager.Create(people, look, Site.Family, Site.Key ^ (gi * 409 + mi * 71));
                     actor.name = $"名望 · {g.HouseholdTitle} · {m.KinshipTitle} {m.Name}";
                     actor.SetGuardRole(TownGuardRole.Civilian);
+                    // Life stage & dress: children get child proportions; heads of household dress as scholars/merchants.
+                    var job = m.IsChild ? TownProfession.Child
+                        : (mi == 0 ? ((gi & 1) == 0 ? TownProfession.Scholar : TownProfession.Merchant) : TownProfession.Commoner);
+                    actor.SetLife(job, m.IsChild ? HanTownVillager.AgeClassFor(m.Age) : 0);
                     notableActors.Add(new NotableMemberActor
                     {
                         Group = g,

@@ -122,6 +122,8 @@ namespace Orbis.Flat
             {
                 Actors[i] = HanTownVillager.Create(people, Town.People[i].Index, Site.Family, Site.Key);
                 Actors[i].gameObject.name = Town.People[i].Name;
+                // Occupation garments, props & work rhythm follow each resident's trade.
+                Actors[i].SetLife(HanTownVillager.ProfessionOf(Town.People[i].Trade, Town.People[i].Index), 0);
             }
         }
 

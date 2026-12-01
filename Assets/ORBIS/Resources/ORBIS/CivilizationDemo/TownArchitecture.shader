@@ -62,6 +62,8 @@ Shader "ORBIS/CivilizationDemo/TownArchitecture"
                 half modelFraction : TEXCOORD4;
                 float3 world : TEXCOORD5;
                 half3 normal : TEXCOORD6;
+                half building : TEXCOORD7;
+                float3 local : TEXCOORD8;
             };
             v2f vert(appdata v)
             {
@@ -77,15 +79,38 @@ Shader "ORBIS/CivilizationDemo/TownArchitecture"
                 FlatModelDiffuseParts(light, dot(n,worldUp), dot(n,worldKey), o.indirect, o.direct);
                 o.reveal = UNITY_ACCESS_INSTANCED_PROP(Town, _BuildProgress) - v.buildHeight.x;
                 o.modelFraction = UNITY_ACCESS_INSTANCED_PROP(Town, _RegionalModelFraction);
+                o.building = UNITY_ACCESS_INSTANCED_PROP(Town, _BuildProgress) < .999 ? 1 : 0;
+                o.local = v.vertex.xyz;
                 TRANSFER_SHADOW(o);
                 return o;
             }
+            float BuildHash(float2 p)
+            {
+                p = frac(p * float2(127.1, 311.7));
+                p += dot(p, p + 19.19);
+                return frac(p.x * p.y);
+            }
             fixed4 frag(v2f i) : SV_Target
             {
-                clip(i.reveal);
+                // Construction: masonry rises course by course with a ragged, freshly laid top edge
+                float jag = i.building > 0 ? (BuildHash(floor(i.local.xz * 3.2)) - .5) * .045 : 0;
+                float edge = i.reveal + jag;
+                clip(edge);
                 if (i.modelFraction < 1) clip(i.modelFraction - TownLodThreshold(i.pos.xy));
                 half3 light = i.indirect + i.direct * SHADOW_ATTENUATION(i) + TownWatchDiffuse(i.world, normalize(i.normal));
-                return half4(i.albedo * light, 1);
+                half3 albedo = i.albedo;
+                if (i.building > 0)
+                {
+                    // Warm fresh-cut timber / damp new mortar band just below the working edge,
+                    // a pale mortar bead on the very top course and faint course lines underneath.
+                    half band = 1 - saturate(edge / .07);
+                    albedo = lerp(albedo, albedo * 1.22 + half3(.07, .045, .02), band * .65);
+                    half bead = 1 - saturate(edge / .012);
+                    albedo = lerp(albedo, half3(.86, .80, .68), bead * .7);
+                    half course = step(.93, frac(i.local.y * 3.0)) * (1 - band) * .10;
+                    albedo *= 1 - course;
+                }
+                return half4(albedo * light, 1);
             }
             ENDCG
         }

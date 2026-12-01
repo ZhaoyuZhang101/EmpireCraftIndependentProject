@@ -92,7 +92,10 @@ namespace Orbis.Flat
         {
             if (properties == null) return;
             ClearWallPose();
-            float speed = Mathf.Clamp01(walking01);
+            // walking01 in (1, 2] requests a run: the walk cycle accelerates and the body leans into the stride.
+            bool run = walking01 > 1.05f && GuardRole == TownGuardRole.Civilian;
+            float speed = run ? 1f + Mathf.Clamp01(walking01 - 1f) : Mathf.Clamp01(walking01);
+            if (run != running) { running = run; ApplyLifeLook(); }
             requestedWork = working;
             Motion next = speed > .04f ? Motion.Walk : working && GuardRole == TownGuardRole.Civilian ? Motion.Work : Motion.Idle;
             if (next == motion && (next != Motion.Walk || Mathf.Approximately(speed, travelSpeed))) return;
@@ -107,7 +110,9 @@ namespace Orbis.Flat
             motion = next;
             travelSpeed = speed;
             clockStart = now;
-            clip = assets.Clips[(int)next].Playback(next == Motion.Walk ? Mathf.Lerp(.25f, 1f, speed) : 1, now + phaseSeconds);
+            float walkRate = speed <= 1f ? Mathf.Lerp(.25f, 1f, speed) : Mathf.Lerp(1.35f, 2.1f, speed - 1f);
+            clip = next == Motion.Work ? WorkPlayback(now + phaseSeconds)
+                : assets.Clips[(int)next].Playback(next == Motion.Walk ? walkRate : 1, now + phaseSeconds);
             if (next == Motion.Walk) clip.w = walkPhase;
             SetPlayback(previous, blend);
         }
@@ -143,6 +148,10 @@ namespace Orbis.Flat
 
             public Vector4 Playback(float rate, float time) =>
                 new Vector4(first, count, rate / duration, Mathf.Repeat(time / duration, 1f));
+
+            public int First => first;
+            public int Count => count;
+            public float Duration => duration;
         }
 
         // All families share a palette texture, material and 3x4 pose atlas. Only

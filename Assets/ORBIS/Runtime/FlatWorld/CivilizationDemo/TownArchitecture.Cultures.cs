@@ -66,6 +66,29 @@ namespace Orbis.Flat
             return styleKeys.TryGetValue(family, out var style) ? style : CultureStyle.Neutral;
         }
 
+        /// <summary>
+        /// Historical urban form of a culture's expansion districts:
+        /// 0 = planned grid (长安/平安京/罗马 castrum — rounded rectilinear, gates on the axes),
+        /// 1 = organic medieval burg (irregular bulging rings that hug dry ground),
+        /// 2 = radial / round city (巴格达圆城, Persian & Mesoamerican ring cities).
+        /// </summary>
+        internal static int UrbanFormOf(string family)
+        {
+            switch (StyleOf(family))
+            {
+                case CultureStyle.Huaxia: case CultureStyle.Japan: case CultureStyle.Manzhou: case CultureStyle.China:
+                case CultureStyle.Shanhai: case CultureStyle.Aosong: case CultureStyle.Emperor: case CultureStyle.Corporate:
+                case CultureStyle.Roma:
+                    return 0;
+                case CultureStyle.Arab: case CultureStyle.Persepolis: case CultureStyle.India: case CultureStyle.Egypt:
+                case CultureStyle.Swahili: case CultureStyle.Bantu: case CultureStyle.Zulu: case CultureStyle.Ojibwe:
+                case CultureStyle.Aztec: case CultureStyle.Xizang: case CultureStyle.Youmu: case CultureStyle.WinterCamp:
+                    return 2;
+                default:
+                    return 1;
+            }
+        }
+
         readonly struct Pigments
         {
             public readonly uint wall, beam, roof, trim, baseStone;

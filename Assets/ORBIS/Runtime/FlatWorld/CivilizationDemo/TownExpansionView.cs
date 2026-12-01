@@ -63,6 +63,7 @@ namespace Orbis.Flat
         Transform root, lotsRoot, wallsRoot;
         readonly List<TownMapRoad> expansionStreets = new List<TownMapRoad>();
         int builtStreetTier;
+        int builtLayoutGeneration = -1;
         LotNode[] lotNodes;
         RingVisual[] ringVisuals;
         Matrix4x4 lastFrame;
@@ -94,6 +95,13 @@ namespace Orbis.Flat
                 return;
             }
             if (builtStreetTier > town.UrbanExpansionTier) ResetVisuals();
+            town.EnsureExpansionSurvey();
+            // Organic ring outlines / parcels were re-fitted to terrain: rebuild every anchor & road from scratch.
+            if (builtLayoutGeneration != town.ExpansionLayoutGeneration)
+            {
+                if (root) ResetVisuals();
+                builtLayoutGeneration = town.ExpansionLayoutGeneration;
+            }
 
             if (!root)
             {
@@ -209,10 +217,15 @@ namespace Orbis.Flat
                 if (detailed && !node.Detailed)
                 {
                     node.Detailed = TownArchitecture.Building(node.Root, lot.Kind, false, site.ArchitectureFamily, lot.HouseVariant);
+                    // Skyline: later-era frontages along the avenues rise an extra storey
+                    if (node.Detailed) node.Detailed.transform.localScale = new Vector3(1f, lot.Storeys, 1f);
                     node.LastProgress = -1f;
                 }
                 if (detailed && underConstruction && !node.Scaffold)
+                {
                     node.Scaffold = TownArchitecture.Scaffold(node.Root, lot.Kind);
+                    if (node.Scaffold) node.Scaffold.transform.localScale = new Vector3(1f, lot.Storeys, 1f);
+                }
 
                 Show(node.Regional, !detailed && blend < 1f);
                 Show(node.Compact, !detailed && blend > 0f);
@@ -227,7 +240,7 @@ namespace Orbis.Flat
                 }
                 if (node.LastScale != regionalScale)
                 {
-                    var sz = Vector3.one * regionalScale;
+                    var sz = new Vector3(regionalScale, regionalScale * lot.Storeys, regionalScale);
                     if (node.Regional) node.Regional.transform.localScale = sz;
                     if (node.Compact) node.Compact.transform.localScale = sz;
                     node.LastScale = regionalScale;

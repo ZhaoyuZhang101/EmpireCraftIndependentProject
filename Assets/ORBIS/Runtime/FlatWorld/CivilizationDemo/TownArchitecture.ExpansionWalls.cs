@@ -51,14 +51,18 @@ namespace Orbis.Flat
         {
             era = Mathf.Clamp(era, 2, 3);
             var style = StyleOf(family);
-            var key = (style, layout.RingIndex, side % 2, index, simple);
+            var section = layout.Sections[side * TownFortifications.SectionsPerSide + index];
+            // Organic rings give every curtain its own chord length: cache by quantised length instead of by side axis.
+            // Organic curtains overlap their neighbours slightly so the bend at each joint stays sealed.
+            float length = layout.IsOrganic && !section.Gate ? section.Length + .34f : section.Length;
+            int lengthKey = layout.IsOrganic ? 1000 + Mathf.RoundToInt(length * 20f) : side % 2;
+            var key = (style, layout.RingIndex, lengthKey, section.Gate ? 2 : index, simple);
             if (expansionWallSections.TryGetValue(key, out var cached) && cached) return cached;
 
-            var section = layout.Sections[side * TownFortifications.SectionsPerSide + index];
             var art = new Form(simple);
             var p = EraWallPalette(style, era);
             if (section.Gate) BuildExpansionGatehouse(art, p, style, era);
-            else BuildExpansionCurtain(art, p, style, section.Length, era, index);
+            else BuildExpansionCurtain(art, p, style, length, era, index);
 
             return expansionWallSections[key] = art.Finish($"{style} era{era} ring{layout.RingIndex} sec{index}{(simple ? " regional" : "")}");
         }
@@ -67,7 +71,9 @@ namespace Orbis.Flat
         {
             era = Mathf.Clamp(era, 2, 3);
             var style = StyleOf(family);
-            var key = (style, layout.RingIndex, side % 2);
+            // Organic layouts are unique per city, so key them by layout identity and the exact side.
+            var key = (style, layout.IsOrganic ? System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(layout) : layout.RingIndex,
+                layout.IsOrganic ? side : side % 2);
             if (expansionWallSides.TryGetValue(key, out var cached) && cached) return cached;
 
             var pieces = new CombineInstance[TownFortifications.SectionsPerSide];
@@ -75,11 +81,14 @@ namespace Orbis.Flat
             for (int j = 0; j < pieces.Length; j++)
             {
                 var sec = layout.Sections[side * pieces.Length + j];
-                float offset = Vector2.Dot(sec.Center - gate.Center, gate.Tangent);
+                var d = sec.Center - gate.Center;
+                // Gate-local frame: +x along the gate tangent, +z inward; organic pieces also turn by their chord yaw.
+                var offset = new Vector3(Vector2.Dot(d, gate.Tangent), 0f, Vector2.Dot(d, gate.Inward));
+                var turn = Quaternion.Euler(0f, sec.Yaw - gate.Yaw, 0f);
                 pieces[j] = new CombineInstance
                 {
                     mesh = FortExpansionSectionMesh(layout, family, side, j, era, simple: true),
-                    transform = Matrix4x4.Translate(Vector3.right * offset)
+                    transform = Matrix4x4.TRS(offset, turn, Vector3.one)
                 };
             }
             var mesh = new Mesh { name = $"{style} era{era} regional side", hideFlags = HideFlags.DontSave };

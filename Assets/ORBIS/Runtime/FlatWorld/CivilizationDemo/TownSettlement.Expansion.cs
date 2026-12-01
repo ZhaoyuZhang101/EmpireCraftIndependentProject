@@ -15,12 +15,15 @@ namespace Orbis.Flat
             public readonly TownBuildingKind Kind;
             public readonly TownDistrict District;
             public readonly string Name;
-            public readonly Vector2 Position;
-            public readonly float YawDeg;
+            public Vector2 Position;            // organic, terrain-adapted placement
+            public float YawDeg;
+            public readonly Vector2 PlanPosition; // canonical square-plan placement used as the morph source
+            public readonly float PlanYawDeg;
             public readonly float Work;
             public readonly int HouseVariant;
             public float Done;
             public bool Dry = true;
+            public float Storeys = 1f;          // vertical skyline scale (taller near avenues & markets in later eras)
 
             public float Progress => Work > 0f ? Mathf.Clamp01(Done / Work) : 1f;
             public bool Completed => Done >= Work - 1e-4f;
@@ -33,8 +36,8 @@ namespace Orbis.Flat
                 Kind = kind;
                 District = district;
                 Name = name;
-                Position = new Vector2(x, z);
-                YawDeg = yawDeg;
+                Position = PlanPosition = new Vector2(x, z);
+                YawDeg = PlanYawDeg = yawDeg;
                 Work = work;
                 HouseVariant = houseVariant;
             }
@@ -44,7 +47,7 @@ namespace Orbis.Flat
         {
             public readonly int RingIndex; // 1 = Era 2 Middle Wall, 2 = Era 3 Grand Outer Wall
             public readonly int Era;       // 2 or 3
-            public readonly TownFortifications Layout;
+            public TownFortifications Layout;
             public readonly float TotalWork;
             public bool Started;
             public float Work;
@@ -146,6 +149,7 @@ namespace Orbis.Flat
             outerDryLotCount = 40;
             UrbanGrowthWork = 0f;
             UrbanExpansionTier = 0;
+            RebuildOrganicExpansion(terrainAware: false);
             UrbanLayoutRevision++;
         }
 
@@ -323,6 +327,9 @@ namespace Orbis.Flat
             if (surveyedExpansionSite == Site && surveyedExpansionTerrain == terrainRev) return;
             surveyedExpansionSite = Site;
             surveyedExpansionTerrain = terrainRev;
+
+            // Re-fit the organic ring outlines, parcels & avenues onto the real terrain before surveying them.
+            RebuildOrganicExpansion(terrainAware: true);
 
             middleDryLotCount = 0;
             outerDryLotCount = 0;

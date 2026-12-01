@@ -84,6 +84,7 @@ namespace Orbis.Flat
         public TownSettlement(string name, Vector2 origin, bool established, bool village = false, int settlementKey = 0)
         {
             Name = name; Origin = origin; Village = village;
+            SettlementSeed = settlementKey;
             RestoreLayout(established, ChoosePlan(settlementKey));
             Restart();
         }
@@ -147,7 +148,8 @@ namespace Orbis.Flat
             return lot.Position + new Vector2(doorX + (i % 6 - 2.5f) * .33f, -apron + i / 6 * secondRow);
         }
 
-        static readonly string[] trades = { "木匠", "泥瓦匠", "农户", "石匠", "脚夫", "学徒" };
+        // The first six keep their historical order (saves & regressions); the rest add specialised town trades.
+        static readonly string[] trades = { "木匠", "泥瓦匠", "农户", "石匠", "脚夫", "学徒", "铁匠", "商贩", "樵夫", "织工", "郎中", "厨子" };
         static readonly string[] legacyVillage = { "陈谷", "阿禾", "木生" };
         static readonly string[] legacyEstablished = { "杜仲", "柳青", "周禾", "蔡石" };
         static readonly string[] legacyNew = { "沈舟", "阿棠", "田丰", "许衡", "林秋", "陶安" };

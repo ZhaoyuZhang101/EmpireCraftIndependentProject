@@ -3,7 +3,7 @@ using UnityEngine;
 namespace Orbis.Flat
 {
     // Metres on the same east/north chart as buildings, beds, workers and the A* grid.
-    internal sealed class TownFortifications
+    internal sealed partial class TownFortifications
     {
         internal const int Sides = 4, SectionsPerSide = 5, SectionCount = Sides * SectionsPerSide;
         internal const float SecondsPerSection = 6f, TotalWork = SectionCount * SecondsPerSection;
@@ -31,7 +31,11 @@ namespace Orbis.Flat
             internal Section(Vector2 center, Vector2 inward, Vector2 tangent, float length, int side, bool gate)
             {
                 Center = center; Inward = inward; Tangent = tangent;
-                Length = length; Side = side; Gate = gate; Yaw = -side * 90f;
+                Length = length; Side = side; Gate = gate;
+                // Identical to -side*90 for the axis-aligned core; follows the chord for organic rings.
+                Yaw = Mathf.Abs(tangent.x) > .9999f || Mathf.Abs(tangent.y) > .9999f
+                    ? -side * 90f
+                    : -Mathf.Atan2(tangent.y, tangent.x) * Mathf.Rad2Deg;
             }
         }
 
@@ -55,9 +59,8 @@ namespace Orbis.Flat
         internal readonly Vector2[] Corners = new Vector2[Sides];
         readonly Barrier[] barriers = new Barrier[SectionCount + 5 * Sides + 2 * (SectionCount - Sides)];
         readonly Vector2 inner, outer;
-        internal readonly float HalfEast, HalfNorth, SouthLane;
-        internal readonly int RingIndex;
-        internal float EnclosedAreaSqM => 4f * HalfEast * HalfNorth;
+        internal readonly float HalfEast, HalfNorth, SouthLane;        internal readonly int RingIndex;
+        internal float EnclosedAreaSqM => Outline != null ? OutlineArea : 4f * HalfEast * HalfNorth;
         internal static TownFortifications For(bool village) => village ? rural : urban;
         internal static TownFortifications ForRing(int ringIndex) => ringIndex switch
         {
@@ -74,7 +77,9 @@ namespace Orbis.Flat
         internal static float RingTotalWork(int ringIndex) => SectionCount * RingSecondsPerSection(ringIndex);
         internal static float RingProgress(float work, int section, int ringIndex) =>
             Mathf.Clamp01(work / RingSecondsPerSection(ringIndex) - section);
-        internal bool IsWithinWall(Vector2 position) => Mathf.Abs(position.x) < inner.x && Mathf.Abs(position.y) < inner.y;
+        internal bool IsWithinWall(Vector2 position) => Outline != null
+            ? OutlineContains(position, PortalHalf + ResidentRadius)
+            : Mathf.Abs(position.x) < inner.x && Mathf.Abs(position.y) < inner.y;
         internal static int GateSection(int side) => side * SectionsPerSide + 2;
         internal static uint DoorBit(int side) => 1u << (SectionCount + side);
         static uint FoldedLeafBit(int side) => 1u << (SectionCount + Sides + side);
@@ -124,7 +129,7 @@ namespace Orbis.Flat
             Corners[1] = new Vector2(east, -north);
             Corners[2] = new Vector2(east, north);
             Corners[3] = new Vector2(-east, north);
-            int barrier = 0;
+            var joints = new Vector2[Sides][];
             for (int side = 0; side < Sides; side++)
             {
                 var inward = side == 0 ? Vector2.up : side == 1 ? Vector2.left : side == 2 ? Vector2.down : Vector2.right;
@@ -136,12 +141,28 @@ namespace Orbis.Flat
                 float gateOffset = village && side == 1 ? -1.35f : village && side == 2 ? -3f : 0;
                 float leftPost = gateOffset - GateHalf, rightPost = gateOffset + GateHalf;
                 float[] joins = { -half, (leftPost - half) * .5f, leftPost, rightPost, (half + rightPost) * .5f, half };
+                joints[side] = new Vector2[joins.Length];
+                for (int k = 0; k < joins.Length; k++) joints[side][k] = center + tangent * joins[k];
+            }
+            BuildSections(joints, curtainDepth);
+        }
+
+        // Sections are chords between consecutive joints walked counter-clockwise; inward is the chord's left normal.
+        void BuildSections(Vector2[][] joints, float curtainDepth)
+        {
+            int barrier = 0;
+            for (int side = 0; side < Sides; side++)
+            {
                 for (int j = 0; j < SectionsPerSide; j++)
                 {
                     int i = side * SectionsPerSide + j;
-                    float length = joins[j + 1] - joins[j];
-                    var section = Sections[i] = new Section(center + tangent * ((joins[j] + joins[j + 1]) * .5f),
-                        inward, tangent, length, side, j == 2);
+                    var a = joints[side][j];
+                    var b = joints[side][j + 1];
+                    var chord = b - a;
+                    float length = chord.magnitude;
+                    var tangent = length > 1e-5f ? chord / length : Vector2.right;
+                    var inward = new Vector2(-tangent.y, tangent.x);
+                    var section = Sections[i] = new Section((a + b) * .5f, inward, tangent, length, side, j == 2);
                     if (section.Gate)
                     {
                         // Open leaves fold back beside the piers, leaving the central channel clear.

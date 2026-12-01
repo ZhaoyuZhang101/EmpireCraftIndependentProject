@@ -115,7 +115,7 @@ namespace Orbis.Flat
                 scrollGo.transform.localPosition = new Vector3(0.02f, -0.16f, -0.10f);
             }
 
-            if (isChild) root.localScale = Vector3.one * 0.68f;
+            if (isChild) actor.SetLife(TownProfession.Child, 1);
 
             return new InteriorScholarRig
             {
