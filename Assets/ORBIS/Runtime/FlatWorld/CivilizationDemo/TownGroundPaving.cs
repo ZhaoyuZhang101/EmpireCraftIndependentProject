@@ -62,7 +62,7 @@ namespace Orbis.Flat
         internal Texture2D For(TownSettlement town)
         {
             int count = town.Completed + (town.Current?.Done > 0 ? 1 : 0);
-            int urbanRev = town.UrbanLayoutRevision;
+            int urbanRev = town.UrbanLayoutRevision * 31 + town.ModernWallClearanceRevision;
             bool modern = town.IsModernMetropolis;
             if (lastLots == town.Lots && count == developed && lastUrbanRevision == urbanRev && lastModern == modern) return texture;
             if (!texture)
@@ -146,7 +146,8 @@ namespace Orbis.Flat
                 for (int i = 0; i < expLots.Length; i++)
                 {
                     var lot = expLots[i];
-                    if (!lot.Dry || lot.Ring > town.UrbanExpansionTier || lot.Done <= 0f) continue;
+                    if (!lot.Dry || lot.Ring > town.UrbanExpansionTier || lot.Done <= 0f
+                        || (modern && town.IsExpansionLotClearedByModern(lot))) continue;
                     var yard = town.ExpansionCourtyard(lot);
                     if (!modern) Yard(yard, Earth, 0.90f, 1.35f);
                     var finish = modern

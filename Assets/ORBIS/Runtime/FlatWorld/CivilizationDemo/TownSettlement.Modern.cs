@@ -30,6 +30,7 @@ namespace Orbis.Flat
         internal readonly System.Collections.Generic.List<Rect> ModernBuildingFootprints = new System.Collections.Generic.List<Rect>();
         internal readonly System.Collections.Generic.List<(Vector2 A, Vector2 B, float HalfWidth)> ModernRoadCorridors =
             new System.Collections.Generic.List<(Vector2, Vector2, float)>();
+        internal float ModernParkwayHalfEast, ModernParkwayHalfNorth;
         internal int ModernWallClearanceRevision;
         int modernStageFrame = -1;
         TownModernStage modernStageCache;
@@ -88,8 +89,8 @@ namespace Orbis.Flat
                 for (int oi = 0; oi < offs.Length; oi++)
                 {
                     Vector2 p = basePt + sec.Inward * offs[oi];
-                    if (PointHitsModernBuilding(p, 1.9f)) return true;
-                    if (PointHitsModernRoad(p, sec.Tangent, sec.Gate, 1.05f)) return true;
+                    if (PointHitsModernBuilding(p, 2.35f)) return true;
+                    if (PointHitsModernRoad(p, sec.Tangent, sec.Gate, 1.85f)) return true;
                 }
             }
             return false;
@@ -131,6 +132,109 @@ namespace Orbis.Flat
                         count++;
             }
             return count;
+        }
+
+        /// <summary>
+        /// True for curved outer expansion ring-boulevard segments that sit immediately outside the heritage moat
+        /// and are superseded by the modern Ring-Wall Parkway (eliminates duplicate parallel roads & moat-bridge traffic collisions).
+        /// </summary>
+        internal bool IsOuterExpansionStreetSuperseded(TownStreet st)
+        {
+            if (!IsModernMetropolis || outerRingStreets == null || st.Use == TownDistrict.MainStreet) return false;
+            for (int i = 0; i < outerRingStreets.Length; i++)
+                if (ReferenceEquals(outerRingStreets[i].Points, st.Points)) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// True when an outer-expansion radial MainStreet belongs to outerRingStreets (trimmed cleanly to the
+        /// standing gate bridge exit in Modern Metropolis mode so a smooth flared boulevard joins it to the Ring-Wall Parkway).
+        /// </summary>
+        internal bool TryGetOuterRadialGateSide(TownStreet st, out int side)
+        {
+            side = -1;
+            if (!IsModernMetropolis || outerRingStreets == null || st.Use != TownDistrict.MainStreet || st.Points == null || st.Points.Length < 2)
+                return false;
+            bool inOuter = false;
+            for (int i = 0; i < outerRingStreets.Length; i++)
+                if (ReferenceEquals(outerRingStreets[i].Points, st.Points)) { inOuter = true; break; }
+            if (!inOuter) return false;
+            var dir = st.Points[st.Points.Length - 1] - st.Points[0];
+            if (Mathf.Abs(dir.y) >= Mathf.Abs(dir.x))
+                side = dir.y < 0f ? 0 : 2; // 0 = South, 2 = North
+            else
+                side = dir.x > 0f ? 1 : 3; // 1 = East, 3 = West
+            return true;
+        }
+
+        /// <summary>
+        /// True when an expansion lot clips a modern boulevard/superblock or sits stranded inside the narrow
+        /// Heritage Moat Greenbelt between the standing ancient moat and the modern Ring-Wall Parkway.
+        /// </summary>
+        internal bool IsExpansionLotClearedByModern(ExpansionLot lot)
+        {
+            if (!IsModernMetropolis) return false;
+            if (PointHitsModernRoad(lot.Position, Vector2.right, isGate: false, margin: 2.3f)) return true;
+            if (PointHitsModernBuilding(lot.Position, margin: 1.6f)) return true;
+            if (lot.Ring >= 2)
+            {
+                // Keep a clean Heritage Moat Greenbelt between the standing middle-wall moat and the modern Ring-Wall Parkway
+                if (ModernParkwayHalfEast > 10f && ModernParkwayHalfNorth > 10f)
+                {
+                    if (Mathf.Abs(Mathf.Abs(lot.Position.x) - ModernParkwayHalfEast) < 5.6f
+                        && Mathf.Abs(lot.Position.y) <= ModernParkwayHalfNorth + 4f) return true;
+                    if (Mathf.Abs(Mathf.Abs(lot.Position.y) - ModernParkwayHalfNorth) < 5.6f
+                        && Mathf.Abs(lot.Position.x) <= ModernParkwayHalfEast + 4f) return true;
+                }
+                if (ExpansionRings != null && ExpansionRings.Length >= 1 && !MiddleWallCleared && ExpansionRings[0].Started)
+                {
+                    float th = Mathf.Atan2(lot.Position.y, lot.Position.x);
+                    float r1 = ExpansionRings[0].Layout.RadiusAt(th);
+                    if (lot.Position.magnitude - r1 < 7.2f) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Resolves the exact standing outermost heritage gate center & outer moat-bridge exit point on a cardinal side
+        /// (0 = South, 1 = East, 2 = North, 3 = West) so old-town bridge roads seamlessly meet the flared modern approach.
+        /// </summary>
+        internal void GetStandingGateBridge(int side, float ringE, float ringN, out Vector2 gateCenter, out Vector2 bridgeExit, out Vector2 outward)
+        {
+            outward = side switch { 0 => Vector2.down, 1 => Vector2.right, 2 => Vector2.up, _ => Vector2.left };
+            int gSecIdx = TownFortifications.GateSection(side);
+            TownFortifications.Section chosen = TownFortifications.ForRing(0).Sections[gSecIdx];
+            float bridgeLen = 3.2f;
+            if (UrbanExpansionTier >= 1 && ExpansionRings != null)
+            {
+                // Prefer outermost non-clipped, non-cleared standing gate section
+                for (int r = Mathf.Min(UrbanExpansionTier, ExpansionRings.Length) - 1; r >= 0; r--)
+                {
+                    var ring = ExpansionRings[r];
+                    if (ring == null || !ring.Started || ring.Work <= 0f) continue;
+                    if (ring.RingIndex == 1 && MiddleWallCleared) continue;
+                    var sec = ring.Layout.Sections[gSecIdx];
+                    if (!ring.SectionDry(gSecIdx) || WallSectionClipsModern(sec)) continue;
+                    chosen = sec;
+                    bridgeLen = 4.1f;
+                    break;
+                }
+            }
+            gateCenter = chosen.Center;
+            Vector2 outDir = (-chosen.Inward).sqrMagnitude > 1e-4f ? (-chosen.Inward).normalized : outward;
+            bridgeExit = gateCenter + outDir * bridgeLen;
+            // Clamp cleanly inside the Ring-Wall Parkway so the flared approach always spans outward into the junction
+            if (side == 0 || side == 2)
+            {
+                float maxY = Mathf.Max(6f, ringN - 3.6f);
+                bridgeExit.y = side == 0 ? Mathf.Max(-maxY, bridgeExit.y) : Mathf.Min(maxY, bridgeExit.y);
+            }
+            else
+            {
+                float maxX = Mathf.Max(6f, ringE - 3.6f);
+                bridgeExit.x = side == 3 ? Mathf.Max(-maxX, bridgeExit.x) : Mathf.Min(maxX, bridgeExit.x);
+            }
         }
 
         /// <summary>

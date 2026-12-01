@@ -67,6 +67,7 @@ namespace Orbis.Flat
         readonly List<TownMapRoad> expansionStreets = new List<TownMapRoad>();
         int builtStreetTier;
         int builtLayoutGeneration = -1;
+        int builtClearanceRev = -1;
         bool builtModern;
         LotNode[] lotNodes;
         LotNode[] reclaimedNodes;
@@ -167,16 +168,41 @@ namespace Orbis.Flat
 
         void SyncStreets(FlatScrollNavigator nav)
         {
+            if (builtModern && builtClearanceRev != town.ModernWallClearanceRevision)
+            {
+                foreach (var r in expansionStreets) r.Dispose();
+                expansionStreets.Clear();
+                builtStreetTier = 0;
+                builtClearanceRev = town.ModernWallClearanceRevision;
+            }
             var all = town.ActiveCrowdStreets();
             int coreCount = town.Streets.Length;
             int targetCount = Math.Max(0, all.Length - coreCount);
-            if (builtStreetTier < town.UrbanExpansionTier || expansionStreets.Count < targetCount)
+            if (builtStreetTier < town.UrbanExpansionTier || (!builtModern && expansionStreets.Count < targetCount))
             {
-                for (int i = expansionStreets.Count; i < targetCount; i++)
+                foreach (var r in expansionStreets) r.Dispose();
+                expansionStreets.Clear();
+                float ringE = town.ModernParkwayHalfEast > 10f ? town.ModernParkwayHalfEast : 46f;
+                float ringN = town.ModernParkwayHalfNorth > 10f ? town.ModernParkwayHalfNorth : 36f;
+                for (int i = 0; i < targetCount; i++)
                 {
                     var s = all[coreCount + i];
-                    var road = new TownMapRoad(root, world, Array.ConvertAll(s.Points, site.Offset),
-                        angle, s.HalfWidth * tilesPerMetre * (builtModern ? 1.65f : 1f));
+                    if (builtModern && town.IsOuterExpansionStreetSuperseded(s)) continue;
+                    Vector2[] pts = s.Points;
+                    float hwMetres = s.HalfWidth * (builtModern ? 1.65f : 1f);
+                    if (builtModern && town.TryGetOuterRadialGateSide(s, out int gateSide))
+                    {
+                        // Clean straight gatehouse + moat-bridge crossing stopping right at the bridge exit
+                        // (so the smooth flared modern approach meets it seamlessly with zero step or bridge clipping!)
+                        town.GetStandingGateBridge(gateSide, ringE, ringN, out var gateCenter, out var bridgeExit, out var outward);
+                        Vector2 startPt = Vector2.Distance(s.Points[0], gateCenter) > 2.2f
+                            ? s.Points[0]
+                            : gateCenter - outward * 1.6f;
+                        pts = new[] { startPt, gateCenter, bridgeExit };
+                        hwMetres = 1.38f; // Fits cleanly inside the 1.44m gate portal & red bridge railings
+                    }
+                    var road = new TownMapRoad(root, world, Array.ConvertAll(pts, site.Offset),
+                        angle, hwMetres * tilesPerMetre);
                     road.SetDistrict(s.Use);
                     var style = !builtModern
                         ? TownMapRoad.SurfaceStyle.Historic
@@ -203,7 +229,8 @@ namespace Orbis.Flat
             {
                 var lot = lots[i];
                 var node = lotNodes[i];
-                bool visible = lot.Dry && lot.Ring <= town.UrbanExpansionTier && lot.Done > 0f;
+                bool visible = lot.Dry && lot.Ring <= town.UrbanExpansionTier && lot.Done > 0f
+                    && (!builtModern || !town.IsExpansionLotClearedByModern(lot));
                 if (!visible)
                 {
                     if (node != null && node.Root.gameObject.activeSelf) node.Root.gameObject.SetActive(false);
@@ -642,6 +669,7 @@ namespace Orbis.Flat
             foreach (var r in expansionStreets) r.Dispose();
             expansionStreets.Clear();
             builtStreetTier = 0;
+            builtClearanceRev = -1;
             farmsteads?.ResetVisuals();
             if (root)
             {

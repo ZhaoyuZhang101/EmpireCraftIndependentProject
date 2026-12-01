@@ -817,17 +817,44 @@ namespace Orbis.Flat
         internal TownStreet[] ActiveCrowdStreets()
         {
             if (Village || UrbanExpansionTier == 0) return Streets;
-            if (cachedCrowdStreets != null && cachedCrowdStreetsRev == UrbanLayoutRevision)
+            int cacheKey = UrbanLayoutRevision * 67 + (IsModernMetropolis ? 1 : 0) + ModernWallClearanceRevision * 17;
+            if (cachedCrowdStreets != null && cachedCrowdStreetsRev == cacheKey)
                 return cachedCrowdStreets;
 
             var list = new List<TownStreet>(Streets.Length + 24);
             list.AddRange(Streets);
             if (UrbanExpansionTier >= 1 && middleRingStreets != null) list.AddRange(middleRingStreets);
-            if (UrbanExpansionTier >= 2 && outerRingStreets != null) list.AddRange(outerRingStreets);
+            if (UrbanExpansionTier >= 2 && outerRingStreets != null)
+            {
+                if (!IsModernMetropolis)
+                {
+                    list.AddRange(outerRingStreets);
+                }
+                else
+                {
+                    // In Modern Metropolis mode, the wide orthogonal Ring-Wall Parkway supersedes the curved moat-hugging
+                    // outer ring boulevard; keep only clean straight cardinal gate-bridge crossings up to each bridge exit!
+                    float ringE = ModernParkwayHalfEast > 10f ? ModernParkwayHalfEast : 46f;
+                    float ringN = ModernParkwayHalfNorth > 10f ? ModernParkwayHalfNorth : 36f;
+                    for (int i = 0; i < outerRingStreets.Length; i++)
+                    {
+                        var s = outerRingStreets[i];
+                        if (s.Use != TownDistrict.MainStreet || s.Points == null || s.Points.Length < 2) continue;
+                        if (TryGetOuterRadialGateSide(s, out int gateSide))
+                        {
+                            GetStandingGateBridge(gateSide, ringE, ringN, out var gateCenter, out var bridgeExit, out var outward);
+                            Vector2 startPt = Vector2.Distance(s.Points[0], gateCenter) > 2.2f
+                                ? s.Points[0]
+                                : gateCenter - outward * 1.6f;
+                            list.Add(new TownStreet(s.Use, .835f, startPt, gateCenter, bridgeExit));
+                        }
+                    }
+                }
+            }
             if (InnerWallCleared && reclaimedInnerStreets != null) list.AddRange(reclaimedInnerStreets);
             if (MiddleWallCleared && reclaimedMiddleStreets != null) list.AddRange(reclaimedMiddleStreets);
             cachedCrowdStreets = list.ToArray();
-            cachedCrowdStreetsRev = UrbanLayoutRevision;
+            cachedCrowdStreetsRev = cacheKey;
             return cachedCrowdStreets;
         }
 

@@ -318,9 +318,13 @@ namespace Orbis.Flat
             return new Lane { Points = pts, Cum = cum, Length = cum[cum.Length - 1], HalfWidth = halfWidth, Loop = loop, CheckDry = checkDry, MultiLane = multiLane, Express = express };
         }
 
-        void AddRoad(Vector2[] pts, float halfWidthMetres, TownMapRoad.SurfaceStyle style, int queueOffset = 0)
+        void AddRoad(Vector2[] pts, float halfWidthMetres, TownMapRoad.SurfaceStyle style, int queueOffset = 0,
+            float? startHalfWidthMetres = null, float? endHalfWidthMetres = null)
         {
-            var road = new TownMapRoad(roadsRoot, world, Array.ConvertAll(pts, site.Offset), angle, halfWidthMetres * tilesPerMetre);
+            var road = new TownMapRoad(roadsRoot, world, Array.ConvertAll(pts, site.Offset), angle,
+                halfWidthMetres * tilesPerMetre,
+                startHalfWidthMetres.HasValue ? startHalfWidthMetres.Value * tilesPerMetre : (float?)null,
+                endHalfWidthMetres.HasValue ? endHalfWidthMetres.Value * tilesPerMetre : (float?)null);
             road.SetDistrict(TownDistrict.MainStreet);
             road.SetSurfaceStyle(style);
             if (queueOffset != 0) road.SetRenderQueueOffset(queueOffset);
@@ -488,7 +492,7 @@ namespace Orbis.Flat
                 return;
             }
 
-            // 1) Inner widened historic streets (for downtown car & bus flow, strictly inside asphalt carriageway |x| <= 0.56)
+            // 1) Inner widened historic streets (outer moat-hugging ring loops are already superseded in ActiveCrowdStreets!)
             var streets = town.ActiveCrowdStreets();
             var innerSegs = new List<(Vector2 a, Vector2 b, float hw)>(32);
             for (int i = 0; i < streets.Length; i++)
@@ -496,10 +500,17 @@ namespace Orbis.Flat
                 var st = streets[i];
                 if (st.Use == TownDistrict.CropSoil || st.Use == TownDistrict.Defence || st.Use == TownDistrict.Farming ||
                     st.Use == TownDistrict.Outside || st.Points.Length < 2) continue;
+                if (town.IsOuterExpansionStreetSuperseded(st)) continue;
                 float modernMul = i < town.Streets.Length ? 2.00f : 1.65f;
                 float hw = st.HalfWidth * modernMul;
-                var lane = MakeLane(st.Points, hw, false);
-                if (lane != null) streetLanes.Add(lane);
+                // Skip outer gate-bridge segments here so cars drive on the continuous through-gate lane (zero U-turns on the bridge!)
+                bool isOuterBridgeSeg = i >= town.Streets.Length && st.Use == TownDistrict.MainStreet
+                    && st.Points[st.Points.Length - 1].magnitude > 24.5f;
+                if (!isOuterBridgeSeg)
+                {
+                    var lane = MakeLane(st.Points, hw, false);
+                    if (lane != null) streetLanes.Add(lane);
+                }
                 for (int k = 1; k < st.Points.Length; k++)
                     innerSegs.Add((st.Points[k - 1], st.Points[k], hw));
             }
@@ -559,6 +570,8 @@ namespace Orbis.Flat
             oldTownApronRev = -1;
             float ringE = wallE + 4.5f;
             float ringN = wallN + 4.5f;
+            town.ModernParkwayHalfEast = ringE;
+            town.ModernParkwayHalfNorth = ringN;
             const float d1 = 20.5f, d2 = 21.5f, d3 = 22.0f, dOuter = 23.0f;
             float r1E = ringE + d1, r2E = r1E + d2, r3E = r2E + d3;
             float r1N = ringN + d1, r2N = r1N + d2, r3N = r2N + d3;
@@ -797,10 +810,10 @@ namespace Orbis.Flat
                 if (lane == null) return;
                 if (kind == 3 && lane.Length >= 18f && railLanes.Count < 4)
                 {
-                    // Trim LightRail cleanly OUTSIDE the Ring-Wall Parkway so tram tracks NEVER poke into ancient gatehouses!
+                    // Trim LightRail cleanly OUTSIDE the Ring-Wall Parkway crosswalk so tram tracks NEVER poke into zebra stripes or gatehouses!
                     Vector2 ra = a, rb = b;
                     bool horizontal = Mathf.Abs(dir.x) > Mathf.Abs(dir.y);
-                    float wallLimit = horizontal ? ringE + 2.6f : ringN + 2.6f;
+                    float wallLimit = horizontal ? ringE + 3.45f : ringN + 3.45f;
                     if (horizontal)
                     {
                         if (Mathf.Abs(ra.x) < wallLimit) ra.x = Mathf.Sign(rb.x) * wallLimit;
@@ -893,17 +906,44 @@ namespace Orbis.Flat
                 });
             }
 
-            // Clean connectors from the 4 preserved ancient gates out to the Ring-Wall Parkway
-            // (No circular ring road — clean orthogonal Google-Earth street grid only!)
-            var gateConnectors = new[]
+            // Smooth S-curve flared Gate Approach Boulevards linking each standing ancient moat bridge (hw = 1.38m)
+            // cleanly across the Heritage Moat Greenbelt into the Ring-Wall Parkway cardinal intersection (hw = 3.20m)
+            // with ZERO abrupt staircase width jump and ZERO overlapping moat-side roads!
+            for (int side = 0; side < TownFortifications.Sides; side++)
             {
-                (new Vector2(0f, wallN - 1f), new Vector2(0f, ringN)),
-                (new Vector2(0f, -wallN + 1f), new Vector2(0f, -ringN)),
-                (new Vector2(wallE - 1f, 0f), new Vector2(ringE, 0f)),
-                (new Vector2(-wallE + 1f, 0f), new Vector2(-ringE, 0f))
-            };
-            foreach (var (ga, gb) in gateConnectors)
-                if (IsDry(gb)) AddRoad(new[] { ga, gb }, 2.95f, TownMapRoad.SurfaceStyle.CityAsphalt);
+                var parkwayPt = side switch
+                {
+                    0 => new Vector2(0f, -ringN),
+                    1 => new Vector2(ringE, 0f),
+                    2 => new Vector2(0f, ringN),
+                    _ => new Vector2(-ringE, 0f)
+                };
+                if (!IsDry(parkwayPt)) continue;
+                town.GetStandingGateBridge(side, ringE, ringN, out var gateCenter, out var bridgeExit, out var outward);
+                // Overlap 0.35m seamlessly onto the bridge road tip so there is never a hairline seam
+                Vector2 approachStart = bridgeExit - outward * .35f;
+                const int segs = 6;
+                var approachPts = new Vector2[segs + 1];
+                for (int k = 0; k <= segs; k++)
+                    approachPts[k] = Vector2.Lerp(approachStart, parkwayPt, k / (float)segs);
+                // Match the exact width of the cardinal avenue meeting the Ring-Wall Parkway intersection (4.10m Light-Rail
+                // boulevard when active, 2.95m primary arterial otherwise) so sidewalks sweep 100% flush into the crosswalk!
+                byte outerArm = side switch
+                {
+                    0 => vEdge[innerX0 + 2, innerZ0 - 1],
+                    1 => hEdge[innerX1, innerZ0 + 2],
+                    2 => vEdge[innerX0 + 2, innerZ1],
+                    _ => hEdge[innerX0 - 1, innerZ0 + 2]
+                };
+                float endHw = outerArm > 0 ? EdgeHalfWidth(outerArm) : 2.95f;
+                float midHw = (1.38f + endHw) * .5f;
+                AddRoad(approachPts, midHw, TownMapRoad.SurfaceStyle.CityAsphalt, queueOffset: 0,
+                    startHalfWidthMetres: 1.38f, endHalfWidthMetres: endHw);
+                // Continuous straight traffic lane running smoothly through the ancient gate, across the bridge & onto the parkway
+                Vector2 innerStart = gateCenter - outward * 4.5f;
+                var gateLane = MakeLane(new[] { innerStart, gateCenter, bridgeExit, parkwayPt }, 1.38f, false, checkDry: true);
+                if (gateLane != null) streetLanes.Add(gateLane);
+            }
 
             // 6) Assign 100-Metropolis Functional Zoning:
             //    - Concentrated CBD cluster (~14–16% of core cells in ONE coherent skyline sector beside the historic walls)

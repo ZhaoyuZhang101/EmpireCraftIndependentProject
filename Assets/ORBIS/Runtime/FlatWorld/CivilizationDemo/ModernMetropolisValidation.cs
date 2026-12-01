@@ -262,6 +262,16 @@ namespace Orbis.Flat
                         Check(town.IsNight && town.ClosedGateMask == 0 && !town.CurfewActive,
                             $"Night in the metropolis keeps every heritage gate open (night={town.IsNight}, closedMask={town.ClosedGateMask}, curfew={town.CurfewActive})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "05_modern_night.png"));
+                        // Close-up verification of the exact South-Gate Old-Town -> Moat Bridge -> Flared Approach -> New-Town Parkway transition!
+                        nav.BeginTownView(targetSite.Offset(new Vector2(0f, -31.5f)), 1480f, app.CalendarDay);
+                        stage = 36; waitFrames = 14;
+                        break;
+                    }
+
+                    case 36:
+                    {
+                        if (--waitFrames > 0) return;
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "12_old_to_new_gate_transition.png"));
 
                         // Intercity railway (city-to-city ONLY) & expressways (both city-to-city & city-to-village).
                         SetLocalTime(app, targetSite.Location, 5.0, .46);
