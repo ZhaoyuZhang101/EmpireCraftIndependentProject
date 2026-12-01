@@ -199,6 +199,9 @@ namespace Orbis.Flat
                             $"Real tech unlock turns the city into a Modern Metropolis (stage={town.ModernStage}, presentation={detail.IsModernPresentation})");
                         Check(detail.ModernParcelCount >= 100 && detail.ModernSprawlCount >= 40 && town.InternalAreaSqM >= 14000f,
                             $"Sprawling modern metropolis built beyond the ancient walls (totalModern={detail.ModernParcelCount}, outerSprawl={detail.ModernSprawlCount}, area={town.InternalAreaSqM:0}m²)");
+                        int outerSuburbs = RuralSettlementSystem.InCity(targetCity).Count(r => r != null && !r.fort && !r.cleared && r.ruined_at < 0d);
+                        Check(town.AnnexedVillageNames.Count >= 1 && outerSuburbs >= 2,
+                            $"Metropolis annexed inner village(s) [{string.Join(",", town.AnnexedVillageNames)}] into urban grid and spawned {outerSuburbs} outer suburban villages");
                         Check(detail.ModernVehicleCount >= 20 && detail.ModernTramCount >= 1 && detail.HasRingExpressway,
                             $"Urban transit live: vehicles={detail.ModernVehicleCount}, trams={detail.ModernTramCount}, ringExpressway={detail.HasRingExpressway}");
                         Check(detail.ModernDressedResidentCount >= 3,
@@ -284,8 +287,9 @@ namespace Orbis.Flat
                                     railLink.Road.SetBuildProgress(1f);
                                 }
                             }
-                            // Frame the metropolis, its village expressway (no rail!) and the southward city-to-city railway + station + expressway.
-                            nav.FocusTownView(targetSite.Offset(new Vector2(-38f, -65f)), 95f, app.CalendarDay);
+                            // Frame the expanded metropolis (now engulfing the annexed inner village), its newly emerged outer
+                            // suburban villages connected by expressways, and the southward city-to-city railway + expressway.
+                            nav.FocusTownView(targetSite.Offset(new Vector2(-45f, -55f)), 74f, app.CalendarDay);
                         }
                         stage = 4; waitFrames = 30;
                         break;
@@ -300,8 +304,31 @@ namespace Orbis.Flat
                             && railLink.Road.Style == TownMapRoad.SurfaceStyle.CityAsphalt,
                             $"City-to-city corridor ({railLink?.A.Name}↔{railLink?.B.Name}) runs Double-Track Railway + Train + Expressway (links={roads?.Links.Count}, rails={roads?.RailwayCount}, highways={roads?.HighwayCount}, trains={roads?.ActiveTrainCount})");
                         if (villageLink != null)
+                        {
                             Check(roads.HasHighway(villageLink) && !roads.HasRailway(villageLink),
                                 $"City-to-village corridor ({villageLink.A.Name}↔{villageLink.B.Name}) uses Expressway ONLY with NO railway (highway={roads.HasHighway(villageLink)}, railway={roads.HasRailway(villageLink)})");
+                            // Verify real urban-to-suburb population migration along the city-to-village link
+                            var vSite = villageLink.A.Village ? villageLink.A : villageLink.B;
+                            var cSite = villageLink.A.Village ? villageLink.B : villageLink.A;
+                            int popBeforeCity = cSite.City.PopulationCount();
+                            int popBeforeVillage = vSite.Population;
+                            // Clear temporary village surplus so suburban migration triggers deterministically on the first poll
+                            var vStock = FlatHarvestResources.Of(core.Map).CityStock(OverlandEconomyDirector.StockIdForSite(vSite.Key, true));
+                            if (vStock != null) { vStock.Grain = 9; vStock.Wood = 5; vStock.Fruit = 0; vStock.Meat = 0; vStock.Pelts = 0; }
+                            var mig = OverlandEconomyDirector.TryCreateDemandDispatch(
+                                core,
+                                villageLink.A.Key, villageLink.A.Village, villageLink.A.Name, villageLink.A.City?.Id ?? -1, villageLink.A.Realm, villageLink.A.Family,
+                                villageLink.B.Key, villageLink.B.Village, villageLink.B.Name, villageLink.B.City?.Id ?? -1, villageLink.B.Realm, villageLink.B.Family,
+                                16f);
+                            if (mig != null)
+                                for (int s = 0; s < 120 && !mig.IsFinished; s++)
+                                    OverlandEconomyDirector.TickDispatch(core, mig, 0.25f, 1.0f);
+                            int popAfterCity = cSite.City.PopulationCount();
+                            int popAfterVillage = vSite.Population;
+                            int totalOutMig = OverlandEconomyDirector.GetCitySuburbanOutMigrants(core, cSite.City.Id);
+                            Check(mig != null && mig.Kind == OverlandDispatchKind.SuburbanMigration && popAfterCity < popBeforeCity && popAfterVillage > popBeforeVillage && totalOutMig > 0,
+                                $"Urban-to-suburb population migration settled ({cSite.Name} {popBeforeCity}->{popAfterCity}, {vSite.Name} {popBeforeVillage}->{popAfterVillage}, migrated={mig?.MigrantsCount}, totalOut={totalOutMig})");
+                        }
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "06_regional_railway_expressway.png"));
                         lines.Add("RAIL " + roads?.DescribeRail(railLink));
                         if (roads != null && roads.TryGetTrainLocation(out var trainLoc))

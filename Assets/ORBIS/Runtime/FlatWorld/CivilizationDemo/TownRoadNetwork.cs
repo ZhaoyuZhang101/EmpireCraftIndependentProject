@@ -93,8 +93,8 @@ namespace Orbis.Flat
         public void Discover(TownSite anchor, List<TownSite> sites)
         {
             if (anchor == null || !tried.Add(anchor.Key)) return;
-            // Cities can connect to up to 3 neighbors (e.g. surrounding villages by highway AND neighboring cities by rail+highway).
-            int maxLinksForSite = anchor.Village ? 1 : 3;
+            // Cities can connect to up to 5 neighbors (intercity rail+highway to fellow cities + highways to surrounding suburban villages).
+            int maxLinksForSite = anchor.Village ? 1 : 5;
             if (LinkCountFor(anchor.Key) >= maxLinksForSite) return;
 
             candidates.Clear();
@@ -104,15 +104,15 @@ namespace Orbis.Flat
                 if (Separation(anchor.Location, site.Location) < angle * 22) candidates.Add(site);
             }
             candidates.Sort((a, b) => Separation(anchor.Location, a.Location).CompareTo(Separation(anchor.Location, b.Location)));
-            // Ensure a city always prioritizes connecting at least one fellow city for intercity railways & trunk expressways.
+            // Always prioritize connecting at least one fellow city first for intercity railways & trunk expressways.
             if (!anchor.Village)
             {
                 int firstCity = candidates.FindIndex(c => !c.Village);
-                if (firstCity > 1)
+                if (firstCity > 0)
                 {
                     var city = candidates[firstCity];
                     candidates.RemoveAt(firstCity);
-                    candidates.Insert(1, city);
+                    candidates.Insert(0, city);
                 }
             }
             try
@@ -145,7 +145,7 @@ namespace Orbis.Flat
                     if (!project.Completed) SpawnRoadWorkers(link);
                     links.Add(link);
                     created++;
-                    if (links.Count > 16)
+                    if (links.Count > 28)
                     {
                         tried.Remove(links[0].A.Key); tried.Remove(links[0].B.Key);
                         RemoveModern(links[0]); Remove(links[0]); links.RemoveAt(0);

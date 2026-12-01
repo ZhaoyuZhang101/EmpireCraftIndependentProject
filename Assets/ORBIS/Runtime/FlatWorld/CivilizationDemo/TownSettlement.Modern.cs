@@ -17,6 +17,8 @@ namespace Orbis.Flat
         internal int ModernStageOverride = -1;
         // Neighbouring settlements (in local east/north metres) used to shape the modern outer metropolis around adjacent towns.
         internal Vector2[] NeighborOffsetsMetres = System.Array.Empty<Vector2>();
+        internal int NeighborRevision;
+        internal readonly System.Collections.Generic.List<string> AnnexedVillageNames = new System.Collections.Generic.List<string>();
         internal float ModernSprawlAreaSqM;
         internal int ModernSprawlBuildingCount;
         int modernStageFrame = -1;
@@ -30,8 +32,8 @@ namespace Orbis.Flat
         internal float ModernOuterRadiusAt(float thetaRad)
         {
             if (Village) return 14f;
-            float innerFloor = UrbanExpansionTier >= 2 ? 58f : UrbanExpansionTier == 1 ? 46f : 36f;
-            float baseOuter = UrbanExpansionTier >= 2 ? 108f : UrbanExpansionTier == 1 ? 86f : 68f;
+            float innerFloor = UrbanExpansionTier >= 2 ? 62f : UrbanExpansionTier == 1 ? 48f : 36f;
+            float baseOuter = UrbanExpansionTier >= 2 ? 130f : UrbanExpansionTier == 1 ? 94f : 72f;
             float r = baseOuter;
             var dir = new Vector2(Mathf.Cos(thetaRad), Mathf.Sin(thetaRad));
             var neighbors = NeighborOffsetsMetres;

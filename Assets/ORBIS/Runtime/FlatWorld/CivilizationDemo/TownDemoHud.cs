@@ -506,10 +506,21 @@ namespace Orbis.Flat
                 int reclaimedDone = town.CountCompletedReclaimedLots();
                 if (reclaimedDone > 0) summary += $"  |  旧垣新筑 {reclaimedDone} 座";
                 int activeFarms = town.ActiveFarmsteadCount;
-                if (activeFarms > 0) summary += $"  |  城郊农庄 {activeFarms} 处";
+                if (activeFarms > 0 && !town.IsModernMetropolis) summary += $"  |  城郊农庄 {activeFarms} 处";
                 if (town.IsModernMetropolis && view != null)
                     summary += $"  |  现代都市 · 新区 {view.ModernSprawlCount} 座 · 车流 {view.ModernVehicleCount} 辆 · 轻轨 {view.ModernTramCount} 列" +
                                (view.HasRingExpressway ? " · 外环高速" : "");
+                if (town.AnnexedVillageNames.Count > 0)
+                    summary += $"  |  已并入原村：{string.Join("·", town.AnnexedVillageNames)}";
+                if (town.Site?.City != null)
+                {
+                    int subCount = 0;
+                    foreach (var r in RuralSettlementSystem.InCity(town.Site.City))
+                        if (r != null && !r.fort && !r.cleared && r.ruined_at < 0d) subCount++;
+                    int outMig = OverlandEconomyDirector.GetCitySuburbanOutMigrants(town.Site.City.World, town.Site.City.Id);
+                    if (subCount > 0)
+                        summary += outMig > 0 ? $"  |  郊区卫星村镇 {subCount} 处（外迁 {outMig} 人）" : $"  |  郊区卫星村镇 {subCount} 处";
+                }
                 urbanStatus.text = summary;
             }
             if (town.FortificationsStarted)

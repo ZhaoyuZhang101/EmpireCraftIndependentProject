@@ -79,6 +79,7 @@ namespace Orbis.Flat
         readonly List<Vehicle> vehicles = new List<Vehicle>();
         readonly List<Tram> trams = new List<Tram>();
         int builtRevision = -1;
+        int builtNeighborRev = -1;
         int totalBuildings;
         bool hasExpressway;
         Matrix4x4 lastFrame;
@@ -114,7 +115,7 @@ namespace Orbis.Flat
                 if (root && root.gameObject.activeSelf) root.gameObject.SetActive(false);
                 return;
             }
-            if (builtRevision != town.UrbanLayoutRevision || !root) Rebuild();
+            if (builtRevision != town.UrbanLayoutRevision || builtNeighborRev != town.NeighborRevision || !root) Rebuild();
             if (!root.gameObject.activeSelf) root.gameObject.SetActive(true);
             foreach (var r in roads) r.Refresh(nav);
 
@@ -330,6 +331,7 @@ namespace Orbis.Flat
         {
             ClearAll();
             builtRevision = town.UrbanLayoutRevision;
+            builtNeighborRev = town.NeighborRevision;
             root = TownDemoView.Child(parent, "现代都市正交街区与交通");
             roadsRoot = TownDemoView.Child(root, "正交路网");
             sprawlRoot = TownDemoView.Child(root, "现代超级街区");
@@ -356,11 +358,11 @@ namespace Orbis.Flat
 
             PrecomputeOuterReach(wallE, wallN);
 
-            var xs = new[] { -(ringE + 3f * stepM), -(ringE + 2f * stepM), -(ringE + stepM), -ringE, -ringE * .5f, 0f, ringE * .5f, ringE, ringE + stepM, ringE + 2f * stepM, ringE + 3f * stepM };
-            var zs = new[] { -(ringN + 3f * stepM), -(ringN + 2f * stepM), -(ringN + stepM), -ringN, -ringN * .5f, 0f, ringN * .5f, ringN, ringN + stepM, ringN + 2f * stepM, ringN + 3f * stepM };
+            var xs = new[] { -(ringE + 4f * stepM), -(ringE + 3f * stepM), -(ringE + 2f * stepM), -(ringE + stepM), -ringE, -ringE * .5f, 0f, ringE * .5f, ringE, ringE + stepM, ringE + 2f * stepM, ringE + 3f * stepM, ringE + 4f * stepM };
+            var zs = new[] { -(ringN + 4f * stepM), -(ringN + 3f * stepM), -(ringN + 2f * stepM), -(ringN + stepM), -ringN, -ringN * .5f, 0f, ringN * .5f, ringN, ringN + stepM, ringN + 2f * stepM, ringN + 3f * stepM, ringN + 4f * stepM };
             int nx = xs.Length - 1, nz = zs.Length - 1;
-            const int innerX0 = 3, innerX1 = 7; // xs[3] = -ringE .. xs[7] = +ringE
-            const int innerZ0 = 3, innerZ1 = 7; // zs[3] = -ringN .. zs[7] = +ringN
+            const int innerX0 = 4, innerX1 = 8; // xs[4] = -ringE .. xs[8] = +ringE
+            const int innerZ0 = 4, innerZ1 = 8; // zs[4] = -ringN .. zs[8] = +ringN
 
             bool IsInsideWallBox(int ix, int iz) => ix >= innerX0 && ix < innerX1 && iz >= innerZ0 && iz < innerZ1;
 

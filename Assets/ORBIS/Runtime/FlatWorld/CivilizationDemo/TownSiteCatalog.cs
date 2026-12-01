@@ -14,8 +14,10 @@ namespace Orbis.Flat
         public readonly string Family, ArchitectureFamily;
         internal readonly City City;
         internal readonly RuralSettlement Rural;
-        // Rural places have no independent census in the empire simulation.
-        internal int Population => Village ? 0 : Math.Max(0, City?.PopulationCount() ?? 0);
+        // Villages track real background residents + settled urban-to-suburb migrants.
+        internal int Population => Village
+            ? OverlandEconomyDirector.GetSuburbanPopulation(City?.World, Rural, City)
+            : Math.Max(0, City?.PopulationCount() ?? 0);
         public readonly bool Village;
         public readonly PlanetLocation Location;
         public readonly float Strength, RiverScore, Scale;

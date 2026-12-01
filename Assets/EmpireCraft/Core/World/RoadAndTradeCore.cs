@@ -9,7 +9,8 @@ namespace EmpireCraft.Core
         InterCityCaravan = 0,     // 城际商队跑商（盈余换缺口，真实扣货交割）
         VillageToCitySupply = 1,  // 村庄进城售货与采买置换
         CityProcurement = 2,      // 紧缺物资进城采买
-        PopulationMigration = 3   // 人口迁移 / 移居行旅（单程落户，真实人口增减）
+        PopulationMigration = 3,  // 城际人口迁移 / 移居行旅（单程落户，真实人口增减）
+        SuburbanMigration = 4     // 城市人口向郊区村庄外迁（郊区化，真实扣城增村并推动升级卫星镇）
     }
 
     public enum OverlandCargoType : byte
@@ -124,6 +125,7 @@ namespace EmpireCraft.Core
             OverlandDispatchKind.VillageToCitySupply => "乡货采买",
             OverlandDispatchKind.CityProcurement => "进城采买",
             OverlandDispatchKind.PopulationMigration => "迁徙行旅",
+            OverlandDispatchKind.SuburbanMigration => "郊区外迁",
             _ => "行旅"
         };
 
@@ -131,6 +133,8 @@ namespace EmpireCraft.Core
         {
             if (Kind == OverlandDispatchKind.PopulationMigration)
                 return $"迁徙 · {MigrantsCount}人\n{FromName}→{ToName}";
+            if (Kind == OverlandDispatchKind.SuburbanMigration)
+                return $"郊区外迁 · {MigrantsCount}人\n{FromName}→{ToName}";
             string cargo = Phase == OverlandPhase.Returning
                 ? (ReturnCargo.IsEmpty ? "返程归乡" : "载回 " + ReturnCargo.Summary())
                 : (OutboundCargo.IsEmpty ? "赴" + ToName + "采买" + OverlandCargoBundle.NameOf(DesiredBuyType) : "运 " + OutboundCargo.Summary());
@@ -347,6 +351,91 @@ namespace EmpireCraft.Core
     public static class OverlandEconomyDirector
     {
         static int nextDispatchId = 1;
+        static EmpireWorld suburbanWorld;
+        static readonly Dictionary<int, int> suburbanMigrantsByRuralId = new Dictionary<int, int>();
+        static readonly Dictionary<int, int> suburbanOutMigrantsByCity = new Dictionary<int, int>();
+
+        static void EnsureSuburbanWorld(EmpireWorld world)
+        {
+            if (ReferenceEquals(suburbanWorld, world)) return;
+            suburbanWorld = world;
+            suburbanMigrantsByRuralId.Clear();
+            suburbanOutMigrantsByCity.Clear();
+        }
+
+        public static int GetSuburbanPopulation(EmpireWorld world, RuralSettlement rural, City parentCity)
+        {
+            if (rural == null) return 0;
+            EnsureSuburbanWorld(world);
+            int basePop = parentCity != null ? Math.Max(0, (int)Math.Round(RuralSettlementSystem.PeopleOf(rural, parentCity))) : 0;
+            suburbanMigrantsByRuralId.TryGetValue(rural.id, out int migrated);
+            return basePop + migrated;
+        }
+
+        public static int GetSuburbanMigrantsOf(EmpireWorld world, int ruralId)
+        {
+            EnsureSuburbanWorld(world);
+            return suburbanMigrantsByRuralId.TryGetValue(ruralId, out int v) ? v : 0;
+        }
+
+        public static int GetCitySuburbanOutMigrants(EmpireWorld world, int cityId)
+        {
+            EnsureSuburbanWorld(world);
+            return suburbanOutMigrantsByCity.TryGetValue(cityId, out int v) ? v : 0;
+        }
+
+        static void CreditSuburbanMigrants(EmpireWorld world, int parentCityId, int ruralId, int count)
+        {
+            if (ruralId <= 0 || count <= 0) return;
+            EnsureSuburbanWorld(world);
+            suburbanMigrantsByRuralId.TryGetValue(ruralId, out int cur);
+            int next = cur + count;
+            suburbanMigrantsByRuralId[ruralId] = next;
+            if (parentCityId >= 0)
+            {
+                suburbanOutMigrantsByCity.TryGetValue(parentCityId, out int cCur);
+                suburbanOutMigrantsByCity[parentCityId] = cCur + count;
+            }
+            // Promote a thriving suburban village into a satellite town once enough urban residents settle there.
+            var rural = RuralSettlementSystem.ById(ruralId);
+            if (rural != null && !rural.town && next >= 72)
+            {
+                rural.town = true;
+                rural.size = Math.Max(rural.size, 2);
+                RuralSettlementSystem.Touch();
+            }
+        }
+
+        /// <summary>
+        /// Conserves both tracked suburban migrants and stockpiled goods when a growing metropolis annexes a nearby village.
+        /// </summary>
+        public static int AbsorbVillageIntoCity(EmpireWorld world, City city, RuralSettlement rural)
+        {
+            if (world == null || city == null || rural == null) return 0;
+            EnsureSuburbanWorld(world);
+            int absorbed = 0;
+            if (suburbanMigrantsByRuralId.TryGetValue(rural.id, out int m) && m > 0)
+            {
+                city.Population += m;
+                absorbed = m;
+                suburbanMigrantsByRuralId.Remove(rural.id);
+            }
+            if (world.Map != null)
+            {
+                var harvest = FlatHarvestResources.Of(world.Map);
+                var vStock = harvest.CityStock(StockIdForSite(-rural.id, true));
+                var cStock = harvest.CityStock(StockIdForSite(city.Id, false));
+                if (vStock != null && cStock != null)
+                {
+                    cStock.Grain += vStock.Grain; vStock.Grain = 0;
+                    cStock.Fruit += vStock.Fruit; vStock.Fruit = 0;
+                    cStock.Wood += vStock.Wood; vStock.Wood = 0;
+                    cStock.Meat += vStock.Meat; vStock.Meat = 0;
+                    cStock.Pelts += vStock.Pelts; vStock.Pelts = 0;
+                }
+            }
+            return absorbed;
+        }
 
         static readonly OverlandCargoType[] TradeOrder =
         {
@@ -469,7 +558,8 @@ namespace EmpireCraft.Core
                     DepositBundle(harvest.CityStock(d.ToStockCityId), d.ReturnCargo);
                     d.ReturnCargo = default;
                 }
-                if (d.Kind == OverlandDispatchKind.PopulationMigration && !d.DestinationSettled && d.MigrantsCount > 0)
+                if ((d.Kind == OverlandDispatchKind.PopulationMigration || d.Kind == OverlandDispatchKind.SuburbanMigration)
+                    && !d.DestinationSettled && d.MigrantsCount > 0)
                 {
                     if (d.FromCityId >= 0 && d.FromCityId < world.Cities.Count && world.Cities[d.FromCityId].Alive)
                         world.Cities[d.FromCityId].Population += d.MigrantsCount;
@@ -584,6 +674,45 @@ namespace EmpireCraft.Core
                         DemandReason = $"{vName}存粮偏紧，赴{cName}集市采买谷物",
                         TravelDurationSeconds = Math.Max(14f, travelSeconds)
                     };
+                }
+
+                // Case 1C: Urban-to-suburb out-migration (城市内部人口向郊区村庄外迁 / 郊区化)
+                // Only triggers once the parent city reaches genuine urban density (>= 280 residents),
+                // preventing tiny starter towns from prematurely spilling population into suburbs.
+                City parentCity = vIsA ? cB : cA;
+                int ruralId = -vKey;
+                var ruralRec = ruralId > 0 ? RuralSettlementSystem.ById(ruralId) : null;
+                if (parentCity != null && parentCity.Alive && ruralRec != null && !ruralRec.fort && ruralRec.ruined_at < 0d
+                    && parentCity.Population >= 280)
+                {
+                    int currentSubPop = GetSuburbanPopulation(world, ruralRec, parentCity);
+                    int cap = Math.Max(220, (int)(parentCity.Population / 4.0));
+                    if (currentSubPop < cap)
+                    {
+                        int migrants = Math.Clamp((int)(parentCity.Population * 0.008f), 12, 48);
+                        if (parentCity.Population - migrants >= 200)
+                        {
+                            parentCity.Population -= migrants;
+                            return new OverlandDispatch
+                            {
+                                Id = nextDispatchId++,
+                                Kind = OverlandDispatchKind.SuburbanMigration,
+                                UsesWagon = true,
+                                ForwardOnLink = !vIsA, // Depart from City -> settle in Suburban Village!
+                                FromSiteKey = cKey, ToSiteKey = vKey,
+                                FromStockCityId = cStockId, ToStockCityId = vStockId,
+                                FromCityId = parentCity.Id, ToCityId = -1,
+                                FromName = cName, ToName = vName,
+                                RealmName = vIsA ? realmB : realmA,
+                                CultureFamily = vIsA ? familyB : familyA,
+                                LeaderName = PickLeaderName(world, parentCity, parentCity.Id ^ ruralId),
+                                PartySize = migrants,
+                                MigrantsCount = migrants,
+                                DemandReason = $"{cName}城区人稠外溢，{migrants}名居民迁往郊区{vName}安家落户",
+                                TravelDurationSeconds = Math.Max(14f, travelSeconds)
+                            };
+                        }
+                    }
                 }
             }
 
@@ -735,7 +864,7 @@ namespace EmpireCraft.Core
                 if (d.Progress >= 1f)
                 {
                     SettleArrivalAtDestination(world, d);
-                    if (d.Kind == OverlandDispatchKind.PopulationMigration)
+                    if (d.Kind == OverlandDispatchKind.PopulationMigration || d.Kind == OverlandDispatchKind.SuburbanMigration)
                     {
                         d.Phase = OverlandPhase.Completed;
                     }
@@ -766,6 +895,11 @@ namespace EmpireCraft.Core
             {
                 if (d.ToCityId >= 0 && d.ToCityId < world.Cities.Count && world.Cities[d.ToCityId].Alive)
                     world.Cities[d.ToCityId].Population += d.MigrantsCount;
+                return;
+            }
+            if (d.Kind == OverlandDispatchKind.SuburbanMigration)
+            {
+                CreditSuburbanMigrants(world, d.FromCityId, -d.ToSiteKey, d.MigrantsCount);
                 return;
             }
 

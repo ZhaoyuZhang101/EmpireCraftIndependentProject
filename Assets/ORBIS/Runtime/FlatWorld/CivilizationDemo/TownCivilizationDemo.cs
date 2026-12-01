@@ -40,7 +40,8 @@ namespace Orbis.Flat
         TownDemoView detailed;
         TownSettlement working;
         TownSite workSite;
-        int workCity = -1, lastHabitatDay = -1, lastTreeFootprintSum = -1;
+        int workCity = -1, lastHabitatDay = -1, lastTreeFootprintSum = -1, lastSuburbanSyncSum = -1;
+        float suburbanSyncCooldown;
         bool showStore, sampleWorkClock;
         int workTerrain;
         int developmentCursor;
@@ -154,7 +155,12 @@ namespace Orbis.Flat
                         neighborBuf.Add(site.LocalMetres(other.Location));
                     }
                 }
-                st.NeighborOffsetsMetres = neighborBuf.Count > 0 ? neighborBuf.ToArray() : Array.Empty<Vector2>();
+                var nextNeighbors = neighborBuf.Count > 0 ? neighborBuf.ToArray() : Array.Empty<Vector2>();
+                bool neighborsChanged = st.NeighborOffsetsMetres == null || st.NeighborOffsetsMetres.Length != nextNeighbors.Length;
+                for (int k = 0; !neighborsChanged && k < nextNeighbors.Length; k++)
+                    if ((st.NeighborOffsetsMetres[k] - nextNeighbors[k]).sqrMagnitude > 1f) neighborsChanged = true;
+                st.NeighborOffsetsMetres = nextNeighbors;
+                if (neighborsChanged) st.NeighborRevision++;
                 tierSum += st.UrbanExpansionTier + (st.ActiveFarmsteadCount > 0 ? 100 : 0) + (int)st.ModernStage * 1000;
                 float clearRadius = site.Village ? 12f : Mathf.Max(16f, st.UrbanOuterRadiusMetres - 1f);
                 footprints[i] = new FlatTreeFootprint(site.Location.Longitude, site.Location.Latitude, site.Scale * clearRadius);
@@ -534,6 +540,7 @@ namespace Orbis.Flat
                 detailed.Town.AdvanceTo(host.CalendarDay, paused ? 0 : rate);
                 RunWork(dt, advancing, sun);
             }
+            SyncSuburbanEvolution(dt);
             RefreshExpandedTreeFootprints();
             if (RegionVisible && focus != null)
             {
@@ -723,6 +730,43 @@ namespace Orbis.Flat
             if (detailed != null && detailed.Town.ChangeWatchShift(person)) hudIn = 0;
         }
         internal void AutoWallPost() { if (detailed != null && detailed.Town.OrderWallPost(person, -1)) hudIn = 0; }
+        void SyncSuburbanEvolution(float dt)
+        {
+            if (empire == null || catalog == null || !ReferenceEquals(EmpireWorld.Current, empire)) return;
+            suburbanSyncCooldown -= dt;
+            int sum = 0;
+            for (int i = 0; i < visible.Count; i++)
+            {
+                var site = visible[i];
+                if (site == null || site.Village || !states.TryGetValue(site.Key, out var st)) continue;
+                sum += st.UrbanExpansionTier + (int)st.ModernStage * 10;
+            }
+            if (detailed != null && !detailed.Town.Village)
+                sum += (detailed.Town.UrbanExpansionTier + (int)detailed.Town.ModernStage * 10) * 100;
+            if (sum == lastSuburbanSyncSum && suburbanSyncCooldown > 0f) return;
+            lastSuburbanSyncSum = sum;
+            suburbanSyncCooldown = 4.0f;
+
+            int changes = 0;
+            var checkedKeys = new HashSet<int>();
+            void TryCity(TownSite site)
+            {
+                if (site == null || site.Village || site.City == null || !checkedKeys.Add(site.Key)) return;
+                if (!states.TryGetValue(site.Key, out var st)) return;
+                if (st.UrbanExpansionTier <= 0 && !st.IsModernMetropolis) return;
+                changes += SettlementGround.SyncSuburbanEvolution(
+                    empire, site.City, st.UrbanExpansionTier, st.IsModernMetropolis, st.AnnexedVillageNames, maxFoundPerCall: 4);
+            }
+            if (detailed != null) TryCity(detailed.Site);
+            for (int i = 0; i < visible.Count; i++) TryCity(visible[i]);
+
+            if (changes > 0 && catalog.Refresh())
+            {
+                PublishCatalog();
+                FindVisible(lastVisibleCenter);
+            }
+        }
+
         void RefreshExpandedTreeFootprints()
         {
             if (catalog == null || empire == null) return;
