@@ -83,6 +83,7 @@ namespace Orbis.Flat
         internal bool IsHoverTooltipVisible => hoverTipBox != null && hoverTipBox.style.display == DisplayStyle.Flex;
         internal bool IsBottomRtsConsoleVisible => rtsConsole != null && rtsConsole.style.display == DisplayStyle.Flex;
         internal bool IsCk3BattlePanelVisible => ck3Panel != null && ck3Panel.style.display == DisplayStyle.Flex;
+        internal string BattlePanelTitle => ck3Title?.text ?? "";
         internal string BottomRtsConsoleName => rtsName?.text ?? "";
 
         void EnsureBattleHud()
@@ -510,7 +511,7 @@ namespace Orbis.Flat
             swordIcon.style.marginRight = 6;
             hdrLeft.Add(swordIcon);
 
-            ck3Title = new Label("CK3 数值会战");
+            ck3Title = new Label("野战会战");
             ck3Title.style.fontSize = 12;
             ck3Title.style.unityFontStyleAndWeight = FontStyle.Bold;
             ck3Title.style.color = (Color)new Color32(252, 224, 138, 255);
@@ -1183,8 +1184,8 @@ namespace Orbis.Flat
             var a = sim.Attacker;
             var d = sim.Defender;
             ck3Title.text = sim.IsFinished
-                ? $"CK3 会战落幕 · {(sim.WinnerSide == 0 ? a.RealmName : d.RealmName)}大胜"
-                : $"CK3 数值会战 · {a.RealmName} vs {d.RealmName}";
+                ? $"会战落幕 · {(sim.WinnerSide == 0 ? a.RealmName : d.RealmName)}大胜"
+                : $"野战会战 · {a.RealmName} vs {d.RealmName}";
             string crossTag = sim.RiverCrossing ? " · 渡河-10" : "";
             ck3TerrainBadge.text = $"{Ck3BattleSimulation.TerrainLabel(sim.Terrain)} · 宽度 {sim.CombatWidth:N0}{crossTag}";
             ck3DayBadge.text = sim.IsFinished ? $"共 {sim.BattleDay} 日 · 已落幕" : $"第 {sim.BattleDay} 日 · {Ck3BattleSimulation.PhaseLabel(sim.Phase)}";

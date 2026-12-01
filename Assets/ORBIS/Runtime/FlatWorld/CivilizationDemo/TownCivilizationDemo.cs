@@ -371,10 +371,10 @@ namespace Orbis.Flat
             nav.BeginTownView(encounter.Location, 2150f, host.CalendarDay);
             activeBattle = new TownBattlefieldView(transform, encounter, tileAngle / 62f);
             armies?.HideAll();
-            string ck3Tag = encounter.Ck3Sim != null
-                ? $"（接管CK3第{encounter.Ck3Sim.BattleDay}日·{Ck3BattleSimulation.PhaseLabel(encounter.Ck3Sim.Phase)}）"
+            string battleTag = encounter.Ck3Sim != null
+                ? $"（接管第{encounter.Ck3Sim.BattleDay}日·{Ck3BattleSimulation.PhaseLabel(encounter.Ck3Sim.Phase)}）"
                 : "";
-            host?.SetTownStatus($"已进入实时 3D RTS 观战：{encounter.AttackerRealm.Name} vs {encounter.DefenderRealm.Name}{ck3Tag}，退出将无缝回写CK3数值战场。");
+            host?.SetTownStatus($"已进入实时 3D RTS 观战：{encounter.AttackerRealm.Name} vs {encounter.DefenderRealm.Name}{battleTag}，退出将无缝回写大地图会战。");
         }
 
         internal void OpenSiegeBattle(TownArmyMapLayer.SiegeBattleEncounter siege)
@@ -465,7 +465,7 @@ namespace Orbis.Flat
                         if (armies != null) armies.InspectedFieldBattleKey = -1;
                         host?.SetTownStatus($"选中军团：{r.Name} 第{Math.Max(1, c.serial)}军（{Mathf.RoundToInt(c.strength):N0}人 · 士气 {c.org:0}）");
                     });
-                armies?.TickBackgroundCk3Battles(dt * rate, advancing);
+                armies?.TickBackgroundCk3Battles(empire, dt * rate, advancing);
                 sunlight.enabled = armies != null && armies.VisibleArmyCount > 0 && mapSun.sqrMagnitude > 1e-8f;
                 if (sunlight.enabled) sunlight.transform.rotation = Quaternion.LookRotation(-mapSun);
 
@@ -561,8 +561,8 @@ namespace Orbis.Flat
                     if (armies != null) armies.InspectedFieldBattleKey = -1;
                     host?.SetTownStatus($"选中军团：{r.Name} 第{Math.Max(1, c.serial)}军（{Mathf.RoundToInt(c.strength):N0}人 · 士气 {c.org:0}）");
                 });
-            // Non-observed battles advance strictly via CK3 numerical phase math (paused whenever ObservedInRts == true!)
-            armies?.TickBackgroundCk3Battles(dt * rate, advancing);
+            // Non-observed battles advance strictly via numerical phase math (paused whenever ObservedInRts == true!)
+            armies?.TickBackgroundCk3Battles(empire, dt * rate, advancing);
 
             // Live Total War 3D Field Battlefield, Siege RTS Console, CK3 Map Numerical Battle Panel, OR Selected Map Army Console!
             if (activeBattle != null)

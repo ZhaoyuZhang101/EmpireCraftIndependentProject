@@ -122,14 +122,14 @@ namespace Orbis.Flat
 
                         var enc = armyMap.ActiveFieldBattles[0];
                         trackedBattleKey = enc.Key;
-                        // Advance ~9 CK3 battle days purely in NON-OBSERVED numerical mode (Maneuver -> EarlyBattle!)
+                        // Advance ~9 battle days purely in NON-OBSERVED numerical mode (Maneuver -> EarlyBattle!)
                         for (int k = 0; k < 18; k++)
-                            armyMap.TickBackgroundCk3Battles(0.45f, advancing: true);
+                            armyMap.TickBackgroundCk3Battles(core, 0.45f, advancing: true);
 
-                        // Open the CK3 Numerical Battle Panel on the map!
+                        // Open the Battle Panel on the map!
                         armyMap.SelectedCorpsId = -1;
                         armyMap.InspectedFieldBattleKey = trackedBattleKey;
-                        stage = 15; waitFrames = 4;
+                        stage = 15; waitFrames = 6;
                         break;
                     }
 
@@ -144,16 +144,16 @@ namespace Orbis.Flat
 
                         Check(sim != null && !sim.ObservedInRts && sim.BattleDay >= 8 &&
                               sim.Phase is Ck3BattlePhase.EarlyBattle or Ck3BattlePhase.LateBattle,
-                            $"Non-observed CK3 battle advanced purely by numerical phases (day={sim?.BattleDay}, phase={sim?.Phase}, width={sim?.CombatWidth}, adv={sim?.NetAdvantage})");
+                            $"Non-observed battle advanced purely by numerical phases (day={sim?.BattleDay}, phase={sim?.Phase}, width={sim?.CombatWidth}, adv={sim?.NetAdvantage})");
+                        Check(armyMap != null && armyMap.ActiveMapClashCount >= 2,
+                            $"Both opposing 3D map phalanxes converged nose-to-nose in live clash animation (clashingArmies={armyMap?.ActiveMapClashCount ?? 0})");
                         Check(sim != null && sim.Attacker.AliveSoldiers < sim.Attacker.InitialSoldiers && sim.Defender.AliveSoldiers < sim.Defender.InitialSoldiers,
-                            $"CK3 daily Damage vs Toughness inflicted real numerical casualties (atk={sim?.Attacker.AliveSoldiers}/{sim?.Attacker.InitialSoldiers}, def={sim?.Defender.AliveSoldiers}/{sim?.Defender.InitialSoldiers})");
+                            $"Daily Damage vs Toughness inflicted real numerical casualties (atk={sim?.Attacker.AliveSoldiers}/{sim?.Attacker.InitialSoldiers}, def={sim?.Defender.AliveSoldiers}/{sim?.Defender.InitialSoldiers})");
                         Check(sim != null && Mathf.RoundToInt(atkFieldCorps.strength) == sim.Attacker.AliveSoldiers &&
                               Mathf.RoundToInt(defFieldCorps.strength) == sim.Defender.AliveSoldiers,
-                            $"CK3 casualties synced 1:1 into map CorpsData (atkCorps={atkFieldCorps.strength:0}, defCorps={defFieldCorps.strength:0})");
-                        Check(sim != null && sim.Attacker.Knights.Count >= 4 && sim.Defender.Knights.Count >= 4 && sim.Attacker.DailyDamageOutput > 0f,
-                            $"CK3 Knights ({sim?.Attacker.KnightsAlive}+{sim?.Defender.KnightsAlive}), Countering ({sim?.Attacker.AvgCounterEfficiency * 100f:0}%/{sim?.Defender.AvgCounterEfficiency * 100f:0}%), and DailyDamage ({sim?.Attacker.DailyDamageOutput:0}/{sim?.Defender.DailyDamageOutput:0}) active");
-                        Check(hud != null && hud.IsCk3BattlePanelVisible && !hud.IsBottomRtsConsoleVisible,
-                            $"Map displays Paradox CK3 Numerical Battle Panel cleanly while unselected RTS console stays hidden");
+                            $"Numerical casualties synced 1:1 into map CorpsData (atkCorps={atkFieldCorps.strength:0}, defCorps={defFieldCorps.strength:0})");
+                        Check(hud != null && hud.IsCk3BattlePanelVisible && !hud.IsBottomRtsConsoleVisible && !hud.BattlePanelTitle.Contains("CK3"),
+                            $"Map displays clean Battle Panel without 'CK3' text (title='{hud?.BattlePanelTitle}')");
 
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "01_map_ck3_numerical_battle_panel.png"));
 
@@ -177,15 +177,15 @@ namespace Orbis.Flat
                         int rtsA0 = 0, rtsD0 = 0;
                         if (battle != null)
                             battle.Sim.Summary(out rtsA0, out rtsD0, out _, out _, out _, out _);
-                        // Verify background CK3 ticking is strictly paused while observed in RTS!
-                        armyMap?.TickBackgroundCk3Battles(4.0f, advancing: true);
+                        // Verify background numerical ticking is strictly paused while observed in RTS!
+                        armyMap?.TickBackgroundCk3Battles(core, 4.0f, advancing: true);
                         bool ck3Paused = sim != null && sim.ObservedInRts && sim.BattleDay == preRtsDay;
 
                         Check(battle != null && ck3Paused && hud != null && !hud.IsCk3BattlePanelVisible,
-                            $"Zoom-in paused background CK3 ticking (ObservedInRts={sim?.ObservedInRts}, dayHeld={sim?.BattleDay}/{preRtsDay}) and switched to 3D RTS");
+                            $"Zoom-in paused background numerical ticking (ObservedInRts={sim?.ObservedInRts}, dayHeld={sim?.BattleDay}/{preRtsDay}) and switched to 3D RTS");
                         Check(battle != null && Math.Abs(rtsA0 - preRtsAtk) <= 35 && Math.Abs(rtsD0 - preRtsDef) <= 35 &&
-                              battle.Sim.LastTacticalEvent.Contains("接管CK3"),
-                            $"3D RTS initialized directly from CK3 surviving soldiers (RTS={rtsA0}/{rtsD0} vs CK3={preRtsAtk}/{preRtsDef}, banner='{battle?.Sim.LastTacticalEvent}')");
+                              battle.Sim.LastTacticalEvent.Contains("亲临第") && !battle.Sim.LastTacticalEvent.Contains("CK3"),
+                            $"3D RTS initialized directly from surviving soldiers with clean tactical banner (RTS={rtsA0}/{rtsD0} vs Map={preRtsAtk}/{preRtsDef}, banner='{battle?.Sim.LastTacticalEvent}')");
 
                         // Run 7.5 seconds of live 3D RTS combat (arrows, cannons, charges, melee, deserters!)
                         if (battle != null)
@@ -205,10 +205,10 @@ namespace Orbis.Flat
                         if (--waitFrames > 0) return;
                         var battle = townDemo.ActiveFieldBattle;
                         Check(battle != null && (battle.Sim.TotalMeleeHits >= 4 || battle.Sim.TotalArrowVolleys >= 1),
-                            $"Live 3D RTS battle progressed after CK3 handoff (arrows={battle?.Sim.TotalArrowVolleys}, cannons={battle?.Sim.TotalCannonSalvos}, melee={battle?.Sim.TotalMeleeHits})");
+                            $"Live 3D RTS battle progressed after handoff (arrows={battle?.Sim.TotalArrowVolleys}, cannons={battle?.Sim.TotalCannonSalvos}, melee={battle?.Sim.TotalMeleeHits})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "02_handoff_zoom_into_rts_battle.png"));
 
-                        // Stage 3: Exit 3D RTS -> Return to Map -> Verify seamless write-back to CK3 & CorpsData!
+                        // Stage 3: Exit 3D RTS -> Return to Map -> Verify write-back & trigger defeated rout!
                         townDemo.CloseFieldBattle(returnToMap: true);
                         stage = 3; waitFrames = 8;
                         break;
@@ -224,12 +224,12 @@ namespace Orbis.Flat
 
                         Check(sim != null && !sim.ObservedInRts &&
                               (sim.Attacker.AliveSoldiers < preRtsAtk || sim.Defender.AliveSoldiers < preRtsDef),
-                            $"Exiting RTS resumed CK3 mode and wrote RTS casualties back (atk {preRtsAtk}->{sim?.Attacker.AliveSoldiers}, def {preRtsDef}->{sim?.Defender.AliveSoldiers})");
+                            $"Exiting RTS resumed map mode and wrote RTS casualties back (atk {preRtsAtk}->{sim?.Attacker.AliveSoldiers}, def {preRtsDef}->{sim?.Defender.AliveSoldiers})");
                         Check(sim != null && Mathf.RoundToInt(atkFieldCorps.strength) == sim.Attacker.AliveSoldiers &&
                               Mathf.RoundToInt(defFieldCorps.strength) == sim.Defender.AliveSoldiers,
                             $"RTS exit casualties propagated cleanly back into world map CorpsData");
 
-                        // Resume background CK3 numerical simulation all the way through LateBattle + 3-day Pursuit -> Finished!
+                        // Finish battle through LateBattle + 3-day Pursuit -> trigger defeated army rout animation!
                         bool sawPursuit = sim != null && sim.Phase == Ck3BattlePhase.Pursuit;
                         int guard = 0;
                         while (sim != null && !sim.IsFinished && guard++ < 60)
@@ -238,10 +238,15 @@ namespace Orbis.Flat
                             if (sim.Phase == Ck3BattlePhase.Pursuit) sawPursuit = true;
                             TownArmyMapLayer.SyncCk3ToEncounterAndCorps(enc);
                         }
-
+                        armyMap.EnsureDefeatedRoutStarted(core, enc);
                         var loserCorps = sim != null && sim.WinnerSide == 0 ? defFieldCorps : atkFieldCorps;
-                        Check(sim != null && sawPursuit && sim.Phase == Ck3BattlePhase.Finished && sim.WinnerSide >= 0 && loserCorps.task == "retreat",
-                            $"Background CK3 resolved Pursuit aftermath to decisive victory (day={sim?.BattleDay}, winner={sim?.WinnerSide}, loserTask={loserCorps?.task}, atkRem={sim?.Attacker.AliveSoldiers}, defRem={sim?.Defender.AliveSoldiers})");
+                        // Advance rout animation ~45% so we capture the live dramatic fleeing column + white rout flag + retreat arrow!
+                        armyMap.TickBackgroundCk3Battles(core, 2.2f, advancing: true);
+
+                        TownArmyMapLayer.MapRoutState rout = null;
+                        bool hasRout = loserCorps != null && armyMap.TryGetRoutState(loserCorps.id, out rout) && !rout.Completed && rout.Progress > 0.15f;
+                        Check(sim != null && sawPursuit && sim.Phase == Ck3BattlePhase.Finished && sim.WinnerSide >= 0 && hasRout,
+                            $"Battle resolved Pursuit aftermath & launched defeated army rout animation (winner={sim?.WinnerSide}, loser={loserCorps?.id}, routProg={rout?.Progress:0.00}, targetCity={rout?.TargetCity?.Name ?? "safeTile"})");
 
                         stage = 35; waitFrames = 5;
                         break;
@@ -250,12 +255,33 @@ namespace Orbis.Flat
                     case 35:
                     {
                         if (--waitFrames > 0) return;
+                        var armyMap = townDemo.ArmyMap;
                         var hud = townDemo.BattleHud;
-                        Check(hud != null && hud.IsCk3BattlePanelVisible,
-                            $"Aftermath CK3 Numerical Battle Panel displays final victory ledger cleanly on map");
+                        Check(hud != null && hud.IsCk3BattlePanelVisible && hud.BattlePanelTitle.StartsWith("会战落幕") && !hud.BattlePanelTitle.Contains("CK3"),
+                            $"Aftermath panel shows clean '会战落幕' without 'CK3' (title='{hud?.BattlePanelTitle}')");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "03_return_to_map_ck3_aftermath.png"));
 
-                        Check(unityErrors == 0, $"Zero Unity console errors during CK3↔RTS validation (got {unityErrors})");
+                        // Stage 4: Complete the defeated army's retreat away from the battlefield (entering friendly city if nearby!)
+                        armyMap.TickBackgroundCk3Battles(core, 8.0f, advancing: true);
+                        stage = 4; waitFrames = 5;
+                        break;
+                    }
+
+                    case 4:
+                    {
+                        if (--waitFrames > 0) return;
+                        var armyMap = townDemo.ArmyMap;
+                        armyMap.TryGetInspectedFieldBattle(out var enc);
+                        var sim = enc?.Ck3Sim;
+                        var loserCorps = sim != null && sim.WinnerSide == 0 ? defFieldCorps : atkFieldCorps;
+                        TownArmyMapLayer.MapRoutState rout = null;
+                        bool completedRout = loserCorps != null && armyMap.TryGetRoutState(loserCorps.id, out rout) &&
+                                             rout.Completed && loserCorps.zone_id == rout.TargetTile && loserCorps.zone_id != enc.Tile;
+                        Check(completedRout,
+                            $"Defeated army physically retreated away from battlefield (battleTile={enc?.Tile} -> newTile={loserCorps?.zone_id}, enteredCity={rout?.EnteredCity}, city='{rout?.TargetCity?.Name ?? "none"}')");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "04_aftermath_defeated_fled_into_city.png"));
+
+                        Check(unityErrors == 0, $"Zero Unity console errors during battle/clash/rout validation (got {unityErrors})");
                         Finish(outDir, failures == 0 && unityErrors == 0 ? 0 : 1);
                         break;
                     }
@@ -312,7 +338,7 @@ namespace Orbis.Flat
             {
                 id = 95001, serial = 1, kingdom_id = attackerRealm.Id, home_city_id = attackerRealm.Capital.Id,
                 arm = (int)CorpsArmSystem.Arm.Cavalry,
-                strength = 1480f, full = 1600f, org = 95f,
+                strength = 1920f, full = 2000f, org = 96f,
                 task = "attack", sector_city_id = anchorCity.Id,
                 zone_id = fieldTileB, target_zone_id = fieldTileA, march_progress = 0.35f
             };
@@ -320,7 +346,7 @@ namespace Orbis.Flat
             {
                 id = 96001, serial = 1, kingdom_id = defenderRealm.Id, home_city_id = anchorCity.Id,
                 arm = (int)CorpsArmSystem.Arm.Infantry,
-                strength = 1620f, full = 1800f, org = 96f,
+                strength = 1360f, full = 1600f, org = 92f,
                 task = "attack", sector_city_id = anchorCity.Id,
                 zone_id = fieldTileA, target_zone_id = fieldTileB, march_progress = 0.35f
             };

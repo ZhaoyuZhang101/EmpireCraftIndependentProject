@@ -637,6 +637,11 @@ namespace EmpireCraft.Core
             }
         }
 
+        public void SetAftermathNote(string note)
+        {
+            if (!string.IsNullOrEmpty(note)) LastEventLog = note;
+        }
+
         public string AdvantageSummaryText()
         {
             if (NetAdvantage > 0) return $"{Attacker.RealmName}优势 +{NetAdvantage} (+{NetAdvantage * 2}%伤害)";
@@ -655,7 +660,7 @@ namespace EmpireCraft.Core
             ApplySideToRts(Attacker, rts, sideIndex: 0, advLead: NetAdvantage > 0 ? NetAdvantage : 0);
             ApplySideToRts(Defender, rts, sideIndex: 1, advLead: NetAdvantage < 0 ? -NetAdvantage : 0);
             rts.Summary(out rtsEntryAlive0, out rtsEntryAlive1, out _, out _, out _, out _);
-            rts.InjectTacticalBanner($"接管CK3第{BattleDay}日{PhaseLabel(Phase)} · {AdvantageSummaryText()} · 地形{TerrainLabel(Terrain)}");
+            rts.InjectTacticalBanner($"亲临第{BattleDay}日·{PhaseLabel(Phase)} · {AdvantageSummaryText()} · 地形{TerrainLabel(Terrain)}");
         }
 
         static void ApplySideToRts(Ck3BattleSide ck3, RtsFieldBattleSim rts, int sideIndex, int advLead)
@@ -716,7 +721,7 @@ namespace EmpireCraft.Core
             }
             RecomputeTerrainAndWidth();
             EvaluateDayPreviewStats();
-            LastEventLog = $"退出RTS观战回归CK3数值演算 · {Attacker.RealmName}余{Attacker.AliveSoldiers:N0}人 / {Defender.RealmName}余{Defender.AliveSoldiers:N0}人";
+            LastEventLog = $"退出实时观战，大地图继续推演 · {Attacker.RealmName}余{Attacker.AliveSoldiers:N0}人 / {Defender.RealmName}余{Defender.AliveSoldiers:N0}人";
         }
 
         static void ImportSideFromRts(Ck3BattleSide ck3, int rtsEntryAlive, int rtsExitAlive, float rtsMorale, int rtsDeserters)
