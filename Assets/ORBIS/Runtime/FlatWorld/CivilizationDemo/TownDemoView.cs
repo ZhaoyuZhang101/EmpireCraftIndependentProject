@@ -28,11 +28,17 @@ namespace Orbis.Flat
         public bool InDetail { get; private set; }
         internal int ActiveFarmCount => expansion?.ActiveFarmCount ?? 0;
         internal int VisibleFarmerCount => expansion?.VisibleFarmerCount ?? 0;
+        internal int StreetLampCount => nightLife?.StreetLampCount ?? 0;
+        internal int LitStreetLampCount => nightLife?.LitStreetLampCount ?? 0;
+        internal int ActiveNightMarketStallCount => nightLife?.ActiveNightMarketStallCount ?? 0;
+        internal int ActivePatrolGuardCount => nightLife?.ActivePatrolGuardCount ?? 0;
+        internal void CollectNightLifeLights(System.Collections.Generic.List<Vector4> target) => nightLife?.CollectDynamicLights(target);
         readonly Plot[] plots;
         readonly float tilesPerMetre;
         readonly TownMapRoad[] streets;
         readonly TownFortificationView fortifications;
         readonly TownExpansionView expansion;
+        readonly TownNightLifeView nightLife;
         TownBuildingShadows.Caster[] residentShadows;
         Transform people;
         TownWorksiteView worksite;
@@ -57,6 +63,7 @@ namespace Orbis.Flat
             Root = Child(parent, site.Name);
             fortifications = new TownFortificationView(Root, Town, Site);
             expansion = new TownExpansionView(Root, Town, Site, world);
+            nightLife = new TownNightLifeView(Root, Town, Site);
             float angle = Mathf.PI * 2 / world.Width;
             tilesPerMetre = site.Scale / angle;
             var plan = state.Streets;
@@ -88,6 +95,7 @@ namespace Orbis.Flat
             Site = next; Root.name = next.Name;
             fortifications.Rebind(next);
             expansion.Rebind(next);
+            nightLife.Rebind(next);
             return true;
         }
 
@@ -162,6 +170,7 @@ namespace Orbis.Flat
             int awaitingImpact = detailed ? PrepareVolley(running) : -1;
             fortifications.Refresh(nav, detailed, shadows, awaitingImpact);
             expansion.Refresh(nav, detailed, shadows);
+            nightLife.Refresh(nav, detailed, running, shadows, crowdDelta);
             foreach (var street in streets) street.Refresh(nav);
             if (detailed && Actors == null) CreateResidents();
             if (people && people.gameObject.activeSelf != detailed) people.gameObject.SetActive(detailed);
@@ -334,6 +343,6 @@ namespace Orbis.Flat
             return false;
         }
 
-        public void Dispose() { ReleaseAcademies(); ReleaseResidents(); fortifications.Dispose(); expansion.Dispose(); foreach (var street in streets) street.Dispose(); if (Root) { Root.gameObject.SetActive(false); Object.Destroy(Root.gameObject); } }
+        public void Dispose() { ReleaseAcademies(); ReleaseResidents(); fortifications.Dispose(); expansion.Dispose(); nightLife.Dispose(); foreach (var street in streets) street.Dispose(); if (Root) { Root.gameObject.SetActive(false); Object.Destroy(Root.gameObject); } }
     }
 }

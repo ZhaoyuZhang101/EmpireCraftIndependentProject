@@ -368,7 +368,18 @@ namespace Orbis.Flat
                     if (resident.Sleeping) sleeping++;
                     if (resident.Task == TownSettlement.Activity.Guard && resident.AtPost) sentries++;
                 }
-                work.text = $"夜间 · 回屋 {sleeping} 人　值哨 {sentries} 人";
+                int patrols = sentries + (view?.ActivePatrolGuardCount ?? 0);
+                int lamps = view?.LitStreetLampCount ?? 0;
+                int stalls = view?.ActiveNightMarketStallCount ?? 0;
+                int nightCrowd = view?.PedestriansDrawn ?? 0;
+                if (town.Village)
+                    work.text = $"夜间 · 回屋 {sleeping} 人　值哨 {sentries} 人";
+                else if (town.CurfewActive)
+                    work.text = $"{town.NightLifeLabel} · 市民归宅 {sleeping} 人　巡夜士兵 {patrols} 人";
+                else if (town.HasNightMarket)
+                    work.text = $"{town.NightLifeLabel} · 夜市 {stalls} 摊　路灯 {lamps} 盏　夜游 {nightCrowd} 人　巡夜 {patrols} 人";
+                else
+                    work.text = $"{town.NightLifeLabel} · 亮灯 {lamps} 盏　巡夜士兵 {patrols} 人";
             }
             Visible(track, lot != null && !town.IsNight);
             if (lot != null) fill.style.width = Length.Percent(lot.Progress * 100);

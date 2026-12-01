@@ -1,0 +1,606 @@
+using System;
+using System.Collections.Generic;
+using Orbis.Planet;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    /// <summary>
+    /// Renders era-evolving city nightlife inside close-up 3D settlements:
+    ///   - Ancient Curfew (古代宵禁): 6 torch-bearing patrolling Night-Watch Soldiers marching dark empty streets
+    ///     with moving warm torchlight pools while all civilians remain indoors.
+    ///   - Street Lamp Era (街灯初设): Cultural 3D street lamps (Palace Lanterns / Stone Toro / Bronze Braziers /
+    ///     Iron Oil Lamps -> Cast-Iron Double Electric Lamps) lining inner & outer avenues, unlit by day and
+    ///     glowing with warm radial light pools by night.
+    ///   - Night Market Era (解除宵禁 · 夜市): Festive 3D night-market stalls with overhead glowing red/gold paper
+    ///     lantern strings, warm light pools, and live stall vendors appearing ONLY at night!
+    /// </summary>
+    internal sealed class TownNightLifeView : IDisposable
+    {
+        sealed class LampNode
+        {
+            public Transform Root;
+            public GameObject Post, GlowCore, GroundPool;
+            public PlanetLocation Location;
+            public Vector3 Radial;
+            public Quaternion Yaw;
+            public TownBuildingShadows.Caster PostShadow;
+            public int SurfaceRevision = -1;
+            public bool Placed;
+        }
+
+        sealed class StallNode
+        {
+            public Transform Root;
+            public GameObject Body, LanternGlow, GroundPool;
+            public HanTownVillager Vendor;
+            public PlanetLocation Location, VendorLocation;
+            public Vector3 Radial;
+            public Quaternion Yaw, VendorYaw;
+            public TownBuildingShadows.Caster BodyShadow, VendorShadow;
+            public int SurfaceRevision = -1;
+            public bool Placed;
+        }
+
+        sealed class PatrolGuard
+        {
+            public HanTownVillager Actor;
+            public GameObject TorchPool;
+            public TownBuildingShadows.Caster Shadow;
+            public Vector2[] Path;
+            public float[] CumLen;
+            public float TotalLen;
+            public float Phase;
+            public float Speed;
+            public float LaneOffset;
+        }
+
+        readonly Transform parent;
+        readonly TownSettlement town;
+        TownSite site;
+
+        Transform root, lampsRoot, stallsRoot, patrolRoot;
+        readonly List<LampNode> lamps = new List<LampNode>();
+        readonly List<StallNode> stalls = new List<StallNode>();
+        readonly List<PatrolGuard> patrols = new List<PatrolGuard>();
+
+        int builtLayoutRevision = -1;
+        TownNightStage builtStage = (TownNightStage)255;
+        string builtFamily;
+        float patrolClock;
+        Matrix4x4 lastFrame;
+        FlatScrollNavigator lastChart;
+        bool disposed;
+
+        internal int StreetLampCount => town.HasStreetLamps ? lamps.Count : 0;
+        internal int LitStreetLampCount => town.IsNight && town.HasStreetLamps ? lamps.Count : 0;
+        internal int ActiveNightMarketStallCount => town.HasNightMarket ? stalls.Count : 0;
+        internal int ActivePatrolGuardCount { get; private set; }
+
+        internal TownNightLifeView(Transform parent, TownSettlement town, TownSite site)
+        {
+            this.parent = parent;
+            this.town = town;
+            this.site = site;
+        }
+
+        internal void Rebind(TownSite next)
+        {
+            if (site.ArchitectureFamily != next.ArchitectureFamily || site.Family != next.Family) ResetAll();
+            site = next;
+        }
+
+        internal void Refresh(FlatScrollNavigator nav, bool detailed, bool running, TownBuildingShadows shadows, float dt)
+        {
+            ActivePatrolGuardCount = 0;
+            if (disposed || town.Village || !detailed)
+            {
+                if (root && root.gameObject.activeSelf) root.gameObject.SetActive(false);
+                return;
+            }
+
+            var stage = town.NightLifeStage;
+            bool needLamps = town.HasStreetLamps;
+            bool needStalls = town.HasNightMarket;
+            bool needPatrols = town.IsNight;
+
+            if (!needLamps && !needStalls && !needPatrols)
+            {
+                if (root && root.gameObject.activeSelf) root.gameObject.SetActive(false);
+                return;
+            }
+
+            if (builtLayoutRevision != town.UrbanLayoutRevision || builtStage != stage || builtFamily != site.ArchitectureFamily)
+            {
+                RebuildProps(stage);
+                builtLayoutRevision = town.UrbanLayoutRevision;
+                builtStage = stage;
+                builtFamily = site.ArchitectureFamily;
+            }
+
+            if (!root)
+            {
+                root = TownDemoView.Child(parent, "夜城灯火与巡夜");
+                lampsRoot = TownDemoView.Child(root, "街道路灯");
+                stallsRoot = TownDemoView.Child(root, "夜市摊位");
+                patrolRoot = TownDemoView.Child(root, "巡夜士兵");
+            }
+            if (!root.gameObject.activeSelf) root.gameObject.SetActive(true);
+
+            var frame = parent.localToWorldMatrix;
+            bool frameChanged = lastChart != nav || !lastFrame.Equals(frame) || nav.IsAtlas;
+            if (frameChanged)
+            {
+                for (int i = 0; i < lamps.Count; i++) lamps[i].SurfaceRevision = -1;
+                for (int i = 0; i < stalls.Count; i++) stalls[i].SurfaceRevision = -1;
+                lastChart = nav;
+                lastFrame = frame;
+            }
+
+            // 1. Cultural Street Lamps (visible day & night once unlocked; glow + light pools ONLY at night!)
+            if (lampsRoot) lampsRoot.gameObject.SetActive(needLamps);
+            if (needLamps)
+            {
+                bool lit = town.IsNight;
+                for (int i = 0; i < lamps.Count; i++)
+                {
+                    var l = lamps[i];
+                    if (l.SurfaceRevision != nav.TownSurfaceRevision)
+                    {
+                        l.Placed = TownDemoView.Place(l.Root, nav, l.Location, site.Scale);
+                        if (l.Placed) l.Root.rotation *= l.Yaw;
+                        l.SurfaceRevision = nav.TownSurfaceRevision;
+                    }
+                    if (!l.Placed) continue;
+                    if (l.GlowCore.activeSelf != lit) l.GlowCore.SetActive(lit);
+                    if (l.GroundPool.activeSelf != lit) l.GroundPool.SetActive(lit);
+                    shadows?.Draw(ref l.PostShadow, l.Post, l.Radial, 1f, 1f);
+                }
+            }
+
+            // 2. Festive Night Market Stalls & Stall Vendors (appear ONLY at night once curfew is lifted!)
+            if (stallsRoot) stallsRoot.gameObject.SetActive(needStalls);
+            if (needStalls)
+            {
+                for (int i = 0; i < stalls.Count; i++)
+                {
+                    var s = stalls[i];
+                    if (s.SurfaceRevision != nav.TownSurfaceRevision)
+                    {
+                        s.Placed = TownDemoView.Place(s.Root, nav, s.Location, site.Scale);
+                        if (s.Placed) s.Root.rotation *= s.Yaw;
+                        s.SurfaceRevision = nav.TownSurfaceRevision;
+                    }
+                    if (!s.Placed) continue;
+                    shadows?.Draw(ref s.BodyShadow, s.Body, s.Radial, 1f, 1f);
+                    if (s.Vendor && TownDemoView.Place(s.Vendor.transform, nav, s.VendorLocation, site.Scale))
+                    {
+                        var north = s.Vendor.transform.forward;
+                        s.Vendor.transform.rotation *= s.VendorYaw;
+                        s.Vendor.SetMotion(0f, running);
+                        s.Vendor.SetMapFooting(nav.IsAtlas ? s.Radial : Vector3.zero, nav.IsAtlas ? north : Vector3.zero);
+                        shadows?.DrawResident(ref s.VendorShadow, s.Vendor, s.Radial);
+                    }
+                }
+            }
+
+            // 3. Torch-Bearing Patrolling Night-Watch Soldiers (巡夜士兵队 — active at night!)
+            if (patrolRoot) patrolRoot.gameObject.SetActive(needPatrols);
+            if (needPatrols)
+            {
+                if (patrols.Count == 0) BuildPatrolGuards();
+                if (running) patrolClock += Mathf.Clamp(dt, 0f, 0.25f);
+                // Strict ancient curfew fields more visible torch patrols across hushed streets;
+                // lamp-lit night-market eras still keep 3–4 guards patrolling the festivities!
+                int wantPatrols = town.CurfewActive ? patrols.Count : Mathf.Min(patrols.Count, 3);
+                for (int i = 0; i < patrols.Count; i++)
+                {
+                    var g = patrols[i];
+                    bool active = i < wantPatrols;
+                    if (!active)
+                    {
+                        if (g.Actor.gameObject.activeSelf) g.Actor.gameObject.SetActive(false);
+                        if (g.TorchPool.activeSelf) g.TorchPool.SetActive(false);
+                        continue;
+                    }
+                    SamplePatrol(g, patrolClock, out var pos2D, out var facing2D, out bool walking);
+                    var loc = site.Offset(pos2D);
+                    if (!TownDemoView.Place(g.Actor.transform, nav, loc, site.Scale))
+                    {
+                        g.TorchPool.SetActive(false);
+                        continue;
+                    }
+                    var north = g.Actor.transform.forward;
+                    float yaw = Mathf.Atan2(facing2D.x, facing2D.y) * Mathf.Rad2Deg;
+                    g.Actor.transform.rotation *= Quaternion.Euler(0f, yaw, 0f);
+                    g.Actor.SetMotion(running && walking ? 0.92f : 0f, false);
+                    g.Actor.SetNightWatchTorch(true);
+
+                    var up = PlanetCoordinateSystem.SurfaceNormal(loc);
+                    Vector3 radial = new Vector3((float)up.X, (float)up.Y, (float)up.Z);
+                    g.Actor.SetMapFooting(nav.IsAtlas ? radial : Vector3.zero, nav.IsAtlas ? north : Vector3.zero);
+                    shadows?.DrawResident(ref g.Shadow, g.Actor, radial);
+
+                    if (TownDemoView.Place(g.TorchPool.transform, nav, loc, site.Scale))
+                        g.TorchPool.SetActive(true);
+                    ActivePatrolGuardCount++;
+                }
+            }
+        }
+
+        /// <summary>Feeds patrolling torch flames & lit street lamps into TownWatchLighting dynamic point lights.</summary>
+        internal void CollectDynamicLights(List<Vector4> target)
+        {
+            if (disposed || !town.IsNight || town.Village) return;
+            for (int i = 0; i < patrols.Count; i++)
+            {
+                var g = patrols[i];
+                if (!g.Actor || !g.Actor.gameObject.activeInHierarchy) continue;
+                if (g.Actor.TryWatchFlame(out var pt))
+                {
+                    float scale = g.Actor.transform.lossyScale.y;
+                    target.Add(new Vector4(pt.x, pt.y, pt.z, 1f / (4.8f * Mathf.Max(1e-5f, scale))));
+                }
+            }
+            if (town.HasStreetLamps)
+            {
+                float radiusM = town.NightLifeStage >= TownNightStage.ElectricNight ? 6.8f : 5.4f;
+                for (int i = 0; i < lamps.Count; i++)
+                {
+                    var l = lamps[i];
+                    if (!l.Placed || !l.GlowCore || !l.GlowCore.activeInHierarchy) continue;
+                    var pos = l.Root.TransformPoint(new Vector3(0f, 2.35f, 0.35f));
+                    float scale = l.Root.lossyScale.y;
+                    target.Add(new Vector4(pos.x, pos.y, pos.z, 1f / (radiusM * Mathf.Max(1e-5f, scale))));
+                }
+            }
+        }
+
+        void RebuildProps(TownNightStage stage)
+        {
+            ClearPropsOnly();
+            if (!root)
+            {
+                root = TownDemoView.Child(parent, "夜城灯火与巡夜");
+                lampsRoot = TownDemoView.Child(root, "街道路灯");
+                stallsRoot = TownDemoView.Child(root, "夜市摊位");
+                patrolRoot = TownDemoView.Child(root, "巡夜士兵");
+            }
+
+            var streets = town.ActiveCrowdStreets();
+            bool electric = stage >= TownNightStage.ElectricNight;
+
+            // 1. Place Cultural Street Lamps along sidewalks of main inner & outer avenues
+            if (stage >= TownNightStage.OilLamps)
+            {
+                var postMesh = TownArchitecture.StreetLampPostMesh(site.ArchitectureFamily, stage);
+                var glowMesh = TownArchitecture.StreetLampGlowMesh(site.ArchitectureFamily, stage);
+                Color32 poolCol = electric
+                    ? new Color32(255, 240, 198, 124)
+                    : new Color32(255, 174, 74, 114);
+                float poolRadius = electric ? 3.85f : 3.05f;
+                float spacing = electric ? 6.0f : 6.6f;
+
+                var placedPositions = new List<Vector2>();
+                int lampCap = town.UrbanExpansionTier >= 2 ? 36 : (town.UrbanExpansionTier == 1 ? 26 : 16);
+
+                for (int sIdx = 0; sIdx < streets.Length && placedPositions.Count < lampCap; sIdx++)
+                {
+                    var st = streets[sIdx];
+                    if (st.Use == TownDistrict.CropSoil || st.Use == TownDistrict.Defence || st.Points.Length < 2) continue;
+                    float segAcc = 2.0f;
+                    int sideToggle = sIdx & 1;
+                    for (int k = 0; k < st.Points.Length - 1 && placedPositions.Count < lampCap; k++)
+                    {
+                        var a = st.Points[k];
+                        var b = st.Points[k + 1];
+                        float segLen = Vector2.Distance(a, b);
+                        if (segLen < 0.2f) continue;
+                        var dir = (b - a) / segLen;
+                        var right = new Vector2(dir.y, -dir.x);
+
+                        float d = segAcc;
+                        while (d <= segLen - 1.2f && placedPositions.Count < lampCap)
+                        {
+                            float sideSign = (sideToggle++ & 1) == 0 ? 1f : -1f;
+                            var pt = a + dir * d + right * (sideSign * (st.HalfWidth + 0.48f));
+                            if (IsClearForProp(pt, 1.95f, placedPositions, 3.65f))
+                            {
+                                placedPositions.Add(pt);
+                                // Face lamp arm inward toward street center (-sideSign * right)
+                                var inward = -right * sideSign;
+                                float yaw = Mathf.Atan2(inward.x, inward.y) * Mathf.Rad2Deg;
+                                AddLamp(pt, yaw, postMesh, glowMesh, poolRadius, poolCol, placedPositions.Count);
+                            }
+                            d += spacing;
+                        }
+                        segAcc = Mathf.Max(1.0f, d - segLen);
+                    }
+                }
+            }
+
+            // 2. Place Festive Night Market Stalls along Trade / Civic avenues & Market Plaza
+            if (stage >= TownNightStage.NightMarket)
+            {
+                var stallPositions = new List<Vector2>();
+                int stallCap = electric ? 10 : 8;
+                Color32 marketPoolCol = electric
+                    ? new Color32(255, 204, 122, 134)
+                    : new Color32(255, 136, 56, 132);
+                float marketPoolRadius = electric ? 3.80f : 3.45f;
+
+                // Prioritize Trade & Civic streets first so the Night Market clusters naturally around the bazaar & heart of the city!
+                for (int pass = 0; pass < 2 && stallPositions.Count < stallCap; pass++)
+                {
+                    for (int sIdx = 0; sIdx < streets.Length && stallPositions.Count < stallCap; sIdx++)
+                    {
+                        var st = streets[sIdx];
+                        if (st.Use == TownDistrict.CropSoil || st.Use == TownDistrict.Defence || st.Points.Length < 2) continue;
+                        bool prime = st.Use == TownDistrict.Trade || st.Use == TownDistrict.Civic;
+                        if (pass == 0 && !prime) continue;
+                        if (pass == 1 && prime) continue;
+
+                        for (int k = 0; k < st.Points.Length - 1 && stallPositions.Count < stallCap; k++)
+                        {
+                            var a = st.Points[k];
+                            var b = st.Points[k + 1];
+                            float segLen = Vector2.Distance(a, b);
+                            if (segLen < 2.4f) continue;
+                            var dir = (b - a) / segLen;
+                            var right = new Vector2(dir.y, -dir.x);
+
+                            for (float d = 1.6f; d <= segLen - 1.6f && stallPositions.Count < stallCap; d += 3.65f)
+                            {
+                                for (int side = -1; side <= 1 && stallPositions.Count < stallCap; side += 2)
+                                {
+                                    var pt = a + dir * d + right * (side * (st.HalfWidth + 1.15f));
+                                    if (!IsClearForProp(pt, 2.55f, stallPositions, 3.35f)) continue;
+                                    // Keep night-market stalls inside the city interior!
+                                    if (pt.sqrMagnitude > 26f * 26f && town.UrbanExpansionTier == 0) continue;
+                                    stallPositions.Add(pt);
+                                    // Stall front faces -Z in local mesh -> point local -Z toward road center (-side * right)
+                                    var toRoad = -right * side;
+                                    float yaw = Mathf.Atan2(-toRoad.x, -toRoad.y) * Mathf.Rad2Deg;
+                                    AddStall(pt, toRoad, yaw, stallPositions.Count - 1, electric, marketPoolRadius, marketPoolCol);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        void AddLamp(Vector2 pos2D, float yawDeg, Mesh postMesh, Mesh glowMesh, float poolRadius, Color32 poolCol, int idx)
+        {
+            var holder = TownDemoView.Child(lampsRoot, $"街灯_{idx}");
+            var loc = site.Offset(pos2D);
+            var up = PlanetCoordinateSystem.SurfaceNormal(loc);
+            var radial = new Vector3((float)up.X, (float)up.Y, (float)up.Z);
+            var post = TownArchitecture.FortModel(holder, "灯柱", postMesh);
+            TownArchitecture.SetBuildProgress(post, 1f, radial);
+            var glow = TownArchitecture.NightEmissiveObject(holder, "灯芯", glowMesh);
+            var pool = TownArchitecture.NightGlowPoolObject(holder, "灯光晕", poolRadius, poolCol);
+            glow.SetActive(false);
+            pool.SetActive(false);
+
+            lamps.Add(new LampNode
+            {
+                Root = holder,
+                Post = post,
+                GlowCore = glow,
+                GroundPool = pool,
+                Location = loc,
+                Radial = radial,
+                Yaw = Quaternion.Euler(0f, yawDeg, 0f)
+            });
+        }
+
+        void AddStall(Vector2 pos2D, Vector2 toRoad, float yawDeg, int idx, bool electric, float poolRadius, Color32 poolCol)
+        {
+            int variant = idx % 3;
+            var holder = TownDemoView.Child(stallsRoot, $"夜市摊_{idx + 1}");
+            var loc = site.Offset(pos2D);
+            var up = PlanetCoordinateSystem.SurfaceNormal(loc);
+            var radial = new Vector3((float)up.X, (float)up.Y, (float)up.Z);
+
+            var bodyMesh = TownArchitecture.NightMarketStallBodyMesh(site.ArchitectureFamily, variant, electric);
+            var glowMesh = TownArchitecture.NightMarketStallGlowMesh(variant, electric);
+            var body = TownArchitecture.FortModel(holder, "摊棚", bodyMesh);
+            TownArchitecture.SetBuildProgress(body, 1f, radial);
+            var lanterns = TownArchitecture.NightEmissiveObject(holder, "夜市灯笼", glowMesh);
+            var pool = TownArchitecture.NightGlowPoolObject(holder, "夜市暖光", poolRadius, poolCol);
+
+            // Live stall vendor standing behind the serving counter facing the street!
+            var vendorPos = pos2D - toRoad * 0.42f;
+            var vendor = HanTownVillager.Create(stallsRoot, 7600 + idx, site.Family, site.Key ^ (5171 + idx * 43));
+            vendor.SetLife(variant == 0 ? TownProfession.Cook : TownProfession.Merchant, 0);
+            vendor.name = $"夜市摊主_{idx + 1}";
+
+            stalls.Add(new StallNode
+            {
+                Root = holder,
+                Body = body,
+                LanternGlow = lanterns,
+                GroundPool = pool,
+                Vendor = vendor,
+                Location = loc,
+                VendorLocation = site.Offset(vendorPos),
+                Radial = radial,
+                Yaw = Quaternion.Euler(0f, yawDeg, 0f),
+                VendorYaw = Quaternion.Euler(0f, Mathf.Atan2(toRoad.x, toRoad.y) * Mathf.Rad2Deg, 0f)
+            });
+        }
+
+        void BuildPatrolGuards()
+        {
+            if (!patrolRoot) return;
+            var streets = town.ActiveCrowdStreets();
+            var routes = new List<TownStreet>();
+            for (int i = 0; i < streets.Length; i++)
+            {
+                var st = streets[i];
+                if (st.Use == TownDistrict.CropSoil || st.Use == TownDistrict.Defence || st.Points.Length < 2) continue;
+                routes.Add(st);
+            }
+            if (routes.Count == 0) return;
+
+            int guardCount = Mathf.Min(8, Mathf.Max(6, town.UrbanExpansionTier >= 1 ? 8 : 6));
+            Color32 torchCol = new Color32(255, 160, 56, 170);
+
+            for (int i = 0; i < guardCount; i++)
+            {
+                var st = routes[i % routes.Count];
+                var pts = st.Points;
+                var cum = new float[pts.Length];
+                for (int k = 1; k < pts.Length; k++)
+                    cum[k] = cum[k - 1] + Vector2.Distance(pts[k - 1], pts[k]);
+                float total = cum[cum.Length - 1];
+                if (total < 1.5f) continue;
+
+                var actor = HanTownVillager.Create(patrolRoot, 8200 + i, site.Family, site.Key ^ (7309 + i * 59));
+                actor.SetGuardRole(TownGuardRole.Infantry);
+                actor.SetNightWatchTorch(true);
+                actor.name = $"巡夜士兵_{i + 1}";
+
+                var pool = TownArchitecture.NightGlowPoolObject(patrolRoot, $"火把光晕_{i + 1}", 3.25f, torchCol);
+
+                patrols.Add(new PatrolGuard
+                {
+                    Actor = actor,
+                    TorchPool = pool,
+                    Path = pts,
+                    CumLen = cum,
+                    TotalLen = total,
+                    Phase = (i * 0.37f) * total,
+                    Speed = 1.05f + (i % 3) * 0.08f,
+                    LaneOffset = ((i & 1) == 0 ? 0.36f : -0.36f)
+                });
+            }
+        }
+
+        static void SamplePatrol(PatrolGuard g, float clock, out Vector2 pos, out Vector2 facing, out bool walking)
+        {
+            float inset = Mathf.Min(1.2f, g.TotalLen * 0.16f);
+            float usable = Mathf.Max(0.5f, g.TotalLen - inset * 2f);
+            float legTime = usable / g.Speed;
+            const float pauseTime = 1.6f;
+            float cycle = (legTime + pauseTime) * 2f;
+            float t = Mathf.Repeat(clock + g.Phase, cycle);
+
+            float dist;
+            bool forward;
+            if (t < legTime)
+            {
+                dist = inset + t * g.Speed;
+                forward = true;
+                walking = true;
+            }
+            else if (t < legTime + pauseTime)
+            {
+                dist = inset + usable;
+                forward = true;
+                walking = false;
+            }
+            else if (t < legTime * 2f + pauseTime)
+            {
+                dist = inset + usable - (t - legTime - pauseTime) * g.Speed;
+                forward = false;
+                walking = true;
+            }
+            else
+            {
+                dist = inset;
+                forward = false;
+                walking = false;
+            }
+
+            int seg = 1;
+            while (seg < g.CumLen.Length - 1 && dist > g.CumLen[seg]) seg++;
+            float segLen = Mathf.Max(0.001f, g.CumLen[seg] - g.CumLen[seg - 1]);
+            float u = Mathf.Clamp01((dist - g.CumLen[seg - 1]) / segLen);
+            var a = g.Path[seg - 1];
+            var b = g.Path[seg];
+            var dir = (b - a) / segLen;
+            var right = new Vector2(dir.y, -dir.x);
+            pos = Vector2.Lerp(a, b, u) + right * g.LaneOffset;
+            facing = forward ? dir : -dir;
+        }
+
+        bool IsClearForProp(Vector2 pt, float buildingClear, List<Vector2> existing, float minPeerDist)
+        {
+            // Avoid clustering too close to other lamps/stalls
+            float minSq = minPeerDist * minPeerDist;
+            for (int i = 0; i < existing.Count; i++)
+                if ((existing[i] - pt).sqrMagnitude < minSq) return false;
+
+            // Stay clear of inner Lots
+            float lotSq = buildingClear * buildingClear;
+            for (int i = 0; i < town.Lots.Length; i++)
+                if ((town.Lots[i].Position - pt).sqrMagnitude < lotSq) return false;
+
+            // Stay clear of Expansion Lots
+            var exp = town.ExpansionLots;
+            float expSq = (buildingClear - 0.35f) * (buildingClear - 0.35f);
+            for (int i = 0; i < exp.Length; i++)
+                if (exp[i].Ring <= town.UrbanExpansionTier && (exp[i].Position - pt).sqrMagnitude < expSq) return false;
+
+            // Stay clear of wall sections & gate portals!
+            if (town.FortificationsStarted && !town.InnerWallCleared)
+            {
+                var secs = town.FortificationLayout.Sections;
+                for (int i = 0; i < secs.Length; i++)
+                {
+                    var s = secs[i];
+                    var rel = pt - s.Center;
+                    float along = Mathf.Abs(Vector2.Dot(rel, s.Tangent));
+                    float perp = Mathf.Abs(Vector2.Dot(rel, s.Inward));
+                    if (along <= s.Length * 0.5f + 0.65f && perp <= (s.Gate ? 2.15f : 1.05f)) return false;
+                }
+            }
+            return true;
+        }
+
+        void ClearPropsOnly()
+        {
+            for (int i = 0; i < lamps.Count; i++)
+                if (lamps[i].Root) UnityEngine.Object.Destroy(lamps[i].Root.gameObject);
+            lamps.Clear();
+
+            for (int i = 0; i < stalls.Count; i++)
+            {
+                if (stalls[i].Root) UnityEngine.Object.Destroy(stalls[i].Root.gameObject);
+                if (stalls[i].Vendor) UnityEngine.Object.Destroy(stalls[i].Vendor.gameObject);
+            }
+            stalls.Clear();
+        }
+
+        void ResetAll()
+        {
+            ClearPropsOnly();
+            for (int i = 0; i < patrols.Count; i++)
+            {
+                if (patrols[i].Actor) UnityEngine.Object.Destroy(patrols[i].Actor.gameObject);
+                if (patrols[i].TorchPool) UnityEngine.Object.Destroy(patrols[i].TorchPool);
+            }
+            patrols.Clear();
+            if (root)
+            {
+                root.gameObject.SetActive(false);
+                UnityEngine.Object.Destroy(root.gameObject);
+            }
+            root = lampsRoot = stallsRoot = patrolRoot = null;
+            builtLayoutRevision = -1;
+            builtStage = (TownNightStage)255;
+            builtFamily = null;
+            lastChart = null;
+            ActivePatrolGuardCount = 0;
+        }
+
+        public void Dispose()
+        {
+            if (disposed) return;
+            disposed = true;
+            ResetAll();
+        }
+    }
+}

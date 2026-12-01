@@ -4,13 +4,76 @@ using UnityEngine;
 
 namespace Orbis.Flat
 {
+    internal enum TownNightStage : byte
+    {
+        Curfew = 0,        // 古代宵禁：入夜关门清街，仅有巡夜士兵持火把巡逻
+        OilLamps = 1,      // 街灯初设：官道与坊市点亮油灯/宫灯路灯，夜禁渐弛
+        NightMarket = 2,   // 解除宵禁：繁华夜市、连串灯笼与夜游市民，城门夜开
+        ElectricNight = 3  // 电灯不夜城：近代/现代铸铁电灯路灯遍布各环，夜市通宵达旦
+    }
+
     internal sealed partial class TownSettlement
     {
         const float NightWatchStart = -.055f, NightWatchEnd = .015f;
         byte nightClosedGates, nightGateOverrides;
         bool nightWatchFilled;
+        // Optional test/preview override (-1 = automatic from real civilization technology & urban era).
+        internal int NightStageOverride = -1;
         // The work payload keeps the day orders. Scheduled closures are recalculated on load.
         byte ManualGateMask => (byte)(ClosedGateMask & ~nightClosedGates);
+
+        internal TownNightStage NightLifeStage
+        {
+            get
+            {
+                if (Village) return TownNightStage.Curfew;
+                if (NightStageOverride >= 0)
+                    return (TownNightStage)Mathf.Clamp(NightStageOverride, 0, (int)TownNightStage.ElectricNight);
+
+                var city = Site?.City;
+                int eraTier = 1;
+                bool hasElectric = false, hasNightMarketTech = false, hasLampTech = false;
+                if (city != null && TechnologySystem.IsEnabled)
+                {
+                    TechnologySystem.EnsureLoaded();
+                    string techCulture = TechnologySystem.GetCultureOf(city);
+                    if (!string.IsNullOrEmpty(techCulture))
+                    {
+                        eraTier = TechnologySystem.GetEraTier(techCulture);
+                        hasElectric = eraTier >= 7
+                            || TechnologySystem.HasTech(techCulture, "electricity")
+                            || TechnologySystem.HasTech(techCulture, "industrialization");
+                        hasNightMarketTech = eraTier >= 5
+                            || TechnologySystem.HasTech(techCulture, "charter_towns")
+                            || TechnologySystem.HasTech(techCulture, "printing")
+                            || TechnologySystem.HasTech(techCulture, "banking");
+                        hasLampTech = eraTier >= 4
+                            || TechnologySystem.HasTech(techCulture, "architecture")
+                            || TechnologySystem.HasTech(techCulture, "postal_roads")
+                            || TechnologySystem.HasTech(techCulture, "currency");
+                    }
+                }
+
+                if (hasElectric) return TownNightStage.ElectricNight;
+                if (hasNightMarketTech || UrbanExpansionTier >= 2) return TownNightStage.NightMarket;
+                if (hasLampTech || UrbanExpansionTier >= 1) return TownNightStage.OilLamps;
+                return TownNightStage.Curfew;
+            }
+        }
+
+        internal bool CurfewActive => IsNight && !Village && (UnderSiegeBlockade || NightLifeStage == TownNightStage.Curfew);
+        internal bool HasStreetLamps => !Village && NightLifeStage >= TownNightStage.OilLamps;
+        internal bool HasNightMarket => IsNight && !Village && !UnderSiegeBlockade && NightLifeStage >= TownNightStage.NightMarket;
+
+        internal string NightLifeLabel => UnderSiegeBlockade
+            ? "战时戒严宵禁"
+            : NightLifeStage switch
+            {
+                TownNightStage.ElectricNight => "电灯路灯 · 不夜夜市",
+                TownNightStage.NightMarket => "解除宵禁 · 繁华夜市",
+                TownNightStage.OilLamps => "官道街灯 · 夜禁初弛",
+                _ => "古代宵禁 · 巡夜执勤"
+            };
 
         internal void SampleNightWatch(double day, Vector3 sun)
         {
@@ -35,11 +98,26 @@ namespace Orbis.Flat
             {
                 if (!FortificationsStarted) return;
                 TryFillNightWatch();
-                for (int side = 0; side < TownFortifications.Sides; side++)
+                // Strict ancient curfew & early lamp era lock all city gates at nightfall;
+                // once curfew is abolished (NightMarket / ElectricNight) gates stay open for night commerce (unless under siege!).
+                bool lockForCurfew = UnderSiegeBlockade || NightLifeStage <= TownNightStage.OilLamps;
+                if (lockForCurfew)
                 {
-                    int bit = 1 << side;
-                    if (((ClosedGateMask | nightGateOverrides) & bit) == 0 && MoveGate(side, true))
-                        nightClosedGates |= (byte)bit;
+                    for (int side = 0; side < TownFortifications.Sides; side++)
+                    {
+                        int bit = 1 << side;
+                        if (((ClosedGateMask | nightGateOverrides) & bit) == 0 && MoveGate(side, true))
+                            nightClosedGates |= (byte)bit;
+                    }
+                }
+                else if (nightClosedGates != 0)
+                {
+                    for (int side = 0; side < TownFortifications.Sides; side++)
+                    {
+                        int bit = 1 << side;
+                        if ((nightClosedGates & bit) != 0 && MoveGate(side, false))
+                            nightClosedGates &= (byte)~bit;
+                    }
                 }
                 return;
             }

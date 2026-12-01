@@ -20,7 +20,7 @@ namespace Orbis.Flat
         internal int Age => Record != null ? Record.Age() : Household?.Age ?? localAge;
         internal Vector2 Position;
         internal Vector3 Feet, Head;
-        internal bool Drawn, AtNight, Carrying;
+        internal bool Drawn, AtNight, InNightMarket, Carrying;
         internal TownStreetMotion Motion;
         internal Vector4 Pose;
         TownStreetMotion lastMotion;
@@ -41,7 +41,13 @@ namespace Orbis.Flat
             TownStreetDuty.Farmer => "农户", TownStreetDuty.Neighbour => "街坊", TownStreetDuty.Play => "孩童", _ => "居民"
         };
 
-        internal string Activity => AtNight ? (Motion == TownStreetMotion.Walk ? "沿夜街赶路" : "在街角等候") : Motion == TownStreetMotion.Walk ? duty switch
+        internal string Activity => AtNight
+            ? (InNightMarket
+                ? (Motion == TownStreetMotion.Walk
+                    ? (duty == TownStreetDuty.Market ? "挑灯穿行夜市" : "逛夜市赏花灯")
+                    : (duty == TownStreetDuty.Market ? "夜市招徕食客" : "在夜市摊前吃宵夜"))
+                : (Motion == TownStreetMotion.Walk ? "沿街灯赶路归家" : "在路灯下歇脚"))
+            : Motion == TownStreetMotion.Walk ? duty switch
         {
             TownStreetDuty.Market => "往返集市", TownStreetDuty.Porter => Carrying ? "提篮沿街送货" : "空手返回取货", TownStreetDuty.Artisan => "前往工坊",
             TownStreetDuty.Farmer => "沿田边小路行走", TownStreetDuty.Neighbour => "赴街口相会", TownStreetDuty.Play => "在街巷追逐嬉戏", _ => "沿街办事"

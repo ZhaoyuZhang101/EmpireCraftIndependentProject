@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Orbis.Flat
@@ -8,23 +9,21 @@ namespace Orbis.Flat
     {
         static readonly int lightA = Shader.PropertyToID("_TownWatchLightA");
         static readonly int lightB = Shader.PropertyToID("_TownWatchLightB");
+        static readonly List<Vector4> extraLights = new List<Vector4>(48);
         static Vector4 previousA, previousB;
 
         internal static void Bind(TownDemoView view, Camera camera)
         {
             Vector4 a = Vector4.zero, b = Vector4.zero;
             float first = float.MaxValue, second = float.MaxValue;
-            if (view?.Actors != null && view.Town.IsNight)
+            if (view != null && view.Town.IsNight && camera)
             {
-                foreach (var actor in view.Actors)
+                void Consider(Vector4 light)
                 {
-                    if (!actor.TryWatchFlame(out var point)) continue;
-                    var pixel = camera.WorldToViewportPoint(point);
-                    if (pixel.z <= 0) continue;
+                    var pixel = camera.WorldToViewportPoint(new Vector3(light.x, light.y, light.z));
+                    if (pixel.z <= 0) return;
                     float distance = ((Vector2)pixel - new Vector2(.5f, .5f)).sqrMagnitude;
-                    if (distance >= second) continue;
-                    float scale = actor.transform.lossyScale.y;
-                    var light = new Vector4(point.x, point.y, point.z, 1 / (4.4f * scale));
+                    if (distance >= second) return;
                     if (distance < first)
                     {
                         second = first;
@@ -38,6 +37,20 @@ namespace Orbis.Flat
                         b = light;
                     }
                 }
+
+                if (view.Actors != null)
+                {
+                    foreach (var actor in view.Actors)
+                    {
+                        if (!actor.TryWatchFlame(out var point)) continue;
+                        float scale = actor.transform.lossyScale.y;
+                        Consider(new Vector4(point.x, point.y, point.z, 1 / (4.4f * Mathf.Max(1e-5f, scale))));
+                    }
+                }
+
+                extraLights.Clear();
+                view.CollectNightLifeLights(extraLights);
+                for (int i = 0; i < extraLights.Count; i++) Consider(extraLights[i]);
             }
             Set(a, b);
         }

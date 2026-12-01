@@ -141,7 +141,12 @@ namespace Orbis.Flat
             streetCamera = camera;
             streetArt.Begin();
             PedestriansDrawn = 0;
-            int active = Town.IsNight ? (dayCount + 5) / 6 : dayCount;
+            int active;
+            if (!Town.IsNight) active = dayCount;
+            else if (Town.CurfewActive) active = 0; // 古代宵禁 / 战时戒严：市民全部归宅，街上仅有巡夜士兵！
+            else if (Town.NightLifeStage == TownNightStage.OilLamps) active = Math.Max(2, (dayCount + 4) / 5);
+            else if (Town.NightLifeStage == TownNightStage.NightMarket) active = Math.Max(10, (dayCount * 3) / 5);
+            else active = Math.Max(14, (dayCount * 3) / 4);
             Rect viewport = camera.pixelRect;
             Vector3 north = Vector3.zero;
             for (int i = 0; i < pedestrians.Length; i++)
@@ -150,6 +155,7 @@ namespace Orbis.Flat
                 p.Drawn = false;
                 if (i >= active) continue;
                 p.AtNight = Town.IsNight;
+                p.InNightMarket = Town.HasNightMarket;
                 if (!p.Place(streetClock, Site.Scale, out var at, out var frame, out var facing)) continue;
                 p.Feet = camera.WorldToScreenPoint(at);
                 p.Head = camera.WorldToScreenPoint(at + frame * (Vector3.up * (1.7f * Site.Scale)));
