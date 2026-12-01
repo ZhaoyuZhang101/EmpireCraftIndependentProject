@@ -15,8 +15,52 @@ namespace Orbis.Flat
     {
         // Optional test/preview override (-1 = automatic from real civilization technology).
         internal int ModernStageOverride = -1;
+        // Neighbouring settlements (in local east/north metres) used to shape the modern outer metropolis around adjacent towns.
+        internal Vector2[] NeighborOffsetsMetres = System.Array.Empty<Vector2>();
+        internal float ModernSprawlAreaSqM;
+        internal int ModernSprawlBuildingCount;
         int modernStageFrame = -1;
         TownModernStage modernStageCache;
+
+        /// <summary>
+        /// Outer radius (metres) of the Modern Metropolis Ring Expressway at compass angle <paramref name="thetaRad"/>.
+        /// Expands to ~108m (~2.7x the ancient outer wall, ~7x urban land area) on open land while gracefully yielding
+        /// around close neighbouring towns so intercity rail stations & expressways keep a clean corridor.
+        /// </summary>
+        internal float ModernOuterRadiusAt(float thetaRad)
+        {
+            if (Village) return 14f;
+            float innerFloor = UrbanExpansionTier >= 2 ? 58f : UrbanExpansionTier == 1 ? 46f : 36f;
+            float baseOuter = UrbanExpansionTier >= 2 ? 108f : UrbanExpansionTier == 1 ? 86f : 68f;
+            float r = baseOuter;
+            var dir = new Vector2(Mathf.Cos(thetaRad), Mathf.Sin(thetaRad));
+            var neighbors = NeighborOffsetsMetres;
+            if (neighbors != null)
+            {
+                for (int i = 0; i < neighbors.Length; i++)
+                {
+                    var off = neighbors[i];
+                    float d = off.magnitude;
+                    if (d < 20f || d > 230f) continue;
+                    float cos = Vector2.Dot(dir, off / d);
+                    if (cos <= .22f) continue;
+                    // Keep ~70m clearance for the neighbouring town + intercity railway station & expressway corridor.
+                    float limit = Mathf.Max(innerFloor, d - 72f);
+                    float blend = Mathf.SmoothStep(.22f, .90f, cos);
+                    r = Mathf.Min(r, Mathf.Lerp(baseOuter, limit, blend));
+                }
+            }
+            return r;
+        }
+
+        /// <summary>Directional outer urban radius (metres) used for placing intercity stations & highway junctions.</summary>
+        internal float UrbanOuterRadiusToward(Vector2 localDir)
+        {
+            if (Village) return 13f;
+            if (IsModernMetropolis)
+                return ModernOuterRadiusAt(Mathf.Atan2(localDir.y, localDir.x));
+            return UrbanOuterRadiusMetres;
+        }
 
         internal TownModernStage ModernStage
         {

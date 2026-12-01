@@ -176,7 +176,7 @@ namespace Orbis.Flat
                 {
                     var s = all[coreCount + i];
                     var road = new TownMapRoad(root, world, Array.ConvertAll(s.Points, site.Offset),
-                        angle, s.HalfWidth * tilesPerMetre * (builtModern ? 1.18f : 1f));
+                        angle, s.HalfWidth * tilesPerMetre * (builtModern ? 2.15f : 1f));
                     road.SetDistrict(s.Use);
                     road.SetSurfaceStyle(builtModern ? TownMapRoad.SurfaceStyle.CityAsphalt : TownMapRoad.SurfaceStyle.Historic);
                     expansionStreets.Add(road);

@@ -29,8 +29,8 @@ namespace Orbis.Flat
         internal Func<TownSite, TownSettlement> SettlementOf;
         readonly Dictionary<Link, ModernLink> modernLinks = new Dictionary<Link, ModernLink>();
 
-        const float RailHalfWidthTiles = .06f;
-        const float HighwayHalfWidthTiles = .07f;
+        const float RailHalfWidthTiles = .074f;
+        const float HighwayHalfWidthTiles = .072f;
         internal int RailwayCount { get; private set; }
         internal int HighwayCount { get; private set; }
         internal int ActiveTrainCount { get; private set; }
@@ -54,12 +54,14 @@ namespace Orbis.Flat
             return .48f * HighwayHalfWidthTiles * angle;
         }
 
-        float StationRadians(TownSite site)
+        float StationRadians(TownSite site, PlanetLocation toward)
         {
             var s = SettlementOf?.Invoke(site);
-            float pad = site.Village ? 2.5f : (s != null && s.IsModernMetropolis ? 8.5f : 5.5f);
-            float metres = (s != null ? s.UrbanOuterRadiusMetres : (site.Village ? 11f : 22f)) + pad;
-            return metres * Mathf.Max(1e-7f, site.Scale);
+            float baseR = s != null
+                ? s.UrbanOuterRadiusToward(site.LocalMetres(toward))
+                : (site.Village ? 11f : 22f);
+            float pad = site.Village ? 3.5f : (s != null && s.IsModernMetropolis ? 6.5f : 5.5f);
+            return (baseR + pad) * Mathf.Max(1e-7f, site.Scale);
         }
 
         /// <summary>Diagnostic summary of a railway corridor (station trims vs. actual rail end distances, in tiles).</summary>
@@ -68,8 +70,8 @@ namespace Orbis.Flat
             if (link == null || !modernLinks.TryGetValue(link, out var m) || m.Rail == null) return "no-rail";
             var sa = SettlementOf?.Invoke(link.A);
             var sb = SettlementOf?.Invoke(link.B);
-            return $"A={link.A.Name}(village={link.A.Village},outer={sa?.UrbanOuterRadiusMetres:0.0}m,scaleT/m={link.A.Scale / angle:0.0000},station={StationRadians(link.A) / angle:0.000}t,railStart={Separation(m.Rail.At(0f), link.A.Location) / angle:0.000}t) " +
-                   $"B={link.B.Name}(village={link.B.Village},outer={sb?.UrbanOuterRadiusMetres:0.0}m,scaleT/m={link.B.Scale / angle:0.0000},station={StationRadians(link.B) / angle:0.000}t,railEnd={Separation(m.Rail.At(1f), link.B.Location) / angle:0.000}t) " +
+            return $"A={link.A.Name}(village={link.A.Village},outer={sa?.UrbanOuterRadiusMetres:0.0}m,scaleT/m={link.A.Scale / angle:0.0000},station={StationRadians(link.A, link.B.Location) / angle:0.000}t,railStart={Separation(m.Rail.At(0f), link.A.Location) / angle:0.000}t) " +
+                   $"B={link.B.Name}(village={link.B.Village},outer={sb?.UrbanOuterRadiusMetres:0.0}m,scaleT/m={link.B.Scale / angle:0.0000},station={StationRadians(link.B, link.A.Location) / angle:0.000}t,railEnd={Separation(m.Rail.At(1f), link.B.Location) / angle:0.000}t) " +
                    $"roadLen={link.Road.TotalLength / angle:0.00}t railLen={m.Rail.TotalLength / angle:0.00}t trainP={m.TrainProgress:0.000} dir={m.TrainDir} span={m.LastCarSpan:0.000} " +
                    (m.Train == null ? "" : string.Join(",", System.Array.ConvertAll(m.Train, c => c && c.gameObject.activeInHierarchy ? "on" : "off")));
         }
@@ -196,11 +198,11 @@ namespace Orbis.Flat
                 if (any) ActiveTrainCount++;
             }
 
-            // Two-way expressway traffic (clamped to lane width at every zoom level)
+            // Two-way expressway traffic (human-proportioned vehicles matching the wide 10.4m expressway)
             if (m.Highway != null)
             {
                 double len = Math.Max(1e-6, m.Highway.TotalLength);
-                float hwCarScale = Mathf.Min(scale * .55f, HighwayHalfWidthTiles * angle * .26f / .56f);
+                float hwCarScale = Mathf.Min(scale * .82f, HighwayHalfWidthTiles * angle * .30f / .56f);
                 for (int i = 0; i < m.HighwayTraffic.Count; i++)
                 {
                     var (car, progress, dir, spd, laneBias) = m.HighwayTraffic[i];
@@ -253,7 +255,7 @@ namespace Orbis.Flat
             var road = link.Road;
             double len = road.TotalLength;
             if (len <= 0) return null;
-            float startR = StationRadians(link.A), endR = StationRadians(link.B);
+            float startR = StationRadians(link.A, link.B.Location), endR = StationRadians(link.B, link.A.Location);
             // Locate exact entry/exit t along the road using a dense scan + binary refinement
             float tStart = 0f, tEnd = 1f;
             const int probe = 96;
@@ -321,7 +323,7 @@ namespace Orbis.Flat
         void BuildRail(Link link, ModernLink m)
         {
             m.RailBuilt = true;
-            var path = ParallelCorridor(link, .155f, taperEnds: false);
+            var path = ParallelCorridor(link, .175f, taperEnds: false);
             if (path == null) return;
             var rail = new TownMapRoad(root, map, path, angle, RailHalfWidthTiles);
             rail.SetSurfaceStyle(TownMapRoad.SurfaceStyle.Railway);
@@ -359,7 +361,7 @@ namespace Orbis.Flat
             var path = ParallelCorridor(link, 0f, taperEnds: false);
             if (path == null) return;
             var hw = new TownMapRoad(root, map, path, angle, HighwayHalfWidthTiles,
-                startHalfWidthInTiles: .022f, endHalfWidthInTiles: .022f);
+                startHalfWidthInTiles: .046f, endHalfWidthInTiles: .038f);
             hw.SetSurfaceStyle(TownMapRoad.SurfaceStyle.Expressway);
             hw.SetRenderQueueOffset(2);
             m.Highway = hw;

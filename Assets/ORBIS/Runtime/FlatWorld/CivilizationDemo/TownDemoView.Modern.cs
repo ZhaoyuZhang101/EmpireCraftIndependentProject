@@ -14,7 +14,8 @@ namespace Orbis.Flat
         TownModernTransitView transit;
 
         internal bool IsModernPresentation => builtModern;
-        internal int ModernParcelCount => (expansion?.ModernBodiesDrawn ?? 0) + modernCoreParcels;
+        internal int ModernSprawlCount => transit?.SprawlBuildingCount ?? 0;
+        internal int ModernParcelCount => (expansion?.ModernBodiesDrawn ?? 0) + modernCoreParcels + ModernSprawlCount;
         int modernCoreParcels;
         internal int ModernVehicleCount => transit?.ActiveVehicleCount ?? 0;
         internal int ModernTramCount => transit?.ActiveTramCount ?? 0;
@@ -46,10 +47,20 @@ namespace Orbis.Flat
                     DestroyModel(ref plot.Glow);
                     plot.LastBlend = plot.LastScale = plot.LastProgress = -1;
                 }
-                foreach (var street in streets)
-                    street.SetSurfaceStyle(modern ? TownMapRoad.SurfaceStyle.CityAsphalt : TownMapRoad.SurfaceStyle.Historic);
+                var plan = Town.Streets;
+                float angle = Mathf.PI * 2f / venueWorld.Width;
+                float widthMul = modern ? (Town.Village ? 1.65f : 2.00f) : 1f;
+                for (int i = 0; i < streets.Length && i < plan.Length; i++)
+                {
+                    var st = plan[i];
+                    streets[i]?.Dispose();
+                    streets[i] = new TownMapRoad(Root, venueWorld, System.Array.ConvertAll(st.Points, Site.Offset),
+                        angle, st.HalfWidth * tilesPerMetre * widthMul);
+                    streets[i].SetDistrict(st.Use);
+                    streets[i].SetSurfaceStyle(modern ? TownMapRoad.SurfaceStyle.CityAsphalt : TownMapRoad.SurfaceStyle.Historic);
+                }
                 modernDressedActors = null;
-                if (!modern) { transit?.Dispose(); transit = null; }
+                if (!modern) { transit?.Dispose(); transit = null; Town.ModernSprawlAreaSqM = 0f; Town.ModernSprawlBuildingCount = 0; }
             }
 
             // Residents adopt contemporary clothing (re-applied whenever the actor roster is rebuilt).

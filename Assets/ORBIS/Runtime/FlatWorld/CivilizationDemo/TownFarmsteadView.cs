@@ -63,6 +63,8 @@ namespace Orbis.Flat
         internal void Refresh(FlatScrollNavigator nav, bool detailed, TownBuildingShadows shadows)
         {
             if (disposed) return;
+            // In a modern metropolis the inner suburban farmland outside the ancient walls is urbanised into CBD & outer districts.
+            if (town.IsModernMetropolis) { ActiveFarmCount = VisibleFarmerCount = 0; Hide(); return; }
             var farms = town.Farmsteads;
             if (farms.Length == 0 || town.UrbanExpansionTier <= 0) { Hide(); return; }
 

@@ -197,9 +197,9 @@ namespace Orbis.Flat
                         var town = detail.Town;
                         Check(town.ModernStage == TownModernStage.Metropolis && detail.IsModernPresentation,
                             $"Real tech unlock turns the city into a Modern Metropolis (stage={town.ModernStage}, presentation={detail.IsModernPresentation})");
-                        Check(detail.ModernParcelCount >= 20,
-                            $"Non-heritage parcels rebuilt as modern apartments/shops/malls/towers (modernParcels={detail.ModernParcelCount})");
-                        Check(detail.ModernVehicleCount >= 8 && detail.ModernTramCount >= 1 && detail.HasRingExpressway,
+                        Check(detail.ModernParcelCount >= 100 && detail.ModernSprawlCount >= 40 && town.InternalAreaSqM >= 14000f,
+                            $"Sprawling modern metropolis built beyond the ancient walls (totalModern={detail.ModernParcelCount}, outerSprawl={detail.ModernSprawlCount}, area={town.InternalAreaSqM:0}m²)");
+                        Check(detail.ModernVehicleCount >= 20 && detail.ModernTramCount >= 1 && detail.HasRingExpressway,
                             $"Urban transit live: vehicles={detail.ModernVehicleCount}, trams={detail.ModernTramCount}, ringExpressway={detail.HasRingExpressway}");
                         Check(detail.ModernDressedResidentCount >= 3,
                             $"Residents wear contemporary clothing (modernDressed={detail.ModernDressedResidentCount}/{detail.Actors?.Length ?? 0})");
@@ -208,7 +208,8 @@ namespace Orbis.Flat
                             $"Ancient walls are ceremonial heritage only (gatesClosedMask={town.ClosedGateMask}, closeRefused={closeRefused}, defensiveRings={town.StandingWallRingsMask})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "02_modern_metropolis_overview.png"));
 
-                        nav.BeginTownView(targetSite.Location, 1250f, app.CalendarDay);
+                        // Close-up of the new outer CBD wide 9.2m boulevard, 2.5m light-rail, full-scale buses/cars & skyscrapers
+                        nav.BeginTownView(targetSite.Offset(new Vector2(0f, -58f)), 1050f, app.CalendarDay);
                         stage = 25; waitFrames = 16;
                         break;
                     }
@@ -217,13 +218,13 @@ namespace Orbis.Flat
                     {
                         if (--waitFrames > 0) return;
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "03_modern_downtown_heritage_walls.png"));
-                        // Street-level close-up along a main avenue (shops, traffic, trams, modern-dressed people)
+                        // Street-level close-up at the open ancient gate & wide asphalt avenue (compare human vs car/road scale!)
                         var detail = townDemo.DetailView;
                         var streets = detail.Town.ActiveCrowdStreets();
                         var avenue = streets.Where(s => s.Use == TownDistrict.MainStreet && s.Points.Length >= 2)
                             .OrderByDescending(s => s.Points[s.Points.Length - 1].magnitude).FirstOrDefault();
                         Vector2 focus = avenue.Points != null ? Vector2.Lerp(avenue.Points[0], avenue.Points[avenue.Points.Length - 1], .62f) : new Vector2(0, 14);
-                        nav.BeginTownView(targetSite.Offset(focus), 2300f, app.CalendarDay);
+                        nav.BeginTownView(targetSite.Offset(focus), 1850f, app.CalendarDay);
                         stage = 3; waitFrames = 18;
                         break;
                     }
@@ -232,10 +233,10 @@ namespace Orbis.Flat
                     {
                         if (--waitFrames > 0) return;
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "04_modern_street_level.png"));
-                        // Modern night: open gates, lamps & traffic
+                        // Modern night: open gates, lamps, traffic & glowing CBD skyline
                         SetLocalTime(app, targetSite.Location, 4.0, .02);
                         townDemo.DetailView?.Town.Tick(0.1f, app.CalendarDay, -0.45f);
-                        nav.BeginTownView(targetSite.Location, 1000f, app.CalendarDay);
+                        nav.BeginTownView(targetSite.Offset(new Vector2(0f, -32f)), 800f, app.CalendarDay);
                         stage = 35; waitFrames = 18;
                         break;
                     }
@@ -264,8 +265,8 @@ namespace Orbis.Flat
                                     railLink.Construction.Tick(core.Map, 0.25f, stampWorldRoad: true);
                                 railLink.Road.SetBuildProgress(1f);
                             }
-                            var mid = railLink.Road.At(.5f);
-                            nav.FocusTownView(mid, 180f, app.CalendarDay);
+                            var mid = railLink.Road.At(.35f);
+                            nav.FocusTownView(mid, 125f, app.CalendarDay);
                         }
                         stage = 4; waitFrames = 30;
                         break;

@@ -138,11 +138,24 @@ namespace Orbis.Flat
                 }
             }
             int tierSum = 0;
+            var neighborBuf = new List<Vector2>(8);
             for (int i = 0; i < locations.Length; i++)
             {
                 var site = catalog.Sites[i];
                 var st = states[site.Key];
-                tierSum += st.UrbanExpansionTier;
+                neighborBuf.Clear();
+                if (!site.Village && site.Scale > 0f)
+                {
+                    for (int j = 0; j < catalog.Settlements.Count; j++)
+                    {
+                        var other = catalog.Settlements[j];
+                        if (other.Key == site.Key) continue;
+                        if (TownRoadNetwork.Separation(site.Location, other.Location) > tileAngle * 5.0) continue;
+                        neighborBuf.Add(site.LocalMetres(other.Location));
+                    }
+                }
+                st.NeighborOffsetsMetres = neighborBuf.Count > 0 ? neighborBuf.ToArray() : Array.Empty<Vector2>();
+                tierSum += st.UrbanExpansionTier + (st.ActiveFarmsteadCount > 0 ? 100 : 0) + (int)st.ModernStage * 1000;
                 float clearRadius = site.Village ? 12f : Mathf.Max(16f, st.UrbanOuterRadiusMetres - 1f);
                 footprints[i] = new FlatTreeFootprint(site.Location.Longitude, site.Location.Latitude, site.Scale * clearRadius);
                 locations[i] = site.Location; strengths[i] = site.Strength;
@@ -717,7 +730,7 @@ namespace Orbis.Flat
             for (int i = 0; i < catalog.Sites.Count; i++)
             {
                 if (states.TryGetValue(catalog.Sites[i].Key, out var st))
-                    sum += st.UrbanExpansionTier + (st.ActiveFarmsteadCount > 0 ? 100 : 0);
+                    sum += st.UrbanExpansionTier + (st.ActiveFarmsteadCount > 0 ? 100 : 0) + (int)st.ModernStage * 1000;
             }
             if (sum == lastTreeFootprintSum) return;
             lastTreeFootprintSum = sum;

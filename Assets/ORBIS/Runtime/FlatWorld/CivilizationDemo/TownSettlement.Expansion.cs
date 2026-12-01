@@ -731,6 +731,8 @@ namespace Orbis.Flat
                     }
                     area += ReclaimedUrbanAreaBonus();
                 }
+                if (IsModernMetropolis && !Village)
+                    area += ModernSprawlAreaSqM > 0f ? ModernSprawlAreaSqM : 16500f;
                 return area;
             }
         }
@@ -800,7 +802,9 @@ namespace Orbis.Flat
             return new Vector4(43.0f, 32.4f, 0f, 0f);
         }
 
-        internal float UrbanOuterRadiusMetres => Village ? 13f : UrbanExpansionTier switch
+        internal float UrbanOuterRadiusMetres => Village ? 13f
+            : IsModernMetropolis ? (UrbanExpansionTier >= 2 ? 108f : UrbanExpansionTier == 1 ? 86f : 68f)
+            : UrbanExpansionTier switch
         {
             2 => ActiveFarmsteadCount > 0 ? 59f : 45f,
             1 => ActiveFarmsteadCount > 0 ? 48f : 33f,

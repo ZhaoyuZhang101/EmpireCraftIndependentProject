@@ -508,8 +508,8 @@ namespace Orbis.Flat
                 int activeFarms = town.ActiveFarmsteadCount;
                 if (activeFarms > 0) summary += $"  |  城郊农庄 {activeFarms} 处";
                 if (town.IsModernMetropolis && view != null)
-                    summary += $"  |  现代都市 · 车流 {view.ModernVehicleCount} 辆 · 轻轨 {view.ModernTramCount} 列" +
-                               (view.HasRingExpressway ? " · 高速环路" : "");
+                    summary += $"  |  现代都市 · 新区 {view.ModernSprawlCount} 座 · 车流 {view.ModernVehicleCount} 辆 · 轻轨 {view.ModernTramCount} 列" +
+                               (view.HasRingExpressway ? " · 外环高速" : "");
                 urbanStatus.text = summary;
             }
             if (town.FortificationsStarted)
