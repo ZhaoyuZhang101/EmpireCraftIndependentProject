@@ -209,10 +209,11 @@ namespace Orbis.Flat
                     party.Caption = null;
                 }
                 party.Caption ??= j.PersonName + " · " + AW3SchoolCatalog.TransportModeName(mode) + "\n赴" + (party.Destination ?? j.ToCityName);
-                // Keep the transport recognizable on the ordinary map and restore town scale at street zoom.
+                // Keep the transport recognizable on the ordinary map without ballooning over village/city blocks.
                 float townScale = Mathf.Max(party.To.Scale,party.From.Scale);
                 if (townScale <= 0) townScale = angle / 65f;
-                float scale = Mathf.Max(townScale, angle*6f/Mathf.Max(1,nav.PixelsPerTile));
+                float maxScholarScale = mode == AW3TravelTransportMode.OceanShip ? townScale * 3.8f : townScale * 2.25f;
+                float scale = Mathf.Clamp(angle * 6f / Mathf.Max(1f, nav.PixelsPerTile), townScale, maxScholarScale);
                 if (!TownDemoView.Place(party.Actor,nav,loc,scale)) continue;
                 var frame = PlanetCoordinateSystem.LocalFrame(loc, default, 1);
                 var direction = frame.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(leg.B));

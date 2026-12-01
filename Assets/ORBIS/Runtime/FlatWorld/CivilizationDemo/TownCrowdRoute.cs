@@ -76,6 +76,23 @@ namespace Orbis.Flat
             }
         }
 
+        internal void SampleLocal(float distance, float lane, out Vector2 position, out Vector2 forward, out Vector2 acrossDir)
+        {
+            int lo = 0, hi = nodes.Length - 1;
+            while (hi > lo + 1)
+            {
+                int mid = (lo + hi) / 2;
+                if (nodes[mid].Distance < distance) lo = mid;
+                else hi = mid;
+            }
+            ref var a = ref nodes[lo];
+            ref var b = ref nodes[hi];
+            float t = Mathf.InverseLerp(a.Distance, b.Distance, distance);
+            forward = Vector2.LerpUnclamped(a.Heading, b.Heading, t).normalized;
+            acrossDir = Vector2.LerpUnclamped(a.Across, b.Across, t);
+            position = Vector2.LerpUnclamped(a.Local, b.Local, t) + acrossDir * lane;
+        }
+
         internal bool Sample(float distance, float lane, float scale, out Vector2 position, out Vector2 forward,
             out Vector3 ground, out Quaternion frame)
         {

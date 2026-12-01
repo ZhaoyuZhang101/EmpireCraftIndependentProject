@@ -9,6 +9,8 @@ namespace Orbis.Flat
         HanTownVillager royalActor;
         Person royalOccupant;
         float royalWalk;
+        Vector2 royalLocalPos;
+        bool royalLocalActive;
         TownBuildingShadows.Caster courtShadow, royalShadow;
 
         internal bool IsCapitalSeat => !Site.Village && Site.City?.Realm is Realm realm && realm.Alive &&
@@ -26,6 +28,7 @@ namespace Orbis.Flat
 
         void RefreshPalace(FlatScrollNavigator nav, bool running, TownBuildingShadows shadows)
         {
+            royalLocalActive = false;
             if (!InDetail || !IsCapitalSeat)
             {
                 if (palaceCourt || royalActor) ReleasePalace();
@@ -51,11 +54,15 @@ namespace Orbis.Flat
                 }
             }
             if (!royalActor) return;
+            int wantOutfit = builtModern ? 1 : 0;
+            if (royalActor.ModernOutfit != wantOutfit) royalActor.SetModernOutfit(wantOutfit);
             if (running) royalWalk = Mathf.Repeat(royalWalk + Time.deltaTime, 14);
             // Receive visitors outside the gate, crossing the forecourt between audiences.
             float turn = royalWalk < 7 ? Mathf.InverseLerp(3, 6, royalWalk) : 1 - Mathf.InverseLerp(10, 13, royalWalk);
-            var location = Site.Offset(Town.Lots[0].Position + new Vector2(Mathf.Lerp(2.74f, 3.86f, turn), -4.60f));
-            if (!Place(royalActor.transform, nav, location, Site.Scale)) return;
+            royalLocalPos = Town.Lots[0].Position + new Vector2(Mathf.Lerp(2.74f, 3.86f, turn), builtModern ? -3.20f : -4.60f);
+            royalLocalActive = true;
+            var location = Site.Offset(royalLocalPos);
+            if (!Place(royalActor.transform, nav, location, Site.Scale)) { royalLocalActive = false; return; }
             bool walking = royalWalk > 3 && royalWalk < 6 || royalWalk > 10 && royalWalk < 13;
             var north = royalActor.transform.forward;
             royalActor.transform.rotation *= Quaternion.Euler(0, walking ? royalWalk < 7 ? 90 : -90 : 180, 0);

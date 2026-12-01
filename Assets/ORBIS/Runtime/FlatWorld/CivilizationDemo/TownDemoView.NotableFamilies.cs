@@ -14,6 +14,8 @@ namespace Orbis.Flat
             public HanTownVillager Actor;
             public TownBuildingShadows.Caster Shadow;
             public int MemberIndex;
+            public Vector2 LocalPos;
+            public bool LocalActive;
         }
 
         List<NotableFamilyGroup> notableFamilies = new List<NotableFamilyGroup>();
@@ -39,9 +41,15 @@ namespace Orbis.Flat
 
             if (running) notableClock += Time.deltaTime;
 
+            var notablePos = new Vector2[notableActors.Count];
+            var notableWalk = new bool[notableActors.Count];
+            var notableYaw = new float[notableActors.Count];
+            var notableActive = new bool[notableActors.Count];
+
             for (int i = 0; i < notableActors.Count; i++)
             {
                 var item = notableActors[i];
+                item.LocalActive = false;
                 if (!item.Actor || item.Member == null) continue;
 
                 // Royal monarch himself is already rendered by TownDemoView.Palace.cs (royalActor),
@@ -52,20 +60,63 @@ namespace Orbis.Flat
                     continue;
                 }
 
-                Vector2 pos;
-                bool walking;
-                float yawDeg;
-                ComputeFamilyMemberPose(item.Group, item.MemberIndex, notableClock, out pos, out walking, out yawDeg);
+                int wantOutfit = builtModern ? HanTownVillager.ModernOutfitFor(
+                    item.Member.IsChild ? TownProfession.Child : TownProfession.Scholar, item.MemberIndex + item.Group.GroupIndex * 3) : 0;
+                if (item.Actor.ModernOutfit != wantOutfit) item.Actor.SetModernOutfit(wantOutfit);
 
-                var loc = Site.Offset(pos);
+                ComputeFamilyMemberPose(item.Group, item.MemberIndex, notableClock, out notablePos[i], out notableWalk[i], out notableYaw[i]);
+                notableActive[i] = true;
+            }
+
+            // Deterministic personal-space separation across ALL notable family members & the monarch so nobody ever clips!
+            const float minVipSep = 0.92f;
+            const float minVipSepSq = minVipSep * minVipSep;
+            for (int iter = 0; iter < 6; iter++)
+            {
+                for (int i = 0; i < notableActors.Count; i++)
+                {
+                    if (!notableActive[i]) continue;
+                    if (royalLocalActive)
+                    {
+                        Vector2 d = notablePos[i] - royalLocalPos;
+                        float dSq = d.sqrMagnitude;
+                        if (dSq < minVipSepSq)
+                        {
+                            float dist = Mathf.Sqrt(dSq);
+                            Vector2 n = dist > 1e-3f ? d / dist : new Vector2(-1f, -0.2f).normalized;
+                            notablePos[i] += n * (minVipSep - dist);
+                        }
+                    }
+                    for (int j = i + 1; j < notableActors.Count; j++)
+                    {
+                        if (!notableActive[j]) continue;
+                        Vector2 d = notablePos[i] - notablePos[j];
+                        float dSq = d.sqrMagnitude;
+                        if (dSq >= minVipSepSq) continue;
+                        float dist = Mathf.Sqrt(dSq);
+                        Vector2 n = dist > 1e-3f ? d / dist : new Vector2(Mathf.Cos(i * 1.7f + j), Mathf.Sin(i * 1.7f + j));
+                        float push = (minVipSep - dist) * 0.52f;
+                        notablePos[i] += n * push;
+                        notablePos[j] -= n * push;
+                    }
+                }
+            }
+
+            for (int i = 0; i < notableActors.Count; i++)
+            {
+                if (!notableActive[i]) continue;
+                var item = notableActors[i];
+                item.LocalPos = notablePos[i];
+                var loc = Site.Offset(notablePos[i]);
                 // Children keep the family's 1.08 footing scale: the rig itself reshapes them with child proportions.
                 float memberScale = Site.Scale * 1.08f;
                 if (!Place(item.Actor.transform, nav, loc, memberScale)) continue;
+                item.LocalActive = true;
 
                 var north = item.Actor.transform.forward;
-                item.Actor.transform.rotation *= Quaternion.Euler(0f, yawDeg, 0f);
+                item.Actor.transform.rotation *= Quaternion.Euler(0f, notableYaw[i], 0f);
                 // Little ones scamper (run) to keep up with the adults' stroll.
-                item.Actor.SetMotion(running && walking ? (item.Member.IsChild ? 1.45f : 0.65f) : 0f, false);
+                item.Actor.SetMotion(running && notableWalk[i] ? (item.Member.IsChild ? 1.45f : 0.65f) : 0f, false);
                 var radial = GeographicUp(loc);
                 item.Actor.SetMapFooting(nav.IsAtlas ? radial : Vector3.zero, nav.IsAtlas ? north : Vector3.zero);
                 shadows.DrawResident(ref item.Shadow, item.Actor, radial);
@@ -109,36 +160,37 @@ namespace Orbis.Flat
         {
             if (group.Standing == NotableStandingKind.Royal && IsCapitalSeat)
             {
-                // Royal Family strolls right alongside the Monarch across the Palace Forecourt!
+                // Royal Family strolls right alongside the Monarch across the Palace Forecourt with clean >=1.0m personal spacing!
                 float walkT = Mathf.Repeat(royalWalk, 14f);
                 float turn = walkT < 7f ? Mathf.InverseLerp(3f, 6f, walkT) : 1f - Mathf.InverseLerp(10f, 13f, walkT);
                 walking = (walkT > 3f && walkT < 6f) || (walkT > 10f && walkT < 13f);
                 yawDeg = walking ? (walkT < 7f ? 90f : -90f) : 180f;
-                Vector2 monarchBase = Town.Lots[0].Position + new Vector2(Mathf.Lerp(2.74f, 3.86f, turn), -4.60f);
-                // Place Empress/Spouse beside Monarch & Princes/Princesses closely behind in tight royal entourage
+                Vector2 monarchBase = Town.Lots[0].Position + new Vector2(Mathf.Lerp(2.74f, 3.86f, turn), builtModern ? -3.20f : -4.60f);
                 Vector2 rel = memberIdx switch
                 {
-                    1 => new Vector2(-0.88f, -0.18f),
-                    2 => new Vector2(-0.42f, -0.92f),
-                    3 => new Vector2(0.54f, -0.88f),
-                    _ => new Vector2(-1.35f, -0.68f)
+                    1 => new Vector2(-1.12f, -0.08f),
+                    2 => new Vector2(-0.56f, -1.10f),
+                    3 => new Vector2(0.62f, -1.08f),
+                    _ => new Vector2(-1.78f, -1.06f)
                 };
                 pos = monarchBase + rel;
                 return;
             }
 
-            // Other VIP Families (City Governor, Officials, Nobles, Scholars) stroll together near their home lot / central avenue!
+            // Other VIP Families stroll cleanly around their OWN distinct home courtyard (never piling all 4 families onto Lots[0]!)
             int homeIdx = FindLotForFamily(group);
             Vector2 homeAnchor = homeIdx >= 0 && homeIdx < Town.Lots.Length
                 ? TownSettlement.Door(Town.Lots[homeIdx], 2)
-                : new Vector2(0f, -1.5f);
-            Vector2 strollTarget = group.GroupIndex switch
+                : new Vector2((group.GroupIndex - 1.5f) * 4.5f, -3.5f);
+            // Offset each non-royal family onto a distinct quiet courtyard stroll lane away from the Palace Gate
+            Vector2 strollDelta = group.GroupIndex switch
             {
-                0 => new Vector2(-2.2f, -1.2f),
-                1 => new Vector2(2.4f, -1.6f),
-                2 => new Vector2(-1.4f, -3.8f),
-                _ => new Vector2(1.8f, 0.8f)
+                0 => new Vector2(2.6f, 0.2f),
+                1 => new Vector2(-2.6f, 0.2f),
+                2 => new Vector2(2.2f, -0.3f),
+                _ => new Vector2(-2.2f, -0.3f)
             };
+            Vector2 strollTarget = homeAnchor + strollDelta;
 
             float period = 16f + group.GroupIndex * 3.5f;
             float phase = Mathf.Repeat(clock + group.GroupIndex * 4.2f, period);
@@ -151,16 +203,16 @@ namespace Orbis.Flat
             if (phase >= period * 0.5f) dir = -dir;
             yawDeg = dir.sqrMagnitude > 1e-4f ? Mathf.Atan2(dir.x, dir.y) * Mathf.Rad2Deg : 180f;
 
-            // Family walks in a tight, warm formation: head in front, spouse right beside, children trailing closely!
+            // Family walks in a clean, non-overlapping formation (>= 1.0m personal space between every member!)
             Vector2 forward = dir.sqrMagnitude > 1e-4f ? dir.normalized : Vector2.down;
             Vector2 right = new Vector2(forward.y, -forward.x);
             Vector2 offset = memberIdx switch
             {
                 0 => Vector2.zero,
-                1 => right * 0.72f - forward * 0.14f,
-                2 => -right * 0.55f - forward * 0.75f,
-                3 => right * 0.45f - forward * 0.88f,
-                _ => -forward * 1.25f
+                1 => right * 1.05f - forward * 0.14f,
+                2 => -right * 1.00f - forward * 0.98f,
+                3 => right * 1.00f - forward * 1.08f,
+                _ => -forward * 1.95f
             };
             pos = headPos + offset;
         }
@@ -168,17 +220,26 @@ namespace Orbis.Flat
         int FindLotForFamily(NotableFamilyGroup group)
         {
             if (group.Standing == NotableStandingKind.Royal) return 0;
-            int nthCottage = Math.Max(0, group.PreferredLotIndex - 1);
-            int seen = 0;
-            for (int i = 0; i < Town.Completed && i < Town.Lots.Length; i++)
+            int completed = Math.Min(Town.Completed, Town.Lots.Length);
+            if (completed <= 1) return 0;
+            // Assign each non-royal VIP family a distinct completed building lot across the city so families never pile together!
+            int slot = Math.Max(0, group.GroupIndex + Math.Max(0, group.PreferredLotIndex - 1));
+            int cottageCount = 0;
+            for (int i = 1; i < completed; i++)
+                if (Town.Lots[i].Kind == TownBuildingKind.Cottage) cottageCount++;
+            if (cottageCount > 0 && slot < cottageCount)
             {
-                if (Town.Lots[i].Kind == TownBuildingKind.Cottage)
+                int seen = 0;
+                for (int i = 1; i < completed; i++)
                 {
-                    if (seen == nthCottage) return i;
-                    seen++;
+                    if (Town.Lots[i].Kind == TownBuildingKind.Cottage)
+                    {
+                        if (seen == slot) return i;
+                        seen++;
+                    }
                 }
             }
-            return Town.Completed > 1 ? 1 : 0;
+            return 1 + (slot % (completed - 1));
         }
 
         internal void PinNotableFamilies(Camera camera, TownDemoHud hud)

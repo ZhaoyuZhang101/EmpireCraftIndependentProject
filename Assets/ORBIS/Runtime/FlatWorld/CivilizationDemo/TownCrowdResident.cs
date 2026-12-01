@@ -29,13 +29,15 @@ namespace Orbis.Flat
         internal readonly TownCrowdRoute Route;
         readonly TownStreetDuty duty;
         readonly float start, end, stride, stop, phase, lane, pairedSide;
+        internal float ActiveLane { get; private set; }
         internal readonly float PoseOffset;
         internal readonly int AgeClass;              // 0 adult, 1 child, 2 teen, 3 small child
         internal readonly TownProfession Profession;
+        internal float Inset => Mathf.Min(Route.Length * .2f, 1.65f);
         // Children dash between doorsteps: the accelerated walk cycle plus a forward lean reads as running.
         internal bool Running => Motion == TownStreetMotion.Walk && stride > 1.5f;
         internal float NormalizedLateralRatio => Route != null && Route.VisualHalfWidth > 1e-4f
-            ? Mathf.Abs(lane) / Route.VisualHalfWidth : 0f;
+            ? Mathf.Abs(ActiveLane) / Route.VisualHalfWidth : 0f;
         internal bool IsOnModernSidewalk => Route != null && Route.ModernSidewalk
             && NormalizedLateralRatio >= .73f && NormalizedLateralRatio <= .98f;
 
@@ -61,7 +63,8 @@ namespace Orbis.Flat
             TownStreetDuty.Farmer => "查看农具", TownStreetDuty.Neighbour => "与街坊交谈", TownStreetDuty.Play => "蹲在路边玩耍", _ => "在路旁歇脚"
         };
 
-        internal TownCrowdResident(TownSite site, int slot, Person record, TownCrowdRoute route, uint seed, bool meeting)
+        internal TownCrowdResident(TownSite site, int slot, Person record, TownCrowdRoute route, uint seed, bool meeting,
+            int routeRank = 0, int routeBudget = 1, int preferredSide = 0)
         {
             int local = TownSettlement.MaxCrew + slot;
             Person = record == null ? TownPersonRef.Local(local) : TownPersonRef.Recorded(record.Id);
@@ -104,37 +107,55 @@ namespace Orbis.Flat
             }
             Profession = AgeClass != 0 ? TownProfession.Child : HanTownVillager.ProfessionOf(Trade, (int)(seed >> 3));
             // The ends of a street may be gate leaves or doorsteps. Stop indoors of
-            // both gate lines and distribute destinations along the usable street.
+            // both gate lines and distribute destinations cleanly along the entire usable street.
             float inset = Mathf.Min(route.Length * .2f, 1.65f);
-            float usable = route.Length - inset * 2;
+            float usable = Mathf.Max(.4f, route.Length - inset * 2);
             uint schedule = meeting ? Hash((uint)(site.Key * 31 + slot / 12)) : seed;
-            start = inset + usable * (.01f + .22f * Fraction(schedule + 11));
-            end = inset + usable * (.52f + .46f * Fraction(schedule + 12));
             pairedSide = (slot & 1) == 0 ? 1 : -1;
-            if (meeting) stride = .95f;
+            if (meeting)
+            {
+                stride = .95f;
+                // Place meeting neighbours face-to-face ~1.0m apart along the sidewalk (NEVER overlapping shoulders!).
+                float meetCenter = inset + usable * (.22f + .56f * Fraction(schedule + 12));
+                float halfGap = Mathf.Min(.52f, usable * .18f);
+                start = inset + usable * (.04f + .20f * Fraction(schedule + 11));
+                end = Mathf.Clamp(meetCenter + pairedSide * halfGap, inset, route.Length - inset);
+                if (end < start + .8f) start = Mathf.Max(inset, end - Mathf.Min(usable * .45f, 3.2f));
+            }
+            else
+            {
+                start = inset + usable * (.02f + .30f * Fraction(schedule + 11));
+                end = inset + usable * (.54f + .44f * Fraction(schedule + 12));
+            }
             if (route.ModernSidewalk)
             {
                 // Modern metropolis streets have raised concrete sidewalks on both sides (|x| in [0.72, 0.985] of VisualHalfWidth).
                 // Pedestrians walk strictly inside the paved sidewalk band [0.77, 0.93] — NEVER down the asphalt vehicle lanes!
                 float sidewalkSign = meeting
                     ? (((slot / 12) & 1) == 0 ? 1f : -1f)
-                    : (Fraction(seed + 6) < .5f ? 1f : -1f);
+                    : (preferredSide != 0 ? preferredSide : (Fraction(seed + 6) < .5f ? 1f : -1f));
                 float ratio = meeting
-                    ? (pairedSide > 0 ? .80f : .90f)
+                    ? .85f
                     : Mathf.Lerp(.77f, .93f, Fraction(seed + 13));
                 lane = sidewalkSign * route.VisualHalfWidth * ratio;
             }
             else
             {
-                lane = route.Width * (meeting ? pairedSide * .58f : (Fraction(seed + 6) * 2 - 1) * .65f);
+                lane = route.Width * (meeting ? pairedSide * .48f : (Fraction(seed + 6) * 2 - 1) * .62f);
             }
+            ActiveLane = lane;
             stop = duty switch
             {
                 TownStreetDuty.Neighbour => 6.2f, TownStreetDuty.Market => 8f + 4f * Fraction(seed + 9),
                 TownStreetDuty.Porter => 2.8f, TownStreetDuty.Errand => 1.1f, TownStreetDuty.Play => 1.4f + 1.6f * Fraction(seed + 9),
                 _ => 3.5f + 2f * Fraction(seed + 9)
             };
-            phase = Fraction(schedule + 7) * (2 * (end - start) / stride + stop + .6f);
+            float cycle = 2f * Mathf.Max(.2f, end - start) / stride + stop + .6f;
+            // Stratify phases across pedestrians sharing a street so they start evenly spaced rather than clumped!
+            float strat = meeting
+                ? Fraction(schedule + 7)
+                : Mathf.Repeat((routeRank + .25f + .5f * Fraction(seed + 7)) / Mathf.Max(1, routeBudget), 1f);
+            phase = strat * cycle;
         }
 
         internal static uint Hash(uint x)
@@ -160,27 +181,65 @@ namespace Orbis.Flat
             return Pose;
         }
 
-        internal bool Place(float clock, float scale, out Vector3 ground, out Quaternion frame, out Vector2 facing)
+        internal void ClampLaneToWalkable(ref float resolvedLane)
         {
-            float travel = (end - start) / stride;
+            if (Route == null) return;
+            if (Route.ModernSidewalk)
+            {
+                float sign = lane >= 0f ? 1f : -1f;
+                float lo = Route.VisualHalfWidth * .75f;
+                float hi = Route.VisualHalfWidth * .95f;
+                resolvedLane = sign * Mathf.Clamp(Mathf.Abs(resolvedLane), lo, hi);
+            }
+            else
+            {
+                float cap = Route.Width * .65f;
+                resolvedLane = Mathf.Clamp(resolvedLane, -cap, cap);
+            }
+        }
+
+        internal void ComputeScheduledState(float clock, out float distance, out float baseLane, out bool returning, out bool stationary)
+        {
+            float travel = Mathf.Max(.2f, end - start) / stride;
             float time = Mathf.Repeat(clock + phase, 2 * travel + stop + .6f);
             bool outward = time < travel, atEnd = !outward && time < travel + stop;
-            bool returning = !outward && !atEnd && time < 2 * travel + stop;
+            returning = !outward && !atEnd && time < 2 * travel + stop;
+            stationary = !outward && !returning;
             Carrying = !AtNight && duty == TownStreetDuty.Porter && (outward || atEnd && time < travel + stop * .45f);
-            float distance = outward ? start + time * stride : returning ? end - (time - travel - stop) * stride : atEnd ? end : start;
+            distance = outward ? start + time * stride : returning ? end - (time - travel - stop) * stride : atEnd ? end : start;
             Motion = outward || returning ? TownStreetMotion.Walk :
                 !AtNight && atEnd && duty != TownStreetDuty.Errand && duty != TownStreetDuty.Neighbour ? TownStreetMotion.Work : TownStreetMotion.Idle;
-            bool placed = Route.Sample(distance, lane, scale, out Position, out facing, out ground, out frame);
+            baseLane = lane;
+        }
+
+        internal bool CommitPlacement(float distance, float resolvedLane, bool returning, bool stationary, float scale,
+            out Vector3 ground, out Quaternion frame, out Vector2 facing)
+        {
+            ClampLaneToWalkable(ref resolvedLane);
+            ActiveLane = resolvedLane;
+            bool placed = Route.Sample(distance, resolvedLane, scale, out Position, out facing, out ground, out frame);
             if (returning) facing = -facing;
-            else if (!outward && !returning)
+            else if (stationary)
             {
-                float laneSign = lane >= 0 ? 1f : -1f;
-                float side = duty == TownStreetDuty.Neighbour
-                    ? (Route.ModernSidewalk ? pairedSide * laneSign : -pairedSide)
-                    : laneSign;
-                facing = new Vector2(facing.y, -facing.x) * side;
+                if (duty == TownStreetDuty.Neighbour && Route.ModernSidewalk)
+                {
+                    // Face conversational partner cleanly along the sidewalk
+                    facing = -facing * pairedSide;
+                }
+                else
+                {
+                    float laneSign = resolvedLane >= 0 ? 1f : -1f;
+                    float side = duty == TownStreetDuty.Neighbour ? -pairedSide : laneSign;
+                    facing = new Vector2(facing.y, -facing.x) * side;
+                }
             }
             return placed;
+        }
+
+        internal bool Place(float clock, float scale, out Vector3 ground, out Quaternion frame, out Vector2 facing)
+        {
+            ComputeScheduledState(clock, out float distance, out float baseLane, out bool returning, out bool stationary);
+            return CommitPlacement(distance, baseLane, returning, stationary, scale, out ground, out frame, out facing);
         }
     }
 }

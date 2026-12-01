@@ -271,6 +271,7 @@ namespace Orbis.Flat
             if (detailed && worksite == null) worksite = new TownWorksiteView(Root, Town);
             worksite?.SetVisible(detailed);
             if (!detailed) return;
+            ResolveCrewDisplayPositions();
             DrawCrowd(nav, camera, running ? crowdDelta : 0);
             worksite.Draw(nav);
             DrawVolley(nav, shadows);
@@ -282,7 +283,7 @@ namespace Orbis.Flat
                 var person = Town.People[i];
                 var actor = Actors[i];
                 if (person.HiddenInside) { actor.ClearWallPose(); Show(actor.gameObject, false); continue; }
-                var location = Site.Offset(person.Position);
+                var location = Site.Offset(person.WallGuardSection < 0 && i < crewDisplayActive.Length && crewDisplayActive[i] ? crewDisplayPos[i] : person.Position);
                 bool raised = person.WallGuardSection >= 0;
                 if (raised)
                 {

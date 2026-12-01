@@ -1068,9 +1068,9 @@ namespace Orbis.Flat
                 Vector2 runMid = Vector2.Lerp(a, b, .5f);
                 if (runMid.magnitude <= Mathf.Max(r3E, r3N) + 52f)
                     streetLanes.Add(lane);
-                // Register walkable inner/mid-ring boulevards & collectors for sidewalk pedestrians
-                if (SidewalkBoulevards.Count < 14 && lane.Length >= 16f &&
-                    runMid.magnitude <= Mathf.Max(r2E, r2N) + 8f)
+                // Register walkable inner/mid-ring boulevards & collectors for sidewalk pedestrians so crowds spread naturally
+                if (SidewalkBoulevards.Count < 36 && lane.Length >= 14f &&
+                    runMid.magnitude <= Mathf.Max(r3E, r3N) + 8f)
                 {
                     SidewalkBoulevards.Add((new[] { a, b }, hw, kind >= 2 ? TownDistrict.Trade : TownDistrict.Housing));
                 }

@@ -221,6 +221,7 @@ namespace Orbis.Flat
             if (!root.gameObject.activeSelf) root.gameObject.SetActive(true);
             ActiveConstructionCount = 0;
             ActiveDispatchCount = 0;
+            MaxActiveRoadCrewScaleRatio = 0f;
             BeginModernFrame();
             float simDt = advancing ? Mathf.Clamp(stepDt, 0f, 0.25f) : 0f;
 
@@ -354,8 +355,12 @@ namespace Orbis.Flat
                         var loc = link.Road.At(prog);
                         float townScale = Mathf.Max(link.A.Scale, link.B.Scale);
                         if (townScale <= 0f) townScale = angle / 65f;
-                        float scale = Mathf.Max(townScale * 1.2f, angle * 7.0f / Mathf.Max(1f, nav.PixelsPerTile));
-                        if (wantModern) scale = Mathf.Min(scale * .55f, HighwayHalfWidthTiles * angle * .26f / .56f);
+                        // Cap regional map icons relative to real settlement scale so zoomed-out carts never balloon and clip villages!
+                        float maxDispatchScale = wantModern
+                            ? HighwayHalfWidthTiles * angle * .26f / .56f
+                            : townScale * 2.10f;
+                        float rawScale = angle * (wantModern ? 3.85f : 7.0f) / Mathf.Max(1f, nav.PixelsPerTile);
+                        float scale = Mathf.Clamp(rawScale, townScale * (wantModern ? .95f : 1.15f), maxDispatchScale);
                         if (!TownDemoView.Place(actor, nav, loc, scale)) continue;
 
                         bool movingIncreasing = (d.ForwardOnLink && d.Phase == OverlandPhase.Outbound) ||
@@ -398,20 +403,32 @@ namespace Orbis.Flat
             return tr;
         }
 
+        internal float MaxActiveRoadCrewScaleRatio { get; private set; }
+
         void DrawRoadWorkers(Link link, FlatScrollNavigator nav, Camera camera, TownDemoHud hud, bool visible, bool labels, float time)
         {
             var proj = link.Construction;
             float head = Mathf.Clamp01(proj.Progress);
             var loc = link.Road.At(head);
             var ahead = link.Road.At(Mathf.Clamp01(head + 0.008f));
-            var behind = link.Road.At(Mathf.Clamp01(head - 0.032f));
             var frame = PlanetCoordinateSystem.LocalFrame(loc, default, 1);
             var dir = frame.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(ahead));
             float yaw = (float)Math.Atan2(dir.X, dir.Y) * Mathf.Rad2Deg;
             float townScale = Mathf.Max(link.A.Scale, link.B.Scale);
             if (townScale <= 0f) townScale = angle / 65f;
-            float workerScale = Mathf.Max(townScale * 1.55f, angle * 9.5f / Mathf.Max(1f, nav.PixelsPerTile));
-            float cartScale = Mathf.Max(townScale * 1.25f, angle * 7.2f / Mathf.Max(1f, nav.PixelsPerTile));
+            // Strictly bound worker & cart world scale so zoomed-out road crews fit neatly inside the road
+            // and NEVER balloon 10-16x larger than surrounding village squares or houses!
+            float workerScale = Mathf.Clamp(angle * 9.5f / Mathf.Max(1f, nav.PixelsPerTile), townScale * 1.35f, townScale * 2.10f);
+            float cartScale = Mathf.Clamp(angle * 7.2f / Mathf.Max(1f, nav.PixelsPerTile), townScale * 1.10f, townScale * 1.95f);
+            if (visible)
+                MaxActiveRoadCrewScaleRatio = Mathf.Max(MaxActiveRoadCrewScaleRatio, Mathf.Max(workerScale, cartScale) / Mathf.Max(1e-7f, townScale));
+
+            double roadLen = Math.Max(1e-6, link.Road.TotalLength);
+            float cartBack = Mathf.Min(head, (float)(3.4 * cartScale / roadLen));
+            var behind = link.Road.At(Mathf.Clamp01(head - cartBack));
+
+            // Dress road crew in contemporary workwear when either connected settlement is already a Modern Metropolis!
+            bool modernCrew = StageOf(link.A) >= TownModernStage.Metropolis || StageOf(link.B) >= TownModernStage.Metropolis;
 
             // Place 3 articulated 3D workers around the advancing roadhead actively hammering/paving!
             for (int i = 0; i < link.Workers.Length; i++)
@@ -419,8 +436,9 @@ namespace Orbis.Flat
                 var w = link.Workers[i];
                 if (!w) continue;
                 if (!visible) { if (w.gameObject.activeSelf) w.gameObject.SetActive(false); continue; }
-                float lat = (i - 1) * 1.15f;
-                float along = i == 1 ? 0.009f : -0.006f;
+                if (modernCrew) w.SetModernOutfit(2);
+                float lat = (i - 1) * 0.78f;
+                float along = (float)((i == 1 ? 1.45 : -0.75) * workerScale / roadLen);
                 var wLoc = link.Road.At(Mathf.Clamp01(head + along));
                 if (!TownDemoView.Place(w.transform, nav, wLoc, workerScale)) continue;
                 var right = w.transform.right;

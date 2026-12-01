@@ -265,6 +265,9 @@ namespace Orbis.Flat
                         detail.MeasureModernSidewalkCompliance(out int totalPeds, out int onSidewalk, out int onCarriageway);
                         Check(totalPeds >= 40 && onCarriageway == 0 && onSidewalk == totalPeds,
                             $"Pedestrians stay strictly on raised concrete sidewalks (onSidewalk={onSidewalk}/{totalPeds}, jaywalkingInCarLanes={onCarriageway})");
+                        detail.MeasurePedestrianClumping(out int activePeds, out int overlappingPeds, out float minPedSep);
+                        Check(activePeds >= 40 && overlappingPeds == 0,
+                            $"Pedestrians maintain clean personal spacing with ZERO body-clipping clumps (active={activePeds}, overlappingPairs={overlappingPeds}, minSep={minPedSep:0.00}m)");
                         int outerSuburbs = RuralSettlementSystem.InCity(targetCity).Count(r => r != null && !r.fort && !r.cleared && r.ruined_at < 0d);
                         Check(town.AnnexedVillageNames.Count >= 1 && outerSuburbs >= 2,
                             $"Metropolis annexed inner village(s) [{string.Join(",", town.AnnexedVillageNames)}] into urban grid and spawned {outerSuburbs} outer suburban villages");
@@ -536,6 +539,9 @@ namespace Orbis.Flat
                     case 7:
                     {
                         if (--waitFrames > 0) return;
+                        float crewRatio = townDemo.Roads?.MaxActiveRoadCrewScaleRatio ?? 0f;
+                        Check(crewRatio <= 2.35f,
+                            $"Regional road construction crews stay compact and proportional to villages/roads (maxScaleRatio={crewRatio:0.00}x)");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "11_twin_city_conurbation.png"));
                         Check(unityErrors == 0, $"Zero Unity console errors during modern metropolis validation (got {unityErrors})");
                         Finish(outDir, failures == 0 && unityErrors == 0 ? 0 : 1);
