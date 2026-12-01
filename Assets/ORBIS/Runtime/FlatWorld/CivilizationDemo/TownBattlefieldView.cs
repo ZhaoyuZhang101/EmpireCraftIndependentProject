@@ -37,6 +37,8 @@ namespace Orbis.Flat
         readonly List<GameObject> smokePool = new List<GameObject>();
         readonly List<GameObject> dustPool = new List<GameObject>();
         readonly GameObject selectionRing;
+        readonly GameObject groundGo;
+        readonly Mesh groundMesh;
         readonly TownHanImpactView impacts;
 
         public readonly RtsFieldBattleSim Sim;
@@ -88,6 +90,27 @@ namespace Orbis.Flat
 
             for (int i = 0; i < Sim.Units.Count; i++)
                 CreateRegimentVisual(Sim.Units[i]);
+
+            // Total War battlefield ground dressing spanning both deployed battle lines
+            float minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
+            for (int i = 0; i < Sim.Units.Count; i++)
+            {
+                var u = Sim.Units[i];
+                minX = Mathf.Min(minX, u.X); maxX = Mathf.Max(maxX, u.X);
+                minZ = Mathf.Min(minZ, u.Z); maxZ = Mathf.Max(maxZ, u.Z);
+            }
+            if (minX <= maxX)
+            {
+                groundMesh = TownArchitecture.BattlefieldDressing((int)(encounter.Key & 0x7fffffff),
+                    minX - 14f, maxX + 14f, minZ - 12f, maxZ + 12f);
+                groundGo = new GameObject("战场地表细节") { layer = root.gameObject.layer };
+                groundGo.transform.SetParent(root, false);
+                groundGo.AddComponent<MeshFilter>().sharedMesh = groundMesh;
+                var gr = groundGo.AddComponent<MeshRenderer>();
+                gr.sharedMaterial = smokeMat;
+                gr.shadowCastingMode = ShadowCastingMode.Off;
+                gr.receiveShadows = false;
+            }
         }
 
         void CreateRegimentVisual(RtsUnit u)
@@ -165,6 +188,7 @@ namespace Orbis.Flat
         {
             if (running && !Paused) Sim.Tick(Mathf.Min(0.08f, dt));
             impacts.Tick(camera, running && !Paused ? dt : 0f);
+            if (groundGo) TownDemoView.Place(groundGo.transform, nav, center, scale);
 
             // 1. Place & animate every Total War regiment formation on the live 3D planet terrain!
             for (int i = 0; i < Sim.Units.Count; i++)
@@ -617,6 +641,7 @@ namespace Orbis.Flat
             if (cannonballMesh) UnityEngine.Object.Destroy(cannonballMesh);
             if (smokeMesh) UnityEngine.Object.Destroy(smokeMesh);
             if (dustMesh) UnityEngine.Object.Destroy(dustMesh);
+            if (groundMesh) UnityEngine.Object.Destroy(groundMesh);
             if (smokeMat && smokeMat != glintMat) UnityEngine.Object.Destroy(smokeMat);
             if (flashMesh) UnityEngine.Object.Destroy(flashMesh);
             if (ringMesh) UnityEngine.Object.Destroy(ringMesh);

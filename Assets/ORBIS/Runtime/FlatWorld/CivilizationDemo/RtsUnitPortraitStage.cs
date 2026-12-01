@@ -136,9 +136,11 @@ namespace Orbis.Flat
                 case RtsArmType.Cavalry:
                     // Heroic 3/4 rider bust: horse neck & head sweep across the lower frame, rider's helmet & armor fill the top!
                     unitRig.Root.localPosition = new Vector3(0.10f, 0.0f, 0.10f);
-                    stageCam.fieldOfView = 25f;
-                    stageCam.transform.position = StageOrigin + new Vector3(0.82f, 2.26f, -2.30f);
-                    stageCam.transform.LookAt(StageOrigin + new Vector3(0.04f, 2.02f, 0.06f), Vector3.up);
+                    // Lift the niche so its lintel & crest sit above the mounted rider instead of cluttering the frame
+                    if (backdropGo) backdropGo.transform.localPosition = new Vector3(0f, 0.55f, 0.15f);
+                    stageCam.fieldOfView = 24f;
+                    stageCam.transform.position = StageOrigin + new Vector3(0.80f, 2.32f, -2.30f);
+                    stageCam.transform.LookAt(StageOrigin + new Vector3(0.04f, 2.10f, 0.06f), Vector3.up);
                     break;
                 case RtsArmType.Artillery:
                     // Because CreateStudioCharacter rotates HanTownVillager 180deg, the bronze cannon sits at local (-0.41, 0.84, -1.50).

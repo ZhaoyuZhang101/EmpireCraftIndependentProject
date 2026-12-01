@@ -717,6 +717,41 @@ namespace Orbis.Flat
             tris.Add(hi); tris.Add(hi + 2); tris.Add(hi + 1);
             tris.Add(hi + 1); tris.Add(hi + 2); tris.Add(hi + 3);
 
+            // Layer 4: CK3 destination waypoint — pulsing dark-rimmed double ring + centre pip just beyond the arrowhead
+            {
+                Vector3 up = ups[segs];
+                Vector3 fwdT = tipFwd;
+                Vector3 rgtT = tipRight;
+                Vector3 c = pts[segs] + up * (yIn + scale * 0.01f) + fwdT * (scale * 1.25f);
+                float beat = 0.88f + 0.12f * Mathf.Sin(time * 4.2f);
+                void Ring(float r0, float r1, float lift, Color32 col)
+                {
+                    const int n = 20;
+                    int start = verts.Count;
+                    for (int k = 0; k < n; k++)
+                    {
+                        float ang = k * Mathf.PI * 2f / n;
+                        Vector3 dir = rgtT * Mathf.Cos(ang) + fwdT * Mathf.Sin(ang);
+                        verts.Add(c + up * lift + dir * r0);
+                        verts.Add(c + up * lift + dir * r1);
+                        cols.Add(col); cols.Add(col);
+                    }
+                    for (int k = 0; k < n; k++)
+                    {
+                        int k1 = (k + 1) % n;
+                        int a0 = start + k * 2, b0 = start + k1 * 2;
+                        tris.Add(a0); tris.Add(b0); tris.Add(a0 + 1);
+                        tris.Add(a0 + 1); tris.Add(b0); tris.Add(b0 + 1);
+                        // double-sided so it reads from any camera tilt
+                        tris.Add(a0); tris.Add(a0 + 1); tris.Add(b0);
+                        tris.Add(a0 + 1); tris.Add(b0 + 1); tris.Add(b0);
+                    }
+                }
+                Ring(scale * 0.46f * beat, scale * 0.70f * beat, 0f, outlineCol);
+                Ring(scale * 0.52f * beat, scale * 0.64f * beat, scale * 0.01f, mainCol);
+                Ring(scale * 0.0f, scale * 0.17f, scale * 0.012f, pulseCol);
+            }
+
             var m = vis.ArrowMesh;
             m.Clear();
             m.SetVertices(verts);

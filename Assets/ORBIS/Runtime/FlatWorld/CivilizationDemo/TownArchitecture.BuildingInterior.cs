@@ -133,12 +133,20 @@ namespace Orbis.Flat
             a.Box(0, 0, backZ - .13f, w, .45f, .06f, p.stone);
             a.Box(0, h - .22f, backZ - .14f, w + .18f, .24f, .20f, p.beam);
 
-            // Timber-framed back wall: wainscot rail, recessed dado panels & exposed vertical studs
-            a.Box(0, 1.02f, backZ - .15f, w, .07f, .06f, p.beam);
+            // Timber-framed back wall: wainscot rail, recessed dado panels & exposed dark vertical studs
+            uint studCol = Shade(p.beam, -28);
+            a.Box(0, 1.02f, backZ - .15f, w, .08f, .07f, studCol);
+            a.Box(0, .45f, backZ - .145f, w, .06f, .06f, studCol);
             for (int k = -3; k <= 3; k++)
-                a.Box(k * 1.16f, .52f, backZ - .135f, .96f, .42f, .03f, Shade(wallCol, -14));
+                a.Box(k * 1.16f, .55f, backZ - .135f, .92f, .40f, .03f, Shade(wallCol, -24));
             foreach (float sx in new[] { -3.72f, -1.18f, 1.18f, 3.72f })
-                a.Box(sx, .45f, backZ - .15f, .13f, h - .67f, .07f, p.beam);
+                a.Box(sx, .45f, backZ - .16f, .15f, h - .67f, .08f, studCol);
+            // Diagonal knee braces under the top beam for a crafted timber-frame read
+            foreach (float sx in new[] { -3.72f, 3.72f })
+            {
+                float dir = sx < 0 ? 1f : -1f;
+                a.Beam(P(sx, h - 1.05f, backZ - .17f), P(sx + dir * .62f, h - .26f, backZ - .17f), .10f, .06f, studCol);
+            }
 
             for (int side = -1; side <= 1; side += 2)
             {
