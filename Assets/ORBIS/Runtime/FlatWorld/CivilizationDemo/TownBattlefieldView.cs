@@ -221,11 +221,14 @@ namespace Orbis.Flat
                     shadows?.DrawResident(ref rv.Shadows[s], actor, radial);
                 }
 
-                // Place 3D Heraldic Regiment Standard cleanly behind the phalanx
+                // Place 3D Heraldic Regiment Standard cleanly behind the phalanx with live battle-wind flutter!
                 float backDist = spec.Rows * spec.DepthSpacing * 0.5f + 0.65f;
                 var flagLoc = OffsetMetres(u.X - fwd.x * backDist, u.Z - fwd.y * backDist);
                 if (TownDemoView.Place(rv.BannerGo.transform, nav, flagLoc, scale))
-                    rv.BannerGo.transform.rotation *= Quaternion.Euler(0f, yaw, 0f);
+                {
+                    float sway = Mathf.Sin(Sim.Elapsed * 3.6f + u.UnitId * 1.37f) * 6.5f;
+                    rv.BannerGo.transform.rotation *= Quaternion.Euler(0f, yaw + sway, Mathf.Sin(Sim.Elapsed * 2.4f + u.UnitId) * 2.2f);
+                }
 
                 // Spark real HanRT clash impacts during Melee engagements!
                 if (u.Action == RtsUnitAction.Melee && rv.NextImpactAt <= 0f && camera && rv.Soldiers[0].gameObject.activeInHierarchy)
@@ -251,8 +254,8 @@ namespace Orbis.Flat
                 if (scr.z > 0f && camera.pixelRect.Contains(scr))
                 {
                     hud.PinHoverHealthTooltip(
-                        $"[{RtsUnit.ArmShortGlyph(hu.Arm)}] {hu.Name} · {hSpec.DisplayName}",
-                        (int)hu.Hp, (int)hu.MaxHp, hu.HpRatio, hu.MoraleRatio, hu.TeamRgb, scr);
+                        $"{hu.Name} · {hSpec.DisplayName}",
+                        (int)hu.Hp, (int)hu.MaxHp, hu.HpRatio, hu.MoraleRatio, hu.TeamRgb, scr, hu.Arm);
                 }
             }
 
@@ -261,7 +264,11 @@ namespace Orbis.Flat
             for (int i = 0; i < Sim.Units.Count; i++)
                 if (Sim.Units[i].UnitId == SelectedUnitId && Sim.Units[i].IsAlive) { selUnit = Sim.Units[i]; break; }
             if (selUnit != null && TownDemoView.Place(selectionRing.transform, nav, OffsetMetres(selUnit.X, selUnit.Z), scale * 1.95f))
+            {
+                float selYaw = Mathf.Atan2(selUnit.FacingX, selUnit.FacingZ) * Mathf.Rad2Deg;
+                selectionRing.transform.rotation *= Quaternion.Euler(0f, selYaw, 0f);
                 selectionRing.SetActive(true);
+            }
             else
                 selectionRing.SetActive(false);
 
@@ -390,25 +397,85 @@ namespace Orbis.Flat
 
         static Mesh BuildRegimentBannerMesh(uint rgb, bool side0)
         {
-            Color32 team = new Color32((byte)((rgb >> 16) & 0xff), (byte)((rgb >> 8) & 0xff), (byte)(rgb & 0xff), 255);
-            Color32 gold = new Color32(232, 192, 96, 255);
-            Color32 pole = new Color32(98, 72, 48, 255);
+            byte tr = (byte)((rgb >> 16) & 0xff), tg = (byte)((rgb >> 8) & 0xff), tb = (byte)(rgb & 0xff);
+            Color32 team = new Color32(tr, tg, tb, 255);
+            Color32 teamHi = new Color32((byte)Mathf.Min(255, tr + 30), (byte)Mathf.Min(255, tg + 26), (byte)Mathf.Min(255, tb + 22), 255);
+            Color32 teamDark = new Color32((byte)(tr * 0.58f), (byte)(tg * 0.58f), (byte)(tb * 0.58f), 255);
+            Color32 gold = new Color32(238, 198, 98, 255);
+            Color32 goldDark = new Color32(166, 126, 52, 255);
+            Color32 pole = new Color32(86, 60, 40, 255);
+            Color32 tassel = new Color32(204, 48, 38, 255);
+
             var verts = new List<Vector3>();
             var cols = new List<Color32>();
             var tris = new List<int>();
-            void Q(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color32 col)
+            void Q(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color32 ca, Color32 cb, Color32 cc, Color32 cd)
             {
                 int i = verts.Count;
                 verts.Add(a); verts.Add(b); verts.Add(c); verts.Add(d);
-                cols.Add(col); cols.Add(col); cols.Add(col); cols.Add(col);
+                cols.Add(ca); cols.Add(cb); cols.Add(cc); cols.Add(cd);
                 tris.Add(i); tris.Add(i + 1); tris.Add(i + 2);
                 tris.Add(i); tris.Add(i + 2); tris.Add(i + 3);
             }
+            void T(Vector3 a, Vector3 b, Vector3 c, Color32 ca, Color32 cb, Color32 cc)
+            {
+                int i = verts.Count;
+                verts.Add(a); verts.Add(b); verts.Add(c);
+                cols.Add(ca); cols.Add(cb); cols.Add(cc);
+                tris.Add(i); tris.Add(i + 1); tris.Add(i + 2);
+            }
+
             float s = side0 ? 1f : -1f;
-            Q(new Vector3(-0.04f, 0f, 0f), new Vector3(0.04f, 0f, 0f), new Vector3(0.04f, 2.85f, 0f), new Vector3(-0.04f, 2.85f, 0f), pole);
-            Q(new Vector3(-0.09f, 2.82f, 0f), new Vector3(0.09f, 2.82f, 0f), new Vector3(0.04f, 3.05f, 0f), new Vector3(-0.04f, 3.05f, 0f), gold);
-            Q(new Vector3(0f, 1.85f, 0f), new Vector3(s * 1.10f, 1.98f, 0f), new Vector3(s * 1.10f, 2.75f, 0f), new Vector3(0f, 2.75f, 0f), team);
-            Q(new Vector3(0f, 2.66f, 0.01f), new Vector3(s * 1.10f, 2.66f, 0.01f), new Vector3(s * 1.10f, 2.75f, 0.01f), new Vector3(0f, 2.75f, 0.01f), gold);
+            // Solid crossed-plane timber warpole + bronze butt cap + gilded finial spearhead + crimson tassel
+            Q(new Vector3(-0.04f, 0f, 0f), new Vector3(0.04f, 0f, 0f), new Vector3(0.032f, 2.92f, 0f), new Vector3(-0.032f, 2.92f, 0f), pole, pole, pole, pole);
+            Q(new Vector3(0f, 0f, -0.04f), new Vector3(0f, 0f, 0.04f), new Vector3(0f, 2.92f, 0.032f), new Vector3(0f, 2.92f, -0.032f), pole, pole, pole, pole);
+            Q(new Vector3(-0.08f, 2.86f, 0f), new Vector3(0.08f, 2.86f, 0f), new Vector3(0.08f, 2.94f, 0f), new Vector3(-0.08f, 2.94f, 0f), goldDark, gold, gold, goldDark);
+            T(new Vector3(-0.075f, 2.94f, 0f), new Vector3(0.075f, 2.94f, 0f), new Vector3(0f, 3.26f, 0f), gold, goldDark, new Color32(255, 246, 204, 255));
+            T(new Vector3(-0.09f, 2.66f, 0.01f), new Vector3(0.09f, 2.66f, 0.01f), new Vector3(0f, 2.88f, 0.01f), tassel, tassel, gold);
+
+            // Multi-segment billowing swallowtail battle standard (燕尾战旗) with gold trim & diamond crest
+            const int segs = 4;
+            float flagLen = 1.32f;
+            float yTop = 2.82f, yBot = 1.82f;
+            for (int i = 0; i < segs; i++)
+            {
+                float u0 = i / (float)segs;
+                float u1 = (i + 1) / (float)segs;
+                float x0 = s * (0.03f + u0 * flagLen);
+                float x1 = s * (0.03f + u1 * flagLen);
+                float z0 = Mathf.Sin(u0 * Mathf.PI * 1.75f) * 0.11f;
+                float z1 = Mathf.Sin(u1 * Mathf.PI * 1.75f) * 0.11f;
+                float d0 = u0 * 0.09f, d1 = u1 * 0.09f;
+                Color32 c0 = (i & 1) == 0 ? teamHi : teamDark;
+                Color32 c1 = (i & 1) == 0 ? teamDark : teamHi;
+                if (i < segs - 1)
+                {
+                    Q(new Vector3(x0, yBot + d0, z0), new Vector3(x1, yBot + d1, z1),
+                        new Vector3(x1, yTop - d1, z1), new Vector3(x0, yTop - d0, z0), c0, c1, c1, c0);
+                    Q(new Vector3(x0, yTop - d0 - 0.09f, z0 + 0.01f), new Vector3(x1, yTop - d1 - 0.09f, z1 + 0.01f),
+                        new Vector3(x1, yTop - d1, z1 + 0.01f), new Vector3(x0, yTop - d0, z0 + 0.01f), gold, goldDark, goldDark, gold);
+                    Q(new Vector3(x0, yBot + d0, z0 + 0.01f), new Vector3(x1, yBot + d1, z1 + 0.01f),
+                        new Vector3(x1, yBot + d1 + 0.08f, z1 + 0.01f), new Vector3(x0, yBot + d0 + 0.08f, z0 + 0.01f), goldDark, gold, gold, goldDark);
+                }
+                else
+                {
+                    float yMid = (yTop + yBot) * 0.5f;
+                    Vector3 notch = new Vector3(Mathf.Lerp(x0, x1, 0.32f), yMid, Mathf.Lerp(z0, z1, 0.32f));
+                    T(new Vector3(x0, yMid, z0), notch, new Vector3(x0, yTop - d0, z0), c0, c1, c0);
+                    T(notch, new Vector3(x1, yTop - d1 + 0.05f, z1), new Vector3(x0, yTop - d0, z0), c1, gold, c0);
+                    T(new Vector3(x0, yBot + d0, z0), notch, new Vector3(x0, yMid, z0), c0, c1, c0);
+                    T(new Vector3(x0, yBot + d0, z0), new Vector3(x1, yBot + d1 - 0.05f, z1), notch, c0, gold, c1);
+                }
+            }
+            // Central gilded battle emblem on both faces
+            float emX = s * 0.52f, emY = 2.34f, emZ = 0.095f;
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float ez = emZ + side * 0.026f;
+                T(new Vector3(emX, emY + 0.24f, ez), new Vector3(emX + 0.20f, emY, ez), new Vector3(emX, emY - 0.24f, ez), gold, goldDark, gold);
+                T(new Vector3(emX, emY + 0.24f, ez), new Vector3(emX, emY - 0.24f, ez), new Vector3(emX - 0.20f, emY, ez), gold, gold, goldDark);
+            }
+
             var m = new Mesh { name = "RegimentBanner" };
             m.SetVertices(verts); m.SetColors(cols); m.SetTriangles(tris, 0); m.RecalculateBounds();
             return m;
@@ -416,17 +483,45 @@ namespace Orbis.Flat
 
         static Mesh BuildArrowMesh()
         {
-            var verts = new Vector3[]
+            // 3D Cruciform War Arrow (crossed horizontal + vertical planes for shaft, feathered fletching, steel broadhead & subtle wind trail!)
+            var verts = new List<Vector3>();
+            var cols = new List<Color32>();
+            var tris = new List<int>();
+            void Q(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color32 ca, Color32 cb, Color32 cc, Color32 cd)
             {
-                new Vector3(-0.03f, 0f, -0.45f), new Vector3(0.03f, 0f, -0.45f), new Vector3(0.03f, 0f, 0.45f), new Vector3(-0.03f, 0f, 0.45f),
-                new Vector3(-0.09f, 0f, -0.45f), new Vector3(0.09f, 0f, -0.45f), new Vector3(0f, 0f, -0.18f),
-                new Vector3(-0.07f, 0f, 0.36f), new Vector3(0.07f, 0f, 0.36f), new Vector3(0f, 0f, 0.58f)
-            };
-            Color32 wood = new Color32(230, 198, 128, 255);
-            Color32 fletch = new Color32(252, 246, 232, 255);
-            Color32 tip = new Color32(226, 230, 238, 255);
-            var cols = new Color32[] { wood, wood, wood, wood, fletch, fletch, fletch, tip, tip, tip };
-            var tris = new int[] { 0, 2, 1, 0, 3, 2, 4, 6, 5, 7, 9, 8 };
+                int i = verts.Count;
+                verts.Add(a); verts.Add(b); verts.Add(c); verts.Add(d);
+                cols.Add(ca); cols.Add(cb); cols.Add(cc); cols.Add(cd);
+                tris.Add(i); tris.Add(i + 1); tris.Add(i + 2);
+                tris.Add(i); tris.Add(i + 2); tris.Add(i + 3);
+            }
+            void T(Vector3 a, Vector3 b, Vector3 c, Color32 ca, Color32 cb, Color32 cc)
+            {
+                int i = verts.Count;
+                verts.Add(a); verts.Add(b); verts.Add(c);
+                cols.Add(ca); cols.Add(cb); cols.Add(cc);
+                tris.Add(i); tris.Add(i + 1); tris.Add(i + 2);
+            }
+
+            Color32 wood = new Color32(216, 178, 108, 255);
+            Color32 fletch = new Color32(252, 244, 224, 255);
+            Color32 fletchRed = new Color32(218, 86, 62, 255);
+            Color32 tip = new Color32(236, 240, 248, 255);
+            Color32 tipEdge = new Color32(168, 176, 190, 255);
+            Color32 trail = new Color32(246, 226, 168, 255);
+
+            // Crossed shaft (horizontal + vertical)
+            Q(new Vector3(-0.025f, 0f, -0.48f), new Vector3(0.025f, 0f, -0.48f), new Vector3(0.022f, 0f, 0.44f), new Vector3(-0.022f, 0f, 0.44f), wood, wood, wood, wood);
+            Q(new Vector3(0f, -0.025f, -0.48f), new Vector3(0f, 0.025f, -0.48f), new Vector3(0f, 0.022f, 0.44f), new Vector3(0f, -0.022f, 0.44f), wood, wood, wood, wood);
+            // Crossed feathered fletching
+            T(new Vector3(-0.11f, 0f, -0.50f), new Vector3(0.11f, 0f, -0.50f), new Vector3(0f, 0f, -0.18f), fletch, fletch, fletchRed);
+            T(new Vector3(0f, -0.11f, -0.50f), new Vector3(0f, 0.11f, -0.50f), new Vector3(0f, 0f, -0.18f), fletch, fletch, fletchRed);
+            // Crossed steel broadhead
+            T(new Vector3(-0.075f, 0f, 0.36f), new Vector3(0.075f, 0f, 0.36f), new Vector3(0f, 0f, 0.64f), tipEdge, tipEdge, tip);
+            T(new Vector3(0f, -0.075f, 0.36f), new Vector3(0f, 0.075f, 0.36f), new Vector3(0f, 0f, 0.64f), tipEdge, tipEdge, tip);
+            // Tapered golden motion-streak behind nock so volleys arc dramatically across the battlefield
+            T(new Vector3(-0.032f, 0f, -0.50f), new Vector3(0.032f, 0f, -0.50f), new Vector3(0f, 0f, -1.08f), trail, trail, wood);
+
             var m = new Mesh { name = "RtsArrowVolley" };
             m.SetVertices(verts); m.SetColors(cols); m.SetTriangles(tris, 0); m.RecalculateBounds();
             return m;

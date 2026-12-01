@@ -39,6 +39,7 @@ namespace Orbis.Flat
         readonly List<TownArchitecture.InteriorScholarRig> courtierRigs = new List<TownArchitecture.InteriorScholarRig>();
         readonly List<TownArchitecture.InteriorScholarRig> guardRigs = new List<TownArchitecture.InteriorScholarRig>();
 
+        string loadedCulture = "Huaxia";
         float animTime;
         float petitionerApproach; // 0..1 walk along red carpet
         float orbitYaw, orbitPitch;
@@ -90,29 +91,33 @@ namespace Orbis.Flat
 
             var civ = AW3SchoolCatalog.ResolveCivCircle(session.CultureFamily) ?? AW3CivCircle.Huaxia;
             var style = TownArchitecture.ResolveAcademyStyle(session.ArchitectureFamily, civ);
+            loadedCulture = string.IsNullOrEmpty(session.CultureFamily) ? "Huaxia" : session.CultureFamily;
             hallGo = TownArchitecture.RoyalCourtHall(root.transform, style, InteriorLayer);
 
-            // 1. Monarch / Lord standing/enthroned proudly on the golden Throne Plinth right before the backrest!
-            rulerRig = TownArchitecture.CreateInteriorCharacter(
+            // 1. Real rigged HanTownVillager Monarch standing proudly before the golden Throne!
+            rulerRig = TownArchitecture.CreateStudioCharacter(
                 root.transform, "Monarch_" + session.RulerName,
+                loadedCulture, (session.RulerName?.GetHashCode() ?? 11) & 0x7fff,
                 robeRgb: 0xB82420u, accentRgb: 0xF0CA5Cu,
-                isFemale: session.RulerFemale, isChild: false, isMonarch: true, isGuard: false,
-                layer: InteriorLayer);
+                isFemale: session.RulerFemale, isChild: false, isMonarch: true, isGuard: false, isScholar: false,
+                guardRole: TownGuardRole.Civilian, layer: InteriorLayer);
             rulerRig.BaseLocalPos = new Vector3(0f, 0.76f, 2.55f);
             rulerRig.BaseLocalRot = Quaternion.Euler(0f, 0f, 0f); // Faces -Z down the red carpet!
             rulerRig.Root.localPosition = rulerRig.BaseLocalPos;
             rulerRig.Root.localRotation = rulerRig.BaseLocalRot;
             rulerRig.Root.localScale = Vector3.one * 1.12f; // Commanding royal stature
 
-            // 2. Royal Family standing beside the Throne on the Dais (Empress, Prince, Princess clearly visible!)
+            // 2. Real rigged Royal Family standing beside the Throne on the Dais
             for (int i = 0; i < session.RoyalAttendants.Count && i < 3; i++)
             {
                 var m = session.RoyalAttendants[i];
                 float rx = i == 0 ? -1.68f : (i == 1 ? 1.68f : -2.55f);
                 float rz = i < 2 ? 2.45f : 2.15f;
-                var rig = TownArchitecture.CreateInteriorCharacter(
+                var rig = TownArchitecture.CreateStudioCharacter(
                     root.transform, $"Royal_{i}_{m.Name}",
-                    m.RobeRgb, m.AccentRgb, m.Female, m.IsChild, isMonarch: false, isGuard: false, layer: InteriorLayer);
+                    loadedCulture, 100 + i * 37 + ((m.Name?.GetHashCode() ?? i) & 0xfff),
+                    m.RobeRgb, m.AccentRgb, m.Female, m.IsChild, isMonarch: false, isGuard: false, isScholar: false,
+                    guardRole: TownGuardRole.Civilian, layer: InteriorLayer);
                 rig.BaseLocalPos = new Vector3(rx, 0.66f, rz);
                 rig.BaseLocalRot = Quaternion.Euler(0f, rx < 0 ? -18f : 18f, 0f);
                 rig.Root.localPosition = rig.BaseLocalPos;
@@ -120,14 +125,16 @@ namespace Orbis.Flat
                 royalRigs.Add(rig);
             }
 
-            // 3. Two Imperial Halberd Guards flanking the Marble Steps
+            // 3. Two Armored Imperial Halberd/Spear Guards (HanTownVillager Infantry kit!) flanking the Marble Steps
             for (int side = -1; side <= 1; side += 2)
             {
-                var g = TownArchitecture.CreateInteriorCharacter(
+                var g = TownArchitecture.CreateStudioCharacter(
                     root.transform, side < 0 ? "Guard_Left" : "Guard_Right",
-                    0x7A2A24u, 0xD8B460u, isFemale: false, isChild: false, isMonarch: false, isGuard: true, layer: InteriorLayer);
-                g.BaseLocalPos = new Vector3(side * 2.05f, 0.08f, 1.30f);
-                g.BaseLocalRot = Quaternion.Euler(0f, side * -12f, 0f);
+                    loadedCulture, side < 0 ? 311 : 317,
+                    0x8E2A22u, 0xD8B460u, isFemale: false, isChild: false, isMonarch: false, isGuard: true, isScholar: false,
+                    guardRole: TownGuardRole.Infantry, layer: InteriorLayer);
+                g.BaseLocalPos = new Vector3(side * 2.08f, 0.08f, 1.28f);
+                g.BaseLocalRot = Quaternion.Euler(0f, side * -14f, 0f);
                 g.Root.localPosition = g.BaseLocalPos;
                 g.Root.localRotation = g.BaseLocalRot;
                 guardRigs.Add(g);
@@ -142,9 +149,11 @@ namespace Orbis.Flat
                 int row = rightSide ? rightSlot++ : leftSlot++;
                 float cx = (rightSide ? 1f : -1f) * 3.35f;
                 float cz = 0.55f - row * 1.35f;
-                var rig = TownArchitecture.CreateInteriorCharacter(
+                var rig = TownArchitecture.CreateStudioCharacter(
                     root.transform, $"Courtier_{i}_{c.Name}",
-                    c.RobeRgb, c.AccentRgb, c.Female, c.IsChild, isMonarch: false, isGuard: false, layer: InteriorLayer);
+                    loadedCulture, 500 + i * 43 + ((c.Name?.GetHashCode() ?? i) & 0xfff),
+                    c.RobeRgb, c.AccentRgb, c.Female, c.IsChild, isMonarch: false, isGuard: c.IsMilitary, isScholar: false,
+                    guardRole: c.IsMilitary ? TownGuardRole.Infantry : TownGuardRole.Civilian, layer: InteriorLayer);
                 rig.BaseLocalPos = new Vector3(cx, 0.05f, cz);
                 rig.BaseLocalRot = Quaternion.Euler(0f, rightSide ? 68f : -68f, 0f);
                 rig.Root.localPosition = rig.BaseLocalPos;
@@ -173,10 +182,12 @@ namespace Orbis.Flat
             petitionerApproach = instantArrive ? 1f : 0f;
 
             float px = ev.HasCounterPetitioner ? -0.68f : 0f;
-            petitionerRig = TownArchitecture.CreateInteriorCharacter(
+            petitionerRig = TownArchitecture.CreateStudioCharacter(
                 root.transform, "Petitioner_" + ev.PetitionerName,
+                loadedCulture, 811 + ((ev.PetitionerName?.GetHashCode() ?? 3) & 0xfff),
                 ev.PetitionerRobeRgb, 0xD4B268u,
-                isFemale: ev.PetitionerFemale, isChild: false, isMonarch: false, isGuard: false, layer: InteriorLayer);
+                isFemale: ev.PetitionerFemale, isChild: false, isMonarch: false, isGuard: false, isScholar: false,
+                guardRole: TownGuardRole.Civilian, layer: InteriorLayer);
             petitionerRig.BaseLocalPos = new Vector3(px, 0.09f, -0.55f);
             petitionerRig.BaseLocalRot = Quaternion.Euler(0f, ev.HasCounterPetitioner ? 166f : 180f, 0f);
             petitionerRig.Root.localPosition = new Vector3(px, 0.09f, Mathf.Lerp(-3.6f, -0.55f, petitionerApproach));
@@ -184,10 +195,12 @@ namespace Orbis.Flat
 
             if (ev.HasCounterPetitioner)
             {
-                counterRig = TownArchitecture.CreateInteriorCharacter(
+                counterRig = TownArchitecture.CreateStudioCharacter(
                     root.transform, "Counter_" + ev.CounterName,
+                    loadedCulture, 887 + ((ev.CounterName?.GetHashCode() ?? 5) & 0xfff),
                     ev.CounterRobeRgb, 0xC8A866u,
-                    isFemale: false, isChild: false, isMonarch: false, isGuard: false, layer: InteriorLayer);
+                    isFemale: false, isChild: false, isMonarch: false, isGuard: false, isScholar: false,
+                    guardRole: TownGuardRole.Civilian, layer: InteriorLayer);
                 counterRig.BaseLocalPos = new Vector3(0.72f, 0.09f, -0.65f);
                 counterRig.BaseLocalRot = Quaternion.Euler(0f, -166f, 0f);
                 counterRig.Root.localPosition = new Vector3(0.72f, 0.09f, Mathf.Lerp(-3.8f, -0.65f, petitionerApproach));
@@ -250,67 +263,61 @@ namespace Orbis.Flat
                 bool pleading = !walking && phase == RoyalCourtPhase.PetitionerSpeaking;
                 bool bowing = !walking && phase == RoyalCourtPhase.LordProclaiming;
 
-                float rArm = walking ? Mathf.Sin(animTime * 6.5f) * 22f : pleading ? (34f + Mathf.Sin(animTime * 4.5f) * 20f) : 14f;
-                float lArm = walking ? -Mathf.Sin(animTime * 6.5f) * 22f : pleading ? (22f + Mathf.Cos(animTime * 4.0f) * 14f) : 14f;
-                petitionerRig.RightArm.localRotation = Quaternion.Euler(rArm, 0f, -6f);
-                petitionerRig.LeftArm.localRotation = Quaternion.Euler(lArm, 0f, 6f);
-                petitionerRig.Body.localRotation = Quaternion.Euler(bowing ? 18f : (pleading ? 6f : 0f), 0f, 0f);
-                petitionerRig.Body.localPosition = new Vector3(0f, walking ? Mathf.Abs(Mathf.Sin(animTime * 6.5f)) * 0.04f : 0f, 0f);
-                petitionerRig.Head.localRotation = Quaternion.Euler(bowing ? 16f : (pleading ? -6f : 0f), 0f, 0f);
+                petitionerRig.Actor?.SetMotion(walking ? 0.85f : 0f, pleading);
+                petitionerRig.Body.localRotation = Quaternion.Euler(bowing ? 16f : (pleading ? 5f : 0f), 0f, 0f);
+                petitionerRig.Body.localPosition = Vector3.zero;
             }
 
             if (counterRig?.Root != null)
             {
+                bool walking = petitionerApproach < 0.99f;
                 float cz = Mathf.Lerp(-3.8f, counterRig.BaseLocalPos.z, SmoothStep(petitionerApproach));
                 counterRig.Root.localPosition = new Vector3(counterRig.BaseLocalPos.x, counterRig.BaseLocalPos.y, cz);
-                bool bowing = petitionerApproach >= 0.99f && phase == RoyalCourtPhase.LordProclaiming;
-                counterRig.Body.localRotation = Quaternion.Euler(bowing ? 15f : 0f, 0f, 0f);
-                counterRig.RightArm.localRotation = Quaternion.Euler(phase == RoyalCourtPhase.PetitionerSpeaking ? 18f + Mathf.Sin(animTime * 3.2f) * 10f : 8f, 0f, 0f);
+                bool bowing = !walking && phase == RoyalCourtPhase.LordProclaiming;
+                counterRig.Actor?.SetMotion(walking ? 0.85f : 0f, false);
+                counterRig.Body.localRotation = Quaternion.Euler(bowing ? 14f : 0f, 0f, 0f);
             }
 
             // 2. Monarch / Lord animation on the Grand Throne
             if (rulerRig?.Root != null)
             {
                 bool proclaiming = phase == RoyalCourtPhase.LordProclaiming;
-                bool deliberating = phase == RoyalCourtPhase.LordDeliberating;
-                float rArm = proclaiming
-                    ? (harshDecree ? 52f + Mathf.Sin(animTime * 6f) * 20f : 36f + Mathf.Sin(animTime * 3.8f) * 14f)
-                    : deliberating ? 22f : 10f;
-                float lArm = proclaiming ? 18f : 10f;
-                rulerRig.RightArm.localRotation = Quaternion.Euler(rArm, 0f, proclaiming ? -12f : 0f);
-                rulerRig.LeftArm.localRotation = Quaternion.Euler(lArm, 0f, 6f);
-                rulerRig.Head.localRotation = Quaternion.Euler(
-                    proclaiming ? Mathf.Sin(animTime * 4f) * 6f : (deliberating ? 6f : 3f),
-                    Mathf.Sin(animTime * 1.1f) * 7f, 0f);
-                rulerRig.Body.localPosition = new Vector3(0f, proclaiming ? 0.04f : 0f, 0f);
+                rulerRig.Actor?.SetMotion(0f, proclaiming);
+                rulerRig.Body.localRotation = Quaternion.Euler(0f, Mathf.Sin(animTime * 0.9f) * 4f, 0f);
+                rulerRig.Body.localPosition = Vector3.zero;
             }
 
-            // 3. Courtiers & Royal Attendants turn heads toward active speaker & nod on decree
+            // 3. Courtiers & Royal Attendants subtle living turn toward active speaker
             bool lordTurn = phase == RoyalCourtPhase.LordProclaiming || phase == RoyalCourtPhase.LordDeliberating;
             for (int i = 0; i < courtierRigs.Count; i++)
             {
                 var c = courtierRigs[i];
-                if (c?.Head == null) continue;
+                if (c?.Body == null) continue;
                 float sideSign = c.BaseLocalPos.x < 0 ? 1f : -1f;
-                float yaw = lordTurn ? sideSign * 22f : sideSign * -18f;
-                float pitch = phase == RoyalCourtPhase.LordProclaiming ? 8f + Mathf.Sin(animTime * 3.5f + i) * 4f : Mathf.Sin(animTime * 1.5f + i) * 2.5f;
-                c.Head.localRotation = Quaternion.Slerp(c.Head.localRotation, Quaternion.Euler(pitch, yaw, 0f), Mathf.Clamp01(clampedDt * 5f));
+                float yaw = lordTurn ? sideSign * 10f : sideSign * -10f;
+                c.Body.localRotation = Quaternion.Slerp(c.Body.localRotation, Quaternion.Euler(0f, yaw, 0f), Mathf.Clamp01(clampedDt * 4f));
             }
             for (int i = 0; i < royalRigs.Count; i++)
             {
                 var r = royalRigs[i];
-                if (r?.Head == null) continue;
-                r.Head.localRotation = Quaternion.Euler(Mathf.Sin(animTime * 1.3f + i) * 3f, lordTurn ? (i == 0 ? 18f : -18f) : 0f, 0f);
+                if (r?.Body == null) continue;
+                r.Body.localRotation = Quaternion.Euler(0f, lordTurn ? (i == 0 ? 10f : -10f) : 0f, 0f);
             }
 
-            // 4. Warm Dynamic Spotlight following speaker (Throne or Red Carpet)
+            // 4. Unified Warm Dynamic Studio Lighting for both Throne Hall and all HanTownVillager actors!
             Vector3 wantSpot = lordTurn && rulerRig?.Root != null
-                ? rulerRig.Root.position + Vector3.up * 1.35f
+                ? rulerRig.Root.position + Vector3.up * 1.45f
                 : petitionerRig?.Root != null
-                    ? petitionerRig.Root.position + Vector3.up * 1.15f
+                    ? petitionerRig.Root.position + Vector3.up * 1.25f
                     : StageOrigin + new Vector3(0f, 1.85f, 1.5f);
             spotPos = camInitialized ? Vector3.Lerp(spotPos, wantSpot, Mathf.Clamp01(clampedDt * 6f)) : wantSpot;
-            TownArchitecture.InteriorSharedMaterial.SetVector(SpeakerSpotId, new Vector4(spotPos.x, spotPos.y, spotPos.z, 1.0f));
+            TownArchitecture.SyncStudioLighting(
+                lanternA: new Vector4(StageOrigin.x - 3.15f, StageOrigin.y + 4.10f, StageOrigin.z + 0.60f, 9.5f),
+                lanternB: new Vector4(StageOrigin.x + 3.15f, StageOrigin.y + 4.10f, StageOrigin.z + 0.60f, 9.5f),
+                speakerSpot: new Vector4(spotPos.x, spotPos.y, spotPos.z, 1.05f),
+                keyDir: new Vector3(-0.32f, 0.80f, -0.50f),
+                keyColor: new Color(1.12f, 0.99f, 0.82f, 1f),
+                rimColor: new Color(1.18f, 0.84f, 0.44f, 1f));
 
             // 5. CK3 Royal Court Camera Presets + Orbit
             Vector3 baseOffset;

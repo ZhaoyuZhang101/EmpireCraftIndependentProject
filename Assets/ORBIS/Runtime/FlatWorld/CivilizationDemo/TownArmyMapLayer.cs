@@ -306,9 +306,10 @@ namespace Orbis.Flat
                         shadows.DrawResident(ref vis.Shadows[s], soldier, radialUp);
                 }
 
-                // Position compact standard flag cleanly behind the phalanx
+                // Position compact standard flag cleanly behind the phalanx with live breeze sway
                 float bannerBack = -(phalanx.Rows * phalanx.DepthSpacing * 0.5f + 0.55f);
                 vis.BannerGo.transform.localPosition = new Vector3(0f, 0f, bannerBack);
+                vis.BannerGo.transform.localRotation = Quaternion.Euler(0f, Mathf.Sin(time * 3.2f + (corps.id % 17) * 1.1f) * 6f, 0f);
 
                 Vector3 centerScr = camera.WorldToScreenPoint(vis.Root.position);
                 vis.LastScreenPos = centerScr;
@@ -362,17 +363,18 @@ namespace Orbis.Flat
                     if (hovered)
                     {
                         hud.PinHoverHealthTooltip(
-                            $"[{RtsUnit.ArmShortGlyph(arm)}] {realm.Name} · {phalanx.DisplayName}",
+                            $"{realm.Name} · {phalanx.DisplayName}",
                             strengthInt,
                             Math.Max(strengthInt, Mathf.RoundToInt(corps.full)),
                             hpRatio,
                             moraleRatio,
                             v.RealmRgb,
-                            headScr);
+                            headScr,
+                            arm);
                     }
                     else
                     {
-                        // Ultra-compact unobtrusive emblem chip (click to inspect in Bottom-Center RTS Console; hover for HP bar!)
+                        // CK3 Heraldic Army Token (shield crest + arm icon + troop strength + micro-HP gauge)
                         var capturedRealm = realm;
                         var capturedCorps = corps;
                         hud.PinArmyCompactChip(
@@ -386,7 +388,9 @@ namespace Orbis.Flat
                             {
                                 SelectedCorpsId = capturedCorps.id;
                                 onSelectCorps?.Invoke(capturedRealm, capturedCorps);
-                            });
+                            },
+                            arm,
+                            hpRatio);
                     }
                 }
             }
@@ -406,7 +410,7 @@ namespace Orbis.Flat
                     if (nav.TryProjectLocationToScreen(b.Location, out var pt) && camRect.Contains(pt))
                     {
                         var cap = b;
-                        string title = $"⚔ {b.AttackerRealm.Name} {b.AttackerTotal:N0} vs {b.DefenderRealm.Name} {b.DefenderTotal:N0}";
+                        string title = $"{b.AttackerRealm.Name} {b.AttackerTotal:N0} vs {b.DefenderRealm.Name} {b.DefenderTotal:N0}";
                         string sub = "实时野战交锋 · 点击放大观战";
                         hud.PinBattleBadge(title, sub, isSiege: false, pt, () => onOpenFieldBattle?.Invoke(cap));
                     }
@@ -417,7 +421,7 @@ namespace Orbis.Flat
                     if (nav.TryProjectLocationToScreen(s.Location, out var pt) && camRect.Contains(pt))
                     {
                         var cap = s;
-                        string title = $"🔥 {s.CityName}攻城战 · {s.AttackerRealm.Name} {s.AttackerTotal:N0}";
+                        string title = $"{s.CityName}攻城 · {s.AttackerRealm.Name} {s.AttackerTotal:N0}";
                         string sub = "进攻方 vs 城内守军 · 点击入城观战";
                         hud.PinBattleBadge(title, sub, isSiege: true, pt, () => onOpenSiegeBattle?.Invoke(cap));
                     }
@@ -595,7 +599,7 @@ namespace Orbis.Flat
             double cap = tileAngle * 3.2;
             PlanetLocation endLoc = sep > cap ? LerpLoc(from, to, (float)(cap / sep)) : to;
 
-            const int segs = 8;
+            const int segs = 12;
             var pts = new Vector3[segs + 1];
             var ups = new Vector3[segs + 1];
             for (int i = 0; i <= segs; i++)
@@ -607,53 +611,111 @@ namespace Orbis.Flat
                     if (vis.ArrowGo.activeSelf) vis.ArrowGo.SetActive(false);
                     return;
                 }
-                pts[i] += ups[i] * (scale * 0.16f);
             }
 
-            Color32 mainCol = task == "attack"
-                ? new Color32(226, 74, 58, 255)
+            Color32 outlineCol = new Color32(28, 20, 14, 255);
+            Color32 edgeCol = task == "attack"
+                ? new Color32(164, 34, 26, 255)
                 : task == "retreat"
-                    ? new Color32(218, 138, 62, 255)
-                    : new Color32(236, 198, 96, 255);
-            Color32 pulseCol = new Color32(255, 246, 206, 255);
+                    ? new Color32(158, 86, 28, 255)
+                    : new Color32(174, 132, 46, 255);
+            Color32 mainCol = task == "attack"
+                ? new Color32(226, 66, 48, 255)
+                : task == "retreat"
+                    ? new Color32(222, 136, 52, 255)
+                    : new Color32(242, 198, 86, 255);
+            Color32 pulseCol = new Color32(255, 248, 212, 255);
 
-            float halfW = scale * 0.34f;
-            float headW = scale * 0.78f;
-            float pulse = Mathf.Repeat(time * 0.85f, 1f);
+            float halfW = scale * 0.30f;
+            float outlineW = scale * 0.43f;
+            float headW = scale * 0.86f;
+            float headOutW = scale * 1.02f;
+            float pulse = Mathf.Repeat(time * 0.92f, 1f);
 
-            var verts = new List<Vector3>((segs + 1) * 2 + 3);
-            var cols = new List<Color32>((segs + 1) * 2 + 3);
-            var tris = new List<int>(segs * 6 + 3);
+            var verts = new List<Vector3>(segs * 8 + 20);
+            var cols = new List<Color32>(segs * 8 + 20);
+            var tris = new List<int>(segs * 24 + 24);
 
-            int shaftEnd = segs - 1;
+            int shaftEnd = segs - 2;
+            float yOut = scale * 0.14f;
+            float yIn = scale * 0.19f;
+
+            // Layer 1: High-contrast dark bronze-obsidian outline ribbon beneath the tactical arrow
+            int outStart = verts.Count;
+            for (int i = 0; i <= shaftEnd; i++)
+            {
+                Vector3 fwd = i < shaftEnd ? (pts[i + 1] - pts[i]) : (pts[segs] - pts[shaftEnd]);
+                if (fwd.sqrMagnitude < 1e-12f) fwd = Vector3.forward;
+                Vector3 right = Vector3.Cross(ups[i], fwd).normalized;
+                float taper = Mathf.Lerp(0.72f, 1.0f, i / (float)shaftEnd);
+                Vector3 p = pts[i] + ups[i] * yOut;
+                verts.Add(p - right * (outlineW * taper));
+                verts.Add(p + right * (outlineW * taper));
+                cols.Add(outlineCol); cols.Add(outlineCol);
+                if (i < shaftEnd)
+                {
+                    int b = outStart + i * 2;
+                    tris.Add(b); tris.Add(b + 2); tris.Add(b + 1);
+                    tris.Add(b + 1); tris.Add(b + 2); tris.Add(b + 3);
+                }
+            }
+
+            // Layer 2: Rich beveled inner ribbon (3-vertex width with center ridge & animated marching pulses!)
+            int inStart = verts.Count;
             for (int i = 0; i <= shaftEnd; i++)
             {
                 Vector3 fwd = i < shaftEnd ? (pts[i + 1] - pts[i]) : (pts[segs] - pts[shaftEnd]);
                 if (fwd.sqrMagnitude < 1e-12f) fwd = Vector3.forward;
                 Vector3 right = Vector3.Cross(ups[i], fwd).normalized;
                 float u = i / (float)shaftEnd;
-                float glow = Mathf.Exp(-Mathf.Pow((u - pulse) * 4.5f, 2f));
-                Color32 c = Color32.Lerp(mainCol, pulseCol, glow * 0.65f);
-                verts.Add(pts[i] - right * halfW);
-                verts.Add(pts[i] + right * halfW);
-                cols.Add(c); cols.Add(c);
+                float taper = Mathf.Lerp(0.70f, 1.0f, u);
+                // Dual marching tactical pulse waves streaming toward destination
+                float g1 = Mathf.Exp(-Mathf.Pow((u - pulse) * 5.2f, 2f));
+                float g2 = Mathf.Exp(-Mathf.Pow((u - Mathf.Repeat(pulse + 0.5f, 1f)) * 5.2f, 2f));
+                float glow = Mathf.Clamp01(g1 + g2 * 0.72f);
+                Color32 cEdge = Color32.Lerp(edgeCol, mainCol, glow * 0.55f);
+                Color32 cMid = Color32.Lerp(mainCol, pulseCol, 0.22f + glow * 0.72f);
+                Vector3 p = pts[i] + ups[i] * yIn;
+                verts.Add(p - right * (halfW * taper));
+                verts.Add(p + ups[i] * (scale * 0.03f));
+                verts.Add(p + right * (halfW * taper));
+                cols.Add(cEdge); cols.Add(cMid); cols.Add(cEdge);
                 if (i < shaftEnd)
                 {
-                    int b = i * 2;
-                    tris.Add(b); tris.Add(b + 2); tris.Add(b + 1);
-                    tris.Add(b + 1); tris.Add(b + 2); tris.Add(b + 3);
+                    int b = inStart + i * 3;
+                    tris.Add(b); tris.Add(b + 3); tris.Add(b + 1);
+                    tris.Add(b + 1); tris.Add(b + 3); tris.Add(b + 4);
+                    tris.Add(b + 1); tris.Add(b + 4); tris.Add(b + 2);
+                    tris.Add(b + 2); tris.Add(b + 4); tris.Add(b + 5);
                 }
             }
 
-            // Sharp triangular arrowhead at tip
+            // Layer 3: Sculpted Barbed CK3 Arrowhead (outer bronze-obsidian silhouette + inner swept chevron)
             Vector3 tipFwd = (pts[segs] - pts[shaftEnd]).normalized;
             Vector3 tipRight = Vector3.Cross(ups[segs], tipFwd).normalized;
-            int headBase = verts.Count;
-            verts.Add(pts[shaftEnd] - tipRight * headW);
-            verts.Add(pts[shaftEnd] + tipRight * headW);
-            verts.Add(pts[segs] + tipFwd * (scale * 0.35f));
-            cols.Add(mainCol); cols.Add(mainCol); cols.Add(pulseCol);
-            tris.Add(headBase); tris.Add(headBase + 2); tris.Add(headBase + 1);
+            Vector3 baseOut = pts[shaftEnd] + ups[shaftEnd] * yOut;
+            Vector3 notchOut = baseOut + tipFwd * (scale * 0.24f);
+            Vector3 tipOut = pts[segs] + ups[segs] * yOut + tipFwd * (scale * 0.52f);
+            Vector3 barbLOut = baseOut - tipFwd * (scale * 0.18f) - tipRight * headOutW;
+            Vector3 barbROut = baseOut - tipFwd * (scale * 0.18f) + tipRight * headOutW;
+
+            int ho = verts.Count;
+            verts.Add(barbLOut); verts.Add(notchOut); verts.Add(tipOut); verts.Add(barbROut);
+            cols.Add(outlineCol); cols.Add(outlineCol); cols.Add(outlineCol); cols.Add(outlineCol);
+            tris.Add(ho); tris.Add(ho + 2); tris.Add(ho + 1);
+            tris.Add(ho + 1); tris.Add(ho + 2); tris.Add(ho + 3);
+
+            Vector3 baseIn = pts[shaftEnd] + ups[shaftEnd] * (yIn + scale * 0.02f);
+            Vector3 notchIn = baseIn + tipFwd * (scale * 0.26f);
+            Vector3 tipIn = pts[segs] + ups[segs] * (yIn + scale * 0.04f) + tipFwd * (scale * 0.36f);
+            Vector3 barbLIn = baseIn - tipFwd * (scale * 0.08f) - tipRight * headW;
+            Vector3 barbRIn = baseIn - tipFwd * (scale * 0.08f) + tipRight * headW;
+
+            int hi = verts.Count;
+            verts.Add(barbLIn); verts.Add(notchIn); verts.Add(tipIn); verts.Add(barbRIn);
+            cols.Add(edgeCol); cols.Add(mainCol); cols.Add(pulseCol); cols.Add(edgeCol);
+            tris.Add(hi); tris.Add(hi + 2); tris.Add(hi + 1);
+            tris.Add(hi + 1); tris.Add(hi + 2); tris.Add(hi + 3);
 
             var m = vis.ArrowMesh;
             m.Clear();
@@ -666,53 +728,125 @@ namespace Orbis.Flat
 
         static Mesh BuildBannerAndPedestalMesh(uint rgb)
         {
-            Color32 team = new Color32((byte)((rgb >> 16) & 0xff), (byte)((rgb >> 8) & 0xff), (byte)(rgb & 0xff), 255);
-            Color32 gold = new Color32(226, 186, 92, 255);
-            Color32 pole = new Color32(94, 68, 46, 255);
+            byte tr = (byte)((rgb >> 16) & 0xff), tg = (byte)((rgb >> 8) & 0xff), tb = (byte)(rgb & 0xff);
+            Color32 team = new Color32(tr, tg, tb, 255);
+            Color32 teamHi = new Color32((byte)Mathf.Min(255, tr + 28), (byte)Mathf.Min(255, tg + 26), (byte)Mathf.Min(255, tb + 22), 255);
+            Color32 teamDark = new Color32((byte)(tr * 0.62f), (byte)(tg * 0.62f), (byte)(tb * 0.62f), 255);
+            Color32 gold = new Color32(236, 198, 98, 255);
+            Color32 goldDark = new Color32(164, 126, 54, 255);
+            Color32 pole = new Color32(84, 58, 38, 255);
+            Color32 bronze = new Color32(46, 36, 28, 255);
+            Color32 tassel = new Color32(198, 46, 38, 255);
+
             var verts = new List<Vector3>();
             var cols = new List<Color32>();
             var tris = new List<int>();
 
-            void AddQuad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color32 col)
+            void AddQuad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color32 ca, Color32 cb, Color32 cc, Color32 cd)
             {
                 int i = verts.Count;
                 verts.Add(a); verts.Add(b); verts.Add(c); verts.Add(d);
-                cols.Add(col); cols.Add(col); cols.Add(col); cols.Add(col);
+                cols.Add(ca); cols.Add(cb); cols.Add(cc); cols.Add(cd);
                 tris.Add(i); tris.Add(i + 1); tris.Add(i + 2);
                 tris.Add(i); tris.Add(i + 2); tris.Add(i + 3);
             }
+            void AddTri(Vector3 a, Vector3 b, Vector3 c, Color32 ca, Color32 cb, Color32 cc)
+            {
+                int i = verts.Count;
+                verts.Add(a); verts.Add(b); verts.Add(c);
+                cols.Add(ca); cols.Add(cb); cols.Add(cc);
+                tris.Add(i); tris.Add(i + 1); tris.Add(i + 2);
+            }
 
-            // Octagonal Heraldic Base Disc + Gold Ring under the representative soldier
-            const int sides = 10;
-            float rIn = 0.42f, rOut = 0.56f, y = 0.04f;
+            // Double-beveled Heraldic Base Pedestal (inner faction disc + dark moat + gleaming gold rim)
+            const int sides = 14;
+            float rCore = 0.34f, rMoat = 0.44f, rGold = 0.56f, rEdge = 0.62f, y = 0.04f;
             for (int k = 0; k < sides; k++)
             {
                 float a0 = k * Mathf.PI * 2f / sides;
                 float a1 = (k + 1) * Mathf.PI * 2f / sides;
-                Vector3 c0 = new Vector3(0f, y, 0f);
-                Vector3 i0 = new Vector3(Mathf.Cos(a0) * rIn, y, Mathf.Sin(a0) * rIn);
-                Vector3 i1 = new Vector3(Mathf.Cos(a1) * rIn, y, Mathf.Sin(a1) * rIn);
-                Vector3 o0 = new Vector3(Mathf.Cos(a0) * rOut, y + 0.01f, Mathf.Sin(a0) * rOut);
-                Vector3 o1 = new Vector3(Mathf.Cos(a1) * rOut, y + 0.01f, Mathf.Sin(a1) * rOut);
-                int idx = verts.Count;
-                verts.Add(c0); verts.Add(i0); verts.Add(i1);
-                cols.Add(team); cols.Add(team); cols.Add(team);
-                tris.Add(idx); tris.Add(idx + 1); tris.Add(idx + 2);
-                AddQuad(i0, o0, o1, i1, gold);
+                float c0 = Mathf.Cos(a0), s0 = Mathf.Sin(a0);
+                float c1 = Mathf.Cos(a1), s1 = Mathf.Sin(a1);
+                Vector3 ctr = new Vector3(0f, y + 0.015f, 0f);
+                Vector3 p0 = new Vector3(c0 * rCore, y + 0.01f, s0 * rCore);
+                Vector3 p1 = new Vector3(c1 * rCore, y + 0.01f, s1 * rCore);
+                Vector3 m0 = new Vector3(c0 * rMoat, y, s0 * rMoat);
+                Vector3 m1 = new Vector3(c1 * rMoat, y, s1 * rMoat);
+                Vector3 g0 = new Vector3(c0 * rGold, y + 0.018f, s0 * rGold);
+                Vector3 g1 = new Vector3(c1 * rGold, y + 0.018f, s1 * rGold);
+                Vector3 e0 = new Vector3(c0 * rEdge, y - 0.01f, s0 * rEdge);
+                Vector3 e1 = new Vector3(c1 * rEdge, y - 0.01f, s1 * rEdge);
+                AddTri(ctr, p0, p1, teamHi, team, team);
+                AddQuad(p0, m0, m1, p1, teamDark, bronze, bronze, teamDark);
+                AddQuad(m0, g0, g1, m1, goldDark, gold, gold, goldDark);
+                AddQuad(g0, e0, e1, g1, gold, bronze, bronze, gold);
             }
 
-            // Tall Heraldic Standard Pole & Pennant beside soldier (at x = +0.52)
-            float px = 0.52f;
-            AddQuad(new Vector3(px - 0.03f, 0.04f, 0f), new Vector3(px + 0.03f, 0.04f, 0f),
-                new Vector3(px + 0.03f, 2.35f, 0f), new Vector3(px - 0.03f, 2.35f, 0f), pole);
-            // Gold finial
-            AddQuad(new Vector3(px - 0.07f, 2.32f, 0f), new Vector3(px + 0.07f, 2.32f, 0f),
-                new Vector3(px + 0.04f, 2.50f, 0f), new Vector3(px - 0.04f, 2.50f, 0f), gold);
-            // Realm Flag Pennant
-            AddQuad(new Vector3(px + 0.03f, 1.52f, 0f), new Vector3(px + 0.84f, 1.62f, 0f),
-                new Vector3(px + 0.84f, 2.28f, 0f), new Vector3(px + 0.03f, 2.28f, 0f), team);
-            AddQuad(new Vector3(px + 0.03f, 2.20f, 0.01f), new Vector3(px + 0.84f, 2.20f, 0.01f),
-                new Vector3(px + 0.84f, 2.28f, 0.01f), new Vector3(px + 0.03f, 2.28f, 0.01f), gold);
+            // Tall Carved War Standard Pole (crossed planes so solid from any angle) + Gilded Spearhead Finial + Crimson Tassel!
+            float px = 0.48f;
+            AddQuad(new Vector3(px - 0.032f, 0.04f, 0f), new Vector3(px + 0.032f, 0.04f, 0f),
+                new Vector3(px + 0.028f, 2.52f, 0f), new Vector3(px - 0.028f, 2.52f, 0f), pole, pole, pole, pole);
+            AddQuad(new Vector3(px, 0.04f, -0.032f), new Vector3(px, 0.04f, 0.032f),
+                new Vector3(px, 2.52f, 0.028f), new Vector3(px, 2.52f, -0.028f), pole, pole, pole, pole);
+            // Gold collar + sculpted spearhead finial
+            AddQuad(new Vector3(px - 0.07f, 2.46f, 0f), new Vector3(px + 0.07f, 2.46f, 0f),
+                new Vector3(px + 0.07f, 2.54f, 0f), new Vector3(px - 0.07f, 2.54f, 0f), goldDark, gold, gold, goldDark);
+            AddTri(new Vector3(px - 0.065f, 2.54f, 0f), new Vector3(px + 0.065f, 2.54f, 0f),
+                new Vector3(px, 2.84f, 0f), gold, goldDark, new Color32(255, 244, 200, 255));
+            // Crimson horsehair tassel beneath finial
+            AddTri(new Vector3(px - 0.08f, 2.26f, 0.01f), new Vector3(px + 0.08f, 2.26f, 0.01f),
+                new Vector3(px, 2.48f, 0.01f), tassel, tassel, gold);
+
+            // Multi-segment Waving Swallowtail War Pennant (燕尾军旗) with curved cloth folds, gold hem & heraldic diamond crest!
+            const int segs = 4;
+            float flagLen = 1.12f;
+            float yTop = 2.42f, yBot = 1.56f;
+            for (int i = 0; i < segs; i++)
+            {
+                float u0 = i / (float)segs;
+                float u1 = (i + 1) / (float)segs;
+                float x0 = px + 0.03f + u0 * flagLen;
+                float x1 = px + 0.03f + u1 * flagLen;
+                float z0 = Mathf.Sin(u0 * Mathf.PI * 1.6f) * 0.08f;
+                float z1 = Mathf.Sin(u1 * Mathf.PI * 1.6f) * 0.08f;
+                float drop0 = u0 * 0.08f;
+                float drop1 = u1 * 0.08f;
+                Color32 c0 = (i & 1) == 0 ? teamHi : teamDark;
+                Color32 c1 = (i & 1) == 0 ? teamDark : teamHi;
+
+                if (i < segs - 1)
+                {
+                    // Full cloth segment + top & bottom gold heraldic trim
+                    AddQuad(new Vector3(x0, yBot + drop0, z0), new Vector3(x1, yBot + drop1, z1),
+                        new Vector3(x1, yTop - drop1, z1), new Vector3(x0, yTop - drop0, z0), c0, c1, c1, c0);
+                    AddQuad(new Vector3(x0, yTop - drop0 - 0.08f, z0 + 0.008f), new Vector3(x1, yTop - drop1 - 0.08f, z1 + 0.008f),
+                        new Vector3(x1, yTop - drop1, z1 + 0.008f), new Vector3(x0, yTop - drop0, z0 + 0.008f), gold, goldDark, goldDark, gold);
+                    AddQuad(new Vector3(x0, yBot + drop0, z0 + 0.008f), new Vector3(x1, yBot + drop1, z1 + 0.008f),
+                        new Vector3(x1, yBot + drop1 + 0.07f, z1 + 0.008f), new Vector3(x0, yBot + drop0 + 0.07f, z0 + 0.008f), goldDark, gold, gold, goldDark);
+                }
+                else
+                {
+                    // Swallowtail V-cut notch at outer tail (upper & lower fluttering tips!)
+                    float yMid = (yTop + yBot) * 0.5f;
+                    Vector3 notch = new Vector3(Mathf.Lerp(x0, x1, 0.35f), yMid, Mathf.Lerp(z0, z1, 0.35f));
+                    AddTri(new Vector3(x0, yMid, z0), notch, new Vector3(x0, yTop - drop0, z0), c0, c1, c0);
+                    AddTri(notch, new Vector3(x1, yTop - drop1 + 0.04f, z1), new Vector3(x0, yTop - drop0, z0), c1, gold, c0);
+                    AddTri(new Vector3(x0, yBot + drop0, z0), notch, new Vector3(x0, yMid, z0), c0, c1, c0);
+                    AddTri(new Vector3(x0, yBot + drop0, z0), new Vector3(x1, yBot + drop1 - 0.04f, z1), notch, c0, gold, c1);
+                }
+            }
+            // Central gilded diamond heraldic emblem on both faces of the banner
+            float emX = px + 0.44f, emY = 2.00f, emZ = 0.085f;
+            for (int side = -1; side <= 1; side += 2)
+            {
+                float ez = emZ + side * 0.022f;
+                Vector3 top = new Vector3(emX, emY + 0.22f, ez);
+                Vector3 bot = new Vector3(emX, emY - 0.22f, ez);
+                Vector3 lft = new Vector3(emX - 0.18f, emY, ez);
+                Vector3 rgt = new Vector3(emX + 0.18f, emY, ez);
+                AddTri(top, rgt, bot, gold, goldDark, gold);
+                AddTri(top, bot, lft, gold, gold, goldDark);
+            }
 
             var mesh = new Mesh { name = "CK3ArmyBanner" };
             mesh.SetVertices(verts);

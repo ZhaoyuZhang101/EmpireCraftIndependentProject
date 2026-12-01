@@ -217,7 +217,11 @@ namespace Orbis.Flat
             }
             var loc = Site.Offset(new Vector2(sel.X, sel.Z));
             if (Place(siegeSelectionRing.transform, nav, loc, Site.Scale * (sel.Arm == RtsArmType.Artillery ? 1.55f : 1.25f)))
+            {
+                float selYaw = Mathf.Atan2(sel.FacingX, sel.FacingZ) * Mathf.Rad2Deg;
+                siegeSelectionRing.transform.rotation *= Quaternion.Euler(0f, selYaw, 0f);
                 siegeSelectionRing.SetActive(true);
+            }
             else
                 siegeSelectionRing.SetActive(false);
         }
@@ -283,32 +287,77 @@ namespace Orbis.Flat
                 if (pt.z <= 0f || !camera.pixelRect.Contains(pt)) continue;
                 var spec = RtsFormationSpec.ForRegiment(u.SoldiersAlive, u.Arm);
                 hud.PinHoverHealthTooltip(
-                    $"[{RtsUnit.ArmShortGlyph(u.Arm)}] {u.Name} · {spec.DisplayName}",
-                    (int)u.Hp, (int)u.MaxHp, u.HpRatio, u.MoraleRatio, u.TeamRgb, pt);
+                    $"{u.Name} · {spec.DisplayName}",
+                    (int)u.Hp, (int)u.MaxHp, u.HpRatio, u.MoraleRatio, u.TeamRgb, pt, u.Arm);
                 break;
             }
         }
 
         internal static Mesh BuildSelectionRingMesh(Color32 color)
         {
-            const int segs = 24;
-            float rIn = 0.86f, rOut = 1.06f, y = 0.08f;
-            var verts = new Vector3[segs * 2];
-            var cols = new Color32[segs * 2];
-            var tris = new int[segs * 6];
-            for (int i = 0; i < segs; i++)
+            // Ornate Total War / RTS double-concentric brass tactical halo with dark contrast bevel,
+            // 4 cardinal compass ticks & bold forward-facing (+Z) direction chevron!
+            const int segs = 36;
+            float y = 0.085f;
+            Color32 darkRim = new Color32(28, 20, 14, 255);
+            Color32 brass = new Color32(216, 166, 52, 255);
+            Color32 bright = new Color32(244, 204, 88, 255);
+            Color32 innerCol = new Color32(174, 134, 48, 255);
+
+            var verts = new List<Vector3>();
+            var cols = new List<Color32>();
+            var tris = new List<int>();
+
+            void AddRing(float r0, float r1, float yy, Color32 c0, Color32 c1)
             {
-                float a = i * Mathf.PI * 2f / segs;
-                float c = Mathf.Cos(a), s = Mathf.Sin(a);
-                verts[i * 2] = new Vector3(c * rIn, y, s * rIn);
-                verts[i * 2 + 1] = new Vector3(c * rOut, y, s * rOut);
-                cols[i * 2] = color;
-                cols[i * 2 + 1] = color;
-                int next = (i + 1) % segs;
-                int t = i * 6;
-                tris[t] = i * 2; tris[t + 1] = next * 2; tris[t + 2] = i * 2 + 1;
-                tris[t + 3] = i * 2 + 1; tris[t + 4] = next * 2; tris[t + 5] = next * 2 + 1;
+                int baseIdx = verts.Count;
+                for (int i = 0; i < segs; i++)
+                {
+                    float a = i * Mathf.PI * 2f / segs;
+                    float ca = Mathf.Cos(a), sa = Mathf.Sin(a);
+                    verts.Add(new Vector3(ca * r0, yy, sa * r0));
+                    verts.Add(new Vector3(ca * r1, yy, sa * r1));
+                    cols.Add(c0); cols.Add(c1);
+                }
+                for (int i = 0; i < segs; i++)
+                {
+                    int next = (i + 1) % segs;
+                    int i0 = baseIdx + i * 2, n0 = baseIdx + next * 2;
+                    tris.Add(i0); tris.Add(n0); tris.Add(i0 + 1);
+                    tris.Add(i0 + 1); tris.Add(n0); tris.Add(n0 + 1);
+                }
             }
+            void AddTri(Vector3 a, Vector3 b, Vector3 c, Color32 ca, Color32 cb, Color32 cc)
+            {
+                int i = verts.Count;
+                verts.Add(a); verts.Add(b); verts.Add(c);
+                cols.Add(ca); cols.Add(cb); cols.Add(cc);
+                tris.Add(i); tris.Add(i + 1); tris.Add(i + 2);
+            }
+
+            // Outer dark contrast border -> main gleaming antique-gold ring -> delicate inner brass ring
+            AddRing(1.04f, 1.12f, y - 0.01f, darkRim, darkRim);
+            AddRing(0.94f, 1.05f, y, brass, bright);
+            AddRing(0.80f, 0.85f, y - 0.005f, innerCol, innerCol);
+
+            // 4 cardinal compass notches (N/E/S/W)
+            for (int k = 0; k < 4; k++)
+            {
+                float a = k * Mathf.PI * 0.5f;
+                Vector3 rad = new Vector3(Mathf.Sin(a), 0f, Mathf.Cos(a));
+                Vector3 tan = new Vector3(rad.z, 0f, -rad.x);
+                float tickW = k == 0 ? 0.14f : 0.08f;
+                float rBase = 1.05f, rTip = k == 0 ? 1.44f : 1.24f;
+                // Dark outline under chevron
+                AddTri(rad * (rBase - 0.02f) - tan * (tickW + 0.05f) + Vector3.up * (y - 0.008f),
+                       rad * (rBase - 0.02f) + tan * (tickW + 0.05f) + Vector3.up * (y - 0.008f),
+                       rad * (rTip + 0.08f) + Vector3.up * (y - 0.008f), darkRim, darkRim, darkRim);
+                // Bright brass tick / forward facing chevron
+                AddTri(rad * rBase - tan * tickW + Vector3.up * (y + 0.01f),
+                       rad * rBase + tan * tickW + Vector3.up * (y + 0.01f),
+                       rad * rTip + Vector3.up * (y + 0.01f), color, color, bright);
+            }
+
             var mesh = new Mesh { name = "RtsSelectionRing" };
             mesh.SetVertices(verts);
             mesh.SetColors(cols);

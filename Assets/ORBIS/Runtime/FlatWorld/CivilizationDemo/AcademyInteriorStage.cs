@@ -22,7 +22,8 @@ namespace Orbis.Flat
         readonly RenderTexture renderTexture;
         GameObject hallGo;
         TownArchitecture.InteriorScholarRig leftSpeaker, rightSpeaker;
-        readonly List<(Transform root, Transform head, float baseYaw)> audience = new List<(Transform, Transform, float)>();
+        readonly List<TownArchitecture.InteriorScholarRig> audience = new List<TownArchitecture.InteriorScholarRig>();
+        float cachedLanternX = 2.5f, cachedLanternY = 3.2f;
 
         Vector3 spotPos;
         float animTime;
@@ -77,26 +78,33 @@ namespace Orbis.Flat
 
             float daisTop = 0.04f + (tier == 1 ? 0.18f : tier == 2 ? 0.24f : 0.30f);
 
-            // Spawn Speaker 1 (Left Podium) & Speaker 2 (Right Podium) facing diagonally toward each other and camera
+            string fam = string.IsNullOrEmpty(script.ArchitectureFamily) ? "Huaxia" : script.ArchitectureFamily;
+            // Spawn real rigged HanTownVillager Master Scholars on Left & Right Podiums!
             uint accent1 = 0xD9AD65u;
             uint accent2 = 0xE4D4B4u;
-            leftSpeaker = TownArchitecture.CreateInteriorScholar(
+            leftSpeaker = TownArchitecture.CreateStudioCharacter(
                 root.transform, "Speaker_Left_" + script.FirstSpeakerName,
-                script.FirstSchoolRgb, accent1, isMaster: true, InteriorLayer);
+                fam, 601 + ((script.FirstSpeakerName?.GetHashCode() ?? 1) & 0xfff),
+                script.FirstSchoolRgb, accent1,
+                isFemale: false, isChild: false, isMonarch: false, isGuard: false, isScholar: true,
+                guardRole: TownGuardRole.Civilian, layer: InteriorLayer);
             leftSpeaker.BaseLocalPos = new Vector3(-1.65f, daisTop, 0.95f);
             leftSpeaker.BaseLocalRot = Quaternion.Euler(0f, -58f, 0f);
             leftSpeaker.Root.localPosition = leftSpeaker.BaseLocalPos;
             leftSpeaker.Root.localRotation = leftSpeaker.BaseLocalRot;
 
-            rightSpeaker = TownArchitecture.CreateInteriorScholar(
+            rightSpeaker = TownArchitecture.CreateStudioCharacter(
                 root.transform, "Speaker_Right_" + script.SecondSpeakerName,
-                script.SecondSchoolRgb, accent2, isMaster: true, InteriorLayer);
+                fam, 709 + ((script.SecondSpeakerName?.GetHashCode() ?? 2) & 0xfff),
+                script.SecondSchoolRgb, accent2,
+                isFemale: false, isChild: false, isMonarch: false, isGuard: false, isScholar: true,
+                guardRole: TownGuardRole.Civilian, layer: InteriorLayer);
             rightSpeaker.BaseLocalPos = new Vector3(1.65f, daisTop, 0.95f);
             rightSpeaker.BaseLocalRot = Quaternion.Euler(0f, 58f, 0f);
             rightSpeaker.Root.localPosition = rightSpeaker.BaseLocalPos;
             rightSpeaker.Root.localRotation = rightSpeaker.BaseLocalRot;
 
-            // Spawn Seated Audience Scholars (听讲诸生) along left & right benches
+            // Spawn Real Rigged Audience Disciples (听讲诸生) along left & right benches!
             uint[] audRobes = { 0x4E6474u, 0x6F5B49u, 0x456B5Eu, 0x8A4E44u, 0x6B5872u, 0x7A6D4Eu };
             int rowsPerSide = tier >= 3 ? 2 : 1;
             int seatsPerRow = tier >= 2 ? 3 : 2;
@@ -112,26 +120,26 @@ namespace Orbis.Flat
                         uint robe = (idx % 4 == 0) ? script.FirstSchoolRgb
                             : (idx % 4 == 1) ? script.SecondSchoolRgb
                             : audRobes[idx % audRobes.Length];
-                        var (aroot, ahead) = TownArchitecture.CreateSeatedAudienceScholar(
-                            root.transform, "Audience_" + idx, robe, 0xC8A460u, InteriorLayer);
-                        aroot.localPosition = new Vector3(bx, 0.04f, bz);
-                        // Face toward central debate dais (0, 0, 0.95); model local front is -Z
+                        var aud = TownArchitecture.CreateStudioCharacter(
+                            root.transform, "Audience_" + idx, fam, 900 + idx * 29,
+                            robe, 0xC8A460u, isFemale: (idx % 3 == 2), isChild: false, isMonarch: false,
+                            isGuard: false, isScholar: false, guardRole: TownGuardRole.Civilian, layer: InteriorLayer);
+                        aud.BaseLocalPos = new Vector3(bx, 0.04f, bz);
                         Vector3 toDais = new Vector3(0f - bx, 0f, 0.95f - bz);
                         float yaw = Mathf.Atan2(-toDais.x, -toDais.z) * Mathf.Rad2Deg;
-                        aroot.localRotation = Quaternion.Euler(0f, yaw, 0f);
-                        audience.Add((aroot, ahead, yaw));
+                        aud.BaseLocalRot = Quaternion.Euler(0f, yaw, 0f);
+                        aud.Root.localPosition = aud.BaseLocalPos;
+                        aud.Root.localRotation = aud.BaseLocalRot;
+                        aud.Root.localScale = Vector3.one * 0.90f;
+                        audience.Add(aud);
                         idx++;
                     }
                 }
             }
 
-            // Configure interior shader lanterns in world space (matching visible lantern height)
             float wallH = tier == 1 ? 3.55f : tier == 2 ? 4.30f : 5.20f;
-            float lx = tier >= 3 ? 2.75f : 2.30f;
-            float ly = Mathf.Min(wallH - 1.05f, 3.32f);
-            var mat = TownArchitecture.InteriorSharedMaterial;
-            mat.SetVector(LanternAId, new Vector4(StageOrigin.x - lx, StageOrigin.y + ly, StageOrigin.z + 0.35f, 7.6f));
-            mat.SetVector(LanternBId, new Vector4(StageOrigin.x + lx, StageOrigin.y + ly, StageOrigin.z + 0.35f, 7.6f));
+            cachedLanternX = tier >= 3 ? 2.75f : 2.30f;
+            cachedLanternY = Mathf.Min(wallH - 1.05f, 3.32f);
 
             spotPos = StageOrigin + new Vector3(0f, 1.45f, 0.95f);
             orbitYaw = 0f;
@@ -165,28 +173,30 @@ namespace Orbis.Flat
             AnimateSpeaker(leftSpeaker, activeSpeakerSlot == 0, activeSpeakerSlot == 1, mood, +1f);
             AnimateSpeaker(rightSpeaker, activeSpeakerSlot == 1, activeSpeakerSlot == 0, mood, -1f);
 
-            // 2. Animate Seated Audience turning heads toward active speaker & nodding
-            float targetHeadYaw = activeSpeakerSlot == 0 ? -18f : activeSpeakerSlot == 1 ? 18f : 0f;
-            float nod = mood == AW3DebateMood.Triumph || mood == AW3DebateMood.Accord
-                ? Mathf.Sin(animTime * 4.5f) * 8f
-                : Mathf.Sin(animTime * 1.6f) * 2.5f;
+            // 2. Animate Audience Disciples turning subtly toward active speaker
+            float targetYaw = activeSpeakerSlot == 0 ? -12f : activeSpeakerSlot == 1 ? 12f : 0f;
             for (int i = 0; i < audience.Count; i++)
             {
-                var (_, head, _) = audience[i];
-                if (!head) continue;
-                float phase = i * 0.7f;
-                var want = Quaternion.Euler(nod * Mathf.Cos(phase * 0.5f), targetHeadYaw, 0f);
-                head.localRotation = Quaternion.Slerp(head.localRotation, want, Mathf.Clamp01(dt * 6f));
+                var aud = audience[i];
+                if (aud?.Body == null) continue;
+                var want = Quaternion.Euler(0f, targetYaw + Mathf.Sin(animTime * 1.2f + i) * 3f, 0f);
+                aud.Body.localRotation = Quaternion.Slerp(aud.Body.localRotation, want, Mathf.Clamp01(dt * 5f));
             }
 
-            // 3. Smoothly shift active speaker warm spotlight
+            // 3. Synchronize warm studio lighting across both Academy Hall and all HanTownVillager scholars!
             Vector3 desiredSpot = activeSpeakerSlot == 0 && leftSpeaker != null
-                ? leftSpeaker.Root.position + Vector3.up * 1.15f
+                ? leftSpeaker.Root.position + Vector3.up * 1.35f
                 : activeSpeakerSlot == 1 && rightSpeaker != null
-                    ? rightSpeaker.Root.position + Vector3.up * 1.15f
+                    ? rightSpeaker.Root.position + Vector3.up * 1.35f
                     : StageOrigin + new Vector3(0f, 1.45f, 0.95f);
             spotPos = camInitialized ? Vector3.Lerp(spotPos, desiredSpot, Mathf.Clamp01(dt * 6f)) : desiredSpot;
-            TownArchitecture.InteriorSharedMaterial.SetVector(SpeakerSpotId, new Vector4(spotPos.x, spotPos.y, spotPos.z, 1.0f));
+            TownArchitecture.SyncStudioLighting(
+                lanternA: new Vector4(StageOrigin.x - cachedLanternX, StageOrigin.y + cachedLanternY, StageOrigin.z + 0.35f, 8.2f),
+                lanternB: new Vector4(StageOrigin.x + cachedLanternX, StageOrigin.y + cachedLanternY, StageOrigin.z + 0.35f, 8.2f),
+                speakerSpot: new Vector4(spotPos.x, spotPos.y, spotPos.z, 1.05f),
+                keyDir: new Vector3(-0.32f, 0.80f, -0.50f),
+                keyColor: new Color(1.12f, 1.00f, 0.84f, 1f),
+                rimColor: new Color(1.14f, 0.86f, 0.48f, 1f));
 
             // 4. Smooth Camera Positioning (Preset + User Orbit)
             Vector3 baseOffset;
@@ -233,22 +243,15 @@ namespace Orbis.Flat
         void AnimateSpeaker(TownArchitecture.InteriorScholarRig rig, bool speaking, bool listening, AW3DebateMood mood, float towardCenterSign)
         {
             if (rig == null || !rig.Root) return;
-            float speed = mood == AW3DebateMood.Rebuttal ? 6.2f : mood == AW3DebateMood.Assertive ? 4.8f : 3.2f;
-            float stepForward = speaking ? 0.24f : (listening && mood == AW3DebateMood.Rebuttal ? -0.06f : 0f);
+            float speed = mood == AW3DebateMood.Rebuttal ? 5.6f : mood == AW3DebateMood.Assertive ? 4.2f : 3.0f;
+            float stepForward = speaking ? 0.22f : (listening && mood == AW3DebateMood.Rebuttal ? -0.06f : 0f);
             Vector3 wantPos = rig.BaseLocalPos + new Vector3(towardCenterSign * stepForward, 0f, speaking ? -0.08f : 0f);
             rig.Root.localPosition = Vector3.Lerp(rig.Root.localPosition, wantPos, 0.16f);
 
-            float gesture = speaking ? (28f + Mathf.Sin(animTime * speed) * (mood == AW3DebateMood.Rebuttal ? 28f : 18f)) : 6f;
-            float lGesture = speaking ? (10f + Mathf.Cos(animTime * speed * 0.8f) * 12f) : 4f;
-            rig.RightArm.localRotation = Quaternion.Euler(gesture, 0f, speaking ? -10f : 0f);
-            rig.LeftArm.localRotation = Quaternion.Euler(lGesture, 0f, speaking ? 8f : 0f);
-
-            float headPitch = speaking ? Mathf.Sin(animTime * speed * 1.15f) * 7f : (listening ? 3f : 0f);
-            float headYaw = speaking ? Mathf.Sin(animTime * 1.4f) * 10f : 0f;
-            rig.Head.localRotation = Quaternion.Euler(headPitch, headYaw, 0f);
-
-            float bob = speaking ? Mathf.Abs(Mathf.Sin(animTime * speed * 0.5f)) * 0.03f : 0f;
-            rig.Body.localPosition = new Vector3(0f, bob, 0f);
+            rig.Actor?.SetMotion(0f, speaking);
+            float scrollGesture = speaking ? (16f + Mathf.Sin(animTime * speed) * 18f) : 4f;
+            if (rig.RightArm) rig.RightArm.localRotation = Quaternion.Euler(scrollGesture, 0f, speaking ? -8f : 0f);
+            if (rig.Body) rig.Body.localRotation = Quaternion.Euler(0f, speaking ? Mathf.Sin(animTime * 1.6f) * 8f : 0f, 0f);
         }
 
         /// <summary>Returns normalized (0..1, 0..1) UI-space position (origin bottom-left like Unity Viewport) of speaker's head.</summary>
@@ -274,7 +277,7 @@ namespace Orbis.Flat
             if (rightSpeaker != null && rightSpeaker.Root) UnityEngine.Object.Destroy(rightSpeaker.Root.gameObject);
             leftSpeaker = rightSpeaker = null;
             for (int i = 0; i < audience.Count; i++)
-                if (audience[i].root) UnityEngine.Object.Destroy(audience[i].root.gameObject);
+                if (audience[i]?.Root) UnityEngine.Object.Destroy(audience[i].Root.gameObject);
             audience.Clear();
         }
 

@@ -5,34 +5,32 @@ using UnityEngine;
 namespace Orbis.Flat
 {
     /// <summary>
-    /// Live 3D RTS Unit Portrait ("大头贴") renderer inspired by Warcraft III / StarCraft II / Total War.
-    /// Renders an animated 3D shoulder-up portrait bust matched to the selected unit's arm (Infantry /
-    /// Archer / Cavalry / Artillery) and faction TeamRgb onto a crisp MSAA RenderTexture on Layer 29.
+    /// Live 3D RTS Unit Portrait ("大头贴") Studio Renderer inspired by Total War & Warcraft III.
+    /// Renders the ACTUAL rigged, culture-dressed HanTownVillager soldier (Infantry / Archer /
+    /// mounted Cavalry warhorse / Artillery gunner + bronze cannon) shaded with HanStudio 3-point
+    /// hero lighting & golden rim contour against a sculpted vaulted stone & heraldic banner niche.
     /// </summary>
     public sealed class RtsUnitPortraitStage : IDisposable
     {
         const int PortraitLayer = 29;
         static readonly Vector3 StageOrigin = new Vector3(0f, -1440f, 0f);
-        static readonly int LanternAId = Shader.PropertyToID("_LanternA");
-        static readonly int LanternBId = Shader.PropertyToID("_LanternB");
-        static readonly int SpeakerSpotId = Shader.PropertyToID("_SpeakerSpot");
 
         readonly GameObject root;
         readonly Camera stageCam;
         readonly RenderTexture renderTexture;
 
         GameObject backdropGo;
-        TownArchitecture.InteriorScholarRig bustRig;
-        GameObject propGo;
+        TownArchitecture.InteriorScholarRig unitRig;
 
         RtsArmType loadedArm = (RtsArmType)255;
+        string loadedCulture;
         uint loadedRgb;
         float animTime;
         bool disposed;
 
         public RenderTexture Texture => renderTexture;
 
-        public RtsUnitPortraitStage(int size = 200)
+        public RtsUnitPortraitStage(int size = 256)
         {
             root = new GameObject("RTS_UnitPortraitStage")
             {
@@ -55,87 +53,116 @@ namespace Orbis.Flat
             stageCam = camGo.AddComponent<Camera>();
             stageCam.enabled = false;
             stageCam.clearFlags = CameraClearFlags.SolidColor;
-            stageCam.backgroundColor = new Color(0.11f, 0.085f, 0.072f, 1f);
+            stageCam.backgroundColor = new Color(0.085f, 0.066f, 0.056f, 1f);
             stageCam.cullingMask = 1 << PortraitLayer;
-            stageCam.fieldOfView = 32f;
-            stageCam.nearClipPlane = 0.1f;
-            stageCam.farClipPlane = 15f;
+            stageCam.fieldOfView = 30f;
+            stageCam.nearClipPlane = 0.08f;
+            stageCam.farClipPlane = 18f;
             stageCam.targetTexture = renderTexture;
-            stageCam.transform.position = StageOrigin + new Vector3(0.14f, 1.18f, -2.35f);
-            stageCam.transform.LookAt(StageOrigin + new Vector3(0f, 1.04f, 0f), Vector3.up);
         }
 
-        public void SyncAndRender(RtsArmType arm, uint teamRgb, bool inCombat, float dt)
+        public void SyncAndRender(RtsArmType arm, uint teamRgb, bool inCombat, float dt, string cultureFamily = "Huaxia")
         {
             if (disposed || !stageCam || !renderTexture) return;
-            if (loadedArm != arm || loadedRgb != teamRgb || bustRig == null)
-            {
-                RebuildPortrait(arm, teamRgb);
-            }
+            string fam = string.IsNullOrEmpty(cultureFamily) ? "Huaxia" : cultureFamily;
+            if (loadedArm != arm || loadedRgb != teamRgb || loadedCulture != fam || unitRig == null)
+                RebuildPortrait(arm, teamRgb, fam);
 
             animTime += Mathf.Min(0.06f, Mathf.Max(0f, dt));
-            float pace = inCombat ? 3.2f : 1.35f;
-            if (bustRig?.Head != null)
+
+            if (unitRig?.Actor != null)
+                unitRig.Actor.SetMotion(inCombat ? 0.32f : 0f, false);
+
+            // Subtle living hero sway & breathing so the 3D portrait feels responsive and alive
+            if (unitRig?.Root != null)
             {
-                float yaw = Mathf.Sin(animTime * pace) * (inCombat ? 14f : 8f);
-                float pitch = Mathf.Sin(animTime * pace * 0.7f) * 4f - 2f;
-                bustRig.Head.localRotation = Quaternion.Euler(pitch, yaw, 0f);
-            }
-            if (bustRig?.Body != null)
-            {
-                float breathe = Mathf.Sin(animTime * 2.2f) * 0.014f;
-                bustRig.Body.localPosition = new Vector3(0f, breathe, 0f);
-            }
-            if (bustRig?.RightArm != null)
-            {
-                float armSwing = inCombat ? (22f + Mathf.Sin(animTime * 4.5f) * 12f) : 10f;
-                bustRig.RightArm.localRotation = Quaternion.Euler(armSwing, 0f, -6f);
+                float baseYaw = arm == RtsArmType.Cavalry ? -26f
+                    : arm == RtsArmType.Artillery ? 32f
+                    : -16f;
+                float sway = Mathf.Sin(animTime * (inCombat ? 2.1f : 0.95f)) * (inCombat ? 6.5f : 4.0f);
+                unitRig.Root.localRotation = Quaternion.Euler(0f, baseYaw + sway, 0f);
             }
 
-            var mat = TownArchitecture.InteriorSharedMaterial;
-            mat.SetVector(LanternAId, new Vector4(StageOrigin.x - 1.4f, StageOrigin.y + 2.2f, StageOrigin.z - 1.4f, 6.5f));
-            mat.SetVector(LanternBId, new Vector4(StageOrigin.x + 1.5f, StageOrigin.y + 1.8f, StageOrigin.z - 1.0f, 6.0f));
-            mat.SetVector(SpeakerSpotId, new Vector4(StageOrigin.x, StageOrigin.y + 1.35f, StageOrigin.z - 0.35f, 1.0f));
+            // Warm 3-point hero portrait illumination with front-facial key & golden torch rim
+            float flicker = inCombat ? (0.95f + 0.08f * Mathf.Sin(animTime * 9.5f)) : 1f;
+            TownArchitecture.SyncStudioLighting(
+                lanternA: new Vector4(StageOrigin.x - 1.35f, StageOrigin.y + 2.05f, StageOrigin.z - 1.25f, 6.6f),
+                lanternB: new Vector4(StageOrigin.x + 1.45f, StageOrigin.y + 1.85f, StageOrigin.z - 1.05f, 6.2f),
+                speakerSpot: new Vector4(StageOrigin.x + 0.12f, StageOrigin.y + 1.55f, StageOrigin.z - 0.85f, 1.28f * flicker),
+                keyDir: new Vector3(-0.26f, 0.56f, -0.79f),
+                keyColor: new Color(1.22f, 1.09f, 0.92f, 1f),
+                rimColor: inCombat ? new Color(1.38f, 0.80f, 0.38f, 1f) : new Color(1.16f, 0.92f, 0.54f, 1f));
 
             stageCam.Render();
         }
 
-        void RebuildPortrait(RtsArmType arm, uint teamRgb)
+        void RebuildPortrait(RtsArmType arm, uint teamRgb, string cultureFamily)
         {
             ClearContents();
             loadedArm = arm;
             loadedRgb = teamRgb;
+            loadedCulture = cultureFamily;
 
             uint safeRgb = teamRgb != 0 ? teamRgb : 0xC94B38u;
             uint accent = arm == RtsArmType.Cavalry ? 0xE8C25Au
                 : arm == RtsArmType.Artillery ? 0xD89A48u
                 : arm == RtsArmType.Archer ? 0x98B874u
-                : 0xC8B278u;
+                : 0xD4B878u;
 
-            // 1. Heraldic Faction Backdrop Shield + Banner Panel behind soldier bust
+            // 1. Vaulted stone arch niche + pleated heraldic faction war banner + glowing sconces
             backdropGo = TownArchitecture.BuildPortraitBackdrop(root.transform, safeRgb, accent, PortraitLayer);
 
-            // 2. Articulated 3D Soldier Bust tailored per RtsArmType!
-            bool armored = arm == RtsArmType.Infantry || arm == RtsArmType.Cavalry;
-            bustRig = TownArchitecture.CreateInteriorCharacter(
-                root.transform, $"PortraitBust_{arm}",
+            // 2. Authentic rigged HanTownVillager soldier matching Realm Culture & Military Arm!
+            TownGuardRole role = arm switch
+            {
+                RtsArmType.Archer => TownGuardRole.Archer,
+                RtsArmType.Cavalry => TownGuardRole.Cavalry,
+                RtsArmType.Artillery => TownGuardRole.Artillery,
+                _ => TownGuardRole.Infantry
+            };
+            int seed = ((int)arm + 1) * 131 + (cultureFamily.GetHashCode() & 0x7fff);
+            unitRig = TownArchitecture.CreateStudioCharacter(
+                root.transform, $"PortraitSoldier_{cultureFamily}_{arm}",
+                cultureFamily, seed,
                 robeRgb: safeRgb, accentRgb: accent,
-                isFemale: false, isChild: false,
-                isMonarch: arm == RtsArmType.Cavalry, // Plumed/crested helm & broad pauldrons for Cavalry!
-                isGuard: armored && arm != RtsArmType.Cavalry,
-                layer: PortraitLayer);
-            bustRig.Root.localPosition = Vector3.zero;
-            bustRig.Root.localRotation = Quaternion.Euler(0f, -10f, 0f);
+                isFemale: false, isChild: false, isMonarch: false, isGuard: true, isScholar: false,
+                guardRole: role, layer: PortraitLayer);
+            unitRig.Root.localPosition = Vector3.zero;
 
-            // 3. Signature Arm Prop peeking into portrait frame (Shield / Bow & Quiver / Cannon Barrel / Lance)
-            propGo = TownArchitecture.BuildPortraitArmProp(root.transform, arm, safeRgb, PortraitLayer);
+            // 3. Arm-tailored hero portrait camera framing (chest-up for foot soldiers, dramatic 3/4 for horse & cannon!)
+            switch (arm)
+            {
+                case RtsArmType.Cavalry:
+                    unitRig.Root.localPosition = new Vector3(0.0f, 0.0f, 0.08f);
+                    stageCam.fieldOfView = 35f;
+                    stageCam.transform.position = StageOrigin + new Vector3(0.62f, 1.78f, -2.92f);
+                    stageCam.transform.LookAt(StageOrigin + new Vector3(0.00f, 1.56f, -0.04f), Vector3.up);
+                    break;
+                case RtsArmType.Artillery:
+                    // Because CreateStudioCharacter rotates HanTownVillager 180deg, the bronze cannon sits at local (-0.41, 0.84, -1.50).
+                    // Yawing +32deg and framing from front-left showcases BOTH the gunner and his gleaming bronze cannon + wheel!
+                    unitRig.Root.localPosition = new Vector3(0.24f, 0.0f, 0.32f);
+                    stageCam.fieldOfView = 35f;
+                    stageCam.transform.position = StageOrigin + new Vector3(-0.56f, 1.38f, -2.62f);
+                    stageCam.transform.LookAt(StageOrigin + new Vector3(0.04f, 1.02f, -0.18f), Vector3.up);
+                    break;
+                case RtsArmType.Archer:
+                    stageCam.fieldOfView = 29f;
+                    stageCam.transform.position = StageOrigin + new Vector3(0.24f, 1.44f, -1.74f);
+                    stageCam.transform.LookAt(StageOrigin + new Vector3(0.00f, 1.32f, 0.00f), Vector3.up);
+                    break;
+                default: // Infantry
+                    stageCam.fieldOfView = 29f;
+                    stageCam.transform.position = StageOrigin + new Vector3(0.22f, 1.46f, -1.68f);
+                    stageCam.transform.LookAt(StageOrigin + new Vector3(0.00f, 1.34f, 0.00f), Vector3.up);
+                    break;
+            }
         }
 
         void ClearContents()
         {
             if (backdropGo) { UnityEngine.Object.Destroy(backdropGo); backdropGo = null; }
-            if (propGo) { UnityEngine.Object.Destroy(propGo); propGo = null; }
-            if (bustRig?.Root) { UnityEngine.Object.Destroy(bustRig.Root.gameObject); bustRig = null; }
+            if (unitRig?.Root) { UnityEngine.Object.Destroy(unitRig.Root.gameObject); unitRig = null; }
         }
 
         public void Dispose()

@@ -44,8 +44,9 @@ namespace Orbis.Flat
             string outDir = Arg("-ecCityInteriorOut") ?? Path.GetFullPath("ValidationOutput/CityInteriorAndCourt");
             Directory.CreateDirectory(outDir);
             SessionState.SetString(Flag, outDir);
+            UnityEditor.SceneManagement.EditorSceneManager.OpenScene("Assets/ORBIS/Scenes/Orbis2DWorld.unity");
             EditorApplication.update += Step;
-            EditorApplication.isPlaying = true;
+            EditorApplication.EnterPlaymode();
         }
 
         static string Arg(string name)

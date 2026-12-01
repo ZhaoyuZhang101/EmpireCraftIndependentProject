@@ -86,16 +86,18 @@ namespace Orbis.Flat
             var style = TownArchitecture.ResolveAcademyStyle(snap.ArchitectureFamily, civ);
             roomGo = TownArchitecture.BuildingInteriorHall(root.transform, snap.Kind, style, InteriorLayer);
 
+            string cultureFam = string.IsNullOrEmpty(snap.CultureFamily) ? "Huaxia" : snap.CultureFamily;
             for (int i = 0; i < snap.Occupants.Count; i++)
             {
                 var occ = snap.Occupants[i];
                 var (pos, yaw, _) = TownArchitecture.BuildingStationPose(snap.Kind, occ.Station, i);
                 bool isGuard = snap.Kind == BuildingInteriorKind.Watchtower && !occ.IsChild;
-                var rig = TownArchitecture.CreateInteriorCharacter(
+                var rig = TownArchitecture.CreateStudioCharacter(
                     root.transform, $"Occ_{i}_{occ.Name}",
+                    cultureFam, 211 + i * 53 + ((occ.Name?.GetHashCode() ?? i) & 0xfff),
                     occ.RobeRgb, occ.AccentRgb,
-                    isFemale: occ.Female, isChild: occ.IsChild, isMonarch: false, isGuard: isGuard,
-                    layer: InteriorLayer);
+                    isFemale: occ.Female, isChild: occ.IsChild, isMonarch: false, isGuard: isGuard, isScholar: false,
+                    guardRole: isGuard ? TownGuardRole.Infantry : TownGuardRole.Civilian, layer: InteriorLayer);
                 rig.BaseLocalPos = pos;
                 rig.BaseLocalRot = Quaternion.Euler(0f, yaw, 0f);
                 rig.Root.localPosition = pos;
@@ -188,7 +190,13 @@ namespace Orbis.Flat
                 ? actors[selectedIndex].Rig.Root.position + Vector3.up * 1.1f
                 : StageOrigin + new Vector3(0f, 1.3f, 0.4f);
             spotPos = camInitialized ? Vector3.Lerp(spotPos, wantSpot, Mathf.Clamp01(dt * 7f)) : wantSpot;
-            TownArchitecture.InteriorSharedMaterial.SetVector(SpeakerSpotId, new Vector4(spotPos.x, spotPos.y, spotPos.z, 1.0f));
+            TownArchitecture.SyncStudioLighting(
+                lanternA: new Vector4(StageOrigin.x - 2.25f, StageOrigin.y + 2.55f, StageOrigin.z + 0.35f, 8.2f),
+                lanternB: new Vector4(StageOrigin.x + 2.25f, StageOrigin.y + 2.55f, StageOrigin.z + 0.35f, 8.2f),
+                speakerSpot: new Vector4(spotPos.x, spotPos.y, spotPos.z, 1.0f),
+                keyDir: new Vector3(-0.34f, 0.80f, -0.48f),
+                keyColor: new Color(1.12f, 1.01f, 0.86f, 1f),
+                rimColor: new Color(1.08f, 0.84f, 0.50f, 1f));
 
             Vector3 baseOffset;
             Vector3 lookLocal;
@@ -234,61 +242,16 @@ namespace Orbis.Flat
             if (rig?.Root == null) return;
             float t = animTime + a.Phase;
 
-            float rArm = 12f, lArm = 8f, headPitch = 0f, headYaw = 0f, bob = 0f;
-            switch (a.Data.Station)
-            {
-                case InteriorStationKind.ForgeAnvil:
-                case InteriorStationKind.CarpenterBench:
-                    rArm = 36f + Mathf.Sin(t * 5.8f) * 34f; // Active hammering / planing timber!
-                    lArm = 20f + Mathf.Cos(t * 3.0f) * 10f;
-                    headPitch = 14f + Mathf.Sin(t * 5.8f) * 4f;
-                    bob = Mathf.Abs(Mathf.Sin(t * 5.8f)) * 0.035f;
-                    break;
+            bool working = a.Data.Station is InteriorStationKind.ForgeAnvil
+                or InteriorStationKind.CarpenterBench
+                or InteriorStationKind.HearthStove
+                or InteriorStationKind.LoomCraft
+                or InteriorStationKind.GrainSacks;
+            rig.Actor?.SetMotion(0f, working);
 
-                case InteriorStationKind.HearthStove:
-                case InteriorStationKind.LoomCraft:
-                    rArm = 28f + Mathf.Sin(t * 3.4f) * 16f; // Stirring pot / working shuttle!
-                    lArm = 22f + Mathf.Cos(t * 3.4f) * 14f;
-                    headPitch = 10f;
-                    break;
-
-                case InteriorStationKind.StudyDesk:
-                case InteriorStationKind.MagistrateDesk:
-                case InteriorStationKind.ClerkDesk:
-                case InteriorStationKind.GrainLedger:
-                case InteriorStationKind.ShopCounter:
-                    rArm = 24f + Mathf.Sin(t * 4.2f) * 10f; // Brush writing / flicking abacus!
-                    lArm = 16f;
-                    headPitch = 12f + Mathf.Sin(t * 1.4f) * 4f;
-                    headYaw = Mathf.Sin(t * 1.1f) * 8f;
-                    break;
-
-                case InteriorStationKind.DiningTable:
-                case InteriorStationKind.TeaTable:
-                case InteriorStationKind.CustomerBarter:
-                    rArm = 18f + Mathf.Sin(t * 2.8f) * 15f; // Gesturing while conversing!
-                    lArm = 12f + Mathf.Cos(t * 2.2f) * 9f;
-                    headYaw = Mathf.Sin(t * 1.8f) * 14f;
-                    headPitch = Mathf.Sin(t * 2.6f) * 5f;
-                    break;
-
-                default:
-                    rArm = 10f + Mathf.Sin(t * 2.0f) * 8f;
-                    headYaw = Mathf.Sin(t * 1.2f) * 12f;
-                    bob = Mathf.Abs(Mathf.Sin(t * 1.6f)) * 0.015f;
-                    break;
-            }
-
-            if (selected)
-            {
-                rArm += 8f;
-                bob += 0.015f;
-            }
-
-            rig.RightArm.localRotation = Quaternion.Euler(rArm, 0f, -8f);
-            rig.LeftArm.localRotation = Quaternion.Euler(lArm, 0f, 8f);
-            rig.Head.localRotation = Quaternion.Euler(headPitch, headYaw, 0f);
-            rig.Body.localPosition = new Vector3(0f, bob, 0f);
+            float sway = Mathf.Sin(t * 1.35f) * (selected ? 8f : 4f);
+            rig.Body.localRotation = Quaternion.Euler(0f, sway, 0f);
+            rig.Body.localPosition = Vector3.zero;
         }
 
         void ClearContents()

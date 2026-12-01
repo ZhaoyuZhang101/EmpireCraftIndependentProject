@@ -147,25 +147,30 @@ namespace Orbis.Flat
                     a.Box(wx - side * .32f, 0, cz, .22f, h - .12f, .22f, p.beam);
                 }
             }
-            // Overhead beam + twin glowing lanterns
+            // Overhead coffered tie-beams + twin ornate glowing lanterns with crimson tassels
             a.Box(0, h - .24f, .35f, w - .4f, .20f, .20f, p.beam);
+            a.Box(0, h - .22f, 1.95f, w - .4f, .18f, .18f, p.beam);
             for (int side = -1; side <= 1; side += 2)
             {
                 float lx = side * 2.25f;
-                a.Box(lx, h - .72f, .35f, .05f, .52f, .05f, DarkWood);
-                a.Round(lx, h - 1.05f, .35f, .22f, .22f, .38f, .92f, 0xf2ba58u, 8);
-                a.Box(lx, h - .68f, .35f, .26f, .05f, .26f, p.beam);
-                a.Box(lx, h - 1.07f, .35f, .24f, .05f, .24f, p.beam);
+                a.Box(lx, h - .68f, .35f, .045f, .48f, .045f, Gold);
+                a.Box(lx, h - .66f, .35f, .30f, .06f, .30f, Gold);
+                a.Round(lx, h - 1.05f, .35f, .22f, .22f, .39f, .92f, 0xf8c84eu, 10); // Glowing lantern body
+                a.Box(lx, h - 1.07f, .35f, .28f, .06f, .28f, Gold);
+                a.Box(lx, h - 1.28f, .35f, .05f, .22f, .05f, RedCloth);             // Silk tassel
             }
 
-            // Back Window Lattice (sunlit parchment screen)
+            // Back Window Lattice (sunlit warm parchment screen with 3x2 fine timber muntins)
             for (int side = -1; side <= 1; side += 2)
             {
                 float wx = side * 2.15f;
-                a.Box(wx, 1.35f, backZ - .14f, 1.30f, 1.15f, .06f, p.beam);
-                a.Box(wx, 1.43f, backZ - .17f, 1.12f, .98f, .04f, 0xe8dec2u);
-                a.Box(wx, 1.90f, backZ - .19f, 1.14f, .05f, .03f, p.beam);
-                a.Box(wx, 1.43f, backZ - .19f, .05f, .98f, .03f, p.beam);
+                a.Box(wx, 1.35f, backZ - .14f, 1.36f, 1.18f, .07f, p.beam);
+                a.Box(wx, 1.38f, backZ - .16f, 1.24f, 1.08f, .04f, p.trim);
+                a.Box(wx, 1.43f, backZ - .18f, 1.14f, .98f, .04f, 0xf5dc8eu);
+                a.Box(wx, 1.76f, backZ - .20f, 1.16f, .045f, .03f, p.beam);
+                a.Box(wx, 2.08f, backZ - .20f, 1.16f, .045f, .03f, p.beam);
+                a.Box(wx - .36f, 1.43f, backZ - .20f, .04f, .98f, .03f, p.beam);
+                a.Box(wx + .36f, 1.43f, backZ - .20f, .04f, .98f, .03f, p.beam);
             }
 
             // Furnishings specific to each Building Kind!
@@ -203,28 +208,38 @@ namespace Orbis.Flat
             a.Box(-2.75f, .48f, 1.95f, 1.80f, .14f, 1.32f, Linen);         // Mattress
             a.Box(-2.95f, .58f, 1.95f, 1.18f, .12f, 1.25f, RedCloth);      // Folded quilt
             a.Box(-2.10f, .60f, 1.95f, .34f, .13f, .68f, 0xeadcb8u);       // Pillow
-            // Canopy posts
+            // Canopy posts + draped crimson brocade valances & side tie-back curtains
             for (int sx = -1; sx <= 1; sx += 2)
                 for (int sz = -1; sz <= 1; sz += 2)
                     a.Box(-2.75f + sx * .90f, .04f, 1.95f + sz * .66f, .09f, 1.95f, .09f, p.beam);
-            a.Box(-2.75f, 1.95f, 1.95f, 1.95f, .09f, 1.45f, p.trim);
+            a.Box(-2.75f, 1.95f, 1.95f, 1.98f, .10f, 1.48f, Gold);
+            a.Box(-2.75f, 1.74f, 1.24f, 1.88f, .22f, .05f, RedCloth);
+            for (int sx = -1; sx <= 1; sx += 2)
+                a.Box(-2.75f + sx * .86f, .52f, 1.26f, .18f, 1.26f, .08f, Shade(RedCloth, -8));
 
             // 2. Scholar's Writing Desk (书案) at back-center (0.05, 2.15)
             a.Box(0.05f, .04f, 2.15f, 1.65f, .72f, .72f, p.beam);
             a.Box(0.05f, .76f, 2.15f, 1.78f, .08f, .82f, Shade(p.beam, 16));
             a.Round(-0.28f, .86f, 2.15f, .04f, .24f, .045f, 1f, Linen, 6);
             a.Box(0.28f, .85f, 2.15f, .28f, .06f, .20f, 0x2a2828u);        // Inkstone
-            // Hanging family scroll on back wall behind desk
-            a.Box(0.05f, 1.35f, backZ - .15f, .92f, 1.45f, .05f, p.trim);
-            a.Box(0.05f, 1.45f, backZ - .18f, .74f, 1.22f, .03f, Linen);
+            Vessel(a, 0.62f, .84f, 2.22f, .09f, .24f, 0x4b747cu);          // Brush-holder celadon vase
+            // Hanging ink-wash mountain landscape scroll on back wall behind desk
+            a.Box(0.05f, 1.35f, backZ - .15f, .96f, 1.48f, .05f, Gold);
+            a.Box(0.05f, 1.45f, backZ - .18f, .78f, 1.24f, .03f, Linen);
+            a.Box(-0.10f, 1.68f, backZ - .20f, .44f, .34f, .02f, 0x5c7c6eu); // Distant ink peak
+            a.Box(0.18f, 1.58f, backZ - .20f, .34f, .26f, .02f, 0x425e56u);  // Foreground pine ridge
+            a.Box(0.26f, 2.42f, backZ - .20f, .10f, .10f, .02f, RedCloth);   // Vermilion artist seal
 
             // 3. Cooking Hearth / Brick Stove (灶台炊火) at back-right (+2.85, 1.95)
             a.Box(2.85f, .04f, 1.95f, 1.65f, .78f, 1.25f, p.stone);
             a.Box(2.85f, .82f, 1.95f, 1.72f, .08f, 1.32f, Shade(p.stone, 14));
             a.Round(2.65f, .88f, 1.85f, .36f, .36f, .24f, .85f, DarkWood, 10); // Iron pot
-            a.Box(2.55f, .20f, 1.32f, .46f, .34f, .08f, 0xe87b32u);            // Glowing stove mouth
-            a.Box(2.55f, .26f, 1.30f, .28f, .18f, .05f, 0xf8cc52u);            // Flame core
+            a.Box(2.55f, .20f, 1.32f, .48f, .36f, .08f, 0xf27e24u);            // Glowing stove mouth
+            a.Box(2.55f, .26f, 1.30f, .30f, .20f, .05f, 0xfad254u);            // Flame core
             a.Box(3.15f, .86f, 2.35f, .46f, 2.45f, .46f, Shade(p.stone, -8));  // Chimney flue
+            // Stacked firewood beside stove
+            for (int f = 0; f < 3; f++)
+                a.Round(3.45f, .10f + f * .11f, 1.15f, .07f, .07f, .46f, 1f, 0x7c5434u, 6);
 
             // 4. Family Dining Table & Stools (餐桌与方凳) at center-front (-0.15, -0.78)
             a.Box(-0.15f, .04f, -.78f, 1.15f, .68f, .95f, p.beam);
@@ -367,11 +382,26 @@ namespace Orbis.Flat
             a.Box(0, .22f, 1.25f, 1.95f, .76f, .74f, p.beam);
             a.Box(0, .98f, 1.25f, 2.12f, .09f, .86f, Shade(p.beam, 16));
             Vessel(a, .55f, 1.07f, 1.25f, .12f, .26f, Gold);
-            // Official Painted Folding Screen behind Magistrate
+            // Official Painted Landscape Folding Screen + Overhead Gilded Magistrate Plaque
             for (int i = -2; i <= 2; i++)
             {
-                a.Box(i * .66f, .22f, 2.68f, .62f, 2.05f, .07f, p.trim);
-                a.Box(i * .66f, .36f, 2.64f, .50f, 1.72f, .04f, 0xd8c9a4u);
+                float px = i * .66f;
+                a.Box(px, .22f, 2.68f, .62f, 2.05f, .07f, Gold);
+                a.Box(px, .36f, 2.64f, .50f, 1.72f, .04f, 0xe4d5aeu);
+                a.Box(px, .58f + (i == 0 ? .24f : .10f), 2.61f, .40f, .32f, .02f, 0x5c7c6eu);
+                a.Box(px, 1.86f, 2.61f, .34f, .06f, .02f, RedCloth);
+            }
+            a.Box(0, 2.38f, 2.74f, 2.20f, .56f, .12f, Gold);
+            a.Box(0, 2.46f, 2.67f, 1.98f, .40f, .04f, 0x203c36u);
+            for (int g = -1; g <= 1; g++)
+                a.Box(g * .46f, 2.58f, 2.63f, .24f, .18f, .02f, Gold);
+            // Twin standing brass candle lanterns flanking the dais
+            for (int s = -1; s <= 1; s += 2)
+            {
+                float cx = s * 1.88f;
+                a.Round(cx, .22f, 1.32f, .16f, .16f, .10f, .85f, Gold, 8);
+                a.Round(cx, .32f, 1.32f, .045f, .045f, .96f, 1f, Gold, 6);
+                a.Round(cx, 1.26f, 1.32f, .12f, .12f, .20f, .85f, 0xf8ce56u, 8);
             }
             // Side Clerks' Desks
             for (int side = -1; side <= 1; side += 2)
@@ -416,35 +446,55 @@ namespace Orbis.Flat
             a.Box(0, daisTop, 3.10f, 6.80f, .03f, 2.85f, carpet);
             Steps(a, 0, 1.15f, daisTop, 3.15f, .92f, 4);
 
-            // Side Marble Balustrades framing the Throne Dais
+            // Side Marble Balustrades + Carved Lotus Newel Posts framing the Throne Dais
             for (int side = -1; side <= 1; side += 2)
             {
-                a.Box(side * 2.75f, daisTop, 1.48f, 1.85f, .62f, .16f, Shade(p.stone, 12));
-                a.Box(side * 1.80f, daisTop, 1.48f, .24f, .86f, .24f, Gold);
+                a.Box(side * 2.75f, daisTop, 1.48f, 1.85f, .54f, .16f, Shade(p.stone, 12));
+                a.Box(side * 2.75f, daisTop + .54f, 1.48f, 1.94f, .09f, .22f, Shade(p.stone, 22));
+                for (int b = 0; b < 3; b++)
+                {
+                    float bx = side * (1.80f + b * .92f);
+                    a.Box(bx, daisTop, 1.48f, .22f, .76f, .22f, Shade(p.stone, 16));
+                    a.Round(bx, daisTop + .76f, 1.48f, .14f, .14f, .18f, .78f, Gold, 8);
+                }
             }
 
-            // 4. Ornate Carved Royal Throne (金銮宝座 / 黄金王座) at (0, daisTop, 3.32)
+            // 4. Ornate Carved Royal Throne (金銮宝座 / 黄金王座) at (0, daisTop, 3.36)
             float tz = 3.36f;
-            a.Box(0, daisTop, tz - .22f, 1.95f, .12f, 1.85f, Gold);             // Broad royal throne plinth
-            a.Box(0, daisTop + .12f, tz, 1.28f, .42f, .92f, p.beam);            // Throne seat base
-            a.Box(0, daisTop + .54f, tz, 1.20f, .10f, .86f, RedCloth);          // Velvet cushion
-            // Tall ornate golden backrest + imperial dragon/sun crest rising cleanly behind the Monarch!
-            a.Box(0, daisTop + .54f, tz + .44f, 1.56f, 2.05f, .18f, p.beam);
-            a.Box(0, daisTop + .70f, tz + .36f, 1.32f, 1.76f, .08f, Gold);
-            a.Box(0, daisTop + .84f, tz + .31f, 1.04f, 1.46f, .06f, RedCloth);
-            a.Round(0, daisTop + 2.58f, tz + .42f, .42f, .14f, .42f, 1f, Gold, 10);
-            // Carved Armrests
+            a.Box(0, daisTop, tz - .22f, 2.10f, .12f, 1.95f, Gold);             // Broad royal throne plinth
+            a.Box(0, daisTop + .12f, tz - .68f, 1.15f, .10f, .44f, RedCloth);   // Velvet royal footstool
+            a.Box(0, daisTop + .12f, tz, 1.32f, .42f, .94f, p.beam);            // Throne seat base
+            a.Box(0, daisTop + .54f, tz, 1.24f, .11f, .88f, RedCloth);          // Brocade velvet cushion
+            // Tall ornate golden backrest + sculpted sunburst dragon crest rising cleanly behind the Monarch!
+            a.Box(0, daisTop + .54f, tz + .44f, 1.64f, 2.10f, .18f, p.beam);
+            a.Box(0, daisTop + .68f, tz + .36f, 1.38f, 1.82f, .08f, Gold);
+            a.Box(0, daisTop + .82f, tz + .31f, 1.10f, 1.52f, .06f, RedCloth);
+            // Sunburst / Imperial Seal Medallion inlaid on backrest
+            a.Round(0, daisTop + 1.66f, tz + .27f, .36f, .36f, .05f, 1f, Gold, 12);
+            a.Round(0, daisTop + 1.66f, tz + .24f, .24f, .24f, .04f, 1f, Shade(RedCloth, -10), 10);
+            a.Round(0, daisTop + 1.66f, tz + .22f, .12f, .12f, .04f, 1f, Gold, 8);
+            a.Round(0, daisTop + 2.62f, tz + .42f, .44f, .15f, .44f, 1f, Gold, 12);
+            // Carved Armrests + side scroll wings
             for (int side = -1; side <= 1; side += 2)
             {
-                a.Box(side * .68f, daisTop + .48f, tz + .02f, .18f, .44f, .90f, Gold);
-                a.Box(side * .68f, daisTop + .90f, tz + .02f, .22f, .09f, .96f, Shade(Gold, 15));
+                a.Box(side * .70f, daisTop + .48f, tz + .02f, .18f, .46f, .92f, Gold);
+                a.Box(side * .70f, daisTop + .92f, tz + .02f, .24f, .09f, .98f, Shade(Gold, 16));
+                a.Box(side * .92f, daisTop + .95f, tz + .42f, .22f, 1.32f, .10f, Gold);
             }
 
-            // Ceremonial Imperial Canopy (御顶华盖) towering above the Throne!
+            // Ceremonial Imperial Canopy (御顶华盖) + Gilded Hanging Valances & Overhead Royal Plaque!
             for (int sx = -1; sx <= 1; sx += 2)
-                a.Round(sx * 1.35f, daisTop, tz + .48f, .11f, .11f, 3.15f, 1f, RedCloth, 8);
-            a.Box(0, daisTop + 3.10f, tz + .15f, 3.20f, .22f, 1.95f, p.roof);
-            a.Box(0, daisTop + 3.30f, tz + .15f, 2.75f, .18f, 1.55f, Gold);
+                a.Round(sx * 1.42f, daisTop, tz + .48f, .12f, .12f, 3.18f, 1f, RedCloth, 10);
+            a.Box(0, daisTop + 3.12f, tz + .15f, 3.35f, .22f, 2.02f, p.roof);
+            a.Box(0, daisTop + 3.32f, tz + .15f, 2.88f, .18f, 1.60f, Gold);
+            a.Box(0, daisTop + 2.94f, tz - .82f, 3.24f, .20f, .06f, RedCloth); // Front brocade valance
+            for (int t = -3; t <= 3; t++)
+                a.Box(t * .46f, daisTop + 2.80f, tz - .84f, .07f, .16f, .04f, Gold); // Gold tassels
+            // Gilded Overhead Royal Sovereignty Plaque (正大光明 / 御匾)
+            a.Box(0, daisTop + 3.68f, tz - .15f, 2.65f, .64f, .14f, Gold);
+            a.Box(0, daisTop + 3.76f, tz - .23f, 2.40f, .48f, .05f, 0x203444u);
+            for (int g = -1; g <= 1; g++)
+                a.Box(g * .56f, daisTop + 3.90f, tz - .27f, .28f, .22f, .03f, Gold);
 
             // 5. Back Throne Hall Wall + Grand Imperial Screen + Twin Tapestry Banners
             uint wallTint = Shade(p.wall, -6);
@@ -452,16 +502,20 @@ namespace Orbis.Flat
             a.Box(0, 0, backZ - .18f, hallW, .65f, .10f, p.stone);
             a.Box(0, wallH - .34f, backZ - .20f, hallW + .2f, .36f, .28f, p.beam);
 
-            // Gilded Imperial Backdrop Screen behind the Canopy
+            // Gilded Imperial Backdrop Screen behind the Canopy with inlaid landscape relief bands
             for (int i = -2; i <= 2; i++)
             {
-                a.Box(i * 1.02f, daisTop, backZ - .26f, .94f, 3.45f, .09f, Gold);
-                a.Box(i * 1.02f, daisTop + .18f, backZ - .31f, .78f, 3.05f, .05f, Shade(carpet, -12));
+                float sx = i * 1.02f;
+                a.Box(sx, daisTop, backZ - .26f, .94f, 3.50f, .09f, Gold);
+                a.Box(sx, daisTop + .18f, backZ - .31f, .78f, 3.12f, .05f, Shade(carpet, -12));
+                a.Box(sx, daisTop + 1.55f, backZ - .34f, .54f, .14f, .03f, Gold);
             }
-            // Twin Royal Banners left & right of dais
+            // Twin Royal Banners left & right of dais with gilded crossbars
             for (int side = -1; side <= 1; side += 2)
             {
+                a.Box(side * 3.85f, wallH - .74f, backZ - .22f, 1.04f, .08f, .08f, Gold);
                 Banner(a, side * 3.85f, wallH - .80f, backZ - .24f, .88f, 2.85f, carpet);
+                a.Box(side * 5.05f, wallH - .89f, backZ - .22f, .88f, .08f, .08f, Gold);
                 Banner(a, side * 5.05f, wallH - .95f, backZ - .24f, .72f, 2.45f, p.trim);
             }
 
@@ -477,17 +531,21 @@ namespace Orbis.Flat
                 {
                     float pz = Mathf.Lerp(-3.4f, 3.8f, i / 3f);
                     float px = side * (hallW * .5f - 1.15f);
-                    a.Box(px, 0, pz, .68f, .28f, .68f, p.stone);
-                    a.Round(px, .28f, pz, .26f, .26f, wallH - .72f, .92f,
+                    a.Box(px, 0, pz, .72f, .28f, .72f, p.stone);
+                    a.Box(px, .28f, pz, .56f, .10f, .56f, Gold);
+                    a.Round(px, .38f, pz, .26f, .26f, wallH - .84f, .92f,
                         style == AcademyStyle.Huaxia || style == AcademyStyle.Japan ? RedCloth : p.stone, 12);
-                    a.Box(px, wallH - .46f, pz, .74f, .22f, .74f, Gold);
-                    // Side wall banners between columns
+                    a.Box(px, wallH - .52f, pz, .78f, .14f, .78f, Gold);
+                    a.Box(px, wallH - .38f, pz, .92f, .14f, .92f, p.beam);
+                    // Side wall banners & draped velvet curtains between columns
                     if (i < 3)
-                        Banner(a, wx - side * .22f, wallH - 1.15f, pz + 1.2f, .12f, 2.15f, i % 2 == 0 ? carpet : p.trim);
+                        Banner(a, wx - side * .22f, wallH - 1.15f, pz + 1.2f, .14f, 2.25f, i % 2 == 0 ? carpet : p.trim);
                 }
             }
 
-            // Overhead Crossbeams & 4 Hanging Palace Lanterns
+            // Overhead Coffered Palace Ceiling Crossbeams & 6 Ornate Hanging Palace Lanterns
+            for (int side = -1; side <= 1; side += 2)
+                a.Box(side * 3.15f, wallH - .24f, .45f, .22f, .22f, hallD - 1.6f, p.beam);
             for (int i = 0; i < 3; i++)
             {
                 float bz = -2.0f + i * 2.6f;
@@ -496,22 +554,29 @@ namespace Orbis.Flat
                 {
                     float lx = side * 3.15f;
                     a.Box(lx, wallH - 1.15f, bz, .06f, .82f, .06f, Gold);
-                    a.Round(lx, wallH - 1.62f, bz, .28f, .28f, .52f, .90f, 0xf6c058u, 10);
-                    a.Box(lx, wallH - 1.14f, bz, .36f, .08f, .36f, Gold);
-                    a.Box(lx, wallH - 1.66f, bz, .32f, .08f, .32f, Gold);
+                    a.Round(lx, wallH - 1.62f, bz, .28f, .28f, .52f, .90f, 0xf8c650u, 10);
+                    a.Box(lx, wallH - 1.14f, bz, .38f, .08f, .38f, Gold);
+                    a.Box(lx, wallH - 1.66f, bz, .34f, .08f, .34f, Gold);
+                    a.Box(lx, wallH - 1.96f, bz, .06f, .30f, .06f, RedCloth); // Hanging crimson lantern tassel
                 }
             }
 
-            // 7. Four Ceremonial Bronze Fire Braziers flanking the Red Carpet (鎏金宫灯火盆)
+            // 7. Four Sculpted Tripod Bronze Fire Braziers flanking the Red Carpet (鎏金三足宫廷火盆)
             for (int side = -1; side <= 1; side += 2)
                 for (int row = 0; row < 2; row++)
                 {
                     float bx = side * 2.25f;
                     float bz = row == 0 ? -2.35f : 0.45f;
-                    a.Round(bx, .05f, bz, .38f, .38f, .16f, .92f, p.stone, 10);
-                    a.Round(bx, .21f, bz, .28f, .28f, .62f, 1.15f, Gold, 10);
-                    a.Round(bx, .80f, bz, .32f, .32f, .16f, .35f, 0xea7428u, 8);
-                    a.Round(bx, .92f, bz, .16f, .16f, .26f, .12f, 0xfad254u, 6);
+                    a.Round(bx, .05f, bz, .42f, .42f, .14f, .92f, p.stone, 10);
+                    // Tripod bronze legs supporting the bowl
+                    for (int leg = 0; leg < 3; leg++)
+                    {
+                        float ang = leg * Mathf.PI * 2f / 3f + .3f;
+                        a.Box(bx + Mathf.Cos(ang) * .20f, .18f, bz + Mathf.Sin(ang) * .20f, .08f, .36f, .08f, DarkWood);
+                    }
+                    a.Round(bx, .42f, bz, .32f, .32f, .38f, 1.24f, Gold, 12);
+                    a.Round(bx, .78f, bz, .35f, .35f, .18f, .42f, 0xf27a24u, 8);
+                    a.Round(bx, .88f, bz, .20f, .20f, .30f, .15f, 0xfcd658u, 6);
                 }
         }
 
@@ -631,14 +696,39 @@ namespace Orbis.Flat
         public static GameObject BuildPortraitBackdrop(Transform parent, uint teamRgb, uint accentRgb, int layer)
         {
             var a = new Form(false);
-            uint darkBg = Shade(teamRgb, -42);
-            // Warm dark stone niche + heraldic faction tapestry behind the RTS bust
-            a.Box(0f, 0.55f, 0.62f, 2.20f, 1.85f, 0.12f, darkBg);
-            a.Box(0f, 0.72f, 0.55f, 0.96f, 1.48f, 0.06f, teamRgb);
-            a.Box(0f, 0.78f, 0.51f, 0.80f, 1.32f, 0.04f, Shade(teamRgb, -14));
-            a.Box(0f, 1.98f, 0.52f, 1.12f, 0.08f, 0.08f, accentRgb);
+            uint darkStone = 0x3b332cu;
+            uint warmStone = 0x54493fu;
+            uint deepTeam = Shade(teamRgb, -30);
+
+            // Recessed vaulted stone war-hall niche behind the 3D soldier portrait
+            a.Box(0f, 0.0f, 1.35f, 4.40f, 3.60f, 0.16f, darkStone);
+            // Twin fluted stone pilasters framing the portrait arch
             for (int s = -1; s <= 1; s += 2)
-                a.Box(s * 0.62f, 0.58f, 0.56f, 0.10f, 1.65f, 0.10f, DarkWood);
+            {
+                a.Box(s * 1.18f, 0.0f, 1.18f, 0.34f, 3.20f, 0.32f, warmStone);
+                a.Box(s * 1.18f, 2.55f, 1.12f, 0.44f, 0.18f, 0.38f, accentRgb);
+                // Glowing wall torch sconce casting warm hero rim light!
+                float tx = s * 1.02f;
+                a.Box(tx, 1.62f, 0.96f, 0.08f, 0.28f, 0.16f, DarkWood);
+                a.Round(tx, 1.88f, 0.94f, 0.075f, 0.075f, 0.16f, 0.35f, 0xf28c2cu, 8);
+                a.Round(tx, 1.96f, 0.94f, 0.042f, 0.042f, 0.14f, 0.15f, 0xfce068u, 6);
+            }
+            // Overhead carved arch lintel + gilded cornice bar
+            a.Box(0f, 2.68f, 1.14f, 2.85f, 0.30f, 0.36f, warmStone);
+            a.Box(0f, 2.58f, 1.06f, 2.35f, 0.08f, 0.12f, Gold);
+
+            // Pleated heraldic faction war banner hanging behind the soldier
+            a.Box(0f, 0.42f, 1.16f, 1.62f, 2.18f, 0.06f, deepTeam);
+            a.Box(0f, 0.56f, 1.12f, 1.32f, 1.92f, 0.05f, teamRgb);
+            // Vertical pleated folds + gilded center heraldic stripe & crest medallion
+            for (int k = -2; k <= 2; k++)
+                a.Box(k * 0.26f, 0.56f, 1.09f, 0.08f, 1.90f, 0.03f, Shade(teamRgb, k % 2 == 0 ? 12 : -14));
+            a.Box(0f, 0.56f, 1.07f, 0.14f, 1.88f, 0.03f, accentRgb);
+            a.Round(0f, 1.56f, 1.05f, 0.36f, 0.36f, 0.04f, 1f, Gold, 12);
+            a.Round(0f, 1.56f, 1.03f, 0.27f, 0.27f, 0.04f, 1f, deepTeam, 12);
+            // Stone plinth floor so camera angles never see empty void
+            a.Box(0f, -0.10f, 0.10f, 4.40f, 0.10f, 3.20f, darkStone);
+
             return InteriorInstance(parent, "PortraitBackdrop", a.Finish("PortraitBackdrop"), layer);
         }
 

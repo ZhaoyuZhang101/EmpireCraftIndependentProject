@@ -14,6 +14,7 @@ namespace Orbis.Flat
             public Transform Head;
             public Transform RightArm;
             public Transform LeftArm;
+            public HanTownVillager Actor;
             public Vector3 BaseLocalPos;
             public Quaternion BaseLocalRot;
         }
@@ -189,34 +190,46 @@ namespace Orbis.Flat
                 a.Box(0, wallH - .18f, cz, hallW - .4f, .20f, .24f, p.beam);
             }
 
-            // Warm Glowing Hanging Lanterns (宫灯 / 吊灯) suspended clearly inside the camera frame!
+            // Warm Glowing Hanging Lanterns (宫灯 / 吊灯) + Twin Standing Scholar Oil-Lamps flanking the Debate Dais!
             float ly = Mathf.Min(wallH - 1.05f, 3.32f);
             for (int side = -1; side <= 1; side += 2)
             {
                 float lx = side * (tier >= 3 ? 2.75f : 2.30f);
                 float cordH = Mathf.Max(0.40f, wallH - (ly + .34f));
-                a.Box(lx, ly + .34f, .35f, .04f, cordH, .04f, DarkWood);
-                a.Box(lx, ly + .30f, .35f, .42f, .07f, .42f, style == AcademyStyle.Huaxia ? Lacquer : p.beam);
-                a.Round(lx, ly - .04f, .35f, .22f, .22f, .34f, 1.06f, 0xffd26cu, 8); // Glowing warm amber lantern!
-                a.Box(lx, ly - .10f, .35f, .30f, .06f, .30f, Gold);
-                if (style == AcademyStyle.Huaxia)
-                    a.Box(lx, ly - .32f, .35f, .05f, .22f, .05f, RedCloth); // Vermilion tassel
+                a.Box(lx, ly + .34f, .35f, .045f, cordH, .045f, Gold);
+                a.Box(lx, ly + .30f, .35f, .44f, .07f, .44f, style == AcademyStyle.Huaxia ? Lacquer : p.beam);
+                a.Round(lx, ly - .04f, .35f, .22f, .22f, .35f, 1.06f, 0xffd260u, 10); // Glowing warm amber lantern!
+                a.Box(lx, ly - .10f, .35f, .32f, .06f, .32f, Gold);
+                a.Box(lx, ly - .34f, .35f, .05f, .24f, .05f, RedCloth); // Vermilion silk tassel
+
+                // Twin sculpted standing bronze lampstands framing the front corners of the debate dais
+                float fx = side * (daisW * .44f);
+                a.Round(fx, daisTop, -.08f, .18f, .18f, .10f, .88f, Gold, 8);
+                a.Round(fx, daisTop + .10f, -.08f, .05f, .05f, 1.08f, 1f, DarkWood, 8);
+                a.Round(fx, daisTop + 1.14f, -.08f, .15f, .15f, .08f, 1.15f, Gold, 8);
+                a.Round(fx, daisTop + 1.20f, -.08f, .10f, .10f, .18f, .25f, 0xf8ce52u, 6);
             }
 
-            // 5. Side Bookshelves / Scroll Racks along Left & Right Back Corners (藏书架)
+            // 5. Side Bookshelves / Scroll Racks along Left & Right Back Corners (雕花藏书架与卷轴)
             for (int side = -1; side <= 1; side += 2)
             {
                 float bx = side * (hallW * .5f - 1.25f);
                 float bz = backZ - .52f;
-                a.Box(bx, .04f, bz, 1.38f, 1.95f, .46f, DarkWood);
+                a.Box(bx, .04f, bz, 1.42f, 2.02f, .46f, DarkWood);
+                a.Box(bx, 2.04f, bz - .04f, 1.54f, .09f, .54f, Gold); // Carved gilded bookcase cornice
                 for (int shelf = 0; shelf < 3; shelf++)
                 {
                     float sy = .34f + shelf * .52f;
-                    a.Box(bx, sy, bz - .08f, 1.26f, .06f, .38f, p.beam);
+                    a.Box(bx, sy, bz - .08f, 1.28f, .06f, .38f, p.beam);
                     for (int k = 0; k < 5; k++)
                     {
-                        uint bookCol = (k + shelf) % 3 == 0 ? Linen : ((k + shelf) % 3 == 1 ? Jade : RedCloth);
-                        a.Box(bx - .48f + k * .24f, sy + .06f, bz - .10f, .16f, .32f, .26f, bookCol);
+                        uint bookCol = (k + shelf) % 4 == 0 ? Linen
+                            : (k + shelf) % 4 == 1 ? Jade
+                            : (k + shelf) % 4 == 2 ? RedCloth : 0x3b6c8cu;
+                        float bh = .28f + ((k * 3 + shelf) % 3) * .05f;
+                        a.Box(bx - .48f + k * .24f, sy + .06f, bz - .10f, .16f, bh, .26f, bookCol);
+                        if ((k + shelf) % 2 == 0)
+                            a.Box(bx - .48f + k * .24f, sy + .06f + bh * .78f, bz - .235f, .16f, .04f, .02f, Gold);
                     }
                 }
             }
