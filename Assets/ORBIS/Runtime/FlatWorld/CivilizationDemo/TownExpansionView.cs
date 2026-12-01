@@ -396,14 +396,17 @@ namespace Orbis.Flat
                     };
                 }
                 Show(rv.Root.gameObject, true);
-                if (rv.LocalRoot) Show(rv.LocalRoot.gameObject, detailed);
-                if (rv.RegionalRoot) Show(rv.RegionalRoot.gameObject, !detailed);
+                // If any section of this ancient wall ring clips modern superblocks or boulevards, render per-section
+                // even at regional/satellite zoom so ONLY demolished clipping sections vanish while intact heritage walls remain!
+                bool useSectionMode = detailed || (builtModern && town.HasClippedWallSections(ring));
+                if (rv.LocalRoot) Show(rv.LocalRoot.gameObject, useSectionMode);
+                if (rv.RegionalRoot) Show(rv.RegionalRoot.gameObject, !useSectionMode);
 
                 float remain = ring.RingIndex == 1 && town.MiddleWallDemolished
                     ? Mathf.Clamp01(1f - town.MiddleWallDemolishProgress)
                     : 1f;
 
-                if (detailed) DrawDetailedRing(rv, ring, nav, shadows, remain);
+                if (useSectionMode) DrawDetailedRing(rv, ring, nav, shadows, remain);
                 else DrawRegionalRing(rv, ring, nav, shadows, remain);
 
                 DrawCornerBastions(rv, ring, nav, detailed, shadows, remain);
@@ -424,6 +427,11 @@ namespace Orbis.Flat
                 var anchor = rv.Sections[i];
                 bool dry = ring.SectionDry(i);
                 var sec = ring.Layout.Sections[i];
+                if (builtModern && town.WallSectionClipsModern(sec))
+                {
+                    if (anchor != null) Show(anchor.Root.gameObject, false);
+                    continue;
+                }
                 // When besiegers have breached & entered this outer ring, lower the assaulted curtain into rubble
                 // and throw its gates open while the defenders fall back to the next inner wall ring!
                 bool breachedOuterSpan = capturedRing && !sec.Gate && sec.Side == breachSide &&
@@ -575,7 +583,7 @@ namespace Orbis.Flat
                 bool dry = ring.SectionDry(secA) || ring.SectionDry(secB);
                 float progress = dry ? Mathf.Max(ring.SectionProgress(secA), ring.SectionProgress(secB)) * remain : 0f;
                 var anchor = rv.Corners[c];
-                if (progress <= 0.05f)
+                if (progress <= 0.05f || (builtModern && town.WallCornerClipsModern(ring, c)))
                 {
                     if (anchor != null) Show(anchor.Root.gameObject, false);
                     continue;

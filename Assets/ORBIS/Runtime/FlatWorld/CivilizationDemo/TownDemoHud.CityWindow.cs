@@ -469,9 +469,11 @@ namespace Orbis.Flat
                 new CityTraitSpec
                 {
                     Code = "文保", ShortSub = "古城遗址", Title = "古城墙 · 文物保护遗址", CategoryTag = "历史文脉",
-                    Metrics = town.WallsAreCeremonial ? "城门: 永久敞开  |  防线: 已退出现役" : $"现有城墙: {town.ActiveWallEraCount} 重",
-                    Desc = "步入现代都市后，历代古城墙转型为环城遗址公园与历史地标，城门昼夜常开，不再封闭宵禁或设防。",
-                    Foot = "参考西安明城墙与北京/巴黎/维也纳环城遗址演进规律。",
+                    Metrics = town.WallsAreCeremonial
+                        ? $"城门: 永久敞开  |  已拆穿模旧垣: {town.CountDemolishedClippingWallSections()} 段"
+                        : $"现有城墙: {town.ActiveWallEraCount} 重",
+                    Desc = "步入现代都市后，与现代大道和新区建筑冲突的旧外城墙段已自动拆除让路，完整保留的内环古城墙转型为历史文保遗址，城门昼夜常开。",
+                    Foot = "参考西安、南京、北京等古城现代化改造中的遗址分段保护规律。",
                     BgColor = new Color(0.56f, 0.42f, 0.24f), Active = town.WallsAreCeremonial
                 },
                 new CityTraitSpec
@@ -528,11 +530,11 @@ namespace Orbis.Flat
                 },
                 new CityTraitSpec
                 {
-                    Code = "环高", ShortSub = "六车道", Title = "城市外环高速与四级路网", CategoryTag = "现代路网",
-                    Metrics = view != null ? $"在途车流: {view.ModernVehicleCount} 辆  |  外环高速: {(view.HasRingExpressway ? "已通车" : "未建成")}" : "四级道路体系",
-                    Desc = "高速环线包裹成熟建成区，连接主干道、无黄线社区支路与城际高速；全城行人严守人行道与斑马线。",
+                    Code = "路网", ShortSub = "正交干道", Title = "现代正交分级路网", CategoryTag = "现代路网",
+                    Metrics = view != null ? $"在途车流: {view.ModernVehicleCount} 辆  |  独立斑马线路口" : "四级道路体系",
+                    Desc = "取消突兀的环形切街道路，采用纯粹正交主干道与无黄线社区支路网格，配独立沥青十字路口与人行道斑马线，直连城际高速。",
                     Foot = "城际复线铁路专连城市之间，城—村走廊全部采用高速公路。",
-                    BgColor = new Color(0.36f, 0.38f, 0.44f), Active = town.IsModernMetropolis && (view == null || view.HasRingExpressway)
+                    BgColor = new Color(0.36f, 0.38f, 0.44f), Active = town.IsModernMetropolis
                 },
                 new CityTraitSpec
                 {

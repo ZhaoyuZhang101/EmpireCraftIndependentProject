@@ -95,7 +95,6 @@ namespace Orbis.Flat
         readonly List<TownMapRoad> roads = new List<TownMapRoad>();
         readonly List<SuperblockNode> blocks = new List<SuperblockNode>();
         readonly List<IntersectionNode> intersections = new List<IntersectionNode>();
-        readonly List<Vector2[]> ringExpresswayPolys = new List<Vector2[]>();
         readonly List<Lane> streetLanes = new List<Lane>();
         readonly List<Lane> railLanes = new List<Lane>();
         readonly List<Vehicle> vehicles = new List<Vehicle>();
@@ -681,6 +680,7 @@ namespace Orbis.Flat
                 var pts = new[] { aExt, Vector2.Lerp(a, b, .5f), bExt };
                 var style = kind >= 2 ? TownMapRoad.SurfaceStyle.CityAsphalt : TownMapRoad.SurfaceStyle.UrbanCollector;
                 AddRoad(pts, hw, style, queueOffset: 0);
+                town.ModernRoadCorridors.Add((aExt, bExt, hw));
                 var lane = MakeLane(new[] { a, b }, hw, loop: false, checkDry: true, multiLane: hw >= 2.8f, express: false);
                 if (lane == null) return;
                 if (kind == 3 && lane.Length >= 18f && railLanes.Count < 4)
@@ -778,10 +778,8 @@ namespace Orbis.Flat
                 });
             }
 
-            // 5C) Smooth Sweeping Rounded Ring Expressway Beltway (Beijing/Xi'an/Paris/Moscow Ring Expressway — ZERO 90-degree zig-zags!)
-            EmitSmoothRingExpressway(coreCells, wallE, wallN, ringE, ringN);
-
             // Clean connectors from the 4 preserved ancient gates out to the Ring-Wall Parkway
+            // (No circular ring road — clean orthogonal Google-Earth street grid only!)
             var gateConnectors = new[]
             {
                 (new Vector2(0f, wallN - 1f), new Vector2(0f, ringN)),
@@ -880,23 +878,7 @@ namespace Orbis.Flat
                 if ((qRot & 1) != 0) { float tmp = sx; sx = sz; sz = tmp; }
 
                 var pos = new Vector2((xMin + xMax) * .5f, (zMin + zMax) * .5f);
-                // Keep buildings 100% clear of the curved Ring Expressway right-of-way (hw = 4.35m)!
-                // If the curved beltway cuts through a block, turn it into a slim green beltway park buffer or skip if deeply crossed.
-                float beltDist = DistanceToRingExpressway(pos);
-                float blockHalf = Mathf.Max(innerW, innerH) * .46f;
-                if (beltDist < 5.2f) return;
-                if (beltDist < blockHalf + 3.6f)
-                {
-                    // Shrink footprint cleanly inside the available clearance beside the curved highway!
-                    float clearSpan = Mathf.Max(0f, (beltDist - 4.8f) * 1.85f);
-                    if (clearSpan < 5.6f) return;
-                    innerW = Mathf.Min(innerW, clearSpan);
-                    innerH = Mathf.Min(innerH, clearSpan);
-                    sx = innerW / BlockUnitSize;
-                    sz = innerH / BlockUnitSize;
-                    if (kind != TownArchitecture.ModernBlockKind.CityPark && kind != TownArchitecture.ModernBlockKind.SuburbanGreenEdge)
-                        kind = TownArchitecture.ModernBlockKind.CityPark;
-                }
+                town.ModernBuildingFootprints.Add(Rect.MinMaxRect(xMin, zMin, xMax, zMax));
                 var loc = site.Offset(pos);
                 var up = PlanetCoordinateSystem.SurfaceNormal(loc);
                 blocks.Add(new SuperblockNode
@@ -1023,6 +1005,7 @@ namespace Orbis.Flat
             town.ModernIndustrialBlocks = indBlocks;
             town.ModernSuburbanFringeBlocks = subFringeBlocks;
             town.ModernCivicParkBlocks = civicParkBlocks;
+            town.ModernWallClearanceRevision++;
 
             // 7) Populate Multi-Lane Urban & Ring-Expressway Traffic (strictly inside asphalt lanes |x| <= 0.56, well clear of sidewalks!)
             int vIdx = 0;
@@ -1089,142 +1072,6 @@ namespace Orbis.Flat
             }
         }
 
-        float DistanceToRingExpressway(Vector2 p)
-        {
-            float bestSq = float.PositiveInfinity;
-            for (int r = 0; r < ringExpresswayPolys.Count; r++)
-            {
-                var pts = ringExpresswayPolys[r];
-                for (int i = 1; i < pts.Length; i++)
-                {
-                    Vector2 a = pts[i - 1], ab = pts[i] - a;
-                    float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / Mathf.Max(1e-4f, ab.sqrMagnitude));
-                    float dSq = (p - a - ab * t).sqrMagnitude;
-                    if (dSq < bestSq) bestSq = dSq;
-                }
-            }
-            return float.IsPositiveInfinity(bestSq) ? float.PositiveInfinity : Mathf.Sqrt(bestSq);
-        }
-
-        void EmitSmoothRingExpressway(List<(int ix, int iz, float dist, Vector2 center, int ring)> coreCells,
-            float wallE, float wallN, float ringE, float ringN)
-        {
-            if (coreCells.Count < 4) return;
-            const int N = 56;
-            const float hw = 4.35f;
-            var radii = new float[N];
-            var valid = new bool[N];
-            float dTh = Mathf.PI * 2f / N;
-
-            // Compute exact outer radial reach of core urban blocks in each compass sector
-            // Strict angular half-width (perp <= 15m) prevents the beltway from extending open stubs past the last urban block!
-            for (int i = 0; i < N; i++)
-            {
-                float th = i * dTh;
-                var dir = new Vector2(Mathf.Cos(th), Mathf.Sin(th));
-                float rWall = 1f / Mathf.Sqrt((dir.x * dir.x) / (ringE * ringE) + (dir.y * dir.y) / (ringN * ringN));
-                float maxProj = 0f;
-                for (int c = 0; c < coreCells.Count; c++)
-                {
-                    var p = coreCells[c].center;
-                    float proj = Vector2.Dot(p, dir);
-                    if (proj <= rWall) continue;
-                    float perp = Mathf.Abs(p.x * (-dir.y) + p.y * dir.x);
-                    if (perp <= 15.5f && proj + 12.2f > maxProj) maxProj = proj + 12.2f;
-                }
-                if (maxProj < rWall + 14f) continue;
-                float dryLimit = OuterReachAt(dir * maxProj);
-                float r = Mathf.Min(maxProj, dryLimit - 2.0f);
-                if (r >= rWall + 12f && IsDry(dir * r) && ClearOfNeighbors(dir * r, 32f))
-                {
-                    radii[i] = r;
-                    valid[i] = true;
-                }
-            }
-
-            // Smooth contiguous dry beltway arcs with 4 circular smoothing passes (silky curved corners, zero stair-steps!)
-            var tmp = new float[N];
-            for (int pass = 0; pass < 4; pass++)
-            {
-                for (int i = 0; i < N; i++)
-                {
-                    if (!valid[i]) { tmp[i] = radii[i]; continue; }
-                    float sum = radii[i] * 2f, wSum = 2f;
-                    int p1 = (i + N - 1) % N, n1 = (i + 1) % N;
-                    if (valid[p1]) { sum += radii[p1]; wSum += 1f; }
-                    if (valid[n1]) { sum += radii[n1]; wSum += 1f; }
-                    tmp[i] = sum / wSum;
-                }
-                Array.Copy(tmp, radii, N);
-            }
-
-            // Extract contiguous dry arc(s) (or full closed beltway loop on inland cities!)
-            bool allValid = true;
-            for (int i = 0; i < N; i++) if (!valid[i]) { allValid = false; break; }
-            if (allValid)
-            {
-                var pts = new Vector2[N + 1];
-                for (int i = 0; i <= N; i++)
-                {
-                    int k = i % N;
-                    float th = k * dTh;
-                    pts[i] = new Vector2(Mathf.Cos(th) * radii[k], Mathf.Sin(th) * radii[k]);
-                }
-                ringExpresswayPolys.Add(pts);
-                AddRoad(pts, hw, TownMapRoad.SurfaceStyle.Expressway, queueOffset: 1);
-                var lane = MakeLane(pts, hw, loop: true, checkDry: true, multiLane: true, express: true);
-                if (lane != null) streetLanes.Add(lane);
-                hasExpressway = true;
-                return;
-            }
-
-            // Coastal/river cities: emit each smooth contiguous dry beltway arc, trimmed cleanly inside the urban envelope
-            int startBreak = 0;
-            while (startBreak < N && valid[startBreak]) startBreak++;
-            int cur = startBreak;
-            for (int step = 0; step < N; )
-            {
-                while (step < N && !valid[cur % N]) { cur++; step++; }
-                var arc = new List<Vector2>();
-                while (step < N && valid[cur % N])
-                {
-                    int k = cur % N;
-                    float th = k * dTh;
-                    var pt = new Vector2(Mathf.Cos(th) * radii[k], Mathf.Sin(th) * radii[k]);
-                    if (IsDry(pt)) arc.Add(pt);
-                    cur++; step++;
-                }
-                // Trim 1 trailing sample off each open coastal arc tip if it projects beyond the actual northern/eastern block edge
-                while (arc.Count > 5)
-                {
-                    var head = arc[0];
-                    bool nearBlock = false;
-                    for (int c = 0; c < coreCells.Count; c++)
-                        if ((coreCells[c].center - head).sqrMagnitude <= 20f * 20f) { nearBlock = true; break; }
-                    if (nearBlock) break;
-                    arc.RemoveAt(0);
-                }
-                while (arc.Count > 5)
-                {
-                    var tail = arc[arc.Count - 1];
-                    bool nearBlock = false;
-                    for (int c = 0; c < coreCells.Count; c++)
-                        if ((coreCells[c].center - tail).sqrMagnitude <= 20f * 20f) { nearBlock = true; break; }
-                    if (nearBlock) break;
-                    arc.RemoveAt(arc.Count - 1);
-                }
-                if (arc.Count >= 4)
-                {
-                    var pts = arc.ToArray();
-                    ringExpresswayPolys.Add(pts);
-                    AddRoad(pts, hw, TownMapRoad.SurfaceStyle.Expressway, queueOffset: 1);
-                    var lane = MakeLane(pts, hw, loop: false, checkDry: true, multiLane: true, express: true);
-                    if (lane != null) streetLanes.Add(lane);
-                    hasExpressway = true;
-                }
-            }
-        }
-
         static bool TrySegmentCross(Vector2 a, Vector2 b, Vector2 c, Vector2 d, out Vector2 hit)
         {
             hit = default;
@@ -1258,7 +1105,7 @@ namespace Orbis.Flat
             roads.Clear();
             blocks.Clear();
             intersections.Clear();
-            ringExpresswayPolys.Clear();
+            town?.ClearModernClearanceVolumes();
             streetLanes.Clear();
             railLanes.Clear();
             vehicles.Clear();

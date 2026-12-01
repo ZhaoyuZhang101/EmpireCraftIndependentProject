@@ -542,8 +542,7 @@ namespace Orbis.Flat
                     string zones = town.ModernCbdBlocks > 0 || town.ModernIndustrialBlocks > 0 || town.ModernSuburbanFringeBlocks > 0
                         ? $"（{town.ModernArchetypeLabel} · CBD {town.ModernCbdBlocks} · 产城物流 {town.ModernIndustrialBlocks} · 城郊过渡 {town.ModernSuburbanFringeBlocks}）"
                         : "";
-                    summary += $"  |  现代都市{zones} · 新区 {view.ModernSprawlCount} 座 · 车流 {view.ModernVehicleCount} 辆 · 轻轨 {view.ModernTramCount} 列" +
-                               (view.HasRingExpressway ? " · 外环高速" : "");
+                    summary += $"  |  现代都市{zones} · 新区 {view.ModernSprawlCount} 座 · 车流 {view.ModernVehicleCount} 辆 · 轻轨 {view.ModernTramCount} 列";
                 }
                 if (town.AnnexedVillageNames.Count > 0)
                     summary += $"  |  已并入原村：{string.Join("·", town.AnnexedVillageNames)}";

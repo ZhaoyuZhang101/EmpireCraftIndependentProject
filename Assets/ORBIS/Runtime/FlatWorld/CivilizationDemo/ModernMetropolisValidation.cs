@@ -207,8 +207,10 @@ namespace Orbis.Flat
                         int outerSuburbs = RuralSettlementSystem.InCity(targetCity).Count(r => r != null && !r.fort && !r.cleared && r.ruined_at < 0d);
                         Check(town.AnnexedVillageNames.Count >= 1 && outerSuburbs >= 2,
                             $"Metropolis annexed inner village(s) [{string.Join(",", town.AnnexedVillageNames)}] into urban grid and spawned {outerSuburbs} outer suburban villages");
-                        Check(detail.ModernVehicleCount >= 20 && detail.ModernTramCount >= 1 && detail.HasRingExpressway,
-                            $"Urban transit live: vehicles={detail.ModernVehicleCount}, trams={detail.ModernTramCount}, ringExpressway={detail.HasRingExpressway}");
+                        Check(detail.ModernVehicleCount >= 20 && detail.ModernTramCount >= 1 && !detail.HasRingExpressway,
+                            $"Orthogonal urban transit live with NO curved ring road: vehicles={detail.ModernVehicleCount}, trams={detail.ModernTramCount}, ringRoad={detail.HasRingExpressway}");
+                        Check(town.CountDemolishedClippingWallSections() >= 1,
+                            $"Ancient wall sections clipping modern roads/buildings cleanly demolished (demolishedSections={town.CountDemolishedClippingWallSections()})");
                         Check(detail.ModernDressedResidentCount >= 3,
                             $"Residents wear contemporary clothing (modernDressed={detail.ModernDressedResidentCount}/{detail.Actors?.Length ?? 0})");
                         bool closeRefused = !town.SetGateClosed(0, true);

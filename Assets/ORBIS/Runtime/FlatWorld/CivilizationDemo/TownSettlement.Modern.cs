@@ -23,8 +23,112 @@ namespace Orbis.Flat
         internal int ModernSprawlBuildingCount;
         internal int ModernCbdBlocks, ModernIndustrialBlocks, ModernSuburbanFringeBlocks, ModernCivicParkBlocks;
         internal string ModernArchetypeLabel = "";
+        // Live footprints of modern outer superblocks & road corridors used to cleanly demolish clipping ancient wall sections.
+        internal readonly System.Collections.Generic.List<Rect> ModernBuildingFootprints = new System.Collections.Generic.List<Rect>();
+        internal readonly System.Collections.Generic.List<(Vector2 A, Vector2 B, float HalfWidth)> ModernRoadCorridors =
+            new System.Collections.Generic.List<(Vector2, Vector2, float)>();
+        internal int ModernWallClearanceRevision;
         int modernStageFrame = -1;
         TownModernStage modernStageCache;
+
+        internal void ClearModernClearanceVolumes()
+        {
+            ModernBuildingFootprints.Clear();
+            ModernRoadCorridors.Clear();
+            ModernWallClearanceRevision++;
+        }
+
+        internal bool PointHitsModernBuilding(Vector2 p, float margin = 2.0f)
+        {
+            for (int i = 0; i < ModernBuildingFootprints.Count; i++)
+            {
+                var r = ModernBuildingFootprints[i];
+                if (p.x >= r.xMin - margin && p.x <= r.xMax + margin && p.y >= r.yMin - margin && p.y <= r.yMax + margin)
+                    return true;
+            }
+            return false;
+        }
+
+        internal bool PointHitsModernRoad(Vector2 p, Vector2 wallTangent, bool isGate, float margin = 1.15f)
+        {
+            for (int i = 0; i < ModernRoadCorridors.Count; i++)
+            {
+                var (a, b, hw) = ModernRoadCorridors[i];
+                Vector2 ab = b - a;
+                float lenSq = ab.sqrMagnitude;
+                if (lenSq < 1e-4f) continue;
+                float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / lenSq);
+                float dist = Vector2.Distance(p, a + ab * t);
+                if (dist > hw + margin) continue;
+                // A clean perpendicular road passing straight through an open gate portal is allowed;
+                // any wall curtain touching a modern road, or a gate sitting on a parallel boulevard, is demolished!
+                if (!isGate) return true;
+                Vector2 roadDir = ab / Mathf.Sqrt(lenSq);
+                if (Mathf.Abs(Vector2.Dot(roadDir, wallTangent)) > 0.45f) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// True when an ancient wall section clips into any modern superblock building or modern urban boulevard
+        /// (such sections are cleanly demolished in the modern metropolis age while non-clipping heritage walls remain).
+        /// </summary>
+        internal bool WallSectionClipsModern(TownFortifications.Section sec)
+        {
+            if (!IsModernMetropolis || (ModernBuildingFootprints.Count == 0 && ModernRoadCorridors.Count == 0)) return false;
+            float halfLen = sec.Length * 0.48f;
+            float[] ts = { -1f, -0.5f, 0f, 0.5f, 1f };
+            float[] offs = { -1.35f, 0f, 1.35f };
+            for (int ti = 0; ti < ts.Length; ti++)
+            {
+                Vector2 basePt = sec.Center + sec.Tangent * (ts[ti] * halfLen);
+                for (int oi = 0; oi < offs.Length; oi++)
+                {
+                    Vector2 p = basePt + sec.Inward * offs[oi];
+                    if (PointHitsModernBuilding(p, 1.9f)) return true;
+                    if (PointHitsModernRoad(p, sec.Tangent, sec.Gate, 1.05f)) return true;
+                }
+            }
+            return false;
+        }
+
+        internal bool WallCornerClipsModern(ExpansionWallRing ring, int cornerIndex)
+        {
+            if (!IsModernMetropolis || ring == null) return false;
+            int secA = cornerIndex * TownFortifications.SectionsPerSide;
+            int secB = ((cornerIndex + 3) % TownFortifications.Sides) * TownFortifications.SectionsPerSide + (TownFortifications.SectionsPerSide - 1);
+            bool clipA = !ring.SectionDry(secA) || WallSectionClipsModern(ring.Layout.Sections[secA]);
+            bool clipB = !ring.SectionDry(secB) || WallSectionClipsModern(ring.Layout.Sections[secB]);
+            // Demolish corner bastion if it directly overlaps modern blocks/roads OR if both flanking walls were demolished!
+            if (clipA && clipB) return true;
+            var pos = ring.Layout.Corners[cornerIndex];
+            if (PointHitsModernBuilding(pos, 2.5f)) return true;
+            return PointHitsModernRoad(pos, Vector2.right, isGate: false, margin: 1.4f);
+        }
+
+        internal bool HasClippedWallSections(ExpansionWallRing ring)
+        {
+            if (!IsModernMetropolis || ring == null || !ring.Started) return false;
+            for (int i = 0; i < TownFortifications.SectionCount; i++)
+                if (ring.SectionDry(i) && WallSectionClipsModern(ring.Layout.Sections[i])) return true;
+            return false;
+        }
+
+        internal int CountDemolishedClippingWallSections()
+        {
+            if (!IsModernMetropolis || ExpansionRings == null) return 0;
+            int count = 0;
+            for (int r = 0; r < ExpansionRings.Length; r++)
+            {
+                var ring = ExpansionRings[r];
+                if (ring == null || !ring.Started) continue;
+                if (ring.RingIndex == 1 && MiddleWallCleared) continue;
+                for (int i = 0; i < TownFortifications.SectionCount; i++)
+                    if (ring.SectionDry(i) && ring.SectionProgress(i) > 0f && WallSectionClipsModern(ring.Layout.Sections[i]))
+                        count++;
+            }
+            return count;
+        }
 
         /// <summary>
         /// Urban maturity tier inside the Modern Metropolis age (0 = Emerging Modern, 1 = Regional Metropolis,
