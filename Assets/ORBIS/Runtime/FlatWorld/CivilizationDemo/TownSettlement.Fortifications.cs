@@ -334,7 +334,7 @@ namespace Orbis.Flat
 
         void UpdateFortificationTopology()
         {
-            uint next = TownFortifications.BlockMask(FortificationWork, ClosedGateMask, movingGates, WallBreachMask);
+            uint next = InnerWallDemolished ? 0u : TownFortifications.BlockMask(FortificationWork, ClosedGateMask, movingGates, WallBreachMask);
             if (next == FortificationBlockMask) return;
             FortificationBlockMask = next;
             if (navigation == null) return;

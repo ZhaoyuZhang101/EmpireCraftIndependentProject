@@ -206,6 +206,7 @@ namespace Orbis.Flat
             ExpansionRings[1].Layout = ring2;
 
             MorphExpansionLots(core, ring1, ring2, seed);
+            BuildReclaimedLotsAndStreets(core, ring1, ring2, seed, canSurvey);
             middleRingStreets = BuildOrganicRingStreets(1, core, ring1, seed, canSurvey);
             outerRingStreets = BuildOrganicRingStreets(2, ring1, ring2, seed * 13 + 5, canSurvey);
             BuildFarmsteads(ring2, seed * 7 + 3, canSurvey, dryLimit, barrierKind);

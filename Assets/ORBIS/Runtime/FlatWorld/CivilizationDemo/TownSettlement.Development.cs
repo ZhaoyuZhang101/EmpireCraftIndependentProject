@@ -61,7 +61,8 @@ namespace Orbis.Flat
             SyncExpansionSiegeGates(UnderSiegeBlockade);
             if (navigation != null) return;
             bool expansionPending = CanExpandUrbanRings &&
-                (UrbanExpansionTier < 2 || !ExpansionRings[1].Completed || CountCompletedExpansionLots(2) < CountDryExpansionLots(2));
+                (UrbanExpansionTier < 2 || !ExpansionRings[1].Completed || CountCompletedExpansionLots(2) < CountDryExpansionLots(2) ||
+                 HasPendingWallDemolitionOrInfill);
             if (Current == null && !expansionPending && (FortificationsStarted && CompletedFortificationTier == FortificationTargetTier ||
                 !FortificationsStarted && (Village || CampFortifications(Site.ArchitectureFamily)))) return;
             double lit = DaylightDays(from, day, Site.Location.Longitude, Site.Location.Latitude);

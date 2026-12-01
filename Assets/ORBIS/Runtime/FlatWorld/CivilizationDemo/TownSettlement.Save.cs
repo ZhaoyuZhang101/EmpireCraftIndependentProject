@@ -26,10 +26,11 @@ namespace Orbis.Flat
             using var stream = new MemoryStream();
             using var w = new BinaryWriter(stream);
             bool hasWallOrders = Array.Exists(roster, p => p.WallSide >= 0 || p.OrderedWallSection >= 0);
-            bool hasExpansion = HasNonDefaultExpansion || NeedsExtendedStreetRegister;
+            bool hasDemolition = DemolishedWallMask != 0 || Array.Exists(ReclaimedLots, l => l.Done > 0f);
+            bool hasExpansion = hasDemolition || HasNonDefaultExpansion || NeedsExtendedStreetRegister;
             bool hasHouseholds = hasExpansion || districtHealth != 100 || districtNutrition != 100 || streetRegister != null ||
                 Array.Exists(roster, p => p.Health != 100 || p.Nutrition != 100 || p.Satiety != 100 || p.SpouseIndex >= 0);
-            w.Write(hasExpansion ? 0x37574E54 : hasHouseholds ? 0x36574E54 : hasWallOrders ? 0x35574E54 : 0x34574E54);
+            w.Write(hasDemolition ? 0x38574E54 : hasExpansion ? 0x37574E54 : hasHouseholds ? 0x36574E54 : hasWallOrders ? 0x35574E54 : 0x34574E54);
             w.Write(Village); w.Write(observedSun); w.Write(IsNight); w.Write(GameDay);
             w.Write(Completed); w.Write(Lots.Length);
             foreach (var lot in Lots) w.Write(lot.Done);
@@ -69,6 +70,7 @@ namespace Orbis.Flat
                 {
                     WriteStreetRegisterV7(w);
                     WriteExpansionState(w);
+                    if (hasDemolition) WriteWallDemolitionState(w);
                 }
                 else WriteStreetRegister(w);
             }
@@ -84,7 +86,8 @@ namespace Orbis.Flat
             {
                 int version = r.ReadInt32();
                 bool legacy = version == 0x31574E54;
-                bool hasExpansion = version == 0x37574E54;
+                bool hasDemolition = version == 0x38574E54;
+                bool hasExpansion = hasDemolition || version == 0x37574E54;
                 bool hasHouseholds = hasExpansion || version == 0x36574E54;
                 bool hasWallOrders = version == 0x35574E54;
                 bool paidFieldTroops = version == 0x34574E54 || hasWallOrders || hasHouseholds;
@@ -178,6 +181,9 @@ namespace Orbis.Flat
                 int savedExpansionTier = 0;
                 (bool started, float work, byte closed)[] savedRings = null;
                 float[] savedExpansionLots = null;
+                byte savedDemolishedMask = 0;
+                float savedInnerDemoP = 0f, savedMidDemoP = 0f;
+                float[] savedReclaimedLots = null;
                 if (hasHouseholds)
                 {
                     streetHealth = r.ReadByte(); streetSatiety = r.ReadByte();
@@ -193,6 +199,7 @@ namespace Orbis.Flat
                     {
                         if (!ReadStreetRegisterV7(r, out savedStreet)) return;
                         if (!ReadExpansionState(r, out savedGrowthWork, out savedExpansionTier, out savedRings, out savedExpansionLots)) return;
+                        if (hasDemolition && !ReadWallDemolitionState(r, out savedDemolishedMask, out savedInnerDemoP, out savedMidDemoP, out savedReclaimedLots)) return;
                     }
                     else if (!ReadStreetRegister(r, out savedStreet)) return;
                 }
@@ -210,6 +217,8 @@ namespace Orbis.Flat
                 RestoreFortifications(started, wallWork, closed);
                 RestoreFortificationTiers(targetTier, upgradeWork);
                 if (hasExpansion) ApplyExpansionState(savedGrowthWork, savedExpansionTier, savedRings, savedExpansionLots);
+                if (hasDemolition) ApplyWallDemolitionState(savedDemolishedMask, savedInnerDemoP, savedMidDemoP, savedReclaimedLots);
+                else ResetWallDemolition();
                 wallPassages = null;
                 previousNav?.BindTown(this);
                 PublishWallWatch();

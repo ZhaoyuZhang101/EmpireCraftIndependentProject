@@ -137,8 +137,12 @@ namespace Orbis.Flat
                         var r3 = islandTown.ExpansionRings[1];
                         int shore3 = CountBits(r3.ShoreSectionMask);
                         int water3 = CountBits(r3.ShoreSectionMask | r3.RiverSectionMask);
-                        lines.Add($"ISLAND: name={islandSite.Name} archetype={islandTown.TerrainArchetype}({islandTown.TerrainArchetypeLabel}) wallEras={islandTown.CompletedWallEraCount} shore2={CountBits(r2.ShoreSectionMask)} shore3={shore3} water3={water3} dry3={r3.DryFraction:P0}");
-                        Check(islandTown.CompletedWallEraCount >= 2, $"Island city built multi-era walls ({islandTown.CompletedWallEraCount} eras)");
+                        int islandReclaimed = islandTown.CountCompletedReclaimedLots();
+                        lines.Add($"ISLAND: name={islandSite.Name} archetype={islandTown.TerrainArchetype}({islandTown.TerrainArchetypeLabel}) standingWalls={islandTown.ActiveWallEraCount} demolishedMask={islandTown.DemolishedWallMask} reclaimed={islandReclaimed} area={islandTown.InternalAreaSqM:F0}m2 shore3={shore3} water3={water3} dry3={r3.DryFraction:P0}");
+                        Check(islandTown.InnerWallCleared && islandTown.ActiveWallEraCount <= 2,
+                            $"Land-scarce island automatically demolished inner wall to reclaim space (standingWalls={islandTown.ActiveWallEraCount}, demolishedMask={islandTown.DemolishedWallMask})");
+                        Check(islandTown.FortificationBlockMask == 0u, "Demolished Era 1 inner wall cleared A* collision barriers");
+                        Check(islandReclaimed >= 4, $"Island built reclaimed infill buildings along cleared inner wall ({islandReclaimed} reclaimed)");
                         Check(water3 >= 10, $"Island city marked perimeter seawall sections ({water3} waterfront sections)");
                         Check(r3.DryFraction >= 0.85f, $"Shoreline hugging preserved continuous island seawalls ({r3.DryFraction:P0} sections rendered)");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "01_island_fortress_overview.png"));
@@ -197,6 +201,35 @@ namespace Orbis.Flat
                         lines.Add($"INLAND_CLOSEUP: activeFarms={view?.ActiveFarmCount ?? 0} visibleFarmers={farmers}");
                         Check(farmers >= 10, $"Suburban farmsteads animated working farmers & children ({farmers} visible)");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "05_farmstead_closeup_workers.png"));
+
+                        // Now test player-triggered inner wall demolition (拆一期古垣拓地) on the plains metropolis + v8 Save/Restore!
+                        float areaBefore = inlandTown.InternalAreaSqM;
+                        int wallsBefore = inlandTown.ActiveWallEraCount;
+                        bool startedDemo = inlandTown.TryDemolishInnerWall(1);
+                        inlandTown.AdvanceUrbanGrowth(260f, 5000, liveForeground: false);
+                        float areaAfter = inlandTown.InternalAreaSqM;
+                        int reclaimed = inlandTown.CountCompletedReclaimedLots(1);
+                        lines.Add($"MANUAL_DEMOLISH: started={startedDemo} walls={wallsBefore}->{inlandTown.ActiveWallEraCount} area={areaBefore:F0}->{areaAfter:F0}m2 reclaimed={reclaimed} blockMask={inlandTown.FortificationBlockMask}");
+                        Check(startedDemo && inlandTown.InnerWallCleared && inlandTown.ActiveWallEraCount == 2,
+                            $"Manual Era 1 demolition turned 3-wall city into 2-wall Ringstraße city ({wallsBefore} -> {inlandTown.ActiveWallEraCount} walls)");
+                        Check(areaAfter > areaBefore + 140f && reclaimed >= 4,
+                            $"Demolishing Era 1 inner wall expanded usable urban area ({areaBefore:F0} -> {areaAfter:F0} m2) & built {reclaimed} infill blocks");
+
+                        // Verify v8 Save/Restore preserves DemolishedWallMask & ReclaimedLots!
+                        byte[] v8 = inlandTown.CaptureWork();
+                        var restored = new TownSettlement("拆墙读档测", Vector2.zero, false, false, inlandSite.Key);
+                        restored.RestoreWork(v8);
+                        Check(restored.InnerWallCleared && !restored.MiddleWallDemolished && restored.CountCompletedReclaimedLots(1) == reclaimed,
+                            $"v8 Save/Restore preserved demolished Era 1 wall & {reclaimed} reclaimed infill lots");
+
+                        FocusTownSunlit(app, nav, inlandSite, inlandTown, 760f);
+                        stage = 6;
+                        waitFrames = 16;
+                        break;
+                    }
+                    case 6:
+                    {
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "06_demolished_inner_wall_infill.png"));
                         Finish(outDir, failures == 0 && unityErrors == 0 ? 0 : 1);
                         break;
                     }

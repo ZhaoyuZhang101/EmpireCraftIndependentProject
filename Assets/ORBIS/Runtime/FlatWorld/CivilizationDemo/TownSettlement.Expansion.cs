@@ -179,6 +179,7 @@ namespace Orbis.Flat
                 ring.Work = 0f;
                 ring.ClosedGateMask = 0;
             }
+            ResetWallDemolition();
             UrbanLayoutRevision++;
         }
 
@@ -450,6 +451,7 @@ namespace Orbis.Flat
                 ring.ShoreSectionMask = shoreMask;
                 ring.RiverSectionMask = riverMask;
             }
+            SurveyReclaimedLots(core, ExpansionRings[0].Layout, ExpansionRings[1].Layout, hasSurveySource);
         }
 
         bool IsDryExpansionBox(Vector2 center, float halfX, float halfY)
@@ -566,6 +568,8 @@ namespace Orbis.Flat
                         if (outerRing.BuiltSections != beforeSec || outerRing.Completed) layoutChanged = true;
                     }
                 }
+
+                if (AdvanceWallDemolitionAndInfill(dt, popScale, liveForeground)) layoutChanged = true;
             }
 
             if (layoutChanged || Mathf.FloorToInt(prevGrowth / 120f) != Mathf.FloorToInt(UrbanGrowthWork / 120f))
@@ -720,6 +724,7 @@ namespace Orbis.Flat
                         float factor = Mathf.Clamp01(0.12f + 0.48f * lotFill + 0.40f * wallFill);
                         area += ring3Delta * dryRatio * factor;
                     }
+                    area += ReclaimedUrbanAreaBonus();
                 }
                 return area;
             }
@@ -730,9 +735,12 @@ namespace Orbis.Flat
             get
             {
                 if (Village) return FortificationsStarted ? 1 : 0;
-                int count = FortificationsStarted && FortificationWork > 0f ? 1 : 0;
+                int count = FortificationsStarted && FortificationWork > 0f && !InnerWallCleared ? 1 : 0;
                 for (int r = 0; r < ExpansionRings.Length; r++)
+                {
+                    if (r == 0 && MiddleWallCleared) continue;
                     if (ExpansionRings[r].Started && ExpansionRings[r].Work > 0f) count++;
+                }
                 return count;
             }
         }
@@ -742,9 +750,12 @@ namespace Orbis.Flat
             get
             {
                 if (Village) return CompletedFortificationTier > 0 ? 1 : 0;
-                int count = CompletedFortificationTier > 0 ? 1 : 0;
+                int count = CompletedFortificationTier > 0 && !InnerWallCleared ? 1 : 0;
                 for (int r = 0; r < ExpansionRings.Length; r++)
+                {
+                    if (r == 0 && MiddleWallCleared) continue;
                     if (ExpansionRings[r].Completed) count++;
+                }
                 return count;
             }
         }
@@ -754,9 +765,24 @@ namespace Orbis.Flat
             get
             {
                 if (Village) return "乡野村落";
-                if (ActiveWallEraCount >= 3) return CompletedWallEraCount >= 3 ? "三期巨郭（古垣·中城·外郭）" : "三期扩建（筑外郭巨垣）";
-                if (UrbanExpansionTier >= 2) return "三期拓城（外城新区营建）";
-                if (ActiveWallEraCount == 2) return CompletedWallEraCount >= 2 ? "二期扩城（内城·中城）" : "二期扩建（筑中期城墙）";
+                bool r3Done = ExpansionRings.Length >= 2 && ExpansionRings[1].Completed;
+                bool r3Started = ExpansionRings.Length >= 2 && ExpansionRings[1].Started;
+                bool r2Done = ExpansionRings.Length >= 1 && ExpansionRings[0].Completed;
+                bool r2Started = ExpansionRings.Length >= 1 && ExpansionRings[0].Started;
+                if (r3Started)
+                {
+                    if (InnerWallDemolished && MiddleWallDemolished)
+                        return r3Done ? "三期独垣巨城（拆旧墙拓地）" : "三期拓城（拆内墙筑外郭）";
+                    if (InnerWallDemolished || MiddleWallDemolished)
+                        return r3Done ? "三期双垣大城（拆古垣辟街）" : "三期扩建（筑外郭巨垣）";
+                    return r3Done ? "三期巨郭（古垣·中城·外郭）" : "三期扩建（筑外郭巨垣）";
+                }
+                if (UrbanExpansionTier >= 2) return InnerWallDemolished ? "三期拓城（拆古垣拓外城）" : "三期拓城（外城新区营建）";
+                if (r2Started)
+                {
+                    if (InnerWallDemolished) return r2Done ? "二期独垣新城（拆古垣拓地）" : "二期扩建（拆古垣筑新墙）";
+                    return r2Done ? "二期扩城（内城·中城）" : "二期扩建（筑中期城墙）";
+                }
                 if (UrbanExpansionTier >= 1) return "二期拓城（中城坊市营建）";
                 return CompletedFortificationTier > 0 ? "一期古城（内城古垣）" : "初创城邑";
             }
@@ -782,10 +808,12 @@ namespace Orbis.Flat
             if (cachedCrowdStreets != null && cachedCrowdStreetsRev == UrbanLayoutRevision)
                 return cachedCrowdStreets;
 
-            var list = new List<TownStreet>(Streets.Length + 16);
+            var list = new List<TownStreet>(Streets.Length + 24);
             list.AddRange(Streets);
             if (UrbanExpansionTier >= 1 && middleRingStreets != null) list.AddRange(middleRingStreets);
             if (UrbanExpansionTier >= 2 && outerRingStreets != null) list.AddRange(outerRingStreets);
+            if (InnerWallCleared && reclaimedInnerStreets != null) list.AddRange(reclaimedInnerStreets);
+            if (MiddleWallCleared && reclaimedMiddleStreets != null) list.AddRange(reclaimedMiddleStreets);
             cachedCrowdStreets = list.ToArray();
             cachedCrowdStreetsRev = UrbanLayoutRevision;
             return cachedCrowdStreets;
@@ -805,9 +833,10 @@ namespace Orbis.Flat
         }
 
         internal bool HasNonDefaultExpansion =>
-            UrbanGrowthWork > 0f || UrbanExpansionTier > 0 ||
+            UrbanGrowthWork > 0f || UrbanExpansionTier > 0 || DemolishedWallMask != 0 ||
             Array.Exists(ExpansionRings, r => r.Started || r.Work > 0f) ||
-            Array.Exists(ExpansionLots, l => l.Done > 0f);
+            Array.Exists(ExpansionLots, l => l.Done > 0f) ||
+            Array.Exists(ReclaimedLots, l => l.Done > 0f);
 
         void WriteExpansionState(System.IO.BinaryWriter w)
         {

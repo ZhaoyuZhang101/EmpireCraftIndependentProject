@@ -708,6 +708,13 @@ namespace Orbis.Flat
             if (detailed != null && detailed.Town.TriggerNextUrbanExpansion()) hudIn = 0;
         }
 
+        internal void DemolishOldWall()
+        {
+            if (detailed == null) return;
+            int era = detailed.Town.NextDemolishableWallEra;
+            if (era > 0 && detailed.Town.TryDemolishInnerWall(era)) hudIn = 0;
+        }
+
         internal void ToggleWallDrill() { if (detailed != null && detailed.Town.ToggleWallDrill()) hudIn = 0; }
         internal void ToggleWarehouse() { ClosePerson(); showStore = !showStore; }
         internal void CycleRate() { FlushDevelopment(); rate = rate == 1 ? 3 : 1; hudIn = 0; }

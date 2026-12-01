@@ -67,6 +67,7 @@ namespace Orbis.Flat
         int builtStreetTier;
         int builtLayoutGeneration = -1;
         LotNode[] lotNodes;
+        LotNode[] reclaimedNodes;
         RingVisual[] ringVisuals;
         Matrix4x4 lastFrame;
         FlatScrollNavigator lastChart;
@@ -117,6 +118,7 @@ namespace Orbis.Flat
                 lotsRoot = TownDemoView.Child(root, "外环街区");
                 wallsRoot = TownDemoView.Child(root, "历代外城墙");
                 lotNodes = new LotNode[town.ExpansionLots.Length];
+                reclaimedNodes = new LotNode[town.ReclaimedLots.Length];
                 ringVisuals = new RingVisual[town.ExpansionRings.Length];
             }
             if (!root.gameObject.activeSelf) root.gameObject.SetActive(true);
@@ -130,6 +132,8 @@ namespace Orbis.Flat
             {
                 if (lotNodes != null)
                     foreach (var n in lotNodes) if (n != null) n.SurfaceRevision = -1;
+                if (reclaimedNodes != null)
+                    foreach (var n in reclaimedNodes) if (n != null) n.SurfaceRevision = -1;
                 if (ringVisuals != null)
                 {
                     foreach (var rv in ringVisuals)
@@ -145,17 +149,19 @@ namespace Orbis.Flat
             }
 
             RefreshLots(nav, detailed, shadows);
+            RefreshReclaimedLots(nav, detailed, shadows);
             RefreshWallRings(nav, detailed, shadows);
             farmsteads.Refresh(nav, detailed, shadows);
         }
 
         void SyncStreets(FlatScrollNavigator nav)
         {
-            if (builtStreetTier < town.UrbanExpansionTier)
+            var all = town.ActiveCrowdStreets();
+            int coreCount = town.Streets.Length;
+            int targetCount = Math.Max(0, all.Length - coreCount);
+            if (builtStreetTier < town.UrbanExpansionTier || expansionStreets.Count < targetCount)
             {
-                var all = town.ActiveCrowdStreets();
-                int coreCount = town.Streets.Length;
-                for (int i = expansionStreets.Count; i < all.Length - coreCount; i++)
+                for (int i = expansionStreets.Count; i < targetCount; i++)
                 {
                     var s = all[coreCount + i];
                     var road = new TownMapRoad(root, world, Array.ConvertAll(s.Points, site.Offset),
@@ -267,13 +273,116 @@ namespace Orbis.Flat
             }
         }
 
+        void RefreshReclaimedLots(FlatScrollNavigator nav, bool detailed, TownBuildingShadows shadows)
+        {
+            var lots = town.ReclaimedLots;
+            if (lots.Length == 0) return;
+            if (reclaimedNodes == null || reclaimedNodes.Length != lots.Length)
+                reclaimedNodes = new LotNode[lots.Length];
+
+            float pixelsPerMetre = nav.PixelsPerTile * tilesPerMetre;
+            float compactBlend = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(1.45f, 2.25f, pixelsPerMetre));
+            float regionalScale = Mathf.Clamp(.70f / Mathf.Max(.001f, pixelsPerMetre), 1f, 3.2f);
+
+            for (int i = 0; i < lots.Length; i++)
+            {
+                var lot = lots[i];
+                var node = reclaimedNodes[i];
+                bool wallCleared = lot.WallEra == 1 ? town.InnerWallCleared : town.MiddleWallCleared;
+                bool visible = lot.Dry && wallCleared && lot.Done > 0f;
+                if (!visible)
+                {
+                    if (node != null && node.Root && node.Root.gameObject.activeSelf) node.Root.gameObject.SetActive(false);
+                    continue;
+                }
+                if (node == null)
+                {
+                    var holder = TownDemoView.Child(lotsRoot, lot.Name);
+                    var loc = site.Offset(lot.Position);
+                    var up = PlanetCoordinateSystem.SurfaceNormal(loc);
+                    node = reclaimedNodes[i] = new LotNode
+                    {
+                        Root = holder,
+                        Location = loc,
+                        Radial = new Vector3((float)up.X, (float)up.Y, (float)up.Z),
+                        Yaw = Quaternion.Euler(0f, lot.YawDeg, 0f)
+                    };
+                }
+                if (node.SurfaceRevision != nav.TownSurfaceRevision)
+                {
+                    node.Placed = TownDemoView.Place(node.Root, nav, node.Location, site.Scale);
+                    if (node.Placed) node.Root.rotation *= node.Yaw;
+                    node.SurfaceRevision = nav.TownSurfaceRevision;
+                }
+                Show(node.Root.gameObject, node.Placed);
+                if (!node.Placed) continue;
+
+                float progress = lot.Progress;
+                bool underConstruction = !lot.Completed;
+                float blend = detailed || underConstruction ? 1f : compactBlend;
+
+                if (blend < 1f && !node.Regional)
+                {
+                    node.Regional = TownArchitecture.RegionalRoof(node.Root, lot.Kind, node.Location, site.ArchitectureFamily, lot.HouseVariant);
+                    node.LastBlend = node.LastScale = -1f;
+                    if (!node.Regional) blend = 1f;
+                }
+                if (!detailed && blend > 0f && !node.Compact)
+                {
+                    node.Compact = TownArchitecture.Building(node.Root, lot.Kind, true, site.ArchitectureFamily, lot.HouseVariant);
+                    node.LastBlend = node.LastScale = node.LastProgress = -1f;
+                }
+                if (detailed && !node.Detailed)
+                {
+                    node.Detailed = TownArchitecture.Building(node.Root, lot.Kind, false, site.ArchitectureFamily, lot.HouseVariant);
+                    if (node.Detailed) node.Detailed.transform.localScale = new Vector3(1f, lot.Storeys, 1f);
+                    node.LastProgress = -1f;
+                }
+                if (detailed && underConstruction && !node.Scaffold)
+                {
+                    node.Scaffold = TownArchitecture.Scaffold(node.Root, lot.Kind);
+                    if (node.Scaffold) node.Scaffold.transform.localScale = new Vector3(1f, lot.Storeys, 1f);
+                }
+
+                Show(node.Regional, !detailed && blend < 1f);
+                Show(node.Compact, !detailed && blend > 0f);
+                Show(node.Detailed, detailed);
+                Show(node.Scaffold, detailed && underConstruction);
+
+                if (node.LastBlend != blend)
+                {
+                    TownArchitecture.SetRegionBlend(node.Regional, blend);
+                    TownArchitecture.SetRegionBlend(node.Compact, blend);
+                    node.LastBlend = blend;
+                }
+                if (node.LastScale != regionalScale)
+                {
+                    var sz = new Vector3(regionalScale, regionalScale * lot.Storeys, regionalScale);
+                    if (node.Regional) node.Regional.transform.localScale = sz;
+                    if (node.Compact) node.Compact.transform.localScale = sz;
+                    node.LastScale = regionalScale;
+                }
+                if (progress != node.LastProgress)
+                {
+                    TownArchitecture.SetBuildProgress(node.Compact, progress, node.Radial);
+                    TownArchitecture.SetBuildProgress(node.Detailed, progress, node.Radial);
+                    node.LastProgress = progress;
+                }
+
+                shadows?.Draw(ref node.BuildingShadow, detailed ? node.Detailed : node.Compact, node.Radial, progress, blend);
+                if (detailed && underConstruction && node.Scaffold)
+                    shadows?.Draw(ref node.ScaffoldShadow, node.Scaffold, node.Radial, 1f, 1f);
+            }
+        }
+
         void RefreshWallRings(FlatScrollNavigator nav, bool detailed, TownBuildingShadows shadows)
         {
             for (int r = 0; r < town.ExpansionRings.Length; r++)
             {
                 var ring = town.ExpansionRings[r];
                 var rv = ringVisuals[r];
-                if (!ring.Started || ring.Work <= 0f)
+                bool cleared = ring.RingIndex == 1 && town.MiddleWallCleared;
+                if (!ring.Started || ring.Work <= 0f || cleared)
                 {
                     if (rv != null && rv.Root && rv.Root.gameObject.activeSelf) rv.Root.gameObject.SetActive(false);
                     continue;
@@ -289,14 +398,18 @@ namespace Orbis.Flat
                 if (rv.LocalRoot) Show(rv.LocalRoot.gameObject, detailed);
                 if (rv.RegionalRoot) Show(rv.RegionalRoot.gameObject, !detailed);
 
-                if (detailed) DrawDetailedRing(rv, ring, nav, shadows);
-                else DrawRegionalRing(rv, ring, nav, shadows);
+                float remain = ring.RingIndex == 1 && town.MiddleWallDemolished
+                    ? Mathf.Clamp01(1f - town.MiddleWallDemolishProgress)
+                    : 1f;
 
-                DrawCornerBastions(rv, ring, nav, detailed, shadows);
+                if (detailed) DrawDetailedRing(rv, ring, nav, shadows, remain);
+                else DrawRegionalRing(rv, ring, nav, shadows, remain);
+
+                DrawCornerBastions(rv, ring, nav, detailed, shadows, remain);
             }
         }
 
-        void DrawDetailedRing(RingVisual rv, TownSettlement.ExpansionWallRing ring, FlatScrollNavigator nav, TownBuildingShadows shadows)
+        void DrawDetailedRing(RingVisual rv, TownSettlement.ExpansionWallRing ring, FlatScrollNavigator nav, TownBuildingShadows shadows, float remain)
         {
             if (!rv.LocalRoot) rv.LocalRoot = TownDemoView.Child(rv.Root, "分段城垣");
             int current = ring.BuildingSection;
@@ -306,7 +419,7 @@ namespace Orbis.Flat
             {
                 var anchor = rv.Sections[i];
                 bool dry = ring.SectionDry(i);
-                float progress = dry ? ring.SectionProgress(i) : 0f;
+                float progress = dry ? ring.SectionProgress(i) * remain : 0f;
                 if (!dry || (progress <= 0f && i != current))
                 {
                     if (anchor != null) Show(anchor.Root.gameObject, false);
@@ -316,7 +429,7 @@ namespace Orbis.Flat
                 bool sea = ring.SectionWaterfront(i);
                 bool outerRingCovers = ring.RingIndex == 1 && town.ExpansionRings.Length >= 2 &&
                     town.ExpansionRings[1].Started && town.ExpansionRings[1].SectionDry(i);
-                bool wantPier = sec.Gate && sea && !outerRingCovers;
+                bool wantPier = sec.Gate && sea && !outerRingCovers && remain >= 0.85f;
                 if (anchor == null)
                 {
                     anchor = rv.Sections[i] = NewAnchor(rv.LocalRoot, sec.Center, sec.Yaw,
@@ -342,9 +455,9 @@ namespace Orbis.Flat
                 }
                 shadows?.Draw(ref anchor.BodyShadow, anchor.Body, anchor.Radial, progress, 1f);
 
-                if (sec.Gate) DrawRingGateDoors(anchor, ring, sec.Side, shadows);
+                if (sec.Gate) DrawRingGateDoors(anchor, ring, sec.Side, shadows, remain);
 
-                if (i == current && progress < 1f)
+                if (i == current && progress < 1f && remain >= 0.99f)
                 {
                     scaffoldVisible = true;
                     if (!rv.Scaffold || rv.ScaffoldSection != i)
@@ -370,7 +483,7 @@ namespace Orbis.Flat
             if (rv.Scaffold && !scaffoldVisible) Show(rv.Scaffold, false);
         }
 
-        void DrawRegionalRing(RingVisual rv, TownSettlement.ExpansionWallRing ring, FlatScrollNavigator nav, TownBuildingShadows shadows)
+        void DrawRegionalRing(RingVisual rv, TownSettlement.ExpansionWallRing ring, FlatScrollNavigator nav, TownBuildingShadows shadows, float remain)
         {
             if (!rv.RegionalRoot) rv.RegionalRoot = TownDemoView.Child(rv.Root, "区域外城垣");
             float perSide = TownFortifications.SectionsPerSide * TownFortifications.RingSecondsPerSection(ring.RingIndex);
@@ -380,7 +493,7 @@ namespace Orbis.Flat
                 bool anyDry = false;
                 for (int j = 0; j < TownFortifications.SectionsPerSide; j++)
                     if (ring.SectionDry(side * TownFortifications.SectionsPerSide + j)) { anyDry = true; break; }
-                float progress = anyDry ? Mathf.Clamp01((ring.Work - side * perSide) / perSide) : 0f;
+                float progress = anyDry ? Mathf.Clamp01((ring.Work - side * perSide) / perSide) * remain : 0f;
                 var anchor = rv.Sides[side];
                 if (progress <= 0f)
                 {
@@ -391,7 +504,7 @@ namespace Orbis.Flat
                 uint seaMask = ring.ShoreSectionMask | ring.RiverSectionMask;
                 bool outerRingCovers = ring.RingIndex == 1 && town.ExpansionRings.Length >= 2 &&
                     town.ExpansionRings[1].Started && town.ExpansionRings[1].SectionDry(TownFortifications.GateSection(side));
-                uint pierMask = outerRingCovers ? 0u : seaMask;
+                uint pierMask = outerRingCovers || remain < 0.85f ? 0u : seaMask;
                 bool wantPier = (pierMask & (1u << TownFortifications.GateSection(side))) != 0;
                 if (anchor == null)
                 {
@@ -416,13 +529,13 @@ namespace Orbis.Flat
                     anchor.Progress = progress;
                 }
                 shadows?.Draw(ref anchor.BodyShadow, anchor.Body, anchor.Radial, progress, 1f);
-                DrawRingGateDoors(anchor, ring, side, shadows);
+                DrawRingGateDoors(anchor, ring, side, shadows, remain);
             }
         }
 
-        void DrawRingGateDoors(WallAnchor anchor, TownSettlement.ExpansionWallRing ring, int side, TownBuildingShadows shadows)
+        void DrawRingGateDoors(WallAnchor anchor, TownSettlement.ExpansionWallRing ring, int side, TownBuildingShadows shadows, float remain)
         {
-            bool built = ring.GateBuilt(side);
+            bool built = ring.GateBuilt(side) && remain >= 0.85f;
             if (!built)
             {
                 if (anchor.GateDoors) Show(anchor.GateDoors, false);
@@ -442,7 +555,7 @@ namespace Orbis.Flat
             shadows?.Draw(ref anchor.DoorShadow, anchor.GateDoors, anchor.Radial, 1f, 1f);
         }
 
-        void DrawCornerBastions(RingVisual rv, TownSettlement.ExpansionWallRing ring, FlatScrollNavigator nav, bool detailed, TownBuildingShadows shadows)
+        void DrawCornerBastions(RingVisual rv, TownSettlement.ExpansionWallRing ring, FlatScrollNavigator nav, bool detailed, TownBuildingShadows shadows, float remain)
         {
             if (!rv.CornerRoot) rv.CornerRoot = TownDemoView.Child(rv.Root, "角楼");
             for (int c = 0; c < TownFortifications.Sides; c++)
@@ -451,7 +564,7 @@ namespace Orbis.Flat
                 int secA = c * TownFortifications.SectionsPerSide;
                 int secB = ((c + 3) % TownFortifications.Sides) * TownFortifications.SectionsPerSide + (TownFortifications.SectionsPerSide - 1);
                 bool dry = ring.SectionDry(secA) || ring.SectionDry(secB);
-                float progress = dry ? Mathf.Max(ring.SectionProgress(secA), ring.SectionProgress(secB)) : 0f;
+                float progress = dry ? Mathf.Max(ring.SectionProgress(secA), ring.SectionProgress(secB)) * remain : 0f;
                 var anchor = rv.Corners[c];
                 if (progress <= 0.05f)
                 {
@@ -520,6 +633,7 @@ namespace Orbis.Flat
             }
             root = lotsRoot = wallsRoot = null;
             lotNodes = null;
+            reclaimedNodes = null;
             ringVisuals = null;
             lastChart = null;
         }

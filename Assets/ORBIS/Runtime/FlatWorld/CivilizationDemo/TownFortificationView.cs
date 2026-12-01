@@ -54,7 +54,7 @@ namespace Orbis.Flat
         internal void Refresh(FlatScrollNavigator nav, bool detailed, TownBuildingShadows shadows = null, int awaitingImpact = -1)
         {
             town.SampleGateMotion();
-            if (!town.FortificationsStarted)
+            if (!town.FortificationsStarted || town.InnerWallCleared)
             {
                 if (root) Show(root.gameObject, false);
                 return;
@@ -84,9 +84,10 @@ namespace Orbis.Flat
             bool holdHit = pending != null && pending.Placed && pending.Body && pending.Body.activeInHierarchy;
             uint visibleBreaches = town.WallBreachMask;
             if (holdHit && pending.Damage < 3) visibleBreaches &= ~(1u << awaitingImpact);
+            float remain = town.InnerWallDemolished ? Mathf.Clamp01(1f - town.InnerWallDemolishProgress) : 1f;
             for (int i = 0; i < sections.Length; i++)
             {
-                float progress = TownFortifications.Progress(town.FortificationWork, i);
+                float progress = TownFortifications.Progress(town.FortificationWork, i) * remain;
                 var anchor = sections[i];
                 if (progress <= 0 && i != current)
                 {
@@ -151,7 +152,7 @@ namespace Orbis.Flat
 
         void DrawLeaves(Anchor anchor, int side, int tier, bool simple, Vector3 scale, TownBuildingShadows shadows)
         {
-            bool built = town.GateBuilt(side);
+            bool built = town.GateBuilt(side) && (!town.InnerWallDemolished || town.InnerWallDemolishProgress < 0.15f);
             float opening = town.GateOpening(side);
             bool pair = simple && built && (opening == 0 || opening == 1);
             if (pair)
@@ -202,10 +203,11 @@ namespace Orbis.Flat
             if (!regional) regional = TownDemoView.Child(root, "区域城垣");
             int current = town.FortificationBuildingSection;
             bool scaffoldVisible = false;
+            float remain = town.InnerWallDemolished ? Mathf.Clamp01(1f - town.InnerWallDemolishProgress) : 1f;
             for (int side = 0; side < sides.Length; side++)
             {
                 float progress = Mathf.Clamp01((town.FortificationWork / TownFortifications.SecondsPerSection
-                    - side * TownFortifications.SectionsPerSide) / TownFortifications.SectionsPerSide);
+                    - side * TownFortifications.SectionsPerSide) / TownFortifications.SectionsPerSide) * remain;
                 var anchor = sides[side];
                 if (progress <= 0)
                 {
