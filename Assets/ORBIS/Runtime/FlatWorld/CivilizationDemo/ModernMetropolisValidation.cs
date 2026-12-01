@@ -1,0 +1,380 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using EmpireCraft.Core;
+using EmpireCraft.Presentation;
+using Orbis.Planet;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace Orbis.Flat
+{
+    /// <summary>
+    /// End-to-End Unity 6000 D3D11 Play-Mode Validation for the Modern Metropolis age:
+    ///   1) Historic three-ring walled city (baseline).
+    ///   2) Real tech unlock (industrialization → electricity → motorization → computing) converts every non-heritage parcel
+    ///      into modern apartments / shops / malls / glass towers, repaves streets as asphalt boulevards, adds a ring expressway,
+    ///      light-rail trams and car/bus traffic, and dresses residents & pedestrians in contemporary clothing.
+    ///   3) The ancient walls become a ceremonial heritage monument: gates locked open day & night, no defence value.
+    ///   4) Intercity double-track railway + expressway parallel the old post road, with an electric train set running.
+    /// </summary>
+    [InitializeOnLoad]
+    public static class ModernMetropolisValidation
+    {
+        const string Flag = "ModernMetroVal.Out";
+        const int Width = 1440, Height = 900;
+        const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
+        static readonly string[] ModernTechs = { "industrialization", "electricity", "motorization", "computing", "aviation", "internet", "telegraph", "radio" };
+
+        static ModernMetropolisValidation()
+        {
+            if (!string.IsNullOrEmpty(SessionState.GetString(Flag, "")))
+                EditorApplication.update += Step;
+        }
+
+        public static void Run()
+        {
+            string outDir = Path.GetFullPath("ValidationOutput/ModernMetropolis");
+            Directory.CreateDirectory(outDir);
+            SessionState.SetString(Flag, outDir);
+            EditorSceneManager.OpenScene("Assets/ORBIS/Scenes/Orbis2DWorld.unity");
+            EditorApplication.update += Step;
+            EditorApplication.EnterPlaymode();
+        }
+
+        static int stage, waitFrames, lastFrame = -1, failures, unityErrors;
+        static double playStartedAt = -1;
+        static readonly List<string> lines = new List<string>();
+        static RenderTexture uiTarget;
+        static bool hookInstalled;
+        static TownSite targetSite;
+        static City targetCity;
+        static TownRoadNetwork.Link railLink;
+
+        static void OnLog(string condition, string stack, LogType type)
+        {
+            if (type == LogType.Error || type == LogType.Exception || type == LogType.Assert)
+            {
+                unityErrors++;
+                lines.Add("UNITY_ERR: " + condition);
+            }
+        }
+
+        static void Check(bool ok, string msg)
+        {
+            if (!ok) failures++;
+            string line = (ok ? "PASS " : "FAIL ") + msg;
+            lines.Add(line);
+            Debug.Log("[ModernMetroVal] " + line);
+        }
+
+        static void SetLocalTime(FlatWorldApp app, PlanetLocation loc, double dayOffset, double fraction)
+        {
+            app.World.Day = Math.Ceiling(app.World.Day) + dayOffset + fraction - loc.Longitude / (2.0 * Math.PI);
+        }
+
+        static void UnlockCultureTech(City city, params string[] techIds)
+        {
+            if (city == null) return;
+            TechnologySystem.EnsureLoaded();
+            string cultureId = TechnologySystem.GetCultureOf(city);
+            if (string.IsNullOrEmpty(cultureId)) return;
+            foreach (var t in techIds) TechnologySystem.ForceResearch(cultureId, t);
+        }
+
+        static void ClearModernTechs(City city)
+        {
+            if (city == null) return;
+            TechnologySystem.EnsureLoaded();
+            string cultureId = TechnologySystem.GetCultureOf(city);
+            if (string.IsNullOrEmpty(cultureId)) return;
+            var state = TechnologySystem.GetState(cultureId);
+            if (state?.researched_techs == null) return;
+            foreach (var t in ModernTechs) state.researched_techs.Remove(t);
+            state.last_era_tier = 1;
+        }
+
+        static void Step()
+        {
+            string outDir = SessionState.GetString(Flag, "");
+            if (string.IsNullOrEmpty(outDir)) { EditorApplication.update -= Step; return; }
+            if (!hookInstalled) { Application.logMessageReceived += OnLog; hookInstalled = true; }
+            if (!EditorApplication.isPlaying) return;
+            if (Time.frameCount == lastFrame) return;
+            lastFrame = Time.frameCount;
+            if (playStartedAt < 0) playStartedAt = EditorApplication.timeSinceStartup;
+            if (EditorApplication.timeSinceStartup - playStartedAt > 330) { Finish(outDir, 3); return; }
+
+            var app = UnityEngine.Object.FindFirstObjectByType<FlatWorldApp>();
+            var map = app ? Get<FlatMapRenderer>(app, "map") : null;
+            var nav = app ? Get<FlatScrollNavigator>(app, "navigation") : null;
+            var cam = app ? Get<Camera>(app, "viewCamera") : null;
+            var townDemo = app ? Get<TownCivilizationDemo>(app, "townDemo") : null;
+            var core = EmpireCoreDriver.Instance ? EmpireCoreDriver.Instance.World : null;
+            if (!app || app.World == null || app.Busy || !map || !nav || !cam || !townDemo || !map.InitialSurfaceReady) return;
+            if (core == null || !ReferenceEquals(core.Map, app.World)) return;
+
+            try
+            {
+                switch (stage)
+                {
+                    case 0:
+                    {
+                        core.Activate();
+                        TechnologySystem.EnsureLoaded();
+                        targetSite = townDemo.DemonstrationSite;
+                        if (targetSite == null) return;
+                        targetCity = targetSite.City;
+                        if (targetCity?.Realm != null)
+                        {
+                            if (targetCity.Realm.Culture != null) targetCity.Realm.Culture.Family = "Huaxia";
+                            if (targetCity.Culture != null) targetCity.Culture.Family = "Huaxia";
+                            targetCity.Realm.Name = "大唐";
+                            targetCity.Name = "长安";
+                        }
+                        ClearModernTechs(targetCity);
+                        SetLocalTime(app, targetSite.Location, 2.0, .46);
+                        nav.BeginTownView(targetSite.Location, 1100f, app.CalendarDay);
+
+                        var panel = Get<PanelSettings>(app, "panel");
+                        uiTarget = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32) { name = "ModernMetroVal UI" };
+                        panel.targetTexture = uiTarget;
+                        panel.clearColor = true;
+                        panel.colorClearValue = new Color(0, 0, 0, 0);
+                        stage = 1; waitFrames = 30;
+                        break;
+                    }
+
+                    case 1:
+                    {
+                        var detail = townDemo.DetailView;
+                        if (detail == null && --waitFrames > 0) return;
+                        if (detail == null) { Check(false, "Failed to enter detailed city view"); Finish(outDir, 1); return; }
+                        var town = detail.Town;
+                        town.ModernStageOverride = -1;
+                        town.RestoreLayout(true, town.LayoutPlan);
+                        town.AdvanceDevelopment(3000f, 1);
+                        town.RestoreFortifications(true, TownFortifications.TotalWork, 0);
+                        town.RestoreFortificationTiers(2, TownFortifications.TierTwoWork);
+                        // Grow the historic city through both expansion rings (walls are still real fortifications here).
+                        for (int k = 0; k < 40; k++)
+                        {
+                            town.TriggerNextUrbanExpansion();
+                            town.AdvanceUrbanGrowth(600f, 9000, liveForeground: true);
+                            if (town.UrbanExpansionTier >= 2 && town.CountCompletedExpansionLots(2) >= Math.Max(1, town.CountDryExpansionLots(2) * 3 / 4)) break;
+                        }
+                        SetLocalTime(app, targetSite.Location, 3.0, .46);
+                        town.Tick(0.1f, app.CalendarDay, 0.6f);
+                        nav.BeginTownView(targetSite.Location, 760f, app.CalendarDay);
+                        stage = 15; waitFrames = 24;
+                        break;
+                    }
+
+                    case 15:
+                    {
+                        if (--waitFrames > 0) return;
+                        var detail = townDemo.DetailView;
+                        var town = detail.Town;
+                        Check(!town.IsModernMetropolis && town.UrbanExpansionTier >= 1 && town.StandingWallRingsMask != 0,
+                            $"Historic baseline: walled city with real defensive rings (tier={town.UrbanExpansionTier}, standingWalls={town.StandingWallRingsMask}, stage={town.ModernStage})");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "01_historic_walled_city.png"));
+
+                        UnlockCultureTech(targetCity, "writing", "masonry", "architecture", "postal_roads", "currency", "charter_towns", "printing",
+                            "industrialization", "electricity", "motorization", "computing");
+                        stage = 2; waitFrames = 36;
+                        break;
+                    }
+
+                    case 2:
+                    {
+                        if (--waitFrames > 0) return;
+                        var detail = townDemo.DetailView;
+                        var town = detail.Town;
+                        Check(town.ModernStage == TownModernStage.Metropolis && detail.IsModernPresentation,
+                            $"Real tech unlock turns the city into a Modern Metropolis (stage={town.ModernStage}, presentation={detail.IsModernPresentation})");
+                        Check(detail.ModernParcelCount >= 20,
+                            $"Non-heritage parcels rebuilt as modern apartments/shops/malls/towers (modernParcels={detail.ModernParcelCount})");
+                        Check(detail.ModernVehicleCount >= 8 && detail.ModernTramCount >= 1 && detail.HasRingExpressway,
+                            $"Urban transit live: vehicles={detail.ModernVehicleCount}, trams={detail.ModernTramCount}, ringExpressway={detail.HasRingExpressway}");
+                        Check(detail.ModernDressedResidentCount >= 3,
+                            $"Residents wear contemporary clothing (modernDressed={detail.ModernDressedResidentCount}/{detail.Actors?.Length ?? 0})");
+                        bool closeRefused = !town.SetGateClosed(0, true);
+                        Check(town.WallsAreCeremonial && town.ClosedGateMask == 0 && closeRefused && town.StandingWallRingsMask == 0,
+                            $"Ancient walls are ceremonial heritage only (gatesClosedMask={town.ClosedGateMask}, closeRefused={closeRefused}, defensiveRings={town.StandingWallRingsMask})");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "02_modern_metropolis_overview.png"));
+
+                        nav.BeginTownView(targetSite.Location, 1250f, app.CalendarDay);
+                        stage = 25; waitFrames = 16;
+                        break;
+                    }
+
+                    case 25:
+                    {
+                        if (--waitFrames > 0) return;
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "03_modern_downtown_heritage_walls.png"));
+                        // Street-level close-up along a main avenue (shops, traffic, trams, modern-dressed people)
+                        var detail = townDemo.DetailView;
+                        var streets = detail.Town.ActiveCrowdStreets();
+                        var avenue = streets.Where(s => s.Use == TownDistrict.MainStreet && s.Points.Length >= 2)
+                            .OrderByDescending(s => s.Points[s.Points.Length - 1].magnitude).FirstOrDefault();
+                        Vector2 focus = avenue.Points != null ? Vector2.Lerp(avenue.Points[0], avenue.Points[avenue.Points.Length - 1], .62f) : new Vector2(0, 14);
+                        nav.BeginTownView(targetSite.Offset(focus), 2300f, app.CalendarDay);
+                        stage = 3; waitFrames = 18;
+                        break;
+                    }
+
+                    case 3:
+                    {
+                        if (--waitFrames > 0) return;
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "04_modern_street_level.png"));
+                        // Modern night: open gates, lamps & traffic
+                        SetLocalTime(app, targetSite.Location, 4.0, .02);
+                        townDemo.DetailView?.Town.Tick(0.1f, app.CalendarDay, -0.45f);
+                        nav.BeginTownView(targetSite.Location, 1000f, app.CalendarDay);
+                        stage = 35; waitFrames = 18;
+                        break;
+                    }
+
+                    case 35:
+                    {
+                        if (--waitFrames > 0) return;
+                        var town = townDemo.DetailView.Town;
+                        Check(town.IsNight && town.ClosedGateMask == 0 && !town.CurfewActive,
+                            $"Night in the metropolis keeps every heritage gate open (night={town.IsNight}, closedMask={town.ClosedGateMask}, curfew={town.CurfewActive})");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "05_modern_night.png"));
+
+                        // Intercity railway & expressway: modernise the neighbouring endpoint and finish the post road.
+                        SetLocalTime(app, targetSite.Location, 5.0, .46);
+                        var roads = townDemo.Roads;
+                        railLink = roads?.Links.FirstOrDefault(l => l.A.Key == targetSite.Key || l.B.Key == targetSite.Key) ?? roads?.Links.FirstOrDefault();
+                        if (railLink != null)
+                        {
+                            foreach (var site in new[] { railLink.A, railLink.B })
+                            {
+                                try { townDemo.DevelopmentAt(site.Key).ModernStageOverride = (int)TownModernStage.Metropolis; } catch { }
+                            }
+                            if (railLink.Construction != null)
+                            {
+                                for (int k = 0; k < 6000 && !railLink.Construction.Completed; k++)
+                                    railLink.Construction.Tick(core.Map, 0.25f, stampWorldRoad: true);
+                                railLink.Road.SetBuildProgress(1f);
+                            }
+                            var mid = railLink.Road.At(.5f);
+                            nav.FocusTownView(mid, 180f, app.CalendarDay);
+                        }
+                        stage = 4; waitFrames = 30;
+                        break;
+                    }
+
+                    case 4:
+                    {
+                        if (--waitFrames > 0) return;
+                        var roads = townDemo.Roads;
+                        Check(railLink != null && roads.RailwayCount >= 1 && roads.HighwayCount >= 1 && roads.ActiveTrainCount >= 1,
+                            $"Intercity double-track railway + expressway run beside the old road with a live train (links={roads?.Links.Count}, rails={roads?.RailwayCount}, highways={roads?.HighwayCount}, trains={roads?.ActiveTrainCount})");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "06_regional_railway_expressway.png"));
+                        lines.Add("RAIL " + roads?.DescribeRail(railLink));
+                        if (roads != null && roads.TryGetTrainLocation(out var trainLoc))
+                            nav.FocusTownView(trainLoc, 500f, app.CalendarDay);
+                        stage = 45; waitFrames = 6;
+                        break;
+                    }
+
+                    case 45:
+                    {
+                        if (--waitFrames > 0) return;
+                        var roads = townDemo.Roads;
+                        if (roads != null && roads.TryGetTrainLocation(out var trainLoc))
+                            nav.FocusTownView(trainLoc, 500f, app.CalendarDay);
+                        stage = 46; waitFrames = 4;
+                        break;
+                    }
+
+                    case 46:
+                    {
+                        if (--waitFrames > 0) return;
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "07_intercity_train_closeup.png"));
+                        Check(unityErrors == 0, $"Zero Unity console errors during modern metropolis validation (got {unityErrors})");
+                        Finish(outDir, failures == 0 && unityErrors == 0 ? 0 : 1);
+                        break;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                failures++;
+                lines.Add("EXCEPTION: " + ex);
+                Debug.LogException(ex);
+                Finish(outDir, 2);
+            }
+        }
+
+        static void CaptureComposite(FlatWorldApp app, Camera cam, FlatScrollNavigator nav, string path)
+        {
+            var rt = RenderTexture.GetTemporary(Width, Height, 24, RenderTextureFormat.ARGB32);
+            var previous = cam.targetTexture;
+            var active = RenderTexture.active;
+            try
+            {
+                cam.targetTexture = rt;
+                nav.SetViewport(new Rect(0, 0, Width, Height));
+                nav.Tick(0, app.CalendarDay);
+                nav.SyncMaterials();
+                cam.Render();
+                var world = ReadBack(rt);
+                var ui = ReadBack(uiTarget);
+                var a = world.GetPixels32();
+                var b = ui.GetPixels32();
+                for (int i = 0; i < a.Length; i++)
+                {
+                    int k = 255 - b[i].a;
+                    a[i] = new Color32(
+                        (byte)Math.Min(255, b[i].r + a[i].r * k / 255),
+                        (byte)Math.Min(255, b[i].g + a[i].g * k / 255),
+                        (byte)Math.Min(255, b[i].b + a[i].b * k / 255), 255);
+                }
+                world.SetPixels32(a);
+                world.Apply(false, false);
+                File.WriteAllBytes(path, world.EncodeToPNG());
+                UnityEngine.Object.DestroyImmediate(world);
+                UnityEngine.Object.DestroyImmediate(ui);
+                lines.Add("SHOT " + Path.GetFileName(path));
+            }
+            finally
+            {
+                cam.targetTexture = previous;
+                RenderTexture.active = active;
+                RenderTexture.ReleaseTemporary(rt);
+            }
+        }
+
+        static Texture2D ReadBack(RenderTexture rt)
+        {
+            RenderTexture.active = rt;
+            var tex = new Texture2D(Width, Height, TextureFormat.RGBA32, false);
+            tex.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
+            tex.Apply(false, false);
+            return tex;
+        }
+
+        static void Finish(string outDir, int exitCode)
+        {
+            SessionState.EraseString(Flag);
+            EditorApplication.update -= Step;
+            if (hookInstalled) { Application.logMessageReceived -= OnLog; hookInstalled = false; }
+            lines.Add($"SUMMARY failures={failures} unityErrors={unityErrors} exit={exitCode}");
+            File.WriteAllLines(Path.Combine(outDir, "report.txt"), lines);
+            if (uiTarget) { uiTarget.Release(); UnityEngine.Object.DestroyImmediate(uiTarget); uiTarget = null; }
+            EditorApplication.Exit(exitCode);
+        }
+
+        static T Get<T>(object target, string name) where T : class =>
+            target.GetType().GetField(name, Private)?.GetValue(target) as T;
+    }
+}
+#endif

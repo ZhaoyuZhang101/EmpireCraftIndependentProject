@@ -136,7 +136,7 @@ namespace Orbis.Flat
                     if (links.Count > 16)
                     {
                         tried.Remove(links[0].A.Key); tried.Remove(links[0].B.Key);
-                        Remove(links[0]); links.RemoveAt(0);
+                        RemoveModern(links[0]); Remove(links[0]); links.RemoveAt(0);
                     }
                     if (created >= 2) break;
                 }
@@ -209,6 +209,7 @@ namespace Orbis.Flat
             if (!root.gameObject.activeSelf) root.gameObject.SetActive(true);
             ActiveConstructionCount = 0;
             ActiveDispatchCount = 0;
+            BeginModernFrame();
             float simDt = advancing ? Mathf.Clamp(stepDt, 0f, 0.25f) : 0f;
 
             for (int li = 0; li < links.Count; li++)
@@ -242,6 +243,8 @@ namespace Orbis.Flat
                 }
 
                 link.Road.Refresh(nearby ? nav : null);
+                // Industrial railways & modern expressways paralleling the old post road
+                DrawModernTransport(link, nav, nearby, simDt, showParties);
 
                 // 2. Render 3D Road Construction Crew working right at the live advancing roadhead (evacuated during siege!)
                 if (proj != null && !proj.Completed && link.Workers != null)
@@ -442,7 +445,7 @@ namespace Orbis.Flat
                 if (current.TryGetValue(link.A.Key, out var a) && current.TryGetValue(link.B.Key, out var b)
                     && TownDemoView.SameGround(a, link.A) && TownDemoView.SameGround(b, link.B)
                     && a.Realm == link.A.Realm && b.Realm == link.B.Realm) continue;
-                Remove(link); links.RemoveAt(i);
+                RemoveModern(link); Remove(link); links.RemoveAt(i);
             }
             tried.Clear();
         }
@@ -457,7 +460,7 @@ namespace Orbis.Flat
             link.Dispatches.Clear();
         }
 
-        public void Clear() { ClearScholars(); foreach (var link in links) Remove(link); links.Clear(); tried.Clear(); }
+        public void Clear() { ClearScholars(); ClearModern(); foreach (var link in links) Remove(link); links.Clear(); tried.Clear(); }
         public void Dispose() { Clear(); if (root) UnityEngine.Object.Destroy(root.gameObject); }
     }
 }

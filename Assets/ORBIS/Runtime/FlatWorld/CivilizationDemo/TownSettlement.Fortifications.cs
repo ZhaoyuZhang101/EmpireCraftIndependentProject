@@ -199,11 +199,25 @@ namespace Orbis.Flat
 
         internal bool SetGateClosed(int side, bool closed)
         {
+            // Heritage gates of a modern metropolis are permanently open monuments.
+            if (closed && WallsAreCeremonial) return false;
             if (!MoveGate(side, closed)) return false;
             int bit = 1 << side;
             nightClosedGates &= (byte)~bit;
             nightGateOverrides = (byte)(IsNight && !closed ? nightGateOverrides | bit : nightGateOverrides & ~bit);
             return true;
+        }
+
+        /// <summary>Throws open every heritage gate and clears any scheduled night closures.</summary>
+        internal void ReleaseCeremonialGates()
+        {
+            nightClosedGates = 0;
+            nightGateOverrides = 0;
+            if (ClosedGateMask != 0)
+                for (int side = 0; side < TownFortifications.Sides; side++)
+                    if ((ClosedGateMask & (1 << side)) != 0) MoveGate(side, false);
+            for (int r = 0; r < ExpansionRings.Length; r++)
+                if (ExpansionRings[r].ClosedGateMask != 0) ExpansionRings[r].ClosedGateMask = 0;
         }
 
         bool MoveGate(int side, bool closed)

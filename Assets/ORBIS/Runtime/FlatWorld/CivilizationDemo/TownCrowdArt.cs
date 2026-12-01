@@ -135,6 +135,9 @@ namespace Orbis.Flat
                 foreach (var batch in batches) batch.Count = 0;
             }
 
+            /// <summary>Modern metropolis: pedestrians wear contemporary clothing.</summary>
+            internal bool Modern;
+
             internal void Add(TownCrowdResident person, int slot, Matrix4x4 matrix, float clock)
             {
                 int sex = person.Female ? 1 : 0;
@@ -148,6 +151,12 @@ namespace Orbis.Flat
                 int row = GarmentRow(person.Profession, person.Style);
                 if (row >= 0) look.z = row;
                 float hat = ProfessionHat(person.Profession, look.w);
+                if (Modern)
+                {
+                    // Contemporary street wardrobe; carried loads read as shopping bags.
+                    look.y = Mathf.Repeat(look.y, 10f) + ModernOutfitFor(person.Profession, slot * 31 + person.Style) * 10f;
+                    hat = 0f;
+                }
                 if (person.Carrying && hat < 2f) hat += 2f;
                 look.w = PackLookW(hat, person.AgeClass, person.Running);
                 batch.Looks[i] = look;

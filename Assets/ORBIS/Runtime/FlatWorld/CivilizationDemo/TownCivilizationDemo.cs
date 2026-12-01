@@ -85,6 +85,7 @@ namespace Orbis.Flat
             tileAngle = Mathf.PI * 2 / core.Width;
             paths = new TownAstarNavigation(transform);
             roads = new TownRoadNetwork(transform, core.Map, paths);
+            roads.SettlementOf = site => site != null && states.TryGetValue(site.Key, out var st) ? st : null;
             buildingShadows = new TownBuildingShadows(camera);
             catalog = new TownSiteCatalog(core);
             hud = new TownDemoHud(viewport, this);

@@ -377,7 +377,7 @@ namespace Orbis.Flat
                 else if (town.CurfewActive)
                     work.text = $"{town.NightLifeLabel} · 市民归宅 {sleeping} 人　巡夜士兵 {patrols} 人";
                 else if (town.HasNightMarket)
-                    work.text = $"{town.NightLifeLabel} · 夜市 {stalls} 摊　路灯 {lamps} 盏　夜游 {nightCrowd} 人　巡夜 {patrols} 人";
+                    work.text = $"{(town.IsModernMetropolis ? "现代都市 · 霓虹不夜城" : town.NightLifeLabel)} · 夜市 {stalls} 摊　路灯 {lamps} 盏　夜游 {nightCrowd} 人　巡夜 {patrols} 人";
                 else
                     work.text = $"{town.NightLifeLabel} · 亮灯 {lamps} 盏　巡夜士兵 {patrols} 人";
             }
@@ -507,6 +507,9 @@ namespace Orbis.Flat
                 if (reclaimedDone > 0) summary += $"  |  旧垣新筑 {reclaimedDone} 座";
                 int activeFarms = town.ActiveFarmsteadCount;
                 if (activeFarms > 0) summary += $"  |  城郊农庄 {activeFarms} 处";
+                if (town.IsModernMetropolis && view != null)
+                    summary += $"  |  现代都市 · 车流 {view.ModernVehicleCount} 辆 · 轻轨 {view.ModernTramCount} 列" +
+                               (view.HasRingExpressway ? " · 高速环路" : "");
                 urbanStatus.text = summary;
             }
             if (town.FortificationsStarted)
@@ -586,6 +589,14 @@ namespace Orbis.Flat
                 if (town.WallContactActive)
                     wallStatus.text += " · " + (town.WallContactSide >= 0 ? TownFortifications.GateNames[town.WallContactSide] : "本城") +
                         (town.WallDrillActive ? "演练中" : "遭遇攻城部队");
+            }
+            if (town.WallsAreCeremonial && town.FortificationsStarted)
+            {
+                // Modern metropolis: the old ramparts are a protected heritage monument, not a defence line.
+                wallStatus.text = "古城墙 · 文物保护遗址（现代都市不再设防，城门永久敞开）";
+                for (int side = 0; side < gates.Length; side++) Visible(gates[side], false);
+                Visible(wallDrill, false);
+                Visible(buildWall, false);
             }
             Visible(wallControls, anyControl || tier > 0);
         }

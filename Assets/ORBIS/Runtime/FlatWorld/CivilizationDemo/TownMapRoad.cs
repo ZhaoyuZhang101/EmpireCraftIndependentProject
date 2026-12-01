@@ -57,6 +57,31 @@ namespace Orbis.Flat
             if (material) material.SetFloat(DistrictId, (int)district);
         }
 
+        /// <summary>Engineered modern surfaces painted by the road shader.</summary>
+        internal enum SurfaceStyle { Historic = 0, CityAsphalt = 1, Expressway = 2, Railway = 3, LightRail = 4 }
+        static readonly int StyleId = Shader.PropertyToID("_RoadStyle");
+        internal SurfaceStyle Style { get; private set; }
+
+        /// <summary>Draws an overlay (e.g. tram track laid in a boulevard) after the base street surface.</summary>
+        internal void SetRenderQueueOffset(int offset)
+        {
+            if (material) material.renderQueue = 2008 + offset;
+        }
+
+        internal void SetSurfaceStyle(SurfaceStyle style)
+        {
+            Style = style;
+            if (material) material.SetFloat(StyleId, (int)style);
+            if (root) root.name = style switch
+            {
+                SurfaceStyle.CityAsphalt => "城市柏油马路",
+                SurfaceStyle.Expressway => "高速公路",
+                SurfaceStyle.Railway => "复线铁路",
+                SurfaceStyle.LightRail => "城市轻轨",
+                _ => "城际驿道"
+            };
+        }
+
         public TownMapRoad(Transform parent, WorldData w, PlanetLocation[] geographicPath, float tileAngle,
             float halfWidthInTiles = .019f, float? startHalfWidthInTiles = null, float? endHalfWidthInTiles = null)
         {

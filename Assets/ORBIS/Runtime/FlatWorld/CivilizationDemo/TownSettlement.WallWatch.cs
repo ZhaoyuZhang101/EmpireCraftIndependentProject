@@ -70,6 +70,8 @@ namespace Orbis.Flat
             get
             {
                 if (Village) return CompletedFortificationTier > 0 ? 1 : 0;
+                // Heritage walls of a modern metropolis no longer form a defensive line.
+                if (WallsAreCeremonial) return 0;
                 int mask = 0;
                 if (CompletedFortificationTier > 0 && !InnerWallCleared) mask |= 1;
                 if (ExpansionRings.Length >= 1 && ExpansionRings[0].Completed && !MiddleWallCleared) mask |= 2;
@@ -108,7 +110,7 @@ namespace Orbis.Flat
             var city = Site?.City;
             if (city?.World == null || !city.Alive || city.World != EmpireWorld.Current || city.World.PendingPortedState != null) return;
             int standingMask = StandingWallRingsMask;
-            int tier = Math.Max(CompletedFortificationTier, standingMask != 0 ? 1 : 0);
+            int tier = WallsAreCeremonial ? 0 : Math.Max(CompletedFortificationTier, standingMask != 0 ? 1 : 0);
             int count = tier > 0 ? CrewSize(Village, Site.Population) : 0, watches = 0;
             // Visiting a town materializes the very same default watches.
             for (int i = 0; i < count; i++)

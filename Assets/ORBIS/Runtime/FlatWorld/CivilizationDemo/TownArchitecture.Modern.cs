@@ -1,0 +1,751 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    /// <summary>
+    /// Modern Metropolis Architecture (现代都市建筑 · 交通工具):
+    ///   - Residential: mid-rise apartment slabs with balconies & AC units, shophouse terraces with ground-floor stores,
+    ///     slim high-rise residential towers, and low rooftop-garden townhouses.
+    ///   - Commercial: glass-front convenience streets with awnings & signboards, multi-storey department malls with
+    ///     glazed atriums & rooftop billboards, and corner cafés with parasols.
+    ///   - Offices: curtain-wall glass towers with stepped crowns, brick-loft creative parks, and a signature CBD spire.
+    ///   - Services: supermarkets / logistics depots / multi-storey car parks.
+    ///   - Vehicles: compact sedans, city buses, metro / light-rail cars, and an intercity electric train set.
+    /// Every prototype keeps the classical lot footprint (front faces -Z), so the surveyed streets stay clear.
+    /// </summary>
+    public static partial class TownArchitecture
+    {
+        internal const int ModernVariants = 4;
+
+        const uint MConcrete = 0xc9c4b8, MTile = 0xe8e4da, MBeige = 0xd9c6a4, MBrick = 0xa65f48, MBrickDark = 0x7d4535;
+        const uint MGlassDark = 0x35516a, MGlass = 0x6f98b2, MGlassLight = 0x9cc4d8, MSteel = 0x7d868d, MDarkMetal = 0x3a3f45;
+        const uint MRoof = 0x8d908e, MRoofDark = 0x6a6d6c, MAsphalt = 0x3c3e40, MWhite = 0xf2f0ea, MGreen = 0x5f9a4e;
+        const uint MAwnRed = 0xc8423a, MAwnGreen = 0x3f8f5a, MAwnBlue = 0x2f6aa8, MAwnOrange = 0xe0832c, MSignYellow = 0xf2c14e;
+        const uint MSignRed = 0xd33a32, MSignBlue = 0x2c7fd0, MWood = 0x9b6b43, MParasol = 0xeee2c4;
+
+        static readonly Dictionary<(int, int, bool), Mesh> modernBuildings = new Dictionary<(int, int, bool), Mesh>();
+        static readonly Mesh[] modernVehicles = new Mesh[9];
+        static Mesh trainStationMesh;
+
+        /// <summary>Kinds that keep their historic form as protected heritage landmarks inside a modern city.</summary>
+        internal static bool IsHeritageKind(TownBuildingKind kind) =>
+            kind == TownBuildingKind.Hall || kind == TownBuildingKind.Watchtower;
+
+        /// <summary>Approximate roof height (metres) of a modern prototype, used for LOD scaling and shadows.</summary>
+        internal static float ModernHeight(TownBuildingKind kind, int variant)
+        {
+            int v = ((variant % ModernVariants) + ModernVariants) % ModernVariants;
+            switch (kind)
+            {
+                case TownBuildingKind.Cottage: return v == 0 ? 6.5f : v == 1 ? 4.1f : v == 2 ? 11.8f : 3.9f;
+                case TownBuildingKind.Market: return v == 0 ? 2.9f : v == 1 ? 4.4f : v == 2 ? 2.9f : 4.2f;
+                case TownBuildingKind.Workshop: return v == 0 ? 12.2f : v == 1 ? 5.3f : v == 2 ? 16.4f : 9.7f;
+                case TownBuildingKind.Granary: return v == 0 ? 2.4f : v == 1 ? 3.6f : v == 2 ? 2.6f : 2.4f;
+                default: return 4f;
+            }
+        }
+
+        /// <summary>
+        /// Instantiates the modern-metropolis prototype for a lot kind. Returns null for heritage landmarks
+        /// (palace hall, watch tower) so the caller keeps the historic culture building.
+        /// </summary>
+        internal static GameObject ModernBuilding(Transform parent, TownBuildingKind kind, bool simplified, int variant)
+        {
+            if (IsHeritageKind(kind)) return null;
+            int v = ((variant % ModernVariants) + ModernVariants) % ModernVariants;
+            var key = ((int)kind, v, simplified);
+            if (!modernBuildings.TryGetValue(key, out var mesh) || !mesh)
+            {
+                var a = new Form(simplified);
+                BuildModernInto(a, kind, v);
+                mesh = a.Finish($"Modern {kind} {(char)('A' + v)}{(simplified ? " · atlas" : " · local")}");
+                modernBuildings[key] = mesh;
+            }
+            return Instance(parent, "Modern " + kind, mesh);
+        }
+
+        static void BuildModernInto(Form a, TownBuildingKind kind, int v)
+        {
+            switch (kind)
+            {
+                case TownBuildingKind.Cottage:
+                    if (v == 0) ApartmentSlab(a, 5);
+                    else if (v == 1) ShopHouseTerrace(a);
+                    else if (v == 2) ResidentialTower(a, 8);
+                    else RooftopTownhouse(a);
+                    break;
+                case TownBuildingKind.Market:
+                    if (v == 0) ConvenienceStreet(a, MAwnRed, MSignYellow);
+                    else if (v == 1) DepartmentMall(a);
+                    else if (v == 2) CornerCafe(a);
+                    else ConvenienceStreet(a, MAwnGreen, MWhite, twoStorey: true);
+                    break;
+                case TownBuildingKind.Workshop:
+                    if (v == 0) GlassOfficeTower(a, 8, MGlass);
+                    else if (v == 1) BrickLoft(a);
+                    else if (v == 2) CbdSpire(a);
+                    else GlassOfficeTower(a, 6, MGlassDark);
+                    break;
+                case TownBuildingKind.Granary:
+                    if (v == 0) Supermarket(a);
+                    else if (v == 1) ParkingGarage(a);
+                    else if (v == 2) LogisticsDepot(a);
+                    else Supermarket(a, MAwnBlue);
+                    break;
+                default:
+                    ApartmentSlab(a, 4);
+                    break;
+            }
+        }
+
+        // ---------------------------------------------------------------- night window glow
+
+        static Form glowSink;
+        static int glowSeed;
+        static readonly Dictionary<(int, int), Mesh> modernGlows = new Dictionary<(int, int), Mesh>();
+
+        static bool GlowLit(float x, float y, float z, float chance = .62f)
+        {
+            uint h = unchecked((uint)(Mathf.RoundToInt(x * 37f) * 73856093 ^ Mathf.RoundToInt(y * 41f) * 19349663 ^ Mathf.RoundToInt(z * 43f) * 83492791 ^ glowSeed));
+            h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
+            return (h & 1023u) / 1023f < chance;
+        }
+
+        static uint GlowColor(float x, float y)
+        {
+            uint h = unchecked((uint)(Mathf.RoundToInt(x * 29f) * 2654435761u ^ (uint)Mathf.RoundToInt(y * 31f) * 40503u));
+            return (h % 7u) switch { 0 => 0xbfe0ffu, 1 => 0xfff3d2u, 2 => 0xffd27au, _ => 0xffe2a0u };
+        }
+
+        // Emissive window pane slightly proud of a glazing box (front/back facing ±Z or sides facing ±X).
+        static void GlowPane(float x, float y, float z, float w, float h, float d, bool alongX)
+        {
+            if (glowSink == null || !GlowLit(x, y, z)) return;
+            uint c = GlowColor(x + z, y);
+            if (alongX) glowSink.Box(x, y + h * .08f, z, w * .86f, h * .84f, d, c);
+            else glowSink.Box(x, y + h * .08f, z, w, h * .84f, d * .86f, c);
+        }
+
+        // Horizontal lit strips on curtain-wall shafts (random lit office floors).
+        static void GlowBands(float cx, float cz, float w, float d, float y0, int floors, float fh, int segFront, int segSide)
+        {
+            if (glowSink == null) return;
+            for (int f = 0; f < floors; f++)
+            {
+                float y = y0 + f * fh + fh * .26f, h = fh * .48f;
+                for (int i = 0; i < segFront; i++)
+                {
+                    float x = cx - w * .5f + w * (i + .5f) / segFront, ww = w / segFront * .9f;
+                    if (GlowLit(x, y, cz - 1f, .55f)) glowSink.Box(x, y, cz - d * .5f - .035f, ww, h, .02f, GlowColor(x, y));
+                    if (GlowLit(x, y, cz + 1f, .55f)) glowSink.Box(x, y, cz + d * .5f + .035f, ww, h, .02f, GlowColor(x + 3, y));
+                }
+                for (int i = 0; i < segSide; i++)
+                {
+                    float z = cz - d * .5f + d * (i + .5f) / segSide, dd = d / segSide * .9f;
+                    if (GlowLit(cx - 1f, y, z, .55f)) glowSink.Box(cx - w * .5f - .035f, y, z, .02f, h, dd, GlowColor(z, y));
+                    if (GlowLit(cx + 1f, y, z, .55f)) glowSink.Box(cx + w * .5f + .035f, y, z, .02f, h, dd, GlowColor(z + 5, y));
+                }
+            }
+        }
+
+        /// <summary>Warm/cool lit windows, shopfronts & signboards shown on modern buildings at night.</summary>
+        internal static GameObject ModernGlowObject(Transform parent, TownBuildingKind kind, int variant)
+        {
+            if (IsHeritageKind(kind)) return null;
+            int v = ((variant % ModernVariants) + ModernVariants) % ModernVariants;
+            var key = ((int)kind, v);
+            if (!modernGlows.TryGetValue(key, out var mesh) || !mesh)
+            {
+                var sink = new Form(false);
+                glowSink = sink;
+                glowSeed = (int)kind * 977 + v * 131;
+                try { BuildModernInto(new Form(false), kind, v); }
+                finally { glowSink = null; }
+                mesh = sink.Finish($"Modern {kind} {(char)('A' + v)} · night windows");
+                modernGlows[key] = mesh;
+            }
+            return NightEmissiveObject(parent, "夜间窗灯", mesh);
+        }
+        // ---------------------------------------------------------------- facade helpers
+
+        // Glazing grid on all four faces of a box from y0..y0+floors*fh. Front is -Z.
+        static void WindowGrid(Form a, float cx, float cz, float w, float d, float y0, int floors, float fh,
+            int colsFront, int colsSide, uint glass, uint frame, bool sides = true, float winH = .56f)
+        {
+            int fStep = a.simple ? Mathf.Max(1, floors / 3) : 1;
+            for (int f = 0; f < floors; f += fStep)
+            {
+                float y = y0 + f * fh + fh * .22f;
+                float h = a.simple ? fh * Mathf.Min(fStep, floors - f) * .62f : fh * winH;
+                int cf = colsFront <= 0 ? 0 : (a.simple ? Mathf.Max(1, colsFront / 2) : colsFront);
+                for (int i = 0; i < cf; i++)
+                {
+                    float x = cx - w * .5f + w * (i + .5f) / cf;
+                    float ww = w / cf * (a.simple ? .82f : .62f);
+                    a.Box(x, y, cz - d * .5f - .025f, ww, h, .05f, glass);
+                    if (!a.simple) a.Box(x, y - .05f, cz - d * .5f - .05f, ww + .06f, .05f, .07f, frame); // sill
+                    a.Box(x, y, cz + d * .5f + .025f, ww, h, .05f, glass);
+                    GlowPane(x, y, cz - d * .5f - .062f, ww, h, .02f, true);
+                    GlowPane(x, y, cz + d * .5f + .062f, ww, h, .02f, true);
+                }
+                if (!sides) continue;
+                int cs = a.simple ? Mathf.Max(1, colsSide / 2) : colsSide;
+                for (int i = 0; i < cs; i++)
+                {
+                    float z = cz - d * .5f + d * (i + .5f) / cs;
+                    float dd = d / cs * (a.simple ? .82f : .62f);
+                    a.Box(cx - w * .5f - .025f, y, z, .05f, h, dd, glass);
+                    a.Box(cx + w * .5f + .025f, y, z, .05f, h, dd, glass);
+                    GlowPane(cx - w * .5f - .062f, y, z, .02f, h, dd, false);
+                    GlowPane(cx + w * .5f + .062f, y, z, .02f, h, dd, false);
+                }
+            }
+        }
+
+        static void FloorBands(Form a, float cx, float cz, float w, float d, float y0, int floors, float fh, uint band)
+        {
+            if (a.simple) return;
+            for (int f = 1; f < floors; f++)
+                a.Box(cx, y0 + f * fh - .04f, cz, w + .06f, .08f, d + .06f, band);
+        }
+
+        static void RooftopPlant(Form a, float x, float y, float z, float w, float d)
+        {
+            a.Box(x, y, z, w, .08f, d, MRoof);
+            if (a.simple) return;
+            a.Box(x - w * .22f, y + .08f, z + d * .12f, w * .26f, .32f, d * .30f, MSteel); // AC plant
+            a.Box(x + w * .20f, y + .08f, z - d * .10f, w * .18f, .55f, d * .18f, MConcrete); // stair core
+            a.Round(x + w * .24f, y + .08f, z + d * .26f, .16f, .16f, .48f, 1f, 0x9aa0a4, 8); // water tank
+        }
+
+        static void GroundShopfront(Form a, float cx, float zFront, float w, float h, uint awning, uint sign)
+        {
+            a.Box(cx, .06f, zFront - .04f, w * .92f, h * .72f, .06f, MGlassLight);
+            if (glowSink != null)
+            {
+                // Brightly lit shop window & glowing signboard after dark
+                glowSink.Box(cx, .10f, zFront - .085f, w * .86f, h * .64f, .02f, 0xffe9b8);
+                glowSink.Box(cx, h * .85f, zFront - .10f, w * .94f, h * .15f, .02f, sign == MWhite ? 0xffffffu : Shade(sign, 40));
+            }
+            if (!a.simple)
+            {
+                int mullions = Mathf.Max(2, Mathf.RoundToInt(w / .55f));
+                for (int i = 0; i <= mullions; i++)
+                    a.Box(cx - w * .46f + w * .92f * i / mullions, .06f, zFront - .08f, .035f, h * .72f, .04f, MDarkMetal);
+                a.Box(cx - w * .30f, .06f, zFront - .09f, w * .18f, h * .66f, .03f, MDarkMetal); // door frame
+            }
+            // Sloped canvas awning + glowing signboard band
+            Taper(a, cx, h * .80f, zFront - .26f, w * .96f, .52f, -.16f, w * .96f, .52f, awning);
+            a.Box(cx, h * .84f, zFront - .05f, w * .98f, h * .17f, .07f, sign);
+            if (!a.simple)
+                for (int i = 0; i < 3; i++)
+                    a.Box(cx - w * .30f + i * w * .30f, h * .88f, zFront - .095f, w * .16f, h * .07f, .02f, MWhite);
+        }
+
+        // ---------------------------------------------------------------- residential
+
+        static void ApartmentSlab(Form a, int floors)
+        {
+            const float w = 2.50f, d = 1.96f, cx = -.10f, cz = .22f, fh = 1.25f;
+            float h = floors * fh;
+            a.Box(cx, 0, cz, w + .14f, .12f, d + .14f, MConcrete);
+            a.Box(cx, .12f, cz, w, h, d, MTile);
+            // Vertical accent piers in warm beige
+            for (int s = -1; s <= 1; s += 2) a.Box(cx + s * (w * .5f - .09f), .12f, cz - d * .5f - .02f, .18f, h, .06f, MBeige);
+            WindowGrid(a, cx, cz, w, d, .12f, floors, fh, 3, 2, MGlass, MDarkMetal);
+            FloorBands(a, cx, cz, w, d, .12f, floors, fh, MBeige);
+            // Projecting balconies with glass rails & AC condensers on the front facade
+            if (!a.simple)
+                for (int f = 1; f < floors; f++)
+                {
+                    float y = .12f + f * fh;
+                    for (int s = -1; s <= 1; s += 2)
+                    {
+                        float x = cx + s * w * .24f;
+                        a.Box(x, y - .05f, cz - d * .5f - .22f, w * .36f, .07f, .40f, MConcrete);
+                        a.Box(x, y + .02f, cz - d * .5f - .41f, w * .36f, .30f, .03f, MGlassLight);
+                        a.Box(x + s * w * .13f, y + .05f, cz - d * .5f - .34f, .18f, .16f, .10f, MWhite);
+                    }
+                }
+            // Lobby entrance canopy
+            a.Box(cx, .12f, cz - d * .5f - .03f, .66f, .74f, .05f, MGlassLight);
+            a.Box(cx, .88f, cz - d * .5f - .26f, .92f, .07f, .52f, MDarkMetal);
+            RooftopPlant(a, cx, .12f + h, cz, w, d);
+        }
+
+        static void ShopHouseTerrace(Form a)
+        {
+            const float w = 2.56f, d = 2.00f, cx = -.12f, cz = .22f, fh = 1.20f;
+            const int floors = 3;
+            float groundH = 1.55f;
+            float h = groundH + (floors - 1) * fh;
+            a.Box(cx, 0, cz, w, h, d, MBrick);
+            a.Box(cx, 0, cz, w + .04f, groundH, d + .04f, MConcrete);
+            GroundShopfront(a, cx, cz - d * .5f, w, groundH, MAwnOrange, MSignRed);
+            WindowGrid(a, cx, cz, w, d, groundH, floors - 1, fh, 3, 2, MGlassDark, MWhite, sides: true, winH: .60f);
+            if (!a.simple)
+            {
+                // White window sills + brick cornice
+                for (int f = 0; f < floors - 1; f++)
+                    a.Box(cx, groundH + f * fh + fh * .18f, cz - d * .5f - .06f, w * .86f, .05f, .10f, MWhite);
+                a.Box(cx, h - .12f, cz, w + .12f, .14f, d + .12f, MBrickDark);
+            }
+            // Parapet roof terrace with planter boxes
+            a.Box(cx, h, cz, w, .08f, d, MRoof);
+            for (int s = -1; s <= 1; s += 2) a.Box(cx + s * (w * .5f - .04f), h, cz, .08f, .26f, d, MBrickDark);
+            a.Box(cx, h, cz - d * .5f + .04f, w, .26f, .08f, MBrickDark);
+            if (!a.simple) a.Box(cx + w * .2f, h + .08f, cz + d * .2f, w * .3f, .22f, d * .25f, MGreen);
+        }
+
+        static void ResidentialTower(Form a, int floors)
+        {
+            const float w = 2.10f, d = 1.86f, cx = -.10f, cz = .24f, fh = 1.22f;
+            float h = floors * fh;
+            a.Box(cx, 0, cz, w + .5f, 1.5f, d + .3f, MConcrete); // podium
+            a.Box(cx, .06f, cz - d * .5f - .14f, w + .4f, 1.25f, .05f, MGlassLight);
+            a.Box(cx, 1.5f, cz, w, h, d, 0xd8d5ce);
+            WindowGrid(a, cx, cz, w, d, 1.5f, floors, fh, 3, 3, MGlassDark, MDarkMetal, winH: .64f);
+            // Continuous wrap-around balcony slabs give the tower its layered silhouette
+            if (!a.simple)
+                for (int f = 1; f <= floors; f++)
+                    a.Box(cx, 1.5f + f * fh - .06f, cz, w + .30f, .06f, d + .30f, MWhite);
+            // Crown: stepped mechanical penthouse + red aircraft beacon mast
+            a.Box(cx, 1.5f + h, cz, w * .72f, .52f, d * .66f, MSteel);
+            a.Box(cx, 1.5f + h + .52f, cz, w * .78f, .06f, d * .72f, MDarkMetal);
+            a.Box(cx + w * .2f, 1.5f + h + .58f, cz, .05f, .70f, .05f, MDarkMetal);
+            a.Box(cx + w * .2f, 1.5f + h + 1.26f, cz, .09f, .09f, .09f, MSignRed);
+        }
+
+        static void RooftopTownhouse(Form a)
+        {
+            const float w = 2.50f, d = 1.94f, cx = -.10f, cz = .22f, fh = 1.25f;
+            a.Box(cx, 0, cz, w + .2f, .08f, d + .2f, MConcrete);
+            a.Box(cx - w * .12f, .08f, cz, w * .76f, fh * 2f, d, MWhite);
+            a.Box(cx + w * .30f, .08f, cz + d * .1f, w * .40f, fh * 3f, d * .8f, 0x8c7966);  // timber-clad volume
+            WindowGrid(a, cx - w * .12f, cz, w * .76f, d, .08f, 2, fh, 2, 2, MGlassLight, MDarkMetal, winH: .70f);
+            WindowGrid(a, cx + w * .30f, cz + d * .1f, w * .40f, d * .8f, .08f, 3, fh, 1, 2, MGlassDark, MDarkMetal);
+            // Rooftop garden & pergola on the lower volume
+            a.Box(cx - w * .12f, .08f + fh * 2f, cz, w * .76f, .10f, d, MGreen);
+            if (!a.simple)
+            {
+                for (int s = -1; s <= 1; s += 2)
+                    a.Box(cx - w * .12f + s * w * .30f, .18f + fh * 2f, cz - d * .3f, .05f, .55f, .05f, MWood);
+                a.Box(cx - w * .12f, .73f + fh * 2f, cz - d * .3f, w * .66f, .05f, .40f, MWood);
+                a.Round(cx - w * .30f, .18f + fh * 2f, cz + d * .2f, .18f, .18f, .38f, .2f, 0x4e8a3e, 6); // shrub
+            }
+            a.Box(cx + w * .30f, .08f + fh * 3f, cz + d * .1f, w * .44f, .07f, d * .84f, MDarkMetal);
+            // Front garden hedge & door
+            a.Box(cx - w * .12f, .08f, cz - d * .5f - .04f, .42f, .78f, .05f, MWood);
+        }
+
+        // ---------------------------------------------------------------- commercial
+
+        static void ConvenienceStreet(Form a, uint awning, uint sign, bool twoStorey = false)
+        {
+            const float w = 3.10f, d = 1.94f, cx = 0f, cz = .18f;
+            float groundH = 1.60f;
+            float h = twoStorey ? groundH + 1.20f : groundH + .30f;
+            a.Box(cx, 0, cz, w, h, d, twoStorey ? MBeige : MTile);
+            GroundShopfront(a, cx - w * .25f, cz - d * .5f, w * .48f, groundH, awning, sign);
+            GroundShopfront(a, cx + w * .25f, cz - d * .5f, w * .48f, groundH, MAwnBlue, MSignBlue);
+            if (twoStorey) WindowGrid(a, cx, cz, w, d, groundH, 1, 1.20f, 4, 2, MGlass, MDarkMetal, winH: .62f);
+            a.Box(cx, h, cz, w + .08f, .10f, d + .08f, MRoofDark);
+            if (!a.simple)
+            {
+                // Rooftop billboard on struts
+                a.Box(cx, h + .10f, cz + d * .3f, w * .70f, .70f, .06f, sign);
+                a.Box(cx, h + .22f, cz + d * .3f - .04f, w * .55f, .38f, .02f, MWhite);
+                for (int s = -1; s <= 1; s += 2) a.Box(cx + s * w * .30f, h + .10f, cz + d * .3f + .10f, .05f, .70f, .05f, MDarkMetal);
+                // Vending machines & bicycle rack on the pavement
+                a.Box(cx + w * .46f, 0, cz - d * .5f - .22f, .26f, .62f, .22f, MSignRed);
+                a.Box(cx - w * .46f, 0, cz - d * .5f - .26f, .40f, .30f, .06f, MSteel);
+            }
+        }
+
+        static void DepartmentMall(Form a)
+        {
+            const float w = 3.20f, d = 2.04f, cx = 0f, cz = .18f, fh = 1.30f;
+            const int floors = 3;
+            float h = floors * fh + .30f;
+            a.Box(cx, 0, cz, w, h, d, MTile);
+            // Full-height glazed atrium bay at the centre of the facade
+            a.Box(cx, .10f, cz - d * .5f - .04f, w * .36f, h - .30f, .08f, MGlassLight);
+            if (!a.simple)
+                for (int f = 1; f < floors; f++)
+                    a.Box(cx, f * fh, cz - d * .5f - .09f, w * .38f, .05f, .04f, MDarkMetal);
+            // Horizontal ribbon windows on the flanks
+            for (int f = 0; f < floors; f++)
+                for (int s = -1; s <= 1; s += 2)
+                {
+                    a.Box(cx + s * w * .32f, f * fh + fh * .30f, cz - d * .5f - .03f, w * .28f, fh * .40f, .05f, MGlass);
+                    if (glowSink != null) glowSink.Box(cx + s * w * .32f, f * fh + fh * .32f, cz - d * .5f - .065f, w * .26f, fh * .36f, .02f, 0xfff0c8);
+                }
+            if (glowSink != null) glowSink.Box(cx, .14f, cz - d * .5f - .09f, w * .34f, h - .40f, .02f, 0xffe3a6); // lit atrium
+            WindowGrid(a, cx, cz, w * .9f, d, 0f, floors, fh, 0, 2, MGlass, MDarkMetal, sides: true);
+            // Grand entrance canopy & golden brand lettering
+            a.Box(cx, 1.35f, cz - d * .5f - .40f, w * .48f, .08f, .80f, MDarkMetal);
+            a.Box(cx, h - .62f, cz - d * .5f - .06f, w * .30f, .30f, .04f, MSignYellow);
+            // Rooftop: LED billboard tower + skylight
+            a.Box(cx, h, cz, w + .06f, .10f, d + .06f, MRoofDark);
+            if (!a.simple)
+            {
+                a.Box(cx + w * .30f, h + .10f, cz + d * .25f, .80f, 1.10f, .10f, MSignRed);
+                a.Box(cx + w * .30f, h + .26f, cz + d * .25f - .06f, .62f, .78f, .02f, 0xffd36a);
+                Taper(a, cx - w * .18f, h + .10f, cz, w * .30f, d * .40f, .28f, w * .30f, .02f, MGlassLight);
+            }
+        }
+
+        static void CornerCafe(Form a)
+        {
+            const float w = 3.00f, d = 1.90f, cx = 0f, cz = .32f;
+            float h = 1.65f;
+            a.Box(cx, 0, cz, w * .78f, h, d * .82f, 0xe9dcc0);
+            a.Box(cx, .06f, cz - d * .41f - .04f, w * .70f, h * .74f, .06f, MGlassLight);
+            Taper(a, cx, h * .82f, cz - d * .41f - .28f, w * .80f, .56f, -.18f, w * .80f, .56f, 0x2d5e48);
+            a.Box(cx, h * .86f, cz - d * .41f - .05f, w * .60f, h * .14f, .06f, MWood);
+            // Upper loft with timber louvres
+            a.Box(cx + w * .12f, h, cz + d * .05f, w * .48f, 1.15f, d * .62f, MWood);
+            WindowGrid(a, cx + w * .12f, cz + d * .05f, w * .48f, d * .62f, h, 1, 1.15f, 2, 1, MGlassDark, MDarkMetal, winH: .64f);
+            a.Box(cx + w * .12f, h + 1.15f, cz + d * .05f, w * .52f, .07f, d * .66f, MDarkMetal);
+            // Pavement terrace: parasols, tables & potted trees
+            if (!a.simple)
+                for (int i = -1; i <= 1; i++)
+                {
+                    float x = cx + i * w * .30f, z = cz - d * .5f - .52f;
+                    a.Box(x, 0, z, .05f, 1.30f, .05f, MDarkMetal);
+                    a.Round(x, 1.28f, z, .34f, .34f, .16f, .05f, i == 0 ? MAwnRed : MParasol, 8);
+                    a.Round(x, 0, z, .17f, .17f, .40f, 1f, MWood, 6);
+                }
+            a.Round(cx + w * .46f, 0, cz - d * .2f, .14f, .14f, .24f, 1f, MConcrete, 6);
+            a.Round(cx + w * .46f, .24f, cz - d * .2f, .24f, .24f, .44f, .15f, 0x4e8a3e, 6);
+        }
+
+        // ---------------------------------------------------------------- offices
+
+        static void GlassOfficeTower(Form a, int floors, uint glass)
+        {
+            const float w = 2.30f, d = 1.92f, cx = -.10f, cz = .22f, fh = 1.25f;
+            float podiumH = 1.50f, h = floors * fh;
+            a.Box(cx, 0, cz, w + .5f, podiumH, d + .2f, MConcrete);
+            a.Box(cx, .06f, cz - d * .5f - .12f, w + .4f, podiumH - .16f, .05f, MGlassLight);
+            // Curtain-wall shaft: solid glass with steel mullion lines
+            a.Box(cx, podiumH, cz, w, h, d, glass);
+            GlowBands(cx, cz, w, d, podiumH, floors, fh, 5, 4);
+            if (glowSink != null) glowSink.Box(cx, .12f, cz - d * .5f - .17f, w + .3f, podiumH - .3f, .02f, 0xfff0cc);
+            if (!a.simple)
+            {
+                for (int i = 0; i <= 5; i++)
+                {
+                    float x = cx - w * .5f + w * i / 5f;
+                    a.Box(x, podiumH, cz - d * .5f - .02f, .04f, h, .04f, MSteel);
+                    a.Box(x, podiumH, cz + d * .5f + .02f, .04f, h, .04f, MSteel);
+                }
+                for (int i = 0; i <= 4; i++)
+                {
+                    float z = cz - d * .5f + d * i / 4f;
+                    a.Box(cx - w * .5f - .02f, podiumH, z, .04f, h, .04f, MSteel);
+                    a.Box(cx + w * .5f + .02f, podiumH, z, .04f, h, .04f, MSteel);
+                }
+                for (int f = 1; f < floors; f++)
+                    a.Box(cx, podiumH + f * fh, cz, w + .05f, .045f, d + .05f, MDarkMetal);
+            }
+            else FloorBands(a, cx, cz, w, d, podiumH, floors, fh, MDarkMetal);
+            // Stepped crown with sky-garden setback & helipad ring
+            float top = podiumH + h;
+            a.Box(cx, top, cz, w * .80f, .60f, d * .80f, MGlassLight);
+            a.Box(cx, top + .60f, cz, w * .86f, .08f, d * .86f, MSteel);
+            if (!a.simple)
+            {
+                a.Round(cx, top + .68f, cz, w * .30f, w * .30f, .03f, 1f, MSignYellow, 12);
+                a.Round(cx, top + .70f, cz, w * .25f, w * .25f, .03f, 1f, MDarkMetal, 12);
+            }
+        }
+
+        static void BrickLoft(Form a)
+        {
+            const float w = 2.70f, d = 1.94f, cx = -.20f, cz = .23f, fh = 1.30f;
+            const int floors = 3;
+            float h = floors * fh;
+            a.Box(cx, 0, cz, w, h, d, MBrick);
+            WindowGrid(a, cx, cz, w, d, 0f, floors, fh, 4, 3, MGlassDark, MDarkMetal, winH: .66f);
+            if (!a.simple)
+                for (int f = 0; f < floors; f++)
+                    a.Box(cx, f * fh + fh * .86f, cz - d * .5f - .04f, w + .02f, .06f, .08f, MBrickDark);
+            // Restored factory chimney & black steel fire stair on the side
+            a.Round(cx + w * .38f, h, cz + d * .30f, .20f, .20f, 1.40f, .80f, MBrickDark, 8);
+            a.Box(cx - w * .5f - .18f, 0, cz, .30f, h, .70f, MDarkMetal);
+            // Sawtooth north-light roof
+            for (int i = 0; i < 3; i++)
+            {
+                float l = cx - w * .5f + i * w / 3f, r = l + w / 3f;
+                Vector3 lf = P(l, h, cz - d * .5f), rf = P(r, h + .45f, cz - d * .5f), rear = Vector3.forward * d;
+                a.Quad(lf, rf, rf + rear, lf + rear, Vector3.up, MRoofDark);
+                a.Quad(rf, rf + rear, P(r, h, cz + d * .5f), P(r, h, cz - d * .5f), Vector3.right, MGlassLight);
+            }
+            a.Box(cx, .06f, cz - d * .5f - .05f, .80f, 1.20f, .05f, MGlassLight);
+        }
+
+        static void CbdSpire(Form a)
+        {
+            const float w = 2.40f, d = 2.00f, cx = -.10f, cz = .22f, fh = 1.25f;
+            float podiumH = 1.60f;
+            a.Box(cx, 0, cz, w + .6f, podiumH, d + .3f, MConcrete);
+            a.Box(cx, .06f, cz - d * .5f - .16f, w + .5f, podiumH - .16f, .05f, MGlassLight);
+            // Three tapering glass tiers
+            float y = podiumH;
+            int[] floorsPerTier = { 5, 3, 2 };
+            float[] scale = { 1f, .80f, .60f };
+            for (int t = 0; t < 3; t++)
+            {
+                float tw = w * scale[t], td = d * scale[t], th = floorsPerTier[t] * fh;
+                a.Box(cx, y, cz, tw, th, td, t == 1 ? MGlassDark : MGlass);
+                GlowBands(cx, cz, tw, td, y, floorsPerTier[t], fh, 4, 3);
+                if (!a.simple)
+                {
+                    for (int i = 0; i <= 4; i++)
+                    {
+                        float x = cx - tw * .5f + tw * i / 4f;
+                        a.Box(x, y, cz - td * .5f - .02f, .04f, th, .04f, MSteel);
+                    }
+                    for (int f = 1; f < floorsPerTier[t]; f++)
+                        a.Box(cx, y + f * fh, cz, tw + .05f, .045f, td + .05f, MDarkMetal);
+                }
+                y += th;
+                a.Box(cx, y, cz, tw + .10f, .10f, td + .10f, MSteel);
+                y += .10f;
+            }
+            // Iconic antenna spire with beacon
+            a.Round(cx, y, cz, .16f, .16f, .40f, .6f, MSteel, 8);
+            a.Round(cx, y + .40f, cz, .05f, .05f, 1.70f, .25f, MWhite, 6);
+            a.Box(cx, y + 2.05f, cz, .10f, .10f, .10f, MSignRed);
+        }
+
+        // ---------------------------------------------------------------- services
+
+        static void Supermarket(Form a, uint brand = MAwnGreen)
+        {
+            const float w = 3.40f, d = 2.08f, cx = 0f, cz = .16f;
+            float h = 2.25f;
+            a.Box(cx, 0, cz, w, h, d, 0xd9d6cf);
+            a.Box(cx, .06f, cz - d * .5f - .04f, w * .62f, 1.40f, .06f, MGlassLight);
+            a.Box(cx, 1.52f, cz - d * .5f - .35f, w * .72f, .07f, .70f, MDarkMetal); // entrance canopy
+            a.Box(cx, h - .52f, cz - d * .5f - .05f, w * .82f, .40f, .06f, brand);
+            if (!a.simple)
+            {
+                a.Box(cx, h - .44f, cz - d * .5f - .09f, w * .40f, .22f, .02f, MWhite);
+                // Shopping trolley bay
+                a.Box(cx + w * .42f, 0, cz - d * .5f - .45f, .40f, .38f, .26f, MSteel);
+                a.Box(cx + w * .42f, .38f, cz - d * .5f - .45f, .46f, .05f, .30f, brand);
+            }
+            a.Box(cx, h, cz, w + .06f, .08f, d + .06f, MRoof);
+            if (!a.simple)
+                for (int i = -1; i <= 1; i++) a.Box(cx + i * w * .30f, h + .08f, cz + d * .2f, .40f, .26f, .40f, MSteel);
+        }
+
+        static void ParkingGarage(Form a)
+        {
+            const float w = 3.30f, d = 2.06f, cx = 0f, cz = .17f, fh = 1.05f;
+            const int decks = 3;
+            for (int f = 0; f <= decks; f++)
+                a.Box(cx, f * fh, cz, w, .14f, d, MConcrete);
+            for (int ix = -1; ix <= 1; ix++)
+                for (int iz = -1; iz <= 1; iz += 2)
+                    a.Box(cx + ix * w * .45f, 0, cz + iz * d * .42f, .16f, decks * fh, .16f, MConcrete);
+            // Spandrel rails & painted ramp core
+            for (int f = 1; f <= decks; f++)
+            {
+                a.Box(cx, f * fh - .50f, cz - d * .5f, w, .36f, .05f, 0xb7b2a6);
+                a.Box(cx, f * fh - .50f, cz + d * .5f, w, .36f, .05f, 0xb7b2a6);
+            }
+            a.Box(cx - w * .5f + .30f, 0, cz, .56f, decks * fh + .5f, d * .38f, MAwnBlue);
+            a.Box(cx - w * .5f + .30f, decks * fh + .1f, cz - d * .19f - .03f, .40f, .30f, .02f, MWhite);
+            // Parked cars visible on the decks
+            if (!a.simple)
+                for (int f = 0; f < decks; f++)
+                    for (int i = 0; i < 3; i++)
+                    {
+                        uint c = (uint)((f + i) % 4) switch { 0 => 0xb32f2f, 1 => 0xe7e7e7, 2 => 0x2f4f8f, _ => 0x353535 };
+                        a.Box(cx - w * .10f + i * w * .26f, f * fh + .14f, cz - d * .2f, .46f, .24f, .24f, c);
+                    }
+        }
+
+        static void LogisticsDepot(Form a)
+        {
+            const float w = 3.40f, d = 2.08f, cx = 0f, cz = .16f;
+            float h = 2.05f;
+            a.Box(cx, 0, cz, w, h, d, 0xc7ccd0);
+            for (int i = -2; i <= 2; i++)
+                a.Box(cx + i * w * .2f, 0, cz - d * .5f - .03f, w * .16f, 1.40f, .05f, i == 0 ? MSignYellow : 0x8d969c); // roller doors
+            // Corrugated barrel roof
+            int ribs = a.simple ? 4 : 9;
+            for (int i = 0; i < ribs; i++)
+            {
+                float t0 = i / (float)ribs * Mathf.PI, t1 = (i + 1) / (float)ribs * Mathf.PI;
+                Vector3 p0 = P(cx - Mathf.Cos(t0) * w * .5f, h + Mathf.Sin(t0) * .55f, cz - d * .5f);
+                Vector3 p1 = P(cx - Mathf.Cos(t1) * w * .5f, h + Mathf.Sin(t1) * .55f, cz - d * .5f);
+                a.Quad(p0, p1, p1 + Vector3.forward * d, p0 + Vector3.forward * d, Vector3.up, (i & 1) == 0 ? MSteel : 0x8a9399);
+            }
+            a.Box(cx, h - .30f, cz - d * .5f - .06f, w * .50f, .26f, .04f, MSignBlue);
+            if (!a.simple)
+            {
+                // Delivery van parked at the loading dock
+                a.Box(cx + w * .2f, 0, cz - d * .5f - .55f, .90f, .52f, .42f, MWhite);
+                a.Box(cx + w * .2f - .52f, 0, cz - d * .5f - .55f, .26f, .40f, .40f, MSignBlue);
+            }
+        }
+
+        // ---------------------------------------------------------------- vehicles & stations
+
+        internal enum ModernVehicle
+        {
+            Sedan = 0,
+            Bus = 1,
+            MetroCar = 2,
+            TrainLocomotive = 3,
+            TrainCarriage = 4,
+            Taxi = 5,
+            SedanWhite = 6,
+            SedanSilver = 7,
+            SedanNavy = 8
+        }
+
+        /// <summary>Shared vehicle prototype mesh (front faces +Z, ground at y = 0, length along Z).</summary>
+        internal static Mesh ModernVehicleMesh(ModernVehicle kind)
+        {
+            int i = (int)kind;
+            if (modernVehicles[i]) return modernVehicles[i];
+            var a = new Form(false);
+            switch (kind)
+            {
+                case ModernVehicle.Sedan: Sedan(a, 0xb5312c); break;
+                case ModernVehicle.Taxi: Sedan(a, 0xf0c02c); break;
+                case ModernVehicle.SedanWhite: Sedan(a, 0xeaecef); break;
+                case ModernVehicle.SedanSilver: Sedan(a, 0x9aa3ad); break;
+                case ModernVehicle.SedanNavy: Sedan(a, 0x2c4a78); break;
+                case ModernVehicle.Bus: CityBus(a); break;
+                case ModernVehicle.MetroCar: MetroCar(a); break;
+                case ModernVehicle.TrainLocomotive: Locomotive(a); break;
+                case ModernVehicle.TrainCarriage: Carriage(a); break;
+            }
+            return modernVehicles[i] = a.Finish("Modern vehicle " + kind);
+        }
+
+        internal static GameObject ModernVehicleObject(Transform parent, ModernVehicle kind) =>
+            Instance(parent, "Vehicle " + kind, ModernVehicleMesh(kind));
+
+        /// <summary>
+        /// Modern intercity railway station (platform edge faces -Z at z = -1.25m, tracks run parallel to X).
+        /// Features a raised concrete platform with yellow safety line, cantilevered glass-and-steel canopy,
+        /// glazed passenger concourse hall, skylight ridge and station signboard.
+        /// </summary>
+        internal static Mesh TrainStationMesh()
+        {
+            if (trainStationMesh) return trainStationMesh;
+            var a = new Form(false);
+            const float platW = 5.60f, platD = 1.40f;
+            // Raised concrete platform (front edge at z = -1.25m) + bright yellow safety strip along track side
+            a.Box(0f, 0f, -.55f, platW, .32f, platD, MConcrete);
+            a.Box(0f, .32f, -1.16f, platW, .03f, .16f, MSignYellow);
+            a.Box(0f, .32f, -.55f, platW * .96f, .02f, platD * .74f, MTile);
+            // Cantilevered steel-and-glass canopy sheltering passengers along the track
+            for (int i = -2; i <= 2; i++)
+            {
+                float x = i * (platW * .20f);
+                a.Box(x, .32f, -.20f, .12f, 1.38f, .12f, MDarkMetal);
+                a.Box(x, 1.66f, -.66f, .10f, .08f, 1.12f, MSteel);
+            }
+            a.Box(0f, 1.72f, -.66f, platW + .16f, .07f, 1.24f, MGlassLight);
+            a.Box(0f, 1.74f, -1.26f, platW + .20f, .11f, .08f, MSignBlue); // track-side fascia trim
+            // Waiting benches & departure board on the platform
+            for (int s = -1; s <= 1; s += 2)
+                a.Box(s * 1.45f, .32f, -.52f, .72f, .24f, .24f, MWood);
+            a.Box(0f, 1.38f, -.60f, .86f, .22f, .06f, MDarkMetal);
+            // Main glazed station hall behind the platform (z = 0.15 .. 1.95)
+            const float hallW = 3.60f, hallD = 1.75f, hallH = 2.05f, hallZ = 1.02f;
+            a.Box(0f, 0f, hallZ, hallW + .16f, .32f, hallD + .16f, MConcrete);
+            a.Box(0f, .32f, hallZ, hallW, hallH, hallD, MTile);
+            a.Box(0f, .40f, hallZ - hallD * .5f - .03f, hallW * .82f, hallH * .76f, .06f, MGlassLight); // platform-side curtain wall
+            a.Box(0f, .40f, hallZ + hallD * .5f + .03f, hallW * .78f, hallH * .74f, .06f, MGlass);      // street-side curtain wall
+            for (int i = -2; i <= 2; i++)
+            {
+                float x = i * (hallW * .20f);
+                a.Box(x, .32f, hallZ - hallD * .5f - .06f, .07f, hallH * .82f, .05f, MDarkMetal);
+                a.Box(x, .32f, hallZ + hallD * .5f + .06f, .07f, hallH * .82f, .05f, MDarkMetal);
+            }
+            // Sweeping modern station roof + glazed skylight vault + blue signage header
+            a.Box(0f, .32f + hallH, hallZ, hallW + .44f, .14f, hallD + .42f, MSteel);
+            Taper(a, 0f, .46f + hallH, hallZ, hallW * .76f, hallD * .52f, .42f, hallW * .70f, .06f, MGlassLight);
+            a.Box(0f, .46f + hallH, hallZ - hallD * .5f - .16f, hallW * .56f, .34f, .08f, MSignBlue);
+            a.Box(0f, .54f + hallH, hallZ - hallD * .5f - .21f, hallW * .38f, .14f, .03f, MWhite);
+            a.Box(0f, .46f + hallH, hallZ + hallD * .5f + .16f, hallW * .56f, .34f, .08f, MSignBlue);
+            a.Box(0f, .54f + hallH, hallZ + hallD * .5f + .21f, hallW * .38f, .14f, .03f, MWhite);
+            // Street-side drop-off portico
+            a.Box(0f, 1.38f, hallZ + hallD * .5f + .44f, hallW * .48f, .09f, .86f, MDarkMetal);
+            return trainStationMesh = a.Finish("Modern train station");
+        }
+
+        internal static GameObject TrainStationObject(Transform parent, string label) =>
+            Instance(parent, string.IsNullOrEmpty(label) ? "火车站" : label, TrainStationMesh());
+
+        static void Wheels(Form a, float halfTrack, float[] zs, float r)
+        {
+            foreach (float z in zs)
+                for (int s = -1; s <= 1; s += 2)
+                    a.Box(s * halfTrack, 0, z, .07f, r * 2f, r * 2f, 0x1f1f20);
+        }
+
+        static void Sedan(Form a, uint paint)
+        {
+            a.Box(0, .10f, 0, .46f, .22f, 1.02f, paint);
+            Taper(a, 0, .32f, -.02f, .42f, .58f, .18f, .36f, .38f, paint);
+            a.Box(0, .34f, -.02f, .43f, .13f, .50f, MGlassDark);
+            a.Box(0, .14f, .52f, .40f, .06f, .02f, MWhite);   // headlights
+            a.Box(0, .14f, -.52f, .40f, .06f, .02f, MSignRed); // tail lights
+            Wheels(a, .21f, new[] { .32f, -.32f }, .10f);
+        }
+
+        static void CityBus(Form a)
+        {
+            a.Box(0, .12f, 0, .56f, .74f, 2.30f, 0x2a8a62);
+            a.Box(0, .36f, 0, .58f, .30f, 2.10f, MGlassDark);
+            a.Box(0, .80f, 0, .54f, .08f, 2.20f, MWhite);
+            a.Box(0, .40f, 1.16f, .50f, .36f, .02f, MGlassLight);
+            a.Box(0, .74f, 1.16f, .40f, .08f, .02f, MSignYellow); // route display
+            Wheels(a, .25f, new[] { .78f, -.70f }, .12f);
+        }
+
+        static void MetroCar(Form a)
+        {
+            a.Box(0, .16f, 0, .62f, .74f, 2.60f, 0xe9ecef);
+            a.Box(0, .42f, 0, .64f, .28f, 2.40f, MGlassDark);
+            a.Box(0, .24f, 0, .64f, .08f, 2.56f, 0xd8342c); // livery stripe
+            Taper(a, 0, .16f, 1.36f, .62f, .16f, .74f, .62f, .02f, 0xe9ecef);
+            a.Box(0, .48f, 1.40f, .54f, .30f, .03f, MGlassDark);
+            a.Box(0, .90f, 0, .40f, .04f, 2.20f, MSteel); // roof equipment
+            for (int s = -1; s <= 1; s += 2) a.Box(0, 0, s * .9f, .54f, .18f, .50f, MDarkMetal); // bogies
+        }
+
+        static void Locomotive(Form a)
+        {
+            a.Box(0, .20f, -.10f, .70f, .82f, 2.40f, 0xf3f3f1);
+            a.Box(0, .30f, -.10f, .72f, .12f, 2.38f, 0x1f5aa6);
+            // Aerodynamic high-speed nose
+            Taper(a, 0, .20f, 1.40f, .70f, .40f, .82f, .40f, .04f, 0xf3f3f1);
+            Taper(a, 0, .68f, 1.32f, .60f, .32f, .30f, .30f, .02f, MGlassDark);
+            a.Box(0, .58f, -.10f, .72f, .20f, 2.10f, MGlassDark);
+            a.Box(0, 1.02f, -.30f, .06f, .26f, .06f, MDarkMetal); // pantograph
+            a.Beam(P(0, 1.28f, -.30f), P(0, 1.28f, .20f), .30f, .03f, MDarkMetal);
+            for (int s = -1; s <= 1; s += 2) a.Box(0, 0, s * .85f - .1f, .60f, .22f, .55f, MDarkMetal);
+        }
+
+        static void Carriage(Form a)
+        {
+            a.Box(0, .20f, 0, .70f, .80f, 2.60f, 0xf3f3f1);
+            a.Box(0, .30f, 0, .72f, .12f, 2.58f, 0x1f5aa6);
+            a.Box(0, .56f, 0, .72f, .22f, 2.40f, MGlassDark);
+            a.Box(0, 1.00f, 0, .56f, .04f, 2.40f, MSteel);
+            for (int s = -1; s <= 1; s += 2) a.Box(0, 0, s * .95f, .60f, .22f, .55f, MDarkMetal);
+        }
+    }
+}

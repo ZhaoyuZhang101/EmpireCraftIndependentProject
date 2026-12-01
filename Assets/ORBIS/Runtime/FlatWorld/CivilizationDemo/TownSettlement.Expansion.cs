@@ -521,7 +521,7 @@ namespace Orbis.Flat
                     bool middleWallReady = middleDryLotCount > 0
                         ? middleDone >= Math.Max(1, Mathf.CeilToInt(middleDryLotCount * MiddleWallSprawlRatio))
                         : middleRing.DryFraction >= 0.5f;
-                    if (!middleRing.Started && middleWallReady)
+                    if (!middleRing.Started && middleWallReady && !WallsAreCeremonial)
                     {
                         middleRing.Started = true;
                         layoutChanged = true;
@@ -555,7 +555,7 @@ namespace Orbis.Flat
                     bool outerWallReady = outerDryLotCount > 0
                         ? outerDone >= Math.Max(1, Mathf.CeilToInt(outerDryLotCount * OuterWallSprawlRatio))
                         : outerRing.DryFraction >= 0.5f;
-                    if (!outerRing.Started && outerWallReady)
+                    if (!outerRing.Started && outerWallReady && !WallsAreCeremonial)
                     {
                         outerRing.Started = true;
                         layoutChanged = true;
@@ -674,7 +674,7 @@ namespace Orbis.Flat
             if (ExpansionRings.Length == 0) return;
             for (int r = 0; r < ExpansionRings.Length; r++)
             {
-                bool seal = underAttack && !IsWallRingCaptured(ExpansionRings[r].Era);
+                bool seal = underAttack && !WallsAreCeremonial && !IsWallRingCaptured(ExpansionRings[r].Era);
                 byte mask = seal ? (byte)((1 << TownFortifications.Sides) - 1) : (byte)0;
                 if (ExpansionRings[r].ClosedGateMask != mask)
                     ExpansionRings[r].ClosedGateMask = mask;

@@ -21,7 +21,7 @@ namespace Orbis.Flat
             public PlanetLocation Location;
             public Vector3 Radial;
             public Quaternion Yaw;
-            public GameObject Regional, Compact, Detailed, Scaffold;
+            public GameObject Regional, Compact, Detailed, Scaffold, Glow;
             public TownBuildingShadows.Caster BuildingShadow, ScaffoldShadow;
             public float LastProgress = -1f, LastBlend = -1f, LastScale = -1f;
             public int SurfaceRevision = -1;
@@ -67,6 +67,7 @@ namespace Orbis.Flat
         readonly List<TownMapRoad> expansionStreets = new List<TownMapRoad>();
         int builtStreetTier;
         int builtLayoutGeneration = -1;
+        bool builtModern;
         LotNode[] lotNodes;
         LotNode[] reclaimedNodes;
         RingVisual[] ringVisuals;
@@ -76,6 +77,7 @@ namespace Orbis.Flat
 
         internal int ActiveFarmCount => farmsteads?.ActiveFarmCount ?? 0;
         internal int VisibleFarmerCount => farmsteads?.VisibleFarmerCount ?? 0;
+        internal int ModernBodiesDrawn { get; private set; }
 
         internal TownExpansionView(Transform parent, TownSettlement town, TownSite site, WorldData world)
         {
@@ -97,6 +99,7 @@ namespace Orbis.Flat
 
         internal void Refresh(FlatScrollNavigator nav, bool detailed, TownBuildingShadows shadows)
         {
+            ModernBodiesDrawn = 0;
             if (disposed || town.Village || town.UrbanExpansionTier <= 0)
             {
                 if (builtStreetTier > 0) ResetVisuals();
@@ -111,6 +114,13 @@ namespace Orbis.Flat
             {
                 if (root) ResetVisuals();
                 builtLayoutGeneration = town.ExpansionLayoutGeneration;
+            }
+            // Entering (or leaving) the modern metropolis age rebuilds every parcel & street surface.
+            bool modernNow = town.IsModernMetropolis;
+            if (modernNow != builtModern)
+            {
+                if (root) ResetVisuals();
+                builtModern = modernNow;
             }
 
             if (!root)
@@ -166,8 +176,9 @@ namespace Orbis.Flat
                 {
                     var s = all[coreCount + i];
                     var road = new TownMapRoad(root, world, Array.ConvertAll(s.Points, site.Offset),
-                        angle, s.HalfWidth * tilesPerMetre);
+                        angle, s.HalfWidth * tilesPerMetre * (builtModern ? 1.18f : 1f));
                     road.SetDistrict(s.Use);
+                    road.SetSurfaceStyle(builtModern ? TownMapRoad.SurfaceStyle.CityAsphalt : TownMapRoad.SurfaceStyle.Historic);
                     expansionStreets.Add(road);
                 }
                 builtStreetTier = town.UrbanExpansionTier;
@@ -215,64 +226,100 @@ namespace Orbis.Flat
                 Show(node.Root.gameObject, node.Placed);
                 if (!node.Placed) continue;
 
-                float progress = lot.Progress;
-                bool underConstruction = !lot.Completed;
-                float blend = detailed || underConstruction ? 1f : compactBlend;
-
-                if (blend < 1f && !node.Regional)
-                {
-                    node.Regional = TownArchitecture.RegionalRoof(node.Root, lot.Kind, node.Location, site.ArchitectureFamily, lot.HouseVariant);
-                    node.LastBlend = node.LastScale = -1f;
-                    if (!node.Regional) blend = 1f;
-                }
-                if (!detailed && blend > 0f && !node.Compact)
-                {
-                    node.Compact = TownArchitecture.Building(node.Root, lot.Kind, true, site.ArchitectureFamily, lot.HouseVariant);
-                    node.LastBlend = node.LastScale = node.LastProgress = -1f;
-                }
-                if (detailed && !node.Detailed)
-                {
-                    node.Detailed = TownArchitecture.Building(node.Root, lot.Kind, false, site.ArchitectureFamily, lot.HouseVariant);
-                    // Skyline: later-era frontages along the avenues rise an extra storey
-                    if (node.Detailed) node.Detailed.transform.localScale = new Vector3(1f, lot.Storeys, 1f);
-                    node.LastProgress = -1f;
-                }
-                if (detailed && underConstruction && !node.Scaffold)
-                {
-                    node.Scaffold = TownArchitecture.Scaffold(node.Root, lot.Kind);
-                    if (node.Scaffold) node.Scaffold.transform.localScale = new Vector3(1f, lot.Storeys, 1f);
-                }
-
-                Show(node.Regional, !detailed && blend < 1f);
-                Show(node.Compact, !detailed && blend > 0f);
-                Show(node.Detailed, detailed);
-                Show(node.Scaffold, detailed && underConstruction);
-
-                if (node.LastBlend != blend)
-                {
-                    TownArchitecture.SetRegionBlend(node.Regional, blend);
-                    TownArchitecture.SetRegionBlend(node.Compact, blend);
-                    node.LastBlend = blend;
-                }
-                if (node.LastScale != regionalScale)
-                {
-                    var sz = new Vector3(regionalScale, regionalScale * lot.Storeys, regionalScale);
-                    if (node.Regional) node.Regional.transform.localScale = sz;
-                    if (node.Compact) node.Compact.transform.localScale = sz;
-                    node.LastScale = regionalScale;
-                }
-                if (progress != node.LastProgress)
-                {
-                    TownArchitecture.SetBuildProgress(node.Compact, progress, node.Radial);
-                    TownArchitecture.SetBuildProgress(node.Detailed, progress, node.Radial);
-                    node.LastProgress = progress;
-                }
-
-                shadows?.Draw(ref node.BuildingShadow, detailed ? node.Detailed : node.Compact, node.Radial, progress, blend);
-                if (detailed && underConstruction && node.Scaffold)
-                    shadows?.Draw(ref node.ScaffoldShadow, node.Scaffold, node.Radial, 1f, 1f);
+                DrawLotBody(node, lot.Kind, lot.HouseVariant, lot.Storeys, ModernVariantFor(lot.Index, lot.Ring, lot.Kind),
+                    lot.Progress, !lot.Completed, detailed, compactBlend, regionalScale, shadows);
             }
         }
+
+        /// <summary>Deterministic modern-metropolis prototype per lot (fewer towers on the outskirts, CBD spires mid-town).</summary>
+        internal static int ModernVariantFor(int index, int ring, TownBuildingKind kind)
+        {
+            uint h = unchecked((uint)(index + 1) * 2654435761u ^ (uint)(ring + 3) * 40503u);
+            int v = (int)((h >> 13) % TownArchitecture.ModernVariants);
+            if (kind == TownBuildingKind.Cottage && ring >= 2 && v == 2 && (h & 1u) == 0u) v = 3;
+            if (kind == TownBuildingKind.Workshop && ring == 1 && (h & 3u) == 0u) v = 2;
+            if (kind == TownBuildingKind.Workshop && ring >= 2 && v == 2) v = 1;
+            return v;
+        }
+
+        void DrawLotBody(LotNode node, TownBuildingKind kind, int houseVariant, float storeys, int modernVariant,
+            float progress, bool underConstruction, bool detailed, float compactBlend, float regionalScale, TownBuildingShadows shadows)
+        {
+            bool modern = builtModern && !TownArchitecture.IsHeritageKind(kind);
+            if (modern) ModernBodiesDrawn++;
+            float blend = detailed || underConstruction || modern ? 1f : compactBlend;
+
+            if (blend < 1f && !node.Regional)
+            {
+                node.Regional = TownArchitecture.RegionalRoof(node.Root, kind, node.Location, site.ArchitectureFamily, houseVariant);
+                node.LastBlend = node.LastScale = -1f;
+                if (!node.Regional) blend = 1f;
+            }
+            if (!detailed && blend > 0f && !node.Compact)
+            {
+                node.Compact = modern
+                    ? TownArchitecture.ModernBuilding(node.Root, kind, true, modernVariant)
+                    : TownArchitecture.Building(node.Root, kind, true, site.ArchitectureFamily, houseVariant);
+                node.LastBlend = node.LastScale = node.LastProgress = -1f;
+            }
+            if (detailed && !node.Detailed)
+            {
+                node.Detailed = modern
+                    ? TownArchitecture.ModernBuilding(node.Root, kind, false, modernVariant)
+                    : TownArchitecture.Building(node.Root, kind, false, site.ArchitectureFamily, houseVariant);
+                // Skyline: later-era frontages along the avenues rise an extra storey (modern towers carry their own height)
+                if (node.Detailed && !modern) node.Detailed.transform.localScale = new Vector3(1f, storeys, 1f);
+                node.LastProgress = -1f;
+            }
+            if (detailed && underConstruction && !node.Scaffold)
+            {
+                node.Scaffold = TownArchitecture.Scaffold(node.Root, kind);
+                float sy = modern ? Mathf.Max(1f, TownArchitecture.ModernHeight(kind, modernVariant) / 2.2f) : storeys;
+                if (node.Scaffold) node.Scaffold.transform.localScale = new Vector3(1f, sy, 1f);
+            }
+
+            // Modern towers light their windows, shopfronts & signboards after dark
+            bool glowing = modern && detailed && !underConstruction && town.IsNight;
+            if (glowing && !node.Glow) node.Glow = TownArchitecture.ModernGlowObject(node.Root, kind, modernVariant);
+            Show(node.Glow, glowing);
+
+            Show(node.Regional, !detailed && blend < 1f);
+            Show(node.Compact, !detailed && blend > 0f);
+            Show(node.Detailed, detailed);
+            Show(node.Scaffold, detailed && underConstruction);
+
+            if (node.LastBlend != blend)
+            {
+                TownArchitecture.SetRegionBlend(node.Regional, blend);
+                TownArchitecture.SetRegionBlend(node.Compact, blend);
+                node.LastBlend = blend;
+            }
+            if (node.LastScale != regionalScale)
+            {
+                Vector3 sz;
+                if (modern)
+                {
+                    // Keep the skyline proportions readable without ballooning towers when zoomed out.
+                    float rs = Mathf.Min(regionalScale, 1.6f);
+                    sz = new Vector3(rs, 1f + (rs - 1f) * .3f, rs);
+                }
+                else sz = new Vector3(regionalScale, regionalScale * storeys, regionalScale);
+                if (node.Regional) node.Regional.transform.localScale = sz;
+                if (node.Compact) node.Compact.transform.localScale = sz;
+                node.LastScale = regionalScale;
+            }
+            if (progress != node.LastProgress)
+            {
+                TownArchitecture.SetBuildProgress(node.Compact, progress, node.Radial);
+                TownArchitecture.SetBuildProgress(node.Detailed, progress, node.Radial);
+                node.LastProgress = progress;
+            }
+
+            shadows?.Draw(ref node.BuildingShadow, detailed ? node.Detailed : node.Compact, node.Radial, progress, blend);
+            if (detailed && underConstruction && node.Scaffold)
+                shadows?.Draw(ref node.ScaffoldShadow, node.Scaffold, node.Radial, 1f, 1f);
+        }
+
 
         void RefreshReclaimedLots(FlatScrollNavigator nav, bool detailed, TownBuildingShadows shadows)
         {
@@ -318,63 +365,11 @@ namespace Orbis.Flat
                 Show(node.Root.gameObject, node.Placed);
                 if (!node.Placed) continue;
 
-                float progress = lot.Progress;
-                bool underConstruction = !lot.Completed;
-                float blend = detailed || underConstruction ? 1f : compactBlend;
-
-                if (blend < 1f && !node.Regional)
-                {
-                    node.Regional = TownArchitecture.RegionalRoof(node.Root, lot.Kind, node.Location, site.ArchitectureFamily, lot.HouseVariant);
-                    node.LastBlend = node.LastScale = -1f;
-                    if (!node.Regional) blend = 1f;
-                }
-                if (!detailed && blend > 0f && !node.Compact)
-                {
-                    node.Compact = TownArchitecture.Building(node.Root, lot.Kind, true, site.ArchitectureFamily, lot.HouseVariant);
-                    node.LastBlend = node.LastScale = node.LastProgress = -1f;
-                }
-                if (detailed && !node.Detailed)
-                {
-                    node.Detailed = TownArchitecture.Building(node.Root, lot.Kind, false, site.ArchitectureFamily, lot.HouseVariant);
-                    if (node.Detailed) node.Detailed.transform.localScale = new Vector3(1f, lot.Storeys, 1f);
-                    node.LastProgress = -1f;
-                }
-                if (detailed && underConstruction && !node.Scaffold)
-                {
-                    node.Scaffold = TownArchitecture.Scaffold(node.Root, lot.Kind);
-                    if (node.Scaffold) node.Scaffold.transform.localScale = new Vector3(1f, lot.Storeys, 1f);
-                }
-
-                Show(node.Regional, !detailed && blend < 1f);
-                Show(node.Compact, !detailed && blend > 0f);
-                Show(node.Detailed, detailed);
-                Show(node.Scaffold, detailed && underConstruction);
-
-                if (node.LastBlend != blend)
-                {
-                    TownArchitecture.SetRegionBlend(node.Regional, blend);
-                    TownArchitecture.SetRegionBlend(node.Compact, blend);
-                    node.LastBlend = blend;
-                }
-                if (node.LastScale != regionalScale)
-                {
-                    var sz = new Vector3(regionalScale, regionalScale * lot.Storeys, regionalScale);
-                    if (node.Regional) node.Regional.transform.localScale = sz;
-                    if (node.Compact) node.Compact.transform.localScale = sz;
-                    node.LastScale = regionalScale;
-                }
-                if (progress != node.LastProgress)
-                {
-                    TownArchitecture.SetBuildProgress(node.Compact, progress, node.Radial);
-                    TownArchitecture.SetBuildProgress(node.Detailed, progress, node.Radial);
-                    node.LastProgress = progress;
-                }
-
-                shadows?.Draw(ref node.BuildingShadow, detailed ? node.Detailed : node.Compact, node.Radial, progress, blend);
-                if (detailed && underConstruction && node.Scaffold)
-                    shadows?.Draw(ref node.ScaffoldShadow, node.Scaffold, node.Radial, 1f, 1f);
+                DrawLotBody(node, lot.Kind, lot.HouseVariant, lot.Storeys, ModernVariantFor(lot.Index + 97, 10 + lot.WallEra, lot.Kind),
+                    lot.Progress, !lot.Completed, detailed, compactBlend, regionalScale, shadows);
             }
         }
+
 
         void RefreshWallRings(FlatScrollNavigator nav, bool detailed, TownBuildingShadows shadows)
         {

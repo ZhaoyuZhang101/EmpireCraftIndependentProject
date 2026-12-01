@@ -14,6 +14,9 @@ UNITY_INSTANCING_BUFFER_START(HanPeople)
     UNITY_DEFINE_INSTANCED_PROP(float, _HanNightWatch)
 UNITY_INSTANCING_BUFFER_END(HanPeople)
 
+// Bind-pose height (metres above the soles) of the vertex most recently posed by applyPose.
+static float gHanBindHeight;
+
 struct HanVertex
 {
     float4 vertex : POSITION;
@@ -113,6 +116,7 @@ void applyPose(inout HanVertex v, float4 pose)
         }
     }
     float bindHeight = v.vertex.y;
+    gHanBindHeight = bindHeight;
     v.vertex = float4(dot(x, v.vertex), dot(y, v.vertex), dot(z, v.vertex), 1);
     UNITY_BRANCH if (any(impact.zw != 0))
     {

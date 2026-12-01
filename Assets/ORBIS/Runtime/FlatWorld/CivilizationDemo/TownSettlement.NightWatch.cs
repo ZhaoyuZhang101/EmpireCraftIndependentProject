@@ -94,6 +94,13 @@ namespace Orbis.Flat
             if (altitude < NightWatchStart) IsNight = true;
             else if (altitude > NightWatchEnd) IsNight = false;
 
+            // Modern metropolis: the historic walls are heritage only — every gate stays open day & night.
+            if (WallsAreCeremonial)
+            {
+                ReleaseCeremonialGates();
+                return;
+            }
+
             if (IsNight)
             {
                 if (!FortificationsStarted) return;

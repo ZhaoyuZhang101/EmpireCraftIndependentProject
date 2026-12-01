@@ -50,10 +50,46 @@ namespace Orbis.Flat
             int row = GarmentRow(profession, AppearanceIndex);
             look.z = row >= 0 ? row : baseTunic;
             float hat = ProfessionHat(profession, baseHat);
+            // Modern metropolis wardrobe: shirts, hoodies, jackets & trousers (encoded in the tens of look.y), bare-headed.
+            look.y = Mathf.Repeat(look.y, 10f) + modernOutfit * 10f;
+            if (modernOutfit > 0) hat = 0f;
             int code = ageClass + (running ? 4 : 0);
             look.w = hat + code * 10f;
             properties.SetVector(LookId, look);
             body.SetPropertyBlock(properties);
+        }
+
+        private int modernOutfit;
+        internal int ModernOutfit => modernOutfit;
+
+        /// <summary>Switches this resident into contemporary clothing (0 = period costume, 1..8 = modern outfits).</summary>
+        internal void SetModernOutfit(int outfit)
+        {
+            outfit = Mathf.Clamp(outfit, 0, ModernOutfitCount);
+            if (outfit == modernOutfit || properties == null) return;
+            modernOutfit = outfit;
+            ApplyLifeLook();
+        }
+
+        internal const int ModernOutfitCount = 8;
+
+        /// <summary>
+        /// Contemporary wardrobe chosen by trade: office shirts for merchants/scholars/doctors, hi-vis workwear for builders,
+        /// hoodies & bright tees for children, and a mix of jackets/jeans for everyone else.
+        /// </summary>
+        internal static int ModernOutfitFor(TownProfession job, int seed)
+        {
+            uint h = unchecked((uint)(seed + 7) * 2246822519u);
+            int pick = (int)((h >> 11) % 8u);
+            return job switch
+            {
+                TownProfession.Merchant or TownProfession.Scholar or TownProfession.Doctor => (pick & 1) == 0 ? 1 : 5,
+                TownProfession.Mason or TownProfession.Carpenter or TownProfession.Stonecutter or TownProfession.Porter
+                    or TownProfession.Smith or TownProfession.Woodcutter => (pick & 1) == 0 ? 8 : 3,
+                TownProfession.Child => pick % 3 == 0 ? 2 : pick % 3 == 1 ? 4 : 7,
+                TownProfession.Cook or TownProfession.Weaver => (pick & 1) == 0 ? 7 : 1,
+                _ => 1 + pick
+            };
         }
 
         internal static float ProfessionHat(TownProfession job, float fallback) => job switch

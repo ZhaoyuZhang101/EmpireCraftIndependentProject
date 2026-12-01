@@ -17,6 +17,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
         [HideInInspector] _SkyTex("Geographic cloud column", 2D) = "black" {}
         [HideInInspector] _RoadShape("Length and half widths in tiles", Vector) = (1,.019,.019,.019)
         [HideInInspector] _TownDistrict("Parcel surface", Float) = 0
+        [HideInInspector] _RoadStyle("Engineered surface: 0 historic, 1 asphalt, 2 expressway, 3 railway, 4 light rail", Float) = 0
     }
     SubShader
     {
@@ -39,6 +40,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
             #include "../CivilizationDemo/TownWatchLighting.cginc"
             float4 _RoadShape;
             half _TownDistrict;
+            half _RoadStyle;
             struct In
             {
                 float4 vertex : POSITION;
@@ -132,6 +134,86 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                     base = lerp(base,half3(.43,.42,.28),gap);
                     alpha = (1-smoothstep(.88,1+pixel,abs(x)))*(1-smoothstep(1.66,1.81+foot,abs(across)));
                 }
+                // ---- Engineered modern surfaces (asphalt boulevards, expressways, railways, light rail) ----
+                half opaqueRoad = 0;
+                if (_RoadStyle > .5)
+                {
+                    float ax = abs(x);
+                    float aa = max(pixel * 1.4, .01);
+                    float endFade = smoothstep(0, .30, endDistance);
+                    float along2 = ground.y; // along-track distance in half widths
+                    float tar = Noise(ground * 9.0) - .5;
+                    if (_RoadStyle < 1.5)
+                    {
+                        // City boulevard: asphalt carriageway + granite kerbs + paved sidewalks + lane markings
+                        half3 asphalt = half3(.24,.245,.255) * (1 + .10 * tar * detail);
+                        half3 pave = half3(.71,.70,.67);
+                        float2 tile = float2(ax * 6.0, along2 * 3.0);
+                        float2 tj = abs(frac(tile) - .5) / max(fwidth(tile), .02);
+                        pave *= 1 - .18 * (1 - smoothstep(0, 1.2, min(tj.x, tj.y))) * detail;
+                        float sidewalk = smoothstep(.74 - aa, .74 + aa, ax);
+                        base = lerp(asphalt, pave, sidewalk);
+                        float kerb = 1 - smoothstep(.0, aa * 1.5 + .012, abs(ax - .745));
+                        base = lerp(base, half3(.86,.85,.82), kerb * detail);
+                        // Double yellow centre line
+                        float centre = 1 - smoothstep(.012, .012 + aa, abs(ax - .035));
+                        base = lerp(base, half3(.93,.76,.22), centre * detail);
+                        // Dashed white lane dividers
+                        float dash = step(frac(along2 * .22), .5);
+                        float laneLine = (1 - smoothstep(.014, .014 + aa, abs(ax - .40))) * dash;
+                        base = lerp(base, half3(.92,.92,.90), laneLine * detail);
+                        alpha = (1 - smoothstep(.97 - aa, .97 + aa, ax)) * endFade;
+                    }
+                    else if (_RoadStyle < 2.5)
+                    {
+                        // Expressway: dark asphalt, solid shoulder lines, dashed lanes, concrete median barrier, grass verges
+                        half3 asphalt = half3(.20,.205,.215) * (1 + .09 * tar * detail);
+                        half3 verge = half3(.42,.52,.33) * (.9 + .2 * Noise(ground * 3.1));
+                        base = lerp(asphalt, verge, smoothstep(.90 - aa, .90 + aa, ax));
+                        float shoulder = 1 - smoothstep(.012, .012 + aa, abs(ax - .84));
+                        base = lerp(base, half3(.93,.93,.91), shoulder * detail);
+                        float dash = step(frac(along2 * .16), .45);
+                        float lanes = max(1 - smoothstep(.012, .012 + aa, abs(ax - .32)), 1 - smoothstep(.012, .012 + aa, abs(ax - .58))) * dash;
+                        base = lerp(base, half3(.92,.92,.90), lanes * detail);
+                        float median = 1 - smoothstep(.055 - aa, .055 + aa, ax);
+                        base = lerp(base, half3(.66,.66,.63), median);
+                        float medianEdge = 1 - smoothstep(.008, .008 + aa, abs(ax - .07));
+                        base = lerp(base, half3(.93,.78,.20), medianEdge * detail);
+                        alpha = (1 - smoothstep(.985 - aa, .985 + aa, ax)) * endFade;
+                    }
+                    else if (_RoadStyle < 3.5)
+                    {
+                        // Double-track mainline railway: ballast bed, concrete sleepers, steel rails
+                        half3 ballast = half3(.47,.45,.42) * (.86 + .28 * Noise(ground * 22.0));
+                        base = ballast;
+                        float trackX = abs(ax - .48);
+                        float sleeper = step(frac(along2 * 1.9), .36) * (1 - smoothstep(.30 - aa, .30 + aa, trackX));
+                        base = lerp(base, half3(.63,.61,.57), sleeper * detail);
+                        float railCore = 1 - smoothstep(.022, .022 + aa, abs(trackX - .19));
+                        float railShade = 1 - smoothstep(.04, .04 + aa, abs(trackX - .19));
+                        base = lerp(base, half3(.28,.24,.21), railShade * .8);
+                        base = lerp(base, half3(.80,.82,.86), railCore);
+                        float edge = smoothstep(.92 - aa, .92 + aa, ax);
+                        base = lerp(base, half3(.40,.47,.32), edge);
+                        alpha = (1 - smoothstep(.99 - aa, .99 + aa, ax)) * endFade;
+                    }
+                    else
+                    {
+                        // Light-rail / tram: green grass trackbed in a concrete slab with embedded rails
+                        half3 slab = half3(.62,.62,.60) * (.94 + .1 * tar);
+                        half3 grass = half3(.36,.53,.30) * (.86 + .26 * Noise(ground * 7.0));
+                        base = lerp(grass, slab, smoothstep(.68 - aa, .68 + aa, ax));
+                        float sleeper = step(frac(along2 * 1.6), .30) * (1 - smoothstep(.55 - aa, .55 + aa, ax));
+                        base = lerp(base, half3(.55,.55,.53), sleeper * detail * .7);
+                        float railCore = 1 - smoothstep(.026, .026 + aa, abs(ax - .32));
+                        base = lerp(base, half3(.30,.27,.25), (1 - smoothstep(.05, .05 + aa, abs(ax - .32))) * .8);
+                        base = lerp(base, half3(.82,.84,.88), railCore);
+                        float kerb = 1 - smoothstep(.012, .012 + aa, abs(ax - .70));
+                        base = lerp(base, half3(.92,.86,.30), kerb * detail);
+                        alpha = (1 - smoothstep(.96 - aa, .96 + aa, ax)) * endFade;
+                    }
+                    opaqueRoad = 1;
+                }
                 // The ORBIS native camera consumes linear scene radiance even in its Gamma project.
                 half3 light = i.illumination;
                 UNITY_BRANCH if (_TownWatchLightA.w > 0)
@@ -143,7 +225,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                     light += TownWatchDiffuse(i.world, normal) * 0.20h;
                 }
                 half3 radiance = GammaToLinearSpace(base) * light;
-                return fixed4(radiance, alpha * lerp(.83h, .89h, i.daylight));
+                return fixed4(radiance, alpha * lerp(lerp(.83h, .89h, i.daylight), .985h, opaqueRoad));
             }
             ENDCG
         }
