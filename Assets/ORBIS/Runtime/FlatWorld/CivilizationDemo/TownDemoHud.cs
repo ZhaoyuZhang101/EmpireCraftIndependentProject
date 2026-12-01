@@ -537,6 +537,13 @@ namespace Orbis.Flat
                 if (reclaimedDone > 0) summary += $"  |  旧垣新筑 {reclaimedDone} 座";
                 int activeFarms = town.ActiveFarmsteadCount;
                 if (activeFarms > 0 && !town.IsModernMetropolis) summary += $"  |  城郊农庄 {activeFarms} 处";
+                if (!town.IsModernMetropolis && town.HasHistoricGreatCityFabric && town.HistoricWardCount > 0)
+                {
+                    string extra = "";
+                    if (town.HistoricCanalBridgeCount > 0) extra += $" · 虹桥 {town.HistoricCanalBridgeCount}";
+                    if (town.HistoricHarborQuayCount > 0) extra += $" · 港埠 {town.HistoricHarborQuayCount}";
+                    summary += $"  |  {town.HistoricCityStyleLabel}（外郭坊区 {town.HistoricWardCount} · 地标 {town.HistoricLandmarkCount}{extra}）";
+                }
                 if (town.IsModernMetropolis && view != null)
                 {
                     string zones = town.ModernCbdBlocks > 0 || town.ModernIndustrialBlocks > 0 || town.ModernSuburbanFringeBlocks > 0

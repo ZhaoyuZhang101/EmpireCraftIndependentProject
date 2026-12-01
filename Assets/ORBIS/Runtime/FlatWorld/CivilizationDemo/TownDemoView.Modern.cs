@@ -12,9 +12,15 @@ namespace Orbis.Flat
         bool builtModern;
         HanTownVillager[] modernDressedActors;
         TownModernTransitView transit;
+        TownHistoricMetropolisView historicCity;
 
         internal bool IsModernPresentation => builtModern;
         internal int ModernSprawlCount => transit?.SprawlBuildingCount ?? 0;
+        internal int HistoricBlockCount => historicCity?.BlockCount ?? 0;
+        internal int HistoricWallSegmentCount => historicCity?.WallSegmentCount ?? 0;
+        internal int HistoricCanalSegmentCount => historicCity?.CanalSegmentCount ?? 0;
+        internal int CountHistoricCityOverlaps() => historicCity?.CountOverlaps() ?? 0;
+        internal int CountHistoricBlocksOfKind(HistoricBlockKind kind) => historicCity?.CountBlocksOfKind(kind) ?? 0;
         internal int ModernParcelCount => (expansion?.ModernBodiesDrawn ?? 0) + modernCoreParcels + ModernSprawlCount;
         int modernCoreParcels;
         internal int ModernVehicleCount => transit?.ActiveVehicleCount ?? 0;
@@ -108,13 +114,30 @@ namespace Orbis.Flat
 
         void RefreshModernTransit(FlatScrollNavigator nav, bool detailed, bool running, TownBuildingShadows shadows, float dt)
         {
-            if (!builtModern)
+            if (builtModern)
             {
-                if (transit != null) { transit.Dispose(); transit = null; }
+                if (historicCity != null) { historicCity.Dispose(); historicCity = null; }
+                transit ??= new TownModernTransitView(Root, Town, Site, venueWorld);
+                transit.Refresh(nav, detailed, running, shadows, dt);
                 return;
             }
-            transit ??= new TownModernTransitView(Root, Town, Site, venueWorld);
-            transit.Refresh(nav, detailed, running, shadows, dt);
+            if (transit != null) { transit.Dispose(); transit = null; }
+
+            if (Town.HasHistoricGreatCityFabric)
+            {
+                historicCity ??= new TownHistoricMetropolisView(Root, Town, Site, venueWorld);
+                historicCity.Refresh(nav, detailed, shadows);
+            }
+            else if (historicCity != null)
+            {
+                historicCity.Dispose();
+                historicCity = null;
+            }
+        }
+
+        void RebindHistoricCity(TownSite next)
+        {
+            historicCity?.Rebind(next);
         }
 
         static void DestroyModel(ref GameObject model)
@@ -129,6 +152,8 @@ namespace Orbis.Flat
         {
             transit?.Dispose();
             transit = null;
+            historicCity?.Dispose();
+            historicCity = null;
         }
     }
 }

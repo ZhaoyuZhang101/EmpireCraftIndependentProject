@@ -36,7 +36,9 @@ namespace Orbis.Flat
         FarmNode[] nodes;
         readonly List<TownMapRoad> ringLanes = new List<TownMapRoad>();
         int builtLayoutGeneration = -1;
+        int builtFarmShiftRev = -1;
         bool builtModern;
+        bool builtHistoricSuppressedLanes;
         Matrix4x4 lastFrame;
         FlatScrollNavigator lastChart;
         bool disposed;
@@ -69,11 +71,15 @@ namespace Orbis.Flat
             if (farms.Length == 0 || town.UrbanExpansionTier <= 0) { Hide(); return; }
 
             bool modernNow = town.IsModernMetropolis;
-            if (builtLayoutGeneration != town.ExpansionLayoutGeneration || builtModern != modernNow)
+            bool suppressLanes = town.HasHistoricGreatCityFabric && town.HistoricWardCount > 0;
+            if (builtLayoutGeneration != town.ExpansionLayoutGeneration || builtModern != modernNow
+                || builtFarmShiftRev != town.HistoricFarmShiftRevision || builtHistoricSuppressedLanes != suppressLanes)
             {
                 ResetVisuals();
                 builtLayoutGeneration = town.ExpansionLayoutGeneration;
                 builtModern = modernNow;
+                builtFarmShiftRev = town.HistoricFarmShiftRevision;
+                builtHistoricSuppressedLanes = suppressLanes;
             }
             if (!root) root = TownDemoView.Child(parent, "城郊农庄");
             if (nodes == null || nodes.Length != farms.Length) { ClearNodes(); nodes = new FarmNode[farms.Length]; }
@@ -185,8 +191,8 @@ namespace Orbis.Flat
                 }
             }
 
-            // Dry-land ring lane arcs appear with the first farmstead
-            if (ActiveFarmCount > 0 && ringLanes.Count == 0 && town.FarmRingLanes != null)
+            // Dry-land ring lane arcs appear with the first farmstead (suppressed inside a grand historic outer city)
+            if (!suppressLanes && ActiveFarmCount > 0 && ringLanes.Count == 0 && town.FarmRingLanes != null)
             {
                 for (int q = 0; q < town.FarmRingLanes.Length; q++)
                 {

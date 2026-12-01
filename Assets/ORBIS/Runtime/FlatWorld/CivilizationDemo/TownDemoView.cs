@@ -103,6 +103,7 @@ namespace Orbis.Flat
             fortifications.Rebind(next);
             expansion.Rebind(next);
             nightLife.Rebind(next);
+            RebindHistoricCity(next);
             return true;
         }
 

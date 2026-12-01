@@ -400,7 +400,10 @@ namespace Orbis.Flat
                 wbEmblemBanner.style.backgroundColor = new Color(0.20f, 0.46f, 0.68f, 1f);
             }
             wbEmblemGlyph.text = !string.IsNullOrEmpty(site.Name) ? site.Name.Substring(0, 1) : "城";
-            wbEmblemTag.text = town.IsModernMetropolis ? "现代都市" : town.HasRailway ? "工业时代" : site.Village ? "乡村聚落" : "古典城邑";
+            wbEmblemTag.text = town.IsModernMetropolis ? "现代都市"
+                : town.HasRailway ? "工业时代"
+                : site.Village ? "乡村聚落"
+                : (town.HasHistoricGreatCityFabric && town.HistoricWardCount > 0 ? TownSettlement.HistoricArchetypeName(town.HistoricArchetype) : "古典城邑");
 
             // Hero 6-Stat Block
             int pop = site.Population;
@@ -408,7 +411,7 @@ namespace Orbis.Flat
                 + (!town.Village && town.UrbanExpansionTier >= 1 ? town.CountCompletedExpansionLots(1) : 0)
                 + (!town.Village && town.UrbanExpansionTier >= 2 ? town.CountCompletedExpansionLots(2) : 0)
                 + town.CountCompletedReclaimedLots()
-                + (town.IsModernMetropolis ? town.ModernSprawlBuildingCount : 0);
+                + (town.IsModernMetropolis ? town.ModernSprawlBuildingCount : town.HistoricWardCount);
             int subCount = 0, outMig = 0;
             if (!town.Village && site.City != null)
             {
@@ -454,6 +457,7 @@ namespace Orbis.Flat
             // Rebuild trait ribbon, categorized trait grid & suburb list only when city telemetry hash changes
             int hash = site.Key ^ (totalBuildings * 17) ^ ((int)town.ModernStage * 131) ^ (town.UrbanExpansionTier * 521)
                 ^ (town.ModernCbdBlocks * 1013) ^ (town.ModernIndustrialBlocks * 2027) ^ (town.ModernSuburbanFringeBlocks * 4099)
+                ^ (town.HistoricWardCount * 5381) ^ ((int)town.HistoricArchetype * 199)
                 ^ (town.AnnexedVillageNames.Count * 8191) ^ (subCount * 16381) ^ (outMig * 31) ^ (town.IsNight ? 104729 : 0)
                 ^ (wbPinnedTooltipKey != null ? wbPinnedTooltipKey.GetHashCode() : 0);
             if (hash == wbLastRefreshHash) return;
@@ -499,6 +503,16 @@ namespace Orbis.Flat
                     Desc = "城市依海岸线或水系自然退让，路网与超级街区只向干地方向延展，避免生硬填海断崖。",
                     Foot = "自动适配临海、沿河、岛屿与内陆平原地貌。",
                     BgColor = new Color(0.20f, 0.48f, 0.62f), Active = town.TerrainArchetype == TownTerrainArchetype.Coastal || town.TerrainArchetype == TownTerrainArchetype.Island
+                },
+                new CityTraitSpec
+                {
+                    Code = "古都", ShortSub = town.HasHistoricGreatCityFabric && town.HistoricWardCount > 0 ? TownSettlement.HistoricArchetypeName(town.HistoricArchetype) : "古典大城",
+                    Title = !string.IsNullOrEmpty(town.HistoricCityStyleLabel) ? $"古代大城 · {town.HistoricCityStyleLabel}" : "古代/中世纪历史大城形态",
+                    CategoryTag = "历史规划 · 因地制宜",
+                    Metrics = $"外郭坊区: {town.HistoricWardCount}  |  地标: {town.HistoricLandmarkCount}  |  虹桥/港埠: {town.HistoricCanalBridgeCount}/{town.HistoricHarborQuayCount}",
+                    Desc = "综合 360° 地形地貌与文明谱系，自主生成唐式棋盘里坊、宋式运河御街、拜占庭梅塞列柱港都、阿拔斯同心圆城或欧陆放射城堡等经典古都格局。",
+                    Foot = "进入现代时代后，外郭坊区自然迭代为现代都市街区，核心古垣保留为文保遗址。",
+                    BgColor = new Color(0.62f, 0.34f, 0.24f), Active = town.HasHistoricGreatCityFabric && town.HistoricWardCount > 0
                 }
             };
 
