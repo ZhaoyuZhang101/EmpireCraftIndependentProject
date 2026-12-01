@@ -40,6 +40,7 @@ namespace Orbis.Flat
             public bool Placed;
             public float Progress = -1f;
             public bool LastGateClosed;
+            public bool HasPier;
             public TownBuildingShadows.Caster BodyShadow, DoorShadow;
         }
 
@@ -58,6 +59,7 @@ namespace Orbis.Flat
         readonly TownSettlement town;
         readonly WorldData world;
         readonly float angle, tilesPerMetre;
+        readonly TownFarmsteadView farmsteads;
         TownSite site;
 
         Transform root, lotsRoot, wallsRoot;
@@ -70,6 +72,9 @@ namespace Orbis.Flat
         FlatScrollNavigator lastChart;
         bool disposed;
 
+        internal int ActiveFarmCount => farmsteads?.ActiveFarmCount ?? 0;
+        internal int VisibleFarmerCount => farmsteads?.VisibleFarmerCount ?? 0;
+
         internal TownExpansionView(Transform parent, TownSettlement town, TownSite site, WorldData world)
         {
             this.parent = parent;
@@ -78,12 +83,14 @@ namespace Orbis.Flat
             this.world = world;
             angle = Mathf.PI * 2f / world.Width;
             tilesPerMetre = site.Scale / angle;
+            farmsteads = new TownFarmsteadView(parent, town, site, world);
         }
 
         internal void Rebind(TownSite next)
         {
             if (site.ArchitectureFamily != next.ArchitectureFamily) ResetVisuals();
             site = next;
+            farmsteads.Rebind(next);
         }
 
         internal void Refresh(FlatScrollNavigator nav, bool detailed, TownBuildingShadows shadows)
@@ -92,6 +99,7 @@ namespace Orbis.Flat
             {
                 if (builtStreetTier > 0) ResetVisuals();
                 else if (root && root.gameObject.activeSelf) root.gameObject.SetActive(false);
+                farmsteads.Refresh(nav, detailed, shadows);
                 return;
             }
             if (builtStreetTier > town.UrbanExpansionTier) ResetVisuals();
@@ -138,6 +146,7 @@ namespace Orbis.Flat
 
             RefreshLots(nav, detailed, shadows);
             RefreshWallRings(nav, detailed, shadows);
+            farmsteads.Refresh(nav, detailed, shadows);
         }
 
         void SyncStreets(FlatScrollNavigator nav)
@@ -304,13 +313,26 @@ namespace Orbis.Flat
                     continue;
                 }
                 var sec = ring.Layout.Sections[i];
+                bool sea = ring.SectionWaterfront(i);
+                bool outerRingCovers = ring.RingIndex == 1 && town.ExpansionRings.Length >= 2 &&
+                    town.ExpansionRings[1].Started && town.ExpansionRings[1].SectionDry(i);
+                bool wantPier = sec.Gate && sea && !outerRingCovers;
                 if (anchor == null)
                 {
                     anchor = rv.Sections[i] = NewAnchor(rv.LocalRoot, sec.Center, sec.Yaw,
-                        sec.Gate ? $"{ring.Era}期{TownFortifications.GateNames[sec.Side]}" : $"{ring.Era}期墙段");
+                        sec.Gate ? $"{ring.Era}期{(sea ? "水门" : TownFortifications.GateNames[sec.Side])}" : $"{ring.Era}期{(sea ? "岸墙" : "墙段")}");
                     var mesh = TownArchitecture.FortExpansionSectionMesh(ring.Layout, site.ArchitectureFamily,
-                        sec.Side, i % TownFortifications.SectionsPerSide, ring.Era, simple: false);
+                        sec.Side, i % TownFortifications.SectionsPerSide, ring.Era, simple: false, seawall: sea, harborPier: wantPier);
                     anchor.Body = TownArchitecture.FortModel(anchor.Root, sec.Gate ? "门楼" : "墙身", mesh);
+                    anchor.HasPier = wantPier;
+                }
+                else if (sec.Gate && anchor.HasPier != wantPier && anchor.Body)
+                {
+                    anchor.Body.GetComponent<MeshFilter>().sharedMesh = TownArchitecture.FortExpansionSectionMesh(
+                        ring.Layout, site.ArchitectureFamily, sec.Side, i % TownFortifications.SectionsPerSide,
+                        ring.Era, simple: false, seawall: sea, harborPier: wantPier);
+                    anchor.HasPier = wantPier;
+                    anchor.BodyShadow.Source = null;
                 }
                 if (!PlaceAnchor(anchor, nav)) continue;
                 if (anchor.Progress != progress)
@@ -366,12 +388,26 @@ namespace Orbis.Flat
                     continue;
                 }
                 var gate = ring.Layout.Sections[TownFortifications.GateSection(side)];
+                uint seaMask = ring.ShoreSectionMask | ring.RiverSectionMask;
+                bool outerRingCovers = ring.RingIndex == 1 && town.ExpansionRings.Length >= 2 &&
+                    town.ExpansionRings[1].Started && town.ExpansionRings[1].SectionDry(TownFortifications.GateSection(side));
+                uint pierMask = outerRingCovers ? 0u : seaMask;
+                bool wantPier = (pierMask & (1u << TownFortifications.GateSection(side))) != 0;
                 if (anchor == null)
                 {
                     anchor = rv.Sides[side] = NewAnchor(rv.RegionalRoot, gate.Center, gate.Yaw,
                         $"{ring.Era}期{TownFortifications.GateNames[side]}垣");
-                    var mesh = TownArchitecture.FortExpansionSideMesh(ring.Layout, site.ArchitectureFamily, side, ring.Era);
+                    var mesh = TownArchitecture.FortExpansionSideMesh(ring.Layout, site.ArchitectureFamily, side, ring.Era,
+                        seaMask, pierMask);
                     anchor.Body = TownArchitecture.FortModel(anchor.Root, "外城垣", mesh);
+                    anchor.HasPier = wantPier;
+                }
+                else if (anchor.HasPier != wantPier && anchor.Body)
+                {
+                    anchor.Body.GetComponent<MeshFilter>().sharedMesh = TownArchitecture.FortExpansionSideMesh(
+                        ring.Layout, site.ArchitectureFamily, side, ring.Era, seaMask, pierMask);
+                    anchor.HasPier = wantPier;
+                    anchor.BodyShadow.Source = null;
                 }
                 if (!PlaceAnchor(anchor, nav)) continue;
                 if (anchor.Progress != progress)
@@ -425,8 +461,9 @@ namespace Orbis.Flat
                 if (anchor == null)
                 {
                     var pos = ring.Layout.Corners[c];
-                    anchor = rv.Corners[c] = NewAnchor(rv.CornerRoot, pos, -c * 90f, $"{ring.Era}期角楼{c + 1}");
-                    var mesh = TownArchitecture.FortCornerBastionMesh(site.ArchitectureFamily, ring.Era, simple: false);
+                    bool seaCorner = ring.SectionWaterfront(secA) || ring.SectionWaterfront(secB);
+                    anchor = rv.Corners[c] = NewAnchor(rv.CornerRoot, pos, -c * 90f, $"{ring.Era}期{(seaCorner ? "海防角楼" : "角楼")}{c + 1}");
+                    var mesh = TownArchitecture.FortCornerBastionMesh(site.ArchitectureFamily, ring.Era, simple: false, seawall: seaCorner);
                     anchor.Body = TownArchitecture.FortModel(anchor.Root, "角楼体", mesh);
                 }
                 if (!PlaceAnchor(anchor, nav)) continue;
@@ -475,6 +512,7 @@ namespace Orbis.Flat
             foreach (var r in expansionStreets) r.Dispose();
             expansionStreets.Clear();
             builtStreetTier = 0;
+            farmsteads?.ResetVisuals();
             if (root)
             {
                 root.gameObject.SetActive(false);
@@ -490,6 +528,7 @@ namespace Orbis.Flat
         {
             if (disposed) return;
             disposed = true;
+            farmsteads?.Dispose();
             ResetVisuals();
         }
     }

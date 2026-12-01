@@ -1,33 +1,68 @@
 using System;
 using System.Collections.Generic;
+using Orbis.Planet;
 using UnityEngine;
 
 namespace Orbis.Flat
 {
+    internal enum UrbanTerrainKind : byte
+    {
+        DryFlat,
+        SteepSlope,
+        River,
+        SeaWater
+    }
+
+    internal enum TownTerrainArchetype : byte
+    {
+        Plains,
+        Coastal,
+        Island,
+        Riverfront,
+        Mountain
+    }
+
     /// <summary>
     /// Terrain-adaptive organic urban growth (因地制宜):
-    ///   - Era 2 / Era 3 wall rings are re-shaped per city from its culture's historical urban form
-    ///     (planned grid / organic medieval burg / radial round city), seeded noise and the real terrain:
-    ///     each polar sample retreats from water, river banks and steep grades toward the older ring.
-    ///   - The 64 zoned parcels keep their authored order (growth waves) but are radially morphed from the
-    ///     canonical square plan into the organic belt between rings, turned to follow the curved frontage.
-    ///   - Radial avenues bend gently between gates; ring boulevards trace the curved belts; Era 3 avenues
-    ///     continue past the outer gates as suburban roads so sprawl reads as natural outward growth.
-    ///   - Parcels near avenues & markets in later eras gain storeys, forming a Cities: Skylines-like skyline.
+    ///   - Surveys all 64 polar rays against real ocean/lake shorelines, river banks and mountain grades
+    ///     (without being bounded by GatheringRadius) and classifies each city as Plains / Coastal / Island /
+    ///     Riverfront / Mountain.
+    ///   - Coastal & Island cities hug the true dry shoreline with continuous battered seawalls (沿岸拍墙)
+    ///     and seaward harbor piers, while compensating asymmetrically inland when open plains exist.
+    ///   - The 64 zoned parcels morph smoothly into the organic belt, avoiding wet pads and narrow seawall
+    ///     promenades, and rise in storeys near radial avenues & markets (Cities: Skylines skyline).
+    ///   - Suburban farmsteads (城郊农庄) fill fertile dry inland/riverbank hinterlands in 1–2 tiers.
     /// </summary>
     internal sealed partial class TownSettlement
     {
         internal int ExpansionLayoutGeneration { get; private set; }
         internal int UrbanForm { get; private set; }
+        internal TownTerrainArchetype TerrainArchetype { get; private set; } = TownTerrainArchetype.Plains;
         int SettlementSeed;
-        // Offline previews/regressions without a TownSite can still pick a culture's urban form.
+        // Offline previews/validations without a TownSite can still specify a culture form or synthetic terrain probe.
         internal string LayoutFamilyOverride;
+        internal Func<Vector2, UrbanTerrainKind> TerrainProbeOverride;
 
-        internal void RebuildOrganicLayoutPreview() => RebuildOrganicExpansion(terrainAware: false);
+        internal void RebuildOrganicLayoutPreview()
+        {
+            if (TerrainProbeOverride != null) EnsureExpansionSurvey(force: true);
+            else RebuildOrganicExpansion(terrainAware: false);
+        }
+
         internal TownStreet[] MiddleRingStreetsPreview => middleRingStreets;
         internal TownStreet[] OuterRingStreetsPreview => outerRingStreets;
 
+        internal string TerrainArchetypeLabel => TerrainArchetype switch
+        {
+            TownTerrainArchetype.Island => "海岛城·环岸筑垣",
+            TownTerrainArchetype.Coastal => "临海港城·沿岸拍墙",
+            TownTerrainArchetype.Riverfront => "滨河城·依水筑堤",
+            TownTerrainArchetype.Mountain => "山城·依山就势",
+            _ => "平原城"
+        };
+
         const int OrganicSamples = 64;
+        const float PerimeterSurveyMaxRadius = 74f;
 
         // Deterministic per-city seed (save/restore and repeated sessions reproduce the same organic plan).
         int OrganicSeed()
@@ -42,6 +77,109 @@ namespace Orbis.Flat
             }
         }
 
+        internal UrbanTerrainKind SampleUrbanTerrain(Vector2 position)
+        {
+            if (TerrainProbeOverride != null) return TerrainProbeOverride(position);
+            if (Site == null || WorkWorld == null || Site.Scale <= 0f) return UrbanTerrainKind.DryFlat;
+
+            var loc = Site.Offset(position);
+            double gx = PlanetCoordinateSystem.MapU(loc) * WorkWorld.Width;
+            double gy = Math.Max(0.0, Math.Min(WorkWorld.Height - 1e-6, PlanetCoordinateSystem.MapV(loc) * WorkWorld.Height));
+            double wrappedGx = gx - Math.Floor(gx / WorkWorld.Width) * WorkWorld.Width;
+            int ix = Math.Max(0, Math.Min(WorkWorld.Width - 1, (int)Math.Floor(wrappedGx)));
+            int iy = Math.Max(0, Math.Min(WorkWorld.Height - 1, (int)Math.Floor(gy)));
+            int tile = WorkWorld.Index(ix, iy);
+
+            var seaPt = new FlatSeaPoint(
+                wrappedGx * 360.0 / WorkWorld.Width - 180.0,
+                Math.Max(-90.0, Math.Min(90.0, gy * 180.0 / WorkWorld.Height - 90.0)));
+            var wk = FlatGeographicSurface.WaterAt(WorkWorld, seaPt);
+            if (wk == WaterKind.DeepOcean || wk == WaterKind.MiddleOcean || wk == WaterKind.ShallowOcean || wk == WaterKind.Lake)
+                return UrbanTerrainKind.SeaWater;
+            if (wk == WaterKind.River)
+                return UrbanTerrainKind.River;
+
+            // Match the exact signed shoreline distance field rendered by the terrain/ocean shader.
+            if (WorkWorld.Facts != null)
+            {
+                float sd = FlatSurfaceSampling.SampleShore(WorkWorld, (float)wrappedGx, (float)gy);
+                if (sd > -0.015f) return UrbanTerrainKind.SeaWater;
+            }
+
+            if (!EmpireCraft.Core.SettlementGround.DryWorkPoint(WorkWorld, tile, wrappedGx, gy))
+                return UrbanTerrainKind.River;
+
+            int centerTile = Site.Tile;
+            if (tile != centerTile && (uint)centerTile < (uint)WorkWorld.Count)
+            {
+                double grade = EmpireCraft.Core.SettlementGround.RoadGrade(WorkWorld, centerTile, tile);
+                int deltaH = Math.Abs(WorkWorld.Elevation[tile] - WorkWorld.Elevation[centerTile]);
+                if (grade > 0.22 || deltaH > 340) return UrbanTerrainKind.SteepSlope;
+            }
+            return UrbanTerrainKind.DryFlat;
+        }
+
+        internal bool IsUrbanDrySegment(Vector2 from, Vector2 to)
+        {
+            if (TerrainProbeOverride == null && (Site == null || WorkWorld == null || Site.Scale <= 0f)) return true;
+            float len = (to - from).magnitude;
+            int steps = Math.Max(1, Mathf.CeilToInt(len / 0.95f));
+            for (int i = 0; i <= steps; i++)
+                if (SampleUrbanTerrain(Vector2.Lerp(from, to, i / (float)steps)) != UrbanTerrainKind.DryFlat)
+                    return false;
+            return true;
+        }
+
+        void SurveyPerimeter(TownFortifications core, out float[] dryLimit, out UrbanTerrainKind[] barrierKind,
+            out int seaRays, out int riverRays, out int slopeRays)
+        {
+            dryLimit = new float[OrganicSamples];
+            barrierKind = new UrbanTerrainKind[OrganicSamples];
+            seaRays = riverRays = slopeRays = 0;
+
+            for (int i = 0; i < OrganicSamples; i++)
+            {
+                float th = i * Mathf.PI * 2f / OrganicSamples;
+                var dir = Dir(th);
+                float r0 = core.RadiusAt(th);
+                float lastDry = r0;
+                var hit = UrbanTerrainKind.DryFlat;
+
+                // Walk outward along each polar bearing until hitting sea, river, steep cliff, or max survey range.
+                for (float r = r0 + 0.45f; r <= PerimeterSurveyMaxRadius; r += 0.45f)
+                {
+                    var kind = SampleUrbanTerrain(dir * r);
+                    if (kind != UrbanTerrainKind.DryFlat)
+                    {
+                        hit = kind;
+                        break;
+                    }
+                    lastDry = r;
+                }
+
+                dryLimit[i] = lastDry;
+                barrierKind[i] = hit;
+                if (lastDry < 46f)
+                {
+                    if (hit == UrbanTerrainKind.SeaWater) seaRays++;
+                    else if (hit == UrbanTerrainKind.River) riverRays++;
+                    else if (hit == UrbanTerrainKind.SteepSlope) slopeRays++;
+                }
+            }
+
+            int openRays = OrganicSamples - seaRays - riverRays - slopeRays;
+            if (seaRays >= 52 && openRays <= 8)
+                TerrainArchetype = TownTerrainArchetype.Island;
+            else if (seaRays >= 8)
+                TerrainArchetype = TownTerrainArchetype.Coastal;
+            else if (riverRays >= 8)
+                TerrainArchetype = TownTerrainArchetype.Riverfront;
+            else if (slopeRays >= 10)
+                TerrainArchetype = TownTerrainArchetype.Mountain;
+            else
+                TerrainArchetype = TownTerrainArchetype.Plains;
+        }
+
         void RebuildOrganicExpansion(bool terrainAware)
         {
             if (Village || ExpansionRings.Length < 2 || ExpansionLots.Length == 0) return;
@@ -49,24 +187,36 @@ namespace Orbis.Flat
             string family = Site?.ArchitectureFamily ?? LayoutFamilyOverride;
             UrbanForm = TownArchitecture.UrbanFormOf(family);
             int seed = OrganicSeed();
-            bool canSurvey = terrainAware && Site != null && WorkWorld != null && Site.Scale > 0f;
+            bool canSurvey = terrainAware && (TerrainProbeOverride != null || (Site != null && WorkWorld != null && Site.Scale > 0f));
 
             var core = TownFortifications.ForRing(0);
-            var ring1 = BuildOrganicRing(1, core, 8.2f, seed, canSurvey);
-            var ring2 = BuildOrganicRing(2, ring1, 9.2f, seed * 31 + 7, canSurvey);
+            float[] dryLimit = null;
+            UrbanTerrainKind[] barrierKind = null;
+            int seaRays = 0, riverRays = 0, slopeRays = 0;
+            if (canSurvey)
+                SurveyPerimeter(core, out dryLimit, out barrierKind, out seaRays, out riverRays, out slopeRays);
+            else
+                TerrainArchetype = TownTerrainArchetype.Plains;
+
+            float blockedFrac = canSurvey ? (seaRays + riverRays + slopeRays) / (float)OrganicSamples : 0f;
+
+            var ring1 = BuildOrganicRing(1, core, 8.2f, seed, canSurvey, dryLimit, barrierKind, blockedFrac);
+            var ring2 = BuildOrganicRing(2, ring1, 9.2f, seed * 31 + 7, canSurvey, dryLimit, barrierKind, blockedFrac);
             ExpansionRings[0].Layout = ring1;
             ExpansionRings[1].Layout = ring2;
 
             MorphExpansionLots(core, ring1, ring2, seed);
-            middleRingStreets = BuildOrganicRingStreets(1, core, ring1, seed);
-            outerRingStreets = BuildOrganicRingStreets(2, ring1, ring2, seed * 13 + 5);
+            middleRingStreets = BuildOrganicRingStreets(1, core, ring1, seed, canSurvey);
+            outerRingStreets = BuildOrganicRingStreets(2, ring1, ring2, seed * 13 + 5, canSurvey);
+            BuildFarmsteads(ring2, seed * 7 + 3, canSurvey, dryLimit, barrierKind);
             cachedCrowdStreets = null;
             cachedCrowdStreetsRev = -1;
             ExpansionLayoutGeneration++;
             UrbanLayoutRevision++;
         }
 
-        TownFortifications BuildOrganicRing(int ringIndex, TownFortifications innerRing, float minGap, int seed, bool survey)
+        TownFortifications BuildOrganicRing(int ringIndex, TownFortifications innerRing, float minGap, int seed, bool survey,
+            float[] dryLimit, UrbanTerrainKind[] barrierKind, float blockedFrac)
         {
             var square = TownFortifications.ForRing(ringIndex);
             var rng = new System.Random(seed ^ (ringIndex * 7919));
@@ -85,7 +235,16 @@ namespace Orbis.Flat
             float p2 = R(0f, 6.283f), p3 = R(0f, 6.283f), p5 = R(0f, 6.283f);
             float a2 = R(.35f, .8f), a3 = R(.6f, 1f), a5 = R(.25f, .55f);
 
+            // Coastal/river/mountain cities constrained on one side naturally expand further into open inland plains.
+            float inlandBoost = survey && TerrainArchetype != TownTerrainArchetype.Plains && TerrainArchetype != TownTerrainArchetype.Island
+                ? 1f + Mathf.Clamp(blockedFrac * 0.42f, 0.08f, 0.26f)
+                : 1f;
+            float tightMinGap = ringIndex == 1 ? 1.65f : 1.85f;
+
             var radii = new float[OrganicSamples];
+            var constrained = new bool[OrganicSamples];
+            var maxSafeR = new float[OrganicSamples];
+
             for (int i = 0; i < OrganicSamples; i++)
             {
                 float th = i * Mathf.PI * 2f / OrganicSamples;
@@ -93,46 +252,74 @@ namespace Orbis.Flat
                 float baseR = 1f / Mathf.Pow(Mathf.Pow(c / e, exponent) + Mathf.Pow(s / nn, exponent), 1f / exponent);
                 float noise = a2 * .5f * Mathf.Sin(2 * th + p2) + a3 * Mathf.Sin(3 * th + p3) + a5 * .6f * Mathf.Sin(5 * th + p5);
                 float target = baseR * (1f + noiseAmp * noise);
-                float rMin = innerRing.RadiusAt(th) + minGap;
-                target = Mathf.Max(target, rMin);
+                float innerR = innerRing.RadiusAt(th);
+                float rMinOpen = innerR + minGap;
+                target = Mathf.Max(target, rMinOpen);
+                maxSafeR[i] = PerimeterSurveyMaxRadius;
 
-                if (survey)
+                if (survey && dryLimit != null)
                 {
-                    // Natural growth: retreat inward from water / steep ground; where the land is open and
-                    // flat let organic & round cities spill a little further out along that bearing.
-                    var dir = new Vector2(Mathf.Cos(th), Mathf.Sin(th));
-                    var tan = new Vector2(-dir.y, dir.x);
-                    bool Buildable(float r)
+                    float limit = dryLimit[i];
+                    var hit = barrierKind[i];
+                    float margin = hit == UrbanTerrainKind.SeaWater ? 0.45f
+                        : hit == UrbanTerrainKind.River ? 0.55f
+                        : hit == UrbanTerrainKind.SteepSlope ? 0.85f : 0f;
+                    float shoreLine = limit - margin;
+                    maxSafeR[i] = hit != UrbanTerrainKind.DryFlat ? shoreLine : PerimeterSurveyMaxRadius;
+
+                    if (hit != UrbanTerrainKind.DryFlat && shoreLine < target)
                     {
-                        var pt = dir * r;
-                        return IsDryExpansionPoint(pt) && DryWorkSegment(pt - tan * 1.6f, pt + tan * 1.6f)
-                            && DryWorkSegment(pt - dir * 1.2f, pt + dir * 1.2f);
+                        // True terrain hugging (沿岸拍墙 / 依水筑堤 / 依山就势):
+                        // Follow the exact shoreline / contour instead of pushing into deep water or punching wall holes!
+                        constrained[i] = true;
+                        if (TerrainArchetype == TownTerrainArchetype.Island && ringIndex == 1 && shoreLine > innerR + tightMinGap + 2.4f)
+                        {
+                            // On larger islands, leave a crisp outer seawall belt for Era 3 while Era 2 hugs inner harbor terraces.
+                            float innerIslandTarget = Mathf.Lerp(innerR + tightMinGap, shoreLine - 2.2f, 0.72f);
+                            target = Mathf.Clamp(innerIslandTarget, innerR + tightMinGap, shoreLine - 1.85f);
+                        }
+                        else
+                        {
+                            target = Mathf.Clamp(shoreLine, innerR + tightMinGap, target);
+                        }
                     }
-                    float chosen = rMin;
-                    for (float r = target; r >= rMin - 1e-3f; r -= .6f)
-                        if (Buildable(r)) { chosen = r; break; }
-                    if (chosen >= target - 1e-3f && UrbanForm != 0)
+                    else
                     {
-                        float spill = target * 1.10f;
-                        if (Buildable(spill) && Buildable(target * 1.05f)) chosen = Mathf.Lerp(target, spill, .6f);
+                        // Open dry inland bearing: allow asymmetric expansion + gentle organic spill!
+                        float openTarget = target * inlandBoost;
+                        if (UrbanForm != 0 && hit == UrbanTerrainKind.DryFlat) openTarget *= 1.04f;
+                        if (hit != UrbanTerrainKind.DryFlat)
+                            openTarget = Mathf.Min(openTarget, shoreLine);
+                        target = Mathf.Max(rMinOpen, openTarget);
                     }
-                    target = chosen;
                 }
                 radii[i] = target;
             }
 
-            // Smooth into a flowing curtain line, then re-impose the minimum belt width
-            for (int pass = 0; pass < 3; pass++)
+            // Smooth into a flowing curtain line (fewer passes on constrained coastlines so coves & headlands stay sharp!)
+            int smoothPasses = survey && TerrainArchetype != TownTerrainArchetype.Plains ? 2 : 3;
+            for (int pass = 0; pass < smoothPasses; pass++)
             {
                 var sm = new float[OrganicSamples];
                 for (int i = 0; i < OrganicSamples; i++)
-                    sm[i] = (radii[(i + OrganicSamples - 1) % OrganicSamples] + 2f * radii[i] + radii[(i + 1) % OrganicSamples]) * .25f;
+                {
+                    float wSelf = constrained[i] ? 3.0f : 2.0f;
+                    float prev = radii[(i + OrganicSamples - 1) % OrganicSamples];
+                    float next = radii[(i + 1) % OrganicSamples];
+                    float v = (prev + wSelf * radii[i] + next) / (wSelf + 2f);
+                    // Never allow smoothing to push a coastal seawall out into deep open water!
+                    if (constrained[i] && maxSafeR[i] > innerRing.RadiusAt(i * Mathf.PI * 2f / OrganicSamples) + tightMinGap)
+                        v = Mathf.Min(v, maxSafeR[i] + 0.15f);
+                    sm[i] = v;
+                }
                 radii = sm;
             }
+
             for (int i = 0; i < OrganicSamples; i++)
             {
                 float th = i * Mathf.PI * 2f / OrganicSamples;
-                radii[i] = Mathf.Max(radii[i], innerRing.RadiusAt(th) + minGap);
+                float floorGap = constrained[i] ? tightMinGap : minGap;
+                radii[i] = Mathf.Max(radii[i], innerRing.RadiusAt(th) + floorGap);
             }
             return TownFortifications.FromRadii(radii, ringIndex);
         }
@@ -194,34 +381,40 @@ namespace Orbis.Flat
             }
         }
 
-        TownStreet[] BuildOrganicRingStreets(int ringIndex, TownFortifications inner, TownFortifications outer, int seed)
+        TownStreet[] BuildOrganicRingStreets(int ringIndex, TownFortifications inner, TownFortifications outer, int seed, bool survey)
         {
             var rng = new System.Random(seed);
             var list = new List<TownStreet>(12);
             float halfWidth = ringIndex == 1 ? .76f : .84f;
             float bend = UrbanForm == 0 ? .25f : UrbanForm == 2 ? .6f : 1.4f;
 
-            // 4 radial avenues: older gate -> newer gate (bending gently), Era 3 continuing out as suburban roads
+            // 4 radial avenues: older gate -> newer gate (bending gently), Era 3 continuing out as suburban roads on dry land only!
             int[] order = { 0, 2, 1, 3 }; // S, N, E, W (matches the legacy street order)
             foreach (int side in order)
             {
                 var a = inner.Sections[TownFortifications.GateSection(side)].Center;
                 var b = outer.Sections[TownFortifications.GateSection(side)].Center;
-                var mid = (a + b) * .5f;
-                var d = (b - a);
-                var n = new Vector2(-d.y, d.x).normalized;
-                mid += n * (((float)rng.NextDouble() * 2f - 1f) * bend);
+                var d = b - a;
+                float dist = d.magnitude;
+                if (dist < 0.8f) continue;
+                var n = new Vector2(-d.y, d.x) / dist;
+                float localBend = Mathf.Min(bend, dist * 0.14f);
+                var mid = (a + b) * .5f + n * (((float)rng.NextDouble() * 2f - 1f) * localBend);
                 if (ringIndex == 2)
                 {
-                    var outward = d.normalized;
-                    var sub = b + outward * 6.5f + n * (((float)rng.NextDouble() * 2f - 1f) * bend * 1.5f);
-                    list.Add(new TownStreet(TownDistrict.MainStreet, halfWidth, a, mid, b, sub));
+                    var outward = d / dist;
+                    var sub = b + outward * 6.5f + n * (((float)rng.NextDouble() * 2f - 1f) * localBend * 1.4f);
+                    // Never extend a dirt suburban road out into ocean/river past a coastal sea-gate!
+                    bool drySuburb = !survey || (SampleUrbanTerrain(b + outward * 2.2f) == UrbanTerrainKind.DryFlat
+                                              && SampleUrbanTerrain(sub) == UrbanTerrainKind.DryFlat);
+                    if (drySuburb) list.Add(new TownStreet(TownDistrict.MainStreet, halfWidth, a, mid, b, sub));
+                    else list.Add(new TownStreet(TownDistrict.MainStreet, halfWidth, a, mid, b));
                 }
                 else list.Add(new TownStreet(TownDistrict.MainStreet, halfWidth, a, mid, b));
             }
 
-            // Ring boulevard tracing the curved belt, split into S, N, E, W quarters
-            float fb = ringIndex == 1 ? .25f : .24f;
+            // Ring boulevard tracing the curved belt, split cleanly across dry navigable sectors (skipping water & tight seawall ledges).
+            float fb = ringIndex == 1 ? .28f : .26f;
             float bw = ringIndex == 1 ? .70f : .78f;
             (float from, float to, TownDistrict use)[] quarters =
             {
@@ -233,13 +426,21 @@ namespace Orbis.Flat
             foreach (var q in quarters)
             {
                 const int steps = 8;
-                var pts = new Vector2[steps + 1];
+                var run = new List<Vector2>(steps + 1);
                 for (int k = 0; k <= steps; k++)
                 {
                     float th = Mathf.Lerp(q.from, q.to, k / (float)steps) * Mathf.Deg2Rad;
-                    pts[k] = BeltPoint(th, fb, inner, outer);
+                    float belt = outer.RadiusAt(th) - inner.RadiusAt(th);
+                    var pt = BeltPoint(th, fb, inner, outer);
+                    bool ok = belt >= 3.2f && (!survey || SampleUrbanTerrain(pt) == UrbanTerrainKind.DryFlat);
+                    if (ok) run.Add(pt);
+                    else
+                    {
+                        if (run.Count >= 2) list.Add(new TownStreet(q.use, bw, run.ToArray()));
+                        run.Clear();
+                    }
                 }
-                list.Add(new TownStreet(q.use, bw, pts));
+                if (run.Count >= 2) list.Add(new TownStreet(q.use, bw, run.ToArray()));
             }
             return list.ToArray();
         }

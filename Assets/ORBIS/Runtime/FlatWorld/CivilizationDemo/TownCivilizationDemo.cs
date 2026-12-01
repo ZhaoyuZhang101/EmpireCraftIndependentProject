@@ -687,7 +687,8 @@ namespace Orbis.Flat
             int sum = 0;
             for (int i = 0; i < catalog.Sites.Count; i++)
             {
-                if (states.TryGetValue(catalog.Sites[i].Key, out var st)) sum += st.UrbanExpansionTier;
+                if (states.TryGetValue(catalog.Sites[i].Key, out var st))
+                    sum += st.UrbanExpansionTier + (st.ActiveFarmsteadCount > 0 ? 100 : 0);
             }
             if (sum == lastTreeFootprintSum) return;
             lastTreeFootprintSum = sum;

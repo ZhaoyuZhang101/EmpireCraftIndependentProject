@@ -158,7 +158,7 @@ namespace Orbis.Flat
                         era2Crowd = view.PedestrianCount;
                         lines.Add($"ERA2: area={era2Area:F1}m2 wallEras={targetTown.ActiveWallEraCount} completedEras={targetTown.CompletedWallEraCount} midLots={targetTown.CountCompletedExpansionLots(1)}/{targetTown.CountDryExpansionLots(1)} streetCrowd={era2Crowd} drawn={view.PedestriansDrawn}");
                         Check(targetTown.ActiveWallEraCount == 2 && targetTown.CompletedWallEraCount == 2, "Era 2 middle wall built around expanding suburbs");
-                        Check(era2Area > era1Area * 1.85f && era2Area < 2700f, $"Era 2 area grew dramatically over Era 1 ({era1Area:F1} -> {era2Area:F1} m2)");
+                        Check(era2Area > era1Area * 1.85f && era2Area < 3600f, $"Era 2 area grew dramatically over Era 1 ({era1Area:F1} -> {era2Area:F1} m2)");
                         Check(era2Crowd > era1Crowd * 1.80f, $"Era 2 street crowd scaled up with internal area at constant population ({era1Crowd} -> {era2Crowd})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "02_era2_middle_wall.png"));
 

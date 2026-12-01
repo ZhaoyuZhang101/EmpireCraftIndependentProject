@@ -442,10 +442,12 @@ namespace Orbis.Flat
 
             bool showUrban = !town.Village;
             Visible(urbanStatus, showUrban);
+            bool canMidLand = town.CountDryExpansionLots(1) > 0 || (town.TerrainArchetype == TownTerrainArchetype.Island && town.ExpansionRings.Length >= 1 && town.ExpansionRings[0].DryFraction >= 0.5f);
+            bool canOutLand = town.CountDryExpansionLots(2) > 0 || (town.TerrainArchetype == TownTerrainArchetype.Island && town.ExpansionRings.Length >= 2 && town.ExpansionRings[1].DryFraction >= 0.5f);
             bool canExpandMiddle = town.CanExpandUrbanRings && town.Completed >= town.Lots.Length &&
-                town.FortificationWork >= TownFortifications.TotalWork && town.UrbanExpansionTier == 0 && town.CountDryExpansionLots(1) > 0;
+                town.FortificationWork >= TownFortifications.TotalWork && town.UrbanExpansionTier == 0 && canMidLand;
             bool canExpandOuter = town.CanExpandUrbanRings && town.UrbanExpansionTier == 1 &&
-                town.ExpansionRings.Length >= 2 && town.ExpansionRings[0].Completed && town.CountDryExpansionLots(2) > 0;
+                town.ExpansionRings.Length >= 2 && town.ExpansionRings[0].Completed && canOutLand;
             bool canExpand = canExpandMiddle || canExpandOuter;
             Visible(expandCity, canExpand);
             if (canExpand) expandCity.text = canExpandMiddle ? "规划中城扩建" : "规划外城扩建";
@@ -454,23 +456,34 @@ namespace Orbis.Flat
             {
                 int areaInt = Mathf.RoundToInt(town.InternalAreaSqM);
                 int crowdTotal = (view?.PedestrianCount ?? 0) + town.People.Length;
-                string summary = $"城区 {areaInt:N0} ㎡ · {town.UrbanEraLabel} · 城内小人 {crowdTotal} 人";
+                string terrainTag = town.TerrainArchetype != TownTerrainArchetype.Plains ? $" · {town.TerrainArchetypeLabel}" : "";
+                string summary = $"城区 {areaInt:N0} ㎡ · {town.UrbanEraLabel}{terrainTag} · 城内小人 {crowdTotal} 人";
                 if (town.UrbanExpansionTier == 1 && town.ExpansionRings.Length >= 1)
                 {
-                    int done = town.CountCompletedExpansionLots(1), total = Math.Max(1, town.CountDryExpansionLots(1));
+                    int rawTotal = town.CountDryExpansionLots(1);
+                    int done = town.CountCompletedExpansionLots(1);
                     var r2 = town.ExpansionRings[0];
-                    summary += r2.Started && !r2.Completed
-                        ? $"  |  中城 {done}/{total} · 二期墙 {Mathf.FloorToInt(r2.Progress * 100)}%"
-                        : $"  |  中城坊市 {done}/{total}";
+                    if (rawTotal > 0)
+                        summary += r2.Started && !r2.Completed
+                            ? $"  |  中城 {done}/{rawTotal} · 二期墙 {Mathf.FloorToInt(r2.Progress * 100)}%"
+                            : $"  |  中城坊市 {done}/{rawTotal}";
+                    else if (r2.Started)
+                        summary += r2.Completed ? "  |  二期环岸墙已合围" : $"  |  二期岸墙 {Mathf.FloorToInt(r2.Progress * 100)}%";
                 }
                 else if (town.UrbanExpansionTier >= 2 && town.ExpansionRings.Length >= 2)
                 {
-                    int done = town.CountCompletedExpansionLots(2), total = Math.Max(1, town.CountDryExpansionLots(2));
+                    int rawTotal = town.CountDryExpansionLots(2);
+                    int done = town.CountCompletedExpansionLots(2);
                     var r3 = town.ExpansionRings[1];
-                    summary += r3.Started && !r3.Completed
-                        ? $"  |  外城 {done}/{total} · 三期墙 {Mathf.FloorToInt(r3.Progress * 100)}%"
-                        : $"  |  外城坊市 {done}/{total}";
+                    if (rawTotal > 0)
+                        summary += r3.Started && !r3.Completed
+                            ? $"  |  外城 {done}/{rawTotal} · 三期墙 {Mathf.FloorToInt(r3.Progress * 100)}%"
+                            : $"  |  外城坊市 {done}/{rawTotal}";
+                    else if (r3.Started)
+                        summary += r3.Completed ? "  |  三期环岛岸墙已合围" : $"  |  三期岸墙 {Mathf.FloorToInt(r3.Progress * 100)}%";
                 }
+                int activeFarms = town.ActiveFarmsteadCount;
+                if (activeFarms > 0) summary += $"  |  城郊农庄 {activeFarms} 处";
                 urbanStatus.text = summary;
             }
             if (town.FortificationsStarted)

@@ -52,6 +52,8 @@ namespace Orbis.Flat
             public bool Started;
             public float Work;
             public uint DrySectionMask = (1u << TownFortifications.SectionCount) - 1u;
+            public uint ShoreSectionMask; // coastal seawall / sea-gate sections hugging ocean or lake shore
+            public uint RiverSectionMask; // riverfront embankment / water-gate sections hugging a river
             public byte ClosedGateMask;
 
             public float Progress => TotalWork > 0f ? Mathf.Clamp01(Work / TotalWork) : 0f;
@@ -66,6 +68,17 @@ namespace Orbis.Flat
 
             public bool SectionDry(int section) =>
                 (uint)section < TownFortifications.SectionCount && (DrySectionMask & (1u << section)) != 0;
+
+            public bool SectionShore(int section) =>
+                (uint)section < TownFortifications.SectionCount && (ShoreSectionMask & (1u << section)) != 0;
+
+            public bool SectionRiver(int section) =>
+                (uint)section < TownFortifications.SectionCount && (RiverSectionMask & (1u << section)) != 0;
+
+            public bool SectionWaterfront(int section) => SectionShore(section) || SectionRiver(section);
+
+            public bool GateWaterfront(int side) =>
+                (uint)side < TownFortifications.Sides && SectionWaterfront(TownFortifications.GateSection(side));
 
             public bool GateBuilt(int side) =>
                 (uint)side < TownFortifications.Sides &&
@@ -116,6 +129,7 @@ namespace Orbis.Flat
         int cachedCrowdStreetsRev = -1;
         int surveyedExpansionTerrain = int.MinValue;
         TownSite surveyedExpansionSite;
+        Func<Vector2, UrbanTerrainKind> surveyedExpansionProbe;
         int middleDryLotCount = 24, outerDryLotCount = 40;
 
         void InitExpansionLayout()
@@ -126,6 +140,7 @@ namespace Orbis.Flat
             cachedCrowdStreetsRev = -1;
             surveyedExpansionTerrain = int.MinValue;
             surveyedExpansionSite = null;
+            surveyedExpansionProbe = null;
 
             if (Village)
             {
@@ -320,23 +335,50 @@ namespace Orbis.Flat
             };
         }
 
-        internal void EnsureExpansionSurvey()
+        internal void EnsureExpansionSurvey(bool force = false)
         {
             if (Village || ExpansionLots.Length == 0) return;
             int terrainRev = WorkWorld?.EffectiveTerrainRevision ?? -1;
-            if (surveyedExpansionSite == Site && surveyedExpansionTerrain == terrainRev) return;
+            if (!force && surveyedExpansionSite == Site && surveyedExpansionTerrain == terrainRev &&
+                ReferenceEquals(surveyedExpansionProbe, TerrainProbeOverride))
+                return;
             surveyedExpansionSite = Site;
             surveyedExpansionTerrain = terrainRev;
+            surveyedExpansionProbe = TerrainProbeOverride;
 
-            // Re-fit the organic ring outlines, parcels & avenues onto the real terrain before surveying them.
-            RebuildOrganicExpansion(terrainAware: true);
+            // Re-fit the organic ring outlines, parcels, avenues & farmsteads onto the real terrain before surveying them.
+            bool hasSurveySource = TerrainProbeOverride != null || (Site != null && WorkWorld != null && Site.Scale > 0f);
+            RebuildOrganicExpansion(terrainAware: hasSurveySource);
 
+            var core = TownFortifications.ForRing(0);
             middleDryLotCount = 0;
             outerDryLotCount = 0;
             for (int i = 0; i < ExpansionLots.Length; i++)
             {
                 var lot = ExpansionLots[i];
-                bool dry = IsDryExpansionBox(lot.Position, 1.85f, 1.85f);
+                var inner = lot.Ring == 1 ? core : ExpansionRings[0].Layout;
+                var outer = lot.Ring == 1 ? ExpansionRings[0].Layout : ExpansionRings[1].Layout;
+                float th = Mathf.Atan2(lot.Position.y, lot.Position.x);
+                float rin = inner.RadiusAt(th), rout = outer.RadiusAt(th);
+                float beltWidth = rout - rin;
+                bool dry = beltWidth >= 4.4f && IsDryExpansionBox(lot.Position, 1.75f, 1.75f);
+                if (!dry && hasSurveySource && beltWidth >= 5.0f)
+                {
+                    // Coastal/cliff-adjacent lot: try nudging slightly inward toward the inner wall before discarding.
+                    var dir = new Vector2(Mathf.Cos(th), Mathf.Sin(th));
+                    float r = lot.Position.magnitude;
+                    foreach (float shift in new[] { 1.4f, 2.5f })
+                    {
+                        if (r - shift < rin + 2.35f) break;
+                        var cand = lot.Position - dir * shift;
+                        if (IsDryExpansionBox(cand, 1.65f, 1.65f))
+                        {
+                            lot.Position = cand;
+                            dry = true;
+                            break;
+                        }
+                    }
+                }
                 lot.Dry = dry;
                 if (!dry) continue;
                 if (lot.Ring == 1) middleDryLotCount++;
@@ -346,32 +388,83 @@ namespace Orbis.Flat
             for (int r = 0; r < ExpansionRings.Length; r++)
             {
                 var ring = ExpansionRings[r];
-                uint mask = 0u;
+                uint dryMask = 0u, shoreMask = 0u, riverMask = 0u;
                 for (int s = 0; s < TownFortifications.SectionCount; s++)
                 {
                     var sec = ring.Layout.Sections[s];
-                    float half = sec.Length * 0.42f;
-                    bool dry = IsDryExpansionPoint(sec.Center) &&
-                               IsDryExpansionPoint(sec.Center + sec.Tangent * half) &&
-                               IsDryExpansionPoint(sec.Center - sec.Tangent * half);
-                    if (dry) mask |= 1u << s;
+                    if (!hasSurveySource)
+                    {
+                        dryMask |= 1u << s;
+                        continue;
+                    }
+                    float half = sec.Length * 0.40f;
+                    var c = sec.Center;
+                    var l = c - sec.Tangent * half;
+                    var rt = c + sec.Tangent * half;
+                    var outward = -sec.Inward;
+
+                    var tc = SampleUrbanTerrain(c);
+                    var tl = SampleUrbanTerrain(l);
+                    var tr = SampleUrbanTerrain(rt);
+                    var to1 = SampleUrbanTerrain(c + outward * 2.4f);
+                    var to2 = SampleUrbanTerrain(c + outward * 5.2f);
+                    var to3 = SampleUrbanTerrain(c + outward * 8.4f);
+                    var tol = SampleUrbanTerrain(l + outward * 3.0f);
+                    var tor = SampleUrbanTerrain(rt + outward * 3.0f);
+
+                    bool nearSea = tc == UrbanTerrainKind.SeaWater || tl == UrbanTerrainKind.SeaWater || tr == UrbanTerrainKind.SeaWater ||
+                                   to1 == UrbanTerrainKind.SeaWater || to2 == UrbanTerrainKind.SeaWater || to3 == UrbanTerrainKind.SeaWater ||
+                                   tol == UrbanTerrainKind.SeaWater || tor == UrbanTerrainKind.SeaWater;
+                    bool nearRiver = !nearSea && (tc == UrbanTerrainKind.River || tl == UrbanTerrainKind.River || tr == UrbanTerrainKind.River ||
+                                     to1 == UrbanTerrainKind.River || to2 == UrbanTerrainKind.River || tol == UrbanTerrainKind.River || tor == UrbanTerrainKind.River);
+
+                    var prevRing = r == 0 ? core : ExpansionRings[r - 1].Layout;
+                    float secTh = Mathf.Atan2(c.y, c.x);
+                    bool huggingPrevWall = c.magnitude <= prevRing.RadiusAt(secTh) + 3.2f;
+                    bool anchoredToLand =
+                        huggingPrevWall ||
+                        tc <= UrbanTerrainKind.SteepSlope || tl <= UrbanTerrainKind.SteepSlope || tr <= UrbanTerrainKind.SteepSlope ||
+                        SampleUrbanTerrain(c + sec.Inward * 2.4f) <= UrbanTerrainKind.SteepSlope ||
+                        SampleUrbanTerrain(c + sec.Inward * 4.8f) <= UrbanTerrainKind.SteepSlope;
+
+                    if (nearSea)
+                    {
+                        shoreMask |= 1u << s;
+                        // Coastal & island seawalls (沿岸拍墙) seat their deep stone breakwater plinth right along the shore!
+                        if (anchoredToLand || TerrainArchetype == TownTerrainArchetype.Island)
+                            dryMask |= 1u << s;
+                    }
+                    else if (nearRiver)
+                    {
+                        riverMask |= 1u << s;
+                        if (anchoredToLand) dryMask |= 1u << s;
+                    }
+                    else
+                    {
+                        bool dry = tc <= UrbanTerrainKind.SteepSlope &&
+                                   (tl <= UrbanTerrainKind.SteepSlope || tr <= UrbanTerrainKind.SteepSlope);
+                        if (dry) dryMask |= 1u << s;
+                    }
                 }
-                ring.DrySectionMask = mask;
+                ring.DrySectionMask = dryMask;
+                ring.ShoreSectionMask = shoreMask;
+                ring.RiverSectionMask = riverMask;
             }
         }
 
         bool IsDryExpansionBox(Vector2 center, float halfX, float halfY)
         {
-            if (Site == null || WorkWorld == null || Site.Scale <= 0f) return true;
-            return IsDryExpansionPoint(center) &&
-                   IsDryExpansionPoint(center + new Vector2(-halfX, -halfY)) &&
-                   IsDryExpansionPoint(center + new Vector2(halfX, -halfY)) &&
-                   IsDryExpansionPoint(center + new Vector2(halfX, halfY)) &&
-                   IsDryExpansionPoint(center + new Vector2(-halfX, halfY));
+            if (TerrainProbeOverride == null && (Site == null || WorkWorld == null || Site.Scale <= 0f)) return true;
+            return SampleUrbanTerrain(center) == UrbanTerrainKind.DryFlat &&
+                   SampleUrbanTerrain(center + new Vector2(-halfX, -halfY)) == UrbanTerrainKind.DryFlat &&
+                   SampleUrbanTerrain(center + new Vector2(halfX, -halfY)) == UrbanTerrainKind.DryFlat &&
+                   SampleUrbanTerrain(center + new Vector2(halfX, halfY)) == UrbanTerrainKind.DryFlat &&
+                   SampleUrbanTerrain(center + new Vector2(-halfX, halfY)) == UrbanTerrainKind.DryFlat;
         }
 
         internal bool IsDryExpansionPoint(Vector2 position)
         {
+            if (TerrainProbeOverride != null) return TerrainProbeOverride(position) == UrbanTerrainKind.DryFlat;
             if (Site == null || WorkWorld == null || Site.Scale <= 0f) return true;
             var loc = Site.Offset(position);
             double gx = PlanetCoordinateSystem.MapU(loc) * WorkWorld.Width;
@@ -409,8 +502,9 @@ namespace Orbis.Flat
                 float work = dt * popScale * (liveForeground ? LiveUrbanGrowthRate : 1.0f);
                 UrbanGrowthWork = Mathf.Min(100000f, UrbanGrowthWork + work);
 
-                // --- Phase 2: Unlock Middle Ring (中城新区 + 二期中城墙) ---
-                if (UrbanExpansionTier < 1 && UrbanGrowthWork >= MiddleRingTriggerWork && middleDryLotCount > 0)
+                // --- Phase 2: Unlock Middle Ring (中城新区 + 二期中城墙 / 海岛环岸墙) ---
+                bool canMid = middleDryLotCount > 0 || (TerrainArchetype == TownTerrainArchetype.Island && ExpansionRings[0].DryFraction >= 0.5f);
+                if (UrbanExpansionTier < 1 && UrbanGrowthWork >= MiddleRingTriggerWork && canMid)
                 {
                     UrbanExpansionTier = 1;
                     layoutChanged = true;
@@ -422,8 +516,10 @@ namespace Orbis.Flat
 
                     var middleRing = ExpansionRings[0];
                     int middleDone = CountCompletedExpansionLots(1);
-                    if (!middleRing.Started && middleDryLotCount > 0 &&
-                        middleDone >= Math.Max(1, Mathf.CeilToInt(middleDryLotCount * MiddleWallSprawlRatio)))
+                    bool middleWallReady = middleDryLotCount > 0
+                        ? middleDone >= Math.Max(1, Mathf.CeilToInt(middleDryLotCount * MiddleWallSprawlRatio))
+                        : middleRing.DryFraction >= 0.5f;
+                    if (!middleRing.Started && middleWallReady)
                     {
                         middleRing.Started = true;
                         layoutChanged = true;
@@ -437,11 +533,12 @@ namespace Orbis.Flat
                     }
                 }
 
-                // --- Phase 3: Unlock Outer Ring (外城巨郭 + 三期外城墙) ---
+                // --- Phase 3: Unlock Outer Ring (外城巨郭 + 三期外城墙 / 海岛重垣) ---
+                bool canOut = outerDryLotCount > 0 || (TerrainArchetype == TownTerrainArchetype.Island && ExpansionRings[1].DryFraction >= 0.5f);
                 if (UrbanExpansionTier < 2 &&
                     UrbanGrowthWork >= OuterRingTriggerWork &&
                     ExpansionRings[0].Completed &&
-                    outerDryLotCount > 0)
+                    canOut)
                 {
                     UrbanExpansionTier = 2;
                     layoutChanged = true;
@@ -453,8 +550,10 @@ namespace Orbis.Flat
 
                     var outerRing = ExpansionRings[1];
                     int outerDone = CountCompletedExpansionLots(2);
-                    if (!outerRing.Started && outerDryLotCount > 0 &&
-                        outerDone >= Math.Max(1, Mathf.CeilToInt(outerDryLotCount * OuterWallSprawlRatio)))
+                    bool outerWallReady = outerDryLotCount > 0
+                        ? outerDone >= Math.Max(1, Mathf.CeilToInt(outerDryLotCount * OuterWallSprawlRatio))
+                        : outerRing.DryFraction >= 0.5f;
+                    if (!outerRing.Started && outerWallReady)
                     {
                         outerRing.Started = true;
                         layoutChanged = true;
@@ -516,14 +615,16 @@ namespace Orbis.Flat
             if (!CanExpandUrbanRings) return false;
             if (Completed < Lots.Length || FortificationWork < TownFortifications.TotalWork) return false;
             EnsureExpansionSurvey();
-            if (UrbanExpansionTier < 1 && middleDryLotCount > 0)
+            bool canMid = middleDryLotCount > 0 || (TerrainArchetype == TownTerrainArchetype.Island && ExpansionRings[0].DryFraction >= 0.5f);
+            bool canOut = outerDryLotCount > 0 || (TerrainArchetype == TownTerrainArchetype.Island && ExpansionRings[1].DryFraction >= 0.5f);
+            if (UrbanExpansionTier < 1 && canMid)
             {
                 UrbanGrowthWork = Mathf.Max(UrbanGrowthWork, MiddleRingTriggerWork);
                 UrbanExpansionTier = 1;
                 UrbanLayoutRevision++;
                 return true;
             }
-            if (UrbanExpansionTier == 1 && ExpansionRings[0].Completed && outerDryLotCount > 0)
+            if (UrbanExpansionTier == 1 && ExpansionRings[0].Completed && canOut)
             {
                 UrbanGrowthWork = Mathf.Max(UrbanGrowthWork, OuterRingTriggerWork);
                 UrbanExpansionTier = 2;
@@ -596,26 +697,26 @@ namespace Orbis.Flat
                 if (ExpansionRings.Length >= 2)
                 {
                     EnsureExpansionSurvey();
-                    if (UrbanExpansionTier >= 1 && middleDryLotCount > 0)
+                    if (UrbanExpansionTier >= 1 && (middleDryLotCount > 0 || ExpansionRings[0].DryFraction >= 0.5f))
                     {
-                        float ring2Delta = ExpansionRings[0].Layout.EnclosedAreaSqM - era1Full; // ~1,555.8 m²
-                        float lotFill = CountCompletedExpansionLots(1) / (float)middleDryLotCount;
+                        float ring2Delta = Mathf.Max(0f, ExpansionRings[0].Layout.EnclosedAreaSqM - era1Full); // ~1,555.8 m²
+                        float lotFill = middleDryLotCount > 0 ? CountCompletedExpansionLots(1) / (float)middleDryLotCount : 1f;
                         float wallFill = ExpansionRings[0].Progress;
-                        float dryRatio = Mathf.Clamp(
-                            0.5f * (middleDryLotCount / 24f) + 0.5f * ExpansionRings[0].DryFraction,
-                            0.15f, 1f);
+                        float dryRatio = middleDryLotCount > 0
+                            ? Mathf.Clamp(0.5f * (middleDryLotCount / 24f) + 0.5f * ExpansionRings[0].DryFraction, 0.15f, 1f)
+                            : Mathf.Clamp(ExpansionRings[0].DryFraction, 0.25f, 1f);
                         // Suburbs add up to 62% of the ring's area as blocks build; enclosing Era 2 Wall adds the remaining 38%.
                         float factor = Mathf.Clamp01(0.14f + 0.48f * lotFill + 0.38f * wallFill);
                         area += ring2Delta * dryRatio * factor;
                     }
-                    if (UrbanExpansionTier >= 2 && outerDryLotCount > 0)
+                    if (UrbanExpansionTier >= 2 && (outerDryLotCount > 0 || ExpansionRings[1].DryFraction >= 0.5f))
                     {
-                        float ring3Delta = ExpansionRings[1].Layout.EnclosedAreaSqM - ExpansionRings[0].Layout.EnclosedAreaSqM; // ~2,477.9 m²
-                        float lotFill = CountCompletedExpansionLots(2) / (float)outerDryLotCount;
+                        float ring3Delta = Mathf.Max(0f, ExpansionRings[1].Layout.EnclosedAreaSqM - ExpansionRings[0].Layout.EnclosedAreaSqM); // ~2,477.9 m²
+                        float lotFill = outerDryLotCount > 0 ? CountCompletedExpansionLots(2) / (float)outerDryLotCount : 1f;
                         float wallFill = ExpansionRings[1].Progress;
-                        float dryRatio = Mathf.Clamp(
-                            0.5f * (outerDryLotCount / 40f) + 0.5f * ExpansionRings[1].DryFraction,
-                            0.15f, 1f);
+                        float dryRatio = outerDryLotCount > 0
+                            ? Mathf.Clamp(0.5f * (outerDryLotCount / 40f) + 0.5f * ExpansionRings[1].DryFraction, 0.15f, 1f)
+                            : Mathf.Clamp(ExpansionRings[1].DryFraction, 0.25f, 1f);
                         float factor = Mathf.Clamp01(0.12f + 0.48f * lotFill + 0.40f * wallFill);
                         area += ring3Delta * dryRatio * factor;
                     }
@@ -670,8 +771,8 @@ namespace Orbis.Flat
 
         internal float UrbanOuterRadiusMetres => Village ? 13f : UrbanExpansionTier switch
         {
-            2 => 45f,
-            1 => 33f,
+            2 => ActiveFarmsteadCount > 0 ? 59f : 45f,
+            1 => ActiveFarmsteadCount > 0 ? 48f : 33f,
             _ => 18f
         };
 

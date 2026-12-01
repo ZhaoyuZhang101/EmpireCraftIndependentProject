@@ -113,7 +113,11 @@ namespace Orbis.Flat
                 float c0 = cornerArc[side];
                 float g = c0 + Forward(c0, gateArc[side]);
                 float c1 = c0 + Forward(c0, cornerArc[(side + 1) % Sides]);
-                float lp = g - GateHalf, rp = g + GateHalf;
+                // Keep gate piers strictly between the two corners even on sharply indented coastal coves.
+                float maxLeft = Mathf.Max(.4f, (g - c0) * .45f);
+                float maxRight = Mathf.Max(.4f, (c1 - g) * .45f);
+                float lp = g - Mathf.Min(GateHalf, maxLeft);
+                float rp = g + Mathf.Min(GateHalf, maxRight);
                 joints[side] = new[]
                 {
                     PointAtArc(c0), PointAtArc((c0 + lp) * .5f), PointAtArc(lp),

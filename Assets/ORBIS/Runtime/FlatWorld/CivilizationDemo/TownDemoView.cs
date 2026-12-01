@@ -26,6 +26,8 @@ namespace Orbis.Flat
         public readonly Transform Root;
         public HanTownVillager[] Actors { get; private set; }
         public bool InDetail { get; private set; }
+        internal int ActiveFarmCount => expansion?.ActiveFarmCount ?? 0;
+        internal int VisibleFarmerCount => expansion?.VisibleFarmerCount ?? 0;
         readonly Plot[] plots;
         readonly float tilesPerMetre;
         readonly TownMapRoad[] streets;
