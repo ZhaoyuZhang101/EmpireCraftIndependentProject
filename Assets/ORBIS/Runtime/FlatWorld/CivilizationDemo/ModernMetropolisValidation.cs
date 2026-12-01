@@ -54,7 +54,7 @@ namespace Orbis.Flat
         static bool hookInstalled;
         static TownSite targetSite;
         static City targetCity;
-        static TownRoadNetwork.Link railLink;
+        static TownRoadNetwork.Link railLink, villageLink;
 
         static void OnLog(string condition, string stack, LogType type)
         {
@@ -249,24 +249,43 @@ namespace Orbis.Flat
                             $"Night in the metropolis keeps every heritage gate open (night={town.IsNight}, closedMask={town.ClosedGateMask}, curfew={town.CurfewActive})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "05_modern_night.png"));
 
-                        // Intercity railway & expressway: modernise the neighbouring endpoint and finish the post road.
+                        // Intercity railway (city-to-city ONLY) & expressways (both city-to-city & city-to-village).
                         SetLocalTime(app, targetSite.Location, 5.0, .46);
                         var roads = townDemo.Roads;
-                        railLink = roads?.Links.FirstOrDefault(l => l.A.Key == targetSite.Key || l.B.Key == targetSite.Key) ?? roads?.Links.FirstOrDefault();
-                        if (railLink != null)
+                        if (roads != null)
                         {
-                            foreach (var site in new[] { railLink.A, railLink.B })
+                            var touching = roads.Links.Where(l => l.A.Key == targetSite.Key || l.B.Key == targetSite.Key).ToList();
+                            railLink = touching.FirstOrDefault(l => !l.A.Village && !l.B.Village)
+                                       ?? roads.Links.FirstOrDefault(l => !l.A.Village && !l.B.Village);
+                            villageLink = touching.FirstOrDefault(l => l.A.Village || l.B.Village);
+                            foreach (var l in touching)
                             {
-                                try { townDemo.DevelopmentAt(site.Key).ModernStageOverride = (int)TownModernStage.Metropolis; } catch { }
+                                foreach (var site in new[] { l.A, l.B })
+                                {
+                                    try { townDemo.DevelopmentAt(site.Key).ModernStageOverride = (int)TownModernStage.Metropolis; } catch { }
+                                }
+                                if (l.Construction != null)
+                                {
+                                    for (int k = 0; k < 6000 && !l.Construction.Completed; k++)
+                                        l.Construction.Tick(core.Map, 0.25f, stampWorldRoad: true);
+                                    l.Road.SetBuildProgress(1f);
+                                }
                             }
-                            if (railLink.Construction != null)
+                            if (railLink != null && !touching.Contains(railLink))
                             {
-                                for (int k = 0; k < 6000 && !railLink.Construction.Completed; k++)
-                                    railLink.Construction.Tick(core.Map, 0.25f, stampWorldRoad: true);
-                                railLink.Road.SetBuildProgress(1f);
+                                foreach (var site in new[] { railLink.A, railLink.B })
+                                {
+                                    try { townDemo.DevelopmentAt(site.Key).ModernStageOverride = (int)TownModernStage.Metropolis; } catch { }
+                                }
+                                if (railLink.Construction != null)
+                                {
+                                    for (int k = 0; k < 6000 && !railLink.Construction.Completed; k++)
+                                        railLink.Construction.Tick(core.Map, 0.25f, stampWorldRoad: true);
+                                    railLink.Road.SetBuildProgress(1f);
+                                }
                             }
-                            var mid = railLink.Road.At(.35f);
-                            nav.FocusTownView(mid, 125f, app.CalendarDay);
+                            // Frame the metropolis, its village expressway (no rail!) and the southward city-to-city railway + station + expressway.
+                            nav.FocusTownView(targetSite.Offset(new Vector2(-38f, -65f)), 95f, app.CalendarDay);
                         }
                         stage = 4; waitFrames = 30;
                         break;
@@ -276,14 +295,18 @@ namespace Orbis.Flat
                     {
                         if (--waitFrames > 0) return;
                         var roads = townDemo.Roads;
-                        Check(railLink != null && roads.RailwayCount >= 1 && roads.HighwayCount >= 1 && roads.ActiveTrainCount >= 1
+                        Check(railLink != null && !railLink.A.Village && !railLink.B.Village
+                            && roads.HasRailway(railLink) && roads.HasHighway(railLink) && roads.ActiveTrainCount >= 1
                             && railLink.Road.Style == TownMapRoad.SurfaceStyle.CityAsphalt,
-                            $"Intercity corridor upgraded in-place to Expressway + parallel Railway with zero dirt road (links={roads?.Links.Count}, rails={roads?.RailwayCount}, highways={roads?.HighwayCount}, trains={roads?.ActiveTrainCount}, baseRoadStyle={railLink?.Road.Style})");
+                            $"City-to-city corridor ({railLink?.A.Name}↔{railLink?.B.Name}) runs Double-Track Railway + Train + Expressway (links={roads?.Links.Count}, rails={roads?.RailwayCount}, highways={roads?.HighwayCount}, trains={roads?.ActiveTrainCount})");
+                        if (villageLink != null)
+                            Check(roads.HasHighway(villageLink) && !roads.HasRailway(villageLink),
+                                $"City-to-village corridor ({villageLink.A.Name}↔{villageLink.B.Name}) uses Expressway ONLY with NO railway (highway={roads.HasHighway(villageLink)}, railway={roads.HasRailway(villageLink)})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "06_regional_railway_expressway.png"));
                         lines.Add("RAIL " + roads?.DescribeRail(railLink));
                         if (roads != null && roads.TryGetTrainLocation(out var trainLoc))
-                            nav.FocusTownView(trainLoc, 500f, app.CalendarDay);
-                        stage = 45; waitFrames = 6;
+                            nav.FocusTownView(trainLoc, 460f, app.CalendarDay);
+                        stage = 45; waitFrames = 14;
                         break;
                     }
 
@@ -292,8 +315,8 @@ namespace Orbis.Flat
                         if (--waitFrames > 0) return;
                         var roads = townDemo.Roads;
                         if (roads != null && roads.TryGetTrainLocation(out var trainLoc))
-                            nav.FocusTownView(trainLoc, 500f, app.CalendarDay);
-                        stage = 46; waitFrames = 4;
+                            nav.FocusTownView(trainLoc, 460f, app.CalendarDay);
+                        stage = 46; waitFrames = 10;
                         break;
                     }
 

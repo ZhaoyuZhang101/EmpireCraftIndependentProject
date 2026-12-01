@@ -93,17 +93,28 @@ namespace Orbis.Flat
         public void Discover(TownSite anchor, List<TownSite> sites)
         {
             if (anchor == null || !tried.Add(anchor.Key)) return;
-            // Cities can connect to up to 2 neighbors (e.g. a nearby village AND a neighboring city) so regional road networks genuinely grow!
-            int maxLinksForSite = anchor.Village ? 1 : 2;
+            // Cities can connect to up to 3 neighbors (e.g. surrounding villages by highway AND neighboring cities by rail+highway).
+            int maxLinksForSite = anchor.Village ? 1 : 3;
             if (LinkCountFor(anchor.Key) >= maxLinksForSite) return;
 
             candidates.Clear();
             foreach (var site in sites)
             {
                 if (site.Tile == anchor.Tile || HasLinkBetween(anchor.Key, site.Key)) continue;
-                if (Separation(anchor.Location, site.Location) < angle * 18) candidates.Add(site);
+                if (Separation(anchor.Location, site.Location) < angle * 22) candidates.Add(site);
             }
             candidates.Sort((a, b) => Separation(anchor.Location, a.Location).CompareTo(Separation(anchor.Location, b.Location)));
+            // Ensure a city always prioritizes connecting at least one fellow city for intercity railways & trunk expressways.
+            if (!anchor.Village)
+            {
+                int firstCity = candidates.FindIndex(c => !c.Village);
+                if (firstCity > 1)
+                {
+                    var city = candidates[firstCity];
+                    candidates.RemoveAt(firstCity);
+                    candidates.Insert(1, city);
+                }
+            }
             try
             {
                 int created = 0;
@@ -139,7 +150,7 @@ namespace Orbis.Flat
                         tried.Remove(links[0].A.Key); tried.Remove(links[0].B.Key);
                         RemoveModern(links[0]); Remove(links[0]); links.RemoveAt(0);
                     }
-                    if (created >= 2) break;
+                    if (created >= maxLinksForSite) break;
                 }
             }
             finally { if (paths.HasRoadGraph) paths.ReleaseRoad(); }
@@ -217,7 +228,8 @@ namespace Orbis.Flat
             {
                 var link = links[li];
                 bool nearby = Separation(center, link.A.Location) < visibleRadius + angle * 14 ||
-                              Separation(center, link.B.Location) < visibleRadius + angle * 14;
+                              Separation(center, link.B.Location) < visibleRadius + angle * 14 ||
+                              (link.Road != null && link.Road.HasPath && Separation(center, link.Road.At(.5f)) < visibleRadius + angle * 14);
                 bool linkBlockaded = empire != null &&
                     (OverlandEconomyDirector.IsCityUnderAttack(empire, link.A.City) ||
                      OverlandEconomyDirector.IsCityUnderAttack(empire, link.B.City));
