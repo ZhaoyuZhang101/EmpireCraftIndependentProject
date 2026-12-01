@@ -133,12 +133,20 @@ namespace Orbis.Flat
             a.Box(0, 0, backZ - .13f, w, .45f, .06f, p.stone);
             a.Box(0, h - .22f, backZ - .14f, w + .18f, .24f, .20f, p.beam);
 
+            // Timber-framed back wall: wainscot rail, recessed dado panels & exposed vertical studs
+            a.Box(0, 1.02f, backZ - .15f, w, .07f, .06f, p.beam);
+            for (int k = -3; k <= 3; k++)
+                a.Box(k * 1.16f, .52f, backZ - .135f, .96f, .42f, .03f, Shade(wallCol, -14));
+            foreach (float sx in new[] { -3.72f, -1.18f, 1.18f, 3.72f })
+                a.Box(sx, .45f, backZ - .15f, .13f, h - .67f, .07f, p.beam);
+
             for (int side = -1; side <= 1; side += 2)
             {
                 float wx = side * w * .5f;
                 a.Box(wx, 0, .45f, .24f, h, d - 1.1f, wallCol);
                 a.Box(wx - side * .12f, 0, .45f, .07f, .42f, d - 1.2f, p.stone);
                 a.Box(wx - side * .11f, h - .20f, .45f, .18f, .22f, d - 1.1f, p.beam);
+                a.Box(wx - side * .14f, 1.02f, .45f, .06f, .07f, d - 1.2f, p.beam);   // side wainscot rail
 
                 // Timber Wall Columns + Warm Hanging Lanterns
                 for (int c = 0; c < 2; c++)
@@ -693,41 +701,63 @@ namespace Orbis.Flat
             };
         }
 
+        static uint Scale(uint c, float f)
+        {
+            int r = Mathf.Clamp(Mathf.RoundToInt(((c >> 16) & 255) * f), 0, 255);
+            int g = Mathf.Clamp(Mathf.RoundToInt(((c >> 8) & 255) * f), 0, 255);
+            int b = Mathf.Clamp(Mathf.RoundToInt((c & 255) * f), 0, 255);
+            return (uint)((r << 16) | (g << 8) | b);
+        }
+
         public static GameObject BuildPortraitBackdrop(Transform parent, uint teamRgb, uint accentRgb, int layer)
         {
             var a = new Form(false);
-            uint darkStone = 0x3b332cu;
-            uint warmStone = 0x54493fu;
-            uint deepTeam = Shade(teamRgb, -30);
+            uint darkStone = 0x2c2520u;
+            uint warmStone = 0x4a3f36u;
+            uint stoneEdge = 0x5e5145u;
+            // Deep, desaturated faction cloth so the lit soldier always pops cleanly in front (no same-color merging!)
+            uint deepTeam = Scale(teamRgb, 0.30f);
+            uint midTeam = Scale(teamRgb, 0.46f);
+            uint foldHi = Scale(teamRgb, 0.56f);
 
-            // Recessed vaulted stone war-hall niche behind the 3D soldier portrait
-            a.Box(0f, 0.0f, 1.35f, 4.40f, 3.60f, 0.16f, darkStone);
+            // Recessed vaulted stone war-hall niche with ashlar block courses
+            a.Box(0f, 0.0f, 1.40f, 4.60f, 3.70f, 0.16f, darkStone);
+            for (int row = 0; row < 7; row++)
+            {
+                float ry = 0.18f + row * 0.50f;
+                a.Box(0f, ry, 1.31f, 4.50f, 0.025f, 0.02f, Scale(darkStone, 0.72f)); // mortar course
+            }
+
             // Twin fluted stone pilasters framing the portrait arch
             for (int s = -1; s <= 1; s += 2)
             {
-                a.Box(s * 1.18f, 0.0f, 1.18f, 0.34f, 3.20f, 0.32f, warmStone);
-                a.Box(s * 1.18f, 2.55f, 1.12f, 0.44f, 0.18f, 0.38f, accentRgb);
-                // Glowing wall torch sconce casting warm hero rim light!
-                float tx = s * 1.02f;
-                a.Box(tx, 1.62f, 0.96f, 0.08f, 0.28f, 0.16f, DarkWood);
-                a.Round(tx, 1.88f, 0.94f, 0.075f, 0.075f, 0.16f, 0.35f, 0xf28c2cu, 8);
-                a.Round(tx, 1.96f, 0.94f, 0.042f, 0.042f, 0.14f, 0.15f, 0xfce068u, 6);
+                a.Box(s * 1.22f, 0.0f, 1.18f, 0.36f, 3.25f, 0.32f, warmStone);
+                a.Box(s * 1.22f, 0.0f, 1.10f, 0.42f, 0.24f, 0.36f, stoneEdge);
+                a.Box(s * 1.22f, 2.55f, 1.10f, 0.46f, 0.18f, 0.38f, Gold);
+                for (int f = -1; f <= 1; f++)
+                    a.Box(s * 1.22f + f * 0.09f, 0.26f, 1.015f, 0.03f, 2.26f, 0.02f, Scale(warmStone, 0.70f));
+                // Glowing wall torch sconce casting warm hero rim light (pushed outward so it never sits behind the head)
+                float tx = s * 1.50f;
+                a.Box(tx, 1.70f, 1.02f, 0.08f, 0.26f, 0.16f, DarkWood);
+                a.Round(tx, 1.96f, 1.00f, 0.075f, 0.075f, 0.16f, 0.35f, 0xf28c2cu, 8);
+                a.Round(tx, 2.04f, 1.00f, 0.042f, 0.042f, 0.14f, 0.15f, 0xfce068u, 6);
             }
-            // Overhead carved arch lintel + gilded cornice bar
-            a.Box(0f, 2.68f, 1.14f, 2.85f, 0.30f, 0.36f, warmStone);
-            a.Box(0f, 2.58f, 1.06f, 2.35f, 0.08f, 0.12f, Gold);
+            // Overhead carved arch lintel + gilded cornice bar (kept high above helmets)
+            a.Box(0f, 2.80f, 1.14f, 2.95f, 0.30f, 0.36f, warmStone);
+            a.Box(0f, 2.74f, 1.06f, 2.45f, 0.06f, 0.10f, Gold);
 
-            // Pleated heraldic faction war banner hanging behind the soldier
-            a.Box(0f, 0.42f, 1.16f, 1.62f, 2.18f, 0.06f, deepTeam);
-            a.Box(0f, 0.56f, 1.12f, 1.32f, 1.92f, 0.05f, teamRgb);
-            // Vertical pleated folds + gilded center heraldic stripe & crest medallion
-            for (int k = -2; k <= 2; k++)
-                a.Box(k * 0.26f, 0.56f, 1.09f, 0.08f, 1.90f, 0.03f, Shade(teamRgb, k % 2 == 0 ? 12 : -14));
-            a.Box(0f, 0.56f, 1.07f, 0.14f, 1.88f, 0.03f, accentRgb);
-            a.Round(0f, 1.56f, 1.05f, 0.36f, 0.36f, 0.04f, 1f, Gold, 12);
-            a.Round(0f, 1.56f, 1.03f, 0.27f, 0.27f, 0.04f, 1f, deepTeam, 12);
+            // Pleated heraldic faction war banner hanging deep in the niche
+            a.Box(0f, 0.30f, 1.24f, 1.92f, 2.40f, 0.05f, deepTeam);
+            for (int k = -3; k <= 3; k++)
+                a.Box(k * 0.26f, 0.30f, 1.21f, 0.11f, 2.36f, 0.03f, (k & 1) == 0 ? midTeam : deepTeam);
+            // Gilded hem & a single high heraldic crest medallion ABOVE head height
+            a.Box(0f, 2.62f, 1.20f, 1.96f, 0.06f, 0.04f, Gold);
+            a.Box(0f, 0.30f, 1.20f, 1.96f, 0.05f, 0.04f, Scale(Gold, 0.8f));
+            a.Round(0f, 2.36f, 1.17f, 0.20f, 0.20f, 0.03f, 1f, Gold, 12);
+            a.Round(0f, 2.36f, 1.15f, 0.14f, 0.14f, 0.03f, 1f, foldHi, 12);
+
             // Stone plinth floor so camera angles never see empty void
-            a.Box(0f, -0.10f, 0.10f, 4.40f, 0.10f, 3.20f, darkStone);
+            a.Box(0f, -0.10f, 0.10f, 4.60f, 0.10f, 3.30f, darkStone);
 
             return InteriorInstance(parent, "PortraitBackdrop", a.Finish("PortraitBackdrop"), layer);
         }

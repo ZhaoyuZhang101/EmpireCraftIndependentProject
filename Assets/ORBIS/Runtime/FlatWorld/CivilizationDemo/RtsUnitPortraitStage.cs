@@ -76,7 +76,7 @@ namespace Orbis.Flat
             // Subtle living hero sway & breathing so the 3D portrait feels responsive and alive
             if (unitRig?.Root != null)
             {
-                float baseYaw = arm == RtsArmType.Cavalry ? -26f
+                float baseYaw = arm == RtsArmType.Cavalry ? -48f
                     : arm == RtsArmType.Artillery ? 32f
                     : -16f;
                 float sway = Mathf.Sin(animTime * (inCombat ? 2.1f : 0.95f)) * (inCombat ? 6.5f : 4.0f);
@@ -85,10 +85,11 @@ namespace Orbis.Flat
 
             // Warm 3-point hero portrait illumination with front-facial key & golden torch rim
             float flicker = inCombat ? (0.95f + 0.08f * Mathf.Sin(animTime * 9.5f)) : 1f;
+            float spotY = arm == RtsArmType.Cavalry ? 2.10f : arm == RtsArmType.Artillery ? 1.30f : 1.55f;
             TownArchitecture.SyncStudioLighting(
                 lanternA: new Vector4(StageOrigin.x - 1.35f, StageOrigin.y + 2.05f, StageOrigin.z - 1.25f, 6.6f),
                 lanternB: new Vector4(StageOrigin.x + 1.45f, StageOrigin.y + 1.85f, StageOrigin.z - 1.05f, 6.2f),
-                speakerSpot: new Vector4(StageOrigin.x + 0.12f, StageOrigin.y + 1.55f, StageOrigin.z - 0.85f, 1.28f * flicker),
+                speakerSpot: new Vector4(StageOrigin.x + 0.12f, StageOrigin.y + spotY, StageOrigin.z - 0.85f, 1.28f * flicker),
                 keyDir: new Vector3(-0.26f, 0.56f, -0.79f),
                 keyColor: new Color(1.22f, 1.09f, 0.92f, 1f),
                 rimColor: inCombat ? new Color(1.38f, 0.80f, 0.38f, 1f) : new Color(1.16f, 0.92f, 0.54f, 1f));
@@ -133,18 +134,19 @@ namespace Orbis.Flat
             switch (arm)
             {
                 case RtsArmType.Cavalry:
-                    unitRig.Root.localPosition = new Vector3(0.0f, 0.0f, 0.08f);
-                    stageCam.fieldOfView = 35f;
-                    stageCam.transform.position = StageOrigin + new Vector3(0.62f, 1.78f, -2.92f);
-                    stageCam.transform.LookAt(StageOrigin + new Vector3(0.00f, 1.56f, -0.04f), Vector3.up);
+                    // Heroic 3/4 rider bust: horse neck & head sweep across the lower frame, rider's helmet & armor fill the top!
+                    unitRig.Root.localPosition = new Vector3(0.10f, 0.0f, 0.10f);
+                    stageCam.fieldOfView = 25f;
+                    stageCam.transform.position = StageOrigin + new Vector3(0.82f, 2.26f, -2.30f);
+                    stageCam.transform.LookAt(StageOrigin + new Vector3(0.04f, 2.02f, 0.06f), Vector3.up);
                     break;
                 case RtsArmType.Artillery:
                     // Because CreateStudioCharacter rotates HanTownVillager 180deg, the bronze cannon sits at local (-0.41, 0.84, -1.50).
                     // Yawing +32deg and framing from front-left showcases BOTH the gunner and his gleaming bronze cannon + wheel!
                     unitRig.Root.localPosition = new Vector3(0.24f, 0.0f, 0.32f);
-                    stageCam.fieldOfView = 35f;
-                    stageCam.transform.position = StageOrigin + new Vector3(-0.56f, 1.38f, -2.62f);
-                    stageCam.transform.LookAt(StageOrigin + new Vector3(0.04f, 1.02f, -0.18f), Vector3.up);
+                    stageCam.fieldOfView = 36f;
+                    stageCam.transform.position = StageOrigin + new Vector3(-0.56f, 1.46f, -2.70f);
+                    stageCam.transform.LookAt(StageOrigin + new Vector3(0.04f, 1.12f, -0.18f), Vector3.up);
                     break;
                 case RtsArmType.Archer:
                     stageCam.fieldOfView = 29f;

@@ -613,23 +613,23 @@ namespace Orbis.Flat
                 }
             }
 
-            Color32 outlineCol = new Color32(28, 20, 14, 255);
+            Color32 outlineCol = new Color32(22, 15, 10, 255);
             Color32 edgeCol = task == "attack"
-                ? new Color32(164, 34, 26, 255)
+                ? new Color32(132, 22, 18, 255)
                 : task == "retreat"
-                    ? new Color32(158, 86, 28, 255)
-                    : new Color32(174, 132, 46, 255);
+                    ? new Color32(132, 70, 20, 255)
+                    : new Color32(150, 98, 24, 255);
             Color32 mainCol = task == "attack"
-                ? new Color32(226, 66, 48, 255)
+                ? new Color32(222, 52, 36, 255)
                 : task == "retreat"
-                    ? new Color32(222, 136, 52, 255)
-                    : new Color32(242, 198, 86, 255);
-            Color32 pulseCol = new Color32(255, 248, 212, 255);
+                    ? new Color32(226, 128, 40, 255)
+                    : new Color32(236, 172, 44, 255);
+            Color32 pulseCol = task == "attack" ? new Color32(255, 196, 150, 255) : new Color32(255, 236, 168, 255);
 
             float halfW = scale * 0.30f;
-            float outlineW = scale * 0.43f;
-            float headW = scale * 0.86f;
-            float headOutW = scale * 1.02f;
+            float outlineW = scale * 0.50f;
+            float headW = scale * 0.90f;
+            float headOutW = scale * 1.12f;
             float pulse = Mathf.Repeat(time * 0.92f, 1f);
 
             var verts = new List<Vector3>(segs * 8 + 20);
@@ -674,7 +674,7 @@ namespace Orbis.Flat
                 float g2 = Mathf.Exp(-Mathf.Pow((u - Mathf.Repeat(pulse + 0.5f, 1f)) * 5.2f, 2f));
                 float glow = Mathf.Clamp01(g1 + g2 * 0.72f);
                 Color32 cEdge = Color32.Lerp(edgeCol, mainCol, glow * 0.55f);
-                Color32 cMid = Color32.Lerp(mainCol, pulseCol, 0.22f + glow * 0.72f);
+                Color32 cMid = Color32.Lerp(mainCol, pulseCol, 0.06f + glow * 0.70f);
                 Vector3 p = pts[i] + ups[i] * yIn;
                 verts.Add(p - right * (halfW * taper));
                 verts.Add(p + ups[i] * (scale * 0.03f));

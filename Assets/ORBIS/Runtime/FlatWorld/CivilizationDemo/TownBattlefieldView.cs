@@ -23,18 +23,19 @@ namespace Orbis.Flat
             public TownBuildingShadows.Caster[] Shadows;
             public GameObject BannerGo;
             public Mesh BannerMesh;
-            public GameObject FlashGo;
+            public GameObject FlashGo, MuzzleSmokeGo;
             public float NextImpactAt;
         }
 
         readonly Transform root;
         readonly PlanetLocation center;
         readonly float scale; // radians per settlement metre (matches city detail scale!)
-        readonly Material glintMat;
-        readonly Mesh arrowMesh, cannonballMesh, smokeMesh, flashMesh, ringMesh;
+        readonly Material glintMat, smokeMat;
+        readonly Mesh arrowMesh, cannonballMesh, smokeMesh, dustMesh, flashMesh, ringMesh;
         readonly Dictionary<int, RegimentVisual> regiments = new Dictionary<int, RegimentVisual>();
         readonly List<GameObject> projectilePool = new List<GameObject>();
         readonly List<GameObject> smokePool = new List<GameObject>();
+        readonly List<GameObject> dustPool = new List<GameObject>();
         readonly GameObject selectionRing;
         readonly TownHanImpactView impacts;
 
@@ -56,10 +57,13 @@ namespace Orbis.Flat
             var shader = Resources.Load<Shader>("ORBIS/CivilizationDemo/TownVolleyGlint");
             if (!shader) shader = Shader.Find("Sprites/Default");
             glintMat = new Material(shader) { hideFlags = HideFlags.DontSave };
+            var smokeShader = Resources.Load<Shader>("ORBIS/CivilizationDemo/TownBattleSmoke");
+            smokeMat = smokeShader ? new Material(smokeShader) { hideFlags = HideFlags.DontSave } : glintMat;
 
             arrowMesh = BuildArrowMesh();
             cannonballMesh = TownArchitecture.VolleyShot();
             smokeMesh = TownArchitecture.VolleySmoke();
+            dustMesh = TownArchitecture.BattleDust();
             flashMesh = TownArchitecture.VolleyFlash();
             ringMesh = TownDemoView.BuildSelectionRingMesh(new Color32(246, 208, 92, 255));
             impacts = new TownHanImpactView(root);
@@ -115,7 +119,7 @@ namespace Orbis.Flat
             br.shadowCastingMode = ShadowCastingMode.Off;
             br.receiveShadows = false;
 
-            GameObject flashGo = null;
+            GameObject flashGo = null, muzzleSmokeGo = null;
             if (u.Arm == RtsArmType.Artillery)
             {
                 flashGo = new GameObject($"{u.Name}_炮口焰") { layer = root.gameObject.layer };
@@ -126,6 +130,15 @@ namespace Orbis.Flat
                 fr.shadowCastingMode = ShadowCastingMode.Off;
                 fr.receiveShadows = false;
                 flashGo.SetActive(false);
+
+                muzzleSmokeGo = new GameObject($"{u.Name}_炮口硝烟") { layer = root.gameObject.layer };
+                muzzleSmokeGo.transform.SetParent(root, false);
+                muzzleSmokeGo.AddComponent<MeshFilter>().sharedMesh = smokeMesh;
+                var sr = muzzleSmokeGo.AddComponent<MeshRenderer>();
+                sr.sharedMaterial = smokeMat;
+                sr.shadowCastingMode = ShadowCastingMode.Off;
+                sr.receiveShadows = false;
+                muzzleSmokeGo.SetActive(false);
             }
 
             regiments[u.UnitId] = new RegimentVisual
@@ -135,7 +148,8 @@ namespace Orbis.Flat
                 Shadows = sh,
                 BannerGo = bGo,
                 BannerMesh = bMesh,
-                FlashGo = flashGo
+                FlashGo = flashGo,
+                MuzzleSmokeGo = muzzleSmokeGo
             };
         }
 
@@ -164,6 +178,7 @@ namespace Orbis.Flat
                     for (int s = 0; s < rv.Soldiers.Length; s++) rv.Soldiers[s].gameObject.SetActive(false);
                     rv.BannerGo.SetActive(false);
                     if (rv.FlashGo) rv.FlashGo.SetActive(false);
+                    if (rv.MuzzleSmokeGo) rv.MuzzleSmokeGo.SetActive(false);
                     continue;
                 }
 
@@ -200,11 +215,28 @@ namespace Orbis.Flat
                         {
                             bool showFlash = bat.FlashAge >= 0f && bat.FlashAge < 0.16f;
                             rv.FlashGo.SetActive(showFlash);
+                            var muzzle = actor.transform.TransformPoint(new Vector3(0.408f, 0.843f, 1.502f));
                             if (showFlash)
                             {
-                                var muzzle = actor.transform.TransformPoint(new Vector3(0.408f, 0.843f, 1.502f));
                                 rv.FlashGo.transform.SetPositionAndRotation(muzzle, actor.transform.rotation);
                                 rv.FlashGo.transform.localScale = Vector3.one * (scale * 1.15f);
+                            }
+                            // Billowing black-powder muzzle smoke drifting up & forward after each salvo
+                            if (rv.MuzzleSmokeGo)
+                            {
+                                bool smoke = bat.FlashAge >= 0.02f && bat.FlashAge < 1.6f;
+                                rv.MuzzleSmokeGo.SetActive(smoke);
+                                if (smoke)
+                                {
+                                    float su = Mathf.Clamp01(bat.FlashAge / 1.6f);
+                                    var up = actor.transform.up;
+                                    var fwdW = actor.transform.forward;
+                                    rv.MuzzleSmokeGo.transform.SetPositionAndRotation(
+                                        muzzle + (fwdW * (0.35f + 1.1f * su) + up * (0.10f + 0.95f * su)) * scale,
+                                        actor.transform.rotation * Quaternion.Euler(0f, su * 50f, 0f));
+                                    float ss = Mathf.Pow(Mathf.Sin(Mathf.PI * Mathf.Min(1f, su * 1.2f)), 0.6f) * 1.05f;
+                                    rv.MuzzleSmokeGo.transform.localScale = Vector3.one * (scale * Mathf.Max(0.1f, ss));
+                                }
                             }
                         }
                     }
@@ -278,7 +310,7 @@ namespace Orbis.Flat
 
         void DrawProjectiles(FlatScrollNavigator nav)
         {
-            int projUsed = 0, smokeUsed = 0;
+            int projUsed = 0, smokeUsed = 0, dustUsed = 0;
             for (int i = 0; i < Sim.Projectiles.Count; i++)
             {
                 var p = Sim.Projectiles[i];
@@ -291,41 +323,88 @@ namespace Orbis.Flat
                     var loc = OffsetMetres(px, pz);
                     if (!nav.TryTownSurface(loc, out var ground, out var rot)) continue;
 
-                    // Draw 3 arrows per volley or 1 cannonball
-                    int spread = p.Kind == RtsProjectileKind.Arrow ? 3 : 1;
+                    // Draw a dense 5-arrow volley sheaf or 1 cannonball
+                    int spread = p.Kind == RtsProjectileKind.Arrow ? 5 : 1;
                     for (int k = 0; k < spread; k++)
                     {
-                        var go = TakePooled(projectilePool, projUsed++, p.Kind == RtsProjectileKind.Arrow ? arrowMesh : cannonballMesh, "弹道弹丸");
-                        float lat = (k - (spread - 1) * 0.5f) * 0.55f;
+                        var go = TakePooled(projectilePool, projUsed++, p.Kind == RtsProjectileKind.Arrow ? arrowMesh : cannonballMesh, "弹道弹丸", glintMat);
+                        float lat = (k - (spread - 1) * 0.5f) * 0.42f;
+                        float lag = ((k * 37) % 5) * 0.012f; // staggered sheaf depth
                         Vector2 dir2 = new Vector2(p.TargetX - p.StartX, p.TargetZ - p.StartZ);
                         float yaw = Mathf.Atan2(dir2.x, dir2.y) * Mathf.Rad2Deg;
-                        float pitch = Mathf.Lerp(-28f, 28f, t);
+                        float tk = Mathf.Clamp01(t - lag);
+                        float pitch = Mathf.Lerp(-28f, 28f, tk);
+                        float arcK = 4f * tk * (1f - tk) * p.ArcHeight + 0.9f + ((k & 1) == 0 ? 0.12f : -0.08f);
                         Vector3 up = rot * Vector3.up;
                         Vector3 side = rot * Quaternion.Euler(0f, yaw + 90f, 0f) * Vector3.forward;
-                        go.transform.position = ground + up * (arcY * scale) + side * (lat * scale);
+                        Vector3 back = rot * Quaternion.Euler(0f, yaw, 0f) * Vector3.forward;
+                        go.transform.position = ground + up * (arcK * scale) + side * (lat * scale) - back * (lag * 18f * scale);
                         go.transform.rotation = rot * Quaternion.Euler(0f, yaw, 0f) * Quaternion.Euler(pitch, 0f, 0f);
                         go.transform.localScale = Vector3.one * (scale * (p.Kind == RtsProjectileKind.Cannonball ? 1.45f : 1.15f));
                         go.SetActive(true);
                     }
                 }
-                else if (p.Kind == RtsProjectileKind.Cannonball && p.ImpactAge < 0.82f)
+                else if (p.Kind == RtsProjectileKind.Cannonball && p.ImpactAge < 1.10f)
                 {
                     var loc = OffsetMetres(p.TargetX, p.TargetZ);
                     if (!nav.TryTownSurface(loc, out var ground, out var rot)) continue;
-                    var puff = TakePooled(smokePool, smokeUsed++, smokeMesh, "炮击烟尘");
-                    float u = Mathf.Clamp01(p.ImpactAge / 0.82f);
-                    puff.transform.position = ground + rot * Vector3.up * ((0.35f + 1.45f * u) * scale);
-                    puff.transform.rotation = rot * Quaternion.Euler(0f, p.Id * 37f, 0f);
-                    float sz = Mathf.Sin(Mathf.PI * u) * 1.45f;
-                    puff.transform.localScale = Vector3.one * (scale * Mathf.Max(0.15f, sz));
+                    // Layered impact: low wide earth-spray dust + rising sooty smoke column
+                    float u = Mathf.Clamp01(p.ImpactAge / 1.10f);
+                    var puff = TakePooled(smokePool, smokeUsed++, smokeMesh, "炮击烟尘", smokeMat);
+                    puff.transform.position = ground + rot * Vector3.up * ((0.35f + 1.65f * u) * scale);
+                    puff.transform.rotation = rot * Quaternion.Euler(0f, p.Id * 37f + u * 40f, 0f);
+                    float sz = Mathf.Pow(Mathf.Sin(Mathf.PI * Mathf.Min(1f, u * 1.15f)), 0.7f) * 1.25f;
+                    puff.transform.localScale = new Vector3(1f, 0.9f + u * 0.3f, 1f) * (scale * Mathf.Max(0.12f, sz));
                     puff.SetActive(true);
+
+                    var spray = TakePooled(dustPool, dustUsed++, dustMesh, "炮击扬土", smokeMat);
+                    float su = Mathf.Clamp01(p.ImpactAge / 0.70f);
+                    spray.SetActive(su < 1f);
+                    if (su < 1f)
+                    {
+                        spray.transform.position = ground + rot * Vector3.up * (0.10f * scale);
+                        spray.transform.rotation = rot * Quaternion.Euler(0f, p.Id * 71f, 0f);
+                        float ss = Mathf.Sin(Mathf.PI * su) * 1.6f;
+                        spray.transform.localScale = new Vector3(1.35f, 0.55f, 1.35f) * (scale * Mathf.Max(0.1f, ss));
+                    }
                 }
             }
+
+            // Kicked-up battlefield dust trailing behind charging / galloping cavalry & routing columns
+            float clock = Sim.Elapsed;
+            for (int i = 0; i < Sim.Units.Count; i++)
+            {
+                var u = Sim.Units[i];
+                if (!u.IsAlive) continue;
+                bool gallop = u.Arm == RtsArmType.Cavalry && (u.Action is RtsUnitAction.Charging or RtsUnitAction.Marching or RtsUnitAction.Routing);
+                bool rout = u.Action == RtsUnitAction.Routing;
+                if (!gallop && !rout) continue;
+                Vector2 fwd = new Vector2(u.FacingX, u.FacingZ);
+                if (fwd.sqrMagnitude < 1e-4f) continue;
+                fwd.Normalize();
+                Vector2 right = new Vector2(-fwd.y, fwd.x);
+                for (int k = 0; k < 3; k++)
+                {
+                    float phase = Mathf.Repeat(clock * 1.25f + k * 0.333f + u.UnitId * 0.17f, 1f);
+                    float lateral = (k - 1) * 1.1f;
+                    float trail = 1.2f + phase * 2.6f;
+                    Vector2 at = new Vector2(u.X, u.Z) - fwd * trail + right * lateral;
+                    if (!nav.TryTownSurface(OffsetMetres(at.x, at.y), out var ground, out var rot)) continue;
+                    var d = TakePooled(dustPool, dustUsed++, dustMesh, "骑兵扬尘", smokeMat);
+                    d.transform.position = ground + rot * Vector3.up * ((0.15f + phase * 0.55f) * scale);
+                    d.transform.rotation = rot * Quaternion.Euler(0f, u.UnitId * 53f + k * 120f, 0f);
+                    float ds = Mathf.Sin(Mathf.PI * phase) * (gallop ? 1.05f : 0.75f);
+                    d.transform.localScale = Vector3.one * (scale * Mathf.Max(0.08f, ds));
+                    d.SetActive(true);
+                }
+            }
+
             for (int i = projUsed; i < projectilePool.Count; i++) projectilePool[i].SetActive(false);
             for (int i = smokeUsed; i < smokePool.Count; i++) smokePool[i].SetActive(false);
+            for (int i = dustUsed; i < dustPool.Count; i++) dustPool[i].SetActive(false);
         }
 
-        GameObject TakePooled(List<GameObject> pool, int index, Mesh mesh, string label)
+        GameObject TakePooled(List<GameObject> pool, int index, Mesh mesh, string label, Material mat)
         {
             while (pool.Count <= index)
             {
@@ -333,7 +412,7 @@ namespace Orbis.Flat
                 go.transform.SetParent(root, false);
                 go.AddComponent<MeshFilter>().sharedMesh = mesh;
                 var r = go.AddComponent<MeshRenderer>();
-                r.sharedMaterial = glintMat;
+                r.sharedMaterial = mat;
                 r.shadowCastingMode = ShadowCastingMode.Off;
                 r.receiveShadows = false;
                 pool.Add(go);
@@ -341,6 +420,8 @@ namespace Orbis.Flat
             var item = pool[index];
             var mf = item.GetComponent<MeshFilter>();
             if (mf.sharedMesh != mesh) mf.sharedMesh = mesh;
+            var mr = item.GetComponent<MeshRenderer>();
+            if (mr.sharedMaterial != mat) mr.sharedMaterial = mat;
             return item;
         }
 
@@ -535,6 +616,8 @@ namespace Orbis.Flat
             if (arrowMesh) UnityEngine.Object.Destroy(arrowMesh);
             if (cannonballMesh) UnityEngine.Object.Destroy(cannonballMesh);
             if (smokeMesh) UnityEngine.Object.Destroy(smokeMesh);
+            if (dustMesh) UnityEngine.Object.Destroy(dustMesh);
+            if (smokeMat && smokeMat != glintMat) UnityEngine.Object.Destroy(smokeMat);
             if (flashMesh) UnityEngine.Object.Destroy(flashMesh);
             if (ringMesh) UnityEngine.Object.Destroy(ringMesh);
             if (glintMat) UnityEngine.Object.Destroy(glintMat);

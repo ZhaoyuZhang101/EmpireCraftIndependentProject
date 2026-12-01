@@ -43,7 +43,7 @@ namespace Orbis.Flat
         // Hover-Only Compact Health Bar Tooltip (one single active tooltip above the hovered unit!)
         VisualElement hoverTipBox, hoverTipStripe, hoverTipHpFill, hoverTipMorFill;
         Image hoverTipIcon;
-        Label hoverTipTitle, hoverTipHpText;
+        Label hoverTipTitle, hoverTipHpText, hoverTipSub;
         bool hoverTipShownThisFrame;
 
         // Top-Center Balance-of-Power Banner
@@ -131,6 +131,16 @@ namespace Orbis.Flat
             hoverTipHpText.style.flexShrink = 0;
             tipTop.Add(hoverTipHpText);
             tipBody.Add(tipTop);
+
+            hoverTipSub = new Label("") { pickingMode = PickingMode.Ignore };
+            hoverTipSub.style.fontSize = 9;
+            hoverTipSub.style.color = (Color)new Color32(214, 190, 150, 255);
+            hoverTipSub.style.marginTop = -1;
+            hoverTipSub.style.marginBottom = 3;
+            hoverTipSub.style.overflow = Overflow.Hidden;
+            hoverTipSub.style.whiteSpace = WhiteSpace.NoWrap;
+            hoverTipSub.style.textOverflow = TextOverflow.Ellipsis;
+            tipBody.Add(hoverTipSub);
 
             var tipHpTrack = new VisualElement { pickingMode = PickingMode.Ignore };
             tipHpTrack.style.height = 7;
@@ -532,7 +542,7 @@ namespace Orbis.Flat
             EnsureBattleHud();
             if (Root.panel == null) return;
             var pos = Local(screen);
-            const float width = 224f, height = 38f;
+            const float width = 224f, height = 50f;
             bool bannerActive = battleBanner != null && battleBanner.style.display == DisplayStyle.Flex;
             float roughLeft = Mathf.Clamp(pos.x - width * 0.5f, 12f, Mathf.Max(12f, Root.layout.width - width - 12f));
             float bannerMinTop = bannerActive && roughLeft + width > Root.layout.width * 0.5f - 275f && roughLeft < Root.layout.width * 0.5f + 275f ? 178f : 68f;
@@ -543,7 +553,11 @@ namespace Orbis.Flat
 
             hoverTipStripe.style.backgroundColor = RgbColor(teamRgb);
             hoverTipIcon.image = BattleArtAtlas.ArmIcon(arm);
-            hoverTipTitle.text = title;
+            // Split "Name · Formation" into a bold name line + a muted formation sub-line (no more ellipsis truncation!)
+            int sep = title != null ? title.LastIndexOf(" · ", StringComparison.Ordinal) : -1;
+            hoverTipTitle.text = sep > 0 ? title.Substring(0, sep) : title;
+            hoverTipSub.text = sep > 0 ? title.Substring(sep + 3) : "";
+            Visible(hoverTipSub, sep > 0);
             hoverTipHpText.text = $"{currentHp}/{maxHp}";
             hoverTipHpFill.style.width = Length.Percent(Mathf.Clamp01(hpRatio) * 100f);
             hoverTipHpFill.style.unityBackgroundImageTintColor = HpBarColor(hpRatio);
