@@ -32,7 +32,14 @@ namespace Orbis.Flat
         internal int LitStreetLampCount => nightLife?.LitStreetLampCount ?? 0;
         internal int ActiveNightMarketStallCount => nightLife?.ActiveNightMarketStallCount ?? 0;
         internal int ActivePatrolGuardCount => nightLife?.ActivePatrolGuardCount ?? 0;
-        internal void CollectNightLifeLights(System.Collections.Generic.List<Vector4> target) => nightLife?.CollectDynamicLights(target);
+        internal void CollectNightLifeLights(System.Collections.Generic.List<TownWatchLighting.PointLight> target) => nightLife?.CollectDynamicLights(target);
+        internal Vector3 SurfaceUp()
+        {
+            if (plots != null)
+                for (int i = 0; i < plots.Length; i++)
+                    if (plots[i].Placed && plots[i].Root) return plots[i].Root.up;
+            return Root ? Root.up : Vector3.up;
+        }
         readonly Plot[] plots;
         readonly float tilesPerMetre;
         readonly TownMapRoad[] streets;

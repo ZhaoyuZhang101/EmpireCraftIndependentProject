@@ -20,7 +20,8 @@ namespace Orbis.Flat
         sealed class LampNode
         {
             public Transform Root;
-            public GameObject Post, GlowCore, GroundPool;
+            public GameObject Post, GlowCore, Corona, GroundPool;
+            public Vector3 LightLocalOffset;
             public PlanetLocation Location;
             public Vector3 Radial;
             public Quaternion Yaw;
@@ -32,7 +33,7 @@ namespace Orbis.Flat
         sealed class StallNode
         {
             public Transform Root;
-            public GameObject Body, LanternGlow, GroundPool;
+            public GameObject Body, LanternGlow, Corona, GroundPool;
             public HanTownVillager Vendor;
             public PlanetLocation Location, VendorLocation;
             public Vector3 Radial;
@@ -45,7 +46,7 @@ namespace Orbis.Flat
         sealed class PatrolGuard
         {
             public HanTownVillager Actor;
-            public GameObject TorchPool;
+            public GameObject TorchCorona, TorchPool;
             public TownBuildingShadows.Caster Shadow;
             public Vector2[] Path;
             public float[] CumLen;
@@ -153,7 +154,8 @@ namespace Orbis.Flat
                     }
                     if (!l.Placed) continue;
                     if (l.GlowCore.activeSelf != lit) l.GlowCore.SetActive(lit);
-                    if (l.GroundPool.activeSelf != lit) l.GroundPool.SetActive(lit);
+                    if (l.Corona && l.Corona.activeSelf != lit) l.Corona.SetActive(lit);
+                    if (l.GroundPool && l.GroundPool.activeSelf != lit) l.GroundPool.SetActive(lit);
                     shadows?.Draw(ref l.PostShadow, l.Post, l.Radial, 1f, 1f);
                 }
             }
@@ -200,14 +202,16 @@ namespace Orbis.Flat
                     if (!active)
                     {
                         if (g.Actor.gameObject.activeSelf) g.Actor.gameObject.SetActive(false);
-                        if (g.TorchPool.activeSelf) g.TorchPool.SetActive(false);
+                        if (g.TorchCorona && g.TorchCorona.activeSelf) g.TorchCorona.SetActive(false);
+                        if (g.TorchPool && g.TorchPool.activeSelf) g.TorchPool.SetActive(false);
                         continue;
                     }
                     SamplePatrol(g, patrolClock, out var pos2D, out var facing2D, out bool walking);
                     var loc = site.Offset(pos2D);
                     if (!TownDemoView.Place(g.Actor.transform, nav, loc, site.Scale))
                     {
-                        g.TorchPool.SetActive(false);
+                        if (g.TorchCorona) g.TorchCorona.SetActive(false);
+                        if (g.TorchPool) g.TorchPool.SetActive(false);
                         continue;
                     }
                     var north = g.Actor.transform.forward;
@@ -221,17 +225,30 @@ namespace Orbis.Flat
                     g.Actor.SetMapFooting(nav.IsAtlas ? radial : Vector3.zero, nav.IsAtlas ? north : Vector3.zero);
                     shadows?.DrawResident(ref g.Shadow, g.Actor, radial);
 
-                    if (TownDemoView.Place(g.TorchPool.transform, nav, loc, site.Scale))
+                    if (g.TorchCorona && TownDemoView.Place(g.TorchCorona.transform, nav, loc, site.Scale))
+                    {
+                        g.TorchCorona.transform.rotation *= Quaternion.Euler(0f, yaw, 0f);
+                        g.TorchCorona.SetActive(true);
+                    }
+                    if (g.TorchPool && TownDemoView.Place(g.TorchPool.transform, nav, loc, site.Scale))
+                    {
                         g.TorchPool.SetActive(true);
+                    }
                     ActivePatrolGuardCount++;
                 }
             }
         }
 
-        /// <summary>Feeds patrolling torch flames & lit street lamps into TownWatchLighting dynamic point lights.</summary>
-        internal void CollectDynamicLights(List<Vector4> target)
+        /// <summary>
+        /// Feeds ALL active patrol torches, lit cultural/electric street lamps, and glowing night-market stalls
+        /// into the 24-light physical TownWatchLighting shader system!
+        /// </summary>
+        internal void CollectDynamicLights(List<TownWatchLighting.PointLight> target)
         {
             if (disposed || !town.IsNight || town.Village) return;
+            bool electric = town.NightLifeStage >= TownNightStage.ElectricNight;
+
+            // 1. Patrolling night-watch torches (warm leaping amber firelight!)
             for (int i = 0; i < patrols.Count; i++)
             {
                 var g = patrols[i];
@@ -239,19 +256,67 @@ namespace Orbis.Flat
                 if (g.Actor.TryWatchFlame(out var pt))
                 {
                     float scale = g.Actor.transform.lossyScale.y;
-                    target.Add(new Vector4(pt.x, pt.y, pt.z, 1f / (4.8f * Mathf.Max(1e-5f, scale))));
+                    target.Add(new TownWatchLighting.PointLight
+                    {
+                        PosInvRadius = new Vector4(pt.x, pt.y, pt.z, 1f / (5.4f * Mathf.Max(1e-5f, scale))),
+                        LinearColorCone = new Vector4(0.68f, 0.25f, 0.055f, 0f),
+                        FlickerAmp = 0.085f,
+                        Phase = i * 2.31f,
+                        PriorityBias = 0.02f
+                    });
                 }
             }
+
+            // 2. Lit Street Lamps (physical hooded downward cone, calibrated color temperature!)
             if (town.HasStreetLamps)
             {
-                float radiusM = town.NightLifeStage >= TownNightStage.ElectricNight ? 6.8f : 5.4f;
+                float radiusM = electric ? 8.2f : 6.8f;
+                // Electric: warm incandescent tungsten-gold (~3000K, NOT ghostly cold white!)
+                // Oil/Palace: rich candle/oil golden-amber (~2200K)
+                Vector4 colCone = electric
+                    ? new Vector4(0.84f, 0.60f, 0.30f, 0.52f)
+                    : new Vector4(0.76f, 0.34f, 0.088f, 0.44f);
+                float flicker = electric ? 0f : 0.032f;
+
                 for (int i = 0; i < lamps.Count; i++)
                 {
                     var l = lamps[i];
                     if (!l.Placed || !l.GlowCore || !l.GlowCore.activeInHierarchy) continue;
-                    var pos = l.Root.TransformPoint(new Vector3(0f, 2.35f, 0.35f));
+                    var pos = l.Root.TransformPoint(l.LightLocalOffset);
                     float scale = l.Root.lossyScale.y;
-                    target.Add(new Vector4(pos.x, pos.y, pos.z, 1f / (radiusM * Mathf.Max(1e-5f, scale))));
+                    target.Add(new TownWatchLighting.PointLight
+                    {
+                        PosInvRadius = new Vector4(pos.x, pos.y, pos.z, 1f / (radiusM * Mathf.Max(1e-5f, scale))),
+                        LinearColorCone = colCone,
+                        FlickerAmp = flicker,
+                        Phase = i * 1.73f,
+                        PriorityBias = 0.03f
+                    });
+                }
+            }
+
+            // 3. Festive Night Market Stalls (cozy vermilion-amber lantern glow illuminating counter, vendor & shoppers!)
+            if (town.HasNightMarket)
+            {
+                float radiusM = electric ? 7.0f : 6.4f;
+                Vector4 colCone = electric
+                    ? new Vector4(0.82f, 0.38f, 0.11f, 0.18f)
+                    : new Vector4(0.86f, 0.31f, 0.082f, 0.18f);
+                for (int i = 0; i < stalls.Count; i++)
+                {
+                    var s = stalls[i];
+                    if (!s.Placed || !s.Root || !s.Root.gameObject.activeInHierarchy) continue;
+                    // Front eave where the 5 paper lanterns hang (local -Z faces the street)
+                    var pos = s.Root.TransformPoint(new Vector3(0f, 1.85f, -0.78f));
+                    float scale = s.Root.lossyScale.y;
+                    target.Add(new TownWatchLighting.PointLight
+                    {
+                        PosInvRadius = new Vector4(pos.x, pos.y, pos.z, 1f / (radiusM * Mathf.Max(1e-5f, scale))),
+                        LinearColorCone = colCone,
+                        FlickerAmp = 0.025f,
+                        Phase = i * 2.89f,
+                        PriorityBias = 0.035f
+                    });
                 }
             }
         }
@@ -275,14 +340,17 @@ namespace Orbis.Flat
             {
                 var postMesh = TownArchitecture.StreetLampPostMesh(site.ArchitectureFamily, stage);
                 var glowMesh = TownArchitecture.StreetLampGlowMesh(site.ArchitectureFamily, stage);
+                var coronaMesh = TownArchitecture.StreetLampCoronaMesh(site.ArchitectureFamily, stage);
+                var lightOffset = TownArchitecture.StreetLampLightLocalOffset(site.ArchitectureFamily, stage);
+                // True albedo-multiplied ground light pools (Blend DstColor One): preserves 100% cobblestone & brick texture!
                 Color32 poolCol = electric
-                    ? new Color32(255, 240, 198, 124)
-                    : new Color32(255, 174, 74, 114);
-                float poolRadius = electric ? 3.85f : 3.05f;
-                float spacing = electric ? 6.0f : 6.6f;
+                    ? new Color32(255, 194, 112, 170)
+                    : new Color32(255, 166, 66, 175);
+                float poolRadius = electric ? 4.8f : 4.2f;
+                float spacing = electric ? 7.2f : 6.6f;
 
                 var placedPositions = new List<Vector2>();
-                int lampCap = town.UrbanExpansionTier >= 2 ? 36 : (town.UrbanExpansionTier == 1 ? 26 : 16);
+                int lampCap = town.UrbanExpansionTier >= 2 ? 26 : (town.UrbanExpansionTier == 1 ? 22 : 16);
 
                 for (int sIdx = 0; sIdx < streets.Length && placedPositions.Count < lampCap; sIdx++)
                 {
@@ -304,13 +372,13 @@ namespace Orbis.Flat
                         {
                             float sideSign = (sideToggle++ & 1) == 0 ? 1f : -1f;
                             var pt = a + dir * d + right * (sideSign * (st.HalfWidth + 0.48f));
-                            if (IsClearForProp(pt, 1.95f, placedPositions, 3.65f))
+                            if (IsClearForProp(pt, 1.95f, placedPositions, electric ? 4.4f : 3.65f))
                             {
                                 placedPositions.Add(pt);
                                 // Face lamp arm inward toward street center (-sideSign * right)
                                 var inward = -right * sideSign;
                                 float yaw = Mathf.Atan2(inward.x, inward.y) * Mathf.Rad2Deg;
-                                AddLamp(pt, yaw, postMesh, glowMesh, poolRadius, poolCol, placedPositions.Count);
+                                AddLamp(pt, yaw, postMesh, glowMesh, coronaMesh, lightOffset, electric, poolRadius, poolCol, placedPositions.Count);
                             }
                             d += spacing;
                         }
@@ -325,9 +393,9 @@ namespace Orbis.Flat
                 var stallPositions = new List<Vector2>();
                 int stallCap = electric ? 10 : 8;
                 Color32 marketPoolCol = electric
-                    ? new Color32(255, 204, 122, 134)
-                    : new Color32(255, 136, 56, 132);
-                float marketPoolRadius = electric ? 3.80f : 3.45f;
+                    ? new Color32(255, 172, 82, 162)
+                    : new Color32(255, 144, 56, 166);
+                float marketPoolRadius = electric ? 4.0f : 3.85f;
 
                 // Prioritize Trade & Civic streets first so the Night Market clusters naturally around the bazaar & heart of the city!
                 for (int pass = 0; pass < 2 && stallPositions.Count < stallCap; pass++)
@@ -370,7 +438,7 @@ namespace Orbis.Flat
             }
         }
 
-        void AddLamp(Vector2 pos2D, float yawDeg, Mesh postMesh, Mesh glowMesh, float poolRadius, Color32 poolCol, int idx)
+        void AddLamp(Vector2 pos2D, float yawDeg, Mesh postMesh, Mesh glowMesh, Mesh coronaMesh, Vector3 lightLocalOffset, bool electric, float poolRadius, Color32 poolCol, int idx)
         {
             var holder = TownDemoView.Child(lampsRoot, $"街灯_{idx}");
             var loc = site.Offset(pos2D);
@@ -379,8 +447,10 @@ namespace Orbis.Flat
             var post = TownArchitecture.FortModel(holder, "灯柱", postMesh);
             TownArchitecture.SetBuildProgress(post, 1f, radial);
             var glow = TownArchitecture.NightEmissiveObject(holder, "灯芯", glowMesh);
-            var pool = TownArchitecture.NightGlowPoolObject(holder, "灯光晕", poolRadius, poolCol);
+            var corona = TownArchitecture.NightCoronaObject(holder, "光学灯晕", coronaMesh, steady: electric);
+            var pool = TownArchitecture.NightGlowPoolObject(holder, "地面余晖", poolRadius, poolCol, lightLocalOffset);
             glow.SetActive(false);
+            corona.SetActive(false);
             pool.SetActive(false);
 
             lamps.Add(new LampNode
@@ -388,7 +458,9 @@ namespace Orbis.Flat
                 Root = holder,
                 Post = post,
                 GlowCore = glow,
+                Corona = corona,
                 GroundPool = pool,
+                LightLocalOffset = lightLocalOffset,
                 Location = loc,
                 Radial = radial,
                 Yaw = Quaternion.Euler(0f, yawDeg, 0f)
@@ -405,10 +477,12 @@ namespace Orbis.Flat
 
             var bodyMesh = TownArchitecture.NightMarketStallBodyMesh(site.ArchitectureFamily, variant, electric);
             var glowMesh = TownArchitecture.NightMarketStallGlowMesh(variant, electric);
+            var coronaMesh = TownArchitecture.NightMarketStallCoronaMesh(variant, electric);
             var body = TownArchitecture.FortModel(holder, "摊棚", bodyMesh);
             TownArchitecture.SetBuildProgress(body, 1f, radial);
             var lanterns = TownArchitecture.NightEmissiveObject(holder, "夜市灯笼", glowMesh);
-            var pool = TownArchitecture.NightGlowPoolObject(holder, "夜市暖光", poolRadius, poolCol);
+            var corona = TownArchitecture.NightCoronaObject(holder, "夜市灯晕", coronaMesh, steady: false);
+            var pool = TownArchitecture.NightGlowPoolObject(holder, "夜市暖晖", poolRadius, poolCol, new Vector3(0f, 0f, -0.55f));
 
             // Live stall vendor standing behind the serving counter facing the street!
             var vendorPos = pos2D - toRoad * 0.42f;
@@ -421,6 +495,7 @@ namespace Orbis.Flat
                 Root = holder,
                 Body = body,
                 LanternGlow = lanterns,
+                Corona = corona,
                 GroundPool = pool,
                 Vendor = vendor,
                 Location = loc,
@@ -445,7 +520,7 @@ namespace Orbis.Flat
             if (routes.Count == 0) return;
 
             int guardCount = Mathf.Min(8, Mathf.Max(6, town.UrbanExpansionTier >= 1 ? 8 : 6));
-            Color32 torchCol = new Color32(255, 160, 56, 170);
+            var torchCoronaMesh = TownArchitecture.TorchCoronaMesh();
 
             for (int i = 0; i < guardCount; i++)
             {
@@ -462,12 +537,14 @@ namespace Orbis.Flat
                 actor.SetNightWatchTorch(true);
                 actor.name = $"巡夜士兵_{i + 1}";
 
-                var pool = TownArchitecture.NightGlowPoolObject(patrolRoot, $"火把光晕_{i + 1}", 3.25f, torchCol);
+                var corona = TownArchitecture.NightCoronaObject(patrolRoot, $"火把光晕_{i + 1}", torchCoronaMesh, steady: false);
+                var torchPool = TownArchitecture.NightGlowPoolObject(patrolRoot, $"火把地光_{i + 1}", 3.35f, new Color32(255, 138, 48, 168));
 
                 patrols.Add(new PatrolGuard
                 {
                     Actor = actor,
-                    TorchPool = pool,
+                    TorchCorona = corona,
+                    TorchPool = torchPool,
                     Path = pts,
                     CumLen = cum,
                     TotalLen = total,
@@ -580,6 +657,7 @@ namespace Orbis.Flat
             for (int i = 0; i < patrols.Count; i++)
             {
                 if (patrols[i].Actor) UnityEngine.Object.Destroy(patrols[i].Actor.gameObject);
+                if (patrols[i].TorchCorona) UnityEngine.Object.Destroy(patrols[i].TorchCorona);
                 if (patrols[i].TorchPool) UnityEngine.Object.Destroy(patrols[i].TorchPool);
             }
             patrols.Clear();

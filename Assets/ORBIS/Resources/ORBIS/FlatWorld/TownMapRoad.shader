@@ -138,7 +138,9 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                 {
                     float3 normal = normalize(cross(ddx(i.world), ddy(i.world)));
                     normal *= dot(normal, UnityWorldSpaceViewDir(i.world)) < 0 ? -1 : 1;
-                    light += TownWatchDiffuse(i.world, normal);
+                    // Road ribbon already receives albedo-multiplied ground light pools from TownNightGlow,
+                    // so keep direct vertex-normal TownWatchDiffuse gentle here to avoid double-bright road stripes!
+                    light += TownWatchDiffuse(i.world, normal) * 0.20h;
                 }
                 half3 radiance = GammaToLinearSpace(base) * light;
                 return fixed4(radiance, alpha * lerp(.83h, .89h, i.daylight));
