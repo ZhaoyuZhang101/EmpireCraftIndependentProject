@@ -514,7 +514,8 @@ namespace Orbis.Flat
                 if (UrbanExpansionTier >= 1)
                 {
                     float ringBudget = liveForeground ? work * 0.65f : dt * popScale;
-                    if (AdvanceRingLots(1, ringBudget, maxConcurrent: 2)) layoutChanged = true;
+                    int midAllowed = AllowedExpansionLotsForDemand(1, population, middleDryLotCount);
+                    if (AdvanceRingLots(1, ringBudget, maxConcurrent: 2, maxAllowedLots: midAllowed)) layoutChanged = true;
 
                     var middleRing = ExpansionRings[0];
                     int middleDone = CountCompletedExpansionLots(1);
@@ -550,7 +551,8 @@ namespace Orbis.Flat
                 if (UrbanExpansionTier >= 2)
                 {
                     float ringBudget = liveForeground ? work * 0.85f : dt * popScale * 1.15f;
-                    if (AdvanceRingLots(2, ringBudget, maxConcurrent: 3)) layoutChanged = true;
+                    int outAllowed = AllowedExpansionLotsForDemand(2, population, outerDryLotCount);
+                    if (AdvanceRingLots(2, ringBudget, maxConcurrent: 3, maxAllowedLots: outAllowed)) layoutChanged = true;
 
                     var outerRing = ExpansionRings[1];
                     int outerDone = CountCompletedExpansionLots(2);
@@ -574,6 +576,9 @@ namespace Orbis.Flat
                 if (AdvanceWallDemolitionAndInfill(dt, popScale, liveForeground)) layoutChanged = true;
             }
 
+            if (IsModernMetropolis)
+                AdvanceModernConstruction(daylightSeconds, population, liveForeground);
+
             if (layoutChanged || Mathf.FloorToInt(prevGrowth / 120f) != Mathf.FloorToInt(UrbanGrowthWork / 120f))
             {
                 UrbanLayoutRevision++;
@@ -581,16 +586,24 @@ namespace Orbis.Flat
             }
         }
 
-        bool AdvanceRingLots(int ring, float budget, int maxConcurrent)
+        bool AdvanceRingLots(int ring, float budget, int maxConcurrent, int maxAllowedLots = int.MaxValue)
         {
             if (budget <= 0f) return false;
             bool changed = false;
             int active = 0;
+            int builtOrActive = 0;
+            for (int i = 0; i < ExpansionLots.Length; i++)
+            {
+                var lot = ExpansionLots[i];
+                if (lot.Ring == ring && lot.Dry && (lot.Completed || lot.Done > 0f)) builtOrActive++;
+            }
             for (int i = 0; i < ExpansionLots.Length && active < maxConcurrent; i++)
             {
                 var lot = ExpansionLots[i];
                 if (lot.Ring != ring || !lot.Dry || lot.Completed) continue;
                 bool wasStarted = lot.Done > 0f;
+                if (!wasStarted && builtOrActive >= maxAllowedLots) continue;
+                if (!wasStarted) builtOrActive++;
                 bool wasDone = lot.Completed;
                 float slice = budget / maxConcurrent;
                 lot.Done = Mathf.Min(lot.Work, lot.Done + slice);
@@ -842,6 +855,7 @@ namespace Orbis.Flat
                         if (s.Use != TownDistrict.MainStreet || s.Points == null || s.Points.Length < 2) continue;
                         if (TryGetOuterRadialGateSide(s, out int gateSide))
                         {
+                            if (IsWaterfrontGate(gateSide)) continue; // Never extend modern asphalt through coastal seawall piers!
                             GetStandingGateBridge(gateSide, ringE, ringN, out var gateCenter, out var bridgeExit, out var outward);
                             Vector2 startPt = Vector2.Distance(s.Points[0], gateCenter) > 2.2f
                                 ? s.Points[0]

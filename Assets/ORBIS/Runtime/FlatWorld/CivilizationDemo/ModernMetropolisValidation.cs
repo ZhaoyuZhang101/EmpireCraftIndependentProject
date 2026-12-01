@@ -55,6 +55,7 @@ namespace Orbis.Flat
         static TownSite targetSite;
         static City targetCity;
         static TownRoadNetwork.Link railLink, villageLink;
+        static int earlyTargetBlocks, earlyBuiltBlocks, midTargetBlocks, midBuiltBlocks;
 
         static void OnLog(string condition, string stack, LogType type)
         {
@@ -186,7 +187,63 @@ namespace Orbis.Flat
 
                         UnlockCultureTech(targetCity, "writing", "masonry", "architecture", "postal_roads", "currency", "charter_towns", "printing",
                             "industrialization", "electricity", "motorization", "computing");
-                        stage = 2; waitFrames = 36;
+                        // Stage 1A: Start at modest population & treasury so workers visibly erect yellow tower cranes
+                        // and build the first modern blocks step-by-step instead of popping the whole city in one frame!
+                        town.ModernPopulationOverride = 1800;
+                        town.ModernTreasuryOverride = 50L;
+                        stage = 18; waitFrames = 14;
+                        break;
+                    }
+
+                    case 18:
+                    {
+                        if (--waitFrames > 0) return;
+                        var detail = townDemo.DetailView;
+                        var town = detail.Town;
+                        // Advance a brief worker shift so active Tower Crane sites visibly show rising floors (~45% progress)
+                        town.SimulateModernWorkerShifts(1.2f);
+                        if (town.ActiveModernSites.Count > 0)
+                            nav.BeginTownView(targetSite.Offset(town.ActiveModernSites[0].LocalPos + new Vector2(0f, 3.5f)), 920f, app.CalendarDay);
+                        stage = 19; waitFrames = 14;
+                        break;
+                    }
+
+                    case 19:
+                    {
+                        if (--waitFrames > 0) return;
+                        var detail = townDemo.DetailView;
+                        var town = detail.Town;
+                        earlyTargetBlocks = town.ModernTargetBlocks;
+                        earlyBuiltBlocks = town.ModernCompletedBlocks;
+                        Check(town.ActiveModernSites.Count >= 2 && town.ModernActiveWorkerCount >= 4
+                            && earlyBuiltBlocks < town.ModernPlannedBlockCount,
+                            $"Workers actively build modern districts step-by-step with tower cranes & scaffolding (activeSites={town.ActiveModernSites.Count}, hardHatWorkers={town.ModernActiveWorkerCount}, built={earlyBuiltBlocks}/{earlyTargetBlocks}/{town.ModernPlannedBlockCount})");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "14_worker_construction_step_by_step.png"));
+
+                        // Stage 1B: Population + Economy growth raises maturity (7->11 rings) & housing demand!
+                        town.ModernPopulationOverride = 5500;
+                        town.ModernTreasuryOverride = 4500L;
+                        stage = 195; waitFrames = 6;
+                        break;
+                    }
+
+                    case 195:
+                    {
+                        if (--waitFrames > 0) return;
+                        var town = townDemo.DetailView.Town;
+                        town.SimulateModernWorkerShifts(320f);
+                        midTargetBlocks = town.ModernTargetBlocks;
+                        midBuiltBlocks = town.ModernCompletedBlocks;
+                        Check(midTargetBlocks > earlyTargetBlocks && midBuiltBlocks > earlyBuiltBlocks,
+                            $"Population & economy growth expands urban housing demand and completed blocks (target {earlyTargetBlocks}->{midTargetBlocks}, built {earlyBuiltBlocks}->{midBuiltBlocks}/{town.ModernPlannedBlockCount})");
+
+                        // Stage 1C: Full booming megacity (real ~10,900 population + booming treasury) -> workers complete full metropolis!
+                        town.ModernPopulationOverride = -1;
+                        town.ModernTreasuryOverride = -1L;
+                        try { targetCity?.AddMoney(14000); } catch { }
+                        town.SimulateModernWorkerShifts(4000f);
+                        nav.BeginTownView(targetSite.Location, 760f, app.CalendarDay);
+                        stage = 2; waitFrames = 24;
                         break;
                     }
 
@@ -195,6 +252,8 @@ namespace Orbis.Flat
                         if (--waitFrames > 0) return;
                         var detail = townDemo.DetailView;
                         var town = detail.Town;
+                        Check(town.ModernCompletedBlocks > midBuiltBlocks,
+                            $"Continued population & economy boom drives full metropolis completion (built {midBuiltBlocks}->{town.ModernCompletedBlocks}/{town.ModernPlannedBlockCount})");
                         Check(town.ModernStage == TownModernStage.Metropolis && detail.IsModernPresentation,
                             $"Real tech unlock turns the city into a Modern Metropolis (stage={town.ModernStage}, presentation={detail.IsModernPresentation})");
                         Check(detail.ModernParcelCount >= 100 && detail.ModernSprawlCount >= 40 && town.InternalAreaSqM >= 55000f,
@@ -301,8 +360,12 @@ namespace Orbis.Flat
                                         }
                                     }
                                     if (s.City != null)
+                                    {
                                         UnlockCultureTech(s.City, "industrialization", "electricity", "motorization", "computing");
+                                        try { s.City.AddMoney(14000); } catch { }
+                                    }
                                     st.ModernStageOverride = (int)TownModernStage.Metropolis;
+                                    if (!s.Village) st.SimulateModernWorkerShifts(4000f);
                                 }
                                 catch { }
                             }
@@ -350,6 +413,9 @@ namespace Orbis.Flat
                         var targetTown = townDemo.DevelopmentAt(targetSite.Key);
                         Check(roads != null && roads.ConurbationCount >= 1 && roads.ConurbationBlockCount >= 16 && targetTown.ConurbationPartnerNames.Count >= 1,
                             $"Twin-city continuous conurbation stitched together ({targetCity?.Name ?? targetSite.Name}↔{string.Join(",", targetTown.ConurbationPartnerNames)}: corridors={roads?.ConurbationCount}, conurbationBlocks={roads?.ConurbationBlockCount})");
+                        int trackOverlaps = roads?.CountConurbationTrackOverlaps() ?? 0;
+                        Check(trackOverlaps == 0,
+                            $"Zero conurbation buildings overlap intercity railway tracks or expressways (overlaps={trackOverlaps})");
                         if (villageLink != null)
                         {
                             Check(roads.HasHighway(villageLink) && !roads.HasRailway(villageLink),
@@ -512,7 +578,12 @@ namespace Orbis.Flat
                 }
                 world.SetPixels32(a);
                 world.Apply(false, false);
-                File.WriteAllBytes(path, world.EncodeToPNG());
+                byte[] png = world.EncodeToPNG();
+                for (int attempt = 0; attempt < 4; attempt++)
+                {
+                    try { File.WriteAllBytes(path, png); break; }
+                    catch (IOException) when (attempt < 3) { System.Threading.Thread.Sleep(150); }
+                }
                 UnityEngine.Object.DestroyImmediate(world);
                 UnityEngine.Object.DestroyImmediate(ui);
                 lines.Add("SHOT " + Path.GetFileName(path));

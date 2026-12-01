@@ -543,6 +543,13 @@ namespace Orbis.Flat
                         ? $"（{town.ModernArchetypeLabel} · CBD {town.ModernCbdBlocks} · 产城物流 {town.ModernIndustrialBlocks} · 城郊过渡 {town.ModernSuburbanFringeBlocks}）"
                         : "";
                     summary += $"  |  现代都市{zones} · 新区 {view.ModernSprawlCount} 座 · 车流 {view.ModernVehicleCount} 辆 · 轻轨 {view.ModernTramCount} 列";
+                    if (town.ModernPlannedBlockCount > 0)
+                    {
+                        string buildInfo = town.ActiveModernSites.Count > 0
+                            ? $"在建工地 {town.ActiveModernSites.Count} 处（工人施工中）· 已建 {town.ModernCompletedBlocks}/{town.ModernTargetBlocks} 街区（人口+经济驱动）"
+                            : $"已建成 {town.ModernCompletedBlocks}/{town.ModernPlannedBlockCount} 街区（人口+经济均衡）";
+                        summary += $"  |  {buildInfo}";
+                    }
                 }
                 if (town.AnnexedVillageNames.Count > 0)
                     summary += $"  |  已并入原村：{string.Join("·", town.AnnexedVillageNames)}";

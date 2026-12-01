@@ -20,6 +20,7 @@ namespace Orbis.Flat
         internal int ModernVehicleCount => transit?.ActiveVehicleCount ?? 0;
         internal int ModernTramCount => transit?.ActiveTramCount ?? 0;
         internal bool HasRingExpressway => transit?.HasExpressway ?? false;
+        internal int CountModernBlocksClippingExternalCorridor() => transit?.CountBlocksClippingExternalCorridor() ?? 0;
         internal int ModernDressedResidentCount
         {
             get

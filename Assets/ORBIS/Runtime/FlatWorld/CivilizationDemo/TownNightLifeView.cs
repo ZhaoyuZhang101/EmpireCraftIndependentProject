@@ -367,9 +367,9 @@ namespace Orbis.Flat
                     float visualHw = builtModern
                         ? st.HalfWidth * (sIdx < town.Streets.Length ? 2.00f : 1.65f)
                         : st.HalfWidth;
-                    float lampOffset = builtModern ? visualHw * 0.78f : (st.HalfWidth + 0.48f);
-                    float buildingClear = builtModern ? 1.45f : 1.95f;
-                    float segAcc = 2.0f;
+                    float lampOffset = builtModern ? visualHw * 0.90f : (st.HalfWidth + 0.48f);
+                    float buildingClear = builtModern ? 1.35f : 1.95f;
+                    float segAcc = 2.4f;
                     int sideToggle = sIdx & 1;
                     for (int k = 0; k < st.Points.Length - 1 && placedPositions.Count < lampCap; k++)
                     {
@@ -381,11 +381,12 @@ namespace Orbis.Flat
                         var right = new Vector2(dir.y, -dir.x);
 
                         float d = segAcc;
-                        while (d <= segLen - 1.2f && placedPositions.Count < lampCap)
+                        while (d <= segLen - 1.6f && placedPositions.Count < lampCap)
                         {
                             float sideSign = (sideToggle++ & 1) == 0 ? 1f : -1f;
                             var pt = a + dir * d + right * (sideSign * lampOffset);
-                            if (IsClearForProp(pt, buildingClear, placedPositions, electric ? 4.4f : 3.65f))
+                            if (IsClearForProp(pt, buildingClear, placedPositions, electric ? 4.4f : 3.65f)
+                                && (!builtModern || !HitsAnyCarriageway(pt, streets, sIdx)))
                             {
                                 placedPositions.Add(pt);
                                 // Face lamp arm inward toward street center (-sideSign * right)
@@ -522,6 +523,31 @@ namespace Orbis.Flat
                 Yaw = Quaternion.Euler(0f, yawDeg, 0f),
                 VendorYaw = Quaternion.Euler(0f, Mathf.Atan2(toRoad.x, toRoad.y) * Mathf.Rad2Deg, 0f)
             });
+        }
+
+        /// <summary>
+        /// True when a candidate sidewalk lamp lands inside ANY street's asphalt carriageway or perpendicular intersection
+        /// (guarantees 100% of streetlamps stand strictly on outer sidewalks with zero poles in car lanes!).
+        /// </summary>
+        bool HitsAnyCarriageway(Vector2 pt, TownStreet[] streets, int hostIdx)
+        {
+            for (int i = 0; i < streets.Length; i++)
+            {
+                var st = streets[i];
+                if (st.Use == TownDistrict.CropSoil || st.Use == TownDistrict.Defence || st.Points == null || st.Points.Length < 2) continue;
+                float hw = st.HalfWidth * (i < town.Streets.Length ? 2.00f : 1.65f);
+                // Strictly clear of host carriageway (< 0.78*hw) AND strictly clear of any crossing street & junction (< 1.12*hw)!
+                float clear = i == hostIdx ? hw * 0.78f : hw * 1.12f;
+                float clearSq = clear * clear;
+                for (int k = 0; k < st.Points.Length - 1; k++)
+                {
+                    Vector2 a = st.Points[k], b = st.Points[k + 1], ab = b - a;
+                    float lenSq = ab.sqrMagnitude;
+                    float t = lenSq > 1e-4f ? Mathf.Clamp01(Vector2.Dot(pt - a, ab) / lenSq) : 0f;
+                    if ((pt - (a + ab * t)).sqrMagnitude < clearSq) return true;
+                }
+            }
+            return false;
         }
 
         void BuildPatrolGuards()

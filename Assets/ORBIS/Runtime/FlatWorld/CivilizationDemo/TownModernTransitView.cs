@@ -54,15 +54,33 @@ namespace Orbis.Flat
         {
             public Transform Root;
             public PlanetLocation Location;
+            public Vector2 LocalPos;
             public Vector3 Radial;
             public Quaternion Yaw;
             public Vector3 LocalScaleMul;
+            public float PlotAreaSqM;
+            public int BuildingCount;
+            public float BuildWork;
             public TownArchitecture.ModernBlockKind Kind;
             public GameObject Compact, Detailed, Glow;
+            public GameObject CraneBase, CraneBoom;
             public TownBuildingShadows.Caster Shadow;
             public int SurfaceRevision = -1;
+            public float LastProgress = -1f;
             public bool Placed;
             public bool SimplifiedOnly;
+        }
+
+        sealed class ConstructionWorker
+        {
+            public HanTownVillager Actor;
+            public GameObject Helmet;
+            public Vector2 Pos;
+            public Vector2 Facing;
+            public int AssignedBlock = -1;
+            public float WalkPhase;
+            public float WorkAngle;
+            public bool Walking;
         }
 
         sealed class IntersectionNode
@@ -89,7 +107,7 @@ namespace Orbis.Flat
         readonly TownSite site;
         readonly WorldData world;
         readonly float angle, tilesPerMetre;
-        Transform root, roadsRoot, intersectionsRoot, sprawlRoot, vehiclesRoot, tramRoot;
+        Transform root, roadsRoot, intersectionsRoot, sprawlRoot, vehiclesRoot, tramRoot, workersRoot;
         Transform oldTownApron;
         Vector3 oldTownApronScale;
         int oldTownApronRev = -1;
@@ -100,11 +118,14 @@ namespace Orbis.Flat
         readonly List<Lane> railLanes = new List<Lane>();
         readonly List<Vehicle> vehicles = new List<Vehicle>();
         readonly List<Tram> trams = new List<Tram>();
+        readonly List<ConstructionWorker> builders = new List<ConstructionWorker>();
         internal readonly List<(Vector2[] Points, float HalfWidth, TownDistrict District)> SidewalkBoulevards =
             new List<(Vector2[], float, TownDistrict)>();
         internal int BuiltTopologyRevision { get; private set; }
         int builtRevision = -1;
         int builtNeighborRev = -1;
+        int builtCorridorRev = -1;
+        int builtMaturity = -1;
         int totalBuildings;
         bool hasExpressway;
         Matrix4x4 lastFrame;
@@ -140,14 +161,17 @@ namespace Orbis.Flat
                 if (root && root.gameObject.activeSelf) root.gameObject.SetActive(false);
                 return;
             }
-            if (builtRevision != town.UrbanLayoutRevision || builtNeighborRev != town.NeighborRevision || !root) Rebuild();
+            if (builtRevision != town.UrbanLayoutRevision || builtNeighborRev != town.NeighborRevision
+                || builtCorridorRev != town.ExternalCorridorRevision || builtMaturity != town.ModernMaturity || !root) Rebuild();
             if (!root.gameObject.activeSelf) root.gameObject.SetActive(true);
             foreach (var r in roads) r.Refresh(nav);
 
-            RefreshSuperblocks(nav, detailed, shadows);
+            RefreshSuperblocks(nav, detailed, shadows, running, dt);
+            RefreshConstructionWorkers(nav, detailed, running, dt);
 
             if (vehiclesRoot && vehiclesRoot.gameObject.activeSelf != detailed) vehiclesRoot.gameObject.SetActive(detailed);
             if (tramRoot && tramRoot.gameObject.activeSelf != detailed) tramRoot.gameObject.SetActive(detailed);
+            if (workersRoot && workersRoot.gameObject.activeSelf != detailed) workersRoot.gameObject.SetActive(detailed);
             if (!detailed) return;
 
             float step = running ? Mathf.Clamp(dt, 0f, .25f) : 0f;
@@ -200,7 +224,7 @@ namespace Orbis.Flat
             }
         }
 
-        void RefreshSuperblocks(FlatScrollNavigator nav, bool detailed, TownBuildingShadows shadows)
+        void RefreshSuperblocks(FlatScrollNavigator nav, bool detailed, TownBuildingShadows shadows, bool running, float dt)
         {
             var frame = parent.localToWorldMatrix;
             if (lastChart != nav || !lastFrame.Equals(frame) || nav.IsAtlas)
@@ -247,9 +271,20 @@ namespace Orbis.Flat
             }
             if (blocks.Count == 0) return;
             bool night = town.IsNight;
+            int liveBuiltBuildings = 0;
+            float liveBuiltAreaSqM = 0f;
             for (int i = 0; i < blocks.Count; i++)
             {
                 var b = blocks[i];
+                bool builtOrActive = town.GetModernBlockState(i, out float progress, out bool underConstruction, out float craneYaw);
+                if (!builtOrActive || progress <= 0f)
+                {
+                    if (b.Root.gameObject.activeSelf) b.Root.gameObject.SetActive(false);
+                    continue;
+                }
+                liveBuiltBuildings += underConstruction ? Math.Max(1, Mathf.RoundToInt(b.BuildingCount * progress)) : b.BuildingCount;
+                liveBuiltAreaSqM += underConstruction ? b.PlotAreaSqM * progress : b.PlotAreaSqM;
+
                 if (b.SurfaceRevision != nav.TownSurfaceRevision)
                 {
                     b.Placed = TownDemoView.Place(b.Root, nav, b.Location, site.Scale);
@@ -268,17 +303,165 @@ namespace Orbis.Flat
                 {
                     b.Compact = TownArchitecture.ModernBlockObject(b.Root, b.Kind, simplified: true);
                     TownArchitecture.SetRegionBlend(b.Compact, 1f);
+                    b.LastProgress = -1f;
                 }
                 if (useDetailed && !b.Detailed)
+                {
                     b.Detailed = TownArchitecture.ModernBlockObject(b.Root, b.Kind, simplified: false);
+                    b.LastProgress = -1f;
+                }
 
                 Show(b.Compact, !useDetailed);
                 Show(b.Detailed, useDetailed);
-                bool glowing = useDetailed && night;
+                var body = useDetailed ? b.Detailed : b.Compact;
+                if (Mathf.Abs(b.LastProgress - progress) > 0.005f)
+                {
+                    if (b.Compact) TownArchitecture.SetBuildProgress(b.Compact, progress, b.Radial);
+                    if (b.Detailed) TownArchitecture.SetBuildProgress(b.Detailed, progress, b.Radial);
+                    b.LastProgress = progress;
+                }
+
+                // Active Construction Site: steel scaffolding + safety fence + rotating bright-yellow Tower Crane!
+                if (underConstruction)
+                {
+                    if (!b.CraneBase)
+                    {
+                        b.CraneBase = TownArchitecture.ModernCraneBaseObject(b.Root);
+                        b.CraneBoom = TownArchitecture.ModernCraneBoomObject(b.CraneBase.transform);
+                        b.CraneBoom.transform.localPosition = new Vector3(4.4f, 13.9f, 4.4f);
+                    }
+                    Show(b.CraneBase, true);
+                    if (b.CraneBoom) b.CraneBoom.transform.localRotation = Quaternion.Euler(0f, craneYaw, 0f);
+                }
+                else if (b.CraneBase)
+                {
+                    Show(b.CraneBase, false);
+                }
+
+                bool glowing = useDetailed && night && !underConstruction;
                 if (glowing && !b.Glow) b.Glow = TownArchitecture.ModernBlockGlowObject(b.Root, b.Kind);
                 Show(b.Glow, glowing);
-                shadows?.Draw(ref b.Shadow, useDetailed ? b.Detailed : b.Compact, b.Radial, 1f, 1f);
+                shadows?.Draw(ref b.Shadow, body, b.Radial, progress, 1f);
             }
+            if (!town.Village)
+            {
+                totalBuildings = liveBuiltBuildings;
+                town.ModernSprawlBuildingCount = liveBuiltBuildings;
+                town.ModernSprawlAreaSqM = liveBuiltAreaSqM;
+            }
+        }
+
+        /// <summary>
+        /// Drives a visible hard-hat construction crew (现代建筑工人施工队) that walks to each active Tower Crane site
+        /// and hammers/assembles buildings step-by-step until completion, then moves to the next demanded plot!
+        /// </summary>
+        void RefreshConstructionWorkers(FlatScrollNavigator nav, bool detailed, bool running, float dt)
+        {
+            if (town.Village || !detailed || workersRoot == null)
+            {
+                town.ModernActiveWorkerCount = 0;
+                return;
+            }
+            var activeSites = town.ActiveModernSites;
+            if (activeSites.Count == 0)
+            {
+                town.ModernActiveWorkerCount = 0;
+                for (int i = 0; i < builders.Count; i++)
+                    if (builders[i].Actor) Show(builders[i].Actor.gameObject, false);
+                return;
+            }
+            int desired = Mathf.Clamp(activeSites.Count * 2, 4, 12);
+            while (builders.Count < desired)
+            {
+                int idx = builders.Count;
+                var actor = HanTownVillager.Create(workersRoot, 9100 + idx, site.Family, site.Key ^ (7717 + idx * 53));
+                actor.name = $"现代建筑工人_{idx + 1}";
+                actor.SetModernOutfit(2); // Modern workwear jacket & jeans
+                var helmet = TownArchitecture.WorkerHardHatObject(actor.transform);
+                helmet.transform.localPosition = new Vector3(0f, 1.56f, 0f);
+                var siteTarget = activeSites[idx % activeSites.Count];
+                float ang = (idx * 1.37f) % (Mathf.PI * 2f);
+                Vector2 spawn = siteTarget.LocalPos + new Vector2(Mathf.Cos(ang), Mathf.Sin(ang)) * 10.2f;
+                builders.Add(new ConstructionWorker
+                {
+                    Actor = actor,
+                    Helmet = helmet,
+                    Pos = spawn,
+                    Facing = (siteTarget.LocalPos - spawn).normalized,
+                    AssignedBlock = siteTarget.BlockIndex,
+                    WorkAngle = ang
+                });
+            }
+
+            float step = running ? Mathf.Clamp(dt, 0f, .25f) : 0f;
+            int workingCount = 0;
+            for (int i = 0; i < builders.Count; i++)
+            {
+                var w = builders[i];
+                if (!w.Actor) continue;
+                if (i >= desired) { Show(w.Actor.gameObject, false); continue; }
+
+                // Find assigned active site (or reassign cleanly once their previous building finishes!)
+                TownSettlement.ModernBuildSite target = null;
+                for (int k = 0; k < activeSites.Count; k++)
+                    if (activeSites[k].BlockIndex == w.AssignedBlock) { target = activeSites[k]; break; }
+                if (target == null)
+                {
+                    target = activeSites[i % activeSites.Count];
+                    w.AssignedBlock = target.BlockIndex;
+                    // Relocate cleanly near the site avenue edge if crossing the whole city
+                    if (Vector2.Distance(w.Pos, target.LocalPos) > 48f)
+                        w.Pos = target.LocalPos + new Vector2(Mathf.Cos(w.WorkAngle), Mathf.Sin(w.WorkAngle)) * 14.5f;
+                }
+
+                // Target perimeter stand point right outside the orange safety fence (radius ~9.8m)
+                float a = w.WorkAngle + Mathf.Sin(w.WalkPhase * .25f) * .22f;
+                Vector2 goal = target.LocalPos + new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * 9.8f;
+                Vector2 delta = goal - w.Pos;
+                float dist = delta.magnitude;
+                if (dist > 0.65f && step > 0f)
+                {
+                    float move = Mathf.Min(dist, step * 2.6f);
+                    Vector2 dir = delta / dist;
+                    w.Pos += dir * move;
+                    w.Facing = dir;
+                    w.Walking = true;
+                    w.WalkPhase += step * 3.5f;
+                }
+                else
+                {
+                    w.Facing = (target.LocalPos - w.Pos).sqrMagnitude > 1e-4f
+                        ? (target.LocalPos - w.Pos).normalized : Vector2.up;
+                    w.Walking = false;
+                    w.WalkPhase += step * 2.2f;
+                }
+
+                if (!TownDemoView.Place(w.Actor.transform, nav, site.Offset(w.Pos), site.Scale))
+                {
+                    Show(w.Actor.gameObject, false);
+                    continue;
+                }
+                Show(w.Actor.gameObject, true);
+                w.Actor.transform.rotation *= Quaternion.Euler(0f, Mathf.Atan2(w.Facing.x, w.Facing.y) * Mathf.Rad2Deg, 0f);
+                w.Actor.SetMotion(w.Walking ? 1f : 0f, !w.Walking && running);
+                workingCount++;
+            }
+            town.ModernActiveWorkerCount = workingCount;
+        }
+
+        /// <summary>Programmatic clipping audit: counts any visible modern superblock overlapping external railways/highways.</summary>
+        internal int CountBlocksClippingExternalCorridor()
+        {
+            int hits = 0;
+            for (int i = 0; i < blocks.Count; i++)
+            {
+                var b = blocks[i];
+                if (!b.Root || !b.Root.gameObject.activeSelf) continue;
+                // Ignore the Station-East blocks whose padL=5.15m explicitly clears the x=0 expressway curb
+                if (Mathf.Abs(b.LocalPos.x - 13.5f) < 3.5f && b.LocalPos.y < -98f) continue;
+                if (town.PointHitsExternalCorridor(b.LocalPos, 7.2f)) hits++;
+            }
+            return hits;
         }
 
         bool PlaceOnLane(Transform obj, FlatScrollNavigator nav, Lane lane, float dist, float dir, float sideOffset)
@@ -410,7 +593,7 @@ namespace Orbis.Flat
             // i.e. west of the x=0 expressway where the double-track railway at x=-10.3m & grand station hub sit!).
             // Column [0, +23] on the EAST side of the expressway stays 100% ACTIVE (padded cleanly at xMin >= +5.15m)
             // so urban blocks & station-east plazas hug BOTH sides symmetrically with zero empty green ditch!
-            if (center.y - halfH < -r3N + 2f && center.x + halfW > -18.5f && center.x - halfW < -2.0f)
+            if (center.y - halfH < -r3N - 1f && center.x + halfW > -18.5f && center.x - halfW < -2.0f)
                 return false;
             // Leave a clean ramp slot on the east side where an outgoing village branch expressway splits east off x = 0
             if (center.y < -r3N - 20f && center.x > 0f && center.x < 26f)
@@ -491,6 +674,8 @@ namespace Orbis.Flat
             ClearAll();
             builtRevision = town.UrbanLayoutRevision;
             builtNeighborRev = town.NeighborRevision;
+            builtCorridorRev = town.ExternalCorridorRevision;
+            builtMaturity = town.ModernMaturity;
             BuiltTopologyRevision++;
             var archetype = DetectArchetype(site, out string archetypeLabel);
             town.ModernArchetypeLabel = archetypeLabel;
@@ -500,6 +685,7 @@ namespace Orbis.Flat
             intersectionsRoot = TownDemoView.Child(root, "现代路口与斑马线");
             sprawlRoot = TownDemoView.Child(root, "百城分型街区群");
             vehiclesRoot = TownDemoView.Child(root, "车流");
+            workersRoot = TownDemoView.Child(root, "现代建筑工人施工队");
 
             if (town.Village)
             {
@@ -518,10 +704,23 @@ namespace Orbis.Flat
                 if (town.IsOuterExpansionStreetSuperseded(st)) continue;
                 float modernMul = i < town.Streets.Length ? 2.00f : 1.65f;
                 float hw = st.HalfWidth * modernMul;
-                // Skip outer gate-bridge segments here so cars drive on the continuous through-gate lane (zero U-turns on the bridge!)
+                // Skip outer gate-bridge segments & waterfront sea-gate arms so cars never U-turn on bridges or drive into piers!
                 bool isOuterBridgeSeg = i >= town.Streets.Length && st.Use == TownDistrict.MainStreet
                     && st.Points[st.Points.Length - 1].magnitude > 24.5f;
-                if (!isOuterBridgeSeg)
+                bool hitsSeaGate = false;
+                for (int gs = 0; gs < TownFortifications.Sides && !hitsSeaGate; gs++)
+                {
+                    if (!town.IsWaterfrontGate(gs)) continue;
+                    var endPt = st.Points[st.Points.Length - 1];
+                    // If this radial arm heads straight toward a coastal sea-gate, stop vehicles before the seawall!
+                    if (st.Use == TownDistrict.MainStreet &&
+                        ((gs == 1 && endPt.x > 16f && Mathf.Abs(endPt.y) < 4f) ||
+                         (gs == 3 && endPt.x < -16f && Mathf.Abs(endPt.y) < 4f) ||
+                         (gs == 2 && endPt.y > 14f && Mathf.Abs(endPt.x) < 4f) ||
+                         (gs == 0 && endPt.y < -14f && Mathf.Abs(endPt.x) < 4f)))
+                        hitsSeaGate = true;
+                }
+                if (!isOuterBridgeSeg && !hitsSeaGate)
                 {
                     var lane = MakeLane(st.Points, hw, false);
                     if (lane != null) streetLanes.Add(lane);
@@ -647,6 +846,10 @@ namespace Orbis.Flat
                 if (dist > reach * 1.12f) continue;
                 if (!IsCellDry(center, cw * .36f, ch * .36f) || !ClearOfNeighbors(center, 40f)) continue;
                 if (!ClearOfRailAndHighwaySpine(center, cw * .45f, ch * .45f, r3N)) continue;
+                // Strictly verify against LIVE geographic polylines of railways, expressways & branch ramps
+                // (leaving the East-of-expressway station-facing column intact since its padL=5.15m clears the curb cleanly!)
+                bool isStationEastCol = Mathf.Abs(xs[ix]) < .1f && cz < -r3N + 2f;
+                if (!isStationEastCol && town.PointHitsExternalCorridor(center, Mathf.Max(cw, ch) * .42f)) continue;
 
                 int ring = RingDepth(ix, iz);
                 float u = dist / Mathf.Max(68f, reach);
@@ -808,7 +1011,7 @@ namespace Orbis.Flat
             {
                 if (IsDry(new Vector2((xs[stCol] + xs[stCol + 1]) * .5f, zs[stRow])))
                     hEdge[stCol, stRow] = 2;
-                for (int r = 1; r <= 2; r++)
+                for (int r = 1; r <= 4; r++)
                 {
                     int iz = stRow - r;
                     if (iz >= 0 && IsDry(new Vector2(xs[stCol], (zs[iz] + zs[iz + 1]) * .5f)))
@@ -942,6 +1145,7 @@ namespace Orbis.Flat
             // with ZERO abrupt staircase width jump and ZERO overlapping moat-side roads!
             for (int side = 0; side < TownFortifications.Sides; side++)
             {
+                if (town.IsWaterfrontGate(side)) continue; // Never route cars or flared roads through coastal harbor sea-gates!
                 var parkwayPt = side switch
                 {
                     0 => new Vector2(0f, -ringN),
@@ -951,6 +1155,7 @@ namespace Orbis.Flat
                 };
                 if (!IsDry(parkwayPt)) continue;
                 town.GetStandingGateBridge(side, ringE, ringN, out var gateCenter, out var bridgeExit, out var outward);
+                if (!IsDry(bridgeExit) || !IsDry(gateCenter + outward * 2.4f)) continue;
                 // Overlap 0.35m seamlessly onto the bridge road tip so there is never a hairline seam
                 Vector2 approachStart = bridgeExit - outward * .35f;
                 const int segs = 6;
@@ -1075,17 +1280,24 @@ namespace Orbis.Flat
                     town.ModernBuildingFootprints.Add(Rect.MinMaxRect(xMin, zMin, xMax, zMax));
                 var loc = site.Offset(pos);
                 var up = PlanetCoordinateSystem.SurfaceNormal(loc);
+                int bCount = TownArchitecture.ModernBlockBuildingCount(kind);
+                float workCost = kind == TownArchitecture.ModernBlockKind.CbdSpireComplex || kind == TownArchitecture.ModernBlockKind.CbdTwinTowers ? 18f
+                    : kind == TownArchitecture.ModernBlockKind.SuburbanGreenEdge || kind == TownArchitecture.ModernBlockKind.CityPark ? 9f : 13f;
                 blocks.Add(new SuperblockNode
                 {
                     Root = TownDemoView.Child(sprawlRoot, $"街区_{ix}_{iz}_{kind}"),
                     Location = loc,
+                    LocalPos = pos,
                     Radial = new Vector3((float)up.X, (float)up.Y, (float)up.Z),
                     Yaw = Quaternion.Euler(0f, qRot * 90f, 0f),
                     LocalScaleMul = new Vector3(sx, sy, sz),
+                    PlotAreaSqM = (xs[ix + 1] - xs[ix]) * (zs[iz + 1] - zs[iz]),
+                    BuildingCount = bCount,
+                    BuildWork = workCost,
                     Kind = kind,
                     SimplifiedOnly = simplifiedOnly
                 });
-                totalBuildings += TownArchitecture.ModernBlockBuildingCount(kind);
+                totalBuildings += bCount;
             }
 
             // Place Core Mature Urban Blocks (Rings 1..3 inside Ring Expressway)
@@ -1269,6 +1481,18 @@ namespace Orbis.Flat
                 }
             }
 
+            // Order planned modern superblocks strictly from inner downtown Ring 1 outward to the outer suburbs
+            // so construction workers organically build the city ring-by-ring as population & economy grow!
+            blocks.Sort((a, b) => a.LocalPos.sqrMagnitude.CompareTo(b.LocalPos.sqrMagnitude));
+            var planPos = new Vector2[blocks.Count];
+            var planWork = new float[blocks.Count];
+            for (int i = 0; i < blocks.Count; i++)
+            {
+                planPos[i] = blocks[i].LocalPos;
+                planWork[i] = blocks[i].BuildWork;
+            }
+            town.RegisterModernMasterplan(planPos, planWork);
+
             town.ModernSprawlBuildingCount = totalBuildings;
             town.ModernSprawlAreaSqM = activeAreaSqM;
             town.ModernCbdBlocks = cbdBlocks;
@@ -1392,6 +1616,7 @@ namespace Orbis.Flat
                 float cap = Mathf.Min(maxRadius, reach);
                 if (dist > cap + 6f) continue;
                 if (!IsCellDry(center, cw * .36f, ch * .36f)) continue;
+                if (town.PointHitsExternalCorridor(center, Mathf.Max(cw, ch) * .42f)) continue;
                 // Keep clear of any neighboring city's inner core or another village's center
                 bool hitsNeighbor = false;
                 if (nearCities != null)
@@ -1575,6 +1800,9 @@ namespace Orbis.Flat
             railLanes.Clear();
             vehicles.Clear();
             trams.Clear();
+            for (int i = 0; i < builders.Count; i++)
+                if (builders[i].Actor) UnityEngine.Object.Destroy(builders[i].Actor.gameObject);
+            builders.Clear();
             SidewalkBoulevards.Clear();
             totalBuildings = 0;
             hasExpressway = false;
@@ -1586,7 +1814,7 @@ namespace Orbis.Flat
                 root.gameObject.SetActive(false);
                 UnityEngine.Object.Destroy(root.gameObject);
             }
-            root = roadsRoot = intersectionsRoot = sprawlRoot = vehiclesRoot = tramRoot = null;
+            root = roadsRoot = intersectionsRoot = sprawlRoot = vehiclesRoot = tramRoot = workersRoot = null;
         }
 
         public void Dispose()

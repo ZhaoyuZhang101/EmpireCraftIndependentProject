@@ -541,8 +541,17 @@ namespace Orbis.Flat
                 if (other.B.Village) AddVillage(other.B.Location);
             }
 
-            // Sample ALL OTHER highway/road polylines near the corridor so ZERO blocks ever sit on a branch ramp!
+            // Sample ALL OTHER highway/road polylines AND this corridor's own m.Rail + m.Highway so ZERO blocks ever touch ANY track or road!
             var branchRoadSamples = new List<PlanetLocation>(160);
+            var spineSamples = new List<(PlanetLocation Loc, double ClearRad)>(240);
+            void SampleRoad(TownMapRoad r, double clearRad)
+            {
+                if (r == null || !r.HasPath || r.TotalLength <= 0) return;
+                int n = Mathf.Clamp(Mathf.CeilToInt((float)(r.TotalLength / (angle * .12))), 12, 180);
+                for (int k = 0; k <= n; k++) spineSamples.Add((r.At(k / (float)n), clearRad));
+            }
+            SampleRoad(m.Rail, .285 * angle);
+            SampleRoad(m.Highway, .280 * angle);
             for (int i = 0; i < links.Count; i++)
             {
                 var other = links[i];
@@ -552,7 +561,7 @@ namespace Orbis.Flat
                     Math.Min(Separation(other.A.Location, link.A.Location), Separation(other.A.Location, link.B.Location)),
                     Math.Min(Separation(other.B.Location, link.A.Location), Separation(other.B.Location, link.B.Location)));
                 if (minDist > len + angle * 4.0) continue;
-                int samples = Mathf.Clamp(Mathf.CeilToInt((float)(other.Road.TotalLength / (angle * .16))), 8, 44);
+                int samples = Mathf.Clamp(Mathf.CeilToInt((float)(other.Road.TotalLength / (angle * .14))), 8, 56);
                 for (int k = 1; k < samples; k++)
                     branchRoadSamples.Add(other.Road.At(k / (float)samples));
             }
@@ -585,7 +594,9 @@ namespace Orbis.Flat
 
             bool HitsBranchRoad(PlanetLocation loc)
             {
-                double minClear = .24 * angle;
+                for (int i = 0; i < spineSamples.Count; i++)
+                    if (Separation(loc, spineSamples[i].Loc) < spineSamples[i].ClearRad) return true;
+                double minClear = .26 * angle;
                 for (int i = 0; i < branchRoadSamples.Count; i++)
                     if (Separation(loc, branchRoadSamples[i]) < minClear) return true;
                 return false;
@@ -764,7 +775,9 @@ namespace Orbis.Flat
                 var b = m.ConurbationBlocks[i];
                 if (b.SurfaceRevision != nav.TownSurfaceRevision || nav.IsAtlas)
                 {
-                    b.Placed = TownDemoView.Place(b.Root, nav, b.Location, 1f);
+                    // Pass exact b.Scale.x (planet-radian scale, NEVER 1f!) so conurbation blocks sit flat on the terrain
+                    // instead of floating high above the ground and parallax-shifting over the railway/expressway!
+                    b.Placed = TownDemoView.Place(b.Root, nav, b.Location, b.Scale.x);
                     if (b.Placed)
                     {
                         b.Root.rotation *= b.Yaw;
@@ -774,6 +787,87 @@ namespace Orbis.Flat
                 }
                 if (b.Root.gameObject.activeSelf != b.Placed) b.Root.gameObject.SetActive(b.Placed);
             }
+        }
+
+        /// <summary>
+        /// Publishes live geographic polylines of nearby railways, expressways and branch highways into each settlement
+        /// so TownModernTransitView guarantees ZERO city or village superblocks ever clip any rail track or highway ramp!
+        /// </summary>
+        internal void SyncExternalCorridorClearance(TownSite site, TownSettlement st)
+        {
+            if (site == null || st == null || site.Scale <= 0f || !st.IsModernMetropolis) return;
+            int sig = links.Count * 131 + modernLinks.Count * 37 + RailwayCount * 17 + HighwayCount * 7;
+            if (st.ExternalCorridorRevision == sig && sig > 0) return;
+            float maxMetres = site.Village ? 95f : 340f;
+            double maxRad = maxMetres * site.Scale;
+            var buf = new List<(Vector2 Pos, float ClearanceMetres)>(96);
+            void AddPolyline(TownMapRoad road, float halfWidthMetres, float minRadiusFromCenter)
+            {
+                if (road == null || !road.HasPath || road.TotalLength <= 0) return;
+                int n = Mathf.Clamp(Mathf.CeilToInt((float)(road.TotalLength / (angle * .12))), 10, 140);
+                for (int k = 0; k <= n; k++)
+                {
+                    var p = road.At(k / (float)n);
+                    if (Separation(p, site.Location) > maxRad) continue;
+                    var local = site.LocalMetres(p);
+                    if (local.magnitude < minRadiusFromCenter) continue;
+                    buf.Add((local, halfWidthMetres));
+                }
+            }
+            for (int i = 0; i < links.Count; i++)
+            {
+                var l = links[i];
+                if (l == null) continue;
+                bool touches = l.A.Key == site.Key || l.B.Key == site.Key;
+                if (!touches && Separation(l.A.Location, site.Location) > maxRad * 3.0
+                    && Separation(l.B.Location, site.Location) > maxRad * 3.0) continue;
+                if (modernLinks.TryGetValue(l, out var ml))
+                {
+                    if (ml.Rail != null) AddPolyline(ml.Rail, 5.2f, site.Village ? 16f : 102f);
+                    if (ml.Highway != null)
+                    {
+                        // For the main city highway, only enforce clearance south/outside the inner boulevard core;
+                        // for village branch highways, protect the entire branch ramp!
+                        bool isVillageBranch = l.A.Village || l.B.Village;
+                        AddPolyline(ml.Highway, isVillageBranch ? 4.4f : 4.8f,
+                            site.Village ? 16f : (isVillageBranch ? 105f : 105f));
+                    }
+                }
+                else if (l.Road != null && l.Road.HasPath && (l.A.Village || l.B.Village))
+                {
+                    AddPolyline(l.Road, 3.8f, site.Village ? 16f : 105f);
+                }
+            }
+            st.ExternalCorridorClearance = buf.Count > 0 ? buf.ToArray() : Array.Empty<(Vector2, float)>();
+            st.ExternalCorridorRevision = sig;
+        }
+
+        /// <summary>
+        /// Programmatic clipping audit: counts any ConurbationBlock overlapping m.Rail or m.Highway.
+        /// </summary>
+        internal int CountConurbationTrackOverlaps()
+        {
+            int hits = 0;
+            foreach (var m in modernLinks.Values)
+            {
+                if (!m.ConurbationBuilt || m.ConurbationBlocks.Count == 0) continue;
+                var samples = new List<(PlanetLocation Loc, double Clear)>();
+                void Sample(TownMapRoad r, double c)
+                {
+                    if (r == null || !r.HasPath || r.TotalLength <= 0) return;
+                    int n = Mathf.Clamp(Mathf.CeilToInt((float)(r.TotalLength / (angle * .10))), 12, 200);
+                    for (int k = 0; k <= n; k++) samples.Add((r.At(k / (float)n), c));
+                }
+                Sample(m.Rail, .21 * angle);
+                Sample(m.Highway, .21 * angle);
+                for (int i = 0; i < m.ConurbationBlocks.Count; i++)
+                {
+                    var b = m.ConurbationBlocks[i];
+                    for (int s = 0; s < samples.Count; s++)
+                        if (Separation(b.Location, samples[s].Loc) < samples[s].Clear) { hits++; break; }
+                }
+            }
+            return hits;
         }
 
         static void ClearConurbation(ModernLink m)

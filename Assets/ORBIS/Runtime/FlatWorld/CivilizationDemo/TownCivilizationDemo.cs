@@ -520,7 +520,11 @@ namespace Orbis.Flat
             if (day != lastHabitatDay)
             {
                 lastHabitatDay = day;
-                foreach (var site in catalog.Sites) TownHabitat.Survey(empire.Map, site, day);
+                foreach (var site in catalog.Sites)
+                {
+                    float urbanR = states.TryGetValue(site.Key, out var hst) ? hst.UrbanOuterRadiusMetres : 18f;
+                    TownHabitat.Survey(empire.Map, site, day, urbanR);
+                }
             }
             bool advancing = animate && !paused;
             bool local = natural && ModelsVisible;
@@ -630,6 +634,7 @@ namespace Orbis.Flat
             foreach (var site in visible)
             {
                 var view = views[site.Key];
+                roads.SyncExternalCorridorClearance(site, view.Town);
                 if (view != detailed) view.Town.SampleNightWatch(host.CalendarDay, sun);
                 view.Refresh(nav, view == detailed, advancing, buildingShadows, cameraView, remainder, advancing ? dt * host.TownClockRate * rate : 0f);
                 // Every city/village renders a compact clickable nameplate (opens standalone WorldBox City Window on click).

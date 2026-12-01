@@ -60,9 +60,10 @@ namespace Orbis.Flat
             AdvanceBackgroundFields(from, day);
             SyncExpansionSiegeGates(UnderSiegeBlockade);
             if (navigation != null) return;
-            bool expansionPending = CanExpandUrbanRings &&
+            bool modernPending = IsModernMetropolis && !Village && ModernPlannedBlockCount > 0 && ModernCompletedBlocks < ModernTargetBlocks;
+            bool expansionPending = modernPending || (CanExpandUrbanRings &&
                 (UrbanExpansionTier < 2 || !ExpansionRings[1].Completed || CountCompletedExpansionLots(2) < CountDryExpansionLots(2) ||
-                 HasPendingWallDemolitionOrInfill);
+                 HasPendingWallDemolitionOrInfill));
             if (Current == null && !expansionPending && (FortificationsStarted && CompletedFortificationTier == FortificationTargetTier ||
                 !FortificationsStarted && (Village || CampFortifications(Site.ArchitectureFamily)))) return;
             double lit = DaylightDays(from, day, Site.Location.Longitude, Site.Location.Latitude);

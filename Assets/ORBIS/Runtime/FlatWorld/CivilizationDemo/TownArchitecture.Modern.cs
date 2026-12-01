@@ -27,6 +27,7 @@ namespace Orbis.Flat
         static readonly Dictionary<(int, int, bool), Mesh> modernBuildings = new Dictionary<(int, int, bool), Mesh>();
         static readonly Mesh[] modernVehicles = new Mesh[9];
         static Mesh trainStationMeshRight, trainStationMeshLeft;
+        static Mesh modernCraneBaseMesh, modernCraneBoomMesh, workerHelmetMesh;
 
         /// <summary>Kinds that keep their historic form as protected heritage landmarks inside a modern city.</summary>
         internal static bool IsHeritageKind(TownBuildingKind kind) =>
@@ -768,64 +769,64 @@ namespace Orbis.Flat
             for (int s = -1; s <= 1; s++)
                 a.Box(hx + s * 3.1f, .54f, headZ + headD * .5f + 2.1f, .20f, 2.56f, .20f, MDarkMetal);
 
-            // 5) Grand Shanghai-Style Station Forecourt Plaza & Transit Interchange (站前广场, z in [+8.2, +26.8])
-            // Spans seamlessly from outer Station West Avenue curb (-10.6m) to Expressway curb (+5.8m) and right up to Station North Blvd (+26.8m)!
-            float xMin = expresswayOnRight ? -10.6f : -5.8f;
-            float xMax = expresswayOnRight ? 5.8f : 10.6f;
+            // 5) Grand Shanghai-Style Station Forecourt Plaza & Transit Interchange (站前广场, z in [+8.2, +20.2])
+            // Fits 100% flush south of Station North Boulevard's south curb (z_local = +20.2m = -102.8m world), with ONLY
+            // the two asphalt drop-off driveway ramps reaching +22.4m cleanly into the boulevard!
+            float xMin = expresswayOnRight ? -10.2f : -5.8f;
+            float xMax = expresswayOnRight ? 5.8f : 10.2f;
             float plazaW = xMax - xMin;
             float plazaCx = (xMin + xMax) * .5f;
-            // Full pale-granite concourse deck connecting headhouse straight up to the city's south boulevard (z = +26.8m!)
-            a.Box(plazaCx, .03f, 17.5f, plazaW, .08f, 18.8f, MGranite);
+            // Full pale-granite concourse deck flush with Station North Boulevard south curb (z in [8.2, 20.2])
+            a.Box(plazaCx, .03f, 14.2f, plazaW, .08f, 12.2f, MGranite);
             // Decorative dark granite plaza paving bands & central ceremonial axis walk
-            a.Box(plazaCx, .11f, 17.5f, plazaW - .5f, .02f, 18.2f, MGraniteDark);
-            a.Box(plazaCx, .13f, 17.5f, plazaW - 1.4f, .02f, 17.2f, MGranite);
+            a.Box(plazaCx, .11f, 14.2f, plazaW - .5f, .02f, 11.6f, MGraniteDark);
+            a.Box(plazaCx, .13f, 14.2f, plazaW - 1.4f, .02f, 10.8f, MGranite);
 
-            // Semicircular Asphalt Taxi & Bus Drop-Off Loop (落客环道) connecting city boulevard (+26.8m) -> entrance portico (+10.5m)
-            a.Box(hx, .14f, 11.4f, 11.2f, .03f, 2.35f, MPlazaRoad);             // Drop-off drive right in front of portico
-            a.Box(hx - 4.7f, .14f, 19.0f, 2.15f, .03f, 15.6f, MPlazaRoad);      // West entry ramp from Station North Blvd
-            a.Box(hx + 4.7f, .14f, 19.0f, 2.15f, .03f, 15.6f, MPlazaRoad);      // East exit ramp back to Station North Blvd
+            // Semicircular Asphalt Taxi & Bus Drop-Off Loop (落客环道) connecting Station North Blvd (+22.4m) -> entrance portico (+10.5m)
+            a.Box(hx, .14f, 11.1f, 11.2f, .03f, 2.20f, MPlazaRoad);             // Drop-off drive right in front of portico
+            a.Box(hx - 4.7f, .14f, 16.8f, 2.05f, .03f, 11.4f, MPlazaRoad);      // West entry ramp from Station North Blvd
+            a.Box(hx + 4.7f, .14f, 16.8f, 2.05f, .03f, 11.4f, MPlazaRoad);      // East exit ramp back to Station North Blvd
             // Direct asphalt slip-road apron connecting drop-off drive smoothly to the parallel Expressway edge!
             float slipX = expresswayOnRight ? (hx + 4.7f + xMax) * .5f : (hx - 4.7f + xMin) * .5f;
             float slipW = Mathf.Max(1.8f, expresswayOnRight ? (xMax - (hx + 3.6f)) : ((hx - 3.6f) - xMin));
-            a.Box(slipX, .14f, 11.4f, slipW, .03f, 2.35f, MPlazaRoad);
+            a.Box(slipX, .14f, 11.1f, slipW, .03f, 2.20f, MPlazaRoad);
 
-            // Central Landscaped Green Garden Island & Circular Fountain (上海站南广场风格中心绿岛景观, z = 18.6m)
-            a.Box(hx, .14f, 18.6f, 6.8f, .14f, 10.6f, MConcrete);
-            a.Box(hx, .28f, 18.6f, 6.2f, .06f, 10.0f, MGreen);
+            // Central Landscaped Green Garden Island & Circular Fountain (上海站南广场风格中心绿岛景观, z = 16.2m)
+            a.Box(hx, .14f, 16.2f, 6.8f, .14f, 6.6f, MConcrete);
+            a.Box(hx, .28f, 16.2f, 6.2f, .06f, 6.0f, MGreen);
             // Central stone-rimmed circular water fountain / floral centerpiece
-            a.Box(hx, .32f, 18.6f, 2.6f, .18f, 2.6f, MTile);
-            a.Box(hx, .42f, 18.6f, 2.0f, .10f, 2.0f, MWater);
-            a.Box(hx, .50f, 18.6f, .45f, .52f, .45f, MWhite);
+            a.Box(hx, .32f, 16.2f, 2.4f, .18f, 2.4f, MTile);
+            a.Box(hx, .42f, 16.2f, 1.85f, .10f, 1.85f, MWater);
+            a.Box(hx, .50f, 16.2f, .42f, .50f, .42f, MWhite);
             // Ornamental plaza trees framing the central green island & perimeter promenade
             foreach (var tp in new[] {
-                new Vector2(hx - 2.3f, 14.8f), new Vector2(hx + 2.3f, 14.8f),
-                new Vector2(hx - 2.3f, 22.4f), new Vector2(hx + 2.3f, 22.4f),
-                new Vector2(hx - 2.5f, 18.6f), new Vector2(hx + 2.5f, 18.6f) })
+                new Vector2(hx - 2.3f, 13.9f), new Vector2(hx + 2.3f, 13.9f),
+                new Vector2(hx - 2.3f, 18.5f), new Vector2(hx + 2.3f, 18.5f) })
             {
                 a.Box(tp.x, .34f, tp.y, .24f, .95f, .24f, MWood);
                 a.Box(tp.x, 1.15f, tp.y, 1.25f, .95f, 1.25f, MTreeDark);
                 a.Box(tp.x, 1.85f, tp.y, .85f, .58f, .85f, MTreeMid);
             }
 
-            // Outer-side Covered Bus & Metro Interchange Shelters (公交/地铁换乘走廊) + waiting buses & taxis!
-            float hubX = expresswayOnRight ? -8.4f : 8.4f;
-            a.Box(hubX, .14f, 17.5f, 2.8f, .18f, 13.6f, MConcrete);
-            a.Box(hubX, 2.25f, 17.5f, 3.0f, .12f, 12.8f, MGlassLight);
-            a.Box(hubX, 2.30f, 17.5f, 3.1f, .14f, 12.8f, MSignBlue);
+            // Outer-side Covered Bus & Metro Interchange Shelters (公交/地铁换乘走廊, strictly clear of Station North Blvd!)
+            float hubX = expresswayOnRight ? -8.2f : 8.2f;
+            a.Box(hubX, .14f, 14.5f, 2.5f, .18f, 9.6f, MConcrete);
+            a.Box(hubX, 2.25f, 14.5f, 2.7f, .12f, 9.0f, MGlassLight);
+            a.Box(hubX, 2.30f, 14.5f, 2.8f, .14f, 9.0f, MSignBlue);
             for (int k = -2; k <= 2; k++)
-                a.Box(hubX, .32f, 17.5f + k * 2.8f, .14f, 1.95f, .14f, MDarkMetal);
+                a.Box(hubX, .32f, 14.5f + k * 2.0f, .14f, 1.95f, .14f, MDarkMetal);
             // Queued city buses & yellow taxis right on the station drop-off bays (bringing the Shanghai hub alive!)
-            foreach (float bz in new[] { 14.2f, 20.6f })
+            foreach (float bz in new[] { 13.6f, 18.0f })
             {
                 float bx = hx - 4.7f;
-                a.Box(bx, .24f, bz, 1.12f, 1.05f, 3.20f, 0x2b7e5c);
-                a.Box(bx, .78f, bz, 1.15f, .38f, 2.65f, MGlassLight);
-                a.Box(bx, 1.29f, bz, .98f, .12f, 2.85f, MWhite);
+                a.Box(bx, .24f, bz, 1.12f, 1.05f, 3.00f, 0x2b7e5c);
+                a.Box(bx, .78f, bz, 1.15f, .38f, 2.50f, MGlassLight);
+                a.Box(bx, 1.29f, bz, .98f, .12f, 2.70f, MWhite);
             }
             foreach (float tx in new[] { hx - 2.4f, hx + 0.1f, hx + 2.5f })
             {
-                a.Box(tx, .22f, 11.4f, 1.75f, .52f, .88f, MSignYellow);
-                a.Box(tx, .64f, 11.4f, .98f, .34f, .78f, MGlassLight);
+                a.Box(tx, .22f, 11.1f, 1.75f, .52f, .88f, MSignYellow);
+                a.Box(tx, .64f, 11.1f, .98f, .34f, .78f, MGlassLight);
             }
 
             return slot = a.Finish(expresswayOnRight ? "Shanghai-style train station hub (R)" : "Shanghai-style train station hub (L)");
@@ -833,6 +834,110 @@ namespace Orbis.Flat
 
         internal static GameObject TrainStationObject(Transform parent, string label, bool expresswayOnRight = true) =>
             Instance(parent, string.IsNullOrEmpty(label) ? "火车站" : label, TrainStationMesh(expresswayOnRight));
+
+        /// <summary>
+        /// Modern urban construction site base (unit 15.8m x 15.8m footprint): orange-and-white safety perimeter fence,
+        /// gravel foundation pad, steel tube scaffolding cage with green dust netting, stacked rebar/timber materials,
+        /// and a tall bright-yellow lattice Tower Crane mast (塔吊塔身与脚手架).
+        /// </summary>
+        internal static GameObject ModernCraneBaseObject(Transform parent)
+        {
+            if (!modernCraneBaseMesh)
+            {
+                var a = new Form(false);
+                const uint MCraneYellow = 0xf0b822, MCraneDark = 0xc99212, MNetGreen = 0x3b8457, MDirtPad = 0x8f826c;
+                // Excavated gravel construction pad
+                a.Box(0f, .02f, 0f, 15.2f, .08f, 15.2f, MDirtPad);
+                // Perimeter orange-and-white striped safety hoarding fence (施工围挡)
+                for (int s = -1; s <= 1; s += 2)
+                {
+                    a.Box(0f, .10f, s * 7.55f, 15.2f, .72f, .16f, MWhite);
+                    a.Box(0f, .46f, s * 7.55f, 15.22f, .20f, .18f, MAwnOrange);
+                    a.Box(s * 7.55f, .10f, 0f, .16f, .72f, 15.2f, MWhite);
+                    a.Box(s * 7.55f, .46f, 0f, .18f, .20f, 15.22f, MAwnOrange);
+                }
+                // Steel-frame scaffolding towers & green construction safety netting along 4 corners
+                for (int sx = -1; sx <= 1; sx += 2)
+                for (int sz = -1; sz <= 1; sz += 2)
+                {
+                    float px = sx * 5.6f, pz = sz * 5.6f;
+                    a.Box(px, .10f, pz, .18f, 6.8f, .18f, MSteel);
+                    a.Box(px - sx * 1.4f, .10f, pz, .16f, 6.8f, .16f, MSteel);
+                    a.Box(px, .10f, pz - sz * 1.4f, .16f, 6.8f, .16f, MSteel);
+                    // Green safety mesh panels & horizontal steel ledgers
+                    for (int lv = 1; lv <= 3; lv++)
+                    {
+                        float y = lv * 2.0f;
+                        a.Box(px - sx * .7f, y, pz, 1.45f, .12f, .14f, MSteel);
+                        a.Box(px, y, pz - sz * .7f, .14f, .12f, 1.45f, MSteel);
+                        a.Box(px - sx * .7f, y - 1.5f, pz + sz * .06f, 1.38f, 1.42f, .06f, MNetGreen);
+                        a.Box(px + sx * .06f, y - 1.5f, pz - sz * .7f, .06f, 1.42f, 1.38f, MNetGreen);
+                    }
+                }
+                // Material staging area (steel rebar bundles, timber pallets & concrete mixer)
+                a.Box(-4.6f, .12f, -5.8f, 3.2f, .48f, 1.3f, MWood);
+                a.Box(-1.0f, .12f, -5.9f, 2.8f, .35f, 1.0f, MDarkMetal);
+                a.Box(2.4f, .12f, -5.8f, 2.2f, .75f, 1.4f, MConcrete);
+                // Bright-yellow Tower Crane foundation & vertical lattice mast (塔吊塔身, height 13.8m at corner (4.4, 4.4))
+                const float cx = 4.4f, cz = 4.4f;
+                a.Box(cx, .10f, cz, 2.6f, .62f, 2.6f, MConcrete);
+                for (int mx = -1; mx <= 1; mx += 2)
+                for (int mz = -1; mz <= 1; mz += 2)
+                    a.Box(cx + mx * .46f, .72f, cz + mz * .46f, .18f, 13.2f, .18f, MCraneYellow);
+                for (int lv = 0; lv < 7; lv++)
+                {
+                    float y = 1.4f + lv * 1.85f;
+                    a.Box(cx, y, cz, 1.08f, .14f, 1.08f, MCraneDark);
+                }
+                modernCraneBaseMesh = a.Finish("Modern construction scaffold & tower crane mast");
+            }
+            return Instance(parent, "施工脚手架与塔吊", modernCraneBaseMesh);
+        }
+
+        /// <summary>
+        /// Rotating yellow Tower Crane upper slewing jib boom, operator cab, concrete counterweight & hanging cable hook
+        /// (placed at local (4.4, 13.9, 4.4) inside ModernCraneBaseObject's frame so it smoothly rotates while building!).
+        /// </summary>
+        internal static GameObject ModernCraneBoomObject(Transform parent)
+        {
+            if (!modernCraneBoomMesh)
+            {
+                var a = new Form(false);
+                const uint MCraneYellow = 0xf0b822, MCraneDark = 0xc99212;
+                // Slewing ring + apex A-frame mast + operator cab
+                a.Box(0f, 0f, 0f, 1.25f, .36f, 1.25f, MDarkMetal);
+                a.Box(.82f, -.35f, .20f, .86f, 1.15f, 1.05f, MWhite);
+                a.Box(.84f, -.12f, .74f, .70f, .64f, .08f, MGlassLight);
+                Taper(a, 0f, .36f, 0f, 1.05f, 1.05f, 2.25f, .24f, .24f, MCraneYellow);
+                // Main horizontal lattice jib boom (+Z forward 11.2m) & counter-jib (-Z rear 4.4m)
+                a.Box(0f, .30f, 3.4f, .68f, .64f, 15.6f, MCraneYellow);
+                a.Box(0f, .92f, 3.4f, .26f, .26f, 15.2f, MCraneDark);
+                // Rear concrete counterweight blocks
+                a.Box(0f, .25f, -3.7f, 1.35f, 1.10f, 1.85f, MConcrete);
+                // Stay cables from apex to jib & counter-jib
+                a.Beam(P(0f, 2.55f, 0f), P(0f, .95f, 8.8f), .06f, .06f, MDarkMetal);
+                a.Beam(P(0f, 2.55f, 0f), P(0f, .95f, -3.8f), .06f, .06f, MDarkMetal);
+                // Trolley & vertical steel hoist cable with red-and-yellow crane hook block
+                a.Box(0f, -.10f, 6.4f, .76f, .34f, .86f, MSignRed);
+                a.Box(0f, -5.2f, 6.4f, .08f, 5.1f, .08f, MDarkMetal);
+                a.Box(0f, -5.5f, 6.4f, .44f, .52f, .44f, MSignYellow);
+                modernCraneBoomMesh = a.Finish("Modern tower crane slewing boom");
+            }
+            return Instance(parent, "塔吊吊臂", modernCraneBoomMesh);
+        }
+
+        /// <summary>Bright yellow construction safety hard-hat attached to active modern construction workers.</summary>
+        internal static GameObject WorkerHardHatObject(Transform parent)
+        {
+            if (!workerHelmetMesh)
+            {
+                var a = new Form(false);
+                a.Box(0f, 0f, 0f, .30f, .14f, .32f, 0xf5c024);
+                a.Box(0f, -.03f, .06f, .34f, .04f, .38f, 0xe0a814);
+                workerHelmetMesh = a.Finish("Construction worker hard hat");
+            }
+            return Instance(parent, "安全帽", workerHelmetMesh);
+        }
 
         static void Wheels(Form a, float halfTrack, float[] zs, float r)
         {

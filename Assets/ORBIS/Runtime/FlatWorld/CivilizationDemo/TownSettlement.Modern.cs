@@ -30,8 +30,37 @@ namespace Orbis.Flat
         internal readonly System.Collections.Generic.List<Rect> ModernBuildingFootprints = new System.Collections.Generic.List<Rect>();
         internal readonly System.Collections.Generic.List<(Vector2 A, Vector2 B, float HalfWidth)> ModernRoadCorridors =
             new System.Collections.Generic.List<(Vector2, Vector2, float)>();
+        // Sampled points (in local metres) of live regional railways, expressways & branch highways near this settlement
+        // so ZERO urban or village superblocks can ever overlap an intercity track, train, expressway or ramp!
+        internal (Vector2 Pos, float ClearanceMetres)[] ExternalCorridorClearance = System.Array.Empty<(Vector2, float)>();
+        internal int ExternalCorridorRevision;
         internal float ModernParkwayHalfEast, ModernParkwayHalfNorth;
         internal int ModernWallClearanceRevision;
+
+        internal bool PointHitsExternalCorridor(Vector2 pos, float halfExtentMetres)
+        {
+            var pts = ExternalCorridorClearance;
+            if (pts == null || pts.Length == 0) return false;
+            for (int i = 0; i < pts.Length; i++)
+            {
+                float r = pts[i].ClearanceMetres + halfExtentMetres;
+                if ((pos - pts[i].Pos).sqrMagnitude < r * r) return true;
+            }
+            return false;
+        }
+
+        internal bool IsWaterfrontGate(int side)
+        {
+            if (ExpansionRings != null)
+            {
+                for (int r = 0; r < ExpansionRings.Length; r++)
+                {
+                    var ring = ExpansionRings[r];
+                    if (ring != null && ring.Started && ring.GateWaterfront(side)) return true;
+                }
+            }
+            return false;
+        }
         int modernStageFrame = -1;
         TownModernStage modernStageCache;
 
@@ -246,8 +275,8 @@ namespace Orbis.Flat
             get
             {
                 if (Village) return 0;
-                int pop = Site?.City != null ? Site.City.PopulationCount() : 0;
-                if (UrbanExpansionTier >= 2 && (pop >= 4500 || ModernStageOverride >= (int)TownModernStage.Metropolis)) return 2;
+                int pop = EffectiveUrbanPopulation();
+                if (UrbanExpansionTier >= 2 && (pop >= 4500 || (ModernPopulationOverride < 0 && ModernStageOverride >= (int)TownModernStage.Metropolis))) return 2;
                 if (UrbanExpansionTier >= 1 || pop >= 1800) return 1;
                 return 0;
             }
