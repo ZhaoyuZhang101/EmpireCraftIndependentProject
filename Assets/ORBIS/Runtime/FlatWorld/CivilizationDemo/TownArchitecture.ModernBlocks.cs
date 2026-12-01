@@ -45,6 +45,130 @@ namespace Orbis.Flat
 
         static readonly Dictionary<(int, bool), Mesh> modernBlockMeshes = new Dictionary<(int, bool), Mesh>();
         static readonly Dictionary<int, Mesh> modernBlockGlows = new Dictionary<int, Mesh>();
+        static readonly Dictionary<(int, bool, bool, bool), Mesh> modernIntersectionMeshes = new Dictionary<(int, bool, bool, bool), Mesh>();
+        static Mesh modernOldTownApronMesh;
+
+        /// <summary>
+        /// Clean weathered-asphalt Intersection Deck + 4 corner concrete sidewalk aprons + crisp white zebra crosswalks
+        /// (placed at every road crossing at y=0.175m so perpendicular sidewalks & yellow lines NEVER slice across intersections!).
+        /// Unit footprint is 2m x 2m (x,z in [-1, 1]); scale X by vertical-road halfWidth and Z by horizontal-road halfWidth.
+        /// </summary>
+        internal static GameObject ModernIntersectionObject(Transform parent, byte armMask, bool railNS, bool railEW, bool simplified)
+        {
+            var key = ((int)armMask, railNS, railEW, simplified);
+            if (!modernIntersectionMeshes.TryGetValue(key, out var mesh) || !mesh)
+            {
+                var a = new Form(simplified);
+                const float y = .165f;
+                const float thick = .024f;
+                const uint Asphalt = 0x595c61; // Matches TownMapRoad CityAsphalt weathered charcoal (.35,.36,.38)
+                const uint Sidewalk = 0xb7b5ad; // Matches TownMapRoad pale concrete sidewalk (.72,.71,.68)
+                const uint Kerb = 0xd2d0c9;
+                const uint Paint = 0xe8e8e4;
+
+                // Full weathered asphalt deck spanning the carriageway core (completely covers overlapping road ribbons!)
+                a.Box(0f, y, 0f, 1.48f, thick, 1.48f, Asphalt);
+                // Smooth extensions under active road arms to join seamlessly with entering asphalt carriageways
+                if ((armMask & 1) != 0) a.Box(0f, y, .86f, 1.44f, thick, .28f, Asphalt);
+                if ((armMask & 2) != 0) a.Box(0f, y, -.86f, 1.44f, thick, .28f, Asphalt);
+                if ((armMask & 4) != 0) a.Box(.86f, y, 0f, .28f, thick, 1.44f, Asphalt);
+                if ((armMask & 8) != 0) a.Box(-.86f, y, 0f, .28f, thick, 1.44f, Asphalt);
+
+                // Clean corner concrete sidewalk aprons + raised granite corner kerbs (never blocking car lanes!)
+                for (int sx = -1; sx <= 1; sx += 2)
+                for (int sz = -1; sz <= 1; sz += 2)
+                {
+                    a.Box(sx * .865f, y + .006f, sz * .865f, .27f, thick, .27f, Sidewalk);
+                    a.Box(sx * .735f, y + .010f, sz * .865f, .032f, thick, .27f, Kerb);
+                    a.Box(sx * .865f, y + .010f, sz * .735f, .27f, thick, .032f, Kerb);
+                }
+
+                // Close any non-existent arm of a T-junction cleanly with continuous pale concrete sidewalk + kerb
+                if ((armMask & 1) == 0)
+                {
+                    a.Box(0f, y + .006f, .865f, 1.46f, thick, .27f, Sidewalk);
+                    a.Box(0f, y + .010f, .735f, 1.46f, thick, .032f, Kerb);
+                }
+                if ((armMask & 2) == 0)
+                {
+                    a.Box(0f, y + .006f, -.865f, 1.46f, thick, .27f, Sidewalk);
+                    a.Box(0f, y + .010f, -.735f, 1.46f, thick, .032f, Kerb);
+                }
+                if ((armMask & 4) == 0)
+                {
+                    a.Box(.865f, y + .006f, 0f, .27f, thick, 1.46f, Sidewalk);
+                    a.Box(.735f, y + .010f, 0f, .032f, thick, 1.46f, Kerb);
+                }
+                if ((armMask & 8) == 0)
+                {
+                    a.Box(-.865f, y + .006f, 0f, .27f, thick, 1.46f, Sidewalk);
+                    a.Box(-.735f, y + .010f, 0f, .032f, thick, 1.46f, Kerb);
+                }
+
+                // Crisp white zebra crosswalks & stop bars ONLY at close-up street zoom (!simplified)
+                if (!simplified)
+                {
+                    const int bars = 6;
+                    if ((armMask & 1) != 0)
+                    {
+                        for (int b = 0; b < bars; b++)
+                            a.Box(Mathf.Lerp(-.56f, .56f, b / (float)(bars - 1)), y + .026f, .84f, .10f, .006f, .24f, Paint);
+                    }
+                    if ((armMask & 2) != 0)
+                    {
+                        for (int b = 0; b < bars; b++)
+                            a.Box(Mathf.Lerp(-.56f, .56f, b / (float)(bars - 1)), y + .026f, -.84f, .10f, .006f, .24f, Paint);
+                    }
+                    if ((armMask & 4) != 0)
+                    {
+                        for (int b = 0; b < bars; b++)
+                            a.Box(.84f, y + .026f, Mathf.Lerp(-.56f, .56f, b / (float)(bars - 1)), .24f, .006f, .10f, Paint);
+                    }
+                    if ((armMask & 8) != 0)
+                    {
+                        for (int b = 0; b < bars; b++)
+                            a.Box(-.84f, y + .026f, Mathf.Lerp(-.56f, .56f, b / (float)(bars - 1)), .24f, .006f, .10f, Paint);
+                    }
+                }
+
+                // Embedded steel light-rail grade crossing right across the intersection deck
+                if (railNS)
+                {
+                    a.Box(0f, y + .016f, 0f, .38f, .014f, 1.98f, BPadLight);
+                    a.Box(-.11f, y + .030f, 0f, .035f, .008f, 1.98f, 0xcad0d8);
+                    a.Box(.11f, y + .030f, 0f, .035f, .008f, 1.98f, 0xcad0d8);
+                }
+                if (railEW)
+                {
+                    a.Box(0f, y + .016f, 0f, 1.98f, .014f, .38f, BPadLight);
+                    a.Box(0f, y + .030f, -.11f, 1.98f, .008f, .035f, 0xcad0d8);
+                    a.Box(0f, y + .030f, .11f, 1.98f, .008f, .035f, 0xcad0d8);
+                }
+
+                mesh = a.Finish($"ModernIntersection m{armMask}{(simplified ? " · reg" : " · loc")}");
+                modernIntersectionMeshes[key] = mesh;
+            }
+            return Instance(parent, "现代路口", mesh);
+        }
+
+        /// <summary>
+        /// Octagonal impervious old-town urban ground plane (y=0.02m, shown ONLY at regional/satellite zoom!) so the
+        /// historic core inside preserved octagonal ancient city walls reads as dense urban fabric with zero corners poking out.
+        /// Unit radius 1m; scale X by wallE and Z by wallN.
+        /// </summary>
+        internal static GameObject ModernOldTownGroundObject(Transform parent)
+        {
+            if (!modernOldTownApronMesh)
+            {
+                var a = new Form(false);
+                // 12-sided rounded octagonal apron matching the ancient rampart silhouette cleanly
+                a.Round(0f, 0f, 0f, 1.00f, 1.00f, .018f, 1f, BParkGrass, 12);
+                a.Round(0f, .018f, 0f, .91f, .91f, .016f, 1f, BPadWarm, 12);
+                a.Round(0f, .034f, 0f, .76f, .76f, .012f, 1f, BPadLight, 12);
+                modernOldTownApronMesh = a.Finish("ModernOldTownApron");
+            }
+            return Instance(parent, "老城硬化地基", modernOldTownApronMesh);
+        }
 
         /// <summary>Number of distinct buildings represented inside a superblock archetype (for city HUD telemetry).</summary>
         internal static int ModernBlockBuildingCount(ModernBlockKind kind) => kind switch
@@ -495,25 +619,29 @@ namespace Orbis.Flat
                 UrbanTree(a, trees[i, 0], trees[i, 1], .76f + (i % 2) * .16f, 1.75f);
         }
 
-        // Organic Urban-Rural Transition Fringe (NO opaque concrete box — dissolves city edge smoothly into countryside!)
+        // Organic Urban-Rural Transition Fringe (connected low-rise carpet dissolving smoothly into rural green!)
         static void BlockSuburbanGreenEdge(Form a)
         {
-            // Small partial driveway/courtyard pockets only — raw terrain shows through naturally around the edges!
-            a.Box(-3.2f, .06f, -3.2f, 5.2f, .05f, 4.6f, BPadWarm);
-            a.Box(3.4f, .06f, 2.8f, 4.8f, .05f, 4.4f, BPadLight);
-            // 3 scattered low 1-2 storey edge villas / market greenhouses
-            PitchedWing(a, -3.6f, -3.4f, 2.8f, 2.4f, .10f, 2, 1.30f, BWallWarm, BRoofTerra, alongX: true);
-            PitchedWing(a, 3.6f, 2.8f, 2.6f, 2.5f, .10f, 2, 1.30f, BWallWhite, BRoofZinc, alongX: false);
-            // Low pale agricultural greenhouse / suburban workshop shed
-            a.Box(-2.8f, .10f, 3.6f, 4.2f, 1.55f, 2.4f, BWallWhite);
-            a.Box(-2.8f, 1.65f, 3.6f, 4.4f, .14f, 2.6f, BRoofWarehouse);
-            // Generous green tree belt blending into surrounding rural grass
+            // Soft blended olive-lawn base + internal neighborhood cul-de-sac connecting to the urban road
+            a.Box(0f, 0f, 0f, 15.2f, .06f, 15.2f, BSuburbLawn);
+            a.Box(0f, .07f, -2.0f, 14.8f, .03f, 1.8f, BPadMid);
+            a.Box(-2.2f, .07f, 1.5f, 1.7f, .03f, 9.0f, BPadMid);
+            // 6 varied low 1-2 storey edge homes, workshops & pale market greenhouses (fine-grained Google Earth carpet)
+            PitchedWing(a, -4.8f, -5.0f, 2.5f, 2.2f, .07f, 2, 1.28f, BWallWarm, BRoofTerra, alongX: true);
+            PitchedWing(a, -0.6f, -5.0f, 2.4f, 2.2f, .07f, 2, 1.28f, BWallWhite, BRoofZinc, alongX: true);
+            PitchedWing(a,  3.8f, -4.8f, 2.4f, 2.3f, .07f, 2, 1.28f, BWallWarm, BRoofDark, alongX: false);
+            PitchedWing(a, -5.0f,  2.2f, 2.6f, 2.4f, .07f, 2, 1.28f, BWallWhite, BRoofTile, alongX: true);
+            PitchedWing(a,  3.6f,  2.8f, 2.6f, 2.5f, .07f, 2, 1.28f, BWallWarm, BRoofZinc, alongX: false);
+            // Pale suburban greenhouse / light workshop shed
+            a.Box(0.8f, .08f, 4.4f, 4.0f, 1.45f, 2.3f, BWallWhite);
+            a.Box(0.8f, 1.53f, 4.4f, 4.2f, .14f, 2.5f, BRoofWarehouse);
+            // Lush tree groves softening the city edge into surrounding countryside
             float[,] trees = {
-                { 3.8f, -3.6f }, { 5.4f, -1.8f }, { 2.0f, -5.2f }, { -5.6f, 1.2f },
-                { 0.2f, 0.4f }, { -0.8f, 5.2f }, { 5.2f, 5.6f }, { -5.8f, -5.4f }
+                { -6.5f, -2.0f }, { 6.2f, -1.6f }, { 1.6f, -6.4f }, { -5.8f, 5.4f },
+                { 0.2f, 0.8f }, { -2.4f, 6.2f }, { 5.8f, 5.6f }, { -6.4f, -6.2f }, { 6.2f, 1.4f }
             };
             for (int i = 0; i < trees.GetLength(0); i++)
-                UrbanTree(a, trees[i, 0], trees[i, 1], .85f + (i % 3) * .15f, 1.9f);
+                UrbanTree(a, trees[i, 0], trees[i, 1], .82f + (i % 3) * .14f, 1.85f);
         }
     }
 }

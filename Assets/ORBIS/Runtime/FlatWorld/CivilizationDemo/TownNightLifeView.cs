@@ -365,7 +365,7 @@ namespace Orbis.Flat
                     var st = streets[sIdx];
                     if (st.Use == TownDistrict.CropSoil || st.Use == TownDistrict.Defence || st.Points.Length < 2) continue;
                     float visualHw = builtModern
-                        ? st.HalfWidth * (sIdx < town.Streets.Length ? 2.00f : 2.15f)
+                        ? st.HalfWidth * (sIdx < town.Streets.Length ? 2.00f : 1.65f)
                         : st.HalfWidth;
                     float lampOffset = builtModern ? visualHw * 0.78f : (st.HalfWidth + 0.48f);
                     float buildingClear = builtModern ? 1.45f : 1.95f;
@@ -431,7 +431,7 @@ namespace Orbis.Flat
                             var right = new Vector2(dir.y, -dir.x);
 
                             float visualHw = builtModern
-                                ? st.HalfWidth * (sIdx < town.Streets.Length ? 2.00f : 2.15f)
+                                ? st.HalfWidth * (sIdx < town.Streets.Length ? 2.00f : 1.65f)
                                 : st.HalfWidth;
                             float stallOffset = builtModern ? visualHw * 0.94f : (st.HalfWidth + 1.15f);
                             float stallClear = builtModern ? 2.00f : 2.55f;
@@ -534,7 +534,7 @@ namespace Orbis.Flat
                 var st = streets[i];
                 if (st.Use == TownDistrict.CropSoil || st.Use == TownDistrict.Defence || st.Points.Length < 2) continue;
                 float visualHw = town.IsModernMetropolis
-                    ? st.HalfWidth * (i < town.Streets.Length ? 2.00f : 2.15f)
+                    ? st.HalfWidth * (i < town.Streets.Length ? 2.00f : 1.65f)
                     : st.HalfWidth;
                 routes.Add((st, visualHw));
             }

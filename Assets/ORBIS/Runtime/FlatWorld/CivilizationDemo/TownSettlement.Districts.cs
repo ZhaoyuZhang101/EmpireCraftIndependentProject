@@ -253,7 +253,7 @@ namespace Orbis.Flat
             {
                 var street = allStreets[s];
                 if (street.Use == TownDistrict.CropSoil || street.Use == TownDistrict.Defence) continue;
-                float visualHw = street.HalfWidth * (s < coreCount ? (Village ? 1.65f : 2.00f) : 2.15f);
+                float visualHw = street.HalfWidth * (s < coreCount ? (Village ? 1.65f : 2.00f) : 1.65f);
                 if (visualHw < .1f) continue;
                 float bestSq = float.PositiveInfinity;
                 for (int i = 1; i < street.Points.Length; i++)

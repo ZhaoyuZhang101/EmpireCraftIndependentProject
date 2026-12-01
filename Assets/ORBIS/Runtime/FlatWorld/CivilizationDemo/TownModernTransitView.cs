@@ -64,6 +64,18 @@ namespace Orbis.Flat
             public bool Placed;
         }
 
+        sealed class IntersectionNode
+        {
+            public Transform Root;
+            public PlanetLocation Location;
+            public Vector3 ScaleMul;
+            public byte ArmMask;
+            public bool RailNS, RailEW;
+            public GameObject Compact, Detailed;
+            public int SurfaceRevision = -1;
+            public bool Placed;
+        }
+
         // Human-proportioned vehicle scales relative to 1.70m HanTownVillager pedestrians:
         // Sedan/Taxi: 2.30m x 1.04m x 1.00m | Bus: 4.72m x 1.15m x 1.80m | 2-car Tram: 12.1m x 1.40m x 2.03m
         const float CarScale = 2.25f, BusScale = 2.05f, TramScale = 2.25f;
@@ -76,9 +88,14 @@ namespace Orbis.Flat
         readonly TownSite site;
         readonly WorldData world;
         readonly float angle, tilesPerMetre;
-        Transform root, roadsRoot, sprawlRoot, vehiclesRoot, tramRoot;
+        Transform root, roadsRoot, intersectionsRoot, sprawlRoot, vehiclesRoot, tramRoot;
+        Transform oldTownApron;
+        Vector3 oldTownApronScale;
+        int oldTownApronRev = -1;
         readonly List<TownMapRoad> roads = new List<TownMapRoad>();
         readonly List<SuperblockNode> blocks = new List<SuperblockNode>();
+        readonly List<IntersectionNode> intersections = new List<IntersectionNode>();
+        readonly List<Vector2[]> ringExpresswayPolys = new List<Vector2[]>();
         readonly List<Lane> streetLanes = new List<Lane>();
         readonly List<Lane> railLanes = new List<Lane>();
         readonly List<Vehicle> vehicles = new List<Vehicle>();
@@ -185,14 +202,50 @@ namespace Orbis.Flat
 
         void RefreshSuperblocks(FlatScrollNavigator nav, bool detailed, TownBuildingShadows shadows)
         {
-            if (blocks.Count == 0) return;
             var frame = parent.localToWorldMatrix;
             if (lastChart != nav || !lastFrame.Equals(frame) || nav.IsAtlas)
             {
                 for (int i = 0; i < blocks.Count; i++) blocks[i].SurfaceRevision = -1;
+                for (int i = 0; i < intersections.Count; i++) intersections[i].SurfaceRevision = -1;
+                oldTownApronRev = -1;
                 lastChart = nav;
                 lastFrame = frame;
             }
+            if (oldTownApron)
+            {
+                // Use rich textured TownGroundPaving up close (detailed), and octagonal impervious apron at regional zoom!
+                bool showApron = !detailed;
+                if (showApron && oldTownApronRev != nav.TownSurfaceRevision)
+                {
+                    bool apronPlaced = TownDemoView.Place(oldTownApron, nav, site.Location, site.Scale);
+                    if (apronPlaced) oldTownApron.localScale = oldTownApronScale * site.Scale;
+                    showApron = apronPlaced;
+                    oldTownApronRev = nav.TownSurfaceRevision;
+                }
+                if (oldTownApron.gameObject.activeSelf != showApron) oldTownApron.gameObject.SetActive(showApron);
+            }
+            for (int i = 0; i < intersections.Count; i++)
+            {
+                var j = intersections[i];
+                if (j.SurfaceRevision != nav.TownSurfaceRevision)
+                {
+                    j.Placed = TownDemoView.Place(j.Root, nav, j.Location, site.Scale);
+                    if (j.Placed) j.Root.localScale = j.ScaleMul * site.Scale;
+                    j.SurfaceRevision = nav.TownSurfaceRevision;
+                }
+                if (j.Root.gameObject.activeSelf != j.Placed) j.Root.gameObject.SetActive(j.Placed);
+                if (!j.Placed) continue;
+                if (!detailed && !j.Compact)
+                {
+                    j.Compact = TownArchitecture.ModernIntersectionObject(j.Root, j.ArmMask, j.RailNS, j.RailEW, simplified: true);
+                    TownArchitecture.SetRegionBlend(j.Compact, 1f);
+                }
+                if (detailed && !j.Detailed)
+                    j.Detailed = TownArchitecture.ModernIntersectionObject(j.Root, j.ArmMask, j.RailNS, j.RailEW, simplified: false);
+                Show(j.Compact, !detailed);
+                Show(j.Detailed, detailed);
+            }
+            if (blocks.Count == 0) return;
             bool night = town.IsNight;
             for (int i = 0; i < blocks.Count; i++)
             {
@@ -374,26 +427,81 @@ namespace Orbis.Flat
 
             root = TownDemoView.Child(parent, "现代都市多圈层街区与交通");
             roadsRoot = TownDemoView.Child(root, "四级现代路网");
+            intersectionsRoot = TownDemoView.Child(root, "现代路口与斑马线");
             sprawlRoot = TownDemoView.Child(root, "百城分型街区群");
             vehiclesRoot = TownDemoView.Child(root, "车流");
 
             // 1) Inner widened historic streets (for downtown car & bus flow, strictly inside asphalt carriageway |x| <= 0.56)
             var streets = town.ActiveCrowdStreets();
+            var innerSegs = new List<(Vector2 a, Vector2 b, float hw)>(32);
             for (int i = 0; i < streets.Length; i++)
             {
                 var st = streets[i];
                 if (st.Use == TownDistrict.CropSoil || st.Use == TownDistrict.Defence || st.Use == TownDistrict.Farming ||
                     st.Use == TownDistrict.Outside || st.Points.Length < 2) continue;
-                float modernMul = i < town.Streets.Length ? 2.00f : 2.15f;
-                var lane = MakeLane(st.Points, st.HalfWidth * modernMul, false);
+                float modernMul = i < town.Streets.Length ? 2.00f : 1.65f;
+                float hw = st.HalfWidth * modernMul;
+                var lane = MakeLane(st.Points, hw, false);
                 if (lane != null) streetLanes.Add(lane);
+                for (int k = 1; k < st.Points.Length; k++)
+                    innerSegs.Add((st.Points[k - 1], st.Points[k], hw));
+            }
+            // Place clean asphalt + 4-way zebra crosswalk intersection decks at inner downtown crossings so perpendicular
+            // concrete sidewalks NEVER slice across the middle of asphalt carriageways!
+            var innerJunctions = new List<(Vector2 pos, float hwX, float hwZ, byte mask)>();
+            for (int i = 0; i < innerSegs.Count; i++)
+            {
+                var s1 = innerSegs[i];
+                Vector2 segDir1 = s1.b - s1.a;
+                if (segDir1.sqrMagnitude < .25f) continue;
+                bool h1 = Mathf.Abs(segDir1.x) >= Mathf.Abs(segDir1.y);
+                for (int j = i + 1; j < innerSegs.Count; j++)
+                {
+                    var s2 = innerSegs[j];
+                    Vector2 segDir2 = s2.b - s2.a;
+                    if (segDir2.sqrMagnitude < .25f) continue;
+                    bool h2 = Mathf.Abs(segDir2.x) >= Mathf.Abs(segDir2.y);
+                    if (h1 == h2) continue;
+                    if (!TrySegmentCross(s1.a, s1.b, s2.a, s2.b, out var hit)) continue;
+                    float hwH = h1 ? s1.hw : s2.hw;
+                    float hwV = h1 ? s2.hw : s1.hw;
+                    bool dup = false;
+                    for (int q = 0; q < innerJunctions.Count; q++)
+                        if ((innerJunctions[q].pos - hit).sqrMagnitude < 4.0f) { dup = true; break; }
+                    if (dup) continue;
+                    var hs = h1 ? s1 : s2;
+                    var vs = h1 ? s2 : s1;
+                    byte mask = 0;
+                    if (Mathf.Max(vs.a.y, vs.b.y) > hit.y + .7f) mask |= 1; // North
+                    if (Mathf.Min(vs.a.y, vs.b.y) < hit.y - .7f) mask |= 2; // South
+                    if (Mathf.Max(hs.a.x, hs.b.x) > hit.x + .7f) mask |= 4; // East
+                    if (Mathf.Min(hs.a.x, hs.b.x) < hit.x - .7f) mask |= 8; // West
+                    if (mask != 0) innerJunctions.Add((hit, hwV, hwH, mask));
+                }
+            }
+            for (int i = 0; i < innerJunctions.Count; i++)
+            {
+                var jj = innerJunctions[i];
+                intersections.Add(new IntersectionNode
+                {
+                    Root = TownDemoView.Child(intersectionsRoot, $"老城路口_{i}"),
+                    Location = site.Offset(jj.pos),
+                    ScaleMul = new Vector3(jj.hwX, 1f, jj.hwZ),
+                    ArmMask = jj.mask
+                });
             }
 
             // 2) Construct a 5-ring non-uniform orthogonal metropolis grid around the preserved ancient city walls:
-            //    Rings 1..3 (19.5m -> 21.0m -> 22.0m) = Mature Urban Built-Up Core encircled by the Ring Expressway;
-            //    Ring 4 (22.5m, OUTSIDE the Ring Expressway) = Feathered Low-Rise Suburban Fringe & Rail-Side Industrial Belt!
+            //    Rings 1..3 (19.5m -> 21.0m -> 22.0m) = Mature Urban Built-Up Core encircled by the smooth Ring Expressway;
+            //    Ring 4 (22.5m, OUTSIDE the Ring Expressway) = Connected Feathered Low-Rise Suburban Fringe & Rail-Side Industrial Belt!
             float wallE = town.UrbanExpansionTier >= 2 ? 41.5f : town.UrbanExpansionTier == 1 ? 29.5f : 17.5f;
             float wallN = town.UrbanExpansionTier >= 2 ? 31.5f : town.UrbanExpansionTier == 1 ? 22.0f : 13.0f;
+            // Impervious weathered stone/concrete ground apron inside the ancient walls (y=0.02m, strictly beneath roads!)
+            // so even from 45km Google-Earth altitude the historic core reads as dense city fabric framed by a green moat park.
+            oldTownApron = TownDemoView.Child(root, "老城硬化底盘");
+            TownArchitecture.ModernOldTownGroundObject(oldTownApron);
+            oldTownApronScale = new Vector3(wallE - .8f, 1f, wallN - .8f);
+            oldTownApronRev = -1;
             float ringE = wallE + 4.5f;
             float ringN = wallN + 4.5f;
             const float d1 = 19.5f, d2 = 21.0f, d3 = 22.0f, d4 = 22.5f;
@@ -470,12 +578,42 @@ namespace Orbis.Flat
                 coreCells.RemoveRange(0, convert);
             }
 
+            // Prune any disconnected floating fringe islands so outer suburban blocks always attach organically to the city!
+            var connected = new bool[nx, nz];
+            var bfs = new Queue<(int x, int z)>();
+            for (int i = 0; i < coreCells.Count; i++)
+            {
+                connected[coreCells[i].ix, coreCells[i].iz] = true;
+                bfs.Enqueue((coreCells[i].ix, coreCells[i].iz));
+            }
+            int[] ox = { 1, -1, 0, 0 }, oz = { 0, 0, 1, -1 };
+            while (bfs.Count > 0)
+            {
+                var (cx0, cz0) = bfs.Dequeue();
+                for (int d = 0; d < 4; d++)
+                {
+                    int nx0 = cx0 + ox[d], nz0 = cz0 + oz[d];
+                    if (nx0 < 0 || nx0 >= nx || nz0 < 0 || nz0 >= nz || connected[nx0, nz0] || cellZone[nx0, nz0] == 0) continue;
+                    connected[nx0, nz0] = true;
+                    bfs.Enqueue((nx0, nz0));
+                }
+            }
+            for (int i = fringeCells.Count - 1; i >= 0; i--)
+            {
+                var c = fringeCells[i];
+                if (!connected[c.ix, c.iz])
+                {
+                    cellZone[c.ix, c.iz] = 0;
+                    fringeCells.RemoveAt(i);
+                }
+            }
+
             // 4) 4-Tier Google-Earth Visual Road Hierarchy:
             //    0 = absent
             //    1 = Secondary Urban Collector & Suburban Street (UrbanCollector, 2.05m hw — calm gray asphalt, NO yellow stripes!)
-            //    2 = Primary Urban Arterial & Ring-Wall Parkway (CityAsphalt, 2.95m hw — pale sidewalks + crosswalks)
-            //    3 = Grand Cardinal Light-Rail Boulevard (CityAsphalt, 4.10m hw + LightRail median inside core)
-            //    4 = 6-Lane Urban Ring Expressway (Expressway, 4.40m hw — cleanly encircles the mature core Rings 1..3!)
+            //    2 = Primary Urban Arterial & Ring-Wall Parkway (CityAsphalt, 2.95m hw — pale sidewalks + clean intersections)
+            //    3 = Grand Cardinal Light-Rail Boulevard (CityAsphalt, 4.10m hw + LightRail median OUTSIDE ancient walls!)
+            //    + Separate Smooth Rounded 6-Lane Ring Expressway Beltway (Expressway, 4.35m hw — ZERO 90-degree stair-step zig-zags!)
             var hEdge = new byte[nx, nz + 1];
             var vEdge = new byte[nx + 1, nz];
             bool IsCoreOrWall(int ix, int iz) =>
@@ -498,9 +636,8 @@ namespace Orbis.Flat
                 bool isWallRing = (wBelow && zAbove > 0) || (wAbove && zBelow > 0);
                 bool isCorePerimeter = (zBelow == 1 && !IsCoreOrWall(ix, iz)) || (zAbove == 1 && !IsCoreOrWall(ix, iz - 1));
                 bool isPrimaryGrid = touchesCore && (iz == 2 || iz == 10);
-                hEdge[ix, iz] = isCorePerimeter ? (byte)4
-                    : (isMainAxis && touchesCore) ? (byte)3
-                    : (isWallRing || isPrimaryGrid || isMainAxis) ? (byte)2
+                hEdge[ix, iz] = (isMainAxis && touchesCore) ? (byte)3
+                    : (isWallRing || isPrimaryGrid || isMainAxis || isCorePerimeter) ? (byte)2
                     : (byte)1;
             }
             for (int ix = 0; ix <= nx; ix++)
@@ -519,15 +656,14 @@ namespace Orbis.Flat
                 bool isWallRing = (wLeft && zRight > 0) || (wRight && zLeft > 0);
                 bool isCorePerimeter = (zLeft == 1 && !IsCoreOrWall(ix, iz)) || (zRight == 1 && !IsCoreOrWall(ix - 1, iz));
                 bool isPrimaryGrid = touchesCore && (ix == 2 || ix == 10);
-                vEdge[ix, iz] = isCorePerimeter ? (byte)4
-                    : (isMainAxis && touchesCore) ? (byte)3
-                    : (isWallRing || isPrimaryGrid || isMainAxis) ? (byte)2
+                vEdge[ix, iz] = (isMainAxis && touchesCore) ? (byte)3
+                    : (isWallRing || isPrimaryGrid || isMainAxis || isCorePerimeter) ? (byte)2
                     : (byte)1;
             }
 
             static float EdgeHalfWidth(byte kind) => kind switch
             {
-                4 => 4.40f, // 6-lane Urban Ring Expressway (8.8m wide)
+                4 => 4.35f, // 6-lane Smooth Ring Expressway Beltway (8.7m wide)
                 3 => 4.10f, // Grand Cardinal Light-Rail Boulevard (8.2m wide)
                 2 => 2.95f, // Ring-Wall Parkway & Primary Urban Arterial (5.9m wide)
                 1 => 2.05f, // Secondary Collector & Suburban Neighborhood Street (4.1m wide)
@@ -538,28 +674,41 @@ namespace Orbis.Flat
             void EmitRoadRun(Vector2 a, Vector2 b, byte kind)
             {
                 float hw = EdgeHalfWidth(kind);
-                bool isExpress = kind == 4;
-                if (isExpress) hasExpressway = true;
                 var dir = (b - a).normalized;
-                float ext = hw * .62f;
+                float ext = hw * .45f;
                 var aExt = IsDry(a - dir * ext) ? a - dir * ext : a;
                 var bExt = IsDry(b + dir * ext) ? b + dir * ext : b;
                 var pts = new[] { aExt, Vector2.Lerp(a, b, .5f), bExt };
-                var style = kind == 4 ? TownMapRoad.SurfaceStyle.Expressway
-                    : kind >= 2 ? TownMapRoad.SurfaceStyle.CityAsphalt
-                    : TownMapRoad.SurfaceStyle.UrbanCollector;
-                AddRoad(pts, hw, style, queueOffset: isExpress ? 1 : 0);
-                var lane = MakeLane(new[] { a, b }, hw, loop: false, checkDry: true, multiLane: hw >= 2.8f, express: isExpress);
+                var style = kind >= 2 ? TownMapRoad.SurfaceStyle.CityAsphalt : TownMapRoad.SurfaceStyle.UrbanCollector;
+                AddRoad(pts, hw, style, queueOffset: 0);
+                var lane = MakeLane(new[] { a, b }, hw, loop: false, checkDry: true, multiLane: hw >= 2.8f, express: false);
                 if (lane == null) return;
                 if (kind == 3 && lane.Length >= 18f && railLanes.Count < 4)
                 {
-                    lane.HasRail = true;
-                    AddRoad(new[] { a, Vector2.Lerp(a, b, .5f), b }, 1.05f, TownMapRoad.SurfaceStyle.LightRail, queueOffset: 2);
-                    railLanes.Add(MakeLane(new[] { a, b }, 1.05f, loop: false, checkDry: true));
+                    // Trim LightRail cleanly OUTSIDE the Ring-Wall Parkway so tram tracks NEVER poke into ancient gatehouses!
+                    Vector2 ra = a, rb = b;
+                    bool horizontal = Mathf.Abs(dir.x) > Mathf.Abs(dir.y);
+                    float wallLimit = horizontal ? ringE + 2.6f : ringN + 2.6f;
+                    if (horizontal)
+                    {
+                        if (Mathf.Abs(ra.x) < wallLimit) ra.x = Mathf.Sign(rb.x) * wallLimit;
+                        if (Mathf.Abs(rb.x) < wallLimit) rb.x = Mathf.Sign(ra.x) * wallLimit;
+                    }
+                    else
+                    {
+                        if (Mathf.Abs(ra.y) < wallLimit) ra.y = Mathf.Sign(rb.y) * wallLimit;
+                        if (Mathf.Abs(rb.y) < wallLimit) rb.y = Mathf.Sign(ra.y) * wallLimit;
+                    }
+                    if (Vector2.Distance(ra, rb) >= 14f)
+                    {
+                        lane.HasRail = true;
+                        AddRoad(new[] { ra, Vector2.Lerp(ra, rb, .5f), rb }, 1.05f, TownMapRoad.SurfaceStyle.LightRail, queueOffset: 2);
+                        railLanes.Add(MakeLane(new[] { ra, rb }, 1.05f, loop: false, checkDry: true));
+                    }
                 }
                 streetLanes.Add(lane);
-                // Register walkable inner/mid-ring boulevards & collectors for sidewalk pedestrians (NEVER expressways!)
-                if (!isExpress && SidewalkBoulevards.Count < 14 && lane.Length >= 16f &&
+                // Register walkable inner/mid-ring boulevards & collectors for sidewalk pedestrians
+                if (SidewalkBoulevards.Count < 14 && lane.Length >= 16f &&
                     Vector2.Lerp(a, b, .5f).magnitude <= Mathf.Max(r2E, r2N) + 8f)
                 {
                     SidewalkBoulevards.Add((new[] { a, b }, hw, kind >= 2 ? TownDistrict.Trade : TownDistrict.Housing));
@@ -590,6 +739,47 @@ namespace Orbis.Flat
                     EmitRoadRun(new Vector2(xs[ix], zs[start]), new Vector2(xs[ix], zs[iz]), k);
                 }
             }
+
+            // 5B) Place clean weathered-asphalt + 4-way zebra crosswalk Intersection Decks at EVERY orthogonal grid crossing!
+            for (int ix = 0; ix <= nx; ix++)
+            for (int iz = 0; iz <= nz; iz++)
+            {
+                byte kS = iz > 0 ? vEdge[ix, iz - 1] : (byte)0;
+                byte kN = iz < nz ? vEdge[ix, iz] : (byte)0;
+                byte kW = ix > 0 ? hEdge[ix - 1, iz] : (byte)0;
+                byte kE = ix < nx ? hEdge[ix, iz] : (byte)0;
+                bool hasV = kN > 0 || kS > 0;
+                bool hasH = kE > 0 || kW > 0;
+                if (!hasV || !hasH) continue;
+                var pos = new Vector2(xs[ix], zs[iz]);
+                if (!IsDry(pos)) continue;
+                byte mask = 0;
+                if (kN > 0) mask |= 1;
+                if (kS > 0) mask |= 2;
+                if (kE > 0) mask |= 4;
+                if (kW > 0) mask |= 8;
+                // Open the inward gate-connector arm at all 4 cardinal ancient gate junctions so NO white curb blocks the gate!
+                if (Mathf.Abs(pos.y) < .1f && Mathf.Abs(pos.x + ringE) < .5f) mask |= 4; // West gate opens East into city
+                if (Mathf.Abs(pos.y) < .1f && Mathf.Abs(pos.x - ringE) < .5f) mask |= 8; // East gate opens West into city
+                if (Mathf.Abs(pos.x) < .1f && Mathf.Abs(pos.y + ringN) < .5f) mask |= 1; // South gate opens North into city
+                if (Mathf.Abs(pos.x) < .1f && Mathf.Abs(pos.y - ringN) < .5f) mask |= 2; // North gate opens South into city
+                float hwV = EdgeHalfWidth(Math.Max(kN, kS));
+                float hwH = EdgeHalfWidth(Math.Max(kE, kW));
+                bool railNS = (kN == 3 || kS == 3) && Mathf.Abs(pos.y) > ringN + 1.5f;
+                bool railEW = (kE == 3 || kW == 3) && Mathf.Abs(pos.x) > ringE + 1.5f;
+                intersections.Add(new IntersectionNode
+                {
+                    Root = TownDemoView.Child(intersectionsRoot, $"路口_{ix}_{iz}"),
+                    Location = site.Offset(pos),
+                    ScaleMul = new Vector3(hwV, 1f, hwH),
+                    ArmMask = mask,
+                    RailNS = railNS,
+                    RailEW = railEW
+                });
+            }
+
+            // 5C) Smooth Sweeping Rounded Ring Expressway Beltway (Beijing/Xi'an/Paris/Moscow Ring Expressway — ZERO 90-degree zig-zags!)
+            EmitSmoothRingExpressway(coreCells, wallE, wallN, ringE, ringN);
 
             // Clean connectors from the 4 preserved ancient gates out to the Ring-Wall Parkway
             var gateConnectors = new[]
@@ -690,6 +880,23 @@ namespace Orbis.Flat
                 if ((qRot & 1) != 0) { float tmp = sx; sx = sz; sz = tmp; }
 
                 var pos = new Vector2((xMin + xMax) * .5f, (zMin + zMax) * .5f);
+                // Keep buildings 100% clear of the curved Ring Expressway right-of-way (hw = 4.35m)!
+                // If the curved beltway cuts through a block, turn it into a slim green beltway park buffer or skip if deeply crossed.
+                float beltDist = DistanceToRingExpressway(pos);
+                float blockHalf = Mathf.Max(innerW, innerH) * .46f;
+                if (beltDist < 5.2f) return;
+                if (beltDist < blockHalf + 3.6f)
+                {
+                    // Shrink footprint cleanly inside the available clearance beside the curved highway!
+                    float clearSpan = Mathf.Max(0f, (beltDist - 4.8f) * 1.85f);
+                    if (clearSpan < 5.6f) return;
+                    innerW = Mathf.Min(innerW, clearSpan);
+                    innerH = Mathf.Min(innerH, clearSpan);
+                    sx = innerW / BlockUnitSize;
+                    sz = innerH / BlockUnitSize;
+                    if (kind != TownArchitecture.ModernBlockKind.CityPark && kind != TownArchitecture.ModernBlockKind.SuburbanGreenEdge)
+                        kind = TownArchitecture.ModernBlockKind.CityPark;
+                }
                 var loc = site.Offset(pos);
                 var up = PlanetCoordinateSystem.SurfaceNormal(loc);
                 blocks.Add(new SuperblockNode
@@ -882,6 +1089,156 @@ namespace Orbis.Flat
             }
         }
 
+        float DistanceToRingExpressway(Vector2 p)
+        {
+            float bestSq = float.PositiveInfinity;
+            for (int r = 0; r < ringExpresswayPolys.Count; r++)
+            {
+                var pts = ringExpresswayPolys[r];
+                for (int i = 1; i < pts.Length; i++)
+                {
+                    Vector2 a = pts[i - 1], ab = pts[i] - a;
+                    float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / Mathf.Max(1e-4f, ab.sqrMagnitude));
+                    float dSq = (p - a - ab * t).sqrMagnitude;
+                    if (dSq < bestSq) bestSq = dSq;
+                }
+            }
+            return float.IsPositiveInfinity(bestSq) ? float.PositiveInfinity : Mathf.Sqrt(bestSq);
+        }
+
+        void EmitSmoothRingExpressway(List<(int ix, int iz, float dist, Vector2 center, int ring)> coreCells,
+            float wallE, float wallN, float ringE, float ringN)
+        {
+            if (coreCells.Count < 4) return;
+            const int N = 56;
+            const float hw = 4.35f;
+            var radii = new float[N];
+            var valid = new bool[N];
+            float dTh = Mathf.PI * 2f / N;
+
+            // Compute exact outer radial reach of core urban blocks in each compass sector
+            // Strict angular half-width (perp <= 15m) prevents the beltway from extending open stubs past the last urban block!
+            for (int i = 0; i < N; i++)
+            {
+                float th = i * dTh;
+                var dir = new Vector2(Mathf.Cos(th), Mathf.Sin(th));
+                float rWall = 1f / Mathf.Sqrt((dir.x * dir.x) / (ringE * ringE) + (dir.y * dir.y) / (ringN * ringN));
+                float maxProj = 0f;
+                for (int c = 0; c < coreCells.Count; c++)
+                {
+                    var p = coreCells[c].center;
+                    float proj = Vector2.Dot(p, dir);
+                    if (proj <= rWall) continue;
+                    float perp = Mathf.Abs(p.x * (-dir.y) + p.y * dir.x);
+                    if (perp <= 15.5f && proj + 12.2f > maxProj) maxProj = proj + 12.2f;
+                }
+                if (maxProj < rWall + 14f) continue;
+                float dryLimit = OuterReachAt(dir * maxProj);
+                float r = Mathf.Min(maxProj, dryLimit - 2.0f);
+                if (r >= rWall + 12f && IsDry(dir * r) && ClearOfNeighbors(dir * r, 32f))
+                {
+                    radii[i] = r;
+                    valid[i] = true;
+                }
+            }
+
+            // Smooth contiguous dry beltway arcs with 4 circular smoothing passes (silky curved corners, zero stair-steps!)
+            var tmp = new float[N];
+            for (int pass = 0; pass < 4; pass++)
+            {
+                for (int i = 0; i < N; i++)
+                {
+                    if (!valid[i]) { tmp[i] = radii[i]; continue; }
+                    float sum = radii[i] * 2f, wSum = 2f;
+                    int p1 = (i + N - 1) % N, n1 = (i + 1) % N;
+                    if (valid[p1]) { sum += radii[p1]; wSum += 1f; }
+                    if (valid[n1]) { sum += radii[n1]; wSum += 1f; }
+                    tmp[i] = sum / wSum;
+                }
+                Array.Copy(tmp, radii, N);
+            }
+
+            // Extract contiguous dry arc(s) (or full closed beltway loop on inland cities!)
+            bool allValid = true;
+            for (int i = 0; i < N; i++) if (!valid[i]) { allValid = false; break; }
+            if (allValid)
+            {
+                var pts = new Vector2[N + 1];
+                for (int i = 0; i <= N; i++)
+                {
+                    int k = i % N;
+                    float th = k * dTh;
+                    pts[i] = new Vector2(Mathf.Cos(th) * radii[k], Mathf.Sin(th) * radii[k]);
+                }
+                ringExpresswayPolys.Add(pts);
+                AddRoad(pts, hw, TownMapRoad.SurfaceStyle.Expressway, queueOffset: 1);
+                var lane = MakeLane(pts, hw, loop: true, checkDry: true, multiLane: true, express: true);
+                if (lane != null) streetLanes.Add(lane);
+                hasExpressway = true;
+                return;
+            }
+
+            // Coastal/river cities: emit each smooth contiguous dry beltway arc, trimmed cleanly inside the urban envelope
+            int startBreak = 0;
+            while (startBreak < N && valid[startBreak]) startBreak++;
+            int cur = startBreak;
+            for (int step = 0; step < N; )
+            {
+                while (step < N && !valid[cur % N]) { cur++; step++; }
+                var arc = new List<Vector2>();
+                while (step < N && valid[cur % N])
+                {
+                    int k = cur % N;
+                    float th = k * dTh;
+                    var pt = new Vector2(Mathf.Cos(th) * radii[k], Mathf.Sin(th) * radii[k]);
+                    if (IsDry(pt)) arc.Add(pt);
+                    cur++; step++;
+                }
+                // Trim 1 trailing sample off each open coastal arc tip if it projects beyond the actual northern/eastern block edge
+                while (arc.Count > 5)
+                {
+                    var head = arc[0];
+                    bool nearBlock = false;
+                    for (int c = 0; c < coreCells.Count; c++)
+                        if ((coreCells[c].center - head).sqrMagnitude <= 20f * 20f) { nearBlock = true; break; }
+                    if (nearBlock) break;
+                    arc.RemoveAt(0);
+                }
+                while (arc.Count > 5)
+                {
+                    var tail = arc[arc.Count - 1];
+                    bool nearBlock = false;
+                    for (int c = 0; c < coreCells.Count; c++)
+                        if ((coreCells[c].center - tail).sqrMagnitude <= 20f * 20f) { nearBlock = true; break; }
+                    if (nearBlock) break;
+                    arc.RemoveAt(arc.Count - 1);
+                }
+                if (arc.Count >= 4)
+                {
+                    var pts = arc.ToArray();
+                    ringExpresswayPolys.Add(pts);
+                    AddRoad(pts, hw, TownMapRoad.SurfaceStyle.Expressway, queueOffset: 1);
+                    var lane = MakeLane(pts, hw, loop: false, checkDry: true, multiLane: true, express: true);
+                    if (lane != null) streetLanes.Add(lane);
+                    hasExpressway = true;
+                }
+            }
+        }
+
+        static bool TrySegmentCross(Vector2 a, Vector2 b, Vector2 c, Vector2 d, out Vector2 hit)
+        {
+            hit = default;
+            Vector2 r = b - a, s = d - c;
+            float denom = r.x * s.y - r.y * s.x;
+            if (Mathf.Abs(denom) < 1e-4f) return false;
+            Vector2 qp = c - a;
+            float t = (qp.x * s.y - qp.y * s.x) / denom;
+            float u = (qp.x * r.y - qp.y * r.x) / denom;
+            if (t < -.06f || t > 1.06f || u < -.06f || u > 1.06f) return false;
+            hit = a + r * Mathf.Clamp01(t);
+            return true;
+        }
+
         Transform MakeVehicle(Transform parentRoot, TownArchitecture.ModernVehicle kind, int idx)
         {
             var holder = TownDemoView.Child(parentRoot, $"{kind}_{idx}");
@@ -900,6 +1257,8 @@ namespace Orbis.Flat
             foreach (var r in roads) r.Dispose();
             roads.Clear();
             blocks.Clear();
+            intersections.Clear();
+            ringExpresswayPolys.Clear();
             streetLanes.Clear();
             railLanes.Clear();
             vehicles.Clear();
@@ -907,13 +1266,15 @@ namespace Orbis.Flat
             SidewalkBoulevards.Clear();
             totalBuildings = 0;
             hasExpressway = false;
+            oldTownApron = null;
+            oldTownApronRev = -1;
             lastChart = null;
             if (root)
             {
                 root.gameObject.SetActive(false);
                 UnityEngine.Object.Destroy(root.gameObject);
             }
-            root = roadsRoot = sprawlRoot = vehiclesRoot = tramRoot = null;
+            root = roadsRoot = intersectionsRoot = sprawlRoot = vehiclesRoot = tramRoot = null;
         }
 
         public void Dispose()

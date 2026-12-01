@@ -63,7 +63,7 @@ namespace Orbis.Flat
                     var street = allStreets[i];
                     if (street.Use == TownDistrict.CropSoil || street.Use == TownDistrict.Defence || street.Points.Length < 2) continue;
                     float widthMul = modernNow
-                        ? (i < coreCount ? (Town.Village ? 1.65f : 2.00f) : 2.15f)
+                        ? (i < coreCount ? (Town.Village ? 1.65f : 2.00f) : 1.65f)
                         : 1f;
                     var route = new TownCrowdRoute(street, Site, widthMul, modernSidewalk: modernNow);
                     if (route.Length >= 2.8f) routes.Add(route);

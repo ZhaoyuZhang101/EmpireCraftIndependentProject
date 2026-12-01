@@ -393,6 +393,16 @@ namespace Orbis.Flat
                         if (--waitFrames > 0) return;
                         Check(!townDemo.IsCityWindowOpen && !townDemo.BattleHud.IsCityWindowVisible,
                             "Closing WorldBox City Window returns to a clean unobstructed view");
+                        // Capture mid-altitude Google Earth exterior panorama (~10-15 km view framing the entire metropolis exterior)
+                        nav.FocusTownView(targetSite.Offset(new Vector2(-38f, -34f)), 162f, app.CalendarDay);
+                        stage = 65; waitFrames = 18;
+                        break;
+                    }
+
+                    case 65:
+                    {
+                        if (--waitFrames > 0) return;
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "10_city_exterior_metropolis_panorama.png"));
                         Check(unityErrors == 0, $"Zero Unity console errors during modern metropolis validation (got {unityErrors})");
                         Finish(outDir, failures == 0 && unityErrors == 0 ? 0 : 1);
                         break;
