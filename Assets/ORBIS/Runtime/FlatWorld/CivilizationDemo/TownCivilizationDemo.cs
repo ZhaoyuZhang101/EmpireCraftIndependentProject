@@ -538,7 +538,7 @@ namespace Orbis.Flat
             if (RegionVisible && focus != null)
             {
                 var town = states[focus.Key];
-                var mask = nav.PixelsPerTile > 96 ? paving.For(town) : null;
+                var mask = nav.PixelsPerTile > 56 ? paving.For(town) : null;
                 nav.SetTownFootprint(focus.Location, focus.Scale, TownDemoView.GroundLayout(town), mask);
             }
             else nav.SetTownFootprint(default, 0);

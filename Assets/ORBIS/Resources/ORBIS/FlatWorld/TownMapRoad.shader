@@ -145,40 +145,40 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                     float tar = Noise(ground * 9.0) - .5;
                     if (_RoadStyle < 1.5)
                     {
-                        // City boulevard: asphalt carriageway + granite kerbs + paved sidewalks + lane markings
-                        half3 asphalt = half3(.24,.245,.255) * (1 + .10 * tar * detail);
-                        half3 pave = half3(.71,.70,.67);
+                        // City boulevard: Google-Earth weathered asphalt gray + granite kerbs + paved sidewalks + crisp lane markings
+                        half3 asphalt = half3(.34,.35,.37) * (1 + .09 * tar * detail);
+                        half3 pave = half3(.69,.68,.65);
                         float2 tile = float2(ax * 6.0, along2 * 3.0);
                         float2 tj = abs(frac(tile) - .5) / max(fwidth(tile), .02);
-                        pave *= 1 - .18 * (1 - smoothstep(0, 1.2, min(tj.x, tj.y))) * detail;
-                        float sidewalk = smoothstep(.74 - aa, .74 + aa, ax);
+                        pave *= 1 - .14 * (1 - smoothstep(0, 1.2, min(tj.x, tj.y))) * detail;
+                        float sidewalk = smoothstep(.78 - aa, .78 + aa, ax);
                         base = lerp(asphalt, pave, sidewalk);
-                        float kerb = 1 - smoothstep(.0, aa * 1.5 + .012, abs(ax - .745));
-                        base = lerp(base, half3(.86,.85,.82), kerb * detail);
-                        // Double yellow centre line
-                        float centre = 1 - smoothstep(.012, .012 + aa, abs(ax - .035));
-                        base = lerp(base, half3(.93,.76,.22), centre * detail);
-                        // Dashed white lane dividers
-                        float dash = step(frac(along2 * .22), .5);
-                        float laneLine = (1 - smoothstep(.014, .014 + aa, abs(ax - .40))) * dash;
-                        base = lerp(base, half3(.92,.92,.90), laneLine * detail);
-                        alpha = (1 - smoothstep(.97 - aa, .97 + aa, ax)) * endFade;
+                        float kerb = 1 - smoothstep(.0, aa * 1.4 + .010, abs(ax - .785));
+                        base = lerp(base, half3(.82,.81,.78), kerb * detail);
+                        // Subtle double yellow centre line
+                        float centre = 1 - smoothstep(.009, .009 + aa, abs(ax - .028));
+                        base = lerp(base, half3(.88,.73,.26), centre * detail);
+                        // Crisp dashed white lane dividers
+                        float dash = step(frac(along2 * .24), .46);
+                        float laneLine = (1 - smoothstep(.009, .009 + aa, abs(ax - .41))) * dash;
+                        base = lerp(base, half3(.88,.88,.86), laneLine * detail);
+                        alpha = (1 - smoothstep(.975 - aa, .975 + aa, ax)) * endFade;
                     }
                     else if (_RoadStyle < 2.5)
                     {
-                        // Expressway: dark asphalt, solid shoulder lines, dashed lanes, concrete median barrier, grass verges
-                        half3 asphalt = half3(.20,.205,.215) * (1 + .09 * tar * detail);
-                        half3 verge = half3(.42,.52,.33) * (.9 + .2 * Noise(ground * 3.1));
-                        base = lerp(asphalt, verge, smoothstep(.90 - aa, .90 + aa, ax));
-                        float shoulder = 1 - smoothstep(.012, .012 + aa, abs(ax - .84));
-                        base = lerp(base, half3(.93,.93,.91), shoulder * detail);
-                        float dash = step(frac(along2 * .16), .45);
-                        float lanes = max(1 - smoothstep(.012, .012 + aa, abs(ax - .32)), 1 - smoothstep(.012, .012 + aa, abs(ax - .58))) * dash;
-                        base = lerp(base, half3(.92,.92,.90), lanes * detail);
-                        float median = 1 - smoothstep(.055 - aa, .055 + aa, ax);
-                        base = lerp(base, half3(.66,.66,.63), median);
-                        float medianEdge = 1 - smoothstep(.008, .008 + aa, abs(ax - .07));
-                        base = lerp(base, half3(.93,.78,.20), medianEdge * detail);
+                        // Expressway: weathered dark-slate asphalt, crisp white shoulders & dashed lanes, concrete median barrier
+                        half3 asphalt = half3(.28,.29,.31) * (1 + .08 * tar * detail);
+                        half3 verge = half3(.44,.48,.42) * (.94 + .12 * Noise(ground * 3.1));
+                        base = lerp(asphalt, verge, smoothstep(.91 - aa, .91 + aa, ax));
+                        float shoulder = 1 - smoothstep(.009, .009 + aa, abs(ax - .86));
+                        base = lerp(base, half3(.90,.90,.88), shoulder * detail);
+                        float dash = step(frac(along2 * .18), .42);
+                        float lanes = max(1 - smoothstep(.009, .009 + aa, abs(ax - .33)), 1 - smoothstep(.009, .009 + aa, abs(ax - .59))) * dash;
+                        base = lerp(base, half3(.88,.88,.86), lanes * detail);
+                        float median = 1 - smoothstep(.050 - aa, .050 + aa, ax);
+                        base = lerp(base, half3(.64,.65,.63), median);
+                        float medianEdge = 1 - smoothstep(.007, .007 + aa, abs(ax - .065));
+                        base = lerp(base, half3(.88,.75,.24), medianEdge * detail);
                         alpha = (1 - smoothstep(.985 - aa, .985 + aa, ax)) * endFade;
                     }
                     else if (_RoadStyle < 3.5)

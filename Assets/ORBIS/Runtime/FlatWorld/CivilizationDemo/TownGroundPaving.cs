@@ -89,6 +89,13 @@ namespace Orbis.Flat
                 var field = town.Beds[1].Position;
                 Yard(new Rect(field - new Vector2(2.20f, 1.58f), new Vector2(4.40f, 3.05f)), Earth, .42f, .60f);
             }
+            else if (!town.Village)
+            {
+                // Continuous impervious urban concrete/stone ground plane inside the ancient walls (like Google Earth Xi'an),
+                // leaving a narrow green ring-park strip right along the outer ramparts.
+                var urbanBox = Rect.MinMaxRect(-extent.x + 2.2f, -extent.y + 2.2f, extent.x - 2.2f, extent.y - 2.2f);
+                Yard(urbanBox, new Color32(110, 0, 140, 255), 2.5f, 1.4f);
+            }
             bool receiving = false;
             for (int i = 0; i < count; i++)
             {
