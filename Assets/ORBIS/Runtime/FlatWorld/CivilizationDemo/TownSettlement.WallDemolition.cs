@@ -328,6 +328,7 @@ namespace Orbis.Flat
                 if (before < 0.98f && InnerWallDemolishProgress >= 0.98f)
                 {
                     UpdateFortificationTopology();
+                    PublishWallWatch();
                     changed = true;
                 }
             }
@@ -335,7 +336,11 @@ namespace Orbis.Flat
             {
                 float before = MiddleWallDemolishProgress;
                 MiddleWallDemolishProgress = Mathf.Min(1f, MiddleWallDemolishProgress + dt * demoRate);
-                if (before < 0.98f && MiddleWallDemolishProgress >= 0.98f) changed = true;
+                if (before < 0.98f && MiddleWallDemolishProgress >= 0.98f)
+                {
+                    PublishWallWatch();
+                    changed = true;
+                }
             }
 
             // Build reclaimed infill lots along cleared inner wall footprints!

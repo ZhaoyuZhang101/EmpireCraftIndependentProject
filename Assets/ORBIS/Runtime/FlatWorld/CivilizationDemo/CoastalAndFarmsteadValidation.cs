@@ -230,6 +230,113 @@ namespace Orbis.Flat
                     case 6:
                     {
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "06_demolished_inner_wall_infill.png"));
+
+                        // --- Progressive Multi-Ring Siege Capture Verification (逐重攻克 · 逐一进入方能全部占领) ---
+                        var core = EmpireWorld.Current;
+                        var defender = inlandSite.City.Realm;
+                        Realm enemy = null;
+                        foreach (var r in core.LiveRealms)
+                            if (r != null && r.Alive && r != defender) { enemy = r; break; }
+                        Check(enemy != null, "Found hostile realm for multi-ring progressive siege validation");
+                        if (enemy != null)
+                        {
+                            core.StartWar(enemy, defender);
+                            var city = inlandSite.City;
+                            var seat = city.SeatCell()?.Zone;
+
+                            // Test A: 2-wall city (Era 1 demolished -> standing = Era 3 + Era 2 = mask 6)
+                            inlandTown.PublishWallWatch();
+                            Check(inlandTown.StandingWallRingsMask == 6, $"2-wall city published standing rings mask=6 (actual={inlandTown.StandingWallRingsMask})");
+                            bool a1 = city.AddOccupiedTileZone(enemy, seat, landing: true);
+                            Check(!a1 && city.Realm == defender && inlandTown.CapturedWallRingsMask == 4 && inlandTown.ActiveDefenseWallEra == 2,
+                                $"2-wall city Assault 1 breached Era 3 only (owner still {city.Realm?.GetKingdomName()}, capturedMask={inlandTown.CapturedWallRingsMask}, nextEra={inlandTown.ActiveDefenseWallEra})");
+
+                            // Capture live 3D screenshot showing Era 3 outer wall breached + open gate while Era 2 wall holds + HUD multi-ring war status!
+                            inlandTown.SyncExpansionSiegeGates(true);
+                            FocusTownSunlit(app, nav, inlandSite, inlandTown, 720f);
+                            stage = 7;
+                            waitFrames = 14;
+                            break;
+                        }
+                        Finish(outDir, failures == 0 && unityErrors == 0 ? 0 : 1);
+                        break;
+                    }
+                    case 7:
+                    {
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "07_multiring_siege_outer_breached.png"));
+
+                        var core = EmpireWorld.Current;
+                        var city = inlandSite.City;
+                        var defender = city.Realm;
+                        var seat = city.SeatCell()?.Zone;
+                        long besiegerId = TownWallDefense.ActiveBesiegerRealm(city, inlandSite.Key, inlandSite.Tile);
+                        var enemy = core.RealmByKey(besiegerId);
+
+                        // Complete 2-wall city Assault 2 -> final inner ring breached -> full occupation/surrender!
+                        bool a2 = city.AddOccupiedTileZone(enemy, seat, landing: true);
+                        bool fullCaptured2 = a2 && !TownWallDefense.LastInterceptedRingCapture &&
+                            (city.Realm == enemy || city.GetTileZoneOccupier(seat) == enemy || !enemy.IsAtWarWith(city.Realm));
+                        Check(fullCaptured2 && inlandTown.CapturedWallRingsMask == 0,
+                            $"2-wall city Assault 2 breached final Era 2 ring and completed full occupation (a2={a2}, owner={city.Realm?.GetKingdomName()}, occupier={city.GetTileZoneOccupier(seat)?.GetKingdomName()})");
+
+                        // Test B: Full 3-wall city (Era 3 + Era 2 + Era 1 = mask 7) must require 3 sequential entries!
+                        // Cleanly restore war state & rebuild all 3 intact standing walls on inlandTown (no demolition).
+                        city.ClearOccupiedStatus();
+                        if (city.Realm != defender) city.JoinRealm(defender, captured: false);
+                        inlandTown.RestartFromHall();
+                        inlandTown.AdvanceUrbanGrowth(0f, 5000, liveForeground: false);
+                        foreach (var l in inlandTown.Lots) l.Done = l.Work;
+                        inlandTown.AdvanceDevelopment(1f, 5000); // ensures Completed if unbound
+                        if (!inlandTown.FortificationsStarted) inlandTown.StartFortifications();
+                        inlandTown.AdvanceFortifications(TownFortifications.TotalWork);
+                        // Pick a fresh neutral enemy realm (not yet at war) so AdvanceUrbanGrowth is not blocked by siege!
+                        Realm enemy3 = null;
+                        foreach (var r in core.LiveRealms)
+                            if (r != null && r.Alive && r != defender && r != enemy && !r.IsAtWarWith(defender)) { enemy3 = r; break; }
+                        // End any lingering war on defender before growing 3 walls cleanly
+                        foreach (var w in new List<War>(defender.GetWars()))
+                            if (w != null && w.Alive) WorldOps.EndWar(core, w, WarOutcome.Defenders);
+                        // Complete core lots cleanly so AdvanceUrbanGrowth runs through all 3 wall eras
+                        typeof(TownSettlement).GetProperty("Completed").SetValue(inlandTown, inlandTown.Lots.Length);
+                        inlandTown.AdvanceUrbanGrowth(2400f, 5000, liveForeground: false);
+                        inlandTown.PublishWallWatch();
+                        Check(inlandTown.StandingWallRingsMask == 7, $"3-wall city published standing rings mask=7 (actual={inlandTown.StandingWallRingsMask})");
+
+                        if (enemy3 != null)
+                        {
+                            core.StartWar(enemy3, defender);
+                            bool s1 = city.AddOccupiedTileZone(enemy3, seat, landing: true);
+                            Check(!s1 && TownWallDefense.LastInterceptedRingCapture && inlandTown.CapturedWallRingsMask == 4 &&
+                                  inlandTown.ActiveDefenseWallEra == 2 && inlandTown.RemainingWallRingCount == 2,
+                                $"3-wall Assault 1 entered Era 3 only (remain={inlandTown.RemainingWallRingCount}, nextEra={inlandTown.ActiveDefenseWallEra})");
+                            bool s2 = city.AddOccupiedTileZone(enemy3, seat, landing: true);
+                            Check(!s2 && TownWallDefense.LastInterceptedRingCapture && inlandTown.CapturedWallRingsMask == 6 &&
+                                  inlandTown.ActiveDefenseWallEra == 1 && inlandTown.RemainingWallRingCount == 1,
+                                $"3-wall Assault 2 entered Era 2 only (remain={inlandTown.RemainingWallRingCount}, nextEra={inlandTown.ActiveDefenseWallEra})");
+                            bool s3 = city.AddOccupiedTileZone(enemy3, seat, landing: true);
+                            bool fullCaptured3 = s3 && !TownWallDefense.LastInterceptedRingCapture &&
+                                (city.Realm == enemy3 || city.GetTileZoneOccupier(seat) == enemy3 || !enemy3.IsAtWarWith(city.Realm));
+                            Check(fullCaptured3 && inlandTown.CapturedWallRingsMask == 0,
+                                $"3-wall Assault 3 entered final Era 1 citadel and completed full occupation (s3={s3}, owner={city.Realm?.GetKingdomName()})");
+                        }
+
+                        // Test C: 1-wall Island city (Era 1 & Era 2 demolished -> standing = Era 3 seawall only = mask 4) -> 1 assault captures!
+                        var islCity = islandSite.City;
+                        var islDef = islCity.Realm;
+                        var islSeat = islCity.SeatCell()?.Zone;
+                        Realm islEnemy = enemy != islDef ? enemy : defender;
+                        if (islEnemy != null && islEnemy != islDef)
+                        {
+                            if (!islEnemy.IsAtWarWith(islDef)) core.StartWar(islEnemy, islDef);
+                            islandTown.PublishWallWatch();
+                            Check(islandTown.StandingWallRingsMask == 4, $"1-wall island published standing rings mask=4 (actual={islandTown.StandingWallRingsMask})");
+                            bool isCap = islCity.AddOccupiedTileZone(islEnemy, islSeat, landing: true);
+                            bool islFull = isCap && !TownWallDefense.LastInterceptedRingCapture &&
+                                (islCity.Realm == islEnemy || islCity.GetTileZoneOccupier(islSeat) == islEnemy || !islEnemy.IsAtWarWith(islCity.Realm));
+                            Check(islFull,
+                                $"1-wall island captured cleanly in 1 assault without ghost demolished walls (isCap={isCap}, owner={islCity.Realm?.GetKingdomName()})");
+                        }
+
                         Finish(outDir, failures == 0 && unityErrors == 0 ? 0 : 1);
                         break;
                     }

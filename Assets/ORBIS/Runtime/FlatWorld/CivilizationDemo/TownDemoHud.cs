@@ -523,6 +523,26 @@ namespace Orbis.Flat
                         wallStatus.text = $"{site} · {stage}　{sections}/{TownFortifications.SectionCount} 段完成";
                     }
                 }
+
+                // Multi-ring progressive siege status (多层城墙逐重攻克战况)
+                int capturedMask = town.CapturedWallRingsMask;
+                int totalStanding = Math.Max(1, town.ActiveWallEraCount);
+                int remainRings = town.RemainingWallRingCount;
+                int activeEra = town.ActiveDefenseWallEra;
+                if (capturedMask != 0 && activeEra > 0)
+                {
+                    var fallen = new List<string>(2);
+                    if ((capturedMask & 4) != 0) fallen.Add("外郭");
+                    if ((capturedMask & 2) != 0) fallen.Add("中城");
+                    string enemy = town.ActiveBesiegerName ?? "敌军";
+                    string defendLabel = EmpireCraft.Core.TownWallDefense.RingEraName(activeEra);
+                    wallStatus.text = $"【逐层攻城】{enemy}已攻入{string.Join("·", fallen)} · 尚余 {remainRings}/{totalStanding} 道防线 · 守御【{defendLabel}】";
+                }
+                else if (town.UnderSiegeBlockade && totalStanding >= 2 && activeEra > 0)
+                {
+                    string defendLabel = EmpireCraft.Core.TownWallDefense.RingEraName(activeEra);
+                    wallStatus.text += $" · 【逐层防御】正守御{defendLabel}（尚余 {remainRings}/{totalStanding} 道，须逐一攻克）";
+                }
             }
             bool anyControl = canBuild || canExpand || nextDemolish > 0;
             for (int side = 0; side < gates.Length; side++)

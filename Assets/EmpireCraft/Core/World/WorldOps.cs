@@ -407,6 +407,7 @@ namespace EmpireCraft.Core
                 finally{Joining.Remove(city);}
             }
             city.SetKingdom(realm);
+            TownWallDefense.OnCityTransferred(city);
         }
         // The move itself: the city leaves its realm for the other one. The ported city rules set the city up for its new
         // realm before (its kind of city and offices under the new regime) and after (its name, its title's control).

@@ -390,6 +390,7 @@ public static partial class FrontSystem
         {
             Realm occupier = city.GetTileZoneOccupier(zone);
             if (occupier != null) city.RemoveOccupiedTileZone(occupier, zone);
+            TownWallDefense.ClearCapturedRings(city, zone.Index);
             SmoothBorders.Settle(zone);
             // 这一片一并收回(见 CityDistricts)
             RetakeDistrict(city, side, zone, push.Free);
@@ -409,6 +410,14 @@ public static partial class FrontSystem
             Realm current = city.GetTileZoneOccupier(zone);
             if (current != null && current != owner) city.RemoveOccupiedTileZone(current, zone);
             bool occupied = city.AddOccupiedTileZone(occupier, zone, landing: true);
+            if (!occupied && TownWallDefense.LastInterceptedRingCapture)
+            {
+                // 刚攻入外重城垣：重置推进条，攻方须继续逐层突破下一道内墙方能全面占领！
+                push.Progress = 0.08f;
+                push.Direction = 1;
+                Paint(push, zone);
+                return;
+            }
             SmoothBorders.Settle(zone);
             if (!occupied) settled = PushEnd.SettleFailed;
             // 这一片(村镇四周或城区)一并到手；城区那片就是主城池，陷落即整城投降(见 OnZoneTaken)

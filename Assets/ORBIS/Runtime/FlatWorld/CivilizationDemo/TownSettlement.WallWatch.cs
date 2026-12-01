@@ -65,16 +65,55 @@ namespace Orbis.Flat
             return wallPassages[index];
         }
 
+        internal int StandingWallRingsMask
+        {
+            get
+            {
+                if (Village) return CompletedFortificationTier > 0 ? 1 : 0;
+                int mask = 0;
+                if (CompletedFortificationTier > 0 && !InnerWallCleared) mask |= 1;
+                if (ExpansionRings.Length >= 1 && ExpansionRings[0].Completed && !MiddleWallCleared) mask |= 2;
+                if (ExpansionRings.Length >= 2 && ExpansionRings[1].Completed) mask |= 4;
+                return mask;
+            }
+        }
+
+        internal int CapturedWallRingsMask =>
+            Site?.City != null ? TownWallDefense.CapturedRingsMask(Site.City, Site.Key, Site.Tile) : 0;
+
+        internal int ActiveDefenseWallEra =>
+            Site?.City != null ? TownWallDefense.ActiveDefenseRingEra(Site.City, Site.Key, Site.Tile) : 0;
+
+        internal int RemainingWallRingCount =>
+            Site?.City != null ? TownWallDefense.RemainingRingCount(Site.City, Site.Key, Site.Tile) : ActiveWallEraCount;
+
+        internal bool IsWallRingCaptured(int era) =>
+            era >= 1 && era <= 3 && (CapturedWallRingsMask & (1 << (era - 1))) != 0;
+
+        internal string ActiveBesiegerName
+        {
+            get
+            {
+                var city = Site?.City;
+                if (city?.World == null) return null;
+                long rid = TownWallDefense.ActiveBesiegerRealm(city, Site.Key, Site.Tile);
+                if (rid < 0) return null;
+                var realm = city.World.RealmByKey(rid);
+                return realm?.GetKingdomName();
+            }
+        }
+
         internal void PublishWallWatch()
         {
             var city = Site?.City;
             if (city?.World == null || !city.Alive || city.World != EmpireWorld.Current || city.World.PendingPortedState != null) return;
-            int tier = CompletedFortificationTier;
+            int standingMask = StandingWallRingsMask;
+            int tier = Math.Max(CompletedFortificationTier, standingMask != 0 ? 1 : 0);
             int count = tier > 0 ? CrewSize(Village, Site.Population) : 0, watches = 0;
             // Visiting a town materializes the very same default watches.
             for (int i = 0; i < count; i++)
                 if ((i < roster.Length ? roster[i].GuardRole : InitialGuardRole(i)) == TownGuardRole.Infantry) watches++;
-            TownWallDefense.Sync(city, Site.Key, Site.Tile, tier, watches);
+            TownWallDefense.Sync(city, Site.Key, Site.Tile, tier, watches, standingMask);
             watchMonth = city.World.Month;
             ReadWallDamage();
         }

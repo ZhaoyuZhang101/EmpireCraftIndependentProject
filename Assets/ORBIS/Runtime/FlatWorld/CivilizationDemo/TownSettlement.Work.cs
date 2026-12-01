@@ -261,6 +261,7 @@ namespace Orbis.Flat
 
         internal bool UnderSiegeBlockade =>
             (WallContactActive && !WallDrillActive) ||
+            CapturedWallRingsMask != 0 ||
             (Site?.City?.World != null && OverlandEconomyDirector.IsCityUnderAttack(Site.City.World, Site.City));
 
         void NextTask(Resident person)

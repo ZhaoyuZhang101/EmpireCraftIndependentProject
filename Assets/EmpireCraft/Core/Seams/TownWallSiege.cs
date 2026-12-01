@@ -95,10 +95,74 @@ namespace EmpireCraft.Core
             }
             return openings;
         }
+        // Multi-ring progressive siege capture gate (多层城墙逐重攻克 · 逐一进入方能全部占领):
+        // When a city has >= 2 uncaptured standing wall rings (e.g. Era 3 -> Era 2 -> Era 1),
+        // taking the city seat breaches & enters ONLY the outermost remaining wall ring instead of
+        // flipping the entire city at once. The attacker must storm each inner ring one-by-one until
+        // the innermost standing citadel falls!
+        public static bool LastInterceptedRingCapture { get; private set; }
+
+        public static bool TryInterceptRingCapture(City city, Realm occupier, Cell tileZone, out int enteredEra, out int nextEra)
+        {
+            enteredEra = 0;
+            nextEra = 0;
+            LastInterceptedRingCapture = false;
+            if (city == null || occupier == null || tileZone == null || city.Realm == null || !Hostile(occupier, city.Realm))
+                return false;
+            var seat = city.SeatCell()?.Zone;
+            if (seat == null) return false;
+            bool isSeatDistrict = tileZone == seat || CityDistricts.SameDistrict(city, tileZone, seat);
+            if (!isSeatDistrict) return false;
+
+            var post = PostAt(city, seat.Index);
+            if (post == null) return false;
+            int standing = EffectiveStandingMask(post);
+            if (CountRingBits(standing) <= 1) return false;
+
+            ValidateBesieger(city, post);
+            // If a different enemy faction takes over the assault, it must start from the outermost wall.
+            if (post.besieger_realm != occupier.Id &&
+                (post.besieger_realm < 0 || !occupier.IsOnSameSide(city.World?.RealmByKey(post.besieger_realm))))
+            {
+                post.captured_rings_mask = 0;
+                post.besieger_realm = occupier.Id;
+            }
+            else if (post.besieger_realm < 0)
+            {
+                post.besieger_realm = occupier.Id;
+            }
+
+            int remaining = standing & ~post.captured_rings_mask;
+            int remainCount = CountRingBits(remaining);
+            if (remainCount <= 1)
+            {
+                // Final innermost ring falls -> allow full city occupation & surrender!
+                post.captured_rings_mask = standing;
+                return false;
+            }
+
+            // Capture ONLY the outermost remaining ring and halt full city surrender!
+            enteredEra = (remaining & 4) != 0 ? 3 : (remaining & 2) != 0 ? 2 : 1;
+            post.captured_rings_mask |= 1 << (enteredEra - 1);
+            post.damage = 0; // Fresh inner wall stands intact against the next assault!
+
+            int afterRemaining = standing & ~post.captured_rings_mask;
+            nextEra = (afterRemaining & 4) != 0 ? 3 : (afterRemaining & 2) != 0 ? 2 : 1;
+            int leftCount = CountRingBits(afterRemaining);
+            LastInterceptedRingCapture = true;
+            FrontSystem.MarkTerritoryChanged();
+
+            LogService.LogInfo(
+                $"[EmpireCraft][逐层攻城] {occupier.GetKingdomName()} 攻破「{city.GetCityName()}」{RingEraName(enteredEra)}并攻入该重城区！" +
+                $"尚余 {leftCount} 道城墙（下一道：{RingEraName(nextEra)}），须逐一攻克方能全面占领。");
+            return true;
+        }
     }
 
     public static partial class FrontSystem
     {
+        internal static bool IsSurrendering => _surrendering;
+        internal static void MarkTerritoryChanged() => TerritoryStamp++;
         private static Cell FrontZone(City city, Realm attacker, List<CorpsData> spearheads)
         {
             TownWallDefense.ResolveVolleys(city,spearheads);

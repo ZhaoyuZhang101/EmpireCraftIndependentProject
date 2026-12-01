@@ -573,7 +573,10 @@ namespace Orbis.Flat
             }
 
             if (layoutChanged || Mathf.FloorToInt(prevGrowth / 120f) != Mathf.FloorToInt(UrbanGrowthWork / 120f))
+            {
                 UrbanLayoutRevision++;
+                PublishWallWatch();
+            }
         }
 
         bool AdvanceRingLots(int ring, float budget, int maxConcurrent)
@@ -664,13 +667,15 @@ namespace Orbis.Flat
 
         /// <summary>
         /// Synchronizes outer expansion ring gate sealing when this city is under attack.
+        /// Rings already breached & entered by besiegers stay thrown open while remaining inner rings stay sealed!
         /// </summary>
         internal void SyncExpansionSiegeGates(bool underAttack)
         {
             if (ExpansionRings.Length == 0) return;
-            byte mask = underAttack ? (byte)((1 << TownFortifications.Sides) - 1) : (byte)0;
             for (int r = 0; r < ExpansionRings.Length; r++)
             {
+                bool seal = underAttack && !IsWallRingCaptured(ExpansionRings[r].Era);
+                byte mask = seal ? (byte)((1 << TownFortifications.Sides) - 1) : (byte)0;
                 if (ExpansionRings[r].ClosedGateMask != mask)
                     ExpansionRings[r].ClosedGateMask = mask;
             }

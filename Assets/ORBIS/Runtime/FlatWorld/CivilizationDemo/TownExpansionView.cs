@@ -415,17 +415,24 @@ namespace Orbis.Flat
             int current = ring.BuildingSection;
             bool scaffoldVisible = false;
 
+            bool capturedRing = town.IsWallRingCaptured(ring.Era);
+            int breachSide = town.WallContactSide >= 0 ? town.WallContactSide : 0;
+
             for (int i = 0; i < TownFortifications.SectionCount; i++)
             {
                 var anchor = rv.Sections[i];
                 bool dry = ring.SectionDry(i);
-                float progress = dry ? ring.SectionProgress(i) * remain : 0f;
+                var sec = ring.Layout.Sections[i];
+                // When besiegers have breached & entered this outer ring, lower the assaulted curtain into rubble
+                // and throw its gates open while the defenders fall back to the next inner wall ring!
+                bool breachedOuterSpan = capturedRing && !sec.Gate && sec.Side == breachSide &&
+                    (i % TownFortifications.SectionsPerSide == 1 || i % TownFortifications.SectionsPerSide == 3);
+                float progress = dry ? ring.SectionProgress(i) * remain * (breachedOuterSpan ? 0.28f : 1f) : 0f;
                 if (!dry || (progress <= 0f && i != current))
                 {
                     if (anchor != null) Show(anchor.Root.gameObject, false);
                     continue;
                 }
-                var sec = ring.Layout.Sections[i];
                 bool sea = ring.SectionWaterfront(i);
                 bool outerRingCovers = ring.RingIndex == 1 && town.ExpansionRings.Length >= 2 &&
                     town.ExpansionRings[1].Started && town.ExpansionRings[1].SectionDry(i);
@@ -541,7 +548,7 @@ namespace Orbis.Flat
                 if (anchor.GateDoors) Show(anchor.GateDoors, false);
                 return;
             }
-            bool closed = ring.GateClosed(side);
+            bool closed = ring.GateClosed(side) && !town.IsWallRingCaptured(ring.Era);
             if (!anchor.GateDoors || anchor.LastGateClosed != closed)
             {
                 var mesh = TownArchitecture.RegionalGateDoors(site.ArchitectureFamily, false, ring.Era, !closed);

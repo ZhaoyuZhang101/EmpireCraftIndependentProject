@@ -36,6 +36,12 @@ namespace EmpireCraft.Core
             public int site_key, tier, watch;
             public ulong damage;
             public int last_volley_month = -1, last_volley_section = -1, last_volley_realm = -1;
+            // Multi-ring progressive siege (多层城墙逐重攻克):
+            // standing_rings_mask: bit 0 = Era 1 inner wall, bit 1 = Era 2 middle wall, bit 2 = Era 3 outer wall.
+            // captured_rings_mask: outer rings already breached & entered by besieger_realm.
+            public int standing_rings_mask;
+            public int captured_rings_mask;
+            public long besieger_realm = -1;
         }
 
         public partial class CityExtraData
@@ -74,18 +80,22 @@ namespace EmpireCraft.Core
                    rural.x == tile % world.Width && rural.y == tile / world.Width;
         }
 
-        public static void Sync(City city, int siteKey, int tile, int completedTier, int infantry)
+        public static void Sync(City city, int siteKey, int tile, int completedTier, int infantry, int standingRingsMask = 0)
         {
             if (!IsSite(EmpireWorld.Current, city, siteKey, tile)) return;
             var data = ExtensionManager<City,CityExtension.CityExtraData>.GetOrCreate(city, true);
-            int tier = Math.Max(0, Math.Min(3, completedTier)), watch = Math.Max(0, Math.Min(12, infantry));
-            if (tier == 0)
+            int mask = standingRingsMask & 7;
+            if (mask == 0 && completedTier > 0) mask = 1;
+            int tier = Math.Max(0, Math.Min(3, completedTier > 0 ? completedTier : mask != 0 ? 1 : 0));
+            int watch = Math.Max(0, Math.Min(12, infantry));
+            if (tier == 0 && mask == 0)
             {
                 if (data?.town_wall_posts == null || !data.town_wall_posts.TryGetValue(tile, out var removed)) return;
                 if (removed != null && removed.site_key == siteKey && removed.last_volley_month == city.World.Month)
                 {
                     // A rebuild starts intact but the campaign has already spent this month's volley here.
                     removed.tier = 0; removed.watch = 0; removed.damage = 0;
+                    removed.standing_rings_mask = 0; removed.captured_rings_mask = 0; removed.besieger_realm = -1;
                 }
                 else if (data.town_wall_posts.Remove(tile) && data.town_wall_posts.Count == 0) data.town_wall_posts = null;
                 return;
@@ -95,6 +105,109 @@ namespace EmpireCraft.Core
             if (!posts.TryGetValue(tile, out var post) || post == null || post.site_key != siteKey)
                 posts[tile] = post = new CityExtension.TownWallPost { site_key = siteKey };
             post.tier = tier; post.watch = watch;
+            post.standing_rings_mask = mask;
+            post.captured_rings_mask &= mask;
+            if (post.captured_rings_mask == 0) post.besieger_realm = -1;
+        }
+
+        static int EffectiveStandingMask(CityExtension.TownWallPost post)
+        {
+            if (post == null) return 0;
+            int mask = post.standing_rings_mask & 7;
+            return mask != 0 ? mask : (post.tier > 0 ? 1 : 0);
+        }
+
+        static int CountRingBits(int mask) => (mask & 1) + ((mask >> 1) & 1) + ((mask >> 2) & 1);
+
+        static void ValidateBesieger(City city, CityExtension.TownWallPost post)
+        {
+            if (post == null || post.captured_rings_mask == 0) return;
+            var world = city?.World;
+            if (world == null || post.besieger_realm < 0)
+            {
+                post.captured_rings_mask = 0;
+                post.besieger_realm = -1;
+                return;
+            }
+            var besieger = world.RealmByKey(post.besieger_realm);
+            var controller = city.SeatCell()?.Zone is Cell seat ? FrontSystem.Controller(seat) : city.Realm;
+            if (besieger == null || !besieger.Alive || controller == null || !Hostile(besieger, controller))
+            {
+                post.captured_rings_mask = 0;
+                post.besieger_realm = -1;
+            }
+        }
+
+        public static int StandingRingsMask(City city, int siteKey, int tile)
+        {
+            var post = PostAt(city, tile);
+            return post != null && post.site_key == siteKey ? EffectiveStandingMask(post) : 0;
+        }
+
+        public static int CapturedRingsMask(City city, int siteKey, int tile)
+        {
+            var post = PostAt(city, tile);
+            if (post == null || post.site_key != siteKey) return 0;
+            ValidateBesieger(city, post);
+            return post.captured_rings_mask & EffectiveStandingMask(post);
+        }
+
+        public static long ActiveBesiegerRealm(City city, int siteKey, int tile)
+        {
+            var post = PostAt(city, tile);
+            if (post == null || post.site_key != siteKey) return -1;
+            ValidateBesieger(city, post);
+            return post.captured_rings_mask != 0 ? post.besieger_realm : -1;
+        }
+
+        // Returns the outermost standing wall era (3, 2, or 1) still holding against besiegers, or 0 if none remain.
+        public static int ActiveDefenseRingEra(City city, int siteKey, int tile)
+        {
+            var post = PostAt(city, tile);
+            if (post == null || post.site_key != siteKey) return 0;
+            ValidateBesieger(city, post);
+            int remaining = EffectiveStandingMask(post) & ~post.captured_rings_mask;
+            if ((remaining & 4) != 0) return 3;
+            if ((remaining & 2) != 0) return 2;
+            if ((remaining & 1) != 0) return 1;
+            return 0;
+        }
+
+        public static int RemainingRingCount(City city, int siteKey, int tile)
+        {
+            var post = PostAt(city, tile);
+            if (post == null || post.site_key != siteKey) return 0;
+            ValidateBesieger(city, post);
+            return CountRingBits(EffectiveStandingMask(post) & ~post.captured_rings_mask);
+        }
+
+        public static string RingEraName(int era) => era switch
+        {
+            3 => "三期外郭城墙",
+            2 => "二期中城墙",
+            1 => "一期古垣内城",
+            _ => "城垣"
+        };
+
+        public static void OnCityTransferred(City city)
+        {
+            if (city == null || !ExtensionManager<City,CityExtension.CityExtraData>._table.TryGetValue(city, out var data) ||
+                data.town_wall_posts == null) return;
+            foreach (var post in data.town_wall_posts.Values)
+            {
+                if (post == null) continue;
+                post.captured_rings_mask = 0;
+                post.besieger_realm = -1;
+                post.damage = 0;
+            }
+        }
+
+        public static void ClearCapturedRings(City city, int tile)
+        {
+            var post = PostAt(city, tile);
+            if (post == null) return;
+            post.captured_rings_mask = 0;
+            post.besieger_realm = -1;
         }
 
         static CityExtension.TownWallPost PostAt(City city, int tile)
@@ -230,8 +343,10 @@ namespace EmpireCraft.Core
             for (int side = 0; side < 4; side++)
                 if ((faces & (1 << side)) != 0 && BreachOnFace(post.damage,side)) return 1f;
             // Post assignments improve the real defending force (or existing militia).
-            // Six guards exhaust the bonus; the front handles breaching and casualties once.
-            return 1f + Math.Min(6, post.watch) * (.015f + .005f * Math.Min(3,post.tier));
+            // Six guards exhaust the bonus; multi-ring concentric walls grant extra layered defense.
+            ValidateBesieger(city, post);
+            int extraRings = Math.Max(0, CountRingBits(EffectiveStandingMask(post) & ~post.captured_rings_mask) - 1);
+            return 1f + Math.Min(6, post.watch) * (.015f + .005f * Math.Min(3,post.tier)) + extraRings * .06f;
         }
     }
 

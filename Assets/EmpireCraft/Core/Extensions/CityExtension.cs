@@ -804,6 +804,13 @@ public static partial class CityExtension
             return false;
         }
 
+        // 多重城墙逐重攻克（逐一进入方能全部占领）：外墙未攻破前，单次推满仅攻入最外层尚存城垣，不直接全城投降
+        if (!EmpireCraft.Core.FrontSystem.IsSurrendering &&
+            EmpireCraft.Core.TownWallDefense.TryInterceptRingCapture(city, occupier, tileZone, out _, out _))
+        {
+            return false;
+        }
+
         Dictionary<long, List<int>> occupiedStatus = city.GetOrCreate().OccupiedStatus;
 
         if (occupiedStatus == null)
