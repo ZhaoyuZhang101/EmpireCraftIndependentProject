@@ -49,13 +49,55 @@ namespace Orbis.Flat
         float tileAngle, elapsed, remainder, refreshIn, hudIn;
         PlanetLocation lastVisibleCenter;
         int? wheelSite;
+        int? cityWindowKey;
         int person = -1, rate = 1;
         bool geometryLast, paused, released, suspended;
         bool residentCacheHeld, suppressBattleAutoReopen;
         internal EmpireWorld Empire => empire;
         internal bool RegionVisible => nav && nav.IsFlat && !nav.IsAtlas && nav.PixelsPerTile >= Mathf.Clamp(nav.ReturnPixelsPerTile, 18, 40);
         internal bool ModelsVisible => nav && nav.PixelsPerTile >= Mathf.Clamp(nav.ReturnPixelsPerTile * .18f, 7f, 16f);
-        internal bool HasSelection => inspected.IsValid || person >= 0 || showStore;
+        internal bool IsCityWindowOpen => cityWindowKey.HasValue && byKey.ContainsKey(cityWindowKey.Value);
+        internal TownSite CityWindowSite => cityWindowKey.HasValue && byKey.TryGetValue(cityWindowKey.Value, out var s) ? s : null;
+        internal TownSettlement ActiveUiTown => cityWindowKey.HasValue && states.TryGetValue(cityWindowKey.Value, out var st) ? st : detailed?.Town;
+        internal TownDemoView ActiveUiView => cityWindowKey.HasValue && views.TryGetValue(cityWindowKey.Value, out var v) ? v : detailed;
+        internal bool HasSelection => inspected.IsValid || person >= 0 || showStore || IsCityWindowOpen;
+
+        internal void OpenCityWindow(TownSite site, int initialTab = 0)
+        {
+            if (site == null || !states.ContainsKey(site.Key)) return;
+            ClosePerson();
+            hud?.SelectScholar(null);
+            cityWindowKey = site.Key;
+            showStore = initialTab == 2;
+            hud?.SelectCityWindowTab(initialTab);
+            hudIn = 0f;
+        }
+
+        internal void CloseCityWindow()
+        {
+            cityWindowKey = null;
+            showStore = false;
+            hudIn = 0f;
+        }
+
+        internal void FocusSite(TownSite site)
+        {
+            if (site == null || !nav) return;
+            CloseCityWindow();
+            if (nav.IsAtlas) nav.GoGlobe(host.CalendarDay);
+            nav.Focus(site.Location, host.CalendarDay);
+            refreshIn = 0f;
+        }
+
+        internal TownSite FindSiteForRural(int ruralId) => byKey.TryGetValue(-ruralId, out var s) ? s : null;
+        internal TownSite FindSiteForCity(int cityId) => byKey.TryGetValue(cityId, out var s) ? s : null;
+
+        internal HarvestStockpile StockpileFor(TownSite site)
+        {
+            if (site == null || empire?.Map == null) return null;
+            int id = OverlandEconomyDirector.StockIdForSite(site.Key, site.Village);
+            return FlatHarvestResources.Of(empire.Map).CityStock(id);
+        }
         internal bool WorksFor(int cityId) => working != null && working.People.Length > 0 && workCity == cityId;
         internal void CaptureWork()
         {
@@ -423,6 +465,7 @@ namespace Orbis.Flat
             if (suspended || released) return;
             suspended = true;
             CloseFieldBattle(returnToMap: false);
+            CloseCityWindow();
             SetDetail(null);
             hud.Root.style.display = DisplayStyle.None;
             foreach (var view in views.Values) view.Root.gameObject.SetActive(false);
@@ -494,7 +537,9 @@ namespace Orbis.Flat
                 else
                     hud.HideBattleHud();
                 hud.EndPins(); hud.EndBattlePins();
-                hud.Detail(null, -1, false, 1, cameraView, null, false);
+                var globeWinSite = showHud ? CityWindowSite : null;
+                var globeWinTown = globeWinSite != null && states.TryGetValue(globeWinSite.Key, out var gwSt) ? gwSt : null;
+                hud.Detail(null, globeWinSite, globeWinTown, null, -1, paused, rate, cameraView, StockpileFor(globeWinSite), showStore);
                 geometryLast = false; wheelSite = null; refreshIn = 0;
                 return;
             }
@@ -561,8 +606,14 @@ namespace Orbis.Flat
                 var view = views[site.Key];
                 if (view != detailed) view.Town.SampleNightWatch(host.CalendarDay, sun);
                 view.Refresh(nav, view == detailed, advancing, buildingShadows, cameraView, remainder, advancing ? dt * host.TownClockRate * rate : 0f);
-                if (names && view != detailed && activeBattle == null && nav.TryProjectLocationToScreen(site.Offset(new Vector2(0, 7)), out var point))
-                    hud.Pin(true, site.Name, point, -3);
+                // Every city/village renders a compact clickable nameplate (opens standalone WorldBox City Window on click).
+                // When zoomed in close, no large banner auto-shows; clicking this small nameplate opens the standalone window!
+                if (names && activeBattle == null && !IsCityWindowOpen &&
+                    nav.TryProjectLocationToScreen(site.Offset(new Vector2(0, view == detailed ? 6 : 7)), out var point))
+                {
+                    var clickedSite = site;
+                    hud.PinCity(site, point, view == detailed ? -4f : -3f, () => OpenCityWindow(clickedSite));
+                }
                 if (names && view == detailed) { hud.PinMonarch(view, cameraView); hud.PinStreetPerson(view, inspected); view.PinNotableFamilies(cameraView, hud); }
 
                 if (names && view == detailed) view.PinAcademyDebates(cameraView, hud, host);
@@ -612,7 +663,17 @@ namespace Orbis.Flat
 
             hud.EndPins();
             hud.EndBattlePins();
-            if ((hudIn -= dt) <= 0 || !names) { hud.Detail(names ? detailed : null, person, paused, rate, cameraView, detailed == null ? null : Warehouse, showStore); hudIn = .1f; }
+            if ((hudIn -= dt) <= 0 || !names)
+            {
+                var winSite = names ? CityWindowSite : null;
+                var winTown = winSite != null && states.TryGetValue(winSite.Key, out var wst) ? wst : null;
+                var winView = winSite != null && views.TryGetValue(winSite.Key, out var wv) ? wv : null;
+                var winStock = winSite != null
+                    ? (detailed != null && detailed.Site.Key == winSite.Key ? Warehouse : StockpileFor(winSite))
+                    : null;
+                hud.Detail(names ? detailed : null, winSite, winTown, winView, person, paused, rate, cameraView, winStock, showStore);
+                hudIn = .1f;
+            }
         }
 
         internal bool Pick(Vector2 screen)
@@ -699,9 +760,13 @@ namespace Orbis.Flat
                     return true;
                 }
             }
-            showStore = person < 0 && detailed.HitWarehouse(cameraView, screen);
+            if (person < 0 && detailed.HitWarehouse(cameraView, screen))
+            {
+                OpenCityWindow(detailed.Site, initialTab: 2);
+                return true;
+            }
             hudIn = 0;
-            return person >= 0 || showStore;
+            return person >= 0;
         }
 
         internal void OpenRoyalCourtForDetailed()
@@ -724,7 +789,8 @@ namespace Orbis.Flat
         }
         internal void Recruit(TownGuardRole arm)
         {
-            if (detailed != null && detailed.Town.Recruit(arm)) hudIn=0;
+            var t = ActiveUiTown;
+            if (t != null && t.Recruit(arm)) hudIn = 0;
         }
         internal void ChangeShift()
         {
@@ -792,25 +858,35 @@ namespace Orbis.Flat
 
         internal void ExpandCity()
         {
-            if (detailed != null && detailed.Town.TriggerNextUrbanExpansion()) hudIn = 0;
+            var t = ActiveUiTown;
+            if (t != null && t.TriggerNextUrbanExpansion()) hudIn = 0;
         }
 
         internal void DemolishOldWall()
         {
-            if (detailed == null) return;
-            int era = detailed.Town.NextDemolishableWallEra;
-            if (era > 0 && detailed.Town.TryDemolishInnerWall(era)) hudIn = 0;
+            var t = ActiveUiTown;
+            if (t == null) return;
+            int era = t.NextDemolishableWallEra;
+            if (era > 0 && t.TryDemolishInnerWall(era)) hudIn = 0;
         }
 
-        internal void ToggleWallDrill() { if (detailed != null && detailed.Town.ToggleWallDrill()) hudIn = 0; }
-        internal void ToggleWarehouse() { ClosePerson(); showStore = !showStore; }
+        internal void ToggleWallDrill() { var t = ActiveUiTown; if (t != null && t.ToggleWallDrill()) hudIn = 0; }
+        internal void ToggleWarehouse()
+        {
+            ClosePerson();
+            if (!IsCityWindowOpen && detailed != null) { OpenCityWindow(detailed.Site, initialTab: 2); return; }
+            showStore = !showStore;
+            hud?.SelectCityWindowTab(hud.ActiveCityWindowTab == 2 ? 0 : 2);
+            hudIn = 0;
+        }
         internal void CycleRate() { FlushDevelopment(); rate = rate == 1 ? 3 : 1; hudIn = 0; }
         internal void TogglePause() { FlushDevelopment(); paused = !paused; hudIn = 0; }
         internal void Restart()
         {
-            if (detailed == null) return;
+            var t = ActiveUiTown;
+            if (t == null) return;
             FlushDevelopment();
-            detailed.Town.RestartFromHall(); ClearSelection(); remainder = 0; rate = 1; paused = false;
+            t.RestartFromHall(); ClearSelection(); remainder = 0; rate = 1; paused = false;
         }
 
         internal void Release()
@@ -820,6 +896,7 @@ namespace Orbis.Flat
             TownWatchLighting.Clear();
             CaptureWork();
             CloseFieldBattle(returnToMap: false);
+            CloseCityWindow();
             SetDetail(null); StopWork(); paths?.Dispose(); roads?.Dispose(); armies?.Dispose(); buildingShadows?.Dispose();
             foreach (var view in views.Values) view.Dispose();
             if (residentCacheHeld) { HanTownVillager.ReleaseCache(); residentCacheHeld = false; }

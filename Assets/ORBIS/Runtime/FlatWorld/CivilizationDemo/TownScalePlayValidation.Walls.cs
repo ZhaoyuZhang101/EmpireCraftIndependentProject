@@ -98,6 +98,7 @@ namespace Orbis.Flat
                 { paths.BeginResidentFrame(2); town.Tick(.05f,app.CalendarDay,1); }
                 Require(guard.AtPost && guard.WallGuardSection == destination, "Selected soldier did not reach the clicked wall");
 
+                layer.OpenCityWindow(site, initialTab: 0);
                 for (int i = 0; i < 10; i++) yield return null;
                 Submit(ui, "townWallDrill");
                 Require(town.WallDrillActive, "HUD drill switch did not start the exercise");

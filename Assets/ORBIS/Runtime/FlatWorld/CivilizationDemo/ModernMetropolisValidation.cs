@@ -214,6 +214,8 @@ namespace Orbis.Flat
                         bool closeRefused = !town.SetGateClosed(0, true);
                         Check(town.WallsAreCeremonial && town.ClosedGateMask == 0 && closeRefused && town.StandingWallRingsMask == 0,
                             $"Ancient walls are ceremonial heritage only (gatesClosedMask={town.ClosedGateMask}, closeRefused={closeRefused}, defensiveRings={town.StandingWallRingsMask})");
+                        Check(!townDemo.IsCityWindowOpen && !townDemo.BattleHud.IsCityWindowVisible,
+                            "Close-up city observation stays 100% unobstructed: city window stays closed until clicking the city nameplate");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "02_modern_metropolis_overview.png"));
 
                         // Close-up of the new outer CBD wide 9.2m boulevard, 2.5m light-rail, full-scale buses/cars & skyscrapers
@@ -356,6 +358,41 @@ namespace Orbis.Flat
                     {
                         if (--waitFrames > 0) return;
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "07_intercity_train_closeup.png"));
+                        // Return to Chang'an and simulate clicking its city nameplate to pop open the standalone WorldBox City Window!
+                        nav.BeginTownView(targetSite.Location, 760f, app.CalendarDay);
+                        townDemo.OpenCityWindow(targetSite, initialTab: 0);
+                        stage = 5; waitFrames = 14;
+                        break;
+                    }
+
+                    case 5:
+                    {
+                        if (--waitFrames > 0) return;
+                        var hud = townDemo.BattleHud;
+                        Check(townDemo.IsCityWindowOpen && hud.IsCityWindowVisible,
+                            $"Clicking city nameplate opens standalone WorldBox City Window (open={townDemo.IsCityWindowOpen}, visible={hud.IsCityWindowVisible})");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "08_worldbox_city_window.png"));
+                        // Switch to Traits & 100-City Urban Form tab + show dark floating WorldBox tooltip card for CBD
+                        hud.SelectCityWindowTab(1);
+                        hud.ShowTraitTooltipByCode("CBD");
+                        stage = 55; waitFrames = 10;
+                        break;
+                    }
+
+                    case 55:
+                    {
+                        if (--waitFrames > 0) return;
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "09_worldbox_city_traits.png"));
+                        townDemo.CloseCityWindow();
+                        stage = 6; waitFrames = 8;
+                        break;
+                    }
+
+                    case 6:
+                    {
+                        if (--waitFrames > 0) return;
+                        Check(!townDemo.IsCityWindowOpen && !townDemo.BattleHud.IsCityWindowVisible,
+                            "Closing WorldBox City Window returns to a clean unobstructed view");
                         Check(unityErrors == 0, $"Zero Unity console errors during modern metropolis validation (got {unityErrors})");
                         Finish(outDir, failures == 0 && unityErrors == 0 ? 0 : 1);
                         break;

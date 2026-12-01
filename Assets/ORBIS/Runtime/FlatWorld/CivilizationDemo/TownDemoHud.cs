@@ -62,7 +62,7 @@ namespace Orbis.Flat
             wallControls.style.flexWrap = Wrap.Wrap;
             buildWall = Action(wallControls, "修筑城墙", () =>
             {
-                var town = owner.DetailView?.Town;
+                var town = owner.ActiveUiTown;
                 if (town == null) return;
                 if (town.FortificationsStarted) town.TryUpgradeFortifications();
                 else town.StartFortifications();
@@ -78,7 +78,7 @@ namespace Orbis.Flat
                 int gate = side;
                 gates[side] = Action(wallControls, "", () =>
                 {
-                    var town = owner.DetailView?.Town;
+                    var town = owner.ActiveUiTown;
                     if (town != null) town.SetGateClosed(gate, !town.GateClosed(gate));
                 });
                 gates[side].name = "townGate" + side;
@@ -122,8 +122,9 @@ namespace Orbis.Flat
             selected = Text(Root, "town-person-pin");
             InitializeProfile(owner);
             InitializeScholarCard();
+            InitializeWorldBoxCityWindow(owner);
             Visible(status, false); Visible(inspector, false); Visible(selected, false);
-            // Let unadorned map pixels and all nameplates use the native map gestures.
+            // Let unadorned map pixels and party tags use native gestures; city nameplates & standalone window catch clicks.
             controls.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
             wallControls.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
             row.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
@@ -172,14 +173,36 @@ namespace Orbis.Flat
             return Root.WorldToLocal(point);
         }
 
-        public void Pin(bool isCity, string caption, Vector2 screen, float lift, AW3ScholarJourneyRecord journey = null)
+        void BindCityPinLabel(Label label)
+        {
+            label.pickingMode = PickingMode.Position;
+            label.RegisterCallback<PointerDownEvent>(e =>
+            {
+                if (e.button == 0 && label.userData is Action) e.StopPropagation();
+            });
+            label.AddManipulator(new Clickable(() =>
+            {
+                if (label.userData is Action onClick) onClick();
+            }));
+        }
+
+        public void PinCity(TownSite site, Vector2 screen, float lift, Action onClick)
+        {
+            if (site == null || Root.panel == null) return;
+            PinInternal(true, site.Name, screen, lift, null, onClick, site.Key);
+        }
+
+        public void Pin(bool isCity, string caption, Vector2 screen, float lift, AW3ScholarJourneyRecord journey = null) =>
+            PinInternal(isCity, caption, screen, lift, journey, null, 0);
+
+        void PinInternal(bool isCity, string caption, Vector2 screen, float lift, AW3ScholarJourneyRecord journey, Action onCityClick, int cityKey)
         {
             if (Root.panel == null) return;
             bool scholar = journey != null;
             var pos = Local(screen);
             pos.y += lift;
-            float width = scholar ? 160 : Mathf.Clamp(caption.IndexOf('\n') >= 0 ? 104 : caption.Length * 14 + 14, 40, 155);
-            float height = isCity ? 22 : 35;
+            float width = scholar ? 160 : Mathf.Clamp(caption.IndexOf('\n') >= 0 ? 104 : caption.Length * 14 + 18, 44, 155);
+            float height = isCity ? 24 : 35;
             var rect = new Rect(pos.x - width * .5f, pos.y - (isCity ? height : 0), width, height);
             if (rect.xMin < 2 || rect.xMax > Root.layout.width - 2 || rect.yMin < 1 || rect.yMax > Root.layout.height) return;
             for (int i = 0; i < occupied.Count; i++)
@@ -197,11 +220,19 @@ namespace Orbis.Flat
             if (index == list.Count)
             {
                 var added = Text(Root, isCity ? "town-city-pin" : "town-party-pin");
-                if (!isCity) BindScholarLabel(added);
+                if (isCity) BindCityPinLabel(added);
+                else BindScholarLabel(added);
                 list.Add(added);
             }
             var label = list[index];
-            if (!isCity)
+            if (isCity)
+            {
+                label.name = "townCityPin_" + cityKey;
+                label.userData = onCityClick;
+                label.pickingMode = onCityClick != null ? PickingMode.Position : PickingMode.Ignore;
+                label.tooltip = onCityClick != null ? $"点击查看 {caption} 城市信息窗口" : "";
+            }
+            else
             {
                 label.name = scholar ? "town-scholar-journey" : "";
                 label.userData = journey;
@@ -324,92 +355,90 @@ namespace Orbis.Flat
             for (int i = bubbleCount; i < debateBubbles.Count; i++) Visible(debateBubbles[i].Container, false);
         }
 
-        public void Detail(TownDemoView view, int personIndex, bool paused, int speed, Camera camera, HarvestStockpile stock, bool showStore)
+        public void Detail(TownDemoView detailedView, TownSite windowSite, TownSettlement windowTown, TownDemoView windowView,
+            int personIndex, bool paused, int speed, Camera camera, HarvestStockpile windowStock, bool showStore)
         {
-            Visible(status, view != null);
-            var person = view != null && (uint)personIndex < view.Town.People.Length ? view.Town.People[personIndex] : null;
-            RefreshProfile(view);
-            Visible(inspector, view != null && showStore); Visible(selected, person != null && !person.HiddenInside);
-            Visible(guardControls, person != null && !showStore);
-            Visible(recruitment,showStore && view!=null && !view.Town.Village);
-            if (view == null) return;
-            var site = view.Site;
-            var town = view.Town;
-            restart.text = site.Village ? "从村舍重建" : "从议事厅重建";
-            int population = site.Population;
-            if (contextSite != site || contextPopulation != population || contextCapital != view.IsCapitalSeat)
+            // Never auto-show the old top-left blocking banner when zoomed in close!
+            // City information now opens ONLY inside the standalone WorldBox window when clicking a city's nameplate.
+            Visible(status, false);
+            var person = detailedView != null && (uint)personIndex < detailedView.Town.People.Length ? detailedView.Town.People[personIndex] : null;
+            RefreshProfile(detailedView);
+            Visible(inspector, person != null); Visible(selected, person != null && !person.HiddenInside);
+            Visible(guardControls, person != null);
+
+            RefreshWorldBoxWindow(windowSite, windowTown, windowView, windowStock);
+            if (windowSite != null && windowTown != null)
             {
-                contextSite = site;
-                contextPopulation = population;
-                contextCapital = view.IsCapitalSeat;
-                realmName.text = site.Village ? site.Realm + "  /  村落" : $"{site.Realm}  /  {(contextCapital ? "首都 · 王宫" : "城邑")}　人口 {population:N0}";
-            }
-            name.text = site.Name;
-            var lot = town.Current;
-            int builders = town.BuildersAtSite;
-            int midBuilt = !town.Village && town.UrbanExpansionTier >= 1 ? town.CountCompletedExpansionLots(1) : 0;
-            int outerBuilt = !town.Village && town.UrbanExpansionTier >= 2 ? town.CountCompletedExpansionLots(2) : 0;
-            int reclaimedBuilt = town.CountCompletedReclaimedLots();
-            int totalBuilt = town.Completed + midBuilt + outerBuilt + reclaimedBuilt;
-            string reclaimedTag = reclaimedBuilt > 0 ? $" · 新拓 {reclaimedBuilt}" : "";
-            string builtSummary = town.UrbanExpansionTier == 0
-                ? town.Completed + " 座建筑已落成"
-                : town.UrbanExpansionTier == 1
-                    ? $"{totalBuilt} 座建筑已落成（内城 {town.Completed} · 中城 {midBuilt}{reclaimedTag}）"
-                    : $"{totalBuilt} 座建筑已落成（内城 {town.Completed} · 中城 {midBuilt} · 外城 {outerBuilt}{reclaimedTag}）";
-            work.text = lot == null ? builtSummary :
-                town.DistrictLabelAt(lot.Position) + " · 营建" + lot.Name + "  " + Mathf.FloorToInt(lot.Progress * 100) + "% · " +
-                (builders > 0 ? builders + " 人施工" : town.IsNight ? "夜间停工" : "等待工人到场") +
-                " · 已建 " + town.Completed + "/" + town.Lots.Length;
-            if (town.IsNight)
-            {
-                int sleeping = 0, sentries = 0;
-                foreach (var resident in town.People)
+                restart.text = windowSite.Village ? "从村舍重建" : "从议事厅重建";
+                int population = windowSite.Population;
+                bool isCapital = windowView != null ? windowView.IsCapitalSeat : (!windowSite.Village && windowSite.City != null && windowSite.City.IsCapital());
+                if (contextSite != windowSite || contextPopulation != population || contextCapital != isCapital)
                 {
-                    if (resident.Sleeping) sleeping++;
-                    if (resident.Task == TownSettlement.Activity.Guard && resident.AtPost) sentries++;
+                    contextSite = windowSite;
+                    contextPopulation = population;
+                    contextCapital = isCapital;
+                    realmName.text = windowSite.Village ? windowSite.Realm + "  /  村落" : $"{windowSite.Realm}  /  {(contextCapital ? "首都 · 王宫" : "城邑")}　人口 {population:N0}";
                 }
-                int patrols = sentries + (view?.ActivePatrolGuardCount ?? 0);
-                int lamps = view?.LitStreetLampCount ?? 0;
-                int stalls = view?.ActiveNightMarketStallCount ?? 0;
-                int nightCrowd = view?.PedestriansDrawn ?? 0;
-                if (town.Village)
-                    work.text = $"夜间 · 回屋 {sleeping} 人　值哨 {sentries} 人";
-                else if (town.CurfewActive)
-                    work.text = $"{town.NightLifeLabel} · 市民归宅 {sleeping} 人　巡夜士兵 {patrols} 人";
-                else if (town.HasNightMarket)
-                    work.text = $"{(town.IsModernMetropolis ? "现代都市 · 霓虹不夜城" : town.NightLifeLabel)} · 夜市 {stalls} 摊　路灯 {lamps} 盏　夜游 {nightCrowd} 人　巡夜 {patrols} 人";
-                else
-                    work.text = $"{town.NightLifeLabel} · 亮灯 {lamps} 盏　巡夜士兵 {patrols} 人";
-            }
-            Visible(track, lot != null && !town.IsNight);
-            if (lot != null) fill.style.width = Length.Percent(lot.Progress * 100);
-            pause.text = paused ? "继续劳作" : "暂停劳作";
-            rate.text = speed + "×";
-            Fortifications(town, view);
-            if (showStore && stock != null)
-            {
-                personName.text = site.Village ? "仓库" : "仓库与募兵";
-                personInfo.text = site.Village ? site.Name + " · 村庄交货处" : site.Name + " · 城市仓储";
-                personTask.text = $"谷物 {stock.Grain}　果实 {stock.Fruit}　肉食 {stock.Meat}";
-                personLoads.text = $"木材 {stock.Wood}　兽皮 {stock.Pelts}";
-                if (!town.Village)
+                name.text = windowSite.Name;
+                var lot = windowTown.Current;
+                int builders = windowTown.BuildersAtSite;
+                int midBuilt = !windowTown.Village && windowTown.UrbanExpansionTier >= 1 ? windowTown.CountCompletedExpansionLots(1) : 0;
+                int outerBuilt = !windowTown.Village && windowTown.UrbanExpansionTier >= 2 ? windowTown.CountCompletedExpansionLots(2) : 0;
+                int reclaimedBuilt = windowTown.CountCompletedReclaimedLots();
+                int totalBuilt = windowTown.Completed + midBuilt + outerBuilt + reclaimedBuilt;
+                string reclaimedTag = reclaimedBuilt > 0 ? $" · 新拓 {reclaimedBuilt}" : "";
+                string builtSummary = windowTown.UrbanExpansionTier == 0
+                    ? windowTown.Completed + " 座建筑已落成"
+                    : windowTown.UrbanExpansionTier == 1
+                        ? $"{totalBuilt} 座建筑已落成（内城 {windowTown.Completed} · 中城 {midBuilt}{reclaimedTag}）"
+                        : $"{totalBuilt} 座建筑已落成（内城 {windowTown.Completed} · 中城 {midBuilt} · 外城 {outerBuilt}{reclaimedTag}）";
+                work.text = lot == null ? builtSummary :
+                    windowTown.DistrictLabelAt(lot.Position) + " · 营建" + lot.Name + "  " + Mathf.FloorToInt(lot.Progress * 100) + "% · " +
+                    (builders > 0 ? builders + " 人施工" : windowTown.IsNight ? "夜间停工" : "等待工人到场") +
+                    " · 已建 " + windowTown.Completed + "/" + windowTown.Lots.Length;
+                if (windowTown.IsNight)
                 {
-                    for (int i=0;i<recruitButtons.Length;i++)
+                    int sleeping = 0, sentries = 0;
+                    foreach (var resident in windowTown.People)
                     {
-                        var role=(TownGuardRole)((int)TownGuardRole.Archer+i);
-                        var quote=town.RecruitmentQuote(role);
-                        if (i==0) personLoads.text += $"　国库 {quote.Funds} 银";
-                        string cost=$"银{quote.Gold} 粮{quote.Grain} 木{quote.Wood}"+(quote.Pelts>0?$" 皮{quote.Pelts}":"");
-                        string status=quote.CanRecruit ? "" : "\n"+quote.Reason;
-                        recruitCosts[i].text=$"{cost}　驻城{town.Recruited(role)} / 已分派{town.Represented(role)}{status}";
+                        if (resident.Sleeping) sleeping++;
+                        if (resident.Task == TownSettlement.Activity.Guard && resident.AtPost) sentries++;
+                    }
+                    int patrols = sentries + (windowView?.ActivePatrolGuardCount ?? 0);
+                    int lamps = windowView?.LitStreetLampCount ?? 0;
+                    int stalls = windowView?.ActiveNightMarketStallCount ?? 0;
+                    int nightCrowd = windowView?.PedestriansDrawn ?? 0;
+                    if (windowTown.Village)
+                        work.text = $"夜间 · 回屋 {sleeping} 人　值哨 {sentries} 人";
+                    else if (windowTown.CurfewActive)
+                        work.text = $"{windowTown.NightLifeLabel} · 市民归宅 {sleeping} 人　巡夜士兵 {patrols} 人";
+                    else if (windowTown.HasNightMarket)
+                        work.text = $"{(windowTown.IsModernMetropolis ? "现代都市 · 霓虹不夜城" : windowTown.NightLifeLabel)} · 夜市 {stalls} 摊　路灯 {lamps} 盏　夜游 {nightCrowd} 人　巡夜 {patrols} 人";
+                    else
+                        work.text = $"{windowTown.NightLifeLabel} · 亮灯 {lamps} 盏　巡夜士兵 {patrols} 人";
+                }
+                Visible(track, lot != null && !windowTown.IsNight);
+                if (lot != null) fill.style.width = Length.Percent(lot.Progress * 100);
+                pause.text = paused ? "继续劳作" : "暂停劳作";
+                rate.text = speed + "×";
+                Fortifications(windowTown, windowView);
+                if (!windowTown.Village)
+                {
+                    for (int i = 0; i < recruitButtons.Length; i++)
+                    {
+                        var role = (TownGuardRole)((int)TownGuardRole.Archer + i);
+                        var quote = windowTown.RecruitmentQuote(role);
+                        string cost = $"银{quote.Gold} 粮{quote.Grain} 木{quote.Wood}" + (quote.Pelts > 0 ? $" 皮{quote.Pelts}" : "");
+                        string rStatus = quote.CanRecruit ? "" : "\n" + quote.Reason;
+                        recruitCosts[i].text = $"{cost}　驻城{windowTown.Recruited(role)} / 已分派{windowTown.Represented(role)}{rStatus}";
                         recruitButtons[i].SetEnabled(quote.CanRecruit);
-                        recruitButtons[i].tooltip=quote.Reason;
+                        recruitButtons[i].tooltip = quote.Reason;
                     }
                 }
-                return;
             }
-            if (person == null) return;
+            if (person == null || detailedView == null) return;
+            var town = detailedView.Town;
+            var view = detailedView;
             personName.text = selected.text = person.Name;
             bool serving = person.GuardRole != TownGuardRole.Civilian;
             bool infantry=person.GuardRole==TownGuardRole.Infantry;
