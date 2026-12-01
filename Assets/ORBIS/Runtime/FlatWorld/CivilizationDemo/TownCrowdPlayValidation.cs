@@ -136,7 +136,7 @@ namespace Orbis.Flat
                 float actual = app.Navigation.PixelsPerTile * site.Scale / tileAngle;
                 Report($"{label} town={site.Key} requested pixels/tile={requestedZoom:F1}, actual={app.Navigation.PixelsPerTile:F1}, actual survey pixels/m={actual:F2}");
                 Require(Mathf.Abs(actual - pxPerMetre) < 1, $"Survey scale differs: requested {pxPerMetre:F2}, actual {actual:F2}");
-                Require(view.PedestrianCount == TownCrowdPopulation.StreetCount(site.Village, site.Population, view.Actors.Length, false),
+                Require(view.PedestrianCount == TownCrowdPopulation.StreetCount(site.Village, site.Population, view.Actors.Length, false, view.Town.InternalAreaSqM),
                     "Live census or city/village street budget differs");
                 var measure = Measure(label, view, layer.ResidentNavigation);
                 while (measure.MoveNext()) yield return null;
@@ -159,7 +159,7 @@ namespace Orbis.Flat
                     app.SetFieldSaveTestPause(false); SunAt(app, site, 0);
                     while (!view.Town.IsNight) yield return null;
                     for (int i = 0; i < 10; i++) yield return null;
-                    int night = TownCrowdPopulation.StreetCount(false, 5000, view.Actors.Length, true);
+                    int night = TownCrowdPopulation.StreetCount(false, 5000, view.Actors.Length, true, view.Town.InternalAreaSqM);
                     Require(view.PedestriansDrawn <= night && view.PedestriansDrawn > 0, "Night did not reduce outdoor activity");
                     Capture("city-night"); Report($"night street submitted={view.PedestriansDrawn}/{night}; paused pose and feet verified");
                     app.SetFieldSaveTestPause(true);
@@ -271,15 +271,8 @@ namespace Orbis.Flat
                     maxSubmitted >= 25 && maxTriangles <= maxSubmitted * 1500 && crowdMs[Samples/2] > 0, "Street density, jobs, movement or render budget");
         }
 
-        static int MaskSlot(Color32 color, int slots, int tolerance)
-        {
-            if (Math.Abs(color.b - 253) > tolerance) return -1;
-            int x = Mathf.RoundToInt((color.r - 16) / 26f), y = Mathf.RoundToInt((color.g - 12) / 24f);
-            int id = y * 9 + x;
-            if ((uint)x >= 9 || y < 0 || (uint)id >= slots) return -1;
-            Color32 expected = HanTownVillager.StreetArt.ReadbackColor(id);
-            return Math.Abs(color.r - expected.r) <= tolerance && Math.Abs(color.g - expected.g) <= tolerance ? id : -1;
-        }
+        static int MaskSlot(Color32 color, int slots, int tolerance) =>
+            HanTownVillager.StreetArt.TryDecodeReadbackId(color, slots, tolerance, out int id) ? id : -1;
 
         static Vector2 InputPoint(int pixel) => camera.ViewportToScreenPoint(
             new Vector3((pixel % Width + .5f) / Width, (pixel / Width + .5f) / Height));

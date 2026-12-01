@@ -219,13 +219,13 @@ namespace Orbis.Flat
             }
         }
 
-        internal bool TryHitNotableFamilyMember(Camera camera, Vector2 screen, out TownPersonRef personRef, out NotableFamilyMember member)
+        internal bool TryHitNotableFamilyMember(Camera camera, Vector2 screen, out TownPersonRef personRef, out NotableFamilyMember member, bool exactOnly = false)
         {
             personRef = default;
             member = null;
             if (!InDetail || !camera || notableActors.Count == 0) return false;
 
-            float bestDist = 28f;
+            float bestDist = exactOnly ? 0f : 28f;
             var ray = camera.ScreenPointToRay(screen);
             for (int i = 0; i < notableActors.Count; i++)
             {
@@ -240,6 +240,7 @@ namespace Orbis.Flat
                     member = item.Member;
                     return true;
                 }
+                if (exactOnly) continue;
                 Vector3 center = camera.WorldToScreenPoint(t.TransformPoint(bounds.center));
                 if (center.z <= 0f) continue;
                 float d = Vector2.Distance(screen, new Vector2(center.x, center.y));

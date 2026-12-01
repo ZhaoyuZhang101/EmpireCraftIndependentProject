@@ -12,9 +12,9 @@ namespace Orbis.Flat
         readonly VisualElement status, inspector, fill, track, controls;
         readonly Label name, realmName, work, personName, personInfo, personTask, personLoads, selected;
         readonly Button pause, rate, restart;
-        readonly Label wallStatus;
+        readonly Label wallStatus, urbanStatus;
         readonly VisualElement wallControls, guardControls;
-        readonly Button buildWall;
+        readonly Button buildWall, expandCity;
         readonly Button changeShift, autoPost, wallDrill;
         readonly Button[] guardRoles = new Button[(int)TownGuardRole.Artillery + 1];
         readonly VisualElement recruitment;
@@ -56,6 +56,7 @@ namespace Orbis.Flat
             rate = Action(controls, "1×", owner.CycleRate);
             restart = Action(controls, "从议事厅重建", owner.Restart);
             wallStatus = Text(status, "town-secondary");
+            urbanStatus = Text(status, "town-secondary");
             wallControls = Box(status, "town-controls");
             wallControls.style.flexWrap = Wrap.Wrap;
             buildWall = Action(wallControls, "修筑城墙", () =>
@@ -66,6 +67,8 @@ namespace Orbis.Flat
                 else town.StartFortifications();
             });
             buildWall.name = "townBuildWall";
+            expandCity = Action(wallControls, "规划扩建", owner.ExpandCity);
+            expandCity.name = "townExpandCity";
             for (int side = 0; side < gates.Length; side++)
             {
                 int gate = side;
@@ -340,7 +343,15 @@ namespace Orbis.Flat
             name.text = site.Name;
             var lot = town.Current;
             int builders = town.BuildersAtSite;
-            work.text = lot == null ? town.Completed + " 座建筑已落成" :
+            int midBuilt = !town.Village && town.UrbanExpansionTier >= 1 ? town.CountCompletedExpansionLots(1) : 0;
+            int outerBuilt = !town.Village && town.UrbanExpansionTier >= 2 ? town.CountCompletedExpansionLots(2) : 0;
+            int totalBuilt = town.Completed + midBuilt + outerBuilt;
+            string builtSummary = town.UrbanExpansionTier == 0
+                ? town.Completed + " 座建筑已落成"
+                : town.UrbanExpansionTier == 1
+                    ? $"{totalBuilt} 座建筑已落成（内城 {town.Completed} · 中城 {midBuilt}）"
+                    : $"{totalBuilt} 座建筑已落成（内城 {town.Completed} · 中城 {midBuilt} · 外城 {outerBuilt}）";
+            work.text = lot == null ? builtSummary :
                 town.DistrictLabelAt(lot.Position) + " · 营建" + lot.Name + "  " + Mathf.FloorToInt(lot.Progress * 100) + "% · " +
                 (builders > 0 ? builders + " 人施工" : town.IsNight ? "夜间停工" : "等待工人到场") +
                 " · 已建 " + town.Completed + "/" + town.Lots.Length;
@@ -358,7 +369,7 @@ namespace Orbis.Flat
             if (lot != null) fill.style.width = Length.Percent(lot.Progress * 100);
             pause.text = paused ? "继续劳作" : "暂停劳作";
             rate.text = speed + "×";
-            Fortifications(town);
+            Fortifications(town, view);
             if (showStore && stock != null)
             {
                 personName.text = site.Village ? "仓库" : "仓库与募兵";
@@ -420,7 +431,7 @@ namespace Orbis.Flat
             selected.style.left = local.x; selected.style.top = local.y - 2;
         }
 
-        void Fortifications(TownSettlement town)
+        void Fortifications(TownSettlement town, TownDemoView view)
         {
             string wall = town.Village || town.CampFortifications(town.Site?.ArchitectureFamily) ? "寨墙" : "城墙";
             int tier = town.CompletedFortificationTier, targetTier = town.FortificationTargetTier;
@@ -428,12 +439,47 @@ namespace Orbis.Flat
             buildWall.text = town.FortificationsStarted ? "升至" + (tier + 1) + "级" : "修筑" + wall;
             Visible(buildWall, canBuild);
             Visible(wallStatus, town.FortificationsStarted);
+
+            bool showUrban = !town.Village;
+            Visible(urbanStatus, showUrban);
+            bool canExpandMiddle = town.CanExpandUrbanRings && town.Completed >= town.Lots.Length &&
+                town.FortificationWork >= TownFortifications.TotalWork && town.UrbanExpansionTier == 0 && town.CountDryExpansionLots(1) > 0;
+            bool canExpandOuter = town.CanExpandUrbanRings && town.UrbanExpansionTier == 1 &&
+                town.ExpansionRings.Length >= 2 && town.ExpansionRings[0].Completed && town.CountDryExpansionLots(2) > 0;
+            bool canExpand = canExpandMiddle || canExpandOuter;
+            Visible(expandCity, canExpand);
+            if (canExpand) expandCity.text = canExpandMiddle ? "规划中城扩建" : "规划外城扩建";
+
+            if (showUrban)
+            {
+                int areaInt = Mathf.RoundToInt(town.InternalAreaSqM);
+                int crowdTotal = (view?.PedestrianCount ?? 0) + town.People.Length;
+                string summary = $"城区 {areaInt:N0} ㎡ · {town.UrbanEraLabel} · 城内小人 {crowdTotal} 人";
+                if (town.UrbanExpansionTier == 1 && town.ExpansionRings.Length >= 1)
+                {
+                    int done = town.CountCompletedExpansionLots(1), total = Math.Max(1, town.CountDryExpansionLots(1));
+                    var r2 = town.ExpansionRings[0];
+                    summary += r2.Started && !r2.Completed
+                        ? $"  |  中城 {done}/{total} · 二期墙 {Mathf.FloorToInt(r2.Progress * 100)}%"
+                        : $"  |  中城坊市 {done}/{total}";
+                }
+                else if (town.UrbanExpansionTier >= 2 && town.ExpansionRings.Length >= 2)
+                {
+                    int done = town.CountCompletedExpansionLots(2), total = Math.Max(1, town.CountDryExpansionLots(2));
+                    var r3 = town.ExpansionRings[1];
+                    summary += r3.Started && !r3.Completed
+                        ? $"  |  外城 {done}/{total} · 三期墙 {Mathf.FloorToInt(r3.Progress * 100)}%"
+                        : $"  |  外城坊市 {done}/{total}";
+                }
+                urbanStatus.text = summary;
+            }
             if (town.FortificationsStarted)
             {
                 int sections = Mathf.FloorToInt(town.FortificationWork / TownFortifications.SecondsPerSection);
                 if (sections == TownFortifications.SectionCount)
                     wallStatus.text = targetTier > tier ? $"{wall} {tier} → {targetTier} 级 · 加固 {Mathf.FloorToInt(town.FortificationTierProgress * 100)}%" :
-                        $"{tier} 级{wall}" + (town.WallBreachMask == 0 ? " · 已合围" : "");
+                        $"{tier} 级{wall}" + (town.WallBreachMask == 0 ? " · 已合围" : "") +
+                        (town.ActiveWallEraCount >= 2 ? $" · 共 {town.ActiveWallEraCount} 期城墙" : "");
                 else
                 {
                     var section = town.FortificationLayout.Sections[sections];
@@ -444,7 +490,7 @@ namespace Orbis.Flat
                     wallStatus.text = $"{site} · {stage}　{sections}/{TownFortifications.SectionCount} 段完成";
                 }
             }
-            bool anyControl = canBuild;
+            bool anyControl = canBuild || canExpand;
             for (int side = 0; side < gates.Length; side++)
             {
                 bool built = town.GateBuilt(side);

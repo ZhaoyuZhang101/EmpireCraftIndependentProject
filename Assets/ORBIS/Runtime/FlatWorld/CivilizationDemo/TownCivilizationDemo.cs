@@ -40,7 +40,7 @@ namespace Orbis.Flat
         TownDemoView detailed;
         TownSettlement working;
         TownSite workSite;
-        int workCity = -1, lastHabitatDay = -1;
+        int workCity = -1, lastHabitatDay = -1, lastTreeFootprintSum = -1;
         bool showStore, sampleWorkClock;
         int workTerrain;
         int developmentCursor;
@@ -124,6 +124,7 @@ namespace Orbis.Flat
                     state = new TownSettlement(site.Name, Vector2.zero, Established(site), site.Village, site.Key);
                     BindState(site, state, out _);
                     if (empire.Map.TownWork.TryGetValue(site.Key, out var saved)) state.RestoreWork(saved);
+                    else state.SeedUrbanHistory();
                     state.PublishWallWatch();
                     state.DevelopmentDay = host.CalendarDay;
                     states.Add(site.Key, state);
@@ -135,12 +136,17 @@ namespace Orbis.Flat
                     state.PublishWallWatch();
                 }
             }
+            int tierSum = 0;
             for (int i = 0; i < locations.Length; i++)
             {
                 var site = catalog.Sites[i];
-                footprints[i] = new FlatTreeFootprint(site.Location.Longitude, site.Location.Latitude, site.Scale * (site.Village ? 12 : 16));
+                var st = states[site.Key];
+                tierSum += st.UrbanExpansionTier;
+                float clearRadius = site.Village ? 12f : Mathf.Max(16f, st.UrbanOuterRadiusMetres - 1f);
+                footprints[i] = new FlatTreeFootprint(site.Location.Longitude, site.Location.Latitude, site.Scale * clearRadius);
                 locations[i] = site.Location; strengths[i] = site.Strength;
             }
+            lastTreeFootprintSum = tierSum;
             evict.Clear();
             foreach (var pair in states) if (!visibleKeys.Contains(pair.Key)) evict.Add(pair.Key);
             foreach (int key in evict)
@@ -209,7 +215,8 @@ namespace Orbis.Flat
             wheelSite = null;
             foreach (var site in visible)
             {
-                if (TownRoadNetwork.Separation(loc, site.Location) >= site.Scale * (site.Village ? 13 : 18) + tileAngle * .14f) continue;
+                float outerMetres = states.TryGetValue(site.Key, out var st) ? st.UrbanOuterRadiusMetres : (site.Village ? 13f : 18f);
+                if (TownRoadNetwork.Separation(loc, site.Location) >= site.Scale * outerMetres + tileAngle * .14f) continue;
                 wheelSite = site.Key;
                 nav.SetTownZoomAvailable(true);
                 break;
@@ -473,7 +480,9 @@ namespace Orbis.Flat
             if (aimed) focus = byKey[wheelSite.Value];
             else wheelSite = null;
             float distance = focus == null ? float.MaxValue : (float)TownRoadNetwork.Separation(focus.Location, center) / tileAngle;
-            float radius = focus == null ? 0 : focus.Scale * (focus.Village ? 13 : 18) / tileAngle;
+            float focusOuterMetres = focus != null && states.TryGetValue(focus.Key, out var focusState)
+                ? focusState.UrbanOuterRadiusMetres : (focus != null && focus.Village ? 13f : 18f);
+            float radius = focus == null ? 0 : focus.Scale * focusOuterMetres / tileAngle;
             float inputMargin = Mathf.Clamp(100f / nav.PixelsPerTile, .07f, .3f);
             bool overTown = RegionVisible && (aimed || distance < radius + inputMargin + (detailed == null ? 0 : .06f));
             float detailLimit = Mathf.Max(280f, Mathf.Min(760, nav.NativeMaximumPixelsPerTile * 1.1f));
@@ -494,11 +503,12 @@ namespace Orbis.Flat
                 detailed.Town.AdvanceTo(host.CalendarDay, paused ? 0 : rate);
                 RunWork(dt, advancing, sun);
             }
+            RefreshExpandedTreeFootprints();
             if (RegionVisible && focus != null)
             {
                 var town = states[focus.Key];
                 var mask = nav.PixelsPerTile > 96 ? paving.For(town) : null;
-                nav.SetTownFootprint(focus.Location, focus.Scale, TownDemoView.GroundLayout(focus.Village, town.LayoutPlan), mask);
+                nav.SetTownFootprint(focus.Location, focus.Scale, TownDemoView.GroundLayout(town), mask);
             }
             else nav.SetTownFootprint(default, 0);
             bool needResidentLight = detailed != null || activeBattle != null || (armies != null && armies.VisibleArmyCount > 0);
@@ -595,14 +605,14 @@ namespace Orbis.Flat
                 OpenPerson(TownPersonRef.Recorded(detailed.PalaceRuler.Id), true);
                 return true;
             }
-            if (detailed.TryHitNotableFamilyMember(cameraView, screen, out var vipRef, out _))
-            {
-                OpenPerson(vipRef, false);
-                return true;
-            }
             if (detailed.TryPickStreetPerson(cameraView, screen, out var streetPerson))
             {
                 OpenPerson(streetPerson);
+                return true;
+            }
+            if (detailed.TryHitNotableFamilyMember(cameraView, screen, out var vipRef, out _))
+            {
+                OpenPerson(vipRef, false);
                 return true;
             }
             if ((uint)person < detailed.Town.People.Length &&
@@ -671,6 +681,32 @@ namespace Orbis.Flat
             if (detailed != null && detailed.Town.ChangeWatchShift(person)) hudIn = 0;
         }
         internal void AutoWallPost() { if (detailed != null && detailed.Town.OrderWallPost(person, -1)) hudIn = 0; }
+        void RefreshExpandedTreeFootprints()
+        {
+            if (catalog == null || empire == null) return;
+            int sum = 0;
+            for (int i = 0; i < catalog.Sites.Count; i++)
+            {
+                if (states.TryGetValue(catalog.Sites[i].Key, out var st)) sum += st.UrbanExpansionTier;
+            }
+            if (sum == lastTreeFootprintSum) return;
+            lastTreeFootprintSum = sum;
+            var footprints = new FlatTreeFootprint[catalog.Sites.Count];
+            for (int i = 0; i < footprints.Length; i++)
+            {
+                var site = catalog.Sites[i];
+                float clearRadius = site.Village ? 12f :
+                    (states.TryGetValue(site.Key, out var st) ? Mathf.Max(16f, st.UrbanOuterRadiusMetres - 1f) : 16f);
+                footprints[i] = new FlatTreeFootprint(site.Location.Longitude, site.Location.Latitude, site.Scale * clearRadius);
+            }
+            FlatPhysicalTrees.SetTownFootprints(empire.Map, footprints);
+        }
+
+        internal void ExpandCity()
+        {
+            if (detailed != null && detailed.Town.TriggerNextUrbanExpansion()) hudIn = 0;
+        }
+
         internal void ToggleWallDrill() { if (detailed != null && detailed.Town.ToggleWallDrill()) hudIn = 0; }
         internal void ToggleWarehouse() { ClosePerson(); showStore = !showStore; }
         internal void CycleRate() { FlushDevelopment(); rate = rate == 1 ? 3 : 1; hudIn = 0; }

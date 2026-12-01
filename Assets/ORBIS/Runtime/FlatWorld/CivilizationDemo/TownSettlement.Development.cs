@@ -58,8 +58,11 @@ namespace Orbis.Flat
             if (months > 0) FeedHouseholds(months);
             ServeMeals(from, day);
             AdvanceBackgroundFields(from, day);
+            SyncExpansionSiegeGates(UnderSiegeBlockade);
             if (navigation != null) return;
-            if (Current == null && (FortificationsStarted && CompletedFortificationTier == FortificationTargetTier ||
+            bool expansionPending = CanExpandUrbanRings &&
+                (UrbanExpansionTier < 2 || !ExpansionRings[1].Completed || CountCompletedExpansionLots(2) < CountDryExpansionLots(2));
+            if (Current == null && !expansionPending && (FortificationsStarted && CompletedFortificationTier == FortificationTargetTier ||
                 !FortificationsStarted && (Village || CampFortifications(Site.ArchitectureFamily)))) return;
             double lit = DaylightDays(from, day, Site.Location.Longitude, Site.Location.Latitude);
             AdvanceDevelopment(lit * FlatWorldApp.CalendarSecondsPerDay * workRate, Site.Population);
@@ -82,8 +85,14 @@ namespace Orbis.Flat
                 double slice = seconds;
                 if (lot != null)
                     slice = Math.Min(slice, Math.Ceiling((lot.Work - lot.Done) / (productivity * WorkQuantum)) * WorkQuantum);
+                float baseWallRemaining = FortificationsStarted ? Math.Max(0f, TownFortifications.TotalWork - FortificationWork) : TownFortifications.TotalWork;
                 AdvanceFortifications((float)Math.Min(slice, TownFortifications.TotalWork + TownFortifications.AllUpgradeWork));
-                if (lot == null) return;
+                if (lot == null)
+                {
+                    if (FortificationWork >= TownFortifications.TotalWork && slice > baseWallRemaining)
+                        AdvanceUrbanGrowth((float)(slice - baseWallRemaining), population, liveForeground: false);
+                    return;
+                }
                 CreditBuildingWork(lot, (float)slice * productivity);
                 seconds -= slice;
             }

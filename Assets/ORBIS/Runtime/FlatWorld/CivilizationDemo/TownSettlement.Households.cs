@@ -103,6 +103,20 @@ namespace Orbis.Flat
                 foreach (var p in streetRegister) if (p != null) p.Satiety = AfterMeals(p.Id, p.Nutrition, hour);
         }
 
+        internal bool NeedsExtendedStreetRegister
+        {
+            get
+            {
+                if (streetRegister == null) return false;
+                for (int i = 0; i < streetRegister.Length; i++)
+                {
+                    var p = streetRegister[i];
+                    if (p != null && (p.Id > 127 || p.SpouseIndex > 127)) return true;
+                }
+                return false;
+            }
+        }
+
         void WriteStreetRegister(BinaryWriter writer)
         {
             int n = streetRegister == null ? 0 : Array.FindAll(streetRegister, p => p != null).Length;
@@ -113,6 +127,19 @@ namespace Orbis.Flat
                 if (p == null) continue;
                 writer.Write((byte)p.Id); writer.Write(p.Name); writer.Write(p.Trade); writer.Write((byte)p.Age); writer.Write(p.Female);
                 writer.Write((byte)p.Health); writer.Write((byte)p.Nutrition); writer.Write((byte)p.Satiety); writer.Write((sbyte)p.SpouseIndex);
+            }
+        }
+
+        void WriteStreetRegisterV7(BinaryWriter writer)
+        {
+            int n = streetRegister == null ? 0 : Array.FindAll(streetRegister, p => p != null).Length;
+            writer.Write((ushort)n);
+            if (streetRegister == null) return;
+            foreach (var p in streetRegister)
+            {
+                if (p == null) continue;
+                writer.Write((ushort)p.Id); writer.Write(p.Name); writer.Write(p.Trade); writer.Write((byte)p.Age); writer.Write(p.Female);
+                writer.Write((byte)p.Health); writer.Write((byte)p.Nutrition); writer.Write((byte)p.Satiety); writer.Write((short)p.SpouseIndex);
             }
         }
 
@@ -128,6 +155,32 @@ namespace Orbis.Flat
                 var p = new StreetPerson { Id = reader.ReadByte(), Name = reader.ReadString(), Trade = reader.ReadString(),
                     Age = reader.ReadByte(), Female = reader.ReadBoolean(), Health = reader.ReadByte(), Nutrition = reader.ReadByte(),
                     Satiety = reader.ReadByte(), SpouseIndex = reader.ReadSByte() };
+                int slot = p.Id - MaxCrew;
+                if ((uint)slot >= people.Length || people[slot] != null || p.Name.Length > 512 || p.Trade.Length > 128 ||
+                    p.Age > 150 || p.Health > 100 || p.Nutrition > 100 || p.Satiety > 100 || p.SpouseIndex == p.Id) return false;
+                people[slot] = p;
+            }
+            foreach (var p in people)
+                if (p != null && p.SpouseIndex != -1 && ((uint)(p.SpouseIndex - MaxCrew) >= people.Length ||
+                    people[p.SpouseIndex - MaxCrew]?.SpouseIndex != p.Id)) return false;
+            return true;
+        }
+
+        static bool ReadStreetRegisterV7(BinaryReader reader, out StreetPerson[] people)
+        {
+            people = null;
+            int count = reader.ReadUInt16();
+            if (count == 0) return true;
+            if (count > TownCrowdPopulation.Capacity) return false;
+            people = new StreetPerson[TownCrowdPopulation.Capacity];
+            for (int i = 0; i < count; i++)
+            {
+                var p = new StreetPerson
+                {
+                    Id = reader.ReadUInt16(), Name = reader.ReadString(), Trade = reader.ReadString(),
+                    Age = reader.ReadByte(), Female = reader.ReadBoolean(), Health = reader.ReadByte(), Nutrition = reader.ReadByte(),
+                    Satiety = reader.ReadByte(), SpouseIndex = reader.ReadInt16()
+                };
                 int slot = p.Id - MaxCrew;
                 if ((uint)slot >= people.Length || people[slot] != null || p.Name.Length > 512 || p.Trade.Length > 128 ||
                     p.Age > 150 || p.Health > 100 || p.Nutrition > 100 || p.Satiety > 100 || p.SpouseIndex == p.Id) return false;

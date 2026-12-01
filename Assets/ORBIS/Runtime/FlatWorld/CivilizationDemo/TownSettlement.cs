@@ -118,6 +118,7 @@ namespace Orbis.Flat
             Completed = completed;
             for (int i = 0; i < Lots.Length; i++) Lots[i].Done = i < Completed ? Lots[i].Work : 0;
             ResetFortifications();
+            ResetExpansion();
             pendingWorkSeconds = 0;
             foreach (var person in roster)
             {
@@ -408,6 +409,8 @@ namespace Orbis.Flat
             }
             if (buildingWork > 0) CreditBuildingWork(site, buildingWork);
             if (wallWork > 0) CreditWallSection(wallSection, wallWork);
+            SyncExpansionSiegeGates(UnderSiegeBlockade);
+            if (!IsNight) AdvanceUrbanGrowth(dt, Site?.Population ?? Math.Max(6, People.Length * 12), liveForeground: true);
         }
 
         public string Describe(Resident person)

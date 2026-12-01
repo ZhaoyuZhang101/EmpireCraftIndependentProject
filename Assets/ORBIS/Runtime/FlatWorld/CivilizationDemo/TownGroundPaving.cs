@@ -45,13 +45,14 @@ namespace Orbis.Flat
     // resolves their metre-scale texture, illumination and snow on the native mesh.
     internal sealed class TownGroundPaving : IDisposable
     {
-        const int Size = 128;
+        const int Size = 256;
         static readonly Color32 Earth = new Color32(0, 0, 0, 255);
         static readonly Color32 Flagstone = new Color32(244, 0, 6, 255);
         static readonly Color32 Brick = new Color32(0, 240, 8, 255);
         static readonly Color32 Gravel = new Color32(0, 0, 232, 255);
         TownSettlement.Lot[] lastLots;
         int developed;
+        int lastUrbanRevision = -1;
         Texture2D texture;
         Color32[] pixels;
         Vector2 extent, step;
@@ -60,7 +61,8 @@ namespace Orbis.Flat
         internal Texture2D For(TownSettlement town)
         {
             int count = town.Completed + (town.Current?.Done > 0 ? 1 : 0);
-            if (lastLots == town.Lots && count == developed) return texture;
+            int urbanRev = town.UrbanLayoutRevision;
+            if (lastLots == town.Lots && count == developed && lastUrbanRevision == urbanRev) return texture;
             if (!texture)
             {
                 pixels = new Color32[Size * Size];
@@ -70,11 +72,11 @@ namespace Orbis.Flat
                     wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.DontSave
                 };
             }
-            var layout = TownDemoView.GroundLayout(town.Village, town.LayoutPlan);
+            var layout = TownDemoView.GroundLayout(town);
             extent = new Vector2(layout.x, layout.y);
             step = 2f / Size * extent;
             Array.Clear(pixels, 0, pixels.Length);
-            foreach (var street in town.Streets)
+            foreach (var street in town.ActiveCrowdStreets())
             {
                 if (street.Use == TownDistrict.CropSoil) continue;
                 for (int i = 1; i < street.Points.Length; i++)
@@ -114,10 +116,31 @@ namespace Orbis.Flat
                 var hi = Vector2.Max(town.WarehouseDoor(2), town.WarehouseRack);
                 Yard(Rect.MinMaxRect(lo.x - .57f, lo.y - .53f, hi.x + .57f, hi.y + .56f), Gravel, .29f, .18f);
             }
+            // Paint Cities: Skylines-style expansion ring boulevards & zoned district courtyards
+            if (!town.Village && town.UrbanExpansionTier > 0)
+            {
+                var expLots = town.ExpansionLots;
+                for (int i = 0; i < expLots.Length; i++)
+                {
+                    var lot = expLots[i];
+                    if (!lot.Dry || lot.Ring > town.UrbanExpansionTier || lot.Done <= 0f) continue;
+                    var yard = town.ExpansionCourtyard(lot);
+                    Yard(yard, Earth, 0.90f, 1.35f);
+                    var finish = lot.Kind switch
+                    {
+                        TownBuildingKind.Hall => Flagstone,
+                        TownBuildingKind.Market => Brick,
+                        TownBuildingKind.Cottage => Earth,
+                        _ => Gravel
+                    };
+                    Yard(yard, finish, 0.50f, 0.24f);
+                }
+            }
             texture.SetPixels32(pixels);
             texture.Apply(false, false);
             lastLots = town.Lots;
             developed = count;
+            lastUrbanRevision = urbanRev;
             Revisions++;
             return texture;
         }

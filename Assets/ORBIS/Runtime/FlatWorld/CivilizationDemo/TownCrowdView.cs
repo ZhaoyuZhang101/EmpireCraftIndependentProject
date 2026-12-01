@@ -16,7 +16,7 @@ namespace Orbis.Flat
         FlatScrollNavigator streetChart;
         Camera streetCamera;
         City streetCity;
-        int streetSurface = -1, streetMonth = -1, recordedCount;
+        int streetSurface = -1, streetMonth = -1, streetUrbanRevision = -1, recordedCount;
         Matrix4x4 streetRoot;
         Vector2 atlasStreetCenter;
         float atlasStreetZoom;
@@ -36,7 +36,7 @@ namespace Orbis.Flat
             streetOccluders?.Dispose();
             pedestrians = Array.Empty<TownCrowdResident>();
             pedestrianRoutes = null; streetChart = null; streetCamera = null; streetCity = null; streetOccluders = null;
-            streetClock = 0; streetMonth = streetSurface = -1; PedestriansDrawn = recordedCount = 0;
+            streetClock = 0; streetMonth = streetSurface = streetUrbanRevision = -1; PedestriansDrawn = recordedCount = 0;
         }
 
         static bool Eligible(Person p, City city)
@@ -48,16 +48,18 @@ namespace Orbis.Flat
 
         void BindPedestrians(int count)
         {
-            if (pedestrianRoutes == null)
+            if (pedestrianRoutes == null || streetUrbanRevision != Town.UrbanLayoutRevision)
             {
                 var routes = new List<TownCrowdRoute>();
-                foreach (var street in Town.Streets)
+                foreach (var street in Town.ActiveCrowdStreets())
                 {
                     if (street.Use == TownDistrict.CropSoil || street.Use == TownDistrict.Defence || street.Points.Length < 2) continue;
                     var route = new TownCrowdRoute(street, Site);
                     if (route.Length >= 2.8f) routes.Add(route);
                 }
                 pedestrianRoutes = routes.ToArray();
+                streetUrbanRevision = Town.UrbanLayoutRevision;
+                streetChart = null;
             }
             streetCity = Site.City;
             streetMonth = streetCity.World.Month;
@@ -114,7 +116,7 @@ namespace Orbis.Flat
         void DrawCrowd(FlatScrollNavigator nav, Camera camera, float delta)
         {
             using var measure = crowdMarker.Auto();
-            int dayCount = TownCrowdPopulation.StreetCount(Site.Village, Site.Population, Town.People.Length, false);
+            int dayCount = TownCrowdPopulation.StreetCount(Site.Village, Site.Population, Town.People.Length, false, Town.InternalAreaSqM);
             if (!camera || dayCount == 0)
             {
                 if (streetArt != null) ReleaseCrowd();
@@ -122,7 +124,8 @@ namespace Orbis.Flat
             }
             streetArt ??= new HanTownVillager.StreetArt(Site.Family);
             dayCount = Mathf.Min(dayCount, streetArt.Limit);
-            bool rebind = streetCity != Site.City || streetMonth != Site.City.World.Month || pedestrians.Length != dayCount;
+            bool rebind = streetCity != Site.City || streetMonth != Site.City.World.Month ||
+                          streetUrbanRevision != Town.UrbanLayoutRevision || pedestrians.Length != dayCount;
             for (int i = 0; !rebind && i < recordedCount; i++) rebind = !Eligible(pedestrians[i].Record, Site.City);
             if (rebind) BindPedestrians(dayCount);
             var rootFrame = Root.localToWorldMatrix;

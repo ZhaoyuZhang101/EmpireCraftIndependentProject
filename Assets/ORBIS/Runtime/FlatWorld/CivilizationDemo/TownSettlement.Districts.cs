@@ -73,6 +73,7 @@ namespace Orbis.Flat
             }
             Beds = new[] { new CropBed(field + Vector2.left * 1.30f), new CropBed(field), new CropBed(field + Vector2.right * 1.30f) };
             granaryIndex = Array.FindIndex(Lots, lot => lot.Kind == TownBuildingKind.Granary);
+            InitExpansionLayout();
         }
 
         internal static TownDistrict DistrictOf(TownBuildingKind kind)
@@ -91,7 +92,28 @@ namespace Orbis.Flat
         {
             var extents = SettlementGround.PlotHalfExtents(Village);
             if (Mathf.Abs(point.x) > (float)extents.East + .75f || Mathf.Abs(point.y) > (float)extents.North + .75f)
+            {
+                if (!Village && UrbanExpansionTier > 0)
+                {
+                    var outerLayout = TownFortifications.ForRing(UrbanExpansionTier);
+                    if (Mathf.Abs(point.x) <= outerLayout.HalfEast + .85f && Mathf.Abs(point.y) <= outerLayout.HalfNorth + .85f)
+                    {
+                        if (Mathf.Abs(point.x) >= outerLayout.HalfEast - 1.0f || Mathf.Abs(point.y) >= outerLayout.HalfNorth - .95f)
+                            return TownDistrict.Defence;
+                        TownDistrict nearestExp = TownDistrict.Housing;
+                        float bestD = float.PositiveInfinity;
+                        for (int i = 0; i < ExpansionLots.Length; i++)
+                        {
+                            var lot = ExpansionLots[i];
+                            if (lot.Ring > UrbanExpansionTier || !lot.Dry) continue;
+                            float d = (point - lot.Position).sqrMagnitude;
+                            if (d < bestD) { bestD = d; nearestExp = lot.District; }
+                        }
+                        return nearestExp;
+                    }
+                }
                 return TownDistrict.Outside;
+            }
             if (Mathf.Abs(point.x) >= (float)extents.East - 1.0f || Mathf.Abs(point.y) >= (float)extents.North - .9f)
                 return TownDistrict.Defence;
 
@@ -204,7 +226,8 @@ namespace Orbis.Flat
         internal float StreetDistance(Vector2 point)
         {
             float best = float.PositiveInfinity;
-            foreach (var street in Streets)
+            var allStreets = ActiveCrowdStreets();
+            foreach (var street in allStreets)
             {
                 if (street.Use == TownDistrict.CropSoil) continue;
                 for (int i = 1; i < street.Points.Length; i++)

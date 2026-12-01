@@ -26,9 +26,10 @@ namespace Orbis.Flat
             using var stream = new MemoryStream();
             using var w = new BinaryWriter(stream);
             bool hasWallOrders = Array.Exists(roster, p => p.WallSide >= 0 || p.OrderedWallSection >= 0);
-            bool hasHouseholds = districtHealth != 100 || districtNutrition != 100 || streetRegister != null ||
+            bool hasExpansion = HasNonDefaultExpansion || NeedsExtendedStreetRegister;
+            bool hasHouseholds = hasExpansion || districtHealth != 100 || districtNutrition != 100 || streetRegister != null ||
                 Array.Exists(roster, p => p.Health != 100 || p.Nutrition != 100 || p.Satiety != 100 || p.SpouseIndex >= 0);
-            w.Write(hasHouseholds ? 0x36574E54 : hasWallOrders ? 0x35574E54 : 0x34574E54);
+            w.Write(hasExpansion ? 0x37574E54 : hasHouseholds ? 0x36574E54 : hasWallOrders ? 0x35574E54 : 0x34574E54);
             w.Write(Village); w.Write(observedSun); w.Write(IsNight); w.Write(GameDay);
             w.Write(Completed); w.Write(Lots.Length);
             foreach (var lot in Lots) w.Write(lot.Done);
@@ -64,7 +65,12 @@ namespace Orbis.Flat
             {
                 w.Write((byte)districtHealth); w.Write((byte)districtNutrition);
                 foreach (var p in roster) { w.Write((byte)p.Health); w.Write((byte)p.Nutrition); w.Write((byte)p.Satiety); w.Write((sbyte)p.SpouseIndex); }
-                WriteStreetRegister(w);
+                if (hasExpansion)
+                {
+                    WriteStreetRegisterV7(w);
+                    WriteExpansionState(w);
+                }
+                else WriteStreetRegister(w);
             }
             w.Flush(); return stream.ToArray();
         }
@@ -78,7 +84,8 @@ namespace Orbis.Flat
             {
                 int version = r.ReadInt32();
                 bool legacy = version == 0x31574E54;
-                bool hasHouseholds = version == 0x36574E54;
+                bool hasExpansion = version == 0x37574E54;
+                bool hasHouseholds = hasExpansion || version == 0x36574E54;
                 bool hasWallOrders = version == 0x35574E54;
                 bool paidFieldTroops = version == 0x34574E54 || hasWallOrders || hasHouseholds;
                 bool hasDistricts = paidFieldTroops || version == 0x33574E54;
@@ -167,6 +174,10 @@ namespace Orbis.Flat
                 }
                 int streetHealth = 100, streetSatiety = 100;
                 StreetPerson[] savedStreet = null;
+                float savedGrowthWork = 0f;
+                int savedExpansionTier = 0;
+                (bool started, float work, byte closed)[] savedRings = null;
+                float[] savedExpansionLots = null;
                 if (hasHouseholds)
                 {
                     streetHealth = r.ReadByte(); streetSatiety = r.ReadByte();
@@ -178,7 +189,12 @@ namespace Orbis.Flat
                     }
                     foreach (var p in back)
                         if (p.SpouseIndex >= 0 && back[p.SpouseIndex].SpouseIndex != p.Index) return;
-                    if (!ReadStreetRegister(r, out savedStreet)) return;
+                    if (hasExpansion)
+                    {
+                        if (!ReadStreetRegisterV7(r, out savedStreet)) return;
+                        if (!ReadExpansionState(r, out savedGrowthWork, out savedExpansionTier, out savedRings, out savedExpansionLots)) return;
+                    }
+                    else if (!ReadStreetRegister(r, out savedStreet)) return;
                 }
                 if (!ValidLayoutPlan(plan) || !ValidFortificationTiers(started, wallWork, targetTier, upgradeWork) ||
                     !ValidFortifications(started, wallWork, closed) || !(partial >= 0 && partial < WorkQuantum) || stream.Position != stream.Length) return;
@@ -193,6 +209,7 @@ namespace Orbis.Flat
                 pendingWorkSeconds = partial;
                 RestoreFortifications(started, wallWork, closed);
                 RestoreFortificationTiers(targetTier, upgradeWork);
+                if (hasExpansion) ApplyExpansionState(savedGrowthWork, savedExpansionTier, savedRings, savedExpansionLots);
                 wallPassages = null;
                 previousNav?.BindTown(this);
                 PublishWallWatch();

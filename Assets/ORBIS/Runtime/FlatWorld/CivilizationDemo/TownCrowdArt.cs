@@ -49,8 +49,26 @@ namespace Orbis.Flat
             }
 #endif
             internal static readonly int IdColor = Shader.PropertyToID("_TownReadbackId");
-            internal static Color32 ReadbackColor(int id) => new Color32((byte)(16 + (id % 9) * 26),
-                (byte)(12 + (id / 9) * 24), 253, 255);
+            // 18 x 16 = 288 unique linear readback IDs (supports 240 street crowd + 12 work crew = 252)
+            // with 14/15-step channel separation for clean silhouette picking without rounding collisions.
+            internal const int ReadbackCols = 18;
+            internal static Color32 ReadbackColor(int id) => new Color32(
+                (byte)(8 + (id % ReadbackCols) * 14),
+                (byte)(12 + (id / ReadbackCols) * 15), 253, 255);
+
+            internal static bool TryDecodeReadbackId(Color32 c, int maxId, int tolerance, out int id)
+            {
+                id = -1;
+                if (Math.Abs(c.b - 253) > tolerance) return false;
+                int col = Mathf.RoundToInt((c.r - 8) / 14f);
+                int row = Mathf.RoundToInt((c.g - 12) / 15f);
+                int candidate = row * ReadbackCols + col;
+                if ((uint)col >= ReadbackCols || row < 0 || (uint)candidate >= maxId) return false;
+                Color32 expected = ReadbackColor(candidate);
+                if (Math.Abs(c.r - expected.r) > tolerance || Math.Abs(c.g - expected.g) > tolerance) return false;
+                id = candidate;
+                return true;
+            }
 
             internal StreetArt(string family)
             {

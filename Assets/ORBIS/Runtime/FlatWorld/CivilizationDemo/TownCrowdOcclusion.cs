@@ -94,10 +94,8 @@ namespace Orbis.Flat
                 int d = dx * dx + dy * dy, px = x + dx, py = y + dy;
                 if (d >= best || (uint)px >= target.width || (uint)py >= target.height) continue;
                 var c = data[py * target.width + px];
-                if (c.b < 250 || c.a < 240) continue;
-                int col = Mathf.RoundToInt((c.r - 16) / 26f), row = Mathf.RoundToInt((c.g - 12) / 24f);
-                int id = row * 9 + col;
-                if ((uint)col >= 9 || row < 0 || (uint)id >= TownCrowdPopulation.Capacity + crew.Length) continue;
+                if (c.a < 240) continue;
+                if (!HanTownVillager.StreetArt.TryDecodeReadbackId(c, TownCrowdPopulation.Capacity + crew.Length, 4, out int id)) continue;
                 best = d; closest = id;
             }
             return closest;

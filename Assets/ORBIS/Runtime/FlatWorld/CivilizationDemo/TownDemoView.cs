@@ -30,6 +30,7 @@ namespace Orbis.Flat
         readonly float tilesPerMetre;
         readonly TownMapRoad[] streets;
         readonly TownFortificationView fortifications;
+        readonly TownExpansionView expansion;
         TownBuildingShadows.Caster[] residentShadows;
         Transform people;
         TownWorksiteView worksite;
@@ -44,12 +45,16 @@ namespace Orbis.Flat
                 plan == 0 ? (village ? 6.5f : 8.4f) : 0f);
         }
 
+        internal static Vector4 GroundLayout(TownSettlement town) =>
+            town == null ? GroundLayout(false) : town.UrbanGroundLayout();
+
         public TownDemoView(Transform parent, TownSite site, TownSettlement state, WorldData world)
         {
             Town = state;
             Site = site;
             Root = Child(parent, site.Name);
             fortifications = new TownFortificationView(Root, Town, Site);
+            expansion = new TownExpansionView(Root, Town, Site, world);
             float angle = Mathf.PI * 2 / world.Width;
             tilesPerMetre = site.Scale / angle;
             var plan = state.Streets;
@@ -80,6 +85,7 @@ namespace Orbis.Flat
             if (!SameGround(Site, next) || Site.ArchitectureFamily != next.ArchitectureFamily || Site.Family != next.Family) return false;
             Site = next; Root.name = next.Name;
             fortifications.Rebind(next);
+            expansion.Rebind(next);
             return true;
         }
 
@@ -151,6 +157,7 @@ namespace Orbis.Flat
             combatClock = detailed && Town.WallContactActive ? Town.WallContactSeconds + tickRemainder : 0;
             int awaitingImpact = detailed ? PrepareVolley(running) : -1;
             fortifications.Refresh(nav, detailed, shadows, awaitingImpact);
+            expansion.Refresh(nav, detailed, shadows);
             foreach (var street in streets) street.Refresh(nav);
             if (detailed && Actors == null) CreateResidents();
             if (people && people.gameObject.activeSelf != detailed) people.gameObject.SetActive(detailed);
@@ -323,6 +330,6 @@ namespace Orbis.Flat
             return false;
         }
 
-        public void Dispose() { ReleaseAcademies(); ReleaseResidents(); fortifications.Dispose(); foreach (var street in streets) street.Dispose(); if (Root) { Root.gameObject.SetActive(false); Object.Destroy(Root.gameObject); } }
+        public void Dispose() { ReleaseAcademies(); ReleaseResidents(); fortifications.Dispose(); expansion.Dispose(); foreach (var street in streets) street.Dispose(); if (Root) { Root.gameObject.SetActive(false); Object.Destroy(Root.gameObject); } }
     }
 }

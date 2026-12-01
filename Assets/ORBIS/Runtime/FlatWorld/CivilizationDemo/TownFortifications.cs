@@ -8,12 +8,17 @@ namespace Orbis.Flat
         internal const int Sides = 4, SectionsPerSide = 5, SectionCount = Sides * SectionsPerSide;
         internal const float SecondsPerSection = 6f, TotalWork = SectionCount * SecondsPerSection;
         internal const int MaxTier = 3;
+        internal const int MaxWallRings = 3;
         internal const float TierTwoWork = 180f, TierThreeWork = 240f, AllUpgradeWork = TierTwoWork + TierThreeWork;
         internal const float GateTravelSeconds = .64f;
         internal const float GateHalf = 2.28f, PortalHalf = 1.44f, WallHalfDepth = .33f;
+        internal const float MiddleRingHalfEast = 28.60f, MiddleRingHalfNorth = 21.00f;
+        internal const float OuterRingHalfEast = 40.40f, OuterRingHalfNorth = 30.20f;
         const float ResidentRadius = .18f, SolidAt = .40f;
         internal static readonly string[] GateNames = { "南门", "东门", "北门", "西门" };
         static readonly TownFortifications urban = new TownFortifications(false), rural = new TownFortifications(true);
+        static readonly TownFortifications middleRing = new TownFortifications(false, MiddleRingHalfEast, MiddleRingHalfNorth, 1);
+        static readonly TownFortifications outerRing = new TownFortifications(false, OuterRingHalfEast, OuterRingHalfNorth, 2);
         static readonly uint curtainBits = CurtainBits();
 
         internal readonly struct Section
@@ -47,10 +52,28 @@ namespace Orbis.Flat
         }
 
         internal readonly Section[] Sections = new Section[SectionCount];
+        internal readonly Vector2[] Corners = new Vector2[Sides];
         readonly Barrier[] barriers = new Barrier[SectionCount + 5 * Sides + 2 * (SectionCount - Sides)];
         readonly Vector2 inner, outer;
-        internal readonly float SouthLane;
+        internal readonly float HalfEast, HalfNorth, SouthLane;
+        internal readonly int RingIndex;
+        internal float EnclosedAreaSqM => 4f * HalfEast * HalfNorth;
         internal static TownFortifications For(bool village) => village ? rural : urban;
+        internal static TownFortifications ForRing(int ringIndex) => ringIndex switch
+        {
+            1 => middleRing,
+            2 => outerRing,
+            _ => urban
+        };
+        internal static float RingSecondsPerSection(int ringIndex) => ringIndex switch
+        {
+            1 => 8f,
+            2 => 10f,
+            _ => SecondsPerSection
+        };
+        internal static float RingTotalWork(int ringIndex) => SectionCount * RingSecondsPerSection(ringIndex);
+        internal static float RingProgress(float work, int section, int ringIndex) =>
+            Mathf.Clamp01(work / RingSecondsPerSection(ringIndex) - section);
         internal bool IsWithinWall(Vector2 position) => Mathf.Abs(position.x) < inner.x && Mathf.Abs(position.y) < inner.y;
         internal static int GateSection(int side) => side * SectionsPerSide + 2;
         internal static uint DoorBit(int side) => 1u << (SectionCount + side);
@@ -81,16 +104,26 @@ namespace Orbis.Flat
             return (1u << count) - 1u;
         }
 
-        TownFortifications(bool village)
+        TownFortifications(bool village) : this(village,
+            (float)EmpireCraft.Core.SettlementGround.PlotHalfExtents(village).East - (village ? .34f : .38f),
+            (float)EmpireCraft.Core.SettlementGround.PlotHalfExtents(village).North - (village ? .34f : .38f), 0)
+        { }
+
+        TownFortifications(bool village, float east, float north, int ringIndex)
         {
-            // The full foundation stays within the existing river/sea-surveyed rectangle.
-            // A clear apron remains outside the ring, within the original A* grid on all four sides.
-            var survey = EmpireCraft.Core.SettlementGround.PlotHalfExtents(village);
-            float inset = village ? .34f : .38f, curtainDepth = CurtainHalfDepth(village);
-            float east = (float)survey.East - inset, north = (float)survey.North - inset;
+            // The inner core stays within the existing river/sea-surveyed rectangle;
+            // outer expansion rings (ringIndex 1 & 2) enclose the middle and outer metropolis belts.
+            RingIndex = ringIndex;
+            HalfEast = east;
+            HalfNorth = north;
+            float curtainDepth = CurtainHalfDepth(village);
             outer = new Vector2(east, north) + Vector2.one * (WallHalfDepth + ResidentRadius);
             inner = new Vector2(east, north) - Vector2.one * (PortalHalf + ResidentRadius);
             SouthLane = -north + WallHalfDepth + ResidentRadius + .13f;
+            Corners[0] = new Vector2(-east, -north);
+            Corners[1] = new Vector2(east, -north);
+            Corners[2] = new Vector2(east, north);
+            Corners[3] = new Vector2(-east, north);
             int barrier = 0;
             for (int side = 0; side < Sides; side++)
             {
