@@ -21,6 +21,24 @@ namespace Orbis.Flat
         internal int ModernTramCount => transit?.ActiveTramCount ?? 0;
         internal bool HasRingExpressway => transit?.HasExpressway ?? false;
         internal int CountModernBlocksClippingExternalCorridor() => transit?.CountBlocksClippingExternalCorridor() ?? 0;
+
+        /// <summary>
+        /// Programmatic old-town layout & clipping audit: counts any visible building inside the historic walls
+        /// (Core Lots[0..7], ExpansionLots, or ReclaimedLots) whose footprint overlaps ANY active modern inner road!
+        /// </summary>
+        internal int CountInnerOldTownRoadOverlaps()
+        {
+            if (!builtModern || Town.Village) return 0;
+            int hits = 0;
+            for (int i = 0; i < Town.Lots.Length && i < Town.Completed; i++)
+            {
+                var lot = Town.Lots[i];
+                float rad = lot.Kind == TownBuildingKind.Hall ? 1.85f : lot.Kind == TownBuildingKind.Watchtower ? 1.15f : 1.05f;
+                if (Town.PointClipsModernInnerRoad(lot.Position, rad, margin: 0.05f)) hits++;
+            }
+            if (expansion != null) hits += expansion.CountVisibleInnerRoadOverlaps();
+            return hits;
+        }
         internal int ModernDressedResidentCount
         {
             get
@@ -48,15 +66,17 @@ namespace Orbis.Flat
                     DestroyModel(ref plot.Glow);
                     plot.LastBlend = plot.LastScale = plot.LastProgress = -1;
                 }
-                var plan = Town.Streets;
+                var plan = Town.CoreStreetsForPresentation();
                 float angle = Mathf.PI * 2f / venueWorld.Width;
-                float widthMul = modern ? (Town.Village ? 1.65f : 2.00f) : 1f;
-                for (int i = 0; i < streets.Length && i < plan.Length; i++)
+                if (streets != null)
+                    for (int i = 0; i < streets.Length; i++) streets[i]?.Dispose();
+                streets = new TownMapRoad[plan.Length];
+                for (int i = 0; i < plan.Length; i++)
                 {
                     var st = plan[i];
-                    streets[i]?.Dispose();
+                    float hw = Town.StreetVisualHalfWidth(st, i);
                     streets[i] = new TownMapRoad(Root, venueWorld, System.Array.ConvertAll(st.Points, Site.Offset),
-                        angle, st.HalfWidth * tilesPerMetre * widthMul);
+                        angle, hw * tilesPerMetre);
                     streets[i].SetDistrict(st.Use);
                     var roadStyle = !modern
                         ? TownMapRoad.SurfaceStyle.Historic

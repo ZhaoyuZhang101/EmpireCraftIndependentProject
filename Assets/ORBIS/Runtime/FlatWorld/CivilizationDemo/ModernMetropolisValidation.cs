@@ -275,6 +275,9 @@ namespace Orbis.Flat
                             $"Orthogonal urban transit live with NO curved ring road: vehicles={detail.ModernVehicleCount}, trams={detail.ModernTramCount}, ringRoad={detail.HasRingExpressway}");
                         Check(town.CountDemolishedClippingWallSections() >= 1,
                             $"Ancient wall sections clipping modern roads/buildings cleanly demolished (demolishedSections={town.CountDemolishedClippingWallSections()})");
+                        int oldTownOverlaps = detail.CountInnerOldTownRoadOverlaps();
+                        Check(oldTownOverlaps == 0,
+                            $"Zero old-town buildings (core, expansion or reclaimed) clip modernised inner streets (overlaps={oldTownOverlaps})");
                         Check(detail.ModernDressedResidentCount >= 3,
                             $"Residents wear contemporary clothing (modernDressed={detail.ModernDressedResidentCount}/{detail.Actors?.Length ?? 0})");
                         bool closeRefused = !town.SetGateClosed(0, true);

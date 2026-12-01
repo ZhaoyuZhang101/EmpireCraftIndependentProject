@@ -69,15 +69,12 @@ namespace Orbis.Flat
             {
                 var routes = new List<TownCrowdRoute>();
                 var allStreets = Town.ActiveCrowdStreets();
-                int coreCount = Town.Streets.Length;
                 for (int i = 0; i < allStreets.Length; i++)
                 {
                     var street = allStreets[i];
                     if (street.Use == TownDistrict.CropSoil || street.Use == TownDistrict.Defence || street.Points.Length < 2) continue;
-                    float widthMul = modernNow
-                        ? (i < coreCount ? (Town.Village ? 1.65f : 2.00f) : 1.65f)
-                        : 1f;
-                    var route = new TownCrowdRoute(street, Site, widthMul, modernSidewalk: modernNow);
+                    float visualHw = Town.StreetVisualHalfWidth(street, i);
+                    var route = new TownCrowdRoute(street.Points, street.Use, street.HalfWidth, visualHw, Site, modernSidewalk: modernNow);
                     if (route.Length >= 2.8f) routes.Add(route);
                 }
                 if (modernNow && !Town.Village && transit != null)

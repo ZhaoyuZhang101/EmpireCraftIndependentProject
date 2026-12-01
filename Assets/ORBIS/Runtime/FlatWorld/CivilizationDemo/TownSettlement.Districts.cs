@@ -73,6 +73,7 @@ namespace Orbis.Flat
             }
             Beds = new[] { new CropBed(field + Vector2.left * 1.30f), new CropBed(field), new CropBed(field + Vector2.right * 1.30f) };
             granaryIndex = Array.FindIndex(Lots, lot => lot.Kind == TownBuildingKind.Granary);
+            for (int i = 0; i < Completed && i < Lots.Length; i++) Lots[i].Done = Lots[i].Work;
             InitExpansionLayout();
         }
 
@@ -248,12 +249,11 @@ namespace Orbis.Flat
         {
             float bestRatio = float.PositiveInfinity;
             var allStreets = ActiveCrowdStreets();
-            int coreCount = Streets.Length;
             for (int s = 0; s < allStreets.Length; s++)
             {
                 var street = allStreets[s];
                 if (street.Use == TownDistrict.CropSoil || street.Use == TownDistrict.Defence) continue;
-                float visualHw = street.HalfWidth * (s < coreCount ? (Village ? 1.65f : 2.00f) : 1.65f);
+                float visualHw = StreetVisualHalfWidth(street, s);
                 if (visualHw < .1f) continue;
                 float bestSq = float.PositiveInfinity;
                 for (int i = 1; i < street.Points.Length; i++)

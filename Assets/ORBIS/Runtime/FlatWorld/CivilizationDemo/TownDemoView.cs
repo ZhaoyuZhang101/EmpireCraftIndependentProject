@@ -42,7 +42,7 @@ namespace Orbis.Flat
         }
         readonly Plot[] plots;
         readonly float tilesPerMetre;
-        readonly TownMapRoad[] streets;
+        TownMapRoad[] streets;
         readonly TownFortificationView fortifications;
         readonly TownExpansionView expansion;
         readonly TownNightLifeView nightLife;
@@ -178,7 +178,7 @@ namespace Orbis.Flat
             fortifications.Refresh(nav, detailed, shadows, awaitingImpact);
             expansion.Refresh(nav, detailed, shadows);
             nightLife.Refresh(nav, detailed, running, shadows, crowdDelta);
-            foreach (var street in streets) street.Refresh(nav);
+            if (streets != null) foreach (var street in streets) street?.Refresh(nav);
             if (detailed && Actors == null) CreateResidents();
             if (people && people.gameObject.activeSelf != detailed) people.gameObject.SetActive(detailed);
             float pixelsPerMetre = nav.PixelsPerTile * tilesPerMetre;
@@ -365,6 +365,6 @@ namespace Orbis.Flat
             return false;
         }
 
-        public void Dispose() { ReleaseAcademies(); ReleaseResidents(); DisposeModernTransit(); fortifications.Dispose(); expansion.Dispose(); nightLife.Dispose(); foreach (var street in streets) street.Dispose(); if (Root) { Root.gameObject.SetActive(false); Object.Destroy(Root.gameObject); } }
+        public void Dispose() { ReleaseAcademies(); ReleaseResidents(); DisposeModernTransit(); fortifications.Dispose(); expansion.Dispose(); nightLife.Dispose(); if (streets != null) foreach (var street in streets) street?.Dispose(); if (Root) { Root.gameObject.SetActive(false); Object.Destroy(Root.gameObject); } }
     }
 }

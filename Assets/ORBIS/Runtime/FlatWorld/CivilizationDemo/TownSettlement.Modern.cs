@@ -197,12 +197,138 @@ namespace Orbis.Flat
         }
 
         /// <summary>
+        /// Clean, orthogonal Modern Metropolis street grid inside the historic Era-1 core (replacing crooked medieval
+        /// service spurs, 2m warehouse stubs & dead-end farm tracks that clipped buildings when widened into asphalt!).
+        /// HalfWidths stored here are ALREADY exact final visual half-widths (no blind 2.00x doubling!).
+        /// </summary>
+        internal TownStreet[] CoreStreetsForPresentation()
+        {
+            if (!IsModernMetropolis || Village) return Streets;
+            var core = TownFortifications.ForRing(0);
+            float e = core.HalfEast, n = core.HalfNorth; // 17.5m, 13.0m
+            if (LayoutPlan == 0)
+            {
+                return new[]
+                {
+                    new TownStreet(TownDistrict.MainStreet, 1.32f, new Vector2(-e, -1.5f), new Vector2(0f, -1.5f), new Vector2(e, -1.5f)),
+                    new TownStreet(TownDistrict.MainStreet, 1.32f, new Vector2(0f, -n), new Vector2(0f, -1.5f))
+                };
+            }
+            return new[]
+            {
+                // 1) Central E-W Grand Boulevard (clears Hall/Watchtower/Granary/Workshop on north & Cottages/Market on south)
+                new TownStreet(TownDistrict.MainStreet, 1.32f, new Vector2(-e, 0f), Vector2.zero, new Vector2(e, 0f)),
+                // 2) Central N-S Grand Boulevard (clears all 8 core buildings by >= 0.88m on both sides)
+                new TownStreet(TownDistrict.MainStreet, 1.32f, new Vector2(0f, -n), Vector2.zero, new Vector2(0f, n)),
+                // 3) South Old-Town Pedestrian/Collector Street (straight across from West Ring to East Ring, zero dead-ends!)
+                new TownStreet(TownDistrict.Trade, 0.85f, new Vector2(-e, -6.05f), new Vector2(0f, -6.05f), new Vector2(e, -6.05f))
+            };
+        }
+
+        /// <summary>
+        /// Single authoritative visual half-width (metres) for any street in ActiveCrowdStreets().
+        /// Modern Metropolis streets carry their exact engineered widths directly; historic cities keep 1.0x; modern villages scale 1.65x.
+        /// </summary>
+        internal float StreetVisualHalfWidth(TownStreet st, int indexInActiveStreets)
+        {
+            if (!IsModernMetropolis) return st.HalfWidth;
+            if (Village) return st.HalfWidth * 1.65f;
+            return st.HalfWidth;
+        }
+
+        /// <summary>
+        /// True when a building footprint centered at <paramref name="pos"/> with radius <paramref name="halfExtent"/>
+        /// overlaps ANY active modern inner street inside the historic walls.
+        /// </summary>
+        internal bool PointClipsModernInnerRoad(Vector2 pos, float halfExtent, float margin = 0.20f)
+        {
+            if (!IsModernMetropolis || Village) return false;
+            var active = ActiveCrowdStreets();
+            for (int i = 0; i < active.Length; i++)
+            {
+                var st = active[i];
+                if (st.Use == TownDistrict.CropSoil || st.Use == TownDistrict.Defence || st.Points == null || st.Points.Length < 2)
+                    continue;
+                float clear = StreetVisualHalfWidth(st, i) + halfExtent + margin;
+                float clearSq = clear * clear;
+                for (int k = 1; k < st.Points.Length; k++)
+                {
+                    Vector2 a = st.Points[k - 1], ab = st.Points[k] - a;
+                    float lenSq = ab.sqrMagnitude;
+                    if (lenSq < 1e-4f) continue;
+                    float t = Mathf.Clamp01(Vector2.Dot(pos - a, ab) / lenSq);
+                    if ((pos - (a + ab * t)).sqrMagnitude < clearSq) return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Resolves a guaranteed non-clipping position for a ReclaimedLot in Modern Metropolis mode:
+        /// nudges buildings placed on top of the demolished Era-1/Era-2 Ringstraße boulevard cleanly behind the curb,
+        /// verifying dry land, outer-wall containment, zero road overlap & zero building-to-building overlap!
+        /// </summary>
+        internal bool TryResolveCleanModernReclaimedLot(ReclaimedLot lot, System.Collections.Generic.List<Vector2> acceptedReclaimed, out Vector2 resolvedPos)
+        {
+            resolvedPos = lot.Position;
+            if (!IsModernMetropolis || Village) return true;
+
+            float rad = lot.Kind == TownBuildingKind.Hall ? 1.85f : lot.Kind == TownBuildingKind.Market ? 1.60f : 1.38f;
+            var outerWall = lot.WallEra == 1 && ExpansionRings != null && ExpansionRings.Length >= 1
+                ? ExpansionRings[0].Layout
+                : (ExpansionRings != null && ExpansionRings.Length >= 2 ? ExpansionRings[1].Layout : TownFortifications.ForRing(2));
+
+            bool SpotClean(Vector2 cand)
+            {
+                if (outerWall != null && !outerWall.OutlineContains(cand, 1.85f)) return false;
+                if (WorkWorld != null && Site != null && Site.Scale > 0f && !IsDryExpansionBox(cand, 1.35f, 1.35f)) return false;
+                if (PointClipsModernInnerRoad(cand, rad, 0.22f)) return false;
+                if (PointHitsModernRoad(cand, Vector2.right, isGate: false, margin: 1.8f)) return false;
+                if (PointHitsModernBuilding(cand, 1.4f)) return false;
+                for (int c = 0; c < Lots.Length; c++)
+                    if ((Lots[c].Position - cand).sqrMagnitude < 3.6f * 3.6f) return false;
+                for (int e = 0; e < ExpansionLots.Length; e++)
+                {
+                    var el = ExpansionLots[e];
+                    if (!el.Dry || el.Ring > UrbanExpansionTier || el.Done <= 0f || IsExpansionLotClearedByModern(el)) continue;
+                    if ((el.Position - cand).sqrMagnitude < 3.45f * 3.45f) return false;
+                }
+                if (acceptedReclaimed != null)
+                {
+                    for (int r = 0; r < acceptedReclaimed.Count; r++)
+                        if ((acceptedReclaimed[r] - cand).sqrMagnitude < 3.45f * 3.45f) return false;
+                }
+                return true;
+            }
+
+            if (SpotClean(lot.Position)) return true;
+
+            // Push cleanly outward or inward perpendicular to the demolished wall line so the building faces the Ringstraße!
+            float yawRad = lot.YawDeg * Mathf.Deg2Rad;
+            Vector2 inward = new Vector2(-Mathf.Sin(yawRad), -Mathf.Cos(yawRad));
+            Vector2 outward = -inward;
+            if (lot.Position.sqrMagnitude > 1f && Vector2.Dot(outward, lot.Position) < 0f)
+            {
+                var tmp = outward; outward = inward; inward = tmp;
+            }
+            float[] shifts = { 3.15f, 3.75f, 4.35f, -3.05f, -3.65f };
+            for (int s = 0; s < shifts.Length; s++)
+            {
+                Vector2 cand = lot.Position + outward * shifts[s];
+                if (SpotClean(cand)) { resolvedPos = cand; return true; }
+            }
+            return false;
+        }
+
+        /// <summary>
         /// True when an expansion lot clips a modern boulevard/superblock or sits stranded inside the narrow
         /// Heritage Moat Greenbelt between the standing ancient moat and the modern Ring-Wall Parkway.
         /// </summary>
         internal bool IsExpansionLotClearedByModern(ExpansionLot lot)
         {
             if (!IsModernMetropolis) return false;
+            float rad = lot.Kind == TownBuildingKind.Hall ? 1.85f : lot.Kind == TownBuildingKind.Market ? 1.60f : 1.38f;
+            if (PointClipsModernInnerRoad(lot.Position, rad, 0.18f)) return true;
             if (PointHitsModernRoad(lot.Position, Vector2.right, isGate: false, margin: 2.3f)) return true;
             if (PointHitsModernBuilding(lot.Position, margin: 1.6f)) return true;
             if (lot.Ring >= 2)

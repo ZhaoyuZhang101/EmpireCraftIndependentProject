@@ -829,24 +829,59 @@ namespace Orbis.Flat
 
         internal TownStreet[] ActiveCrowdStreets()
         {
-            if (Village || UrbanExpansionTier == 0) return Streets;
+            if (Village || UrbanExpansionTier == 0)
+                return IsModernMetropolis && !Village ? CoreStreetsForPresentation() : Streets;
             int cacheKey = UrbanLayoutRevision * 67 + (IsModernMetropolis ? 1 : 0) + ModernWallClearanceRevision * 17;
             if (cachedCrowdStreets != null && cachedCrowdStreetsRev == cacheKey)
                 return cachedCrowdStreets;
 
-            var list = new List<TownStreet>(Streets.Length + 24);
-            list.AddRange(Streets);
-            if (UrbanExpansionTier >= 1 && middleRingStreets != null) list.AddRange(middleRingStreets);
-            if (UrbanExpansionTier >= 2 && outerRingStreets != null)
+            if (IsModernMetropolis)
             {
-                if (!IsModernMetropolis)
+                var mod = new List<TownStreet>(20);
+                // 1) Clean orthogonal Modern Old-Town Core street grid (zero dead-end spurs or crooked medieval alleys!)
+                mod.AddRange(CoreStreetsForPresentation());
+
+                var core = TownFortifications.ForRing(0);
+                // 2) Straight cardinal Middle-Ring radial avenues (skipping coastal waterfront sea-gates)
+                if (UrbanExpansionTier >= 1 && ExpansionRings != null && ExpansionRings.Length >= 1)
                 {
-                    list.AddRange(outerRingStreets);
+                    var ring1 = ExpansionRings[0].Layout;
+                    for (int side = 0; side < TownFortifications.Sides; side++)
+                    {
+                        if (IsWaterfrontGate(side)) continue;
+                        int gSec = TownFortifications.GateSection(side);
+                        var a = core.Sections[gSec].Center;
+                        var b = ring1.Sections[gSec].Center;
+                        // Keep cardinal avenues laser-straight along x=0 / y=0 (zero wobbly bends!)
+                        if (side == 0 || side == 2) { a.x = 0f; b.x = 0f; }
+                        else { a.y = 0f; b.y = 0f; }
+                        if (Vector2.Distance(a, b) >= 1.2f)
+                            mod.Add(new TownStreet(TownDistrict.MainStreet, 1.32f, a, Vector2.Lerp(a, b, .5f), b));
+                    }
+                    // ONE crisp Inner Ring Boulevard: when Era-1 inner wall is demolished, trace the clean rectangular
+                    // Era-1 wall line (±17.5 x ±13.0) and NEVER double-stack the curved middleRingStreets loop 1.5m outside it!
+                    if (InnerWallCleared)
+                    {
+                        float e = core.HalfEast, n = core.HalfNorth;
+                        mod.Add(new TownStreet(TownDistrict.Trade, 1.25f, new Vector2(-e, -n), new Vector2(0f, -n), new Vector2(e, -n)));
+                        mod.Add(new TownStreet(TownDistrict.Production, 1.25f, new Vector2(e, -n), new Vector2(e, 0f), new Vector2(e, n)));
+                        mod.Add(new TownStreet(TownDistrict.Housing, 1.25f, new Vector2(e, n), new Vector2(0f, n), new Vector2(-e, n)));
+                        mod.Add(new TownStreet(TownDistrict.Civic, 1.25f, new Vector2(-e, n), new Vector2(-e, 0f), new Vector2(-e, -n)));
+                    }
+                    else if (middleRingStreets != null)
+                    {
+                        for (int i = 0; i < middleRingStreets.Length; i++)
+                        {
+                            var s = middleRingStreets[i];
+                            if (s.Use == TownDistrict.MainStreet || s.Points == null || s.Points.Length < 2) continue;
+                            mod.Add(new TownStreet(s.Use, 1.15f, s.Points));
+                        }
+                    }
                 }
-                else
+
+                // 3) Clean straight cardinal Outer-Ring gate-bridge crossings (stopping cleanly at bridgeExit, skipping sea-gates)
+                if (UrbanExpansionTier >= 2 && outerRingStreets != null)
                 {
-                    // In Modern Metropolis mode, the wide orthogonal Ring-Wall Parkway supersedes the curved moat-hugging
-                    // outer ring boulevard; keep only clean straight cardinal gate-bridge crossings up to each bridge exit!
                     float ringE = ModernParkwayHalfEast > 10f ? ModernParkwayHalfEast : 46f;
                     float ringN = ModernParkwayHalfNorth > 10f ? ModernParkwayHalfNorth : 36f;
                     for (int i = 0; i < outerRingStreets.Length; i++)
@@ -855,16 +890,38 @@ namespace Orbis.Flat
                         if (s.Use != TownDistrict.MainStreet || s.Points == null || s.Points.Length < 2) continue;
                         if (TryGetOuterRadialGateSide(s, out int gateSide))
                         {
-                            if (IsWaterfrontGate(gateSide)) continue; // Never extend modern asphalt through coastal seawall piers!
+                            if (IsWaterfrontGate(gateSide)) continue;
                             GetStandingGateBridge(gateSide, ringE, ringN, out var gateCenter, out var bridgeExit, out var outward);
                             Vector2 startPt = Vector2.Distance(s.Points[0], gateCenter) > 2.2f
                                 ? s.Points[0]
                                 : gateCenter - outward * 1.6f;
-                            list.Add(new TownStreet(s.Use, .835f, startPt, gateCenter, bridgeExit));
+                            if (gateSide == 0 || gateSide == 2) startPt.x = gateCenter.x = bridgeExit.x = 0f;
+                            else startPt.y = gateCenter.y = bridgeExit.y = 0f;
+                            mod.Add(new TownStreet(s.Use, 1.38f, startPt, gateCenter, bridgeExit));
                         }
                     }
                 }
+
+                // 4) Middle-wall Ringstraße boulevard if Era-2 middle wall has also been demolished
+                if (MiddleWallCleared && reclaimedMiddleStreets != null)
+                {
+                    for (int i = 0; i < reclaimedMiddleStreets.Length; i++)
+                    {
+                        var s = reclaimedMiddleStreets[i];
+                        if (s.Points != null && s.Points.Length >= 2)
+                            mod.Add(new TownStreet(s.Use, 1.25f, s.Points));
+                    }
+                }
+
+                cachedCrowdStreets = mod.ToArray();
+                cachedCrowdStreetsRev = cacheKey;
+                return cachedCrowdStreets;
             }
+
+            var list = new List<TownStreet>(Streets.Length + 24);
+            list.AddRange(Streets);
+            if (UrbanExpansionTier >= 1 && middleRingStreets != null) list.AddRange(middleRingStreets);
+            if (UrbanExpansionTier >= 2 && outerRingStreets != null) list.AddRange(outerRingStreets);
             if (InnerWallCleared && reclaimedInnerStreets != null) list.AddRange(reclaimedInnerStreets);
             if (MiddleWallCleared && reclaimedMiddleStreets != null) list.AddRange(reclaimedMiddleStreets);
             cachedCrowdStreets = list.ToArray();

@@ -693,8 +693,9 @@ namespace Orbis.Flat
                 return;
             }
 
-            // 1) Inner widened historic streets (outer moat-hugging ring loops are already superseded in ActiveCrowdStreets!)
+            // 1) Clean modernised old-town streets (exact engineered widths; zero dead-end medieval stubs!)
             var streets = town.ActiveCrowdStreets();
+            int coreCount = town.CoreStreetsForPresentation().Length;
             var innerSegs = new List<(Vector2 a, Vector2 b, float hw)>(32);
             for (int i = 0; i < streets.Length; i++)
             {
@@ -702,17 +703,15 @@ namespace Orbis.Flat
                 if (st.Use == TownDistrict.CropSoil || st.Use == TownDistrict.Defence || st.Use == TownDistrict.Farming ||
                     st.Use == TownDistrict.Outside || st.Points.Length < 2) continue;
                 if (town.IsOuterExpansionStreetSuperseded(st)) continue;
-                float modernMul = i < town.Streets.Length ? 2.00f : 1.65f;
-                float hw = st.HalfWidth * modernMul;
-                // Skip outer gate-bridge segments & waterfront sea-gate arms so cars never U-turn on bridges or drive into piers!
-                bool isOuterBridgeSeg = i >= town.Streets.Length && st.Use == TownDistrict.MainStreet
+                float hw = town.StreetVisualHalfWidth(st, i);
+                // Skip outer gate-bridge segments, waterfront sea-gate arms & narrow pedestrianized side lanes so cars stay strictly on full avenues!
+                bool isOuterBridgeSeg = i >= coreCount && st.Use == TownDistrict.MainStreet
                     && st.Points[st.Points.Length - 1].magnitude > 24.5f;
                 bool hitsSeaGate = false;
                 for (int gs = 0; gs < TownFortifications.Sides && !hitsSeaGate; gs++)
                 {
                     if (!town.IsWaterfrontGate(gs)) continue;
                     var endPt = st.Points[st.Points.Length - 1];
-                    // If this radial arm heads straight toward a coastal sea-gate, stop vehicles before the seawall!
                     if (st.Use == TownDistrict.MainStreet &&
                         ((gs == 1 && endPt.x > 16f && Mathf.Abs(endPt.y) < 4f) ||
                          (gs == 3 && endPt.x < -16f && Mathf.Abs(endPt.y) < 4f) ||
@@ -720,10 +719,10 @@ namespace Orbis.Flat
                          (gs == 0 && endPt.y < -14f && Mathf.Abs(endPt.x) < 4f)))
                         hitsSeaGate = true;
                 }
-                if (!isOuterBridgeSeg && !hitsSeaGate)
+                if (!isOuterBridgeSeg && !hitsSeaGate && hw >= 1.15f)
                 {
                     var lane = MakeLane(st.Points, hw, false);
-                    if (lane != null) streetLanes.Add(lane);
+                    if (lane != null && lane.Length >= 8.0f) streetLanes.Add(lane);
                 }
                 for (int k = 1; k < st.Points.Length; k++)
                     innerSegs.Add((st.Points[k - 1], st.Points[k], hw));

@@ -176,31 +176,18 @@ namespace Orbis.Flat
                 builtClearanceRev = town.ModernWallClearanceRevision;
             }
             var all = town.ActiveCrowdStreets();
-            int coreCount = town.Streets.Length;
+            int coreCount = town.CoreStreetsForPresentation().Length;
             int targetCount = Math.Max(0, all.Length - coreCount);
             if (builtStreetTier < town.UrbanExpansionTier || (!builtModern && expansionStreets.Count < targetCount))
             {
                 foreach (var r in expansionStreets) r.Dispose();
                 expansionStreets.Clear();
-                float ringE = town.ModernParkwayHalfEast > 10f ? town.ModernParkwayHalfEast : 46f;
-                float ringN = town.ModernParkwayHalfNorth > 10f ? town.ModernParkwayHalfNorth : 36f;
                 for (int i = 0; i < targetCount; i++)
                 {
                     var s = all[coreCount + i];
                     if (builtModern && town.IsOuterExpansionStreetSuperseded(s)) continue;
                     Vector2[] pts = s.Points;
-                    float hwMetres = s.HalfWidth * (builtModern ? 1.65f : 1f);
-                    if (builtModern && town.TryGetOuterRadialGateSide(s, out int gateSide))
-                    {
-                        // Clean straight gatehouse + moat-bridge crossing stopping right at the bridge exit
-                        // (so the smooth flared modern approach meets it seamlessly with zero step or bridge clipping!)
-                        town.GetStandingGateBridge(gateSide, ringE, ringN, out var gateCenter, out var bridgeExit, out var outward);
-                        Vector2 startPt = Vector2.Distance(s.Points[0], gateCenter) > 2.2f
-                            ? s.Points[0]
-                            : gateCenter - outward * 1.6f;
-                        pts = new[] { startPt, gateCenter, bridgeExit };
-                        hwMetres = 1.38f; // Fits cleanly inside the 1.44m gate portal & red bridge railings
-                    }
+                    float hwMetres = town.StreetVisualHalfWidth(s, coreCount + i);
                     var road = new TownMapRoad(root, world, Array.ConvertAll(pts, site.Offset),
                         angle, hwMetres * tilesPerMetre);
                     road.SetDistrict(s.Use);
@@ -353,8 +340,31 @@ namespace Orbis.Flat
         }
 
 
+        readonly List<Vector2> resolvedReclaimedPos = new List<Vector2>(28);
+
+        internal int CountVisibleInnerRoadOverlaps()
+        {
+            if (!builtModern || town.Village) return 0;
+            int hits = 0;
+            var exp = town.ExpansionLots;
+            if (exp != null && lotNodes != null)
+            {
+                for (int i = 0; i < exp.Length && i < lotNodes.Length; i++)
+                {
+                    var node = lotNodes[i];
+                    if (node == null || !node.Root || !node.Root.gameObject.activeSelf) continue;
+                    float rad = exp[i].Kind == TownBuildingKind.Hall ? 1.80f : exp[i].Kind == TownBuildingKind.Market ? 1.50f : 1.30f;
+                    if (town.PointClipsModernInnerRoad(exp[i].Position, rad, 0.05f)) hits++;
+                }
+            }
+            for (int i = 0; i < resolvedReclaimedPos.Count; i++)
+                if (town.PointClipsModernInnerRoad(resolvedReclaimedPos[i], 1.30f, 0.05f)) hits++;
+            return hits;
+        }
+
         void RefreshReclaimedLots(FlatScrollNavigator nav, bool detailed, TownBuildingShadows shadows)
         {
+            resolvedReclaimedPos.Clear();
             var lots = town.ReclaimedLots;
             if (lots.Length == 0) return;
             if (reclaimedNodes == null || reclaimedNodes.Length != lots.Length)
@@ -370,15 +380,23 @@ namespace Orbis.Flat
                 var node = reclaimedNodes[i];
                 bool wallCleared = lot.WallEra == 1 ? town.InnerWallCleared : town.MiddleWallCleared;
                 bool visible = lot.Dry && wallCleared && lot.Done > 0f;
+                Vector2 placedPos = lot.Position;
+                if (visible && builtModern)
+                {
+                    // Ensure zero reclaimed buildings sit on top of the demolished Ringstraße boulevard!
+                    if (!town.TryResolveCleanModernReclaimedLot(lot, resolvedReclaimedPos, out placedPos))
+                        visible = false;
+                }
                 if (!visible)
                 {
                     if (node != null && node.Root && node.Root.gameObject.activeSelf) node.Root.gameObject.SetActive(false);
                     continue;
                 }
+                if (builtModern) resolvedReclaimedPos.Add(placedPos);
+                var loc = site.Offset(placedPos);
                 if (node == null)
                 {
                     var holder = TownDemoView.Child(lotsRoot, lot.Name);
-                    var loc = site.Offset(lot.Position);
                     var up = PlanetCoordinateSystem.SurfaceNormal(loc);
                     node = reclaimedNodes[i] = new LotNode
                     {
@@ -387,6 +405,13 @@ namespace Orbis.Flat
                         Radial = new Vector3((float)up.X, (float)up.Y, (float)up.Z),
                         Yaw = Quaternion.Euler(0f, lot.YawDeg, 0f)
                     };
+                }
+                else if (node.Location.Latitude != loc.Latitude || node.Location.Longitude != loc.Longitude)
+                {
+                    node.Location = loc;
+                    var up = PlanetCoordinateSystem.SurfaceNormal(loc);
+                    node.Radial = new Vector3((float)up.X, (float)up.Y, (float)up.Z);
+                    node.SurfaceRevision = -1;
                 }
                 if (node.SurfaceRevision != nav.TownSurfaceRevision)
                 {

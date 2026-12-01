@@ -364,9 +364,7 @@ namespace Orbis.Flat
                 {
                     var st = streets[sIdx];
                     if (st.Use == TownDistrict.CropSoil || st.Use == TownDistrict.Defence || st.Points.Length < 2) continue;
-                    float visualHw = builtModern
-                        ? st.HalfWidth * (sIdx < town.Streets.Length ? 2.00f : 1.65f)
-                        : st.HalfWidth;
+                    float visualHw = town.StreetVisualHalfWidth(st, sIdx);
                     float lampOffset = builtModern ? visualHw * 0.90f : (st.HalfWidth + 0.48f);
                     float buildingClear = builtModern ? 1.35f : 1.95f;
                     float segAcc = 2.4f;
@@ -431,9 +429,7 @@ namespace Orbis.Flat
                             var dir = (b - a) / segLen;
                             var right = new Vector2(dir.y, -dir.x);
 
-                            float visualHw = builtModern
-                                ? st.HalfWidth * (sIdx < town.Streets.Length ? 2.00f : 1.65f)
-                                : st.HalfWidth;
+                            float visualHw = town.StreetVisualHalfWidth(st, sIdx);
                             float stallOffset = builtModern ? visualHw * 0.94f : (st.HalfWidth + 1.15f);
                             float stallClear = builtModern ? 2.00f : 2.55f;
                             for (float d = 1.6f; d <= segLen - 1.6f && stallPositions.Count < stallCap; d += 3.65f)
@@ -442,6 +438,7 @@ namespace Orbis.Flat
                                 {
                                     var pt = a + dir * d + right * (side * stallOffset);
                                     if (!IsClearForProp(pt, stallClear, stallPositions, 3.35f)) continue;
+                                    if (builtModern && HitsAnyCarriageway(pt, streets, sIdx)) continue;
                                     // Keep night-market stalls inside the city interior!
                                     if (pt.sqrMagnitude > 26f * 26f && town.UrbanExpansionTier == 0) continue;
                                     stallPositions.Add(pt);
@@ -535,7 +532,7 @@ namespace Orbis.Flat
             {
                 var st = streets[i];
                 if (st.Use == TownDistrict.CropSoil || st.Use == TownDistrict.Defence || st.Points == null || st.Points.Length < 2) continue;
-                float hw = st.HalfWidth * (i < town.Streets.Length ? 2.00f : 1.65f);
+                float hw = town.StreetVisualHalfWidth(st, i);
                 // Strictly clear of host carriageway (< 0.78*hw) AND strictly clear of any crossing street & junction (< 1.12*hw)!
                 float clear = i == hostIdx ? hw * 0.78f : hw * 1.12f;
                 float clearSq = clear * clear;
@@ -559,9 +556,7 @@ namespace Orbis.Flat
             {
                 var st = streets[i];
                 if (st.Use == TownDistrict.CropSoil || st.Use == TownDistrict.Defence || st.Points.Length < 2) continue;
-                float visualHw = town.IsModernMetropolis
-                    ? st.HalfWidth * (i < town.Streets.Length ? 2.00f : 1.65f)
-                    : st.HalfWidth;
+                float visualHw = town.StreetVisualHalfWidth(st, i);
                 routes.Add((st, visualHw));
             }
             if (routes.Count == 0) return;
