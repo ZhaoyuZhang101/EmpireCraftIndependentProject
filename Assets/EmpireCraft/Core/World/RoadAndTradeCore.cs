@@ -396,8 +396,94 @@ namespace EmpireCraft.Core
         static int TotalFood(HarvestStockpile s) => s == null ? 0 : s.Grain + s.Fruit + s.Meat;
 
         /// <summary>
+        /// True whenever a city is under active enemy attack, siege bombardment, or hostile army blockade.
+        /// Used uniformly to sever ALL external civilian passages (caravans, village buyers, migrants,
+        /// road construction crews, scholar journeys, and outside gatherers) until the siege lifts!
+        /// </summary>
+        public static bool IsCityUnderAttack(EmpireWorld world, int cityId)
+        {
+            if (world == null || cityId < 0 || cityId >= world.Cities.Count) return false;
+            return IsCityUnderAttack(world, world.Cities[cityId]);
+        }
+
+        public static bool IsCityUnderAttack(EmpireWorld world, City city)
+        {
+            if (world == null || city == null || !city.Alive || city.Realm == null || !city.Realm.Alive) return false;
+            if (world.LiveWars == null || world.LiveWars.Count == 0) return false;
+
+            // 1. Direct active wall contact registered in TownWallDefense
+            if (TownWallDefense.TryGetContact(city, city.Id, city.Tile, out _)) return true;
+
+            // 2. Hostile land corps occupying, attacking, or camped right outside the city walls (<= 1-2 tiles)
+            var cityCell = world.CellAt(city.Tile);
+            if (cityCell != null && world.LiveRealms != null)
+            {
+                for (int ri = 0; ri < world.LiveRealms.Count; ri++)
+                {
+                    var enemy = world.LiveRealms[ri];
+                    if (enemy == null || !enemy.Alive || enemy == city.Realm || !enemy.IsAtWarWith(city.Realm)) continue;
+                    var corpsList = CorpsSystem.Of(enemy);
+                    if (corpsList == null) continue;
+                    for (int ci = 0; ci < corpsList.Count; ci++)
+                    {
+                        var c = corpsList[ci];
+                        if (c == null || c.strength < 1f || c.embarked) continue;
+                        if (c.zone_id == city.Tile) return true;
+                        var atCell = world.CellAt(c.zone_id);
+                        if (atCell == null) continue;
+                        float dist = CorpsSystem.ZoneDistance(atCell, cityCell);
+                        if (dist <= 1.01f) return true;
+                        if (dist <= 2.01f && c.task == "attack" && (c.target_zone_id == city.Tile || c.sector_city_id == city.Id))
+                            return true;
+                    }
+                }
+            }
+
+            // 3. Recent enemy siege artillery volley recorded against this city's walls
+            if (TownWallDefense.TryGetLastVolley(city, city.Id, city.Tile, out var volley) && volley.Month >= world.Month - 1)
+            {
+                var attacker = world.RealmByKey(volley.RealmId);
+                if (attacker != null && attacker.Alive && attacker != city.Realm && attacker.IsAtWarWith(city.Realm))
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Immediately cancels an in-transit overland dispatch whose route touches a besieged city,
+        /// safely returning carried cargo or migrants to origin so total resources & population stay conserved.
+        /// </summary>
+        public static void AbortForSiegeBlockade(EmpireWorld world, OverlandDispatch d)
+        {
+            if (d == null || d.IsFinished) return;
+            if (world?.Map != null)
+            {
+                var harvest = FlatHarvestResources.Of(world.Map);
+                if (!d.OutboundCargo.IsEmpty && !d.DestinationSettled)
+                {
+                    DepositBundle(harvest.CityStock(d.FromStockCityId), d.OutboundCargo);
+                    d.OutboundCargo = default;
+                }
+                if (!d.ReturnCargo.IsEmpty && !d.HomeSettled)
+                {
+                    DepositBundle(harvest.CityStock(d.ToStockCityId), d.ReturnCargo);
+                    d.ReturnCargo = default;
+                }
+                if (d.Kind == OverlandDispatchKind.PopulationMigration && !d.DestinationSettled && d.MigrantsCount > 0)
+                {
+                    if (d.FromCityId >= 0 && d.FromCityId < world.Cities.Count && world.Cities[d.FromCityId].Alive)
+                        world.Cities[d.FromCityId].Population += d.MigrantsCount;
+                    d.DestinationSettled = true;
+                }
+            }
+            d.HomeSettled = true;
+            d.Phase = OverlandPhase.Completed;
+        }
+
+        /// <summary>
         /// Evaluates real economic & demographic demand between Site A and Site B.
-        /// Returns null when there is NO genuine surplus, deficit, procurement, or migration need!
+        /// Returns null when there is NO genuine surplus, deficit, procurement, or migration need,
+        /// OR when either endpoint city is under active siege/attack (external passages severed!).
         /// </summary>
         public static OverlandDispatch TryCreateDemandDispatch(
             EmpireWorld world,
@@ -409,6 +495,10 @@ namespace EmpireCraft.Core
 
             City cA = cityIdA >= 0 && cityIdA < world.Cities.Count && world.Cities[cityIdA].Alive ? world.Cities[cityIdA] : null;
             City cB = cityIdB >= 0 && cityIdB < world.Cities.Count && world.Cities[cityIdB].Alive ? world.Cities[cityIdB] : null;
+
+            // Blockade: when EITHER city (or a satellite village's parent city) is under attack/siege, sever ALL external traffic!
+            if (IsCityUnderAttack(world, cA) || IsCityUnderAttack(world, cB))
+                return null;
 
             // Never send peaceful trade/migrants directly across active war enemies!
             if (cA?.Realm != null && cB?.Realm != null && cA.Realm != cB.Realm && cA.Realm.IsAtWarWith(cB.Realm))

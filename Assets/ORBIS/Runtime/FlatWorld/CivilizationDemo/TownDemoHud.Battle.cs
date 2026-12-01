@@ -682,7 +682,7 @@ namespace Orbis.Flat
             string batStatus = sim.SiegeBattery != null && sim.SiegeBattery.Unit.IsAlive
                 ? $"敌炮：{RtsUnit.ActionLabel(sim.SiegeBattery.Unit.Action, sim.SiegeBattery.Unit.ReloadProgress)}（已射 {sim.SiegeBattery.SalvosFired} 发）"
                 : "敌炮已摧毁";
-            battleTicker.text = $"{sim.TacticalBanner} · {batStatus} · 突围 {sim.SortiesLaunched} 次 · 悬停看血条，点选看兵种详情";
+            battleTicker.text = $"{sim.TacticalBanner} · 封城断道（外部通道已封锁）· {batStatus} · 突围 {sim.SortiesLaunched} 次";
             Visible(battleBanner, true);
 
             // ONLY show Bottom-Center RTS Console when a siege unit is explicitly SELECTED!

@@ -271,6 +271,18 @@ namespace Orbis.Flat
                     {
                         if (--waitFrames > 0) return;
                         var detail = townDemo.DetailView;
+                        var roads = townDemo.Roads;
+                        int besiegedTraffic = 0;
+                        if (roads != null && siegeCity != null)
+                        {
+                            foreach (var lk in roads.Links)
+                                if (lk.A.City == siegeCity || lk.B.City == siegeCity)
+                                    besiegedTraffic += lk.Dispatches.Count;
+                        }
+                        Check(besiegedTraffic == 0,
+                            $"Siege blockade cuts off ALL external caravans/travelers on roads touching besieged {siegeCity?.Name} (dispatches={besiegedTraffic})");
+                        Check(detail != null && detail.Town.UnderSiegeBlockade && detail.Town.GateClosed(0),
+                            $"Besieged city automatically seals its gates against outside passage (gate0Closed={detail?.Town.GateClosed(0)})");
                         Check(detail != null && detail.HasPersistentSiegeBattery && batteryReloadChecks > 0 && batteryVisibleDuringReload == batteryReloadChecks,
                             $"Siege artillery crew stays 100% visible throughout reload ({batteryVisibleDuringReload}/{batteryReloadChecks} reload ticks, zero vanishing!)");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "04_siege_artillery_reloading_persistent.png"));

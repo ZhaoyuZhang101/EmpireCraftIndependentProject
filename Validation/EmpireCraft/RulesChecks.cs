@@ -2527,7 +2527,38 @@ public static partial class RulesChecks
         Check(mig.IsFinished && cityB.Population == 120 + mig.MigrantsCount,
             $"Migrants settle one-way in {cityB.Name} (Pop 120 -> {cityB.Population}, total conserved = {cityA.Population + cityB.Population})");
 
-        Console.WriteLine($"PASS road workers & demand travel ({checks} checks): bypass={bypassPath.Length}t, forcedPass={forcedPassPath.Length}t, caravan/village/migrants verified");
+        // 7. Siege Blockade: when a city is under enemy attack, ALL external passages (caravans, buyers, migrants) are severed!
+        w.Activate();
+        int enemyTile = sites.First(t => w.Distance(t, sites[0]) >= 14 && w.Distance(t, farTile) >= 8);
+        var enemyClan = WorldOps.NewClan(w, "秦");
+        var enemyKing = WorldOps.Birth(w, "政", Sex.Male, enemyClan, null, null, null, 32);
+        var enemyRealm = WorldOps.FoundRealmAt(w, "大秦", 0x3676CCu, enemyTile, "咸阳", enemyKing);
+        if (!realm.IsAtWarWith(enemyRealm)) WorldOps.StartWar(w, realm, enemyRealm);
+        stA.Wood = 45; stB.Wood = 2; stB.Grain = 45; stA.Grain = 2;
+        var inFlight = OverlandEconomyDirector.TryCreateDemandDispatch(
+            w, cityA.Id, false, cityA.Name, cityA.Id, realm.Name, "Huaxia",
+            cityB.Id, false, cityB.Name, cityB.Id, realm.Name, "Huaxia", 16f);
+        Check(inFlight != null, "Caravan departs normally before siege begins");
+        int woodBeforeAbort = stA.Wood;
+        var siegeCorps = new CorpsData
+        {
+            id = 88991, serial = 1, kingdom_id = enemyRealm.Id, home_city_id = enemyRealm.Capital?.Id ?? 0,
+            arm = (int)CorpsArmSystem.Arm.Infantry, strength = 600f, full = 600f, org = 95f,
+            task = "attack", sector_city_id = cityA.Id, zone_id = cityA.Tile, target_zone_id = cityA.Tile
+        };
+        CorpsSystem.Of(enemyRealm).Add(siegeCorps);
+        Check(OverlandEconomyDirector.IsCityUnderAttack(w, cityA),
+            $"IsCityUnderAttack detects enemy army besieging {cityA.Name}");
+        var blockedNew = OverlandEconomyDirector.TryCreateDemandDispatch(
+            w, cityA.Id, false, cityA.Name, cityA.Id, realm.Name, "Huaxia",
+            cityB.Id, false, cityB.Name, cityB.Id, realm.Name, "Huaxia", 16f);
+        Check(blockedNew == null,
+            $"Siege blockade strictly blocks ALL new caravans, buyers & migrants to/from besieged {cityA.Name}");
+        OverlandEconomyDirector.AbortForSiegeBlockade(w, inFlight);
+        Check(inFlight.IsFinished && stA.Wood > woodBeforeAbort,
+            $"In-transit caravan aborted by siege blockade and cargo safely refunded (Wood {woodBeforeAbort}->{stA.Wood})");
+
+        Console.WriteLine($"PASS road workers & demand travel ({checks} checks): bypass={bypassPath.Length}t, forcedPass={forcedPassPath.Length}t, caravan/village/migrants/siege-blockade verified");
     }
 
     public static void CityFamiliesInteriorsAndCourt()

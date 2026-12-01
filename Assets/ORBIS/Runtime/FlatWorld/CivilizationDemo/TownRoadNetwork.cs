@@ -216,35 +216,59 @@ namespace Orbis.Flat
                 var link = links[li];
                 bool nearby = Separation(center, link.A.Location) < visibleRadius + angle * 14 ||
                               Separation(center, link.B.Location) < visibleRadius + angle * 14;
+                bool linkBlockaded = empire != null &&
+                    (OverlandEconomyDirector.IsCityUnderAttack(empire, link.A.City) ||
+                     OverlandEconomyDirector.IsCityUnderAttack(empire, link.B.City));
 
                 // 1. Advance real Road Construction Project & progressively reveal the road behind the workers!
+                // Halt & evacuate civilian road workers whenever either connected city is under siege/attack.
                 var proj = link.Construction;
                 if (proj != null && !proj.Completed)
                 {
-                    ActiveConstructionCount++;
-                    if (simDt > 0f)
+                    if (!linkBlockaded)
                     {
-                        proj.Tick(map, simDt, stampWorldRoad: true);
-                        link.Road.SetBuildProgress(proj.Progress);
-                    }
-                    if (proj.Completed)
-                    {
-                        link.Road.SetBuildProgress(1f);
-                        ReleaseRoadWorkers(link);
+                        ActiveConstructionCount++;
+                        if (simDt > 0f)
+                        {
+                            proj.Tick(map, simDt, stampWorldRoad: true);
+                            link.Road.SetBuildProgress(proj.Progress);
+                        }
+                        if (proj.Completed)
+                        {
+                            link.Road.SetBuildProgress(1f);
+                            ReleaseRoadWorkers(link);
+                        }
                     }
                 }
 
                 link.Road.Refresh(nearby ? nav : null);
 
-                // 2. Render 3D Road Construction Crew working right at the live advancing roadhead!
+                // 2. Render 3D Road Construction Crew working right at the live advancing roadhead (evacuated during siege!)
                 if (proj != null && !proj.Completed && link.Workers != null)
                 {
-                    DrawRoadWorkers(link, nav, camera, hud, nearby && showParties, labels, time);
+                    DrawRoadWorkers(link, nav, camera, hud, !linkBlockaded && nearby && showParties, labels, time);
                 }
 
-                // 3. Demand-driven Caravans, Village Procurement & Population Migration (ZERO fake ping-pong loops!)
+                // 3. Demand-driven Caravans, Village Procurement & Population Migration (ZERO fake loops, SEVERED during siege!)
                 if (empire != null)
                 {
+                    if (linkBlockaded)
+                    {
+                        // Sever all external passages immediately when either city is under attack: recall/shelter any in-transit wagons!
+                        for (int di = link.Dispatches.Count - 1; di >= 0; di--)
+                        {
+                            var d = link.Dispatches[di];
+                            OverlandEconomyDirector.AbortForSiegeBlockade(empire, d);
+                            if (link.DispatchActors.TryGetValue(d.Id, out var blockedActor))
+                            {
+                                if (blockedActor) UnityEngine.Object.Destroy(blockedActor.gameObject);
+                                link.DispatchActors.Remove(d.Id);
+                            }
+                            link.Dispatches.RemoveAt(di);
+                        }
+                        continue;
+                    }
+
                     if (simDt > 0f)
                     {
                         link.NextDemandPoll -= simDt;

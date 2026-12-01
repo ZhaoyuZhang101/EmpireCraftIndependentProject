@@ -259,11 +259,22 @@ namespace Orbis.Flat
             return false;
         }
 
+        internal bool UnderSiegeBlockade =>
+            (WallContactActive && !WallDrillActive) ||
+            (Site?.City?.World != null && OverlandEconomyDirector.IsCityUnderAttack(Site.City.World, Site.City));
+
         void NextTask(Resident person)
         {
             if (!person.Carrying.IsEmpty) { ChangeWork(person, Activity.Unload); return; }
             if (navigation == null || !navigation.CanRequestResidentPath) return;
             int cycle = person.JobCycle++;
+            // During active enemy siege/attack, keep ALL civilians inside the walls — NO outside farming/logging/hunting!
+            if (UnderSiegeBlockade)
+            {
+                person.VisitOffset = 0;
+                ChangeWork(person, Current != null && person.Index % 3 == 0 ? Activity.Deliver : Activity.Visit);
+                return;
+            }
             // Stagger daytime breaks across the working crew. The resident on an active building
             // shift continues deliveries while other representatives are available for a walk.
             if ((person.Index+cycle)%5 == 2 && (Current == null || person.Index%3 != 0 || People.Length < 3))
@@ -382,6 +393,12 @@ namespace Orbis.Flat
 
         void Produce(Resident person, float dt)
         {
+            // If an attack/siege begins while a civilian is gathering outside the walls, abort immediately and shelter inside!
+            if (UnderSiegeBlockade && IsProduction(person.Task))
+            {
+                ChangeWork(person, person.Carrying.IsEmpty ? Activity.Visit : Activity.Unload);
+                return;
+            }
             if (person.Task == Activity.Hunt)
             {
                 var animal = Prey(person.PreyId);

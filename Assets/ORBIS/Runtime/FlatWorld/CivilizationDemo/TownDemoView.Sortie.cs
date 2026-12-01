@@ -76,8 +76,19 @@ namespace Orbis.Flat
                 gate.Center.x, gate.Center.y, outDir.x, outDir.y,
                 bat.x, bat.y, wallPt.x, wallPt.y);
 
-            // Auto-open the sortie gate so defenders stream out cleanly without clipping closed doors!
-            if (Town.GateClosed(side)) Town.SetGateClosed(side, false);
+            // Seal all 4 city gates under siege blockade; only open the sortie gate briefly when a military sortie launches!
+            EnforceSiegeGateLockdown(side, sortiePassing: false);
+        }
+
+        void EnforceSiegeGateLockdown(int sortieSide, bool sortiePassing)
+        {
+            for (int s = 0; s < TownFortifications.Sides; s++)
+            {
+                if (!Town.GateBuilt(s)) continue;
+                bool wantClosed = !(sortiePassing && s == sortieSide);
+                if (Town.GateClosed(s) != wantClosed)
+                    Town.SetGateClosed(s, wantClosed);
+            }
         }
 
         void TickSiegeSimOnce(float step, bool enemyArtilleryActive)
@@ -97,6 +108,12 @@ namespace Orbis.Flat
                 return;
             }
             if (running) TickSiegeSimOnce(Mathf.Min(Time.deltaTime, 0.10f), volley != null);
+
+            // Keep all city gates locked shut under siege, opening ONLY the sortie gate while sortie troops sally out/return!
+            int sortieSide = Town.WallContactSide >= 0 ? Town.WallContactSide
+                : (volley != null ? volley.Section / TownFortifications.SectionsPerSide : 0);
+            sortieSide = Mathf.Clamp(sortieSide, 0, TownFortifications.Sides - 1);
+            EnforceSiegeGateLockdown(sortieSide, siegeSim.SortieActive);
 
             if (!sortieRoot)
             {

@@ -177,6 +177,13 @@ namespace Orbis.Flat
             {
                 var j = party.Journey;
                 if (!OnJourney(world,j) || !party.Route.Finished) { HideActor(party); continue; }
+                // Block scholar traffic from entering/leaving any city currently under siege or enemy attack!
+                if (OverlandEconomyDirector.IsCityUnderAttack(world, j.FromCityId) ||
+                    OverlandEconomyDirector.IsCityUnderAttack(world, j.ToCityId))
+                {
+                    HideActor(party);
+                    continue;
+                }
                 party.Legs ??= ScholarLegs(party,towns);
                 if (party.Legs.Length == 0) { HideActor(party); continue; }
                 var loc = Along(party.Legs, j.ProgressAt(month), out var leg);

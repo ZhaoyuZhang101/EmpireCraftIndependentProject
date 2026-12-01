@@ -1210,6 +1210,9 @@ namespace EmpireCraft.Core
             if (w == null || st == null || mem == null || p == null || fromCity == null || toCity == null || fromCity.Id == toCity.Id)
                 return null;
             if (mem.InTransit) return null;
+            // Sever academic travel whenever either origin or destination city is under enemy attack/siege!
+            if (OverlandEconomyDirector.IsCityUnderAttack(w, fromCity) || OverlandEconomyDirector.IsCityUnderAttack(w, toCity))
+                return null;
 
             float dist = Math.Max(1f, w.Distance(fromCity.Tile, toCity.Tile));
             AW3CivCircle civ = fromCity.Realm != null ? AW3FeatureGate.ResolveRealmCivCircle(fromCity.Realm) : AW3SchoolCatalog.SchoolCivCircle(mem.SchoolId);
