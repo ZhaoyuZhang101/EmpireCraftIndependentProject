@@ -21,18 +21,27 @@ namespace Orbis.Flat
 
         readonly Node[] nodes;
         internal readonly TownDistrict District;
-        internal readonly float Width, Length;
+        internal readonly float Width, VisualHalfWidth, Length;
+        internal readonly bool ModernSidewalk;
 
-        internal TownCrowdRoute(TownStreet street, TownSite site)
+        internal TownCrowdRoute(TownStreet street, TownSite site, float visualWidthMul = 1f, bool modernSidewalk = false)
+            : this(street.Points, street.Use, street.HalfWidth, street.HalfWidth * Mathf.Max(1f, visualWidthMul), site, modernSidewalk)
         {
-            District = street.Use;
-            Width = street.HalfWidth;
+        }
+
+        internal TownCrowdRoute(Vector2[] points, TownDistrict district, float logicalHalfWidth, float visualHalfWidth,
+            TownSite site, bool modernSidewalk)
+        {
+            District = district;
+            Width = logicalHalfWidth;
+            VisualHalfWidth = Mathf.Max(logicalHalfWidth, visualHalfWidth);
+            ModernSidewalk = modernSidewalk;
             var result = new List<Node>();
-            result.Add(new Node { Local = street.Points[0], Location = site.Offset(street.Points[0]) });
+            result.Add(new Node { Local = points[0], Location = site.Offset(points[0]) });
             float distance = 0;
-            for (int i = 1; i < street.Points.Length; i++)
+            for (int i = 1; i < points.Length; i++)
             {
-                Vector2 a = street.Points[i - 1], b = street.Points[i];
+                Vector2 a = points[i - 1], b = points[i];
                 float span = Vector2.Distance(a, b);
                 if (span < .001f) continue;
                 int pieces = Mathf.CeilToInt(span / 2.6f);

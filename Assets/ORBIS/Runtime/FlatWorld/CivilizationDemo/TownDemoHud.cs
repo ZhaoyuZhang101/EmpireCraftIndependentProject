@@ -57,6 +57,7 @@ namespace Orbis.Flat
             restart = Action(controls, "从议事厅重建", owner.Restart);
             wallStatus = Text(status, "town-secondary");
             urbanStatus = Text(status, "town-secondary");
+            urbanStatus.style.whiteSpace = WhiteSpace.Normal;
             wallControls = Box(status, "town-controls");
             wallControls.style.flexWrap = Wrap.Wrap;
             buildWall = Action(wallControls, "修筑城墙", () =>
@@ -508,8 +509,13 @@ namespace Orbis.Flat
                 int activeFarms = town.ActiveFarmsteadCount;
                 if (activeFarms > 0 && !town.IsModernMetropolis) summary += $"  |  城郊农庄 {activeFarms} 处";
                 if (town.IsModernMetropolis && view != null)
-                    summary += $"  |  现代都市 · 新区 {view.ModernSprawlCount} 座 · 车流 {view.ModernVehicleCount} 辆 · 轻轨 {view.ModernTramCount} 列" +
+                {
+                    string zones = town.ModernCbdBlocks > 0 || town.ModernIndustrialBlocks > 0 || town.ModernSuburbanFringeBlocks > 0
+                        ? $"（{town.ModernArchetypeLabel} · CBD {town.ModernCbdBlocks} · 产城物流 {town.ModernIndustrialBlocks} · 城郊过渡 {town.ModernSuburbanFringeBlocks}）"
+                        : "";
+                    summary += $"  |  现代都市{zones} · 新区 {view.ModernSprawlCount} 座 · 车流 {view.ModernVehicleCount} 辆 · 轻轨 {view.ModernTramCount} 列" +
                                (view.HasRingExpressway ? " · 外环高速" : "");
+                }
                 if (town.AnnexedVillageNames.Count > 0)
                     summary += $"  |  已并入原村：{string.Join("·", town.AnnexedVillageNames)}";
                 if (town.Site?.City != null)

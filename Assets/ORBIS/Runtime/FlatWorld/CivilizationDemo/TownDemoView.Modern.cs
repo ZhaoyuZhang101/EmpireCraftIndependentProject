@@ -57,7 +57,12 @@ namespace Orbis.Flat
                     streets[i] = new TownMapRoad(Root, venueWorld, System.Array.ConvertAll(st.Points, Site.Offset),
                         angle, st.HalfWidth * tilesPerMetre * widthMul);
                     streets[i].SetDistrict(st.Use);
-                    streets[i].SetSurfaceStyle(modern ? TownMapRoad.SurfaceStyle.CityAsphalt : TownMapRoad.SurfaceStyle.Historic);
+                    var roadStyle = !modern
+                        ? TownMapRoad.SurfaceStyle.Historic
+                        : (st.Use == TownDistrict.MainStreet || st.Use == TownDistrict.Civic || st.Use == TownDistrict.Trade
+                            ? TownMapRoad.SurfaceStyle.CityAsphalt
+                            : TownMapRoad.SurfaceStyle.UrbanCollector);
+                    streets[i].SetSurfaceStyle(roadStyle);
                 }
                 modernDressedActors = null;
                 if (!modern) { transit?.Dispose(); transit = null; Town.ModernSprawlAreaSqM = 0f; Town.ModernSprawlBuildingCount = 0; }

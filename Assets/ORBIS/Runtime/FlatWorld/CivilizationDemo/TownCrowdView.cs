@@ -16,7 +16,8 @@ namespace Orbis.Flat
         FlatScrollNavigator streetChart;
         Camera streetCamera;
         City streetCity;
-        int streetSurface = -1, streetMonth = -1, streetUrbanRevision = -1, recordedCount;
+        int streetSurface = -1, streetMonth = -1, streetUrbanRevision = -1, streetTransitRevision = -1, recordedCount;
+        bool streetModern;
         Matrix4x4 streetRoot;
         Vector2 atlasStreetCenter;
         float atlasStreetZoom;
@@ -36,7 +37,8 @@ namespace Orbis.Flat
             streetOccluders?.Dispose();
             pedestrians = Array.Empty<TownCrowdResident>();
             pedestrianRoutes = null; streetChart = null; streetCamera = null; streetCity = null; streetOccluders = null;
-            streetClock = 0; streetMonth = streetSurface = streetUrbanRevision = -1; PedestriansDrawn = recordedCount = 0;
+            streetClock = 0; streetMonth = streetSurface = streetUrbanRevision = streetTransitRevision = -1;
+            streetModern = false; PedestriansDrawn = recordedCount = 0;
         }
 
         static bool Eligible(Person p, City city)
@@ -48,17 +50,39 @@ namespace Orbis.Flat
 
         void BindPedestrians(int count)
         {
-            if (pedestrianRoutes == null || streetUrbanRevision != Town.UrbanLayoutRevision)
+            bool modernNow = Town.IsModernMetropolis;
+            int transitRev = transit?.BuiltTopologyRevision ?? -1;
+            if (pedestrianRoutes == null || streetUrbanRevision != Town.UrbanLayoutRevision ||
+                streetModern != modernNow || streetTransitRevision != transitRev)
             {
                 var routes = new List<TownCrowdRoute>();
-                foreach (var street in Town.ActiveCrowdStreets())
+                var allStreets = Town.ActiveCrowdStreets();
+                int coreCount = Town.Streets.Length;
+                for (int i = 0; i < allStreets.Length; i++)
                 {
+                    var street = allStreets[i];
                     if (street.Use == TownDistrict.CropSoil || street.Use == TownDistrict.Defence || street.Points.Length < 2) continue;
-                    var route = new TownCrowdRoute(street, Site);
+                    float widthMul = modernNow
+                        ? (i < coreCount ? (Town.Village ? 1.65f : 2.00f) : 2.15f)
+                        : 1f;
+                    var route = new TownCrowdRoute(street, Site, widthMul, modernSidewalk: modernNow);
                     if (route.Length >= 2.8f) routes.Add(route);
+                }
+                if (modernNow && !Town.Village && transit != null)
+                {
+                    // Also populate sidewalks along inner/mid-ring modern avenues so the new urban districts feel alive!
+                    var outerWalks = transit.SidewalkBoulevards;
+                    for (int i = 0; i < outerWalks.Count; i++)
+                    {
+                        var (pts, hw, dist) = outerWalks[i];
+                        var route = new TownCrowdRoute(pts, dist, hw * .5f, hw, Site, modernSidewalk: true);
+                        if (route.Length >= 6.0f) routes.Add(route);
+                    }
                 }
                 pedestrianRoutes = routes.ToArray();
                 streetUrbanRevision = Town.UrbanLayoutRevision;
+                streetModern = modernNow;
+                streetTransitRevision = transitRev;
                 streetChart = null;
             }
             streetCity = Site.City;
@@ -124,8 +148,10 @@ namespace Orbis.Flat
             }
             streetArt ??= new HanTownVillager.StreetArt(Site.Family);
             dayCount = Mathf.Min(dayCount, streetArt.Limit);
+            int transitRev = transit?.BuiltTopologyRevision ?? -1;
             bool rebind = streetCity != Site.City || streetMonth != Site.City.World.Month ||
-                          streetUrbanRevision != Town.UrbanLayoutRevision || pedestrians.Length != dayCount;
+                          streetUrbanRevision != Town.UrbanLayoutRevision || streetModern != Town.IsModernMetropolis ||
+                          streetTransitRevision != transitRev || pedestrians.Length != dayCount;
             for (int i = 0; !rebind && i < recordedCount; i++) rebind = !Eligible(pedestrians[i].Record, Site.City);
             if (rebind) BindPedestrians(dayCount);
             var rootFrame = Root.localToWorldMatrix;
@@ -204,6 +230,20 @@ namespace Orbis.Flat
                     if (p.Person == person) { resident = p; return true; }
             resident = null;
             return false;
+        }
+
+        internal void MeasureModernSidewalkCompliance(out int total, out int onSidewalk, out int onCarriageway)
+        {
+            total = onSidewalk = onCarriageway = 0;
+            if (pedestrians == null) return;
+            for (int i = 0; i < pedestrians.Length; i++)
+            {
+                var p = pedestrians[i];
+                if (p == null || p.Route == null) continue;
+                total++;
+                if (p.IsOnModernSidewalk) onSidewalk++;
+                else if (p.NormalizedLateralRatio < .72f) onCarriageway++;
+            }
         }
 
         internal bool TryGetPedestrianScreen(int slot, out TownPersonRef person, out Vector2 screen)

@@ -21,20 +21,44 @@ namespace Orbis.Flat
         internal readonly System.Collections.Generic.List<string> AnnexedVillageNames = new System.Collections.Generic.List<string>();
         internal float ModernSprawlAreaSqM;
         internal int ModernSprawlBuildingCount;
+        internal int ModernCbdBlocks, ModernIndustrialBlocks, ModernSuburbanFringeBlocks, ModernCivicParkBlocks;
+        internal string ModernArchetypeLabel = "";
         int modernStageFrame = -1;
         TownModernStage modernStageCache;
 
         /// <summary>
-        /// Outer radius (metres) of the Modern Metropolis Ring Expressway at compass angle <paramref name="thetaRad"/>.
-        /// Expands to ~108m (~2.7x the ancient outer wall, ~7x urban land area) on open land while gracefully yielding
-        /// around close neighbouring towns so intercity rail stations & expressways keep a clean corridor.
+        /// Urban maturity tier inside the Modern Metropolis age (0 = Emerging Modern, 1 = Regional Metropolis,
+        /// 2 = Global Megacity), scaling skyline, industrial belt & feathered suburban fringe smoothly with city growth.
+        /// </summary>
+        internal int ModernMaturity
+        {
+            get
+            {
+                if (Village) return 0;
+                int pop = Site?.City != null ? Site.City.PopulationCount() : 0;
+                if (UrbanExpansionTier >= 2 && (pop >= 4500 || ModernStageOverride >= (int)TownModernStage.Metropolis)) return 2;
+                if (UrbanExpansionTier >= 1 || pop >= 1800) return 1;
+                return 0;
+            }
+        }
+
+        /// <summary>
+        /// Organic outer radius (metres) of the Modern Metropolis envelope (core + feathered suburban fringe) at angle
+        /// <paramref name="thetaRad"/>. Uses subtle multi-harmonic lobes calibrated to 100 Google-Earth metropolises
+        /// while gracefully yielding around neighboring settlements so intercity rail stations stay clear.
         /// </summary>
         internal float ModernOuterRadiusAt(float thetaRad)
         {
             if (Village) return 14f;
-            float innerFloor = UrbanExpansionTier >= 2 ? 62f : UrbanExpansionTier == 1 ? 48f : 36f;
-            float baseOuter = UrbanExpansionTier >= 2 ? 130f : UrbanExpansionTier == 1 ? 94f : 72f;
-            float r = baseOuter;
+            int mat = ModernMaturity;
+            float innerFloor = UrbanExpansionTier >= 2 ? 66f : UrbanExpansionTier == 1 ? 50f : 38f;
+            float baseOuter = mat >= 2 ? 132f : mat == 1 ? 102f : 78f;
+            // Gentle per-city organic radial modulation (±8%) so metropolitan edges avoid rigid cookie-cutter boxes.
+            uint seed = unchecked((uint)((Site?.Key ?? 17) * 747796405 + 2891336453));
+            float p1 = (seed & 0xff) * (Mathf.PI * 2f / 256f);
+            float p2 = ((seed >> 8) & 0xff) * (Mathf.PI * 2f / 256f);
+            float organic = 1f + .055f * Mathf.Sin(thetaRad * 2f + p1) + .040f * Mathf.Cos(thetaRad * 3f + p2);
+            float r = baseOuter * organic;
             var dir = new Vector2(Mathf.Cos(thetaRad), Mathf.Sin(thetaRad));
             var neighbors = NeighborOffsetsMetres;
             if (neighbors != null)
@@ -43,13 +67,13 @@ namespace Orbis.Flat
                 {
                     var off = neighbors[i];
                     float d = off.magnitude;
-                    if (d < 20f || d > 230f) continue;
+                    if (d < 20f || d > 235f) continue;
                     float cos = Vector2.Dot(dir, off / d);
                     if (cos <= .22f) continue;
-                    // Keep ~70m clearance for the neighbouring town + intercity railway station & expressway corridor.
+                    // Keep ~72m clearance for the neighbouring town + intercity railway station & expressway corridor.
                     float limit = Mathf.Max(innerFloor, d - 72f);
                     float blend = Mathf.SmoothStep(.22f, .90f, cos);
-                    r = Mathf.Min(r, Mathf.Lerp(baseOuter, limit, blend));
+                    r = Mathf.Min(r, Mathf.Lerp(r, limit, blend));
                 }
             }
             return r;

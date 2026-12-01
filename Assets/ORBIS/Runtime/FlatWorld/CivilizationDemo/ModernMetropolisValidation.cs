@@ -199,6 +199,11 @@ namespace Orbis.Flat
                             $"Real tech unlock turns the city into a Modern Metropolis (stage={town.ModernStage}, presentation={detail.IsModernPresentation})");
                         Check(detail.ModernParcelCount >= 100 && detail.ModernSprawlCount >= 40 && town.InternalAreaSqM >= 14000f,
                             $"Sprawling modern metropolis built beyond the ancient walls (totalModern={detail.ModernParcelCount}, outerSprawl={detail.ModernSprawlCount}, area={town.InternalAreaSqM:0}m²)");
+                        Check(town.ModernCbdBlocks >= 2 && town.ModernIndustrialBlocks >= 2 && town.ModernSuburbanFringeBlocks >= 2 && town.ModernCivicParkBlocks >= 2,
+                            $"100-city multi-ring zoning active ({town.ModernArchetypeLabel}: CBD={town.ModernCbdBlocks}, Industrial={town.ModernIndustrialBlocks}, SuburbanFringe={town.ModernSuburbanFringeBlocks}, Civic/Parks={town.ModernCivicParkBlocks})");
+                        detail.MeasureModernSidewalkCompliance(out int totalPeds, out int onSidewalk, out int onCarriageway);
+                        Check(totalPeds >= 40 && onCarriageway == 0 && onSidewalk == totalPeds,
+                            $"Pedestrians stay strictly on raised concrete sidewalks (onSidewalk={onSidewalk}/{totalPeds}, jaywalkingInCarLanes={onCarriageway})");
                         int outerSuburbs = RuralSettlementSystem.InCity(targetCity).Count(r => r != null && !r.fort && !r.cleared && r.ruined_at < 0d);
                         Check(town.AnnexedVillageNames.Count >= 1 && outerSuburbs >= 2,
                             $"Metropolis annexed inner village(s) [{string.Join(",", town.AnnexedVillageNames)}] into urban grid and spawned {outerSuburbs} outer suburban villages");

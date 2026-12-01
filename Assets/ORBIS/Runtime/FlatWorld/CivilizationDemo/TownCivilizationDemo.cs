@@ -535,6 +535,7 @@ namespace Orbis.Flat
             SetDetail(activeBattle == null && overTown && nav.PixelsPerTile >= detailLimit * (detailed == null ? 1 : .91f) ? views[focus.Key] : null);
             if (detailed != null)
             {
+                paths.UpdateModernSidewalkCosts(detailed.Town);
                 detailed.Town.RefreshCensus();
                 if (person >= detailed.Town.People.Length) ClearSelection();
                 detailed.Town.AdvanceTo(host.CalendarDay, paused ? 0 : rate);

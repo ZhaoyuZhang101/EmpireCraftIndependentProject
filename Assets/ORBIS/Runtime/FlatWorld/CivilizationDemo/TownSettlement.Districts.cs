@@ -239,5 +239,33 @@ namespace Orbis.Flat
             }
             return Mathf.Sqrt(best);
         }
+
+        /// <summary>
+        /// Returns distance / VisualHalfWidth to the nearest widened modern roadway (0 = asphalt centerline,
+        /// &lt;0.72 = asphalt carriageway, [0.72, 1.05] = paved concrete sidewalk). Used by A* to keep modern residents on sidewalks.
+        /// </summary>
+        internal float NearestModernStreetRatio(Vector2 point)
+        {
+            float bestRatio = float.PositiveInfinity;
+            var allStreets = ActiveCrowdStreets();
+            int coreCount = Streets.Length;
+            for (int s = 0; s < allStreets.Length; s++)
+            {
+                var street = allStreets[s];
+                if (street.Use == TownDistrict.CropSoil || street.Use == TownDistrict.Defence) continue;
+                float visualHw = street.HalfWidth * (s < coreCount ? (Village ? 1.65f : 2.00f) : 2.15f);
+                if (visualHw < .1f) continue;
+                float bestSq = float.PositiveInfinity;
+                for (int i = 1; i < street.Points.Length; i++)
+                {
+                    Vector2 a = street.Points[i - 1], dir = street.Points[i] - a;
+                    float t = Mathf.Clamp01(Vector2.Dot(point - a, dir) / Mathf.Max(1e-5f, dir.sqrMagnitude));
+                    bestSq = Mathf.Min(bestSq, (point - a - t * dir).sqrMagnitude);
+                }
+                float ratio = Mathf.Sqrt(bestSq) / visualHw;
+                if (ratio < bestRatio) bestRatio = ratio;
+            }
+            return bestRatio;
+        }
     }
 }

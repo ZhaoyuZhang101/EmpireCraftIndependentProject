@@ -178,7 +178,12 @@ namespace Orbis.Flat
                     var road = new TownMapRoad(root, world, Array.ConvertAll(s.Points, site.Offset),
                         angle, s.HalfWidth * tilesPerMetre * (builtModern ? 2.15f : 1f));
                     road.SetDistrict(s.Use);
-                    road.SetSurfaceStyle(builtModern ? TownMapRoad.SurfaceStyle.CityAsphalt : TownMapRoad.SurfaceStyle.Historic);
+                    var style = !builtModern
+                        ? TownMapRoad.SurfaceStyle.Historic
+                        : (s.Use == TownDistrict.MainStreet || s.Use == TownDistrict.Civic || s.Use == TownDistrict.Trade
+                            ? TownMapRoad.SurfaceStyle.CityAsphalt
+                            : TownMapRoad.SurfaceStyle.UrbanCollector);
+                    road.SetSurfaceStyle(style);
                     expansionStreets.Add(road);
                 }
                 builtStreetTier = town.UrbanExpansionTier;

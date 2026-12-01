@@ -26,15 +26,21 @@ namespace Orbis.Flat
             CommercialMall = 4,
             MidRiseUrbanGrid = 5,
             CityStadium = 6,
-            CityPark = 7
+            CityPark = 7,
+            EuropeanCourtyard = 8,
+            CivicCampus = 9,
+            IndustrialLogistics = 10,
+            SuburbanTownhouses = 11,
+            SuburbanGreenEdge = 12
         }
 
-        // Subdued Google-Earth satellite palette
+        // Subdued Google-Earth satellite palette (calibrated across 100 global metropolises)
         const uint BPadLight = 0xb5b3ac, BPadMid = 0x999b9e, BPadDark = 0x7b7f84, BPadWarm = 0xc1bbb0;
         const uint BWallWhite = 0xdad7cf, BWallWarm = 0xc9c1b2, BWallGray = 0xb4b6b8, BWallSlate = 0x899096;
         const uint BRoofGray = 0x8d9092, BRoofLight = 0xa8aaac, BRoofDark = 0x62676c, BRoofBlue = 0x4b6a84;
+        const uint BRoofZinc = 0x7a838c, BRoofTerra = 0x9c624a, BRoofTile = 0x865645, BRoofWarehouse = 0xd7dad9;
         const uint BGlassDeep = 0x2a4054, BGlassSteel = 0x43627a, BGlassBright = 0x6b8fa8;
-        const uint BTreeDark = 0x2e5833, BTreeMid = 0x3e6f40, BParkGrass = 0x4b7843, BParkWater = 0x3b6f8c;
+        const uint BTreeDark = 0x2e5833, BTreeMid = 0x3e6f40, BParkGrass = 0x4b7843, BSuburbLawn = 0x567f48, BParkWater = 0x3b6f8c;
         const uint BTrackOrange = 0xc4633e, BPitchGreen = 0x3f843e, BPenthouse = 0xc8cacb;
 
         static readonly Dictionary<(int, bool), Mesh> modernBlockMeshes = new Dictionary<(int, bool), Mesh>();
@@ -50,6 +56,11 @@ namespace Orbis.Flat
             ModernBlockKind.CommercialMall => 4,
             ModernBlockKind.MidRiseUrbanGrid => 6,
             ModernBlockKind.CityStadium => 1,
+            ModernBlockKind.EuropeanCourtyard => 6,
+            ModernBlockKind.CivicCampus => 4,
+            ModernBlockKind.IndustrialLogistics => 3,
+            ModernBlockKind.SuburbanTownhouses => 8,
+            ModernBlockKind.SuburbanGreenEdge => 3,
             _ => 0
         };
 
@@ -95,6 +106,11 @@ namespace Orbis.Flat
                 case ModernBlockKind.MidRiseUrbanGrid: BlockMidRiseUrbanGrid(a); break;
                 case ModernBlockKind.CityStadium: BlockCityStadium(a); break;
                 case ModernBlockKind.CityPark: BlockCityPark(a); break;
+                case ModernBlockKind.EuropeanCourtyard: BlockEuropeanCourtyard(a); break;
+                case ModernBlockKind.CivicCampus: BlockCivicCampus(a); break;
+                case ModernBlockKind.IndustrialLogistics: BlockIndustrialLogistics(a); break;
+                case ModernBlockKind.SuburbanTownhouses: BlockSuburbanTownhouses(a); break;
+                case ModernBlockKind.SuburbanGreenEdge: BlockSuburbanGreenEdge(a); break;
             }
         }
 
@@ -363,6 +379,141 @@ namespace Orbis.Flat
             };
             for (int i = 0; i < trees.GetLength(0); i++)
                 UrbanTree(a, trees[i, 0], trees[i, 1], .92f + (i % 3) * .16f, 2.0f + (i % 2) * .4f);
+        }
+
+        // ---- 5 Global-Metropolis Archetypes from 100-City Google Earth Survey ----
+
+        // Pitched-roof building wing (Paris Haussmann zinc-slate / Barcelona Eixample terracotta / suburban gables)
+        static void PitchedWing(Form a, float cx, float cz, float w, float d, float baseY, int floors, float fh, uint wall, uint roof, bool alongX = true)
+        {
+            float h = floors * fh;
+            a.Box(cx, baseY, cz, w, h, d, wall);
+            int colsF = Mathf.Clamp(Mathf.RoundToInt(w / 1.45f), 2, 6);
+            int colsS = Mathf.Clamp(Mathf.RoundToInt(d / 1.45f), 1, 4);
+            WindowGrid(a, cx, cz, w, d, baseY, floors, fh, colsF, colsS, BGlassDeep, BWallGray, sides: true, winH: .52f);
+            float rh = Mathf.Clamp(Mathf.Min(w, d) * .28f, .55f, 1.45f);
+            float topW = alongX ? w * .84f : w * .22f;
+            float topD = alongX ? d * .22f : d * .84f;
+            Taper(a, cx, baseY + h, cz, w + .18f, d + .18f, rh, topW, topD, roof);
+        }
+
+        // European / Mediterranean Perimeter Courtyard Superblock (Paris Haussmann / Barcelona Eixample / Vienna / Puxi)
+        static void BlockEuropeanCourtyard(Form a)
+        {
+            UrbanGroundSlab(a, BPadWarm, BPadLight);
+            // Lush interior courtyard garden (hidden oasis inside the perimeter block)
+            a.Box(0f, .14f, 0f, 7.6f, .05f, 7.6f, BParkGrass);
+            a.Box(0f, .15f, 0f, 7.2f, .04f, 1.1f, BPadWarm);
+            a.Box(0f, .15f, 0f, 1.1f, .04f, 7.2f, BPadWarm);
+            UrbanTree(a, -2.0f, -2.0f, .78f); UrbanTree(a, 2.0f, -2.0f, .72f);
+            UrbanTree(a, -2.0f, 2.0f, .74f); UrbanTree(a, 2.0f, 2.0f, .80f);
+            // Continuous 6-7 storey perimeter wings with alternating zinc-gray and warm terracotta pitched roofs
+            PitchedWing(a, 0f, -5.2f, 13.6f, 3.0f, .14f, 6, 1.42f, BWallWarm, BRoofZinc, alongX: true);
+            PitchedWing(a, 0f, 5.2f, 13.6f, 3.0f, .14f, 6, 1.42f, BWallWhite, BRoofTerra, alongX: true);
+            PitchedWing(a, -5.3f, 0f, 3.0f, 7.4f, .14f, 6, 1.42f, BWallWarm, BRoofTerra, alongX: false);
+            PitchedWing(a, 5.3f, 0f, 3.0f, 7.4f, .14f, 6, 1.42f, BWallWhite, BRoofZinc, alongX: false);
+            TreeRow(a, -6.4f, -7.2f, 6.4f, -7.2f, 5, .56f);
+            TreeRow(a, -6.4f, 7.2f, 6.4f, 7.2f, 5, .56f);
+        }
+
+        // Civic University / General Hospital / Cultural Campus (formal quad + green lawn + domed hall)
+        static void BlockCivicCampus(Form a)
+        {
+            UrbanGroundSlab(a, BPadLight, BParkGrass);
+            // Formal paved cross-promenade & central academic quad plaza
+            a.Box(0f, .15f, 0f, 14.4f, .04f, 1.6f, BPadWarm);
+            a.Box(0f, .15f, 0f, 1.6f, .04f, 14.4f, BPadWarm);
+            a.Box(0f, .16f, 0f, 5.0f, .05f, 5.0f, BPadLight);
+            // Main 5-storey white civic/hospital hall on north edge + twin flanking lab/academic wings
+            SlabBuilding(a, 0f, 4.7f, 12.2f, 3.4f, .14f, 5, 1.56f, BWallWhite, BRoofLight, BGlassBright);
+            SlabBuilding(a, -4.6f, -1.2f, 3.4f, 7.4f, .14f, 4, 1.52f, BWallWarm, BRoofGray, BGlassSteel);
+            SlabBuilding(a, 4.6f, -1.2f, 3.4f, 7.4f, .14f, 4, 1.52f, BWallWhite, BRoofBlue, BGlassSteel);
+            // Campus sports court in southern forecourt + shaded promenade trees
+            a.Box(0f, .16f, -4.6f, 4.4f, .05f, 2.8f, BTrackOrange);
+            a.Box(0f, .19f, -4.6f, 3.8f, .03f, 2.2f, BPitchGreen);
+            TreeRow(a, -6.4f, -6.8f, 6.4f, -6.8f, 5, .64f);
+            UrbanTree(a, -1.8f, 1.8f, .72f); UrbanTree(a, 1.8f, 1.8f, .72f);
+        }
+
+        // Industrial, Tech & Logistics Park (Chicago Franklin Park / Mexico City 150D / Tokyo & Shanghai rail belts)
+        // Signature bright-white & steel-blue wide flat warehouse roofs + concrete truck apron!
+        static void BlockIndustrialLogistics(Form a)
+        {
+            UrbanGroundSlab(a, BPadMid, BPadDark);
+            // Wide concrete loading apron along south & central truck yard
+            a.Box(0f, .14f, -1.2f, 14.4f, .04f, 3.8f, BPadLight);
+            // Primary oversized bright-white corrugated logistics warehouse (north half)
+            a.Box(0f, .14f, 3.7f, 13.4f, 3.3f, 6.2f, BWallGray);
+            a.Box(0f, 3.44f, 3.7f, 13.6f, .18f, 6.4f, BRoofWarehouse);
+            // Skylight strips across the massive white roof (unmistakable Google Earth industrial texture)
+            for (int i = -2; i <= 2; i++)
+                a.Box(i * 2.4f, 3.62f, 3.7f, .55f, .12f, 5.4f, BGlassBright);
+            // Secondary steel-blue modern factory hall (SW quadrant)
+            a.Box(-3.3f, .14f, -4.8f, 6.8f, 2.9f, 4.2f, BWallWhite);
+            a.Box(-3.3f, 3.04f, -4.8f, 7.0f, .18f, 4.4f, BRoofBlue);
+            if (glowSink != null)
+            {
+                glowSink.Box(0f, .55f, .56f, 12.0f, .85f, .04f, 0xe8f3ff);
+                glowSink.Box(-3.3f, .55f, -2.66f, 5.8f, .80f, .04f, 0xffeec4);
+            }
+            // Office/dispatch annex (SE) + stacked shipping containers on the yard
+            SlabBuilding(a, 4.4f, -4.8f, 4.2f, 3.8f, .14f, 3, 1.45f, BWallWhite, BRoofGray, BGlassSteel);
+            if (!a.simple)
+            {
+                a.Box(-4.6f, .18f, -1.2f, 2.2f, .85f, .95f, MSignBlue);
+                a.Box(-2.1f, .18f, -1.2f, 2.2f, .85f, .95f, BTrackOrange);
+                a.Box(1.8f, .18f, -1.2f, 2.4f, .85f, .95f, BRoofBlue);
+            }
+            TreeRow(a, -6.5f, 7.2f, 6.5f, 7.2f, 4, .58f);
+        }
+
+        // Low-Rise Green-Lawn Suburban Townhouses / Detached Homes (outside Ring Expressway — Chicago/London/Tokyo suburbs)
+        static void BlockSuburbanTownhouses(Form a)
+        {
+            // Soft green lawn pad with narrow internal residential lane (NO giant stark concrete slab!)
+            a.Box(0f, 0f, 0f, 15.6f, .08f, 15.6f, BSuburbLawn);
+            a.Box(0f, .09f, 0f, 15.4f, .04f, 2.2f, BPadMid); // quiet internal neighborhood street
+            a.Box(0f, .09f, 0f, 2.0f, .04f, 15.4f, BPadMid);
+            // 8 cozy 2-3 storey pitched-roof suburban homes on lawn lots (varied roof colors like real suburbs)
+            uint[] roofs = { BRoofTerra, BRoofDark, BRoofZinc, BRoofTile, BRoofDark, BRoofTerra, BRoofTile, BRoofZinc };
+            float[,] homes = {
+                { -5.0f, -4.6f }, { -2.2f, -4.6f }, { 2.4f, -4.6f }, { 5.2f, -4.6f },
+                { -5.0f,  4.6f }, { -2.2f,  4.6f }, { 2.4f,  4.6f }, { 5.2f,  4.6f }
+            };
+            for (int i = 0; i < 8; i++)
+            {
+                float hx = homes[i, 0], hz = homes[i, 1];
+                PitchedWing(a, hx, hz, 2.15f, 2.65f, .08f, 2 + (i & 1), 1.32f,
+                    (i & 1) == 0 ? BWallWarm : BWallWhite, roofs[i], alongX: (i % 3) != 0);
+            }
+            // Lush backyard & street shade trees softening the satellite silhouette
+            float[,] trees = {
+                { -6.5f, -2.0f }, { -3.6f, -6.6f }, { 0.2f, -6.2f }, { 6.6f, -2.1f },
+                { -6.4f,  2.2f }, { -3.5f,  6.7f }, { 3.8f,  6.5f }, { 6.5f,  2.0f }
+            };
+            for (int i = 0; i < trees.GetLength(0); i++)
+                UrbanTree(a, trees[i, 0], trees[i, 1], .76f + (i % 2) * .16f, 1.75f);
+        }
+
+        // Organic Urban-Rural Transition Fringe (NO opaque concrete box — dissolves city edge smoothly into countryside!)
+        static void BlockSuburbanGreenEdge(Form a)
+        {
+            // Small partial driveway/courtyard pockets only — raw terrain shows through naturally around the edges!
+            a.Box(-3.2f, .06f, -3.2f, 5.2f, .05f, 4.6f, BPadWarm);
+            a.Box(3.4f, .06f, 2.8f, 4.8f, .05f, 4.4f, BPadLight);
+            // 3 scattered low 1-2 storey edge villas / market greenhouses
+            PitchedWing(a, -3.6f, -3.4f, 2.8f, 2.4f, .10f, 2, 1.30f, BWallWarm, BRoofTerra, alongX: true);
+            PitchedWing(a, 3.6f, 2.8f, 2.6f, 2.5f, .10f, 2, 1.30f, BWallWhite, BRoofZinc, alongX: false);
+            // Low pale agricultural greenhouse / suburban workshop shed
+            a.Box(-2.8f, .10f, 3.6f, 4.2f, 1.55f, 2.4f, BWallWhite);
+            a.Box(-2.8f, 1.65f, 3.6f, 4.4f, .14f, 2.6f, BRoofWarehouse);
+            // Generous green tree belt blending into surrounding rural grass
+            float[,] trees = {
+                { 3.8f, -3.6f }, { 5.4f, -1.8f }, { 2.0f, -5.2f }, { -5.6f, 1.2f },
+                { 0.2f, 0.4f }, { -0.8f, 5.2f }, { 5.2f, 5.6f }, { -5.8f, -5.4f }
+            };
+            for (int i = 0; i < trees.GetLength(0); i++)
+                UrbanTree(a, trees[i, 0], trees[i, 1], .85f + (i % 3) * .15f, 1.9f);
         }
     }
 }

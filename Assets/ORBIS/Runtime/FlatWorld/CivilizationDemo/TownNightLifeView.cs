@@ -68,6 +68,7 @@ namespace Orbis.Flat
         int builtLayoutRevision = -1;
         TownNightStage builtStage = (TownNightStage)255;
         string builtFamily;
+        bool builtModern;
         float patrolClock;
         Matrix4x4 lastFrame;
         FlatScrollNavigator lastChart;
@@ -111,9 +112,16 @@ namespace Orbis.Flat
                 return;
             }
 
-            if (builtLayoutRevision != town.UrbanLayoutRevision || builtStage != stage || builtFamily != site.ArchitectureFamily)
+            if (builtLayoutRevision != town.UrbanLayoutRevision || builtStage != stage ||
+                builtFamily != site.ArchitectureFamily || builtModern != town.IsModernMetropolis)
             {
+                builtModern = town.IsModernMetropolis;
                 RebuildProps(stage);
+                if (patrols.Count > 0)
+                {
+                    ClearPatrols();
+                    if (needPatrols) BuildPatrolGuards();
+                }
                 builtLayoutRevision = town.UrbanLayoutRevision;
                 builtStage = stage;
                 builtFamily = site.ArchitectureFamily;
@@ -356,6 +364,11 @@ namespace Orbis.Flat
                 {
                     var st = streets[sIdx];
                     if (st.Use == TownDistrict.CropSoil || st.Use == TownDistrict.Defence || st.Points.Length < 2) continue;
+                    float visualHw = builtModern
+                        ? st.HalfWidth * (sIdx < town.Streets.Length ? 2.00f : 2.15f)
+                        : st.HalfWidth;
+                    float lampOffset = builtModern ? visualHw * 0.78f : (st.HalfWidth + 0.48f);
+                    float buildingClear = builtModern ? 1.45f : 1.95f;
                     float segAcc = 2.0f;
                     int sideToggle = sIdx & 1;
                     for (int k = 0; k < st.Points.Length - 1 && placedPositions.Count < lampCap; k++)
@@ -371,8 +384,8 @@ namespace Orbis.Flat
                         while (d <= segLen - 1.2f && placedPositions.Count < lampCap)
                         {
                             float sideSign = (sideToggle++ & 1) == 0 ? 1f : -1f;
-                            var pt = a + dir * d + right * (sideSign * (st.HalfWidth + 0.48f));
-                            if (IsClearForProp(pt, 1.95f, placedPositions, electric ? 4.4f : 3.65f))
+                            var pt = a + dir * d + right * (sideSign * lampOffset);
+                            if (IsClearForProp(pt, buildingClear, placedPositions, electric ? 4.4f : 3.65f))
                             {
                                 placedPositions.Add(pt);
                                 // Face lamp arm inward toward street center (-sideSign * right)
@@ -417,12 +430,17 @@ namespace Orbis.Flat
                             var dir = (b - a) / segLen;
                             var right = new Vector2(dir.y, -dir.x);
 
+                            float visualHw = builtModern
+                                ? st.HalfWidth * (sIdx < town.Streets.Length ? 2.00f : 2.15f)
+                                : st.HalfWidth;
+                            float stallOffset = builtModern ? visualHw * 0.94f : (st.HalfWidth + 1.15f);
+                            float stallClear = builtModern ? 2.00f : 2.55f;
                             for (float d = 1.6f; d <= segLen - 1.6f && stallPositions.Count < stallCap; d += 3.65f)
                             {
                                 for (int side = -1; side <= 1 && stallPositions.Count < stallCap; side += 2)
                                 {
-                                    var pt = a + dir * d + right * (side * (st.HalfWidth + 1.15f));
-                                    if (!IsClearForProp(pt, 2.55f, stallPositions, 3.35f)) continue;
+                                    var pt = a + dir * d + right * (side * stallOffset);
+                                    if (!IsClearForProp(pt, stallClear, stallPositions, 3.35f)) continue;
                                     // Keep night-market stalls inside the city interior!
                                     if (pt.sqrMagnitude > 26f * 26f && town.UrbanExpansionTier == 0) continue;
                                     stallPositions.Add(pt);
@@ -510,12 +528,15 @@ namespace Orbis.Flat
         {
             if (!patrolRoot) return;
             var streets = town.ActiveCrowdStreets();
-            var routes = new List<TownStreet>();
+            var routes = new List<(TownStreet st, float visualHw)>();
             for (int i = 0; i < streets.Length; i++)
             {
                 var st = streets[i];
                 if (st.Use == TownDistrict.CropSoil || st.Use == TownDistrict.Defence || st.Points.Length < 2) continue;
-                routes.Add(st);
+                float visualHw = town.IsModernMetropolis
+                    ? st.HalfWidth * (i < town.Streets.Length ? 2.00f : 2.15f)
+                    : st.HalfWidth;
+                routes.Add((st, visualHw));
             }
             if (routes.Count == 0) return;
 
@@ -524,7 +545,7 @@ namespace Orbis.Flat
 
             for (int i = 0; i < guardCount; i++)
             {
-                var st = routes[i % routes.Count];
+                var (st, visualHw) = routes[i % routes.Count];
                 var pts = st.Points;
                 var cum = new float[pts.Length];
                 for (int k = 1; k < pts.Length; k++)
@@ -539,6 +560,7 @@ namespace Orbis.Flat
 
                 var corona = TownArchitecture.NightCoronaObject(patrolRoot, $"火把光晕_{i + 1}", torchCoronaMesh, steady: false);
                 var torchPool = TownArchitecture.NightGlowPoolObject(patrolRoot, $"火把地光_{i + 1}", 3.35f, new Color32(255, 138, 48, 168));
+                float sideSign = (i & 1) == 0 ? 1f : -1f;
 
                 patrols.Add(new PatrolGuard
                 {
@@ -550,7 +572,7 @@ namespace Orbis.Flat
                     TotalLen = total,
                     Phase = (i * 0.37f) * total,
                     Speed = 1.05f + (i % 3) * 0.08f,
-                    LaneOffset = ((i & 1) == 0 ? 0.36f : -0.36f)
+                    LaneOffset = town.IsModernMetropolis ? sideSign * visualHw * 0.85f : sideSign * 0.36f
                 });
             }
         }
@@ -651,9 +673,8 @@ namespace Orbis.Flat
             stalls.Clear();
         }
 
-        void ResetAll()
+        void ClearPatrols()
         {
-            ClearPropsOnly();
             for (int i = 0; i < patrols.Count; i++)
             {
                 if (patrols[i].Actor) UnityEngine.Object.Destroy(patrols[i].Actor.gameObject);
@@ -661,6 +682,12 @@ namespace Orbis.Flat
                 if (patrols[i].TorchPool) UnityEngine.Object.Destroy(patrols[i].TorchPool);
             }
             patrols.Clear();
+        }
+
+        void ResetAll()
+        {
+            ClearPropsOnly();
+            ClearPatrols();
             if (root)
             {
                 root.gameObject.SetActive(false);
@@ -670,6 +697,7 @@ namespace Orbis.Flat
             builtLayoutRevision = -1;
             builtStage = (TownNightStage)255;
             builtFamily = null;
+            builtModern = false;
             lastChart = null;
             ActivePatrolGuardCount = 0;
         }

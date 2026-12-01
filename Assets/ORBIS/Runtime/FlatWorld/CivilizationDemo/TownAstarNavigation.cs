@@ -45,7 +45,10 @@ namespace Orbis.Flat
             public readonly List<(PointNode node, ulong blockers)> WallNodes = new List<(PointNode, ulong)>();
             public readonly List<(PointNode a, PointNode b, uint cost, ulong blockers)> WallEdges =
                 new List<(PointNode, PointNode, uint, ulong)>();
+            public readonly List<(PointNode a, PointNode b, uint historicCost, uint modernCost, ulong blockers)> AllEdges =
+                new List<(PointNode, PointNode, uint, uint, ulong)>();
             public ulong ActiveWalls;
+            public bool ModernSidewalks;
             public District(Rect[] footprints) { Footprints = footprints; }
         }
 
@@ -148,11 +151,23 @@ namespace Orbis.Flat
                         float cost = Vector2.Distance(p, q) * Mathf.Lerp(1f, 1.85f,
                             Mathf.InverseLerp(.9f, 2.5f, streetDistance));
                         uint edgeCost = (uint)Mathf.CeilToInt(cost * 1000);
+                        float segLen = Vector2.Distance(p, q);
+                        float midRatio = town.NearestModernStreetRatio(middle);
+                        // In a modern metropolis, heavily penalize walking down the asphalt vehicle lanes (< 0.70)
+                        // and strongly prefer the paved concrete sidewalks ([0.72, 1.15]), so residents hug sidewalks
+                        // and only step across asphalt perpendicularly when crossing the street!
+                        float modernMul = midRatio < .68f ? 4.2f
+                            : midRatio <= 1.18f ? .82f
+                            : Mathf.Lerp(1.1f, 1.8f, Mathf.InverseLerp(1.18f, 2.8f, midRatio));
+                        uint modernEdgeCost = (uint)Mathf.CeilToInt(segLen * modernMul * 1000);
                         ulong edgeWalls = walls.Intersections(p, q, ulong.MaxValue);
-                        if (edgeWalls != 0) district.WallEdges.Add((node, other, edgeCost, edgeWalls));
-                        if ((edgeWalls & district.ActiveWalls) == 0) GraphNode.Connect(node, other, edgeCost);
+                        district.AllEdges.Add((node, other, edgeCost, modernEdgeCost, edgeWalls));
+                        uint activeCost = town.IsModernMetropolis ? modernEdgeCost : edgeCost;
+                        if (edgeWalls != 0) district.WallEdges.Add((node, other, activeCost, edgeWalls));
+                        if ((edgeWalls & district.ActiveWalls) == 0) GraphNode.Connect(node, other, activeCost);
                     }
                 }
+                district.ModernSidewalks = town.IsModernMetropolis;
             });
             if (owners.TryGetValue(town, out var previous)) previous.UnbindTown(town);
             districts.Add(town, district);
@@ -162,6 +177,38 @@ namespace Orbis.Flat
 
         static ulong ActiveWalls(TownSettlement town) =>
             TownFortifications.TraversalMask(town.FortificationBlockMask, town.WallBreachMask, town.FortificationWork);
+
+        internal void UpdateModernSidewalkCosts(TownSettlement town)
+        {
+            if (town == null || !districts.TryGetValue(town, out var district) || !engine || engine != AstarPath.active) return;
+            bool modernNow = town.IsModernMetropolis;
+            if (district.ModernSidewalks == modernNow) return;
+            engine.AddWorkItem(() =>
+            {
+                for (int i = 0; i < district.AllEdges.Count; i++)
+                {
+                    var e = district.AllEdges[i];
+                    if ((e.blockers & district.ActiveWalls) != 0) continue;
+                    GraphNode.Connect(e.a, e.b, modernNow ? e.modernCost : e.historicCost);
+                }
+                for (int i = 0; i < district.WallEdges.Count; i++)
+                {
+                    var w = district.WallEdges[i];
+                    // Keep WallEdges cost in sync when gates toggle
+                    for (int j = 0; j < district.AllEdges.Count; j++)
+                    {
+                        var e = district.AllEdges[j];
+                        if (e.a == w.a && e.b == w.b)
+                        {
+                            district.WallEdges[i] = (w.a, w.b, modernNow ? e.modernCost : e.historicCost, w.blockers);
+                            break;
+                        }
+                    }
+                }
+                district.ModernSidewalks = modernNow;
+            });
+            engine.FlushWorkItems();
+        }
 
         internal void UpdateFortifications(TownSettlement town)
         {

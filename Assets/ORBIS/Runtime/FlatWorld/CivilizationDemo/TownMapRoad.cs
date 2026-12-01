@@ -58,7 +58,7 @@ namespace Orbis.Flat
         }
 
         /// <summary>Engineered modern surfaces painted by the road shader.</summary>
-        internal enum SurfaceStyle { Historic = 0, CityAsphalt = 1, Expressway = 2, Railway = 3, LightRail = 4 }
+        internal enum SurfaceStyle { Historic = 0, CityAsphalt = 1, Expressway = 2, Railway = 3, LightRail = 4, UrbanCollector = 5 }
         static readonly int StyleId = Shader.PropertyToID("_RoadStyle");
         internal SurfaceStyle Style { get; private set; }
 
@@ -78,6 +78,7 @@ namespace Orbis.Flat
                 SurfaceStyle.Expressway => "高速公路",
                 SurfaceStyle.Railway => "复线铁路",
                 SurfaceStyle.LightRail => "城市轻轨",
+                SurfaceStyle.UrbanCollector => "城市次干道",
                 _ => "城际驿道"
             };
         }

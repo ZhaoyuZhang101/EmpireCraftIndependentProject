@@ -17,7 +17,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
         [HideInInspector] _SkyTex("Geographic cloud column", 2D) = "black" {}
         [HideInInspector] _RoadShape("Length and half widths in tiles", Vector) = (1,.019,.019,.019)
         [HideInInspector] _TownDistrict("Parcel surface", Float) = 0
-        [HideInInspector] _RoadStyle("Engineered surface: 0 historic, 1 asphalt, 2 expressway, 3 railway, 4 light rail", Float) = 0
+        [HideInInspector] _RoadStyle("Engineered surface: 0 historic, 1 asphalt, 2 expressway, 3 railway, 4 light rail, 5 urban collector", Float) = 0
     }
     SubShader
     {
@@ -134,51 +134,63 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                     base = lerp(base,half3(.43,.42,.28),gap);
                     alpha = (1-smoothstep(.88,1+pixel,abs(x)))*(1-smoothstep(1.66,1.81+foot,abs(across)));
                 }
-                // ---- Engineered modern surfaces (asphalt boulevards, expressways, railways, light rail) ----
+                // ---- Engineered modern surfaces (Google-Earth-accurate 4-tier hierarchy + wide sidewalks & crosswalks) ----
                 half opaqueRoad = 0;
                 if (_RoadStyle > .5)
                 {
                     float ax = abs(x);
                     float aa = max(pixel * 1.4, .01);
-                    float endFade = smoothstep(0, .30, endDistance);
+                    float endFade = smoothstep(0, .28, endDistance);
                     float along2 = ground.y; // along-track distance in half widths
                     float tar = Noise(ground * 9.0) - .5;
+                    // Real Google Earth satellite optics: painted lane stripes & crosswalks resolve only at street zoom
+                    // (< ~1 km), while regional/satellite zoom reads through corridor width, asphalt tone & pale sidewalks.
+                    float laneDetail = 1 - smoothstep(.045, .18, pixel);
                     if (_RoadStyle < 1.5)
                     {
-                        // City boulevard: Google-Earth weathered asphalt gray + granite kerbs + paved sidewalks + crisp lane markings
-                        half3 asphalt = half3(.34,.35,.37) * (1 + .09 * tar * detail);
-                        half3 pave = half3(.69,.68,.65);
-                        float2 tile = float2(ax * 6.0, along2 * 3.0);
+                        // Primary Urban Boulevard (主干道): weathered charcoal asphalt + wide pale concrete sidewalks (|x| >= 0.72) + zebra crosswalks
+                        half3 asphalt = half3(.35,.36,.38) * (1 + .08 * tar * detail);
+                        half3 pave = half3(.72,.71,.68) * (.96 + .06 * Noise(ground * 4.5));
+                        float2 tile = float2(ax * 6.5, along2 * 3.2);
                         float2 tj = abs(frac(tile) - .5) / max(fwidth(tile), .02);
-                        pave *= 1 - .14 * (1 - smoothstep(0, 1.2, min(tj.x, tj.y))) * detail;
-                        float sidewalk = smoothstep(.78 - aa, .78 + aa, ax);
+                        pave *= 1 - .13 * (1 - smoothstep(0, 1.2, min(tj.x, tj.y))) * detail;
+                        float sidewalk = smoothstep(.72 - aa, .72 + aa, ax);
+                        // Subtle gutter shadow right inside the raised kerb so the pedestrian sidewalk reads elevated
+                        float gutter = (1 - smoothstep(.0, .030 + aa, abs(ax - .702))) * (1 - sidewalk);
+                        asphalt *= 1 - .18 * gutter * detail;
                         base = lerp(asphalt, pave, sidewalk);
-                        float kerb = 1 - smoothstep(.0, aa * 1.4 + .010, abs(ax - .785));
-                        base = lerp(base, half3(.82,.81,.78), kerb * detail);
-                        // Subtle double yellow centre line
-                        float centre = 1 - smoothstep(.009, .009 + aa, abs(ax - .028));
-                        base = lerp(base, half3(.88,.73,.26), centre * detail);
+                        float kerb = 1 - smoothstep(.0, aa * 1.3 + .011, abs(ax - .724));
+                        base = lerp(base, half3(.83,.82,.79), kerb * max(detail, .35));
+                        // Crisp white zebra crosswalks near street ends / intersections (street zoom)
+                        float crossZone = smoothstep(.36, .48, endDistance) * (1 - smoothstep(1.22, 1.38, endDistance));
+                        float zebraBar = step(frac(ax * 6.2 + .24), .50) * (1 - smoothstep(.66 - aa, .68 + aa, ax));
+                        float zebra = crossZone * zebraBar * laneDetail;
+                        float clearMark = smoothstep(1.36, 1.58, endDistance);
+                        // Muted double yellow centre line (fades smoothly at satellite altitude)
+                        float centre = (1 - smoothstep(.008, .008 + aa, abs(ax - .024))) * clearMark;
+                        base = lerp(base, half3(.82,.68,.28), centre * laneDetail * .90);
                         // Crisp dashed white lane dividers
-                        float dash = step(frac(along2 * .24), .46);
-                        float laneLine = (1 - smoothstep(.009, .009 + aa, abs(ax - .41))) * dash;
-                        base = lerp(base, half3(.88,.88,.86), laneLine * detail);
-                        alpha = (1 - smoothstep(.975 - aa, .975 + aa, ax)) * endFade;
+                        float dash = step(frac(along2 * .24), .44);
+                        float laneLine = (1 - smoothstep(.008, .008 + aa, abs(ax - .37))) * dash * clearMark;
+                        base = lerp(base, half3(.86,.86,.84), laneLine * laneDetail * .85);
+                        base = lerp(base, half3(.91,.91,.89), zebra * .90);
+                        alpha = (1 - smoothstep(.982 - aa, .982 + aa, ax)) * endFade;
                     }
                     else if (_RoadStyle < 2.5)
                     {
-                        // Expressway: weathered dark-slate asphalt, crisp white shoulders & dashed lanes, concrete median barrier
-                        half3 asphalt = half3(.28,.29,.31) * (1 + .08 * tar * detail);
-                        half3 verge = half3(.44,.48,.42) * (.94 + .12 * Noise(ground * 3.1));
-                        base = lerp(asphalt, verge, smoothstep(.91 - aa, .91 + aa, ax));
-                        float shoulder = 1 - smoothstep(.009, .009 + aa, abs(ax - .86));
-                        base = lerp(base, half3(.90,.90,.88), shoulder * detail);
-                        float dash = step(frac(along2 * .18), .42);
-                        float lanes = max(1 - smoothstep(.009, .009 + aa, abs(ax - .33)), 1 - smoothstep(.009, .009 + aa, abs(ax - .59))) * dash;
-                        base = lerp(base, half3(.88,.88,.86), lanes * detail);
-                        float median = 1 - smoothstep(.050 - aa, .050 + aa, ax);
-                        base = lerp(base, half3(.64,.65,.63), median);
-                        float medianEdge = 1 - smoothstep(.007, .007 + aa, abs(ax - .065));
-                        base = lerp(base, half3(.88,.75,.24), medianEdge * detail);
+                        // Urban Ring & Intercity Expressway (高速路): weathered dark-slate asphalt + concrete jersey median
+                        half3 asphalt = half3(.29,.30,.32) * (1 + .07 * tar * detail);
+                        half3 shoulderPad = half3(.58,.58,.55);
+                        base = lerp(asphalt, shoulderPad, smoothstep(.89 - aa, .89 + aa, ax));
+                        float shoulder = 1 - smoothstep(.008, .008 + aa, abs(ax - .855));
+                        base = lerp(base, half3(.86,.86,.84), shoulder * laneDetail * .85);
+                        float dash = step(frac(along2 * .18), .40);
+                        float lanes = max(1 - smoothstep(.008, .008 + aa, abs(ax - .32)), 1 - smoothstep(.008, .008 + aa, abs(ax - .58))) * dash;
+                        base = lerp(base, half3(.85,.85,.83), lanes * laneDetail * .85);
+                        float median = 1 - smoothstep(.054 - aa, .054 + aa, ax);
+                        base = lerp(base, half3(.64,.63,.60), median);
+                        float medianEdge = 1 - smoothstep(.007, .007 + aa, abs(ax - .068));
+                        base = lerp(base, half3(.82,.69,.27), medianEdge * laneDetail * .85);
                         alpha = (1 - smoothstep(.985 - aa, .985 + aa, ax)) * endFade;
                     }
                     else if (_RoadStyle < 3.5)
@@ -197,20 +209,41 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                         base = lerp(base, half3(.40,.47,.32), edge);
                         alpha = (1 - smoothstep(.99 - aa, .99 + aa, ax)) * endFade;
                     }
-                    else
+                    else if (_RoadStyle < 4.5)
                     {
-                        // Light-rail / tram: green grass trackbed in a concrete slab with embedded rails
-                        half3 slab = half3(.62,.62,.60) * (.94 + .1 * tar);
-                        half3 grass = half3(.36,.53,.30) * (.86 + .26 * Noise(ground * 7.0));
+                        // Light-rail / tramway: green turf trackbed inside clean concrete curbs with embedded steel rails
+                        half3 slab = half3(.63,.63,.61) * (.94 + .1 * tar);
+                        half3 grass = half3(.35,.50,.31) * (.88 + .22 * Noise(ground * 7.0));
                         base = lerp(grass, slab, smoothstep(.68 - aa, .68 + aa, ax));
                         float sleeper = step(frac(along2 * 1.6), .30) * (1 - smoothstep(.55 - aa, .55 + aa, ax));
-                        base = lerp(base, half3(.55,.55,.53), sleeper * detail * .7);
+                        base = lerp(base, half3(.56,.56,.54), sleeper * detail * .7);
                         float railCore = 1 - smoothstep(.026, .026 + aa, abs(ax - .32));
                         base = lerp(base, half3(.30,.27,.25), (1 - smoothstep(.05, .05 + aa, abs(ax - .32))) * .8);
-                        base = lerp(base, half3(.82,.84,.88), railCore);
+                        base = lerp(base, half3(.80,.82,.86), railCore);
                         float kerb = 1 - smoothstep(.012, .012 + aa, abs(ax - .70));
-                        base = lerp(base, half3(.92,.86,.30), kerb * detail);
+                        base = lerp(base, half3(.76,.76,.74), kerb * detail);
                         alpha = (1 - smoothstep(.96 - aa, .96 + aa, ax)) * endFade;
+                    }
+                    else
+                    {
+                        // Secondary Urban Collector & Suburban Street (次干道 / 社区支路): calm mid-gray asphalt + pale concrete sidewalks (|x| >= 0.70), NO yellow stripes
+                        half3 asphalt = half3(.41,.42,.44) * (1 + .07 * tar * detail);
+                        half3 pave = half3(.71,.70,.67) * (.96 + .06 * Noise(ground * 5.0));
+                        float2 tile = float2(ax * 6.0, along2 * 3.0);
+                        float2 tj = abs(frac(tile) - .5) / max(fwidth(tile), .02);
+                        pave *= 1 - .11 * (1 - smoothstep(0, 1.2, min(tj.x, tj.y))) * detail;
+                        float sidewalk = smoothstep(.70 - aa, .70 + aa, ax);
+                        base = lerp(asphalt, pave, sidewalk);
+                        float kerb = 1 - smoothstep(.0, aa * 1.3 + .011, abs(ax - .704));
+                        base = lerp(base, half3(.81,.80,.77), kerb * max(detail, .30));
+                        float crossZone = smoothstep(.32, .44, endDistance) * (1 - smoothstep(1.06, 1.22, endDistance));
+                        float zebraBar = step(frac(ax * 6.0 + .22), .48) * (1 - smoothstep(.64 - aa, .66 + aa, ax));
+                        float clearMark = smoothstep(1.22, 1.44, endDistance);
+                        float dash = step(frac(along2 * .26), .40);
+                        float centreDash = (1 - smoothstep(.009, .009 + aa, ax)) * dash * clearMark;
+                        base = lerp(base, half3(.82,.82,.80), centreDash * laneDetail * .68);
+                        base = lerp(base, half3(.89,.89,.87), crossZone * zebraBar * laneDetail * .85);
+                        alpha = (1 - smoothstep(.980 - aa, .980 + aa, ax)) * endFade;
                     }
                     opaqueRoad = 1;
                 }

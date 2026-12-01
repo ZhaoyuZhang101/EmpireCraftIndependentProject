@@ -34,6 +34,10 @@ namespace Orbis.Flat
         internal readonly TownProfession Profession;
         // Children dash between doorsteps: the accelerated walk cycle plus a forward lean reads as running.
         internal bool Running => Motion == TownStreetMotion.Walk && stride > 1.5f;
+        internal float NormalizedLateralRatio => Route != null && Route.VisualHalfWidth > 1e-4f
+            ? Mathf.Abs(lane) / Route.VisualHalfWidth : 0f;
+        internal bool IsOnModernSidewalk => Route != null && Route.ModernSidewalk
+            && NormalizedLateralRatio >= .73f && NormalizedLateralRatio <= .98f;
 
         internal string Trade => duty switch
         {
@@ -108,7 +112,22 @@ namespace Orbis.Flat
             end = inset + usable * (.52f + .46f * Fraction(schedule + 12));
             pairedSide = (slot & 1) == 0 ? 1 : -1;
             if (meeting) stride = .95f;
-            lane = route.Width * (meeting ? pairedSide * .58f : (Fraction(seed + 6) * 2 - 1) * .65f);
+            if (route.ModernSidewalk)
+            {
+                // Modern metropolis streets have raised concrete sidewalks on both sides (|x| in [0.72, 0.985] of VisualHalfWidth).
+                // Pedestrians walk strictly inside the paved sidewalk band [0.77, 0.93] — NEVER down the asphalt vehicle lanes!
+                float sidewalkSign = meeting
+                    ? (((slot / 12) & 1) == 0 ? 1f : -1f)
+                    : (Fraction(seed + 6) < .5f ? 1f : -1f);
+                float ratio = meeting
+                    ? (pairedSide > 0 ? .80f : .90f)
+                    : Mathf.Lerp(.77f, .93f, Fraction(seed + 13));
+                lane = sidewalkSign * route.VisualHalfWidth * ratio;
+            }
+            else
+            {
+                lane = route.Width * (meeting ? pairedSide * .58f : (Fraction(seed + 6) * 2 - 1) * .65f);
+            }
             stop = duty switch
             {
                 TownStreetDuty.Neighbour => 6.2f, TownStreetDuty.Market => 8f + 4f * Fraction(seed + 9),
@@ -155,7 +174,10 @@ namespace Orbis.Flat
             if (returning) facing = -facing;
             else if (!outward && !returning)
             {
-                float side = duty == TownStreetDuty.Neighbour ? -pairedSide : lane >= 0 ? 1 : -1;
+                float laneSign = lane >= 0 ? 1f : -1f;
+                float side = duty == TownStreetDuty.Neighbour
+                    ? (Route.ModernSidewalk ? pairedSide * laneSign : -pairedSide)
+                    : laneSign;
                 facing = new Vector2(facing.y, -facing.x) * side;
             }
             return placed;
