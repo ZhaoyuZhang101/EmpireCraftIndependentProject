@@ -79,7 +79,7 @@ namespace Orbis.Flat
             // 1. Hover-Only Compact Health Bar Tooltip (鼠标悬停兵模显示精绘血条 Tooltip)
             hoverTipBox = new VisualElement { name = "rtsHoverHealthTooltip", pickingMode = PickingMode.Ignore };
             hoverTipBox.style.position = Position.Absolute;
-            hoverTipBox.style.width = 224;
+            hoverTipBox.style.width = 252;
             hoverTipBox.style.flexDirection = FlexDirection.Row;
             hoverTipBox.style.backgroundImage = new StyleBackground(BattleArtAtlas.LacquerPanelBg);
             SetBorder(hoverTipBox, 1.5f, new Color32(218, 178, 86, 255));
@@ -172,8 +172,8 @@ namespace Orbis.Flat
             battleBanner.style.position = Position.Absolute;
             battleBanner.style.top = 64;
             battleBanner.style.left = Length.Percent(50);
-            battleBanner.style.marginLeft = -260;
-            battleBanner.style.width = 520;
+            battleBanner.style.marginLeft = -290;
+            battleBanner.style.width = 580;
             battleBanner.style.backgroundImage = new StyleBackground(BattleArtAtlas.LacquerPanelBg);
             SetBorder(battleBanner, 2, new Color32(166, 126, 62, 255));
             battleBanner.style.borderTopColor = (Color)new Color32(236, 198, 102, 255);
@@ -266,7 +266,8 @@ namespace Orbis.Flat
 
             battleTicker = new Label("");
             battleTicker.style.fontSize = 10;
-            battleTicker.style.color = (Color)new Color32(222, 202, 170, 255);
+            battleTicker.style.color = (Color)new Color32(228, 208, 174, 255);
+            battleTicker.style.whiteSpace = WhiteSpace.Normal;
             battleBanner.Add(battleTicker);
             Visible(battleBanner, false);
             Root.Add(battleBanner);
@@ -542,10 +543,10 @@ namespace Orbis.Flat
             EnsureBattleHud();
             if (Root.panel == null) return;
             var pos = Local(screen);
-            const float width = 224f, height = 50f;
+            const float width = 252f, height = 52f;
             bool bannerActive = battleBanner != null && battleBanner.style.display == DisplayStyle.Flex;
             float roughLeft = Mathf.Clamp(pos.x - width * 0.5f, 12f, Mathf.Max(12f, Root.layout.width - width - 12f));
-            float bannerMinTop = bannerActive && roughLeft + width > Root.layout.width * 0.5f - 275f && roughLeft < Root.layout.width * 0.5f + 275f ? 178f : 68f;
+            float bannerMinTop = bannerActive && roughLeft + width > Root.layout.width * 0.5f - 305f && roughLeft < Root.layout.width * 0.5f + 305f ? 192f : 68f;
             float top = Mathf.Clamp(pos.y - height - 10f, bannerMinTop, Mathf.Max(bannerMinTop, Root.layout.height - height - 170f));
             // Keep hover tooltip completely clear of the left-edge layer/legend sidebar!
             float minLeft = top < 455f ? 102f : (top < 668f ? 332f : 12f);
@@ -796,7 +797,7 @@ namespace Orbis.Flat
             battleBarA.style.unityBackgroundImageTintColor = RgbColor(battle.Sim.AttackerRgb);
             battleBarB.style.width = Length.Percent(100f - aPct);
             battleBarB.style.unityBackgroundImageTintColor = RgbColor(battle.Sim.DefenderRgb);
-            battleTicker.text = $"用时 {battle.Sim.Elapsed:0.0}s · 箭雨 {battle.Sim.TotalArrowVolleys} 轮 · 炮击 {battle.Sim.TotalCannonSalvos} 发 · 悬停兵阵看血条，点选部队打开控制台";
+            battleTicker.text = $"{battle.Sim.LastTacticalEvent}\n用时 {battle.Sim.Elapsed:0.0}s · 冲锋 {battle.Sim.TotalCharges} · 侧背 {battle.Sim.TotalFlankHits} · 逃兵 {battle.Sim.TotalDeserters}人 · 溃营 {battle.Sim.TotalRouts} · 箭雨 {battle.Sim.TotalArrowVolleys} · 炮击 {battle.Sim.TotalCannonSalvos}";
             Visible(battleBanner, true);
 
             // ONLY show Bottom-Center RTS Console when a unit is explicitly SELECTED!
@@ -896,7 +897,9 @@ namespace Orbis.Flat
         {
             if (u == null) { Visible(rtsConsole, false); return; }
 
-            bool inCombat = u.Action is RtsUnitAction.Melee or RtsUnitAction.Charging or RtsUnitAction.Firing or RtsUnitAction.SortieEngage or RtsUnitAction.SortieCharge;
+            bool inCombat = u.Action is RtsUnitAction.Melee or RtsUnitAction.Charging or RtsUnitAction.Flanking
+                or RtsUnitAction.Pursuing or RtsUnitAction.Firing or RtsUnitAction.Disrupted
+                or RtsUnitAction.Bracing or RtsUnitAction.SortieEngage or RtsUnitAction.SortieCharge;
             portraitStage?.SyncAndRender(u.Arm, u.TeamRgb, inCombat, dt, u.CultureFamily);
 
             Color teamCol = RgbColor(u.TeamRgb);
@@ -910,14 +913,30 @@ namespace Orbis.Flat
             rtsPortraitArmTag.text = $"{RtsUnit.ArmLabel(u.Arm)} · {u.RealmName}";
 
             rtsName.text = u.Name;
-            rtsFormationBadge.text = $"阵型：{formationDisplay}";
+            if (orderMode == 0)
+            {
+                rtsFormationBadge.text = $"阵型：{formationDisplay}";
+                SetBorder(rtsFormationBadge, 1, new Color32(158, 122, 66, 255));
+            }
+            else
+            {
+                string disTag = u.Action == RtsUnitAction.Routing ? " · 溃散!"
+                    : (u.IsDisrupted ? " · 冲乱!" : "");
+                rtsFormationBadge.text = $"{RtsUnit.FormationLabel(u.Formation)} · 齐整{(int)u.Cohesion}%{disTag}";
+                Color32 badgeBorder = (u.Action == RtsUnitAction.Routing || u.IsDisrupted)
+                    ? new Color32(226, 86, 66, 255)
+                    : u.Action == RtsUnitAction.Bracing
+                        ? new Color32(94, 174, 212, 255)
+                        : new Color32(158, 122, 66, 255);
+                SetBorder(rtsFormationBadge, 1, badgeBorder);
+            }
 
             rtsHpFill.style.width = Length.Percent(u.HpRatio * 100f);
             rtsHpFill.style.unityBackgroundImageTintColor = HpBarColor(u.HpRatio);
             rtsHpText.text = $"{(int)u.Hp}/{(int)u.MaxHp} ({u.SoldiersAlive}人)";
 
             rtsMorFill.style.width = Length.Percent(u.MoraleRatio * 100f);
-            rtsMorFill.style.unityBackgroundImageTintColor = u.Action == RtsUnitAction.Routing
+            rtsMorFill.style.unityBackgroundImageTintColor = (u.Action == RtsUnitAction.Routing || u.IsWavering)
                 ? (Color)new Color32(232, 76, 62, 255) : (Color)new Color32(92, 168, 238, 255);
             rtsMorText.text = $"{(int)u.Morale}/{(int)u.MaxMorale}";
 
@@ -934,17 +953,29 @@ namespace Orbis.Flat
 
             string stateText = !string.IsNullOrEmpty(statusOverride) ? statusOverride : RtsUnit.ActionLabel(u.Action, u.ReloadProgress);
             rtsStatePill.text = stateText;
-            rtsStatePill.style.unityBackgroundImageTintColor = u.Action == RtsUnitAction.Routing
+            rtsStatePill.style.unityBackgroundImageTintColor = (u.Action is RtsUnitAction.Routing or RtsUnitAction.Disrupted)
                 ? (Color)new Color32(178, 46, 38, 255)
-                : inCombat
-                    ? (Color)new Color32(166, 62, 42, 255)
-                    : u.Action == RtsUnitAction.Reloading
-                        ? (Color)new Color32(146, 108, 38, 255)
-                        : (Color)new Color32(52, 102, 70, 255);
+                : (u.Action is RtsUnitAction.Bracing or RtsUnitAction.Skirmishing)
+                    ? (Color)new Color32(44, 102, 128, 255)
+                    : inCombat
+                        ? (Color)new Color32(166, 62, 42, 255)
+                        : (u.Action is RtsUnitAction.Reloading or RtsUnitAction.Aiming)
+                            ? (Color)new Color32(146, 108, 38, 255)
+                            : (Color)new Color32(52, 102, 70, 255);
 
-            string sideDesc = orderMode == 0
-                ? $"常人比例方阵 · 随兵力自动略缩"
-                : (u.Side == 0 ? "阵营：进攻方 · 实时RTS演算" : "阵营：守方 · 实时RTS演算");
+            string sideDesc;
+            if (orderMode == 0)
+            {
+                sideDesc = "常人比例方阵 · 随兵力自动略缩";
+            }
+            else
+            {
+                string sideLbl = u.Side == 0 ? "进攻方" : "守方";
+                string desertionNote = u.DesertersLost > 0
+                    ? $" · 已生逃兵 {u.DesertersLost}人"
+                    : (u.IsDisrupted ? " · 阵脚动摇易逃兵" : " · 军纪严整");
+                sideDesc = $"{sideLbl} · {formationDisplay}{desertionNote}";
+            }
             rtsStatusDetail.text = sideDesc;
 
             if (lastConsoleOrderMode != orderMode)

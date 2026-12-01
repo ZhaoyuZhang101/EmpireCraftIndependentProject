@@ -92,9 +92,10 @@ namespace Orbis.Flat
         {
             if (properties == null) return;
             ClearWallPose();
-            // walking01 in (1, 2] requests a run: the walk cycle accelerates and the body leans into the stride.
+            // walking01 in (1, 2] requests a run: civilians get the shader forward-lean + accelerated stride,
+            // while military units & battlefield deserters keep their armor look intact with accelerated stride!
             bool run = walking01 > 1.05f && GuardRole == TownGuardRole.Civilian;
-            float speed = run ? 1f + Mathf.Clamp01(walking01 - 1f) : Mathf.Clamp01(walking01);
+            float speed = walking01 > 1.05f ? 1f + Mathf.Clamp01(walking01 - 1f) : Mathf.Clamp01(walking01);
             if (run != running) { running = run; ApplyLifeLook(); }
             requestedWork = working;
             Motion next = speed > .04f ? Motion.Walk : working && GuardRole == TownGuardRole.Civilian ? Motion.Work : Motion.Idle;
