@@ -406,11 +406,26 @@ namespace Orbis.Flat
 
         bool ClearOfRailAndHighwaySpine(Vector2 center, float halfW, float halfH, float r3N)
         {
-            // Keep ONLY the narrow southward rail + station + expressway slot clear
-            // (expressway centreline is x = 0 hw=4.2m; double-track railway & station sit East at x in [+7, +20]):
-            // leaving x < -4.5m completely open closes the west-side notch right beside the expressway!
-            if (center.y - halfH < -r3N + 2f && center.x + halfW > -4.6f && center.x - halfW < 20.5f)
+            // Keep ONLY the actual railway + Shanghai-style station precinct column clear (x in [-18.5, -2.0] south of r3N,
+            // i.e. west of the x=0 expressway where the double-track railway at x=-10.3m & grand station hub sit!).
+            // Column [0, +23] on the EAST side of the expressway stays 100% ACTIVE (padded cleanly at xMin >= +5.15m)
+            // so urban blocks & station-east plazas hug BOTH sides symmetrically with zero empty green ditch!
+            if (center.y - halfH < -r3N + 2f && center.x + halfW > -18.5f && center.x - halfW < -2.0f)
                 return false;
+            // Leave a clean ramp slot on the east side where an outgoing village branch expressway splits east off x = 0
+            if (center.y < -r3N - 20f && center.x > 0f && center.x < 26f)
+            {
+                var villages = town.NeighborVillagesMetres;
+                if (villages != null)
+                {
+                    for (int i = 0; i < villages.Length; i++)
+                    {
+                        var v = villages[i].Offset;
+                        if (v.x > 30f && v.y < -r3N && Mathf.Abs(center.y - v.y) < 12.5f)
+                            return false;
+                    }
+                }
+            }
             return true;
         }
 
@@ -785,6 +800,22 @@ namespace Orbis.Flat
                     : (byte)1;
             }
 
+            // Stitch the Shanghai-style Station North Forecourt Boulevard (z = -r3N across x in [-23, 0]) and
+            // Station West Access Avenue (x = -23 along z in [-r3N-46, -r3N]) cleanly into the orthogonal grid!
+            int stCol = innerX0 + 1;   // xs[stCol] = -ringE*0.5 (-23m), xs[stCol+1] = 0
+            int stRow = innerZ0 - 3;   // zs[stRow] = -r3N (-100m)
+            if (maturity >= 2 && stRow >= 2 && stCol >= 0 && stCol < nx)
+            {
+                if (IsDry(new Vector2((xs[stCol] + xs[stCol + 1]) * .5f, zs[stRow])))
+                    hEdge[stCol, stRow] = 2;
+                for (int r = 1; r <= 2; r++)
+                {
+                    int iz = stRow - r;
+                    if (iz >= 0 && IsDry(new Vector2(xs[stCol], (zs[iz] + zs[iz + 1]) * .5f)))
+                        vEdge[stCol, iz] = Math.Max(vEdge[stCol, iz], (byte)2);
+                }
+            }
+
             static float EdgeHalfWidth(byte kind) => kind switch
             {
                 4 => 4.35f, // 6-lane Smooth Ring Expressway Beltway (8.7m wide)
@@ -1019,6 +1050,8 @@ namespace Orbis.Flat
                 float padR = EdgeHalfWidth(vEdge[ix + 1, iz]) * .98f;
                 float padB = EdgeHalfWidth(hEdge[ix, iz]) * .98f;
                 float padT = EdgeHalfWidth(hEdge[ix, iz + 1]) * .98f;
+                // Keep blocks immediately EAST of the southward intercity expressway (x = 0, hw = 4.2m) flush behind its curb!
+                if (Mathf.Abs(xs[ix]) < .1f && zs[iz] < -r3N + 2f) padL = Mathf.Max(padL, 5.15f);
                 // Keep outer open-sided plots identical in footprint to street-bounded plots (no oversized corner plots!)
                 if (padL < 1.2f) padL = 1.6f;
                 if (padR < 1.2f) padR = 1.6f;
@@ -1141,11 +1174,21 @@ namespace Orbis.Flat
                 TownArchitecture.ModernBlockKind kind;
                 float hScale = c.zone == 2 ? (.84f + Rand() * .14f) : (.78f + Rand() * .14f);
                 float roll = Rand();
+                bool isStationEastPlaza = Mathf.Abs(xs[c.ix]) < .1f && c.center.y < -r3N + 2f && c.center.y > -r3N - 50f;
                 if (c.zone == 4)
                 {
                     // Soft scattered exurban green cottages dissolving seamlessly into the countryside
                     kind = TownArchitecture.ModernBlockKind.SuburbanGreenEdge;
                     subFringeBlocks++;
+                }
+                else if (isStationEastPlaza)
+                {
+                    // Shanghai-style bustling station-district commercial plaza & transit park facing the rail hub across the avenue!
+                    kind = c.center.y > -r3N - 26f
+                        ? TownArchitecture.ModernBlockKind.CommercialMall
+                        : TownArchitecture.ModernBlockKind.CityPark;
+                    if (kind == TownArchitecture.ModernBlockKind.CityPark) civicParkBlocks++;
+                    else subFringeBlocks++;
                 }
                 else if (nearVillageFusion)
                 {

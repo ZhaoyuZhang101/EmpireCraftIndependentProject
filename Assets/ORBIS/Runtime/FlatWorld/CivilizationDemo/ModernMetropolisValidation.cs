@@ -378,6 +378,17 @@ namespace Orbis.Flat
                         }
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "06_regional_railway_expressway.png"));
                         lines.Add("RAIL " + roads?.DescribeRail(railLink));
+                        // Close-up of the Shanghai-style Grand Railway Station Hub, Forecourt Plaza & Expressway Seamless Junction!
+                        nav.FocusTownView(targetSite.Offset(new Vector2(-4f, -124f)), 480f, app.CalendarDay);
+                        stage = 42; waitFrames = 14;
+                        break;
+                    }
+
+                    case 42:
+                    {
+                        if (--waitFrames > 0) return;
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "13_shanghai_style_station_hub.png"));
+                        var roads = townDemo.Roads;
                         if (roads != null && roads.TryGetTrainLocation(out var trainLoc))
                             nav.FocusTownView(trainLoc, 460f, app.CalendarDay);
                         stage = 45; waitFrames = 14;

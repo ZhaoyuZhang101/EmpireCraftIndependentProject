@@ -26,7 +26,7 @@ namespace Orbis.Flat
 
         static readonly Dictionary<(int, int, bool), Mesh> modernBuildings = new Dictionary<(int, int, bool), Mesh>();
         static readonly Mesh[] modernVehicles = new Mesh[9];
-        static Mesh trainStationMesh;
+        static Mesh trainStationMeshRight, trainStationMeshLeft;
 
         /// <summary>Kinds that keep their historic form as protected heritage landmarks inside a modern city.</summary>
         internal static bool IsHeritageKind(TownBuildingKind kind) =>
@@ -649,58 +649,190 @@ namespace Orbis.Flat
             Instance(parent, "Vehicle " + kind, ModernVehicleMesh(kind));
 
         /// <summary>
-        /// Modern intercity railway station (platform edge faces -Z at z = -1.25m, tracks run parallel to X).
-        /// Features a raised concrete platform with yellow safety line, cantilevered glass-and-steel canopy,
-        /// glazed passenger concourse hall, skylight ridge and station signboard.
+        /// Shanghai-Station-inspired Grand Terminus Railway Hub (1 unit = 1 real metre):
+        ///   - Origin sits on the rail terminus head; +Z faces the city (Forecourt Plaza reaching +23.8m right onto the urban boulevard),
+        ///     -Z points down the outgoing intercity double-track mainline.
+        ///   - Includes a 4-track crushed-ballast rail yard with buffer stops & catenary gantries, 3 long covered passenger platforms,
+        ///     an iconic Shanghai-style Elevated Cross-Track Waiting Hall (跨线高架候车厅), Grand Glazed Headhouse with roof marquee,
+        ///     and a full Station Forecourt Plaza (站前广场) with central landscaped green island, asphalt taxi/bus drop-off loop,
+        ///     metro/bus transfer shelters & waiting vehicles.
         /// </summary>
-        internal static Mesh TrainStationMesh()
+        internal static Mesh TrainStationMesh(bool expresswayOnRight = true)
         {
-            if (trainStationMesh) return trainStationMesh;
+            ref Mesh slot = ref (expresswayOnRight ? ref trainStationMeshRight : ref trainStationMeshLeft);
+            if (slot) return slot;
             var a = new Form(false);
-            const float platW = 5.60f, platD = 1.40f;
-            // Raised concrete platform (front edge at z = -1.25m) + bright yellow safety strip along track side
-            a.Box(0f, 0f, -.55f, platW, .32f, platD, MConcrete);
-            a.Box(0f, .32f, -1.16f, platW, .03f, .16f, MSignYellow);
-            a.Box(0f, .32f, -.55f, platW * .96f, .02f, platD * .74f, MTile);
-            // Cantilevered steel-and-glass canopy sheltering passengers along the track
-            for (int i = -2; i <= 2; i++)
+            float outDir = expresswayOnRight ? -1f : 1f; // Away from the parallel expressway (+5.8m max toward expressway!)
+            const uint MBallast = 0x5d5a55, MGranite = 0xd6d2c7, MGraniteDark = 0xb8b3a6, MPlazaRoad = 0x3b3d40;
+            const uint MTreeDark = 0x2f6031, MTreeMid = 0x427a3f, MWater = 0x4c94b8;
+
+            // 1) Multi-track crushed-ballast rail yard apron (z in [-23.0, +1.8], x in [-5.6, +5.6]) + retaining walls
+            a.Box(0f, .02f, -10.6f, 11.2f, .08f, 24.8f, MBallast);
+            a.Box(-5.72f, .02f, -10.6f, .28f, .52f, 24.8f, MConcrete);
+            a.Box(5.72f, .02f, -10.6f, .28f, .52f, 24.8f, MConcrete);
+
+            // 4 parallel steel tracks (inner two match the incoming double-track mainline cleanly) + sleepers + buffer stops
+            float[] trackXs = { -3.55f, -1.28f, 1.28f, 3.55f };
+            for (int ti = 0; ti < trackXs.Length; ti++)
             {
-                float x = i * (platW * .20f);
-                a.Box(x, .32f, -.20f, .12f, 1.38f, .12f, MDarkMetal);
-                a.Box(x, 1.66f, -.66f, .10f, .08f, 1.12f, MSteel);
+                float tx = trackXs[ti];
+                bool outerTrack = ti == 0 || ti == 3;
+                float zBack = outerTrack ? -18.5f : -22.6f;
+                float len = 1.4f - zBack;
+                float zMid = (1.4f + zBack) * .5f;
+                // Rails & dark tie bed
+                a.Box(tx, .10f, zMid, .92f, .04f, len, 0x464440);
+                a.Box(tx - .34f, .14f, zMid, .08f, .07f, len, MSteel);
+                a.Box(tx + .34f, .14f, zMid, .08f, .07f, len, MSteel);
+                // Terminal red-and-white buffer stop at z = +1.35m
+                a.Box(tx, .12f, 1.35f, 1.05f, .52f, .36f, MDarkMetal);
+                a.Box(tx, .46f, 1.15f, 1.12f, .18f, .12f, MSignRed);
+                a.Box(tx, .46f, 1.14f, .44f, .16f, .13f, MWhite);
             }
-            a.Box(0f, 1.72f, -.66f, platW + .16f, .07f, 1.24f, MGlassLight);
-            a.Box(0f, 1.74f, -1.26f, platW + .20f, .11f, .08f, MSignBlue); // track-side fascia trim
-            // Waiting benches & departure board on the platform
+            // Diagonal throat turnout ties blending outer stub tracks smoothly into the double-track mainline (z in [-22.5, -18.2])
             for (int s = -1; s <= 1; s += 2)
-                a.Box(s * 1.45f, .32f, -.52f, .72f, .24f, .24f, MWood);
-            a.Box(0f, 1.38f, -.60f, .86f, .22f, .06f, MDarkMetal);
-            // Main glazed station hall behind the platform (z = 0.15 .. 1.95)
-            const float hallW = 3.60f, hallD = 1.75f, hallH = 2.05f, hallZ = 1.02f;
-            a.Box(0f, 0f, hallZ, hallW + .16f, .32f, hallD + .16f, MConcrete);
-            a.Box(0f, .32f, hallZ, hallW, hallH, hallD, MTile);
-            a.Box(0f, .40f, hallZ - hallD * .5f - .03f, hallW * .82f, hallH * .76f, .06f, MGlassLight); // platform-side curtain wall
-            a.Box(0f, .40f, hallZ + hallD * .5f + .03f, hallW * .78f, hallH * .74f, .06f, MGlass);      // street-side curtain wall
-            for (int i = -2; i <= 2; i++)
             {
-                float x = i * (hallW * .20f);
-                a.Box(x, .32f, hallZ - hallD * .5f - .06f, .07f, hallH * .82f, .05f, MDarkMetal);
-                a.Box(x, .32f, hallZ + hallD * .5f + .06f, .07f, hallH * .82f, .05f, MDarkMetal);
+                a.Box(s * 2.42f, .12f, -19.5f, 2.25f, .05f, .42f, MSteel);
+                a.Box(s * 2.05f, .12f, -21.2f, 1.65f, .05f, .42f, MSteel);
             }
-            // Sweeping modern station roof + glazed skylight vault + blue signage header
-            a.Box(0f, .32f + hallH, hallZ, hallW + .44f, .14f, hallD + .42f, MSteel);
-            Taper(a, 0f, .46f + hallH, hallZ, hallW * .76f, hallD * .52f, .42f, hallW * .70f, .06f, MGlassLight);
-            a.Box(0f, .46f + hallH, hallZ - hallD * .5f - .16f, hallW * .56f, .34f, .08f, MSignBlue);
-            a.Box(0f, .54f + hallH, hallZ - hallD * .5f - .21f, hallW * .38f, .14f, .03f, MWhite);
-            a.Box(0f, .46f + hallH, hallZ + hallD * .5f + .16f, hallW * .56f, .34f, .08f, MSignBlue);
-            a.Box(0f, .54f + hallH, hallZ + hallD * .5f + .21f, hallW * .38f, .14f, .03f, MWhite);
-            // Street-side drop-off portico
-            a.Box(0f, 1.38f, hallZ + hallD * .5f + .44f, hallW * .48f, .09f, .86f, MDarkMetal);
-            return trainStationMesh = a.Finish("Modern train station");
+            // Overhead steel catenary portal gantries spanning the rail yard throat
+            foreach (float gz in new[] { -17.6f, -21.4f })
+            {
+                a.Box(-5.45f, .10f, gz, .22f, 4.4f, .22f, MSteel);
+                a.Box(5.45f, .10f, gz, .22f, 4.4f, .22f, MSteel);
+                a.Box(0f, 4.25f, gz, 11.2f, .24f, .22f, MSteel);
+                a.Box(0f, 3.85f, gz, 10.8f, .08f, .08f, MDarkMetal);
+            }
+
+            // 2) 3 Raised Passenger Platforms (1 central island + 2 side platforms) with bright yellow edges & arched canopies
+            void BuildPlatform(float px, float pw, float zStart, float zEnd, bool edgeLeft, bool edgeRight)
+            {
+                float len = zEnd - zStart;
+                float zm = (zStart + zEnd) * .5f;
+                a.Box(px, .08f, zm, pw, .44f, len, MConcrete);
+                a.Box(px, .52f, zm, pw * .88f, .03f, len * .98f, MTile);
+                if (edgeLeft) a.Box(px - pw * .5f + .11f, .52f, zm, .14f, .04f, len * .98f, MSignYellow);
+                if (edgeRight) a.Box(px + pw * .5f - .11f, .52f, zm, .14f, .04f, len * .98f, MSignYellow);
+                // Steel canopy columns + sweeping translucent glass-and-steel train shed roof
+                int cols = 5;
+                for (int i = 0; i < cols; i++)
+                {
+                    float cz = Mathf.Lerp(zStart + 1.4f, zEnd - 1.4f, i / (float)(cols - 1));
+                    a.Box(px, .54f, cz, .18f, 2.60f, .18f, MDarkMetal);
+                    a.Box(px, 3.06f, cz, pw + .50f, .10f, .16f, MSteel);
+                }
+                a.Box(px, 3.16f, zm, pw + .58f, .10f, len + .2f, MGlassLight);
+                a.Box(px, 3.28f, zm, pw * .42f, .12f, len * .92f, MWhite);
+                if (edgeLeft) a.Box(px - pw * .5f - .26f, 3.14f, zm, .08f, .18f, len + .2f, MSignBlue);
+                if (edgeRight) a.Box(px + pw * .5f + .26f, 3.14f, zm, .08f, .18f, len + .2f, MSignBlue);
+            }
+            BuildPlatform(0f, 1.56f, -16.8f, 1.4f, edgeLeft: true, edgeRight: true);
+            BuildPlatform(-4.88f, 1.32f, -16.2f, 1.4f, edgeLeft: false, edgeRight: true);
+            BuildPlatform(4.88f, 1.32f, -16.2f, 1.4f, edgeLeft: true, edgeRight: false);
+
+            // 3) Iconic Shanghai-Station Elevated Cross-Track Waiting Hall (跨线高架候车厅, z in [-4.8, +1.8], y = 3.2..6.1m)
+            a.Box(0f, 3.25f, -1.5f, 12.6f, .36f, 6.4f, MConcrete);
+            a.Box(0f, 3.61f, -1.5f, 12.2f, 2.35f, 5.9f, MTile);
+            a.Box(0f, 3.85f, -4.48f, 10.6f, 1.75f, .10f, MGlassLight); // South track-facing panoramic glass wall
+            a.Box(0f, 5.96f, -1.5f, 12.8f, .24f, 6.6f, MSteel);
+            Taper(a, 0f, 6.20f, -1.5f, 9.6f, 4.6f, .62f, 8.2f, 1.8f, MGlassLight); // Vaulted skylight roof
+            for (int i = -2; i <= 2; i++)
+                a.Box(i * 2.4f, 3.65f, -4.52f, .14f, 2.25f, .12f, MDarkMetal);
+
+            // 4) Grand Shanghai-Station Terminus Headhouse (主站房, z in [+1.6, +8.4], shifted gently toward outer plaza)
+            float hx = outDir * 1.15f;
+            const float headW = 14.0f, headD = 6.8f, headH = 6.2f, headZ = 5.0f;
+            a.Box(hx, .08f, headZ, headW + .6f, .46f, headD + .6f, MConcrete);
+            a.Box(hx, .54f, headZ, headW, headH, headD, MTile);
+            // Sweeping central glass atrium facade facing the Forecourt Plaza (+Z)
+            a.Box(hx, .75f, headZ + headD * .5f + .04f, headW * .62f, headH * .82f, .10f, MGlass);
+            for (int i = -3; i <= 3; i++)
+                a.Box(hx + i * 1.42f, .54f, headZ + headD * .5f + .08f, .14f, headH * .90f, .12f, MDarkMetal);
+            // Twin symmetrical Shanghai-style flank architectural corner towers (钟楼/东西侧楼)
+            for (int s = -1; s <= 1; s += 2)
+            {
+                float tx = hx + s * (headW * .5f - 1.35f);
+                a.Box(tx, .54f, headZ + .35f, 2.65f, headH + 1.35f, headD + .45f, MBeige);
+                a.Box(tx, 1.80f, headZ + headD * .5f + .60f, 1.65f, 4.4f, .08f, MGlassDark);
+                a.Box(tx, headH + 1.89f, headZ + .35f, 2.85f, .24f, headD + .65f, MSteel);
+            }
+            // Sweeping cantilevered modern roof + vaulted central skylight + iconic glowing blue/white roof marquee!
+            a.Box(hx, .54f + headH, headZ + .25f, headW + 1.2f, .28f, headD + 1.2f, MSteel);
+            Taper(a, hx, .82f + headH, headZ, headW * .66f, headD * .56f, .78f, headW * .54f, 1.6f, MGlassLight);
+            // Glowing Station Marquee facing Forecourt Plaza (+Z)
+            a.Box(hx, .86f + headH, headZ + headD * .5f + .38f, 6.4f, 1.15f, .22f, MSignBlue);
+            a.Box(hx, 1.16f + headH, headZ + headD * .5f + .51f, 4.6f, .44f, .06f, MWhite);
+            // Cantilevered Glass Drop-Off Entrance Portico (落客风雨连廊) projecting onto the plaza loop (z = 8.4 .. 10.8)
+            a.Box(hx, 3.10f, headZ + headD * .5f + 1.25f, 7.6f, .18f, 2.55f, MGlassLight);
+            a.Box(hx, 3.16f, headZ + headD * .5f + 2.52f, 7.8f, .22f, .14f, MSignBlue);
+            for (int s = -1; s <= 1; s++)
+                a.Box(hx + s * 3.1f, .54f, headZ + headD * .5f + 2.1f, .20f, 2.56f, .20f, MDarkMetal);
+
+            // 5) Grand Shanghai-Style Station Forecourt Plaza & Transit Interchange (站前广场, z in [+8.2, +26.8])
+            // Spans seamlessly from outer Station West Avenue curb (-10.6m) to Expressway curb (+5.8m) and right up to Station North Blvd (+26.8m)!
+            float xMin = expresswayOnRight ? -10.6f : -5.8f;
+            float xMax = expresswayOnRight ? 5.8f : 10.6f;
+            float plazaW = xMax - xMin;
+            float plazaCx = (xMin + xMax) * .5f;
+            // Full pale-granite concourse deck connecting headhouse straight up to the city's south boulevard (z = +26.8m!)
+            a.Box(plazaCx, .03f, 17.5f, plazaW, .08f, 18.8f, MGranite);
+            // Decorative dark granite plaza paving bands & central ceremonial axis walk
+            a.Box(plazaCx, .11f, 17.5f, plazaW - .5f, .02f, 18.2f, MGraniteDark);
+            a.Box(plazaCx, .13f, 17.5f, plazaW - 1.4f, .02f, 17.2f, MGranite);
+
+            // Semicircular Asphalt Taxi & Bus Drop-Off Loop (落客环道) connecting city boulevard (+26.8m) -> entrance portico (+10.5m)
+            a.Box(hx, .14f, 11.4f, 11.2f, .03f, 2.35f, MPlazaRoad);             // Drop-off drive right in front of portico
+            a.Box(hx - 4.7f, .14f, 19.0f, 2.15f, .03f, 15.6f, MPlazaRoad);      // West entry ramp from Station North Blvd
+            a.Box(hx + 4.7f, .14f, 19.0f, 2.15f, .03f, 15.6f, MPlazaRoad);      // East exit ramp back to Station North Blvd
+            // Direct asphalt slip-road apron connecting drop-off drive smoothly to the parallel Expressway edge!
+            float slipX = expresswayOnRight ? (hx + 4.7f + xMax) * .5f : (hx - 4.7f + xMin) * .5f;
+            float slipW = Mathf.Max(1.8f, expresswayOnRight ? (xMax - (hx + 3.6f)) : ((hx - 3.6f) - xMin));
+            a.Box(slipX, .14f, 11.4f, slipW, .03f, 2.35f, MPlazaRoad);
+
+            // Central Landscaped Green Garden Island & Circular Fountain (上海站南广场风格中心绿岛景观, z = 18.6m)
+            a.Box(hx, .14f, 18.6f, 6.8f, .14f, 10.6f, MConcrete);
+            a.Box(hx, .28f, 18.6f, 6.2f, .06f, 10.0f, MGreen);
+            // Central stone-rimmed circular water fountain / floral centerpiece
+            a.Box(hx, .32f, 18.6f, 2.6f, .18f, 2.6f, MTile);
+            a.Box(hx, .42f, 18.6f, 2.0f, .10f, 2.0f, MWater);
+            a.Box(hx, .50f, 18.6f, .45f, .52f, .45f, MWhite);
+            // Ornamental plaza trees framing the central green island & perimeter promenade
+            foreach (var tp in new[] {
+                new Vector2(hx - 2.3f, 14.8f), new Vector2(hx + 2.3f, 14.8f),
+                new Vector2(hx - 2.3f, 22.4f), new Vector2(hx + 2.3f, 22.4f),
+                new Vector2(hx - 2.5f, 18.6f), new Vector2(hx + 2.5f, 18.6f) })
+            {
+                a.Box(tp.x, .34f, tp.y, .24f, .95f, .24f, MWood);
+                a.Box(tp.x, 1.15f, tp.y, 1.25f, .95f, 1.25f, MTreeDark);
+                a.Box(tp.x, 1.85f, tp.y, .85f, .58f, .85f, MTreeMid);
+            }
+
+            // Outer-side Covered Bus & Metro Interchange Shelters (公交/地铁换乘走廊) + waiting buses & taxis!
+            float hubX = expresswayOnRight ? -8.4f : 8.4f;
+            a.Box(hubX, .14f, 17.5f, 2.8f, .18f, 13.6f, MConcrete);
+            a.Box(hubX, 2.25f, 17.5f, 3.0f, .12f, 12.8f, MGlassLight);
+            a.Box(hubX, 2.30f, 17.5f, 3.1f, .14f, 12.8f, MSignBlue);
+            for (int k = -2; k <= 2; k++)
+                a.Box(hubX, .32f, 17.5f + k * 2.8f, .14f, 1.95f, .14f, MDarkMetal);
+            // Queued city buses & yellow taxis right on the station drop-off bays (bringing the Shanghai hub alive!)
+            foreach (float bz in new[] { 14.2f, 20.6f })
+            {
+                float bx = hx - 4.7f;
+                a.Box(bx, .24f, bz, 1.12f, 1.05f, 3.20f, 0x2b7e5c);
+                a.Box(bx, .78f, bz, 1.15f, .38f, 2.65f, MGlassLight);
+                a.Box(bx, 1.29f, bz, .98f, .12f, 2.85f, MWhite);
+            }
+            foreach (float tx in new[] { hx - 2.4f, hx + 0.1f, hx + 2.5f })
+            {
+                a.Box(tx, .22f, 11.4f, 1.75f, .52f, .88f, MSignYellow);
+                a.Box(tx, .64f, 11.4f, .98f, .34f, .78f, MGlassLight);
+            }
+
+            return slot = a.Finish(expresswayOnRight ? "Shanghai-style train station hub (R)" : "Shanghai-style train station hub (L)");
         }
 
-        internal static GameObject TrainStationObject(Transform parent, string label) =>
-            Instance(parent, string.IsNullOrEmpty(label) ? "火车站" : label, TrainStationMesh());
+        internal static GameObject TrainStationObject(Transform parent, string label, bool expresswayOnRight = true) =>
+            Instance(parent, string.IsNullOrEmpty(label) ? "火车站" : label, TrainStationMesh(expresswayOnRight));
 
         static void Wheels(Form a, float halfTrack, float[] zs, float r)
         {

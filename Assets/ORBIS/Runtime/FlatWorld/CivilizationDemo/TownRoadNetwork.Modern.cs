@@ -85,6 +85,20 @@ namespace Orbis.Flat
             return (baseR + pad) * Mathf.Max(1e-7f, site.Scale);
         }
 
+        /// <summary>
+        /// Inner boulevard handoff radius for intercity expressways: joins directly onto the urban core boulevard
+        /// (r3N ≈ 98-100m on mature metropolises) with ZERO skinny dirt/post-road gap before the expressway starts!
+        /// </summary>
+        float HighwayEntryRadians(TownSite site, PlanetLocation toward)
+        {
+            var s = SettlementOf?.Invoke(site);
+            if (site.Village || s == null || !s.IsModernMetropolis)
+                return StationRadians(site, toward);
+            int mat = s.ModernMaturity;
+            float entryR = mat >= 2 ? 102.5f : mat == 1 ? 78f : 58f;
+            return entryR * Mathf.Max(1e-7f, site.Scale);
+        }
+
         /// <summary>Diagnostic summary of a railway corridor (station trims vs. actual rail end distances, in tiles).</summary>
         internal string DescribeRail(Link link)
         {
@@ -176,10 +190,11 @@ namespace Orbis.Flat
             {
                 m.Rail.Refresh(nearby ? nav : null);
                 RailwayCount++;
-                // Size platforms to match the intercity rolling stock (so coaches align with the canopy).
-                float stationScale = trainScale * .86f;
-                PlaceStation(m.StationA, nav, m.Rail, 0f, nearby, stationScale);
-                PlaceStation(m.StationB, nav, m.Rail, 1f, nearby, stationScale);
+                // Grand Shanghai-style Terminus Hub uses exact 1:1 real-metre scale locked to the city blocks & boulevards!
+                float scaleA = link.A.Scale > 0f ? link.A.Scale : townScale;
+                float scaleB = link.B.Scale > 0f ? link.B.Scale : townScale;
+                PlaceStation(m.StationA, nav, m.Rail, 0f, nearby, scaleA);
+                PlaceStation(m.StationB, nav, m.Rail, 1f, nearby, scaleB);
             }
             if (m.Highway != null) { m.Highway.Refresh(nearby ? nav : null); HighwayCount++; }
             if (m.ConurbationBuilt && m.ConurbationBlocks.Count > 0)
@@ -279,36 +294,36 @@ namespace Orbis.Flat
             return true;
         }
 
-        // Railway station right beside each city terminus (fixed ~0.18-tile inset regardless of intercity line length).
+        // Shanghai-style Grand Terminus Hub centered directly over the rail terminus head (t=0 for A, t=1 for B),
+        // with +Z facing the city boulevard (Forecourt Plaza reaches right up to the city avenue) and -Z down the tracks!
         void PlaceStation(Transform station, FlatScrollNavigator nav, TownMapRoad rail, float end, bool visible, float scale)
         {
             if (!station) return;
             if (!visible) { if (station.gameObject.activeSelf) station.gameObject.SetActive(false); return; }
             double len = Math.Max(1e-6, rail.TotalLength);
-            float inset = Mathf.Clamp((float)(.18 * angle / len), .008f, .08f);
-            float t = end < .5f ? inset : 1f - inset;
-            float dt = Mathf.Min(.015f, inset * .5f);
-            float t0 = Mathf.Max(0f, t - dt), t1 = Mathf.Min(1f, t + dt);
+            float dt = Mathf.Clamp((float)(.16 * angle / len), .004f, .05f);
+            float t = end < .5f ? 0f : 1f;
             var loc = rail.At(t);
             if (!TownDemoView.Place(station, nav, loc, scale)) return;
             var frame = PlanetCoordinateSystem.LocalFrame(loc, default, 1);
-            var d = frame.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(rail.At(t1)))
-                  - frame.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(rail.At(t0)));
-            // Align +X parallel to tracks and -Z (platform yellow safety edge) facing the tracks; +Z points outward.
-            station.rotation *= Quaternion.Euler(0f, (float)Math.Atan2(d.X, d.Y) * Mathf.Rad2Deg + 90f, 0f);
-            station.position += station.forward * (RailHalfWidthTiles * angle + 1.26f * scale);
+            var nearPt = end < .5f ? rail.At(dt) : rail.At(1f - dt);
+            // Direction pointing OUTGOING down the tracks away from this terminus; negate so +Z points INTO the city!
+            var outVec = frame.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(nearPt));
+            float yaw = (float)Math.Atan2(-outVec.X, -outVec.Y) * Mathf.Rad2Deg;
+            station.rotation *= Quaternion.Euler(0f, yaw, 0f);
         }
 
         /// <summary>
         /// Samples the existing road corridor between the exact settlement boundaries and offsets it sideways.
-        /// When <paramref name="taperEnds"/> is true (expressways), both ends sweep smoothly back toward the road junction.
+        /// When <paramref name="taperEnds"/> is true, both ends sweep smoothly back toward the road junction.
         /// </summary>
-        PlanetLocation[] ParallelCorridor(Link link, float lateralTiles, bool taperEnds)
+        PlanetLocation[] ParallelCorridor(Link link, float lateralTiles, bool taperEnds, bool forHighway = false)
         {
             var road = link.Road;
             double len = road.TotalLength;
             if (len <= 0) return null;
-            float startR = StationRadians(link.A, link.B.Location), endR = StationRadians(link.B, link.A.Location);
+            float startR = forHighway ? HighwayEntryRadians(link.A, link.B.Location) : StationRadians(link.A, link.B.Location);
+            float endR = forHighway ? HighwayEntryRadians(link.B, link.A.Location) : StationRadians(link.B, link.A.Location);
             // Locate exact entry/exit t along the road using a dense scan + binary refinement
             float tStart = 0f, tEnd = 1f;
             const int probe = 96;
@@ -382,8 +397,8 @@ namespace Orbis.Flat
             rail.SetSurfaceStyle(TownMapRoad.SurfaceStyle.Railway);
             rail.SetRenderQueueOffset(2);
             m.Rail = rail;
-            m.StationA = TownArchitecture.TrainStationObject(root, $"{link.A.Name}站").transform;
-            m.StationB = TownArchitecture.TrainStationObject(root, $"{link.B.Name}站").transform;
+            m.StationA = TownArchitecture.TrainStationObject(root, $"{link.A.Name}站", expresswayOnRight: true).transform;
+            m.StationB = TownArchitecture.TrainStationObject(root, $"{link.B.Name}站", expresswayOnRight: false).transform;
             var trainRoot = m.TrainRoot = TownDemoView.Child(root, $"城际列车_{link.A.Name}-{link.B.Name}");
             // Long city-to-city corridors run 2 opposing 4-car electric trains (one on each track of the double-track line).
             int consistCount = rail.TotalLength >= angle * 4.5 ? 2 : 1;
@@ -420,11 +435,13 @@ namespace Orbis.Flat
         void BuildHighway(Link link, ModernLink m)
         {
             m.HighwayBuilt = true;
-            // Upgrade the existing intercity corridor IN PLACE along its exact centreline (no duplicate dirt road alongside).
-            var path = ParallelCorridor(link, 0f, taperEnds: false);
+            // Upgrade the existing corridor IN PLACE starting FLUSH at each city's urban core boulevard (no skinny gap!).
+            var path = ParallelCorridor(link, 0f, taperEnds: false, forHighway: true);
             if (path == null) return;
+            bool cityA = !link.A.Village, cityB = !link.B.Village;
             var hw = new TownMapRoad(root, map, path, angle, HighwayHalfWidthTiles,
-                startHalfWidthInTiles: .046f, endHalfWidthInTiles: .038f);
+                startHalfWidthInTiles: cityA ? .070f : .042f,
+                endHalfWidthInTiles: cityB ? .070f : .038f);
             hw.SetSurfaceStyle(TownMapRoad.SurfaceStyle.Expressway);
             hw.SetRenderQueueOffset(2);
             m.Highway = hw;
