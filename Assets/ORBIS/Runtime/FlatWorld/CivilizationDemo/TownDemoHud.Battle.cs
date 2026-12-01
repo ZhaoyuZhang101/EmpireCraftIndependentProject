@@ -64,11 +64,25 @@ namespace Orbis.Flat
         Action onDeselectCallback;
         Action<RtsTacticalOrder> onBattleOrderCallback;
         Action onSortieOrderCallback, onRecallOrderCallback;
+        Action onCk3ZoomRtsCallback, onCk3CloseCallback;
         bool battleHudInitialized;
         int lastConsoleOrderMode = -1; // 0 = map, 1 = field, 2 = siege
 
+        // Bottom-Center Paradox CK3 Numerical Battle Panel (shown on map when inspecting a non-observed battle!)
+        VisualElement ck3Panel, ck3BarA, ck3BarB;
+        VisualElement[] ck3PhasePills;
+        Label[] ck3PhaseLabels;
+        Label ck3Title, ck3TerrainBadge, ck3DayBadge;
+        Label ck3AdvLeft, ck3AdvCenter, ck3AdvRight;
+        Label ck3LogLine;
+        Button ck3ZoomRtsBtn;
+        VisualElement ck3SideAStripe, ck3SideBStripe;
+        Label ck3SideAHeader, ck3SideACmd, ck3SideAStats1, ck3SideAStats2, ck3SideALosses;
+        Label ck3SideBHeader, ck3SideBCmd, ck3SideBStats1, ck3SideBStats2, ck3SideBLosses;
+
         internal bool IsHoverTooltipVisible => hoverTipBox != null && hoverTipBox.style.display == DisplayStyle.Flex;
         internal bool IsBottomRtsConsoleVisible => rtsConsole != null && rtsConsole.style.display == DisplayStyle.Flex;
+        internal bool IsCk3BattlePanelVisible => ck3Panel != null && ck3Panel.style.display == DisplayStyle.Flex;
         internal string BottomRtsConsoleName => rtsName?.text ?? "";
 
         void EnsureBattleHud()
@@ -455,6 +469,286 @@ namespace Orbis.Flat
             rtsConsole.Add(rightCol);
             Visible(rtsConsole, false);
             Root.Add(rtsConsole);
+
+            // 4. Bottom-Center Paradox CK3 Numerical Battle Panel (非观战态大地图 CK3 数值拼点会战面板)
+            BuildCk3BattlePanel();
+        }
+
+        void BuildCk3BattlePanel()
+        {
+            ck3Panel = new VisualElement { name = "ck3MapNumericalBattlePanel", pickingMode = PickingMode.Position };
+            ck3Panel.style.position = Position.Absolute;
+            ck3Panel.style.bottom = 14;
+            ck3Panel.style.left = Length.Percent(50);
+            ck3Panel.style.marginLeft = -346;
+            ck3Panel.style.width = 692;
+            ck3Panel.style.flexDirection = FlexDirection.Column;
+            ck3Panel.style.backgroundImage = new StyleBackground(BattleArtAtlas.LacquerPanelBg);
+            SetBorder(ck3Panel, 2, new Color32(182, 142, 68, 255));
+            ck3Panel.style.borderTopColor = (Color)new Color32(246, 210, 112, 255);
+            ck3Panel.style.borderBottomColor = (Color)new Color32(108, 68, 42, 255);
+            SetRadius(ck3Panel, 5);
+            ck3Panel.style.paddingLeft = 12;
+            ck3Panel.style.paddingRight = 12;
+            ck3Panel.style.paddingTop = 8;
+            ck3Panel.style.paddingBottom = 8;
+            ck3Panel.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
+
+            // Row 1: Header (Icon + Title + Terrain/Width + Day + Zoom-to-RTS CTA + Close)
+            var headerRow = new VisualElement();
+            headerRow.style.flexDirection = FlexDirection.Row;
+            headerRow.style.justifyContent = Justify.SpaceBetween;
+            headerRow.style.alignItems = Align.Center;
+            headerRow.style.marginBottom = 6;
+
+            var hdrLeft = new VisualElement();
+            hdrLeft.style.flexDirection = FlexDirection.Row;
+            hdrLeft.style.alignItems = Align.Center;
+            var swordIcon = new Image { image = BattleArtAtlas.FieldBattleIcon, scaleMode = ScaleMode.ScaleToFit, pickingMode = PickingMode.Ignore };
+            swordIcon.style.width = 20;
+            swordIcon.style.height = 20;
+            swordIcon.style.marginRight = 6;
+            hdrLeft.Add(swordIcon);
+
+            ck3Title = new Label("CK3 数值会战");
+            ck3Title.style.fontSize = 12;
+            ck3Title.style.unityFontStyleAndWeight = FontStyle.Bold;
+            ck3Title.style.color = (Color)new Color32(252, 224, 138, 255);
+            hdrLeft.Add(ck3Title);
+
+            ck3TerrainBadge = new Label("平原 · 宽度 1,000");
+            ck3TerrainBadge.style.fontSize = 10;
+            ck3TerrainBadge.style.color = (Color)new Color32(236, 222, 194, 255);
+            ck3TerrainBadge.style.backgroundColor = (Color)new Color32(48, 36, 26, 255);
+            SetBorder(ck3TerrainBadge, 1, new Color32(154, 122, 68, 255));
+            SetRadius(ck3TerrainBadge, 3);
+            ck3TerrainBadge.style.paddingLeft = 6;
+            ck3TerrainBadge.style.paddingRight = 6;
+            ck3TerrainBadge.style.paddingTop = 1;
+            ck3TerrainBadge.style.paddingBottom = 1;
+            ck3TerrainBadge.style.marginLeft = 8;
+            hdrLeft.Add(ck3TerrainBadge);
+
+            ck3DayBadge = new Label("第1日");
+            ck3DayBadge.style.fontSize = 10;
+            ck3DayBadge.style.unityFontStyleAndWeight = FontStyle.Bold;
+            ck3DayBadge.style.color = (Color)new Color32(252, 232, 174, 255);
+            ck3DayBadge.style.backgroundColor = (Color)new Color32(72, 46, 30, 255);
+            SetBorder(ck3DayBadge, 1, new Color32(214, 174, 84, 255));
+            SetRadius(ck3DayBadge, 3);
+            ck3DayBadge.style.paddingLeft = 6;
+            ck3DayBadge.style.paddingRight = 6;
+            ck3DayBadge.style.paddingTop = 1;
+            ck3DayBadge.style.paddingBottom = 1;
+            ck3DayBadge.style.marginLeft = 6;
+            hdrLeft.Add(ck3DayBadge);
+            headerRow.Add(hdrLeft);
+
+            var hdrRight = new VisualElement();
+            hdrRight.style.flexDirection = FlexDirection.Row;
+            hdrRight.style.alignItems = Align.Center;
+
+            ck3ZoomRtsBtn = new Button(() => onCk3ZoomRtsCallback?.Invoke()) { text = "亲临 3D RTS 观战" };
+            ck3ZoomRtsBtn.AddToClassList("town-action");
+            ck3ZoomRtsBtn.style.fontSize = 10;
+            ck3ZoomRtsBtn.style.unityFontStyleAndWeight = FontStyle.Bold;
+            ck3ZoomRtsBtn.style.color = (Color)new Color32(254, 246, 224, 255);
+            ck3ZoomRtsBtn.style.backgroundImage = new StyleBackground(BattleArtAtlas.GaugeGloss);
+            ck3ZoomRtsBtn.style.unityBackgroundImageTintColor = (Color)new Color32(174, 58, 38, 255);
+            SetBorder(ck3ZoomRtsBtn, 1.5f, new Color32(246, 208, 104, 255));
+            SetRadius(ck3ZoomRtsBtn, 3);
+            ck3ZoomRtsBtn.style.paddingLeft = 8;
+            ck3ZoomRtsBtn.style.paddingRight = 8;
+            ck3ZoomRtsBtn.style.paddingTop = 2;
+            ck3ZoomRtsBtn.style.paddingBottom = 2;
+            ck3ZoomRtsBtn.style.marginRight = 6;
+            hdrRight.Add(ck3ZoomRtsBtn);
+
+            var ck3CloseBtn = new Button(() => onCk3CloseCallback?.Invoke()) { text = "×" };
+            ck3CloseBtn.AddToClassList("town-action");
+            ck3CloseBtn.style.fontSize = 11;
+            ck3CloseBtn.style.backgroundColor = (Color)new Color32(54, 38, 30, 255);
+            SetBorder(ck3CloseBtn, 1, new Color32(150, 118, 72, 255));
+            ck3CloseBtn.style.paddingLeft = 6;
+            ck3CloseBtn.style.paddingRight = 6;
+            ck3CloseBtn.style.paddingTop = 0;
+            ck3CloseBtn.style.paddingBottom = 0;
+            hdrRight.Add(ck3CloseBtn);
+            headerRow.Add(hdrRight);
+            ck3Panel.Add(headerRow);
+
+            // Row 2: 4-Stage CK3 Phase Progress Strip
+            var phaseRow = new VisualElement();
+            phaseRow.style.flexDirection = FlexDirection.Row;
+            phaseRow.style.justifyContent = Justify.SpaceBetween;
+            phaseRow.style.marginBottom = 6;
+            string[] phaseNames = { "① 机动接敌 (1-3日)", "② 接战前哨 (4-12日)", "③ 主力决战 (13日+)", "④ 追击清扫 (3日)" };
+            ck3PhasePills = new VisualElement[4];
+            ck3PhaseLabels = new Label[4];
+            for (int i = 0; i < 4; i++)
+            {
+                var pill = new VisualElement();
+                pill.style.flexGrow = 1;
+                pill.style.marginRight = i < 3 ? 5 : 0;
+                pill.style.paddingTop = 2;
+                pill.style.paddingBottom = 2;
+                pill.style.paddingLeft = 4;
+                pill.style.paddingRight = 4;
+                pill.style.backgroundColor = (Color)new Color32(26, 20, 16, 240);
+                SetBorder(pill, 1, new Color32(84, 68, 48, 255));
+                SetRadius(pill, 3);
+                var lbl = new Label(phaseNames[i]);
+                lbl.style.fontSize = 10;
+                lbl.style.unityTextAlign = TextAnchor.MiddleCenter;
+                lbl.style.color = (Color)new Color32(182, 168, 146, 255);
+                pill.Add(lbl);
+                phaseRow.Add(pill);
+                ck3PhasePills[i] = pill;
+                ck3PhaseLabels[i] = lbl;
+            }
+            ck3Panel.Add(phaseRow);
+
+            // Row 3: Balance-of-Power Bar + Daily Advantage & Dice Roll Center Strip
+            var barTrack = new VisualElement();
+            barTrack.style.position = Position.Relative;
+            barTrack.style.flexDirection = FlexDirection.Row;
+            barTrack.style.height = 9;
+            barTrack.style.backgroundColor = (Color)new Color32(14, 10, 9, 255);
+            SetBorder(barTrack, 1, new Color32(146, 114, 64, 255));
+            barTrack.style.marginBottom = 5;
+            ck3BarA = new VisualElement();
+            ck3BarA.style.height = Length.Percent(100);
+            ck3BarA.style.width = Length.Percent(50);
+            ck3BarA.style.backgroundImage = new StyleBackground(BattleArtAtlas.GaugeGloss);
+            ck3BarB = new VisualElement();
+            ck3BarB.style.height = Length.Percent(100);
+            ck3BarB.style.width = Length.Percent(50);
+            ck3BarB.style.backgroundImage = new StyleBackground(BattleArtAtlas.GaugeGloss);
+            barTrack.Add(ck3BarA);
+            barTrack.Add(ck3BarB);
+            var ck3Notch = new VisualElement { pickingMode = PickingMode.Ignore };
+            ck3Notch.style.position = Position.Absolute;
+            ck3Notch.style.left = Length.Percent(50);
+            ck3Notch.style.marginLeft = -1;
+            ck3Notch.style.top = -1;
+            ck3Notch.style.bottom = -1;
+            ck3Notch.style.width = 2;
+            ck3Notch.style.backgroundColor = (Color)new Color32(246, 214, 118, 255);
+            barTrack.Add(ck3Notch);
+            ck3Panel.Add(barTrack);
+
+            var advRow = new VisualElement();
+            advRow.style.flexDirection = FlexDirection.Row;
+            advRow.style.justifyContent = Justify.SpaceBetween;
+            advRow.style.alignItems = Align.Center;
+            advRow.style.marginBottom = 6;
+            advRow.style.paddingLeft = 6;
+            advRow.style.paddingRight = 6;
+            advRow.style.paddingTop = 3;
+            advRow.style.paddingBottom = 3;
+            advRow.style.backgroundColor = (Color)new Color32(22, 16, 13, 224);
+            SetBorder(advRow, 1, new Color32(102, 80, 52, 255));
+            SetRadius(advRow, 3);
+
+            ck3AdvLeft = new Label("");
+            ck3AdvLeft.style.fontSize = 10;
+            ck3AdvLeft.style.color = (Color)new Color32(226, 208, 178, 255);
+            advRow.Add(ck3AdvLeft);
+
+            ck3AdvCenter = new Label("");
+            ck3AdvCenter.style.fontSize = 11;
+            ck3AdvCenter.style.unityFontStyleAndWeight = FontStyle.Bold;
+            ck3AdvCenter.style.color = (Color)new Color32(252, 218, 114, 255);
+            ck3AdvCenter.style.unityTextAlign = TextAnchor.MiddleCenter;
+            advRow.Add(ck3AdvCenter);
+
+            ck3AdvRight = new Label("");
+            ck3AdvRight.style.fontSize = 10;
+            ck3AdvRight.style.color = (Color)new Color32(226, 208, 178, 255);
+            ck3AdvRight.style.unityTextAlign = TextAnchor.MiddleRight;
+            advRow.Add(ck3AdvRight);
+            ck3Panel.Add(advRow);
+
+            // Row 4: Side-by-Side Attacker & Defender CK3 Numerical Telemetry Cards
+            var sidesRow = new VisualElement();
+            sidesRow.style.flexDirection = FlexDirection.Row;
+            sidesRow.style.marginBottom = 5;
+
+            sidesRow.Add(BuildCk3SideCard(out ck3SideAStripe, out ck3SideAHeader, out ck3SideACmd, out ck3SideAStats1, out ck3SideAStats2, out ck3SideALosses, marginRight: 6));
+            sidesRow.Add(BuildCk3SideCard(out ck3SideBStripe, out ck3SideBHeader, out ck3SideBCmd, out ck3SideBStats1, out ck3SideBStats2, out ck3SideBLosses, marginRight: 0));
+            ck3Panel.Add(sidesRow);
+
+            // Row 5: Live CK3 Daily Battle Log Ticker
+            ck3LogLine = new Label("");
+            ck3LogLine.style.fontSize = 10;
+            ck3LogLine.style.color = (Color)new Color32(236, 214, 172, 255);
+            ck3LogLine.style.overflow = Overflow.Hidden;
+            ck3LogLine.style.whiteSpace = WhiteSpace.NoWrap;
+            ck3LogLine.style.textOverflow = TextOverflow.Ellipsis;
+            ck3Panel.Add(ck3LogLine);
+
+            Visible(ck3Panel, false);
+            Root.Add(ck3Panel);
+        }
+
+        static VisualElement BuildCk3SideCard(
+            out VisualElement stripe, out Label header, out Label cmd,
+            out Label stats1, out Label stats2, out Label losses, float marginRight)
+        {
+            var card = new VisualElement();
+            card.style.flexGrow = 1;
+            card.style.flexBasis = 0;
+            card.style.flexDirection = FlexDirection.Row;
+            card.style.marginRight = marginRight;
+            card.style.backgroundColor = (Color)new Color32(26, 19, 15, 224);
+            SetBorder(card, 1, new Color32(98, 76, 52, 255));
+            SetRadius(card, 3);
+            card.style.overflow = Overflow.Hidden;
+
+            stripe = new VisualElement();
+            stripe.style.width = 4;
+            stripe.style.flexShrink = 0;
+            card.Add(stripe);
+
+            var body = new VisualElement();
+            body.style.flexGrow = 1;
+            body.style.paddingLeft = 7;
+            body.style.paddingRight = 7;
+            body.style.paddingTop = 5;
+            body.style.paddingBottom = 5;
+
+            header = new Label("");
+            header.style.fontSize = 12;
+            header.style.unityFontStyleAndWeight = FontStyle.Bold;
+            header.style.color = (Color)new Color32(252, 238, 206, 255);
+            header.style.marginBottom = 2;
+            body.Add(header);
+
+            cmd = new Label("");
+            cmd.style.fontSize = 10;
+            cmd.style.color = (Color)new Color32(236, 206, 146, 255);
+            cmd.style.marginBottom = 3;
+            body.Add(cmd);
+
+            stats1 = new Label("");
+            stats1.style.fontSize = 10;
+            stats1.style.color = (Color)new Color32(228, 220, 206, 255);
+            stats1.style.marginBottom = 1;
+            body.Add(stats1);
+
+            stats2 = new Label("");
+            stats2.style.fontSize = 10;
+            stats2.style.color = (Color)new Color32(204, 216, 230, 255);
+            stats2.style.marginBottom = 2;
+            body.Add(stats2);
+
+            losses = new Label("");
+            losses.style.fontSize = 10;
+            losses.style.color = (Color)new Color32(234, 156, 134, 255);
+            body.Add(losses);
+
+            card.Add(body);
+            return card;
         }
 
         static VisualElement MakeLabeledBar(string title, Color32 fillCol, out VisualElement fill, out Label readout)
@@ -504,8 +798,9 @@ namespace Orbis.Flat
 
         Rect PlaceNonOverlappingPin(float desiredLeft, float desiredTop, float w, float h, float minTop, float maxRightMargin)
         {
+            float bottomReserve = IsCk3BattlePanelVisible ? 356f : 164f;
             float maxLeft = Mathf.Max(8f, Root.layout.width - w - maxRightMargin);
-            float maxTop = Mathf.Max(minTop, Root.layout.height - h - 164f);
+            float maxTop = Mathf.Max(minTop, Root.layout.height - h - bottomReserve);
             float lx = Mathf.Clamp(desiredLeft, 8f, maxLeft);
             float ty = Mathf.Clamp(desiredTop, minTop, maxTop);
             var candidate = new Rect(lx, ty, w, h);
@@ -778,6 +1073,7 @@ namespace Orbis.Flat
         internal void UpdateFieldBattleHud(TownBattlefieldView battle, float dt, Action onExit)
         {
             EnsureBattleHud();
+            Visible(ck3Panel, false);
             if (battle == null) { HideBattleHud(); return; }
             onExitBattleCallback = onExit;
             onDeselectCallback = () => battle.SelectedUnitId = -1;
@@ -821,6 +1117,7 @@ namespace Orbis.Flat
         internal void UpdateSiegeBattleHud(TownDemoView detailView, float dt, Action onExit)
         {
             EnsureBattleHud();
+            Visible(ck3Panel, false);
             var sim = detailView?.SiegeSim;
             if (sim == null) { HideBattleHud(); return; }
             onExitBattleCallback = onExit;
@@ -872,10 +1169,93 @@ namespace Orbis.Flat
             }
         }
 
+        internal void UpdateCk3MapBattleHud(TownArmyMapLayer.FieldBattleEncounter encounter, Action onZoomRts, Action onClose)
+        {
+            EnsureBattleHud();
+            Visible(battleBanner, false);
+            Visible(rtsConsole, false);
+            var sim = encounter?.Ck3Sim;
+            if (sim == null) { Visible(ck3Panel, false); return; }
+
+            onCk3ZoomRtsCallback = onZoomRts;
+            onCk3CloseCallback = onClose;
+
+            var a = sim.Attacker;
+            var d = sim.Defender;
+            ck3Title.text = sim.IsFinished
+                ? $"CK3 会战落幕 · {(sim.WinnerSide == 0 ? a.RealmName : d.RealmName)}大胜"
+                : $"CK3 数值会战 · {a.RealmName} vs {d.RealmName}";
+            string crossTag = sim.RiverCrossing ? " · 渡河-10" : "";
+            ck3TerrainBadge.text = $"{Ck3BattleSimulation.TerrainLabel(sim.Terrain)} · 宽度 {sim.CombatWidth:N0}{crossTag}";
+            ck3DayBadge.text = sim.IsFinished ? $"共 {sim.BattleDay} 日 · 已落幕" : $"第 {sim.BattleDay} 日 · {Ck3BattleSimulation.PhaseLabel(sim.Phase)}";
+
+            ck3ZoomRtsBtn.text = sim.IsFinished ? "会战已结束" : "亲临 3D RTS 观战";
+            ck3ZoomRtsBtn.SetEnabled(!sim.IsFinished);
+            ck3ZoomRtsBtn.style.unityBackgroundImageTintColor = sim.IsFinished
+                ? (Color)new Color32(72, 62, 52, 255)
+                : (Color)new Color32(174, 58, 38, 255);
+
+            int activeIdx = sim.Phase switch
+            {
+                Ck3BattlePhase.Maneuver => 0,
+                Ck3BattlePhase.EarlyBattle => 1,
+                Ck3BattlePhase.LateBattle => 2,
+                Ck3BattlePhase.Pursuit => 3,
+                _ => 4
+            };
+            for (int i = 0; i < 4; i++)
+            {
+                bool active = i == activeIdx;
+                bool done = i < activeIdx;
+                ck3PhasePills[i].style.backgroundColor = active
+                    ? (Color)new Color32(142, 48, 34, 255)
+                    : done ? (Color)new Color32(42, 64, 46, 240) : (Color)new Color32(26, 20, 16, 240);
+                SetBorder(ck3PhasePills[i], active ? 1.5f : 1f, active
+                    ? new Color32(246, 208, 102, 255)
+                    : done ? new Color32(114, 158, 108, 255) : new Color32(84, 68, 48, 255));
+                ck3PhaseLabels[i].style.unityFontStyleAndWeight = active ? FontStyle.Bold : FontStyle.Normal;
+                ck3PhaseLabels[i].style.color = active
+                    ? (Color)new Color32(254, 246, 224, 255)
+                    : done ? (Color)new Color32(198, 228, 192, 255) : (Color)new Color32(166, 152, 132, 255);
+            }
+
+            float totalAlive = Mathf.Max(1f, a.AliveSoldiers + d.AliveSoldiers);
+            float aPct = Mathf.Clamp(a.AliveSoldiers / totalAlive * 100f, 6f, 94f);
+            ck3BarA.style.width = Length.Percent(aPct);
+            ck3BarA.style.unityBackgroundImageTintColor = RgbColor(a.TeamRgb);
+            ck3BarB.style.width = Length.Percent(100f - aPct);
+            ck3BarB.style.unityBackgroundImageTintColor = RgbColor(d.TeamRgb);
+
+            string aDice = a.DiceRoll >= 0 ? $"+{a.DiceRoll}" : $"{a.DiceRoll}";
+            string dDice = d.DiceRoll >= 0 ? $"+{d.DiceRoll}" : $"{d.DiceRoll}";
+            ck3AdvLeft.text = $"攻优 {a.TotalAdvantage} (军{a.CommanderMartial} 骰{aDice}{(a.CrossingPenalty < 0 ? $" 渡{a.CrossingPenalty}" : "")})";
+            ck3AdvCenter.text = sim.AdvantageSummaryText();
+            ck3AdvRight.text = $"守优 {d.TotalAdvantage} (军{d.CommanderMartial} 地+{d.TerrainAdvantage} 骰{dDice})";
+
+            FillCk3SideCard(a, ck3SideAStripe, ck3SideAHeader, ck3SideACmd, ck3SideAStats1, ck3SideAStats2, ck3SideALosses, "攻方");
+            FillCk3SideCard(d, ck3SideBStripe, ck3SideBHeader, ck3SideBCmd, ck3SideBStats1, ck3SideBStats2, ck3SideBLosses, "守方");
+
+            ck3LogLine.text = sim.LastEventLog;
+            Visible(ck3Panel, true);
+        }
+
+        static void FillCk3SideCard(
+            Ck3BattleSide s, VisualElement stripe, Label header, Label cmd,
+            Label stats1, Label stats2, Label losses, string roleTag)
+        {
+            stripe.style.backgroundColor = RgbColor(s.TeamRgb);
+            header.text = $"[{roleTag}] {s.RealmName}  {s.AliveSoldiers:N0} / {s.InitialSoldiers:N0}人  ·  士气 {s.Morale:0}%";
+            cmd.text = $"主将 {s.CommanderName}  ·  军事 {s.CommanderMartial}  ·  {s.CommanderTrait} (+{s.CommanderTraitAdvantage})";
+            stats1.text = $"日伤 {s.DailyDamageOutput:0}  ·  坚韧 {s.EffectiveToughness:0.0}  ·  克制 {s.AvgCounterEfficiency * 100f:0}%  ·  宽度 {s.CombatWidthFactor * 100f:0}%";
+            stats2.text = $"追击 {s.TotalPursuit:0}  ·  掩护 {s.TotalScreen:0}  ·  猛将 {s.KnightsAlive}/{s.Knights.Count} (斩敌 {s.KnightKills})";
+            losses.text = $"阵亡 {s.Killed:N0}  ·  溃散 {s.Routed:N0}  ·  逃兵 {s.Deserters:N0}";
+        }
+
         internal void UpdateMapArmyHud(TownArmyMapLayer armyMap, float dt)
         {
             EnsureBattleHud();
             Visible(battleBanner, false);
+            Visible(ck3Panel, false);
             if (armyMap == null || !armyMap.TryGetSelectedCorpsSnapshot(out var unit, out string formationName, out string taskLabel))
             {
                 Visible(rtsConsole, false);
@@ -890,6 +1270,7 @@ namespace Orbis.Flat
             if (!battleHudInitialized) return;
             Visible(battleBanner, false);
             Visible(rtsConsole, false);
+            Visible(ck3Panel, false);
             Visible(hoverTipBox, false);
         }
 

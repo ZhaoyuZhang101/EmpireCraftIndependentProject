@@ -50,7 +50,7 @@ namespace Orbis.Flat
         int? wheelSite;
         int person = -1, rate = 1;
         bool geometryLast, paused, released, suspended;
-        bool residentCacheHeld;
+        bool residentCacheHeld, suppressBattleAutoReopen;
         internal EmpireWorld Empire => empire;
         internal bool RegionVisible => nav && nav.IsFlat && !nav.IsAtlas && nav.PixelsPerTile >= Mathf.Clamp(nav.ReturnPixelsPerTile, 18, 40);
         internal bool ModelsVisible => nav && nav.PixelsPerTile >= Mathf.Clamp(nav.ReturnPixelsPerTile * .18f, 7f, 16f);
@@ -365,11 +365,16 @@ namespace Orbis.Flat
         {
             if (encounter == null || !nav) return;
             CloseFieldBattle(returnToMap: false);
+            suppressBattleAutoReopen = false;
             SetDetail(null);
+            if (armies != null) armies.InspectedFieldBattleKey = -1;
             nav.BeginTownView(encounter.Location, 2150f, host.CalendarDay);
             activeBattle = new TownBattlefieldView(transform, encounter, tileAngle / 62f);
             armies?.HideAll();
-            host?.SetTownStatus($"已进入实时野战：{encounter.AttackerRealm.Name} vs {encounter.DefenderRealm.Name}（模仿全战视角，可下达战术指令或滚轮退回大地图）。");
+            string ck3Tag = encounter.Ck3Sim != null
+                ? $"（接管CK3第{encounter.Ck3Sim.BattleDay}日·{Ck3BattleSimulation.PhaseLabel(encounter.Ck3Sim.Phase)}）"
+                : "";
+            host?.SetTownStatus($"已进入实时 3D RTS 观战：{encounter.AttackerRealm.Name} vs {encounter.DefenderRealm.Name}{ck3Tag}，退出将无缝回写CK3数值战场。");
         }
 
         internal void OpenSiegeBattle(TownArmyMapLayer.SiegeBattleEncounter siege)
@@ -385,8 +390,10 @@ namespace Orbis.Flat
         {
             if (activeBattle == null) return;
             var loc = activeBattle.Center;
+            activeBattle.SyncBackToCk3AndCorps();
             activeBattle.Dispose();
             activeBattle = null;
+            suppressBattleAutoReopen = true;
             hud?.HideBattleHud();
             if (returnToMap && nav) nav.Focus(loc, host.CalendarDay);
         }
@@ -453,11 +460,19 @@ namespace Orbis.Flat
                 armies?.Draw(empire, nav, cameraView, hud, null, mapCenter, nav.IsGlobe ? 1.55f : ViewRadius(), elapsed,
                     suppressForCloseView: false, showLabels: showHud,
                     onOpenFieldBattle: OpenFieldBattle, onOpenSiegeBattle: OpenSiegeBattle,
-                    onSelectCorps: (r, c) => host?.SetTownStatus($"选中军团：{r.Name} 第{Math.Max(1, c.serial)}军（{Mathf.RoundToInt(c.strength):N0}人 · 士气 {c.org:0}）"));
+                    onSelectCorps: (r, c) =>
+                    {
+                        if (armies != null) armies.InspectedFieldBattleKey = -1;
+                        host?.SetTownStatus($"选中军团：{r.Name} 第{Math.Max(1, c.serial)}军（{Mathf.RoundToInt(c.strength):N0}人 · 士气 {c.org:0}）");
+                    });
+                armies?.TickBackgroundCk3Battles(dt * rate, advancing);
                 sunlight.enabled = armies != null && armies.VisibleArmyCount > 0 && mapSun.sqrMagnitude > 1e-8f;
                 if (sunlight.enabled) sunlight.transform.rotation = Quaternion.LookRotation(-mapSun);
 
-                hud.HideBattleHud();
+                if (armies != null && armies.TryGetInspectedFieldBattle(out var globeInspected))
+                    hud.UpdateCk3MapBattleHud(globeInspected, () => OpenFieldBattle(globeInspected), () => armies.InspectedFieldBattleKey = -1);
+                else
+                    hud.HideBattleHud();
                 hud.EndPins(); hud.EndBattlePins();
                 hud.Detail(null, -1, false, 1, cameraView, null, false);
                 geometryLast = false; wheelSite = null; refreshIn = 0;
@@ -490,7 +505,9 @@ namespace Orbis.Flat
             nav.SetTownZoomAvailable(overTown || overFieldBattle);
             if (activeBattle != null && (!nav.IsFlat || nav.PixelsPerTile < detailLimit * 0.62f))
                 CloseFieldBattle(returnToMap: false);
-            if (activeBattle == null && !overTown && RegionVisible && nav.PixelsPerTile >= detailLimit * 0.95f &&
+            if (suppressBattleAutoReopen && (!nav.IsFlat || nav.PixelsPerTile < detailLimit * 0.72f))
+                suppressBattleAutoReopen = false;
+            if (activeBattle == null && !suppressBattleAutoReopen && !overTown && RegionVisible && nav.PixelsPerTile >= detailLimit * 0.95f &&
                 armies != null && armies.TryFindBattleNear(center, tileAngle * 1.15f, out var zoomEncounter))
             {
                 OpenFieldBattle(zoomEncounter);
@@ -539,9 +556,15 @@ namespace Orbis.Flat
                 showLabels: showHud && detailed == null && activeBattle == null,
                 onOpenFieldBattle: OpenFieldBattle,
                 onOpenSiegeBattle: OpenSiegeBattle,
-                onSelectCorps: (r, c) => host?.SetTownStatus($"选中军团：{r.Name} 第{Math.Max(1, c.serial)}军（{Mathf.RoundToInt(c.strength):N0}人 · 士气 {c.org:0}）"));
+                onSelectCorps: (r, c) =>
+                {
+                    if (armies != null) armies.InspectedFieldBattleKey = -1;
+                    host?.SetTownStatus($"选中军团：{r.Name} 第{Math.Max(1, c.serial)}军（{Mathf.RoundToInt(c.strength):N0}人 · 士气 {c.org:0}）");
+                });
+            // Non-observed battles advance strictly via CK3 numerical phase math (paused whenever ObservedInRts == true!)
+            armies?.TickBackgroundCk3Battles(dt * rate, advancing);
 
-            // Live Total War 3D Field Battlefield, Siege RTS Console, OR Selected Map Army Phalanx Console!
+            // Live Total War 3D Field Battlefield, Siege RTS Console, CK3 Map Numerical Battle Panel, OR Selected Map Army Console!
             if (activeBattle != null)
             {
                 activeBattle.TickAndDraw(dt, advancing, nav, cameraView, buildingShadows, hud);
@@ -551,6 +574,10 @@ namespace Orbis.Flat
             {
                 detailed.PinSiegeRtsBars(cameraView, hud);
                 hud.UpdateSiegeBattleHud(detailed, dt, () => nav.Focus(detailed.Site.Location, host.CalendarDay));
+            }
+            else if (armies != null && detailed == null && armies.TryGetInspectedFieldBattle(out var inspectedBattle))
+            {
+                hud.UpdateCk3MapBattleHud(inspectedBattle, () => OpenFieldBattle(inspectedBattle), () => armies.InspectedFieldBattleKey = -1);
             }
             else if (armies != null && detailed == null)
             {
@@ -574,6 +601,7 @@ namespace Orbis.Flat
             }
             if (detailed == null && armies != null && armies.TryPickArmy(cameraView, screen, out var pickedRealm, out var pickedCorps))
             {
+                armies.InspectedFieldBattleKey = -1;
                 host?.SetTownStatus($"选中军团：{pickedRealm.Name} 第{Math.Max(1, pickedCorps.serial)}军（{Mathf.RoundToInt(pickedCorps.strength):N0}人）");
                 return true;
             }

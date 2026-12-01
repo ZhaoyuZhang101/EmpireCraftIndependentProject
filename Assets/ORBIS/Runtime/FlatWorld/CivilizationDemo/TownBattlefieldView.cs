@@ -94,9 +94,12 @@ namespace Orbis.Flat
             string dFam = Names.PeopleOf(encounter.DefenderRealm);
             uint aRgb = TownArmyMapLayer.RealmRgbOf(encounter.AttackerRealm);
             uint dRgb = TownArmyMapLayer.RealmRgbOf(encounter.DefenderRealm);
+            int aInit = encounter.Ck3Sim != null ? encounter.Ck3Sim.Attacker.InitialSoldiers : encounter.AttackerTotal;
+            int dInit = encounter.Ck3Sim != null ? encounter.Ck3Sim.Defender.InitialSoldiers : encounter.DefenderTotal;
             Sim = new RtsFieldBattleSim(
-                encounter.AttackerRealm.Name, aFam, aRgb, encounter.AttackerTotal, encounter.AttackerCorps?.id ?? -1, encounter.AttackerRealm.Id,
-                encounter.DefenderRealm.Name, dFam, dRgb, encounter.DefenderTotal, encounter.DefenderCorps?.id ?? -1, encounter.DefenderRealm.Id);
+                encounter.AttackerRealm.Name, aFam, aRgb, aInit, encounter.AttackerCorps?.id ?? -1, encounter.AttackerRealm.Id,
+                encounter.DefenderRealm.Name, dFam, dRgb, dInit, encounter.DefenderCorps?.id ?? -1, encounter.DefenderRealm.Id);
+            encounter.Ck3Sim?.ApplyCk3StateToRtsSim(Sim);
             SelectedUnitId = -1; // Nothing selected until clicked (hover shows compact HP tooltip!)
 
             for (int i = 0; i < Sim.Units.Count; i++)
@@ -852,6 +855,27 @@ namespace Orbis.Flat
             var m = new Mesh { name = "RtsArrowVolley" };
             m.SetVertices(verts); m.SetColors(cols); m.SetTriangles(tris, 0); m.RecalculateBounds();
             return m;
+        }
+
+        /// <summary>
+        /// Writes all live 3D RTS casualties, deserters, morale & victory state seamlessly back into the
+        /// underlying CK3 numerical battle simulation and map CorpsData when the player zooms out!
+        /// </summary>
+        public void SyncBackToCk3AndCorps()
+        {
+            if (Encounter?.Ck3Sim != null)
+            {
+                Encounter.Ck3Sim.ImportFromRtsSim(Sim);
+                TownArmyMapLayer.SyncCk3ToEncounterAndCorps(Encounter);
+            }
+            else if (Encounter != null)
+            {
+                Sim.Summary(out int aAlive, out int dAlive, out _, out _, out float aMor, out float dMor);
+                Encounter.AttackerTotal = aAlive;
+                Encounter.DefenderTotal = dAlive;
+                if (Encounter.AttackerCorps != null) { Encounter.AttackerCorps.strength = aAlive; Encounter.AttackerCorps.org = aMor; }
+                if (Encounter.DefenderCorps != null) { Encounter.DefenderCorps.strength = dAlive; Encounter.DefenderCorps.org = dMor; }
+            }
         }
 
         public void Dispose()

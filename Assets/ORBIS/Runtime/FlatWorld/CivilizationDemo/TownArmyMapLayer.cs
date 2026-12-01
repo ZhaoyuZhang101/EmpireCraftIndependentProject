@@ -25,6 +25,7 @@ namespace Orbis.Flat
             public Realm AttackerRealm, DefenderRealm;
             public CorpsData AttackerCorps, DefenderCorps;
             public int AttackerTotal, DefenderTotal;
+            public Ck3BattleSimulation Ck3Sim;
         }
 
         internal sealed class SiegeBattleEncounter
@@ -70,6 +71,8 @@ namespace Orbis.Flat
         readonly List<(Realm realm, CorpsData corps, int tile)> activeCorps = new List<(Realm, CorpsData, int)>();
         readonly Dictionary<int, int> tileSlotCounts = new Dictionary<int, int>();
         readonly Dictionary<int, int> tileSlotCursor = new Dictionary<int, int>();
+        readonly Dictionary<long, Ck3BattleSimulation> ck3Battles = new Dictionary<long, Ck3BattleSimulation>();
+        readonly Dictionary<long, FieldBattleEncounter> encountersByKey = new Dictionary<long, FieldBattleEncounter>();
 
         public readonly List<FieldBattleEncounter> ActiveFieldBattles = new List<FieldBattleEncounter>();
         public readonly List<SiegeBattleEncounter> ActiveSieges = new List<SiegeBattleEncounter>();
@@ -77,6 +80,52 @@ namespace Orbis.Flat
         public long SelectedCorpsId { get; set; } = -1;
         public long HoveredCorpsId { get; private set; } = -1;
         public long ForcedHoverCorpsId { get; set; } = -1;
+        public long InspectedFieldBattleKey { get; set; } = -1;
+
+        public bool TryGetInspectedFieldBattle(out FieldBattleEncounter encounter)
+        {
+            encounter = null;
+            if (InspectedFieldBattleKey < 0) return false;
+            for (int i = 0; i < ActiveFieldBattles.Count; i++)
+                if (ActiveFieldBattles[i].Key == InspectedFieldBattleKey) { encounter = ActiveFieldBattles[i]; return true; }
+            return encountersByKey.TryGetValue(InspectedFieldBattleKey, out encounter) && encounter?.Ck3Sim != null;
+        }
+
+        /// <summary>
+        /// Advances all NON-observed field battles via the Crusader Kings III numerical phase engine
+        /// and continuously syncs surviving soldiers & morale straight back to live CorpsData on the map!
+        /// </summary>
+        public void TickBackgroundCk3Battles(float dt, bool advancing)
+        {
+            for (int i = 0; i < ActiveFieldBattles.Count; i++)
+            {
+                var b = ActiveFieldBattles[i];
+                var sim = b.Ck3Sim;
+                if (sim == null || sim.ObservedInRts || sim.IsFinished) continue;
+                if (advancing && dt > 0f) sim.Tick(dt);
+                SyncCk3ToEncounterAndCorps(b);
+            }
+        }
+
+        public static void SyncCk3ToEncounterAndCorps(FieldBattleEncounter b)
+        {
+            if (b?.Ck3Sim == null) return;
+            var sim = b.Ck3Sim;
+            b.AttackerTotal = sim.Attacker.AliveSoldiers;
+            b.DefenderTotal = sim.Defender.AliveSoldiers;
+            if (b.AttackerCorps != null)
+            {
+                b.AttackerCorps.strength = Math.Max(0f, sim.Attacker.AliveSoldiers);
+                b.AttackerCorps.org = Mathf.Clamp(sim.Attacker.Morale, 0f, 100f);
+                if (sim.IsFinished && sim.WinnerSide == 1) b.AttackerCorps.task = "retreat";
+            }
+            if (b.DefenderCorps != null)
+            {
+                b.DefenderCorps.strength = Math.Max(0f, sim.Defender.AliveSoldiers);
+                b.DefenderCorps.org = Mathf.Clamp(sim.Defender.Morale, 0f, 100f);
+                if (sim.IsFinished && sim.WinnerSide == 0) b.DefenderCorps.task = "retreat";
+            }
+        }
 
         public bool TryGetSelectedCorpsSnapshot(out RtsUnit unit, out string formationName, out string taskLabel)
         {
@@ -411,8 +460,31 @@ namespace Orbis.Flat
                     {
                         var cap = b;
                         string title = $"{b.AttackerRealm.Name} {b.AttackerTotal:N0} vs {b.DefenderRealm.Name} {b.DefenderTotal:N0}";
-                        string sub = "实时野战交锋 · 点击放大观战";
-                        hud.PinBattleBadge(title, sub, isSiege: false, pt, () => onOpenFieldBattle?.Invoke(cap));
+                        var sim = b.Ck3Sim;
+                        string sub;
+                        if (sim != null)
+                        {
+                            string advShort = sim.NetAdvantage > 0 ? $"攻优+{sim.NetAdvantage}"
+                                : sim.NetAdvantage < 0 ? $"守优+{-sim.NetAdvantage}" : "均势";
+                            sub = $"第{sim.BattleDay}日·{Ck3BattleSimulation.PhaseLabel(sim.Phase)} · {advShort} · 点击观战";
+                        }
+                        else
+                        {
+                            sub = "CK3数值会战中 · 点击查看数值/观战";
+                        }
+                        hud.PinBattleBadge(title, sub, isSiege: false, pt, () =>
+                        {
+                            if (InspectedFieldBattleKey == cap.Key)
+                            {
+                                InspectedFieldBattleKey = -1;
+                                onOpenFieldBattle?.Invoke(cap);
+                            }
+                            else
+                            {
+                                SelectedCorpsId = -1;
+                                InspectedFieldBattleKey = cap.Key;
+                            }
+                        });
                     }
                 }
                 for (int i = 0; i < ActiveSieges.Count; i++)
@@ -479,6 +551,7 @@ namespace Orbis.Flat
                     float dist = CorpsSystem.ZoneDistance(cellA, cellB);
                     bool engaging = dist < 0.5f || (dist <= 1.5f && (cA.task == "attack" || cB.task == "attack"));
                     if (!engaging) continue;
+                    if (cA.task == "retreat" || cB.task == "retreat") continue;
                     // Skip if this tile is already an active city siege seat
                     int midTile = cA.task == "attack" && dist >= 0.5f ? tB : tA;
                     int cid = empire.TileCity[midTile];
@@ -487,21 +560,80 @@ namespace Orbis.Flat
                     paired.Add(cA.id);
                     paired.Add(cB.id);
                     var loc = dist < 0.5f ? TileLocation(tA) : LerpLoc(TileLocation(tA), TileLocation(tB), 0.5f);
-                    ActiveFieldBattles.Add(new FieldBattleEncounter
+                    long key = MakeBattleKey(cA.id, cB.id);
+                    if (!ck3Battles.TryGetValue(key, out var sim))
                     {
-                        Key = (cA.id << 20) ^ cB.id,
+                        var terrain = ClassifyTerrain(map, midTile, tA, tB, out bool riverCrossing);
+                        ResolveCommander(empire, rA, cA, out string atkCmd, out int atkMartial);
+                        ResolveCommander(empire, rB, cB, out string defCmd, out int defMartial);
+                        sim = new Ck3BattleSimulation(
+                            key, midTile, terrain, riverCrossing,
+                            rA.Name, Names.PeopleOf(rA), RealmRgbOf(rA), Mathf.RoundToInt(cA.strength), RtsUnit.FromCorpsArm(cA.arm), cA.id, rA.Id, atkCmd, atkMartial,
+                            rB.Name, Names.PeopleOf(rB), RealmRgbOf(rB), Mathf.RoundToInt(cB.strength), RtsUnit.FromCorpsArm(cB.arm), cB.id, rB.Id, defCmd, defMartial);
+                        ck3Battles[key] = sim;
+                    }
+                    if (sim.IsFinished) continue;
+                    var enc = new FieldBattleEncounter
+                    {
+                        Key = key,
                         Tile = midTile,
                         Location = loc,
                         AttackerRealm = rA,
                         DefenderRealm = rB,
                         AttackerCorps = cA,
                         DefenderCorps = cB,
-                        AttackerTotal = Mathf.RoundToInt(cA.strength),
-                        DefenderTotal = Mathf.RoundToInt(cB.strength)
-                    });
+                        AttackerTotal = sim.Attacker.AliveSoldiers,
+                        DefenderTotal = sim.Defender.AliveSoldiers,
+                        Ck3Sim = sim
+                    };
+                    encountersByKey[key] = enc;
+                    ActiveFieldBattles.Add(enc);
                     break;
                 }
             }
+        }
+
+        static long MakeBattleKey(long idA, long idB) =>
+            idA <= idB ? ((idA << 20) ^ idB) : ((idB << 20) ^ idA);
+
+        static Ck3TerrainType ClassifyTerrain(WorldData w, int midTile, int tileA, int tileB, out bool riverCrossing)
+        {
+            riverCrossing = false;
+            if (w == null || (uint)midTile >= (uint)w.Count) return Ck3TerrainType.Plains;
+            if (w.Water != null)
+            {
+                if (w.Water[midTile] == WaterKind.River
+                    || ((uint)tileA < (uint)w.Count && w.Water[tileA] == WaterKind.River)
+                    || ((uint)tileB < (uint)w.Count && w.Water[tileB] == WaterKind.River))
+                    riverCrossing = true;
+            }
+            short elev = w.Elevation != null ? w.Elevation[midTile] : (short)200;
+            if (elev >= 1800) return Ck3TerrainType.Mountains;
+            if (elev >= 900) return Ck3TerrainType.Hills;
+            Biome b = w.Biomes != null ? w.Biomes[midTile] : Biome.Grassland;
+            return b switch
+            {
+                Biome.Woodland => Ck3TerrainType.Forest,
+                Biome.Taiga => Ck3TerrainType.Forest,
+                Biome.Rainforest => Ck3TerrainType.Jungle,
+                Biome.Desert => Ck3TerrainType.Desert,
+                Biome.Wetland => Ck3TerrainType.Wetlands,
+                Biome.Alpine => Ck3TerrainType.Mountains,
+                Biome.Snow => Ck3TerrainType.Mountains,
+                _ => Ck3TerrainType.Plains
+            };
+        }
+
+        static void ResolveCommander(EmpireWorld empire, Realm realm, CorpsData corps, out string name, out int martial)
+        {
+            Person general = corps != null && corps.general_id >= 0 ? empire?.PersonByKey(corps.general_id) : null;
+            Person leader = general ?? realm?.Ruler;
+            name = leader != null && !string.IsNullOrEmpty(leader.FullName())
+                ? leader.FullName()
+                : $"{realm?.Name ?? "军团"}第{Math.Max(1, corps?.serial ?? 1)}军统帅";
+            long seed = Math.Abs((leader != null ? leader.Id * 37L : 0L) + (corps != null ? corps.id * 17L : 0L) + (realm != null ? realm.Id * 13L : 0L));
+            int entrenchBonus = corps != null ? Mathf.RoundToInt(corps.entrench * 10f) : 0;
+            martial = Math.Clamp(10 + (int)(seed % 13L) + entrenchBonus, 8, 26);
         }
 
         bool IsInFieldBattle(long corpsId)

@@ -987,6 +987,11 @@ namespace EmpireCraft.Core
         public int Side1Deserters { get; private set; }
         public string LastTacticalEvent { get; private set; } = "两军列阵对峙，斥候与轻骑已开始侧翼迂回";
 
+        public void InjectTacticalBanner(string text)
+        {
+            if (!string.IsNullOrEmpty(text)) LastTacticalEvent = text;
+        }
+
         int nextProjId = 1;
         int nextDeserterId = 1;
         uint rngState = 0x9E3779B9u;
