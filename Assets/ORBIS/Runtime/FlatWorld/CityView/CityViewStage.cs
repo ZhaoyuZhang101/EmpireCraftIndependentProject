@@ -45,10 +45,29 @@ namespace Orbis.Flat
 
         static Vector3 P(CityPoint p, float y) => new Vector3((float)p.X, y, (float)p.Y);
 
+        // The game's building models are in "town metres"; a cottage three of them wide is a nine metre house.
+        public const float ModelScale = 3f;
+        const float BucketSize = 250f, DetailRange = 1300f;
+
+        // A patch of the city: its buildings as instanced game models when the camera is near, as one cheap
+        // mesh of plain blocks when it is far.
+        sealed class Bucket
+        {
+            public Vector3 Centre; public GameObject Proxy; public Batch ProxyBatch = new Batch();
+            public readonly Dictionary<Mesh, List<Matrix4x4>> Models = new Dictionary<Mesh, List<Matrix4x4>>();
+            public readonly List<(Mesh mesh, Matrix4x4[] matrices)> Draws = new List<(Mesh, Matrix4x4[])>();
+        }
+
         readonly GameObject root;
         readonly Camera stageCam;
-        readonly RenderTexture renderTexture;
-        readonly Material material;
+        readonly RenderTexture renderTexture, sceneTexture;
+        readonly Material material, modelMaterial, resolveMaterial;
+        readonly MaterialPropertyBlock instanceBlock = new MaterialPropertyBlock();
+        readonly Dictionary<long, Bucket> buckets = new Dictionary<long, Bucket>();
+        readonly Dictionary<(TownBuildingKind, int), Mesh> gameMeshes = new Dictionary<(TownBuildingKind, int), Mesh>();
+        string family = "Huaxia";
+        public int ModelCount { get; private set; }
+        public int DetailedBuckets { get; private set; }
         readonly List<Mesh> meshes = new List<Mesh>();
         readonly List<GameObject> parts = new List<GameObject>();
         Vector2 target; float distance = 2400f, yaw, pitch = 58f, extent = 3600f;
@@ -70,11 +89,25 @@ namespace Orbis.Flat
             stageCam = camGo.AddComponent<Camera>();
             stageCam.enabled = false;
             stageCam.clearFlags = CameraClearFlags.SolidColor;
-            stageCam.backgroundColor = new Color(.80f, .87f, .93f, 1f);
+            // The town shaders light in linear values (the map view converts on display), so the stage renders
+            // into a half-float picture and converts once at the end.
+            sceneTexture = new RenderTexture(width, height, 24, RenderTextureFormat.ARGBHalf)
+            { name = "CityViewSceneRT", antiAliasing = 4, filterMode = FilterMode.Bilinear, hideFlags = HideFlags.DontSaveInEditor | HideFlags.DontSaveInBuild };
+            sceneTexture.Create();
+            stageCam.backgroundColor = new Color(.80f, .87f, .93f, 1f).linear;
             stageCam.cullingMask = 1 << StageLayer;
             stageCam.fieldOfView = 34f;
-            stageCam.targetTexture = renderTexture;
+            stageCam.allowHDR = false;
+            stageCam.targetTexture = sceneTexture;
             material = new Material(Resources.Load<Shader>("ORBIS/CityView")) { hideFlags = HideFlags.DontSave };
+            resolveMaterial = new Material(Resources.Load<Shader>("ORBIS/CityViewResolve")) { hideFlags = HideFlags.DontSave };
+            // an own copy of the building material: the shared one carries the planet's lighting frame, while
+            // a zero chart centre switches the shader to its stand-alone key light
+            modelMaterial = new Material(Resources.Load<Shader>("ORBIS/CivilizationDemo/TownArchitecture")) { hideFlags = HideFlags.DontSave, enableInstancing = true };
+            modelMaterial.SetFloat("_BuildProgress", 1); modelMaterial.SetFloat("_RegionalModelFraction", 1);
+            modelMaterial.SetVector("_TownChartCenter", Vector4.zero);
+            var ones = new float[1023]; for (int i = 0; i < ones.Length; i++) ones[i] = 1;
+            instanceBlock.SetFloatArray("_BuildProgress", ones); instanceBlock.SetFloatArray("_RegionalModelFraction", ones);
         }
 
         public static Color32 ZoneColour(CityZone z) => z switch
@@ -95,10 +128,11 @@ namespace Orbis.Flat
 
         static Color32 Shade(Color32 c, float k) => new Color32((byte)Mathf.Clamp(c.r * k, 0, 255), (byte)Mathf.Clamp(c.g * k, 0, 255), (byte)Mathf.Clamp(c.b * k, 0, 255), 255);
 
-        public void Load(CityGrowth city, CityLayout layout)
+        public void Load(CityGrowth city, CityLayout layout, string architectureFamily = null)
         {
             Clear();
             if (city == null || layout == null) return;
+            family = string.IsNullOrEmpty(architectureFamily) ? "Huaxia" : architectureFamily;
             extent = (float)city.Site.HalfExtent;
             var field = city.Field; var g = city.Graph;
 
@@ -161,71 +195,202 @@ namespace Orbis.Flat
             }
             Add(flats, "BlocksAndStreets");
 
-            // houses: roof in the zone colour, walls shaded by which way they face
-            var houses = new Batch(); int count = 0;
-            var sun = new Vector2(-.55f, -.83f);
+            // buildings: the game's culture models and the modern ones, bucketed for level of detail
+            int count = 0;
             foreach (var lot in layout.Lots)
             {
                 Color32 baseCol = ZoneColour(lot.Zone);
                 foreach (var b in lot.Buildings)
                 {
-                    var fp = b.Footprint; if (fp == null || fp.Length < 3) continue;
                     count++;
-                    float tint = .96f + (((uint)count * 2654435761u >> 24) & 31) / 31f * .07f;
-                    float h = Mathf.Max(1, b.Storeys) * StoreyHeight + (lot.Zone == CityZone.Old ? 1.2f : 0f);
-                    houses.Poly(fp, h, Shade(baseCol, tint));
+                    uint hash = (uint)count * 2654435761u;
+                    var bucket = BucketAt(b.Centre);
+                    Vector3 pos = P(b.Centre, 0);
+                    var rot = Quaternion.LookRotation(new Vector3((float)-b.Axis.Y, 0, (float)b.Axis.X), Vector3.up);
+                    float height;
+                    switch (b.Kind)
+                    {
+                        case CityBuildingKind.House: AddModel(bucket, GameMesh(TownBuildingKind.Cottage, (int)(hash >> 8) % 3), pos, rot, ModelScale); height = 7.5f; break;
+                        case CityBuildingKind.Hall: AddModel(bucket, GameMesh(TownBuildingKind.Hall, 0), pos, rot, ModelScale); height = 13f; break;
+                        case CityBuildingKind.Market: AddModel(bucket, GameMesh(TownBuildingKind.Market, 0), pos, rot, ModelScale); height = 7.5f; break;
+                        case CityBuildingKind.Workshop: AddModel(bucket, GameMesh(TownBuildingKind.Workshop, 0), pos, rot, ModelScale); height = 7.8f; break;
+                        case CityBuildingKind.Granary: AddModel(bucket, GameMesh(TownBuildingKind.Granary, 0), pos, rot, ModelScale); height = 7.2f; break;
+                        case CityBuildingKind.Palace:
+                        {
+                            // the great hall in its court, two lesser halls behind
+                            float k = Mathf.Clamp((float)Math.Min(b.Width, b.Depth) / 34f, 1.2f, 2.2f) * ModelScale;
+                            AddModel(bucket, GameMesh(TownBuildingKind.Hall, 0), pos, rot, k);
+                            var court = TownArchitecture.PalaceCourt(root.transform, family);
+                            court.transform.SetLocalPositionAndRotation(pos, rot); court.transform.localScale = Vector3.one * k;
+                            foreach (var t in court.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = StageLayer;
+                            foreach (var r in court.GetComponentsInChildren<MeshRenderer>(true)) { r.sharedMaterial = modelMaterial; r.shadowCastingMode = ShadowCastingMode.Off; r.receiveShadows = false; }
+                            parts.Add(court);
+                            Vector3 back = rot * Vector3.forward * (k * 6.2f), sideways = rot * Vector3.right * (k * 4.4f);
+                            AddModel(bucket, GameMesh(TownBuildingKind.Hall, 0), pos + back - sideways, rot, k * .6f);
+                            AddModel(bucket, GameMesh(TownBuildingKind.Hall, 0), pos + back + sideways, rot, k * .6f);
+                            height = 0; break;
+                        }
+                        default:
+                            AddModel(bucket, CityModernModels.Get(b.Kind, (float)b.Width, (float)b.Depth, b.Storeys, (int)(hash >> 10) % 11), pos, rot, 1f);
+                            height = CityModernModels.HeightOf(b.Kind, b.Storeys); break;
+                    }
+                    if (height <= 0) continue;
+                    // the far stand-in: a plain block in the zone colour
+                    float tint = .96f + ((hash >> 24) & 31) / 31f * .07f;
+                    var fp = b.Footprint;
+                    bucket.ProxyBatch.Poly(fp, height, Shade(baseCol, tint));
                     bool ccw = CityGeometry.SignedArea(fp) > 0;
                     for (int i = 0; i < fp.Length; i++)
                     {
                         CityPoint p = fp[i], q = fp[(i + 1) % fp.Length];
                         CityPoint outward = (q - p).Normalized.Perp * (ccw ? -1 : 1);
-                        float facing = Mathf.Max(0, (float)(outward.X * sun.x + outward.Y * sun.y));
-                        houses.Quad(P(p, 0), P(q, 0), P(q, h), P(p, h), Shade(baseCol, tint * (.66f + .22f * facing)));
+                        float facing = Mathf.Max(0, (float)(outward.X * -.55 + outward.Y * -.83));
+                        bucket.ProxyBatch.Quad(P(p, 0), P(q, 0), P(q, height), P(p, height), Shade(baseCol, tint * (.66f + .22f * facing)));
                     }
                 }
+                if (lot.Zone == CityZone.Park) Trees(lot);
             }
             BuildingCount = count;
-            Add(houses, "Houses");
 
-            // standing walls with gaps at the gates, and the station
-            var extras = new Batch();
+            // standing walls from the game's curtain and gatehouse pieces, with a plain ribbon for the far view
             foreach (var wall in city.Walls)
             {
                 if (wall.Demolished || wall.Outline == null) continue;
+                int tier = wall.Era <= 2 ? 2 : 1;
+                const float piece = 10f * ModelScale, gateClear = TownFortifications.GateHalf * ModelScale + 2f;
+                Mesh curtain = TownArchitecture.FortMesh(family, false, TownArchitecture.FortPart.Curtain, 10f, true, tier);
+                Mesh gatehouse = TownArchitecture.FortMesh(family, false, TownArchitecture.FortPart.Gatehouse, TownFortifications.GateHalf * 2, true, tier);
+                float wallHeight = (tier == 2 ? 3.6f : 3.2f) * ModelScale;
+                foreach (var gate in wall.Gates)
+                {
+                    // the gatehouse stands across the wall line where the road passes
+                    CityPoint nearest = gate, along = new CityPoint(1, 0); double best = double.MaxValue;
+                    for (int i = 0; i < wall.Outline.Count; i++)
+                    {
+                        CityPoint a = wall.Outline[i], b = wall.Outline[(i + 1) % wall.Outline.Count];
+                        double dd = CityGeometry.SegmentDistance(gate, a, b, out double t);
+                        if (dd < best && CityPoint.Distance(a, b) > .1) { best = dd; nearest = CityPoint.Lerp(a, b, t); along = (b - a).Normalized; }
+                    }
+                    if (field.IsWater(nearest)) continue;
+                    AddModel(BucketAt(nearest), gatehouse, P(nearest, 0), FacingInward(nearest, along, city.Site.Centre), ModelScale);
+                }
                 for (int i = 0; i < wall.Outline.Count; i++)
                 {
                     CityPoint a = wall.Outline[i], b = wall.Outline[(i + 1) % wall.Outline.Count];
                     double len = CityPoint.Distance(a, b); if (len < .5) continue;
                     CityPoint dir = (b - a).Normalized, side = dir.Perp;
-                    for (double s = 0; s < len; s += 12)
+                    int pieces = Math.Max(1, (int)Math.Round(len / piece));
+                    for (int k = 0; k < pieces; k++)
                     {
-                        CityPoint p = a + dir * s, q = a + dir * Math.Min(len, s + 12), mid = CityPoint.Lerp(p, q, .5);
-                        bool gate = false; foreach (var gatePoint in wall.Gates) gate |= CityPoint.Distance(mid, gatePoint) < 16;
-                        bool water = field.IsWater(mid);
-                        if (gate || water) continue;
-                        const float hw = 3f, top = 9f;
-                        Vector3 p0 = P(p - side * hw, 0), p1 = P(p + side * hw, 0), q0 = P(q - side * hw, 0), q1 = P(q + side * hw, 0), up = Vector3.up * top;
-                        extras.Quad(p0 + up, p1 + up, q1 + up, q0 + up, WallTop);
-                        extras.Quad(p0, q0, q0 + up, p0 + up, WallSide);
-                        extras.Quad(p1, q1, q1 + up, p1 + up, Shade(WallSide, .86f));
-                        extras.Quad(p0, p1, p1 + up, p0 + up, WallSide);
-                        extras.Quad(q0, q1, q1 + up, q0 + up, WallSide);
+                        CityPoint p = CityPoint.Lerp(a, b, (double)k / pieces), q = CityPoint.Lerp(a, b, (double)(k + 1) / pieces), mid = CityPoint.Lerp(p, q, .5);
+                        bool gate = false; foreach (var gatePoint in wall.Gates) gate |= CityPoint.Distance(mid, gatePoint) < gateClear;
+                        if (gate || field.IsWater(mid)) continue;
+                        var bucket = BucketAt(mid);
+                        float stretch = (float)(CityPoint.Distance(p, q) / piece);
+                        AddModel(bucket, curtain, P(mid, 0), FacingInward(mid, dir, city.Site.Centre), new Vector3(ModelScale * stretch, ModelScale, ModelScale));
+                        const float hw = 2f;
+                        Vector3 p0 = P(p - side * hw, 0), p1 = P(p + side * hw, 0), q0 = P(q - side * hw, 0), q1 = P(q + side * hw, 0), up = Vector3.up * wallHeight;
+                        bucket.ProxyBatch.Quad(p0 + up, p1 + up, q1 + up, q0 + up, WallTop);
+                        bucket.ProxyBatch.Quad(p0, q0, q0 + up, p0 + up, WallSide);
+                        bucket.ProxyBatch.Quad(p1, q1, q1 + up, p1 + up, Shade(WallSide, .86f));
                     }
                 }
             }
             if (city.Station.HasValue)
             {
-                var quad = CityGeometry.Quad(city.Station.Value, CityPoint.FromAngle(double.IsNaN(city.RailBearing) ? 0 : city.RailBearing + Math.PI / 2), 60, 14);
-                extras.Poly(quad, 9, StationCol);
-                for (int i = 0; i < 4; i++) extras.Quad(P(quad[i], 0), P(quad[(i + 1) % 4], 0), P(quad[(i + 1) % 4], 9), P(quad[i], 9), Shade(StationCol, .8f));
+                double bearing = double.IsNaN(city.RailBearing) ? 0 : city.RailBearing;
+                // the hall lies along the track, its entrance towards the town
+                CityPoint along = CityPoint.FromAngle(bearing + Math.PI / 2), toTown = CityPoint.FromAngle(bearing + Math.PI);
+                CityPoint at = city.Station.Value + toTown * 22;
+                var bucket = BucketAt(at);
+                var rot = Quaternion.LookRotation(new Vector3((float)-toTown.X, 0, (float)-toTown.Y), Vector3.up);
+                AddModel(bucket, CityModernModels.Station(), P(at, 0), rot, 1f);
+                var quad = CityGeometry.Quad(at, along, CityModernModels.StationWidth / 2, CityModernModels.StationDepth / 2);
+                bucket.ProxyBatch.Poly(quad, 12, StationCol);
+                for (int i = 0; i < 4; i++) bucket.ProxyBatch.Quad(P(quad[i], 0), P(quad[(i + 1) % 4], 0), P(quad[(i + 1) % 4], 12), P(quad[i], 12), Shade(StationCol, .8f));
             }
-            Add(extras, "WallsAndStation");
+            foreach (var bucket in buckets.Values)
+            {
+                if (bucket.ProxyBatch.V.Count > 0)
+                {
+                    var mesh = bucket.ProxyBatch.ToMesh("CityView_Far"); meshes.Add(mesh); VertexCount += bucket.ProxyBatch.V.Count;
+                    bucket.Proxy = new GameObject("Far") { layer = StageLayer, hideFlags = HideFlags.DontSave };
+                    bucket.Proxy.transform.SetParent(root.transform, false);
+                    bucket.Proxy.AddComponent<MeshFilter>().sharedMesh = mesh;
+                    var mr = bucket.Proxy.AddComponent<MeshRenderer>();
+                    mr.sharedMaterial = material; mr.shadowCastingMode = ShadowCastingMode.Off; mr.receiveShadows = false;
+                    parts.Add(bucket.Proxy);
+                }
+                bucket.ProxyBatch = null;
+                foreach (var kv in bucket.Models)
+                    for (int i = 0; i < kv.Value.Count; i += 1023)
+                    {
+                        var chunk = new Matrix4x4[Math.Min(1023, kv.Value.Count - i)];
+                        kv.Value.CopyTo(i, chunk, 0, chunk.Length);
+                        bucket.Draws.Add((kv.Key, chunk)); ModelCount += chunk.Length;
+                    }
+                bucket.Models.Clear();
+            }
 
             // start looking at the whole built-up area
             float reach = 300;
             foreach (var e in g.Edges)
                 if (e.Alive && e.Class <= StreetClass.Arterial) reach = Mathf.Max(reach, (float)CityPoint.Distance(g.PA(e), city.Site.Centre));
             Frame(Mathf.Min(reach, extent));
+        }
+
+        Bucket BucketAt(CityPoint p)
+        {
+            int i = Mathf.FloorToInt((float)p.X / BucketSize), j = Mathf.FloorToInt((float)p.Y / BucketSize);
+            long key = ((long)i << 32) ^ (uint)j;
+            if (!buckets.TryGetValue(key, out var b))
+                buckets[key] = b = new Bucket { Centre = StageOrigin + new Vector3((i + .5f) * BucketSize, 0, (j + .5f) * BucketSize) };
+            return b;
+        }
+
+        void AddModel(Bucket bucket, Mesh mesh, Vector3 position, Quaternion rotation, float scale) => AddModel(bucket, mesh, position, rotation, Vector3.one * scale);
+
+        void AddModel(Bucket bucket, Mesh mesh, Vector3 position, Quaternion rotation, Vector3 scale)
+        {
+            if (!mesh) return;
+            if (!bucket.Models.TryGetValue(mesh, out var list)) bucket.Models[mesh] = list = new List<Matrix4x4>();
+            list.Add(Matrix4x4.TRS(StageOrigin + position, rotation, scale));
+        }
+
+        // One of the game's own building meshes for this city's culture (the simplified form, shared by every instance).
+        Mesh GameMesh(TownBuildingKind kind, int variant)
+        {
+            if (kind != TownBuildingKind.Cottage) variant = 0;
+            if (gameMeshes.TryGetValue((kind, variant), out var mesh) && mesh) return mesh;
+            var go = TownArchitecture.Building(null, kind, true, family, variant);
+            mesh = go.GetComponent<MeshFilter>().sharedMesh;
+            UnityEngine.Object.Destroy(go);
+            return gameMeshes[(kind, variant)] = mesh;
+        }
+
+        // Wall pieces run along X with their outer face towards -Z: turn that face away from the city centre.
+        static Quaternion FacingInward(CityPoint at, CityPoint along, CityPoint centre)
+        {
+            CityPoint inward = along.Perp;
+            if (CityPoint.Dot(inward, centre - at) < 0) inward = inward * -1;
+            return Quaternion.LookRotation(new Vector3((float)inward.X, 0, (float)inward.Y), Vector3.up);
+        }
+
+        // Park trees on a jittered grid inside the lot.
+        void Trees(CityLot lot)
+        {
+            double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
+            foreach (var p in lot.Outline) { minX = Math.Min(minX, p.X); minY = Math.Min(minY, p.Y); maxX = Math.Max(maxX, p.X); maxY = Math.Max(maxY, p.Y); }
+            const double step = 15;
+            for (double y = Math.Floor(minY / step) * step; y <= maxY; y += step)
+                for (double x = Math.Floor(minX / step) * step; x <= maxX; x += step)
+                {
+                    ulong h = CityRng.Hash(77, (long)Math.Round(x), (long)Math.Round(y));
+                    var p = new CityPoint(x + ((h & 255) / 255.0 - .5) * 9, y + (((h >> 8) & 255) / 255.0 - .5) * 9);
+                    if (((h >> 16) & 7) < 2 || !CityGeometry.Contains(lot.Outline, p)) continue;
+                    float size = .8f + ((h >> 20) & 15) / 15f * .5f;
+                    AddModel(BucketAt(p), CityModernModels.Tree((int)((h >> 24) % 3)), P(p, 0), Quaternion.Euler(0, (h >> 28) % 360, 0), size);
+                }
         }
 
         static int Rank(StreetClass c) => c == StreetClass.Expressway ? 4 : c == StreetClass.Arterial ? 3 : c == StreetClass.Trunk ? 2 : c == StreetClass.Street ? 1 : 0;
@@ -252,7 +417,7 @@ namespace Orbis.Flat
         {
             foreach (var go in parts) UnityEngine.Object.Destroy(go);
             foreach (var mesh in meshes) UnityEngine.Object.Destroy(mesh);
-            parts.Clear(); meshes.Clear(); BuildingCount = 0; VertexCount = 0;
+            parts.Clear(); meshes.Clear(); buckets.Clear(); gameMeshes.Clear(); BuildingCount = 0; VertexCount = 0; ModelCount = 0;
         }
 
         // ------------------------------------------------------------ camera
@@ -290,7 +455,20 @@ namespace Orbis.Flat
             // keep the depth range tight so flat layers a few decimetres apart never flicker
             stageCam.nearClipPlane = Mathf.Max(2f, distance * .08f);
             stageCam.farClipPlane = distance * 4f + extent * 3f;
+            // near the camera the real models, farther off the plain blocks
+            Vector3 eye = stageCam.transform.position; int detailed = 0;
+            foreach (var bucket in buckets.Values)
+            {
+                bool near = (bucket.Centre - eye).magnitude < DetailRange;
+                if (bucket.Proxy && bucket.Proxy.activeSelf == near) bucket.Proxy.SetActive(!near);
+                if (!near) continue;
+                detailed++;
+                foreach (var (mesh, matrices) in bucket.Draws)
+                    Graphics.DrawMeshInstanced(mesh, 0, modelMaterial, matrices, matrices.Length, instanceBlock, ShadowCastingMode.Off, false, StageLayer, stageCam);
+            }
+            DetailedBuckets = detailed;
             stageCam.Render();
+            Graphics.Blit(sceneTexture, renderTexture, resolveMaterial);
         }
 
         public void Dispose()
@@ -299,7 +477,10 @@ namespace Orbis.Flat
             disposed = true;
             Clear();
             if (renderTexture) { renderTexture.Release(); UnityEngine.Object.Destroy(renderTexture); }
+            if (sceneTexture) { sceneTexture.Release(); UnityEngine.Object.Destroy(sceneTexture); }
             if (material) UnityEngine.Object.Destroy(material);
+            if (modelMaterial) UnityEngine.Object.Destroy(modelMaterial);
+            if (resolveMaterial) UnityEngine.Object.Destroy(resolveMaterial);
             if (root) UnityEngine.Object.Destroy(root);
         }
     }

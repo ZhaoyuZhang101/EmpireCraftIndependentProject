@@ -15,7 +15,7 @@ namespace Orbis.Flat
             DisposeCityPanorama();
             var citySite = CityViewBuilder.MakeSite(site, town, all);
             int era = CityViewBuilder.EraOf(site), population = CityViewBuilder.PopulationOf(site);
-            cityPanorama = new CityPanoramaWindow(citySite, site.Name, era, population, CityViewBuilder.History(site, era), () => { DisposeCityPanorama(); CloseHudWindow(); });
+            cityPanorama = new CityPanoramaWindow(citySite, site.Name, site.ArchitectureFamily ?? site.Family, era, population, CityViewBuilder.History(site, era), () => { DisposeCityPanorama(); CloseHudWindow(); });
             OpenHudWindow("city_panorama", cityPanorama, 0);
             SetStatus($"已展开 {site.Name} 的城郭全景（{CityViewBuilder.EraNames[era]}）：街巷按真实尺度铺开，可切换看它各个时期的样子。");
         }

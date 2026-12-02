@@ -33,7 +33,7 @@ namespace EmpireCraft.UI
         readonly Action onClose;
         readonly CityViewStage stage;
         readonly CitySite site;
-        readonly string cityName;
+        readonly string cityName, family;
         readonly int liveEra, livePopulation;
         readonly int[] history;
         readonly Dictionary<int, CityViewResult> grown = new Dictionary<int, CityViewResult>();
@@ -43,8 +43,9 @@ namespace EmpireCraft.UI
         int dragButton = -1; Vector2 lastPointer;
         bool disposed;
 
-        public CityPanoramaWindow(CitySite site, string cityName, int era, int population, int[] history, Action onClose)
+        public CityPanoramaWindow(CitySite site, string cityName, string family, int era, int population, int[] history, Action onClose)
         {
+            this.family = family;
             this.site = site; this.cityName = cityName; this.onClose = onClose; this.history = history;
             liveEra = wantedEra = era; livePopulation = population;
             stage = new CityViewStage(1280, 720);
@@ -166,7 +167,7 @@ namespace EmpireCraft.UI
                 Debug.LogException(result.Error ?? new Exception("city view growth failed"));
                 return;
             }
-            stage.Load(result.City, result.Layout);
+            stage.Load(result.City, result.Layout, family);
             var m = CityMetrics.Measure(result.City.Graph);
             int walls = 0; foreach (var w in result.City.Walls) if (!w.Demolished) walls++;
             subtitleLabel.text = result.Era == liveEra ? $"{CityViewBuilder.EraNames[result.Era]} · 人口 {livePopulation:N0}"

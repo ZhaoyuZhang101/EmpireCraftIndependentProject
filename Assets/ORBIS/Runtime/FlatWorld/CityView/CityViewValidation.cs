@@ -113,7 +113,7 @@ namespace Orbis.Flat
                         if (window == null) { Check(false, "panorama window stays open"); Finish(outDir, 1); return; }
                         if (!window.Showing(era)) return;
                         lines.Add($"ERA {era} {CityViewBuilder.EraNames[era]} grown in {(EditorApplication.timeSinceStartup - requestedAt):0.0}s: {window.Facts}");
-                        Check(window.Stage.VertexCount > 1000, $"era {era}: meshes built ({window.Stage.VertexCount} vertices, {window.Stage.BuildingCount} buildings)");
+                        Check(window.Stage.VertexCount > 1000 && window.Stage.ModelCount >= window.Stage.BuildingCount, $"era {era}: meshes built ({window.Stage.VertexCount} vertices, {window.Stage.BuildingCount} buildings, {window.Stage.ModelCount} model instances)");
                         stage = 2; waitFrames = 2; return;
                     }
                     case 2:
@@ -128,7 +128,16 @@ namespace Orbis.Flat
                     {
                         var window = app.CityPanorama;
                         Save(window.Stage, Path.Combine(outDir, $"city-view-era{era}-close.png"));
+                        Check(window.Stage.DetailedBuckets > 0, $"era {era}: the close view draws the game's models ({window.Stage.DetailedBuckets} patches in detail)");
                         if (era == 3) SaveUi(Path.Combine(outDir, "city-view-window.png"));
+                        // down among the houses
+                        window.Stage.Zoom(8); window.Stage.Orbit(-18, -14);
+                        stage = 4; waitFrames = 2; return;
+                    }
+                    case 4:
+                    {
+                        var window = app.CityPanorama;
+                        Save(window.Stage, Path.Combine(outDir, $"city-view-era{era}-street.png"));
                         if (++era > 5) { Finish(outDir, failures == 0 && unityErrors == 0 ? 0 : 1); return; }
                         window.Request(era); requestedAt = EditorApplication.timeSinceStartup;
                         stage = 1; return;

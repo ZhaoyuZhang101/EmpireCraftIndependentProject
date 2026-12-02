@@ -4,7 +4,17 @@ namespace Orbis.Flat
 {
     public enum CityZone : byte { Old, Palace, Grid, Mid, Industry, Slab, Cbd, Suburb, Park }
 
-    public sealed class CityBuilding { public CityPoint[] Footprint; public int Storeys; }
+    // What stands on a lot. House, Hall, Market, Workshop and Granary are the game's culture models;
+    // the rest came with the modern stages.
+    public enum CityBuildingKind : byte { House, Hall, Market, Workshop, Granary, Palace, Rowhouse, Midrise, Slab, Highrise, Factory, Warehouse, Villa }
+
+    public sealed class CityBuilding
+    {
+        public CityPoint[] Footprint; public int Storeys;
+        public CityBuildingKind Kind;
+        public CityPoint Centre, Axis;      // Axis: unit vector along the width (the building's front runs along it)
+        public double Width, Depth;
+    }
 
     public sealed class CityLot
     {
@@ -214,48 +224,103 @@ namespace Orbis.Flat
             return false;
         }
 
+        // Real sizes in metres of what stands on a lot. The old-town kinds are the game's own models
+        // (drawn three times their "town metre" size in the city view); the modern kinds are sized here.
+        public const double HouseWidth = 11, HouseDepth = 10, HallWidth = 23, HallDepth = 14;
+
+        static CityBuilding Make(CityBuildingKind kind, CityPoint centre, CityPoint axis, double w, double d, int storeys) =>
+            new CityBuilding { Kind = kind, Centre = centre, Axis = axis, Width = w, Depth = d, Storeys = storeys, Footprint = CityGeometry.Quad(centre, axis, w / 2, d / 2) };
+
+        // Rows of equal buildings across a lot, along its long side; alternate rows face opposite ways.
+        static int Pack(CityLot lot, IReadOnlyList<CityPoint> inside, double w, double d, double gapAlong, double gapAcross, Func<CityBuildingKind> kind, Func<int> storeys)
+        {
+            if (inside == null || inside.Count < 3) return 0;
+            CityGeometry.OrientedBox(inside, out var origin, out var axis, out var side, out double l, out double s);
+            int nu = (int)Math.Floor((l + gapAlong) / (w + gapAlong)), nv = (int)Math.Floor((s + gapAcross) / (d + gapAcross));
+            if (nu < 1 || nv < 1) return 0;
+            double u0 = (l - (nu * w + (nu - 1) * gapAlong)) / 2, v0 = (s - (nv * d + (nv - 1) * gapAcross)) / 2;
+            int made = 0;
+            for (int j = 0; j < nv; j++)
+                for (int i = 0; i < nu; i++)
+                {
+                    var c = origin + axis * (u0 + i * (w + gapAlong) + w / 2) + side * (v0 + j * (d + gapAcross) + d / 2);
+                    var b = Make(kind(), c, j % 2 == 0 ? axis : axis * -1, w, d, storeys());
+                    if (!CityGeometry.ContainsQuad(inside, b.Footprint)) continue;
+                    lot.Buildings.Add(b); made++;
+                }
+            return made;
+        }
+
         static void Houses(CityLot lot, CityRng rng)
         {
             var o = lot.Outline;
-            void Add(IReadOnlyList<CityPoint> fp, int storeys) { if (fp != null && fp.Count >= 3) lot.Buildings.Add(new CityBuilding { Footprint = new List<CityPoint>(fp).ToArray(), Storeys = storeys }); }
+            var c = CityGeometry.Centroid(o);
+            CityGeometry.OrientedBox(o, out _, out var axis, out _, out double l, out double s);
             switch (lot.Zone)
             {
-                case CityZone.Old: Add(CityGeometry.Inset(o, _ => .8), 1); break;
-                case CityZone.Grid: Add(CityGeometry.Inset(o, _ => 2.5), 3 + (int)(rng.NextDouble() * 2)); break;
-                case CityZone.Mid: Add(CityGeometry.Inset(o, _ => 3), 5 + (int)(rng.NextDouble() * 3)); break;
-                case CityZone.Palace:
+                case CityZone.Old:
                 {
-                    var c = CityGeometry.Centroid(o);
-                    CityGeometry.OrientedBox(o, out _, out var axis, out _, out double l, out double s);
-                    double k = Math.Min(l, s);
-                    Add(CityGeometry.Quad(c, axis, k * .32, k * .17), 2);
-                    Add(CityGeometry.Quad(c + axis.Perp * (k * .3), axis, k * .2, k * .08), 2);
-                    Add(CityGeometry.Quad(c - axis.Perp * (k * .3), axis, k * .2, k * .08), 2);
+                    var inside = CityGeometry.Inset(o, _ => 1);
+                    // now and then a hall (ward office, temple, guild) takes a whole lot
+                    if (rng.NextDouble() < .05 && inside != null)
+                    {
+                        var hall = Make(CityBuildingKind.Hall, c, axis, HallWidth, HallDepth, 1);
+                        if (CityGeometry.ContainsQuad(inside, hall.Footprint)) { lot.Buildings.Add(hall); break; }
+                    }
+                    CityBuildingKind Trade()
+                    {
+                        double r = rng.NextDouble();
+                        return r < .84 ? CityBuildingKind.House : r < .90 ? CityBuildingKind.Workshop : r < .95 ? CityBuildingKind.Market : CityBuildingKind.Granary;
+                    }
+                    if (Pack(lot, inside, HouseWidth, HouseDepth, 1, 1.5, Trade, () => 1) == 0)
+                    {
+                        var one = Make(CityBuildingKind.House, c, axis, HouseWidth * .85, HouseDepth * .9, 1);
+                        if (CityGeometry.ContainsQuad(o, one.Footprint)) lot.Buildings.Add(one);
+                    }
+                    break;
+                }
+                case CityZone.Palace:
+                    lot.Buildings.Add(Make(CityBuildingKind.Palace, c, axis, Math.Min(l, 110), Math.Min(s, 90), 2));
+                    break;
+                case CityZone.Grid:
+                    // terraces: houses joined side by side, gardens between the rows
+                    if (Pack(lot, CityGeometry.Inset(o, _ => 2), 8, 12, 0, 7, () => CityBuildingKind.Rowhouse, () => 3) == 0)
+                        Pack(lot, CityGeometry.Inset(o, _ => 1), HouseWidth, HouseDepth, 1, 1.5, () => CityBuildingKind.House, () => 1);
+                    break;
+                case CityZone.Mid:
+                {
+                    var inside = CityGeometry.Inset(o, _ => 3);
+                    double w = Math.Max(16, Math.Min(40, Math.Floor((l - 6) / 8) * 8));
+                    if (Pack(lot, inside, w, 14, 6, 10, () => CityBuildingKind.Midrise, () => 5 + (int)(rng.NextDouble() * 3)) == 0 &&
+                        Pack(lot, inside, 16, 12, 4, 6, () => CityBuildingKind.Midrise, () => 4 + (int)(rng.NextDouble() * 2)) == 0)
+                        Pack(lot, CityGeometry.Inset(o, _ => 1), HouseWidth, HouseDepth, 1, 1.5, () => CityBuildingKind.House, () => 1);
                     break;
                 }
                 case CityZone.Industry:
                 {
-                    CityGeometry.OrientedBox(o, out var origin, out var axis, out var side, out double l, out double s);
-                    var c = origin + axis * (l / 2) + side * (s / 2);
-                    var q = CityGeometry.Quad(c, axis, l * .36, s * .36);
-                    if (CityGeometry.ContainsQuad(o, q)) Add(q, 1 + (int)(rng.NextDouble() * 2)); else Add(CityGeometry.Inset(o, _ => 6), 1);
+                    var inside = CityGeometry.Inset(o, _ => 6);
+                    if (Pack(lot, inside, 60, 36, 14, 14, () => CityBuildingKind.Factory, () => 1 + (int)(rng.NextDouble() * 2)) == 0 &&
+                        Pack(lot, inside, 36, 22, 10, 10, () => rng.NextDouble() < .5 ? CityBuildingKind.Warehouse : CityBuildingKind.Factory, () => 1) == 0)
+                        Pack(lot, CityGeometry.Inset(o, _ => 2), 20, 12, 4, 4, () => CityBuildingKind.Warehouse, () => 1);
                     break;
                 }
                 case CityZone.Cbd:
                 {
-                    var c = CityGeometry.Centroid(o); double half = rng.Range(16, 26);
-                    var q = CityGeometry.Quad(c, new CityPoint(1, 0), half, half);
-                    var inner = CityGeometry.Inset(o, _ => 6);
-                    if (inner != null && CityGeometry.ContainsQuad(inner, q)) Add(q, 25 + (int)(rng.NextDouble() * 35));
-                    else Add(CityGeometry.Inset(o, _ => 4), 12 + (int)(rng.NextDouble() * 10));
+                    var inside = CityGeometry.Inset(o, _ => 5);
+                    bool placed = false;
+                    foreach (double side in new[] { 28 + 4 * Math.Floor(rng.NextDouble() * 6), 24.0, 20.0 })
+                    {
+                        var tower = Make(CityBuildingKind.Highrise, c, new CityPoint(1, 0), side, side, side >= 28 ? 25 + (int)(rng.NextDouble() * 35) : 14 + (int)(rng.NextDouble() * 10));
+                        if (inside == null || !CityGeometry.ContainsQuad(inside, tower.Footprint)) continue;
+                        lot.Buildings.Add(tower); placed = true; break;
+                    }
+                    if (!placed) Pack(lot, CityGeometry.Inset(o, _ => 3), 16, 12, 4, 6, () => CityBuildingKind.Midrise, () => 6 + (int)(rng.NextDouble() * 4));
                     break;
                 }
                 case CityZone.Suburb:
                 {
-                    var c = CityGeometry.Centroid(o);
-                    CityGeometry.OrientedBox(o, out _, out var axis, out _, out _, out _);
-                    var q = CityGeometry.Quad(c, axis, 6, 7);
-                    if (CityGeometry.ContainsQuad(o, q)) Add(q, 2);
+                    var villa = Make(CityBuildingKind.Villa, c, axis, 11, 9, 2);
+                    if (CityGeometry.ContainsQuad(o, villa.Footprint)) lot.Buildings.Add(villa);
                     break;
                 }
                 case CityZone.Slab: Slabs(lot, rng); break;
@@ -281,9 +346,8 @@ namespace Orbis.Flat
                 for (double b = minV + 4; b + d < maxV; b += gv)
                     for (double a = minU + 4; a + w < maxU; a += gu)
                     {
-                        var c = u * (a + w / 2) + v * (b + d / 2);
-                        var q = CityGeometry.Quad(c, u, w / 2, d / 2);
-                        if (CityGeometry.ContainsQuad(inner, q)) lot.Buildings.Add(new CityBuilding { Footprint = q, Storeys = storeys });
+                        var slab = Make(CityBuildingKind.Slab, u * (a + w / 2) + v * (b + d / 2), u, w, d, storeys);
+                        if (CityGeometry.ContainsQuad(inner, slab.Footprint)) lot.Buildings.Add(slab);
                     }
                 if (lot.Buildings.Count >= 3) break;
             }
