@@ -139,7 +139,7 @@ namespace EmpireCraft.UI
 
         internal void Request(int era)
         {
-            wantedEra = Mathf.Clamp(era, 1, 5);
+            wantedEra = Mathf.Clamp(era, 0, 5);
             RebuildControls();
             if (grown.TryGetValue(wantedEra, out var have)) { Present(have); return; }
             if (pending != null) return;   // one growth at a time; Tick starts the next
@@ -173,7 +173,7 @@ namespace EmpireCraft.UI
             subtitleLabel.text = result.Era == liveEra ? $"{CityViewBuilder.EraNames[result.Era]} · 人口 {livePopulation:N0}"
                 : result.Era < liveEra ? $"{CityViewBuilder.EraNames[result.Era]} · 当年约 {result.Population:N0} 人" : $"{CityViewBuilder.EraNames[result.Era]} · 长到约 {result.Population:N0} 人时";
             factsLabel.text = $"建成区 {result.City.UrbanArea / 10000:0} 公顷 · 街道 {m.StreetLength / 1000:0.0} 公里 · 路口 {m.Junctions} 个 · 房屋 {stage.BuildingCount:N0} 栋"
-                + (walls > 0 ? $" · 城墙 {walls} 道" : "") + (result.City.Station.HasValue ? " · 已通铁路" : "")
+                + (walls > 0 ? (result.City.Stockade != null ? " · 寨栅一圈" : $" · 城墙 {walls} 道") : "") + (result.City.Station.HasValue ? " · 已通铁路" : "")
                 + "　　左键拖动平移，右键拖动旋转，滚轮缩放";
             RebuildControls();
         }
@@ -184,7 +184,7 @@ namespace EmpireCraft.UI
             var hint = new Label("看这座城的");
             hint.style.fontSize = 12; hint.style.color = (Color)TextMuted; hint.style.marginRight = 6;
             controls.Add(hint);
-            for (int era = 1; era <= 5; era++)
+            for (int era = 0; era <= 5; era++)
             {
                 int e = era;
                 string text = CityViewBuilder.EraNames[era] + (era == liveEra ? "（如今）" : "");

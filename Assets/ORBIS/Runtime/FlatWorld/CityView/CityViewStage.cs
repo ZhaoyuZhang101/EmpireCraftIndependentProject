@@ -19,6 +19,8 @@ namespace Orbis.Flat
 
         static readonly Color32 Land = new Color32(245, 244, 240, 255), Urban = new Color32(238, 235, 229, 255), Water = new Color32(170, 211, 245, 255),
             Hill = new Color32(205, 228, 196, 255), Park = new Color32(197, 231, 201, 255), Rail = new Color32(150, 150, 150, 255),
+            Earth = new Color32(226, 211, 182, 255), Track = new Color32(203, 184, 146, 255), Path = new Color32(214, 198, 165, 255), Ditch = new Color32(156, 140, 112, 255),
+            FieldA = new Color32(196, 201, 128, 255), FieldB = new Color32(178, 189, 118, 255),
             WallTop = new Color32(170, 138, 116, 255), WallSide = new Color32(138, 108, 90, 255), StationCol = new Color32(214, 216, 222, 255);
 
         sealed class Batch
@@ -217,8 +219,22 @@ namespace Orbis.Flat
             foreach (var lot in layout.Lots)
             {
                 if (lot.Zone == CityZone.Park) flats.Poly(lot.Outline, .18f, Park);
+                else if (lot.Zone == CityZone.Tribe) flats.Poly(lot.Outline, .12f, Earth);          // trodden ground inside the fence, and the pens
+                else if (lot.Zone == CityZone.Field) flats.Poly(lot.Outline, .12f, (lot.Outline.Count + (int)Math.Abs(lot.Outline[0].X)) % 2 == 0 ? FieldA : FieldB);
                 else if (lot.Frontage) flats.Poly(lot.Outline, .1f, Urban);
             }
+            // the ditch outside a stockade
+            foreach (var wall in city.Walls)
+                if (wall.Era == 0 && !wall.Demolished)
+                    for (int i = 0; i < wall.Outline.Count; i++)
+                    {
+                        CityPoint a = wall.Outline[i], b = wall.Outline[(i + 1) % wall.Outline.Count];
+                        CityPoint outA = a + (a - city.Site.Centre).Normalized * 5, outB = b + (b - city.Site.Centre).Normalized * 5;
+                        bool gate = false; foreach (var gatePoint in wall.Gates) gate |= CityPoint.Distance(CityPoint.Lerp(a, b, .5), gatePoint) < 6;
+                        if (!gate) flats.Quad(P(a + (a - city.Site.Centre).Normalized * 1.5, .13f), P(b + (b - city.Site.Centre).Normalized * 1.5, .13f), P(outB, .13f), P(outA, .13f), Ditch);
+                    }
+            // before the town is founded the roads are trodden tracks
+            bool tracks = city.Era <= 1;
 
             // streets: casing below, body on top, a small disc on every junction of streets and above
             var nodeClass = new Dictionary<int, StreetClass>();
@@ -234,6 +250,7 @@ namespace Orbis.Flat
                 }
                 var (body, casing, y) = RoadStyle(e.Class);
                 float hw = (float)CityStreetGraph.HalfWidth(e.Class);
+                if (tracks) { Strip(flats, a, b, side, e.Class == StreetClass.Trunk ? 3.2f : 1.5f, y, e.Class == StreetClass.Trunk ? Track : Path); continue; }
                 if (e.Class != StreetClass.Lane) Strip(flats, a, b, side, hw + 2.2f, y - .08f, casing);
                 Strip(flats, a, b, side, hw, y, body);
                 foreach (int node in new[] { e.A, e.B })
@@ -269,6 +286,17 @@ namespace Orbis.Flat
                         case CityBuildingKind.Market: AddBuilding(bucket, GameMesh(TownBuildingKind.Market, 0), pos, rot, ModelScale, true); break;
                         case CityBuildingKind.Workshop: AddBuilding(bucket, GameMesh(TownBuildingKind.Workshop, 0), pos, rot, ModelScale, true); break;
                         case CityBuildingKind.Granary: AddBuilding(bucket, GameMesh(TownBuildingKind.Granary, 0), pos, rot, ModelScale, true); break;
+                        case CityBuildingKind.Hut:
+                            // the camp cultures' dwellings in the town art are already tents and huts
+                            if (TownArchitecture.CampWallStyle(family)) AddBuilding(bucket, GameMesh(TownBuildingKind.Cottage, (int)(hash >> 8) % 3), pos, rot, ModelScale, false);
+                            else AddBuilding(bucket, CityModernModels.Hut(family, (int)(hash >> 8) % 3), pos, rot, 1f, false);
+                            break;
+                        case CityBuildingKind.Longhouse: AddBuilding(bucket, CityModernModels.Longhouse(), pos, rot, 1f, true); break;
+                        case CityBuildingKind.Kiln: AddBuilding(bucket, CityModernModels.Kiln(), pos, rot, 1f, false); break;
+                        case CityBuildingKind.Pen: AddModel(bucket, CityModernModels.Pen(), pos, rot, 1f); break;
+                        case CityBuildingKind.Store: AddBuilding(bucket, CityModernModels.Store(), pos, rot, 1f, false); break;
+                        case CityBuildingKind.Hearth: AddModel(bucket, CityModernModels.Hearth(), pos, rot, 1f); break;
+                        case CityBuildingKind.Totem: AddBuilding(bucket, CityModernModels.Totem(), pos, rot, 1f, false); break;
                         case CityBuildingKind.Palace:
                         {
                             // the great hall in its court, two lesser halls behind
@@ -301,11 +329,14 @@ namespace Orbis.Flat
             foreach (var wall in city.Walls)
             {
                 if (wall.Demolished || wall.Outline == null) continue;
+                // a tribe's stockade is its own model in metres; town walls are the game's pieces scaled up
+                bool stockade = wall.Era == 0;
                 int tier = wall.Era <= 2 ? 2 : 1;
-                const float piece = 10f * ModelScale, gateClear = TownFortifications.GateHalf * ModelScale + 2f;
-                Mesh curtain = TownArchitecture.FortMesh(family, false, TownArchitecture.FortPart.Curtain, 10f, true, tier);
-                Mesh gatehouse = TownArchitecture.FortMesh(family, false, TownArchitecture.FortPart.Gatehouse, TownFortifications.GateHalf * 2, true, tier);
-                float wallHeight = (tier == 2 ? 3.6f : 3.2f) * ModelScale;
+                float unit = stockade ? 1f : ModelScale;
+                float piece = stockade ? CityModernModels.StockadePiece : 10f * ModelScale, gateClear = stockade ? 4.6f : TownFortifications.GateHalf * ModelScale + 2f;
+                Mesh curtain = stockade ? CityModernModels.Stockade() : TownArchitecture.FortMesh(family, false, TownArchitecture.FortPart.Curtain, 10f, true, tier);
+                Mesh gatehouse = stockade ? CityModernModels.StockadeGate() : TownArchitecture.FortMesh(family, false, TownArchitecture.FortPart.Gatehouse, TownFortifications.GateHalf * 2, true, tier);
+                float wallHeight = stockade ? 3.2f : (tier == 2 ? 3.6f : 3.2f) * ModelScale;
                 foreach (var gate in wall.Gates)
                 {
                     // the gatehouse stands across the wall line where the road passes
@@ -317,7 +348,7 @@ namespace Orbis.Flat
                         if (dd < best && CityPoint.Distance(a, b) > .1) { best = dd; nearest = CityPoint.Lerp(a, b, t); along = (b - a).Normalized; }
                     }
                     if (field.IsWater(nearest)) continue;
-                    AddBuilding(BucketAt(nearest), gatehouse, P(nearest, 0), FacingInward(nearest, along, city.Site.Centre), ModelScale, false);
+                    AddBuilding(BucketAt(nearest), gatehouse, P(nearest, 0), FacingInward(nearest, along, city.Site.Centre), unit, false);
                 }
                 for (int i = 0; i < wall.Outline.Count; i++)
                 {
@@ -332,8 +363,8 @@ namespace Orbis.Flat
                         if (gate || field.IsWater(mid)) continue;
                         var bucket = BucketAt(mid);
                         float stretch = (float)(CityPoint.Distance(p, q) / piece);
-                        AddModel(bucket, curtain, P(mid, 0), FacingInward(mid, dir, city.Site.Centre), new Vector3(ModelScale * stretch, ModelScale, ModelScale));
-                        const float hw = 2f;
+                        AddModel(bucket, curtain, P(mid, 0), FacingInward(mid, dir, city.Site.Centre), new Vector3(unit * stretch, unit, unit));
+                        float hw = stockade ? .3f : 2f;
                         var (wallCol, topCol) = ColoursOf(curtain);
                         Vector3 o = StageOrigin, p0 = o + P(p - side * hw, 0), p1 = o + P(p + side * hw, 0), q0 = o + P(q - side * hw, 0), q1 = o + P(q + side * hw, 0), up = Vector3.up * wallHeight;
                         Vector3 sideDir = new Vector3((float)side.X, 0, (float)side.Y);

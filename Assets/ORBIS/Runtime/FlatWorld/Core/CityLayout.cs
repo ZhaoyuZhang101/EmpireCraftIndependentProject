@@ -2,11 +2,12 @@ using System;
 using System.Collections.Generic;
 namespace Orbis.Flat
 {
-    public enum CityZone : byte { Old, Palace, Grid, Mid, Industry, Slab, Cbd, Suburb, Park }
+    public enum CityZone : byte { Old, Palace, Grid, Mid, Industry, Slab, Cbd, Suburb, Park, Tribe, Field }
 
     // What stands on a lot. House, Hall, Market, Workshop and Granary are the game's culture models;
     // the rest came with the modern stages.
-    public enum CityBuildingKind : byte { House, Hall, Market, Workshop, Granary, Palace, Rowhouse, Midrise, Slab, Highrise, Factory, Warehouse, Villa }
+    public enum CityBuildingKind : byte { House, Hall, Market, Workshop, Granary, Palace, Rowhouse, Midrise, Slab, Highrise, Factory, Warehouse, Villa,
+        Hut, Longhouse, Kiln, Pen, Store, Hearth, Totem }
 
     public sealed class CityBuilding
     {
@@ -41,6 +42,7 @@ namespace Orbis.Flat
             var layout = new CityLayout();
             var g = city.Graph;
             var occupied = new Dictionary<long, List<CityPoint>>();
+            if (city.Stockade != null) Tribe(city, layout);
             foreach (var (raw, face) in Faces(g))
             {
                 var poly = new List<CityPoint>(face.Count);
@@ -48,6 +50,8 @@ namespace Orbis.Flat
                 double area = poly.Count >= 3 ? CityGeometry.SignedArea(poly) : 0;
                 var centre = poly.Count >= 3 ? CityGeometry.Centroid(poly) : default;
                 bool urban = area > 0 && city.Field.Has(centre, CityField.Urban | CityField.Core | CityField.Outer | CityField.Grid | CityField.Super);
+                // inside the stockade the tribe's own plan stands (see Tribe)
+                if (city.Stockade != null && area > 0 && area < MaxBlockArea && InsideTribe(city, centre)) continue;
                 if (area >= 150 && area <= MaxBlockArea && urban && CityGeometry.Contains(poly, centre))
                 {
                     var block = CityGeometry.Inset(poly, i => CityStreetGraph.HalfWidth(g.Edges[face[i].edge].Class) + .5);
@@ -73,6 +77,91 @@ namespace Orbis.Flat
             // dead-end lanes reach into blocks without bounding them: keep their line clear of houses
             foreach (var lot in layout.Lots) lot.Buildings.RemoveAll(b => OnRoad(g, b.Footprint));
             return layout;
+        }
+
+        static bool InsideTribe(CityGrowth city, CityPoint p)
+        {
+            if (CityGeometry.Contains(city.Stockade, p)) return true;
+            foreach (var h in city.Hamlets) if (CityPoint.Distance(h.Centre, p) < h.Radius + 2) return true;
+            return false;
+        }
+
+        // The tribe inside its stockade: the great house on the open ground, huts in two rings with their doors
+        // to the middle, stores on stilts, kilns by the fence, pens and plots outside.
+        static void Tribe(CityGrowth city, CityLayout layout)
+        {
+            var c = city.Site.Centre; double r = city.StockadeRadius; var g = city.Graph;
+            var lot = new CityLot { Outline = city.Stockade, Zone = CityZone.Tribe };
+            layout.Lots.Add(lot);
+            bool Free(CityPoint p, double clear)
+            {
+                if (city.Field.IsBlocked(p) || !CityGeometry.Contains(city.Stockade, p)) return false;
+                foreach (int id in g.EdgesNear(p, p, clear + 12))
+                {
+                    var e = g.Edges[id];
+                    if (e.Class == StreetClass.Trunk && CityGeometry.SegmentDistance(p, g.PA(e), g.PB(e), out _) < clear + CityStreetGraph.HalfWidth(e.Class)) return false;
+                }
+                return true;
+            }
+            // the great house stands at the edge of the open ground, in the widest gap between the tracks, facing the middle
+            var bearings = new List<double>();
+            foreach (var t in city.Site.Trunks) if (t.Length > 1) bearings.Add((t[1] - t[0]).Angle);
+            bearings.Sort();
+            double gapMid = -Math.PI / 2, widest = -1;
+            for (int i = 0; i < bearings.Count; i++)
+            {
+                double next = i + 1 < bearings.Count ? bearings[i + 1] : bearings[0] + 2 * Math.PI;
+                if (next - bearings[i] > widest) { widest = next - bearings[i]; gapMid = (next + bearings[i]) / 2; }
+            }
+            var great = c + CityPoint.FromAngle(gapMid, r * .41);
+            lot.Buildings.Add(Make(CityBuildingKind.Longhouse, great, (c - great).Normalized.Perp, 17, 9, 1));
+            // the fire the tribe gathers round, and its pole, on the open ground before the great house
+            lot.Buildings.Add(Make(CityBuildingKind.Hearth, c + CityPoint.FromAngle(gapMid, r * .17), (c - great).Normalized.Perp, 4, 4, 1));
+            lot.Buildings.Add(Make(CityBuildingKind.Totem, c + CityPoint.FromAngle(gapMid, r * .28), (c - great).Normalized.Perp, 2, 2, 1));
+            int index = 0;
+            foreach (var (share, spacing) in new[] { (.4, 10.5), (.64, 11.0), (.88, 11.5) })
+            {
+                double radius = r * share; int n = Math.Max(6, (int)(2 * Math.PI * radius / spacing));
+                for (int i = 0; i < n; i++, index++)
+                {
+                    double a = 2 * Math.PI * (i + (share > .5 && share < .8 ? .5 : 0)) / n;
+                    var p = c + CityPoint.FromAngle(a, radius);
+                    if (!Free(p, 5) || CityPoint.Distance(p, great) < 15) continue;
+                    // every ninth place in the outer ring is a store on stilts, two are kilns
+                    var kind = share > .8 && index % 9 == 4 ? CityBuildingKind.Store : share > .8 && index % 17 == 8 ? CityBuildingKind.Kiln : CityBuildingKind.Hut;
+                    var inward = (c - p).Normalized;
+                    lot.Buildings.Add(Make(kind, p, inward.Perp * -1, kind == CityBuildingKind.Hut ? 7 : 5, kind == CityBuildingKind.Hut ? 7 : 5, 1));
+                }
+            }
+            // daughter hamlets: one ring of huts round a small open ground, a store or two
+            foreach (var h in city.Hamlets)
+            {
+                var ground = new CityLot { Outline = h.Outline, Zone = CityZone.Tribe };
+                layout.Lots.Add(ground);
+                int n = Math.Max(6, (int)(2 * Math.PI * h.Radius * .74 / 10.5));
+                for (int i = 0; i < n; i++, index++)
+                {
+                    var p = h.Centre + CityPoint.FromAngle(2 * Math.PI * i / n, h.Radius * .74);
+                    if (city.Field.IsBlocked(p) || CityPoint.Distance(p, h.Gate) < 9) continue;
+                    var inward = (h.Centre - p).Normalized;
+                    var kind = index % 8 == 3 ? CityBuildingKind.Store : CityBuildingKind.Hut;
+                    ground.Buildings.Add(Make(kind, p, inward.Perp * -1, kind == CityBuildingKind.Hut ? 7 : 5, kind == CityBuildingKind.Hut ? 7 : 5, 1));
+                }
+                ground.Buildings.Add(Make(CityBuildingKind.Hearth, h.Centre + (h.Centre - h.Gate).Normalized * (h.Radius * .1), new CityPoint(1, 0), 4, 4, 1));
+            }
+            // outside the fence: pens by the gates and a patchwork of plots
+            for (int k = 0; k < 14; k++)
+            {
+                double a = 2 * Math.PI * (k + .5) / 14;
+                var dir = CityPoint.FromAngle(a); var p = c + dir * (r + (k % 3 == 0 ? 26 : 48));
+                bool clear = !city.Field.IsBlocked(p) && !city.Field.IsBlocked(p + dir * 25) && !city.Field.IsBlocked(p - dir.Perp * 25) && !city.Field.IsBlocked(p + dir.Perp * 25);
+                foreach (int id in g.EdgesNear(p, p, 45))
+                    if (CityGeometry.SegmentDistance(p, g.PA(g.Edges[id]), g.PB(g.Edges[id]), out _) < 34) clear = false;
+                foreach (var h in city.Hamlets) if (CityPoint.Distance(h.Centre, p) < h.Radius + 40) clear = false;
+                if (!clear) continue;
+                if (k % 3 == 0) { var pen = new CityLot { Outline = new List<CityPoint>(CityGeometry.Quad(p, dir.Perp, 9, 7)), Zone = CityZone.Tribe, Frontage = true }; pen.Buildings.Add(Make(CityBuildingKind.Pen, p, dir.Perp, 18, 14, 1)); layout.Lots.Add(pen); }
+                else layout.Lots.Add(new CityLot { Outline = new List<CityPoint>(CityGeometry.Quad(p, dir.Perp, 26 + k % 2 * 8, 19)), Zone = CityZone.Field });
+            }
         }
 
         public static bool OnRoad(CityStreetGraph g, CityPoint[] fp)
@@ -174,11 +263,13 @@ namespace Orbis.Flat
         static void Frontage(CityGrowth city, CityLayout layout, List<(int node, int edge)> face, List<CityPoint> poly, bool bounded, Dictionary<long, List<CityPoint>> occupied)
         {
             var g = city.Graph;
+            if (city.Era <= 0) return;   // a tribe builds nothing along the tracks
             for (int i = 0; i < face.Count; i++)
             {
                 var e = g.Edges[face[i].edge];
                 if (e.Class == StreetClass.Rail || e.Class == StreetClass.Expressway) continue;
                 CityPoint a = g.P(face[i].node), b = g.P(face[(i + 1) % face.Count].node);
+                if (city.Stockade != null && InsideTribe(city, CityPoint.Lerp(a, b, .5))) continue;
                 double len = CityPoint.Distance(a, b);
                 if (len < 30 || !city.Field.Has(CityPoint.Lerp(a, b, .5), CityField.Urban)) continue;
                 CityPoint t = (b - a).Normalized, n = t.Perp;

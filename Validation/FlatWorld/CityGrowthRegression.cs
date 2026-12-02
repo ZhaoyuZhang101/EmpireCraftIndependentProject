@@ -17,7 +17,7 @@ internal static class CityGrowthRegression
         public bool IsSteep(double x, double y) { double dx = (x - 1950) / 330, dy = (y - 560) / 260; return dx * dx + dy * dy < 1; }
     }
 
-    static readonly int[] Population = { 0, 1500, 16000, 60000, 160000, 420000 };
+    static readonly int[] Population = { 400, 1500, 16000, 60000, 160000, 420000 };
 
     static readonly List<string> failures = new List<string>();
     static void Check(bool ok, string label) { if (!ok) { failures.Add(label); Console.WriteLine("FAIL " + label); } }
@@ -36,7 +36,7 @@ internal static class CityGrowthRegression
         var snapshots = new List<(int era, byte[] graph, CityLayout layout)>();
         List<(CityPoint a, CityPoint b)> planned = null, grown = null;
         double lastArea = 0;
-        for (int era = 1; era <= 5; era++)
+        for (int era = 0; era <= 5; era++)
         {
             city.Grow(era, Population[era]);
             var layout = CityLayout.Build(city);
@@ -48,11 +48,31 @@ internal static class CityGrowthRegression
             lastArea = city.UrbanArea;
             CheckPlanar(city.Graph, era);
             CheckDry(city, layout, era);
+            if (era == 0)
+            {
+                Check(city.Stockade != null && city.Walls.Count >= 1 && city.Walls[0].Gates.Count >= 2, "era 0: a stockade with gates where the tracks pass");
+                var tribe = layout.Lots.SelectMany(l => l.Buildings).ToList();
+                Check(tribe.Count(b => b.Kind == CityBuildingKind.Hut) >= 30 && tribe.Count(b => b.Kind == CityBuildingKind.Longhouse) == 1, $"era 0: huts round a great house ({tribe.Count(b => b.Kind == CityBuildingKind.Hut)} huts)");
+                Check(tribe.All(b => b.Kind >= CityBuildingKind.Hut) && layout.Lots.Any(l => l.Zone == CityZone.Field), "era 0: nothing but the tribe's own buildings, plots outside the fence");
+            }
+            if (era == 0)
+            {
+                // a large tribe founds daughter hamlets, each with its own fence and a path to the tracks
+                var big = NewCity(7); big.Grow(0, 600); big.Grow(0, 5200);
+                var bigLayout = CityLayout.Build(big);
+                Check(big.Hamlets.Count >= 3 && big.Walls.Count == big.Hamlets.Count + 1, $"era 0: a tribe of 5200 lives in several hamlets ({big.Hamlets.Count} daughters)");
+                Check(bigLayout.Lots.SelectMany(l => l.Buildings).Count(b => b.Kind == CityBuildingKind.Hut) > layout.Lots.SelectMany(l => l.Buildings).Count(b => b.Kind == CityBuildingKind.Hut) + 20, "era 0: more people, more huts");
+                CheckPlanar(big.Graph, 0); CheckDry(big, bigLayout, 0);
+                if (outDir != null) { Directory.CreateDirectory(outDir); Render(big, bigLayout, Path.Combine(outDir, "city-era0-large.png")); }
+            }
+            if (era == 1) Check(city.Stockade != null && layout.Lots.Any(l => l.Buildings.Any(b => b.Kind == CityBuildingKind.House)) && layout.Lots.Any(l => l.Buildings.Any(b => b.Kind == CityBuildingKind.Hut)), "era 1: houses along the tracks outside the old stockade");
+            if (era == 2) Check(city.Stockade == null && city.Walls.Count(w => !w.Demolished) == 1, "era 2: the town replaces the stockade");
             if (era == 2) planned = Segments(city.Graph, e => e.Era == 2 && e.Class <= StreetClass.Arterial);
             if (era == 3)
             {
                 grown = Segments(city.Graph, e => e.Era == 3 && e.Class <= StreetClass.Street);
-                Check(city.Walls.Count >= 2 && city.Walls.Count <= 3 && city.Walls.All(w => w.Gates.Count >= 3), $"era 3: outer walls enclose the suburbs and have gates ({city.Walls.Count} rings)");
+                var standing = city.Walls.Where(w => w.Era >= 2).ToList();
+                Check(standing.Count >= 2 && standing.Count <= 3 && standing.All(w => w.Gates.Count >= 3), $"era 3: outer walls enclose the suburbs and have gates ({standing.Count} rings)");
                 var core = CityMetrics.Measure(city.Graph, p => city.Field.Has(p, CityField.Core));
                 var organic = CityMetrics.Measure(city.Graph, p => city.Field.Has(p, CityField.Outer) && !city.Field.Has(p, CityField.Core));
                 Console.WriteLine($"   planned core: {core}\n   organic town: {organic}");
@@ -96,7 +116,7 @@ internal static class CityGrowthRegression
         }
         // deterministic and saveable
         var again = NewCity(7);
-        for (int era = 1; era <= 5; era++) again.Grow(era, Population[era]);
+        for (int era = 0; era <= 5; era++) again.Grow(era, Population[era]);
         Check(again.Graph.Encode().SequenceEqual(city.Graph.Encode()), "same seed, same city");
         var other = NewCity(8);
         for (int era = 1; era <= 3; era++) other.Grow(era, Population[era]);
@@ -140,7 +160,7 @@ internal static class CityGrowthRegression
         {
             Directory.CreateDirectory(outDir);
             var replay = NewCity(7);
-            for (int era = 1; era <= 5; era++) { replay.Grow(era, Population[era]); Render(replay, CityLayout.Build(replay), Path.Combine(outDir, $"city-era{era}.png")); }
+            for (int era = 0; era <= 5; era++) { replay.Grow(era, Population[era]); Render(replay, CityLayout.Build(replay), Path.Combine(outDir, $"city-era{era}.png")); }
         }
         if (failures.Count > 0) throw new InvalidOperationException(string.Join("; ", failures));
         Console.WriteLine($"City growth regression passed in {(DateTime.UtcNow - started).TotalSeconds:0.0}s");

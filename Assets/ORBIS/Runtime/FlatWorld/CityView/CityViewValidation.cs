@@ -43,7 +43,7 @@ namespace Orbis.Flat
             return null;
         }
 
-        static int stage, era = 1, waitFrames, lastFrame = -1, failures, unityErrors;
+        static int stage, era = 0, waitFrames, lastFrame = -1, failures, unityErrors;
         static double playStartedAt = -1, requestedAt;
         static readonly List<string> lines = new List<string>();
         static bool hookInstalled;
@@ -104,7 +104,7 @@ namespace Orbis.Flat
                         var panel = (PanelSettings)typeof(FlatWorldApp).GetField("panel", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(app);
                         uiTarget = new RenderTexture(UiWidth, UiHeight, 24, RenderTextureFormat.ARGB32) { name = "CityViewVal UI" };
                         panel.targetTexture = uiTarget; panel.clearColor = true; panel.colorClearValue = new Color(0, 0, 0, 0);
-                        stage = 1; era = 1; app.CityPanorama.Request(era); requestedAt = playStartedAt = EditorApplication.timeSinceStartup;
+                        stage = 1; era = 0; app.CityPanorama.Request(era); requestedAt = playStartedAt = EditorApplication.timeSinceStartup;
                         return;
                     }
                     case 1:
@@ -121,7 +121,7 @@ namespace Orbis.Flat
                         var window = app.CityPanorama;
                         Save(window.Stage, Path.Combine(outDir, $"city-view-era{era}.png"));
                         // a low, turned close-up over the centre
-                        window.Stage.Zoom(era >= 4 ? 16 : 11); window.Stage.Orbit(32, -30);
+                        window.Stage.Zoom(era >= 4 ? 16 : era == 0 ? 6 : 11); window.Stage.Orbit(32, -30);
                         stage = 3; waitFrames = 2; return;
                     }
                     case 3:
@@ -131,7 +131,7 @@ namespace Orbis.Flat
                         Check(window.Stage.DetailedBuckets > 0, $"era {era}: the close view draws the game's models ({window.Stage.DetailedBuckets} patches in detail)");
                         if (era == 3) SaveUi(Path.Combine(outDir, "city-view-window.png"));
                         // down among the houses
-                        window.Stage.Zoom(8); window.Stage.Orbit(-18, -14);
+                        window.Stage.Zoom(era == 0 ? 5 : 8); window.Stage.Orbit(-18, -14);
                         stage = 4; waitFrames = 2; return;
                     }
                     case 4:

@@ -59,16 +59,24 @@ namespace Orbis.Flat
 
     internal static class CityViewBuilder
     {
-        public static readonly string[] EraNames = { "", "聚落", "古城", "扩城", "近代", "都市" };
+        public static readonly string[] EraNames = { "部落", "聚落", "古城", "扩城", "近代", "都市" };
         // Population at which each earlier stage is taken to have ended when a city's history is replayed.
-        static readonly int[] StagePopulation = { 0, 1500, 15000, 60000, 160000, int.MaxValue };
+        static readonly int[] StagePopulation = { 900, 1500, 15000, 60000, 160000, int.MaxValue };
+        // Cultures at or below this technology era (stone, copper) are still tribes; see TechResearchConfig.prehistoric_max_tier.
+        const int TribalTier = 2;
 
         // Village, walled town, grown town by size; the modern stages by the realm's technology era
         // (tier 6 gunpowder, 7 industrial, 8 electrical, 9 modern).
         public static int EraOf(TownSite site)
         {
-            if (site == null || site.Village || site.City == null) return 1;
+            if (site == null) return 1;
+            if (site.Village || site.City == null)
+            {
+                // a hamlet goes by the city whose land it stands on, when it has one
+                return site.City != null && TechnologySystem.GetEraTier(TechnologySystem.GetCultureOf(site.City)) <= TribalTier ? 0 : 1;
+            }
             int tier = TechnologySystem.GetEraTier(TechnologySystem.GetCultureOf(site.City));
+            if (tier <= TribalTier) return 0;
             if (tier >= 8) return 5;
             if (tier >= 6) return 4;
             return site.Population >= StagePopulation[2] ? 3 : 2;
@@ -130,7 +138,7 @@ namespace Orbis.Flat
             if (saved != null && saved.Length == 7) Array.Copy(saved, steps, 7);
             bool changed = saved == null || saved.Length != 7;
             if (steps[6] < peak) { steps[6] = peak; changed = true; }
-            for (int e = 2; e <= era; e++)
+            for (int e = 1; e <= era; e++)
                 if (steps[e] == 0)
                 {
                     // entered unseen: assume the usual size for that stage, no later than now
@@ -147,9 +155,9 @@ namespace Orbis.Flat
         public static List<(int era, int population)> Plan(int[] history, int liveEra, int era)
         {
             var plan = new List<(int, int)>();
-            for (int e = 1; e <= era; e++)
+            for (int e = 0; e <= era; e++)
             {
-                int from = e == 1 ? 0 : history[e];
+                int from = e == 0 ? 0 : history[e];
                 int to = e < era ? history[e + 1] : era == liveEra ? history[6] : era < liveEra ? history[era + 1]
                     : Math.Max(history[era], StepOf(era >= 5 ? 420000 : StagePopulation[era]));
                 for (int k = from; k <= Math.Max(from, to); k++) plan.Add((e, PopulationAt(k)));
