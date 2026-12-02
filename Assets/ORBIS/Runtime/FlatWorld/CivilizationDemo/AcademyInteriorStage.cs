@@ -56,7 +56,7 @@ namespace Orbis.Flat
 
             var camGo = new GameObject("InteriorCamera") { layer = InteriorLayer };
             camGo.transform.SetParent(root.transform, false);
-            stageCam = camGo.AddComponent<Camera>();
+            stageCam = camGo.AddComponent<Camera>(); camGo.AddComponent<EmpireCraft.UI.GongbiGrade>().followMapLayer = false; // 工笔设色, as the world camera
             stageCam.enabled = false; // Rendered cleanly on demand in Tick()
             stageCam.clearFlags = CameraClearFlags.SolidColor;
             stageCam.backgroundColor = new Color(0.085f, 0.068f, 0.058f, 1f);

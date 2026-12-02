@@ -6,6 +6,7 @@
    #include "TownOrbitalLights.cginc"
    UNITY_DECLARE_TEX2D_NOSAMPLER(_CityTex);
    #include "FlatTerritory.cginc"
+   #include "FlatGongbi.cginc"
    // Invert the local UV-to-screen differential so the marker stays the same
    // screen size on the globe, on oblique atlas copies and across the date line.
    float FlatPointInk(float2 uv)
@@ -358,6 +359,7 @@
        waterColor=FlatReflectWater(waterColor,cell,field,waterHeight,waterView,waterLight,illumination,waterSurface,_FlatClouds*_SkyReady,reflectionDetail);
       }
      }
+     col=FlatGongbiWash(col,cell,_PixelsPerTile,naturalView);
      col=lerp(col,waterColor,waterMask);
      // Keep unresolved channels visible through the same daylight and cloud pass.
      float exposed=max(1-smoothstep(-.04,.08,field.g),channel.influence*marineSupport)*(1-waterIce);
