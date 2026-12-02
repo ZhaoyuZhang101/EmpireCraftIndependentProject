@@ -19,7 +19,10 @@ namespace EmpireCraft.Core
         public static bool TrySpend(City city, int wood, int grain, int stone, int iron, int gold = 0)
             => Stock(city, wood, grain, stone, iron, gold, true);
 
-        static bool Stock(City city, int wood, int food, int stone, int iron, int gold, bool issue)
+        public static bool TrySpendPioneerBuilding(City city, int wood) =>
+            city != null && city.PioneerMotherRealmId >= 0 && wood > 0 && Stock(city, wood, 0, 0, 0, 0, true, true);
+
+        static bool Stock(City city, int wood, int food, int stone, int iron, int gold, bool issue, bool pioneerBuilding = false)
         {
             if (city?.Realm == null || !city.Alive || wood < 0 || food < 0 || stone < 0 || iron < 0 || gold < 0 ||
                 !FlatHarvestResources.TryGetExisting(city.World?.Map, out var state)) return false;
@@ -29,7 +32,8 @@ namespace EmpireCraft.Core
                     !state.Realms.TryGetValue(city.Realm.Id, out var realm)) return false;
                 var camp = state.Camp;
                 int Common(int a, int b, int c) => Math.Max(0, Math.Min(a, Math.Min(b, c)));
-                if (Common(local.Wood, realm.Wood, camp.Wood) < wood || Common(local.Stone, realm.Stone, camp.Stone) < stone ||
+                int reservedWood = pioneerBuilding ? 0 : Math.Min(Math.Max(0, local.Wood), Math.Max(0, city.PioneerTimberReserve));
+                if (Common(local.Wood - reservedWood, realm.Wood, camp.Wood) < wood || Common(local.Stone, realm.Stone, camp.Stone) < stone ||
                     Common(local.Iron, realm.Iron, camp.Iron) < iron || Common(local.Gold, realm.Gold, camp.Gold) < gold) return false;
                 int grain = Math.Min(food, Common(local.Grain, realm.Grain, camp.Grain));
                 int fish = Math.Min(food - grain, Common(local.Fish, realm.Fish, camp.Fish));

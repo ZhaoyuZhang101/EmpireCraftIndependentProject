@@ -120,6 +120,10 @@ namespace Orbis.Flat
         readonly RenderTexture renderTexture, sceneTexture;
         readonly Material material, modelMaterial, resolveMaterial;
         readonly MaterialPropertyBlock instanceBlock = new MaterialPropertyBlock();
+        readonly MaterialPropertyBlock pioneerProperties = new MaterialPropertyBlock();
+        PioneerCityFootprint pioneer;
+        Mesh pioneerLane;
+        internal int PioneerConstructionCount => pioneer?.Construction ?? 0;
         readonly Dictionary<long, Bucket> buckets = new Dictionary<long, Bucket>();
         readonly Dictionary<(TownBuildingKind, int), Mesh> gameMeshes = new Dictionary<(TownBuildingKind, int), Mesh>();
         readonly Dictionary<Mesh, (Color32 wall, Color32 roof)> meshColours = new Dictionary<Mesh, (Color32, Color32)>();
@@ -186,6 +190,71 @@ namespace Orbis.Flat
         };
 
         static Color32 Shade(Color32 c, float k) => new Color32((byte)Mathf.Clamp(c.r * k, 0, 255), (byte)Mathf.Clamp(c.g * k, 0, 255), (byte)Mathf.Clamp(c.b * k, 0, 255), 255);
+
+        internal void LoadPioneer(TownSettlement town)
+        {
+            var footprint = PioneerCityFootprint.For(town);
+            bool first = pioneer != footprint;
+            if (first || footprint.HalfExtent * ModelScale * 1.3f > extent)
+            {
+                Clear();
+                extent = Mathf.NextPowerOfTwo(Mathf.CeilToInt(Mathf.Max(24, footprint.HalfExtent * 1.6f))) * ModelScale;
+                var terrain = new Batch();
+                const int cells = 32;
+                float width = 2 * extent / cells;
+                for (int j = 0; j < cells; j++)
+                for (int i = 0; i < cells; i++)
+                {
+                    float x = i * width - extent, z = j * width - extent;
+                    var sample = town.SampleUrbanTerrain(new Vector2(x + width * .5f, z + width * .5f) / ModelScale);
+                    Color32 color = sample == UrbanTerrainKind.River || sample == UrbanTerrainKind.SeaWater ? Water :
+                        sample == UrbanTerrainKind.SteepSlope ? Hill : Land;
+                    terrain.Quad(new Vector3(x, 0, z), new Vector3(x, 0, z + width),
+                        new Vector3(x + width, 0, z + width), new Vector3(x + width, 0, z), color);
+                }
+                Add(terrain, "聚落地形");
+                var lane = new Batch();
+                lane.Quad(new Vector3(-.5f, 0, -.5f), new Vector3(-.5f, 0, .5f),
+                    new Vector3(.5f, 0, .5f), new Vector3(.5f, 0, -.5f), Path);
+                pioneerLane = lane.ToMesh("聚落道路"); meshes.Add(pioneerLane);
+                if (first)
+                {
+                    Frame(footprint.HalfExtent * ModelScale);
+                    target = town.Completed <= 1 ? town.Lots[0].Position * ModelScale : Vector2.zero;
+                    distance = Mathf.Max(38, (footprint.HalfExtent + 2) * ModelScale * 3);
+                }
+            }
+            pioneer = footprint;
+            BuildingCount = footprint.Buildings;
+            ModelCount = footprint.Buildings + footprint.Construction;
+        }
+
+        void DrawPioneer()
+        {
+            foreach (var part in pioneer.Parts)
+            {
+                bool street = part.Use == PioneerCityFootprint.Kind.Street;
+                var at = StageOrigin + new Vector3(part.At.x * ModelScale, street ? .08f : .1f, part.At.y * ModelScale);
+                var rotation = Quaternion.Euler(0, part.Yaw, 0);
+                if (street)
+                {
+                    var matrix = Matrix4x4.TRS(at, rotation, new Vector3(part.Size.x, 1, part.Size.y) * ModelScale);
+                    Graphics.DrawMesh(pioneerLane, matrix, material, StageLayer, stageCam, 0, null, ShadowCastingMode.Off, false);
+                    continue;
+                }
+                var pose = Matrix4x4.TRS(at, rotation, part.Scale * ModelScale);
+                if (part.Progress > 0)
+                {
+                    pioneerProperties.SetFloat("_BuildProgress", part.Progress);
+                    Graphics.DrawMesh(part.Mesh, pose, modelMaterial, StageLayer, stageCam, 0, pioneerProperties, ShadowCastingMode.Off, false);
+                }
+                if (part.Scaffold)
+                {
+                    pioneerProperties.SetFloat("_BuildProgress", 1);
+                    Graphics.DrawMesh(part.Scaffold, pose, modelMaterial, StageLayer, stageCam, 0, pioneerProperties, ShadowCastingMode.Off, false);
+                }
+            }
+        }
 
         public void Load(CityGrowth city, CityLayout layout, string architectureFamily = null, bool keepCamera = false)
         {
@@ -574,8 +643,9 @@ namespace Orbis.Flat
 
         void Clear()
         {
-            foreach (var go in parts) Free(go);
+            foreach (var go in parts) { go.SetActive(false); Free(go); }
             foreach (var mesh in meshes) Free(mesh);
+            pioneer = null; pioneerLane = null;
             facilityDraws.Clear(); parts.Clear(); meshes.Clear(); buckets.Clear(); gameMeshes.Clear(); meshColours.Clear(); BuildingCount = 0; VertexCount = 0; ModelCount = 0;
         }
 
@@ -609,7 +679,7 @@ namespace Orbis.Flat
             target = new Vector2(Mathf.Clamp(target.x + move.x, -extent, extent), Mathf.Clamp(target.y + move.z, -extent, extent));
         }
 
-        public void Zoom(float steps) => distance = Mathf.Clamp(distance * Mathf.Pow(.88f, steps), 120f, 14000f);
+        public void Zoom(float steps) => distance = Mathf.Clamp(distance * Mathf.Pow(.88f, steps), pioneer == null ? 120f : 20f, 14000f);
 
         public float Distance => distance;
 
@@ -635,6 +705,7 @@ namespace Orbis.Flat
             }
             foreach (var draw in facilityDraws)
                 Graphics.DrawMeshInstanced(draw.mesh, 0, modelMaterial, draw.matrix, 1, instanceBlock, ShadowCastingMode.Off, false, StageLayer, stageCam);
+            if (pioneer != null) DrawPioneer();
             DetailedBuckets = detailed;
             stageCam.Render();
             Graphics.Blit(sceneTexture, renderTexture, resolveMaterial);

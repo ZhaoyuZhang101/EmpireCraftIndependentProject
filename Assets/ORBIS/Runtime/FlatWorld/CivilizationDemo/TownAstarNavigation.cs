@@ -13,6 +13,12 @@ namespace Orbis.Flat
         const float Cell = .75f;
         const int HalfX = 26, HalfZ = 20, GridWidth = 2 * HalfX + 1, GridHeight = 2 * HalfZ + 1;
         const int RoadRadius = 20;
+        // Fortifications use 32 solid/gate bits and one ruin bit per section. The
+        // remaining bits track eight town lots, the granary's beds/rack and three academies.
+        const int FirstParcelBit = 32 + TownFortifications.SectionCount;
+        const ulong ParcelMask = ulong.MaxValue << FirstParcelBit;
+        const ulong FarmAndStoreBit = 1UL << (FirstParcelBit + 8);
+        const int FirstAcademyBit = FirstParcelBit + 9;
         readonly AstarPath engine;
         static readonly ConditionalWeakTable<TownSettlement, TownAstarNavigation> owners =
             new ConditionalWeakTable<TownSettlement, TownAstarNavigation>();
@@ -41,15 +47,21 @@ namespace Orbis.Flat
             public PointGraph Graph;
             public readonly PointNode[] Cells = new PointNode[GridWidth * GridHeight];
             public readonly Rect[] Footprints;
+            public readonly ulong[] ParcelBits;
             // Only edges and nodes touching a possible obstruction need to be retained for updates.
-            public readonly List<(PointNode node, ulong blockers)> WallNodes = new List<(PointNode, ulong)>();
-            public readonly List<(PointNode a, PointNode b, uint cost, ulong blockers)> WallEdges =
-                new List<(PointNode, PointNode, uint, ulong)>();
+            public readonly List<(PointNode node, ulong blockers)> ObstructedNodes = new List<(PointNode, ulong)>();
+            public readonly List<int> ObstructedEdges = new List<int>();
             public readonly List<(PointNode a, PointNode b, uint historicCost, uint modernCost, ulong blockers)> AllEdges =
                 new List<(PointNode, PointNode, uint, uint, ulong)>();
-            public ulong ActiveWalls;
+            public ulong ActiveObstructions, AcademyMask;
+            public int AcademyMonth = -1, AcademyRecords = -1;
             public bool ModernSidewalks;
-            public District(Rect[] footprints) { Footprints = footprints; }
+            public District(TownSettlement town, int footprintCount)
+            {
+                Town = town;
+                Footprints = new Rect[footprintCount];
+                if (town.PioneerFounded) ParcelBits = new ulong[footprintCount];
+            }
         }
 
         sealed class RoadNode : PointNode
@@ -103,15 +115,23 @@ namespace Orbis.Flat
             if (districts.ContainsKey(town)) return;
             var campuses = town.AcademyParcels;
             int rack = town.Lots.Length + town.Beds.Length;
-            var footprints = new Rect[rack + 1 + campuses.Length];
+            var district = new District(town, rack + 1 + campuses.Length);
+            var footprints = district.Footprints;
             for (int i = 0; i < town.Lots.Length; i++) footprints[i] = Footprint(town.Lots[i]);
             for (int i = 0; i < town.Beds.Length; i++)
                 footprints[town.Lots.Length + i] = new Rect(town.Beds[i].Position - new Vector2(.54f, 1.02f), new Vector2(1.08f, 2.04f));
-            footprints[rack] = new Rect(town.WarehouseRack - new Vector2(.76f, .52f), new Vector2(1.52f, 1.04f));
+            footprints[rack] = new Rect(town.GranaryRack - new Vector2(.76f, .52f), new Vector2(1.52f, 1.04f));
             for (int i = 0; i < campuses.Length; i++) footprints[rack+1+i] = campuses[i].Footprint;
-            var district = new District(footprints) { Town = town, ActiveWalls = ActiveWalls(town) };
+            if (district.ParcelBits != null)
+            {
+                for (int i = 0; i < town.Lots.Length; i++) district.ParcelBits[i] = 1UL << (FirstParcelBit + i);
+                for (int i = town.Lots.Length; i <= rack; i++) district.ParcelBits[i] = FarmAndStoreBit;
+                for (int i = 0; i < campuses.Length; i++) district.ParcelBits[rack + 1 + i] = 1UL << (FirstAcademyBit + i);
+            }
+            district.ActiveObstructions = ActiveWalls(town) | ActivePioneerParcels(district);
             var walls = town.FortificationLayout;
-            // Future building plots are reserved from the outset, including space for their scaffolding.
+            // Established towns reserve their surveyed plots. Pioneers keep dry nodes and
+            // edges through empty land so starting a real project only toggles its footprint.
             district.Graph = FlatPlanetPathfinder.ReplacePointGraph(engine, null, graph =>
             {
                 graph.name = "ORBIS town streets · " + town.Name;
@@ -123,15 +143,16 @@ namespace Orbis.Flat
                 for (int x = 0; x < GridWidth; x++)
                 {
                     Vector2 p = GridPoint(district, x, z);
-                    if (!ClearGround(district, p, p, groundAt)) continue;
+                    ulong nodePlots = ParcelIntersections(district, p, p, ParcelMask);
+                    if (nodePlots == ulong.MaxValue || !town.DryWorkSegment(p, p, groundAt)) continue;
                     var node = graph.AddNode((Int3)Ground(p));
                     district.Cells[z * GridWidth + x] = node;
                     if (streetDistances != null) streetDistances[z * GridWidth + x] = town.StreetDistance(p);
-                    ulong nodeWalls = walls.Intersections(p, p, ulong.MaxValue);
-                    if (nodeWalls != 0)
+                    ulong nodeBlockers = walls.Intersections(p, p, ulong.MaxValue) | nodePlots;
+                    if (nodeBlockers != 0)
                     {
-                        district.WallNodes.Add((node, nodeWalls));
-                        if ((nodeWalls & district.ActiveWalls) != 0) node.Walkable = false;
+                        district.ObstructedNodes.Add((node, nodeBlockers));
+                        if ((nodeBlockers & district.ActiveObstructions) != 0) node.Walkable = false;
                     }
                     // Only preceding neighbours are connected; each connection is bidirectional.
                     Connect(x - 1, z);
@@ -144,7 +165,8 @@ namespace Orbis.Flat
                         var other = district.Cells[nz * GridWidth + nx];
                         if (other == null) return;
                         Vector2 q = GridPoint(district, nx, nz);
-                        if (!ClearGround(district, p, q, groundAt)) return;
+                        ulong edgePlots = ParcelIntersections(district, p, q, ParcelMask);
+                        if (edgePlots == ulong.MaxValue || !town.DryWorkSegment(p, q, groundAt)) return;
                         Vector2 middle = (p + q) * .5f;
                         float streetDistance = streetDistances == null ? Mathf.Min(Mathf.Abs(middle.x), Mathf.Abs(middle.y)) :
                             (streetDistances[z * GridWidth + x] + streetDistances[nz * GridWidth + nx]) * .5f;
@@ -160,11 +182,11 @@ namespace Orbis.Flat
                             : midRatio <= 1.18f ? .82f
                             : Mathf.Lerp(1.1f, 1.8f, Mathf.InverseLerp(1.18f, 2.8f, midRatio));
                         uint modernEdgeCost = (uint)Mathf.CeilToInt(segLen * modernMul * 1000);
-                        ulong edgeWalls = walls.Intersections(p, q, ulong.MaxValue);
-                        district.AllEdges.Add((node, other, edgeCost, modernEdgeCost, edgeWalls));
+                        ulong edgeBlockers = walls.Intersections(p, q, ulong.MaxValue) | edgePlots;
+                        if (edgeBlockers != 0) district.ObstructedEdges.Add(district.AllEdges.Count);
+                        district.AllEdges.Add((node, other, edgeCost, modernEdgeCost, edgeBlockers));
                         uint activeCost = town.IsModernMetropolis ? modernEdgeCost : edgeCost;
-                        if (edgeWalls != 0) district.WallEdges.Add((node, other, activeCost, edgeWalls));
-                        if ((edgeWalls & district.ActiveWalls) == 0) GraphNode.Connect(node, other, activeCost);
+                        if ((edgeBlockers & district.ActiveObstructions) == 0) GraphNode.Connect(node, other, activeCost);
                     }
                 }
                 district.ModernSidewalks = town.IsModernMetropolis;
@@ -178,6 +200,29 @@ namespace Orbis.Flat
         static ulong ActiveWalls(TownSettlement town) =>
             TownFortifications.TraversalMask(town.FortificationBlockMask, town.WallBreachMask, town.FortificationWork);
 
+        static ulong ActivePioneerParcels(District district)
+        {
+            if (district.ParcelBits == null) return 0;
+            var town = district.Town;
+            var city = town.Site?.City;
+            var world = city?.World;
+            var academies = AW3Systems.Enabled && city?.Alive == true ? world?.AW3?.Schools?.Academies : null;
+            int month = world?.Month ?? -1, records = academies?.Count ?? 0;
+            if (district.AcademyMonth != month || district.AcademyRecords != records)
+            {
+                district.AcademyMonth = month;
+                district.AcademyRecords = records;
+                int campuses = 0;
+                if (academies != null)
+                    foreach (var academy in academies)
+                        if (academy != null && academy.CityId == town.Site.Key && academy.FoundedMonth <= month) campuses++;
+                campuses = Math.Min(campuses, town.AcademyParcels.Length);
+                district.AcademyMask = ((1UL << campuses) - 1) << FirstAcademyBit;
+            }
+            ulong lots = ((1UL << town.MaterializedLotCount) - 1) << FirstParcelBit;
+            return lots | (town.ShowsPioneerFarmAndStore ? FarmAndStoreBit : 0) | district.AcademyMask;
+        }
+
         internal void UpdateModernSidewalkCosts(TownSettlement town)
         {
             if (town == null || !districts.TryGetValue(town, out var district) || !engine || engine != AstarPath.active) return;
@@ -188,22 +233,8 @@ namespace Orbis.Flat
                 for (int i = 0; i < district.AllEdges.Count; i++)
                 {
                     var e = district.AllEdges[i];
-                    if ((e.blockers & district.ActiveWalls) != 0) continue;
+                    if ((e.blockers & district.ActiveObstructions) != 0) continue;
                     GraphNode.Connect(e.a, e.b, modernNow ? e.modernCost : e.historicCost);
-                }
-                for (int i = 0; i < district.WallEdges.Count; i++)
-                {
-                    var w = district.WallEdges[i];
-                    // Keep WallEdges cost in sync when gates toggle
-                    for (int j = 0; j < district.AllEdges.Count; j++)
-                    {
-                        var e = district.AllEdges[j];
-                        if (e.a == w.a && e.b == w.b)
-                        {
-                            district.WallEdges[i] = (w.a, w.b, modernNow ? e.modernCost : e.historicCost, w.blockers);
-                            break;
-                        }
-                    }
                 }
                 district.ModernSidewalks = modernNow;
             });
@@ -213,54 +244,92 @@ namespace Orbis.Flat
         internal void UpdateFortifications(TownSettlement town)
         {
             if (!districts.TryGetValue(town, out var district) || !engine || engine != AstarPath.active) return;
-            ulong previous = district.ActiveWalls, next = ActiveWalls(town);
+            ulong next = (district.ActiveObstructions & ParcelMask) | ActiveWalls(town);
+            if (district.ActiveObstructions == next) return;
+            UpdateObstructions(district, next);
+            FortificationUpdates++;
+        }
+
+        internal void UpdatePioneerParcels(TownSettlement town)
+        {
+            if (!town.PioneerFounded || !districts.TryGetValue(town, out var district)) return;
+            ulong next = (district.ActiveObstructions & ~ParcelMask) | ActivePioneerParcels(district);
+            if (next != district.ActiveObstructions && engine && engine == AstarPath.active) UpdateObstructions(district, next);
+        }
+
+        void UpdateObstructions(District district, ulong next)
+        {
+            ulong previous = district.ActiveObstructions;
             if (previous == next) return;
             engine.AddWorkItem(() =>
             {
-                foreach (var entry in district.WallNodes)
+                foreach (var entry in district.ObstructedNodes)
                     if (((entry.blockers & previous) == 0) != ((entry.blockers & next) == 0))
                         entry.node.Walkable = (entry.blockers & next) == 0;
-                foreach (var edge in district.WallEdges)
+                foreach (int index in district.ObstructedEdges)
                 {
+                    var edge = district.AllEdges[index];
                     bool passable = (edge.blockers & next) == 0;
                     if (passable == ((edge.blockers & previous) == 0)) continue;
-                    if (passable) GraphNode.Connect(edge.a, edge.b, edge.cost);
+                    if (passable) GraphNode.Connect(edge.a, edge.b, district.ModernSidewalks ? edge.modernCost : edge.historicCost);
                     else GraphNode.Disconnect(edge.a, edge.b);
                 }
-                district.ActiveWalls = next;
+                district.ActiveObstructions = next;
             });
             engine.FlushWorkItems();
-            FortificationUpdates++;
-            ClearOccupiedWallSites(town, previous);
+            ClearOccupiedSites(district.Town, previous);
         }
 
-        internal void ClearOccupiedWallSites(TownSettlement town, ulong previous, int firstResident = 0)
+        internal void ClearOccupiedSites(TownSettlement town, ulong previous, int firstResident = 0)
         {
             var district = districts[town];
-            ulong newWalls = district.ActiveWalls & ~previous;
-            if (newWalls == 0) return;
+            ulong added = district.ActiveObstructions & ~previous;
+            if (added == 0) return;
             for (int i = firstResident; i < town.People.Length; i++)
             {
                 var person = town.People[i];
                 if (person.OnWallWalk) continue;
                 var p = person.Position;
-                if (district.Town.FortificationLayout.Intersections(p, p, newWalls) == 0) continue;
-                // A wall can rise under a walker between steps or while that town was offscreen.
-                // Move to the nearest free footing, respecting existing barriers and the real terrain.
+                ulong newParcels = added & ParcelMask;
+                if (newParcels != 0 && person.Route != null)
+                {
+                    var from = p;
+                    for (int n = person.Waypoint; n < person.Route.Length; n++)
+                    {
+                        var to = person.Route[n];
+                        if (ParcelIntersections(district, from, to, newParcels) != 0)
+                        {
+                            town.InvalidateObstructedRoute(person);
+                            break;
+                        }
+                        from = to;
+                    }
+                }
+                ulong occupiedWalls = town.FortificationLayout.Intersections(p, p, district.ActiveObstructions & ~ParcelMask);
+                bool insideParcel = newParcels != 0 && ParcelIntersections(district, p, p, newParcels) != 0;
+                if ((occupiedWalls & added) == 0 && !insideParcel) continue;
+                // A new scaffold or wall may surround a walker between steps or while offscreen.
+                // Leave only the shapes containing their feet, along continuously dry ground.
                 int x = Mathf.RoundToInt(p.x / Cell) + HalfX, z = Mathf.RoundToInt(p.y / Cell) + HalfZ;
+                int radius = insideParcel ? 8 : 3;
                 float nearest = float.PositiveInfinity;
-                for (int iz = Mathf.Max(0, z - 3); iz <= Mathf.Min(GridHeight - 1, z + 3); iz++)
-                for (int ix = Mathf.Max(0, x - 3); ix <= Mathf.Min(GridWidth - 1, x + 3); ix++)
+                Vector2 footing = p;
+                for (int iz = Mathf.Max(0, z - radius); iz <= Mathf.Min(GridHeight - 1, z + radius); iz++)
+                for (int ix = Mathf.Max(0, x - radius); ix <= Mathf.Min(GridWidth - 1, x + radius); ix++)
                 {
                     var node = district.Cells[iz * GridWidth + ix];
                     if (node == null || !node.Walkable) continue;
                     var q = GridPoint(district, ix, iz);
                     float distance = (q - p).sqrMagnitude;
-                    if (distance >= nearest || district.Town.FortificationLayout.Intersections(p, q, previous) != 0 ||
-                        !ClearGround(district, p, q)) continue;
-                    person.Position = q;
+                    if (distance >= nearest || town.FortificationLayout.Intersections(p, q, district.ActiveObstructions & ~occupiedWalls) != 0 ||
+                        ParcelIntersections(district, p, q, district.ActiveObstructions, leavingOccupied: true) != 0 ||
+                        !town.DryWorkSegment(p, q)) continue;
+                    footing = q;
                     nearest = distance;
                 }
+                if (float.IsPositiveInfinity(nearest)) continue;
+                person.Position = footing;
+                if (insideParcel) town.InvalidateObstructedRoute(person, relocated: true);
             }
         }
 
@@ -316,17 +385,31 @@ namespace Orbis.Flat
             return new Vector2(p.x, p.z);
         }
 
-        static bool ClearGround(District district, Vector2 a, Vector2 b, Dictionary<Vector2, int> groundAt = null)
+        // A legacy footprint is permanently impassable. Pioneer shapes contribute
+        // only their own bits, including when the final waypoint lies between grid cells.
+        static ulong ParcelIntersections(District district, Vector2 a, Vector2 b, ulong active, bool leavingOccupied = false)
         {
+            var bits = district.ParcelBits;
+            if (bits != null && (active & ParcelMask) == 0) return 0;
             Vector2 delta = b - a;
             var lo = Vector2.Min(a, b); var hi = Vector2.Max(a, b);
-            foreach (Rect box in district.Footprints)
-                if (TownFortifications.Intersects(box, a, delta, lo, hi)) return false;
-            return district.Town.DryWorkSegment(a, b, groundAt);
+            ulong hits = 0;
+            for (int i = 0; i < district.Footprints.Length; i++)
+            {
+                if (bits != null && (bits[i] & active) == 0) continue;
+                var box = district.Footprints[i];
+                if (!TownFortifications.Intersects(box, a, delta, lo, hi)) continue;
+                if (bits == null) return ulong.MaxValue;
+                // The beds share a construction milestone, but each has its own physical bounds.
+                if (leavingOccupied && TownFortifications.Intersects(box, a, Vector2.zero, a, a)) continue;
+                hits |= bits[i];
+            }
+            return hits;
         }
 
         static bool Clear(District district, Vector2 a, Vector2 b) =>
-            district.Town.FortificationLayout.Intersections(a, b, district.ActiveWalls) == 0 && ClearGround(district, a, b);
+            district.Town.FortificationLayout.Intersections(a, b, district.ActiveObstructions & ~ParcelMask) == 0 &&
+            ParcelIntersections(district, a, b, district.ActiveObstructions) == 0 && district.Town.DryWorkSegment(a, b);
 
         internal bool CanWorkAt(TownSettlement town, Vector2 stance, Vector2 source) =>
             districts.TryGetValue(town, out var district) && Clear(district, stance, source);
@@ -334,7 +417,9 @@ namespace Orbis.Flat
         internal bool CanFormUp(TownSettlement town,Rect footing)
         {
             if (!districts.TryGetValue(town,out var district)) return false;
-            foreach (var obstacle in district.Footprints) if (footing.Overlaps(obstacle)) return false;
+            for (int i = 0; i < district.Footprints.Length; i++)
+                if ((district.ParcelBits == null || (district.ParcelBits[i] & district.ActiveObstructions) != 0) &&
+                    footing.Overlaps(district.Footprints[i])) return false;
             return town.FortificationLayout.ClearOfPerimeter(footing) && town.DryWorkSegment(footing.min,footing.max);
         }
 

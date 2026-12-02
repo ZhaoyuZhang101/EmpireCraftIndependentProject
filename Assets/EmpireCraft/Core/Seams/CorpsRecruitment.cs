@@ -211,7 +211,7 @@ namespace EmpireCraft.Core
             var groups = CityPopulationSystem.Get(city).groups;
             if (groups.Count == 0) groups.Add(recruit);
             CityPopulationSystem.RemoveBackground(recruit,1);
-            PopulationBridge.MilitaryTransfer(city,-1);
+            PopulationBridge.PublishTransfer(city,-1);
             NaturalizationSystem.Drafted(city,1,false);
             LegionPopulationRules.Add(company.population,city.Key,recruit,1);
             CorpsVeterancy.Dilute(company,company.strength,1);

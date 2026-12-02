@@ -1485,10 +1485,14 @@ namespace Orbis.Flat
             blocks.Sort((a, b) => a.LocalPos.sqrMagnitude.CompareTo(b.LocalPos.sqrMagnitude));
             var planPos = new Vector2[blocks.Count];
             var planWork = new float[blocks.Count];
+            var models = town.PioneerFounded && blocks.Count > 0 ? town.ModernBlockModels : null;
+            if (models != null && models.Length != blocks.Count)
+                town.ModernBlockModels = models = new (TownArchitecture.ModernBlockKind, Quaternion, Vector3)[blocks.Count];
             for (int i = 0; i < blocks.Count; i++)
             {
                 planPos[i] = blocks[i].LocalPos;
                 planWork[i] = blocks[i].BuildWork;
+                if (models != null) models[i] = (blocks[i].Kind, blocks[i].Yaw, blocks[i].LocalScaleMul);
             }
             town.RegisterModernMasterplan(planPos, planWork);
 

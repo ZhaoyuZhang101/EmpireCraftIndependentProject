@@ -155,7 +155,7 @@ namespace Orbis.Flat
 
         static long CoreTotalPopulation(EmpireWorld w)
         {
-            double total = 0;
+            double total = w.PioneerPopulation;
             foreach (var city in w.Cities) if (city.Alive) total += city.Population;
             return (long)total;
         }

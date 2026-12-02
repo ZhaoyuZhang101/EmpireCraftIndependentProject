@@ -508,6 +508,11 @@ def transform(text, key, commit, namespaces, identity=False, keep=()):
             out.append(re.sub(r"^namespace\s+[\w.]+", "namespace " + NAMESPACE, line))
             continue
         line = qualified.sub(NAMESPACE + ".", line)
+        # The campaign has civilian pioneer towns that keep their mother realm.
+        # Exempt these only from the monthly one-city split while that realm owns them.
+        if key in ("Scripts/GeneralSystems/CityStateService.cs", "Scripts/GeneralSystems/TribalFissionService.cs"):
+            line = line.replace("!candidate.GetOrCreate().placed_by_hand",
+                                "!candidate.IsMotherCountrySettlement && !candidate.GetOrCreate().placed_by_hand")
         for old, new in REWRITES:
             if old in line:
                 line = line.replace(old, new)

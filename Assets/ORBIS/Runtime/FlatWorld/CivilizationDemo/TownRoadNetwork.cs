@@ -566,6 +566,7 @@ namespace Orbis.Flat
         public void Hide()
         {
             if (!root.gameObject.activeSelf) return;
+            HidePioneers();
             foreach (var link in links) link.Road.Refresh(null);
             root.gameObject.SetActive(false);
             if (mapRenderer) mapRenderer.FlushRoadSymbols();
@@ -584,7 +585,7 @@ namespace Orbis.Flat
 
         public void Clear()
         {
-            ClearScholars(); ClearModern();
+            HidePioneers(); ClearScholars(); ClearModern();
             foreach (var link in links) Remove(link);
             links.Clear(); tried.Clear();
             if (mapRenderer) mapRenderer.FlushRoadSymbols();

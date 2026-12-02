@@ -495,6 +495,7 @@ namespace Orbis.Flat
         {
             get
             {
+                if (PioneerFounded && Completed < Lots.Length) return TownModernStage.Historic;
                 if (ModernStageOverride >= 0)
                     return (TownModernStage)Mathf.Clamp(ModernStageOverride, 0, (int)TownModernStage.Metropolis);
                 int frame = Time.frameCount;

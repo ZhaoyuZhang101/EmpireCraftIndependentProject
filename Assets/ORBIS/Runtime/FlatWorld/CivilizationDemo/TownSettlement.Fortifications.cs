@@ -58,7 +58,7 @@ namespace Orbis.Flat
 
         internal bool StartFortifications()
         {
-            if (FortificationsStarted) return false;
+            if (FortificationsStarted || PioneerFounded && !HasCompletedTownHall || !SpendLocalTimber(TownBuildingKind.Watchtower)) return false;
             FortificationsStarted = true;
             FortificationTargetTier = 1;
             return true;
@@ -67,6 +67,7 @@ namespace Orbis.Flat
         internal bool TryUpgradeFortifications()
         {
             if (!FortificationsStarted || CompletedFortificationTier != FortificationTargetTier || FortificationTargetTier >= TownFortifications.MaxTier) return false;
+            if (!SpendLocalTimber(TownBuildingKind.Watchtower)) return false;
             FortificationTargetTier++;
             return true;
         }

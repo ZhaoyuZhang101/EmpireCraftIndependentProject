@@ -43,6 +43,7 @@ namespace Orbis.Flat
         readonly Plot[] plots;
         readonly float tilesPerMetre;
         TownMapRoad[] streets;
+        TownStreet[] streetPlan;
         readonly TownFortificationView fortifications;
         readonly TownExpansionView expansion;
         readonly TownNightLifeView nightLife;
@@ -73,15 +74,7 @@ namespace Orbis.Flat
             nightLife = new TownNightLifeView(Root, Town, Site);
             float angle = Mathf.PI * 2 / world.Width;
             tilesPerMetre = site.Scale / angle;
-            var plan = state.Streets;
-            streets = new TownMapRoad[plan.Length];
-            for (int i = 0; i < plan.Length; i++)
-            {
-                var street = plan[i];
-                streets[i] = new TownMapRoad(Root, world, System.Array.ConvertAll(street.Points, site.Offset),
-                    angle, street.HalfWidth * tilesPerMetre);
-                streets[i].SetDistrict(street.Use);
-            }
+            SetStreetPlan(state.Streets);
             plots = new Plot[state.Lots.Length];
             int nextCottage = 0;
             for (int i = 0; i < plots.Length; i++)
@@ -94,6 +87,35 @@ namespace Orbis.Flat
                     HouseVariant = lot.Kind == TownBuildingKind.Cottage ? TownArchitecture.HouseVariant(site.Key, nextCottage++) : 0 };
             }
             venueWorld=world; venueAngle=angle;
+        }
+
+        void SetStreetPlan(TownStreet[] plan)
+        {
+            if (streets != null) foreach (var road in streets) road?.Dispose();
+            streetPlan = plan;
+            streets = new TownMapRoad[plan.Length];
+        }
+
+        void RefreshStreets(FlatScrollNavigator nav)
+        {
+            // Completing the granary changes the unloading lane from the camp to its permanent door.
+            if (!builtModern && streetPlan != Town.Streets) SetStreetPlan(Town.Streets);
+            for (int i = 0; i < streetPlan.Length; i++)
+            {
+                var street = streetPlan[i];
+                if (!Town.PioneerStreetVisible(street)) { streets[i]?.Refresh(null); continue; }
+                if (streets[i] == null)
+                {
+                    var road = new TownMapRoad(Root, venueWorld, System.Array.ConvertAll(street.Points, Site.Offset),
+                        venueAngle, Town.StreetVisualHalfWidth(street, i) * tilesPerMetre);
+                    road.SetDistrict(street.Use);
+                    if (builtModern)
+                        road.SetSurfaceStyle(street.Use is TownDistrict.MainStreet or TownDistrict.Civic or TownDistrict.Trade
+                            ? TownMapRoad.SurfaceStyle.CityAsphalt : TownMapRoad.SurfaceStyle.UrbanCollector);
+                    streets[i] = road;
+                }
+                streets[i].Refresh(nav);
+            }
         }
 
         public bool Rebind(TownSite next)
@@ -178,8 +200,8 @@ namespace Orbis.Flat
             int awaitingImpact = detailed ? PrepareVolley(running) : -1;
             fortifications.Refresh(nav, detailed, shadows, awaitingImpact);
             expansion.Refresh(nav, detailed, shadows);
-            nightLife.Refresh(nav, detailed, running, shadows, crowdDelta);
-            if (streets != null) foreach (var street in streets) street?.Refresh(nav);
+            bool civicLife = !Town.PioneerFounded || Town.HasCompletedTownHall;
+            nightLife.Refresh(nav, detailed && civicLife, running, shadows, crowdDelta);
             if (detailed && Actors == null) CreateResidents();
             if (people && people.gameObject.activeSelf != detailed) people.gameObject.SetActive(detailed);
             float pixelsPerMetre = nav.PixelsPerTile * tilesPerMetre;
@@ -190,6 +212,7 @@ namespace Orbis.Flat
                 foreach (var plot in plots) plot.SurfaceRevision = -1;
             lastChart = nav; lastFrame = frame;
             SyncModernAge();
+            RefreshStreets(nav);
             modernCoreParcels = 0;
             for (int i = 0; i < plots.Length; i++)
             {
@@ -198,7 +221,7 @@ namespace Orbis.Flat
                 bool modernPlot = builtModern && !TownArchitecture.IsHeritageKind(lot.Kind);
                 if (modernPlot && lot.Progress > 0) modernCoreParcels++;
                 int modernVariant = TownExpansionView.ModernVariantFor(i + 211, 0, lot.Kind);
-                if (i > Town.Completed || (i == Town.Completed && !detailed && lot.Progress <= 0))
+                if (i >= Town.MaterializedLotCount || (i == Town.Completed && !detailed && lot.Progress <= 0))
                 {
                     if (plot.Root.gameObject.activeSelf) plot.Root.gameObject.SetActive(false);
                     continue;
@@ -268,12 +291,12 @@ namespace Orbis.Flat
             RefreshModernTransit(nav, detailed, running, shadows, running ? crowdDelta : 0f);
             RefreshAcademyPlot(nav, detailed, shadows);
             if (detailed) RefreshPalace(nav, running, shadows);
-            if (detailed) RefreshNotableFamilies(nav, running, shadows);
+            if (detailed && civicLife) RefreshNotableFamilies(nav, running, shadows);
             if (detailed && worksite == null) worksite = new TownWorksiteView(Root, Town);
             worksite?.SetVisible(detailed);
             if (!detailed) return;
             ResolveCrewDisplayPositions();
-            DrawCrowd(nav, camera, running ? crowdDelta : 0);
+            if (civicLife) DrawCrowd(nav, camera, running ? crowdDelta : 0);
             worksite.Draw(nav);
             DrawVolley(nav, shadows);
             DrawSiegeSortie(nav, running, shadows, camera);

@@ -33,16 +33,26 @@ namespace Orbis.Flat
             establishedLayout = established;
             LayoutPlan = plan;
             streets = null; districtNames = null;
-            Vector2 field;
+            Lots = MakeLots(established, plan, pioneerLayout, out var field);
+            Beds = new[] { new CropBed(field + Vector2.left * 1.30f), new CropBed(field), new CropBed(field + Vector2.right * 1.30f) };
+            granaryIndex = Array.FindIndex(Lots, lot => lot.Kind == TownBuildingKind.Granary);
+            HallLotIndex = Array.FindIndex(Lots, lot => lot.Kind == TownBuildingKind.Hall);
+            for (int i = 0; i < Completed && i < Lots.Length; i++) Lots[i].Done = Lots[i].Work;
+            InitExpansionLayout();
+        }
+
+        Lot[] MakeLots(bool established, byte plan, bool frontier, out Vector2 field)
+        {
+            Lot[] layout;
             if (plan == 0)
             {
-                SetLayout(established);
+                layout = RectangularLots(established);
                 field = Village ? new Vector2(-5.75f, 3.65f) : new Vector2(-4.7f, 9.9f);
             }
             else if (Village)
             {
                 bool eastStore = plan == 1;
-                Lots = new[] {
+                layout = new[] {
                     new Lot(TownBuildingKind.Cottage, "村舍", -4.35f, -3.30f, 1),
                     new Lot(TownBuildingKind.Cottage, "农家院", 4.65f, -3.76f, 12),
                     new Lot(TownBuildingKind.Granary, "村仓", eastStore ? 5.72f : -5.63f, 4.14f, 15),
@@ -55,7 +65,7 @@ namespace Orbis.Flat
                 float hand = plan == 1 ? 1 : -1;
                 Lot At(TownBuildingKind kind, string name, float x, float z, float work) =>
                     new Lot(kind, name, hand * x, z, work);
-                Lots = new[] {
+                layout = new[] {
                     At(TownBuildingKind.Hall, "议事厅", -5.90f, 4.65f, 1),
                     At(TownBuildingKind.Cottage, "民居", -4.85f, -3.26f, 13),
                     At(TownBuildingKind.Granary, "粮仓", 5.80f, 5.75f, 17),
@@ -67,10 +77,25 @@ namespace Orbis.Flat
                 };
                 field = new Vector2(hand * -9.25f, 9.76f);
             }
-            Beds = new[] { new CropBed(field + Vector2.left * 1.30f), new CropBed(field), new CropBed(field + Vector2.right * 1.30f) };
-            granaryIndex = Array.FindIndex(Lots, lot => lot.Kind == TownBuildingKind.Granary);
-            for (int i = 0; i < Completed && i < Lots.Length; i++) Lots[i].Done = Lots[i].Work;
-            InitExpansionLayout();
+            if (!frontier) return layout;
+            // Preserve each parcel's surveyed doorway and street. The founding
+            // households build shelter and a store before pooling labor for a hall.
+            Lot Build(int index, float labor)
+            {
+                var site = layout[index];
+                return new Lot(site.Kind, site.Name, site.Position.x, site.Position.y, labor);
+            }
+            return new[] { Build(1, 14), Build(2, 45), Build(6, 65), Build(3, 92),
+                Build(0, 155), Build(4, 185), Build(7, 215), Build(5, 270) };
+        }
+
+        internal bool PioneerStreetVisible(TownStreet street)
+        {
+            if (!PioneerFounded || HasCompletedTownHall) return true;
+            if (Completed == 0) return false;
+            if (street.Use == TownDistrict.Housing) return true;
+            return Completed > granaryIndex && (street.Use == TownDistrict.Production ||
+                street.Use == TownDistrict.Farming || street.Use == TownDistrict.CropSoil);
         }
 
         internal static TownDistrict DistrictOf(TownBuildingKind kind)
@@ -204,7 +229,7 @@ namespace Orbis.Flat
             float hand = LayoutPlan == 1 ? 1f : -1f;
             Vector2 P(float x,float z) => new Vector2(x*hand,z);
             float shopDoorX = Door(Lots[3],2).x;
-            var receiving = WarehouseDoor(0);
+            var receiving = GranaryDoor(0);
             return new[] {
                 Road(TownDistrict.MainStreet,.72f,Gate(3),Vector2.zero,Gate(1)),
                 Road(TownDistrict.MainStreet,.67f,Gate(0),Vector2.zero,Gate(2)),

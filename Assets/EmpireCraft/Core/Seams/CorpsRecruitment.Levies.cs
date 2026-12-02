@@ -101,7 +101,7 @@ public static partial class CorpsSystem
             }
             float contribution = CityPopulationSystem.RemoveBackground(group, want);
             if (contribution <= 0f) break;
-            if (outfitted || arm == Arm.Archer) PopulationBridge.MilitaryTransfer(source,-contribution);
+            if (outfitted || arm == Arm.Archer) PopulationBridge.PublishTransfer(source,-contribution);
             NaturalizationSystem.Drafted(source, contribution, trained);
             LegionPopulationRules.Add(corps.population, source.Key, group, contribution, trained ? 1f : 0f);
             taken += contribution;
@@ -135,7 +135,7 @@ public static partial class CorpsSystem
                 if (destination == null) continue;
                 CityPopulationSystem.AddBackground(destination, origin.social_class == SocialClass.Army
                     ? SocialClass.Peasant : origin.social_class, origin.culture, origin.species, origin.ideology, back);
-                if (fieldCompany) PopulationBridge.MilitaryTransfer(destination,back);
+                if (fieldCompany) PopulationBridge.PublishTransfer(destination,back);
                 NaturalizationSystem.Returned(destination, back, origin.trained);
             }
             corps.population.RemoveAll(origin => origin == null || origin.size <= 0.01f);

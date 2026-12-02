@@ -10,7 +10,7 @@ namespace EmpireCraft.Core
     // a bed fingerprint. Derived indices (tile owners, living list) are rebuilt.
     public static partial class EmpireSave
     {
-        public const int Version=12;
+        public const int Version=14;
         const uint Magic=0x44574345; // "ECWD"
         const int MaxEntities=4_000_000,MaxString=256;
 
@@ -27,13 +27,14 @@ namespace EmpireCraft.Core
         }
 
         // `version` below the current one writes that older layout (used to check old sections still load). Left out, it is
-        // version 12 with road parties in transit, version 11 with personal vitals, version 10 with AW3 fusion data, version 9 with chronicle history, version 8 when there
+        // version 14 with pioneer parties or their founded cities, version 12 with road parties, version 11 with personal vitals, version 10 with AW3 fusion data, version 9 with chronicle history, version 8 when there
         // is ported state to carry, otherwise version 7.
         public static byte[] Encode(EmpireWorld w,int version=-1)
         {
             using var stream=new MemoryStream();using var b=new BinaryWriter(stream,Encoding.UTF8);
             int vitalCount=0;
             if(version<0||version>=11)foreach(var p in w.People)if(p.Health!=100||p.Nutrition!=100)vitalCount++;
+            if(version<0 && (w.Pioneers.Count>0 || w.Cities.Exists(city=>city.PioneerMotherRealmId>=0))) version=14;
             if(version<0)version=w.OverlandDispatches.Count>0?12:vitalCount>0?11:(w.AW3!=null&&w.AW3.HasData?10:(w.Chronicle!=null&&w.Chronicle.HasData?9:(w.PendingPortedState!=null||PortedSave.Applies(w)?8:7)));
             if(version<1||version>Version)throw new ArgumentOutOfRangeException(nameof(version));
             b.Write(Magic);b.Write(version);
@@ -140,6 +141,8 @@ namespace EmpireCraft.Core
                     if(p.Health!=100||p.Nutrition!=100){b.Write(p.Id);b.Write((byte)p.Health);b.Write((byte)p.Nutrition);}
             }
             if(version>=12) WriteOverland(b,w);
+            if(version>=13) WritePioneers(b,w);
+            if(version>=14) WritePioneerTimber(b,w);
             b.Flush();return stream.ToArray();
         }
 
@@ -311,6 +314,8 @@ namespace EmpireCraft.Core
                 }
             }
             if(version>=12) ReadOverland(b,w);
+            if(version>=13) ReadPioneers(b,w);
+            if(version>=14) ReadPioneerTimber(b,w);
             w.Diplomacy.Rebuild();
             Check(stream.Position==stream.Length,"Trailing bytes in EmpireCraft section");
             foreach(var r in w.Realms)

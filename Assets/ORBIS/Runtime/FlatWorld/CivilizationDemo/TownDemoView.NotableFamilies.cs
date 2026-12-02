@@ -165,7 +165,7 @@ namespace Orbis.Flat
                 float turn = walkT < 7f ? Mathf.InverseLerp(3f, 6f, walkT) : 1f - Mathf.InverseLerp(10f, 13f, walkT);
                 walking = (walkT > 3f && walkT < 6f) || (walkT > 10f && walkT < 13f);
                 yawDeg = walking ? (walkT < 7f ? 90f : -90f) : 180f;
-                Vector2 monarchBase = Town.Lots[0].Position + new Vector2(Mathf.Lerp(2.74f, 3.86f, turn), builtModern ? -3.20f : -4.60f);
+                Vector2 monarchBase = Town.Lots[Town.HallLotIndex].Position + new Vector2(Mathf.Lerp(2.74f, 3.86f, turn), builtModern ? -3.20f : -4.60f);
                 Vector2 rel = memberIdx switch
                 {
                     1 => new Vector2(-1.12f, -0.08f),

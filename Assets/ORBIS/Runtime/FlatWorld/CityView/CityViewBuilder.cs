@@ -82,7 +82,8 @@ namespace Orbis.Flat
             return site.Population >= StagePopulation[2] ? 3 : 2;
         }
 
-        public static int PopulationOf(TownSite site) => site == null || site.Village ? 600 : Math.Max(800, site.Population);
+        public static int PopulationOf(TownSite site) => site == null || site.Village ? 600 :
+            site.City?.PioneerMotherRealmId >= 0 ? site.Population : Math.Max(800, site.Population);
 
         // Main thread: reads the planet round the site and the directions of neighbouring cities.
         public static CitySite MakeSite(TownSite site, TownSettlement town, IReadOnlyList<TownSite> all)

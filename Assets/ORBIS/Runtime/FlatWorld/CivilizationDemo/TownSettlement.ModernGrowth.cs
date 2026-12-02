@@ -31,6 +31,9 @@ namespace Orbis.Flat
         internal int ModernActiveWorkerCount { get; set; }
         internal readonly List<ModernBuildSite> ActiveModernSites = new List<ModernBuildSite>(8);
         Vector2[] modernPlanPositions = Array.Empty<Vector2>();
+        internal IReadOnlyList<Vector2> ModernPlanPositions => modernPlanPositions;
+        internal (TownArchitecture.ModernBlockKind Kind, Quaternion Yaw, Vector3 Scale)[] ModernBlockModels =
+            Array.Empty<(TownArchitecture.ModernBlockKind, Quaternion, Vector3)>();
         float[] modernPlanWork = Array.Empty<float>();
         bool[] modernBlockBuilt = Array.Empty<bool>();
         bool modernPlanSeeded;
@@ -132,6 +135,7 @@ namespace Orbis.Flat
         internal void RegisterModernMasterplan(Vector2[] localPositions, float[] workCosts)
         {
             int count = localPositions?.Length ?? 0;
+            if (PioneerFounded && count == 0) return;
             modernPlanPositions = localPositions ?? Array.Empty<Vector2>();
             modernPlanWork = workCosts ?? Array.Empty<float>();
             ModernPlannedBlockCount = count;
@@ -151,11 +155,11 @@ namespace Orbis.Flat
                 // When a city first modernizes, seed only a modest starter inner core (~15-20% of current demand,
                 // capped at 14 blocks) so workers immediately erect yellow tower cranes and visibly construct the
                 // remaining demanded districts step-by-step as population & economy grow!
-                int starter = Mathf.Clamp(Mathf.Min(14, ModernTargetBlocks / 5), Math.Min(count, 4), count);
+                int starter = PioneerFounded ? 0 : Mathf.Clamp(Mathf.Min(14, ModernTargetBlocks / 5), Math.Min(count, 4), count);
                 for (int i = 0; i < starter; i++) modernBlockBuilt[i] = true;
                 ModernCompletedBlocks = starter;
                 ActiveModernSites.Clear();
-                RefillModernBuildSites();
+                if (!PioneerFounded) RefillModernBuildSites();
                 if (bankedModernWorkSeconds > 0f)
                 {
                     float replay = bankedModernWorkSeconds;
@@ -170,7 +174,12 @@ namespace Orbis.Flat
                 {
                     var nextBuilt = new bool[count];
                     int keep = Mathf.Min(prevBuilt, count);
-                    for (int i = 0; i < keep; i++) nextBuilt[i] = true;
+                    if (PioneerFounded)
+                    {
+                        Array.Copy(modernBlockBuilt, nextBuilt, Math.Min(count, modernBlockBuilt.Length));
+                        keep = Array.FindAll(nextBuilt, built => built).Length;
+                    }
+                    else for (int i = 0; i < keep; i++) nextBuilt[i] = true;
                     modernBlockBuilt = nextBuilt;
                     ModernCompletedBlocks = keep;
                 }
@@ -184,7 +193,7 @@ namespace Orbis.Flat
                     }
                     s.LocalPos = modernPlanPositions[s.BlockIndex];
                 }
-                RefillModernBuildSites();
+                if (!PioneerFounded) RefillModernBuildSites();
             }
         }
 
@@ -196,10 +205,10 @@ namespace Orbis.Flat
         {
             if (Village || !IsModernMetropolis || ModernPlannedBlockCount <= 0)
             {
-                progress = 1f;
+                progress = PioneerFounded ? 0f : 1f;
                 underConstruction = false;
                 craneYaw = 0f;
-                return true;
+                return !PioneerFounded;
             }
             if ((uint)blockIndex < (uint)modernBlockBuilt.Length && modernBlockBuilt[blockIndex])
             {
@@ -236,6 +245,7 @@ namespace Orbis.Flat
             {
                 while (scan < limit && (modernBlockBuilt[scan] || IsBlockIndexActive(scan))) scan++;
                 if (scan >= limit) break;
+                if (!SpendLocalTimber(TownBuildingKind.Workshop)) break;
                 float work = scan < modernPlanWork.Length ? modernPlanWork[scan] : 14f;
                 Vector2 pos = scan < modernPlanPositions.Length ? modernPlanPositions[scan] : Vector2.zero;
                 ActiveModernSites.Add(new ModernBuildSite

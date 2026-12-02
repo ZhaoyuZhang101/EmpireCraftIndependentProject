@@ -526,7 +526,7 @@ namespace Orbis.Flat
                     bool middleWallReady = middleDryLotCount > 0
                         ? middleDone >= Math.Max(1, Mathf.CeilToInt(middleDryLotCount * MiddleWallSprawlRatio))
                         : middleRing.DryFraction >= 0.5f;
-                    if (!middleRing.Started && middleWallReady && !WallsAreCeremonial)
+                    if (!middleRing.Started && middleWallReady && !WallsAreCeremonial && SpendLocalTimber(TownBuildingKind.Watchtower))
                     {
                         middleRing.Started = true;
                         layoutChanged = true;
@@ -563,7 +563,7 @@ namespace Orbis.Flat
                     bool outerWallReady = outerDryLotCount > 0
                         ? outerDone >= Math.Max(1, Mathf.CeilToInt(outerDryLotCount * OuterWallSprawlRatio))
                         : outerRing.DryFraction >= 0.5f;
-                    if (!outerRing.Started && outerWallReady && !WallsAreCeremonial)
+                    if (!outerRing.Started && outerWallReady && !WallsAreCeremonial && SpendLocalTimber(TownBuildingKind.Watchtower))
                     {
                         outerRing.Started = true;
                         layoutChanged = true;
@@ -577,6 +577,7 @@ namespace Orbis.Flat
                     }
                 }
 
+                if (PioneerFounded && UrbanExpansionTier > 0) AdvancePioneerFarmsteads(work);
                 if (AdvanceWallDemolitionAndInfill(dt, popScale, liveForeground)) layoutChanged = true;
             }
 
@@ -607,6 +608,7 @@ namespace Orbis.Flat
                 if (lot.Ring != ring || !lot.Dry || lot.Completed) continue;
                 bool wasStarted = lot.Done > 0f;
                 if (!wasStarted && builtOrActive >= maxAllowedLots) continue;
+                if (!wasStarted && !SpendLocalTimber(lot.Kind)) continue;
                 if (!wasStarted) builtOrActive++;
                 bool wasDone = lot.Completed;
                 float slice = budget / maxConcurrent;
@@ -667,7 +669,7 @@ namespace Orbis.Flat
         /// </summary>
         internal void SeedUrbanHistory()
         {
-            if (!CanExpandUrbanRings || Site?.City == null || Site.City.World == null) return;
+            if (PioneerFounded || !CanExpandUrbanRings || Site?.City == null || Site.City.World == null) return;
             var city = Site.City;
             int monthsOld = Math.Max(0, city.World.Month - city.FoundedMonth);
             if (monthsOld < 6) return;
