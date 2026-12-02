@@ -1,0 +1,295 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using Orbis;
+using Orbis.Flat;
+
+// Street-network city growth (docs/superpowers/specs/2026-12-02-city-street-growth-design.md).
+// Synthetic site: a river south of the crossroads and a mountain to the north-east, five trunk roads.
+// --city-growth [outDir] also writes one Google-Maps-style picture per era.
+internal static class CityGrowthRegression
+{
+    sealed class Terrain : ICityTerrain
+    {
+        public static double RiverY(double x) => 1495 + 90 * Math.Sin(x / 380.0 - 3.16) + 40 * Math.Sin(x / 150.0 + 1);
+        public bool IsWater(double x, double y) => Math.Abs(y - RiverY(x)) < 42;
+        public bool IsSteep(double x, double y) { double dx = (x - 1950) / 330, dy = (y - 560) / 260; return dx * dx + dy * dy < 1; }
+    }
+
+    static readonly int[] Population = { 0, 1500, 16000, 60000, 160000, 420000 };
+
+    static readonly List<string> failures = new List<string>();
+    static void Check(bool ok, string label) { if (!ok) { failures.Add(label); Console.WriteLine("FAIL " + label); } }
+
+    static CityGrowth NewCity(ulong seed, CityForm form = CityForm.Grid)
+    {
+        var site = new CitySite { Centre = new CityPoint(1200, 1200), Seed = seed, Form = form, HalfExtent = 3600, Terrain = new Terrain() };
+        site.AddTrunks(-Math.PI / 2, Math.PI / 2, Math.PI, 0, Math.PI * .75);
+        return new CityGrowth(site);
+    }
+
+    public static void Run(string outDir)
+    {
+        var started = DateTime.UtcNow;
+        var city = NewCity(7);
+        var snapshots = new List<(int era, byte[] graph, CityLayout layout)>();
+        List<(CityPoint a, CityPoint b)> planned = null, grown = null;
+        double lastArea = 0;
+        for (int era = 1; era <= 5; era++)
+        {
+            city.Grow(era, Population[era]);
+            var layout = CityLayout.Build(city);
+            snapshots.Add((era, city.Graph.Encode(), layout));
+            var m = CityMetrics.Measure(city.Graph);
+            int houses = layout.Lots.Sum(l => l.Buildings.Count);
+            Console.WriteLine($"era {era}: urban {city.UrbanArea / 1e4:0} ha, edges {city.Graph.Edges.Count(e => e.Alive)}, lots {layout.Lots.Count}, buildings {houses}, walls {city.Walls.Count(w => !w.Demolished)}, {m}");
+            Check(city.UrbanArea >= lastArea, $"era {era}: the built-up area never shrinks");
+            lastArea = city.UrbanArea;
+            CheckPlanar(city.Graph, era);
+            CheckDry(city, layout, era);
+            if (era == 2) planned = Segments(city.Graph, e => e.Era == 2 && e.Class <= StreetClass.Arterial);
+            if (era == 3)
+            {
+                grown = Segments(city.Graph, e => e.Era == 3 && e.Class <= StreetClass.Street);
+                Check(city.Walls.Count >= 2 && city.Walls.Count <= 3 && city.Walls.All(w => w.Gates.Count >= 3), $"era 3: outer walls enclose the suburbs and have gates ({city.Walls.Count} rings)");
+                var core = CityMetrics.Measure(city.Graph, p => city.Field.Has(p, CityField.Core));
+                var organic = CityMetrics.Measure(city.Graph, p => city.Field.Has(p, CityField.Outer) && !city.Field.Has(p, CityField.Core));
+                Console.WriteLine($"   planned core: {core}\n   organic town: {organic}");
+                Check(core.OrientationEntropy < 1.8 && organic.OrientationEntropy > core.OrientationEntropy + .8, "era 3: planned wards are a grid, the suburbs are organic");
+                Check(core.DeadEndShare < .1, "era 3: ward lanes and grid streets reach the streets they join (no stubs in the planned town)");
+            }
+            if (era == 4)
+            {
+                Check(city.Walls.All(w => w.Demolished), "era 4: the walls come down");
+                Check(city.Station.HasValue && city.Graph.Edges.Any(e => e.Alive && e.Class == StreetClass.Rail), "era 4: a railway with a station");
+                Check(city.Field.Count(CityField.Grid) > 0, "era 4: a planned grid district");
+                Check(layout.Lots.Any(l => l.Zone == CityZone.Industry), "era 4: industry by the railway or river");
+            }
+            if (era == 5)
+            {
+                Console.WriteLine("   zones: " + string.Join(", ", layout.Lots.GroupBy(l => l.Zone).Select(x => $"{x.Key} {x.Count()}")));
+                Console.WriteLine($"   era-5 edges outside the ring: {city.Graph.Edges.Count(e => e.Alive && e.Era == 5 && e.Class <= StreetClass.Street && !city.Field.Has(CityPoint.Lerp(city.Graph.PA(e), city.Graph.PB(e), .5), CityField.Ring))}, ring radius {CityGeometry.SignedArea(city.Ring):0}");
+                Check(city.Graph.Edges.Any(e => e.Alive && e.Class == StreetClass.Expressway && e.Era == 5), "era 5: an expressway ring");
+                foreach (var z in new[] { CityZone.Slab, CityZone.Cbd, CityZone.Suburb, CityZone.Park, CityZone.Old })
+                    Check(layout.Lots.Any(l => l.Zone == z), $"era 5: zone {z} present");
+                var whole = CityMetrics.Measure(city.Graph);
+                Check(whole.DeadEndShare < .45, "era 5: dead ends stay a minority of junctions");
+            }
+        }
+        // old streets never move: every planned (era 2) and grown (era 3) street is still there in the metropolis
+        CheckStillThere(city.Graph, planned, "era 2 streets");
+        CheckStillThere(city.Graph, grown, "era 3 streets");
+        // every block and footprint triangulates to its own area (what the 3D city view draws)
+        {
+            var last = snapshots[snapshots.Count - 1].layout; int bad = 0, total = 0;
+            IEnumerable<IReadOnlyList<CityPoint>> shapes = last.Blocks.Cast<IReadOnlyList<CityPoint>>().Concat(last.Lots.SelectMany(l => l.Buildings).Select(b => (IReadOnlyList<CityPoint>)b.Footprint));
+            foreach (var shape in shapes)
+            {
+                total++;
+                var tris = CityGeometry.Triangulate(shape); double sum = 0;
+                for (int i = 0; i < tris.Count; i += 3) sum += Math.Abs(CityGeometry.SignedArea(new[] { shape[tris[i]], shape[tris[i + 1]], shape[tris[i + 2]] }));
+                double area = Math.Abs(CityGeometry.SignedArea(shape));
+                if (Math.Abs(sum - area) > Math.Max(1, area * .02)) bad++;
+            }
+            Check(bad <= total / 200, $"triangulation: {bad} of {total} shapes lose or gain area");
+        }
+        // deterministic and saveable
+        var again = NewCity(7);
+        for (int era = 1; era <= 5; era++) again.Grow(era, Population[era]);
+        Check(again.Graph.Encode().SequenceEqual(city.Graph.Encode()), "same seed, same city");
+        var other = NewCity(8);
+        for (int era = 1; era <= 3; era++) other.Grow(era, Population[era]);
+        Check(!other.Graph.Encode().SequenceEqual(snapshots[2].graph), "another seed, another city");
+        Check(CityStreetGraph.Decode(city.Graph.Encode()).Encode().SequenceEqual(city.Graph.Encode()), "graph round trip");
+        // growing in small population steps (how the game replays a city): a later, larger city keeps every street of the earlier one
+        {
+            Func<int, int> at = k => (int)Math.Round(600 * Math.Pow(1.2, k));
+            int[] enter = { 0, 0, 5, 17, 25, 30 };   // step at which each stage begins
+            CityGrowth Replay(int upTo)
+            {
+                var c = NewCity(21);
+                for (int e = 1; e <= 5; e++)
+                {
+                    int to = e < 5 ? Math.Min(upTo, enter[e + 1]) : upTo;
+                    for (int k = enter[e]; k <= to; k++) c.Grow(e, at(k));
+                    if (upTo < (e < 5 ? enter[e + 1] : int.MaxValue)) break;
+                }
+                return c;
+            }
+            var clock = DateTime.UtcNow;
+            foreach (var (early, late) in new[] { (12, 15), (20, 23), (27, 33) })
+            {
+                var a = Replay(early); var b = Replay(late);
+                CheckStillThere(b.Graph, Segments(a.Graph, e => e.Class <= StreetClass.Street && e.Era >= 2), $"population steps {early}->{late}");
+                Check(b.UrbanArea >= a.UrbanArea, $"population steps {early}->{late}: the city does not shrink");
+            }
+            Console.WriteLine($"stepwise replay: 6 cities in {(DateTime.UtcNow - clock).TotalSeconds:0.0}s");
+        }
+        // other cultures' first towns
+        foreach (var form in new[] { CityForm.Radial, CityForm.Organic })
+        {
+            var c = NewCity(11, form);
+            for (int era = 1; era <= 3; era++) c.Grow(era, Population[era]);
+            CheckPlanar(c.Graph, 3);
+            Console.WriteLine($"{form}: urban {c.UrbanArea / 1e4:0} ha, walls {c.Walls.Count}, {CityMetrics.Measure(c.Graph)}");
+            Check(c.Walls.Count >= 1, $"{form}: walled town");
+            if (outDir != null) Render(c, CityLayout.Build(c), Path.Combine(outDir, $"city-{form.ToString().ToLowerInvariant()}-era3.png"));
+        }
+        if (outDir != null)
+        {
+            Directory.CreateDirectory(outDir);
+            var replay = NewCity(7);
+            for (int era = 1; era <= 5; era++) { replay.Grow(era, Population[era]); Render(replay, CityLayout.Build(replay), Path.Combine(outDir, $"city-era{era}.png")); }
+        }
+        if (failures.Count > 0) throw new InvalidOperationException(string.Join("; ", failures));
+        Console.WriteLine($"City growth regression passed in {(DateTime.UtcNow - started).TotalSeconds:0.0}s");
+    }
+
+    static List<(CityPoint, CityPoint)> Segments(CityStreetGraph g, Func<StreetEdge, bool> pick) =>
+        g.Edges.Where(e => e.Alive && pick(e)).Select(e => (g.PA(e), g.PB(e))).ToList();
+
+    static void CheckStillThere(CityStreetGraph g, List<(CityPoint a, CityPoint b)> old, string label)
+    {
+        int missing = 0;
+        foreach (var (a, b) in old)
+        {
+            var m = CityPoint.Lerp(a, b, .5);
+            if (!g.EdgesNear(m, m, 1).Any(id => CityGeometry.SegmentDistance(m, g.PA(g.Edges[id]), g.PB(g.Edges[id]), out _) < .01)) missing++;
+        }
+        Check(old.Count > 0 && missing == 0, $"{label}: {missing} of {old.Count} moved or vanished");
+    }
+
+    static void CheckPlanar(CityStreetGraph g, int era)
+    {
+        foreach (var e in g.Edges)
+        {
+            if (!e.Alive) continue;
+            foreach (int id in g.EdgesNear(g.PA(e), g.PB(e), 1))
+            {
+                if (id <= e.Id) continue;
+                var f = g.Edges[id];
+                if (f.A == e.A || f.A == e.B || f.B == e.A || f.B == e.B) continue;
+                if (CityGeometry.Intersect(g.PA(e), g.PB(e), g.PA(f), g.PB(f), out double t, out double u) && t > 1e-6 && t < 1 - 1e-6 && u > 1e-6 && u < 1 - 1e-6)
+                    throw new InvalidOperationException($"era {era}: edges {e.Id} ({e.Class}) and {f.Id} ({f.Class}) cross without a junction at {CityPoint.Lerp(g.PA(e), g.PB(e), t)}");
+            }
+        }
+    }
+
+    static void CheckDry(CityGrowth c, CityLayout layout, int era)
+    {
+        foreach (var e in c.Graph.Edges)
+            if (e.Alive && e.Class <= StreetClass.Street && !e.Bridge && c.Field.IsWater(CityPoint.Lerp(c.Graph.PA(e), c.Graph.PB(e), .5)))
+                throw new InvalidOperationException($"era {era}: street {e.Id} ({e.Class}, era {e.Era}) runs through water at {CityPoint.Lerp(c.Graph.PA(e), c.Graph.PB(e), .5)}");
+        int wet = 0, total = 0, onRoad = 0;
+        foreach (var lot in layout.Lots)
+            foreach (var b in lot.Buildings)
+            {
+                total++;
+                var centre = CityGeometry.Centroid(b.Footprint);
+                if (c.Field.IsBlocked(centre)) wet++;
+                foreach (var p in b.Footprint)
+                    foreach (int id in c.Graph.EdgesNear(p, p, 1))
+                    {
+                        var e = c.Graph.Edges[id];
+                        if (e.Class == StreetClass.Rail) continue;
+                        if (CityGeometry.SegmentDistance(p, c.Graph.PA(e), c.Graph.PB(e), out _) < CityStreetGraph.HalfWidth(e.Class) - .5) { onRoad++; goto next; }
+                    }
+                next:;
+            }
+        Check(total > 0 && wet <= total / 200, $"era {era}: {wet} of {total} buildings stand in water or on cliffs");
+        Check(onRoad <= total / 100, $"era {era}: {onRoad} of {total} buildings stand on a road");
+    }
+
+    // ------------------------------------------------------------------ picture
+
+    static void Render(CityGrowth c, CityLayout layout, string file)
+    {
+        double minX = double.MaxValue, minY = double.MaxValue, maxX = double.MinValue, maxY = double.MinValue;
+        foreach (var e in c.Graph.Edges)
+        {
+            if (!e.Alive || e.Class == StreetClass.Rail || e.Class == StreetClass.Trunk || e.Class == StreetClass.Expressway && e.Era < 5) continue;
+            foreach (var p in new[] { c.Graph.PA(e), c.Graph.PB(e) })
+            { if (CityPoint.Distance(p, c.Site.Centre) > c.Site.HalfExtent * .9) continue; minX = Math.Min(minX, p.X); minY = Math.Min(minY, p.Y); maxX = Math.Max(maxX, p.X); maxY = Math.Max(maxY, p.Y); }
+        }
+        double side = Math.Max(Math.Max(maxX - minX, maxY - minY) + 600, 1600), cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
+        int size = 1600; double mpp = side / size, ox = cx - side / 2, oy = cy - side / 2;
+        var img = new byte[size * size * 4];
+        void Px(int x, int y, (byte r, byte g, byte b) col) { if (x < 0 || y < 0 || x >= size || y >= size) return; int k = (y * size + x) * 4; img[k] = col.r; img[k + 1] = col.g; img[k + 2] = col.b; img[k + 3] = 255; }
+        (byte, byte, byte) land = (245, 244, 240), urban = (238, 235, 229), water = (170, 211, 245), mount = (205, 228, 196), park = (197, 231, 201);
+        for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                var p = new CityPoint(ox + (x + .5) * mpp, oy + (y + .5) * mpp);
+                int k = c.Field.Index(p);
+                var col = land;
+                if (k >= 0 && c.Field.Steep[k]) col = mount;
+                Px(x, y, col);
+            }
+        void Fill(IReadOnlyList<CityPoint> poly, (byte, byte, byte) col)
+        {
+            double y0 = double.MaxValue, y1 = double.MinValue; foreach (var p in poly) { y0 = Math.Min(y0, p.Y); y1 = Math.Max(y1, p.Y); }
+            int j0 = Math.Max(0, (int)((y0 - oy) / mpp)), j1 = Math.Min(size - 1, (int)((y1 - oy) / mpp) + 1);
+            var xs = new List<double>();
+            for (int j = j0; j <= j1; j++)
+            {
+                double y = oy + (j + .5) * mpp; xs.Clear();
+                for (int a = 0, b = poly.Count - 1; a < poly.Count; b = a++)
+                { var p = poly[a]; var q = poly[b]; if ((p.Y > y) != (q.Y > y)) xs.Add(p.X + (y - p.Y) * (q.X - p.X) / (q.Y - p.Y)); }
+                xs.Sort();
+                for (int n = 0; n + 1 < xs.Count; n += 2)
+                    for (int i = Math.Max(0, (int)Math.Ceiling((xs[n] - ox) / mpp - .5)); i <= Math.Min(size - 1, (int)Math.Floor((xs[n + 1] - ox) / mpp - .5)); i++) Px(i, j, col);
+            }
+        }
+        void Line(CityPoint a, CityPoint b, double halfMetres, (byte, byte, byte) col, double minPx = .6)
+        {
+            double r = Math.Max(minPx, halfMetres / mpp);
+            double ax = (a.X - ox) / mpp, ay = (a.Y - oy) / mpp, bx = (b.X - ox) / mpp, by = (b.Y - oy) / mpp;
+            int i0 = (int)Math.Floor(Math.Min(ax, bx) - r), i1 = (int)Math.Ceiling(Math.Max(ax, bx) + r), j0 = (int)Math.Floor(Math.Min(ay, by) - r), j1 = (int)Math.Ceiling(Math.Max(ay, by) + r);
+            var pa = new CityPoint(ax, ay); var pb = new CityPoint(bx, by);
+            for (int j = Math.Max(0, j0); j <= Math.Min(size - 1, j1); j++)
+                for (int i = Math.Max(0, i0); i <= Math.Min(size - 1, i1); i++)
+                    if (CityGeometry.SegmentDistance(new CityPoint(i + .5, j + .5), pa, pb, out _) <= r) Px(i, j, col);
+        }
+        foreach (var block in layout.Blocks) Fill(block, urban);
+        foreach (var lot in layout.Lots)
+        {
+            if (lot.Zone == CityZone.Park) { Fill(lot.Outline, park); continue; }
+            if (lot.Frontage) Fill(lot.Outline, urban);
+            (byte, byte, byte) col = lot.Zone switch
+            {
+                CityZone.Old or CityZone.Palace => (225, 214, 199), CityZone.Slab => (206, 205, 218), CityZone.Cbd => (176, 172, 194),
+                CityZone.Industry => (226, 218, 232), CityZone.Suburb => (222, 217, 208), _ => (222, 217, 208)
+            };
+            foreach (var b in lot.Buildings)
+            {
+                if (lot.Zone == CityZone.Cbd) Fill(b.Footprint.Select(p => p + new CityPoint(7, 7)).ToList(), (190, 186, 196));
+                Fill(b.Footprint, col);
+            }
+        }
+        for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                var p = new CityPoint(ox + (x + .5) * mpp, oy + (y + .5) * mpp);
+                int k = c.Field.Index(p);
+                if (k >= 0 && c.Field.Water[k]) Px(x, y, water);
+            }
+        var order = new[] { StreetClass.Lane, StreetClass.Street, StreetClass.Trunk, StreetClass.Arterial, StreetClass.Expressway };
+        (byte, byte, byte) Casing(StreetClass s) => s == StreetClass.Expressway ? ((byte)226, (byte)150, (byte)74) : s >= StreetClass.Arterial ? ((byte)236, (byte)198, (byte)110) : ((byte)214, (byte)214, (byte)214);
+        (byte, byte, byte) Body(StreetClass s) => s == StreetClass.Expressway ? ((byte)251, (byte)191, (byte)119) : s >= StreetClass.Arterial ? ((byte)255, (byte)236, (byte)168) : ((byte)255, (byte)255, (byte)255);
+        foreach (var cls in order)
+            foreach (var e in c.Graph.Edges)
+                if (e.Alive && e.Class == cls && cls != StreetClass.Lane) Line(c.Graph.PA(e), c.Graph.PB(e), CityStreetGraph.HalfWidth(cls) + 2.5, Casing(cls), 1.1);
+        foreach (var cls in order)
+            foreach (var e in c.Graph.Edges)
+                if (e.Alive && e.Class == cls) Line(c.Graph.PA(e), c.Graph.PB(e), CityStreetGraph.HalfWidth(cls), Body(cls), cls == StreetClass.Lane ? .55 : .8);
+        foreach (var e in c.Graph.Edges)
+            if (e.Alive && e.Class == StreetClass.Rail) Line(c.Graph.PA(e), c.Graph.PB(e), 2, (150, 150, 150), .9);
+        foreach (var w in c.Walls)
+            if (!w.Demolished) for (int i = 0; i < w.Outline.Count; i++) Line(w.Outline[i], w.Outline[(i + 1) % w.Outline.Count], 5, (150, 118, 98), 1.2);
+        if (c.Station.HasValue) Fill(CityGeometry.Quad(c.Station.Value, new CityPoint(1, 0), 60, 25), (218, 220, 224));
+        // 500 m scale bar
+        for (int x = 30; x < 30 + (int)(500 / mpp); x++) for (int y = size - 40; y < size - 34; y++) Px(x, y, (95, 99, 104));
+        File.WriteAllBytes(file, OrbisRasterCodec.RGBA8(size, size, img));
+    }
+}

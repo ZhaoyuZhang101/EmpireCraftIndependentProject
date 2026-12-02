@@ -1,0 +1,732 @@
+using System;
+using System.Collections.Generic;
+namespace Orbis.Flat
+{
+    // How a culture lays out its first walled town (era 2).
+    public enum CityForm : byte { Grid, Radial, Organic }
+
+    public sealed class CitySite
+    {
+        public CityPoint Centre;
+        public ulong Seed;
+        public CityForm Form;
+        public double HalfExtent = 3600;
+        // How grandly the first walled town is laid out (1 ordinary city; a capital is planned larger).
+        public double FoundingScale = 1;
+        public ICityTerrain Terrain;
+        // Roads to neighbouring places, from the centre outwards; they become the trunk roads.
+        public readonly List<CityPoint[]> Trunks = new List<CityPoint[]>();
+
+        // Trunks along bearings (radians), meandering a little and bending round steep ground. Water is crossed (fords, later bridges).
+        public void AddTrunks(params double[] bearings)
+        {
+            var rng = new CityRng(Seed ^ 0x7A11);
+            foreach (double bearing in bearings)
+            {
+                var pts = new List<CityPoint> { Centre };
+                CityPoint p = Centre; double heading = bearing;
+                for (double r = 0; r < HalfExtent - 160;)
+                {
+                    double step = 150, best = double.MaxValue, pick = heading;
+                    foreach (double turn in new[] { 0, .26, -.26, .52, -.52, .8, -.8 })
+                    {
+                        double h = heading + turn + rng.Gauss(.04);
+                        var q = p + CityPoint.FromAngle(h, step);
+                        bool steep = Terrain != null && !Terrain.IsWater(q.X, q.Y) && Terrain.IsSteep(q.X, q.Y);
+                        double cost = Math.Abs(turn) + (steep ? 10 : 0) + Math.Abs(Math.IEEERemainder(h - bearing, 2 * Math.PI)) * .6;
+                        if (cost < best) { best = cost; pick = h; }
+                    }
+                    heading = pick; p = p + CityPoint.FromAngle(heading, step);
+                    r = CityPoint.Distance(p, Centre);
+                    pts.Add(p);
+                }
+                Trunks.Add(pts.ToArray());
+            }
+        }
+    }
+
+    public sealed class CityWall
+    {
+        public List<CityPoint> Outline;     // closed, on the outside of its ring street
+        public List<CityPoint> RingStreet;  // the street that runs inside the wall (顺城街); becomes the ring road
+        public byte Era;
+        public bool Demolished;
+        public readonly List<CityPoint> Gates = new List<CityPoint>();
+    }
+
+    // Street-network growth from a crossroads village to a metropolis (see docs/superpowers/specs/2026-12-02-city-street-growth-design.md).
+    // Streets grow first and never move; blocks are the faces they enclose; houses are rebuilt as the era advances.
+    // Era: 1 village, 2 walled town, 3 grown town with outer wall, 4 early modern (walls become ring roads, rail,
+    // planned grid district, bridges), 5 metropolis (expressway ring, superblocks, CBD, suburbs).
+    public sealed class CityGrowth
+    {
+        public readonly CitySite Site;
+        public readonly CityStreetGraph Graph = new CityStreetGraph();
+        public readonly CityField Field;
+        public readonly List<CityWall> Walls = new List<CityWall>();
+        public int Era, Population;
+        public List<CityPoint> Palace, Core, Ring;
+        public CityPoint? Station;
+        public double RailBearing = double.NaN;
+        public CityPoint CbdCentre; public double CbdRadius;
+        public double OldRadius;
+        readonly CityRng rng;
+        CityPoint C => Site.Centre;
+
+        public static readonly double[] PeoplePerHectare = { 0, 120, 300, 220, 160, 110 };
+        public const double MaxRadius = 3000;
+
+        public CityGrowth(CitySite site)
+        {
+            Site = site;
+            rng = new CityRng(site.Seed);
+            Field = new CityField(site.Centre, site.HalfExtent, 10, site.Terrain);
+            Graph.Blocked = (x, y) => Field.IsBlocked(new CityPoint(x, y));
+            Graph.Water = (x, y) => Field.IsWater(new CityPoint(x, y));
+            var trunkCells = new bool[Field.W * Field.H];
+            foreach (var whole in site.Trunks)
+            {
+                // a road to a neighbour across the sea ends at the shore; rivers are forded and later bridged
+                var kept = new List<CityPoint> { whole[0] }; bool sea = false;
+                for (int i = 0; i + 1 < whole.Length && !sea; i++)
+                {
+                    double len = CityPoint.Distance(whole[i], whole[i + 1]); CityPoint lastDry = whole[i];
+                    for (double s = 10; s <= len && !sea; s += 10)
+                    {
+                        var p = CityPoint.Lerp(whole[i], whole[i + 1], s / len);
+                        if (Field.IsOpenWater(p)) sea = true; else if (!Field.IsWater(p)) lastDry = p;
+                    }
+                    kept.Add(sea ? lastDry : whole[i + 1]);
+                }
+                var t = kept.ToArray();
+                Graph.InsertPolyline(t, StreetClass.Trunk, 0);
+                for (int i = 0; i + 1 < t.Length; i++)
+                {
+                    for (double s = 0, len = CityPoint.Distance(t[i], t[i + 1]); s <= len; s += Field.Cell * .5)
+                    {
+                        int k = Field.Index(CityPoint.Lerp(t[i], t[i + 1], len < 1e-9 ? 0 : s / len));
+                        if (k >= 0) trunkCells[k] = true;
+                    }
+                }
+            }
+            Field.Chamfer(Field.TrunkDistance, k => trunkCells[k]);
+        }
+
+        public static double TargetArea(int era, int population)
+        {
+            double a = population / PeoplePerHectare[Math.Max(1, Math.Min(5, era))] * 10000;
+            return Math.Min(a, Math.PI * MaxRadius * MaxRadius);
+        }
+
+        public double UrbanArea => Field.Area(CityField.Urban);
+
+        // Advance to an era and grow until the built-up area houses the population.
+        public void Grow(int era, int population)
+        {
+            Population = Math.Max(Population, population);
+            era = Math.Max(1, Math.Min(5, era));
+            Graph.Generation++;
+            while (Era < era) { Era++; Transition(Era); RestampUrban(); }
+            Expand();
+            if (Era == 3) MaybeOuterWall();
+            Graph.TidyDeadEnds((byte)Era); Graph.TidyDeadEnds((byte)Era);
+            RestampUrban();
+        }
+
+        // ---------------------------------------------------------------- growth engine
+
+        struct Proposal
+        {
+            public double Priority; public int Seq; public CityPoint A; public int Node, Edge; public double Angle; public StreetClass Class; public int Depth;
+        }
+
+        sealed class Heap
+        {
+            readonly List<Proposal> items = new List<Proposal>();
+            public int Count => items.Count;
+            static bool Less(Proposal a, Proposal b) => a.Priority < b.Priority || a.Priority == b.Priority && a.Seq < b.Seq;
+            public void Push(Proposal p)
+            {
+                items.Add(p); int i = items.Count - 1;
+                while (i > 0) { int up = (i - 1) / 2; if (!Less(items[i], items[up])) break; (items[i], items[up]) = (items[up], items[i]); i = up; }
+            }
+            public Proposal Pop()
+            {
+                var top = items[0]; var last = items[items.Count - 1]; items.RemoveAt(items.Count - 1);
+                if (items.Count > 0)
+                {
+                    items[0] = last; int i = 0;
+                    while (true)
+                    {
+                        int l = i * 2 + 1, r = l + 1, m = i;
+                        if (l < items.Count && Less(items[l], items[m])) m = l;
+                        if (r < items.Count && Less(items[r], items[m])) m = r;
+                        if (m == i) break; (items[i], items[m]) = (items[m], items[i]); i = m;
+                    }
+                }
+                return top;
+            }
+        }
+
+        sealed class Rules
+        {
+            public double LaneMin, LaneMax, StreetMin, StreetMax, Jitter, LaneBranch, StreetBranch;
+            public int MaxDepth = 40;
+            public Func<CityPoint, double> Potential;
+            public Func<CityPoint, bool> Allowed;
+        }
+
+        static double Sig(double d, double r, double w) => 1 / (1 + Math.Exp((d - r) / Math.Max(1, w)));
+
+        int seq;
+        int GrowFrom(List<Proposal> seeds, int budget, Rules rules)
+        {
+            var heap = new Heap();
+            foreach (var s in seeds) heap.Push(s);
+            int made = 0;
+            while (heap.Count > 0 && made < budget)
+            {
+                var p = heap.Pop();
+                double len = p.Class == StreetClass.Lane ? rng.Range(rules.LaneMin, rules.LaneMax) : rng.Range(rules.StreetMin, rules.StreetMax);
+                CityPoint dir = CityPoint.FromAngle(p.Angle), b = p.A + dir * len;
+                if (!rules.Allowed(b)) continue;
+                if (rules.Potential(b) < rng.NextDouble())
+                {
+                    if (p.Depth < rules.MaxDepth && rng.NextDouble() < .5)
+                        heap.Push(new Proposal { Priority = p.Priority + 4, Seq = seq++, A = p.A, Node = p.Node, Edge = p.Edge, Angle = p.Angle + rng.Gauss(rules.Jitter), Class = p.Class, Depth = p.Depth + 1 });
+                    continue;
+                }
+                int end = Graph.Grow(p.A, p.Edge >= 0 ? -1 : p.Node, p.Edge, dir, len, p.Class, (byte)Era, out bool stopped);
+                if (end < 0) continue;
+                made++;
+                var e = Graph.Edges[Graph.Edges.Count - 1];
+                Field.StampSegment(CityField.Urban, Graph.PA(e), Graph.PB(e), p.Class == StreetClass.Lane ? 40 : 45);
+                if (stopped || p.Depth > rules.MaxDepth) continue;
+                CityPoint at = Graph.P(end);
+                heap.Push(new Proposal { Priority = p.Priority + 1, Seq = seq++, A = at, Node = end, Edge = -1, Angle = p.Angle + rng.Gauss(rules.Jitter), Class = p.Class, Depth = p.Depth + 1 });
+                foreach (int side in new[] { 1, -1 })
+                {
+                    double chance = p.Class == StreetClass.Lane ? rules.LaneBranch : rules.StreetBranch;
+                    if (rng.NextDouble() >= chance) continue;
+                    var cls = p.Class == StreetClass.Street && rng.NextDouble() < .75 ? StreetClass.Lane : p.Class;
+                    heap.Push(new Proposal
+                    {
+                        Priority = p.Priority + (cls == StreetClass.Lane ? 2.5 : 1) + rng.NextDouble(), Seq = seq++, A = at, Node = end, Edge = -1,
+                        Angle = p.Angle + side * Math.PI / 2 + rng.Gauss(rules.Jitter * .6), Class = cls, Depth = p.Depth + 1
+                    });
+                }
+            }
+            return made;
+        }
+
+        List<Proposal> SeedsAlong(Func<StreetEdge, bool> which, double step, double sideChance, Func<CityPoint, bool> within, StreetClass cls)
+        {
+            var seeds = new List<Proposal>();
+            int count = Graph.Edges.Count;
+            for (int id = 0; id < count; id++)
+            {
+                var e = Graph.Edges[id];
+                if (!e.Alive || !which(e)) continue;
+                CityPoint a = Graph.PA(e), b = Graph.PB(e);
+                double len = CityPoint.Distance(a, b);
+                if (len < 40) continue;
+                int n = Math.Max(1, (int)Math.Round(len / step));
+                double angle = (b - a).Angle;
+                for (int i = 0; i < n; i++)
+                {
+                    double t = (i + .5 + (rng.NextDouble() - .5) * .4) / n;
+                    if (t <= .08 || t >= .92) continue;
+                    var p = CityPoint.Lerp(a, b, t);
+                    if (!within(p)) continue;
+                    foreach (int side in new[] { 1, -1 })
+                        if (rng.NextDouble() < sideChance)
+                            seeds.Add(new Proposal { Priority = rng.NextDouble(), Seq = seq++, A = p, Node = -1, Edge = id, Angle = angle + side * Math.PI / 2 + rng.Gauss(.08), Class = cls });
+                }
+            }
+            // deterministic shuffle
+            for (int i = seeds.Count - 1; i > 0; i--) { int j = (int)(rng.NextDouble() * (i + 1)); (seeds[i], seeds[j]) = (seeds[j], seeds[i]); }
+            return seeds;
+        }
+
+        Rules RulesFor(int era, double radius)
+        {
+            double w = Math.Max(30, radius * .1);
+            Func<CityPoint, double> pot = p =>
+            {
+                double dc = CityPoint.Distance(p, C);
+                return Sig(dc, radius, w) + .6 * Math.Exp(-Field.TrunkDistanceAt(p) / 90) * Sig(dc, radius * 1.35, w)
+                       + .3 * Math.Exp(-Field.WaterDistanceAt(p) / 100) * Sig(dc, radius * 1.2, w);
+            };
+            var r = new Rules { Potential = pot };
+            if (era <= 3) { r.LaneMin = 28; r.LaneMax = 50; r.StreetMin = 50; r.StreetMax = 85; r.Jitter = .3; r.LaneBranch = .3; r.StreetBranch = .5; }
+            // modern growth: longer, straighter streets laid out by surveyors, fewer lanes
+            else { r.LaneMin = 50; r.LaneMax = 70; r.StreetMin = 80; r.StreetMax = 120; r.Jitter = .07; r.LaneBranch = .15; r.StreetBranch = .55; }
+            r.Allowed = p =>
+            {
+                int k = Field.Index(p);
+                if (k < 0 || Field.Water[k] || Field.Steep[k]) return false;
+                byte f = Field.Flags[k];
+                if ((f & CityField.Core) != 0 && Site.Form == CityForm.Grid) return false;
+                if ((f & (CityField.Grid | CityField.Super)) != 0) return false;
+                if (era >= 5 && (f & CityField.Ring) == 0) return false;
+                return true;
+            };
+            return r;
+        }
+
+        void Expand()
+        {
+            double target = TargetArea(Era, Population);
+            double radius = Math.Sqrt(target / Math.PI);
+            var rules = RulesFor(Era, radius);
+            int idle = 0;
+            for (int round = 0; round < 40 && UrbanArea < target && idle < 3; round++)
+            {
+                double reach = radius * 1.15;
+                var seeds = SeedsAlong(e => e.Class <= StreetClass.Trunk,
+                    Era <= 3 ? 45 : 60, .35, p => CityPoint.Distance(p, C) < reach && rules.Allowed(p), rng.NextDouble() < .5 ? StreetClass.Street : StreetClass.Lane);
+                int made = GrowFrom(seeds, Math.Max(40, (int)(target / 20000)), rules);
+                idle = made == 0 ? idle + 1 : 0;
+            }
+            if (Era >= 5) ExpandMetropolis(target);
+        }
+
+        void ExpandMetropolis(double target)
+        {
+            // superblocks: straight interior streets off the arterial grid, few dead ends
+            var super = new Rules
+            {
+                LaneMin = 55, LaneMax = 85, StreetMin = 90, StreetMax = 140, Jitter = .06, LaneBranch = .15, StreetBranch = .45, MaxDepth = 5,
+                Potential = p => 1, Allowed = p => Field.Has(p, CityField.Super) && !Field.IsBlocked(p)
+            };
+            for (int round = 0; round < 6; round++)
+            {
+                var seeds = SeedsAlong(e => e.Era == 5 && e.Class == StreetClass.Arterial, 150, .7, p => Field.Has(p, CityField.Super), StreetClass.Street);
+                if (GrowFrom(seeds, 400, super) == 0) break;
+            }
+            // suburbs: curving roads along the radials outside the expressway ring
+            double radius = Math.Sqrt(target / Math.PI) * 1.25;
+            var suburb = new Rules
+            {
+                LaneMin = 30, LaneMax = 50, StreetMin = 50, StreetMax = 80, Jitter = .5, LaneBranch = .25, StreetBranch = .45, MaxDepth = 9,
+                Potential = p => Sig(CityPoint.Distance(p, C), radius, radius * .1) * (.4 + .6 * Math.Exp(-Field.TrunkDistanceAt(p) / 400)),
+                Allowed = p => !Field.Has(p, CityField.Ring) && !Field.IsBlocked(p)
+            };
+            for (int round = 0; round < 6; round++)
+            {
+                var seeds = SeedsAlong(e => e.Class == StreetClass.Expressway || e.Class == StreetClass.Street && e.Era == 5,
+                    160, .25, p => !Field.Has(p, CityField.Ring) && CityPoint.Distance(p, C) < radius, StreetClass.Street);
+                if (GrowFrom(seeds, 150, suburb) == 0) break;
+            }
+        }
+
+        void RestampUrban()
+        {
+            foreach (var e in Graph.Edges)
+                if (e.Alive && e.Class <= StreetClass.Arterial)
+                    Field.StampSegment(CityField.Urban, Graph.PA(e), Graph.PB(e), e.Class == StreetClass.Lane ? 40 : 45);
+        }
+
+        // ---------------------------------------------------------------- era transitions
+
+        void Transition(int era)
+        {
+            switch (era)
+            {
+                case 2: FoundWalledTown(); break;
+                case 4: Modernise(); break;
+                case 5: Metropolis(); break;
+            }
+        }
+
+        // Clip a straight line to cells where keep(p) holds and insert each run.
+        void InsertClipped(CityPoint a, CityPoint b, StreetClass cls, Func<CityPoint, bool> keep, double minRun = 40)
+        {
+            double len = CityPoint.Distance(a, b); if (len < 1) return;
+            // sample every 5 m and always at the far end, so a line reaches the street it is meant to join
+            int steps = Math.Max(1, (int)Math.Ceiling(len / 5)); CityPoint? runStart = null; CityPoint prev = a;
+            for (int i = 0; i <= steps; i++)
+            {
+                var p = i == steps ? b : CityPoint.Lerp(a, b, i * 5 / len);
+                bool ok = keep(p);
+                if (ok && runStart == null) runStart = p;
+                if ((!ok || i == steps) && runStart != null)
+                {
+                    var end = ok ? p : prev;
+                    if (CityPoint.Distance(runStart.Value, end) >= minRun) Graph.Insert(runStart.Value, end, cls, (byte)Era);
+                    runStart = null;
+                }
+                prev = p;
+            }
+        }
+
+        void InsertRing(List<CityPoint> ring, StreetClass cls)
+        {
+            for (int i = 0; i < ring.Count; i++) InsertClipped(ring[i], ring[(i + 1) % ring.Count], cls, p => !Field.IsWater(p), 1);
+        }
+
+        static List<CityPoint> Scale(List<CityPoint> poly, CityPoint c, double outward)
+        {
+            var o = new List<CityPoint>(poly.Count);
+            foreach (var p in poly) { var d = p - c; double l = d.Length; o.Add(l < 1e-9 ? p : c + d * ((l + outward) / l)); }
+            return o;
+        }
+
+        // Cut trunk roads at an outline: the part inside is dropped, the part outside ends on the outline (a gate).
+        void CutTrunksAt(List<CityPoint> outline, CityWall wall)
+        {
+            int count = Graph.Edges.Count;
+            for (int id = 0; id < count; id++)
+            {
+                var e = Graph.Edges[id];
+                if (!e.Alive || e.Class != StreetClass.Trunk) continue;
+                CityPoint a = Graph.PA(e), b = Graph.PB(e);
+                bool ia = CityGeometry.Contains(outline, a), ib = CityGeometry.Contains(outline, b);
+                if (ia && ib) { e.Alive = false; continue; }
+                if (ia == ib) continue;
+                for (int i = 0; i < outline.Count; i++)
+                    if (CityGeometry.Intersect(a, b, outline[i], outline[(i + 1) % outline.Count], out double t, out _))
+                    {
+                        var x = CityPoint.Lerp(a, b, t);
+                        e.Alive = false;
+                        Graph.Insert(ia ? x : a, ia ? b : x, StreetClass.Trunk, e.Era);
+                        wall?.Gates.Add(x);
+                        break;
+                    }
+            }
+        }
+
+        void FoundWalledTown()
+        {
+            // a walled town is planned for the city it means to become, not for the village it is
+            double area = TargetArea(2, Math.Max((int)(8000 * Site.FoundingScale), (int)(Population * 1.5 + 4000 * Site.FoundingScale))) * .8;
+            var wall = new CityWall { Era = 2 };
+            if (Site.Form == CityForm.Grid)
+            {
+                double w = Math.Sqrt(area * 1.2), h = area / w;
+                // slide the planned rectangle onto the driest spot near the crossroads
+                CityPoint best = C; double bestScore = -1;
+                for (int dx = -4; dx <= 4; dx++)
+                    for (int dy = -4; dy <= 4; dy++)
+                    {
+                        var c = C + new CityPoint(dx * 40, dy * 40); int dry = 0;
+                        for (int i = 0; i < 15; i++) for (int j = 0; j < 15; j++)
+                                if (!Field.IsBlocked(c + new CityPoint((i / 14.0 - .5) * w, (j / 14.0 - .5) * h))) dry++;
+                        double score = dry / 225.0 - Math.Sqrt(dx * dx + dy * dy) * .004;
+                        if (score > bestScore) { bestScore = score; best = c; }
+                    }
+                double x0 = best.X - w / 2, x1 = best.X + w / 2, y0 = best.Y - h / 2, y1 = best.Y + h / 2;
+                Core = new List<CityPoint> { new CityPoint(x0, y0), new CityPoint(x1, y0), new CityPoint(x1, y1), new CityPoint(x0, y1) };
+                Graph.Kill(e => e.Class != StreetClass.Trunk && CityGeometry.Contains(Core, CityPoint.Lerp(Graph.PA(e), Graph.PB(e), .5)));
+                CutTrunksAt(Core, wall);
+                int nx = Math.Max(3, (int)Math.Round(w / 128)), ny = Math.Max(3, (int)Math.Round(h / 104));
+                if (nx % 2 == 0) nx++;
+                if (ny % 2 == 0) ny++;
+                double sx = w / nx, sy = h / ny;
+                // palace: the block north of the centre on the main axis (坊市: 宫城居北)
+                int pc = nx / 2, pr = ny / 2 - 1;
+                Palace = new List<CityPoint> { new CityPoint(x0 + pc * sx, y0 + pr * sy), new CityPoint(x0 + (pc + 1) * sx, y0 + pr * sy), new CityPoint(x0 + (pc + 1) * sx, y0 + (pr + 1) * sy), new CityPoint(x0 + pc * sx, y0 + (pr + 1) * sy) };
+                // streets run along the palace's edges but not through it
+                var palaceInside = new List<CityPoint> { Palace[0] + new CityPoint(2, 2), Palace[1] + new CityPoint(-2, 2), Palace[2] + new CityPoint(-2, -2), Palace[3] + new CityPoint(2, -2) };
+                Func<CityPoint, bool> keep = p => !Field.IsWater(p) && !CityGeometry.Contains(palaceInside, p);
+                InsertRing(Core, StreetClass.Street);
+                var avenueX = x0 + (pc + .5) * sx; var avenueY = y0 + (ny / 2 + .5) * sy;
+                for (int i = 1; i < nx; i++) InsertClipped(new CityPoint(x0 + i * sx, y0), new CityPoint(x0 + i * sx, y1), StreetClass.Street, keep, 20);
+                for (int j = 1; j < ny; j++) InsertClipped(new CityPoint(x0, y0 + j * sy), new CityPoint(x1, y0 + j * sy), StreetClass.Street, keep, 20);
+                InsertClipped(new CityPoint(avenueX, y0), new CityPoint(avenueX, y1), StreetClass.Arterial, keep, 20);
+                InsertClipped(new CityPoint(x0, avenueY), new CityPoint(x1, avenueY), StreetClass.Arterial, keep, 20);
+                wall.Gates.Add(new CityPoint(avenueX, y0)); wall.Gates.Add(new CityPoint(avenueX, y1)); wall.Gates.Add(new CityPoint(x0, avenueY)); wall.Gates.Add(new CityPoint(x1, avenueY));
+                // a cross lane through every ward (坊内十字街)
+                for (int i = 0; i < nx; i++)
+                    for (int j = 0; j < ny; j++)
+                    {
+                        var mid = new CityPoint(x0 + (i + .5) * sx + rng.Range(-6, 6), y0 + (j + .5) * sy + rng.Range(-6, 6));
+                        if (CityGeometry.Contains(Palace, mid) || Math.Abs(mid.X - avenueX) < sx * .3 || Math.Abs(mid.Y - avenueY) < sy * .3) continue;
+                        InsertClipped(new CityPoint(x0 + i * sx, mid.Y), new CityPoint(x0 + (i + 1) * sx, mid.Y), StreetClass.Lane, keep, 20);
+                        InsertClipped(new CityPoint(mid.X, y0 + j * sy), new CityPoint(mid.X, y0 + (j + 1) * sy), StreetClass.Lane, keep, 20);
+                    }
+            }
+            else
+            {
+                double r = Math.Sqrt(area / Math.PI);
+                if (Site.Form == CityForm.Organic)
+                {
+                    // no plan: wall round what has already grown, at least the target radius
+                    var urban = Field.Mask(k => (Field.Flags[k] & CityField.Urban) != 0);
+                    Core = Field.RadialOutline(C, Field.Morph(Field.Morph(urban, 5), -3), r * 1.3, 80, r * .8, 90);
+                }
+                else
+                {
+                    Core = new List<CityPoint>();
+                    for (int b = 0; b < 64; b++)
+                    {
+                        var dir = CityPoint.FromAngle(2 * Math.PI * b / 64); double rr = r;
+                        while (rr > r * .4 && Field.IsBlocked(C + dir * rr)) rr -= 5;
+                        Core.Add(C + dir * rr);
+                    }
+                }
+                Core = CityGeometry.Chaikin(CityGeometry.Simplify(Core, 8), 1);
+                Graph.Kill(e => e.Class != StreetClass.Trunk && e.Era <= 1 && Site.Form == CityForm.Radial && CityGeometry.Contains(Core, CityPoint.Lerp(Graph.PA(e), Graph.PB(e), .5)));
+                if (Site.Form == CityForm.Radial) CutTrunksAt(Core, wall);
+                InsertRing(Core, StreetClass.Street);
+                double plaza = Math.Max(30, r * .1);
+                Palace = new List<CityPoint>();
+                for (int b = 0; b < 8; b++) Palace.Add(C + CityPoint.FromAngle(Math.PI * 2 * b / 8 + Math.PI / 8, plaza));
+                if (Site.Form == CityForm.Radial)
+                {
+                    Graph.InsertPolyline(Palace, StreetClass.Street, 2, true);
+                    var mid = new List<CityPoint>();
+                    for (int b = 0; b < 40; b++) mid.Add(C + CityPoint.FromAngle(2 * Math.PI * b / 40, r * .55));
+                    Func<CityPoint, bool> keep = p => !Field.IsWater(p);
+                    for (int i = 0; i < mid.Count; i++) InsertClipped(mid[i], mid[(i + 1) % mid.Count], StreetClass.Street, keep, 5);
+                    var bearings = new List<double>();
+                    foreach (var t in Site.Trunks) if (t.Length > 1) bearings.Add((t[1] - t[0]).Angle);
+                    for (int b = 0; b < 8; b++) { double a = 2 * Math.PI * b / 8 + Math.PI / 8; bool near = false; foreach (var tb in bearings) near |= Math.Abs(Math.IEEERemainder(a - tb, 2 * Math.PI)) < .3; if (!near) bearings.Add(a); }
+                    foreach (double a in bearings) InsertClipped(C + CityPoint.FromAngle(a, plaza), C + CityPoint.FromAngle(a, r + 2), StreetClass.Arterial, p => !Field.IsWater(p) && CityGeometry.Contains(Core, p) || CityPoint.Distance(p, C) < r, 10);
+                }
+            }
+            Field.FillPolygon(CityField.Core, Core);
+            wall.RingStreet = Core;
+            wall.Outline = Scale(Core, C, 7);
+            if (wall.Gates.Count == 0) wall.Gates.AddRange(Crossings(Core, StreetClass.Street));
+            Walls.Add(wall);
+            OldRadius = MaxDistance(Core);
+        }
+
+        double MaxDistance(List<CityPoint> poly) { double m = 0; foreach (var p in poly) m = Math.Max(m, CityPoint.Distance(p, C)); return m; }
+
+        List<CityPoint> Crossings(List<CityPoint> outline, StreetClass min)
+        {
+            var o = new List<CityPoint>();
+            foreach (var e in Graph.Edges)
+            {
+                if (!e.Alive || e.Class < min || e.Class == StreetClass.Rail) continue;
+                for (int i = 0; i < outline.Count; i++)
+                    if (CityGeometry.Intersect(Graph.PA(e), Graph.PB(e), outline[i], outline[(i + 1) % outline.Count], out double t, out _))
+                    { o.Add(CityPoint.Lerp(Graph.PA(e), Graph.PB(e), t)); break; }
+            }
+            return o;
+        }
+
+        // Era 3: once the suburbs outside the outermost wall have outgrown what it encloses, wall them in too
+        // (外郭), up to three rings in all.
+        void MaybeOuterWall()
+        {
+            if (Walls.Count == 0 || Walls.Count >= 3 || Core == null) return;
+            var innermost = Walls[Walls.Count - 1].RingStreet;
+            double coreArea = Math.Abs(CityGeometry.SignedArea(innermost));
+            if (UrbanArea - coreArea < coreArea * 1.2) return;
+            var urban = Field.Mask(k => (Field.Flags[k] & (CityField.Urban | CityField.Core)) != 0);
+            var closed = Field.Morph(Field.Morph(urban, 6), -4);
+            double coreR = MaxDistance(innermost);
+            var outline = Field.RadialOutline(C, closed, MaxRadius, 90, 0, 120);
+            // keep the outer wall clear of the inner one
+            for (int i = 0; i < outline.Count; i++)
+            {
+                var d = outline[i] - C; double l = d.Length; var dir = d.Normalized;
+                double inner = 0;
+                for (double s = 0; s < coreR * 1.5; s += 5) if (CityGeometry.Contains(innermost, C + dir * s)) inner = s;
+                if (l < inner + 70) outline[i] = C + dir * (inner + 70);
+            }
+            outline = CityGeometry.Chaikin(CityGeometry.Simplify(outline, 30), 2);
+            var wall = new CityWall { Era = 3, RingStreet = outline, Outline = Scale(outline, C, 7) };
+            wall.Gates.AddRange(Crossings(outline, StreetClass.Street));
+            InsertRing(outline, StreetClass.Street);
+            Field.FillPolygon(CityField.Outer, outline);
+            Walls.Add(wall);
+            OldRadius = MaxDistance(outline);
+        }
+
+        // Era 4: walls come down and become ring roads; rail, station, bridges, a planned grid district, industry.
+        void Modernise()
+        {
+            foreach (var wall in Walls)
+            {
+                wall.Demolished = true;
+                foreach (var e in Graph.Edges)
+                {
+                    if (!e.Alive || e.Class != StreetClass.Street) continue;
+                    if (OnPolyline(wall.RingStreet, Graph.PA(e)) && OnPolyline(wall.RingStreet, Graph.PB(e))) e.Class = StreetClass.Arterial;
+                }
+            }
+            OldRadius = Math.Max(OldRadius, UrbanRadius(.9));
+            Bridges();
+            Railway();
+            GridDistrict();
+            // industry along the railway and the riverside downstream of town, outside the old walls
+            if (!double.IsNaN(RailBearing))
+                for (int k = 0; k < Field.Flags.Length; k++)
+                {
+                    if (Field.Water[k] || Field.Steep[k] || (Field.Flags[k] & (CityField.Core | CityField.Outer | CityField.Grid)) != 0) continue;
+                    var p = Field.CentreOf(k);
+                    double dc = CityPoint.Distance(p, C); if (dc > OldRadius * 2.2) continue;
+                    double rail = RailDistance(p);
+                    bool riverside = Field.WaterDistance[k] < 220 && Math.Abs(Math.IEEERemainder((p - C).Angle - RailBearing, 2 * Math.PI)) < 1.2 && dc > OldRadius;
+                    if (rail < 160 || riverside) Field.Set(k, CityField.Industry);
+                }
+        }
+
+        bool OnPolyline(List<CityPoint> line, CityPoint p)
+        {
+            if (line == null) return false;
+            for (int i = 0; i < line.Count; i++) if (CityGeometry.SegmentDistance(p, line[i], line[(i + 1) % line.Count], out _) < .5) return true;
+            return false;
+        }
+
+        double UrbanRadius(double share)
+        {
+            var d = new List<double>();
+            for (int k = 0; k < Field.Flags.Length; k++) if ((Field.Flags[k] & CityField.Urban) != 0) d.Add(CityPoint.Distance(Field.CentreOf(k), C));
+            if (d.Count == 0) return 0;
+            d.Sort(); return d[(int)Math.Min(d.Count - 1, d.Count * share)];
+        }
+
+        CityPoint railA, railB;
+        double RailDistance(CityPoint p) => double.IsNaN(RailBearing) ? 1e9 : CityGeometry.SegmentDistance(p, railA, railB, out _);
+
+        void Bridges()
+        {
+            var picked = new List<double>();
+            var candidates = new List<(double width, double angle, double d0, double d1)>();
+            for (int b = 0; b < 72; b++)
+            {
+                double a = 2 * Math.PI * b / 72; var dir = CityPoint.FromAngle(a);
+                double d0 = -1, d1 = -1;
+                for (double r = 0; r < OldRadius * 1.6; r += 5)
+                {
+                    bool w = Field.IsWater(C + dir * r);
+                    if (w && d0 < 0) d0 = r;
+                    if (!w && d0 >= 0) { d1 = r; break; }
+                }
+                if (d0 < 0 || d1 < 0 || d1 - d0 > 400) continue;
+                candidates.Add((d1 - d0, a, d0, d1));
+            }
+            // trunks already ford/bridge the river
+            foreach (var e in Graph.Edges) if (e.Alive && e.Bridge) picked.Add((CityPoint.Lerp(Graph.PA(e), Graph.PB(e), .5) - C).Angle);
+            candidates.Sort((x, y) => x.width.CompareTo(y.width));
+            int built = 0;
+            foreach (var c in candidates)
+            {
+                bool near = false; foreach (double a in picked) near |= Math.Abs(Math.IEEERemainder(a - c.angle, 2 * Math.PI)) < .45;
+                if (near) continue;
+                var dir = CityPoint.FromAngle(c.angle);
+                Graph.Insert(C + dir * Math.Max(0, c.d0 - 70), C + dir * (c.d1 + 90), StreetClass.Arterial, 4);
+                picked.Add(c.angle);
+                if (++built >= 2) break;
+            }
+        }
+
+        void Railway()
+        {
+            double best = double.MaxValue, bestA = double.NaN; CityPoint ba = default, bb = default;
+            double dr = OldRadius + 180;
+            for (int b = 0; b < 24; b++)
+            {
+                double a = 2 * Math.PI * b / 24; var n = CityPoint.FromAngle(a); var foot = C + n * dr; var t = n.Perp;
+                CityPoint p = foot - t * Site.HalfExtent * 1.5, q = foot + t * Site.HalfExtent * 1.5;
+                double cost = 0;
+                for (double s = -Site.HalfExtent; s <= Site.HalfExtent; s += 20)
+                {
+                    var x = foot + t * s; int k = Field.Index(x); if (k < 0) continue;
+                    if (Field.Steep[k]) cost += 50; else if (Field.IsOpenWater(x)) cost += 40; else if (Field.Water[k]) cost += 3;
+                    if ((Field.Flags[k] & CityField.Urban) != 0) cost += 4;
+                }
+                if (cost < best) { best = cost; bestA = a; ba = p; bb = q; }
+            }
+            if (double.IsNaN(bestA)) return;
+            RailBearing = bestA; railA = ba; railB = bb;
+            InsertClipped(ba, bb, StreetClass.Rail, p => Field.Inside(p) && !Field.Steep[Field.Index(p)] && !Field.IsOpenWater(p), 100);
+            var station = C + CityPoint.FromAngle(bestA, dr);
+            Station = station;
+            // station avenue towards the old town, ending on the first arterial it meets
+            CityPoint end = C;
+            double bestT = double.MaxValue;
+            foreach (int id in Graph.EdgesNear(station, C, 1))
+            {
+                var e = Graph.Edges[id];
+                if (e.Class != StreetClass.Arterial) continue;
+                if (CityGeometry.Intersect(station, C, Graph.PA(e), Graph.PB(e), out double t, out _) && t < bestT) { bestT = t; end = CityPoint.Lerp(station, C, t); }
+            }
+            Graph.Insert(station, end, StreetClass.Arterial, 4);
+        }
+
+        void GridDistrict()
+        {
+            double inner = OldRadius + 60, outer = inner + Math.Max(500, OldRadius * .9);
+            double bestScore = -1, bestA = 0;
+            for (int b = 0; b < 24; b++)
+            {
+                double a = 2 * Math.PI * b / 24;
+                if (!double.IsNaN(RailBearing) && Math.Abs(Math.IEEERemainder(a - RailBearing, 2 * Math.PI)) < 1.0) continue;
+                int free = 0;
+                for (double r = inner; r < outer; r += 40)
+                    for (double da = -.7; da <= .7; da += .1)
+                    {
+                        var p = C + CityPoint.FromAngle(a + da, r); int k = Field.Index(p);
+                        if (k >= 0 && !Field.Water[k] && !Field.Steep[k] && (Field.Flags[k] & (CityField.Urban | CityField.Outer)) == 0) free++;
+                    }
+                if (free > bestScore) { bestScore = free; bestA = a; }
+            }
+            var urban = Field.Mask(k => (Field.Flags[k] & (CityField.Urban | CityField.Outer | CityField.Core)) != 0);
+            var keepOut = Field.Morph(urban, 3);
+            for (int k = 0; k < Field.Flags.Length; k++)
+            {
+                if (Field.Water[k] || Field.Steep[k] || keepOut[k]) continue;
+                var p = Field.CentreOf(k); var d = p - C; double r = d.Length;
+                if (r < inner || r > outer || Math.Abs(Math.IEEERemainder(d.Angle - bestA, 2 * Math.PI)) > .8) continue;
+                if (RailDistance(p) < 40 || Field.WaterDistance[k] < 30) continue;
+                Field.Set(k, CityField.Grid);
+            }
+            // a planned extension follows the old town's grid when there is one, otherwise it faces the town
+            double axis = Site.Form == CityForm.Grid ? Math.Round(bestA / (Math.PI / 2)) * (Math.PI / 2) : bestA;
+            CityPoint u = CityPoint.FromAngle(axis), v = u.Perp;
+            Func<CityPoint, bool> inGrid = p => Field.Has(p, CityField.Grid);
+            int line = 0;
+            for (double s = -outer; s <= outer; s += 125, line++)
+                InsertClipped(C + u * s - v * outer * 1.2, C + u * s + v * outer * 1.2, line % 3 == 1 ? StreetClass.Arterial : StreetClass.Street, inGrid);
+            line = 0;
+            for (double s = -outer * 1.2; s <= outer * 1.2; s += 150, line++)
+                InsertClipped(C + v * s - u * outer * 1.2, C + v * s + u * outer * 1.2, line % 3 == 0 ? StreetClass.Arterial : StreetClass.Street, inGrid);
+        }
+
+        // Era 5: expressway ring, radial expressways, superblock arterial grid, CBD, parks.
+        void Metropolis()
+        {
+            double target = TargetArea(5, Population);
+            double rr = Math.Max(UrbanRadius(.95) * 1.1, Math.Sqrt(target / Math.PI) * .85);
+            rr = Math.Min(rr, Site.HalfExtent * .8);
+            Ring = new List<CityPoint>();
+            for (int b = 0; b < 120; b++)
+            {
+                var dir = CityPoint.FromAngle(2 * Math.PI * b / 120); double r = rr;
+                while (r > rr * .35 && Field.Inside(C + dir * r) && (Field.Steep[Field.Index(C + dir * r)] || Field.IsOpenWater(C + dir * r))) r -= 20;
+                if (Field.IsWater(C + dir * r) && r < rr) r -= 60;   // came in from the sea: stand back from the shore
+                Ring.Add(C + dir * r);
+            }
+            Ring = CityGeometry.Chaikin(CityGeometry.Simplify(Ring, 20), 2);
+            Field.FillPolygon(CityField.Ring, Ring, false);
+            // trunks: arterials inside the ring, expressways outside
+            foreach (var e in Graph.Edges)
+                if (e.Alive && e.Class == StreetClass.Trunk)
+                    e.Class = CityGeometry.Contains(Ring, CityPoint.Lerp(Graph.PA(e), Graph.PB(e), .5)) ? StreetClass.Arterial : StreetClass.Expressway;
+            for (int i = 0; i < Ring.Count; i++) InsertClipped(Ring[i], Ring[(i + 1) % Ring.Count], StreetClass.Expressway, p => !Field.IsOpenWater(p), 30);
+            var builtUp = Field.Morph(Field.Mask(k => (Field.Flags[k] & (CityField.Urban | CityField.Core | CityField.Outer | CityField.Grid)) != 0), 4);
+            for (int k = 0; k < Field.Flags.Length; k++)
+                if ((Field.Flags[k] & CityField.Ring) != 0 && !Field.Water[k] && !Field.Steep[k] && !builtUp[k] && RailDistance(Field.CentreOf(k)) > 40)
+                    Field.Set(k, CityField.Super);
+            var oldTown = Field.Morph(Field.Mask(k => (Field.Flags[k] & (CityField.Core | CityField.Grid)) != 0), 2);
+            Func<CityPoint, bool> arterialOk = p => { int k = Field.Index(p); return k >= 0 && !Field.Water[k] && !Field.Steep[k] && !oldTown[k] && (Field.Flags[k] & CityField.Ring) != 0 && CityPoint.Distance(p, C) < rr - 25; };
+            for (double s = -rr; s <= rr; s += 460) InsertClipped(C + new CityPoint(s + 230, -rr), C + new CityPoint(s + 230, rr), StreetClass.Arterial, arterialOk, 60);
+            for (double s = -rr; s <= rr; s += 440) InsertClipped(C + new CityPoint(-rr, s + 220), C + new CityPoint(rr, s + 220), StreetClass.Arterial, arterialOk, 60);
+            // CBD next to the old town on the station side
+            double bearing = Station.HasValue ? (Station.Value - C).Angle : 0;
+            CityPoint cbd = C + CityPoint.FromAngle(bearing, OldRadius * .6);
+            for (int i = 0; i < 60 && Core != null && CityGeometry.Contains(Core, cbd); i++) cbd = cbd + CityPoint.FromAngle(bearing, 20);
+            CbdCentre = cbd; CbdRadius = Math.Max(250, OldRadius * .35);
+            // parks: the old palace and a riverside belt through the centre
+            for (int k = 0; k < Field.Flags.Length; k++)
+                if (!Field.Water[k] && Field.WaterDistance[k] < 70 && (Field.Flags[k] & CityField.Ring) != 0 && CityPoint.Distance(Field.CentreOf(k), C) < OldRadius * 1.25)
+                    Field.Set(k, CityField.Park);
+        }
+    }
+}

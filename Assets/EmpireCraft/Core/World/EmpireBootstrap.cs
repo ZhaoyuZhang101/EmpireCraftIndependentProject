@@ -71,20 +71,76 @@ namespace EmpireCraft.Core
                 Realm realm=realmOfSite[best];
                 realmOfSite[i]=realm;WorldOps.FoundCity(w,sites[i],realm,Names.Place(w,sites[i]));
             }
-            // Initial hinterland: two rings, claimed round-robin so neighbours share fairly.
-            for(int ring=0;ring<2;ring++)
-            {
-                var claims=new List<(City city,int tile)>();
-                foreach(var c in w.Cities)
-                    foreach(int t in c.Tiles.ToArray())
-                        for(int d=0;d<4;d++){int n=m.Neighbor(t,d);if(n>=0&&w.Claimable(n)&&w.TileCity[n]<0)claims.Add((c,n));}
-                foreach(var (city,tile) in claims)if(w.TileCity[tile]<0)WorldOps.ClaimTile(w,city,tile);
-            }
+            // Initial hinterland (2026-12-01: two four-way rings made every city a diamond that ignored the land):
+            // all cities spread at once by terrain cost and each tile goes to the city that reaches it cheapest,
+            // so neighbours meet along ridges and rivers. Reach follows the site spacing, so near cities share the
+            // land between them and lone ones keep a hinterland of their own.
+            ClaimHinterland(w,Math.Max(2.2f,.55f*(float)Math.Sqrt(land/(cityCount*1.5))));
             foreach(var c in w.Cities)
             {
+                // Same scale as the old two-ring hinterland (at most 13 tiles), whatever the land a city got.
                 double fertility=0;foreach(int t in c.Tiles)fertility+=m.Fertility[t];
+                fertility*=Math.Min(13,c.Tiles.Count)/(double)Math.Max(1,c.Tiles.Count);
                 c.Population=Math.Round(600+fertility*900*(.7+.6*w.Chance(Stream,c.Id,7)));
             }
+        }
+
+        // Multi-source shortest paths from every city seat over claimable land (eight ways, so no diamonds), cut at
+        // `reach`. A tile waits for its city to hold a side neighbour, as a claim needs.
+        static void ClaimHinterland(EmpireWorld w,float reach)
+        {
+            var m=w.Map;int count=m.Count,width=m.Width;
+            var cost=new float[count];var by=new int[count];
+            for(int i=0;i<count;i++){cost[i]=float.MaxValue;by[i]=-1;}
+            var heap=new MinHeap<int>();
+            foreach(var c in w.Cities)foreach(int t in c.Tiles){cost[t]=0;by[t]=c.Id;heap.Push(0,t);}
+            var order=new List<int>();
+            while(heap.Count>0)
+            {
+                var (k,t)=heap.Pop();
+                if(k>cost[t])continue;
+                if(w.TileCity[t]<0)order.Add(t);
+                int x=t%width,y=t/width;
+                for(int dy=-1;dy<=1;dy++)
+                for(int dx=-1;dx<=1;dx++)
+                {
+                    if(dx==0&&dy==0)continue;
+                    int n=m.Index(x+dx,y+dy);
+                    if(n<0||!w.Claimable(n)||w.TileCity[n]>=0)continue;
+                    bool diagonal=dx!=0&&dy!=0;
+                    // No slipping between two water tiles across a corner.
+                    if(diagonal&&!w.Claimable(m.Index(x+dx,y))&&!w.Claimable(m.Index(x,y+dy)))continue;
+                    float next=k+StepCost(w,t,n,diagonal);
+                    if(next>reach||next>=cost[n])continue;
+                    cost[n]=next;by[n]=by[t];heap.Push(next,n);
+                }
+            }
+            for(int pass=0;pass<4;pass++)
+            {
+                bool waiting=false;
+                foreach(int t in order)
+                {
+                    if(w.TileCity[t]>=0)continue;
+                    var city=w.Cities[by[t]];
+                    bool side=false;
+                    for(int d=0;d<4&&!side;d++){int s=m.Neighbor(t,d);side=s>=0&&w.TileCity[s]==city.Id;}
+                    if(side)WorldOps.ClaimTile(w,city,t);else waiting=true;
+                }
+                if(!waiting)break;
+            }
+        }
+
+        // Plains cost a step; climbing, high ground and barren land cost more; a river is a natural border and
+        // costs a day's march to cross. A little per-tile roughness keeps borders from running straight.
+        static float StepCost(EmpireWorld w,int from,int to,bool diagonal)
+        {
+            var m=w.Map;
+            float climb=Math.Abs(m.Elevation[to]-m.Elevation[from])/180f;
+            float high=Math.Max(0,m.Elevation[to]-1200)/700f;
+            float river=m.Water[to]==WaterKind.River?1.6f:0;
+            float barren=w.Settleable(to)?0:1.2f;
+            float rough=(float)w.Chance(Stream,to,31)*.35f;
+            return (diagonal?1.41f:1f)*(1+climb+high)+river+barren+rough;
         }
 
         // A realm founded at a site with a ruling family: ruler, spouse and children. Named from a people's word lists

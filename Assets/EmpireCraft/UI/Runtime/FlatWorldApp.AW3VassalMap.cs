@@ -66,8 +66,10 @@ namespace Orbis.Flat
                 aw3BtnStd.name = "ecTerritoryStandard";
                 aw3BtnVassal = Hud.MiniButton("宗主", "查看宗主与附庸，再点一次返回先前图层", () => ToggleAW3PoliticalMode(AW3PoliticalMapMode.VassalHierarchical));
                 aw3BtnCity = Hud.MiniButton("城辖", "查看城市辖区，再点一次返回先前图层", () => ToggleAW3PoliticalMode(AW3PoliticalMapMode.CityDistricts));
-                aw3BtnLabels = Hud.MiniButton("北魏大字", "常驻国名与城名。关闭后可悬停查看国名。", ToggleAW3MapLabels);
+                aw3BtnLabels = Hud.MiniButton("国名", "常驻国名与城名。关闭后可悬停查看国名。", ToggleAW3MapLabels);
                 aw3BtnLabels.name = "ecTerritoryNames";
+                var fontsButton = Hud.MiniButton("字体", "地图国名用哪种书体：自动、游戏字体或指定字体，华夏国号用篆书", OpenTerritoryFonts);
+                fontsButton.name = "ecTerritoryFonts";
                 aw3BtnDrill = Hud.MiniButton("下钻", "下钻查看当前宗主国下辖诸侯/附庸", DrillActiveVassalSuzerain);
                 aw3BtnUp = Hud.MiniButton("顶层", "返回宗主顶层视图（点海面/空白地亦可返回）", ExitAW3VassalDrill);
                 aw3BtnDrill.AddToClassList("ec-hidden");
@@ -76,6 +78,7 @@ namespace Orbis.Flat
                 aw3LegendBar.Add(aw3BtnVassal);
                 aw3LegendBar.Add(aw3BtnCity);
                 aw3LegendBar.Add(aw3BtnLabels);
+                aw3LegendBar.Add(fontsButton);
                 aw3LegendBar.Add(aw3BtnDrill);
                 aw3LegendBar.Add(aw3BtnUp);
                 hudLegend.Insert(hudLegend.IndexOf(legendScroll), aw3LegendBar);
@@ -237,7 +240,7 @@ namespace Orbis.Flat
             var tileCity = w.TileCity;
             var cities = w.Cities;
 
-            if (aw3PoliticalMode == AW3PoliticalMapMode.Standard)
+            if (aw3PoliticalMode == AW3PoliticalMapMode.Standard || aw3PoliticalMode == AW3PoliticalMapMode.CityDistricts)
             {
                 for (int t = 0; t < size; t++)
                 {
@@ -246,23 +249,6 @@ namespace Orbis.Flat
                     pixels[t] = realm == null || !realm.Alive ? default : RealmInk(realm);
                 }
                 PaintClaimedWilderness(w, pixels, null);
-                return;
-            }
-
-            if (aw3PoliticalMode == AW3PoliticalMapMode.CityDistricts)
-            {
-                for (int t = 0; t < size; t++)
-                {
-                    int c = tileCity[t];
-                    var city = c < 0 || c >= cities.Count ? null : cities[c];
-                    var realm = city != null && city.Alive ? city.Realm : null;
-                    if (realm == null || !realm.Alive) { pixels[t] = default; continue; }
-                    float shade = city.IsCapital() ? 1.12f : 0.78f + ((city.Id * 37) % 10) * 0.032f;
-                    byte r = (byte)Mathf.Clamp(Mathf.RoundToInt(((realm.Color >> 16) & 0xFF) * shade), 0, 255);
-                    byte g = (byte)Mathf.Clamp(Mathf.RoundToInt(((realm.Color >> 8) & 0xFF) * shade), 0, 255);
-                    byte b = (byte)Mathf.Clamp(Mathf.RoundToInt((realm.Color & 0xFF) * shade), 0, 255);
-                    pixels[t] = new Color32(r, g, b, (byte)(city.Id % 255 + 1));
-                }
                 return;
             }
 
@@ -333,6 +319,24 @@ namespace Orbis.Flat
                 pixels[t] = realm != null && realm.Alive && realmTints.TryGetValue(realm.Id, out var tint) ? tint : default;
             }
             PaintClaimedWilderness(w, pixels, realmTints);
+        }
+
+        // City index per tile (wilderness held by a realm goes with the nearest of its cities only through the realm
+        // colour, so it carries no district) and a sea flag, so the shader neither votes sea into a border nor draws
+        // a district line along the coast.
+        static void PaintCoreCityPixels(EmpireWorld w, Color32[] pixels)
+        {
+            int size = Math.Min(pixels.Length, w.TileCity.Length);
+            var tileCity = w.TileCity;
+            var cities = w.Cities;
+            var water = w.Map.Water;
+            for (int t = 0; t < size; t++)
+            {
+                int c = tileCity[t];
+                int id = c >= 0 && c < cities.Count && cities[c].Alive ? c + 1 : 0;
+                byte sea = (byte)(FlatTerrainAnalysis.AreaWater(water[t]) ? 255 : 0);
+                pixels[t] = new Color32((byte)(id & 0xFF), (byte)((id >> 8) & 0xFF), sea, 255);
+            }
         }
 
         static Color32 RealmInk(Realm realm) => new Color32((byte)(realm.Color >> 16), (byte)(realm.Color >> 8),
@@ -422,7 +426,8 @@ namespace Orbis.Flat
 
                     int glyphLen = Math.Max(1, e.DisplayName.Trim().Length);
                     float lengthShrink = 1f / Mathf.Pow(Mathf.Max(1f, glyphLen / 2.8f), 0.55f);
-                    float geoPx = e.TileSize * localPxPerTile * 1.65f;
+                    // TileSize is the fitted box's glyph height (the mod's placement), so the name fills its box.
+                    float geoPx = e.TileSize * localPxPerTile;
                     // On Global Atlas & 3D Globe (low px/tile), keep substantial kingdoms & suzerains
                     // readable with prominence-weighted calligraphy scaled gently by name length.
                     float drillScale = inVassalDrill ? 0.82f : 1.0f;
@@ -435,7 +440,7 @@ namespace Orbis.Flat
                     // Keep its name legible in open space; the area-sorted collision pass
                     // still gives established neighbours first use of the screen.
                     if (rawPx < 9.5f && !navigation.IsGlobe) continue;
-                    float maxCountryPx = (inVassalDrill && localPxPerTile < 4f) ? 22f : 52f;
+                    float maxCountryPx = (inVassalDrill && localPxPerTile < 4f) ? 22f : 160f;
                     float fontPx = Mathf.Clamp(rawPx, 12f, maxCountryPx);
                     float boxScale = inVassalDrill ? 0.68f : 0.84f;
                     float boxW = Mathf.Max(22f, e.FormattedName.Length * fontPx * boxScale);
@@ -449,7 +454,12 @@ namespace Orbis.Flat
                     aw3PlacedBoxes.Add(box);
 
                     var lbl = AcquireLabel(aw3CountryPool, usedCountry++, "ec-aw3-lbl-country", beiwei);
-                    lbl.text = e.FormattedName;
+                    // 铭牌字体 (TerritoryFonts): the chosen calligraphy, or the small seal for Huaxia names.
+                    bool sealName = TerritoryFonts.SealHuaxia && SealRealm(w, e.EntityKey) && TerritoryFonts.Seal.HasValue;
+                    var fontDef = sealName ? TerritoryFonts.Seal : TerritoryFonts.Main;
+                    string fontKey = sealName ? "seal" : "main:" + TerritoryFonts.Choice;
+                    if (fontDef.HasValue && !Equals(lbl.userData, fontKey)) { lbl.style.unityFontDefinition = fontDef.Value; lbl.userData = fontKey; }
+                    lbl.text = ArcText(sealName ? TerritoryFonts.SealText(e.FormattedName) : e.FormattedName, e.Curvature, fontPx);
                     lbl.style.fontSize = fontPx;
                     lbl.style.left = px;
                     lbl.style.top = py;
@@ -576,6 +586,34 @@ namespace Orbis.Flat
             aw3LabelLayer.Add(lbl);
             pool.Add(lbl);
             return lbl;
+        }
+
+        // The mod bends a name along its territory (TerritoryLabelArc): each glyph rises by curvature * halfSpan * (1 - n^2)
+        // and turns with the curve. Here that is per-glyph rich text: <voffset> lifts, <rotate> tilts.
+        static string ArcText(string name, float curvature, float fontPx)
+        {
+            name = name ?? "";
+            int n = name.Length;
+            if (n < 3 || Mathf.Abs(curvature) < 0.01f) return name;
+            float halfSpan = n * fontPx * 0.5f;
+            var sb = new System.Text.StringBuilder(n * 40);
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            for (int i = 0; i < n; i++)
+            {
+                float t = (i + 0.5f) / n * 2f - 1f;
+                float lift = curvature * halfSpan * (1f - t * t);
+                float tilt = -Mathf.Atan(2f * curvature * t) * Mathf.Rad2Deg;
+                sb.Append("<voffset=").Append(lift.ToString("0.0", inv)).Append("px><rotate=")
+                  .Append(tilt.ToString("0.0", inv)).Append('>').Append(name[i]).Append("</rotate></voffset>");
+            }
+            return sb.ToString();
+        }
+
+        // Huaxia realms outside modern regimes write their names in the small seal (the mod's UseSealName).
+        static bool SealRealm(EmpireWorld w, long key)
+        {
+            var realm = w.RealmByKey(key);
+            return realm != null && realm.GetRegime()?.type != RegimeType.Modern && realm.GetEmpireCraftCulture() == "Huaxia";
         }
 
         static void HideLabelPool(List<Label> pool, int startIndex)

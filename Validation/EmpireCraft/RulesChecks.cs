@@ -1568,18 +1568,18 @@ public static partial class RulesChecks
         var rectPlace = AW3TerritoryLabelGeometry.CalculateLabelPlacement(wideRect, "晋朝", 256);
         Check(rectPlace.Area == 320 && Math.Abs(rectPlace.Centroid.X - 25.5f) < 3f && Math.Abs(rectPlace.Centroid.Y - 24.5f) < 2f,
             "rectangular territory places centroid cleanly inside heartland");
-        Check(Math.Abs(rectPlace.Angle) < 5f && rectPlace.Size >= 1.25f && rectPlace.GapLevel >= 2,
-            "horizontal territory yields near-zero angle, readable size, and 2-char Chinese gap");
-        Check(AW3TerritoryLabelGeometry.FormatNameWithGap("晋朝", rectPlace.GapLevel).Contains(" "),
-            "2-char Chinese name receives adaptive space gap across wide territory");
+        // Mod placement: the largest box of the name's aspect that fits; a 32x10 land takes a level name about 9 tiles high.
+        Check(Math.Abs(rectPlace.Angle) < 5f && rectPlace.Size >= 6f && rectPlace.Size <= 10f && rectPlace.Width <= 32f,
+            "horizontal territory yields a level name that fills but stays inside the land (size=" + rectPlace.Size.ToString("0.0") + ")");
+        Check(Math.Abs(rectPlace.Curvature) < 0.01f, "a straight territory keeps a straight name");
 
         var diagBand = new List<AW3TileCoord>();
         for (int i = 0; i < 24; i++)
             for (int wOff = -2; wOff <= 2; wOff++)
                 diagBand.Add(new AW3TileCoord(40 + i, 40 + i + wOff));
         var diagPlace = AW3TerritoryLabelGeometry.CalculateLabelPlacement(diagBand, "大周帝国", 256);
-        Check(diagPlace.Angle > 25f && diagPlace.Angle <= 35f,
-            "NE-SW territory tilts label cleanly along principal axis clamped to 35 deg (angle=" + diagPlace.Angle.ToString("0.0") + ")");
+        Check(diagPlace.Angle >= 30f && diagPlace.Angle <= 60f,
+            "diagonal territory runs its name along the band (angle=" + diagPlace.Angle.ToString("0.0") + ")");
 
         // Date-line crossing empire (x = 250..255 and x = 0..7 on width 256)
         var dateline = new List<AW3TileCoord>();

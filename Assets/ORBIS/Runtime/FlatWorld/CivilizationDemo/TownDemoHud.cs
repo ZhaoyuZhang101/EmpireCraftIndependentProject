@@ -55,6 +55,9 @@ namespace Orbis.Flat
             pause = Action(controls, "暂停劳作", owner.TogglePause);
             rate = Action(controls, "1×", owner.CycleRate);
             restart = Action(controls, "从议事厅重建", owner.Restart);
+            var panorama = Action(controls, "城郭全景", owner.OpenCityPanorama);
+            panorama.name = "townCityPanorama";
+            panorama.tooltip = "按真实尺度看整座城的街巷、街区和房屋，并可回看它各个时期的样子";
             wallStatus = Text(status, "town-secondary");
             urbanStatus = Text(status, "town-secondary");
             urbanStatus.style.whiteSpace = WhiteSpace.Normal;

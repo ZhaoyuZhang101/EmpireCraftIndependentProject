@@ -948,3 +948,15 @@
     height: 19px;
     padding: 0 5px;
 }
+
+/* 铭牌字体 window: names drawn in the font they preview, as on the map (cream ink, dark outline). */
+.ec-font-sample { color: rgb(252, 246, 232); -unity-text-outline-width: 0.6px; -unity-text-outline-color: rgba(14, 9, 7, 0.94);
+    text-shadow: 1.5px 1.5px 0 rgba(10, 7, 5, 0.92); -unity-text-align: middle-center; white-space: nowrap; margin: 0 6px; }
+.ec-font-strip { flex-direction: row; align-items: center; justify-content: space-around; min-height: 70px; margin: 2px 0 4px 0;
+    background-color: rgb(29, 58, 92); border-width: 2px; border-color: rgb(12, 8, 7); }
+.ec-font-tiles { flex-direction: row; flex-wrap: wrap; margin-top: 4px; }
+.ec-font-tile { width: 32.6%; margin: 0 0.7% 6px 0; padding: 4px 6px 5px 6px; border-width: 2px; border-color: rgb(12, 8, 7);
+    background-color: rgb(42, 32, 28); }
+.ec-font-tile .ec-font-sample { min-height: 40px; overflow: hidden; }
+.ec-font-tile-on { border-color: rgb(201, 162, 74); background-color: rgb(51, 38, 26); }
+.ec-font-name { color: var(--ec-val); margin-right: 4px; }

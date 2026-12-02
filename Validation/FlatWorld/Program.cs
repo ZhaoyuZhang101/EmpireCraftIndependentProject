@@ -51,6 +51,7 @@ public static class Program {
     case "--water-hazards":
     case "--swe-hazards": WaterHazardsRegression.Run(args.Length>1 ? args[1] : null); break;
     case "--local-brush": LocalBrushRegression.Run(); break;
+    case "--city-growth": CityGrowthRegression.Run(args.Length>1 ? args[1] : null); break;
     default: Console.WriteLine(FlatSelfTests.Run()); break;
    }
    return 0;

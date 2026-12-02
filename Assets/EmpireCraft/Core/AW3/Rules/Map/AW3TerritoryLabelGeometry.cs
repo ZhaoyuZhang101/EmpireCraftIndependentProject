@@ -39,8 +39,10 @@ namespace EmpireCraft.Core
     public struct AW3LabelPlacement
     {
         public AW3Vec2 Centroid; // Tile-space center (x wrapped to [0, worldW) when built on planet)
-        public float Angle;      // Principal axis orientation in degrees [-35, +35]
-        public float Size;       // Glyph size in map-tile units
+        public float Angle;      // Text baseline in degrees, readable range [-90, +90]
+        public float Size;       // Glyph height in map-tile units (the fitted box's height)
+        public float Width;      // Fitted box width in map-tile units
+        public float Curvature;  // Baseline bend: centre lifts by Curvature * Width / 2 (the territory's own bend)
         public int Area;
         public int SpanX;
         public int SpanY;
@@ -58,6 +60,7 @@ namespace EmpireCraft.Core
         public float TileSize;
         public int AreaTiles;
         public int GapLevel;
+        public float Curvature;
         public uint ColorRgb;
         public bool IsCountry;
         public bool IsFocusMember;
@@ -118,7 +121,239 @@ namespace EmpireCraft.Core
 
         public static float DarkenChannel(float value) => Math.Max(0f, Math.Min(1f, value)) * 0.8f;
 
+        // Country-name placement as in the EmpireCraft mod (TerritoryLabelRenderer.BuildZonePlacement, user 2026-12-02
+        // "国名的位置有问题, 参考模组的算法"): on the largest connected piece, try the principal axis and 10-degree steps up
+        // to 30 degrees either side, plus level and upright; for each angle and each of up to 48 centres spread over the
+        // territory, binary-search the largest box of the name's aspect that lies wholly on the territory; keep the
+        // biggest, pad it, and bend the baseline as far as the territory itself bends. No spaced-out letters: the box
+        // already fills the land.
+        const int SearchIterations = 7;
+        const int MaxCandidateCenters = 48;
+        const float SampleSpacing = .4f;
+        const float TerritoryPadding = .95f;
+        const float ArcCurvature = .1f;
+
         public static AW3LabelPlacement CalculateLabelPlacement(
+            IReadOnlyList<AW3TileCoord> landTiles,
+            string displayName,
+            int worldWidth = 0,
+            CancellationToken ct = default)
+        {
+            List<AW3TileCoord> allTiles = UniqueTiles(landTiles, ct);
+            if (allTiles.Count == 0)
+                return new AW3LabelPlacement { Centroid = new AW3Vec2(0f, 0f), Size = SmallTerritoryMinimumLabelSize };
+            int wrapShift = 0;
+            if (worldWidth > 0) allTiles = UnwrapHorizontally(allTiles, worldWidth, out wrapShift);
+            List<AW3TileCoord> component = LargestConnectedComponent(allTiles, ct);
+            AW3TerritoryGeometryMetrics metrics = CalculateMetrics(component, ct);
+            var mask = new HashSet<AW3TileCoord>(component);
+
+            float aspect = TextAspect(displayName);
+            double cx = 0, cy = 0;
+            foreach (var t in component) { cx += t.X + .5; cy += t.Y + .5; }
+            var centroid = new AW3Vec2((float)(cx / component.Count), (float)(cy / component.Count));
+            float principal = PrincipalAngle(component, centroid);
+            var angles = new List<float>(9);
+            for (int offset = -30; offset <= 30; offset += 10) AddAngle(angles, principal + offset);
+            AddAngle(angles, 0f); AddAngle(angles, 90f);
+            List<AW3Vec2> centers = CandidateCenters(component, centroid);
+
+            float bestHalf = 0f, bestAngle = 0f;
+            AW3Vec2 bestCenter = centroid;
+            foreach (float angle in angles)
+            {
+                ct.ThrowIfCancellationRequested();
+                double rad = angle * Math.PI / 180d;
+                float ax = (float)Math.Cos(rad), ay = (float)Math.Sin(rad), nx = -ay, ny = ax;
+                float radAlong = .5f * (Math.Abs(ax) + Math.Abs(ay)), radAcross = .5f * (Math.Abs(nx) + Math.Abs(ny));
+                float minA = float.MaxValue, maxA = float.MinValue, minN = float.MaxValue, maxN = float.MinValue;
+                foreach (var t in component)
+                {
+                    float px = t.X + .5f, py = t.Y + .5f, along = px * ax + py * ay, across = px * nx + py * ny;
+                    minA = Math.Min(minA, along - radAlong); maxA = Math.Max(maxA, along + radAlong);
+                    minN = Math.Min(minN, across - radAcross); maxN = Math.Max(maxN, across + radAcross);
+                }
+                foreach (var c in centers)
+                {
+                    float ca = c.X * ax + c.Y * ay, cn = c.X * nx + c.Y * ny;
+                    float high = Math.Min(Math.Min(ca - minA, maxA - ca) / aspect, Math.Min(cn - minN, maxN - cn));
+                    if (high <= bestHalf) continue;
+                    float low = 0f;
+                    for (int i = 0; i < SearchIterations; i++)
+                    {
+                        float mid = (low + high) * .5f;
+                        if (Fits(mask, c, ax, ay, mid * aspect, mid, false)) low = mid; else high = mid;
+                    }
+                    if (low <= bestHalf) continue;
+                    bestHalf = low; bestCenter = c; bestAngle = angle;
+                }
+            }
+
+            float halfHeight, halfWidth, curvature = 0f;
+            if (bestHalf > .2f)
+            {
+                double rad = bestAngle * Math.PI / 180d;
+                float ax = (float)Math.Cos(rad), ay = (float)Math.Sin(rad);
+                halfHeight = bestHalf * TerritoryPadding; halfWidth = halfHeight * aspect;
+                for (int attempt = 0; attempt < 12 && !Fits(mask, bestCenter, ax, ay, halfWidth, halfHeight, true); attempt++)
+                { halfWidth *= .9f; halfHeight *= .9f; }
+                curvature = Curvature(component, bestCenter, ax, ay, halfWidth, halfHeight);
+            }
+            else
+            {
+                // Too thin for any box (a line of single tiles): a small name on the tile nearest the middle.
+                bestCenter = centers[0]; bestAngle = 0f;
+                halfHeight = Math.Max(SmallTerritoryMinimumLabelSize, .45f); halfWidth = halfHeight * aspect;
+            }
+
+            float finalX = bestCenter.X - .5f;
+            if (worldWidth > 0) { finalX = (finalX + wrapShift) % worldWidth; if (finalX < 0f) finalX += worldWidth; }
+            return new AW3LabelPlacement
+            {
+                Centroid = new AW3Vec2(finalX, bestCenter.Y - .5f),
+                Angle = bestAngle,
+                Size = Math.Min(MaximumLabelSize, halfHeight * 2f),
+                Width = halfWidth * 2f,
+                Curvature = curvature,
+                Area = metrics.Area,
+                SpanX = metrics.SpanX,
+                SpanY = metrics.SpanY,
+                GapLevel = 0
+            };
+        }
+
+        // Is the box (centre c, baseline along (ax, ay)) wholly on the territory? Sparse: five rows; dense: a grid.
+        static bool Fits(HashSet<AW3TileCoord> mask, AW3Vec2 c, float ax, float ay, float halfWidth, float halfHeight, bool dense)
+        {
+            if (halfWidth <= 0f || halfHeight <= 0f) return false;
+            float nx = -ay, ny = ax;
+            int xSteps = Math.Max(dense ? 2 : 4, (int)Math.Ceiling(halfWidth * 2f / SampleSpacing));
+            int ySteps = dense ? Math.Max(2, (int)Math.Ceiling(halfHeight * 2f / SampleSpacing)) : 4;
+            for (int y = 0; y <= ySteps; y++)
+            {
+                float across = -halfHeight + 2f * halfHeight * y / ySteps;
+                for (int x = 0; x <= xSteps; x++)
+                {
+                    float along = -halfWidth + 2f * halfWidth * x / xSteps;
+                    float px = c.X + ax * along + nx * across, py = c.Y + ay * along + ny * across;
+                    if (!mask.Contains(new AW3TileCoord((int)Math.Floor(px), (int)Math.Floor(py)))) return false;
+                }
+            }
+            return true;
+        }
+
+        // The territory's middle path in seven slices along the baseline: straight lands keep a straight name, and a
+        // name bends only where the land itself bends (at most ArcCurvature, and never out of its own box).
+        static float Curvature(List<AW3TileCoord> tiles, AW3Vec2 c, float ax, float ay, float halfWidth, float halfHeight)
+        {
+            const int slices = 7;
+            if (tiles.Count < 3 || halfWidth <= .01f || halfHeight <= .01f) return 0f;
+            float nx = -ay, ny = ax, minA = float.MaxValue, maxA = float.MinValue;
+            foreach (var t in tiles)
+            {
+                float along = (t.X + .5f - c.X) * ax + (t.Y + .5f - c.Y) * ay;
+                minA = Math.Min(minA, along); maxA = Math.Max(maxA, along);
+            }
+            float span = maxA - minA;
+            if (span <= .1f) return 0f;
+            var offsets = new float[slices]; var counts = new int[slices];
+            foreach (var t in tiles)
+            {
+                float dx = t.X + .5f - c.X, dy = t.Y + .5f - c.Y, along = dx * ax + dy * ay;
+                int s = Math.Max(0, Math.Min(slices - 1, (int)Math.Floor((along - minA) / span * slices)));
+                offsets[s] += dx * nx + dy * ny; counts[s]++;
+            }
+            int first = -1, last = -1;
+            for (int i = 0; i < slices; i++)
+            {
+                if (counts[i] == 0) continue;
+                offsets[i] /= counts[i];
+                if (first < 0) first = i;
+                last = i;
+            }
+            if (first < 0 || last - first < 2) return 0f;
+            float residual = 0f, weight = 0f;
+            for (int i = first + 1; i < last; i++)
+            {
+                if (counts[i] == 0) continue;
+                float progress = (i - first) / (float)(last - first);
+                float baseline = offsets[first] + (offsets[last] - offsets[first]) * progress;
+                float profile = 4f * progress * (1f - progress);
+                residual += (offsets[i] - baseline) * profile; weight += profile * profile;
+            }
+            if (weight <= .01f) return 0f;
+            float usable = Math.Min(ArcCurvature, halfHeight * .45f / halfWidth);
+            return Math.Max(-usable, Math.Min(usable, residual / weight / halfWidth));
+        }
+
+        static float PrincipalAngle(List<AW3TileCoord> tiles, AW3Vec2 c)
+        {
+            double xx = 0, xy = 0, yy = 0;
+            foreach (var t in tiles)
+            {
+                double dx = t.X + .5 - c.X, dy = t.Y + .5 - c.Y;
+                xx += dx * dx; xy += dx * dy; yy += dy * dy;
+            }
+            return Readable((float)(.5 * Math.Atan2(2 * xy, xx - yy) * 180 / Math.PI));
+        }
+
+        static float Readable(float angle)
+        {
+            while (angle > 90f) angle -= 180f;
+            while (angle < -90f) angle += 180f;
+            return angle;
+        }
+
+        static void AddAngle(List<float> angles, float angle)
+        {
+            angle = Readable(angle);
+            foreach (float a in angles)
+            {
+                float d = Math.Abs(a - angle) % 180f;
+                if (Math.Min(d, 180f - d) < 1f) return;
+            }
+            angles.Add(angle);
+        }
+
+        // The tile nearest the centroid first, then up to MaxCandidateCenters tiles spread evenly over the list.
+        static List<AW3Vec2> CandidateCenters(List<AW3TileCoord> tiles, AW3Vec2 centroid)
+        {
+            var result = new List<AW3Vec2>(Math.Min(tiles.Count, MaxCandidateCenters) + 1);
+            AW3TileCoord nearest = tiles[0];
+            double best = double.MaxValue;
+            foreach (var t in tiles)
+            {
+                double dx = t.X + .5 - centroid.X, dy = t.Y + .5 - centroid.Y, d = dx * dx + dy * dy;
+                if (d < best) { best = d; nearest = t; }
+            }
+            result.Add(new AW3Vec2(nearest.X + .5f, nearest.Y + .5f));
+            int count = Math.Min(tiles.Count, MaxCandidateCenters);
+            for (int i = 0; i < count; i++)
+            {
+                int index = count == 1 ? 0 : (int)Math.Round(i * (tiles.Count - 1d) / (count - 1d));
+                var t = tiles[index];
+                if (t.X != nearest.X || t.Y != nearest.Y) result.Add(new AW3Vec2(t.X + .5f, t.Y + .5f));
+            }
+            return result;
+        }
+
+        // Width of the name over its height, as the mod estimates it: a Chinese character is square, letters narrower.
+        static float TextAspect(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return 1.5f;
+            float width = 0f;
+            foreach (char ch in value.Trim())
+            {
+                if (char.IsWhiteSpace(ch)) width += .35f;
+                else if (ch >= '\u3400' && ch <= '\u9fff') width += 1f;
+                else if (char.IsUpper(ch)) width += .72f;
+                else width += .58f;
+            }
+            return Math.Max(1.4f, Math.Min(24f, width * 1.08f));
+        }
+
+        // The former AncientWarfare placement (fixed principal angle, envelope sizing, spaced-out two-character names).
+        internal static AW3LabelPlacement EnvelopePlacement(
             IReadOnlyList<AW3TileCoord> landTiles,
             string displayName,
             int worldWidth = 0,
@@ -507,7 +742,7 @@ namespace EmpireCraft.Core
                 }
 
                 // City label centered on its largest connected territory (or capital tile for 1-tile cities).
-                var cPlace = AW3TerritoryLabelGeometry.CalculateLabelPlacement(cityCoords, city.Name, worldW);
+                var cPlace = AW3TerritoryLabelGeometry.EnvelopePlacement(cityCoords, city.Name, worldW);
                 bool cityInFocus = focusRealmKey < 0L || hierarchy.ResolveRepresentative(city.Realm.Key) >= 0L;
                 plan.CityLabels.Add(new AW3MapLabelEntry
                 {
@@ -557,6 +792,7 @@ namespace EmpireCraft.Core
                         TileY = placement.Centroid.Y + 0.5f,
                         AngleDeg = placement.Angle,
                         TileSize = placement.Size,
+                        Curvature = placement.Curvature,
                         AreaTiles = combined.Count,
                         GapLevel = placement.GapLevel,
                         ColorRgb = repRealm.Color,
@@ -586,6 +822,7 @@ namespace EmpireCraft.Core
                         TileY = placement.Centroid.Y + 0.5f,
                         AngleDeg = placement.Angle,
                         TileSize = placement.Size,
+                        Curvature = placement.Curvature,
                         AreaTiles = rTiles.Count,
                         GapLevel = placement.GapLevel,
                         ColorRgb = realm.Color,

@@ -487,7 +487,7 @@ namespace Orbis.Flat
                 new HudTool
                 {
                     Name = "文明版图", Icon = "iconNationLayer",
-                    Hint = "以各国颜色显示疆域，北魏大字标出国名。再点一次返回先前图层。",
+                    Hint = "以各国颜色显示疆域，大字标出国名。再点一次返回先前图层。",
                     Run = () => ToggleAW3PoliticalMode(EmpireCraft.Core.AW3PoliticalMapMode.Standard),
                     IsOn = () => layerField.index == (int)MapLayer.Nations && aw3PoliticalMode == EmpireCraft.Core.AW3PoliticalMapMode.Standard
                 },
@@ -507,10 +507,17 @@ namespace Orbis.Flat
                 },
                 new HudTool
                 {
-                    Name = "北魏大字", Icon = "iconHistory", StayOpen = true,
+                    Name = "国名大字", Icon = "iconHistory", StayOpen = true,
                     Hint = "在版图上常驻国名与城名。关闭后可悬停查看国名，下次启动会沿用设置。",
                     Run = ToggleAW3MapLabels,
                     IsOn = () => aw3MapLabelsEnabled
+                },
+                new HudTool
+                {
+                    Name = "铭牌字体", Icon = "iconKingdom", StayOpen = true,
+                    Hint = "地图国名用哪种书体：自动挑本机传统书体、游戏字体或指定一款；华夏国号可用篆书。",
+                    Run = OpenTerritoryFonts,
+                    IsOn = () => hudWindowKey == "fonts"
                 },
                 HudLayer("作物承载", "civ_farm", MapLayer.GlebaCrops)));
 
