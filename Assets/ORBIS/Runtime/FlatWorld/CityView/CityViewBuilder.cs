@@ -166,7 +166,7 @@ namespace Orbis.Flat
         }
 
         // Any thread: replays the plan.
-        public static CityViewResult Grow(CitySite citySite, string name, List<(int era, int population)> plan)
+        public static CityViewResult Grow(CitySite citySite, string name, List<(int era, int population)> plan, CitySizes modelSizes = null)
         {
             var last = plan[plan.Count - 1];
             var result = new CityViewResult { Era = last.era, Population = last.population, Name = name };
@@ -174,7 +174,7 @@ namespace Orbis.Flat
             {
                 var city = new CityGrowth(citySite);
                 foreach (var (e, population) in plan) city.Grow(e, population);
-                result.City = city; result.Layout = CityLayout.Build(city);
+                result.City = city; result.Layout = CityLayout.Build(city, modelSizes);
             }
             catch (Exception ex) { result.Error = ex; }
             return result;

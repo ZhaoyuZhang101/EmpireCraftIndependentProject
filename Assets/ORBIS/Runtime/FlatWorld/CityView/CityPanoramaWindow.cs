@@ -26,6 +26,8 @@ namespace EmpireCraft.UI
         internal int ShownEra => shown?.Era ?? 0;
         internal bool Showing(int era) => shown != null && shown.Era == era && shown.City != null && pending == null;
         internal string Facts => factsLabel.text;
+        internal CityViewResult Shown => shown;
+        internal CitySizes ModelSizes => modelSizes;
 
         HudFloatingPanel floating;
         readonly VisualElement titleBar, stageHost, controls;
@@ -36,6 +38,7 @@ namespace EmpireCraft.UI
         readonly string cityName, family;
         readonly int liveEra, livePopulation;
         readonly int[] history;
+        readonly CitySizes modelSizes;
         readonly Dictionary<int, CityViewResult> grown = new Dictionary<int, CityViewResult>();
         Task<CityViewResult> pending; int pendingEra;
         CityViewResult shown;
@@ -46,6 +49,7 @@ namespace EmpireCraft.UI
         public CityPanoramaWindow(CitySite site, string cityName, string family, int era, int population, int[] history, Action onClose)
         {
             this.family = family;
+            modelSizes = CityViewStage.MeasureModels(family);
             this.site = site; this.cityName = cityName; this.onClose = onClose; this.history = history;
             liveEra = wantedEra = era; livePopulation = population;
             stage = new CityViewStage(1280, 720);
@@ -154,7 +158,8 @@ namespace EmpireCraft.UI
             busyLabel.text = $"正在推演「{CityViewBuilder.EraNames[era]}」的街巷……";
             busyLabel.style.display = DisplayStyle.Flex;
             var s = site; string name = cityName;
-            pending = Task.Run(() => CityViewBuilder.Grow(s, name, plan));
+            var sizes = modelSizes;
+            pending = Task.Run(() => CityViewBuilder.Grow(s, name, plan, sizes));
         }
 
         void Present(CityViewResult result)

@@ -293,9 +293,9 @@ namespace Orbis.Flat
                             break;
                         case CityBuildingKind.Longhouse: AddBuilding(bucket, CityModernModels.Longhouse(), pos, rot, 1f, true); break;
                         case CityBuildingKind.Kiln: AddBuilding(bucket, CityModernModels.Kiln(), pos, rot, 1f, false); break;
-                        case CityBuildingKind.Pen: AddModel(bucket, CityModernModels.Pen(), pos, rot, 1f); break;
+                        case CityBuildingKind.Pen: { var pen = CityModernModels.Pen(); AddModel(bucket, pen, pos - rot * new Vector3(pen.bounds.center.x, 0, pen.bounds.center.z), rot, 1f); break; }
                         case CityBuildingKind.Store: AddBuilding(bucket, CityModernModels.Store(), pos, rot, 1f, false); break;
-                        case CityBuildingKind.Hearth: AddModel(bucket, CityModernModels.Hearth(), pos, rot, 1f); break;
+                        case CityBuildingKind.Hearth: { var fire = CityModernModels.Hearth(); AddModel(bucket, fire, pos - rot * new Vector3(fire.bounds.center.x, 0, fire.bounds.center.z), rot, 1f); break; }
                         case CityBuildingKind.Totem: AddBuilding(bucket, CityModernModels.Totem(), pos, rot, 1f, false); break;
                         case CityBuildingKind.Palace:
                         {
@@ -429,8 +429,11 @@ namespace Orbis.Flat
         void AddBuilding(Bucket bucket, Mesh mesh, Vector3 position, Quaternion rotation, float scale, bool gabled, float height = 0)
         {
             if (!mesh) return;
-            AddModel(bucket, mesh, position, rotation, scale);
             var bounds = mesh.bounds; var (wall, roof) = ColoursOf(mesh);
+            // models with a size of their own (the game's and the tribe's) are not all centred on their pivot:
+            // stand the middle of what they cover on the spot the layout measured out for them
+            if (height <= 0) position -= rotation * new Vector3(bounds.center.x, 0, bounds.center.z) * scale;
+            AddModel(bucket, mesh, position, rotation, scale);
             var size = new Vector3(bounds.size.x * .94f, height > 0 ? height / scale : bounds.size.y * .94f, bounds.size.z * .94f);
             bucket.ProxyBatch.Block(Matrix4x4.TRS(StageOrigin + position, rotation, Vector3.one * scale), new Vector3(bounds.center.x, 0, bounds.center.z), size, gabled, wall, roof);
         }
@@ -465,10 +468,40 @@ namespace Orbis.Flat
         {
             if (kind != TownBuildingKind.Cottage) variant = 0;
             if (gameMeshes.TryGetValue((kind, variant), out var mesh) && mesh) return mesh;
-            var go = TownArchitecture.Building(null, kind, true, family, variant);
-            mesh = go.GetComponent<MeshFilter>().sharedMesh;
+            return gameMeshes[(kind, variant)] = GameMeshOf(kind, family, variant);
+        }
+
+        internal static Mesh GameMeshOf(TownBuildingKind kind, string family, int variant)
+        {
+            var go = TownArchitecture.Building(null, kind, true, family, kind == TownBuildingKind.Cottage ? variant : 0);
+            var mesh = go.GetComponent<MeshFilter>().sharedMesh;
             UnityEngine.Object.Destroy(go);
-            return gameMeshes[(kind, variant)] = mesh;
+            return mesh;
+        }
+
+        // The ground each model of this culture really covers, measured from the meshes (eaves, porches and all),
+        // so the layout can set buildings out without one standing in another. Main thread only.
+        internal static CitySizes MeasureModels(string family)
+        {
+            var sizes = new CitySizes();
+            void Measure(CityBuildingKind kind, float scale, params Mesh[] meshes)
+            {
+                float w = 0, d = 0;
+                foreach (var mesh in meshes) if (mesh) { w = Mathf.Max(w, mesh.bounds.size.x * scale); d = Mathf.Max(d, mesh.bounds.size.z * scale); }
+                if (w > 0 && d > 0) sizes.Set(kind, w + .3, d + .3);
+            }
+            Mesh[] cottages = { GameMeshOf(TownBuildingKind.Cottage, family, 0), GameMeshOf(TownBuildingKind.Cottage, family, 1), GameMeshOf(TownBuildingKind.Cottage, family, 2) };
+            Measure(CityBuildingKind.House, ModelScale, cottages);
+            Measure(CityBuildingKind.Hall, ModelScale, GameMeshOf(TownBuildingKind.Hall, family, 0));
+            Measure(CityBuildingKind.Market, ModelScale, GameMeshOf(TownBuildingKind.Market, family, 0));
+            Measure(CityBuildingKind.Workshop, ModelScale, GameMeshOf(TownBuildingKind.Workshop, family, 0));
+            Measure(CityBuildingKind.Granary, ModelScale, GameMeshOf(TownBuildingKind.Granary, family, 0));
+            if (TownArchitecture.CampWallStyle(family)) Measure(CityBuildingKind.Hut, ModelScale, cottages);
+            else Measure(CityBuildingKind.Hut, 1, CityModernModels.Hut(family, 0), CityModernModels.Hut(family, 1), CityModernModels.Hut(family, 2));
+            Measure(CityBuildingKind.Longhouse, 1, CityModernModels.Longhouse()); Measure(CityBuildingKind.Kiln, 1, CityModernModels.Kiln());
+            Measure(CityBuildingKind.Pen, 1, CityModernModels.Pen()); Measure(CityBuildingKind.Store, 1, CityModernModels.Store());
+            Measure(CityBuildingKind.Hearth, 1, CityModernModels.Hearth()); Measure(CityBuildingKind.Totem, 1, CityModernModels.Totem());
+            return sizes;
         }
 
         // Wall pieces run along X with their outer face towards -Z: turn that face away from the city centre.

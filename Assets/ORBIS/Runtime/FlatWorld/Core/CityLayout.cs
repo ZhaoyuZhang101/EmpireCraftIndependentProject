@@ -17,6 +17,24 @@ namespace Orbis.Flat
         public double Width, Depth;
     }
 
+    // The ground each kind of building really covers, eaves and all (metres). The city view measures the
+    // game's models for the city's culture and passes them in; the defaults stand for the tests.
+    public sealed class CitySizes
+    {
+        public readonly double[] Width = new double[20], Depth = new double[20];
+        public static readonly CitySizes Default = new CitySizes();
+        public CitySizes()
+        {
+            Set(CityBuildingKind.House, 9.4, 9.6); Set(CityBuildingKind.Hall, 22.4, 13.6); Set(CityBuildingKind.Market, 11.8, 8.2);
+            Set(CityBuildingKind.Workshop, 10.9, 7.6); Set(CityBuildingKind.Granary, 11.2, 8.2); Set(CityBuildingKind.Hut, 8.6, 8.6);
+            Set(CityBuildingKind.Longhouse, 18.4, 10.4); Set(CityBuildingKind.Kiln, 6.2, 4.4); Set(CityBuildingKind.Pen, 17.4, 13.4);
+            Set(CityBuildingKind.Store, 4.4, 4.4); Set(CityBuildingKind.Hearth, 8.6, 5); Set(CityBuildingKind.Totem, 2.8, 2);
+        }
+        public void Set(CityBuildingKind kind, double width, double depth) { Width[(int)kind] = width; Depth[(int)kind] = depth; }
+        // Kinds whose size is the model's own; the modern kinds are built to the size the layout asks for.
+        public bool Fixed(CityBuildingKind kind) => Width[(int)kind] > 0;
+    }
+
     public sealed class CityLot
     {
         public List<CityPoint> Outline; public CityZone Zone; public bool Frontage;
@@ -37,11 +55,16 @@ namespace Orbis.Flat
             CityZone.Slab => 16000, CityZone.Cbd => 2600, CityZone.Suburb => 800, _ => 1e9
         };
 
-        public static CityLayout Build(CityGrowth city)
+        [ThreadStatic] static CitySizes sizes;
+        static double W(CityBuildingKind k) => sizes.Width[(int)k];
+        static double D(CityBuildingKind k) => sizes.Depth[(int)k];
+
+        public static CityLayout Build(CityGrowth city, CitySizes modelSizes = null)
         {
+            sizes = modelSizes ?? CitySizes.Default;
             var layout = new CityLayout();
             var g = city.Graph;
-            var occupied = new Dictionary<long, List<CityPoint>>();
+            var occupied = new Dictionary<long, List<CityPoint[]>>();
             if (city.Stockade != null) Tribe(city, layout);
             foreach (var (raw, face) in Faces(g))
             {
@@ -76,7 +99,67 @@ namespace Orbis.Flat
             }
             // dead-end lanes reach into blocks without bounding them: keep their line clear of houses
             foreach (var lot in layout.Lots) lot.Buildings.RemoveAll(b => OnRoad(g, b.Footprint));
+            Resolve(city, layout);
             return layout;
+        }
+
+        static bool Special(CityBuildingKind k) => k == CityBuildingKind.Palace || k == CityBuildingKind.Longhouse || k == CityBuildingKind.Hall ||
+            k == CityBuildingKind.Hearth || k == CityBuildingKind.Totem || k == CityBuildingKind.Highrise;
+
+        // Clearance a building keeps from a wall line: the wall's own half thickness and room to walk behind it.
+        public static double WallClearance(CityWall wall) => wall.Era == 0 ? 1.4 : 2.8;
+
+        // Does a footprint touch a standing wall or stockade?
+        public static bool OnWall(CityGrowth city, IReadOnlyList<CityPoint> fp)
+        {
+            foreach (var wall in city.Walls)
+            {
+                if (wall.Demolished || wall.Outline == null) continue;
+                double clear = WallClearance(wall);
+                for (int i = 0; i < wall.Outline.Count; i++)
+                {
+                    CityPoint a = wall.Outline[i], b = wall.Outline[(i + 1) % wall.Outline.Count];
+                    foreach (var p in fp) if (CityGeometry.SegmentDistance(p, a, b, out _) < clear) return true;
+                    for (int k = 0; k < fp.Count; k++)
+                        if (CityGeometry.Intersect(a, b, fp[k], fp[(k + 1) % fp.Count], out _, out _)) return true;
+                    if (CityGeometry.SegmentDistance(a, fp[0], fp[1 % fp.Count], out _) < clear) return true;
+                }
+            }
+            return false;
+        }
+
+        // Nothing stands in a wall, and no two buildings of different lots stand in each other: the grander
+        // building stays, the later one goes. (Buildings of one lot were set out together and already fit;
+        // terraces are meant to touch.)
+        static void Resolve(CityGrowth city, CityLayout layout)
+        {
+            const double cell = 90;
+            var placed = new Dictionary<long, List<(CityPoint[] quad, int lot)>>();
+            bool Clash(CityBuilding b, int lot, CityPoint[] quad)
+            {
+                int ci = (int)Math.Floor(b.Centre.X / cell), cj = (int)Math.Floor(b.Centre.Y / cell);
+                for (int i = ci - 1; i <= ci + 1; i++)
+                    for (int j = cj - 1; j <= cj + 1; j++)
+                        if (placed.TryGetValue(((long)i << 32) ^ (uint)j, out var list))
+                            foreach (var other in list)
+                                if (other.lot != lot && CityGeometry.ConvexOverlap(quad, other.quad)) return true;
+                return false;
+            }
+            var remove = new HashSet<CityBuilding>();
+            for (int pass = 0; pass < 2; pass++)
+                for (int l = 0; l < layout.Lots.Count; l++)
+                    foreach (var b in layout.Lots[l].Buildings)
+                    {
+                        if (Special(b.Kind) != (pass == 0)) continue;
+                        // modern buildings carry eaves, balconies and canopies a little beyond the size asked for
+                        double margin = sizes.Fixed(b.Kind) ? .15 : 1.0;
+                        var quad = CityGeometry.Quad(b.Centre, b.Axis, b.Width / 2 + margin, b.Depth / 2 + margin);
+                        if (OnWall(city, b.Footprint) || Clash(b, l, quad)) { remove.Add(b); continue; }
+                        long key = ((long)(int)Math.Floor(b.Centre.X / cell) << 32) ^ (uint)(int)Math.Floor(b.Centre.Y / cell);
+                        if (!placed.TryGetValue(key, out var mine)) placed[key] = mine = new List<(CityPoint[], int)>();
+                        mine.Add((quad, l));
+                    }
+            if (remove.Count > 0) foreach (var lot in layout.Lots) lot.Buildings.RemoveAll(remove.Contains);
         }
 
         static bool InsideTribe(CityGrowth city, CityPoint p)
@@ -126,7 +209,7 @@ namespace Orbis.Flat
                 {
                     double a = 2 * Math.PI * (i + (share > .5 && share < .8 ? .5 : 0)) / n;
                     var p = c + CityPoint.FromAngle(a, radius);
-                    if (!Free(p, 5) || CityPoint.Distance(p, great) < 15) continue;
+                    if (!Free(p, W(CityBuildingKind.Hut) * .6) || CityPoint.Distance(p, great) < W(CityBuildingKind.Longhouse) * .5 + W(CityBuildingKind.Hut) * .7) continue;
                     // every ninth place in the outer ring is a store on stilts, two are kilns
                     var kind = share > .8 && index % 9 == 4 ? CityBuildingKind.Store : share > .8 && index % 17 == 8 ? CityBuildingKind.Kiln : CityBuildingKind.Hut;
                     var inward = (c - p).Normalized;
@@ -260,7 +343,7 @@ namespace Orbis.Flat
 
         // Houses along the streets of open land and of big blocks. The face of a half-edge is on its left,
         // so this works for holes and for the open land outside the city as well (bounded == false).
-        static void Frontage(CityGrowth city, CityLayout layout, List<(int node, int edge)> face, List<CityPoint> poly, bool bounded, Dictionary<long, List<CityPoint>> occupied)
+        static void Frontage(CityGrowth city, CityLayout layout, List<(int node, int edge)> face, List<CityPoint> poly, bool bounded, Dictionary<long, List<CityPoint[]>> occupied)
         {
             var g = city.Graph;
             if (city.Era <= 0) return;   // a tribe builds nothing along the tracks
@@ -285,7 +368,8 @@ namespace Orbis.Flat
                     if (city.Field.IsBlocked(centre)) continue;
                     var quad = CityGeometry.Quad(centre, t, width / 2, depth / 2);
                     if (poly.Count >= 3 && (bounded ? !CityGeometry.ContainsQuad(poly, quad) : Outside(poly, quad))) continue;
-                    if (Crowded(occupied, centre, Math.Min(width, depth) * .9)) continue;
+                    if (Crowded(occupied, quad) || OnWall(city, quad)) continue;
+                    if (city.Stockade != null) { bool inTribe = false; foreach (var corner in quad) inTribe |= InsideTribe(city, corner); if (inTribe) continue; }
                     var lot = new CityLot { Outline = new List<CityPoint>(quad), Zone = zone, Frontage = true };
                     Houses(lot, rng); layout.Lots.Add(lot);
                 }
@@ -302,16 +386,17 @@ namespace Orbis.Flat
         }
 
         // Frontage lots from neighbouring streets must not overlap.
-        static bool Crowded(Dictionary<long, List<CityPoint>> occupied, CityPoint c, double spacing)
+        static bool Crowded(Dictionary<long, List<CityPoint[]>> occupied, CityPoint[] quad)
         {
-            int ci = (int)Math.Floor(c.X / 40), cj = (int)Math.Floor(c.Y / 40);
+            var c = (quad[0] + quad[2]) * .5;
+            int ci = (int)Math.Floor(c.X / 80), cj = (int)Math.Floor(c.Y / 80);
             for (int i = ci - 1; i <= ci + 1; i++)
                 for (int j = cj - 1; j <= cj + 1; j++)
                     if (occupied.TryGetValue(((long)i << 32) ^ (uint)j, out var list))
-                        foreach (var p in list) if (CityPoint.Distance(p, c) < spacing) return true;
+                        foreach (var other in list) if (CityGeometry.ConvexOverlap(quad, other, .3)) return true;
             long key = ((long)ci << 32) ^ (uint)cj;
-            if (!occupied.TryGetValue(key, out var mine)) occupied[key] = mine = new List<CityPoint>();
-            mine.Add(c);
+            if (!occupied.TryGetValue(key, out var mine)) occupied[key] = mine = new List<CityPoint[]>();
+            mine.Add(quad);
             return false;
         }
 
@@ -319,8 +404,42 @@ namespace Orbis.Flat
         // (drawn three times their "town metre" size in the city view); the modern kinds are sized here.
         public const double HouseWidth = 10.2, HouseDepth = 9.9, HallWidth = 23, HallDepth = 14;
 
-        static CityBuilding Make(CityBuildingKind kind, CityPoint centre, CityPoint axis, double w, double d, int storeys) =>
-            new CityBuilding { Kind = kind, Centre = centre, Axis = axis, Width = w, Depth = d, Storeys = storeys, Footprint = CityGeometry.Quad(centre, axis, w / 2, d / 2) };
+        static CityBuilding Make(CityBuildingKind kind, CityPoint centre, CityPoint axis, double w, double d, int storeys)
+        {
+            // the models of the old town and the tribe have their own size; the footprint is what they really cover
+            if (sizes.Fixed(kind)) { w = W(kind); d = D(kind); }
+            return new CityBuilding { Kind = kind, Centre = centre, Axis = axis, Width = w, Depth = d, Storeys = storeys, Footprint = CityGeometry.Quad(centre, axis, w / 2, d / 2) };
+        }
+
+        // Rows of the old town's houses across a lot, each building taking the room its own model needs.
+        static int PackRows(CityLot lot, IReadOnlyList<CityPoint> inside, Func<CityBuildingKind> kind, double gapAlong, double gapAcross, CityBuilding keepClear)
+        {
+            if (inside == null || inside.Count < 3) return 0;
+            CityGeometry.OrientedBox(inside, out var origin, out var axis, out var side, out double l, out double s);
+            double row = Math.Max(Math.Max(D(CityBuildingKind.House), D(CityBuildingKind.Market)), Math.Max(D(CityBuildingKind.Workshop), D(CityBuildingKind.Granary)));
+            int nv = (int)Math.Floor((s + gapAcross) / (row + gapAcross));
+            if (nv < 1) return 0;
+            double v0 = (s - (nv * row + (nv - 1) * gapAcross)) / 2;
+            int made = 0;
+            for (int j = 0; j < nv; j++)
+            {
+                double x = gapAlong;
+                while (x < l)
+                {
+                    var k = kind(); double w = W(k), d = D(k);
+                    if (x + w > l) { k = CityBuildingKind.House; w = W(k); d = D(k); if (x + w > l) break; }
+                    var c = origin + axis * (x + w / 2) + side * (v0 + j * (row + gapAcross) + row / 2);
+                    var b = Make(k, c, j % 2 == 0 ? axis : axis * -1, w, d, 1);
+                    bool clear = CityGeometry.ContainsQuad(inside, b.Footprint);
+                    if (clear && keepClear != null && Math.Abs(CityPoint.Dot(c - keepClear.Centre, keepClear.Axis)) < (keepClear.Width + w) / 2 + 2 &&
+                        Math.Abs(CityPoint.Dot(c - keepClear.Centre, keepClear.Axis.Perp)) < (keepClear.Depth + d) / 2 + 2) clear = false;
+                    if (!clear) { x += 2.5; continue; }
+                    lot.Buildings.Add(b); made++;
+                    x += w + gapAlong;
+                }
+            }
+            return made;
+        }
 
         // Rows of equal buildings across a lot, along its long side; alternate rows face opposite ways.
         static int Pack(CityLot lot, IReadOnlyList<CityPoint> inside, double w, double d, double gapAlong, double gapAcross, Func<CityBuildingKind> kind, Func<int> storeys, CityBuilding keepClear = null)
@@ -366,9 +485,9 @@ namespace Orbis.Flat
                         double r = rng.NextDouble();
                         return r < .84 ? CityBuildingKind.House : r < .90 ? CityBuildingKind.Workshop : r < .95 ? CityBuildingKind.Market : CityBuildingKind.Granary;
                     }
-                    if (Pack(lot, inside, HouseWidth, HouseDepth, .8, 1.4, Trade, () => 1, hall) == 0 && hall == null)
+                    if (PackRows(lot, inside, Trade, .9, 1.4, hall) == 0 && hall == null)
                     {
-                        var one = Make(CityBuildingKind.House, c, axis, HouseWidth * .85, HouseDepth * .9, 1);
+                        var one = Make(CityBuildingKind.House, c, axis, 0, 0, 1);
                         if (CityGeometry.ContainsQuad(o, one.Footprint)) lot.Buildings.Add(one);
                     }
                     break;
@@ -379,7 +498,7 @@ namespace Orbis.Flat
                 case CityZone.Grid:
                     // terraces: houses joined side by side, gardens between the rows
                     if (Pack(lot, CityGeometry.Inset(o, _ => 2), 8, 12, 0, 7, () => CityBuildingKind.Rowhouse, () => 3) == 0)
-                        Pack(lot, CityGeometry.Inset(o, _ => 1), HouseWidth, HouseDepth, 1, 1.5, () => CityBuildingKind.House, () => 1);
+                        PackRows(lot, CityGeometry.Inset(o, _ => 1), () => CityBuildingKind.House, 1, 1.5, null);
                     break;
                 case CityZone.Mid:
                 {
@@ -387,7 +506,7 @@ namespace Orbis.Flat
                     double w = Math.Max(16, Math.Min(40, Math.Floor((l - 6) / 8) * 8));
                     if (Pack(lot, inside, w, 14, 6, 10, () => CityBuildingKind.Midrise, () => 5 + (int)(rng.NextDouble() * 3)) == 0 &&
                         Pack(lot, inside, 16, 12, 4, 6, () => CityBuildingKind.Midrise, () => 4 + (int)(rng.NextDouble() * 2)) == 0)
-                        Pack(lot, CityGeometry.Inset(o, _ => 1), HouseWidth, HouseDepth, 1, 1.5, () => CityBuildingKind.House, () => 1);
+                        PackRows(lot, CityGeometry.Inset(o, _ => 1), () => CityBuildingKind.House, 1, 1.5, null);
                     break;
                 }
                 case CityZone.Industry:
@@ -437,11 +556,17 @@ namespace Orbis.Flat
             int storeys = 11 + (int)(rng.NextDouble() * 8);
             foreach (var (w, d, gu, gv) in new[] { (40.0, 12.0, 47.0, 29.0), (16.0, 16.0, 26.0, 26.0) })
             {
+                int earlier = lot.Buildings.Count;   // what the pass before set out
                 for (double b = minV + 4; b + d < maxV; b += gv)
                     for (double a = minU + 4; a + w < maxU; a += gu)
                     {
                         var slab = Make(CityBuildingKind.Slab, u * (a + w / 2) + v * (b + d / 2), u, w, d, storeys);
-                        if (CityGeometry.ContainsQuad(inner, slab.Footprint)) lot.Buildings.Add(slab);
+                        if (!CityGeometry.ContainsQuad(inner, slab.Footprint)) continue;
+                        // point blocks only fill the gaps the slabs left
+                        bool taken = false;
+                        var around = CityGeometry.Quad(slab.Centre, slab.Axis, w / 2 + 5, d / 2 + 5);
+                        for (int k = 0; k < earlier && !taken; k++) taken = CityGeometry.ConvexOverlap(around, lot.Buildings[k].Footprint);
+                        if (!taken) lot.Buildings.Add(slab);
                     }
                 if (lot.Buildings.Count >= 3) break;
             }

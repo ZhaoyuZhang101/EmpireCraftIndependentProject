@@ -48,6 +48,7 @@ internal static class CityGrowthRegression
             lastArea = city.UrbanArea;
             CheckPlanar(city.Graph, era);
             CheckDry(city, layout, era);
+            CheckNoClipping(city, layout, era);
             if (era == 0)
             {
                 Check(city.Stockade != null && city.Walls.Count >= 1 && city.Walls[0].Gates.Count >= 2, "era 0: a stockade with gates where the tracks pass");
@@ -62,7 +63,7 @@ internal static class CityGrowthRegression
                 var bigLayout = CityLayout.Build(big);
                 Check(big.Hamlets.Count >= 3 && big.Walls.Count == big.Hamlets.Count + 1, $"era 0: a tribe of 5200 lives in several hamlets ({big.Hamlets.Count} daughters)");
                 Check(bigLayout.Lots.SelectMany(l => l.Buildings).Count(b => b.Kind == CityBuildingKind.Hut) > layout.Lots.SelectMany(l => l.Buildings).Count(b => b.Kind == CityBuildingKind.Hut) + 20, "era 0: more people, more huts");
-                CheckPlanar(big.Graph, 0); CheckDry(big, bigLayout, 0);
+                CheckPlanar(big.Graph, 0); CheckDry(big, bigLayout, 0); CheckNoClipping(big, bigLayout, 0);
                 if (outDir != null) { Directory.CreateDirectory(outDir); Render(big, bigLayout, Path.Combine(outDir, "city-era0-large.png")); }
             }
             if (era == 1) Check(city.Stockade != null && layout.Lots.Any(l => l.Buildings.Any(b => b.Kind == CityBuildingKind.House)) && layout.Lots.Any(l => l.Buildings.Any(b => b.Kind == CityBuildingKind.Hut)), "era 1: houses along the tracks outside the old stockade");
@@ -194,6 +195,39 @@ internal static class CityGrowthRegression
                     throw new InvalidOperationException($"era {era}: edges {e.Id} ({e.Class}) and {f.Id} ({f.Class}) cross without a junction at {CityPoint.Lerp(g.PA(e), g.PB(e), t)}");
             }
         }
+    }
+
+    // No building stands in another or in a wall: the real footprints (the models' own sizes) are compared.
+    static void CheckNoClipping(CityGrowth c, CityLayout layout, int era)
+    {
+        var all = new List<(CityBuilding b, int lot)>();
+        for (int l = 0; l < layout.Lots.Count; l++) foreach (var b in layout.Lots[l].Buildings) all.Add((b, l));
+        var grid = new Dictionary<long, List<int>>();
+        for (int i = 0; i < all.Count; i++)
+        {
+            long key = ((long)(int)Math.Floor(all[i].b.Centre.X / 90) << 32) ^ (uint)(int)Math.Floor(all[i].b.Centre.Y / 90);
+            if (!grid.TryGetValue(key, out var list)) grid[key] = list = new List<int>();
+            list.Add(i);
+        }
+        int clashes = 0, inWall = 0; string first = null;
+        for (int i = 0; i < all.Count; i++)
+        {
+            var (b, lot) = all[i];
+            if (CityLayout.OnWall(c, b.Footprint)) { inWall++; first ??= $"{b.Kind} in a wall at {b.Centre}"; }
+            int ci = (int)Math.Floor(b.Centre.X / 90), cj = (int)Math.Floor(b.Centre.Y / 90);
+            for (int x = ci - 1; x <= ci + 1; x++)
+                for (int y = cj - 1; y <= cj + 1; y++)
+                    if (grid.TryGetValue(((long)x << 32) ^ (uint)y, out var list))
+                        foreach (int j in list)
+                        {
+                            if (j <= i) continue;
+                            var (o, otherLot) = all[j];
+                            // terraced houses of one lot are joined on purpose
+                            if (otherLot == lot && b.Kind == CityBuildingKind.Rowhouse && o.Kind == CityBuildingKind.Rowhouse) continue;
+                            if (CityGeometry.ConvexOverlap(b.Footprint, o.Footprint)) { clashes++; first ??= $"{b.Kind} and {o.Kind} overlap at {b.Centre}"; }
+                        }
+        }
+        Check(clashes == 0 && inWall == 0, $"era {era}: {clashes} pairs of buildings overlap, {inWall} stand in a wall" + (first == null ? "" : " (" + first + ")"));
     }
 
     static void CheckDry(CityGrowth c, CityLayout layout, int era)

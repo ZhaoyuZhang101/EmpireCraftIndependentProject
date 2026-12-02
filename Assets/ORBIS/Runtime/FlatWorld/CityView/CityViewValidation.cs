@@ -114,6 +114,12 @@ namespace Orbis.Flat
                         if (!window.Showing(era)) return;
                         lines.Add($"ERA {era} {CityViewBuilder.EraNames[era]} grown in {(EditorApplication.timeSinceStartup - requestedAt):0.0}s: {window.Facts}");
                         Check(window.Stage.VertexCount > 1000 && window.Stage.ModelCount >= window.Stage.BuildingCount, $"era {era}: meshes built ({window.Stage.VertexCount} vertices, {window.Stage.BuildingCount} buildings, {window.Stage.ModelCount} model instances)");
+                        if (era == 0)
+                        {
+                            var sz = window.ModelSizes;
+                            lines.Add($"SIZES house {sz.Width[(int)CityBuildingKind.House]:0.0}x{sz.Depth[(int)CityBuildingKind.House]:0.0} hall {sz.Width[(int)CityBuildingKind.Hall]:0.0}x{sz.Depth[(int)CityBuildingKind.Hall]:0.0} market {sz.Width[(int)CityBuildingKind.Market]:0.0}x{sz.Depth[(int)CityBuildingKind.Market]:0.0} workshop {sz.Width[(int)CityBuildingKind.Workshop]:0.0}x{sz.Depth[(int)CityBuildingKind.Workshop]:0.0} granary {sz.Width[(int)CityBuildingKind.Granary]:0.0}x{sz.Depth[(int)CityBuildingKind.Granary]:0.0} hut {sz.Width[(int)CityBuildingKind.Hut]:0.0}x{sz.Depth[(int)CityBuildingKind.Hut]:0.0}");
+                        }
+                        Clipping(window.Shown, era);
                         stage = 2; waitFrames = 2; return;
                     }
                     case 2:
@@ -149,6 +155,38 @@ namespace Orbis.Flat
                 failures++; lines.Add("EXCEPTION: " + ex);
                 Finish(outDir, 1);
             }
+        }
+
+        // With the models' measured sizes: no two buildings of different lots overlap, none stands in a wall.
+        static void Clipping(CityViewResult shown, int era)
+        {
+            var all = new List<(CityBuilding b, int lot)>();
+            for (int l = 0; l < shown.Layout.Lots.Count; l++) foreach (var b in shown.Layout.Lots[l].Buildings) all.Add((b, l));
+            var grid = new Dictionary<long, List<int>>();
+            for (int i = 0; i < all.Count; i++)
+            {
+                long key = ((long)Mathf.FloorToInt((float)all[i].b.Centre.X / 90) << 32) ^ (uint)Mathf.FloorToInt((float)all[i].b.Centre.Y / 90);
+                if (!grid.TryGetValue(key, out var list)) grid[key] = list = new List<int>();
+                list.Add(i);
+            }
+            int clashes = 0, inWall = 0;
+            for (int i = 0; i < all.Count; i++)
+            {
+                var (b, lot) = all[i];
+                if (CityLayout.OnWall(shown.City, b.Footprint)) inWall++;
+                int ci = Mathf.FloorToInt((float)b.Centre.X / 90), cj = Mathf.FloorToInt((float)b.Centre.Y / 90);
+                for (int x = ci - 1; x <= ci + 1; x++)
+                    for (int y = cj - 1; y <= cj + 1; y++)
+                        if (grid.TryGetValue(((long)x << 32) ^ (uint)y, out var list))
+                            foreach (int j in list)
+                            {
+                                if (j <= i) continue;
+                                var (o, otherLot) = all[j];
+                                if (otherLot == lot && b.Kind == CityBuildingKind.Rowhouse && o.Kind == CityBuildingKind.Rowhouse) continue;
+                                if (CityGeometry.ConvexOverlap(b.Footprint, o.Footprint)) clashes++;
+                            }
+            }
+            Check(clashes == 0 && inWall == 0, $"era {era}: no clipping with the measured model sizes ({all.Count} buildings, {clashes} overlapping pairs, {inWall} in a wall)");
         }
 
         static void Save(CityViewStage view, string path)
