@@ -211,6 +211,42 @@ namespace Orbis.Flat
             return p;
         }
 
+        // Ear clipping for simple polygons (blocks, lots, footprints). Returns vertex indices, three per triangle.
+        public static List<int> Triangulate(IReadOnlyList<CityPoint> poly)
+        {
+            int n = poly.Count;
+            var tris = new List<int>(Math.Max(0, n - 2) * 3);
+            if (n < 3) return tris;
+            bool ccw = SignedArea(poly) > 0;
+            var idx = new List<int>(n);
+            for (int i = 0; i < n; i++) idx.Add(ccw ? i : n - 1 - i);
+            int guard = n * n + 8;
+            while (idx.Count > 3 && guard-- > 0)
+            {
+                bool clipped = false; int flattest = 0; double flat = double.MaxValue;
+                for (int i = 0; i < idx.Count; i++)
+                {
+                    int a = idx[(i + idx.Count - 1) % idx.Count], b = idx[i], c = idx[(i + 1) % idx.Count];
+                    double turn = CityPoint.Cross(poly[b] - poly[a], poly[c] - poly[b]);
+                    if (Math.Abs(turn) < flat) { flat = Math.Abs(turn); flattest = i; }
+                    if (turn <= 1e-9) continue;
+                    bool ear = true;
+                    for (int k = 0; k < idx.Count && ear; k++)
+                    {
+                        int q = idx[k];
+                        if (q == a || q == b || q == c) continue;
+                        double d1 = CityPoint.Cross(poly[b] - poly[a], poly[q] - poly[a]), d2 = CityPoint.Cross(poly[c] - poly[b], poly[q] - poly[b]), d3 = CityPoint.Cross(poly[a] - poly[c], poly[q] - poly[c]);
+                        if (d1 > 1e-9 && d2 > 1e-9 && d3 > 1e-9) ear = false;
+                    }
+                    if (!ear) continue;
+                    tris.Add(a); tris.Add(b); tris.Add(c); idx.RemoveAt(i); clipped = true; break;
+                }
+                if (!clipped) idx.RemoveAt(flattest);   // collinear or degenerate corner
+            }
+            if (idx.Count == 3) { tris.Add(idx[0]); tris.Add(idx[1]); tris.Add(idx[2]); }
+            return tris;
+        }
+
         public static CityPoint[] Quad(CityPoint centre, CityPoint axis, double halfLong, double halfShort)
         {
             CityPoint u = axis * halfLong, v = axis.Perp * halfShort;

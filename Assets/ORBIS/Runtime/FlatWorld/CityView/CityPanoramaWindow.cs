@@ -1,0 +1,217 @@
+using System;
+using System.Collections.Generic;
+using System.Threading.Tasks;
+using Orbis.Flat;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace EmpireCraft.UI
+{
+    /// <summary>
+    /// 城郭全景: the whole city at real scale. The map shows a town enlarged a thousandfold; here the street
+    /// network grown from its history is laid out in metres. Drag to move, right-drag to turn, wheel to zoom.
+    /// The stage chips replay earlier and later stages of the same city (same seed, so the old streets stay).
+    /// </summary>
+    internal sealed class CityPanoramaWindow : IHudWindow, IDisposable
+    {
+        static readonly Color32 BgDark = new Color32(22, 17, 15, 255), BorderMuted = new Color32(94, 76, 62, 255),
+            TextIvory = new Color32(246, 237, 218, 255), TextGold = new Color32(238, 198, 108, 255), TextMuted = new Color32(176, 160, 142, 255);
+
+        public VisualElement Root { get; }
+        public bool CurrentIsLive => true;
+        public HudFloatingPanel Floating => floating;
+        public bool IsCollapsed => floating != null && floating.IsCollapsed;
+        internal CityViewStage Stage => stage;
+        internal bool Ready => shown != null;
+        internal int ShownEra => shown?.Era ?? 0;
+        internal bool Showing(int era) => shown != null && shown.Era == era && shown.City != null && pending == null;
+        internal string Facts => factsLabel.text;
+
+        HudFloatingPanel floating;
+        readonly VisualElement titleBar, stageHost, controls;
+        readonly Label titleLabel, subtitleLabel, busyLabel, factsLabel;
+        readonly Action onClose;
+        readonly CityViewStage stage;
+        readonly CitySite site;
+        readonly string cityName;
+        readonly int liveEra, livePopulation;
+        readonly int[] history;
+        readonly Dictionary<int, CityViewResult> grown = new Dictionary<int, CityViewResult>();
+        Task<CityViewResult> pending; int pendingEra;
+        CityViewResult shown;
+        int wantedEra;
+        int dragButton = -1; Vector2 lastPointer;
+        bool disposed;
+
+        public CityPanoramaWindow(CitySite site, string cityName, int era, int population, int[] history, Action onClose)
+        {
+            this.site = site; this.cityName = cityName; this.onClose = onClose; this.history = history;
+            liveEra = wantedEra = era; livePopulation = population;
+            stage = new CityViewStage(1280, 720);
+
+            Root = new VisualElement();
+            Root.AddToClassList("ec-frame"); Root.AddToClassList("ec-win"); Root.AddToClassList("ec-arc");
+            Root.style.width = 1100; Root.style.height = 742;
+
+            titleBar = new VisualElement { tooltip = "按住标题栏可拖动窗口" };
+            titleBar.AddToClassList("ec-win-tb");
+            titleBar.Add(Hud.Icon("TabPopulation"));
+            titleLabel = Hud.Text(cityName + " · 城郭全景", "ec-win-title");
+            titleBar.Add(titleLabel);
+            subtitleLabel = new Label("");
+            subtitleLabel.style.fontSize = 11; subtitleLabel.style.color = (Color)TextMuted; subtitleLabel.style.marginLeft = 8; subtitleLabel.style.flexGrow = 1;
+            titleBar.Add(subtitleLabel);
+            titleBar.Add(Hud.Button("ec-win-min", null, "−", () => SetCollapsed(true)));
+            titleBar.Add(Hud.Button("ec-win-close", null, "×", () => { Dispose(); this.onClose?.Invoke(); }));
+            Root.Add(titleBar);
+
+            var body = new VisualElement();
+            body.style.flexGrow = 1; body.style.flexDirection = FlexDirection.Column;
+            body.style.paddingLeft = 10; body.style.paddingRight = 10; body.style.paddingTop = 8; body.style.paddingBottom = 8;
+
+            stageHost = new VisualElement();
+            stageHost.style.position = Position.Relative; stageHost.style.height = 608;
+            stageHost.style.backgroundColor = (Color)BgDark; stageHost.style.overflow = Overflow.Hidden; stageHost.style.marginBottom = 8;
+            Border(stageHost, 2, BorderMuted);
+            var image = new Image { image = stage.Texture, scaleMode = ScaleMode.ScaleAndCrop };
+            image.style.width = Length.Percent(100); image.style.height = Length.Percent(100);
+            stageHost.Add(image);
+            busyLabel = new Label("正在推演街巷……");
+            busyLabel.style.position = Position.Absolute; busyLabel.style.left = 14; busyLabel.style.top = 10;
+            busyLabel.style.fontSize = 13; busyLabel.style.color = (Color)TextGold;
+            busyLabel.style.backgroundColor = new Color(.08f, .07f, .06f, .8f);
+            busyLabel.style.paddingLeft = 8; busyLabel.style.paddingRight = 8; busyLabel.style.paddingTop = 3; busyLabel.style.paddingBottom = 3;
+            stageHost.Add(busyLabel);
+
+            stageHost.RegisterCallback<PointerDownEvent>(evt =>
+            {
+                if (evt.button != 0 && evt.button != 1) return;
+                dragButton = evt.button; lastPointer = evt.position;
+                stageHost.CapturePointer(evt.pointerId); evt.StopPropagation();
+            });
+            stageHost.RegisterCallback<PointerMoveEvent>(evt =>
+            {
+                if (dragButton < 0) return;
+                Vector2 cur = evt.position, delta = cur - lastPointer; lastPointer = cur;
+                if (dragButton == 0) stage.Pan(delta * (stage.Texture.height / Mathf.Max(1f, stageHost.resolvedStyle.height)));
+                else stage.Orbit(delta.x * .3f, delta.y * .2f);
+                evt.StopPropagation();
+            });
+            stageHost.RegisterCallback<PointerUpEvent>(evt =>
+            {
+                if (dragButton < 0) return;
+                dragButton = -1;
+                if (stageHost.HasPointerCapture(evt.pointerId)) stageHost.ReleasePointer(evt.pointerId);
+                evt.StopPropagation();
+            });
+            stageHost.RegisterCallback<WheelEvent>(evt => { stage.Zoom(-evt.delta.y * .35f); evt.StopPropagation(); });
+            body.Add(stageHost);
+
+            controls = new VisualElement();
+            controls.style.flexDirection = FlexDirection.Row; controls.style.alignItems = Align.Center; controls.style.flexShrink = 0;
+            body.Add(controls);
+            factsLabel = new Label("");
+            factsLabel.style.fontSize = 12; factsLabel.style.color = (Color)TextIvory; factsLabel.style.marginTop = 6; factsLabel.style.whiteSpace = WhiteSpace.Normal;
+            body.Add(factsLabel);
+            Root.Add(body);
+
+            RebuildControls();
+            Request(era);
+        }
+
+        static void Border(VisualElement el, float width, Color32 color)
+        {
+            el.style.borderTopWidth = el.style.borderBottomWidth = el.style.borderLeftWidth = el.style.borderRightWidth = width;
+            el.style.borderTopColor = el.style.borderBottomColor = el.style.borderLeftColor = el.style.borderRightColor = (Color)color;
+        }
+
+        public void AttachFloating(VisualElement container, Action<bool> onCollapsedChanged = null)
+        {
+            if (floating != null) return;
+            floating = new HudFloatingPanel("city_panorama", Root, container, titleBar, "TabPopulation", cityName,
+                rightAligned: false, bottomAligned: false, dragOnPanelSurface: false, persist: false, onCollapsedChanged: onCollapsedChanged);
+        }
+
+        public void SetCollapsed(bool collapsed) => floating?.SetCollapsed(collapsed, save: false);
+        public void Refresh() { }
+        public void Show(int page) { }
+
+        internal void Request(int era)
+        {
+            wantedEra = Mathf.Clamp(era, 1, 5);
+            RebuildControls();
+            if (grown.TryGetValue(wantedEra, out var have)) { Present(have); return; }
+            if (pending != null) return;   // one growth at a time; Tick starts the next
+            StartGrowth();
+        }
+
+        void StartGrowth()
+        {
+            int era = wantedEra;
+            var plan = CityViewBuilder.Plan(history, liveEra, era);
+            pendingEra = era;
+            busyLabel.text = $"正在推演「{CityViewBuilder.EraNames[era]}」的街巷……";
+            busyLabel.style.display = DisplayStyle.Flex;
+            var s = site; string name = cityName;
+            pending = Task.Run(() => CityViewBuilder.Grow(s, name, plan));
+        }
+
+        void Present(CityViewResult result)
+        {
+            shown = result;
+            busyLabel.style.display = DisplayStyle.None;
+            if (result.Error != null || result.City == null)
+            {
+                factsLabel.text = "这座城的街巷没能推演出来：" + (result.Error?.Message ?? "未知原因");
+                Debug.LogException(result.Error ?? new Exception("city view growth failed"));
+                return;
+            }
+            stage.Load(result.City, result.Layout);
+            var m = CityMetrics.Measure(result.City.Graph);
+            int walls = 0; foreach (var w in result.City.Walls) if (!w.Demolished) walls++;
+            subtitleLabel.text = result.Era == liveEra ? $"{CityViewBuilder.EraNames[result.Era]} · 人口 {livePopulation:N0}"
+                : result.Era < liveEra ? $"{CityViewBuilder.EraNames[result.Era]} · 当年约 {result.Population:N0} 人" : $"{CityViewBuilder.EraNames[result.Era]} · 长到约 {result.Population:N0} 人时";
+            factsLabel.text = $"建成区 {result.City.UrbanArea / 10000:0} 公顷 · 街道 {m.StreetLength / 1000:0.0} 公里 · 路口 {m.Junctions} 个 · 房屋 {stage.BuildingCount:N0} 栋"
+                + (walls > 0 ? $" · 城墙 {walls} 道" : "") + (result.City.Station.HasValue ? " · 已通铁路" : "")
+                + "　　左键拖动平移，右键拖动旋转，滚轮缩放";
+            RebuildControls();
+        }
+
+        void RebuildControls()
+        {
+            controls.Clear();
+            var hint = new Label("看这座城的");
+            hint.style.fontSize = 12; hint.style.color = (Color)TextMuted; hint.style.marginRight = 6;
+            controls.Add(hint);
+            for (int era = 1; era <= 5; era++)
+            {
+                int e = era;
+                string text = CityViewBuilder.EraNames[era] + (era == liveEra ? "（如今）" : "");
+                controls.Add(Arc.Chip(text, era == wantedEra, () => Request(e)));
+            }
+        }
+
+        public void Tick(float dt)
+        {
+            if (disposed) return;
+            if (pending != null && pending.IsCompleted)
+            {
+                var result = pending.Status == TaskStatus.RanToCompletion ? pending.Result
+                    : new CityViewResult { Era = pendingEra, Error = pending.Exception };
+                pending = null;
+                grown[pendingEra] = result;
+                if (pendingEra == wantedEra) Present(result);
+                else if (!grown.ContainsKey(wantedEra)) StartGrowth();
+                else Present(grown[wantedEra]);
+            }
+            if (!IsCollapsed) stage.Tick();
+        }
+
+        public void Dispose()
+        {
+            if (disposed) return;
+            disposed = true;
+            stage?.Dispose();
+        }
+    }
+}

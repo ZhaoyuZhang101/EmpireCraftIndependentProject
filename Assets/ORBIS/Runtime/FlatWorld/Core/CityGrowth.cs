@@ -11,6 +11,8 @@ namespace Orbis.Flat
         public ulong Seed;
         public CityForm Form;
         public double HalfExtent = 3600;
+        // How grandly the first walled town is laid out (1 ordinary city; a capital is planned larger).
+        public double FoundingScale = 1;
         public ICityTerrain Terrain;
         // Roads to neighbouring places, from the centre outwards; they become the trunk roads.
         public readonly List<CityPoint[]> Trunks = new List<CityPoint[]>();
@@ -82,8 +84,21 @@ namespace Orbis.Flat
             Graph.Blocked = (x, y) => Field.IsBlocked(new CityPoint(x, y));
             Graph.Water = (x, y) => Field.IsWater(new CityPoint(x, y));
             var trunkCells = new bool[Field.W * Field.H];
-            foreach (var t in site.Trunks)
+            foreach (var whole in site.Trunks)
             {
+                // a road to a neighbour across the sea ends at the shore; rivers are forded and later bridged
+                var kept = new List<CityPoint> { whole[0] }; bool sea = false;
+                for (int i = 0; i + 1 < whole.Length && !sea; i++)
+                {
+                    double len = CityPoint.Distance(whole[i], whole[i + 1]); CityPoint lastDry = whole[i];
+                    for (double s = 10; s <= len && !sea; s += 10)
+                    {
+                        var p = CityPoint.Lerp(whole[i], whole[i + 1], s / len);
+                        if (Field.IsOpenWater(p)) sea = true; else if (!Field.IsWater(p)) lastDry = p;
+                    }
+                    kept.Add(sea ? lastDry : whole[i + 1]);
+                }
+                var t = kept.ToArray();
                 Graph.InsertPolyline(t, StreetClass.Trunk, 0);
                 for (int i = 0; i + 1 < t.Length; i++)
                 {
@@ -110,6 +125,7 @@ namespace Orbis.Flat
         {
             Population = Math.Max(Population, population);
             era = Math.Max(1, Math.Min(5, era));
+            Graph.Generation++;
             while (Era < era) { Era++; Transition(Era); RestampUrban(); }
             Expand();
             if (Era == 3) MaybeOuterWall();
@@ -327,13 +343,14 @@ namespace Orbis.Flat
         void InsertClipped(CityPoint a, CityPoint b, StreetClass cls, Func<CityPoint, bool> keep, double minRun = 40)
         {
             double len = CityPoint.Distance(a, b); if (len < 1) return;
-            double step = 5; CityPoint? runStart = null; CityPoint prev = a;
-            for (double s = 0; s <= len + 1e-9; s += step)
+            // sample every 5 m and always at the far end, so a line reaches the street it is meant to join
+            int steps = Math.Max(1, (int)Math.Ceiling(len / 5)); CityPoint? runStart = null; CityPoint prev = a;
+            for (int i = 0; i <= steps; i++)
             {
-                var p = CityPoint.Lerp(a, b, Math.Min(1, s / len));
+                var p = i == steps ? b : CityPoint.Lerp(a, b, i * 5 / len);
                 bool ok = keep(p);
                 if (ok && runStart == null) runStart = p;
-                if ((!ok || s + step > len + 1e-9) && runStart != null)
+                if ((!ok || i == steps) && runStart != null)
                 {
                     var end = ok ? p : prev;
                     if (CityPoint.Distance(runStart.Value, end) >= minRun) Graph.Insert(runStart.Value, end, cls, (byte)Era);
@@ -381,7 +398,8 @@ namespace Orbis.Flat
 
         void FoundWalledTown()
         {
-            double area = TargetArea(2, Population) * .8;
+            // a walled town is planned for the city it means to become, not for the village it is
+            double area = TargetArea(2, Math.Max((int)(8000 * Site.FoundingScale), (int)(Population * 1.5 + 4000 * Site.FoundingScale))) * .8;
             var wall = new CityWall { Era = 2 };
             if (Site.Form == CityForm.Grid)
             {
@@ -408,7 +426,9 @@ namespace Orbis.Flat
                 // palace: the block north of the centre on the main axis (坊市: 宫城居北)
                 int pc = nx / 2, pr = ny / 2 - 1;
                 Palace = new List<CityPoint> { new CityPoint(x0 + pc * sx, y0 + pr * sy), new CityPoint(x0 + (pc + 1) * sx, y0 + pr * sy), new CityPoint(x0 + (pc + 1) * sx, y0 + (pr + 1) * sy), new CityPoint(x0 + pc * sx, y0 + (pr + 1) * sy) };
-                Func<CityPoint, bool> keep = p => !Field.IsWater(p) && !CityGeometry.Contains(Palace, p);
+                // streets run along the palace's edges but not through it
+                var palaceInside = new List<CityPoint> { Palace[0] + new CityPoint(2, 2), Palace[1] + new CityPoint(-2, 2), Palace[2] + new CityPoint(-2, -2), Palace[3] + new CityPoint(2, -2) };
+                Func<CityPoint, bool> keep = p => !Field.IsWater(p) && !CityGeometry.Contains(palaceInside, p);
                 InsertRing(Core, StreetClass.Street);
                 var avenueX = x0 + (pc + .5) * sx; var avenueY = y0 + (ny / 2 + .5) * sy;
                 for (int i = 1; i < nx; i++) InsertClipped(new CityPoint(x0 + i * sx, y0), new CityPoint(x0 + i * sx, y1), StreetClass.Street, keep, 20);
@@ -488,22 +508,24 @@ namespace Orbis.Flat
             return o;
         }
 
-        // Era 3: once the suburbs outside the first wall are as big as the walled town, enclose them (外郭).
+        // Era 3: once the suburbs outside the outermost wall have outgrown what it encloses, wall them in too
+        // (外郭), up to three rings in all.
         void MaybeOuterWall()
         {
-            if (Walls.Count >= 2 || Core == null) return;
-            double coreArea = Math.Abs(CityGeometry.SignedArea(Core));
-            if (UrbanArea - coreArea < coreArea * .9) return;
+            if (Walls.Count == 0 || Walls.Count >= 3 || Core == null) return;
+            var innermost = Walls[Walls.Count - 1].RingStreet;
+            double coreArea = Math.Abs(CityGeometry.SignedArea(innermost));
+            if (UrbanArea - coreArea < coreArea * 1.2) return;
             var urban = Field.Mask(k => (Field.Flags[k] & (CityField.Urban | CityField.Core)) != 0);
             var closed = Field.Morph(Field.Morph(urban, 6), -4);
-            double coreR = MaxDistance(Core);
+            double coreR = MaxDistance(innermost);
             var outline = Field.RadialOutline(C, closed, MaxRadius, 90, 0, 120);
             // keep the outer wall clear of the inner one
             for (int i = 0; i < outline.Count; i++)
             {
                 var d = outline[i] - C; double l = d.Length; var dir = d.Normalized;
                 double inner = 0;
-                for (double s = 0; s < coreR * 1.5; s += 5) if (CityGeometry.Contains(Core, C + dir * s)) inner = s;
+                for (double s = 0; s < coreR * 1.5; s += 5) if (CityGeometry.Contains(innermost, C + dir * s)) inner = s;
                 if (l < inner + 70) outline[i] = C + dir * (inner + 70);
             }
             outline = CityGeometry.Chaikin(CityGeometry.Simplify(outline, 30), 2);
@@ -606,14 +628,14 @@ namespace Orbis.Flat
                 for (double s = -Site.HalfExtent; s <= Site.HalfExtent; s += 20)
                 {
                     var x = foot + t * s; int k = Field.Index(x); if (k < 0) continue;
-                    if (Field.Steep[k]) cost += 50; else if (Field.Water[k]) cost += 3;
+                    if (Field.Steep[k]) cost += 50; else if (Field.IsOpenWater(x)) cost += 40; else if (Field.Water[k]) cost += 3;
                     if ((Field.Flags[k] & CityField.Urban) != 0) cost += 4;
                 }
                 if (cost < best) { best = cost; bestA = a; ba = p; bb = q; }
             }
             if (double.IsNaN(bestA)) return;
             RailBearing = bestA; railA = ba; railB = bb;
-            InsertClipped(ba, bb, StreetClass.Rail, p => Field.Inside(p) && !Field.Steep[Field.Index(p)], 100);
+            InsertClipped(ba, bb, StreetClass.Rail, p => Field.Inside(p) && !Field.Steep[Field.Index(p)] && !Field.IsOpenWater(p), 100);
             var station = C + CityPoint.FromAngle(bestA, dr);
             Station = station;
             // station avenue towards the old town, ending on the first arterial it meets
@@ -677,7 +699,8 @@ namespace Orbis.Flat
             for (int b = 0; b < 120; b++)
             {
                 var dir = CityPoint.FromAngle(2 * Math.PI * b / 120); double r = rr;
-                while (r > rr * .6 && Field.Inside(C + dir * r) && Field.Steep[Field.Index(C + dir * r)]) r -= 20;
+                while (r > rr * .35 && Field.Inside(C + dir * r) && (Field.Steep[Field.Index(C + dir * r)] || Field.IsOpenWater(C + dir * r))) r -= 20;
+                if (Field.IsWater(C + dir * r) && r < rr) r -= 60;   // came in from the sea: stand back from the shore
                 Ring.Add(C + dir * r);
             }
             Ring = CityGeometry.Chaikin(CityGeometry.Simplify(Ring, 20), 2);
@@ -686,7 +709,7 @@ namespace Orbis.Flat
             foreach (var e in Graph.Edges)
                 if (e.Alive && e.Class == StreetClass.Trunk)
                     e.Class = CityGeometry.Contains(Ring, CityPoint.Lerp(Graph.PA(e), Graph.PB(e), .5)) ? StreetClass.Arterial : StreetClass.Expressway;
-            Graph.InsertPolyline(Ring, StreetClass.Expressway, 5, true);
+            for (int i = 0; i < Ring.Count; i++) InsertClipped(Ring[i], Ring[(i + 1) % Ring.Count], StreetClass.Expressway, p => !Field.IsOpenWater(p), 30);
             var builtUp = Field.Morph(Field.Mask(k => (Field.Flags[k] & (CityField.Urban | CityField.Core | CityField.Outer | CityField.Grid)) != 0), 4);
             for (int k = 0; k < Field.Flags.Length; k++)
                 if ((Field.Flags[k] & CityField.Ring) != 0 && !Field.Water[k] && !Field.Steep[k] && !builtUp[k] && RailDistance(Field.CentreOf(k)) > 40)

@@ -708,6 +708,13 @@ namespace Orbis.Flat
             if (detailed != null && detailed.Town.TriggerNextUrbanExpansion()) hudIn = 0;
         }
 
+        // 城郭全景: the same town laid out at real scale (FlatWorld/CityView)
+        internal void OpenCityPanorama()
+        {
+            if (detailed == null || host == null) return;
+            host.OpenCityPanorama(detailed.Site, detailed.Town, catalog.Sites);
+        }
+
         internal void DemolishOldWall()
         {
             if (detailed == null) return;

@@ -13,6 +13,7 @@ namespace Orbis.Flat
     public sealed class StreetEdge
     {
         public int Id, A, B; public StreetClass Class; public byte Era; public bool Alive = true; public bool Bridge;
+        public int Born;   // growth call that laid it; halves of a split edge keep it
     }
 
     // Planar street graph. Every crossing is a node, so faces (blocks) can be walked directly.
@@ -26,6 +27,7 @@ namespace Orbis.Flat
         readonly Dictionary<long, List<int>> nodeCells = new Dictionary<long, List<int>>();
         public Func<double, double, bool> Blocked = (x, y) => false;   // water or steep ground
         public Func<double, double, bool> Water = (x, y) => false;
+        public int Generation;   // current growth call; only streets laid in it may still be tidied away
 
         public static double HalfWidth(StreetClass c) => c switch
         {
@@ -75,7 +77,7 @@ namespace Orbis.Flat
 
         int AddEdge(int a, int b, StreetClass cls, byte era, bool bridge = false)
         {
-            var e = new StreetEdge { Id = Edges.Count, A = a, B = b, Class = cls, Era = era, Bridge = bridge };
+            var e = new StreetEdge { Id = Edges.Count, A = a, B = b, Class = cls, Era = era, Bridge = bridge, Born = Generation };
             Edges.Add(e); Nodes[a].Edges.Add(e.Id); Nodes[b].Edges.Add(e.Id);
             CityPoint p = Nodes[a].P, q = Nodes[b].P;
             for (int i = C(Math.Min(p.X, q.X)); i <= C(Math.Max(p.X, q.X)); i++)
@@ -109,8 +111,8 @@ namespace Orbis.Flat
             int n = NodeAt(at);
             if (n == e.A || n == e.B) return n;
             e.Alive = false;
-            AddEdge(e.A, n, e.Class, e.Era, e.Bridge);
-            AddEdge(n, e.B, e.Class, e.Era, e.Bridge);
+            Edges[AddEdge(e.A, n, e.Class, e.Era, e.Bridge)].Born = e.Born;
+            Edges[AddEdge(n, e.B, e.Class, e.Era, e.Bridge)].Born = e.Born;
             return n;
         }
 
@@ -321,7 +323,8 @@ namespace Orbis.Flat
                     int reached = Grow(end, dir, reach, e.Class, era, out bool stopped);
                     if (reached >= 0 && stopped) break;
                     if (reached >= 0) { Edges[before].Alive = false; }
-                    if (len < minLength && Degree(end) == 1) e.Alive = false;
+                    // only this call's own stubs are dropped: a street that stood at the end of an earlier call stays
+                    if (len < minLength && Degree(end) == 1 && e.Born == Generation) e.Alive = false;
                     break;
                 }
             }

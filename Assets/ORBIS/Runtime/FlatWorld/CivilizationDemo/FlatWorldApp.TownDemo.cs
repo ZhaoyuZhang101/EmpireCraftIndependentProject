@@ -30,6 +30,7 @@ namespace Orbis.Flat
             townDemo.Tick(dt, animate, natural, !screenshotMode, sun);
             TickAcademyInterior(dt);
             TickCityInteriors(dt);
+            TickCityPanorama(dt);
         }
 
         public void OpenTownDemo()
@@ -46,6 +47,7 @@ namespace Orbis.Flat
         {
             DisposeAcademyInterior();
             DisposeCityInteriors();
+            DisposeCityPanorama();
             if (!townDemo) return;
             townDemo.Release();
             Destroy(townDemo.gameObject);

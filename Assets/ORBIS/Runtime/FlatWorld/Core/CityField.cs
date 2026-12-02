@@ -16,14 +16,15 @@ namespace Orbis.Flat
         public readonly int W, H;
         public readonly bool[] Water, Steep;
         public readonly byte[] Flags;
-        public readonly float[] WaterDistance, TrunkDistance;
+        public readonly float[] WaterDistance, TrunkDistance, LandDistance;
+        public const float BridgeableHalfWidth = 160;   // rivers up to ~320 m wide are bridged; wider water is sea or lake
 
         public CityField(CityPoint centre, double halfExtent, double cell, ICityTerrain terrain)
         {
             Cell = cell; MinX = centre.X - halfExtent; MinY = centre.Y - halfExtent;
             W = H = (int)Math.Ceiling(halfExtent * 2 / cell);
             Water = new bool[W * H]; Steep = new bool[W * H]; Flags = new byte[W * H];
-            WaterDistance = new float[W * H]; TrunkDistance = new float[W * H];
+            WaterDistance = new float[W * H]; TrunkDistance = new float[W * H]; LandDistance = new float[W * H];
             for (int j = 0; j < H; j++)
                 for (int i = 0; i < W; i++)
                 {
@@ -33,6 +34,7 @@ namespace Orbis.Flat
                     Steep[k] = !Water[k] && terrain.IsSteep(x, y);
                 }
             Chamfer(WaterDistance, k => Water[k]);
+            Chamfer(LandDistance, k => !Water[k]);
         }
 
         public int Index(CityPoint p)
@@ -43,6 +45,7 @@ namespace Orbis.Flat
         public CityPoint CentreOf(int k) => new CityPoint(MinX + (k % W + .5) * Cell, MinY + (k / W + .5) * Cell);
         public bool Inside(CityPoint p) => Index(p) >= 0;
         public bool IsWater(CityPoint p) { int k = Index(p); return k < 0 || Water[k]; }
+        public bool IsOpenWater(CityPoint p) { int k = Index(p); return k >= 0 && Water[k] && LandDistance[k] > BridgeableHalfWidth; }
         public bool IsBlocked(CityPoint p) { int k = Index(p); return k < 0 || Water[k] || Steep[k]; }
         public bool Has(CityPoint p, byte flag) { int k = Index(p); return k >= 0 && (Flags[k] & flag) != 0; }
         public float WaterDistanceAt(CityPoint p) { int k = Index(p); return k < 0 ? 0 : WaterDistance[k]; }

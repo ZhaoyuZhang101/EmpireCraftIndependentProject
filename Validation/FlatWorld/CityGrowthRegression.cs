@@ -52,11 +52,12 @@ internal static class CityGrowthRegression
             if (era == 3)
             {
                 grown = Segments(city.Graph, e => e.Era == 3 && e.Class <= StreetClass.Street);
-                Check(city.Walls.Count == 2 && city.Walls.All(w => w.Gates.Count >= 3), "era 3: an outer wall encloses the suburbs and has gates");
+                Check(city.Walls.Count >= 2 && city.Walls.Count <= 3 && city.Walls.All(w => w.Gates.Count >= 3), $"era 3: outer walls enclose the suburbs and have gates ({city.Walls.Count} rings)");
                 var core = CityMetrics.Measure(city.Graph, p => city.Field.Has(p, CityField.Core));
                 var organic = CityMetrics.Measure(city.Graph, p => city.Field.Has(p, CityField.Outer) && !city.Field.Has(p, CityField.Core));
                 Console.WriteLine($"   planned core: {core}\n   organic town: {organic}");
                 Check(core.OrientationEntropy < 1.8 && organic.OrientationEntropy > core.OrientationEntropy + .8, "era 3: planned wards are a grid, the suburbs are organic");
+                Check(core.DeadEndShare < .1, "era 3: ward lanes and grid streets reach the streets they join (no stubs in the planned town)");
             }
             if (era == 4)
             {
@@ -79,6 +80,20 @@ internal static class CityGrowthRegression
         // old streets never move: every planned (era 2) and grown (era 3) street is still there in the metropolis
         CheckStillThere(city.Graph, planned, "era 2 streets");
         CheckStillThere(city.Graph, grown, "era 3 streets");
+        // every block and footprint triangulates to its own area (what the 3D city view draws)
+        {
+            var last = snapshots[snapshots.Count - 1].layout; int bad = 0, total = 0;
+            IEnumerable<IReadOnlyList<CityPoint>> shapes = last.Blocks.Cast<IReadOnlyList<CityPoint>>().Concat(last.Lots.SelectMany(l => l.Buildings).Select(b => (IReadOnlyList<CityPoint>)b.Footprint));
+            foreach (var shape in shapes)
+            {
+                total++;
+                var tris = CityGeometry.Triangulate(shape); double sum = 0;
+                for (int i = 0; i < tris.Count; i += 3) sum += Math.Abs(CityGeometry.SignedArea(new[] { shape[tris[i]], shape[tris[i + 1]], shape[tris[i + 2]] }));
+                double area = Math.Abs(CityGeometry.SignedArea(shape));
+                if (Math.Abs(sum - area) > Math.Max(1, area * .02)) bad++;
+            }
+            Check(bad <= total / 200, $"triangulation: {bad} of {total} shapes lose or gain area");
+        }
         // deterministic and saveable
         var again = NewCity(7);
         for (int era = 1; era <= 5; era++) again.Grow(era, Population[era]);
@@ -87,6 +102,30 @@ internal static class CityGrowthRegression
         for (int era = 1; era <= 3; era++) other.Grow(era, Population[era]);
         Check(!other.Graph.Encode().SequenceEqual(snapshots[2].graph), "another seed, another city");
         Check(CityStreetGraph.Decode(city.Graph.Encode()).Encode().SequenceEqual(city.Graph.Encode()), "graph round trip");
+        // growing in small population steps (how the game replays a city): a later, larger city keeps every street of the earlier one
+        {
+            Func<int, int> at = k => (int)Math.Round(600 * Math.Pow(1.2, k));
+            int[] enter = { 0, 0, 5, 17, 25, 30 };   // step at which each stage begins
+            CityGrowth Replay(int upTo)
+            {
+                var c = NewCity(21);
+                for (int e = 1; e <= 5; e++)
+                {
+                    int to = e < 5 ? Math.Min(upTo, enter[e + 1]) : upTo;
+                    for (int k = enter[e]; k <= to; k++) c.Grow(e, at(k));
+                    if (upTo < (e < 5 ? enter[e + 1] : int.MaxValue)) break;
+                }
+                return c;
+            }
+            var clock = DateTime.UtcNow;
+            foreach (var (early, late) in new[] { (12, 15), (20, 23), (27, 33) })
+            {
+                var a = Replay(early); var b = Replay(late);
+                CheckStillThere(b.Graph, Segments(a.Graph, e => e.Class <= StreetClass.Street && e.Era >= 2), $"population steps {early}->{late}");
+                Check(b.UrbanArea >= a.UrbanArea, $"population steps {early}->{late}: the city does not shrink");
+            }
+            Console.WriteLine($"stepwise replay: 6 cities in {(DateTime.UtcNow - clock).TotalSeconds:0.0}s");
+        }
         // other cultures' first towns
         foreach (var form in new[] { CityForm.Radial, CityForm.Organic })
         {
