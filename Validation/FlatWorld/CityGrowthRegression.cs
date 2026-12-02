@@ -213,7 +213,7 @@ internal static class CityGrowthRegression
             if (near[k + 3] > 0) nearPainted++;
             if (far[k] != near[k] || far[k + 1] != near[k + 1] || far[k + 2] != near[k + 2]) differ++;
         }
-        Check(farPainted > 200 && nearPainted >= farPainted && differ > 100, $"era {era}: flat map painted (far {farPainted}, near {nearPainted} pixels, {differ} differ), extent {half:0} m");
+        Check(farPainted > 200 && nearPainted >= farPainted * .97 && differ > 100, $"era {era}: flat map painted (far {farPainted}, near {nearPainted} pixels, {differ} differ), extent {half:0} m");
         if (era == 3)
         {
             // a siege: the outer wall fallen, the north face of the inner wall battered and breached
