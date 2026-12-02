@@ -826,8 +826,8 @@ namespace Orbis.Flat
             : IsModernMetropolis ? (ModernMaturity >= 2 ? 286f : ModernMaturity == 1 ? 204f : 136f)
             : UrbanExpansionTier switch
         {
-            2 => HistoricWardCount > 0 ? 158f : (ActiveFarmsteadCount > 0 ? 59f : 45f),
-            1 => HistoricWardCount > 0 ? 118f : (ActiveFarmsteadCount > 0 ? 48f : 33f),
+            2 => HistoricWardCount > 0 ? (HistoricArchetype == HistoricCityArchetype.ParadisTripleWall ? 208f : 158f) : (ActiveFarmsteadCount > 0 ? 59f : 45f),
+            1 => HistoricWardCount > 0 ? (HistoricArchetype == HistoricCityArchetype.ParadisTripleWall ? 136f : 118f) : (ActiveFarmsteadCount > 0 ? 48f : 33f),
             _ => 18f
         };
 

@@ -340,6 +340,14 @@ namespace Orbis.Flat
                 views.Add(site.Key, new TownDemoView(transform, site, states[site.Key], map.World));
             }
             near = visible.Count > 0 ? visible[0] : null;
+            double bestNearScore = double.MaxValue;
+            foreach (var s in visible)
+            {
+                double sep = TownRoadNetwork.Separation(s.Location, center);
+                float outerM = states.TryGetValue(s.Key, out var st) ? st.UrbanOuterRadiusMetres : (s.Village ? 13f : 18f);
+                double score = sep - s.Scale * outerM;
+                if (score < bestNearScore) { bestNearScore = score; near = s; }
+            }
             roads.CheckTerrain();
             // Finding and sampling a new A* corridor can block navigation. Existing roads
             // keep drawing while the camera moves; survey the next one after it comes to rest.

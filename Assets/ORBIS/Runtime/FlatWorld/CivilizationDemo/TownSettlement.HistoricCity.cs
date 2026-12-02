@@ -17,7 +17,8 @@ namespace Orbis.Flat
         SongLinanCanalMarket = 1,
         ConstantinopleMese = 2,
         BaghdadRoundCity = 3,
-        MedievalEuroBurg = 4
+        MedievalEuroBurg = 4,
+        ParadisTripleWall = 5
     }
 
     internal enum HistoricBlockKind : byte
@@ -53,7 +54,14 @@ namespace Orbis.Flat
 
         // Universal terrain-adaptive urban structures
         HistoricHarborQuay = 19,
-        HistoricSuburbanHamlet = 20
+        HistoricSuburbanHamlet = 20,
+
+        // Attack on Titan: Paradis Triple-Wall City (进击的巨人 · 帕拉迪城)
+        ParadisMitrasPalacePlaza = 21,
+        ParadisBavarianTownQuarter = 22,
+        ParadisGarrisonBarracks = 23,
+        ParadisWindmillPasture = 24,
+        ParadisCanalDistrict = 25
     }
 
     internal sealed partial class TownSettlement
@@ -112,6 +120,7 @@ namespace Orbis.Flat
             HistoricCityArchetype.SongLinanCanalMarket => "宋式水巷御街",
             HistoricCityArchetype.ConstantinopleMese => "拜占庭梅塞港都",
             HistoricCityArchetype.BaghdadRoundCity => "阿拔斯同心圆城",
+            HistoricCityArchetype.ParadisTripleWall => "帕拉迪三重巨墙",
             _ => "欧陆城堡集市"
         };
 
@@ -169,9 +178,17 @@ namespace Orbis.Flat
 
             // 2) Select historical urban grammar adaptively from (CultureFamily x TerrainArchetype x Seed)
             HistoricCityArchetype chosen;
-            if (HistoricArchetypeOverride >= 0 && HistoricArchetypeOverride <= (int)HistoricCityArchetype.MedievalEuroBurg)
+            string cityNameLower = (Site?.Name ?? Site?.City?.Name ?? "").Trim().ToLowerInvariant();
+            bool isParadisNamed = cityNameLower.Contains("帕拉迪") || cityNameLower.Contains("paradis")
+                || cityNameLower.Contains("希干希纳") || cityNameLower.Contains("shiganshina")
+                || cityNameLower.Contains("米特拉斯") || cityNameLower.Contains("mitras");
+            if (HistoricArchetypeOverride >= 0 && HistoricArchetypeOverride <= (int)HistoricCityArchetype.ParadisTripleWall)
             {
                 chosen = (HistoricCityArchetype)HistoricArchetypeOverride;
+            }
+            else if (isParadisNamed)
+            {
+                chosen = HistoricCityArchetype.ParadisTripleWall;
             }
             else
             {
@@ -220,7 +237,9 @@ namespace Orbis.Flat
                 TownTerrainArchetype.Island => "海岛重镇",
                 _ => "平原中轴"
             };
-            HistoricCityStyleLabel = $"{HistoricArchetypeName(chosen)} · {terrainTag}";
+            HistoricCityStyleLabel = chosen == HistoricCityArchetype.ParadisTripleWall
+                ? "帕拉迪三重巨墙 · 玛利亚/罗塞/希娜"
+                : $"{HistoricArchetypeName(chosen)} · {terrainTag}";
         }
 
         static int ClassifyHistoricCultureGroup(string family)

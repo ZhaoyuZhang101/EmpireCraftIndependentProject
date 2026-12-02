@@ -510,7 +510,7 @@ namespace Orbis.Flat
                     Title = !string.IsNullOrEmpty(town.HistoricCityStyleLabel) ? $"古代大城 · {town.HistoricCityStyleLabel}" : "古代/中世纪历史大城形态",
                     CategoryTag = "历史规划 · 因地制宜",
                     Metrics = $"外郭坊区: {town.HistoricWardCount}  |  地标: {town.HistoricLandmarkCount}  |  虹桥/港埠: {town.HistoricCanalBridgeCount}/{town.HistoricHarborQuayCount}",
-                    Desc = "综合 360° 地形地貌与文明谱系，自主生成唐式棋盘里坊、宋式运河御街、拜占庭梅塞列柱港都、阿拔斯同心圆城或欧陆放射城堡等经典古都格局。",
+                    Desc = "综合 360° 地形地貌与文明谱系，自主生成唐式棋盘里坊、宋式运河御街、拜占庭梅塞列柱港都、阿拔斯同心圆城、欧陆放射城堡或帕拉迪三重巨墙（玛利亚/罗塞/希娜）等经典古都格局。",
                     Foot = "进入现代时代后，外郭坊区自然迭代为现代都市街区，核心古垣保留为文保遗址。",
                     BgColor = new Color(0.62f, 0.34f, 0.24f), Active = town.HasHistoricGreatCityFabric && town.HistoricWardCount > 0
                 }

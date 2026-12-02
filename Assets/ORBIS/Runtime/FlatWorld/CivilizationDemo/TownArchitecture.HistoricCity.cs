@@ -43,6 +43,15 @@ namespace Orbis.Flat
         const uint HCanvasRed   = 0xb93c32;
         const uint HCanvasBlue  = 0x2e6494;
         const uint HCanvasCream = 0xe8ddc2;
+        // Attack on Titan Paradis palette accents (Bavarian Nördlingen orange-red roofs, 50m pale cyclopean stone, Survey Corps green)
+        const uint HParadisWall     = 0xc9c2b2;
+        const uint HParadisWallDark = 0x9b9587;
+        const uint HParadisRoofA    = 0xc45633;
+        const uint HParadisRoofB    = 0xa94228;
+        const uint HParadisRoofC    = 0xd46d3b;
+        const uint HParadisPlaster  = 0xefe7d6;
+        const uint HIronDark        = 0x35393e;
+        const uint HSurveyGreen     = 0x2a6a44;
 
         internal static GameObject HistoricBlockObject(Transform parent, HistoricBlockKind kind, string family, bool simplified)
         {
@@ -190,6 +199,11 @@ namespace Orbis.Flat
                 case HistoricBlockKind.EuroTimberTownQuarter:      BuildEuroTimberQuarter(a, p); break;
                 case HistoricBlockKind.EuroStoneKeepCitadel:       BuildEuroStoneKeep(a, p); break;
                 case HistoricBlockKind.HistoricHarborQuay:         BuildHistoricHarborQuay(a, p); break;
+                case HistoricBlockKind.ParadisMitrasPalacePlaza:   BuildParadisMitrasPalace(a, p); break;
+                case HistoricBlockKind.ParadisBavarianTownQuarter: BuildParadisBavarianQuarter(a, p); break;
+                case HistoricBlockKind.ParadisGarrisonBarracks:    BuildParadisGarrisonBarracks(a, p); break;
+                case HistoricBlockKind.ParadisWindmillPasture:     BuildParadisWindmillPasture(a, p); break;
+                case HistoricBlockKind.ParadisCanalDistrict:       BuildParadisCanalDistrict(a, p); break;
                 default:                                           BuildHistoricSuburbanHamlet(a, p); break;
             }
         }
@@ -760,12 +774,153 @@ namespace Orbis.Flat
             HistoricTree(a, -4.5f, -.4f, .95f, HTreeDark);
         }
 
+        // ================================================================ 6B) ATTACK ON TITAN: PARADIS TRIPLE-WALL CITY (帕拉迪城)
+
+        static void BuildParadisMitrasPalace(Form a, Pigments p)
+        {
+            const float half = 6.8f;
+            // Opulent Mitras Royal Plaza & Baroque Limestone Palace inside Wall Sina (米特拉斯王都广场与王宫)
+            a.Box(0f, 0f, 0f, half * 2f, .10f, half * 2f, HMarble);
+            a.Box(0f, .06f, 0f, 10.6f, .05f, 10.6f, Shade(HMarble, -10));
+            // Grand Baroque Royal Palace with twin noble wings & dark-slate mansard domes
+            a.Box(0f, .12f, 2.85f, 10.40f, 3.65f, 4.10f, HParadisPlaster);
+            AcadPitched(a, 0f, 3.77f, 2.85f, 10.70f, 4.35f, 1.55f, .68f, HSlate, HMarble);
+            AcadCupola(a, 0f, 4.35f, 2.85f, 1.75f, 1.65f, 2.55f, HSlate, HGold);
+            for (int s = -1; s <= 1; s += 2)
+            {
+                a.Box(s * 4.35f, .12f, -.35f, 2.55f, 2.85f, 4.60f, HParadisPlaster);
+                AcadPitched(a, s * 4.35f, 2.97f, -.35f, 2.85f, 4.85f, 1.25f, .65f, HSlate, HMarble, transverse: true);
+                AcadCupola(a, s * 4.35f, 3.45f, 2.85f, .95f, .95f, 1.45f, HSlate, HGold);
+            }
+            // Central Royal Fountain Basin + Memorial Statue Column + Symmetrical Manicured Hedges
+            a.Round(0f, .12f, -2.15f, 1.85f, 1.85f, .38f, 1f, HLimestone, 10);
+            a.Round(0f, .36f, -2.15f, 1.48f, 1.48f, .12f, 1f, MoatWaterBright, 10);
+            a.Round(0f, .48f, -2.15f, .35f, .35f, 2.10f, .72f, HGold, 8);
+            HistoricTree(a, -4.4f, -4.6f, .95f, HTreeDark, cypress: true);
+            HistoricTree(a,  4.4f, -4.6f, .95f, HTreeDark, cypress: true);
+        }
+
+        static void BuildParadisBavarianQuarter(Form a, Pigments p)
+        {
+            const float half = 6.85f;
+            // Iconic Nördlingen / Shiganshina dense orange-red tiled half-timbered Bavarian street block!
+            a.Box(0f, 0f, 0f, half * 2f, .08f, half * 2f, HCobble);
+            uint[] roofs = { HParadisRoofA, HParadisRoofB, HParadisRoofC, HParadisRoofA, HTerracotta, HParadisRoofB };
+            int idx = 0;
+            for (int row = -1; row <= 1; row++)
+            for (int col = -1; col <= 1; col++)
+            {
+                if (row == 0 && col == 0) continue; // Cozy central cobblestone courtyard & well
+                float x = col * 4.25f, z = row * 4.25f;
+                float h1 = 1.45f, h2 = 1.55f + ((idx & 1) * .55f);
+                float w = (col == 0) ? 3.55f : 3.45f;
+                float d = (row == 0) ? 3.55f : 3.45f;
+                bool trans = ((col + row) & 1) != 0;
+                uint roof = roofs[idx++ % roofs.Length];
+                a.Box(x, .08f, z, w * .94f, h1, d * .94f, HLimestone);
+                a.Box(x, .08f + h1, z, w, h2, d, HParadisPlaster);
+                AcadPitched(a, x, .08f + h1 + h2, z, w + .28f, d + .28f, 1.95f, .78f, roof, HTimberDark, transverse: trans);
+                if (!a.simple)
+                    a.Box(x + w * .26f, .08f + h1 + h2 + .95f, z - d * .18f, .36f, 1.35f, .36f, Shade(HParadisRoofB, -18));
+            }
+            // Central town well + leafy linden tree
+            a.Round(0f, .08f, 0f, .75f, .75f, .62f, .92f, HLimestone, 8);
+            a.Round(0f, .68f, 0f, .52f, .52f, .08f, 1f, CanalWater, 8);
+            HistoricTree(a, 1.25f, 1.15f, .88f, HTreeDark);
+        }
+
+        static void BuildParadisGarrisonBarracks(Form a, Pigments p)
+        {
+            const float half = 6.85f;
+            // Survey Corps / Garrison HQ Courtyard + Towering Medieval Clocktower Spire (调查兵团总部与钟楼)
+            a.Box(0f, 0f, 0f, half * 2f, .09f, half * 2f, HCobble);
+            a.Box(0f, .06f, 0f, 8.8f, .04f, 8.8f, HPavingWarm);
+
+            // Soaring Central Stone Clocktower Spire (height ~10.8m — iconic ODM launch landmark!)
+            a.Box(0f, .10f, 2.85f, 3.25f, 7.10f, 3.25f, HParadisWall);
+            a.Box(0f, 5.45f, 1.18f, 1.45f, 1.45f, .14f, HMarble); // Clock face
+            a.Box(0f, 5.45f, 1.09f, .18f, .58f, .08f, HIronDark);
+            Taper(a, 0f, 7.20f, 2.85f, 3.45f, 3.45f, 3.65f, .16f, .16f, HSlate);
+
+            // Flanking Garrison & Survey Corps Stone Barracks Wings + Orange-Red Roofs
+            for (int s = -1; s <= 1; s += 2)
+            {
+                a.Box(s * 4.55f, .10f, .85f, 3.15f, 2.95f, 7.80f, HParadisPlaster);
+                AcadPitched(a, s * 4.55f, 3.05f, .85f, 3.45f, 8.10f, 1.65f, .76f, HParadisRoofA, HTimberDark, transverse: true);
+                // Survey Corps Emerald-Green Banner Poles (自由之翼军旗)
+                a.Box(s * 2.45f, .10f, -3.85f, .12f, 3.40f, .12f, HTimberDark);
+                a.Box(s * 2.45f, 2.75f, -4.35f, .10f, .95f, .95f, HSurveyGreen);
+            }
+            // Supply carriage & wooden horse stable along south edge
+            a.Box(0f, .10f, -4.65f, 4.40f, 1.35f, 2.15f, HTimberWarm);
+            AcadPitched(a, 0f, 1.45f, -4.65f, 4.70f, 2.45f, .85f, .65f, HParadisRoofB, HTimberDark);
+        }
+
+        static void BuildParadisWindmillPasture(Form a, Pigments p)
+        {
+            const float half = 6.75f;
+            // Lush Pastoral Green Belt between Wall Sina / Rose / Maria with tall European Windmill & Golden Wheat!
+            a.Box(0f, 0f, 0f, half * 2f, .06f, half * 2f, HGrass);
+            // Golden wheat field + rustic wooden fence
+            a.Box(-2.95f, .06f, -2.25f, 5.40f, .16f, 5.20f, 0xc9a84c);
+            // Tall Whitewashed European Stone Windmill Tower (风车磨坊)
+            a.Round(2.65f, .06f, 1.65f, 1.85f, 1.85f, 5.20f, .66f, HParadisPlaster, 10);
+            a.Round(2.65f, 5.26f, 1.65f, 1.45f, 1.45f, 1.45f, .10f, HParadisRoofA, 10);
+            // 4 Iconic Crossed Wooden Windmill Sails facing -Z!
+            a.Box(2.65f, 4.65f, .15f, .35f, .35f, 1.15f, HTimberDark);
+            a.Box(2.65f, 4.65f, -.38f, 6.20f, .34f, .12f, HTimberWarm);
+            a.Box(2.65f, 4.65f, -.38f, .34f, 6.20f, .12f, HTimberWarm);
+            if (!a.simple)
+            {
+                a.Box(4.35f, 4.35f, -.44f, 2.55f, .78f, .06f, HCanvasCream);
+                a.Box(.95f, 4.95f, -.44f, 2.55f, .78f, .06f, HCanvasCream);
+                a.Box(2.95f, 6.35f, -.44f, .78f, 2.55f, .06f, HCanvasCream);
+                a.Box(2.35f, 2.95f, -.44f, .78f, 2.55f, .06f, HCanvasCream);
+            }
+            // Timber farmhouse barn + European oak grove
+            CourtyardHouse(a, -3.15f, 3.25f, 4.20f, 2.75f, 1.75f, HParadisPlaster, HParadisRoofB, HTimberDark);
+            HistoricTree(a, 4.65f, -3.85f, 1.25f, HTreeDark);
+            HistoricTree(a, 2.15f, -4.65f, 1.05f, HWillow);
+            HistoricTree(a, -5.25f, 4.45f, 1.15f, HTreeDark);
+        }
+
+        static void BuildParadisCanalDistrict(Form a, Pigments p)
+        {
+            const float half = 6.8f;
+            // Trost / Shiganshina internal canal street with Bavarian half-timbered houses, arched stone bridge & evacuation barge!
+            a.Box(0f, 0f, 0f, half * 2f, .08f, half * 2f, HCobble);
+            // Stone-embanked turquoise canal running along local Z (width 3.6m)
+            a.Box(0f, .03f, 0f, 3.65f, .06f, half * 1.98f, CanalWater);
+            a.Box(0f, .05f, 0f, 2.20f, .04f, half * 1.98f, MoatWaterBright);
+            for (int s = -1; s <= 1; s += 2)
+                a.Box(s * 1.88f, .06f, 0f, .34f, .24f, half * 1.98f, HLimestone);
+            // Arched stone footbridge + moored evacuation river barge
+            Taper(a, 0f, .18f, 1.85f, 4.65f, 2.15f, .62f, 2.45f, 1.95f, HLimestone);
+            a.Box(0f, .12f, -2.85f, 1.25f, .34f, 3.15f, HTimberWarm);
+            a.Box(0f, .46f, -2.85f, .92f, .42f, 1.55f, HCanvasCream);
+            // Steep-roofed orange Bavarian houses hugging BOTH canal quays!
+            for (int s = -1; s <= 1; s += 2)
+            {
+                float x = s * 4.55f;
+                CourtyardHouse(a, x,  3.55f, 3.60f, 4.10f, 2.65f, HParadisPlaster, s < 0 ? HParadisRoofA : HParadisRoofC, HTimberDark, pitchedTransverse: true);
+                CourtyardHouse(a, x, -3.55f, 3.60f, 4.10f, 2.45f, HParadisPlaster, s < 0 ? HParadisRoofB : HParadisRoofA, HTimberDark, pitchedTransverse: true);
+            }
+        }
+
         // ================================================================ 7) GRAND OUTER HISTORIC RAMPART & GATES
 
         static void BuildHistoricOuterWall(Form a, HistoricCityArchetype arch, Pigments p, bool isGate)
         {
             // Unit 12m outer wall curtain spanning X in [-6..+6], facing outward toward -Z!
             const float len = 12.0f;
+
+            // Dedicated Attack on Titan 50m-class Cyclopean Titan Wall (帕拉迪巨墙 — 高耸光滑石墙 + 墙顶轨道加农炮 + 吊车 + 铁栅巨门)!
+            if (arch == HistoricCityArchetype.ParadisTripleWall)
+            {
+                BuildParadisTitanWall(a, len, isGate);
+                return;
+            }
+
             uint stone = arch == HistoricCityArchetype.ConstantinopleMese ? BlendHex(HMarble, HTerracotta, .28f)
                 : arch == HistoricCityArchetype.BaghdadRoundCity ? HSandstone
                 : arch == HistoricCityArchetype.MedievalEuroBurg ? HLimestone
@@ -855,6 +1010,58 @@ namespace Orbis.Flat
             }
         }
 
+        static void BuildParadisTitanWall(Form a, float len, bool isGate)
+        {
+            // Towering smooth pale-stone cyclopean wall (8.6m tall — over 2.4x regular castle walls!) with wall-top cannon rails!
+            const float wh = 8.60f;
+            if (isGate)
+            {
+                // Massive twin gate monoliths framing a 4.5m tall recessed Iron-Portcullis Titan Gate!
+                for (int s = -1; s <= 1; s += 2)
+                {
+                    a.Box(s * 4.15f, 0f, 0f, 3.75f, wh, 2.60f, HParadisWall);
+                    a.Box(s * 2.55f, 0f, -.45f, 1.55f, wh + 1.15f, 3.10f, Shade(HParadisWall, 6));
+                    // Rail-mounted flanking cannon atop each gate tower
+                    a.Box(s * 3.85f, wh + .05f, -.55f, .92f, .46f, .92f, HTimberDark);
+                    a.Round(s * 3.85f, wh + .52f, -1.15f, .24f, .24f, 1.85f, .72f, HIronDark, 6);
+                }
+                // Towering cyclopean overhead gate lintel bridge (y = 5.4..9.4m) + raised crosshatched dark-iron portcullis!
+                a.Box(0f, 5.45f, 0f, 5.20f, 3.95f, 2.85f, HParadisWall);
+                a.Box(0f, 9.40f, -.95f, 6.20f, .65f, .45f, HParadisWallDark);
+                // Iron portcullis grate bars visible across upper portal
+                a.Box(0f, 3.85f, -1.15f, 4.45f, 1.65f, .26f, HIronDark);
+                if (!a.simple)
+                {
+                    for (int gx = -2; gx <= 2; gx++)
+                        a.Box(gx * .85f, 3.05f, -1.18f, .16f, 2.45f, .18f, Shade(HIronDark, -10));
+                    // Survey Corps & Garrison banners flanking the portal
+                    a.Box(-2.85f, 4.45f, -1.98f, .75f, 2.15f, .10f, HSurveyGreen);
+                    a.Box( 2.85f, 4.45f, -1.98f, .75f, 2.15f, .10f, HCanvasRed);
+                }
+                return;
+            }
+
+            // Smooth battered 50m-class cyclopean wall body (no water moat — rises straight from grass & cobblestones!)
+            Taper(a, 0f, 0f, 0f, len + .25f, 2.75f, wh, len + .25f, 2.10f, HParadisWall);
+            // Cyclopean vertical joint ribs + heavy crown parapet cornice
+            a.Box(0f, wh, -.92f, len + .25f, .62f, .36f, HParadisWallDark);
+            a.Box(0f, wh,  .88f, len + .25f, .46f, .30f, HParadisWallDark);
+            if (!a.simple)
+            {
+                for (int r = -1; r <= 1; r++)
+                    a.Box(r * 3.85f, 0f, -1.24f, .24f, wh, .24f, HParadisWallDark);
+                // Twin iron railway tracks running along the top walkway for sliding garrison cannons!
+                a.Box(0f, wh + .04f, -.36f, len + .20f, .10f, .14f, HIronDark);
+                a.Box(0f, wh + .04f,  .36f, len + .20f, .10f, .14f, HIronDark);
+                // Rail-Mounted Garrison Cannon pointing outward (-Z) + Timber Lift Crane Hoist!
+                a.Box(-1.8f, wh + .14f, -.15f, 1.05f, .48f, 1.15f, HTimberDark);
+                a.Box(-1.8f, wh + .60f, -1.05f, .36f, .36f, 1.95f, HIronDark);
+                // Wooden wall-top hoist winch crane for raising horses & supplies
+                a.Box(3.4f, wh + .04f, .10f, .26f, 1.95f, .26f, HTimberWarm);
+                a.Box(3.4f, wh + 1.85f, -.65f, .24f, .24f, 1.95f, HTimberWarm);
+            }
+        }
+
         // ================================================================ 8) WARM NIGHT LANTERN GLOW
 
         static void BuildHistoricLanternGlow(Form g, HistoricBlockKind kind)
@@ -876,6 +1083,8 @@ namespace Orbis.Flat
                 case HistoricBlockKind.ByzantineDomedBasilica:
                 case HistoricBlockKind.AbbasidGreatMosque:
                 case HistoricBlockKind.EuroGothicCathedral:
+                case HistoricBlockKind.ParadisMitrasPalacePlaza:
+                case HistoricBlockKind.ParadisGarrisonBarracks:
                     for (int s = -1; s <= 1; s += 2)
                         g.Box(s * 2.2f, 2.15f, -3.4f, .42f, .52f, .18f, warmLantern);
                     g.Box(0f, 3.85f, .4f, .52f, .52f, .52f, warmLantern);

@@ -192,7 +192,7 @@ namespace Orbis.Flat
 
             // 2) Historic Wards, Markets, Temples, Bridges & Harbors
             bool night = town.IsNight;
-            bool highDetail = detailed || (nav != null && nav.PixelsPerTile >= 95f);
+            bool highDetail = detailed || (nav != null && nav.PixelsPerTile >= 75f);
             for (int i = 0; i < blocks.Count; i++)
             {
                 var b = blocks[i];
@@ -421,6 +421,9 @@ namespace Orbis.Flat
                     break;
                 case HistoricCityArchetype.BaghdadRoundCity:
                     BuildBaghdadRoundCity(fullTier);
+                    break;
+                case HistoricCityArchetype.ParadisTripleWall:
+                    BuildParadisTripleWall(fullTier);
                     break;
                 default:
                     BuildMedievalEuroBurg(fullTier);
@@ -976,6 +979,235 @@ namespace Orbis.Flat
             PlaceSuburbanHamletsOutsideGates(hamletHints.ToArray());
         }
 
+        // ================================================================ 6) ATTACK ON TITAN: PARADIS TRIPLE-WALL REPLICA (帕拉迪城)
+
+        void BuildParadisTripleWall(bool fullTier)
+        {
+            // Canonical 3 Concentric 50m-class Cyclopean Circular Walls + 12 Protruding Semicircular Outlying Districts:
+            //   Ring 1: Wall Sina  (希娜之墙, r = 60m)  — encloses Mitras Royal Capital + Stohess / Ehrmich / Orvud / Yarckel
+            //   Ring 2: Wall Rose  (罗塞之墙, r = 106m) — encloses inner green pastures + Trost / Karanes / Utopia / Chlorba
+            //   Ring 3: Wall Maria (玛利亚之墙, r = 154m) — encloses windmill farmlands + Shiganshina / Quinta / East & North Maria
+            float rSina = 60.0f;
+            float rRose = fullTier ? 106.0f : 96.0f;
+            float rMaria = fullTier ? 154.0f : 0f;
+            float bSina = 24.5f, bRose = 26.5f, bMaria = 28.5f;
+            float maxExtent = fullTier ? (rMaria + bMaria) : (rRose + bRose);
+
+            // Step A: Record outer perimeter envelope for farmstead harmonization
+            for (int i = 0; i < OuterRingSamples; i++)
+            {
+                float th = i * Mathf.PI * 2f / OuterRingSamples;
+                float deg = th * Mathf.Rad2Deg;
+                float baseR = fullTier ? rMaria : rRose;
+                float bulge = fullTier ? bMaria : bRose;
+                float minCard = Mathf.Min(
+                    Mathf.Min(Mathf.Abs(Mathf.DeltaAngle(deg, 0f)), Mathf.Abs(Mathf.DeltaAngle(deg, 90f))),
+                    Mathf.Min(Mathf.Abs(Mathf.DeltaAngle(deg, 180f)), Mathf.Abs(Mathf.DeltaAngle(deg, -90f))));
+                outerWallRadii[i] = minCard < 16f ? baseR + bulge * Mathf.Cos(minCard / 16f * Mathf.PI * 0.5f) : baseR;
+            }
+
+            // Step B: Lay the 4 Cardinal Garrison Supply Avenues (N/S/E/W) piercing cleanly through all 3 rings & 12 gates!
+            float[] cardAngles = { -Mathf.PI * 0.5f, 0f, Mathf.PI * 0.5f, Mathf.PI }; // S (Shiganshina/Trost), E (Stohess/Karanes), N (Orvud/Utopia), W (Yarckel/Chlorba/Quinta)
+            for (int c = 0; c < 4; c++)
+            {
+                float th = cardAngles[c];
+                Vector2 dir = Dir(th);
+                float rIn = InnerClearRadiusAt(th) - 4.5f;
+                AddDryRoadRun(dir * rIn, dir * (maxExtent + 16f), 2.05f, checkInnerCore: false);
+            }
+
+            // Step C: Build the Iconic North-South Paradis Evacuation Canal (希干希纳—托罗斯特运河) cleanly split at Wall Rose & Wall Maria!
+            float canalX = -36.5f;
+            if (fullTier)
+            {
+                float ySina = -Mathf.Sqrt(Mathf.Max(100f, rSina * rSina - canalX * canalX)) - 4.0f;
+                float yRose = -Mathf.Sqrt(Mathf.Max(100f, rRose * rRose - canalX * canalX));
+                float yMaria = -Mathf.Sqrt(Mathf.Max(100f, rMaria * rMaria - canalX * canalX));
+                AddDryCanalRun(new Vector2(canalX, ySina), new Vector2(canalX, yRose + 3.8f), 4.8f);
+                AddDryCanalRun(new Vector2(canalX, yRose - 3.8f), new Vector2(canalX, yMaria + 3.8f), 4.8f);
+                AddDryCanalRun(new Vector2(canalX, yMaria - 3.8f), new Vector2(canalX, yMaria - 24.0f), 4.8f);
+            }
+
+            // Step D: Erect ALL 3 Colossal Concentric Titan Walls + ALL 12 Semicircular Protruding District Walls FIRST!
+            void BuildTitanRingAndBulges(float R, float bulgeR, int mainSegs, int bulgeSegs)
+            {
+                float dTh = Mathf.PI * 2f / mainSegs;
+                var usedGates = new HashSet<int>();
+                float[] gateDegs = { -90f, 0f, 90f, 180f };
+                for (int i = 0; i < mainSegs; i++)
+                {
+                    float th0 = i * dTh;
+                    float th1 = (i + 1) * dTh;
+                    float thMid = (th0 + th1) * 0.5f;
+                    Vector2 p0 = Dir(th0) * R;
+                    Vector2 p1 = Dir(th1) * R;
+                    Vector2 outward = ((p0 + p1) * 0.5f).normalized;
+                    bool isGate = false;
+                    float midDeg = thMid * Mathf.Rad2Deg;
+                    for (int g = 0; g < gateDegs.Length; g++)
+                    {
+                        if (usedGates.Contains(g)) continue;
+                        if (Mathf.Abs(Mathf.DeltaAngle(midDeg, gateDegs[g])) <= dTh * Mathf.Rad2Deg * 0.58f)
+                        {
+                            isGate = true;
+                            usedGates.Add(g);
+                            break;
+                        }
+                    }
+                    TryAddParadisWallSegment(p0, p1, outward, isGate);
+                }
+
+                float alphaMax = Mathf.Acos(Mathf.Clamp(-bulgeR / (2f * R), -0.95f, 0f));
+                for (int c = 0; c < 4; c++)
+                {
+                    float card = cardAngles[c];
+                    Vector2 dir = Dir(card);
+                    Vector2 perp = new Vector2(-dir.y, dir.x);
+                    Vector2 center = dir * R;
+                    int gateIdx = bulgeSegs / 2;
+                    for (int s = 0; s < bulgeSegs; s++)
+                    {
+                        float a0 = Mathf.Lerp(-alphaMax, alphaMax, s / (float)bulgeSegs);
+                        float a1 = Mathf.Lerp(-alphaMax, alphaMax, (s + 1) / (float)bulgeSegs);
+                        float aMid = (a0 + a1) * 0.5f;
+                        Vector2 p0 = center + (dir * Mathf.Cos(a0) + perp * Mathf.Sin(a0)) * bulgeR;
+                        Vector2 p1 = center + (dir * Mathf.Cos(a1) + perp * Mathf.Sin(a1)) * bulgeR;
+                        Vector2 outward = (dir * Mathf.Cos(aMid) + perp * Mathf.Sin(aMid)).normalized;
+                        TryAddParadisWallSegment(p0, p1, outward, isGate: s == gateIdx);
+                    }
+                }
+            }
+
+            BuildTitanRingAndBulges(rSina, bSina, mainSegs: 36, bulgeSegs: 7);
+            BuildTitanRingAndBulges(rRose, bRose, mainSegs: 56, bulgeSegs: 7);
+            if (fullTier)
+                BuildTitanRingAndBulges(rMaria, bMaria, mainSegs: 80, bulgeSegs: 7);
+
+            // Step E: Pack ALL 12 Protruding Outlying Districts densely with Bavarian orange-red roofs, Clocktower HQs & Canal Streets!
+            //         (Inside each walled bulge, the central cardinal avenue is already SAT-checked in roadSegs, so ignoreExternalCorridor=true!)
+            void PopulateBulgeDistricts(float R, float bulgeR, float blockScale, int ringTier)
+            {
+                for (int c = 0; c < 4; c++)
+                {
+                    float card = cardAngles[c];
+                    Vector2 dir = Dir(card);
+                    Vector2 perp = new Vector2(-dir.y, dir.x);
+                    float yawIn = YawInward(card);
+                    Vector2 basePt = dir * (R + bulgeR * 0.42f);
+                    float sideOff = 2.05f + UnitHalf * blockScale + 1.05f;
+
+                    for (int side = -1; side <= 1; side += 2)
+                    {
+                        Vector2 pos = basePt + perp * (side * sideOff);
+                        HistoricBlockKind kind;
+                        if (ringTier == 1)
+                        {
+                            // Wall Sina districts (Ehrmich South, Stohess East, Orvud North, Yarckel West): Royal Baroque & Noble quarters!
+                            kind = (c <= 1 && side < 0) ? HistoricBlockKind.ParadisMitrasPalacePlaza : HistoricBlockKind.ParadisBavarianTownQuarter;
+                        }
+                        else if (ringTier == 2)
+                        {
+                            // Wall Rose districts (Trost South with Canal + Garrison Clocktower HQ, Karanes East, Utopia North, Chlorba West!)
+                            if (c == 0) kind = side < 0 ? HistoricBlockKind.ParadisCanalDistrict : HistoricBlockKind.ParadisGarrisonBarracks;
+                            else if (c == 1 && side > 0) kind = HistoricBlockKind.ParadisGarrisonBarracks;
+                            else kind = HistoricBlockKind.ParadisBavarianTownQuarter;
+                        }
+                        else
+                        {
+                            // Wall Maria outer spearheads (SHIGANSHINA South with Canal + Garrison Clocktower HQ + dense Bavarian roofs!)
+                            if (c == 0) kind = side < 0 ? HistoricBlockKind.ParadisCanalDistrict : HistoricBlockKind.ParadisGarrisonBarracks;
+                            else if (c == 2 && side < 0) kind = HistoricBlockKind.ParadisGarrisonBarracks;
+                            else kind = HistoricBlockKind.ParadisBavarianTownQuarter;
+                        }
+                        if (!TryPlaceBlock(pos, kind, yawIn, blockScale, ignoreExternalCorridor: true))
+                            TryPlaceBlock(dir * (R + bulgeR * 0.36f) + perp * (side * (sideOff - 0.35f)), kind, yawIn, blockScale * 0.90f, ignoreExternalCorridor: true);
+
+                        // Inner-shoulder dense orange-red Bavarian houses tucked cleanly inside the curved cheeks of every bulge!
+                        float shoulderScale = ringTier == 1 ? 0.56f : (ringTier == 2 ? 0.62f : 0.68f);
+                        float shoulderSide = sideOff + UnitHalf * blockScale + UnitHalf * shoulderScale + 1.05f;
+                        Vector2 shoulder = dir * (R + bulgeR * 0.23f) + perp * (side * shoulderSide);
+                        TryPlaceBlock(shoulder, HistoricBlockKind.ParadisBavarianTownQuarter, yawIn, shoulderScale, ignoreExternalCorridor: true);
+                    }
+                }
+            }
+
+            PopulateBulgeDistricts(rSina, bSina, blockScale: 0.74f, ringTier: 1);
+            PopulateBulgeDistricts(rRose, bRose, blockScale: 0.80f, ringTier: 2);
+            if (fullTier)
+                PopulateBulgeDistricts(rMaria, bMaria, blockScale: 0.86f, ringTier: 3);
+
+            // Step F: Mitras Royal Capital Baroque Plazas right inside Wall Sina (North & South royal crescents!)
+            TryPlaceBlock(new Vector2(-13.5f,  48.5f), HistoricBlockKind.ParadisMitrasPalacePlaza, 180f, 0.78f, ignoreExternalCorridor: true);
+            TryPlaceBlock(new Vector2( 13.5f,  48.5f), HistoricBlockKind.ParadisMitrasPalacePlaza, 180f, 0.78f, ignoreExternalCorridor: true);
+            TryPlaceBlock(new Vector2(-13.5f, -48.5f), HistoricBlockKind.ParadisBavarianTownQuarter, 0f, 0.78f, ignoreExternalCorridor: true);
+            TryPlaceBlock(new Vector2( 13.5f, -48.5f), HistoricBlockKind.ParadisBavarianTownQuarter, 0f, 0.78f, ignoreExternalCorridor: true);
+
+            // Step G: Pastoral Green Belt 1 (Between Wall Sina & Wall Rose — Noble Estates, Bavarian Towns & Windmills!)
+            float rBelt1 = (rSina + rRose) * 0.5f + 3.0f; // ~86m
+            for (int q = 0; q < 4; q++)
+            {
+                float qBase = q * Mathf.PI * 0.5f;
+                float[] fracs = { 0.28f, 0.43f, 0.57f, 0.72f };
+                for (int k = 0; k < fracs.Length; k++)
+                {
+                    float th = qBase + fracs[k] * Mathf.PI * 0.5f;
+                    HistoricBlockKind kind = (k == 1 || k == 2)
+                        ? (k == 1 ? HistoricBlockKind.ParadisWindmillPasture : HistoricBlockKind.ParadisBavarianTownQuarter)
+                        : ((q + k) % 3 == 0 ? HistoricBlockKind.ParadisMitrasPalacePlaza : HistoricBlockKind.ParadisBavarianTownQuarter);
+                    TryPlaceBlock(Dir(th) * rBelt1, kind, YawInward(th), 0.95f);
+                }
+            }
+
+            // Step H: Vast Wall Maria Pastoral Green Belt 2 (Between Wall Rose & Wall Maria — Windmill Farmlands, Villages & Garrison Outposts!)
+            if (fullTier)
+            {
+                float rBelt2 = (rRose + rMaria) * 0.5f + 2.5f; // ~132.5m
+                for (int q = 0; q < 4; q++)
+                {
+                    float qBase = q * Mathf.PI * 0.5f;
+                    float[] fracs = { 0.22f, 0.36f, 0.50f, 0.64f, 0.78f };
+                    for (int k = 0; k < fracs.Length; k++)
+                    {
+                        float th = qBase + fracs[k] * Mathf.PI * 0.5f;
+                        HistoricBlockKind kind = (k == 1 || k == 3)
+                            ? HistoricBlockKind.ParadisWindmillPasture
+                            : (k == 2 ? HistoricBlockKind.ParadisBavarianTownQuarter
+                                : ((q == 3 && k == 0) ? HistoricBlockKind.ParadisGarrisonBarracks : HistoricBlockKind.ParadisWindmillPasture));
+                        TryPlaceBlock(Dir(th) * rBelt2, kind, YawInward(th), 0.98f);
+                    }
+                }
+            }
+        }
+
+        void TryAddParadisWallSegment(Vector2 p0, Vector2 p1, Vector2 outward, bool isGate)
+        {
+            Vector2 mid = (p0 + p1) * 0.5f;
+            float len = Vector2.Distance(p0, p1);
+            if (len < 3.0f) return;
+            if (!IsDry(mid) && !IsDry(p0) && !IsDry(p1)) return;
+            if (HitsInnerCore(mid, len * 0.42f, 1.5f, 0f, 0.5f)) return;
+            if (!ClearOfNeighbors(mid, 28f)) return;
+            if (!isGate && town.PointHitsExternalCorridor(mid, 4.2f)) isGate = true;
+
+            float yaw = Mathf.Atan2(-outward.x, -outward.y) * Mathf.Rad2Deg;
+            var loc = site.Offset(mid);
+            var up = PlanetCoordinateSystem.SurfaceNormal(loc);
+            var holder = TownDemoView.Child(wallsRoot, isGate ? $"巨墙铁门_{walls.Count + 1}" : $"帕拉迪巨墙_{walls.Count + 1}");
+            walls.Add(new WallNode
+            {
+                Root = holder,
+                Location = loc,
+                A = p0,
+                B = p1,
+                Mid = mid,
+                Radial = new Vector3((float)up.X, (float)up.Y, (float)up.Z),
+                YawDeg = yaw,
+                Length = len,
+                IsGate = isGate
+            });
+            wallSegs.Add(new Segment2D { A = p0, B = p1, HalfWidth = 1.45f });
+        }
+
         // ================================================================ SHARED HISTORIC INFRASTRUCTURE HELPERS
 
         void BuildSegmentedCanal(float y, float xMin, float xMax, float width, List<float> bridgeXs)
@@ -1383,11 +1615,11 @@ namespace Orbis.Flat
 
         // ================================================================ BLOCK PLACEMENT & EXACT 2D SAT
 
-        bool TryPlaceBlock(Vector2 pos, HistoricBlockKind kind, float yawDeg, float scale, bool requireAllCornersDry = true)
+        bool TryPlaceBlock(Vector2 pos, HistoricBlockKind kind, float yawDeg, float scale, bool requireAllCornersDry = true, bool ignoreExternalCorridor = false)
         {
             float hx = UnitHalf * scale;
             float hz = UnitHalf * scale;
-            if (!CanPlaceBlock(pos, hx, hz, yawDeg, requireAllCornersDry)) return false;
+            if (!CanPlaceBlock(pos, hx, hz, yawDeg, requireAllCornersDry, ignoreExternalCorridor)) return false;
             return PlaceBlockUnchecked(pos, kind, yawDeg, scale, hx, hz);
         }
 
@@ -1411,7 +1643,7 @@ namespace Orbis.Flat
             return true;
         }
 
-        bool CanPlaceBlock(Vector2 pos, float hx, float hz, float yawDeg, bool requireAllCornersDry = true)
+        bool CanPlaceBlock(Vector2 pos, float hx, float hz, float yawDeg, bool requireAllCornersDry = true, bool ignoreExternalCorridor = false)
         {
             if (requireAllCornersDry)
             {
@@ -1423,7 +1655,7 @@ namespace Orbis.Flat
             }
             if (HitsInnerCore(pos, hx, hz, yawDeg, extraBuffer: 1.0f)) return false;
             if (!ClearOfNeighbors(pos, 34f)) return false;
-            if (town.PointHitsExternalCorridor(pos, Mathf.Max(hx, hz) + 1.8f)) return false;
+            if (!ignoreExternalCorridor && town.PointHitsExternalCorridor(pos, Mathf.Max(hx, hz) + 1.8f)) return false;
 
             // Clear of unmovable coastal farmsteads
             float rad = Mathf.Max(hx, hz);
@@ -1654,6 +1886,8 @@ namespace Orbis.Flat
                     case HistoricBlockKind.EuroGothicCathedral:
                     case HistoricBlockKind.EuroMarketSquare:
                     case HistoricBlockKind.EuroStoneKeepCitadel:
+                    case HistoricBlockKind.ParadisMitrasPalacePlaza:
+                    case HistoricBlockKind.ParadisGarrisonBarracks:
                         landmarks++;
                         break;
                     case HistoricBlockKind.SongRainbowArchBridge:
