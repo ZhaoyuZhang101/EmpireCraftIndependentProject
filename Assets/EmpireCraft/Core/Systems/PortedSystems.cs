@@ -254,6 +254,7 @@ namespace EmpireCraft.Core
             Run("scan: papacy", PapacySystem.TryYearlyDiagnose);
             Run("scan: legacy institutions", LegacyInstitutionSystem.TryYearlyScan);
             Run("aw3: monthly", () => AW3Systems.Month(w));
+            Run("ee: military", () => EeCityMilitarySystem.Month(w));
 
             if (w.Month % 12 != 0) { Run("population out", () => PopulationBridge.After(w)); return; }
             // Realms, cities and people that came about during the year take the culture of where they are.

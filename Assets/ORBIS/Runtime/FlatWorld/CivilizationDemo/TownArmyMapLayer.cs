@@ -15,15 +15,17 @@ namespace Orbis.Flat
     ///   - CK3 Unit Banner Token (兵牌) with troop strength, arm badge, task tag & dual RTS HP/Morale bars
     ///   - Interactive Field Battle & Siege Battle map badges that zoom seamlessly into live Total War 3D battles
     /// </summary>
-    internal sealed class TownArmyMapLayer : IDisposable
+    internal sealed partial class TownArmyMapLayer : IDisposable
     {
         internal sealed class FieldBattleEncounter
         {
             public long Key;
             public int Tile;
+            public EeBattleTheater Theater = EeBattleTheater.Land;
             public PlanetLocation Location;
             public Realm AttackerRealm, DefenderRealm;
             public CorpsData AttackerCorps, DefenderCorps;
+            public FleetData AttackerFleet, DefenderFleet;
             public int AttackerTotal, DefenderTotal;
             public Ck3BattleSimulation Ck3Sim;
         }
@@ -322,6 +324,18 @@ namespace Orbis.Flat
                 b.DefenderCorps.org = Mathf.Clamp(sim.Defender.Morale, 0f, 100f);
                 if (sim.IsFinished && sim.WinnerSide == 0) b.DefenderCorps.task = "retreat";
             }
+            if (b.AttackerFleet != null && sim.Attacker.IsNavalForce)
+            {
+                b.AttackerFleet.warships = Math.Max(0, sim.Attacker.AliveWarships);
+                b.AttackerFleet.org = Mathf.Clamp(sim.Attacker.Morale, 0f, 100f);
+                if (sim.IsFinished && sim.WinnerSide == 1) b.AttackerFleet.task = "retreat";
+            }
+            if (b.DefenderFleet != null && sim.Defender.IsNavalForce)
+            {
+                b.DefenderFleet.warships = Math.Max(0, sim.Defender.AliveWarships);
+                b.DefenderFleet.org = Mathf.Clamp(sim.Defender.Morale, 0f, 100f);
+                if (sim.IsFinished && sim.WinnerSide == 0) b.DefenderFleet.task = "retreat";
+            }
         }
 
         public bool TryGetSelectedCorpsSnapshot(out RtsUnit unit, out string formationName, out string taskLabel)
@@ -453,9 +467,11 @@ namespace Orbis.Flat
                 tileSlotCounts.TryGetValue(c.zone_id, out int cnt);
                 tileSlotCounts[c.zone_id] = cnt + 1;
             }
+            CollectActiveFleets(empire);
 
-            // 2. Detect active Siege Battles & Field Battles from live Corps state
+            // 2. Detect active Siege Battles, Land Field Battles, Naval Battles & Land-vs-Sea Littoral Battles
             DetectBattles(empire);
+            DetectNavalAndLittoralBattles(empire);
 
             // 3. Draw 3D Representative Soldier + Directional Movement Arrow + CK3 Unit Token for every visible corps
             foreach (var v in visuals.Values) v.SeenThisFrame = false;
@@ -501,9 +517,13 @@ namespace Orbis.Flat
                 }
                 else if (inFieldBattle)
                 {
-                    // Pull BOTH clashing armies nose-to-nose at the battle center facing each other to fight!
-                    var atkBase = TileLocation(clashEnc.AttackerCorps.zone_id);
-                    var defBase = TileLocation(clashEnc.DefenderCorps.zone_id);
+                    // Pull BOTH clashing armies/fleets nose-to-nose at the battle center facing each other to fight!
+                    int atkTile = clashEnc.AttackerCorps != null ? clashEnc.AttackerCorps.zone_id
+                        : (clashEnc.AttackerFleet != null ? EeCityMilitarySystem.GetFleetSeaTile(empire, clashEnc.AttackerRealm, clashEnc.AttackerFleet) : clashEnc.Tile);
+                    int defTile = clashEnc.DefenderCorps != null ? clashEnc.DefenderCorps.zone_id
+                        : (clashEnc.DefenderFleet != null ? EeCityMilitarySystem.GetFleetSeaTile(empire, clashEnc.DefenderRealm, clashEnc.DefenderFleet) : clashEnc.Tile);
+                    var atkBase = TileLocation((uint)atkTile < (uint)map.Count ? atkTile : clashEnc.Tile);
+                    var defBase = TileLocation((uint)defTile < (uint)map.Count ? defTile : clashEnc.Tile);
                     float clashBearing = BearingDeg(atkBase, defBase);
                     if (TownRoadNetwork.Separation(atkBase, defBase) < tileAngle * 0.05) clashBearing = 90f;
 
@@ -792,6 +812,9 @@ namespace Orbis.Flat
                 if (!pair.Value.SeenThisFrame)
                     pair.Value.Root.gameObject.SetActive(false);
 
+            // Draw 3D Naval Fleets on Ocean Tiles + Fleet Shields
+            DrawFleets(empire, nav, camera, hud, center, visibleRadius, time, showLabels);
+
             // 6. Pin clickable CK3 Battle & Siege Map Badges (clicking zooms straight into live Total War 3D battle!)
             if (showLabels && hud != null)
             {
@@ -801,18 +824,21 @@ namespace Orbis.Flat
                     if (nav.TryProjectLocationToScreen(b.Location, out var pt) && camRect.Contains(pt))
                     {
                         var cap = b;
-                        string title = $"{b.AttackerRealm.Name} {b.AttackerTotal:N0} vs {b.DefenderRealm.Name} {b.DefenderTotal:N0}";
+                        string theaterPrefix = b.Theater == EeBattleTheater.Naval ? "[海战] "
+                            : b.Theater == EeBattleTheater.Littoral ? "[陆海战] "
+                            : "";
+                        string title = $"{theaterPrefix}{b.AttackerRealm.Name} {b.AttackerTotal:N0} vs {b.DefenderRealm.Name} {b.DefenderTotal:N0}";
                         var sim = b.Ck3Sim;
                         string sub;
                         if (sim != null)
                         {
                             string advShort = sim.NetAdvantage > 0 ? $"攻优+{sim.NetAdvantage}"
                                 : sim.NetAdvantage < 0 ? $"守优+{-sim.NetAdvantage}" : "均势";
-                            sub = $"第{sim.BattleDay}日·{Ck3BattleSimulation.PhaseLabel(sim.Phase)} · {advShort} · 点击观战";
+                            sub = $"第{sim.BattleDay}日·{Ck3BattleSimulation.PhaseLabel(sim.Phase)} · {advShort} · 点击进入大战场";
                         }
                         else
                         {
-                            sub = "野战交锋中 · 点击查看态势/观战";
+                            sub = "交锋中 · 点击查看态势/进入3D大战场";
                         }
                         hud.PinBattleBadge(title, sub, isSiege: false, pt, () =>
                         {
@@ -908,10 +934,10 @@ namespace Orbis.Flat
                         var terrain = ClassifyTerrain(map, midTile, tA, tB, out bool riverCrossing);
                         ResolveCommander(empire, rA, cA, out string atkCmd, out int atkMartial);
                         ResolveCommander(empire, rB, cB, out string defCmd, out int defMartial);
-                        sim = new Ck3BattleSimulation(
-                            key, midTile, terrain, riverCrossing,
-                            rA.Name, Names.PeopleOf(rA), RealmRgbOf(rA), Mathf.RoundToInt(cA.strength), RtsUnit.FromCorpsArm(cA.arm), cA.id, rA.Id, atkCmd, atkMartial,
-                            rB.Name, Names.PeopleOf(rB), RealmRgbOf(rB), Mathf.RoundToInt(cB.strength), RtsUnit.FromCorpsArm(cB.arm), cB.id, rB.Id, defCmd, defMartial);
+                        sim = Ck3BattleSimulation.CreateEeTheaterBattle(
+                            empire, key, midTile, terrain, riverCrossing, EeBattleTheater.Land,
+                            rA, RealmRgbOf(rA), cA, null, atkCmd, atkMartial,
+                            rB, RealmRgbOf(rB), cB, null, defCmd, defMartial);
                         ck3Battles[key] = sim;
                     }
                     if (sim.IsFinished) continue;
@@ -1510,6 +1536,7 @@ namespace Orbis.Flat
                 if (v.Root) UnityEngine.Object.Destroy(v.Root.gameObject);
             }
             visuals.Clear();
+            DisposeFleets();
             foreach (var g in clashVfxPool) if (g) UnityEngine.Object.Destroy(g);
             clashVfxPool.Clear();
             if (routBannerMesh) UnityEngine.Object.Destroy(routBannerMesh);

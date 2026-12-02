@@ -203,7 +203,7 @@ namespace Orbis.Flat
         void OpenCoreState(Realm realm, string page = "overview")
         {
             if (realm != null) activeRealm = realm;
-            var win = new ArchiveWindow("国务", "TabEmpire", CloseHudWindow, "overview", "finance", "cities", "lineage", "foreign", "culture", "domain");
+            var win = new ArchiveWindow("国务", "TabEmpire", CloseHudWindow, "overview", "finance", "cities", "lineage", "foreign", "military", "culture", "domain");
             ImperialDomainView domain = null;
             win.RefreshMainInPlace = () =>
             {
@@ -257,6 +257,7 @@ namespace Orbis.Flat
                 menu.Add(Arc.MenuItem("place_city", "城池", r.Cities.Count.ToString(), x.Page == "cities", () => x.Go("cities")));
                 menu.Add(Arc.MenuItem("TabDynasty", "世系", null, x.Page == "lineage", () => x.Go("lineage")));
                 menu.Add(Arc.MenuItem("diplomacy", "外交战事", r.Wars.Count > 0 ? r.Wars.Count.ToString() : null, x.Page == "foreign", () => x.Go("foreign")));
+                menu.Add(Arc.MenuItem("TabMilitary", "军备演进", "EE", x.Page == "military", () => x.Go("military")));
                 menu.Add(Arc.MenuItem("TabInstitutions", "文明", null, x.Page == "culture", () => x.Go("culture")));
                 rail.Add(menu);
             };
@@ -281,6 +282,7 @@ namespace Orbis.Flat
                     case "cities": BuildStateCitiesV5(w, r, into); break;
                     case "lineage": BuildStateLineageV5(w, r, into); break;
                     case "foreign": BuildStateForeignV5(w, r, into); break;
+                    case "military": BuildStateMilitaryEeV5(w, r, into, x); break;
                     case "culture": BuildStateCultureV5(w, r, into); break;
                     default: BuildStateOverviewV5(w, r, into); break;
                 }
@@ -307,7 +309,7 @@ namespace Orbis.Flat
             var w0 = CoreHere();
             if (war != null) activeWar = war;
             if (w0 != null && (activeWar == null || !w0.Wars.Contains(activeWar))) activeWar = w0.LiveWars.Count > 0 ? w0.LiveWars[0] : null;
-            var win = new ArchiveWindow("战争", "TabWarfare", CloseHudWindow, "overview", "sides", "reports", "list");
+            var win = new ArchiveWindow("战争", "TabWarfare", CloseHudWindow, "overview", "sides", "reports", "list", "military");
             win.Rail = (x, rail) =>
             {
                 var w = CoreHere(); if (w == null) { NoCore(w, rail); return; }
@@ -333,11 +335,19 @@ namespace Orbis.Flat
                 var all = Arc.Card(); all.Add(Arc.MenuHead("天下战事"));
                 all.Add(Arc.MenuItem("TabWarfare", "进行中", w.LiveWars.Count.ToString(), x.Page == "list" && !warListPast, () => { warListPast = false; x.Go("list"); }));
                 all.Add(Arc.MenuItem("iconHistory", "往事", w.Wars.Count(z => z != null && z.HasEnded()).ToString(), x.Page == "list" && warListPast, () => { warListPast = true; x.Go("list"); }));
+                all.Add(Arc.MenuItem("TabMilitary", "列国军备演进", "EE", x.Page == "military", () => x.Go("military")));
                 rail.Add(all);
             };
             win.Main = (x, page) =>
             {
                 var w = CoreHere(); if (w == null) { NoCore(w, page); return; }
+                if (x.Page == "military")
+                {
+                    var targetRealm = activeWar?.MainAttacker ?? StateRealm(w);
+                    if (targetRealm != null) BuildStateMilitaryEeV5(w, targetRealm, page, x);
+                    else NoCore(w, page, "尚未选中国家。");
+                    return;
+                }
                 if (activeWar == null || x.Page == "list") { if (warListPast) BuildWarPastV5(w, page, x); else BuildWarsV5(w, page, x); return; }
                 switch (x.Page)
                 {

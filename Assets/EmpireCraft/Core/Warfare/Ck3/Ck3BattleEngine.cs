@@ -28,12 +28,16 @@ namespace EmpireCraft.Core
         Mountains = 3,
         Desert = 4,
         Wetlands = 5,
-        Jungle = 6
+        Jungle = 6,
+        OpenSea = 7,
+        CoastLittoral = 8
     }
 
     public sealed class Ck3RegimentStats
     {
         public RtsArmType Arm;
+        public EeUnitSpec EeSpec;
+        public int RawUnits;
         public string Label = "";
         public int InitialCount;
         public int Count;
@@ -78,6 +82,32 @@ namespace EmpireCraft.Core
             }
             return r;
         }
+
+        public static Ck3RegimentStats CreateFromEe(EeForceRegimentEntry entry, EeEpochRefitBonus refit)
+        {
+            var spec = entry.Spec;
+            int n = Math.Max(1, entry.Count);
+            RtsArmType mapped = spec.Line switch
+            {
+                EeUnitLine.RangedAntiArmor => RtsArmType.Archer,
+                EeUnitLine.CavalryArmor => RtsArmType.Cavalry,
+                EeUnitLine.SiegeArtillery or EeUnitLine.NavalCapital => RtsArmType.Artillery,
+                _ => RtsArmType.Infantry
+            };
+            return new Ck3RegimentStats
+            {
+                Arm = mapped,
+                EeSpec = spec,
+                RawUnits = Math.Max(1, entry.RawUnits),
+                Label = spec.Name,
+                InitialCount = n,
+                Count = n,
+                BaseDamage = spec.BaseAttack * refit.AttackMul * 0.95f,
+                BaseToughness = (spec.BaseHp * 0.05f + spec.BaseArmor * refit.ArmorMul * 0.85f + spec.BaseDefense * 0.6f),
+                BasePursuit = spec.Speed * (spec.Domain == EeDomain.Air ? 9f : 6.5f),
+                BaseScreen = spec.Speed * 4.5f + spec.BaseDefense * 0.45f
+            };
+        }
     }
 
     public sealed class Ck3Knight
@@ -95,6 +125,13 @@ namespace EmpireCraft.Core
     {
         public int Side; // 0 = Attacker, 1 = Defender
         public long CorpsId = -1;
+        public long FleetId = -1;
+        public bool IsNavalForce;
+        public int EpochTier = 1;
+        public int InitialWarships;
+        public int AliveWarships => InitialWarships > 0 && InitialSoldiers > 0
+            ? Math.Max(0, (int)Math.Ceiling(InitialWarships * (AliveSoldiers / (float)InitialSoldiers)))
+            : 0;
         public int RealmId = -1;
         public string RealmName = "";
         public string CultureFamily = "Huaxia";
@@ -162,6 +199,7 @@ namespace EmpireCraft.Core
         public int Tile { get; }
         public Ck3TerrainType Terrain { get; }
         public bool RiverCrossing { get; }
+        public EeBattleTheater Theater { get; private set; } = EeBattleTheater.Land;
 
         public Ck3BattleSide Attacker { get; }
         public Ck3BattleSide Defender { get; }
@@ -204,6 +242,89 @@ namespace EmpireCraft.Core
             RecomputeTerrainAndWidth();
             RollDailyAdvantage(rollDice: false);
             EvaluateDayPreviewStats();
+        }
+
+        private Ck3BattleSimulation(long key, int tile, Ck3TerrainType terrain, bool riverCrossing, EeBattleTheater theater, Ck3BattleSide atk, Ck3BattleSide def)
+        {
+            Key = key;
+            Tile = tile;
+            Terrain = terrain;
+            RiverCrossing = riverCrossing;
+            Theater = theater;
+            Attacker = atk;
+            Defender = def;
+            rngState = (uint)((key ^ (tile * 2654435761L) ^ (atk.InitialSoldiers * 97L) ^ (def.InitialSoldiers * 31L)) & 0xFFFFFFFFL);
+            if (rngState == 0u) rngState = 0x7F4A7C15u;
+            LastEventLog = theater switch
+            {
+                EeBattleTheater.Naval => $"两支舰队于外海遭遇（{atk.RealmName} vs {def.RealmName}），抢占上风阵位与射界",
+                EeBattleTheater.Littoral => $"陆海联合作战展开（{atk.RealmName} vs {def.RealmName}），舰炮岸轰与岸防炮火隔海对射",
+                _ => "两军于战区遭遇，进入机动接敌阶段，测算战场宽度与地形优势"
+            };
+            RecomputeTerrainAndWidth();
+            RollDailyAdvantage(rollDice: false);
+            EvaluateDayPreviewStats();
+        }
+
+        public static Ck3BattleSimulation CreateEeTheaterBattle(
+            EmpireWorld w, long key, int tile, Ck3TerrainType terrain, bool riverCrossing, EeBattleTheater theater,
+            Realm atkRealm, uint atkRgb, CorpsData atkCorps, FleetData atkFleet, string atkCmd, int atkMartial,
+            Realm defRealm, uint defRgb, CorpsData defCorps, FleetData defFleet, string defCmd, int defMartial)
+        {
+            var sideA = BuildEeSide(w, 0, theater, atkRealm, atkRgb, atkCorps, atkFleet, atkCmd, atkMartial);
+            var sideB = BuildEeSide(w, 1, theater, defRealm, defRgb, defCorps, defFleet, defCmd, defMartial);
+            return new Ck3BattleSimulation(key, tile, terrain, riverCrossing, theater, sideA, sideB);
+        }
+
+        static Ck3BattleSide BuildEeSide(
+            EmpireWorld w, int side, EeBattleTheater theater,
+            Realm realm, uint rgb, CorpsData corps, FleetData fleet, string commander, int martial)
+        {
+            string culture = realm != null ? (TechnologySystem.GetCultureOf(realm) ?? "") : "";
+            int era = EeUnitCatalog.CultureEpochTier(culture);
+            var refit = EeUnitCatalog.ComputeRefitBonus(culture);
+            bool isNaval = fleet != null && (theater == EeBattleTheater.Naval || corps == null);
+            List<EeForceRegimentEntry> roster = isNaval
+                ? EeCityMilitarySystem.BuildNavalFleetRoster(realm, Math.Max(3, fleet.warships), includeLandingMarines: theater == EeBattleTheater.Littoral)
+                : EeCityMilitarySystem.BuildLandForceRoster(w, realm, corps, Math.Max(80, corps != null ? (int)Math.Round(corps.strength) : 240));
+
+            int sumCount = 0;
+            for (int i = 0; i < roster.Count; i++) sumCount += Math.Max(1, roster[i].Count);
+
+            var s = new Ck3BattleSide
+            {
+                Side = side,
+                CorpsId = corps?.id ?? -1L,
+                FleetId = fleet?.id ?? -1L,
+                IsNavalForce = isNaval,
+                EpochTier = era,
+                InitialWarships = isNaval ? Math.Max(1, fleet.warships) : 0,
+                RealmId = realm?.Id ?? -1,
+                RealmName = realm?.Name ?? (side == 0 ? "攻方" : "守方"),
+                CultureFamily = realm != null ? Names.PeopleOf(realm) : "Huaxia",
+                TeamRgb = rgb,
+                CommanderName = string.IsNullOrEmpty(commander) ? (isNaval ? "水师提督" : "军团统帅") : commander,
+                CommanderMartial = Math.Clamp(martial + era / 2, 6, 32),
+                CommanderTrait = isNaval ? $"第{era}代舰队战法" : $"{EeUnitCatalog.EpochName(era)}操典",
+                CommanderTraitAdvantage = 3 + era / 3,
+                InitialSoldiers = Math.Max(30, sumCount),
+                Morale = isNaval ? Math.Clamp(fleet.org, 35f, 100f) : Math.Clamp(corps?.org ?? 100f, 35f, 100f)
+            };
+
+            for (int i = 0; i < roster.Count; i++)
+                s.Regiments.Add(Ck3RegimentStats.CreateFromEe(roster[i], refit));
+
+            int knightCount = Math.Max(2, Math.Min(6, 2 + sumCount / 420));
+            for (int k = 0; k < knightCount; k++)
+            {
+                s.Knights.Add(new Ck3Knight
+                {
+                    Name = isNaval ? $"{s.RealmName}旗舰舰长·{k + 1}" : $"{s.RealmName}先锋猛将·{k + 1}",
+                    Prowess = 10 + era + (k == 0 ? 4 : k % 3)
+                });
+            }
+            s.RecountSoldiers();
+            return s;
         }
 
         uint NextU32()
@@ -294,6 +415,8 @@ namespace EmpireCraft.Core
             Ck3TerrainType.Desert => "荒漠",
             Ck3TerrainType.Wetlands => "沼泽",
             Ck3TerrainType.Jungle => "丛林",
+            Ck3TerrainType.OpenSea => "外海洋面",
+            Ck3TerrainType.CoastLittoral => "海岸滩涂",
             _ => "平原"
         };
 
@@ -512,6 +635,41 @@ namespace EmpireCraft.Core
         // Infantry counters Cavalry; Archer counters Infantry; Cavalry counters Archer & Artillery.
         static void ComputeCountering(Ck3BattleSide target, Ck3BattleSide enemy)
         {
+            bool hasEe = false;
+            for (int i = 0; i < target.Regiments.Count; i++)
+                if (target.Regiments[i].EeSpec != null) { hasEe = true; break; }
+
+            if (hasEe)
+            {
+                float wEff = 0f;
+                int tMen = 0;
+                int eTotal = Math.Max(1, enemy.AliveSoldiers);
+                for (int i = 0; i < target.Regiments.Count; i++)
+                {
+                    var r = target.Regiments[i];
+                    if (r.Count <= 0 || r.EeSpec == null) { r.CounterEfficiency = 1f; continue; }
+                    float bonusVsEnemy = 0f;
+                    float threatFromEnemy = 0f;
+                    for (int j = 0; j < enemy.Regiments.Count; j++)
+                    {
+                        var er = enemy.Regiments[j];
+                        if (er.Count <= 0 || er.EeSpec == null) continue;
+                        float share = er.Count / (float)eTotal;
+                        float myMul = EeUnitCatalog.CounterMultiplier(r.EeSpec, er.EeSpec);
+                        float theirMul = EeUnitCatalog.CounterMultiplier(er.EeSpec, r.EeSpec);
+                        bonusVsEnemy += myMul * share;
+                        if (theirMul > 1.25f)
+                            threatFromEnemy += (theirMul - 1f) * (er.Count / (float)Math.Max(1, r.Count)) * 0.35f;
+                    }
+                    float eff = Math.Clamp(bonusVsEnemy - threatFromEnemy, 0.20f, 1.85f);
+                    r.CounterEfficiency = eff;
+                    wEff += eff * r.Count;
+                    tMen += r.Count;
+                }
+                target.AvgCounterEfficiency = tMen > 0 ? wEff / tMen : 1f;
+                return;
+            }
+
             int enemyInf = CountArm(enemy, RtsArmType.Infantry);
             int enemyArc = CountArm(enemy, RtsArmType.Archer);
             int enemyCav = CountArm(enemy, RtsArmType.Cavalry);

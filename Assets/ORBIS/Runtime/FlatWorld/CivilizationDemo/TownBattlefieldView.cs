@@ -14,12 +14,14 @@ namespace Orbis.Flat
     ///   - 3D Heraldic Regiment Standards, Flying Parabolic Arrows & Cannonballs, Smoke/Flash, HanRT Clash Sparks
     ///   - Clickable RTS Unit Selection + 3D Ground Selection Ring + Overhead HP/Morale/Reload Bars
     /// </summary>
-    internal sealed class TownBattlefieldView : IDisposable
+    internal sealed partial class TownBattlefieldView : IDisposable
     {
         sealed class RegimentVisual
         {
             public RtsUnit Unit;
+            public bool UsesVehicles;
             public HanTownVillager[] Soldiers;
+            public GameObject[] Vehicles;
             public TownBuildingShadows.Caster[] Shadows;
             public GameObject BannerGo;
             public MeshFilter BannerFilter;
@@ -49,6 +51,8 @@ namespace Orbis.Flat
         readonly GameObject selectionRing;
         readonly GameObject groundGo;
         readonly Mesh groundMesh;
+        GameObject oceanGo;
+        Mesh oceanMesh;
         readonly TownHanImpactView impacts;
 
         public readonly RtsFieldBattleSim Sim;
@@ -96,14 +100,16 @@ namespace Orbis.Flat
             uint dRgb = TownArmyMapLayer.RealmRgbOf(encounter.DefenderRealm);
             int aInit = encounter.Ck3Sim != null ? encounter.Ck3Sim.Attacker.InitialSoldiers : encounter.AttackerTotal;
             int dInit = encounter.Ck3Sim != null ? encounter.Ck3Sim.Defender.InitialSoldiers : encounter.DefenderTotal;
-            Sim = new RtsFieldBattleSim(
-                encounter.AttackerRealm.Name, aFam, aRgb, aInit, encounter.AttackerCorps?.id ?? -1, encounter.AttackerRealm.Id,
-                encounter.DefenderRealm.Name, dFam, dRgb, dInit, encounter.DefenderCorps?.id ?? -1, encounter.DefenderRealm.Id);
+            Sim = RtsFieldBattleSim.CreateEeBattle(
+                EmpireWorld.Current, encounter.Theater,
+                encounter.AttackerRealm, aRgb, encounter.AttackerCorps, encounter.AttackerFleet, aInit,
+                encounter.DefenderRealm, dRgb, encounter.DefenderCorps, encounter.DefenderFleet, dInit);
             encounter.Ck3Sim?.ApplyCk3StateToRtsSim(Sim);
             SelectedUnitId = -1; // Nothing selected until clicked (hover shows compact HP tooltip!)
 
             for (int i = 0; i < Sim.Units.Count; i++)
                 CreateRegimentVisual(Sim.Units[i]);
+            BuildOceanArenaIfNeeded();
 
             // Total War battlefield ground dressing spanning both deployed battle lines
             float minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
@@ -113,7 +119,7 @@ namespace Orbis.Flat
                 minX = Mathf.Min(minX, u.X); maxX = Mathf.Max(maxX, u.X);
                 minZ = Mathf.Min(minZ, u.Z); maxZ = Mathf.Max(maxZ, u.Z);
             }
-            if (minX <= maxX)
+            if (minX <= maxX && Sim.Theater != EeBattleTheater.Naval)
             {
                 groundMesh = TownArchitecture.BattlefieldDressing((int)(encounter.Key & 0x7fffffff),
                     minX - 14f, maxX + 14f, minZ - 12f, maxZ + 12f);
@@ -129,6 +135,11 @@ namespace Orbis.Flat
 
         void CreateRegimentVisual(RtsUnit u)
         {
+            if (EeBattlefieldModels.UsesVehicleOrShipMesh(u.EeSpec))
+            {
+                CreateVehicleOrShipVisual(u);
+                return;
+            }
             int count = Mathf.Clamp(RtsFormationSpec.ForRegiment(u.SoldiersMax, u.Arm).ModelCount, 2, 15);
             var soldiers = new HanTownVillager[count];
             var sh = new TownBuildingShadows.Caster[count];
@@ -158,7 +169,7 @@ namespace Orbis.Flat
             br.receiveShadows = false;
 
             GameObject flashGo = null, muzzleSmokeGo = null;
-            if (u.Arm == RtsArmType.Artillery)
+            if (u.Arm == RtsArmType.Artillery || (u.EeSpec != null && u.EeSpec.Trajectory is EeWeaponTrajectory.BulletVolley or EeWeaponTrajectory.Cannonball or EeWeaponTrajectory.ArtilleryShell or EeWeaponTrajectory.GuidedMissile))
             {
                 flashGo = new GameObject($"{u.Name}_炮口焰") { layer = root.gameObject.layer };
                 flashGo.transform.SetParent(root, false);
@@ -202,8 +213,10 @@ namespace Orbis.Flat
 
         public void TickAndDraw(float dt, bool running, FlatScrollNavigator nav, Camera camera, TownBuildingShadows shadows, TownDemoHud hud)
         {
+            HandleRtsPointerOrders(camera, nav);
             if (running && !Paused) Sim.Tick(Mathf.Min(0.08f, dt));
             impacts.Tick(camera, running && !Paused ? dt : 0f);
+            if (oceanGo) TownDemoView.Place(oceanGo.transform, nav, center, scale);
             if (groundGo) TownDemoView.Place(groundGo.transform, nav, center, scale);
 
             // 1. Place & animate every Total War regiment formation on the live 3D planet terrain!
@@ -212,6 +225,11 @@ namespace Orbis.Flat
                 var u = Sim.Units[i];
                 if (!regiments.TryGetValue(u.UnitId, out var rv)) continue;
                 rv.NextImpactAt = Mathf.Max(0f, rv.NextImpactAt - dt);
+                if (rv.UsesVehicles)
+                {
+                    DrawVehicleOrShipRegiment(u, rv, nav);
+                    continue;
+                }
 
                 if (!u.IsAlive)
                 {
@@ -377,7 +395,9 @@ namespace Orbis.Flat
                     }
                 }
 
-                // Spark real HanRT clash impacts during Melee, Disrupted clashes, Pursuit, or fresh Cavalry/Artillery Shock!
+                // Firearm / Musket / Rifle / ATGM Muzzle Flash & Gunsmoke for humanoid regiments!
+                if (u.Arm != RtsArmType.Artillery && rv.FlashGo)
+                    UpdateRegimentMuzzleVfx(u, rv);
                 bool sparkNow = u.Action is RtsUnitAction.Melee or RtsUnitAction.Disrupted or RtsUnitAction.Pursuing || u.RecentShockAge < 0.28f;
                 if (sparkNow && rv.NextImpactAt <= 0f && camera && rv.Soldiers[0].gameObject.activeInHierarchy)
                 {
@@ -402,8 +422,11 @@ namespace Orbis.Flat
                 var hSpec = RtsFormationSpec.ForRegiment(hu.SoldiersAlive, hu.Arm);
                 Vector3 top = hrv.BannerGo.transform.TransformPoint(new Vector3(0f, 3.05f, 0f));
                 Vector3 scr = camera.WorldToScreenPoint(top);
-                if (scr.z > 0f && camera.pixelRect.Contains(scr))
+                if (scr.z > 0f && (camera.pixelRect.Contains(scr) || ForcedHoverUnitId == HoveredUnitId))
                 {
+                    var pr = camera.pixelRect;
+                    scr.x = Mathf.Clamp(scr.x, pr.xMin + 24f, pr.xMax - 24f);
+                    scr.y = Mathf.Clamp(scr.y, pr.yMin + 24f, pr.yMax - 24f);
                     string stateTag = hu.Action == RtsUnitAction.Routing
                         ? $"溃逃中! 逃兵{hu.DesertersLost}"
                         : hu.IsDisrupted
@@ -428,8 +451,8 @@ namespace Orbis.Flat
             else
                 selectionRing.SetActive(false);
 
-            // 3. Render Flying 3D Arrow Volleys & Cannonballs + Impact Smoke Clouds + Shock/Deserter Dust!
-            DrawProjectiles(nav);
+            // 3. Render Flying 3D Projectiles (Arrows, Bullets, Shells, Torpedoes, Missiles, Lasers) + Smoke/Water Plumes!
+            DrawEeProjectilesAndDust(nav);
         }
 
         void DrawDeserters(bool running, FlatScrollNavigator nav, TownBuildingShadows shadows)
@@ -647,8 +670,10 @@ namespace Orbis.Flat
             {
                 var rv = pair.Value;
                 if (!rv.Unit.IsAlive || !rv.BannerGo.activeInHierarchy) continue;
-                Vector3 centerWorld = rv.Soldiers.Length > 0 && rv.Soldiers[0] && rv.Soldiers[0].gameObject.activeInHierarchy
-                    ? rv.Soldiers[0].transform.position : rv.BannerGo.transform.position;
+                Vector3 centerWorld = rv.UsesVehicles && rv.Vehicles != null && rv.Vehicles.Length > 0 && rv.Vehicles[0] && rv.Vehicles[0].activeInHierarchy
+                    ? rv.Vehicles[0].transform.position
+                    : (rv.Soldiers != null && rv.Soldiers.Length > 0 && rv.Soldiers[0] && rv.Soldiers[0].gameObject.activeInHierarchy
+                        ? rv.Soldiers[0].transform.position : rv.BannerGo.transform.position);
                 Vector3 scr = camera.WorldToScreenPoint(centerWorld);
                 if (scr.z <= 0f) continue;
                 float d = Vector2.Distance(screen, new Vector2(scr.x, scr.y));
@@ -890,6 +915,7 @@ namespace Orbis.Flat
             if (smokeMesh) UnityEngine.Object.Destroy(smokeMesh);
             if (dustMesh) UnityEngine.Object.Destroy(dustMesh);
             if (groundMesh) UnityEngine.Object.Destroy(groundMesh);
+            if (oceanMesh) UnityEngine.Object.Destroy(oceanMesh);
             if (smokeMat && smokeMat != glintMat) UnityEngine.Object.Destroy(smokeMat);
             if (flashMesh) UnityEngine.Object.Destroy(flashMesh);
             if (ringMesh) UnityEngine.Object.Destroy(ringMesh);
