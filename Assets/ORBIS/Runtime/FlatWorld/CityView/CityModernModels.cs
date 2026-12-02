@@ -134,9 +134,43 @@ namespace Orbis.Flat
 
         static readonly Color32 Glass = C(0x51677a), GlassBright = C(0x8fb4cf), Concrete = C(0xc9c6bd), RoofGrey = C(0x8b8c8f), RoofFlat = C(0xa6a39b),
             Tile = C(0x9a4f3a), Slate = C(0x5f6670), Door = C(0x5a3d2b), Stone = C(0xb9b2a4), Steel = C(0x8d98a3);
-        static readonly Color32[] Brick = { C(0xa5573f), C(0xb86a4b), C(0x96624d), C(0xc7a27a), C(0xd9cdb6) };
-        static readonly Color32[] Plaster = { C(0xe2dccb), C(0xd8c9a8), C(0xcfd3cf), C(0xe6d3bd), C(0xc8bfb0), C(0xdbe0e3) };
         static readonly Color32[] Curtain = { C(0x6f93b0), C(0x5c7f94), C(0x7fa3a0), C(0x8e9bb3), C(0x4f6f8a) };
+
+        // The modern town keeps something of its culture: materials, roofs and the crowns of its towers.
+        public enum ModernStyle { West, East, South, Earth }
+
+        sealed class Look
+        {
+            public Color32[] Brick, Plaster; public Color32 RoofA, RoofB, Accent; public bool FlatRoofs; public float Eave;
+        }
+
+        static readonly Look[] Looks =
+        {
+            // West: red and brown brick, slate and clay tile, mansards and spires
+            new Look { Brick = new[] { C(0xa5573f), C(0xb86a4b), C(0x96624d), C(0xc7a27a), C(0xd9cdb6) }, Plaster = new[] { C(0xe2dccb), C(0xd8c9a8), C(0xcfd3cf), C(0xe6d3bd), C(0xc8bfb0), C(0xdbe0e3) },
+                RoofA = C(0x9a4f3a), RoofB = C(0x5f6670), Accent = C(0x2f5d50), Eave = .3f },
+            // East: grey brick and white plaster under dark tile with deep eaves, red signboards, tiered tower tops
+            new Look { Brick = new[] { C(0x8f9391), C(0x7d8482), C(0xa3a7a2), C(0xb4b0a6), C(0xc9c5b8) }, Plaster = new[] { C(0xe9e6dd), C(0xdcd9cf), C(0xd4d8d6), C(0xe3ddd0), C(0xcfd2cc), C(0xe6e2d6) },
+                RoofA = C(0x40454a), RoofB = C(0x565b5e), Accent = C(0xa33a2c), Eave = .9f },
+            // South: sand stone and lime wash, flat roofs with parapets, turquoise domes
+            new Look { Brick = new[] { C(0xd9c39a), C(0xcdb489), C(0xe6d7b5), C(0xc9a878), C(0xe9dcc0) }, Plaster = new[] { C(0xf0e9d8), C(0xe9dcc0), C(0xf4f0e6), C(0xe2d2b0), C(0xead9b8), C(0xf2ead2) },
+                RoofA = C(0xd8c8a4), RoofB = C(0xc9b78f), Accent = C(0x3f8f8f), FlatRoofs = true, Eave = .2f },
+            // Earth: ochre and terracotta render, low roofs, painted bands
+            new Look { Brick = new[] { C(0xb9793f), C(0xc98f55), C(0xa9683a), C(0xd6a56b), C(0xdcb98a) }, Plaster = new[] { C(0xe0c39a), C(0xd7b07c), C(0xe8d4ae), C(0xcfa06a), C(0xe3c9a0), C(0xd9b88a) },
+                RoofA = C(0x8a5a3a), RoofB = C(0x9c7a4e), Accent = C(0xb8452f), FlatRoofs = true, Eave = .4f },
+        };
+
+        static readonly HashSet<string> East = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase) { "Huaxia", "Japan", "Manzhou", "Xizang", "Shanhai", "China", "Aosong" };
+        static readonly HashSet<string> South = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase) { "India", "Arab", "Kosher", "Persepolis", "Egypt" };
+        static readonly HashSet<string> Earth = new HashSet<string>(System.StringComparer.OrdinalIgnoreCase) { "Youmu", "WinterCamp", "Swahili", "Bantu", "Zulu", "Ojibwe", "Aztec" };
+
+        public static ModernStyle StyleOf(string family)
+        {
+            if (string.IsNullOrWhiteSpace(family)) return ModernStyle.West;
+            family = family.Trim();
+            if (family.StartsWith("Culture_", System.StringComparison.OrdinalIgnoreCase)) family = family.Substring(8);
+            return East.Contains(family) ? ModernStyle.East : South.Contains(family) ? ModernStyle.South : Earth.Contains(family) ? ModernStyle.Earth : ModernStyle.West;
+        }
 
         static readonly Dictionary<long, Mesh> cache = new Dictionary<long, Mesh>();
 
@@ -155,54 +189,95 @@ namespace Orbis.Flat
         };
 
         // A mesh for exactly this size; sizes come from the layout already rounded to a few values.
-        public static Mesh Get(CityBuildingKind kind, float width, float depth, int storeys, int variant)
+        public static Mesh Get(CityBuildingKind kind, float width, float depth, int storeys, int variant, string family = null)
         {
+            var style = StyleOf(family);
             int w = Mathf.RoundToInt(width * 2), d = Mathf.RoundToInt(depth * 2);
-            long key = ((long)kind << 56) | ((long)(w & 0xfff) << 40) | ((long)(d & 0xfff) << 24) | ((long)(storeys & 0xff) << 8) | (uint)(variant & 0xff);
+            long key = ((long)kind << 58) | ((long)style << 56) | ((long)(w & 0xfff) << 40) | ((long)(d & 0xfff) << 24) | ((long)(storeys & 0xff) << 8) | (uint)(variant & 0xff);
             if (cache.TryGetValue(key, out var mesh) && mesh) return mesh;
-            var b = new Builder();
+            var b = new Builder(); var look = Looks[(int)style];
             width = w / 2f; depth = d / 2f;
             switch (kind)
             {
-                case CityBuildingKind.Rowhouse: Rowhouse(b, width, depth, storeys, variant); break;
-                case CityBuildingKind.Midrise: Midrise(b, width, depth, storeys, variant); break;
-                case CityBuildingKind.Slab: if (width > depth * 1.6f) Slab(b, width, depth, storeys, variant); else PointBlock(b, width, depth, storeys, variant); break;
-                case CityBuildingKind.Highrise: Tower(b, width, storeys, variant); break;
-                case CityBuildingKind.Factory: Factory(b, width, depth, storeys, variant); break;
-                case CityBuildingKind.Warehouse: Warehouse(b, width, depth, variant); break;
-                default: Villa(b, width, depth, variant); break;
+                case CityBuildingKind.Rowhouse: Rowhouse(b, look, style, width, depth, storeys, variant); break;
+                case CityBuildingKind.Midrise: Midrise(b, look, style, width, depth, storeys, variant); break;
+                case CityBuildingKind.Slab: if (width > depth * 1.6f) Slab(b, look, width, depth, storeys, variant); else PointBlock(b, look, width, depth, storeys, variant); break;
+                case CityBuildingKind.Highrise: Tower(b, look, style, width, storeys, variant); break;
+                case CityBuildingKind.Factory: Factory(b, look, width, depth, storeys, variant); break;
+                case CityBuildingKind.Warehouse: Warehouse(b, look, width, depth, variant); break;
+                default: Villa(b, look, style, width, depth, variant); break;
             }
-            return cache[key] = b.Build($"City {kind} {width}x{depth} {storeys}f v{variant}");
+            return cache[key] = b.Build($"City {style} {kind} {width}x{depth} {storeys}f v{variant}");
         }
 
-        // Terraced house: brick, three floors, a pitched roof with the ridge along the street, a chimney.
-        static void Rowhouse(Builder b, float w, float d, int storeys, int v)
+        // A flat roof with a parapet, or a pitched one, as the culture builds.
+        static void Roof(Builder b, Look look, float w, float d, float y, float rise, bool alongX, int v, Color32 wall)
         {
-            Color32 wall = Brick[v % Brick.Length]; float h = storeys * RowhouseStorey;
+            if (look.FlatRoofs) { b.Box(0, y, 0, w + .3f, .8f, d + .3f, Dim(wall, .93f), look.RoofA); return; }
+            b.Gable(0, y, 0, w, d, rise, alongX, v % 2 == 0 ? look.RoofA : look.RoofB, wall, look.Eave);
+        }
+
+        // A dome on a drum (octagonal), for the South's skylines.
+        static void Dome(Builder b, float y, float radius, Color32 drum, Color32 dome)
+        {
+            b.Prism(0, y, 0, radius, radius * .5f, 8, drum, dome);
+            b.Prism(0, y + radius * .5f, 0, radius * .92f, radius * .35f, 8, dome, dome);
+            b.Cone(0, y + radius * .85f, 0, radius * .78f, radius * .75f, 8, dome);
+        }
+
+        // Terraced house. West: brick under a pitched roof with a chimney. East: a shophouse with an open
+        // shopfront and a signboard under deep eaves. South and Earth: flat-roofed, a tall arched door.
+        static void Rowhouse(Builder b, Look look, ModernStyle style, float w, float d, int storeys, int v)
+        {
+            Color32 wall = style == ModernStyle.West ? look.Brick[v % look.Brick.Length] : v % 2 == 0 ? look.Plaster[v % look.Plaster.Length] : look.Brick[v % look.Brick.Length];
+            float h = storeys * RowhouseStorey;
             b.Box(0, 0, 0, w, h, d, wall, RoofGrey);
-            b.Gable(0, h, 0, w, d, 3f, true, v % 2 == 0 ? Tile : Slate, wall, .25f);
-            b.Windows(w, d, 0, storeys, RowhouseStorey, 2.6f, Glass, .6f);
-            b.Panel(-w * .28f, 0, -d / 2, 1.1f, 2.3f, true, Door);
-            b.Box(w * .3f, h + .8f, d * .12f, .8f, 3f, .8f, Dim(wall, .85f), Dim(wall, .7f));
+            Roof(b, look, w, d, h, style == ModernStyle.East ? 2.4f : 3f, true, v, wall);
+            if (style == ModernStyle.East)
+            {
+                b.Panel(0, .2f, -d / 2, w - 1.2f, RowhouseStorey - .9f, true, Dim(Door, .8f));            // open shopfront
+                b.Panel(0, RowhouseStorey - .6f, -d / 2 - .1f, w - .8f, .7f, true, look.Accent);            // signboard
+                b.Windows(w, d, RowhouseStorey, storeys - 1, RowhouseStorey, 2.6f, Glass, .6f);
+                b.Panel(0, .9f, d / 2, w * .5f, 1.4f, false, Glass);
+            }
+            else
+            {
+                b.Windows(w, d, 0, storeys, RowhouseStorey, 2.6f, Glass, .6f);
+                b.Panel(-w * .28f, 0, -d / 2, 1.1f, look.FlatRoofs ? 2.9f : 2.3f, true, Door);
+            }
+            if (style == ModernStyle.West) b.Box(w * .3f, h + .8f, d * .12f, .8f, 3f, .8f, Dim(wall, .85f), Dim(wall, .7f));
+            if (style == ModernStyle.Earth) b.Panel(0, h - .9f, -d / 2, w, .5f, true, look.Accent);                // painted band
         }
 
-        // Walk-up block of four to nine floors: plaster or brick, shop floor below, flat roof with a stair head.
-        static void Midrise(Builder b, float w, float d, int storeys, int v)
+        // Walk-up block of four to nine floors over shops, with balconies and awnings. West: a slate mansard
+        // on top. East: signboards along the shop floor. South: a dome on some. Earth: painted bands.
+        static void Midrise(Builder b, Look look, ModernStyle style, float w, float d, int storeys, int v)
         {
-            Color32 wall = v % 3 == 0 ? Brick[(v / 3) % Brick.Length] : Plaster[v % Plaster.Length]; float h = storeys * MidriseStorey;
+            Color32 wall = v % 3 == 0 ? look.Brick[(v / 3) % look.Brick.Length] : look.Plaster[v % look.Plaster.Length]; float h = storeys * MidriseStorey;
+            bool mansard = style == ModernStyle.West && v % 2 == 0 && storeys >= 5;
+            float body = mansard ? h - MidriseStorey : h;
             b.Box(0, 0, 0, w, MidriseStorey, d, Dim(wall, .82f), RoofFlat);
-            b.Box(0, MidriseStorey, 0, w, h - MidriseStorey, d, wall, RoofFlat);
-            b.Box(0, h, 0, w + .3f, .9f, d + .3f, Dim(wall, .9f), RoofFlat);                 // parapet
-            b.Box(w * .22f, h + .9f, 0, 4f, 2.6f, 3.5f, Dim(wall, .8f), RoofGrey);             // stair head
+            b.Box(0, MidriseStorey, 0, w, body - MidriseStorey, d, wall, RoofFlat);
+            if (mansard) b.Box(0, body, 0, w - 1.2f, MidriseStorey, d - 1.2f, look.RoofB, Dim(look.RoofB, .9f));
+            else b.Box(0, h, 0, w + .3f, .9f, d + .3f, Dim(wall, .9f), RoofFlat);                          // parapet
+            b.Box(w * .22f, h + (mansard ? 0 : .9f), 0, 4f, 2.6f, 3.5f, Dim(wall, .8f), RoofGrey);          // stair head
             b.Windows(w, d, 0, storeys, MidriseStorey, 3.2f, Glass);
+            int bays = Mathf.Max(1, Mathf.FloorToInt((w - 2.4f) / 3.2f)); float start = -(bays - 1) * 3.2f / 2;
+            for (int s = 1; s < storeys - (mansard ? 1 : 0); s++)
+                for (int i = v % 2; i < bays; i += 2)
+                    b.Panel(start + i * 3.2f, s * MidriseStorey + .1f, -d / 2 - .5f, 2.6f, .9f, true, Dim(wall, .74f));   // balconies on alternate bays
+            Color32 awning = style == ModernStyle.East ? look.Accent : v % 2 == 0 ? look.Accent : C(0x8a6d3b);
+            b.Panel(0, MidriseStorey - .75f, -d / 2 - .7f, w - 1f, .55f, true, awning);                    // awning or signboards over the shops
             int doors = Mathf.Max(1, Mathf.RoundToInt(w / 16));
             for (int i = 0; i < doors; i++) b.Panel(-w / 2 + (i + .5f) * w / doors, 0, -d / 2, 1.6f, 2.4f, true, Door);
+            if (style == ModernStyle.South && v % 4 == 0) Dome(b, h + .9f, Mathf.Min(w, d) * .22f, Dim(wall, .95f), look.Accent);
+            if (style == ModernStyle.Earth) { b.Panel(0, h - 1.2f, -d / 2, w, .6f, true, look.Accent); b.Panel(0, h - 1.2f, d / 2, w, .6f, false, look.Accent); }
         }
 
         // Slab apartment block: long, a dozen floors or more, balcony bands on the sunny side, stair cores, tanks on the roof.
-        static void Slab(Builder b, float w, float d, int storeys, int v)
+        static void Slab(Builder b, Look look, float w, float d, int storeys, int v)
         {
-            Color32 wall = Plaster[v % Plaster.Length]; float h = storeys * SlabStorey;
+            Color32 wall = look.Plaster[v % look.Plaster.Length]; float h = storeys * SlabStorey;
             b.Box(0, 0, 0, w, h, d, wall, RoofFlat);
             Color32 band = Dim(wall, .78f);
             for (int s = 0; s < storeys; s++)
@@ -221,12 +296,15 @@ namespace Orbis.Flat
             }
             b.Box(-w * .25f, h, 0, 3f, 1.8f, 3f, Concrete, RoofGrey);
             b.Box(w * .25f, h, 0, 3f, 1.8f, 3f, Concrete, RoofGrey);
+            b.Box(0, h, 0, w + .3f, .7f, d + .3f, Dim(wall, .9f), RoofFlat);                                // parapet
+            b.Panel(0, h - 1.1f, -d / 2 - .3f, w * .3f, .7f, true, look.Accent);                            // the estate's name band
+            for (int i = 0; i < cores; i++) b.Box(-w / 2 + (i + .5f) * w / cores, 0, -d / 2 - 1.4f, 3.2f, .25f, 2.2f, Concrete, Concrete);   // entrance canopies' footing
         }
 
         // Point block: a squarer apartment tower with windows all round.
-        static void PointBlock(Builder b, float w, float d, int storeys, int v)
+        static void PointBlock(Builder b, Look look, float w, float d, int storeys, int v)
         {
-            Color32 wall = Plaster[(v + 2) % Plaster.Length]; float h = storeys * SlabStorey;
+            Color32 wall = look.Plaster[(v + 2) % look.Plaster.Length]; float h = storeys * SlabStorey;
             b.Box(0, 0, 0, w, h, d, wall, RoofFlat);
             for (int s = 0; s < storeys; s++)
             {
@@ -235,10 +313,12 @@ namespace Orbis.Flat
                 b.SidePanel(-w / 2, y, 0, d - 2.4f, 1.5f, true, Glass); b.SidePanel(w / 2, y, 0, d - 2.4f, 1.5f, false, Glass);
             }
             b.Box(0, h, 0, w * .45f, 2.5f, d * .45f, Concrete, RoofGrey);
+            foreach (int sx in new[] { -1, 1 }) b.Box(sx * w / 2, 0, 0, .9f, h, d * .3f, Dim(wall, .86f), RoofGrey);   // side ribs
+            b.Panel(0, h - 1.4f, -d / 2, w * .6f, .8f, true, look.Accent);
         }
 
         // Office tower: a podium, a glass shaft with floor bands, and a crown that differs by variant.
-        static void Tower(Builder b, float side, int storeys, int v)
+        static void Tower(Builder b, Look look, ModernStyle style, float side, int storeys, int v)
         {
             Color32 glass = Curtain[v % Curtain.Length], spandrel = Dim(glass, .72f), frame = v % 2 == 0 ? Concrete : Steel;
             float podium = 4 * TowerStorey, shaft = side * .78f, h = storeys * TowerStorey;
@@ -256,16 +336,30 @@ namespace Orbis.Flat
             foreach (int sx in new[] { -1, 1 })
                 foreach (int sz in new[] { -1, 1 })
                     b.Box(sx * shaft / 2, podium, sz * shaft / 2, 1.2f, setbackAt - podium, 1.2f, frame, frame);   // corner piers
-            float top = h;
-            if (kind == 0) { b.Box(0, h, 0, shaft * .5f, 5f, shaft * .5f, frame, RoofGrey); top = h + 5; }
+            float top = h, crown = kind == 1 ? shaft * .7f : shaft;
+            b.Box(0, podium, -side / 2 - 1.5f, side * .5f, .4f, 3f, frame, frame);                                    // entrance canopy
+            if (style == ModernStyle.East)
+            {
+                // a tiered pavilion top: two shrinking storeys under dark hipped caps
+                for (int tier = 0; tier < 2; tier++)
+                {
+                    float sz = crown * (.82f - tier * .26f);
+                    b.Box(0, top, 0, sz, 3.4f, sz, tier == 0 ? spandrel : look.Accent, look.RoofA); top += 3.4f;
+                    b.Box(0, top, 0, sz + 2.4f, .5f, sz + 2.4f, look.RoofA, look.RoofA); top += .5f;
+                }
+                b.Cone(0, top, 0, crown * .2f, 4f, 4, look.RoofA); top += 4;
+            }
+            else if (style == ModernStyle.South) { Dome(b, top, crown * .36f, frame, look.Accent); top += crown * .58f; }
+            else if (style == ModernStyle.Earth) { b.Box(0, top, 0, crown + .6f, 1.6f, crown + .6f, look.Accent, RoofFlat); top += 1.6f; }
+            else if (kind == 0) { b.Box(0, h, 0, shaft * .5f, 5f, shaft * .5f, frame, RoofGrey); top = h + 5; }
             else if (kind == 2) { b.Box(0, h, 0, shaft * .8f, 3f, shaft * .8f, spandrel, RoofFlat); b.Box(0, h + 3, 0, shaft * .55f, 3f, shaft * .55f, glass, RoofFlat); top = h + 6; }
             if (storeys >= 40) b.Prism(0, top, 0, .5f, storeys * .5f, 4, Steel, Steel);                              // mast
         }
 
         // Factory: brick shed under a saw-tooth roof with north lights, a loading door and a tall chimney.
-        static void Factory(Builder b, float w, float d, int storeys, int v)
+        static void Factory(Builder b, Look look, float w, float d, int storeys, int v)
         {
-            Color32 wall = Brick[v % 3]; float h = 6 + storeys * 2;
+            Color32 wall = look.Brick[v % 3]; float h = 6 + storeys * 2;
             b.Box(0, 0, 0, w, h, d, wall, RoofGrey);
             int teeth = Mathf.Max(2, Mathf.RoundToInt(w / 9)); float tw = w / teeth;
             for (int i = 0; i < teeth; i++)
@@ -278,31 +372,37 @@ namespace Orbis.Flat
             }
             b.Windows(w, d, 1.2f, 1, h - 1.5f, 5f, Glass, 2f);
             b.Panel(-w * .3f, 0, -d / 2, 4.5f, 4.5f, true, Door);
-            b.Prism(w / 2 - 3f, 0, d / 2 - 3f, 1.5f, h + 16 + (v % 3) * 4, 8, Brick[(v + 1) % 3], Dim(Brick[0], .5f));
+            b.Prism(w / 2 - 3f, 0, d / 2 - 3f, 1.5f, h + 16 + (v % 3) * 4, 8, look.Brick[(v + 1) % 3], Dim(look.Brick[0], .5f));
+            b.Box(-w / 2 + 4f, h, -d / 2 + 4f, 4f, 3.5f, 4f, Steel, RoofGrey);                               // water tank
         }
 
         // Warehouse or goods shed: long, low, corrugated roof, big doors.
-        static void Warehouse(Builder b, float w, float d, int v)
+        static void Warehouse(Builder b, Look look, float w, float d, int v)
         {
-            Color32 wall = v % 2 == 0 ? Concrete : Brick[3];
+            Color32 wall = v % 2 == 0 ? Concrete : look.Brick[3];
             b.Box(0, 0, 0, w, 5.5f, d, wall, RoofGrey);
             b.Gable(0, 5.5f, 0, w, d, 2.5f, true, v % 2 == 0 ? Steel : RoofGrey, wall, .4f);
             int doors = Mathf.Max(1, Mathf.RoundToInt(w / 12));
             for (int i = 0; i < doors; i++) b.Panel(-w / 2 + (i + .5f) * w / doors, 0, -d / 2, 4f, 4f, true, Door);
         }
 
-        // Detached suburban house: two floors, a pitched roof, a garage wing, a hedge line at the front.
-        static void Villa(Builder b, float w, float d, int v)
+        // Detached suburban house with a garage wing. West: pitched tile or slate. East: white walls, dark
+        // tile with deep eaves, a courtyard wall at the front. South: a flat-roofed cube with a wind tower.
+        static void Villa(Builder b, Look look, ModernStyle style, float w, float d, int v)
         {
-            Color32 wall = Plaster[v % Plaster.Length], roof = v % 2 == 0 ? Tile : Slate;
+            Color32 wall = look.Plaster[v % look.Plaster.Length], roof = v % 2 == 0 ? look.RoofA : look.RoofB;
             float mw = w * .68f;
             b.Box(-w * .14f, 0, 0, mw, 5.8f, d, wall, roof);
-            b.Gable(-w * .14f, 5.8f, 0, mw, d, 2.6f, v % 3 != 0, roof, wall, .5f);
+            if (look.FlatRoofs) b.Box(-w * .14f, 5.8f, 0, mw + .3f, .7f, d + .3f, Dim(wall, .93f), roof);
+            else b.Gable(-w * .14f, 5.8f, 0, mw, d, style == ModernStyle.East ? 2.1f : 2.6f, v % 3 != 0, roof, wall, look.Eave + .2f);
             b.Box(w * .34f, 0, d * .12f, w * .3f, 2.9f, d * .7f, Dim(wall, .92f), roof);
             b.Panel(w * .34f, 0, d * .12f - d * .35f, w * .22f, 2.2f, true, Door);
             b.Panel(-w * .3f, 0, -d / 2, 1.1f, 2.2f, true, Door);
             b.Panel(-w * .02f, 1f, -d / 2, 1.8f, 1.4f, true, Glass); b.Panel(-w * .3f, 3.6f, -d / 2, 1.5f, 1.3f, true, Glass); b.Panel(-w * .02f, 3.6f, -d / 2, 1.5f, 1.3f, true, Glass);
             b.Panel(-w * .14f, 1f, d / 2, mw * .6f, 1.4f, false, Glass);
+            if (style == ModernStyle.East) b.Box(0, 0, -d / 2 - 2.2f, w, 1.9f, .35f, look.Plaster[0], look.RoofA);   // courtyard wall
+            if (style == ModernStyle.South) b.Box(-w * .36f, 6.5f, d * .25f, 1.6f, 3.2f, 1.6f, wall, look.RoofA);     // wind tower
+            if (style == ModernStyle.West) b.Box(-w * .4f, 6.2f, 0, .7f, 3f, .7f, look.Brick[0], Dim(look.Brick[0], .7f));
         }
 
         static Mesh station;
@@ -312,7 +412,7 @@ namespace Orbis.Flat
         public static Mesh Station()
         {
             if (station) return station;
-            var b = new Builder(); Color32 wall = Brick[4], roof = Slate;
+            var b = new Builder(); Color32 wall = Looks[0].Brick[4], roof = Slate;
             b.Box(0, 0, 0, StationWidth, 9, StationDepth * .6f, wall, RoofGrey);
             const int ribs = 6; float half = StationDepth * .3f;
             for (int i = 0; i < ribs; i++)
