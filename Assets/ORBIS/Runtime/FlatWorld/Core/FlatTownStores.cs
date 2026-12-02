@@ -7,7 +7,7 @@ namespace Orbis.Flat
 {
     // Optional, checksum-protected payload in the existing world file. The old terrain
     // baseline is encoded independently, including for procedural and edited Earth maps.
-    internal static class FlatTownStores
+    internal static partial class FlatTownStores
     {
         internal const int MaxBytes = 128 * 1024 * 1024;
         const int MaxWorkBytes = 65536;
@@ -20,20 +20,23 @@ namespace Orbis.Flat
             if (state != null)
                 for (int i = 0; i < w.Count; i++)
                     if (state.StandingWood[i] < state.MaxWood[i]) affected++;
-            bool inventory = state != null && (affected != 0 || state.LastSettledCoreMonth >= 0
+            bool gathering = state != null && (state.GatheringShifts.Count > 0 || state.FishingFleets.Count > 0 ||
+                state.GatheringTrips.Count > 0 || state.GatheringFarms.Count > 0 || state.LastGatherDay>=0 ||
+                HasNewStock(state.Camp) || state.Realms.Values.Any(HasNewStock) || state.Cities.Values.Any(HasNewStock));
+            bool inventory = state != null && (gathering || affected != 0 || state.LastSettledCoreMonth >= 0
                 || HasStock(state.Camp) || state.Realms.Values.Any(HasStock) || state.Cities.Values.Any(HasStock));
             bool trees = FlatPhysicalTrees.HasChanges(w);
             if (!inventory && !trees && w.TownWork.Count == 0 && w.HabitatSurveyDay.Count == 0) return null;
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream);
-            writer.Write(inventory);
+            writer.Write((byte)(gathering ? 2 : inventory ? 1 : 0));
             if (inventory)
             {
                 writer.Write(state.LastSettledCoreMonth);
                 writer.Write(state.NextSpawnedActorId);
-                WriteStock(writer, state.Camp);
-                WriteStocks(writer, state.Realms);
-                WriteStocks(writer, state.Cities);
+                WriteStock(writer, state.Camp, gathering);
+                WriteStocks(writer, state.Realms, gathering);
+                WriteStocks(writer, state.Cities, gathering);
                 writer.Write(affected);
                 for (int i = 0; i < w.Count; i++)
                 {
@@ -41,6 +44,7 @@ namespace Orbis.Flat
                     writer.Write(i); writer.Write(state.MaxWood[i]); writer.Write(state.StandingWood[i]); writer.Write(state.BaseCanopy[i]);
                 }
             }
+            if (gathering) WriteGathering(writer,state);
             writer.Write(trees);
             if (trees) FlatPhysicalTrees.Write(writer, w);
             writer.Write(w.TownWork.Count);
@@ -60,22 +64,25 @@ namespace Orbis.Flat
             return stream.ToArray();
         }
 
-        static bool HasStock(HarvestStockpile s) => s.Wood != 0 || s.Meat != 0 || s.Pelts != 0 || s.Grain != 0
+        static bool HasNewStock(HarvestStockpile s) => s.Fish!=0 || s.Stone!=0 || s.Gold!=0 || s.Iron!=0;
+
+        static bool HasStock(HarvestStockpile s) => HasNewStock(s) || s.Wood != 0 || s.Meat != 0 || s.Pelts != 0 || s.Grain != 0
             || s.Fruit != 0 || s.LastMonthWood != 0 || s.LastMonthMeat != 0 || s.TotalWoodHarvested != 0 || s.TotalMeatHunted != 0;
 
-        static void WriteStock(BinaryWriter b, HarvestStockpile s)
+        static void WriteStock(BinaryWriter b, HarvestStockpile s, bool gathering)
         {
             b.Write(s.Wood); b.Write(s.Meat); b.Write(s.Pelts); b.Write(s.Grain); b.Write(s.Fruit);
             b.Write(s.LastMonthWood); b.Write(s.LastMonthMeat); b.Write(s.TotalWoodHarvested); b.Write(s.TotalMeatHunted);
+            if (gathering) { b.Write(s.Fish); b.Write(s.Stone); b.Write(s.Gold); b.Write(s.Iron); }
         }
 
-        static void WriteStocks(BinaryWriter b, Dictionary<int,HarvestStockpile> stocks)
+        static void WriteStocks(BinaryWriter b, Dictionary<int,HarvestStockpile> stocks, bool gathering)
         {
             b.Write(stocks.Values.Count(HasStock));
             foreach (var key in stocks.Keys.OrderBy(k => k))
             {
                 if (!HasStock(stocks[key])) continue;
-                b.Write(key); WriteStock(b, stocks[key]);
+                b.Write(key); WriteStock(b, stocks[key], gathering);
             }
         }
 
@@ -91,21 +98,22 @@ namespace Orbis.Flat
             return value;
         }
 
-        static void ReadStock(BinaryReader b, HarvestStockpile s)
+        static void ReadStock(BinaryReader b, HarvestStockpile s, bool gathering)
         {
             s.Wood = Amount(b); s.Meat = Amount(b); s.Pelts = Amount(b); s.Grain = Amount(b); s.Fruit = Amount(b);
             s.LastMonthWood = Amount(b); s.LastMonthMeat = Amount(b);
             s.TotalWoodHarvested = b.ReadInt64(); s.TotalMeatHunted = b.ReadInt64();
+            if (gathering) { s.Fish=Amount(b); s.Stone=Amount(b); s.Gold=Amount(b); s.Iron=Amount(b); }
             Require(s.TotalWoodHarvested >= 0 && s.TotalMeatHunted >= 0, "Invalid stock totals");
         }
 
-        static void ReadStocks(BinaryReader b, Dictionary<int,HarvestStockpile> stocks, int max)
+        static void ReadStocks(BinaryReader b, Dictionary<int,HarvestStockpile> stocks, int max, bool gathering)
         {
             int count = Amount(b, max);
             for (int i = 0; i < count; i++)
             {
                 int id = Amount(b);
-                var stock = new HarvestStockpile(); ReadStock(b, stock);
+                var stock = new HarvestStockpile(); ReadStock(b, stock, gathering);
                 Require(stocks.TryAdd(id, stock), "Duplicate stock owner");
             }
         }
@@ -122,15 +130,18 @@ namespace Orbis.Flat
             if (data == null || w.Facts == null) return;
             using var stream = new MemoryStream(data, false);
             using var reader = new BinaryReader(stream);
-            if (reader.ReadBoolean())
+            byte schema=reader.ReadByte();
+            Require(schema<=2,"Unknown town stock schema");
+            bool gathering=schema==2;
+            if (schema!=0)
             {
                 var state = FlatHarvestResources.Of(w);
                 state.LastSettledCoreMonth = reader.ReadInt32();
                 int nextId = reader.ReadInt32();
                 Require(state.LastSettledCoreMonth >= -1 && nextId >= 10000, "Invalid ecology clock or wildlife sequence");
                 state.NextSpawnedActorId = Math.Max(nextId, state.NextSpawnedActorId);
-                ReadStock(reader, state.Camp);
-                ReadStocks(reader, state.Realms, w.Count); ReadStocks(reader, state.Cities, w.Count * 2);
+                ReadStock(reader, state.Camp, gathering);
+                ReadStocks(reader, state.Realms, w.Count, gathering); ReadStocks(reader, state.Cities, w.Count * 2, gathering);
                 int previous = -1;
                 for (int k = 0, count = Amount(reader, w.Count); k < count; k++)
                 {
@@ -143,6 +154,7 @@ namespace Orbis.Flat
                     state.BaseCanopy[tile] = canopy; FlatHarvestResources.SyncTileCanopyVisual(w, state, tile);
                 }
             }
+            if (gathering) ReadGathering(reader,w,FlatHarvestResources.Of(w));
             if (reader.ReadBoolean()) FlatPhysicalTrees.Read(reader, w);
             for (int i = 0, count = Amount(reader, w.Count * 2); i < count; i++)
             {

@@ -306,8 +306,8 @@ public static partial class NavySystem
     // 港口被封锁：港外任一海区在敌方手里
     public static bool IsBlockaded(City city)
     {
-        if (!CorpsSystem.Enabled || city?.Realm == null || !IsPort(city)) return false;
-        return SeaRegionSystem.RegionsAround(city).Any(region => HostileControl(city.Realm, region));
+        if (city?.Realm == null) return false;
+        return EeCityMilitarySystem.PortAccess(EmpireWorld.Current, city) == EePortAccess.Blockaded;
     }
 
     // 本国(连同宗主中央)可用的出海口
@@ -392,11 +392,12 @@ public static partial class NavySystem
     }
 
     // 每个港口一支舰队；港口丢了，舰队改驻别的港口，没有港口就逐月损耗
-    private static void Organize(Realm kingdom, List<City> ports, double now)
+    internal static void Organize(Realm kingdom, List<City> ports, double now)
     {
         List<FleetData> list = Of(kingdom);
         foreach (FleetData fleet in list.ToList())
         {
+            if (fleet.localBattle != null) continue;
             City home = Home(fleet);
             if (home != null && home.Realm == kingdom && IsPort(home)) continue;
             // 母港转给了同一帝国的另一成员(战时代管交中央、划省设行政区)：舰队跟着港口走。以前并进本国别的港，
@@ -412,13 +413,14 @@ public static partial class NavySystem
                 list.Remove(fleet);
                 fleet.kingdom_id = owner.Key;
                 List<FleetData> theirs = Of(owner);
-                FleetData existing = theirs.FirstOrDefault(entry => entry.home_city_id == home.Key);
+                FleetData existing = theirs.FirstOrDefault(entry => entry.home_city_id == home.Key && entry.localBattle == null);
                 if (existing != null)
+                    EeCityMilitarySystem.MergeFleet(existing, owner, fleet, kingdom);
+                else
                 {
-                    existing.warships += fleet.warships;
-                    existing.transports += fleet.transports;
+                    EeCityMilitarySystem.RecordFleetDesigns(fleet, kingdom);
+                    theirs.Add(fleet);
                 }
-                else theirs.Add(fleet);
                 continue;
             }
             City other = ports.Where(port => list.All(existing => existing == fleet || existing.home_city_id != port.Key))
@@ -439,13 +441,13 @@ public static partial class NavySystem
             if (fleet.warships + fleet.transports <= 0) Disband(kingdom, fleet);
         }
         // 同一港口多支舰队并成一支
-        foreach (var group in list.GroupBy(fleet => fleet.home_city_id).Where(group => group.Count() > 1).ToList())
+        foreach (var group in list.Where(fleet => fleet.localBattle == null)
+                     .GroupBy(fleet => fleet.home_city_id).Where(group => group.Count() > 1).ToList())
         {
             FleetData keep = group.OrderByDescending(fleet => fleet.warships).First();
             foreach (FleetData extra in group.Where(fleet => fleet != keep).ToList())
             {
-                keep.warships += extra.warships;
-                keep.transports += extra.transports;
+                EeCityMilitarySystem.MergeFleet(keep, kingdom, extra, kingdom);
                 Disband(kingdom, extra);
             }
         }
@@ -472,6 +474,7 @@ public static partial class NavySystem
             if (port == null) continue;
             RemoveFlagship(fleet);
             Of(kingdom).Remove(fleet);
+            EeCityMilitarySystem.RecordFleetDesigns(fleet, kingdom);
             fleet.kingdom_id = member.Key;
             fleet.home_city_id = port.Key;
             Of(member).Add(fleet);
@@ -519,6 +522,7 @@ public static partial class NavySystem
         }
         foreach (FleetData fleet in Of(kingdom))
         {
+            if (fleet.localBattle != null) continue;
             City home = Home(fleet);
             if (home == null || !IsPort(home) || fleet.task == "retreat" && fleet.region_id != HomeRegion(fleet)?.Id) continue;
             // 没有码头的沿海港口按最低一级
@@ -567,7 +571,7 @@ public static partial class NavySystem
 
     private static void Assign(Realm kingdom)
     {
-        List<FleetData> list = Of(kingdom);
+        var list = Of(kingdom).Where(fleet => fleet.localBattle == null).ToList();
         foreach (FleetData fleet in list)
             if (fleet.org <= RetreatOrg && fleet.task != "retreat")
             {
@@ -579,7 +583,9 @@ public static partial class NavySystem
         foreach (FleetData fleet in list.Where(fleet => fleet.task == "retreat"))
         {
             fleet.target_region_id = HomeRegion(fleet)?.Id ?? fleet.region_id;
-            if (fleet.org >= 60f && fleet.region_id == fleet.target_region_id) fleet.task = "port";
+            if (fleet.org >= 60f && fleet.region_id == fleet.target_region_id &&
+                (fleet.ee_course_tile < 0 || fleet.zone_id == EeCityMilitarySystem.FindPortSeaTile(EmpireWorld.Current, Home(fleet))))
+                fleet.task = "port";
         }
         if (!war)
         {
@@ -644,6 +650,8 @@ public static partial class NavySystem
     {
         foreach (FleetData fleet in Of(kingdom))
         {
+            // Campaign fleets update the region when their physical hulls enter it.
+            if (fleet.localBattle != null || fleet.ee_course_tile >= 0) continue;
             SeaRegionSystem.Region current = SeaRegionSystem.Get(fleet.region_id);
             SeaRegionSystem.Region target = SeaRegionSystem.Get(fleet.target_region_id);
             if (current == null)
@@ -669,15 +677,17 @@ public static partial class NavySystem
     {
         foreach (FleetData fleet in Of(kingdom))
         {
+            if (fleet.localBattle != null) continue;
             bool inPort = fleet.region_id == HomeRegion(fleet)?.Id;
             fleet.org = Mathf.Min(100f, fleet.org + (inPort ? PortOrg : SeaOrg));
         }
     }
 
     // 海战：同一海区里敌对的两方(各取与主力友好的舰队)交战
-    private static void Fight(double now)
+    internal static void Fight(double now)
     {
-        var byRegion = All().Where(entry => entry.fleet.warships + entry.fleet.transports > 0 && entry.fleet.region_id >= 0)
+        var byRegion = All().Where(entry => entry.fleet.localBattle == null && entry.fleet.task != "retreat" &&
+                entry.fleet.warships + entry.fleet.transports > 0 && entry.fleet.region_id >= 0)
             .GroupBy(entry => entry.fleet.region_id).ToList();
         foreach (var group in byRegion)
         {
@@ -825,6 +835,7 @@ public static partial class NavySystem
 
     private static void StepZone(FleetData fleet)
     {
+        if (fleet.localBattle != null || fleet.ee_course_tile >= 0) return;
         SeaRegionSystem.Region region = SeaRegionSystem.Get(fleet.region_id);
         Cell target = region?.Center;
         if (target == null) return;

@@ -22,7 +22,7 @@ namespace Orbis.Flat
         const int FarSize = 512, NearSize = 2048, NearSizeClose = 4096, Grid = 24, MaxNear = 4, MaxTasks = 2;
         const float NearFrom = .10f, NearFull = .22f;   // pixels per city metre at which the near picture fades in
 
-        sealed class Painted { public byte[] Far, Near; public float Half; public int Era, Step, NearSize; public long Siege; public CityViewResult Result; public Exception Error; }
+        sealed class Painted { public byte[] Far, Near; public float Half; public int Era, Step, NearSize; public long Siege, Works; public List<(CityPoint at, float half, byte[] rgba)> Outposts; public CityViewResult Result; public Exception Error; }
 
         sealed class Entry
         {
@@ -34,6 +34,8 @@ namespace Orbis.Flat
             public int[] History;
             public CitySiegeMarks Marks; public long Siege, TaskSiege, ShownSiege;
             public CityViewResult Kept; public int KeptEra, KeptStep;
+            public CityFacilitySnapshot Facilities; public long TaskWorks, ShownWorks, KeptWorks;
+            public List<Entry> Outposts; public CityPoint? Centre;
         }
 
         readonly Dictionary<int, Entry> entries = new Dictionary<int, Entry>();
@@ -94,10 +96,11 @@ namespace Orbis.Flat
                     e.Step = e.History[6];
                     e.Marks = PreviewSiege ?? siege?.Invoke(site);
                     e.Siege = e.Marks?.Signature ?? 0;
+                    e.Facilities = e.Era == e.LiveEra ? CityFacilitySnapshot.Capture(site, state(site), false) : null;
                     if (e.Marks == null && e.Task == null && e.ShownSiege == 0) e.Kept = null;
                 }
                 if (e.Task != null && e.Task.IsCompleted) Finish(e);
-                bool stale = !e.Far || e.TaskEra != e.Era || e.TaskStep != e.Step || e.TaskSiege != e.Siege || wantNear && !e.Near && !e.WantNear || wantNear && nearSize > e.TaskNearSize;
+                bool stale = !e.Far || e.TaskEra != e.Era || e.TaskStep != e.Step || e.TaskSiege != e.Siege || e.TaskWorks != (e.Facilities?.Signature ?? 0) || wantNear && !e.Near && !e.WantNear || wantNear && nearSize > e.TaskNearSize;
                 if (e.Task == null && stale && !e.Failed && e.History != null && running < MaxTasks && started == 0)
                 {
                     Start(e, state(site), all, wantNear, nearSize);
@@ -106,6 +109,12 @@ namespace Orbis.Flat
                 if (!e.Far || hidden != null && hidden(site)) { if (e.Go && e.Go.activeSelf) e.Go.SetActive(false); continue; }
                 EnsureMesh(e, nav, tileAngle);
                 if (!e.Go.activeSelf) e.Go.SetActive(true);
+                if (e.Outposts != null)
+                    foreach (var outpost in e.Outposts)
+                    {
+                        EnsureMesh(outpost, nav, tileAngle, e.Go.transform);
+                        FlatSkyRenderer.CopySurfaceLighting(nav.SurfaceMaterial, outpost.Mat);
+                    }
                 e.Mat.SetFloat(BlendId, e.Near ? Mathf.SmoothStep(0, 1, Mathf.InverseLerp(NearFrom, NearFull, ppm)) : 0);
                 FlatSkyRenderer.CopySurfaceLighting(nav.SurfaceMaterial, e.Mat);
             }
@@ -136,18 +145,28 @@ namespace Orbis.Flat
             var plan = CityViewBuilder.Plan(e.History, e.LiveEra, era);
             e.TaskEra = era; e.TaskStep = step; e.WantNear = wantNear; e.TaskSiege = e.Siege;
             var marks = e.Marks; long signature = e.Siege;
-            var kept = e.Kept != null && e.KeptEra == era && e.KeptStep == step ? e.Kept : null;
+            var facilities = e.Facilities;
+            long works = e.TaskWorks = facilities?.Signature ?? 0;
+            var kept = e.Kept != null && e.KeptEra == era && e.KeptStep == step && e.KeptWorks == works ? e.Kept : null;
             running++;
             e.Task = Task.Run(() =>
             {
-                var painted = new Painted { Era = era, Step = step, NearSize = nearSize, Siege = signature };
+                var painted = new Painted { Era = era, Step = step, NearSize = nearSize, Siege = signature, Works = works };
                 try
                 {
-                    var result = kept ?? CityViewBuilder.Grow(citySite, name, plan, modelSizes);
+                    var result = kept ?? CityViewBuilder.Grow(citySite, name, plan, modelSizes, facilities?.Plots);
                     if (result.Error != null) throw result.Error;
                     if (marks != null) painted.Result = result;
                     double half = CityMapRaster.Extent(result.City);
                     painted.Half = (float)half;
+                    foreach (var work in result.Layout.Facilities)
+                    {
+                        if (Math.Max(Math.Abs(work.Centre.X), Math.Abs(work.Centre.Y)) + work.Width < half) continue;
+                        painted.Outposts ??= new List<(CityPoint, float, byte[])>();
+                        float radius = (float)Math.Max(work.Width, work.Depth);
+                        painted.Outposts.Add((work.Centre, radius,
+                            Premultiply(CityMapRaster.Render(result.City, result.Layout, 96, radius, true, outpost: work))));
+                    }
                     painted.Far = Premultiply(CityMapRaster.Render(result.City, result.Layout, FarSize, half, false, marks));
                     if (wantNear) painted.Near = Premultiply(CityMapRaster.Render(result.City, result.Layout, nearSize, half, true, marks));
                 }
@@ -179,7 +198,18 @@ namespace Orbis.Flat
             }
             try
             {
-                e.ShownEra = painted.Era; e.ShownSiege = painted.Siege;
+                if (painted.Era != e.Era || painted.Step != e.Step || painted.Works != (e.Facilities?.Signature ?? 0)) return;
+                if (e.Near && painted.Near == null && (e.ShownEra != painted.Era || e.ShownWorks != painted.Works || e.ShownSiege != painted.Siege || e.KeptStep != painted.Step))
+                { UnityEngine.Object.Destroy(e.Near); e.Near = null; e.WantNear = false; }
+                e.ShownEra = painted.Era; e.ShownSiege = painted.Siege; e.ShownWorks = e.KeptWorks = painted.Works;
+                if (e.Outposts != null) { foreach (var patch in e.Outposts) Release(patch); e.Outposts.Clear(); }
+                if (painted.Outposts != null)
+                    foreach (var source in painted.Outposts)
+                    {
+                        e.Outposts ??= new List<Entry>();
+                        e.Outposts.Add(new Entry { Site = e.Site, Centre = source.at, Half = source.half,
+                            Far = Upload(null, source.rgba, 96, e.Site.Name + " worksite") });
+                    }
                 e.Kept = painted.Result; e.KeptEra = painted.Era; e.KeptStep = painted.Step;
                 e.Half = painted.Half;
                 e.Far = Upload(e.Far, painted.Far, FarSize, e.Site.Name + " far");
@@ -208,12 +238,12 @@ namespace Orbis.Flat
         }
 
         // A grid over the ground the picture covers, every vertex set on the drawn terrain.
-        void EnsureMesh(Entry e, FlatScrollNavigator nav, float tileAngle)
+        void EnsureMesh(Entry e, FlatScrollNavigator nav, float tileAngle, Transform drawParent = null)
         {
             if (!e.Go)
             {
                 e.Go = new GameObject("城市平面图 " + e.Site.Name, typeof(MeshFilter), typeof(MeshRenderer)) { hideFlags = HideFlags.DontSave };
-                e.Go.transform.SetParent(parent, false);
+                e.Go.transform.SetParent(drawParent ? drawParent : parent, false);
                 e.Go.layer = parent.gameObject.layer;
                 e.Mesh = new Mesh { name = "City map " + e.Site.Name, hideFlags = HideFlags.DontSave };
                 e.Mesh.MarkDynamic();
@@ -227,7 +257,8 @@ namespace Orbis.Flat
             }
             if (e.Revision == nav.TownSurfaceRevision && Mathf.Approximately(e.MeshHalf, e.Half)) return;
             e.Revision = nav.TownSurfaceRevision; e.MeshHalf = e.Half;
-            int n = Grid + 1;
+            int grid = e.Centre.HasValue ? 3 : Grid;
+            int n = grid + 1;
             var vertices = new Vector3[n * n]; var normals = new Vector3[n * n]; var uv = new Vector2[n * n]; var ok = new bool[n * n];
             var inverse = parent.worldToLocalMatrix;
             float lift = Mathf.Clamp(tileAngle * .0016f, 1.0e-6f, .00009f);
@@ -235,18 +266,20 @@ namespace Orbis.Flat
                 for (int i = 0; i < n; i++)
                 {
                     int k = j * n + i;
-                    var metres = new Vector2(-e.Half + 2 * e.Half * i / Grid, -e.Half + 2 * e.Half * j / Grid) * CityViewTerrain.TownMetresPerCityMetre;
+                    var centre = e.Centre ?? default;
+                    var metres = new Vector2((float)centre.X - e.Half + 2 * e.Half * i / grid,
+                        (float)centre.Y - e.Half + 2 * e.Half * j / grid) * CityViewTerrain.TownMetresPerCityMetre;
                     var loc = e.Site.Offset(metres);
                     var radial = PlanetCoordinateSystem.SurfaceNormal(loc);
                     normals[k] = new Vector3((float)radial.X, (float)radial.Y, (float)radial.Z);
-                    uv[k] = new Vector2((float)i / Grid, (float)j / Grid);
+                    uv[k] = new Vector2((float)i / grid, (float)j / grid);
                     if (!nav.TryTownSurface(loc, out var ground, out var orientation)) continue;
                     vertices[k] = inverse.MultiplyPoint3x4(ground + orientation * (Vector3.up * lift));
                     ok[k] = true;
                 }
-            var triangles = new List<int>(Grid * Grid * 6);
-            for (int j = 0; j < Grid; j++)
-                for (int i = 0; i < Grid; i++)
+            var triangles = new List<int>(grid * grid * 6);
+            for (int j = 0; j < grid; j++)
+                for (int i = 0; i < grid; i++)
                 {
                     int a = j * n + i, b = a + 1, c = a + n, d = c + 1;
                     if (!ok[a] || !ok[b] || !ok[c] || !ok[d]) continue;
@@ -264,6 +297,7 @@ namespace Orbis.Flat
 
         static void Release(Entry e)
         {
+            if (e.Outposts != null) foreach (var patch in e.Outposts) Release(patch);
             if (e.Go) UnityEngine.Object.Destroy(e.Go);
             if (e.Mesh) UnityEngine.Object.Destroy(e.Mesh);
             if (e.Mat) UnityEngine.Object.Destroy(e.Mat);

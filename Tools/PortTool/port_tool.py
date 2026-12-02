@@ -113,6 +113,8 @@ IDENTITY = [
     (r"(?<![\w.])(?:\w+\.)*DynastyNaming\.RankKey\(", "EmpireCraft.Core.RegimeVariants.RankKey("),
     # Random GUIDs (faction ids ...) from the same counter, so the same world makes the same ones.
     (r"(?<![.\w])(?:System\.)?Guid\.NewGuid\(\)", "RecordIds.NewGuid()"),
+    # Newly surveyed mineral deposits depend on the resource name across process launches.
+    (r"\bid\.GetHashCode\(\)(?=\s*\*\s*19349663\b)", "(int)Orbis.Flat.FMath.Seed(id)"),
     # Entity kinds, the kind of a person, name-making data, and the culture helpers the mod kept in a patch class.
     (r"(?<![.\w])MetaType\b", "EntityKind"),
     # Buildings, jobs and game options (Core/Host/Stock.cs).
@@ -267,8 +269,9 @@ IDENTITY = [
     (r"\bDate\.getYearsSince\b", "GameClock.YearsSince"),
     (r"\bDate\.getYear\b", "GameClock.YearOf"),
     # The mod's world messages pass through ScreenFeedPatch on their way to the chronicle; here they pass through
-    # News.Add and WorldNews.Post (WorldChronicle.Relays: what is not where a message comes from).
-    (r"(?<![.\w])nameof\(ScreenFeedPatch\)", "nameof(News), nameof(WorldNews)"),
+    # News.Add, WorldNews.Post and the PortedSystems subscriber. All three forward the event;
+    # the subscriber may be inlined once the JIT warms up.
+    (r"(?<![.\w])nameof\(ScreenFeedPatch\)", "nameof(News), nameof(WorldNews), nameof(PortedSystems)"),
     (r"\bDate\.getCurrentYear\(\)", "GameClock.Year"),
     (r"\bDate\.getCurrentMonth\(\)", "GameClock.Month"),
 ]

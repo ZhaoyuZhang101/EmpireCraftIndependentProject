@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using EmpireCraft.Core;
 using Orbis.Planet;
 using UnityEngine;
-using UnityEngine.Rendering;
 
 namespace Orbis.Flat
 {
@@ -13,7 +12,7 @@ namespace Orbis.Flat
         {
             public long FleetId;
             public uint RealmRgb;
-            public EeVisualArchetype Archetype;
+            public EeUnitId Model;
             public Transform Root;
             public GameObject[] Ships;
             public MeshFilter[] Filters;
@@ -24,6 +23,34 @@ namespace Orbis.Flat
 
         readonly List<(Realm realm, FleetData fleet, int seaTile)> activeFleets = new List<(Realm, FleetData, int)>();
         readonly Dictionary<long, FleetMapVisual> fleetVisuals = new Dictionary<long, FleetMapVisual>();
+        readonly EeUnitMeshBank mapModels = new EeUnitMeshBank();
+        readonly Dictionary<(int sea, int land), FlatBattleShore> shores = new Dictionary<(int,int), FlatBattleShore>();
+        int shoreTerrainRevision = -1;
+        FlatGeographicSurface shoreSurvey;
+        FlatTerrainFacts shoreFacts;
+
+        bool TryBattleShore(int sea, int land, out FlatBattleShore shore)
+        {
+            if (shoreTerrainRevision != map.EffectiveTerrainRevision || shoreSurvey != map.GeographicSurface || shoreFacts != map.Facts)
+            {
+                shores.Clear();
+                shoreTerrainRevision = map.EffectiveTerrainRevision;
+                shoreSurvey = map.GeographicSurface;
+                shoreFacts = map.Facts;
+            }
+            if (!shores.TryGetValue((sea, land), out shore))
+            {
+                FlatBattleShore.TryFit(map, sea, land, true, tileAngle / 62f, out shore);
+                for (int d = 0; shore == null && d < 4; d++)
+                {
+                    int neighbor = map.Neighbor(land, d);
+                    if (neighbor != sea && EeCityMilitarySystem.SharesApproach(map, sea, neighbor))
+                        FlatBattleShore.TryFit(map, neighbor, land, true, tileAngle / 62f, out shore);
+                }
+                shores[(sea, land)] = shore;
+            }
+            return shore != null;
+        }
 
         public int VisibleFleetCount { get; private set; }
 
@@ -59,6 +86,8 @@ namespace Orbis.Flat
             for (int i = 0; i < ActiveFieldBattles.Count; i++)
             {
                 var eb = ActiveFieldBattles[i];
+                if (eb.AttackerFleet != null) engagedFleets.Add(eb.AttackerFleet.id);
+                if (eb.DefenderFleet != null) engagedFleets.Add(eb.DefenderFleet.id);
                 if (eb.AttackerCorps != null) engagedCorps.Add(eb.AttackerCorps.id);
                 if (eb.DefenderCorps != null) engagedCorps.Add(eb.DefenderCorps.id);
             }
@@ -73,21 +102,17 @@ namespace Orbis.Flat
                 {
                     var (rB, fB, tB) = activeFleets[j];
                     if (rA == rB || engagedFleets.Contains(fB.id) || fB.task == "retreat" || !rA.IsAtWarWith(rB)) continue;
-                    if (TileSeparation(tA, tB) > 2.25f) continue;
+                    if (!EeCityMilitarySystem.SharesApproach(map, tA, tB)) continue;
 
-                    engagedFleets.Add(fA.id);
-                    engagedFleets.Add(fB.id);
                     long key = MakeNavalBattleKey(fA.id, fB.id, isLittoral: false);
                     var loc = tA == tB ? TileLocation(tA) : LerpLoc(TileLocation(tA), TileLocation(tB), 0.5f);
-                    if (!ck3Battles.TryGetValue(key, out var sim))
-                    {
-                        sim = Ck3BattleSimulation.CreateEeTheaterBattle(
-                            empire, key, tA, Ck3TerrainType.OpenSea, false, EeBattleTheater.Naval,
-                            rA, RealmRgbOf(rA), null, fA, $"{rA.Name}水师提督", 14,
-                            rB, RealmRgbOf(rB), null, fB, $"{rB.Name}水师提督", 14);
-                        ck3Battles[key] = sim;
-                    }
-                    if (sim.IsFinished) continue;
+                    var sim = Ck3BattleSimulation.CreateEeTheaterBattle(
+                        empire, key, tA, Ck3TerrainType.OpenSea, false, EeBattleTheater.Naval,
+                        rA, RealmRgbOf(rA), null, fA, $"{rA.Name}水师提督", 14,
+                        rB, RealmRgbOf(rB), null, fB, $"{rB.Name}水师提督", 14);
+                    if (!sim.TryClaimFleets(fA, fB)) continue;
+                    engagedFleets.Add(fA.id);
+                    engagedFleets.Add(fB.id);
 
                     var enc = new FieldBattleEncounter
                     {
@@ -120,28 +145,30 @@ namespace Orbis.Flat
                     var (rLand, cLand, tLand) = activeCorps[j];
                     if (rSea == rLand || engagedCorps.Contains(cLand.id) || cLand.task == "retreat" || !rSea.IsAtWarWith(rLand))
                         continue;
-                    if (TileSeparation(tSea, tLand) > 2.35f) continue;
+                    if (TileSeparation(tSea, tLand) > 2.35f || !EeCityMilitarySystem.CanEngageShore(map, tSea, tLand)) continue;
 
+                    long key = MakeNavalBattleKey(fSea.id, cLand.id, isLittoral: true);
+                    var loc = TileLocation(tLand);
+                    if (TryBattleShore(tSea, tLand, out var shore))
+                    {
+                        var coast = shore.Center;
+                        loc = new PlanetLocation(coast.Longitude * Math.PI / 180, coast.Latitude * Math.PI / 180);
+                    }
+                    ResolveCommander(empire, rLand, cLand, out string landCmd, out int landMartial);
+                    var sim = Ck3BattleSimulation.CreateEeTheaterBattle(
+                        empire, key, tLand, Ck3TerrainType.CoastLittoral, false, EeBattleTheater.Littoral,
+                        rSea, RealmRgbOf(rSea), null, fSea, $"{rSea.Name}远征舰队司令", 15,
+                        rLand, RealmRgbOf(rLand), cLand, null, landCmd, landMartial);
+                    if (!sim.TryClaimFleets(fSea, null)) continue;
                     engagedFleets.Add(fSea.id);
                     engagedCorps.Add(cLand.id);
-                    long key = MakeNavalBattleKey(fSea.id, cLand.id, isLittoral: true);
-                    var loc = LerpLoc(TileLocation(tSea), TileLocation(tLand), 0.5f);
-                    if (!ck3Battles.TryGetValue(key, out var sim))
-                    {
-                        ResolveCommander(empire, rLand, cLand, out string landCmd, out int landMartial);
-                        sim = Ck3BattleSimulation.CreateEeTheaterBattle(
-                            empire, key, tLand, Ck3TerrainType.CoastLittoral, false, EeBattleTheater.Littoral,
-                            rSea, RealmRgbOf(rSea), null, fSea, $"{rSea.Name}远征舰队司令", 15,
-                            rLand, RealmRgbOf(rLand), cLand, null, landCmd, landMartial);
-                        ck3Battles[key] = sim;
-                    }
-                    if (sim.IsFinished) continue;
 
                     var enc = new FieldBattleEncounter
                     {
                         Key = key,
                         Tile = tLand,
                         Theater = EeBattleTheater.Littoral,
+                        Shore = shore,
                         Location = loc,
                         AttackerRealm = rSea,
                         DefenderRealm = rLand,
@@ -160,6 +187,7 @@ namespace Orbis.Flat
 
         static long MakeNavalBattleKey(long a, long b, bool isLittoral)
         {
+            if (!isLittoral && a > b) (a, b) = (b, a);
             long mix = ((Math.Abs(a) * 1315423911L) ^ (Math.Abs(b) * 2654435761L)) & 0x0FFFFFFFFFFFFFFFL;
             return mix | (isLittoral ? 0x2000000000000000L : 0x1000000000000000L);
         }
@@ -198,7 +226,7 @@ namespace Orbis.Flat
                 VisibleFleetCount++;
                 var spec = EeCityMilitarySystem.PrimarySpecOfFleet(realm, fleet);
                 uint rgb = RealmRgbOf(realm);
-                var fv = EnsureFleetVisual(fleet, spec.Archetype, rgb);
+                var fv = EnsureFleetVisual(fleet, spec, rgb);
                 fv.SeenThisFrame = true;
                 fv.LastRealm = realm;
                 fv.LastFleet = fleet;
@@ -215,6 +243,8 @@ namespace Orbis.Flat
                 fv.Root.localScale = Vector3.one * (worldScale * 0.72f);
 
                 int showShips = Mathf.Clamp((fleet.warships + 2) / 3, 1, fv.Ships.Length);
+                var n = PlanetCoordinateSystem.SurfaceNormal(loc);
+                var geographicUp = new Vector3((float)n.X, (float)n.Y, (float)n.Z);
                 for (int s = 0; s < fv.Ships.Length; s++)
                 {
                     if (s >= showShips)
@@ -226,6 +256,7 @@ namespace Orbis.Flat
                     float lat = s == 0 ? 0f : (s == 1 ? -1.85f : 1.85f);
                     float dep = s == 0 ? 1.15f : -1.15f;
                     fv.Ships[s].transform.localPosition = new Vector3(lat, 0f, dep);
+                    TownArchitecture.SetBuildProgress(fv.Ships[s], 1f, geographicUp);
                 }
 
                 if (showLabels && hud != null)
@@ -253,16 +284,16 @@ namespace Orbis.Flat
                     pair.Value.Root.gameObject.SetActive(false);
         }
 
-        FleetMapVisual EnsureFleetVisual(FleetData fleet, EeVisualArchetype arch, uint rgb)
+        FleetMapVisual EnsureFleetVisual(FleetData fleet, EeUnitSpec spec, uint rgb)
         {
             if (fleetVisuals.TryGetValue(fleet.id, out var existing) && existing.Root)
             {
-                if (existing.Archetype != arch || existing.RealmRgb != rgb)
+                if (existing.Model != spec.Id || existing.RealmRgb != rgb)
                 {
-                    var newMesh = EeBattlefieldModels.GetArchetypeMesh(arch, rgb);
+                    var newMesh = mapModels.Get(spec, rgb, true);
                     for (int i = 0; i < existing.Filters.Length; i++)
                         existing.Filters[i].sharedMesh = newMesh;
-                    existing.Archetype = arch;
+                    existing.Model = spec.Id;
                     existing.RealmRgb = rgb;
                 }
                 return existing;
@@ -272,24 +303,18 @@ namespace Orbis.Flat
             fRoot.SetParent(root, false);
             var ships = new GameObject[3];
             var filters = new MeshFilter[3];
-            var mesh = EeBattlefieldModels.GetArchetypeMesh(arch, rgb);
+            var mesh = mapModels.Get(spec, rgb, true);
             for (int i = 0; i < 3; i++)
             {
-                var go = new GameObject($"战舰_{i + 1}") { layer = root.gameObject.layer };
-                go.transform.SetParent(fRoot, false);
-                filters[i] = go.AddComponent<MeshFilter>();
-                filters[i].sharedMesh = mesh;
-                var mr = go.AddComponent<MeshRenderer>();
-                mr.sharedMaterial = glintMaterial;
-                mr.shadowCastingMode = ShadowCastingMode.Off;
-                mr.receiveShadows = false;
+                var go = TownArchitecture.FortModel(fRoot, $"战舰_{i + 1}", mesh);
+                filters[i] = go.GetComponent<MeshFilter>();
                 ships[i] = go;
             }
             var created = new FleetMapVisual
             {
                 FleetId = fleet.id,
                 RealmRgb = rgb,
-                Archetype = arch,
+                Model = spec.Id,
                 Root = fRoot,
                 Ships = ships,
                 Filters = filters
@@ -303,6 +328,7 @@ namespace Orbis.Flat
             foreach (var fv in fleetVisuals.Values)
                 if (fv.Root) UnityEngine.Object.Destroy(fv.Root.gameObject);
             fleetVisuals.Clear();
+            mapModels.Dispose();
         }
     }
 }

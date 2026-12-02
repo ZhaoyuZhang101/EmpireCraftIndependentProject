@@ -29,6 +29,9 @@ namespace Orbis.Flat
         readonly Material material;
         readonly GameObject root;
         readonly MeshRenderer renderer;
+        readonly FlatMapRenderer roadSymbols;
+        readonly int[] rowTiles;
+        bool replacesRoadSymbols;
         int terrainRevision, tileRevision;
         FlatGeographicSurface groundSurvey;
         FlatTerrainFacts groundFacts;
@@ -84,7 +87,12 @@ namespace Orbis.Flat
         }
 
         public TownMapRoad(Transform parent, WorldData w, PlanetLocation[] geographicPath, float tileAngle,
-            float halfWidthInTiles = .019f, float? startHalfWidthInTiles = null, float? endHalfWidthInTiles = null)
+            float halfWidthInTiles = FlatPhysicalTrees.CartRoadHalfWidthInTiles, float? startHalfWidthInTiles = null, float? endHalfWidthInTiles = null)
+            : this(parent, w, geographicPath, tileAngle, null, null, halfWidthInTiles, startHalfWidthInTiles, endHalfWidthInTiles) { }
+
+        internal TownMapRoad(Transform parent, WorldData w, PlanetLocation[] geographicPath, float tileAngle,
+            FlatMapRenderer roadSymbols, int[] constructionTiles, float halfWidthInTiles = FlatPhysicalTrees.CartRoadHalfWidthInTiles,
+            float? startHalfWidthInTiles = null, float? endHalfWidthInTiles = null)
         {
             world = w ?? throw new ArgumentNullException(nameof(w));
             if (!FMath.Finite(tileAngle) || tileAngle <= 0f) throw new ArgumentOutOfRangeException(nameof(tileAngle));
@@ -108,6 +116,17 @@ namespace Orbis.Flat
             legs = PreparePath(stops, tileAngle * Math.Max(halfWidthInTiles, Math.Max(startWidth, endWidth)));
             length = legs.Length == 0 ? 0 : legs[legs.Length - 1].End;
             rows = BuildRows(legs, tileAngle, halfWidthInTiles, startWidth, endWidth);
+            if (roadSymbols && constructionTiles != null)
+            {
+                this.roadSymbols = roadSymbols;
+                var corridor = new HashSet<int>(constructionTiles);
+                rowTiles = new int[rows.Length];
+                for (int i = 0; i < rows.Length; i++)
+                {
+                    int tile = TileAt(rows[i].Center);
+                    rowTiles[i] = corridor.Contains(tile) ? tile : -1;
+                }
+            }
             groundMask = new byte[rows.Length];
             stripMask = new byte[rows.Length];
             dryJoin = new bool[rows.Length];
@@ -423,9 +442,25 @@ namespace Orbis.Flat
             }
         }
 
+        void SetRoadSymbolCoverage(bool active)
+        {
+            if (!roadSymbols || replacesRoadSymbols == active) return;
+            replacesRoadSymbols = active;
+            for (int i = 1; i < stripMask.Length; i++)
+                if (stripMask[i] != 0) ChangeSpanCoverage(i,active);
+        }
+
+        void ChangeSpanCoverage(int row, bool add)
+        {
+            int start = rowTiles[row - 1], end = rowTiles[row];
+            if (start >= 0) roadSymbols.ChangeRoadCoverage(start,add);
+            if (end >= 0 && end != start) roadSymbols.ChangeRoadCoverage(end,add);
+        }
+
         public void Refresh(FlatScrollNavigator nav)
         {
             if (disposed || !renderer) return;
+            if (roadSymbols) SetRoadSymbolCoverage(nav && nav.IsFlat && !nav.IsAtlas && nav.PixelsPerTile >= 96f);
             if (!nav) { renderer.enabled = false; return; }
             RefreshGroundMask();
             FlatSkyRenderer.CopySurfaceLighting(nav.SurfaceMaterial,material);
@@ -467,7 +502,12 @@ namespace Orbis.Flat
                     if ((vertices[k + 1] - vertices[k - 2]).sqrMagnitude > maxJump * maxJump) join = 0;
                 }
                 join = (join & Centre) == 0 ? 0 : join & (Left | Right);
-                if (stripMask[i] != join) { stripMask[i] = (byte)join; topologyChanged = true; }
+                if (stripMask[i] != join)
+                {
+                    if (replacesRoadSymbols && (stripMask[i] == 0 || join == 0)) ChangeSpanCoverage(i,join != 0);
+                    stripMask[i] = (byte)join;
+                    topologyChanged = true;
+                }
                 previousMask = mask;
             }
             if (positionsChanged) mesh.SetVertices(vertices);
@@ -504,6 +544,7 @@ namespace Orbis.Flat
         public void Dispose()
         {
             if (disposed) return;
+            SetRoadSymbolCoverage(false);
             disposed = true;
             if (renderer) renderer.enabled = false;
             Release(root); Release(mesh); Release(material);

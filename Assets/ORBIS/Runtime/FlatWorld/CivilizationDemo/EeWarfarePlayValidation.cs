@@ -16,13 +16,13 @@ namespace Orbis.Flat
 {
     /// <summary>
     /// Unity 6000 D3D11 Play-Mode Validation for Empire Earth Multi-Epoch Land / Sea / Littoral / Air Warfare & UI:
-    ///   1) Lacquer '国务 -> 军备演进' UI renders 6 City Military Buildings, Cross-Domain Counter Matrix & 9 Unit Chains
+    ///   1) Read-only city garrison and port defense, geographic fleet markers and hauling workers
     ///   2) World Map Naval Fleet 3D Squadrons, Naval (Fleet vs Fleet) & Littoral (Sea Fleet vs Coastal Land Corps) Battles
     ///   3) 3D RTS Naval Grand Battle (Ocean Arena, Modern Destroyers/Battleships/Submarines/Carriers/Jets, AI Auto + Manual RTS)
     ///   4) 3D RTS Littoral Land-vs-Sea Grand Battle (Split Ocean/Beachhead Arena, Shore Bombardment vs Coastal Tanks/Artillery/SAMs)
     /// </summary>
     [InitializeOnLoad]
-    public static class EeWarfarePlayValidation
+    public static partial class EeWarfarePlayValidation
     {
         const string Flag = "EeWarfareVal.Out";
         const int Width = 1440, Height = 900;
@@ -39,6 +39,8 @@ namespace Orbis.Flat
             string outDir = Arg("-ecEeOut") ?? Path.GetFullPath("ValidationOutput/EeWarfare");
             Directory.CreateDirectory(outDir);
             SessionState.SetString(Flag, outDir);
+            // Hold the imported revision for this one isolated run even if the checkout is edited.
+            AssetDatabase.DisallowAutoRefresh();
             EditorSceneManager.OpenScene("Assets/ORBIS/Scenes/Orbis2DWorld.unity");
             EditorApplication.update += Step;
             EditorApplication.EnterPlaymode();
@@ -56,7 +58,7 @@ namespace Orbis.Flat
         static double playStartedAt = -1;
         static readonly List<string> lines = new List<string>();
         static RenderTexture uiTarget;
-        static bool hookInstalled;
+        static bool hookInstalled, reloadLocked;
         static Realm realmA, realmB;
         static FleetData fleetA1, fleetB1, fleetSeaAttack;
         static CorpsData coastalLandCorps;
@@ -85,10 +87,11 @@ namespace Orbis.Flat
             if (string.IsNullOrEmpty(outDir)) { EditorApplication.update -= Step; return; }
             if (!hookInstalled) { Application.logMessageReceived += OnLog; hookInstalled = true; }
             if (!EditorApplication.isPlaying) return;
+            if (!reloadLocked) { EditorApplication.LockReloadAssemblies(); reloadLocked = true; }
             if (Time.frameCount == lastFrame) return;
             lastFrame = Time.frameCount;
             if (playStartedAt < 0) playStartedAt = EditorApplication.timeSinceStartup;
-            if (EditorApplication.timeSinceStartup - playStartedAt > 240) { Finish(outDir, 3); return; }
+            if (EditorApplication.timeSinceStartup - playStartedAt > 480) { Finish(outDir, 3); return; }
 
             var app = UnityEngine.Object.FindFirstObjectByType<FlatWorldApp>();
             var map = app ? Get<FlatMapRenderer>(app, "map") : null;
@@ -104,6 +107,14 @@ namespace Orbis.Flat
                 switch (stage)
                 {
                     case 0:
+                        PreparePanel(app);
+                        BeginWorkCheck(app, townDemo, core, nav);
+                        stage = 50; waitFrames = 4;
+                        break;
+                    case 50: case 51: case 52: case 53: case 54:
+                        CheckWorkPhase(outDir, app, townDemo, core, cam, nav);
+                        break;
+                    case 55:
                         SetupModernNavalAndLittoralScenario(app, nav, core);
                         stage = 1; waitFrames = 35;
                         break;
@@ -115,7 +126,7 @@ namespace Orbis.Flat
                         bool hasLittoral = armyMap != null && armyMap.ActiveFieldBattles.Any(b => b.Theater == EeBattleTheater.Littoral);
                         if ((!nav.IsFlat || !hasNaval || !hasLittoral) && --waitFrames > 0) return;
 
-                        // Open Lacquer '国务 -> 军备演进' window and verify clean render
+                        // Open the read-only garrison and port view.
                         typeof(FlatWorldApp).GetMethod("OpenCoreState", Private)?.Invoke(app, new object[] { realmA, "military" });
                         stage = 15; waitFrames = 5;
                         break;
@@ -151,7 +162,7 @@ namespace Orbis.Flat
                             var foe = battle.Sim.Units.FirstOrDefault(u => u.Side == 1 && u.IsAlive);
                             if (ship != null)
                             {
-                                battle.SelectedUnitId = ship.UnitId;
+                                PickRegiment(battle, cam, ship);
                                 battle.Sim.IssueMoveOrder(ship.UnitId, ship.X + 2.5f, ship.Z);
                                 if (foe != null) battle.Sim.IssueTargetOrder(ship.UnitId, foe.UnitId);
                             }
@@ -168,6 +179,7 @@ namespace Orbis.Flat
                         Check(battle != null && !battle.Sim.PlayerAiAutoControl &&
                               (battle.Sim.TotalCannonSalvos + battle.Sim.TotalArrowVolleys) >= 2,
                             $"3D Naval combat fired multi-domain salvos ({(battle?.Sim.TotalCannonSalvos ?? 0) + (battle?.Sim.TotalArrowVolleys ?? 0)}) & switched cleanly to Manual RTS on command");
+                        CheckBattleWater(battle,cam);
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "02_ee_naval_3d_rts_battle.png"));
 
                         townDemo.CloseFieldBattle(returnToMap: true);
@@ -196,7 +208,7 @@ namespace Orbis.Flat
                             for (int k = 0; k < 140; k++) battle.Sim.Tick(0.05f);
                             var sel = battle.Sim.Units.FirstOrDefault(u => u.IsAlive && u.Domain == EeDomain.Land && u.EeSpec?.Line == EeUnitLine.CavalryArmor)
                                 ?? battle.Sim.Units.FirstOrDefault(u => u.IsAlive);
-                            if (sel != null) battle.SelectedUnitId = sel.UnitId;
+                            if (sel != null) PickRegiment(battle, cam, sel);
                         }
                         stage = 4; waitFrames = 6;
                         break;
@@ -206,15 +218,22 @@ namespace Orbis.Flat
                     {
                         if (--waitFrames > 0) return;
                         var battle = townDemo.ActiveFieldBattle;
+                        bool InOcean(RtsUnit unit)
+                        {
+                            var location = battle.OffsetMetres(unit.X,unit.Z);
+                            var point = new FlatSeaPoint(location.Longitude*180/Math.PI,location.Latitude*180/Math.PI);
+                            return FlatTerrainAnalysis.AreaWater(FlatGeographicSurface.WaterAt(core.Map,point));
+                        }
                         bool shipsStayAtSea = battle != null && battle.Sim.Units
                             .Where(u => u.IsAlive && u.Domain == EeDomain.Sea)
-                            .All(u => battle.Sim.SeaOnWestSide ? u.X < battle.Sim.ShorelineX : u.X > battle.Sim.ShorelineX);
+                            .All(InOcean);
                         bool landStaysAshore = battle != null && battle.Sim.Units
                             .Where(u => u.IsAlive && u.Domain == EeDomain.Land && !u.IsAmphibiousMarine)
-                            .All(u => battle.Sim.SeaOnWestSide ? u.X > battle.Sim.ShorelineX : u.X < battle.Sim.ShorelineX);
-                        Check(battle != null && battle.Sim.Theater == EeBattleTheater.Littoral && shipsStayAtSea && landStaysAshore &&
+                            .All(u => !InOcean(u));
+                        Check(battle?.Encounter.Shore != null && battle.Sim.Theater == EeBattleTheater.Littoral && shipsStayAtSea && landStaysAshore &&
                               (battle.Sim.TotalCannonSalvos + battle.Sim.TotalArrowVolleys) >= 2,
-                            $"3D Littoral Land-vs-Sea enforces shoreline boundary (shipsAtSea={shipsStayAtSea}, landAshore={landStaysAshore}) & cross-domain fire");
+                            $"Geographic coastline: ships afloat={shipsStayAtSea}, defenders on actual dry ground={landStaysAshore}; fleet and shore exchange fire");
+                        CheckBattleWater(battle,cam);
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "03_ee_littoral_land_vs_sea_3d_rts.png"));
 
                         Check(unityErrors == 0, $"Zero Unity console errors during EE multi-epoch warfare validation (got {unityErrors})");
@@ -243,41 +262,14 @@ namespace Orbis.Flat
             realmA.Name = "大汉联邦"; realmA.Color = 0xD4523Au;
             realmB.Name = "海权同盟"; realmB.Color = 0x2F78D2u;
 
-            PortedSystems.Month(core); // Register active cultures in TechnologySystem before unlocking Tier 1..9!
-
-            foreach (var r in new[] { realmA, realmB })
-            {
-                string cul = TechnologySystem.GetCultureOf(r);
-                if (string.IsNullOrEmpty(cul))
-                {
-                    var nc = core.Cultures.NewCulture(r.Ruler);
-                    nc.Family = r == realmA ? "Huaxia" : "Roma";
-                    nc.Name = r == realmA ? "华夏" : "罗马";
-                    r.SetCulture(nc);
-                    cul = TechnologySystem.GetCultureOf(r);
-                }
-                foreach (var spec in EeUnitCatalog.All)
-                    if (!string.IsNullOrEmpty(spec.RequiredTech) && spec.EpochTier <= 9)
-                        TechnologySystem.ForceResearch(cul, spec.RequiredTech);
-                foreach (string tech in new[] { "stoneworking", "carpentry", "tanning", "writing", "rammed_earth_housing",
-                    "copper_smelting", "masonry", "tiled_housing", "law_code", "census", "currency", "military_register",
-                    "bronze_casting", "deep_mining", "silversmithing", "mathematics", "courtyard_housing", "bureaucracy", "taxation", "paper",
-                    "ironworking", "crossbow", "architecture", "coastal_pilotage", "storied_housing", "postal_roads", "charter_towns", "standing_army",
-                    "steelmaking", "alchemy", "printing", "movable_type", "ocean_navigation", "ward_housing", "civil_examination",
-                    "gunpowder", "matchlock", "hongyi_cannon", "scientific_method", "naval_artillery", "urban_housing", "fiscal_reform",
-                    "industrialization", "banking", "rifling", "steam_ironclads", "steam_press", "secular_philosophy", "political_economy",
-                    "electricity", "automatic_weapons", "explosives", "motorization", "petrochemistry", "modern_warships", "telegraph", "mass_politics",
-                    "assault_rifles", "armored_warfare", "aviation", "modern_armor", "naval_aviation", "naval_radar", "computing", "radio" })
-                {
-                    TechnologySystem.ForceResearch(cul, tech);
-                    TechnologySystem.GetRealmState(r).Adopt(tech);
-                }
-            }
+            previousTech = EeUnitCatalog.Technology;
+            EeUnitCatalog.Technology = new ScenarioTech();
+            foreach (var realm in new[] { realmA, realmB })
+                foreach (var facility in EeCityMilitarySystem.GetOrSyncCityProfile(core, realm.Capital).Slots)
+                    facility.Level = 9;
 
             if (!realmA.IsAtWarWith(realmB))
                 WorldOps.StartWar(core, realmA, realmB);
-
-            for (int m = 0; m < 6; m++) EeCityMilitarySystem.Month(core);
 
             // Locate a clean coastal land tile + adjacent sea tiles for Naval & Littoral battles
             FindCoastAndSeaPair(core, out littoralLandTile, out littoralSeaTile, out navalSeaTileA, out navalSeaTileB);
@@ -310,11 +302,32 @@ namespace Orbis.Flat
 
             nav.Focus(focusLoc, app.CalendarDay);
 
+        }
+
+        static void PreparePanel(FlatWorldApp app)
+        {
             var panel = Get<PanelSettings>(app, "panel");
             uiTarget = new RenderTexture(Width, Height, 24, RenderTextureFormat.ARGB32) { name = "EeWarfareVal UI" };
             panel.targetTexture = uiTarget;
             panel.clearColor = true;
             panel.colorClearValue = new Color(0, 0, 0, 0);
+        }
+
+        static IMilitaryTechnology previousTech;
+        sealed class ScenarioTech : IMilitaryTechnology
+        {
+            public int EpochOf(string culture) => 9;
+            public bool CanTrain(string culture, EeUnitSpec unit) => unit.EpochTier <= 9;
+        }
+
+        static void PickRegiment(TownBattlefieldView battle, Camera camera, RtsUnit unit)
+        {
+            if (!battle.TryGetRegimentPosition(unit.UnitId, out var position))
+                throw new InvalidOperationException($"No rendered model for {unit.Name}");
+            var screen = camera.WorldToScreenPoint(position);
+            Check(screen.z > 0 && camera.pixelRect.Contains(new Vector2(screen.x,screen.y)) &&
+                battle.HitRegiment(camera,screen) && battle.SelectedUnitId == unit.UnitId,
+                $"Pick actual {unit.Name} regiment at its model position");
         }
 
         static void FindCoastAndSeaPair(EmpireWorld core, out int landTile, out int coastSea, out int openSeaA, out int openSeaB)
@@ -344,6 +357,66 @@ namespace Orbis.Flat
                     }
                 }
             }
+        }
+
+        static void CheckBattleWater(TownBattlefieldView battle, Camera camera)
+        {
+            var renderer = Get<Transform>(battle,"root").Find("战场水面").GetComponent<MeshRenderer>();
+            var material = renderer.sharedMaterial;
+            Check(material.shader.name == "ORBIS/CivilizationDemo/BattleWater" && material.shader.isSupported &&
+                material.GetTexture("_VendorOceanNormal") == Resources.Load<Texture2D>("ORBISVendor/SW3/OceanWaves") &&
+                material.GetTexture("_VendorLakeSmoothNormal") == Resources.Load<Texture2D>("ORBISVendor/SW3/SmoothWaves") &&
+                material.GetTexture("_VendorCaustics") == Resources.Load<Texture2D>("ORBISVendor/SW3/Caustics_1") &&
+                material.GetTexture("_VendorOceanFoam") == Resources.Load<Texture2D>("ORBISVendor/SW3/OceanFoam") &&
+                material.GetFloat("_VendorWaterReady") > .5f, "Battlefield binds SW3 wave and shore foam artwork");
+            var foam = Get<Transform>(battle,"root").GetComponentsInChildren<MeshRenderer>(false)
+                .Where(r => r.GetComponent<MeshFilter>()?.sharedMesh?.name is "Water impact spray" or "Hull wake").ToArray();
+            Check(foam.Length > 0 && foam.All(r => r.sharedMaterial.shader == material.shader &&
+                r.sharedMaterial.renderQueue > material.renderQueue &&
+                r.sharedMaterial.GetTexture("_VendorOceanFoam") == material.GetTexture("_VendorOceanFoam")),
+                $"{battle.Sim.Theater}: {foam.Length} visible wakes or impacts use the water's translucent SW3 foam");
+
+            const int w=320, h=200;
+            var rt=RenderTexture.GetTemporary(w,h,24,RenderTextureFormat.ARGB32);
+            var read=new Texture2D(w,h,TextureFormat.RGB24,false);
+            var previous=camera.targetTexture;
+            var active=RenderTexture.active;
+            float t=material.GetFloat("_WaveTime");
+            try
+            {
+                camera.targetTexture=rt;
+                Color32[] Frame()
+                {
+                    camera.Render(); RenderTexture.active=rt;
+                    read.ReadPixels(new Rect(0,0,w,h),0,0,false);
+                    return read.GetPixels32();
+                }
+                var still=Frame();
+                material.SetFloat("_WaveTime",t+2.7f);
+                var wind=Frame();
+                renderer.enabled=false;
+                var below=Frame();
+                int visible=0, moving=0, left=0, right=0;
+                for (int i=0;i<still.Length;i++)
+                {
+                    if (Delta(still[i],below[i])<12) continue;
+                    visible++;
+                    if (i%w<w/2) left++; else right++;
+                    if (Delta(still[i],wind[i])>=3) moving++;
+                }
+                Check(visible>w*h/35 && moving>visible/100,
+                    $"{battle.Sim.Theater}: {visible} visible water pixels; {moving} change when only wave time advances");
+                if (battle.Sim.Theater == EeBattleTheater.Naval)
+                    Check(Math.Min(left,right)>w*h/5,
+                        $"Open sea draws across both halves of the game camera ({left} and {right} water pixels)");
+            }
+            finally
+            {
+                renderer.enabled=true; material.SetFloat("_WaveTime",t);
+                camera.targetTexture=previous; RenderTexture.active=active; RenderTexture.ReleaseTemporary(rt);
+                UnityEngine.Object.DestroyImmediate(read);
+            }
+            static int Delta(Color32 a,Color32 b) => Math.Abs(a.r-b.r)+Math.Abs(a.g-b.g)+Math.Abs(a.b-b.b);
         }
 
         static void CaptureComposite(FlatWorldApp app, Camera cam, FlatScrollNavigator nav, string path)
@@ -402,6 +475,9 @@ namespace Orbis.Flat
             lines.Add($"SUMMARY failures={failures} unityErrors={unityErrors} exit={exitCode}");
             File.WriteAllLines(Path.Combine(outDir, "report.txt"), lines);
             if (uiTarget) { uiTarget.Release(); UnityEngine.Object.DestroyImmediate(uiTarget); uiTarget = null; }
+            EeUnitCatalog.Technology = previousTech;
+            if (reloadLocked) EditorApplication.UnlockReloadAssemblies();
+            AssetDatabase.AllowAutoRefresh();
             EditorApplication.Exit(exitCode);
         }
 

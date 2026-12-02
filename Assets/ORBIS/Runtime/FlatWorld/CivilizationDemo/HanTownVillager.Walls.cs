@@ -71,6 +71,7 @@ namespace Orbis.Flat
             // of adjacent fitted frames contains each intermediate pose as well.
             var bounds = wallPoseBounds[a];
             bounds.Encapsulate(wallPoseBounds[b]);
+            if (epochLease != null) bounds.Encapsulate(epochLease.Mesh.bounds);
             if (!impact.Equals(Vector4.zero))
             {
                 Vector3 pad = Vector3.Max(assets.RecoilPadding(a), assets.RecoilPadding(b)) * Mathf.Abs(impact.x);

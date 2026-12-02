@@ -257,7 +257,7 @@ namespace Orbis.Flat
                 menu.Add(Arc.MenuItem("place_city", "城池", r.Cities.Count.ToString(), x.Page == "cities", () => x.Go("cities")));
                 menu.Add(Arc.MenuItem("TabDynasty", "世系", null, x.Page == "lineage", () => x.Go("lineage")));
                 menu.Add(Arc.MenuItem("diplomacy", "外交战事", r.Wars.Count > 0 ? r.Wars.Count.ToString() : null, x.Page == "foreign", () => x.Go("foreign")));
-                menu.Add(Arc.MenuItem("TabMilitary", "军备演进", "EE", x.Page == "military", () => x.Go("military")));
+                menu.Add(Arc.MenuItem("TabMilitary", "驻军与港防", "", x.Page == "military", () => x.Go("military")));
                 menu.Add(Arc.MenuItem("TabInstitutions", "文明", null, x.Page == "culture", () => x.Go("culture")));
                 rail.Add(menu);
             };
@@ -282,7 +282,7 @@ namespace Orbis.Flat
                     case "cities": BuildStateCitiesV5(w, r, into); break;
                     case "lineage": BuildStateLineageV5(w, r, into); break;
                     case "foreign": BuildStateForeignV5(w, r, into); break;
-                    case "military": BuildStateMilitaryEeV5(w, r, into, x); break;
+                    case "military": BuildMilitaryForces(w, r, into); break;
                     case "culture": BuildStateCultureV5(w, r, into); break;
                     default: BuildStateOverviewV5(w, r, into); break;
                 }
@@ -335,7 +335,7 @@ namespace Orbis.Flat
                 var all = Arc.Card(); all.Add(Arc.MenuHead("天下战事"));
                 all.Add(Arc.MenuItem("TabWarfare", "进行中", w.LiveWars.Count.ToString(), x.Page == "list" && !warListPast, () => { warListPast = false; x.Go("list"); }));
                 all.Add(Arc.MenuItem("iconHistory", "往事", w.Wars.Count(z => z != null && z.HasEnded()).ToString(), x.Page == "list" && warListPast, () => { warListPast = true; x.Go("list"); }));
-                all.Add(Arc.MenuItem("TabMilitary", "列国军备演进", "EE", x.Page == "military", () => x.Go("military")));
+                all.Add(Arc.MenuItem("TabMilitary", "驻军与港防", "", x.Page == "military", () => x.Go("military")));
                 rail.Add(all);
             };
             win.Main = (x, page) =>
@@ -344,7 +344,7 @@ namespace Orbis.Flat
                 if (x.Page == "military")
                 {
                     var targetRealm = activeWar?.MainAttacker ?? StateRealm(w);
-                    if (targetRealm != null) BuildStateMilitaryEeV5(w, targetRealm, page, x);
+                    if (targetRealm != null) BuildMilitaryForces(w, targetRealm, page);
                     else NoCore(w, page, "尚未选中国家。");
                     return;
                 }

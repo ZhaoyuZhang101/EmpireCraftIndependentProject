@@ -5,10 +5,7 @@ using UnityEngine;
 namespace Orbis.Flat
 {
     /// <summary>
-    /// Live 3D RTS Unit Portrait ("大头贴") Studio Renderer inspired by Total War & Warcraft III.
-    /// Renders the ACTUAL rigged, culture-dressed HanTownVillager soldier (Infantry / Archer /
-    /// mounted Cavalry warhorse / Artillery gunner + bronze cannon) shaded with HanStudio 3-point
-    /// hero lighting & golden rim contour against a sculpted vaulted stone & heraldic banner niche.
+    /// Studio view of the selected regiment's uniform, mount, machine or hull.
     /// </summary>
     public sealed class RtsUnitPortraitStage : IDisposable
     {
@@ -18,11 +15,15 @@ namespace Orbis.Flat
         readonly GameObject root;
         readonly Camera stageCam;
         readonly RenderTexture renderTexture;
+        readonly EeUnitMeshBank models = new EeUnitMeshBank();
 
         GameObject backdropGo;
         TownArchitecture.InteriorScholarRig unitRig;
+        Transform miniature;
+        float miniatureYaw;
 
         RtsArmType loadedArm = (RtsArmType)255;
+        EeUnitId? loadedOrder;
         string loadedCulture;
         uint loadedRgb;
         float animTime;
@@ -61,12 +62,12 @@ namespace Orbis.Flat
             stageCam.targetTexture = renderTexture;
         }
 
-        public void SyncAndRender(RtsArmType arm, uint teamRgb, bool inCombat, float dt, string cultureFamily = "Huaxia")
+        public void SyncAndRender(RtsArmType arm, uint teamRgb, bool inCombat, float dt, string cultureFamily = "Huaxia", EeUnitSpec spec = null)
         {
             if (disposed || !stageCam || !renderTexture) return;
             string fam = string.IsNullOrEmpty(cultureFamily) ? "Huaxia" : cultureFamily;
-            if (loadedArm != arm || loadedRgb != teamRgb || loadedCulture != fam || unitRig == null)
-                RebuildPortrait(arm, teamRgb, fam);
+            if (loadedArm != arm || loadedRgb != teamRgb || loadedCulture != fam || loadedOrder != spec?.Id)
+                RebuildPortrait(arm, teamRgb, fam, spec);
 
             animTime += Mathf.Min(0.06f, Mathf.Max(0f, dt));
 
@@ -78,10 +79,12 @@ namespace Orbis.Flat
             {
                 float baseYaw = arm == RtsArmType.Cavalry ? -48f
                     : arm == RtsArmType.Artillery ? 32f
-                    : -16f;
+                    : loadedOrder.HasValue ? -32f : -16f;
                 float sway = Mathf.Sin(animTime * (inCombat ? 2.1f : 0.95f)) * (inCombat ? 6.5f : 4.0f);
                 unitRig.Root.localRotation = Quaternion.Euler(0f, baseYaw + sway, 0f);
             }
+            if (miniature)
+                miniature.localRotation = Quaternion.Euler(0f, miniatureYaw + 2f * Mathf.Sin(animTime), 0f);
 
             // Warm 3-point hero portrait illumination with front-facial key & golden torch rim
             float flicker = inCombat ? (0.95f + 0.08f * Mathf.Sin(animTime * 9.5f)) : 1f;
@@ -92,17 +95,20 @@ namespace Orbis.Flat
                 speakerSpot: new Vector4(StageOrigin.x + 0.12f, StageOrigin.y + spotY, StageOrigin.z - 0.85f, 1.28f * flicker),
                 keyDir: new Vector3(-0.26f, 0.56f, -0.79f),
                 keyColor: new Color(1.22f, 1.09f, 0.92f, 1f),
-                rimColor: inCombat ? new Color(1.38f, 0.80f, 0.38f, 1f) : new Color(1.16f, 0.92f, 0.54f, 1f));
+                rimColor: inCombat ? new Color(1.38f, 0.80f, 0.38f, 1f) : new Color(1.16f, 0.92f, 0.54f, 1f),
+                lightCharacters: unitRig != null);
 
             stageCam.Render();
         }
 
-        void RebuildPortrait(RtsArmType arm, uint teamRgb, string cultureFamily)
+        void RebuildPortrait(RtsArmType arm, uint teamRgb, string cultureFamily, EeUnitSpec spec)
         {
             ClearContents();
             loadedArm = arm;
             loadedRgb = teamRgb;
             loadedCulture = cultureFamily;
+            loadedOrder = spec?.Id;
+            stageCam.orthographic = false;
 
             uint safeRgb = teamRgb != 0 ? teamRgb : 0xC94B38u;
             uint accent = arm == RtsArmType.Cavalry ? 0xE8C25Au
@@ -112,6 +118,11 @@ namespace Orbis.Flat
 
             // 1. Vaulted stone arch niche + pleated heraldic faction war banner + glowing sconces
             backdropGo = TownArchitecture.BuildPortraitBackdrop(root.transform, safeRgb, accent, PortraitLayer);
+            if (EeBattlefieldModels.UsesVehicleOrShipMesh(spec))
+            {
+                FrameMiniature(spec, safeRgb);
+                return;
+            }
 
             // 2. Authentic rigged HanTownVillager soldier matching Realm Culture & Military Arm!
             TownGuardRole role = arm switch
@@ -127,8 +138,19 @@ namespace Orbis.Flat
                 cultureFamily, seed,
                 robeRgb: safeRgb, accentRgb: accent,
                 isFemale: false, isChild: false, isMonarch: false, isGuard: true, isScholar: false,
-                guardRole: role, layer: PortraitLayer);
+                guardRole: role, layer: PortraitLayer, uniform: spec);
             unitRig.Root.localPosition = Vector3.zero;
+            if (spec != null)
+            {
+                float top = unitRig.Actor.PoseMesh.bounds.max.y;
+                float bottom = arm == RtsArmType.Cavalry ? .02f : .42f;
+                var focus = StageOrigin + Vector3.up * ((top + bottom) * .5f);
+                stageCam.orthographic = true;
+                stageCam.orthographicSize = (top - bottom) * .55f + .08f;
+                stageCam.transform.position = focus + new Vector3(0f, .36f, -3.2f);
+                stageCam.transform.LookAt(focus, Vector3.up);
+                return;
+            }
 
             // 3. Arm-tailored hero portrait camera framing (chest-up for foot soldiers, dramatic 3/4 for horse & cannon!)
             switch (arm)
@@ -163,10 +185,66 @@ namespace Orbis.Flat
             }
         }
 
+        void FrameMiniature(EeUnitSpec spec, uint team)
+        {
+            var mesh = models.Get(spec, team, false);
+            var bounds = mesh.bounds;
+            float scale = 1.85f / Mathf.Max(bounds.size.x, Mathf.Max(bounds.size.y, bounds.size.z));
+            miniature = new GameObject(spec.Name) { layer = PortraitLayer }.transform;
+            miniature.SetParent(root.transform, false);
+            miniature.localScale = Vector3.one * scale;
+            miniature.localPosition = new Vector3(0f, bounds.extents.y * scale + (spec.Domain == EeDomain.Air ? .26f : .035f), -.16f);
+            miniatureYaw = spec.Domain == EeDomain.Air ? 145f : 122f;
+            miniature.localRotation = Quaternion.Euler(0f, miniatureYaw, 0f);
+            var model = new GameObject(spec.Id.ToString()) { layer = PortraitLayer };
+            model.transform.SetParent(miniature, false);
+            model.transform.localPosition = -bounds.center;
+            model.AddComponent<MeshFilter>().sharedMesh = mesh;
+            model.AddComponent<MeshRenderer>().sharedMaterial = TownArchitecture.InteriorSharedMaterial;
+
+            stageCam.orthographic = true;
+            stageCam.transform.position = miniature.position + new Vector3(0f, spec.Domain == EeDomain.Air ? 2.4f : 1.45f, -3.2f);
+            stageCam.transform.LookAt(miniature.position, Vector3.up);
+            float largest = 0;
+            for (int corner = 0; corner < 8; corner++)
+            {
+                var e = bounds.extents;
+                var point = miniature.TransformVector(new Vector3((corner & 1) == 0 ? e.x : -e.x,
+                    (corner & 2) == 0 ? e.y : -e.y, (corner & 4) == 0 ? e.z : -e.z));
+                largest = Mathf.Max(largest, Mathf.Abs(Vector3.Dot(point, stageCam.transform.right)));
+                largest = Mathf.Max(largest, Mathf.Abs(Vector3.Dot(point, stageCam.transform.up)));
+            }
+            stageCam.orthographicSize = largest * 1.09f + .025f;
+        }
+
+        static void Free(UnityEngine.Object item)
+        {
+            if (Application.isPlaying) UnityEngine.Object.Destroy(item);
+            else UnityEngine.Object.DestroyImmediate(item);
+        }
+
         void ClearContents()
         {
-            if (backdropGo) { UnityEngine.Object.Destroy(backdropGo); backdropGo = null; }
-            if (unitRig?.Root) { UnityEngine.Object.Destroy(unitRig.Root.gameObject); unitRig = null; }
+            if (backdropGo)
+            {
+                backdropGo.SetActive(false);
+                Free(backdropGo.GetComponent<MeshFilter>().sharedMesh);
+                Free(backdropGo);
+                backdropGo = null;
+            }
+            if (unitRig?.Root)
+            {
+                unitRig.Root.gameObject.SetActive(false);
+                Free(unitRig.Root.gameObject);
+                unitRig = null;
+            }
+            if (miniature)
+            {
+                miniature.gameObject.SetActive(false);
+                Free(miniature.gameObject);
+                miniature = null;
+                models.Dispose();
+            }
         }
 
         public void Dispose()
@@ -174,9 +252,10 @@ namespace Orbis.Flat
             if (disposed) return;
             disposed = true;
             ClearContents();
+            models.Dispose();
             if (stageCam) stageCam.targetTexture = null;
-            if (renderTexture) { renderTexture.Release(); UnityEngine.Object.Destroy(renderTexture); }
-            if (root) UnityEngine.Object.Destroy(root);
+            if (renderTexture) { renderTexture.Release(); Free(renderTexture); }
+            if (root) Free(root);
         }
     }
 }

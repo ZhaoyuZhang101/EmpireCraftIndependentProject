@@ -1056,7 +1056,6 @@ namespace Orbis.Flat
 
             SyncCoreTerritory();
             SyncAW3LegendControls();
-            StepCoreHarvestIfNeeded();
             if (CoreEnabled) TickAutosave();
             FollowCoreSelection();
             UpdateHudInfo();

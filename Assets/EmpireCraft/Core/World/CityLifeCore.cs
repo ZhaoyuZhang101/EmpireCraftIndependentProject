@@ -129,6 +129,7 @@ namespace EmpireCraft.Core
         public int MeatStock;
         public int FruitStock;
         public int PeltsStock;
+        public int FishStock, StoneStock, GoldStock, IronStock;
         public readonly List<InteriorOccupant> Occupants = new List<InteriorOccupant>();
     }
 
@@ -448,6 +449,8 @@ namespace EmpireCraft.Core
                     snap.MeatStock = stock.Meat;
                     snap.FruitStock = stock.Fruit;
                     snap.PeltsStock = stock.Pelts;
+                    snap.FishStock = stock.Fish; snap.StoneStock = stock.Stone;
+                    snap.GoldStock = stock.Gold; snap.IronStock = stock.Iron;
                 }
             }
 
@@ -696,7 +699,7 @@ namespace EmpireCraft.Core
                 InteriorStationKind.ShopCounter => ("柜台拨算盘记账", "正逐笔核对谷物布帛买卖账目", $"今日谷物存市 {snap.GrainStock} 份，来往行商比上月旺了不少。"),
                 InteriorStationKind.CustomerBarter => ("商肆议价换货", "正挑拣货品，与掌柜商议以物易物价码", "俺从村里拉来几车新粮，想换些上好木材与铁器回去。"),
                 InteriorStationKind.TeaTable => ("茶肆品茗闲谈", "正与街坊行客打听周边诸国动静", "听说各地书院近来常开大辩，连远方学子都坐车船赶来。"),
-                InteriorStationKind.GrainLedger => ("核验官仓粮簿", "正手持算筹竹简清点入库粮食账册", $"当前官仓实存谷物 {snap.GrainStock}、肉食 {snap.MeatStock}、果蔬 {snap.FruitStock}。"),
+                InteriorStationKind.GrainLedger => ("核验官仓粮簿", "正手持算筹竹简清点入库粮食账册", $"当前官仓实存谷物 {snap.GrainStock}、肉食 {snap.MeatStock}、果蔬 {snap.FruitStock}、鲜鱼 {snap.FishStock}。"),
                 InteriorStationKind.GrainSacks => ("码垛翻晒粮袋", "正扛运粮袋码放高台，检查防潮通风", "底垫木板都垫高了，哪怕连下几天雨也受不了潮！"),
                 InteriorStationKind.WatchMap => ("案前研判城防图", "正对照四门岗哨排班与周边路况", "城外官道与城墙箭垛视野清晰，若有敌骑十里外便能察觉。"),
                 InteriorStationKind.WeaponRack => ("擦拭弓弩长矛", "正在兵架前保养弦线、检点箭囊", "弓弦已上蜡，城防炮位与滚木礌石也都备齐了。"),
@@ -724,7 +727,7 @@ namespace EmpireCraft.Core
                 BuildingInteriorKind.Cottage => light + " 可点击室内人物查看身份、亲属与实时起居。",
                 BuildingInteriorKind.Workshop => light + " 炉火叮当与刨木声交织，源源供应城建与商货。",
                 BuildingInteriorKind.Market => light + " 乡民与行商在此互通有无、打听天下时局。",
-                BuildingInteriorKind.Granary => $"实存：谷物 {snap.GrainStock} · 木材 {snap.WoodStock} · 肉食 {snap.MeatStock} · 果蔬 {snap.FruitStock} · 皮毛 {snap.PeltsStock}。",
+                BuildingInteriorKind.Granary => $"实存：谷物 {snap.GrainStock} · 木材 {snap.WoodStock} · 肉食 {snap.MeatStock} · 果蔬 {snap.FruitStock} · 皮毛 {snap.PeltsStock} · 鲜鱼 {snap.FishStock} · 石料 {snap.StoneStock} · 黄金 {snap.GoldStock} · 铁矿 {snap.IronStock}。",
                 BuildingInteriorKind.Watchtower => light + " 戍卒轮值整备军械，守护城郭安危。",
                 _ => light + " 地方官吏与乡老于此处理政务文书。"
             };

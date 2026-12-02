@@ -1,3 +1,4 @@
+using EmpireCraft.Core;
 using UnityEngine;
 
 namespace Orbis.Flat
@@ -20,7 +21,7 @@ namespace Orbis.Flat
         /// and the HanStudio character shader so figures and rooms share unified warm illumination.
         /// </summary>
         public static void SyncStudioLighting(Vector4 lanternA, Vector4 lanternB, Vector4 speakerSpot,
-            Vector3? keyDir = null, Color? keyColor = null, Color? rimColor = null)
+            Vector3? keyDir = null, Color? keyColor = null, Color? rimColor = null, bool lightCharacters = true)
         {
             var roomMat = InteriorSharedMaterial;
             roomMat.SetVector(StudioLanternAId, lanternA);
@@ -29,6 +30,7 @@ namespace Orbis.Flat
             if (keyDir.HasValue) roomMat.SetVector(StudioKeyDirId, new Vector4(keyDir.Value.x, keyDir.Value.y, keyDir.Value.z, 0f));
             if (keyColor.HasValue) roomMat.SetColor(StudioKeyColorId, keyColor.Value);
 
+            if (!lightCharacters) return;
             var charMat = HanTownVillager.StudioSharedMaterial;
             HanTownVillager.SyncStudioTextures();
             charMat.SetVector(StudioLanternAId, lanternA);
@@ -48,7 +50,7 @@ namespace Orbis.Flat
             Transform parent, string name, string cultureFamily, int seed,
             uint robeRgb, uint accentRgb,
             bool isFemale, bool isChild, bool isMonarch, bool isGuard, bool isScholar,
-            TownGuardRole guardRole, int layer)
+            TownGuardRole guardRole, int layer, EeUnitSpec uniform = null)
         {
             var root = new GameObject(name).transform;
             root.SetParent(parent, false);
@@ -67,7 +69,9 @@ namespace Orbis.Flat
             actor.transform.localPosition = Vector3.zero;
             actor.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
 
-            if (guardRole != TownGuardRole.Civilian)
+            if (uniform != null)
+                actor.SetEpochUniform(uniform);
+            else if (guardRole != TownGuardRole.Civilian)
                 actor.SetGuardRole(guardRole);
             else if (isGuard)
                 actor.SetGuardRole(TownGuardRole.Infantry);

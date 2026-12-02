@@ -54,7 +54,7 @@ namespace Orbis.Flat
         string wbPinnedTooltipKey;
 
         // Storage & Suburb dynamic containers
-        readonly Label[] wbResourceVals = new Label[6];
+        readonly Label[] wbResourceVals = new Label[10];
         VisualElement wbSuburbsList;
         Label wbSuburbsSummary, wbAnnexedNote;
 
@@ -229,8 +229,8 @@ namespace Orbis.Flat
             var resGrid = new VisualElement { pickingMode = PickingMode.Ignore };
             resGrid.AddToClassList("wb-res-grid");
             secRes.Add(resGrid);
-            string[] resNames = { "谷物", "果实", "肉食", "木材", "兽皮", "国库银" };
-            for (int i = 0; i < 6; i++)
+            string[] resNames = { "谷物", "果实", "肉食", "木材", "兽皮", "国库银", "鲜鱼", "石材", "黄金", "铁矿" };
+            for (int i = 0; i < resNames.Length; i++)
             {
                 var card = new VisualElement { pickingMode = PickingMode.Ignore };
                 card.AddToClassList("wb-res-card");
@@ -447,10 +447,14 @@ namespace Orbis.Flat
                 wbResourceVals[4].text = stock.Pelts.ToString("N0");
                 var q = town.RecruitmentQuote(TownGuardRole.Archer);
                 wbResourceVals[5].text = q.Funds.ToString("N0");
+                wbResourceVals[6].text = stock.Fish.ToString("N0");
+                wbResourceVals[7].text = stock.Stone.ToString("N0");
+                wbResourceVals[8].text = stock.Gold.ToString("N0");
+                wbResourceVals[9].text = stock.Iron.ToString("N0");
             }
             else
             {
-                for (int i = 0; i < 6; i++) wbResourceVals[i].text = "-";
+                for (int i = 0; i < wbResourceVals.Length; i++) wbResourceVals[i].text = "-";
             }
             Visible(recruitment, !town.Village);
 

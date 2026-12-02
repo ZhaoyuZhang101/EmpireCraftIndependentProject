@@ -7,7 +7,9 @@ namespace Orbis.Flat
     // What stands on a lot. House, Hall, Market, Workshop and Granary are the game's culture models;
     // the rest came with the modern stages.
     public enum CityBuildingKind : byte { House, Hall, Market, Workshop, Granary, Palace, Rowhouse, Midrise, Slab, Highrise, Factory, Warehouse, Villa,
-        Hut, Longhouse, Kiln, Pen, Store, Hearth, Totem }
+        Hut, Longhouse, Kiln, Pen, Store, Hearth, Totem,
+        Barracks, ArcheryRange, StableFactory, SiegeFoundry, NavalDockyard, Airbase, TownCentre, FarmGranary, TradeMarket,
+        TimberYard, Academy, Quarry, GoldMine, IronMine, FishingDock, FishingBoat }
 
     public sealed class CityBuilding
     {
@@ -15,13 +17,14 @@ namespace Orbis.Flat
         public CityBuildingKind Kind;
         public CityPoint Centre, Axis;      // Axis: unit vector along the width (the building's front runs along it)
         public double Width, Depth;
+        public CityFacility Facility;
     }
 
     // The ground each kind of building really covers, eaves and all (metres). The city view measures the
     // game's models for the city's culture and passes them in; the defaults stand for the tests.
     public sealed class CitySizes
     {
-        public readonly double[] Width = new double[20], Depth = new double[20];
+        public readonly double[] Width = new double[(int)CityBuildingKind.FishingBoat + 1], Depth = new double[(int)CityBuildingKind.FishingBoat + 1];
         public static readonly CitySizes Default = new CitySizes();
         public CitySizes()
         {
@@ -49,6 +52,7 @@ namespace Orbis.Flat
         // Every built-up face of the street network, street to street: the ground a map tints as "town",
         // whether or not the face could be cut into lots.
         public readonly List<List<CityPoint>> Ground = new List<List<CityPoint>>();
+        public readonly List<CityBuilding> Facilities = new List<CityBuilding>();
         public readonly List<CityLot> Lots = new List<CityLot>();
         const double MaxBlockArea = 250000;
 
@@ -62,7 +66,7 @@ namespace Orbis.Flat
         static double W(CityBuildingKind k) => sizes.Width[(int)k];
         static double D(CityBuildingKind k) => sizes.Depth[(int)k];
 
-        public static CityLayout Build(CityGrowth city, CitySizes modelSizes = null)
+        public static CityLayout Build(CityGrowth city, CitySizes modelSizes = null, CityFacility[] facilities = null)
         {
             sizes = modelSizes ?? CitySizes.Default;
             var layout = new CityLayout();
@@ -104,6 +108,7 @@ namespace Orbis.Flat
             // dead-end lanes reach into blocks without bounding them: keep their line clear of houses
             foreach (var lot in layout.Lots) lot.Buildings.RemoveAll(b => OnRoad(g, b.Footprint));
             Resolve(city, layout);
+            CityFacility.Place(city, layout, facilities);
             return layout;
         }
 

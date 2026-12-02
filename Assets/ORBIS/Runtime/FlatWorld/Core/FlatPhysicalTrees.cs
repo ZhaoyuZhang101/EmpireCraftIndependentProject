@@ -32,6 +32,7 @@ namespace Orbis.Flat
     public static class FlatPhysicalTrees
     {
         public const int SlotsPerTile = 9;
+        public const float CartRoadHalfWidthInTiles = .019f;
         const double Tau = 2 * Math.PI;
         static readonly ConditionalWeakTable<WorldData, State> Worlds = new ConditionalWeakTable<WorldData, State>();
         static readonly FlatTreeInstance[] Empty = Array.Empty<FlatTreeInstance>();
@@ -49,7 +50,7 @@ namespace Orbis.Flat
         struct Dates { public double Regrow, Fruit; }
         sealed class Stand
         {
-            public int Tile;
+            public int Tile, RoadArms;
             public Structure Structure;
             public WaterKind Water;
             public float Canopy;
@@ -80,6 +81,12 @@ namespace Orbis.Flat
         static double CosDistance(double lon, double lat, double otherLon, double otherLat) =>
             Math.Sin(lat)*Math.Sin(otherLat) + Math.Cos(lat)*Math.Cos(otherLat)*Math.Cos(lon-otherLon);
         public static int Revision(WorldData w) => w != null && Worlds.TryGetValue(w, out var state) ? state.Revision : 0;
+
+        public static void RoadBuilt(WorldData world)
+        {
+            if (world != null && Worlds.TryGetValue(world,out var state))
+                lock (state) state.Revision++;
+        }
 
         // Include every tile intersecting a spherical cap, with each longitude visited at most once.
         static void VisitTiles(WorldData w, double lon, double lat, double radius, Action<int> visit)
@@ -228,18 +235,41 @@ namespace Orbis.Flat
         {
             var f=w.Facts;
             float canopy = stock != null && stock.MaxWood[tile] != 0 ? stock.BaseCanopy[tile] : f.Canopy[tile];
+            var structure=w.Buildings[tile];
+            int roadArms=structure==Structure.Road ? ConnectedRoadArms(w,tile) : 0;
             if (s.Stands.TryGetValue(tile,out var stand) && stand.Structure == w.Buildings[tile] && stand.Water == w.Water[tile] &&
-                stand.Canopy == canopy && stand.Species == f.Trees[tile] && stand.Cover == f.Vegetation[tile]) return stand;
+                stand.RoadArms == roadArms && stand.Canopy == canopy && stand.Species == f.Trees[tile] && stand.Cover == f.Vegetation[tile]) return stand;
             if (stand == null)
             {
                 if (s.Oldest.Count >= 8192) s.Stands.Remove(s.Oldest.Dequeue());
                 s.Oldest.Enqueue(tile);
             }
-            stand = new Stand { Tile=tile, Structure=w.Buildings[tile], Water=w.Water[tile], Canopy=canopy, Species=f.Trees[tile], Cover=f.Vegetation[tile] };
-            if (stand.Structure != Structure.None || FlatTerrainAnalysis.AreaWater(stand.Water) || stand.Canopy < .18f ||
+            stand = new Stand { Tile=tile, Structure=structure, RoadArms=roadArms, Water=w.Water[tile], Canopy=canopy, Species=f.Trees[tile], Cover=f.Vegetation[tile] };
+            if ((structure!=Structure.None && structure!=Structure.Road) || FlatTerrainAnalysis.AreaWater(stand.Water) || stand.Canopy < .18f ||
                 stand.Cover == VegetationCover.Bare || stand.Cover == VegetationCover.Ice) stand.Trees=Empty;
             s.Stands[tile]=stand;
             return stand;
+        }
+
+        static int ConnectedRoadArms(WorldData w,int tile)
+        {
+            int arms=0;
+            for (int dir=0;dir<4;dir++)
+            {
+                var next=w.Buildings[w.SphereNeighbor(tile,dir)];
+                if (next==Structure.Road || next==Structure.Bridge) arms |= 1<<dir;
+            }
+            // An unconnected road uses the map's north/south alignment.
+            return arms==0 ? 12 : arms;
+        }
+
+        static bool RoadCoversTrunk(int arms,double east,double north,float treeHeight)
+        {
+            // Trees may overhang a cart road, but their trunk bases must clear its travelled strip.
+            double clearance=CartRoadHalfWidthInTiles + .11*treeHeight;
+            if (east*east+north*north<=clearance*clearance) return true;
+            return Math.Abs(north)<=clearance && (arms & (east<0 ? 1 : 2))!=0 ||
+                   Math.Abs(east)<=clearance && (arms & (north<0 ? 4 : 8))!=0;
         }
 
         static FlatTreeInstance[] MakeStand(WorldData w,State state,Stand stand)
@@ -275,6 +305,7 @@ namespace Orbis.Flat
                 float variation=FMath.Unit(id^0xbf67u), stature=.86f+.27f*FMath.Unit(id^0xe729u);
                 float height=baseHeight*stature, radius=height*crownRatio;
                 double lon=(x/w.Width-.5)*Tau,lat=(y/w.Height-.5)*Math.PI;
+                if(stand.RoadArms!=0 && RoadCoversTrunk(stand.RoadArms,(x-col-.5)*Math.Cos(lat),y-row-.5,height))continue;
                 if(checkRiver && FlatWaterGeometry.RiverDistance(w,tile,(float)(x-col),(float)(y-row))<=radius+.008f)continue;
                 if(!inland && !InlandBounds(w,x,y,x,y,radius+.008) && !DryCrown(w,lon,lat,radius))continue;
                 bool occupied=false;

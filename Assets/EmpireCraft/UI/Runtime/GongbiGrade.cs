@@ -42,6 +42,11 @@ namespace EmpireCraft.UI
 
         void OnEnable() => GetComponent<Camera>().depthTextureMode |= DepthTextureMode.Depth;
         void OnRenderImage(RenderTexture source, RenderTexture destination) => Apply(source, destination, ref material, followMapLayer && PoliticalView);
-        void OnDestroy() { if (material) Destroy(material); }
+        void OnDestroy()
+        {
+            if (!material) return;
+            if (Application.isPlaying) Destroy(material);
+            else DestroyImmediate(material);
+        }
     }
 }

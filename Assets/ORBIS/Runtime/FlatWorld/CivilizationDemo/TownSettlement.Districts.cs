@@ -19,11 +19,7 @@ namespace Orbis.Flat
     {
         internal byte LayoutPlan { get; private set; }
         internal static bool ValidLayoutPlan(byte plan) => plan <= 2;
-        static byte ChoosePlan(int settlementKey)
-        {
-            uint key = unchecked((uint)settlementKey * 2654435761u);
-            return (byte)(1 + ((key ^ (key >> 16)) & 1));
-        }
+        static byte ChoosePlan(int settlementKey) => EmpireCraft.Core.CityGatheringSites.OpeningLayoutPlan(settlementKey);
 
         TownStreet[] streets;
         TownSite namedSite;

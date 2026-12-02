@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using EmpireCraft.Core;
 using System.IO;
 using UnityEngine;
 
@@ -15,6 +16,10 @@ namespace Orbis.Flat
             if (cargo.Fruit > 0) parts.Add("果实 " + cargo.Fruit);
             if (cargo.Meat > 0) parts.Add("肉 " + cargo.Meat);
             if (cargo.Pelts > 0) parts.Add("皮革 " + cargo.Pelts);
+            if (cargo.Fish > 0) parts.Add("鲜鱼 " + cargo.Fish);
+            if (cargo.Stone > 0) parts.Add("石材 " + cargo.Stone);
+            if (cargo.Gold > 0) parts.Add("黄金 " + cargo.Gold);
+            if (cargo.Iron > 0) parts.Add("铁矿 " + cargo.Iron);
             return string.Join("、", parts);
         }
 
@@ -30,6 +35,8 @@ namespace Orbis.Flat
             bool hasExpansion = hasDemolition || HasNonDefaultExpansion || NeedsExtendedStreetRegister;
             bool hasHouseholds = hasExpansion || districtHealth != 100 || districtNutrition != 100 || streetRegister != null ||
                 Array.Exists(roster, p => p.Health != 100 || p.Nutrition != 100 || p.Satiety != 100 || p.SpouseIndex >= 0);
+            bool gathering=Array.Exists(roster,p=>IsMining(p.Task) || p.Carrying.Fish>0 || p.Carrying.Stone>0 || p.Carrying.Gold>0 || p.Carrying.Iron>0);
+            if (gathering) w.Write(0x39574E54);
             w.Write(hasDemolition ? 0x38574E54 : hasExpansion ? 0x37574E54 : hasHouseholds ? 0x36574E54 : hasWallOrders ? 0x35574E54 : 0x34574E54);
             w.Write(Village); w.Write(observedSun); w.Write(IsNight); w.Write(GameDay);
             w.Write(Completed); w.Write(Lots.Length);
@@ -47,6 +54,7 @@ namespace Orbis.Flat
                 w.Write(p.WorkPoint.x); w.Write(p.WorkPoint.y); w.Write(p.WorkingAtSource);
                 w.Write(p.Carrying.Wood); w.Write(p.Carrying.Grain); w.Write(p.Carrying.Fruit);
                 w.Write(p.Carrying.Meat); w.Write(p.Carrying.Pelts);
+                if (gathering) { w.Write(p.Carrying.Fish); w.Write(p.Carrying.Stone); w.Write(p.Carrying.Gold); w.Write(p.Carrying.Iron); }
                 w.Write((byte)p.GuardRole); w.Write(p.NightShift); w.Write((byte)p.PostAttempt);
             }
             w.Write(FortificationsStarted); w.Write(FortificationWork); w.Write(ManualGateMask);
@@ -85,6 +93,8 @@ namespace Orbis.Flat
             try
             {
                 int version = r.ReadInt32();
+                bool gathering=version==0x39574E54;
+                if (gathering) { version=r.ReadInt32(); if (version<0x34574E54 || version>0x38574E54) return; }
                 bool legacy = version == 0x31574E54;
                 bool hasDemolition = version == 0x38574E54;
                 bool hasExpansion = hasDemolition || version == 0x37574E54;
@@ -119,13 +129,18 @@ namespace Orbis.Flat
                     p.WorkPoint = ReadPoint(r); p.WorkingAtSource = r.ReadBoolean();
                     p.Carrying = new TownCargo { Wood = r.ReadInt32(), Grain = r.ReadInt32(), Fruit = r.ReadInt32(),
                         Meat = r.ReadInt32(), Pelts = r.ReadInt32() };
+                    if (gathering)
+                    {
+                        p.Carrying.Fish=r.ReadInt32(); p.Carrying.Stone=r.ReadInt32(); p.Carrying.Gold=r.ReadInt32(); p.Carrying.Iron=r.ReadInt32();
+                        if (p.Carrying.Fish<0 || p.Carrying.Stone<0 || p.Carrying.Gold<0 || p.Carrying.Iron<0) return;
+                    }
                     if (hasDistricts)
                     {
                         p.GuardRole = (TownGuardRole)r.ReadByte(); p.NightShift = r.ReadBoolean(); p.PostAttempt = r.ReadByte();
                         if (p.GuardRole > TownGuardRole.Artillery || p.PostAttempt >= TownFortifications.Sides * 4 ||
                             p.GuardRole == TownGuardRole.Civilian && (p.NightShift || p.Task == Activity.Guard)) return;
                     }
-                    if (p.Task < Activity.Collect || p.Task > (paidFieldTroops ? Activity.Muster : hasDistricts ? Activity.Guard : Activity.Unload) || !ValidPoint(p.Position) || !ValidPoint(p.Facing) ||
+                    if (p.Task < Activity.Collect || p.Task > (gathering ? Activity.MineIron : paidFieldTroops ? Activity.Muster : hasDistricts ? Activity.Guard : Activity.Unload) || !ValidPoint(p.Position) || !ValidPoint(p.Facing) ||
                         !ValidPoint(p.WorkPoint) || !FMath.Finite(p.Remaining) || p.Loads < 0 || p.Visits < 0 || p.JobCycle < 0 ||
                         (uint)p.Destination >= Lots.Length || (uint)p.Bed >= Beds.Length || p.Carrying.Wood < 0 ||
                         p.Carrying.Grain < 0 || p.Carrying.Fruit < 0 || p.Carrying.Meat < 0 || p.Carrying.Pelts < 0) return;
@@ -210,6 +225,17 @@ namespace Orbis.Flat
                 RestoreLayout(established, plan);
                 for (int i = 0; i < Lots.Length; i++) Lots[i].Done = progress[i];
                 for (int i = 0; i < Beds.Length; i++) Beds[i].SownDay = sowing[i];
+                if (SharesUrbanFields)
+                {
+                    RegisterGatheringGround();
+                    var state=FlatHarvestResources.Of(WorkWorld);
+                    if (!state.GatheringFarms.ContainsKey(Site.City.Id))
+                        {
+                        var seed=CityGatheringSites.Farm(Site.City); double origin=FarmCalendarOrigin();
+                        for(int i=0;i<sowing.Length;i++)seed.Sown[i]=sowing[i]-origin;
+                    }
+                    SyncUrbanFields();
+                }
                 roster = back;
                 districtHealth = streetHealth; districtNutrition = streetSatiety; streetRegister = savedStreet;
                 observedSun = hadSun; IsNight = night; GameDay = day; Completed = completed;

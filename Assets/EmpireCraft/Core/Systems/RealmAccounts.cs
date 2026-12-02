@@ -187,6 +187,7 @@ namespace EmpireCraft.Core
             SkeletonRules.TerritoryElsewhere = SkeletonRules.PopulationElsewhere;
             SkeletonRules.SettlementElsewhere = SkeletonRules.PopulationElsewhere;
             using (FrameProfiler.Measure("empire.skeleton")) SkeletonRules.Month(w);
+            using (FrameProfiler.Measure("empire.gathering")) CityGatheringSites.AdvanceWorld(w,w.Month * EmpireRunner.DaysPerMonth);
             using (FrameProfiler.Measure("empire.accounts.month")) RealmAccounts.Month(w);
             if (w.Month % 12 == 0)
                 using (FrameProfiler.Measure("empire.accounts.year")) RealmAccounts.Year(w);
@@ -214,7 +215,11 @@ namespace EmpireCraft.Core
         public EmpireRunner(EmpireWorld world, double day)
         {
             World = world ?? throw new ArgumentNullException(nameof(world));
-            _originDay = day - world.Month * DaysPerMonth;
+            double savedWorkDay=world.Month*DaysPerMonth;
+            if (Orbis.Flat.FlatHarvestResources.TryGetExisting(world.Map,out var stock) && stock.LastGatherDay>=savedWorkDay &&
+                stock.LastGatherDay<savedWorkDay+DaysPerMonth) savedWorkDay=stock.LastGatherDay;
+            _originDay = day - savedWorkDay;
+            CityGatheringSites.AdvanceWorld(world,savedWorkDay);
             _step = Step;
         }
 
@@ -226,6 +231,7 @@ namespace EmpireCraft.Core
             LastFrameMonths = 0;
             _target = (int)Math.Floor((day - _originDay) / DaysPerMonth);
             if (World.Month < _target) FrameJobs.Run("empire.month", FrameJobs.Priority.Normal, _step);
+            CityGatheringSites.AdvanceWorld(World,MapMonth(day)*DaysPerMonth);
             return LastFrameMonths;
         }
 

@@ -63,7 +63,7 @@ namespace Orbis.Flat
             if (!FlatHarvestResources.TryGetExisting(WorkWorld, out var res)) return 0;
             var stock = res.CityStock(CityId);
             if (stock == null) return 0;
-            return Math.Max(0, stock.Wood + stock.Grain + stock.Fruit + stock.Meat + stock.Pelts);
+            return (int)Math.Min(int.MaxValue, (long)stock.Wood + stock.Grain + stock.Fruit + stock.Meat + stock.Pelts + stock.Fish + stock.Stone + stock.Iron + stock.Gold);
         }
 
         /// <summary>

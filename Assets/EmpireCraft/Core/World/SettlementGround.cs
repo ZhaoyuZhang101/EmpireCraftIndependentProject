@@ -8,6 +8,7 @@ namespace EmpireCraft.Core
     // geographic radians. Distances queried from FlatRiverCurves are meridional tiles.
     public static class SettlementGround
     {
+        public const double MetreInTiles = .017;
         public readonly struct Footing
         {
             public readonly double Longitude, Latitude;
@@ -57,7 +58,7 @@ namespace EmpireCraft.Core
                 double lat = (y / w.Height - .5) * Math.PI, cos = Math.Cos(lat);
                 // One town metre has equal angular length E and N. Only reduce its
                 // size when the physically narrower parallel cannot fit the plot.
-                double metres = Math.Min(.017, .43 * cos / halfEast) * (size == 0 ? 1 : size == 1 ? .72 : .48);
+                double metres = Math.Min(MetreInTiles, .43 * cos / halfEast) * (size == 0 ? 1 : size == 1 ? .72 : .48);
                 double hx = metres * halfEast / cos;
                 double hy = metres * halfNorth;
                 if (center.x <= hx || center.x >= 1 - hx || center.y <= hy || center.y >= 1 - hy) continue;

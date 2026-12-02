@@ -139,6 +139,10 @@ namespace EmpireCraft.Core
             Transfer(local.Pelts,ref old.Pelts,ref next.Pelts);
             Transfer(local.Fruit,ref old.Fruit,ref next.Fruit);
             Transfer(local.Meat,ref old.Meat,ref next.Meat);
+            Transfer(local.Fish,ref old.Fish,ref next.Fish);
+            Transfer(local.Stone,ref old.Stone,ref next.Stone);
+            Transfer(local.Gold,ref old.Gold,ref next.Gold);
+            Transfer(local.Iron,ref old.Iron,ref next.Iron);
         }
 
         public static void MoveCapital(EmpireWorld w,Realm r,City c)

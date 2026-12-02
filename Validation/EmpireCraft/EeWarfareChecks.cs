@@ -19,6 +19,13 @@ public static partial class RulesChecks
         for (int line = 0; line <= (int)EeUnitLine.AirStrike; line++)
             Check(EeUnitCatalog.LineSpecs((EeUnitLine)line).Count >= 2, $"line {(EeUnitLine)line} has multi-epoch progression");
 
+        foreach (int hulls in new[] { 0, 1, 2, 3, 8, 25 })
+        {
+            var fleetRoster = EeCityMilitarySystem.BuildNavalFleetRoster(null, hulls);
+            Check(fleetRoster.Where(e => e.Spec.Domain == EeDomain.Sea).Sum(e => e.RawUnits) == hulls,
+                $"Naval deployment conserves all {hulls} commissioned hulls");
+        }
+
         var spear = EeUnitCatalog.Get(EeUnitId.SteelPikeman);
         var cav = EeUnitCatalog.Get(EeUnitId.HeavyCataphract);
         var xbow = EeUnitCatalog.Get(EeUnitId.HeavyCrossbow);
@@ -46,117 +53,176 @@ public static partial class RulesChecks
         var map = FlatGenerator.Generate(256, 128, "EE-WARFARE-WORLD", TerrainPreset.Continents, default);
         var w = Start(map);
         w.Activate();
-        Run(w, 2); // 24 months of AI building construction, production & coastal flotilla launch
-
-        int builtBarracks = 0, builtDocks = 0, totalBatches = 0;
-        foreach (var r in w.LiveRealms)
+        var port = w.Cities.First(c => c.Alive && c.Realm != null &&
+            EeCityMilitarySystem.FindPortSeaTile(w, c) >= 0 && CityGatheringSites.TryFind(c, GatheringKind.Fish, out _));
+        var r0 = port.Realm;
+        var r1 = w.LiveRealms.First(r => r != r0 && r.Capital != null);
+        var dry = r1.Capital;
+        FlatHarvestResources.StoreCargo(w.Map, r0.Id, port.Id,
+            new TownCargo { Wood = 1000, Grain = 500, Stone = 200, Iron = 100, Gold = 40 });
+        CityGatheringSites.AdvanceFishing(port, w.Map.Day + 1, false);
+        var portWorks = EeCityMilitarySystem.GetOrSyncCityProfile(w, port);
+        for (int m = 0; m < 80 && portWorks.Slot(EeMilitaryBuildingKind.NavalDockyard).ProducedBatches == 0; m++)
         {
-            foreach (var c in r.Cities)
-            {
-                var p = EeCityMilitarySystem.GetOrSyncCityProfile(w, c);
-                if (p.Slot(EeMilitaryBuildingKind.Barracks).Level > 0) builtBarracks++;
-                if (p.Slot(EeMilitaryBuildingKind.NavalDockyard).Level > 0) builtDocks++;
-                for (int k = 0; k < 6; k++) totalBatches += p.Slots[k].ProducedBatches;
-            }
+            w.Month++;
+            EeCityMilitarySystem.Month(w);
         }
-        var activeFleets = EeCityMilitarySystem.AllActiveFleets(w).ToList();
-        Check(builtBarracks >= w.Cities.Count(c => c.Alive), "AI builds Barracks in every living city");
-        Check(builtDocks > 0 && activeFleets.Count > 0, $"Coastal AI cities build Naval Dockyards ({builtDocks}) and launch sea fleets ({activeFleets.Count})");
-        Check(totalBatches > 0, "AI military buildings continuously produce unit batches");
-
-        // 3. Tech Progression: Unlocking techs advances Realm Epoch & upgrades all unit lines automatically
-        var testRealm = activeFleets[0].realm;
-        string cul = TechnologySystem.GetCultureOf(testRealm);
-        if (!string.IsNullOrEmpty(cul))
+        Check(portWorks.Slot(EeMilitaryBuildingKind.Barracks).ProducedBatches > 0,
+            "Provisioned city builds and trains at an actual barracks");
+        Check(portWorks.Slot(EeMilitaryBuildingKind.NavalDockyard).ProducedBatches == 1 &&
+            NavySystem.Of(r0).Where(f => f.home_city_id == port.Key).Sum(f => f.warships) == 1,
+            "A working shore settlement commissions its first hull");
+        Check(EeCityMilitarySystem.GetOrSyncCityProfile(w, dry).Slots.All(s => s.Level == 0 && s.ProducedBatches == 0),
+            "An unfunded city cannot build or train");
+        int berth = EeCityMilitarySystem.FindPortSeaTile(w, port);
+        var f0 = new FleetData { id = 22201, kingdom_id = r0.Key, home_city_id = port.Key, zone_id = berth,
+            warships = 9, transports = 2, org = 100 };
+        var f1 = new FleetData { id = 22202, kingdom_id = r1.Key, zone_id = berth, warships = 8, transports = 2, org = 100 };
+        NavySystem.Of(r1).Add(f1);
+        Check(EeCityMilitarySystem.PortAccess(w, port) == EePortAccess.Open, "A neutral flotilla leaves shipping open");
+        WorldOps.StartWar(w, r0, r1);
+        Check(EeCityMilitarySystem.PortAccess(w, port) == EePortAccess.Blockaded && NavySystem.IsBlockaded(port),
+            "An unopposed enemy blocks the actual sea entrance and trade");
+        NavySystem.Of(r0).Add(f0);
+        Check(EeCityMilitarySystem.PortAccess(w, port) == EePortAccess.Contested && !NavySystem.IsBlockaded(port),
+            "An escort contests control at the same port");
+        f1.task = "retreat";
+        Check(EeCityMilitarySystem.PortAccess(w, port) == EePortAccess.Open, "A withdrawing raider immediately releases a port");
+        f1.task = "patrol";
+        bool barrier = false;
+        for (int t = w.Width; t < w.Map.Count-w.Width && !barrier; t++)
+            if (!EeCityMilitarySystem.IsSeaTile(w.Map,t) && t % w.Width > 0 && t % w.Width < w.Width-1 &&
+                EeCityMilitarySystem.IsSeaTile(w.Map,t-1) && EeCityMilitarySystem.IsSeaTile(w.Map,t+1))
+            {
+                barrier = true;
+                Check(!EeCityMilitarySystem.SharesApproach(w.Map,t-1,t+1), "Land prevents blockade pressure across an isthmus");
+            }
+        Check(barrier, "Seed includes an actual isthmus for the sea-control check");
+        foreach (var c in w.Cities.Where(c => c.Alive && c.Realm != null && EeCityMilitarySystem.FindPortSeaTile(w,c)<0).Take(1))
+            Check(EeCityMilitarySystem.PortAccess(w,c) == EePortAccess.Inland, "Landlocked stores cannot be blockaded");
+        // Training availability comes from the host era/policy; troops already issued a design keep it.
+        var policy = new ScenarioMilitaryTechnology { Tier = 2 };
+        var previousPolicy = EeUnitCatalog.Technology;
+        EeUnitCatalog.Technology = policy;
+        try
         {
-            TechnologySystem.EnsureLoaded();
-            foreach (var node in EeUnitCatalog.All)
-            {
-                if (!string.IsNullOrEmpty(node.RequiredTech))
-                    TechnologySystem.ForceResearch(cul, node.RequiredTech);
-            }
-            // Unlock era gate techs up through Tier 9 (Modern Warfare)
-            foreach (string tech in new[] { "stoneworking", "carpentry", "tanning", "writing", "rammed_earth_housing",
-                "copper_smelting", "masonry", "tiled_housing", "law_code", "census", "currency", "military_register",
-                "bronze_casting", "deep_mining", "silversmithing", "mathematics", "courtyard_housing", "bureaucracy", "taxation", "paper",
-                "ironworking", "crossbow", "architecture", "coastal_pilotage", "storied_housing", "postal_roads", "charter_towns", "standing_army",
-                "steelmaking", "alchemy", "printing", "movable_type", "ocean_navigation", "ward_housing", "civil_examination",
-                "gunpowder", "matchlock", "hongyi_cannon", "scientific_method", "naval_artillery", "urban_housing", "fiscal_reform",
-                "industrialization", "banking", "rifling", "steam_ironclads", "steam_press", "secular_philosophy", "political_economy",
-                "electricity", "automatic_weapons", "explosives", "motorization", "petrochemistry", "modern_warships", "telegraph", "mass_politics",
-                "assault_rifles", "armored_warfare", "aviation", "modern_armor", "naval_aviation", "naval_radar", "computing", "radio" })
-            {
-                TechnologySystem.ForceResearch(cul, tech);
-                TechnologySystem.GetRealmState(testRealm).Adopt(tech);
-            }
-            EeCityMilitarySystem.UpgradeRealmForcesNow(w, testRealm);
-            var sum = EeCityMilitarySystem.BuildSummary(w, testRealm);
-            EeUnitCatalog.TryResolveBestInLine(cul, EeUnitLine.MeleeInfantry, sum.EpochTier, out var bestInf, out _);
-            EeUnitCatalog.TryResolveBestInLine(cul, EeUnitLine.CavalryArmor, sum.EpochTier, out var bestArmor, out _);
-            EeUnitCatalog.TryResolveBestInLine(cul, EeUnitLine.NavalCapital, sum.EpochTier, out var bestShip, out _);
-            EeUnitCatalog.TryResolveBestInLine(cul, EeUnitLine.AirFighter, sum.EpochTier, out var bestAir, out _);
-            Check(sum.EpochTier >= 8 && bestInf != null && bestInf.EpochTier >= 8 && bestArmor != null && bestArmor.EpochTier >= 8
-                && bestShip != null && bestShip.EpochTier >= 7 && bestAir != null && bestAir.Domain == EeDomain.Air,
-                $"Unlocking modern techs advances Epoch ({sum.EpochTier}) and upgrades Infantry ({bestInf?.Name}), Armor ({bestArmor?.Name}), Battleships ({bestShip?.Name}), and Fighter Aircraft ({bestAir?.Name})");
+            var veteran = new CorpsData { strength = 400 };
+            var early = EeCityMilitarySystem.IssuedSpec(veteran, "test", EeUnitLine.MeleeInfantry, 11);
+            policy.Tier = 9;
+            var raised = EeCityMilitarySystem.IssuedSpec(new CorpsData(), "test", EeUnitLine.MeleeInfantry, 11);
+            var loaded = Newtonsoft.Json.JsonConvert.DeserializeObject<CorpsData>(
+                Newtonsoft.Json.JsonConvert.SerializeObject(veteran));
+            Check(early != null && raised.EpochTier > early.EpochTier &&
+                EeCityMilitarySystem.IssuedSpec(loaded, "test", EeUnitLine.MeleeInfantry, 0).Id == early.Id,
+                "Equipment survives era changes, facility closure and save/load");
+            policy.Forbidden = raised.Id;
+            var restricted = EeCityMilitarySystem.IssuedSpec(new CorpsData(), "test", EeUnitLine.MeleeInfantry, 11);
+            Check(restricted.Id != raised.Id && restricted.EpochTier <= policy.Tier,
+                "Future tech tree can withhold a particular design");
+            policy.Forbidden = null;
+            policy.Tier = 1;
+            var originalFleet = new FleetData { warships = 6 };
+            var firstRoster = EeCityMilitarySystem.BuildNavalFleetRoster(null, 6, fleet: originalFleet);
+            policy.Tier = 9;
+            var oldRoster = EeCityMilitarySystem.BuildNavalFleetRoster(null, 6, fleet: originalFleet);
+            var newRoster = EeCityMilitarySystem.BuildNavalFleetRoster(null, 6, fleet: new FleetData { warships = 6 });
+            Check(firstRoster.Select(x => x.Spec.Id).SequenceEqual(oldRoster.Select(x => x.Spec.Id))
+                && newRoster.Any(x => x.Spec.EpochTier >= 7), "Old flotillas keep hull designs while new ones use the era");
+            for (int hulls = 0; hulls <= 11; hulls++)
+                Check(EeCityMilitarySystem.BuildNavalFleetRoster(null, hulls).Where(x => x.Spec.Domain == EeDomain.Sea)
+                    .Sum(x => x.RawUnits) == hulls, $"Modern mixed fleet preserves {hulls} actual hulls");
+            Check(EeCityMilitarySystem.BuildNavalFleetRoster(null, 5, true, new FleetData { warships = 5, transports = 0 })
+                .All(e => e.Spec.Domain != EeDomain.Land), "A fleet without transports cannot deploy landing troops");
         }
+        finally { EeUnitCatalog.Technology = previousPolicy; }
 
         // 4. Background Numerical Battles: Land, Naval & Littoral (Land vs Sea)
-        var r0 = activeFleets[0].realm;
-        var f0 = activeFleets[0].fleet;
-        var r1 = activeFleets.FirstOrDefault(x => x.realm != r0).realm ?? w.LiveRealms.First(x => x != r0);
-        var f1 = activeFleets.FirstOrDefault(x => x.realm == r1).fleet ?? new FleetData { id = -999, kingdom_id = r1.Key, warships = 6, org = 100f };
-
-        var ckNaval = Ck3BattleSimulation.CreateEeTheaterBattle(
-            w, 1001L, activeFleets[0].seaTile, Ck3TerrainType.OpenSea, false, EeBattleTheater.Naval,
-            r0, 0xC94B38u, null, f0, "红方提督", 16, r1, 0x3B78B8u, null, f1, "蓝方提督", 14);
-        for (int step = 0; step < 80 && !ckNaval.IsFinished; step++) ckNaval.StepBattleDay();
-        Check(ckNaval.WinnerSide >= 0, "Background AI Naval Battle resolves cleanly");
-
-        var ckLittoral = Ck3BattleSimulation.CreateEeTheaterBattle(
-            w, 1002L, r1.Capital.Tile, Ck3TerrainType.CoastLittoral, false, EeBattleTheater.Littoral,
-            r0, 0xC94B38u, null, f0, "远征舰队提督", 16, r1, 0x3B78B8u, CorpsSystem.Of(r1).FirstOrDefault(), null, "岸防总兵", 15);
-        for (int step = 0; step < 80 && !ckLittoral.IsFinished; step++) ckLittoral.StepBattleDay();
-        Check(ckLittoral.WinnerSide >= 0, "Background AI Land-vs-Sea Littoral Battle resolves cleanly");
-
-        // 5. Grand 3D RTS Simulation: Pure Land (Combined Arms + Air), Pure Naval, and Land-vs-Sea Littoral!
-        var rtsLand = RtsFieldBattleSim.CreateEeBattle(
-            w, EeBattleTheater.Land, r0, 0xC94B38u, CorpsSystem.Of(r0).FirstOrDefault(), null, 360,
-            r1, 0x3B78B8u, CorpsSystem.Of(r1).FirstOrDefault(), null, 320);
-        for (int t = 0; t < 120; t++) rtsLand.Tick(0.1f);
-        Check(rtsLand.TotalArrowVolleys + rtsLand.TotalCannonSalvos + rtsLand.TotalMeleeHits > 0,
-            "3D RTS Land Battle with Tanks, Infantry, Artillery & Aircraft exchanges fire automatically");
-
-        var rtsNaval = RtsFieldBattleSim.CreateEeBattle(
-            w, EeBattleTheater.Naval, r0, 0xC94B38u, null, f0, 360, r1, 0x3B78B8u, null, f1, 300);
-        for (int t = 0; t < 120; t++) rtsNaval.Tick(0.1f);
-        Check(rtsNaval.Units.All(u => u.Domain == EeDomain.Sea || u.Domain == EeDomain.Air)
-            && rtsNaval.TotalArrowVolleys + rtsNaval.TotalCannonSalvos > 0,
-            "3D RTS Naval Battle deploys Escorts, Capital Ships & Strike/Carrier squadrons and exchanges salvos");
-
-        var rtsLittoral = RtsFieldBattleSim.CreateEeBattle(
-            w, EeBattleTheater.Littoral, r0, 0xC94B38u, null, f0, 420,
-            r1, 0x3B78B8u, CorpsSystem.Of(r1).FirstOrDefault(), null, 360);
-        for (int t = 0; t < 140; t++) rtsLittoral.Tick(0.1f);
-        bool shipsStayedInSea = rtsLittoral.Units.Where(u => u.IsAlive && u.Domain == EeDomain.Sea)
-            .All(u => rtsLittoral.SeaOnWestSide ? u.X <= rtsLittoral.ShorelineX - 2.5f : u.X >= rtsLittoral.ShorelineX + 2.5f);
-        bool landDefendersStayedOnShore = rtsLittoral.Units.Where(u => u.IsAlive && u.Domain == EeDomain.Land && !u.IsAmphibiousMarine)
-            .All(u => rtsLittoral.SeaOnWestSide ? u.X >= rtsLittoral.ShorelineX + 0.8f : u.X <= rtsLittoral.ShorelineX - 0.8f);
-        Check(shipsStayedInSea && landDefendersStayedOnShore && rtsLittoral.TotalArrowVolleys + rtsLittoral.TotalCannonSalvos > 0,
-            "3D RTS Littoral (Land vs Sea) enforces shoreline domain physics while exchanging cross-shore bombardment");
-
-        // Test manual RTS Move & Focus-Target commands
-        var friendly = rtsLittoral.Units.FirstOrDefault(u => u.Side == 0 && u.IsCombatCapable);
-        var hostile = rtsLittoral.Units.FirstOrDefault(u => u.Side == 1 && u.IsCombatCapable);
-        if (friendly != null && hostile != null)
+        var beforeBattlePolicy = EeUnitCatalog.Technology;
+        EeUnitCatalog.Technology = new ScenarioMilitaryTechnology { Tier = 9 };
+        try
         {
-            rtsLittoral.PlayerAiAutoControl = false;
-            rtsLittoral.IssueMoveOrder(friendly.UnitId, -10f, 4f);
-            Check(friendly.HasManualMoveOrder, "RTS Move Order accepted");
-            rtsLittoral.IssueTargetOrder(friendly.UnitId, hostile.UnitId);
-            Check(friendly.ManualTargetUnitId == hostile.UnitId && !friendly.HasManualMoveOrder, "RTS Target Order accepted");
-        }
+            var land0 = new CorpsData { strength = 360, home_city_id = port.Key, kingdom_id = r0.Key };
+            var land1 = new CorpsData { strength = 320, home_city_id = dry.Key, kingdom_id = r1.Key };
+            foreach (var c in new[] { port, dry })
+                foreach (var slot in EeCityMilitarySystem.GetOrSyncCityProfile(w,c).Slots) slot.Level = 9;
+            var ckNaval = Ck3BattleSimulation.CreateEeTheaterBattle(
+                w, 1001L, berth, Ck3TerrainType.OpenSea, false, EeBattleTheater.Naval,
+                r0, 0xC94B38u, null, f0, "红方提督", 16, r1, 0x3B78B8u, null, f1, "蓝方提督", 14);
+            for (int step = 0; step < 80 && !ckNaval.IsFinished; step++) ckNaval.StepBattleDay();
+            Check(ckNaval.WinnerSide >= 0, "Background AI Naval Battle resolves cleanly");
 
+            var ckLittoral = Ck3BattleSimulation.CreateEeTheaterBattle(
+                w, 1002L, r1.Capital.Tile, Ck3TerrainType.CoastLittoral, false, EeBattleTheater.Littoral,
+                r0, 0xC94B38u, null, f0, "远征舰队提督", 16, r1, 0x3B78B8u, land1, null, "岸防总兵", 15);
+            for (int step = 0; step < 80 && !ckLittoral.IsFinished; step++) ckLittoral.StepBattleDay();
+            Check(ckLittoral.WinnerSide >= 0, "Background AI Land-vs-Sea Littoral Battle resolves cleanly");
+
+            // 5. Grand 3D RTS Simulation: Pure Land (Combined Arms + Air), Pure Naval, and Land-vs-Sea Littoral!
+            var rtsLand = RtsFieldBattleSim.CreateEeBattle(
+                w, EeBattleTheater.Land, r0, 0xC94B38u, land0, null, 360,
+                r1, 0x3B78B8u, land1, null, 320);
+            for (int t = 0; t < 120; t++) rtsLand.Tick(0.1f);
+            Check(rtsLand.TotalArrowVolleys + rtsLand.TotalCannonSalvos + rtsLand.TotalMeleeHits > 0,
+                "3D RTS Land Battle with Tanks, Infantry, Artillery & Aircraft exchanges fire automatically");
+
+            var rtsNaval = RtsFieldBattleSim.CreateEeBattle(
+                w, EeBattleTheater.Naval, r0, 0xC94B38u, null, f0, 360, r1, 0x3B78B8u, null, f1, 300);
+            for (int t = 0; t < 120; t++) rtsNaval.Tick(0.1f);
+            Check(rtsNaval.Units.All(u => u.Domain == EeDomain.Sea || u.Domain == EeDomain.Air)
+                && rtsNaval.TotalArrowVolleys + rtsNaval.TotalCannonSalvos > 0,
+                "3D RTS Naval Battle deploys Escorts, Capital Ships & Strike/Carrier squadrons and exchanges salvos");
+
+            var rtsLittoral = RtsFieldBattleSim.CreateEeBattle(
+                w, EeBattleTheater.Littoral, r0, 0xC94B38u, null, f0, 420,
+                r1, 0x3B78B8u, land1, null, 360);
+            for (int t = 0; t < 140; t++) rtsLittoral.Tick(0.1f);
+            bool shipsStayedInSea = rtsLittoral.Units.Where(u => u.IsAlive && u.Domain == EeDomain.Sea)
+                .All(u => rtsLittoral.SeaOnWestSide ? u.X <= rtsLittoral.ShorelineX - 2.5f : u.X >= rtsLittoral.ShorelineX + 2.5f);
+            bool landDefendersStayedOnShore = rtsLittoral.Units.Where(u => u.IsAlive && u.Domain == EeDomain.Land && !u.IsAmphibiousMarine)
+                .All(u => rtsLittoral.SeaOnWestSide ? u.X >= rtsLittoral.ShorelineX + 0.8f : u.X <= rtsLittoral.ShorelineX - 0.8f);
+            Check(shipsStayedInSea && landDefendersStayedOnShore && rtsLittoral.TotalArrowVolleys + rtsLittoral.TotalCannonSalvos > 0,
+                "3D RTS Littoral (Land vs Sea) enforces shoreline domain physics while exchanging cross-shore bombardment");
+
+            // Test manual RTS Move & Focus-Target commands
+            var friendly = rtsLittoral.Units.FirstOrDefault(u => u.Side == 0 && u.IsCombatCapable);
+            var hostile = rtsLittoral.Units.FirstOrDefault(u => u.Side == 1 && u.IsCombatCapable);
+            if (friendly != null && hostile != null)
+            {
+                rtsLittoral.PlayerAiAutoControl = false;
+                rtsLittoral.IssueMoveOrder(friendly.UnitId, -10f, 4f);
+                Check(friendly.HasManualMoveOrder, "RTS Move Order accepted");
+                rtsLittoral.IssueTargetOrder(friendly.UnitId, hostile.UnitId);
+                Check(friendly.ManualTargetUnitId == hostile.UnitId && !friendly.HasManualMoveOrder, "RTS Target Order accepted");
+            }
+
+        }
+        finally { EeUnitCatalog.Technology = beforeBattlePolicy; }
+        // Rebase two separately commissioned ship designs at the same port.
+        var ships = NavySystem.Of(r0);
+        ships.Clear();
+        var oldSquadron = new FleetData { id = 22003, kingdom_id = r0.Key, home_city_id = port.Key, transports = 2 };
+        var newSquadron = new FleetData { id = 22004, kingdom_id = r0.Key, home_city_id = port.Key, transports = 1 };
+        ships.Add(oldSquadron);
+        ships.Add(newSquadron);
+        EeCityMilitarySystem.RegisterCommissionedHull(oldSquadron, destroyer, r0);
+        EeCityMilitarySystem.RegisterCommissionedHull(newSquadron, sub, r0);
+        NavySystem.Organize(r0, new System.Collections.Generic.List<City> { port }, w.Month);
+        var combined = ships.Single();
+        var roster = EeCityMilitarySystem.BuildNavalFleetRoster(r0,combined.warships,fleet:combined);
+        Check(combined.warships==2 && combined.transports==3 &&
+            roster.Any(e=>e.Spec.Id==destroyer.Id && e.RawUnits==1) &&
+            roster.Any(e=>e.Spec.Id==sub.Id && e.RawUnits==1), "Home port consolidation preserves the purchased hull types and transports");
         EmpireWorld.Current = null;
         Console.WriteLine($"PASS EE multi-epoch land/sea/air/littoral warfare ({checks} checks)");
+        EeBattleHandoff();
+        EeBattleShore();
     }
+    sealed class ScenarioMilitaryTechnology : IMilitaryTechnology
+    {
+        public int Tier;
+        public EeUnitId? Forbidden;
+        public int EpochOf(string culture) => Tier;
+        public bool CanTrain(string culture, EeUnitSpec unit) => unit.Id != Forbidden;
+    }
+
 }

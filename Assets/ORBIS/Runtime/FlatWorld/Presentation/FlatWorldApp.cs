@@ -250,7 +250,7 @@ namespace Orbis.Flat
             else if(e.keyCode==KeyCode.L){ToggleHudGlobeSpinLock();}
             e.StopPropagation();
         }
-        void OnApplicationFocus(bool focused) { }
+        void OnApplicationFocus(bool focused) { if (!focused) pointerOnTerrain=false; }
         void BindGroupedUI()
         {
             legend=root.Q<Label>("legend");waterStatus=root.Q<Label>("waterStatus");skyStatus=root.Q<Label>("skyStatus");

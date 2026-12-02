@@ -184,60 +184,6 @@ namespace Orbis.Flat
             return true;
         }
 
-        // Autonomous monthly city lumberjacks & hunters (Age of Empires villager economy at realm scale).
-        void StepCoreHarvestIfNeeded()
-        {
-            var w = CoreHere();
-            if (w == null || World?.Facts == null) return;
-            var state = FlatHarvestResources.Of(World);
-            if (state.LastSettledCoreMonth == w.Month) return;
-            if (state.LastSettledCoreMonth < 0)
-            {
-                state.LastSettledCoreMonth = w.Month;
-                return;
-            }
-            state.LastSettledCoreMonth = w.Month;
-
-            FlatHarvestResources.StepMonthlyEcology(World, w.Month, t => w.TileCity[t] >= 0 && w.Cities[w.TileCity[t]].Population > 2500);
-
-            int cityCount = w.Cities.Count;
-            if (cityCount == 0) return;
-            // Stagger autonomous wildlife hunts across cities while every city gathers modest sustainable timber.
-            for (int cid = 0; cid < cityCount; cid++)
-            {
-                var city = w.Cities[cid];
-                if (!city.Alive || city.Tiles.Count == 0 || townDemo && townDemo.WorksFor(cid)) continue;
-                int realmId = city.Realm != null && city.Realm.Alive ? city.Realm.Id : -1;
-
-                // 1) Lumberjacks harvest 4..18 wood/month from the richest wooded tile in city territory.
-                int bestWoodTile = -1;
-                ushort bestStanding = 0;
-                for (int k = 0; k < city.Tiles.Count; k++)
-                {
-                    int t = city.Tiles[k];
-                    ushort sw = state.StandingWood[t];
-                    if (sw > bestStanding) { bestStanding = sw; bestWoodTile = t; }
-                }
-                if (bestWoodTile >= 0 && bestStanding > 20)
-                {
-                    int demand = Math.Clamp((int)(city.Population / 450.0) + 3, 3, 16);
-                    // Leave a 15% seed stand in autonomous logging unless population pressure is very high.
-                    int floor = city.Population > 8000 ? 0 : state.MaxWood[bestWoodTile] * 15 / 100;
-                    int allowed = Math.Max(0, bestStanding - floor);
-                    if (allowed > 0)
-                        FlatHarvestResources.HarvestWood(World, bestWoodTile, Math.Min(demand, allowed), realmId, cid, out _, out _);
-                }
-
-                // 2) Hunters occasionally bag wild Deer/Rabbit roaming inside or bordering city territory.
-                if (((cid + w.Month) % 6) == 0 && World.Wildlife != null && World.Wildlife.Count > 12)
-                {
-                    var game = FlatHarvestResources.FindNearestHuntable(World, city.Tile % World.Width + 0.5, city.Tile / World.Width + 0.5, 2.2, out _);
-                    if (game != null)
-                        FlatHarvestResources.HuntActor(World, game, realmId, cid, out _, out _);
-                }
-            }
-        }
-
         string FormatTileHarvestHud(int tile)
         {
             if (World?.Facts == null || tile < 0 || tile >= World.Count) return string.Empty;

@@ -22,6 +22,8 @@ namespace Orbis.Flat
             public bool UsesVehicles;
             public HanTownVillager[] Soldiers;
             public GameObject[] Vehicles;
+            public MeshFilter[] VehicleFilters;
+            public bool CompactVehicles;
             public TownBuildingShadows.Caster[] Shadows;
             public GameObject BannerGo;
             public MeshFilter BannerFilter;
@@ -37,7 +39,9 @@ namespace Orbis.Flat
         }
 
         readonly Transform root;
+        readonly EeUnitMeshBank unitModels = new EeUnitMeshBank();
         readonly PlanetLocation center;
+        readonly PlanetLocalProjection fieldProjection;
         readonly float scale; // radians per settlement metre (matches city detail scale!)
         readonly Material glintMat, smokeMat;
         readonly Mesh arrowMesh, cannonballMesh, smokeMesh, dustMesh, flashMesh, ringMesh, routBannerMesh;
@@ -51,8 +55,7 @@ namespace Orbis.Flat
         readonly GameObject selectionRing;
         readonly GameObject groundGo;
         readonly Mesh groundMesh;
-        GameObject oceanGo;
-        Mesh oceanMesh;
+        readonly TownBattleWater ocean;
         readonly TownHanImpactView impacts;
 
         public readonly RtsFieldBattleSim Sim;
@@ -67,7 +70,8 @@ namespace Orbis.Flat
         {
             Encounter = encounter ?? throw new ArgumentNullException(nameof(encounter));
             center = encounter.Location;
-            scale = metresScale;
+            fieldProjection = new PlanetLocalProjection(center);
+            scale = (float)(encounter.Shore?.RadiansPerMetre ?? metresScale);
             root = TownDemoView.Child(parent, $"实时野战战场_{encounter.AttackerRealm.Name}_vs_{encounter.DefenderRealm.Name}");
 
             var shader = Resources.Load<Shader>("ORBIS/CivilizationDemo/TownVolleyGlint");
@@ -103,13 +107,14 @@ namespace Orbis.Flat
             Sim = RtsFieldBattleSim.CreateEeBattle(
                 EmpireWorld.Current, encounter.Theater,
                 encounter.AttackerRealm, aRgb, encounter.AttackerCorps, encounter.AttackerFleet, aInit,
-                encounter.DefenderRealm, dRgb, encounter.DefenderCorps, encounter.DefenderFleet, dInit);
+                encounter.DefenderRealm, dRgb, encounter.DefenderCorps, encounter.DefenderFleet, dInit, encounter.Ck3Sim);
             encounter.Ck3Sim?.ApplyCk3StateToRtsSim(Sim);
             SelectedUnitId = -1; // Nothing selected until clicked (hover shows compact HP tooltip!)
 
             for (int i = 0; i < Sim.Units.Count; i++)
                 CreateRegimentVisual(Sim.Units[i]);
-            BuildOceanArenaIfNeeded();
+            if (Sim.Theater != EeBattleTheater.Land)
+                ocean = new TownBattleWater(root, Sim, center, scale, OffsetMetres);
 
             // Total War battlefield ground dressing spanning both deployed battle lines
             float minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
@@ -119,7 +124,7 @@ namespace Orbis.Flat
                 minX = Mathf.Min(minX, u.X); maxX = Mathf.Max(maxX, u.X);
                 minZ = Mathf.Min(minZ, u.Z); maxZ = Mathf.Max(maxZ, u.Z);
             }
-            if (minX <= maxX && Sim.Theater != EeBattleTheater.Naval)
+            if (minX <= maxX && Sim.Theater == EeBattleTheater.Land)
             {
                 groundMesh = TownArchitecture.BattlefieldDressing((int)(encounter.Key & 0x7fffffff),
                     minX - 14f, maxX + 14f, minZ - 12f, maxZ + 12f);
@@ -154,7 +159,8 @@ namespace Orbis.Flat
             {
                 soldiers[i] = HanTownVillager.Create(root, 400 + u.UnitId * 10 + i, u.CultureFamily, u.UnitId * 97 + i * 17);
                 // For artillery battery: slot 0 is cannon + gunner, slot 1 is escort loader!
-                soldiers[i].SetGuardRole(u.Arm == RtsArmType.Artillery && i > 0 ? TownGuardRole.Infantry : role);
+                if (u.EeSpec != null) soldiers[i].SetEpochUniform(u.EeSpec);
+                else soldiers[i].SetGuardRole(u.Arm == RtsArmType.Artillery && i > 0 ? TownGuardRole.Infantry : role);
                 soldiers[i].name = $"{u.Name}_{i + 1}";
             }
 
@@ -203,12 +209,30 @@ namespace Orbis.Flat
             };
         }
 
-        PlanetLocation OffsetMetres(float eastMetres, float northMetres)
+        internal PlanetLocation OffsetMetres(float x, float z)
         {
-            double cosLat = Math.Max(0.25, Math.Cos(center.Latitude));
-            return new PlanetLocation(
-                center.Longitude + (eastMetres * scale) / cosLat,
-                Math.Max(-1.48, Math.Min(1.48, center.Latitude + northMetres * scale)));
+            if (Encounter.Shore == null)
+                return PlanetCoordinateSystem.FromWorld(fieldProjection.Exp(x * scale, z * scale), default, 1);
+            var point = Encounter.Shore.PointAt(x, z);
+            return new PlanetLocation(point.Longitude * Math.PI / 180, point.Latitude * Math.PI / 180);
+        }
+
+        PlanetLocation FormationLocation(RtsUnit unit, float x, float z) =>
+            OffsetMetres(Encounter.Shore == null ? x : Sim.ClampDomainX(unit, x), z);
+
+        float FieldBearing(float dx, float dz, float z) => Encounter.Shore == null
+            ? Mathf.Atan2(dx, dz) * Mathf.Rad2Deg : (float)Encounter.Shore.Bearing(dx, dz, z);
+
+        internal Vector2 FieldCoordinates(PlanetLocation location)
+        {
+            if (Encounter.Shore != null)
+            {
+                var point = new FlatSeaPoint(location.Longitude * 180 / Math.PI, location.Latitude * 180 / Math.PI);
+                Encounter.Shore.FieldAt(point, out double x, out double z);
+                return new Vector2((float)x, (float)z);
+            }
+            var offset = fieldProjection.Log(PlanetCoordinateSystem.SurfaceNormal(location));
+            return new Vector2((float)(offset.X / scale), (float)(offset.Y / scale));
         }
 
         public void TickAndDraw(float dt, bool running, FlatScrollNavigator nav, Camera camera, TownBuildingShadows shadows, TownDemoHud hud)
@@ -216,7 +240,7 @@ namespace Orbis.Flat
             HandleRtsPointerOrders(camera, nav);
             if (running && !Paused) Sim.Tick(Mathf.Min(0.08f, dt));
             impacts.Tick(camera, running && !Paused ? dt : 0f);
-            if (oceanGo) TownDemoView.Place(oceanGo.transform, nav, center, scale);
+            ocean?.Draw(nav, Sim.Elapsed);
             if (groundGo) TownDemoView.Place(groundGo.transform, nav, center, scale);
 
             // 1. Place & animate every Total War regiment formation on the live 3D planet terrain!
@@ -227,7 +251,7 @@ namespace Orbis.Flat
                 rv.NextImpactAt = Mathf.Max(0f, rv.NextImpactAt - dt);
                 if (rv.UsesVehicles)
                 {
-                    DrawVehicleOrShipRegiment(u, rv, nav);
+                    DrawVehicleOrShipRegiment(u, rv, nav, shadows);
                     continue;
                 }
 
@@ -244,11 +268,11 @@ namespace Orbis.Flat
                 if (fwd.sqrMagnitude < 1e-4f) fwd = u.Side == 0 ? Vector2.right : Vector2.left;
                 fwd.Normalize();
                 Vector2 right = new Vector2(-fwd.y, fwd.x);
-                float yaw = Mathf.Atan2(fwd.x, fwd.y) * Mathf.Rad2Deg;
+                float yaw = FieldBearing(fwd.x, fwd.y, u.Z);
 
                 // Dynamically shrink/reshape normal-human-scale phalanx based on live surviving troop count!
                 var spec = RtsFormationSpec.ForRegiment(u.SoldiersAlive, u.Arm);
-                int aliveVis = Mathf.Clamp(spec.ModelCount, 1, rv.Soldiers.Length);
+                int aliveVis = Mathf.Clamp(Math.Min(spec.ModelCount, u.SoldiersAlive), 1, rv.Soldiers.Length);
                 u.VisualModels = aliveVis;
                 Sim.Batteries.TryGetValue(u.UnitId, out var bat);
 
@@ -306,7 +330,7 @@ namespace Orbis.Flat
                         }
                     }
 
-                    var loc = OffsetMetres(pos.x, pos.y);
+                    var loc = FormationLocation(u, pos.x, pos.y);
                     if (!TownDemoView.Place(actor.transform, nav, loc, scale)) continue;
                     var north = actor.transform.forward;
                     // Keep X/Z rotation strictly zero so HanPixel shader's 2.5D ground footing stays crisp & upright!
@@ -369,7 +393,7 @@ namespace Orbis.Flat
 
                 // Place 3D Heraldic Regiment Standard: upright when steady, tilted/shuddering when disrupted, drooped white flag when routing!
                 float backDist = spec.Rows * spec.DepthSpacing * 0.5f + 0.65f;
-                var flagLoc = OffsetMetres(u.X - fwd.x * backDist, u.Z - fwd.y * backDist);
+                var flagLoc = FormationLocation(u, u.X - fwd.x * backDist, u.Z - fwd.y * backDist);
                 if (rv.BannerFilter)
                 {
                     var wantMesh = u.Action == RtsUnitAction.Routing ? routBannerMesh : rv.BannerMesh;
@@ -444,7 +468,7 @@ namespace Orbis.Flat
                 if (Sim.Units[i].UnitId == SelectedUnitId && Sim.Units[i].IsAlive) { selUnit = Sim.Units[i]; break; }
             if (selUnit != null && TownDemoView.Place(selectionRing.transform, nav, OffsetMetres(selUnit.X, selUnit.Z), scale * 1.95f))
             {
-                float selYaw = Mathf.Atan2(selUnit.FacingX, selUnit.FacingZ) * Mathf.Rad2Deg;
+                float selYaw = FieldBearing(selUnit.FacingX, selUnit.FacingZ, selUnit.Z);
                 selectionRing.transform.rotation *= Quaternion.Euler(0f, selYaw, 0f);
                 selectionRing.SetActive(true);
             }
@@ -479,10 +503,11 @@ namespace Orbis.Flat
                     deserterVisuals[d.Id] = dv;
                 }
 
-                var loc = OffsetMetres(d.X, d.Z);
+                var loc = regiments.TryGetValue(d.SourceUnitId, out var source)
+                    ? FormationLocation(source.Unit, d.X, d.Z) : OffsetMetres(d.X, d.Z);
                 if (!TownDemoView.Place(dv.Actor.transform, nav, loc, scale)) continue;
                 var north = dv.Actor.transform.forward;
-                float yaw = Mathf.Atan2(d.FacingX, d.FacingZ) * Mathf.Rad2Deg;
+                float yaw = FieldBearing(d.FacingX, d.FacingZ, d.Z);
                 float weave = Mathf.Sin(Sim.Elapsed * 9.2f + d.Id * 2.13f) * 11f;
                 // Keep X/Z rotation strictly zero so HanPixel shader footing keeps sprinting deserters crisp & upright!
                 dv.Actor.transform.rotation *= Quaternion.Euler(0f, yaw + weave, 0f);
@@ -531,7 +556,7 @@ namespace Orbis.Flat
                         float lat = (k - (spread - 1) * 0.5f) * 0.42f;
                         float lag = ((k * 37) % 5) * 0.012f; // staggered sheaf depth
                         Vector2 dir2 = new Vector2(p.TargetX - p.StartX, p.TargetZ - p.StartZ);
-                        float yaw = Mathf.Atan2(dir2.x, dir2.y) * Mathf.Rad2Deg;
+                        float yaw = FieldBearing(dir2.x, dir2.y, pz);
                         float tk = Mathf.Clamp01(t - lag);
                         float pitch = Mathf.Lerp(-28f, 28f, tk);
                         float arcK = 4f * tk * (1f - tk) * p.ArcHeight + 0.9f + ((k & 1) == 0 ? 0.12f : -0.08f);
@@ -669,17 +694,24 @@ namespace Orbis.Flat
             foreach (var pair in regiments)
             {
                 var rv = pair.Value;
-                if (!rv.Unit.IsAlive || !rv.BannerGo.activeInHierarchy) continue;
-                Vector3 centerWorld = rv.UsesVehicles && rv.Vehicles != null && rv.Vehicles.Length > 0 && rv.Vehicles[0] && rv.Vehicles[0].activeInHierarchy
-                    ? rv.Vehicles[0].transform.position
-                    : (rv.Soldiers != null && rv.Soldiers.Length > 0 && rv.Soldiers[0] && rv.Soldiers[0].gameObject.activeInHierarchy
-                        ? rv.Soldiers[0].transform.position : rv.BannerGo.transform.position);
+                if (!TryGetRegimentPosition(rv.Unit.UnitId, out Vector3 centerWorld)) continue;
                 Vector3 scr = camera.WorldToScreenPoint(centerWorld);
                 if (scr.z <= 0f) continue;
                 float d = Vector2.Distance(screen, new Vector2(scr.x, scr.y));
                 if (d < best) { best = d; found = rv.Unit.UnitId; }
             }
             return found;
+        }
+
+        internal bool TryGetRegimentPosition(int id, out Vector3 point)
+        {
+            point = default;
+            if (!regiments.TryGetValue(id,out var rv) || !rv.Unit.IsAlive || !rv.BannerGo.activeInHierarchy) return false;
+            var vehicle = rv.UsesVehicles && rv.Vehicles?.Length > 0 ? rv.Vehicles[0] : null;
+            var soldier = rv.Soldiers?.Length > 0 ? rv.Soldiers[0] : null;
+            point = vehicle && vehicle.activeInHierarchy ? vehicle.transform.position :
+                soldier && soldier.gameObject.activeInHierarchy ? soldier.transform.position : rv.BannerGo.transform.position;
+            return true;
         }
 
         public bool HitRegiment(Camera camera, Vector2 screen)
@@ -906,6 +938,7 @@ namespace Orbis.Flat
         public void Dispose()
         {
             impacts?.Dispose();
+            unitModels.Dispose();
             foreach (var rv in regiments.Values) if (rv.BannerMesh) UnityEngine.Object.Destroy(rv.BannerMesh);
             regiments.Clear();
             deserterVisuals.Clear();
@@ -915,7 +948,7 @@ namespace Orbis.Flat
             if (smokeMesh) UnityEngine.Object.Destroy(smokeMesh);
             if (dustMesh) UnityEngine.Object.Destroy(dustMesh);
             if (groundMesh) UnityEngine.Object.Destroy(groundMesh);
-            if (oceanMesh) UnityEngine.Object.Destroy(oceanMesh);
+            ocean?.Dispose();
             if (smokeMat && smokeMat != glintMat) UnityEngine.Object.Destroy(smokeMat);
             if (flashMesh) UnityEngine.Object.Destroy(flashMesh);
             if (ringMesh) UnityEngine.Object.Destroy(ringMesh);

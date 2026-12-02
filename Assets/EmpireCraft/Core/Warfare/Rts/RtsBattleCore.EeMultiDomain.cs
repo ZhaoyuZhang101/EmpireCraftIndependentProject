@@ -12,9 +12,8 @@ namespace EmpireCraft.Core
 
             if (u.Domain == EeDomain.Sea)
                 return SeaOnWestSide ? Math.Min(ShorelineX - 2.6f, cx) : Math.Max(ShorelineX + 2.6f, cx);
-            if (!u.IsAmphibiousMarine)
-                return SeaOnWestSide ? Math.Max(ShorelineX + 0.9f, cx) : Math.Min(ShorelineX - 0.9f, cx);
-            return cx;
+            float shoreMargin = u.IsAmphibiousMarine ? .35f : .9f;
+            return SeaOnWestSide ? Math.Max(ShorelineX + shoreMargin, cx) : Math.Min(ShorelineX - shoreMargin, cx);
         }
 
         void TickEeMultiDomainUnit(RtsUnit u, RtsTacticalOrder order, float dt)

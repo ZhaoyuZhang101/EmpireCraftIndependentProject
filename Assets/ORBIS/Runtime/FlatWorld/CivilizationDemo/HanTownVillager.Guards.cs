@@ -13,7 +13,7 @@ namespace Orbis.Flat
 
         public void SetGuardRole(TownGuardRole role)
         {
-            if (role == GuardRole || !bodyMesh) return;
+            if ((role == GuardRole && epochLease == null) || !bodyMesh) return;
             if ((byte)role > (byte)TownGuardRole.Artillery) role = TownGuardRole.Civilian;
             SetNightWatchTorch(false);
             ClearWallPose();
@@ -29,6 +29,8 @@ namespace Orbis.Flat
                 }
             }
             bodyMesh.sharedMesh = model;
+            assets.ReturnEpoch(epochLease);
+            epochLease = null;
             assets.ReturnIdentity(dutyLease);
             dutyLease = next;
             GuardRole = role;

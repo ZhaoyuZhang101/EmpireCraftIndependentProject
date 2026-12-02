@@ -8,6 +8,12 @@ namespace Orbis.Flat
         public bool startInTownDemo;
         TownCivilizationDemo townDemo;
         bool townRequested;
+
+        internal bool TryGetGatheringPointer(out Vector2 point)
+        {
+            point = ScreenPoint(editPointer);
+            return pointerOnTerrain && !dragging && !screenshotMode;
+        }
         internal float TownClockRate => speed;
         internal void SetTownStatus(string message) => SetStatus(message);
         internal const float CalendarSecondsPerDay = 120f;

@@ -217,22 +217,11 @@ namespace EmpireCraft.Core
         }
     }
 
-    public readonly struct EeEpochRefitBonus
+    /// <summary>Read-only adapter supplied by the campaign technology tree. The catalog never advances research.</summary>
+    public interface IMilitaryTechnology
     {
-        public readonly int MetallurgyLevel;
-        public readonly int DoctrineLevel;
-        public readonly float AttackMul;
-        public readonly float ArmorMul;
-        public readonly float RangeMul;
-
-        public EeEpochRefitBonus(int met, int doc, float atk, float arm, float rng)
-        {
-            MetallurgyLevel = met;
-            DoctrineLevel = doc;
-            AttackMul = atk;
-            ArmorMul = arm;
-            RangeMul = rng;
-        }
+        int EpochOf(string culture);
+        bool CanTrain(string culture, EeUnitSpec unit);
     }
 
     /// <summary>
@@ -549,11 +538,13 @@ namespace EmpireCraft.Core
             _ => "兵种谱系"
         };
 
+        // Null uses the existing campaign era. Install once at campaign bootstrap to add per-unit prerequisites.
+        public static IMilitaryTechnology Technology { get; set; }
+
         public static int CultureEpochTier(string culture)
         {
-            if (string.IsNullOrEmpty(culture)) return 1;
-            TechnologySystem.EnsureLoaded();
-            return Math.Clamp(TechnologySystem.GetEraTier(culture), 1, 11);
+            if (Technology != null) return Math.Clamp(Technology.EpochOf(culture), 1, 11);
+            return string.IsNullOrEmpty(culture) ? 1 : Math.Clamp(TechnologySystem.GetEraTier(culture), 1, 11);
         }
 
         public static int RealmEpochTier(Realm realm)
@@ -563,17 +554,8 @@ namespace EmpireCraft.Core
             return CultureEpochTier(culture);
         }
 
-        public static bool IsUnlocked(string culture, EeUnitSpec spec)
-        {
-            if (spec == null) return false;
-            if (string.IsNullOrEmpty(spec.RequiredTech)) return true;
-            if (string.IsNullOrEmpty(culture)) return false;
-            TechnologySystem.EnsureLoaded();
-            if (TechnologySystem.HasTech(culture, spec.RequiredTech)) return true;
-            // Fallback epoch progression so scenarios or cultures that advanced eras always unlock core epoch lines
-            int era = CultureEpochTier(culture);
-            return era > spec.EpochTier;
-        }
+        public static bool IsUnlocked(string culture, EeUnitSpec spec) =>
+            spec != null && spec.EpochTier <= CultureEpochTier(culture) && (Technology?.CanTrain(culture, spec) ?? true);
 
         /// <summary>
         /// Resolves the highest unlocked unit along an Empire Earth unit line for the given culture & building level,
@@ -584,11 +566,11 @@ namespace EmpireCraft.Core
             current = null;
             nextUpgrade = null;
             if (!ByLine.TryGetValue(line, out var list) || list.Count == 0) return false;
-            int cap = Math.Clamp(maxBuildingTier, 1, 11);
+            int cap = Math.Min(maxBuildingTier, CultureEpochTier(culture));
             for (int i = 0; i < list.Count; i++)
             {
                 var candidate = list[i];
-                if (candidate.EpochTier <= cap && IsUnlocked(culture, candidate))
+                if (candidate.EpochTier <= cap && (Technology?.CanTrain(culture, candidate) ?? true))
                 {
                     current = candidate;
                 }
@@ -600,41 +582,6 @@ namespace EmpireCraft.Core
             if (current == null && nextUpgrade == null)
                 nextUpgrade = list[0];
             return current != null;
-        }
-
-        /// <summary>
-        /// Intra-epoch metallurgy & military doctrine refit bonuses (matching EE's Attack/Armor/Range per-epoch upgrades).
-        /// </summary>
-        public static EeEpochRefitBonus ComputeRefitBonus(string culture)
-        {
-            if (string.IsNullOrEmpty(culture))
-                return new EeEpochRefitBonus(0, 0, 1f, 1f, 1f);
-            TechnologySystem.EnsureLoaded();
-
-            int met = 0;
-            if (TechnologySystem.HasTech(culture, "tanning")) met++;
-            if (TechnologySystem.HasTech(culture, "copper_smelting")) met++;
-            if (TechnologySystem.HasTech(culture, "bronze_casting")) met++;
-            if (TechnologySystem.HasTech(culture, "ironworking")) met++;
-            if (TechnologySystem.HasTech(culture, "steelmaking")) met++;
-            if (TechnologySystem.HasTech(culture, "mythril_forging")) met++;
-            if (TechnologySystem.HasTech(culture, "modern_armor")) met++;
-            if (TechnologySystem.HasTech(culture, "adamantine_forging")) met++;
-
-            int doc = 0;
-            if (TechnologySystem.HasTech(culture, "military_register")) doc++;
-            if (TechnologySystem.HasTech(culture, "standing_army")) doc++;
-            if (TechnologySystem.HasTech(culture, "scientific_method")) doc++;
-            if (TechnologySystem.HasTech(culture, "nationalism")) doc++;
-            if (TechnologySystem.HasTech(culture, "radio")) doc++;
-            if (TechnologySystem.HasTech(culture, "computing")) doc++;
-
-            float atkMul = 1f + met * 0.045f + doc * 0.04f;
-            float armMul = 1f + met * 0.055f + doc * 0.025f;
-            float rngMul = 1f + (TechnologySystem.HasTech(culture, "mathematics") ? 0.06f : 0f)
-                              + (TechnologySystem.HasTech(culture, "naval_radar") ? 0.08f : 0f)
-                              + (TechnologySystem.HasTech(culture, "satellites") ? 0.08f : 0f);
-            return new EeEpochRefitBonus(met, doc, atkMul, armMul, rngMul);
         }
 
         /// <summary>

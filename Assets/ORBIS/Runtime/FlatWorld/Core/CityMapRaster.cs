@@ -44,6 +44,13 @@ namespace Orbis.Flat
             CityBuildingKind.Kiln => (190, 120, 84), CityBuildingKind.Pen => (214, 196, 160), CityBuildingKind.Hearth or CityBuildingKind.Totem => (150, 110, 80),
             CityBuildingKind.House or CityBuildingKind.Market or CityBuildingKind.Workshop or CityBuildingKind.Granary => (208, 190, 166),
             CityBuildingKind.Hall or CityBuildingKind.Palace => (198, 164, 122),
+            CityBuildingKind.Barracks => (163, 83, 64), CityBuildingKind.ArcheryRange => (153, 125, 76),
+            CityBuildingKind.StableFactory => (144, 117, 77), CityBuildingKind.SiegeFoundry => (119, 98, 97),
+            CityBuildingKind.Airbase => (104, 124, 134), CityBuildingKind.NavalDockyard => (96, 126, 138),
+            CityBuildingKind.FishingDock => (153, 118, 78), CityBuildingKind.FishingBoat => (115, 78, 48),
+            CityBuildingKind.FarmGranary => (160, 162, 88), CityBuildingKind.TradeMarket => (184, 112, 70),
+            CityBuildingKind.TownCentre or CityBuildingKind.Academy => (179, 135, 95), CityBuildingKind.TimberYard => (158, 119, 75),
+            CityBuildingKind.Quarry => (153, 153, 141), CityBuildingKind.GoldMine => (183, 147, 73), CityBuildingKind.IronMine => (145, 107, 89),
             CityBuildingKind.Highrise => (172, 170, 196), CityBuildingKind.Slab => (190, 190, 208),
             CityBuildingKind.Factory or CityBuildingKind.Warehouse => (204, 192, 214),
             _ => (206, 198, 186)
@@ -63,10 +70,10 @@ namespace Orbis.Flat
         }
 
         // RGBA32, row 0 at the south edge (y = centre.y - halfExtent), size x size.
-        public static byte[] Render(CityGrowth city, CityLayout layout, int size, double halfExtent, bool detail, CitySiegeMarks siege = null)
+        public static byte[] Render(CityGrowth city, CityLayout layout, int size, double halfExtent, bool detail, CitySiegeMarks siege = null, CityBuilding outpost = null)
         {
             var img = new byte[size * size * 4];
-            var c = city.Site.Centre; double mpp = halfExtent * 2 / size, ox = c.X - halfExtent, oy = c.Y - halfExtent;
+            var c = outpost?.Centre ?? city.Site.Centre; double mpp = halfExtent * 2 / size, ox = c.X - halfExtent, oy = c.Y - halfExtent;
             var g = city.Graph;
             void Px(int x, int y, (byte r, byte g, byte b) col, int alpha)
             {
@@ -111,6 +118,60 @@ namespace Orbis.Flat
                 for (int i = 0; i < poly.Count; i++) Line(poly[i], poly[(i + 1) % poly.Count], halfMetres, col, minPx);
             }
 
+            void Facility(CityBuilding b)
+            {
+                if (Math.Abs(b.Centre.X - c.X) > halfExtent + b.Width || Math.Abs(b.Centre.Y - c.Y) > halfExtent + b.Width) return;
+                var colour = BuildingColour(b.Kind);
+                (byte,byte,byte) edge = ((byte)(colour.r * .65), (byte)(colour.g * .65), (byte)(colour.b * .65));
+                var axis = b.Axis; var side = axis.Perp;
+                var pale = ((byte)224,(byte)208,(byte)176);
+                void Part(double x, double y, double w, double d, (byte,byte,byte) ink)
+                {
+                    var centre = b.Centre + axis * (x * b.Width) + side * (y * b.Depth);
+                    var quad = CityGeometry.Quad(centre, axis, b.Width * w * .5, b.Depth * d * .5);
+                    Fill(quad, ink);
+                    if (detail && mpp < 1.8 && w > .17 && d > .17) Outline(quad, .22, edge, .4);
+                }
+                if (!CityFacility.Waterfront(b.Kind)) { Fill(b.Footprint, pale); Outline(b.Footprint, .42, edge, detail ? .65 : .75); }
+                if (b.Facility.Construction > 0)
+                {
+                    Part(0, .03, .70, .49, (187, 164, 135));
+                    for (int i = -2; i <= 2; i++) Part(i * .16, .03, .026, .55, edge);
+                    Part(-.24, -.34, .28, .1, colour);
+                    return;
+                }
+                switch (b.Kind)
+                {
+                    case CityBuildingKind.Barracks:
+                        Part(0,.25,.69,.31,colour); Part(-.33,-.13,.17,.4,colour); Part(.33,-.13,.17,.4,colour); break;
+                    case CityBuildingKind.ArcheryRange:
+                        Part(-.3,.04,.23,.60,colour);
+                        for (int i = -1; i <= 1; i++) { Part(.12+i*.15,-.04,.019,.54,edge); Part(.12+i*.15,.28,.11,.1,colour); } break;
+                    case CityBuildingKind.StableFactory:
+                        Part(-.03,.25,.70,.31,colour); Part(0,-.18,.68,.35,b.Facility.Tier>=8 ? edge : ((byte)173,(byte)176,(byte)119)); break;
+                    case CityBuildingKind.SiegeFoundry:
+                        Part(-.15,.12,.53,.39,colour); Part(.3,.24,.18,.19,edge); Part(.08,-.23,.3,.09,edge); break;
+                    case CityBuildingKind.Airbase:
+                        Part(0,-.19,.93,.29,edge); Part(-.18,.23,.32,.28,colour); Part(.18,.23,.25,.28,colour);
+                        for (int i=-3;i<=3;i++) Part(i*.12,-.19,.045,.02,pale); break;
+                    case CityBuildingKind.FishingDock: case CityBuildingKind.NavalDockyard:
+                        Part(0,.34,.85,.23,colour);
+                        Part(-.34,0,.17,.92,colour); Part(.34,0,.17,.92,colour); Part(-.12,.34,.36,.17,edge); break;
+                    case CityBuildingKind.FarmGranary:
+                        for(int i=-1;i<=1;i++) { Part(-.33,i*.28,.25,.21,colour); Part(.33,i*.28,.25,.21,colour); }
+                        Part(0,.03,.29,.27,edge); break;
+                    case CityBuildingKind.Quarry: case CityBuildingKind.GoldMine: case CityBuildingKind.IronMine:
+                        Part(-.12,.08,.64,.58,colour); Part(-.16,.14,.44,.36,pale); Part(-.18,.18,.27,.2,edge); Part(.27,-.22,.18,.11,colour); break;
+                    case CityBuildingKind.TradeMarket:
+                        Part(0,.19,.58,.32,colour); for(int i=-1;i<=1;i++)Part(i*.26,-.22,.19,.17,edge); break;
+                    case CityBuildingKind.TimberYard:
+                        Part(-.1,.16,.58,.32,colour); for(int i=0;i<3;i++)Part(-.17,-.32+i*.06,.38,.033,edge); break;
+                    case CityBuildingKind.FishingBoat: Part(0,0,.91,.71,colour); break;
+                    default: Part(0,.12,.69,.47,colour); Part(-.3,-.28,.11,.11,edge); Part(.3,-.28,.11,.11,edge); break;
+                }
+            }
+            if (outpost != null) { Facility(outpost); return img; }
+
             // ground: a thin veil over the terrain, not a slab on it. The land's own colour and relief show through;
             // open ground between streets is barely tinted, built blocks a little more (trodden earth in an old
             // town, paler paving in a modern one).
@@ -137,11 +198,13 @@ namespace Orbis.Flat
                 foreach (var lot in layout.Lots)
                     foreach (var b in lot.Buildings)
                     {
+                        if (b.Facility != null) continue;
                         if (b.Kind == CityBuildingKind.Pen || b.Kind == CityBuildingKind.Hearth) { Outline(b.Footprint, .3, BuildingColour(b.Kind), .5); continue; }
                         var col = BuildingColour(b.Kind);
                         Fill(b.Footprint, col);
                         if (mpp < 3.2) Outline(b.Footprint, .35, ((byte)(col.r * .8), (byte)(col.g * .8), (byte)(col.b * .8)), .5);
                     }
+            foreach (var facility in layout.Facilities) Facility(facility);
             // streets
             bool tracks = city.Era <= 1;
             var order = new[] { StreetClass.Lane, StreetClass.Street, StreetClass.Trunk, StreetClass.Arterial, StreetClass.Expressway };

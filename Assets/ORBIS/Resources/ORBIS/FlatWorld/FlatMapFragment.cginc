@@ -399,6 +399,8 @@
       col=lerp(col,FlatRainOnSurface(col,weather,waterMask,frozen,illumination),skyWeight);
      }
      float structure=floor(info.b+.5);
+     // A visible road mesh replaces its own symbol. Adjacent roads still read 5 as a connected road.
+     if(structure==5)structure=0;
      float2 structureOffset=f-.5;
      #ifdef ORBIS_LOCAL_SURFACE
      if(structure>.5&&structure<2.5)

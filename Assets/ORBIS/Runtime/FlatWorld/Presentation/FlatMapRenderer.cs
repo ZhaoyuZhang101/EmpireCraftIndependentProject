@@ -45,6 +45,10 @@ namespace Orbis.Flat
         bool vegetationMonthPair,riverPanelPair;
         int uploadedVegetationMonth=-1,uploadedRiverPanel=-1;
         FlatMapRenderJobs renderJobs;
+        // FlatMapFragment suppresses a road's own symbol for code 5, while adjacent road and bridge tiles still connect to it.
+        internal const byte ProjectedRoadCode = 5;
+        readonly Dictionary<int,int> projectedRoadSpans = new Dictionary<int,int>();
+        readonly HashSet<int> dirtyRoadSymbols = new HashSet<int>();
         FlatRiverAtlas riverAtlas;
         FlatEarthPolarRelief earthRelief;
         RenderTexture treeBanksCache;
@@ -480,6 +484,39 @@ namespace Orbis.Flat
             VegetationTexture.Apply(false,false);
         }
 
+        internal void ChangeRoadCoverage(int tile, bool add)
+        {
+            projectedRoadSpans.TryGetValue(tile,out int count);
+            if (add) projectedRoadSpans[tile] = count + 1;
+            else if (count > 1) projectedRoadSpans[tile] = count - 1;
+            else if (count == 1) projectedRoadSpans.Remove(tile);
+            else return;
+            if (add ? count == 0 : count == 1) dirtyRoadSymbols.Add(tile);
+        }
+
+        // Projection changes need just the structure byte, in the same frame as the mesh switches.
+        // Simulation edits and layer rebuilds still publish through the ordinary chunk jobs below.
+        internal void FlushRoadSymbols()
+        {
+            if (dirtyRoadSymbols.Count == 0 || !InfoTexture) return;
+            var pixels = InfoTexture.GetPixelData<Color32>(0);
+            bool changed = false;
+            foreach (int tile in dirtyRoadSymbols)
+            {
+                var pixel = pixels[tile];
+                if (World.Buildings[tile] != Structure.Road) continue;
+                byte symbol = RoadSymbol(tile);
+                if (pixel.b == symbol) continue;
+                pixel.b = symbol;
+                pixels[tile] = pixel;
+                changed = true;
+            }
+            dirtyRoadSymbols.Clear();
+            if (changed) InfoTexture.Apply(false,false);
+        }
+
+        byte RoadSymbol(int tile) => projectedRoadSpans.ContainsKey(tile) ? ProjectedRoadCode : (byte)Structure.Road;
+
         void PublishCompleted()
         {
             long start=System.Diagnostics.Stopwatch.GetTimestamp();bool refreshData=renderJobs.RefreshData;
@@ -489,6 +526,8 @@ namespace Orbis.Flat
                 for(int j=0;j<c.Count;j++)
                 {
                     var pixel=renderJobs.GetPixel(c.Offset+j);
+                    if (pixel.Info.b == (byte)Structure.Road && projectedRoadSpans.Count > 0)
+                        pixel.Info.b = RoadSymbol((c.Y + j / c.Width) * World.Width + c.X + j % c.Width);
                     b.Terrain[j]=pixel.Terrain;b.Display[j]=pixel.Display;b.Owners[j]=pixel.Owner;b.Info[j]=pixel.Info;
                     if(refreshData){b.Hydro[j]=pixel.Hydro;b.Mixing[j]=pixel.Mixing;b.Geometry[j]=pixel.Geometry;b.Visual[j]=pixel.Visual;b.Ecology[j]=pixel.Ecology;}
                 }

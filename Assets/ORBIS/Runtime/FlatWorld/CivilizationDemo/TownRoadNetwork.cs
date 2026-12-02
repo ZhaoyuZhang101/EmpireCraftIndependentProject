@@ -25,16 +25,19 @@ namespace Orbis.Flat
             public HanTownVillager[] Workers;
             public Transform WorkerCart;
             public readonly List<OverlandDispatch> Dispatches = new List<OverlandDispatch>();
-            public readonly Dictionary<int, Transform> DispatchActors = new Dictionary<int, Transform>();
-            public readonly Dictionary<int, bool> DispatchModern = new Dictionary<int, bool>();
+            public EmpireWorld DispatchWorld;
+            public readonly Dictionary<long, Transform> DispatchActors = new Dictionary<long, Transform>();
+            public readonly Dictionary<long, bool> DispatchModern = new Dictionary<long, bool>();
             public float TravelSeconds;
             public float NextDemandPoll;
         }
 
         readonly Transform root;
         readonly WorldData map;
+        readonly FlatMapRenderer mapRenderer;
         readonly TownAstarNavigation paths;
         readonly List<Link> links = new List<Link>();
+        readonly List<OverlandDispatch> awaitingRoad = new List<OverlandDispatch>();
         readonly List<TownSite> candidates = new List<TownSite>();
         readonly HashSet<int> tried = new HashSet<int>();
         readonly float angle;
@@ -46,10 +49,11 @@ namespace Orbis.Flat
         internal int ActiveDispatchCount { get; private set; }
         internal int CompletedDispatches { get; private set; }
 
-        public TownRoadNetwork(Transform parent, WorldData world, TownAstarNavigation navigation)
+        public TownRoadNetwork(Transform parent, WorldData world, TownAstarNavigation navigation, FlatMapRenderer mapRenderer)
         {
             root = TownDemoView.Child(parent, "城际道路与行旅");
             map = world; paths = navigation;
+            this.mapRenderer = mapRenderer;
             angle = (float)PlanetCoordinateSystem.Tau / world.Width;
             revision = world.EffectiveTerrainRevision; tileRevision = world.TileRevision;
         }
@@ -62,6 +66,38 @@ namespace Orbis.Flat
         }
 
         public bool NeedsDiscovery(TownSite site) => !tried.Contains(site.Key);
+
+        internal void RestoreDispatches(EmpireWorld world)
+        {
+            awaitingRoad.Clear();
+            awaitingRoad.AddRange(world.OverlandDispatches);
+        }
+
+        // Road geometry is rediscovered near the camera. A saved party keeps moving even before
+        // that road is visible again, and attaches to the same two sites in either discovery order.
+        void ReconnectDispatches(EmpireWorld world, float dt)
+        {
+            for (int i = awaitingRoad.Count - 1; i >= 0; i--)
+            {
+                var trip = awaitingRoad[i];
+                var link = links.Find(road => (road.A.Key == trip.FromSiteKey && road.B.Key == trip.ToSiteKey) ||
+                    (road.B.Key == trip.FromSiteKey && road.A.Key == trip.ToSiteKey));
+                if (link != null)
+                {
+                    trip.ForwardOnLink = link.A.Key == trip.FromSiteKey;
+                    link.DispatchWorld = world;
+                    link.Dispatches.Add(trip);
+                    awaitingRoad.RemoveAt(i);
+                    continue;
+                }
+                if (OverlandEconomyDirector.IsCityUnderAttack(world, trip.FromCityId) ||
+                    OverlandEconomyDirector.IsCityUnderAttack(world, trip.ToCityId))
+                    OverlandEconomyDirector.AbortForSiegeBlockade(world, trip);
+                else OverlandEconomyDirector.TickDispatch(world, trip, dt, trip.RoadSpeedMultiplier);
+                if (trip.IsFinished) awaitingRoad.RemoveAt(i);
+                else ActiveDispatchCount++;
+            }
+        }
 
         public void CheckTerrain()
         {
@@ -125,7 +161,8 @@ namespace Orbis.Flat
                     if (!paths.TryFindRoad(map, anchor.Tile, other.Tile, out var tiles) || tiles.Length < 2) continue;
                     var points = GateRoad(anchor, other, tiles);
                     var road = new TownMapRoad(root, map, points, angle,
-                        startHalfWidthInTiles: .63f * anchor.Scale / angle, endHalfWidthInTiles: .63f * other.Scale / angle);
+                        startHalfWidthInTiles: .63f * anchor.Scale / angle, endHalfWidthInTiles: .63f * other.Scale / angle,
+                        roadSymbols: mapRenderer, constructionTiles: tiles);
                     if (!road.HasContinuousGround()) { road.Dispose(); continue; }
 
                     var project = RoadConstructionProject.Create(
@@ -224,6 +261,7 @@ namespace Orbis.Flat
             MaxActiveRoadCrewScaleRatio = 0f;
             BeginModernFrame();
             float simDt = advancing ? Mathf.Clamp(stepDt, 0f, 0.25f) : 0f;
+            if (empire != null && awaitingRoad.Count > 0) ReconnectDispatches(empire, simDt);
 
             for (int li = 0; li < links.Count; li++)
             {
@@ -306,6 +344,7 @@ namespace Orbis.Flat
                                 link.TravelSeconds);
                             if (created != null)
                             {
+                                link.DispatchWorld = empire;
                                 link.Dispatches.Add(created);
                                 bool modern = LinkUsesModernVehicles(link);
                                 var actor = CreateDispatchActor(created, modern);
@@ -380,6 +419,7 @@ namespace Orbis.Flat
                     }
                 }
             }
+            if (mapRenderer) mapRenderer.FlushRoadSymbols();
         }
 
         Transform CreateDispatchActor(OverlandDispatch d, bool modern)
@@ -460,7 +500,8 @@ namespace Orbis.Flat
             if (visible && labels && link.Workers.Length > 1 && link.Workers[1] && link.Workers[1].gameObject.activeInHierarchy)
             {
                 var pt = camera.WorldToScreenPoint(link.Workers[1].transform.position);
-                if (pt.z > 0f) hud.Pin(false, proj.WorkerCaption(), pt, 20f);
+                if (pt.z > 0f && Vector2.Distance(Input.mousePosition, pt) <= 8f)
+                    hud.Pin(false, proj.WorkerCaption(), pt, 20f);
             }
         }
 
@@ -519,9 +560,16 @@ namespace Orbis.Flat
                 RemoveModern(link); Remove(link); links.RemoveAt(i);
             }
             tried.Clear();
+            if (mapRenderer) mapRenderer.FlushRoadSymbols();
         }
 
-        public void Hide() { if (root.gameObject.activeSelf) root.gameObject.SetActive(false); }
+        public void Hide()
+        {
+            if (!root.gameObject.activeSelf) return;
+            foreach (var link in links) link.Road.Refresh(null);
+            root.gameObject.SetActive(false);
+            if (mapRenderer) mapRenderer.FlushRoadSymbols();
+        }
         static void Remove(Link link)
         {
             link.Road.Dispose();
@@ -529,10 +577,18 @@ namespace Orbis.Flat
             foreach (var tr in link.DispatchActors.Values) if (tr) UnityEngine.Object.Destroy(tr.gameObject);
             link.DispatchActors.Clear();
             link.DispatchModern.Clear();
+            foreach (var dispatch in link.Dispatches)
+                OverlandEconomyDirector.AbortForSiegeBlockade(link.DispatchWorld, dispatch);
             link.Dispatches.Clear();
         }
 
-        public void Clear() { ClearScholars(); ClearModern(); foreach (var link in links) Remove(link); links.Clear(); tried.Clear(); }
+        public void Clear()
+        {
+            ClearScholars(); ClearModern();
+            foreach (var link in links) Remove(link);
+            links.Clear(); tried.Clear();
+            if (mapRenderer) mapRenderer.FlushRoadSymbols();
+        }
         public void Dispose() { Clear(); if (root) UnityEngine.Object.Destroy(root.gameObject); }
     }
 }

@@ -1226,9 +1226,10 @@ namespace Orbis.Flat
             ck3TerrainBadge.text = $"{Ck3BattleSimulation.TerrainLabel(sim.Terrain)} · 宽度 {sim.CombatWidth:N0}{crossTag}";
             ck3DayBadge.text = sim.IsFinished ? $"共 {sim.BattleDay} 日 · 已落幕" : $"第 {sim.BattleDay} 日 · {Ck3BattleSimulation.PhaseLabel(sim.Phase)}";
 
-            ck3ZoomRtsBtn.text = sim.IsFinished ? "会战已结束" : "进入 3D 全战大战场";
-            ck3ZoomRtsBtn.SetEnabled(!sim.IsFinished);
-            ck3ZoomRtsBtn.style.unityBackgroundImageTintColor = sim.IsFinished
+            bool canObserve = !sim.IsFinished && encounter.CanObserve;
+            ck3ZoomRtsBtn.text = sim.IsFinished ? "会战已结束" : encounter.CanObserve ? "进入 3D 全战大战场" : "海岸狭窄 · 地图推演中";
+            ck3ZoomRtsBtn.SetEnabled(canObserve);
+            ck3ZoomRtsBtn.style.unityBackgroundImageTintColor = !canObserve
                 ? (Color)new Color32(72, 62, 52, 255)
                 : (Color)new Color32(174, 58, 38, 255);
 
@@ -1318,7 +1319,7 @@ namespace Orbis.Flat
             bool inCombat = u.Action is RtsUnitAction.Melee or RtsUnitAction.Charging or RtsUnitAction.Flanking
                 or RtsUnitAction.Pursuing or RtsUnitAction.Firing or RtsUnitAction.Disrupted
                 or RtsUnitAction.Bracing or RtsUnitAction.SortieEngage or RtsUnitAction.SortieCharge;
-            portraitStage?.SyncAndRender(u.Arm, u.TeamRgb, inCombat, dt, u.CultureFamily);
+            portraitStage?.SyncAndRender(u.Arm, u.TeamRgb, inCombat, dt, u.CultureFamily, u.EeSpec);
 
             Color teamCol = RgbColor(u.TeamRgb);
             Color goldTrim = Color.Lerp(teamCol, (Color)new Color32(236, 198, 98, 255), 0.45f);

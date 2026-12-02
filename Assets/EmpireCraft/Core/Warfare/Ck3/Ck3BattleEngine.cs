@@ -38,6 +38,9 @@ namespace EmpireCraft.Core
         public RtsArmType Arm;
         public EeUnitSpec EeSpec;
         public int RawUnits;
+        internal int ReportedHullLosses;
+        internal int SurvivingHulls => EeSpec?.Domain == EeDomain.Sea && InitialCount > 0
+            ? (int)(((long)RawUnits * Count + InitialCount - 1) / InitialCount) : 0;
         public string Label = "";
         public int InitialCount;
         public int Count;
@@ -83,7 +86,7 @@ namespace EmpireCraft.Core
             return r;
         }
 
-        public static Ck3RegimentStats CreateFromEe(EeForceRegimentEntry entry, EeEpochRefitBonus refit)
+        public static Ck3RegimentStats CreateFromEe(EeForceRegimentEntry entry)
         {
             var spec = entry.Spec;
             int n = Math.Max(1, entry.Count);
@@ -102,8 +105,8 @@ namespace EmpireCraft.Core
                 Label = spec.Name,
                 InitialCount = n,
                 Count = n,
-                BaseDamage = spec.BaseAttack * refit.AttackMul * 0.95f,
-                BaseToughness = (spec.BaseHp * 0.05f + spec.BaseArmor * refit.ArmorMul * 0.85f + spec.BaseDefense * 0.6f),
+                BaseDamage = spec.BaseAttack * 0.95f,
+                BaseToughness = (spec.BaseHp * 0.05f + spec.BaseArmor * 0.85f + spec.BaseDefense * 0.6f),
                 BasePursuit = spec.Speed * (spec.Domain == EeDomain.Air ? 9f : 6.5f),
                 BaseScreen = spec.Speed * 4.5f + spec.BaseDefense * 0.45f
             };
@@ -121,7 +124,7 @@ namespace EmpireCraft.Core
         public bool IsActive => !Slain && !Captured;
     }
 
-    public sealed class Ck3BattleSide
+    public sealed partial class Ck3BattleSide
     {
         public int Side; // 0 = Attacker, 1 = Defender
         public long CorpsId = -1;
@@ -129,9 +132,6 @@ namespace EmpireCraft.Core
         public bool IsNavalForce;
         public int EpochTier = 1;
         public int InitialWarships;
-        public int AliveWarships => InitialWarships > 0 && InitialSoldiers > 0
-            ? Math.Max(0, (int)Math.Ceiling(InitialWarships * (AliveSoldiers / (float)InitialSoldiers)))
-            : 0;
         public int RealmId = -1;
         public string RealmName = "";
         public string CultureFamily = "Huaxia";
@@ -144,6 +144,17 @@ namespace EmpireCraft.Core
 
         public readonly List<Ck3RegimentStats> Regiments = new List<Ck3RegimentStats>();
         public readonly List<Ck3Knight> Knights = new List<Ck3Knight>();
+
+        internal List<EeForceRegimentEntry> DeploymentRoster()
+        {
+            var roster = new List<EeForceRegimentEntry>(Regiments.Count);
+            foreach (var regiment in Regiments)
+            {
+                if (regiment.EeSpec == null) return null;
+                roster.Add(new EeForceRegimentEntry { Spec = regiment.EeSpec, RawUnits = regiment.RawUnits, Count = regiment.InitialCount });
+            }
+            return roster;
+        }
 
         public int InitialSoldiers;
         public int AliveSoldiers;
@@ -188,7 +199,7 @@ namespace EmpireCraft.Core
     /// Pure C# Crusader Kings III Numerical Battle Engine (非观察态大地图数值拼点会战) with seamless
     /// bidirectional handoff to/from the live 3D RTS Battlefield (RtsFieldBattleSim) when the player zooms in/out!
     /// </summary>
-    public sealed class Ck3BattleSimulation
+    public sealed partial class Ck3BattleSimulation
     {
         public const float SecondsPerBattleDay = 0.85f;
         public const int ManeuverDays = 3;
@@ -213,14 +224,15 @@ namespace EmpireCraft.Core
         public bool IsFinished => Phase == Ck3BattlePhase.Finished || WinnerSide >= 0 && Phase == Ck3BattlePhase.Finished;
 
         /// <summary>True while zoomed into the live 3D RTS battlefield (pauses background CK3 auto-tick).</summary>
-        public bool ObservedInRts { get; set; }
+        public bool ObservedInRts => activeField != null;
 
         public string LastEventLog { get; private set; } = "两军于战区遭遇，进入机动接敌阶段，测算战场宽度与地形优势";
 
         float dayTimer;
         uint rngState;
         bool earlyDefeat;
-        int rtsEntryAlive0 = -1, rtsEntryAlive1 = -1;
+        RtsFieldBattleSim activeField;
+        int[] attackerFieldUnits, defenderFieldUnits;
 
         public Ck3BattleSimulation(
             long key, int tile, Ck3TerrainType terrain, bool riverCrossing,
@@ -282,11 +294,10 @@ namespace EmpireCraft.Core
         {
             string culture = realm != null ? (TechnologySystem.GetCultureOf(realm) ?? "") : "";
             int era = EeUnitCatalog.CultureEpochTier(culture);
-            var refit = EeUnitCatalog.ComputeRefitBonus(culture);
             bool isNaval = fleet != null && (theater == EeBattleTheater.Naval || corps == null);
             List<EeForceRegimentEntry> roster = isNaval
-                ? EeCityMilitarySystem.BuildNavalFleetRoster(realm, Math.Max(3, fleet.warships), includeLandingMarines: theater == EeBattleTheater.Littoral)
-                : EeCityMilitarySystem.BuildLandForceRoster(w, realm, corps, Math.Max(80, corps != null ? (int)Math.Round(corps.strength) : 240));
+                ? EeCityMilitarySystem.BuildNavalFleetRoster(realm, fleet.warships, includeLandingMarines: theater == EeBattleTheater.Littoral, fleet: fleet)
+                : EeCityMilitarySystem.BuildLandForceRoster(w, realm, corps, corps == null ? 240 : Math.Max(0, (int)Math.Round(corps.strength)));
 
             int sumCount = 0;
             for (int i = 0; i < roster.Count; i++) sumCount += Math.Max(1, roster[i].Count);
@@ -298,7 +309,7 @@ namespace EmpireCraft.Core
                 FleetId = fleet?.id ?? -1L,
                 IsNavalForce = isNaval,
                 EpochTier = era,
-                InitialWarships = isNaval ? Math.Max(1, fleet.warships) : 0,
+                InitialWarships = isNaval ? Math.Max(0, fleet.warships) : 0,
                 RealmId = realm?.Id ?? -1,
                 RealmName = realm?.Name ?? (side == 0 ? "攻方" : "守方"),
                 CultureFamily = realm != null ? Names.PeopleOf(realm) : "Huaxia",
@@ -307,12 +318,12 @@ namespace EmpireCraft.Core
                 CommanderMartial = Math.Clamp(martial + era / 2, 6, 32),
                 CommanderTrait = isNaval ? $"第{era}代舰队战法" : $"{EeUnitCatalog.EpochName(era)}操典",
                 CommanderTraitAdvantage = 3 + era / 3,
-                InitialSoldiers = Math.Max(30, sumCount),
-                Morale = isNaval ? Math.Clamp(fleet.org, 35f, 100f) : Math.Clamp(corps?.org ?? 100f, 35f, 100f)
+                InitialSoldiers = sumCount,
+                Morale = Math.Clamp(isNaval ? fleet.org : corps?.org ?? 100f, 0f, 100f)
             };
 
             for (int i = 0; i < roster.Count; i++)
-                s.Regiments.Add(Ck3RegimentStats.CreateFromEe(roster[i], refit));
+                s.Regiments.Add(Ck3RegimentStats.CreateFromEe(roster[i]));
 
             int knightCount = Math.Max(2, Math.Min(6, 2 + sumCount / 420));
             for (int k = 0; k < knightCount; k++)
@@ -517,7 +528,7 @@ namespace EmpireCraft.Core
         /// <summary>Advances exactly one CK3 combat day (Maneuver -> Early -> Late -> Pursuit -> Finished).</summary>
         public void StepBattleDay()
         {
-            if (Phase == Ck3BattlePhase.Finished) return;
+            if (IsFinished || ObservedInRts) return;
             BattleDay++;
             RecomputeTerrainAndWidth();
 
@@ -748,7 +759,7 @@ namespace EmpireCraft.Core
 
         int ApplyMainPhaseDamage(Ck3BattleSide dealer, Ck3BattleSide receiver)
         {
-            if (receiver.AliveSoldiers <= 0) return 0;
+            if (dealer.AliveSoldiers <= 0 || receiver.AliveSoldiers <= 0) return 0;
             float avgTough = Math.Max(10f, receiver.EffectiveToughness);
             int totalLoss = Math.Min(receiver.AliveSoldiers, Math.Max(1, (int)Math.Round(dealer.DailyDamageOutput / avgTough)));
             int killed = Math.Max(1, (int)Math.Round(totalLoss * 0.40f));
@@ -758,24 +769,23 @@ namespace EmpireCraft.Core
             return totalLoss;
         }
 
-        static void ApplyLossesAcrossRegiments(Ck3BattleSide s, int killed, int routed, int deserters)
+        static void ApplyLossesAcrossRegiments(Ck3BattleSide s, int killed, int routed, int deserters, int[] regimentLosses = null)
         {
             int totalRemove = killed + routed + deserters;
             if (totalRemove <= 0 || s.AliveSoldiers <= 0) return;
-            int alive = s.AliveSoldiers;
-            int remaining = Math.Min(alive, totalRemove);
-            for (int i = 0; i < s.Regiments.Count && remaining > 0; i++)
+            int soldiersThrough = 0, removedThrough = 0, killedThrough = 0;
+            for (int i = 0; i < s.Regiments.Count; i++)
             {
                 var r = s.Regiments[i];
-                if (r.Count <= 0) continue;
-                int share = i == s.Regiments.Count - 1
-                    ? Math.Min(r.Count, remaining)
-                    : Math.Min(r.Count, Math.Max(1, (int)Math.Round(totalRemove * (r.Count / (float)alive))));
+                soldiersThrough += r.Count;
+                int share = regimentLosses != null ? regimentLosses[i] :
+                    (int)((long)soldiersThrough * totalRemove / s.AliveSoldiers) - removedThrough;
+                removedThrough += share;
+                int killedToHere = (int)((long)removedThrough * killed / totalRemove);
                 r.Count -= share;
-                int rk = (int)Math.Round(share * (killed / (float)Math.Max(1, totalRemove)));
-                r.Killed += rk;
-                r.Routed += share - rk;
-                remaining -= share;
+                r.Killed += killedToHere - killedThrough;
+                r.Routed += share - (killedToHere - killedThrough);
+                killedThrough = killedToHere;
             }
             s.Killed += killed;
             s.Routed += routed;
@@ -813,32 +823,53 @@ namespace EmpireCraft.Core
         /// </summary>
         public void ApplyCk3StateToRtsSim(RtsFieldBattleSim rts)
         {
-            if (rts == null) return;
-            ObservedInRts = true;
-            ApplySideToRts(Attacker, rts, sideIndex: 0, advLead: NetAdvantage > 0 ? NetAdvantage : 0);
-            ApplySideToRts(Defender, rts, sideIndex: 1, advLead: NetAdvantage < 0 ? -NetAdvantage : 0);
-            rts.Summary(out rtsEntryAlive0, out rtsEntryAlive1, out _, out _, out _, out _);
+            if (rts == null || activeField != null || rts.CampaignHandoffUsed || IsFinished) return;
+            activeField = rts;
+            rts.CampaignHandoffUsed = true;
+            attackerFieldUnits = ApplySideToRts(Attacker, rts, Math.Max(0, NetAdvantage));
+            defenderFieldUnits = ApplySideToRts(Defender, rts, Math.Max(0, -NetAdvantage));
             rts.InjectTacticalBanner($"亲临第{BattleDay}日·{PhaseLabel(Phase)} · {AdvantageSummaryText()} · 地形{TerrainLabel(Terrain)}");
         }
 
-        static void ApplySideToRts(Ck3BattleSide ck3, RtsFieldBattleSim rts, int sideIndex, int advLead)
+        static int[] ApplySideToRts(Ck3BattleSide ck3, RtsFieldBattleSim rts, int advLead)
         {
-            int rtsMaxSoldiers = 0;
-            for (int i = 0; i < rts.Units.Count; i++)
-                if (rts.Units[i].Side == sideIndex) rtsMaxSoldiers += rts.Units[i].SoldiersMax;
-
-            float hpScale = rtsMaxSoldiers > 0
-                ? Math.Max(0.12f, Math.Min(1f, ck3.AliveSoldiers / (float)rtsMaxSoldiers))
-                : (ck3.InitialSoldiers > 0 ? Math.Max(0.12f, Math.Min(1f, ck3.AliveSoldiers / (float)ck3.InitialSoldiers)) : 1f);
-            float advBonus = 1f + Math.Min(35, advLead) * 0.012f; // CK3 Advantage translates into tangible RTS attack edge!
-            for (int i = 0; i < rts.Units.Count; i++)
+            var units = rts.Units.FindAll(u => u.Side == ck3.Side);
+            float advantage = 1f + Math.Min(35, advLead) * 0.012f;
+            if (units.Count == ck3.Regiments.Count)
             {
-                var u = rts.Units[i];
-                if (u.Side != sideIndex) continue;
-                u.Hp = Math.Max(u.MaxHp * 0.12f, u.MaxHp * hpScale);
-                u.Morale = Math.Max(26f, Math.Min(100f, ck3.Morale));
-                u.Attack *= advBonus;
+                var mapped = new int[units.Count];
+                bool sameRoster = true;
+                for (int i = 0; i < mapped.Length; i++)
+                {
+                    var regiment = ck3.Regiments[i];
+                    if (regiment.EeSpec == null || units[i].EeSpec?.Id != regiment.EeSpec.Id) { sameRoster = false; break; }
+                    mapped[i] = rts.Units.IndexOf(units[i]);
+                }
+                if (sameRoster)
+                {
+                    for (int i = 0; i < mapped.Length; i++)
+                    {
+                        var regiment = ck3.Regiments[i];
+                        units[i].SoldiersMax = regiment.InitialCount;
+                        units[i].EnterCampaignBattle(regiment.Count, ck3.Morale, advantage);
+                    }
+                    return mapped;
+                }
             }
+            // Legacy tactical deployments have different regiment boundaries. Apportion the exact side total.
+            long capacity = 0, prefix = 0;
+            foreach (var unit in units) capacity += unit.SoldiersMax;
+            int assigned = 0;
+            foreach (var unit in units)
+            {
+                prefix += unit.SoldiersMax;
+                int through = capacity > 0 ? (int)(prefix * ck3.AliveSoldiers / capacity) : 0;
+                int count = through - assigned;
+                unit.SoldiersMax = Math.Max(unit.SoldiersMax, count);
+                unit.EnterCampaignBattle(count, ck3.Morale, advantage);
+                assigned = through;
+            }
+            return null;
         }
 
         /// <summary>
@@ -847,15 +878,13 @@ namespace EmpireCraft.Core
         /// </summary>
         public void ImportFromRtsSim(RtsFieldBattleSim rts)
         {
-            ObservedInRts = false;
-            if (rts == null) return;
+            if (rts == null || rts != activeField) return;
+            activeField = null;
 
             rts.Summary(out int aAlive, out int dAlive, out _, out _, out float aMor, out float dMor);
-            int base0 = rtsEntryAlive0 > 0 ? rtsEntryAlive0 : Attacker.AliveSoldiers;
-            int base1 = rtsEntryAlive1 > 0 ? rtsEntryAlive1 : Defender.AliveSoldiers;
-            ImportSideFromRts(Attacker, base0, aAlive, aMor, rts.Side0Deserters);
-            ImportSideFromRts(Defender, base1, dAlive, dMor, rts.Side1Deserters);
-            rtsEntryAlive0 = rtsEntryAlive1 = -1;
+            ImportSideFromRts(Attacker, rts, attackerFieldUnits, aAlive, aMor, rts.Side0Deserters);
+            ImportSideFromRts(Defender, rts, defenderFieldUnits, dAlive, dMor, rts.Side1Deserters);
+            attackerFieldUnits = defenderFieldUnits = null;
 
             // Advance battle calendar smoothly to reflect RTS combat time observed
             if (rts.Elapsed >= 1.5f && Phase != Ck3BattlePhase.Finished)
@@ -871,7 +900,7 @@ namespace EmpireCraft.Core
                 Phase = Ck3BattlePhase.LateBattle;
             }
 
-            if (rts.WinnerSide >= 0 && Phase != Ck3BattlePhase.Finished)
+            if (rts.WinnerSide >= 0 && WinnerSide < 0)
             {
                 WinnerSide = rts.WinnerSide;
                 Phase = Ck3BattlePhase.Pursuit;
@@ -882,15 +911,22 @@ namespace EmpireCraft.Core
             LastEventLog = $"退出实时观战，大地图继续推演 · {Attacker.RealmName}余{Attacker.AliveSoldiers:N0}人 / {Defender.RealmName}余{Defender.AliveSoldiers:N0}人";
         }
 
-        static void ImportSideFromRts(Ck3BattleSide ck3, int rtsEntryAlive, int rtsExitAlive, float rtsMorale, int rtsDeserters)
+        static void ImportSideFromRts(Ck3BattleSide ck3, RtsFieldBattleSim rts, int[] fieldUnits, int rtsExitAlive, float rtsMorale, int rtsDeserters)
         {
-            int deltaLoss = Math.Max(0, Math.Min(ck3.AliveSoldiers, rtsEntryAlive - rtsExitAlive));
+            int deltaLoss = Math.Max(0, ck3.AliveSoldiers - rtsExitAlive);
             if (deltaLoss > 0)
             {
+                int[] regimentLosses = null;
+                if (fieldUnits != null)
+                {
+                    regimentLosses = new int[fieldUnits.Length];
+                    for (int i = 0; i < fieldUnits.Length; i++)
+                        regimentLosses[i] = ck3.Regiments[i].Count - rts.Units[fieldUnits[i]].SoldiersAlive;
+                }
                 int des = Math.Min(deltaLoss, Math.Max(0, rtsDeserters));
                 int killed = (int)Math.Round((deltaLoss - des) * 0.48f);
                 int routed = Math.Max(0, deltaLoss - des - killed);
-                ApplyLossesAcrossRegiments(ck3, killed, routed, des);
+                ApplyLossesAcrossRegiments(ck3, killed, routed, des, regimentLosses);
             }
             ck3.Morale = Math.Max(0f, Math.Min(100f, rtsMorale));
             ck3.RecountSoldiers();

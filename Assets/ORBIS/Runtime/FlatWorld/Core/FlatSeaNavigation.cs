@@ -54,6 +54,15 @@ namespace Orbis.Flat
             return FlatModelSeaNavigation.Segment(world,a,b);
         }
 
+        public static bool IsWaterPassage(WorldData map, int from, int to)
+        {
+            if (!IsMarineCell(map, from) || !IsMarineCell(map, to)) return false;
+            var a = FlatGeographicSurface.Center(map, from);
+            var b = FlatGeographicSurface.Center(map, to);
+            var surveyed = map.UsesSurveyedStraits ? map.GeographicSurface?.Regional : null;
+            return surveyed != null ? surveyed.SegmentIsWater(map, a, b) : FlatModelSeaNavigation.Segment(map, a, b);
+        }
+
         /// <summary>Returns ordered sailing waypoints, or an empty array if the endpoints cannot connect.</summary>
         public FlatSeaPoint[] Find(FlatSeaPoint start, FlatSeaPoint end, CancellationToken cancel = default)
         {
@@ -74,7 +83,7 @@ namespace Orbis.Flat
             var blockedFaces=new HashSet<long>();
             for (int attempt=0;attempt<12;attempt++)
             {
-                var cells=MarineCells(first,last,cancel,blockedTiles,blockedFaces);
+                var cells=MarineCells(world,first,last,cancel,blockedTiles,blockedFaces);
                 if(cells.Length==0)return Array.Empty<FlatSeaPoint>();
                 var track=TraceRoute(start,end,cells,region,global,cancel,out int blockedTile,out long blockedFace);
                 if(track.Length>0)return track;
@@ -191,7 +200,13 @@ namespace Orbis.Flat
 
         // A bidirectional face flood visits the smaller frontier first. The parent
         // direction and side occupy one byte per visited tile in lazily allocated pages.
-        int[] MarineCells(int start,int end,CancellationToken cancel,HashSet<int> blockedTiles,HashSet<long> blockedFaces)
+        public static int[] CampaignRoute(WorldData world, int start, int end)
+        {
+            if (!IsMarineCell(world, start) || !IsMarineCell(world, end)) return Array.Empty<int>();
+            return MarineCells(world, start, end, default, null, null);
+        }
+
+        static int[] MarineCells(WorldData world,int start,int end,CancellationToken cancel,HashSet<int> blockedTiles,HashSet<long> blockedFaces)
         {
             if (start == end) return new[] { start };
             const int shift = 12, pageSize = 1 << shift, reverse = 8, root = 5;
@@ -228,7 +243,7 @@ namespace Orbis.Flat
                     for (int d = 0; d < 4; d++)
                     {
                         int n = world.SphereNeighbor(i, d);
-                        if (!IsMarineCell(world, n) || blockedTiles.Contains(n) || blockedFaces.Contains(Face(i,n))) continue;
+                        if (!IsMarineCell(world, n) || blockedTiles?.Contains(n) == true || blockedFaces?.Contains(Face(i,n)) == true) continue;
                         int mark = Mark(n);
                         if (mark != 0)
                         {

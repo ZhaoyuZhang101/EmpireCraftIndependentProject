@@ -35,7 +35,7 @@ public sealed class WealthMapColor : RecordObject<IdeologyMapColorData>
     }
 }
 
-public static class WealthMap
+public static partial class WealthMap
 {
     public const string TooltipType = "empirecraft_city_wealth";
 

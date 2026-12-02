@@ -40,7 +40,7 @@ namespace Orbis.Flat
             }
         }
 
-        internal enum Activity { Collect, Deliver, Build, Return, Visit, Rest, GoHome, Sleep, Farm, Forage, Fell, Hunt, Unload, Guard, Muster }
+        internal enum Activity { Collect, Deliver, Build, Return, Visit, Rest, GoHome, Sleep, Farm, Forage, Fell, Hunt, Unload, Guard, Muster, Quarry, MineGold, MineIron }
 
         internal sealed partial class Resident
         {
@@ -234,6 +234,8 @@ namespace Orbis.Flat
         internal void BindNavigation(TownAstarNavigation service)
         {
             navigation = service;
+            if (!Village && Site?.City?.World != null)
+                EmpireCraft.Core.CityGatheringSites.SetLocalCrew(Site.City,service != null && Site.City.Population >= 1);
             contactPoll = 0;
             if (service != null) { ReadWallDamage(); ActivateResidents(); RefreshMilitaryAssignments(true); }
             foreach (Resident person in People)
@@ -449,7 +451,10 @@ namespace Orbis.Flat
                 case Activity.Forage: return person.WorkingAtSource ? "正在采摘熟果" : "正走向结果的树";
                 case Activity.Fell: return person.WorkingAtSource ? "正在伐木" : "正走向林地";
                 case Activity.Hunt: return person.WorkingAtSource ? "正在捕猎" : "正追踪野生猎物";
-                case Activity.Unload: return "正将" + CargoLabel(person.Carrying) + "送至仓棚";
+                case Activity.Quarry: return person.WorkingAtSource ? "正在采石" : "正前往采石场";
+                case Activity.MineGold: return person.WorkingAtSource ? "正在采金矿" : "正前往金矿";
+                case Activity.MineIron: return person.WorkingAtSource ? "正在采铁矿" : "正前往铁矿";
+                case Activity.Unload: return "正将" + CargoLabel(person.Carrying) + (person.Carrying.Grain>0 || Village ? "送至粮仓" : "送至城镇中心");
                 case Activity.Collect: return "在" + Lots[0].Name + "前领取物料";
                 case Activity.Deliver: return "运送材料至" + Current?.Name;
                 case Activity.Build: return "正在营建" + Current?.Name;

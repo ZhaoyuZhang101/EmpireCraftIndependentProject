@@ -33,6 +33,8 @@ namespace Orbis.Flat
         TownBuildingShadows buildingShadows;
         readonly TownGroundPaving paving = new TownGroundPaving();
         TownDemoHud hud;
+        TownGatheringMapLayer gathering;
+        float workerZoomUntil;
         TownArmyMapLayer armies;
         TownBattlefieldView activeBattle;
         Light sunlight;
@@ -127,11 +129,13 @@ namespace Orbis.Flat
             gameObject.layer = ObjectLayer;
             tileAngle = Mathf.PI * 2 / core.Width;
             paths = new TownAstarNavigation(transform);
-            roads = new TownRoadNetwork(transform, core.Map, paths);
+            roads = new TownRoadNetwork(transform, core.Map, paths, renderer);
+            roads.RestoreDispatches(core);
             roads.SettlementOf = site => site != null && states.TryGetValue(site.Key, out var st) ? st : null;
             buildingShadows = new TownBuildingShadows(camera);
             catalog = new TownSiteCatalog(core);
             hud = new TownDemoHud(viewport, this);
+            gathering = new TownGatheringMapLayer(transform);
             armies = new TownArmyMapLayer(transform, core.Map);
             sunlight = TownDemoView.Child(transform, "聚落日照").gameObject.AddComponent<Light>();
             sunlight.type = LightType.Directional; sunlight.shadows = LightShadows.Soft;
@@ -298,6 +302,11 @@ namespace Orbis.Flat
         {
             if (delta >= 0 || !RegionVisible || !nav.TryGetPlanetLocation(screen, out var loc)) return;
             wheelSite = null;
+            if (gathering.HasWorkNear(loc, tileAngle * .25f))
+            {
+                workerZoomUntil = Time.unscaledTime + .75f;
+                nav.SetTownZoomAvailable(true);
+            }
             foreach (var site in visible)
             {
                 float outerMetres = states.TryGetValue(site.Key, out var st) ? st.UrbanOuterRadiusMetres : (site.Village ? 13f : 18f);
@@ -461,7 +470,7 @@ namespace Orbis.Flat
 
         internal void OpenFieldBattle(TownArmyMapLayer.FieldBattleEncounter encounter)
         {
-            if (encounter == null || !nav) return;
+            if (encounter == null || !encounter.CanObserve || encounter.Ck3Sim?.IsFinished == true || !nav) return;
             CloseFieldBattle(returnToMap: false);
             suppressBattleAutoReopen = false;
             SetDetail(null);
@@ -507,11 +516,19 @@ namespace Orbis.Flat
             SetDetail(null);
             hud.Root.style.display = DisplayStyle.None;
             foreach (var view in views.Values) view.Root.gameObject.SetActive(false);
+            gathering?.Hide(); hud.ShowGatheringTip(default, null);
             roads.Hide(); armies?.HideAll(); sunlight.enabled = false;
             cityMaps?.Hide();
             TownWatchLighting.Clear();
             nav.SetTownZoomAvailable(false);
             nav.SetTownFootprint(default, 0);
+        }
+
+        internal void UpdateGatheringHover(Vector2 screen, bool overTerrain)
+        {
+            string text = null;
+            if (overTerrain) gathering.TryHover(cameraView, screen, out text);
+            hud.ShowGatheringTip(screen, text);
         }
 
         internal void Tick(float dt, bool animate, bool natural, bool showHud, Vector3 sun)
@@ -546,6 +563,7 @@ namespace Orbis.Flat
             hud.BeginBattlePins();
             if (!local)
             {
+                gathering.Hide(); hud.ShowGatheringTip(default, null);
                 if (geometryLast)
                 {
                     CloseFieldBattle(returnToMap: false);
@@ -613,7 +631,6 @@ namespace Orbis.Flat
             bool overTown = RegionVisible && (aimed || distance < radius + inputMargin + (detailed == null ? 0 : .06f));
             float detailLimit = Mathf.Max(280f, Mathf.Min(760, nav.NativeMaximumPixelsPerTile * 1.1f));
             bool overFieldBattle = activeBattle != null || (RegionVisible && armies != null && armies.TryFindBattleNear(center, tileAngle * 1.15f, out _));
-            nav.SetTownZoomAvailable(overTown || overFieldBattle);
             if (activeBattle != null && (!nav.IsFlat || nav.PixelsPerTile < detailLimit * 0.62f))
                 CloseFieldBattle(returnToMap: false);
             if (suppressBattleAutoReopen && (!nav.IsFlat || nav.PixelsPerTile < detailLimit * 0.72f))
@@ -642,10 +659,17 @@ namespace Orbis.Flat
                 nav.SetTownFootprint(focus.Location, focus.Scale, TownDemoView.GroundLayout(town), mask);
             }
             else nav.SetTownFootprint(default, 0);
-            bool needResidentLight = detailed != null || activeBattle != null || (armies != null && armies.VisibleArmyCount > 0);
-            Vector3 shadowDirection = TownArchitecture.BindMapLighting(nav, activeBattle != null ? activeBattle.Center : center, needResidentLight || true);
+            if (RegionVisible && activeBattle == null)
+                gathering.Draw(empire, catalog.Sites, nav, cameraView, center, ViewRadius(), tileAngle, host.CalendarDay, advancing);
+            else gathering.Hide();
+            bool overWork = RegionVisible && (Time.unscaledTime < workerZoomUntil ||
+                gathering.HasWorkNear(center, tileAngle * (.24f + inputMargin)));
+            nav.SetTownZoomAvailable(overTown || overFieldBattle || overWork);
+            bool overTerrain = host.TryGetGatheringPointer(out Vector2 workPointer);
+            UpdateGatheringHover(workPointer, overTerrain && showHud && !IsCityWindowOpen);
+            Vector3 shadowDirection = TownArchitecture.BindMapLighting(nav, activeBattle != null ? activeBattle.Center : center, true);
             buildingShadows.Bind(nav.SurfaceMaterial);
-            sunlight.enabled = (views.Count > 0 || activeBattle != null || (armies != null && armies.VisibleArmyCount > 0)) && shadowDirection.sqrMagnitude > 1e-8f;
+            sunlight.enabled = (views.Count > 0 || gathering.VisibleCount > 0 || activeBattle != null || (armies != null && armies.VisibleArmyCount > 0)) && shadowDirection.sqrMagnitude > 1e-8f;
             if (sunlight.enabled) sunlight.transform.rotation = Quaternion.LookRotation(-shadowDirection);
             if (advancing) elapsed += dt * rate;
             foreach (var site in visible)
@@ -1011,7 +1035,7 @@ namespace Orbis.Flat
             CaptureWork();
             CloseFieldBattle(returnToMap: false);
             CloseCityWindow();
-            SetDetail(null); StopWork(); paths?.Dispose(); roads?.Dispose(); armies?.Dispose(); buildingShadows?.Dispose(); cityMaps?.Dispose();
+            SetDetail(null); StopWork(); paths?.Dispose(); gathering?.Dispose(); roads?.Dispose(); armies?.Dispose(); buildingShadows?.Dispose(); cityMaps?.Dispose();
             foreach (var view in views.Values) view.Dispose();
             if (residentCacheHeld) { HanTownVillager.ReleaseCache(); residentCacheHeld = false; }
             hud?.DisposeBattleHud();

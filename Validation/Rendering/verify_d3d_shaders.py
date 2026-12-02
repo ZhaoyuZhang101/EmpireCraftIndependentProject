@@ -53,6 +53,8 @@ def release(blob):
 
 
 SHADERS = [
+    "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/BattleWater.shader",
+    "Assets/ORBIS/Resources/ORBIS/FlatWorld/PhysicalTrees.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/FlatMap.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/LocalSurface.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/WildlifeActors.shader",
@@ -100,6 +102,7 @@ def verify_surface_light_properties():
         "FlatWorld/PhysicalTrees", "FlatWorld/TownMapRoad", "FlatWorld/WildlifeModels",
         "FlatWorld/WildlifeActors", "CivilizationDemo/TownArchitecture",
         "CivilizationDemo/Han/HanPixel", "CivilizationDemo/RegionalRoof", "CivilizationDemo/TownGroundShadow",
+        "CivilizationDemo/BattleWater",
     )
     for name in shaders:
         path = ROOT / "Assets/ORBIS/Resources/ORBIS" / (name + ".shader")
@@ -126,8 +129,8 @@ def main():
                 continue
             expanded = expand(shared + "\n" + source, path.parent)
             poses = ("", "TOWN_HAN_POSE") if "#pragma multi_compile_local _ TOWN_HAN_POSE" in source else ("",)
-            # The picking pass sends workers individually and street residents in instances.
-            instances = (False, True) if path.name == "TownCrowdPicking.shader" and "#pragma multi_compile_instancing" in source else (False,)
+            # Picking and geographic tree draws support both individual and instanced meshes.
+            instances = (False, True) if path.name in ("TownCrowdPicking.shader", "PhysicalTrees.shader") and "#pragma multi_compile_instancing" in source else (False,)
             for gamma, stage, pose, instanced in product((False, True), ("vertex", "fragment"), poses, instances):
                 entry = re.search(rf"#pragma\s+{stage}\s+(\w+)", source).group(1)
                 profile = b"vs_5_0" if stage == "vertex" else b"ps_5_0"

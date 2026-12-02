@@ -27,6 +27,11 @@ namespace Orbis.Flat
         readonly int layer;
         readonly float tileAngle;
         readonly Material material,castShadow;
+        readonly CommandBuffer forest = new CommandBuffer { name = "Geographic tree crowns and contact shadows" };
+        // The depth-tested pass runs on every Game-camera render, including a
+        // second render into a capture target and frames without a simulation tick.
+        const CameraEvent ForestPass = CameraEvent.BeforeForwardAlpha;
+        bool vegetationRequested;
         readonly Mesh regionalQuad;
         readonly Texture2D crownAtlas;
         static readonly int RegionalId=Shader.PropertyToID("_TreeRegional");
@@ -44,7 +49,7 @@ namespace Orbis.Flat
         float windBlend,nextWindSample;
         Vector4 northWind,southWind;
         float previousMode,mode,timeDrawn,lastPixels,lastMorph,queryMorph;
-        int revision=-1,terrainRevision,lastTileRevision,projectedRevision;
+        int revision=-1,terrainRevision,lastTileRevision,projectedRevision,lastCullingMask;
         double seasonStamp,queryRadius;
         PlanetLocation queryCentre;
         Vector2 lastCentre;
@@ -56,6 +61,22 @@ namespace Orbis.Flat
         public int VisibleSprites => regionalSprites ? drawn.Count : 0;
         public bool CanPickIndividuals => (regionalSprites || IsDrawingModels) && nav.PixelsPerTile>=PickPixelsPerTile;
         public int VisibleCount => IsDrawingModels?drawn.Count:0;
+#if UNITY_EDITOR
+        int hiddenTile=-1,hiddenSlot=-1;
+        internal void IsolateTreePixels(int tile,int slot,bool hidden)
+        {
+            hiddenTile=hidden?tile:-1;
+            hiddenSlot=hidden?slot:-1;
+            hasView=false;
+        }
+        internal bool ProjectsModel(int tile,int slot)
+        {
+            if(!IsDrawingModels)return false;
+            foreach(var item in drawn)
+                if(item.Tree.Tile==tile && item.Tree.Slot==slot && item.Group.Shape!=null)return true;
+            return false;
+        }
+#endif
 
         sealed class Batch
         {
@@ -104,6 +125,7 @@ namespace Orbis.Flat
             regionalQuad.vertices=new[]{new Vector3(-1,0,-1),new Vector3(-1,0,1),new Vector3(1,0,1),new Vector3(1,0,-1)};
             regionalQuad.normals=new[]{Vector3.up,Vector3.up,Vector3.up,Vector3.up};regionalQuad.triangles=new[]{0,1,2,0,2,3};
             regionalQuad.bounds=new Bounds(Vector3.up*.4f,new Vector3(4.4f,1.2f,4.4f));
+            camera.AddCommandBuffer(ForestPass,forest);
             Camera.onPreCull+=BeforeCamera;Camera.onPostRender+=AfterCamera;
         }
 
@@ -111,6 +133,10 @@ namespace Orbis.Flat
         {
             if(disposed||rendering!=camera)return;
             ConfigureShadowTarget();
+            // Canvas resizing, explicit captures and zoom can change projection
+            // between simulation Update and camera culling.
+            if (!hasView || !(camera.projectionMatrix*camera.worldToCameraMatrix).Equals(lastVP) ||
+                queryRect!=camera.pixelRect || lastCullingMask!=camera.cullingMask) PrepareView(vegetationRequested);
             previousMode=Shader.GetGlobalFloat(ModeId);Shader.SetGlobalFloat(ModeId,mode);bound=true;
         }
 
@@ -142,6 +168,12 @@ namespace Orbis.Flat
 
         public void Tick(bool vegetationVisible)
         {
+            vegetationRequested=vegetationVisible;
+            PrepareView(vegetationVisible);
+        }
+
+        void PrepareView(bool vegetationVisible)
+        {
             if(disposed||!nav||!camera)return;
             float pixels=nav.PixelsPerTile;
             bool wasModels=IsDrawingModels;
@@ -149,7 +181,7 @@ namespace Orbis.Flat
             IsDrawingModels=stands&&nav.IsFlat&&pixels>=(wasModels?KeepModelPixelsPerTile:ModelPixelsPerTile);
             regionalSprites=stands&&!IsDrawingModels&&crownAtlas&&SystemInfo.supportsInstancing;
             mode=!vegetationVisible?3:IsDrawingModels||regionalSprites?2:1;
-            if(!IsDrawingModels&&!regionalSprites){hasView=false;return;}
+            if(!IsDrawingModels&&!regionalSprites){if(hasView)forest.Clear();hasView=false;return;}
             var vp=camera.projectionMatrix*camera.worldToCameraMatrix;
             var centre=nav.CenterTile;
             var ground=nav.SurfaceMaterial;
@@ -158,7 +190,7 @@ namespace Orbis.Flat
             double stamp=Math.Floor(world.Day*2);
             bool changedState=treeRevision!=revision||terrainRevision!=world.EffectiveTerrainRevision||
                 lastTileRevision!=world.TileRevision||seasonStamp!=stamp;
-            bool changedView=!hasView||wasModels!=IsDrawingModels||!vp.Equals(lastVP)||centre!=lastCentre||pixels!=lastPixels
+            bool changedView=!hasView||wasModels!=IsDrawingModels||!vp.Equals(lastVP)||centre!=lastCentre||pixels!=lastPixels||lastCullingMask!=camera.cullingMask
                 ||nav.Morph!=lastMorph||projectedRevision!=nav.TownSurfaceRevision;
             if(changedState||changedView)
             {
@@ -187,14 +219,22 @@ namespace Orbis.Flat
                 }
                 Rebuild(pixels);
                 revision=treeRevision;terrainRevision=world.EffectiveTerrainRevision;lastTileRevision=world.TileRevision;seasonStamp=stamp;
-                lastVP=vp;lastCentre=centre;lastPixels=pixels;lastMorph=nav.Morph;projectedRevision=nav.TownSurfaceRevision;hasView=true;
+                lastVP=vp;lastCentre=centre;lastPixels=pixels;lastMorph=nav.Morph;projectedRevision=nav.TownSurfaceRevision;lastCullingMask=camera.cullingMask;hasView=true;
             }
             else if(windChanged)RefreshVisibleWind();
             timeDrawn=ground?ground.GetFloat(SkyClockId):Time.time;
             if(ground)BindSky(ground);
             material.SetFloat(ClockId,timeDrawn);castShadow.SetFloat(ClockId,timeDrawn);
-            foreach(var group in groups.Values)
-                foreach(var batch in group.Batches)if(batch.Count>0)Draw(group,batch);
+            if(changedState || changedView || windChanged)
+            {
+                forest.Clear();
+                if ((camera.cullingMask & (1<<layer))==0)return;
+                material.SetFloat(RegionalId,regionalSprites?1:0);castShadow.SetFloat(RegionalId,regionalSprites?1:0);
+                foreach(var group in groups.Values)
+                    foreach(var batch in group.Batches)if(batch.Count>0)Record(group,batch,castShadow);
+                foreach(var group in groups.Values)
+                    foreach(var batch in group.Batches)if(batch.Count>0)Record(group,batch,material);
+            }
         }
 
         static double Distance(PlanetLocation a,PlanetLocation b)
@@ -265,6 +305,9 @@ namespace Orbis.Flat
             var rect=camera.pixelRect;
             foreach(var tree in candidates)
             {
+#if UNITY_EDITOR
+                if(tree.Tile==hiddenTile && tree.Slot==hiddenSlot)continue;
+#endif
                 float heightPx=tree.HeightInTiles*pixels;
                 float margin=heightPx*(regionalSprites?2.2f:ShadowReach)+3;
                 if(!nav.TryTownSurface(new PlanetLocation(tree.Longitude,tree.Latitude),camera,rect,margin,out var at,out var frame))continue;
@@ -296,28 +339,22 @@ namespace Orbis.Flat
             foreach(var group in groups.Values)foreach(var batch in group.Batches)
             {
                 if(batch.Count==0)continue;
-                batch.Properties.SetFloat(RegionalId,group.Shape==null?1:0);
                 batch.Properties.SetVectorArray(LifeId,batch.Life);batch.Properties.SetVectorArray(GeoId,batch.Geo);
                 batch.Properties.SetVectorArray(FlowId,batch.Flow);
             }
         }
 
-        void Draw(Group group,Batch batch)
+        void Record(Group group,Batch batch,Material drawMaterial)
         {
             if(SystemInfo.supportsInstancing)
             {
-                var props=new RenderParams(castShadow){camera=camera,layer=layer,matProps=batch.Properties,
-                    shadowCastingMode=ShadowCastingMode.Off,receiveShadows=false};
-                Graphics.RenderMeshInstanced(props,group.Mesh,0,batch.Matrices,batch.Count);
-                props.material=material;
-                Graphics.RenderMeshInstanced(props,group.Mesh,0,batch.Matrices,batch.Count);
+                forest.DrawMeshInstanced(group.Mesh,0,drawMaterial,0,batch.Matrices,batch.Count,batch.Properties);
+                return;
             }
-            else for(int i=0;i<batch.Count;i++)
+            for(int i=0;i<batch.Count;i++)
             {
-                single.SetVector(LifeId,batch.Life[i]);single.SetVector(FlowId,batch.Flow[i]);single.SetVector(GeoId,batch.Geo[i]);
-                var props=new RenderParams(castShadow){camera=camera,layer=layer,matProps=single,shadowCastingMode=ShadowCastingMode.Off,receiveShadows=false};
-                Graphics.RenderMesh(props,group.Mesh,0,batch.Matrices[i]);props.material=material;
-                Graphics.RenderMesh(props,group.Mesh,0,batch.Matrices[i]);
+                single.SetVector(LifeId,batch.Life[i]); single.SetVector(FlowId,batch.Flow[i]); single.SetVector(GeoId,batch.Geo[i]);
+                forest.DrawMesh(group.Mesh,batch.Matrices[i],drawMaterial,0,0,single);
             }
         }
 
@@ -392,6 +429,8 @@ namespace Orbis.Flat
             if(disposed)return;
             disposed=true;IsDrawingModels=false;
             Camera.onPreCull-=BeforeCamera;Camera.onPostRender-=AfterCamera;
+            if(camera)camera.RemoveCommandBuffer(ForestPass,forest);
+            forest.Release();
             if(bound){Shader.SetGlobalFloat(ModeId,previousMode);bound=false;}
             foreach(var group in groups.Values)if(group.Shape!=null)Release(group.Mesh);
             Release(regionalQuad);Release(castShadow);Release(material);

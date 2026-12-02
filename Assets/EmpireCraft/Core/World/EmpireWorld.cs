@@ -23,6 +23,7 @@ namespace EmpireCraft.Core
         public readonly List<Person> Living=new List<Person>(); // living people, insertion order
         public readonly int[] TileCity;                        // city id per tile, -1 unclaimed
         public readonly Annals Annals=new Annals();
+        public readonly List<OverlandDispatch> OverlandDispatches = new List<OverlandDispatch>();
         public readonly NationChronicle Chronicle=new NationChronicle();
         public readonly AW3State AW3=new AW3State();            // per-world AncientWarfare 3.0 fusion state (EmpireSave v10)
         public readonly RealmLedger Ledger=new RealmLedger();   // books kept by RealmAccounts
