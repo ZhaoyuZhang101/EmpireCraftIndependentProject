@@ -78,7 +78,10 @@ namespace Orbis.Flat
                 img[k + 3] = (byte)Math.Max(alpha, img[k + 3]);
             }
             var xs = new List<double>();
-            void Fill(IReadOnlyList<CityPoint> poly, (byte, byte, byte) col, int alpha = 255)
+            // ground tints go on dry, level land only, so rivers, shores and hillsides keep showing through the town
+            var field = city.Field;
+            bool Open(int i, int j) => !field.IsBlocked(new CityPoint(ox + (i + .5) * mpp, oy + (j + .5) * mpp));
+            void Fill(IReadOnlyList<CityPoint> poly, (byte, byte, byte) col, int alpha = 255, bool land = false)
             {
                 double y0 = double.MaxValue, y1 = double.MinValue; foreach (var p in poly) { y0 = Math.Min(y0, p.Y); y1 = Math.Max(y1, p.Y); }
                 int j0 = Math.Max(0, (int)((y0 - oy) / mpp)), j1 = Math.Min(size - 1, (int)((y1 - oy) / mpp) + 1);
@@ -89,7 +92,7 @@ namespace Orbis.Flat
                     { var p = poly[a]; var q = poly[b]; if ((p.Y > y) != (q.Y > y)) xs.Add(p.X + (y - p.Y) * (q.X - p.X) / (q.Y - p.Y)); }
                     xs.Sort();
                     for (int n = 0; n + 1 < xs.Count; n += 2)
-                        for (int i = Math.Max(0, (int)Math.Ceiling((xs[n] - ox) / mpp - .5)); i <= Math.Min(size - 1, (int)Math.Floor((xs[n + 1] - ox) / mpp - .5)); i++) Px(i, j, col, alpha);
+                        for (int i = Math.Max(0, (int)Math.Ceiling((xs[n] - ox) / mpp - .5)); i <= Math.Min(size - 1, (int)Math.Floor((xs[n + 1] - ox) / mpp - .5)); i++) if (!land || Open(i, j)) Px(i, j, col, alpha);
                 }
             }
             void Line(CityPoint a, CityPoint b, double halfMetres, (byte, byte, byte) col, double minPx, int alpha = 255)
@@ -108,17 +111,27 @@ namespace Orbis.Flat
                 for (int i = 0; i < poly.Count; i++) Line(poly[i], poly[(i + 1) % poly.Count], halfMetres, col, minPx);
             }
 
-            // ground: the built-up faces street to street, so no gaps show between streets and lots
-            foreach (var face in layout.Ground) Fill(face, Urban, 240);
-            foreach (var block in layout.Blocks) Fill(block, Urban, 240);
+            // ground: a thin veil over the terrain, not a slab on it. The land's own colour and relief show through;
+            // open ground between streets is barely tinted, built blocks a little more (trodden earth in an old
+            // town, paler paving in a modern one).
+            bool old = city.Era <= 3;
+            var veil = old ? ((byte)222, (byte)202, (byte)166) : ((byte)226, (byte)222, (byte)212);
+            int openAlpha = old ? 62 : 84, blockAlpha = old ? 98 : 132;
+            foreach (var face in layout.Ground) Fill(face, veil, openAlpha, true);
+            foreach (var block in layout.Blocks) Fill(block, veil, blockAlpha, true);
             int fieldIndex = 0;
             foreach (var lot in layout.Lots)
             {
-                if (lot.Zone == CityZone.Park) Fill(lot.Outline, Park);
-                else if (lot.Zone == CityZone.Tribe) Fill(lot.Outline, Earth, 245);
-                else if (lot.Zone == CityZone.Field) Fill(lot.Outline, fieldIndex++ % 2 == 0 ? FieldA : FieldB, 235);
-                else if (lot.Frontage) Fill(lot.Outline, Urban, 240);
+                if (lot.Zone == CityZone.Park) Fill(lot.Outline, Park, 150, true);
+                else if (lot.Zone == CityZone.Tribe) Fill(lot.Outline, Earth, 140, true);
+                else if (lot.Zone == CityZone.Field) Fill(lot.Outline, fieldIndex++ % 2 == 0 ? FieldA : FieldB, 165, true);
+                else if (lot.Frontage) Fill(lot.Outline, veil, blockAlpha, true);
             }
+            // far away, where single houses are not drawn, built lots read as a denser tone
+            if (!detail)
+                foreach (var lot in layout.Lots)
+                    if (lot.Buildings.Count > 0 && lot.Zone != CityZone.Park && lot.Zone != CityZone.Field)
+                        Fill(lot.Outline, old ? ((byte)204, (byte)182, (byte)150) : ((byte)210, (byte)204, (byte)200), 170, true);
             // buildings (near): a flat outline each, a shade darker round the edge
             if (detail)
                 foreach (var lot in layout.Lots)
@@ -132,8 +145,13 @@ namespace Orbis.Flat
             // streets
             bool tracks = city.Era <= 1;
             var order = new[] { StreetClass.Lane, StreetClass.Street, StreetClass.Trunk, StreetClass.Arterial, StreetClass.Expressway };
-            (byte, byte, byte) Casing(StreetClass s) => s == StreetClass.Expressway ? ((byte)226, (byte)150, (byte)74) : s >= StreetClass.Arterial ? ((byte)236, (byte)198, (byte)110) : ((byte)214, (byte)214, (byte)214);
-            (byte, byte, byte) Body(StreetClass s) => s == StreetClass.Expressway ? ((byte)251, (byte)191, (byte)119) : s >= StreetClass.Arterial ? ((byte)255, (byte)236, (byte)168) : ((byte)255, (byte)255, (byte)255);
+            // an old town's streets are beaten earth and its main streets paved stone; only modern streets are pale
+            (byte, byte, byte) Casing(StreetClass s) => s == StreetClass.Expressway ? ((byte)226, (byte)150, (byte)74)
+                : s >= StreetClass.Arterial ? (old ? ((byte)178, (byte)150, (byte)102) : ((byte)236, (byte)198, (byte)110))
+                : old ? ((byte)170, (byte)148, (byte)114) : ((byte)204, (byte)202, (byte)196);
+            (byte, byte, byte) Body(StreetClass s) => s == StreetClass.Expressway ? ((byte)251, (byte)191, (byte)119)
+                : s >= StreetClass.Arterial ? (old ? ((byte)234, (byte)214, (byte)168) : ((byte)255, (byte)236, (byte)168))
+                : old ? ((byte)226, (byte)208, (byte)174) : ((byte)246, (byte)244, (byte)238);
             if (tracks)
             {
                 foreach (var e in g.Edges)
