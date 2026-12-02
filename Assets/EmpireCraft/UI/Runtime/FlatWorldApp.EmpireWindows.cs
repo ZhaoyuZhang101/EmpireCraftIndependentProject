@@ -242,6 +242,22 @@ namespace Orbis.Flat
 
             BuildHudTypographyCard(page);
 
+            // 工笔设色: the world camera's painted-map grade (GongbiGrade).
+            var art = Hud.Card("画面风格 · 工笔设色", "TabColor", "石青石绿赭石朱砂的设色舆图观感，界面与国名不受影响", true);
+            var artRow = new VisualElement(); artRow.AddToClassList("ec-btns");
+            artRow.Add(Hud.Button("ec-btn", null, GongbiGrade.Enabled ? "关闭设色" : "开启设色", () => { GongbiGrade.Enabled = !GongbiGrade.Enabled; hudWindow?.Refresh(); }));
+            for (int i = 0; i < GongbiGrade.LevelNames.Length; i++)
+            {
+                int level = i;
+                var chip = Hud.Button("ec-btn", null, GongbiGrade.LevelNames[i], () => { GongbiGrade.Level = level; GongbiGrade.Enabled = true; hudWindow?.Refresh(); });
+                if (GongbiGrade.Enabled && GongbiGrade.Level == i) chip.AddToClassList("ec-on");
+                artRow.Add(chip);
+            }
+            artRow.Add(Hud.Button("ec-btn", null, GongbiGrade.Ink ? "墨线：开" : "墨线：关", () => { GongbiGrade.Ink = !GongbiGrade.Ink; hudWindow?.Refresh(); }));
+            art.Add(artRow);
+            art.Add(Hud.Text("版图图层上国色只轻调，墨线与纸纹照常。", "ec-text"));
+            page.Add(art);
+
             var layout = Hud.Card("悬浮面板布局", "civ_atlas", "所有选单与略缩按钮均可折叠和拖动");
             layout.Add(Hud.Text("按住任意选单标题栏或握把可自由拖动，点击右上角「−」折叠为可拖动的略缩按钮；单击略缩按钮即在当前位置展开。", "ec-text"));
             var lb = new VisualElement(); lb.AddToClassList("ec-btns");

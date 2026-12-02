@@ -177,7 +177,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             // Column 2 is the authored base pigment. The other columns already
             // contain painted lighting and would count the sun and shadows twice.
             float4 pigment = palette(row, 2);
-            half3 albedo = GammaToLinearSpace(pigment.rgb);
+            half3 albedo = GammaToLinearSpace(GongbiPigment(pigment.rgb));
             half3 colour = albedo * (indirect + direct * shadow + TownWatchDiffuse(i.worldPosition, n.xyz));
             if (pigment.a > .5 && lightCosine > 0)
             {
