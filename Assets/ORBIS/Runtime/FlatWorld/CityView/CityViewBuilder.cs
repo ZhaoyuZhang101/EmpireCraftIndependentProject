@@ -86,7 +86,8 @@ namespace Orbis.Flat
             {
                 Centre = new CityPoint(0, 0), Seed = seed, HalfExtent = 3600,
                 FoundingScale = site.City != null && site.City.IsCapital() ? 2.5 : 1,
-                Form = (CityForm)Mathf.Clamp(TownArchitecture.UrbanFormOf(site.ArchitectureFamily ?? site.Family), 0, 2),
+                // the town art numbers its forms 0 planned grid, 1 organic burg, 2 round/radial city
+                Form = TownArchitecture.UrbanFormOf(site.ArchitectureFamily ?? site.Family) switch { 0 => CityForm.Grid, 2 => CityForm.Radial, _ => CityForm.Organic },
                 Terrain = new CityViewTerrain(town, 3600)
             };
             // trunk roads lead to the nearest other cities
