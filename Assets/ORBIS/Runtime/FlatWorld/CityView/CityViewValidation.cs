@@ -49,8 +49,17 @@ namespace Orbis.Flat
         static bool hookInstalled;
         static TownSite picked; static IReadOnlyList<TownSite> pickedAll; static int mapShot;
         // the town as it is at four distances, then looked ahead to the grown town and the metropolis
-        static readonly float[] MapZooms = { 110f, 420f, 1250f, 1950f, 420f, 1250f, 1950f, 420f, 1250f, 1950f };
-        static readonly int[] MapEras = { -1, -1, -1, -1, 3, 3, 3, 5, 5, 5 };
+        static readonly float[] MapZooms = { 110f, 420f, 1250f, 1950f, 420f, 1250f, 1950f, 420f, 1250f, 1950f, 420f, 1250f };
+        static readonly int[] MapEras = { -1, -1, -1, -1, 3, 3, 3, 5, 5, 5, 3, 3 };
+        // the last two shots: the grown town under siege (outer wall lost, the north face of the next battered and breached)
+        const int SiegeShotsFrom = 10;
+        static CitySiegeMarks SiegeFor(int shot)
+        {
+            if (shot < SiegeShotsFrom) return null;
+            var marks = new CitySiegeMarks { FallenWalls = 1, Remaining = 1, UnderAttack = true };
+            marks.Damage = 3UL << ((2 * 5 + 1) * 2) | 2UL << ((2 * 5 + 3) * 2) | 1UL << ((2 * 5 + 0) * 2) | 2UL << ((1 * 5 + 1) * 2) | 1UL << ((1 * 5 + 3) * 2);
+            return marks;
+        }
         static RenderTexture uiTarget;
         static City watched;
         const int UiWidth = 1440, UiHeight = 900;
@@ -111,10 +120,11 @@ namespace Orbis.Flat
                         // wait for the picture (and the near one for the close shots), then let the view settle
                         var maps = demo.CityMaps;
                         int wantEra = MapEras[mapShot] >= 0 ? MapEras[mapShot] : CityViewBuilder.EraOf(picked);
-                        bool ready = maps != null && maps.Ready(picked.Key) && maps.ShownEra(picked.Key) == wantEra && (MapZooms[mapShot] < 900 || maps.HasNear(picked.Key));
+                        bool ready = maps != null && maps.Ready(picked.Key) && maps.ShownEra(picked.Key) == wantEra && (MapZooms[mapShot] < 900 || maps.HasNear(picked.Key))
+                            && (CityMapLayer.PreviewSiege == null || maps.ShownSiege(picked.Key) == CityMapLayer.PreviewSiege.Signature);
                         if (!ready)
                         {
-                            if (EditorApplication.timeSinceStartup - requestedAt > 240) { Check(false, $"flat map of {picked.Name} ready at zoom {MapZooms[mapShot]} (stage {wantEra})"); CityMapLayer.PreviewEra = -1; stage = 22; }
+                            if (EditorApplication.timeSinceStartup - requestedAt > 240) { Check(false, $"flat map of {picked.Name} ready at zoom {MapZooms[mapShot]} (stage {wantEra})"); CityMapLayer.PreviewEra = -1; CityMapLayer.PreviewSiege = null; stage = 22; }
                             return;
                         }
                         stage = 21; waitFrames = 12; return;
@@ -124,16 +134,25 @@ namespace Orbis.Flat
                         // a finer near picture may have been asked for meanwhile: wait for it
                         if (MapZooms[mapShot] >= 900 && !demo.CityMaps.HasNear(picked.Key)) { stage = 20; return; }
                         var cam = (Camera)typeof(FlatWorldApp).GetField("viewCamera", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(app);
-                        string stageName = MapEras[mapShot] >= 0 ? "-" + MapEras[mapShot] : "";
+                        string stageName = (MapEras[mapShot] >= 0 ? "-" + MapEras[mapShot] : "") + (mapShot >= SiegeShotsFrom ? "-siege" : "");
+                        if (mapShot >= SiegeShotsFrom)
+                        {
+                            string line = null;
+                            foreach (var doc in UnityEngine.Object.FindObjectsByType<UnityEngine.UIElements.UIDocument>(FindObjectsSortMode.None))
+                                doc.rootVisualElement?.Query<UnityEngine.UIElements.Label>(className: "town-city-pin").ForEach(label =>
+                                { if (label.text != null && label.text.StartsWith("围城") && label.resolvedStyle.display != UnityEngine.UIElements.DisplayStyle.None) line = label.text; });
+                            Check(line != null, $"a besieged town carries a siege line under its name: {line}");
+                            Check(OldViewsBuilt(demo) == 0, "a besieged town builds no old close-up view");
+                        }
                         CaptureMap(app, cam, Path.Combine(outDir, $"map{stageName}-zoom{(int)MapZooms[mapShot]}.png"));
                         Check(true, $"flat map{stageName} at {MapZooms[mapShot]} px per tile: {CityMapLayer.PixelsPerMetre(app.Navigation, picked, Mathf.PI * 2 / EmpireWorld.Current.Width):0.000} px per metre, {demo.CityMaps.Count} towns in view, near picture {demo.CityMaps.NearSizeOf(picked.Key)} px, old models shown: {OldModelsShown(demo)}");
                         if (++mapShot < MapZooms.Length)
                         {
-                            CityMapLayer.PreviewEra = MapEras[mapShot];
+                            CityMapLayer.PreviewEra = MapEras[mapShot]; CityMapLayer.PreviewSiege = SiegeFor(mapShot);
                             app.Navigation.BeginTownView(picked.Location, MapZooms[mapShot], app.CalendarDay);
                             requestedAt = EditorApplication.timeSinceStartup; stage = 20; waitFrames = 3; return;
                         }
-                        CityMapLayer.PreviewEra = -1;
+                        CityMapLayer.PreviewEra = -1; CityMapLayer.PreviewSiege = null;
                         stage = 22; return;
                     }
                     case 22:

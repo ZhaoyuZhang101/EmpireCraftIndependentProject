@@ -162,11 +162,11 @@ namespace Orbis.Flat
 
         readonly Button panoramaPin;
 
-        public void PinPanorama(Vector2 screen, bool show)
+        public void PinPanorama(Vector2 screen, bool show, float drop = 0)
         {
             if (!show || Root.panel == null) { Visible(panoramaPin, false); return; }
             var pos = Local(screen);
-            panoramaPin.style.left = pos.x - 40; panoramaPin.style.top = pos.y + 4;
+            panoramaPin.style.left = pos.x - 40; panoramaPin.style.top = pos.y + 4 + drop;
             Visible(panoramaPin, true);
         }
 

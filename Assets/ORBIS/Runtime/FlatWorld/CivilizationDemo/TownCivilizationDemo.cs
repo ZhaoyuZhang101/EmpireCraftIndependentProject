@@ -240,9 +240,9 @@ namespace Orbis.Flat
             visibleKeys.Clear();
             foreach (var site in visible) visibleKeys.Add(site.Key);
             evict.Clear();
-            // With flat street maps only a town under attack needs its old model view (the siege is fought there).
+            // With flat street maps no town needs its old model view, in peace or under attack.
             foreach (var pair in views)
-                if (!visibleKeys.Contains(pair.Key) || FlatCityMaps && pair.Value != detailed && !SiegeView(pair.Value.Site)) evict.Add(pair.Key);
+                if (!visibleKeys.Contains(pair.Key) || FlatCityMaps) evict.Add(pair.Key);
             foreach (int key in evict)
             {
                 if (views[key] == detailed) SetDetail(null);
@@ -250,7 +250,7 @@ namespace Orbis.Flat
             }
             foreach (var site in visible)
             {
-                if (views.ContainsKey(site.Key) || FlatCityMaps && !SiegeView(site)) continue;
+                if (views.ContainsKey(site.Key) || FlatCityMaps) continue;
                 views.Add(site.Key, new TownDemoView(transform, site, states[site.Key], map.World));
             }
             near = visible.Count > 0 ? visible[0] : null;
@@ -380,7 +380,9 @@ namespace Orbis.Flat
             CloseFieldBattle(returnToMap: false);
             nav.BeginTownView(siege.Location, 1080f, host.CalendarDay);
             refreshIn = 0f;
-            host?.SetTownStatus($"已进入{siege.CityName}攻城战场（进攻方 vs 城内守军）：可点击炮兵或守军单位查看RTS属性并下达主动突围指令。");
+            host?.SetTownStatus(FlatCityMaps
+                ? $"{siege.CityName}被围：{siege.AttackerRealm?.Name}约{siege.AttackerTotal:N0}人攻城，{siege.DefenderRealm?.Name}守军约{siege.DefenderTotal:N0}人。"
+                : $"已进入{siege.CityName}攻城战场（进攻方 vs 城内守军）：可点击炮兵或守军单位查看RTS属性并下达主动突围指令。");
         }
 
         internal void CloseFieldBattle(bool returnToMap = true)
@@ -501,7 +503,7 @@ namespace Orbis.Flat
             {
                 OpenFieldBattle(zoomEncounter);
             }
-            SetDetail(activeBattle == null && overTown && (!FlatCityMaps || SiegeView(focus)) &&
+            SetDetail(activeBattle == null && overTown && !FlatCityMaps &&
                 nav.PixelsPerTile >= detailLimit * (detailed == null ? 1 : .91f) && views.TryGetValue(focus.Key, out var focusView) ? focusView : null);
             if (detailed != null)
             {
@@ -530,7 +532,11 @@ namespace Orbis.Flat
                 {
                     // no model view (the town is a flat street map): just its name
                     if (names && activeBattle == null && nav.TryProjectLocationToScreen(site.Offset(new Vector2(0, 7)), out var namePoint))
+                    {
                         hud.Pin(true, site.Name, namePoint, -3);
+                        var marks = cityMaps?.SiegeOf(site.Key);
+                        if (marks != null && marks.UnderAttack) hud.Pin(true, SiegeLine(marks), namePoint, 20);
+                    }
                     continue;
                 }
                 bool models = !FlatCityMaps || view == detailed;
@@ -549,12 +555,13 @@ namespace Orbis.Flat
             if (FlatCityMaps)
             {
                 cityMaps ??= new CityMapLayer(transform);
-                cityMaps.Draw(nav, visible, s => states[s.Key], catalog.Sites, s => detailed != null && detailed.Site == s, tileAngle, Time.unscaledTime);
+                cityMaps.Draw(nav, visible, s => states[s.Key], catalog.Sites, s => detailed != null && detailed.Site == s, SiegeMarks, tileAngle, Time.unscaledTime);
                 // with the camera on a town, a button under its name opens the real-scale view
                 panoramaSite = names && focus != null && overTown && detailed == null && activeBattle == null ? focus : null;
                 Vector2 panoramaPoint = default;
                 bool pinned = panoramaSite != null && nav.TryProjectLocationToScreen(panoramaSite.Offset(new Vector2(0, 7)), out panoramaPoint);
-                hud.PinPanorama(pinned ? panoramaPoint : default, pinned);
+                bool besieged = pinned && cityMaps.SiegeOf(panoramaSite.Key) is CitySiegeMarks under && under.UnderAttack;
+                hud.PinPanorama(pinned ? panoramaPoint : default, pinned, besieged ? 23 : 0);
             }
             TownWatchLighting.Bind(detailed, cameraView);
             roads.Draw(nav, center, ViewRadius(), elapsed, cameraView, hud, RegionVisible && activeBattle == null, names && detailed == null && activeBattle == null,
@@ -745,12 +752,34 @@ namespace Orbis.Flat
         }
 
         // Towns are drawn on the map as flat street maps (FlatWorld/CityView/CityMapLayer), not as enlarged
-        // models. The old close-up with its models is kept only for a town under attack, where the siege is fought.
+        // models, in peace and under attack alike: the campaign decides a siege, and what it has done to the
+        // walls is marked on the street map with a line under the town's name.
         internal static bool FlatCityMaps = true;
         CityMapLayer cityMaps;
         TownSite panoramaSite;
         internal CityMapLayer CityMaps => cityMaps;
-        bool SiegeView(TownSite site) => site != null && states.TryGetValue(site.Key, out var town) && (town.UnderSiegeBlockade || town.WallContactActive);
+        // What the campaign's siege has done to a town: null when it is at peace with whole walls.
+        CitySiegeMarks SiegeMarks(TownSite site)
+        {
+            if (site?.City == null || !states.TryGetValue(site.Key, out var town)) return null;
+            ulong damage = TownWallDefense.DamageStages(site.City, site.Key, site.Tile);
+            int captured = TownWallDefense.CapturedRingsMask(site.City, site.Key, site.Tile);
+            int fallen = (captured & 1) + ((captured >> 1) & 1) + ((captured >> 2) & 1);
+            bool attacked = town.UnderSiegeBlockade;
+            if (damage == 0 && fallen == 0 && !attacked) return null;
+            return new CitySiegeMarks { Damage = damage, FallenWalls = fallen, UnderAttack = attacked,
+                Remaining = TownWallDefense.RemainingRingCount(site.City, site.Key, site.Tile) };
+        }
+
+        static readonly string[] WallFaces = { "南", "东", "北", "西" };
+        // The line under a besieged town's name: how many walls still hold and where the wall is breached.
+        static string SiegeLine(CitySiegeMarks marks)
+        {
+            string faces = ""; int breached = 0;
+            for (int face = 0; face < 4; face++) if (marks.Worst(face) == 3) { faces += WallFaces[face]; breached++; }
+            string walls = marks.Remaining > 0 ? $"·余{marks.Remaining}重" : marks.FallenWalls > 0 ? "·城垣尽失" : "";
+            return breached == 0 ? "围城" + walls : breached > 2 ? $"围城{walls}·多面破口" : $"围城{walls}·{faces}面破口";
+        }
 
         internal void DemolishOldWall()
         {

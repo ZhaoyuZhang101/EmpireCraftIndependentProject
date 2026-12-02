@@ -12,6 +12,9 @@ namespace Orbis.Flat
     /// each visible town's grown street plan is painted to a picture and laid on the terrain over the ground the
     /// town covers. Far away the built-up area and main roads show; close in, every street and house outline.
     /// Growing and painting run on worker threads; a town shows once its picture is ready.
+    /// A town under attack is drawn the same way with the siege marked on it: the besiegers' lines, the battered
+    /// and breached stretches of the wall fought over, the outer walls already lost. While the siege lasts the
+    /// grown town is kept, so each change is only painted again, not grown again.
     /// </summary>
     internal sealed class CityMapLayer : IDisposable
     {
@@ -19,7 +22,7 @@ namespace Orbis.Flat
         const int FarSize = 512, NearSize = 2048, NearSizeClose = 4096, Grid = 24, MaxNear = 4, MaxTasks = 2;
         const float NearFrom = .10f, NearFull = .22f;   // pixels per city metre at which the near picture fades in
 
-        sealed class Painted { public byte[] Far, Near; public float Half; public int Era, Step, NearSize; public Exception Error; }
+        sealed class Painted { public byte[] Far, Near; public float Half; public int Era, Step, NearSize; public long Siege; public CityViewResult Result; public Exception Error; }
 
         sealed class Entry
         {
@@ -29,6 +32,8 @@ namespace Orbis.Flat
             public GameObject Go; public Mesh Mesh; public Material Mat;
             public int Revision = -1; public float MeshHalf; public float LastSeen, NextCheck; public bool Failed;
             public int[] History;
+            public CitySiegeMarks Marks; public long Siege, TaskSiege, ShownSiege;
+            public CityViewResult Kept; public int KeptEra, KeptStep;
         }
 
         readonly Dictionary<int, Entry> entries = new Dictionary<int, Entry>();
@@ -48,6 +53,11 @@ namespace Orbis.Flat
 
         // For looking ahead in tests and screenshots: draw every town as it would be at this stage (-1 = as it is).
         internal static int PreviewEra = -1;
+        // Likewise: draw every town as if under this siege.
+        internal static CitySiegeMarks PreviewSiege;
+        internal long ShownSiege(int siteKey) => entries.TryGetValue(siteKey, out var e) && e.Far ? e.ShownSiege : 0;
+        // What the siege has done to a town in view (null in peace), as last asked.
+        internal CitySiegeMarks SiegeOf(int siteKey) => entries.TryGetValue(siteKey, out var e) ? e.Marks : null;
         internal int ShownEra(int siteKey) => entries.TryGetValue(siteKey, out var e) && e.Far ? e.ShownEra : -1;
 
         internal bool Ready(int siteKey) => entries.TryGetValue(siteKey, out var e) && e.Far && e.Go && e.Go.activeSelf;
@@ -60,7 +70,7 @@ namespace Orbis.Flat
             nav.PixelsPerTile * CityViewTerrain.TownMetresPerCityMetre * site.Scale / tileAngle;
 
         public void Draw(FlatScrollNavigator nav, IReadOnlyList<TownSite> visible, Func<TownSite, TownSettlement> state, IReadOnlyList<TownSite> all,
-            Func<TownSite, bool> hidden, float tileAngle, float now)
+            Func<TownSite, bool> hidden, Func<TownSite, CitySiegeMarks> siege, float tileAngle, float now)
         {
             int started = 0;
             for (int rank = 0; rank < visible.Count; rank++)
@@ -82,9 +92,12 @@ namespace Orbis.Flat
                     e.Era = PreviewEra >= 0 ? Mathf.Max(e.LiveEra, PreviewEra) : e.LiveEra;
                     e.History = CityViewBuilder.History(site, e.LiveEra);
                     e.Step = e.History[6];
+                    e.Marks = PreviewSiege ?? siege?.Invoke(site);
+                    e.Siege = e.Marks?.Signature ?? 0;
+                    if (e.Marks == null && e.Task == null && e.ShownSiege == 0) e.Kept = null;
                 }
                 if (e.Task != null && e.Task.IsCompleted) Finish(e);
-                bool stale = !e.Far || e.TaskEra != e.Era || e.TaskStep != e.Step || wantNear && !e.Near && !e.WantNear || wantNear && nearSize > e.TaskNearSize;
+                bool stale = !e.Far || e.TaskEra != e.Era || e.TaskStep != e.Step || e.TaskSiege != e.Siege || wantNear && !e.Near && !e.WantNear || wantNear && nearSize > e.TaskNearSize;
                 if (e.Task == null && stale && !e.Failed && e.History != null && running < MaxTasks && started == 0)
                 {
                     Start(e, state(site), all, wantNear, nearSize);
@@ -121,19 +134,22 @@ namespace Orbis.Flat
             var citySite = CityViewBuilder.MakeSite(site, town, all);
             int era = e.Era, step = e.Step; string name = site.Name;
             var plan = CityViewBuilder.Plan(e.History, e.LiveEra, era);
-            e.TaskEra = era; e.TaskStep = step; e.WantNear = wantNear;
+            e.TaskEra = era; e.TaskStep = step; e.WantNear = wantNear; e.TaskSiege = e.Siege;
+            var marks = e.Marks; long signature = e.Siege;
+            var kept = e.Kept != null && e.KeptEra == era && e.KeptStep == step ? e.Kept : null;
             running++;
             e.Task = Task.Run(() =>
             {
-                var painted = new Painted { Era = era, Step = step, NearSize = nearSize };
+                var painted = new Painted { Era = era, Step = step, NearSize = nearSize, Siege = signature };
                 try
                 {
-                    var result = CityViewBuilder.Grow(citySite, name, plan, modelSizes);
+                    var result = kept ?? CityViewBuilder.Grow(citySite, name, plan, modelSizes);
                     if (result.Error != null) throw result.Error;
+                    if (marks != null) painted.Result = result;
                     double half = CityMapRaster.Extent(result.City);
                     painted.Half = (float)half;
-                    painted.Far = Premultiply(CityMapRaster.Render(result.City, result.Layout, FarSize, half, false));
-                    if (wantNear) painted.Near = Premultiply(CityMapRaster.Render(result.City, result.Layout, nearSize, half, true));
+                    painted.Far = Premultiply(CityMapRaster.Render(result.City, result.Layout, FarSize, half, false, marks));
+                    if (wantNear) painted.Near = Premultiply(CityMapRaster.Render(result.City, result.Layout, nearSize, half, true, marks));
                 }
                 catch (Exception ex) { painted.Error = ex; }
                 return painted;
@@ -163,7 +179,8 @@ namespace Orbis.Flat
             }
             try
             {
-                e.ShownEra = painted.Era;
+                e.ShownEra = painted.Era; e.ShownSiege = painted.Siege;
+                e.Kept = painted.Result; e.KeptEra = painted.Era; e.KeptStep = painted.Step;
                 e.Half = painted.Half;
                 e.Far = Upload(e.Far, painted.Far, FarSize, e.Site.Name + " far");
                 if (painted.Near != null) { e.Near = Upload(e.Near, painted.Near, painted.NearSize, e.Site.Name + " near"); e.NearSize = painted.NearSize; }

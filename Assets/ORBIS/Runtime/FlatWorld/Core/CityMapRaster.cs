@@ -5,6 +5,34 @@ namespace Orbis.Flat
     // The city as a flat street map (the look of an online map): built-up ground, streets by class, building
     // outlines, walls, rail. Painted into RGBA with alpha 0 where nothing is built, so it can be laid over the
     // terrain. Two levels: the far one shows the built-up area and main roads, the near one every street and house.
+    // What a siege has done to a town's walls, as the campaign keeps it: damage to the wall now being fought
+    // over (four faces of five stretches, two bits each: 0 whole, 1 battered, 2 crumbling, 3 breached; faces
+    // 0 south, 1 east, 2 north, 3 west), how many of the outer walls have already fallen and how many still hold.
+    public sealed class CitySiegeMarks
+    {
+        public ulong Damage; public int FallenWalls, Remaining; public bool UnderAttack;
+        public long Signature => unchecked((long)Damage * 31 + FallenWalls * 7 + Remaining * 3 + (UnderAttack ? 1 : 0));
+        public int Stage(int face, int stretch) => (int)(Damage >> ((face * 5 + stretch) * 2)) & 3;
+        public int Worst(int face) { int w = 0; for (int i = 0; i < 5; i++) w = Math.Max(w, Stage(face, i)); return w; }
+
+        // Which face and stretch of a wall a point lies on: the wall's bounding box is cut by its diagonals into
+        // four faces, and each face into five equal stretches (the middle one holds the gate).
+        public static void Locate(IReadOnlyList<CityPoint> wall, CityPoint p, out int face, out int stretch)
+        {
+            double x0 = double.MaxValue, x1 = double.MinValue, y0 = double.MaxValue, y1 = double.MinValue;
+            foreach (var q in wall) { x0 = Math.Min(x0, q.X); x1 = Math.Max(x1, q.X); y0 = Math.Min(y0, q.Y); y1 = Math.Max(y1, q.Y); }
+            Locate((x0 + x1) * .5, (y0 + y1) * .5, Math.Max(1, (x1 - x0) * .5), Math.Max(1, (y1 - y0) * .5), p, out face, out stretch);
+        }
+
+        public static void Locate(double cx, double cy, double halfWidth, double halfHeight, CityPoint p, out int face, out int stretch)
+        {
+            double u = (p.X - cx) / halfWidth, v = (p.Y - cy) / halfHeight, along;
+            if (Math.Abs(u) > Math.Abs(v)) { face = u > 0 ? 1 : 3; along = v / Math.Abs(u); }
+            else { face = v > 0 ? 2 : 0; along = Math.Abs(v) < 1e-9 ? 0 : u / Math.Abs(v); }
+            stretch = Math.Max(0, Math.Min(4, (int)((along + 1) * 2.5)));
+        }
+    }
+
     public static class CityMapRaster
     {
         static readonly (byte r, byte g, byte b) Urban = (233, 229, 220), Earth = (226, 211, 182), FieldA = (196, 201, 128), FieldB = (178, 189, 118),
@@ -35,7 +63,7 @@ namespace Orbis.Flat
         }
 
         // RGBA32, row 0 at the south edge (y = centre.y - halfExtent), size x size.
-        public static byte[] Render(CityGrowth city, CityLayout layout, int size, double halfExtent, bool detail)
+        public static byte[] Render(CityGrowth city, CityLayout layout, int size, double halfExtent, bool detail, CitySiegeMarks siege = null)
         {
             var img = new byte[size * size * 4];
             var c = city.Site.Centre; double mpp = halfExtent * 2 / size, ox = c.X - halfExtent, oy = c.Y - halfExtent;
@@ -125,11 +153,37 @@ namespace Orbis.Flat
             }
             foreach (var e in g.Edges)
                 if (e.Alive && e.Class == StreetClass.Rail) Line(g.PA(e), g.PB(e), 2, Rail, .8);
-            // walls and stockades with gaps at the gates
+            // walls and stockades with gaps at the gates; under siege, the outer walls already taken are drawn
+            // broken and faded, and the wall being fought over shows its battered stretches and breaches
+            var around = new List<CityWall>();
+            foreach (var wall in city.Walls)
+                if (!wall.Demolished && wall.Outline != null && CityGeometry.Contains(wall.Outline, c)) around.Add(wall);
+            around.Sort((x, y) => Math.Abs(CityGeometry.SignedArea(y.Outline)).CompareTo(Math.Abs(CityGeometry.SignedArea(x.Outline))));
             foreach (var wall in city.Walls)
             {
                 if (wall.Demolished || wall.Outline == null) continue;
                 bool fence = wall.Era == 0; double gap = fence ? 4.5 : 9;
+                // the campaign may count more or fewer walls than this town has: the wall fought over is always one of them
+                int rank = siege == null ? -1 : around.IndexOf(wall);
+                int taken = siege == null ? 0 : Math.Min(siege.FallenWalls, siege.Remaining > 0 || siege.FallenWalls == 0 ? around.Count - 1 : around.Count);
+                bool fallen = rank >= 0 && rank < taken, fought = rank >= 0 && rank == taken && (siege.Damage != 0 || siege.UnderAttack);
+                double bx0 = double.MaxValue, bx1 = double.MinValue, by0 = double.MaxValue, by1 = double.MinValue;
+                if (fought) foreach (var q in wall.Outline) { bx0 = Math.Min(bx0, q.X); bx1 = Math.Max(bx1, q.X); by0 = Math.Min(by0, q.Y); by1 = Math.Max(by1, q.Y); }
+                double wcx = (bx0 + bx1) * .5, wcy = (by0 + by1) * .5, whw = Math.Max(1, (bx1 - bx0) * .5), whh = Math.Max(1, (by1 - by0) * .5);
+                if (fought && siege.UnderAttack)
+                {
+                    // the besiegers' lines: a broken red ring a bowshot outside the wall
+                    var centre = new CityPoint(wcx, wcy); double stand = fence ? 26 : 60;
+                    for (int i = 0; i < wall.Outline.Count; i++)
+                    {
+                        CityPoint a = wall.Outline[i], b = wall.Outline[(i + 1) % wall.Outline.Count];
+                        double da = Math.Max(1, CityPoint.Distance(a, centre)), db = Math.Max(1, CityPoint.Distance(b, centre));
+                        a = centre + (a - centre) * ((da + stand) / da); b = centre + (b - centre) * ((db + stand) / db);
+                        int n = Math.Max(1, (int)(CityPoint.Distance(a, b) / 14));
+                        for (int k = 0; k < n; k++)
+                            if ((k + i) % 2 == 0) Line(CityPoint.Lerp(a, b, (double)k / n), CityPoint.Lerp(a, b, (k + .7) / n), fence ? 1.6 : 3.2, (196, 40, 30), detail ? 1.2 : 1.0, 215);
+                    }
+                }
                 for (int i = 0; i < wall.Outline.Count; i++)
                 {
                     CityPoint a = wall.Outline[i], b = wall.Outline[(i + 1) % wall.Outline.Count];
@@ -138,7 +192,20 @@ namespace Orbis.Flat
                     {
                         CityPoint p = CityPoint.Lerp(a, b, (double)k / n), q = CityPoint.Lerp(a, b, (double)(k + 1) / n), mid = CityPoint.Lerp(p, q, .5);
                         bool gate = false; foreach (var gatePoint in wall.Gates) gate |= CityPoint.Distance(mid, gatePoint) < gap;
-                        if (!gate) Line(p, q, fence ? 1 : 3.5, fence ? Stockade : Wall, fence ? .8 : 1.3);
+                        if (gate) continue;
+                        if (fallen) { if ((k + i) % 2 == 0) Line(p, q, fence ? .8 : 2.6, (132, 104, 94), fence ? .7 : 1.0); continue; }
+                        int stage = 0;
+                        if (fought) { CitySiegeMarks.Locate(wcx, wcy, whw, whh, mid, out int face, out int stretch); stage = siege.Stage(face, stretch); }
+                        if (stage == 3)                                                                                         // breached: the wall is down, rubble on red
+                        {
+                            Line(p, q, fence ? 2.4 : 7, (214, 44, 32), fence ? 1.4 : 2.4, 200);
+                            if ((k + i) % 2 == 0) Line(p, CityPoint.Lerp(p, q, .4), fence ? .8 : 2.4, (92, 60, 48), fence ? .6 : 1.0);
+                            continue;
+                        }
+                        if (stage == 2 && (k + i) % 3 == 0) { Line(p, q, fence ? 1.6 : 5, (226, 120, 60), fence ? 1.0 : 1.8, 170); continue; }   // crumbling: gaps opening
+                        var col = stage == 0 ? (fence ? Stockade : Wall) : stage == 1 ? ((byte)150, (byte)84, (byte)48) : ((byte)120, (byte)44, (byte)30);
+                        if (stage > 0) Line(p, q, fence ? 1.8 : 5.5, (236, 150, 70), fence ? 1.2 : 2.0, stage == 1 ? 110 : 160);                 // battered stretches glow under the wall
+                        Line(p, q, fence ? 1 : 3.5, col, fence ? .8 : 1.3);
                     }
                 }
             }

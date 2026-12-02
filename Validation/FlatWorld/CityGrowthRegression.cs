@@ -214,6 +214,41 @@ internal static class CityGrowthRegression
             if (far[k] != near[k] || far[k + 1] != near[k + 1] || far[k + 2] != near[k + 2]) differ++;
         }
         Check(farPainted > 200 && nearPainted >= farPainted && differ > 100, $"era {era}: flat map painted (far {farPainted}, near {nearPainted} pixels, {differ} differ), extent {half:0} m");
+        if (era == 3)
+        {
+            // a siege: the outer wall fallen, the north face of the inner wall battered and breached
+            CitySiegeMarks.Locate(0, 0, 300, 200, new CityPoint(0, 200), out int northFace, out int gateStretch);
+            CitySiegeMarks.Locate(0, 0, 300, 200, new CityPoint(300, -190), out int eastFace, out int firstStretch);
+            CitySiegeMarks.Locate(0, 0, 300, 200, new CityPoint(-290, -200), out int southFace, out int westEnd);
+            CitySiegeMarks.Locate(0, 0, 300, 200, new CityPoint(-300, 90), out int westFace, out int upper);
+            Check(northFace == 2 && eastFace == 1 && southFace == 0 && westFace == 3 && gateStretch == 2 && firstStretch == 0 && westEnd == 0 && upper == 3,
+                $"siege faces and stretches: N{northFace}/{gateStretch} E{eastFace}/{firstStretch} S{southFace}/{westEnd} W{westFace}/{upper}");
+            var marks = new CitySiegeMarks { FallenWalls = 1, Remaining = 1, UnderAttack = true };
+            marks.Damage |= 3UL << ((2 * 5 + 2) * 2); marks.Damage |= 2UL << ((2 * 5 + 1) * 2); marks.Damage |= 1UL << ((2 * 5 + 3) * 2); marks.Damage |= 1UL << ((1 * 5 + 0) * 2);
+            Check(marks.Stage(2, 2) == 3 && marks.Worst(2) == 3 && marks.Worst(0) == 0, "siege marks read back their stages");
+            var besieged = CityMapRaster.Render(c, layout, 1400, half, true, marks);
+            var peace = CityMapRaster.Render(c, layout, 1400, half, true);
+            int red = 0, changed = 0;
+            for (int k = 0; k < besieged.Length; k += 4)
+            {
+                if (besieged[k] > 180 && besieged[k + 1] < 110 && besieged[k + 2] < 100) red++;
+                if (besieged[k] != peace[k] || besieged[k + 1] != peace[k + 1] || besieged[k + 2] != peace[k + 2] || besieged[k + 3] != peace[k + 3]) changed++;
+            }
+            Check(red > 20 && changed > red + 200, $"siege drawn on the flat map: {red} breach pixels, {changed} pixels differ from peace");
+            if (outDir != null)
+            {
+                var png = new byte[1400 * 1400 * 4];
+                for (int y = 0; y < 1400; y++)
+                    for (int x = 0; x < 1400; x++)
+                    {
+                        int src = ((1399 - y) * 1400 + x) * 4, dst = (y * 1400 + x) * 4; int a = besieged[src + 3];
+                        png[dst] = (byte)((besieged[src] * a + 214 * (255 - a)) / 255); png[dst + 1] = (byte)((besieged[src + 1] * a + 222 * (255 - a)) / 255);
+                        png[dst + 2] = (byte)((besieged[src + 2] * a + 190 * (255 - a)) / 255); png[dst + 3] = 255;
+                    }
+                Directory.CreateDirectory(outDir);
+                File.WriteAllBytes(Path.Combine(outDir, "flat-era3-siege.png"), OrbisRasterCodec.RGBA8(1400, 1400, png));
+            }
+        }
         if (outDir == null) return;
         Directory.CreateDirectory(outDir);
         foreach (var (name, data) in new[] { ("far", far), ("near", CityMapRaster.Render(c, layout, 1400, half, true)) })
