@@ -400,6 +400,7 @@ namespace Orbis.Flat
             hud.Root.style.display = DisplayStyle.None;
             foreach (var view in views.Values) view.Root.gameObject.SetActive(false);
             roads.Hide(); armies?.HideAll(); sunlight.enabled = false;
+            cityMaps?.Hide();
             TownWatchLighting.Clear();
             nav.SetTownZoomAvailable(false);
             nav.SetTownFootprint(default, 0);
@@ -440,6 +441,8 @@ namespace Orbis.Flat
                     foreach (var view in views.Values) view.Dispose();
                     views.Clear(); visible.Clear(); near = null;
                     roads.Hide();
+                    cityMaps?.Hide();
+                    hud.PinPanorama(default, false);
                     nav.SetTownFootprint(default, 0);
                 }
                 nav.SetTownZoomAvailable(false);
@@ -495,7 +498,8 @@ namespace Orbis.Flat
             {
                 OpenFieldBattle(zoomEncounter);
             }
-            SetDetail(activeBattle == null && overTown && nav.PixelsPerTile >= detailLimit * (detailed == null ? 1 : .91f) ? views[focus.Key] : null);
+            SetDetail(activeBattle == null && overTown && (!FlatCityMaps || SiegeView(focus)) &&
+                nav.PixelsPerTile >= detailLimit * (detailed == null ? 1 : .91f) ? views[focus.Key] : null);
             if (detailed != null)
             {
                 detailed.Town.RefreshCensus();
@@ -504,7 +508,7 @@ namespace Orbis.Flat
                 RunWork(dt, advancing, sun);
             }
             RefreshExpandedTreeFootprints();
-            if (RegionVisible && focus != null)
+            if (RegionVisible && focus != null && (!FlatCityMaps || detailed != null))
             {
                 var town = states[focus.Key];
                 var mask = nav.PixelsPerTile > 96 ? paving.For(town) : null;
@@ -520,13 +524,28 @@ namespace Orbis.Flat
             foreach (var site in visible)
             {
                 var view = views[site.Key];
-                if (view != detailed) view.Town.SampleNightWatch(host.CalendarDay, sun);
-                view.Refresh(nav, view == detailed, advancing, buildingShadows, cameraView, remainder, advancing ? dt * host.TownClockRate * rate : 0f);
+                bool models = !FlatCityMaps || view == detailed;
+                if (view.Root.gameObject.activeSelf != models) view.Root.gameObject.SetActive(models);
+                if (models)
+                {
+                    if (view != detailed) view.Town.SampleNightWatch(host.CalendarDay, sun);
+                    view.Refresh(nav, view == detailed, advancing, buildingShadows, cameraView, remainder, advancing ? dt * host.TownClockRate * rate : 0f);
+                }
                 if (names && view != detailed && activeBattle == null && nav.TryProjectLocationToScreen(site.Offset(new Vector2(0, 7)), out var point))
                     hud.Pin(true, site.Name, point, -3);
                 if (names && view == detailed) { hud.PinMonarch(view, cameraView); hud.PinStreetPerson(view, inspected); view.PinNotableFamilies(cameraView, hud); }
 
                 if (names && view == detailed) view.PinAcademyDebates(cameraView, hud, host);
+            }
+            if (FlatCityMaps)
+            {
+                cityMaps ??= new CityMapLayer(transform);
+                cityMaps.Draw(nav, visible, s => states[s.Key], catalog.Sites, s => detailed != null && detailed.Site == s, tileAngle, Time.unscaledTime);
+                // with the camera on a town, a button under its name opens the real-scale view
+                panoramaSite = names && focus != null && overTown && detailed == null && activeBattle == null ? focus : null;
+                Vector2 panoramaPoint = default;
+                bool pinned = panoramaSite != null && nav.TryProjectLocationToScreen(panoramaSite.Offset(new Vector2(0, 7)), out panoramaPoint);
+                hud.PinPanorama(pinned ? panoramaPoint : default, pinned);
             }
             TownWatchLighting.Bind(detailed, cameraView);
             roads.Draw(nav, center, ViewRadius(), elapsed, cameraView, hud, RegionVisible && activeBattle == null, names && detailed == null && activeBattle == null,
@@ -711,9 +730,18 @@ namespace Orbis.Flat
         // 城郭全景: the same town laid out at real scale (FlatWorld/CityView)
         internal void OpenCityPanorama()
         {
-            if (detailed == null || host == null) return;
-            host.OpenCityPanorama(detailed.Site, detailed.Town, catalog.Sites);
+            var site = detailed != null ? detailed.Site : panoramaSite;
+            if (site == null || host == null || !states.TryGetValue(site.Key, out var town)) return;
+            host.OpenCityPanorama(site, town, catalog.Sites);
         }
+
+        // Towns are drawn on the map as flat street maps (FlatWorld/CityView/CityMapLayer), not as enlarged
+        // models. The old close-up with its models is kept only for a town under attack, where the siege is fought.
+        internal static bool FlatCityMaps = true;
+        CityMapLayer cityMaps;
+        TownSite panoramaSite;
+        internal CityMapLayer CityMaps => cityMaps;
+        bool SiegeView(TownSite site) => site != null && states.TryGetValue(site.Key, out var town) && (town.UnderSiegeBlockade || town.WallContactActive);
 
         internal void DemolishOldWall()
         {
@@ -740,7 +768,7 @@ namespace Orbis.Flat
             TownWatchLighting.Clear();
             CaptureWork();
             CloseFieldBattle(returnToMap: false);
-            SetDetail(null); StopWork(); paths?.Dispose(); roads?.Dispose(); armies?.Dispose(); buildingShadows?.Dispose();
+            SetDetail(null); StopWork(); paths?.Dispose(); roads?.Dispose(); armies?.Dispose(); buildingShadows?.Dispose(); cityMaps?.Dispose();
             foreach (var view in views.Values) view.Dispose();
             if (residentCacheHeld) { HanTownVillager.ReleaseCache(); residentCacheHeld = false; }
             hud?.DisposeBattleHud();

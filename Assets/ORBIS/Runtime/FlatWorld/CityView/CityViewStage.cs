@@ -215,6 +215,7 @@ namespace Orbis.Flat
 
             // blocks and parks
             var flats = new Batch();
+            foreach (var face in layout.Ground) flats.Poly(face, .07f, Urban);
             foreach (var block in layout.Blocks) flats.Poly(block, .1f, Urban);
             foreach (var lot in layout.Lots)
             {

@@ -49,6 +49,7 @@ internal static class CityGrowthRegression
             CheckPlanar(city.Graph, era);
             CheckDry(city, layout, era);
             CheckNoClipping(city, layout, era);
+            CheckFlatMap(city, layout, era, outDir);
             if (era == 0)
             {
                 Check(city.Stockade != null && city.Walls.Count >= 1 && city.Walls[0].Gates.Count >= 2, "era 0: a stockade with gates where the tracks pass");
@@ -194,6 +195,40 @@ internal static class CityGrowthRegression
                 if (CityGeometry.Intersect(g.PA(e), g.PB(e), g.PA(f), g.PB(f), out double t, out double u) && t > 1e-6 && t < 1 - 1e-6 && u > 1e-6 && u < 1 - 1e-6)
                     throw new InvalidOperationException($"era {era}: edges {e.Id} ({e.Class}) and {f.Id} ({f.Class}) cross without a junction at {CityPoint.Lerp(g.PA(e), g.PB(e), t)}");
             }
+        }
+    }
+
+    // The flat street map laid on the world map: something painted, nothing painted on water, the near level
+    // shows the houses the far one leaves out.
+    static void CheckFlatMap(CityGrowth c, CityLayout layout, int era, string outDir)
+    {
+        double half = CityMapRaster.Extent(c);
+        const int size = 512;
+        var far = CityMapRaster.Render(c, layout, size, half, false);
+        var near = CityMapRaster.Render(c, layout, size, half, true);
+        int farPainted = 0, nearPainted = 0, differ = 0;
+        for (int k = 0; k < far.Length; k += 4)
+        {
+            if (far[k + 3] > 0) farPainted++;
+            if (near[k + 3] > 0) nearPainted++;
+            if (far[k] != near[k] || far[k + 1] != near[k + 1] || far[k + 2] != near[k + 2]) differ++;
+        }
+        Check(farPainted > 200 && nearPainted >= farPainted && differ > 100, $"era {era}: flat map painted (far {farPainted}, near {nearPainted} pixels, {differ} differ), extent {half:0} m");
+        if (outDir == null) return;
+        Directory.CreateDirectory(outDir);
+        foreach (var (name, data) in new[] { ("far", far), ("near", CityMapRaster.Render(c, layout, 1400, half, true)) })
+        {
+            int n = name == "far" ? size : 1400;
+            var png = new byte[n * n * 4];
+            for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++)
+                {
+                    int src = ((n - 1 - y) * n + x) * 4, dst = (y * n + x) * 4; int a = data[src + 3];
+                    // over the colour of open country, as it will sit on the terrain
+                    png[dst] = (byte)((data[src] * a + 214 * (255 - a)) / 255); png[dst + 1] = (byte)((data[src + 1] * a + 222 * (255 - a)) / 255);
+                    png[dst + 2] = (byte)((data[src + 2] * a + 190 * (255 - a)) / 255); png[dst + 3] = 255;
+                }
+            File.WriteAllBytes(Path.Combine(outDir, $"flat-era{era}-{name}.png"), OrbisRasterCodec.RGBA8(n, n, png));
         }
     }
 

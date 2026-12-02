@@ -46,6 +46,9 @@ namespace Orbis.Flat
     public sealed class CityLayout
     {
         public readonly List<List<CityPoint>> Blocks = new List<List<CityPoint>>();
+        // Every built-up face of the street network, street to street: the ground a map tints as "town",
+        // whether or not the face could be cut into lots.
+        public readonly List<List<CityPoint>> Ground = new List<List<CityPoint>>();
         public readonly List<CityLot> Lots = new List<CityLot>();
         const double MaxBlockArea = 250000;
 
@@ -75,6 +78,7 @@ namespace Orbis.Flat
                 bool urban = area > 0 && city.Field.Has(centre, CityField.Urban | CityField.Core | CityField.Outer | CityField.Grid | CityField.Super);
                 // inside the stockade the tribe's own plan stands (see Tribe)
                 if (city.Stockade != null && area > 0 && area < MaxBlockArea && InsideTribe(city, centre)) continue;
+                if (urban && area <= MaxBlockArea * 2.5) layout.Ground.Add(poly);
                 if (area >= 150 && area <= MaxBlockArea && urban && CityGeometry.Contains(poly, centre))
                 {
                     var block = CityGeometry.Inset(poly, i => CityStreetGraph.HalfWidth(g.Edges[face[i].edge].Class) + .5);

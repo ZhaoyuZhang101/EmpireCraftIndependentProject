@@ -47,6 +47,10 @@ namespace Orbis.Flat
         static double playStartedAt = -1, requestedAt;
         static readonly List<string> lines = new List<string>();
         static bool hookInstalled;
+        static TownSite picked; static IReadOnlyList<TownSite> pickedAll; static int mapShot;
+        // the town as it is at four distances, then looked ahead to the grown town and the metropolis
+        static readonly float[] MapZooms = { 110f, 420f, 1250f, 1950f, 420f, 1250f, 1950f, 420f, 1250f, 1950f };
+        static readonly int[] MapEras = { -1, -1, -1, -1, 3, 3, 3, 5, 5, 5 };
         static RenderTexture uiTarget;
         static City watched;
         const int UiWidth = 1440, UiHeight = 900;
@@ -93,8 +97,51 @@ namespace Orbis.Flat
                         }
                         Check(best != null, "a city to look at");
                         if (best == null) { Finish(outDir, 1); return; }
+                        // first the town on the world map, as a flat street map, at three distances
+                        picked = best; pickedAll = catalog.Sites; mapShot = 0;
+                        // local solar noon, clock held, so the pictures are in daylight
+                        app.World.Day = Math.Ceiling(app.World.Day) + 0.50 - best.Location.Longitude / (Math.PI * 2.0);
+                        app.SetFieldSaveTestPause(true);
+                        app.Navigation.BeginTownView(best.Location, MapZooms[0], app.CalendarDay);
+                        requestedAt = playStartedAt = EditorApplication.timeSinceStartup;
+                        stage = 20; return;
+                    }
+                    case 20:
+                    {
+                        // wait for the picture (and the near one for the close shots), then let the view settle
+                        var maps = demo.CityMaps;
+                        int wantEra = MapEras[mapShot] >= 0 ? MapEras[mapShot] : CityViewBuilder.EraOf(picked);
+                        bool ready = maps != null && maps.Ready(picked.Key) && maps.ShownEra(picked.Key) == wantEra && (MapZooms[mapShot] < 900 || maps.HasNear(picked.Key));
+                        if (!ready)
+                        {
+                            if (EditorApplication.timeSinceStartup - requestedAt > 240) { Check(false, $"flat map of {picked.Name} ready at zoom {MapZooms[mapShot]} (stage {wantEra})"); CityMapLayer.PreviewEra = -1; stage = 22; }
+                            return;
+                        }
+                        stage = 21; waitFrames = 12; return;
+                    }
+                    case 21:
+                    {
+                        // a finer near picture may have been asked for meanwhile: wait for it
+                        if (MapZooms[mapShot] >= 900 && !demo.CityMaps.HasNear(picked.Key)) { stage = 20; return; }
+                        var cam = (Camera)typeof(FlatWorldApp).GetField("viewCamera", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(app);
+                        string stageName = MapEras[mapShot] >= 0 ? "-" + MapEras[mapShot] : "";
+                        CaptureMap(app, cam, Path.Combine(outDir, $"map{stageName}-zoom{(int)MapZooms[mapShot]}.png"));
+                        Check(true, $"flat map{stageName} at {MapZooms[mapShot]} px per tile: {CityMapLayer.PixelsPerMetre(app.Navigation, picked, Mathf.PI * 2 / EmpireWorld.Current.Width):0.000} px per metre, {demo.CityMaps.Count} towns in view, near picture {demo.CityMaps.NearSizeOf(picked.Key)} px, old models shown: {OldModelsShown(demo)}");
+                        if (++mapShot < MapZooms.Length)
+                        {
+                            CityMapLayer.PreviewEra = MapEras[mapShot];
+                            app.Navigation.BeginTownView(picked.Location, MapZooms[mapShot], app.CalendarDay);
+                            requestedAt = EditorApplication.timeSinceStartup; stage = 20; waitFrames = 3; return;
+                        }
+                        CityMapLayer.PreviewEra = -1;
+                        stage = 22; return;
+                    }
+                    case 22:
+                    {
+                        var best = picked; var catalogSites = pickedAll;
+                        Check(OldModelsShown(demo) == 0, "no enlarged town models are drawn on the map");
                         var started = EditorApplication.timeSinceStartup;
-                        app.OpenCityPanorama(best, demo.DevelopmentAt(best.Key), catalog.Sites);
+                        app.OpenCityPanorama(best, demo.DevelopmentAt(best.Key), catalogSites);
                         lines.Add($"CITY {best.Name} family={best.ArchitectureFamily ?? best.Family} era={CityViewBuilder.EraOf(best)} population={best.Population} river={best.RiverScore:0.00} open={(EditorApplication.timeSinceStartup - started) * 1000:0}ms");
                         Check(app.CityPanorama != null, "panorama window opens");
                         watched = best.City;
@@ -154,6 +201,43 @@ namespace Orbis.Flat
             {
                 failures++; lines.Add("EXCEPTION: " + ex);
                 Finish(outDir, 1);
+            }
+        }
+
+        // How many of the old enlarged town views still have their models switched on.
+        static int OldModelsShown(TownCivilizationDemo demo)
+        {
+            var views = (System.Collections.IDictionary)typeof(TownCivilizationDemo).GetField("views", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(demo);
+            int shown = 0;
+            foreach (var view in views.Values) if (((TownDemoView)view).Root.gameObject.activeSelf) shown++;
+            return shown;
+        }
+
+        // The world map as the game camera draws it.
+        static void CaptureMap(FlatWorldApp app, Camera cam, string path)
+        {
+            const int w = 1440, h = 900;
+            var nav = app.Navigation;
+            var rt = RenderTexture.GetTemporary(w, h, 24, RenderTextureFormat.ARGB32);
+            var previous = cam.targetTexture; var active = RenderTexture.active;
+            try
+            {
+                cam.targetTexture = rt;
+                nav.SetViewport(new Rect(0, 0, w, h));
+                nav.Tick(0, app.CalendarDay);
+                nav.SyncMaterials();
+                cam.Render();
+                RenderTexture.active = rt;
+                var tex = new Texture2D(w, h, TextureFormat.RGBA32, false);
+                tex.ReadPixels(new Rect(0, 0, w, h), 0, 0); tex.Apply(false, false);
+                File.WriteAllBytes(path, tex.EncodeToPNG());
+                UnityEngine.Object.DestroyImmediate(tex);
+                lines.Add("SHOT " + Path.GetFileName(path));
+            }
+            finally
+            {
+                cam.targetTexture = previous; RenderTexture.active = active;
+                RenderTexture.ReleaseTemporary(rt);
             }
         }
 
