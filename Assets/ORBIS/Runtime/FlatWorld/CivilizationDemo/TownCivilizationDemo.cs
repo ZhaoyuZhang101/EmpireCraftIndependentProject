@@ -240,7 +240,9 @@ namespace Orbis.Flat
             visibleKeys.Clear();
             foreach (var site in visible) visibleKeys.Add(site.Key);
             evict.Clear();
-            foreach (var pair in views) if (!visibleKeys.Contains(pair.Key)) evict.Add(pair.Key);
+            // With flat street maps only a town under attack needs its old model view (the siege is fought there).
+            foreach (var pair in views)
+                if (!visibleKeys.Contains(pair.Key) || FlatCityMaps && pair.Value != detailed && !SiegeView(pair.Value.Site)) evict.Add(pair.Key);
             foreach (int key in evict)
             {
                 if (views[key] == detailed) SetDetail(null);
@@ -248,7 +250,7 @@ namespace Orbis.Flat
             }
             foreach (var site in visible)
             {
-                if (views.ContainsKey(site.Key)) continue;
+                if (views.ContainsKey(site.Key) || FlatCityMaps && !SiegeView(site)) continue;
                 views.Add(site.Key, new TownDemoView(transform, site, states[site.Key], map.World));
             }
             near = visible.Count > 0 ? visible[0] : null;
@@ -478,8 +480,9 @@ namespace Orbis.Flat
                 refreshIn = .18f;
             }
             TownSite focus = near;
-            bool aimed = RegionVisible && wheelSite.HasValue && views.TryGetValue(wheelSite.Value, out var pointed)
-                && nav.TryProjectLocationToScreen(pointed.Site.Location, out var screen) && cameraView.pixelRect.Contains(screen);
+            bool aimed = RegionVisible && wheelSite.HasValue && byKey.TryGetValue(wheelSite.Value, out var pointed)
+                && (FlatCityMaps || views.ContainsKey(wheelSite.Value))
+                && nav.TryProjectLocationToScreen(pointed.Location, out var screen) && cameraView.pixelRect.Contains(screen);
             if (aimed) focus = byKey[wheelSite.Value];
             else wheelSite = null;
             float distance = focus == null ? float.MaxValue : (float)TownRoadNetwork.Separation(focus.Location, center) / tileAngle;
@@ -499,7 +502,7 @@ namespace Orbis.Flat
                 OpenFieldBattle(zoomEncounter);
             }
             SetDetail(activeBattle == null && overTown && (!FlatCityMaps || SiegeView(focus)) &&
-                nav.PixelsPerTile >= detailLimit * (detailed == null ? 1 : .91f) ? views[focus.Key] : null);
+                nav.PixelsPerTile >= detailLimit * (detailed == null ? 1 : .91f) && views.TryGetValue(focus.Key, out var focusView) ? focusView : null);
             if (detailed != null)
             {
                 detailed.Town.RefreshCensus();
@@ -523,7 +526,13 @@ namespace Orbis.Flat
             if (advancing) elapsed += dt * rate;
             foreach (var site in visible)
             {
-                var view = views[site.Key];
+                if (!views.TryGetValue(site.Key, out var view))
+                {
+                    // no model view (the town is a flat street map): just its name
+                    if (names && activeBattle == null && nav.TryProjectLocationToScreen(site.Offset(new Vector2(0, 7)), out var namePoint))
+                        hud.Pin(true, site.Name, namePoint, -3);
+                    continue;
+                }
                 bool models = !FlatCityMaps || view == detailed;
                 if (view.Root.gameObject.activeSelf != models) view.Root.gameObject.SetActive(models);
                 if (models)

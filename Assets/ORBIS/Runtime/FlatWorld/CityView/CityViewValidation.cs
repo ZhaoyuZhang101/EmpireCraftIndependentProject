@@ -140,6 +140,7 @@ namespace Orbis.Flat
                     {
                         var best = picked; var catalogSites = pickedAll;
                         Check(OldModelsShown(demo) == 0, "no enlarged town models are drawn on the map");
+                        Check(OldViewsBuilt(demo) == 0, $"no old town views are built for towns at peace ({OldViewsBuilt(demo)} built)");
                         var started = EditorApplication.timeSinceStartup;
                         app.OpenCityPanorama(best, demo.DevelopmentAt(best.Key), catalogSites);
                         lines.Add($"CITY {best.Name} family={best.ArchitectureFamily ?? best.Family} era={CityViewBuilder.EraOf(best)} population={best.Population} river={best.RiverScore:0.00} open={(EditorApplication.timeSinceStartup - started) * 1000:0}ms");
@@ -212,6 +213,10 @@ namespace Orbis.Flat
             foreach (var view in views.Values) if (((TownDemoView)view).Root.gameObject.activeSelf) shown++;
             return shown;
         }
+
+        // How many old town views exist at all (shown or not): none are built for towns drawn as street maps.
+        static int OldViewsBuilt(TownCivilizationDemo demo) =>
+            ((System.Collections.IDictionary)typeof(TownCivilizationDemo).GetField("views", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(demo)).Count;
 
         // The world map as the game camera draws it.
         static void CaptureMap(FlatWorldApp app, Camera cam, string path)
