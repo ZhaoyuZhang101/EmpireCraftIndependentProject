@@ -644,7 +644,12 @@ namespace Orbis.Flat
                 {
                     var pos = ring.Layout.Corners[c];
                     bool seaCorner = ring.SectionWaterfront(secA) || ring.SectionWaterfront(secB);
-                    anchor = rv.Corners[c] = NewAnchor(rv.CornerRoot, pos, -c * 90f, $"{ring.Era}期{(seaCorner ? "海防角楼" : "角楼")}{c + 1}");
+                    // Orient each corner bastion & moat basin strictly along the outward bisector of the two meeting wall sections!
+                    Vector2 inBisect = ring.Layout.Sections[secA].Inward + ring.Layout.Sections[secB].Inward;
+                    float cornerYaw = inBisect.sqrMagnitude > 1e-4f
+                        ? Mathf.Atan2(inBisect.x, inBisect.y) * Mathf.Rad2Deg
+                        : -c * 90f;
+                    anchor = rv.Corners[c] = NewAnchor(rv.CornerRoot, pos, cornerYaw, $"{ring.Era}期{(seaCorner ? "海防角楼" : "角楼")}{c + 1}");
                     var mesh = TownArchitecture.FortCornerBastionMesh(site.ArchitectureFamily, ring.Era, simple: false, seawall: seaCorner);
                     anchor.Body = TownArchitecture.FortModel(anchor.Root, "角楼体", mesh);
                 }

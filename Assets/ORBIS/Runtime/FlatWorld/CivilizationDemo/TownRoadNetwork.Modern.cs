@@ -795,10 +795,11 @@ namespace Orbis.Flat
         /// </summary>
         internal void SyncExternalCorridorClearance(TownSite site, TownSettlement st)
         {
-            if (site == null || st == null || site.Scale <= 0f || !st.IsModernMetropolis) return;
-            int sig = links.Count * 131 + modernLinks.Count * 37 + RailwayCount * 17 + HighwayCount * 7;
+            if (site == null || st == null || site.Scale <= 0f || (!st.IsModernMetropolis && !st.HasHistoricGreatCityFabric)) return;
+            bool historicMode = !st.IsModernMetropolis;
+            int sig = links.Count * 131 + modernLinks.Count * 37 + RailwayCount * 17 + HighwayCount * 7 + (historicMode ? 997 : 0);
             if (st.ExternalCorridorRevision == sig && sig > 0) return;
-            float maxMetres = site.Village ? 95f : 340f;
+            float maxMetres = site.Village ? 95f : (historicMode ? 175f : 340f);
             double maxRad = maxMetres * site.Scale;
             var buf = new List<(Vector2 Pos, float ClearanceMetres)>(96);
             void AddPolyline(TownMapRoad road, float halfWidthMetres, float minRadiusFromCenter)
@@ -821,13 +822,18 @@ namespace Orbis.Flat
                 bool touches = l.A.Key == site.Key || l.B.Key == site.Key;
                 if (!touches && Separation(l.A.Location, site.Location) > maxRad * 3.0
                     && Separation(l.B.Location, site.Location) > maxRad * 3.0) continue;
-                if (modernLinks.TryGetValue(l, out var ml))
+                if (historicMode)
+                {
+                    // Protect regional post roads running out of ancient/medieval cities so NO outer ward clips them
+                    // and outer ramparts automatically cut monumental city gates where regional roads cross!
+                    if (l.Road != null && l.Road.HasPath)
+                        AddPolyline(l.Road, 2.55f, 46f);
+                }
+                else if (modernLinks.TryGetValue(l, out var ml))
                 {
                     if (ml.Rail != null) AddPolyline(ml.Rail, 5.2f, site.Village ? 16f : 102f);
                     if (ml.Highway != null)
                     {
-                        // For the main city highway, only enforce clearance south/outside the inner boulevard core;
-                        // for village branch highways, protect the entire branch ramp!
                         bool isVillageBranch = l.A.Village || l.B.Village;
                         AddPolyline(ml.Highway, isVillageBranch ? 4.4f : 4.8f,
                             site.Village ? 16f : (isVillageBranch ? 105f : 105f));

@@ -362,17 +362,21 @@ namespace Orbis.Flat
                 float th = Mathf.Atan2(lot.Position.y, lot.Position.x);
                 float rin = inner.RadiusAt(th), rout = outer.RadiusAt(th);
                 float beltWidth = rout - rin;
-                bool dry = beltWidth >= 4.4f && IsDryExpansionBox(lot.Position, 1.75f, 1.75f);
+                var ringStreets = lot.Ring == 1 ? middleRingStreets : outerRingStreets;
+                float lotRad = HistoricLotRadius(lot.Kind);
+                bool dry = beltWidth >= 4.4f && IsDryExpansionBox(lot.Position, 1.75f, 1.75f)
+                    && !PointClipsStreetArray(lot.Position, lotRad, ringStreets, 0.05f);
                 if (!dry && hasSurveySource && beltWidth >= 5.0f)
                 {
-                    // Coastal/cliff-adjacent lot: try nudging slightly inward toward the inner wall before discarding.
+                    // Coastal/cliff-adjacent lot: try nudging slightly inward toward the inner wall without hitting ring streets.
                     var dir = new Vector2(Mathf.Cos(th), Mathf.Sin(th));
                     float r = lot.Position.magnitude;
                     foreach (float shift in new[] { 1.4f, 2.5f })
                     {
                         if (r - shift < rin + 2.35f) break;
                         var cand = lot.Position - dir * shift;
-                        if (IsDryExpansionBox(cand, 1.65f, 1.65f))
+                        if (IsDryExpansionBox(cand, 1.65f, 1.65f)
+                            && !PointClipsStreetArray(cand, lotRad, ringStreets, 0.05f))
                         {
                             lot.Position = cand;
                             dry = true;
@@ -822,8 +826,8 @@ namespace Orbis.Flat
             : IsModernMetropolis ? (ModernMaturity >= 2 ? 286f : ModernMaturity == 1 ? 204f : 136f)
             : UrbanExpansionTier switch
         {
-            2 => HistoricWardCount > 0 ? 132f : (ActiveFarmsteadCount > 0 ? 59f : 45f),
-            1 => HistoricWardCount > 0 ? 96f : (ActiveFarmsteadCount > 0 ? 48f : 33f),
+            2 => HistoricWardCount > 0 ? 158f : (ActiveFarmsteadCount > 0 ? 59f : 45f),
+            1 => HistoricWardCount > 0 ? 118f : (ActiveFarmsteadCount > 0 ? 48f : 33f),
             _ => 18f
         };
 

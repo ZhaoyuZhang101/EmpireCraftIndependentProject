@@ -320,7 +320,50 @@ namespace Orbis.Flat
                 if (HitsInnerCore(a.LocalPos, a.HalfX, a.HalfZ, a.YawDeg, extraBuffer: 0f))
                     hits++;
             }
+
+            // 6) Active Suburban Farmsteads vs Historic Blocks, Outer Walls & Urban Canals
+            var farms = town.Farmsteads;
+            if (farms != null && blocks.Count > 0)
+            {
+                for (int i = 0; i < farms.Length; i++)
+                {
+                    var f = farms[i];
+                    if (!f.Dry || town.FarmsteadProgress(f) <= 0f) continue;
+                    if (FarmOverlapsHistoricCity(f.Field, f.House, f.FieldWidth, f.FieldDepth, margin: -0.15f))
+                        hits++;
+                }
+            }
             return hits;
+        }
+
+        bool FarmOverlapsHistoricCity(Vector2 field, Vector2 house, float fw, float fd, float margin)
+        {
+            float fRad = Mathf.Max(fw, fd) * 0.48f;
+            float hRad = 2.0f;
+            for (int i = 0; i < blocks.Count; i++)
+            {
+                var b = blocks[i];
+                if (b.Root && !b.Root.gameObject.activeSelf) continue;
+                if (ObbOverlapsObb(field, fRad, fRad, 0f, b.LocalPos, b.HalfX, b.HalfZ, b.YawDeg, margin)
+                    || ObbOverlapsObb(house, hRad, hRad, 0f, b.LocalPos, b.HalfX, b.HalfZ, b.YawDeg, margin))
+                    return true;
+            }
+            for (int w = 0; w < wallSegs.Count; w++)
+            {
+                var s = wallSegs[w];
+                // Include outer moat skirt (~2.6m) when checking walls
+                if (ObbOverlapsSeg(field, fRad, fRad, 0f, s.A, s.B, s.HalfWidth + 1.4f, margin)
+                    || ObbOverlapsSeg(house, hRad, hRad, 0f, s.A, s.B, s.HalfWidth + 1.4f, margin))
+                    return true;
+            }
+            for (int c = 0; c < canalSegs.Count; c++)
+            {
+                var s = canalSegs[c];
+                if (ObbOverlapsSeg(field, fRad, fRad, 0f, s.A, s.B, s.HalfWidth, margin)
+                    || ObbOverlapsSeg(house, hRad, hRad, 0f, s.A, s.B, s.HalfWidth, margin))
+                    return true;
+            }
+            return false;
         }
 
         internal int CountBlocksOfKind(HistoricBlockKind kind)
@@ -519,12 +562,16 @@ namespace Orbis.Flat
             float[] bridgeXs = fullTier ? new[] { -41f, 0f, 41f } : new[] { 0f };
 
             // 1) Place Iconic Song Rainbow Arch Bridges (清明上河图式虹桥) across the canal FIRST
+            //    Bridges intentionally carry Imperial Street & regional roads across the canal!
+            float songWallR = fullTier ? 116f : 83f;
+            float canalHalfSpan = Mathf.Sqrt(Mathf.Max(400f, songWallR * songWallR - canalY * canalY)) - 7.5f;
             var placedBridgeXs = new List<float>();
             for (int i = 0; i < bridgeXs.Length; i++)
             {
+                if (Mathf.Abs(bridgeXs[i]) > canalHalfSpan - 8f) continue;
                 var bp = new Vector2(bridgeXs[i], canalY);
                 if (IsCellDry(bp, 6.6f, 6.0f) && !HitsInnerCore(bp, 6.6f, 6.0f, 0f, 1.0f)
-                    && ClearOfNeighbors(bp, 34f) && !town.PointHitsExternalCorridor(bp, 8.5f))
+                    && ClearOfNeighbors(bp, 34f))
                 {
                     // Bridge road approach ramps reach ±5.55m; keep OBB halfZ = 5.15m so Imperial Street joins flush!
                     if (PlaceBlockUnchecked(bp, HistoricBlockKind.SongRainbowArchBridge, 0f, 1.00f, 6.6f, 5.15f))
@@ -532,8 +579,8 @@ namespace Orbis.Flat
                 }
             }
 
-            // 2) Thread the continuous Stone-Embanked Urban Canal along y = canalY, cleanly splitting around every bridge!
-            BuildSegmentedCanal(canalY, -maxX + 2f, maxX - 2f, canalWidth, placedBridgeXs);
+            // 2) Thread the continuous Stone-Embanked Urban Canal along y = canalY, cleanly inside the outer wall & split around bridges!
+            BuildSegmentedCanal(canalY, -canalHalfSpan, canalHalfSpan, canalWidth, placedBridgeXs);
 
             // 3) Grand Imperial Street (十里御街, x = 0, hw = 2.9m) joining flush with the central Rainbow Bridge ramps!
             bool hasCenterBridge = placedBridgeXs.Contains(0f);
@@ -570,6 +617,8 @@ namespace Orbis.Flat
                 AddClippedGridRoad(new Vector2(-maxX + 2f, crossYs[j]), new Vector2(maxX - 2f, crossYs[j]), 1.40f);
 
             // 6) Place vibrant Song Shophouses, Wazi-Goulan Theaters & White-Wall Waterside Canal Wards!
+            //    Keep every block strictly inside the organic Song outer wall envelope so ZERO corner blocks pierce the wall!
+            float maxBlockR = songWallR - 12.5f;
             float[] cols = fullTier
                 ? new[] { -92f, -71.75f, -51.25f, -30.75f, -11.2f, 11.2f, 30.75f, 51.25f, 71.75f, 92f }
                 : new[] { -51.25f, -30.75f, -11.2f, 11.2f, 30.75f, 51.25f };
@@ -584,6 +633,7 @@ namespace Orbis.Flat
             for (int ix = 0; ix < cols.Length; ix++)
             {
                 var p = new Vector2(cols[ix], rows[iy]);
+                if (p.magnitude > maxBlockR) continue;
                 if (CanPlaceBlock(p, UnitHalf, UnitHalf, 0f))
                     songCells.Add((p, ix, iy));
             }
@@ -634,13 +684,13 @@ namespace Orbis.Flat
             }
 
             // 7) Organic terrain-hugging Song Outer Brick Wall (asymmetric like real Hangzhou/Lin'an!)
-            BuildOrganicOuterWall(baseRadius: fullTier ? 118f : 83f, radialModAmp: 0.055f, gateAnglesDeg: new[] { -90f, 90f, 0f, 180f });
+            BuildOrganicOuterWall(baseRadius: songWallR, radialModAmp: 0.045f, gateAnglesDeg: new[] { -90f, 90f, 0f, 180f });
             PlaceSuburbanHamletsOutsideGates(new[]
             {
-                (new Vector2(0f, -maxY - 14f), new Vector2(1f, 0f)),
-                (new Vector2(0f, maxY + 14f), new Vector2(1f, 0f)),
-                (new Vector2(maxX + 14f, 0f), new Vector2(0f, 1f)),
-                (new Vector2(-maxX - 14f, 0f), new Vector2(0f, 1f))
+                (new Vector2(0f, -songWallR - 14f), new Vector2(1f, 0f)),
+                (new Vector2(0f, songWallR + 14f), new Vector2(1f, 0f)),
+                (new Vector2(songWallR + 14f, 0f), new Vector2(0f, 1f)),
+                (new Vector2(-songWallR - 14f, 0f), new Vector2(0f, 1f))
             });
         }
 
@@ -848,7 +898,7 @@ namespace Orbis.Flat
         {
             float rRing1 = 57.5f;
             float rRing2 = fullTier ? 82.0f : 77.0f;
-            float rWallBase = fullTier ? 108.0f : 81.0f;
+            float rWallBase = fullTier ? 113.5f : 83.5f;
 
             // Deterministic per-city organic radial spokes (6–7 medieval roads radiating outward from the inner core!)
             int spokeCount = fullTier ? 7 : 5;
@@ -913,14 +963,15 @@ namespace Orbis.Flat
                 }
             }
 
-            // Organic terrain-hugging Medieval Stone Curtain Wall with Round Drum Turrets + Moat!
-            BuildOrganicOuterWall(baseRadius: rWallBase, radialModAmp: 0.045f, gateAnglesDeg: gateAnglesDeg);
+            // Organic terrain-hugging Medieval Stone Curtain Wall sharing the EXACT same harmonic wave so ZERO gaps appear!
+            BuildOrganicOuterWall(baseRadius: rWallBase, radialModAmp: waveAmp, gateAnglesDeg: gateAnglesDeg, explicitPhase: wave);
 
             var hamletHints = new List<(Vector2, Vector2)>();
             for (int i = 0; i < Mathf.Min(4, spokeCount); i++)
             {
                 var d = Dir(spokeAngles[i]);
-                hamletHints.Add((d * (rWallBase + 14f), new Vector2(-d.y, d.x)));
+                float wr = rWallBase * WaveScale(spokeAngles[i]);
+                hamletHints.Add((d * (wr + 14f), new Vector2(-d.y, d.x)));
             }
             PlaceSuburbanHamletsOutsideGates(hamletHints.ToArray());
         }
@@ -952,7 +1003,7 @@ namespace Orbis.Flat
             {
                 Vector2 p = Vector2.Lerp(a, b, i / (float)steps);
                 bool ok = IsDry(p) && !HitsInnerCore(p, width * 0.5f, 1.5f, 0f, 1.5f)
-                    && ClearOfNeighbors(p, 32f) && !town.PointHitsExternalCorridor(p, width * 0.5f + 2f);
+                    && ClearOfNeighbors(p, 32f);
                 if (ok)
                 {
                     if (!active) { runStart = p; active = true; }
@@ -1088,6 +1139,7 @@ namespace Orbis.Flat
                     TryAddOuterWallSegment(p0, p1, outward, isGate);
                 }
             }
+            PruneOrphanWallStubs();
         }
 
         void BuildCircularOuterWall(float radius, int segments, float[] gateAnglesDeg)
@@ -1096,16 +1148,17 @@ namespace Orbis.Flat
             EmitPolygonOuterWall(segments, th => radius, gateAnglesDeg);
         }
 
-        void BuildOrganicOuterWall(float baseRadius, float radialModAmp, float[] gateAnglesDeg)
+        void BuildOrganicOuterWall(float baseRadius, float radialModAmp, float[] gateAnglesDeg, float? explicitPhase = null)
         {
-            float p1 = Rand() * Mathf.PI * 2f, p2 = Rand() * Mathf.PI * 2f;
+            float p1 = explicitPhase ?? (Rand() * Mathf.PI * 2f);
+            float p2 = explicitPhase.HasValue ? -explicitPhase.Value : (Rand() * Mathf.PI * 2f);
             // Sample dry terrain limit around 360° so the wall hugs coastlines, rivers & cliffs naturally!
             for (int i = 0; i < OuterRingSamples; i++)
             {
                 float th = i * Mathf.PI * 2f / OuterRingSamples;
-                float organic = baseRadius * (1f + radialModAmp * Mathf.Sin(th * 2f + p1) + radialModAmp * 0.55f * Mathf.Cos(th * 3f + p2));
-                float dryLimit = SampleDryReach(th, InnerClearRadiusAt(th) + 12f, organic + 2f);
-                outerWallRadii[i] = Mathf.Clamp(dryLimit - 4.5f, InnerClearRadiusAt(th) + 8f, organic);
+                float organic = baseRadius * (1f + radialModAmp * Mathf.Sin(th * 2f + p1) + radialModAmp * 0.50f * Mathf.Cos(th * 3f + p2));
+                float dryLimit = SampleDryReach(th, InnerClearRadiusAt(th) + 12f, organic + 4f);
+                outerWallRadii[i] = Mathf.Clamp(dryLimit - 6.5f, InnerClearRadiusAt(th) + 10f, organic);
             }
             // Smooth outer wall radii twice for graceful historical curves
             var tmp = new float[OuterRingSamples];
@@ -1120,7 +1173,7 @@ namespace Orbis.Flat
                 Array.Copy(tmp, outerWallRadii, OuterRingSamples);
             }
 
-            int segs = Mathf.Clamp(Mathf.RoundToInt((2f * Mathf.PI * baseRadius) / 12.2f), 28, 54);
+            int segs = Mathf.Clamp(Mathf.RoundToInt((2f * Mathf.PI * baseRadius) / 12.2f), 28, 56);
             EmitPolygonOuterWall(segs, th => SampleOuterWallRadius(th), gateAnglesDeg);
         }
 
@@ -1155,6 +1208,57 @@ namespace Orbis.Flat
                 }
                 TryAddOuterWallSegment(p0, p1, outward, isGate);
             }
+            PruneOrphanWallStubs();
+        }
+
+        bool HasBlockInsideWallSector(Vector2 wallMid, Vector2 outward)
+        {
+            // Prevent floating coastal/beach wall fragments across empty terrain sectors that contain zero outer historic blocks!
+            float wallR = wallMid.magnitude;
+            float wallAng = Mathf.Atan2(wallMid.y, wallMid.x) * Mathf.Rad2Deg;
+            for (int i = 0; i < blocks.Count; i++)
+            {
+                var b = blocks[i];
+                if (b.Kind == HistoricBlockKind.HistoricSuburbanHamlet || b.Kind == HistoricBlockKind.HistoricHarborQuay) continue;
+                float br = b.LocalPos.magnitude;
+                if (br > wallR + 6f) continue;
+                float bAng = Mathf.Atan2(b.LocalPos.y, b.LocalPos.x) * Mathf.Rad2Deg;
+                if (Mathf.Abs(Mathf.DeltaAngle(wallAng, bAng)) <= 22f && Vector2.Distance(b.LocalPos, wallMid) <= 46f)
+                    return true;
+            }
+            return false;
+        }
+
+        void PruneOrphanWallStubs()
+        {
+            // Eliminate isolated 1-2 segment floating outer wall stubs (e.g. narrow sandy beach slivers)
+            if (walls.Count < 3) return;
+            bool changed = true;
+            while (changed)
+            {
+                changed = false;
+                for (int i = walls.Count - 1; i >= 0; i--)
+                {
+                    var w = walls[i];
+                    int deg = 0;
+                    for (int j = 0; j < walls.Count; j++)
+                    {
+                        if (i == j) continue;
+                        var o = walls[j];
+                        if ((w.A - o.B).sqrMagnitude < 4.5f * 4.5f || (w.B - o.A).sqrMagnitude < 4.5f * 4.5f
+                            || (w.A - o.A).sqrMagnitude < 4.5f * 4.5f || (w.B - o.B).sqrMagnitude < 4.5f * 4.5f)
+                            deg++;
+                    }
+                    // Delete completely isolated single segments (0 neighbors)
+                    if (deg == 0)
+                    {
+                        if (w.Root) { w.Root.gameObject.SetActive(false); UnityEngine.Object.Destroy(w.Root.gameObject); }
+                        walls.RemoveAt(i);
+                        if (i < wallSegs.Count) wallSegs.RemoveAt(i);
+                        changed = true;
+                    }
+                }
+            }
         }
 
         void TryAddOuterWallSegment(Vector2 p0, Vector2 p1, Vector2 outward, bool isGate)
@@ -1163,13 +1267,25 @@ namespace Orbis.Flat
             float len = Vector2.Distance(p0, p1);
             if (len < 4f) return;
             if (!IsDry(mid) || !IsDry(p0) || !IsDry(p1)) return;
-            if (HitsInnerCore(mid, len * 0.45f, 2.2f, 0f, 1.5f)) return;
+            // Never place a land rampart + water moat on an ocean beach directly facing sea water!
+            if (town.SampleUrbanTerrain(mid + outward * 7.5f) == UrbanTerrainKind.SeaWater
+                || town.SampleUrbanTerrain(mid + outward * 4.0f) == UrbanTerrainKind.SeaWater)
+                return;
+            if (!HasBlockInsideWallSector(mid, outward)) return;
+            if (HitsInnerCore(mid, len * 0.45f, 2.2f, 0f, 2.2f)) return;
             if (!ClearOfNeighbors(mid, 30f)) return;
+            // Never place an outer wall on top of a protected coastal farmstead!
+            for (int f = 0; f < protectedFarms.Count; f++)
+            {
+                float pr = protectedFarms[f].Rad;
+                if (ObbOverlapsSeg(protectedFarms[f].Pos, pr, pr, 0f, p0, p1, 3.2f, 0.35f))
+                    return;
+            }
             // Never block an already-placed block or canal with a wall!
             for (int i = 0; i < blocks.Count; i++)
             {
                 var b = blocks[i];
-                if (ObbOverlapsSeg(b.LocalPos, b.HalfX, b.HalfZ, b.YawDeg, p0, p1, 2.0f, 0.25f))
+                if (ObbOverlapsSeg(b.LocalPos, b.HalfX, b.HalfZ, b.YawDeg, p0, p1, 2.2f, 0.35f))
                     return;
             }
             for (int c = 0; c < canalSegs.Count; c++)
@@ -1178,6 +1294,10 @@ namespace Orbis.Flat
                     canalSegs[c].A, canalSegs[c].B, canalSegs[c].HalfWidth, 0.3f))
                     return;
             }
+
+            // Whenever a regional post road crosses this outer wall segment, automatically cut a monumental City Gate!
+            if (!isGate && town.PointHitsExternalCorridor(mid, 4.4f))
+                isGate = true;
 
             // Wall mesh spans X in [-6..+6], faces outward toward -Z -> +Z points INWARD (-outward)
             float yaw = Mathf.Atan2(-outward.x, -outward.y) * Mathf.Rad2Deg;
@@ -1498,7 +1618,7 @@ namespace Orbis.Flat
             var farms = town.Farmsteads;
             if (farms == null || farms.Length == 0) return;
 
-            float approxOuter = town.UrbanExpansionTier >= 2 ? 112f : 82f;
+            float approxOuter = town.UrbanExpansionTier >= 2 ? 124f : 86f;
             for (int i = 0; i < farms.Length; i++)
             {
                 var f = farms[i];
@@ -1557,34 +1677,74 @@ namespace Orbis.Flat
             Array.Copy(outerWallRadii, copy, OuterRingSamples);
             town.HistoricOuterWallRadii = copy;
 
-            // Gently move any active farmstead lying INSIDE the newly built historic outer city right outside the outer wall!
+            // Gently move ANY active farmstead lying inside or overlapping the newly built historic city/walls/canals
+            // cleanly outside the outer rampart with exact zero-overlap verification!
             var farms = town.Farmsteads;
             if (farms != null && farms.Length > 0 && blocks.Count > 0)
             {
                 bool shiftedAny = false;
+                var placedFarms = new List<(Vector2 Pos, float Rad)>(farms.Length);
                 for (int i = 0; i < farms.Length; i++)
                 {
                     var f = farms[i];
                     if (!f.Dry || f.Field.sqrMagnitude < 1f) continue;
                     float th = Mathf.Atan2(f.Field.y, f.Field.x);
                     float outerR = SampleOuterWallRadius(th);
-                    if (outerR <= 45f) continue;
-                    if (f.Field.magnitude >= outerR + 6.5f) continue;
+                    float fRad = Mathf.Max(f.FieldWidth, f.FieldDepth) * 0.52f;
+                    bool overlapsCity = FarmOverlapsHistoricCity(f.Field, f.House, f.FieldWidth, f.FieldDepth, margin: 0.60f);
+                    bool insideCity = outerR > 45f && f.Field.magnitude < outerR + 7.5f;
 
-                    Vector2 dir = Dir(th);
-                    float targetHouseR = outerR + 9.2f;
-                    float targetFieldR = targetHouseR + 2.2f + f.FieldDepth * 0.5f;
-                    Vector2 delta = dir * (targetFieldR - f.Field.magnitude);
-                    Vector2 newField = f.Field + delta;
-                    Vector2 newHouse = f.House + delta;
-                    if (IsCellDry(newField, f.FieldWidth * 0.45f, f.FieldDepth * 0.45f) && IsDry(newHouse) && ClearOfNeighbors(newField, 28f))
+                    if (overlapsCity || insideCity)
                     {
-                        f.Field = newField;
-                        f.House = newHouse;
-                        f.LaneJoin = dir * (outerR + 5.8f);
-                        f.SpurPoints = new[] { f.LaneJoin, f.House };
-                        shiftedAny = true;
+                        // Find the true maximum radial reach of ALL blocks & walls in this angular sector (±18°)
+                        float sectorMaxR = Mathf.Max(outerR, 45f);
+                        float thDeg = th * Mathf.Rad2Deg;
+                        for (int b = 0; b < blocks.Count; b++)
+                        {
+                            float bAng = Mathf.Atan2(blocks[b].LocalPos.y, blocks[b].LocalPos.x) * Mathf.Rad2Deg;
+                            if (Mathf.Abs(Mathf.DeltaAngle(thDeg, bAng)) <= 18f)
+                            {
+                                float br = blocks[b].LocalPos.magnitude + Mathf.Max(blocks[b].HalfX, blocks[b].HalfZ) * 1.42f;
+                                if (br > sectorMaxR) sectorMaxR = br;
+                            }
+                        }
+
+                        bool relocated = false;
+                        float[] extraRs = { 10.5f, 18.0f, 26.0f, 34.0f, 44.0f };
+                        float[] angShifts = { 0f, 8f, -8f, 16f, -16f, 24f, -24f };
+                        Vector2 houseOffset = f.House - f.Field;
+                        for (int ai = 0; ai < angShifts.Length && !relocated; ai++)
+                        {
+                            float candTh = th + angShifts[ai] * Mathf.Deg2Rad;
+                            Vector2 dir = Dir(candTh);
+                            for (int ri = 0; ri < extraRs.Length && !relocated; ri++)
+                            {
+                                float targetHouseR = sectorMaxR + extraRs[ri];
+                                float targetFieldR = targetHouseR + 2.2f + f.FieldDepth * 0.5f;
+                                Vector2 newField = dir * targetFieldR;
+                                Vector2 newHouse = dir * targetHouseR + (houseOffset - dir * Vector2.Dot(houseOffset, dir)) * 0.5f;
+                                if (!IsCellDry(newField, f.FieldWidth * 0.45f, f.FieldDepth * 0.45f) || !IsDry(newHouse)) continue;
+                                if (!ClearOfNeighbors(newField, 28f)) continue;
+                                if (town.PointHitsExternalCorridor(newField, fRad + 1.5f)) continue;
+                                if (FarmOverlapsHistoricCity(newField, newHouse, f.FieldWidth, f.FieldDepth, margin: 0.85f)) continue;
+                                bool hitOtherFarm = false;
+                                for (int pf = 0; pf < placedFarms.Count; pf++)
+                                {
+                                    float minD = fRad + placedFarms[pf].Rad + 1.5f;
+                                    if ((newField - placedFarms[pf].Pos).sqrMagnitude < minD * minD) { hitOtherFarm = true; break; }
+                                }
+                                if (hitOtherFarm) continue;
+
+                                f.Field = newField;
+                                f.House = newHouse;
+                                f.LaneJoin = dir * (sectorMaxR + 6.0f);
+                                f.SpurPoints = new[] { f.LaneJoin, f.House };
+                                shiftedAny = true;
+                                relocated = true;
+                            }
+                        }
                     }
+                    placedFarms.Add((f.Field, fRad));
                 }
                 if (shiftedAny) town.HistoricFarmShiftRevision++;
             }

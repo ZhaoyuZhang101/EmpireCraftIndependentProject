@@ -105,9 +105,11 @@ namespace Orbis.Flat
             if (village || seawall) return;
             var doc = DoctrineOf(style);
 
-            // Outer corner curtains extend their moat/ditch past the corner so the water ring wraps seamlessly around all 4 corners!
-            float extL = wing == -2 ? 3.25f : 0.12f;
-            float extR = wing == 2 ? 3.25f : 0.12f;
+            // Era 1 is a 90° rectangle so outer wings extend 3.25m to miter cleanly at square corners.
+            // Era 2/3 expansion rings are organic curved polygons: use a tight 0.56m miter extension so angled
+            // moat segments meet smoothly without shooting overlapping blue spears out past the corners!
+            float extL = !isExpansion ? (wing == -2 ? 3.25f : 0.12f) : 0.56f;
+            float extR = !isExpansion ? (wing == 2 ? 3.25f : 0.12f) : 0.56f;
             float spanX = (-extL + extR) * 0.5f;
             float spanLen = length + extL + extR;
 
@@ -507,12 +509,11 @@ namespace Orbis.Flat
                 uint water = doc == CivFortDoctrine.ElfMoonMoat ? ElfWater : (doc == CivFortDoctrine.MonumentalPylonCanal ? CanalWater : MoatWaterDeep);
                 uint sheen = doc == CivFortDoctrine.ElfMoonMoat ? 0x62b4cf : MoatWaterBright;
                 uint bank = doc == CivFortDoctrine.ElfMoonMoat ? 0xe8e4d8 : p.baseStone;
-                // L-shaped moat junction outside corner (-x, -z), sitting cleanly above ground terrain!
-                BuildWaterMoatChannel(a, -1.35f, 4.30f, -2.30f, 1.95f, bank, water, sheen, MoatFoam);
-                a.Box(-2.30f, 0.00f, -0.20f, 1.95f, 0.08f, 3.80f, water);
-                a.Box(-2.30f, 0.082f, -0.20f, 1.22f, 0.016f, 3.60f, sheen);
-                a.Box(-3.36f, -0.04f, -0.35f, 0.28f, 0.28f, 4.10f, bank);
-                a.Box(-1.24f, -0.04f, -0.35f, 0.28f, 0.28f, 3.60f, bank);
+                // Compact rounded octagonal moat basin directly outside the corner bastion (-Z along the corner bisector),
+                // matching any organic polygon corner angle smoothly with ZERO protruding 90° X-crossing moat shards!
+                a.Round(0f, -0.04f, -2.25f, 1.38f, 1.22f, 0.24f, 1f, bank, 8);
+                a.Round(0f, 0.00f, -2.25f, 1.12f, 0.96f, 0.082f, 1f, water, 8);
+                a.Round(0f, 0.082f, -2.25f, 0.72f, 0.62f, 0.016f, 1f, sheen, 8);
             }
         }
 

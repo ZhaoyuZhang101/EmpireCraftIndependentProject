@@ -205,10 +205,10 @@ namespace Orbis.Flat
             ExpansionRings[0].Layout = ring1;
             ExpansionRings[1].Layout = ring2;
 
-            MorphExpansionLots(core, ring1, ring2, seed);
-            BuildReclaimedLotsAndStreets(core, ring1, ring2, seed, canSurvey);
             middleRingStreets = BuildOrganicRingStreets(1, core, ring1, seed, canSurvey);
             outerRingStreets = BuildOrganicRingStreets(2, ring1, ring2, seed * 13 + 5, canSurvey);
+            MorphExpansionLots(core, ring1, ring2, seed);
+            BuildReclaimedLotsAndStreets(core, ring1, ring2, seed, canSurvey);
             BuildFarmsteads(ring2, seed * 7 + 3, canSurvey, dryLimit, barrierKind);
             cachedCrowdStreets = null;
             cachedCrowdStreetsRev = -1;
@@ -341,6 +341,74 @@ namespace Orbis.Flat
         static Vector2 BeltPoint(float th, float f, TownFortifications inner, TownFortifications outer) =>
             Dir(th) * Mathf.Lerp(inner.RadiusAt(th), outer.RadiusAt(th), f);
 
+        internal static float HistoricLotRadius(TownBuildingKind kind) => kind switch
+        {
+            TownBuildingKind.Hall => 1.75f,
+            TownBuildingKind.Market => 1.50f,
+            TownBuildingKind.Granary => 1.45f,
+            TownBuildingKind.Watchtower => 1.15f,
+            _ => 1.25f
+        };
+
+        internal static bool PointClipsStreetArray(Vector2 pos, float lotRad, TownStreet[] list, float margin = 0.25f)
+        {
+            if (list == null) return false;
+            for (int i = 0; i < list.Length; i++)
+            {
+                var pts = list[i].Points;
+                if (pts == null || pts.Length < 2) continue;
+                float lim = lotRad + list[i].HalfWidth + margin;
+                float limSq = lim * lim;
+                for (int k = 1; k < pts.Length; k++)
+                {
+                    Vector2 a = pts[k - 1], b = pts[k], ab = b - a;
+                    float lenSq = ab.sqrMagnitude;
+                    float t = lenSq > 1e-6f ? Mathf.Clamp01(Vector2.Dot(pos - a, ab) / lenSq) : 0f;
+                    if ((pos - (a + ab * t)).sqrMagnitude < limSq) return true;
+                }
+            }
+            return false;
+        }
+
+        internal bool PointClipsInnerHistoricStreets(Vector2 pos, float lotRad, int ringOrEra, float margin = 0.25f)
+        {
+            if (PointClipsStreetArray(pos, lotRad, Streets, margin)) return true;
+            if (ringOrEra <= 1 && PointClipsStreetArray(pos, lotRad, middleRingStreets, margin)) return true;
+            if (ringOrEra >= 2 && PointClipsStreetArray(pos, lotRad, outerRingStreets, margin)) return true;
+            if (ringOrEra == 1 && PointClipsStreetArray(pos, lotRad, reclaimedInnerStreets, margin)) return true;
+            if (ringOrEra == 2 && PointClipsStreetArray(pos, lotRad, reclaimedMiddleStreets, margin)) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// Programmatic inner-city historic clipping audit: counts any visible Era 2/3 ExpansionLot or ReclaimedLot
+        /// overlapping an active inner historic street!
+        /// </summary>
+        internal int CountInnerHistoricLotOverlaps()
+        {
+            if (Village || IsModernMetropolis) return 0;
+            int hits = 0;
+            for (int i = 0; i < ExpansionLots.Length; i++)
+            {
+                var el = ExpansionLots[i];
+                if (!el.Dry || el.Ring > UrbanExpansionTier || el.Done <= 0f) continue;
+                float rad = HistoricLotRadius(el.Kind);
+                var ringStreets = el.Ring == 1 ? middleRingStreets : outerRingStreets;
+                if (PointClipsStreetArray(el.Position, rad, ringStreets, 0.0f)) hits++;
+            }
+            for (int i = 0; i < ReclaimedLots.Length; i++)
+            {
+                var rl = ReclaimedLots[i];
+                if (!rl.Dry || rl.Done <= 0f || !(rl.WallEra == 1 ? InnerWallCleared : MiddleWallDemolished)) continue;
+                float rad = HistoricLotRadius(rl.Kind);
+                if (PointClipsStreetArray(rl.Position, rad, Streets, 0.0f)
+                    || PointClipsStreetArray(rl.Position, rad, rl.WallEra == 1 ? reclaimedInnerStreets : reclaimedMiddleStreets, 0.0f)
+                    || PointClipsStreetArray(rl.Position, rad, rl.WallEra == 1 ? middleRingStreets : outerRingStreets, 0.0f))
+                    hits++;
+            }
+            return hits;
+        }
+
         void MorphExpansionLots(TownFortifications core, TownFortifications ring1, TownFortifications ring2, int seed)
         {
             var sq1 = TownFortifications.ForRing(1);
@@ -349,12 +417,15 @@ namespace Orbis.Flat
             float jitterYaw = UrbanForm == 0 ? 2.5f : UrbanForm == 2 ? 5f : 9f;
             float jitterSlide = UrbanForm == 0 ? .15f : UrbanForm == 2 ? .35f : .65f;
 
+            var placed = new List<(Vector2 Pos, float Rad, int Ring)>(ExpansionLots.Length);
             foreach (var lot in ExpansionLots)
             {
                 var innerSq = lot.Ring == 1 ? core : sq1;
                 var outerSq = lot.Ring == 1 ? sq1 : sq2;
                 var innerOrg = lot.Ring == 1 ? core : ring1;
                 var outerOrg = lot.Ring == 1 ? ring1 : ring2;
+                var ringStreets = lot.Ring == 1 ? middleRingStreets : outerRingStreets;
+                float lotRad = HistoricLotRadius(lot.Kind);
 
                 var pos = MorphPoint(lot.PlanPosition, innerSq, outerSq, innerOrg, outerOrg, out float th, out float f);
 
@@ -369,8 +440,46 @@ namespace Orbis.Flat
                 var along = (orB - orA).normalized;
                 pos += along * (((float)rng.NextDouble() * 2f - 1f) * jitterSlide);
 
+                // Validate zero clipping against inner wall + moat, outer wall, ring/radial streets & already-placed lots!
+                bool LotFits(Vector2 cand)
+                {
+                    float cTh = Mathf.Atan2(cand.y, cand.x);
+                    float r = cand.magnitude;
+                    float rIn = innerOrg.RadiusAt(cTh);
+                    float rOut = outerOrg.RadiusAt(cTh);
+                    float belt = rOut - rIn;
+                    // Clear standing inner wall's water moat (~3.3m when belt is spacious) AND outer wall face (~1.95m)
+                    float inPad = belt >= 7.2f ? 3.35f : Mathf.Max(1.45f, belt * 0.25f);
+                    float outPad = belt >= 7.2f ? 1.95f : Mathf.Max(1.30f, belt * 0.22f);
+                    if (r < rIn + inPad || r > rOut - outPad) return false;
+                    if (PointClipsStreetArray(cand, lotRad, ringStreets, 0.22f)) return false;
+                    for (int p = 0; p < placed.Count; p++)
+                    {
+                        if (placed[p].Ring != lot.Ring) continue;
+                        float minD = lotRad + placed[p].Rad + 0.40f;
+                        if ((cand - placed[p].Pos).sqrMagnitude < minD * minD) return false;
+                    }
+                    return true;
+                }
+
+                if (!LotFits(pos))
+                {
+                    // Snap smoothly onto the clear outer lane of the belt (between ring street fb~0.42 and outer wall!)
+                    float[] tryFs = { 0.74f, 0.69f, 0.79f, 0.64f, 0.83f };
+                    float[] trySlides = { 0f, 1.5f, -1.5f, 3.0f, -3.0f, 4.5f, -4.5f };
+                    bool found = false;
+                    for (int fi = 0; fi < tryFs.Length && !found; fi++)
+                    for (int si = 0; si < trySlides.Length && !found; si++)
+                    {
+                        var basePt = BeltPoint(th, tryFs[fi], innerOrg, outerOrg);
+                        var cand = basePt + along * trySlides[si];
+                        if (LotFits(cand)) { pos = cand; found = true; }
+                    }
+                }
+
                 lot.Position = pos;
                 lot.YawDeg = yaw;
+                placed.Add((pos, lotRad, lot.Ring));
 
                 // Skyline: denser, taller frontages close to the radial avenues & markets, rising with the era
                 float axis = Mathf.Min(Mathf.Abs(Mathf.Sin(th)), Mathf.Abs(Mathf.Cos(th))); // 0 on a cardinal avenue
@@ -414,9 +523,9 @@ namespace Orbis.Flat
                 else list.Add(new TownStreet(TownDistrict.MainStreet, halfWidth, a, mid, b));
             }
 
-            // Ring boulevard tracing the curved belt, split cleanly across dry navigable sectors (skipping water & tight seawall ledges).
-            float fb = ringIndex == 1 ? .28f : .26f;
-            float bw = ringIndex == 1 ? .70f : .78f;
+            // Ring boulevard tracing the middle of the curved belt (fb=0.43/0.41 cleanly clears the inner wall's water moat!).
+            float fb = ringIndex == 1 ? .43f : .41f;
+            float bw = ringIndex == 1 ? .66f : .72f;
             (float from, float to, TownDistrict use)[] quarters =
             {
                 (225f, 315f, TownDistrict.Trade),

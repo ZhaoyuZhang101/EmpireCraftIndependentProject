@@ -216,10 +216,11 @@ namespace Orbis.Flat
                         int pagodas = view.CountHistoricBlocksOfKind(HistoricBlockKind.TangBuddhistPagodaWard);
                         int ponds = view.CountHistoricBlocksOfKind(HistoricBlockKind.TangImperialGardenPond);
                         int ov = view.CountHistoricCityOverlaps();
-                        lines.Add($"TANG_CHANGAN: total={view.HistoricBlockCount} wards={wards} markets={mkts} pagodas={pagodas} ponds={ponds} outerWalls={view.HistoricWallSegmentCount} overlaps={ov} label={plainsTown.HistoricCityStyleLabel}");
+                        int innerOv = plainsTown.CountInnerHistoricLotOverlaps();
+                        lines.Add($"TANG_CHANGAN: total={view.HistoricBlockCount} wards={wards} markets={mkts} pagodas={pagodas} ponds={ponds} outerWalls={view.HistoricWallSegmentCount} overlaps={ov} innerOverlaps={innerOv} label={plainsTown.HistoricCityStyleLabel}");
                         Check(wards >= 16 && mkts >= 2 && pagodas >= 1 && ponds >= 1 && view.HistoricWallSegmentCount >= 20,
                             $"Tang Chang'an built authentic Fang-Shi checkerboard (wards={wards}, markets={mkts}, pagodas={pagodas}, ponds={ponds}, outerWalls={view.HistoricWallSegmentCount})");
-                        Check(ov == 0, $"Tang Chang'an zero block/road/wall overlaps (overlaps={ov})");
+                        Check(ov == 0 && innerOv == 0, $"Tang Chang'an zero outer/farm/inner overlaps (outer={ov}, inner={innerOv})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "01_tang_changan_fangshi_overview.png"));
 
                         // Close-up of Zhuque Avenue, East Market & Giant Wild Goose Pagoda
@@ -369,10 +370,11 @@ namespace Orbis.Flat
                             return;
                         }
                         int ov = view.CountHistoricCityOverlaps();
-                        lines.Add($"AI_TERRAIN_CITY: name={terrainSite.Name} family={terrainSite.ArchitectureFamily} terrain={terrainTown.TerrainArchetype} chosen={terrainTown.HistoricArchetype}({terrainTown.HistoricCityStyleLabel}) blocks={view.HistoricBlockCount} landmarks={terrainTown.HistoricLandmarkCount} harbors={terrainTown.HistoricHarborQuayCount} walls={view.HistoricWallSegmentCount} overlaps={ov}");
+                        int innerOv = terrainTown.CountInnerHistoricLotOverlaps();
+                        lines.Add($"AI_TERRAIN_CITY: name={terrainSite.Name} family={terrainSite.ArchitectureFamily} terrain={terrainTown.TerrainArchetype} chosen={terrainTown.HistoricArchetype}({terrainTown.HistoricCityStyleLabel}) blocks={view.HistoricBlockCount} landmarks={terrainTown.HistoricLandmarkCount} harbors={terrainTown.HistoricHarborQuayCount} walls={view.HistoricWallSegmentCount} overlaps={ov} innerOverlaps={innerOv}");
                         Check(view.HistoricBlockCount >= 8 && !string.IsNullOrEmpty(terrainTown.HistoricCityStyleLabel),
                             $"AI autonomously planned & built terrain-adapted historic great city ({terrainTown.HistoricCityStyleLabel}, blocks={view.HistoricBlockCount}, harbors={terrainTown.HistoricHarborQuayCount})");
-                        Check(ov == 0, $"AI terrain-adapted city zero block/road/canal/wall overlaps (overlaps={ov})");
+                        Check(ov == 0 && innerOv == 0, $"AI terrain-adapted city zero outer/farm/inner overlaps (outer={ov}, inner={innerOv})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "09_ai_random_terrain_adapted_city.png"));
 
                         Check(unityErrors == 0, $"Zero Unity console errors during ancient/medieval great city validation (got {unityErrors})");
