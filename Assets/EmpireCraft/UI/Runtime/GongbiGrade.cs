@@ -29,6 +29,8 @@ namespace EmpireCraft.UI
                 if (shader && shader.isSupported) material = new Material(shader) { hideFlags = HideFlags.HideAndDontSave };
             }
             Shader.SetGlobalFloat("_GongbiModels", Enabled ? Levels[Level] : 0f);
+            // Character ink shells (HanPixel, HanStudio) switch to ink with the same 墨线 setting.
+            Shader.SetGlobalFloat("_GongbiInkLine", Enabled && Ink ? 1f : 0f);
             if (!material || !Enabled) { Graphics.Blit(source, destination); return; }
             float strength = Levels[Level];
             material.SetFloat("_GongbiStrength", strength);

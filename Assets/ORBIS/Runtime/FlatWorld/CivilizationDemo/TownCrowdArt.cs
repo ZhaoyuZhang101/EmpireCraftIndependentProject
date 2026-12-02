@@ -190,9 +190,10 @@ namespace Orbis.Flat
 #if UNITY_EDITOR
                         if (PixelIds) block.SetVectorArray(IdColor, batch.Ids);
 #endif
-                        draws.DrawMeshInstanced(batch.Mesh, 0, material, 0, batch.Matrices, batch.Count, block);
+                        // HanPixel: pass 0 is the ink shell, pass 1 the body drawn over it (a picking material has one pass).
                         if (material == assets.Material)
-                            draws.DrawMeshInstanced(batch.Mesh, 0, material, 1, batch.Matrices, batch.Count, block);
+                            draws.DrawMeshInstanced(batch.Mesh, 0, material, 0, batch.Matrices, batch.Count, block);
+                        draws.DrawMeshInstanced(batch.Mesh, 0, material, material == assets.Material ? 1 : 0, batch.Matrices, batch.Count, block);
                         Submissions += material == assets.Material ? 2 : 1;
                     }
                     else
@@ -204,8 +205,8 @@ namespace Orbis.Flat
 #if UNITY_EDITOR
                             if (PixelIds) single.SetVector(IdColor, batch.Ids[i]);
 #endif
-                            draws.DrawMesh(batch.Mesh, batch.Matrices[i], material, 0, 0, single);
-                            if (material == assets.Material) draws.DrawMesh(batch.Mesh, batch.Matrices[i], material, 0, 1, single);
+                            if (material == assets.Material) draws.DrawMesh(batch.Mesh, batch.Matrices[i], material, 0, 0, single);
+                            draws.DrawMesh(batch.Mesh, batch.Matrices[i], material, 0, material == assets.Material ? 1 : 0, single);
                         }
                         Submissions += batch.Count * (material == assets.Material ? 2 : 1);
                     }
