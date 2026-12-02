@@ -1,0 +1,86 @@
+using System;
+using System.Collections.Generic;
+
+namespace Orbis.Flat
+{
+    public readonly struct FlatGrassSite
+    {
+        public readonly int Tile;
+        public readonly double Longitude, Latitude;
+        public readonly float Variation, LodRank;
+
+        internal FlatGrassSite(int tile, double longitude, double latitude, float variation, float lodRank)
+        {
+            Tile = tile;
+            Longitude = longitude;
+            Latitude = latitude;
+            Variation = variation;
+            LodRank = lodRank;
+        }
+    }
+
+    public static class FlatGrassSites
+    {
+        const double Tau = 2 * Math.PI;
+        // A tile spans about 59 town metres. Candidate roots are roughly 1.5 m
+        // apart before thinning by vegetation, roads, shore and level of detail.
+        const int BandsPerTile = 40;
+
+        // Jittered geographic bands have fewer sites near the poles. The camera only
+        // selects a cap from this fixed population; it never seeds or reorients it.
+        public static void Collect(WorldData world, double longitude, double latitude, double radius, List<FlatGrassSite> sites, float maxLodRank = 1)
+        {
+            sites.Clear();
+            if (world?.Facts == null || !(radius > 0 && radius <= Math.PI) ||
+                double.IsNaN(longitude) || double.IsInfinity(longitude) || !(Math.Abs(latitude) <= Math.PI * .5)) return;
+            double u = longitude / Tau + .5;
+            u -= Math.Floor(u);
+            int bands = world.Height * BandsPerTile;
+            double step = Math.PI / bands;
+            int first = Math.Max(0, (int)Math.Floor((latitude - radius + Math.PI * .5) / step));
+            int last = Math.Min(bands - 1, (int)Math.Floor((latitude + radius + Math.PI * .5) / step));
+            double sin = Math.Sin(latitude), cos = Math.Cos(latitude);
+            double cap = Math.Cos(radius), paddedCap = Math.Cos(Math.Min(Math.PI, radius + step));
+            uint seed = FMath.Seed(world.Seed);
+            for (int row = first; row <= last; row++)
+            {
+                double rowLat = (row + .5) * step - Math.PI * .5;
+                double rowCos = Math.Cos(rowLat);
+                int columns = Math.Max(1, (int)Math.Round(world.Width * BandsPerTile * rowCos));
+                double bound = cos * rowCos > 1e-14 ? (paddedCap - sin * Math.Sin(rowLat)) / (cos * rowCos) : -1;
+                int span = 1 + (int)Math.Ceiling(Math.Acos(Math.Min(1, Math.Max(-1, bound))) * columns / Tau);
+                int count = Math.Min(columns, 2 * span + 1);
+                int col = FMath.Wrap((int)(u * columns) - span, columns);
+                for (int j = 0; j < count; j++, col = col + 1 == columns ? 0 : col + 1)
+                {
+                    uint id = FMath.Hash(seed ^ unchecked((uint)row * 0x85ebca6bu + (uint)col * 0x9e3779b9u));
+                    float lodRank = FMath.Unit(id ^ 0x9637u);
+                    if (lodRank > maxLodRank) continue;
+                    double pointU = (col + .08 + .84 * FMath.Unit(id ^ 0x1073u)) / columns;
+                    double pointV = (row + .08 + .84 * FMath.Unit(id ^ 0x66a1u)) / bands;
+                    double lon = (pointU - .5) * Tau, lat = (pointV - .5) * Math.PI;
+                    if (sin * Math.Sin(lat) + cos * Math.Cos(lat) * Math.Cos(lon - longitude) < cap) continue;
+                    double x = pointU * world.Width, y = pointV * world.Height;
+                    int tile = (int)y * world.Width + (int)x;
+                    float density = Density(world.Facts.Vegetation[tile]);
+                    if (FMath.Unit(id ^ 0xa3e1u) >= density) continue;
+                    if (!FlatPhysicalTrees.AllowsGrass(world, tile, x, y, lon, lat)) continue;
+                    sites.Add(new FlatGrassSite(tile, lon, lat, FMath.Unit(id ^ 0xb219u), lodRank));
+                }
+            }
+        }
+
+        static float Density(VegetationCover cover)
+        {
+            switch (cover)
+            {
+                case VegetationCover.Grassland: case VegetationCover.Marsh: return .76f;
+                case VegetationCover.AlpineMeadow: return .62f;
+                case VegetationCover.Savanna: case VegetationCover.Shrubland: return .44f;
+                case VegetationCover.DrySteppe: case VegetationCover.Tundra: return .23f;
+                case VegetationCover.Bare: case VegetationCover.Ice: return 0;
+                default: return .34f;
+            }
+        }
+    }
+}

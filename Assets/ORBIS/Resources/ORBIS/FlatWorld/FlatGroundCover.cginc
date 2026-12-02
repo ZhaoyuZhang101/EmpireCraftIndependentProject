@@ -3,6 +3,8 @@
 
 #ifdef ORBIS_LOCAL_SURFACE
 #include "TownGroundDetail.cginc"
+// Set only around the camera render that also draws the physical blades.
+float _OrbisGrassMeshWeight;
 
 // Close to a settlement, a reed shares the residents' metre scale. Keep the
 // same geographic root, seasonal growth and wind as the regional map symbol.
@@ -203,6 +205,12 @@ float3 PixelGround(float3 baseColor,float2 cell,float4 field,float waterMask,flo
 
  float2 source=floor(cell);
  float2 cluster=floor(q/8);
+ float mapPlantWeight=1;
+ #ifdef ORBIS_LOCAL_SURFACE
+ mapPlantWeight=1-saturate(_OrbisGrassMeshWeight);
+ #endif
+ [branch] if(mapPlantWeight>.0001)
+ {
  #if defined(ORBIS_LOCAL_PLANTS) || defined(ORBIS_ATLAS_PLANTS)
  // Single PDGroundPlant call site serves both tilted local/atlas clumps and flat ground-view clumps
  // so D3D11 fragment compilation never duplicates the full river/wind/foliage pipeline twice.
@@ -245,14 +253,15 @@ float3 PixelGround(float3 baseColor,float2 cell,float4 field,float waterMask,flo
     if(localCover<-.5)localCover=FlatVisualSample(float4(tileUV,0,0)).a>.5?6:1;
    }
    if(multiClump&&localCover>12.5)continue;
-   float clumpDetail=multiClump?plantDetail:detail;
+   float clumpDetail=(multiClump?plantDetail:detail)*mapPlantWeight;
    [loop] [fastopt] for(int gy=firstY;gy<=lastY;gy++)
     col=PDGroundPlant(col,view,cell,tile,multiClump?float2(gx-tile.x*4,gy):cluster,localEcology,localCover,growth,patch,clumpDetail,channelEdge);
   }
  }
  #else
-  col=PDGroundPlant(col,view,cell,source,cluster,ecology,cover,growth,patch,detail,channelEdge);
+  col=PDGroundPlant(col,view,cell,source,cluster,ecology,cover,growth,patch,detail*mapPlantWeight,channelEdge);
  #endif
+ }
 
  if(cover>12.5)return col;
  float seed=PDHash(id+cluster*.127+ecology.a*23);

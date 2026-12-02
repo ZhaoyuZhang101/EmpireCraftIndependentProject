@@ -8,7 +8,7 @@ using UnityEngine.Rendering;
 namespace Orbis.Flat
 {
     /// <summary>Camera-local projected stands on the original ORBIS terrain, independent of settlement visibility.</summary>
-    public sealed class FlatTreePresenter : IDisposable
+    public sealed partial class FlatTreePresenter : IDisposable
     {
         public const float ModelPixelsPerTile=152f, PickPixelsPerTile=64f;
         const float SpritePixelsPerTile=36f, KeepModelPixelsPerTile=132f;
@@ -138,6 +138,8 @@ namespace Orbis.Flat
             if (!hasView || !(camera.projectionMatrix*camera.worldToCameraMatrix).Equals(lastVP) ||
                 queryRect!=camera.pixelRect || lastCullingMask!=camera.cullingMask) PrepareView(vegetationRequested);
             previousMode=Shader.GetGlobalFloat(ModeId);Shader.SetGlobalFloat(ModeId,mode);bound=true;
+            previousGrassWeight=Shader.GetGlobalFloat(GrassWeightId);
+            Shader.SetGlobalFloat(GrassWeightId,grassWeight);
         }
 
         void ConfigureShadowTarget()
@@ -159,11 +161,19 @@ namespace Orbis.Flat
             FlatSkyRenderer.CopySurfaceLighting(ground,castShadow);
             frame.Apply(material);
             frame.Apply(castShadow);
+            if (grassWeight > 0)
+            {
+                FlatSkyRenderer.CopySurfaceLighting(ground,grassMaterial);
+                FlatSkyRenderer.CopySurfaceLighting(ground,grassShadow);
+                frame.Apply(grassMaterial);
+                frame.Apply(grassShadow);
+            }
         }
         void AfterCamera(Camera rendering)
         {
             if(rendering!=camera||!bound)return;
-            Shader.SetGlobalFloat(ModeId,previousMode);bound=false;
+            Shader.SetGlobalFloat(ModeId,previousMode);
+            Shader.SetGlobalFloat(GrassWeightId,previousGrassWeight);bound=false;
         }
 
         public void Tick(bool vegetationVisible)
@@ -179,6 +189,8 @@ namespace Orbis.Flat
             bool wasModels=IsDrawingModels;
             bool stands=vegetationVisible&&world.Facts!=null&&!nav.IsGlobe&&!nav.IsAtlas&&pixels>=SpritePixelsPerTile;
             IsDrawingModels=stands&&nav.IsFlat&&pixels>=(wasModels?KeepModelPixelsPerTile:ModelPixelsPerTile);
+            grassWeight=GrassVisibility(pixels);
+            if (grassWeight <= 0) { grassCount=0; grassRadius=0; }
             regionalSprites=stands&&!IsDrawingModels&&crownAtlas&&SystemInfo.supportsInstancing;
             mode=!vegetationVisible?3:IsDrawingModels||regionalSprites?2:1;
             if(!IsDrawingModels&&!regionalSprites){if(hasView)forest.Clear();hasView=false;return;}
@@ -218,13 +230,19 @@ namespace Orbis.Flat
                     tileWeather.Clear();tileWind.Clear();
                 }
                 Rebuild(pixels);
+                if (grassWeight > 0) RebuildGrass(loc,pixels,changedState);
                 revision=treeRevision;terrainRevision=world.EffectiveTerrainRevision;lastTileRevision=world.TileRevision;seasonStamp=stamp;
                 lastVP=vp;lastCentre=centre;lastPixels=pixels;lastMorph=nav.Morph;projectedRevision=nav.TownSurfaceRevision;lastCullingMask=camera.cullingMask;hasView=true;
             }
-            else if(windChanged)RefreshVisibleWind();
+            else if(windChanged)
+            {
+                RefreshVisibleWind();
+                if (grassWeight > 0) RefreshGrassWind();
+            }
             timeDrawn=ground?ground.GetFloat(SkyClockId):Time.time;
             if(ground)BindSky(ground);
             material.SetFloat(ClockId,timeDrawn);castShadow.SetFloat(ClockId,timeDrawn);
+            if (grassWeight > 0) SetGrassClock(timeDrawn);
             if(changedState || changedView || windChanged)
             {
                 forest.Clear();
@@ -232,6 +250,8 @@ namespace Orbis.Flat
                 material.SetFloat(RegionalId,regionalSprites?1:0);castShadow.SetFloat(RegionalId,regionalSprites?1:0);
                 foreach(var group in groups.Values)
                     foreach(var batch in group.Batches)if(batch.Count>0)Record(group,batch,castShadow);
+                RecordGrass(grassShadow);
+                RecordGrass(grassMaterial);
                 foreach(var group in groups.Values)
                     foreach(var batch in group.Batches)if(batch.Count>0)Record(group,batch,material);
             }
@@ -278,18 +298,17 @@ namespace Orbis.Flat
                 }
                 // Matches the cyclone field published to the visible ground, including the atlas and hidden-weather states.
                 flow+=FlatWildlifePresenter.SamplePublishedCycloneWind(u,v,northWind,southWind);
-                flow=Vector2.ClampMagnitude(flow,1.85f)*.10f;
+                flow=Vector2.ClampMagnitude(flow,1.85f);
                 tileWind.Add(tile,flow);
             }
-            float s=Mathf.Sin(yaw),c=Mathf.Cos(yaw);
-            return new Vector2(c*flow.x-s*flow.y,s*flow.x+c*flow.y);
+            return RotateWind(flow,yaw);
         }
 
         void RefreshVisibleWind()
         {
             for(int i=0;i<drawn.Count;i++)
             {
-                var item=drawn[i];var local=LocalWind(item.Tree.Tile,item.Geo.z);
+                var item=drawn[i];var local=LocalWind(item.Tree.Tile,item.Geo.z)*.10f;
                 item.Flow.x=local.x;item.Flow.y=local.y;
                 item.Batch.Flow[item.BatchIndex]=item.Flow;drawn[i]=item;
             }
@@ -326,7 +345,7 @@ namespace Orbis.Flat
                 }
                 float scale=tree.HeightInTiles*tileAngle,yaw=tree.Variation*Mathf.PI*2;
                 var matrix=Matrix4x4.TRS(at+up*(scale*.006f),frame*Quaternion.Euler(0,yaw*Mathf.Rad2Deg,0),Vector3.one*scale);
-                var weather=Weather(tree);var localWind=regionalSprites?Vector2.zero:LocalWind(tree.Tile,yaw);
+                var weather=Weather(tree);var localWind=regionalSprites?Vector2.zero:LocalWind(tree.Tile,yaw)*.10f;
                 var geo=new Vector4((float)tree.Longitude,(float)tree.Latitude,yaw,(int)tree.Species);
                 var life=new Vector4(weather.x,weather.y,tree.FruitReady?1:0,tree.Variation);
                 var flow=new Vector4(localWind.x,localWind.y,tree.RadiusInTiles/tree.HeightInTiles,tree.IsStump?1:0);
@@ -431,7 +450,8 @@ namespace Orbis.Flat
             Camera.onPreCull-=BeforeCamera;Camera.onPostRender-=AfterCamera;
             if(camera)camera.RemoveCommandBuffer(ForestPass,forest);
             forest.Release();
-            if(bound){Shader.SetGlobalFloat(ModeId,previousMode);bound=false;}
+            if(bound){Shader.SetGlobalFloat(ModeId,previousMode);Shader.SetGlobalFloat(GrassWeightId,previousGrassWeight);bound=false;}
+            DisposeGrass();
             foreach(var group in groups.Values)if(group.Shape!=null)Release(group.Mesh);
             Release(regionalQuad);Release(castShadow);Release(material);
             groups.Clear();drawn.Clear();candidates.Clear();tileWeather.Clear();tileWind.Clear();

@@ -137,8 +137,12 @@ namespace Orbis.Flat
                     var bundle=root.Find(TownWorkArt.TimberLoad.ToString());
                     Check(bundle && bundle.gameObject.activeInHierarchy && bundle.GetComponentInChildren<Renderer>() is { enabled: true },
                         "The returning logger carries the visible bundle of logs");
-                    CheckRoadsidePixels(output,app,camera);
-                    CaptureComposite(app,camera,nav,Path.Combine(output,"05_outdoor_worker_return.png"));
+                    if (!grassCamera)
+                    {
+                        CheckRoadsidePixels(output,app,camera);
+                        CaptureComposite(app,camera,nav,Path.Combine(output,"05_outdoor_worker_return.png"));
+                    }
+                    if (!CheckGrassPixels(output,app,camera,nav)) return;
                     bool missed = false;
                     for (int y=1;y<6 && !missed;y++)
                     for (int x=1;x<6 && !missed;x++)
@@ -154,9 +158,13 @@ namespace Orbis.Flat
             }
             else if (stage == 53)
             {
-                Check(!TipVisible(), "Moving the pointer away hides work text");
-                Check(Stock(state.CityStock(workCity.Id)) == openingStock + delivered &&
-                    (!root || !root.gameObject.activeInHierarchy), "Arrival deposits the carried amount once and closes that journey");
+                if(grassHabitat==0)
+                {
+                    Check(!TipVisible(), "Moving the pointer away hides work text");
+                    Check(Stock(state.CityStock(workCity.Id)) == openingStock + delivered &&
+                        (!root || !root.gameObject.activeInHierarchy), "Arrival deposits the carried amount once and closes that journey");
+                }
+                if(!CheckGrassHabitats(output,app,demo,nav,camera)){waitFrames=7;return;}
                 nav.GoGlobe(app.CalendarDay);
             }
             else
@@ -178,6 +186,7 @@ namespace Orbis.Flat
             var roads=renderers.Where(r=>r.enabled && r.sharedMaterial && r.sharedMaterial.shader.name=="ORBIS/FlatWorld/TownMapRoad").ToArray();
             var local=renderers.First(r=>r.enabled && r.sharedMaterial && r.sharedMaterial.shader.name=="ORBIS/FlatWorld/LocalSurface").sharedMaterial;
             var footprint=local.GetVector("_TownFootprint");
+            var trees=Get<FlatTreePresenter>(app,"trees");
             try
             {
                 camera.targetTexture=rt;
@@ -193,6 +202,8 @@ namespace Orbis.Flat
                     finally {UnityEngine.Object.DestroyImmediate(frame);}
                 }
                 var normal=Shot("06a_roadside_game.png");
+                trees.SuppressGrassForValidation=true;
+                var fallback=Shot("06h_street_fallback.png");
                 local.SetVector("_TownFootprint",Vector4.zero);
                 var largeReeds=Shot("06d_regional_reeds_at_street_zoom.png");
                 var humanScale=footprint;
@@ -200,11 +211,12 @@ namespace Orbis.Flat
                 local.SetVector("_TownFootprint",humanScale);
                 var stalks=Shot("06e_street_scale_reeds.png");
                 local.SetVector("_TownFootprint",footprint);
+                trees.SuppressGrassForValidation=false;
                 int coarsePlants=0,wrongPlants=0;
                 for(int i=0;i<normal.Length;i++)
                 {
                     if(Difference(largeReeds[i],stalks[i])>14)coarsePlants++;
-                    if(Difference(normal[i],stalks[i])>14)wrongPlants++;
+                    if(Difference(fallback[i],stalks[i])>14)wrongPlants++;
                 }
                 Check(coarsePlants>5000 && wrongPlants<coarsePlants*.05,
                     $"Roadside uses worker-scale plants: {wrongPlants} mismatches; regional reed control changes {coarsePlants} pixels");
@@ -238,6 +250,7 @@ namespace Orbis.Flat
             finally
             {
                 local.SetVector("_TownFootprint",footprint);
+                trees.SuppressGrassForValidation=false;
                 info.SetPixels32(saved);info.Apply(false,false);
                 foreach(var road in roads)road.enabled=true;
                 camera.targetTexture=previous;RenderTexture.active=active;RenderTexture.ReleaseTemporary(rt);

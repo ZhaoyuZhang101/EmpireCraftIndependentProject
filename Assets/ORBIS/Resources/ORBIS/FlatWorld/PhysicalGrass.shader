@@ -1,0 +1,152 @@
+Shader "ORBIS/FlatWorld/PhysicalGrass"
+{
+    Properties
+    {
+        [HideInInspector] _FlatSun ("Geographic sun direction", Vector) = (0,1,0,0)
+        [HideInInspector] _FlatDayNight ("Planetary day and night", Float) = 0
+        [HideInInspector] _FlatNightAdaptation ("Local dark adaptation", Float) = 0
+        [HideInInspector] _OrbisNightParams ("Night light settings", Vector) = (0,1,1,1)
+        [HideInInspector] _OrbisMoon ("Moon direction and brightness", Vector) = (0,1,0,0)
+        [HideInInspector] _OrbisMoonColor ("Moon colour and illuminated fraction", Vector) = (.90,.94,1,0)
+        [HideInInspector] _OrbisNightSkyColor ("Linear night sky colour", Vector) = (.040,.055,.080,0)
+        [HideInInspector] _OrbisAirglowColor ("Linear airglow colour", Vector) = (.014,.020,.028,0)
+        [HideInInspector] _FlatCloudShadows ("Cloud shadows enabled", Float) = 1
+        [HideInInspector] _SkyReady ("Sky cache ready", Float) = 0
+        [HideInInspector] _SkyClock ("Sky time", Float) = 0
+        [HideInInspector] _FlatAtmosphere ("Atmosphere enabled", Float) = 0
+        [HideInInspector] _SkyTex ("Geographic cloud column", 2D) = "black" {}
+        [HideInInspector] _GrassClock ("Wind time in seconds", Float) = 0
+        [HideInInspector] _GrassContact ("Project onto ground", Float) = 0
+        [HideInInspector] _GrassZWrite ("Write depth", Float) = 1
+        [PerRendererData] _GrassLife ("Growth, snow, moisture and variation", Vector) = (1,0,.5,.5)
+        [PerRendererData] _GrassGeo ("Longitude, latitude, yaw and zoom visibility", Vector) = (0,0,0,1)
+        [PerRendererData] _GrassFlow ("Local wind", Vector) = (0,0,0,0)
+    }
+    SubShader
+    {
+        Tags { "Queue"="Geometry+13" "RenderType"="Opaque" "DisableBatching"="True" }
+        Pass
+        {
+            Name "GRASS"
+            Cull Off
+            ZTest LEqual
+            ZWrite [_GrassZWrite]
+            Blend SrcAlpha OneMinusSrcAlpha, One OneMinusSrcAlpha
+            CGPROGRAM
+            #pragma target 3.5
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile_instancing
+            #pragma instancing_options assumeuniformscaling maxcount:256
+            #include "UnityCG.cginc"
+            #include "FlatModelLighting.cginc"
+
+            UNITY_INSTANCING_BUFFER_START(Grass)
+                UNITY_DEFINE_INSTANCED_PROP(float4, _GrassLife)
+                UNITY_DEFINE_INSTANCED_PROP(float4, _GrassGeo)
+                UNITY_DEFINE_INSTANCED_PROP(float4, _GrassFlow)
+            UNITY_INSTANCING_BUFFER_END(Grass)
+            float _GrassClock, _GrassContact;
+
+            struct GrassVertex
+            {
+                float4 vertex : POSITION;
+                float3 normal : NORMAL;
+                half4 colour : COLOR;
+                float4 margins : TEXCOORD0; // Left/right edge distances, inverse blade height, blade phase.
+                float3 wing : TEXCOORD1;    // Offset from the folded midrib to this edge in metres.
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+            };
+            struct GrassFragment
+            {
+                float4 pos : SV_POSITION;
+                float2 margins : TEXCOORD0;
+                half4 colour : COLOR;
+            };
+
+            GrassFragment vert(GrassVertex v)
+            {
+                UNITY_SETUP_INSTANCE_ID(v);
+                float4 life = UNITY_ACCESS_INSTANCED_PROP(Grass, _GrassLife);
+                float4 geo = UNITY_ACCESS_INSTANCED_PROP(Grass, _GrassGeo);
+                float2 flow = UNITY_ACCESS_INSTANCED_PROP(Grass, _GrassFlow).xy;
+                float2 uv = geo.xy * float2(.159154943, .318309886) + .5;
+                float3 radial = FlatRadial(uv);
+                float2 heading;
+                sincos(geo.z, heading.x, heading.y);
+                float3x3 frame = FlatModelObjectFrame(radial, uv, heading);
+
+                float3 p = v.vertex.xyz;
+                float t = saturate(p.y * v.margins.z);
+                float standing = lerp(.65, 1, life.x) * lerp(1, .58, life.y);
+                float windSq = min(dot(flow,flow), 3.43);
+                float gustRate = lerp(1.55, 2.85, saturate(windSq * .44));
+                float region = dot(radial, float3(11,7,13));
+                float gust = sin(_GrassClock * gustRate - region + .90 * life.w);
+                float flutter = sin(_GrassClock * (gustRate + 1.18) + .64 * region + v.margins.w + 1.75 * life.w);
+                float2 bend = (flow * (.21 + .13 * gust + .027 * flutter) + float2(-flow.y,flow.x) * (.041 * flutter)) * standing;
+                float sag = windSq * .037;
+                p.xz += bend * (p.y * t);
+                p.y *= standing * (1 - sag * t * t);
+
+                GrassFragment o;
+                UNITY_BRANCH if (_GrassContact > .5)
+                {
+                    float4 cast = FlatModelSunShadow(radial, uv);
+                    float3 key = mul(cast.xyz, frame);
+                    float sunlight = cast.w * smoothstep(.01, .18, key.y);
+                    p.xz -= key.xz * (p.y / max(.46, key.y)) * saturate(sunlight * 5);
+                    p.y = .004;
+                    // Diffuse contact is confined to the foot. Only direct light casts a long shadow.
+                    o.colour = half4(0, 0, 0, geo.w * (.048 * (1 - t) + .22 * sunlight));
+                }
+                else
+                {
+                    float3 normal = v.normal;
+                    normal.y = (normal.y - dot(normal.xz, 2 * t * bend)) / max(.25, standing * (1 - 3 * sag * t * t));
+                    normal = normalize(normal);
+                    FlatModelLight light = FlatModelLighting(radial, uv);
+                    half facing = dot(normal, mul(light.key, frame));
+                    half up = dot(normal, frame[1]);
+                    half3 indirect, direct;
+                    FlatModelDiffuseParts(light, up, facing, indirect, direct);
+                    half leaf = 1 - v.colour.a;
+                    half3 pigment = v.colour.rgb;
+                    pigment += leaf * (life.z - .5h) * half3(-.048h, .016h, .024h);
+                    pigment = lerp(pigment, half3(.49h,.425h,.29h) * (.84h + .22h * t), leaf * (1 - life.x) * .82h);
+                    pigment *= 1 + (life.w - .5h) * half3(.13h,.073h,-.055h);
+                    half snow = life.y * (.19h + .61h * saturate(up)) * lerp(.54h,1,t);
+                    pigment = lerp(pigment, half3(.79h,.83h,.78h), snow);
+                    half transmission = .18h * leaf * (1 - life.y) * light.direct * saturate(-facing);
+                    half3 illumination = indirect + direct + light.irradiance * transmission * half3(1,.99h,.77h);
+                    o.colour = half4(GammaToLinearSpace(saturate(pigment)) * illumination, geo.w);
+                }
+
+                o.pos = UnityObjectToClipPos(float4(p,1));
+                o.margins = v.margins.xy;
+                // Extend the existing two wings by up to a pixel so thin leaves still reach
+                // neighbouring pixel centres at 1x MSAA. Keep the true physical edges at distance zero.
+                float4 delta = mul(UNITY_MATRIX_VP, mul(unity_ObjectToWorld, float4(v.wing,0)));
+                float2 span = (delta.xy - o.pos.xy * (delta.w / max(1e-5,o.pos.w)))
+                            * (.5 * _ScreenParams.xy / max(1e-5,o.pos.w - delta.w));
+                float extra = min(2, .73 / max(.001, length(span)));
+                o.pos.xy += span * extra * (2 * o.pos.w / _ScreenParams.xy);
+                o.margins += .5 * extra * (v.margins.x - v.margins.y) * float2(1,-1);
+                return o;
+            }
+
+            half4 frag(GrassFragment i) : SV_Target
+            {
+                float2 footprint = max(fwidth(i.margins), 1e-6);
+                float2 inside = saturate(i.margins / footprint + .5);
+                float coverage = saturate(inside.x + inside.y - 1);
+                float widthPx = (i.margins.x + i.margins.y) / (.5 * (footprint.x + footprint.y));
+                half alpha = i.colour.a * coverage * smoothstep(.42, 1.36, widthPx);
+                clip(alpha - .003h);
+                return half4(i.colour.rgb, alpha);
+            }
+            ENDCG
+        }
+    }
+    Fallback Off
+}

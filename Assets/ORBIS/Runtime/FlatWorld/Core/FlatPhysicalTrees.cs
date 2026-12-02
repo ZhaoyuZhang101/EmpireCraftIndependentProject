@@ -272,6 +272,33 @@ namespace Orbis.Flat
                    Math.Abs(east)<=clearance && (arms & (north<0 ? 4 : 8))!=0;
         }
 
+        // Ground-cover roots use the same measured road width, river curves,
+        // surveyed banks and settlement clearings as the standing timber.
+        internal static bool AllowsGrass(WorldData w,int tile,double x,double y,double lon,double lat)
+        {
+            const float margin = .006f;
+            var structure = w.Buildings[tile];
+            if ((structure != Structure.None && structure != Structure.Road) || FlatTerrainAnalysis.AreaWater(w.Water[tile])) return false;
+            double fx = x - (tile % w.Width), fy = y - (tile / w.Width);
+            if (structure == Structure.Road && RoadCoversTrunk(ConnectedRoadArms(w,tile),(fx - .5)*Math.Cos(lat),fy - .5,.04f)) return false;
+            var rivers = w.Facts.RiverCurves;
+            if ((rivers == null || rivers.SegmentCount == 0 || rivers.TileSegmentCount(tile) > 0) &&
+                FlatWaterGeometry.RiverDistance(w,tile,(float)fx,(float)fy) <= margin) return false;
+            if (!InlandBounds(w,x,y,x,y,margin) && !DryCrown(w,lon,lat,margin)) return false;
+            if (Worlds.TryGetValue(w,out var state)) lock (state)
+            {
+                if (InsideTown(state,tile,lon,lat,margin*Tau/w.Width)) return false;
+            }
+            return true;
+        }
+
+        static bool InsideTown(State state,int tile,double lon,double lat,double margin)
+        {
+            if (state.Towns.TryGetValue(tile,out var towns)) foreach (var town in towns)
+                if (CosDistance(lon,lat,town.Longitude,town.Latitude) >= Math.Cos(Math.Min(Math.PI,town.Radius+margin))) return true;
+            return false;
+        }
+
         static FlatTreeInstance[] MakeStand(WorldData w,State state,Stand stand)
         {
             int tile=stand.Tile, col=tile%w.Width, row=tile/w.Width;
@@ -295,7 +322,6 @@ namespace Orbis.Flat
             var rivers=w.Facts.RiverCurves;
             bool checkRiver=rivers==null || rivers.SegmentCount==0 || rivers.TileSegmentCount(tile)>0;
             List<FlatTreeInstance> result = null;
-            state.Towns.TryGetValue(tile,out var towns);
             for (int slot = 0; slot < SlotsPerTile; slot++)
             {
                 uint id = FMath.Hash(state.Seed ^ unchecked((uint)tile * 0x9e3779b9u + (uint)slot * 0x6a09e667u));
@@ -308,11 +334,7 @@ namespace Orbis.Flat
                 if(stand.RoadArms!=0 && RoadCoversTrunk(stand.RoadArms,(x-col-.5)*Math.Cos(lat),y-row-.5,height))continue;
                 if(checkRiver && FlatWaterGeometry.RiverDistance(w,tile,(float)(x-col),(float)(y-row))<=radius+.008f)continue;
                 if(!inland && !InlandBounds(w,x,y,x,y,radius+.008) && !DryCrown(w,lon,lat,radius))continue;
-                bool occupied=false;
-                if (towns!=null) foreach (var town in towns)
-                    if (CosDistance(lon,lat,town.Longitude,town.Latitude) >= Math.Cos(Math.Min(Math.PI,town.Radius+radius*angle)))
-                    { occupied=true; break; }
-                if (occupied) continue;
+                if (InsideTown(state,tile,lon,lat,radius*angle)) continue;
                 float fruit=FMath.Unit(id^0xe77bu);
                 bool bearing=stand.Species==TreeSpecies.Palm || stand.Species==TreeSpecies.Tropical ||
                     (stand.Species==TreeSpecies.Broadleaf && fruit<.68f) || (stand.Species==TreeSpecies.Shrub && fruit<.58f) ||
