@@ -1,0 +1,238 @@
+using System;
+using System.Collections.Generic;
+namespace Orbis.Flat
+{
+    // The city as a flat street map (the look of an online map): built-up ground, streets by class, building
+    // outlines, walls, rail. Painted into RGBA with alpha 0 where nothing is built, so it can be laid over the
+    // terrain. Two levels: the far one shows the built-up area and main roads, the near one every street and house.
+    // What a siege has done to a town's walls, as the campaign keeps it: damage to the wall now being fought
+    // over (four faces of five stretches, two bits each: 0 whole, 1 battered, 2 crumbling, 3 breached; faces
+    // 0 south, 1 east, 2 north, 3 west), how many of the outer walls have already fallen and how many still hold.
+    public sealed class CitySiegeMarks
+    {
+        public ulong Damage; public int FallenWalls, Remaining; public bool UnderAttack;
+        public long Signature => unchecked((long)Damage * 31 + FallenWalls * 7 + Remaining * 3 + (UnderAttack ? 1 : 0));
+        public int Stage(int face, int stretch) => (int)(Damage >> ((face * 5 + stretch) * 2)) & 3;
+        public int Worst(int face) { int w = 0; for (int i = 0; i < 5; i++) w = Math.Max(w, Stage(face, i)); return w; }
+
+        // Which face and stretch of a wall a point lies on: the wall's bounding box is cut by its diagonals into
+        // four faces, and each face into five equal stretches (the middle one holds the gate).
+        public static void Locate(IReadOnlyList<CityPoint> wall, CityPoint p, out int face, out int stretch)
+        {
+            double x0 = double.MaxValue, x1 = double.MinValue, y0 = double.MaxValue, y1 = double.MinValue;
+            foreach (var q in wall) { x0 = Math.Min(x0, q.X); x1 = Math.Max(x1, q.X); y0 = Math.Min(y0, q.Y); y1 = Math.Max(y1, q.Y); }
+            Locate((x0 + x1) * .5, (y0 + y1) * .5, Math.Max(1, (x1 - x0) * .5), Math.Max(1, (y1 - y0) * .5), p, out face, out stretch);
+        }
+
+        public static void Locate(double cx, double cy, double halfWidth, double halfHeight, CityPoint p, out int face, out int stretch)
+        {
+            double u = (p.X - cx) / halfWidth, v = (p.Y - cy) / halfHeight, along;
+            if (Math.Abs(u) > Math.Abs(v)) { face = u > 0 ? 1 : 3; along = v / Math.Abs(u); }
+            else { face = v > 0 ? 2 : 0; along = Math.Abs(v) < 1e-9 ? 0 : u / Math.Abs(v); }
+            stretch = Math.Max(0, Math.Min(4, (int)((along + 1) * 2.5)));
+        }
+    }
+
+    public static class CityMapRaster
+    {
+        static readonly (byte r, byte g, byte b) Urban = (233, 229, 220), Earth = (226, 211, 182), FieldA = (196, 201, 128), FieldB = (178, 189, 118),
+            Park = (197, 231, 201), Track = (203, 184, 146), Path = (214, 198, 165), Wall = (150, 118, 98), Stockade = (110, 84, 60), Rail = (150, 150, 150);
+
+        public static (byte r, byte g, byte b) BuildingColour(CityBuildingKind kind) => kind switch
+        {
+            CityBuildingKind.Hut or CityBuildingKind.Longhouse or CityBuildingKind.Store => (188, 152, 84),
+            CityBuildingKind.Kiln => (190, 120, 84), CityBuildingKind.Pen => (214, 196, 160), CityBuildingKind.Hearth or CityBuildingKind.Totem => (150, 110, 80),
+            CityBuildingKind.House or CityBuildingKind.Market or CityBuildingKind.Workshop or CityBuildingKind.Granary => (208, 190, 166),
+            CityBuildingKind.Hall or CityBuildingKind.Palace => (198, 164, 122),
+            CityBuildingKind.Highrise => (172, 170, 196), CityBuildingKind.Slab => (190, 190, 208),
+            CityBuildingKind.Factory or CityBuildingKind.Warehouse => (204, 192, 214),
+            _ => (206, 198, 186)
+        };
+
+        // The square of ground worth painting: the built-up area with a margin, not the whole growth domain.
+        public static double Extent(CityGrowth city)
+        {
+            double reach = 120; var c = city.Site.Centre;
+            foreach (var e in city.Graph.Edges)
+            {
+                if (!e.Alive || e.Class == StreetClass.Trunk || e.Class == StreetClass.Rail || e.Class == StreetClass.Expressway && e.Era < 5) continue;
+                reach = Math.Max(reach, Math.Max(Math.Abs(city.Graph.PA(e).X - c.X), Math.Abs(city.Graph.PA(e).Y - c.Y)));
+            }
+            foreach (var h in city.Hamlets) reach = Math.Max(reach, Math.Max(Math.Abs(h.Centre.X - c.X), Math.Abs(h.Centre.Y - c.Y)) + h.Radius);
+            return Math.Min(city.Site.HalfExtent, reach * 1.12 + 60);
+        }
+
+        // RGBA32, row 0 at the south edge (y = centre.y - halfExtent), size x size.
+        public static byte[] Render(CityGrowth city, CityLayout layout, int size, double halfExtent, bool detail, CitySiegeMarks siege = null)
+        {
+            var img = new byte[size * size * 4];
+            var c = city.Site.Centre; double mpp = halfExtent * 2 / size, ox = c.X - halfExtent, oy = c.Y - halfExtent;
+            var g = city.Graph;
+            void Px(int x, int y, (byte r, byte g, byte b) col, int alpha)
+            {
+                if (x < 0 || y < 0 || x >= size || y >= size) return;
+                int k = (y * size + x) * 4;
+                if (alpha >= 255 || img[k + 3] == 0) { img[k] = col.r; img[k + 1] = col.g; img[k + 2] = col.b; img[k + 3] = (byte)Math.Max(alpha, img[k + 3]); return; }
+                int a = alpha, ia = 255 - a;
+                img[k] = (byte)((col.r * a + img[k] * ia) / 255); img[k + 1] = (byte)((col.g * a + img[k + 1] * ia) / 255); img[k + 2] = (byte)((col.b * a + img[k + 2] * ia) / 255);
+                img[k + 3] = (byte)Math.Max(alpha, img[k + 3]);
+            }
+            var xs = new List<double>();
+            // ground tints go on dry, level land only, so rivers, shores and hillsides keep showing through the town
+            var field = city.Field;
+            bool Open(int i, int j) => !field.IsBlocked(new CityPoint(ox + (i + .5) * mpp, oy + (j + .5) * mpp));
+            void Fill(IReadOnlyList<CityPoint> poly, (byte, byte, byte) col, int alpha = 255, bool land = false)
+            {
+                double y0 = double.MaxValue, y1 = double.MinValue; foreach (var p in poly) { y0 = Math.Min(y0, p.Y); y1 = Math.Max(y1, p.Y); }
+                int j0 = Math.Max(0, (int)((y0 - oy) / mpp)), j1 = Math.Min(size - 1, (int)((y1 - oy) / mpp) + 1);
+                for (int j = j0; j <= j1; j++)
+                {
+                    double y = oy + (j + .5) * mpp; xs.Clear();
+                    for (int a = 0, b = poly.Count - 1; a < poly.Count; b = a++)
+                    { var p = poly[a]; var q = poly[b]; if ((p.Y > y) != (q.Y > y)) xs.Add(p.X + (y - p.Y) * (q.X - p.X) / (q.Y - p.Y)); }
+                    xs.Sort();
+                    for (int n = 0; n + 1 < xs.Count; n += 2)
+                        for (int i = Math.Max(0, (int)Math.Ceiling((xs[n] - ox) / mpp - .5)); i <= Math.Min(size - 1, (int)Math.Floor((xs[n + 1] - ox) / mpp - .5)); i++) if (!land || Open(i, j)) Px(i, j, col, alpha);
+                }
+            }
+            void Line(CityPoint a, CityPoint b, double halfMetres, (byte, byte, byte) col, double minPx, int alpha = 255)
+            {
+                double r = Math.Max(minPx, halfMetres / mpp);
+                double ax = (a.X - ox) / mpp, ay = (a.Y - oy) / mpp, bx = (b.X - ox) / mpp, by = (b.Y - oy) / mpp;
+                int i0 = (int)Math.Floor(Math.Min(ax, bx) - r), i1 = (int)Math.Ceiling(Math.Max(ax, bx) + r), j0 = (int)Math.Floor(Math.Min(ay, by) - r), j1 = (int)Math.Ceiling(Math.Max(ay, by) + r);
+                if (i1 < 0 || j1 < 0 || i0 >= size || j0 >= size) return;
+                var pa = new CityPoint(ax, ay); var pb = new CityPoint(bx, by);
+                for (int j = Math.Max(0, j0); j <= Math.Min(size - 1, j1); j++)
+                    for (int i = Math.Max(0, i0); i <= Math.Min(size - 1, i1); i++)
+                        if (CityGeometry.SegmentDistance(new CityPoint(i + .5, j + .5), pa, pb, out _) <= r) Px(i, j, col, alpha);
+            }
+            void Outline(IReadOnlyList<CityPoint> poly, double halfMetres, (byte, byte, byte) col, double minPx)
+            {
+                for (int i = 0; i < poly.Count; i++) Line(poly[i], poly[(i + 1) % poly.Count], halfMetres, col, minPx);
+            }
+
+            // ground: a thin veil over the terrain, not a slab on it. The land's own colour and relief show through;
+            // open ground between streets is barely tinted, built blocks a little more (trodden earth in an old
+            // town, paler paving in a modern one).
+            bool old = city.Era <= 3;
+            var veil = old ? ((byte)222, (byte)202, (byte)166) : ((byte)226, (byte)222, (byte)212);
+            int openAlpha = old ? 62 : 84, blockAlpha = old ? 98 : 132;
+            foreach (var face in layout.Ground) Fill(face, veil, openAlpha, true);
+            foreach (var block in layout.Blocks) Fill(block, veil, blockAlpha, true);
+            int fieldIndex = 0;
+            foreach (var lot in layout.Lots)
+            {
+                if (lot.Zone == CityZone.Park) Fill(lot.Outline, Park, 150, true);
+                else if (lot.Zone == CityZone.Tribe) Fill(lot.Outline, Earth, 140, true);
+                else if (lot.Zone == CityZone.Field) Fill(lot.Outline, fieldIndex++ % 2 == 0 ? FieldA : FieldB, 165, true);
+                else if (lot.Frontage) Fill(lot.Outline, veil, blockAlpha, true);
+            }
+            // far away, where single houses are not drawn, built lots read as a denser tone
+            if (!detail)
+                foreach (var lot in layout.Lots)
+                    if (lot.Buildings.Count > 0 && lot.Zone != CityZone.Park && lot.Zone != CityZone.Field)
+                        Fill(lot.Outline, old ? ((byte)204, (byte)182, (byte)150) : ((byte)210, (byte)204, (byte)200), 170, true);
+            // buildings (near): a flat outline each, a shade darker round the edge
+            if (detail)
+                foreach (var lot in layout.Lots)
+                    foreach (var b in lot.Buildings)
+                    {
+                        if (b.Kind == CityBuildingKind.Pen || b.Kind == CityBuildingKind.Hearth) { Outline(b.Footprint, .3, BuildingColour(b.Kind), .5); continue; }
+                        var col = BuildingColour(b.Kind);
+                        Fill(b.Footprint, col);
+                        if (mpp < 3.2) Outline(b.Footprint, .35, ((byte)(col.r * .8), (byte)(col.g * .8), (byte)(col.b * .8)), .5);
+                    }
+            // streets
+            bool tracks = city.Era <= 1;
+            var order = new[] { StreetClass.Lane, StreetClass.Street, StreetClass.Trunk, StreetClass.Arterial, StreetClass.Expressway };
+            // an old town's streets are beaten earth and its main streets paved stone; only modern streets are pale
+            (byte, byte, byte) Casing(StreetClass s) => s == StreetClass.Expressway ? ((byte)226, (byte)150, (byte)74)
+                : s >= StreetClass.Arterial ? (old ? ((byte)178, (byte)150, (byte)102) : ((byte)236, (byte)198, (byte)110))
+                : old ? ((byte)170, (byte)148, (byte)114) : ((byte)204, (byte)202, (byte)196);
+            (byte, byte, byte) Body(StreetClass s) => s == StreetClass.Expressway ? ((byte)251, (byte)191, (byte)119)
+                : s >= StreetClass.Arterial ? (old ? ((byte)234, (byte)214, (byte)168) : ((byte)255, (byte)236, (byte)168))
+                : old ? ((byte)226, (byte)208, (byte)174) : ((byte)246, (byte)244, (byte)238);
+            if (tracks)
+            {
+                foreach (var e in g.Edges)
+                    if (e.Alive && (detail || e.Class == StreetClass.Trunk))
+                        Line(g.PA(e), g.PB(e), e.Class == StreetClass.Trunk ? 3.2 : 1.5, e.Class == StreetClass.Trunk ? Track : Path, e.Class == StreetClass.Trunk ? 1.0 : .6);
+            }
+            else
+            {
+                foreach (var cls in order)
+                    foreach (var e in g.Edges)
+                        if (e.Alive && e.Class == cls && cls != StreetClass.Lane && (detail || cls >= StreetClass.Trunk))
+                            Line(g.PA(e), g.PB(e), CityStreetGraph.HalfWidth(cls) + 2.2, Casing(cls), detail ? 1.1 : 1.5);
+                foreach (var cls in order)
+                    foreach (var e in g.Edges)
+                        if (e.Alive && e.Class == cls && (detail || cls >= StreetClass.Street))
+                            Line(g.PA(e), g.PB(e), CityStreetGraph.HalfWidth(cls), Body(cls), cls == StreetClass.Lane ? .55 : cls == StreetClass.Street ? .7 : detail ? .8 : 1.1);
+            }
+            foreach (var e in g.Edges)
+                if (e.Alive && e.Class == StreetClass.Rail) Line(g.PA(e), g.PB(e), 2, Rail, .8);
+            // walls and stockades with gaps at the gates; under siege, the outer walls already taken are drawn
+            // broken and faded, and the wall being fought over shows its battered stretches and breaches
+            var around = new List<CityWall>();
+            foreach (var wall in city.Walls)
+                if (!wall.Demolished && wall.Outline != null && CityGeometry.Contains(wall.Outline, c)) around.Add(wall);
+            around.Sort((x, y) => Math.Abs(CityGeometry.SignedArea(y.Outline)).CompareTo(Math.Abs(CityGeometry.SignedArea(x.Outline))));
+            foreach (var wall in city.Walls)
+            {
+                if (wall.Demolished || wall.Outline == null) continue;
+                bool fence = wall.Era == 0; double gap = fence ? 4.5 : 9;
+                // the campaign may count more or fewer walls than this town has: the wall fought over is always one of them
+                int rank = siege == null ? -1 : around.IndexOf(wall);
+                int taken = siege == null ? 0 : Math.Min(siege.FallenWalls, siege.Remaining > 0 || siege.FallenWalls == 0 ? around.Count - 1 : around.Count);
+                bool fallen = rank >= 0 && rank < taken, fought = rank >= 0 && rank == taken && (siege.Damage != 0 || siege.UnderAttack);
+                double bx0 = double.MaxValue, bx1 = double.MinValue, by0 = double.MaxValue, by1 = double.MinValue;
+                if (fought) foreach (var q in wall.Outline) { bx0 = Math.Min(bx0, q.X); bx1 = Math.Max(bx1, q.X); by0 = Math.Min(by0, q.Y); by1 = Math.Max(by1, q.Y); }
+                double wcx = (bx0 + bx1) * .5, wcy = (by0 + by1) * .5, whw = Math.Max(1, (bx1 - bx0) * .5), whh = Math.Max(1, (by1 - by0) * .5);
+                if (fought && siege.UnderAttack)
+                {
+                    // the besiegers' lines: a broken red ring a bowshot outside the wall
+                    var centre = new CityPoint(wcx, wcy); double stand = fence ? 26 : 60;
+                    for (int i = 0; i < wall.Outline.Count; i++)
+                    {
+                        CityPoint a = wall.Outline[i], b = wall.Outline[(i + 1) % wall.Outline.Count];
+                        double da = Math.Max(1, CityPoint.Distance(a, centre)), db = Math.Max(1, CityPoint.Distance(b, centre));
+                        a = centre + (a - centre) * ((da + stand) / da); b = centre + (b - centre) * ((db + stand) / db);
+                        int n = Math.Max(1, (int)(CityPoint.Distance(a, b) / 14));
+                        for (int k = 0; k < n; k++)
+                            if ((k + i) % 2 == 0) Line(CityPoint.Lerp(a, b, (double)k / n), CityPoint.Lerp(a, b, (k + .7) / n), fence ? 1.6 : 3.2, (196, 40, 30), detail ? 1.2 : 1.0, 215);
+                    }
+                }
+                for (int i = 0; i < wall.Outline.Count; i++)
+                {
+                    CityPoint a = wall.Outline[i], b = wall.Outline[(i + 1) % wall.Outline.Count];
+                    double len = CityPoint.Distance(a, b); int n = Math.Max(1, (int)(len / 6));
+                    for (int k = 0; k < n; k++)
+                    {
+                        CityPoint p = CityPoint.Lerp(a, b, (double)k / n), q = CityPoint.Lerp(a, b, (double)(k + 1) / n), mid = CityPoint.Lerp(p, q, .5);
+                        bool gate = false; foreach (var gatePoint in wall.Gates) gate |= CityPoint.Distance(mid, gatePoint) < gap;
+                        if (gate) continue;
+                        if (fallen) { if ((k + i) % 2 == 0) Line(p, q, fence ? .8 : 2.6, (132, 104, 94), fence ? .7 : 1.0); continue; }
+                        int stage = 0;
+                        if (fought) { CitySiegeMarks.Locate(wcx, wcy, whw, whh, mid, out int face, out int stretch); stage = siege.Stage(face, stretch); }
+                        if (stage == 3)                                                                                         // breached: the wall is down, rubble on red
+                        {
+                            Line(p, q, fence ? 2.4 : 7, (214, 44, 32), fence ? 1.4 : 2.4, 200);
+                            if ((k + i) % 2 == 0) Line(p, CityPoint.Lerp(p, q, .4), fence ? .8 : 2.4, (92, 60, 48), fence ? .6 : 1.0);
+                            continue;
+                        }
+                        if (stage == 2 && (k + i) % 3 == 0) { Line(p, q, fence ? 1.6 : 5, (226, 120, 60), fence ? 1.0 : 1.8, 170); continue; }   // crumbling: gaps opening
+                        var col = stage == 0 ? (fence ? Stockade : Wall) : stage == 1 ? ((byte)150, (byte)84, (byte)48) : ((byte)120, (byte)44, (byte)30);
+                        if (stage > 0) Line(p, q, fence ? 1.8 : 5.5, (236, 150, 70), fence ? 1.2 : 2.0, stage == 1 ? 110 : 160);                 // battered stretches glow under the wall
+                        Line(p, q, fence ? 1 : 3.5, col, fence ? .8 : 1.3);
+                    }
+                }
+            }
+            if (city.Station.HasValue && detail)
+            {
+                double bearing = double.IsNaN(city.RailBearing) ? 0 : city.RailBearing;
+                Fill(CityGeometry.Quad(city.Station.Value + CityPoint.FromAngle(bearing + Math.PI, 22), CityPoint.FromAngle(bearing + Math.PI / 2), 60, 13), (214, 216, 222));
+            }
+            return img;
+        }
+    }
+}

@@ -58,6 +58,11 @@ namespace Orbis.Flat
             var panorama = Action(controls, "城郭全景", owner.OpenCityPanorama);
             panorama.name = "townCityPanorama";
             panorama.tooltip = "按真实尺度看整座城的街巷、街区和房屋，并可回看它各个时期的样子";
+            // the same, pinned under a town's name on the map (towns are flat street maps there)
+            panoramaPin = new Button(owner.OpenCityPanorama) { text = "城郭全景", name = "townCityPanoramaPin", tooltip = panorama.tooltip };
+            panoramaPin.AddToClassList("town-action");
+            panoramaPin.style.position = Position.Absolute; panoramaPin.style.display = DisplayStyle.None;
+            Root.Add(panoramaPin);
             wallStatus = Text(status, "town-secondary");
             urbanStatus = Text(status, "town-secondary");
             urbanStatus.style.whiteSpace = WhiteSpace.Normal;
@@ -155,6 +160,16 @@ namespace Orbis.Flat
         {
             var value = visible ? DisplayStyle.Flex : DisplayStyle.None;
             if (el.style.display.value != value || el.style.display.keyword != StyleKeyword.Undefined) el.style.display = value;
+        }
+
+        readonly Button panoramaPin;
+
+        public void PinPanorama(Vector2 screen, bool show, float drop = 0)
+        {
+            if (!show || Root.panel == null) { Visible(panoramaPin, false); return; }
+            var pos = Local(screen);
+            panoramaPin.style.left = pos.x - 40; panoramaPin.style.top = pos.y + 4 + drop;
+            Visible(panoramaPin, true);
         }
 
         public void BeginPins()

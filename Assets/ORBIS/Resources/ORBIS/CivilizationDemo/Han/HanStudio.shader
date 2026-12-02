@@ -29,6 +29,7 @@ Shader "ORBIS/Civilization/Han RT Studio"
         CGINCLUDE
         #include "UnityCG.cginc"
         #include "HanTownPose.cginc"
+        #include "../GongbiPigment.cginc"
 
         sampler2D _HanPalette;
         float4 _HanPalette_TexelSize;
@@ -63,7 +64,7 @@ Shader "ORBIS/Civilization/Han RT Studio"
             {
                 float3 vn = mul((float3x3)UNITY_MATRIX_V, o.worldNormal);
                 float2 dir = vn.xy * rsqrt(max(dot(vn.xy, vn.xy), 1e-5));
-                float width = 1.35;
+                float width = lerp(1.35, 2.2, _GongbiInkLine);
                 o.pos.xy += dir * width * (2.0 / _ScreenParams.xy) * o.pos.w;
                 o.pos.z -= 0.00018 * o.pos.w;
             }
@@ -132,7 +133,7 @@ Shader "ORBIS/Civilization/Han RT Studio"
             if (i.part.w == 3) row = facePigment(p, i.look.x, i.look.y);
 
             float4 pigment = palette(row, 2);
-            half3 albedo = GammaToLinearSpace(pigment.rgb);
+            half3 albedo = GammaToLinearSpace(GongbiPigment(pigment.rgb));
 
             // Optional faction/royal/school robe tint on garment tunic row (row 6) preserving shading luminance!
             if (rawRow == 6 && _StudioTint.a > 0.01)
@@ -185,6 +186,7 @@ Shader "ORBIS/Civilization/Han RT Studio"
         {
             clip(visiblePart(i.part.w, i.look.w));
             float3 rgb = palette(remapPigment(i.part.y, i.look), 1).rgb * 0.36;
+            rgb = lerp(rgb, GongbiInkColour, .85 * _GongbiInkLine);
             return float4(GammaToLinearSpace(rgb), 1.0);
         }
         ENDCG

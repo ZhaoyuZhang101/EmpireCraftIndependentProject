@@ -26,6 +26,8 @@ namespace EmpireCraft.UI
         internal int ShownEra => shown?.Era ?? 0;
         internal bool Showing(int era) => shown != null && shown.Era == era && shown.City != null && pending == null;
         internal string Facts => factsLabel.text;
+        internal CityViewResult Shown => shown;
+        internal CitySizes ModelSizes => modelSizes;
 
         HudFloatingPanel floating;
         readonly VisualElement titleBar, stageHost, controls;
@@ -36,6 +38,7 @@ namespace EmpireCraft.UI
         readonly string cityName, family;
         readonly int liveEra, livePopulation;
         readonly int[] history;
+        readonly CitySizes modelSizes;
         readonly Dictionary<int, CityViewResult> grown = new Dictionary<int, CityViewResult>();
         Task<CityViewResult> pending; int pendingEra;
         CityViewResult shown;
@@ -46,6 +49,7 @@ namespace EmpireCraft.UI
         public CityPanoramaWindow(CitySite site, string cityName, string family, int era, int population, int[] history, Action onClose)
         {
             this.family = family;
+            modelSizes = CityViewStage.MeasureModels(family);
             this.site = site; this.cityName = cityName; this.onClose = onClose; this.history = history;
             liveEra = wantedEra = era; livePopulation = population;
             stage = new CityViewStage(1280, 720);
@@ -139,7 +143,7 @@ namespace EmpireCraft.UI
 
         internal void Request(int era)
         {
-            wantedEra = Mathf.Clamp(era, 1, 5);
+            wantedEra = Mathf.Clamp(era, 0, 5);
             RebuildControls();
             if (grown.TryGetValue(wantedEra, out var have)) { Present(have); return; }
             if (pending != null) return;   // one growth at a time; Tick starts the next
@@ -154,7 +158,8 @@ namespace EmpireCraft.UI
             busyLabel.text = $"正在推演「{CityViewBuilder.EraNames[era]}」的街巷……";
             busyLabel.style.display = DisplayStyle.Flex;
             var s = site; string name = cityName;
-            pending = Task.Run(() => CityViewBuilder.Grow(s, name, plan));
+            var sizes = modelSizes;
+            pending = Task.Run(() => CityViewBuilder.Grow(s, name, plan, sizes));
         }
 
         void Present(CityViewResult result)
@@ -173,7 +178,7 @@ namespace EmpireCraft.UI
             subtitleLabel.text = result.Era == liveEra ? $"{CityViewBuilder.EraNames[result.Era]} · 人口 {livePopulation:N0}"
                 : result.Era < liveEra ? $"{CityViewBuilder.EraNames[result.Era]} · 当年约 {result.Population:N0} 人" : $"{CityViewBuilder.EraNames[result.Era]} · 长到约 {result.Population:N0} 人时";
             factsLabel.text = $"建成区 {result.City.UrbanArea / 10000:0} 公顷 · 街道 {m.StreetLength / 1000:0.0} 公里 · 路口 {m.Junctions} 个 · 房屋 {stage.BuildingCount:N0} 栋"
-                + (walls > 0 ? $" · 城墙 {walls} 道" : "") + (result.City.Station.HasValue ? " · 已通铁路" : "")
+                + (walls > 0 ? (result.City.Stockade != null ? " · 寨栅一圈" : $" · 城墙 {walls} 道") : "") + (result.City.Station.HasValue ? " · 已通铁路" : "")
                 + "　　左键拖动平移，右键拖动旋转，滚轮缩放";
             RebuildControls();
         }
@@ -184,7 +189,7 @@ namespace EmpireCraft.UI
             var hint = new Label("看这座城的");
             hint.style.fontSize = 12; hint.style.color = (Color)TextMuted; hint.style.marginRight = 6;
             controls.Add(hint);
-            for (int era = 1; era <= 5; era++)
+            for (int era = 0; era <= 5; era++)
             {
                 int e = era;
                 string text = CityViewBuilder.EraNames[era] + (era == liveEra ? "（如今）" : "");

@@ -11,7 +11,7 @@ namespace Orbis.Flat
     /// scaled up to match), ground at y = 0, centred, front towards -Z, sRGB vertex colours, UV0.x = height.
     /// Meshes are cached by size and storeys so thousands of instances share a few hundred meshes.
     /// </summary>
-    internal static class CityModernModels
+    internal static partial class CityModernModels
     {
         sealed class Builder
         {
