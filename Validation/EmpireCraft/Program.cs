@@ -58,7 +58,8 @@ public static class Program
                 RulesChecks.WealthAcrossWorlds(); RulesChecks.FeudalPowerAcrossWorlds(); RulesChecks.Scheduling(); RulesChecks.Data(); RulesChecks.Accounts(); RulesChecks.Runner(); RulesChecks.Chronicle();
                 RulesChecks.FieldRecruitment(); RulesChecks.Pioneers(); RulesChecks.OpeningSettlements(); RulesChecks.TownWalls(); RulesChecks.TownWallArtillery();
                 RulesChecks.AW3Phase0(); RulesChecks.AW3Phase1ASchools(); RulesChecks.AW3Phase1BCourt();
-                RulesChecks.AW3MultiCivSchoolsAndTree(); RulesChecks.EeCityFacilities(); RulesChecks.CityGathering(); RulesChecks.CityGatheringSources(); RulesChecks.EeWarfare();
+                RulesChecks.AW3MultiCivSchoolsAndTree(); RulesChecks.EeCityFacilities(); RulesChecks.CityGathering(); RulesChecks.CityGatheringSources(); RulesChecks.EeWarfare(); RulesChecks.EmpireRoads();
+                RulesChecks.HistoricalSilkRoads();
             }
             return 0;
         }

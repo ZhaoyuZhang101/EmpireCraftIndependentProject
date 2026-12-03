@@ -1,5 +1,5 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Warfare/RoadPaintSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
-// see Port/manifest.json and Tools/PortTool.
+// Ported from the EmpireCraft mod: Scripts/GeneralSystems/Warfare/RoadPaintSystem.cs at eccc31be0ed5.
+// Host adaptations are tracked for three-way sync in Port/manifest.json.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
 using System.Collections.Generic;
@@ -16,6 +16,9 @@ public sealed class PaintedRoad
     // 丝绸之路(剧本开局沿史实走向铺的，见 SilkRoadSystem)：不因无人养护、战事荒掉，路网图层上画成丝路的颜色
     public bool silk;
     public bool ShouldSerializesilk() => silk;
+    // Actual neighbour directions on a scenario route. Older saves only stored the tile.
+    public byte silkEdges;
+    public bool ShouldSerializesilkEdges() => silk && silkEdges != 0;
 }
 
 // 神力画的路(用户 2026-10-22 "加一个绘制道路按钮"，选"并进模组路网""照常养护")：按格存(格编号 → 等级、路况)，随存档保存。
@@ -57,11 +60,7 @@ public static class RoadPaintSystem
 
     public static Dictionary<int, PaintedRoad> Save() => _tiles;
 
-    public static Cell TileOf(int id)
-    {
-        Cell[] list = EmpireWorld.Current?.AllCells;
-        return list != null && id >= 0 && id < list.Length ? list[id] : null;
-    }
+    public static Cell TileOf(int id) => EmpireWorld.Current?.CellAt(id);
 
     // 这一格画路画几等(画不上为 0)：画路与城池全图一键连路的寻路(见 CityPlanWorks.ConnectAll)同一个规矩
     public static int GradeAt(Cell tile)
@@ -74,7 +73,7 @@ public static class RoadPaintSystem
         int grade = Mathf.Min(city?.Realm != null && !city.Realm.IsWild ? RoadBuildingSystem.GradeFor(city.Realm) : 1, cap);
         if (grade <= 0) return 0;
         // 河湖浅水：能架桥的等级才画得过去
-        return tile.Type.Liquid && grade < BridgeGrade ? 0 : grade;
+        return RoadNetwork.RequiresBridge(tile) && grade < BridgeGrade ? 0 : grade;
     }
 
     // 画一格；画上了(或升了等级)返回 true
@@ -83,8 +82,13 @@ public static class RoadPaintSystem
         int grade = GradeAt(tile);
         if (grade <= 0) return false;
         int id = tile.Index;
-        if (_tiles.TryGetValue(id, out PaintedRoad road) && road.grade >= grade) return false;
-        _tiles[id] = new PaintedRoad { grade = grade };
+        if (_tiles.TryGetValue(id, out PaintedRoad road))
+        {
+            if (road.grade >= grade) return false;
+            road.grade = grade;
+            road.condition = 1f;
+        }
+        else _tiles[id] = new PaintedRoad { grade = grade };
         _pending = true;
         RoadNetwork.MarkDirty();
         return true;
@@ -92,18 +96,21 @@ public static class RoadPaintSystem
 
     // 丝绸之路的一格(见 SilkRoadSystem)：山、高峰、城墙(关门照走)上不铺，过河的至少架桥那一等；已有更高等级的不降，
     // 记作丝路。铺上了(或升了等级)返回 true
-    public static bool Lay(Cell tile, int grade)
+    public static bool Lay(Cell tile, int grade) => Lay(tile, grade, 0);
+
+    internal static bool Lay(Cell tile, int grade, byte edges)
     {
         if (tile?.Record == null || tile.Type == null || tile.Type.Ocean || Blocked(tile) || grade <= 0) return false;
-        if (tile.Type.Liquid) grade = Mathf.Max(grade, BridgeGrade);
+        if (RoadNetwork.RequiresBridge(tile)) grade = Mathf.Max(grade, BridgeGrade);
         int id = tile.Index;
         if (_tiles.TryGetValue(id, out PaintedRoad road))
         {
+            if (road.silk && road.grade >= grade && (road.silkEdges & edges) == edges) return false;
             road.silk = true;
-            if (road.grade >= grade) return false;
-            road.grade = grade;
+            road.silkEdges |= edges;
+            road.grade = Mathf.Max(road.grade, grade);
         }
-        else _tiles[id] = new PaintedRoad { grade = grade, silk = true };
+        else _tiles[id] = new PaintedRoad { grade = grade, silk = true, silkEdges = edges };
         _pending = true;
         RoadNetwork.MarkDirty();
         return true;

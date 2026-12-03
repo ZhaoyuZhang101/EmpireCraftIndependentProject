@@ -18,6 +18,7 @@ namespace Orbis.Flat
 
         void OpenHudWindow(string key, IHudWindow window, int page = 0)
         {
+            DeselectEmpireRoadTool();
             hudWindows.Clear();
             hudWindow = window; hudWindowKey = key; hudWindowAge = 0;
             hudWindows.RemoveFromClassList("ec-hidden");

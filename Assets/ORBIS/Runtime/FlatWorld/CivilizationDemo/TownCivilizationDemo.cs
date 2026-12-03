@@ -130,7 +130,7 @@ namespace Orbis.Flat
             gameObject.layer = ObjectLayer;
             tileAngle = Mathf.PI * 2 / core.Width;
             paths = new TownAstarNavigation(transform);
-            roads = new TownRoadNetwork(transform, core.Map, paths, renderer);
+            roads = new TownRoadNetwork(transform, core.Map, paths, renderer, core);
             roads.RestoreDispatches(core);
             roads.SettlementOf = site => site != null && states.TryGetValue(site.Key, out var st) ? st : null;
             buildingShadows = new TownBuildingShadows(camera);
@@ -160,7 +160,7 @@ namespace Orbis.Flat
                 views[key].Dispose(); views.Remove(key);
             }
             visible.Clear();
-            roads.Reconcile(byKey);
+            roads.Reconcile(catalog.Records);
             var locations = new PlanetLocation[catalog.Sites.Count];
             var strengths = new float[locations.Length];
             var footprints = new List<FlatTreeFootprint>(locations.Length);
@@ -375,6 +375,7 @@ namespace Orbis.Flat
             // Finding and sampling a new A* corridor can block navigation. Existing roads
             // keep drawing while the camera moves; survey the next one after it comes to rest.
             if (nav.IsPointerDragging || nav.IsZoomMoving) return;
+            if (roads.DiscoverEmpireRoad(catalog.Records, center, reach)) return;
             foreach (var site in visible)
             {
                 if (!roads.NeedsDiscovery(site)) continue;
@@ -576,6 +577,7 @@ namespace Orbis.Flat
             hud.BeginBattlePins();
             if (!local)
             {
+                if (advancing) roads.AdvanceOffscreenJourneys(dt * rate);
                 gathering.Hide(); hud.ShowGatheringTip(default, null);
                 if (geometryLast)
                 {

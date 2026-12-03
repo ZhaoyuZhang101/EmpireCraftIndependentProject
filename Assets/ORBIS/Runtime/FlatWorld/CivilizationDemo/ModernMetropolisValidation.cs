@@ -52,9 +52,12 @@ namespace Orbis.Flat
         static readonly List<string> lines = new List<string>();
         static RenderTexture uiTarget;
         static bool hookInstalled;
-        static TownSite targetSite;
-        static City targetCity;
+        static bool? previousFlatCityMaps;
+        static TownSite targetSite, partnerSite;
+        static City targetCity, satelliteCity;
         static TownRoadNetwork.Link railLink, villageLink;
+        static TownRoadNetwork.TrainConsist photographedTrain;
+        static float initialTrainProgress;
         static int earlyTargetBlocks, earlyBuiltBlocks, midTargetBlocks, midBuiltBlocks;
 
         static void OnLog(string condition, string stack, LogType type)
@@ -100,6 +103,52 @@ namespace Orbis.Flat
             state.last_era_tier = 1;
         }
 
+        static bool TryPrepareCorridor(TownCivilizationDemo towns, EmpireWorld core)
+        {
+            if (satelliteCity == null)
+            {
+                if (!RoadNetwork.PlansComplete) return false;
+                if (RoadEconomyAndLabelsValidation.SelectScenarioRoad(towns, 5, true, out targetSite, out partnerSite)) return true;
+
+                // On the default Continents seed all naturally surveyed grade-five pairs are
+                // under six tiles apart. The mature cities need room for the railway and suburbs.
+                var map = core.Map;
+                // An east-west survey fits in the landscape regional camera without
+                // crossing its normal globe-to-region transition.
+                const int east = 229, west = 211, y = 98;
+                if (map.Width != 512 || map.Height != 256)
+                    throw new InvalidOperationException("No eligible metropolitan corridor on this map.");
+                int start = map.Index(east, y), end = map.Index(west, y);
+                targetCity = core.CityAt(start);
+                if (targetCity == null || targetCity.Tile != start || CityStyleSystem.RoadGradeCap(targetCity) < 5 ||
+                    !core.Settleable(end) || core.TileCity[end] >= 0)
+                    throw new InvalidOperationException("The surveyed metropolitan city seats are unavailable.");
+                for (int x = east - 1; x >= west; x--)
+                {
+                    int tile = map.Index(x, y);
+                    if (!core.Settleable(tile) || core.TileCity[tile] >= 0 && core.TileCity[tile] != targetCity.Id ||
+                        !SettlementGround.RoadEdge(map, map.Index(x + 1, y), tile))
+                        throw new InvalidOperationException($"The metropolitan survey is obstructed at ({x},{y}).");
+                }
+                satelliteCity = WorldOps.FoundCity(core, end, targetCity.Realm, "青冈", initialPopulation: 1000);
+                for (int x = east - 1; x > west; x--)
+                {
+                    int tile = map.Index(x, y);
+                    if (core.TileCity[tile] < 0) WorldOps.ClaimTile(core, targetCity, tile);
+                }
+                RoadNetwork.ReplanCity(targetCity);
+                RoadNetwork.ReplanCity(satelliteCity);
+                return false;
+            }
+            var plan = RoadNetwork.PlanOf((targetCity.Key, satelliteCity.Key));
+            if (plan == null && !RoadNetwork.RoadPlansComplete) return false;
+            if (plan == null || !plan.Buildable(5))
+                throw new InvalidOperationException("The core planner could not survey a grade-five metropolitan road.");
+            targetSite = towns.FindSiteForCity(targetCity.Id);
+            partnerSite = towns.FindSiteForCity(satelliteCity.Id);
+            return targetSite != null && partnerSite != null;
+        }
+
         static void Step()
         {
             string outDir = SessionState.GetString(Flag, "");
@@ -128,9 +177,13 @@ namespace Orbis.Flat
                     {
                         core.Activate();
                         TechnologySystem.EnsureLoaded();
-                        targetSite = townDemo.DemonstrationSite;
-                        if (targetSite == null) return;
+                        if (!TryPrepareCorridor(townDemo, core)) return;
                         targetCity = targetSite.City;
+                        TechnologySystem.TryYearlyScan();
+                        var key = (targetCity.Key, partnerSite.City.Key);
+                        int segments = RoadBuildingSystem.ConnectByPower(targetCity, partnerSite.City, out _);
+                        Check(segments > 0 && RoadBuildingSystem.Get(key)?.grade > 0,
+                            $"Core connected {targetCity.Name} and {partnerSite.City.Name} on a real {RoadNetwork.PlanOf(key)?.tiles.Count}-tile road");
                         if (targetCity?.Realm != null)
                         {
                             if (targetCity.Realm.Culture != null) targetCity.Realm.Culture.Family = "Huaxia";
@@ -139,6 +192,10 @@ namespace Orbis.Flat
                             targetCity.Name = "长安";
                         }
                         ClearModernTechs(targetCity);
+                        // This suite measures the detailed 3D residents, transit and buildings.
+                        // Established cities normally use the strategic street-map presentation.
+                        previousFlatCityMaps = TownCivilizationDemo.FlatCityMaps;
+                        TownCivilizationDemo.FlatCityMaps = false;
                         SetLocalTime(app, targetSite.Location, 2.0, .46);
                         nav.BeginTownView(targetSite.Location, 1100f, app.CalendarDay);
 
@@ -344,8 +401,7 @@ namespace Orbis.Flat
                         if (roads != null)
                         {
                             var touching = roads.Links.Where(l => l.A.Key == targetSite.Key || l.B.Key == targetSite.Key).ToList();
-                            railLink = touching.FirstOrDefault(l => !l.A.Village && !l.B.Village)
-                                       ?? roads.Links.FirstOrDefault(l => !l.A.Village && !l.B.Village);
+                            railLink = touching.FirstOrDefault(l => l.Plan != null && l.A.City == targetCity && l.B.City == partnerSite.City);
                             villageLink = touching.FirstOrDefault(l => l.A.Village || l.B.Village);
                             void GrowToMatureMetropolis(TownSite s)
                             {
@@ -383,28 +439,41 @@ namespace Orbis.Flat
                             {
                                 GrowToMatureMetropolis(l.A);
                                 GrowToMatureMetropolis(l.B);
-                                if (l.Construction != null)
+                                if (l.Plan != null) RoadBuildingSystem.ConnectByPower(l.A.City, l.B.City, out _);
+                                else if (l.Construction != null)
                                 {
                                     for (int k = 0; k < 6000 && !l.Construction.Completed; k++)
                                         l.Construction.Tick(core.Map, 0.25f, stampWorldRoad: true);
                                     l.Road.SetBuildProgress(1f);
                                 }
                             }
-                            if (railLink != null && !regionalLinks.Contains(railLink))
-                            {
-                                GrowToMatureMetropolis(railLink.A);
-                                GrowToMatureMetropolis(railLink.B);
-                                if (railLink.Construction != null)
-                                {
-                                    for (int k = 0; k < 6000 && !railLink.Construction.Completed; k++)
-                                        railLink.Construction.Tick(core.Map, 0.25f, stampWorldRoad: true);
-                                    railLink.Road.SetBuildProgress(1f);
-                                }
-                            }
-                            // Frame the expanded metropolis + enlarged modern suburban villages (阿颜觉罗村 / 赫舍里村) + southward corridor.
-                            nav.FocusTownView(targetSite.Offset(new Vector2(-24f, -135f)), 58f, app.CalendarDay);
+                            TownCivilizationDemo.FlatCityMaps = previousFlatCityMaps.Value;
+                            if (railLink == null) throw new InvalidOperationException("The metropolitan core road has no map geometry.");
+                            nav.BeginTownView(railLink.Road.At(.5f), nav.ReturnPixelsPerTile + 1f, app.CalendarDay);
                         }
-                        stage = 4; waitFrames = 36;
+                        stage = 37; waitFrames = 16;
+                        break;
+                    }
+
+                    case 37:
+                    {
+                        if (--waitFrames > 0) return;
+                        var rail = townDemo.Roads.InspectModernLink(railLink)?.Rail;
+                        if (rail == null) throw new InvalidOperationException("The funded corridor has no railway to frame.");
+                        float widest = nav.ReturnPixelsPerTile + 1f;
+                        var middle = rail.At(.5f);
+                        nav.BeginTownView(middle, widest, app.CalendarDay);
+                        if (!nav.TryProjectLocationToScreen(rail.At(0f), out var start) ||
+                            !nav.TryProjectLocationToScreen(rail.At(1f), out var end))
+                            throw new InvalidOperationException("The camera could not project the two train stations.");
+                        Rect viewport = cam.pixelRect;
+                        var a = start - viewport.center;
+                        var b = end - viewport.center;
+                        float halfWidth = Mathf.Max(1, Mathf.Abs(a.x), Mathf.Abs(b.x));
+                        float halfHeight = Mathf.Max(1, Mathf.Abs(a.y), Mathf.Abs(b.y));
+                        float fit = Mathf.Min(viewport.width * .39f / halfWidth, viewport.height * .37f / halfHeight);
+                        nav.BeginTownView(middle, widest * Mathf.Max(1f, fit), app.CalendarDay);
+                        stage = 4; waitFrames = 20;
                         break;
                     }
 
@@ -413,9 +482,9 @@ namespace Orbis.Flat
                         if (--waitFrames > 0) return;
                         var roads = townDemo.Roads;
                         Check(railLink != null && !railLink.A.Village && !railLink.B.Village
-                            && roads.HasRailway(railLink) && roads.HasHighway(railLink) && roads.ActiveTrainCount >= 1
+                            && railLink.EmpireRoad.grade == 5 && roads.HasRailway(railLink) && roads.HasHighway(railLink) && roads.ActiveTrainCount >= 1
                             && railLink.Road.Style == TownMapRoad.SurfaceStyle.CityAsphalt,
-                            $"City-to-city corridor ({railLink?.A.Name}↔{railLink?.B.Name}) runs Double-Track Railway + Train + Expressway (links={roads?.Links.Count}, rails={roads?.RailwayCount}, highways={roads?.HighwayCount}, trains={roads?.ActiveTrainCount})");
+                            $"City-to-city corridor ({railLink?.A.Name}↔{railLink?.B.Name}) runs Double-Track Railway + Train + Expressway (grade={railLink?.EmpireRoad?.grade}, tiles={railLink?.Plan?.tiles.Count}, links={roads?.Links.Count}, rails={roads?.RailwayCount}, highways={roads?.HighwayCount}, trains={roads?.ActiveTrainCount})");
                         var targetTown = townDemo.DevelopmentAt(targetSite.Key);
                         Check(roads != null && roads.ConurbationCount >= 1 && roads.ConurbationBlockCount >= 16 && targetTown.ConurbationPartnerNames.Count >= 1,
                             $"Twin-city continuous conurbation stitched together ({targetCity?.Name ?? targetSite.Name}↔{string.Join(",", targetTown.ConurbationPartnerNames)}: corridors={roads?.ConurbationCount}, conurbationBlocks={roads?.ConurbationBlockCount})");
@@ -448,10 +517,14 @@ namespace Orbis.Flat
                             Check(mig != null && mig.Kind == OverlandDispatchKind.SuburbanMigration && popAfterCity < popBeforeCity && popAfterVillage > popBeforeVillage && totalOutMig > 0,
                                 $"Urban-to-suburb population migration settled ({cSite.Name} {popBeforeCity}->{popAfterCity}, {vSite.Name} {popBeforeVillage}->{popAfterVillage}, migrated={mig?.MigrantsCount}, totalOut={totalOutMig})");
                         }
+                        var infrastructure = roads?.InspectModernLink(railLink);
+                        if (infrastructure?.Rail == null) throw new InvalidOperationException("The funded road has no railway to photograph.");
+                        bool leftInFrame = nav.TryProjectLocationToScreen(infrastructure.Rail.At(0f), out var firstTerminus) && cam.pixelRect.Contains(firstTerminus);
+                        bool rightInFrame = nav.TryProjectLocationToScreen(infrastructure.Rail.At(1f), out var secondTerminus) && cam.pixelRect.Contains(secondTerminus);
+                        Check(leftInFrame && rightInFrame, $"Regional photograph contains both termini of the funded railway ({firstTerminus}, {secondTerminus})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "06_regional_railway_expressway.png"));
                         lines.Add("RAIL " + roads?.DescribeRail(railLink));
-                        // Close-up of the Shanghai-style Grand Railway Station Hub, Forecourt Plaza & Expressway Seamless Junction!
-                        nav.FocusTownView(targetSite.Offset(new Vector2(-4f, -124f)), 480f, app.CalendarDay);
+                        nav.BeginTownView(infrastructure.Rail.At(0f), 620f, app.CalendarDay);
                         stage = 42; waitFrames = 14;
                         break;
                     }
@@ -459,29 +532,40 @@ namespace Orbis.Flat
                     case 42:
                     {
                         if (--waitFrames > 0) return;
-                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "13_shanghai_style_station_hub.png"));
-                        var roads = townDemo.Roads;
-                        if (roads != null && roads.TryGetTrainLocation(out var trainLoc))
-                            nav.FocusTownView(trainLoc, 460f, app.CalendarDay);
-                        stage = 45; waitFrames = 14;
+                        var infrastructure = townDemo.Roads.InspectModernLink(railLink);
+                        int stationPixels = CaptureComposite(app, cam, nav, Path.Combine(outDir, "13_shanghai_style_station_hub.png"), infrastructure.StationA);
+                        Check(VisibleInFrame(cam, infrastructure.StationA) && stationPixels >= 300,
+                            $"The station model is visible at the actual railway terminus ({stationPixels} changed pixels)");
+                        photographedTrain = infrastructure.Trains.OrderBy(t => Mathf.Abs(t.Progress - .5f)).First();
+                        initialTrainProgress = photographedTrain.Progress;
+                        stage = 45; waitFrames = 180;
                         break;
                     }
 
                     case 45:
                     {
-                        if (--waitFrames > 0) return;
-                        var roads = townDemo.Roads;
-                        if (roads != null && roads.TryGetTrainLocation(out var trainLoc))
-                            nav.FocusTownView(trainLoc, 460f, app.CalendarDay);
-                        stage = 46; waitFrames = 10;
+                        float motion = Mathf.Abs(photographedTrain.Progress - initialTrainProgress);
+                        if (motion < .004f && --waitFrames > 0) return;
+                        Check(motion >= .004f, $"The photographed train moved along the rail before capture ({motion:P2} of the route)");
+                        // Freeze its live position while the camera and ground geometry adopt the new projection.
+                        townDemo.TogglePause();
+                        var infrastructure = townDemo.Roads.InspectModernLink(railLink);
+                        float center = photographedTrain.Progress - photographedTrain.Dir * infrastructure.LastCarSpan * (photographedTrain.Cars.Length - 1) * .5f;
+                        nav.BeginTownView(infrastructure.Rail.At(Mathf.Clamp01(center)), 840f, app.CalendarDay);
+                        stage = 46; waitFrames = 8;
                         break;
                     }
 
                     case 46:
                     {
                         if (--waitFrames > 0) return;
-                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "07_intercity_train_closeup.png"));
+                        var cars = photographedTrain.Cars;
+                        int trainPixels = CaptureComposite(app, cam, nav, Path.Combine(outDir, "07_intercity_train_closeup.png"), cars);
+                        Check(cars.All(car => VisibleInFrame(cam, car)) && trainPixels >= 150,
+                            $"The locomotive and its {cars.Length - 1} carriages are in the close-up ({trainPixels} changed pixels)");
+                        townDemo.TogglePause();
                         // Return to Chang'an and simulate clicking its city nameplate to pop open the standalone WorldBox City Window!
+                        TownCivilizationDemo.FlatCityMaps = false;
                         nav.BeginTownView(targetSite.Location, 760f, app.CalendarDay);
                         townDemo.OpenCityWindow(targetSite, initialTab: 0);
                         stage = 5; waitFrames = 14;
@@ -561,7 +645,41 @@ namespace Orbis.Flat
             }
         }
 
-        static void CaptureComposite(FlatWorldApp app, Camera cam, FlatScrollNavigator nav, string path)
+        static bool VisibleInFrame(Camera camera, Transform model)
+        {
+            if (!model || !model.gameObject.activeInHierarchy) return false;
+            var p = camera.WorldToViewportPoint(model.position);
+            return p.z > 0 && p.x > .03f && p.x < .97f && p.y > .03f && p.y < .97f;
+        }
+
+        static int MeasureSubjectPixels(Camera cam, RenderTexture rt, Color32[] visible, Color32[] ui, Transform[] subjects)
+        {
+            if (subjects.Length == 0) return 0;
+            var models = subjects.Where(t => t && t.gameObject.activeInHierarchy).ToArray();
+            Texture2D hidden = null;
+            try
+            {
+                foreach (var model in models) model.gameObject.SetActive(false);
+                cam.Render();
+                hidden = ReadBack(rt);
+                var pixels = hidden.GetPixels32();
+                int changed = 0;
+                for (int i = 0; i < visible.Length; i++)
+                {
+                    var a = visible[i]; var b = pixels[i];
+                    int contrast = Math.Abs(a.r - b.r) + Math.Abs(a.g - b.g) + Math.Abs(a.b - b.b);
+                    if (contrast * (255 - ui[i].a) > 24 * 255) changed++;
+                }
+                return changed;
+            }
+            finally
+            {
+                foreach (var model in models) model.gameObject.SetActive(true);
+                if (hidden) UnityEngine.Object.DestroyImmediate(hidden);
+            }
+        }
+
+        static int CaptureComposite(FlatWorldApp app, Camera cam, FlatScrollNavigator nav, string path, params Transform[] subjects)
         {
             var rt = RenderTexture.GetTemporary(Width, Height, 24, RenderTextureFormat.ARGB32);
             var previous = cam.targetTexture;
@@ -577,6 +695,7 @@ namespace Orbis.Flat
                 var ui = ReadBack(uiTarget);
                 var a = world.GetPixels32();
                 var b = ui.GetPixels32();
+                int visiblePixels = MeasureSubjectPixels(cam, rt, a, b, subjects);
                 for (int i = 0; i < a.Length; i++)
                 {
                     int k = 255 - b[i].a;
@@ -596,6 +715,7 @@ namespace Orbis.Flat
                 UnityEngine.Object.DestroyImmediate(world);
                 UnityEngine.Object.DestroyImmediate(ui);
                 lines.Add("SHOT " + Path.GetFileName(path));
+                return visiblePixels;
             }
             finally
             {
@@ -618,6 +738,7 @@ namespace Orbis.Flat
         {
             SessionState.EraseString(Flag);
             EditorApplication.update -= Step;
+            if (previousFlatCityMaps.HasValue) TownCivilizationDemo.FlatCityMaps = previousFlatCityMaps.Value;
             if (hookInstalled) { Application.logMessageReceived -= OnLog; hookInstalled = false; }
             lines.Add($"SUMMARY failures={failures} unityErrors={unityErrors} exit={exitCode}");
             File.WriteAllLines(Path.Combine(outDir, "report.txt"), lines);

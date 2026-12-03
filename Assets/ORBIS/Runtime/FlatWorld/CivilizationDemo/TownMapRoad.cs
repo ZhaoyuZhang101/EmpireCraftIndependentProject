@@ -15,6 +15,7 @@ namespace Orbis.Flat
         static readonly int ShapeId = Shader.PropertyToID("_RoadShape");
         static readonly int DistrictId = Shader.PropertyToID("_TownDistrict");
         static readonly int MapHalfPixelId = Shader.PropertyToID("_MapHalfPixel");
+        static readonly int EmpireGradesId = Shader.PropertyToID("_EmpireRoadGrades");
 
         readonly WorldData world;
         readonly double tileAngle;
@@ -33,6 +34,12 @@ namespace Orbis.Flat
         readonly MeshRenderer renderer;
         readonly FlatMapRenderer roadSymbols;
         readonly int[] rowTiles;
+        readonly HashSet<int> empireTiles;
+        readonly int firstEmpireTile = -1, lastEmpireTile = -1;
+        readonly float[] planBoundaries;
+        readonly (long, long)[] empireSpans;
+        readonly bool[] sharedSpansHidden;
+        Vector4 empireGrades;
         bool replacesRoadSymbols;
         int terrainRevision, tileRevision;
         FlatGeographicSurface groundSurvey;
@@ -47,6 +54,70 @@ namespace Orbis.Flat
         public bool HasPath => legs.Length != 0;
         public float BuiltProgress => builtProgress;
         public double TotalLength => length;
+
+        // EmpireCraft allocates construction effort by ordered tile count. At high
+        // latitudes the length of one east-west tile differs from a north-south tile.
+        // Convert that effort to the actual strip's arc length before placing its crew.
+        internal float PlanFront(float fraction)
+        {
+            fraction = Mathf.Clamp01(fraction);
+            if (fraction >= 1f || planBoundaries == null) return fraction;
+            float tile = fraction * (planBoundaries.Length - 1);
+            int i = Mathf.FloorToInt(tile);
+            return Mathf.Lerp(planBoundaries[i], planBoundaries[i + 1], tile - i);
+        }
+
+        internal bool SetEmpireGrades(int grade, int building, float front)
+        {
+            var next = new Vector4(grade, building, (float)(front * length / tileAngle), 1f);
+            if (!material || empireGrades.Equals(next)) return false;
+            empireGrades = next;
+            material.SetVector(EmpireGradesId, next);
+            return true;
+        }
+
+        // Multiple core plans may reuse a trunk. Only geometrically coincident spans
+        // compete, so crossing roads and the different approaches to a junction survive.
+        // Compare both ends in either direction at 1/4096 of a map cell.
+        long SpanPoint(PlanetLocation point)
+        {
+            long circumference = world.Width * 4096L;
+            long x = (long)Math.Round(PlanetCoordinateSystem.MapU(point) * circumference) % circumference;
+            uint y = (uint)Math.Round(PlanetCoordinateSystem.MapV(point) * world.Height * 4096d);
+            return x << 32 | y;
+        }
+
+        int SurfacePriority(int row, int order)
+        {
+            if (rows[row].Distance > length * builtProgress + 1e-6) return 0;
+            bool worked = empireGrades.y > 0 && rows[row].Distance <= empireGrades.z * tileAngle;
+            int grade = (int)(worked ? empireGrades.y : empireGrades.x);
+            return grade > 0 ? grade * 128 + (worked ? 0 : 64) + order : 0;
+        }
+
+        internal void ClaimSharedSpans(Dictionary<(long, long), int> owners, int order)
+        {
+            for (int i = 1; i < empireSpans.Length; i++)
+            {
+                int rank = SurfacePriority(i, order);
+                if (rank > 0 && (!owners.TryGetValue(empireSpans[i], out int best) || rank > best)) owners[empireSpans[i]] = rank;
+            }
+        }
+
+        internal int ApplySharedSpans(Dictionary<(long, long), int> owners, int order)
+        {
+            int hidden = 0;
+            for (int i = 1; i < empireSpans.Length; i++)
+            {
+                int rank = SurfacePriority(i, order);
+                bool covered = rank > 0 && owners.TryGetValue(empireSpans[i], out int best) && rank < best;
+                if (covered) hidden++;
+                if (covered == sharedSpansHidden[i]) continue;
+                sharedSpansHidden[i] = covered;
+                projectedChart = null;
+            }
+            return hidden;
+        }
 
         /// <summary>Sets how much of this road (0..1 from start to end) has been physically constructed by road workers.</summary>
         public void SetBuildProgress(float progress)
@@ -94,7 +165,7 @@ namespace Orbis.Flat
 
         internal TownMapRoad(Transform parent, WorldData w, PlanetLocation[] geographicPath, float tileAngle,
             FlatMapRenderer roadSymbols, int[] constructionTiles, float halfWidthInTiles = FlatPhysicalTrees.CartRoadHalfWidthInTiles,
-            float? startHalfWidthInTiles = null, float? endHalfWidthInTiles = null)
+            float? startHalfWidthInTiles = null, float? endHalfWidthInTiles = null, bool empireCorridor = false)
         {
             world = w ?? throw new ArgumentNullException(nameof(w));
             if (!FMath.Finite(tileAngle) || tileAngle <= 0f) throw new ArgumentOutOfRangeException(nameof(tileAngle));
@@ -103,6 +174,12 @@ namespace Orbis.Flat
             if (!FMath.Finite(startWidth) || startWidth <= 0f) throw new ArgumentOutOfRangeException(nameof(startHalfWidthInTiles));
             if (!FMath.Finite(endWidth) || endWidth <= 0f) throw new ArgumentOutOfRangeException(nameof(endHalfWidthInTiles));
             this.tileAngle = tileAngle;
+            if (empireCorridor && constructionTiles?.Length >= 2)
+            {
+                empireTiles = new HashSet<int>(constructionTiles);
+                firstEmpireTile = constructionTiles[0];
+                lastEmpireTile = constructionTiles[constructionTiles.Length - 1];
+            }
             first = geographicPath != null && geographicPath.Length > 0 ? geographicPath[0] : default;
             var stops = new List<PlanetLocation>();
             if (geographicPath != null)
@@ -118,15 +195,31 @@ namespace Orbis.Flat
             legs = PreparePath(stops, tileAngle * Math.Max(halfWidthInTiles, Math.Max(startWidth, endWidth)));
             length = legs.Length == 0 ? 0 : legs[legs.Length - 1].End;
             rows = BuildRows(legs, tileAngle, halfWidthInTiles, startWidth, endWidth);
-            if (roadSymbols && constructionTiles != null)
+            if ((roadSymbols || empireTiles != null) && constructionTiles != null)
             {
                 this.roadSymbols = roadSymbols;
-                var corridor = new HashSet<int>(constructionTiles);
+                var corridor = empireTiles ?? new HashSet<int>(constructionTiles);
                 rowTiles = new int[rows.Length];
                 for (int i = 0; i < rows.Length; i++)
                 {
                     int tile = TileAt(rows[i].Center);
                     rowTiles[i] = corridor.Contains(tile) ? tile : -1;
+                }
+                if (empireTiles != null)
+                {
+                    if (length > 0) planBoundaries = PlanBoundaries(constructionTiles);
+                    empireSpans = new (long, long)[rows.Length];
+                    sharedSpansHidden = new bool[rows.Length];
+                    if (rows.Length > 0)
+                    {
+                        long start = SpanPoint(rows[0].Center);
+                        for (int i = 1; i < rows.Length; i++)
+                        {
+                            long end = SpanPoint(rows[i].Center);
+                            empireSpans[i] = start < end ? (start, end) : (end, start);
+                            start = end;
+                        }
+                    }
                 }
             }
             groundMask = new byte[rows.Length];
@@ -161,6 +254,18 @@ namespace Orbis.Flat
                     }
                 }
                 mesh.uv = uv;
+                if (empireTiles != null)
+                {
+                    var decks = new Vector2[vertices.Length];
+                    for (int i = 0; i < rows.Length; i++)
+                    {
+                        if (rowTiles[i] < 0) continue;
+                        var water = WaterAt(rows[i].Center);
+                        if (water == WaterKind.River || water == WaterKind.Lake)
+                            decks[i * 3] = decks[i * 3 + 1] = decks[i * 3 + 2] = Vector2.right;
+                    }
+                    mesh.uv3 = decks;
+                }
                 // Shader uses canonical geographic normals for the map's day/night terminator.
                 mesh.normals = geographicUp;
                 material = new Material(shader) { name = "Worn stone and gravel road", hideFlags = HideFlags.DontSave };
@@ -381,15 +486,44 @@ namespace Orbis.Flat
             return FlatScrollMath.Tile(x, y, world.Width, world.Height);
         }
 
+        float[] PlanBoundaries(int[] tiles)
+        {
+            var boundaries = new float[tiles.Length + 1];
+            int known = 0;
+            for (int row = 1; row < rows.Length && known < tiles.Length - 1; row++)
+            {
+                int tile = rowTiles[row];
+                if (tile < 0 || tile == tiles[known]) continue;
+                int next = tiles[known + 1] == tile ? known + 1 : Array.IndexOf(tiles, tile, known + 2);
+                if (next < 0) continue;
+                float at = (float)((rows[row - 1].Distance + rows[row].Distance) * .5 / length);
+                for (int i = known + 1; i <= next; i++)
+                    boundaries[i] = Mathf.Lerp(boundaries[known], at, (float)(i - known) / (next - known));
+                known = next;
+            }
+            for (int i = known + 1; i <= tiles.Length; i++)
+                boundaries[i] = Mathf.Lerp(boundaries[known], 1f, (float)(i - known) / (tiles.Length - known));
+            return boundaries;
+        }
+
+        WaterKind WaterAt(PlanetLocation p)
+        {
+            var point = new FlatSeaPoint(PlanetCoordinateSystem.NearestOffset(p.Longitude, PlanetCoordinateSystem.Tau) * (180 / Math.PI),
+                Math.Max(-90, Math.Min(90, p.Latitude * (180 / Math.PI))));
+            return FlatGeographicSurface.WaterAt(world, point);
+        }
+
         bool IsRoadGround(PlanetLocation p, int requiredTile = -1)
         {
             double x = PlanetCoordinateSystem.MapU(p) * world.Width;
             double y = Math.Min(world.Height - 1e-8, PlanetCoordinateSystem.MapV(p) * world.Height);
             int tile = FlatScrollMath.Tile(x, y, world.Width, world.Height);
             if (tile < 0 || (requiredTile >= 0 && tile != requiredTile)) return false;
-            var point = new FlatSeaPoint(PlanetCoordinateSystem.NearestOffset(p.Longitude, PlanetCoordinateSystem.Tau) * (180 / Math.PI),
-                Math.Max(-90, Math.Min(90, p.Latitude * (180 / Math.PI))));
-            var kind = FlatGeographicSurface.WaterAt(world, point);
+            var kind = WaterAt(p);
+            // The funded core plan already priced its river/lake crossings. A bridge
+            // belongs to this corridor without overwriting the world's structure slot.
+            if (empireTiles != null && (kind == WaterKind.Land || kind == WaterKind.River || kind == WaterKind.Lake) &&
+                empireTiles.Contains(tile)) return true;
             if (kind != WaterKind.Land && kind != WaterKind.River) return false;
             if (world.Buildings[tile] == Structure.Bridge) return true;
             var curves = world.Facts?.RiverCurves;
@@ -459,6 +593,12 @@ namespace Orbis.Flat
             int start = rowTiles[row - 1], end = rowTiles[row];
             if (start >= 0) roadSymbols.ChangeRoadCoverage(start,add);
             if (end >= 0 && end != start) roadSymbols.ChangeRoadCoverage(end,add);
+            // An off-centre surveyed seat can have its entrance across the cell boundary.
+            // Once the gate span is rendered it also replaces the map stroke to the seat.
+            if (row == 1 && firstEmpireTile >= 0 && firstEmpireTile != start && firstEmpireTile != end)
+                roadSymbols.ChangeRoadCoverage(firstEmpireTile, add);
+            if (row == rowTiles.Length - 1 && lastEmpireTile >= 0 && lastEmpireTile != start && lastEmpireTile != end)
+                roadSymbols.ChangeRoadCoverage(lastEmpireTile, add);
         }
 
         public void Refresh(FlatScrollNavigator nav)
@@ -500,7 +640,7 @@ namespace Orbis.Flat
                     if ((groundMask[i] & Right) != 0 && TryVertex(nav, row.RightEdge, worldToLocal, lift, k + 2, ref positionsChanged) &&
                         (vertices[k + 2] - vertices[k + 1]).sqrMagnitude <= maxHalf * maxHalf) mask |= Right;
                 }
-                int join = dryJoin[i] ? mask & previousMask : 0;
+                int join = dryJoin[i] && (sharedSpansHidden == null || !sharedSpansHidden[i]) ? mask & previousMask : 0;
                 if ((join & Centre) != 0)
                 {
                     // The Markley atlas can wrap a valid neighbor to another sheet. A strip must end at that cut.

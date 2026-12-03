@@ -99,6 +99,7 @@ namespace EmpireCraft.Presentation
             try
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
+                var selectedScenario = app.TakeRoadScenario(world);
                 var pending = PendingCore; PendingCore = null;
                 EmpireWorld empire = null; Restored = false;
                 if (pending != null)
@@ -113,7 +114,7 @@ namespace EmpireCraft.Presentation
                     }
                     catch (Exception e) { Debug.LogWarning("[EmpireCraft] saved core not used, opening afresh: " + e.Message); }
                 }
-                if (empire == null) empire = EmpireRunner.Open(world, FMath.Seed(world.Seed));
+                if (empire == null) empire = EmpireRunner.Open(world, FMath.Seed(world.Seed), selectedScenario);
                 runner = new EmpireRunner(empire, world.Day);
                 int realms = 0; foreach (var realm in empire.Realms) if (realm.Alive) realms++;
                 Debug.Log("[EmpireCraft] core " + (Restored ? "restored" : "opened") + " on " + world.Width + "x" + world.Height + " world \"" + world.Seed + "\": " +

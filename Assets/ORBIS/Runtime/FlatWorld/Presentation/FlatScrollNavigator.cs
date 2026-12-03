@@ -35,6 +35,14 @@ namespace Orbis.Flat
         Vector4[] pickPositions;int[] pickVertexStamps,pickCellStamps;int pickGeneration;
         Ray pickRay;Vector4 pickRelief;float pickRadius,pickNearest;Vector2 pickHit;
         public PlanetTangentFrame LocalFrame=>projection.Frame;
+        internal PlanetVector GlobeViewerDirection
+        {
+            get
+            {
+                Vector3 p = Reflect(Quaternion.Inverse(Spin) * viewCamera.transform.position.normalized);
+                return new PlanetVector(p.x,p.y,p.z);
+            }
+        }
         public bool IsFlat=>atlasMode||morph>=1;
         public bool IsGlobe=>!atlasMode&&morph<=0;
         public bool IsTransitioning=>!atlasMode&&morph>0&&morph<1;
@@ -651,7 +659,7 @@ namespace Orbis.Flat
         // Use the triangle, displacement and clip-W interpolation that were bound to the terrain.
         // In particular, the height at a globe mesh vertex can differ from a height sampled directly
         // under a cartographic annotation between vertices.
-        internal bool TryProjectLocationToWorld(PlanetLocation location,out Vector3 position)
+        internal bool TryProjectLocationToWorld(PlanetLocation location,out Vector3 position,float globeFacing=.22f)
         {
             position=default;
             if(!viewCamera||world==null||projection==null)return false;
@@ -663,7 +671,7 @@ namespace Orbis.Flat
             }
             var direction=PlanetCoordinateSystem.SurfaceNormal(location);
             Vector3 radial=Spin*Reflect(V(direction));
-            if(morph==0f && Vector3.Dot(radial,(viewCamera.transform.position-radial).normalized)<.22f)return false;
+            if(morph==0f && Vector3.Dot(radial,(viewCamera.transform.position-radial).normalized)<globeFacing)return false;
             bool cached=townSurfaceRadius>0;
             if(!TryRenderedSurface(LocalPoint(direction),cached?townSurfaceRelief:ReliefParameters,false,
                 out position,out _,out _,cached))return false;

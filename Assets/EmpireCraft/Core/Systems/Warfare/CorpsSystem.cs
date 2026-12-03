@@ -139,7 +139,7 @@ public static partial class CorpsSystem
         GrantRatio.Clear();
         MemberGaps.Clear();
         SharedFactor.Clear();
-        RoadNetwork.ResetWorldState();
+        // The host owns road planning independently of the army. WorldSwitch resets both systems.
         PureMapMode.ResetWorldState();
         CorpsArmSystem.ResetWorldState();
         VirtualIndustrySystem.ResetWorldState();

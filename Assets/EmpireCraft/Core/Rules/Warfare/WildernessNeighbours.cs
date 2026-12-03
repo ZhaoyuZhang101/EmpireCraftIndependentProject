@@ -1,5 +1,5 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Warfare/WildernessNeighbours.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
-// see Port/manifest.json and Tools/PortTool.
+// Ported from the EmpireCraft mod: Scripts/GeneralSystems/Warfare/WildernessNeighbours.cs at eccc31be0ed5.
+// Host adaptations are tracked for three-way sync in Port/manifest.json.
 using Time = EmpireCraft.Core.FrameClock;
 using System.Collections.Generic;
 
@@ -21,8 +21,7 @@ public static class WildernessNeighbours
     private static readonly Dictionary<long, List<City>> Links = new();
     private static readonly HashSet<(long, long)> Seen = new();
     private static readonly List<City> None = new();
-    private static readonly List<Cell> Wild = new();
-    private static City[] _origin = new City[0];
+    private static readonly Dictionary<int, City> Origins = new();
     private static object _world;
     private static int _version = int.MinValue;
     private static float _builtAt = float.NegativeInfinity;
@@ -31,8 +30,7 @@ public static class WildernessNeighbours
     {
         Links.Clear();
         Seen.Clear();
-        Wild.Clear();
-        _origin = new City[0];
+        Origins.Clear();
         _world = null;
         _version = int.MinValue;
         _builtAt = float.NegativeInfinity;
@@ -48,7 +46,7 @@ public static class WildernessNeighbours
     private static void Ensure()
     {
         EmpireWorld world = EmpireWorld.Current;
-        if (world?.Zones?.All == null) return;
+        if (world == null) return;
         float age = Time.unscaledTime - _builtAt;
         bool fresh = ReferenceEquals(_world, world) && age >= 0f &&
                      age < (_version == WildernessSystem.Version ? RefreshSeconds : ChangedSeconds);
@@ -56,43 +54,38 @@ public static class WildernessNeighbours
         _world = world;
         _version = WildernessSystem.Version;
         _builtAt = Time.unscaledTime;
-        Rebuild(world.Zones.All);
+        Rebuild(world);
     }
 
-    private static void Rebuild(List<Cell> zones)
+    private static void Rebuild(EmpireWorld world)
     {
         Links.Clear();
         Seen.Clear();
-        Wild.Clear();
-        int size = zones.Count;
-        foreach (Cell zone in zones)
-            if (zone != null && zone.Index >= size) size = zone.Index + 1;
-        if (_origin.Length != size) _origin = new City[size];
-        else global::System.Array.Clear(_origin, 0, size);
-        foreach (Cell zone in zones)
-        {
-            if (zone == null || zone.Index < 0 || zone.City != null || !WildernessSystem.IsWild(zone) || WildernessSystem.IsNeutral(zone))
-                continue;
-            City origin = WildernessSystem.OriginOf(zone);
-            if (origin?.Record == null || origin.IsGone()) continue;
-            _origin[zone.Index] = origin;
-            Wild.Add(zone);
-        }
-        foreach (Cell zone in Wild)
-        {
-            City own = _origin[zone.Index];
-            foreach (Cell next in zone.NeighboursAll ?? global::System.Array.Empty<Cell>())
+        Origins.Clear();
+        // The wilderness system already indexes its members. Visiting every planet cell
+        // here would allocate a Cell for each one just to discover an empty region list.
+        foreach (WildRegion region in WildernessSystem.Regions)
+            foreach (int id in region.Zones)
             {
-                if (next == null || next.Index < 0 || next.Index >= size) continue;
-                City other = next.City ?? _origin[next.Index];
-                if (other?.Record == null || other == own || other.IsGone()) continue;
+                Cell zone = world.CellAt(id);
+                if (zone == null || zone.City != null || !WildernessSystem.IsWild(zone) || WildernessSystem.IsNeutral(zone)) continue;
+                City origin = WildernessSystem.OriginOf(zone);
+                if (origin != null && !origin.IsGone()) Origins[id] = origin;
+            }
+        foreach (var entry in Origins)
+        {
+            City own = entry.Value;
+            foreach (Cell next in world.CellAt(entry.Key).NeighboursAll)
+            {
+                City other = next.City;
+                if (other == null) Origins.TryGetValue(next.Index, out other);
+                if (other == null || other == own || other.IsGone()) continue;
                 long a = own.Key, b = other.Key;
                 if (!Seen.Add(a < b ? (a, b) : (b, a))) continue;
                 Add(a, other);
                 Add(b, own);
             }
         }
-        Wild.Clear();
     }
 
     private static void Add(long id, City city)

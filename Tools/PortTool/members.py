@@ -43,6 +43,11 @@ def generated_header(text, path):
     first, _, rest = text.partition("\n")
     if first.startswith("// Ported from the EmpireCraft mod: "):
         first = "// Generated from the EmpireCraft mod: %s. Do not edit by hand: Tools/PortTool/members.py rewrites it;" % path
+    if path == "Scripts/GeneralSystems/Warfare/CorpsSystem.cs":
+        # WorldSwitch independently resets the live road and army systems. The
+        # first monthly corps update must not clear routes found during pause.
+        rest = rest.replace("        RoadNetwork.ResetWorldState();",
+                            "        // The host owns road planning independently of the army. WorldSwitch resets both systems.")
     return first + "\n" + rest
 
 

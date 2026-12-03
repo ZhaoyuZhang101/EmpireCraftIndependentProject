@@ -120,6 +120,11 @@ namespace Orbis.Flat
         internal bool HasRailway(Link link) => link != null && modernLinks.TryGetValue(link, out var m) && m.Rail != null;
         internal bool HasHighway(Link link) => link != null && modernLinks.TryGetValue(link, out var m) && m.Highway != null;
 
+#if UNITY_EDITOR
+        internal ModernLink InspectModernLink(Link link) =>
+            link != null && modernLinks.TryGetValue(link, out var infrastructure) ? infrastructure : null;
+#endif
+
         /// <summary>Location of the centre of the first running intercity train (for camera framing & inspection).</summary>
         internal bool TryGetTrainLocation(out PlanetLocation location)
         {
@@ -145,14 +150,17 @@ namespace Orbis.Flat
             if (link.B.Village && a > b) b = a;
             // Any intercity/suburban road serving a modern metropolis is paved as asphalt (never left as ancient dirt).
             bool anyModern = a >= TownModernStage.Metropolis || b >= TownModernStage.Metropolis;
-            var baseStyle = anyModern ? TownMapRoad.SurfaceStyle.CityAsphalt : TownMapRoad.SurfaceStyle.Historic;
+            bool asphalt = link.Plan == null ? anyModern : link.EmpireRoad.grade >= 5;
+            var baseStyle = asphalt ? TownMapRoad.SurfaceStyle.CityAsphalt : TownMapRoad.SurfaceStyle.Historic;
             if (link.Road.Style != baseStyle) link.Road.SetSurfaceStyle(baseStyle);
 
-            if (link.Construction != null && !link.Construction.Completed) return;
+            if (!link.Open) { RemoveModern(link); return; }
             // Railways only connect two distinct cities; cities connect to surrounding villages/towns via expressways only.
             bool betweenCities = !link.A.Village && !link.B.Village;
-            bool wantRail = betweenCities && a >= TownModernStage.Industrial && b >= TownModernStage.Industrial;
-            bool wantHighway = a >= TownModernStage.Metropolis && b >= TownModernStage.Metropolis;
+            bool wantRail = betweenCities && a >= TownModernStage.Industrial && b >= TownModernStage.Industrial &&
+                (link.Plan == null || link.EmpireRoad.grade >= 4);
+            bool wantHighway = a >= TownModernStage.Metropolis && b >= TownModernStage.Metropolis &&
+                (link.Plan == null || link.EmpireRoad.grade >= 5);
             bool wantConurbation = betweenCities && wantHighway && link.Road.TotalLength <= angle * 26.0;
             if (!wantRail && !wantHighway)
             {

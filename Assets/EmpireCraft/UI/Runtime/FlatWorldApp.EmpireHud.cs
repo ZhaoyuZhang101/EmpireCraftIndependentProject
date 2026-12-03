@@ -47,6 +47,7 @@ namespace Orbis.Flat
         HudFloatingPanel hudEraPanel, hudModesPanel, hudViewsPanel, hudRailPanel, hudPopPanel,
             hudInfoPanel, hudLegendPanel, hudFeedPanel, hudBrushPanel, hudMinimapPanel;
         Label hudHeightLabel;
+        Label hudRoadBrushTitle;
         List<HudMode> hudModeList;
         int hudMode, hudCategory = -1, hudTheme, hudFontSize = HudTypography.DefaultFontSize;
         string hudFontId = HudTypography.DefaultFontId;
@@ -150,7 +151,7 @@ namespace Orbis.Flat
             if (e.button == 1 && toolField != null && toolField.index != 0 && toolField.value != SeaRouteToolName)
             {
                 CancelActiveHudTool();
-                e.StopPropagation();
+                e.StopImmediatePropagation();
             }
         }
 
@@ -345,6 +346,7 @@ namespace Orbis.Flat
 
         void HudKeys(KeyDownEvent e)
         {
+            if (e.keyCode == KeyCode.Escape && EmpireRoadToolActive) { CancelActiveHudTool(); e.StopImmediatePropagation(); return; }
             if (e.keyCode == KeyCode.Escape && townDemo && townDemo.HasSelection) { townDemo.ClearSelection(); e.StopPropagation(); return; }
             if (e.keyCode != KeyCode.Escape) return;
             if (hudWindow != null && !hudWindow.IsCollapsed) CloseHudWindow();
@@ -484,7 +486,7 @@ namespace Orbis.Flat
                 HudLayer("河口悬沙", "deposit_clear", MapLayer.Sediment), HudLayer("含水层", "nat_lake", MapLayer.GlebaHydroGeo),
                 HudAction("寻汇流", "nat_strait", () => FocusRiver(true), "依次定位两条以上河道相汇之处。", stayOpen: true),
                 HudAction("寻河口", "nat_find_mouth", () => FocusRiver(false), "依次定位河流入海之处。", stayOpen: true)));
-            see.Categories.Add(HudCat("人文", "iconNationLayer", "政区、宗主附庸与农耕承载",
+            var humanLayers = HudCat("人文", "iconNationLayer", "政区、宗主附庸与农耕承载",
                 new HudTool
                 {
                     Name = "文明版图", Icon = "iconNationLayer",
@@ -520,7 +522,9 @@ namespace Orbis.Flat
                     Run = OpenTerritoryFonts,
                     IsOn = () => hudWindowKey == "fonts"
                 },
-                HudLayer("作物承载", "civ_farm", MapLayer.GlebaCrops)));
+                HudLayer("作物承载", "civ_farm", MapLayer.GlebaCrops));
+            if (CoreEnabled) humanLayers.Tools.Insert(3, HudEmpireRoadMap());
+            see.Categories.Add(humanLayers);
 
             // 塑造: 1-click direct rail + bottom-center real-time terrain sculpting bar.
             var shape = new HudMode { Name = "塑造", Icon = "nat_raise", RailTitle = "地形", Brush = true, DirectRail = true };
@@ -575,6 +579,13 @@ namespace Orbis.Flat
                 HudEdit("道路", "road_paint", 5, "点击本国地块修筑道路降低通行成本，耗粮 15"),
                 HudEdit("桥梁", "civ_bridge", 6, "点击本国河流或浅湖（≤100m）架桥，耗粮 40"),
                 HudEdit("海上航线", "ship_1", 8, "依次点击出发海面与目的海面测算航线；右键重选起点", autoFocusSurface: false)));
+            if (CoreEnabled)
+            {
+                var tools = build.Categories[0].Tools;
+                tools.Add(HudEdit(RoadPaintName, "road_paint", RoadPaintTool, "按住左键拖动铺路。无主地铺土路，城内按科技与风格定级。河湖需官道，山地与城墙无法铺设，养护费由所在国按年承担。", autoFocusSurface: false));
+                tools.Add(HudEdit(RoadEraseName, "road_erase", RoadEraseTool, "按住左键拖动擦除绘制的道路，保留城际干道。", autoFocusSurface: false));
+                tools.Add(HudEdit(RoadConnectName, "road_connect", RoadConnectTool, "在一分钟内依次点击两座城的领地修通干道，再点同一座城取消。", autoFocusSurface: false));
+            }
 
             return new List<HudMode> { see, shape, civ, build };
         }
@@ -902,6 +913,9 @@ namespace Orbis.Flat
             hudBrushModeCycleBtn.tooltip = "点击切换笔刷模式（定高 / 隆起 / 下切 / 平滑），也可在左侧地形栏直接点选";
             hudTerrainBrushGroup.Add(hudBrushModeCycleBtn);
 
+            hudRoadBrushTitle = Hud.Text("", "ec-ch-title");
+            hudRoadBrushTitle.AddToClassList("ec-hidden");
+            hudTerrainBrushGroup.Add(hudRoadBrushTitle);
             hudTerrainBrushGroup.Add(Hud.Text("范围", "ec-brush-lab"));
             string[] names = { "1 格", "1 区", "3×3", "9×9" };
             for (int i = 0; i < names.Length; i++)
@@ -928,7 +942,7 @@ namespace Orbis.Flat
             hudTerrainBrushGroup.Add(hudBrushSculptHint);
 
             hudTerrainBrushDoneBtn = Hud.Button("ec-chip", null, "完成", CancelActiveHudTool);
-            hudTerrainBrushDoneBtn.tooltip = "退出地形笔刷 (右键 / Esc)";
+            hudTerrainBrushDoneBtn.tooltip = "退出笔刷 (右键 / Esc)";
             hudTerrainBrushGroup.Add(hudTerrainBrushDoneBtn);
             hudBrushBody.Add(hudTerrainBrushGroup);
 
@@ -947,16 +961,19 @@ namespace Orbis.Flat
 
         void UpdateHudBrushBar()
         {
+            ExpireRoadCityPick();
             int activeTool = toolField != null ? toolField.index : 0;
-            bool showTerrainBrush = hudModeList[hudMode].Brush || activeTool == 3;
-            bool showCorePower = !showTerrainBrush && corePower != CorePower.None;
-            bool showToolBanner = !showTerrainBrush && (activeTool != 0 || showCorePower);
-            hudBrushPanel?.SetLogicalVisible(showTerrainBrush || showToolBanner);
-            if (!showTerrainBrush && !showToolBanner) return;
+            bool roadBrush = IsEmpireRoadBrush(activeTool);
+            bool showBrush = roadBrush || activeTool == 3 || hudModeList[hudMode].Brush && !EmpireRoadToolActive;
+            bool showCorePower = !showBrush && corePower != CorePower.None;
+            bool showToolBanner = !showBrush && (activeTool != 0 || showCorePower);
+            hudBrushPanel?.SetLogicalVisible(showBrush || showToolBanner);
+            if (!showBrush && !showToolBanner) return;
 
-            hudTerrainBrushGroup.EnableInClassList("ec-hidden", !showTerrainBrush);
+            hudTerrainBrushGroup.EnableInClassList("ec-hidden", !showBrush);
             hudActiveToolGroup.EnableInClassList("ec-hidden", !showToolBanner);
-            if (showTerrainBrush)
+            hudActiveToolHint.EnableInClassList("ec-road-feedback", activeTool == RoadConnectTool);
+            if (showBrush)
             {
                 string shortMode = activeBrushMode switch
                 {
@@ -967,16 +984,22 @@ namespace Orbis.Flat
                 };
                 if (hudBrushModeCycleBtn != null)
                 {
+                    hudBrushModeCycleBtn.EnableInClassList("ec-hidden", roadBrush);
                     Hud.SetText(hudBrushModeCycleBtn, shortMode);
                     Hud.State(hudBrushModeCycleBtn, false, activeTool == 3);
                 }
+                hudRoadBrushTitle.EnableInClassList("ec-hidden", !roadBrush);
+                if (roadBrush) hudRoadBrushTitle.text = toolField.value;
                 foreach (var (el, brush) in hudBrushChips) Hud.State(el, false, brushField.index == brush);
-                bool isSetHeight = activeBrushMode == FlatBrushMode.SetHeight;
+                bool isSetHeight = !roadBrush && activeBrushMode == FlatBrushMode.SetHeight;
                 hudTerrainHeightGroup?.EnableInClassList("ec-hidden", !isSetHeight);
                 hudBrushSculptHint?.EnableInClassList("ec-hidden", isSetHeight);
+                hudBrushSculptHint.text = roadBrush && roadPowerFeedback != null ? roadPowerFeedback : "按住左键连续涂抹 · Alt+拖拽平移";
+                hudBrushSculptHint.EnableInClassList("ec-road-feedback", roadBrush);
                 if (isSetHeight && hudHeightLabel != null) hudHeightLabel.text = heightField.value;
-                hudTerrainBrushDoneBtn?.EnableInClassList("ec-hidden", activeTool != 3);
-                hudBrushPanel?.SetPillContent("nat_level", FlatLocalTerrainBrush.ModeName(activeBrushMode));
+                hudTerrainBrushDoneBtn?.EnableInClassList("ec-hidden", activeTool != 3 && !roadBrush);
+                if (roadBrush) hudBrushPanel?.SetPillContent(activeTool == RoadPaintTool ? "road_paint" : "road_erase", toolField.value);
+                else hudBrushPanel?.SetPillContent("nat_level", FlatLocalTerrainBrush.ModeName(activeBrushMode));
             }
             else if (showCorePower)
             {
@@ -995,7 +1018,7 @@ namespace Orbis.Flat
             else if (hudToolPrompts.TryGetValue(activeTool, out var info))
             {
                 hudActiveToolName.text = info.name;
-                hudActiveToolHint.text = info.hint;
+                hudActiveToolHint.text = activeTool == RoadConnectTool ? roadPowerFeedback ?? info.hint : info.hint;
                 hudBrushPanel?.SetPillContent("civ_build", info.name);
             }
         }
