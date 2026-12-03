@@ -12,9 +12,6 @@ namespace Orbis.Flat
     // consolidated cleanly inside OpenHudWorld (世界设置).
     public sealed partial class FlatWorldApp
     {
-        const string ParchmentMapTitle = "羊皮纸地图";
-        const string ParchmentToggleName = "parchmentMapToggle";
-        MapLayer layerBeforeParchment = MapLayer.Natural;
         string hudWindowKey;
         double[] hudNationPeople = new double[WorldData.MaxNations];
         int[] hudNationZones = new int[WorldData.MaxNations];
@@ -261,18 +258,6 @@ namespace Orbis.Flat
             art.Add(artRow);
             art.Add(Hud.Text("版图图层上国色只轻调，墨线与纸纹照常。", "ec-text"));
             page.Add(art);
-
-            var parchment = Hud.Card(ParchmentMapTitle, "civ_atlas", "远看各国疆域，拉近查看地表");
-            var parchmentToggle = new Toggle("启用")
-            {
-                name = ParchmentToggleName,
-                value = layerField.index == (int)MapLayer.Ck3Atlas,
-                tooltip = "关闭后回到之前查看的图层。"
-            };
-            parchmentToggle.AddToClassList("ec-field");
-            parchmentToggle.RegisterValueChangedCallback(e => ChooseLayer(e.newValue ? MapLayer.Ck3Atlas : layerBeforeParchment));
-            parchment.Add(parchmentToggle);
-            page.Add(parchment);
 
             var layout = Hud.Card("悬浮面板布局", "civ_atlas", "所有选单与略缩按钮均可折叠和拖动");
             layout.Add(Hud.Text("按住任意选单标题栏或握把可自由拖动，点击右上角「−」折叠为可拖动的略缩按钮；单击略缩按钮即在当前位置展开。", "ec-text"));

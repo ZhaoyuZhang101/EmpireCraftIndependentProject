@@ -149,8 +149,7 @@ namespace Orbis.Flat
             layerField.RegisterValueChangedCallback(e=>{
                 var layer=(MapLayer)layerField.index;
                 if (layer != MapLayer.Ck3Atlas) layerBeforeParchment = layer;
-                if (hudWindowKey == "world")
-                    hudWindow.Root.Q<Toggle>(ParchmentToggleName)?.SetValueWithoutNotify(layer == MapLayer.Ck3Atlas);
+                RefreshHudToolStates();
                 climateYearField.EnableInClassList("is-hidden",layer!=MapLayer.Temperature&&layer!=MapLayer.Rain);
                 if(map){map.SetLayer(layer);SyncMapGrade();UpdateNaturalGeographyLabels();UpdateHUD();}
             });

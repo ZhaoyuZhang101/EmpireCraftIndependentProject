@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using EmpireCraft.UI;
@@ -32,57 +31,55 @@ public static class ParchmentMapPlayProbe
         var parchmentReturn = type.GetField("layerBeforeParchment", Private);
         var previousPoliticalReturn = politicalReturn.GetValue(app);
         var previousParchmentReturn = parchmentReturn.GetValue(app);
-        var window = (IHudWindow)type.GetField("hudWindow", Private).GetValue(app);
-        var windowKey = (string)type.GetField("hudWindowKey", Private).GetValue(app);
-        int page = window is ScrollWindow ? (int)typeof(ScrollWindow).GetField("current", Private).GetValue(window) : 0;
+        int mode = (int)type.GetField("hudMode", Private).GetValue(app);
+        var category = type.GetField("hudCategory", Private);
+        int previousCategory = (int)category.GetValue(app);
         try
         {
-            if (windowKey == "world") window.Show(0);
-            else type.GetMethod("OpenHudWorld", Private).Invoke(app, new object[] { 0 });
-            var toggle = root.Q<Toggle>("parchmentMapToggle");
-            Require(toggle != null, "Missing parchment map control in Settings / Interface and layout");
-            var card = toggle.parent;
-            int slot = card.parent.IndexOf(card);
-            Require(card.Q<Label>(className: "ec-ch-title").text == Title && slot > 0 &&
-                card.parent[slot-1].Q<Label>(className: "ec-ch-title").text == "画面风格 · 工笔设色",
-                "Parchment map should sit immediately below Gongbi");
-            var modes = (List<HudMode>)type.GetField("hudModeList", Private).GetValue(app);
-            Require(!modes.SelectMany(m => m.Categories).SelectMany(c => c.Tools).Any(t => t.Name == Title),
-                "The observation toolbar still contains a duplicate parchment map control");
+            if (mode != 0) type.GetMethod("SelectHudMode", Private).Invoke(app, new object[] { 0 });
+            var rail = root.Q("ecRailList");
+            var labels = rail.Children().Select(b => b.Q<Label>(className: "ec-label").text);
+            Require(labels.SequenceEqual(new[] { "自然", "气候", "水文", "人文", Title }),
+                "Parchment should be the fifth top-level map button, below Human Geography");
             Require(layers.choices[(int)MapLayer.Ck3Atlas] == Title, "Wrong display name in the layer selector");
+            var shortcut = rail[4];
 
             detail.Invoke(map, new object[] { false });
             Select(MapLayer.Natural);
             var terrain = map.DisplayTexture;
-            Switch(true, MapLayer.Ck3Atlas);
+            if ((int)category.GetValue(app) != 3) Click(rail[3]);
+            Require((int)category.GetValue(app) == 3, "The Human Geography group did not open");
+            Switch(MapLayer.Ck3Atlas);
+            Require((int)category.GetValue(app) == -1, "The standalone map left a category popout open");
             Require(grade && !grade.enabled && terrain == map.DisplayTexture, "Expected one map style over the physical terrain");
             CheckFlags(1, 1);
             detail.Invoke(map, new object[] { true });
             CheckFlags(0, 0);
             detail.Invoke(map, new object[] { false });
             CheckFlags(1, 1);
-            Switch(false, MapLayer.Natural);
+            Switch(MapLayer.Natural);
             Require(grade.enabled && preferences.Equals((GongbiGrade.Enabled, GongbiGrade.Level, GongbiGrade.Ink)),
                 "Closing the parchment map changed Gongbi preferences");
             Select(MapLayer.Nations);
-            Switch(true, MapLayer.Ck3Atlas);
-            Switch(false, MapLayer.Nations);
+            Switch(MapLayer.Ck3Atlas);
+            Switch(MapLayer.Nations);
             CheckFlags(0, 1);
             Select(MapLayer.Ck3Atlas);
-            Require(toggle.value, "The settings control did not follow the layer selector");
+            Require(shortcut.ClassListContains("ec-sel"), "The shortcut did not follow the layer selector");
             Select(MapLayer.Temperature);
-            Require(!toggle.value, "The settings control remained on after selecting the climate map");
-            Switch(true, MapLayer.Ck3Atlas);
-            Switch(false, MapLayer.Temperature);
+            Require(!shortcut.ClassListContains("ec-sel"), "The shortcut remained selected on the climate map");
+            Switch(MapLayer.Ck3Atlas);
+            Switch(MapLayer.Temperature);
             CheckFlags(0, 0);
-            return "PASS parchment settings placement, name, two-way toggle, previous layers, Gongbi preferences and city detail";
+            return "PASS fifth rail button, single clicks, popout dismissal, selection highlight, previous layers, Gongbi preferences and city detail";
 
-            void Switch(bool on, MapLayer expected)
+            void Switch(MapLayer expected)
             {
-                toggle.value = on;
+                Click(shortcut);
                 map.CompleteLayerWarmup();
-                Require(layers.index == (int)expected && map.VisibleLayer == expected && toggle.value == on,
-                    "Unexpected layer after toggling the parchment map: " + map.VisibleLayer);
+                Require(layers.index == (int)expected && map.VisibleLayer == expected &&
+                    shortcut.ClassListContains("ec-sel") == (expected == MapLayer.Ck3Atlas),
+                    "Unexpected map or shortcut state after a single click: " + map.VisibleLayer);
             }
             void Select(MapLayer value)
             {
@@ -105,10 +102,20 @@ public static class ParchmentMapPlayProbe
             parchmentReturn.SetValue(app, previousParchmentReturn);
             map.CompleteLayerWarmup();
             nav.SyncMaterials();
-            if (window == null) type.GetMethod("CloseHudWindow", Private).Invoke(app, null);
-            else if (windowKey == "world") window.Show(page);
-            else type.GetMethod("OpenHudWindow", Private).Invoke(app, new object[] { windowKey, window, page });
+            if (mode != 0) type.GetMethod("SelectHudMode", Private).Invoke(app, new object[] { mode });
+            type.GetMethod("ShowHudCategory", Private).Invoke(app, new object[] { previousCategory });
         }
+    }
+
+    static void Click(VisualElement button)
+    {
+        var point = button.worldBound.center;
+        using var down = PointerDownEvent.GetPooled(new Event { type = EventType.MouseDown, mousePosition = point, button = 0 });
+        down.target = button;
+        button.SendEvent(down);
+        using var up = PointerUpEvent.GetPooled(new Event { type = EventType.MouseUp, mousePosition = point, button = 0 });
+        up.target = button;
+        button.SendEvent(up);
     }
 
     static void Require(bool condition, string message)

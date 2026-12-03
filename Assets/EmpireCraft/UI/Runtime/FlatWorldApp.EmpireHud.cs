@@ -8,7 +8,7 @@ namespace Orbis.Flat
 {
     // EmpireCraft civilization HUD over the ORBIS flat-world app:
     //   - Clean 12px perimeter layout keeping the center viewport unobstructed;
-    //   - 观察 mode uses 4 live layer categories with auto-closing popout;
+    //   - 观察 mode combines layer categories with one-click map shortcuts;
     //   - 塑造 / 文明 / 营建 expose 1-click direct rail actions without secondary popups or dead buttons;
     //   - Contextual tile card (auto-hidden until a tile is selected) & bottom-center active-tool bar;
     //   - Every panel and ScrollWindow remains collapsible into a draggable pill and freely draggable.
@@ -48,6 +48,8 @@ namespace Orbis.Flat
             hudInfoPanel, hudLegendPanel, hudFeedPanel, hudBrushPanel, hudMinimapPanel;
         Label hudHeightLabel;
         Label hudRoadBrushTitle;
+        const string ParchmentMapTitle = "羊皮纸地图";
+        MapLayer layerBeforeParchment = MapLayer.Natural;
         List<HudMode> hudModeList;
         int hudMode, hudCategory = -1, hudTheme, hudFontSize = HudTypography.DefaultFontSize;
         string hudFontId = HudTypography.DefaultFontId;
@@ -458,7 +460,7 @@ namespace Orbis.Flat
         {
             hudToolPrompts.Clear();
 
-            // 观察: 4 live layer categories with auto-closing popout.
+            // 观察: layer groups open a popout; standalone maps switch directly.
             var see = new HudMode { Name = "观察", Icon = "civ_observe", RailTitle = "图层", Legend = true, DirectRail = false };
             see.Categories.Add(HudCat("自然", "nat_terrain", "地貌与生态图层",
                 HudLayer("自然地表", "nat_terrain", MapLayer.Natural), HudLayer("自然地理", "civ_atlas", MapLayer.NaturalGeography),
@@ -525,6 +527,13 @@ namespace Orbis.Flat
                 HudLayer("作物承载", "civ_farm", MapLayer.GlebaCrops));
             if (CoreEnabled) humanLayers.Tools.Insert(3, HudEmpireRoadMap());
             see.Categories.Add(humanLayers);
+            see.RailShortcuts.Add(new HudTool
+            {
+                Name = ParchmentMapTitle, Icon = "civ_atlas",
+                Hint = "查看纸图上的山川与疆域，再点一次返回之前的图层。",
+                Run = () => ChooseLayer(layerField.index == (int)MapLayer.Ck3Atlas ? layerBeforeParchment : MapLayer.Ck3Atlas),
+                IsOn = () => layerField.index == (int)MapLayer.Ck3Atlas
+            });
 
             // 塑造: 1-click direct rail + bottom-center real-time terrain sculpting bar.
             var shape = new HudMode { Name = "塑造", Icon = "nat_raise", RailTitle = "地形", Brush = true, DirectRail = true };
@@ -611,6 +620,15 @@ namespace Orbis.Flat
         }
 
         // ---------- modes, direct rail & layer popout ----------
+        void AddHudRailTool(HudTool tool)
+        {
+            var button = Hud.Button("ec-cat", tool.Icon, tool.Name, () => RunHudTool(tool));
+            button.tooltip = string.IsNullOrEmpty(tool.Hint) ? tool.Name : tool.Name + "：" + tool.Hint;
+            if (tool.Opener) button.AddToClassList("ec-opener");
+            hudDirectRailTools.Add((button, tool));
+            hudRailList.Add(button);
+        }
+
         void SelectHudMode(int mode)
         {
             if (mode != hudMode && toolField.index != 0) toolField.index = 0;
@@ -627,17 +645,7 @@ namespace Orbis.Flat
             if (currentMode.DirectRail)
             {
                 foreach (var cat in currentMode.Categories)
-                {
-                    foreach (var tool in cat.Tools)
-                    {
-                        var t = tool;
-                        var b = Hud.Button("ec-cat", t.Icon, t.Name, () => RunHudTool(t));
-                        b.tooltip = string.IsNullOrEmpty(t.Hint) ? t.Name : t.Name + "：" + t.Hint;
-                        if (t.Opener) b.AddToClassList("ec-opener");
-                        hudDirectRailTools.Add((b, t));
-                        hudRailList.Add(b);
-                    }
-                }
+                    foreach (var tool in cat.Tools) AddHudRailTool(tool);
             }
             else
             {
@@ -652,6 +660,7 @@ namespace Orbis.Flat
                 }
             }
 
+            foreach (var tool in currentMode.RailShortcuts) AddHudRailTool(tool);
             hudRail.EnableInClassList("ec-rail-dense", currentMode.DirectRail && hudDirectRailTools.Count > 5);
             hudModesPanel?.SetPillContent(currentMode.Icon, currentMode.Name);
             hudRailPanel?.SetPillContent(currentMode.Icon, currentMode.Name + "栏");
