@@ -1025,15 +1025,29 @@ namespace Orbis.Flat
 
         // ---------- periodic refresh (4 Hz, UI scheduler) ----------
         // 工笔设色 grade stays the last image effect on the world camera, after the atmosphere and clouds the globe adds.
+        GongbiGrade worldGrade;
+
+        void SyncMapGrade()
+        {
+            if (!worldGrade) return;
+            GongbiGrade.PoliticalView = map && map.ShowsPoliticalTerrain;
+            // The atlas already draws paper on the terrain. Its camera needs no second paper pass.
+            bool useGrade = !(map && map.ShowsCk3Atlas);
+            if (worldGrade.enabled != useGrade) worldGrade.enabled = useGrade;
+        }
+
         void EnsureGongbiGrade()
         {
             if (!viewCamera) return;
-            GongbiGrade.PoliticalView = map && map.ShowsPoliticalTerrain;
             var all = viewCamera.GetComponents<MonoBehaviour>();
             var grade = viewCamera.GetComponent<GongbiGrade>();
-            if (grade && all[all.Length - 1] == grade) return;
-            if (grade) DestroyImmediate(grade);
-            viewCamera.gameObject.AddComponent<GongbiGrade>();
+            if (!grade || all[all.Length - 1] != grade)
+            {
+                if (grade) DestroyImmediate(grade);
+                grade = viewCamera.gameObject.AddComponent<GongbiGrade>();
+            }
+            worldGrade = grade;
+            SyncMapGrade();
         }
 
         void TickEmpireHud()

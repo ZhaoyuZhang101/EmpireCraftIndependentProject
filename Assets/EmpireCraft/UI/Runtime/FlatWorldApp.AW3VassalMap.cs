@@ -16,7 +16,8 @@ namespace Orbis.Flat
     //      ORBIS's 3D Globe, Strategic Atlas, and zoomed Local Surface without touching ORBIS shaders.
     public sealed partial class FlatWorldApp
     {
-        AW3PoliticalMapMode aw3PoliticalMode = AW3PoliticalMapMode.Standard;
+        AW3PoliticalMapMode selectedPoliticalMode = AW3PoliticalMapMode.Standard;
+        AW3PoliticalMapMode aw3PoliticalMode => map && map.Layer == MapLayer.Ck3Atlas ? AW3PoliticalMapMode.Standard : selectedPoliticalMode;
         long aw3VassalFocusKey = -1L;
         const string Aw3LabelsPreference = "EmpireCraft.Map.TerritoryNames";
         bool aw3MapLabelsEnabled;
@@ -101,7 +102,7 @@ namespace Orbis.Flat
 
         public void SetAW3PoliticalMode(AW3PoliticalMapMode mode, long focusRealmKey = -1L)
         {
-            aw3PoliticalMode = mode;
+            selectedPoliticalMode = mode;
             aw3VassalFocusKey = mode == AW3PoliticalMapMode.VassalHierarchical ? focusRealmKey : -1L;
             if (layerField != null && layerField.index != (int)MapLayer.Nations)
                 ChooseLayer(MapLayer.Nations);
@@ -125,8 +126,9 @@ namespace Orbis.Flat
         {
             if (aw3LabelLayer == null) return;
             var layer = (MapLayer)layerField.index;
-            if (layer != MapLayer.Nations) aw3ReturnLayer = layer;
-            bool visible = layer == MapLayer.Nations && (!map || !map.InSettlementDetail);
+            bool political = FlatPalette.IsPolitical(layer);
+            if (!political) aw3ReturnLayer = layer;
+            bool visible = political && (!map || !map.InSettlementDetail);
             if (visible && aw3MapLabelsEnabled) aw3Projection.Resume();
             else aw3Projection.Pause();
             // Resolve pooled labels immediately, including while terrain textures are changing.
@@ -382,7 +384,7 @@ namespace Orbis.Flat
             if (aw3LabelLayer == null) return;
             var w = CoreHere();
             bool visible = w != null && !Busy && !screenshotMode && aw3MapLabelsEnabled &&
-                           layerField.index == (int)MapLayer.Nations &&
+                           FlatPalette.IsPolitical((MapLayer)layerField.index) &&
                            navigation != null && viewCamera != null && map != null &&
                            map.ShowsPoliticalTerrain;
 

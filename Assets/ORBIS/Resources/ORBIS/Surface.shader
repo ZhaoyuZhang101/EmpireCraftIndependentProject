@@ -2,6 +2,7 @@ Shader "ORBIS/Surface"
 {
  Properties
  {
+  [HideInInspector] _Ck3Atlas("CK3 cartographic terrain",Float)=0
   [HideInInspector] _TownLightAtlas("Inhabited settlement lights",2D)="black"{}
   [HideInInspector] _TownLightCatalog("Settlement catalogue ready",Float)=0
   [HideInInspector] _VegetationSeasonTex("Climate vegetation seasons",2D)="white"{}
@@ -259,7 +260,8 @@ Shader "ORBIS/Surface"
      float2 f=frac(uv*_MapSize.xy),tileUV=(floor(uv*_MapSize.xy)+.5)*_MapSize.zw;
      if(_FlatPolitical>.5)
      {
-      col=FlatTerritoryTint(col,FlatTerritoryAt(_FlatOwners,_FlatCities,uv*_MapSize.xy),water,illumination,uv*_MapSize.xy);
+      col=FlatPoliticalSurface(col,FlatTerritoryAt(_FlatOwners,_FlatCities,uv*_MapSize.xy),water,illumination,
+          uv*_MapSize.xy,pixelsPerTile,landBed,terrainGradient,field.b,field.g,riverOverviewInk);
      }
      float settlement=1-step(.5,abs(floor(info.b+.5)-1));
      if(night*_Night*_FlatNightLights>.0001)

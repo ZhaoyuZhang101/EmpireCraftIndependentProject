@@ -57,7 +57,8 @@ namespace Orbis.Editor
         static FlatMapRenderJobs.Pixel Serial(WorldData w,int i,MapLayer layer)
         {
             var f=w.Facts;var terrain=FlatPalette.Terrain(w,i);
-            bool naturalBase = layer == MapLayer.Natural || layer == MapLayer.NaturalGeography;
+            // These views retain the terrain texture, including the water mask in its alpha channel.
+            bool naturalBase = layer == MapLayer.Natural || layer == MapLayer.NaturalGeography || layer == MapLayer.Ck3Atlas;
             // Settlements have a dedicated city renderer. Terrain still carries farm, bridge and road symbols.
             var groundSymbol = w.Buildings[i] == Structure.Settlement ? Structure.None : w.Buildings[i];
             return new FlatMapRenderJobs.Pixel{Terrain=terrain,Display=naturalBase?terrain:FlatPalette.Display(w,i,layer),

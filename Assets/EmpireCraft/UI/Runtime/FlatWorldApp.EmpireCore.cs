@@ -79,7 +79,7 @@ namespace Orbis.Flat
         // ---------- political map (debounced during fast simulation) ----------
         void SyncCoreTerritory()
         {
-            if (!map || map.Material == null || (map.Layer != MapLayer.Nations && map.VisibleLayer != MapLayer.Nations)) return;
+            if (!map || map.Material == null || (!FlatPalette.IsPolitical(map.Layer) && !FlatPalette.IsPolitical(map.VisibleLayer))) return;
             var w = CoreHere();
             if (w == null) return;
             int size = w.Width * w.Height;

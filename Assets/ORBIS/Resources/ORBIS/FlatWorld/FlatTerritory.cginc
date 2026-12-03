@@ -160,4 +160,56 @@ float3 FlatTerritoryTint(float3 ground,FlatTerritory t,float water,float3 light,
     float border=saturate(1.35-abs(t.edge))*(1-water*.85);
     return lerp(ground,FlatColor(float3(.18,.13,.10))*L,border);
 }
+
+// The atlas uses the terrain's geographic coordinates and the live territory vote.
+// Scale is the number of viewport heights in one equatorial circumference.
+float _Ck3Atlas;
+float3 FlatPoliticalSurface(float3 ground, FlatTerritory t, float water, float3 light, float2 cell,
+                            float pixelsPerTile, float bed, float2 slope, float depth, float shoreDistance, float riverInk)
+{
+    [branch] if (_Ck3Atlas < .5)
+        return FlatTerritoryTint(ground, t, water, light, cell);
+
+    float scale = pixelsPerTile * _MapSize.x / max(_ScreenParams.y, 1);
+    float mapWeight = 1 - smoothstep(34, 110, scale);
+    [branch] if (mapWeight <= 0) return ground;
+
+    float paper = 1 - smoothstep(6, 32, scale);
+    float3 radial = FlatRadial(cell * _MapSize.zw);
+    float footprint = max(length(ddx(radial)), length(ddy(radial)));
+    float grain = (FlatDetailNoise(radial * 74) - .5) * (1 - smoothstep(.25, .8, footprint * 74));
+    grain += (FlatDetailNoise(radial * 260) - .5) * .5 * (1 - smoothstep(.25, .8, footprint * 260));
+
+    // Northwest hillshade and elevation define the printed relief even on the night side.
+    float3 hillNormal = normalize(float3(-slope * (_MapSize.x / 512.0), 450));
+    float hill = .80 + .30 * saturate(dot(hillNormal, float3(-.50, .58, .64)));
+    float day = saturate(dot(light, float3(.2126, .7152, .0722)));
+    float sheetLight = lerp(.78, 1.0, day) * (1 + .045 * grain);
+    float3 landInk = lerp(FlatColor(float3(.79, .80, .71)), FlatColor(float3(.69, .62, .52)),
+                          smoothstep(250, 2750, bed));
+    landInk = lerp(landInk, FlatColor(float3(.89, .87, .80)), smoothstep(2700, 5500, bed));
+    // The signed shoreline controls the broad coastal wash. Compress the depth range so a steep
+    // shelf in a coarse world does not print a second, block-shaped coastline in the open sea.
+    float offshore = smoothstep(0, clamp(_MapSize.x / 192.0, 1, 4), shoreDistance);
+    float depthTone = saturate(log2(1 + max(0, depth) * .01) / 6);
+    float3 seaInk = lerp(FlatColor(float3(.52, .66, .69)), FlatColor(float3(.36, .51, .58)),
+                         .70 * offshore + .30 * depthTone);
+    float3 sheet = lerp(landInk * hill, seaInk, water) * sheetLight;
+    float3 result = lerp(ground, sheet, paper);
+
+    // CK3's inner fill and same-hue edge grow stronger towards the boundary.
+    // The distance already follows ORBIS ownership, ridges and the real shore.
+    float owned = step(.5 / 255, t.owner.a) * (1 - water);
+    float width = clamp(t.pixelsPerTile * .85, 3, 22);
+    float band = 1 - smoothstep(0, width, t.edge);
+    float outline = 1 - smoothstep(.25, 1.35, t.edge);
+    float3 inkLight = lerp(light, sheetLight * hill, paper);
+    float3 realm = t.owner.rgb * inkLight;
+    float opacity = lerp(lerp(.24, .64, paper), .88, band);
+    result = lerp(result, realm * lerp(1, lerp(.30, .70, paper), outline), owned * opacity);
+    float shore = saturate(1 - abs(water - .5) / max(fwidth(water), .001));
+    result = lerp(result, FlatColor(float3(.19, .31, .33)) * sheetLight, shore * paper * .50);
+    result = lerp(result, FlatColor(float3(.26, .45, .53)) * sheetLight, saturate(riverInk) * (1-water) * paper * .80);
+    return lerp(ground, result, mapWeight);
+}
 #endif

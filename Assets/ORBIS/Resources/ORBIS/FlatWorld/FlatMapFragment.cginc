@@ -61,7 +61,8 @@
     float2 cell=float2(frac(uv.x),clamp(uv.y,0,1-_MapSize.w*.0001))*_MapSize.xy;
     float2 colorUV=lerp((floor(cell)+.5)*_MapSize.zw,FlatBlendUV(cell),_SmoothTerrain*naturalView);
     float3 colour=tex2D(_MainTex,colorUV).rgb;
-    float townPreviewWater=1;
+    float townPreviewWater=1, atlasBed=0, atlasDepth=0, atlasShore=0, atlasRiver=0;
+    float2 atlasSlope=0;
     if(naturalView>.5 && _FieldReady>.5)
     {
      // Reconstruct smooth shorelines, continuous bathymetry and lightweight relief so
@@ -78,6 +79,7 @@
      float wetSupport;
      float4 areaOptics=FlatAreaWaterOptics(cell,_InfoTex,float4(max(.15,field.b),0,0,kind),wetSupport);
      float depth=max(0,lerp(max(0,field.b),areaOptics.r,saturate(wetSupport)));
+     atlasBed=field.r;atlasSlope=gradient;atlasDepth=depth;atlasShore=field.g;
      float inland=max(lake,saturate(areaOptics.a-3));
      float shallow=1-smoothstep(0,180,depth);
      float mid=smoothstep(120,1400,depth);
@@ -101,6 +103,7 @@
      float2 dx=ddx(uv),dy=ddy(uv);dx.x-=round(dx.x);dy.x-=round(dy.x);
      float lod=log2(max(1,max(length(dx*_RiverOverview_TexelSize.zw),length(dy*_RiverOverview_TexelSize.zw))));
      float ink=FlatPresentationSample(_RiverOverview,uv,lod).r;
+     atlasRiver=ink;
      colour=lerp(colour,FlatColor(float3(.15,.40,.56)),ink);
     }
     if(naturalView>.5)
@@ -109,7 +112,8 @@
      float3 light=FlatDayLight(radial,uv);
      colour*=light;
      if(_Political>.5)
-      colour=FlatTerritoryTint(colour,FlatTerritoryAt(_OwnerTex,_CityTex,cell),townPreviewWater,light,cell);
+      colour=FlatPoliticalSurface(colour,FlatTerritoryAt(_OwnerTex,_CityTex,cell),townPreviewWater,light,
+          cell,_PixelsPerTile,atlasBed,atlasSlope,atlasDepth,atlasShore,atlasRiver);
      if(_TownLightCatalog>.5 && _FlatNightLights>.001)
      {
       float facing=1;
@@ -379,7 +383,8 @@
     col=lerp(col,FlatColor(float3(.075,.27,.36))*illumination,depthContour*depthContourStrength*contourStrength*lerp(.12,.23,depthMajor));
     if(_Political>.5)
     {
-     col=FlatTerritoryTint(col,FlatTerritoryAt(_OwnerTex,_CityTex,cell),waterMask,illumination,cell);
+     col=FlatPoliticalSurface(col,FlatTerritoryAt(_OwnerTex,_CityTex,cell),waterMask,illumination,
+         cell,_PixelsPerTile,landBed,terrainGradient,field.b,field.g,overviewInk*(1-closeRiver));
     }
 
     if(naturalView>.5)

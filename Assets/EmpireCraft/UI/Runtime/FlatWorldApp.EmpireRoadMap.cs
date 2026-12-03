@@ -31,7 +31,7 @@ namespace Orbis.Flat
             return selected;
         }
 
-        bool RoadMapSelected(MapLayer layer) => layer == MapLayer.Nations ? politicalRoads :
+        bool RoadMapSelected(MapLayer layer) => FlatPalette.IsPolitical(layer) ? politicalRoads :
             FlatPalette.SurfaceLayer(layer) == MapLayer.Natural && naturalRoads;
 
         HudTool HudEmpireRoadMap() => new HudTool
@@ -46,7 +46,7 @@ namespace Orbis.Flat
         {
             if (CoreHere() == null) { SetStatus("文明世界就绪后可以查看路网。"); return; }
             var layer = (MapLayer)layerField.index;
-            if (layer == MapLayer.Nations) politicalRoads = visible;
+            if (FlatPalette.IsPolitical(layer)) politicalRoads = visible;
             else
             {
                 naturalRoads = visible;
@@ -68,7 +68,7 @@ namespace Orbis.Flat
                 return;
             }
             if (empireRoadOverlay == null) empireRoadOverlay = new EmpireRoadOverlay(viewCamera);
-            bool all = EmpireRoadToolActive || map.VisibleLayer != MapLayer.Nations ||
+            bool all = EmpireRoadToolActive || !FlatPalette.IsPolitical(map.VisibleLayer) ||
                 aw3PoliticalMode == AW3PoliticalMapMode.CityDistricts;
             empireRoadOverlay.Show(w,map,navigation,all,EmpireRoadToolActive);
         }

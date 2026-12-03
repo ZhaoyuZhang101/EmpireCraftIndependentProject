@@ -143,13 +143,16 @@ namespace Orbis.Flat
             sizeField.choices=new List<string>(Array.ConvertAll(playerWidths,width=>$"{width} × {width/2}"));
             sizeField.index=Math.Max(0,Array.FindLastIndex(playerWidths,width=>width<=initialWidth));
             presetField=root.Q<DropdownField>("preset");presetField.choices=new List<string>{"大陆与群山","群岛","超级大陆","内海世界","地球（真实地形）"};presetField.index=0;
-            layerField=root.Q<DropdownField>("layer");layerField.choices=new List<string>{"自然地表","文明版图","20 档高度","Köppen 柯本气候","本月温度","本月降水","海水与淡水","土地肥力","地貌 / 丘陵高原","地表材料 / 沙泥砾岩","土壤桶湿度","河流 / 河口悬沙","生态植被 / 14 类","河网","风带与气压","洋流与海温","高空急流与罗斯贝波","地形雨影与大陆度","月均相对湿度","生态群系","乔灌草植被结构 RGB","土壤质地砂粉黏 RGB","土壤厚度与矿质养分","基岩岩性 37 类","板块边界、造山与火山","含水层、冰期峡湾与珊瑚礁","起源作物与承载力","对流雨与层状雨（ExoPlaSim）","辐射收支与 OLR（ExoPlaSim）","昼夜温差与感潜热（ExoPlaSim）","风暴潜势 MPI / CAPE（ExoPlaSim）","Pasta 生物气候 19 类（ExoPlaSim）","自然地理"};layerField.index=0;
+            layerField=root.Q<DropdownField>("layer");layerField.choices=new List<string>{"自然地表","文明版图","20 档高度","Köppen 柯本气候","本月温度","本月降水","海水与淡水","土地肥力","地貌 / 丘陵高原","地表材料 / 沙泥砾岩","土壤桶湿度","河流 / 河口悬沙","生态植被 / 14 类","河网","风带与气压","洋流与海温","高空急流与罗斯贝波","地形雨影与大陆度","月均相对湿度","生态群系","乔灌草植被结构 RGB","土壤质地砂粉黏 RGB","土壤厚度与矿质养分","基岩岩性 37 类","板块边界、造山与火山","含水层、冰期峡湾与珊瑚礁","起源作物与承载力","对流雨与层状雨（ExoPlaSim）","辐射收支与 OLR（ExoPlaSim）","昼夜温差与感潜热（ExoPlaSim）","风暴潜势 MPI / CAPE（ExoPlaSim）","Pasta 生物气候 19 类（ExoPlaSim）","自然地理",ParchmentMapTitle};layerField.index=0;
             climateYearField=root.Q<DropdownField>("climateYear");climateYearField.choices=new List<string>{"今年","明年","后年"};climateYearField.index=0;
             climateYearField.RegisterValueChangedCallback(e=>{if(map){map.SetClimateYearOffset(climateYearField.index);UpdateHUD();}});
             layerField.RegisterValueChangedCallback(e=>{
                 var layer=(MapLayer)layerField.index;
+                if (layer != MapLayer.Ck3Atlas) layerBeforeParchment = layer;
+                if (hudWindowKey == "world")
+                    hudWindow.Root.Q<Toggle>(ParchmentToggleName)?.SetValueWithoutNotify(layer == MapLayer.Ck3Atlas);
                 climateYearField.EnableInClassList("is-hidden",layer!=MapLayer.Temperature&&layer!=MapLayer.Rain);
-                if(map){map.SetLayer(layer);UpdateNaturalGeographyLabels();UpdateHUD();}
+                if(map){map.SetLayer(layer);SyncMapGrade();UpdateNaturalGeographyLabels();UpdateHUD();}
             });
             toolField=root.Q<DropdownField>("tool");toolField.choices=new List<string>{"选择 Tile / Zone","建立文明","相邻 Zone 扩张","预设高度笔刷","修建农田","修建道路","修建桥梁","路径查看（首都出发）",SeaRouteToolName,HuntToolName,LumberToolName};
             if(CoreEnabled)toolField.choices.AddRange(new[]{RoadPaintName,RoadEraseName,RoadConnectName});
@@ -536,15 +539,15 @@ namespace Orbis.Flat
             }
         }
         void ChooseLayer(MapLayer layer) { layerField.index=(int)layer; }
-        bool ShowWeatherClouds => cloudToggle.value && map.VisibleLayer != MapLayer.Nations;
+        bool ShowMapWeather => map.VisibleLayer != MapLayer.Nations && !map.ShowsCk3Atlas;
+        bool ShowWeatherClouds => cloudToggle.value && ShowMapWeather;
         void BindSky(Material target,Vector3 sun)
         {
             // At the local-map endpoint the HP radial cache represents overhead
             // clouds while the globe endpoint keeps the full 3D HP ray marcher.
             // The map is below the cloud shell: show its projected translucent
             // shadow, not a gray overhead cloud sprite pasted onto the ground.
-            bool showWeather = map.VisibleLayer != MapLayer.Nations;
-            map.Sky.Bind(target,sun,ShowWeatherClouds,ShowWeatherClouds,true,true,showWeather,showWeather,true,0);
+            map.Sky.Bind(target,sun,ShowWeatherClouds,ShowWeatherClouds,!map.ShowsCk3Atlas,true,ShowMapWeather,ShowMapWeather,true,0);
             if(globe&&globe.Snapshot!=null)OrbisNightLighting.Bind(target,globe.Snapshot.settings,sun,CalendarDay);
             target.SetFloat("_FlatNightAdaptation",navigation?Mathf.SmoothStep(0,1,navigation.Morph):1);
         }
@@ -950,6 +953,7 @@ namespace Orbis.Flat
                 navigation.SyncMaterials();
                 SyncAW3Visibility();
             }
+            SyncMapGrade();
             UpdateEmpireRoadMap();
             trees?.Tick(natural);
             hudAge+=dt;if(hudAge>.25f){hudAge=0;UpdateHUD();}

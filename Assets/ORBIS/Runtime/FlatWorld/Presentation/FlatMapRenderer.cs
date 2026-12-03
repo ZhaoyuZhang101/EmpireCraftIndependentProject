@@ -370,7 +370,8 @@ namespace Orbis.Flat
         }
 
         internal bool InSettlementDetail { get; private set; }
-        internal bool ShowsPoliticalTerrain => VisibleLayer == MapLayer.Nations && !InSettlementDetail;
+        internal bool ShowsPoliticalTerrain => FlatPalette.IsPolitical(VisibleLayer) && !InSettlementDetail;
+        internal bool ShowsCk3Atlas => VisibleLayer == MapLayer.Ck3Atlas && !InSettlementDetail;
 
         internal bool SetSettlementDetail(bool active)
         {
@@ -385,6 +386,7 @@ namespace Orbis.Flat
             bool natural = FlatPalette.SurfaceLayer(VisibleLayer) == MapLayer.Natural || VisibleLayer == MapLayer.Nations && InSettlementDetail;
             Material.SetFloat("_Natural", natural ? 1 : 0);
             Material.SetFloat("_Political", ShowsPoliticalTerrain ? 1 : 0);
+            Material.SetFloat("_Ck3Atlas", ShowsCk3Atlas ? 1 : 0);
         }
         public void Flush(bool force=false)
         {

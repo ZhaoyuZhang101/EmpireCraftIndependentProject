@@ -2,6 +2,7 @@ Shader "ORBIS/FlatWorld/FlatMap"
 {
  Properties
  {
+  [HideInInspector] _Ck3Atlas("CK3 cartographic terrain",Float)=0
   [HideInInspector] _FlatDayNight ("Planetary day and night", Float) = 0
   [HideInInspector] _FlatNightAdaptation ("Local dark adaptation", Float) = 0
   [HideInInspector] _OrbisNightParams ("Night light settings", Vector) = (0,1,1,1)
