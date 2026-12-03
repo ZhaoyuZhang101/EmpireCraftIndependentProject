@@ -8,6 +8,8 @@ namespace Orbis.Flat
 {
     internal sealed partial class TownDemoHud
     {
+        const float CityPinHeight = 24f;
+        internal const float CityPinRowSpacing = CityPinHeight + 2f;
         public readonly VisualElement Root;
         readonly VisualElement status, inspector, fill, track, controls;
         readonly Label name, realmName, work, personName, personInfo, personTask, personLoads, selected;
@@ -227,7 +229,7 @@ namespace Orbis.Flat
             var pos = Local(screen);
             pos.y += lift;
             float width = scholar ? 160 : Mathf.Clamp(caption.IndexOf('\n') >= 0 ? 104 : caption.Length * 14 + 18, 44, 155);
-            float height = isCity ? 24 : 35;
+            float height = isCity ? CityPinHeight : 35f;
             var rect = new Rect(pos.x - width * .5f, pos.y - (isCity ? height : 0), width, height);
             if (rect.xMin < 2 || rect.xMax > Root.layout.width - 2 || rect.yMin < 1 || rect.yMax > Root.layout.height) return;
             for (int i = 0; i < occupied.Count; i++)

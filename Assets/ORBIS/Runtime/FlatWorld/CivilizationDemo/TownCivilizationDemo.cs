@@ -709,10 +709,10 @@ namespace Orbis.Flat
                         nav.TryProjectLocationToScreen(site.Offset(new Vector2(0, 7)), out var namePoint))
                     {
                         var clickedSite = site;
-                        float labelOffset = hud.RegionalCityLabelOffset(namePoint, siteTown);
-                        hud.PinCity(site, namePoint, labelOffset - 3f, () => OpenCityWindow(clickedSite));
+                        float nameOffset = hud.RegionalCityLabelOffset(namePoint, siteTown) - 3f;
+                        hud.PinCity(site, namePoint, nameOffset, () => OpenCityWindow(clickedSite));
                         var marks = cityMaps?.SiegeOf(site.Key);
-                        if (marks != null && marks.UnderAttack) hud.Pin(true, SiegeLine(marks), namePoint, labelOffset + 20);
+                        if (marks != null && marks.UnderAttack) hud.Pin(true, SiegeLine(marks), namePoint, nameOffset + TownDemoHud.CityPinRowSpacing);
                     }
                     continue;
                 }
@@ -743,7 +743,7 @@ namespace Orbis.Flat
                 bool pinned = panoramaSite != null && nav.TryProjectLocationToScreen(panoramaSite.Offset(new Vector2(0, 7)), out panoramaPoint);
                 bool besieged = pinned && cityMaps.SiegeOf(panoramaSite.Key) is CitySiegeMarks under && under.UnderAttack;
                 float labelOffset = pinned ? hud.RegionalCityLabelOffset(panoramaPoint, states[panoramaSite.Key]) : 0;
-                hud.PinPanorama(panoramaPoint, pinned, labelOffset + (besieged ? 23 : 0));
+                hud.PinPanorama(panoramaPoint, pinned, labelOffset + (besieged ? TownDemoHud.CityPinRowSpacing : 0f));
             }
             TownWatchLighting.Bind(detailed, cameraView);
             roads.Draw(nav, center, ViewRadius(), elapsed, cameraView, hud, showParties, names && detailed == null && activeBattle == null,
