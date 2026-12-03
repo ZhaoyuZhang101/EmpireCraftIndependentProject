@@ -266,7 +266,7 @@ namespace Orbis.Flat
             var oldWorld = world;
             var slots = Directory.CreateDirectory(Path.Combine(DirectoryName, "construction-slot"));
             var previousSlots = Directory.GetDirectories(slots.FullName);
-            app.RoundTripOverlandSlot(slots.FullName);
+            app.RoundTripValidationSlot(slots.FullName, "拓荒聚落回归");
             string written = Directory.GetDirectories(slots.FullName).Except(previousSlots).Single();
             int coreVersion;
             using (var core = new BinaryReader(File.OpenRead(Path.Combine(written, "core.ecs"))))

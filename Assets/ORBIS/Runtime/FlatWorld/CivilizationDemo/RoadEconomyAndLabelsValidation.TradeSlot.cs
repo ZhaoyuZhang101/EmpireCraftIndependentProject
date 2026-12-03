@@ -75,7 +75,7 @@ namespace Orbis.Flat
             savedWorld = world;
             savedStocks = TradeStocks(world, savedTrip);
             stage++;
-            app.RoundTripOverlandSlot(directory);
+            app.RoundTripValidationSlot(directory, "在途货运回归");
         }
 
         static int[] TradeStocks(EmpireWorld world, OverlandDispatch trip)
@@ -92,10 +92,10 @@ namespace Orbis.Flat
 
     public sealed partial class FlatWorldApp
     {
-        internal void RoundTripOverlandSlot(string directory)
+        public void RoundTripValidationSlot(string directory, string name)
         {
             string path = NewSlotPath(directory, false);
-            string error = WriteSlot("在途货运回归", false, path);
+            string error = WriteSlot(name, false, path);
             if (error != null) throw new InvalidOperationException(error);
             var slot = new Slot { dir = path, meta = JsonUtility.FromJson<SlotMeta>(File.ReadAllText(Path.Combine(path, "meta.json"))) };
             LoadSlot(slot);
