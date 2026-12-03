@@ -16,7 +16,10 @@ namespace EmpireCraft.Core
         Line = 0,
         Wedge = 1,
         Square = 2,
-        Battery = 3
+        Battery = 3,
+        Tercio = 4,     // 西班牙大方阵 / 明代车营火器阵 (中央长枪核心 + 两翼火绳枪)
+        Skirmish = 5,   // 轻步兵散兵线 (疏开防齐射防炮击)
+        Caracole = 6    // 火枪骑兵半回旋阵 (轮番前出齐射后弧线撤回装填)
     }
 
     public enum RtsFormationTier : byte
@@ -160,7 +163,11 @@ namespace EmpireCraft.Core
         Flanking = 15,
         Pursuing = 16,
         Rallying = 17,
-        Bracing = 18
+        Bracing = 18,
+        CaracoleAdvance = 19,
+        CaracoleWheelBack = 20,
+        VolleyFire = 21,
+        BayonetAssault = 22
     }
 
     public enum RtsTacticalOrder : byte
@@ -177,7 +184,12 @@ namespace EmpireCraft.Core
     public enum RtsProjectileKind : byte
     {
         Arrow = 0,
-        Cannonball = 1
+        Cannonball = 1,
+        MusketBall = 2,
+        HandgonneShot = 3,
+        PistolShot = 4,
+        CanisterShot = 5,
+        ExplosiveShell = 6
     }
 
     /// <summary>
@@ -185,7 +197,7 @@ namespace EmpireCraft.Core
     /// carries individual HP, Morale, Stamina, Armor, Attack/Defense, Ammo, Reload progress, Formation, and Action FSM.
     /// Pure C# (no UnityEngine dependency) so it is deterministically testable on CPU and drives 3D Unity visuals.
     /// </summary>
-    public sealed class RtsUnit
+    public sealed partial class RtsUnit
     {
         public int UnitId;
         public long CorpsId = -1;
@@ -274,9 +286,12 @@ namespace EmpireCraft.Core
         public static string FormationLabel(RtsFormation f) => f switch
         {
             RtsFormation.Wedge => "锋矢阵",
-            RtsFormation.Square => "圆盾阵",
+            RtsFormation.Square => "空心方阵",
             RtsFormation.Battery => "炮兵阵",
-            _ => "横列阵"
+            RtsFormation.Tercio => "火枪大方阵",
+            RtsFormation.Skirmish => "散兵线",
+            RtsFormation.Caracole => "半回旋骑阵",
+            _ => "三排线列阵"
         };
 
         public static string ActionLabel(RtsUnitAction a, float reloadPct = 0f) => a switch
@@ -298,7 +313,11 @@ namespace EmpireCraft.Core
             RtsUnitAction.Flanking => "侧翼包抄",
             RtsUnitAction.Pursuing => "追击溃敌",
             RtsUnitAction.Rallying => "重整旗鼓",
-            RtsUnitAction.Bracing => "圆阵拒骑",
+            RtsUnitAction.Bracing => "结阵拒骑",
+            RtsUnitAction.CaracoleAdvance => "半回旋突射",
+            RtsUnitAction.CaracoleWheelBack => "半回旋撤装",
+            RtsUnitAction.VolleyFire => "排枪齐射",
+            RtsUnitAction.BayonetAssault => "刺刀冲锋",
             _ => "列阵待命"
         };
 
@@ -473,6 +492,14 @@ namespace EmpireCraft.Core
         public bool ArmorPiercing;
         public bool Impacted;
         public float ImpactAge;
+        // Gunpowder ballistics extensions: bouncing roundshot, explosive shells, canister cones & rank volleys!
+        public int BouncesRemaining;
+        public int BounceIndex;
+        public float SplashRadius;
+        public int PelletCount = 1;
+        public int VolleyRank = -1;
+        public int VolleyPlatoon = -1;
+        public float VisualScale = 1f;
     }
 
     /// <summary>
@@ -961,13 +988,16 @@ namespace EmpireCraft.Core
     ///   - Formation Cohesion (阵型齐整度), 3-arc Directional Flanking (正面/侧翼/背后), Cavalry Momentum Shock,
     ///     Panic Contagion (连锁溃散), Individual Deserters (冲乱逃兵), and Banner Rallying (重整旗鼓).
     /// </summary>
-    public sealed class RtsFieldBattleSim
+    public sealed partial class RtsFieldBattleSim
     {
         public readonly List<RtsUnit> Units = new List<RtsUnit>();
         public readonly List<RtsProjectile> Projectiles = new List<RtsProjectile>();
         public readonly List<RtsDeserter> Deserters = new List<RtsDeserter>();
         public readonly Dictionary<int, RtsArtilleryBatteryFsm> Batteries = new Dictionary<int, RtsArtilleryBatteryFsm>();
 
+        public RtsBattleEra Era { get; private set; } = RtsBattleEra.Classic;
+        public float ArenaHalfX { get; private set; } = 32f;
+        public float ArenaHalfZ { get; private set; } = 18f;
         public string AttackerRealm { get; }
         public string DefenderRealm { get; }
         public uint AttackerRgb { get; }
@@ -999,16 +1029,45 @@ namespace EmpireCraft.Core
         public RtsFieldBattleSim(
             string attackerRealm, string attackerFamily, uint attackerRgb, int attackerTotalSoldiers, long attackerCorpsId, int attackerRealmId,
             string defenderRealm, string defenderFamily, uint defenderRgb, int defenderTotalSoldiers, long defenderCorpsId, int defenderRealmId)
+            : this(attackerRealm, attackerFamily, attackerRgb, attackerTotalSoldiers, attackerCorpsId, attackerRealmId,
+                   defenderRealm, defenderFamily, defenderRgb, defenderTotalSoldiers, defenderCorpsId, defenderRealmId,
+                   RtsBattleEra.Classic)
         {
+        }
+
+        public RtsFieldBattleSim(
+            string attackerRealm, string attackerFamily, uint attackerRgb, int attackerTotalSoldiers, long attackerCorpsId, int attackerRealmId,
+            string defenderRealm, string defenderFamily, uint defenderRgb, int defenderTotalSoldiers, long defenderCorpsId, int defenderRealmId,
+            RtsBattleEra era)
+        {
+            Era = era;
             AttackerRealm = string.IsNullOrEmpty(attackerRealm) ? "攻方军团" : attackerRealm;
             DefenderRealm = string.IsNullOrEmpty(defenderRealm) ? "守方军团" : defenderRealm;
             AttackerRgb = attackerRgb;
             DefenderRgb = defenderRgb;
-            rngState ^= (uint)(attackerTotalSoldiers * 2654435761L ^ defenderTotalSoldiers * 1597334677L ^ attackerRealmId * 97 ^ defenderRealmId * 31);
+            rngState ^= (uint)(attackerTotalSoldiers * 2654435761L ^ defenderTotalSoldiers * 1597334677L ^ attackerRealmId * 97 ^ defenderRealmId * 31 ^ ((int)era * 7919));
             if (rngState == 0u) rngState = 0xA511E9B3u;
 
-            SpawnArmy(0, AttackerRealm, attackerFamily, attackerRgb, Math.Max(240, attackerTotalSoldiers), attackerCorpsId, attackerRealmId);
-            SpawnArmy(1, DefenderRealm, defenderFamily, defenderRgb, Math.Max(240, defenderTotalSoldiers), defenderCorpsId, defenderRealmId);
+            if (era == RtsBattleEra.Classic)
+            {
+                ArenaHalfX = 32f;
+                ArenaHalfZ = 18f;
+                SpawnArmy(0, AttackerRealm, attackerFamily, attackerRgb, Math.Max(240, attackerTotalSoldiers), attackerCorpsId, attackerRealmId);
+                SpawnArmy(1, DefenderRealm, defenderFamily, defenderRgb, Math.Max(240, defenderTotalSoldiers), defenderCorpsId, defenderRealmId);
+            }
+            else
+            {
+                ArenaHalfX = 52f;
+                ArenaHalfZ = 31f;
+                LastTacticalEvent = era switch
+                {
+                    RtsBattleEra.AgeOfDiscovery => "大航海火器会战展开！西班牙大方阵、鸟铳三段击、半回旋火枪骑与佛朗机炮已列阵就位",
+                    RtsBattleEra.LineInfantry => "线列排队枪毙大决战展开！三排燧发线列、散兵线与多门加农/臼炮连已展开炮火对射",
+                    _ => "东西方火器大决战展开！燧发线列·大方阵·半回旋火枪骑 对阵 明军鸟铳三段击·三眼铳·车营·红衣大炮"
+                };
+                SpawnGunpowderArmy(0, AttackerRealm, attackerFamily, attackerRgb, Math.Max(1400, attackerTotalSoldiers), attackerCorpsId, attackerRealmId, era);
+                SpawnGunpowderArmy(1, DefenderRealm, defenderFamily, defenderRgb, Math.Max(1400, defenderTotalSoldiers), defenderCorpsId, defenderRealmId, era);
+            }
         }
 
         float NextRand()
@@ -1088,8 +1147,9 @@ namespace EmpireCraft.Core
                 }
             }
 
-            // 2. Step running Deserters (逃兵向后方溃逃并躲避敌军)
+            // 2. Step running Deserters (逃兵向后方溃逃并躲避敌军) & drifting black-powder smoke banks!
             TickDeserters(dt);
+            TickSmokeClouds(dt);
 
             // 3. Step each regiment's intelligent Open-Source RTS AI + Cohesion/Morale/Desertion FSM
             int alive0 = 0, alive1 = 0;
@@ -1103,6 +1163,7 @@ namespace EmpireCraft.Core
                 u.DesertionCooldown = Math.Max(0f, u.DesertionCooldown - dt);
                 u.CycleOutTimer = Math.Max(0f, u.CycleOutTimer - dt);
                 u.RecentShockAge += dt;
+                u.VolleyFlashAge += dt;
                 u.StateAge += dt;
 
                 bool wasRouting = u.Action == RtsUnitAction.Routing;
@@ -1189,8 +1250,8 @@ namespace EmpireCraft.Core
                     continue;
                 }
 
-                // Side 0 obeys PlayerOrder (with intelligent tactical execution); Side 1 runs autonomous RTS Commander AI!
-                RtsTacticalOrder order = u.Side == 0 ? PlayerOrder : ComputeAiCommanderOrder(u);
+                // Side 0 obeys per-unit OrderOverride or global PlayerOrder; Side 1 runs autonomous RTS Commander AI!
+                RtsTacticalOrder order = u.OrderOverride ?? (u.Side == 0 ? PlayerOrder : ComputeAiCommanderOrder(u));
                 if (order == RtsTacticalOrder.Recall && u.Side == 0)
                 {
                     u.Action = RtsUnitAction.SortieFallback;
@@ -1199,10 +1260,23 @@ namespace EmpireCraft.Core
                     continue;
                 }
 
-                // --- ARM-SPECIFIC INTELLIGENT RTS BEHAVIORS ---
+                // --- ARM-SPECIFIC & GUNPOWDER-ERA INTELLIGENT RTS BEHAVIORS ---
                 if (u.Arm == RtsArmType.Artillery && Batteries.TryGetValue(u.UnitId, out var bat))
                 {
-                    TickArtillery(u, bat, order, dt);
+                    if (u.IsGunpowderUnit) TickGunpowderArtillery(u, bat, order, dt);
+                    else TickArtillery(u, bat, order, dt);
+                    continue;
+                }
+
+                if (u.IsFirearmInfantry)
+                {
+                    TickFirearmInfantry(u, order, dt);
+                    continue;
+                }
+
+                if (u.IsFirearmCavalry)
+                {
+                    TickFirearmCavalry(u, order, dt);
                     continue;
                 }
 
@@ -1384,12 +1458,13 @@ namespace EmpireCraft.Core
             float dist = (float)Math.Sqrt(dx * dx + dz * dz);
 
             // 3. Wide Flank Envelopment around the enemy wing before diving onto their rear/artillery/archers!
+            float flankZLimit = Era == RtsBattleEra.Classic ? 8.4f : ArenaHalfZ * 0.62f;
             bool wantFlank = (order == RtsTacticalOrder.Flank || (order == RtsTacticalOrder.Advance && enemy.Arm != RtsArmType.Cavalry))
-                && dist > 5.8f && Math.Abs(u.Z) < 8.4f && (u.Side == 0 ? u.X < enemy.X - 2.0f : u.X > enemy.X + 2.0f);
+                && dist > 5.8f && Math.Abs(u.Z) < flankZLimit && (u.Side == 0 ? u.X < enemy.X - 2.0f : u.X > enemy.X + 2.0f);
             if (wantFlank && u.Action != RtsUnitAction.Melee && enemy.Action != RtsUnitAction.Routing)
             {
-                float wingZ = u.FlankWaySign * 9.8f;
-                float swingX = u.Side == 0 ? Math.Min(enemy.X + 2.8f, u.X + 6.5f) : Math.Max(enemy.X - 2.8f, u.X - 6.5f);
+                float wingZ = u.FlankWaySign * (Era == RtsBattleEra.Classic ? 9.8f : ArenaHalfZ * 0.72f);
+                float swingX = u.Side == 0 ? Math.Min(enemy.X + 3.2f, u.X + 7.5f) : Math.Max(enemy.X - 3.2f, u.X - 7.5f);
                 u.Action = RtsUnitAction.Flanking;
                 u.ChargeMomentum = Math.Min(1f, u.ChargeMomentum + dt * 0.50f);
                 StepMoveSteered(u, swingX, wingZ, u.Speed * 1.18f, dt, 0.5f);
@@ -1418,15 +1493,17 @@ namespace EmpireCraft.Core
                 float mom = u.ChargeMomentum;
                 u.ChargeMomentum = 0f;
                 EvaluateFlankArc(u, enemy, out bool flank, out bool rear);
-                bool braced = enemy.Action == RtsUnitAction.Bracing && !flank && !rear;
+                bool allAroundAntiCav = enemy.Formation == RtsFormation.Square || enemy.Formation == RtsFormation.Tercio;
+                bool braced = allAroundAntiCav || ((enemy.Action == RtsUnitAction.Bracing || enemy.HasPalisade) && !flank && !rear);
 
-                float shockDmg = u.Attack * (braced ? 0.85f : (1.55f + 0.45f * mom));
-                float cohesionHit = braced ? 10f : (28f + 16f * mom);
-                float moraleShock = braced ? 4f : (13f + 8f * mom);
+                float shockDmg = u.Attack * (braced ? 0.65f : (1.55f + 0.45f * mom));
+                float cohesionHit = braced ? 8f : (28f + 16f * mom);
+                float moraleShock = braced ? 3f : (13f + 8f * mom);
                 bool wasRouting = enemy.Action == RtsUnitAction.Routing;
-                float dmg = enemy.ApplyDamage(shockDmg, flank, armorPiercing: false,
-                    cohesionShock: cohesionHit, extraMoraleShock: moraleShock, rearAttack: rear,
+                float dmg = enemy.ApplyDamage(shockDmg, !allAroundAntiCav && flank, armorPiercing: false,
+                    cohesionShock: cohesionHit, extraMoraleShock: moraleShock, rearAttack: !allAroundAntiCav && rear,
                     shockDirX: u.FacingX, shockDirZ: u.FacingZ);
+                RecordCasualtiesIfAny(enemy);
 
                 // Physical knockback push along charge vector!
                 if (!braced && enemy.IsAlive)
@@ -1437,14 +1514,20 @@ namespace EmpireCraft.Core
 
                 TotalCharges++;
                 TotalMeleeHits++;
-                if (flank || rear) TotalFlankHits++;
+                if (!allAroundAntiCav && (flank || rear)) TotalFlankHits++;
                 if (dmg > 4f) u.Kills += Math.Max(1, (int)(dmg / 8f));
 
                 if (braced)
                 {
-                    // Braced infantry square punishes frontal cavalry charge!
-                    u.ApplyDamage(enemy.Attack * 1.45f, false, false, cohesionShock: 18f, extraMoraleShock: 8f);
-                    LastTacticalEvent = $"{enemy.Name} 圆阵拒骑，成功顶住 {u.Name} 冲锋！";
+                    // Braced Hollow Square / Tercio Pike core / Bamboo Palisade devastates charging cavalry!
+                    float counterMul = enemy.Formation == RtsFormation.Square ? 1.85f
+                        : enemy.Formation == RtsFormation.Tercio ? 1.65f : 1.45f;
+                    u.ApplyDamage(enemy.Attack * counterMul, false, false, cohesionShock: 22f, extraMoraleShock: 11f);
+                    RecordCasualtiesIfAny(u);
+                    string braceText = enemy.Formation == RtsFormation.Square ? "空心防骑方阵"
+                        : enemy.Formation == RtsFormation.Tercio ? (enemy.IsOriental ? "车营长枪方阵" : "西班牙长枪大方阵")
+                        : enemy.HasPalisade ? "竹束木栅拒马" : "圆阵拒骑";
+                    LastTacticalEvent = $"{enemy.Name} 凭【{braceText}】枪刺如林，狠狠撞碎 {u.Name} 的冲锋！";
                 }
                 else
                 {
@@ -1670,7 +1753,7 @@ namespace EmpireCraft.Core
                 d.X += d.VelX * dt;
                 d.Z += d.VelZ * dt;
 
-                if (Math.Abs(d.X) > 34f || Math.Abs(d.Z) > 26f || d.Age >= d.MaxAge)
+                if (Math.Abs(d.X) > ArenaHalfX + 4f || Math.Abs(d.Z) > ArenaHalfZ + 8f || d.Age >= d.MaxAge)
                 {
                     d.Escaped = true;
                     Deserters.RemoveAt(i);
@@ -1680,38 +1763,7 @@ namespace EmpireCraft.Core
 
         void ApplyProjectileImpact(RtsProjectile p)
         {
-            RtsUnit shooter = FindUnit(p.SourceUnitId);
-            bool cannon = p.Kind == RtsProjectileKind.Cannonball;
-            float splash = cannon ? 2.65f : 1.65f;
-            float dirX = p.TargetX - p.StartX, dirZ = p.TargetZ - p.StartZ;
-            Normalize(ref dirX, ref dirZ);
-
-            for (int i = 0; i < Units.Count; i++)
-            {
-                var u = Units[i];
-                if (!u.IsAlive || u.Side == p.Side) continue;
-                float dx = u.X - p.TargetX, dz = u.Z - p.TargetZ;
-                if (dx * dx + dz * dz <= splash * splash)
-                {
-                    bool wasRouting = u.Action == RtsUnitAction.Routing;
-                    float cohHit = cannon ? 24f : 5.5f;
-                    float morHit = cannon ? 13f : 2.5f;
-                    float dmg = u.ApplyDamage(p.Damage, false, p.ArmorPiercing,
-                        cohesionShock: cohHit, extraMoraleShock: morHit, rearAttack: false,
-                        shockDirX: dirX, shockDirZ: dirZ);
-                    if (shooter != null && dmg > 3f) shooter.Kills += Math.Max(1, (int)(dmg / 8f));
-
-                    if (!wasRouting && u.Action == RtsUnitAction.Routing)
-                    {
-                        OnRegimentBroken(u);
-                    }
-                    else if (cannon && u.IsDisrupted && u.DesertionCooldown <= 0f && u.SoldiersAlive > 4)
-                    {
-                        SpawnDesertersFrom(u, 1, $"炮火轰散 {u.Name} 阵型，惊恐士兵开始溃逃！");
-                        u.DesertionCooldown = 2.0f;
-                    }
-                }
-            }
+            ApplyEnhancedProjectileImpact(p);
         }
 
         RtsUnit FindUnit(int id)
@@ -1890,8 +1942,8 @@ namespace EmpireCraft.Core
             u.Z = ClampArenaZ(u.Z + vz * step);
         }
 
-        static float ClampArenaX(float x) => x < -32f ? -32f : (x > 32f ? 32f : x);
-        static float ClampArenaZ(float z) => z < -18f ? -18f : (z > 18f ? 18f : z);
+        float ClampArenaX(float x) => x < -ArenaHalfX ? -ArenaHalfX : (x > ArenaHalfX ? ArenaHalfX : x);
+        float ClampArenaZ(float z) => z < -ArenaHalfZ ? -ArenaHalfZ : (z > ArenaHalfZ ? ArenaHalfZ : z);
 
         static void Normalize(ref float x, ref float z)
         {

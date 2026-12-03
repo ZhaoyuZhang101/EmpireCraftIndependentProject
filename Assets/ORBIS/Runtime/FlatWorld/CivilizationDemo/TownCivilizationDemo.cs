@@ -457,20 +457,24 @@ namespace Orbis.Flat
             }
         }
 
-        internal void OpenFieldBattle(TownArmyMapLayer.FieldBattleEncounter encounter)
+        internal void OpenFieldBattle(TownArmyMapLayer.FieldBattleEncounter encounter) => OpenFieldBattle(encounter, null);
+
+        internal void OpenFieldBattle(TownArmyMapLayer.FieldBattleEncounter encounter, RtsBattleEra? eraOverride)
         {
             if (encounter == null || !nav) return;
             CloseFieldBattle(returnToMap: false);
             suppressBattleAutoReopen = false;
             SetDetail(null);
             if (armies != null) armies.InspectedFieldBattleKey = -1;
-            nav.BeginTownView(encounter.Location, 2150f, host.CalendarDay);
-            activeBattle = new TownBattlefieldView(transform, encounter, tileAngle / 62f);
+            activeBattle = new TownBattlefieldView(transform, encounter, tileAngle / 62f, eraOverride);
+            // Grand Battlefield camera vista: wide panoramic framing showing ALL 16 regiments & rear 3-gun batteries!
+            float openPxPerTile = activeBattle.Sim.Era != RtsBattleEra.Classic ? 820f : 1580f;
+            nav.BeginTownView(encounter.Location, openPxPerTile, host.CalendarDay);
             armies?.HideAll();
             string battleTag = encounter.Ck3Sim != null
                 ? $"（接管第{encounter.Ck3Sim.BattleDay}日·{Ck3BattleSimulation.PhaseLabel(encounter.Ck3Sim.Phase)}）"
                 : "";
-            host?.SetTownStatus($"已进入实时 3D RTS 观战：{encounter.AttackerRealm.Name} vs {encounter.DefenderRealm.Name}{battleTag}，退出将无缝回写大地图会战。");
+            host?.SetTownStatus($"已进入实时 3D AI观战：{activeBattle.Sim.EraDisplayLabel} · {encounter.AttackerRealm.Name} vs {encounter.DefenderRealm.Name}{battleTag}，退出将无缝回写大地图会战。");
         }
 
         internal void OpenSiegeBattle(TownArmyMapLayer.SiegeBattleEncounter siege)
@@ -606,7 +610,7 @@ namespace Orbis.Flat
             float detailLimit = Mathf.Max(280f, Mathf.Min(760, nav.NativeMaximumPixelsPerTile * 1.1f));
             bool overFieldBattle = activeBattle != null || (RegionVisible && armies != null && armies.TryFindBattleNear(center, tileAngle * 1.15f, out _));
             nav.SetTownZoomAvailable(overTown || overFieldBattle);
-            if (activeBattle != null && (!nav.IsFlat || nav.PixelsPerTile < detailLimit * 0.62f))
+            if (activeBattle != null && (!nav.IsFlat || nav.PixelsPerTile < detailLimit * 0.45f))
                 CloseFieldBattle(returnToMap: false);
             if (suppressBattleAutoReopen && (!nav.IsFlat || nav.PixelsPerTile < detailLimit * 0.72f))
                 suppressBattleAutoReopen = false;
