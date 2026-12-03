@@ -942,7 +942,7 @@ namespace Orbis.Flat
         void UpdateNaturalGeographyLabels()
         {
             if (naturalLabels == null) return;
-            bool active = !Busy && !screenshotMode && map && navigation &&
+            bool active = !Busy && map && navigation && viewCamera &&
                           map.Layer == MapLayer.NaturalGeography && map.VisibleLayer == MapLayer.NaturalGeography;
             if (active && GetNaturalAtlas() is INaturalAtlas atlas)
                 naturalLabels.Update(atlas, World, navigation, viewCamera);
@@ -1442,8 +1442,10 @@ namespace Orbis.Flat
         {return new[]{"无","聚落","农田","道路","桥梁"}[(int)s];}
         static string WaterName(WaterKind w)
         {switch(w){case WaterKind.DeepOcean:return "深海";case WaterKind.MiddleOcean:return "中海";case WaterKind.ShallowOcean:return "浅海";case WaterKind.Lake:return "淡水湖";case WaterKind.River:return "淡水河流";default:return "陆地";}}
+        void OnDisable() { naturalLabels?.Hide(); }
         void OnDestroy()
         {
+            naturalLabels?.Dispose();
             ResetNaturalAtlas();
 #if UNITY_EDITOR
             if(surfaceProbe)Destroy(surfaceProbe);

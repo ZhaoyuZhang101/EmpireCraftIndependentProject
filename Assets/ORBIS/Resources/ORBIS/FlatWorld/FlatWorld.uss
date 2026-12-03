@@ -1,17 +1,5 @@
 .app { position: absolute; left: 0; right: 0; top: 0; bottom: 0; color: rgb(222,231,229); font-size: 13px; }
 .viewport { position: absolute; left: 280px; right: 0; top: 90px; bottom: 64px; }
-.natural-geography-labels { position: absolute; left: 0; right: 0; top: 0; bottom: 0; overflow: hidden; }
-.natural-place-label {
-    position: absolute; left: 0; top: 0; padding: 0; margin: 0;
-    white-space: nowrap; -unity-text-align: middle-center;
-    -unity-text-outline-color: rgb(28, 37, 36); -unity-text-outline-width: 1.3px;
-    text-shadow: 0 1px 2px rgba(10, 20, 23, 0.95);
-}
-.natural-major-label { color: rgb(255, 243, 204); -unity-font-style: bold; }
-.natural-region-label {
-    color: rgb(249, 250, 237); -unity-font-style: bold;
-    -unity-text-outline-width: 0.45px; text-shadow: 1px 1px 0 rgb(17, 25, 26);
-}
 .minimap-frame { position: absolute; right: 12px; bottom: 12px; padding: 3px; background-color: rgb(21,32,35); border-width: 1px; border-color: rgb(164,145,101); }
 .minimap-frame:hover { border-color: rgb(231,202,140); }
 .minimap { flex-grow: 1; overflow: hidden; background-color: rgb(21,32,35); }

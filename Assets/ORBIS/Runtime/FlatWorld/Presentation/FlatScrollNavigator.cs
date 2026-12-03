@@ -648,6 +648,32 @@ namespace Orbis.Flat
             }
             return true;
         }
+        // Use the triangle, displacement and clip-W interpolation that were bound to the terrain.
+        // In particular, the height at a globe mesh vertex can differ from a height sampled directly
+        // under a cartographic annotation between vertices.
+        internal bool TryProjectLocationToWorld(PlanetLocation location,out Vector3 position)
+        {
+            position=default;
+            if(!viewCamera||world==null||projection==null)return false;
+            if(atlasMode)
+            {
+                if(!atlas||!atlas.TrySurfaceWorldPosition(location,out position))return false;
+                position+=viewCamera.transform.forward*.00015f; // Undo the atlas' marker lift.
+                return true;
+            }
+            var direction=PlanetCoordinateSystem.SurfaceNormal(location);
+            Vector3 radial=Spin*Reflect(V(direction));
+            if(morph==0f && Vector3.Dot(radial,(viewCamera.transform.position-radial).normalized)<.22f)return false;
+            bool cached=townSurfaceRadius>0;
+            if(!TryRenderedSurface(LocalPoint(direction),cached?townSurfaceRelief:ReliefParameters,false,
+                out position,out _,out _,cached))return false;
+            if(morph>0 && morph<1)
+            {
+                var outward=Vector3.Lerp(radial,normal,morph);
+                if(Vector3.Dot(viewCamera.transform.position-position,outward)<=0)return false;
+            }
+            return true;
+        }
         public bool TryProjectLocationToScreen(PlanetLocation location,out Vector2 screenPoint)
         {
             screenPoint=Vector2.zero;
