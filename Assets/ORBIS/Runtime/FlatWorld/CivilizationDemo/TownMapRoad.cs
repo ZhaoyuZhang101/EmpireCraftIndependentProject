@@ -14,6 +14,7 @@ namespace Orbis.Flat
         const int Left = 1, Centre = 2, Right = 4;
         static readonly int ShapeId = Shader.PropertyToID("_RoadShape");
         static readonly int DistrictId = Shader.PropertyToID("_TownDistrict");
+        static readonly int MapHalfPixelId = Shader.PropertyToID("_MapHalfPixel");
 
         readonly WorldData world;
         readonly double tileAngle;
@@ -22,6 +23,7 @@ namespace Orbis.Flat
         readonly PlanetLocation first;
         readonly Row[] rows;
         readonly Vector3[] vertices;
+        readonly Vector3[] rowCentres;
         readonly byte[] groundMask, stripMask;
         readonly bool[] dryJoin;
         readonly List<int> indices;
@@ -131,6 +133,7 @@ namespace Orbis.Flat
             stripMask = new byte[rows.Length];
             dryJoin = new bool[rows.Length];
             vertices = new Vector3[rows.Length * 3];
+            if (this.roadSymbols) rowCentres = new Vector3[vertices.Length];
             indices = new List<int>(rows.Length * 12);
             if (!HasPath) return;
 
@@ -162,6 +165,7 @@ namespace Orbis.Flat
                 mesh.normals = geographicUp;
                 material = new Material(shader) { name = "Worn stone and gravel road", hideFlags = HideFlags.DontSave };
                 material.SetVector(ShapeId, new Vector4((float)(length / tileAngle), startWidth, endWidth, halfWidthInTiles));
+                if (rowCentres != null) material.SetFloat(MapHalfPixelId, .9f);
                 root.GetComponent<MeshFilter>().sharedMesh = mesh;
                 renderer = root.GetComponent<MeshRenderer>();
                 renderer.sharedMaterial = material;
@@ -460,7 +464,9 @@ namespace Orbis.Flat
         public void Refresh(FlatScrollNavigator nav)
         {
             if (disposed || !renderer) return;
-            if (roadSymbols) SetRoadSymbolCoverage(nav && nav.IsFlat && !nav.IsAtlas && nav.PixelsPerTile >= 96f);
+            // Each actually projected, built span owns its tiles at every zoom. Released
+            // spans go back to the map in the same frame, including when discovery is deferred.
+            if (roadSymbols) SetRoadSymbolCoverage(nav != null);
             if (!nav) { renderer.enabled = false; return; }
             RefreshGroundMask();
             FlatSkyRenderer.CopySurfaceLighting(nav.SurfaceMaterial,material);
@@ -510,7 +516,16 @@ namespace Orbis.Flat
                 }
                 previousMask = mask;
             }
-            if (positionsChanged) mesh.SetVertices(vertices);
+            if (positionsChanged)
+            {
+                mesh.SetVertices(vertices);
+                if (rowCentres != null)
+                {
+                    for (int k = 0; k < vertices.Length; k += 3)
+                        rowCentres[k] = rowCentres[k + 1] = rowCentres[k + 2] = vertices[k + 1];
+                    mesh.SetUVs(1, rowCentres);
+                }
+            }
             if (topologyChanged)
             {
                 indices.Clear();

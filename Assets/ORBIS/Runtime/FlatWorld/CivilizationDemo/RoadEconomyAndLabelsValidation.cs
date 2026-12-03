@@ -109,9 +109,9 @@ namespace Orbis.Flat
                 world.TouchAppearance(tiles[2]); map.Flush();
                 SetScale(48);
                 first.Refresh(nav); map.FlushRoadSymbols();
-                Expect(tiles[2],road,"regional zoom restores the symbol");
+                Expect(tiles[2],mesh,"regional zoom keeps the visible geographic strip in charge");
                 map.CompleteLayerWarmup();
-                Expect(tiles[2],road,"in-flight chunk respects the current zoom");
+                Expect(tiles[2],mesh,"in-flight chunk preserves coverage at regional zoom");
                 world.TouchAppearance(tiles[2]); map.Flush();
                 SetScale(128);
                 first.Refresh(nav); overlap.Refresh(nav); map.FlushRoadSymbols();
@@ -312,7 +312,16 @@ namespace Orbis.Flat
 
                     case 3:
                     {
-                        if (--waitFrames > 0 || map.VisibleLayer != MapLayer.Nations) return;
+                        if (--waitFrames > 0 || map.VisibleLayer != MapLayer.Nations || !nav.IsGlobe ||
+                            Math.Abs(nav.Distance - (1 + PlanetScrollNavigationMath.HomeAltitude)) > .012) return;
+                        // The road can start on a sparsely populated coast. Survey the hemisphere
+                        // containing the most nearby capitals for the four-country label check.
+                        var capitals = core.LiveRealms.Where(r => r.Capital != null && r.Capital.Alive)
+                            .Select(r => PlanetCoordinateSystem.FromMapUV((r.Capital.Tile % core.Width + .5) / core.Width,
+                                (r.Capital.Tile / core.Width + .5) / core.Height))
+                            .Select(position => (position, normal: PlanetCoordinateSystem.SurfaceNormal(position))).ToArray();
+                        var survey = capitals.OrderByDescending(c => capitals.Count(n => PlanetVector.Dot(c.normal, n.normal) > .55)).First();
+                        nav.Recenter(survey.position, app.CalendarDay);
                         var mUpdate = typeof(FlatWorldApp).GetMethod("UpdateAW3MapLabels", Private);
                         mUpdate?.Invoke(app, null);
                         Check(app.Aw3VisibleCountryLabels >= 4 && app.Aw3VisibleCityLabels == 0,

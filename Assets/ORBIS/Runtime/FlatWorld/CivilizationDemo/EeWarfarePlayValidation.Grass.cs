@@ -13,8 +13,8 @@ namespace Orbis.Flat
         static Camera grassCamera;
         static RenderTexture grassTarget, previousGrassTarget;
         static int grassStartFrame, liveGrassFrames, grassHabitat;
-        static PlanetLocation dryGrassRoot;
-        static string dryGrassTown;
+        static PlanetLocation dryGrassRoot, grassVerge;
+        static string dryGrassTown, grassTown;
 
         static void ObserveGrassCamera(Camera rendered)
         {
@@ -71,6 +71,22 @@ namespace Orbis.Flat
                     $"Automatic Game camera contains {seenLive}/{rendered} independently isolated roadside grass pixels");
                 trees.SuppressGrassForValidation=true;
                 var painted=Shot("07f_painted_fallback_ground.png");
+                var ground=nav.SurfaceMaterial;
+                var footprint=ground.GetVector("_TownFootprint");
+                try
+                {
+                    ground.SetVector("_TownFootprint",Vector4.zero);
+                    var regional=Shot("06d_regional_plants_at_street_zoom.png");
+                    var humanScale=footprint;
+                    humanScale.w=humanScale.w>0 ? humanScale.w :
+                        (float)(app.World.Width/(2*Math.PI*EmpireCraft.Core.SettlementGround.MetreInTiles));
+                    ground.SetVector("_TownFootprint",humanScale);
+                    var street=Shot("06e_street_scale_plants.png");
+                    int coarse=PixelChanges(regional,street,15), wrong=PixelChanges(painted,street,15);
+                    Check(coarse>5000 && wrong<coarse*.05,
+                        $"Grass verge uses worker-scale plants: {wrong} mismatches; regional control changes {coarse} pixels");
+                }
+                finally { ground.SetVector("_TownFootprint",footprint); }
                 trees.SuppressGrassForValidation=false;
                 int replaced=PixelChanges(hidden,painted,5);
                 Check(replaced>1000,$"The street handoff replaces {replaced} painted pixels with both 3D draws hidden");
@@ -253,6 +269,22 @@ namespace Orbis.Flat
         static void CheckGrassCameraMove(FlatWorldApp app,FlatScrollNavigator nav,Camera camera,FlatTreePresenter trees,
             Func<string,Color32[]> shot,Func<Color32[]> withoutGrass)
         {
+            // Freeze the breeze and lighting for the geographic registration measurement.
+            // A new camera transform rebinds the local material from the ordinary map.
+            var up=nav.LocalFrame.Up;
+            var overhead=new Vector3((float)up.X,(float)up.Y,(float)up.Z);
+            trees.GrassWindForValidation=new Vector2(.9f,.3f);
+            trees.GrassClockForValidation=.5f;
+            void PrepareFrame()
+            {
+                nav.SyncMaterials();
+                var ground=nav.SurfaceMaterial;
+                ground.SetVector("_FlatSun",overhead);
+                ground.SetFloat("_FlatDayNight",1);
+                ground.SetFloat("_FlatCloudShadows",0);
+                trees.Tick(true);
+            }
+            PrepareFrame();
             var first=GrassCoverage(shot(null),withoutGrass());
             var samples=new List<(Vector2Int Centre,PlanetLocation Site,Vector2 Screen)>();
             // Cover contiguous windows across the image. In a sparse dry field most visible
@@ -270,8 +302,7 @@ namespace Orbis.Flat
             // 13-pixel offset as well, so even a dense, unrelated grass pattern cannot pass by chance.
             void VerifyMove(string motion,bool rebase)
             {
-                nav.SyncMaterials();
-                trees.Tick(true);
+                PrepareFrame();
                 var current=GrassCoverage(shot(null),withoutGrass());
                 int count=0,match=0,wrong=0,landmarks=0;
                 float travel=0;
@@ -320,6 +351,40 @@ namespace Orbis.Flat
             return false;
         }
 
+        // Look for a sunlit, vegetated town edge independently of where the
+        // economy happened to send the first logger (including inside its own town).
+        static (PlanetLocation Location,string Town) FindGrassVerge(FlatWorldApp app,TownCivilizationDemo demo)
+        {
+            var catalog=Get<TownSiteCatalog>(demo,"catalog");
+            var states=Get<Dictionary<int,TownSettlement>>(demo,"states");
+            var world=app.World;
+            double tileAngle=2*Math.PI/world.Width;
+            var sun=app.Navigation.SurfaceMaterial.GetVector("_FlatSun");
+            var sites=new List<FlatGrassSite>();
+            int bestScore=0;
+            (PlanetLocation Location,string Town) best=default;
+            foreach(var town in catalog.Sites)
+            {
+                if(town.Scale<=0 || !states.TryGetValue(town.Key,out var state))continue;
+                var up=PlanetCoordinateSystem.SurfaceNormal(town.Location);
+                if(up.X*sun.x+up.Y*sun.y+up.Z*sun.z<.25)continue;
+                for(int k=0;k<8;k++)
+                {
+                    float a=k*(Mathf.PI/4);
+                    float metres=state.UrbanOuterRadiusMetres+(float)(.025*tileAngle/town.Scale);
+                    var edge=town.Offset(new Vector2(Mathf.Cos(a),Mathf.Sin(a))*metres);
+                    FlatGrassSites.Collect(world,edge.Longitude,edge.Latitude,.24*tileAngle,sites);
+                    int reeds=sites.Count(s=>world.Facts.Vegetation[s.Tile]==VegetationCover.Marsh);
+                    int score=sites.Count+2*reeds;
+                    if(score<=bestScore)continue;
+                    bestScore=score;
+                    best=(edge,town.Name);
+                }
+            }
+            if(best.Town==null)throw new InvalidOperationException("No sunlit grass verge beside an inhabited town");
+            return best;
+        }
+
         static bool CheckGrassHabitats(string output,FlatWorldApp app,TownCivilizationDemo demo,
             FlatScrollNavigator nav,Camera camera)
         {
@@ -353,7 +418,7 @@ namespace Orbis.Flat
                     bool closeVisible=!close || (tufts>0 && pixels>30);
                     bool properRegional=!regional || (!nav.TownZoomAvailable && nav.PixelsPerTile<=nav.NativeMaximumPixelsPerTile*1.01f && tufts==0 && pixels==0);
                     Check(natural && nav.IsFlat && dry && closeVisible && properRegional,
-                        $"{name}: {map.VisibleLayer} {world.Facts.Vegetation[tile]} tile={tile}, flat={nav.IsFlat}, zoom={nav.PixelsPerTile:F1} px/tile, townZoom={nav.TownZoomAvailable}, proceduralSites={sites.Count}, tufts={tufts}, visiblePixels={pixels}, town={(grassHabitat==2?dryGrassTown:city.Name)}");
+                        $"{name}: {map.VisibleLayer} {world.Facts.Vegetation[tile]} tile={tile}, flat={nav.IsFlat}, zoom={nav.PixelsPerTile:F1} px/tile, townZoom={nav.TownZoomAvailable}, proceduralSites={sites.Count}, tufts={tufts}, visiblePixels={pixels}, town={(grassHabitat==2?dryGrassTown:grassHabitat==1?grassTown:city.Name)}");
                 }
                 finally
                 {
@@ -379,15 +444,20 @@ namespace Orbis.Flat
                 }
                 return true;
             }
-            Capture(grassHabitat==0?"08a_city_delivery_gate":"08b_city_fringe",centre,grassHabitat==1,false);
-            if(grassHabitat++==0)
+            if(grassHabitat==0)
             {
-                FlatGrassSites.Collect(world,city.Location.Longitude,city.Location.Latitude,2*angle,sites);
-                if(sites.Count==0)throw new InvalidOperationException("No geographic grass around the inhabited city");
-                var nearest=sites.OrderBy(s=>TownRoadNetwork.Separation(city.Location,new PlanetLocation(s.Longitude,s.Latitude))).First();
-                nav.BeginTownView(new PlanetLocation(nearest.Longitude,nearest.Latitude),975,app.CalendarDay);
+                Capture("08a_city_delivery_gate",centre,false,false);
+                (grassVerge,grassTown)=FindGrassVerge(app,demo);
+                nav.BeginTownView(grassVerge,1820,app.CalendarDay);
+                grassHabitat=1;
                 return false;
             }
+            if(!CheckGrassPixels(output,app,camera,nav))return false;
+            nav.BeginTownView(grassVerge,975,app.CalendarDay);
+            demo.Tick(0,false,true,true,nav.SurfaceMaterial.GetVector("_FlatSun"));
+            trees.Tick(true);
+            Capture("08b_city_fringe",grassVerge,true,false);
+            grassHabitat=2;
             PlanetLocation TileCentre(int i)=>PlanetCoordinateSystem.FromMapUV((i%world.Width+.5)/world.Width,
                 (i/world.Width+.5)/world.Height);
             // Look for a dry tile at the edge of an actual settlement. Aim just inside

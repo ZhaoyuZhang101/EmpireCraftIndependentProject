@@ -16,6 +16,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
         [HideInInspector] _FlatNightAdaptation("Local dark adaptation", Float) = 0
         [HideInInspector] _SkyTex("Geographic cloud column", 2D) = "black" {}
         [HideInInspector] _RoadShape("Length and half widths in tiles", Vector) = (1,.019,.019,.019)
+        [HideInInspector] _MapHalfPixel("Minimum regional road half-width in pixels", Float) = 0
         [HideInInspector] _TownDistrict("Parcel surface", Float) = 0
         [HideInInspector] _RoadStyle("Engineered surface: 0 historic, 1 asphalt, 2 expressway, 3 railway, 4 light rail, 5 urban collector", Float) = 0
     }
@@ -39,6 +40,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
             #include "FlatSkyComposite.cginc"
             #include "../CivilizationDemo/TownWatchLighting.cginc"
             float4 _RoadShape;
+            float _MapHalfPixel;
             half _TownDistrict;
             half _RoadStyle;
             struct In
@@ -46,6 +48,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                 float4 vertex : POSITION;
                 float3 radial : NORMAL;
                 float2 road : TEXCOORD0;
+                float3 centre : TEXCOORD1;
             };
             struct Out
             {
@@ -59,6 +62,19 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
             {
                 Out o;
                 o.pos = UnityObjectToClipPos(v.vertex);
+                // Preserve the surveyed centreline when the two wheel tracks merge into a
+                // single distant stroke. Urban paving and rail meshes retain their own width.
+                if (_MapHalfPixel > 0 && v.road.x != 0 && o.pos.w > 0)
+                {
+                    float4 centre = UnityObjectToClipPos(float4(v.centre, 1));
+                    if (centre.w > 0)
+                    {
+                        float2 offset = o.pos.xy / o.pos.w - centre.xy / centre.w;
+                        float halfPixels = length(offset * _ScreenParams.xy * .5);
+                        float extra = clamp(_MapHalfPixel / max(.001, halfPixels) - 1, 0, 3);
+                        o.pos.xy += offset * (extra * o.pos.w);
+                    }
+                }
                 o.road = v.road;
                 o.world = mul(unity_ObjectToWorld, v.vertex).xyz;
                 float2 uv = OrbisFastWeatherUV(v.radial);
@@ -99,7 +115,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                 alpha *= smoothstep(0, .70, endDistance);
                 float drift = (Noise(float2(ground.y*.56, x > 0 ? 1.3 : 6.1)) - .5) * .10;
                 float lane = abs(abs(x) - .39 - drift);
-                float ruts = (1 - smoothstep(.055, .22 + pixel*.18, lane)) * smoothstep(.32, 2.4, endDistance);
+                float ruts = (1 - smoothstep(.055, .22 + pixel*.18, lane)) * smoothstep(.32, 2.4, endDistance) * detail;
                 float dry = Noise(ground * .85 + float2(6.2, .5));
                 half3 soil = lerp(half3(.53,.445,.325), half3(.65,.545,.395), dry);
                 half3 base = lerp(soil, half3(.72,.625,.465), ruts * lerp(.30,.76,detail));

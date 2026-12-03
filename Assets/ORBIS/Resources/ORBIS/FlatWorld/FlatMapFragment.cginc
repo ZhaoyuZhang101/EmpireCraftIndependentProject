@@ -148,10 +148,8 @@
     gFragCycloneWind=FlatCycloneLocalWind(i.uv);
 #endif
     float2 cell=float2(frac(i.uv.x),clamp(i.uv.y,0,1-_MapSize.w*.0001))*_MapSize.xy,id=floor(cell),f=frac(cell),uv=(id+.5)*_MapSize.zw;
-#ifdef ORBIS_LOCAL_SURFACE
     float2 cellDx,cellDy;FlatCellScreenDerivatives(cell,cellDx,cellDy);
     float2 cellPerPixel=max(1e-5,sqrt(cellDx*cellDx+cellDy*cellDy));
-#endif
 #ifdef ORBIS_DIAGNOSTIC
     // Class colours use exact tile centres. The flow layer uses a smooth
     // pressure/SST map below its independently sampled vector field.
@@ -406,15 +404,15 @@
      if(structure>.5&&structure<2.5)
       structureOffset.y/=lerp(1,FlatArtworkLatitudeScale(uv.y),_LocalPhysicalArtwork);
      #endif
-     if(structure>.5&&_PixelsPerTile>=4)
+     if(structure>.5&&structure<2.5&&_PixelsPerTile>=4)
      {
       float2 q=abs(structureOffset);float mark=0;
       if(structure<1.5)mark=(1-step(.22,q.x))*(1-step(.22,q.y));
-      else if(structure<2.5)mark=(1-step(.34,q.x))*(1-step(.30,q.y))*step(.45,frac((structureOffset.y+.5)*5));
-      else if(structure<3.5)mark=1-step(.075,q.x);
-      else mark=(1-step(.16,q.x))*(1-step(.42,q.y));
+      else mark=(1-step(.34,q.x))*(1-step(.30,q.y))*step(.45,frac((structureOffset.y+.5)*5));
       col=lerp(col,FlatColor(structure<1.5?float3(.96,.83,.53):float3(.73,.66,.46))*illumination,mark*.9*(1-_DetailWeight));
      }
+     [branch] if(structure>2.5&&_PixelsPerTile>2)
+      col=PDRoad(col,cell,cellPerPixel,waterMask,structure>3.5,illumination);
      // Each prop quantizes in its latitude-corrected art frame. Quantizing the
      // geographic receiver first discards most crown rows near the poles.
      if(_DetailWeight>0)
