@@ -18,10 +18,13 @@
 // Unset it reads black: no district lines and every unowned tile counts as land.
 
 float _TerritoryCityLines; // 0 = no district lines, 1 = dashed county lines, 2 = solid district lines
+float _Ck3Atlas;
+float4 _ParchmentSelection; // hover ID, selected ID, district visibility, reserved
 
 struct FlatTerritory
 {
     float4 owner;   // winning tile's owner pixel (rgb ink, alpha polity id)
+    float regionId;
     float edge;     // screen pixels to the realm border (large when there is none nearby)
     float city;     // screen pixels to a district border inside the realm
     float pixelsPerTile;
@@ -107,6 +110,9 @@ FlatTerritory FlatTerritoryAt(sampler2D owners,Texture2D cities,float2 cell)
         float4 c=cities.Load(int3((int2)tile,0));
         float id=round(o.a*255),cityId=round(c.r*255)+round(c.g*255)*256;
         float sea=step(.5,c.b)*step(id,.5);
+        // Low byte zero is always unclaimed. District data is linear, with its sea flag in B's high bit.
+        if (_Ck3Atlas > .5 && id > 0)
+            id += 255 * (round(c.a*255) + 256 * (round(c.b*255) - 128*step(.5,c.b)));
         float rise=(FlatVisualSample(float4(tileUV,0,0)).r-here)/160;
         float w=wx[i]*wy[j]*(1-sea)/(1+rise*rise);
         if(w>0)
@@ -124,6 +130,7 @@ FlatTerritory FlatTerritoryAt(sampler2D owners,Texture2D cities,float2 cell)
     FlatTerritoryTopTwo(cityVotes,cityW,citySecond,cityPick);
     bool voted=total>1e-4;
     t.owner=voted?ink0*pick.x+ink1*pick.y+ink2*pick.z+ink3*pick.w:0;
+    t.regionId=voted?dot(ids,pick):0;
     t.edge=FlatTerritoryPixels(voted?(bestW-second)/total:1);
     t.city=FlatTerritoryPixels(cityTotal>1e-4&&citySecond>0?(cityW-citySecond)/cityTotal:1);
     return t;
@@ -163,7 +170,6 @@ float3 FlatTerritoryTint(float3 ground,FlatTerritory t,float water,float3 light,
 
 // The atlas uses the terrain's geographic coordinates and the live territory vote.
 // Scale is the number of viewport heights in one equatorial circumference.
-float _Ck3Atlas;
 float3 FlatPoliticalSurface(float3 ground, FlatTerritory t, float water, float3 light, float2 cell,
                             float pixelsPerTile, float bed, float2 slope, float depth, float shoreDistance, float riverInk)
 {
@@ -207,6 +213,14 @@ float3 FlatPoliticalSurface(float3 ground, FlatTerritory t, float water, float3 
     float3 realm = t.owner.rgb * inkLight;
     float opacity = lerp(lerp(.24, .64, paper), .88, band);
     result = lerp(result, realm * lerp(1, lerp(.30, .70, paper), outline), owned * opacity);
+    float district = (1 - smoothstep(.15, 1.05, t.city)) * smoothstep(1.8, 4, t.edge);
+    result = lerp(result, realm * .52, owned * district * smoothstep(5, 14, scale) * _ParchmentSelection.z * .62);
+    // Both fill and rim follow the same winning territory as the printed border at every zoom.
+    float hover = t.regionId == _ParchmentSelection.x ? .50 : 0;
+    float selected = t.regionId == _ParchmentSelection.y ? 1 : 0;
+    float emphasis = max(hover, selected) * owned;
+    float rim = 1 - smoothstep(.8, 3.2, t.edge);
+    result = lerp(result, lerp(result, FlatColor(float3(1,.91,.64)), .28 + .72*rim), emphasis);
     float shore = saturate(1 - abs(water - .5) / max(fwidth(water), .001));
     result = lerp(result, FlatColor(float3(.19, .31, .33)) * sheetLight, shore * paper * .50);
     result = lerp(result, FlatColor(float3(.26, .45, .53)) * sheetLight, saturate(riverInk) * (1-water) * paper * .80);

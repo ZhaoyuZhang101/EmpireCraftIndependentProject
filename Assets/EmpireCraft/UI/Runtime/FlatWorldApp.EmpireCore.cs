@@ -91,28 +91,35 @@ namespace Orbis.Flat
                 coreOwnerPixels = new Color32[size];
                 coreOwnersRevision = -1;
                 if (coreCities) Destroy(coreCities);
-                coreCities = new Texture2D(w.Width, w.Height, TextureFormat.RGBA32, false, false)
+                coreCities = new Texture2D(w.Width, w.Height, TextureFormat.RGBA32, false, true)
                 { name = "EmpireCraft city districts", filterMode = FilterMode.Point, wrapModeU = TextureWrapMode.Repeat, wrapModeV = TextureWrapMode.Clamp, anisoLevel = 0 };
                 coreCityPixels = new Color32[size];
             }
             bool worldChanged = !ReferenceEquals(w, coreOwnersWorld);
+            bool parchment = map.Layer == MapLayer.Ck3Atlas;
+            bool atlasChanged = parchment ? ParchmentNeedsRebuild(w) : parchmentIndex != null;
             long activeKey = activeRealm != null && activeRealm.Alive ? activeRealm.Key : -1L;
             bool modeChanged = aw3PoliticalMode != coreOwnersMode || aw3VassalFocusKey != coreOwnersFocusKey ||
                                (aw3PoliticalMode == AW3PoliticalMapMode.VassalHierarchical && activeKey != coreOwnersActiveKey);
-            if (worldChanged || modeChanged || w.TerritoryRevision != coreOwnersRevision || w.Year != coreOwnersYear ||
+            if (worldChanged || modeChanged || atlasChanged || w.TerritoryRevision != coreOwnersRevision || w.Year != coreOwnersYear ||
                 coreWildernessVersion != WildernessSystem.Version)
             {
                 float now = Time.realtimeSinceStartup;
-                if (worldChanged || modeChanged || coreOwnersRevision < 0 || now - lastCoreOwnersBuildTime >= 0.45f)
+                if (worldChanged || modeChanged || atlasChanged || coreOwnersRevision < 0 || now - lastCoreOwnersBuildTime >= 0.45f)
                 {
                     coreOwnersWorld = w; coreOwnersRevision = w.TerritoryRevision; coreOwnersYear = w.Year;
                     coreWildernessVersion = WildernessSystem.Version;
                     coreOwnersMode = aw3PoliticalMode; coreOwnersFocusKey = aw3VassalFocusKey; coreOwnersActiveKey = activeKey;
                     lastCoreOwnersBuildTime = now;
-                    PaintCoreTerritoryPixels(w, coreOwnerPixels);
+                    if (parchment) PaintParchment(w, worldChanged);
+                    else
+                    {
+                        parchmentIndex = null;
+                        PaintCoreTerritoryPixels(w, coreOwnerPixels);
+                        PaintCoreCityPixels(w, coreCityPixels);
+                    }
                     coreOwners.SetPixels32(coreOwnerPixels);
                     coreOwners.Apply(false, false);
-                    PaintCoreCityPixels(w, coreCityPixels);
                     coreCities.SetPixels32(coreCityPixels);
                     coreCities.Apply(false, false);
                 }

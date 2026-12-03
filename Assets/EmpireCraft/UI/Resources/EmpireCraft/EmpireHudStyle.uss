@@ -942,6 +942,24 @@
     align-items: center;
     margin-bottom: 3px;
 }
+
+.ec-legend.ec-parchment-open { max-height: 235px; }
+.ec-parchment-open #ecLegendScroll { display: none; }
+.ec-parchment-row { flex-direction: row; flex-wrap: wrap; align-items: center; margin-top: 3px; }
+.ec-parchment-level { flex-grow: 1; height: 22px; margin-left: 0; margin-right: 2px;
+    transition-property: background-color, border-color; transition-duration: 120ms; }
+.ec-parchment-level.ec-sel { background-color: rgb(91, 67, 36); border-color: rgb(206, 163, 86); }
+.ec-parchment-level.ec-sel > .ec-min-btn-text { color: rgb(255, 233, 185); }
+.ec-parchment-level:hover { border-color: rgb(241, 204, 137); }
+#ecParchmentLevels .ec-min-btn { transition-property: scale, background-color, border-color; transition-duration: 100ms; }
+#ecParchmentLevels .ec-min-btn:active { scale: .96 .96; }
+.ec-parchment-context { flex-grow: 1; color: var(--ec-sub); font-size: var(--ec-fs-11); }
+.ec-parchment-card { max-height: 0; overflow: hidden; transition-property: max-height; transition-duration: 180ms; }
+.ec-parchment-card.ec-has-region { max-height: 115px; }
+.ec-parchment-name { flex-grow: 1; flex-shrink: 1; color: var(--ec-gold); -unity-font-style: bold; font-size: var(--ec-fs-14); }
+.ec-parchment-note { color: var(--ec-sub); white-space: normal; font-size: var(--ec-fs-11); }
+.ec-parchment-ping { position: absolute; width: 24px; height: 24px; border-radius: 12px;
+    border-width: 2px; border-color: rgb(255, 229, 162); opacity: 0; }
 .ec-aw3-lbar > .ec-mini-btn {
     margin-left: 0;
     margin-right: 3px;

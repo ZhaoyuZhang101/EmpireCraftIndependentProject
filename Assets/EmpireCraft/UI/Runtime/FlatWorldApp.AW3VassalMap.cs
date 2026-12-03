@@ -83,6 +83,7 @@ namespace Orbis.Flat
                 aw3LegendBar.Add(aw3BtnDrill);
                 aw3LegendBar.Add(aw3BtnUp);
                 hudLegend.Insert(hudLegend.IndexOf(legendScroll), aw3LegendBar);
+                InitParchmentControls(legendScroll);
             }
 
             // 60 Hz UI Toolkit frame-synced label projection so calligraphy glides cleanly with pan/zoom/spin.
@@ -127,6 +128,7 @@ namespace Orbis.Flat
             if (aw3LabelLayer == null) return;
             var layer = (MapLayer)layerField.index;
             bool political = FlatPalette.IsPolitical(layer);
+            SyncParchmentVisibility();
             if (!political) aw3ReturnLayer = layer;
             bool visible = political && (!map || !map.InSettlementDetail);
             if (visible && aw3MapLabelsEnabled) aw3Projection.Resume();
@@ -144,6 +146,11 @@ namespace Orbis.Flat
                 navigation && map && map.ShowsPoliticalTerrain && toolField.index == 0 &&
                 corePower == CorePower.None && root.panel?.Pick(editPointer) == viewport)
             {
+                if (map.ShowsCk3Atlas)
+                {
+                    UpdateParchmentHover(w);
+                    return;
+                }
                 int tile = navigation.Pick(ScreenPoint(editPointer));
                 var realm = EffectiveRealmAt(w, tile);
                 if (realm != null && realm.Alive)
@@ -153,6 +160,7 @@ namespace Orbis.Flat
                     return;
                 }
             }
+            SetParchmentHover(0);
             aw3HoverTip.Hide();
         }
 
@@ -191,6 +199,7 @@ namespace Orbis.Flat
         void SyncAW3LegendControls()
         {
             if (aw3LegendBar == null) return;
+            SyncParchmentVisibility();
             bool onNations = CoreHere() != null && layerField != null && layerField.index == (int)MapLayer.Nations;
             aw3LegendBar.EnableInClassList("ec-hidden", !onNations);
             if (!onNations) return;
@@ -360,6 +369,12 @@ namespace Orbis.Flat
 
         void EnsureAW3LabelPlan(EmpireWorld w)
         {
+            if (map.ShowsCk3Atlas)
+            {
+                aw3LabelRevision = -1;
+                aw3LabelPlan = parchmentIndex?.World == w ? parchmentIndex.Labels() : null;
+                return;
+            }
             long activeKey = activeRealm != null && activeRealm.Alive ? activeRealm.Key : -1L;
             if (aw3LabelPlan != null &&
                 ReferenceEquals(aw3LabelWorld, w) &&
@@ -457,7 +472,7 @@ namespace Orbis.Flat
 
                     var lbl = AcquireLabel(aw3CountryPool, usedCountry++, "ec-aw3-lbl-country", beiwei);
                     // 铭牌字体 (TerritoryFonts): the chosen calligraphy, or the small seal for Huaxia names.
-                    bool sealName = TerritoryFonts.SealHuaxia && SealRealm(w, e.EntityKey) && TerritoryFonts.Seal.HasValue;
+                    bool sealName = e.EntityKey >= 0 && TerritoryFonts.SealHuaxia && SealRealm(w, e.EntityKey) && TerritoryFonts.Seal.HasValue;
                     var fontDef = sealName ? TerritoryFonts.Seal : TerritoryFonts.Main;
                     string fontKey = sealName ? "seal" : "main:" + TerritoryFonts.Choice;
                     if (fontDef.HasValue && !Equals(lbl.userData, fontKey)) { lbl.style.unityFontDefinition = fontDef.Value; lbl.userData = fontKey; }

@@ -1065,7 +1065,11 @@ namespace Orbis.Flat
         {
             if(World==null||Busy||!navigation)return;
             if(townDemo && toolField.index==0 && corePower==CorePower.None && townDemo.Pick(ScreenPoint(position)))return;
-            if(!navigation.TryGetPlanetLocation(ScreenPoint(position),out var location))return;
+            if(!navigation.TryGetPlanetLocation(ScreenPoint(position),out var location))
+            {
+                if(map.ShowsCk3Atlas && toolField.index==0 && corePower==CorePower.None) ClearParchmentSelection();
+                return;
+            }
             if(toolField.value==SeaRouteToolName)
             {
                 PickSeaPoint(location);
@@ -1095,6 +1099,8 @@ namespace Orbis.Flat
                 return;
             }
             var water=WaterAtLocation(location);
+            if(map.ShowsCk3Atlas && toolField.index==0 && corePower==CorePower.None)
+                PickParchment(hit,water,position);
             bool matches=SameSurface(water,World.Water[hit]);
             if(matches&&World.Owner[hit]>=0)activeNation=World.Owner[hit];
             if(!navigation.IsFlat){UpdateHUD();return;}

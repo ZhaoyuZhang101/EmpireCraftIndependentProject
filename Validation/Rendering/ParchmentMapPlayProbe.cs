@@ -51,6 +51,9 @@ public static class ParchmentMapPlayProbe
             Require((int)category.GetValue(app) == 3, "The Human Geography group did not open");
             Switch(MapLayer.Ck3Atlas);
             Require((int)category.GetValue(app) == -1, "The standalone map left a category popout open");
+            type.GetMethod("SyncAW3LegendControls", Private).Invoke(app, null);
+            Require(root.Q("ecParchmentLevels") != null && !root.Q("ecParchmentLevels").ClassListContains("ec-hidden"),
+                "The parchment map has no political level selector");
             Require(grade && !grade.enabled && terrain == map.DisplayTexture, "Expected one map style over the physical terrain");
             CheckFlags(1, 1);
             detail.Invoke(map, new object[] { true });
