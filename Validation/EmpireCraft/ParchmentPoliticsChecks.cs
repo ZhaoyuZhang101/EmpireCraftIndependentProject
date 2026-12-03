@@ -8,6 +8,7 @@ public static partial class RulesChecks
 {
     public static void ParchmentPolitics()
     {
+        ParchmentThemes();
         ParchmentBorders();
         ParchmentStatus();
         var map = FlatGenerator.Generate(256, 128, "Parchment borders", TerrainPreset.Continents, default);

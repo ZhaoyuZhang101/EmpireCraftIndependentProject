@@ -29,7 +29,7 @@ namespace Orbis.Flat
 
         void SyncParchmentStatus()
         {
-            var selection = parchmentVisible && isActiveAndEnabled &&
+            var selection = parchmentTheme == ParchmentTheme.Political && parchmentVisible && isActiveAndEnabled &&
                 (parchmentLevel == ParchmentLevel.Domains || parchmentLevel == ParchmentLevel.Realms || parchmentLevel == ParchmentLevel.Cities)
                 ? parchmentSelected : null;
             var source = selection != null ? parchmentIndex : null;

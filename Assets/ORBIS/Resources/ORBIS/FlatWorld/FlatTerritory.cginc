@@ -3,6 +3,7 @@
 #include "FlatSurfaceField.cginc"
 #include "FlatParchmentSurface.cginc"
 #include "FlatParchmentStatus.cginc"
+#include "FlatParchmentThemes.cginc"
 
 // Administrative-map territory ("行政图" style):
 // the owner texture holds one pixel per tile, so drawing it as-is gives square blocks. Here every
@@ -227,7 +228,8 @@ float3 FlatPoliticalSurface(float3 ground, sampler2D owners, Texture2D cities, f
     // Once the parchment ink has faded completely, the 4x4 relief-weighted vote is invisible.
     [branch] if (_Ck3Atlas > .5 && mapWeight <= 0) return ground;
 
-    FlatTerritory t = FlatTerritoryAt(owners, cities, cell);
+    FlatTerritory t = (FlatTerritory)0;
+    [branch] if (_Ck3Atlas < .5 || _ParchmentTheme.x < .5) t = FlatTerritoryAt(owners, cities, cell);
     [branch] if (_Ck3Atlas < .5)
         return FlatTerritoryTint(ground, t, water, light, cell);
 
@@ -239,6 +241,11 @@ float3 FlatPoliticalSurface(float3 ground, sampler2D owners, Texture2D cities, f
     float3 result = FlatParchmentSheet(ground, phase, cell, light, macroAlbedo, bed, slope, water,
                                       depth, shoreDistance, lake, riverWater, ice, paper, sheetLight, hill);
     paperCoverage = paper * mapWeight;
+    [branch] if (_ParchmentTheme.x > .5)
+    {
+        result = FlatParchmentThemeWash(result, cell, water, light, terrainRelief, paper, sheetLight, hill, _ParchmentSelection.xy);
+        return lerp(ground, result, mapWeight);
+    }
 
     // The vote preserves the fine shape. The geodesic field supplies a wider independent wash;
     // the detailed signed coastline joins it as the camera approaches the physical terrain.

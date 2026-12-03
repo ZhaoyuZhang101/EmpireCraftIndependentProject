@@ -17,6 +17,15 @@ namespace Orbis.Flat
         const int ObjectLayer = 30;
         static readonly ProfilerMarker tickMarker = new ProfilerMarker("ORBIS.Towns.Tick");
         readonly Dictionary<int, TownSettlement> states = new Dictionary<int, TownSettlement>();
+        internal int? ParchmentCompletedLots(EmpireWorld world, int cityId)
+        {
+            if (world != empire || !states.TryGetValue(cityId, out var town) || town.Village) return null;
+            int count = town.Completed + town.CountCompletedReclaimedLots();
+            if (town.UrbanExpansionTier >= 1) count += town.CountCompletedExpansionLots(1);
+            if (town.UrbanExpansionTier >= 2) count += town.CountCompletedExpansionLots(2);
+            return count;
+        }
+
         readonly Dictionary<int, TownDemoView> views = new Dictionary<int, TownDemoView>();
         readonly List<TownSite> visible = new List<TownSite>();
         readonly List<int> evict = new List<int>();

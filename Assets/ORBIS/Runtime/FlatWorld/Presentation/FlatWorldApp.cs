@@ -840,6 +840,7 @@ namespace Orbis.Flat
             if(next.LocalWater&&hazardLiveWeatherToggle!=null)next.LocalWater.AutoWeatherEvents=hazardLiveWeatherToggle.value;
             naturalLabels?.Reset();
             ResetNaturalAtlas();
+            if (districtWorld != null && districtWorld.Map != world) ReleaseThemeSurface();
             DeselectEmpireRoadTool();
             World=world;Simulation=simulation;simulationStep=simulation.Step;map=next;navigation=nextNav;globe=nextGlobe;wildlife=nextWildlife;solarClock.Reset();
             // Keep the provider active so Unity releases its native/GPU caches on destruction.
@@ -1104,7 +1105,7 @@ namespace Orbis.Flat
             }
             var water=WaterAtLocation(location);
             if(map.ShowsCk3Atlas && toolField.index==0 && corePower==CorePower.None)
-                PickParchment(hit,water,position);
+                PickParchment(hit,water,position,location);
             bool matches=SameSurface(water,World.Water[hit]);
             if(matches&&World.Owner[hit]>=0)activeNation=World.Owner[hit];
             if(!navigation.IsFlat){UpdateHUD();return;}
@@ -1479,7 +1480,7 @@ namespace Orbis.Flat
         {return new[]{"无","聚落","农田","道路","桥梁"}[(int)s];}
         static string WaterName(WaterKind w)
         {switch(w){case WaterKind.DeepOcean:return "深海";case WaterKind.MiddleOcean:return "中海";case WaterKind.ShallowOcean:return "浅海";case WaterKind.Lake:return "淡水湖";case WaterKind.River:return "淡水河流";default:return "陆地";}}
-        void OnDisable() { naturalLabels?.Hide(); empireRoadOverlay?.Hide(); ResetParchmentLabels(); ReleaseParchmentBorders(); }
+        void OnDisable() { naturalLabels?.Hide(); empireRoadOverlay?.Hide(); ResetParchmentLabels(); ReleaseParchmentBorders(); ReleaseThemeSurface(); }
         void OnDestroy()
         {
             empireRoadOverlay?.Dispose();

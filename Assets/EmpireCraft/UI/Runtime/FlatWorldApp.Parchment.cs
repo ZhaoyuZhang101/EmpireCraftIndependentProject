@@ -49,6 +49,9 @@ namespace Orbis.Flat
             var row = new VisualElement();
             row.AddToClassList("ec-parchment-row");
             parchmentLevels.Add(row);
+            politicalLevelsRow = row;
+            InitThemeLegend();
+            InitParchmentModeBar();
             AddLevel(ParchmentLevel.Domains, "宗主", "合并宗主与封臣，选中后可逐级展开");
             AddLevel(ParchmentLevel.Realms, "列国", "查看各国直接管辖的土地");
             AddLevel(ParchmentLevel.Cities, "城辖", "按每座城市的实际辖区着色");
@@ -104,17 +107,20 @@ namespace Orbis.Flat
         {
             if (parchmentLevels == null) return;
             bool visible = !Busy && map && map.ShowsCk3Atlas && map.Layer == MapLayer.Ck3Atlas && CoreHere() != null;
+            SyncParchmentModeBar(visible);
             if (visible == parchmentVisible) return;
             parchmentVisible = visible;
             parchmentLevels.EnableInClassList("ec-hidden", !visible);
             hudLegend.EnableInClassList("ec-parchment-open", visible);
             if (visible)
             {
+                RefreshThemeLegend();
                 RefreshParchmentCard();
                 RevealParchment(parchmentLevels);
             }
             else
             {
+                BindThemePage(Vector4.zero);
                 ReleaseParchmentBorders();
                 ClearParchmentSelection();
                 if (parchmentMotion?.isRunning == true) parchmentMotion.Stop();
@@ -138,6 +144,7 @@ namespace Orbis.Flat
 
         AW3MapLabelPlan GetParchmentLabels(EmpireWorld world)
         {
+            if (parchmentTheme != ParchmentTheme.Political) return null;
             var source = parchmentIndex?.World == world ? parchmentIndex : null;
             if (source == parchmentLabelSource) return parchmentLabels;
             parchmentLabelRequest?.Cancel();
@@ -384,7 +391,9 @@ namespace Orbis.Flat
 
         void PublishParchmentFocus()
         {
-            Shader.SetGlobalVector(ParchmentSelectionId, new Vector4(parchmentHover, parchmentSelected?.Ink ?? 0,
+            int selectedInk = parchmentTheme == ParchmentTheme.Political ? parchmentSelected?.Ink ?? 0 :
+                FlatTerrainAnalysis.AreaWater(themePickedWater) ? 0 : ThemeAt(parchmentTile, themePickedCell)?.Category?.Ink ?? 0;
+            Shader.SetGlobalVector(ParchmentSelectionId, new Vector4(parchmentHover, selectedInk,
                 parchmentLevel == ParchmentLevel.Cities ? 0 : 1, (int)parchmentLevel));
             SyncParchmentStatus();
         }
@@ -392,11 +401,24 @@ namespace Orbis.Flat
         void UpdateParchmentHover(EmpireWorld w)
         {
             var screen = ScreenPoint(editPointer);
-            if (navigation.TryGetPlanetLocation(screen, out var location) && !FlatTerrainAnalysis.AreaWater(WaterAtLocation(location)))
+            if (navigation.TryGetPlanetLocation(screen, out var location))
             {
                 int tile = w.Map.Index((int)(PlanetCoordinateSystem.MapU(location)*w.Width),
                     Mathf.Clamp((int)(PlanetCoordinateSystem.MapV(location)*w.Height), 0, w.Height-1));
-                var area = ParchmentAt(w, tile);
+                var water = WaterAtLocation(location);
+                if (parchmentTheme != ParchmentTheme.Political)
+                {
+                    int cityId = FlatTerrainAnalysis.AreaWater(water) ? -1 : ThemeCityId(tile, ThemeCell(location));
+                    var district = thematicMap?.ForCity(cityId);
+                    SetParchmentHover(district?.Category?.Ink ?? 0);
+                    string tip = parchmentTheme == ParchmentTheme.Terrain ? TerrainDetail(tile, water) :
+                        district != null ? district.City.Name + " · " + district.ValueText :
+                        SurveyedCity(cityId) is City city ? city.Name + " · " + MissingThemeRecord() : null;
+                    if (tip == null) aw3HoverTip.Hide();
+                    else { aw3HoverTip.Show(tip); aw3HoverTip.PositionAt(editPointer); }
+                    return;
+                }
+                var area = FlatTerrainAnalysis.AreaWater(water) ? null : ParchmentAt(w, tile);
                 if (area != null)
                 {
                     SetParchmentHover(area.Ink);
@@ -409,10 +431,23 @@ namespace Orbis.Flat
             aw3HoverTip.Hide();
         }
 
-        void PickParchment(int tile, WaterKind water, Vector2 position)
+        void PickParchment(int tile, WaterKind water, Vector2 position, PlanetLocation location)
         {
             var w = CoreHere();
-            if (w == null || FlatTerrainAnalysis.AreaWater(water)) { ClearParchmentSelection(); return; }
+            if (w == null) { ClearParchmentSelection(); return; }
+            themePickedWater = water;
+            themePickedCell = ThemeCell(location);
+            if (parchmentTheme != ParchmentTheme.Political)
+            {
+                SyncCoreTerritory();
+                parchmentTile = tile;
+                PublishParchmentFocus();
+                RefreshParchmentCard();
+                RevealParchment(parchmentCard);
+                PingParchment(position);
+                return;
+            }
+            if (FlatTerrainAnalysis.AreaWater(water)) { ClearParchmentSelection(); return; }
             SyncCoreTerritory();
             var area = ParchmentAt(w, tile);
             if (area == null && parchmentFocus >= 0 && EffectiveRealmAt(w, tile) != null)
@@ -436,6 +471,7 @@ namespace Orbis.Flat
         void ClearParchmentSelection()
         {
             parchmentTile = -1;
+            themePickedCell = null;
             parchmentSelected = null;
             parchmentHover = 0;
             PublishParchmentFocus();
@@ -448,6 +484,7 @@ namespace Orbis.Flat
         void RefreshParchmentCard()
         {
             if (parchmentCard == null) return;
+            if (parchmentTheme != ParchmentTheme.Political) { RefreshThemeCard(); return; }
             foreach (var pair in parchmentButtons) pair.Value.EnableInClassList("ec-sel", pair.Key == parchmentLevel);
             var w = parchmentIndex?.World;
             var lord = w?.RealmByKey(parchmentFocus);

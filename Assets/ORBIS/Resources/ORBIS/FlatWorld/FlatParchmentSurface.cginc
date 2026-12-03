@@ -63,8 +63,10 @@ float3 FlatParchmentSheet(float3 ground, float phase, float2 cell, float3 light,
     float fibre = FlatParchmentNoise(radial, 260, footprint);
     coverage = FlatParchmentCoverage(phase, broad * .70 + grain * .31 + fibre * .13);
 
-    float3 normal = normalize(float3(-slope * (_MapSize.x / 512), 450));
-    hill = .80 + .30 * saturate(dot(normal, float3(-.50, .58, .64)));
+    float3 normal = FlatLandformNormal(slope, footprint * 6371.01);
+    // A level sheet takes no directional ink. Both flanks keep their contrast
+    // under the realm wash, which uses the same hill factor as unclaimed land.
+    hill = clamp(1 + .50 * (dot(normal, float3(-.50, .58, .64)) - .64), .70, 1.16);
     float day = saturate(dot(light, float3(.2126, .7152, .0722)));
     sheetLight = lerp(.78, 1, day) * (1 + .055 * grain + .030 * fibre);
     float3 ink = lerp(FlatParchmentLand(macroAlbedo, bed), FlatParchmentWater(depth, shore, lake, riverWater), water);

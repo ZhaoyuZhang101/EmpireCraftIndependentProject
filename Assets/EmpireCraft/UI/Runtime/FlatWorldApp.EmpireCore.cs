@@ -75,6 +75,12 @@ namespace Orbis.Flat
             if (!map || map.Material == null || (!FlatPalette.IsPolitical(map.Layer) && !FlatPalette.IsPolitical(map.VisibleLayer))) return;
             var w = CoreHere();
             if (w == null) return;
+            if (map.Layer == MapLayer.Ck3Atlas && parchmentTheme != ParchmentTheme.Political)
+            {
+                SyncThemeSurface(w);
+                return;
+            }
+            BindThemePage(Vector4.zero);
             int size = w.Width * w.Height;
             if (coreOwners == null || coreOwners.width != w.Width || coreOwners.height != w.Height)
             {

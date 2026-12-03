@@ -163,10 +163,10 @@ Shader "ORBIS/Surface"
     float3 macroAlbedo=col;
     float atlasLake=0,atlasRiverWater=0,paperCoverage=0;
     float water=smoothstep(.45,.9,i.color.a);
-    float2 terrainGradient=0;
+    float2 terrainGradient=0,landformRise=0;
     float landBed=0;
     float4 terrainRelief=float4(1,1,1,0);
-    float waterKind=0,lakeReceiver=0,lakeIce=0,lakePixelKm=40030.2*FlatEarthGroundFootprint(uv);
+    float waterKind=0,lakeReceiver=0,lakeIce=0,groundPixelKm=40030.2*FlatEarthGroundFootprint(uv);
     float riverOverviewInk=0;
     float3 riverMapColor=0;
     FlatRiverSection channel=(FlatRiverSection)0;channel.edge=8;
@@ -197,7 +197,7 @@ Shader "ORBIS/Surface"
      water=FlatDisplayedWaterMask(channel.edge,field.g,aa,pixelsPerTile,edgeDistance);
      atlasRiverWater=1-smoothstep(-aa,aa,field.g);
      landBed=field.r;
-     float landSurvey=FlatEarthLandRelief(uv,1-water,landBed,terrainGradient);
+     float landSurvey=FlatEarthLandRelief(uv,1-water,landBed,terrainGradient,landformRise);
      float4 substrate=FlatNaturalGround(_GeoTex,cell,geo,pixelsPerTile,water);
      float rockWeathering=FlatRockWeathering(col,substrate.a,season.b);
      float surfaceWetness=lerp(substrate.a,season.a,saturate(_VegetationSeasonReady));
@@ -210,7 +210,7 @@ Shader "ORBIS/Surface"
      lakeReceiver=step(.5,_Natural)*FlatLakeIceReceiver(basin.a,wetSupport,surveyLake,field.g,aa);
      atlasLake=max(surveyLake,step(1e-6,wetSupport)*saturate(basin.a-3));
      FlatEarthLakeOptics(surveyLake,field.g,basin,wetSupport);
-     [branch] if(lakeReceiver>.0001)lakeIce=lakeReceiver*FlatLakeIceCover(uv,radial,basin.r,field.g,lakePixelKm);
+     [branch] if(lakeReceiver>.0001)lakeIce=lakeReceiver*FlatLakeIceCover(uv,radial,basin.r,field.g,groundPixelKm);
      float marineSupport=wetSupport*saturate(4-basin.a);
      riverOverviewInk=riverInk*(1-closeRiver)*max(1-smoothstep(-.04,.08,field.g),channel.influence*marineSupport);
      float beachScale=FlatEarthBeachScale(surveyStrait*(1-surveyLake));
@@ -225,7 +225,7 @@ Shader "ORBIS/Surface"
      float4 landField=field;landField.r=landBed;
      col=FlatTerrainFine(col,cell,pixelsPerTile*(1-step(.999,water)),terrainGradient,landField,substrate.xy,surfaceWetness,rockWeathering,terrainLight);
      if(water<.999)
-      terrainRelief=FlatTerrainRelief(cell,gridBed,terrainGradient,terrainLight,localView,FlatWetMineral(substrate.z,surfaceWetness,field.a),max(surveyWeight,landSurvey));
+      terrainRelief=FlatTerrainRelief(cell,gridBed,landformRise,terrainLight,localView,FlatWetMineral(substrate.z,surfaceWetness,field.a),max(surveyWeight,landSurvey),groundPixelKm);
      col=lerp(col*terrainRelief.rgb,FlatColor(float3(.84,.87,.90)),terrainRelief.a);
      col=FlatWaterBanks(cell,col,terrainRelief.rgb,channel,sediment,field.g,(1-water)*_ShowBanks,aa,1/max(1,pixelsPerTile),beachScale);
      col=lerp(col,coast.albedo*terrainRelief.rgb,coast.coverage*_ShowBanks);
@@ -261,7 +261,7 @@ Shader "ORBIS/Surface"
      col=lerp(col,FlatColor(float3(.15,.40,.56))*illumination,riverOverviewInk*(1-waterIce)*.79);
     }
     if(max(polarIce,landSnow)>.001)col=lerp(col,FlatPolarIceColor(uv,water)*illumination*lerp(terrainRelief.rgb,1,water),max(polarIce,landSnow));
-    if(lakeIce>.001)col=lerp(col,FlatLakeIceColor(radial,lakePixelKm)*illumination,lakeIce);
+    if(lakeIce>.001)col=lerp(col,FlatLakeIceColor(radial,groundPixelKm)*illumination,lakeIce);
     if(_FlatWorldReady>.5)
     {
      float major;float contour=FlatContour(landBed,_ContourInterval,pixelsPerTile,major);
@@ -272,7 +272,7 @@ Shader "ORBIS/Surface"
      if(_FlatPolitical>.5)
      {
       col=FlatPoliticalSurface(col,_FlatOwners,_FlatCities,water,illumination,
-          uv*_MapSize.xy,pixelsPerTile,landBed,terrainGradient,field.b,field.g,riverOverviewInk,
+          uv*_MapSize.xy,pixelsPerTile,landBed,landformRise,field.b,field.g,riverOverviewInk,
           macroAlbedo,atlasLake,atlasRiverWater,max(landSnow,waterIce),terrainRelief,paperCoverage);
      }
      float settlement=1-step(.5,abs(floor(info.b+.5)-1));
