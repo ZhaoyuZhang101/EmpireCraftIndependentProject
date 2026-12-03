@@ -21,6 +21,7 @@ Shader "ORBIS/FlatWorld/NaturalGeographyInk"
             #include "UnityCG.cginc"
 
             sampler2D _MainTex;
+            float4 _MainTex_TexelSize;
             float _Bitmap;
             struct vertexInput
             {
@@ -50,16 +51,24 @@ Shader "ORBIS/FlatWorld/NaturalGeographyInk"
             {
                 float d = tex2D(_MainTex, i.uv).a;
                 float aa = clamp(fwidth(d) * .50, .012, .24);
+                bool political = i.style.x > 1.5;
+                half water = political ? 0 : i.style.x;
+                if (political && _Bitmap < .5)
+                {
+                    float2 texel = i.uv * _MainTex_TexelSize.zw;
+                    float grain = sin(texel.x * 1.27 + texel.y * .73) * sin(texel.y * 1.81 - texel.x * .61);
+                    d += .023 * grain * saturate(1 - max(fwidth(texel.x), fwidth(texel.y)) * .5);
+                }
                 half face = _Bitmap > .5 ? d : smoothstep(.465 - aa, .465 + aa, d);
                 float rim = .465 - clamp(.09 + aa * .9, .10, .29);
                 half halo = _Bitmap > .5 ? 0 : smoothstep(rim - aa, rim + aa, d);
-                half3 ink = lerp(half3(.16, .105, .065), half3(.79, .91, .92), i.style.x);
-                half3 wash = lerp(half3(.96, .90, .75), half3(.055, .145, .19), i.style.x);
+                half3 ink = lerp(half3(.16, .105, .065), half3(.79, .91, .92), water);
+                half3 wash = lerp(half3(.96, .90, .75), half3(.055, .145, .19), water);
                 #ifndef UNITY_COLORSPACE_GAMMA
                     ink = GammaToLinearSpace(ink);
                     wash = GammaToLinearSpace(wash);
                 #endif
-                half outline = halo * (1 - face) * lerp(.77, .87, i.style.x);
+                half outline = halo * (1 - face) * lerp(.77, .87, water);
                 return half4(ink * face + wash * outline, face + outline) * i.style.y;
             }
             ENDCG

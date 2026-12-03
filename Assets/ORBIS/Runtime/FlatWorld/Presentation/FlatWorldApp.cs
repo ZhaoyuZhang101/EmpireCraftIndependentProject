@@ -1479,7 +1479,7 @@ namespace Orbis.Flat
         {return new[]{"无","聚落","农田","道路","桥梁"}[(int)s];}
         static string WaterName(WaterKind w)
         {switch(w){case WaterKind.DeepOcean:return "深海";case WaterKind.MiddleOcean:return "中海";case WaterKind.ShallowOcean:return "浅海";case WaterKind.Lake:return "淡水湖";case WaterKind.River:return "淡水河流";default:return "陆地";}}
-        void OnDisable() { naturalLabels?.Hide(); empireRoadOverlay?.Hide(); ResetParchmentLabels(); }
+        void OnDisable() { naturalLabels?.Hide(); empireRoadOverlay?.Hide(); ResetParchmentLabels(); ReleaseParchmentBorders(); }
         void OnDestroy()
         {
             empireRoadOverlay?.Dispose();

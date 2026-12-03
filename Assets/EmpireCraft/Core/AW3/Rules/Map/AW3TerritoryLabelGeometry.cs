@@ -61,6 +61,7 @@ namespace EmpireCraft.Core
         public int AreaTiles;
         public int GapLevel;
         public float Curvature;
+        public ParchmentNameCurve Baseline;
         public uint ColorRgb;
         public bool IsCountry;
         public bool IsFocusMember;

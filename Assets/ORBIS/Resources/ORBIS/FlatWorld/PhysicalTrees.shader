@@ -18,6 +18,7 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
         [HideInInspector] _TreeClock("Wind time",Float)=0
         [HideInInspector] _TreeContact("Ground shadow mode",Float)=0
         [HideInInspector] _TreeRegional("Regional crown sprite",Float)=0
+        [HideInInspector] _ParchmentSceneryWeight("Visible scenery on printed ground",Float)=1
         [HideInInspector] _TreeAtlas("Regional tree pigments and coverage",2D)="white" {}
         [HideInInspector] _TreeZWrite("Write depth",Float)=1
         [HideInInspector] _TreeStencilWrite("Shadow stencil write mask",Float)=0
@@ -43,6 +44,7 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
             #include "UnityCG.cginc"
             #include "FlatModelLighting.cginc"
             float _TreeClock,_TreeContact,_TreeBlendOp,_TreeRegional;
+            float _ParchmentSceneryWeight;
             sampler2D _TreeAtlas;
             UNITY_INSTANCING_BUFFER_START(Forest)
                 UNITY_DEFINE_INSTANCED_PROP(float4,_TreeLife)
@@ -130,9 +132,17 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
             }
             float Bayer2(float2 bit)
             {return 2*bit.x+3*bit.y-4*bit.x*bit.y;}
+            float TreeCoverageThreshold(float2 position)
+            {
+                float2 pixel=floor(position);
+                return (16*Bayer2(frac(pixel*.5)*2)+4*Bayer2(frac(floor(pixel*.5)*.5)*2)
+                        +Bayer2(frac(floor(pixel*.25)*.5)*2)+.5)/64;
+            }
 
             half4 frag(Out i):SV_Target
             {
+                if(_TreeContact<.5 && _ParchmentSceneryWeight<1)
+                    clip(_ParchmentSceneryWeight-TreeCoverageThreshold(i.pos.xy));
                 UNITY_BRANCH if (_TreeRegional>.5)
                 {
                     float stage = floor(i.local.z);
@@ -157,15 +167,12 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
                 }
                 if(_TreeContact>.5)
                 {
-                    half opacity=i.light.x;
+                    half opacity=i.light.x*_ParchmentSceneryWeight;
                     clip(opacity-.001h);
                     if(_TreeBlendOp>.5)
                     {
                         // Stencil-free targets use stable sample coverage and component-wise Min. Repeated coverage is idempotent.
-                        float2 pixel=floor(i.pos.xy);
-                        float threshold=(16*Bayer2(frac(pixel*.5)*2)+4*Bayer2(frac(floor(pixel*.5)*.5)*2)
-                                         +Bayer2(frac(floor(pixel*.25)*.5)*2)+.5)/64;
-                        clip(opacity-threshold);
+                        clip(opacity-TreeCoverageThreshold(i.pos.xy));
                         opacity=1;
                     }
                     return half4(.002h,.003h,.005h,opacity);

@@ -402,6 +402,7 @@ namespace Orbis.Flat
 
             if (!visible)
             {
+                if (parchmentInk?.Placements.Count > 0) parchmentInk.Hide();
                 HideLabelPool(aw3CountryPool, 0);
                 HideLabelPool(aw3CityPool, 0);
                 Aw3VisibleCountryLabels = 0;
@@ -412,11 +413,24 @@ namespace Orbis.Flat
             EnsureAW3LabelPlan(w);
             if (aw3LabelPlan == null)
             {
+                if (parchmentInk?.Placements.Count > 0) parchmentInk.Hide();
                 HideLabelPool(aw3CountryPool, 0);
                 HideLabelPool(aw3CityPool, 0);
                 Aw3VisibleCountryLabels = Aw3VisibleCityLabels = 0;
                 return;
             }
+
+            if (map.ShowsCk3Atlas)
+            {
+                HideLabelPool(aw3CountryPool, 0);
+                HideLabelPool(aw3CityPool, 0);
+                parchmentInk ??= new FlatNaturalGeographyInk();
+                Aw3VisibleCountryLabels = parchmentInk.DrawTerritories(w, aw3LabelPlan, navigation, viewCamera,
+                    dragging || navigation.IsZoomMoving, SealRealm);
+                Aw3VisibleCityLabels = 0;
+                return;
+            }
+            if (parchmentInk?.Placements.Count > 0) parchmentInk.Hide();
 
             var camRect = viewCamera.pixelRect;
             float panelW = aw3LabelLayer.layout.width;

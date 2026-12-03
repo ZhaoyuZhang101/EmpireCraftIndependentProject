@@ -67,14 +67,7 @@ namespace Orbis.Flat
             return ClaimedWildernessAt(w, tile);
         }
 
-        static Realm ClaimedWildernessAt(EmpireWorld w, int tile)
-        {
-            if (w != EmpireWorld.Current || WildernessSystem.Regions.Count == 0 ||
-                FlatTerrainAnalysis.AreaWater(w.Map.Water[tile])) return null;
-            var cell = w.CellAt(tile);
-            var realm = WildernessSystem.IsWild(cell) ? WildernessSystem.OwnerOf(cell) : null;
-            return realm != null && realm.Alive && !realm.IsWild ? realm : null;
-        }
+        static Realm ClaimedWildernessAt(EmpireWorld w, int tile) => ParchmentPoliticalMap.ClaimedWilderness(w, tile);
 
         // ---------- political map (debounced during fast simulation) ----------
         void SyncCoreTerritory()
@@ -97,35 +90,38 @@ namespace Orbis.Flat
             }
             bool worldChanged = !ReferenceEquals(w, coreOwnersWorld);
             bool parchment = map.Layer == MapLayer.Ck3Atlas;
-            bool atlasChanged = parchment ? ParchmentNeedsRebuild(w) : parchmentIndex != null;
             long activeKey = activeRealm != null && activeRealm.Alive ? activeRealm.Key : -1L;
             bool modeChanged = aw3PoliticalMode != coreOwnersMode || aw3VassalFocusKey != coreOwnersFocusKey ||
                                (aw3PoliticalMode == AW3PoliticalMapMode.VassalHierarchical && activeKey != coreOwnersActiveKey);
-            if (worldChanged || modeChanged || atlasChanged || w.TerritoryRevision != coreOwnersRevision || w.Year != coreOwnersYear ||
-                coreWildernessVersion != WildernessSystem.Version)
+            bool differentPage = parchment ? ParchmentPageChanged(w) : parchmentIndex != null;
+            bool immediate = worldChanged || modeChanged || differentPage || coreOwnersRevision < 0;
+            // Keep the visible ink, picking and fitted names on one published revision during a gesture.
+            bool defer = parchment && navigation && (navigation.IsPointerDragging || navigation.IsZoomMoving);
+            float now = Time.realtimeSinceStartup;
+            bool changed = w.TerritoryRevision != coreOwnersRevision || w.Year != coreOwnersYear ||
+                           coreWildernessVersion != WildernessSystem.Version;
+            if (immediate || !defer && (changed && now - lastCoreOwnersBuildTime >= .45f ||
+                                        parchment && ParchmentRecordsChanged()))
             {
-                float now = Time.realtimeSinceStartup;
-                if (worldChanged || modeChanged || atlasChanged || coreOwnersRevision < 0 || now - lastCoreOwnersBuildTime >= 0.45f)
+                coreOwnersWorld = w; coreOwnersRevision = w.TerritoryRevision; coreOwnersYear = w.Year;
+                coreWildernessVersion = WildernessSystem.Version;
+                coreOwnersMode = aw3PoliticalMode; coreOwnersFocusKey = aw3VassalFocusKey; coreOwnersActiveKey = activeKey;
+                lastCoreOwnersBuildTime = now;
+                if (parchment) PaintParchment(w, worldChanged);
+                else
                 {
-                    coreOwnersWorld = w; coreOwnersRevision = w.TerritoryRevision; coreOwnersYear = w.Year;
-                    coreWildernessVersion = WildernessSystem.Version;
-                    coreOwnersMode = aw3PoliticalMode; coreOwnersFocusKey = aw3VassalFocusKey; coreOwnersActiveKey = activeKey;
-                    lastCoreOwnersBuildTime = now;
-                    if (parchment) PaintParchment(w, worldChanged);
-                    else
-                    {
-                        parchmentIndex = null;
-                        PaintCoreTerritoryPixels(w, coreOwnerPixels);
-                        PaintCoreCityPixels(w, coreCityPixels);
-                    }
-                    coreOwners.SetPixels32(coreOwnerPixels);
-                    coreOwners.Apply(false, false);
-                    coreCities.SetPixels32(coreCityPixels);
-                    coreCities.Apply(false, false);
+                    parchmentIndex = null;
+                    PaintCoreTerritoryPixels(w, coreOwnerPixels);
+                    PaintCoreCityPixels(w, coreCityPixels);
                 }
+                coreOwners.SetPixels32(coreOwnerPixels);
+                coreOwners.Apply(false, false);
+                coreCities.SetPixels32(coreCityPixels);
+                coreCities.Apply(false, false);
             }
             if (map.Material.GetTexture("_OwnerTex") != coreOwners) map.Material.SetTexture("_OwnerTex", coreOwners);
             if (map.Material.GetTexture("_CityTex") != coreCities) map.Material.SetTexture("_CityTex", coreCities);
+            if (parchment && map.ShowsCk3Atlas) SyncParchmentBorders();
             // Dashed county lines on the realm map, solid ones on the district map, none on the suzerain map.
             Shader.SetGlobalFloat("_TerritoryCityLines", aw3PoliticalMode == AW3PoliticalMapMode.CityDistricts ? 2f :
                 aw3PoliticalMode == AW3PoliticalMapMode.Standard ? 1f : 0f);

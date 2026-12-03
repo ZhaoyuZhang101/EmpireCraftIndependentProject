@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using Orbis.Flat;
 
 namespace EmpireCraft.Core
 {
@@ -23,11 +24,13 @@ namespace EmpireCraft.Core
         public readonly EmpireWorld World;
         public readonly ParchmentLevel Level;
         public readonly AW3VassalHierarchyIndex Hierarchy;
+        readonly int terrainRevision;
+        public int RegionCount => regions.Count;
         readonly Dictionary<long, long> parents, currentParents = new();
         readonly Dictionary<object, Region> regions = new();
         readonly Dictionary<KingdomTitle, EmpireCore> lawfulCores = new();
         readonly Dictionary<int, Realm> occupiers = new(), currentOccupiers = new();
-        readonly Region[] realms, districts;
+        readonly Region[] realms, districts, byInk;
         readonly int[] domainDivisions, legalDivisions;
         readonly KingdomTitle[] titles;
         AW3MapLabelPlan labels;
@@ -35,6 +38,7 @@ namespace EmpireCraft.Core
         public ParchmentPoliticalMap(EmpireWorld world, ParchmentLevel level, long focus = -1)
         {
             World = world; Level = level;
+            terrainRevision = world.Map.EffectiveTerrainRevision;
             realms = new Region[world.Realms.Count];
             districts = new Region[world.Cities.Count];
             ReadOccupiers(occupiers);
@@ -95,6 +99,8 @@ namespace EmpireCraft.Core
                 else region = ForRealm(city.Realm);
                 districts[city.Id] = region;
             }
+            byInk = new Region[regions.Count + 1];
+            foreach (var region in regions.Values) byInk[region.Ink] = region;
         }
 
         public static KingdomTitle PrimaryTitle(City city)
@@ -118,8 +124,17 @@ namespace EmpireCraft.Core
             ((((a & 0x00ff00) + (b & 0x00ff00)) >> 1) & 0x00ff00);
 
         Region Find(object entity) => entity != null && regions.TryGetValue(entity, out var region) ? region : null;
+        public Region ForInk(int ink) => (uint)ink < byInk.Length ? byInk[ink] : null;
         public Region ForCity(int id) => (uint)id < districts.Length ? districts[id] : null;
         public Region ForRealm(Realm realm) => realm != null && (uint)realm.Id < realms.Length ? realms[realm.Id] : null;
+        public static Realm ClaimedWilderness(EmpireWorld world, int tile)
+        {
+            if (world != EmpireWorld.Current || WildernessSystem.Regions.Count == 0 ||
+                FlatTerrainAnalysis.AreaWater(world.Map.Water[tile])) return null;
+            var cell = world.CellAt(tile);
+            var holder = WildernessSystem.IsWild(cell) ? WildernessSystem.OwnerOf(cell) : null;
+            return holder != null && holder.Alive && !holder.IsWild ? holder : null;
+        }
         public long ParentOf(long id) => parents != null && parents.TryGetValue(id, out long parent) ? parent : -1;
         public Realm Occupier(int tile) => occupiers.TryGetValue(tile, out var realm) ? realm : null;
         public Region ForCityTile(int tile, int cityId) =>
@@ -178,7 +193,8 @@ namespace EmpireCraft.Core
         // records, never the tile grid. The caller also observes the world's territory revision.
         public bool RecordsChanged()
         {
-            if (World.Cities.Count != districts.Length || World.Realms.Count != realms.Length) return true;
+            if (World.Cities.Count != districts.Length || World.Realms.Count != realms.Length ||
+                World.Map.EffectiveTerrainRevision != terrainRevision) return true;
             ReadOccupiers(currentOccupiers);
             if (occupiers.Count != currentOccupiers.Count) return true;
             foreach (var pair in currentOccupiers)
@@ -218,9 +234,10 @@ namespace EmpireCraft.Core
             sealed class Area
             {
                 public readonly List<AW3TileCoord> Tiles = new();
+                public readonly HashSet<AW3TileCoord> Passages = new();
                 public readonly string Name;
                 public readonly long RealmKey;
-                public AW3MapLabelEntry Label;
+                public List<AW3MapLabelEntry> Names;
 
                 public Area(Region region)
                 {
@@ -232,8 +249,9 @@ namespace EmpireCraft.Core
             readonly Dictionary<object, Area> areas = new();
             readonly EmpireWorld world;
             readonly int width;
+            readonly int reusedAreas;
             public AW3MapLabelPlan ReusedLabels { get; }
-            public bool FullyReused => ReusedLabels.CountryLabels.Count == areas.Count;
+            public bool FullyReused => reusedAreas == areas.Count;
 
             internal LabelLayout(ParchmentPoliticalMap index, LabelLayout previous)
             {
@@ -245,22 +263,58 @@ namespace EmpireCraft.Core
                     if (city == null || !city.Alive) continue;
                     foreach (int tile in city.Tiles)
                     {
-                        var region = index.ForCityTile(tile, city.Id);
-                        if (region == null) continue;
-                        if (!areas.TryGetValue(region.Entity, out var area))
-                            areas.Add(region.Entity, area = new Area(region));
-                        area.Tiles.Add(new AW3TileCoord(tile % width, tile / width));
+                        if ((uint)tile < world.TileCity.Length && world.TileCity[tile] == city.Id &&
+                            !FlatTerrainAnalysis.AreaWater(world.Map.Water[tile])) Add(tile, index.ForCityTile(tile, city.Id));
+                    }
+                }
+                if (index.Level == ParchmentLevel.Domains || index.Level == ParchmentLevel.Realms)
+                    foreach (var wilderness in WildernessSystem.Regions)
+                        foreach (int tile in wilderness.Zones)
+                            if ((uint)tile < world.TileCity.Length && world.TileCity[tile] < 0)
+                                Add(tile, index.ForRealm(ClaimedWilderness(world, tile)));
+                void Add(int tile, Region region)
+                {
+                    if (region == null) return;
+                    if (!areas.TryGetValue(region.Entity, out var area)) areas.Add(region.Entity, area = new Area(region));
+                    int x = tile % width, y = tile / width;
+                    area.Tiles.Add(new AW3TileCoord(x, y));
+                    // Only shallow gaps bracketed by this region's own shores can join two pieces.
+                    // Sea and lakes never add area, and an unclaimed or foreign shore ends a crossing.
+                    FindPassage(area, region, x, y, 1, 0);
+                    FindPassage(area, region, x, y, 0, 1);
+                }
+                void FindPassage(Area area, Region region, int x, int y, int dx, int dy)
+                {
+                    int limit = Math.Max(1, Math.Min(3, width / 512));
+                    for (int span = 1; span <= limit + 1; span++)
+                    {
+                        int row = y + dy * span;
+                        if (row >= world.Height) return;
+                        int col = (x + dx * span) % width, other = row * width + col;
+                        var water = world.Map.Water[other];
+                        if (water == WaterKind.ShallowOcean) continue;
+                        if (span == 1 || FlatTerrainAnalysis.AreaWater(water)) return;
+                        int city = world.TileCity[other];
+                        var opposite = city >= 0 ? index.ForCityTile(other, city) :
+                            (index.Level == ParchmentLevel.Realms || index.Level == ParchmentLevel.Domains)
+                                ? index.ForRealm(ClaimedWilderness(world, other)) : null;
+                        if (opposite == region)
+                            for (int j = 1; j < span; j++)
+                                area.Passages.Add(new AW3TileCoord((x + dx * j) % width, y + dy * j));
+                        return;
                     }
                 }
                 if (previous?.world != world) return;
                 foreach (var pair in areas)
                 {
                     var current = pair.Value;
-                    if (previous.areas.TryGetValue(pair.Key, out var old) && old.Label != null &&
-                        old.Name == current.Name && old.Tiles.Count == current.Tiles.Count && old.Tiles.SequenceEqual(current.Tiles))
+                    if (previous.areas.TryGetValue(pair.Key, out var old) && old.Names != null &&
+                        old.Name == current.Name && old.Tiles.Count == current.Tiles.Count && old.Tiles.SequenceEqual(current.Tiles) &&
+                        old.Passages.SetEquals(current.Passages))
                     {
-                        current.Label = old.Label;
-                        ReusedLabels.CountryLabels.Add(old.Label);
+                        current.Names = old.Names;
+                        ReusedLabels.CountryLabels.AddRange(old.Names);
+                        reusedAreas++;
                     }
                 }
                 Sort(ReusedLabels);
@@ -274,21 +328,31 @@ namespace EmpireCraft.Core
                 foreach (var area in areas.Values)
                 {
                     token.ThrowIfCancellationRequested();
-                    if (area.Label == null)
+                    if (area.Names == null)
                     {
-                        var p = AW3TerritoryLabelGeometry.CalculateLabelPlacement(area.Tiles, area.Name, width, token);
-                        area.Label = new AW3MapLabelEntry { EntityKey = area.RealmKey, DisplayName = area.Name,
-                            FormattedName = AW3TerritoryLabelGeometry.FormatNameWithGap(area.Name, p.GapLevel),
-                            TileX = p.Centroid.X + .5f, TileY = p.Centroid.Y + .5f, TileSize = p.Size,
-                            AreaTiles = area.Tiles.Count, AngleDeg = p.Angle, Curvature = p.Curvature, IsFocusMember = true };
+                        area.Names = new List<AW3MapLabelEntry>();
+                        foreach (var curve in ParchmentNameCurve.Fit(area.Tiles, width, token, area.Passages))
+                        {
+                            var mid = curve.At(.5f, out var tangent);
+                            area.Names.Add(new AW3MapLabelEntry { EntityKey = area.RealmKey, DisplayName = area.Name,
+                                FormattedName = area.Name, TileX = (mid.X % width + width) % width, TileY = mid.Y,
+                                TileSize = curve.Height, AreaTiles = curve.Area, Baseline = curve,
+                                AngleDeg = (float)(Math.Atan2(tangent.Y, tangent.X) * 180 / Math.PI), IsFocusMember = true });
+                        }
                     }
-                    plan.CountryLabels.Add(area.Label);
+                    plan.CountryLabels.AddRange(area.Names);
                 }
                 Sort(plan);
                 return plan;
             }
 
-            static void Sort(AW3MapLabelPlan plan) => plan.CountryLabels.Sort((a, b) => b.AreaTiles.CompareTo(a.AreaTiles));
+            static void Sort(AW3MapLabelPlan plan) => plan.CountryLabels.Sort((a, b) =>
+            {
+                int size = b.AreaTiles.CompareTo(a.AreaTiles);
+                if (size != 0) return size;
+                int y = a.TileY.CompareTo(b.TileY);
+                return y != 0 ? y : a.TileX.CompareTo(b.TileX);
+            });
         }
     }
 }

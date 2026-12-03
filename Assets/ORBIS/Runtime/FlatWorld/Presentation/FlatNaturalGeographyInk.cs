@@ -12,7 +12,7 @@ using Object = UnityEngine.Object;
 namespace Orbis.Flat
 {
     /// <summary>Typesets a line along a great circle and drapes the glyphs over the drawn terrain triangles.</summary>
-    internal sealed class FlatNaturalGeographyInk : IDisposable
+    internal sealed partial class FlatNaturalGeographyInk : IDisposable
     {
         internal readonly struct Placement
         {
@@ -77,9 +77,10 @@ namespace Orbis.Flat
         readonly List<Vector4> geography = new List<Vector4>(2048);
         readonly List<Placement> placements = new List<Placement>(28);
         readonly List<Letter> letters = new List<Letter>(16), drawn = new List<Letter>(128);
+        readonly List<(Texture2D page, int segments)> printedTopology = new();
         readonly List<Page> pages = new List<Page>(2);
         readonly Dictionary<Texture2D, int> pageIndices = new Dictionary<Texture2D, int>();
-        readonly Dictionary<uint, FontAsset> fonts = new Dictionary<uint, FontAsset>();
+        readonly Dictionary<(FontAsset, uint), FontAsset> fonts = new Dictionary<(FontAsset, uint), FontAsset>();
         readonly HashSet<FontAsset> visited = new HashSet<FontAsset>();
         readonly CommandBuffer stamp = new CommandBuffer { name = "Natural geography | terrain depth" };
         readonly CommandBuffer composite = new CommandBuffer { name = "Natural geography | composite ink" };
@@ -135,15 +136,16 @@ namespace Orbis.Flat
             return null;
         }
 
-        bool ReadLetter(uint code, out Letter letter)
+        bool ReadLetter(uint code, FontAsset family, out Letter letter)
         {
             letter = default;
-            if (!fonts.TryGetValue(code, out var font) || !font || !font.characterLookupTable.ContainsKey(code))
+            var key = (family, code);
+            if (!fonts.TryGetValue(key, out var font) || !font || !font.characterLookupTable.ContainsKey(code))
             {
                 visited.Clear();
-                font = FindFont(code, primary);
+                font = FindFont(code, family);
                 if (!font) return false;
-                fonts[code] = font;
+                fonts[key] = font;
             }
             var character = font.characterLookupTable[code];
             var glyph = character.glyph;
@@ -168,7 +170,7 @@ namespace Orbis.Flat
             return true;
         }
 
-        bool Layout(string name, bool major, out Vector2 centre)
+        bool Layout(string name, bool major, out Vector2 centre, FontAsset territoryFont = null)
         {
             letters.Clear();
             centre = default;
@@ -178,14 +180,15 @@ namespace Orbis.Flat
             {
                 uint code = name[i];
                 if (char.IsSurrogatePair(name, i)) code = (uint)char.ConvertToUtf32(name[i], name[++i]);
-                if (!ReadLetter(code, out var letter)) return false;
+                if (!ReadLetter(code, territoryFont ? territoryFont : primary, out var letter) &&
+                    (!territoryFont || !ReadLetter(0x25a1, territoryFont, out letter))) return false;
                 if (letter.Rect.width > 0 && letter.Rect.height > 0)
                 {
                     letter.Quad.x += pen;
                     lo = Vector2.Min(lo, letter.Quad.min); hi = Vector2.Max(hi, letter.Quad.max);
                     letters.Add(letter);
                 }
-                float tracking = code < 256 ? .025f : major ? .14f : .075f;
+                float tracking = territoryFont ? 0 : code < 256 ? .025f : major ? .14f : .075f;
                 pen += letter.Advance + tracking;
             }
             if (letters.Count == 0) return false;
@@ -279,7 +282,7 @@ namespace Orbis.Flat
             placements.RemoveAt(index);
         }
 
-        internal void End()
+        internal void End(bool reusePrintedTopology = false)
         {
             if (placements.Count == 0) { Hide(); return; }
             if (!mesh)
@@ -294,9 +297,23 @@ namespace Orbis.Flat
                 material = new Material(shader) { name = "Natural geography ink", hideFlags = HideFlags.HideAndDontSave };
             }
 
+            // A wheel/drag normally moves the same letters. The triangle indices, submeshes
+            // and recorded draw commands then stay resident; only their surface projection changes.
+            bool sameTopology = reusePrintedTopology && attached && mesh.vertexCount == vertices.Count && printedTopology.Count == drawn.Count;
+            for (int i = 0; sameTopology && i < drawn.Count; i++)
+                sameTopology = printedTopology[i].page == drawn[i].Texture && printedTopology[i].segments == drawn[i].Segments;
+            if (sameTopology)
+            {
+                mesh.SetVertices(vertices); mesh.SetUVs(0, uvs); mesh.SetUVs(1, geography);
+                mesh.RecalculateBounds();
+                if (EnsureTarget()) RecordDraw();
+                return;
+            }
+            printedTopology.Clear();
             pageIndices.Clear();
             foreach (var letter in drawn)
             {
+                if (reusePrintedTopology) printedTopology.Add((letter.Texture, letter.Segments));
                 if (!pageIndices.TryGetValue(letter.Texture, out int pageIndex))
                 {
                     pageIndex = pageIndices.Count;
@@ -337,10 +354,9 @@ namespace Orbis.Flat
 
         bool EnsureTarget()
         {
-            // Native captures temporarily change the camera's target and can supersample the viewport.
-            int width = camera.targetTexture ? camera.targetTexture.width : camera.scaledPixelWidth;
-            int height = camera.targetTexture ? camera.targetTexture.height : camera.scaledPixelHeight;
-            width = Mathf.Max(1, width); height = Mathf.Max(1, height);
+            // BeforeImageEffects exposes the depth of the rendered camera viewport. The output
+            // texture can also contain the surrounding HUD and can be larger than this depth.
+            int width = Mathf.Max(1, camera.scaledPixelWidth), height = Mathf.Max(1, camera.scaledPixelHeight);
             if (inkTexture && inkTexture.width == width && inkTexture.height == height && inkTexture.IsCreated()) return false;
             ReleaseTexture();
             inkTexture = new RenderTexture(width, height, 0, RenderTextureFormat.ARGB32)
@@ -392,9 +408,11 @@ namespace Orbis.Flat
 
         internal void Hide()
         {
+            territoryViewValid = false;
             Detach();
             stamp.Clear(); composite.Clear();
             ReleaseTexture();
+            printedTopology.Clear();
             placements.Clear(); drawn.Clear();
             if (mesh && mesh.vertexCount > 0) mesh.Clear();
         }

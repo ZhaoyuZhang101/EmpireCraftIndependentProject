@@ -61,7 +61,10 @@
     float2 cell=float2(frac(uv.x),clamp(uv.y,0,1-_MapSize.w*.0001))*_MapSize.xy;
     float2 colorUV=lerp((floor(cell)+.5)*_MapSize.zw,FlatBlendUV(cell),_SmoothTerrain*naturalView);
     float3 colour=tex2D(_MainTex,colorUV).rgb;
+    float3 macroAlbedo=colour;
     float townPreviewWater=1, atlasBed=0, atlasDepth=0, atlasShore=0, atlasRiver=0;
+    float atlasLake=0, paperCoverage=0;
+    float4 previewRelief=float4(1,1,1,0);
     float2 atlasSlope=0;
     if(naturalView>.5 && _FieldReady>.5)
     {
@@ -80,6 +83,7 @@
      float4 areaOptics=FlatAreaWaterOptics(cell,_InfoTex,float4(max(.15,field.b),0,0,kind),wetSupport);
      float depth=max(0,lerp(max(0,field.b),areaOptics.r,saturate(wetSupport)));
      atlasBed=field.r;atlasSlope=gradient;atlasDepth=depth;atlasShore=field.g;
+     atlasLake=max(lake,step(1e-6,wetSupport)*saturate(areaOptics.a-3));
      float inland=max(lake,saturate(areaOptics.a-3));
      float shallow=1-smoothstep(0,180,depth);
      float mid=smoothstep(120,1400,depth);
@@ -95,7 +99,8 @@
      #ifdef ORBIS_LOCAL_SURFACE
      colour=TownGroundAlbedo(colour,LocalDirection(i.uv),_PixelsPerTile,wet);
      #endif
-     colour*=lerp(FlatGradientRelief(gradient,reliefLight),1,wet);
+     previewRelief.rgb=FlatGradientRelief(gradient,reliefLight);
+     colour*=lerp(previewRelief.rgb,1,wet);
      colour=lerp(colour,FlatColor(lerp(sea,lakeColor,inland)),wet);
     }
     if(_RiverOverviewReady>.5 && (_RiverMap>.5 || _WaterView>.5))
@@ -113,8 +118,9 @@
      colour*=light;
      if(_Political>.5)
       colour=FlatPoliticalSurface(colour,_OwnerTex,_CityTex,townPreviewWater,light,
-          cell,_PixelsPerTile,atlasBed,atlasSlope,atlasDepth,atlasShore,atlasRiver);
-     if(_TownLightCatalog>.5 && _FlatNightLights>.001)
+          cell,_PixelsPerTile,atlasBed,atlasSlope,atlasDepth,atlasShore,atlasRiver,
+          macroAlbedo,atlasLake,0,0,previewRelief,paperCoverage);
+     if(_TownLightCatalog>.5 && _FlatNightLights>.001 && paperCoverage<1)
      {
       float facing=1;
       #ifdef ORBIS_SCROLL_SURFACE
@@ -123,7 +129,7 @@
       facing=lerp(dot(radial,float3(c*ray.x-s*ray.z,ray.y,-s*ray.x-c*ray.z)),1,_ScrollMorph);
       #endif
       colour+=TownNightEmission(uv,(floor(cell)+.5)*_MapSize.zw,_PixelsPerTile,0,
-          (1-FlatDayWeight(radial))*_FlatNightLights,townPreviewWater,facing,FlatCloudColumn(uv).rg,_FlatClouds*_SkyReady);
+          (1-FlatDayWeight(radial))*_FlatNightLights*(1-paperCoverage),townPreviewWater,facing,FlatCloudColumn(uv).rg,_FlatClouds*_SkyReady);
      }
     }
     colour=lerp(colour,FlatColor(float3(1,.91,.61)),FlatPointInk(uv));
@@ -170,6 +176,7 @@
     float terrainView=max(naturalView,_DrawHeight);
     float2 colorUV=lerp(uv,FlatBlendUV(cell),_SmoothTerrain*terrainView);
     float3 col=tex2D(_MainTex,colorUV).rgb;
+    float3 macroAlbedo=col;
     float4 own=tex2D(_OwnerTex,uv),info=tex2D(_InfoTex,uv)*255;
     float4 hydro=tex2Dlod(_HydroA,float4(uv,0,0)),mixing=tex2Dlod(_HydroB,float4(uv,0,0)),geo=tex2Dlod(_GeoTex,float4(uv,0,0));
     float4 field=FlatField(cell);
@@ -267,10 +274,12 @@
      snowSurface=FlatTerrainSnow(snowCover,cell,terrainGradient,_PixelsPerTile);
     }
     float lakeIce=0,waterIce=polarIce,lakePixelKm=40030.2*FlatEarthGroundFootprint(i.uv);
+    float atlasLake=surveyLake, paperCoverage=0;
     float frozen=max(waterIce,snowSurface);
     if(naturalView>.5)
     {
      col=FlatEcotoneAlbedo(_MainTex,cell,field.g,1);
+     macroAlbedo=col;
      float rockWeathering=FlatRockWeathering(col,substrate.a,season.b);
      col=FlatEcotoneColor(col,cell,field.a,substrate.a);
      col=lerp(col,FlatSeasonGround(col,field.a,season),1-baseWaterMask);
@@ -295,6 +304,7 @@
      if(surveyWeight>0&&wetSupport>0)areaOptics.r=max(.15,areaOptics.r+(gridBed-field.r));
      float surveyDepth=FlatEarthMarineOptics(i.uv,surveyCoast,field.r,surveyStrait,areaOptics,wetSupport);
      float lakeReceiver=naturalView*FlatLakeIceReceiver(areaOptics.a,wetSupport,surveyLake,field.g,aa);
+     atlasLake=max(surveyLake,step(1e-6,wetSupport)*saturate(areaOptics.a-3));
      FlatEarthLakeOptics(surveyLake,field.g,areaOptics,wetSupport);
      [branch] if(lakeReceiver>.0001)
      {
@@ -384,11 +394,13 @@
     if(_Political>.5)
     {
      col=FlatPoliticalSurface(col,_OwnerTex,_CityTex,waterMask,illumination,
-         cell,_PixelsPerTile,landBed,terrainGradient,field.b,field.g,overviewInk*(1-closeRiver));
+         cell,_PixelsPerTile,landBed,terrainGradient,field.b,field.g,overviewInk*(1-closeRiver),
+         macroAlbedo,atlasLake,1-smoothstep(-aa,aa,field.g),max(snowSurface,waterIce),terrainRelief,paperCoverage);
     }
 
-    if(naturalView>.5)
+    if(naturalView>.5 && paperCoverage<1)
     {
+     float3 printedGround=col;
      float skyWeight=1;
      #ifdef ORBIS_SCROLL_SURFACE
      skyWeight=smoothstep(.08,.50,_ScrollMorph);
@@ -434,6 +446,8 @@
          night*_FlatNightLights,waterMask,townSurfaceFacing,cloud.rg,_FlatClouds*_SkyReady);
      [branch] if(skyWeight>0)
       col=lerp(col,FlatSkyComposite(col,i.uv,cloud,_PixelsPerTile,weather,illumination),skyWeight);
+     // Ink is printed on top of atmospheric effects, lights and near-field symbols.
+     if(paperCoverage>0)col=lerp(col,printedGround,paperCoverage);
     }
 #endif
 #ifdef ORBIS_LOCAL_SURFACE

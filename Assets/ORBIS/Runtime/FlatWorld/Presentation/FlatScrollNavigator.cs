@@ -28,6 +28,7 @@ namespace Orbis.Flat
         public bool GlobeSpinLocked => globeSpinLocked;
         const int Rings=128,Sectors=256;Vector2[] lattice;int[] triangles;
         float foldHeightWeight;
+        Vector4 parchmentProjection;
         readonly FlatPlantHeightCache plantHeights=new FlatPlantHeightCache();
 #if UNITY_EDITOR
         readonly FlatShaderPreview editorPreview = new FlatShaderPreview();
@@ -55,6 +56,7 @@ namespace Orbis.Flat
         internal Vector2 MinimapOrigin=>atlasMode?atlas.ChartCenter:CenterTile;
         public float Distance=>distance;
         public float PixelsPerTile=>atlasMode?atlas.PixelsPerTile:pixels;
+        internal float ParchmentSceneryWeight=>1-parchmentProjection.y;
         public float ReturnPixelsPerTile=>EntryPixels;
         public float DetailWeight=>Mathf.SmoothStep(0,1,Mathf.InverseLerp(12,32,PixelsPerTile))*Morph;
         public float MapHeight=>atlasMode?atlas.MapHeight:world.Height;
@@ -107,7 +109,10 @@ namespace Orbis.Flat
             {
                 float target=SampleTargetCenterHeight();
                 if(!IsPointerDragging||!hasCenterHeight){smoothedCenterHeight=target;hasCenterHeight=true;}
-                return FlatGlobeGeometry.ReliefParameters(pixels,morph,smoothedCenterHeight);
+                var relief=FlatGlobeGeometry.ReliefParameters(pixels,morph,smoothedCenterHeight);
+                relief.x*=1-parchmentProjection.y;
+                relief.w*=1-parchmentProjection.y;
+                return relief;
             }
         }
         static Vector3 V(PlanetVector p)=>new Vector3((float)p.X,(float)p.Y,(float)p.Z);
@@ -315,6 +320,11 @@ namespace Orbis.Flat
             float cellsPerRing=radius/(Rings*TileScale);
             foldHeightWeight=maps.FoldHeights==null || !IsTransitioning ? 0 :
                 Mathf.SmoothStep(0,1,Mathf.InverseLerp(.5f,2,cellsPerRing))*Mathf.SmoothStep(0,1,morph/.06f);
+            // The same angular scale moves the printed terrain, depth pass and CPU map annotations.
+            // Removing only elevation retains the sphere and its geographic coordinates.
+            float atlasScale=maps.ShowsCk3Atlas ? pixels*world.Width/Mathf.Max(1,viewCamera.pixelHeight) : 0;
+            float paper=atlasScale>0 ? 1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(6,32,atlasScale)) : 0;
+            parchmentProjection=new Vector4(atlasScale,paper,0,0);
             var relief=ReliefParameters;
             BindTownSurface(radius,relief);
             var mapSize=new Vector4(world.Width,world.Height,1f/world.Width,1f/world.Height);
@@ -335,6 +345,7 @@ namespace Orbis.Flat
             target.SetVector("_ScrollNormal",normal);target.SetVector("_ScrollRight",east);target.SetVector("_ScrollUp",north);
             target.SetFloat("_ScrollMorph",morph);target.SetFloat("_ScrollSpin",spin);target.SetFloat("_LocalRadius",radius);
             target.SetFloat("_FoldHeightWeight",foldHeightWeight);
+            target.SetVector("_ParchmentProjection",parchmentProjection);
             if(foldHeightWeight>0)target.SetTexture("_FoldHeightTex",maps.FoldHeights.Texture);
             target.SetFloat("_RiverGlobeNarrowing",riverNarrowing);
             target.SetFloat("_PixelsPerTile",pixels);target.SetFloat("_DetailWeight",DetailWeight);target.SetVector("_ScrollPoleHeights",poles);target.SetFloat("_ScrollHeightScale",FlatGlobeGeometry.HeightScale);
@@ -598,16 +609,20 @@ namespace Orbis.Flat
         }
         internal float FoldSphereRadius(Vector2 uv,float rawRadius)
         {
-            if(foldHeightWeight<=0)return rawRadius;
-            float filtered=FlatGlobeGeometry.Radius(maps.FoldHeights.Sample(uv),uv.y,FlatFoldHeights.Columns/2,poles);
-            return Mathf.Lerp(rawRadius,filtered,foldHeightWeight);
+            if(parchmentProjection.y>=1)return 1;
+            if(foldHeightWeight>0)
+            {
+                float filtered=FlatGlobeGeometry.Radius(maps.FoldHeights.Sample(uv),uv.y,FlatFoldHeights.Columns/2,poles);
+                rawRadius=Mathf.Lerp(rawRadius,filtered,foldHeightWeight);
+            }
+            return Mathf.Lerp(rawRadius,1,parchmentProjection.y);
         }
         Vector4 ProjectedVertex(Vector2 xy,Vector4 reliefParameters)
         {
             var p=LocalDirection(xy);
             var location=PlanetCoordinateSystem.FromWorld(p,new PlanetVector(),1);
             var uv=new Vector2((float)PlanetCoordinateSystem.MapU(location),(float)PlanetCoordinateSystem.MapV(location));
-            float radius=foldHeightWeight<1||reliefParameters.w>0
+            float radius=(foldHeightWeight<1&&parchmentProjection.y<1)||reliefParameters.w>0
                 ?FlatGlobeGeometry.Radius(FlatGlobeGeometry.SurfaceHeight(world,uv),uv.y,world.Height,poles):1;
             var relief=FlatGlobeGeometry.ReliefPosition(xy,radius-1,reliefParameters);
             var plane=normal*(1+relief.z)+east*relief.x+north*relief.y;

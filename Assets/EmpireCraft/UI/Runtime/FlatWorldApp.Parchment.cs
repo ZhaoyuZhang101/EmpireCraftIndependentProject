@@ -20,12 +20,22 @@ namespace Orbis.Flat
         ParchmentPoliticalMap parchmentLabelSource;
         ParchmentPoliticalMap.LabelLayout lastFittedParchment;
         AW3MapLabelPlan parchmentLabels;
+        FlatNaturalGeographyInk parchmentInk;
         CancellationTokenSource parchmentLabelRequest;
+        ParchmentPoliticalMap parchmentBorderSource;
+        CancellationTokenSource parchmentBorderRequest;
+        int[] parchmentBorderOwners;
+        byte[] parchmentFinishedBorders;
+        Texture2D parchmentBorderTexture;
+        int parchmentBorderWidth, parchmentBorderHeight;
+        bool parchmentBorderReady;
         float parchmentNextCheck;
         int parchmentTile = -1, parchmentHover;
         Region parchmentSelected;
         bool parchmentVisible;
         static readonly int ParchmentSelectionId = Shader.PropertyToID("_ParchmentSelection");
+        static readonly int ParchmentBorderTextureId = Shader.PropertyToID("_ParchmentBorderDistance");
+        static readonly int ParchmentBorderReadyId = Shader.PropertyToID("_ParchmentBorderReady");
         readonly Dictionary<ParchmentLevel, VisualElement> parchmentButtons = new();
         VisualElement parchmentLevels, parchmentCard, parchmentBack, parchmentDrill, parchmentWiki, parchmentPing;
         Label parchmentContext, parchmentName, parchmentNote;
@@ -74,6 +84,7 @@ namespace Orbis.Flat
             cardHead.Add(parchmentWiki);
             parchmentNote = Hud.Text("", "ec-parchment-note");
             parchmentCard.Add(parchmentNote);
+            InitParchmentStatusLegend();
 
             parchmentPing = new VisualElement { name = "ecParchmentPing", pickingMode = PickingMode.Ignore };
             parchmentPing.AddToClassList("ec-parchment-ping");
@@ -104,6 +115,7 @@ namespace Orbis.Flat
             }
             else
             {
+                ReleaseParchmentBorders();
                 ClearParchmentSelection();
                 if (parchmentMotion?.isRunning == true) parchmentMotion.Stop();
                 parchmentMotion = null;
@@ -112,10 +124,12 @@ namespace Orbis.Flat
             }
         }
 
-        bool ParchmentNeedsRebuild(EmpireWorld w)
+        bool ParchmentPageChanged(EmpireWorld w) =>
+            parchmentIndex?.World != w || parchmentIndex.Level != parchmentLevel ||
+            (parchmentIndex.Hierarchy?.FocusRealmId ?? -1) != parchmentFocus;
+
+        bool ParchmentRecordsChanged()
         {
-            if (parchmentIndex?.World != w || parchmentIndex.Level != parchmentLevel ||
-                (parchmentIndex.Hierarchy?.FocusRealmId ?? -1) != parchmentFocus) return true;
             float now = Time.unscaledTime;
             if (now < parchmentNextCheck) return false;
             parchmentNextCheck = now + .75f;
@@ -168,6 +182,8 @@ namespace Orbis.Flat
             parchmentLabelSource = null;
             lastFittedParchment = null;
             parchmentLabels = null;
+            parchmentInk?.Dispose();
+            parchmentInk = null;
         }
 
         void PaintParchment(EmpireWorld w, bool worldChanged)
@@ -207,14 +223,130 @@ namespace Orbis.Flat
                 (byte)((sea ? 128 : 0) | (high >> 8)), (byte)high);
         }
 
-        Region ParchmentAt(EmpireWorld w, int tile)
+        void SyncParchmentBorders()
         {
-            if (w == null || parchmentIndex?.World != w || (uint)tile >= w.TileCity.Length) return null;
-            int city = w.TileCity[tile];
-            return city >= 0 ? parchmentIndex.ForCityTile(tile, city) :
-                (parchmentLevel == ParchmentLevel.Domains || parchmentLevel == ParchmentLevel.Realms)
-                    ? parchmentIndex.ForRealm(ClaimedWildernessAt(w, tile)) : null;
+            if (parchmentIndex == null || !isActiveAndEnabled) return;
+            SyncParchmentStatus();
+            // A scroll or a drag only changes how the shader reads the field. If the simulation
+            // changed the paint meanwhile, queue the new field and its upload after motion ends.
+            if (navigation && (navigation.IsPointerDragging || navigation.IsZoomMoving))
+            {
+                if (parchmentBorderSource != parchmentIndex) SetParchmentBorderReady(false);
+                return;
+            }
+            if (parchmentBorderSource != parchmentIndex)
+            {
+                int sourceWidth = parchmentIndex.World.Width, sourceHeight = parchmentIndex.World.Height;
+                int width = Math.Min(sourceWidth, ParchmentBorderField.MaxWidth);
+                int height = Math.Min(sourceHeight, ParchmentBorderField.MaxWidth / 2);
+                bool sameSize = width == parchmentBorderWidth && height == parchmentBorderHeight;
+                int[] changed = sameSize && parchmentBorderOwners != null ? null : new int[width * height];
+                for (int y = 0; y < height; y++)
+                {
+                    int row = (2 * y + 1) * sourceHeight / (2 * height) * sourceWidth;
+                    for (int x = 0; x < width; x++)
+                    {
+                        int tile = row + (2 * x + 1) * sourceWidth / (2 * width);
+                        int owner = PaintedParchmentInk(tile);
+                        int i = y * width + x;
+                        if (changed == null && parchmentBorderOwners[i] != owner)
+                            changed = (int[])parchmentBorderOwners.Clone();
+                        if (changed != null) changed[i] = owner;
+                    }
+                }
+                parchmentBorderSource = parchmentIndex;
+                if (changed != null)
+                {
+                    SetParchmentBorderReady(false);
+                    parchmentBorderRequest?.Cancel();
+                    parchmentBorderOwners = changed;
+                    parchmentBorderWidth = width;
+                    parchmentBorderHeight = height;
+                    parchmentFinishedBorders = null;
+                    parchmentBorderRequest = new CancellationTokenSource();
+                    _ = CalculateParchmentBorders(changed, width, height, parchmentBorderRequest);
+                }
+            }
+            if (parchmentFinishedBorders != null)
+            {
+                if (!parchmentBorderTexture || parchmentBorderTexture.width != parchmentBorderWidth ||
+                    parchmentBorderTexture.height != parchmentBorderHeight)
+                {
+                    if (parchmentBorderTexture) Destroy(parchmentBorderTexture);
+                    parchmentBorderTexture = new Texture2D(parchmentBorderWidth, parchmentBorderHeight, TextureFormat.R8, false, true)
+                    {
+                        name = "Parchment political border distance", filterMode = FilterMode.Bilinear,
+                        wrapModeU = TextureWrapMode.Repeat, wrapModeV = TextureWrapMode.Clamp, anisoLevel = 0
+                    };
+                }
+                parchmentBorderTexture.SetPixelData(parchmentFinishedBorders, 0);
+                parchmentBorderTexture.Apply(false, false);
+                Shader.SetGlobalTexture(ParchmentBorderTextureId, parchmentBorderTexture);
+                parchmentFinishedBorders = null;
+            }
+            SetParchmentBorderReady(parchmentBorderTexture && parchmentBorderRequest == null);
         }
+
+        async Task CalculateParchmentBorders(int[] owners, int width, int height, CancellationTokenSource request)
+        {
+            var token = request.Token;
+            try
+            {
+                var field = await Task.Run(() => ParchmentBorderField.Build(owners, width, height, token), token);
+                if (!token.IsCancellationRequested && parchmentBorderRequest == request) parchmentFinishedBorders = field;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception error)
+            {
+                if (!token.IsCancellationRequested)
+                {
+                    parchmentBorderOwners = null;
+                    parchmentBorderSource = null;
+                    Debug.LogException(error, this);
+                }
+            }
+            finally
+            {
+                if (parchmentBorderRequest == request) parchmentBorderRequest = null;
+                request.Dispose();
+            }
+        }
+
+        void SetParchmentBorderReady(bool ready)
+        {
+            if (parchmentBorderReady == ready) return;
+            parchmentBorderReady = ready;
+            Shader.SetGlobalFloat(ParchmentBorderReadyId, ready ? 1 : 0);
+        }
+
+        void ReleaseParchmentBorders()
+        {
+            ReleaseParchmentStatus();
+            SetParchmentBorderReady(false);
+            parchmentBorderRequest?.Cancel();
+            parchmentBorderRequest = null;
+            parchmentBorderSource = null;
+            parchmentBorderOwners = null;
+            parchmentFinishedBorders = null;
+            if (parchmentBorderTexture)
+            {
+                Shader.SetGlobalTexture(ParchmentBorderTextureId, null);
+                Destroy(parchmentBorderTexture);
+                parchmentBorderTexture = null;
+            }
+        }
+
+        int PaintedParchmentInk(int tile)
+        {
+            Color32 district = coreCityPixels[tile];
+            int low = coreOwnerPixels[tile].a;
+            return district.b >= 128 ? ParchmentBorderField.Water :
+                low == 0 ? 0 : low + 255 * (district.a + 256 * district.b);
+        }
+
+        Region ParchmentAt(EmpireWorld w, int tile) =>
+            w != null && parchmentIndex?.World == w && (uint)tile < w.TileCity.Length
+                ? parchmentIndex.ForInk(PaintedParchmentInk(tile)) : null;
 
         void SetParchmentLevel(ParchmentLevel level)
         {
@@ -250,8 +382,12 @@ namespace Orbis.Flat
             PublishParchmentFocus();
         }
 
-        void PublishParchmentFocus() => Shader.SetGlobalVector(ParchmentSelectionId, new Vector4(
-            parchmentHover, parchmentSelected?.Ink ?? 0, parchmentLevel == ParchmentLevel.Cities ? 0 : 1, 0));
+        void PublishParchmentFocus()
+        {
+            Shader.SetGlobalVector(ParchmentSelectionId, new Vector4(parchmentHover, parchmentSelected?.Ink ?? 0,
+                parchmentLevel == ParchmentLevel.Cities ? 0 : 1, (int)parchmentLevel));
+            SyncParchmentStatus();
+        }
 
         void UpdateParchmentHover(EmpireWorld w)
         {

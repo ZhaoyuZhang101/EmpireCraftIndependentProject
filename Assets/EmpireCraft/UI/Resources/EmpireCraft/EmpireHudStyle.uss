@@ -946,6 +946,7 @@
 }
 
 .ec-legend.ec-parchment-open { max-height: 235px; }
+.ec-legend.ec-parchment-open.ec-parchment-has-status { max-height: 294px; }
 .ec-parchment-open #ecLegendScroll { display: none; }
 .ec-parchment-row { flex-direction: row; flex-wrap: wrap; align-items: center; margin-top: 3px; }
 .ec-parchment-level { flex-grow: 1; height: 22px; margin-left: 0; margin-right: 2px;

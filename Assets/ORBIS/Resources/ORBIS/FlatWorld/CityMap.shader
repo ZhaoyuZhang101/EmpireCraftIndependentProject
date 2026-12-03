@@ -7,6 +7,7 @@ Shader "ORBIS/FlatWorld/CityMap"
         _Far ("Far picture", 2D) = "black" {}
         _Near ("Near picture", 2D) = "black" {}
         _Blend ("Near weight", Range(0,1)) = 0
+        [HideInInspector] _ParchmentSceneryWeight ("Visible scenery on printed ground", Float) = 1
         [HideInInspector] _OrbisNightParams ("Night light settings", Vector) = (0,1,1,1)
         [HideInInspector] _OrbisMoon ("Moon direction and brightness", Vector) = (0,1,0,0)
         [HideInInspector] _OrbisMoonColor ("Moon colour and illuminated fraction", Vector) = (.90,.94,1,0)
@@ -40,7 +41,7 @@ Shader "ORBIS/FlatWorld/CityMap"
             #include "FlatSurfaceField.cginc"
             #include "FlatSkyComposite.cginc"
             sampler2D _Far, _Near;
-            half _Blend;
+            half _Blend, _ParchmentSceneryWeight;
             struct In { float4 vertex : POSITION; float3 radial : NORMAL; float2 uv : TEXCOORD0; };
             struct Out { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; half3 illumination : TEXCOORD1; };
             Out vert(In v)
@@ -63,7 +64,8 @@ Shader "ORBIS/FlatWorld/CityMap"
                 clip(c.a - .004);
                 // premultiplied in, premultiplied out; the map camera takes linear radiance even in this gamma project
                 half3 base = c.rgb / max(c.a, .004);
-                return fixed4(GammaToLinearSpace(base) * i.illumination * c.a, c.a);
+                half alpha = c.a * _ParchmentSceneryWeight;
+                return fixed4(GammaToLinearSpace(base) * i.illumination * alpha, alpha);
             }
             ENDCG
         }
