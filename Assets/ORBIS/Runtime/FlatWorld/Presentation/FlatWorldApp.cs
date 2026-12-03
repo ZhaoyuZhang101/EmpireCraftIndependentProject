@@ -954,6 +954,8 @@ namespace Orbis.Flat
                 navigation.SyncMaterials();
                 SyncAW3Visibility();
             }
+            // Project territory names with the camera pose used to draw this frame.
+            if (Aw3VisibleCountryLabels > 0 || (aw3MapLabelsEnabled && map.ShowsPoliticalTerrain)) UpdateAW3MapLabels();
             SyncMapGrade();
             UpdateEmpireRoadMap();
             trees?.Tick(natural);

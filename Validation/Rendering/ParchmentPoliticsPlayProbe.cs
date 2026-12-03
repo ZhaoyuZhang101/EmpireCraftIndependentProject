@@ -77,6 +77,99 @@ public static class ParchmentPoliticsPlayProbe
         if (level == LogType.Exception || level == LogType.Error || level == LogType.Assert) failure ??= text + "\n" + trace;
     }
 
+    // Sample the rendered UI, after both navigation and layout. An independent UI timer
+    // can leave the country behind its actual geographic anchor on faster frames.
+    static async Task CheckLabelMotion(FlatWorldApp app, EmpireWorld world, MapLayer layer, bool local)
+    {
+        var type = typeof(FlatWorldApp);
+        var document = app.GetComponentInChildren<UIDocument>();
+        var root = document.rootVisualElement;
+        var map = app.GetComponentInChildren<FlatMapRenderer>();
+        var nav = app.Navigation;
+        var camera = Camera.main;
+        type.GetField("aw3MapLabelsEnabled", Private).SetValue(app, true);
+        app.SetAW3PoliticalMode(AW3PoliticalMapMode.Standard);
+        root.Q<DropdownField>("layer").index = (int)layer;
+        if (layer == MapLayer.Ck3Atlas)
+            type.GetMethod("SetParchmentLevel", Private).Invoke(app, new object[]{ParchmentLevel.Realms});
+        map.CompleteLayerWarmup();
+        type.GetMethod("SyncCoreTerritory", Private).Invoke(app, null);
+        type.GetMethod("SyncAW3Visibility", Private).Invoke(app, null);
+        var field = type.GetField("aw3LabelPlan", Private);
+        await Until(() => map.VisibleLayer == layer && ((AW3MapLabelPlan)field.GetValue(app))?.CountryLabels.Count > 0, "country anchor");
+        var entry = ((AW3MapLabelPlan)field.GetValue(app)).CountryLabels[0];
+        var location = PlanetCoordinateSystem.FromMapUV(entry.TileX / world.Width, entry.TileY / world.Height);
+        if (local) nav.BeginTownView(location, nav.ReturnPixelsPerTile * 1.22f, app.CalendarDay);
+        else
+        {
+            nav.Home(app.CalendarDay);
+            await Until(() => nav.IsGlobe, "planet before label motion");
+            nav.Recenter(location, app.CalendarDay);
+        }
+        var pool = (List<Label>)type.GetField("aw3CountryPool", Private).GetValue(app);
+        string Clean(string s) => System.Text.RegularExpressions.Regex.Replace(s, "<[^>]*>|\\s", "");
+        string name = Clean(entry.FormattedName), seal = Clean(EmpireCraft.UI.TerritoryFonts.SealText(entry.FormattedName));
+        Label FindLabel() => pool.FirstOrDefault(l => !l.ClassListContains("ec-hidden") && (Clean(l.text) == name || Clean(l.text) == seal));
+        await Until(() => FindLabel() != null && !nav.UsingShaderPreview, "visible " + name);
+        await Settle();
+        var errors = new List<float>(96); int frozen = 0, hidden = 0, moving = 0;
+        Vector2 previousTarget = default, previousDrawn = default;
+        float travel = 0f;
+        bool previous = false;
+        void Measure(Camera rendered)
+        {
+            if (rendered != camera) return;
+            if (!nav.TryProjectLocationToScreen(location, out var sp)) { hidden++; previous = false; return; }
+            var label = FindLabel(); if (label == null) { hidden++; previous = false; return; }
+            var anchor = root.LocalToWorld(new Vector2(sp.x * root.layout.width / Screen.width,
+                (1 - sp.y / Screen.height) * root.layout.height));
+            var drawn = label.worldBound.center;
+            errors.Add(Vector2.Distance(anchor, drawn));
+            float step = previous ? Vector2.Distance(anchor, previousTarget) : 0f;
+            travel += step;
+            if (step > .8f)
+            {
+                moving++;
+                if (Vector2.Distance(drawn, previousDrawn) < .15f) frozen++;
+            }
+            previous = true; previousTarget = anchor; previousDrawn = drawn;
+        }
+        var dragging = type.GetField("dragging", Private);
+        var delta = type.GetField("pendingDragDelta", Private);
+        async Task Sample(bool wheel)
+        {
+            errors.Clear(); frozen = hidden = moving = 0; previous = false; travel = 0f;
+            var cursor = camera.pixelRect.center + new Vector2(camera.pixelWidth * .21f, camera.pixelHeight * .08f);
+            Camera.onPostRender += Measure;
+            try
+            {
+                dragging.SetValue(app, !wheel);
+                for (int i = 0; i < 96; i++)
+                {
+                    if (!wheel) delta.SetValue(app, new Vector2(i % 24 < 12 ? 4 : -4, 0));
+                    else if (i % 24 == 0) nav.Wheel(i % 48 == 0 ? -1.4f : 1.4f, cursor, app.CalendarDay);
+                    await Awaitable.NextFrameAsync();
+                }
+            }
+            finally
+            {
+                Camera.onPostRender -= Measure;
+                dragging.SetValue(app, false);
+                delta.SetValue(app, Vector2.zero);
+            }
+            errors.Sort();
+            float p95 = errors.Count == 0 ? float.PositiveInfinity : errors[(int)Math.Ceiling(errors.Count * .95) - 1];
+            Log($"{layer} {nav.ModeName} {name} {(wheel ? "wheel" : "drag")}: {errors.Count} rendered, {moving} moving >0.8 px, {frozen} stalled, {hidden} missing, travel {travel:F1} px, P95 anchor error {p95:F2} panel px.");
+            Check(errors.Count >= 95 && hidden == 0 && frozen == 0 && p95 <= 1.5f &&
+                  (wheel ? travel >= 10f : moving >= 70), "country label must track the same camera frame");
+        }
+        await Sample(false);
+        // Keep the measured territory off the zoom centre so wheel movement is observable.
+        nav.Drag(new Vector2(16, -5));
+        await Settle();
+        await Sample(true);
+    }
+
     // Contiguous neighboring holdings, including two cities in one realm. Use normal founding and
     // land-claim operations on the generated terrain so the whole hierarchy is visible in one shot.
     static Realm[] FoundNeighbors(EmpireWorld w)
@@ -128,6 +221,8 @@ public static class ParchmentPoliticsPlayProbe
         int exitCode = 1;
         PanelSettings panel = null;
         RenderTexture target = null;
+        Camera measuredCamera = null;
+        RenderTexture frameTarget = null, previousTarget = null;
         Application.logMessageReceived += OnLog;
         try
         {
@@ -280,6 +375,18 @@ public static class ParchmentPoliticsPlayProbe
             layers.index = (int)MapLayer.Natural;
             await Until(() => Math.Abs(sky.PublishedCalendarDay - app.CalendarDay) < 1e-6, "current weather on return");
             Log("PASS unchanged label fits reused, hidden cloud bake idle, natural clouds resumed at the current date.");
+            QualitySettings.vSyncCount = 0; Application.targetFrameRate = -1;
+            measuredCamera = Camera.main;
+            previousTarget = measuredCamera.targetTexture;
+            frameTarget = new RenderTexture(Screen.width, Screen.height, 24, RenderTextureFormat.ARGB32);
+            frameTarget.Create();
+            measuredCamera.targetTexture = frameTarget;
+            foreach (var layer in new[]{MapLayer.Nations, MapLayer.Ck3Atlas})
+                foreach (bool local in new[]{false,true}) await CheckLabelMotion(app, w, layer, local);
+            viewport.style.left = 80; viewport.style.right = 155; viewport.style.top = 45; viewport.style.bottom = 30;
+            await Until(() => measuredCamera.pixelRect.xMin > 40 && measuredCamera.pixelWidth < Screen.width - 120, "inset camera viewport");
+            Log($"Inset viewport {measuredCamera.pixelRect} on {Screen.width} × {Screen.height}");
+            await CheckLabelMotion(app, w, MapLayer.Ck3Atlas, true);
             Check(failure == null, failure);
             Log("PASS real pointer hover, selection, repeated click, two drill levels, two back steps, five levels, drag, regional pick, clearance and prior political mode.");
             exitCode = 0;
@@ -288,6 +395,8 @@ public static class ParchmentPoliticsPlayProbe
         finally
         {
             Application.logMessageReceived -= OnLog;
+            if (measuredCamera) measuredCamera.targetTexture = previousTarget;
+            if (frameTarget) { frameTarget.Release(); UnityEngine.Object.DestroyImmediate(frameTarget); }
             if (panel) panel.targetTexture = null;
             if (target) { target.Release(); UnityEngine.Object.DestroyImmediate(target); }
             SessionState.EraseString(Key);

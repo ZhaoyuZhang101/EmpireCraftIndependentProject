@@ -169,8 +169,10 @@ namespace EmpireCraft.EditorTools
                         var rootNames = Get<List<Label>>(app, "aw3CountryPool")
                             .Where(label => !label.ClassListContains("ec-hidden"))
                             .Select(label => string.Concat(System.Text.RegularExpressions.Regex.Replace(label.text, "<[^>]+>", "").Where(c => !char.IsWhiteSpace(c)))).ToList();
-                        Check(rootNames.Contains(suzerainRealm.Name) && rootNames.Any(n => n == "岷国" || n == "越国") &&
-                              !rootNames.Contains("河西藩") && !rootNames.Contains("荆南府"),
+                        // The same realm can be displayed in its traditional small-seal spelling.
+                        bool Shows(string name) => rootNames.Contains(name) || rootNames.Contains(TerritoryFonts.SealText(name));
+                        Check(Shows(suzerainRealm.Name) && (Shows("岷国") || Shows("越国")) &&
+                              !Shows("河西藩") && !Shows("荆南府"),
                             "Globe labels the suzerain and an independent neighbour and folds both vassals: " + string.Join(", ", rootNames));
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "02_globe_vassal_suzerain.png"));
 

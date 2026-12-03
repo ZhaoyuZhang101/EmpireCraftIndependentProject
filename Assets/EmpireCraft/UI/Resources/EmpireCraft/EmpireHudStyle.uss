@@ -906,10 +906,12 @@
 .ec-aw3-labels {
     position: absolute; left: 0; right: 0; top: 0; bottom: 0;
     overflow: hidden;
+    align-items: center;
+    justify-content: center;
 }
 .ec-aw3-lbl {
     position: absolute;
-    translate: -50% -50%;
+    margin: 0;
     white-space: nowrap;
     -unity-text-align: middle-center;
     -unity-font-style: normal;
