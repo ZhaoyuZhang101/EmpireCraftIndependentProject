@@ -10,6 +10,7 @@ public static class Program {
     case "--climate-regions": RegionalStatisticsRegression.Run(); break;
     case "--climate-saves": RegionalStatisticsRegression.CheckSaves(args); break;
     case "--tectonics": TectonicsRegression.Run(); break;
+    case "--natural-geography": EarthNaturalGeographyRegression.Run(); ProceduralNaturalGeographyRegression.Run(); break;
     case "--earth": EarthPresetRegression(); break;
     case "--world-sizes": WorldSizeRegression(); break;
     case "--rebuild-snapshot": RebuildSnapshotRegression(); break;

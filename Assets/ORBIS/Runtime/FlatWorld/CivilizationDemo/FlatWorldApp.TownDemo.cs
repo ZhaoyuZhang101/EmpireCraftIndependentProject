@@ -44,7 +44,7 @@ namespace Orbis.Flat
             if (World == null || Busy || !townDemo) { townRequested = true; return; }
             townRequested = false;
             if (!townDemo.FocusRegion(selected)) { SetStatus("这个世界目前还没有聚落。"); return; }
-            if (map.Layer != MapLayer.Natural && map.Layer != MapLayer.Nations) layerField.index = (int)MapLayer.Natural;
+            if (!FlatPalette.UsesNaturalScenery(map.Layer)) layerField.index = (int)MapLayer.Natural;
             viewport.Focus();
             SetStatus("已定位聚落。向前滚动可走近街坊，点击居民查看职业和当前工作。");
         }

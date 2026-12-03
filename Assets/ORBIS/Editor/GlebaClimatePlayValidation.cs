@@ -142,7 +142,7 @@ namespace Orbis.Editor
             Record($"January/July HP cloud GPU hashes {cloudJan:X8}/{cloudJul:X8}, all three forcing textures changed");
 
             var layers = ui.Q<DropdownField>("layer");
-            Require(layers.choices.Count == (int)MapLayer.ExoPastaClimate + 1, "Incomplete layer selector.");
+            Require(layers.choices.Count == Enum.GetValues(typeof(MapLayer)).Length, "Incomplete layer selector.");
             layers.index = (int)MapLayer.Climate;
             while (map.VisibleLayer != MapLayer.Climate || map.PreparationPending) yield return null;
             CheckClimateOcean(w, map);

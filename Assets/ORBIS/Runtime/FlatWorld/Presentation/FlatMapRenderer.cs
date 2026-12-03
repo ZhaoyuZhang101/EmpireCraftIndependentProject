@@ -163,7 +163,19 @@ namespace Orbis.Flat
             gameObject.AddComponent<MeshFilter>().sharedMesh=mesh;meshRenderer=gameObject.AddComponent<MeshRenderer>();meshRenderer.sharedMaterial=Material;meshRenderer.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;meshRenderer.receiveShadows=false;
             renderJobs=new FlatMapRenderJobs(world);Flush(true);renderJobs.CompleteInitialWarmup();Flush();Select(-1);
         }
-        public void SetLayer(MapLayer layer) { if(Layer==layer)return;Layer=layer;Flush(true); }
+        public void SetLayer(MapLayer layer)
+        {
+            if (Layer == layer) return;
+            Layer = layer;
+            if (FlatPalette.SurfaceLayer(VisibleLayer) == FlatPalette.SurfaceLayer(layer))
+            {
+                // The same physical texture is already on screen. Adding/removing names is immediate.
+                VisibleLayer = layer;
+                ConfigureLayer();
+                return;
+            }
+            Flush(true);
+        }
         public void CompleteLayerWarmup()
         {
             if(World==null||renderJobs==null)return;
@@ -350,7 +362,7 @@ namespace Orbis.Flat
             BindTerrainPalette();
             Material.SetFloat("_DrawHeight",VisibleLayer==MapLayer.Height?1:0);
             Material.SetFloat("_RiverMap",VisibleLayer==MapLayer.Rivers?1:0);
-            Material.SetFloat("_WaterView",VisibleLayer==MapLayer.Natural||VisibleLayer==MapLayer.Nations||VisibleLayer==MapLayer.Water?1:0);
+            Material.SetFloat("_WaterView",FlatPalette.UsesNaturalScenery(VisibleLayer)||VisibleLayer==MapLayer.Water?1:0);
             double period=World.Day/30,whole=Math.Floor(period);int month=(int)((whole%12+12)%12);
             UpdateClimateLayers(World.Day,month,(float)(period-whole),Material);
         }
@@ -368,7 +380,7 @@ namespace Orbis.Flat
 
         void BindTerrainPalette()
         {
-            bool natural = VisibleLayer == MapLayer.Natural || VisibleLayer == MapLayer.Nations && InSettlementDetail;
+            bool natural = FlatPalette.SurfaceLayer(VisibleLayer) == MapLayer.Natural || VisibleLayer == MapLayer.Nations && InSettlementDetail;
             Material.SetFloat("_Natural", natural ? 1 : 0);
             Material.SetFloat("_Political", ShowsPoliticalTerrain ? 1 : 0);
         }

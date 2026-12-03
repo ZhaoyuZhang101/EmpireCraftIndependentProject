@@ -459,7 +459,8 @@ namespace Orbis.Flat
             // 观察: 4 live layer categories with auto-closing popout.
             var see = new HudMode { Name = "观察", Icon = "civ_observe", RailTitle = "图层", Legend = true, DirectRail = false };
             see.Categories.Add(HudCat("自然", "nat_terrain", "地貌与生态图层",
-                HudLayer("自然地表", "nat_terrain", MapLayer.Natural), HudLayer("20 档高度", "nat_relief", MapLayer.Height),
+                HudLayer("自然地表", "nat_terrain", MapLayer.Natural), HudLayer("自然地理", "civ_atlas", MapLayer.NaturalGeography),
+                HudLayer("20 档高度", "nat_relief", MapLayer.Height),
                 HudLayer("地貌", "iconTileLoessPlateau", MapLayer.Landforms), HudLayer("地表材料", "iconTileSteppePlateau", MapLayer.Materials),
                 HudLayer("生态植被", "nat_plants", MapLayer.Vegetation), HudLayer("土地肥力", "civ_farm", MapLayer.Fertility),
                 HudLayer("生态群系", "nat_forest", MapLayer.GlebaBiomes), HudLayer("土壤", "deposit_clear", MapLayer.GlebaSoilFertility),
