@@ -13,6 +13,8 @@ namespace Orbis.Flat
         public double HalfExtent = 3600;
         // How grandly the first walled town is laid out (1 ordinary city; a capital is planned larger).
         public double FoundingScale = 1;
+        // The colour of bare soil where the town stands (loam, sand, red earth...): its trodden ground is drawn in it.
+        public (byte r, byte g, byte b) Soil = (166, 141, 98);
         public ICityTerrain Terrain;
         // Roads to neighbouring places, from the centre outwards; they become the trunk roads.
         public readonly List<CityPoint[]> Trunks = new List<CityPoint[]>();

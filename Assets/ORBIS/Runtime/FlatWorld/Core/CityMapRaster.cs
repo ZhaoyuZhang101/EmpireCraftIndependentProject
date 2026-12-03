@@ -56,6 +56,68 @@ namespace Orbis.Flat
             _ => (206, 198, 186)
         };
 
+        // The ground round a building, in the colours the terrain shader gives a town's yards
+        // (TownGroundDetail.cginc): beaten earth round houses, flagstones round halls and markets, gravel round
+        // workshops, brick paving and concrete in a modern town. False where the ground is left as it is.
+        static bool Yard(CityBuildingKind kind, out (byte, byte, byte) colour, out double margin, out int alpha)
+        {
+            alpha = 228;
+            switch (kind)
+            {
+                case CityBuildingKind.Hall: case CityBuildingKind.Palace: colour = (170, 167, 149); margin = 4.2; return true;       // flagstones
+                case CityBuildingKind.Market: colour = (170, 167, 149); margin = 3.4; return true;
+                case CityBuildingKind.Workshop: case CityBuildingKind.Granary: colour = (154, 145, 121); margin = 2.6; return true;   // gravel
+                case CityBuildingKind.House: colour = (166, 141, 98); margin = 2.2; alpha = 212; return true;                         // beaten earth
+                case CityBuildingKind.Hut: case CityBuildingKind.Longhouse: case CityBuildingKind.Store: case CityBuildingKind.Kiln:
+                    colour = (160, 134, 92); margin = 1.6; alpha = 205; return true;
+                case CityBuildingKind.Rowhouse: case CityBuildingKind.Midrise: colour = (172, 132, 100); margin = 3.0; return true;   // brick paving
+                case CityBuildingKind.Slab: case CityBuildingKind.Highrise: colour = (192, 190, 184); margin = 6.0; return true;      // concrete
+                case CityBuildingKind.Factory: case CityBuildingKind.Warehouse: colour = (168, 166, 162); margin = 7.5; return true;  // a hard yard
+                default: colour = default; margin = 0; return false;
+            }
+        }
+
+        static (byte, byte, byte) Mix((byte r, byte g, byte b) a, (byte r, byte g, byte b) b, double t) =>
+            ((byte)(a.r + (b.r - a.r) * t), (byte)(a.g + (b.g - a.g) * t), (byte)(a.b + (b.b - a.b) * t));
+
+        // Two-pass chamfer distance over a square grid: every cell ends up with its distance to the nearest zero cell.
+        static void Chamfer(float[] dist, int n, float cell)
+        {
+            float d1 = cell, d2 = cell * 1.41421356f;
+            for (int j = 0; j < n; j++)
+                for (int i = 0; i < n; i++)
+                {
+                    int k = j * n + i; float v = dist[k];
+                    if (i > 0) v = Math.Min(v, dist[k - 1] + d1);
+                    if (j > 0) { v = Math.Min(v, dist[k - n] + d1); if (i > 0) v = Math.Min(v, dist[k - n - 1] + d2); if (i < n - 1) v = Math.Min(v, dist[k - n + 1] + d2); }
+                    dist[k] = v;
+                }
+            for (int j = n - 1; j >= 0; j--)
+                for (int i = n - 1; i >= 0; i--)
+                {
+                    int k = j * n + i; float v = dist[k];
+                    if (i < n - 1) v = Math.Min(v, dist[k + 1] + d1);
+                    if (j < n - 1) { v = Math.Min(v, dist[k + n] + d1); if (i < n - 1) v = Math.Min(v, dist[k + n + 1] + d2); if (i > 0) v = Math.Min(v, dist[k + n - 1] + d2); }
+                    dist[k] = v;
+                }
+        }
+
+        static double Hash(int x, int y)
+        {
+            uint h = unchecked((uint)(x * 374761393 + y * 668265263));
+            h = unchecked((h ^ (h >> 13)) * 1274126177u);
+            return ((h ^ (h >> 16)) & 0xffff) / 65535.0;
+        }
+
+        // Smooth 0..1 noise: the uneven wear of trodden ground.
+        static double Wear(double x, double y)
+        {
+            double fx = Math.Floor(x), fy = Math.Floor(y); int ix = (int)fx, iy = (int)fy;
+            double tx = x - fx, ty = y - fy; tx = tx * tx * (3 - 2 * tx); ty = ty * ty * (3 - 2 * ty);
+            double a = Hash(ix, iy), b = Hash(ix + 1, iy), c = Hash(ix, iy + 1), d = Hash(ix + 1, iy + 1);
+            return a + (b - a) * tx + (c - a) * ty + (a - b - c + d) * tx * ty;
+        }
+
         // The square of ground worth painting: the built-up area with a margin, not the whole growth domain.
         public static double Extent(CityGrowth city)
         {
@@ -88,7 +150,21 @@ namespace Orbis.Flat
             // ground tints go on dry, level land only, so rivers, shores and hillsides keep showing through the town
             var field = city.Field;
             bool Open(int i, int j) => !field.IsBlocked(new CityPoint(ox + (i + .5) * mpp, oy + (j + .5) * mpp));
-            void Fill(IReadOnlyList<CityPoint> poly, (byte, byte, byte) col, int alpha = 255, bool land = false)
+            // ground is never one flat colour: broad stains and a fine grain, the same in the far and near pictures
+            (byte, byte, byte) Worn((byte r, byte g, byte b) col, int i, int j)
+            {
+                double wx = ox + (i + .5) * mpp, wy = oy + (j + .5) * mpp;
+                double f = 1 + (Wear(wx / 17, wy / 17) - .5) * .15 + (Wear(wx / 2.3, wy / 2.3) - .5) * .07;
+                return ((byte)Math.Min(255, col.r * f), (byte)Math.Min(255, col.g * f), (byte)Math.Min(255, col.b * f));
+            }
+            // vacant ground is worn bare in patches, with the land's own cover left between them
+            int Patch(int alpha, int i, int j)
+            {
+                double wx = ox + (i + .5) * mpp, wy = oy + (j + .5) * mpp;
+                double t = Math.Max(0, Math.Min(1, (Wear(wx / 26 + 31.7, wy / 26 - 12.3) * .65 + Wear(wx / 7 - 5.1, wy / 7 + 44.9) * .35 - .30) / .35));
+                return (int)(alpha * (.42 + .58 * t * t * (3 - 2 * t)));
+            }
+            void Fill(IReadOnlyList<CityPoint> poly, (byte, byte, byte) col, int alpha = 255, bool land = false, bool patchy = false)
             {
                 double y0 = double.MaxValue, y1 = double.MinValue; foreach (var p in poly) { y0 = Math.Min(y0, p.Y); y1 = Math.Max(y1, p.Y); }
                 int j0 = Math.Max(0, (int)((y0 - oy) / mpp)), j1 = Math.Min(size - 1, (int)((y1 - oy) / mpp) + 1);
@@ -99,7 +175,11 @@ namespace Orbis.Flat
                     { var p = poly[a]; var q = poly[b]; if ((p.Y > y) != (q.Y > y)) xs.Add(p.X + (y - p.Y) * (q.X - p.X) / (q.Y - p.Y)); }
                     xs.Sort();
                     for (int n = 0; n + 1 < xs.Count; n += 2)
-                        for (int i = Math.Max(0, (int)Math.Ceiling((xs[n] - ox) / mpp - .5)); i <= Math.Min(size - 1, (int)Math.Floor((xs[n + 1] - ox) / mpp - .5)); i++) if (!land || Open(i, j)) Px(i, j, col, alpha);
+                        for (int i = Math.Max(0, (int)Math.Ceiling((xs[n] - ox) / mpp - .5)); i <= Math.Min(size - 1, (int)Math.Floor((xs[n + 1] - ox) / mpp - .5)); i++)
+                        {
+                            if (!land) Px(i, j, col, alpha);
+                            else if (Open(i, j)) Px(i, j, Worn(col, i, j), patchy ? Patch(alpha, i, j) : alpha);
+                        }
                 }
             }
             void Line(CityPoint a, CityPoint b, double halfMetres, (byte, byte, byte) col, double minPx, int alpha = 255)
@@ -172,27 +252,85 @@ namespace Orbis.Flat
             }
             if (outpost != null) { Facility(outpost); return img; }
 
-            // ground: a thin veil over the terrain, not a slab on it. The land's own colour and relief show through;
-            // open ground between streets is barely tinted, built blocks a little more (trodden earth in an old
-            // town, paler paving in a modern one).
+            // ground: solid, in the colour of the soil the town stands on (sand in a desert, red earth in a
+            // rainforest), never one pale slab. Built blocks are trodden bare; vacant ground between streets is worn
+            // bare in patches; a modern town's ground is harder and paler; and round each building lies its yard
+            // of beaten earth or hard paving. Water and steep slopes are left to the terrain.
             bool old = city.Era <= 3;
-            var veil = old ? ((byte)222, (byte)202, (byte)166) : ((byte)226, (byte)222, (byte)212);
-            int openAlpha = old ? 62 : 84, blockAlpha = old ? 98 : 132;
-            foreach (var face in layout.Ground) Fill(face, veil, openAlpha, true);
+            var soil = city.Site.Soil;
+            var veil = old ? soil : Mix(soil, ((byte)198, (byte)194, (byte)184), .55);
+            var beaten = Mix(soil, ((byte)236, (byte)222, (byte)190), .22);
+            int blockAlpha = 246;
+            foreach (var face in layout.Ground) Fill(face, veil, 240, true, true);
             foreach (var block in layout.Blocks) Fill(block, veil, blockAlpha, true);
             int fieldIndex = 0;
             foreach (var lot in layout.Lots)
             {
-                if (lot.Zone == CityZone.Park) Fill(lot.Outline, Park, 150, true);
-                else if (lot.Zone == CityZone.Tribe) Fill(lot.Outline, Earth, 140, true);
-                else if (lot.Zone == CityZone.Field) Fill(lot.Outline, fieldIndex++ % 2 == 0 ? FieldA : FieldB, 165, true);
+                if (lot.Zone == CityZone.Park) Fill(lot.Outline, Park, 236, true);
+                else if (lot.Zone == CityZone.Tribe) Fill(lot.Outline, beaten, 240, true);
+                else if (lot.Zone == CityZone.Field) Fill(lot.Outline, fieldIndex++ % 2 == 0 ? FieldA : FieldB, 236, true);
                 else if (lot.Frontage) Fill(lot.Outline, veil, blockAlpha, true);
             }
             // far away, where single houses are not drawn, built lots read as a denser tone
             if (!detail)
                 foreach (var lot in layout.Lots)
                     if (lot.Buildings.Count > 0 && lot.Zone != CityZone.Park && lot.Zone != CityZone.Field)
-                        Fill(lot.Outline, old ? ((byte)204, (byte)182, (byte)150) : ((byte)210, (byte)204, (byte)200), 170, true);
+                        Fill(lot.Outline, Mix(veil, old ? ((byte)206, (byte)190, (byte)166) : ((byte)206, (byte)200, (byte)196), .36), 250, true);
+            // yards (near)
+            if (detail)
+            {
+                var yard = new CityPoint[4];
+                foreach (var lot in layout.Lots)
+                    foreach (var b in lot.Buildings)
+                    {
+                        if (b.Footprint == null || b.Footprint.Length != 4 || !Yard(b.Kind, out var yardColour, out double margin, out int yardAlpha)) continue;
+                        // beaten earth is the local soil, packed pale
+                        if (b.Kind == CityBuildingKind.House || b.Kind == CityBuildingKind.Hut || b.Kind == CityBuildingKind.Longhouse
+                            || b.Kind == CityBuildingKind.Store || b.Kind == CityBuildingKind.Kiln) { yardColour = beaten; yardAlpha = 250; }
+                        var mid = (b.Footprint[0] + b.Footprint[1] + b.Footprint[2] + b.Footprint[3]) * .25;
+                        for (int k = 0; k < 4; k++)
+                        {
+                            double reach = Math.Max(.01, CityPoint.Distance(b.Footprint[k], mid));
+                            yard[k] = mid + (b.Footprint[k] - mid) * ((reach + margin * 1.41) / reach);
+                        }
+                        Fill(yard, yardColour, yardAlpha, true);
+                    }
+            }
+            // the town's edge: trodden ground does not stop at a surveyed line. It thins out into the land around
+            // it along a ragged margin, a little inside the outermost lots and a good way beyond them, and likewise
+            // towards river banks and slopes inside the town.
+            {
+                int ds = Math.Max(1, size / 1024), m = (size + ds - 1) / ds; float cell = (float)(mpp * ds);
+                var inside = new float[m * m]; var outside = new float[m * m];
+                for (int j = 0; j < m; j++)
+                    for (int i = 0; i < m; i++)
+                    {
+                        bool on = img[(Math.Min(size - 1, j * ds + ds / 2) * size + Math.Min(size - 1, i * ds + ds / 2)) * 4 + 3] > 0;
+                        inside[j * m + i] = on ? 1e6f : 0; outside[j * m + i] = on ? 0 : 1e6f;
+                    }
+                Chamfer(inside, m, cell); Chamfer(outside, m, cell);
+                double rOut = Math.Max(10, Math.Min(42, halfExtent * .036)), rIn = rOut * .55, ragged = rOut * .6;
+                for (int j = 0; j < size; j++)
+                    for (int i = 0; i < size; i++)
+                    {
+                        double fx = Math.Max(0, Math.Min(m - 1.001, (i + .5) / ds - .5)), fy = Math.Max(0, Math.Min(m - 1.001, (j + .5) / ds - .5));
+                        int i0 = (int)fx, j0 = (int)fy, k0 = j0 * m + i0, i1 = Math.Min(m - 1, i0 + 1), j1 = Math.Min(m - 1, j0 + 1);
+                        double tx = fx - i0, ty = fy - j0;
+                        double Signed(int q) => inside[q] - outside[q];
+                        double sd = (Signed(k0) * (1 - tx) + Signed(j0 * m + i1) * tx) * (1 - ty) + (Signed(j1 * m + i0) * (1 - tx) + Signed(j1 * m + i1) * tx) * ty;
+                        if (sd > rIn + ragged || sd < -rOut - ragged) continue;
+                        double wx = ox + (i + .5) * mpp, wy = oy + (j + .5) * mpp;
+                        double noise = (Wear(wx / 23 + 7.3, wy / 23 - 3.1) * .68 + Wear(wx / 6.5 - 9.2, wy / 6.5 + 2.4) * .32 - .5) * 2 * ragged;
+                        double t = Math.Max(0, Math.Min(1, (sd + noise + rOut) / (rIn + rOut))), f = t * t * (3 - 2 * t);
+                        int k = (j * size + i) * 4;
+                        if (img[k + 3] > 0) img[k + 3] = (byte)(img[k + 3] * f);
+                        else if (f > .03 && Open(i, j))
+                        {
+                            var col = Worn(veil, i, j);
+                            img[k] = col.Item1; img[k + 1] = col.Item2; img[k + 2] = col.Item3; img[k + 3] = (byte)(236 * f);
+                        }
+                    }
+            }
             // buildings (near): a flat outline each, a shade darker round the edge
             if (detail)
                 foreach (var lot in layout.Lots)
@@ -211,10 +349,10 @@ namespace Orbis.Flat
             // an old town's streets are beaten earth and its main streets paved stone; only modern streets are pale
             (byte, byte, byte) Casing(StreetClass s) => s == StreetClass.Expressway ? ((byte)226, (byte)150, (byte)74)
                 : s >= StreetClass.Arterial ? (old ? ((byte)178, (byte)150, (byte)102) : ((byte)236, (byte)198, (byte)110))
-                : old ? ((byte)170, (byte)148, (byte)114) : ((byte)204, (byte)202, (byte)196);
+                : old ? Mix(soil, ((byte)60, (byte)48, (byte)36), .30) : ((byte)204, (byte)202, (byte)196);
             (byte, byte, byte) Body(StreetClass s) => s == StreetClass.Expressway ? ((byte)251, (byte)191, (byte)119)
                 : s >= StreetClass.Arterial ? (old ? ((byte)234, (byte)214, (byte)168) : ((byte)255, (byte)236, (byte)168))
-                : old ? ((byte)226, (byte)208, (byte)174) : ((byte)246, (byte)244, (byte)238);
+                : old ? Mix(soil, ((byte)244, (byte)230, (byte)200), .62) : ((byte)246, (byte)244, (byte)238);
             if (tracks)
             {
                 foreach (var e in g.Edges)

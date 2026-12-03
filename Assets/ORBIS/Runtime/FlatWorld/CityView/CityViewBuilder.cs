@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using EmpireCraft.Core;
+using Orbis.Planet;
 using UnityEngine;
 
 namespace Orbis.Flat
@@ -86,6 +87,30 @@ namespace Orbis.Flat
             site.City?.PioneerMotherRealmId >= 0 ? site.Population : Math.Max(800, site.Population);
 
         // Main thread: reads the planet round the site and the directions of neighbouring cities.
+        // Bare soil under the town, by the land it stands on.
+        static (byte, byte, byte) SoilOf(TownSite site, TownSettlement town)
+        {
+            var world = town?.WorkWorld;
+            if (world?.Biomes == null || site == null) return (166, 141, 98);
+            double gx = PlanetCoordinateSystem.MapU(site.Location) * world.Width, gy = PlanetCoordinateSystem.MapV(site.Location) * world.Height;
+            gx -= Math.Floor(gx / world.Width) * world.Width;
+            int ix = Math.Max(0, Math.Min(world.Width - 1, (int)Math.Floor(gx))), iy = Math.Max(0, Math.Min(world.Height - 1, (int)Math.Floor(gy)));
+            switch (world.Biomes[world.Index(ix, iy)])
+            {
+                case Biome.Desert: return (204, 178, 128);       // sand
+                case Biome.Beach: return (198, 178, 136);
+                case Biome.Steppe: return (178, 152, 104);       // dry loess
+                case Biome.Rainforest: return (158, 106, 76);    // red earth
+                case Biome.Woodland: return (138, 114, 82);      // dark forest loam
+                case Biome.Taiga: return (126, 110, 90);
+                case Biome.Tundra: return (138, 130, 114);
+                case Biome.Alpine: return (142, 136, 124);       // scree
+                case Biome.Snow: return (160, 158, 152);         // frozen ground
+                case Biome.Wetland: return (114, 102, 82);       // peat
+                default: return (166, 141, 98);                  // grassland loam
+            }
+        }
+
         public static CitySite MakeSite(TownSite site, TownSettlement town, IReadOnlyList<TownSite> all)
         {
             // stable across runs and machines (string.GetHashCode is not)
@@ -97,7 +122,8 @@ namespace Orbis.Flat
                 FoundingScale = site.City != null && site.City.IsCapital() ? 2.5 : 1,
                 // the town art numbers its forms 0 planned grid, 1 organic burg, 2 round/radial city
                 Form = TownArchitecture.UrbanFormOf(site.ArchitectureFamily ?? site.Family) switch { 0 => CityForm.Grid, 2 => CityForm.Radial, _ => CityForm.Organic },
-                Terrain = new CityViewTerrain(town, 3600)
+                Terrain = new CityViewTerrain(town, 3600),
+                Soil = SoilOf(site, town)
             };
             // trunk roads lead to the nearest other cities
             var near = new List<(float distance, double bearing)>();
