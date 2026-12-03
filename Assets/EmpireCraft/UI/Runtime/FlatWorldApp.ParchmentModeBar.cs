@@ -37,6 +37,7 @@ namespace Orbis.Flat
             hud.Insert(0, parchmentModeHint);
 
             AddMode(ParchmentTheme.Terrain, "地形", "nat_terrain", "查看山川地貌与水系");
+            AddMode(ParchmentTheme.NaturalProvinces, "省界", "civ_atlas", "查看按山脊、河流和海岸划分的自然省块");
             AddMode(ParchmentTheme.Political, "政治", "civ_crown", "查看疆域、宗主与法理层级");
             AddMode(ParchmentTheme.Religion, "宗教", "iconToolHolyCity", "查看各地信仰的分布");
             AddMode(ParchmentTheme.Culture, "文化", "realm_culture_kingdom", "查看各地的文化归属");
@@ -109,7 +110,7 @@ namespace Orbis.Flat
 
         static Rect PlaceParchmentModeBar(Rect viewportBounds, Rect frameBounds, float barHeight)
         {
-            float width = Mathf.Clamp(viewportBounds.width - 2f * ParchmentBarGap, 0f, 340f);
+            float width = Mathf.Clamp(viewportBounds.width - 2f * ParchmentBarGap, 0f, 380f);
             float leftEdge = viewportBounds.xMin + ParchmentBarGap;
             float left = Mathf.Clamp(frameBounds.xMax - width, leftEdge,
                 Mathf.Max(leftEdge, viewportBounds.xMax - ParchmentBarGap - width));
@@ -132,7 +133,7 @@ namespace Orbis.Flat
             if (!(limits.width > 1f && frameBounds.width > 1f)) return;
             float height = parchmentModeBar.layout.height;
             var bounds = PlaceParchmentModeBar(limits, frameBounds, height > 0f ? height : 0f);
-            parchmentModeBar.EnableInClassList("ec-parchment-mode-compact", bounds.width < 310f);
+            parchmentModeBar.EnableInClassList("ec-parchment-mode-compact", bounds.width < 350f);
             parchmentModeBar.style.width = bounds.width;
             var position = frame.WorldToLocal(viewport.LocalToWorld(bounds.position));
             parchmentModeBar.style.left = position.x;

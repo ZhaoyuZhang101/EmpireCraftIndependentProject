@@ -1337,12 +1337,15 @@ public static partial class RulesChecks
             foreach (var near in other.NeighbourCities)
                 Check(near != other && near.NeighbourCities.Contains(other), "neighbouring is mutual");
         Check(w.Cities.All(c => c.NeighbourRealms.All(r => r != c.Realm && r.Alive)), "neighbouring realms are foreign and alive");
-        var free = city.Zones.SelectMany(c => c.Neighbours).FirstOrDefault(c => c.City == null && c.IsLand);
+        var free = city.Zones.SelectMany(c => c.Neighbours).FirstOrDefault(c => c.City == null && c.IsLand &&
+            WorldOps.ClaimEntryObstacle(w, city, c.Index) == null && WorldOps.ProvinceObstacle(w, c.Index, city) == null);
         if (free != null)
         {
             int before = city.Tiles.Count;
             city.AddZone(free); city.AddZone(free);
-            Check(city.Tiles.Count == before + 1 && free.City == city && city.Zones.Contains(free), "a city takes a free cell next to its land once");
+            var unit = w.Map.NaturalProvinces.TilesOf(w.Map.NaturalProvinces.ProvinceAt(free.Index));
+            Check(city.Tiles.Count == before + unit.Count && unit.All(tile => w.CityAt(tile) == city) && city.Zones.Contains(free),
+                "a city takes an adjacent natural province once");
             city.RemoveZone(free); city.RemoveZone(seat);
             Check(city.Tiles.Count == before && free.City == null && seat.City == city && !city.Zones.Contains(free), "a city gives a cell back but never its seat");
         }

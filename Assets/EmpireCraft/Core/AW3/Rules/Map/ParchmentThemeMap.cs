@@ -5,7 +5,7 @@ using Orbis.Flat;
 
 namespace EmpireCraft.Core
 {
-    public enum ParchmentTheme { Terrain, Political, Religion, Culture, Development, Population, Government }
+    public enum ParchmentTheme { Terrain, Political, Religion, Culture, Development, Population, Government, NaturalProvinces }
 
     // A city holding supplies the observation for its land, including detached islands. The renderer,
     // legend and inspector all use this index. TileCity is already the world's ownership grid.
@@ -138,7 +138,7 @@ namespace EmpireCraft.Core
             Legend = legend.AsReadOnly();
         }
 
-        bool HasOverlay => Theme != ParchmentTheme.Terrain && Theme != ParchmentTheme.Political;
+        bool HasOverlay => Theme != ParchmentTheme.Terrain && Theme != ParchmentTheme.Political && Theme != ParchmentTheme.NaturalProvinces;
 
         public District ForCity(int id) => (uint)id < districts.Length ? districts[id] : null;
 
@@ -151,6 +151,22 @@ namespace EmpireCraft.Core
             ReadOnlySpan<float> weights = stackalloc float[] { (1-x)*(1-y), x*(1-y), (1-x)*y, x*y };
             Span<int> inks = stackalloc int[4];
             for (int i = 0; i < inks.Length; i++) inks[i] = ForCity(cities[i])?.Category.Ink ?? 0;
+            int group = WinningArea(inks, weights);
+            int held = -1;
+            for (int i = 0; i < inks.Length; i++)
+                if (inks[i] == group && (held < 0 || weights[i] > weights[held])) held = i;
+            return cities[held];
+        }
+
+        public static int PickNaturalProvince(int sw, int se, int nw, int ne, float x, float y)
+        {
+            ReadOnlySpan<int> ids = stackalloc int[] { sw, se, nw, ne };
+            ReadOnlySpan<float> weights = stackalloc float[] { (1-x)*(1-y), x*(1-y), (1-x)*y, x*y };
+            return WinningArea(ids, weights);
+        }
+
+        static int WinningArea(ReadOnlySpan<int> inks, ReadOnlySpan<float> weights)
+        {
             float best = -1;
             int group = 0;
             for (int i = 0; i < inks.Length; i++)
@@ -160,10 +176,7 @@ namespace EmpireCraft.Core
                     if (inks[j] == inks[i]) vote += weights[j];
                 if (vote > best) { group = inks[i]; best = vote; }
             }
-            int held = -1;
-            for (int i = 0; i < inks.Length; i++)
-                if (inks[i] == group && (held < 0 || weights[i] > weights[held])) held = i;
-            return cities[held];
+            return group;
         }
 
         public District ForTile(int tile) => (uint)tile < World.TileCity.Length && !FlatTerrainAnalysis.AreaWater(World.Map.Water[tile])

@@ -11,7 +11,8 @@ public static partial class RulesChecks
         var terrain = FlatGenerator.Generate(128, 64, "Parchment status", TerrainPreset.Continents, default);
         var world = new EmpireWorld(terrain, 24);
         world.Activate();
-        var sites = Enumerable.Range(0, terrain.Count).Where(world.Settleable).Take(8).ToArray();
+        var sites = Enumerable.Range(0, terrain.Count).Where(world.Settleable)
+            .GroupBy(tile => terrain.NaturalProvinces.ProvinceAt(tile)).Take(8).Select(unit => unit.First()).ToArray();
         int next = 0;
         Realm Found(string name)
         {

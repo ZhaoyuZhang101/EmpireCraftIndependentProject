@@ -112,7 +112,8 @@ namespace EmpireCraft.Core
                     {
                         var bank = holding ?? holder;
                         int land = holding == null ? here : next;
-                        if ((bank == colony || !bank.HasPioneerFrontier) && CityExpansionPatch.CanClaimZone(bank, world.CellAt(land)))
+                        if ((bank == colony || !bank.HasPioneerFrontier) && CityExpansionPatch.CanClaimZone(bank, world.CellAt(land)) &&
+                            WorldOps.ProvinceObstacle(world, land, bank) == null)
                         {
                             builder = bank;
                             claim = land;

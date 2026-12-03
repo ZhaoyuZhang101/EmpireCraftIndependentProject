@@ -9,7 +9,7 @@ namespace EmpireCraft.Core
     // Mutate only through WorldOps so the invariants hold after every call.
     public sealed class EmpireWorld
     {
-        public readonly WorldData Map;
+        public WorldData Map { get; private set; }
         public readonly List<Realm> Realms=new List<Realm>();
         public readonly List<City> Cities=new List<City>();
         public readonly List<Person> People=new List<Person>();
@@ -61,6 +61,49 @@ namespace EmpireCraft.Core
             TileCity=new int[map.Count];for(int i=0;i<TileCity.Length;i++)TileCity[i]=-1;
             Diplomacy=new Diplomacy(this);
             Religions=new ReligionStore(this);Cultures=new CultureStore(this);Books=new BookStore(this);Plots=new PlotStore(this);
+        }
+
+        // The host calls this only for a completed rebuild of this same map. All entity,
+        // ledger, expedition and administrative references remain valid across the swap.
+        public bool TryRebindTerrain(WorldData rebuilt, out string reason)
+        {
+            reason = null;
+            if (ReferenceEquals(Map, rebuilt)) return true;
+            if (rebuilt == null || rebuilt.Width != Width || rebuilt.Height != Height || rebuilt.Preset != Map.Preset ||
+                rebuilt.Seed != Map.Seed || Map.NaturalProvinces != null && rebuilt.NaturalProvinces == null)
+            {
+                reason = "重算结果与当前地图不匹配，已保留原地图。";
+                return false;
+            }
+            foreach (var city in Cities)
+                if (city.Alive && (FlatTerrainAnalysis.AreaWater(rebuilt.Water[city.Tile]) ||
+                    Map.Water[city.Tile] == WaterKind.Land && rebuilt.Water[city.Tile] == WaterKind.River ||
+                    Map.Habitable(city.Tile) && !rebuilt.Habitable(city.Tile)))
+                {
+                    reason = "重算会让「" + city.Name + "」的城址失去可居住陆地，已保留原地图。";
+                    return false;
+                }
+
+            var changes = new List<int>();
+            var oldProvinces = Map.NaturalProvinces;
+            var newProvinces = rebuilt.NaturalProvinces;
+            for (int tile = 0; tile < rebuilt.Count; tile++)
+                if (oldProvinces != null && newProvinces.ProvinceAt(tile) != oldProvinces.ProvinceAt(tile) ||
+                    TileCity[tile] >= 0 && FlatTerrainAnalysis.AreaWater(rebuilt.Water[tile]))
+                    changes.Add(tile);
+
+            Map = rebuilt;
+            InvalidateLandmasses();
+            if (ReferenceEquals(Current, this))
+            {
+                TerrainSystem.ResetWorldState();
+                SeaRegionSystem.OnTerrainRebuilt();
+                RoadNetwork.OnTerrainRebuilt();
+                WildernessSystem.OnTerrainRebuilt();
+            }
+            WorldOps.ReconcileNaturalProvinceChanges(this, changes, landMaskChanged: false);
+            TerritoryRevision++;
+            return true;
         }
 
         public int Year=>StartYear+Month/12;
@@ -115,6 +158,12 @@ namespace EmpireCraft.Core
         public Cell[] AllCells{get{if(_allCells==null)_allCells=Zones.All.ToArray();return _allCells;}}
         // Which stretch of connected land a tile is on; -1 for sea. Worked out once per world.
         public int LandmassOf(int tile){if(_landmass==null)_landmass=EmpireBootstrap.Landmasses(this);return tile<0||tile>=_landmass.Length?-1:_landmass[tile];}
+        internal void InvalidateLandmasses()
+        {
+            _landmass=null;
+            _islands.Clear();
+            _sea=null;
+        }
         public War WarByKey(long key){var x=key>=0&&key<Wars.Count?Wars[(int)key]:null;return x!=null&&x.Alive?x:null;}
         public bool HasWars()=>LiveWars.Count>0;
         public bool HasWars(Realm realm)=>realm!=null&&realm.Wars.Count>0;

@@ -15,7 +15,6 @@ namespace EmpireCraft.Presentation
     // before loading one, hand its bytes back here (PendingCore); the next world that opens
     // takes them if they belong to its map, otherwise it opens afresh. EncodeCore/DecodeCore
     // are the base EmpireSave section for now; the ported systems' own state plugs in there.
-    // Not done yet: terrain edits do not re-check city sites.
     public sealed class EmpireCoreDriver : MonoBehaviour
     {
         public static EmpireCoreDriver Instance { get; private set; }
@@ -90,6 +89,20 @@ namespace EmpireCraft.Presentation
                 Debug.LogError("[EmpireCraft] core stopped at " + runner.World.Year + "年" + runner.World.MonthOfYear + "月 after the error above.");
                 runner = null;
             }
+        }
+
+        public bool TryInstallRebuiltTerrain(WorldData source, WorldData rebuilt, out string reason)
+        {
+            reason = null;
+            if (runner == null) return true;
+            if (!ReferenceEquals(map, source) || !ReferenceEquals(runner.World.Map, source))
+            {
+                reason = "文明所属地图已切换，已保留原有城市与国家。";
+                return false;
+            }
+            if (!runner.World.TryRebindTerrain(rebuilt, out reason)) return false;
+            map = rebuilt;
+            return true;
         }
 
         void Open(WorldData world)

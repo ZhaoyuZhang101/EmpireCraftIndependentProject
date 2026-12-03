@@ -38,17 +38,21 @@ namespace EmpireCraft.Core
             // Dispersed candidate seats for capitals, or for the original Earth opening.
             var sites=new List<int>();float spacing=(float)Math.Sqrt(land/(cityCount*1.5));
             var taken=new bool[m.Count];
+            var seatProvinces = new HashSet<int>();
             while (sites.Count < cityCount && (localFounding || spacing >= 1.5f))
             {
                 float separation = localFounding ? Math.Max(MinimumCapitalSpacing, spacing) : spacing;
                 foreach(int t in candidates)
                 {
                     if(sites.Count>=cityCount)break;if(taken[t])continue;
+                    int province = m.NaturalProvinces?.ProvinceAt(t) ?? 0;
+                    if (province > 0 && seatProvinces.Contains(province)) continue;
                     bool near=false;foreach(int s in sites)if(w.Distance(s,t)<separation){near=true;break;}
                     if(near)continue;
                     taken[t]=true;
                     if(localFounding && !PioneerLand.ValidDestination(w,t,-1))continue;
                     sites.Add(t);
+                    if (province > 0) seatProvinces.Add(province);
                 }
                 if (sites.Count == 0 || (localFounding && separation == MinimumCapitalSpacing)) break;
                 spacing*=.85f;
@@ -91,7 +95,9 @@ namespace EmpireCraft.Core
             // all cities spread at once by terrain cost and each tile goes to the city that reaches it cheapest,
             // so neighbours meet along ridges and rivers. Reach follows the site spacing, so near cities share the
             // land between them and lone ones keep a hinterland of their own.
-            ClaimHinterland(w,Math.Max(2.2f,.55f*(float)Math.Sqrt(land/(cityCount*1.5))));
+            // On a partitioned map every founding already secured its own hinterland.
+            if (m.NaturalProvinces == null)
+                ClaimHinterland(w,Math.Max(2.2f,.55f*(float)Math.Sqrt(land/(cityCount*1.5))));
             foreach(var c in w.Cities)
             {
                 // Same scale as the old two-ring hinterland (at most 13 tiles), whatever the land a city got.
@@ -122,10 +128,15 @@ namespace EmpireCraft.Core
                 if (!PioneerLand.TryPlan(world, source, out var route)) continue;
                 int seat = route[route.Length - 1];
                 City town = WorldOps.FoundCity(world, seat, source.Realm, Names.Place(world, seat));
-                // The route has passed the dry shared-edge checks. Its first home tile from
-                // this end already has a walkable connection to the capital by construction.
-                for (int i = route.Length - 2; i > 0 && world.TileCity[route[i]] < 0; i--)
-                    WorldOps.ClaimTile(world, town, route[i]);
+                // Trace the entire known walking route. A winding provincial boundary can
+                // enter the same holding twice with another neutral province between.
+                var builder = town;
+                for (int i = route.Length - 2; i > 0; i--)
+                {
+                    var holder = world.CityAt(route[i]);
+                    if (holder != null) builder = holder;
+                    else WorldOps.ClaimTile(world, builder, route[i]);
+                }
                 frontier.Enqueue(source);
                 frontier.Enqueue(town);
             }
@@ -193,6 +204,7 @@ namespace EmpireCraft.Core
         // when it is given (a realm founded once the world runs, see GodOps); the opening names them after (CultureNames).
         internal static Realm FoundHouse(EmpireWorld w,int tile,string people=null,string capitalName=null)
         {
+            if (!WorldOps.CanFoundAt(w,tile)) throw new InvalidOperationException("Founding needs a free settleable province");
             Clan clan=WorldOps.NewClan(w,Names.Surname(w,people!=null?w.Clans.Count:tile,people));
             int age=24+w.Pick(Stream,tile,24,1);
             Person ruler=WorldOps.Birth(w,Names.Given(w,Sex.Male,people!=null?w.People.Count:tile*7+1,people),Sex.Male,clan,null,null,null,age);

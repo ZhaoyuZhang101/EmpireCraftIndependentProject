@@ -52,7 +52,10 @@ public static partial class RulesChecks
             Is(titles.ForCity(other.Capital.Id) == titles.ForCity(duke.Capital.Id) && titles.ForCity(other.Capital.Id).Entity == title, "one title crosses two actual borders");
             Is(imperial.ForCity(other.Capital.Id).Entity == core, "lawful imperial core excludes a newer pretender");
             Is(titles.ForCity(count.Capital.Id) == null && cities.ForCity(-1) == null, "unassigned land has no fabricated title or district");
-            Is(titles.Labels().CountryLabels.Single().DisplayName == title.data.name && top.Labels().CountryLabels.Count == 2, "labels use the same territories as paint and selection");
+            var titleNames = titles.Labels().CountryLabels;
+            var domainsWithNames = top.Labels().CountryLabels.Select(label => label.EntityKey).ToHashSet();
+            Is(titleNames.Count > 0 && titleNames.All(label => label.DisplayName == title.data.name) &&
+                domainsWithNames.SetEquals(new[] { root.Key, other.Key }), "labels use the same territories as paint and selection");
             Is(titles.Labels().CountryLabels.All(e => e.Baseline != null), "political names retain a geographic baseline for individual glyphs");
             ParchmentCurveChecks();
             ParchmentMetricChecks();

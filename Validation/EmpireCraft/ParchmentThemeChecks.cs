@@ -15,7 +15,8 @@ public static partial class RulesChecks
                 preset == TerrainPreset.Earth ? earth : null);
             var world = new EmpireWorld(map, 73);
             world.Activate();
-            var sites = Enumerable.Range(0, map.Count).Where(world.Settleable).Take(4).ToArray();
+            var sites = Enumerable.Range(0, map.Count).Where(world.Settleable)
+                .GroupBy(tile => map.NaturalProvinces.ProvinceAt(tile)).Take(4).Select(unit => unit.First()).ToArray();
             var duke = WorldOps.Birth(world, "安", Sex.Male, WorldOps.NewClan(world, "陈"), null, null, null, 26);
             var realm = WorldOps.FoundRealmAt(world, "齐", 0x18432D, sites[0], "临淄", duke);
             var seat = realm.Capital;

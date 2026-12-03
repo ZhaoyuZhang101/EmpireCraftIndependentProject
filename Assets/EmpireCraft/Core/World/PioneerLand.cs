@@ -128,7 +128,7 @@ namespace EmpireCraft.Core
 
         static bool HasSpaceAndFooting(EmpireWorld world, int tile, HashSet<int> reserved, HashSet<int> rural)
         {
-            return !ProtectedLand(world, tile) && HasSpacing(world, tile, reserved, rural) && SettlementGround.RoadTile(world.Map, tile) &&
+            return WorldOps.CanFoundAt(world, tile) && !ProtectedLand(world, tile) && HasSpacing(world, tile, reserved, rural) && SettlementGround.RoadTile(world.Map, tile) &&
                 HasHinterland(world, tile, rural) && SettlementGround.TryFooting(world.Map, tile, false, out _);
         }
 
@@ -158,7 +158,8 @@ namespace EmpireCraft.Core
                 {
                     int tile = map.Neighbor(nodes[i].Tile, d);
                     if (tile < 0 || reached.Contains(tile)) continue;
-                    if (!CanTraverse(world, tile, realmId, rural))
+                    if (!CanTraverse(world, tile, realmId, rural) ||
+                        world.TileCity[tile] < 0 && WorldOps.ProvinceObstacle(world, tile, null) != null)
                     {
                         reached.Add(tile);
                         continue;

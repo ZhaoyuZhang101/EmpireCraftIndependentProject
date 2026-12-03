@@ -38,7 +38,7 @@ namespace Orbis.Flat
     /// <summary>
     /// Real-time bounded local terrain brush &amp; incremental geomorphology/shoreline/biome solver.
     /// Inspired by interactive GPU heightfield + procedural erosion sculpting (runevision sf23W1):
-    /// updates only the affected local tile halo (&lt; 1 ms) so elevation, sub-tile Hermite coastlines,
+    /// updates only the affected local tile halo so elevation, sub-tile Hermite coastlines,
     /// gully/ridge erosion slopes, bathymetry, snowline, and canopy respond immediately on click/drag
     /// without cloning WorldData or running a full-planet hydrological/climate rebuild.
     /// </summary>
@@ -71,21 +71,20 @@ namespace Orbis.Flat
         }
 
         public static FlatBrushStrokeResult Apply(
-            WorldData world, int centerTile, int brushIndex, FlatBrushMode mode, short targetMeters, float strengthScale = 1f)
+            WorldData world, int centerTile, int brushIndex, FlatBrushMode mode, short targetMeters, float strengthScale = 1f,
+            Func<int, bool> preserveSettlement = null)
         {
-            return ApplyStroke(world, centerTile, centerTile, brushIndex, mode, targetMeters, strengthScale);
+            return ApplyStroke(world, centerTile, centerTile, brushIndex, mode, targetMeters, strengthScale, preserveSettlement);
         }
 
         public static FlatBrushStrokeResult ApplyStroke(
-            WorldData world, int fromTile, int toTile, int brushIndex, FlatBrushMode mode, short targetMeters, float strengthScale = 1f)
+            WorldData world, int fromTile, int toTile, int brushIndex, FlatBrushMode mode, short targetMeters, float strengthScale = 1f,
+            Func<int, bool> preserveSettlement = null)
         {
             if (world == null || (uint)toTile >= (uint)world.Count)
                 return default;
             if ((uint)fromTile >= (uint)world.Count)
                 fromTile = toTile;
-            if (world.Facts == null)
-                FlatTerrainAnalysis.Build(world, CancellationToken.None, true);
-
             strengthScale = FMath.Clamp(strengthScale, 0.05f, 2f);
             targetMeters = (short)FMath.Clamp((int)targetMeters, HeightBands.MinimumBed, HeightBands.MaximumBed);
 
@@ -112,12 +111,43 @@ namespace Orbis.Flat
                     originalElevations, smoothSource, ref editMinX, ref editMaxX, ref editMinY, ref editMaxY);
             }
 
+            if (preserveSettlement != null) PreserveSettlementHeights(world, originalElevations, preserveSettlement);
             if (originalElevations.Count == 0)
                 return new FlatBrushStrokeResult(toTile, 0, 0, toTile % w, 0, toTile / w, toTile / w);
 
             int editSpanX = Math.Min(w, editMaxX - editMinX + 1);
-            int touched = UpdateLocalHalo(world, originalElevations, editMinX, editSpanX, editMinY, editMaxY);
+            int touched = UpdateLocalHalo(world, originalElevations, editMinX, editSpanX, editMinY, editMaxY, preserveSettlement);
             return new FlatBrushStrokeResult(toTile, originalElevations.Count, touched, editMinX, editSpanX, editMinY, editMaxY);
+        }
+
+        static void PreserveSettlementHeights(WorldData world, Dictionary<int, short> originals, Func<int, bool> preserveSettlement)
+        {
+            List<int> restored = null;
+            foreach (var pair in originals)
+            {
+                int tile = pair.Key;
+                if (FlatTerrainAnalysis.AreaWater(world.Water[tile])) continue;
+                short bed = world.Elevation[tile];
+                if (bed > 0 && bed < WorldData.HabitableCeilingMeters && !WouldFreeze(world, tile, pair.Value, bed)) continue;
+                if (!preserveSettlement(tile)) continue;
+                world.Elevation[tile] = pair.Value;
+                (restored ??= new List<int>()).Add(tile);
+            }
+            if (restored != null) foreach (int tile in restored) originals.Remove(tile);
+        }
+
+        static bool WouldFreeze(WorldData world, int tile, short previous, short bed)
+        {
+            if (bed <= previous || world.Climates[tile] == Koppen.EF) return false;
+            float change = -LapseRatePerMeter * (Math.Max(0f, bed) - Math.Max(0f, previous));
+            int offset = tile * 12;
+            Span<float> temperatures = stackalloc float[12];
+            for (int m = 0; m < 12; m++)
+            {
+                temperatures[m] = FMath.Clamp(world.Temperature[offset + m] + change, -65f, 55f);
+                if (temperatures[m] > 0) return false;
+            }
+            return KoppenClassifier.Classify(temperatures, world.Precipitation.AsSpan(offset, 12)) == Koppen.EF;
         }
 
         static void StampAt(
@@ -272,8 +302,17 @@ namespace Orbis.Flat
             int tile = world.Index(unwrappedX, y);
             short prev = world.Elevation[tile];
             if (prev == nextElevation) return;
-            if (!originalElevations.ContainsKey(tile))
+            if (originalElevations.Count == 0)
+            {
+                // Fail before the first terrain write if the province history cannot
+                // support further splits. A matching-height/no-op stroke stays harmless.
+                world.NaturalProvinces?.EnsureEditable();
+                if (world.Facts == null) FlatTerrainAnalysis.Build(world, CancellationToken.None, true);
+            }
+            if (!originalElevations.TryGetValue(tile, out short original))
                 originalElevations[tile] = prev;
+            else if (nextElevation == original)
+                originalElevations.Remove(tile);
             world.Elevation[tile] = nextElevation;
             if (unwrappedX < editMinX) editMinX = unwrappedX;
             if (unwrappedX > editMaxX) editMaxX = unwrappedX;
@@ -283,10 +322,11 @@ namespace Orbis.Flat
 
         static int UpdateLocalHalo(
             WorldData world, Dictionary<int, short> originalElevations,
-            int editMinX, int editSpanX, int editMinY, int editMaxY)
+            int editMinX, int editSpanX, int editMinY, int editMaxY, Func<int, bool> preserveSettlement)
         {
             int w = world.Width, h = world.Height;
             var f = world.Facts;
+            var changedTerrain = new HashSet<int>(originalElevations.Keys);
 
             // 1. Lapse-rate climatology & Koppen update on tiles whose elevation changed.
             foreach (var kv in originalElevations)
@@ -311,13 +351,14 @@ namespace Orbis.Flat
             }
 
             // 2. Local water classification & ocean/lake connectivity in (editBox + WaterHalo).
-            UpdateLocalWater(world, originalElevations, editMinX, editSpanX, editMinY, editMaxY);
+            UpdateLocalWater(world, originalElevations, changedTerrain, editMinX, editSpanX, editMinY, editMaxY, preserveSettlement);
 
             // 3. Exact local Euclidean ShoreDistance + 2-pass SmoothShore + sub-tile crossing in (editBox + ShoreHalo).
             UpdateLocalShoreDistance(world, f, editMinX, editSpanX, editMinY, editMaxY);
 
             // 4. Local geomorphology (Relief, Gradient, Hand), soil moisture bucket, Biome, Canopy, Trees & Seasons.
             UpdateLocalTerrainFacts(world, f, editMinX, editSpanX, editMinY, editMaxY);
+            world.NaturalProvinces?.UpdateLocal(world, changedTerrain);
 
             // 5. Mark dirty chunks across the shore halo & bump LocalTerrainRevision.
             int touchMinX = editMinX - ShoreHalo;
@@ -340,8 +381,8 @@ namespace Orbis.Flat
         }
 
         static void UpdateLocalWater(
-            WorldData world, Dictionary<int, short> originalElevations,
-            int editMinX, int editSpanX, int editMinY, int editMaxY)
+            WorldData world, Dictionary<int, short> originalElevations, HashSet<int> changedTerrain,
+            int editMinX, int editSpanX, int editMinY, int editMaxY, Func<int, bool> preserveSettlement)
         {
             int w = world.Width, h = world.Height;
             int wx0 = editMinX - WaterHalo;
@@ -349,6 +390,15 @@ namespace Orbis.Flat
             int wy0 = Math.Max(0, editMinY - WaterHalo);
             int wy1 = Math.Min(h - 1, editMaxY + WaterHalo);
             int wh = wy1 - wy0 + 1;
+            HashSet<int> drySettlements = null;
+
+            void SetWater(int tile, WaterKind water, short level)
+            {
+                if (world.Water[tile] == water && world.WaterLevel[tile] == level) return;
+                world.Water[tile] = water;
+                world.WaterLevel[tile] = level;
+                changedTerrain.Add(tile);
+            }
 
             // Step 2a: Update emerged land (> 0 m) and preserve existing lake/river heads where valid.
             for (int ly = 0; ly < wh; ly++)
@@ -364,8 +414,7 @@ namespace Orbis.Flat
                         var wk = world.Water[i];
                         if (FlatTerrainAnalysis.Ocean(wk))
                         {
-                            world.Water[i] = WaterKind.Land;
-                            world.WaterLevel[i] = elev;
+                            SetWater(i, WaterKind.Land, elev);
                             ClearChannelFacts(world.Facts, i);
                         }
                         else if (wk == WaterKind.Lake)
@@ -373,19 +422,24 @@ namespace Orbis.Flat
                             if (world.WaterReference != null && world.WaterReference.MatchesOriginalBed(i, elev))
                             {
                                 short stage = world.WaterReference.At(i);
-                                if (stage >= elev) { world.WaterLevel[i] = stage; continue; }
+                                if (stage >= elev) { SetWater(i, wk, stage); continue; }
                             }
                             if (elev >= world.WaterLevel[i])
                             {
-                                world.Water[i] = WaterKind.Land;
-                                world.WaterLevel[i] = elev;
+                                SetWater(i, WaterKind.Land, elev);
                                 ClearChannelFacts(world.Facts, i);
                             }
                         }
-                        else
+                        else if (edited)
                         {
-                            world.WaterLevel[i] = elev;
+                            SetWater(i, wk, elev);
                         }
+                    }
+                    else if (preserveSettlement != null && !FlatTerrainAnalysis.AreaWater(world.Water[i]) && preserveSettlement(i))
+                    {
+                        // A below-sea-level settlement keeps its existing dry surface
+                        // and cannot relay a flood from a breached neighbouring sea wall.
+                        (drySettlements ??= new HashSet<int>()).Add(i);
                     }
                     else if (edited)
                     {
@@ -405,7 +459,7 @@ namespace Orbis.Flat
                 {
                     int ux = wx0 + lx;
                     int i = y * w + FMath.Wrap(ux, w);
-                    if (world.Elevation[i] > 0) continue;
+                    if (world.Elevation[i] > 0 || drySettlements?.Contains(i) == true) continue;
 
                     bool border = lx == 0 || lx == wSpan - 1 || ly == 0 || ly == wh - 1;
                     bool seedOcean = (!originalElevations.ContainsKey(i) && FlatTerrainAnalysis.Ocean(world.Water[i])) ||
@@ -430,7 +484,7 @@ namespace Orbis.Flat
                     int idx = ny * wSpan + nx;
                     if (oceanConnected[idx]) continue;
                     int tile = (wy0 + ny) * w + FMath.Wrap(wx0 + nx, w);
-                    if (world.Elevation[tile] <= 0)
+                    if (world.Elevation[tile] <= 0 && drySettlements?.Contains(tile) != true)
                     {
                         oceanConnected[idx] = true;
                         queue.Enqueue((nx, ny));
@@ -445,12 +499,11 @@ namespace Orbis.Flat
                 {
                     int i = y * w + FMath.Wrap(wx0 + lx, w);
                     short elev = world.Elevation[i];
-                    if (elev > 0) continue;
+                    if (elev > 0 || drySettlements?.Contains(i) == true) continue;
 
                     if (oceanConnected[ly * wSpan + lx])
                     {
-                        world.Water[i] = HeightBands.Ocean(elev);
-                        world.WaterLevel[i] = 0;
+                        SetWater(i, HeightBands.Ocean(elev), 0);
                         world.CoastDistance[i] = 0;
                         ClearChannelFacts(world.Facts, i);
                     }
@@ -464,13 +517,16 @@ namespace Orbis.Flat
                             if (n >= 0 && world.Water[n] == WaterKind.Lake && world.WaterLevel[n] > elev)
                                 lakeLevel = Math.Max(lakeLevel, world.WaterLevel[n]);
                         }
-                        world.Water[i] = WaterKind.Lake;
-                        world.WaterLevel[i] = lakeLevel;
+                        SetWater(i, WaterKind.Lake, lakeLevel);
                     }
                 }
             }
 
-            // Step 2c: Reconcile structures/population on newly submerged edited cells & update local CoastDistance / FreshDistance.
+            // Local cuts cannot keep an uphill receiver. Detaching those edges preserves
+            // the global drainage order until the user requests a full basin solve.
+            RepairDrainageEdges(world, changedTerrain);
+
+            // Step 2c: Reconcile structures/population on all changed cells, including the flooded halo.
             int distHalo = TerrainHalo + 4;
             int dx0 = editMinX - distHalo;
             int dSpan = Math.Min(w, editSpanX + distHalo * 2);
@@ -478,9 +534,8 @@ namespace Orbis.Flat
             int dy1 = Math.Min(h - 1, editMaxY + distHalo);
             UpdateLocalDistances(world, dx0, dSpan, dy0, dy1);
 
-            foreach (var kv in originalElevations)
+            foreach (int i in changedTerrain)
             {
-                int i = kv.Key;
                 if (world.Buildings[i] == Structure.Bridge &&
                     ((world.Water[i] != WaterKind.River && world.Water[i] != WaterKind.Lake) || world.WaterLevel[i] - world.Elevation[i] > 100))
                 {
@@ -489,12 +544,47 @@ namespace Orbis.Flat
                 if (!world.Habitable(i))
                 {
                     if (world.Owner[i] >= 0 && world.Owner[i] < world.Nations.Count)
-                        world.Nations[world.Owner[i]].Refuges += world.Population[i];
+                    {
+                        var nation = world.Nations[world.Owner[i]];
+                        nation.Refuges += world.Population[i];
+                        if (nation.Capital == i) nation.Capital = -1;
+                    }
                     world.Population[i] = 0;
                     if (world.Buildings[i] != Structure.Bridge)
                         world.Buildings[i] = Structure.None;
                 }
             }
+        }
+
+        static void RepairDrainageEdges(WorldData world, HashSet<int> changedTerrain)
+        {
+            var cut = new List<int>();
+            void CheckReceiver(int source)
+            {
+                int receiver = world.Downstream[source];
+                if (receiver < 0) return;
+                if (world.WaterLevel[receiver] <= world.WaterLevel[source] && !FlatTerrainAnalysis.Ocean(world.Water[source])) return;
+                world.Downstream[source] = -1;
+                cut.Add(source);
+            }
+
+            foreach (int tile in changedTerrain)
+            {
+                CheckReceiver(tile);
+                int x = tile % world.Width, y = tile / world.Width;
+                for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++)
+                {
+                    int source = world.Index(x + dx, y + dy);
+                    if (source >= 0 && world.Downstream[source] == tile) CheckReceiver(source);
+                }
+                if (y == 0 || y == world.Height - 1)
+                {
+                    int source = world.Index(x + world.Width / 2, y);
+                    if (world.Downstream[source] == tile) CheckReceiver(source);
+                }
+            }
+            changedTerrain.UnionWith(cut);
         }
 
         static bool HasAdjacentGlobalOcean(WorldData world, int tile)

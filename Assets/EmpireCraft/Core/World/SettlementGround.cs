@@ -253,6 +253,7 @@ namespace EmpireCraft.Core
                         if (core.TileCity[n] < 0)
                         {
                             if (core.Settleable(n) && map.Water[n] == WaterKind.Land && core.Distance(city.Tile, n) >= 1.8f &&
+                                WorldOps.ProvinceObstacle(core, n, city) == null &&
                                 frontier.Add(n)) options.Add(n);
                             continue;
                         }
@@ -262,7 +263,9 @@ namespace EmpireCraft.Core
                     }
                 }
                 options.Sort((a, b) => {
-                    int priority = frontier.Contains(b).CompareTo(frontier.Contains(a));
+                    // A provincial city already has a hinterland; site its village there when possible.
+                    int priority = map.NaturalProvinces == null ? frontier.Contains(b).CompareTo(frontier.Contains(a)) :
+                        frontier.Contains(a).CompareTo(frontier.Contains(b));
                     if (priority != 0) return priority;
                     float scoreA = EmpireBootstrap.SiteScore(core, a), scoreB = EmpireBootstrap.SiteScore(core, b);
                     int order = scoreB.CompareTo(scoreA);
@@ -361,7 +364,7 @@ namespace EmpireCraft.Core
                     if (n < 0 || parent.ContainsKey(n)) continue;
                     int ownerId = core.TileCity[n];
                     if (ownerId >= 0 && ownerId != city.Id) continue;
-                    if (ownerId < 0 && !core.Claimable(n)) continue;
+                    if (ownerId < 0 && (!core.Claimable(n) || WorldOps.ProvinceObstacle(core, n, city) != null)) continue;
                     if (!RoadTile(map, n) || !RoadEdge(map, tile, n)) continue;
                     float dist = core.Distance(city.Tile, n);
                     if (dist > maxDist) continue;

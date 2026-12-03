@@ -604,7 +604,7 @@ namespace Orbis.Flat
             if (World == null || Busy) { SetStatus("世界数据正在生成或重建；请稍候。"); return; }
             solarClock.Flush(simulationStep);
             townDemo?.CaptureWork();
-            var copy = World.CloneForTerrainRebuild();
+            var copy = CopyTerrainForRebuild();
             Queue(c => { FlatGenerator.Rebuild(copy, c); return copy; }, "重新计算排水、月均气候与生物群系…");
         }
 

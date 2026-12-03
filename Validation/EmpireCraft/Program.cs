@@ -56,7 +56,7 @@ public static class Program
                 RulesChecks.Alliances(); RulesChecks.Running(); RulesChecks.Empires(); RulesChecks.CultureMap();
                 RulesChecks.EmpiresArise(); RulesChecks.FullSave(); RulesChecks.RegimeVariantsCheck(); RulesChecks.NationWikiCheck();
                 RulesChecks.WealthAcrossWorlds(); RulesChecks.FeudalPowerAcrossWorlds(); RulesChecks.Scheduling(); RulesChecks.Data(); RulesChecks.Accounts(); RulesChecks.Runner(); RulesChecks.Chronicle();
-                RulesChecks.FieldRecruitment(); RulesChecks.Pioneers(); RulesChecks.OpeningSettlements(); RulesChecks.TownWalls(); RulesChecks.TownWallArtillery();
+                RulesChecks.FieldRecruitment(); RulesChecks.Pioneers(); RulesChecks.OpeningSettlements(); RulesChecks.NaturalProvincePolitics(); RulesChecks.TownWalls(); RulesChecks.TownWallArtillery();
                 RulesChecks.AW3Phase0(); RulesChecks.ParchmentPolitics(); RulesChecks.AW3Phase1ASchools(); RulesChecks.AW3Phase1BCourt();
                 RulesChecks.AW3MultiCivSchoolsAndTree(); RulesChecks.EeCityFacilities(); RulesChecks.CityGathering(); RulesChecks.CityGatheringSources(); RulesChecks.EeWarfare(); RulesChecks.EmpireRoads();
                 RulesChecks.HistoricalSilkRoads();

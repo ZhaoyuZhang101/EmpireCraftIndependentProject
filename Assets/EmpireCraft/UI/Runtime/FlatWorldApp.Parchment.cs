@@ -392,6 +392,7 @@ namespace Orbis.Flat
         void PublishParchmentFocus()
         {
             int selectedInk = parchmentTheme == ParchmentTheme.Political ? parchmentSelected?.Ink ?? 0 :
+                parchmentTheme == ParchmentTheme.NaturalProvinces ? provinceSurface?.Ink(PickNaturalProvince(parchmentTile, themePickedCell, themePickedWater)) ?? 0 :
                 FlatTerrainAnalysis.AreaWater(themePickedWater) ? 0 : ThemeAt(parchmentTile, themePickedCell)?.Category?.Ink ?? 0;
             Shader.SetGlobalVector(ParchmentSelectionId, new Vector4(parchmentHover, selectedInk,
                 parchmentLevel == ParchmentLevel.Cities ? 0 : 1, (int)parchmentLevel));
@@ -406,6 +407,19 @@ namespace Orbis.Flat
                 int tile = w.Map.Index((int)(PlanetCoordinateSystem.MapU(location)*w.Width),
                     Mathf.Clamp((int)(PlanetCoordinateSystem.MapV(location)*w.Height), 0, w.Height-1));
                 var water = WaterAtLocation(location);
+                if (parchmentTheme == ParchmentTheme.NaturalProvinces)
+                {
+                    int province = PickNaturalProvince(tile, ThemeCell(location), water);
+                    SetParchmentHover(provinceSurface?.Ink(province) ?? 0);
+                    if (province == 0) aw3HoverTip.Hide();
+                    else
+                    {
+                        if (hoverProvince != province) { hoverProvince = province; provinceTip = "自然省块 #" + province; }
+                        aw3HoverTip.Show(provinceTip);
+                        aw3HoverTip.PositionAt(editPointer);
+                    }
+                    return;
+                }
                 if (parchmentTheme != ParchmentTheme.Political)
                 {
                     int cityId = FlatTerrainAnalysis.AreaWater(water) ? -1 : ThemeCityId(tile, ThemeCell(location));

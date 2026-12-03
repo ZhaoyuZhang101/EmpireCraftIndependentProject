@@ -7,7 +7,7 @@ using Orbis.Flat;
 
 public static partial class RulesChecks
 {
-    static EmpireWorld PioneerFixture(int population = 2000, int timber = 13)
+    static EmpireWorld PioneerFixture(int population = 2000, int timber = 13, Action<WorldData> prepareMap = null)
     {
         var map = new WorldData(64, 32, "pioneer plain", TerrainPreset.Continents);
         for (int tile = 0; tile < map.Count; tile++)
@@ -20,6 +20,7 @@ public static partial class RulesChecks
             map.DrainOrder[tile] = tile;
         }
         FlatTerrainAnalysis.Build(map, default, false);
+        prepareMap?.Invoke(map);
         var world = new EmpireWorld(map, 457);
         world.Activate();
         var clan = WorldOps.NewClan(world, "陆");

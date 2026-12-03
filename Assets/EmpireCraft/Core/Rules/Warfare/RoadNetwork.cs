@@ -139,6 +139,17 @@ public static class RoadNetwork
         _dirty = _trailsDirty = true;
     }
 
+    // Resurvey both overland and coastal paths, leaving construction progress on its ledger.
+    internal static void OnTerrainRebuilt()
+    {
+        Replan();
+        MountainShares.Clear();
+        Lanes.Clear();
+        PortBerths.Clear();
+        WantedLanes.Clear();
+        _nextPorts = _nextTick = 0f;
+    }
+
     // 一座城的城心挪了(迁城，见 CityRelocationSystem)：连着它的陆路、航线丢掉，照新城心重新找路——修了的路也重找，
     // 修路的等级、进度记在 RoadBuildingSystem 里不动；马上接着算(不等五秒一次的全量扫描)
     public static void ReplanCity(City city)

@@ -15,7 +15,10 @@ namespace Orbis.Flat
         int districtRevision = -1, themeCityCount;
         Vector4 publishedThemePage;
         float nextThemePoll;
-        Texture2D themeDistricts, themeColors;
+        Texture2D themeDistricts, themeColors, boundDistricts, boundColors;
+        ParchmentProvinceSurface provinceSurface;
+        int hoverProvince;
+        string provinceTip;
         VisualElement politicalLevelsRow;
         ScrollView themeLegend;
         WaterKind themePickedWater;
@@ -60,7 +63,11 @@ namespace Orbis.Flat
             themeLegend.EnableInClassList("ec-hidden", political);
             themeLegend.Clear();
             if (political) return;
-            if (parchmentTheme == ParchmentTheme.Terrain)
+            if (parchmentTheme == ParchmentTheme.NaturalProvinces)
+            {
+                themeLegend.Add(Hud.Text("各色为独立自然省块，点选可查面积与地名", "ec-parchment-note"));
+            }
+            else if (parchmentTheme == ParchmentTheme.Terrain)
             {
                 Chip("低地", 0xd1ccb3); Chip("高地", 0xb3a38a); Chip("冰雪", 0xe8e6d1);
                 Chip("浅海", 0x8cb0b3); Chip("深海", 0x5c8294);
@@ -104,6 +111,19 @@ namespace Orbis.Flat
                 BindThemePage(new Vector4(1, 0, 0, 0));
                 return;
             }
+            if (parchmentTheme == ParchmentTheme.NaturalProvinces)
+            {
+                if (world.Map.NaturalProvinces == null) { BindThemePage(new Vector4(1, 0, 0, 0)); return; }
+                if (provinceSurface == null || !provinceSurface.Matches(world.Map))
+                {
+                    provinceSurface?.Dispose();
+                    provinceSurface = new ParchmentProvinceSurface(world.Map);
+                }
+                if (provinceSurface.Publish()) { PublishParchmentFocus(); RefreshParchmentCard(); }
+                SetAtlasTextures(provinceSurface.Districts, provinceSurface.Colors);
+                BindThemePage(new Vector4(2, provinceSurface.Colors.width, provinceSurface.ColorCount, 0));
+                return;
+            }
             bool newPage = thematicMap?.Theme != parchmentTheme;
             bool moving = navigation && (navigation.IsZoomMoving || navigation.IsPointerDragging);
             bool districtChange = districtRevision != world.TerritoryRevision;
@@ -114,7 +134,6 @@ namespace Orbis.Flat
                 {
                     themeDistricts = new Texture2D(world.Width, world.Height, TextureFormat.RGBA32, false, true)
                     { name = "Atlas city districts", filterMode = FilterMode.Point, anisoLevel = 0 };
-                    Shader.SetGlobalTexture(DistrictsId, themeDistricts);
                 }
                 if (BitConverter.IsLittleEndian) themeDistricts.SetPixelData(world.TileCity, 0);
                 else
@@ -143,7 +162,6 @@ namespace Orbis.Flat
                     if (themeColors) Destroy(themeColors);
                     themeColors = new Texture2D(width, height, TextureFormat.RGBAFloat, false, true)
                     { name = "Atlas city colors", filterMode = FilterMode.Point, anisoLevel = 0 };
-                    Shader.SetGlobalTexture(ThemeColorsId, themeColors);
                 }
                 var pixels = themeColors.GetPixelData<Color>(0);
                 for (int i = 0; i < count; i++)
@@ -160,7 +178,16 @@ namespace Orbis.Flat
                 RefreshThemeLegend();
             }
             if (poll || newPage || publishDistrict) RefreshParchmentCard();
+            SetAtlasTextures(themeDistricts, themeColors);
             BindThemePage(new Vector4(2, themeColors.width, themeCityCount, 0));
+        }
+
+        void SetAtlasTextures(Texture2D districts, Texture2D colors)
+        {
+            if (!ReferenceEquals(districts, boundDistricts)) Shader.SetGlobalTexture(DistrictsId, districts);
+            if (!ReferenceEquals(colors, boundColors)) Shader.SetGlobalTexture(ThemeColorsId, colors);
+            boundDistricts = districts;
+            boundColors = colors;
         }
 
         void BindThemePage(Vector4 page)
@@ -197,6 +224,19 @@ namespace Orbis.Flat
 
         ParchmentThemeMap.District ThemeAt(int tile, Vector2? cell) => thematicMap?.ForCity(ThemeCityId(tile, cell));
 
+        int PickNaturalProvince(int tile, Vector2? cell, WaterKind water)
+        {
+            var provinces = World?.NaturalProvinces;
+            if (provinces == null || (uint)tile >= World.Count || FlatTerrainAnalysis.AreaWater(water)) return 0;
+            if (!cell.HasValue) return provinces.ProvinceAt(tile);
+            var p = cell.Value - new Vector2(.5f,.5f);
+            int x = Mathf.FloorToInt(p.x), y = Mathf.FloorToInt(p.y);
+            int south = Mathf.Clamp(y, 0, World.Height - 1), north = Mathf.Clamp(y + 1, 0, World.Height - 1);
+            return ParchmentThemeMap.PickNaturalProvince(provinces.ProvinceAt(World.Index(x, south)),
+                provinces.ProvinceAt(World.Index(x + 1, south)), provinces.ProvinceAt(World.Index(x, north)),
+                provinces.ProvinceAt(World.Index(x + 1, north)), p.x - x, p.y - y);
+        }
+
         City SurveyedCity(int id)
         {
             if (districtWorld == null || (uint)id >= districtWorld.Cities.Count) return null;
@@ -213,8 +253,11 @@ namespace Orbis.Flat
         void ReleaseThemeSurface()
         {
             BindThemePage(Vector4.zero);
-            Shader.SetGlobalTexture(DistrictsId, null);
-            Shader.SetGlobalTexture(ThemeColorsId, null);
+            SetAtlasTextures(null, null);
+            provinceSurface?.Dispose();
+            provinceSurface = null;
+            hoverProvince = 0;
+            provinceTip = null;
             if (themeDistricts) Destroy(themeDistricts);
             if (themeColors) Destroy(themeColors);
             themeDistricts = themeColors = null;
@@ -237,6 +280,7 @@ namespace Orbis.Flat
             parchmentWiki.AddToClassList("ec-hidden");
             parchmentDrill.AddToClassList("ec-hidden");
             parchmentContext.text = parchmentTheme switch {
+                ParchmentTheme.NaturalProvinces => "自然省界 · 山脊、河谷与海岸",
                 ParchmentTheme.Terrain => "地表 · 山川与水深",
                 ParchmentTheme.Religion => "宗教 · 各城信奉的宗教",
                 ParchmentTheme.Culture => "文化 · 各城的主体文化",
@@ -246,6 +290,20 @@ namespace Orbis.Flat
             bool hasTile = World != null && (uint)parchmentTile < World.Count;
             parchmentCard.EnableInClassList("ec-has-region", hasTile);
             if (!hasTile) return;
+            if (parchmentTheme == ParchmentTheme.NaturalProvinces)
+            {
+                int id = PickNaturalProvince(parchmentTile, themePickedCell, themePickedWater);
+                parchmentName.text = id > 0 ? "自然省块 #" + id : (FlatTerrainAnalysis.AreaWater(themePickedWater) ? WaterName(themePickedWater) : "精细岸线");
+                parchmentNote.text = "";
+                if (id > 0)
+                {
+                    var cell = themePickedCell ?? new Vector2(parchmentTile % World.Width + .5f, parchmentTile / World.Width + .5f);
+                    string place = DescribeNaturalAddress((cell.x / World.Width - .5) * 360,
+                        (cell.y / World.Height - .5) * 180, themePickedWater).TrimEnd();
+                    parchmentNote.text = World.NaturalProvinces.AreaKm2(id).ToString("N0") + " 平方公里 · " + place;
+                }
+                return;
+            }
             if (parchmentTheme == ParchmentTheme.Terrain)
             {
                 parchmentName.text = TerrainDetail(parchmentTile, themePickedWater);

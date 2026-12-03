@@ -127,8 +127,20 @@ namespace Orbis.Flat
             for(int i=0;i<grid.Count;i++)grid.Elevation[i]=100;
             FlatGenerator.Rebuild(grid,CancellationToken.None);var game=new FlatSimulation(grid);int center=grid.Index(30,16),nation=game.Found(center);
             Check(nation==0,"Found first civilization");Check(Math.Abs(game.TotalPopulation()-500)<.001,"500 people, not 16 copies of 500");
-            int zone=grid.ZoneOf(center);for(int p=0;p<16;p++)Check(grid.Owner[grid.ZoneTile(zone,p)]==nation,"Transactional zone claim writes all sixteen cells");
-            int target=grid.Index(32,16);bool annexed=game.Annex(target,nation);Check(annexed,"Adjacent land zone expands");Check(Math.Abs(game.TotalPopulation()-500)<.001,"Settlement transfer conserves population");
+            var units=grid.NaturalProvinces;
+            int province=units.ProvinceAt(center),target=-1;
+            foreach(int member in units.TilesOf(province))
+            {
+                Check(grid.Owner[member]==nation,"Founding claims every tile of the natural province");
+                for(int d=0;d<4&&target<0;d++)
+                {
+                    int n=grid.Neighbor(member,d);
+                    if(n>=0&&units.ProvinceAt(n)>0&&units.ProvinceAt(n)!=province&&grid.Habitable(n))target=n;
+                }
+            }
+            Check(target>=0&&game.Annex(target,nation),"Adjacent land province expands");
+            foreach(int member in units.TilesOf(units.ProvinceAt(target)))Check(grid.Owner[member]==nation,"Annexed province is indivisible");
+            Check(Math.Abs(game.TotalPopulation()-500)<.001,"Settlement transfer conserves population");
             int capital=grid.Nations[0].Capital;var path=FlatPathfinder.Find(grid,capital,target);Check(path.Length>0&&path[0]==capital&&path[path.Length-1]==target,"Path endpoints");
             double people=game.TotalPopulation();grid.Elevation[capital]=-4000;FlatGenerator.Rebuild(grid,CancellationToken.None);game.Reindex();
             Check(Math.Abs(game.TotalPopulation()-people)<.01,"Flood edit preserves population through refugee accounting");FlatSave.Validate(grid);

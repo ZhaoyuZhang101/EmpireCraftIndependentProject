@@ -129,7 +129,9 @@ namespace EmpireCraft.Core
         // Free land a city may take: ground no city holds yet.
         // As in the base game, a city with a leader takes only land its people can live on (the same answer as
         // CheckCanSettleInThisBiomes); without one, any free land.
-        public bool CanBeClaimedByCity(City city) => World.TileCity[Index] < 0 && World.Claimable(Index) && (city?.Leader == null || World.Settleable(Index));
+        public bool CanBeClaimedByCity(City city) => World.TileCity[Index] < 0 && World.Claimable(Index) &&
+            (city?.Leader == null || World.Settleable(Index)) && WorldOps.ProvinceObstacle(World, Index, city) == null &&
+            (World.Map.NaturalProvinces == null || city == null || WorldOps.ClaimEntryObstacle(World, city, Index) == null);
         // Ground here is never frozen for a season.
         public bool IsTemporaryFrozen() => false;
         public CellRegion Region => new CellRegion(World.IslandObject(Index));
@@ -207,7 +209,7 @@ namespace EmpireCraft.Core
         // Whether a new city may be founded here: free ground fit to live on, not touching another city's land.
         public bool CanStartCityHere()
         {
-            if (!CanSettle || World.PioneerDestinations.Contains(Index)) return false;
+            if (!CanSettle || World.PioneerDestinations.Contains(Index) || WorldOps.ProvinceObstacle(World, Index, null) != null) return false;
             foreach (var cell in NeighboursAll) if (World.TileCity[cell.Index] >= 0) return false;
             return true;
         }

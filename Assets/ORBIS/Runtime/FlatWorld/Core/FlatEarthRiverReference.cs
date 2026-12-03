@@ -42,6 +42,17 @@ namespace Orbis.Flat
             world.RiverReference=Read(rivers);
             FlatEcology.ApplyNileCropland(world,world.Facts,cancel);
             world.Facts.RiverCurves=FlatRiverCurves.Build(world,world.Facts,cancel);
+            // Legacy files carry no IDs or surveyed lines. Finish the initial
+            // partition once the real river courses are known, before publication.
+            if(world.LegacyProvincesAwaitEarthSurvey)
+            {
+                if(!world.StoresNaturalProvinces)
+                {
+                    world.NaturalProvinces=NaturalProvinceMap.Build(world,cancel);
+                    world.LegacyProvinceRevision=world.NaturalProvinces.Revision;
+                }
+                world.LegacyProvincesAwaitEarthSurvey=false;
+            }
         }
 
         public static FlatEarthRiverReference Read(byte[] data)
