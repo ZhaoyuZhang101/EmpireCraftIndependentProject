@@ -8,6 +8,36 @@ namespace EmpireCraft.Core
     {
         // File limits are independent of the current era and recruitment tuning.
         const int MaxSavedPioneerPopulation = 1_000_000;
+
+        static void WritePioneerFrontiers(BinaryWriter writer, EmpireWorld world)
+        {
+            writer.Write(world.PioneerFrontierMonth);
+            writer.Write(world.PioneerFrontiers.Count);
+            foreach (var link in world.PioneerFrontiers)
+            {
+                writer.Write(link.ColonyId);
+                writer.Write(link.SourceId);
+                writer.Write(link.LastSurveyMonth);
+            }
+        }
+
+        static void ReadPioneerFrontiers(BinaryReader reader, EmpireWorld world)
+        {
+            int month = reader.ReadInt32(), count = Count(reader);
+            Check(month >= -1 && month <= world.Month && count <= world.Cities.Count, "Invalid pioneer frontier schedule");
+            world.PioneerFrontierMonth = month;
+            var seen = new HashSet<int>();
+            for (int i = 0; i < count; i++)
+            {
+                int colony = Id(reader, world.Cities.Count), source = Ref(reader, world.Cities.Count);
+                int survey = reader.ReadInt32();
+                var city = world.Cities[colony];
+                Check(city.PioneerMotherRealmId >= 0 && seen.Add(colony) && source < colony &&
+                    survey >= city.FoundedMonth && survey <= world.Month, "Invalid pioneer frontier");
+                PioneerFrontier.Start(world, city, source, survey);
+            }
+        }
+
         static void WritePioneerTimber(BinaryWriter writer, EmpireWorld world)
         {
             foreach (var city in world.Cities)

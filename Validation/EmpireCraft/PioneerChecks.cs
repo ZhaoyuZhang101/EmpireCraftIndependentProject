@@ -166,6 +166,7 @@ public static partial class RulesChecks
             "a flood cuts the actual road and the city's cohort is returned once");
         CheckPioneerCohorts();
         CheckPioneerTech();
+        CheckPioneerFrontiers();
         PioneerLandChecks.Run();
         Console.WriteLine("Early overland pioneers: " + checks + " checks");
     }

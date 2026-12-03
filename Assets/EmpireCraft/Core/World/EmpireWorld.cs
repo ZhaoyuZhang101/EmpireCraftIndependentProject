@@ -28,6 +28,8 @@ namespace EmpireCraft.Core
         public IReadOnlyList<PioneerExpedition> Pioneers => pioneers;
         public long PioneerPopulation { get; private set; }
         internal readonly HashSet<int> PioneerDestinations = new HashSet<int>();
+        internal readonly Queue<PioneerFrontier> PioneerFrontiers = new Queue<PioneerFrontier>();
+        internal int PioneerFrontierMonth = -1;
 
         internal void AddPioneer(PioneerExpedition party)
         {

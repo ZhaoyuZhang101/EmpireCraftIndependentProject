@@ -62,7 +62,7 @@ namespace EmpireCraft.Core
             var m=w.Map;int count=w.Cities.Count;
             for(int id=0;id<count;id++)
             {
-                var c=w.Cities[id];if(!c.Alive)continue;
+                var c=w.Cities[id];if(!c.Alive||c.HasPioneerFrontier)continue;
                 double capacity=Capacity(w,c);
                 if(c.Population<capacity*.75)continue;
                 int best=-1;float bestScore=-1;

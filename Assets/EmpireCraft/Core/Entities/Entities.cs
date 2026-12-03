@@ -111,6 +111,7 @@ namespace EmpireCraft.Core
         public Realm Realm;
         public double Population;
         public int PioneerMotherRealmId = -1;
+        internal bool HasPioneerFrontier;  // membership of this world's seasonal survey queue
         // A positive balance is timber at the building site. A signed receipt keeps
         // a restored or rebound town from paying for the same first house twice.
         internal int PioneerTimberBalance;

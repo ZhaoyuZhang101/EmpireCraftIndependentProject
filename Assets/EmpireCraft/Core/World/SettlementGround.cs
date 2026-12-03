@@ -297,7 +297,7 @@ namespace EmpireCraft.Core
             EmpireWorld core, City city, int urbanExpansionTier, bool isModernMetropolis,
             List<string> annexedNames = null, int maxFoundPerCall = 2)
         {
-            if (core == null || !ReferenceEquals(core, EmpireWorld.Current) || city == null || !city.Alive) return 0;
+            if (core == null || !ReferenceEquals(core, EmpireWorld.Current) || city == null || !city.Alive || city.HasPioneerFrontier) return 0;
             if (RuralSettlementSystem.Fixed || OverlandEconomyDirector.IsCityUnderAttack(core, city)) return 0;
             var map = core.Map;
             if (map == null || !RoadTile(map, city.Tile)) return 0;

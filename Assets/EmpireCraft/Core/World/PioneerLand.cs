@@ -6,7 +6,7 @@ namespace EmpireCraft.Core
 {
     public static class PioneerLand
     {
-        const int MaxTravelSteps = 18;
+        internal const int MaxTravelSteps = 18;
         const int CitySpacing = 5;
         const float VillageSpacing = 2.25f;
         const int HinterlandSteps = 2, RequiredFreeTiles = 7;
@@ -17,7 +17,7 @@ namespace EmpireCraft.Core
         static readonly HashSet<int> RuralSeats = new HashSet<int>();
         static int ruralRevision = -1;
 
-        static HashSet<int> RuralSites(EmpireWorld world)
+        internal static HashSet<int> RuralSites(EmpireWorld world)
         {
             if (!ReferenceEquals(EmpireWorld.Current, world)) return null;
             if (ruralRevision != RuralSettlementSystem.Revision)
@@ -39,19 +39,23 @@ namespace EmpireCraft.Core
             return world != null && realmId >= 0 && CanTraverse(world, tile, realmId, RuralSites(world));
         }
 
-        static bool CanTraverse(EmpireWorld world, int tile, int realmId, HashSet<int> rural)
+        internal static bool CanTraverse(EmpireWorld world, int tile, int realmId, HashSet<int> rural)
         {
             var map = world.Map;
             if (!map.Habitable(tile) || rural?.Contains(tile) == true) return false;
             int owner = world.TileCity[tile];
             if (owner >= 0 && world.Cities[owner].Realm?.Id != realmId) return false;
-            if (owner < 0 && map.Buildings[tile] == Structure.Settlement) return false;
+            if (owner < 0 && (map.Buildings[tile] == Structure.Settlement || ProtectedLand(world, tile))) return false;
             return SettlementGround.RoadTile(map, tile);
         }
 
+        static bool ProtectedLand(EmpireWorld world, int tile) =>
+            ReferenceEquals(world, EmpireWorld.Current) && (WildernessPlotSystem.IdAt(tile) >= 0 ||
+            WildernessSystem.Regions.Count > 0 && WildernessSystem.IsWild(world.CellAt(tile)));
+
         // The older state and spontaneous founding systems share a project record.
         // Snapshot selected seats once per survey without creating any realm data.
-        static HashSet<int> ReservedSites(EmpireWorld world, int excludedSourceCityId)
+        internal static HashSet<int> ReservedSites(EmpireWorld world, int excludedSourceCityId)
         {
             HashSet<int> sites = null;
             foreach (var expedition in world.Pioneers)
@@ -104,7 +108,7 @@ namespace EmpireCraft.Core
                 {
                     int next = map.Neighbor(cells[i], d);
                     if (next < 0 || cells.Slice(0, count).IndexOf(next) >= 0 || world.TileCity[next] >= 0 ||
-                        map.Buildings[next] != Structure.None || !EmpireBootstrap.CanSupportSettlement(world, next) || rural?.Contains(next) == true ||
+                        map.Buildings[next] != Structure.None || !EmpireBootstrap.CanSupportSettlement(world, next) || rural?.Contains(next) == true || ProtectedLand(world, next) ||
                         !SettlementGround.RoadTile(map, next) || !SettlementGround.RoadEdge(map, cells[i], next)) continue;
                     cells[count++] = next;
                     if (count == RequiredFreeTiles) return true;
@@ -124,7 +128,7 @@ namespace EmpireCraft.Core
 
         static bool HasSpaceAndFooting(EmpireWorld world, int tile, HashSet<int> reserved, HashSet<int> rural)
         {
-            return HasSpacing(world, tile, reserved, rural) && SettlementGround.RoadTile(world.Map, tile) &&
+            return !ProtectedLand(world, tile) && HasSpacing(world, tile, reserved, rural) && SettlementGround.RoadTile(world.Map, tile) &&
                 HasHinterland(world, tile, rural) && SettlementGround.TryFooting(world.Map, tile, false, out _);
         }
 
