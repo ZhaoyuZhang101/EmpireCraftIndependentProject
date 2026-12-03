@@ -6,7 +6,7 @@ using Orbis.Flat;
 namespace EmpireCraft.Core
 {
     public enum CityWorkKind : byte { Grain, Fruit, Wood, Hunt, Fish, Stone, Gold, Iron }
-    public enum WorkPhase : byte { Outbound, Working, Returning }
+    public enum WorkPhase : byte { Outbound, Working, Returning, Packing }
 
     public struct GatheringWorkerView
     {
@@ -19,6 +19,8 @@ namespace EmpireCraft.Core
 
     public static partial class CityGatheringSites
     {
+        public const double WalkingMetresPerSecond = 1.5;
+        const double HaulingMetresPerSecond = 1.15;
         readonly struct Point
         {
             public readonly double Lon, Lat;
@@ -29,6 +31,7 @@ namespace EmpireCraft.Core
             public bool Registered, Tried;
             public int Tile=-1,Terrain;
             public FlatTerrainFacts Facts;
+            public float MetreRadians;
             public Point Door, Granary;
             public readonly Point[] Beds = new Point[3];
         }
@@ -38,12 +41,13 @@ namespace EmpireCraft.Core
             FlatHarvestResources.TryGetExisting(city.World.Map,out var stock) &&
             stock.GatheringTrips.TryGetValue(CrewId(city,kind),out var trip) && trip.SourceTile >= 0;
 
-        public static void SetWorkGeometry(City city,double homeLon,double homeLat,double granaryLon,double granaryLat,int bed,double lon,double lat)
+        public static void SetWorkGeometry(City city,double homeLon,double homeLat,double granaryLon,double granaryLat,int bed,double lon,double lat,float metreRadians = 0)
         {
             if (city?.World == null || (uint)bed >= 3) return;
             var g = Grounds.GetOrCreateValue(city);
             g.Tile=city.Tile; g.Terrain=city.World.Map.EffectiveTerrainRevision; g.Facts=city.World.Map.Facts;
             g.Registered=true; g.Tried=true;
+            if (metreRadians > 0) g.MetreRadians = metreRadians;
             g.Door=new Point(homeLon,homeLat); g.Granary=new Point(granaryLon,granaryLat); g.Beds[bed]=new Point(lon,lat);
             if (!FlatHarvestResources.TryGetExisting(city.World.Map,out var stores)) return;
             for (int i=0;i<8;i++)
@@ -76,6 +80,7 @@ namespace EmpireCraft.Core
             g.Tile=city.Tile; g.Terrain=map.EffectiveTerrainRevision; g.Facts=map.Facts;
             g.Tried=true; g.Registered=false;
             if (!SettlementGround.TryFooting(map,city.Tile,false,out var foot))return false;
+            g.MetreRadians = foot.Scale;
             double hand=OpeningLayoutPlan(city.Id)==1?1:-1;
             // The procedural plot without a view uses the same granary lane and
             // three farm doors. A rendered city's authored street plan registers its exact positions.
@@ -143,21 +148,27 @@ namespace EmpireCraft.Core
             for(int t=target;t>=0;t=prev[t])cells.Add(t);
             cells.Reverse();
             if(!DryLine(city,home,Center(m,cells[0])) || !DryLine(city,Center(m,cells[cells.Count-1]),work)) return false;
-            var last=home; distance=0;
-            foreach(int tile in cells){ var p=Center(m,tile); distance+=Distance(m,last,p); last=p; }
-            distance+=Distance(m,last,work); road=cells.ToArray(); return true;
+            road=cells.ToArray(); distance=RouteLength(m,home,work,road); return true;
         }
 
-        static Point Along(WorldData m,GatheringTrip t,double fraction)
+        static double RouteLength(WorldData map, Point home, Point work, int[] road)
         {
-            var home=new Point(t.HomeLon,t.HomeLat); var source=new Point(t.SourceLon,t.SourceLat);
-            if (t.Road.Length==0)return Lerp(home,source,fraction);
-            double length=0; var from=home;
-            for(int i=0;i<=t.Road.Length;i++)
+            double length = 0;
+            foreach (int tile in road)
             {
-                var to=i==t.Road.Length?source:Center(m,t.Road[i]); length+=Distance(m,from,to); from=to;
+                var next = Center(map,tile);
+                length += Distance(map,home,next);
+                home = next;
             }
-            double left=length*fraction; from=home;
+            return length + Distance(map,home,work);
+        }
+
+        static Point Along(WorldData m,GatheringTrip t,Point home,Point source,double fraction,double length)
+        {
+            if (fraction <= 0) return home;
+            if (fraction >= 1) return source;
+            if (t.Road.Length==0)return Lerp(home,source,fraction);
+            double left=length*fraction; var from=home;
             for(int i=0;i<=t.Road.Length;i++)
             {
                 var to=i==t.Road.Length?source:Center(m,t.Road[i]); double d=Distance(m,from,to);
@@ -183,10 +194,35 @@ namespace EmpireCraft.Core
                     continue;
                 }
                 if(!state.GatheringTrips.TryGetValue(id,out var t)||t.SourceTile<0 || empireDay<t.Started)continue;
-                var phase=empireDay<t.WorkDay?WorkPhase.Outbound:t.Fetched?WorkPhase.Returning:WorkPhase.Working;
-                double fraction=phase==WorkPhase.Outbound?(empireDay-t.Started)/(t.WorkDay-t.Started):
-                    phase==WorkPhase.Returning?(t.ReturnDay-empireDay)/(t.ReturnDay-t.FetchDay):1;
-                var p=Along(city.World.Map,t,Math.Max(0,Math.Min(1,fraction)));
+                var map = city.World.Map;
+                var home = new Point(t.HomeLon,t.HomeLat);
+                var source = new Point(t.SourceLon,t.SourceLat);
+                double length = RouteLength(map,home,source,t.Road);
+                double tilesPerMetre = TryGround(city,out var ground) && ground.MetreRadians > 0
+                    ? ground.MetreRadians * map.Width / Tau : SettlementGround.MetreInTiles;
+                double metres = length / tilesPerMetre;
+                // The daily ledger reserves a whole shift, including work and packing.
+                // Walk only the measured route. The loaded leg ends on the tick that credits the warehouse.
+                double arrive = Math.Min(t.WorkDay,t.Started + metres / (WalkingMetresPerSecond * FlatSolarClock.SecondsPerDayAtNormalSpeed));
+                double deliver = Math.Ceiling(t.ReturnDay);
+                double depart = Math.Max(Math.Ceiling(t.FetchDay),deliver - metres / (HaulingMetresPerSecond * FlatSolarClock.SecondsPerDayAtNormalSpeed));
+                var phase = WorkPhase.Working;
+                var p = source;
+                if (empireDay < arrive)
+                {
+                    phase = WorkPhase.Outbound;
+                    p = Along(map,t,home,source,(empireDay-t.Started)/(arrive-t.Started),length);
+                }
+                else if (t.Fetched)
+                {
+                    phase = WorkPhase.Packing;
+                    if (empireDay >= depart)
+                    {
+                        phase = WorkPhase.Returning;
+                        double remaining = deliver > depart ? (deliver-empireDay)/(deliver-depart) : 0;
+                        p = Along(map,t,home,source,remaining,length);
+                    }
+                }
                 output.Add(new GatheringWorkerView{Id=id,Count=t.Count,Kind=kind,Phase=phase,Longitude=p.Lon,Latitude=p.Lat,HomeLongitude=t.HomeLon,
                     HomeLatitude=t.HomeLat,SourceLongitude=t.SourceLon,SourceLatitude=t.SourceLat,Cargo=t.Cargo});
             }

@@ -695,7 +695,7 @@ namespace Orbis.Flat
             else nav.SetTownFootprint(default, 0);
             bool showParties = RegionVisible && activeBattle == null;
             if (showParties)
-                gathering.Draw(empire, catalog.Sites, nav, cameraView, center, ViewRadius(), tileAngle, host.CalendarDay, advancing);
+                gathering.Draw(empire, catalog.Sites, nav, cameraView, center, ViewRadius(), tileAngle, host.CalendarDay, animate);
             else gathering.Hide();
             Vector3 shadowDirection = TownArchitecture.BindMapLighting(nav, activeBattle != null ? activeBattle.Center : center, true);
             buildingShadows.Bind(nav.SurfaceMaterial);

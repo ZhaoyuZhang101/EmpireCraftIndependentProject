@@ -40,7 +40,7 @@ namespace Orbis.Flat
                     workCity = city; workerId = job.Id; kind = job.Kind; trip = candidate;
                     openingStock = Stock(state.CityStock(city.Id));
                     openingTrees = state.StandingWood[trip.SourceTile];
-                    SetTravelDay(app, nav, trip.Started + .42 * (trip.WorkDay-trip.Started));
+                    SetTravelDay(app, nav, trip.Started + 1d / FlatSolarClock.SecondsPerDayAtNormalSpeed);
                     return;
                 }
             }
@@ -121,18 +121,17 @@ namespace Orbis.Flat
                     Check(Math.Abs(target.x)<.25f && target.z>.65f && target.z<1.45f,
                         $"The worker faces the trunk at arm's reach ({target.z:F2} model metres ahead)");
                     CaptureComposite(app,camera,nav,Path.Combine(output,"04_outdoor_worker_source.png"));
-                    SetTravelDay(app,nav,Math.Ceiling(trip.FetchDay)+.35*(trip.ReturnDay-Math.Ceiling(trip.FetchDay)));
+                    // Inspect the harvest at the tree, before the camera loads the town's clearing.
+                    SetTravelDay(app,nav,Math.Ceiling(trip.FetchDay));
+                    delivered = Load(sampleWorkers.Single(j => j.Id == workerId).Cargo);
+                    bool found = FlatPhysicalTrees.TryGet(core.Map,trip.SourceTile,trip.Target,out var tree);
+                    Check(found && tree.IsStump && delivered > 0 && state.StandingWood[trip.SourceTile]==openingTrees-delivered,
+                        $"The felled source leaves stump {trip.SourceTile}/{trip.Target}, standing timber {openingTrees} to {state.StandingWood[trip.SourceTile]}");
+                    SetTravelDay(app,nav,Math.Ceiling(trip.ReturnDay)-2d/FlatSolarClock.SecondsPerDayAtNormalSpeed);
                 }
                 else
                 {
-                    if (trip.SourceTile >= 0)
-                    {
-                        bool found=FlatPhysicalTrees.TryGet(core.Map,trip.SourceTile,trip.Target,out var tree);
-                        Check(found && tree.IsStump && state.StandingWood[trip.SourceTile]==openingTrees-job.Cargo.Wood,
-                            $"The felled source leaves stump {trip.SourceTile}/{trip.Target}, standing timber {openingTrees} to {state.StandingWood[trip.SourceTile]}");
-                    }
-                    delivered = Load(job.Cargo);
-                    Check(job.Phase==WorkPhase.Returning && delivered>0 && Stock(state.CityStock(workCity.Id))==openingStock,
+                    Check(job.Phase==WorkPhase.Returning && delivered>0 && Load(job.Cargo)==delivered && Stock(state.CityStock(workCity.Id))==openingStock,
                         $"Same crew carries {delivered}; warehouse uncredited during return");
                     var bundle=root.Find(TownWorkArt.TimberLoad.ToString());
                     Check(bundle && bundle.gameObject.activeInHierarchy && bundle.GetComponentInChildren<Renderer>() is { enabled: true },

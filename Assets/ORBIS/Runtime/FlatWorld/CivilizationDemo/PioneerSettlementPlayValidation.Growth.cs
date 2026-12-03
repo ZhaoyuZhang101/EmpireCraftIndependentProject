@@ -338,18 +338,27 @@ namespace Orbis.Flat
             bool deposited = false;
             var crews = new List<GatheringWorkerView>();
             int goal = Math.Min(5, town.Lots.Length);
+            double nextStep = 1;
             for (int day = 0; day < 550; day++)
             {
-                app.World.Day += 1;
+                app.World.Day += nextStep;
+                nextStep = 1;
                 yield return null;
                 double workDay = EmpireCoreDriver.Instance.Runner.MapMonth(app.CalendarDay) * EmpireRunner.DaysPerMonth;
                 CityGatheringSites.CollectWorkers(city, workDay, crews);
                 foreach (var crew in crews)
                 {
-                    if (crew.Kind != CityWorkKind.Wood || crew.Phase != WorkPhase.Returning || crew.Cargo.Wood < 1) continue;
+                    if (crew.Kind != CityWorkKind.Wood || crew.Cargo.Wood < 1) continue;
+                    var trip = harvest.GatheringTrips[crew.Id];
+                    if (crew.Phase == WorkPhase.Packing && observedHaul == 0)
+                    {
+                        // Sample the short loaded walk before the ledger credits the city.
+                        double untilHaul = Math.Ceiling(trip.ReturnDay) - .25 / FlatSolarClock.SecondsPerDayAtNormalSpeed - workDay;
+                        if (untilHaul > 1e-7) nextStep = Math.Min(nextStep, untilHaul);
+                    }
+                    if (crew.Phase != WorkPhase.Returning) continue;
                     loadedTimber = Math.Max(loadedTimber, crew.Cargo.Wood);
                     if (observedHaul > 0) continue;
-                    var trip = harvest.GatheringTrips[crew.Id];
                     Require(FlatPhysicalTrees.TryGet(world.Map, trip.SourceTile, trip.Target, out var tree) && tree.IsStump,
                         $"Wood is in transit but physical source {trip.SourceTile}/{trip.Target} is not a stump");
                     observedHaul = crew.Cargo.Wood;

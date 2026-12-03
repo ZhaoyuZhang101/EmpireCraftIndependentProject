@@ -5,6 +5,7 @@ namespace Orbis.Flat
     /// <summary>One calendar for simulation, sun, spin and HUD. No Unity or wall-clock dependency.</summary>
     public sealed class FlatSolarClock
     {
+        public const float SecondsPerDayAtNormalSpeed = 120f;
         public double PendingDays { get; private set; }
         double economySeconds;
         public double RenderDay(double committedDay) { return committedDay + PendingDays; }

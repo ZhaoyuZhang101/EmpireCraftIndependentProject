@@ -16,7 +16,7 @@ namespace Orbis.Flat
         }
         internal float TownClockRate => speed;
         internal void SetTownStatus(string message) => SetStatus(message);
-        internal const float CalendarSecondsPerDay = 120f;
+        internal const float CalendarSecondsPerDay = FlatSolarClock.SecondsPerDayAtNormalSpeed;
 
         void TickTownLayer(float dt, bool animate, bool natural, Vector3 sun)
         {
