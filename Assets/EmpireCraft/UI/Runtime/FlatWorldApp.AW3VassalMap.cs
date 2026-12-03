@@ -131,6 +131,7 @@ namespace Orbis.Flat
             SyncParchmentVisibility();
             if (!political) aw3ReturnLayer = layer;
             bool visible = political && (!map || !map.InSettlementDetail);
+            if (!visible || !aw3MapLabelsEnabled || layer != MapLayer.Ck3Atlas) ResetParchmentLabels();
             if (visible && aw3MapLabelsEnabled) aw3Projection.Resume();
             else aw3Projection.Pause();
             // Resolve pooled labels immediately, including while terrain textures are changing.
@@ -372,7 +373,7 @@ namespace Orbis.Flat
             if (map.ShowsCk3Atlas)
             {
                 aw3LabelRevision = -1;
-                aw3LabelPlan = parchmentIndex?.World == w ? parchmentIndex.Labels() : null;
+                aw3LabelPlan = GetParchmentLabels(w);
                 return;
             }
             long activeKey = activeRealm != null && activeRealm.Alive ? activeRealm.Key : -1L;
@@ -413,7 +414,13 @@ namespace Orbis.Flat
             }
 
             EnsureAW3LabelPlan(w);
-            if (aw3LabelPlan == null) return;
+            if (aw3LabelPlan == null)
+            {
+                HideLabelPool(aw3CountryPool, 0);
+                HideLabelPool(aw3CityPool, 0);
+                Aw3VisibleCountryLabels = Aw3VisibleCityLabels = 0;
+                return;
+            }
 
             var camRect = viewCamera.pixelRect;
             float panelW = aw3LabelLayer.layout.width;

@@ -71,6 +71,35 @@ namespace Orbis.Flat
 
         static void Check(bool ok, string label) { if (ok) lines.Add("PASS: " + label); else { failures++; lines.Add("FAIL: " + label); } }
 
+        static void CheckTerrainSurvey()
+        {
+            const int side = 20;
+            const double half = side * CityViewTerrain.Cell / 2;
+            var town = new TownSettlement("勘测", Vector2.zero, true, false, 13);
+            int calls = 0;
+            town.TerrainProbeOverride = p =>
+            {
+                calls++;
+                return p.x < 0 ? UrbanTerrainKind.River : p.y < 0 ? UrbanTerrainKind.SteepSlope : UrbanTerrainKind.DryFlat;
+            };
+            var survey = new CityViewTerrain.Survey(town, half);
+            Check(!survey.Advance(long.MinValue) && calls == side, "an exhausted city-map budget samples one row only");
+            while (!survey.Advance(long.MinValue)) { }
+            Check(calls == side * side && survey.Advance(long.MinValue) && calls == side * side,
+                "finishing or revisiting a terrain survey samples each cell exactly once");
+            var expected = new CityViewTerrain(town, half);
+            bool exact = true;
+            for (double y = -half; y <= half; y += CityViewTerrain.Cell * .5)
+                for (double x = -half; x <= half; x += CityViewTerrain.Cell * .5)
+                    exact &= expected.IsWater(x,y) == survey.Terrain.IsWater(x,y) && expected.IsSteep(x,y) == survey.Terrain.IsSteep(x,y);
+            Check(exact && !survey.Terrain.IsWater(-20, 20) && !survey.Terrain.IsSteep(20, -20)
+                && survey.Terrain.IsWater(-200, 200) && survey.Terrain.IsSteep(200, -200),
+                "sliced terrain preserves shores, slopes and the buildable crossroads");
+            Check(survey.Matches(town), "unchanged ground reuses its survey");
+            town.TerrainProbeOverride = _ => UrbanTerrainKind.DryFlat;
+            Check(!survey.Matches(town), "changed terrain source drops its survey");
+        }
+
         static void Step()
         {
             string outDir = SessionState.GetString(Flag, "");
@@ -106,6 +135,7 @@ namespace Orbis.Flat
                         }
                         Check(best != null, "a city to look at");
                         if (best == null) { Finish(outDir, 1); return; }
+                        CheckTerrainSurvey();
                         // first the town on the world map, as a flat street map, at three distances
                         picked = best; pickedAll = catalog.Sites; mapShot = 0;
                         // local solar noon, clock held, so the pictures are in daylight

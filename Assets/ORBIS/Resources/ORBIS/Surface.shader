@@ -260,7 +260,7 @@ Shader "ORBIS/Surface"
      float2 f=frac(uv*_MapSize.xy),tileUV=(floor(uv*_MapSize.xy)+.5)*_MapSize.zw;
      if(_FlatPolitical>.5)
      {
-      col=FlatPoliticalSurface(col,FlatTerritoryAt(_FlatOwners,_FlatCities,uv*_MapSize.xy),water,illumination,
+      col=FlatPoliticalSurface(col,_FlatOwners,_FlatCities,water,illumination,
           uv*_MapSize.xy,pixelsPerTile,landBed,terrainGradient,field.b,field.g,riverOverviewInk);
      }
      float settlement=1-step(.5,abs(floor(info.b+.5)-1));

@@ -1,4 +1,7 @@
+using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using EmpireCraft.Core;
 using EmpireCraft.UI;
 using Orbis.Planet;
@@ -14,6 +17,10 @@ namespace Orbis.Flat
         ParchmentLevel parchmentLevel = ParchmentLevel.Domains;
         long parchmentFocus = -1;
         ParchmentPoliticalMap parchmentIndex;
+        ParchmentPoliticalMap parchmentLabelSource;
+        ParchmentPoliticalMap.LabelLayout lastFittedParchment;
+        AW3MapLabelPlan parchmentLabels;
+        CancellationTokenSource parchmentLabelRequest;
         float parchmentNextCheck;
         int parchmentTile = -1, parchmentHover;
         Region parchmentSelected;
@@ -113,6 +120,54 @@ namespace Orbis.Flat
             if (now < parchmentNextCheck) return false;
             parchmentNextCheck = now + .75f;
             return parchmentIndex.RecordsChanged();
+        }
+
+        AW3MapLabelPlan GetParchmentLabels(EmpireWorld world)
+        {
+            var source = parchmentIndex?.World == world ? parchmentIndex : null;
+            if (source == parchmentLabelSource) return parchmentLabels;
+            parchmentLabelRequest?.Cancel();
+            parchmentLabelRequest = null;
+            if (parchmentLabelSource?.World != world) lastFittedParchment = null;
+            parchmentLabelSource = source;
+            if (source == null) return parchmentLabels = null;
+            var layout = source.CaptureLabels(lastFittedParchment);
+            parchmentLabels = layout.ReusedLabels;
+            if (layout.FullyReused) lastFittedParchment = layout;
+            else
+            {
+                parchmentLabelRequest = new CancellationTokenSource();
+                _ = FitParchmentLabels(source, layout, parchmentLabelRequest);
+            }
+            return parchmentLabels;
+        }
+
+        async Task FitParchmentLabels(ParchmentPoliticalMap source, ParchmentPoliticalMap.LabelLayout layout, CancellationTokenSource request)
+        {
+            var token = request.Token;
+            try
+            {
+                var plan = await Task.Run(() => layout.Fit(token), token);
+                if (token.IsCancellationRequested || source != parchmentIndex || CoreHere() != source.World) return;
+                lastFittedParchment = layout;
+                parchmentLabels = plan;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception error) { if (!token.IsCancellationRequested) Debug.LogException(error, this); }
+            finally
+            {
+                if (parchmentLabelRequest == request) parchmentLabelRequest = null;
+                request.Dispose();
+            }
+        }
+
+        void ResetParchmentLabels()
+        {
+            parchmentLabelRequest?.Cancel();
+            parchmentLabelRequest = null;
+            parchmentLabelSource = null;
+            lastFittedParchment = null;
+            parchmentLabels = null;
         }
 
         void PaintParchment(EmpireWorld w, bool worldChanged)

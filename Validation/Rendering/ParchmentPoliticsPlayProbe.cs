@@ -210,6 +210,18 @@ public static class ParchmentPoliticsPlayProbe
             Check(heldField.updateCount == revision, "hover/selection uploaded the world texture");
             Snap("01-domain");
             Log($"Globe click: {top.Name} > {lord.Name} > {leaf.Name}; selected {Name()}, no texture upload.");
+            var planField = type.GetField("aw3LabelPlan", Private);
+            AW3MapLabelPlan Labels() => (AW3MapLabelPlan)planField.GetValue(app);
+            type.GetField("aw3MapLabelsEnabled", Private).SetValue(app, true);
+            type.GetMethod("SyncAW3Visibility", Private).Invoke(app, null);
+            await Until(() => Labels()?.CountryLabels.Any(e => e.DisplayName == top.Name) == true, "fitted domain label");
+            var oldPlan = Labels();
+            var oldLabel = oldPlan.CountryLabels.Single(e => e.DisplayName == top.Name);
+            w.TerritoryRevision++;
+            await Until(() => heldField.updateCount != revision && !ReferenceEquals(Labels(), oldPlan) &&
+                Labels()?.CountryLabels.Any(e => e.DisplayName == top.Name) == true, "refreshed claims and labels");
+            Check(ReferenceEquals(oldLabel, Labels().CountryLabels.Single(e => e.DisplayName == top.Name)),
+                "unchanged territory forced a second label fit");
             nav.BeginTownView(loc, 15, app.CalendarDay);
             await Until(() => !nav.UsingShaderPreview, "regional full shader");
             await Settle();
@@ -239,6 +251,10 @@ public static class ParchmentPoliticsPlayProbe
             await Settle();
             MapClick();
             Check(Name() == leaf.Name, "regional pick disagrees with globe");
+            var finalIndex = (ParchmentPoliticalMap)type.GetField("parchmentIndex", Private).GetValue(app);
+            var expectedNames = finalIndex.Labels().CountryLabels.Select(e => e.DisplayName).ToArray();
+            await Until(() => Labels()?.CountryLabels.Select(e => e.DisplayName).SequenceEqual(expectedNames) == true,
+                "latest realm labels after rapid changes of political level");
             Snap("04-region");
             type.GetMethod("ClearParchmentSelection", Private).Invoke(app, null);
             Check(Focus().y == 0 && !ui.Q("ecParchmentCard").ClassListContains("ec-has-region"), "clear selection");
@@ -247,6 +263,23 @@ public static class ParchmentPoliticsPlayProbe
             Check(layers.index == (int)MapLayer.Nations && app.Aw3PoliticalMode == AW3PoliticalMapMode.CityDistricts,
                 "ordinary civilization mode was changed");
             Check(ui.Q("ecParchmentLevels").resolvedStyle.display == DisplayStyle.None, "hidden after exit");
+            // Advance the calendar in the disposable world. The natural map should publish clouds for
+            // the new date on return, while the parchment view never bakes an invisible weather sheet.
+            layers.index = (int)MapLayer.Natural;
+            ui.Q<Toggle>("clouds").value = true;
+            var sky = map.Sky;
+            await Until(() => map.VisibleLayer == MapLayer.Natural && sky.Ready &&
+                Math.Abs(sky.PublishedCalendarDay - app.CalendarDay) < 1e-6, "visible weather");
+            layers.index = (int)MapLayer.Ck3Atlas;
+            await Until(() => map.VisibleLayer == MapLayer.Ck3Atlas, "paper before calendar advance");
+            double published = sky.PublishedCalendarDay;
+            app.World.Day += 1;
+            int startFrame = Time.frameCount;
+            await Until(() => Time.frameCount >= startFrame + 48, "hidden weather observation");
+            Check(sky.PublishedCalendarDay == published, "hidden clouds consumed a new calendar bake");
+            layers.index = (int)MapLayer.Natural;
+            await Until(() => Math.Abs(sky.PublishedCalendarDay - app.CalendarDay) < 1e-6, "current weather on return");
+            Log("PASS unchanged label fits reused, hidden cloud bake idle, natural clouds resumed at the current date.");
             Check(failure == null, failure);
             Log("PASS real pointer hover, selection, repeated click, two drill levels, two back steps, five levels, drag, regional pick, clearance and prior political mode.");
             exitCode = 0;

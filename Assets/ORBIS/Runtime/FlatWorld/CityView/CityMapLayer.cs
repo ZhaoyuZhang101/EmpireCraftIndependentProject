@@ -21,6 +21,7 @@ namespace Orbis.Flat
         // the near picture of the closest town is doubled when it is large and the camera is right over it
         const int FarSize = 512, NearSize = 2048, NearSizeClose = 4096, Grid = 24, MaxNear = 4, MaxTasks = 2;
         const int PioneerFarSize = 96, PioneerNearSize = 256;
+        static readonly long SurveyBudgetTicks = Math.Max(1L, System.Diagnostics.Stopwatch.Frequency * 2 / 1000);
         const float NearFrom = .10f, NearFull = .22f;   // pixels per city metre at which the near picture fades in
 
         sealed class Painted { public byte[] Far, Near; public float Half; public int Era, Step, NearSize; public long Siege, Works; public List<(CityPoint at, float half, byte[] rgba)> Outposts; public CityViewResult Result; public Exception Error; }
@@ -36,6 +37,7 @@ namespace Orbis.Flat
             public CitySiegeMarks Marks; public long Siege, TaskSiege, ShownSiege;
             public CityViewResult Kept; public int KeptEra, KeptStep;
             public CityFacilitySnapshot Facilities; public long TaskWorks, ShownWorks, KeptWorks;
+            public CityViewTerrain.Survey Survey;
             public List<Entry> Outposts; public CityPoint? Centre;
             public bool PioneerMode;
             public PioneerCityFootprint Pioneer;
@@ -87,7 +89,7 @@ namespace Orbis.Flat
             Func<TownSite, bool> hidden, Func<TownSite, CitySiegeMarks> siege, float tileAngle, float now)
         {
             workers.RemoveAll(task => task.IsCompleted);
-            int started = 0;
+            bool usedSurveyBudget = false;
             for (int rank = 0; rank < visible.Count; rank++)
             {
                 var site = visible[rank];
@@ -142,12 +144,21 @@ namespace Orbis.Flat
                     e.Facilities = e.Era == e.LiveEra ? CityFacilitySnapshot.Capture(site, town, false) : null;
                     if (e.Marks == null && e.Task == null && e.ShownSiege == 0) e.Kept = null;
                 }
+                if (e.Survey != null && !e.Survey.Matches(town))
+                {
+                    // The detached worker only owns its old snapshot and still counts against MaxTasks.
+                    // Keep displaying the previous picture until the replacement is complete.
+                    e.Survey = null; e.Task = null; e.Kept = null;
+                    e.TaskStep = e.KeptStep = -1; e.Failed = false;
+                }
                 if (e.Task != null && e.Task.IsCompleted) Finish(e);
                 bool stale = !e.Far || e.TaskEra != e.Era || e.TaskStep != e.Step || e.TaskSiege != e.Siege || e.TaskWorks != (e.Facilities?.Signature ?? 0) || wantNear && !e.Near && !e.WantNear || wantNear && nearSize > e.TaskNearSize;
-                if (e.Task == null && stale && !e.Failed && e.History != null && workers.Count < MaxTasks && started == 0)
+                if (e.Task == null && stale && !e.Failed && e.History != null && workers.Count < MaxTasks && !usedSurveyBudget)
                 {
-                    Start(e, town, all, wantNear, nearSize);
-                    started++;
+                    usedSurveyBudget = true;
+                    e.Survey ??= new CityViewTerrain.Survey(town, CityViewTerrain.MapHalfExtent);
+                    if (e.Survey.Advance(System.Diagnostics.Stopwatch.GetTimestamp() + SurveyBudgetTicks))
+                        Start(e, town, all, wantNear, nearSize);
                 }
                 if (!e.Far || hidden != null && hidden(site)) { if (e.Go && e.Go.activeSelf) e.Go.SetActive(false); continue; }
                 EnsureMesh(e, nav, tileAngle);
@@ -183,7 +194,7 @@ namespace Orbis.Flat
             var site = e.Site;
             string family = site.ArchitectureFamily ?? site.Family ?? "";
             if (!sizes.TryGetValue(family, out var modelSizes)) sizes[family] = modelSizes = CityViewStage.MeasureModels(family);
-            var citySite = CityViewBuilder.MakeSite(site, town, all);
+            var citySite = CityViewBuilder.MakeSite(site, town, all, e.Survey.Terrain);
             int era = e.Era, step = e.Step; string name = site.Name;
             var plan = CityViewBuilder.Plan(e.History, e.LiveEra, era);
             e.TaskEra = era; e.TaskStep = step; e.WantNear = wantNear; e.TaskSiege = e.Siege;

@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
 
 namespace EmpireCraft.Core
 {
@@ -205,33 +207,88 @@ namespace EmpireCraft.Core
             return false;
         }
 
-        public AW3MapLabelPlan Labels()
+        public AW3MapLabelPlan Labels() => labels ??= CaptureLabels().Fit(default);
+
+        // Capture the live city and occupation records on the simulation thread. Only a completed
+        // layout may be passed back for reuse. Fitting uses the isolated coordinates and names.
+        public LabelLayout CaptureLabels(LabelLayout previous = null) => new LabelLayout(this, previous);
+
+        public sealed class LabelLayout
         {
-            if (labels != null) return labels;
-            labels = new AW3MapLabelPlan { Hierarchy = Hierarchy };
-            var land = new Dictionary<Region, List<AW3TileCoord>>();
-            foreach (var city in World.Cities)
+            sealed class Area
             {
-                if (city == null || !city.Alive) continue;
-                foreach (int tile in city.Tiles)
+                public readonly List<AW3TileCoord> Tiles = new();
+                public readonly string Name;
+                public readonly long RealmKey;
+                public AW3MapLabelEntry Label;
+
+                public Area(Region region)
                 {
-                    var region = ForCityTile(tile, city.Id);
-                    if (region == null) continue;
-                    if (!land.TryGetValue(region, out var tiles)) land[region] = tiles = new List<AW3TileCoord>();
-                    tiles.Add(new AW3TileCoord(tile % World.Width, tile / World.Width));
+                    Name = region.Name;
+                    RealmKey = (region.Entity as Realm)?.Key ?? -1;
                 }
             }
-            foreach (var pair in land)
+
+            readonly Dictionary<object, Area> areas = new();
+            readonly EmpireWorld world;
+            readonly int width;
+            public AW3MapLabelPlan ReusedLabels { get; }
+            public bool FullyReused => ReusedLabels.CountryLabels.Count == areas.Count;
+
+            internal LabelLayout(ParchmentPoliticalMap index, LabelLayout previous)
             {
-                var r = pair.Key;
-                var p = AW3TerritoryLabelGeometry.CalculateLabelPlacement(pair.Value, r.Name, World.Width);
-                labels.CountryLabels.Add(new AW3MapLabelEntry { EntityKey = (r.Entity as Realm)?.Key ?? -1,
-                    DisplayName = r.Name, FormattedName = AW3TerritoryLabelGeometry.FormatNameWithGap(r.Name, p.GapLevel),
-                    TileX = p.Centroid.X + .5f, TileY = p.Centroid.Y + .5f, TileSize = p.Size,
-                    AreaTiles = pair.Value.Count, AngleDeg = p.Angle, Curvature = p.Curvature, IsFocusMember = true });
+                world = index.World;
+                width = world.Width;
+                ReusedLabels = new AW3MapLabelPlan { Hierarchy = index.Hierarchy };
+                foreach (var city in world.Cities)
+                {
+                    if (city == null || !city.Alive) continue;
+                    foreach (int tile in city.Tiles)
+                    {
+                        var region = index.ForCityTile(tile, city.Id);
+                        if (region == null) continue;
+                        if (!areas.TryGetValue(region.Entity, out var area))
+                            areas.Add(region.Entity, area = new Area(region));
+                        area.Tiles.Add(new AW3TileCoord(tile % width, tile / width));
+                    }
+                }
+                if (previous?.world != world) return;
+                foreach (var pair in areas)
+                {
+                    var current = pair.Value;
+                    if (previous.areas.TryGetValue(pair.Key, out var old) && old.Label != null &&
+                        old.Name == current.Name && old.Tiles.Count == current.Tiles.Count && old.Tiles.SequenceEqual(current.Tiles))
+                    {
+                        current.Label = old.Label;
+                        ReusedLabels.CountryLabels.Add(old.Label);
+                    }
+                }
+                Sort(ReusedLabels);
             }
-            labels.CountryLabels.Sort((a, b) => b.AreaTiles.CompareTo(a.AreaTiles));
-            return labels;
+
+            public AW3MapLabelPlan Fit(CancellationToken token)
+            {
+                token.ThrowIfCancellationRequested();
+                if (FullyReused) return ReusedLabels;
+                var plan = new AW3MapLabelPlan { Hierarchy = ReusedLabels.Hierarchy };
+                foreach (var area in areas.Values)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (area.Label == null)
+                    {
+                        var p = AW3TerritoryLabelGeometry.CalculateLabelPlacement(area.Tiles, area.Name, width, token);
+                        area.Label = new AW3MapLabelEntry { EntityKey = area.RealmKey, DisplayName = area.Name,
+                            FormattedName = AW3TerritoryLabelGeometry.FormatNameWithGap(area.Name, p.GapLevel),
+                            TileX = p.Centroid.X + .5f, TileY = p.Centroid.Y + .5f, TileSize = p.Size,
+                            AreaTiles = area.Tiles.Count, AngleDeg = p.Angle, Curvature = p.Curvature, IsFocusMember = true };
+                    }
+                    plan.CountryLabels.Add(area.Label);
+                }
+                Sort(plan);
+                return plan;
+            }
+
+            static void Sort(AW3MapLabelPlan plan) => plan.CountryLabels.Sort((a, b) => b.AreaTiles.CompareTo(a.AreaTiles));
         }
     }
 }

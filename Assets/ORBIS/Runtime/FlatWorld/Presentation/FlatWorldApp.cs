@@ -538,8 +538,10 @@ namespace Orbis.Flat
             }
         }
         void ChooseLayer(MapLayer layer) { layerField.index=(int)layer; }
-        bool ShowMapWeather => map.VisibleLayer != MapLayer.Nations && !map.ShowsCk3Atlas;
-        bool ShowWeatherClouds => cloudToggle.value && ShowMapWeather;
+        static bool MapWeatherVisible(FlatMapRenderer surface) => surface.VisibleLayer != MapLayer.Nations && !surface.ShowsCk3Atlas;
+        bool ShowMapWeather => MapWeatherVisible(map);
+        bool WeatherCloudsVisible(FlatMapRenderer surface) => cloudToggle != null && cloudToggle.value && MapWeatherVisible(surface);
+        bool ShowWeatherClouds => WeatherCloudsVisible(map);
         void BindSky(Material target,Vector3 sun)
         {
             // At the local-map endpoint the HP radial cache represents overhead
@@ -757,7 +759,7 @@ namespace Orbis.Flat
             staged.Map.Configure(gridToggle.value,16f,(float)circulationClock);
             staged.Map.SetVegetationDay(staged.World.Day);
             bool natural=FlatPalette.UsesNaturalScenery(staged.TargetLayer);
-            bool skyNeeded=natural&&cloudToggle!=null&&cloudToggle.value;
+            bool skyNeeded=natural&&WeatherCloudsVisible(staged.Map);
             bool skyReady=!skyNeeded||staged.Map.Sky.Ready||staged.SkyWarmupTicks>=8;
             if(skyNeeded&&!staged.Map.Sky.Ready&&staged.SkyWarmupTicks<8)
             {
@@ -872,7 +874,7 @@ namespace Orbis.Flat
             map.Configure(gridToggle.value,pixelsPerTile,(float)circulationClock);
             map.SetVegetationDay(CalendarDay);
             bool natural=FlatPalette.UsesNaturalScenery(map.VisibleLayer);
-            bool skyNeeded=natural&&cloudToggle!=null&&cloudToggle.value;
+            bool skyNeeded=natural&&ShowWeatherClouds;
             for(int s=0;s<5&&skyNeeded&&!map.Sky.Ready;s++)
                 map.Sky.Tick(0,true,false,false,cloudQuality.index==0?512:1024,CalendarDay,pan,navigation.Morph>.5f);
             Vector3 sun=map.Sky.Sun(180f,CalendarDay,true);
@@ -934,7 +936,7 @@ namespace Orbis.Flat
             map.Configure(gridToggle.value,pixelsPerTile,(float)circulationClock);
             map.SetVegetationDay(CalendarDay);
             bool natural=FlatPalette.UsesNaturalScenery(map.VisibleLayer);
-            bool skyNeeded=natural&&cloudToggle.value;
+            bool skyNeeded=natural&&ShowWeatherClouds;
             map.Sky.Tick(dt,skyNeeded,animate,false,cloudQuality.index==0?512:1024,CalendarDay,pan,navigation.Morph>.5f);
             Vector3 sun=map.Sky.Sun(180f,CalendarDay,true);
             bool waterView=natural||map.VisibleLayer==MapLayer.Water;
@@ -1475,7 +1477,7 @@ namespace Orbis.Flat
         {return new[]{"无","聚落","农田","道路","桥梁"}[(int)s];}
         static string WaterName(WaterKind w)
         {switch(w){case WaterKind.DeepOcean:return "深海";case WaterKind.MiddleOcean:return "中海";case WaterKind.ShallowOcean:return "浅海";case WaterKind.Lake:return "淡水湖";case WaterKind.River:return "淡水河流";default:return "陆地";}}
-        void OnDisable() { naturalLabels?.Hide(); empireRoadOverlay?.Hide(); }
+        void OnDisable() { naturalLabels?.Hide(); empireRoadOverlay?.Hide(); ResetParchmentLabels(); }
         void OnDestroy()
         {
             empireRoadOverlay?.Dispose();

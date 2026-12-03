@@ -112,7 +112,7 @@
      float3 light=FlatDayLight(radial,uv);
      colour*=light;
      if(_Political>.5)
-      colour=FlatPoliticalSurface(colour,FlatTerritoryAt(_OwnerTex,_CityTex,cell),townPreviewWater,light,
+      colour=FlatPoliticalSurface(colour,_OwnerTex,_CityTex,townPreviewWater,light,
           cell,_PixelsPerTile,atlasBed,atlasSlope,atlasDepth,atlasShore,atlasRiver);
      if(_TownLightCatalog>.5 && _FlatNightLights>.001)
      {
@@ -383,7 +383,7 @@
     col=lerp(col,FlatColor(float3(.075,.27,.36))*illumination,depthContour*depthContourStrength*contourStrength*lerp(.12,.23,depthMajor));
     if(_Political>.5)
     {
-     col=FlatPoliticalSurface(col,FlatTerritoryAt(_OwnerTex,_CityTex,cell),waterMask,illumination,
+     col=FlatPoliticalSurface(col,_OwnerTex,_CityTex,waterMask,illumination,
          cell,_PixelsPerTile,landBed,terrainGradient,field.b,field.g,overviewInk*(1-closeRiver));
     }
 

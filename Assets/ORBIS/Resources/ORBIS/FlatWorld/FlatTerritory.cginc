@@ -170,15 +170,17 @@ float3 FlatTerritoryTint(float3 ground,FlatTerritory t,float water,float3 light,
 
 // The atlas uses the terrain's geographic coordinates and the live territory vote.
 // Scale is the number of viewport heights in one equatorial circumference.
-float3 FlatPoliticalSurface(float3 ground, FlatTerritory t, float water, float3 light, float2 cell,
+float3 FlatPoliticalSurface(float3 ground, sampler2D owners, Texture2D cities, float water, float3 light, float2 cell,
                             float pixelsPerTile, float bed, float2 slope, float depth, float shoreDistance, float riverInk)
 {
-    [branch] if (_Ck3Atlas < .5)
-        return FlatTerritoryTint(ground, t, water, light, cell);
-
     float scale = pixelsPerTile * _MapSize.x / max(_ScreenParams.y, 1);
     float mapWeight = 1 - smoothstep(34, 110, scale);
-    [branch] if (mapWeight <= 0) return ground;
+    // Once the parchment ink has faded completely, the 4x4 relief-weighted vote is invisible.
+    [branch] if (_Ck3Atlas > .5 && mapWeight <= 0) return ground;
+
+    FlatTerritory t = FlatTerritoryAt(owners, cities, cell);
+    [branch] if (_Ck3Atlas < .5)
+        return FlatTerritoryTint(ground, t, water, light, cell);
 
     float paper = 1 - smoothstep(6, 32, scale);
     float3 radial = FlatRadial(cell * _MapSize.zw);

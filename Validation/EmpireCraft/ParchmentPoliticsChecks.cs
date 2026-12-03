@@ -50,11 +50,27 @@ public static partial class RulesChecks
             Is(imperial.ForCity(other.Capital.Id).Entity == core, "lawful imperial core excludes a newer pretender");
             Is(titles.ForCity(count.Capital.Id) == null && cities.ForCity(-1) == null, "unassigned land has no fabricated title or district");
             Is(titles.Labels().CountryLabels.Single().DisplayName == title.data.name && top.Labels().CountryLabels.Count == 2, "labels use the same territories as paint and selection");
+            var oldLand = held.CaptureLabels();
+            var original = oldLand.Fit(default);
+            var sameLand = new ParchmentPoliticalMap(world, ParchmentLevel.Realms).CaptureLabels(oldLand);
+            Is(sameLand.FullyReused && sameLand.ReusedLabels.CountryLabels.SequenceEqual(original.CountryLabels),
+                "identical claims keep all fitted labels through a fresh political index");
             Is(!top.RecordsChanged() && !titles.RecordsChanged() && !imperial.RecordsChanged(), "idle map does not require a rebuild");
             int occupiedTile = other.Capital.Tile;
             other.Capital.GetOrCreate().OccupiedStatus[count.Key] = new List<int> { occupiedTile };
             Is(held.RecordsChanged(), "occupation invalidates actual control");
             var occupied = new ParchmentPoliticalMap(world, ParchmentLevel.Realms);
+            var alteredLand = occupied.CaptureLabels(oldLand);
+            Is(!alteredLand.FullyReused && alteredLand.ReusedLabels.CountryLabels.All(e => e.EntityKey != count.Key && e.EntityKey != other.Key),
+                "changed control evicts both affected labels immediately");
+            var fresh = occupied.Labels().CountryLabels;
+            var refitted = alteredLand.Fit(default).CountryLabels;
+            Is(fresh.Count == refitted.Count && fresh.Zip(refitted, (a,b) => a.EntityKey == b.EntityKey &&
+                a.TileX == b.TileX && a.TileY == b.TileY && a.TileSize == b.TileSize && a.AngleDeg == b.AngleDeg &&
+                a.Curvature == b.Curvature && a.AreaTiles == b.AreaTiles && a.FormattedName == b.FormattedName).All(equal => equal),
+                "incremental label geometry matches a fresh full fit");
+            Is(ReferenceEquals(original.CountryLabels.Single(e => e.EntityKey == root.Key),
+                refitted.Single(e => e.EntityKey == root.Key)), "occupation preserves an independent unchanged label");
             Is(occupied.ForCityTile(occupiedTile, other.Capital.Id).Entity == count &&
                 titles.ForCityTile(occupiedTile, other.Capital.Id).Entity == title, "occupied tile changes control while keeping its title");
             count.GetOrCreate().feudal_overlord_kingdom_id = -1;
