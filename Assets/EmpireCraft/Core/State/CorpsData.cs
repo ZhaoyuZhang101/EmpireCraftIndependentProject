@@ -10,6 +10,8 @@ namespace EmpireCraft.Core
 public sealed class CorpsData
 {
     public long id = -1L;
+    // Indexed by stable EeUnitLine. 0 is not surveyed, -1 is absent, positive values encode EeUnitId + 1.
+    public int[] ee_equipment;
     // 本国第几军(番号)
     public int serial;
     public long kingdom_id = -1L;

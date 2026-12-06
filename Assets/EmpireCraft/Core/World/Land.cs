@@ -207,7 +207,7 @@ namespace EmpireCraft.Core
         // Whether a new city may be founded here: free ground fit to live on, not touching another city's land.
         public bool CanStartCityHere()
         {
-            if (!CanSettle) return false;
+            if (!CanSettle || World.PioneerDestinations.Contains(Index)) return false;
             foreach (var cell in NeighboursAll) if (World.TileCity[cell.Index] >= 0) return false;
             return true;
         }

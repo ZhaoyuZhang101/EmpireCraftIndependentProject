@@ -17,7 +17,7 @@ internal static class CityGrowthRegression
         public bool IsSteep(double x, double y) { double dx = (x - 1950) / 330, dy = (y - 560) / 260; return dx * dx + dy * dy < 1; }
     }
 
-    static readonly int[] Population = { 0, 1500, 16000, 60000, 160000, 420000 };
+    static readonly int[] Population = { 400, 1500, 16000, 60000, 160000, 420000 };
 
     static readonly List<string> failures = new List<string>();
     static void Check(bool ok, string label) { if (!ok) { failures.Add(label); Console.WriteLine("FAIL " + label); } }
@@ -36,7 +36,7 @@ internal static class CityGrowthRegression
         var snapshots = new List<(int era, byte[] graph, CityLayout layout)>();
         List<(CityPoint a, CityPoint b)> planned = null, grown = null;
         double lastArea = 0;
-        for (int era = 1; era <= 5; era++)
+        for (int era = 0; era <= 5; era++)
         {
             city.Grow(era, Population[era]);
             var layout = CityLayout.Build(city);
@@ -48,11 +48,33 @@ internal static class CityGrowthRegression
             lastArea = city.UrbanArea;
             CheckPlanar(city.Graph, era);
             CheckDry(city, layout, era);
+            CheckNoClipping(city, layout, era);
+            CheckFlatMap(city, layout, era, outDir);
+            if (era == 0)
+            {
+                Check(city.Stockade != null && city.Walls.Count >= 1 && city.Walls[0].Gates.Count >= 2, "era 0: a stockade with gates where the tracks pass");
+                var tribe = layout.Lots.SelectMany(l => l.Buildings).ToList();
+                Check(tribe.Count(b => b.Kind == CityBuildingKind.Hut) >= 30 && tribe.Count(b => b.Kind == CityBuildingKind.Longhouse) == 1, $"era 0: huts round a great house ({tribe.Count(b => b.Kind == CityBuildingKind.Hut)} huts)");
+                Check(tribe.All(b => b.Kind >= CityBuildingKind.Hut) && layout.Lots.Any(l => l.Zone == CityZone.Field), "era 0: nothing but the tribe's own buildings, plots outside the fence");
+            }
+            if (era == 0)
+            {
+                // a large tribe founds daughter hamlets, each with its own fence and a path to the tracks
+                var big = NewCity(7); big.Grow(0, 600); big.Grow(0, 5200);
+                var bigLayout = CityLayout.Build(big);
+                Check(big.Hamlets.Count >= 3 && big.Walls.Count == big.Hamlets.Count + 1, $"era 0: a tribe of 5200 lives in several hamlets ({big.Hamlets.Count} daughters)");
+                Check(bigLayout.Lots.SelectMany(l => l.Buildings).Count(b => b.Kind == CityBuildingKind.Hut) > layout.Lots.SelectMany(l => l.Buildings).Count(b => b.Kind == CityBuildingKind.Hut) + 20, "era 0: more people, more huts");
+                CheckPlanar(big.Graph, 0); CheckDry(big, bigLayout, 0); CheckNoClipping(big, bigLayout, 0);
+                if (outDir != null) { Directory.CreateDirectory(outDir); Render(big, bigLayout, Path.Combine(outDir, "city-era0-large.png")); }
+            }
+            if (era == 1) Check(city.Stockade != null && layout.Lots.Any(l => l.Buildings.Any(b => b.Kind == CityBuildingKind.House)) && layout.Lots.Any(l => l.Buildings.Any(b => b.Kind == CityBuildingKind.Hut)), "era 1: houses along the tracks outside the old stockade");
+            if (era == 2) Check(city.Stockade == null && city.Walls.Count(w => !w.Demolished) == 1, "era 2: the town replaces the stockade");
             if (era == 2) planned = Segments(city.Graph, e => e.Era == 2 && e.Class <= StreetClass.Arterial);
             if (era == 3)
             {
                 grown = Segments(city.Graph, e => e.Era == 3 && e.Class <= StreetClass.Street);
-                Check(city.Walls.Count >= 2 && city.Walls.Count <= 3 && city.Walls.All(w => w.Gates.Count >= 3), $"era 3: outer walls enclose the suburbs and have gates ({city.Walls.Count} rings)");
+                var standing = city.Walls.Where(w => w.Era >= 2).ToList();
+                Check(standing.Count >= 2 && standing.Count <= 3 && standing.All(w => w.Gates.Count >= 3), $"era 3: outer walls enclose the suburbs and have gates ({standing.Count} rings)");
                 var core = CityMetrics.Measure(city.Graph, p => city.Field.Has(p, CityField.Core));
                 var organic = CityMetrics.Measure(city.Graph, p => city.Field.Has(p, CityField.Outer) && !city.Field.Has(p, CityField.Core));
                 Console.WriteLine($"   planned core: {core}\n   organic town: {organic}");
@@ -96,7 +118,7 @@ internal static class CityGrowthRegression
         }
         // deterministic and saveable
         var again = NewCity(7);
-        for (int era = 1; era <= 5; era++) again.Grow(era, Population[era]);
+        for (int era = 0; era <= 5; era++) again.Grow(era, Population[era]);
         Check(again.Graph.Encode().SequenceEqual(city.Graph.Encode()), "same seed, same city");
         var other = NewCity(8);
         for (int era = 1; era <= 3; era++) other.Grow(era, Population[era]);
@@ -140,7 +162,7 @@ internal static class CityGrowthRegression
         {
             Directory.CreateDirectory(outDir);
             var replay = NewCity(7);
-            for (int era = 1; era <= 5; era++) { replay.Grow(era, Population[era]); Render(replay, CityLayout.Build(replay), Path.Combine(outDir, $"city-era{era}.png")); }
+            for (int era = 0; era <= 5; era++) { replay.Grow(era, Population[era]); Render(replay, CityLayout.Build(replay), Path.Combine(outDir, $"city-era{era}.png")); }
         }
         if (failures.Count > 0) throw new InvalidOperationException(string.Join("; ", failures));
         Console.WriteLine($"City growth regression passed in {(DateTime.UtcNow - started).TotalSeconds:0.0}s");
@@ -174,6 +196,108 @@ internal static class CityGrowthRegression
                     throw new InvalidOperationException($"era {era}: edges {e.Id} ({e.Class}) and {f.Id} ({f.Class}) cross without a junction at {CityPoint.Lerp(g.PA(e), g.PB(e), t)}");
             }
         }
+    }
+
+    // The flat street map laid on the world map: something painted, nothing painted on water, the near level
+    // shows the houses the far one leaves out.
+    static void CheckFlatMap(CityGrowth c, CityLayout layout, int era, string outDir)
+    {
+        double half = CityMapRaster.Extent(c);
+        const int size = 512;
+        var far = CityMapRaster.Render(c, layout, size, half, false);
+        var near = CityMapRaster.Render(c, layout, size, half, true);
+        int farPainted = 0, nearPainted = 0, differ = 0;
+        for (int k = 0; k < far.Length; k += 4)
+        {
+            if (far[k + 3] > 0) farPainted++;
+            if (near[k + 3] > 0) nearPainted++;
+            if (far[k] != near[k] || far[k + 1] != near[k + 1] || far[k + 2] != near[k + 2]) differ++;
+        }
+        Check(farPainted > 200 && nearPainted >= farPainted * .97 && differ > 100, $"era {era}: flat map painted (far {farPainted}, near {nearPainted} pixels, {differ} differ), extent {half:0} m");
+        if (era == 3)
+        {
+            // a siege: the outer wall fallen, the north face of the inner wall battered and breached
+            CitySiegeMarks.Locate(0, 0, 300, 200, new CityPoint(0, 200), out int northFace, out int gateStretch);
+            CitySiegeMarks.Locate(0, 0, 300, 200, new CityPoint(300, -190), out int eastFace, out int firstStretch);
+            CitySiegeMarks.Locate(0, 0, 300, 200, new CityPoint(-290, -200), out int southFace, out int westEnd);
+            CitySiegeMarks.Locate(0, 0, 300, 200, new CityPoint(-300, 90), out int westFace, out int upper);
+            Check(northFace == 2 && eastFace == 1 && southFace == 0 && westFace == 3 && gateStretch == 2 && firstStretch == 0 && westEnd == 0 && upper == 3,
+                $"siege faces and stretches: N{northFace}/{gateStretch} E{eastFace}/{firstStretch} S{southFace}/{westEnd} W{westFace}/{upper}");
+            var marks = new CitySiegeMarks { FallenWalls = 1, Remaining = 1, UnderAttack = true };
+            marks.Damage |= 3UL << ((2 * 5 + 2) * 2); marks.Damage |= 2UL << ((2 * 5 + 1) * 2); marks.Damage |= 1UL << ((2 * 5 + 3) * 2); marks.Damage |= 1UL << ((1 * 5 + 0) * 2);
+            Check(marks.Stage(2, 2) == 3 && marks.Worst(2) == 3 && marks.Worst(0) == 0, "siege marks read back their stages");
+            var besieged = CityMapRaster.Render(c, layout, 1400, half, true, marks);
+            var peace = CityMapRaster.Render(c, layout, 1400, half, true);
+            int red = 0, changed = 0;
+            for (int k = 0; k < besieged.Length; k += 4)
+            {
+                if (besieged[k] > 180 && besieged[k + 1] < 110 && besieged[k + 2] < 100) red++;
+                if (besieged[k] != peace[k] || besieged[k + 1] != peace[k + 1] || besieged[k + 2] != peace[k + 2] || besieged[k + 3] != peace[k + 3]) changed++;
+            }
+            Check(red > 20 && changed > red + 200, $"siege drawn on the flat map: {red} breach pixels, {changed} pixels differ from peace");
+            if (outDir != null)
+            {
+                var png = new byte[1400 * 1400 * 4];
+                for (int y = 0; y < 1400; y++)
+                    for (int x = 0; x < 1400; x++)
+                    {
+                        int src = ((1399 - y) * 1400 + x) * 4, dst = (y * 1400 + x) * 4; int a = besieged[src + 3];
+                        png[dst] = (byte)((besieged[src] * a + 214 * (255 - a)) / 255); png[dst + 1] = (byte)((besieged[src + 1] * a + 222 * (255 - a)) / 255);
+                        png[dst + 2] = (byte)((besieged[src + 2] * a + 190 * (255 - a)) / 255); png[dst + 3] = 255;
+                    }
+                Directory.CreateDirectory(outDir);
+                File.WriteAllBytes(Path.Combine(outDir, "flat-era3-siege.png"), OrbisRasterCodec.RGBA8(1400, 1400, png));
+            }
+        }
+        if (outDir == null) return;
+        Directory.CreateDirectory(outDir);
+        foreach (var (name, data) in new[] { ("far", far), ("near", CityMapRaster.Render(c, layout, 1400, half, true)) })
+        {
+            int n = name == "far" ? size : 1400;
+            var png = new byte[n * n * 4];
+            for (int y = 0; y < n; y++)
+                for (int x = 0; x < n; x++)
+                {
+                    int src = ((n - 1 - y) * n + x) * 4, dst = (y * n + x) * 4; int a = data[src + 3];
+                    // over the colour of open country, as it will sit on the terrain
+                    png[dst] = (byte)((data[src] * a + 214 * (255 - a)) / 255); png[dst + 1] = (byte)((data[src + 1] * a + 222 * (255 - a)) / 255);
+                    png[dst + 2] = (byte)((data[src + 2] * a + 190 * (255 - a)) / 255); png[dst + 3] = 255;
+                }
+            File.WriteAllBytes(Path.Combine(outDir, $"flat-era{era}-{name}.png"), OrbisRasterCodec.RGBA8(n, n, png));
+        }
+    }
+
+    // No building stands in another or in a wall: the real footprints (the models' own sizes) are compared.
+    static void CheckNoClipping(CityGrowth c, CityLayout layout, int era)
+    {
+        var all = new List<(CityBuilding b, int lot)>();
+        for (int l = 0; l < layout.Lots.Count; l++) foreach (var b in layout.Lots[l].Buildings) all.Add((b, l));
+        var grid = new Dictionary<long, List<int>>();
+        for (int i = 0; i < all.Count; i++)
+        {
+            long key = ((long)(int)Math.Floor(all[i].b.Centre.X / 90) << 32) ^ (uint)(int)Math.Floor(all[i].b.Centre.Y / 90);
+            if (!grid.TryGetValue(key, out var list)) grid[key] = list = new List<int>();
+            list.Add(i);
+        }
+        int clashes = 0, inWall = 0; string first = null;
+        for (int i = 0; i < all.Count; i++)
+        {
+            var (b, lot) = all[i];
+            if (CityLayout.OnWall(c, b.Footprint)) { inWall++; first ??= $"{b.Kind} in a wall at {b.Centre}"; }
+            int ci = (int)Math.Floor(b.Centre.X / 90), cj = (int)Math.Floor(b.Centre.Y / 90);
+            for (int x = ci - 1; x <= ci + 1; x++)
+                for (int y = cj - 1; y <= cj + 1; y++)
+                    if (grid.TryGetValue(((long)x << 32) ^ (uint)y, out var list))
+                        foreach (int j in list)
+                        {
+                            if (j <= i) continue;
+                            var (o, otherLot) = all[j];
+                            // terraced houses of one lot are joined on purpose
+                            if (otherLot == lot && b.Kind == CityBuildingKind.Rowhouse && o.Kind == CityBuildingKind.Rowhouse) continue;
+                            if (CityGeometry.ConvexOverlap(b.Footprint, o.Footprint)) { clashes++; first ??= $"{b.Kind} and {o.Kind} overlap at {b.Centre}"; }
+                        }
+        }
+        Check(clashes == 0 && inWall == 0, $"era {era}: {clashes} pairs of buildings overlap, {inWall} stand in a wall" + (first == null ? "" : " (" + first + ")"));
     }
 
     static void CheckDry(CityGrowth c, CityLayout layout, int era)

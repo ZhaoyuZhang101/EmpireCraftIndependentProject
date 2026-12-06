@@ -37,11 +37,26 @@ namespace Orbis.Flat
 
         const int MaxFarmsteads = 20;
         const float FarmBuildWork = 135f;
+        float[] pioneerFarmWork;
 
         internal float FarmsteadProgress(Farmstead farm)
         {
             if (!CanExpandUrbanRings || UrbanExpansionTier <= 0 || !farm.Dry) return 0f;
+            if (PioneerFounded) return pioneerFarmWork == null ? 0f : pioneerFarmWork[farm.Index] / FarmBuildWork;
             return Mathf.Clamp01((UrbanGrowthWork - farm.UnlockGrowth) / FarmBuildWork);
+        }
+
+        void AdvancePioneerFarmsteads(float work)
+        {
+            foreach (var farm in Farmsteads)
+            {
+                if (!farm.Dry || UrbanGrowthWork <= farm.UnlockGrowth) continue;
+                int i = farm.Index;
+                float done = pioneerFarmWork?[i] ?? 0f;
+                if (done >= FarmBuildWork || done == 0f && !SpendLocalTimber(TownBuildingKind.Cottage)) continue;
+                pioneerFarmWork ??= new float[MaxFarmsteads];
+                pioneerFarmWork[i] = Mathf.Min(FarmBuildWork, done + work);
+            }
         }
 
         internal int ActiveFarmsteadCount

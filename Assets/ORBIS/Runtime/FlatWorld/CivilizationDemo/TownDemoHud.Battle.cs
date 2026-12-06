@@ -50,7 +50,8 @@ namespace Orbis.Flat
         VisualElement battleBanner, battleBarA, battleBarB;
         Image battleBannerIcon;
         Label battleTitle, battleLeftLbl, battleRightLbl, battleTicker;
-        Button battleExitBtn;
+        Button battleAiToggleBtn, battleExitBtn;
+        Action onToggleAiCallback;
 
         // Slim Bottom Spectator Unit-Card Strip (for Grand Gunpowder AI-vs-AI Battles — click any unit to inspect!)
         sealed class RosterCardSlot
@@ -233,6 +234,22 @@ namespace Orbis.Flat
             titleWrap.Add(battleTitle);
             topRow.Add(titleWrap);
 
+            var btnWrap = new VisualElement();
+            btnWrap.style.flexDirection = FlexDirection.Row;
+            btnWrap.style.alignItems = Align.Center;
+
+            battleAiToggleBtn = new Button(() => onToggleAiCallback?.Invoke()) { text = "AI托管: 开" };
+            battleAiToggleBtn.AddToClassList("town-action");
+            battleAiToggleBtn.style.fontSize = 10;
+            battleAiToggleBtn.style.backgroundColor = (Color)new Color32(44, 78, 52, 255);
+            SetBorder(battleAiToggleBtn, 1, new Color32(158, 212, 136, 255));
+            battleAiToggleBtn.style.paddingLeft = 7;
+            battleAiToggleBtn.style.paddingRight = 7;
+            battleAiToggleBtn.style.paddingTop = 2;
+            battleAiToggleBtn.style.paddingBottom = 2;
+            battleAiToggleBtn.style.marginRight = 6;
+            btnWrap.Add(battleAiToggleBtn);
+
             battleExitBtn = new Button(() => onExitBattleCallback?.Invoke()) { text = "返回大地图" };
             battleExitBtn.AddToClassList("town-action");
             battleExitBtn.style.fontSize = 10;
@@ -242,7 +259,8 @@ namespace Orbis.Flat
             battleExitBtn.style.paddingRight = 8;
             battleExitBtn.style.paddingTop = 2;
             battleExitBtn.style.paddingBottom = 2;
-            topRow.Add(battleExitBtn);
+            btnWrap.Add(battleExitBtn);
+            topRow.Add(btnWrap);
             battleBanner.Add(topRow);
 
             var sideRow = new VisualElement();
@@ -1111,18 +1129,45 @@ namespace Orbis.Flat
             if (battle == null) { HideBattleHud(); return; }
             onExitBattleCallback = onExit;
             onDeselectCallback = () => battle.SelectedUnitId = -1;
-            onBattleOrderCallback = o => battle.Sim.PlayerOrder = o;
+            onBattleOrderCallback = o => { battle.Sim.PlayerAiAutoControl = false; battle.Sim.PlayerOrder = o; };
+            onToggleAiCallback = () => battle.Sim.PlayerAiAutoControl = !battle.Sim.PlayerAiAutoControl;
             onToggleBattlePauseCallback = () => battle.Paused = !battle.Paused;
             onCycleBattleSpeedCallback = () => battle.SpeedMultiplier = battle.SpeedMultiplier < 1.5f ? 2f : 1f;
+
+            if (battleAiToggleBtn != null)
+            {
+                bool isGunpowderAuto = battle.Sim.Era != RtsBattleEra.Classic;
+                Visible(battleAiToggleBtn, !isGunpowderAuto);
+                if (!isGunpowderAuto)
+                {
+                    bool aiOn = battle.Sim.PlayerAiAutoControl;
+                    battleAiToggleBtn.text = aiOn ? "AI托管: 开" : "手操指挥中";
+                    battleAiToggleBtn.style.backgroundColor = aiOn
+                        ? (Color)new Color32(44, 78, 52, 255)
+                        : (Color)new Color32(142, 56, 38, 255);
+                }
+            }
 
             battle.Sim.Summary(out int aAlive, out int dAlive, out _, out _, out float aMor, out float dMor);
             float total = Mathf.Max(1f, aAlive + dAlive);
             float aPct = Mathf.Clamp(aAlive / total * 100f, 8f, 92f);
 
             battleBannerIcon.image = BattleArtAtlas.FieldBattleIcon;
-            string outcome = battle.Sim.WinnerSide == 0 ? $" · {battle.Sim.AttackerRealm}大胜！"
-                : battle.Sim.WinnerSide == 1 ? $" · {battle.Sim.DefenderRealm}大胜！" : " · AI双方自动交战";
-            battleTitle.text = $"{battle.Sim.EraDisplayLabel} · {battle.Sim.AttackerRealm} vs {battle.Sim.DefenderRealm}{outcome}";
+            if (battle.Sim.Era != RtsBattleEra.Classic)
+            {
+                string outcome = battle.Sim.WinnerSide == 0 ? $" · {battle.Sim.AttackerRealm}大胜！"
+                    : battle.Sim.WinnerSide == 1 ? $" · {battle.Sim.DefenderRealm}大胜！" : " · AI双方自动交战";
+                battleTitle.text = $"{battle.Sim.EraDisplayLabel} · {battle.Sim.AttackerRealm} vs {battle.Sim.DefenderRealm}{outcome}";
+            }
+            else
+            {
+                string outcome = battle.Sim.WinnerSide == 0 ? $" · {battle.Sim.AttackerRealm}大胜！"
+                    : battle.Sim.WinnerSide == 1 ? $" · {battle.Sim.DefenderRealm}大胜！" : "";
+                string theaterLbl = battle.Sim.Theater == EeBattleTheater.Naval ? "全战3D海战"
+                    : battle.Sim.Theater == EeBattleTheater.Littoral ? "全战3D陆海战"
+                    : "全战3D野战";
+                battleTitle.text = $"{theaterLbl} · {battle.Sim.AttackerRealm}({EeUnitCatalog.EpochName(battle.Sim.AttackerEpoch)}) vs {battle.Sim.DefenderRealm}({EeUnitCatalog.EpochName(battle.Sim.DefenderEpoch)}){outcome}";
+            }
             battleLeftLbl.text = $"{battle.Sim.AttackerRealm}  {aAlive:N0}人  士气 {aMor:0}";
             battleRightLbl.text = $"士气 {dMor:0}  {dAlive:N0}人  {battle.Sim.DefenderRealm}";
             battleBarA.style.width = Length.Percent(aPct);
@@ -1261,6 +1306,7 @@ namespace Orbis.Flat
             onDeselectCallback = () => detailView.SelectedSiegeUnitId = -1;
             onSortieOrderCallback = () => detailView.TriggerManualSortie();
             onRecallOrderCallback = () => detailView.TriggerManualRecall();
+            if (battleAiToggleBtn != null) Visible(battleAiToggleBtn, false);
 
             int atkAlive = 0, defAlive = 0;
             uint atkRgb = 0xC94B38u, defRgb = 0x4E86B8u;
@@ -1320,16 +1366,20 @@ namespace Orbis.Flat
 
             var a = sim.Attacker;
             var d = sim.Defender;
+            string tKind = sim.Theater == EeBattleTheater.Naval ? "外海舰队会战"
+                : sim.Theater == EeBattleTheater.Littoral ? "陆海联合作战"
+                : "野战会战";
             ck3Title.text = sim.IsFinished
                 ? $"会战落幕 · {(sim.WinnerSide == 0 ? a.RealmName : d.RealmName)}大胜"
-                : $"野战会战 · {a.RealmName} vs {d.RealmName}";
+                : $"{tKind} · {a.RealmName} vs {d.RealmName}";
             string crossTag = sim.RiverCrossing ? " · 渡河-10" : "";
             ck3TerrainBadge.text = $"{Ck3BattleSimulation.TerrainLabel(sim.Terrain)} · 宽度 {sim.CombatWidth:N0}{crossTag}";
             ck3DayBadge.text = sim.IsFinished ? $"共 {sim.BattleDay} 日 · 已落幕" : $"第 {sim.BattleDay} 日 · {Ck3BattleSimulation.PhaseLabel(sim.Phase)}";
 
-            ck3ZoomRtsBtn.text = sim.IsFinished ? "会战已结束" : "亲临 3D RTS 观战";
-            ck3ZoomRtsBtn.SetEnabled(!sim.IsFinished);
-            ck3ZoomRtsBtn.style.unityBackgroundImageTintColor = sim.IsFinished
+            bool canObserve = !sim.IsFinished && encounter.CanObserve;
+            ck3ZoomRtsBtn.text = sim.IsFinished ? "会战已结束" : encounter.CanObserve ? "进入 3D 全战大战场" : "海岸狭窄 · 地图推演中";
+            ck3ZoomRtsBtn.SetEnabled(canObserve);
+            ck3ZoomRtsBtn.style.unityBackgroundImageTintColor = !canObserve
                 ? (Color)new Color32(72, 62, 52, 255)
                 : (Color)new Color32(174, 58, 38, 255);
 
@@ -1422,7 +1472,7 @@ namespace Orbis.Flat
                 or RtsUnitAction.Flanking or RtsUnitAction.Pursuing or RtsUnitAction.Firing or RtsUnitAction.VolleyFire
                 or RtsUnitAction.CaracoleAdvance or RtsUnitAction.Disrupted or RtsUnitAction.Bracing
                 or RtsUnitAction.SortieEngage or RtsUnitAction.SortieCharge;
-            portraitStage?.SyncAndRender(u.Arm, u.TeamRgb, inCombat, dt, u.CultureFamily);
+            portraitStage?.SyncAndRender(u.Arm, u.TeamRgb, inCombat, dt, u.CultureFamily, u.EeSpec);
 
             Color teamCol = RgbColor(u.TeamRgb);
             Color goldTrim = Color.Lerp(teamCol, (Color)new Color32(236, 198, 98, 255), 0.45f);
@@ -1432,9 +1482,19 @@ namespace Orbis.Flat
             rtsPortraitCrest.style.borderBottomColor = goldTrim;
             rtsPortraitCrest.style.borderLeftColor = goldTrim;
             rtsPortraitCrest.style.borderRightColor = goldTrim;
-            rtsPortraitArmTag.text = u.IsGunpowderUnit
-                ? $"{u.WeaponShortTag()} · {u.RealmName}"
-                : $"{RtsUnit.ArmLabel(u.Arm)} · {u.RealmName}";
+            if (u.EeSpec != null)
+            {
+                string domLbl = u.Domain == EeDomain.Sea ? "海军" : u.Domain == EeDomain.Air ? "空军" : "陆军";
+                rtsPortraitArmTag.text = $"{EeUnitCatalog.EpochName(u.EpochTier)} · {domLbl}";
+            }
+            else if (u.IsGunpowderUnit)
+            {
+                rtsPortraitArmTag.text = $"{u.WeaponShortTag()} · {u.RealmName}";
+            }
+            else
+            {
+                rtsPortraitArmTag.text = $"{RtsUnit.ArmLabel(u.Arm)} · {u.RealmName}";
+            }
 
             rtsName.text = u.Name;
             if (orderMode == 0)
@@ -1498,11 +1558,19 @@ namespace Orbis.Flat
             }
             else
             {
-                string sideLbl = u.Side == 0 ? "进攻方AI" : "守方AI";
-                string desertionNote = u.DesertersLost > 0
-                    ? $" · 已生逃兵 {u.DesertersLost}人"
-                    : (u.IsDisrupted ? " · 阵脚动摇易逃兵" : " · 军纪严整");
-                sideDesc = $"{sideLbl} · {formationDisplay}{desertionNote}";
+                if (u.EeSpec != null)
+                {
+                    string sideLbl = u.Side == 0 ? "进攻方" : "守方";
+                    sideDesc = $"{sideLbl} · {u.EeSpec.CounterSummary} · 右键地面机动/右键敌军集火";
+                }
+                else
+                {
+                    string sideLbl = u.Side == 0 ? "进攻方AI" : "守方AI";
+                    string desertionNote = u.DesertersLost > 0
+                        ? $" · 已生逃兵 {u.DesertersLost}人"
+                        : (u.IsDisrupted ? " · 阵脚动摇易逃兵" : " · 军纪严整");
+                    sideDesc = $"{sideLbl} · {formationDisplay}{desertionNote}";
+                }
             }
             rtsStatusDetail.text = sideDesc;
 

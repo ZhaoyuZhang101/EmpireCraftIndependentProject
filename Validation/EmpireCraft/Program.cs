@@ -36,9 +36,12 @@ public static class Program
             else if(args.Length>0&&args[0]=="--chronicle")RulesChecks.Chronicle();
             else if(args.Length>0&&args[0]=="--god")RulesChecks.GodPowersCheck();
             else if(args.Length>0&&args[0]=="--aw3")RulesChecks.AW3Phase0();
+            else if(args.Length>0&&args[0]=="--pioneers")RulesChecks.Pioneers();
             else if(args.Length>0&&args[0]=="--aw3-schools")RulesChecks.AW3Phase1ASchools();
             else if(args.Length>0&&args[0]=="--aw3-court")RulesChecks.AW3Phase1BCourt();
             else if(args.Length>0&&args[0]=="--aw3-multiciv")RulesChecks.AW3MultiCivSchoolsAndTree();
+            else if(args.Length>0&&args[0]=="--ee-warfare")RulesChecks.EeWarfare();
+            else if(args.Length>0&&args[0]=="--ee-battle-handoff")RulesChecks.EeBattleHandoff();
             else if(args.Length>0&&args[0]=="--fingerprint")
             {
                 // "bare": the skeleton alone, without the ported systems (they share the treasury on the ledger it fingerprints)
@@ -52,10 +55,10 @@ public static class Program
                 RulesChecks.HostSwitches(); RulesChecks.FirstEntry(); RulesChecks.NewsChecks(); RulesChecks.MakingPeople();
                 RulesChecks.Alliances(); RulesChecks.Running(); RulesChecks.Empires(); RulesChecks.CultureMap();
                 RulesChecks.EmpiresArise(); RulesChecks.FullSave(); RulesChecks.RegimeVariantsCheck(); RulesChecks.NationWikiCheck();
-                RulesChecks.Scheduling(); RulesChecks.Data(); RulesChecks.Accounts(); RulesChecks.Runner(); RulesChecks.Chronicle();
-                RulesChecks.FieldRecruitment(); RulesChecks.TownWalls(); RulesChecks.TownWallArtillery();
+                RulesChecks.WealthAcrossWorlds(); RulesChecks.FeudalPowerAcrossWorlds(); RulesChecks.Scheduling(); RulesChecks.Data(); RulesChecks.Accounts(); RulesChecks.Runner(); RulesChecks.Chronicle();
+                RulesChecks.FieldRecruitment(); RulesChecks.Pioneers(); RulesChecks.TownWalls(); RulesChecks.TownWallArtillery();
                 RulesChecks.AW3Phase0(); RulesChecks.AW3Phase1ASchools(); RulesChecks.AW3Phase1BCourt();
-                RulesChecks.AW3MultiCivSchoolsAndTree();
+                RulesChecks.AW3MultiCivSchoolsAndTree(); RulesChecks.EeCityFacilities(); RulesChecks.CityGathering(); RulesChecks.CityGatheringSources(); RulesChecks.EeWarfare();
             }
             return 0;
         }

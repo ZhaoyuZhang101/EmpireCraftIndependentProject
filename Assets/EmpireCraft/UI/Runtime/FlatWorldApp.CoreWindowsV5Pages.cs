@@ -199,7 +199,7 @@ namespace Orbis.Flat
         void BuildStateCitiesV5(EmpireWorld w, Realm r, VisualElement page)
         {
             var list = r.Cities.Where(c => c.Alive).OrderByDescending(c => c.Population).ToList();
-            double pop = list.Sum(c => c.Population);
+            long pop = r.CensusPopulation;
             int garrison = list.Sum(c => (int)w.Ledger.City(c.Id).Garrison);
             page.Add(Arc.PageHead("城池", r.Name + "：哪些城撑起这个国"));
             page.Add(Arc.KpiRow(("城池", list.Count + " 城", null, false), ("人口", Arc.Count(pop), null, true), ("辖地", list.Sum(c => c.Tiles.Count).ToString("N0") + " 格", null, false), ("驻军", garrison.ToString("N0"), null, false)));

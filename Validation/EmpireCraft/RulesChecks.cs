@@ -172,6 +172,12 @@ public static partial class RulesChecks
         EcRandom.Seed(w.Seed, 7); float first = EcRandom.value; int pick = EcRandom.Range(0, 100);
         EcRandom.Seed(w.Seed, 7);
         Check(EcRandom.value == first && EcRandom.Range(0, 100) == pick && first >= 0f && first < 1f && pick >= 0 && pick < 100, "the random stream replays from its seed");
+        // Unexplored plains use stable city and resource keys even in a newly launched process.
+        var plains = Enumerable.Range(0, 24).Select(id => new City { Id = id }).ToArray();
+        var copperSites = plains.Where(site => MineralResourceSystem.HasDeposit(site, "copper", 0.6f)).Select(site => site.Id);
+        Check(copperSites.SequenceEqual(new[] { 2, 3, 4, 7, 17, 20, 22 }), "the same plains yield the same newly surveyed copper deposits across process launches");
+        CityPopulationSystem.Get(plains[0]).deposits_fixed["copper"] = true;
+        Check(MineralResourceSystem.HasDeposit(plains[0], "copper", 0.6f), "a survey already recorded in a save keeps its original outcome");
         EmpireWorld.Current = null;
         Console.WriteLine("PASS generated code sample (" + checks + " checks)");
     }
@@ -343,6 +349,52 @@ public static partial class RulesChecks
         Console.WriteLine("PASS host switches (" + checks + " checks)");
     }
 
+    // Economic circles rank cities by wealth and move people to their center. City keys start again
+    // in the next world, even when the player opens it within the same rendered frame.
+    public static void WealthAcrossWorlds()
+    {
+        checks = 0;
+        var map = FlatGenerator.Generate(128, 64, "EMPIRE-WEALTH-CACHE", TerrainPreset.Continents, default);
+        var first = Start(map);
+        PopulationBridge.Before(first);
+        foreach (var city in first.Cities)
+        {
+            var data = CityPopulationSystem.Get(city);
+            data.last_income = data.private_savings = 1e8f;
+        }
+        foreach (var city in first.Cities) WealthMap.Bucket(WealthMap.Score(city));
+        var second = Start(map);
+        var current = second.Cities.Select(CityConstructionSystem.Wealth).ToArray();
+        var ranked = current.OrderBy(value => value).ToArray();
+        Check(second.Cities.Select(WealthMap.Score).SequenceEqual(current), "cities sharing the previous world's keys have this world's wealth");
+        Check(current.All(score => WealthMap.Bucket(score) == Math.Min(4, Array.BinarySearch(ranked, score) * 5 / ranked.Length)),
+            "wealth percentiles use only the cities in the current world");
+        Console.WriteLine("PASS wealth across worlds (" + checks + " checks)");
+    }
+
+    public static void FeudalPowerAcrossWorlds()
+    {
+        checks = 0;
+        var map = FlatGenerator.Generate(128, 64, "EMPIRE-WAR-POWER", TerrainPreset.Continents, default);
+        var first = Start(map);
+        var original = first.LiveRealms[0];
+        first.Ledger.City(original.Capital.Id).Garrison += 100000;
+        original.RefreshNationalPower(true);
+        double former = FeudalVassalService.GetWarPower(original, true);
+        var second = Start(map);
+        var current = second.RealmByKey(original.Key);
+        double opening = current.GetNationalPower();
+        Check(former != opening && FeudalVassalService.GetWarPower(current, true) == opening,
+            "the defending realm's coalition strength comes from the active world when realm keys repeat");
+        second.Month++;
+        second.Ledger.City(current.Capital.Id).Garrison += 200000;
+        current.RefreshNationalPower(true);
+        double changed = current.GetNationalPower();
+        Check(changed != opening && FeudalVassalService.GetWarPower(current, true) == changed,
+            "a later simulation month refreshes coalition strength within the same rendered frame");
+        Console.WriteLine("PASS feudal strength across worlds and months (" + checks + " checks)");
+    }
+
     // The first yearly entry point of a ported system that compiles whole: a dissolute ruler's palace
     // spends part of the realm's yearly income. Run here by hand on the mod's own books; the
     // simulation does not call it yet (nothing forms empires or grades rulers).
@@ -428,6 +480,17 @@ public static partial class RulesChecks
         var tint = realm.GetColor();
         Check(tint.Id == "#" + realm.Color.ToString("X6") && tint.Main.Rgb == realm.Color && realm.Capital.GetColor() == tint && realm.Ruler.GetColor() == tint && ReferenceEquals(realm.GetColor(), tint) &&
               Tint.FromHex("#8a8a80").Id == "#8A8A80" && Tint.FromHex("not a colour") == null, "a realm's colours come from its map colour");
+        var replay = Start(map); replay.Activate();
+        long replayPosted = replay.News.Posted;
+        TranslateHelper.LogEventOnly("转运使到任", replay.LiveRealms[0]);
+        Check(replay.News.Posted == replayPosted + 1,
+            "the identical announcement must be logged independently when another world becomes current");
+        EmpireSimulation.Month(replay);
+        var host = replay.LiveRealms[0];
+        MilitaryAccessSystem.Sign(host, replay.LiveRealms[1], false, false);
+        var treaty = WorldChronicle.Entries.Last();
+        Check(treaty.kind == WorldChronicle.Diplomacy && treaty.kingdom == host.Key && treaty.t == replay.Month,
+            "a military access treaty must enter the chronicle as diplomacy; got " + treaty.kind);
         EmpireWorld.Current = null;
         Console.WriteLine("PASS world news (" + checks + " checks): " + NewsKinds.All.Count + " kinds, " + NewsKinds.All.Count(k => k.Major) + " major");
     }
@@ -843,6 +906,15 @@ public static partial class RulesChecks
 
     public static void Empires()
     {
+        // Keep the founding realm available for all twenty annual updates and both replays.
+        bool warWasBanned = WorldLaws.BanAiWar.IsEnabled();
+        WorldLaws.BanAiWar.Toggle(true);
+        try { CheckEmpireYears(); }
+        finally { WorldLaws.BanAiWar.Toggle(warWasBanned); }
+    }
+
+    static void CheckEmpireYears()
+    {
         checks = 0;
         // Rule data first, as at startup: the world must not run its first years without it.
         LM.Clear(); LM.LoadFile(Path.Combine(DataFolder(), "Locales", "ch.json")); LM.Language = "ch";
@@ -961,7 +1033,17 @@ public static partial class RulesChecks
         Run(again, 20, world => { var bad = EmpireInvariants.Check(world, 1); Check(bad.Count == 0, "the world stays consistent" + (bad.Count > 0 ? ": " + bad[0] + " " + ForeignFaith(world) : "")); });
         string faults = string.Join("; ", PortedSystems.Slots.Where(s => s.Faults > 0).Select(s => s.Name + " x" + s.Faults + " " + s.LastFault));
         Check(PortedSystems.TotalFaults == 0, "no ported system fails with peoples and regimes in the world: " + faults);
-        Check(again.LiveRealms.All(r => r.HasCulture()), "realms that came about since have a people");
+        var missing = again.LiveRealms.Where(realm => !realm.HasCulture());
+        Check(!missing.Any(), "realms that came about since have a people: " + string.Join(", ", missing.Select(realm =>
+            $"{realm.Name} #{realm.Id} founded at {realm.FoundedMonth}, seat {realm.Capital?.Id}/{realm.Capital?.Culture?.Family}, " +
+            $"ruler {realm.Ruler?.Id}/{realm.Ruler?.Culture?.Family}, recorded people {realm.GetOrCreate(true)?.realm_culture}")));
+        var recorded = again.LiveRealms.First(realm => realm.Capital != null && realm.Ruler != null && realm.HasCulture());
+        var originalCulture = recorded.Culture;
+        recorded.GetOrCreate().realm_culture = originalCulture.Family;
+        recorded.SetCulture(null); recorded.Capital.SetCulture(null); recorded.Ruler.SetCulture(null);
+        CultureGeography.Upkeep(again);
+        Check(recorded.Culture == originalCulture && recorded.Capital.Culture == originalCulture && recorded.Ruler.Culture == originalCulture,
+            "a new realm with its family already recorded recovers its culture for the state, its seat and its ruler");
         // Earth: realms take the people whose homeland holds their capital.
         EmpireWorld.Current = null;
         Console.WriteLine("PASS peoples by geography (" + checks + " checks)");
@@ -1335,6 +1417,9 @@ public static partial class RulesChecks
             Directory.EnumerateFiles(Path.Combine(cultures, "PartyNames"), "*.csv").OrderBy(f => f, StringComparer.Ordinal).First(),
             Directory.EnumerateFiles(Path.Combine(cultures, "Books"), "*.csv").OrderBy(f => f, StringComparer.Ordinal).First() };
         foreach (string table in tables) Check(LM.Has(FirstKey(table)), "texts of " + Path.GetFileName(table) + " are read");
+        LM.Clear();
+        RuleData.Load();
+        Check(LM.Get("Origin_city") == "部落", "reloading texts restores the city title of an already loaded regime");
         int wordLists = Directory.EnumerateFiles(cultures, "*.csv", SearchOption.AllDirectories).Count();
         Check(EmpireLawSystem.Laws.Count > 0, "the laws are read: " + EmpireLawSystem.Laws.Count);
         LogService.Sink = null;

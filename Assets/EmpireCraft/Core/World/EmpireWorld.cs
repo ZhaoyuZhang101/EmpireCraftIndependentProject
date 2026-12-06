@@ -23,6 +23,28 @@ namespace EmpireCraft.Core
         public readonly List<Person> Living=new List<Person>(); // living people, insertion order
         public readonly int[] TileCity;                        // city id per tile, -1 unclaimed
         public readonly Annals Annals=new Annals();
+        public readonly List<OverlandDispatch> OverlandDispatches = new List<OverlandDispatch>();
+        readonly List<PioneerExpedition> pioneers = new List<PioneerExpedition>();
+        public IReadOnlyList<PioneerExpedition> Pioneers => pioneers;
+        public long PioneerPopulation { get; private set; }
+        internal readonly HashSet<int> PioneerDestinations = new HashSet<int>();
+
+        internal void AddPioneer(PioneerExpedition party)
+        {
+            PioneerDestinations.Add(party.DestinationTile);
+            pioneers.Add(party);
+            Realms[party.RealmId].PioneerPopulation += party.Population;
+            PioneerPopulation += party.Population;
+        }
+
+        internal void RemovePioneer(int index)
+        {
+            var party = pioneers[index];
+            PioneerDestinations.Remove(party.DestinationTile);
+            Realms[party.RealmId].PioneerPopulation -= party.Population;
+            PioneerPopulation -= party.Population;
+            pioneers.RemoveAt(index);
+        }
         public readonly NationChronicle Chronicle=new NationChronicle();
         public readonly AW3State AW3=new AW3State();            // per-world AncientWarfare 3.0 fusion state (EmpireSave v10)
         public readonly RealmLedger Ledger=new RealmLedger();   // books kept by RealmAccounts

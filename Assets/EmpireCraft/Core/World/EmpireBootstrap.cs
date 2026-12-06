@@ -11,10 +11,13 @@ namespace EmpireCraft.Core
     {
         const uint Stream=0x5345454Du;
 
+        internal static bool CanSupportSettlement(EmpireWorld w,int t) =>
+            w.Settleable(t) && w.Map.Elevation[t] <= 2800 && w.Map.Fertility[t] >= .12f;
+
         public static float SiteScore(EmpireWorld w,int t)
         {
             var m=w.Map;
-            if(!w.Settleable(t)||m.Elevation[t]>2800||m.Fertility[t]<.12f)return -1;
+            if(!CanSupportSettlement(w,t))return -1;
             float score=(float)Math.Pow(m.Fertility[t],1.2);
             bool river=false;
             for(int d=0;d<4;d++){int n=m.Neighbor(t,d);if(n>=0&&(m.Water[n]==WaterKind.River||m.Water[n]==WaterKind.Lake))river=true;}

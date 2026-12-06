@@ -1,0 +1,129 @@
+using System;
+using System.Collections.Generic;
+
+namespace Orbis.Flat
+{
+    // Captured on the campaign thread. Placement, street-map painting and the panorama share this record.
+    public sealed class CityFacility
+    {
+        public readonly CityBuildingKind Kind;
+        public readonly int Tier, Construction, Workers;
+        public readonly string Name;
+        public readonly CityPoint? Survey;
+        public readonly CityPoint Axis;
+        public CityFacility(CityBuildingKind kind, int tier = 1, int construction = 0, string name = null,
+            CityPoint? survey = null, CityPoint axis = default, int workers = 0)
+        {
+            Kind = kind; Tier = tier; Construction = construction; Survey = survey;
+            Axis = axis.Length < .01 ? new CityPoint(1, 0) : axis.Normalized;
+            Name = name ?? Label(kind, tier); Workers = workers;
+        }
+
+        public static string Label(CityBuildingKind kind, int tier) => kind switch
+        {
+            CityBuildingKind.Barracks => "兵营", CityBuildingKind.ArcheryRange => tier >= 7 ? "支援武器营" : "射箭场",
+            CityBuildingKind.StableFactory => tier >= 8 ? "装甲工厂" : "马厩", CityBuildingKind.SiegeFoundry => tier >= 6 ? "火炮铸造厂" : "攻城器械坊",
+            CityBuildingKind.NavalDockyard => "海军船坞", CityBuildingKind.Airbase => "军用机场", CityBuildingKind.TownCentre => "市镇中心",
+            CityBuildingKind.FarmGranary => "粮仓与农田", CityBuildingKind.TradeMarket => "集市", CityBuildingKind.TimberYard => "木工作坊",
+            CityBuildingKind.Academy => "书院", CityBuildingKind.Quarry => "采石场", CityBuildingKind.GoldMine => "金矿",
+            CityBuildingKind.IronMine => "铁矿", CityBuildingKind.FishingDock => "渔港", CityBuildingKind.FishingBoat => "渔船", _ => ""
+        };
+
+        public static (double width, double depth) Size(CityBuildingKind kind) => kind switch
+        {
+            CityBuildingKind.Barracks => (34, 27), CityBuildingKind.ArcheryRange => (30, 23),
+            CityBuildingKind.StableFactory => (34, 24), CityBuildingKind.SiegeFoundry => (29, 25),
+            CityBuildingKind.NavalDockyard => (42, 30), CityBuildingKind.Airbase => (68, 35),
+            CityBuildingKind.FarmGranary => (37, 29), CityBuildingKind.FishingDock => (24, 18),
+            CityBuildingKind.FishingBoat => (9, 4), CityBuildingKind.Academy => (32, 26),
+            CityBuildingKind.TownCentre => (34, 28), _ => (26, 22)
+        };
+
+        // Moving boats are kept on their actual surveyed course, including beyond the bounds of the urban grid.
+        public static bool Waterfront(CityBuildingKind kind) => kind == CityBuildingKind.NavalDockyard ||
+            kind == CityBuildingKind.FishingDock || kind == CityBuildingKind.FishingBoat;
+
+        public static void Place(CityGrowth city, CityLayout layout, CityFacility[] facilities)
+        {
+            if (facilities == null || facilities.Length == 0) return;
+            var reserved = new List<CityBuilding>();
+            var lots = new Dictionary<CityBuildingKind, CityBuilding>();
+            // Allocate each municipal plot even if its building is still on the drawing board.
+            // Starting a different project cannot evict an earlier establishment.
+            for (var kind = CityBuildingKind.Barracks; kind <= CityBuildingKind.Academy; kind++)
+            {
+                if (Waterfront(kind)) continue;
+                int index = (int)kind - (int)CityBuildingKind.Barracks;
+                double angle = index * 2.399963 + (city.Site.Seed % 29) * .04;
+                double radius = kind == CityBuildingKind.TownCentre ? 38 : 74 + 13 * (index % 4);
+                var at = city.Site.Centre + CityPoint.FromAngle(angle, radius);
+                var plot = Find(kind, at, CityPoint.FromAngle(angle + Math.PI * .5), false);
+                if (plot == null) continue;
+                reserved.Add(plot); lots.Add(kind, plot);
+            }
+            foreach (var facility in facilities)
+            {
+                CityBuilding plot;
+                if (facility.Survey.HasValue)
+                {
+                    plot = Find(facility.Kind, facility.Survey.Value, facility.Axis, true);
+                    if (plot == null) continue;
+                    reserved.Add(plot);
+                }
+                else if (!lots.TryGetValue(facility.Kind, out plot) || plot.Facility != null) continue;
+                plot.Facility = facility;
+                layout.Facilities.Add(plot);
+            }
+            if (layout.Facilities.Count == 0) return;
+            foreach (var lot in layout.Lots)
+                lot.Buildings.RemoveAll(b =>
+                {
+                    foreach (var landmark in layout.Facilities)
+                        if (Math.Abs(b.Centre.X - landmark.Centre.X) <= b.Width + b.Depth + landmark.Width &&
+                            Math.Abs(b.Centre.Y - landmark.Centre.Y) <= b.Width + b.Depth + landmark.Width &&
+                            CityGeometry.ConvexOverlap(b.Footprint, landmark.Footprint)) return true;
+                    return false;
+                });
+            foreach (var plot in layout.Facilities)
+            {
+                var lot = new CityLot { Outline = new List<CityPoint>(plot.Footprint), Zone = CityZone.Old };
+                lot.Buildings.Add(plot); layout.Lots.Add(lot);
+            }
+
+            CityBuilding Find(CityBuildingKind kind, CityPoint at, CityPoint axis, bool surveyed)
+            {
+                var (w, d) = Size(kind);
+                bool marine = Waterfront(kind);
+                for (int ring = 0; ring <= (surveyed ? 9 : 30); ring++)
+                {
+                    int samples = ring == 0 ? 1 : Math.Min(96, 8 * ring);
+                    for (int i = 0; i < samples; i++)
+                    {
+                        double radius = surveyed ? ring * 7 : ring < 8 ? ring * 11 : 88 + (ring - 8) * 28;
+                        var point = at + CityPoint.FromAngle(i * 2 * Math.PI / samples, radius);
+                        // A dock may span the shoreline. Its survey supplies the real dry berth and water bearing.
+                        // Ordinary plots must fit wholly on buildable ground and clear all roads and walls.
+                        var quad = CityGeometry.Quad(point, axis, w * .5 + .5, d * .5 + .5);
+                        bool outside = city.Field.Index(point) < 0;
+                        if (outside && !surveyed) continue;
+                        if (!outside && (CityLayout.OnRoad(city.Graph, quad) || CityLayout.OnWall(city, quad))) continue;
+                        if (!outside && !marine)
+                        {
+                            bool blocked = false;
+                            foreach (var corner in quad) if (city.Field.IsBlocked(corner)) { blocked = true; break; }
+                            if (blocked) continue;
+                        }
+                        bool used = false;
+                        foreach (var other in reserved)
+                            if (CityPoint.Distance(point, other.Centre) < w + d + other.Width &&
+                                CityGeometry.ConvexOverlap(quad, other.Footprint)) { used = true; break; }
+                        if (!used)
+                            return new CityBuilding { Kind = kind, Centre = point, Axis = axis, Width = w, Depth = d,
+                                Storeys = 1, Footprint = quad };
+                    }
+                }
+                return null;
+            }
+        }
+    }
+}

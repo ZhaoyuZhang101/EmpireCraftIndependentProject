@@ -57,10 +57,13 @@ namespace Orbis.Editor
         static FlatMapRenderJobs.Pixel Serial(WorldData w,int i,MapLayer layer)
         {
             var f=w.Facts;var terrain=FlatPalette.Terrain(w,i);
-            return new FlatMapRenderJobs.Pixel{Terrain=terrain,Display=layer==MapLayer.Natural?terrain:FlatPalette.Display(w,i,layer),
+            bool naturalBase = layer == MapLayer.Natural || layer == MapLayer.NaturalGeography;
+            // Settlements have a dedicated city renderer. Terrain still carries farm, bridge and road symbols.
+            var groundSymbol = w.Buildings[i] == Structure.Settlement ? Structure.None : w.Buildings[i];
+            return new FlatMapRenderJobs.Pixel{Terrain=terrain,Display=naturalBase?terrain:FlatPalette.Display(w,i,layer),
                 Owner=w.Owner[i]<0?new Color32(0,0,0,0):FlatPalette.RGB(w.Nations[w.Owner[i]].Color,(byte)(w.Owner[i]+1)),
                 Ecology=new Color32((byte)f.Vegetation[i],(byte)(((int)f.Trees[i]+1)*16+(int)w.Biomes[i]),(byte)Mathf.RoundToInt(Mathf.Clamp01(f.Wetness[i])*255),(byte)(FMath.Hash((uint)i^FMath.Seed(w.Seed))&255)),
-                Info=new Color32((byte)HeightBands.Level(w.Elevation[i]),(byte)w.Water[i],(byte)w.Buildings[i],(byte)w.Climates[i]),
+                Info=new Color32((byte)HeightBands.Level(w.Elevation[i]),(byte)w.Water[i],(byte)groundSymbol,(byte)w.Climates[i]),
                 Hydro=new Color(f.Depth[i],f.FlowX[i],f.FlowY[i],f.HalfWidth[i]),Mixing=new Color(f.Meander[i],f.Sediment[i],f.Freshness[i],f.Connections[i]),
                 Geometry=new Color(w.Elevation[i],(float)f.Materials[i],f.Wetness[i],f.Hand[i]),Visual=new Color(w.Elevation[i],f.ShoreDistance[i],f.Depth[i],f.Canopy[i])};
         }

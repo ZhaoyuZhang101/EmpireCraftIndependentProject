@@ -130,6 +130,7 @@ namespace Orbis.Flat
         {
             if (properties == null) return;
             ClearWallPose();
+            assets.ReturnEpoch(epochLease);
             assets.ReturnIdentity(civilianLease);
             assets.ReturnIdentity(dutyLease);
             ReleaseCache();

@@ -12,7 +12,8 @@ namespace Orbis.Flat
         {
             public TownCargo Carrying;
             public bool Sleeping => Task == Activity.Sleep;
-            public bool HiddenInside => Sleeping;
+            internal bool SleepingOutdoors;
+            public bool HiddenInside => Sleeping && !SleepingOutdoors;
             public bool Working => Task == Activity.Build || WorkingAtSource || HammeringWall;
             internal int JobCycle, Bed, TreeTile, TreeSlot, PreyId;
             internal Vector2 WorkPoint;
@@ -49,16 +50,49 @@ namespace Orbis.Flat
             if (world == null || site == null) throw new ArgumentNullException(world == null ? nameof(world) : nameof(site));
             if (WorkWorld != world) GameDay = world.Day;
             WorkWorld = world; Site = site; RealmId = realmId; CityId = cityId;
+            PublishTimberReserve();
+            RegisterGatheringGround();
         }
 
-        // The rack stands at the receiving side of the granary parcel, including
-        // while its permanent building is under construction.
+        void RegisterGatheringGround()
+        {
+            if (Village || Site?.City?.World?.Map != WorkWorld || Site == null || Site.Scale <= 0) return;
+            var granary=Site.Offset(WarehouseDoor(0));
+            var door=Site.Offset(CivicDoor(0));
+            for (int i=0;i<Beds.Length;i++)
+            {
+                var p=Site.Offset(FieldDoor(Beds[i]));
+                CityGatheringSites.SetWorkGeometry(Site.City,door.Longitude,door.Latitude,granary.Longitude,granary.Latitude,i,p.Longitude,p.Latitude);
+            }
+        }
+
+        Vector2 CivicDoor(int worker) => PioneerFounded && !HasCompletedTownHall ? Depot(worker) :
+            HallLotIndex >= 0 ? Door(Lots[HallLotIndex], worker) : WarehouseDoor(worker);
+        double FarmCalendarOrigin()
+        {
+            var driver=EmpireCraft.Presentation.EmpireCoreDriver.Instance;
+            return driver && driver.Runner?.World==Site.City.World ?
+                GameDay-driver.Runner.MapMonth(GameDay)*EmpireRunner.DaysPerMonth : WorkWorld.Day-Site.City.World.Month*EmpireRunner.DaysPerMonth;
+        }
+
+        bool SharesUrbanFields => !Village && Site?.City?.World?.Map != null && Site.City.World.Map == WorkWorld;
+        void SyncUrbanFields()
+        {
+            if (!SharesUrbanFields) return;
+            var farm=CityGatheringSites.Farm(Site.City);
+            double origin=FarmCalendarOrigin();
+            for (int i=0;i<Beds.Length;i++) Beds[i].SownDay=farm.Sown[i]+origin;
+        }
+
         // The unloading door and the rack flank the service lane. On a reflected city
         // plan they change sides together so warehouse carts never block that lane.
         float ReceivingSide => LayoutPlan == 2 && !Village ? -1f : 1f;
-        internal Vector2 WarehouseRack => Lots[granaryIndex].Position + new Vector2(ReceivingSide * 1.65f, -3.54f);
-        internal Vector2 WarehouseDoor(int index) =>
-            Lots[granaryIndex].Position + new Vector2(ReceivingSide * (-.52f - .10f * (index % 3)), -3.35f);
+        bool UsingFoundingYard => PioneerFounded && Completed <= granaryIndex;
+        internal bool ShowsPioneerFarmAndStore => !UsingFoundingYard;
+        internal Vector2 GranaryRack => Lots[granaryIndex].Position + new Vector2(ReceivingSide * 1.65f, -3.54f);
+        Vector2 GranaryDoor(int index) => Lots[granaryIndex].Position + new Vector2(ReceivingSide * (-.52f - .10f * (index % 3)), -3.35f);
+        internal Vector2 WarehouseRack => UsingFoundingYard ? Depot(2) + Vector2.left * 1.50f : GranaryRack;
+        internal Vector2 WarehouseDoor(int index) => UsingFoundingYard ? Depot(index) : GranaryDoor(index);
         internal static Vector2 FieldDoor(CropBed bed) => bed.Position + new Vector2(0, -1.30f);
         internal int HomeLot(Resident person)
         {
@@ -79,11 +113,46 @@ namespace Orbis.Flat
             person.PursuitTime = 0;
         }
 
+        internal void InvalidateObstructedRoute(Resident person, bool relocated = false)
+        {
+            // Keep the errand, its clock, and any load. Most residents only need a new
+            // A* route to the same destination when a scaffold crosses their old one.
+            bool keepGoal = person.HasGoal && navigation.CanWorkAt(this, person.RouteGoal, person.RouteGoal);
+            ClearRoute(person);
+            person.HasGoal = keepGoal;
+            if (relocated) person.WorkingAtSource = false;
+            if (!IsProduction(person.Task) || navigation.CanWorkAt(this, person.WorkPoint, person.WorkPoint)) return;
+            // If the old working stance itself was covered, try another side of the same
+            // real source before releasing this assignment. A* runs on the next work tick.
+            if (TryLocateWorkSource(person, out var root) && StartAtSource(person, person.Task, root, person.Remaining, reassignStance: true)) return;
+            ChangeWork(person, person.Carrying.IsEmpty ? Activity.Collect : Activity.Unload);
+        }
+
+        bool TryLocateWorkSource(Resident person, out Vector2 root)
+        {
+            root = default;
+            if (Site == null || WorkWorld == null) return false;
+            if (person.Task == Activity.Hunt)
+            {
+                var prey = Prey(person.PreyId);
+                if (prey == null) return false;
+                root = AnimalPosition(prey);
+            }
+            else if (IsMining(person.Task) && CityGatheringSites.TryFind(Site.City, Ore(person.Task), out var mine))
+                root = Site.LocalMetres(new PlanetLocation(mine.Longitude, mine.Latitude));
+            else if ((person.Task == Activity.Fell || person.Task == Activity.Forage) &&
+                FlatPhysicalTrees.TryGet(WorkWorld, person.TreeTile, person.TreeSlot, out var tree) && !tree.IsStump)
+                root = Site.LocalMetres(new PlanetLocation(tree.Longitude, tree.Latitude));
+            else return false;
+            return true;
+        }
+
         void ReturnHome(Resident person, float dt, bool alreadyAtHome)
         {
             if (person.Sleeping) return;
             if (person.Task != Activity.GoHome) ChangeWork(person, Activity.GoHome);
-            Vector2 door = Door(Lots[HomeLot(person)], person.Index);
+            person.SleepingOutdoors = PioneerFounded && Completed == 0;
+            Vector2 door = person.SleepingOutdoors ? Depot(person.Index) : Door(Lots[HomeLot(person)], person.Index);
             if (!alreadyAtHome && !Travel(person, door, dt)) return;
             person.Position = door;
             person.Walking = false;
@@ -91,7 +160,11 @@ namespace Orbis.Flat
         }
 
         bool IsProduction(Activity task) =>
-            task == Activity.Farm || task == Activity.Forage || task == Activity.Fell || task == Activity.Hunt;
+            task == Activity.Farm || task == Activity.Forage || task == Activity.Fell || task == Activity.Hunt || IsMining(task);
+
+        static bool IsMining(Activity task) => task >= Activity.Quarry && task <= Activity.MineIron;
+        static GatheringKind Ore(Activity task) => task == Activity.Quarry ? GatheringKind.Stone : task == Activity.MineGold ? GatheringKind.Gold : GatheringKind.Iron;
+        static CityWorkKind OutdoorKind(GatheringKind kind) => (CityWorkKind)((int)kind + 4);
 
         bool ReservedBed(Resident worker, int bed)
         {
@@ -100,7 +173,7 @@ namespace Orbis.Flat
             return false;
         }
 
-        bool HasFieldWorkers() => Site?.City?.Alive == true && Site.City.PopulationCount() > 0 &&
+        bool HasFieldWorkers() => ShowsPioneerFarmAndStore && Site?.City?.Alive == true && Site.City.PopulationCount() > 0 &&
             Site.Scale > 0 && Land.KindOf(WorkWorld, Site.Tile).CanBeFarm &&
             (!Village || LivelihoodSystem.Of(Site.Rural) == LivelihoodSystem.Farm);
 
@@ -124,7 +197,8 @@ namespace Orbis.Flat
 
         void AdvanceBackgroundFields(double from, double until)
         {
-            if (navigation != null) return;
+            if (SharesUrbanFields) { SyncUrbanFields(); return; }
+            if (navigation != null || UnderSiegeBlockade) return;
             // At a surveyed bank the longitude is often fractional. Fix local noon
             // to 1/65536 day so the same shift stays exact throughout the saved calendar.
             double noon = Math.Round((.5 - Site.Location.Longitude / (2 * Math.PI)) * 65536) / 65536;
@@ -153,7 +227,8 @@ namespace Orbis.Flat
 
         bool StartFarm(Resident person)
         {
-            if (!HasFieldWorkers()) return false;
+            if (!HasFieldWorkers() || SharesUrbanFields && CityGatheringSites.HasParty(Site.City,CityWorkKind.Grain)) return false;
+            SyncUrbanFields();
             for (int j = 0; j < Beds.Length; j++)
             {
                 int i = (j + person.Index + person.JobCycle) % Beds.Length;
@@ -177,7 +252,7 @@ namespace Orbis.Flat
 
         // Move to the accessible side of the actual source. Test other sides if
         // the nearest side is in a building, a field bed or across a river.
-        bool StartAtSource(Resident person, Activity job, Vector2 root, float duration)
+        bool StartAtSource(Resident person, Activity job, Vector2 root, float duration, bool reassignStance = false)
         {
             if (root.sqrMagnitude > GatheringRadius * GatheringRadius) return false;
             Vector2 near = person.Position - root;
@@ -186,8 +261,11 @@ namespace Orbis.Flat
             bool TrySide(Vector2 direction)
             {
                 var stance = root + direction * .78f;
-                return navigation != null && navigation.CanRequestResidentPath &&
-                    navigation.CanWorkAt(this, stance, root) && StartTrip(person, job, stance, duration);
+                if (navigation == null || !navigation.CanWorkAt(this, stance, root)) return false;
+                if (!reassignStance) return navigation.CanRequestResidentPath && StartTrip(person, job, stance, duration);
+                person.WorkPoint = stance;
+                person.WorkingAtSource = person.HasGoal = false;
+                return true;
             }
             return TrySide(near) || TrySide(side) || TrySide(-side) || TrySide(-near);
         }
@@ -198,6 +276,7 @@ namespace Orbis.Flat
 
         bool StartTree(Resident person, bool fruit)
         {
+            if (!Village && CityGatheringSites.HasParty(Site?.City, fruit ? CityWorkKind.Fruit : CityWorkKind.Wood)) return false;
             nearbyTrees ??= new List<FlatTreeInstance>();
             treeTargets ??= new List<(FlatTreeInstance, Vector2, float)>();
             FlatPhysicalTrees.CollectNear(WorkWorld, Site.Location.Longitude, Site.Location.Latitude,
@@ -237,6 +316,7 @@ namespace Orbis.Flat
 
         bool StartHunt(Resident person)
         {
+            if (!Village && CityGatheringSites.HasParty(Site?.City, CityWorkKind.Hunt)) return false;
             gameTargets ??= new List<(WildlifeActor, Vector2, float)>();
             gameTargets.Clear();
             foreach (var animal in WorkWorld.Wildlife)
@@ -259,6 +339,18 @@ namespace Orbis.Flat
             return false;
         }
 
+        bool StartMining(Resident person, Activity activity)
+        {
+            if (Village || Site?.City?.World?.Map != WorkWorld || Site?.City == null) return false;
+            var kind = Ore(activity);
+            if (CityGatheringSites.HasParty(Site.City,OutdoorKind(kind)) || !CityGatheringSites.TryFind(Site.City,kind,out var site) || !site.NearSeat) return false;
+            int miners=0;
+            foreach (var peer in People) if (peer!=person && peer.Task==activity) miners++;
+            if (miners>=6 || !CityGatheringSites.CanMine(Site.City,kind,site)) return false;
+            var root=Site.LocalMetres(new PlanetLocation(site.Longitude,site.Latitude));
+            return StartAtSource(person,activity,root,activity==Activity.Quarry?2.2f:2.8f);
+        }
+
         internal bool UnderSiegeBlockade =>
             (WallContactActive && !WallDrillActive) ||
             CapturedWallRingsMask != 0 ||
@@ -269,16 +361,19 @@ namespace Orbis.Flat
             if (!person.Carrying.IsEmpty) { ChangeWork(person, Activity.Unload); return; }
             if (navigation == null || !navigation.CanRequestResidentPath) return;
             int cycle = person.JobCycle++;
+            bool build = Current != null && IssueBuildingTimber();
             // During active enemy siege/attack, keep ALL civilians inside the walls — NO outside farming/logging/hunting!
             if (UnderSiegeBlockade)
             {
+                if (build) person.Destination = Completed;
                 person.VisitOffset = 0;
-                ChangeWork(person, Current != null && person.Index % 3 == 0 ? Activity.Deliver : Activity.Visit);
+                ChangeWork(person, build && person.Index % 3 == 0 ? Activity.Deliver : Activity.Visit);
                 return;
             }
+            if (PioneerFounded && Site != null && Current != null && !build && StartTree(person, false)) return;
             // Stagger daytime breaks across the working crew. The resident on an active building
             // shift continues deliveries while other representatives are available for a walk.
-            if ((person.Index+cycle)%5 == 2 && (Current == null || person.Index%3 != 0 || People.Length < 3))
+            if (Completed > 0 && (person.Index+cycle)%5 == 2 && (!build || person.Index%3 != 0 || People.Length < 3))
             {
                 person.VisitOffset = 0;
                 ChangeWork(person,Activity.Visit);
@@ -286,24 +381,29 @@ namespace Orbis.Flat
             }
             // Keep an active building crew. Other residents alternate real food and
             // material jobs, returning to construction whenever no source is reachable.
-            if (Site != null && (Current == null || person.Index % 3 != 0))
+            if (Site != null && (!build || person.Index % 3 != 0))
             {
-                int first = (person.Index + cycle) % 4;
-                for (int i = 0; i < 4; i++)
+                int choices=Village ? 4 : 7;
+                int first = (person.Index + cycle) % choices;
+                for (int i = 0; i < choices; i++)
                 {
                     if (!navigation.CanRequestResidentPath) return;
-                    switch ((first + i) % 4)
+                    switch ((first + i) % choices)
                     {
                         case 0: if (StartFarm(person)) return; break;
                         case 1: if (StartTree(person, true)) return; break;
                         case 2: if (StartTree(person, false)) return; break;
                         case 3: if (StartHunt(person)) return; break;
+                        case 4: if (StartMining(person, Activity.Quarry)) return; break;
+                        case 5: if (StartMining(person, Activity.MineGold)) return; break;
+                        case 6: if (StartMining(person, Activity.MineIron)) return; break;
                     }
                 }
             }
-            if (Current != null) person.Destination = Completed;
+            if (build) person.Destination = Completed;
             person.VisitOffset = 0;
-            ChangeWork(person, Current == null ? Activity.Visit : Activity.Deliver);
+            if (!build && Completed == 0) { person.Remaining = 1f; return; }
+            ChangeWork(person, build ? Activity.Deliver : Activity.Visit);
         }
 
         void Stroll(Resident person, float dt)
@@ -355,6 +455,7 @@ namespace Orbis.Flat
             var cargo = new TownCargo();
             if (person.Task == Activity.Farm)
             {
+                SyncUrbanFields();
                 var bed = Beds[person.Bed];
                 if (HasFieldWorkers())
                 {
@@ -364,6 +465,17 @@ namespace Orbis.Flat
                         cargo.Grain = GrainPerBed(person.Bed, DisasterSystem.HarvestFactor(Site.City));
                         bed.SownDay = double.NaN;
                     }
+                    if (SharesUrbanFields) CityGatheringSites.Farm(Site.City).Sown[person.Bed]=bed.SownDay-FarmCalendarOrigin();
+                }
+            }
+            else if (IsMining(person.Task))
+            {
+                var kind=Ore(person.Task);
+                if (CityGatheringSites.TryFind(Site.City,kind,out var mine))
+                {
+                    var root=Site.LocalMetres(new PlanetLocation(mine.Longitude,mine.Latitude));
+                    if ((root-person.Position).sqrMagnitude<=1.55f*1.55f && navigation!=null && navigation.CanWorkAt(this,person.Position,root))
+                        cargo=CityGatheringSites.TakeMinerals(Site.City,kind,mine,kind==GatheringKind.Stone?5:3);
                 }
             }
             else if (person.Task == Activity.Hunt)
@@ -427,7 +539,8 @@ namespace Orbis.Flat
         void Unload(Resident person, float dt)
         {
             if (person.Carrying.IsEmpty) { ChangeWork(person, Activity.Collect); return; }
-            if (!Travel(person, WarehouseDoor(person.Index), dt)) return;
+            var receivingDoor=person.Carrying.Grain>0 ? WarehouseDoor(person.Index) : CivicDoor(person.Index);
+            if (!Travel(person,receivingDoor,dt)) return;
             DeliverCargo(person.Carrying);
             person.Carrying = default;
             person.Loads++;

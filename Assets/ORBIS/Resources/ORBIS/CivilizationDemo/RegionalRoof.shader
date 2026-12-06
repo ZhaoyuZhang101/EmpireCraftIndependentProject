@@ -147,7 +147,7 @@ Shader "ORBIS/CivilizationDemo/RegionalRoof"
                     light.warmth = i.warmth;
                     half3 indirect, direct;
                     FlatModelDiffuseParts(light, dot(normal, i.upElevation.xyz), dot(normal, i.keyDirect.xyz), indirect, direct);
-                    roof.rgb = GammaToLinearSpace(roof.rgb) * (indirect + direct);
+                    roof.rgb = GammaToLinearSpace(GongbiPigment(roof.rgb)) * (indirect + direct);
                 }
                 half shadow = 0;
                 if (i.tileShadeFraction.z > 0 && roof.a < 1)

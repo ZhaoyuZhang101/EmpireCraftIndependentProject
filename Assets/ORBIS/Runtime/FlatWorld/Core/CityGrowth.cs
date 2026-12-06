@@ -13,6 +13,8 @@ namespace Orbis.Flat
         public double HalfExtent = 3600;
         // How grandly the first walled town is laid out (1 ordinary city; a capital is planned larger).
         public double FoundingScale = 1;
+        // The colour of bare soil where the town stands (loam, sand, red earth...): its trodden ground is drawn in it.
+        public (byte r, byte g, byte b) Soil = (166, 141, 98);
         public ICityTerrain Terrain;
         // Roads to neighbouring places, from the centre outwards; they become the trunk roads.
         public readonly List<CityPoint[]> Trunks = new List<CityPoint[]>();
@@ -56,16 +58,22 @@ namespace Orbis.Flat
 
     // Street-network growth from a crossroads village to a metropolis (see docs/superpowers/specs/2026-12-02-city-street-growth-design.md).
     // Streets grow first and never move; blocks are the faces they enclose; houses are rebuilt as the era advances.
-    // Era: 1 village, 2 walled town, 3 grown town with outer wall, 4 early modern (walls become ring roads, rail,
-    // planned grid district, bridges), 5 metropolis (expressway ring, superblocks, CBD, suburbs).
+    // Era: 0 tribe (a stockaded ring of huts round an open ground), 1 village, 2 walled town, 3 grown town with
+    // outer wall, 4 early modern (walls become ring roads, rail, planned grid district, bridges), 5 metropolis
+    // (expressway ring, superblocks, CBD, suburbs).
     public sealed class CityGrowth
     {
         public readonly CitySite Site;
         public readonly CityStreetGraph Graph = new CityStreetGraph();
         public readonly CityField Field;
         public readonly List<CityWall> Walls = new List<CityWall>();
-        public int Era, Population;
+        public int Era = -1, Population;
         public List<CityPoint> Palace, Core, Ring;
+        // The tribe's stockade (while it stands, eras 0 and 1) and the radius it was laid out with.
+        public List<CityPoint> Stockade; public double StockadeRadius;
+        // Daughter hamlets of a large tribe: each a smaller stockaded ring of huts near the first.
+        public sealed class Hamlet { public CityPoint Centre; public double Radius; public List<CityPoint> Outline; public CityPoint Gate; }
+        public readonly List<Hamlet> Hamlets = new List<Hamlet>();
         public CityPoint? Station;
         public double RailBearing = double.NaN;
         public CityPoint CbdCentre; public double CbdRadius;
@@ -73,7 +81,7 @@ namespace Orbis.Flat
         readonly CityRng rng;
         CityPoint C => Site.Centre;
 
-        public static readonly double[] PeoplePerHectare = { 0, 120, 300, 220, 160, 110 };
+        public static readonly double[] PeoplePerHectare = { 200, 120, 300, 220, 160, 110 };
         public const double MaxRadius = 3000;
 
         public CityGrowth(CitySite site)
@@ -114,7 +122,7 @@ namespace Orbis.Flat
 
         public static double TargetArea(int era, int population)
         {
-            double a = population / PeoplePerHectare[Math.Max(1, Math.Min(5, era))] * 10000;
+            double a = population / PeoplePerHectare[Math.Max(0, Math.Min(5, era))] * 10000;
             return Math.Min(a, Math.PI * MaxRadius * MaxRadius);
         }
 
@@ -124,7 +132,7 @@ namespace Orbis.Flat
         public void Grow(int era, int population)
         {
             Population = Math.Max(Population, population);
-            era = Math.Max(1, Math.Min(5, era));
+            era = Math.Max(0, Math.Min(5, era));
             Graph.Generation++;
             while (Era < era) { Era++; Transition(Era); RestampUrban(); }
             Expand();
@@ -276,6 +284,13 @@ namespace Orbis.Flat
 
         void Expand()
         {
+            if (Era <= 0)
+            {
+                // a tribe keeps to its stockade; when it outgrows it, a daughter hamlet is founded nearby
+                int wanted = Math.Max(0, Math.Min(8, (Population - 600) / 900));
+                for (int tries = 0; Hamlets.Count < wanted && tries < 40; tries++) FoundHamlet();
+                return;
+            }
             double target = TargetArea(Era, Population);
             double radius = Math.Sqrt(target / Math.PI);
             var rules = RulesFor(Era, radius);
@@ -333,6 +348,7 @@ namespace Orbis.Flat
         {
             switch (era)
             {
+                case 0: FoundTribe(); break;
                 case 2: FoundWalledTown(); break;
                 case 4: Modernise(); break;
                 case 5: Metropolis(); break;
@@ -396,8 +412,68 @@ namespace Orbis.Flat
             }
         }
 
+        // Era 0: a ring ditch and stockade (环壕聚落), an open ground in the middle with the great house, huts in
+        // rings facing it, and trodden paths. Sized for a few hundred people however many are counted at first.
+        void FoundTribe()
+        {
+            double r = Math.Sqrt(TargetArea(0, Math.Max(200, Math.Min(Population, 600))) / Math.PI);
+            r = Math.Max(60, Math.Min(105, r));
+            StockadeRadius = r;
+            Stockade = new List<CityPoint>();
+            for (int b = 0; b < 48; b++)
+            {
+                var dir = CityPoint.FromAngle(2 * Math.PI * b / 48); double rr = r;
+                while (rr > r * .5 && Field.IsBlocked(C + dir * rr)) rr -= 4;
+                Stockade.Add(C + dir * rr);
+            }
+            var wall = new CityWall { Era = 0, Outline = Stockade };
+            wall.Gates.AddRange(Crossings(Stockade, StreetClass.Trunk));
+            Walls.Add(wall);
+            Func<CityPoint, bool> dry = p => !Field.IsBlocked(p) && CityGeometry.Contains(Stockade, p);
+            foreach (double share in new[] { .26, .53, .75 })
+            {
+                var ring = new List<CityPoint>();
+                for (int b = 0; b < 32; b++) ring.Add(C + CityPoint.FromAngle(2 * Math.PI * b / 32, r * share));
+                for (int i = 0; i < ring.Count; i++) InsertClipped(ring[i], ring[(i + 1) % ring.Count], StreetClass.Lane, dry, 4);
+            }
+            Field.FillPolygon(CityField.Urban, Stockade);
+        }
+
+        void FoundHamlet()
+        {
+            // a dry spot a few minutes' walk from the first stockade, clear of the tracks and of other hamlets
+            double a = rng.Range(0, 2 * Math.PI), d = StockadeRadius + rng.Range(120, 150 + 60 * Math.Sqrt(Hamlets.Count + 1)), r = rng.Range(42, 60);
+            var centre = C + CityPoint.FromAngle(a, d);
+            for (int b = 0; b < 16; b++) if (Field.IsBlocked(centre + CityPoint.FromAngle(2 * Math.PI * b / 16, r + 8))) return;
+            if (Field.TrunkDistanceAt(centre) < r + 16) return;
+            foreach (var h in Hamlets) if (CityPoint.Distance(h.Centre, centre) < h.Radius + r + 40) return;
+            var outline = new List<CityPoint>();
+            for (int b = 0; b < 28; b++) outline.Add(centre + CityPoint.FromAngle(2 * Math.PI * b / 28, r));
+            // its gate faces the nearest track, and a path leads there
+            CityPoint nearest = C; double best = double.MaxValue;
+            foreach (var e in Graph.Edges)
+            {
+                if (!e.Alive || e.Class != StreetClass.Trunk) continue;
+                double dist = CityGeometry.SegmentDistance(centre, Graph.PA(e), Graph.PB(e), out double t);
+                if (dist < best) { best = dist; nearest = CityPoint.Lerp(Graph.PA(e), Graph.PB(e), t); }
+            }
+            var toTrack = (nearest - centre).Normalized;
+            var hamlet = new Hamlet { Centre = centre, Radius = r, Outline = outline, Gate = centre + toTrack * r };
+            Hamlets.Add(hamlet);
+            var wall = new CityWall { Era = 0, Outline = outline }; wall.Gates.Add(hamlet.Gate);
+            Walls.Add(wall);
+            InsertClipped(centre + toTrack * (r * .25), nearest, StreetClass.Lane, p => !Field.IsBlocked(p), 6);
+            var ring = new List<CityPoint>();
+            for (int b = 0; b < 20; b++) ring.Add(centre + CityPoint.FromAngle(2 * Math.PI * b / 20, r * .45));
+            for (int i = 0; i < ring.Count; i++) Graph.Insert(ring[i], ring[(i + 1) % ring.Count], StreetClass.Lane, 0);
+            Field.FillPolygon(CityField.Urban, outline);
+        }
+
         void FoundWalledTown()
         {
+            // the town is laid out over the old stockade; the daughter hamlets lose their fences and become ordinary quarters
+            foreach (var old in Walls) if (old.Era == 0) old.Demolished = true;
+            Stockade = null; Hamlets.Clear();
             // a walled town is planned for the city it means to become, not for the village it is
             double area = TargetArea(2, Math.Max((int)(8000 * Site.FoundingScale), (int)(Population * 1.5 + 4000 * Site.FoundingScale))) * .8;
             var wall = new CityWall { Era = 2 };
@@ -512,8 +588,10 @@ namespace Orbis.Flat
         // (外郭), up to three rings in all.
         void MaybeOuterWall()
         {
-            if (Walls.Count == 0 || Walls.Count >= 3 || Core == null) return;
-            var innermost = Walls[Walls.Count - 1].RingStreet;
+            int rings = 0; CityWall last = null;
+            foreach (var w in Walls) if (w.Era >= 2) { rings++; last = w; }
+            if (rings == 0 || rings >= 3 || Core == null) return;
+            var innermost = last.RingStreet;
             double coreArea = Math.Abs(CityGeometry.SignedArea(innermost));
             if (UrbanArea - coreArea < coreArea * 1.2) return;
             var urban = Field.Mask(k => (Field.Flags[k] & (CityField.Urban | CityField.Core)) != 0);

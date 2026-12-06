@@ -28,8 +28,17 @@ namespace Orbis.Flat
                 default: return type.ToString();
             }
         }
+        // Place names are drawn in the viewport over the ordinary terrain textures.
+        internal static MapLayer SurfaceLayer(MapLayer layer) =>
+            layer == MapLayer.NaturalGeography ? MapLayer.Natural : layer;
+
+        internal static bool UsesNaturalScenery(MapLayer layer) =>
+            SurfaceLayer(layer) == MapLayer.Natural || layer == MapLayer.Nations;
+
         public static string Legend(MapLayer layer)
         {
+            if (layer == MapLayer.NaturalGeography)
+                return "远看大洲与大洋，放大查看半岛、平原、近海等地名。点击地表可查看此处所属的自然地理区域。";
             var text=new System.Text.StringBuilder();
             uint[] colors=layer==MapLayer.Vegetation?VegetationColors:layer==MapLayer.Landforms?LandformColors:layer==MapLayer.Materials?MaterialColors:layer==MapLayer.Climate?ClimateColors:BiomeColors;
             if(layer==MapLayer.Temperature)return "冷蓝 → 暖橙　−25…35 °C，显示所选年份的同月温度。";
@@ -177,6 +186,7 @@ namespace Orbis.Flat
         }
         public static Color32 Display(WorldData w,int i,MapLayer layer)
         {
+            layer=SurfaceLayer(layer);
             Color c=Terrain(w,i);c.a=1;
             if(layer>=MapLayer.ExoConvectiveRain)
             {

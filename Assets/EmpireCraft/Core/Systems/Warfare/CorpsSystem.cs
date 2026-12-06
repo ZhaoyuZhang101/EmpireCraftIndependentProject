@@ -443,9 +443,6 @@ public static partial class CorpsSystem
             }
         using (FrameProfiler.Measure("征召·军饷"))
             for (int month = 0; month < span; month++) PayUpkeep(kingdom);
-        // 视财力换装一支(见 CorpsArmSystem)
-        using (FrameProfiler.Measure("征召·换装"))
-            for (int month = 0; month < span; month++) CorpsArmSystem.Monthly(kingdom, kingdom.GetOrCreate().corps);
         AbsorbLegacyLegions(kingdom);
         // 禁军空饷、忠诚、不奉诏
         for (int month = 0; month < span; month++) PalaceArmySystem.Monthly(kingdom);

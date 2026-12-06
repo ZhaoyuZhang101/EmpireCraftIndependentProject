@@ -405,12 +405,66 @@ public static class ForestStandRegression
             " 7x7Roots=" + bestRoots + "/49 sameSpecies=" + bestSame + "/49");
     }
 
+    static void GroundGrass(WorldData world)
+    {
+        var sites = new System.Collections.Generic.List<FlatGrassSite>();
+        var opposite = new System.Collections.Generic.List<FlatGrassSite>();
+        double tileAngle = 2 * Math.PI / world.Width;
+        FlatGrassSites.Collect(world, Math.PI, 0, tileAngle, sites);
+        FlatGrassSites.Collect(world, -Math.PI, 0, tileAngle, opposite);
+        Check(sites.Count > 15 && sites.Count == opposite.Count, "Worker-scale grass grows on both sides of the date line.");
+        var roots = new System.Collections.Generic.HashSet<(double, double)>();
+        foreach (var site in sites) roots.Add((site.Longitude, site.Latitude));
+        foreach (var site in opposite)
+            Check(roots.Contains((site.Longitude, site.Latitude)), "Equivalent camera longitudes retain the same grass roots.");
+        Check(roots.Count == sites.Count, "The wrap seam does not duplicate a grass clump.");
+        int equatorCount = sites.Count;
+        double tuftsPerTileArea = equatorCount / Math.PI;
+        Check(tuftsPerTileArea >= 190 && tuftsPerTileArea <= 860,
+              $"Temperate woodland has visible, spaced understory ({tuftsPerTileArea:F1} tufts per square tile).");
+        FlatGrassSites.Collect(world, -Math.PI, 0, tileAngle, opposite, .25f);
+        Check(opposite.Count > 0 && opposite.Count < equatorCount / 2, "Wider views admit fewer grass roots.");
+        foreach (var site in opposite)
+            Check(site.LodRank <= .25f && roots.Contains((site.Longitude, site.Latitude)),
+                  "Changing grass LOD retains the positions of admitted tufts.");
+        FlatGrassSites.Collect(world, 0, Math.PI * .46, tileAngle, sites);
+        Check(sites.Count > equatorCount * .5 && sites.Count < equatorCount * 1.7,
+              "Equal ground areas near the pole and equator have comparable grass density.");
+
+        int tile = world.Index(20, 28);
+        double lon = ((20.5 / world.Width) - .5) * 2 * Math.PI;
+        double lat = ((28.5 / world.Height) - .5) * Math.PI;
+        void Collect() => FlatGrassSites.Collect(world, lon, lat, tileAngle * .46, sites);
+        var previousCover = world.Facts.Vegetation[tile];
+        world.Facts.Vegetation[tile] = VegetationCover.Marsh;
+        world.Buildings[tile] = Structure.Road;
+        Collect();
+        Check(sites.Count > 10, "A cart track retains grass on its verges.");
+        foreach (var site in sites)
+            Check(Math.Abs(site.Longitude - lon) * Math.Cos(site.Latitude) / tileAngle > FlatPhysicalTrees.CartRoadHalfWidthInTiles,
+                  "The travelled strip stays clear of grass.");
+        FlatPhysicalTrees.SetTownFootprints(world, new[] { new FlatTreeFootprint(lon, lat, tileAngle * .47) });
+        Collect();
+        Check(sites.Count == 0, "The settlement footprint keeps paved land and buildings clear.");
+        FlatPhysicalTrees.SetTownFootprints(world, null);
+        world.Buildings[tile] = Structure.None;
+        world.Water[tile] = WaterKind.Lake;
+        Collect();
+        Check(sites.Count == 0, "Water tiles do not spawn meadow or reed meshes.");
+        world.Water[tile] = WaterKind.Land;
+        world.Facts.Vegetation[tile] = VegetationCover.Ice;
+        Collect();
+        Check(sites.Count == 0, "Ice remains free of grass.");
+        world.Facts.Vegetation[tile] = previousCover;
+    }
+
     public static void Run()
     {
         assertions = 0;
         TropicalDrySeason();
         TropicalHillsides();
         var uniform = TemperateForest(false);
+        GroundGrass(uniform);
         var uniformMetrics = Measure(uniform, "uniform Cfb forest");
         var legacy = TemperateForest(true);
         var legacyMetrics = Measure(legacy, "legacy grassland in wet Cfb");

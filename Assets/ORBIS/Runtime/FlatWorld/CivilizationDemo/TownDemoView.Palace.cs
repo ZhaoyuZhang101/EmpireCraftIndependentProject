@@ -29,12 +29,12 @@ namespace Orbis.Flat
         void RefreshPalace(FlatScrollNavigator nav, bool running, TownBuildingShadows shadows)
         {
             royalLocalActive = false;
-            if (!InDetail || !IsCapitalSeat)
+            if (!InDetail || !IsCapitalSeat || !Town.HasCompletedTownHall)
             {
                 if (palaceCourt || royalActor) ReleasePalace();
                 return;
             }
-            var hall = plots[0];
+            var hall = plots[Town.HallLotIndex];
             if (!palaceCourt)
             {
                 palaceCourt = TownArchitecture.PalaceCourt(hall.Root, Site.ArchitectureFamily);
@@ -59,7 +59,7 @@ namespace Orbis.Flat
             if (running) royalWalk = Mathf.Repeat(royalWalk + Time.deltaTime, 14);
             // Receive visitors outside the gate, crossing the forecourt between audiences.
             float turn = royalWalk < 7 ? Mathf.InverseLerp(3, 6, royalWalk) : 1 - Mathf.InverseLerp(10, 13, royalWalk);
-            royalLocalPos = Town.Lots[0].Position + new Vector2(Mathf.Lerp(2.74f, 3.86f, turn), builtModern ? -3.20f : -4.60f);
+            royalLocalPos = Town.Lots[Town.HallLotIndex].Position + new Vector2(Mathf.Lerp(2.74f, 3.86f, turn), builtModern ? -3.20f : -4.60f);
             royalLocalActive = true;
             var location = Site.Offset(royalLocalPos);
             if (!Place(royalActor.transform, nav, location, Site.Scale)) { royalLocalActive = false; return; }

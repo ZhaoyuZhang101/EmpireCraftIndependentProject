@@ -8,6 +8,8 @@ namespace Orbis.Flat
 {
     internal sealed partial class TownDemoHud
     {
+        const float CityPinHeight = 24f;
+        internal const float CityPinRowSpacing = CityPinHeight + 2f;
         public readonly VisualElement Root;
         readonly VisualElement status, inspector, fill, track, controls;
         readonly Label name, realmName, work, personName, personInfo, personTask, personLoads, selected;
@@ -58,6 +60,11 @@ namespace Orbis.Flat
             var panorama = Action(controls, "城郭全景", owner.OpenCityPanorama);
             panorama.name = "townCityPanorama";
             panorama.tooltip = "按真实尺度看整座城的街巷、街区和房屋，并可回看它各个时期的样子";
+            // the same, pinned under a town's name on the map (towns are flat street maps there)
+            panoramaPin = new Button(owner.OpenCityPanorama) { text = "城郭全景", name = "townCityPanoramaPin", tooltip = panorama.tooltip };
+            panoramaPin.AddToClassList("town-action");
+            panoramaPin.style.position = Position.Absolute; panoramaPin.style.display = DisplayStyle.None;
+            Root.Add(panoramaPin);
             wallStatus = Text(status, "town-secondary");
             urbanStatus = Text(status, "town-secondary");
             urbanStatus.style.whiteSpace = WhiteSpace.Normal;
@@ -157,6 +164,23 @@ namespace Orbis.Flat
             if (el.style.display.value != value || el.style.display.keyword != StyleKeyword.Undefined) el.style.display = value;
         }
 
+        readonly Button panoramaPin;
+
+        public float RegionalCityLabelOffset(Vector2 screen, TownSettlement town)
+        {
+            if (town?.PioneerFounded != true || town.MaterializedLotCount == 0 || Root.panel == null) return 0;
+            // Leave room for the roofs under the city name and its panorama button.
+            return Local(screen).y >= 68 ? -38 : 65;
+        }
+
+        public void PinPanorama(Vector2 screen, bool show, float drop = 0)
+        {
+            if (!show || Root.panel == null) { Visible(panoramaPin, false); return; }
+            var pos = Local(screen);
+            panoramaPin.style.left = pos.x - 40; panoramaPin.style.top = pos.y + 4 + drop;
+            Visible(panoramaPin, true);
+        }
+
         public void BeginPins()
         {
             monarchPinned = false;
@@ -205,7 +229,7 @@ namespace Orbis.Flat
             var pos = Local(screen);
             pos.y += lift;
             float width = scholar ? 160 : Mathf.Clamp(caption.IndexOf('\n') >= 0 ? 104 : caption.Length * 14 + 18, 44, 155);
-            float height = isCity ? 24 : 35;
+            float height = isCity ? CityPinHeight : 35f;
             var rect = new Rect(pos.x - width * .5f, pos.y - (isCity ? height : 0), width, height);
             if (rect.xMin < 2 || rect.xMax > Root.layout.width - 2 || rect.yMin < 1 || rect.yMax > Root.layout.height) return;
             for (int i = 0; i < occupied.Count; i++)
@@ -372,7 +396,8 @@ namespace Orbis.Flat
             RefreshWorldBoxWindow(windowSite, windowTown, windowView, windowStock);
             if (windowSite != null && windowTown != null)
             {
-                restart.text = windowSite.Village ? "从村舍重建" : "从议事厅重建";
+                restart.text = windowSite.Village ? "从村舍重建" :
+                    windowTown.Lots[0].Kind == TownBuildingKind.Cottage ? "从首间民居重建" : "从议事厅重建";
                 int population = windowSite.Population;
                 bool isCapital = windowView != null ? windowView.IsCapitalSeat : (!windowSite.Village && windowSite.City != null && windowSite.City.IsCapital());
                 if (contextSite != windowSite || contextPopulation != population || contextCapital != isCapital)
@@ -384,7 +409,6 @@ namespace Orbis.Flat
                 }
                 name.text = windowSite.Name;
                 var lot = windowTown.Current;
-                int builders = windowTown.BuildersAtSite;
                 int midBuilt = !windowTown.Village && windowTown.UrbanExpansionTier >= 1 ? windowTown.CountCompletedExpansionLots(1) : 0;
                 int outerBuilt = !windowTown.Village && windowTown.UrbanExpansionTier >= 2 ? windowTown.CountCompletedExpansionLots(2) : 0;
                 int reclaimedBuilt = windowTown.CountCompletedReclaimedLots();
@@ -397,9 +421,10 @@ namespace Orbis.Flat
                         : $"{totalBuilt} 座建筑已落成（内城 {windowTown.Completed} · 中城 {midBuilt} · 外城 {outerBuilt}{reclaimedTag}）";
                 work.text = lot == null ? builtSummary :
                     windowTown.DistrictLabelAt(lot.Position) + " · 营建" + lot.Name + "  " + Mathf.FloorToInt(lot.Progress * 100) + "% · " +
-                    (builders > 0 ? builders + " 人施工" : windowTown.IsNight ? "夜间停工" : "等待工人到场") +
+                    ConstructionStatus(windowTown, windowStock) +
                     " · 已建 " + windowTown.Completed + "/" + windowTown.Lots.Length;
-                if (windowTown.IsNight)
+                bool showNightResidents = windowTown.IsNight && (!windowTown.PioneerFounded || windowTown.People.Length > 0);
+                if (showNightResidents)
                 {
                     int sleeping = 0, sentries = 0;
                     foreach (var resident in windowTown.People)
@@ -420,7 +445,7 @@ namespace Orbis.Flat
                     else
                         work.text = $"{windowTown.NightLifeLabel} · 亮灯 {lamps} 盏　巡夜士兵 {patrols} 人";
                 }
-                Visible(track, lot != null && !windowTown.IsNight);
+                Visible(track, lot != null && !showNightResidents);
                 if (lot != null) fill.style.width = Length.Percent(lot.Progress * 100);
                 pause.text = paused ? "继续劳作" : "暂停劳作";
                 rate.text = speed + "×";
@@ -480,11 +505,27 @@ namespace Orbis.Flat
             selected.style.left = local.x; selected.style.top = local.y - 2;
         }
 
+        static string ConstructionStatus(TownSettlement town, HarvestStockpile stock)
+        {
+            if (town.PioneerFounded && !town.PioneerLotFunded)
+            {
+                int carried = town.Completed == 0 ? town.Site?.City?.PioneerSiteTimber ?? 0 : 0;
+                if (carried >= town.CurrentTimberCost) return "首屋木料已到场";
+                long available = carried + (long)(stock?.Wood ?? 0);
+                if (available < town.CurrentTimberCost) return $"等待本地木料 {available}/{town.CurrentTimberCost}";
+            }
+            if (town.IsNight) return "夜间停工";
+            if (town.PioneerFounded && town.People.Length == 0) return "工人白天轮班营建";
+            int builders = town.BuildersAtSite;
+            return builders > 0 ? builders + " 人施工" : "等待工人到场";
+        }
+
         void Fortifications(TownSettlement town, TownDemoView view)
         {
             string wall = town.Village || town.CampFortifications(town.Site?.ArchitectureFamily) ? "寨墙" : "城墙";
             int tier = town.CompletedFortificationTier, targetTier = town.FortificationTargetTier;
             bool canBuild = !town.InnerWallDemolished && (!town.FortificationsStarted || tier == targetTier && tier < 3);
+            if (town.PioneerFounded && !town.HasCompletedTownHall) canBuild = false;
             buildWall.text = town.FortificationsStarted ? "升至" + (tier + 1) + "级" : "修筑" + wall;
             Visible(buildWall, canBuild);
             Visible(wallStatus, town.FortificationsStarted);
@@ -511,7 +552,8 @@ namespace Orbis.Flat
                 int areaInt = Mathf.RoundToInt(town.InternalAreaSqM);
                 int crowdTotal = (view?.PedestrianCount ?? 0) + town.People.Length;
                 string terrainTag = town.TerrainArchetype != TownTerrainArchetype.Plains ? $" · {town.TerrainArchetypeLabel}" : "";
-                string summary = $"城区 {areaInt:N0} ㎡ · {town.UrbanEraLabel}{terrainTag} · 城内小人 {crowdTotal} 人";
+                string summary = $"城区 {areaInt:N0} ㎡ · {town.UrbanEraLabel}{terrainTag}";
+                if (!town.PioneerFounded || town.People.Length > 0) summary += $" · 城内小人 {crowdTotal} 人";
                 if (town.UrbanExpansionTier == 1 && town.ExpansionRings.Length >= 1)
                 {
                     int rawTotal = town.CountDryExpansionLots(1);

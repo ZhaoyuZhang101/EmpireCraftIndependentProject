@@ -150,7 +150,7 @@ namespace Orbis.Flat
             var occupied = new List<Rect>();
             foreach (var lot in Lots) occupied.Add(TownAstarNavigation.Footprint(lot));
             foreach (var bed in Beds) occupied.Add(new Rect(bed.Position-new Vector2(.64f,1.13f),new Vector2(1.28f,2.26f)));
-            occupied.Add(new Rect(WarehouseRack-new Vector2(.90f,.72f),new Vector2(1.80f,1.44f)));
+            occupied.Add(new Rect(GranaryRack-new Vector2(.90f,.72f),new Vector2(1.80f,1.44f)));
             var candidates = new List<(float score,TownAcademyParcel parcel)>();
             var extent = EmpireCraft.Core.SettlementGround.PlotHalfExtents(false);
             bool Cuts(Rect rect, Vector2 a, Vector2 b) =>
@@ -184,7 +184,7 @@ namespace Orbis.Flat
                             if (!clear) break;
                         }
                         if (!clear) continue;
-                        float score=(parcel.Center-Lots[0].Position).magnitude + depth*1.8f +
+                        float score=(parcel.Center-Lots[HallLotIndex].Position).magnitude + depth*1.8f +
                             (street.Use==TownDistrict.Civic ? -3 : street.Use==TownDistrict.Trade ? 2 : 0);
                         candidates.Add((score,parcel));
                     }

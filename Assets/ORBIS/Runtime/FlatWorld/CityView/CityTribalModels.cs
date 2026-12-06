@@ -1,0 +1,157 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    // The tribe's own things, which the town art has only for the camp cultures (their tents are the game's
+    // models): huts by culture, the great house, kiln, stock pen, store on stilts, hearth, pole, stockade and gate.
+    internal static partial class CityModernModels
+    {
+        static readonly Color32 Thatch = C(0xc2a55a), ThatchDark = C(0xa88f4e), Mud = C(0xb99d78), Wattle = C(0x9a7f58), Timber = C(0x6b4d33),
+            Clay = C(0xb5673f), Rock = C(0x8f8a80), Ember = C(0xe2702a), Soot = C(0x3a312b), Hide = C(0xcdbb9a), Ochre = C(0xb8452f);
+
+        static readonly Dictionary<int, Mesh> tribal = new Dictionary<int, Mesh>();
+
+        static Mesh Tribal(int key, string name, System.Action<Builder> make)
+        {
+            if (tribal.TryGetValue(key, out var mesh) && mesh) return mesh;
+            var b = new Builder(); make(b);
+            return tribal[key] = b.Build(name);
+        }
+
+        // A dwelling of the first settlers. East: a pit house, low mud wall under a steep thatch cone with a
+        // hooded door. West: a wattle roundhouse. South: a mud-brick box with a flat roof. Earth: a grass
+        // beehive down to the ground.
+        public static Mesh Hut(string family, int variant)
+        {
+            var style = StyleOf(family); variant = Mathf.Abs(variant) % 3;
+            return Tribal(100 + (int)style * 10 + variant, $"City hut {style} {variant}", b =>
+            {
+                float k = 1f + variant * .08f; Color32 thatch = variant == 1 ? ThatchDark : Thatch;
+                switch (style)
+                {
+                    case ModernStyle.East:
+                        b.Prism(0, 0, 0, 3.1f * k, .8f, 10, Mud, Mud);
+                        b.Cone(0, .7f, 0, 3.7f * k, 4.1f * k, 10, thatch);
+                        b.Box(0, 0, -3.2f * k, 1.5f, 1.5f, 1.6f, Mud, thatch);
+                        b.Panel(0, 0, -4.0f * k, .8f, 1.2f, true, Soot);
+                        break;
+                    case ModernStyle.South:
+                        b.Box(0, 0, 0, 5.6f * k, 2.5f, 4.8f * k, Mud, Dim(Mud, 1.06f));
+                        b.Box(0, 2.5f, 0, 5.9f * k, .35f, 5.1f * k, Dim(Mud, .9f), Dim(Mud, 1.06f));
+                        b.Panel(0, 0, -2.4f * k, .9f, 1.7f, true, Soot);
+                        b.Box(2.2f * k, 0, -2.9f * k, .25f, 2.9f, .25f, Timber, Timber);   // ladder to the roof
+                        break;
+                    case ModernStyle.Earth:
+                        b.Cone(0, 0, 0, 3.3f * k, 4.2f * k, 9, thatch);
+                        b.Prism(0, 0, 0, 3.3f * k, .5f, 9, Dim(thatch, .85f), thatch);
+                        b.Panel(0, 0, -3.25f * k, .9f, 1.4f, true, Soot);
+                        break;
+                    default:
+                        b.Prism(0, 0, 0, 3.0f * k, 1.6f, 10, Wattle, Wattle);
+                        b.Cone(0, 1.5f, 0, 3.8f * k, 3.4f * k, 10, thatch);
+                        b.Panel(0, 0, -3.0f * k, .9f, 1.5f, true, Soot);
+                        break;
+                }
+            });
+        }
+
+        // The great house: a long thatched hall with carved posts at the gables, door in the long side (-Z).
+        public static Mesh Longhouse() => Tribal(1, "City great house", b =>
+        {
+            b.Box(0, 0, 0, 16f, 1.9f, 8f, Wattle, Wattle);
+            b.Gable(0, 1.9f, 0, 16f, 8f, 5.2f, true, Thatch, Wattle, 1.1f);
+            b.Panel(0, 0, -4f, 2f, 1.8f, true, Soot);
+            foreach (int sx in new[] { -1, 1 })
+            {
+                b.Box(sx * 8.4f, 0, 0, .6f, 8.2f, .6f, Timber, Ochre);
+                b.Box(sx * 8.4f, 7.6f, 0, .35f, .5f, 2.4f, Ochre, Ochre);                 // crossed finial
+            }
+            b.Box(0, 7.0f, 0, 17.6f, .3f, .3f, Timber, Timber);                             // ridge pole
+        });
+
+        // A pottery kiln: a clay dome with a fire mouth, wood stacked beside it.
+        public static Mesh Kiln() => Tribal(2, "City kiln", b =>
+        {
+            b.Prism(0, 0, 0, 1.7f, 1.1f, 8, Clay, Clay);
+            b.Cone(0, 1.0f, 0, 1.75f, 1.5f, 8, Dim(Clay, .92f));
+            b.Panel(0, 0, -1.6f, .8f, .8f, true, Soot);
+            b.Box(0, 2.3f, 0, .5f, .25f, .5f, Soot, Soot);
+            b.Box(2.3f, 0, .4f, 1.3f, .9f, 2f, Timber, Dim(Timber, 1.2f));
+            b.Box(-2.1f, 0, -.6f, .9f, .5f, .9f, Clay, Dim(Clay, 1.1f));                    // fired pots
+        });
+
+        // A stock pen of posts and rails with a lean-to and a few beasts.
+        public static Mesh Pen() => Tribal(3, "City stock pen", b =>
+        {
+            const float w = 17f, d = 13f;
+            foreach (float y in new[] { .55f, 1.05f })
+            {
+                b.Box(0, y, -d / 2, w, .12f, .12f, Timber, Timber); b.Box(0, y, d / 2, w, .12f, .12f, Timber, Timber);
+                b.Box(-w / 2, y, 0, .12f, .12f, d, Timber, Timber); b.Box(w / 2, y, 0, .12f, .12f, d, Timber, Timber);
+            }
+            for (float x = -w / 2; x <= w / 2 + .1f; x += 2.8f) { b.Box(x, 0, -d / 2, .22f, 1.35f, .22f, Timber, Timber); b.Box(x, 0, d / 2, .22f, 1.35f, .22f, Timber, Timber); }
+            for (float z = -d / 2 + 2.6f; z < d / 2; z += 2.6f) { b.Box(-w / 2, 0, z, .22f, 1.35f, .22f, Timber, Timber); b.Box(w / 2, 0, z, .22f, 1.35f, .22f, Timber, Timber); }
+            b.Box(w / 2 - 2.6f, 0, d / 2 - 2.2f, 4.4f, 1.9f, 3.6f, Wattle, Thatch);
+            b.Box(w / 2 - 2.6f, 1.9f, d / 2 - 2.2f, 5f, .3f, 4.2f, ThatchDark, Thatch);
+            foreach (var (x, z, col) in new[] { (-4f, -2f, C(0x5b4636)), (-1f, 2.5f, C(0xd8cfc0)), (2.5f, -3f, C(0x7a5c40)), (-5.5f, 3f, C(0xd8cfc0)), (.5f, -1f, C(0x5b4636)) })
+            { b.Box(x, .45f, z, 1.5f, .8f, .7f, col, col); b.Box(x + .9f, .9f, z, .5f, .5f, .5f, col, col); }
+        });
+
+        // A store raised on stilts against damp and vermin.
+        public static Mesh Store() => Tribal(4, "City store on stilts", b =>
+        {
+            foreach (int sx in new[] { -1, 1 }) foreach (int sz in new[] { -1, 1 }) b.Box(sx * 1.1f, 0, sz * 1.1f, .25f, 1.6f, .25f, Timber, Timber);
+            b.Box(0, 1.6f, 0, 3.2f, .2f, 3.2f, Timber, Timber);
+            b.Prism(0, 1.8f, 0, 1.6f, 1.7f, 8, Wattle, Wattle);
+            b.Cone(0, 3.4f, 0, 2.1f, 2.2f, 8, Thatch);
+            b.Box(0, 0, -1.9f, .2f, 1.8f, .2f, Timber, Timber);                             // notched log ladder
+        });
+
+        // The fire on the open ground: a ring of stones, logs and embers.
+        public static Mesh Hearth() => Tribal(5, "City hearth", b =>
+        {
+            for (int i = 0; i < 8; i++) { float a = i * Mathf.PI / 4; b.Box(Mathf.Cos(a) * 1.5f, 0, Mathf.Sin(a) * 1.5f, .7f, .45f, .7f, Rock, Dim(Rock, 1.1f)); }
+            b.Box(0, 0, 0, 1.9f, .3f, .35f, Soot, Timber); b.Box(0, .2f, 0, .35f, .3f, 1.9f, Soot, Timber);
+            b.Cone(0, .3f, 0, .6f, 1.1f, 5, Ember);
+            foreach (int s in new[] { -1, 1 }) b.Box(s * 3.1f, 0, 1.2f, 2.2f, .4f, .5f, Timber, Dim(Timber, 1.15f));   // log seats
+        });
+
+        // The tribe's pole: carved and banded, with a crosspiece.
+        public static Mesh Totem() => Tribal(6, "City pole", b =>
+        {
+            b.Prism(0, 0, 0, .42f, 6.4f, 6, Timber, Ochre);
+            foreach (float y in new[] { 1.4f, 3.0f, 4.6f }) b.Prism(0, y, 0, .5f, .45f, 6, Ochre, Ochre);
+            b.Box(0, 5.3f, 0, 2.6f, .35f, .3f, Timber, Hide);
+            b.Cone(0, 6.4f, 0, .5f, .9f, 6, Hide);
+            b.Prism(0, 0, 0, .9f, .3f, 6, Rock, Rock);
+        });
+
+        public const float StockadePiece = 6f;
+
+        // Six metres of stockade: sharpened stakes of uneven height, running along X.
+        public static Mesh Stockade() => Tribal(7, "City stockade", b =>
+        {
+            for (int i = 0; i < 12; i++)
+            {
+                float x = -StockadePiece / 2 + (i + .5f) * StockadePiece / 12, h = 3.0f + (i * 7 % 5) * .12f;
+                Color32 col = Dim(Timber, .92f + (i * 5 % 4) * .05f);
+                b.Box(x, 0, 0, .46f, h, .46f, col, col);
+                b.Cone(x, h, 0, .3f, .55f, 4, Dim(col, 1.15f));
+            }
+            b.Box(0, 1.9f, .32f, StockadePiece, .2f, .18f, Timber, Timber);                  // binding rail on the inside
+        });
+
+        // The gate: two tall posts, a lintel with the tribe's sign, the leaves standing open.
+        public static Mesh StockadeGate() => Tribal(8, "City stockade gate", b =>
+        {
+            foreach (int sx in new[] { -1, 1 })
+            {
+                b.Box(sx * 3.2f, 0, 0, .8f, 5.4f, .8f, Timber, Ochre);
+                b.Box(sx * 3.9f, 0, 1.8f, .2f, 2.8f, 3.2f, Dim(Timber, 1.1f), Timber);       // open leaf
+            }
+            b.Box(0, 4.6f, 0, 7.8f, .5f, .6f, Timber, Timber);
+            b.Box(0, 5.1f, 0, 1.6f, 1.0f, .3f, Ochre, Hide);
+        });
+    }
+}

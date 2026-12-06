@@ -75,7 +75,7 @@ Shader "ORBIS/CivilizationDemo/TownArchitecture"
                 half3 n = UnityObjectToWorldNormal(v.normal);
                 o.world = mul(unity_ObjectToWorld, v.vertex).xyz;
                 o.normal = n;
-                o.albedo = GammaToLinearSpace(v.color.rgb);
+                o.albedo = GammaToLinearSpace(GongbiPigment(v.color.rgb));
                 FlatModelDiffuseParts(light, dot(n,worldUp), dot(n,worldKey), o.indirect, o.direct);
                 o.reveal = UNITY_ACCESS_INSTANCED_PROP(Town, _BuildProgress) - v.buildHeight.x;
                 o.modelFraction = UNITY_ACCESS_INSTANCED_PROP(Town, _RegionalModelFraction);

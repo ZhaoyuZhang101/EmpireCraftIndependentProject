@@ -11,6 +11,7 @@ namespace Orbis.Flat
         public int Wood;
         public int Meat;
         public int Pelts;
+        public int Fish, Stone, Gold, Iron;
         public int LastMonthWood;
         public int LastMonthMeat;
         public long TotalWoodHarvested;
@@ -25,7 +26,12 @@ namespace Orbis.Flat
         public readonly HarvestStockpile Camp = new HarvestStockpile();
         public readonly Dictionary<int, HarvestStockpile> Realms = new Dictionary<int, HarvestStockpile>();
         public readonly Dictionary<int, HarvestStockpile> Cities = new Dictionary<int, HarvestStockpile>();
+        public readonly Dictionary<int, GatheringShift> GatheringShifts = new Dictionary<int, GatheringShift>();
+        public readonly Dictionary<int, FishingFleet> FishingFleets = new Dictionary<int, FishingFleet>();
+        public readonly Dictionary<int, GatheringTrip> GatheringTrips = new Dictionary<int, GatheringTrip>();
+        public readonly Dictionary<int, GatheringFarm> GatheringFarms = new Dictionary<int, GatheringFarm>();
         public int LastSettledCoreMonth = -1;
+        public double LastGatherDay = -1;
         public int NextSpawnedActorId = 10000;
 
         public FlatHarvestState(WorldData world)
@@ -137,9 +143,22 @@ namespace Orbis.Flat
         public static void StoreCargo(WorldData world, int realmId, int cityId, TownCargo cargo)
         {
             if (world == null || cargo.IsEmpty) return;
-            if (cargo.Wood < 0 || cargo.Meat < 0 || cargo.Pelts < 0 || cargo.Grain < 0 || cargo.Fruit < 0)
+            if (cargo.Wood < 0 || cargo.Meat < 0 || cargo.Pelts < 0 || cargo.Grain < 0 || cargo.Fruit < 0 ||
+                cargo.Fish < 0 || cargo.Stone < 0 || cargo.Gold < 0 || cargo.Iron < 0)
                 throw new ArgumentOutOfRangeException(nameof(cargo));
             var state = Of(world);
+            var realm = realmId >= 0 ? state.RealmStock(realmId) : state.Camp;
+            var city = cityId >= 0 ? state.CityStock(cityId) : state.Camp;
+            int Fit(int amount, int camp, int country, int town) => Math.Min(amount, int.MaxValue - Math.Max(camp, Math.Max(country, town)));
+            cargo.Wood = Fit(cargo.Wood, state.Camp.Wood, realm.Wood, city.Wood);
+            cargo.Grain = Fit(cargo.Grain, state.Camp.Grain, realm.Grain, city.Grain);
+            cargo.Fruit = Fit(cargo.Fruit, state.Camp.Fruit, realm.Fruit, city.Fruit);
+            cargo.Meat = Fit(cargo.Meat, state.Camp.Meat, realm.Meat, city.Meat);
+            cargo.Pelts = Fit(cargo.Pelts, state.Camp.Pelts, realm.Pelts, city.Pelts);
+            cargo.Fish = Fit(cargo.Fish, state.Camp.Fish, realm.Fish, city.Fish);
+            cargo.Stone = Fit(cargo.Stone, state.Camp.Stone, realm.Stone, city.Stone);
+            cargo.Gold = Fit(cargo.Gold, state.Camp.Gold, realm.Gold, city.Gold);
+            cargo.Iron = Fit(cargo.Iron, state.Camp.Iron, realm.Iron, city.Iron);
             Add(state.Camp);
             if (realmId >= 0) Add(state.RealmStock(realmId));
             if (cityId >= 0) Add(state.CityStock(cityId));
@@ -150,6 +169,10 @@ namespace Orbis.Flat
                 RecordMeat(stock, cargo.Meat, cargo.Pelts);
                 stock.Grain += cargo.Grain;
                 stock.Fruit += cargo.Fruit;
+                stock.Fish += cargo.Fish;
+                stock.Stone += cargo.Stone;
+                stock.Gold += cargo.Gold;
+                stock.Iron += cargo.Iron;
             }
         }
 

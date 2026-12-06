@@ -40,7 +40,7 @@ namespace Orbis.Flat
             }
         }
 
-        internal enum Activity { Collect, Deliver, Build, Return, Visit, Rest, GoHome, Sleep, Farm, Forage, Fell, Hunt, Unload, Guard, Muster }
+        internal enum Activity { Collect, Deliver, Build, Return, Visit, Rest, GoHome, Sleep, Farm, Forage, Fell, Hunt, Unload, Guard, Muster, Quarry, MineGold, MineIron }
 
         internal sealed partial class Resident
         {
@@ -77,22 +77,30 @@ namespace Orbis.Flat
         TownAstarNavigation navigation;
         int nextResident;
         bool establishedLayout;
-        int InitialCompleted => establishedLayout ? (Village ? 3 : 4) : 1;
+        bool pioneerLayout;
+        internal bool PioneerFounded { get; private set; }
+        internal bool PioneerLotFunded { get; private set; }
+        internal int HallLotIndex { get; private set; }
+        internal bool HasCompletedTownHall => HallLotIndex >= 0 && HallLotIndex < Completed;
+        internal int MaterializedLotCount => Completed + (Current != null &&
+            (!PioneerFounded || PioneerLotFunded || Current.Done > 0f) ? 1 : 0);
+        int InitialCompleted => pioneerLayout ? 0 : establishedLayout ? (Village ? 3 : 4) : 1;
         public int Completed { get; private set; }
         public Lot Current => Completed < Lots.Length ? Lots[Completed] : null;
 
-        public TownSettlement(string name, Vector2 origin, bool established, bool village = false, int settlementKey = 0)
+        public TownSettlement(string name, Vector2 origin, bool established, bool village = false, int settlementKey = 0, bool pioneerFounded = false)
         {
             Name = name; Origin = origin; Village = village;
+            PioneerFounded = pioneerLayout = pioneerFounded && !village;
             SettlementSeed = settlementKey;
-            RestoreLayout(established, ChoosePlan(settlementKey));
+            RestoreLayout(established && !pioneerLayout, ChoosePlan(settlementKey));
             Restart();
         }
 
         // Version 1/2 stored progress and people by lot index, with all positions in this chart.
-        void SetLayout(bool established)
+        Lot[] RectangularLots(bool established)
         {
-            Lots = Village ? new[] {
+            return Village ? new[] {
                 new Lot(TownBuildingKind.Cottage, "村舍", 0, 4.2f, 1),
                 new Lot(TownBuildingKind.Cottage, "农家院", -5.5f, -3.7f, 12),
                 new Lot(TownBuildingKind.Granary, "村仓", 5.8f, 3.8f, 15),
@@ -111,13 +119,28 @@ namespace Orbis.Flat
 
         public void Restart() => ResetBuildings(InitialCompleted);
 
-        public void RestartFromHall() => ResetBuildings(1);
+        public void RestartFromHall()
+        {
+            if (pioneerLayout) PioneerSettlementSystem.DiscardFoundingTimberReceipt(Site?.City);
+            ResetBuildings(pioneerLayout ? 0 : 1);
+        }
 
         void ResetBuildings(int completed)
         {
             EndWallContact();
             Completed = completed;
+            PioneerLotFunded = false;
+            PublishTimberReserve();
+            if (PioneerFounded)
+            {
+                pioneerFarmWork = null;
+                Array.Clear(modernBlockBuilt, 0, modernBlockBuilt.Length);
+                ModernCompletedBlocks = 0;
+                ActiveModernSites.Clear();
+                bankedModernWorkSeconds = 0;
+            }
             for (int i = 0; i < Lots.Length; i++) Lots[i].Done = i < Completed ? Lots[i].Work : 0;
+            navigation?.UpdatePioneerParcels(this);
             ResetFortifications();
             ResetExpansion();
             pendingWorkSeconds = 0;
@@ -138,7 +161,7 @@ namespace Orbis.Flat
             }
         }
 
-        internal Vector2 Depot(int i) => LayoutPlan == 0 ?
+        internal Vector2 Depot(int i) => PioneerFounded ? Door(Lots[HallLotIndex], i) : LayoutPlan == 0 ?
             new Vector2(-2.15f + .85f * (i % 6), .98f - (i % 2) * .32f - i / 6 * .48f) : Door(Lots[0], i);
         internal static Vector2 Door(Lot lot, int i)
         {
@@ -218,7 +241,7 @@ namespace Orbis.Flat
                 People = active;
             }
             // A gate may have closed or a wall risen while this representative was absent.
-            if (count > previousCount) navigation.ClearOccupiedWallSites(this, 0, previousCount);
+            if (count > previousCount) navigation.ClearOccupiedSites(this, 0, previousCount);
             for (int i = previousCount; i < count; i++) RestoreWallFooting(People[i]);
             foreach (var p in People)
                 if ((p.Task == Activity.Deliver || p.Task == Activity.Build) && (Current == null || p.Destination != Completed))
@@ -227,6 +250,7 @@ namespace Orbis.Flat
 
         internal void RefreshCensus()
         {
+            navigation?.UpdatePioneerParcels(this);
             if (navigation != null && People.Length != CrewSize(Village, Site?.Population ?? 6)) ActivateResidents();
             if (navigation != null) RefreshMilitaryAssignments();
         }
@@ -234,6 +258,8 @@ namespace Orbis.Flat
         internal void BindNavigation(TownAstarNavigation service)
         {
             navigation = service;
+            if (!Village && Site?.City?.World != null)
+                EmpireCraft.Core.CityGatheringSites.SetLocalCrew(Site.City,service != null && Site.City.Population >= 1);
             contactPoll = 0;
             if (service != null) { ReadWallDamage(); ActivateResidents(); RefreshMilitaryAssignments(true); }
             foreach (Resident person in People)
@@ -443,17 +469,21 @@ namespace Orbis.Flat
             if (!IsNight && person.AttendingWall) return person.HammeringWall ? "正在修筑城防" : "正前往城墙工地";
             switch (person.Task)
             {
-                case Activity.Sleep: return "在" + Lots[HomeLot(person)].Name + "内歇息";
-                case Activity.GoHome: return "天色渐暗，正步行回" + Lots[HomeLot(person)].Name;
+                case Activity.Sleep: return person.SleepingOutdoors ? "在拓荒营地露宿" : "在" + Lots[HomeLot(person)].Name + "内歇息";
+                case Activity.GoHome: return "天色渐暗，正步行回" + (PioneerFounded && Completed == 0 ? "拓荒营地" : Lots[HomeLot(person)].Name);
                 case Activity.Farm: return (person.WorkingAtSource ? "正在" : "前往田间") + (Beds[person.Bed].Sown ? "收割谷物" : "播种");
                 case Activity.Forage: return person.WorkingAtSource ? "正在采摘熟果" : "正走向结果的树";
                 case Activity.Fell: return person.WorkingAtSource ? "正在伐木" : "正走向林地";
                 case Activity.Hunt: return person.WorkingAtSource ? "正在捕猎" : "正追踪野生猎物";
-                case Activity.Unload: return "正将" + CargoLabel(person.Carrying) + "送至仓棚";
-                case Activity.Collect: return "在" + Lots[0].Name + "前领取物料";
+                case Activity.Quarry: return person.WorkingAtSource ? "正在采石" : "正前往采石场";
+                case Activity.MineGold: return person.WorkingAtSource ? "正在采金矿" : "正前往金矿";
+                case Activity.MineIron: return person.WorkingAtSource ? "正在采铁矿" : "正前往铁矿";
+                case Activity.Unload: return "正将" + CargoLabel(person.Carrying) + (PioneerFounded && !HasCompletedTownHall &&
+                    (person.Carrying.Grain <= 0 || Completed <= granaryIndex) ? "送至拓荒料场" : person.Carrying.Grain>0 || Village ? "送至粮仓" : "送至城镇中心");
+                case Activity.Collect: return PioneerFounded && !HasCompletedTownHall ? "在拓荒料场领取物料" : "在" + Lots[Math.Max(0, HallLotIndex)].Name + "前领取物料";
                 case Activity.Deliver: return "运送材料至" + Current?.Name;
                 case Activity.Build: return "正在营建" + Current?.Name;
-                case Activity.Return: return "沿街返回" + Lots[0].Name;
+                case Activity.Return: return PioneerFounded && !HasCompletedTownHall ? "返回拓荒料场" : "沿街返回" + Lots[Math.Max(0, HallLotIndex)].Name;
                 case Activity.Visit: return person.HasGoal ? "沿街散步，前往" + StrollPlace(person.Destination) : "准备沿街散步";
                 default: return "在" + StrollPlace(person.Destination) + "歇脚";
             }

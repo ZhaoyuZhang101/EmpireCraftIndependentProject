@@ -373,6 +373,7 @@ namespace Orbis.Flat
 
         static void SetupWarScenario(FlatWorldApp app, FlatScrollNavigator nav, TownCivilizationDemo townDemo, EmpireWorld core)
         {
+            TownCivilizationDemo.FlatCityMaps = false;
             core.Activate();
             var realms = core.LiveRealms.Where(r => r.Capital != null && r.Capital.Alive).ToList();
 
@@ -544,6 +545,7 @@ namespace Orbis.Flat
 
         static void Finish(string outDir, int exitCode)
         {
+            TownCivilizationDemo.FlatCityMaps = true;
             SessionState.EraseString(Flag);
             EditorApplication.update -= Step;
             if (hookInstalled) { Application.logMessageReceived -= OnLog; hookInstalled = false; }

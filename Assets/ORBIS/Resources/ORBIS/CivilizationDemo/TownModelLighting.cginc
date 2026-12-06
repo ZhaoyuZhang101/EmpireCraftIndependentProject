@@ -4,6 +4,8 @@
 
 float3 _LocalNorth;
 
+#include "GongbiPigment.cginc"
+
 float3 TownFooting()
 {
     float3 planetPoint = mul((float3x3)_TownWorldToPlanet, unity_ObjectToWorld._m03_m13_m23);

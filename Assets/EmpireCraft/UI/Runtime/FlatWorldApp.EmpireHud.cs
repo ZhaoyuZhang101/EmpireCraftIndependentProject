@@ -459,7 +459,8 @@ namespace Orbis.Flat
             // 观察: 4 live layer categories with auto-closing popout.
             var see = new HudMode { Name = "观察", Icon = "civ_observe", RailTitle = "图层", Legend = true, DirectRail = false };
             see.Categories.Add(HudCat("自然", "nat_terrain", "地貌与生态图层",
-                HudLayer("自然地表", "nat_terrain", MapLayer.Natural), HudLayer("20 档高度", "nat_relief", MapLayer.Height),
+                HudLayer("自然地表", "nat_terrain", MapLayer.Natural), HudLayer("自然地理", "civ_atlas", MapLayer.NaturalGeography),
+                HudLayer("20 档高度", "nat_relief", MapLayer.Height),
                 HudLayer("地貌", "iconTileLoessPlateau", MapLayer.Landforms), HudLayer("地表材料", "iconTileSteppePlateau", MapLayer.Materials),
                 HudLayer("生态植被", "nat_plants", MapLayer.Vegetation), HudLayer("土地肥力", "civ_farm", MapLayer.Fertility),
                 HudLayer("生态群系", "nat_forest", MapLayer.GlebaBiomes), HudLayer("土壤", "deposit_clear", MapLayer.GlebaSoilFertility),
@@ -1000,8 +1001,21 @@ namespace Orbis.Flat
         }
 
         // ---------- periodic refresh (4 Hz, UI scheduler) ----------
+        // 工笔设色 grade stays the last image effect on the world camera, after the atmosphere and clouds the globe adds.
+        void EnsureGongbiGrade()
+        {
+            if (!viewCamera) return;
+            GongbiGrade.PoliticalView = map && map.ShowsPoliticalTerrain;
+            var all = viewCamera.GetComponents<MonoBehaviour>();
+            var grade = viewCamera.GetComponent<GongbiGrade>();
+            if (grade && all[all.Length - 1] == grade) return;
+            if (grade) DestroyImmediate(grade);
+            viewCamera.gameObject.AddComponent<GongbiGrade>();
+        }
+
         void TickEmpireHud()
         {
+            EnsureGongbiGrade();
             if (hud == null) return;
             if (World != null)
             {
@@ -1043,7 +1057,6 @@ namespace Orbis.Flat
 
             SyncCoreTerritory();
             SyncAW3LegendControls();
-            StepCoreHarvestIfNeeded();
             if (CoreEnabled) TickAutosave();
             FollowCoreSelection();
             UpdateHudInfo();

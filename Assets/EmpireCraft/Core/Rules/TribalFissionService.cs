@@ -207,7 +207,7 @@ public static class TribalFissionService
                 EmpireCraft.Core.AncientWarfareCompatibility.OwnsObject(mother)) continue;
             Cell seat = mother.Capital.SeatCell();
             City city = mother.Cities.Where(candidate => candidate?.Record != null && !candidate.IsGone() && candidate != mother.Capital &&
-                                                         !candidate.GetOrCreate().placed_by_hand)
+                                                         !candidate.IsMotherCountrySettlement && !candidate.GetOrCreate().placed_by_hand)
                 .OrderByDescending(candidate => seat == null || candidate.SeatCell() == null ? 0f : Land.SquaredDist(candidate.SeatCell(), seat))
                 .FirstOrDefault();
             if (city == null) continue;

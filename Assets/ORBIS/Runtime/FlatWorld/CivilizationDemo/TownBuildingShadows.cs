@@ -13,7 +13,7 @@ namespace Orbis.Flat
         {
             internal GameObject Source;
             internal Mesh Mesh;
-            internal Vector3 Centre;
+            internal Vector3 Centre, Radial;
             internal float Radius, LastProgress, LastFraction;
             internal MaterialPropertyBlock Properties;
         }
@@ -91,8 +91,12 @@ namespace Orbis.Flat
             {
                 CacheBounds(ref caster, model, model.GetComponent<MeshFilter>().sharedMesh);
                 if (caster.Properties == null) caster.Properties = new MaterialPropertyBlock();
-                caster.Properties.SetVector(radialId, radial);
                 caster.LastProgress = -1;
+            }
+            if (caster.Radial != radial)
+            {
+                caster.Radial = radial;
+                caster.Properties.SetVector(radialId, radial);
             }
             if (progress != caster.LastProgress || fraction != caster.LastFraction)
             {

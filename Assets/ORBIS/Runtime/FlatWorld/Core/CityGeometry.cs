@@ -247,6 +247,26 @@ namespace Orbis.Flat
             return tris;
         }
 
+        // Do two convex polygons overlap by more than a hair? (separating axis test)
+        public static bool ConvexOverlap(IReadOnlyList<CityPoint> a, IReadOnlyList<CityPoint> b, double slack = .02)
+        {
+            for (int pass = 0; pass < 2; pass++)
+            {
+                var poly = pass == 0 ? a : b;
+                for (int i = 0; i < poly.Count; i++)
+                {
+                    CityPoint axis = (poly[(i + 1) % poly.Count] - poly[i]).Perp; double len = axis.Length;
+                    if (len < 1e-9) continue;
+                    axis = axis * (1 / len);
+                    double minA = double.MaxValue, maxA = double.MinValue, minB = double.MaxValue, maxB = double.MinValue;
+                    foreach (var p in a) { double d = CityPoint.Dot(p, axis); minA = Math.Min(minA, d); maxA = Math.Max(maxA, d); }
+                    foreach (var p in b) { double d = CityPoint.Dot(p, axis); minB = Math.Min(minB, d); maxB = Math.Max(maxB, d); }
+                    if (maxA < minB + slack || maxB < minA + slack) return false;
+                }
+            }
+            return true;
+        }
+
         public static CityPoint[] Quad(CityPoint centre, CityPoint axis, double halfLong, double halfShort)
         {
             CityPoint u = axis * halfLong, v = axis.Perp * halfShort;

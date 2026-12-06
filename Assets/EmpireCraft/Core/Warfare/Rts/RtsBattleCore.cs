@@ -185,11 +185,17 @@ namespace EmpireCraft.Core
     {
         Arrow = 0,
         Cannonball = 1,
-        MusketBall = 2,
-        HandgonneShot = 3,
-        PistolShot = 4,
-        CanisterShot = 5,
-        ExplosiveShell = 6
+        BulletVolley = 2,
+        ArtilleryShell = 3,
+        Torpedo = 4,
+        GuidedMissile = 5,
+        AirBomb = 6,
+        LaserPulse = 7,
+        MusketBall = 8,
+        HandgonneShot = 9,
+        PistolShot = 10,
+        CanisterShot = 11,
+        ExplosiveShell = 12
     }
 
     /// <summary>
@@ -208,6 +214,15 @@ namespace EmpireCraft.Core
         public string CultureFamily = "Huaxia";
         public uint TeamRgb = 0xC94B38u;
         public RtsArmType Arm = RtsArmType.Infantry;
+        public EeUnitSpec EeSpec;
+        public EeDomain Domain = EeDomain.Land;
+        public int EpochTier = 1;
+        public int RawVehicleCount;
+        public float Altitude;
+        public float MuzzleFlashTimer;
+        public bool IsAmphibiousMarine;
+        public bool HasManualMoveOrder;
+        public int ManualTargetUnitId = -1;
         public RtsFormation Formation = RtsFormation.Line;
         public RtsUnitAction Action = RtsUnitAction.Idle;
 
@@ -233,7 +248,29 @@ namespace EmpireCraft.Core
         public float ReloadProgress => ReloadSeconds > 0.01f ? Clamp01(ReloadTimer / ReloadSeconds) : 1f;
 
         public int SoldiersMax = 120;
-        public int SoldiersAlive => MaxHp > 0.01f ? Math.Max(0, (int)Math.Ceiling(SoldiersMax * Clamp01(Hp / MaxHp))) : 0;
+        float entryHp;
+        int entrySoldiers;
+        public int SoldiersAlive
+        {
+            get
+            {
+                if (!IsAlive || MaxHp <= 0f) return 0;
+                // Anchor to an integer survivor count: rounding a partially filled HP bar can add a soldier on every visit.
+                int count = entryHp > 0f ? entrySoldiers : SoldiersMax;
+                float health = entryHp > 0f ? entryHp : MaxHp;
+                return (int)Math.Ceiling(count * Math.Min(1d, (double)Hp / health));
+            }
+        }
+
+        internal void EnterCampaignBattle(int count, float morale, float attackMultiplier)
+        {
+            entrySoldiers = count;
+            Hp = entryHp = SoldiersMax > 0 ? (float)((double)MaxHp * count / SoldiersMax) : 0f;
+            Morale = count > 0 ? Math.Clamp(morale, 0f, 100f) : 0f;
+            Attack *= attackMultiplier;
+            if (count == 0) Action = RtsUnitAction.Destroyed;
+            else ModifyMorale(0f);
+        }
         public int Kills;
         public int DesertersLost;
         public int VisualModels = 4;
@@ -259,7 +296,7 @@ namespace EmpireCraft.Core
         public int FlankWaySign = 1;
         public bool IsSortieUnit;
 
-        public bool IsAlive => Hp > 0.01f && Action != RtsUnitAction.Destroyed;
+        public bool IsAlive => Hp > 0f && Action != RtsUnitAction.Destroyed;
         public bool IsCombatCapable => IsAlive && Action != RtsUnitAction.Routing;
         public float HpRatio => MaxHp > 0.01f ? Clamp01(Hp / MaxHp) : 0f;
         public float MoraleRatio => MaxMorale > 0.01f ? Clamp01(Morale / MaxMorale) : 0f;
@@ -397,6 +434,67 @@ namespace EmpireCraft.Core
             return u;
         }
 
+        public static RtsUnit CreateFromEe(
+            int id, int side, EeForceRegimentEntry entry,
+            string name, string realmName, string family, uint rgb, float x, float z,
+            long corpsId = -1, int realmId = -1, bool amphibious = false)
+        {
+            var spec = entry.Spec ?? EeUnitCatalog.Get(EeUnitId.Clubman);
+            int count = Math.Max(1, entry.Count);
+            float scale = Math.Max(0.55f, Math.Min(2.6f, count / 110f));
+            RtsArmType mappedArm = spec.Line switch
+            {
+                EeUnitLine.RangedAntiArmor => RtsArmType.Archer,
+                EeUnitLine.CavalryArmor => RtsArmType.Cavalry,
+                EeUnitLine.SiegeArtillery or EeUnitLine.NavalCapital => RtsArmType.Artillery,
+                _ => RtsArmType.Infantry
+            };
+            var u = new RtsUnit
+            {
+                UnitId = id,
+                CorpsId = corpsId,
+                RealmId = realmId,
+                Side = side,
+                Name = name,
+                RealmName = realmName,
+                CultureFamily = string.IsNullOrEmpty(family) ? "Huaxia" : family,
+                TeamRgb = rgb,
+                Arm = mappedArm,
+                EeSpec = spec,
+                Domain = spec.Domain,
+                EpochTier = spec.EpochTier,
+                RawVehicleCount = Math.Max(1, entry.RawUnits),
+                Altitude = spec.Domain == EeDomain.Air ? 6.8f + (id % 3) * 0.7f : 0f,
+                IsAmphibiousMarine = amphibious,
+                SoldiersMax = count,
+                MaxHp = spec.BaseHp * scale,
+                Hp = spec.BaseHp * scale,
+                Attack = spec.BaseAttack,
+                Defense = spec.BaseDefense,
+                Armor = spec.BaseArmor,
+                Speed = spec.Speed,
+                Range = spec.Range,
+                ReloadSeconds = spec.ReloadSeconds,
+                Ammo = spec.Trajectory == EeWeaponTrajectory.Melee ? 0 : 999,
+                MaxAmmo = spec.Trajectory == EeWeaponTrajectory.Melee ? 0 : 999,
+                Formation = spec.Line == EeUnitLine.CavalryArmor ? RtsFormation.Wedge
+                    : (spec.Line == EeUnitLine.SiegeArtillery || spec.Domain == EeDomain.Sea) ? RtsFormation.Battery
+                    : RtsFormation.Line,
+                VisualModels = spec.Domain == EeDomain.Sea ? Math.Clamp(entry.RawUnits, 2, 5)
+                    : spec.Domain == EeDomain.Air ? Math.Clamp(entry.RawUnits, 2, 4)
+                    : RtsFormationSpec.ForRegiment(count, mappedArm).ModelCount,
+                X = x,
+                Z = z,
+                HomeX = x,
+                HomeZ = z,
+                TargetX = x,
+                TargetZ = z,
+                FacingX = side == 0 ? 1f : -1f,
+                FacingZ = 0f
+            };
+            return u;
+        }
+
         public float ApplyDamage(float rawDamage, bool flanking, bool armorPiercing,
             float cohesionShock = 0f, float extraMoraleShock = 0f, bool rearAttack = false,
             float shockDirX = 0f, float shockDirZ = 0f)
@@ -485,6 +583,7 @@ namespace EmpireCraft.Core
         public int Side;
         public RtsProjectileKind Kind;
         public float StartX, StartZ, TargetX, TargetZ;
+        public float StartY, TargetY;
         public float Progress; // 0..1
         public float Duration;
         public float ArcHeight;
@@ -601,6 +700,7 @@ namespace EmpireCraft.Core
             switch (Unit.Action)
             {
                 case RtsUnitAction.Idle:
+                case RtsUnitAction.Marching:
                     Unit.Action = RtsUnitAction.Reloading;
                     Unit.StateAge = 0f;
                     break;
@@ -990,6 +1090,7 @@ namespace EmpireCraft.Core
     /// </summary>
     public sealed partial class RtsFieldBattleSim
     {
+        internal bool CampaignHandoffUsed;
         public readonly List<RtsUnit> Units = new List<RtsUnit>();
         public readonly List<RtsProjectile> Projectiles = new List<RtsProjectile>();
         public readonly List<RtsDeserter> Deserters = new List<RtsDeserter>();
@@ -1002,7 +1103,22 @@ namespace EmpireCraft.Core
         public string DefenderRealm { get; }
         public uint AttackerRgb { get; }
         public uint DefenderRgb { get; }
-        public RtsTacticalOrder PlayerOrder { get; set; } = RtsTacticalOrder.Advance;
+        public EeBattleTheater Theater { get; private set; } = EeBattleTheater.Land;
+        public float ShorelineX { get; private set; }
+        public bool SeaOnWestSide { get; private set; } = true;
+        public int AttackerEpoch { get; private set; } = 1;
+        public int DefenderEpoch { get; private set; } = 1;
+        public bool PlayerAiAutoControl { get; set; } = true;
+        RtsTacticalOrder playerOrder = RtsTacticalOrder.Advance;
+        public RtsTacticalOrder PlayerOrder
+        {
+            get => playerOrder;
+            set
+            {
+                playerOrder = value;
+                PlayerAiAutoControl = false;
+            }
+        }
         public float Elapsed { get; private set; }
         public int WinnerSide { get; private set; } = -1; // -1 = active, 0 = attacker, 1 = defender
         public int TotalArrowVolleys { get; private set; }
@@ -1070,6 +1186,160 @@ namespace EmpireCraft.Core
             }
         }
 
+        private RtsFieldBattleSim(
+            EeBattleTheater theater, bool seaOnWest, int atkEpoch, int defEpoch,
+            string atkRealm, uint atkRgb, string defRealm, uint defRgb, uint seed)
+        {
+            Theater = theater;
+            SeaOnWestSide = seaOnWest;
+            ShorelineX = 0f;
+            AttackerEpoch = Math.Clamp(atkEpoch, 1, 11);
+            DefenderEpoch = Math.Clamp(defEpoch, 1, 11);
+            AttackerRealm = string.IsNullOrEmpty(atkRealm) ? "攻方军团" : atkRealm;
+            DefenderRealm = string.IsNullOrEmpty(defRealm) ? "守方军团" : defRealm;
+            AttackerRgb = atkRgb;
+            DefenderRgb = defRgb;
+            rngState = seed == 0u ? 0xA511E9B3u : seed;
+            LastTacticalEvent = theater switch
+            {
+                EeBattleTheater.Naval => $"全战海战展开：{AttackerRealm}（{EeUnitCatalog.EpochName(AttackerEpoch)}）vs {DefenderRealm}（{EeUnitCatalog.EpochName(DefenderEpoch)}）",
+                EeBattleTheater.Littoral => $"陆海大战场展开：外海舰队岸轰登陆 vs 海岸陆军炮台防线！",
+                _ => $"全战会战展开：{AttackerRealm}（{EeUnitCatalog.EpochName(AttackerEpoch)}）vs {DefenderRealm}（{EeUnitCatalog.EpochName(DefenderEpoch)}）"
+            };
+        }
+
+        /// <summary>
+        /// Builds an Empire Earth-aligned Multi-Epoch 3D RTS Grand Battle for Land, Naval, or Land-vs-Sea (Littoral) theaters!
+        /// </summary>
+        public static RtsFieldBattleSim CreateEeBattle(
+            EmpireWorld w, EeBattleTheater theater,
+            Realm atkRealm, uint atkRgb, CorpsData atkCorps, FleetData atkFleet, int atkFallbackTotal,
+            Realm defRealm, uint defRgb, CorpsData defCorps, FleetData defFleet, int defFallbackTotal,
+            Ck3BattleSimulation campaign = null)
+        {
+            string atkCul = atkRealm != null ? (TechnologySystem.GetCultureOf(atkRealm) ?? "") : "";
+            string defCul = defRealm != null ? (TechnologySystem.GetCultureOf(defRealm) ?? "") : "";
+            int atkEra = EeUnitCatalog.CultureEpochTier(atkCul);
+            int defEra = EeUnitCatalog.CultureEpochTier(defCul);
+            bool atkIsNaval = atkFleet != null && (theater == EeBattleTheater.Naval || atkCorps == null);
+            bool defIsNaval = defFleet != null && (theater == EeBattleTheater.Naval || defCorps == null);
+            bool seaOnWest = theater == EeBattleTheater.Naval || atkIsNaval || !defIsNaval;
+
+            uint seed = (uint)((atkRealm?.Id ?? 1) * 2654435761L ^ (defRealm?.Id ?? 2) * 1597334677L ^ ((int)theater + 7) * 97L);
+            var sim = new RtsFieldBattleSim(
+                theater, seaOnWest, atkEra, defEra,
+                atkRealm?.Name ?? "攻方", atkRgb, defRealm?.Name ?? "守方", defRgb, seed);
+
+            sim.DeployEeSide(w, 0, atkRealm, atkCul, atkEra, atkRgb, atkCorps, atkFleet, atkIsNaval, atkFallbackTotal, campaign?.Attacker);
+            sim.DeployEeSide(w, 1, defRealm, defCul, defEra, defRgb, defCorps, defFleet, defIsNaval, defFallbackTotal, campaign?.Defender);
+            return sim;
+        }
+
+        void DeployEeSide(
+            EmpireWorld w, int side, Realm realm, string culture, int era, uint rgb,
+            CorpsData corps, FleetData fleet, bool isNaval, int fallbackTotal, Ck3BattleSide campaignSide)
+        {
+            string rName = realm?.Name ?? (side == 0 ? "攻方" : "守方");
+            string family = realm != null ? Names.PeopleOf(realm) : "Huaxia";
+            int idBase = side == 0 ? 10 : 30;
+            // In Littoral mode, place naval side on the Ocean half and land side on the Coast half!
+            float sideSign;
+            if (Theater == EeBattleTheater.Littoral)
+                sideSign = isNaval ? (SeaOnWestSide ? -1f : 1f) : (SeaOnWestSide ? 1f : -1f);
+            else
+                sideSign = side == 0 ? -1f : 1f;
+
+            var roster = campaignSide?.DeploymentRoster() ?? (isNaval
+                ? EeCityMilitarySystem.BuildNavalFleetRoster(realm, fleet?.warships ?? Math.Max(1, fallbackTotal / 60), includeLandingMarines: Theater == EeBattleTheater.Littoral, fleet: fleet)
+                : EeCityMilitarySystem.BuildLandForceRoster(w, realm, corps, Math.Max(0, fallbackTotal)));
+
+            int infIdx = 0;
+            for (int i = 0; i < roster.Count; i++)
+            {
+                var entry = roster[i];
+                var spec = entry.Spec;
+                bool amphibious = isNaval && spec.Domain == EeDomain.Land;
+                float x, z;
+                if (spec.Domain == EeDomain.Air)
+                {
+                    x = sideSign * 13.5f;
+                    z = spec.Line == EeUnitLine.AirFighter ? 6.5f : -6.5f;
+                }
+                else if (spec.Domain == EeDomain.Sea)
+                {
+                    x = spec.Line == EeUnitLine.NavalEscort ? sideSign * 8.2f
+                        : spec.Line == EeUnitLine.NavalCapital ? sideSign * 12.6f
+                        : sideSign * 15.2f;
+                    z = spec.Line == EeUnitLine.NavalEscort ? 4.2f
+                        : spec.Line == EeUnitLine.NavalCapital ? -0.6f
+                        : -5.4f;
+                }
+                else if (amphibious)
+                {
+                    // The marine battalion disembarks at the beach, within reach of the offshore escort.
+                    x = -sideSign * 1.7f;
+                    z = 0.8f;
+                }
+                else
+                {
+                    if (spec.Line == EeUnitLine.MeleeInfantry)
+                    {
+                        x = sideSign * 7.6f;
+                        z = infIdx++ == 0 ? 3.2f : -3.2f;
+                    }
+                    else if (spec.Line == EeUnitLine.RangedAntiArmor)
+                    {
+                        x = sideSign * 10.8f;
+                        z = 0.4f;
+                    }
+                    else if (spec.Line == EeUnitLine.CavalryArmor)
+                    {
+                        x = sideSign * 9.4f;
+                        z = side == 0 ? 7.6f : -7.6f;
+                    }
+                    else
+                    {
+                        x = sideSign * 14.0f;
+                        z = side == 0 ? -4.2f : 4.2f;
+                    }
+                }
+
+                string title = amphibious ? $"{rName} · 抢滩陆战营 ({spec.Name})" : $"{rName} · {spec.Name}";
+                var u = RtsUnit.CreateFromEe(
+                    idBase + i + 1, side, entry, title, rName, family, rgb, x, z,
+                    corps?.id ?? (fleet?.id ?? -1L), realm?.Id ?? -1, amphibious);
+                u.FacingX = -sideSign;
+                u.FacingZ = 0f;
+                u.FlankWaySign = side == 0 ? 1 : -1;
+                Units.Add(u);
+                if (spec.Line == EeUnitLine.SiegeArtillery)
+                    Batteries[u.UnitId] = new RtsArtilleryBatteryFsm(u, initialReloadFraction: side == 0 ? 0.65f : 0.45f);
+            }
+        }
+
+        public void IssueMoveOrder(int unitId, float worldX, float worldZ)
+        {
+            var u = FindUnit(unitId);
+            if (u == null || !u.IsCombatCapable) return;
+            PlayerAiAutoControl = false;
+            u.TargetX = ClampDomainX(u, worldX);
+            u.TargetZ = ClampArenaZ(worldZ);
+            u.HasManualMoveOrder = true;
+            u.ManualTargetUnitId = -1;
+            LastTacticalEvent = $"指挥 {u.Name} 机动至战区 ({u.TargetX:0.0}, {u.TargetZ:0.0})";
+        }
+
+        public void IssueTargetOrder(int unitId, int targetUnitId)
+        {
+            var u = FindUnit(unitId);
+            var t = FindUnit(targetUnitId);
+            if (u == null || t == null || !u.IsCombatCapable || !t.IsAlive || u.Side == t.Side) return;
+            PlayerAiAutoControl = false;
+            u.ManualTargetUnitId = targetUnitId;
+            u.HasManualMoveOrder = false;
+            LastTacticalEvent = $"指令 {u.Name} 集火打击 {t.Name}！";
+        }
+
         float NextRand()
         {
             uint x = rngState;
@@ -1111,8 +1381,9 @@ namespace EmpireCraft.Core
             for (int i = 0; i < Units.Count; i++)
             {
                 var u = Units[i];
-                if (u.Side == 0) { side0Alive += u.SoldiersAlive; h0 += u.Hp; mh0 += u.MaxHp; m0 += u.Morale; c0++; }
-                else { side1Alive += u.SoldiersAlive; h1 += u.Hp; mh1 += u.MaxHp; m1 += u.Morale; c1++; }
+                int living = u.SoldiersAlive;
+                if (u.Side == 0) { side0Alive += living; h0 += u.Hp; mh0 += u.MaxHp; if (living > 0) { m0 += u.Morale; c0++; } }
+                else { side1Alive += living; h1 += u.Hp; mh1 += u.MaxHp; if (living > 0) { m1 += u.Morale; c1++; } }
             }
             side0HpPct = mh0 > 0.01f ? h0 / mh0 : 0f;
             side1HpPct = mh1 > 0.01f ? h1 / mh1 : 0f;
@@ -1160,6 +1431,7 @@ namespace EmpireCraft.Core
                 if (u.IsCombatCapable) { if (u.Side == 0) alive0++; else alive1++; }
 
                 u.AttackCooldown = Math.Max(0f, u.AttackCooldown - dt);
+                u.MuzzleFlashTimer = Math.Max(0f, u.MuzzleFlashTimer - dt);
                 u.DesertionCooldown = Math.Max(0f, u.DesertionCooldown - dt);
                 u.CycleOutTimer = Math.Max(0f, u.CycleOutTimer - dt);
                 u.RecentShockAge += dt;
@@ -1250,13 +1522,20 @@ namespace EmpireCraft.Core
                     continue;
                 }
 
-                // Side 0 obeys per-unit OrderOverride or global PlayerOrder; Side 1 runs autonomous RTS Commander AI!
-                RtsTacticalOrder order = u.OrderOverride ?? (u.Side == 0 ? PlayerOrder : ComputeAiCommanderOrder(u));
+                // Side 0 obeys per-unit OrderOverride or PlayerAiAutoControl/PlayerOrder; Side 1 runs autonomous RTS Commander AI!
+                RtsTacticalOrder order = u.OrderOverride ?? ((u.Side == 0 && !PlayerAiAutoControl) ? PlayerOrder : ComputeAiCommanderOrder(u));
                 if (order == RtsTacticalOrder.Recall && u.Side == 0)
                 {
                     u.Action = RtsUnitAction.SortieFallback;
                     u.ChargeMomentum = 0f;
                     StepMoveSteered(u, u.HomeX, u.HomeZ, u.Speed, dt, 0.35f);
+                    continue;
+                }
+
+                // Empire Earth Multi-Epoch / Multi-Domain (Land, Sea, Air & Littoral) Unit Execution!
+                if (u.EeSpec != null)
+                {
+                    TickEeMultiDomainUnit(u, order, dt);
                     continue;
                 }
 
@@ -1508,7 +1787,7 @@ namespace EmpireCraft.Core
                 // Physical knockback push along charge vector!
                 if (!braced && enemy.IsAlive)
                 {
-                    enemy.X = ClampArenaX(enemy.X + u.FacingX * (0.65f + 0.45f * mom));
+                    enemy.X = ClampDomainX(enemy, enemy.X + u.FacingX * (0.65f + 0.45f * mom));
                     enemy.Z = ClampArenaZ(enemy.Z + u.FacingZ * (0.65f + 0.45f * mom));
                 }
 
@@ -1684,6 +1963,11 @@ namespace EmpireCraft.Core
 
         void SpawnDesertersFrom(RtsUnit u, int count, string eventNote)
         {
+            if (u.Domain != EeDomain.Land)
+            {
+                if (!string.IsNullOrEmpty(eventNote)) LastTacticalEvent = eventNote;
+                return;
+            }
             int lost = u.ApplyDesertion(count);
             if (lost <= 0) return;
 
@@ -1763,7 +2047,63 @@ namespace EmpireCraft.Core
 
         void ApplyProjectileImpact(RtsProjectile p)
         {
-            ApplyEnhancedProjectileImpact(p);
+            if (Era != RtsBattleEra.Classic || p.BouncesRemaining > 0 ||
+                p.Kind is RtsProjectileKind.MusketBall or RtsProjectileKind.HandgonneShot
+                    or RtsProjectileKind.PistolShot or RtsProjectileKind.CanisterShot
+                    or RtsProjectileKind.ExplosiveShell)
+            {
+                ApplyEnhancedProjectileImpact(p);
+                return;
+            }
+
+            RtsUnit shooter = FindUnit(p.SourceUnitId);
+            bool heavyBlast = p.Kind is RtsProjectileKind.Cannonball or RtsProjectileKind.ArtilleryShell
+                or RtsProjectileKind.Torpedo or RtsProjectileKind.AirBomb or RtsProjectileKind.GuidedMissile;
+            float splash = p.Kind switch
+            {
+                RtsProjectileKind.AirBomb => 3.35f,
+                RtsProjectileKind.ArtilleryShell => 2.95f,
+                RtsProjectileKind.Cannonball => 2.65f,
+                RtsProjectileKind.Torpedo => 2.55f,
+                RtsProjectileKind.GuidedMissile => 2.35f,
+                _ => 1.65f
+            };
+            float dirX = p.TargetX - p.StartX, dirZ = p.TargetZ - p.StartZ;
+            Normalize(ref dirX, ref dirZ);
+
+            for (int i = 0; i < Units.Count; i++)
+            {
+                var u = Units[i];
+                if (!u.IsAlive || u.Side == p.Side) continue;
+                // Surface splash does not hit high-altitude aircraft unless targeted directly by AA/Fighter!
+                if (u.Domain == EeDomain.Air && p.TargetUnitId != u.UnitId) continue;
+                float dx = u.X - p.TargetX, dz = u.Z - p.TargetZ;
+                if (dx * dx + dz * dz <= splash * splash)
+                {
+                    float counterMul = (shooter?.EeSpec != null && u.EeSpec != null)
+                        ? EeUnitCatalog.CounterMultiplier(shooter.EeSpec, u.EeSpec)
+                        : 1f;
+                    if (counterMul <= 0f) continue;
+
+                    bool wasRouting = u.Action == RtsUnitAction.Routing;
+                    float cohHit = heavyBlast ? 22f : 5.5f;
+                    float morHit = heavyBlast ? 12f : 2.5f;
+                    float dmg = u.ApplyDamage(p.Damage * counterMul, false, p.ArmorPiercing,
+                        cohesionShock: cohHit, extraMoraleShock: morHit, rearAttack: false,
+                        shockDirX: dirX, shockDirZ: dirZ);
+                    if (shooter != null && dmg > 3f) shooter.Kills += Math.Max(1, (int)(dmg / 8f));
+
+                    if (!wasRouting && u.Action == RtsUnitAction.Routing)
+                    {
+                        OnRegimentBroken(u);
+                    }
+                    else if (heavyBlast && u.Domain == EeDomain.Land && u.IsDisrupted && u.DesertionCooldown <= 0f && u.SoldiersAlive > 4)
+                    {
+                        SpawnDesertersFrom(u, 1, $"重火力轰散 {u.Name} 阵型，士兵动摇溃逃！");
+                        u.DesertionCooldown = 2.0f;
+                    }
+                }
+            }
         }
 
         RtsUnit FindUnit(int id)
@@ -1938,7 +2278,7 @@ namespace EmpireCraft.Core
             Normalize(ref vx, ref vz);
             u.FacingX = vx; u.FacingZ = vz;
             float step = Math.Min(dist - stopDist, speed * dt);
-            u.X = ClampArenaX(u.X + vx * step);
+            u.X = ClampDomainX(u, u.X + vx * step);
             u.Z = ClampArenaZ(u.Z + vz * step);
         }
 

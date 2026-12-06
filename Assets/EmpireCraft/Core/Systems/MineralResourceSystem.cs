@@ -275,7 +275,7 @@ public static class MineralResourceSystem
         float chance = ChanceFor(city, id, baseChance);
         unchecked
         {
-            int hash = (int)city.Key * 73856093 ^ id.GetHashCode() * 19349663;
+            int hash = (int)city.Key * 73856093 ^ (int)Orbis.Flat.FMath.Seed(id) * 19349663;
             hash ^= hash >> 13;
             hash *= 0x5bd1e995;
             hash ^= hash >> 15;

@@ -398,6 +398,7 @@ namespace Orbis.Flat
                 var lot = ReclaimedLots[i];
                 if (lot.WallEra != wallEra || !lot.Dry || lot.Completed) continue;
                 bool wasStarted = lot.Done > 0f, wasDone = lot.Completed;
+                if (!wasStarted && !SpendLocalTimber(lot.Kind)) continue;
                 lot.Done = Mathf.Min(lot.Work, lot.Done + budget / maxConcurrent);
                 if (!wasStarted && lot.Done > 0f) changed = true;
                 if (!wasDone && lot.Completed) changed = true;

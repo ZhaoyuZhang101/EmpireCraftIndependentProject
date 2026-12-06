@@ -53,6 +53,7 @@ namespace Orbis.Flat
         TownSettlement.Lot[] lastLots;
         int developed;
         int lastUrbanRevision = -1;
+        int lastCompleted;
         bool lastModern;
         Texture2D texture;
         Color32[] pixels;
@@ -61,10 +62,11 @@ namespace Orbis.Flat
 
         internal Texture2D For(TownSettlement town)
         {
-            int count = town.Completed + (town.Current?.Done > 0 ? 1 : 0);
+            int count = town.PioneerFounded ? town.MaterializedLotCount : town.Completed + (town.Current?.Done > 0 ? 1 : 0);
             int urbanRev = town.UrbanLayoutRevision * 31 + town.ModernWallClearanceRevision;
             bool modern = town.IsModernMetropolis;
-            if (lastLots == town.Lots && count == developed && lastUrbanRevision == urbanRev && lastModern == modern) return texture;
+            if (lastLots == town.Lots && count == developed && lastCompleted == town.Completed &&
+                lastUrbanRevision == urbanRev && lastModern == modern) return texture;
             if (!texture)
             {
                 pixels = new Color32[Size * Size];
@@ -82,12 +84,15 @@ namespace Orbis.Flat
             {
                 foreach (var street in town.ActiveCrowdStreets())
                 {
-                    if (street.Use == TownDistrict.CropSoil) continue;
+                    if (street.Use == TownDistrict.CropSoil || !town.PioneerStreetVisible(street)) continue;
                     for (int i = 1; i < street.Points.Length; i++)
                         WearStreet(street.Points[i - 1], street.Points[i], street.HalfWidth);
                 }
-                var field = town.Beds[1].Position;
-                Yard(new Rect(field - new Vector2(2.20f, 1.58f), new Vector2(4.40f, 3.05f)), Earth, .42f, .60f);
+                if (town.ShowsPioneerFarmAndStore)
+                {
+                    var field = town.Beds[1].Position;
+                    Yard(new Rect(field - new Vector2(2.20f, 1.58f), new Vector2(4.40f, 3.05f)), Earth, .42f, .60f);
+                }
             }
             else if (!town.Village)
             {
@@ -133,7 +138,7 @@ namespace Orbis.Flat
             }
             // The receiving rack and hand-off point sit outside the model. Keep the approach
             // surfaced even when a neighbouring market's longer grass verge overlaps this yard.
-            if (receiving)
+            if (receiving && town.ShowsPioneerFarmAndStore)
             {
                 var lo = Vector2.Min(town.WarehouseDoor(2), town.WarehouseRack);
                 var hi = Vector2.Max(town.WarehouseDoor(2), town.WarehouseRack);
@@ -171,6 +176,7 @@ namespace Orbis.Flat
             texture.SetPixels32(pixels);
             texture.Apply(false, false);
             lastLots = town.Lots;
+            lastCompleted = town.Completed;
             developed = count;
             lastUrbanRevision = urbanRev;
             lastModern = modern;

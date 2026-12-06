@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using EmpireCraft.Core;
+using Orbis.Planet;
 using UnityEngine;
 
 namespace Orbis.Flat
@@ -59,24 +60,57 @@ namespace Orbis.Flat
 
     internal static class CityViewBuilder
     {
-        public static readonly string[] EraNames = { "", "聚落", "古城", "扩城", "近代", "都市" };
+        public static readonly string[] EraNames = { "部落", "聚落", "古城", "扩城", "近代", "都市" };
         // Population at which each earlier stage is taken to have ended when a city's history is replayed.
-        static readonly int[] StagePopulation = { 0, 1500, 15000, 60000, 160000, int.MaxValue };
+        static readonly int[] StagePopulation = { 900, 1500, 15000, 60000, 160000, int.MaxValue };
+        // Cultures at or below this technology era (stone, copper) are still tribes; see TechResearchConfig.prehistoric_max_tier.
+        const int TribalTier = 2;
 
         // Village, walled town, grown town by size; the modern stages by the realm's technology era
         // (tier 6 gunpowder, 7 industrial, 8 electrical, 9 modern).
         public static int EraOf(TownSite site)
         {
-            if (site == null || site.Village || site.City == null) return 1;
+            if (site == null) return 1;
+            if (site.Village || site.City == null)
+            {
+                // a hamlet goes by the city whose land it stands on, when it has one
+                return site.City != null && TechnologySystem.GetEraTier(TechnologySystem.GetCultureOf(site.City)) <= TribalTier ? 0 : 1;
+            }
             int tier = TechnologySystem.GetEraTier(TechnologySystem.GetCultureOf(site.City));
+            if (tier <= TribalTier) return 0;
             if (tier >= 8) return 5;
             if (tier >= 6) return 4;
             return site.Population >= StagePopulation[2] ? 3 : 2;
         }
 
-        public static int PopulationOf(TownSite site) => site == null || site.Village ? 600 : Math.Max(800, site.Population);
+        public static int PopulationOf(TownSite site) => site == null || site.Village ? 600 :
+            site.City?.PioneerMotherRealmId >= 0 ? site.Population : Math.Max(800, site.Population);
 
         // Main thread: reads the planet round the site and the directions of neighbouring cities.
+        // Bare soil under the town, by the land it stands on.
+        static (byte, byte, byte) SoilOf(TownSite site, TownSettlement town)
+        {
+            var world = town?.WorkWorld;
+            if (world?.Biomes == null || site == null) return (166, 141, 98);
+            double gx = PlanetCoordinateSystem.MapU(site.Location) * world.Width, gy = PlanetCoordinateSystem.MapV(site.Location) * world.Height;
+            gx -= Math.Floor(gx / world.Width) * world.Width;
+            int ix = Math.Max(0, Math.Min(world.Width - 1, (int)Math.Floor(gx))), iy = Math.Max(0, Math.Min(world.Height - 1, (int)Math.Floor(gy)));
+            switch (world.Biomes[world.Index(ix, iy)])
+            {
+                case Biome.Desert: return (204, 178, 128);       // sand
+                case Biome.Beach: return (198, 178, 136);
+                case Biome.Steppe: return (178, 152, 104);       // dry loess
+                case Biome.Rainforest: return (158, 106, 76);    // red earth
+                case Biome.Woodland: return (138, 114, 82);      // dark forest loam
+                case Biome.Taiga: return (126, 110, 90);
+                case Biome.Tundra: return (138, 130, 114);
+                case Biome.Alpine: return (142, 136, 124);       // scree
+                case Biome.Snow: return (160, 158, 152);         // frozen ground
+                case Biome.Wetland: return (114, 102, 82);       // peat
+                default: return (166, 141, 98);                  // grassland loam
+            }
+        }
+
         public static CitySite MakeSite(TownSite site, TownSettlement town, IReadOnlyList<TownSite> all)
         {
             // stable across runs and machines (string.GetHashCode is not)
@@ -88,7 +122,8 @@ namespace Orbis.Flat
                 FoundingScale = site.City != null && site.City.IsCapital() ? 2.5 : 1,
                 // the town art numbers its forms 0 planned grid, 1 organic burg, 2 round/radial city
                 Form = TownArchitecture.UrbanFormOf(site.ArchitectureFamily ?? site.Family) switch { 0 => CityForm.Grid, 2 => CityForm.Radial, _ => CityForm.Organic },
-                Terrain = new CityViewTerrain(town, 3600)
+                Terrain = new CityViewTerrain(town, 3600),
+                Soil = SoilOf(site, town)
             };
             // trunk roads lead to the nearest other cities
             var near = new List<(float distance, double bearing)>();
@@ -130,7 +165,7 @@ namespace Orbis.Flat
             if (saved != null && saved.Length == 7) Array.Copy(saved, steps, 7);
             bool changed = saved == null || saved.Length != 7;
             if (steps[6] < peak) { steps[6] = peak; changed = true; }
-            for (int e = 2; e <= era; e++)
+            for (int e = 1; e <= era; e++)
                 if (steps[e] == 0)
                 {
                     // entered unseen: assume the usual size for that stage, no later than now
@@ -147,9 +182,9 @@ namespace Orbis.Flat
         public static List<(int era, int population)> Plan(int[] history, int liveEra, int era)
         {
             var plan = new List<(int, int)>();
-            for (int e = 1; e <= era; e++)
+            for (int e = 0; e <= era; e++)
             {
-                int from = e == 1 ? 0 : history[e];
+                int from = e == 0 ? 0 : history[e];
                 int to = e < era ? history[e + 1] : era == liveEra ? history[6] : era < liveEra ? history[era + 1]
                     : Math.Max(history[era], StepOf(era >= 5 ? 420000 : StagePopulation[era]));
                 for (int k = from; k <= Math.Max(from, to); k++) plan.Add((e, PopulationAt(k)));
@@ -158,15 +193,15 @@ namespace Orbis.Flat
         }
 
         // Any thread: replays the plan.
-        public static CityViewResult Grow(CitySite citySite, string name, List<(int era, int population)> plan)
+        public static CityViewResult Grow(CitySite citySite, string name, List<(int era, int population)> plan, CitySizes modelSizes = null, CityFacility[] facilities = null, CityGrowth existing = null)
         {
             var last = plan[plan.Count - 1];
             var result = new CityViewResult { Era = last.era, Population = last.population, Name = name };
             try
             {
-                var city = new CityGrowth(citySite);
-                foreach (var (e, population) in plan) city.Grow(e, population);
-                result.City = city; result.Layout = CityLayout.Build(city);
+                var city = existing ?? new CityGrowth(citySite);
+                if (existing == null) foreach (var (e, population) in plan) city.Grow(e, population);
+                result.City = city; result.Layout = CityLayout.Build(city, modelSizes, facilities);
             }
             catch (Exception ex) { result.Error = ex; }
             return result;

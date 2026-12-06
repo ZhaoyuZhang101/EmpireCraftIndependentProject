@@ -72,25 +72,7 @@ namespace Orbis.Flat
                     DestroyModel(ref plot.Glow);
                     plot.LastBlend = plot.LastScale = plot.LastProgress = -1;
                 }
-                var plan = Town.CoreStreetsForPresentation();
-                float angle = Mathf.PI * 2f / venueWorld.Width;
-                if (streets != null)
-                    for (int i = 0; i < streets.Length; i++) streets[i]?.Dispose();
-                streets = new TownMapRoad[plan.Length];
-                for (int i = 0; i < plan.Length; i++)
-                {
-                    var st = plan[i];
-                    float hw = Town.StreetVisualHalfWidth(st, i);
-                    streets[i] = new TownMapRoad(Root, venueWorld, System.Array.ConvertAll(st.Points, Site.Offset),
-                        angle, hw * tilesPerMetre);
-                    streets[i].SetDistrict(st.Use);
-                    var roadStyle = !modern
-                        ? TownMapRoad.SurfaceStyle.Historic
-                        : (st.Use == TownDistrict.MainStreet || st.Use == TownDistrict.Civic || st.Use == TownDistrict.Trade
-                            ? TownMapRoad.SurfaceStyle.CityAsphalt
-                            : TownMapRoad.SurfaceStyle.UrbanCollector);
-                    streets[i].SetSurfaceStyle(roadStyle);
-                }
+                SetStreetPlan(Town.CoreStreetsForPresentation());
                 modernDressedActors = null;
                 if (!modern) { transit?.Dispose(); transit = null; Town.ModernSprawlAreaSqM = 0f; Town.ModernSprawlBuildingCount = 0; }
             }

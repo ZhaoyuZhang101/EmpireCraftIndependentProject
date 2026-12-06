@@ -1,4 +1,9 @@
 {
+  "TranslateHelper": [],
+  "WealthMap": [],
+  "FeudalVassalService": [
+    "GetWarPower"
+  ],
   "CityPopulationSystem": [
     "SpawnFromGroup",
     "ExecuteFoldPhase"

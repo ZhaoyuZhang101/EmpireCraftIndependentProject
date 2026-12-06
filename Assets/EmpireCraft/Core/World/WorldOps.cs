@@ -71,11 +71,12 @@ namespace EmpireCraft.Core
             else w.Annals.Add(w,AnnalKind.Accession,r.Id,p.Id);
         }
 
-        public static City FoundCity(EmpireWorld w,int tile,Realm r,string name)
+        public static City FoundCity(EmpireWorld w,int tile,Realm r,string name,int initialPopulation=200)
         {
             Require(tile>=0&&tile<w.TileCity.Length&&w.Settleable(tile)&&w.TileCity[tile]<0,"City site must be free settleable land");
+            Require(initialPopulation>=0,"Negative founding population");
             Live(w,r);
-            var c=new City{Id=w.Cities.Count,World=w,Name=name,Tile=tile,Realm=r,FoundedMonth=w.Month,Population=200};
+            var c=new City{Id=w.Cities.Count,World=w,Name=name,Tile=tile,Realm=r,FoundedMonth=w.Month,Population=initialPopulation};
             w.Cities.Add(c);w.TerritoryRevision++;c.Tiles.Add(tile);w.TileCity[tile]=c.Id;r.Cities.Add(c);
             if(r.Capital==null)r.Capital=c;
             w.Annals.Add(w,AnnalKind.CityFounded,c.Id,r.Id);
@@ -139,6 +140,10 @@ namespace EmpireCraft.Core
             Transfer(local.Pelts,ref old.Pelts,ref next.Pelts);
             Transfer(local.Fruit,ref old.Fruit,ref next.Fruit);
             Transfer(local.Meat,ref old.Meat,ref next.Meat);
+            Transfer(local.Fish,ref old.Fish,ref next.Fish);
+            Transfer(local.Stone,ref old.Stone,ref next.Stone);
+            Transfer(local.Gold,ref old.Gold,ref next.Gold);
+            Transfer(local.Iron,ref old.Iron,ref next.Iron);
         }
 
         public static void MoveCapital(EmpireWorld w,Realm r,City c)

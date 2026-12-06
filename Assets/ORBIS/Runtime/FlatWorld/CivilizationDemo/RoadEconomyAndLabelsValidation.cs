@@ -21,7 +21,7 @@ namespace Orbis.Flat
     ///   3) Civilization Observation Map showing ONLY Country Names in FZbeiwei (文明观察只用北魏体显示国名，不显示北魏体城名).
     /// </summary>
     [InitializeOnLoad]
-    public static class RoadEconomyAndLabelsValidation
+    public static partial class RoadEconomyAndLabelsValidation
     {
         const string Flag = "RoadEconVal.Out";
         const int Width = 1440, Height = 900;
@@ -41,6 +41,102 @@ namespace Orbis.Flat
             EditorSceneManager.OpenScene("Assets/ORBIS/Scenes/Orbis2DWorld.unity");
             EditorApplication.update += Step;
             EditorApplication.EnterPlaymode();
+        }
+
+        public static void CheckRoadSymbols()
+        {
+            var world = new WorldData(64,32,"projected roads",TerrainPreset.Continents);
+            for (int i = 0; i < world.Count; i++)
+            {
+                world.Elevation[i] = world.WaterLevel[i] = 100;
+                world.Biomes[i] = Biome.Grassland;
+                world.Climates[i] = Koppen.Cfb;
+                world.DrainOrder[i] = i;
+                world.Downstream[i] = -1;
+            }
+            var tiles = new[] {world.Index(30,16), world.Index(31,16), world.Index(32,16), world.Index(33,16), world.Index(34,16)};
+            foreach (int tile in tiles) world.Buildings[tile] = Structure.Road;
+            int bridge = tiles[3], manual = world.Index(32,17);
+            world.Buildings[bridge] = Structure.Bridge;
+            world.Buildings[manual] = Structure.Road;
+            var points = Array.ConvertAll(tiles,t => PlanetCoordinateSystem.FromMapUV(
+                (t % world.Width + .5) / world.Width,(t / world.Width + .5) / world.Height));
+            var root = new GameObject("Road symbol regression");
+            var map = root.AddComponent<FlatMapRenderer>();
+            try
+            {
+                map.Initialize(world);
+                var camera = new GameObject("Road camera").AddComponent<Camera>();
+                camera.transform.SetParent(root.transform,false);
+                camera.enabled = false;
+                // Both scales must be on the unfolded chart even on this tiny 64-column world.
+                camera.pixelRect = new Rect(0,0,896,64);
+                var nav = root.AddComponent<FlatScrollNavigator>();
+                nav.Initialize(world,camera,map);
+                float angle = 2 * Mathf.PI / world.Width;
+                using var first = new TownMapRoad(root.transform,world,points,angle,map,tiles);
+                using var overlap = new TownMapRoad(root.transform,world,points,angle,map,tiles);
+                void SetScale(float pixelsPerTile)
+                {
+                    nav.BeginTownView(points[2],pixelsPerTile,0);
+                    if (!nav.IsFlat || Mathf.Abs(nav.PixelsPerTile - pixelsPerTile) > .1f)
+                        throw new InvalidOperationException($"Road test camera: requested {pixelsPerTile}, actual {nav.PixelsPerTile}, morph {nav.Morph}");
+                }
+                void Expect(int tile, byte code, string detail)
+                {
+                    byte actual = map.InfoTexture.GetPixelData<Color32>(0)[tile].b;
+                    if (actual != code) throw new InvalidOperationException($"{detail}: tile {tile} expected {code}, got {actual}");
+                    Debug.Log($"ROAD SYMBOL PASS | {detail} ({actual})");
+                }
+                const byte road = (byte)Structure.Road, mesh = FlatMapRenderer.ProjectedRoadCode;
+                SetScale(128);
+                first.SetBuildProgress(.30f);
+                first.Refresh(nav); map.FlushRoadSymbols();
+                Expect(tiles[1],mesh,"constructed span");
+                Expect(tiles[4],road,"ahead of construction");
+                first.SetBuildProgress(1);
+                first.Refresh(nav); map.FlushRoadSymbols();
+                Expect(tiles[2],mesh,"completed extension");
+                Expect(bridge,(byte)Structure.Bridge,"bridge within the mesh corridor");
+                Expect(manual,road,"adjacent hand-painted road");
+                world.Buildings[tiles[2]] = Structure.Bridge;
+                world.TouchAppearance(tiles[2]); map.Flush(); map.CompleteLayerWarmup();
+                Expect(tiles[2],(byte)Structure.Bridge,"road converted to a bridge while projected");
+                world.Buildings[tiles[2]] = Structure.Road;
+                world.TouchAppearance(tiles[2]); map.Flush(); map.CompleteLayerWarmup();
+                Expect(tiles[2],mesh,"bridge converted back to a projected road");
+
+                world.TouchAppearance(tiles[2]); map.Flush();
+                SetScale(48);
+                first.Refresh(nav); map.FlushRoadSymbols();
+                Expect(tiles[2],road,"regional zoom restores the symbol");
+                map.CompleteLayerWarmup();
+                Expect(tiles[2],road,"in-flight chunk respects the current zoom");
+                world.TouchAppearance(tiles[2]); map.Flush();
+                SetScale(128);
+                first.Refresh(nav); overlap.Refresh(nav); map.FlushRoadSymbols();
+                map.CompleteLayerWarmup();
+                Expect(tiles[2],mesh,"in-flight chunk keeps the projected road");
+                first.Refresh(null); map.FlushRoadSymbols();
+                Expect(tiles[2],mesh,"hiding one of two overlapping roads");
+                overlap.Dispose(); map.FlushRoadSymbols();
+                Expect(tiles[2],road,"removing the last projected span");
+                first.Refresh(nav); map.FlushRoadSymbols();
+                Expect(tiles[2],mesh,"showing a previously hidden road");
+                first.Dispose(); map.FlushRoadSymbols();
+                Expect(tiles[2],road,"releasing all geometry restores the road");
+
+                int[] newRoad = {world.Index(4,5),world.Index(5,5),world.Index(6,5)};
+                var build = RoadConstructionProject.Create(7,world,1,2,"A","B","","",newRoad);
+                build.Tick(world,120);
+                map.Flush(); map.CompleteLayerWarmup();
+                Expect(newRoad[1],road,"new construction publishes to the regional map");
+            }
+            finally
+            {
+                map.ReleaseRenderJobs();
+                UnityEngine.Object.DestroyImmediate(root);
+            }
         }
 
         static string Arg(string name)
@@ -99,6 +195,11 @@ namespace Orbis.Flat
 
             try
             {
+                if (SessionState.GetBool(TradeSlotFlag, false))
+                {
+                    CheckTradeSlot(outDir, app, townDemo, core);
+                    return;
+                }
                 switch (stage)
                 {
                     case 0:
@@ -326,6 +427,7 @@ namespace Orbis.Flat
         static void Finish(string outDir, int exitCode)
         {
             SessionState.EraseString(Flag);
+            SessionState.EraseBool(TradeSlotFlag);
             EditorApplication.update -= Step;
             if (hookInstalled) { Application.logMessageReceived -= OnLog; hookInstalled = false; }
             lines.Add($"SUMMARY failures={failures} unityErrors={unityErrors} exit={exitCode}");

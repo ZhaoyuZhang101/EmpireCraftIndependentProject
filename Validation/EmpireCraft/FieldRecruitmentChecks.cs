@@ -145,16 +145,24 @@ public static partial class RulesChecks
         }
         Check(automatic==16 && again.Realm.GetMoney()==held-3,"ordinary army entry points remain usable");
         Realm oldOwner=again.Realm, nextOwner=loaded.LiveRealms.First(r=>r!=oldOwner);
-        FlatHarvestResources.StoreCargo(loadedMap,oldOwner.Id,again.Id,new TownCargo{Grain=8,Wood=4,Pelts=2});
+        FlatHarvestResources.StoreCargo(loadedMap,oldOwner.Id,again.Id,new TownCargo{Grain=8,Wood=4,Pelts=2,Fish=3,Stone=5,Gold=2,Iron=1});
         int globalGrain=supply.Camp.Grain;
+        (int fish,int stone,int gold,int iron) Materials(HarvestStockpile s) => (s.Fish,s.Stone,s.Gold,s.Iron);
+        var delivered = Materials(localAgain);
         WorldOps.TransferCity(loaded,again,nextOwner);
         Check(supply.RealmStock(oldOwner.Id).Grain==0 && supply.RealmStock(nextOwner.Id).Grain==8 &&
             CorpsSystem.QuoteRecruit(again,Arm.Archer).GrainStock==8 && supply.Camp.Grain==globalGrain,
             "a conquered warehouse moves once from the old realm to the new one");
+        Check(delivered == (3,5,2,1) && Materials(supply.RealmStock(oldOwner.Id)) == (0,0,0,0) &&
+            Materials(supply.RealmStock(nextOwner.Id)) == delivered && Materials(supply.Camp) == delivered,
+            "captured fish and minerals change national ownership without increasing the camp balance");
         var rebel=WorldOps.Birth(loaded,"测试",Sex.Male,WorldOps.NewClan(loaded,"本"),again,null,null,26);
         var successor=WorldOps.FoundRealm(loaded,"本城",0x448876,again,rebel);
         Check(supply.RealmStock(nextOwner.Id).Grain==0 && supply.RealmStock(successor.Id).Grain==8 &&
             localAgain.Wood==4 && supply.Camp.Grain==globalGrain,"local stocks follow secession without duplicating the world inventory");
+        Check(Materials(supply.RealmStock(nextOwner.Id)) == (0,0,0,0) && Materials(supply.RealmStock(successor.Id)) == delivered &&
+            Materials(localAgain) == delivered && Materials(supply.Camp) == delivered,
+            "on secession the new realm can draw the same fish and minerals still held locally");
         Console.WriteLine("PASS Earth field recruitment ("+checks+" checks)");
     }
 }

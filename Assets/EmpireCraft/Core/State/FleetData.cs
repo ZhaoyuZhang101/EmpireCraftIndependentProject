@@ -8,6 +8,11 @@ namespace EmpireCraft.Core
 public sealed class FleetData
 {
     public long id = -1L;
+    // Indexed by stable EeUnitLine. 0 is not surveyed, -1 is absent, positive values encode EeUnitId + 1.
+    public int[] ee_equipment;
+    // Hulls by catalog ID. Legacy fleets acquire a manifest on their first deployment.
+    public int[] ee_hulls;
+    [System.NonSerialized] internal Ck3BattleSimulation localBattle;
     // 本国第几舰队(番号)
     public int serial;
     public long kingdom_id = -1L;
@@ -23,6 +28,8 @@ public sealed class FleetData
     public int region_id = -1;
     public int target_region_id = -1;
     public int zone_id = -1;
+    // Tile destination of a fleet sailing on the campaign water grid. Legacy saves have no course.
+    public int ee_course_tile = -1;
     // 造舰进度(满 1 下水一艘)
     public float build_progress;
     // 旗舰实体(开关打开时才有)

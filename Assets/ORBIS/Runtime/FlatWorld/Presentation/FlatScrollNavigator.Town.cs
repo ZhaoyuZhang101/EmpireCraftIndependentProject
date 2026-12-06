@@ -64,7 +64,12 @@ namespace Orbis.Flat
 
         void BindTownGround(Material material)
         {
-            material.SetVector(townFootprintId, townFootprint);
+            var groundScale = townFootprint;
+            // Outside a street plan the empty footprint still has a metre scale.
+            // Otherwise each pixel of a regional reed symbol grows as large as a worker.
+            if (groundScale.w == 0 && pixels > 96 && world != null)
+                groundScale.w = (float)(world.Width / (2 * Math.PI * EmpireCraft.Core.SettlementGround.MetreInTiles));
+            material.SetVector(townFootprintId, groundScale);
             material.SetVector(townGroundPlotId, townGroundPlot);
             material.SetVector(townGroundEastId, townGroundEast);
             material.SetTexture(townPavingId, townPaving);

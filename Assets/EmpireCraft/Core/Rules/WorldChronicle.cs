@@ -160,7 +160,7 @@ public static class WorldChronicle
     // 转手发消息的(不是事情本身的出处)
     private static readonly HashSet<string> Relays = new(StringComparer.Ordinal)
     {
-        nameof(WorldChronicle), nameof(News), nameof(WorldNews), nameof(TranslateHelper), nameof(EventRecorder)
+        nameof(WorldChronicle), nameof(News), nameof(WorldNews), nameof(PortedSystems), nameof(TranslateHelper), nameof(EventRecorder)
     };
 
     private static readonly Dictionary<string, string> AssetKinds = new(StringComparer.Ordinal);

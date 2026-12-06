@@ -102,10 +102,24 @@ Shader "ORBIS/Civilization/Han RT Pixel"
                 float3 n = mul((float3x3)UNITY_MATRIX_V, worldNormal);
                 float2 direction = n.xy * rsqrt(max(dot(n.xy, n.xy), .0001));
                 float width = min(block * .46, 2.0) * smoothstep(7, 27, pixelsPerMetre);
+                // 工笔 铁线描: one character pixel wide (at least a screen pixel) from the distance a figure has a
+                // readable shape, so the line reads as part of the pixel figure rather than as speckle.
+                float inked = clamp(block, 1.5, 4.0) * smoothstep(2.5, 6, pixelsPerMetre);
+                width = lerp(width, inked, _GongbiInkLine);
+                // The figures are faceted (hard normals), so a shell pushed only along normals covers one side of
+                // the silhouette. Adding the screen direction away from the figure's middle closes the ring.
+                float4 middle = UnityObjectToClipPos(float3(0, .9, 0));
+                float2 radial = (o.pos.xy / o.pos.w - middle.xy / max(middle.w, .0001)) * _ScreenParams.xy;
+                radial *= rsqrt(max(dot(radial, radial), .0001));
+                float2 ring = direction + radial * 1.5;
+                direction = lerp(direction, ring * rsqrt(max(dot(ring, ring), .0001)), _GongbiInkLine);
                 o.pos.xy += direction * width * (2.0 / _ScreenParams.xy) * o.pos.w;
                 // Push the ink shell behind nearby overlapping garments.
                 float modelUnit = length(mul((float3x3)unity_ObjectToWorld, float3(0,1,0)));
-                float4 behind = mul(UNITY_MATRIX_P, float4(view - float3(0, 0, .035 * modelUnit), 1));
+                // With 工笔 ink the shell is drawn before the body and pulled towards the camera instead, so the
+                // ground beside the legs cannot hide it; the body then paints over everything inside the outline.
+                float push = lerp(-.035, .3, _GongbiInkLine) * modelUnit;
+                float4 behind = mul(UNITY_MATRIX_P, float4(view + float3(0, 0, push), 1));
                 o.pos.z = behind.z / behind.w * o.pos.w;
             }
             #ifdef UNITY_PASS_FORWARDBASE
@@ -203,9 +217,10 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             // Column 2 is the authored base pigment. The other columns already
             // contain painted lighting and would count the sun and shadows twice.
             float4 pigment = palette(row, 2);
-            half3 albedo = GammaToLinearSpace(pigment.rgb);
-            if (modernCloth(i, sourceRow, pigment.a))
-                albedo = GammaToLinearSpace(modernGarment(floor(i.look.y / 10), i.bindHeight, p.xy));
+            half3 rawRgb = modernCloth(i, sourceRow, pigment.a)
+                ? modernGarment(floor(i.look.y / 10), i.bindHeight, p.xy)
+                : pigment.rgb;
+            half3 albedo = GammaToLinearSpace(GongbiPigment(rawRgb));
             half3 colour = albedo * (indirect + direct * shadow + TownWatchDiffuse(i.worldPosition, n.xyz));
             if (pigment.a > .5 && lightCosine > 0)
             {
@@ -224,12 +239,27 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             float3 rgb = inkPigment.rgb * .81;
             if (modernCloth(i, inkSource, inkPigment.a))
                 rgb = modernGarment(floor(i.look.y / 10), i.bindHeight, i.fabric.xy) * .42;
+            rgb = lerp(rgb, GongbiInkColour, .85 * _GongbiInkLine);
             half3 indirect, direct;
             FlatModelDiffuseParts(pixelLight(i), 0, 0, indirect, direct);
             return float4(GammaToLinearSpace(rgb) * indirect, 1);
         }
         ENDCG
 
+        Pass
+        {
+            Name "Ink"
+            Tags { "LightMode"="Always" }
+            // First pass (TownCrowdArt draws pass 0 then 1): the body, drawn next, covers the shell's inside and
+            // leaves only the rim. No depth write, so the body is never rejected by its own outline.
+            Cull Front ZWrite Off
+            CGPROGRAM
+            #pragma target 3.5
+            #pragma vertex vertInk
+            #pragma fragment fragInk
+            #pragma multi_compile_instancing
+            ENDCG
+        }
         Pass
         {
             Name "HanPalette"
@@ -240,18 +270,6 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             #pragma vertex vertBody
             #pragma fragment fragBody
             #pragma multi_compile_fwdbase nolightmap nodirlightmap nodynlightmap novertexlight
-            #pragma multi_compile_instancing
-            ENDCG
-        }
-        Pass
-        {
-            Name "Ink"
-            Tags { "LightMode"="Always" }
-            Cull Front ZWrite Off
-            CGPROGRAM
-            #pragma target 3.5
-            #pragma vertex vertInk
-            #pragma fragment fragInk
             #pragma multi_compile_instancing
             ENDCG
         }
