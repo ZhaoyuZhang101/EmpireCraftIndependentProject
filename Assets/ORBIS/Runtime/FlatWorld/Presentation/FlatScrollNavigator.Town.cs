@@ -15,7 +15,7 @@ namespace Orbis.Flat
         float townSurfaceRadius;
         Vector4 townSurfaceRelief;
         Vector3 sampleNormal,sampleEast;
-        float sampleSpin,sampleMorph,sampleFoldWeight;
+        float sampleSpin,sampleMorph,sampleFoldWeight,sampleParchment;
         int sampleTerrainRevision,samplePublishedRevision;
         internal int TownSurfaceRevision { get; private set; }
         Vector4 townFootprint, townGroundPlot;
@@ -236,10 +236,11 @@ namespace Orbis.Flat
             int currentTerrain=world.EffectiveTerrainRevision, published=maps.PublishedTerrainRevision;
             if(townSurfaceRadius==radius && townSurfaceRelief.Equals(relief) && normal.Equals(sampleNormal)
                 && east.Equals(sampleEast) && spin==sampleSpin && morph==sampleMorph && foldHeightWeight==sampleFoldWeight
-                && currentTerrain==sampleTerrainRevision && published==samplePublishedRevision)return;
+                && parchmentProjection.y==sampleParchment && currentTerrain==sampleTerrainRevision && published==samplePublishedRevision)return;
             townSurfaceRadius = radius;
             townSurfaceRelief = relief;
             sampleNormal=normal;sampleEast=east;sampleSpin=spin;sampleMorph=morph;sampleFoldWeight=foldHeightWeight;
+            sampleParchment=parchmentProjection.y;
             sampleTerrainRevision=currentTerrain;samplePublishedRevision=published;
             unchecked { TownSurfaceRevision++; }
             if (TownSurfaceRevision == 0)
@@ -264,6 +265,27 @@ namespace Orbis.Flat
         /// <summary>Position on the drawn terrain triangle. Local X is east, Y is surface up and Z is north.</summary>
         public bool TryTownSurface(PlanetLocation loc, out Vector3 position, out Quaternion rotation)
             => TryTownSurface(loc,null,default,0,out position,out rotation);
+
+        // A street-map vertex only needs the surface normal for its depth bias. Residents also
+        // need geographic north, which costs two more chart inversions and a rotation.
+        internal bool TryDrapeCityVertex(PlanetVector direction, float lift, out Vector3 position)
+        {
+            if (atlasMode)
+            {
+                var loc = PlanetCoordinateSystem.FromWorld(direction, default, 1);
+                if (!TryTownSurface(loc, out position, out var orientation)) return false;
+                position += orientation * (Vector3.up * lift);
+                return true;
+            }
+            bool cached = townSurfaceRadius > 0;
+            if (!TryRenderedSurface(LocalPoint(direction), cached ? townSurfaceRelief : ReliefParameters,
+                true, out position, out var axisX, out var axisY, cached)) return false;
+            var up = Vector3.Cross(axisY, axisX);
+            float lengthSquared = up.sqrMagnitude;
+            if (lengthSquared < 1e-10f) return false;
+            position += up * (lift / Mathf.Sqrt(lengthSquared));
+            return true;
+        }
 
         internal bool TryTownSurface(PlanetLocation loc,Camera visibilityCamera,Rect viewport,float margin,
             out Vector3 position,out Quaternion rotation)

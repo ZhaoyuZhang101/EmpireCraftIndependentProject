@@ -48,6 +48,8 @@ namespace Orbis.Flat
         // FlatMapFragment suppresses a road's own symbol for code 5, while adjacent road and bridge tiles still connect to it.
         internal const byte ProjectedRoadCode = 5;
         readonly Dictionary<int,int> projectedRoadSpans = new Dictionary<int,int>();
+        internal int RoadCoverageRevision { get; private set; }
+        internal bool HasProjectedRoad(int tile) => projectedRoadSpans.ContainsKey(tile);
         readonly HashSet<int> dirtyRoadSymbols = new HashSet<int>();
         FlatRiverAtlas riverAtlas;
         FlatEarthPolarRelief earthRelief;
@@ -368,7 +370,8 @@ namespace Orbis.Flat
         }
 
         internal bool InSettlementDetail { get; private set; }
-        internal bool ShowsPoliticalTerrain => VisibleLayer == MapLayer.Nations && !InSettlementDetail;
+        internal bool ShowsPoliticalTerrain => FlatPalette.IsPolitical(VisibleLayer) && !InSettlementDetail;
+        internal bool ShowsCk3Atlas => VisibleLayer == MapLayer.Ck3Atlas && !InSettlementDetail;
 
         internal bool SetSettlementDetail(bool active)
         {
@@ -383,6 +386,7 @@ namespace Orbis.Flat
             bool natural = FlatPalette.SurfaceLayer(VisibleLayer) == MapLayer.Natural || VisibleLayer == MapLayer.Nations && InSettlementDetail;
             Material.SetFloat("_Natural", natural ? 1 : 0);
             Material.SetFloat("_Political", ShowsPoliticalTerrain ? 1 : 0);
+            Material.SetFloat("_Ck3Atlas", ShowsCk3Atlas ? 1 : 0);
         }
         public void Flush(bool force=false)
         {
@@ -503,7 +507,11 @@ namespace Orbis.Flat
             else if (count > 1) projectedRoadSpans[tile] = count - 1;
             else if (count == 1) projectedRoadSpans.Remove(tile);
             else return;
-            if (add ? count == 0 : count == 1) dirtyRoadSymbols.Add(tile);
+            if (add ? count == 0 : count == 1)
+            {
+                dirtyRoadSymbols.Add(tile);
+                unchecked { RoadCoverageRevision++; }
+            }
         }
 
         // Projection changes need just the structure byte, in the same frame as the mesh switches.

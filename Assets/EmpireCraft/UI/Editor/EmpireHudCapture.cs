@@ -138,16 +138,19 @@ namespace EmpireCraft.EditorTools
             Call(app, "TickEmpireHud");
         }
 
-        static void Render(FlatWorldApp app, Camera camera, FlatScrollNavigator nav, string path)
+        internal static void Render(FlatWorldApp app, Camera camera, FlatScrollNavigator nav, string path, RenderTexture overlay = null)
         {
-            var rt = RenderTexture.GetTemporary(Width, Height, 24, RenderTextureFormat.ARGB32);
+            var uiFrame = overlay ? overlay : uiTarget;
+            var rt = RenderTexture.GetTemporary(uiFrame.width, uiFrame.height, 24, RenderTextureFormat.ARGB32);
             var previous = camera.targetTexture; var active = RenderTexture.active;
+            var viewport = camera.pixelRect;
             try
             {
-                camera.targetTexture = rt; nav.SetViewport(new Rect(0, 0, Width, Height));
+                camera.targetTexture = rt;
+                nav.SetViewport(new Rect(0, 0, rt.width, rt.height));
                 nav.Tick(0, app.CalendarDay); nav.SyncMaterials(); camera.Render();
                 var world = Read(rt);
-                var ui = Read(uiTarget);
+                var ui = Read(uiFrame);
                 var a = world.GetPixels32(); var b = ui.GetPixels32();
                 for (int i = 0; i < a.Length; i++)
                 {
@@ -161,14 +164,19 @@ namespace EmpireCraft.EditorTools
                 UnityEngine.Object.DestroyImmediate(world); UnityEngine.Object.DestroyImmediate(ui);
                 Debug.Log("EmpireHudCapture wrote " + path);
             }
-            finally { camera.targetTexture = previous; RenderTexture.active = active; RenderTexture.ReleaseTemporary(rt); }
+            finally
+            {
+                camera.targetTexture = previous;
+                nav.SetViewport(viewport); nav.Tick(0, app.CalendarDay); nav.SyncMaterials();
+                RenderTexture.active = active; RenderTexture.ReleaseTemporary(rt);
+            }
         }
 
         static Texture2D Read(RenderTexture source)
         {
             RenderTexture.active = source;
-            var image = new Texture2D(Width, Height, TextureFormat.RGBA32, false);
-            image.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
+            var image = new Texture2D(source.width, source.height, TextureFormat.RGBA32, false);
+            image.ReadPixels(new Rect(0, 0, source.width, source.height), 0, 0);
             image.Apply();
             return image;
         }

@@ -30,13 +30,17 @@ namespace Orbis.Flat
         }
         // Place names are drawn in the viewport over the ordinary terrain textures.
         internal static MapLayer SurfaceLayer(MapLayer layer) =>
-            layer == MapLayer.NaturalGeography ? MapLayer.Natural : layer;
+            layer == MapLayer.NaturalGeography || layer == MapLayer.Ck3Atlas ? MapLayer.Natural : layer;
+
+        internal static bool IsPolitical(MapLayer layer) => layer == MapLayer.Nations || layer == MapLayer.Ck3Atlas;
 
         internal static bool UsesNaturalScenery(MapLayer layer) =>
             SurfaceLayer(layer) == MapLayer.Natural || layer == MapLayer.Nations;
 
         public static string Legend(MapLayer layer)
         {
+            if (layer == MapLayer.Ck3Atlas)
+                return "远景以纸图显示山川与海岸，各国疆界用本国颜色描边。拉近可见地表，进入城市后收起疆域与国名。";
             if (layer == MapLayer.NaturalGeography)
                 return "远看大洲与大洋，放大查看半岛、平原、近海等地名。点击地表可查看此处所属的自然地理区域。";
             var text=new System.Text.StringBuilder();

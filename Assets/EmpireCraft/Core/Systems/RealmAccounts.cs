@@ -231,6 +231,9 @@ namespace EmpireCraft.Core
             LastFrameMonths = 0;
             _target = (int)Math.Floor((day - _originDay) / DaysPerMonth);
             if (World.Month < _target) FrameJobs.Run("empire.month", FrameJobs.Priority.Normal, _step);
+            // Road geometry is derived work and keeps filling in while the calendar is paused.
+            if (PortedSystems.Enabled && ReferenceEquals(World, EmpireWorld.Current))
+                FrameJobs.Run("empire.roadNetwork", FrameJobs.Priority.Low, RoadNetwork.Tick, measure: false);
             CityGatheringSites.AdvanceWorld(World,MapMonth(day)*DaysPerMonth);
             return LastFrameMonths;
         }
@@ -242,7 +245,9 @@ namespace EmpireCraft.Core
         }
 
         // Opening sizes for a map: about 300 cities and 40 realms on a 1024-wide world.
-        public static EmpireWorld Open(Orbis.Flat.WorldData map, ulong seed)
+        public static EmpireWorld Open(Orbis.Flat.WorldData map, ulong seed) => Open(map, seed, null);
+
+        public static EmpireWorld Open(Orbis.Flat.WorldData map, ulong seed, WorldMapEra selectedScenario)
         {
             var world = new EmpireWorld(map, seed);
             int cities = Math.Max(30, (int)(300L * map.Width * map.Width / (1024L * 1024L)));
@@ -256,6 +261,7 @@ namespace EmpireCraft.Core
             CultureGeography.Assign(world);
             CultureNames.NameOpening(world);
             SettlementGround.FoundOpeningVillages(world);
+            SilkRoadSystem.BuildForScenario(world, selectedScenario);
             ChronicleTracker.InitializeOpening(world);
             return world;
         }

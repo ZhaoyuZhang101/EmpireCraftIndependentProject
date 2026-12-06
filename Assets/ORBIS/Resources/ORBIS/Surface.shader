@@ -2,6 +2,7 @@ Shader "ORBIS/Surface"
 {
  Properties
  {
+  [HideInInspector] _Ck3Atlas("CK3 cartographic terrain",Float)=0
   [HideInInspector] _TownLightAtlas("Inhabited settlement lights",2D)="black"{}
   [HideInInspector] _TownLightCatalog("Settlement catalogue ready",Float)=0
   [HideInInspector] _VegetationSeasonTex("Climate vegetation seasons",2D)="white"{}
@@ -142,7 +143,13 @@ Shader "ORBIS/Surface"
     float3 east=normalize(float3(radial.z,0,-radial.x)+float3(1e-6,0,0)),north=normalize(cross(radial,east));
     float3 localLight=float3(dot(sun,east),dot(sun,north),dot(sun,radial));
     float3 localView=normalize(float3(dot(view,east),dot(view,north),max(.02,dot(view,radial))));
-    float pixelsPerTile=1/max(1e-5,max(length(ddx(uv*_MapSize.xy)),length(ddy(uv*_MapSize.xy))));
+    float2 dx=ddx(uv*_MapSize.xy),dy=ddy(uv*_MapSize.xy);
+    if(_Ck3Atlas>.5)
+    {
+     dx.x-=round(dx.x/_MapSize.x)*_MapSize.x;
+     dy.x-=round(dy.x/_MapSize.x)*_MapSize.x;
+    }
+    float pixelsPerTile=1/max(1e-5,max(length(dx),length(dy)));
     float night=1-smoothstep(-.12,.16,dot(radial,sun));
     float3 sky=_OrbisNightSkyColor.rgb*_OrbisNightParams.y+_OrbisAirglowColor.rgb*_OrbisNightParams.z;
     float moon=max(0,dot(normal,_OrbisMoon.xyz))*_OrbisMoon.w;
@@ -153,11 +160,13 @@ Shader "ORBIS/Surface"
     illumination+=max(0,dot(normal,sun))*float3(1.04,1.02,.96)*max(.1,_SolarEnergy)*1.35;
     illumination=lerp(float3(.95,.97,1),illumination,_Night);
     float3 col=FlatColor(i.color.rgb)*_Tint.rgb;
+    float3 macroAlbedo=col;
+    float atlasLake=0,atlasRiverWater=0,paperCoverage=0;
     float water=smoothstep(.45,.9,i.color.a);
-    float2 terrainGradient=0;
+    float2 terrainGradient=0,landformRise=0;
     float landBed=0;
     float4 terrainRelief=float4(1,1,1,0);
-    float waterKind=0,lakeReceiver=0,lakeIce=0,lakePixelKm=40030.2*FlatEarthGroundFootprint(uv);
+    float waterKind=0,lakeReceiver=0,lakeIce=0,groundPixelKm=40030.2*FlatEarthGroundFootprint(uv);
     float riverOverviewInk=0;
     float3 riverMapColor=0;
     FlatRiverSection channel=(FlatRiverSection)0;channel.edge=8;
@@ -176,6 +185,7 @@ Shader "ORBIS/Surface"
      float surveyStrait=FlatSurveyBasinShore(uv,cell,_FlatInfo,info.g,field.g,surveyCoast);
      float surveyLake=FlatEarthLake(uv,info.g,surveyStrait,field.g);
      col=FlatEcotoneAlbedo(_FlatTerrain,cell,field.g,_SmoothTerrain);
+     macroAlbedo=col;
      season=FlatSurfaceSeason(cell,radial);
      float aa=FlatEarthShoreAA(uv,clamp(.65/max(1,pixelsPerTile),.008,.28),surveyStrait),edgeDistance;
      float2 riverBank;
@@ -185,8 +195,9 @@ Shader "ORBIS/Surface"
      river=FlatRiverDisplaySample(river,pixelsPerTile);
      channel=FlatRiverSectionAt(cell,river,field,riverBank);
      water=FlatDisplayedWaterMask(channel.edge,field.g,aa,pixelsPerTile,edgeDistance);
+     atlasRiverWater=1-smoothstep(-aa,aa,field.g);
      landBed=field.r;
-     float landSurvey=FlatEarthLandRelief(uv,1-water,landBed,terrainGradient);
+     float landSurvey=FlatEarthLandRelief(uv,1-water,landBed,terrainGradient,landformRise);
      float4 substrate=FlatNaturalGround(_GeoTex,cell,geo,pixelsPerTile,water);
      float rockWeathering=FlatRockWeathering(col,substrate.a,season.b);
      float surfaceWetness=lerp(substrate.a,season.a,saturate(_VegetationSeasonReady));
@@ -197,8 +208,9 @@ Shader "ORBIS/Surface"
      if(surveyWeight>0&&wetSupport>0)basin.r=max(.15,basin.r+(gridBed-field.r));
      float surveyDepth=FlatEarthMarineOptics(uv,surveyCoast,field.r,surveyStrait,basin,wetSupport);
      lakeReceiver=step(.5,_Natural)*FlatLakeIceReceiver(basin.a,wetSupport,surveyLake,field.g,aa);
+     atlasLake=max(surveyLake,step(1e-6,wetSupport)*saturate(basin.a-3));
      FlatEarthLakeOptics(surveyLake,field.g,basin,wetSupport);
-     [branch] if(lakeReceiver>.0001)lakeIce=lakeReceiver*FlatLakeIceCover(uv,radial,basin.r,field.g,lakePixelKm);
+     [branch] if(lakeReceiver>.0001)lakeIce=lakeReceiver*FlatLakeIceCover(uv,radial,basin.r,field.g,groundPixelKm);
      float marineSupport=wetSupport*saturate(4-basin.a);
      riverOverviewInk=riverInk*(1-closeRiver)*max(1-smoothstep(-.04,.08,field.g),channel.influence*marineSupport);
      float beachScale=FlatEarthBeachScale(surveyStrait*(1-surveyLake));
@@ -213,7 +225,7 @@ Shader "ORBIS/Surface"
      float4 landField=field;landField.r=landBed;
      col=FlatTerrainFine(col,cell,pixelsPerTile*(1-step(.999,water)),terrainGradient,landField,substrate.xy,surfaceWetness,rockWeathering,terrainLight);
      if(water<.999)
-      terrainRelief=FlatTerrainRelief(cell,gridBed,terrainGradient,terrainLight,localView,FlatWetMineral(substrate.z,surfaceWetness,field.a),max(surveyWeight,landSurvey));
+      terrainRelief=FlatTerrainRelief(cell,gridBed,landformRise,terrainLight,localView,FlatWetMineral(substrate.z,surfaceWetness,field.a),max(surveyWeight,landSurvey),groundPixelKm);
      col=lerp(col*terrainRelief.rgb,FlatColor(float3(.84,.87,.90)),terrainRelief.a);
      col=FlatWaterBanks(cell,col,terrainRelief.rgb,channel,sediment,field.g,(1-water)*_ShowBanks,aa,1/max(1,pixelsPerTile),beachScale);
      col=lerp(col,coast.albedo*terrainRelief.rgb,coast.coverage*_ShowBanks);
@@ -249,7 +261,7 @@ Shader "ORBIS/Surface"
      col=lerp(col,FlatColor(float3(.15,.40,.56))*illumination,riverOverviewInk*(1-waterIce)*.79);
     }
     if(max(polarIce,landSnow)>.001)col=lerp(col,FlatPolarIceColor(uv,water)*illumination*lerp(terrainRelief.rgb,1,water),max(polarIce,landSnow));
-    if(lakeIce>.001)col=lerp(col,FlatLakeIceColor(radial,lakePixelKm)*illumination,lakeIce);
+    if(lakeIce>.001)col=lerp(col,FlatLakeIceColor(radial,groundPixelKm)*illumination,lakeIce);
     if(_FlatWorldReady>.5)
     {
      float major;float contour=FlatContour(landBed,_ContourInterval,pixelsPerTile,major);
@@ -259,19 +271,21 @@ Shader "ORBIS/Surface"
      float2 f=frac(uv*_MapSize.xy),tileUV=(floor(uv*_MapSize.xy)+.5)*_MapSize.zw;
      if(_FlatPolitical>.5)
      {
-      col=FlatTerritoryTint(col,FlatTerritoryAt(_FlatOwners,_FlatCities,uv*_MapSize.xy),water,illumination,uv*_MapSize.xy);
+      col=FlatPoliticalSurface(col,_FlatOwners,_FlatCities,water,illumination,
+          uv*_MapSize.xy,pixelsPerTile,landBed,landformRise,field.b,field.g,riverOverviewInk,
+          macroAlbedo,atlasLake,atlasRiverWater,max(landSnow,waterIce),terrainRelief,paperCoverage);
      }
      float settlement=1-step(.5,abs(floor(info.b+.5)-1));
-     if(night*_Night*_FlatNightLights>.0001)
+     if(night*_Night*_FlatNightLights*(1-paperCoverage)>.0001)
      {
       float2 cover=0;
       if(_Clouds*_SkyReady>.001)cover=FlatCloudColumn(uv).rg;
       col+=TownNightEmission(uv,tileUV,pixelsPerTile,settlement*exp(-dot(f-.5,f-.5)*14)*.75,
-          night*_Night*_FlatNightLights,water,dot(radial,view),cover,_Clouds*_SkyReady);
+          night*_Night*_FlatNightLights*(1-paperCoverage),water,dot(radial,view),cover,_Clouds*_SkyReady);
      }
     }
     else col+=_Settlement*_Night*night*float3(.9,.38,.09);
-    col*=lerp(1,cloudShade,smoothstep(-.05,.18,dot(radial,sun)));
+    col*=lerp(1,cloudShade,smoothstep(-.05,.18,dot(radial,sun))*(1-paperCoverage));
     if(_RiverMap>.5&&_FlatWorldReady>.5)col=riverMapColor;
     if(_FlatDiagnosticDisplay>.5&&_FlatWorldReady>.5)
     {

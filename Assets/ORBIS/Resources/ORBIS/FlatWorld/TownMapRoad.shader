@@ -16,8 +16,10 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
         [HideInInspector] _FlatNightAdaptation("Local dark adaptation", Float) = 0
         [HideInInspector] _SkyTex("Geographic cloud column", 2D) = "black" {}
         [HideInInspector] _RoadShape("Length and half widths in tiles", Vector) = (1,.019,.019,.019)
+        [HideInInspector] _MapHalfPixel("Minimum regional road half-width in pixels", Float) = 0
         [HideInInspector] _TownDistrict("Parcel surface", Float) = 0
         [HideInInspector] _RoadStyle("Engineered surface: 0 historic, 1 asphalt, 2 expressway, 3 railway, 4 light rail, 5 urban collector", Float) = 0
+        [HideInInspector] _EmpireRoadGrades("Open grade, target grade, work front in tiles, enabled", Vector) = (0,0,0,0)
     }
     SubShader
     {
@@ -39,13 +41,17 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
             #include "FlatSkyComposite.cginc"
             #include "../CivilizationDemo/TownWatchLighting.cginc"
             float4 _RoadShape;
+            float _MapHalfPixel;
             half _TownDistrict;
             half _RoadStyle;
+            float4 _EmpireRoadGrades;
             struct In
             {
                 float4 vertex : POSITION;
                 float3 radial : NORMAL;
                 float2 road : TEXCOORD0;
+                float3 centre : TEXCOORD1;
+                float2 deck : TEXCOORD2;
             };
             struct Out
             {
@@ -54,12 +60,27 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                 half daylight : TEXCOORD1;
                 half3 illumination : TEXCOORD2;
                 float3 world : TEXCOORD3;
+                half deck : TEXCOORD4;
             };
             Out vert(In v)
             {
                 Out o;
                 o.pos = UnityObjectToClipPos(v.vertex);
+                // Preserve the surveyed centreline when the two wheel tracks merge into a
+                // single distant stroke. Urban paving and rail meshes retain their own width.
+                if (_MapHalfPixel > 0 && v.road.x != 0 && o.pos.w > 0)
+                {
+                    float4 centre = UnityObjectToClipPos(float4(v.centre, 1));
+                    if (centre.w > 0)
+                    {
+                        float2 offset = o.pos.xy / o.pos.w - centre.xy / centre.w;
+                        float halfPixels = length(offset * _ScreenParams.xy * .5);
+                        float extra = clamp(_MapHalfPixel / max(.001, halfPixels) - 1, 0, 3);
+                        o.pos.xy += offset * (extra * o.pos.w);
+                    }
+                }
                 o.road = v.road;
+                o.deck = v.deck.x;
                 o.world = mul(unity_ObjectToWorld, v.vertex).xyz;
                 float2 uv = OrbisFastWeatherUV(v.radial);
                 o.daylight = FlatDayWeight(v.radial);
@@ -99,7 +120,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                 alpha *= smoothstep(0, .70, endDistance);
                 float drift = (Noise(float2(ground.y*.56, x > 0 ? 1.3 : 6.1)) - .5) * .10;
                 float lane = abs(abs(x) - .39 - drift);
-                float ruts = (1 - smoothstep(.055, .22 + pixel*.18, lane)) * smoothstep(.32, 2.4, endDistance);
+                float ruts = (1 - smoothstep(.055, .22 + pixel*.18, lane)) * smoothstep(.32, 2.4, endDistance) * detail;
                 float dry = Noise(ground * .85 + float2(6.2, .5));
                 half3 soil = lerp(half3(.53,.445,.325), half3(.65,.545,.395), dry);
                 half3 base = lerp(soil, half3(.72,.625,.465), ruts * lerp(.30,.76,detail));
@@ -136,7 +157,31 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                 }
                 // ---- Engineered modern surfaces (Google-Earth-accurate 4-tier hierarchy + wide sidewalks & crosswalks) ----
                 half opaqueRoad = 0;
-                if (_RoadStyle > .5)
+                half roadStyle = _RoadStyle;
+                if (_EmpireRoadGrades.w > .5)
+                {
+                    // One strip stays open during upgrades. The new paving follows the
+                    // same work front as the workers and only replaces the finished prefix.
+                    float grade = _EmpireRoadGrades.y > 0 && along < _EmpireRoadGrades.z ? _EmpireRoadGrades.y : _EmpireRoadGrades.x;
+                    roadStyle = grade > 4.5 ? 1 : 0;
+                    if (grade > 1.5 && grade < 3.5)
+                    {
+                        bool trunk = grade > 2.5;
+                        float2 slab = ground * (trunk ? float2(3.2,1.35) : float2(2.1,1.8));
+                        slab.x += .5 * fmod(abs(floor(slab.y)), 2);
+                        float2 seam = abs(frac(slab + .5) - .5) / max(fwidth(slab), .025);
+                        float joint = 1 - smoothstep(0, 1.05, min(seam.x, seam.y));
+                        half3 stone = trunk ? half3(.64,.62,.56) : half3(.57,.53,.46);
+                        base = stone * (.94 + .10 * Hash(floor(slab))) * (1 - .28 * joint * detail);
+                        opaqueRoad = .8;
+                    }
+                    else if (grade > 3.5 && grade < 4.5)
+                    {
+                        base = half3(.48,.46,.42) * (.91 + .22 * dry + .20 * grain * detail);
+                        opaqueRoad = .9;
+                    }
+                }
+                if (roadStyle > .5)
                 {
                     float ax = abs(x);
                     float aa = max(pixel * 1.4, .01);
@@ -146,7 +191,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                     // Real Google Earth satellite optics: painted lane stripes & crosswalks resolve ONLY at close-up
                     // street zoom (< ~1 km), NEVER glowing yellow from 15-45 km satellite altitude!
                     float laneDetail = 1 - smoothstep(.022, .078, pixel);
-                    if (_RoadStyle < 1.5)
+                    if (roadStyle < 1.5)
                     {
                         // Primary Urban Boulevard (主干道): weathered charcoal asphalt + wide pale concrete sidewalks (|x| >= 0.72)
                         half3 asphalt = half3(.35,.36,.38) * (1 + .08 * tar * detail);
@@ -169,7 +214,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                         base = lerp(base, half3(.86,.86,.84), laneLine * laneDetail * .85);
                         alpha = (1 - smoothstep(.982 - aa, .982 + aa, ax)) * endFade;
                     }
-                    else if (_RoadStyle < 2.5)
+                    else if (roadStyle < 2.5)
                     {
                         // Urban Ring & Intercity Expressway (高速路): weathered dark-slate asphalt + pale concrete median
                         half3 asphalt = half3(.30,.31,.33) * (1 + .07 * tar * detail);
@@ -186,7 +231,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                         base = lerp(base, half3(.80,.68,.28), medianEdge * laneDetail * .78);
                         alpha = (1 - smoothstep(.985 - aa, .985 + aa, ax)) * endFade;
                     }
-                    else if (_RoadStyle < 3.5)
+                    else if (roadStyle < 3.5)
                     {
                         // Double-track mainline railway: ballast bed, concrete sleepers, steel rails
                         half3 ballast = half3(.47,.45,.42) * (.86 + .28 * Noise(ground * 22.0));
@@ -202,7 +247,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                         base = lerp(base, half3(.40,.47,.32), edge);
                         alpha = (1 - smoothstep(.99 - aa, .99 + aa, ax)) * endFade;
                     }
-                    else if (_RoadStyle < 4.5)
+                    else if (roadStyle < 4.5)
                     {
                         // Light-rail / tramway: green turf trackbed inside clean concrete curbs with embedded steel rails
                         half3 slab = half3(.63,.63,.61) * (.94 + .1 * tar);
@@ -235,6 +280,13 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                         base = lerp(base, half3(.82,.82,.80), centreDash * laneDetail * .68);
                         alpha = (1 - smoothstep(.980 - aa, .980 + aa, ax)) * endFade;
                     }
+                    opaqueRoad = 1;
+                }
+                if (_EmpireRoadGrades.w > .5 && i.deck > .5)
+                {
+                    float plank = 1 - smoothstep(.015, max(.045, fwidth(ground.y * 3.2)), abs(frac(ground.y * 3.2) - .5));
+                    base = lerp(half3(.47,.39,.30) * (1 - .22 * plank * detail), half3(.66,.59,.47), smoothstep(.78,.88,abs(x)));
+                    alpha = 1 - smoothstep(.88 - pixel*.3, .99 + pixel*.25, abs(x));
                     opaqueRoad = 1;
                 }
                 // The ORBIS native camera consumes linear scene radiance even in its Gamma project.

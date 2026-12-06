@@ -62,14 +62,15 @@ namespace EmpireCraft.Core
             var m=w.Map;int count=w.Cities.Count;
             for(int id=0;id<count;id++)
             {
-                var c=w.Cities[id];if(!c.Alive)continue;
+                var c=w.Cities[id];if(!c.Alive||c.HasPioneerFrontier)continue;
                 double capacity=Capacity(w,c);
                 if(c.Population<capacity*.75)continue;
                 int best=-1;float bestScore=-1;
                 foreach(int t in c.Tiles)
                     for(int d=0;d<4;d++)
                     {
-                        int n=m.Neighbor(t,d);if(n<0||w.TileCity[n]>=0||!w.Claimable(n))continue;
+                        int n=m.Neighbor(t,d);if(n<0||w.TileCity[n]>=0||!w.Claimable(n)||WorldOps.ProvinceObstacle(w,n,c)!=null||
+                            w.Map.NaturalProvinces!=null&&WorldOps.ClaimEntryObstacle(w,c,n)!=null)continue;
                         float distance=w.Distance(c.Tile,n);if(distance>7)continue;
                         float s=m.Fertility[n]-distance*.04f;if(s>bestScore||(s==bestScore&&n<best)){bestScore=s;best=n;}
                     }
@@ -92,7 +93,7 @@ namespace EmpireCraft.Core
                     foreach(int t in city.Tiles)
                         for(int d=0;d<4;d++)
                         {
-                            int n=w.Map.Neighbor(t,d);if(n<0||w.TileCity[n]>=0)continue;
+                            int n=w.Map.Neighbor(t,d);if(n<0||!WorldOps.CanFoundAt(w,n))continue;
                             float s=EmpireBootstrap.SiteScore(w,n);if(s<=bestScore)continue;
                             bool crowded=false;foreach(var other in w.Cities)if(other.Alive&&w.Distance(other.Tile,n)<5){crowded=true;break;}
                             if(!crowded){bestScore=s;best=n;}

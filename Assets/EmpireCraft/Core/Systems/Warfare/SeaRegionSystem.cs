@@ -80,6 +80,13 @@ public static class SeaRegionSystem
         if (_seaAtBuild[zone.Index] != IsSea(zone)) _dirty = true;
     }
 
+    internal static void OnTerrainRebuilt()
+    {
+        _world = null;
+        _dirty = true;
+        ShoreCache.Clear();
+    }
+
     // 城的海岸：本城临海的陆上地块(中心格坐标)及外面海区所在的水域；Offset 是离城心最远的一处(按距离粗筛用)。
     // 水师辐射量到对方最近的海岸，不量城心(玩家反馈"两个隔海的国家一千五百年没打下来"：城心在内陆几十格的城，
     // 隔着窄海也"够不着")。按城缓存，一个月或城的地块数变了重算

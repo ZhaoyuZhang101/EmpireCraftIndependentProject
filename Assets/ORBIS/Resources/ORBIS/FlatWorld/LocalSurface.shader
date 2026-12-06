@@ -2,6 +2,7 @@ Shader "ORBIS/FlatWorld/LocalSurface"
 {
  Properties
  {
+  [HideInInspector] _Ck3Atlas("CK3 cartographic terrain",Float)=0
   [HideInInspector] _FlatDayNight ("Planetary day and night", Float) = 0
   [HideInInspector] _FlatNightAdaptation ("Local dark adaptation", Float) = 0
   [HideInInspector] _OrbisNightParams ("Night light settings", Vector) = (0,1,1,1)
@@ -33,6 +34,7 @@ Shader "ORBIS/FlatWorld/LocalSurface"
   [HideInInspector] _TownPaving("Surveyed courtyard materials",2D)="black"{}
   [HideInInspector] _FoldHeightTex("Geographic fold elevations",2D)="black"{}
   [HideInInspector] _FoldHeightWeight("Fold geometry filter",Float)=0
+  [HideInInspector] _ParchmentProjection("Cartographic scale and relief flattening",Vector)=(0,0,0,0)
   [HideInInspector] _PlantHeightTex("Local terrain vertex heights",2D)="black"{}
   [HideInInspector] _PlantLattice("Local height lattice",Vector)=(0,0,0,0)
   [HideInInspector] _EcologyTex("Derived ecology traits",2D)="black"{}
@@ -146,6 +148,7 @@ Shader "ORBIS/FlatWorld/LocalSurface"
    #pragma multi_compile_local_fragment __ ORBIS_RIVER_RASTER ORBIS_RIVER_VECTORS ORBIS_PREVIEW ORBIS_DIAGNOSTIC
    #pragma multi_compile_local_fragment __ ORBIS_INSTANCE_FOREST
    #define ORBIS_SURFACE_RIVER_VARIANTS 1
+   #define ORBIS_PUBLISHED_RIVER_KEYWORDS 1
    #define ORBIS_USE_FRAG_CYCLONE_WIND 1
    #include "Water/FlatWater.cginc"
    #define ORBIS_SCROLL_SURFACE 1

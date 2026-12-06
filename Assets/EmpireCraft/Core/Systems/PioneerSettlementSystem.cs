@@ -31,7 +31,9 @@ namespace EmpireCraft.Core
             bool expansion = WorldLaws.KingdomExpansion.IsEnabled() && !WorldLaws.FixedSettlements.IsEnabled();
             for (int i = world.Pioneers.Count - 1; i >= 0; i--)
                 Advance(world, i, expansion);
-            if (world.Month < 1 || !expansion || !CityPopulationSystem.AbstractPopulationEnabled) return;
+            if (world.Month < 1 || !expansion) return;
+            if (!CityTerritoryProtection.BordersFixed) PioneerFrontier.AdvanceMonth(world);
+            if (!CityPopulationSystem.AbstractPopulationEnabled) return;
 
             // Every city gets its own calendar slot. Large worlds stretch the
             // cycle instead of spending a frame testing all their frontiers.
@@ -44,7 +46,7 @@ namespace EmpireCraft.Core
                 var city = world.Cities[id];
                 var realm = city.Realm;
                 if (!city.Alive || realm == null || !realm.Alive || realm.IsWild ||
-                    city.GetOrCreate().OccupiedStatus?.Count > 0 || HasParty(world, city.Id)) continue;
+                    city.GetOrCreate(true)?.OccupiedStatus?.Count > 0 || city.HasPioneerFrontier || HasParty(world, city.Id)) continue;
                 string culture = TechnologySystem.GetCultureOf(realm);
                 int era = string.IsNullOrEmpty(culture) ? 1 : Math.Max(1, TechnologySystem.GetEraTier(culture));
                 int laterInterval = interval * LaterIntervalMultiplier;
@@ -123,6 +125,7 @@ namespace EmpireCraft.Core
                     city.PioneerMotherRealmId = mother.Id;
                     city.PioneerTimberBalance = party.Timber;
                     Deposit(city, party);
+                    PioneerFrontier.Start(world, city, source.Id, world.Month);
                     world.RemovePioneer(index);
                     city.SetCulture(source.Culture ?? mother.Culture);
                     city.SetReligion(source.Religion ?? mother.Religion);

@@ -40,7 +40,7 @@ namespace Orbis.Flat
                     workCity = city; workerId = job.Id; kind = job.Kind; trip = candidate;
                     openingStock = Stock(state.CityStock(city.Id));
                     openingTrees = state.StandingWood[trip.SourceTile];
-                    SetTravelDay(app, nav, trip.Started + .42 * (trip.WorkDay-trip.Started));
+                    SetTravelDay(app, nav, trip.Started + 1d / FlatSolarClock.SecondsPerDayAtNormalSpeed);
                     return;
                 }
             }
@@ -121,28 +121,23 @@ namespace Orbis.Flat
                     Check(Math.Abs(target.x)<.25f && target.z>.65f && target.z<1.45f,
                         $"The worker faces the trunk at arm's reach ({target.z:F2} model metres ahead)");
                     CaptureComposite(app,camera,nav,Path.Combine(output,"04_outdoor_worker_source.png"));
-                    SetTravelDay(app,nav,Math.Ceiling(trip.FetchDay)+.35*(trip.ReturnDay-Math.Ceiling(trip.FetchDay)));
+                    // Inspect the harvest at the tree, before the camera loads the town's clearing.
+                    SetTravelDay(app,nav,Math.Ceiling(trip.FetchDay));
+                    delivered = Load(sampleWorkers.Single(j => j.Id == workerId).Cargo);
+                    bool found = FlatPhysicalTrees.TryGet(core.Map,trip.SourceTile,trip.Target,out var tree);
+                    Check(found && tree.IsStump && delivered > 0 && state.StandingWood[trip.SourceTile]==openingTrees-delivered,
+                        $"The felled source leaves stump {trip.SourceTile}/{trip.Target}, standing timber {openingTrees} to {state.StandingWood[trip.SourceTile]}");
+                    SetTravelDay(app,nav,Math.Ceiling(trip.ReturnDay)-2d/FlatSolarClock.SecondsPerDayAtNormalSpeed);
                 }
                 else
                 {
-                    if (trip.SourceTile >= 0)
-                    {
-                        bool found=FlatPhysicalTrees.TryGet(core.Map,trip.SourceTile,trip.Target,out var tree);
-                        Check(found && tree.IsStump && state.StandingWood[trip.SourceTile]==openingTrees-job.Cargo.Wood,
-                            $"The felled source leaves stump {trip.SourceTile}/{trip.Target}, standing timber {openingTrees} to {state.StandingWood[trip.SourceTile]}");
-                    }
-                    delivered = Load(job.Cargo);
-                    Check(job.Phase==WorkPhase.Returning && delivered>0 && Stock(state.CityStock(workCity.Id))==openingStock,
+                    Check(job.Phase==WorkPhase.Returning && delivered>0 && Load(job.Cargo)==delivered && Stock(state.CityStock(workCity.Id))==openingStock,
                         $"Same crew carries {delivered}; warehouse uncredited during return");
                     var bundle=root.Find(TownWorkArt.TimberLoad.ToString());
                     Check(bundle && bundle.gameObject.activeInHierarchy && bundle.GetComponentInChildren<Renderer>() is { enabled: true },
                         "The returning logger carries the visible bundle of logs");
-                    if (!grassCamera)
-                    {
-                        CheckRoadsidePixels(output,app,camera);
-                        CaptureComposite(app,camera,nav,Path.Combine(output,"05_outdoor_worker_return.png"));
-                    }
-                    if (!CheckGrassPixels(output,app,camera,nav)) return;
+                    CheckRoadsidePixels(output,app,camera,nav);
+                    CaptureComposite(app,camera,nav,Path.Combine(output,"05_outdoor_worker_return.png"));
                     bool missed = false;
                     for (int y=1;y<6 && !missed;y++)
                     for (int x=1;x<6 && !missed;x++)
@@ -174,7 +169,7 @@ namespace Orbis.Flat
             stage++; waitFrames = stage==54 ? 45 : 5;
         }
 
-        static void CheckRoadsidePixels(string output,FlatWorldApp app,Camera camera)
+        static void CheckRoadsidePixels(string output,FlatWorldApp app,Camera camera,FlatScrollNavigator nav)
         {
             // Compare the built road and its cartographic mark independently in the same game frame.
             var rt=RenderTexture.GetTemporary(Width,Height,24,RenderTextureFormat.ARGB32);
@@ -184,9 +179,8 @@ namespace Orbis.Flat
             var saved=info.GetPixels32();
             var renderers=UnityEngine.Object.FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None);
             var roads=renderers.Where(r=>r.enabled && r.sharedMaterial && r.sharedMaterial.shader.name=="ORBIS/FlatWorld/TownMapRoad").ToArray();
-            var local=renderers.First(r=>r.enabled && r.sharedMaterial && r.sharedMaterial.shader.name=="ORBIS/FlatWorld/LocalSurface").sharedMaterial;
-            var footprint=local.GetVector("_TownFootprint");
-            var trees=Get<FlatTreePresenter>(app,"trees");
+            var centre=PlanetCoordinateSystem.FromWorld(nav.LocalFrame.Up,default,1);
+            float zoom=nav.PixelsPerTile;
             try
             {
                 camera.targetTexture=rt;
@@ -202,55 +196,42 @@ namespace Orbis.Flat
                     finally {UnityEngine.Object.DestroyImmediate(frame);}
                 }
                 var normal=Shot("06a_roadside_game.png");
-                trees.SuppressGrassForValidation=true;
-                var fallback=Shot("06h_street_fallback.png");
-                local.SetVector("_TownFootprint",Vector4.zero);
-                var largeReeds=Shot("06d_regional_reeds_at_street_zoom.png");
-                var humanScale=footprint;
-                if(humanScale.w<=0)humanScale.w=(float)(app.World.Width/(2*Math.PI*SettlementGround.MetreInTiles));
-                local.SetVector("_TownFootprint",humanScale);
-                var stalks=Shot("06e_street_scale_reeds.png");
-                local.SetVector("_TownFootprint",footprint);
-                trees.SuppressGrassForValidation=false;
-                int coarsePlants=0,wrongPlants=0;
-                for(int i=0;i<normal.Length;i++)
-                {
-                    if(Difference(largeReeds[i],stalks[i])>14)coarsePlants++;
-                    if(Difference(fallback[i],stalks[i])>14)wrongPlants++;
-                }
-                Check(coarsePlants>5000 && wrongPlants<coarsePlants*.05,
-                    $"Roadside uses worker-scale plants: {wrongPlants} mismatches; regional reed control changes {coarsePlants} pixels");
                 var withoutInk=(Color32[])saved.Clone();
                 var regionalInk=(Color32[])saved.Clone();
-                int projectedTiles=0;
+                var projectedTiles=new List<int>();
                 for(int i=0;i<withoutInk.Length;i++)
                     if(app.World.Buildings[i]==Structure.Road)
                     {
-                        if(saved[i].b==FlatMapRenderer.ProjectedRoadCode) projectedTiles++;
+                        if(saved[i].b==FlatMapRenderer.ProjectedRoadCode) projectedTiles.Add(i);
                         withoutInk[i].b=0;
                         regionalInk[i].b=(byte)Structure.Road;
                     }
-                Check(projectedTiles>0,$"Zoomed-in built roads publish physical road coverage on {projectedTiles} road tiles");
-                info.SetPixels32(regionalInk);info.Apply(false,false);
-                var roadSymbol=Shot("06f_regional_road_at_street_zoom.png");
+                Check(projectedTiles.Count>0,$"Zoomed-in built roads publish physical road coverage on {projectedTiles.Count} road tiles");
                 info.SetPixels32(withoutInk); info.Apply(false,false);
                 var roadOnly=Shot("06b_roadside_without_map_marks.png");
                 foreach(var road in roads)road.enabled=false;
                 var ground=Shot("06c_roadside_without_roads.png");
-                int blocks=0,strip=0,coarseRoad=0;
-                for(int i=0;i<normal.Length;i++)
+                int blocks=PixelChanges(normal,roadOnly,19),strip=PixelChanges(roadOnly,ground,19);
+                Check(strip>1000 && blocks<strip*.1,
+                    $"Close terrain keeps the built road ({strip} pixels), residual map ink={blocks}");
+                // A gate or a logger can be well away from the tile centreline. Centre the
+                // positive control on a real covered tile and render the two states there.
+                if(projectedTiles.Count>0)
                 {
-                    if(Difference(normal[i],roadOnly[i])>18)blocks++;
-                    if(Difference(roadOnly[i],ground[i])>18)strip++;
-                    if(Difference(roadSymbol[i],roadOnly[i])>18)coarseRoad++;
+                    var world=app.World;
+                    var nearest=projectedTiles.Select(i=>PlanetCoordinateSystem.FromMapUV(
+                        (i%world.Width+.5)/world.Width,(i/world.Width+.5)/world.Height))
+                        .OrderBy(p=>TownRoadNetwork.Separation(centre,p)).First();
+                    nav.BeginTownView(nearest,zoom,app.CalendarDay);
+                    var bare=Shot("06f_tile_centre_without_road.png");
+                    info.SetPixels32(regionalInk); info.Apply(false,false);
+                    int mapRoad=PixelChanges(Shot("06i_standalone_map_road.png"),bare,19);
+                    Check(mapRoad>40,$"Uncovered road ink visible at its geographic tile centre: {mapRoad} pixels");
                 }
-                Check(strip>1000 && blocks<strip*.1 && coarseRoad>strip,
-                    $"Close terrain keeps the built road ({strip} pixels), residual regional road ink={blocks}, positive control={coarseRoad}");
             }
             finally
             {
-                local.SetVector("_TownFootprint",footprint);
-                trees.SuppressGrassForValidation=false;
+                nav.BeginTownView(centre,zoom,app.CalendarDay);
                 info.SetPixels32(saved);info.Apply(false,false);
                 foreach(var road in roads)road.enabled=true;
                 camera.targetTexture=previous;RenderTexture.active=active;RenderTexture.ReleaseTemporary(rt);

@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 namespace Orbis.Flat
 {
@@ -301,35 +302,46 @@ namespace Orbis.Flat
             // towards river banks and slopes inside the town.
             {
                 int ds = Math.Max(1, size / 1024), m = (size + ds - 1) / ds; float cell = (float)(mpp * ds);
-                var inside = new float[m * m]; var outside = new float[m * m];
-                for (int j = 0; j < m; j++)
-                    for (int i = 0; i < m; i++)
-                    {
-                        bool on = img[(Math.Min(size - 1, j * ds + ds / 2) * size + Math.Min(size - 1, i * ds + ds / 2)) * 4 + 3] > 0;
-                        inside[j * m + i] = on ? 1e6f : 0; outside[j * m + i] = on ? 0 : 1e6f;
-                    }
-                Chamfer(inside, m, cell); Chamfer(outside, m, cell);
-                double rOut = Math.Max(10, Math.Min(42, halfExtent * .036)), rIn = rOut * .55, ragged = rOut * .6;
-                for (int j = 0; j < size; j++)
-                    for (int i = 0; i < size; i++)
-                    {
-                        double fx = Math.Max(0, Math.Min(m - 1.001, (i + .5) / ds - .5)), fy = Math.Max(0, Math.Min(m - 1.001, (j + .5) / ds - .5));
-                        int i0 = (int)fx, j0 = (int)fy, k0 = j0 * m + i0, i1 = Math.Min(m - 1, i0 + 1), j1 = Math.Min(m - 1, j0 + 1);
-                        double tx = fx - i0, ty = fy - j0;
-                        double Signed(int q) => inside[q] - outside[q];
-                        double sd = (Signed(k0) * (1 - tx) + Signed(j0 * m + i1) * tx) * (1 - ty) + (Signed(j1 * m + i0) * (1 - tx) + Signed(j1 * m + i1) * tx) * ty;
-                        if (sd > rIn + ragged || sd < -rOut - ragged) continue;
-                        double wx = ox + (i + .5) * mpp, wy = oy + (j + .5) * mpp;
-                        double noise = (Wear(wx / 23 + 7.3, wy / 23 - 3.1) * .68 + Wear(wx / 6.5 - 9.2, wy / 6.5 + 2.4) * .32 - .5) * 2 * ragged;
-                        double t = Math.Max(0, Math.Min(1, (sd + noise + rOut) / (rIn + rOut))), f = t * t * (3 - 2 * t);
-                        int k = (j * size + i) * 4;
-                        if (img[k + 3] > 0) img[k + 3] = (byte)(img[k + 3] * f);
-                        else if (f > .03 && Open(i, j))
+                // Raster jobs own separate scratch buffers. Every used element is initialized
+                // before the chamfer passes, so even overlapping cities can reuse the pool.
+                var inside = ArrayPool<float>.Shared.Rent(m * m);
+                var outside = ArrayPool<float>.Shared.Rent(m * m);
+                try
+                {
+                    for (int j = 0; j < m; j++)
+                        for (int i = 0; i < m; i++)
                         {
-                            var col = Worn(veil, i, j);
-                            img[k] = col.Item1; img[k + 1] = col.Item2; img[k + 2] = col.Item3; img[k + 3] = (byte)(236 * f);
+                            bool on = img[(Math.Min(size - 1, j * ds + ds / 2) * size + Math.Min(size - 1, i * ds + ds / 2)) * 4 + 3] > 0;
+                            inside[j * m + i] = on ? 1e6f : 0; outside[j * m + i] = on ? 0 : 1e6f;
                         }
-                    }
+                    Chamfer(inside, m, cell); Chamfer(outside, m, cell);
+                    for (int k = 0; k < m * m; k++) inside[k] -= outside[k];
+                    double rOut = Math.Max(10, Math.Min(42, halfExtent * .036)), rIn = rOut * .55, ragged = rOut * .6;
+                    for (int j = 0; j < size; j++)
+                        for (int i = 0; i < size; i++)
+                        {
+                            double fx = Math.Max(0, Math.Min(m - 1.001, (i + .5) / ds - .5)), fy = Math.Max(0, Math.Min(m - 1.001, (j + .5) / ds - .5));
+                            int i0 = (int)fx, j0 = (int)fy, k0 = j0 * m + i0, i1 = Math.Min(m - 1, i0 + 1), j1 = Math.Min(m - 1, j0 + 1);
+                            double tx = fx - i0, ty = fy - j0;
+                            double sd = (inside[k0] * (1 - tx) + inside[j0 * m + i1] * tx) * (1 - ty) + (inside[j1 * m + i0] * (1 - tx) + inside[j1 * m + i1] * tx) * ty;
+                            if (sd > rIn + ragged || sd < -rOut - ragged) continue;
+                            double wx = ox + (i + .5) * mpp, wy = oy + (j + .5) * mpp;
+                            double noise = (Wear(wx / 23 + 7.3, wy / 23 - 3.1) * .68 + Wear(wx / 6.5 - 9.2, wy / 6.5 + 2.4) * .32 - .5) * 2 * ragged;
+                            double t = Math.Max(0, Math.Min(1, (sd + noise + rOut) / (rIn + rOut))), f = t * t * (3 - 2 * t);
+                            int k = (j * size + i) * 4;
+                            if (img[k + 3] > 0) img[k + 3] = (byte)(img[k + 3] * f);
+                            else if (f > .03 && Open(i, j))
+                            {
+                                var col = Worn(veil, i, j);
+                                img[k] = col.Item1; img[k + 1] = col.Item2; img[k + 2] = col.Item3; img[k + 3] = (byte)(236 * f);
+                            }
+                        }
+                }
+                finally
+                {
+                    ArrayPool<float>.Shared.Return(outside);
+                    ArrayPool<float>.Shared.Return(inside);
+                }
             }
             // buildings (near): a flat outline each, a shade darker round the edge
             if (detail)

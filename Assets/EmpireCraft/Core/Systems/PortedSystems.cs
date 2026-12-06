@@ -262,7 +262,7 @@ namespace EmpireCraft.Core
             Run("culture upkeep", () => CultureGeography.Upkeep(w));
             Run("ambition", AmbitionSystem.Yearly);
             Run("hostages", HostageSystem.Yearly);
-            Run("road treaties", RoadTreatySystem.Yearly);
+            // RoadBuildingSystem settles road treaties once with annual road upkeep.
             foreach (var empire in w.Empires.list.ToArray())
                 if (empire.Alive && empire.CoreKingdom != null && empire.CoreKingdom.Alive) EmpireYear(empire);
             Run("aw3: yearly", () => AW3Systems.Year(w));

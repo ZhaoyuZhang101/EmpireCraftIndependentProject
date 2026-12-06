@@ -53,6 +53,7 @@ def release(blob):
 
 
 SHADERS = [
+    "Assets/EmpireCraft/UI/Resources/EmpireCraft/Shaders/EmpireRoadOverlay.shader",
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/BattleWater.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/PhysicalTrees.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/PhysicalGrass.shader",
@@ -60,6 +61,7 @@ SHADERS = [
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/LocalSurface.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/WildlifeActors.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/TownMapRoad.shader",
+    "Assets/ORBIS/Resources/ORBIS/FlatWorld/NaturalGeographyInk.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/ScrollSurface.shader",
     "Assets/ORBIS/Resources/ORBIS/Surface.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/TreeBanks.shader",

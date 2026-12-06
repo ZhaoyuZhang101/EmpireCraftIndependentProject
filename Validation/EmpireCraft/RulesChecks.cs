@@ -156,7 +156,11 @@ public static partial class RulesChecks
         Realm realm = w.LiveRealms[0], other = w.LiveRealms[1]; City city = realm.Capital;
         var state = realm.GetOrCreate();
         Check(state != null && ReferenceEquals(state, realm.GetOrCreate()) && !ReferenceEquals(state, other.GetOrCreate()), "a realm keeps one state record of its own");
-        Check(other.Capital.GetOrCreate(true) == null, "asking for saved state does not create it");
+        // An opening village can legitimately read and cache its capital's culture while receiving a name.
+        int free = Enumerable.Range(0, map.Count).First(t => w.Settleable(t) && w.TileCity[t] < 0);
+        var newTown = WorldOps.FoundCity(w, free, other, "New town");
+        Check(newTown.GetOrCreate(true) == null && !ExtensionManager<City, CityExtension.CityExtraData>._table.TryGetValue(newTown, out _),
+            "asking for saved state does not create it");
         city.GetOrCreate().Money = 1234;
         Check(city.GetTreasuryBalance() == 1234 && city.GetMoney() == 1234, "city treasury reads back through the ported accessors");
         Check(ReferenceEquals(city.GetOrCreate(true), city.GetOrCreate()), "created state is found again");
@@ -764,7 +768,10 @@ public static partial class RulesChecks
         Console.WriteLine("   chronicle: " + WorldChronicle.Entries.Count + " entries (" + string.Join(", ", WorldChronicle.Entries
             .GroupBy(e => e.kind ?? "?").OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => g.Key + " " + g.Count())) + ")");
         Check(WorldChronicle.Entries.Count > 0, "world messages go into the chronicle");
-        var realm = w.LiveRealms.OrderByDescending(r => r.past_rulers.Count).ThenBy(r => r.Id).First();
+        // A realm that has become the imperial core uses its empire's reign book.
+        // Choose a kingdom entry to exercise the annals fallback after any opening.
+        var realm = w.LiveRealms.Where(r => r.GetEmpire()?.CoreKingdom != r)
+            .OrderByDescending(r => r.past_rulers.Count).ThenBy(r => r.Id).First();
         var article = NationWiki.For(realm);
         Check(article != null && article.Title.Length > 0 && article.Lead.Length > 0, "a living realm has an entry with a lead");
         Check(article.Facts.Any(f => f.label == LM.Get("nation_wiki_fact_founded")), "its infobox says when it was founded");
@@ -792,6 +799,9 @@ public static partial class RulesChecks
         var proclaimed = NationWiki.For(empire);
         Check(proclaimed != null && proclaimed.Kind == LM.Get("nation_wiki_kind_empire") && proclaimed.Reigns.Count > 0 &&
               proclaimed.Sections.First(s => s.Key == NationWiki.Rulers).Rows.Count == proclaimed.Reigns.Count, "a living empire's entry lists its reigns");
+        var coreEntry = NationWiki.For(realm2);
+        Check(coreEntry?.Empire == empire && coreEntry.Reigns.SequenceEqual(proclaimed.Reigns),
+            "the imperial core uses its empire's reign book");
         var unifiedEmpire = ChronicleCompiler.BuildArticle(w2, w2.Chronicle.PolityIdOfRealm(realm2.Id), traditional: false);
         Check(unifiedEmpire != null && unifiedEmpire.InfoboxFacts.Any(f => f.Key == "称帝") &&
               unifiedEmpire.Sections[4].TableRows.Any(r => r.Key == "中枢官署" || r.Key == "地方官署"),
@@ -1327,12 +1337,15 @@ public static partial class RulesChecks
             foreach (var near in other.NeighbourCities)
                 Check(near != other && near.NeighbourCities.Contains(other), "neighbouring is mutual");
         Check(w.Cities.All(c => c.NeighbourRealms.All(r => r != c.Realm && r.Alive)), "neighbouring realms are foreign and alive");
-        var free = city.Zones.SelectMany(c => c.Neighbours).FirstOrDefault(c => c.City == null && c.IsLand);
+        var free = city.Zones.SelectMany(c => c.Neighbours).FirstOrDefault(c => c.City == null && c.IsLand &&
+            WorldOps.ClaimEntryObstacle(w, city, c.Index) == null && WorldOps.ProvinceObstacle(w, c.Index, city) == null);
         if (free != null)
         {
             int before = city.Tiles.Count;
             city.AddZone(free); city.AddZone(free);
-            Check(city.Tiles.Count == before + 1 && free.City == city && city.Zones.Contains(free), "a city takes a free cell next to its land once");
+            var unit = w.Map.NaturalProvinces.TilesOf(w.Map.NaturalProvinces.ProvinceAt(free.Index));
+            Check(city.Tiles.Count == before + unit.Count && unit.All(tile => w.CityAt(tile) == city) && city.Zones.Contains(free),
+                "a city takes an adjacent natural province once");
             city.RemoveZone(free); city.RemoveZone(seat);
             Check(city.Tiles.Count == before && free.City == null && seat.City == city && !city.Zones.Contains(free), "a city gives a cell back but never its seat");
         }

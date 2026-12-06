@@ -192,7 +192,7 @@ public static class WildernessSystem
     // 改过格子、等着重判的地块；有地块被手动放行给了城(见 OnZoneTaken)时类型没变也要重划(_regroup)；
     // 有事等着(_pending)：头一件、最近一件的时间(真实时间，去抖)
     private static readonly HashSet<int> Dirty = new();
-    private static bool _regroup, _pending;
+    private static bool _regroup, _pending, _terrainRebuilt;
     private static float _firstDirtyAt, _lastDirtyAt, _nextRefresh, _retryAt;
     private static double _builtAt = -1d;
     private static int _settlementRevision, _factoryRevision;
@@ -459,6 +459,14 @@ public static class WildernessSystem
         Pending();
     }
 
+    // Keep established wilderness titles and names while the next survey rechecks the new terrain.
+    internal static void OnTerrainRebuilt()
+    {
+        if (!_built) return;
+        _terrainRebuilt = true;
+        Pending();
+    }
+
     private static void Pending()
     {
         float now = Time.realtimeSinceStartup;
@@ -669,7 +677,7 @@ public static class WildernessSystem
         _releasePending = false;
         Dirty.Clear();
         _firstDirtyAt = _lastDirtyAt = _nextRefresh = _retryAt = 0f;
-        _regroup = _pending = _attachPending = _claimPending = false;
+        _regroup = _pending = _terrainRebuilt = _attachPending = _claimPending = false;
         _builtAt = -1d;
         _titleSignature = _politicalSignature = 0L;
         Owners.Clear();
@@ -1078,6 +1086,7 @@ public static class WildernessSystem
     // reclassifyAll：全图重判(读档、换世界、开关打开)，否则只重判改过格子的地块；force：类型没变也重新连片(村镇厂区变了、地块放行给了城)
     private static void Build(bool reclassifyAll, bool force)
     {
+        if (_terrainRebuilt) { reclassifyAll = force = true; _terrainRebuilt = false; }
         var watch = SimWatch.StartNew();
         List<Cell> all = EmpireWorld.Current.Zones.All;
         int size = all.Count;

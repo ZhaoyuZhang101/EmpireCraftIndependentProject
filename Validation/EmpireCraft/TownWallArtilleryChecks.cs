@@ -11,6 +11,11 @@ public static partial class RulesChecks
         checks = 0;
         GameData.Folder = DataFolder(); RuleData.Load(); WorldLaws.Reset();
         var map = FlatGenerator.Generate(128,64,"TOWN-WALLS",TerrainPreset.Continents,default);
+        // Recreate the recorded siege's pre-province political layout. Its exact garrison,
+        // terrain and frontage drive the breach comparisons below. New-game fronts have a
+        // dedicated province scenario in TownWalls.
+        var geography = map.NaturalProvinces;
+        map.NaturalProvinces = null;
         var world = new EmpireWorld(map,8192);
         world.Activate();
         int seat = Enumerable.Range(0,map.Count).First(t => t % world.Width > 5 && t % world.Width < world.Width - 6 &&
@@ -29,6 +34,7 @@ public static partial class RulesChecks
         WorldOps.ClaimTile(world,city,village);
         WorldOps.ClaimTile(world,foe.Capital,seat + 2);
         WorldOps.ClaimTile(world,foe.Capital,seat + 1);
+        map.NaturalProvinces = geography;
         var rural = RuralSettlementSystem.Add(village % world.Width,village / world.Width,false,1,false);
         int villageKey = -rural.id, cityId = city.Id, ownerId = owner.Id, foeId = foe.Id;
         TownWallDefense.Sync(city,cityId,seat,3,6);

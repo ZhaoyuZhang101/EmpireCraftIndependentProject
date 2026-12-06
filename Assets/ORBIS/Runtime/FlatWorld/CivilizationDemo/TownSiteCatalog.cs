@@ -63,6 +63,7 @@ namespace Orbis.Flat
         internal readonly List<TownSite> Settlements = new List<TownSite>();
         public int Revision { get; private set; }
         readonly Dictionary<int, TownSite> records = new Dictionary<int, TownSite>();
+        internal IReadOnlyDictionary<int, TownSite> Records => records;
         readonly Dictionary<int, SettlementGround.Footing?> footingCache = new Dictionary<int, SettlementGround.Footing?>();
         readonly List<TownSite> next = new List<TownSite>();
         readonly HashSet<int> activeKeys = new HashSet<int>();

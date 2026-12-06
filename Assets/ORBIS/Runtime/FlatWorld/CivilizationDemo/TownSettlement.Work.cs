@@ -62,7 +62,7 @@ namespace Orbis.Flat
             for (int i=0;i<Beds.Length;i++)
             {
                 var p=Site.Offset(FieldDoor(Beds[i]));
-                CityGatheringSites.SetWorkGeometry(Site.City,door.Longitude,door.Latitude,granary.Longitude,granary.Latitude,i,p.Longitude,p.Latitude);
+                CityGatheringSites.SetWorkGeometry(Site.City,door.Longitude,door.Latitude,granary.Longitude,granary.Latitude,i,p.Longitude,p.Latitude,Site.Scale);
             }
         }
 

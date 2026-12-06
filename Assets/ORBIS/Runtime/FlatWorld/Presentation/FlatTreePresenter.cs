@@ -35,6 +35,8 @@ namespace Orbis.Flat
         readonly Mesh regionalQuad;
         readonly Texture2D crownAtlas;
         static readonly int RegionalId=Shader.PropertyToID("_TreeRegional");
+        static readonly int SceneryWeightId=Shader.PropertyToID("_ParchmentSceneryWeight");
+        float lastSceneryWeight=1;
         readonly Dictionary<int,Group> groups=new Dictionary<int,Group>();
         readonly List<FlatTreeInstance> candidates=new List<FlatTreeInstance>();
         readonly List<Drawn> drawn=new List<Drawn>();
@@ -186,10 +188,11 @@ namespace Orbis.Flat
         {
             if(disposed||!nav||!camera)return;
             float pixels=nav.PixelsPerTile;
+            float sceneryWeight=nav.ParchmentSceneryWeight;
             bool wasModels=IsDrawingModels;
-            bool stands=vegetationVisible&&world.Facts!=null&&!nav.IsGlobe&&!nav.IsAtlas&&pixels>=SpritePixelsPerTile;
+            bool stands=vegetationVisible&&sceneryWeight>0&&world.Facts!=null&&!nav.IsGlobe&&!nav.IsAtlas&&pixels>=SpritePixelsPerTile;
             IsDrawingModels=stands&&nav.IsFlat&&pixels>=(wasModels?KeepModelPixelsPerTile:ModelPixelsPerTile);
-            grassWeight=GrassVisibility(pixels);
+            grassWeight=GrassVisibility(pixels)*sceneryWeight;
             if (grassWeight <= 0) { grassCount=0; grassRadius=0; }
             regionalSprites=stands&&!IsDrawingModels&&crownAtlas&&SystemInfo.supportsInstancing;
             mode=!vegetationVisible?3:IsDrawingModels||regionalSprites?2:1;
@@ -241,6 +244,12 @@ namespace Orbis.Flat
             }
             timeDrawn=ground?ground.GetFloat(SkyClockId):Time.time;
             if(ground)BindSky(ground);
+            if(sceneryWeight!=lastSceneryWeight)
+            {
+                material.SetFloat(SceneryWeightId,sceneryWeight);
+                castShadow.SetFloat(SceneryWeightId,sceneryWeight);
+                lastSceneryWeight=sceneryWeight;
+            }
             material.SetFloat(ClockId,timeDrawn);castShadow.SetFloat(ClockId,timeDrawn);
             if (grassWeight > 0) SetGrassClock(timeDrawn);
             if(changedState || changedView || windChanged)

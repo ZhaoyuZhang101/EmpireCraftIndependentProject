@@ -48,20 +48,29 @@ public static partial class RulesChecks
         var start=Miner(port,0);
         Check(start.Phase==WorkPhase.Outbound && start.Count>=1 && start.Longitude==start.HomeLongitude && start.Cargo.IsEmpty, "A new map dispatches visible miners on the first day");
         Check(CityGatheringSites.HasDock(port) && !CityGatheringSites.TryGetFishingBoat(port,out _), "A paid dock precedes the boat");
-        CityGatheringSites.AdvanceWorld(core,1);
-        var moving=Miner(port,1);
+        double second = 1d / FlatSolarClock.SecondsPerDayAtNormalSpeed;
+        var moving=Miner(port,second);
+        double Metres(GatheringWorkerView a,GatheringWorkerView b)
+        {
+            double lon = b.Longitude-a.Longitude;
+            double east = (lon-2*Math.PI*Math.Round(lon/(2*Math.PI))) * Math.Cos((a.Latitude+b.Latitude)*.5);
+            return Math.Sqrt(east*east + Math.Pow(b.Latitude-a.Latitude,2))*map.Width/(2*Math.PI*SettlementGround.MetreInTiles);
+        }
+        double firstSecond=Metres(start,moving);
+        Check(firstSecond>=1 && firstSecond<=2.5, $"At normal speed a departing miner advances a walking stride in one second ({firstSecond:F3} m)");
         Check(moving.Longitude!=start.Longitude && moving.Longitude!=start.SourceLongitude && moving.Cargo.IsEmpty,"Miner walks between warehouse and worksite");
         var trip=ledger.GatheringTrips[start.Id];
         int working=(int)Math.Ceiling(trip.WorkDay);
         CityGatheringSites.AdvanceWorld(core,working);
         Check(Miner(port,working).Phase==WorkPhase.Working && local.Stone==0,"At the rock, work precedes pickup");
-        int returning=(int)Math.Ceiling(trip.FetchDay);
-        CityGatheringSites.AdvanceWorld(core,returning);
-        var loadedMiner=Miner(port,returning);
-        Check(loadedMiner.Phase==WorkPhase.Returning && loadedMiner.Cargo.Stone>0 && local.Stone==0,"Visible returning miner carries actual uncredited ore");
+        int pickup=(int)Math.Ceiling(trip.FetchDay);
+        CityGatheringSites.AdvanceWorld(core,pickup);
+        var loadedMiner=Miner(port,pickup);
+        Check(loadedMiner.Phase==WorkPhase.Packing && loadedMiner.Longitude==start.SourceLongitude &&
+              loadedMiner.Cargo.Stone>0 && local.Stone==0,"Ore is held at the quarry while the crew packs");
         Check(CityGatheringSites.TryGetFishingBoat(port,out var boat) && boat.Phase==BoatPhase.Returning && boat.Cargo>0 && local.Fish==0,"Fishing boat carries its first catch at sea");
         Check(FlatTerrainAnalysis.AreaWater(FlatGeographicSurface.WaterAt(map,new FlatSeaPoint(boat.Longitude*180/Math.PI,boat.Latitude*180/Math.PI))),"Boat is over rendered water");
-        map.Day=returning;
+        map.Day=pickup;
         var file=FlatSave.Encode(map);
         var copy=FlatSave.Decode(file);
         if(copy.Facts==null)FlatTerrainAnalysis.Build(copy,default,false);
@@ -72,14 +81,20 @@ public static partial class RulesChecks
         restored.Tiles.Add(port.Tile); other.Cities.Add(restored); other.TileCity[port.Tile]=restored.Id;
         var loadedStock=FlatHarvestResources.Of(copy);
         Check(CityGatheringSites.TryGetFishingBoat(restored,out var savedBoat) && savedBoat.Cargo==boat.Cargo &&
-              Miner(restored,returning).Cargo.Stone==loadedMiner.Cargo.Stone && loadedStock.Camp.Fish==0 && loadedStock.Camp.Stone==0,
-              "Restoring a trip keeps its cargo in transit");
+              Miner(restored,pickup).Cargo.Stone==loadedMiner.Cargo.Stone && loadedStock.Camp.Fish==0 && loadedStock.Camp.Stone==0,
+              "Restoring the job preserves its reserved cargo");
         var runner=new EmpireRunner(other,1000.25);
-        Check(Math.Abs(runner.MapMonth(1000.25)*EmpireRunner.DaysPerMonth-returning)<.00001,"Normal load restores the sub-month trip clock");
+        Check(Math.Abs(runner.MapMonth(1000.25)*EmpireRunner.DaysPerMonth-pickup)<.00001,"Normal load restores the sub-month trip clock");
         CityGatheringSites.SetLocalCrew(restored,true);
         int arrive=(int)Math.Ceiling(trip.ReturnDay);
-        runner.Frame(1000.25+arrive-returning);
-        runner.Frame(1000.25+arrive-returning);
+        runner.Frame(1000.25+arrive-2*second-pickup);
+        var hauling=Miner(restored,arrive-2*second);
+        var almostHome=Miner(restored,arrive-second);
+        Check(hauling.Phase==WorkPhase.Returning && hauling.Cargo.Stone==loadedMiner.Cargo.Stone &&
+              Metres(hauling,almostHome)> .8 && Metres(almostHome,start)<Metres(hauling,start) && loadedStock.CityStock(restored.Id).Stone==0,
+              "The saved miner walks its load toward the warehouse before credit");
+        runner.Frame(1000.25+arrive-pickup);
+        runner.Frame(1000.25+arrive-pickup);
         local=loadedStock.CityStock(restored.Id);
         Check(local.Stone==loadedMiner.Cargo.Stone && loadedStock.RealmStock(0).Stone==local.Stone && loadedStock.Camp.Stone==local.Stone,
               "A return arriving through a zoom handoff deposits once in all warehouse views");

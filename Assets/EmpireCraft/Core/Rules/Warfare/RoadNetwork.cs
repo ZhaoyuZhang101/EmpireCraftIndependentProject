@@ -1,5 +1,5 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Warfare/RoadNetwork.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
-// see Port/manifest.json and Tools/PortTool.
+// Ported from the EmpireCraft mod: Scripts/GeneralSystems/Warfare/RoadNetwork.cs at eccc31be0ed5.
+// Host adaptations are tracked for three-way sync in Port/manifest.json.
 using Mathf = EmpireCraft.Core.EcMath;
 using Time = EmpireCraft.Core.FrameClock;
 using Vector2 = EmpireCraft.Core.EcVector2;
@@ -92,12 +92,13 @@ public static class RoadNetwork
         BuildingTiles = new();
     private static readonly Dictionary<int, int> TileGrades = new(), ZoneGrades = new();
     private static readonly Dictionary<int, float> MountainShares = new();
-    private static readonly List<City> PortCities = new();
+    private static readonly Dictionary<City, Cell> PortBerths = new();
+    private static readonly HashSet<(long, long)> WantedLanes = new();
     // 小径：规划路线经过的地块、跨过的交界、虚线落到的格(见类头、CollectTrails)
     private static readonly HashSet<int> TrailZones = new(), TrailTiles = new();
     private static readonly HashSet<long> TrailEdges = new(EmpireCraft.Core.PackedKeyComparer.Instance);
     private static float _nextTick, _nextPorts, _nextScan, _nextTrails;
-    private static bool _dirty, _trailsDirty;
+    private static bool _dirty, _trailsDirty, _lanesFirst, _plannedThisPass;
     private static object _world;
 
     // 路网每变一次加一(RoadOverlay 据此重画)
@@ -111,6 +112,7 @@ public static class RoadNetwork
 
     // 陆路规划(两城 id，小的在前)；规划还有没算完的
     public static IReadOnlyDictionary<(long, long), RoadPlan> Plans => Roads;
+    public static IReadOnlyDictionary<(long, long), RoadPlan> SeaLanes => Lanes;
     public static bool PlansComplete { get; private set; }
     // 修得了的路线都算完了(开局铺路等这个，不等小径，见 RoadBuildingSystem.SeedIfOldWorld)
     public static bool RoadPlansComplete { get; private set; }
@@ -122,7 +124,7 @@ public static class RoadNetwork
     // 神力修了、画了路(见 RoadBuildingSystem.ConnectByPower、RoadPaintSystem)：当场重收路格、换版本号，不等下一秒的结算
     public static void RefreshNow()
     {
-        if (EmpireWorld.Current?.AllCells == null) return;
+        if (EmpireWorld.Current == null) return;
         _dirty = false;
         CollectRoads();
         Version++;
@@ -135,6 +137,17 @@ public static class RoadNetwork
         PlansComplete = RoadPlansComplete = false;
         _nextScan = 0f;
         _dirty = _trailsDirty = true;
+    }
+
+    // Resurvey both overland and coastal paths, leaving construction progress on its ledger.
+    internal static void OnTerrainRebuilt()
+    {
+        Replan();
+        MountainShares.Clear();
+        Lanes.Clear();
+        PortBerths.Clear();
+        WantedLanes.Clear();
+        _nextPorts = _nextTick = 0f;
     }
 
     // 一座城的城心挪了(迁城，见 CityRelocationSystem)：连着它的陆路、航线丢掉，照新城心重新找路——修了的路也重找，
@@ -182,7 +195,9 @@ public static class RoadNetwork
         TileGrades.Clear();
         ZoneGrades.Clear();
         MountainShares.Clear();
-        PortCities.Clear();
+        PortBerths.Clear();
+        WantedLanes.Clear();
+        _lanesFirst = _plannedThisPass = false;
         TrailZones.Clear();
         TrailTiles.Clear();
         TrailEdges.Clear();
@@ -204,6 +219,7 @@ public static class RoadNetwork
             _world = EmpireWorld.Current;
         }
         float now = Time.unscaledTime;
+        RoadPaintSystem.TakeRedraw(now);
         if (now < _nextTick && _nextTick - now <= TickSeconds) return;
         _nextTick = now + TickSeconds;
         using var timing = FrameProfiler.Measure("路网·结算");
@@ -215,8 +231,12 @@ public static class RoadNetwork
             {
                 _nextScan = now + ScanSeconds;
                 RoadBuildingSystem.Refresh();
-                TickRoads(now, budget);
-                TickLanes(now, budget);
+                _plannedThisPass = false;
+                if (!_lanesFirst) TickRoads(now, budget);
+                bool lanesComplete = TickLanes(now, budget);
+                if (_lanesFirst) TickRoads(now, budget);
+                PlansComplete &= lanesComplete;
+                _lanesFirst = !_lanesFirst;
                 RoadBuildingSystem.SeedIfOldWorld();
             }
             RoadBuildingSystem.Tick();
@@ -322,11 +342,11 @@ public static class RoadNetwork
 
     private static void ConnectCorners()
     {
-        if (EmpireWorld.Current?.AllCells == null || TileGrades.Count == 0) return;
+        if (EmpireWorld.Current == null || TileGrades.Count == 0) return;
         var joints = new Dictionary<int, int>();
         foreach (var pair in TileGrades)
         {
-            Cell tile = EmpireWorld.Current.AllCells[pair.Key];
+            Cell tile = EmpireWorld.Current.CellAt(pair.Key);
             if (tile == null) continue;
             // 每对斜邻只看一次(右上、右下)
             for (int dy = -1; dy <= 1; dy += 2)
@@ -345,7 +365,6 @@ public static class RoadNetwork
         }
         foreach (var pair in joints)
         {
-            Cell tile = EmpireWorld.Current.AllCells[pair.Key];
             RoadTiles.Add(pair.Key);
             BuildingTiles.Remove(pair.Key);
             TileGrades[pair.Key] = pair.Value;
@@ -359,7 +378,7 @@ public static class RoadNetwork
     private static Cell JointTile(Cell tile, int grade, bool water = false)
     {
         if (tile?.Record == null || tile.Zone == null || tile.Type.Ocean || TileStep(tile) < 0f) return null;
-        bool wet = tile.Type.Liquid;
+        bool wet = RequiresBridge(tile);
         if (!water) return wet ? null : tile;
         return wet && grade >= BridgeGrade ? tile : null;
     }
@@ -378,7 +397,9 @@ public static class RoadNetwork
 
     #region 陆路
 
-    private static bool Spent(SimWatch budget) => budget.ElapsedMilliseconds >= BudgetMs;
+    // Enumeration can use the entire slice on large worlds. Guarantee one search
+    // per pass and alternate land/sea priority so a late candidate cannot starve.
+    private static bool Spent(SimWatch budget) => _plannedThisPass && budget.ElapsedMilliseconds >= BudgetMs;
 
     private static void TickRoads(float now, SimWatch budget)
     {
@@ -444,6 +465,7 @@ public static class RoadNetwork
         bool built = RoadBuildingSystem.Get(key) is { } link && (link.grade > 0 || link.building > 0);
         if (Roads.ContainsKey(key) && (built || Fresh(Roads, key, now))) return false;
         if (Spent(budget)) return true;
+        _plannedThisPass = true;
         RoadPlan plan;
         using (FrameProfiler.Measure("路网·陆路找路")) plan = BuildRoad(from, to, now);
         plan.cities = key;
@@ -483,7 +505,10 @@ public static class RoadNetwork
         return false;
     }
 
-    private static float Squared(Cell a, Cell b) => (a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y);
+    private static int DeltaX(Cell from, Cell to) =>
+        Orbis.Flat.FlatTerrainAnalysis.WrappedDX(to.X, from.X, from.World.Width);
+
+    private static float Squared(Cell a, Cell b) => Land.SquaredDist(a, b);
 
     private static RoadPlan BuildRoad(Cell from, Cell to, float now)
     {
@@ -546,10 +571,13 @@ public static class RoadNetwork
         (tile.Type.Mountains || tile.Type.Block && !tile.Type.Wall || MapWallSystem.Blocks(tile));
 
     // 走进这一格的代价：山不走，丘陵加倍，水面是桥，已有的路便宜
+    internal static bool RequiresBridge(Cell tile) => tile.Type.Liquid ||
+        tile.World.Map.Water[tile.Index] == Orbis.Flat.WaterKind.River;
+
     private static float TileStep(Cell tile)
     {
-        if (tile?.Type == null || Mountain(tile) || tile.Type.Lava) return -1f;
-        float cost = tile.Type.Liquid ? BridgeTileCost : tile.Type.Rocks ? HillTileCost : 1f;
+        if (tile?.Type == null || Mountain(tile) || tile.Type.Ocean || tile.Type.Lava) return -1f;
+        float cost = RequiresBridge(tile) ? BridgeTileCost : tile.Type.Rocks ? HillTileCost : 1f;
         return RoadTiles.Contains(tile.Index) ? cost * RoadCost : cost;
     }
 
@@ -604,8 +632,7 @@ public static class RoadNetwork
                 if (cost.TryGetValue(next.Index, out float known) && known <= total) continue;
                 cost[next.Index] = total;
                 previous[next.Index] = tile;
-                float dx = next.X - to.X, dy = next.Y - to.Y;
-                PushTile(open, (total + Mathf.Sqrt(dx * dx + dy * dy) * RoadCost, next));
+                PushTile(open, (total + Land.Dist(next, to) * RoadCost, next));
             }
         }
         if (!previous.ContainsKey(goal)) return null;
@@ -672,7 +699,7 @@ public static class RoadNetwork
                 float line = LineCost(path[anchor], path[j]);
                 if (line >= 0f && line <= (prefix[j] - prefix[anchor]) * 1.1f + 0.5f) best = j;
             }
-            pulled.Add(new Vector2(path[best].X, path[best].Y));
+            pulled.Add(new Vector2(pulled[pulled.Count - 1].x + DeltaX(path[anchor], path[best]), path[best].Y));
             anchor = best;
         }
         List<Cell> drawn = Raster(Chaikin(Chaikin(pulled))) ?? Raster(pulled) ?? path;
@@ -690,7 +717,7 @@ public static class RoadNetwork
     private static float LineCost(Cell a, Cell b)
     {
         float total = 0f;
-        int x0 = a.X, y0 = a.Y, x1 = b.X, y1 = b.Y;
+        int x0 = a.X, y0 = a.Y, x1 = a.X + DeltaX(a, b), y1 = b.Y;
         int dx = Math.Abs(x1 - x0), dy = -Math.Abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx + dy;
         int px = x0, py = y0;
         for (int guard = 0; guard < 512 && (x0 != x1 || y0 != y1); guard++)
@@ -726,7 +753,7 @@ public static class RoadNetwork
                 if (tile == null) return null;
                 if (result.Count == 0 || result[result.Count - 1] != tile)
                 {
-                    if (Mountain(tile) && tile != first && tile != end) return null;
+                    if (tile != first && tile != end && TileStep(tile) < 0f) return null;
                     Cell previous = result.Count == 0 ? null : result[result.Count - 1];
                     if (previous != null && MapWallSystem.CutsCorner(previous.X, previous.Y, tile.X, tile.Y)) return null;
                     result.Add(tile);
@@ -753,47 +780,84 @@ public static class RoadNetwork
 
     #region 海路
 
-    private static void TickLanes(float now, SimWatch budget)
+    private static bool TickLanes(float now, SimWatch budget)
     {
         if (now >= _nextPorts || _nextPorts - now > PortSeconds)
         {
             _nextPorts = now + PortSeconds;
-            PortCities.Clear();
-            PortCities.AddRange(EmpireWorld.Current.Cities.Where(city =>
-                city?.Record != null && !city.IsGone() && city.SeatCell() != null && NavySystem.Port(city) != null));
-        }
-        var wanted = new HashSet<(long, long)>();
-        foreach (City port in PortCities)
-        {
-            if (port?.Record == null || port.IsGone()) continue;
-            Cell at = port.SeatCell()?.Zone;
-            if (at == null) continue;
-            Cell island = port.SeatCell();
-            var nearest = PortCities.Where(other => other != port && other?.Record != null && !other.IsGone())
-                .Select(other => (other, distance: CorpsSystem.ZoneDistance(at, other.SeatCell()?.Zone)))
-                .Where(entry => entry.distance <= LaneMaxZones).OrderBy(entry => entry.distance).ToList();
-            var picks = nearest.Take(LaneNeighbours).Select(entry => entry.other).ToList();
-            City overseas = nearest.Select(entry => entry.other).FirstOrDefault(other => !other.SeatCell().IsSameIsland(island));
-            if (overseas != null && !picks.Contains(overseas)) picks.Add(overseas);
-            foreach (City other in picks)
+            PortBerths.Clear();
+            WantedLanes.Clear();
+            foreach (City city in EmpireWorld.Current.Cities)
+                if (CityGatheringSites.TryGetOceanBerth(city, out Cell berth)) PortBerths.Add(city, berth);
+
+            foreach (var entry in PortBerths)
             {
-                var key = port.Key < other.Key ? (port.Key, other.Key) : (other.Key, port.Key);
-                if (!wanted.Add(key) || Spent(budget) || Fresh(Lanes, key, now)) continue;
-                using (FrameProfiler.Measure("路网·航线找路")) Lanes[key] = BuildLane(port, other, now);
-                _dirty = true;
+                City port = entry.Key;
+                var nearest = PortBerths.Where(p => p.Key != port)
+                    .Select(p => (city: p.Key, distance: LaneDistance(entry.Value, p.Value)))
+                    .Where(p => p.distance <= LaneMaxZones).OrderBy(p => p.distance).ThenBy(p => p.city.Key).ToList();
+                void Want(City other)
+                {
+                    WantedLanes.Add(port.Key < other.Key ? (port.Key, other.Key) : (other.Key, port.Key));
+                }
+                for (int i = 0; i < Math.Min(LaneNeighbours, nearest.Count); i++) Want(nearest[i].city);
+                var overseas = nearest.FirstOrDefault(p => !p.city.SeatCell().IsSameIsland(port.SeatCell()));
+                if (overseas.city != null) Want(overseas.city);
             }
+            Prune(Lanes, WantedLanes);
         }
-        Prune(Lanes, wanted);
+
+        bool complete = true;
+        foreach (var key in WantedLanes)
+        {
+            var from = EmpireWorld.Current.CityByKey(key.Item1);
+            var to = EmpireWorld.Current.CityByKey(key.Item2);
+            if (from == null || to == null || from.IsGone() || to.IsGone())
+            {
+                if (Lanes.Remove(key)) _dirty = true;
+                continue;
+            }
+            if (Fresh(Lanes, key, now))
+            {
+                var path = Lanes[key].zones;
+                if (path.Count == 0 || path[0] == PortBerths[from].Index && path[path.Count - 1] == PortBerths[to].Index) continue;
+            }
+            if (Spent(budget)) { complete = false; break; }
+            _plannedThisPass = true;
+            using (FrameProfiler.Measure("路网·航线找路")) Lanes[key] = BuildLane(from, to, now);
+            _dirty = true;
+        }
+        return complete;
     }
+
+    private static int LaneDistance(Cell a, Cell b) =>
+        Math.Max(Math.Abs(DeltaX(a, b)), Math.Abs(a.Y - b.Y));
 
     private static RoadPlan BuildLane(City from, City to, float now)
     {
         var route = new RoadPlan { at = now };
-        Cell a = from.SeatCell().Zone, b = to.SeatCell().Zone;
-        List<Cell> path = SeaPath(a, b, from, to);
-        if (path == null || path.Count > CorpsSystem.ZoneDistance(a, b) * LaneDetour + 6) return route;
-        route.zones.AddRange(path.Select(zone => zone.Index));
-        Draw(Smooth(path, from.SeatCell(), to.SeatCell()), route.tiles, liquid: true, dashed: true);
+        Cell a = PortBerths[from], b = PortBerths[to];
+        var map = a.World.Map;
+        float Step(Cell cell) => Orbis.Flat.FlatSeaNavigation.IsMarineCell(map, cell.Index)
+            ? (LaneZones.Contains(cell.Index) ? RoadCost : 1f) : -1f;
+        bool Passage(Cell x, Cell y) => Orbis.Flat.FlatSeaNavigation.IsWaterPassage(map, x.Index, y.Index);
+        var path = FindZones(a, b, Step, RoadCost);
+        if (path == null) return route;
+        // Most deep-water routes are valid immediately. Only check all expanded edges
+        // when a chosen leg crosses a shoreline or an island inside the model cell.
+        for (int i = 1; i < path.Count; i++)
+            if (!Passage(path[i - 1], path[i]))
+            {
+                path = FindZones(a, b, Step, RoadCost, Passage);
+                break;
+            }
+        if (path == null || path.Count > LaneDistance(a, b) * LaneDetour + 6) return route;
+        for (int i = 0; i < path.Count; i++)
+        {
+            int id = path[i].Index;
+            route.zones.Add(id);
+            if (i % (DashOn + DashOff) < DashOn) route.tiles.Add(id);
+        }
         return route;
     }
 
@@ -820,27 +884,25 @@ public static class RoadNetwork
 
     #region 平滑与落格
 
-    // 地块中心各偏开一两格，两端是城心(或给定的格)，再削角平滑两遍；返回格坐标(世界坐标与格坐标一致)
+    // A host zone is a single ORBIS cell. Unwrap before smoothing so dateline neighbours stay adjacent.
     public static List<Vector2> Smooth(IReadOnlyList<Cell> path, Cell start = null, Cell end = null)
     {
         var points = new List<Vector2>();
         if (path == null || path.Count == 0) return points;
-        for (int i = 0; i < path.Count; i++)
+        Cell previous = start ?? path[0];
+        float x = previous.X;
+        points.Add(new Vector2(x, previous.Y));
+        for (int i = 1; i < path.Count; i++)
         {
-            if (i == 0 && start != null) { points.Add(new Vector2(start.X, start.Y)); continue; }
-            if (i == path.Count - 1 && end != null) { points.Add(new Vector2(end.X, end.Y)); continue; }
-            points.Add(Jittered(path[i]));
+            Cell cell = i == path.Count - 1 ? end ?? path[i] : path[i];
+            x += DeltaX(previous, cell);
+            points.Add(new Vector2(x, cell.Y));
+            previous = cell;
         }
-        for (int pass = 0; pass < 2; pass++) points = Chaikin(points);
-        return points;
+        return Chaikin(Chaikin(points));
     }
 
-    public static Vector2 Jittered(Cell zone)
-    {
-        uint hash = (uint)(zone.Index * 2654435761L);
-        return new Vector2(zone.X * EmpireCraft.Core.Land.ZoneSize + 4 + (int)(hash % 5) - 2,
-            zone.Y * EmpireCraft.Core.Land.ZoneSize + 4 + (int)((hash >> 8) % 5) - 2);
-    }
+    public static Vector2 Jittered(Cell zone) => zone.PosV;
 
     private static List<Vector2> Chaikin(List<Vector2> points)
     {
@@ -856,43 +918,13 @@ public static class RoadNetwork
         return result;
     }
 
-    // 折线落到格子上：陆路只落在陆地格，海路只落在水格；虚线按走过的格数断开
-    private static void Draw(List<Vector2> points, List<int> tiles, bool liquid, bool dashed)
-    {
-        int walked = 0, lastX = int.MinValue, lastY = int.MinValue;
-        for (int i = 0; i + 1 < points.Count; i++)
-        {
-            int x0 = Mathf.RoundToInt(points[i].x), y0 = Mathf.RoundToInt(points[i].y);
-            int x1 = Mathf.RoundToInt(points[i + 1].x), y1 = Mathf.RoundToInt(points[i + 1].y);
-            int dx = Math.Abs(x1 - x0), dy = -Math.Abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, err = dx + dy;
-            for (int guard = 0; guard < 4096; guard++)
-            {
-                if (x0 != lastX || y0 != lastY)
-                {
-                    lastX = x0;
-                    lastY = y0;
-                    Cell tile = EmpireWorld.Current.CellAt(x0, y0);
-                    bool water = tile?.Type?.Liquid == true;
-                    if (tile != null && water == liquid)
-                    {
-                        if (!dashed || walked % (DashOn + DashOff) < DashOn) tiles.Add(tile.Index);
-                        walked++;
-                    }
-                }
-                if (x0 == x1 && y0 == y1) break;
-                int e2 = 2 * err;
-                if (e2 >= dy) { err += dy; x0 += sx; }
-                if (e2 <= dx) { err += dx; y0 += sy; }
-            }
-        }
-    }
-
     #endregion
 
     #region 寻路
 
     // 地块一级的 A*(八方向，斜走乘 1.41)；step 返回进入这块的代价，负数为不可走；minStep 是最低的单步代价(估价用)
-    private static List<Cell> FindZones(Cell from, Cell to, Func<Cell, float> step, float minStep)
+    internal static List<Cell> FindZones(Cell from, Cell to, Func<Cell, float> step, float minStep,
+        Func<Cell, Cell, bool> passage = null, int searchLimit = MaxSearch)
     {
         if (from == null || to == null) return null;
         if (from == to) return new List<Cell> { from };
@@ -900,13 +932,13 @@ public static class RoadNetwork
         var previous = new Dictionary<int, Cell>();
         var closed = new HashSet<int>();
         var open = new List<(float key, Cell zone)> { (0f, from) };
-        while (open.Count > 0 && closed.Count < MaxSearch)
+        while (open.Count > 0 && closed.Count < searchLimit)
         {
             Cell zone = CorpsSystem.PopMin(open);
             if (zone == to) break;
             if (!closed.Add(zone.Index)) continue;
             float here = cost[zone.Index];
-            foreach (Cell next in zone.NeighboursAll ?? Array.Empty<Cell>())
+            foreach (Cell next in zone.NeighboursAll)
             {
                 if (next == null || closed.Contains(next.Index)) continue;
                 float enter = step(next);
@@ -914,6 +946,7 @@ public static class RoadNetwork
                 if (next.X != zone.X && next.Y != zone.Y) enter *= 1.41f;
                 float total = here + enter;
                 if (cost.TryGetValue(next.Index, out float known) && known <= total) continue;
+                if (passage != null && !passage(zone, next)) continue;
                 cost[next.Index] = total;
                 previous[next.Index] = zone;
                 CorpsSystem.PushHeap(open, (total + Distance(next, to) * minStep, next));
@@ -930,8 +963,7 @@ public static class RoadNetwork
         return path;
     }
 
-    private static float Distance(Cell a, Cell b) =>
-        Mathf.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
+    private static float Distance(Cell a, Cell b) => Land.Dist(a, b);
 
     #endregion
 }

@@ -1,6 +1,9 @@
 #ifndef ORBIS_FLAT_TERRITORY_INCLUDED
 #define ORBIS_FLAT_TERRITORY_INCLUDED
 #include "FlatSurfaceField.cginc"
+#include "FlatParchmentSurface.cginc"
+#include "FlatParchmentStatus.cginc"
+#include "FlatParchmentThemes.cginc"
 
 // Administrative-map territory ("行政图" style):
 // the owner texture holds one pixel per tile, so drawing it as-is gives square blocks. Here every
@@ -18,10 +21,16 @@
 // Unset it reads black: no district lines and every unowned tile counts as land.
 
 float _TerritoryCityLines; // 0 = no district lines, 1 = dashed county lines, 2 = solid district lines
+float _Ck3Atlas;
+float4 _ParchmentSelection; // hover ID, selected ID, subdivision visibility, ParchmentLevel
+float _ParchmentBorderReady;
+UNITY_DECLARE_TEX2D_NOSAMPLER(_ParchmentBorderDistance);
 
 struct FlatTerritory
 {
     float4 owner;   // winning tile's owner pixel (rgb ink, alpha polity id)
+    float4 wash;    // antialiased display colour and coverage; never used as an ID
+    float regionId;
     float edge;     // screen pixels to the realm border (large when there is none nearby)
     float city;     // screen pixels to a district border inside the realm
     float pixelsPerTile;
@@ -83,6 +92,27 @@ void FlatTerritoryTopTwo(float4 votes,out float best,out float second,out float4
     second=max(max(rest.x,rest.y),max(rest.z,rest.w));
 }
 
+// The runner identifies the other colour for subpixel blending.
+float4 FlatTerritoryRunner(float4 votes,float second,float4 winner)
+{
+    float4 pick=float4(votes==second)*(1-winner);
+    return pick*float4(1,1-pick.x,(1-pick.x)*(1-pick.y),(1-pick.x)*(1-pick.y)*(1-pick.z));
+}
+
+float FlatParchmentEdgePixels(float margin,float winner)
+{
+    // For adjacent pixels with vote margins a,b, their separation in the signed
+    // field is |a-b| for a shared winner and a+b across a real border. A change
+    // of runner-up inside one realm must never count as a change of side.
+    float2 difference=abs(float2(ddx(margin),ddy(margin)));
+    float square=margin*margin;
+    float2 squareStep=abs(float2(ddx(square),ddy(square)));
+    // |a²-b²| / |a-b| gives a+b on both lanes. At equal margins the sum is 2a.
+    float2 sum=(squareStep+2e-5*margin)/(difference+1e-5);
+    float2 crossing=step(.5,abs(float2(ddx(winner),ddy(winner))));
+    return margin/max(length(lerp(difference,sum,crossing)),1e-5);
+}
+
 FlatTerritory FlatTerritoryAt(sampler2D owners,Texture2D cities,float2 cell)
 {
     FlatTerritory t=(FlatTerritory)0;
@@ -107,6 +137,9 @@ FlatTerritory FlatTerritoryAt(sampler2D owners,Texture2D cities,float2 cell)
         float4 c=cities.Load(int3((int2)tile,0));
         float id=round(o.a*255),cityId=round(c.r*255)+round(c.g*255)*256;
         float sea=step(.5,c.b)*step(id,.5);
+        // Low byte zero is always unclaimed. District data is linear, with its sea flag in B's high bit.
+        if (_Ck3Atlas > .5 && id > 0)
+            id += 255 * (round(c.a*255) + 256 * (round(c.b*255) - 128*step(.5,c.b)));
         float rise=(FlatVisualSample(float4(tileUV,0,0)).r-here)/160;
         float w=wx[i]*wy[j]*(1-sea)/(1+rise*rise);
         if(w>0)
@@ -124,8 +157,26 @@ FlatTerritory FlatTerritoryAt(sampler2D owners,Texture2D cities,float2 cell)
     FlatTerritoryTopTwo(cityVotes,cityW,citySecond,cityPick);
     bool voted=total>1e-4;
     t.owner=voted?ink0*pick.x+ink1*pick.y+ink2*pick.z+ink3*pick.w:0;
-    t.edge=FlatTerritoryPixels(voted?(bestW-second)/total:1);
-    t.city=FlatTerritoryPixels(cityTotal>1e-4&&citySecond>0?(cityW-citySecond)/cityTotal:1);
+    t.regionId=voted?dot(ids,pick):0;
+    float margin=voted?(bestW-second)/total:1;
+    float cityMargin=cityTotal>1e-4&&citySecond>0?(cityW-citySecond)/cityTotal:1;
+    [branch] if (_Ck3Atlas>.5)
+    {
+        float edge=FlatParchmentEdgePixels(margin,t.regionId);
+        float cityEdge=FlatParchmentEdgePixels(cityMargin,dot(cityIds,cityPick));
+        t.edge=voted && second>0 ? edge : 1e5;
+        t.city=cityTotal>1e-4 && citySecond>0 ? cityEdge : 1e5;
+        float4 rival=FlatTerritoryRunner(votes,second,pick);
+        float4 other=ink0*rival.x+ink1*rival.y+ink2*rival.z+ink3*rival.w;
+        float blend=second>0 ? .5*(1-smoothstep(0,.85,t.edge)) : 0;
+        float a=step(.5/255,t.owner.a)*(1-blend),b=step(.5/255,other.a)*blend;
+        t.wash=float4((a*t.owner.rgb+b*other.rgb)/max(a+b,1e-5),a+b);
+    }
+    else
+    {
+        t.edge=FlatTerritoryPixels(margin);
+        t.city=FlatTerritoryPixels(cityMargin);
+    }
     return t;
 }
 
@@ -159,5 +210,87 @@ float3 FlatTerritoryTint(float3 ground,FlatTerritory t,float water,float3 light,
 
     float border=saturate(1.35-abs(t.edge))*(1-water*.85);
     return lerp(ground,FlatColor(float3(.18,.13,.10))*L,border);
+}
+
+// The atlas uses the terrain's geographic coordinates and the live territory vote.
+// Scale is the number of viewport heights in one equatorial circumference.
+float3 FlatPoliticalSurface(float3 ground, sampler2D owners, Texture2D cities, float water, float3 light, float2 cell,
+                            float pixelsPerTile, float bed, float2 slope, float depth, float shoreDistance, float riverInk,
+                            float3 macroAlbedo, float lake, float riverWater, float ice, float4 terrainRelief, out float paperCoverage)
+{
+    paperCoverage = 0;
+    float scale = pixelsPerTile * _MapSize.x / max(_ScreenParams.y, 1);
+    // The local surface spans the live globe-to-city path. Geometry and colour share its camera viewport.
+    #ifdef ORBIS_LOCAL_PROJECTION
+    if (_ParchmentProjection.x > 0) scale = _ParchmentProjection.x;
+    #endif
+    float mapWeight = 1 - smoothstep(34, 110, scale);
+    // Once the parchment ink has faded completely, the 4x4 relief-weighted vote is invisible.
+    [branch] if (_Ck3Atlas > .5 && mapWeight <= 0) return ground;
+
+    FlatTerritory t = (FlatTerritory)0;
+    [branch] if (_Ck3Atlas < .5 || _ParchmentTheme.x < .5) t = FlatTerritoryAt(owners, cities, cell);
+    [branch] if (_Ck3Atlas < .5)
+        return FlatTerritoryTint(ground, t, water, light, cell);
+
+    float phase = 1 - smoothstep(6, 32, scale);
+    #ifdef ORBIS_LOCAL_PROJECTION
+    if (_ParchmentProjection.x > 0) phase = _ParchmentProjection.y;
+    #endif
+    float paper, sheetLight, hill;
+    float3 result = FlatParchmentSheet(ground, phase, cell, light, macroAlbedo, bed, slope, water,
+                                      depth, shoreDistance, lake, riverWater, ice, paper, sheetLight, hill);
+    paperCoverage = paper * mapWeight;
+    [branch] if (_ParchmentTheme.x > .5)
+    {
+        result = FlatParchmentThemeWash(result, cell, water, light, terrainRelief, paper, sheetLight, hill, _ParchmentSelection.xy);
+        return lerp(ground, result, mapWeight);
+    }
+
+    // The vote preserves the fine shape. The geodesic field supplies a wider independent wash;
+    // the detailed signed coastline joins it as the camera approaches the physical terrain.
+    float owned = t.wash.a * (1 - water);
+    float band = 1 - smoothstep(0, clamp(t.pixelsPerTile * .75, 2, 15), t.edge);
+    [branch] if (_ParchmentBorderReady>.5)
+    {
+        float distance = FlatPresentationSample(_ParchmentBorderDistance,cell*_MapSize.zw,0).r;
+        band = max(band, .80 * (1 - smoothstep(.06, 1, distance)));
+    }
+    float coastBand = (1 - smoothstep(.02, 1.4, abs(shoreDistance))) * smoothstep(5, 24, scale);
+    band = max(band, .76 * coastBand);
+    float3 realm = FlatParchmentRealm(t.wash.rgb, light, terrainRelief, paper, sheetLight, hill);
+    float opacity = lerp(lerp(.24, .64, paper), .88, band);
+    result = lerp(result, realm * lerp(1, .75, band), owned * opacity);
+
+    // In a domain, subdivisions are the focused lord's direct vassals. An imperial legal
+    // core contains kingdom titles; directly held realms and kingdom titles contain cities.
+    float level = _ParchmentSelection.w;
+    bool domain = level == 0, citiesLevel = level == 2, legalEmpire = level == 3;
+    float outerWidth = citiesLevel ? .75 : (domain || legalEmpire ? 1.55 : 1.12);
+    float outline = 1 - smoothstep(max(0,outerWidth-.75), outerWidth+.45, t.edge);
+    result = lerp(result, realm * lerp(.36, .56, paper), owned * outline * .92);
+    float division = 1 - smoothstep(.12, domain ? 1.35 : .90, t.city);
+    // Legal subdivisions use paired fine strokes. Actual vassals keep one solid stroke,
+    // while the finer individual city boundaries emerge at the next zoom interval.
+    if (legalEmpire) division = 1 - smoothstep(.12, .83, abs(t.city - 1.05));
+    float divisionScale = domain || legalEmpire ? smoothstep(3.5, 10, scale) : smoothstep(9, 22, scale);
+    division *= smoothstep(outerWidth+.5, outerWidth+2.7, t.edge) * divisionScale * _ParchmentSelection.z;
+    result = lerp(result, realm * .42, owned * division * (domain || legalEmpire ? .70 : .50));
+
+    // Hover gives a narrow bright stroke; a selected region also receives a wider gold rim
+    // and a quiet fill. On an island both can follow the detailed coast up to the water mask.
+    float coastPixels = abs(shoreDistance) / max(length(float2(ddx(shoreDistance),ddy(shoreDistance))),.0001);
+    float interactiveEdge = min(t.edge,coastPixels);
+    result = FlatParchmentStatus(result, t.regionId, interactiveEdge, owned, sheetLight);
+    float hovered = t.regionId>0 && t.regionId==_ParchmentSelection.x ? 1 : 0;
+    float selected = t.regionId>0 && t.regionId==_ParchmentSelection.y ? 1 : 0;
+    float hoverRim = hovered * (1-smoothstep(.30,1.85,interactiveEdge));
+    float selectionRim = selected * (1-smoothstep(.85,3.30,interactiveEdge));
+    result = lerp(result, FlatColor(float3(.98,.94,.80)), owned * hoverRim * .78);
+    result = lerp(result, FlatColor(float3(1,.85,.49)), owned * (.14*selected + .78*selectionRim));
+    float shore = saturate(1 - abs(water - .5) / max(fwidth(water), .001));
+    result = lerp(result, FlatColor(float3(.19, .31, .33)) * sheetLight, shore * paper * .50);
+    result = lerp(result, FlatColor(float3(.26, .45, .53)) * sheetLight, saturate(riverInk) * (1-water) * paper * .80);
+    return lerp(ground, result, mapWeight);
 }
 #endif

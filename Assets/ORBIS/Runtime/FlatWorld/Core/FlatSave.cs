@@ -3,6 +3,7 @@ using System.IO;
 using System.Text;
 using System.Security.Cryptography;
 using System.Collections.Generic;
+using System.Threading;
 namespace Orbis.Flat
 {
     // Bounded binary payload + SHA-256. Separate path/schema from legacy V4 JSON.
@@ -18,14 +19,18 @@ namespace Orbis.Flat
         const int TownEconomyVersion=7;
         const int TileRecordBytes=34+12*2*sizeof(float);
         const int MaxTiles=WorldData.MaxWidth*(WorldData.MaxWidth/2);
-        // Grid data plus bounded header, nation names, wildlife and cyclone records.
-        public const int MaxFileBytes=MaxTiles*TileRecordBytes+MaxTiles/WorldData.TilesPerZone*sizeof(int)+64*1024+FlatTownStores.MaxBytes;
+        // The second envelope appends one ID per tile and the monotonic ID allocator
+        // to the original terrain/town payload. The two signatures have equal width.
+        const int ProvinceHeaderBytes=2*sizeof(int);
+        public const int MaxFileBytes=MaxTiles*(TileRecordBytes+sizeof(int))+MaxTiles/WorldData.TilesPerZone*sizeof(int)+64*1024+FlatTownStores.MaxBytes;
         const string Magic="ORBIS-FLAT-01";
+        const string ProvinceMagic="ORBIS-FLAT-02";
         const int DigestBytes=32;
         const int WorldHeaderBytes=5*sizeof(int)+sizeof(byte)+2*sizeof(double);
         const int NationRecordBytes=3*sizeof(int)+3*sizeof(double);
         const int WildlifeRecordBytes=4*sizeof(int)+2*sizeof(byte)+2*sizeof(double)+5*sizeof(float);
         const int CycloneStateBytes = sizeof(long) + 4 * (sizeof(byte) + 7 * sizeof(double));
+        static int ProvinceBytes(int tiles) => checked(ProvinceHeaderBytes+tiles*sizeof(int));
         static void StringWrite(BinaryWriter b,string s,int max)
         {byte[] a=Encoding.UTF8.GetBytes(s??"");if(a.Length>max)throw new InvalidDataException("String too long.");b.Write(a.Length);b.Write(a);}
         static string StringRead(BinaryReader b,int max)
@@ -77,6 +82,7 @@ namespace Orbis.Flat
             if(w.Cyclones!=null)size+=CycloneStateBytes;
             var towns=FlatTownStores.Capture(w);
             if(towns!=null)size=checked(size+sizeof(byte)*2+sizeof(int)+towns.Length);
+            if(w.StoresNaturalProvinces)size=checked(size+ProvinceBytes(w.Count));
             var file=new byte[size];
             using(var stream=new MemoryStream(file,true))Write(stream,w,towns);
             return file;
@@ -85,6 +91,7 @@ namespace Orbis.Flat
         {
             // Reserve the shared envelope and hash the completed payload in place.
             int payloadOffset=Magic.Length+sizeof(int)+DigestBytes;
+            var provinces=w.StoresNaturalProvinces?w.NaturalProvinces:null;
             stream.Position=payloadOffset;
             using(var b=new BinaryWriter(stream,Encoding.UTF8,true))
             {
@@ -118,13 +125,19 @@ namespace Orbis.Flat
                     WriteCycloneTrack(b, cyclones.PreviousSouth);
                 }
                 if(towns!=null){b.Write(towns.Length);b.Write(towns);}
+                if(provinces!=null)
+                {
+                    b.Write(w.Count);
+                    b.Write(provinces.NextId);
+                    for(int tile=0;tile<w.Count;tile++)b.Write(provinces.ProvinceAt(tile));
+                }
                 b.Flush();
                 int payloadSize=checked((int)stream.Position-payloadOffset);
                 Check(stream.Position==stream.Length&&stream.Length<=MaxFileBytes,"Unexpected save length.");
                 stream.Position=payloadOffset;
                 byte[] digest;using(var sha=SHA256.Create())digest=sha.ComputeHash(stream);
                 stream.Position=0;
-                b.Write(Encoding.ASCII.GetBytes(Magic));b.Write(payloadSize);b.Write(digest);
+                b.Write(Encoding.ASCII.GetBytes(provinces!=null?ProvinceMagic:Magic));b.Write(payloadSize);b.Write(digest);
             }
         }
         public static WorldData Decode(byte[] file)
@@ -137,27 +150,30 @@ namespace Orbis.Flat
             Check(stream.Length>=64&&stream.Length<=MaxFileBytes,"Save length invalid.");
             using(var r=new BinaryReader(stream,Encoding.UTF8,true))
             {
-                Check(Encoding.ASCII.GetString(r.ReadBytes(Magic.Length))==Magic,"This is not an ORBIS 2D save (legacy V4 is separate).");
+                string magic=Encoding.ASCII.GetString(r.ReadBytes(Magic.Length));
+                bool storesProvinces=magic==ProvinceMagic;
+                Check(storesProvinces||magic==Magic,"This is not an ORBIS 2D save (legacy V4 is separate).");
                 int size=r.ReadInt32();byte[] expected=r.ReadBytes(32);
                 Check(size>=0&&size==stream.Length-stream.Position,"Save payload length mismatch.");
                 long payloadOffset=stream.Position;
                 byte[] actual;using(var sha=SHA256.Create())actual=sha.ComputeHash(stream);
                 int difference=0;for(int i=0;i<32;i++)difference|=expected[i]^actual[i];Check(difference==0,"Save checksum mismatch.");
                 stream.Position=payloadOffset;
-                return ReadPayload(r);
+                return ReadPayload(r,storesProvinces);
             }
         }
-        static WorldData ReadPayload(BinaryReader b)
+        static WorldData ReadPayload(BinaryReader b,bool storesProvinces)
         {
             int format=b.ReadInt32();
             bool towns=format==TownEconomyVersion;
             int version=towns?b.ReadByte():format;
-            Check(version>=(towns?Version:1)&&version<=GlobalStraitEarthVersion,"Unsupported save version.");int width=b.ReadInt32(),height=b.ReadInt32();string seed=StringRead(b,512);var preset=(TerrainPreset)b.ReadByte();
+            Check(version>=(towns||storesProvinces?Version:1)&&version<=GlobalStraitEarthVersion,"Unsupported save version.");int width=b.ReadInt32(),height=b.ReadInt32();string seed=StringRead(b,512);var preset=(TerrainPreset)b.ReadByte();
             Check(version<SurveyedEarthVersion||preset==TerrainPreset.Earth,"A surveyed Earth save requires the Earth preset.");
             Check(WorldData.SupportsDimensions(width,height),"Invalid world dimensions.");
             int countTiles=width*height;
             long minimumBytes=(long)countTiles*TileRecordBytes+countTiles/WorldData.TilesPerZone*sizeof(int)+2*sizeof(double)+sizeof(int);
-            Check(b.BaseStream.Length-b.BaseStream.Position>=minimumBytes,"Truncated tile payload.");
+            long terrainEnd=b.BaseStream.Length-(storesProvinces?ProvinceBytes(countTiles):0);
+            Check(terrainEnd-b.BaseStream.Position>=minimumBytes,"Truncated tile payload.");
             var w=new WorldData(width,height,seed,preset){Day=b.ReadDouble(),ExpansionRemainder=b.ReadDouble(),
                 UsesSurveyedLakeBeds=version>=SurveyedEarthVersion,UsesSurveyedStraits=version>=StraitEarthVersion,UsesGlobalStraits=version>=GlobalStraitEarthVersion};
             int nations=b.ReadInt32();Check(nations>=0&&nations<=WorldData.MaxNations,"Invalid nation count.");
@@ -181,9 +197,18 @@ namespace Orbis.Flat
             }
             // V3 appends one fixed-size state once the world simulation has initialized it.
             // A zero-length tail also distinguishes an untouched world from four inactive tracks.
-            if (towns ? b.ReadBoolean() : version >= 3 && b.BaseStream.Position < b.BaseStream.Length)
+            bool hasCyclones;
+            if(towns)
             {
-                Check(towns || b.BaseStream.Length - b.BaseStream.Position == CycloneStateBytes, "Invalid cyclone state length.");
+                byte cycloneFlag=b.ReadByte();
+                Check(cycloneFlag<=1,"Invalid cyclone presence flag.");
+                hasCyclones=cycloneFlag==1;
+            }
+            else hasCyclones=version>=3 && b.BaseStream.Position<terrainEnd;
+            if (hasCyclones)
+            {
+                long remaining=terrainEnd-b.BaseStream.Position;
+                Check(towns?remaining>=CycloneStateBytes:remaining==CycloneStateBytes,"Invalid cyclone state length.");
                 w.Cyclones = new FlatCycloneWeather
                 {
                     StepIndex = b.ReadInt64(), North = ReadCycloneTrack(b), South = ReadCycloneTrack(b),
@@ -193,16 +218,50 @@ namespace Orbis.Flat
             if(towns)
             {
                 int length=b.ReadInt32();
-                Check(length>0&&length<=FlatTownStores.MaxBytes&&length==b.BaseStream.Length-b.BaseStream.Position,"Invalid town data length.");
+                Check(length>0&&length<=FlatTownStores.MaxBytes&&length==terrainEnd-b.BaseStream.Position,"Invalid town data length.");
                 w.PendingTownStores=b.ReadBytes(length);
             }
-            Check(b.BaseStream.Position==b.BaseStream.Length,"Trailing data is not permitted.");Validate(w);
-            w.Moisture=FlatMoisture.Build(w,System.Threading.CancellationToken.None);
-            FlatTerrainAnalysis.Build(w,System.Threading.CancellationToken.None,false);return w;
+            Check(b.BaseStream.Position==terrainEnd,"Unexpected terrain data length.");
+            Validate(w,storesProvinces);
+            int[] labels=null;
+            int nextId=0;
+            if(storesProvinces)
+            {
+                Check(b.ReadInt32()==countTiles,"Invalid natural province tile count.");
+                nextId=b.ReadInt32();
+                Check(nextId>0&&nextId<int.MaxValue,"Invalid natural province allocator.");
+                labels=new int[countTiles];
+                for(int i=0;i<countTiles;i++)
+                {
+                    int id=b.ReadInt32();
+                    CheckProvinceTile(w,i,id,nextId);
+                    labels[i]=id;
+                }
+            }
+            Check(b.BaseStream.Position==b.BaseStream.Length,"Trailing data is not permitted.");
+            if(storesProvinces)w.NaturalProvinces=NaturalProvinceMap.Restore(w,labels,nextId);
+            else
+            {
+                w.NaturalProvinces=NaturalProvinceMap.Build(w,CancellationToken.None);
+                w.LegacyProvinceRevision=w.NaturalProvinces.Revision;
+                w.LegacyProvincesAwaitEarthSurvey=w.Preset==TerrainPreset.Earth;
+            }
+            w.Moisture=FlatMoisture.Build(w,CancellationToken.None);
+            FlatTerrainAnalysis.Build(w,CancellationToken.None,false);
+            return w;
         }
-        public static void Validate(WorldData w)
+        static void CheckProvinceTile(WorldData world,int tile,int id,int nextId)
+        {
+            bool water=FlatTerrainAnalysis.AreaWater(world.Water[tile]);
+            Check(water?id==0:id>0&&id<nextId,"Invalid natural province ID for terrain.");
+        }
+
+        public static void Validate(WorldData w) => Validate(w,w.StoresNaturalProvinces);
+        static void Validate(WorldData w,bool provinceOwnership)
         {
             Check(w.Nations.Count<=WorldData.MaxNations&&w.Preset<=TerrainPreset.Earth,"Invalid settings.");
+            if(w.NaturalProvinces!=null)
+                Check(w.NaturalProvinces.NextId>0&&w.NaturalProvinces.NextId<int.MaxValue,"Invalid natural province allocator.");
             Check(!w.UsesSurveyedLakeBeds||w.Preset==TerrainPreset.Earth,"Invalid surveyed Earth baseline.");
             Check(!w.UsesSurveyedStraits||w.UsesSurveyedLakeBeds,"Invalid surveyed strait baseline.");
             Check(!w.UsesGlobalStraits||w.UsesSurveyedStraits,"Invalid global strait baseline.");
@@ -226,7 +285,10 @@ namespace Orbis.Flat
                 bool ocean=w.Water[i]>=WaterKind.DeepOcean&&w.Water[i]<=WaterKind.ShallowOcean;
                 Check(!ocean||(w.Elevation[i]<=0&&w.WaterLevel[i]==0&&w.Water[i]==HeightBands.Ocean(w.Elevation[i])),"Inconsistent ocean classification.");
                 Check(w.Water[i]<=WaterKind.River&&w.Biomes[i]<=Biome.Wetland&&w.Climates[i]>=Koppen.Af&&w.Climates[i]<=Koppen.EF&&w.Buildings[i]<=Structure.Bridge,"Invalid classification.");
-                Check(w.Owner[i]>=-1&&w.Owner[i]<w.Nations.Count&&w.Owner[i]==w.ZoneOwner[w.ZoneOf(i)],"Tile/Zone owner mismatch.");
+                Check(w.Owner[i]>=-1&&w.Owner[i]<w.Nations.Count,"Invalid tile owner.");
+                if(!provinceOwnership)Check(w.Owner[i]==w.ZoneOwner[w.ZoneOf(i)],"Tile/Zone owner mismatch.");
+                if(provinceOwnership && w.NaturalProvinces!=null)
+                    CheckProvinceTile(w,i,w.NaturalProvinces.ProvinceAt(i),w.NaturalProvinces.NextId);
                 int parent=w.Downstream[i];Check(parent>=-1&&parent<w.Count&&parent!=i,"Invalid downstream index.");
                 if(parent>=0)
                 {
@@ -237,7 +299,11 @@ namespace Orbis.Flat
                 Check(w.Population[i]==0||(w.Owner[i]>=0&&w.Habitable(i)),"Population on uninhabitable/unowned tile.");
                 for(int m=0;m<12;m++){float t=w.Temperature[i*12+m],p=w.Precipitation[i*12+m];Check(FMath.Finite(t)&&t>=-100&&t<=100&&FMath.Finite(p)&&p>=0&&p<=10000,"Invalid monthly climate.");}
             }
-            for(int z=0;z<w.ZoneCount;z++)Check(w.ZoneOwner[z]>=-1&&w.ZoneOwner[z]<w.Nations.Count,"Invalid zone owner.");
+            for(int z=0;z<w.ZoneCount;z++)
+            {
+                Check(w.ZoneOwner[z]>=-1&&w.ZoneOwner[z]<w.Nations.Count,"Invalid zone owner.");
+                if(provinceOwnership)Check(w.ZoneOwner[z]==w.CommonZoneOwner(z),"Zone summary disagrees with province tile ownership.");
+            }
             for(int c=0;c<w.Nations.Count;c++)
             {
                 var n=w.Nations[c];Check(n!=null&&n.Name!=null&&n.Name.Length<=128,"Invalid civilization name.");

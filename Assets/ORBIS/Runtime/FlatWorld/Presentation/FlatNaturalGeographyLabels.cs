@@ -6,60 +6,55 @@ using UnityEngine.UIElements;
 
 namespace Orbis.Flat
 {
-    /// <summary>Projects the atlas over the same globe, unfolded surface or chart that receives map clicks.</summary>
-    internal sealed class FlatNaturalGeographyLabels
+    /// <summary>Places atlas lettering at fixed geographic coordinates on the rendered terrain.</summary>
+    internal sealed class FlatNaturalGeographyLabels : IDisposable
     {
         const int MaxLabels = 28;
-        const float RegionalViewDegrees = 75f;
-        const float LocalViewDegrees = 32f;
-        const double RadiansPerDegree = Math.PI / 180.0;
+        const double Rad = Math.PI / 180;
 
-        readonly struct Anchor
+        sealed class Anchor
         {
             internal readonly NaturalPlace Place;
             internal readonly PlanetLocation Location;
             internal readonly Vector3 Direction;
-            internal readonly float FontSize, Width, Height;
+            internal readonly bool Water, Alternate;
+            internal float Bearing = float.NaN;
 
-            internal Anchor(NaturalPlace place)
+            internal Anchor(NaturalPlace place, double longitude, double latitude, bool alternate = false)
             {
                 Place = place;
-                Location = new PlanetLocation(place.Longitude * RadiansPerDegree, place.Latitude * RadiansPerDegree);
+                Location = new PlanetLocation(longitude * Rad, latitude * Rad);
                 Direction = DirectionOf(Location);
-                FontSize = place.IsMajor ? 21f : 16f;
-                // The box includes the outline and a little space on either side of CJK and Latin names.
-                float ems = 0;
-                foreach (char c in place.Name) ems += c < 128 ? .72f : 1f;
-                Width = Mathf.Ceil(ems * FontSize) + 12;
-                Height = Mathf.Ceil(FontSize * 1.55f) + 4;
+                Water = IsWaterName(place.Kind);
+                Alternate = alternate;
             }
         }
 
-        readonly VisualElement viewport, layer;
+        readonly VisualElement viewport;
+        readonly FlatNaturalGeographyInk ink = new FlatNaturalGeographyInk();
         readonly List<Anchor> anchors = new List<Anchor>();
-        readonly List<Label> labels = new List<Label>(MaxLabels);
-        readonly Rect[] occupied = new Rect[MaxLabels];
-        readonly HashSet<string> shownNames = new HashSet<string>(StringComparer.Ordinal);
+        readonly HashSet<string> shown = new HashSet<string>(StringComparer.Ordinal);
+        readonly Anchor[] visible = new Anchor[MaxLabels];
+        readonly Rect[] bounds = new Rect[MaxLabels];
         INaturalAtlas source;
-        int used, visibleCount;
-        float nextRefresh;
+        bool hasView, atlasMode;
+        int surfaceRevision;
+        Vector2 centreTile, atlasOrigin, panelSize;
+        float pixels, spin, morph, atlasMorph, distance;
+        Matrix4x4 viewProjection;
+        Rect screenRect;
 
-        internal FlatNaturalGeographyLabels(VisualElement viewport)
-        {
-            this.viewport = viewport;
-            layer = new VisualElement { name = "naturalGeographyLabels", pickingMode = PickingMode.Ignore };
-            layer.AddToClassList("natural-geography-labels");
-            layer.style.display = DisplayStyle.None;
-            viewport.Insert(0, layer);
-        }
+        internal int VisibleCount { get; private set; }
+        internal NaturalPlace VisiblePlace(int i) => visible[i].Place;
+        internal PlanetLocation VisibleLocation(int i) => visible[i].Location;
+        internal Rect VisibleScreenBounds(int i) => bounds[i];
+        internal FlatNaturalGeographyLabels(VisualElement viewport) { this.viewport = viewport; }
 
         internal void Hide()
         {
-            if (layer.style.display.value == DisplayStyle.None) return;
-            used = 0;
-            HideUnused();
-            layer.style.display = DisplayStyle.None;
-            nextRefresh = 0;
+            if (hasView || VisibleCount != 0) ink.Hide();
+            VisibleCount = 0;
+            hasView = false;
         }
 
         internal void Reset()
@@ -67,164 +62,177 @@ namespace Orbis.Flat
             Hide();
             source = null;
             anchors.Clear();
-            foreach (var label in labels) label.userData = null;
+            Array.Clear(visible, 0, visible.Length);
+            shown.Clear();
         }
 
-        static Vector3 DirectionOf(PlanetLocation point)
+        public void Dispose() { Reset(); ink.Dispose(); }
+
+        static Vector3 DirectionOf(PlanetLocation p)
         {
-            var normal = PlanetCoordinateSystem.SurfaceNormal(point);
-            return new Vector3((float)normal.X, (float)normal.Y, (float)normal.Z);
+            var n = PlanetCoordinateSystem.SurfaceNormal(p);
+            return new Vector3((float)n.X, (float)n.Y, (float)n.Z);
         }
 
-        void Bind(INaturalAtlas atlas)
+        static bool IsWaterName(string kind)
         {
-            anchors.Clear();
-            var places = atlas.Places;
-            for (int i = 0; i < places.Count; i++)
+            switch (kind)
             {
-                var place = places[i];
-                if (place != null && !string.IsNullOrWhiteSpace(place.Name)) anchors.Add(new Anchor(place));
+                case "洋": case "大洋": case "海域": case "海湾": case "海峡": case "水道":
+                case "峡湾": case "河口": case "湖泊": case "水库": case "潟湖": case "河流": return true;
+                default: return false;
+            }
+        }
+
+        static NaturalAddress Address(INaturalAtlas atlas, WorldData world, double lon, double lat)
+        {
+            return atlas.Lookup(lon, lat, FlatGeographicSurface.WaterAt(world, new FlatSeaPoint(lon, lat)));
+        }
+
+        void Bind(INaturalAtlas atlas, WorldData world)
+        {
+            Reset();
+            source = atlas;
+            foreach (var place in atlas.Places)
+                if (place != null && !string.IsNullOrWhiteSpace(place.Name))
+                    anchors.Add(new Anchor(place, place.Longitude, place.Latitude));
+            // A whole ocean can wrap behind the globe. Give wide interiors a few permanent
+            // alternate inscriptions, each certified by the atlas on both sides of the name.
+            for (int lat = -65; lat <= 75; lat += 35)
+            for (int lon = -150; lon < 180; lon += 60)
+            {
+                var major = Address(atlas, world, lon, lat).Major;
+                if (major == null || !major.IsMajor) continue;
+                var primary = new PlanetLocation(major.Longitude * Rad, major.Latitude * Rad);
+                var point = new PlanetLocation(lon * Rad, lat * Rad);
+                if (Vector3.Dot(DirectionOf(primary), DirectionOf(point)) > .70f ||
+                    !ReferenceEquals(Address(atlas, world, lon - 12, lat).Major, major) ||
+                    !ReferenceEquals(Address(atlas, world, lon + 12, lat).Major, major)) continue;
+                anchors.Add(new Anchor(major, lon, lat, true));
             }
             anchors.Sort((a, b) =>
             {
-                int priority = b.Place.IsMajor.CompareTo(a.Place.IsMajor);
-                if (priority == 0) priority = a.Place.Rank.CompareTo(b.Place.Rank);
-                return priority != 0 ? priority : string.CompareOrdinal(a.Place.Name, b.Place.Name);
+                int c = b.Place.IsMajor.CompareTo(a.Place.IsMajor);
+                if (c == 0) c = a.Alternate.CompareTo(b.Alternate);
+                if (c == 0) c = a.Place.Rank.CompareTo(b.Place.Rank);
+                if (c == 0) c = string.CompareOrdinal(a.Place.Name, b.Place.Name);
+                if (c == 0) c = a.Location.Longitude.CompareTo(b.Location.Longitude);
+                return c == 0 ? a.Location.Latitude.CompareTo(b.Location.Latitude) : c;
             });
-            source = atlas;
-            nextRefresh = 0;
         }
 
-        internal void Update(INaturalAtlas atlas, WorldData world, FlatScrollNavigator navigation, Camera camera)
+        internal void Update(INaturalAtlas atlas, WorldData world, FlatScrollNavigator nav, Camera camera)
         {
-            if (!ReferenceEquals(source, atlas)) Bind(atlas);
-            if (Time.unscaledTime < nextRefresh) return;
-            nextRefresh = Time.unscaledTime + 1f / 30f;
+            if (!ReferenceEquals(source, atlas)) Bind(atlas, world);
             Rect screen = camera.pixelRect;
+            if (screen.width <= 8 || screen.height <= 8) { Hide(); return; }
             Vector2 size = viewport.contentRect.size;
-            if (!(size.x > 8 && size.y > 8 && screen.width > 8 && screen.height > 8))
-            {
-                Hide();
-                return;
-            }
-            if (layer.style.display.value != DisplayStyle.Flex) layer.style.display = DisplayStyle.Flex;
-            float degrees = screen.height / Mathf.Max(.001f, navigation.PixelsPerTile) * (360f / world.Width);
-            bool showRegions = degrees <= RegionalViewDegrees;
-            bool showMajors = degrees >= LocalViewDegrees;
-            int limit = Mathf.Clamp(Mathf.RoundToInt(size.x * size.y / (degrees > 48f ? 50000f : 24000f)), 5, MaxLabels);
-            used = 0;
-            shownNames.Clear();
+            if (!(size.x > 8 && size.y > 8)) size = screen.size;
+            var matrix = camera.projectionMatrix * camera.worldToCameraMatrix;
+            if (hasView && matrix.Equals(viewProjection) && screen.Equals(screenRect) && size.Equals(panelSize) &&
+                nav.CenterTile.Equals(centreTile) && nav.MinimapOrigin.Equals(atlasOrigin) &&
+                nav.Morph == morph && nav.MinimapMorph == atlasMorph && nav.IsAtlas == atlasMode &&
+                nav.DisplaySpin == spin && nav.Distance == distance && nav.PixelsPerTile == pixels &&
+                nav.TownSurfaceRevision == surfaceRevision && !ink.NeedsRebuild) return;
 
-            PlanetLocation centre = default;
-            bool haveCentre = false;
-            Vector3 centreDirection = default;
-            float minDot = -1;
-            if (showRegions || navigation.IsGlobe)
-            {
-                if (navigation.IsGlobe) haveCentre = navigation.TryGetPlanetLocation(screen.center, out centre);
-                else
-                {
-                    // The navigator already owns the unfolded chart's geographic origin. A ray pick
-                    // during the fold would test every mesh triangle.
-                    var tile = navigation.CenterTile;
-                    centre = PlanetCoordinateSystem.FromMapUV(tile.x / world.Width, tile.y / world.Height);
-                    haveCentre = true;
-                }
-                if (haveCentre && !navigation.IsAtlas)
-                {
-                    centreDirection = DirectionOf(centre);
-                    // Only the nearer hemisphere can carry visible labels while the sphere unfurls.
-                    float horizon = navigation.IsGlobe ? Mathf.Acos(1f / navigation.Distance) * Mathf.Rad2Deg : 90f;
-                    float radius = Mathf.Min(horizon, degrees * (1f + camera.aspect) + 2f);
-                    minDot = Mathf.Cos(radius * Mathf.Deg2Rad);
-                }
-            }
-            bool globeOverview = navigation.IsGlobe && !showRegions;
-            if (haveCentre && (degrees < LocalViewDegrees || globeOverview))
-            {
-                // In the interior of a large sea or plain its cartographic anchor can be many screens away.
-                // A confirmed point inside it remains a valid label position, including on surveyed shores.
-                var point = new FlatSeaPoint(centre.Longitude / RadiansPerDegree, centre.Latitude / RadiansPerDegree);
-                var address = atlas.Lookup(point.Longitude, point.Latitude, FlatGeographicSurface.WaterAt(world, point));
-                var covering = globeOverview ? address.Major : address.Region ?? address.Major;
-                if (covering != null && !string.IsNullOrWhiteSpace(covering.Name))
-                {
-                    var anchor = new Anchor(covering);
-                    if ((Vector3.Dot(centreDirection, anchor.Direction) < minDot ||
-                         !TryPlace(anchor, anchor.Location, navigation, screen, size)) &&
-                        (!globeOverview || MajorSpansView(atlas, world, navigation, screen, covering)))
-                        TryPlace(anchor, centre, navigation, screen, size);
-                }
-            }
+            viewProjection = matrix;
+            screenRect = screen;
+            panelSize = size;
+            centreTile = nav.CenterTile;
+            atlasOrigin = nav.MinimapOrigin;
+            atlasMorph = nav.MinimapMorph;
+            morph = nav.Morph;
+            spin = nav.DisplaySpin;
+            distance = nav.Distance;
+            pixels = nav.PixelsPerTile;
+            atlasMode = nav.IsAtlas;
+            surfaceRevision = nav.TownSurfaceRevision;
+            hasView = true;
+
+            float degrees = screen.height / Mathf.Max(.001f, pixels) * (360f / world.Width);
+            float perPixel = degrees / size.y;
+            float majorSize = Mathf.Min(14f, Mathf.Clamp(4f, 19f * perPixel, 32f * perPixel));
+            float regionSize = Mathf.Clamp(.55f, 15f * perPixel, 24f * perPixel);
+            float majorOpacity = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(32f, 49f, degrees));
+            float regionOpacity = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(75f, 57f, degrees));
+            int limit = Mathf.Clamp(Mathf.RoundToInt(size.x * size.y / (degrees > 48f ? 44000f : 23000f)), 6, MaxLabels);
+
+            var centre = PlanetCoordinateSystem.FromMapUV(centreTile.x / world.Width, centreTile.y / world.Height);
+            if (nav.IsGlobe && nav.TryGetPlanetLocation(screen.center, out var facing)) centre = facing;
+            Vector3 direction = DirectionOf(centre);
+            float horizon = nav.IsGlobe ? Mathf.Acos(1f / Mathf.Max(1, distance)) * Mathf.Rad2Deg : 180f;
+            float radius = Mathf.Min(horizon, degrees * (1f + camera.aspect) + 4f);
+            float minDot = atlasMode ? -1f : Mathf.Cos(radius * Mathf.Deg2Rad);
+
+            VisibleCount = 0;
+            shown.Clear();
+            ink.Begin(nav, camera);
             foreach (var anchor in anchors)
             {
-                if (used >= limit) break;
-                if (!showRegions && !anchor.Place.IsMajor) break;
-                if (!showMajors && anchor.Place.IsMajor) continue;
-                if (Vector3.Dot(centreDirection, anchor.Direction) < minDot || shownNames.Contains(anchor.Place.Name)) continue;
-                TryPlace(anchor, anchor.Location, navigation, screen, size);
+                if (VisibleCount >= limit) break;
+                bool major = anchor.Place.IsMajor;
+                if (!major && regionOpacity <= .04f) break;
+                if (major && (majorOpacity <= .04f || anchor.Alternate && degrees < 75f)) continue;
+                if (Vector3.Dot(direction, anchor.Direction) < minDot || shown.Contains(anchor.Place.Name)) continue;
+                if (!nav.TryProjectLocationToScreen(anchor.Location, out var p) || !screen.Contains(p)) continue;
+                if (float.IsNaN(anchor.Bearing)) anchor.Bearing = FeatureBearing(anchor, world);
+                if (!ink.TryAppend(anchor.Place.Name, anchor.Location, anchor.Bearing, major ? majorSize : regionSize,
+                    anchor.Water, major, major ? majorOpacity : regionOpacity, out var box)) continue;
+                var padded = Rect.MinMaxRect(box.xMin - 4, box.yMin - 2, box.xMax + 4, box.yMax + 2);
+                bool fits = screen.Contains(padded.min) && screen.Contains(padded.max);
+                for (int i = 0; fits && i < VisibleCount; i++) fits = !bounds[i].Overlaps(padded);
+                if (!fits) { ink.DiscardLast(); continue; }
+                shown.Add(anchor.Place.Name);
+                visible[VisibleCount] = anchor;
+                bounds[VisibleCount++] = box;
             }
-            HideUnused();
+            ink.End();
         }
 
-        // A small offshore island can belong to a continent whose main anchor is on the far side.
-        // Only relocate a globe label when the surrounding visible surface also belongs to it.
-        static bool MajorSpansView(INaturalAtlas atlas, WorldData world, FlatScrollNavigator navigation, Rect screen, NaturalPlace major)
+        float FeatureBearing(Anchor anchor, WorldData world)
         {
-            float radius = Mathf.Min(screen.width, screen.height) * .10f;
-            int hits = 0;
-            for (int i = 0; i < 4; i++)
+            var place = anchor.Place;
+            if (place.IsMajor || place.Kind == "平原" || place.Kind == "高原" || place.Kind == "盆地") return 0;
+            var frame = PlanetCoordinateSystem.LocalFrame(anchor.Location, default, 1);
+            if (place.Kind == "河流")
             {
-                Vector2 axis = i < 2 ? Vector2.right : Vector2.up;
-                var sample = screen.center + axis * (i % 2 == 0 ? radius : -radius);
-                if (!navigation.TryGetPlanetLocation(sample, out var location)) continue;
-                var point = new FlatSeaPoint(location.Longitude / RadiansPerDegree, location.Latitude / RadiansPerDegree);
-                var address = atlas.Lookup(point.Longitude, point.Latitude, FlatGeographicSurface.WaterAt(world, point));
-                if (ReferenceEquals(address.Major, major) && ++hits >= 2) return true;
+                int x = (int)(PlanetCoordinateSystem.MapU(anchor.Location) * world.Width);
+                int y = Mathf.Min(world.Height - 1, (int)(PlanetCoordinateSystem.MapV(anchor.Location) * world.Height));
+                int tile = world.Index(x, y), next = world.Downstream[tile];
+                if ((uint)next < world.Count && next != tile && world.Water[tile] == WaterKind.River)
+                {
+                    var end = PlanetCoordinateSystem.FromMapUV((next % world.Width + .5) / world.Width,
+                        (next / world.Width + .5) / world.Height);
+                    var offset = frame.ToLocal(PlanetCoordinateSystem.SurfaceNormal(end));
+                    return ReadableBearing(Math.Atan2(offset.Y, offset.X));
+                }
             }
-            return false;
+            // A second angular moment measures the long axis without privileging a compass quadrant.
+            // Probe geodesic offsets to keep the same distances across the date line and at high latitudes.
+            double cos2 = 0, sin2 = 0, weight = 0;
+            for (int ring = 1; ring <= 2; ring++)
+            for (int i = 0; i < 12; i++)
+            {
+                double a = Math.PI * i / 6;
+                double r = ring * 1.25 * Rad;
+                var along = frame.East * Math.Cos(a) + frame.North * Math.Sin(a);
+                var sample = PlanetCoordinateSystem.FromWorld(frame.Up * Math.Cos(r) + along * Math.Sin(r), default, 1);
+                var region = Address(source, world, sample.Longitude / Rad, sample.Latitude / Rad).Region;
+                if (!ReferenceEquals(region, place)) continue;
+                cos2 += ring * Math.Cos(2 * a);
+                sin2 += ring * Math.Sin(2 * a);
+                weight += ring;
+            }
+            if (weight < 2 || cos2 * cos2 + sin2 * sin2 < .04 * weight * weight) return 0;
+            return ReadableBearing(.5 * Math.Atan2(sin2, cos2));
         }
 
-        bool TryPlace(Anchor anchor, PlanetLocation location, FlatScrollNavigator navigation, Rect screen, Vector2 size)
+        static float ReadableBearing(double angle)
         {
-            if (!navigation.TryProjectLocationToScreen(location, out var point)) return false;
-            var x = (point.x - screen.xMin) * size.x / screen.width;
-            var y = (screen.yMax - point.y) * size.y / screen.height;
-            var box = new Rect(x - anchor.Width * .5f, y - anchor.Height * .5f, anchor.Width, anchor.Height);
-            if (box.xMin < 4 || box.xMax > size.x - 4 || box.yMin < 4 || box.yMax > size.y - 4) return false;
-            for (int i = 0; i < used; i++) if (occupied[i].Overlaps(box)) return false;
-            // The viewport is behind movable HUD panels and the minimap. Respect their actual positions.
-            if (viewport.panel?.Pick(viewport.LocalToWorld(box.center)) != viewport) return false;
-
-            if (used == labels.Count)
-            {
-                var label = new Label { pickingMode = PickingMode.Ignore, usageHints = UsageHints.DynamicTransform, enableRichText = false };
-                label.AddToClassList("natural-place-label");
-                layer.Add(label);
-                labels.Add(label);
-            }
-            var slot = labels[used];
-            if (!ReferenceEquals(slot.userData, anchor.Place))
-            {
-                slot.userData = anchor.Place;
-                slot.text = anchor.Place.Name;
-                slot.EnableInClassList("natural-major-label", anchor.Place.IsMajor);
-                slot.EnableInClassList("natural-region-label", !anchor.Place.IsMajor);
-                slot.style.fontSize = anchor.FontSize;
-                slot.style.width = anchor.Width;
-                slot.style.height = anchor.Height;
-            }
-            if (used >= visibleCount) slot.style.display = DisplayStyle.Flex;
-            slot.style.translate = new Translate(box.x, box.y, 0);
-            occupied[used++] = Rect.MinMaxRect(box.xMin - 6, box.yMin - 3, box.xMax + 6, box.yMax + 3);
-            shownNames.Add(anchor.Place.Name);
-            return true;
-        }
-
-        void HideUnused()
-        {
-            for (int i = used; i < visibleCount; i++) labels[i].style.display = DisplayStyle.None;
-            visibleCount = used;
+            float degrees = (float)(angle / Rad);
+            if (degrees > 90) degrees -= 180;
+            if (degrees < -90) degrees += 180;
+            return Mathf.Clamp(degrees, -60, 60);
         }
     }
 }

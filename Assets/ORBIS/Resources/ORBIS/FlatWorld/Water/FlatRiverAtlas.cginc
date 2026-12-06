@@ -18,7 +18,16 @@ float _RiverMinPixels,_RiverWidthGain,_RiverDisplayScale,_RiverGlobeNarrowing;
 #define FLAT_VECTOR_FIELD (_RiverAtlasLayout.z<0)
 #endif
 
-bool FlatRiverFieldReady() { return max(_RiverAtlasReady,_RiverPreviewReady)>.5; }
+bool FlatRiverFieldReady()
+{
+    // FlatRiverAtlas.BindMode selects a raster or vector keyword for every published field.
+    // The navigators' unkeyworded detailed pass draws the temporary D8 channels.
+    #if defined(ORBIS_PUBLISHED_RIVER_KEYWORDS) && !defined(ORBIS_RIVER_RASTER) && !defined(ORBIS_RIVER_VECTORS) && !defined(ORBIS_PREVIEW) && !defined(ORBIS_DIAGNOSTIC)
+    return false;
+    #else
+    return max(_RiverAtlasReady,_RiverPreviewReady)>.5;
+    #endif
+}
 
 float FlatRiverStrokeRadius(float radius,float minimumRadius,float cellsPerPixel)
 {

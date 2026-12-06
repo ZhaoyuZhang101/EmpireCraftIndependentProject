@@ -1,0 +1,101 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using EmpireCraft.Core;
+using Orbis.Flat;
+
+public static partial class RulesChecks
+{
+    public static void OpeningSettlements()
+    {
+        OpeningRiverValleys();
+        var failures = new List<string>();
+        foreach (var (preset, seed) in new[] {
+            (TerrainPreset.Continents, "ORBIS-2D-2026"),
+            (TerrainPreset.GreatContinent, "EMPIRE-SKELETON"),
+            (TerrainPreset.Archipelago, "OPENING-ISLANDS"),
+            (TerrainPreset.InlandSea, "OPENING-INLAND") })
+        {
+            var map = FlatGenerator.Generate(256, 128, seed, preset, default);
+            var world = EmpireRunner.Open(map, FMath.Seed(seed));
+            int secondaries = world.Cities.Count - world.Realms.Count;
+            int connected = 0, local = 0;
+            foreach (var realm in world.Realms)
+            {
+                var reached = OpeningWalk(world, realm.Capital);
+                foreach (var city in realm.Cities)
+                {
+                    if (city == realm.Capital) continue;
+                    if (reached.Contains(city.Tile)) connected++;
+                    var nearby = OpeningWalk(world, city, 18);
+                    if (realm.Cities.Any(older => older.Id < city.Id && nearby.Contains(older.Tile))) local++;
+                }
+            }
+            string result = $"{preset}/{seed}: {world.Realms.Count} realms, {world.Cities.Count} seats, " +
+                $"{connected}/{secondaries} secondary seats reachable from their own capital, {local}/{secondaries} within 18 walking steps of an older home city";
+            Console.WriteLine(result);
+            if (world.Cities.Count != 30 || world.Realms.Count < 10 || secondaries < 10 ||
+                connected != secondaries || local != secondaries || EmpireInvariants.Check(world).Count != 0)
+                failures.Add(result);
+        }
+        Check(failures.Count == 0, "Random opening settlement placement failed: " + string.Join(" | ", failures));
+    }
+
+    static void OpeningRiverValleys()
+    {
+        var map = new WorldData(64, 32, "OPENING-RIVER-BANKS", TerrainPreset.Continents);
+        Array.Fill(map.Water, WaterKind.DeepOcean);
+        Array.Fill(map.Elevation, (short)120);
+        Array.Fill(map.Climates, Koppen.Cfb);
+        Array.Fill(map.Fertility, .7f);
+        // Neither a water world nor a single fertile rock has room for a town.
+        var sea = new EmpireWorld(map, 37);
+        EmpireBootstrap.Seed(sea, 30, 6);
+        Check(sea.Cities.Count == 0 && sea.Realms.Count == 0, "A water world has no opening house or city.");
+        map.Water[map.Index(13, 15)] = WaterKind.Land;
+        var rock = new EmpireWorld(map, 37);
+        EmpireBootstrap.Seed(rock, 30, 6);
+        Check(rock.Cities.Count == 0 && rock.Realms.Count == 0, "A fertile tile without viable hinterland stays unsettled.");
+
+        for (int y = 12; y <= 17; y++)
+        for (int x = 10; x <= 24; x++)
+            map.Water[map.Index(x, y)] = x == 17 ? WaterKind.River : WaterKind.Land;
+        var world = new EmpireWorld(map, 37);
+        EmpireBootstrap.Seed(world, 12, 1);
+        Check(world.Cities.Count >= 4 && world.Cities.Count < 12 && world.Realms.Count == 2,
+            "Two small unbridged valleys found separate houses and stop when the viable land runs out: " +
+            world.Cities.Count + " cities in " + world.Realms.Count + " realms.");
+        foreach (var realm in world.Realms)
+        {
+            bool west = realm.Capital.Tile % map.Width < 17;
+            var reached = OpeningWalk(world, realm.Capital);
+            Check(realm.Cities.All(city => (city.Tile % map.Width < 17) == west && reached.Contains(city.Tile)),
+                "Each valley's towns must share walkable home territory on their own river bank.");
+        }
+    }
+
+    // Independently follow only walkable shared edges with land owned by this realm on both sides.
+    static HashSet<int> OpeningWalk(EmpireWorld world, City start, int limit = int.MaxValue)
+    {
+        var map = world.Map;
+        var reached = new HashSet<int>();
+        if (!map.Habitable(start.Tile) || !SettlementGround.RoadTile(map, start.Tile)) return reached;
+        var frontier = new Queue<(int tile, int steps)>();
+        reached.Add(start.Tile);
+        frontier.Enqueue((start.Tile, 0));
+        while (frontier.Count > 0)
+        {
+            var (tile, steps) = frontier.Dequeue();
+            if (steps >= limit) continue;
+            for (int dir = 0; dir < 4; dir++)
+            {
+                int next = map.Neighbor(tile, dir);
+                if (next < 0 || reached.Contains(next) || world.RealmAt(next) != start.Realm || !map.Habitable(next) ||
+                    !SettlementGround.RoadTile(map, next) || !SettlementGround.RoadEdge(map, tile, next)) continue;
+                reached.Add(next);
+                frontier.Enqueue((next, steps + 1));
+            }
+        }
+        return reached;
+    }
+}

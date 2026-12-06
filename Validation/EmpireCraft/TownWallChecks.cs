@@ -5,6 +5,19 @@ using Orbis.Flat;
 
 public static partial class RulesChecks
 {
+    // The siege needs three different city seats, a friendly village immediately south
+    // and hostile artillery immediately east. Locate a real boundary with that geometry.
+    static int TownWallBorderSeat(EmpireWorld world)
+    {
+        var map = world.Map;
+        int Province(int t) => map.NaturalProvinces.ProvinceAt(t);
+        return Enumerable.Range(0, map.Count).First(t => t % map.Width > 5 && t % map.Width < map.Width - 6 &&
+            t / map.Width > 4 && t / map.Width < map.Height - 4 && Province(t) == Province(t + map.Width) &&
+            Province(t + 1) == Province(t + 2) && Province(t + 2) == Province(t + 3) &&
+            Province(t) != Province(t + 3) && Province(t - 3) != Province(t) && Province(t - 3) != Province(t + 3) &&
+            Enumerable.Range(-3, 7).All(x => Enumerable.Range(-3, 7).All(y => world.Settleable(t + x + y * map.Width))));
+    }
+
     public static void TownWalls()
     {
         checks = 0;
@@ -12,9 +25,7 @@ public static partial class RulesChecks
         var map = FlatGenerator.Generate(128, 64, "TOWN-WALLS", TerrainPreset.Continents, default);
         var w = new EmpireWorld(map, 8192);
         w.Activate();
-        int seat = Enumerable.Range(0, map.Count).First(t => t % w.Width > 5 && t % w.Width < w.Width - 6
-            && t / w.Width > 4 && t / w.Width < w.Height - 4 &&
-            Enumerable.Range(-3, 7).All(x => Enumerable.Range(-3, 7).All(y => w.Settleable(t + x + y * w.Width))));
+        int seat = TownWallBorderSeat(w);
         Realm Found(string name, int tile)
         {
             var p = WorldOps.Birth(w, name, Sex.Male, WorldOps.NewClan(w,name), null, null, null, 30);
@@ -87,7 +98,7 @@ public static partial class RulesChecks
         TownWallDefense.Sync(city,city.Id,seat,3,0);
         Check(RuralSettlementSystem.FortFactor(city,seatCell)==1,"An unstaffed enclosure adds no soldiers");
         TownWallDefense.Sync(city,city.Id,seat,3,12);
-        WorldOps.ClaimTile(w,city,seat+w.Width);
+        Check(w.CityAt(seat+w.Width)==city,"The nearby village belongs to its seat province");
         var rural = RuralSettlementSystem.Add(seatCell.X,seatCell.Y+1,false,1,false);
         int village=seat+w.Width;
         Check(rural!=null && !TownWallDefense.TryGetContact(city,-rural.id,village,out _),"Nearby village does not inherit an attack on the capital");

@@ -10,6 +10,14 @@ namespace EmpireCraft.Core
 
         public static bool HasDock(City city) => FleetAt(city, out _, out _);
 
+        internal static bool TryGetOceanBerth(City city, out Cell berth)
+        {
+            berth = null;
+            if (!FleetAt(city, out var fleet, out _) || !FlatSeaNavigation.IsMarineCell(city.World.Map, fleet.WaterTile)) return false;
+            berth = city.World.CellAt(fleet.WaterTile);
+            return true;
+        }
+
         static bool FleetAt(City city, out FishingFleet fleet, out GatheringSite site)
         {
             fleet = null; site = default;

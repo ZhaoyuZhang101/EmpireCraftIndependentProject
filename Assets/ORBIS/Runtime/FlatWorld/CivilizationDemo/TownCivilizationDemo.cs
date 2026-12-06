@@ -17,6 +17,15 @@ namespace Orbis.Flat
         const int ObjectLayer = 30;
         static readonly ProfilerMarker tickMarker = new ProfilerMarker("ORBIS.Towns.Tick");
         readonly Dictionary<int, TownSettlement> states = new Dictionary<int, TownSettlement>();
+        internal int? ParchmentCompletedLots(EmpireWorld world, int cityId)
+        {
+            if (world != empire || !states.TryGetValue(cityId, out var town) || town.Village) return null;
+            int count = town.Completed + town.CountCompletedReclaimedLots();
+            if (town.UrbanExpansionTier >= 1) count += town.CountCompletedExpansionLots(1);
+            if (town.UrbanExpansionTier >= 2) count += town.CountCompletedExpansionLots(2);
+            return count;
+        }
+
         readonly Dictionary<int, TownDemoView> views = new Dictionary<int, TownDemoView>();
         readonly List<TownSite> visible = new List<TownSite>();
         readonly List<int> evict = new List<int>();
@@ -130,7 +139,7 @@ namespace Orbis.Flat
             gameObject.layer = ObjectLayer;
             tileAngle = Mathf.PI * 2 / core.Width;
             paths = new TownAstarNavigation(transform);
-            roads = new TownRoadNetwork(transform, core.Map, paths, renderer);
+            roads = new TownRoadNetwork(transform, core.Map, paths, renderer, core);
             roads.RestoreDispatches(core);
             roads.SettlementOf = site => site != null && states.TryGetValue(site.Key, out var st) ? st : null;
             buildingShadows = new TownBuildingShadows(camera);
@@ -160,7 +169,7 @@ namespace Orbis.Flat
                 views[key].Dispose(); views.Remove(key);
             }
             visible.Clear();
-            roads.Reconcile(byKey);
+            roads.Reconcile(catalog.Records);
             var locations = new PlanetLocation[catalog.Sites.Count];
             var strengths = new float[locations.Length];
             var footprints = new List<FlatTreeFootprint>(locations.Length);
@@ -375,6 +384,7 @@ namespace Orbis.Flat
             // Finding and sampling a new A* corridor can block navigation. Existing roads
             // keep drawing while the camera moves; survey the next one after it comes to rest.
             if (nav.IsPointerDragging || nav.IsZoomMoving) return;
+            if (roads.DiscoverEmpireRoad(catalog.Records, center, reach)) return;
             foreach (var site in visible)
             {
                 if (!roads.NeedsDiscovery(site)) continue;
@@ -580,6 +590,7 @@ namespace Orbis.Flat
             hud.BeginBattlePins();
             if (!local)
             {
+                if (advancing) roads.AdvanceOffscreenJourneys(dt * rate);
                 gathering.Hide(); hud.ShowGatheringTip(default, null);
                 if (geometryLast)
                 {
@@ -697,7 +708,7 @@ namespace Orbis.Flat
             else nav.SetTownFootprint(default, 0);
             bool showParties = RegionVisible && activeBattle == null;
             if (showParties)
-                gathering.Draw(empire, catalog.Sites, nav, cameraView, center, ViewRadius(), tileAngle, host.CalendarDay, advancing);
+                gathering.Draw(empire, catalog.Sites, nav, cameraView, center, ViewRadius(), tileAngle, host.CalendarDay, animate);
             else gathering.Hide();
             Vector3 shadowDirection = TownArchitecture.BindMapLighting(nav, activeBattle != null ? activeBattle.Center : center, true);
             buildingShadows.Bind(nav.SurfaceMaterial);

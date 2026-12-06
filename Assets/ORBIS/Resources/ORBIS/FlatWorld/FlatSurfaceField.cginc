@@ -284,10 +284,19 @@ float FlatWetMineral(float retention,float wetness,float canopy)
 {
     return smoothstep(.48,.92,wetness)*(1-smoothstep(.16,.70,canopy))*retention;
 }
+// A distant pixel averages a mountain flank over many kilometres. Give that
+// broad grade more contrast; close views resolve the steeper faces themselves.
+// The soft limit keeps an extreme cliff facing upwards under the terrain light.
+float3 FlatLandformNormal(float2 rise,float pixelKm)
+{
+    float level=lerp(110,18,smoothstep(1,24,pixelKm));
+    return normalize(float3(-rise,sqrt(level*level+.25*dot(rise,rise))));
+}
+
 // A second, geodesic stencil describes the mountain mass around each slope.
 // Its distances cross poles and longitude seams on the sphere, independent of
 // projection, camera bearing and zoom. Only existing presentation heights are read.
-float4 FlatTerrainRelief(float2 cell,float height,float2 gradient,float4 light,float3 view,float wetMineral,float surveyWeight)
+float4 FlatTerrainRelief(float2 cell,float height,float2 rise,float4 light,float3 view,float wetMineral,float surveyWeight,float pixelKm)
 {
     if(_FieldReady<.5||_Relief<.01)return float4(1,1,1,0);
     float2 uv=cell*_MapSize.zw;
@@ -296,19 +305,19 @@ float4 FlatTerrainRelief(float2 cell,float height,float2 gradient,float4 light,f
     float polarDistance=min(uv.y,1-uv.y)*_MapSize.y;
     float stencilRows=4*_MapSize.y/_MapSize.x;
     float broadWeight=smoothstep(stencilRows+.5,stencilRows+1.5,polarDistance)*(1-surveyWeight);
-    float2 slope=gradient;
+    float2 slope=rise;
     float form=0,enclosure=0;
     [branch] if(broadWeight>0)
     {
         float4 west,east,south,north;FlatGroundSamples(uv,2,west,east,south,north);
-        float2 broadGradient=float2(east.r-west.r,north.r-south.r)*.25;
-        slope=lerp(gradient,broadGradient,.38*broadWeight);
-        float4 neighbours=float4(west.r,east.r,south.r,north.r);
-        form=(height-dot(neighbours,float4(.25,.25,.25,.25)))/220*broadWeight;
-        // Surrounding higher ground reduces sky light in valleys and on lower faces.
-        enclosure=dot(max(neighbours-height,0),float4(.25,.25,.25,.25))/400*broadWeight;
+        float2 broadRise=float2(east.r-west.r,north.r-south.r)*(.25*FlatGridRiseScale());
+        slope=lerp(rise,broadRise,.38*broadWeight);
+        float2 curvature=.5*float2(west.r+east.r,south.r+north.r)-height;
+        form=-dot(curvature,float2(.5,.5))/220*broadWeight;
+        // Opposite banks enclose a valley. A tilted plane has zero curvature.
+        enclosure=dot(max(curvature,0),float2(.5,.5))/400*broadWeight;
     }
-    float3 normal=normalize(float3(-slope/180,1));
+    float3 normal=FlatLandformNormal(slope,pixelKm);
     float direct=saturate(dot(normal,light.xyz));
     float face=(direct-saturate(light.z))*light.w;
     float sky=1-.26*saturate(enclosure)-.12*(1-normal.z);
@@ -327,7 +336,8 @@ float4 FlatTerrainRelief(float2 cell,float height,float2 gradient,float4 light,f
 }
 float4 FlatTerrainRelief(float2 cell,float height,float2 gradient,float4 light,float3 view,float wetMineral)
 {
-    return FlatTerrainRelief(cell,height,gradient,light,view,wetMineral,0);
+    return FlatTerrainRelief(cell,height,gradient*FlatGridRiseScale(),light,view,wetMineral,0,
+                             40030.2*FlatEarthGroundFootprint(cell*_MapSize.zw));
 }
 float FlatTerrainSnow(float coverage,float2 cell,float2 gradient,float pixelsPerTile)
 {

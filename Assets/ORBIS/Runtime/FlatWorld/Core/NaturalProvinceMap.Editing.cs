@@ -1,0 +1,274 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+
+namespace Orbis.Flat
+{
+    public sealed partial class NaturalProvinceMap
+    {
+        sealed class Edit
+        {
+            internal readonly HashSet<int> Visited = new HashSet<int>();
+            internal readonly Dictionary<int, int> Original = new Dictionary<int, int>();
+        }
+
+        sealed class Component
+        {
+            internal readonly List<int> Tiles = new List<int>();
+            internal int Weight;
+            internal int First = int.MaxValue;
+        }
+
+        public void ReconcileAfterRebuild(WorldData world, CancellationToken cancel)
+        {
+            RequireDimensions(world);
+            var dirty = new List<int>();
+            for (int tile = 0; tile < labels.Length; tile++)
+            {
+                if ((tile & 4095) == 0) cancel.ThrowIfCancellationRequested();
+                if (terrain[tile] != Signature(world, tile)) dirty.Add(tile);
+            }
+            cancel.ThrowIfCancellationRequested();
+            UpdateLocal(world, dirty);
+            LastVisitedTiles = world.Count;
+        }
+
+        public void UpdateLocal(WorldData world, IEnumerable<int> dirtyTiles)
+        {
+            RequireDimensions(world);
+            if (dirtyTiles == null) throw new ArgumentNullException(nameof(dirtyTiles));
+            var edit = new Edit();
+            var affected = new HashSet<int>();
+            foreach (int tile in dirtyTiles)
+            {
+                if ((uint)tile >= (uint)labels.Length) continue;
+                affected.Add(tile);
+                for (int d = 0; d < 4; d++)
+                {
+                    int n = world.Neighbor(tile, d);
+                    if (n >= 0) affected.Add(n);
+                }
+            }
+            var cells = new List<int>(affected);
+            cells.Sort();
+            var cuts = new SortedSet<int>();
+            var terrainEdits = new List<int>();
+            var grading = new SortedDictionary<int, int>();
+            var reopened = new SortedSet<long>();
+            var samples = new List<(int Tile, int Next)>();
+            var newLand = new List<int>();
+            foreach (int tile in cells)
+            {
+                edit.Visited.Add(tile);
+                // A fingerprint samples the four local heights on both sides of the crest.
+                for (int d = 0; d < 4; d++)
+                {
+                    int n = world.Neighbor(tile, d);
+                    if (n >= 0) edit.Visited.Add(n);
+                }
+                int previous = terrain[tile], next = Signature(world, tile);
+                if (previous == next) continue;
+                if (samples.Count == 0) EnsureEditable();
+                samples.Add((tile, next));
+                if (previous == 0) newLand.Add(tile);
+                else if (next == 0)
+                {
+                    cuts.Add(labels[tile]);
+                    Assign(tile, 0, edit);
+                }
+                else
+                {
+                    bool terrainBreak = StrongBarrier(previous) != StrongBarrier(next);
+                    int heightChange = Math.Abs(Bed(previous) - Bed(next));
+                    if (heightChange != 0) grading.Add(tile, Bed(previous));
+                    for (int d = 0; d < 4; d++)
+                    {
+                        int n = world.Neighbor(tile, d);
+                        if (n < 0 || terrain[n] == 0 || FlatTerrainAnalysis.AreaWater(world.Water[n])) continue;
+                        int oldGrade = Math.Abs(Bed(previous) - Bed(terrain[n]));
+                        int newGrade = Math.Abs(world.Elevation[tile] - world.Elevation[n]);
+                        if (heightChange != 0 && newGrade >= CliffMeters) terrainBreak = true;
+                        if ((StrongBarrier(previous) || StrongBarrier(terrain[n]) || oldGrade >= CliffMeters / 2) &&
+                            newGrade < CliffMeters / 2 && !StrongBarrier(next) && !StrongBarrier(Signature(world, n)))
+                            reopened.Add(((long)Math.Min(tile, n) << 32) | (uint)Math.Max(tile, n));
+                    }
+                    if (terrainBreak) terrainEdits.Add(tile);
+                }
+            }
+            foreach (var sample in samples) terrain[sample.Tile] = sample.Next;
+            foreach (int id in cuts)
+            {
+                if (provinces.ContainsKey(id)) Split(world, id, Components(world, id, null, edit), edit);
+            }
+            RepartitionGrading(world, grading, edit);
+            SeparateLandforms(world, terrainEdits, edit);
+            MergeOpenedPasses(world, reopened, edit);
+            foreach (int tile in newLand) Assign(tile, Pending, edit);
+            SettleOpenComponents(world, newLand, true, edit);
+
+            var result = new List<int>();
+            foreach (var pair in edit.Original)
+                if (pair.Value != labels[pair.Key]) result.Add(pair.Key);
+            result.Sort();
+            changed = result.AsReadOnly();
+            LastLandMaskChanged = cuts.Count != 0 || newLand.Count != 0;
+            LastVisitedTiles = edit.Visited.Count;
+            if (result.Count != 0) Revision++;
+        }
+
+        const int CliffMeters = 600;
+
+        List<Component> Components(WorldData world, int id, HashSet<int> excluded, Edit edit)
+        {
+            var groups = new List<Component>();
+            var seen = new HashSet<int>();
+            foreach (int tile in provinces[id].Tiles)
+            {
+                edit.Visited.Add(tile);
+                if ((excluded != null && excluded.Contains(tile)) || !seen.Add(tile)) continue;
+                var part = new Component();
+                part.Tiles.Add(tile);
+                for (int head = 0; head < part.Tiles.Count; head++)
+                {
+                    int t = part.Tiles[head];
+                    part.Weight += WeightOf(t);
+                    part.First = Math.Min(t, part.First);
+                    for (int d = 0; d < 4; d++)
+                    {
+                        int n = world.Neighbor(t, d);
+                        if (n < 0) continue;
+                        edit.Visited.Add(n);
+                        if (labels[n] != id || (excluded != null && (excluded.Contains(n) ||
+                            Math.Abs(world.Elevation[t] - world.Elevation[n]) >= CliffMeters || SurveyCrossing(world, t, n) != 0))) continue;
+                        if (seen.Add(n)) part.Tiles.Add(n);
+                    }
+                }
+                groups.Add(part);
+            }
+            groups.Sort((a, b) => a.Weight != b.Weight ? b.Weight.CompareTo(a.Weight) : a.First.CompareTo(b.First));
+            return groups;
+        }
+
+        void Split(WorldData world, int old, List<Component> parts, Edit edit, bool geological = false)
+        {
+            // The largest surviving landmass retains the persistent ID, including
+            // on a sea cut through a one-cell neck. Only detached pieces change.
+            for (int i = 1; i < parts.Count; i++)
+            {
+                var part = parts[i];
+                int target = !geological && part.Weight < geometry.Target / 2
+                    ? NeighborFor(world, part.Tiles, part.Weight, old, 1, false, edit, out _) : 0;
+                if (target == 0) target = NewId();
+                foreach (int tile in part.Tiles) Assign(tile, target, edit);
+            }
+        }
+
+        void SeparateLandforms(WorldData world, List<int> terrainEdits, Edit edit)
+        {
+            if (terrainEdits.Count == 0) return;
+            var ids = new SortedSet<int>();
+            foreach (int tile in terrainEdits) if (labels[tile] > 0) ids.Add(labels[tile]);
+            var open = new List<int>();
+            foreach (int id in ids)
+            {
+                // A brush may complete a range one cell at a time. Reinspect all
+                // existing crests and river reaches in this bounded unit.
+                var barriers = new HashSet<int>();
+                foreach (int tile in provinces[id].Tiles)
+                    if (StrongBarrier(terrain[tile])) barriers.Add(tile);
+                var parts = Components(world, id, barriers, edit);
+                // An isolated raised summit, ordinary grading or a short stream
+                // does not disturb an established geographic subdivision.
+                if (parts.Count < 2 || parts[1].Weight < geometry.Target * 2 / 5) continue;
+                foreach (int tile in barriers)
+                {
+                    Assign(tile, Open, edit);
+                    open.Add(tile);
+                }
+                Split(world, id, parts, edit, true);
+            }
+            if (open.Count == 0) return;
+            open.Sort();
+            var heap = new FloodHeap();
+            foreach (int tile in open)
+            {
+                for (int d = 0; d < 4; d++)
+                {
+                    int n = world.Neighbor(tile, d);
+                    if (n < 0) continue;
+                    edit.Visited.Add(n);
+                    if (labels[n] > 0) heap.Push(tile, ((long)Edge(world, tile, n) << 32) | (uint)labels[n]);
+                }
+            }
+            Grow(world, heap, edit, CancellationToken.None);
+            SettleOpenComponents(world, open, false, edit);
+        }
+
+        void SettleOpenComponents(WorldData world, List<int> cells, bool allowRedistribution, Edit edit)
+        {
+            var remaining = new HashSet<int>(cells);
+            foreach (int tile in cells)
+            {
+                if (labels[tile] >= 0 || !remaining.Remove(tile)) continue;
+                var patch = new List<int> { tile };
+                int weight = 0;
+                for (int head = 0; head < patch.Count; head++)
+                {
+                    int t = patch[head];
+                    weight = Math.Min(geometry.Maximum + WeightUnit, weight + WeightOf(t));
+                    for (int d = 0; d < 4; d++)
+                    {
+                        int n = world.Neighbor(t, d);
+                        if (n < 0) continue;
+                        edit.Visited.Add(n);
+                        if (labels[n] < 0 && remaining.Remove(n)) patch.Add(n);
+                    }
+                }
+                patch.Sort();
+                foreach (int t in patch) Assign(t, Open, edit);
+                if (weight < geometry.Target * 3 / 4)
+                {
+                    int id = NeighborFor(world, patch, weight, 0, 1, allowRedistribution, edit, out int anchor);
+                    if (id != 0)
+                    {
+                        var overflow = MakeRoom(world, id, anchor, weight, edit);
+                        foreach (int t in patch) Assign(t, id, edit);
+                        if (overflow != null) SettleOpenComponents(world, overflow, false, edit);
+                        continue;
+                    }
+                }
+                CreateUnits(world, patch, weight, edit);
+            }
+        }
+
+        List<int> MakeRoom(WorldData world, int id, int anchor, int incoming, Edit edit)
+        {
+            var group = provinces[id];
+            if (group.Weight + incoming <= geometry.Maximum) return null;
+            // When every neighbour is full, keep the new patch with its existing
+            // neighbour. Peel distant leaves of a rooted spanning tree; each
+            // removal leaves the anchor and remaining old territory connected.
+            var seen = new HashSet<int> { anchor };
+            var order = new List<int> { anchor };
+            for (int head = 0; head < order.Count; head++)
+            {
+                for (int d = 0; d < 4; d++)
+                {
+                    int n = world.Neighbor(order[head], d);
+                    if (n < 0) continue;
+                    edit.Visited.Add(n);
+                    if (labels[n] == id && seen.Add(n)) order.Add(n);
+                }
+            }
+            var overflow = new List<int>();
+            for (int i = order.Count - 1; group.Weight + incoming > geometry.Maximum; i--)
+            {
+                int tile = order[i];
+                Assign(tile, Pending, edit);
+                overflow.Add(tile);
+            }
+            overflow.Sort();
+            return overflow;
+        }
+    }
+}

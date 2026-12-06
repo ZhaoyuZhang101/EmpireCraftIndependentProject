@@ -103,8 +103,6 @@ namespace Orbis.Editor
         static readonly List<string> failures = new List<string>();
         static readonly List<string> newErrors = new List<string>();
         static int cloudContractErrors;
-        static string saveBackupPath;
-        static bool hadOriginalSave;
         static WorldData initialWorldRef;
         static WorldData demoWorldRef;
         static bool savedAsyncSetting;
@@ -250,15 +248,7 @@ namespace Orbis.Editor
 
                     case Stage.TriggerLoadSave:
                     {
-                        string savePath = app.SavePath;
-                        hadOriginalSave = File.Exists(savePath);
-                        if (hadOriginalSave)
-                        {
-                            saveBackupPath = savePath + ".ffval.bak";
-                            File.Copy(savePath, saveBackupPath, true);
-                        }
-                        FlatSave.WriteAtomic(savePath, app.World);
-                        appType.GetMethod("Load", Private).Invoke(app, null);
+                        app.RoundTripValidationSlot(Path.Combine(outDir, "slots"), "地表首帧回归");
                         stage = Stage.WaitLoadReady;
                         stageStart = EditorApplication.timeSinceStartup;
                         waitFrames = 0;
@@ -545,24 +535,6 @@ namespace Orbis.Editor
             {
                 EditorSettings.asyncShaderCompilation = savedAsyncSetting;
                 asyncSettingCaptured = false;
-            }
-            var app = UnityEngine.Object.FindFirstObjectByType<FlatWorldApp>();
-            if (app != null)
-            {
-                string savePath = app.SavePath;
-                try
-                {
-                    if (hadOriginalSave && !string.IsNullOrEmpty(saveBackupPath) && File.Exists(saveBackupPath))
-                    {
-                        File.Copy(saveBackupPath, savePath, true);
-                        File.Delete(saveBackupPath);
-                    }
-                    else if (!hadOriginalSave && File.Exists(savePath))
-                    {
-                        File.Delete(savePath);
-                    }
-                }
-                catch (Exception e) { Debug.LogWarning("Save restore cleanup: " + e.Message); }
             }
             SessionState.EraseString(KeyOut);
             SessionState.EraseBool(KeyAllowFail);
