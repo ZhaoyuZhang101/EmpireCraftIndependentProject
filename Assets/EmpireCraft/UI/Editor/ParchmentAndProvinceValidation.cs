@@ -251,6 +251,7 @@ namespace EmpireCraft.UI
 
                 var themeOrder = new[]
                 {
+                    ("Political", "02a_Parchment_Political_Flat_Labels.png"),
                     ("Religion", "02_Parchment_Religion_Labels.png"),
                     ("Culture", "03_Parchment_Culture_Labels.png"),
                     ("Government", "04_Parchment_Government_Labels.png"),
@@ -281,17 +282,16 @@ namespace EmpireCraft.UI
                     {
                         if (topic == "NaturalProvinces")
                         {
-                            // Zoom cleanly over a river valley to inspect river boundaries & province names!
+                            // Frame an owned river-bordering province so we verify both river boundaries and
+                            // that owned provinces show names while adjacent unclaimed provinces stay unnamed!
                             int riverTile = Enumerable.Range(0, world.Map.Count).FirstOrDefault(t =>
-                                world.Map.Water[t] == WaterKind.River &&
-                                t / world.Width > world.Height / 4 && t / world.Width < world.Height * 3 / 4);
-                            if (riverTile > 0)
-                            {
-                                var rLoc = PlanetCoordinateSystem.FromMapUV(
-                                    (riverTile % world.Width + 0.5) / world.Width,
-                                    (riverTile / world.Width + 0.5) / world.Height);
-                                nav.BeginTownView(rLoc, Mathf.Max(nav.ReturnPixelsPerTile + 10f, 34f), app.CalendarDay);
-                            }
+                                world.TileCity[t] >= 0 && world.Map.Water[t] == WaterKind.River &&
+                                t / world.Width > world.Height / 5 && t / world.Width < world.Height * 4 / 5);
+                            if (riverTile <= 0) riverTile = focusCity.Tile;
+                            var rLoc = PlanetCoordinateSystem.FromMapUV(
+                                (riverTile % world.Width + 0.5) / world.Width,
+                                (riverTile / world.Width + 0.5) / world.Height);
+                            nav.BeginTownView(rLoc, Mathf.Max(nav.ReturnPixelsPerTile + 6f, 26f), app.CalendarDay);
                         }
                         else
                         {

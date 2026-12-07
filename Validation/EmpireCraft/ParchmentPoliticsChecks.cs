@@ -225,6 +225,18 @@ public static partial class RulesChecks
         var joined = ParchmentNameCurve.Fit(banks, 128, default, passage).Single();
         Check(ParchmentNameCurve.Fit(banks, 128, default).Count == 2 && joined.Area == banks.Count && joined.Length > 14,
             "parchment: permitted water joins opposite banks for lettering without adding to political area");
-        Console.WriteLine("PASS parchment curves: curved mainland, continuous glyph ribbon, antimeridian, 169-tile exclave, inland hole, coastal passage and one-tile realm.");
+        // Concave L-shape / narrow-tail peninsula (like coastal realms with thin spurs): thick-core
+        // trimming must place a large, legible label inside the fat belly instead of pinching to a sliver.
+        var tailed = new List<AW3TileCoord>();
+        for (int x = 10; x < 20; x++) for (int y = 10; y < 18; y++) tailed.Add(new AW3TileCoord(x, y));
+        for (int x = 20; x < 30; x++) tailed.Add(new AW3TileCoord(x, 10)); // thin 1-tile eastern spur
+        for (int y = 18; y < 26; y++) tailed.Add(new AW3TileCoord(10, y)); // thin 1-tile northern neck
+        var tailedCurve = ParchmentNameCurve.Fit(tailed, 128, default).Single();
+        Check(tailedCurve.Height >= 4.0f && tailedCurve.Length >= 6.0f,
+            $"parchment: concave/tailed territory keeps large belly lettering (got h={tailedCurve.Height:F2}, len={tailedCurve.Length:F2})");
+        var allComps = ParchmentNameCurve.Fit(compound, 128, default, labelAllComponents: true);
+        Check(allComps.Count == 3,
+            $"parchment: thematic labelAllComponents keeps every independent territory (got {allComps.Count})");
+        Console.WriteLine("PASS parchment curves: curved mainland, continuous glyph ribbon, antimeridian, 169-tile exclave, inland hole, coastal passage, concave belly and one-tile realm.");
     }
 }

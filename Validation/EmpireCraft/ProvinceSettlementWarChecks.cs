@@ -492,5 +492,31 @@ public static partial class RulesChecks
         string afterCultureShift = ParchmentProvinceLabels.ProvinceName(world, pidSub);
         Check(afterCultureShift != afterConquestSub,
             $"Switching sovereign culture from Roma to Japan updates province name ('{afterConquestSub}' -> '{afterCultureShift}').");
+
+        // 5) Unclaimed / ownerless provinces (无主的地块) must have NO name and emit NO map label!
+        int unclaimedPid = 0;
+        for (int t = 0; t < world.Map.Count; t++)
+        {
+            int pid = provinces.ProvinceAt(t);
+            if (pid <= 0 || world.TileCity[t] >= 0) continue;
+            bool anyOwned = false;
+            foreach (int pt in provinces.TilesOf(pid))
+                if (world.TileCity[pt] >= 0) { anyOwned = true; break; }
+            if (!anyOwned) { unclaimedPid = pid; break; }
+        }
+        Check(unclaimedPid > 0, "Test world contains an unclaimed natural province.");
+        Check(string.IsNullOrEmpty(ParchmentProvinceLabels.ProvinceName(world, unclaimedPid)),
+            "Unclaimed province returns empty name (无主的地块没有名字).");
+        Check(string.IsNullOrEmpty(ParchmentProvinceLabels.ProvinceName(world, unclaimedPid, realmB)),
+            "Unclaimed province stays unnamed even when a viewer realm is supplied.");
+        var ownedOnlyPlan = ParchmentProvinceLabels.Capture(world).Fit(default);
+        int ownedProvinceCount = Enumerable.Range(0, world.Map.Count)
+            .Where(t => world.TileCity[t] >= 0)
+            .Select(t => provinces.ProvinceAt(t))
+            .Where(pid => pid > 0)
+            .Distinct()
+            .Count();
+        Check(ownedOnlyPlan.CountryLabels.Count == ownedProvinceCount,
+            $"NaturalProvinces map emits labels strictly for owned provinces only (expected={ownedProvinceCount}, actual={ownedOnlyPlan.CountryLabels.Count}).");
     }
 }

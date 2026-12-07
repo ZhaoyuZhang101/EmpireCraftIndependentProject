@@ -310,7 +310,7 @@ namespace Orbis.Flat
                     var core = CoreHere();
                     if (core != null)
                     {
-                        if (activeRealm != null && activeRealm.Alive)
+                        if (!string.IsNullOrEmpty(provinceTitle) && activeRealm != null && activeRealm.Alive)
                         {
                             string exonym = ParchmentProvinceLabels.ProvinceNameForRealm(core, id, activeRealm);
                             if (!string.IsNullOrWhiteSpace(exonym) && exonym != provinceTitle)

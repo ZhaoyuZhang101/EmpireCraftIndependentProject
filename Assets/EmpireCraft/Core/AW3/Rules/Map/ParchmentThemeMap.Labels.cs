@@ -21,7 +21,8 @@ namespace EmpireCraft.Core
             {
                 public readonly List<AW3TileCoord> Tiles = new();
                 public readonly HashSet<AW3TileCoord> Passages = new();
-                public readonly Dictionary<AW3TileCoord, int> TileCityIds;
+                public readonly Dictionary<AW3TileCoord, int> TileCityIds = new();
+                public readonly Dictionary<int, long> CityRealmKeys = new();
                 public readonly Dictionary<int, string> CityValueTexts;
                 public readonly string Name;
                 public List<AW3MapLabelEntry> Names;
@@ -30,10 +31,7 @@ namespace EmpireCraft.Core
                 {
                     Name = name;
                     if (trackCityValues)
-                    {
-                        TileCityIds = new Dictionary<AW3TileCoord, int>();
                         CityValueTexts = new Dictionary<int, string>();
-                    }
                 }
             }
 
@@ -75,11 +73,11 @@ namespace EmpireCraft.Core
                     int x = tile % width, y = tile / width;
                     var coord = new AW3TileCoord(x, y);
                     area.Tiles.Add(coord);
+                    area.TileCityIds[coord] = cityId;
+                    if (!area.CityRealmKeys.ContainsKey(cityId))
+                        area.CityRealmKeys[cityId] = district.City?.Realm?.Key ?? -1L;
                     if (trackCityValues)
-                    {
-                        area.TileCityIds[coord] = cityId;
                         area.CityValueTexts[cityId] = district.ValueText;
-                    }
                     FindPassage(area, category, x, y, 1, 0);
                     FindPassage(area, category, x, y, 0, 1);
                 }
@@ -93,7 +91,7 @@ namespace EmpireCraft.Core
                         if (row >= world.Height) return;
                         int col = (x + dx * span) % width, other = row * width + col;
                         var water = world.Map.Water[other];
-                        if (water == WaterKind.ShallowOcean) continue;
+                        if (water == WaterKind.ShallowOcean || water == WaterKind.Lake) continue;
                         if (span == 1 || FlatTerrainAnalysis.AreaWater(water)) return;
                         var opposite = index.ForCity(world.TileCity[other]);
                         if (opposite != null && opposite.Category.Key == category.Key)
@@ -141,10 +139,7 @@ namespace EmpireCraft.Core
                     if (area.Names == null)
                     {
                         area.Names = new List<AW3MapLabelEntry>();
-                        if (area.TileCityIds != null)
-                            FitQuantitativeArea(area, token);
-                        else
-                            AppendCurves(area.Names, area.Name, ParchmentNameCurve.Fit(area.Tiles, width, token, area.Passages));
+                        FitThematicArea(area, token);
                     }
                     plan.CountryLabels.AddRange(area.Names);
                 }
@@ -152,11 +147,16 @@ namespace EmpireCraft.Core
                 return plan;
             }
 
-            void FitQuantitativeArea(Area area, CancellationToken token)
+            void FitThematicArea(Area area, CancellationToken token)
             {
                 // Split into connected components matching the painted theme wash:
-                // a single-city component shows that city's exact live census/count,
-                // while a multi-city merged band shows the shared range label.
+                // 1) Each connected component gets a primary sweeping label (exact city count if single-city
+                //    quantitative, or the category name for religion/culture/government and multi-city bands).
+                // 2) Whenever a connected component spans multiple cities/realms, also emit lower-priority
+                //    per-realm (or per-city) sub-labels so zooming into one corner of a huge shared-government /
+                //    shared-culture / shared-faith bloc still displays crisp labels right on screen, while
+                //    zoomed-out views deduplicate overlapping sub-labels automatically via screen bounds!
+                bool quantitative = area.CityValueTexts != null;
                 var remaining = new HashSet<AW3TileCoord>(area.Tiles);
                 remaining.UnionWith(area.Passages);
                 var stack = new Stack<AW3TileCoord>();
@@ -166,7 +166,8 @@ namespace EmpireCraft.Core
                     if (!remaining.Remove(start)) continue;
                     var compTiles = new List<AW3TileCoord>();
                     var compPassages = new HashSet<AW3TileCoord>();
-                    int singleCity = -2;
+                    var citiesInComp = new Dictionary<int, List<AW3TileCoord>>();
+                    var realmsInComp = new Dictionary<long, List<AW3TileCoord>>();
                     stack.Push(start);
                     while (stack.Count > 0)
                     {
@@ -177,8 +178,13 @@ namespace EmpireCraft.Core
                             compTiles.Add(p);
                             if (area.TileCityIds.TryGetValue(p, out int cid))
                             {
-                                if (singleCity == -2) singleCity = cid;
-                                else if (singleCity != cid) singleCity = -1;
+                                if (!citiesInComp.TryGetValue(cid, out var cList))
+                                    citiesInComp.Add(cid, cList = new List<AW3TileCoord>());
+                                cList.Add(p);
+                                long rKey = area.CityRealmKeys.TryGetValue(cid, out long rk) ? rk : -1L;
+                                if (!realmsInComp.TryGetValue(rKey, out var rList))
+                                    realmsInComp.Add(rKey, rList = new List<AW3TileCoord>());
+                                rList.Add(p);
                             }
                         }
                         Visit(p.X - 1, p.Y); Visit(p.X + 1, p.Y); Visit(p.X, p.Y - 1); Visit(p.X, p.Y + 1);
@@ -190,9 +196,40 @@ namespace EmpireCraft.Core
                         if (remaining.Remove(next)) stack.Push(next);
                     }
                     if (compTiles.Count == 0) continue;
-                    string label = singleCity >= 0 && area.CityValueTexts.TryGetValue(singleCity, out string exact)
+                    string primaryLabel = quantitative && citiesInComp.Count == 1 &&
+                        area.CityValueTexts.TryGetValue(citiesInComp.Keys.First(), out string exact)
                         ? exact : area.Name;
-                    AppendCurves(area.Names, label, ParchmentNameCurve.Fit(compTiles, width, token, compPassages));
+                    AppendCurves(area.Names, primaryLabel, ParchmentNameCurve.Fit(compTiles, width, token, compPassages, labelAllComponents: true));
+
+                    // Multi-city / multi-realm thematic blocs get secondary local sub-labels for zoomed-in readability.
+                    if (citiesInComp.Count >= 2)
+                    {
+                        if (quantitative)
+                        {
+                            foreach (var pair in citiesInComp)
+                            {
+                                if (pair.Value.Count < 4) continue;
+                                string cityLabel = area.CityValueTexts.TryGetValue(pair.Key, out string val) ? val : area.Name;
+                                AppendCurves(area.Names, cityLabel, ParchmentNameCurve.Fit(pair.Value, width, token, labelAllComponents: false));
+                            }
+                        }
+                        else if (realmsInComp.Count >= 2)
+                        {
+                            foreach (var pair in realmsInComp)
+                            {
+                                if (pair.Value.Count < 4) continue;
+                                AppendCurves(area.Names, area.Name, ParchmentNameCurve.Fit(pair.Value, width, token, labelAllComponents: false));
+                            }
+                        }
+                        else
+                        {
+                            foreach (var pair in citiesInComp)
+                            {
+                                if (pair.Value.Count < 6) continue;
+                                AppendCurves(area.Names, area.Name, ParchmentNameCurve.Fit(pair.Value, width, token, labelAllComponents: false));
+                            }
+                        }
+                    }
                 }
             }
 
@@ -326,19 +363,16 @@ namespace EmpireCraft.Core
         {
             var provinces = world?.Map?.NaturalProvinces;
             if (provinces == null || provinceId <= 0) return "";
-            if (viewerRealm != null && viewerRealm.Alive)
-                return ProvinceNameForRealm(world, provinceId, viewerRealm);
 
             var tiles = provinces.TilesOf(provinceId);
             if (tiles.Count == 0) return "";
 
-            int minTile = int.MaxValue;
             int ownerCityId = -1;
             City seatCity = null;
+            Realm wildernessOwner = null;
             for (int i = 0; i < tiles.Count; i++)
             {
                 int tile = tiles[i];
-                if (tile < minTile) minTile = tile;
                 int cid = (uint)tile < (uint)world.TileCity.Length ? world.TileCity[tile] : -1;
                 if (cid >= 0 && cid < world.Cities.Count)
                 {
@@ -349,17 +383,24 @@ namespace EmpireCraft.Core
                         if (city.Tile == tile && (seatCity == null || city.Id < seatCity.Id)) seatCity = city;
                     }
                 }
+                else if (wildernessOwner == null)
+                {
+                    var holder = ParchmentPoliticalMap.ClaimedWilderness(world, tile);
+                    if (holder != null && holder.Alive) wildernessOwner = holder;
+                }
             }
 
             City ownerCity = ownerCityId >= 0 ? world.Cities[ownerCityId] : null;
             Realm ownerRealm = ownerCity?.Realm;
-            if (ownerRealm != null && ownerRealm.Alive)
-                return ProvinceNameForRealm(world, provinceId, ownerRealm);
+            if (ownerRealm == null || !ownerRealm.Alive) ownerRealm = wildernessOwner;
 
-            if (seatCity != null && !string.IsNullOrWhiteSpace(seatCity.Name)) return seatCity.Name;
-            string indigenousFamily = ownerCity != null ? Names.PeopleOf(ownerCity) : CultureGeography.FamilyForSite(world, minTile);
-            long cultureKey = ownerCity?.Culture?.Key ?? 0L;
-            return ProvinceNameForCulture(world, provinceId, indigenousFamily, cultureKey, 0L);
+            // Unclaimed provinces (无主的地块) have no name on the map or inspector.
+            if (ownerRealm == null || !ownerRealm.Alive)
+                return seatCity != null && !string.IsNullOrWhiteSpace(seatCity.Name) ? seatCity.Name : "";
+
+            if (viewerRealm != null && viewerRealm.Alive)
+                return ProvinceNameForRealm(world, provinceId, viewerRealm);
+            return ProvinceNameForRealm(world, provinceId, ownerRealm);
         }
 
         static int ComputeCultureStamp(EmpireWorld world)
@@ -405,6 +446,7 @@ namespace EmpireCraft.Core
             readonly int width;
             readonly int provinceRevision;
             readonly int territoryRevision;
+            readonly int wildernessVersion;
             readonly int cultureStamp;
             readonly long viewerRealmKey;
             readonly int reusedAreas;
@@ -415,6 +457,7 @@ namespace EmpireCraft.Core
                 candidate != null && candidate == world &&
                 candidate.Map?.NaturalProvinces?.Revision == provinceRevision &&
                 candidate.TerritoryRevision == territoryRevision &&
+                WildernessSystem.Version == wildernessVersion &&
                 ComputeCultureStamp(candidate) == cultureStamp &&
                 (viewerRealm?.Alive == true ? viewerRealm.Key : -1L) == viewerRealmKey;
 
@@ -425,6 +468,7 @@ namespace EmpireCraft.Core
                 var provinces = world?.Map?.NaturalProvinces;
                 provinceRevision = provinces?.Revision ?? -1;
                 territoryRevision = world?.TerritoryRevision ?? -1;
+                wildernessVersion = WildernessSystem.Version;
                 cultureStamp = ComputeCultureStamp(world);
                 viewerRealmKey = viewerRealm?.Alive == true ? viewerRealm.Key : -1L;
                 ReusedLabels = new AW3MapLabelPlan();
@@ -444,6 +488,7 @@ namespace EmpireCraft.Core
                 {
                     int id = pair.Key;
                     string name = ProvinceName(world, id, viewerRealm);
+                    if (string.IsNullOrWhiteSpace(name)) continue;
                     var area = new ProvinceArea(id, name, pair.Value);
                     areas.Add(id, area);
                     if (canReuse && previous.areas.TryGetValue(id, out var old) && old.Names != null &&

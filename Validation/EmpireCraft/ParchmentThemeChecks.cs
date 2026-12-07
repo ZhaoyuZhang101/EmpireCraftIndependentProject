@@ -35,9 +35,12 @@ public static partial class RulesChecks
             Is(religionLabels.CountryLabels.Count > 0 && religionLabels.CountryLabels.All(l => l.DisplayName == faith.Name && l.Baseline != null),
                 "religion parchment theme emits curved faith names directly on the map");
             var provinceLabels = ParchmentProvinceLabels.Capture(world).Fit(default);
+            int unclaimedProv = map.NaturalProvinces.ProvinceAt(sites[3]);
             Is(provinceLabels.CountryLabels.Count > 0 && provinceLabels.CountryLabels.All(l => !string.IsNullOrWhiteSpace(l.DisplayName) && l.Baseline != null) &&
-                provinceLabels.CountryLabels.Any(l => l.DisplayName == seat.Name),
-                "natural provinces parchment theme emits curved province names including city seat names");
+                provinceLabels.CountryLabels.Any(l => l.DisplayName == seat.Name) &&
+                string.IsNullOrEmpty(ParchmentProvinceLabels.ProvinceName(world, unclaimedProv)) &&
+                provinceLabels.CountryLabels.Count <= 3,
+                "natural provinces parchment theme names owned provinces only and leaves unclaimed provinces unnamed");
             Is(religion.PickCity(-1, port.Id, seat.Id, seat.Id, .42f, .42f) == port.Id &&
                 religion.PickCity(-1, port.Id, seat.Id, seat.Id, .18f, .18f) == -1,
                 "rounded three-to-one category edge picks the painted land and keeps the unheld interior");
@@ -176,6 +179,19 @@ public static partial class RulesChecks
             foreach (var theme in new[] { ParchmentTheme.Terrain, ParchmentTheme.Political })
                 Is(new ParchmentThemeMap(world, theme).Legend.Count == 0 && new ParchmentThemeMap(world, theme).ForCity(seat.Id) == null,
                     "base terrain and the political hierarchy keep their own render path");
+
+            // Verify separate small territories sharing a government/culture/faith still receive labels
+            // even when another disconnected holding of the same category is much larger.
+            realm.SetRegimeType(RegimeType.Feudalism);
+            int isolatedSite = Enumerable.Range(0, map.Count).First(t =>
+                world.Settleable(t) && world.TileCity[t] < 0 &&
+                world.Distance(t, seat.Tile) > 10 && world.Distance(t, port.Tile) > 10 && world.Distance(t, island.Tile) > 10);
+            var smallRealmLeader = WorldOps.Birth(world, "平", Sex.Male, WorldOps.NewClan(world, "鲁"), null, null, null, 28);
+            var smallRealm = WorldOps.FoundRealmAt(world, "鲁", 0x3C6E47, isolatedSite, "曲阜", smallRealmLeader);
+            smallRealm.SetRegimeType(RegimeType.Feudalism);
+            var multiGov = new ParchmentThemeMap(world, ParchmentTheme.Government).Labels();
+            Is(multiGov.CountryLabels.Count >= 2,
+                $"government parchment theme labels every independent realm sharing a regime (got {multiGov.CountryLabels.Count})");
         }
         Console.WriteLine("PASS parchment themes: Earth and archipelago, local faith/culture/regime, completed buildings, census units and paused changes.");
     }

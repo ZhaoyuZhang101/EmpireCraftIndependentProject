@@ -292,7 +292,7 @@ namespace EmpireCraft.Core
                         if (row >= world.Height) return;
                         int col = (x + dx * span) % width, other = row * width + col;
                         var water = world.Map.Water[other];
-                        if (water == WaterKind.ShallowOcean) continue;
+                        if (water == WaterKind.ShallowOcean || water == WaterKind.Lake) continue;
                         if (span == 1 || FlatTerrainAnalysis.AreaWater(water)) return;
                         int city = world.TileCity[other];
                         var opposite = city >= 0 ? index.ForCityTile(other, city) :
