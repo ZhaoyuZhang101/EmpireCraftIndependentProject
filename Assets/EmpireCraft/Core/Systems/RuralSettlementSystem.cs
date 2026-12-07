@@ -81,6 +81,7 @@ public static partial class RuralSettlementSystem
         Pending.Clear();
         Revision++;
         SettlementNaming.ResetWorldState();
+        ProvinceSettlementSystem.ResetWorldState();
     }
 
     public static void Load(List<RuralSettlement> saved)
@@ -305,7 +306,8 @@ public static partial class RuralSettlementSystem
 
     #region 住人、产粮交税
 
-    public static float Weight(RuralSettlement settlement) => settlement.fort ? 0f : settlement.town ? TownWeight : VillageWeight;
+    public static float Weight(RuralSettlement settlement) =>
+        settlement == null || settlement.fort ? 0f : ProvinceSettlementSystem.PopulationWeight(settlement);
 
     // 本城城外镇村的份数：完好的、毁了的
     public static (float living, float ruined) Weights(City city)
@@ -377,24 +379,24 @@ public static partial class RuralSettlementSystem
     public static City CityOf(RuralSettlement settlement) =>
         settlement == null ? null : EmpireWorld.Current?.CellAt(settlement.x, settlement.y)?.Zone?.City;
 
-    // 档位：0 村、1 镇、2 有墙大镇
-    public const int MaxTier = 2;
+    // 档位：0 聚落、1 村庄、2 小镇、3 小城(县城)、4 大城（关城保持 0..2）
+    public const int MaxTier = 4;
 
-    // AI 的毡帐村镇没有有墙大镇(毡帐不筑墙，见 LeaveOldSeat)；小窗口里手动升级不受这一条(有墙的毡帐大营围一圈木栅)
-    public static int MaxTierOf(RuralSettlement settlement) => settlement?.yurt == true ? 1 : MaxTier;
+    // AI 的毡帐村镇至多升到毡帐小镇(2)
+    public static int MaxTierOf(RuralSettlement settlement) => settlement?.yurt == true ? 2 : MaxTier;
 
     public static int Tier(RuralSettlement settlement) => settlement == null ? 0
         : settlement.fort ? Math.Max(1, Math.Min(3, settlement.size)) - 1
-        : !settlement.town ? 0 : settlement.walled ? 2 : 1;
+        : (int)ProvinceSettlementSystem.StageOf(settlement);
 
     public static string TierName(int tier) =>
-        LM.Get(tier switch { 0 => "settlement_kind_village", 1 => "settlement_kind_town", _ => "settlement_kind_walled_town" });
+        ProvinceSettlementSystem.StageName((SubordinateSettlementStage)Math.Max(0, Math.Min(MaxTier, tier)));
 
-    // 关城按等级叫关隘、关城、雄关；毡帐的叫毡帐村、毡帐镇
+    // 关城按等级叫关隘、关城、雄关；毡帐的叫毡帐村、毡帐镇；普通下辖聚落按五阶(聚落/村庄/小镇/小城/大城)
     public static string TierName(RuralSettlement settlement) =>
         settlement?.fort == true ? LM.Get("fort_level_" + Tier(settlement))
         : settlement?.yurt == true ? LM.Get(settlement.town ? "settlement_kind_yurt_town" : "settlement_kind_yurt_village")
-        : TierName(Tier(settlement));
+        : ProvinceSettlementSystem.StageName(ProvinceSettlementSystem.StageOf(settlement));
 
     #region 毡帐
 
@@ -482,18 +484,8 @@ public static partial class RuralSettlementSystem
         tier = Math.Max(0, Math.Min(MaxTier, tier));
         if (tier == Tier(settlement)) return;
         City city = CityOf(settlement);
-        if (settlement.fort) settlement.size = tier + 1;
-        else
-        {
-            settlement.town = tier >= 1;
-            settlement.walled = tier >= 2;
-            settlement.size = tier switch
-            {
-                0 => 0,
-                1 => 3,
-                _ => city != null && city.GetOrCreate().urban_tier >= 3 ? 5 : 4
-            };
-        }
+        if (settlement.fort) settlement.size = Math.Max(1, Math.Min(3, tier + 1));
+        else ProvinceSettlementSystem.SetStage(settlement, (SubordinateSettlementStage)tier);
         Revision++;
         if (city != null) GameView.Redraw(city);
     }

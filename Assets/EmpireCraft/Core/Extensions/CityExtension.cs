@@ -1092,7 +1092,7 @@ public static partial class CityExtension
         return city.GetTileZoneOccupier(tileZone) != null;
     }
     // 这座城有没有被谁占着的地块(没有时 GetTileZoneOccupier 对它的每块地都是 null，平滑国界的重画指纹据此跳过逐块查)
-    internal static bool HasOccupiedZones(this City city)
+    public static bool HasOccupiedZones(this City city)
     {
         Dictionary<int, long> ownerMap = city.GetOccupiedZoneOwnerMap();
         return ownerMap != null && ownerMap.Count > 0;
@@ -1265,6 +1265,19 @@ public static partial class CityExtension
         if (bestOccupier == null)
         {
             return null;
+        }
+
+        // 战争占领规则：必须把首府控制的整个领地内的全部聚落（首府 + 所有下辖县城/小镇/村庄/聚落）
+        // 全部占领，方能完全控制整个大省份；若大省份内仅有首府一座聚落，则打下首府即可直接全控。
+        ProvinceCaptureStatus settlementCapture = ProvinceSettlementSystem.EvaluateCaptureStatus(city);
+        if (settlementCapture.TotalSettlements > 0)
+        {
+            if (!settlementCapture.AllOccupiedByHostiles)
+            {
+                return null;
+            }
+
+            return bestOccupier;
         }
 
         float occupiedRateByAllEnemies = (float)allEnemyOccupiedCount / validZoneCount;

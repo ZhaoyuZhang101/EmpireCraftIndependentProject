@@ -269,7 +269,7 @@ public static partial class FrontSystem
         Cell center = city.SeatCell()?.Zone;
         targets = Outskirts(city, side, targets, center, defended);
         if (targets.Count == 0) return null;
-        return targets.OrderBy(candidate => CenterOrder(city, candidate, center, defended))
+        return targets.OrderBy(candidate => CenterOrder(city, candidate, center, defended, side))
             .ThenBy(candidate => WallBetween(side, candidate, spearheads) ? 1 : 0)
             .ThenByDescending(FlankOrder)
             .ThenByDescending(candidate => (candidate.Neighbours ?? Array.Empty<Cell>())

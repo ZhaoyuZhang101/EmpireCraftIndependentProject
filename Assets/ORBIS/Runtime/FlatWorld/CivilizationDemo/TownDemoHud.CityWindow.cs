@@ -380,9 +380,9 @@ namespace Orbis.Flat
             // Header plaque
             bool isCapital = view != null ? view.IsCapitalSeat : (!site.Village && site.City != null && site.City.IsCapital());
             wbTitle.text = site.Name;
-            wbTitleSub.text = site.Village
-                ? $"{site.Realm} · {(site.Rural?.town == true ? "卫星小镇" : "郊区村落")}"
-                : $"{site.Realm} · {(isCapital ? "首都" : "城邑")}";
+            string subRole = site.Village ? ProvinceSettlementSystem.StageName(site.Rural) : (isCapital ? "国都·首府" : "首府");
+            string parentSuffix = site.Village && site.City != null ? $" · 属{site.City.Name}首府" : "";
+            wbTitleSub.text = $"{site.Realm} · {subRole}{parentSuffix}";
 
             // Cultural crest emblem banner color & glyph
             var realmCol = site.City?.Realm?.Color;
@@ -402,8 +402,8 @@ namespace Orbis.Flat
             wbEmblemGlyph.text = !string.IsNullOrEmpty(site.Name) ? site.Name.Substring(0, 1) : "城";
             wbEmblemTag.text = town.IsModernMetropolis ? "现代都市"
                 : town.HasRailway ? "工业时代"
-                : site.Village ? "乡村聚落"
-                : (town.HasHistoricGreatCityFabric && town.HistoricWardCount > 0 ? TownSettlement.HistoricArchetypeName(town.HistoricArchetype) : "古典城邑");
+                : site.Village ? ProvinceSettlementSystem.StageName(site.Rural)
+                : (town.HasHistoricGreatCityFabric && town.HistoricWardCount > 0 ? TownSettlement.HistoricArchetypeName(town.HistoricArchetype) : "大省首府");
 
             // Hero 6-Stat Block
             int pop = site.Population;
@@ -666,9 +666,17 @@ namespace Orbis.Flat
                 ? $"已撤村并区原村落（人口与库存已并入主城）：{string.Join("、", town.AnnexedVillageNames)}"
                 : (town.Village ? "当前为郊区卫星村落，通过高速公路直连主城。" : "尚未发生撤村并区（现代都市扩张时将自动吞并近郊 3.25 格内村落）。"))
                 + engulfedText + conurbText;
+            string warCaptureText = "";
+            if (site.City != null && site.City.HasOccupiedZones())
+            {
+                var st = ProvinceSettlementSystem.EvaluateCaptureStatus(site.City);
+                if (st.TotalSettlements > 0)
+                    warCaptureText = $"  |  战时聚落沦陷 {st.OccupiedByHostiles}/{st.TotalSettlements}" +
+                        (st.CapitalOnly ? "（仅首府，克首府即全控）" : "（须全占全部聚落含村庄方控全境）");
+            }
             wbSuburbsSummary.text = town.Village
-                ? $"本村当前常住人口 {site.Population:N0} 人 · 所属主城：{site.City?.Name ?? "无"}"
-                : $"主城人口 {site.Population:N0} 人  |  外围卫星村镇 {subCount} 处  |  累计郊区外迁落户 {outMig} 人";
+                ? $"当前等级：{ProvinceSettlementSystem.StageName(site.Rural)} · 常住人口 {site.Population:N0} 人 · 归属首府：{site.City?.Name ?? "无"}{warCaptureText}"
+                : $"首府人口 {site.Population:N0} 人  |  下辖聚落/县城 {subCount} 处  |  累计外迁落户 {outMig} 人{warCaptureText}";
 
             wbSuburbsList.Clear();
             if (!town.Village && site.City != null)
@@ -681,11 +689,14 @@ namespace Orbis.Flat
                     var rCopy = r;
                     int rPop = OverlandEconomyDirector.GetSuburbanPopulation(site.City.World, r, site.City);
                     int rMig = OverlandEconomyDirector.GetSuburbanMigrantsOf(site.City.World, r.id);
+                    var rZone = site.City.World?.CellAt(r.x, r.y)?.Zone;
+                    var rOcc = rZone != null ? site.City.GetTileZoneOccupier(rZone) : null;
+                    string occTag = rOcc != null ? $" [敌占:{rOcc.Name}]" : "";
                     var row = new VisualElement { pickingMode = PickingMode.Ignore };
                     row.AddToClassList("wb-sub-row");
                     wbSuburbsList.Add(row);
                     var info = Text(row, "town-summary");
-                    info.text = $"{RuralSettlementSystem.Label(r)}　({(r.town ? "卫星小镇" : "郊区村庄")})　人口 {rPop}（外迁 {rMig}）";
+                    info.text = $"{RuralSettlementSystem.Label(r)}　({ProvinceSettlementSystem.StageName(r)})　人口 {rPop}（外迁 {rMig}）{occTag}";
                     var jump = Action(row, "聚焦", () =>
                     {
                         var foundSite = wbOwner?.FindSiteForRural(rCopy.id);
@@ -695,15 +706,15 @@ namespace Orbis.Flat
                     jump.style.marginBottom = 0;
                 }
                 if (listed == 0)
-                    Text(wbSuburbsList, "town-secondary").text = "暂无外围郊区卫星村镇（随城市步入二期/三期/现代都市将逐步涌现）。";
+                    Text(wbSuburbsList, "town-secondary").text = "大省内暂无其他下辖聚落（当前仅有首府，扩张自然省块后将逐步演化聚落→村庄→小镇→小城→大城）。";
             }
             else if (town.Village && site.City != null)
             {
                 var row = new VisualElement { pickingMode = PickingMode.Ignore };
                 row.AddToClassList("wb-sub-row");
                 wbSuburbsList.Add(row);
-                Text(row, "town-summary").text = $"所属主城：{site.City.Name}（人口 {site.City.PopulationCount():N0}）";
-                Action(row, "打开主城窗口", () =>
+                Text(row, "town-summary").text = $"归属首府：{site.City.Name}（首府人口 {site.City.PopulationCount():N0}）";
+                Action(row, "打开首府窗口", () =>
                 {
                     var parentSite = wbOwner?.FindSiteForCity(site.City.Id);
                     if (parentSite != null) wbOwner.OpenCityWindow(parentSite);

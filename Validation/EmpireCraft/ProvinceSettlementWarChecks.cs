@@ -1,0 +1,338 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using EmpireCraft.Core;
+using Orbis.Flat;
+
+public static partial class RulesChecks
+{
+    public static void ProvinceSettlementWar()
+    {
+        checks = 0;
+        WorldLaws.Reset();
+        GameData.Folder = DataFolder();
+        RuleData.Load();
+
+        CheckSubordinateFiveStageHierarchy();
+        CheckForwardColonizationFoundsNewCapital();
+        CheckCapitalOnlyBigProvinceCapture();
+        CheckAllSettlementsRequiredCaptureIncludingVillages();
+        CheckReverseOrderCaptureAndDistrictBinding();
+        CheckSubordinateStageSaveRoundTrip();
+
+        EmpireWorld.Current = null;
+        Console.WriteLine("PASS province settlement hierarchy & wartime capture (" + checks + " checks)");
+    }
+
+    static EmpireWorld BuildFourProvinceWorld(string seed, out City defenderCapital, out Realm attacker, out Realm defender, out int[] provinceAnchors)
+    {
+        var world = PioneerFixture(timber: 0, prepareMap: PartitionPlain);
+        var map = world.Map;
+        // PioneerFixture creates 1 realm with capital at (18,16) in a 2x2 province block (18..19, 16..17).
+        defenderCapital = world.Cities[0];
+        defender = defenderCapital.Realm;
+
+        // Claim 3 neighboring 2x2 natural provinces to form a 4-province grand province:
+        //   P0 (capital): (18..19, 16..17)
+        //   P1 (west):    (16..17, 16..17)
+        //   P2 (north):   (18..19, 14..15)
+        //   P3 (east):    (20..21, 16..17)
+        int p1 = map.Index(16, 16);
+        int p2 = map.Index(18, 14);
+        int p3 = map.Index(20, 16);
+        Check(GodOps.ClaimTileByGod(world, defenderCapital, p1, out _), "Capital claims western natural province.");
+        Check(GodOps.ClaimTileByGod(world, defenderCapital, p2, out _), "Capital claims northern natural province.");
+        Check(GodOps.ClaimTileByGod(world, defenderCapital, p3, out _), "Capital claims eastern natural province.");
+        Check(defenderCapital.Tiles.Count == 16, "Grand province spans 4 natural provinces (16 tiles), got " + defenderCapital.Tiles.Count);
+
+        // Found an attacking realm safely away from defenderCapital.
+        int attackerSeat = map.Index(32, 16);
+        attacker = EmpireBootstrap.FoundHouse(world, attackerSeat);
+        Check(attacker != null && attacker != defender, "Attacker realm founded cleanly.");
+
+        provinceAnchors = new[] { defenderCapital.Tile, p1, p2, p3 };
+        world.Activate();
+        return world;
+    }
+
+    static void CheckSubordinateFiveStageHierarchy()
+    {
+        var world = BuildFourProvinceWorld("PROV-STAGE", out var capital, out _, out _, out var anchors);
+        var map = world.Map;
+        int initialCityCount = world.Cities.Count;
+
+        // Reject founding inside the capital's own province (non-manual)
+        int sameProvOtherTile = map.Index(19, 17);
+        Check(ProvinceSettlementSystem.FoundSubordinateInCapital(world, capital, sameProvOtherTile, out string sameReason) == null
+            && sameReason == "settlement_same_province_as_capital",
+            "Auto-founding rejects capital's own natural province: " + sameReason);
+
+        // Reject founding outside the capital's territory
+        int outsideTile = map.Index(10, 16);
+        Check(ProvinceSettlementSystem.FoundSubordinateInCapital(world, capital, outsideTile, out string outReason) == null
+            && outReason == "settlement_outside_capital",
+            "Founding subordinate settlement outside capital territory must fail: " + outReason);
+
+        // Found a subordinate settlement inside an owned non-capital natural province -> starts as 聚落 (Hamlet)
+        var sub = ProvinceSettlementSystem.FoundSubordinateInCapital(world, capital, anchors[1], out string okReason);
+        Check(sub != null && okReason == null, "Founding subordinate settlement in owned natural province succeeds.");
+        Check(ProvinceSettlementSystem.StageOf(sub) == SubordinateSettlementStage.Hamlet
+            && sub.stage == 0 && !sub.town && !sub.walled,
+            "New subordinate settlement starts at Hamlet (聚落).");
+        Check(RuralSettlementSystem.CityOf(sub) == capital && world.CityAt(anchors[1]) == capital,
+            "Subordinate settlement ownership stays attached to parent capital.");
+        Check(world.Cities.Count == initialCityCount,
+            "Founding subordinate settlement inside capital territory does not spawn a new capital City.");
+
+        // Second subordinate settlement in the same province is rejected (1 county seat per province)
+        int p1SecondTile = map.Index(17, 17);
+        Check(ProvinceSettlementSystem.FoundSubordinateInCapital(world, capital, p1SecondTile, out string dupReason) == null
+            && dupReason == "settlement_province_already_has_seat",
+            "At most one county settlement per natural province: " + dupReason);
+
+        // Walk through the complete 5-stage evolution ladder: 聚落 -> 村庄 -> 小镇 -> 小城 -> 大城
+        var expectedStages = new[]
+        {
+            (SubordinateSettlementStage.Hamlet, false, false, 0.5f, 0.20f, "聚落"),
+            (SubordinateSettlementStage.Village, false, false, 1.0f, 0.28f, "村"),
+            (SubordinateSettlementStage.Town, true, false, 2.5f, 0.42f, "镇"),
+            (SubordinateSettlementStage.SmallCity, true, true, 4.5f, 0.56f, "县"),
+            (SubordinateSettlementStage.LargeCity, true, true, 7.0f, 0.72f, "城")
+        };
+
+        for (int i = 0; i < expectedStages.Length; i++)
+        {
+            var (stage, expectTown, expectWalled, expectWeight, expectStrength, expectSuffix) = expectedStages[i];
+            ProvinceSettlementSystem.SetStage(sub, stage);
+            Check(ProvinceSettlementSystem.StageOf(sub) == stage, "StageOf matches " + stage);
+            Check(RuralSettlementSystem.Tier(sub) == (int)stage, "RuralSettlementSystem.Tier matches " + stage);
+            Check(sub.town == expectTown && sub.walled == expectWalled, "town/walled sync for " + stage);
+            Check(Math.Abs(ProvinceSettlementSystem.PopulationWeight(sub) - expectWeight) < 0.001f, "PopulationWeight for " + stage);
+            Check(Math.Abs(ProvinceSettlementSystem.CatalogStrength(sub) - expectStrength) < 0.001f, "CatalogStrength for " + stage);
+            Check(ProvinceSettlementSystem.SuffixFor(sub) == expectSuffix, "SuffixFor for " + stage);
+            Check(!string.IsNullOrWhiteSpace(ProvinceSettlementSystem.StageName(sub)), "StageName non-empty for " + stage);
+            Check(RuralSettlementSystem.CityOf(sub) == capital && world.Cities.Count == initialCityCount,
+                "Even at " + stage + ", subordinate settlement remains permanently under parent capital.");
+        }
+
+        // Monthly simulation automatically founds a new 聚落 in one of the remaining unseated provinces (p2 or p3)
+        capital.Population = 900;
+        int beforeSubs = ProvinceSettlementSystem.StandingSubordinates(capital).Count;
+        ProvinceSettlementSystem.MonthTick(world);
+        var afterSubs = ProvinceSettlementSystem.StandingSubordinates(capital);
+        Check(afterSubs.Count == beforeSubs + 1, "MonthTick establishes a new county Hamlet in an unseated owned province.");
+        var autoMade = afterSubs.First(s => s.id != sub.id);
+        Check(ProvinceSettlementSystem.StageOf(autoMade) == SubordinateSettlementStage.Hamlet,
+            "Auto-founded county settlement starts as Hamlet (聚落).");
+        Check(RuralSettlementSystem.CityOf(autoMade) == capital && world.Cities.Count == initialCityCount,
+            "Auto-founded county settlement stays under parent capital.");
+
+        // Advance time >= 2.5 years -> TryPromoteSubordinate promotes Hamlet -> Village
+        autoMade.founded = GameClock.Now - 3.0 * 12.0;
+        Check(ProvinceSettlementSystem.TryPromoteSubordinate(world, capital, autoMade),
+            "Hamlet promotes to Village once age threshold is met.");
+        Check(ProvinceSettlementSystem.StageOf(autoMade) == SubordinateSettlementStage.Village,
+            "Promoted stage is Village (村庄).");
+    }
+
+    static void CheckForwardColonizationFoundsNewCapital()
+    {
+        var world = BuildFourProvinceWorld("PROV-COLONIZE", out var capital, out _, out var realm, out _);
+        var map = world.Map;
+        int frontierSite = map.Index(8, 16);
+        Check(world.TileCity[frontierSite] < 0, "Frontier site is unclaimed.");
+        int citiesBefore = world.Cities.Count;
+
+        // Forward colonization outside owned land creates a brand-new City (new 首府)
+        var newCapital = WorldOps.FoundCity(world, frontierSite, realm, "边州首府");
+        Check(newCapital != null && newCapital != capital && newCapital.Realm == realm,
+            "Forward colonization creates a distinct new capital City in the same realm.");
+        Check(world.Cities.Count == citiesBefore + 1, "City count increases by 1 for forward-colonized capital.");
+        Check(ProvinceSettlementSystem.StandingSubordinates(capital).Count == 0,
+            "Forward colonization does not register as a subordinate settlement under the old capital.");
+    }
+
+    static void CheckCapitalOnlyBigProvinceCapture()
+    {
+        // Case 1: Taking the capital seat directly immediately captures the entire 4-province grand province
+        {
+            var world = BuildFourProvinceWorld("PROV-CAP-ONLY-1", out var capital, out var attacker, out var defender, out _);
+            world.StartWar(attacker, defender, WarKinds.Normal);
+            var statusBefore = ProvinceSettlementSystem.EvaluateCaptureStatus(capital, attacker);
+            Check(statusBefore.TotalSettlements == 1 && statusBefore.CapitalOnly,
+                "Grand province with no subordinate settlements is CapitalOnly.");
+
+            var capZone = capital.SeatCell().Zone;
+            Check(capital.AddOccupiedTileZone(attacker, capZone, landing: true), "Attacker occupies capital seat.");
+            Check(capital.Realm == attacker,
+                "In a capital-only grand province, occupying the capital immediately transfers full control of the whole province.");
+            Check(capital.Tiles.All(t => world.RealmAt(t) == attacker),
+                "All 16 tiles across all 4 natural provinces belong to attacker after capital falls.");
+        }
+
+        // Case 2: Occupying empty tiles without touching the capital does NOT transfer a capital-only province
+        {
+            var world = BuildFourProvinceWorld("PROV-CAP-ONLY-2", out var capital, out var attacker, out var defender, out _);
+            world.StartWar(attacker, defender, WarKinds.Normal);
+            var capZone = capital.SeatCell().Zone;
+            foreach (var z in capital.Zones.ToList())
+            {
+                if (z.Index == capZone.Index) continue;
+                capital.AddOccupiedTileZone(attacker, z, landing: true);
+            }
+            Check(capital.Realm == defender,
+                "Occupying 15/16 empty tiles without occupying the capital must NOT capture the grand province.");
+            Check(capital.GetFinishedCaptureWinner() == null,
+                "GetFinishedCaptureWinner returns null while capital remains unoccupied.");
+
+            capital.AddOccupiedTileZone(attacker, capZone, landing: true);
+            Check(capital.Realm == attacker,
+                "Once the capital is occupied, the grand province immediately transfers to attacker.");
+        }
+    }
+
+    static void CheckAllSettlementsRequiredCaptureIncludingVillages()
+    {
+        var world = BuildFourProvinceWorld("PROV-ALL-SETTLEMENTS", out var capital, out var attacker, out var defender, out var anchors);
+        var map = world.Map;
+
+        // Place 3 subordinate settlements across the 3 non-capital provinces: Hamlet (聚落), Village (村庄), SmallCity (小城)
+        var hamlet = ProvinceSettlementSystem.FoundSubordinateInCapital(world, capital, anchors[1], out _, SubordinateSettlementStage.Hamlet);
+        var village = ProvinceSettlementSystem.FoundSubordinateInCapital(world, capital, anchors[2], out _, SubordinateSettlementStage.Village);
+        var county = ProvinceSettlementSystem.FoundSubordinateInCapital(world, capital, anchors[3], out _, SubordinateSettlementStage.SmallCity);
+        Check(hamlet != null && village != null && county != null, "Created hamlet, village, and county small city.");
+
+        var capZone = capital.SeatCell().Zone;
+        var hamletZone = world.CellAt(hamlet.x, hamlet.y).Zone;
+        var villageZone = world.CellAt(village.x, village.y).Zone;
+        var countyZone = world.CellAt(county.x, county.y).Zone;
+
+        world.StartWar(attacker, defender, WarKinds.Normal);
+        var initial = ProvinceSettlementSystem.EvaluateCaptureStatus(capital, attacker);
+        Check(initial.TotalSettlements == 4 && !initial.CapitalOnly,
+            "Grand province requires occupying 4 settlements (capital + hamlet + village + small city), got " + initial.TotalSettlements);
+
+        bool prevSparing = RuralSettlementSystem.Sparing;
+        RuralSettlementSystem.Sparing = true;
+        try
+        {
+            // Step 1: Occupy the Capital FIRST -> must NOT capture/surrender the big province!
+            capital.AddOccupiedTileZone(attacker, capZone, landing: true);
+            var afterCap = ProvinceSettlementSystem.EvaluateCaptureStatus(capital, attacker);
+            Check(capital.Realm == defender,
+                "Taking the capital alone must NOT capture a grand province that still holds unoccupied subordinate settlements.");
+            Check(afterCap.CapitalOccupiedByHostiles && afterCap.OccupiedByHostiles == 1 && !afterCap.AllOccupiedByHostiles,
+                "Capture status reports 1/4 settlements occupied after capital falls.");
+
+            // Step 2: Occupy the county SmallCity AND all empty tiles (14/16 tiles = 87.5%), leaving ONLY hamlet & village
+            capital.AddOccupiedTileZone(attacker, countyZone, landing: true);
+            foreach (var z in capital.Zones.ToList())
+            {
+                if (z.Index == capZone.Index || z.Index == countyZone.Index ||
+                    z.Index == hamletZone.Index || z.Index == villageZone.Index)
+                    continue;
+                capital.AddOccupiedTileZone(attacker, z, landing: true);
+            }
+            Check(capital.Realm == defender && capital.GetFinishedCaptureWinner() == null,
+                "Occupying 87.5% of tiles including capital & county city still cannot capture the province while hamlet/village stand.");
+
+            // Step 3: Encircled hamlet & village with no troops must NOT auto-flip in FrontLineCleanup
+            Check(CorpsSystem.Enabled, "CorpsSystem is active so FrontLineCleanup evaluates pockets.");
+            FrontLineCleanup.Monthly();
+            Check(FrontSystem.Controller(villageZone) == defender && FrontSystem.Controller(hamletZone) == defender,
+                "FrontLineCleanup must never auto-flip standing villages or hamlets without occupying them.");
+            Check(capital.Realm == defender, "Grand province stays defender-owned after FrontLineCleanup.");
+
+            // Step 4: Occupy the Hamlet -> now 3/4 settlements occupied (ONLY the Village remains!)
+            capital.AddOccupiedTileZone(attacker, hamletZone, landing: true);
+            var afterHamlet = ProvinceSettlementSystem.EvaluateCaptureStatus(capital, attacker);
+            Check(afterHamlet.OccupiedByHostiles == 3 && afterHamlet.TotalSettlements == 4 && !afterHamlet.AllOccupiedByHostiles,
+                "3/4 settlements occupied with only the Village remaining.");
+            Check(capital.Realm == defender && capital.GetFinishedCaptureWinner() == null,
+                "Even a single unoccupied Village (村庄) must prevent full control of the grand province.");
+
+            // Step 5: Occupy the final Village -> ALL 4/4 settlements occupied -> immediate full province capture!
+            capital.AddOccupiedTileZone(attacker, villageZone, landing: true);
+            Check(capital.Realm == attacker,
+                "Occupying the final remaining Village completes full occupation and immediately transfers the grand province.");
+            Check(capital.Tiles.All(t => world.RealmAt(t) == attacker),
+                "All 4 natural provinces now belong to attacker.");
+            var transferredSubs = ProvinceSettlementSystem.StandingSubordinates(capital);
+            Check(transferredSubs.Count == 3 && transferredSubs.All(s => RuralSettlementSystem.CityOf(s) == capital),
+                "All 3 standing subordinate settlements transfer intact under the conquered capital.");
+        }
+        finally
+        {
+            RuralSettlementSystem.Sparing = prevSparing;
+        }
+    }
+
+    static void CheckReverseOrderCaptureAndDistrictBinding()
+    {
+        var world = BuildFourProvinceWorld("PROV-REVERSE", out var capital, out var attacker, out var defender, out var anchors);
+        var village = ProvinceSettlementSystem.FoundSubordinateInCapital(world, capital, anchors[1], out _, SubordinateSettlementStage.Village);
+        Check(village != null, "Placed village in western province.");
+
+        var capZone = capital.SeatCell().Zone;
+        var villageZone = world.CellAt(village.x, village.y).Zone;
+        var villageDistrict = CityDistricts.ZonesOf(capital, villageZone);
+        int villagePid = world.Map.NaturalProvinces.ProvinceAt(anchors[1]);
+        var villageProvTiles = world.Map.NaturalProvinces.TilesOf(villagePid);
+        Check(!CityDistricts.SameDistrict(capital, capZone, villageZone),
+            "Subordinate village keeps its own distinct wartime district separate from the capital.");
+        Check(villageProvTiles.All(t => villageDistrict.Any(z => z.Index == t)),
+            "Village district encompasses all tiles of its single-seat natural province.");
+
+        world.StartWar(attacker, defender, WarKinds.Normal);
+        bool prevSparing = RuralSettlementSystem.Sparing;
+        RuralSettlementSystem.Sparing = true;
+        try
+        {
+            // Take the village first -> capital still holds -> province NOT captured yet
+            capital.AddOccupiedTileZone(attacker, villageZone, landing: true);
+            Check(capital.Realm == defender, "Taking outer village before capital does not flip the grand province.");
+
+            // Take the capital last -> now 2/2 settlements occupied -> immediate full surrender & transfer
+            capital.AddOccupiedTileZone(attacker, capZone, landing: true);
+            Check(capital.Realm == attacker, "Taking capital after outer village completes capture and transfers the entire grand province.");
+        }
+        finally
+        {
+            RuralSettlementSystem.Sparing = prevSparing;
+        }
+    }
+
+    static void CheckSubordinateStageSaveRoundTrip()
+    {
+        var world = BuildFourProvinceWorld("PROV-SAVE", out var capital, out _, out _, out var anchors);
+        var h = ProvinceSettlementSystem.FoundSubordinateInCapital(world, capital, anchors[1], out _, SubordinateSettlementStage.Hamlet);
+        var s = ProvinceSettlementSystem.FoundSubordinateInCapital(world, capital, anchors[2], out _, SubordinateSettlementStage.SmallCity);
+        var l = ProvinceSettlementSystem.FoundSubordinateInCapital(world, capital, anchors[3], out _, SubordinateSettlementStage.LargeCity);
+        Check(h != null && s != null && l != null, "Created Hamlet, SmallCity, LargeCity for save test.");
+
+        var bytes = EmpireSave.Encode(world);
+        var restored = EmpireSave.Decode(bytes, world.Map);
+        restored.Activate();
+
+        var rh = RuralSettlementSystem.At(h.x, h.y);
+        var rs = RuralSettlementSystem.At(s.x, s.y);
+        var rl = RuralSettlementSystem.At(l.x, l.y);
+        Check(rh != null && ProvinceSettlementSystem.StageOf(rh) == SubordinateSettlementStage.Hamlet && rh.stage == 0,
+            "Hamlet stage survives save/load.");
+        Check(rs != null && ProvinceSettlementSystem.StageOf(rs) == SubordinateSettlementStage.SmallCity && rs.stage == 3,
+            "SmallCity stage survives save/load.");
+        Check(rl != null && ProvinceSettlementSystem.StageOf(rl) == SubordinateSettlementStage.LargeCity && rl.stage == 4,
+            "LargeCity stage survives save/load.");
+
+        // Verify legacy JSON without 'stage' field defaults to stage = -1 and resolves correctly
+        var legacyVillage = Newtonsoft.Json.JsonConvert.DeserializeObject<RuralSettlement>("{\"x\":1,\"y\":2,\"town\":false,\"walled\":false,\"size\":1}");
+        var legacyTown = Newtonsoft.Json.JsonConvert.DeserializeObject<RuralSettlement>("{\"x\":1,\"y\":2,\"town\":true,\"walled\":false,\"size\":3}");
+        var legacyWalled = Newtonsoft.Json.JsonConvert.DeserializeObject<RuralSettlement>("{\"x\":1,\"y\":2,\"town\":true,\"walled\":true,\"size\":4}");
+        Check(legacyVillage.stage == -1 && ProvinceSettlementSystem.StageOf(legacyVillage) == SubordinateSettlementStage.Village,
+            "Legacy village save resolves to Village.");
+        Check(legacyTown.stage == -1 && ProvinceSettlementSystem.StageOf(legacyTown) == SubordinateSettlementStage.Town,
+            "Legacy town save resolves to Town.");
+        Check(legacyWalled.stage == -1 && ProvinceSettlementSystem.StageOf(legacyWalled) == SubordinateSettlementStage.SmallCity,
+            "Legacy walled town save resolves to SmallCity.");
+    }
+}

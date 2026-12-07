@@ -419,13 +419,18 @@ namespace EmpireCraft.Core
                 suburbanOutMigrantsByCity.TryGetValue(parentCityId, out int cCur);
                 suburbanOutMigrantsByCity[parentCityId] = cCur + count;
             }
-            // Promote a thriving suburban village into a satellite town once enough urban residents settle there.
+            // Promote a thriving subordinate settlement along 聚落 -> 村庄 -> 小镇 -> 小城 -> 大城
+            // once enough residents settle there (ownership always stays under its parent capital).
             var rural = RuralSettlementSystem.ById(ruralId);
-            if (rural != null && !rural.town && next >= 72)
+            if (rural != null && !rural.fort)
             {
-                rural.town = true;
-                rural.size = Math.Max(rural.size, 2);
-                RuralSettlementSystem.Touch();
+                var stage = ProvinceSettlementSystem.StageOf(rural);
+                if (stage == SubordinateSettlementStage.Hamlet && next >= 24)
+                    ProvinceSettlementSystem.SetStage(rural, SubordinateSettlementStage.Village);
+                else if (stage == SubordinateSettlementStage.Village && next >= 72)
+                    ProvinceSettlementSystem.SetStage(rural, SubordinateSettlementStage.Town);
+                else if (parentCityId >= 0 && world != null && parentCityId < world.Cities.Count)
+                    ProvinceSettlementSystem.TryPromoteSubordinate(world, world.Cities[parentCityId], rural);
             }
         }
 

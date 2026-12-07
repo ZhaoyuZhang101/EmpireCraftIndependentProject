@@ -191,6 +191,7 @@ namespace EmpireCraft.Core
                 for (int slice = 0; slice < PopulationMonthSlices && CityPopulationSystem.MonthPending; slice++) CityPopulationSystem.Tick();
             });
             Run("land pioneers", () => PioneerSettlementSystem.Month(w));
+            Run("province county settlements", () => ProvinceSettlementSystem.MonthTick(w));
             // State settlement: a realm whose cities have taken all the land they may sends settlers to found a new city
             // on free land it can reach (paid from its treasury, people moved from its cities), and people flee famine or
             // crowding to found one of their own. The mod checked each realm once a month and searched a realm a frame.

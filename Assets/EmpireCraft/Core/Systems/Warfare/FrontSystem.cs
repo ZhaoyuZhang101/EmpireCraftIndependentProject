@@ -1696,8 +1696,8 @@ public static partial class FrontSystem
             Cell center = city.SeatCell()?.Zone;
             targets = Outskirts(city, attacker, targets, center, defended);
             if (targets.Count == 0) break;
-            // 不隔城墙的先推(见 FrontSystem.Wall)
-            Cell zone = targets.OrderBy(candidate => CenterOrder(city, candidate, center, defended))
+            // 不隔城墙的先推(见 FrontSystem.Wall)，且优先向尚未占领的聚落（首府/县城/村庄）推进
+            Cell zone = targets.OrderBy(candidate => CenterOrder(city, candidate, center, defended, attacker))
                 .ThenBy(candidate => WallBetween(attacker, candidate, spearheads) ? 1 : 0)
                 .ThenByDescending(FlankOrder)
                 .ThenByDescending(candidate => (candidate.Neighbours ?? Array.Empty<Cell>())
@@ -1727,9 +1727,15 @@ public static partial class FrontSystem
     private static bool Beside(IEnumerable<CorpsData> corps, Cell zone) =>
         zone != null && corps != null && corps.Any(entry => CorpsSystem.ZoneDistance(CorpsSystem.Zone(entry), zone) <= 1f);
 
-    // 挑推进的地块：守军还在时城池(城区那片)放到最后，守军溃散后先取城池
-    private static int CenterOrder(City city, Cell candidate, Cell center, bool defended) =>
-        !CityDistricts.SameDistrict(city, candidate, center) ? 1 : defended ? 2 : 0;
+    // 挑推进的地块：守军还在时主城首府放到最后、先取外围村镇与县城；
+    // 守军溃散后优先直取尚未占领的聚落（含首府、县城、小镇、村庄、聚落），加快全控大省份。
+    private static int CenterOrder(City city, Cell candidate, Cell center, bool defended, Realm attacker = null)
+    {
+        bool isCapitalDistrict = CityDistricts.SameDistrict(city, candidate, center);
+        if (defended) return isCapitalDistrict ? 2 : (ProvinceSettlementSystem.IsUnoccupiedSettlementZone(city, candidate, attacker) ? 0 : 1);
+        if (isCapitalDistrict) return 0;
+        return ProvinceSettlementSystem.IsUnoccupiedSettlementZone(city, candidate, attacker) ? 0 : 1;
+    }
 
     // 守军还在、城外还有别的片没打下：城区那片(主城池)先不打，只打城外
 #if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
@@ -1766,14 +1772,16 @@ public static partial class FrontSystem
         }
     }
 
-    // 占下一块地(CityExtension.AddOccupiedTileZone 每次都调)：是主城池(城区那片，没有村镇的城就是城心那块)就举城投降
+    // 占下一块地(CityExtension.AddOccupiedTileZone 每次都调)：
+    // 必须把首府控制的整个领地内的全部聚落（首府 + 所有下辖县城/小镇/村庄/聚落）全部占领，才能全控整个大省份；
+    // 若大省份内仅有首府一座聚落，则打下首府即满足全部占领条件，直接全控投降。
     [ThreadStatic] private static bool _surrendering;
 
     public static void OnZoneTaken(City city, Realm occupier, Cell zone)
     {
         Realm owner = city?.Realm;
         if (_surrendering || owner == null || zone == null || !Hostile(occupier, owner)) return;
-        if (!CityDistricts.SameDistrict(city, zone, city.SeatCell()?.Zone)) return;
+        if (!ProvinceSettlementSystem.AreAllSettlementsOccupiedBySide(city, occupier)) return;
         Surrender(city, occupier, owner);
     }
 

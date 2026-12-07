@@ -306,7 +306,26 @@ namespace Orbis.Flat
                     var cell = themePickedCell ?? new Vector2(parchmentTile % World.Width + .5f, parchmentTile / World.Width + .5f);
                     string place = DescribeNaturalAddress((cell.x / World.Width - .5) * 360,
                         (cell.y / World.Height - .5) * 180, themePickedWater).TrimEnd();
-                    parchmentNote.text = World.NaturalProvinces.AreaKm2(id).ToString("N0") + " 平方公里 · " + place;
+                    string seatInfo = "";
+                    var core = CoreHere();
+                    if (core != null)
+                    {
+                        var ownerCity = core.CityAt(parchmentTile);
+                        if (ownerCity != null && ownerCity.Alive)
+                        {
+                            int capPid = World.NaturalProvinces.ProvinceAt(ownerCity.Tile);
+                            if (capPid == id)
+                                seatInfo = $" · 属{ownerCity.Name}（大省首府）";
+                            else
+                            {
+                                var county = ProvinceSettlementSystem.SettlementInProvince(core, ownerCity, id);
+                                seatInfo = county != null
+                                    ? $" · 属{ownerCity.Name}首府 · 治所 {RuralSettlementSystem.Label(county)}({ProvinceSettlementSystem.StageName(county)})"
+                                    : $" · 属{ownerCity.Name}首府（未设县治）";
+                            }
+                        }
+                    }
+                    parchmentNote.text = World.NaturalProvinces.AreaKm2(id).ToString("N0") + " 平方公里 · " + place + seatInfo;
                 }
                 return;
             }

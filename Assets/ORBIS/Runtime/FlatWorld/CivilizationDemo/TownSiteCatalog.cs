@@ -19,6 +19,8 @@ namespace Orbis.Flat
             ? OverlandEconomyDirector.GetSuburbanPopulation(City?.World, Rural, City)
             : Math.Max(0, City?.PopulationCount() ?? 0);
         public readonly bool Village;
+        internal int RuralStage => Rural != null ? (int)ProvinceSettlementSystem.StageOf(Rural) : -1;
+        internal string RoleLabel => Rural != null ? ProvinceSettlementSystem.StageName(Rural) : (City != null && City.IsCapital() ? "国都首府" : "大省首府");
         public readonly PlanetLocation Location;
         public readonly float Strength, RiverScore, Scale;
         readonly PlanetLocalProjection chart;
@@ -116,8 +118,8 @@ namespace Orbis.Flat
                 int tile = world.Index(place.x, place.y);
                 var city = core.CityAt(tile);
                 string label = !string.IsNullOrWhiteSpace(place.name) ? place.name :
-                    (city?.Name ?? "") + (place.town ? "镇" : "村");
-                Add(-place.id, tile, label, city, place, place.town ? .43f : .26f);
+                    (city?.Name ?? "") + ProvinceSettlementSystem.SuffixFor(place);
+                Add(-place.id, tile, label, city, place, ProvinceSettlementSystem.CatalogStrength(place));
             }
             bool changed = next.Count != Settlements.Count;
             for (int i = 0; !changed && i < next.Count; i++) changed = !ReferenceEquals(next[i], Settlements[i]);

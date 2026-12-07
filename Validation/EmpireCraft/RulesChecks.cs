@@ -1560,7 +1560,9 @@ public static partial class RulesChecks
             for (int d = 0; d < 4; d++)
             {
                 int n = w.Map.Neighbor(t, d);
-                if (n >= 0 && w.Claimable(n) && w.TileCity[n] < 0) WorldOps.ClaimTile(w, c, n);
+                if (n >= 0 && w.Claimable(n) && w.TileCity[n] < 0 &&
+                    WorldOps.ClaimEntryObstacle(w, c, n) == null && WorldOps.ProvinceObstacle(w, n, c) == null)
+                    WorldOps.ClaimTile(w, c, n);
             }
             added++;
         }

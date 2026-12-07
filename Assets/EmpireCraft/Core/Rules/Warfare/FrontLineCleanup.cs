@@ -73,12 +73,12 @@ public static class FrontLineCleanup
                     if (city.RemoveOccupiedTileZone(occupier, zone)) returned++;
             }
         }
-        // 城主的孤块(城池那片不算)归围住它的占领者
+        // 城主的孤块(含首府或任意完好下辖聚落/村庄/县城的那片不算)归围住它的占领者
         if (byController.TryGetValue(owner, out List<Cell> held))
         {
             foreach (List<Cell> piece in Pieces(held))
             {
-                if (seat != null && piece.Contains(seat)) continue;
+                if (ProvinceSettlementSystem.ContainsStandingSettlement(city, piece)) continue;
                 if (!Cut(owner, piece, troops)) continue;
                 Realm besieger = Surrounder(piece, owner);
                 if (besieger == null) continue;
@@ -133,8 +133,13 @@ public static class FrontLineCleanup
             Cell zone = Frontier.Dequeue();
             if (troops.TryGetValue(zone.Index, out List<Realm> here) && here.Any(kingdom => FrontSystem.Friendly(side, kingdom))) return false;
             City city = zone.City;
-            if (city?.Record != null && !city.IsGone() && city.SeatCell()?.Zone == zone && FrontSystem.Friendly(side, FrontSystem.Controller(zone)))
-                return false;
+            if (city?.Record != null && !city.IsGone() && FrontSystem.Friendly(side, FrontSystem.Controller(zone)))
+            {
+                if (city.SeatCell()?.Zone == zone) return false;
+                var inZone = RuralSettlementSystem.InZone(zone);
+                for (int i = 0; i < inZone.Count; i++)
+                    if (inZone[i] != null && !inZone[i].cleared && !inZone[i].fort && inZone[i].ruined_at < 0d) return false;
+            }
             foreach (Cell next in zone.NeighboursAll ?? Array.Empty<Cell>())
             {
                 if (next == null || Seen.Contains(next.Index) || SeaRegionSystem.IsSea(next) || TerrainSystem.Impassable(next) ||
