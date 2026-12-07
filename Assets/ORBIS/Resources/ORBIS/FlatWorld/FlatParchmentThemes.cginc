@@ -36,14 +36,15 @@ float3 FlatParchmentThemeWash(float3 sheet, float2 cell, float water, float rive
     float2 metric = float2(cosLat, 1);
     float2 metricStep = max(abs(cdx), abs(cdy)) * metric;
     float metricPixel = max(metricStep.x, metricStep.y);
+    float edge = clamp(metricPixel * .85, .014, .44);
     [branch] if (_ParchmentTheme.x < 1.5 || _ParchmentTheme.y < 1 || water >= 1) return sheet;
 
-    // Multi-octave spherical organic undulation bends straight grid lines on open plains while
-    // staying pinned along river channels (live river distance + overview river ink).
+    // WarpMask fades cleanly to 1.0 strictly inside FlatRiverCurves.FieldMargin (0.30) so crossing
+    // river-atlas tile boundaries never teleports warpedCell or produces horizontal/vertical shears.
     float riverRad = length(river.ba);
     float riverDist = riverRad > 1e-5 ? river.r + riverRad : 8;
-    float warpMask = smoothstep(.15, .36, riverDist) * (1 - saturate(riverInk * 2.5));
-    float2 warpedCell = cell + FlatTerritoryWarp(cell) * (.58 * warpMask);
+    float warpMask = smoothstep(.04, .22, riverDist) * (1 - saturate(riverInk * 2.5));
+    float2 warpedCell = cell + FlatTerritoryWarp(cell) * (.52 * warpMask);
     float2 p = warpedCell - .5, f = frac(p);
     int2 tile = (int2)floor(p);
 
@@ -53,15 +54,11 @@ float3 FlatParchmentThemeWash(float3 sheet, float2 cell, float water, float rive
     float4 d = FlatParchmentDistrictColor(tile + 1);
     float4 categories = float4(a.a, b.a, c.a, d.a);
 
-    // 4-lane SIMD bilateral terrain relief + shoreline exclusion + sharp river-bank clipping
-    // (compiles in seconds under D3D11 FXC while snapping borders sub-pixel onto ridges, foothills,
-    // coastlines and visual river centerlines).
     float4 weights = float4((1 - f.x) * (1 - f.y), f.x * (1 - f.y), (1 - f.x) * f.y, f.x * f.y);
     float4 riverMatch = 1;
     float4 finalMatch = 1;
     float4 riverCut = 0;
-    bool hasBoundary = any(abs(categories - a.a) > .5);
-    [branch] if (hasBoundary)
+    [branch] if (any(abs(categories - a.a) > .5))
     {
         float here = FlatField(lerp(cell, warpedCell, .5)).r;
         float4 va = FlatParchmentTileVisual(tile);
@@ -69,9 +66,9 @@ float3 FlatParchmentThemeWash(float3 sheet, float2 cell, float water, float rive
         float4 vc = FlatParchmentTileVisual(tile + int2(0, 1));
         float4 vd = FlatParchmentTileVisual(tile + 1);
         float4 isWater = step(.01, float4(va.g, vb.g, vc.g, vd.g)) * step(categories, .5);
-        float4 rise = (float4(va.r, vb.r, vc.r, vd.r) - here) / 240.0;
-        // Bounded bilateral elevation weight smoothly hugs ridges/foothills without tile-seam stair teeth on sheer cliffs.
-        float4 reliefW = (1 - isWater) * lerp(.28, 1.0, 1.0 / (1.0 + rise * rise));
+        float4 rise = (float4(va.r, vb.r, vc.r, vd.r) - here) / 260.0;
+        // Bounded bilateral elevation weight smoothly hugs ridges/foothills without tile-seam stair teeth.
+        float4 reliefW = (1 - isWater) * lerp(.35, 1.0, 1.0 / (1.0 + rise * rise));
 
         riverCut = FlatRiverBoundaryCut(cell, river, riverBank, metric, true);
         if (riverCut.w > .001)
@@ -84,9 +81,7 @@ float3 FlatParchmentThemeWash(float3 sheet, float2 cell, float water, float rive
                 riverCut.z + dot((baseCenter + float2(1, 1)) * metric, riverCut.xy));
             float aaRiver = clamp(metricPixel * .75, .006, .08);
             float bankSide = smoothstep(-aaRiver, aaRiver, riverCut.z);
-            // Sharp bank classification (matching CPU RiverCurveCrossing tie-break) ensures
-            // river-centerline tiles never bleed onto the opposite riverbank!
-            float4 tilePlus = smoothstep(-.008, .008, tileSigned - .002);
+            float4 tilePlus = smoothstep(-.05, .05, tileSigned - .003);
             float4 match = lerp(1 - tilePlus, tilePlus, bankSide);
             riverMatch = lerp(1, max(1e-5, match), riverCut.w);
         }
@@ -105,22 +100,29 @@ float3 FlatParchmentThemeWash(float3 sheet, float2 cell, float water, float rive
     float4 others = votes * step(.5, abs(categories - category));
     float second = max(max(others.x, others.y), max(others.z, others.w));
 
-    float margin = best - second;
+    // Exact analytical screen-space gradient of the renormalized vote margin (quotient rule):
+    // immune to ddx/ddy quad spikes near river atlas seams, headwater springs and steep cliffs!
     float4 winMask = 1 - step(.5, abs(categories - category));
-    float borderPixels = second > 0 ? FlatParchmentEdgePixels(margin, category) : 1e5;
+    float4 dWdx = float4(-(1 - f.y), (1 - f.y), -f.y, f.y) * finalMatch;
+    float4 dWdy = float4(-(1 - f.x), -f.x, (1 - f.x), f.x) * finalMatch;
+    float winRatio = dot(nw, winMask);
+    float2 cellGrad = 2 * float2(
+        (dot(dWdx, winMask) - winRatio * dot(dWdx, 1)) / wSum,
+        (dot(dWdy, winMask) - winRatio * dot(dWdy, 1)) / wSum);
+    float marginStep = max(length(float2(dot(cellGrad, cdx), dot(cellGrad, cdy))), 1e-5);
+    float aaMargin = second > 0 ? clamp(marginStep * .95, .014, .44) : edge;
+    float4 visible = nw * (1 - smoothstep(0, aaMargin, best - votes));
+    float total = dot(visible, 1);
+    float painted = dot(visible, step(.5, categories));
+    float coverage = painted / max(total, .0001);
+    float3 rgb = (a.rgb * visible.x + b.rgb * visible.y + c.rgb * visible.z + d.rgb * visible.w) / max(painted, .0001);
+    float borderPixels = second > 0 ? (best - second) / marginStep : 1e5;
     if (riverCut.w > .5 && second > 0)
     {
         float oppDiff = dot(1 - riverMatch, 1 - winMask);
         if (oppDiff > .25)
             borderPixels = min(borderPixels, abs(riverCut.z) / max(metricPixel, 1e-5));
     }
-
-    float aaMargin = second > 0 ? clamp(margin / max(borderPixels, 1e-4) * .95, .014, .44) : .014;
-    float4 visible = nw * (1 - smoothstep(0, aaMargin, best - votes));
-    float total = dot(visible, 1);
-    float painted = dot(visible, step(.5, categories));
-    float coverage = painted / max(total, .0001);
-    float3 rgb = (a.rgb * visible.x + b.rgb * visible.y + c.rgb * visible.z + d.rgb * visible.w) / max(painted, .0001);
     float border = 1 - smoothstep(.35, 1.55, borderPixels);
     float3 ink = FlatParchmentRealm(FlatColor(rgb), light, relief, paper, sheetLight, hill);
     ink *= 1 - .23 * border;

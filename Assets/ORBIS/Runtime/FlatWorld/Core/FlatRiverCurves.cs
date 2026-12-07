@@ -155,27 +155,32 @@ namespace Orbis.Flat
             float sx=cellX,sy=cellY;
             var s=SampleMap(sx,sy);
             float radius=s.HalfWidth,centerDist=s.Distance+radius;
-            if(radius<=1e-5f||centerDist>1.25f)
+            float seamFade=1f;
+            static float Smooth(float e0,float e1,float v)
+            {float t=FMath.Clamp((v-e0)/Math.Max(1e-6f,e1-e0),0,1);return t*t*(3-2*t);}
+            if(radius<=1e-5f||centerDist>.55f)
             {
                 float seamX=(float)Math.Floor(cellX-.5f)+1f,seamY=(float)Math.Floor(cellY-.5f)+1f;
-                float bestD=8f;
-                if(Math.Abs(cellX-seamX)<.49f)
+                float dSeamX=Math.Abs(cellX-seamX),dSeamY=Math.Abs(cellY-seamY);
+                float bestD=8f,bestSeam=1f;
+                if(dSeamX<.44f)
                 {
                     float px=cellX<seamX?seamX+.01f:seamX-.01f;
                     var rx=SampleMap(px,cellY);
                     float d=rx.Distance+rx.HalfWidth;
-                    if(rx.HalfWidth>1e-5f&&d<bestD){bestD=d;sx=px;sy=cellY;s=rx;}
+                    if(rx.HalfWidth>1e-5f&&d<bestD){bestD=d;bestSeam=dSeamX;sx=px;sy=cellY;s=rx;}
                 }
-                if(Math.Abs(cellY-seamY)<.49f)
+                if(dSeamY<.44f)
                 {
                     float py=cellY<seamY?seamY+.01f:seamY-.01f;
                     var ry=SampleMap(cellX,py);
                     float d=ry.Distance+ry.HalfWidth;
-                    if(ry.HalfWidth>1e-5f&&d<bestD){bestD=d;sx=cellX;sy=py;s=ry;}
+                    if(ry.HalfWidth>1e-5f&&d<bestD){bestD=d;bestSeam=dSeamY;sx=cellX;sy=py;s=ry;}
                 }
                 radius=s.HalfWidth;centerDist=s.Distance+radius;
+                seamFade=1f-Smooth(.08f,.36f,bestSeam);
             }
-            if(radius<=1e-5f||centerDist>1.15f)return false;
+            if(radius<=1e-5f||centerDist>.62f)return false;
             float cosLat=Metric(sy,Height);
             float tx=s.FlowX*cosLat,ty=s.FlowY;
             float tLen=(float)Math.Sqrt(tx*tx+ty*ty);
@@ -193,15 +198,15 @@ namespace Orbis.Flat
             else if(okP)diff=dP-centerDist;
             else if(okM)diff=centerDist-dM;
             else return false;
-            static float Smooth(float e0,float e1,float v)
-            {float t=FMath.Clamp((v-e0)/Math.Max(1e-6f,e1-e0),0,1);return t*t*(3-2*t);}
-            float insideChannel=1f-Smooth(Math.Max(.022f,radius*.65f),Math.Max(.045f,radius*1.15f),centerDist);
+            float insideChannel=1f-Smooth(Math.Max(.018f,radius*.60f),Math.Max(.038f,radius*1.10f),centerDist);
             float refD=Math.Max(Math.Min(centerDist,eps),1e-4f);
-            float bankAlign=Math.Max(insideChannel,Smooth(.08f,.32f,Math.Abs(diff)/refD));
+            float bankAlign=Math.Max(insideChannel,Smooth(.52f,.85f,Math.Abs(diff)/refD));
             signedBank=Math.Abs(diff)<eps*.92f?diff:(diff>=0?centerDist:-centerDist);
             float shiftX=Wrapped(cellX-sx,Width),shiftY=cellY-sy;
             signedBank+=shiftX*cosLat*nx+shiftY*ny;
-            clipWeight=bankAlign*(1f-Smooth(.65f,1.05f,Math.Abs(signedBank)));
+            float springFade=Smooth(.008f,.022f,radius);
+            float distFade=1f-Smooth(.26f,.52f,Math.Abs(signedBank));
+            clipWeight=bankAlign*seamFade*springFade*distFade;
             return clipWeight>.001f;
         }
 

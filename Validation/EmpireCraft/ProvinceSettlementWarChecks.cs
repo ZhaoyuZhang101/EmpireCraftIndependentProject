@@ -20,6 +20,7 @@ public static partial class RulesChecks
         CheckReverseOrderCaptureAndDistrictBinding();
         CheckSubordinateStageSaveRoundTrip();
         CheckDecoupledAdministrativePlanning();
+        CheckCultureSpecificProvinceNaming();
 
         EmpireWorld.Current = null;
         Console.WriteLine("PASS province settlement hierarchy & wartime capture (" + checks + " checks)");
@@ -430,5 +431,66 @@ public static partial class RulesChecks
         Check(loaded.Cities[zhejiang.Id].Alive && loaded.Cities[zhejiang.Id].Tile == anchors[1] &&
               !loaded.Cities[grandA.Id].Alive && loaded.Cities[zhejiang.Id].Tiles.Count == 16,
             "Re-planned administrative divisions survive full save/load intact.");
+    }
+
+    static void CheckCultureSpecificProvinceNaming()
+    {
+        var world = BuildFourProvinceWorld("PROV-CULTURE-NAMES", out var capital, out var realmB, out var realmA, out var anchors);
+        var provinces = world.Map.NaturalProvinces;
+        int pidSeat = provinces.ProvinceAt(anchors[0]);
+        int pidSub = provinces.ProvinceAt(anchors[1]);
+
+        var cHuaxia = world.Cultures.NewObject(); cHuaxia.Name = "华夏"; cHuaxia.Family = "Huaxia";
+        var cRoma = world.Cultures.NewObject(); cRoma.Name = "罗马"; cRoma.Family = "Roma";
+        var cJapan = world.Cultures.NewObject(); cJapan.Name = "大和"; cJapan.Family = "Japan";
+        var cArab = world.Cultures.NewObject(); cArab.Name = "阿拉伯"; cArab.Family = "Arab";
+
+        realmA.SetCulture(cHuaxia);
+        capital.SetCulture(cHuaxia);
+        realmB.SetCulture(cRoma);
+        realmB.Capital.SetCulture(cRoma);
+
+        // 1) Different culture families produce distinct deterministic names for the EXACT same natural province!
+        string nHuaxia = ParchmentProvinceLabels.ProvinceNameForCulture(world, pidSub, cHuaxia);
+        string nRoma = ParchmentProvinceLabels.ProvinceNameForCulture(world, pidSub, cRoma);
+        string nJapan = ParchmentProvinceLabels.ProvinceNameForCulture(world, pidSub, cJapan);
+        string nArab = ParchmentProvinceLabels.ProvinceNameForCulture(world, pidSub, cArab);
+        Check(!string.IsNullOrWhiteSpace(nHuaxia) && !string.IsNullOrWhiteSpace(nRoma) &&
+              !string.IsNullOrWhiteSpace(nJapan) && !string.IsNullOrWhiteSpace(nArab),
+            "All 4 cultures resolve non-empty names for the same natural province.");
+        Check(nHuaxia != nRoma && nHuaxia != nJapan && nHuaxia != nArab && nRoma != nArab,
+            $"Different cultures must name the same province differently (Huaxia='{nHuaxia}', Roma='{nRoma}', Japan='{nJapan}', Arab='{nArab}').");
+        Check(ParchmentProvinceLabels.ProvinceNameForCulture(world, pidSub, cRoma) == nRoma,
+            "Cultural province naming is deterministic.");
+
+        // 2) Different realms querying the same province via ProvinceNameForRealm get their own cultural names!
+        string asRealmA = ParchmentProvinceLabels.ProvinceNameForRealm(world, pidSub, realmA);
+        string asRealmB = ParchmentProvinceLabels.ProvinceNameForRealm(world, pidSub, realmB);
+        Check(asRealmA != asRealmB, $"Realm A ('{asRealmA}') and Realm B ('{asRealmB}') call the same province by different names.");
+
+        // 3) Sovereign map naming updates dynamically when a different-culture country conquers the province!
+        string beforeConquestSeat = ParchmentProvinceLabels.ProvinceName(world, pidSeat);
+        string beforeConquestSub = ParchmentProvinceLabels.ProvinceName(world, pidSub);
+        Check(beforeConquestSeat == capital.Name, "Same-culture sovereign preserves its capital seat name on its province.");
+        Check(beforeConquestSub == asRealmA, "Non-seat province displays its sovereign country's cultural name.");
+
+        var layoutBefore = ParchmentProvinceLabels.Capture(world);
+        WorldOps.TransferCity(world, capital, realmB);
+        Check(!layoutBefore.Matches(world), "Province label layout invalidates when province changes sovereign.");
+
+        string afterConquestSeat = ParchmentProvinceLabels.ProvinceName(world, pidSeat);
+        string afterConquestSub = ParchmentProvinceLabels.ProvinceName(world, pidSub);
+        Check(afterConquestSub == asRealmB && afterConquestSub != beforeConquestSub,
+            $"After Roma conquers the province, its map name switches from '{beforeConquestSub}' to '{afterConquestSub}'.");
+        Check(afterConquestSeat != beforeConquestSeat,
+            $"Foreign-culture conquest localizes even the old capital province name ('{beforeConquestSeat}' -> '{afterConquestSeat}').");
+
+        // 4) Switching a country's culture invalidates the cached label layout and renames its provinces!
+        var layoutRoma = ParchmentProvinceLabels.Capture(world);
+        realmB.SetCulture(cJapan);
+        Check(!layoutRoma.Matches(world), "Changing a realm's culture invalidates the cached province label layout.");
+        string afterCultureShift = ParchmentProvinceLabels.ProvinceName(world, pidSub);
+        Check(afterCultureShift != afterConquestSub,
+            $"Switching sovereign culture from Roma to Japan updates province name ('{afterConquestSub}' -> '{afterCultureShift}').");
     }
 }

@@ -310,16 +310,22 @@ namespace Orbis.Flat
                     var core = CoreHere();
                     if (core != null)
                     {
+                        if (activeRealm != null && activeRealm.Alive)
+                        {
+                            string exonym = ParchmentProvinceLabels.ProvinceNameForRealm(core, id, activeRealm);
+                            if (!string.IsNullOrWhiteSpace(exonym) && exonym != provinceTitle)
+                                seatInfo += $" · {activeRealm.Name}称「{exonym}」";
+                        }
                         var ownerCity = core.CityAt(parchmentTile);
                         if (ownerCity != null && ownerCity.Alive)
                         {
                             int capPid = World.NaturalProvinces.ProvinceAt(ownerCity.Tile);
                             if (capPid == id)
-                                seatInfo = $" · 属{ownerCity.Name}（大省首府）";
+                                seatInfo += $" · 属{ownerCity.Name}（大省首府）";
                             else
                             {
                                 var county = ProvinceSettlementSystem.SettlementInProvince(core, ownerCity, id);
-                                seatInfo = county != null
+                                seatInfo += county != null
                                     ? $" · 属{ownerCity.Name}首府 · 治所 {RuralSettlementSystem.Label(county)}({ProvinceSettlementSystem.StageName(county)})"
                                     : $" · 属{ownerCity.Name}首府（未设县治）";
                             }

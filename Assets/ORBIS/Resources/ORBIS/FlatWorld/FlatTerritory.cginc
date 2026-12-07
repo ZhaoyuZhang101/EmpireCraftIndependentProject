@@ -74,50 +74,54 @@ float4 FlatRiverBoundaryCut(float2 cell, float4 river, float2 riverBank, float2 
     float centerDist = river.r + radius;
     float2 samplePos = cell;
     float4 rSample = river;
+    float seamFade = 1;
 
     #if !defined(ORBIS_RIVER_VECTORS) && !defined(ORBIS_PREVIEW)
-    [branch] if (probeNeighbor && (radius <= 1e-5 || centerDist > 1.25) && FlatRiverFieldReady() && !FLAT_VECTOR_FIELD)
+    [branch] if (probeNeighbor && (radius <= 1e-5 || centerDist > .55) && FlatRiverFieldReady() && !FLAT_VECTOR_FIELD)
     {
         float2 seam = floor(cell - .5) + 1;
         float2 dSeam = abs(cell - seam);
         float bestD = 8;
-        if (dSeam.x < .49)
+        float bestSeam = 1;
+        if (dSeam.x < .44)
         {
             float2 px = float2(cell.x < seam.x ? seam.x + .01 : seam.x - .01, cell.y);
             float4 rx = FlatRiverBaseSample(px);
             float rRad = length(rx.ba);
             float d = rx.r + rRad;
-            if (rRad > 1e-5 && d < bestD) { bestD = d; samplePos = px; rSample = rx; }
+            if (rRad > 1e-5 && d < bestD) { bestD = d; bestSeam = dSeam.x; samplePos = px; rSample = rx; }
         }
-        if (dSeam.y < .49)
+        if (dSeam.y < .44)
         {
             float2 py = float2(cell.x, cell.y < seam.y ? seam.y + .01 : seam.y - .01);
             float4 ry = FlatRiverBaseSample(py);
             float rRad = length(ry.ba);
             float d = ry.r + rRad;
-            if (rRad > 1e-5 && d < bestD) { bestD = d; samplePos = py; rSample = ry; }
+            if (rRad > 1e-5 && d < bestD) { bestD = d; bestSeam = dSeam.y; samplePos = py; rSample = ry; }
         }
         radius = length(rSample.ba);
         centerDist = rSample.r + radius;
+        // Fade cleanly to 0 before dSeam reaches 0.44 so tile midlines never create horizontal/vertical jumps.
+        seamFade = 1 - smoothstep(.08, .36, bestSeam);
     }
     #endif
 
-    if (radius <= 1e-5 || centerDist > 1.15) return 0;
+    if (radius <= 1e-5 || centerDist > .62) return 0;
 
     float2 tanM = normalize(rSample.ba * metric + float2(1e-12, 0));
     float2 normM = float2(-tanM.y, tanM.x);
     float signedBank = 0;
     float bankAlign = 0;
-    float insideChannel = 1 - smoothstep(max(.022, radius * .65), max(.045, radius * 1.15), centerDist);
+    float insideChannel = 1 - smoothstep(max(.018, radius * .60), max(.038, radius * 1.10), centerDist);
 
     #if defined(ORBIS_RIVER_VECTORS)
     signedBank = riverBank.x;
-    bankAlign = max(insideChannel, smoothstep(.08, .32, abs(signedBank) / max(centerDist, 1e-4)));
+    bankAlign = max(insideChannel, smoothstep(.52, .85, abs(signedBank) / max(centerDist, 1e-4)));
     #elif !defined(ORBIS_PREVIEW)
     if (FLAT_VECTOR_FIELD)
     {
         signedBank = riverBank.x;
-        bankAlign = max(insideChannel, smoothstep(.08, .32, abs(signedBank) / max(centerDist, 1e-4)));
+        bankAlign = max(insideChannel, smoothstep(.52, .85, abs(signedBank) / max(centerDist, 1e-4)));
     }
     else if (FlatRiverFieldReady())
     {
@@ -134,7 +138,8 @@ float4 FlatRiverBoundaryCut(float2 cell, float4 river, float2 riverBank, float2 
         else if (okM) diff = centerDist - dM;
         else return 0;
         float ref = max(min(centerDist, eps), 1e-4);
-        bankAlign = max(insideChannel, smoothstep(.08, .32, abs(diff) / ref));
+        // Strict perpendicularity gate prevents river spring tips/headwaters from projecting cuts past their endpoint.
+        bankAlign = max(insideChannel, smoothstep(.52, .85, abs(diff) / ref));
         signedBank = abs(diff) < eps * .92 ? diff : (diff >= 0 ? centerDist : -centerDist);
     }
     else return 0;
@@ -145,7 +150,9 @@ float4 FlatRiverBoundaryCut(float2 cell, float4 river, float2 riverBank, float2 
     float2 shift = cell - samplePos;
     shift.x -= round(shift.x * _MapSize.z) * _MapSize.x;
     signedBank += dot(shift * metric, normM);
-    float clipWeight = bankAlign * (1 - smoothstep(.65, 1.05, abs(signedBank)));
+    float springFade = smoothstep(.008, .022, radius);
+    float distFade = 1 - smoothstep(.26, .52, abs(signedBank));
+    float clipWeight = bankAlign * seamFade * springFade * distFade;
     return float4(normM, signedBank, clipWeight);
 }
 
@@ -216,7 +223,8 @@ FlatTerritory FlatTerritoryAt(sampler2D owners,Texture2D cities,float2 cell,floa
 
     float riverRad=length(river.ba);
     float riverDist=riverRad>1e-5?river.r+riverRad:8;
-    float warpMask=smoothstep(.15,.32,riverDist)*(1-saturate(riverInk*2.5));
+    // Fade warpMask to 1.0 strictly inside FlatRiverCurves.FieldMargin (0.30) so tile boundaries never teleport!
+    float warpMask=smoothstep(.04,.22,riverDist)*(1-saturate(riverInk*2.5));
     float4 riverCut=FlatRiverBoundaryCut(cell,river,riverBank,metric,false);
     float aaRiver=clamp(metricPixel*.75,.006,.08);
     float bankSide=smoothstep(-aaRiver,aaRiver,riverCut.z);
@@ -247,7 +255,7 @@ FlatTerritory FlatTerritoryAt(sampler2D owners,Texture2D cities,float2 cell,floa
         if(riverCut.w>.001)
         {
             float tileSigned=riverCut.z+dot((tileRaw+.5-cell)*metric,riverCut.xy);
-            float tilePlus=smoothstep(-.008,.008,tileSigned-.002);
+            float tilePlus=smoothstep(-.05,.05,tileSigned-.003);
             w*=lerp(1,max(1e-5,lerp(1-tilePlus,tilePlus,bankSide)),riverCut.w);
         }
         if(w>0)

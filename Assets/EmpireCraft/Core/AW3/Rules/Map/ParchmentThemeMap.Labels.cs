@@ -228,16 +228,110 @@ namespace EmpireCraft.Core
     }
 
     // Curved province names drawn directly onto the Natural Provinces parchment map.
+    // Province names are dynamically localized per sovereign country/culture (and indigenous
+    // regional culture on unclaimed land), so different countries and cultures call the exact
+    // same natural province by different names.
     public static class ParchmentProvinceLabels
     {
-        public static string ProvinceName(EmpireWorld world, int provinceId)
+        static int StableStringHash(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return 0;
+            unchecked
+            {
+                uint h = 2166136261u;
+                for (int i = 0; i < text.Length; i++)
+                    h = (h ^ text[i]) * 16777619u;
+                return (int)h;
+            }
+        }
+
+        static int ProvinceAnchorTile(EmpireWorld world, int provinceId)
+        {
+            var tiles = world?.Map?.NaturalProvinces?.TilesOf(provinceId);
+            if (tiles == null || tiles.Count == 0) return -1;
+            int minTile = int.MaxValue;
+            for (int i = 0; i < tiles.Count; i++)
+                if (tiles[i] < minTile) minTile = tiles[i];
+            return minTile;
+        }
+
+        static int CultureSalt(string cultureFamily, long cultureKey, long realmKey)
+        {
+            unchecked
+            {
+                int salt = StableStringHash(cultureFamily);
+                if (cultureKey != 0L) salt ^= (int)((cultureKey * 2654435761L) ^ (cultureKey >> 16));
+                if (realmKey != 0L) salt ^= (int)((realmKey * 2246822519L) ^ (realmKey >> 13));
+                return salt;
+            }
+        }
+
+        /// <summary>
+        /// Resolves the deterministic name of <paramref name="provinceId"/> in the language/naming rules
+        /// of a specific culture family (and optional culture/realm identity).
+        /// Different cultures/realms produce distinct, stable names for the exact same province.
+        /// </summary>
+        public static string ProvinceNameForCulture(
+            EmpireWorld world, int provinceId, string cultureFamily, long cultureKey = 0L, long realmKey = 0L)
+        {
+            if (world?.Map?.NaturalProvinces == null || provinceId <= 0) return "";
+            int anchor = ProvinceAnchorTile(world, provinceId);
+            if (anchor < 0) return "";
+
+            string family = !string.IsNullOrWhiteSpace(cultureFamily)
+                ? cultureFamily
+                : CultureGeography.FamilyForSite(world, anchor);
+            int salt = CultureSalt(family, cultureKey, realmKey);
+            int subject = unchecked(provinceId * 131 + anchor ^ salt);
+            string generated = Names.Place(world, subject, family);
+            return string.IsNullOrWhiteSpace(generated) ? "省 #" + provinceId : generated;
+        }
+
+        public static string ProvinceNameForCulture(EmpireWorld world, int provinceId, Culture culture) =>
+            ProvinceNameForCulture(world, provinceId, culture?.Family, culture?.Key ?? 0L, 0L);
+
+        public static string ProvinceNameForRealm(EmpireWorld world, int provinceId, Realm realm)
+        {
+            if (world?.Map?.NaturalProvinces == null || provinceId <= 0) return "";
+            if (realm == null || !realm.Alive) return ProvinceName(world, provinceId);
+
+            // If this realm owns the province and holds a same-culture capital seat here, keep that capital's name.
+            var tiles = world.Map.NaturalProvinces.TilesOf(provinceId);
+            City seatCity = null;
+            for (int i = 0; i < tiles.Count; i++)
+            {
+                int tile = tiles[i];
+                int cid = (uint)tile < (uint)world.TileCity.Length ? world.TileCity[tile] : -1;
+                if (cid >= 0 && cid < world.Cities.Count)
+                {
+                    var city = world.Cities[cid];
+                    if (city?.Alive == true && city.Realm == realm && city.Tile == tile &&
+                        (seatCity == null || city.Id < seatCity.Id))
+                        seatCity = city;
+                }
+            }
+            string realmFamily = Names.PeopleOf(realm);
+            if (seatCity != null && !string.IsNullOrWhiteSpace(seatCity.Name))
+            {
+                string seatFamily = seatCity.Culture?.Family;
+                bool sameCulture = string.IsNullOrEmpty(seatFamily) || string.IsNullOrEmpty(realmFamily) ||
+                                   string.Equals(seatFamily, realmFamily, StringComparison.OrdinalIgnoreCase);
+                if (sameCulture) return seatCity.Name;
+            }
+            long cKey = realm.Culture?.Key ?? 0L;
+            return ProvinceNameForCulture(world, provinceId, realmFamily, cKey, realm.Key);
+        }
+
+        public static string ProvinceName(EmpireWorld world, int provinceId, Realm viewerRealm = null)
         {
             var provinces = world?.Map?.NaturalProvinces;
             if (provinces == null || provinceId <= 0) return "";
+            if (viewerRealm != null && viewerRealm.Alive)
+                return ProvinceNameForRealm(world, provinceId, viewerRealm);
+
             var tiles = provinces.TilesOf(provinceId);
             if (tiles.Count == 0) return "";
 
-            int width = world.Width;
             int minTile = int.MaxValue;
             int ownerCityId = -1;
             City seatCity = null;
@@ -256,14 +350,38 @@ namespace EmpireCraft.Core
                     }
                 }
             }
+
+            City ownerCity = ownerCityId >= 0 ? world.Cities[ownerCityId] : null;
+            Realm ownerRealm = ownerCity?.Realm;
+            if (ownerRealm != null && ownerRealm.Alive)
+                return ProvinceNameForRealm(world, provinceId, ownerRealm);
+
             if (seatCity != null && !string.IsNullOrWhiteSpace(seatCity.Name)) return seatCity.Name;
-            string people = ownerCityId >= 0 ? Names.PeopleOf(world.Cities[ownerCityId]) : null;
-            int subject = unchecked(provinceId * 131 + minTile);
-            string generated = Names.Place(world, subject, people);
-            return string.IsNullOrWhiteSpace(generated) ? "省 #" + provinceId : generated;
+            string indigenousFamily = ownerCity != null ? Names.PeopleOf(ownerCity) : CultureGeography.FamilyForSite(world, minTile);
+            long cultureKey = ownerCity?.Culture?.Key ?? 0L;
+            return ProvinceNameForCulture(world, provinceId, indigenousFamily, cultureKey, 0L);
         }
 
-        public static Layout Capture(EmpireWorld world, Layout previous = null) => new Layout(world, previous);
+        static int ComputeCultureStamp(EmpireWorld world)
+        {
+            if (world == null) return 0;
+            unchecked
+            {
+                int stamp = world.LiveRealms.Count * 7919;
+                for (int i = 0; i < world.LiveRealms.Count; i++)
+                {
+                    var r = world.LiveRealms[i];
+                    if (r == null) continue;
+                    stamp = stamp * 31 + r.Id;
+                    if (r.Culture != null)
+                        stamp = stamp * 31 + (int)r.Culture.Key + StableStringHash(r.Culture.Family);
+                }
+                return stamp;
+            }
+        }
+
+        public static Layout Capture(EmpireWorld world, Layout previous = null, Realm viewerRealm = null) =>
+            new Layout(world, previous, viewerRealm);
 
         public sealed class Layout
         {
@@ -287,22 +405,28 @@ namespace EmpireCraft.Core
             readonly int width;
             readonly int provinceRevision;
             readonly int territoryRevision;
+            readonly int cultureStamp;
+            readonly long viewerRealmKey;
             readonly int reusedAreas;
 
             public AW3MapLabelPlan ReusedLabels { get; }
             public bool FullyReused => reusedAreas == areas.Count;
-            public bool Matches(EmpireWorld candidate) =>
+            public bool Matches(EmpireWorld candidate, Realm viewerRealm = null) =>
                 candidate != null && candidate == world &&
                 candidate.Map?.NaturalProvinces?.Revision == provinceRevision &&
-                candidate.TerritoryRevision == territoryRevision;
+                candidate.TerritoryRevision == territoryRevision &&
+                ComputeCultureStamp(candidate) == cultureStamp &&
+                (viewerRealm?.Alive == true ? viewerRealm.Key : -1L) == viewerRealmKey;
 
-            internal Layout(EmpireWorld world, Layout previous)
+            internal Layout(EmpireWorld world, Layout previous, Realm viewerRealm = null)
             {
                 this.world = world;
                 width = world?.Width ?? 0;
                 var provinces = world?.Map?.NaturalProvinces;
                 provinceRevision = provinces?.Revision ?? -1;
                 territoryRevision = world?.TerritoryRevision ?? -1;
+                cultureStamp = ComputeCultureStamp(world);
+                viewerRealmKey = viewerRealm?.Alive == true ? viewerRealm.Key : -1L;
                 ReusedLabels = new AW3MapLabelPlan();
                 if (provinces == null || width <= 0) return;
 
@@ -319,7 +443,7 @@ namespace EmpireCraft.Core
                 foreach (var pair in byId)
                 {
                     int id = pair.Key;
-                    string name = ProvinceName(world, id);
+                    string name = ProvinceName(world, id, viewerRealm);
                     var area = new ProvinceArea(id, name, pair.Value);
                     areas.Add(id, area);
                     if (canReuse && previous.areas.TryGetValue(id, out var old) && old.Names != null &&
