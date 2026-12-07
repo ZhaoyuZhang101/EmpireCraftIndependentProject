@@ -126,7 +126,7 @@ namespace Orbis.Flat
             for (int i = 0; i < patch.Count; i++)
             {
                 int t = patch[i];
-                if (StrongBarrier(terrain[t])) return true;
+                if (IsBarrierTile(world, t)) return true;
                 for (int d = 0; d < 4; d++)
                 {
                     int n = world.Neighbor(t, d);
@@ -153,7 +153,7 @@ namespace Orbis.Flat
                 int aTile = (int)(face >> 32), bTile = unchecked((int)face);
                 int left = labels[aTile], right = labels[bTile];
                 if (left <= 0 || right <= 0 || left == right) continue;
-                if (CrossesHardEdge(world, aTile, bTile) || IsRiverTile(terrain[aTile]) || IsRiverTile(terrain[bTile])) continue;
+                if (CrossesHardEdge(world, aTile, bTile) || IsFallbackRiver(world, aTile) || IsFallbackRiver(world, bTile)) continue;
                 var a = provinces[left];
                 var b = provinces[right];
                 if (a.Weight + b.Weight > geometry.Maximum) continue;

@@ -65,6 +65,89 @@ float2 FlatTerritoryWarp(float2 cell)
     float2 warp=w1*.24+w2*.12;
     return float2(warp.x/cosLat,warp.y);
 }
+
+// Local signed bank plane relative to the nearest visual river centerline.
+// Returns float4(normalMetric.x, normalMetric.y, signedBankMetric, clipWeight).
+float4 FlatRiverBoundaryCut(float2 cell, float4 river, float2 riverBank, float2 metric, bool probeNeighbor)
+{
+    float radius = length(river.ba);
+    float centerDist = river.r + radius;
+    float2 samplePos = cell;
+    float4 rSample = river;
+
+    #if !defined(ORBIS_RIVER_VECTORS) && !defined(ORBIS_PREVIEW)
+    [branch] if (probeNeighbor && (radius <= 1e-5 || centerDist > 1.25) && FlatRiverFieldReady() && !FLAT_VECTOR_FIELD)
+    {
+        float2 seam = floor(cell - .5) + 1;
+        float2 dSeam = abs(cell - seam);
+        float bestD = 8;
+        if (dSeam.x < .49)
+        {
+            float2 px = float2(cell.x < seam.x ? seam.x + .01 : seam.x - .01, cell.y);
+            float4 rx = FlatRiverBaseSample(px);
+            float rRad = length(rx.ba);
+            float d = rx.r + rRad;
+            if (rRad > 1e-5 && d < bestD) { bestD = d; samplePos = px; rSample = rx; }
+        }
+        if (dSeam.y < .49)
+        {
+            float2 py = float2(cell.x, cell.y < seam.y ? seam.y + .01 : seam.y - .01);
+            float4 ry = FlatRiverBaseSample(py);
+            float rRad = length(ry.ba);
+            float d = ry.r + rRad;
+            if (rRad > 1e-5 && d < bestD) { bestD = d; samplePos = py; rSample = ry; }
+        }
+        radius = length(rSample.ba);
+        centerDist = rSample.r + radius;
+    }
+    #endif
+
+    if (radius <= 1e-5 || centerDist > 1.15) return 0;
+
+    float2 tanM = normalize(rSample.ba * metric + float2(1e-12, 0));
+    float2 normM = float2(-tanM.y, tanM.x);
+    float signedBank = 0;
+    float bankAlign = 0;
+    float insideChannel = 1 - smoothstep(max(.022, radius * .65), max(.045, radius * 1.15), centerDist);
+
+    #if defined(ORBIS_RIVER_VECTORS)
+    signedBank = riverBank.x;
+    bankAlign = max(insideChannel, smoothstep(.18, .55, abs(signedBank) / max(centerDist, 1e-4)));
+    #elif !defined(ORBIS_PREVIEW)
+    if (FLAT_VECTOR_FIELD)
+    {
+        signedBank = riverBank.x;
+        bankAlign = max(insideChannel, smoothstep(.18, .55, abs(signedBank) / max(centerDist, 1e-4)));
+    }
+    else if (FlatRiverFieldReady())
+    {
+        const float eps = .045;
+        float2 normCell = float2(normM.x / metric.x, normM.y);
+        float2 erP = FlatRiverBaseEdgeRadius(samplePos + normCell * eps);
+        float2 erM = FlatRiverBaseEdgeRadius(samplePos - normCell * eps);
+        bool okP = erP.y > 1e-5 && erP.x < 4;
+        bool okM = erM.y > 1e-5 && erM.x < 4;
+        float dP = erP.x + erP.y, dM = erM.x + erM.y;
+        float diff = 0;
+        if (okP && okM) diff = (dP - dM) * .5;
+        else if (okP) diff = dP - centerDist;
+        else if (okM) diff = centerDist - dM;
+        else return 0;
+        float ref = max(min(centerDist, eps), 1e-4);
+        bankAlign = max(insideChannel, smoothstep(.18, .55, abs(diff) / ref));
+        signedBank = abs(diff) < eps * .92 ? diff : (diff >= 0 ? centerDist : -centerDist);
+    }
+    else return 0;
+    #else
+    return 0;
+    #endif
+
+    float2 shift = cell - samplePos;
+    shift.x -= round(shift.x * _MapSize.z) * _MapSize.x;
+    signedBank += dot(shift * metric, normM);
+    float clipWeight = bankAlign * (1 - smoothstep(.65, 1.05, abs(signedBank)));
+    return float4(normM, signedBank, clipWeight);
+}
 #include "FlatParchmentThemes.cginc"
 
 float4 FlatTerritoryBSpline(float t)
@@ -121,16 +204,24 @@ float FlatParchmentEdgePixels(float margin,float winner)
     return margin/max(length(lerp(difference,sum,crossing)),1e-5);
 }
 
-FlatTerritory FlatTerritoryAt(sampler2D owners,Texture2D cities,float2 cell)
+FlatTerritory FlatTerritoryAt(sampler2D owners,Texture2D cities,float2 cell,float4 river,float2 riverBank,float riverInk)
 {
     FlatTerritory t=(FlatTerritory)0;
     float cosLat=max(.08,cos((cell.y*_MapSize.w-.5)*3.141592654));
     float2 cdx=ddx(cell),cdy=ddy(cell);
     cdx.x-=round(cdx.x/_MapSize.x)*_MapSize.x;cdy.x-=round(cdy.x/_MapSize.x)*_MapSize.x;
     float2 metric=float2(cosLat,1);
-    t.pixelsPerTile=1/max(1e-5,max(length(cdx*metric),length(cdy*metric)));
+    float metricPixel=max(length(cdx*metric),length(cdy*metric));
+    t.pixelsPerTile=1/max(1e-5,metricPixel);
 
-    float2 p=cell+FlatTerritoryWarp(cell)-.5,base=floor(p),fr=p-base;
+    float riverRad=length(river.ba);
+    float riverDist=riverRad>1e-5?river.r+riverRad:8;
+    float warpMask=smoothstep(.15,.32,riverDist)*(1-saturate(riverInk*2.5));
+    float4 riverCut=FlatRiverBoundaryCut(cell,river,riverBank,metric,false);
+    float aaRiver=clamp(metricPixel*.75,.006,.08);
+    float bankSide=smoothstep(-aaRiver,aaRiver,riverCut.z);
+
+    float2 p=cell+FlatTerritoryWarp(cell)*warpMask-.5,base=floor(p),fr=p-base;
     float4 wx=FlatTerritoryBSpline(fr.x),wy=FlatTerritoryBSpline(fr.y);
     float here=FlatField(cell).r;
     float4 ids=-2,votes=0,cityIds=-2,cityVotes=0;
@@ -139,7 +230,8 @@ FlatTerritory FlatTerritoryAt(sampler2D owners,Texture2D cities,float2 cell)
     [unroll] for(int j=0;j<4;j++)
     [unroll] for(int i=0;i<4;i++)
     {
-        float2 tile=base+float2(i-1,j-1);
+        float2 tileRaw=base+float2(i-1,j-1);
+        float2 tile=tileRaw;
         tile.x-=floor(tile.x/_MapSize.x)*_MapSize.x;
         tile.y=clamp(tile.y,0,_MapSize.y-1);
         float2 tileUV=(tile+.5)*_MapSize.zw;
@@ -152,6 +244,12 @@ FlatTerritory FlatTerritoryAt(sampler2D owners,Texture2D cities,float2 cell)
             id += 255 * (round(c.a*255) + 256 * (round(c.b*255) - 128*step(.5,c.b)));
         float rise=(FlatVisualSample(float4(tileUV,0,0)).r-here)/160;
         float w=wx[i]*wy[j]*(1-sea)/(1+rise*rise);
+        if(riverCut.w>.001)
+        {
+            float tileSigned=riverCut.z+dot((tileRaw+.5-cell)*metric,riverCut.xy);
+            float tilePlus=smoothstep(-.04,.04,tileSigned);
+            w*=lerp(1,max(1e-5,lerp(1-tilePlus,tilePlus,bankSide)),riverCut.w);
+        }
         if(w>0)
         {
             float4 before=ids;
@@ -227,7 +325,8 @@ float3 FlatTerritoryTint(float3 ground,FlatTerritory t,float water,float3 light,
 // Scale is the number of viewport heights in one equatorial circumference.
 float3 FlatPoliticalSurface(float3 ground, sampler2D owners, Texture2D cities, float water, float3 light, float2 cell,
                             float pixelsPerTile, float bed, float2 slope, float depth, float shoreDistance, float riverInk,
-                            float3 macroAlbedo, float lake, float riverWater, float ice, float4 terrainRelief, out float paperCoverage)
+                            float3 macroAlbedo, float lake, float riverWater, float ice, float4 terrainRelief, out float paperCoverage,
+                            float4 river, float2 riverBank)
 {
     paperCoverage = 0;
     float scale = pixelsPerTile * _MapSize.x / max(_ScreenParams.y, 1);
@@ -240,7 +339,7 @@ float3 FlatPoliticalSurface(float3 ground, sampler2D owners, Texture2D cities, f
     [branch] if (_Ck3Atlas > .5 && mapWeight <= 0) return ground;
 
     FlatTerritory t = (FlatTerritory)0;
-    [branch] if (_Ck3Atlas < .5 || _ParchmentTheme.x < .5) t = FlatTerritoryAt(owners, cities, cell);
+    [branch] if (_Ck3Atlas < .5 || _ParchmentTheme.x < .5) t = FlatTerritoryAt(owners, cities, cell, river, riverBank, riverInk);
     [branch] if (_Ck3Atlas < .5)
         return FlatTerritoryTint(ground, t, water, light, cell);
 
@@ -254,7 +353,7 @@ float3 FlatPoliticalSurface(float3 ground, sampler2D owners, Texture2D cities, f
     paperCoverage = paper * mapWeight;
     [branch] if (_ParchmentTheme.x > .5)
     {
-        result = FlatParchmentThemeWash(result, cell, water, riverInk, light, terrainRelief, paper, sheetLight, hill, _ParchmentSelection.xy);
+        result = FlatParchmentThemeWash(result, cell, water, riverInk, river, riverBank, light, terrainRelief, paper, sheetLight, hill, _ParchmentSelection.xy);
         return lerp(ground, result, mapWeight);
     }
 

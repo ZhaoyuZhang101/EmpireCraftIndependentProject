@@ -141,7 +141,7 @@
      if(_Political>.5)
       colour=FlatPoliticalSurface(colour,_OwnerTex,_CityTex,townPreviewWater,light,
           cell,_PixelsPerTile,atlasBed,atlasSlope,atlasDepth,atlasShore,atlasRiver,
-          macroAlbedo,atlasLake,0,0,previewRelief,paperCoverage);
+          macroAlbedo,atlasLake,0,0,previewRelief,paperCoverage,float4(8,0,0,0),0);
      if(_TownLightCatalog>.5 && _FlatNightLights>.001 && paperCoverage<1)
      {
       float facing=1;
@@ -442,7 +442,7 @@
     {
      col=FlatPoliticalSurface(col,_OwnerTex,_CityTex,waterMask,illumination,
          cell,_PixelsPerTile,landBed,landformRise,field.b,field.g,overviewInk*(1-closeRiver),
-         macroAlbedo,atlasLake,1-smoothstep(-aa,aa,field.g),max(snowSurface,waterIce),terrainRelief,paperCoverage);
+         macroAlbedo,atlasLake,1-smoothstep(-aa,aa,field.g),max(snowSurface,waterIce),terrainRelief,paperCoverage,river,riverBank);
     }
 
     if(naturalView>.5 && paperCoverage<1)

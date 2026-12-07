@@ -145,13 +145,16 @@ namespace EmpireCraft.Core
 
         // Mirror the four bilinear category votes in FlatParchmentThemes.cginc. Inside the
         // winning category, use the city with the largest contribution for its exact census.
-        public int PickCity(int sw, int se, int nw, int ne, float x, float y)
+        public int PickCity(int sw, int se, int nw, int ne, float x, float y,
+            FlatRiverCurves curves = null, float cellX = 0, float cellY = 0, int tileX = 0, int tileY = 0)
         {
             if (!(x >= 0 && x <= 1 && y >= 0 && y <= 1)) return -1;
             ReadOnlySpan<int> cities = stackalloc int[] { sw, se, nw, ne };
-            ReadOnlySpan<float> weights = stackalloc float[] { (1-x)*(1-y), x*(1-y), (1-x)*y, x*y };
+            Span<float> weights = stackalloc float[] { (1-x)*(1-y), x*(1-y), (1-x)*y, x*y };
             Span<int> inks = stackalloc int[4];
             for (int i = 0; i < inks.Length; i++) inks[i] = ForCity(cities[i])?.Category.Ink ?? 0;
+            if (curves != null && (inks[0] != inks[1] || inks[0] != inks[2] || inks[0] != inks[3]))
+                ApplyRiverBoundaryCut(curves, cellX, cellY, tileX, tileY, weights);
             int group = WinningArea(inks, weights);
             int held = -1;
             for (int i = 0; i < inks.Length; i++)
@@ -159,11 +162,33 @@ namespace EmpireCraft.Core
             return cities[held];
         }
 
-        public static int PickNaturalProvince(int sw, int se, int nw, int ne, float x, float y)
+        public static int PickNaturalProvince(int sw, int se, int nw, int ne, float x, float y,
+            FlatRiverCurves curves = null, float cellX = 0, float cellY = 0, int tileX = 0, int tileY = 0)
         {
             ReadOnlySpan<int> ids = stackalloc int[] { sw, se, nw, ne };
-            ReadOnlySpan<float> weights = stackalloc float[] { (1-x)*(1-y), x*(1-y), (1-x)*y, x*y };
+            Span<float> weights = stackalloc float[] { (1-x)*(1-y), x*(1-y), (1-x)*y, x*y };
+            if (curves != null && (ids[0] != ids[1] || ids[0] != ids[2] || ids[0] != ids[3]))
+                ApplyRiverBoundaryCut(curves, cellX, cellY, tileX, tileY, weights);
             return WinningArea(ids, weights);
+        }
+
+        static void ApplyRiverBoundaryCut(FlatRiverCurves curves, float cellX, float cellY, int tileX, int tileY, Span<float> weights)
+        {
+            if (!curves.SampleBoundaryCut(cellX, cellY, out float nx, out float ny, out float signedBank, out float clipWeight))
+                return;
+            float cosLat = Math.Max(.08f, (float)Math.Cos((cellY / curves.Height - .5) * Math.PI));
+            float bankSide = signedBank >= 0 ? 1f : 0f;
+            float bx = tileX + .5f - cellX, by = tileY + .5f - cellY;
+            for (int k = 0; k < 4; k++)
+            {
+                float dx = bx + (k == 1 || k == 3 ? 1f : 0f);
+                float dy = by + (k >= 2 ? 1f : 0f);
+                float tileSigned = signedBank + dx * cosLat * nx + dy * ny;
+                float t = FMath.Clamp((tileSigned + .04f) / .08f, 0f, 1f);
+                float tilePlus = t * t * (3f - 2f * t);
+                float match = bankSide > .5f ? tilePlus : 1f - tilePlus;
+                weights[k] *= 1f + clipWeight * (Math.Max(1e-5f, match) - 1f);
+            }
         }
 
         static int WinningArea(ReadOnlySpan<int> inks, ReadOnlySpan<float> weights)

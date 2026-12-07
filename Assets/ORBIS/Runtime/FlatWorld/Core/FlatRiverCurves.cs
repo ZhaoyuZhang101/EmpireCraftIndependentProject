@@ -146,6 +146,65 @@ namespace Orbis.Flat
         public FlatRiverSample SampleMap(float worldX,float worldY)
             => Sample(worldX,worldY,true,out _);
 
+        /// <summary>Matches FlatRiverBoundaryCut on the GPU: computes local metric bank normal,
+        /// signed distance to the nearest visual river centerline, and clip weight [0,1].</summary>
+        public bool SampleBoundaryCut(float cellX,float cellY,out float nx,out float ny,out float signedBank,out float clipWeight)
+        {
+            nx=ny=signedBank=clipWeight=0;
+            if(segments.Length==0||!FMath.Finite(cellX)||!FMath.Finite(cellY))return false;
+            float sx=cellX,sy=cellY;
+            var s=SampleMap(sx,sy);
+            float radius=s.HalfWidth,centerDist=s.Distance+radius;
+            if(radius<=1e-5f||centerDist>1.25f)
+            {
+                float seamX=(float)Math.Floor(cellX-.5f)+1f,seamY=(float)Math.Floor(cellY-.5f)+1f;
+                float bestD=8f;
+                if(Math.Abs(cellX-seamX)<.49f)
+                {
+                    float px=cellX<seamX?seamX+.01f:seamX-.01f;
+                    var rx=SampleMap(px,cellY);
+                    float d=rx.Distance+rx.HalfWidth;
+                    if(rx.HalfWidth>1e-5f&&d<bestD){bestD=d;sx=px;sy=cellY;s=rx;}
+                }
+                if(Math.Abs(cellY-seamY)<.49f)
+                {
+                    float py=cellY<seamY?seamY+.01f:seamY-.01f;
+                    var ry=SampleMap(cellX,py);
+                    float d=ry.Distance+ry.HalfWidth;
+                    if(ry.HalfWidth>1e-5f&&d<bestD){bestD=d;sx=cellX;sy=py;s=ry;}
+                }
+                radius=s.HalfWidth;centerDist=s.Distance+radius;
+            }
+            if(radius<=1e-5f||centerDist>1.15f)return false;
+            float cosLat=Metric(sy,Height);
+            float tx=s.FlowX*cosLat,ty=s.FlowY;
+            float tLen=(float)Math.Sqrt(tx*tx+ty*ty);
+            if(tLen<1e-6f){tx=1f;ty=0f;}else{tx/=tLen;ty/=tLen;}
+            nx=-ty;ny=tx;
+            const float eps=.045f;
+            float nCellX=nx/cosLat,nCellY=ny;
+            var sp=SampleMap(sx+nCellX*eps,sy+nCellY*eps);
+            var sm=SampleMap(sx-nCellX*eps,sy-nCellY*eps);
+            bool okP=sp.HalfWidth>1e-5f&&sp.Distance<4f;
+            bool okM=sm.HalfWidth>1e-5f&&sm.Distance<4f;
+            float dP=sp.Distance+sp.HalfWidth,dM=sm.Distance+sm.HalfWidth;
+            float diff;
+            if(okP&&okM)diff=(dP-dM)*.5f;
+            else if(okP)diff=dP-centerDist;
+            else if(okM)diff=centerDist-dM;
+            else return false;
+            static float Smooth(float e0,float e1,float v)
+            {float t=FMath.Clamp((v-e0)/Math.Max(1e-6f,e1-e0),0,1);return t*t*(3-2*t);}
+            float insideChannel=1f-Smooth(Math.Max(.022f,radius*.65f),Math.Max(.045f,radius*1.15f),centerDist);
+            float refD=Math.Max(Math.Min(centerDist,eps),1e-4f);
+            float bankAlign=Math.Max(insideChannel,Smooth(.18f,.55f,Math.Abs(diff)/refD));
+            signedBank=Math.Abs(diff)<eps*.92f?diff:(diff>=0?centerDist:-centerDist);
+            float shiftX=Wrapped(cellX-sx,Width),shiftY=cellY-sy;
+            signedBank+=shiftX*cosLat*nx+shiftY*ny;
+            clipWeight=bankAlign*(1f-Smooth(.65f,1.05f,Math.Abs(signedBank)));
+            return clipWeight>.001f;
+        }
+
         FlatRiverSample Sample(float worldX,float worldY,bool map,out int reach)
         {
             reach=-1;

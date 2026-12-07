@@ -168,6 +168,8 @@ Shader "ORBIS/Surface"
     float4 terrainRelief=float4(1,1,1,0);
     float waterKind=0,lakeReceiver=0,lakeIce=0,groundPixelKm=40030.2*FlatEarthGroundFootprint(uv);
     float riverOverviewInk=0;
+    float4 river=float4(8,0,0,0);
+    float2 riverBank=0;
     float3 riverMapColor=0;
     FlatRiverSection channel=(FlatRiverSection)0;channel.edge=8;
     FlatCoastalSediment coast=(FlatCoastalSediment)0;coast.shore=-8;
@@ -188,8 +190,7 @@ Shader "ORBIS/Surface"
      macroAlbedo=col;
      season=FlatSurfaceSeason(cell,radial);
      float aa=FlatEarthShoreAA(uv,clamp(.65/max(1,pixelsPerTile),.008,.28),surveyStrait),edgeDistance;
-     float2 riverBank;
-     float4 river=FlatRiverReceiver(cell,tileUV,hydro,mixing,field,riverBank);
+     river=FlatRiverReceiver(cell,tileUV,hydro,mixing,field,riverBank);
      float closeRiver,riverInk=FlatRiverMapInk(cell,river,closeRiver);
      if(_RiverMap>.5)riverMapColor=FlatRiverMapColor(cell,_FlatInfo,info.g,field,aa,riverInk,surveyLake);
      river=FlatRiverDisplaySample(river,pixelsPerTile);
@@ -273,7 +274,7 @@ Shader "ORBIS/Surface"
      {
       col=FlatPoliticalSurface(col,_FlatOwners,_FlatCities,water,illumination,
           uv*_MapSize.xy,pixelsPerTile,landBed,landformRise,field.b,field.g,riverOverviewInk,
-          macroAlbedo,atlasLake,atlasRiverWater,max(landSnow,waterIce),terrainRelief,paperCoverage);
+          macroAlbedo,atlasLake,atlasRiverWater,max(landSnow,waterIce),terrainRelief,paperCoverage,river,riverBank);
      }
      float settlement=1-step(.5,abs(floor(info.b+.5)-1));
      if(night*_Night*_FlatNightLights*(1-paperCoverage)>.0001)

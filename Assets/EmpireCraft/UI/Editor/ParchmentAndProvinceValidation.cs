@@ -195,20 +195,31 @@ namespace EmpireCraft.UI
                     });
                 }
 
-                // 1) Verify ZERO cross-river natural provinces across the entire live world!
+                // 1) Verify ZERO visual river curve crossings & ZERO mid-river wraps across the entire live world!
                 var prov = world.Map.NaturalProvinces;
                 int crossRiverPairs = 0;
                 for (int t = 0; t < world.Map.Count; t++)
                 {
+                    if (FlatTerrainAnalysis.AreaWater(world.Map.Water[t])) continue;
+                    int eT = world.Map.Neighbor(t, 1), nT = world.Map.Neighbor(t, 3);
+                    if (eT >= 0 && !FlatTerrainAnalysis.AreaWater(world.Map.Water[eT]) &&
+                        NaturalProvinceMap.HasRiverCurveCrossing(world.Map, t, eT) && prov.ProvinceAt(t) == prov.ProvinceAt(eT))
+                        crossRiverPairs++;
+                    if (nT >= 0 && !FlatTerrainAnalysis.AreaWater(world.Map.Water[nT]) &&
+                        NaturalProvinceMap.HasRiverCurveCrossing(world.Map, t, nT) && prov.ProvinceAt(t) == prov.ProvinceAt(nT))
+                        crossRiverPairs++;
                     if (world.Map.Water[t] != WaterKind.River) continue;
-                    int wT = world.Map.Neighbor(t, 0), eT = world.Map.Neighbor(t, 1);
+                    int wT = world.Map.Neighbor(t, 0), sT = world.Map.Neighbor(t, 2);
                     if (wT >= 0 && eT >= 0 && world.Map.Water[wT] == WaterKind.Land && world.Map.Water[eT] == WaterKind.Land &&
-                        prov.ProvinceAt(wT) == prov.ProvinceAt(eT)) crossRiverPairs++;
-                    int sT = world.Map.Neighbor(t, 2), nT = world.Map.Neighbor(t, 3);
+                        prov.ProvinceAt(wT) == prov.ProvinceAt(eT) &&
+                        (NaturalProvinceMap.HasRiverCurveCrossing(world.Map, wT, t) || NaturalProvinceMap.HasRiverCurveCrossing(world.Map, t, eT)))
+                        crossRiverPairs++;
                     if (sT >= 0 && nT >= 0 && world.Map.Water[sT] == WaterKind.Land && world.Map.Water[nT] == WaterKind.Land &&
-                        prov.ProvinceAt(sT) == prov.ProvinceAt(nT)) crossRiverPairs++;
+                        prov.ProvinceAt(sT) == prov.ProvinceAt(nT) &&
+                        (NaturalProvinceMap.HasRiverCurveCrossing(world.Map, sT, t) || NaturalProvinceMap.HasRiverCurveCrossing(world.Map, t, nT)))
+                        crossRiverPairs++;
                 }
-                Check(crossRiverPairs == 0, $"Live world natural provinces have ZERO cross-river pairs (found={crossRiverPairs})");
+                Check(crossRiverPairs == 0, $"Live world natural provinces have ZERO visual cross-river pairs (found={crossRiverPairs})");
 
                 // 2) Verify Globe view hides ALL army tokens / 兵牌!
                 var focusLoc = PlanetCoordinateSystem.FromMapUV(

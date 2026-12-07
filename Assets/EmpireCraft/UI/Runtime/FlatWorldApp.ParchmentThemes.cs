@@ -220,7 +220,8 @@ namespace Orbis.Flat
             int x = Mathf.FloorToInt(p.x), y = Mathf.FloorToInt(p.y);
             int left = FMath.Wrap(x, width), right = (left + 1) % width;
             int bottom = Mathf.Clamp(y, 0, height-1) * width, top = Mathf.Clamp(y+1, 0, height-1) * width;
-            return thematicMap.PickCity(Id(bottom+left), Id(bottom+right), Id(top+left), Id(top+right), p.x-x, p.y-y);
+            return thematicMap.PickCity(Id(bottom+left), Id(bottom+right), Id(top+left), Id(top+right), p.x-x, p.y-y,
+                World?.Facts?.RiverCurves, cell.Value.x, cell.Value.y, x, y);
         }
 
         ParchmentThemeMap.District ThemeAt(int tile, Vector2? cell) => thematicMap?.ForCity(ThemeCityId(tile, cell));
@@ -235,7 +236,8 @@ namespace Orbis.Flat
             int south = Mathf.Clamp(y, 0, World.Height - 1), north = Mathf.Clamp(y + 1, 0, World.Height - 1);
             return ParchmentThemeMap.PickNaturalProvince(provinces.ProvinceAt(World.Index(x, south)),
                 provinces.ProvinceAt(World.Index(x + 1, south)), provinces.ProvinceAt(World.Index(x, north)),
-                provinces.ProvinceAt(World.Index(x + 1, north)), p.x - x, p.y - y);
+                provinces.ProvinceAt(World.Index(x + 1, north)), p.x - x, p.y - y,
+                World.Facts?.RiverCurves, cell.Value.x, cell.Value.y, x, y);
         }
 
         City SurveyedCity(int id)

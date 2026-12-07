@@ -120,21 +120,34 @@ internal static class NaturalProvinceRegression
         int canyonCrossings = Enumerable.Range(22, 30).Count(y => canyon.ProvinceAt(w.Index(65, y)) == canyon.ProvinceAt(w.Index(67, y)));
         Check(canyonCrossings == 0, "river canyon with ridge bank must strictly separate its two banks");
         for (int y = 22; y < 52; y++) { w.Elevation[w.Index(67, y)] = 100; }
-        // Verify full realistic generated world (ORBIS-2D-2026 512x256) has ZERO cross-river provinces!
+        // Verify full realistic generated world (ORBIS-2D-2026 512x256) has ZERO provinces crossing any visual river curve
+        // and ZERO mid-river headwater wrap-arounds across river channels!
         var live = FlatGenerator.Generate(512, 256, "ORBIS-2D-2026", TerrainPreset.Continents, CancellationToken.None);
         var liveProv = live.NaturalProvinces;
-        int liveCross = 0;
+        int liveVisualCross = 0, liveMidRiverWrap = 0;
         for (int t = 0; t < live.Count; t++)
         {
+            if (FlatTerrainAnalysis.AreaWater(live.Water[t])) continue;
+            int eT = live.Neighbor(t, 1), nT = live.Neighbor(t, 3);
+            if (eT >= 0 && !FlatTerrainAnalysis.AreaWater(live.Water[eT]) &&
+                NaturalProvinceMap.HasRiverCurveCrossing(live, t, eT) && liveProv.ProvinceAt(t) == liveProv.ProvinceAt(eT))
+                liveVisualCross++;
+            if (nT >= 0 && !FlatTerrainAnalysis.AreaWater(live.Water[nT]) &&
+                NaturalProvinceMap.HasRiverCurveCrossing(live, t, nT) && liveProv.ProvinceAt(t) == liveProv.ProvinceAt(nT))
+                liveVisualCross++;
             if (live.Water[t] != WaterKind.River) continue;
-            int wT = live.Neighbor(t, 0), eT = live.Neighbor(t, 1);
+            int wT = live.Neighbor(t, 0), sT = live.Neighbor(t, 2);
             if (wT >= 0 && eT >= 0 && live.Water[wT] == WaterKind.Land && live.Water[eT] == WaterKind.Land &&
-                liveProv.ProvinceAt(wT) == liveProv.ProvinceAt(eT)) liveCross++;
-            int sT = live.Neighbor(t, 2), nT = live.Neighbor(t, 3);
+                liveProv.ProvinceAt(wT) == liveProv.ProvinceAt(eT) &&
+                (NaturalProvinceMap.HasRiverCurveCrossing(live, wT, t) || NaturalProvinceMap.HasRiverCurveCrossing(live, t, eT)))
+                liveMidRiverWrap++;
             if (sT >= 0 && nT >= 0 && live.Water[sT] == WaterKind.Land && live.Water[nT] == WaterKind.Land &&
-                liveProv.ProvinceAt(sT) == liveProv.ProvinceAt(nT)) liveCross++;
+                liveProv.ProvinceAt(sT) == liveProv.ProvinceAt(nT) &&
+                (NaturalProvinceMap.HasRiverCurveCrossing(live, sT, t) || NaturalProvinceMap.HasRiverCurveCrossing(live, t, nT)))
+                liveMidRiverWrap++;
         }
-        Check(liveCross == 0, $"ORBIS-2D-2026 generated world has {liveCross} cross-river bank pairs");
+        Check(liveVisualCross == 0, $"ORBIS-2D-2026 generated world has {liveVisualCross} provinces crossing visual river curves");
+        Check(liveMidRiverWrap == 0, $"ORBIS-2D-2026 generated world has {liveMidRiverWrap} mid-river headwater wrap-arounds");
         for (int y = 10; y < 52; y++) { int t = w.Index(66, y); w.Water[t] = WaterKind.Land; w.Elevation[t] = 2600; }
         var ridge = NaturalProvinceMap.Build(w, CancellationToken.None);
         CheckMap(w, ridge);

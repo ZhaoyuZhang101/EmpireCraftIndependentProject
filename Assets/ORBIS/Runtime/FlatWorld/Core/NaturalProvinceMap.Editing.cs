@@ -140,7 +140,7 @@ namespace Orbis.Flat
                         if (n < 0) continue;
                         edit.Visited.Add(n);
                         if (labels[n] != id || (excluded != null && (excluded.Contains(n) ||
-                            Math.Abs(world.Elevation[t] - world.Elevation[n]) >= CliffMeters || SurveyCrossing(world, t, n) != 0))) continue;
+                            Math.Abs(world.Elevation[t] - world.Elevation[n]) >= CliffMeters || RiverCurveCrossing(world, t, n) != 0))) continue;
                         if (seen.Add(n)) part.Tiles.Add(n);
                     }
                 }
@@ -177,11 +177,25 @@ namespace Orbis.Flat
                 var barriers = new HashSet<int>();
                 bool hasRiver = false;
                 foreach (int tile in provinces[id].Tiles)
-                    if (StrongBarrier(terrain[tile]))
+                {
+                    if (IsBarrierTile(world, tile))
                     {
                         barriers.Add(tile);
-                        if (IsRiverTile(terrain[tile])) hasRiver = true;
+                        if (IsFallbackRiver(world, tile)) hasRiver = true;
                     }
+                    if (!hasRiver)
+                    {
+                        for (int d = 0; d < 4; d++)
+                        {
+                            int n = world.Neighbor(tile, d);
+                            if (n >= 0 && labels[n] == id && RiverCurveCrossing(world, tile, n) != 0)
+                            {
+                                hasRiver = true;
+                                break;
+                            }
+                        }
+                    }
+                }
                 var parts = Components(world, id, barriers, edit);
                 // A river strictly separates its two banks regardless of bank width.
                 // An isolated raised summit or ordinary grading does not disturb established territory.
@@ -198,14 +212,14 @@ namespace Orbis.Flat
             var heap = new FloodHeap();
             foreach (int tile in open)
             {
-                bool tileRiver = IsRiverTile(terrain[tile]);
+                bool tileRiver = IsFallbackRiver(world, tile);
                 for (int d = 0; d < 4; d++)
                 {
                     int n = world.Neighbor(tile, d);
                     if (n < 0) continue;
                     edit.Visited.Add(n);
-                    if (labels[n] > 0 && SurveyCrossing(world, tile, n) == 0 &&
-                        (tileRiver || (!IsRiverTile(terrain[n]) && !CrossesOppositeRiverBank(world, tile, labels[n]))))
+                    if (labels[n] > 0 && RiverCurveCrossing(world, tile, n) == 0 &&
+                        (tileRiver || (!IsFallbackRiver(world, n) && !CrossesOppositeRiverBank(world, tile, labels[n]))))
                         heap.Push(tile, ((long)Edge(world, tile, n) << 32) | (uint)labels[n]);
                 }
             }
@@ -237,7 +251,7 @@ namespace Orbis.Flat
                 foreach (int t in patch) Assign(t, Open, edit);
                 bool allBarrier = true;
                 for (int i = 0; i < patch.Count; i++)
-                    if (!StrongBarrier(terrain[patch[i]])) { allBarrier = false; break; }
+                    if (!IsBarrierTile(world, patch[i])) { allBarrier = false; break; }
                 if (weight < geometry.Target * 3 / 4 && (allBarrier || !HasInternalBarrier(world, patch)))
                 {
                     int id = NeighborFor(world, patch, weight, 0, 1, allowRedistribution, edit, out int anchor, barrierAttach: allBarrier);

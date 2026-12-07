@@ -13,25 +13,47 @@ namespace Orbis.Flat
         static bool IsCrestTile(int sample) => Crest(sample) >= 5;
         static bool StrongBarrier(int sample) => Channel(sample) != 0 || Crest(sample) >= 5;
 
-        // Hard natural geography edge between two land tiles: a surveyed river running along
-        // their shared face or a steep escarpment/cliff. Provinces never cross these edges.
+        // When FlatRiverCurves provides exact meandering/surveyed polylines, river edges are cut
+        // directly along those visual river curves instead of lagging behind the coarse D8 cells.
+        static bool HasVisualRiverCurve(WorldData world, int tile)
+        {
+            var curves = world.Facts?.RiverCurves;
+            if (curves == null || curves.SegmentCount == 0) return false;
+            if (curves.HasSurvey) return true;
+            var hw = world.Facts.HalfWidth;
+            return hw != null && hw[tile] >= .01f;
+        }
+
+        bool IsFallbackRiver(WorldData world, int tile) =>
+            IsRiverTile(terrain[tile]) && !HasVisualRiverCurve(world, tile);
+
+        bool IsBarrierTile(WorldData world, int tile) =>
+            IsCrestTile(terrain[tile]) || IsFallbackRiver(world, tile);
+
+        // Hard natural geography edge between two land tiles: a river curve running between
+        // their tile centres or a steep escarpment/cliff. Provinces never cross these edges.
         static bool CrossesHardEdge(WorldData world, int tile, int next) =>
             Math.Abs(world.Elevation[tile] - world.Elevation[next]) >= CliffMeters ||
-            SurveyCrossing(world, tile, next) != 0;
+            RiverCurveCrossing(world, tile, next) != 0;
 
-        // True when assigning a non-river land tile (including a mountain crest tile) to targetId
-        // would put targetId on BOTH banks of a river or across a surveyed river line.
+        // True when assigning a tile to targetId would put targetId on BOTH banks of a river
+        // (either across an exact visual river curve or across a fallback grid river cell).
         bool CrossesOppositeRiverBank(WorldData world, int tile, int targetId)
         {
-            if (targetId <= 0 || terrain[tile] == 0 || IsRiverTile(terrain[tile])) return false;
+            if (targetId <= 0 || terrain[tile] == 0 || IsFallbackRiver(world, tile)) return false;
             for (int d = 0; d < 4; d++)
             {
                 int adj = world.Neighbor(tile, d);
                 if (adj < 0) continue;
-                if (labels[adj] == targetId && SurveyCrossing(world, tile, adj) != 0) return true;
-                if (!IsRiverTile(terrain[adj])) continue;
+                bool crossTA = RiverCurveCrossing(world, tile, adj) != 0;
+                if (labels[adj] == targetId && crossTA) return true;
                 int opp = world.Neighbor(adj, d);
-                if (opp >= 0 && terrain[opp] != 0 && !IsRiverTile(terrain[opp]) && labels[opp] == targetId) return true;
+                // Prevent wrapping around a headwater in either expansion order to claim both sides
+                // of a visual river crossing separated by a single riverbank tile (stranding an enclave).
+                if (opp >= 0 && labels[opp] == targetId && (crossTA != (RiverCurveCrossing(world, adj, opp) != 0)))
+                    return true;
+                if (!IsFallbackRiver(world, adj)) continue;
+                if (opp >= 0 && terrain[opp] != 0 && !IsFallbackRiver(world, opp) && labels[opp] == targetId) return true;
                 // Guard diagonal river staircases: if two dry banks touch a river tile on orthogonal
                 // sides and the shared corner is also river/water, they are on opposite banks.
                 int p0 = d < 2 ? 2 : 0, p1 = d < 2 ? 3 : 1;
@@ -39,9 +61,9 @@ namespace Orbis.Flat
                 {
                     int pd = k == 0 ? p0 : p1;
                     int side = world.Neighbor(adj, pd);
-                    if (side < 0 || terrain[side] == 0 || IsRiverTile(terrain[side]) || labels[side] != targetId) continue;
+                    if (side < 0 || terrain[side] == 0 || IsFallbackRiver(world, side) || labels[side] != targetId) continue;
                     int corner = world.Neighbor(tile, pd);
-                    if (corner < 0 || terrain[corner] == 0 || IsRiverTile(terrain[corner])) return true;
+                    if (corner < 0 || terrain[corner] == 0 || IsFallbackRiver(world, corner)) return true;
                 }
             }
             return false;
@@ -52,7 +74,7 @@ namespace Orbis.Flat
         bool CrossesOppositeBank(WorldData world, int tile, int targetId)
         {
             if (CrossesOppositeRiverBank(world, tile, targetId)) return true;
-            if (targetId <= 0 || StrongBarrier(terrain[tile])) return false;
+            if (targetId <= 0 || IsBarrierTile(world, tile)) return false;
             for (int d = 0; d < 4; d++)
             {
                 int adj = world.Neighbor(tile, d);
@@ -61,7 +83,7 @@ namespace Orbis.Flat
                 int adjSample = terrain[adj];
                 if (!IsCrestTile(adjSample)) continue;
                 int opp = world.Neighbor(adj, d);
-                if (opp >= 0 && !StrongBarrier(terrain[opp]) && labels[opp] == targetId) return true;
+                if (opp >= 0 && !IsBarrierTile(world, opp) && labels[opp] == targetId) return true;
             }
             return false;
         }
@@ -298,11 +320,12 @@ namespace Orbis.Flat
             int dh = Math.Min(2600, Math.Abs(hA - hB));
             int minH = Math.Min(hA, hB), maxH = Math.Max(hA, hB);
             int channelA = Channel(terrain[tile]), channelB = Channel(terrain[next]);
-            int bank = (channelA == 0) != (channelB == 0) ? 360 + 100 * Math.Max(channelA, channelB) : 0;
-            bank = Math.Max(bank, SurveyCrossing(world, tile, next));
+            bool fallA = IsFallbackRiver(world, tile), fallB = IsFallbackRiver(world, next);
+            int bank = fallA != fallB ? 360 + 100 * Math.Max(channelA, channelB) : 0;
+            bank = Math.Max(bank, RiverCurveCrossing(world, tile, next));
 
             int divide = WatershedDivideStrength(world, ctx?.Basins, tile, next);
-            if (divide < 0 && dh < 250 && channelA == channelB)
+            if (divide < 0 && dh < 250 && bank == 0)
                 travel = travel * 78 / 100; // Valley drainage corridor flows smoothly along rivers/valleys
             int divideCost = divide > 0 ? divide : 0;
 
@@ -319,19 +342,22 @@ namespace Orbis.Flat
         }
 
         public static bool HasSurveyedRiverCrossing(WorldData world, int tile, int next) =>
-            SurveyCrossing(world, tile, next) != 0;
+            RiverCurveCrossing(world, tile, next) != 0;
 
-        // The Earth map draws independently surveyed WGS84 lines, including reaches
-        // below a gameplay cell's drainage threshold. Test the actual link between
-        // the cell centres against the existing spatial index on the two cells.
-        static int SurveyCrossing(WorldData world, int tile, int next)
+        public static bool HasRiverCurveCrossing(WorldData world, int tile, int next) =>
+            RiverCurveCrossing(world, tile, next) != 0;
+
+        // Tests whether the line joining two adjacent tile centres intersects any drawn river
+        // curve segment in FlatRiverCurves (both WGS84 Earth surveys and procedural meandering curves).
+        static int RiverCurveCrossing(WorldData world, int tile, int next)
         {
             var curves = world.Facts?.RiverCurves;
-            if (curves == null || !curves.HasSurvey ||
+            if (curves == null || curves.SegmentCount == 0 ||
                 (curves.TileSegmentCount(tile) == 0 && curves.TileSegmentCount(next) == 0)) return 0;
             var reference = world.WaterReference;
-            if (reference == null || !reference.MatchesOriginalBed(tile, world.Elevation[tile]) ||
-                !reference.MatchesOriginalBed(next, world.Elevation[next])) return 0;
+            bool allowSurvey = curves.HasSurvey && reference != null &&
+                               reference.MatchesOriginalBed(tile, world.Elevation[tile]) &&
+                               reference.MatchesOriginalBed(next, world.Elevation[next]);
             int width = world.Width;
             bool horizontal = tile / width == next / width;
             int first = horizontal ? ((tile % width + 1) % width == next % width ? tile : next) : Math.Min(tile, next);
@@ -344,7 +370,11 @@ namespace Orbis.Flat
                 for (int i = 0; i < count; i++)
                 {
                     var segment = curves.TileSegment(cell, i);
-                    if (segment.Reach >= 0) continue;
+                    if (segment.Reach < 0)
+                    {
+                        if (!allowSurvey) continue;
+                    }
+                    else if (segment.A.X == segment.B.X && segment.A.Y == segment.B.Y) continue;
                     double ax = segment.A.X - x;
                     if (ax > width * .5) ax -= width;
                     else if (ax < -width * .5) ax += width;
@@ -353,7 +383,13 @@ namespace Orbis.Flat
                     if ((a > 0) == (b > 0)) continue;
                     double f = a / (a - b);
                     double along = horizontal ? ax + f * (bx - ax) : ay + f * (by - ay);
-                    if (along >= 0 && along < 1) strength = Math.Max(strength, 750 - 30 * ~segment.Reach);
+                    if (along >= 0 && along < 1)
+                    {
+                        int s = segment.Reach < 0
+                            ? 750 - 30 * ~segment.Reach
+                            : 650 + Math.Min(250, (int)(Math.Max(segment.A.Radius, segment.B.Radius) * 1200f));
+                        if (s > strength) strength = s;
+                    }
                 }
             }
             return strength;
@@ -379,7 +415,7 @@ namespace Orbis.Flat
             double dy = sampleY - (.18 + .64 * (h >> 16) / 65535);
             int score = (int)(1150 * (dx * dx + dy * dy))
                       + 950 * Crest(terrain[tile])
-                      + 1800 * Channel(terrain[tile]);
+                      + (IsFallbackRiver(world, tile) ? 1800 : 350) * Channel(terrain[tile]);
 
             int elev = world.Elevation[tile];
             if (elev > 600) score += (elev - 600) * 6 / 5;
@@ -392,7 +428,7 @@ namespace Orbis.Flat
                 int nb = world.Neighbor(tile, d);
                 if (nb < 0) continue;
                 var nw = world.Water[nb];
-                if (nw == WaterKind.River || SurveyCrossing(world, tile, nb) != 0) nearRiver = true;
+                if (nw == WaterKind.River || RiverCurveCrossing(world, tile, nb) != 0) nearRiver = true;
                 else if (FlatTerrainAnalysis.AreaWater(nw)) nearShore = true;
                 else
                 {
@@ -429,7 +465,7 @@ namespace Orbis.Flat
             {
                 if ((i & 4095) == 0) cancel.ThrowIfCancellationRequested();
                 int start = cells == null ? i : cells[i];
-                if (labels[start] != Open || StrongBarrier(terrain[start]) || compOf.ContainsKey(start)) continue;
+                if (labels[start] != Open || IsBarrierTile(world, start) || compOf.ContainsKey(start)) continue;
                 int cid = nextComp++;
                 compOf[start] = cid;
                 queue.Enqueue(start);
@@ -439,7 +475,7 @@ namespace Orbis.Flat
                     for (int d = 0; d < 4; d++)
                     {
                         int nb = world.Neighbor(t, d);
-                        if (nb < 0 || labels[nb] != Open || StrongBarrier(terrain[nb]) || compOf.ContainsKey(nb)) continue;
+                        if (nb < 0 || labels[nb] != Open || IsBarrierTile(world, nb) || compOf.ContainsKey(nb)) continue;
                         if (CrossesHardEdge(world, t, nb)) continue;
                         compOf[nb] = cid;
                         queue.Enqueue(nb);
@@ -471,7 +507,7 @@ namespace Orbis.Flat
             {
                 if ((i & 4095) == 0) cancel.ThrowIfCancellationRequested();
                 int tile = cells == null ? i : cells[i];
-                if (labels[tile] != Open || StrongBarrier(terrain[tile])) continue;
+                if (labels[tile] != Open || IsBarrierTile(world, tile)) continue;
                 int score = SiteScore(world, tile, ctx, out int strataKey);
                 int cid = compartments.TryGetValue(tile, out int foundCid) ? foundCid : 0;
                 long key = ((long)strataKey << 32) | (uint)cid;
@@ -512,7 +548,7 @@ namespace Orbis.Flat
             // Polish awkward 1-tile noses on gentle open ground without ever crossing a river, cliff, crest or divide.
             PolishDryBorders(world, cells, count, firstId, edit, cancel, ctx);
 
-            // Stage 2: Attach river beds and mountain crest tiles cleanly to ONE adjacent bank/flank.
+            // Stage 2: Attach fallback river beds and mountain crest tiles cleanly to ONE adjacent bank/flank.
             // River tiles only chain to other river tiles (and crests to crests) — never bridging across to dry land.
             var barrierOpen = new List<int>();
             for (int i = 0; i < count; i++)
@@ -521,14 +557,14 @@ namespace Orbis.Flat
                 int tile = cells == null ? i : cells[i];
                 if (labels[tile] != Open) continue;
                 barrierOpen.Add(tile);
-                bool tileRiver = IsRiverTile(terrain[tile]);
+                bool tileRiver = IsFallbackRiver(world, tile);
                 for (int d = 0; d < 4; d++)
                 {
                     int n = world.Neighbor(tile, d);
                     if (n < 0) continue;
                     edit?.Visited.Add(n);
                     int nid = labels[n];
-                    if (nid <= 0 || StrongBarrier(terrain[n]) || SurveyCrossing(world, tile, n) != 0) continue;
+                    if (nid <= 0 || IsBarrierTile(world, n) || RiverCurveCrossing(world, tile, n) != 0) continue;
                     if (!tileRiver && CrossesOppositeRiverBank(world, tile, nid)) continue;
                     heap.Push(tile, ((long)Edge(world, tile, n, ctx) << 32) | (uint)nid);
                 }
@@ -560,7 +596,7 @@ namespace Orbis.Flat
                 {
                     if ((i & 4095) == 0) cancel.ThrowIfCancellationRequested();
                     int start = cells == null ? i : cells[i];
-                    if (labels[start] != Open || StrongBarrier(terrain[start]) || !visited.Add(start)) continue;
+                    if (labels[start] != Open || IsBarrierTile(world, start) || !visited.Add(start)) continue;
                     var basin = new List<int> { start };
                     int weight = 0;
                     for (int head = 0; head < basin.Count; head++)
@@ -570,7 +606,7 @@ namespace Orbis.Flat
                         for (int d = 0; d < 4; d++)
                         {
                             int nb = world.Neighbor(t, d);
-                            if (nb < 0 || labels[nb] != Open || StrongBarrier(terrain[nb]) || CrossesHardEdge(world, t, nb)) continue;
+                            if (nb < 0 || labels[nb] != Open || IsBarrierTile(world, nb) || CrossesHardEdge(world, t, nb)) continue;
                             if (visited.Add(nb)) basin.Add(nb);
                         }
                     }
@@ -621,7 +657,7 @@ namespace Orbis.Flat
             {
                 if ((i & 4095) == 0) cancel.ThrowIfCancellationRequested();
                 int tile = cells == null ? i : cells[i];
-                if (labels[tile] != Open || StrongBarrier(terrain[tile])) continue;
+                if (labels[tile] != Open || IsBarrierTile(world, tile)) continue;
                 int id = NewId();
                 SeedProvince(world, tile, id, heap, edit, ctx);
                 OfferNeighbors(world, tile, id, 0, heap, edit, barrierPass: false, ctx);
@@ -638,7 +674,7 @@ namespace Orbis.Flat
                 if ((i & 4095) == 0) cancel.ThrowIfCancellationRequested();
                 int tile = cells == null ? i : cells[i];
                 int oldId = labels[tile];
-                if (oldId < firstId || StrongBarrier(terrain[tile])) continue;
+                if (oldId < firstId || IsBarrierTile(world, tile)) continue;
                 var oldGroup = provinces[oldId];
                 int tw = WeightOf(tile);
                 if (oldGroup.Tiles.Count <= 2 || oldGroup.Weight - tw < geometry.Target * 2 / 5) continue;
@@ -652,7 +688,7 @@ namespace Orbis.Flat
                     if (n < 0) continue;
                     int nid = labels[n];
                     if (nid == oldId) { safeSame++; continue; }
-                    if (nid < firstId || StrongBarrier(terrain[n]) || CrossesHardEdge(world, tile, n)) continue;
+                    if (nid < firstId || IsBarrierTile(world, n) || CrossesHardEdge(world, tile, n)) continue;
                     if (WatershedDivideStrength(world, ctx?.Basins, tile, n) >= 160) continue;
                     if (nid == candA || candA == 0) { candA = nid; cntA++; }
                     else if (nid == candB || candB == 0) { candB = nid; cntB++; }
@@ -684,7 +720,7 @@ namespace Orbis.Flat
 
         void OfferNeighbors(WorldData world, int tile, int id, int distance, FloodHeap heap, Edit edit, bool barrierPass, PartitionContext ctx = null)
         {
-            bool sourceRiver = IsRiverTile(terrain[tile]);
+            bool sourceRiver = IsFallbackRiver(world, tile);
             (float X, float Y, float Z) seedDir = default;
             bool hasSeedDir = !barrierPass && ctx != null && ctx.SeedDirs.TryGetValue(id, out seedDir);
             double radToTiles = geometry.Height / Math.PI;
@@ -696,15 +732,15 @@ namespace Orbis.Flat
                 if (labels[n] != Open) continue;
                 if (barrierPass)
                 {
-                    // Barrier pass NEVER spills out onto dry non-barrier land, never crosses a surveyed river,
-                    // and river tiles only chain along their actual hydrological channel (not sideways across parallel streams).
-                    if (!StrongBarrier(terrain[n]) || IsRiverTile(terrain[n]) != sourceRiver || SurveyCrossing(world, tile, n) != 0) continue;
+                    // Barrier pass NEVER spills out onto dry non-barrier land, never crosses a visual river curve,
+                    // and fallback river tiles only chain along their actual hydrological channel.
+                    if (!IsBarrierTile(world, n) || IsFallbackRiver(world, n) != sourceRiver || RiverCurveCrossing(world, tile, n) != 0) continue;
                     if (sourceRiver && world.Downstream[tile] >= 0 && world.Downstream[n] >= 0 &&
                         world.Downstream[tile] != n && world.Downstream[n] != tile) continue;
                 }
                 else
                 {
-                    if (StrongBarrier(terrain[n]) || CrossesHardEdge(world, tile, n)) continue;
+                    if (IsBarrierTile(world, n) || CrossesHardEdge(world, tile, n)) continue;
                 }
                 int nextDistance = distance + Edge(world, tile, n, ctx);
                 int priorityKey = nextDistance;
@@ -731,7 +767,7 @@ namespace Orbis.Flat
                 int id = unchecked((int)priority);
                 if (provinces[id].Weight + WeightOf(tile) > geometry.Maximum) continue;
                 if (!barrierPass && CrossesOppositeBank(world, tile, id)) continue;
-                if (barrierPass && !IsRiverTile(terrain[tile]) && CrossesOppositeRiverBank(world, tile, id)) continue;
+                if (barrierPass && !IsFallbackRiver(world, tile) && CrossesOppositeRiverBank(world, tile, id)) continue;
                 // Offers come only from an already accepted neighbour of the same ID.
                 Assign(tile, id, edit);
                 int pathDist = (int)(priority >> 32);
@@ -757,8 +793,8 @@ namespace Orbis.Flat
             var contacts = new Dictionary<int, Contact>();
             foreach (int tile in cells)
             {
-                bool tileRiver = IsRiverTile(terrain[tile]);
-                bool tileBarrier = StrongBarrier(terrain[tile]);
+                bool tileRiver = IsFallbackRiver(world, tile);
+                bool tileBarrier = IsBarrierTile(world, tile);
                 for (int d = 0; d < 4; d++)
                 {
                     int n = world.Neighbor(tile, d);
@@ -766,13 +802,13 @@ namespace Orbis.Flat
                     edit?.Visited.Add(n);
                     int id = labels[n];
                     if (id < firstId || id == excluded || (!allowFull && provinces[id].Weight + weight > geometry.Maximum)) continue;
-                    if (SurveyCrossing(world, tile, n) != 0) continue;
-                    if (!tileRiver && IsRiverTile(terrain[n])) continue;
+                    if (RiverCurveCrossing(world, tile, n) != 0) continue;
+                    if (!tileRiver && IsFallbackRiver(world, n)) continue;
                     if (!barrierAttach)
                     {
                         if (CrossesHardEdge(world, tile, n)) continue;
-                        if (tileRiver != IsRiverTile(terrain[n])) continue;
-                        if (!tileBarrier && StrongBarrier(terrain[n])) continue;
+                        if (tileRiver != IsFallbackRiver(world, n)) continue;
+                        if (!tileBarrier && IsBarrierTile(world, n)) continue;
                     }
                     int cost = Edge(world, tile, n, ctx);
                     if (!contacts.TryGetValue(id, out var entry) || cost < entry.LowestCost || (cost == entry.LowestCost && n < entry.Anchor))
