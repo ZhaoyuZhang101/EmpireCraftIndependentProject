@@ -239,12 +239,12 @@ namespace Orbis.Flat
 
         internal static float SmoothShoreFloor(float cosLat)
         {
-            return Math.Max(.015f, .15f * cosLat * cosLat);
+            return Math.Max(.025f, .15f * cosLat * cosLat);
         }
 
         internal static float BoundaryShoreFloor(float cosLat)
         {
-            return Math.Max(.015f, .08f * cosLat);
+            return Math.Max(.025f, .08f * cosLat);
         }
 
         internal static float PolarBoundaryBlend(float cosLat)

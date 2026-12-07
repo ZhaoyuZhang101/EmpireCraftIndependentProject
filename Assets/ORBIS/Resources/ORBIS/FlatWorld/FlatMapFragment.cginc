@@ -83,6 +83,24 @@
      townPreviewWater=wet;
      float wetSupport;
      float4 areaOptics=FlatAreaWaterOptics(cell,_InfoTex,float4(max(.15,field.b),0,0,kind),wetSupport);
+     float polarRectify=smoothstep(.5235988,1.0471976,abs(uv.y-.5)*3.141592654)*rectifyMask;
+     if(polarRectify>.001&&wetSupport<.999&&field.g>-.65)
+     {
+      float inferredSupport=polarRectify*smoothstep(-.65,.02,field.g);
+      float inferredKind=(field.r>60.0&&field.g>-.05)?4.0:3.0;
+      float fill=max(0,inferredSupport-wetSupport);
+      float nextSupport=wetSupport+fill;
+      if(nextSupport>1e-6)
+      {
+       float mixW=fill/nextSupport;
+       areaOptics.r=lerp(areaOptics.r,max(.15,field.b),mixW);
+       areaOptics.gb=lerp(areaOptics.gb,float2(0,step(3.5,inferredKind)),mixW);
+       areaOptics.a=lerp(areaOptics.a,inferredKind,mixW);
+       wetSupport=nextSupport;
+      }
+     }
+     if(polarRectify>.001&&field.g>-.45&&areaOptics.a>3.01)
+      areaOptics.a=lerp(areaOptics.a,3.0,polarRectify*(1-smoothstep(10,45,field.r)));
      float depth=max(0,lerp(max(0,field.b),areaOptics.r,saturate(wetSupport)));
      atlasBed=field.r;atlasSlope=gradient*FlatGridRiseScale();atlasDepth=depth;atlasShore=field.g;
      atlasLake=max(lake,step(1e-6,wetSupport)*saturate(areaOptics.a-3));
@@ -186,10 +204,10 @@
     float4 field=FlatField(cell);
     float gridBed=field.r;
     float2 terrainGradient=0,surveyCoast=0;
-    float surveyWeight=0,surveyLake=0,surveyStrait=0;
+    float surveyWeight=0,surveyLake=0,surveyStrait=0,rectifyMask=1;
     if(terrainView>.5||_WaterView>.5||_RiverMap>.5)
     {
-     float rectifyMask=_EarthPolarReady>.5?(1-FlatPresentationSample(_EarthSurveyMask,i.uv,0).r):1;
+     rectifyMask=_EarthPolarReady>.5?(1-FlatPresentationSample(_EarthSurveyMask,i.uv,0).r):1;
      if(terrainView>.5)terrainGradient=FlatFieldGradientAndRectify(i.uv,rectifyMask,field);
      surveyWeight=FlatEarthRelief(i.uv,field.r,terrainGradient,surveyCoast);
      surveyStrait=FlatSurveyBasinShore(i.uv,cell,_InfoTex,info.g,field.g,surveyCoast);
@@ -310,6 +328,26 @@
     {
      float wetSupport;
      float4 areaOptics=FlatAreaWaterOptics(cell,_InfoTex,float4(field.b,mixing.g,mixing.b,floor(info.g+.5)),wetSupport);
+     // Keep coastal optics, beaches and surf synchronized when high-latitude geodesic
+     // rectification smooths the shoreline across narrow longitude cell boundaries.
+     float polarRectify=smoothstep(.5235988,1.0471976,abs(i.uv.y-.5)*3.141592654)*rectifyMask*(1-saturate(surveyWeight));
+     if(polarRectify>.001&&wetSupport<.999&&field.g>-.65)
+     {
+      float inferredSupport=polarRectify*smoothstep(-.65,.02,field.g);
+      float inferredKind=(field.r>60.0&&field.g>-.05)?4.0:3.0;
+      float fill=max(0,inferredSupport-wetSupport);
+      float nextSupport=wetSupport+fill;
+      if(nextSupport>1e-6)
+      {
+       float mixW=fill/nextSupport;
+       areaOptics.r=lerp(areaOptics.r,max(.15,field.b),mixW);
+       areaOptics.gb=lerp(areaOptics.gb,float2(0,step(3.5,inferredKind)),mixW);
+       areaOptics.a=lerp(areaOptics.a,inferredKind,mixW);
+       wetSupport=nextSupport;
+      }
+     }
+     if(polarRectify>.001&&field.g>-.45&&areaOptics.a>3.01)
+      areaOptics.a=lerp(areaOptics.a,3.0,polarRectify*(1-smoothstep(10,45,field.r)));
      if(surveyWeight>0&&wetSupport>0)areaOptics.r=max(.15,areaOptics.r+(gridBed-field.r));
      float surveyDepth=FlatEarthMarineOptics(i.uv,surveyCoast,field.r,surveyStrait,areaOptics,wetSupport);
      float lakeReceiver=naturalView*FlatLakeIceReceiver(areaOptics.a,wetSupport,surveyLake,field.g,aa);

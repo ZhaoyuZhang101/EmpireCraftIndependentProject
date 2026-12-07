@@ -26,17 +26,19 @@ float FlatLandSnow(float2 cell,sampler2D semantic)
 {
     float2 p=cell-.5,b=floor(p),t=frac(p);t=t*t*(3-2*t);
     float4 weights=float4((1-t.x)*(1-t.y),t.x*(1-t.y),(1-t.x)*t.y,t.x*t.y);
-    float snow=0,land=0;
+    float snow=0,land=0,climateSnow=0;
     [unroll] for(int k=0;k<4;k++)
     {
         float2 uv=(b+float2(k==1||k==3?1.5:.5,k>=2?1.5:.5))*_MapSize.zw;
         float4 info=floor(tex2Dlod(semantic,float4(uv,0,0))*255+.5);
         float dry=1-step(.5,info.g)*step(info.g,4.5);
         float material=tex2Dlod(_GeoTex,float4(uv,0,0)).g;
+        float ef=step(29.5,info.a);
         float weight=weights[k]*dry;
-        snow+=max(step(4.5,material),step(29.5,info.a))*weight;land+=weight;
+        snow+=max(step(4.5,material),ef)*weight;land+=weight;
+        climateSnow+=ef*weights[k];
     }
-    return snow/max(1e-6,land);
+    return lerp(climateSnow,snow/max(1e-4,land),smoothstep(0,.08,land));
 }
 float FlatAreaWaterKind(float2 cell,sampler2D semantic,float originalKind)
 {
