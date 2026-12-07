@@ -38,6 +38,7 @@ namespace Orbis.Flat
             if (topic == ParchmentTheme.Political)
                 parchmentSelected = FlatTerrainAnalysis.AreaWater(themePickedWater) ? null : ParchmentAt(CoreHere(), parchmentTile);
             PublishParchmentFocus();
+            UpdateNaturalGeographyLabels();
             UpdateAW3MapLabels();
             SyncParchmentModeBar(parchmentVisible);
             RefreshThemeLegend();
@@ -293,7 +294,10 @@ namespace Orbis.Flat
             if (parchmentTheme == ParchmentTheme.NaturalProvinces)
             {
                 int id = PickNaturalProvince(parchmentTile, themePickedCell, themePickedWater);
-                parchmentName.text = id > 0 ? "自然省块 #" + id : (FlatTerrainAnalysis.AreaWater(themePickedWater) ? WaterName(themePickedWater) : "精细岸线");
+                string provinceTitle = id > 0 ? ParchmentProvinceLabels.ProvinceName(CoreHere(), id) : null;
+                parchmentName.text = id > 0
+                    ? (string.IsNullOrEmpty(provinceTitle) ? "自然省块 #" + id : provinceTitle + " · 自然省块 #" + id)
+                    : (FlatTerrainAnalysis.AreaWater(themePickedWater) ? WaterName(themePickedWater) : "精细岸线");
                 parchmentNote.text = "";
                 if (id > 0)
                 {

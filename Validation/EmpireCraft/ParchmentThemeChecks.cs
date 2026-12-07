@@ -31,6 +31,13 @@ public static partial class RulesChecks
 
             void Is(bool yes, string what) => Check(yes, "parchment themes (" + preset + "): " + what);
             var religion = new ParchmentThemeMap(world, ParchmentTheme.Religion);
+            var religionLabels = religion.Labels();
+            Is(religionLabels.CountryLabels.Count > 0 && religionLabels.CountryLabels.All(l => l.DisplayName == faith.Name && l.Baseline != null),
+                "religion parchment theme emits curved faith names directly on the map");
+            var provinceLabels = ParchmentProvinceLabels.Capture(world).Fit(default);
+            Is(provinceLabels.CountryLabels.Count > 0 && provinceLabels.CountryLabels.All(l => !string.IsNullOrWhiteSpace(l.DisplayName) && l.Baseline != null) &&
+                provinceLabels.CountryLabels.Any(l => l.DisplayName == seat.Name),
+                "natural provinces parchment theme emits curved province names including city seat names");
             Is(religion.PickCity(-1, port.Id, seat.Id, seat.Id, .42f, .42f) == port.Id &&
                 religion.PickCity(-1, port.Id, seat.Id, seat.Id, .18f, .18f) == -1,
                 "rounded three-to-one category edge picks the painted land and keeps the unheld interior");
@@ -120,6 +127,15 @@ public static partial class RulesChecks
 
             seat.Population = 0; port.Population = 499.99; island.Population = 3000000001d;
             var population = new ParchmentThemeMap(world, ParchmentTheme.Population);
+            var popLabels = population.Labels();
+            Is(popLabels.CountryLabels.Count > 0 && popLabels.CountryLabels.All(l => l.DisplayName.Contains("人") && l.Baseline != null),
+                "population parchment theme emits curved population labels on the map");
+            var devLabels = construction.Labels();
+            Is(devLabels.CountryLabels.Count > 0 && devLabels.CountryLabels.All(l => l.DisplayName.Contains("座") && l.Baseline != null),
+                "development parchment theme emits curved building-count labels on the map");
+            var govLabels = government.Labels();
+            Is(govLabels.CountryLabels.Count > 0 && govLabels.CountryLabels.All(l => !string.IsNullOrWhiteSpace(l.DisplayName) && l.Baseline != null),
+                "government parchment theme emits curved regime names on the map");
             Is(population.ForCity(port.Id).Value == 499 && population.ForCity(seat.Id).ValueText == "0 人" &&
                 population.ForCity(island.Id).ValueText == "3,000,000,001 人" && population.Legend.All(c => c.Name.Contains("人")),
                 "whole-person census uses the same units at zero, below thresholds, and beyond 32 bits");

@@ -72,7 +72,9 @@
      // temporary editor shader compilation never shows discrete ocean-kind squares.
      float kind=round(255*tex2Dlod(_InfoTex,float4((floor(cell)+.5)*_MapSize.zw,0,0)).g);
      float4 field=FlatField(cell);
-     float2 gradient=FlatFieldGradient(cell,0),coast=0;
+     float2 coast=0;
+     float rectifyMask=_EarthPolarReady>.5?(1-FlatPresentationSample(_EarthSurveyMask,uv,0).r):1;
+     float2 gradient=FlatFieldGradientAndRectify(uv,rectifyMask,field);
      FlatEarthRelief(uv,field.r,gradient,coast);
      float chart=FlatSurveyBasinShore(uv,cell,_InfoTex,kind,field.g,coast);
      float lake=FlatEarthLake(uv,kind,chart,field.g);
@@ -187,7 +189,8 @@
     float surveyWeight=0,surveyLake=0,surveyStrait=0;
     if(terrainView>.5||_WaterView>.5||_RiverMap>.5)
     {
-     if(terrainView>.5)terrainGradient=FlatFieldGradient(cell,0);
+     float rectifyMask=_EarthPolarReady>.5?(1-FlatPresentationSample(_EarthSurveyMask,i.uv,0).r):1;
+     if(terrainView>.5)terrainGradient=FlatFieldGradientAndRectify(i.uv,rectifyMask,field);
      surveyWeight=FlatEarthRelief(i.uv,field.r,terrainGradient,surveyCoast);
      surveyStrait=FlatSurveyBasinShore(i.uv,cell,_InfoTex,info.g,field.g,surveyCoast);
      surveyLake=FlatEarthLake(i.uv,info.g,surveyStrait,field.g);
@@ -225,7 +228,6 @@
     float2 landformRise=0;
     if(terrainView>.5)
     {
-     FlatPolarRectifiedLand(i.uv,(1-baseWaterMask)*smoothstep(.05,.85,-field.g),landBed,terrainGradient);
      landSurvey=FlatEarthLandRelief(i.uv,1-baseWaterMask,landBed,terrainGradient,landformRise);
     }
     // Close views: gullies and ridges in the lighting slope (off unless _ErosionDetail > 0).
@@ -277,7 +279,7 @@
      float4 localMoon=float4(FlatGeographicLight(i.uv,_OrbisMoon.xyz),_OrbisMoon.w*_OrbisNightParams.x);
      terrainLight=FlatTerrainLight(localSun,localMoon,_FlatDayNight*naturalView);
      if(baseWaterMask<.999||_DrawHeight>.5)
-      terrainRelief=FlatTerrainRelief(cell,gridBed,landformRise,terrainLight,surfaceView,FlatWetMineral(substrate.z,surfaceWetness,field.a),max(surveyWeight,landSurvey),groundPixelKm);
+      terrainRelief=FlatTerrainRelief(cell,landBed,landformRise,terrainLight,surfaceView,FlatWetMineral(substrate.z,surfaceWetness,field.a),max(surveyWeight,landSurvey),groundPixelKm);
      snowSurface=FlatTerrainSnow(snowCover,cell,terrainGradient,_PixelsPerTile);
     }
     float lakeIce=0,waterIce=polarIce;

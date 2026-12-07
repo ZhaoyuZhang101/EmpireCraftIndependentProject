@@ -72,6 +72,10 @@ namespace Orbis.Flat
 
         static readonly int MainTex = Shader.PropertyToID("_MainTex");
         static readonly int Bitmap = Shader.PropertyToID("_Bitmap");
+        static readonly System.Reflection.MethodInfo FlushFontUpdateQueue =
+            typeof(FontAsset).GetMethod("UpdateFontAssetsInUpdateQueue",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic);
+        readonly uint[] singleCodeBuffer = new uint[1];
         readonly List<Vector3> vertices = new List<Vector3>(2048);
         readonly List<Vector3> uvs = new List<Vector3>(2048);
         readonly List<Vector4> geography = new List<Vector4>(2048);
@@ -125,7 +129,13 @@ namespace Orbis.Flat
         FontAsset FindFont(uint code, FontAsset font)
         {
             if (!font || !visited.Add(font)) return null;
-            if (font.HasCharacter(code, false, true)) return font;
+            if (!font.characterLookupTable.ContainsKey(code) && font.atlasPopulationMode == AtlasPopulationMode.Dynamic)
+            {
+                singleCodeBuffer[0] = code;
+                font.TryAddCharacters(singleCodeBuffer, false);
+                FlushFontUpdateQueue?.Invoke(null, null);
+            }
+            if (font.HasCharacter(code, false, false) && HasRenderableGlyph(font, code)) return font;
             var fallbacks = font.fallbackFontAssetTable;
             if (fallbacks != null)
                 for (int i = 0; i < fallbacks.Count; i++)
@@ -136,11 +146,19 @@ namespace Orbis.Flat
             return null;
         }
 
+        static bool HasRenderableGlyph(FontAsset font, uint code)
+        {
+            if (!font.characterLookupTable.TryGetValue(code, out var character) || character?.glyph == null) return false;
+            if (code <= 0xFFFF && char.IsWhiteSpace((char)code)) return true;
+            var rect = character.glyph.glyphRect;
+            return rect.width > 0 && rect.height > 0 && character.glyph.atlasIndex < font.atlasTextureCount;
+        }
+
         bool ReadLetter(uint code, FontAsset family, out Letter letter)
         {
             letter = default;
             var key = (family, code);
-            if (!fonts.TryGetValue(key, out var font) || !font || !font.characterLookupTable.ContainsKey(code))
+            if (!fonts.TryGetValue(key, out var font) || !font || !HasRenderableGlyph(font, code))
             {
                 visited.Clear();
                 font = FindFont(code, family);
@@ -174,6 +192,22 @@ namespace Orbis.Flat
         {
             letters.Clear();
             centre = default;
+            var activeFont = territoryFont ? territoryFont : primary;
+            if (activeFont && activeFont.atlasPopulationMode == AtlasPopulationMode.Dynamic)
+            {
+                bool missing = false;
+                for (int i = 0; i < name.Length; i++)
+                {
+                    uint c = name[i];
+                    if (char.IsSurrogatePair(name, i)) c = (uint)char.ConvertToUtf32(name[i], name[++i]);
+                    if (!activeFont.characterLookupTable.ContainsKey(c)) { missing = true; break; }
+                }
+                if (missing)
+                {
+                    activeFont.TryAddCharacters(name, false);
+                    FlushFontUpdateQueue?.Invoke(null, null);
+                }
+            }
             Vector2 lo = Vector2.positiveInfinity, hi = Vector2.negativeInfinity;
             float pen = 0;
             for (int i = 0; i < name.Length; i++)

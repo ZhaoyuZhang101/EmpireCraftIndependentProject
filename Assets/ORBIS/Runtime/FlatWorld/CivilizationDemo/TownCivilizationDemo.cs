@@ -612,7 +612,7 @@ namespace Orbis.Flat
                 if (nav.IsGlobe && nav.TryGetPlanetLocation(cameraView.pixelRect.center, out var globeFront)) mapCenter = globeFront;
                 Vector3 mapSun = TownArchitecture.BindMapLighting(nav, mapCenter, showResidents: true);
                 armies?.Draw(empire, nav, cameraView, hud, null, mapCenter, nav.IsGlobe ? 1.55f : ViewRadius(), elapsed,
-                    suppressForCloseView: false, showLabels: showHud,
+                    suppressForCloseView: false, showLabels: showHud && nav.IsFlat,
                     onOpenFieldBattle: OpenFieldBattle, onOpenSiegeBattle: OpenSiegeBattle,
                     onSelectCorps: (r, c) =>
                     {
@@ -623,7 +623,7 @@ namespace Orbis.Flat
                 sunlight.enabled = armies != null && armies.VisibleArmyCount > 0 && mapSun.sqrMagnitude > 1e-8f;
                 if (sunlight.enabled) sunlight.transform.rotation = Quaternion.LookRotation(-mapSun);
 
-                if (armies != null && armies.TryGetInspectedFieldBattle(out var globeInspected))
+                if (nav.IsFlat && armies != null && armies.TryGetInspectedFieldBattle(out var globeInspected))
                     hud.UpdateCk3MapBattleHud(globeInspected, () => OpenFieldBattle(globeInspected), () => armies.InspectedFieldBattleKey = -1);
                 else
                     hud.HideBattleHud();
@@ -781,7 +781,7 @@ namespace Orbis.Flat
             // CK3 World/Region Map Army Tokens & 3D Representative Soldiers + Directional March Arrows
             armies?.Draw(empire, nav, cameraView, hud, buildingShadows, center, ViewRadius(), elapsed,
                 suppressForCloseView: detailed != null || activeBattle != null,
-                showLabels: showHud && detailed == null && activeBattle == null,
+                showLabels: showHud && detailed == null && activeBattle == null && nav.IsFlat,
                 onOpenFieldBattle: OpenFieldBattle,
                 onOpenSiegeBattle: OpenSiegeBattle,
                 onSelectCorps: (r, c) =>

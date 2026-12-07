@@ -440,6 +440,7 @@ namespace EmpireCraft.Core
         Cell FirstPick(City city)
         {
             var w = city?.World; if (w == null || !city.Alive) return null;
+            if (w.Map.NaturalProvinces != null) return CityExpansionPatch.PickNeighborProvinceEntry(city);
             int best = -1; float bestScore = -1f;
             foreach (int t in city.Tiles)
                 for (int d = 0; d < 4; d++)

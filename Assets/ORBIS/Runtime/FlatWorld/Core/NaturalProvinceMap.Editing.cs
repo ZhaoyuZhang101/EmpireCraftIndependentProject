@@ -42,10 +42,11 @@ namespace Orbis.Flat
             foreach (int tile in dirtyTiles)
             {
                 if ((uint)tile >= (uint)labels.Length) continue;
-                affected.Add(tile);
-                for (int d = 0; d < 4; d++)
+                int tx = tile % world.Width, ty = tile / world.Width;
+                for (int dy = -2; dy <= 2; dy++)
+                for (int dx = -2; dx <= 2; dx++)
                 {
-                    int n = world.Neighbor(tile, d);
+                    int n = world.Index(tx + dx, ty + dy);
                     if (n >= 0) affected.Add(n);
                 }
             }
@@ -171,15 +172,20 @@ namespace Orbis.Flat
             var open = new List<int>();
             foreach (int id in ids)
             {
-                // A brush may complete a range one cell at a time. Reinspect all
+                // A brush may complete a range or river one cell at a time. Reinspect all
                 // existing crests and river reaches in this bounded unit.
                 var barriers = new HashSet<int>();
+                bool hasRiver = false;
                 foreach (int tile in provinces[id].Tiles)
-                    if (StrongBarrier(terrain[tile])) barriers.Add(tile);
+                    if (StrongBarrier(terrain[tile]))
+                    {
+                        barriers.Add(tile);
+                        if (IsRiverTile(terrain[tile])) hasRiver = true;
+                    }
                 var parts = Components(world, id, barriers, edit);
-                // An isolated raised summit, ordinary grading or a short stream
-                // does not disturb an established geographic subdivision.
-                if (parts.Count < 2 || parts[1].Weight < geometry.Target * 2 / 5) continue;
+                // A river strictly separates its two banks regardless of bank width.
+                // An isolated raised summit or ordinary grading does not disturb established territory.
+                if (parts.Count < 2 || (!hasRiver && parts[1].Weight < geometry.Target * 2 / 5)) continue;
                 foreach (int tile in barriers)
                 {
                     Assign(tile, Open, edit);
@@ -192,15 +198,18 @@ namespace Orbis.Flat
             var heap = new FloodHeap();
             foreach (int tile in open)
             {
+                bool tileRiver = IsRiverTile(terrain[tile]);
                 for (int d = 0; d < 4; d++)
                 {
                     int n = world.Neighbor(tile, d);
                     if (n < 0) continue;
                     edit.Visited.Add(n);
-                    if (labels[n] > 0) heap.Push(tile, ((long)Edge(world, tile, n) << 32) | (uint)labels[n]);
+                    if (labels[n] > 0 && SurveyCrossing(world, tile, n) == 0 &&
+                        (tileRiver || (!IsRiverTile(terrain[n]) && !CrossesOppositeRiverBank(world, tile, labels[n]))))
+                        heap.Push(tile, ((long)Edge(world, tile, n) << 32) | (uint)labels[n]);
                 }
             }
-            Grow(world, heap, edit, CancellationToken.None);
+            Grow(world, heap, edit, CancellationToken.None, barrierPass: true);
             SettleOpenComponents(world, open, false, edit);
         }
 
@@ -226,9 +235,12 @@ namespace Orbis.Flat
                 }
                 patch.Sort();
                 foreach (int t in patch) Assign(t, Open, edit);
-                if (weight < geometry.Target * 3 / 4)
+                bool allBarrier = true;
+                for (int i = 0; i < patch.Count; i++)
+                    if (!StrongBarrier(terrain[patch[i]])) { allBarrier = false; break; }
+                if (weight < geometry.Target * 3 / 4 && (allBarrier || !HasInternalBarrier(world, patch)))
                 {
-                    int id = NeighborFor(world, patch, weight, 0, 1, allowRedistribution, edit, out int anchor);
+                    int id = NeighborFor(world, patch, weight, 0, 1, allowRedistribution, edit, out int anchor, barrierAttach: allBarrier);
                     if (id != 0)
                     {
                         var overflow = MakeRoom(world, id, anchor, weight, edit);

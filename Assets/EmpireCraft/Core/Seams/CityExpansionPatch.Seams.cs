@@ -1,9 +1,165 @@
+using System;
+using System.Collections.Generic;
+using Orbis.Flat;
+
 namespace EmpireCraft.Core
 {
-    // Hand-written half of CityExpansionPatch: ZoneLimit. The mod read the cap on a city's cells from its settings file
-    // each second. Here the setting is ModClass.CITY_MAX_ZONES itself.
+    // Hand-written half of CityExpansionPatch: ZoneLimit and whole-province city growth.
+    // On worlds partitioned into NaturalProvinces, provinces replace raw tiles as the atomic
+    // unit of city expansion: a growing city evaluates every adjacent free province as a whole
+    // unit (respecting natural geography barriers, riverbanks, fertility and compact borders)
+    // and annexes one complete province at a time.
     public partial class CityExpansionPatch
     {
         public static int ZoneLimit => ModClass.CITY_MAX_ZONES;
+
+        sealed class CandidateProvince
+        {
+            public int ProvinceId;
+            public int Faces;
+            public int SameBankFaces;
+            public int BestEntryTile = -1;
+            public float BestEntryCost = float.PositiveInfinity;
+        }
+
+        // Selects the best neighboring free natural province for a growing city and returns
+        // its shared-edge entry tile, or null when no eligible neighboring province exists.
+        public static Cell PickNeighborProvinceEntry(City city)
+        {
+            var world = city?.World;
+            var map = world?.Map;
+            var provinces = map?.NaturalProvinces;
+            if (world == null || map == null || provinces == null || !city.Alive || city.Tiles.Count == 0)
+                return null;
+            if (AtLimit(city) || CityTerritoryProtection.BordersLocked) return null;
+
+            bool active = ReferenceEquals(EmpireWorld.Current, world);
+            var candidates = new Dictionary<int, CandidateProvince>();
+            for (int i = 0; i < city.Tiles.Count; i++)
+            {
+                int own = city.Tiles[i];
+                if (!SettlementGround.RoadTile(map, own)) continue;
+                bool ownRiver = map.Water[own] == WaterKind.River;
+                int ownElev = map.Elevation[own];
+
+                for (int d = 0; d < 4; d++)
+                {
+                    int n = map.Neighbor(own, d);
+                    if (n < 0 || world.TileCity[n] >= 0 || !world.Claimable(n)) continue;
+                    int pid = provinces.ProvinceAt(n);
+                    if (pid <= 0) continue;
+                    if (!SettlementGround.RoadTile(map, n) || !SettlementGround.RoadEdge(map, own, n)) continue;
+
+                    bool nextRiver = map.Water[n] == WaterKind.River;
+                    bool crossesRiver = ownRiver != nextRiver || NaturalProvinceMap.HasSurveyedRiverCrossing(map, own, n);
+                    bool hasBridge = active && RoadNetwork.IsRoad(world.CellAt(n));
+                    float climb = Math.Abs(map.Elevation[n] - ownElev) / 220f;
+                    float entryCost = 1f + climb + (crossesRiver && !hasBridge ? 2.4f : 0f);
+
+                    if (!candidates.TryGetValue(pid, out var cand))
+                        candidates[pid] = cand = new CandidateProvince { ProvinceId = pid };
+                    cand.Faces++;
+                    if (!crossesRiver || hasBridge) cand.SameBankFaces++;
+                    if (entryCost < cand.BestEntryCost || (entryCost == cand.BestEntryCost && n < cand.BestEntryTile))
+                    {
+                        cand.BestEntryCost = entryCost;
+                        cand.BestEntryTile = n;
+                    }
+                }
+            }
+            if (candidates.Count == 0) return null;
+
+            int width = map.Width;
+            int seatX = city.Tile % width, seatY = city.Tile / width;
+            int urbanTier = EcMath.Clamp(city.GetOrCreate(true)?.urban_tier ?? 0, 0, 4);
+            float maxDistance = 16f + 6f * urbanTier;
+            bool checkModRules = active && !ModClass.IS_CLEAR;
+
+            int bestEntry = -1;
+            float bestScore = float.PositiveInfinity;
+            foreach (var cand in candidates.Values)
+            {
+                int entry = cand.BestEntryTile;
+                if (entry < 0) continue;
+                if (WorldOps.ProvinceObstacle(world, entry, city) != null) continue;
+                if (WorldOps.ClaimEntryObstacle(world, city, entry) != null) continue;
+
+                var entryCell = world.CellAt(entry);
+                if (entryCell == null) continue;
+                if (checkModRules && (!CanClaimZone(city, entryCell) || !Reachable(entryCell, city))) continue;
+
+                var members = provinces.TilesOf(cand.ProvinceId);
+                if (members.Count == 0) continue;
+
+                float fertSum = 0f, mtnCount = 0f, sumDx = 0f, sumDy = 0f;
+                int settleableCount = 0;
+                for (int k = 0; k < members.Count; k++)
+                {
+                    int m = members[k];
+                    fertSum += map.Fertility[m];
+                    if (world.Settleable(m)) settleableCount++;
+                    if (map.Elevation[m] >= 1800) mtnCount += 1f;
+                    int dx = (m % width) - seatX;
+                    if (dx > width / 2) dx -= width;
+                    else if (dx < -width / 2) dx += width;
+                    sumDx += dx;
+                    sumDy += (m / width) - seatY;
+                }
+                if (settleableCount == 0) continue;
+
+                float inv = 1f / members.Count;
+                float avgFert = fertSum * inv;
+                float mtnShare = mtnCount * inv;
+                float cx = sumDx * inv, cy = sumDy * inv;
+                float dist = (float)Math.Sqrt(cx * cx + cy * cy);
+                if (dist > maxDistance && cand.Faces < 3) continue;
+
+                // Strongly prefer provinces on the same riverbank before crossing a river into the opposite bank.
+                float bankPenalty = cand.SameBankFaces > 0 ? 0f : 3.2f;
+                float compactness = 0.75f / Math.Max(1, cand.Faces);
+                float quality = (1.15f - avgFert) * 1.65f + mtnShare * 2.2f;
+                float jitter = 0.35f * ProvinceJitter(city.Key, cand.ProvinceId);
+                float score = cand.BestEntryCost + bankPenalty + compactness + quality + dist * 0.14f + jitter;
+                if (score < bestScore || (score == bestScore && entry < bestEntry))
+                {
+                    bestScore = score;
+                    bestEntry = entry;
+                }
+            }
+            return bestEntry >= 0 ? world.CellAt(bestEntry) : null;
+        }
+
+        // Virtual monthly city expansion: annexes one whole neighboring natural province at a time.
+        public static void GrowVirtualCityByProvince(City city)
+        {
+            var world = city?.World;
+            if (world?.Map?.NaturalProvinces == null)
+            {
+                GrowVirtualCity(city);
+                return;
+            }
+            if (!CityPopulationSystem.AbstractPopulationEnabled || ModClass.IS_CLEAR ||
+                city.Record == null || city.IsGone() || AncientWarfareCompatibility.OwnsObject(city) ||
+                !WorldLaws.KingdomExpansion.IsEnabled() || !city.CanGrowZones() || AtLimit(city) ||
+                CityTerritoryProtection.BordersLocked)
+                return;
+
+            Cell target = PickNeighborProvinceEntry(city);
+            if (target == null) return;
+            WorldOps.ClaimTile(world, city, target.Index);
+            AfterAddZone(city, target);
+        }
+
+        static float ProvinceJitter(long cityKey, int provinceId)
+        {
+            unchecked
+            {
+                ulong h = (ulong)cityKey * 0x9E3779B97F4A7C15UL ^ (ulong)(uint)provinceId * 0xC2B2AE3D27D4EB4FUL;
+                h ^= h >> 29;
+                h *= 0xBF58476D1CE4E5B9UL;
+                h ^= h >> 32;
+                return (h & 0xFFFFFFUL) / 16777216f;
+            }
+        }
     }
 }

@@ -56,7 +56,7 @@ namespace EmpireCraft.Core
             Thrones(w);
         }
 
-        // A city near capacity takes its best free neighbouring tile, within reach of its seat.
+        // A city near capacity takes its best free neighbouring natural province (or tile on legacy unpartitioned maps).
         static void Hinterland(EmpireWorld w)
         {
             var m=w.Map;int count=w.Cities.Count;
@@ -65,12 +65,17 @@ namespace EmpireCraft.Core
                 var c=w.Cities[id];if(!c.Alive||c.HasPioneerFrontier)continue;
                 double capacity=Capacity(w,c);
                 if(c.Population<capacity*.75)continue;
+                if(m.NaturalProvinces!=null)
+                {
+                    var picked=CityExpansionPatch.PickNeighborProvinceEntry(c);
+                    if(picked!=null)WorldOps.ClaimTile(w,c,picked.Index);
+                    continue;
+                }
                 int best=-1;float bestScore=-1;
                 foreach(int t in c.Tiles)
                     for(int d=0;d<4;d++)
                     {
-                        int n=m.Neighbor(t,d);if(n<0||w.TileCity[n]>=0||!w.Claimable(n)||WorldOps.ProvinceObstacle(w,n,c)!=null||
-                            w.Map.NaturalProvinces!=null&&WorldOps.ClaimEntryObstacle(w,c,n)!=null)continue;
+                        int n=m.Neighbor(t,d);if(n<0||w.TileCity[n]>=0||!w.Claimable(n)||WorldOps.ProvinceObstacle(w,n,c)!=null)continue;
                         float distance=w.Distance(c.Tile,n);if(distance>7)continue;
                         float s=m.Fertility[n]-distance*.04f;if(s>bestScore||(s==bestScore&&n<best)){bestScore=s;best=n;}
                     }

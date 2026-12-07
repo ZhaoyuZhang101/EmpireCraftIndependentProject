@@ -72,7 +72,7 @@ namespace EmpireCraft.Core
                 case 18: GrowBackground(city, data, now); break;
                 // A pioneer town grows through its seasonal survey until its route home is complete.
                 case 12:
-                    if (!city.HasPioneerFrontier) CityExpansionPatch.GrowVirtualCity(city);
+                    if (!city.HasPioneerFrontier) CityExpansionPatch.GrowVirtualCityByProvince(city);
                     break;
                 case >= 4 and <= 14: break;
                 default:

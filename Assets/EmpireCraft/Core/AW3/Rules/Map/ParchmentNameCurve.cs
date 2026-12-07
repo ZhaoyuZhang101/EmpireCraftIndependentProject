@@ -219,6 +219,139 @@ namespace EmpireCraft.Core
             return names;
         }
 
+        // Compact natural-province curve fitting: avoids corner-pinch collapse on small 8–20 tile
+        // river-bounded polygons by evaluating the largest inscribed interior core rectangle alongside
+        // the general spline, and softly caps province label height for uniform atlas legibility.
+        public static List<ParchmentNameCurve> FitProvince(IReadOnlyList<AW3TileCoord> tiles, int width, CancellationToken token)
+        {
+            if (width <= 0) throw new ArgumentOutOfRangeException(nameof(width));
+            var remaining = new HashSet<AW3TileCoord>(tiles);
+            var stack = new Stack<AW3TileCoord>();
+            var components = new List<Land>();
+            foreach (var tile in tiles)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!remaining.Remove(tile)) continue;
+                var land = new Land { Origin = new AW3Vec2(tile.X, tile.Y) };
+                stack.Push(tile);
+                while (stack.Count != 0)
+                {
+                    var p = stack.Pop();
+                    var local = new AW3TileCoord(p.X - tile.X, p.Y - tile.Y);
+                    var canonical = new AW3TileCoord(Wrap(p.X, width), p.Y);
+                    land.Mask.Add(local);
+                    land.First = Math.Min(land.First, canonical.X + width * p.Y);
+                    Visit(p.X - 1, p.Y); Visit(p.X + 1, p.Y); Visit(p.X, p.Y - 1); Visit(p.X, p.Y + 1);
+                }
+                components.Add(land);
+            }
+            void Visit(int x, int y)
+            {
+                if (remaining.Remove(new AW3TileCoord(Wrap(x, width), y))) stack.Push(new AW3TileCoord(x, y));
+            }
+            components.Sort((a, b) => a.Mask.Count != b.Mask.Count ? b.Mask.Count.CompareTo(a.Mask.Count) : a.First.CompareTo(b.First));
+            var names = new List<ParchmentNameCurve>();
+            if (components.Count > 0) names.Add(FitCompactComponent(components[0], token));
+            return names;
+        }
+
+        static ParchmentNameCurve FitCompactComponent(Land land, CancellationToken token)
+        {
+            const float MaxProvinceHeight = 1.08f;
+            var spline = FitComponent(land, token);
+            float splineHeight = Math.Min(spline.Height, MaxProvinceHeight);
+            if (splineHeight < spline.Height)
+                spline = new ParchmentNameCurve(spline.points, splineHeight, land);
+            var core = FitInscribedCore(land, MaxProvinceHeight);
+            if (core == null) return spline;
+            float splineEm = Math.Min(spline.Height, spline.Length * .45f);
+            float coreEm = Math.Min(core.Height, core.Length * .45f);
+            return (spline.Height < .65f || coreEm >= splineEm * .92f) ? core : spline;
+        }
+
+        static ParchmentNameCurve FitInscribedCore(Land land, float maxHeight)
+        {
+            int minX = int.MaxValue, maxX = int.MinValue, minY = int.MaxValue, maxY = int.MinValue;
+            double sumX = 0, sumY = 0;
+            foreach (var p in land.Mask)
+            {
+                if (p.X < minX) minX = p.X;
+                if (p.X > maxX) maxX = p.X;
+                if (p.Y < minY) minY = p.Y;
+                if (p.Y > maxY) maxY = p.Y;
+                sumX += p.X + .5;
+                sumY += p.Y + .5;
+            }
+            int w = maxX - minX + 1, h = maxY - minY + 1;
+            if (w <= 0 || h <= 0 || w * h > 4096) return null;
+            float cx = (float)(sumX / land.Mask.Count), cy = (float)(sumY / land.Mask.Count);
+            var grid = new bool[w * h];
+            foreach (var p in land.Mask) grid[(p.Y - minY) * w + (p.X - minX)] = true;
+
+            var heights = new int[w];
+            float bestScore = -1f;
+            int bx0 = 0, by0 = 0, brw = 1, brh = 1;
+            bool bHoriz = true;
+
+            for (int y = 0; y < h; y++)
+            {
+                for (int x = 0; x < w; x++) heights[x] = grid[y * w + x] ? heights[x] + 1 : 0;
+                for (int x0 = 0; x0 < w; x0++)
+                {
+                    int minH = heights[x0];
+                    if (minH == 0) continue;
+                    for (int x1 = x0; x1 < w && heights[x1] > 0; x1++)
+                    {
+                        if (heights[x1] < minH) minH = heights[x1];
+                        int rw = x1 - x0 + 1;
+                        int ry0 = y - minH + 1;
+                        float rcx = minX + x0 + rw * .5f, rcy = minY + ry0 + minH * .5f;
+                        float dist = (float)Math.Sqrt((rcx - cx) * (rcx - cx) + (rcy - cy) * (rcy - cy));
+                        float centerFactor = 1f / (1f + .16f * dist);
+
+                        // Horizontal candidate (strongly preferred whenever width >= 2 tiles).
+                        float hEm = Math.Min(Math.Min(minH * .82f, maxHeight), Math.Max(.4f, rw - .24f) * .45f);
+                        float hScore = hEm * (rw >= 2 ? 1.32f : 1.0f) * centerFactor + (rw * minH) * .004f;
+                        if (hScore > bestScore)
+                        {
+                            bestScore = hScore;
+                            bx0 = minX + x0; by0 = minY + ry0; brw = rw; brh = minH; bHoriz = true;
+                        }
+                        // Vertical candidate only for narrow north-south river-bank strips.
+                        if (minH > rw && rw == 1 && minH >= 2)
+                        {
+                            float vEm = Math.Min(Math.Min(rw * .82f, maxHeight), Math.Max(.4f, minH - .24f) * .45f);
+                            float vScore = vEm * 0.96f * centerFactor + (rw * minH) * .004f;
+                            if (vScore > bestScore)
+                            {
+                                bestScore = vScore;
+                                bx0 = minX + x0; by0 = minY + ry0; brw = rw; brh = minH; bHoriz = false;
+                            }
+                        }
+                    }
+                }
+            }
+            if (bestScore <= 0f) return null;
+            if (bHoriz)
+            {
+                float pad = Math.Min(.16f, brw * .1f);
+                float midY = by0 + brh * .5f;
+                var a = new AW3Vec2(bx0 + pad, midY);
+                var b = new AW3Vec2(bx0 + brw * .5f, midY);
+                var c = new AW3Vec2(bx0 + brw - pad, midY);
+                return new ParchmentNameCurve(SampleSpline(a, b, c), Math.Min(brh * .84f, maxHeight), land);
+            }
+            else
+            {
+                float pad = Math.Min(.16f, brh * .1f);
+                float midX = bx0 + brw * .5f;
+                var a = new AW3Vec2(midX, by0 + pad);
+                var b = new AW3Vec2(midX, by0 + brh * .5f);
+                var c = new AW3Vec2(midX, by0 + brh - pad);
+                return new ParchmentNameCurve(SampleSpline(a, b, c), Math.Min(brw * .84f, maxHeight), land);
+            }
+        }
+
         static ParchmentNameCurve FitComponent(Land land, CancellationToken token)
         {
             double x = 0, y = 0;

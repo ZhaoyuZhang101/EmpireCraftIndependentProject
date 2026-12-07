@@ -19,6 +19,14 @@ namespace Orbis.Flat
         ParchmentPoliticalMap parchmentIndex;
         ParchmentPoliticalMap parchmentLabelSource;
         ParchmentPoliticalMap.LabelLayout lastFittedParchment;
+        ParchmentThemeMap parchmentThemeLabelSource;
+        int parchmentThemeLabelValueVersion = -1;
+        ParchmentThemeMap.LabelLayout lastFittedThemeLabels;
+        CancellationTokenSource parchmentThemeLabelRequest;
+        AW3MapLabelPlan parchmentThemeLabels;
+        ParchmentProvinceLabels.Layout parchmentProvinceLabelSource, lastFittedProvinceLabels;
+        CancellationTokenSource parchmentProvinceLabelRequest;
+        AW3MapLabelPlan parchmentProvinceLabels;
         AW3MapLabelPlan parchmentLabels;
         FlatNaturalGeographyInk parchmentInk;
         CancellationTokenSource parchmentLabelRequest;
@@ -144,7 +152,9 @@ namespace Orbis.Flat
 
         AW3MapLabelPlan GetParchmentLabels(EmpireWorld world)
         {
-            if (parchmentTheme != ParchmentTheme.Political) return null;
+            if (parchmentTheme == ParchmentTheme.Terrain) return null;
+            if (parchmentTheme == ParchmentTheme.NaturalProvinces) return GetParchmentProvinceLabels(world);
+            if (parchmentTheme != ParchmentTheme.Political) return GetParchmentThemeLabels(world);
             var source = parchmentIndex?.World == world ? parchmentIndex : null;
             if (source == parchmentLabelSource) return parchmentLabels;
             parchmentLabelRequest?.Cancel();
@@ -161,6 +171,87 @@ namespace Orbis.Flat
                 _ = FitParchmentLabels(source, layout, parchmentLabelRequest);
             }
             return parchmentLabels;
+        }
+
+        AW3MapLabelPlan GetParchmentThemeLabels(EmpireWorld world)
+        {
+            var source = thematicMap?.World == world && thematicMap.Theme == parchmentTheme ? thematicMap : null;
+            int version = source?.ValueVersion ?? -1;
+            if (source == parchmentThemeLabelSource && version == parchmentThemeLabelValueVersion)
+                return parchmentThemeLabels;
+            parchmentThemeLabelRequest?.Cancel();
+            parchmentThemeLabelRequest = null;
+            if (parchmentThemeLabelSource?.World != world || parchmentThemeLabelSource?.Theme != parchmentTheme)
+                lastFittedThemeLabels = null;
+            parchmentThemeLabelSource = source;
+            parchmentThemeLabelValueVersion = version;
+            if (source == null) return parchmentThemeLabels = null;
+            var layout = source.CaptureLabels(lastFittedThemeLabels);
+            parchmentThemeLabels = layout.ReusedLabels;
+            if (layout.FullyReused) lastFittedThemeLabels = layout;
+            else
+            {
+                parchmentThemeLabelRequest = new CancellationTokenSource();
+                _ = FitParchmentThemeLabels(source, version, layout, parchmentThemeLabelRequest);
+            }
+            return parchmentThemeLabels;
+        }
+
+        async Task FitParchmentThemeLabels(ParchmentThemeMap source, int version, ParchmentThemeMap.LabelLayout layout, CancellationTokenSource request)
+        {
+            var token = request.Token;
+            try
+            {
+                var plan = await Task.Run(() => layout.Fit(token), token);
+                if (token.IsCancellationRequested || source != thematicMap || source.ValueVersion != version || CoreHere() != source.World) return;
+                lastFittedThemeLabels = layout;
+                parchmentThemeLabels = plan;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception error) { if (!token.IsCancellationRequested) Debug.LogException(error, this); }
+            finally
+            {
+                if (parchmentThemeLabelRequest == request) parchmentThemeLabelRequest = null;
+                request.Dispose();
+            }
+        }
+
+        AW3MapLabelPlan GetParchmentProvinceLabels(EmpireWorld world)
+        {
+            if (world?.Map?.NaturalProvinces == null) return null;
+            if (parchmentProvinceLabelSource != null && parchmentProvinceLabelSource.Matches(world))
+                return parchmentProvinceLabels;
+            parchmentProvinceLabelRequest?.Cancel();
+            parchmentProvinceLabelRequest = null;
+            var layout = ParchmentProvinceLabels.Capture(world, lastFittedProvinceLabels);
+            parchmentProvinceLabelSource = layout;
+            parchmentProvinceLabels = layout.ReusedLabels;
+            if (layout.FullyReused) lastFittedProvinceLabels = layout;
+            else
+            {
+                parchmentProvinceLabelRequest = new CancellationTokenSource();
+                _ = FitParchmentProvinceLabels(world, layout, parchmentProvinceLabelRequest);
+            }
+            return parchmentProvinceLabels;
+        }
+
+        async Task FitParchmentProvinceLabels(EmpireWorld world, ParchmentProvinceLabels.Layout layout, CancellationTokenSource request)
+        {
+            var token = request.Token;
+            try
+            {
+                var plan = await Task.Run(() => layout.Fit(token), token);
+                if (token.IsCancellationRequested || parchmentProvinceLabelSource != layout || CoreHere() != world) return;
+                lastFittedProvinceLabels = layout;
+                parchmentProvinceLabels = plan;
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception error) { if (!token.IsCancellationRequested) Debug.LogException(error, this); }
+            finally
+            {
+                if (parchmentProvinceLabelRequest == request) parchmentProvinceLabelRequest = null;
+                request.Dispose();
+            }
         }
 
         async Task FitParchmentLabels(ParchmentPoliticalMap source, ParchmentPoliticalMap.LabelLayout layout, CancellationTokenSource request)
@@ -189,6 +280,17 @@ namespace Orbis.Flat
             parchmentLabelSource = null;
             lastFittedParchment = null;
             parchmentLabels = null;
+            parchmentThemeLabelRequest?.Cancel();
+            parchmentThemeLabelRequest = null;
+            parchmentThemeLabelSource = null;
+            parchmentThemeLabelValueVersion = -1;
+            lastFittedThemeLabels = null;
+            parchmentThemeLabels = null;
+            parchmentProvinceLabelRequest?.Cancel();
+            parchmentProvinceLabelRequest = null;
+            parchmentProvinceLabelSource = null;
+            lastFittedProvinceLabels = null;
+            parchmentProvinceLabels = null;
             parchmentInk?.Dispose();
             parchmentInk = null;
         }
@@ -414,7 +516,12 @@ namespace Orbis.Flat
                     if (province == 0) aw3HoverTip.Hide();
                     else
                     {
-                        if (hoverProvince != province) { hoverProvince = province; provinceTip = "自然省块 #" + province; }
+                        if (hoverProvince != province)
+                        {
+                            hoverProvince = province;
+                            string name = ParchmentProvinceLabels.ProvinceName(w, province);
+                            provinceTip = string.IsNullOrEmpty(name) ? "自然省块 #" + province : name + " · 自然省块 #" + province;
+                        }
                         aw3HoverTip.Show(provinceTip);
                         aw3HoverTip.PositionAt(editPointer);
                     }

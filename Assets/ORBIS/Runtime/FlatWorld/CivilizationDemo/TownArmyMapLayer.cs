@@ -449,8 +449,6 @@ namespace Orbis.Flat
                 return;
             }
 
-            if (!root.gameObject.activeSelf) root.gameObject.SetActive(true);
-
             // 1. Collect all live land corps
             activeCorps.Clear();
             tileSlotCounts.Clear();
@@ -470,6 +468,15 @@ namespace Orbis.Flat
             // 2. Detect active Siege Battles, Land Field Battles, Naval Battles & Land-vs-Sea Littoral Battles
             DetectBattles(empire);
             DetectNavalAndLittoralBattles(empire);
+
+            // Never render army tokens, 3D soldiers, fleets or battle badges on the 3D Globe view.
+            if (!nav.IsFlat)
+            {
+                HideAll();
+                return;
+            }
+
+            if (!root.gameObject.activeSelf) root.gameObject.SetActive(true);
 
             // 3. Draw 3D Representative Soldier + Directional Movement Arrow + CK3 Unit Token for every visible corps
             foreach (var v in visuals.Values) v.SeenThisFrame = false;
@@ -1576,6 +1583,11 @@ namespace Orbis.Flat
         public void HideAll()
         {
             if (root && root.gameObject.activeSelf) root.gameObject.SetActive(false);
+            foreach (var v in visuals.Values) { v.SeenThisFrame = false; v.OnScreen = false; }
+            foreach (var fv in fleetVisuals.Values) fv.SeenThisFrame = false;
+            VisibleArmyCount = 0;
+            VisibleFleetCount = 0;
+            HoveredCorpsId = -1;
         }
 
         public void Dispose()

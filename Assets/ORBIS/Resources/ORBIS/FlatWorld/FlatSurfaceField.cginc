@@ -154,6 +154,19 @@ float3 FlatEcotoneAlbedo(sampler2D terrain,float2 cell,float shore,float smoothi
     // put the intermediate sample back in the water between two dry banks.
     [branch] if(inland>0&&inland<1)
         albedo=lerp(tex2Dlod(terrain,float4(localUV,0,0)).rgb,albedo,inland);
+    // At high latitudes, equirectangular biome texels are narrower east-west than north-south.
+    // Filter dry-masked east/west samples along the parallel so biome transitions stay isotropic.
+    float lat=(cell.y*_MapSize.w-.5)*3.141592654;
+    float polarWeight=smoothstep(.6108652,1.0471976,abs(lat))*smoothing;
+    [branch] if(polarWeight>.001&&shore<.35)
+    {
+        float stepU=.55*_MapSize.z/max(.15,cos(lat));
+        float2 westUV=float2(sourceUV.x-stepU,sourceUV.y),eastUV=float2(sourceUV.x+stepU,sourceUV.y);
+        float wW=smoothstep(.05,-.35,FlatVisualSample(float4(westUV,0,0)).g);
+        float wE=smoothstep(.05,-.35,FlatVisualSample(float4(eastUV,0,0)).g);
+        float3 filtered=(albedo*2+tex2Dlod(terrain,float4(westUV,0,0)).rgb*wW+tex2Dlod(terrain,float4(eastUV,0,0)).rgb*wE)/(2+wW+wE);
+        albedo=lerp(albedo,filtered,polarWeight);
+    }
     return albedo;
 }
 float3 FlatEcotoneColor(float3 baseColor,float2 cell,float canopy,float wetness)
@@ -222,6 +235,22 @@ float2 FlatFieldGradient(float2 cell,float useDepth)
     float4 west,east,south,north;FlatGroundSamples(cell*_MapSize.zw,1,west,east,south,north);
     if(useDepth>.5)return float2(log2(1+max(0,west.b))-log2(1+max(0,east.b)),log2(1+max(0,south.b))-log2(1+max(0,north.b)))*680;
     return float2(east.r-west.r,north.r-south.r)*.5;
+}
+// Reuses a single geodesic stencil to compute both the terrain gradient and high-latitude
+// isotropic surface rectification for procedural/edited regions (zero extra texture taps).
+float2 FlatFieldGradientAndRectify(float2 uv,float rectifyWeight,inout float4 field)
+{
+    float4 west,east,south,north;
+    FlatGroundSamples(uv,1,west,east,south,north);
+    float2 gradient=float2(east.r-west.r,north.r-south.r)*.5;
+    float absLat=abs(uv.y-.5)*3.141592654;
+    float polarWeight=smoothstep(.5235988,1.0471976,absLat)*saturate(rectifyWeight); // 30 deg -> 60 deg
+    if(_FieldReady>.5&&polarWeight>.001)
+    {
+        float4 geodesic=(field*3+west+east+south+north)*(1.0/7.0);
+        field=FlatPolarField(lerp(field,geodesic,polarWeight),uv.y);
+    }
+    return gradient;
 }
 // Orthorectifies high-latitude procedural/imported land elevation & contours using
 // isotropic geodesic tangent-frame samples while keeping G shoreline identical to CPU picking.

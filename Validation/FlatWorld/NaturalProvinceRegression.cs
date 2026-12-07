@@ -106,16 +106,65 @@ internal static class NaturalProvinceRegression
         for (int y = 10; y < 52; y++) { int t = w.Index(66, y); w.Water[t] = WaterKind.River; w.Runoff[t] = 1000; }
         var river = NaturalProvinceMap.Build(w, CancellationToken.None);
         CheckMap(w, river);
-        Check(Crossings(river, 65, 67) <= plainCrossings / 2, "major river failed to separate its banks");
+        Check(Crossings(river, 65, 67) == 0, "major river must strictly separate its two banks (zero cross-river provinces)");
+        // Also verify a partial river starting mid-continent cannot be wrapped around at its headwaters.
+        for (int y = 10; y < 22; y++) { int t = w.Index(66, y); w.Water[t] = WaterKind.Land; w.Runoff[t] = 0; }
+        var headwaters = NaturalProvinceMap.Build(w, CancellationToken.None);
+        CheckMap(w, headwaters);
+        int headCrossings = Enumerable.Range(22, 30).Count(y => headwaters.ProvinceAt(w.Index(65, y)) == headwaters.ProvinceAt(w.Index(67, y)));
+        Check(headCrossings == 0, "province wrapped around river headwaters onto the opposite bank");
+        // Verify a river running along/through a steep mountain canyon (Crest >= 5 adjacent to river) never bridges banks.
+        for (int y = 22; y < 52; y++) { w.Elevation[w.Index(67, y)] = 1600; }
+        var canyon = NaturalProvinceMap.Build(w, CancellationToken.None);
+        CheckMap(w, canyon);
+        int canyonCrossings = Enumerable.Range(22, 30).Count(y => canyon.ProvinceAt(w.Index(65, y)) == canyon.ProvinceAt(w.Index(67, y)));
+        Check(canyonCrossings == 0, "river canyon with ridge bank must strictly separate its two banks");
+        for (int y = 22; y < 52; y++) { w.Elevation[w.Index(67, y)] = 100; }
+        // Verify full realistic generated world (ORBIS-2D-2026 512x256) has ZERO cross-river provinces!
+        var live = FlatGenerator.Generate(512, 256, "ORBIS-2D-2026", TerrainPreset.Continents, CancellationToken.None);
+        var liveProv = live.NaturalProvinces;
+        int liveCross = 0;
+        for (int t = 0; t < live.Count; t++)
+        {
+            if (live.Water[t] != WaterKind.River) continue;
+            int wT = live.Neighbor(t, 0), eT = live.Neighbor(t, 1);
+            if (wT >= 0 && eT >= 0 && live.Water[wT] == WaterKind.Land && live.Water[eT] == WaterKind.Land &&
+                liveProv.ProvinceAt(wT) == liveProv.ProvinceAt(eT)) liveCross++;
+            int sT = live.Neighbor(t, 2), nT = live.Neighbor(t, 3);
+            if (sT >= 0 && nT >= 0 && live.Water[sT] == WaterKind.Land && live.Water[nT] == WaterKind.Land &&
+                liveProv.ProvinceAt(sT) == liveProv.ProvinceAt(nT)) liveCross++;
+        }
+        Check(liveCross == 0, $"ORBIS-2D-2026 generated world has {liveCross} cross-river bank pairs");
         for (int y = 10; y < 52; y++) { int t = w.Index(66, y); w.Water[t] = WaterKind.Land; w.Elevation[t] = 2600; }
         var ridge = NaturalProvinceMap.Build(w, CancellationToken.None);
         CheckMap(w, ridge);
-        Check(Crossings(ridge, 65, 67) <= plainCrossings / 2, "continuous mountain crest failed to separate its flanks");
+        Check(Crossings(ridge, 65, 67) == 0, "continuous mountain crest must strictly separate its flanks");
         for (int y = 10; y < 52; y++)
             for (int x = 66; x < 87; x++) w.Elevation[w.Index(x, y)] = 2000;
         var escarpment = NaturalProvinceMap.Build(w, CancellationToken.None);
-        Check(Crossings(escarpment, 65, 66) < Crossings(plain, 65, 66) / 2, "elevation step has no boundary effect");
-        Console.WriteLine($"Paired crossings in the synthetic transect, same ID on both banks: plain {plainCrossings}, river {Crossings(river, 65, 67)}, ridge {Crossings(ridge, 65, 67)} of 38.");
+        Check(Crossings(escarpment, 65, 66) == 0, "steep elevation escarpment must strictly separate upland and lowland");
+        // Verify a broad multi-tile mountain range with flanking shoulders (where 1-tile Crest used to be 0)
+        // AND a hydrological watershed divide align province boundaries naturally along the ridgeline.
+        var broad = Sea();
+        Land(broad, 45, 10, 42, 42);
+        for (int y = 10; y < 52; y++)
+        {
+            broad.Elevation[broad.Index(65, y)] = 950;
+            broad.Elevation[broad.Index(66, y)] = 1100;
+            broad.Elevation[broad.Index(67, y)] = 950;
+            for (int x = 45; x < 87; x++)
+            {
+                int t = broad.Index(x, y);
+                if (x <= 65) broad.Downstream[t] = x > 45 ? broad.Index(x - 1, y) : broad.Index(44, y);
+                else if (x >= 67) broad.Downstream[t] = x < 86 ? broad.Index(x + 1, y) : broad.Index(87, y);
+                else broad.Downstream[t] = broad.Index(67, y);
+            }
+        }
+        var broadMap = NaturalProvinceMap.Build(broad, CancellationToken.None);
+        CheckMap(broad, broadMap);
+        int broadCrossings = Enumerable.Range(12, 38).Count(y => broadMap.ProvinceAt(broad.Index(64, y)) == broadMap.ProvinceAt(broad.Index(68, y)));
+        Check(broadCrossings == 0, $"broad mountain range + watershed divide must separate opposing valleys (crossings={broadCrossings})");
+        Console.WriteLine($"Paired crossings in the synthetic transect, same ID on both banks: plain {plainCrossings}, river {Crossings(river, 65, 67)}, headwaters {headCrossings}, ridge {Crossings(ridge, 65, 67)}, broad-divide {broadCrossings} of 38.");
     }
 
     static void LatitudeAndScale()
@@ -182,7 +231,7 @@ internal static class NaturalProvinceRegression
         var river = NaturalProvinceMap.Build(w, CancellationToken.None);
         int CountSameBank(NaturalProvinceMap map) => Enumerable.Range(8, 48)
             .Count(y => map.ProvinceAt(w.Index(65, y)) == map.ProvinceAt(w.Index(66, y)));
-        Check(CountSameBank(river) < CountSameBank(plain) / 2, "surveyed river crossing tile faces failed to separate its banks");
+        Check(CountSameBank(river) == 0, "surveyed river crossing tile faces must strictly separate its banks");
         Console.WriteLine($"WGS84 survey-only transect, same ID across the measured river: plain {CountSameBank(plain)}, river {CountSameBank(river)} of 48.");
 
         // The saved labels restore before Earth resources are attached. A one-cell

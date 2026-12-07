@@ -3,7 +3,6 @@
 #include "FlatSurfaceField.cginc"
 #include "FlatParchmentSurface.cginc"
 #include "FlatParchmentStatus.cginc"
-#include "FlatParchmentThemes.cginc"
 
 // Administrative-map territory ("行政图" style):
 // the owner texture holds one pixel per tile, so drawing it as-is gives square blocks. Here every
@@ -53,11 +52,20 @@ float FlatTerritoryNoise(float2 p,float period)
 
 float2 FlatTerritoryWarp(float2 cell)
 {
-    float wide=max(1,round(_MapSize.x*.45)),fine=max(1,round(_MapSize.x*1.7));
-    float2 p=cell*wide/_MapSize.x,q=cell*fine/_MapSize.x;
-    return float2(FlatTerritoryNoise(p,wide)-.5,FlatTerritoryNoise(p+float2(0,37.2),wide)-.5)*.75+
-           float2(FlatTerritoryNoise(q+float2(11.7,0),fine)-.5,FlatTerritoryNoise(q+float2(0,5.3),fine)-.5)*.30;
+    // Analytic 3D spherical harmonics scaled by 1/cos(lat) horizontally: isotropic at all
+    // latitudes, zero date-line seam, and lightweight for D3D11 FXC shader compilation.
+    float3 p=FlatDetailPosition(cell);
+    float2 w1=float2(
+        sin(p.x*.91+p.z*.63+sin(p.y*.57))+.5*sin(p.x*1.93-p.y*1.31+p.z*1.47),
+        sin(p.z*.89-p.x*.67+sin(p.y*.61))+.5*sin(p.y*1.87+p.x*1.41-p.z*1.29));
+    float2 w2=float2(
+        sin(p.x*3.41-p.z*2.73+p.y*2.19),
+        sin(p.z*3.17+p.x*2.59-p.y*2.83));
+    float cosLat=max(.22,cos((cell.y*_MapSize.w-.5)*3.141592654));
+    float2 warp=w1*.24+w2*.12;
+    return float2(warp.x/cosLat,warp.y);
 }
+#include "FlatParchmentThemes.cginc"
 
 float4 FlatTerritoryBSpline(float t)
 {
@@ -116,9 +124,11 @@ float FlatParchmentEdgePixels(float margin,float winner)
 FlatTerritory FlatTerritoryAt(sampler2D owners,Texture2D cities,float2 cell)
 {
     FlatTerritory t=(FlatTerritory)0;
+    float cosLat=max(.08,cos((cell.y*_MapSize.w-.5)*3.141592654));
     float2 cdx=ddx(cell),cdy=ddy(cell);
     cdx.x-=round(cdx.x/_MapSize.x)*_MapSize.x;cdy.x-=round(cdy.x/_MapSize.x)*_MapSize.x;
-    t.pixelsPerTile=1/max(1e-5,max(length(cdx),length(cdy)));
+    float2 metric=float2(cosLat,1);
+    t.pixelsPerTile=1/max(1e-5,max(length(cdx*metric),length(cdy*metric)));
 
     float2 p=cell+FlatTerritoryWarp(cell)-.5,base=floor(p),fr=p-base;
     float4 wx=FlatTerritoryBSpline(fr.x),wy=FlatTerritoryBSpline(fr.y);
@@ -201,7 +211,8 @@ float3 FlatTerritoryTint(float3 ground,FlatTerritory t,float water,float3 light,
 
     float apart=saturate(t.edge-2.2);
     float solid=step(1.5,_TerritoryCityLines);
-    float dash=lerp(step(frac((cell.x+cell.y)*t.pixelsPerTile/9),.55),1,solid);
+    float dashCos=max(.08,cos((cell.y*_MapSize.w-.5)*3.141592654));
+    float dash=lerp(step(frac((cell.x*dashCos+cell.y)*t.pixelsPerTile/9),.55),1,solid);
     float district=saturate(lerp(.95,1.15,solid)+.5-abs(t.city))*dash*apart*owned*step(.5,_TerritoryCityLines);
     ground=lerp(ground,t.owner.rgb*L*.38,district*lerp(.55,.72,solid));
 
@@ -243,7 +254,7 @@ float3 FlatPoliticalSurface(float3 ground, sampler2D owners, Texture2D cities, f
     paperCoverage = paper * mapWeight;
     [branch] if (_ParchmentTheme.x > .5)
     {
-        result = FlatParchmentThemeWash(result, cell, water, light, terrainRelief, paper, sheetLight, hill, _ParchmentSelection.xy);
+        result = FlatParchmentThemeWash(result, cell, water, riverInk, light, terrainRelief, paper, sheetLight, hill, _ParchmentSelection.xy);
         return lerp(ground, result, mapWeight);
     }
 

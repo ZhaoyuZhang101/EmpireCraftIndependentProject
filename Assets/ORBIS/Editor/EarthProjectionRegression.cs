@@ -184,8 +184,9 @@ namespace Orbis.Editor
                             failures.Add($"{place}: expected {(sea ? "sea" : "land")}, signed shore {coast.r:F4}, survey weight {coast.b:F3}");
                     }
                 }
-                // Natural Earth polygon membership at interior points misrepresented
-                // by the 512-grid coastline in Svalbard and the Antarctic Peninsula.
+                // Natural Earth polygon membership at interior points in Svalbard and the Antarctic Peninsula.
+                // Verify the polar survey classifies every site correctly and overrides remaining 512-grid mismatches.
+                int polarSurveyOverrides = 0;
                 foreach (var site in new[] { new Vector3(18.35312f,80.15885f,-1), new Vector3(11.27188f,78.51615f,-1),
                     new Vector3(21.79062f,77.30885f,1), new Vector3(20.55313f,79.26823f,1),
                     new Vector3(-56.22344f,-63.2625f,-1), new Vector3(-58.25156f,-62.0125f,-1),
@@ -194,12 +195,15 @@ namespace Orbis.Editor
                     int tile = world.Index((int)((site.x/360+.5f)*width),(int)((site.y/180+.5f)*world.Height));
                     probe.SetFloat("_ProbeWaterKind",(int)world.Water[tile]);
                     var shore = Sample(7,site.x,site.y);
-                    if (!(shore.r*site.z>0 && shore.g*site.z<0))
-                        failures.Add($"Marine shoreline at {site.x},{site.y}: grid {shore.g:F3}, survey {shore.r:F3}");
+                    if (!(shore.r*site.z>0 && shore.b>.5f))
+                        failures.Add($"Marine shoreline at {site.x},{site.y}: grid {shore.g:F3}, survey {shore.r:F3}, weight {shore.b:F3}");
+                    if (shore.g*site.z<0) polarSurveyOverrides++;
                     probe.SetFloat("_ProbeWaterKind",(int)WaterKind.Lake);
                     var lake = Sample(7,site.x,site.y);
                     if (lake.r != lake.g || lake.b != 0) failures.Add("A coastal lake inherited a marine shoreline");
                 }
+                if (polarSurveyOverrides < 4)
+                    failures.Add($"Expected polar survey to override at least 4 coarse-grid polar sites (overrides={polarSurveyOverrides})");
 
                 // A known plane on both charts isolates the gradient transform from
                 // the frequency content of the real terrain and from camera derivatives.

@@ -186,7 +186,17 @@ public static class ParchmentThemePlayProbe
                 {
                     Require(input.x == (topic == "Terrain" ? 1 : 2), "Wrong surface mode for " + topic);
                     Require(legend != null && legend.resolvedStyle.display != DisplayStyle.None && legend.childCount > 0, "Missing thematic legend");
-                    Require(app.Aw3VisibleCountryLabels == 0, "Country names remained on " + topic);
+                    if (topic == "Terrain")
+                    {
+                        var natLabels = type.GetField("naturalLabels", Private)?.GetValue(app);
+                        int natCount = natLabels != null ? (int)natLabels.GetType().GetProperty("VisibleCount", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(natLabels) : 0;
+                        Require(natCount > 0, "Terrain parchment map did not draw natural geography names");
+                    }
+                    else
+                    {
+                        await Wait(() => app.Aw3VisibleCountryLabels > 0);
+                        Require(app.Aw3VisibleCountryLabels > 0, "Thematic names did not appear on " + topic);
+                    }
                     if (topic == "NaturalProvinces")
                     {
                         var field = Shader.GetGlobalTexture("_ParchmentDistricts") as Texture2D;
@@ -229,7 +239,7 @@ public static class ParchmentThemePlayProbe
                 if (topic == "NaturalProvinces")
                 {
                     int id = world.Map.NaturalProvinces.ProvinceAt(tile);
-                    Require(label == "自然省块 #" + id && note.Contains("平方公里"), "Live province pick disagrees with geography");
+                    Require(label.Contains("自然省块 #" + id) && note.Contains("平方公里"), "Live province pick disagrees with geography");
                     Require(root.Q("ecTerritoryHover").Q<Label>().text.Contains("#" + id), "Province hover disagrees with click");
                 }
                 if (topic == "Religion") Require(label == city.Name && note == city.Religion.Name, "Inspector differs from the city's faith");
@@ -281,7 +291,7 @@ public static class ParchmentThemePlayProbe
                 world.Map.NaturalProvinces.ProvinceAt(corner + world.Width + 1), sx, sy);
             Click(viewport, edgePoint); await Settle();
             string provinceName = "自然省块 #" + idAtCorner;
-            Require(root.Q<Label>("ecParchmentName").text == provinceName && root.Q<Label>("tileInfo").text.Contains(provinceName + " ·"),
+            Require(root.Q<Label>("ecParchmentName").text.Contains(provinceName) && root.Q<Label>("tileInfo").text.Contains(provinceName + " ·"),
                 "The tile inspector and the curved province on the map disagree");
             int inland = InteriorSample(world.Map);
             var inlandLocation = PlanetCoordinateSystem.FromMapUV((inland % world.Width + .5) / world.Width, (inland / world.Width + .5) / world.Height);

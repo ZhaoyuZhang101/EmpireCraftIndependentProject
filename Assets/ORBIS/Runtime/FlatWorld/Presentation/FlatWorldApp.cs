@@ -997,8 +997,10 @@ namespace Orbis.Flat
         void UpdateNaturalGeographyLabels()
         {
             if (naturalLabels == null) return;
-            bool active = !Busy && map && navigation && viewCamera &&
-                          map.Layer == MapLayer.NaturalGeography && map.VisibleLayer == MapLayer.NaturalGeography;
+            bool onNaturalAtlas = map.Layer == MapLayer.NaturalGeography && map.VisibleLayer == MapLayer.NaturalGeography;
+            bool onParchmentTerrain = map.ShowsCk3Atlas && map.Layer == MapLayer.Ck3Atlas &&
+                                      parchmentTheme == EmpireCraft.Core.ParchmentTheme.Terrain && aw3MapLabelsEnabled && !screenshotMode;
+            bool active = !Busy && map && navigation && viewCamera && (onNaturalAtlas || onParchmentTerrain);
             if (active && GetNaturalAtlas() is INaturalAtlas atlas)
                 naturalLabels.Update(atlas, World, navigation, viewCamera);
             else
@@ -1405,7 +1407,10 @@ namespace Orbis.Flat
         string NaturalProvinceLine(int tile, WaterKind surface, Vector2? cell = null)
         {
             int id = PickNaturalProvince(tile, cell, surface);
-            return id > 0 ? $"自然省块 #{id} · {World.NaturalProvinces.AreaKm2(id):N0} 平方公里\n" : string.Empty;
+            if (id <= 0) return string.Empty;
+            string name = EmpireCraft.Core.ParchmentProvinceLabels.ProvinceName(CoreHere(), id);
+            string head = string.IsNullOrEmpty(name) ? $"自然省块 #{id}" : $"{name} · 自然省块 #{id}";
+            return $"{head} · {World.NaturalProvinces.AreaKm2(id):N0} 平方公里\n";
         }
 
         string DescribeNaturalAddress(double longitude, double latitude, WaterKind surface)

@@ -53,11 +53,13 @@ namespace Orbis.Flat
                 territoryViewValid = false;
             }
             var names = plan.CountryLabels;
+            bool dense = names.Count > 120;
             bool warmed = false;
             if (!navigating)
             {
                 // Prepare names outside the viewport too, in bounded batches while the camera is resting.
-                int end = Math.Min(warmCursor + 8, names.Count);
+                int warmLimit = Math.Min(names.Count, 96);
+                int end = Math.Min(warmCursor + 8, warmLimit);
                 while (warmCursor < end) warmed |= Prepare(names[warmCursor++]);
             }
             var stamp = (cam.projectionMatrix * cam.worldToCameraMatrix, cam.pixelRect, nav.CenterTile, nav.MinimapOrigin,
@@ -65,7 +67,8 @@ namespace Orbis.Flat
             if (!warmed && territoryViewValid && territoryView.Equals(stamp)) return placements.Count;
             Begin(nav, cam);
             var view = cam.pixelRect;
-            for (int i = 0; i < names.Count && placements.Count < 36; i++)
+            int maxPlacements = dense ? 48 : 36;
+            for (int i = 0; i < names.Count && placements.Count < maxPlacements; i++)
             {
                 var name = names[i];
                 var anchor = PlanetCoordinateSystem.FromMapUV((double)name.TileX / world.Width, (double)name.TileY / world.Height);
@@ -79,6 +82,7 @@ namespace Orbis.Flat
                 if (caption?.Glyphs == null) continue;
                 if (!AppendTerritory(caption, view)) continue;
                 var box = placements[placements.Count - 1].ScreenBounds;
+                if (dense && box.height < 9f && box.width < 16f) { DiscardLast(); continue; }
                 var padded = Rect.MinMaxRect(box.xMin - 3, box.yMin - 2, box.xMax + 3, box.yMax + 2);
                 for (int k = 0; k < placements.Count - 1; k++)
                     if (placements[k].ScreenBounds.Overlaps(padded)) { DiscardLast(); break; }

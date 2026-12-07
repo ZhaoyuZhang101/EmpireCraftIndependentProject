@@ -694,12 +694,16 @@ namespace Orbis.Flat
         static void UpdateLocalShoreDistance(WorldData world, FlatTerrainFacts facts, int editMinX, int editSpanX, int editMinY, int editMaxY)
         {
             int w = world.Width, h = world.Height;
-            int seedRadius = ShoreHalo + ShoreSeedExtra + 2; // 10 + 9 + 2 = 21 tiles
-            int sx0 = editMinX - seedRadius;
-            int sSpan = Math.Min(w, editSpanX + seedRadius * 2);
-            int sy0 = Math.Max(0, editMinY - seedRadius);
-            int sy1 = Math.Min(h - 1, editMaxY + seedRadius);
+            int seedRadiusY = ShoreHalo + ShoreSeedExtra + 2; // 10 + 9 + 2 = 21 rows
+            int sy0 = Math.Max(0, editMinY - seedRadiusY);
+            int sy1 = Math.Min(h - 1, editMaxY + seedRadiusY);
             int sRows = sy1 - sy0 + 1;
+            float minCosLat = Math.Min(
+                FlatSurfaceSampling.RowLongitudeScale(sy0, h),
+                FlatSurfaceSampling.RowLongitudeScale(sy1, h));
+            int seedRadiusX = Math.Min(w / 2, (int)Math.Ceiling((ShoreHalo + ShoreSeedExtra) / minCosLat) + 18);
+            int sx0 = editMinX - seedRadiusX;
+            int sSpan = Math.Min(w, editSpanX + seedRadiusX * 2);
             bool periodicX = sSpan == w;
 
             var wet = new bool[sSpan * sRows];
@@ -710,50 +714,73 @@ namespace Orbis.Flat
                     wet[ly * sSpan + lx] = FlatTerrainAnalysis.AreaWater(world.Water[row + FMath.Wrap(sx0 + lx, w)]);
             }
 
-            float[] toWet = LocalDistanceSquared(wet, true, sSpan, sRows, periodicX);
-            float[] toDry = LocalDistanceSquared(wet, false, sSpan, sRows, periodicX);
+            float[] toWet = LocalMetricDistanceSquared(wet, true, sSpan, sRows, sy0, h, periodicX);
+            float[] toDry = LocalMetricDistanceSquared(wet, false, sSpan, sRows, sy0, h, periodicX);
 
             var raw = new float[sSpan * sRows];
-            for (int i = 0; i < raw.Length; i++)
+            for (int ly = 0; ly < sRows; ly++)
             {
-                raw[i] = wet[i]
-                    ? Math.Min(8f, (float)Math.Sqrt(toDry[i]) - 0.5f)
-                    : -Math.Min(8f, (float)Math.Sqrt(toWet[i]) - 0.5f);
-            }
-
-            var cur = raw;
-            var tmp = new float[raw.Length];
-            for (int pass = 0; pass < 2; pass++)
-            {
-                for (int ly = 0; ly < sRows; ly++)
+                float halfStep = 0.5f * (float)Math.Sqrt(FlatSurfaceSampling.RowLongitudeScale(sy0 + ly, h));
+                int row = ly * sSpan;
+                for (int lx = 0; lx < sSpan; lx++)
                 {
-                    int y0 = FMath.Clamp(ly - 1, 0, sRows - 1) * sSpan;
-                    int y1 = ly * sSpan;
-                    int y2 = FMath.Clamp(ly + 1, 0, sRows - 1) * sSpan;
-                    for (int lx = 0; lx < sSpan; lx++)
-                    {
-                        int x0 = periodicX ? (lx == 0 ? sSpan - 1 : lx - 1) : Math.Max(0, lx - 1);
-                        int x2 = periodicX ? (lx + 1 == sSpan ? 0 : lx + 1) : Math.Min(sSpan - 1, lx + 1);
-                        float total = (cur[y0 + x0] + 2f * cur[y0 + lx] + cur[y0 + x2])
-                                    + 2f * (cur[y1 + x0] + 2f * cur[y1 + lx] + cur[y1 + x2])
-                                    + (cur[y2 + x0] + 2f * cur[y2 + lx] + cur[y2 + x2]);
-                        tmp[y1 + lx] = total * (1f / 16f);
-                    }
+                    int i = row + lx;
+                    raw[i] = wet[i]
+                        ? Math.Min(8f, (float)Math.Sqrt(toDry[i]) - halfStep)
+                        : -Math.Min(8f, (float)Math.Sqrt(toWet[i]) - halfStep);
                 }
-                var swap = cur; cur = tmp; tmp = swap;
             }
-            for (int i = 0; i < cur.Length; i++)
-                cur[i] = wet[i] ? Math.Max(0.15f, cur[i]) : Math.Min(-0.15f, cur[i]);
 
-            // Write out the exact inner (editBox + ShoreHalo) region and apply sub-tile bank crossing.
-            int writeMinX = editMinX - ShoreHalo;
-            int writeSpanX = Math.Min(w, editSpanX + ShoreHalo * 2);
+            var horiz = new float[raw.Length];
+            var cur = new float[raw.Length];
+            var kernel = new float[33];
+            for (int ly = 0; ly < sRows; ly++)
+            {
+                float cosLat = FlatSurfaceSampling.RowLongitudeScale(sy0 + ly, h);
+                FlatSurfaceSampling.HorizontalShoreKernel(cosLat, kernel, out int radius);
+                int row = ly * sSpan;
+                for (int lx = 0; lx < sSpan; lx++)
+                {
+                    float acc = 0f;
+                    for (int k = -radius; k <= radius; k++)
+                    {
+                        int nx = periodicX ? FMath.Wrap(lx + k, sSpan) : FMath.Clamp(lx + k, 0, sSpan - 1);
+                        acc += raw[row + nx] * kernel[k + radius];
+                    }
+                    horiz[row + lx] = acc;
+                }
+            }
+            for (int ly = 0; ly < sRows; ly++)
+            {
+                float minMag = FlatSurfaceSampling.SmoothShoreFloor(FlatSurfaceSampling.RowLongitudeScale(sy0 + ly, h));
+                int y0 = FMath.Clamp(ly - 2, 0, sRows - 1) * sSpan;
+                int y1 = FMath.Clamp(ly - 1, 0, sRows - 1) * sSpan;
+                int y2 = ly * sSpan;
+                int y3 = FMath.Clamp(ly + 1, 0, sRows - 1) * sSpan;
+                int y4 = FMath.Clamp(ly + 2, 0, sRows - 1) * sSpan;
+                for (int lx = 0; lx < sSpan; lx++)
+                {
+                    float v = (horiz[y0 + lx] + 4f * horiz[y1 + lx] + 6f * horiz[y2 + lx] + 4f * horiz[y3 + lx] + horiz[y4 + lx]) * (1f / 16f);
+                    int i = y2 + lx;
+                    cur[i] = wet[i] ? Math.Max(minMag, v) : Math.Min(-minMag, v);
+                }
+            }
+
+            // Write out the exact inner (editBox + ShoreHalo) region and apply metric sub-tile bank crossing.
             int writeMinY = Math.Max(0, editMinY - ShoreHalo);
             int writeMaxY = Math.Min(h - 1, editMaxY + ShoreHalo);
+            float writeMinCos = Math.Min(
+                FlatSurfaceSampling.RowLongitudeScale(writeMinY, h),
+                FlatSurfaceSampling.RowLongitudeScale(writeMaxY, h));
+            int writeHaloX = Math.Min(w / 2, (int)Math.Ceiling(ShoreHalo / writeMinCos) + 16);
+            int writeMinX = editMinX - writeHaloX;
+            int writeSpanX = Math.Min(w, editSpanX + writeHaloX * 2);
 
             for (int y = writeMinY; y <= writeMaxY; y++)
             {
                 int ly = y - sy0;
+                float cosLat = FlatSurfaceSampling.RowLongitudeScale(y, h);
+                float polarBlend = FlatSurfaceSampling.PolarBoundaryBlend(cosLat);
                 for (int ox = 0; ox < writeSpanX; ox++)
                 {
                     int ux = writeMinX + ox;
@@ -775,15 +802,24 @@ namespace Orbis.Flat
                         float depth = Math.Max(0.25f, world.WaterLevel[water] - world.Elevation[water]);
                         float bank = Math.Max(1f, world.Elevation[land] - world.WaterLevel[water]);
                         float crossing = FMath.Clamp(depth / (depth + bank), 0.10f, 0.90f);
-                        edge = Math.Min(edge, tileWet ? crossing : 1f - crossing);
+                        float stepScale = dir < 2 ? cosLat : 1f;
+                        edge = Math.Min(edge, (tileWet ? crossing : 1f - crossing) * stepScale);
                         boundary = true;
                     }
-                    facts.ShoreDistance[tile] = boundary ? (tileWet ? edge : -edge) : shore;
+                    if (boundary)
+                    {
+                        float mag = Math.Max(FlatSurfaceSampling.BoundaryShoreFloor(cosLat), FMath.Lerp(edge, Math.Abs(shore), polarBlend));
+                        facts.ShoreDistance[tile] = tileWet ? mag : -mag;
+                    }
+                    else
+                    {
+                        facts.ShoreDistance[tile] = shore;
+                    }
                 }
             }
         }
 
-        static float[] LocalDistanceSquared(bool[] wet, bool targetWet, int width, int height, bool periodicX)
+        static float[] LocalMetricDistanceSquared(bool[] wet, bool targetWet, int width, int height, int globalY0, int worldHeight, bool periodicX)
         {
             var vertical = new float[width * height];
             var result = new float[width * height];
@@ -810,9 +846,10 @@ namespace Orbis.Flat
             for (int y = 0; y < height; y++)
             {
                 int row = y * width;
+                double s = FlatSurfaceSampling.RowLongitudeScale(globalY0 + y, worldHeight);
                 for (int x = 0; x < rowLen; x++)
                     rowIn[x] = vertical[row + (periodicX ? x % width : x)];
-                Transform1D(rowIn, rowOut, rowLen, rowSites, rowBreaks);
+                FlatSurfaceSampling.Transform1DScaled(rowIn, rowOut, rowLen, rowSites, rowBreaks, s * s);
                 int offset = periodicX ? width : 0;
                 for (int x = 0; x < width; x++)
                     result[row + x] = (float)rowOut[x + offset];
@@ -929,15 +966,20 @@ namespace Orbis.Flat
                     float u = (x + 0.5f) / width, dryStress = 0f;
                     float riparian = 0f, waterHand = f.Hand[i];
 
+                    float rowCos = Math.Max(0.15f, (float)Math.Cos((v - 0.5) * Math.PI));
+                    int rxLimit = Math.Min(10, (int)Math.Ceiling(2f / rowCos));
                     for (int oy = -2; oy <= 2; oy++)
                     {
-                        for (int rx = -2; rx <= 2; rx++)
+                        for (int rx = -rxLimit; rx <= rxLimit; rx++)
                         {
+                            float mx = rx * rowCos;
+                            float d2 = mx * mx + oy * oy;
+                            if (d2 > 8.1f) continue;
                             int n = w.Index(x + rx, y + oy);
                             if (n < 0 || (w.Water[n] != WaterKind.River && w.Water[n] != WaterKind.Lake)) continue;
                             float above = Math.Max(0f, w.Elevation[i] - w.WaterLevel[n]);
                             float supply = w.Water[n] == WaterKind.Lake ? 0.85f : 0.4f + 0.6f * w.Runoff[n] / (w.Runoff[n] + 30f);
-                            float influence = supply * (float)Math.Exp(-Math.Sqrt(rx * rx + oy * oy) * 0.55 - above / 65f);
+                            float influence = supply * (float)Math.Exp(-Math.Sqrt(d2) * 0.55 - above / 65f);
                             riparian = Math.Max(riparian, influence);
                             waterHand = Math.Min(waterHand, above);
                         }

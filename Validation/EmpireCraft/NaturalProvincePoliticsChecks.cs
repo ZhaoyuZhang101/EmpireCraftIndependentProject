@@ -46,6 +46,7 @@ public static partial class RulesChecks
         CheckProvinceBrushOwnership();
         CheckLandmassAfterProvinceEdit();
         CheckPoliticalTerrainRebuild();
+        CheckRiverProvinceCityGrowth();
         Console.WriteLine("PASS natural province polity (" + checks + " checks)");
     }
 
@@ -272,5 +273,50 @@ public static partial class RulesChecks
         rebuilt.Water[city.Tile] = WaterKind.River;
         var historical = EmpireSave.Decode(EmpireSave.Encode(world, 7), rebuilt);
         Check(historical.TryRebindTerrain(rebuilt.Clone(), out _), "An existing saved city on a river retains its legally held seat on the same river.");
+    }
+
+    static void CheckRiverProvinceCityGrowth()
+    {
+        var map = new WorldData(128, 64, "river-bank-city-growth", TerrainPreset.Continents);
+        Array.Fill(map.Water, WaterKind.DeepOcean);
+        Array.Fill(map.Elevation, (short)-200);
+        for (int y = 16; y < 48; y++)
+            for (int x = 40; x < 84; x++)
+            {
+                int t = map.Index(x, y);
+                map.Water[t] = x == 62 ? WaterKind.River : WaterKind.Land;
+                map.Elevation[t] = 120;
+                map.Fertility[t] = 0.72f;
+                map.Runoff[t] = x == 62 ? 1200f : 0f;
+            }
+        map.NaturalProvinces = NaturalProvinceMap.Build(map, default);
+        for (int y = 16; y < 48; y++)
+            Check(map.NaturalProvinces.ProvinceAt(map.Index(61, y)) != map.NaturalProvinces.ProvinceAt(map.Index(63, y)),
+                "River banks must belong to separate provinces before city founding.");
+
+        var world = new EmpireWorld(map, 41);
+        world.Activate();
+        int seatTile = map.Index(58, 32);
+        var realm = EmpireBootstrap.FoundHouse(world, seatTile);
+        var city = realm.Capital;
+        int startProvinces = city.Tiles.Select(map.NaturalProvinces.ProvinceAt).Distinct().Count();
+        Check(startProvinces == 1, "Newly founded city starts owning exactly one whole river-side province.");
+        Check(city.Tiles.All(t => t % map.Width <= 62), "West-bank founding province never crosses the river onto the east bank.");
+
+        // Grow step-by-step via province expansion and verify each step annexes one complete province.
+        for (int step = 0; step < 3; step++)
+        {
+            var beforeSet = new HashSet<int>(city.Tiles.Select(map.NaturalProvinces.ProvinceAt));
+            int beforeTiles = city.Tiles.Count;
+            CityExpansionPatch.GrowVirtualCityByProvince(city);
+            var afterSet = new HashSet<int>(city.Tiles.Select(map.NaturalProvinces.ProvinceAt));
+            Check(afterSet.Count == beforeSet.Count + 1 && city.Tiles.Count > beforeTiles,
+                "City expansion step " + (step + 1) + " annexes exactly one whole additional province.");
+            CheckProvinceOwners(world);
+        }
+        // First growth steps should expand along the same (west) bank before crossing the river.
+        int westBankTiles = city.Tiles.Count(t => t % map.Width < 62);
+        int eastBankTiles = city.Tiles.Count(t => t % map.Width > 62);
+        Check(westBankTiles > eastBankTiles, "City expansion fills its own riverbank provinces before crossing the river.");
     }
 }

@@ -119,9 +119,26 @@ namespace Orbis.Flat
             while (NextId > firstId && !provinces.ContainsKey(NextId - 1)) NextId--;
         }
 
+        bool HasInternalBarrier(WorldData world, List<int> patch)
+        {
+            if (patch.Count <= 1) return false;
+            var set = new HashSet<int>(patch);
+            for (int i = 0; i < patch.Count; i++)
+            {
+                int t = patch[i];
+                if (StrongBarrier(terrain[t])) return true;
+                for (int d = 0; d < 4; d++)
+                {
+                    int n = world.Neighbor(t, d);
+                    if (n >= 0 && set.Contains(n) && CrossesHardEdge(world, t, n)) return true;
+                }
+            }
+            return false;
+        }
+
         void CreateUnits(WorldData world, List<int> patch, int weight, Edit edit)
         {
-            if (weight <= geometry.Target * 5 / 4)
+            if (weight <= geometry.Target * 5 / 4 && !HasInternalBarrier(world, patch))
             {
                 int id = NewId();
                 foreach (int t in patch) Assign(t, id, edit);
@@ -136,12 +153,13 @@ namespace Orbis.Flat
                 int aTile = (int)(face >> 32), bTile = unchecked((int)face);
                 int left = labels[aTile], right = labels[bTile];
                 if (left <= 0 || right <= 0 || left == right) continue;
-                if (SurveyCrossing(world, aTile, bTile) != 0) continue;
+                if (CrossesHardEdge(world, aTile, bTile) || IsRiverTile(terrain[aTile]) || IsRiverTile(terrain[bTile])) continue;
                 var a = provinces[left];
                 var b = provinces[right];
                 if (a.Weight + b.Weight > geometry.Maximum) continue;
                 int retain = a.Weight > b.Weight || (a.Weight == b.Weight && left < right) ? left : right;
                 var moving = retain == left ? b.Tiles : a.Tiles;
+                if (MergeCrossesOppositeBank(world, moving, retain)) continue;
                 while (moving.Count != 0)
                 {
                     int tile = moving[moving.Count - 1];

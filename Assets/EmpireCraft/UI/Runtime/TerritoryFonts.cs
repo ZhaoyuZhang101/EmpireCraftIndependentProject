@@ -196,15 +196,23 @@ namespace EmpireCraft.UI
                 else if (shipped != null) asset = MakeAsset(Resources.Load<Font>(shipped.Resource), shipped.Id);
                 else
                 {
-                    foreach (var style in new[] { "Regular", "Normal", "常规", "標準", "Book" })
-                    {
-                        try { asset = FontAsset.CreateFontAsset(name, style, 48); } catch { asset = null; }
-                        if (asset) break;
-                    }
-                    if (!asset && KnownFiles.TryGetValue(name, out var file) && OsFile(file) is string path)
+                    if (KnownFiles.TryGetValue(name, out var file) && OsFile(file) is string path)
                     {
                         var f = new Font(path) { hideFlags = HideFlags.HideAndDontSave };
                         asset = MakeAsset(f, name);
+                    }
+                    if (!asset)
+                    {
+                        foreach (var style in new[] { "Regular", "Normal", "常规", "標準", "Book" })
+                        {
+                            try { asset = FontAsset.CreateFontAsset(name, style, 48); } catch { asset = null; }
+                            if (asset)
+                            {
+                                asset.isMultiAtlasTexturesEnabled = true;
+                                asset.hideFlags = HideFlags.HideAndDontSave;
+                                break;
+                            }
+                        }
                     }
                     if (!asset) asset = MakeAsset(Font.CreateDynamicFontFromOSFont(name, 48), name);
                 }

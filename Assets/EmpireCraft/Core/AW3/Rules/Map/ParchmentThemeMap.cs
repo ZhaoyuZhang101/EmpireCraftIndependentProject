@@ -9,7 +9,7 @@ namespace EmpireCraft.Core
 
     // A city holding supplies the observation for its land, including detached islands. The renderer,
     // legend and inspector all use this index. TileCity is already the world's ownership grid.
-    public sealed class ParchmentThemeMap
+    public sealed partial class ParchmentThemeMap
     {
         public sealed class Category
         {
@@ -104,6 +104,7 @@ namespace EmpireCraft.Core
         readonly (long lower, string name, uint color)[] bands;
         readonly Func<int, int?> completedLots;
         readonly int territoryRevision, terrainRevision;
+        public int ValueVersion { get; private set; }
 
         // The settlement simulation owns the completed building lots. A provider reads its live
         // records by city id. Null means no settlement survey, while a founded, unbuilt site has zero.
@@ -279,6 +280,7 @@ namespace EmpireCraft.Core
                 if (previous.Value == next.Value) continue;
                 if (!updateValues) return true;
                 previous.UpdateValue(next.Value);
+                ValueVersion++;
             }
             if (bands == null)
                 for (int i = 0; i < Legend.Count; i++)

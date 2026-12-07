@@ -19,13 +19,19 @@ float4 FlatParchmentDistrictColor(int2 tile)
     return _ParchmentThemeColors.Load(int3(city % stride, city / stride, 0));
 }
 
-float3 FlatParchmentThemeWash(float3 sheet, float2 cell, float water, float3 light, float4 relief,
+float3 FlatParchmentThemeWash(float3 sheet, float2 cell, float water, float riverInk, float3 light, float4 relief,
                               float paper, float sheetLight, float hill, float2 selection)
 {
-    float2 footprint = fwidth(cell);
-    float edge = clamp(max(footprint.x, footprint.y)*.85, .014, .44);
+    float2 cdx, cdy;
+    FlatCellScreenDerivatives(cell, cdx, cdy);
+    float cosLat = max(.08, cos((cell.y * _MapSize.w - .5) * 3.141592654));
+    float2 metricStep = max(abs(cdx), abs(cdy)) * float2(cosLat, 1);
+    float edge = clamp(max(metricStep.x, metricStep.y) * .85, .014, .44);
     [branch] if (_ParchmentTheme.x < 1.5 || _ParchmentTheme.y < 1 || water >= 1) return sheet;
-    float2 p = cell - .5, f = frac(p);
+    // Gentle spherical organic undulation breaks straight grid edges inland while staying
+    // pinned cleanly along river channels and well inside every tile centre for accurate picking.
+    float2 warpedCell = cell + FlatTerritoryWarp(cell) * (.30 * (1 - saturate(riverInk * 2.5)));
+    float2 p = warpedCell - .5, f = frac(p);
     int2 tile = (int2)floor(p);
     float4 a = FlatParchmentDistrictColor(tile);
     float4 b = FlatParchmentDistrictColor(tile + int2(1,0));
@@ -43,12 +49,20 @@ float3 FlatParchmentThemeWash(float3 sheet, float2 cell, float water, float3 lig
     float category = votes.x == best ? a.a : votes.y == best ? b.a : votes.z == best ? c.a : d.a;
     float4 others = votes * step(.5, abs(categories-category));
     float second = max(max(others.x,others.y), max(others.z,others.w));
-    float4 visible = weights * (1-smoothstep(0, edge, best-votes));
+    // Exact analytical screen-space gradient of the bilinear vote margin keeps border widths
+    // uniform in screen pixels across latitudes and orientations with zero extra ddx/ddy barriers.
+    float4 winMask = 1-step(.5, abs(categories-category));
+    float2 cellGrad = 2 * float2((winMask.y - winMask.x) * (1 - f.y) + (winMask.w - winMask.z) * f.y,
+                                 (winMask.z - winMask.x) * (1 - f.x) + (winMask.w - winMask.y) * f.x);
+    float marginStep = max(length(float2(dot(cellGrad, cdx), dot(cellGrad, cdy))), 1e-5);
+    float aaMargin = second > 0 ? clamp(marginStep * .95, .014, .44) : edge;
+    float4 visible = weights * (1-smoothstep(0, aaMargin, best-votes));
     float total = dot(visible, 1);
     float painted = dot(visible, step(.5, categories));
     float coverage = painted / max(total, .0001);
     float3 rgb = (a.rgb*visible.x + b.rgb*visible.y + c.rgb*visible.z + d.rgb*visible.w) / max(painted, .0001);
-    float border = 1-smoothstep(0, edge*1.45, best-second);
+    float borderPixels = second > 0 ? (best - second) / marginStep : 1e5;
+    float border = 1-smoothstep(.35, 1.55, borderPixels);
     float3 ink = FlatParchmentRealm(FlatColor(rgb), light, relief, paper, sheetLight, hill);
     ink *= 1 - .21 * border;
     float highlight = category > 0 && (category == selection.x || category == selection.y) ? 1 : 0;
