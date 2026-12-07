@@ -175,8 +175,14 @@ namespace EmpireCraft.UI
                     if (rec.regime == null && rec.regimeType == default)
                         r.SetRegimeType((r.Id & 1) == 0 ? RegimeType.Feudalism : RegimeType.ClassicalRepublic);
                 }
-                var focusCity = cities.OrderByDescending(c => c.Tiles.Count).First();
+                var focusCity = cities.OrderByDescending(c => (c.Religion?.Alive == true ? 10000 : 0) + c.Tiles.Count).First();
                 var focusRealm = focusCity.Realm;
+                if (faiths.Count > 0)
+                {
+                    var realmFaith = focusCity.Religion?.Alive == true ? focusCity.Religion : faiths[0];
+                    foreach (var c in focusRealm.Cities)
+                        if (c.Alive && c.Religion?.Alive != true) c.SetReligion(realmFaith);
+                }
                 // Seed visible active corps right at the focus city so we can prove Globe hides 兵牌 and Flat shows them!
                 var corpsList = CorpsSystem.Of(focusRealm);
                 if (corpsList.Count == 0)
@@ -238,7 +244,7 @@ namespace EmpireCraft.UI
                 FlatPlayViewCapture.SavePng(Path.Combine(Output, "01_Globe_ParchmentPolitical_NoArmyBadges.png"), Camera.main, uiTarget);
 
                 // 3) Unfold onto the flat continent surface and verify EVERY parchment map mode renders its labels directly on the map!
-                float flatZoom = Mathf.Max(nav.ReturnPixelsPerTile + 1.5f, 24f);
+                float flatZoom = Mathf.Max(nav.ReturnPixelsPerTile + 0.5f, 16f);
                 nav.BeginTownView(focusLoc, flatZoom, app.CalendarDay);
                 await Wait(() => nav.IsFlat, 30);
                 await Settle(18);
@@ -285,6 +291,29 @@ namespace EmpireCraft.UI
                                     (riverTile % world.Width + 0.5) / world.Width,
                                     (riverTile / world.Width + 0.5) / world.Height);
                                 nav.BeginTownView(rLoc, Mathf.Max(nav.ReturnPixelsPerTile + 10f, 34f), app.CalendarDay);
+                            }
+                        }
+                        else
+                        {
+                            // Ensure the camera frames an actual fitted thematic label (province boundaries may shift
+                            // the label anchor along a valley/river curve away from the single capital tile).
+                            await Wait(() =>
+                            {
+                                var plan = type.GetField("aw3LabelPlan", Private)?.GetValue(app) as AW3MapLabelPlan;
+                                return app.Aw3VisibleCountryLabels > 0 || (plan != null && plan.CountryLabels.Count > 0);
+                            }, 25);
+                            if (app.Aw3VisibleCountryLabels == 0)
+                            {
+                                var plan = type.GetField("aw3LabelPlan", Private)?.GetValue(app) as AW3MapLabelPlan;
+                                var first = plan?.CountryLabels.OrderByDescending(l => l.AreaTiles).FirstOrDefault();
+                                if (first != null)
+                                {
+                                    var lLoc = PlanetCoordinateSystem.FromMapUV(
+                                        first.TileX / world.Width,
+                                        first.TileY / world.Height);
+                                    nav.BeginTownView(lLoc, flatZoom, app.CalendarDay);
+                                    await Wait(() => nav.IsFlat, 15);
+                                }
                             }
                         }
                         await Wait(() => app.Aw3VisibleCountryLabels > 0, 25);

@@ -177,7 +177,62 @@ internal static class NaturalProvinceRegression
         CheckMap(broad, broadMap);
         int broadCrossings = Enumerable.Range(12, 38).Count(y => broadMap.ProvinceAt(broad.Index(64, y)) == broadMap.ProvinceAt(broad.Index(68, y)));
         Check(broadCrossings == 0, $"broad mountain range + watershed divide must separate opposing valleys (crossings={broadCrossings})");
-        Console.WriteLine($"Paired crossings in the synthetic transect, same ID on both banks: plain {plainCrossings}, river {Crossings(river, 65, 67)}, headwaters {headCrossings}, ridge {Crossings(ridge, 65, 67)}, broad-divide {broadCrossings} of 38.");
+
+        // Verify a gradual foothill slope (every step < CliffMeters and Crest == 0) separates lowland plains
+        // from an elevated plateau/mountain shelf along the natural foothill break.
+        var piedmont = Sea();
+        Land(piedmont, 45, 10, 42, 42);
+        for (int y = 10; y < 52; y++)
+        {
+            for (int x = 45; x < 87; x++)
+            {
+                int t = piedmont.Index(x, y);
+                short elev = x <= 62 ? (short)100
+                    : x == 63 ? (short)320
+                    : x == 64 ? (short)620
+                    : x == 65 ? (short)960
+                    : (short)1350;
+                piedmont.Elevation[t] = elev;
+                piedmont.Downstream[t] = x > 45 ? piedmont.Index(x - 1, y) : piedmont.Index(44, y);
+            }
+        }
+        var piedmontMap = NaturalProvinceMap.Build(piedmont, CancellationToken.None);
+        CheckMap(piedmont, piedmontMap);
+        int piedmontCross = Enumerable.Range(12, 38).Count(y => piedmontMap.ProvinceAt(piedmont.Index(61, y)) == piedmontMap.ProvinceAt(piedmont.Index(67, y)));
+        Check(piedmontCross <= 3, $"gradual foothill escarpment should separate lowland plains from high upland (crossings={piedmontCross})");
+
+        // Verify two parallel tributary valleys draining to the SAME river mouth (sinkA == sinkB!) separated
+        // by a moderate interfluve ridge (Crest < 5) are cleanly separated along the tributary divide.
+        var interfluve = Sea();
+        Land(interfluve, 45, 10, 42, 42);
+        for (int y = 10; y < 52; y++)
+        {
+            int westRiver = interfluve.Index(60, y), eastRiver = interfluve.Index(72, y);
+            interfluve.Water[westRiver] = interfluve.Water[eastRiver] = WaterKind.River;
+            interfluve.Runoff[westRiver] = interfluve.Runoff[eastRiver] = 500;
+            interfluve.Downstream[westRiver] = y > 10 ? interfluve.Index(60, y - 1) : interfluve.Index(66, 9);
+            interfluve.Downstream[eastRiver] = y > 10 ? interfluve.Index(72, y - 1) : interfluve.Index(66, 9);
+            for (int x = 61; x <= 71; x++)
+            {
+                int t = interfluve.Index(x, y);
+                int dist = Math.Abs(x - 66);
+                interfluve.Elevation[t] = (short)(820 - dist * 130);
+                interfluve.Downstream[t] = x < 66 ? interfluve.Index(x - 1, y) : interfluve.Index(x + 1, y);
+            }
+        }
+        // Join both tributaries at the bottom row (y=10) into one shared sea sink so sinkA == sinkB!
+        for (int x = 60; x <= 72; x++)
+        {
+            int t = interfluve.Index(x, 10);
+            interfluve.Water[t] = WaterKind.River;
+            interfluve.Downstream[t] = x < 66 ? interfluve.Index(x + 1, 10) : x > 66 ? interfluve.Index(x - 1, 10) : interfluve.Index(66, 9);
+        }
+        var interfluveMap = NaturalProvinceMap.Build(interfluve, CancellationToken.None);
+        CheckMap(interfluve, interfluveMap);
+        int interfluveCross = Enumerable.Range(14, 34).Count(y => interfluveMap.ProvinceAt(interfluve.Index(62, y)) == interfluveMap.ProvinceAt(interfluve.Index(70, y)));
+        Check(interfluveCross == 0, $"interfluve ridge between two tributary valleys of the same river must separate them (crossings={interfluveCross})");
+
+        Console.WriteLine($"Paired crossings in the synthetic transect, same ID on both banks: plain {plainCrossings}, river {Crossings(river, 65, 67)}, headwaters {headCrossings}, ridge {Crossings(ridge, 65, 67)}, broad-divide {broadCrossings}, piedmont {piedmontCross}, interfluve {interfluveCross} of 38.");
     }
 
     static void LatitudeAndScale()

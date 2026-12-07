@@ -184,7 +184,7 @@ namespace EmpireCraft.Core
                 float dx = bx + (k == 1 || k == 3 ? 1f : 0f);
                 float dy = by + (k >= 2 ? 1f : 0f);
                 float tileSigned = signedBank + dx * cosLat * nx + dy * ny;
-                float t = FMath.Clamp((tileSigned + .04f) / .08f, 0f, 1f);
+                float t = FMath.Clamp((tileSigned - .002f + .008f) / .016f, 0f, 1f);
                 float tilePlus = t * t * (3f - 2f * t);
                 float match = bankSide > .5f ? tilePlus : 1f - tilePlus;
                 weights[k] *= 1f + clipWeight * (Math.Max(1e-5f, match) - 1f);

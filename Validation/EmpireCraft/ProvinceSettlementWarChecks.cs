@@ -19,6 +19,7 @@ public static partial class RulesChecks
         CheckAllSettlementsRequiredCaptureIncludingVillages();
         CheckReverseOrderCaptureAndDistrictBinding();
         CheckSubordinateStageSaveRoundTrip();
+        CheckDecoupledAdministrativePlanning();
 
         EmpireWorld.Current = null;
         Console.WriteLine("PASS province settlement hierarchy & wartime capture (" + checks + " checks)");
@@ -334,5 +335,100 @@ public static partial class RulesChecks
             "Legacy town save resolves to Town.");
         Check(legacyWalled.stage == -1 && ProvinceSettlementSystem.StageOf(legacyWalled) == SubordinateSettlementStage.SmallCity,
             "Legacy walled town save resolves to SmallCity.");
+    }
+
+    static void CheckDecoupledAdministrativePlanning()
+    {
+        var world = BuildFourProvinceWorld("PROV-ADMIN-PLAN", out var grandA, out var realmB, out var realmA, out var anchors);
+        var map = world.Map;
+        var provinces = map.NaturalProvinces;
+        int pid0 = provinces.ProvinceAt(anchors[0]);
+        int pid1 = provinces.ProvinceAt(anchors[1]);
+        int pid2 = provinces.ProvinceAt(anchors[2]);
+        int pid3 = provinces.ProvinceAt(anchors[3]);
+
+        // 1) Every NaturalProvince has a deterministic potential settlement site even before anything is built there
+        int pot1 = ProvinceSettlementSystem.PotentialSeatOfProvince(world, pid1);
+        Check(pot1 >= 0 && provinces.ProvinceAt(pot1) == pid1 && world.Settleable(pot1),
+            "Every unbuilt NaturalProvince provides a valid potential settlement site.");
+
+        // Build 3 physical settlements across P1, P2, P3 under Realm A's single centralized grand province
+        grandA.Name = "金陵";
+        grandA.Population = 3200;
+        var suzhou = ProvinceSettlementSystem.FoundSubordinateInCapital(world, grandA, anchors[1], out _, SubordinateSettlementStage.SmallCity);
+        var hangzhou = ProvinceSettlementSystem.FoundSubordinateInCapital(world, grandA, anchors[2], out _, SubordinateSettlementStage.LargeCity);
+        var yangzhou = ProvinceSettlementSystem.FoundSubordinateInCapital(world, grandA, anchors[3], out _, SubordinateSettlementStage.Village);
+        Check(suzhou != null && hangzhou != null && yangzhou != null, "Built 3 physical settlements under Realm A.");
+        RuralSettlementSystem.Rename(suzhou, "苏州");
+        RuralSettlementSystem.Rename(hangzhou, "杭州");
+        RuralSettlementSystem.Rename(yangzhou, "扬州");
+        int suzhouId = suzhou.id, yangzhouId = yangzhou.id;
+        Check(ProvinceSettlementSystem.PotentialSeatOfProvince(world, pid1) == anchors[1],
+            "PotentialSeatOfProvince resolves to the existing settlement tile once built.");
+
+        // 2) Realm B conquers the entire region and imposes a DIFFERENT administrative plan:
+        //    Split [P2 (杭州), P3 (扬州)] into a separate prefecture headed by 杭州!
+        WorldOps.TransferCity(world, grandA, realmB);
+        Check(grandA.Realm == realmB, "Realm B conquers the grand province intact.");
+
+        var zhejiang = ProvinceSettlementSystem.SplitAdministrativeProvince(
+            world, new[] { pid2, pid3 }, anchors[2], null, out string splitReason);
+        Check(zhejiang != null && splitReason == null, "Realm B splits off a new administrative province: " + splitReason);
+        Check(zhejiang.Realm == realmB && zhejiang.Name == "杭州" && zhejiang.Tile == anchors[2],
+            "Split elevates the physical settlement 杭州 into the new administrative capital without duplicating it.");
+        Check(ProvinceSettlementSystem.OwningAdminProvince(world, pid2) == zhejiang &&
+              ProvinceSettlementSystem.OwningAdminProvince(world, pid3) == zhejiang,
+            "Both P2 and P3 now belong to the new administrative province.");
+        Check(RuralSettlementSystem.CityOf(yangzhou) == zhejiang && yangzhou.id == yangzhouId,
+            "Physical settlement 扬州 automatically belongs to 杭州 simply because its NaturalProvince moved!");
+        Check(RuralSettlementSystem.CityOf(suzhou) == grandA && suzhou.id == suzhouId,
+            "苏州 stays under 金陵 on P1.");
+        Check(EmpireInvariants.Check(world).Count == 0,
+            "World invariants clean after SplitAdministrativeProvince: " + string.Join("; ", EmpireInvariants.Check(world)));
+
+        // 3) Reassign P1 (苏州) purely by changing NaturalProvince ownership from 金陵 -> 杭州!
+        Check(ProvinceSettlementSystem.ReassignProvince(world, pid1, zhejiang, out string reReason) && reReason == null,
+            "Reassigning NaturalProvince P1 from 金陵 to 杭州 succeeds: " + reReason);
+        Check(ProvinceSettlementSystem.OwningAdminProvince(world, pid1) == zhejiang,
+            "P1 is now assigned to 杭州.");
+        Check(RuralSettlementSystem.CityOf(suzhou) == zhejiang && suzhou.id == suzhouId &&
+              ProvinceSettlementSystem.StageOf(suzhou) == SubordinateSettlementStage.SmallCity && suzhou.name == "苏州",
+            "Reassigning the province moves 苏州 automatically without recreating or mutating the settlement!");
+        Check(EmpireInvariants.Check(world).Count == 0,
+            "World invariants clean after ReassignProvince: " + string.Join("; ", EmpireInvariants.Check(world)));
+
+        // 4) Designate 苏州 as the new administrative 首府 of zhejiang — 杭州 remains standing as a physical settlement!
+        Check(ProvinceSettlementSystem.DesignateProvinceCapital(world, zhejiang, anchors[1], out string capReason) && capReason == null,
+            "Designating 苏州 as new provincial capital succeeds: " + capReason);
+        Check(zhejiang.Tile == anchors[1] && zhejiang.Name == "苏州",
+            "Administrative capital pointer & name switched to 苏州.");
+        var demotedHangzhou = RuralSettlementSystem.At(anchors[2] % map.Width, anchors[2] / map.Width);
+        Check(demotedHangzhou != null && demotedHangzhou.name == "杭州" && RuralSettlementSystem.CityOf(demotedHangzhou) == zhejiang,
+            "Former capital 杭州 remains physically standing on P2 under the new capital 苏州.");
+        Check(EmpireInvariants.Check(world).Count == 0,
+            "World invariants clean after DesignateProvinceCapital: " + string.Join("; ", EmpireInvariants.Check(world)));
+
+        // 5) Merge grandA (金陵) into zhejiang (苏州) -> Realm B can freely reunify the 4 provinces under ONE different capital!
+        Check(ProvinceSettlementSystem.MergeAdministrativeProvinces(world, grandA, zhejiang, out string mergeReason) && mergeReason == null,
+            "Merging 金陵 back into 苏州 succeeds: " + mergeReason);
+        Check(!grandA.Alive && grandA.Tiles.Count == 0, "Retired old administrative container holds no tiles.");
+        Check(zhejiang.Tiles.Count == 16 && ProvinceSettlementSystem.OwnedNaturalProvinces(world, zhejiang).Count == 4,
+            "Unified administrative province now governs all 4 NaturalProvinces (16 tiles).");
+        var demotedJinling = RuralSettlementSystem.At(anchors[0] % map.Width, anchors[0] / map.Width);
+        Check(demotedJinling != null && demotedJinling.name == "金陵" && RuralSettlementSystem.CityOf(demotedJinling) == zhejiang,
+            "Former capital 金陵 remains physically standing on P0 as a subordinate settlement under 苏州!");
+        var allSubs = ProvinceSettlementSystem.StandingSubordinates(zhejiang);
+        Check(allSubs.Count == 3, "All 3 other physical settlements (金陵, 杭州, 扬州) stand intact under 苏州, got " + allSubs.Count);
+        Check(EmpireInvariants.Check(world).Count == 0,
+            "World invariants clean after MergeAdministrativeProvinces: " + string.Join("; ", EmpireInvariants.Check(world)));
+
+        // 6) Verify full EmpireSave round-trip after split + reassign + re-capital + merge!
+        var saved = EmpireSave.Encode(world);
+        var loaded = EmpireSave.Decode(saved, world.Map);
+        Check(EmpireInvariants.Check(loaded).Count == 0,
+            "World invariants clean after save/load of re-planned provinces: " + string.Join("; ", EmpireInvariants.Check(loaded)));
+        Check(loaded.Cities[zhejiang.Id].Alive && loaded.Cities[zhejiang.Id].Tile == anchors[1] &&
+              !loaded.Cities[grandA.Id].Alive && loaded.Cities[zhejiang.Id].Tiles.Count == 16,
+            "Re-planned administrative divisions survive full save/load intact.");
     }
 }

@@ -112,12 +112,12 @@ float4 FlatRiverBoundaryCut(float2 cell, float4 river, float2 riverBank, float2 
 
     #if defined(ORBIS_RIVER_VECTORS)
     signedBank = riverBank.x;
-    bankAlign = max(insideChannel, smoothstep(.18, .55, abs(signedBank) / max(centerDist, 1e-4)));
+    bankAlign = max(insideChannel, smoothstep(.08, .32, abs(signedBank) / max(centerDist, 1e-4)));
     #elif !defined(ORBIS_PREVIEW)
     if (FLAT_VECTOR_FIELD)
     {
         signedBank = riverBank.x;
-        bankAlign = max(insideChannel, smoothstep(.18, .55, abs(signedBank) / max(centerDist, 1e-4)));
+        bankAlign = max(insideChannel, smoothstep(.08, .32, abs(signedBank) / max(centerDist, 1e-4)));
     }
     else if (FlatRiverFieldReady())
     {
@@ -134,7 +134,7 @@ float4 FlatRiverBoundaryCut(float2 cell, float4 river, float2 riverBank, float2 
         else if (okM) diff = centerDist - dM;
         else return 0;
         float ref = max(min(centerDist, eps), 1e-4);
-        bankAlign = max(insideChannel, smoothstep(.18, .55, abs(diff) / ref));
+        bankAlign = max(insideChannel, smoothstep(.08, .32, abs(diff) / ref));
         signedBank = abs(diff) < eps * .92 ? diff : (diff >= 0 ? centerDist : -centerDist);
     }
     else return 0;
@@ -148,7 +148,6 @@ float4 FlatRiverBoundaryCut(float2 cell, float4 river, float2 riverBank, float2 
     float clipWeight = bankAlign * (1 - smoothstep(.65, 1.05, abs(signedBank)));
     return float4(normM, signedBank, clipWeight);
 }
-#include "FlatParchmentThemes.cginc"
 
 float4 FlatTerritoryBSpline(float t)
 {
@@ -203,6 +202,7 @@ float FlatParchmentEdgePixels(float margin,float winner)
     float2 crossing=step(.5,abs(float2(ddx(winner),ddy(winner))));
     return margin/max(length(lerp(difference,sum,crossing)),1e-5);
 }
+#include "FlatParchmentThemes.cginc"
 
 FlatTerritory FlatTerritoryAt(sampler2D owners,Texture2D cities,float2 cell,float4 river,float2 riverBank,float riverInk)
 {
@@ -243,11 +243,11 @@ FlatTerritory FlatTerritoryAt(sampler2D owners,Texture2D cities,float2 cell,floa
         if (_Ck3Atlas > .5 && id > 0)
             id += 255 * (round(c.a*255) + 256 * (round(c.b*255) - 128*step(.5,c.b)));
         float rise=(FlatVisualSample(float4(tileUV,0,0)).r-here)/160;
-        float w=wx[i]*wy[j]*(1-sea)/(1+rise*rise);
+        float w=wx[i]*wy[j]*(1-sea)*lerp(.12,1.0,1.0/(1.0+rise*rise));
         if(riverCut.w>.001)
         {
             float tileSigned=riverCut.z+dot((tileRaw+.5-cell)*metric,riverCut.xy);
-            float tilePlus=smoothstep(-.04,.04,tileSigned);
+            float tilePlus=smoothstep(-.008,.008,tileSigned-.002);
             w*=lerp(1,max(1e-5,lerp(1-tilePlus,tilePlus,bankSide)),riverCut.w);
         }
         if(w>0)

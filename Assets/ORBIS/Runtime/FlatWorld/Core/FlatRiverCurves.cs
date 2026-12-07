@@ -197,7 +197,7 @@ namespace Orbis.Flat
             {float t=FMath.Clamp((v-e0)/Math.Max(1e-6f,e1-e0),0,1);return t*t*(3-2*t);}
             float insideChannel=1f-Smooth(Math.Max(.022f,radius*.65f),Math.Max(.045f,radius*1.15f),centerDist);
             float refD=Math.Max(Math.Min(centerDist,eps),1e-4f);
-            float bankAlign=Math.Max(insideChannel,Smooth(.18f,.55f,Math.Abs(diff)/refD));
+            float bankAlign=Math.Max(insideChannel,Smooth(.08f,.32f,Math.Abs(diff)/refD));
             signedBank=Math.Abs(diff)<eps*.92f?diff:(diff>=0?centerDist:-centerDist);
             float shiftX=Wrapped(cellX-sx,Width),shiftY=cellY-sy;
             signedBank+=shiftX*cosLat*nx+shiftY*ny;

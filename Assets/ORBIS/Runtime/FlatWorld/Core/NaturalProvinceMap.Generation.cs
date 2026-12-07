@@ -13,6 +13,18 @@ namespace Orbis.Flat
         static bool IsCrestTile(int sample) => Crest(sample) >= 5;
         static bool StrongBarrier(int sample) => Channel(sample) != 0 || Crest(sample) >= 5;
 
+        const byte BankOnRiverCenter = 1;
+        const byte BankBesideRiver = 2;
+        const byte BankBesideShore = 4;
+
+        // Geomorphological landform regimes used to lock boundaries onto foothills,
+        // valley floors, plateau escarpments and mountain chains ("贴合地势").
+        const byte RegimePlain = 0;
+        const byte RegimeValley = 1;
+        const byte RegimeHills = 2;
+        const byte RegimePlateau = 3;
+        const byte RegimeMountains = 4;
+
         // When FlatRiverCurves provides exact meandering/surveyed polylines, river edges are cut
         // directly along those visual river curves instead of lagging behind the coarse D8 cells.
         static bool HasVisualRiverCurve(WorldData world, int tile)
@@ -35,6 +47,19 @@ namespace Orbis.Flat
         static bool CrossesHardEdge(WorldData world, int tile, int next) =>
             Math.Abs(world.Elevation[tile] - world.Elevation[next]) >= CliffMeters ||
             RiverCurveCrossing(world, tile, next) != 0;
+
+        // Major mountain watershed divide separating two opposing drainage sub-basins across an
+        // elevated convex mountain crest. Used during primary compartment seeding and expansion so
+        // opposing valleys grow up to meet right along the ridgeline ("以山脊分水岭为界").
+        static bool CrossesMountainDivide(WorldData world, PartitionContext ctx, int tile, int next)
+        {
+            if (ctx == null || ctx.SubBasins == null) return false;
+            int minElev = Math.Min(world.Elevation[tile], world.Elevation[next]);
+            if (minElev < 900) return false;
+            int maxTpi = Math.Max(ctx.Tpi[tile], ctx.Tpi[next]);
+            if (maxTpi < 75 && ctx.Regime[tile] != RegimeMountains && ctx.Regime[next] != RegimeMountains) return false;
+            return WatershedDivideStrength(world, ctx, tile, next) >= 680;
+        }
 
         // True when assigning a tile to targetId would put targetId on BOTH banks of a river
         // (either across an exact visual river curve or across a fallback grid river cell).
@@ -136,18 +161,40 @@ namespace Orbis.Flat
             return 0x1000000 | channel << 20 | FMath.Clamp(crest / 100, 0, 15) << 16 | unchecked((ushort)height);
         }
 
-        // Ephemeral terrain/hydrology workspace used during Partition so natural boundaries
-        // lock onto real drainage divides, valley floors, mountain ridges and river banks.
+        // Ephemeral geomorphological & hydrological workspace used during Partition so province
+        // boundaries conform tightly to terrain relief, mountain ridgelines, foothill breaks,
+        // tributary catchments, coastlines and riverbanks.
         sealed class PartitionContext
         {
-            internal readonly int[] Basins;       // Terminal drainage sink per tile (full build only)
-            internal readonly bool[] OnDivide;    // True when tile sits directly on a major watershed divide
-            internal readonly Dictionary<int, (float X, float Y, float Z)> SeedDirs = new Dictionary<int, (float, float, float)>();
+            internal readonly int[] Basins;        // Terminal sea/lake drainage sink per tile
+            internal readonly int[] SubBasins;     // Tributary river-reach (>0) or coastal sink (<0) catchment ID
+            internal readonly short[] Tpi;         // 5x5 Topographic Position Index (elev - local mean, meters)
+            internal readonly byte[] Regime;       // Landform regime 0..4 (Plain/Valley/Hills/Plateau/Mountains)
+            internal readonly byte[] BankFlags;    // River centerline / riverbank / coastline proximity flags
+            internal readonly bool[] OnDivide;     // True when tile sits directly on a watershed divide
+            internal readonly Dictionary<int, SeedProfile> Seeds = new Dictionary<int, SeedProfile>();
 
-            internal PartitionContext(int[] basins, bool[] onDivide)
+            internal PartitionContext(int[] basins, int[] subBasins, short[] tpi, byte[] regime, byte[] bankFlags, bool[] onDivide)
             {
                 Basins = basins;
+                SubBasins = subBasins;
+                Tpi = tpi;
+                Regime = regime;
+                BankFlags = bankFlags;
                 OnDivide = onDivide;
+            }
+        }
+
+        readonly struct SeedProfile
+        {
+            internal readonly float X, Y, Z;
+            internal readonly int Elev;
+            internal readonly int SubBasin;
+            internal readonly byte Regime;
+
+            internal SeedProfile(float x, float y, float z, int elev, int subBasin, byte regime)
+            {
+                X = x; Y = y; Z = z; Elev = elev; SubBasin = subBasin; Regime = regime;
             }
         }
 
@@ -164,26 +211,157 @@ namespace Orbis.Flat
             return cur;
         }
 
+        static byte ClassifyRegime(WorldData world, int tile, int tpi)
+        {
+            int elev = world.Elevation[tile];
+            var facts = world.Facts;
+            if (facts?.Forms != null && (uint)tile < (uint)facts.Forms.Length)
+            {
+                var form = facts.Forms[tile];
+                switch (form)
+                {
+                    case Landform.Mountains: return RegimeMountains;
+                    case Landform.Plateau: return RegimePlateau;
+                    case Landform.Hills: return elev >= 1450 && facts.Relief[tile] >= 550 ? RegimeMountains : RegimeHills;
+                    case Landform.Valley: return RegimeValley;
+                    case Landform.Floodplain: return RegimePlain;
+                    case Landform.Depression: return elev >= 950 ? RegimePlateau : RegimePlain;
+                    default:
+                        if (elev >= 1350 && facts.Relief[tile] >= 450) return RegimeMountains;
+                        if (elev >= 950 && facts.Relief[tile] <= 380) return RegimePlateau;
+                        if (elev >= 450) return RegimeHills;
+                        return RegimePlain;
+                }
+            }
+            if (elev >= 1250 && Math.Abs(tpi) >= 100) return RegimeMountains;
+            if (elev >= 950) return RegimePlateau;
+            if (elev >= 380) return RegimeHills;
+            if (tpi <= -90) return RegimeValley;
+            return RegimePlain;
+        }
+
+        static short[] ComputeTopographicPositionIndex(WorldData world, CancellationToken cancel)
+        {
+            int w = world.Width, h = world.Height, n = world.Count;
+            // Fast separable 5-tap horizontal + 5-tap vertical dry-land mean (O(N), wrapped in X).
+            var hSum = new int[n];
+            var hCnt = new byte[n];
+            for (int y = 0; y < h; y++)
+            {
+                if ((y & 15) == 0) cancel.ThrowIfCancellationRequested();
+                int row = y * w;
+                for (int x = 0; x < w; x++)
+                {
+                    int sum = 0;
+                    byte cnt = 0;
+                    for (int dx = -2; dx <= 2; dx++)
+                    {
+                        int nx = x + dx;
+                        if (nx < 0) nx += w;
+                        else if (nx >= w) nx -= w;
+                        int idx = row + nx;
+                        if (FlatTerrainAnalysis.AreaWater(world.Water[idx])) continue;
+                        sum += world.Elevation[idx];
+                        cnt++;
+                    }
+                    hSum[row + x] = sum;
+                    hCnt[row + x] = cnt;
+                }
+            }
+
+            var tpi = new short[n];
+            for (int y = 0; y < h; y++)
+            {
+                if ((y & 15) == 0) cancel.ThrowIfCancellationRequested();
+                int row = y * w;
+                int y0 = Math.Max(0, y - 2), y1 = Math.Min(h - 1, y + 2);
+                for (int x = 0; x < w; x++)
+                {
+                    int idx = row + x;
+                    if (FlatTerrainAnalysis.AreaWater(world.Water[idx])) continue;
+                    int sum = 0, cnt = 0;
+                    for (int ny = y0; ny <= y1; ny++)
+                    {
+                        int k = ny * w + x;
+                        sum += hSum[k];
+                        cnt += hCnt[k];
+                    }
+                    if (cnt > 0)
+                    {
+                        int mean = sum / cnt;
+                        tpi[idx] = (short)FMath.Clamp(world.Elevation[idx] - mean, short.MinValue, short.MaxValue);
+                    }
+                }
+            }
+            return tpi;
+        }
+
         static PartitionContext BuildPartitionContext(WorldData world, List<int> cells, CancellationToken cancel)
         {
-            if (cells != null) return new PartitionContext(null, null);
-            int n = world.Count;
-            var basins = new int[n];
-            Array.Fill(basins, -1);
+            if (cells != null) return new PartitionContext(null, null, null, null, null, null);
+            int n = world.Count, w = world.Width;
+
+            // 1) Assign distinct reach IDs to every river tributary segment (splitting at confluences)
+            //    so watershed divides between two tributary valleys of the SAME major river are detected!
+            var riverIndegree = new byte[n];
+            for (int i = 0; i < n; i++)
+            {
+                if ((i & 8191) == 0) cancel.ThrowIfCancellationRequested();
+                if (world.Water[i] != WaterKind.River) continue;
+                int ds = world.Downstream[i];
+                if (ds >= 0 && ds < n && world.Water[ds] == WaterKind.River && riverIndegree[ds] < 255)
+                    riverIndegree[ds]++;
+            }
+
+            var reachId = new int[n];
+            int nextReach = 1;
             var trail = new List<int>(64);
+            for (int i = 0; i < n; i++)
+            {
+                if ((i & 8191) == 0) cancel.ThrowIfCancellationRequested();
+                if (world.Water[i] != WaterKind.River || reachId[i] != 0) continue;
+                // Start a new reach at sources (indegree == 0) or confluences (indegree >= 2).
+                if (riverIndegree[i] == 1) continue;
+                int rid = nextReach++;
+                int cur = i;
+                for (int step = 0; step < 512; step++)
+                {
+                    if (reachId[cur] != 0) break;
+                    reachId[cur] = rid;
+                    int ds = world.Downstream[cur];
+                    if (ds < 0 || ds >= n || ds == cur || world.Water[ds] != WaterKind.River) break;
+                    if (riverIndegree[ds] >= 2) break;
+                    cur = ds;
+                }
+            }
+            // Catch any remaining cycle/unstarted river cells deterministically.
+            for (int i = 0; i < n; i++)
+            {
+                if (world.Water[i] == WaterKind.River && reachId[i] == 0)
+                    reachId[i] = nextReach++;
+            }
+
+            // 2) Trace terminal basins AND first-hit tributary/coastal sub-basins for every land tile.
+            var basins = new int[n];
+            var subBasins = new int[n];
+            Array.Fill(basins, -1);
             for (int i = 0; i < n; i++)
             {
                 if ((i & 4095) == 0) cancel.ThrowIfCancellationRequested();
                 if (basins[i] >= 0 || FlatTerrainAnalysis.AreaWater(world.Water[i])) continue;
                 int ds = world.Downstream[i];
-                if (ds < 0) { basins[i] = i; continue; }
+                if (ds < 0)
+                {
+                    basins[i] = i;
+                    subBasins[i] = reachId[i] > 0 ? reachId[i] : -(i + 1);
+                    continue;
+                }
                 trail.Clear();
-                int cur = i;
-                int sink = -1;
+                int cur = i, sink = -1;
                 for (int step = 0; step < 256; step++)
                 {
                     if (basins[cur] >= 0) { sink = basins[cur]; break; }
-                    basins[cur] = -2; // In-progress cycle sentinel
+                    basins[cur] = -2;
                     trail.Add(cur);
                     int next = world.Downstream[cur];
                     if (next < 0 || next == cur) { sink = cur; break; }
@@ -195,7 +373,64 @@ namespace Orbis.Flat
                 for (int k = 0; k < trail.Count; k++) basins[trail[k]] = sink;
             }
 
-            var onDivide = new bool[n];
+            for (int i = 0; i < n; i++)
+            {
+                if ((i & 4095) == 0) cancel.ThrowIfCancellationRequested();
+                if (subBasins[i] != 0 || FlatTerrainAnalysis.AreaWater(world.Water[i])) continue;
+                if (reachId[i] > 0) { subBasins[i] = reachId[i]; continue; }
+                trail.Clear();
+                int cur = i, sub = 0;
+                for (int step = 0; step < 192; step++)
+                {
+                    if (subBasins[cur] != 0 && subBasins[cur] != int.MinValue) { sub = subBasins[cur]; break; }
+                    if (reachId[cur] > 0) { sub = reachId[cur]; break; }
+                    subBasins[cur] = int.MinValue;
+                    trail.Add(cur);
+                    int next = world.Downstream[cur];
+                    if (next < 0 || next == cur) { sub = -(cur + 1); break; }
+                    if (FlatTerrainAnalysis.AreaWater(world.Water[next])) { sub = -(next + 1); break; }
+                    if (subBasins[next] == int.MinValue) { sub = -(next + 1); break; }
+                    cur = next;
+                }
+                if (sub == 0) sub = -(cur + 1);
+                for (int k = 0; k < trail.Count; k++) subBasins[trail[k]] = sub;
+            }
+
+            // 3) Compute 5x5 TPI, landform regimes, and river/coast proximity flags.
+            var tpi = ComputeTopographicPositionIndex(world, cancel);
+            var regime = new byte[n];
+            var bankFlags = new byte[n];
+            var curves = world.Facts?.RiverCurves;
+            for (int i = 0; i < n; i++)
+            {
+                if ((i & 4095) == 0) cancel.ThrowIfCancellationRequested();
+                var wk = world.Water[i];
+                if (FlatTerrainAnalysis.AreaWater(wk)) continue;
+                regime[i] = ClassifyRegime(world, i, tpi[i]);
+
+                byte flags = 0;
+                bool onCenter = wk == WaterKind.River;
+                if (!onCenter && curves != null && curves.TileSegmentCount(i) > 0)
+                {
+                    var sample = curves.SampleMap(i % w + .5f, i / w + .5f);
+                    if (sample.HalfWidth > 1e-5f && sample.Distance + sample.HalfWidth < .26f)
+                        onCenter = true;
+                }
+                if (onCenter) flags |= BankOnRiverCenter;
+
+                for (int d = 0; d < 4; d++)
+                {
+                    int nb = world.Neighbor(i, d);
+                    if (nb < 0) continue;
+                    var nw = world.Water[nb];
+                    if (FlatTerrainAnalysis.AreaWater(nw)) flags |= BankBesideShore;
+                    else if (!onCenter && (nw == WaterKind.River || RiverCurveCrossing(world, i, nb) != 0))
+                        flags |= BankBesideRiver;
+                }
+                bankFlags[i] = flags;
+            }
+
+            var ctx = new PartitionContext(basins, subBasins, tpi, regime, bankFlags, new bool[n]);
             for (int i = 0; i < n; i++)
             {
                 if ((i & 4095) == 0) cancel.ThrowIfCancellationRequested();
@@ -204,20 +439,20 @@ namespace Orbis.Flat
                 {
                     int nb = world.Neighbor(i, d);
                     if (nb < 0 || FlatTerrainAnalysis.AreaWater(world.Water[nb])) continue;
-                    if (WatershedDivideStrength(world, basins, i, nb) >= 220)
+                    if (WatershedDivideStrength(world, ctx, i, nb) >= 240)
                     {
-                        onDivide[i] = true;
+                        ctx.OnDivide[i] = true;
                         break;
                     }
                 }
             }
-            return new PartitionContext(basins, onDivide);
+            return ctx;
         }
 
         // Returns -1 when tile and next lie directly on the same drainage flow path (valley corridor),
         // 0 when they share a local valley/plain, or a positive barrier cost when separated by a real
-        // watershed divide (分水岭) draining into different valleys/basins.
-        static int WatershedDivideStrength(WorldData world, int[] basins, int tile, int next)
+        // watershed divide (分水岭/山脊线) draining into different tributary reaches or coastal basins.
+        static int WatershedDivideStrength(WorldData world, PartitionContext ctx, int tile, int next)
         {
             int dsA = world.Downstream[tile], dsB = world.Downstream[next];
             if (dsA < 0 || dsB < 0) return 0;
@@ -225,21 +460,21 @@ namespace Orbis.Flat
             if (dsA == dsB) return 0;
 
             // Check whether both drainage paths quickly merge in the same local hollow/tributary.
-            Span<int> pathA = stackalloc int[6];
+            Span<int> pathA = stackalloc int[5];
             int lenA = 0, cur = dsA;
-            for (int s = 0; s < 6 && cur >= 0; s++)
+            for (int s = 0; s < 5 && cur >= 0; s++)
             {
                 pathA[lenA++] = cur;
-                if (FlatTerrainAnalysis.AreaWater(world.Water[cur])) break;
+                if (FlatTerrainAnalysis.AreaWater(world.Water[cur]) || world.Water[cur] == WaterKind.River) break;
                 int nxt = world.Downstream[cur];
                 if (nxt == cur) break;
                 cur = nxt;
             }
             cur = dsB;
-            for (int s = 0; s < 6 && cur >= 0; s++)
+            for (int s = 0; s < 5 && cur >= 0; s++)
             {
                 for (int k = 0; k < lenA; k++) if (pathA[k] == cur) return 0;
-                if (FlatTerrainAnalysis.AreaWater(world.Water[cur])) break;
+                if (FlatTerrainAnalysis.AreaWater(world.Water[cur]) || world.Water[cur] == WaterKind.River) break;
                 int nxt = world.Downstream[cur];
                 if (nxt == cur) break;
                 cur = nxt;
@@ -252,27 +487,49 @@ namespace Orbis.Flat
             int fBx = FlatTerrainAnalysis.WrappedDX(dsB % w, next % w, w), fBy = dsB / w - next / w;
             bool diverges = (fAx * toX + fAy * toY) <= 0 && (fBx * (-toX) + fBy * (-toY)) <= 0;
 
-            int sinkA = basins != null ? basins[tile] : TraceSinkLocal(world, tile);
-            int sinkB = basins != null ? basins[next] : TraceSinkLocal(world, next);
+            int sinkA = ctx?.Basins != null ? ctx.Basins[tile] : TraceSinkLocal(world, tile);
+            int sinkB = ctx?.Basins != null ? ctx.Basins[next] : TraceSinkLocal(world, next);
+            int subA = ctx?.SubBasins != null ? ctx.SubBasins[tile] : sinkA;
+            int subB = ctx?.SubBasins != null ? ctx.SubBasins[next] : sinkB;
             int minElev = Math.Min(world.Elevation[tile], world.Elevation[next]);
+            int maxTpi = ctx?.Tpi != null ? Math.Max(ctx.Tpi[tile], ctx.Tpi[next]) : 0;
 
-            if (sinkA == sinkB)
+            if (sinkA == sinkB && subA == subB)
             {
-                // Sub-watershed spur ridge inside one large river basin (only meaningful on elevated ground).
-                if (!diverges || minElev < 260) return 0;
-                return Math.Min(340, 120 + (minElev - 260) / 4);
+                // Spur ridge inside one tributary sub-basin (meaningful on elevated/convex spurs).
+                if (!diverges || (minElev < 220 && maxTpi < 50)) return 0;
+                int spur = 140 + Math.Max(0, minElev - 220) / 3 + Math.Max(0, maxTpi - 40);
+                return Math.Min(460, spur);
             }
 
-            int sdx = FlatTerrainAnalysis.WrappedDX(sinkA % w, sinkB % w, w);
-            int sdy = sinkA / w - sinkB / w;
-            int sinkDistSq = sdx * sdx + sdy * sdy;
-            // Parallel lowland coastal tiles draining straight into adjacent sea cells are not a divide.
-            if (!diverges && sinkDistSq < 9 && minElev < 240) return 0;
-
-            int strength = diverges ? 260 : 165;
-            if (sinkDistSq >= 16) strength += 95;
-            if (minElev > 200) strength += Math.Min(680, (minElev - 200) * 55 / 100);
-            return strength;
+            // Different tributary river reaches OR different coastal ocean/lake sinks!
+            if (sinkA != sinkB)
+            {
+                int sdx = FlatTerrainAnalysis.WrappedDX(sinkA % w, sinkB % w, w);
+                int sdy = sinkA / w - sinkB / w;
+                int sinkDistSq = sdx * sdx + sdy * sdy;
+                // Flat parallel coastal strips draining directly into adjacent sea cells are not a mountain divide.
+                if (!diverges && sinkDistSq < 12 && minElev < 220 && maxTpi < 30) return 0;
+                int strength = diverges ? 310 : 185;
+                if (sinkDistSq >= 16) strength += 110;
+                if (minElev > 160) strength += Math.Min(820, (minElev - 160) * 65 / 100);
+                if (maxTpi > 25) strength += Math.Min(420, (maxTpi - 25) * 2);
+                if (ctx?.Regime != null && (ctx.Regime[tile] == RegimeMountains || ctx.Regime[next] == RegimeMountains))
+                    strength += 240;
+                return strength;
+            }
+            else
+            {
+                // Two distinct tributary reaches (subA != subB) inside a larger river system:
+                // this is the interfluve ridge separating adjacent tributary valleys!
+                if (!diverges && minElev < 220 && maxTpi < 30) return 0;
+                int strength = diverges ? 260 : 150;
+                if (minElev > 180) strength += Math.Min(620, (minElev - 180) * 52 / 100);
+                if (maxTpi > 25) strength += Math.Min(360, (maxTpi - 25) * 2);
+                if (ctx?.Regime != null && (ctx.Regime[tile] == RegimeMountains || ctx.Regime[next] == RegimeMountains))
+                    strength += 200;
+                return strength;
+            }
         }
 
         static (float X, float Y, float Z) TileUnitDir(WorldData world, int tile)
@@ -285,20 +542,22 @@ namespace Orbis.Flat
             return ((float)(Math.Sin(lon) * cl), (float)Math.Sin(lat), (float)(Math.Cos(lon) * cl));
         }
 
-        static int OrganicEdgeVariation(WorldData world, uint seed, int tile, int next)
+        static int OrganicEdgeVariation(WorldData world, uint seed, int tile, int next, bool flatPlain)
         {
-            // Spatially coherent 3D spherical micro-variation eliminates ruler-straight grid
-            // cuts on uniform plains while keeping zero date-line or polar seams.
+            // Spatially coherent multi-octave 3D spherical variation eliminates ruler-straight
+            // grid cuts on uniform flat plains while keeping zero date-line or polar seams.
             var a = TileUnitDir(world, tile);
             var b = TileUnitDir(world, next);
             double mx = (a.X + b.X) * .5, my = (a.Y + b.Y) * .5, mz = (a.Z + b.Z) * .5;
             double phase = (seed & 1023u) * 0.0061359;
-            double wave = Math.Sin(mx * 23.0 + mz * 17.0 + phase)
-                        + 0.55 * Math.Sin(my * 31.0 - mx * 19.0 + mz * 29.0 + phase * 1.7);
-            int coherent = (int)Math.Round((wave + 1.55) * 10.5);
+            double wave = Math.Sin(mx * 19.0 + mz * 13.0 + phase)
+                        + 0.60 * Math.Sin(my * 29.0 - mx * 17.0 + mz * 23.0 + phase * 1.7)
+                        + 0.35 * Math.Sin(mx * 47.0 + my * 41.0 - mz * 37.0 + phase * 2.9);
+            double amp = flatPlain ? 19.0 : 8.0;
+            int coherent = (int)Math.Round((wave + 1.95) * amp);
             uint pair = unchecked((uint)Math.Min(tile, next) * 0x9e3779b9u ^ (uint)Math.Max(tile, next) * 0x85ebca6bu);
-            int jitter = (int)(FMath.Hash(seed ^ pair) % 13);
-            return coherent + jitter;
+            int jitter = (int)(FMath.Hash(seed ^ pair) % (flatPlain ? 17u : 9u));
+            return Math.Max(0, coherent + jitter);
         }
 
         static int BiomeBoundaryCost(WorldData world, int tile, int next)
@@ -309,7 +568,19 @@ namespace Orbis.Flat
             if (ba == bb || ba == Biome.Water || bb == Biome.Water) return 0;
             bool majorA = ba == Biome.Desert || ba == Biome.Alpine || ba == Biome.Snow || ba == Biome.Tundra || ba == Biome.Wetland;
             bool majorB = bb == Biome.Desert || bb == Biome.Alpine || bb == Biome.Snow || bb == Biome.Tundra || bb == Biome.Wetland;
-            return (majorA || majorB) ? 95 : 42;
+            return (majorA || majorB) ? 115 : 46;
+        }
+
+        static int RegimeTransitionCost(byte ra, byte rb)
+        {
+            if (ra == rb) return 0;
+            if (ra > rb) { byte tmp = ra; ra = rb; rb = tmp; }
+            // Lowland plain/valley vs mountain/plateau is a strong geomorphological break (山麓/台缘)
+            if ((ra == RegimePlain || ra == RegimeValley) && (rb == RegimeMountains || rb == RegimePlateau)) return 320;
+            if ((ra == RegimePlain || ra == RegimeValley) && rb == RegimeHills) return 165;
+            if (ra == RegimeHills && (rb == RegimeMountains || rb == RegimePlateau)) return 210;
+            if (ra == RegimePlateau && rb == RegimeMountains) return 185;
+            return 50; // Plain <-> Valley
         }
 
         int Edge(WorldData world, int tile, int next, PartitionContext ctx = null)
@@ -321,24 +592,58 @@ namespace Orbis.Flat
             int minH = Math.Min(hA, hB), maxH = Math.Max(hA, hB);
             int channelA = Channel(terrain[tile]), channelB = Channel(terrain[next]);
             bool fallA = IsFallbackRiver(world, tile), fallB = IsFallbackRiver(world, next);
-            int bank = fallA != fallB ? 360 + 100 * Math.Max(channelA, channelB) : 0;
+            int bank = fallA != fallB ? 380 + 110 * Math.Max(channelA, channelB) : 0;
             bank = Math.Max(bank, RiverCurveCrossing(world, tile, next));
 
-            int divide = WatershedDivideStrength(world, ctx?.Basins, tile, next);
-            if (divide < 0 && dh < 250 && bank == 0)
-                travel = travel * 78 / 100; // Valley drainage corridor flows smoothly along rivers/valleys
+            int divide = WatershedDivideStrength(world, ctx, tile, next);
             int divideCost = divide > 0 ? divide : 0;
 
-            // Nonlinear slope + foothill slope-break + high-mountain drag snaps borders onto ridges & mountain feet.
-            int slopeCost = dh <= 120 ? dh * 4 / 10 : 48 + (dh - 120) * 9 / 10;
-            if (minH < 450 && maxH >= 750) slopeCost += 155;
-            if (minH < 1200 && maxH >= 1650) slopeCost += 175;
-            if (minH > 900) slopeCost += Math.Min(320, (minH - 900) / 5);
+            // Natural corridor affinity: provinces flow smoothly ALONG riverbanks, valley bottoms
+            // and gentle coastlines instead of chopping river valleys into perpendicular boxes.
+            if (bank == 0 && dh < 220)
+            {
+                byte fA = ctx?.BankFlags != null ? ctx.BankFlags[tile] : (byte)0;
+                byte fB = ctx?.BankFlags != null ? ctx.BankFlags[next] : (byte)0;
+                if ((fA & BankBesideRiver) != 0 && (fB & BankBesideRiver) != 0)
+                    travel = travel * 64 / 100;
+                else if (divide < 0)
+                    travel = travel * 70 / 100;
+                else if ((fA & BankBesideShore) != 0 && (fB & BankBesideShore) != 0 && maxH < 340 && dh < 150)
+                    travel = travel * 82 / 100;
+            }
 
-            int crest = 55 * Math.Abs(Crest(terrain[tile]) - Crest(terrain[next]));
+            // Strong nonlinear slope cost + elevation-band breaks snap borders onto foothills & contours.
+            int slopeCost = dh <= 60
+                ? dh * 6 / 10
+                : dh <= 220
+                    ? 36 + (dh - 60) * 18 / 10
+                    : 324 + (dh - 220) * 30 / 10;
+            if (minH < 350 && maxH >= 520) slopeCost += 180;
+            if (minH < 850 && maxH >= 1080) slopeCost += 260;
+            if (minH < 1500 && maxH >= 1750) slopeCost += 320;
+            if (minH > 900) slopeCost += Math.Min(340, (minH - 900) / 4);
+
+            // Landform regime break + HAND (Height Above Nearest Drainage) wall break + convex ridge spine.
+            int terrainBreak = 0;
+            if (ctx?.Regime != null)
+                terrainBreak += RegimeTransitionCost(ctx.Regime[tile], ctx.Regime[next]);
+            var hand = world.Facts?.Hand;
+            if (hand != null)
+            {
+                float dHand = Math.Abs(hand[tile] - hand[next]);
+                if (dHand > 75f) terrainBreak += Math.Min(420, (int)((dHand - 75f) * 1.45f));
+            }
+            if (ctx?.Tpi != null && minH >= 220)
+            {
+                int maxTpi = Math.Max(ctx.Tpi[tile], ctx.Tpi[next]);
+                if (maxTpi > 60) terrainBreak += Math.Min(480, (maxTpi - 60) * 2);
+            }
+
+            int crest = 75 * Math.Abs(Crest(terrain[tile]) - Crest(terrain[next]));
             int biome = BiomeBoundaryCost(world, tile, next);
-            int variation = OrganicEdgeVariation(world, geometry.Seed, tile, next);
-            return travel + variation + slopeCost + crest + bank + divideCost + biome;
+            bool flatPlain = dh < 60 && divideCost == 0 && bank == 0 && terrainBreak == 0;
+            int variation = OrganicEdgeVariation(world, geometry.Seed, tile, next, flatPlain);
+            return travel + variation + slopeCost + terrainBreak + crest + bank + divideCost + biome;
         }
 
         public static bool HasSurveyedRiverCrossing(WorldData world, int tile, int next) =>
@@ -400,26 +705,97 @@ namespace Orbis.Flat
             internal int Tile, Score, Weight;
         }
 
-        // Score prospective province heartlands ("因山川置郡"): prefer riverbanks, coastal lowlands,
-        // fertile valleys and basin bottoms while strongly avoiding ridges, cliffs and watershed divides.
+        // Assigns each tile to its nearest staggered-hex jittered Voronoi cell (O(1), 9-cell check).
+        // Eliminates the axis-aligned horizontal/vertical grid cuts caused by rectangular (band, col) bins.
+        int HexStrataKey(int tile, out double centerDistSq)
+        {
+            int w = geometry.Width, h = geometry.Height, bands = geometry.Bands;
+            int row = tile / w, colX = tile % w;
+            double gy = (row + .5) * bands / h;
+            int baseBand = Math.Max(0, Math.Min(bands - 1, (int)Math.Floor(gy)));
+            int bestKey = baseBand * w;
+            double bestDistSq = double.MaxValue;
+
+            for (int db = -1; db <= 1; db++)
+            {
+                int b = baseBand + db;
+                if (b < 0 || b >= bands) continue;
+                int cols = geometry.Columns[b];
+                double stagger = (b & 1) * .5;
+                double gx = ((colX + geometry.Phase[b]) % w + .5) * cols / w;
+                int baseC = (int)Math.Floor(gx - stagger);
+                for (int dc = -1; dc <= 1; dc++)
+                {
+                    int c = (baseC + dc) % cols;
+                    if (c < 0) c += cols;
+                    int key = b * w + c;
+                    uint hash = FMath.Hash(geometry.Seed ^ (uint)key ^ 0x23bd74afu);
+                    double jx = .16 + .68 * ((hash & 65535u) / 65535.0);
+                    double jy = .16 + .68 * ((hash >> 16) / 65535.0);
+                    double cx = c + stagger + jx;
+                    double cy = b + jy;
+                    double dx = gx - cx;
+                    if (dx > cols * .5) dx -= cols;
+                    else if (dx < -cols * .5) dx += cols;
+                    double dy = gy - cy;
+                    double d2 = dx * dx + dy * dy;
+                    if (d2 < bestDistSq || (d2 == bestDistSq && key < bestKey))
+                    {
+                        bestDistSq = d2;
+                        bestKey = key;
+                    }
+                }
+            }
+            centerDistSq = bestDistSq;
+            return bestKey;
+        }
+
+        // Score prospective province heartlands ("因山川置郡"): strongly prefer dry riverbanks,
+        // fertile valley floors, floodplains and coastal lowlands while repelling ridges,
+        // mountain divides and river centerlines so provinces grow FROM valleys UP TO mountain ridges!
         int SiteScore(WorldData world, int tile, PartitionContext ctx, out int strataKey)
         {
-            int row = tile / geometry.Width, band = row * geometry.Bands / geometry.Height;
-            int columns = geometry.Columns[band], x = (tile % geometry.Width + geometry.Phase[band]) % geometry.Width;
-            int col = x * columns / geometry.Width;
-            strataKey = band * geometry.Width + col;
-            uint h = FMath.Hash(geometry.Seed ^ (uint)strataKey ^ 0x23bd74afu);
-            double sampleX = (x + .5) * columns / geometry.Width - col;
-            double sampleY = (row + .5) * geometry.Bands / geometry.Height - band;
-            double dx = sampleX - (.18 + .64 * (h & 65535) / 65535);
-            double dy = sampleY - (.18 + .64 * (h >> 16) / 65535);
-            int score = (int)(1150 * (dx * dx + dy * dy))
-                      + 950 * Crest(terrain[tile])
-                      + (IsFallbackRiver(world, tile) ? 1800 : 350) * Channel(terrain[tile]);
+            strataKey = HexStrataKey(tile, out double centerDistSq);
+            // Weak gentle centering (110 vs old 1150) breaks ties on flat plains while letting
+            // true geomorphological heartlands dominate wherever mountains, valleys or rivers exist.
+            int score = (int)(110 * centerDistSq)
+                      + 1050 * Crest(terrain[tile])
+                      + (IsFallbackRiver(world, tile) ? 2400 : 1200) * Channel(terrain[tile]);
 
             int elev = world.Elevation[tile];
-            if (elev > 600) score += (elev - 600) * 6 / 5;
-            if (ctx?.OnDivide != null && ctx.OnDivide[tile]) score += 1600;
+            if (elev > 450) score += (elev - 450) * 7 / 5;
+            if (ctx?.OnDivide != null && ctx.OnDivide[tile]) score += 1900;
+
+            if (ctx?.BankFlags != null)
+            {
+                byte bf = ctx.BankFlags[tile];
+                if ((bf & BankOnRiverCenter) != 0) score += 2400; // Never seed right ON a river centerline
+                else if ((bf & BankBesideRiver) != 0) score -= 950; // Prime riverbank heartland
+                else if ((bf & BankBesideShore) != 0 && elev < 360) score -= 540; // Coastal lowland harbor
+            }
+
+            if (ctx?.Regime != null)
+            {
+                score += ctx.Regime[tile] switch
+                {
+                    RegimePlain => -320,
+                    RegimeValley => -760,
+                    RegimeHills => 260,
+                    RegimePlateau => 120,
+                    _ => 1150
+                };
+            }
+            var facts = world.Facts;
+            if (facts?.Forms != null && facts.Forms[tile] == Landform.Floodplain) score -= 520;
+            if (facts?.Hand != null && facts.Hand[tile] > 100f)
+                score += Math.Min(1200, (int)((facts.Hand[tile] - 100f) * 2.0f));
+
+            if (ctx?.Tpi != null)
+            {
+                int t = ctx.Tpi[tile];
+                if (t < 0) score += Math.Max(-720, t * 4);       // Concave valley bottom
+                else if (t > 0) score += Math.Min(1600, t * 6);  // Convex ridge / summit
+            }
 
             bool nearRiver = false, nearShore = false;
             int sumNbElev = 0, nbLand = 0, maxSlope = 0;
@@ -439,23 +815,27 @@ namespace Orbis.Flat
                     if (diff > maxSlope) maxSlope = diff;
                 }
             }
-            if (nearRiver) score -= 900;
-            else if (nearShore && elev < 360) score -= 460;
-            if (nbLand > 0)
+            if (ctx?.BankFlags == null)
+            {
+                if (nearRiver) score -= 900;
+                else if (nearShore && elev < 360) score -= 460;
+            }
+            if (nbLand > 0 && ctx?.Tpi == null)
             {
                 int meanNb = sumNbElev / nbLand;
-                if (elev < meanNb) score -= Math.Min(600, (meanNb - elev) * 3); // Concave valley bottom
+                if (elev < meanNb) score -= Math.Min(600, (meanNb - elev) * 3);
             }
-            if (maxSlope > 220) score += (maxSlope - 220) * 3;
+            if (maxSlope > 180) score += (maxSlope - 180) * 3;
             float runoff = world.Runoff[tile];
-            if (runoff > 0.1f) score -= Math.Min(380, (int)(Math.Sqrt(runoff) * 35f));
+            if (runoff > 0.1f) score -= Math.Min(420, (int)(Math.Sqrt(runoff) * 38f));
+            score += (int)(FMath.Hash(geometry.Seed ^ (uint)tile ^ 0x91e10da5u) % 19u);
             return score;
         }
 
         // Partition open dry land into barrier-bounded compartments (separated by rivers, surveyed rivers,
-        // steep cliffs and mountain crests) so BOTH banks of a river and BOTH flanks of a mountain range
-        // receive balanced simultaneous seeds instead of row-major sequential slicing.
-        Dictionary<int, int> BuildOpenCompartments(WorldData world, List<int> cells, CancellationToken cancel)
+        // steep cliffs, mountain crests and major mountain watershed divides) so BOTH banks of every river
+        // and BOTH flanks of every mountain range receive balanced simultaneous valley seeds.
+        Dictionary<int, int> BuildOpenCompartments(WorldData world, List<int> cells, PartitionContext ctx, CancellationToken cancel)
         {
             var compOf = new Dictionary<int, int>();
             int count = cells == null ? labels.Length : cells.Count;
@@ -476,7 +856,7 @@ namespace Orbis.Flat
                     {
                         int nb = world.Neighbor(t, d);
                         if (nb < 0 || labels[nb] != Open || IsBarrierTile(world, nb) || compOf.ContainsKey(nb)) continue;
-                        if (CrossesHardEdge(world, t, nb)) continue;
+                        if (CrossesHardEdge(world, t, nb) || CrossesMountainDivide(world, ctx, t, nb)) continue;
                         compOf[nb] = cid;
                         queue.Enqueue(nb);
                     }
@@ -488,19 +868,22 @@ namespace Orbis.Flat
         void SeedProvince(WorldData world, int seedTile, int id, FloodHeap heap, Edit edit, PartitionContext ctx)
         {
             Assign(seedTile, id, edit);
-            ctx.SeedDirs[id] = TileUnitDir(world, seedTile);
+            var dir = TileUnitDir(world, seedTile);
+            int subBasin = ctx?.SubBasins != null ? ctx.SubBasins[seedTile] : 0;
+            byte regime = ctx?.Regime != null ? ctx.Regime[seedTile] : RegimePlain;
+            ctx.Seeds[id] = new SeedProfile(dir.X, dir.Y, dir.Z, world.Elevation[seedTile], subBasin, regime);
         }
 
         // Geographic strata only space prospective centres. All borders are cut by
         // competing shortest paths over actual land edges; rivers, surveyed river lines,
-        // steep escarpments, mountain crests and watershed divides form natural geographic divides.
+        // steep escarpments, mountain crests, foothill breaks and watershed divides form natural borders.
         void Partition(WorldData world, List<int> cells, Edit edit, CancellationToken cancel)
         {
             int count = cells == null ? labels.Length : cells.Count;
             var ctx = BuildPartitionContext(world, cells, cancel);
-            var compartments = BuildOpenCompartments(world, cells, cancel);
+            var compartments = BuildOpenCompartments(world, cells, ctx, cancel);
 
-            // Key candidate sites by (strataKey, compartmentId) so rivers and mountain ranges
+            // Key candidate sites by (hexStrataKey, compartmentId) so rivers and mountain ranges
             // seed BOTH banks/flanks simultaneously in the primary wave.
             var sites = new Dictionary<long, Site>();
             for (int i = 0; i < count; i++)
@@ -525,27 +908,38 @@ namespace Orbis.Flat
             seeds.Sort();
             var heap = new FloodHeap();
             int firstId = NextId;
+            // Reserve headroom (~0.35 * Target below Maximum) during the primary wave so leftover
+            // riverbank bends & small interfluve pockets can cleanly merge into their same-bank neighbor.
+            int softMax = Math.Max(geometry.Target, geometry.Target * 11 / 8);
             foreach (int seed in seeds) SeedProvince(world, seed, NewId(), heap, edit, ctx);
             foreach (int seed in seeds) OfferNeighbors(world, seed, labels[seed], 0, heap, edit, barrierPass: false, ctx);
-            Grow(world, heap, edit, cancel, barrierPass: false, ctx);
+            Grow(world, heap, edit, cancel, barrierPass: false, ctx, softMax);
 
             // Remainder pass: collect unclaimed valleys, narrow river banks and islands into
             // connected basins, seed their best terrain heartlands simultaneously (splitting
             // oversized basins cleanly) rather than slicing them in row-major order.
             SeedRemainingOpenBasins(world, cells, count, heap, edit, cancel, ctx);
 
-            // Prefer an adjoining unit on the SAME bank/flank/valley for a small dry-land fringe.
-            // Never merge across a river, surveyed river line, steep cliff or mountain crest.
+            // Absorb small dry-land fringes & pinched river-bend slivers (smallest first) into an
+            // adjoining unit on the SAME bank/flank/valley. Never merge across a river, cliff or crest.
+            var smallIds = new List<(int Weight, int Id)>();
             for (int id = firstId; id < NextId; id++)
+                if (provinces.TryGetValue(id, out var g) && (g.Weight < geometry.Target / 2 || g.Tiles.Count <= 3))
+                    smallIds.Add((g.Weight, id));
+            smallIds.Sort((a, b) => a.Weight != b.Weight ? a.Weight.CompareTo(b.Weight) : a.Id.CompareTo(b.Id));
+            for (int k = 0; k < smallIds.Count; k++)
             {
-                if ((id & 4095) == 0) cancel.ThrowIfCancellationRequested();
-                if (!provinces.TryGetValue(id, out var group) || group.Weight >= geometry.Target * 2 / 5) continue;
+                if ((k & 4095) == 0) cancel.ThrowIfCancellationRequested();
+                int id = smallIds[k].Id;
+                if (!provinces.TryGetValue(id, out var group) || (group.Weight >= geometry.Target / 2 && group.Tiles.Count > 3)) continue;
                 int target = NeighborFor(world, group.Tiles, group.Weight, id, firstId, false, edit, out _, barrierAttach: false, ctx: ctx);
                 if (target != 0)
                     while (group.Tiles.Count != 0) Assign(group.Tiles[group.Tiles.Count - 1], target, edit);
             }
 
-            // Polish awkward 1-tile noses on gentle open ground without ever crossing a river, cliff, crest or divide.
+            // Two passes to polish awkward 1-tile noses on open ground without ever crossing
+            // a river, cliff, crest, landform break or watershed divide.
+            PolishDryBorders(world, cells, count, firstId, edit, cancel, ctx);
             PolishDryBorders(world, cells, count, firstId, edit, cancel, ctx);
 
             // Stage 2: Attach fallback river beds and mountain crest tiles cleanly to ONE adjacent bank/flank.
@@ -569,7 +963,7 @@ namespace Orbis.Flat
                     heap.Push(tile, ((long)Edge(world, tile, n, ctx) << 32) | (uint)nid);
                 }
             }
-            Grow(world, heap, edit, cancel, barrierPass: true, ctx);
+            Grow(world, heap, edit, cancel, barrierPass: true, ctx, geometry.Maximum);
 
             // Any remaining barrier tiles (e.g., all-river islands, wide mountain ranges or edges whose
             // adjacent banks are already at capacity) attach if room exists or form their own barrier unit.
@@ -582,7 +976,7 @@ namespace Orbis.Flat
                 if (id == 0) id = NewId();
                 Assign(tile, id, edit);
                 OfferNeighbors(world, tile, id, 0, heap, edit, barrierPass: true, ctx);
-                Grow(world, heap, edit, cancel, barrierPass: true, ctx);
+                Grow(world, heap, edit, cancel, barrierPass: true, ctx, geometry.Maximum);
             }
         }
 
@@ -611,8 +1005,19 @@ namespace Orbis.Flat
                         }
                     }
                     basin.Sort();
+                    // If this small leftover pocket sits right next to an existing same-bank province with room,
+                    // absorb it directly instead of spawning a pinched 1-4 tile micro-province!
+                    if (weight < geometry.Target / 2 || basin.Count <= 3)
+                    {
+                        int host = NeighborFor(world, basin, weight, 0, 1, false, edit, out _, barrierAttach: false, ctx: ctx);
+                        if (host != 0)
+                        {
+                            for (int k = 0; k < basin.Count; k++) Assign(basin[k], host, edit);
+                            continue;
+                        }
+                    }
+
                     int needed = Math.Max(1, (weight + geometry.Target - 1) / geometry.Target);
-                    // Pick first seed by best terrain SiteScore, then spread additional seeds by farthest spherical distance.
                     int firstSeed = basin[0], bestScore = int.MaxValue;
                     for (int k = 0; k < basin.Count; k++)
                     {
@@ -637,7 +1042,7 @@ namespace Orbis.Flat
                                 double d2 = dx * dx + dy * dy + dz * dz;
                                 if (d2 < minChordSq) minChordSq = d2;
                             }
-                            double metric = Math.Sqrt(minChordSq) * (geometry.Height / Math.PI) - SiteScore(world, t, ctx, out _) * 0.00025;
+                            double metric = Math.Sqrt(minChordSq) * (geometry.Height / Math.PI) - SiteScore(world, t, ctx, out _) * 0.00035;
                             if (metric > bestMetric) { bestMetric = metric; bestTile = t; }
                         }
                         if (bestTile < 0) break;
@@ -650,7 +1055,7 @@ namespace Orbis.Flat
                 extraSeeds.Sort();
                 foreach (int s in extraSeeds) SeedProvince(world, s, NewId(), heap, edit, ctx);
                 foreach (int s in extraSeeds) OfferNeighbors(world, s, labels[s], 0, heap, edit, barrierPass: false, ctx);
-                Grow(world, heap, edit, cancel, barrierPass: false, ctx);
+                Grow(world, heap, edit, cancel, barrierPass: false, ctx, geometry.Maximum);
             }
             // Final deterministic safety net for any capped single-tile pockets.
             for (int i = 0; i < count; i++)
@@ -661,7 +1066,7 @@ namespace Orbis.Flat
                 int id = NewId();
                 SeedProvince(world, tile, id, heap, edit, ctx);
                 OfferNeighbors(world, tile, id, 0, heap, edit, barrierPass: false, ctx);
-                Grow(world, heap, edit, cancel, barrierPass: false, ctx);
+                Grow(world, heap, edit, cancel, barrierPass: false, ctx, geometry.Maximum);
             }
         }
 
@@ -689,7 +1094,9 @@ namespace Orbis.Flat
                     int nid = labels[n];
                     if (nid == oldId) { safeSame++; continue; }
                     if (nid < firstId || IsBarrierTile(world, n) || CrossesHardEdge(world, tile, n)) continue;
-                    if (WatershedDivideStrength(world, ctx?.Basins, tile, n) >= 160) continue;
+                    if (WatershedDivideStrength(world, ctx, tile, n) >= 160) continue;
+                    if (ctx?.Regime != null && RegimeTransitionCost(ctx.Regime[tile], ctx.Regime[n]) >= 180) continue;
+                    if (Math.Abs(world.Elevation[tile] - world.Elevation[n]) >= 320) continue;
                     if (nid == candA || candA == 0) { candA = nid; cntA++; }
                     else if (nid == candB || candB == 0) { candB = nid; cntB++; }
                 }
@@ -721,8 +1128,8 @@ namespace Orbis.Flat
         void OfferNeighbors(WorldData world, int tile, int id, int distance, FloodHeap heap, Edit edit, bool barrierPass, PartitionContext ctx = null)
         {
             bool sourceRiver = IsFallbackRiver(world, tile);
-            (float X, float Y, float Z) seedDir = default;
-            bool hasSeedDir = !barrierPass && ctx != null && ctx.SeedDirs.TryGetValue(id, out seedDir);
+            SeedProfile seed = default;
+            bool hasSeed = !barrierPass && ctx != null && ctx.Seeds.TryGetValue(id, out seed);
             double radToTiles = geometry.Height / Math.PI;
             for (int d = 0; d < 4; d++)
             {
@@ -742,22 +1149,39 @@ namespace Orbis.Flat
                 {
                     if (IsBarrierTile(world, n) || CrossesHardEdge(world, tile, n)) continue;
                 }
-                int nextDistance = distance + Edge(world, tile, n, ctx);
-                int priorityKey = nextDistance;
-                if (hasSeedDir)
+                int stepCost = Edge(world, tile, n, ctx);
+                if (hasSeed)
                 {
-                    // Mild true spherical Euclidean tie-breaker turns L1 Manhattan box fronts into
-                    // smooth organic fronts on gentle plains while terrain edges still dominate hills/valleys.
+                    // Geomorphological seed-coherence: keep valley/plain provinces inside valleys/plains,
+                    // plateau provinces on their plateau, and opposing mountain flanks inside their own sub-basin!
+                    int elevDrift = Math.Abs(world.Elevation[n] - seed.Elev);
+                    if (elevDrift > 180) stepCost += Math.Min(620, (elevDrift - 180) * 65 / 100);
+                    if (ctx.Regime != null)
+                    {
+                        int regDiff = RegimeTransitionCost(ctx.Regime[n], seed.Regime);
+                        if (regDiff > 0) stepCost += regDiff / 2;
+                    }
+                    if (ctx.SubBasins != null && seed.SubBasin != 0 && ctx.SubBasins[n] != seed.SubBasin &&
+                        (world.Elevation[n] >= 180 || (ctx.Tpi != null && ctx.Tpi[n] > 25)))
+                        stepCost += 145;
+                }
+                int nextDistance = distance + stepCost;
+                int priorityKey = nextDistance;
+                if (hasSeed)
+                {
+                    // Light spherical compactness tie-breaker only breaks flat-plain symmetry while letting
+                    // ridges, valleys, foothills and riverbanks completely control border geometry.
                     var nd = TileUnitDir(world, n);
-                    double dx = nd.X - seedDir.X, dy = nd.Y - seedDir.Y, dz = nd.Z - seedDir.Z;
-                    priorityKey += (int)(Math.Sqrt(dx * dx + dy * dy + dz * dz) * radToTiles * 28.0);
+                    double dx = nd.X - seed.X, dy = nd.Y - seed.Y, dz = nd.Z - seed.Z;
+                    priorityKey += (int)(Math.Sqrt(dx * dx + dy * dy + dz * dz) * radToTiles * 12.0);
                 }
                 heap.Push(n, ((long)priorityKey << 32) | (uint)id);
             }
         }
 
-        void Grow(WorldData world, FloodHeap heap, Edit edit, CancellationToken cancel, bool barrierPass, PartitionContext ctx = null)
+        void Grow(WorldData world, FloodHeap heap, Edit edit, CancellationToken cancel, bool barrierPass, PartitionContext ctx = null, int maxWeight = -1)
         {
+            if (maxWeight <= 0) maxWeight = geometry.Maximum;
             int steps = 0;
             while (heap.Count != 0)
             {
@@ -765,17 +1189,17 @@ namespace Orbis.Flat
                 int tile = heap.Pop(out long priority);
                 if (labels[tile] != Open) continue;
                 int id = unchecked((int)priority);
-                if (provinces[id].Weight + WeightOf(tile) > geometry.Maximum) continue;
+                if (provinces[id].Weight + WeightOf(tile) > maxWeight) continue;
                 if (!barrierPass && CrossesOppositeBank(world, tile, id)) continue;
                 if (barrierPass && !IsFallbackRiver(world, tile) && CrossesOppositeRiverBank(world, tile, id)) continue;
                 // Offers come only from an already accepted neighbour of the same ID.
                 Assign(tile, id, edit);
                 int pathDist = (int)(priority >> 32);
-                if (!barrierPass && ctx != null && ctx.SeedDirs.TryGetValue(id, out var seedDir))
+                if (!barrierPass && ctx != null && ctx.Seeds.TryGetValue(id, out var seed))
                 {
                     var td = TileUnitDir(world, tile);
-                    double dx = td.X - seedDir.X, dy = td.Y - seedDir.Y, dz = td.Z - seedDir.Z;
-                    int heuristic = (int)(Math.Sqrt(dx * dx + dy * dy + dz * dz) * (geometry.Height / Math.PI) * 28.0);
+                    double dx = td.X - seed.X, dy = td.Y - seed.Y, dz = td.Z - seed.Z;
+                    int heuristic = (int)(Math.Sqrt(dx * dx + dy * dy + dz * dz) * (geometry.Height / Math.PI) * 12.0);
                     pathDist = Math.Max(0, pathDist - heuristic);
                 }
                 OfferNeighbors(world, tile, id, pathDist, heap, edit, barrierPass, ctx);
@@ -830,7 +1254,7 @@ namespace Orbis.Flat
                 if (barrierAttach && MergeCrossesOppositeRiverBank(world, cells, pair.Key)) continue;
                 var contact = pair.Value;
                 int area = provinces[pair.Key].Weight + weight;
-                long score = contact.TotalCost / contact.Faces - 25 * Math.Min(8, contact.Faces) +
+                long score = contact.TotalCost / contact.Faces - 28 * Math.Min(8, contact.Faces) +
                              35L * area / geometry.Target + 2L * Math.Max(0, area - geometry.Maximum);
                 if (score < best || (score == best && pair.Key < chosen))
                 {

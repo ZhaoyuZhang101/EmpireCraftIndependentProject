@@ -14,6 +14,7 @@ namespace Orbis.Flat
         readonly NaturalProvinceMap provinces;
         readonly Dictionary<int, int> slots = new Dictionary<int, int>();
         readonly List<int> ids = new List<int> { 0 };
+        readonly List<int> paletteIndex = new List<int> { -1 };
         readonly HashSet<int> dirtyChunks = new HashSet<int>();
         readonly Stack<int> freeSlots = new Stack<int>();
         readonly HashSet<int> recolored = new HashSet<int>();
@@ -59,6 +60,7 @@ namespace Orbis.Flat
                         if (oldId > 0 && provinces.TilesOf(oldId).Count == 0 && slots.Remove(oldId))
                         {
                             ids[oldSlot] = 0;
+                            if (oldSlot < paletteIndex.Count) paletteIndex[oldSlot] = -1;
                             freeSlots.Push(oldSlot);
                         }
                     }
@@ -75,7 +77,7 @@ namespace Orbis.Flat
             if (!rebuild && dirtyChunks.Count == 0) return false;
             if (rebuild)
             {
-                slots.Clear(); ids.Clear(); ids.Add(0); freeSlots.Clear(); recolored.Clear(); publishedColors = 0;
+                slots.Clear(); ids.Clear(); ids.Add(0); paletteIndex.Clear(); paletteIndex.Add(-1); freeSlots.Clear(); recolored.Clear(); publishedColors = 0;
                 var pixels = districts.GetPixelData<Color32>(0);
                 for (int i = 0; i < world.Count; i++) pixels[i] = Pixel(i);
                 districts.Apply(false, false);
@@ -126,17 +128,38 @@ namespace Orbis.Flat
                 {
                     slot = freeSlots.Pop();
                     ids[slot] = id;
+                    if (slot < paletteIndex.Count) paletteIndex[slot] = -1;
                     recolored.Add(slot);
                 }
                 else
                 {
                     slot = ids.Count;
                     ids.Add(id);
+                    paletteIndex.Add(-1);
                 }
                 slots.Add(id, slot);
             }
             return new Color32((byte)slot, (byte)(slot >> 8), (byte)(slot >> 16), (byte)(slot >> 24));
         }
+
+        // 14 harmonious hand-tinted cartographic atlas hues (warm parchment tones) with high neighbor contrast.
+        static readonly (float H, float S, float V)[] AtlasPalette =
+        {
+            (0.04f, 0.28f, 0.87f), // Terracotta rose
+            (0.11f, 0.30f, 0.90f), // Warm ochre
+            (0.16f, 0.24f, 0.88f), // Antique gold
+            (0.24f, 0.25f, 0.83f), // Olive sage
+            (0.35f, 0.27f, 0.81f), // Meadow celadon
+            (0.45f, 0.26f, 0.82f), // Jade teal
+            (0.54f, 0.27f, 0.85f), // Slate cerulean
+            (0.61f, 0.24f, 0.86f), // Periwinkle blue
+            (0.71f, 0.20f, 0.86f), // Lavender mist
+            (0.95f, 0.23f, 0.88f), // Dusty coral
+            (0.08f, 0.23f, 0.82f), // Umber sand
+            (0.29f, 0.22f, 0.87f), // Spring lichen
+            (0.49f, 0.22f, 0.88f), // River mist
+            (0.14f, 0.19f, 0.84f), // Parchment buff
+        };
 
         void UpdatePalette()
         {
@@ -149,6 +172,7 @@ namespace Orbis.Flat
                 publishedColors = 0;
             }
             if (publishedColors == ids.Count && recolored.Count == 0) return;
+            while (paletteIndex.Count < ids.Count) paletteIndex.Add(-1);
             var pixels = colors.GetPixelData<Color>(0);
             pixels[0] = default;
             for (int i = Math.Max(1, publishedColors); i < ids.Count; i++) Paint(i);
@@ -159,9 +183,40 @@ namespace Orbis.Flat
 
             void Paint(int i)
             {
-                uint hash = FMath.Hash((uint)ids[i]);
-                Color tint = Color.HSVToRGB(((hash & 0xffffu) / 65536f * .67f + .02f), .18f + ((hash >> 16) & 31) / 220f,
-                    .78f + ((hash >> 21) & 31) / 185f);
+                int pid = ids[i];
+                if (pid <= 0) { paletteIndex[i] = -1; pixels[i] = default; return; }
+                uint used = 0u;
+                var tiles = provinces.TilesOf(pid);
+                for (int k = 0; k < tiles.Count; k++)
+                {
+                    int t = tiles[k];
+                    for (int d = 0; d < 4; d++)
+                    {
+                        int nb = world.Neighbor(t, d);
+                        if (nb < 0) continue;
+                        int np = provinces.ProvinceAt(nb);
+                        if (np <= 0 || np == pid) continue;
+                        if (slots.TryGetValue(np, out int ns) && ns < paletteIndex.Count)
+                        {
+                            int pi = paletteIndex[ns];
+                            if (pi >= 0 && pi < AtlasPalette.Length) used |= 1u << pi;
+                        }
+                    }
+                }
+                uint hash = FMath.Hash((uint)pid ^ 0x517cc1b7u);
+                int start = (int)(hash % (uint)AtlasPalette.Length);
+                int chosen = start;
+                for (int step = 0; step < AtlasPalette.Length; step++)
+                {
+                    int cand = (start + step) % AtlasPalette.Length;
+                    if ((used & (1u << cand)) == 0u) { chosen = cand; break; }
+                }
+                paletteIndex[i] = chosen;
+                var p = AtlasPalette[chosen];
+                float hJit = (((hash >> 8) & 31u) / 31f - .5f) * .022f;
+                float sJit = (((hash >> 13) & 31u) / 31f - .5f) * .04f;
+                float vJit = (((hash >> 18) & 31u) / 31f - .5f) * .04f;
+                Color tint = Color.HSVToRGB((p.H + hJit + 1f) % 1f, Mathf.Clamp01(p.S + sJit), Mathf.Clamp01(p.V + vJit));
                 tint.a = i;
                 pixels[i] = tint;
             }
