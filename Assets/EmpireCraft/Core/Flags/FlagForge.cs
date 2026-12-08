@@ -36,11 +36,12 @@ public static class FlagForge
 {
     public static bool Supports(string civ) => FlagAncient.Cultures.ContainsKey(civ);
 
-    // 华夏古代用哪一种：0 本文化抽的旗，1 五德牙旗，2 古龙旗
+    // 华夏古代用哪一种：0 本文化抽的旗，1 五德牙旗(两种都写国号的字)。
+    // 独立游戏去掉了古龙旗(用户 2026-12-08 "古代华夏百分百用汉字旗")：原来抽到古龙旗的一成归五德牙旗
     private static int HuaxiaAncientKind(FlagSpec s)
     {
         double roll = new PyRandom(s.DesignSeed + 11).Random();
-        return roll < 0.7 ? 0 : roll < 0.9 ? 1 : 2;
+        return roll < 0.7 ? 0 : 1;
     }
 
     public static FlagImage Flag(FlagSpec s)
@@ -59,7 +60,6 @@ public static class FlagForge
         {
             int kind = HuaxiaAncientKind(s);
             if (kind == 1) return FlagModern.Yaqi(s.Virtue, s.Name, new PyRandom(s.DesignSeed + 13).Random() < 0.4);
-            if (kind == 2) return FlagModern.DragonFlag(s.Virtue, s.DesignSeed, true);
         }
         return FlagAncient.Render(FlagAncient.Make(s.Civ, s.DesignSeed, s.Name));
     }

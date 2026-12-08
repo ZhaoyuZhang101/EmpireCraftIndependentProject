@@ -6,7 +6,7 @@ namespace EmpireCraft.Core
 {
 // 万国史馆里的国旗、国徽：照模组 KingdomFlagSystem.SpecOf 的规则定这国挂哪一面(生成器本身见 Flags/，与模组同一套)。
 //   · 文化 → 国旗规则里的文明(CivOf，与模组一字不差)；
-//   · 近代政体挂"民族层 + 执政理念层"的近代旗；华夏工业时代起(还没改近代政体)挂三辰旗或龙旗；其余挂本文明古代旗；
+//   · 近代政体挂"民族层 + 执政理念层"的近代旗；华夏(含游牧汉化政权)立宪以前一律汉字旗，立宪后挂三辰旗或龙旗；其余挂本文明古代旗；
 //   · 郡县、行省、总督府这类直辖行政区挂中央的，诸侯、藩属有自己的君主，挂自己的；
 //   · 换王朝整面重抽：史馆里一个条目就是一个王朝，王朝号取执政宗族，五德按同一国的先后王朝相生推位。
 // 模组里原始政体、部落挂原版随机旗；独立游戏里没有原版旗图，这里给它们挂本文明的古代旗。
@@ -123,6 +123,8 @@ public static class PolityFlags
         if (string.IsNullOrEmpty(culture)) culture = p.CultureId;
         string civ = CivOf(culture);
         if (civ == null || !FlagForge.Supports(civ)) return null;
+        // 游牧汉化政权(用户 2026-12-08 "游牧汉化政权也是")挂华夏的汉字旗
+        if (civ == "游牧" && Sinicized(flagRealm, p)) civ = "华夏";
 
         // 同一国前面有几个王朝(五德相生推位；立国起点照模组取国号 %5)
         int realmId = flagRealm?.Id ?? p.RealmId;
@@ -164,7 +166,8 @@ public static class PolityFlags
                 spec.Stage = FlagStage.Modern;
                 spec.Ideology = IdeologyNames.TryGetValue(IdeologyFamilies.StateIdeology(flagRealm), out string name) ? name : "中间派";
             }
-            else if (civ == "华夏" && EmpireLawSystem.GetEraTier(flagRealm) >= 7) spec.Stage = FlagStage.Transition;
+            // 华夏立宪以前一律汉字旗，立宪后才挂三辰旗、龙旗这类图案旗(用户 2026-12-08 "立宪后才可用图案"；模组按工业时代)
+            else if (civ == "华夏" && Constituted(flagRealm)) spec.Stage = FlagStage.Transition;
             else spec.Stage = FlagStage.Ancient;
         }
         else
@@ -172,6 +175,65 @@ public static class PolityFlags
             spec.Stage = p.RegimeType == nameof(RegimeType.Modern) ? FlagStage.Modern : FlagStage.Ancient;
         }
         return spec;
+    }
+
+    // ───────── 地图铺旗(国旗图层) ─────────
+    // 一面旗铺到地图上用的：底色(领土整片涂它)与主纹(缩小摆在领土中间，自上而下，0 = 透明露出底色)，取法见 FlagMapMark
+    public sealed class MapMark
+    {
+        public string Key;
+        public int Ground;     // 0xRRGGBB
+        public int Size;
+        public int[] Argb;
+    }
+
+    private static readonly Dictionary<string, MapMark> Marks = new Dictionary<string, MapMark>();
+
+    // 这国眼下挂的旗铺到地图上的样子；没有生成旗的返回 null。Key 变了就是换了旗
+    public static MapMark MapMarkOf(EmpireWorld w, int polityId)
+    {
+        FlagSpec spec = SpecOf(w, polityId);
+        if (spec == null || !FlagKit.Ready) return null;
+        string key = spec.Key;
+        lock (Marks)
+        {
+            if (Marks.TryGetValue(key, out MapMark hit)) return hit;
+            if (Marks.Count > 600) Marks.Clear();
+        }
+        MapMark made = null;
+        try
+        {
+            FlagCanvas sheet = FlagForge.Sheet(spec);
+            if (sheet != null)
+            {
+                FlagMapMark.Result r = FlagMapMark.Make(sheet);
+                made = new MapMark { Key = key, Ground = r.Ground & 0xFFFFFF, Size = r.Size, Argb = r.Argb };
+            }
+        }
+        catch (Exception)
+        {
+            made = null;
+        }
+        lock (Marks) Marks[key] = made;
+        return made;
+    }
+
+    // 立了宪：有宪法，或已是君主立宪
+    private static bool Constituted(Realm realm)
+    {
+        Empire empire = realm?.GetEmpire();
+        return empire != null && (ConstitutionSystem.HasConstitution(empire) || ConstitutionalEconomySystem.HasConstitution(empire));
+    }
+
+    // 游牧汉化：行汉地的政体(律令、分封)，或复合帝国定了华夏的制度文化
+    private static bool Sinicized(Realm realm, PolityRecord p)
+    {
+        if (realm == null)
+            return p.RegimeType == nameof(RegimeType.LvLing) || p.RegimeType == nameof(RegimeType.ZhouFeudalism);
+        RegimeType? type = realm.GetRegime()?.type;
+        if (type is RegimeType.LvLing or RegimeType.ZhouFeudalism) return true;
+        Empire empire = realm.GetEmpire();
+        return CompositeEmpireService.IsComposite(empire) && CivOf(CompositeEmpireService.GetInstitutionalCulture(empire)) == "华夏";
     }
 
     private static Picture Draw(FlagSpec spec, bool badge)

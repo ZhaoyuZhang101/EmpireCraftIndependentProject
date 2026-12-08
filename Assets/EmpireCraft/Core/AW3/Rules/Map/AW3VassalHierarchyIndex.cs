@@ -10,7 +10,8 @@ namespace EmpireCraft.Core
     {
         Standard = 0,           // 列国版图（各国原色）
         VassalHierarchical = 1, // 双层附庸图（宗主层 / 下钻附庸层）
-        CityDistricts = 2       // 城市辖区层
+        CityDistricts = 2,      // 城市辖区层
+        Flags = 3               // 国旗图层：各方领土涂旗的底色，主纹缩小摆在中间(照模组 SmoothBorders.Flags)
     }
 
     // Cycle-safe suzerain/vassal hierarchy index supporting root view (vassals fold into

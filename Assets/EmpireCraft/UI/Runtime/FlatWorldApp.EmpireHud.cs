@@ -512,6 +512,13 @@ namespace Orbis.Flat
                 },
                 new HudTool
                 {
+                    Name = "国旗版图", Icon = "iconKingdom",
+                    Hint = "各国领土涂本国国旗的底色，国旗纹样缩小摆在领土中间；帝国取中央国的旗。再点一次返回先前图层。",
+                    Run = () => ToggleAW3PoliticalMode(EmpireCraft.Core.AW3PoliticalMapMode.Flags),
+                    IsOn = () => layerField.index == (int)MapLayer.Nations && aw3PoliticalMode == EmpireCraft.Core.AW3PoliticalMapMode.Flags
+                },
+                new HudTool
+                {
                     Name = "国名大字", Icon = "iconHistory", StayOpen = true,
                     Hint = "在版图上常驻国名与城名。关闭后可悬停查看国名，下次启动会沿用设置。",
                     Run = ToggleAW3MapLabels,
@@ -525,7 +532,7 @@ namespace Orbis.Flat
                     IsOn = () => hudWindowKey == "fonts"
                 },
                 HudLayer("作物承载", "civ_farm", MapLayer.GlebaCrops));
-            if (CoreEnabled) humanLayers.Tools.Insert(3, HudEmpireRoadMap());
+            if (CoreEnabled) humanLayers.Tools.Insert(4, HudEmpireRoadMap());
             see.Categories.Add(humanLayers);
             see.RailShortcuts.Add(new HudTool
             {

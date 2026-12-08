@@ -181,6 +181,20 @@ public static class FlagAncient
         return null;
     }
 
+    // 汉字旗用的字(用户 2026-12-08 "古代华夏百分百用汉字旗")：先照 SealChar 取国号里的篆字，
+    // 取不到就退到国号里任一个字库收的字(含大、国、朝、王)，再不行写"王"
+    public static char? HanChar(string name)
+    {
+        char? ch = SealChar(name);
+        if (ch.HasValue) return ch;
+        if (!string.IsNullOrEmpty(name))
+            foreach (char c in name)
+                if (FlagKit.HasSeal(c)) return c;
+        foreach (char c in "王國国")
+            if (FlagKit.HasSeal(c)) return c;
+        return null;
+    }
+
     // ───────── 程序生成的纹样 ─────────
     private static void Constellation(FlagArt f, double cx, double cy, double s, int color, PyRandom rnd)
     {
@@ -320,11 +334,12 @@ public static class FlagAncient
 
     private static string HuaxiaCharge(FlagArt f, double cx, double cy, double size, int ink, int ground, PyRandom rnd, string name)
     {
-        char? ch = SealChar(name);
+        // 独立游戏(用户 2026-12-08 "古代华夏百分百用汉字旗""立宪后才可用图案")：古代华夏的旗一律写字，
+        // 字库一个字也取不到时才照模组的纹样池抽
+        char? ch = HanChar(name);
         List<string> pool = new();
-        // 国号里有篆书字库收的字：写字的占十份(别的纹样十三份)，连五德牙旗算上约一半的旗有字(用户 2026-12-01 嫌华夏旗"很少出现文字"，原来三份)
-        if (ch.HasValue) for (int i = 0; i < 10; i++) pool.Add("glyph");
-        pool.AddRange(new[] { "constellation", "trigram", "ding", "bi", "yue", "sunmoon", "dragon", "bagua", "dipper", "sanchen", "sanchen", "longqi", "longqi" });
+        if (ch.HasValue) pool.Add("glyph");
+        else pool.AddRange(new[] { "constellation", "trigram", "ding", "bi", "yue", "sunmoon", "dragon", "bagua", "dipper", "sanchen", "sanchen", "longqi", "longqi" });
         string kind = rnd.Choice(pool);
         double s = size;
         switch (kind)

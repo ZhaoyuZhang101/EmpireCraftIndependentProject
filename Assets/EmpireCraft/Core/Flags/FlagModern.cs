@@ -1159,7 +1159,7 @@ public static class FlagModern
         if (split.HasValue) f.RawRect(0, 0, 13 * R, AH * R, split.Value);
         double cx = AW / 2.0 - 2 + (split.HasValue ? 5 : 0);
         f.Focus(cx, AH / 2.0, 32);
-        char? ch = FlagAncient.SealChar(name);
+        char? ch = FlagAncient.HanChar(name);
         if (ch.HasValue)
         {
             if (sealFrame) f.Seal(cx, AH / 2.0, 14, trim, color);

@@ -34,7 +34,7 @@ namespace Orbis.Flat
         long coreOwnersFocusKey = -1L, coreOwnersActiveKey = -1L;
 
         VisualElement aw3LabelLayer, aw3LegendBar;
-        VisualElement aw3BtnStd, aw3BtnVassal, aw3BtnCity, aw3BtnLabels, aw3BtnDrill, aw3BtnUp;
+        VisualElement aw3BtnStd, aw3BtnVassal, aw3BtnCity, aw3BtnFlags, aw3BtnLabels, aw3BtnDrill, aw3BtnUp;
         readonly List<Label> aw3CountryPool = new List<Label>();
         readonly List<Label> aw3CityPool = new List<Label>();
         readonly List<Rect> aw3PlacedBoxes = new List<Rect>(64);
@@ -67,6 +67,8 @@ namespace Orbis.Flat
                 aw3BtnStd.name = "ecTerritoryStandard";
                 aw3BtnVassal = Hud.MiniButton("宗主", "查看宗主与附庸，再点一次返回先前图层", () => ToggleAW3PoliticalMode(AW3PoliticalMapMode.VassalHierarchical));
                 aw3BtnCity = Hud.MiniButton("城辖", "查看城市辖区，再点一次返回先前图层", () => ToggleAW3PoliticalMode(AW3PoliticalMapMode.CityDistricts));
+                aw3BtnFlags = Hud.MiniButton("国旗", "各国领土涂本国国旗的底色、国旗纹样摆在领土中间，再点一次返回先前图层", () => ToggleAW3PoliticalMode(AW3PoliticalMapMode.Flags));
+                aw3BtnFlags.name = "ecTerritoryFlags";
                 aw3BtnLabels = Hud.MiniButton("国名", "常驻国名与城名。关闭后可悬停查看国名。", ToggleAW3MapLabels);
                 aw3BtnLabels.name = "ecTerritoryNames";
                 var fontsButton = Hud.MiniButton("字体", "地图国名用哪种书体：自动、游戏字体或指定字体，华夏国号用篆书", OpenTerritoryFonts);
@@ -78,6 +80,7 @@ namespace Orbis.Flat
                 aw3LegendBar.Add(aw3BtnStd);
                 aw3LegendBar.Add(aw3BtnVassal);
                 aw3LegendBar.Add(aw3BtnCity);
+                aw3LegendBar.Add(aw3BtnFlags);
                 aw3LegendBar.Add(aw3BtnLabels);
                 aw3LegendBar.Add(fontsButton);
                 aw3LegendBar.Add(aw3BtnDrill);
@@ -204,6 +207,7 @@ namespace Orbis.Flat
             Hud.State(aw3BtnStd, false, aw3PoliticalMode == AW3PoliticalMapMode.Standard);
             Hud.State(aw3BtnVassal, false, aw3PoliticalMode == AW3PoliticalMapMode.VassalHierarchical);
             Hud.State(aw3BtnCity, false, aw3PoliticalMode == AW3PoliticalMapMode.CityDistricts);
+            Hud.State(aw3BtnFlags, false, aw3PoliticalMode == AW3PoliticalMapMode.Flags);
             Hud.State(aw3BtnLabels, false, aw3MapLabelsEnabled);
 
             var w = CoreHere();
@@ -229,6 +233,10 @@ namespace Orbis.Flat
                 {
                     hudLegendTitle.text = "城市辖区版图";
                 }
+                else if (aw3PoliticalMode == AW3PoliticalMapMode.Flags)
+                {
+                    hudLegendTitle.text = "国旗版图";
+                }
             }
             if (hudLegendText != null && aw3PoliticalMode != AW3PoliticalMapMode.Standard)
             {
@@ -236,6 +244,8 @@ namespace Orbis.Flat
                     hudLegendText.text = inDrill
                         ? "已下钻宗主体系：显示直属核心与各附庸国界；敌国染赤，点空白或「顶层」返回。"
                         : "宗主与附庸合并为同系色块（附庸略暗）；敌国染赤，选宗主可「下钻」观诸侯。";
+                else if (aw3PoliticalMode == AW3PoliticalMapMode.Flags)
+                    hudLegendText.text = "各方领土涂国旗的底色，旗上的纹样缩小摆在领土中间；帝国取中央国的旗，邻国底色太近时偏向本国色。";
                 else
                     hudLegendText.text = "按城池辖区明暗分区并描出城界，缩放即可查看北魏楷书城名。";
             }
@@ -247,6 +257,12 @@ namespace Orbis.Flat
             int size = Math.Min(pixels.Length, w.TileCity.Length);
             var tileCity = w.TileCity;
             var cities = w.Cities;
+
+            if (aw3PoliticalMode == AW3PoliticalMapMode.Flags)
+            {
+                PaintFlagTerritory(w, pixels);
+                return;
+            }
 
             if (aw3PoliticalMode == AW3PoliticalMapMode.Standard || aw3PoliticalMode == AW3PoliticalMapMode.CityDistricts)
             {
