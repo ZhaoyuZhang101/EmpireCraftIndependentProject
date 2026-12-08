@@ -19,13 +19,14 @@ namespace Orbis.Flat
         Vector4 publishedEarthCk3Bounds, publishedEarthCk3Size, publishedEarthLocMeta;
         ParchmentProvinceSurface provinceSurface;
         EarthDivisionLevel earthDivisionLevel = EarthDivisionLevel.Province;
+        bool earthDivisionAutoZoom = true;
         readonly System.Collections.Generic.List<EarthDivisionScope> earthDrillStack = new();
         int earthDrillRevision;
         EarthDivisionLevel earthSelectedDivLevel = EarthDivisionLevel.Province;
         ushort earthSelectedDivId;
         bool earthLastClickPeeled;
         readonly System.Collections.Generic.Dictionary<EarthDivisionLevel, VisualElement> earthDivisionButtons = new();
-        VisualElement earthDivisionLevelsRow;
+        VisualElement earthDivisionLevelsRow, earthDivisionAutoBtn;
         int hoverProvince;
         string hoverLocationName;
         EarthDivisionLevel hoverDivisionLevel = EarthDivisionLevel.Province;
@@ -52,6 +53,7 @@ namespace Orbis.Flat
             CloseParchmentProvinceRename();
             if (parchmentTheme == ParchmentTheme.NaturalProvinces) ClearEarthDrill();
             parchmentTheme = topic;
+            if (topic == ParchmentTheme.NaturalProvinces) SyncEarthAutoZoomDivision(applyNow: false);
             parchmentHover = 0;
             parchmentSelected = null;
             aw3HoverTip.Hide();
@@ -72,11 +74,15 @@ namespace Orbis.Flat
             earthDivisionLevelsRow.AddToClassList("ec-parchment-row");
             earthDivisionLevelsRow.AddToClassList("ec-hidden");
             parchmentLevels.Insert(1, earthDivisionLevelsRow);
-            AddDivision(EarthDivisionLevel.Location, "地段", "按最小地段（县级）着色并显示地段名");
-            AddDivision(EarthDivisionLevel.Province, "省", "按省份着色，拉近自动显现内层地段名");
-            AddDivision(EarthDivisionLevel.Area, "地区", "按历史地区（行省/公爵领级）合并着色");
-            AddDivision(EarthDivisionLevel.Region, "区域", "按宏观地理区域合并着色");
-            AddDivision(EarthDivisionLevel.Subcontinent, "次大陆", "按次大陆板块合并着色");
+            earthDivisionAutoBtn = Hud.MiniButton("自动", "随镜头缩放自动逐层展开（次大陆→区域→地区→省→省内小地名），点击区块亦可手动剥开", SetEarthDivisionAutoZoom);
+            earthDivisionAutoBtn.name = "ecEarthDivisionAuto";
+            earthDivisionAutoBtn.AddToClassList("ec-parchment-level");
+            earthDivisionLevelsRow.Add(earthDivisionAutoBtn);
+            AddDivision(EarthDivisionLevel.Location, "地段", "固定按最小地段（县级）着色并显示地段名");
+            AddDivision(EarthDivisionLevel.Province, "省", "固定按省份着色，拉近自动显现内层地段名");
+            AddDivision(EarthDivisionLevel.Area, "地区", "固定按历史地区着色，点击可逐层剥开");
+            AddDivision(EarthDivisionLevel.Region, "区域", "固定按宏观地理区域着色，点击可逐层剥开");
+            AddDivision(EarthDivisionLevel.Subcontinent, "次大陆", "固定按次大陆板块着色，点击可逐层剥开");
 
             themeLegend = new ScrollView(ScrollViewMode.Vertical) { name = "ecParchmentThemeLegend" };
             themeLegend.style.maxHeight = 74;
@@ -145,9 +151,93 @@ namespace Orbis.Flat
             }
         }
 
+        void SetEarthDivisionAutoZoom()
+        {
+            bool wasAuto = earthDivisionAutoZoom && earthDrillStack.Count == 0;
+            earthDivisionAutoZoom = true;
+            earthDrillStack.Clear();
+            earthSelectedDivId = 0;
+            earthLastClickPeeled = false;
+            var autoLevel = ComputeEarthAutoZoomLevel(earthDivisionLevel);
+            if (wasAuto && autoLevel == earthDivisionLevel) return;
+            earthDivisionLevel = autoLevel;
+            earthSelectedDivLevel = autoLevel;
+            earthDrillRevision++;
+            parchmentHover = 0;
+            hoverProvince = 0;
+            hoverLocationName = null;
+            hoverVisibleDivId = 0;
+            aw3HoverTip?.Hide();
+            parchmentDivisionLabelPlan = null;
+            SyncCoreTerritory();
+            PublishParchmentFocus();
+            RefreshThemeLegend();
+            RefreshParchmentCard();
+            UpdateAW3MapLabels();
+        }
+
+        EarthDivisionLevel ComputeEarthAutoZoomLevel(EarthDivisionLevel current)
+        {
+            if (World == null || navigation == null || viewCamera == null) return EarthDivisionLevel.Province;
+            float normHrPx = (8192f / Mathf.Max(1f, World.Width * Mathf.Max(0.01f, navigation.PixelsPerTile))) *
+                (Mathf.Max(480f, viewCamera.pixelRect.height) / 900f);
+            return EarthProvinceTemplate.ResolveAutoZoomLevel(normHrPx, current);
+        }
+
+        void SyncEarthAutoZoomDivision(bool applyNow = true)
+        {
+            if (Busy || !earthDivisionAutoZoom || parchmentTheme != ParchmentTheme.NaturalProvinces ||
+                World?.Preset != TerrainPreset.Earth || navigation == null || viewCamera == null)
+                return;
+            if (applyNow && !parchmentVisible) return;
+            if (provinceSurface?.HasEarthDivisions != true && EarthProvinceTemplate.TryGetDefault()?.HasDivisions != true)
+                return;
+
+            var next = ComputeEarthAutoZoomLevel(earthDivisionLevel);
+            if (next == earthDivisionLevel) return;
+
+            var prev = earthDivisionLevel;
+            earthDivisionLevel = next;
+            if (earthDrillStack.Count > 0)
+            {
+                if (next < prev)
+                {
+                    // Zooming in: fold away coarser outer peel frames so ALL regions unfold together to `next`,
+                    // while keeping any even-deeper local peel intact!
+                    int keepFrom = 0;
+                    while (keepFrom < earthDrillStack.Count && earthDrillStack[keepFrom].Level >= next)
+                        keepFrom++;
+                    if (keepFrom > 0) earthDrillStack.RemoveRange(0, keepFrom);
+                }
+                else
+                {
+                    // Zooming out: fold back up cleanly together.
+                    earthDrillStack.Clear();
+                }
+            }
+            earthSelectedDivLevel = next;
+            earthSelectedDivId = 0;
+            earthLastClickPeeled = earthDrillStack.Count > 0;
+            earthDrillRevision++;
+            parchmentDivisionLabelPlan = null;
+            parchmentHover = 0;
+            hoverProvince = 0;
+            hoverLocationName = null;
+            hoverVisibleDivId = 0;
+            aw3HoverTip?.Hide();
+            if (applyNow)
+            {
+                SyncCoreTerritory();
+                PublishParchmentFocus();
+                RefreshThemeLegend();
+                RefreshParchmentCard();
+            }
+        }
+
         void SetEarthDivisionLevel(EarthDivisionLevel level)
         {
-            if (level == earthDivisionLevel && earthDrillStack.Count == 0) return;
+            if (!earthDivisionAutoZoom && level == earthDivisionLevel && earthDrillStack.Count == 0) return;
+            earthDivisionAutoZoom = false;
             earthDivisionLevel = level;
             earthDrillStack.Clear();
             earthSelectedDivLevel = level;
@@ -277,8 +367,11 @@ namespace Orbis.Flat
             politicalLevelsRow.EnableInClassList("ec-hidden", !political);
             earthDivisionLevelsRow?.EnableInClassList("ec-hidden", !earthDivisions);
             if (earthDivisions)
+            {
+                earthDivisionAutoBtn?.EnableInClassList("ec-sel", earthDivisionAutoZoom);
                 foreach (var pair in earthDivisionButtons)
-                    pair.Value.EnableInClassList("ec-sel", pair.Key == earthDivisionLevel);
+                    pair.Value.EnableInClassList("ec-sel", !earthDivisionAutoZoom && pair.Key == earthDivisionLevel);
+            }
             themeLegend.EnableInClassList("ec-hidden", political);
             themeLegend.Clear();
             if (political) return;
@@ -287,14 +380,16 @@ namespace Orbis.Flat
                 string desc = earthDivisions
                     ? (earthDrillStack.Count > 0
                         ? "点击区块继续逐层剥开，点「上一级」收起"
-                        : earthDivisionLevel switch
-                        {
-                            EarthDivisionLevel.Location => "按地段（县级）精细着色，点选查层级",
-                            EarthDivisionLevel.Area => "按地区着色 · 点击任意地区剥开省界",
-                            EarthDivisionLevel.Region => "按区域着色 · 点击任意区域逐层剥开",
-                            EarthDivisionLevel.Subcontinent => "按次大陆着色 · 点击任意板块逐层剥开",
-                            _ => "外层为省，拉近显地段名，再点可剥开"
-                        })
+                        : earthDivisionAutoZoom
+                            ? "缩放自动逐层展开至省并显内层地段名，点击可剥开"
+                            : earthDivisionLevel switch
+                            {
+                                EarthDivisionLevel.Location => "按地段（县级）精细着色，点选查层级",
+                                EarthDivisionLevel.Area => "按地区着色 · 点击任意地区剥开省界",
+                                EarthDivisionLevel.Region => "按区域着色 · 点击任意区域逐层剥开",
+                                EarthDivisionLevel.Subcontinent => "按次大陆着色 · 点击任意板块逐层剥开",
+                                _ => "外层为省，拉近显地段名，再点可剥开"
+                            })
                     : "各色为独立自然省块，点选可查面积与地名";
                 var note = Hud.Text(desc, "ec-parchment-note");
                 note.style.flexShrink = 1;
@@ -690,14 +785,23 @@ namespace Orbis.Flat
             parchmentRenameBtn?.AddToClassList("ec-hidden");
             parchmentContext.text = parchmentTheme switch {
                 ParchmentTheme.NaturalProvinces => World?.Preset == TerrainPreset.Earth
-                    ? (earthDrilled ? BuildEarthDrillBreadcrumb(CoreHere()) : earthDivisionLevel switch
-                    {
-                        EarthDivisionLevel.Location => "EU5 地段 · 20,893 个全球县级地段",
-                        EarthDivisionLevel.Area => "EU5 地区 · 656 个历史地区",
-                        EarthDivisionLevel.Region => "EU5 区域 · 77 个地理区域",
-                        EarthDivisionLevel.Subcontinent => "EU5 次大陆 · 19 个次大陆分区",
-                        _ => "EU5 省界 · 3,819 省 · 20,893 地段"
-                    }) : "自然省界 · 山脊、河谷与海岸",
+                    ? (earthDrilled ? BuildEarthDrillBreadcrumb(CoreHere())
+                        : earthDivisionAutoZoom
+                            ? earthDivisionLevel switch
+                            {
+                                EarthDivisionLevel.Subcontinent => "自动逐层 · 当前：次大陆（缩放展开至省）",
+                                EarthDivisionLevel.Region => "自动逐层 · 当前：区域（缩放展开至省）",
+                                EarthDivisionLevel.Area => "自动逐层 · 当前：地区（缩放展开至省）",
+                                _ => "自动逐层 · 当前：省（再拉近显地段名）"
+                            }
+                            : earthDivisionLevel switch
+                            {
+                                EarthDivisionLevel.Location => "EU5 地段 · 20,893 个全球县级地段",
+                                EarthDivisionLevel.Area => "EU5 地区 · 656 个历史地区",
+                                EarthDivisionLevel.Region => "EU5 区域 · 77 个地理区域",
+                                EarthDivisionLevel.Subcontinent => "EU5 次大陆 · 19 个次大陆分区",
+                                _ => "EU5 省界 · 3,819 省 · 20,893 地段"
+                            }) : "自然省界 · 山脊、河谷与海岸",
                 ParchmentTheme.Terrain => "地表 · 山川与水深",
                 ParchmentTheme.Religion => "宗教 · 各城信奉的宗教",
                 ParchmentTheme.Culture => "文化 · 各城的主体文化",

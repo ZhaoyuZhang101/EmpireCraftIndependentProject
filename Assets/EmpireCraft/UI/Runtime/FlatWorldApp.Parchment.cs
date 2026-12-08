@@ -28,6 +28,9 @@ namespace Orbis.Flat
         CancellationTokenSource parchmentProvinceLabelRequest;
         AW3MapLabelPlan parchmentProvinceLabels;
         AW3MapLabelPlan parchmentDivisionLabelPlan;
+        readonly AW3MapLabelPlan[] cachedDivisionLabelPlans = new AW3MapLabelPlan[5];
+        EmpireWorld cachedDivisionLabelWorld;
+        int cachedDivisionLabelTerrRev = -1, cachedDivisionLabelNameRev = -1;
         EmpireWorld parchmentDivisionLabelWorld;
         EarthDivisionLevel parchmentDivisionLabelLevel;
         int parchmentDivisionLabelDrillRev = -1;
@@ -246,6 +249,21 @@ namespace Orbis.Flat
             if (world.Map.Preset == TerrainPreset.Earth &&
                 (earthDivisionLevel != EarthDivisionLevel.Province || earthDrillStack.Count > 0))
             {
+                if (earthDrillStack.Count == 0)
+                {
+                    if (cachedDivisionLabelWorld != world ||
+                        cachedDivisionLabelTerrRev != world.TerritoryRevision ||
+                        cachedDivisionLabelNameRev != world.ProvinceNameRevision)
+                    {
+                        Array.Clear(cachedDivisionLabelPlans, 0, cachedDivisionLabelPlans.Length);
+                        cachedDivisionLabelWorld = world;
+                        cachedDivisionLabelTerrRev = world.TerritoryRevision;
+                        cachedDivisionLabelNameRev = world.ProvinceNameRevision;
+                    }
+                    int idx = (int)earthDivisionLevel;
+                    return cachedDivisionLabelPlans[idx] ??=
+                        ParchmentProvinceLabels.BuildEarthDivisionLabels(world, earthDivisionLevel);
+                }
                 if (parchmentDivisionLabelPlan != null &&
                     parchmentDivisionLabelWorld == world &&
                     parchmentDivisionLabelLevel == earthDivisionLevel &&
@@ -335,6 +353,8 @@ namespace Orbis.Flat
             parchmentProvinceLabels = null;
             parchmentDivisionLabelPlan = null;
             parchmentDivisionLabelWorld = null;
+            Array.Clear(cachedDivisionLabelPlans, 0, cachedDivisionLabelPlans.Length);
+            cachedDivisionLabelWorld = null;
             parchmentInk?.Dispose();
             parchmentInk = null;
         }

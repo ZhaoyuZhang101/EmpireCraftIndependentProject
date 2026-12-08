@@ -674,17 +674,23 @@ namespace EmpireCraft.UI
                         $"Earth1024 live CK3 Chinese names active on owned Eurasia provinces ({ownedCk3Names.Count} matched: {string.Join(", ", ownedCk3Names.Take(8))}) and unclaimed remain unnamed ({unclaimedVerified}).");
                 }
                 var divRow = root.Q("ecEarthDivisionLevels");
+                var divAutoBtn = root.Q("ecEarthDivisionAuto");
                 var divLocBtn = root.Q("ecEarthDivisionLocation");
                 var divProvBtn = root.Q("ecEarthDivisionProvince");
                 var divAreaBtn = root.Q("ecEarthDivisionArea");
                 var divRegBtn = root.Q("ecEarthDivisionRegion");
                 var divSubBtn = root.Q("ecEarthDivisionSubcontinent");
                 Check(divRow != null && !divRow.ClassListContains("ec-hidden") &&
-                      divLocBtn != null && divProvBtn != null && divAreaBtn != null && divRegBtn != null && divSubBtn != null &&
-                      divProvBtn.ClassListContains("ec-sel") && root.Q("ecEarthDivisionContinent") == null,
-                    "Earth1024 NaturalProvinces shows 5-tier EU5 division bar (地段/省/地区/区域/次大陆, no Continent) with 省 selected by default.");
+                      divAutoBtn != null && divLocBtn != null && divProvBtn != null && divAreaBtn != null && divRegBtn != null && divSubBtn != null &&
+                      divAutoBtn.ClassListContains("ec-sel") && root.Q("ecEarthDivisionContinent") == null,
+                    "Earth1024 NaturalProvinces shows Auto + 5-tier EU5 division bar (自动/地段/省/地区/区域/次大陆, no Continent) with 自动 selected by default.");
+
+                EarthDivisionLevel CurrentDivLevel() =>
+                    (EarthDivisionLevel)(type.GetField("earthDivisionLevel", Private)?.GetValue(app) ?? EarthDivisionLevel.Province);
 
                 await CaptureRegion(12.0, 47.0, 14f, "01_Earth1024_Europe.png");
+                Check(CurrentDivLevel() == EarthDivisionLevel.Province,
+                    $"Auto-zoom on Flat Map Europe automatically unfolds ALL together to Province (actual={CurrentDivLevel()}).");
                 await CaptureRegion(116.0, 33.5, 13f, "02_Earth1024_EastAsia.png");
                 await CaptureRegion(60.0, 28.0, 12f, "03_Earth1024_MidEast_India.png");
                 await CaptureRegion(-92.0, 37.0, 10f, "08_Earth1024_NorthAmerica.png");
@@ -692,6 +698,41 @@ namespace EmpireCraft.UI
                 await CaptureRegion(22.0, -4.0, 9f, "10_Earth1024_Africa.png");
                 await CaptureRegion(142.0, -28.0, 9f, "11_Earth1024_Australia_NZ.png");
                 await CaptureRegion(65.0, 38.0, 4.5f, "04_Earth1024_World_Atlas.png", atlasOverview: true);
+
+                // Verify full camera-zoom auto-unfolding ladder in 自动 mode (WITHOUT clicking manual tier buttons!):
+                // Atlas full (次大陆) -> Atlas continental (区域) -> Atlas country (地区) -> Flat map (省) -> Close-up (省内小地名)!
+                {
+                    var toggleAtlas = type.GetMethod("ToggleAtlas", Private);
+                    var atlasField = nav.GetType().GetField("atlas", BindingFlags.NonPublic | BindingFlags.Instance);
+                    if (!nav.IsAtlas) toggleAtlas?.Invoke(app, null);
+                    await Wait(() => nav.IsAtlas && map.VisibleLayer == MapLayer.Ck3Atlas, 30);
+                    await Settle(18);
+                    Check(CurrentDivLevel() == EarthDivisionLevel.Subcontinent && app.Aw3VisibleCountryLabels > 0,
+                        $"Auto-zoom step 1 (Atlas Overview): auto-folded to Subcontinent (level={CurrentDivLevel()}, labels={app.Aw3VisibleCountryLabels}).");
+
+                    var atlasObj = atlasField?.GetValue(nav);
+                    var showStrat = atlasObj?.GetType().GetMethod("ShowStrategic", BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance);
+                    var eastAsiaLoc = PlanetCoordinateSystem.FromMapUV((114.0 + 180.0) / 360.0, (32.0 + 90.0) / 180.0);
+
+                    showStrat?.Invoke(atlasObj, new object[] { eastAsiaLoc, 5.5f, app.CalendarDay });
+                    await Settle(16);
+                    var regAutoNames = PlacedInkNames();
+                    Check(CurrentDivLevel() == EarthDivisionLevel.Region && regAutoNames.Count > 0,
+                        $"Auto-zoom step 2 (Atlas Continental, ppt=5.5): ALL unfolded together to Region (level={CurrentDivLevel()}, sample: {string.Join(", ", regAutoNames.Take(8))}).");
+                    FlatPlayViewCapture.SavePng(Path.Combine(EarthOutput, "21_Earth1024_AutoZoom_Region.png"), Camera.main, uiTarget);
+                    report.Add("CAPTURED 21_Earth1024_AutoZoom_Region.png");
+
+                    showStrat?.Invoke(atlasObj, new object[] { eastAsiaLoc, 13.0f, app.CalendarDay });
+                    await Settle(16);
+                    var areaAutoNames = PlacedInkNames();
+                    Check(CurrentDivLevel() == EarthDivisionLevel.Area && areaAutoNames.Count > 0,
+                        $"Auto-zoom step 3 (Atlas Country, ppt=13.0): ALL unfolded together to Area (level={CurrentDivLevel()}, sample: {string.Join(", ", areaAutoNames.Take(8))}).");
+                    FlatPlayViewCapture.SavePng(Path.Combine(EarthOutput, "22_Earth1024_AutoZoom_Area.png"), Camera.main, uiTarget);
+                    report.Add("CAPTURED 22_Earth1024_AutoZoom_Area.png");
+
+                    if (nav.IsAtlas) toggleAtlas?.Invoke(app, null);
+                    await Settle(10);
+                }
 
                 // Verify zoom-in nested inner EU5 Location labels inside an owned Province (default 省 mode, ppt=72 -> hrPx=0.111 < 0.12 -> subT=1.0)!
                 City zoomCity = null;
@@ -718,8 +759,8 @@ namespace EmpireCraft.UI
                     }
                 }
                 await CaptureRegion(zoomLon, zoomLat, 72f, "12_Earth1024_ZoomIn_SubLocationLabels.png");
-                Check(lastCapturedInkCount > 0 && lastCapturedInkNames.Count > 0,
-                    $"Earth1024 zoomed-in Province mode reveals nested inner EU5 Location names on map ({lastCapturedInkNames.Count} unique: {string.Join(", ", lastCapturedInkNames.Take(10))}).");
+                Check(CurrentDivLevel() == EarthDivisionLevel.Province && lastCapturedInkCount > 0 && lastCapturedInkNames.Count > 0,
+                    $"Auto-zoom step 5 (Close-up Flat Map, ppt=72): stays on Province & reveals nested inner EU5 Location names ({lastCapturedInkNames.Count} unique: {string.Join(", ", lastCapturedInkNames.Take(10))}).");
 
                 // Verify all 4 additional EU5 division tiers via UI switcher (地段 / 地区 / 区域 / 次大陆) + map labels!
                 Click(divLocBtn);
@@ -794,7 +835,11 @@ namespace EmpireCraft.UI
 
                 Click(divProvBtn);
                 await Settle(10);
-                Check(divProvBtn.ClassListContains("ec-sel"), "Switching back to 省 restores default Province tier.");
+                Check(divProvBtn.ClassListContains("ec-sel"), "Switching manually to 省 locks Province tier.");
+
+                Click(divAutoBtn);
+                await Settle(10);
+                Check(divAutoBtn.ClassListContains("ec-sel"), "Clicking 自动 restores camera-zoom auto-unfolding cleanly.");
 
                 // Also verify Political mode ("政区") uses exact crisp CK3 borders on Earth1024!
                 var setThemeMethod = type.GetMethod("SetParchmentTheme", Private);

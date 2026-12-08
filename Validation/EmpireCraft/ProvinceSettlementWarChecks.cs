@@ -920,6 +920,26 @@ public static partial class RulesChecks
                       eaPeeledPlan.CountryLabels.Any(e => e.DisplayName == "华东" || e.DisplayName == "华北") &&
                       !eaPeeledPlan.CountryLabels.Any(e => e.DisplayName == "东亚"),
                     $"Mixed peeled label plan replaces '东亚' with child Regions while keeping outer Subcontinents ({eaPeeledPlan.CountryLabels.Count} labels, top: {string.Join(", ", eaPeeledPlan.CountryLabels.Take(6).Select(e => e.DisplayName))}).");
+
+                // Verify camera-zoom auto-unfolding ladder & anti-flicker hysteresis (Subcontinent <-> Region <-> Area <-> Province, never scattering past Province).
+                var z0 = EarthProvinceTemplate.ResolveAutoZoomLevel(5.69f, EarthDivisionLevel.Province);
+                var z1 = EarthProvinceTemplate.ResolveAutoZoomLevel(1.50f, z0);
+                var z1Hyst = EarthProvinceTemplate.ResolveAutoZoomLevel(2.35f, z1);
+                var z2 = EarthProvinceTemplate.ResolveAutoZoomLevel(0.65f, z1);
+                var z2Hyst = EarthProvinceTemplate.ResolveAutoZoomLevel(1.02f, z2);
+                var z3 = EarthProvinceTemplate.ResolveAutoZoomLevel(0.24f, z2);
+                var z3Hyst = EarthProvinceTemplate.ResolveAutoZoomLevel(0.40f, z3);
+                var zClose = EarthProvinceTemplate.ResolveAutoZoomLevel(0.08f, z3);
+                var zOutA = EarthProvinceTemplate.ResolveAutoZoomLevel(0.48f, zClose);
+                var zOutR = EarthProvinceTemplate.ResolveAutoZoomLevel(1.20f, zOutA);
+                var zOutS = EarthProvinceTemplate.ResolveAutoZoomLevel(2.70f, zOutR);
+                var zDirect = EarthProvinceTemplate.ResolveAutoZoomLevel(0.22f, EarthDivisionLevel.Subcontinent);
+                Check(z0 == EarthDivisionLevel.Subcontinent && z1 == EarthDivisionLevel.Region && z1Hyst == EarthDivisionLevel.Region &&
+                      z2 == EarthDivisionLevel.Area && z2Hyst == EarthDivisionLevel.Area &&
+                      z3 == EarthDivisionLevel.Province && z3Hyst == EarthDivisionLevel.Province && zClose == EarthDivisionLevel.Province &&
+                      zOutA == EarthDivisionLevel.Area && zOutR == EarthDivisionLevel.Region && zOutS == EarthDivisionLevel.Subcontinent &&
+                      zDirect == EarthDivisionLevel.Province,
+                    "Auto-zoom ladder unfolds Subcontinent -> Region -> Area -> Province with hysteresis and stays on Province at close-up for nested Location names.");
             }
         }
     }

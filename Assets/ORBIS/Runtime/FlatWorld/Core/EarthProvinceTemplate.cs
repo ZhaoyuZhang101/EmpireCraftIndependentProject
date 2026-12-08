@@ -726,6 +726,48 @@ namespace Orbis.Flat
             return true;
         }
 
+        /// <summary>
+        /// Maps viewport-normalized 8K pixels per screen pixel (<paramref name="normHrPx"/>) to the natural
+        /// auto-unfolding geographic division tier with anti-flicker hysteresis:
+        /// Subcontinent (space/atlas) &lt;-&gt; Region (continental) &lt;-&gt; Area (country) &lt;-&gt; Province (local).
+        /// Always stops recoloring at Province so zooming further in keeps Provinces intact while revealing inner Location names.
+        /// </summary>
+        public static EarthDivisionLevel ResolveAutoZoomLevel(float normHrPx, EarthDivisionLevel currentLevel)
+        {
+            var cur = currentLevel < EarthDivisionLevel.Province ? EarthDivisionLevel.Province : currentLevel;
+            if (cur > EarthDivisionLevel.Subcontinent) cur = EarthDivisionLevel.Subcontinent;
+
+            // Step finer (zooming in)
+            while (cur > EarthDivisionLevel.Province)
+            {
+                float enterFiner = cur switch
+                {
+                    EarthDivisionLevel.Subcontinent => 2.15f,
+                    EarthDivisionLevel.Region => 0.92f,
+                    EarthDivisionLevel.Area => 0.36f,
+                    _ => -1f
+                };
+                if (normHrPx <= enterFiner) cur = (EarthDivisionLevel)((int)cur - 1);
+                else break;
+            }
+
+            // Step coarser (zooming out)
+            while (cur < EarthDivisionLevel.Subcontinent)
+            {
+                float exitCoarser = cur switch
+                {
+                    EarthDivisionLevel.Province => 0.44f,
+                    EarthDivisionLevel.Area => 1.12f,
+                    EarthDivisionLevel.Region => 2.55f,
+                    _ => float.MaxValue
+                };
+                if (normHrPx >= exitCoarser) cur = (EarthDivisionLevel)((int)cur + 1);
+                else break;
+            }
+
+            return cur;
+        }
+
         public bool GetProvinceLocations(ushort provId, out int start, out int count, out ushort[] list)
         {
             start = 0; count = 0; list = provLocList;

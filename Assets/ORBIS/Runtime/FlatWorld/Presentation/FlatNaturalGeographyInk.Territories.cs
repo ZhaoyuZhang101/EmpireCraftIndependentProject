@@ -57,7 +57,8 @@ namespace Orbis.Flat
             bool hasSubTier = subNames != null && subNames.Count > 0;
             // Smooth 2-tier zoom cross-fade on Earth Province mode:
             // mid/far zoom shows outer Province names; zooming in close fades Provinces out and reveals nested EU5 Location names!
-            float hrPx = 8192f / Mathf.Max(1f, world.Width * Mathf.Max(0.01f, nav.PixelsPerTile));
+            float hrPx = (8192f / Mathf.Max(1f, world.Width * Mathf.Max(0.01f, nav.PixelsPerTile))) *
+                (Mathf.Max(480f, cam.pixelRect.height) / 900f);
             float subT = hasSubTier && !nav.IsAtlas && !nav.IsGlobe
                 ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.20f, 0.12f, hrPx))
                 : 0f;

@@ -28,10 +28,15 @@ namespace Orbis.Flat
         readonly EarthProvinceTemplate earthTemplate;
         Texture2D colors, patch, earthCk3Crop, earthLocToSlot;
         Texture2D earthDivisionColors, earthDivisionLocLut;
+        readonly Texture2D[] cachedDivColors = new Texture2D[5];
+        readonly Texture2D[] cachedDivLuts = new Texture2D[5];
+        readonly ushort[][] cachedDivLocToSlot = new ushort[5][];
+        readonly int[] cachedDivCounts = new int[5];
         EarthDivisionLevel builtDivisionLevel = EarthDivisionLevel.Province;
         int builtDivisionRevision = -1;
         int builtDivisionColorCount;
         ushort[] earthDivisionLocToSlotCpu;
+        ushort[] earthDivisionDynamicLocToSlotCpu;
         ushort[] earthCropSlots;
         ushort[] earthLocToSlotCpu;
         bool earthLocRasterUploaded;
@@ -531,9 +536,20 @@ namespace Orbis.Flat
                 outLocLut = earthLocToSlot;
                 return;
             }
-            if (builtDivisionLevel == baseLevel && builtDivisionRevision == drillRevision &&
-                earthDivisionColors && earthDivisionLocLut)
+            int tierIdx = (int)baseLevel;
+            if (!hasDrill && (uint)tierIdx < (uint)cachedDivColors.Length &&
+                cachedDivColors[tierIdx] && cachedDivLuts[tierIdx] && cachedDivLocToSlot[tierIdx] != null)
             {
+                earthDivisionLocToSlotCpu = cachedDivLocToSlot[tierIdx];
+                outColors = cachedDivColors[tierIdx];
+                outColorCount = cachedDivCounts[tierIdx];
+                outLocLut = cachedDivLuts[tierIdx];
+                return;
+            }
+            if (hasDrill && builtDivisionLevel == baseLevel && builtDivisionRevision == drillRevision &&
+                earthDivisionColors && earthDivisionLocLut && earthDivisionDynamicLocToSlotCpu != null)
+            {
+                earthDivisionLocToSlotCpu = earthDivisionDynamicLocToSlotCpu;
                 outColors = earthDivisionColors;
                 outColorCount = builtDivisionColorCount;
                 outLocLut = earthDivisionLocLut;
@@ -542,10 +558,20 @@ namespace Orbis.Flat
 
             var tpl = earthTemplate;
             int totalLocs = tpl.TotalLocationIds;
-            if (earthDivisionLocToSlotCpu == null || earthDivisionLocToSlotCpu.Length != totalLocs + 1)
-                earthDivisionLocToSlotCpu = new ushort[totalLocs + 1];
+            ushort[] locToSlotCpu;
+            if (hasDrill)
+            {
+                if (earthDivisionDynamicLocToSlotCpu == null || earthDivisionDynamicLocToSlotCpu.Length != totalLocs + 1)
+                    earthDivisionDynamicLocToSlotCpu = new ushort[totalLocs + 1];
+                else
+                    Array.Clear(earthDivisionDynamicLocToSlotCpu, 0, earthDivisionDynamicLocToSlotCpu.Length);
+                locToSlotCpu = earthDivisionDynamicLocToSlotCpu;
+            }
             else
-                Array.Clear(earthDivisionLocToSlotCpu, 0, earthDivisionLocToSlotCpu.Length);
+            {
+                locToSlotCpu = new ushort[totalLocs + 1];
+            }
+            earthDivisionLocToSlotCpu = locToSlotCpu;
 
             // Pack dense 16-bit render slots for all visible (tier, divId) blocks in this mixed peel view.
             var keyToSlot = new Dictionary<int, ushort>(hasDrill ? 512 : Math.Min(4096, tpl.DivisionTotalCount(baseLevel, false) + 1));
@@ -572,7 +598,7 @@ namespace Orbis.Flat
                     slotImpass.Add(impass);
                     if (!impass) playableSlotCount++;
                 }
-                earthDivisionLocToSlotCpu[lid] = slot;
+                locToSlotCpu[lid] = slot;
             }
 
             int totalSlots = slotDivId.Count - 1;
@@ -593,14 +619,14 @@ namespace Orbis.Flat
                     {
                         ushort la = earthCropSlots[row + x];
                         if (la == 0 || la > tpl.LocationCount) continue;
-                        ushort sa = earthDivisionLocToSlotCpu[la];
+                        ushort sa = locToSlotCpu[la];
                         if (sa == 0 || slotImpass[sa]) continue;
                         if (x + step < cw)
                         {
                             ushort lb = earthCropSlots[row + x + step];
                             if (lb > 0 && lb <= tpl.LocationCount && lb != la)
                             {
-                                ushort sb = earthDivisionLocToSlotCpu[lb];
+                                ushort sb = locToSlotCpu[lb];
                                 if (sb > 0 && sb != sa && !slotImpass[sb]) Link(sa, sb);
                             }
                         }
@@ -609,7 +635,7 @@ namespace Orbis.Flat
                             ushort lb = earthCropSlots[(y + step) * cw + x];
                             if (lb > 0 && lb <= tpl.LocationCount && lb != la)
                             {
-                                ushort sb = earthDivisionLocToSlotCpu[lb];
+                                ushort sb = locToSlotCpu[lb];
                                 if (sb > 0 && sb != sa && !slotImpass[sb]) Link(sa, sb);
                             }
                         }
@@ -642,12 +668,22 @@ namespace Orbis.Flat
 
             const int colW = 256;
             int colRows = Mathf.NextPowerOfTwo(Math.Max(1, (colorCount + colW - 1) / colW));
-            if (!earthDivisionColors || earthDivisionColors.width != colW || earthDivisionColors.height != colRows)
+            Texture2D targetColors;
+            if (hasDrill)
             {
-                if (earthDivisionColors) Object.Destroy(earthDivisionColors);
-                earthDivisionColors = NewTexture(colW, colRows, TextureFormat.RGBAFloat, "Atlas Earth division inks");
+                if (!earthDivisionColors || earthDivisionColors.width != colW || earthDivisionColors.height != colRows)
+                {
+                    if (earthDivisionColors) Object.Destroy(earthDivisionColors);
+                    earthDivisionColors = NewTexture(colW, colRows, TextureFormat.RGBAFloat, "Atlas Earth division inks");
+                }
+                targetColors = earthDivisionColors;
             }
-            var cPix = earthDivisionColors.GetPixelData<Color>(0);
+            else
+            {
+                if (cachedDivColors[tierIdx]) Object.Destroy(cachedDivColors[tierIdx]);
+                targetColors = cachedDivColors[tierIdx] = NewTexture(colW, colRows, TextureFormat.RGBAFloat, "Atlas Earth " + baseLevel + " inks");
+            }
+            var cPix = targetColors.GetPixelData<Color>(0);
             cPix[0] = default;
             for (int s = 1; s <= totalSlots; s++)
             {
@@ -679,29 +715,41 @@ namespace Orbis.Flat
                     cPix[s] = tint;
                 }
             }
-            earthDivisionColors.Apply(false, false);
+            targetColors.Apply(false, false);
 
             int lutRows = Mathf.NextPowerOfTwo(Math.Max(1, (totalLocs + 1 + EarthLocLutWidth - 1) / EarthLocLutWidth));
-            if (!earthDivisionLocLut || earthDivisionLocLut.width != EarthLocLutWidth || earthDivisionLocLut.height != lutRows)
+            Texture2D targetLut;
+            if (hasDrill)
             {
-                if (earthDivisionLocLut) Object.Destroy(earthDivisionLocLut);
-                earthDivisionLocLut = NewTexture(EarthLocLutWidth, lutRows, TextureFormat.RG16, "Atlas Earth division LUT");
+                if (!earthDivisionLocLut || earthDivisionLocLut.width != EarthLocLutWidth || earthDivisionLocLut.height != lutRows)
+                {
+                    if (earthDivisionLocLut) Object.Destroy(earthDivisionLocLut);
+                    earthDivisionLocLut = NewTexture(EarthLocLutWidth, lutRows, TextureFormat.RG16, "Atlas Earth division LUT");
+                }
+                targetLut = earthDivisionLocLut;
+                builtDivisionLevel = baseLevel;
+                builtDivisionRevision = drillRevision;
+                builtDivisionColorCount = colorCount;
             }
-            var lPix = earthDivisionLocLut.GetPixelData<Rg8>(0);
+            else
+            {
+                if (cachedDivLuts[tierIdx]) Object.Destroy(cachedDivLuts[tierIdx]);
+                targetLut = cachedDivLuts[tierIdx] = NewTexture(EarthLocLutWidth, lutRows, TextureFormat.RG16, "Atlas Earth " + baseLevel + " LUT");
+                cachedDivLocToSlot[tierIdx] = locToSlotCpu;
+                cachedDivCounts[tierIdx] = colorCount;
+            }
+            var lPix = targetLut.GetPixelData<Rg8>(0);
             lPix[0] = default;
             for (int lid = 1; lid <= totalLocs; lid++)
             {
-                ushort slot = earthDivisionLocToSlotCpu[lid];
+                ushort slot = locToSlotCpu[lid];
                 lPix[lid] = new Rg8 { R = (byte)slot, G = (byte)(slot >> 8) };
             }
-            earthDivisionLocLut.Apply(false, false);
+            targetLut.Apply(false, false);
 
-            builtDivisionLevel = baseLevel;
-            builtDivisionRevision = drillRevision;
-            builtDivisionColorCount = colorCount;
-            outColors = earthDivisionColors;
+            outColors = targetColors;
             outColorCount = colorCount;
-            outLocLut = earthDivisionLocLut;
+            outLocLut = targetLut;
         }
 
         internal bool PickEarthVisibleDivision(
@@ -895,6 +943,11 @@ namespace Orbis.Flat
             if (earthLocToSlot) Object.Destroy(earthLocToSlot);
             if (earthDivisionColors) Object.Destroy(earthDivisionColors);
             if (earthDivisionLocLut) Object.Destroy(earthDivisionLocLut);
+            for (int i = 0; i < cachedDivColors.Length; i++)
+            {
+                if (cachedDivColors[i]) Object.Destroy(cachedDivColors[i]);
+                if (cachedDivLuts[i]) Object.Destroy(cachedDivLuts[i]);
+            }
         }
     }
 }
