@@ -64,10 +64,16 @@ Shader "EmpireCraft/GongbiGrade"
                 g = lerp(c, g, _GongbiColour);
 
                 // Ink: where depth jumps relative to its own distance (silhouettes, not gentle slopes).
-                float2 t = _MainTex_TexelSize.xy;
-                float d = Depth01(i.uv);
-                float dl = Depth01(i.uv - float2(t.x, 0)), dr = Depth01(i.uv + float2(t.x, 0));
-                float du = Depth01(i.uv + float2(0, t.y)), dd = Depth01(i.uv - float2(0, t.y));
+                // On D3D the colour source can arrive flipped relative to the depth texture (as in the atmosphere
+                // pass); without this the ink rim is the planet mirrored top-to-bottom rather than its real edge.
+                float2 duv = i.uv;
+                #if UNITY_UV_STARTS_AT_TOP
+                if (_MainTex_TexelSize.y < 0) duv.y = 1 - duv.y;
+                #endif
+                float2 t = abs(_MainTex_TexelSize.xy);
+                float d = Depth01(duv);
+                float dl = Depth01(duv - float2(t.x, 0)), dr = Depth01(duv + float2(t.x, 0));
+                float du = Depth01(duv + float2(0, t.y)), dd = Depth01(duv - float2(0, t.y));
                 float jump = max(max(abs(dl - d), abs(dr - d)), max(abs(du - d), abs(dd - d))) / max(d, 1e-4);
                 float ink = smoothstep(.004, .018, jump) * step(d, .999);
                 g = lerp(g, float3(.17, .13, .11), ink * _GongbiInk);
