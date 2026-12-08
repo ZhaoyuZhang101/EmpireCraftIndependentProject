@@ -255,12 +255,11 @@ namespace Orbis.Flat
                 case VegetationCover.Savanna: density *= .65f; break;
                 case VegetationCover.Shrubland: density *= .79f; break;
             }
-            float baseHeight=stand.Species==TreeSpecies.Shrub?.064f:stand.Species==TreeSpecies.Tropical?.205f:
-                stand.Species==TreeSpecies.Pine?.186f:stand.Species==TreeSpecies.Acacia?.136f:.163f;
-            // Covers the widest mesh variant, outlying leaf clusters and wind movement.
-            float crownRatio=stand.Species==TreeSpecies.Acacia||stand.Species==TreeSpecies.Shrub?.73f:
-                stand.Species==TreeSpecies.Pine?.39f:stand.Species==TreeSpecies.Birch?.48f:.64f;
-            double maxReach=baseHeight*(.86f+.27f)*crownRatio+.008;
+            // A stand is its climate's dominant tree mixed with that tree's usual companion, and
+            // forest edges and clearings carry scrub.
+            var companion=FlatEcology.Companion(stand.Species,w.Climates[tile]);
+            bool forest=stand.Cover>=VegetationCover.SeasonalForest&&stand.Cover<=VegetationCover.TropicalRainforest;
+            double maxReach=Math.Max(Reach(stand.Species),Math.Max(Reach(companion),forest?Reach(TreeSpecies.Shrub):0));
             bool inland=InlandBounds(w,col,row,col+1,row+1,maxReach);
             var rivers=w.Facts.RiverCurves;
             bool checkRiver=rivers==null || rivers.SegmentCount==0 || rivers.TileSegmentCount(tile)>0;
@@ -269,12 +268,20 @@ namespace Orbis.Flat
             for (int slot = 0; slot < SlotsPerTile; slot++)
             {
                 uint id = FMath.Hash(state.Seed ^ unchecked((uint)tile * 0x9e3779b9u + (uint)slot * 0x6a09e667u));
-                if (FMath.Unit(id ^ 0x7719u) >= density) continue;
                 double x = col + (slot%3 + .14 + .72*FMath.Unit(id^0x19a3u))/3;
                 double y = row + (slot/3 + .14 + .72*FMath.Unit(id^0x6c37u))/3;
+                double lon=(x/w.Width-.5)*Tau,lat=(y/w.Height-.5)*Math.PI;
+                // Groves and clearings: a broad and a fine octave, continuous across tiles,
+                // stretched so the same mean density gathers into patches instead of an even scatter.
+                float grove=FMath.Clamp(.5f+(.65f*FlatEcology.TreePatch(w,lon,lat,2.6f,state.Seed^0x3b1f5e2du)+
+                    .35f*FlatEcology.TreePatch(w,lon,lat,.8f,state.Seed^0x91c47a3bu)-.5f)*3.2f,0,1);
+                if (FMath.Unit(id ^ 0x7719u) >= density*2*grove) continue;
+                var species=stand.Species;
+                if(FlatEcology.TreePatch(w,lon,lat,1.3f,state.Seed^0x5e83d10fu)>.62f)species=companion; // about a quarter of the stand
+                if(forest&&grove<.3f&&FMath.Unit(id^0x2d4bu)<.6f)species=TreeSpecies.Shrub;
+                Shape(species,out float baseHeight,out float crownRatio);
                 float variation=FMath.Unit(id^0xbf67u), stature=.86f+.27f*FMath.Unit(id^0xe729u);
                 float height=baseHeight*stature, radius=height*crownRatio;
-                double lon=(x/w.Width-.5)*Tau,lat=(y/w.Height-.5)*Math.PI;
                 if(checkRiver && FlatWaterGeometry.RiverDistance(w,tile,(float)(x-col),(float)(y-row))<=radius+.008f)continue;
                 if(!inland && !InlandBounds(w,x,y,x,y,radius+.008) && !DryCrown(w,lon,lat,radius))continue;
                 bool occupied=false;
@@ -283,14 +290,28 @@ namespace Orbis.Flat
                     { occupied=true; break; }
                 if (occupied) continue;
                 float fruit=FMath.Unit(id^0xe77bu);
-                bool bearing=stand.Species==TreeSpecies.Palm || stand.Species==TreeSpecies.Tropical ||
-                    (stand.Species==TreeSpecies.Broadleaf && fruit<.68f) || (stand.Species==TreeSpecies.Shrub && fruit<.58f) ||
-                    (stand.Species==TreeSpecies.Acacia && fruit<.35f);
+                bool bearing=species==TreeSpecies.Palm || species==TreeSpecies.Tropical ||
+                    (species==TreeSpecies.Broadleaf && fruit<.68f) || (species==TreeSpecies.Shrub && fruit<.58f) ||
+                    (species==TreeSpecies.Acacia && fruit<.35f);
                 if(result==null)result=new List<FlatTreeInstance>();
-                result.Add(new FlatTreeInstance{ Tile=tile,Slot=slot,Species=stand.Species,Longitude=lon,Latitude=lat,
+                result.Add(new FlatTreeInstance{ Tile=tile,Slot=slot,Species=species,Longitude=lon,Latitude=lat,
                     HeightInTiles=height,RadiusInTiles=radius,Variation=variation,BearsFruit=bearing });
             }
             return result==null ? Empty : result.ToArray();
+        }
+
+        static void Shape(TreeSpecies species,out float baseHeight,out float crownRatio)
+        {
+            baseHeight=species==TreeSpecies.Shrub?.064f:species==TreeSpecies.Tropical?.205f:
+                species==TreeSpecies.Pine?.186f:species==TreeSpecies.Acacia?.136f:.163f;
+            // Covers the widest mesh variant, outlying leaf clusters and wind movement.
+            crownRatio=species==TreeSpecies.Acacia||species==TreeSpecies.Shrub?.73f:
+                species==TreeSpecies.Pine?.39f:species==TreeSpecies.Birch?.48f:.64f;
+        }
+        static double Reach(TreeSpecies species)
+        {
+            Shape(species,out float baseHeight,out float crownRatio);
+            return baseHeight*(.86f+.27f)*crownRatio+.008;
         }
 
         // A 2:1 map has equal latitude and longitude tile angles. Bound the whole

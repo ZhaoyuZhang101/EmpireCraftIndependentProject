@@ -264,6 +264,32 @@ namespace Orbis.Flat
             clearing=StandNoise(nx*.65f+7.1f,ny*.65f-3.7f,nz*.65f+11.3f,seed^0x2c9277b5u);
             return FMath.Clamp(.5f+(StandNoise(nx,ny,nz,seed)-.5f)*2,0,1);
         }
+        // Groves, clearings and species patches inside a stand, sampled at a tree's own position.
+        // cellTiles is the noise lattice spacing in tiles; spherical coordinates keep it seamless
+        // across tile edges and the date line. Returns 0..1 with mean .5.
+        internal static float TreePatch(WorldData world,double longitude,double latitude,float cellTiles,uint seed)
+        {
+            float frequency=world.Width/(float)(Math.PI*2*cellTiles),cosine=(float)Math.Cos(latitude);
+            return StandNoise((float)Math.Sin(longitude)*cosine*frequency,(float)Math.Sin(latitude)*frequency,
+                              (float)Math.Cos(longitude)*cosine*frequency,seed);
+        }
+        // The usual second tree of a stand whose dominant tree SelectTree chose. Mixed stands are the
+        // norm: birch through boreal pine, pine through cold broadleaf, scrub among acacia.
+        internal static TreeSpecies Companion(TreeSpecies dominant,Koppen climate)
+        {
+            bool cold=climate>=Koppen.Dsa&&climate<=Koppen.Dfd||Subarctic(climate);
+            switch(dominant)
+            {
+                case TreeSpecies.Pine:return TreeSpecies.Birch;
+                case TreeSpecies.Birch:return TreeSpecies.Pine;
+                case TreeSpecies.Broadleaf:return cold||Mediterranean(climate)||climate==Koppen.Cwb?TreeSpecies.Pine:TreeSpecies.Birch;
+                case TreeSpecies.Willow:return cold?TreeSpecies.Birch:TreeSpecies.Broadleaf;
+                case TreeSpecies.Palm:return climate>=Koppen.Af&&climate<=Koppen.Aw?TreeSpecies.Tropical:TreeSpecies.Shrub;
+                case TreeSpecies.Tropical:return TreeSpecies.Palm;
+                case TreeSpecies.Acacia:return TreeSpecies.Shrub;
+                default:return TreeSpecies.Shrub; // Shrub stands are shrub because nothing taller fits the climate.
+            }
+        }
         internal static float StandCanopy(VegetationCover cover,float canopy,float growingSoil,float warmest,float riparian,float clearing)
         {
             if(cover>=VegetationCover.SeasonalForest&&cover<=VegetationCover.TropicalRainforest)
