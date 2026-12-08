@@ -254,12 +254,16 @@ namespace Orbis.Flat
         {
             // Intermediate A* tiles stay on the geographic route. At a settlement
             // approach the gate along its normal so a curved road cannot cut the wall.
-            var points = new PlanetLocation[tiles.Length + 2];
+            // From the gate it runs on to the centre: a young town's streets do not yet
+            // reach the full plan's wall, and the road must still meet them.
+            var points = new PlanetLocation[tiles.Length + 4];
             for (int i = 1; i < tiles.Length - 1; i++)
-                points[i + 1] = PlanetCoordinateSystem.FromMapUV(
+                points[i + 2] = PlanetCoordinateSystem.FromMapUV(
                     (tiles[i] % map.Width + .5) / map.Width, (tiles[i] / map.Width + .5) / map.Height);
             void End(TownSite site, PlanetLocation toward, int i, int step)
             {
+                points[i] = site.Location;
+                i += step;
                 if (site.Scale <= 0f) { points[i] = points[i + step] = site.Location; return; }
                 Vector2 direction = site.LocalMetres(toward);
                 var layout = TownFortifications.For(site.Village);
@@ -275,8 +279,8 @@ namespace Orbis.Flat
                 points[i] = site.Offset(gate.Center);
                 points[i + step] = site.Offset(gate.Center - gate.Inward * 1.9f);
             }
-            End(a, tiles.Length > 2 ? points[2] : b.Location, 0, 1);
-            End(b, tiles.Length > 2 ? points[points.Length - 3] : a.Location, points.Length - 1, -1);
+            End(a, tiles.Length > 2 ? points[3] : b.Location, 0, 1);
+            End(b, tiles.Length > 2 ? points[points.Length - 4] : a.Location, points.Length - 1, -1);
             return points;
         }
 

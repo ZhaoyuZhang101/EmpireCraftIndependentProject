@@ -369,8 +369,9 @@ namespace Orbis.Flat
                 int tile = TileAt(stops[i]);
                 // A gate can sit a few metres down the outgoing edge. Visiting the cell centre first
                 // produces a short U-turn with its two road shoulders crossing at the entrance.
-                bool head = i == 1 && incoming.Angle < Math.Min(.43 * tileAngle, outgoing.Angle * .48);
-                bool tail = i == stops.Count - 2 && outgoing.Angle < Math.Min(.43 * tileAngle, incoming.Angle * .48);
+                // A settlement road may begin at the town centre, so its gate is the second stop.
+                bool head = i <= 2 && incoming.Angle < Math.Min(.43 * tileAngle, outgoing.Angle * .48);
+                bool tail = i >= stops.Count - 3 && outgoing.Angle < Math.Min(.43 * tileAngle, incoming.Angle * .48);
                 if (cosine < .55 && (head || tail))
                 {
                     var a = head ? incoming.A : incoming.At(1 - Math.Min(.38 * incoming.Angle, .38 * tileAngle) / incoming.Angle);
