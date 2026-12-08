@@ -16,7 +16,10 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
         [HideInInspector] _FlatNightAdaptation("Local dark adaptation", Float) = 0
         [HideInInspector] _SkyTex("Geographic cloud column", 2D) = "black" {}
         [HideInInspector] _RoadShape("Length and half widths in tiles", Vector) = (1,.019,.019,.019)
+        [HideInInspector] _MapHalfPixel("Minimum regional road half-width in pixels", Float) = 0
         [HideInInspector] _TownDistrict("Parcel surface", Float) = 0
+        [HideInInspector] _RoadStyle("Engineered surface: 0 historic, 1 asphalt, 2 expressway, 3 railway, 4 light rail, 5 urban collector", Float) = 0
+        [HideInInspector] _EmpireRoadGrades("Open grade, target grade, work front in tiles, enabled", Vector) = (0,0,0,0)
     }
     SubShader
     {
@@ -38,12 +41,17 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
             #include "FlatSkyComposite.cginc"
             #include "../CivilizationDemo/TownWatchLighting.cginc"
             float4 _RoadShape;
+            float _MapHalfPixel;
             half _TownDistrict;
+            half _RoadStyle;
+            float4 _EmpireRoadGrades;
             struct In
             {
                 float4 vertex : POSITION;
                 float3 radial : NORMAL;
                 float2 road : TEXCOORD0;
+                float3 centre : TEXCOORD1;
+                float2 deck : TEXCOORD2;
             };
             struct Out
             {
@@ -52,12 +60,27 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                 half daylight : TEXCOORD1;
                 half3 illumination : TEXCOORD2;
                 float3 world : TEXCOORD3;
+                half deck : TEXCOORD4;
             };
             Out vert(In v)
             {
                 Out o;
                 o.pos = UnityObjectToClipPos(v.vertex);
+                // Preserve the surveyed centreline when the two wheel tracks merge into a
+                // single distant stroke. Urban paving and rail meshes retain their own width.
+                if (_MapHalfPixel > 0 && v.road.x != 0 && o.pos.w > 0)
+                {
+                    float4 centre = UnityObjectToClipPos(float4(v.centre, 1));
+                    if (centre.w > 0)
+                    {
+                        float2 offset = o.pos.xy / o.pos.w - centre.xy / centre.w;
+                        float halfPixels = length(offset * _ScreenParams.xy * .5);
+                        float extra = clamp(_MapHalfPixel / max(.001, halfPixels) - 1, 0, 3);
+                        o.pos.xy += offset * (extra * o.pos.w);
+                    }
+                }
                 o.road = v.road;
+                o.deck = v.deck.x;
                 o.world = mul(unity_ObjectToWorld, v.vertex).xyz;
                 float2 uv = OrbisFastWeatherUV(v.radial);
                 o.daylight = FlatDayWeight(v.radial);
@@ -97,7 +120,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                 alpha *= smoothstep(0, .70, endDistance);
                 float drift = (Noise(float2(ground.y*.56, x > 0 ? 1.3 : 6.1)) - .5) * .10;
                 float lane = abs(abs(x) - .39 - drift);
-                float ruts = (1 - smoothstep(.055, .22 + pixel*.18, lane)) * smoothstep(.32, 2.4, endDistance);
+                float ruts = (1 - smoothstep(.055, .22 + pixel*.18, lane)) * smoothstep(.32, 2.4, endDistance) * detail;
                 float dry = Noise(ground * .85 + float2(6.2, .5));
                 half3 soil = lerp(half3(.53,.445,.325), half3(.65,.545,.395), dry);
                 half3 base = lerp(soil, half3(.72,.625,.465), ruts * lerp(.30,.76,detail));
@@ -132,16 +155,152 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                     base = lerp(base,half3(.43,.42,.28),gap);
                     alpha = (1-smoothstep(.88,1+pixel,abs(x)))*(1-smoothstep(1.66,1.81+foot,abs(across)));
                 }
+                // ---- Engineered modern surfaces (Google-Earth-accurate 4-tier hierarchy + wide sidewalks & crosswalks) ----
+                half opaqueRoad = 0;
+                half roadStyle = _RoadStyle;
+                if (_EmpireRoadGrades.w > .5)
+                {
+                    // One strip stays open during upgrades. The new paving follows the
+                    // same work front as the workers and only replaces the finished prefix.
+                    float grade = _EmpireRoadGrades.y > 0 && along < _EmpireRoadGrades.z ? _EmpireRoadGrades.y : _EmpireRoadGrades.x;
+                    roadStyle = grade > 4.5 ? 1 : 0;
+                    if (grade > 1.5 && grade < 3.5)
+                    {
+                        bool trunk = grade > 2.5;
+                        float2 slab = ground * (trunk ? float2(3.2,1.35) : float2(2.1,1.8));
+                        slab.x += .5 * fmod(abs(floor(slab.y)), 2);
+                        float2 seam = abs(frac(slab + .5) - .5) / max(fwidth(slab), .025);
+                        float joint = 1 - smoothstep(0, 1.05, min(seam.x, seam.y));
+                        half3 stone = trunk ? half3(.64,.62,.56) : half3(.57,.53,.46);
+                        base = stone * (.94 + .10 * Hash(floor(slab))) * (1 - .28 * joint * detail);
+                        opaqueRoad = .8;
+                    }
+                    else if (grade > 3.5 && grade < 4.5)
+                    {
+                        base = half3(.48,.46,.42) * (.91 + .22 * dry + .20 * grain * detail);
+                        opaqueRoad = .9;
+                    }
+                }
+                if (roadStyle > .5)
+                {
+                    float ax = abs(x);
+                    float aa = max(pixel * 1.4, .01);
+                    float endFade = smoothstep(0, .28, endDistance);
+                    float along2 = ground.y; // along-track distance in half widths
+                    float tar = Noise(ground * 9.0) - .5;
+                    // Real Google Earth satellite optics: painted lane stripes & crosswalks resolve ONLY at close-up
+                    // street zoom (< ~1 km), NEVER glowing yellow from 15-45 km satellite altitude!
+                    float laneDetail = 1 - smoothstep(.022, .078, pixel);
+                    if (roadStyle < 1.5)
+                    {
+                        // Primary Urban Boulevard (主干道): weathered charcoal asphalt + wide pale concrete sidewalks (|x| >= 0.72)
+                        half3 asphalt = half3(.35,.36,.38) * (1 + .08 * tar * detail);
+                        half3 pave = half3(.72,.71,.68) * (.96 + .06 * Noise(ground * 4.5));
+                        float2 tile = float2(ax * 6.5, along2 * 3.2);
+                        float2 tj = abs(frac(tile) - .5) / max(fwidth(tile), .02);
+                        pave *= 1 - .13 * (1 - smoothstep(0, 1.2, min(tj.x, tj.y))) * detail;
+                        float sidewalk = smoothstep(.72 - aa, .72 + aa, ax);
+                        float gutter = (1 - smoothstep(.0, .030 + aa, abs(ax - .702))) * (1 - sidewalk);
+                        asphalt *= 1 - .18 * gutter * detail;
+                        base = lerp(asphalt, pave, sidewalk);
+                        float kerb = 1 - smoothstep(.0, aa * 1.3 + .011, abs(ax - .724));
+                        base = lerp(base, half3(.83,.82,.79), kerb * max(detail, .35));
+                        // Hold lane paint back from intersections so dedicated Intersection Decks stay crisp & clean
+                        float clearMark = smoothstep(.85, 1.25, endDistance);
+                        float centre = (1 - smoothstep(.008, .008 + aa, abs(ax - .024))) * clearMark;
+                        base = lerp(base, half3(.82,.68,.28), centre * laneDetail * .88);
+                        float dash = step(frac(along2 * .24), .44);
+                        float laneLine = (1 - smoothstep(.008, .008 + aa, abs(ax - .37))) * dash * clearMark;
+                        base = lerp(base, half3(.86,.86,.84), laneLine * laneDetail * .85);
+                        alpha = (1 - smoothstep(.982 - aa, .982 + aa, ax)) * endFade;
+                    }
+                    else if (roadStyle < 2.5)
+                    {
+                        // Urban Ring & Intercity Expressway (高速路): weathered dark-slate asphalt + pale concrete median
+                        half3 asphalt = half3(.30,.31,.33) * (1 + .07 * tar * detail);
+                        half3 shoulderPad = half3(.58,.58,.55);
+                        base = lerp(asphalt, shoulderPad, smoothstep(.89 - aa, .89 + aa, ax));
+                        float shoulder = 1 - smoothstep(.008, .008 + aa, abs(ax - .855));
+                        base = lerp(base, half3(.86,.86,.84), shoulder * laneDetail * .82);
+                        float dash = step(frac(along2 * .18), .40);
+                        float lanes = max(1 - smoothstep(.008, .008 + aa, abs(ax - .32)), 1 - smoothstep(.008, .008 + aa, abs(ax - .58))) * dash;
+                        base = lerp(base, half3(.85,.85,.83), lanes * laneDetail * .82);
+                        float median = 1 - smoothstep(.056 - aa, .056 + aa, ax);
+                        base = lerp(base, half3(.64,.63,.60), median);
+                        float medianEdge = 1 - smoothstep(.007, .007 + aa, abs(ax - .070));
+                        base = lerp(base, half3(.80,.68,.28), medianEdge * laneDetail * .78);
+                        alpha = (1 - smoothstep(.985 - aa, .985 + aa, ax)) * endFade;
+                    }
+                    else if (roadStyle < 3.5)
+                    {
+                        // Double-track mainline railway: ballast bed, concrete sleepers, steel rails
+                        half3 ballast = half3(.47,.45,.42) * (.86 + .28 * Noise(ground * 22.0));
+                        base = ballast;
+                        float trackX = abs(ax - .48);
+                        float sleeper = step(frac(along2 * 1.9), .36) * (1 - smoothstep(.30 - aa, .30 + aa, trackX));
+                        base = lerp(base, half3(.63,.61,.57), sleeper * detail);
+                        float railCore = 1 - smoothstep(.022, .022 + aa, abs(trackX - .19));
+                        float railShade = 1 - smoothstep(.04, .04 + aa, abs(trackX - .19));
+                        base = lerp(base, half3(.28,.24,.21), railShade * .8);
+                        base = lerp(base, half3(.80,.82,.86), railCore);
+                        float edge = smoothstep(.92 - aa, .92 + aa, ax);
+                        base = lerp(base, half3(.40,.47,.32), edge);
+                        alpha = (1 - smoothstep(.99 - aa, .99 + aa, ax)) * endFade;
+                    }
+                    else if (roadStyle < 4.5)
+                    {
+                        // Light-rail / tramway: green turf trackbed inside clean concrete curbs with embedded steel rails
+                        half3 slab = half3(.63,.63,.61) * (.94 + .1 * tar);
+                        half3 grass = half3(.35,.50,.31) * (.88 + .22 * Noise(ground * 7.0));
+                        base = lerp(grass, slab, smoothstep(.68 - aa, .68 + aa, ax));
+                        float sleeper = step(frac(along2 * 1.6), .30) * (1 - smoothstep(.55 - aa, .55 + aa, ax));
+                        base = lerp(base, half3(.56,.56,.54), sleeper * detail * .7);
+                        float railCore = 1 - smoothstep(.026, .026 + aa, abs(ax - .32));
+                        base = lerp(base, half3(.30,.27,.25), (1 - smoothstep(.05, .05 + aa, abs(ax - .32))) * .8);
+                        base = lerp(base, half3(.80,.82,.86), railCore);
+                        float kerb = 1 - smoothstep(.012, .012 + aa, abs(ax - .70));
+                        base = lerp(base, half3(.76,.76,.74), kerb * detail);
+                        alpha = (1 - smoothstep(.96 - aa, .96 + aa, ax)) * endFade;
+                    }
+                    else
+                    {
+                        // Secondary Urban Collector & Suburban Street (次干道 / 社区支路): calm mid-gray asphalt + pale concrete sidewalks (|x| >= 0.70), NO yellow stripes
+                        half3 asphalt = half3(.41,.42,.44) * (1 + .07 * tar * detail);
+                        half3 pave = half3(.71,.70,.67) * (.96 + .06 * Noise(ground * 5.0));
+                        float2 tile = float2(ax * 6.0, along2 * 3.0);
+                        float2 tj = abs(frac(tile) - .5) / max(fwidth(tile), .02);
+                        pave *= 1 - .11 * (1 - smoothstep(0, 1.2, min(tj.x, tj.y))) * detail;
+                        float sidewalk = smoothstep(.70 - aa, .70 + aa, ax);
+                        base = lerp(asphalt, pave, sidewalk);
+                        float kerb = 1 - smoothstep(.0, aa * 1.3 + .011, abs(ax - .704));
+                        base = lerp(base, half3(.81,.80,.77), kerb * max(detail, .30));
+                        float clearMark = smoothstep(.80, 1.18, endDistance);
+                        float dash = step(frac(along2 * .26), .40);
+                        float centreDash = (1 - smoothstep(.009, .009 + aa, ax)) * dash * clearMark;
+                        base = lerp(base, half3(.82,.82,.80), centreDash * laneDetail * .68);
+                        alpha = (1 - smoothstep(.980 - aa, .980 + aa, ax)) * endFade;
+                    }
+                    opaqueRoad = 1;
+                }
+                if (_EmpireRoadGrades.w > .5 && i.deck > .5)
+                {
+                    float plank = 1 - smoothstep(.015, max(.045, fwidth(ground.y * 3.2)), abs(frac(ground.y * 3.2) - .5));
+                    base = lerp(half3(.47,.39,.30) * (1 - .22 * plank * detail), half3(.66,.59,.47), smoothstep(.78,.88,abs(x)));
+                    alpha = 1 - smoothstep(.88 - pixel*.3, .99 + pixel*.25, abs(x));
+                    opaqueRoad = 1;
+                }
                 // The ORBIS native camera consumes linear scene radiance even in its Gamma project.
                 half3 light = i.illumination;
                 UNITY_BRANCH if (_TownWatchLightA.w > 0)
                 {
                     float3 normal = normalize(cross(ddx(i.world), ddy(i.world)));
                     normal *= dot(normal, UnityWorldSpaceViewDir(i.world)) < 0 ? -1 : 1;
-                    light += TownWatchDiffuse(i.world, normal);
+                    // Road ribbon already receives albedo-multiplied ground light pools from TownNightGlow,
+                    // so keep direct vertex-normal TownWatchDiffuse gentle here to avoid double-bright road stripes!
+                    light += TownWatchDiffuse(i.world, normal) * 0.20h;
                 }
                 half3 radiance = GammaToLinearSpace(base) * light;
-                return fixed4(radiance, alpha * lerp(.83h, .89h, i.daylight));
+                return fixed4(radiance, alpha * lerp(lerp(.83h, .89h, i.daylight), .985h, opaqueRoad));
             }
             ENDCG
         }

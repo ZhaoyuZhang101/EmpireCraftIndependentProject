@@ -23,7 +23,7 @@ namespace EmpireCraft.Core
             {
                 double provisions = SkeletonRules.Capacity(world, city);
                 if (FlatHarvestResources.TryGetExisting(world.Map, out var harvest) && harvest.Cities.TryGetValue(city.Id, out var stock))
-                    provisions += (double)stock.Grain + stock.Fruit + stock.Meat;
+                    provisions += (double)stock.Grain + stock.Fruit + stock.Meat + stock.Fish;
                 ratio = provisions / Math.Max(1, city.Population);
             }
             report.Month = world.Month;

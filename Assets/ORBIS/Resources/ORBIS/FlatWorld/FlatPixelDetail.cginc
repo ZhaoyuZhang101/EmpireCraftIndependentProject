@@ -313,6 +313,54 @@ float3 PDPaintGeographicTrees(float3 col,float2 cell,float3 light,PDPlantView pl
  return col;
 }
 #endif
+float PDRoadConnection(float2 tile)
+{
+ if(tile.y<0||tile.y>=_MapSize.y)return 0;
+ // Projected road cells keep their connection to the adjoining terrain marks.
+ return step(2.5,tex2Dlod(_InfoTex,float4((tile+.5)*_MapSize.zw,0,0)).b*255);
+}
+
+float3 PDRoad(float3 col,float2 cell,float2 cellPerPixel,float waterMask,bool bridge,float3 light)
+{
+ float2 tile=floor(cell);
+ float west=PDRoadConnection(tile+float2(-1,0)),east=PDRoadConnection(tile+float2(1,0));
+ float south=PDRoadConnection(tile+float2(0,-1)),north=PDRoadConnection(tile+float2(0,1));
+ // Use the same angular ground metric as the surveyed mesh.
+ float2 metric=float2(max(.001,cos(((tile.y+.5)*_MapSize.w-.5)*UNITY_PI)),.5*_MapSize.x*_MapSize.w);
+ float2 p=(cell-tile-.5)*metric;
+ float horizontal=west+east,vertical=south+north;
+ float across;
+ if(horizontal==1&&vertical==1)
+ {
+  float r=.32*min(metric.x,metric.y);
+  float2 turn=p*float2(east-west,north-south);
+  if(turn.x>=r)across=turn.y>=r?min(abs(p.x),abs(p.y)):abs(p.y);
+  else if(turn.y>=r)across=abs(p.x);
+  else across=abs(length(turn-r)-r);
+ }
+ else
+ {
+  float2 offset=p-clamp(p,-.5*metric*float2(west,south),.5*metric*float2(east,north));
+  across=min(length(float2(offset.x,p.y)),length(float2(p.x,offset.y)));
+ }
+ // Blend paired ruts into a thin single stroke as their separation becomes subpixel.
+ float footprint=max(.0001,max(cellPerPixel.x*metric.x,cellPerPixel.y*metric.y));
+ float aa=min(.5*footprint,.11*min(metric.x,metric.y));
+ float halfWidth=bridge?.046:.019;
+ float width=max(halfWidth,min(.48*footprint,.20*min(metric.x,metric.y)));
+ float coverage=1-smoothstep(max(0,width-aa),width+aa,across);
+ float detail=1-smoothstep(.004,.017,footprint);
+ float ruts=(1-smoothstep(.002,.005+aa,abs(across-.0074)))*detail;
+ float3 road=lerp(float3(.56,.47,.345),float3(.72,.625,.465),ruts*.82);
+ if(bridge)
+ {
+  float along=horizontal>=vertical?p.x:p.y;
+  float plank=step(.18,frac(along*105));
+  road=lerp(float3(.58,.46,.31),lerp(float3(.34,.25,.16),float3(.66,.51,.32),plank),detail);
+ }
+ return PDPaint(col,road*light,coverage*smoothstep(2,7,_PixelsPerTile)*(bridge?1:1-waterMask)*.87);
+}
+
 float3 PixelProps(float3 col,float2 cell,float4 field,float waterMask,float structure,float3 light,PDPlantView plantView)
 {
  if(_OrbisPhysicalTreeMode>.5&&_OrbisPhysicalTreeMode<1.5)
@@ -338,28 +386,6 @@ float3 PixelProps(float3 col,float2 cell,float4 field,float waterMask,float stru
   float crop=step(1,fmod(q.x,6))*(1-step(4,fmod(q.x,6)))*step(2,fmod(q.y,5))*(1-step(4,fmod(q.y,5)));
   col=PDPaint(col,float3(.36,.50,.16)*light,crop*plot);
   col=PDPaint(col,float3(.65,.50,.27)*light,PDFarmFence(q));
- }
- else if(structure>2.5)
- {
-  float2 uv=(id+.5)*_MapSize.zw;
-  float left=tex2Dlod(_InfoTex,float4(uv-float2(_MapSize.z,0),0,0)).b*255;
-  float right=tex2Dlod(_InfoTex,float4(uv+float2(_MapSize.z,0),0,0)).b*255;
-  float up=tex2Dlod(_InfoTex,float4(uv+float2(0,_MapSize.w),0,0)).b*255;
-  float down=tex2Dlod(_InfoTex,float4(uv-float2(0,_MapSize.w),0,0)).b*255;
-  float west=step(2.5,left),east=step(2.5,right),north=step(2.5,up),south=step(2.5,down);
-  float horizontal=max(west,east),vertical=max(north,south);
-  // Linear roads and bridges reach the geographic edge of the adjacent tile.
-  // Their cross-section and planks still use the physical artwork metric.
-  float roadY=lerp(q.y,floor(frac(cell.y)*32),_LocalPhysicalArtwork);
-  float path=PDBox(q,float2(11,11),float2(21,21));
-  path=max(path,PDBox(q,float2(0,11),float2(16,21))*west);
-  path=max(path,PDBox(q,float2(16,11),float2(32,21))*east);
-  path=max(path,PDBox(float2(q.x,roadY),float2(11,16),float2(21,32))*north);
-  path=max(path,PDBox(float2(q.x,roadY),float2(11,0),float2(21,16))*south);
-  if(horizontal+vertical<.5)path=PDBox(float2(q.x,roadY),float2(11,0),float2(21,32));
-  float plank=step(1,fmod(lerp(q.y,q.x,horizontal),4));
-  float3 road=structure>3.5?lerp(float3(.29,.20,.12),float3(.62,.46,.25),plank):float3(.65,.48,.28)*(.9+PDHash(id+q*.02)*.15);
-  col=PDPaint(col,road*light,path);
  }
  return col;
 }

@@ -109,7 +109,7 @@ public static class CityStateService
                 EmpireCraft.Core.AncientWarfareCompatibility.OwnsObject(mother) ||
                 IsPrincipateRealm(mother)) continue;
             City city = mother.Cities.Where(candidate => candidate?.Record != null && !candidate.IsGone() &&
-                                                         candidate != mother.Capital && !candidate.GetOrCreate().placed_by_hand)
+                                                         candidate != mother.Capital && !candidate.IsMotherCountrySettlement && !candidate.GetOrCreate().placed_by_hand)
                 .OrderBy(candidate => candidate.Key).FirstOrDefault();
             if (city == null) continue;
             if (!city.HasLeader()) CityPopulationSystem.EnsureLeader(city);

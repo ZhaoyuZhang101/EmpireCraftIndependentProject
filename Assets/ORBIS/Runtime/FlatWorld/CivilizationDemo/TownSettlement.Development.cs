@@ -60,9 +60,10 @@ namespace Orbis.Flat
             AdvanceBackgroundFields(from, day);
             SyncExpansionSiegeGates(UnderSiegeBlockade);
             if (navigation != null) return;
-            bool expansionPending = CanExpandUrbanRings &&
+            bool modernPending = IsModernMetropolis && !Village && ModernPlannedBlockCount > 0 && ModernCompletedBlocks < ModernTargetBlocks;
+            bool expansionPending = modernPending || (CanExpandUrbanRings &&
                 (UrbanExpansionTier < 2 || !ExpansionRings[1].Completed || CountCompletedExpansionLots(2) < CountDryExpansionLots(2) ||
-                 HasPendingWallDemolitionOrInfill);
+                 HasPendingWallDemolitionOrInfill));
             if (Current == null && !expansionPending && (FortificationsStarted && CompletedFortificationTier == FortificationTargetTier ||
                 !FortificationsStarted && (Village || CampFortifications(Site.ArchitectureFamily)))) return;
             double lit = DaylightDays(from, day, Site.Location.Longitude, Site.Location.Latitude);
@@ -83,6 +84,7 @@ namespace Orbis.Flat
             while (seconds > 0)
             {
                 var lot = Current;
+                if (lot != null && !IssueBuildingTimber()) return;
                 double slice = seconds;
                 if (lot != null)
                     slice = Math.Min(slice, Math.Ceiling((lot.Work - lot.Done) / (productivity * WorkQuantum)) * WorkQuantum);
@@ -101,13 +103,61 @@ namespace Orbis.Flat
 
         void CreditBuildingWork(Lot lot, float work)
         {
+            if (PioneerFounded && !PioneerLotFunded) return;
             lot.Done = Math.Min(lot.Work, lot.Done + work);
             if (lot.Done < lot.Work) return;
             Completed++;
+            PioneerLotFunded = false;
+            PublishTimberReserve();
+            if (PioneerFounded && lot.Kind == TownBuildingKind.Granary)
+            {
+                RegisterGatheringGround();
+                navigation?.UpdatePioneerParcels(this);
+            }
             foreach (var person in People)
                 if (person.Task == Activity.Deliver || person.Task == Activity.Build)
                     ChangeWork(person, Activity.Return);
         }
+
+        internal int CurrentTimberCost => !PioneerFounded || Current == null ? 0 :
+            pioneerLayout && Completed == 0 ? EmpireCraft.Core.PioneerSettlementSystem.FoundingTimber : BuildingTimber(Current.Kind);
+
+        static int BuildingTimber(TownBuildingKind kind) => kind switch
+        {
+            TownBuildingKind.Cottage => 6,
+            TownBuildingKind.Granary => 8,
+            TownBuildingKind.Market => 8,
+            TownBuildingKind.Workshop => 10,
+            TownBuildingKind.Watchtower => 12,
+            TownBuildingKind.Hall => 16,
+            _ => 8
+        };
+
+        bool IssueBuildingTimber()
+        {
+            if (!PioneerFounded || PioneerLotFunded) return true;
+            if (Current == null) return false;
+            PioneerLotFunded = pioneerLayout && Completed == 0 ?
+                EmpireCraft.Core.PioneerSettlementSystem.TryIssueFoundingTimber(Site?.City) :
+                EmpireCraft.Core.EeCityWorks.TrySpendPioneerBuilding(Site?.City, CurrentTimberCost);
+            if (PioneerLotFunded)
+            {
+                PublishTimberReserve();
+                navigation?.UpdatePioneerParcels(this);
+            }
+            return PioneerLotFunded;
+        }
+
+        void PublishTimberReserve()
+        {
+            if (!PioneerFounded || Site?.City == null) return;
+            int next = Completed;
+            if (PioneerLotFunded || pioneerLayout && next == 0) next++;
+            Site.City.PioneerTimberReserve = next < Lots.Length ? BuildingTimber(Lots[next].Kind) : 0;
+        }
+
+        bool SpendLocalTimber(TownBuildingKind kind) => !PioneerFounded ||
+            EmpireCraft.Core.EeCityWorks.TrySpend(Site?.City, BuildingTimber(kind), 0, 0, 0);
 
         internal int BuildersAtSite
         {

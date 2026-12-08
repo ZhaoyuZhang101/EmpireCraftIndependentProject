@@ -50,7 +50,18 @@ namespace Orbis.Flat
         VisualElement battleBanner, battleBarA, battleBarB;
         Image battleBannerIcon;
         Label battleTitle, battleLeftLbl, battleRightLbl, battleTicker;
-        Button battleExitBtn;
+        Button battleAiToggleBtn, battleExitBtn;
+        Action onToggleAiCallback;
+
+        // Slim Bottom Spectator Unit-Card Strip (for Grand Gunpowder AI-vs-AI Battles — click any unit to inspect!)
+        sealed class RosterCardSlot
+        {
+            public VisualElement Box, Stripe, HpFill, MorFill;
+            public Label Tag, Count;
+            public Action OnClick;
+        }
+        VisualElement battleRosterBar;
+        readonly List<RosterCardSlot> rosterCards = new List<RosterCardSlot>();
 
         // Bottom-Center Classic RTS Unit Console (大头贴 + 兵种信息 + 状态)
         VisualElement rtsConsole, rtsPortraitFrame, rtsPortraitCrest, rtsOrdersRow;
@@ -63,12 +74,28 @@ namespace Orbis.Flat
         Action onExitBattleCallback;
         Action onDeselectCallback;
         Action<RtsTacticalOrder> onBattleOrderCallback;
+        Action onToggleBattlePauseCallback, onCycleBattleSpeedCallback;
         Action onSortieOrderCallback, onRecallOrderCallback;
+        Action onCk3ZoomRtsCallback, onCk3CloseCallback;
         bool battleHudInitialized;
-        int lastConsoleOrderMode = -1; // 0 = map, 1 = field, 2 = siege
+        int lastConsoleOrderMode = -1; // 0 = map, 1 = field AI spectator, 2 = siege
+
+        // Bottom-Center Paradox CK3 Numerical Battle Panel (shown on map when inspecting a non-observed battle!)
+        VisualElement ck3Panel, ck3BarA, ck3BarB;
+        VisualElement[] ck3PhasePills;
+        Label[] ck3PhaseLabels;
+        Label ck3Title, ck3TerrainBadge, ck3DayBadge;
+        Label ck3AdvLeft, ck3AdvCenter, ck3AdvRight;
+        Label ck3LogLine;
+        Button ck3ZoomRtsBtn;
+        VisualElement ck3SideAStripe, ck3SideBStripe;
+        Label ck3SideAHeader, ck3SideACmd, ck3SideAStats1, ck3SideAStats2, ck3SideALosses;
+        Label ck3SideBHeader, ck3SideBCmd, ck3SideBStats1, ck3SideBStats2, ck3SideBLosses;
 
         internal bool IsHoverTooltipVisible => hoverTipBox != null && hoverTipBox.style.display == DisplayStyle.Flex;
         internal bool IsBottomRtsConsoleVisible => rtsConsole != null && rtsConsole.style.display == DisplayStyle.Flex;
+        internal bool IsCk3BattlePanelVisible => ck3Panel != null && ck3Panel.style.display == DisplayStyle.Flex;
+        internal string BattlePanelTitle => ck3Title?.text ?? "";
         internal string BottomRtsConsoleName => rtsName?.text ?? "";
 
         void EnsureBattleHud()
@@ -79,7 +106,7 @@ namespace Orbis.Flat
             // 1. Hover-Only Compact Health Bar Tooltip (鼠标悬停兵模显示精绘血条 Tooltip)
             hoverTipBox = new VisualElement { name = "rtsHoverHealthTooltip", pickingMode = PickingMode.Ignore };
             hoverTipBox.style.position = Position.Absolute;
-            hoverTipBox.style.width = 224;
+            hoverTipBox.style.width = 252;
             hoverTipBox.style.flexDirection = FlexDirection.Row;
             hoverTipBox.style.backgroundImage = new StyleBackground(BattleArtAtlas.LacquerPanelBg);
             SetBorder(hoverTipBox, 1.5f, new Color32(218, 178, 86, 255));
@@ -172,8 +199,8 @@ namespace Orbis.Flat
             battleBanner.style.position = Position.Absolute;
             battleBanner.style.top = 64;
             battleBanner.style.left = Length.Percent(50);
-            battleBanner.style.marginLeft = -260;
-            battleBanner.style.width = 520;
+            battleBanner.style.marginLeft = -290;
+            battleBanner.style.width = 580;
             battleBanner.style.backgroundImage = new StyleBackground(BattleArtAtlas.LacquerPanelBg);
             SetBorder(battleBanner, 2, new Color32(166, 126, 62, 255));
             battleBanner.style.borderTopColor = (Color)new Color32(236, 198, 102, 255);
@@ -207,6 +234,22 @@ namespace Orbis.Flat
             titleWrap.Add(battleTitle);
             topRow.Add(titleWrap);
 
+            var btnWrap = new VisualElement();
+            btnWrap.style.flexDirection = FlexDirection.Row;
+            btnWrap.style.alignItems = Align.Center;
+
+            battleAiToggleBtn = new Button(() => onToggleAiCallback?.Invoke()) { text = "AI托管: 开" };
+            battleAiToggleBtn.AddToClassList("town-action");
+            battleAiToggleBtn.style.fontSize = 10;
+            battleAiToggleBtn.style.backgroundColor = (Color)new Color32(44, 78, 52, 255);
+            SetBorder(battleAiToggleBtn, 1, new Color32(158, 212, 136, 255));
+            battleAiToggleBtn.style.paddingLeft = 7;
+            battleAiToggleBtn.style.paddingRight = 7;
+            battleAiToggleBtn.style.paddingTop = 2;
+            battleAiToggleBtn.style.paddingBottom = 2;
+            battleAiToggleBtn.style.marginRight = 6;
+            btnWrap.Add(battleAiToggleBtn);
+
             battleExitBtn = new Button(() => onExitBattleCallback?.Invoke()) { text = "返回大地图" };
             battleExitBtn.AddToClassList("town-action");
             battleExitBtn.style.fontSize = 10;
@@ -216,7 +259,8 @@ namespace Orbis.Flat
             battleExitBtn.style.paddingRight = 8;
             battleExitBtn.style.paddingTop = 2;
             battleExitBtn.style.paddingBottom = 2;
-            topRow.Add(battleExitBtn);
+            btnWrap.Add(battleExitBtn);
+            topRow.Add(btnWrap);
             battleBanner.Add(topRow);
 
             var sideRow = new VisualElement();
@@ -266,10 +310,33 @@ namespace Orbis.Flat
 
             battleTicker = new Label("");
             battleTicker.style.fontSize = 10;
-            battleTicker.style.color = (Color)new Color32(222, 202, 170, 255);
+            battleTicker.style.color = (Color)new Color32(228, 208, 174, 255);
+            battleTicker.style.whiteSpace = WhiteSpace.Normal;
             battleBanner.Add(battleTicker);
             Visible(battleBanner, false);
             Root.Add(battleBanner);
+
+            // 2b. Slim Bottom Spectator Regiment Strip (Grand Total War unit-card bar — centered cleanly between bottom panels!)
+            battleRosterBar = new VisualElement { name = "battleSpectatorRosterBar", pickingMode = PickingMode.Position };
+            battleRosterBar.style.position = Position.Absolute;
+            battleRosterBar.style.bottom = 12;
+            battleRosterBar.style.left = Length.Percent(50);
+            battleRosterBar.style.marginLeft = -336;
+            battleRosterBar.style.width = 672;
+            battleRosterBar.style.flexDirection = FlexDirection.Row;
+            battleRosterBar.style.justifyContent = Justify.Center;
+            battleRosterBar.style.alignItems = Align.Center;
+            battleRosterBar.style.flexWrap = Wrap.NoWrap;
+            battleRosterBar.style.backgroundColor = (Color)new Color32(18, 14, 11, 214);
+            SetBorder(battleRosterBar, 1, new Color32(162, 126, 66, 230));
+            SetRadius(battleRosterBar, 4);
+            battleRosterBar.style.paddingLeft = 5;
+            battleRosterBar.style.paddingRight = 5;
+            battleRosterBar.style.paddingTop = 4;
+            battleRosterBar.style.paddingBottom = 4;
+            battleRosterBar.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
+            Visible(battleRosterBar, false);
+            Root.Add(battleRosterBar);
 
             // 3. Bottom-Center Classic RTS Unit Console (高精3D大头贴 + 兵种信息 + 实时状态与指令)
             portraitStage = new RtsUnitPortraitStage(256);
@@ -454,6 +521,286 @@ namespace Orbis.Flat
             rtsConsole.Add(rightCol);
             Visible(rtsConsole, false);
             Root.Add(rtsConsole);
+
+            // 4. Bottom-Center Paradox CK3 Numerical Battle Panel (非观战态大地图 CK3 数值拼点会战面板)
+            BuildCk3BattlePanel();
+        }
+
+        void BuildCk3BattlePanel()
+        {
+            ck3Panel = new VisualElement { name = "ck3MapNumericalBattlePanel", pickingMode = PickingMode.Position };
+            ck3Panel.style.position = Position.Absolute;
+            ck3Panel.style.bottom = 14;
+            ck3Panel.style.left = Length.Percent(50);
+            ck3Panel.style.marginLeft = -346;
+            ck3Panel.style.width = 692;
+            ck3Panel.style.flexDirection = FlexDirection.Column;
+            ck3Panel.style.backgroundImage = new StyleBackground(BattleArtAtlas.LacquerPanelBg);
+            SetBorder(ck3Panel, 2, new Color32(182, 142, 68, 255));
+            ck3Panel.style.borderTopColor = (Color)new Color32(246, 210, 112, 255);
+            ck3Panel.style.borderBottomColor = (Color)new Color32(108, 68, 42, 255);
+            SetRadius(ck3Panel, 5);
+            ck3Panel.style.paddingLeft = 12;
+            ck3Panel.style.paddingRight = 12;
+            ck3Panel.style.paddingTop = 8;
+            ck3Panel.style.paddingBottom = 8;
+            ck3Panel.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
+
+            // Row 1: Header (Icon + Title + Terrain/Width + Day + Zoom-to-RTS CTA + Close)
+            var headerRow = new VisualElement();
+            headerRow.style.flexDirection = FlexDirection.Row;
+            headerRow.style.justifyContent = Justify.SpaceBetween;
+            headerRow.style.alignItems = Align.Center;
+            headerRow.style.marginBottom = 6;
+
+            var hdrLeft = new VisualElement();
+            hdrLeft.style.flexDirection = FlexDirection.Row;
+            hdrLeft.style.alignItems = Align.Center;
+            var swordIcon = new Image { image = BattleArtAtlas.FieldBattleIcon, scaleMode = ScaleMode.ScaleToFit, pickingMode = PickingMode.Ignore };
+            swordIcon.style.width = 20;
+            swordIcon.style.height = 20;
+            swordIcon.style.marginRight = 6;
+            hdrLeft.Add(swordIcon);
+
+            ck3Title = new Label("野战会战");
+            ck3Title.style.fontSize = 12;
+            ck3Title.style.unityFontStyleAndWeight = FontStyle.Bold;
+            ck3Title.style.color = (Color)new Color32(252, 224, 138, 255);
+            hdrLeft.Add(ck3Title);
+
+            ck3TerrainBadge = new Label("平原 · 宽度 1,000");
+            ck3TerrainBadge.style.fontSize = 10;
+            ck3TerrainBadge.style.color = (Color)new Color32(236, 222, 194, 255);
+            ck3TerrainBadge.style.backgroundColor = (Color)new Color32(48, 36, 26, 255);
+            SetBorder(ck3TerrainBadge, 1, new Color32(154, 122, 68, 255));
+            SetRadius(ck3TerrainBadge, 3);
+            ck3TerrainBadge.style.paddingLeft = 6;
+            ck3TerrainBadge.style.paddingRight = 6;
+            ck3TerrainBadge.style.paddingTop = 1;
+            ck3TerrainBadge.style.paddingBottom = 1;
+            ck3TerrainBadge.style.marginLeft = 8;
+            hdrLeft.Add(ck3TerrainBadge);
+
+            ck3DayBadge = new Label("第1日");
+            ck3DayBadge.style.fontSize = 10;
+            ck3DayBadge.style.unityFontStyleAndWeight = FontStyle.Bold;
+            ck3DayBadge.style.color = (Color)new Color32(252, 232, 174, 255);
+            ck3DayBadge.style.backgroundColor = (Color)new Color32(72, 46, 30, 255);
+            SetBorder(ck3DayBadge, 1, new Color32(214, 174, 84, 255));
+            SetRadius(ck3DayBadge, 3);
+            ck3DayBadge.style.paddingLeft = 6;
+            ck3DayBadge.style.paddingRight = 6;
+            ck3DayBadge.style.paddingTop = 1;
+            ck3DayBadge.style.paddingBottom = 1;
+            ck3DayBadge.style.marginLeft = 6;
+            hdrLeft.Add(ck3DayBadge);
+            headerRow.Add(hdrLeft);
+
+            var hdrRight = new VisualElement();
+            hdrRight.style.flexDirection = FlexDirection.Row;
+            hdrRight.style.alignItems = Align.Center;
+
+            ck3ZoomRtsBtn = new Button(() => onCk3ZoomRtsCallback?.Invoke()) { text = "亲临 3D RTS 观战" };
+            ck3ZoomRtsBtn.AddToClassList("town-action");
+            ck3ZoomRtsBtn.style.fontSize = 10;
+            ck3ZoomRtsBtn.style.unityFontStyleAndWeight = FontStyle.Bold;
+            ck3ZoomRtsBtn.style.color = (Color)new Color32(254, 246, 224, 255);
+            ck3ZoomRtsBtn.style.backgroundImage = new StyleBackground(BattleArtAtlas.GaugeGloss);
+            ck3ZoomRtsBtn.style.unityBackgroundImageTintColor = (Color)new Color32(174, 58, 38, 255);
+            SetBorder(ck3ZoomRtsBtn, 1.5f, new Color32(246, 208, 104, 255));
+            SetRadius(ck3ZoomRtsBtn, 3);
+            ck3ZoomRtsBtn.style.paddingLeft = 8;
+            ck3ZoomRtsBtn.style.paddingRight = 8;
+            ck3ZoomRtsBtn.style.paddingTop = 2;
+            ck3ZoomRtsBtn.style.paddingBottom = 2;
+            ck3ZoomRtsBtn.style.marginRight = 6;
+            hdrRight.Add(ck3ZoomRtsBtn);
+
+            var ck3CloseBtn = new Button(() => onCk3CloseCallback?.Invoke()) { text = "×" };
+            ck3CloseBtn.AddToClassList("town-action");
+            ck3CloseBtn.style.fontSize = 11;
+            ck3CloseBtn.style.backgroundColor = (Color)new Color32(54, 38, 30, 255);
+            SetBorder(ck3CloseBtn, 1, new Color32(150, 118, 72, 255));
+            ck3CloseBtn.style.paddingLeft = 6;
+            ck3CloseBtn.style.paddingRight = 6;
+            ck3CloseBtn.style.paddingTop = 0;
+            ck3CloseBtn.style.paddingBottom = 0;
+            hdrRight.Add(ck3CloseBtn);
+            headerRow.Add(hdrRight);
+            ck3Panel.Add(headerRow);
+
+            // Row 2: 4-Stage CK3 Phase Progress Strip
+            var phaseRow = new VisualElement();
+            phaseRow.style.flexDirection = FlexDirection.Row;
+            phaseRow.style.justifyContent = Justify.SpaceBetween;
+            phaseRow.style.marginBottom = 6;
+            string[] phaseNames = { "① 机动接敌 (1-3日)", "② 接战前哨 (4-12日)", "③ 主力决战 (13日+)", "④ 追击清扫 (3日)" };
+            ck3PhasePills = new VisualElement[4];
+            ck3PhaseLabels = new Label[4];
+            for (int i = 0; i < 4; i++)
+            {
+                var pill = new VisualElement();
+                pill.style.flexGrow = 1;
+                pill.style.marginRight = i < 3 ? 5 : 0;
+                pill.style.paddingTop = 2;
+                pill.style.paddingBottom = 2;
+                pill.style.paddingLeft = 4;
+                pill.style.paddingRight = 4;
+                pill.style.backgroundColor = (Color)new Color32(26, 20, 16, 240);
+                SetBorder(pill, 1, new Color32(84, 68, 48, 255));
+                SetRadius(pill, 3);
+                var lbl = new Label(phaseNames[i]);
+                lbl.style.fontSize = 10;
+                lbl.style.unityTextAlign = TextAnchor.MiddleCenter;
+                lbl.style.color = (Color)new Color32(182, 168, 146, 255);
+                pill.Add(lbl);
+                phaseRow.Add(pill);
+                ck3PhasePills[i] = pill;
+                ck3PhaseLabels[i] = lbl;
+            }
+            ck3Panel.Add(phaseRow);
+
+            // Row 3: Balance-of-Power Bar + Daily Advantage & Dice Roll Center Strip
+            var barTrack = new VisualElement();
+            barTrack.style.position = Position.Relative;
+            barTrack.style.flexDirection = FlexDirection.Row;
+            barTrack.style.height = 9;
+            barTrack.style.backgroundColor = (Color)new Color32(14, 10, 9, 255);
+            SetBorder(barTrack, 1, new Color32(146, 114, 64, 255));
+            barTrack.style.marginBottom = 5;
+            ck3BarA = new VisualElement();
+            ck3BarA.style.height = Length.Percent(100);
+            ck3BarA.style.width = Length.Percent(50);
+            ck3BarA.style.backgroundImage = new StyleBackground(BattleArtAtlas.GaugeGloss);
+            ck3BarB = new VisualElement();
+            ck3BarB.style.height = Length.Percent(100);
+            ck3BarB.style.width = Length.Percent(50);
+            ck3BarB.style.backgroundImage = new StyleBackground(BattleArtAtlas.GaugeGloss);
+            barTrack.Add(ck3BarA);
+            barTrack.Add(ck3BarB);
+            var ck3Notch = new VisualElement { pickingMode = PickingMode.Ignore };
+            ck3Notch.style.position = Position.Absolute;
+            ck3Notch.style.left = Length.Percent(50);
+            ck3Notch.style.marginLeft = -1;
+            ck3Notch.style.top = -1;
+            ck3Notch.style.bottom = -1;
+            ck3Notch.style.width = 2;
+            ck3Notch.style.backgroundColor = (Color)new Color32(246, 214, 118, 255);
+            barTrack.Add(ck3Notch);
+            ck3Panel.Add(barTrack);
+
+            var advRow = new VisualElement();
+            advRow.style.flexDirection = FlexDirection.Row;
+            advRow.style.justifyContent = Justify.SpaceBetween;
+            advRow.style.alignItems = Align.Center;
+            advRow.style.marginBottom = 6;
+            advRow.style.paddingLeft = 6;
+            advRow.style.paddingRight = 6;
+            advRow.style.paddingTop = 3;
+            advRow.style.paddingBottom = 3;
+            advRow.style.backgroundColor = (Color)new Color32(22, 16, 13, 224);
+            SetBorder(advRow, 1, new Color32(102, 80, 52, 255));
+            SetRadius(advRow, 3);
+
+            ck3AdvLeft = new Label("");
+            ck3AdvLeft.style.fontSize = 10;
+            ck3AdvLeft.style.color = (Color)new Color32(226, 208, 178, 255);
+            advRow.Add(ck3AdvLeft);
+
+            ck3AdvCenter = new Label("");
+            ck3AdvCenter.style.fontSize = 11;
+            ck3AdvCenter.style.unityFontStyleAndWeight = FontStyle.Bold;
+            ck3AdvCenter.style.color = (Color)new Color32(252, 218, 114, 255);
+            ck3AdvCenter.style.unityTextAlign = TextAnchor.MiddleCenter;
+            advRow.Add(ck3AdvCenter);
+
+            ck3AdvRight = new Label("");
+            ck3AdvRight.style.fontSize = 10;
+            ck3AdvRight.style.color = (Color)new Color32(226, 208, 178, 255);
+            ck3AdvRight.style.unityTextAlign = TextAnchor.MiddleRight;
+            advRow.Add(ck3AdvRight);
+            ck3Panel.Add(advRow);
+
+            // Row 4: Side-by-Side Attacker & Defender CK3 Numerical Telemetry Cards
+            var sidesRow = new VisualElement();
+            sidesRow.style.flexDirection = FlexDirection.Row;
+            sidesRow.style.marginBottom = 5;
+
+            sidesRow.Add(BuildCk3SideCard(out ck3SideAStripe, out ck3SideAHeader, out ck3SideACmd, out ck3SideAStats1, out ck3SideAStats2, out ck3SideALosses, marginRight: 6));
+            sidesRow.Add(BuildCk3SideCard(out ck3SideBStripe, out ck3SideBHeader, out ck3SideBCmd, out ck3SideBStats1, out ck3SideBStats2, out ck3SideBLosses, marginRight: 0));
+            ck3Panel.Add(sidesRow);
+
+            // Row 5: Live CK3 Daily Battle Log Ticker
+            ck3LogLine = new Label("");
+            ck3LogLine.style.fontSize = 10;
+            ck3LogLine.style.color = (Color)new Color32(236, 214, 172, 255);
+            ck3LogLine.style.overflow = Overflow.Hidden;
+            ck3LogLine.style.whiteSpace = WhiteSpace.NoWrap;
+            ck3LogLine.style.textOverflow = TextOverflow.Ellipsis;
+            ck3Panel.Add(ck3LogLine);
+
+            Visible(ck3Panel, false);
+            Root.Add(ck3Panel);
+        }
+
+        static VisualElement BuildCk3SideCard(
+            out VisualElement stripe, out Label header, out Label cmd,
+            out Label stats1, out Label stats2, out Label losses, float marginRight)
+        {
+            var card = new VisualElement();
+            card.style.flexGrow = 1;
+            card.style.flexBasis = 0;
+            card.style.flexDirection = FlexDirection.Row;
+            card.style.marginRight = marginRight;
+            card.style.backgroundColor = (Color)new Color32(26, 19, 15, 224);
+            SetBorder(card, 1, new Color32(98, 76, 52, 255));
+            SetRadius(card, 3);
+            card.style.overflow = Overflow.Hidden;
+
+            stripe = new VisualElement();
+            stripe.style.width = 4;
+            stripe.style.flexShrink = 0;
+            card.Add(stripe);
+
+            var body = new VisualElement();
+            body.style.flexGrow = 1;
+            body.style.paddingLeft = 7;
+            body.style.paddingRight = 7;
+            body.style.paddingTop = 5;
+            body.style.paddingBottom = 5;
+
+            header = new Label("");
+            header.style.fontSize = 12;
+            header.style.unityFontStyleAndWeight = FontStyle.Bold;
+            header.style.color = (Color)new Color32(252, 238, 206, 255);
+            header.style.marginBottom = 2;
+            body.Add(header);
+
+            cmd = new Label("");
+            cmd.style.fontSize = 10;
+            cmd.style.color = (Color)new Color32(236, 206, 146, 255);
+            cmd.style.marginBottom = 3;
+            body.Add(cmd);
+
+            stats1 = new Label("");
+            stats1.style.fontSize = 10;
+            stats1.style.color = (Color)new Color32(228, 220, 206, 255);
+            stats1.style.marginBottom = 1;
+            body.Add(stats1);
+
+            stats2 = new Label("");
+            stats2.style.fontSize = 10;
+            stats2.style.color = (Color)new Color32(204, 216, 230, 255);
+            stats2.style.marginBottom = 2;
+            body.Add(stats2);
+
+            losses = new Label("");
+            losses.style.fontSize = 10;
+            losses.style.color = (Color)new Color32(234, 156, 134, 255);
+            body.Add(losses);
+
+            card.Add(body);
+            return card;
         }
 
         static VisualElement MakeLabeledBar(string title, Color32 fillCol, out VisualElement fill, out Label readout)
@@ -503,8 +850,9 @@ namespace Orbis.Flat
 
         Rect PlaceNonOverlappingPin(float desiredLeft, float desiredTop, float w, float h, float minTop, float maxRightMargin)
         {
+            float bottomReserve = IsCk3BattlePanelVisible ? 356f : 164f;
             float maxLeft = Mathf.Max(8f, Root.layout.width - w - maxRightMargin);
-            float maxTop = Mathf.Max(minTop, Root.layout.height - h - 164f);
+            float maxTop = Mathf.Max(minTop, Root.layout.height - h - bottomReserve);
             float lx = Mathf.Clamp(desiredLeft, 8f, maxLeft);
             float ty = Mathf.Clamp(desiredTop, minTop, maxTop);
             var candidate = new Rect(lx, ty, w, h);
@@ -542,10 +890,10 @@ namespace Orbis.Flat
             EnsureBattleHud();
             if (Root.panel == null) return;
             var pos = Local(screen);
-            const float width = 224f, height = 50f;
+            const float width = 252f, height = 52f;
             bool bannerActive = battleBanner != null && battleBanner.style.display == DisplayStyle.Flex;
             float roughLeft = Mathf.Clamp(pos.x - width * 0.5f, 12f, Mathf.Max(12f, Root.layout.width - width - 12f));
-            float bannerMinTop = bannerActive && roughLeft + width > Root.layout.width * 0.5f - 275f && roughLeft < Root.layout.width * 0.5f + 275f ? 178f : 68f;
+            float bannerMinTop = bannerActive && roughLeft + width > Root.layout.width * 0.5f - 305f && roughLeft < Root.layout.width * 0.5f + 305f ? 192f : 68f;
             float top = Mathf.Clamp(pos.y - height - 10f, bannerMinTop, Mathf.Max(bannerMinTop, Root.layout.height - height - 170f));
             // Keep hover tooltip completely clear of the left-edge layer/legend sidebar!
             float minLeft = top < 455f ? 102f : (top < 668f ? 332f : 12f);
@@ -777,26 +1125,65 @@ namespace Orbis.Flat
         internal void UpdateFieldBattleHud(TownBattlefieldView battle, float dt, Action onExit)
         {
             EnsureBattleHud();
+            Visible(ck3Panel, false);
             if (battle == null) { HideBattleHud(); return; }
             onExitBattleCallback = onExit;
             onDeselectCallback = () => battle.SelectedUnitId = -1;
-            onBattleOrderCallback = o => battle.Sim.PlayerOrder = o;
+            onBattleOrderCallback = o => { battle.Sim.PlayerAiAutoControl = false; battle.Sim.PlayerOrder = o; };
+            onToggleAiCallback = () => battle.Sim.PlayerAiAutoControl = !battle.Sim.PlayerAiAutoControl;
+            onToggleBattlePauseCallback = () => battle.Paused = !battle.Paused;
+            onCycleBattleSpeedCallback = () => battle.SpeedMultiplier = battle.SpeedMultiplier < 1.5f ? 2f : 1f;
+
+            if (battleAiToggleBtn != null)
+            {
+                bool isGunpowderAuto = battle.Sim.Era != RtsBattleEra.Classic;
+                Visible(battleAiToggleBtn, !isGunpowderAuto);
+                if (!isGunpowderAuto)
+                {
+                    bool aiOn = battle.Sim.PlayerAiAutoControl;
+                    battleAiToggleBtn.text = aiOn ? "AI托管: 开" : "手操指挥中";
+                    battleAiToggleBtn.style.backgroundColor = aiOn
+                        ? (Color)new Color32(44, 78, 52, 255)
+                        : (Color)new Color32(142, 56, 38, 255);
+                }
+            }
 
             battle.Sim.Summary(out int aAlive, out int dAlive, out _, out _, out float aMor, out float dMor);
             float total = Mathf.Max(1f, aAlive + dAlive);
             float aPct = Mathf.Clamp(aAlive / total * 100f, 8f, 92f);
 
             battleBannerIcon.image = BattleArtAtlas.FieldBattleIcon;
-            string outcome = battle.Sim.WinnerSide == 0 ? $" · {battle.Sim.AttackerRealm}大胜！"
-                : battle.Sim.WinnerSide == 1 ? $" · {battle.Sim.DefenderRealm}大胜！" : "";
-            battleTitle.text = $"全战实时野战 · {battle.Sim.AttackerRealm} vs {battle.Sim.DefenderRealm}{outcome}";
+            if (battle.Sim.Era != RtsBattleEra.Classic)
+            {
+                string outcome = battle.Sim.WinnerSide == 0 ? $" · {battle.Sim.AttackerRealm}大胜！"
+                    : battle.Sim.WinnerSide == 1 ? $" · {battle.Sim.DefenderRealm}大胜！" : " · AI双方自动交战";
+                battleTitle.text = $"{battle.Sim.EraDisplayLabel} · {battle.Sim.AttackerRealm} vs {battle.Sim.DefenderRealm}{outcome}";
+            }
+            else
+            {
+                string outcome = battle.Sim.WinnerSide == 0 ? $" · {battle.Sim.AttackerRealm}大胜！"
+                    : battle.Sim.WinnerSide == 1 ? $" · {battle.Sim.DefenderRealm}大胜！" : "";
+                string theaterLbl = battle.Sim.Theater == EeBattleTheater.Naval ? "全战3D海战"
+                    : battle.Sim.Theater == EeBattleTheater.Littoral ? "全战3D陆海战"
+                    : "全战3D野战";
+                battleTitle.text = $"{theaterLbl} · {battle.Sim.AttackerRealm}({EeUnitCatalog.EpochName(battle.Sim.AttackerEpoch)}) vs {battle.Sim.DefenderRealm}({EeUnitCatalog.EpochName(battle.Sim.DefenderEpoch)}){outcome}";
+            }
             battleLeftLbl.text = $"{battle.Sim.AttackerRealm}  {aAlive:N0}人  士气 {aMor:0}";
             battleRightLbl.text = $"士气 {dMor:0}  {dAlive:N0}人  {battle.Sim.DefenderRealm}";
             battleBarA.style.width = Length.Percent(aPct);
             battleBarA.style.unityBackgroundImageTintColor = RgbColor(battle.Sim.AttackerRgb);
             battleBarB.style.width = Length.Percent(100f - aPct);
             battleBarB.style.unityBackgroundImageTintColor = RgbColor(battle.Sim.DefenderRgb);
-            battleTicker.text = $"用时 {battle.Sim.Elapsed:0.0}s · 箭雨 {battle.Sim.TotalArrowVolleys} 轮 · 炮击 {battle.Sim.TotalCannonSalvos} 发 · 悬停兵阵看血条，点选部队打开控制台";
+
+            if (battle.Sim.Era != RtsBattleEra.Classic)
+            {
+                battleTicker.text = $"{battle.Sim.LastTacticalEvent}\n" +
+                    $"用时 {battle.Sim.Elapsed:0.0}s · 排枪 {battle.Sim.TotalMusketVolleys} · 三眼铳 {battle.Sim.TotalHandgonneBursts} · 半回旋 {battle.Sim.TotalCaracoleVolleys} · 方阵拒骑 {battle.Sim.TotalSquareBraces} · 炮击 {battle.Sim.TotalCannonSalvos}（跳弹 {battle.Sim.TotalRicochetBounces} / 霰弹 {battle.Sim.TotalCanisterBlasts} / 榴弹 {battle.Sim.TotalShellExplosions}）· 逃兵 {battle.Sim.TotalDeserters}人";
+            }
+            else
+            {
+                battleTicker.text = $"{battle.Sim.LastTacticalEvent}\n用时 {battle.Sim.Elapsed:0.0}s · 冲锋 {battle.Sim.TotalCharges} · 侧背 {battle.Sim.TotalFlankHits} · 逃兵 {battle.Sim.TotalDeserters}人 · 溃营 {battle.Sim.TotalRouts} · 箭雨 {battle.Sim.TotalArrowVolleys} · 炮击 {battle.Sim.TotalCannonSalvos}";
+            }
             Visible(battleBanner, true);
 
             // ONLY show Bottom-Center RTS Console when a unit is explicitly SELECTED!
@@ -809,23 +1196,117 @@ namespace Orbis.Flat
             if (sel != null)
             {
                 var spec = RtsFormationSpec.ForRegiment(sel.SoldiersAlive, sel.Arm);
-                ShowBottomRtsConsole(sel, spec.DisplayName, null, orderMode: 1, dt);
+                string formDisplay = sel.IsGunpowderUnit ? $"{sel.WeaponLabel()} · {sel.DrillOrAmmoTag()}" : spec.DisplayName;
+                ShowBottomRtsConsole(sel, formDisplay, null, orderMode: 1, dt, battle.Paused, battle.SpeedMultiplier);
+                Visible(battleRosterBar, false);
             }
             else
             {
                 Visible(rtsConsole, false);
+                if (battle.Sim.Era != RtsBattleEra.Classic)
+                    UpdateSpectatorRosterBar(battle);
+                else
+                    Visible(battleRosterBar, false);
             }
+        }
+
+        void UpdateSpectatorRosterBar(TownBattlefieldView battle)
+        {
+            var units = battle.Sim.Units;
+            while (rosterCards.Count < units.Count)
+            {
+                var slot = new RosterCardSlot();
+                var card = new VisualElement { pickingMode = PickingMode.Position };
+                card.style.width = 38;
+                card.style.height = 44;
+                card.style.marginLeft = 1;
+                card.style.marginRight = 1;
+                card.style.backgroundColor = (Color)new Color32(28, 22, 18, 240);
+                SetBorder(card, 1, new Color32(120, 96, 58, 220));
+                SetRadius(card, 3);
+                card.style.flexDirection = FlexDirection.Column;
+                card.style.justifyContent = Justify.SpaceBetween;
+                card.style.paddingLeft = 2;
+                card.style.paddingRight = 2;
+                card.style.paddingTop = 1;
+                card.style.paddingBottom = 2;
+                card.RegisterCallback<PointerDownEvent>(e => { e.StopPropagation(); slot.OnClick?.Invoke(); });
+
+                var stripe = new VisualElement { pickingMode = PickingMode.Ignore };
+                stripe.style.height = 3;
+                stripe.style.marginBottom = 1;
+                card.Add(stripe);
+
+                var tag = new Label("") { pickingMode = PickingMode.Ignore };
+                tag.style.fontSize = 8;
+                tag.style.unityFontStyleAndWeight = FontStyle.Bold;
+                tag.style.unityTextAlign = TextAnchor.MiddleCenter;
+                tag.style.overflow = Overflow.Hidden;
+                tag.style.color = (Color)new Color32(246, 232, 198, 255);
+                card.Add(tag);
+
+                var cnt = new Label("") { pickingMode = PickingMode.Ignore };
+                cnt.style.fontSize = 8;
+                cnt.style.unityTextAlign = TextAnchor.MiddleCenter;
+                cnt.style.color = (Color)new Color32(204, 190, 162, 255);
+                card.Add(cnt);
+
+                var hpTrack = new VisualElement { pickingMode = PickingMode.Ignore };
+                hpTrack.style.height = 3;
+                hpTrack.style.backgroundColor = (Color)new Color32(14, 10, 8, 255);
+                var hpFill = new VisualElement { pickingMode = PickingMode.Ignore };
+                hpFill.style.height = Length.Percent(100);
+                hpTrack.Add(hpFill);
+                card.Add(hpTrack);
+
+                var morTrack = new VisualElement { pickingMode = PickingMode.Ignore };
+                morTrack.style.height = 2;
+                morTrack.style.marginTop = 1;
+                morTrack.style.backgroundColor = (Color)new Color32(14, 10, 8, 255);
+                var morFill = new VisualElement { pickingMode = PickingMode.Ignore };
+                morFill.style.height = Length.Percent(100);
+                morTrack.Add(morFill);
+                card.Add(morTrack);
+
+                slot.Box = card; slot.Stripe = stripe; slot.Tag = tag; slot.Count = cnt; slot.HpFill = hpFill; slot.MorFill = morFill;
+                rosterCards.Add(slot);
+                battleRosterBar.Add(card);
+            }
+
+            for (int i = 0; i < rosterCards.Count; i++)
+            {
+                var slot = rosterCards[i];
+                if (i >= units.Count) { Visible(slot.Box, false); continue; }
+                var u = units[i];
+                Visible(slot.Box, true);
+                slot.Box.style.marginLeft = (i > 0 && units[i - 1].Side != u.Side) ? 10 : 1;
+                slot.Stripe.style.backgroundColor = RgbColor(u.TeamRgb);
+                slot.Tag.text = u.WeaponShortTag();
+                slot.Count.text = u.IsAlive ? $"{u.SoldiersAlive}" : "溃灭";
+                slot.HpFill.style.width = Length.Percent(u.HpRatio * 100f);
+                slot.HpFill.style.backgroundColor = HpBarColor(u.HpRatio);
+                slot.MorFill.style.width = Length.Percent(u.MoraleRatio * 100f);
+                slot.MorFill.style.backgroundColor = (u.Action == RtsUnitAction.Routing || u.IsWavering)
+                    ? (Color)new Color32(232, 76, 62, 255) : (Color)new Color32(92, 168, 238, 255);
+                slot.Box.style.opacity = u.IsAlive ? (u.Action == RtsUnitAction.Routing ? 0.65f : 1f) : 0.35f;
+                int capturedId = u.UnitId;
+                slot.OnClick = () => battle.SelectedUnitId = capturedId;
+            }
+            Visible(battleRosterBar, true);
         }
 
         internal void UpdateSiegeBattleHud(TownDemoView detailView, float dt, Action onExit)
         {
             EnsureBattleHud();
+            Visible(ck3Panel, false);
+            Visible(battleRosterBar, false);
             var sim = detailView?.SiegeSim;
             if (sim == null) { HideBattleHud(); return; }
             onExitBattleCallback = onExit;
             onDeselectCallback = () => detailView.SelectedSiegeUnitId = -1;
             onSortieOrderCallback = () => detailView.TriggerManualSortie();
             onRecallOrderCallback = () => detailView.TriggerManualRecall();
+            if (battleAiToggleBtn != null) Visible(battleAiToggleBtn, false);
 
             int atkAlive = 0, defAlive = 0;
             uint atkRgb = 0xC94B38u, defRgb = 0x4E86B8u;
@@ -871,10 +1352,99 @@ namespace Orbis.Flat
             }
         }
 
+        internal void UpdateCk3MapBattleHud(TownArmyMapLayer.FieldBattleEncounter encounter, Action onZoomRts, Action onClose)
+        {
+            EnsureBattleHud();
+            Visible(battleBanner, false);
+            Visible(battleRosterBar, false);
+            Visible(rtsConsole, false);
+            var sim = encounter?.Ck3Sim;
+            if (sim == null) { Visible(ck3Panel, false); return; }
+
+            onCk3ZoomRtsCallback = onZoomRts;
+            onCk3CloseCallback = onClose;
+
+            var a = sim.Attacker;
+            var d = sim.Defender;
+            string tKind = sim.Theater == EeBattleTheater.Naval ? "外海舰队会战"
+                : sim.Theater == EeBattleTheater.Littoral ? "陆海联合作战"
+                : "野战会战";
+            ck3Title.text = sim.IsFinished
+                ? $"会战落幕 · {(sim.WinnerSide == 0 ? a.RealmName : d.RealmName)}大胜"
+                : $"{tKind} · {a.RealmName} vs {d.RealmName}";
+            string crossTag = sim.RiverCrossing ? " · 渡河-10" : "";
+            ck3TerrainBadge.text = $"{Ck3BattleSimulation.TerrainLabel(sim.Terrain)} · 宽度 {sim.CombatWidth:N0}{crossTag}";
+            ck3DayBadge.text = sim.IsFinished ? $"共 {sim.BattleDay} 日 · 已落幕" : $"第 {sim.BattleDay} 日 · {Ck3BattleSimulation.PhaseLabel(sim.Phase)}";
+
+            bool canObserve = !sim.IsFinished && encounter.CanObserve;
+            ck3ZoomRtsBtn.text = sim.IsFinished ? "会战已结束" : encounter.CanObserve ? "进入 3D 全战大战场" : "海岸狭窄 · 地图推演中";
+            ck3ZoomRtsBtn.SetEnabled(canObserve);
+            ck3ZoomRtsBtn.style.unityBackgroundImageTintColor = !canObserve
+                ? (Color)new Color32(72, 62, 52, 255)
+                : (Color)new Color32(174, 58, 38, 255);
+
+            int activeIdx = sim.Phase switch
+            {
+                Ck3BattlePhase.Maneuver => 0,
+                Ck3BattlePhase.EarlyBattle => 1,
+                Ck3BattlePhase.LateBattle => 2,
+                Ck3BattlePhase.Pursuit => 3,
+                _ => 4
+            };
+            for (int i = 0; i < 4; i++)
+            {
+                bool active = i == activeIdx;
+                bool done = i < activeIdx;
+                ck3PhasePills[i].style.backgroundColor = active
+                    ? (Color)new Color32(142, 48, 34, 255)
+                    : done ? (Color)new Color32(42, 64, 46, 240) : (Color)new Color32(26, 20, 16, 240);
+                SetBorder(ck3PhasePills[i], active ? 1.5f : 1f, active
+                    ? new Color32(246, 208, 102, 255)
+                    : done ? new Color32(114, 158, 108, 255) : new Color32(84, 68, 48, 255));
+                ck3PhaseLabels[i].style.unityFontStyleAndWeight = active ? FontStyle.Bold : FontStyle.Normal;
+                ck3PhaseLabels[i].style.color = active
+                    ? (Color)new Color32(254, 246, 224, 255)
+                    : done ? (Color)new Color32(198, 228, 192, 255) : (Color)new Color32(166, 152, 132, 255);
+            }
+
+            float totalAlive = Mathf.Max(1f, a.AliveSoldiers + d.AliveSoldiers);
+            float aPct = Mathf.Clamp(a.AliveSoldiers / totalAlive * 100f, 6f, 94f);
+            ck3BarA.style.width = Length.Percent(aPct);
+            ck3BarA.style.unityBackgroundImageTintColor = RgbColor(a.TeamRgb);
+            ck3BarB.style.width = Length.Percent(100f - aPct);
+            ck3BarB.style.unityBackgroundImageTintColor = RgbColor(d.TeamRgb);
+
+            string aDice = a.DiceRoll >= 0 ? $"+{a.DiceRoll}" : $"{a.DiceRoll}";
+            string dDice = d.DiceRoll >= 0 ? $"+{d.DiceRoll}" : $"{d.DiceRoll}";
+            ck3AdvLeft.text = $"攻优 {a.TotalAdvantage} (军{a.CommanderMartial} 骰{aDice}{(a.CrossingPenalty < 0 ? $" 渡{a.CrossingPenalty}" : "")})";
+            ck3AdvCenter.text = sim.AdvantageSummaryText();
+            ck3AdvRight.text = $"守优 {d.TotalAdvantage} (军{d.CommanderMartial} 地+{d.TerrainAdvantage} 骰{dDice})";
+
+            FillCk3SideCard(a, ck3SideAStripe, ck3SideAHeader, ck3SideACmd, ck3SideAStats1, ck3SideAStats2, ck3SideALosses, "攻方");
+            FillCk3SideCard(d, ck3SideBStripe, ck3SideBHeader, ck3SideBCmd, ck3SideBStats1, ck3SideBStats2, ck3SideBLosses, "守方");
+
+            ck3LogLine.text = sim.LastEventLog;
+            Visible(ck3Panel, true);
+        }
+
+        static void FillCk3SideCard(
+            Ck3BattleSide s, VisualElement stripe, Label header, Label cmd,
+            Label stats1, Label stats2, Label losses, string roleTag)
+        {
+            stripe.style.backgroundColor = RgbColor(s.TeamRgb);
+            header.text = $"[{roleTag}] {s.RealmName}  {s.AliveSoldiers:N0} / {s.InitialSoldiers:N0}人  ·  士气 {s.Morale:0}%";
+            cmd.text = $"主将 {s.CommanderName}  ·  军事 {s.CommanderMartial}  ·  {s.CommanderTrait} (+{s.CommanderTraitAdvantage})";
+            stats1.text = $"日伤 {s.DailyDamageOutput:0}  ·  坚韧 {s.EffectiveToughness:0.0}  ·  克制 {s.AvgCounterEfficiency * 100f:0}%  ·  宽度 {s.CombatWidthFactor * 100f:0}%";
+            stats2.text = $"追击 {s.TotalPursuit:0}  ·  掩护 {s.TotalScreen:0}  ·  猛将 {s.KnightsAlive}/{s.Knights.Count} (斩敌 {s.KnightKills})";
+            losses.text = $"阵亡 {s.Killed:N0}  ·  溃散 {s.Routed:N0}  ·  逃兵 {s.Deserters:N0}";
+        }
+
         internal void UpdateMapArmyHud(TownArmyMapLayer armyMap, float dt)
         {
             EnsureBattleHud();
             Visible(battleBanner, false);
+            Visible(battleRosterBar, false);
+            Visible(ck3Panel, false);
             if (armyMap == null || !armyMap.TryGetSelectedCorpsSnapshot(out var unit, out string formationName, out string taskLabel))
             {
                 Visible(rtsConsole, false);
@@ -888,16 +1458,21 @@ namespace Orbis.Flat
         {
             if (!battleHudInitialized) return;
             Visible(battleBanner, false);
+            Visible(battleRosterBar, false);
             Visible(rtsConsole, false);
+            Visible(ck3Panel, false);
             Visible(hoverTipBox, false);
         }
 
-        void ShowBottomRtsConsole(RtsUnit u, string formationDisplay, string statusOverride, int orderMode, float dt)
+        void ShowBottomRtsConsole(RtsUnit u, string formationDisplay, string statusOverride, int orderMode, float dt, bool battlePaused = false, float battleSpeed = 1f)
         {
             if (u == null) { Visible(rtsConsole, false); return; }
 
-            bool inCombat = u.Action is RtsUnitAction.Melee or RtsUnitAction.Charging or RtsUnitAction.Firing or RtsUnitAction.SortieEngage or RtsUnitAction.SortieCharge;
-            portraitStage?.SyncAndRender(u.Arm, u.TeamRgb, inCombat, dt, u.CultureFamily);
+            bool inCombat = u.Action is RtsUnitAction.Melee or RtsUnitAction.Charging or RtsUnitAction.BayonetAssault
+                or RtsUnitAction.Flanking or RtsUnitAction.Pursuing or RtsUnitAction.Firing or RtsUnitAction.VolleyFire
+                or RtsUnitAction.CaracoleAdvance or RtsUnitAction.Disrupted or RtsUnitAction.Bracing
+                or RtsUnitAction.SortieEngage or RtsUnitAction.SortieCharge;
+            portraitStage?.SyncAndRender(u.Arm, u.TeamRgb, inCombat, dt, u.CultureFamily, u.EeSpec);
 
             Color teamCol = RgbColor(u.TeamRgb);
             Color goldTrim = Color.Lerp(teamCol, (Color)new Color32(236, 198, 98, 255), 0.45f);
@@ -907,21 +1482,53 @@ namespace Orbis.Flat
             rtsPortraitCrest.style.borderBottomColor = goldTrim;
             rtsPortraitCrest.style.borderLeftColor = goldTrim;
             rtsPortraitCrest.style.borderRightColor = goldTrim;
-            rtsPortraitArmTag.text = $"{RtsUnit.ArmLabel(u.Arm)} · {u.RealmName}";
+            if (u.EeSpec != null)
+            {
+                string domLbl = u.Domain == EeDomain.Sea ? "海军" : u.Domain == EeDomain.Air ? "空军" : "陆军";
+                rtsPortraitArmTag.text = $"{EeUnitCatalog.EpochName(u.EpochTier)} · {domLbl}";
+            }
+            else if (u.IsGunpowderUnit)
+            {
+                rtsPortraitArmTag.text = $"{u.WeaponShortTag()} · {u.RealmName}";
+            }
+            else
+            {
+                rtsPortraitArmTag.text = $"{RtsUnit.ArmLabel(u.Arm)} · {u.RealmName}";
+            }
 
             rtsName.text = u.Name;
-            rtsFormationBadge.text = $"阵型：{formationDisplay}";
+            if (orderMode == 0)
+            {
+                rtsFormationBadge.text = $"阵型：{formationDisplay}";
+                SetBorder(rtsFormationBadge, 1, new Color32(158, 122, 66, 255));
+            }
+            else
+            {
+                string disTag = u.Action == RtsUnitAction.Routing ? "·溃!" : (u.IsDisrupted ? "·乱!" : "");
+                rtsFormationBadge.style.fontSize = 9;
+                rtsFormationBadge.style.maxWidth = 176;
+                rtsFormationBadge.style.overflow = Overflow.Hidden;
+                rtsFormationBadge.text = u.IsGunpowderUnit
+                    ? $"{u.DrillOrAmmoTag()} {(int)u.Cohesion}%{disTag}"
+                    : $"{RtsUnit.FormationLabel(u.Formation)} · 齐整{(int)u.Cohesion}%{disTag}";
+                Color32 badgeBorder = (u.Action == RtsUnitAction.Routing || u.IsDisrupted)
+                    ? new Color32(226, 86, 66, 255)
+                    : u.Action == RtsUnitAction.Bracing || u.Formation == RtsFormation.Square
+                        ? new Color32(94, 174, 212, 255)
+                        : new Color32(158, 122, 66, 255);
+                SetBorder(rtsFormationBadge, 1, badgeBorder);
+            }
 
             rtsHpFill.style.width = Length.Percent(u.HpRatio * 100f);
             rtsHpFill.style.unityBackgroundImageTintColor = HpBarColor(u.HpRatio);
             rtsHpText.text = $"{(int)u.Hp}/{(int)u.MaxHp} ({u.SoldiersAlive}人)";
 
             rtsMorFill.style.width = Length.Percent(u.MoraleRatio * 100f);
-            rtsMorFill.style.unityBackgroundImageTintColor = u.Action == RtsUnitAction.Routing
+            rtsMorFill.style.unityBackgroundImageTintColor = (u.Action == RtsUnitAction.Routing || u.IsWavering)
                 ? (Color)new Color32(232, 76, 62, 255) : (Color)new Color32(92, 168, 238, 255);
             rtsMorText.text = $"{(int)u.Morale}/{(int)u.MaxMorale}";
 
-            bool hasReload = u.Arm == RtsArmType.Artillery || u.Arm == RtsArmType.Archer;
+            bool hasReload = u.Arm == RtsArmType.Artillery || u.Arm == RtsArmType.Archer || u.HasFirearms;
             Visible(rtsReloadTrack, hasReload);
             if (hasReload)
             {
@@ -934,22 +1541,44 @@ namespace Orbis.Flat
 
             string stateText = !string.IsNullOrEmpty(statusOverride) ? statusOverride : RtsUnit.ActionLabel(u.Action, u.ReloadProgress);
             rtsStatePill.text = stateText;
-            rtsStatePill.style.unityBackgroundImageTintColor = u.Action == RtsUnitAction.Routing
+            rtsStatePill.style.unityBackgroundImageTintColor = (u.Action is RtsUnitAction.Routing or RtsUnitAction.Disrupted)
                 ? (Color)new Color32(178, 46, 38, 255)
-                : inCombat
-                    ? (Color)new Color32(166, 62, 42, 255)
-                    : u.Action == RtsUnitAction.Reloading
-                        ? (Color)new Color32(146, 108, 38, 255)
-                        : (Color)new Color32(52, 102, 70, 255);
+                : (u.Action is RtsUnitAction.Bracing or RtsUnitAction.Skirmishing or RtsUnitAction.CaracoleWheelBack)
+                    ? (Color)new Color32(44, 102, 128, 255)
+                    : inCombat
+                        ? (Color)new Color32(166, 62, 42, 255)
+                        : (u.Action is RtsUnitAction.Reloading or RtsUnitAction.Aiming)
+                            ? (Color)new Color32(146, 108, 38, 255)
+                            : (Color)new Color32(52, 102, 70, 255);
 
-            string sideDesc = orderMode == 0
-                ? $"常人比例方阵 · 随兵力自动略缩"
-                : (u.Side == 0 ? "阵营：进攻方 · 实时RTS演算" : "阵营：守方 · 实时RTS演算");
+            string sideDesc;
+            if (orderMode == 0)
+            {
+                sideDesc = "常人比例方阵 · 随兵力自动略缩";
+            }
+            else
+            {
+                if (u.EeSpec != null)
+                {
+                    string sideLbl = u.Side == 0 ? "进攻方" : "守方";
+                    sideDesc = $"{sideLbl} · {u.EeSpec.CounterSummary} · 右键地面机动/右键敌军集火";
+                }
+                else
+                {
+                    string sideLbl = u.Side == 0 ? "进攻方AI" : "守方AI";
+                    string desertionNote = u.DesertersLost > 0
+                        ? $" · 已生逃兵 {u.DesertersLost}人"
+                        : (u.IsDisrupted ? " · 阵脚动摇易逃兵" : " · 军纪严整");
+                    sideDesc = $"{sideLbl} · {formationDisplay}{desertionNote}";
+                }
+            }
             rtsStatusDetail.text = sideDesc;
 
-            if (lastConsoleOrderMode != orderMode)
+            // AI-vs-AI pure spectator controls (no manual unit command buttons in field battles!)
+            int modeKey = orderMode == 1 ? (10 + (battlePaused ? 1 : 0) + (battleSpeed > 1.5f ? 2 : 0)) : orderMode;
+            if (lastConsoleOrderMode != modeKey)
             {
-                lastConsoleOrderMode = orderMode;
+                lastConsoleOrderMode = modeKey;
                 rtsOrdersRow.Clear();
                 if (orderMode == 2)
                 {
@@ -958,11 +1587,8 @@ namespace Orbis.Flat
                 }
                 else if (orderMode == 1)
                 {
-                    AddOrderBtn("冲锋", () => onBattleOrderCallback?.Invoke(RtsTacticalOrder.Charge), highlight: true);
-                    AddOrderBtn("推进", () => onBattleOrderCallback?.Invoke(RtsTacticalOrder.Advance), highlight: false);
-                    AddOrderBtn("包抄", () => onBattleOrderCallback?.Invoke(RtsTacticalOrder.Flank), highlight: false);
-                    AddOrderBtn("集火炮", () => onBattleOrderCallback?.Invoke(RtsTacticalOrder.FocusArtillery), highlight: false);
-                    AddOrderBtn("固守", () => onBattleOrderCallback?.Invoke(RtsTacticalOrder.Hold), highlight: false);
+                    AddOrderBtn(battlePaused ? "继续观战" : "暂停观战", () => onToggleBattlePauseCallback?.Invoke(), highlight: battlePaused);
+                    AddOrderBtn(battleSpeed > 1.5f ? "观战 2×" : "观战 1×", () => onCycleBattleSpeedCallback?.Invoke(), highlight: battleSpeed > 1.5f);
                 }
             }
 

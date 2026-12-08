@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 
 namespace EmpireCraft.Core
 {
-    public static class TranslateHelper
+    public static partial class TranslateHelper
     {
         public static string GetPeerageTranslate(PeeragesLevel pl)
         {

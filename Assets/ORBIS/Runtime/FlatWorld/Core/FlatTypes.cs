@@ -9,7 +9,7 @@ namespace Orbis.Flat
     public enum TerrainPreset : byte { Continents, Archipelago, GreatContinent, InlandSea, Earth }
     public enum Koppen : byte { Unknown, Af, Am, Aw, BWh, BWk, BSh, BSk, Csa, Csb, Csc, Cwa, Cwb, Cwc, Cfa, Cfb, Cfc, Dsa, Dsb, Dsc, Dsd, Dwa, Dwb, Dwc, Dwd, Dfa, Dfb, Dfc, Dfd, ET, EF }
     public enum Structure : byte { None, Settlement, Farm, Road, Bridge }
-    public enum MapLayer : byte { Natural, Nations, Height, Climate, Temperature, Rain, Water, Fertility, Landforms, Materials, Wetness, Sediment, Vegetation, Rivers, SurfaceWinds, OceanCurrents, RossbyJets, RainShadow, RelativeHumidity, GlebaBiomes, GlebaFlora, GlebaSoilTexture, GlebaSoilFertility, GlebaBedrock, GlebaTectonics, GlebaHydroGeo, GlebaCrops, ExoConvectiveRain, ExoRadiationOlr, ExoDiurnalRange, ExoStormPotential, ExoPastaClimate }
+    public enum MapLayer : byte { Natural, Nations, Height, Climate, Temperature, Rain, Water, Fertility, Landforms, Materials, Wetness, Sediment, Vegetation, Rivers, SurfaceWinds, OceanCurrents, RossbyJets, RainShadow, RelativeHumidity, GlebaBiomes, GlebaFlora, GlebaSoilTexture, GlebaSoilFertility, GlebaBedrock, GlebaTectonics, GlebaHydroGeo, GlebaCrops, ExoConvectiveRain, ExoRadiationOlr, ExoDiurnalRange, ExoStormPotential, ExoPastaClimate, NaturalGeography, Ck3Atlas }
 
     // The core deliberately has no Unity references. Arrays use SOUTH-first rows.
     public static class FMath
@@ -55,6 +55,7 @@ namespace Orbis.Flat
     public sealed class WorldData
     {
         public const int ZoneSide=4, TilesPerZone=16, MaxWidth=4096, MaxNations=12;
+        internal const int HabitableCeilingMeters=3520;
         public readonly int Width,Height,Count,ZoneWidth,ZoneHeight;
         public string Seed;
         public TerrainPreset Preset;
@@ -65,6 +66,13 @@ namespace Orbis.Flat
         public FlatTectonicFacts Tectonics;
         public FlatWaterReference WaterReference;
         public FlatGeographicSurface GeographicSurface { get; internal set; }
+        public NaturalProvinceMap NaturalProvinces { get; internal set; }
+        // An old file has no province records. Preserve its original bytes until its
+        // first territorial or terrain edit; a newly generated world always writes IDs.
+        internal int? LegacyProvinceRevision;
+        internal bool LegacyProvincesAwaitEarthSurvey;
+        internal bool StoresNaturalProvinces => NaturalProvinces != null && LegacyProvinceRevision != NaturalProvinces.Revision;
+        public void MarkProvinceOwnershipEdited() => LegacyProvinceRevision = null;
         // The original coarse DEM and the lake-aware Earth preset have distinct edit baselines.
         public bool UsesSurveyedLakeBeds { get; internal set; }
         public bool UsesSurveyedStraits { get; internal set; }
@@ -128,9 +136,16 @@ namespace Orbis.Flat
         public int ZoneOf(int id) { return (id/Width/4)*ZoneWidth+(id%Width/4); }
         public int ZoneTile(int zone,int local)
         { return ((zone/ZoneWidth)*4+local/4)*Width+(zone%ZoneWidth)*4+local%4; }
+        internal int CommonZoneOwner(int zone)
+        {
+            int owner=Owner[ZoneTile(zone,0)];
+            if(owner<0)return -1;
+            for(int k=1;k<TilesPerZone;k++)if(Owner[ZoneTile(zone,k)]!=owner)return -1;
+            return owner;
+        }
         public float Latitude(int id) { return ((id/Width+.5f)/Height-.5f)*180; }
         public bool Habitable(int id)
-        { return id>=0&&id<Count&&(Water[id]==WaterKind.Land||Water[id]==WaterKind.River)&&Elevation[id]<3520&&Climates[id]!=Koppen.EF; }
+        { return id>=0&&id<Count&&(Water[id]==WaterKind.Land||Water[id]==WaterKind.River)&&Elevation[id]<HabitableCeilingMeters&&Climates[id]!=Koppen.EF; }
         public bool Walkable(int id)
         { return id>=0&&id<Count&&(Water[id]==WaterKind.Land||Water[id]==WaterKind.River||Buildings[id]==Structure.Bridge); }
         public void Touch(int id)
@@ -138,7 +153,7 @@ namespace Orbis.Flat
         public void TouchAppearance(int id)
         { DirtyChunks.Add((id/Width/ChunkSide)*ChunkWidth+(id%Width/ChunkSide));Revision++; }
         public void MarkLocalTerrainEdited()
-        { LocalTerrainRevision++;Revision++; }
+        { LegacyProvinceRevision=null;LocalTerrainRevision++;Revision++; }
         public void MarkAllDirty()
         { for(int y=0;y<(Height+31)/32;y++)for(int x=0;x<ChunkWidth;x++)DirtyChunks.Add(y*ChunkWidth+x);Revision++; }
         public WorldData Clone() => Clone(true);
@@ -159,6 +174,9 @@ namespace Orbis.Flat
             w.Tectonics=Tectonics;
             w.WaterReference=WaterReference;
             w.GeographicSurface=GeographicSurface;
+            w.NaturalProvinces=NaturalProvinces?.Clone();
+            w.LegacyProvinceRevision=LegacyProvinceRevision;
+            w.LegacyProvincesAwaitEarthSurvey=LegacyProvincesAwaitEarthSurvey;
             w.UsesSurveyedLakeBeds=UsesSurveyedLakeBeds;
             w.UsesSurveyedStraits=UsesSurveyedStraits;
             w.UsesGlobalStraits=UsesGlobalStraits;

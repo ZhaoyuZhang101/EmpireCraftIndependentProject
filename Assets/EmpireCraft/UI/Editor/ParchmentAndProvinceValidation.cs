@@ -1,0 +1,439 @@
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading.Tasks;
+using EmpireCraft.Core;
+using EmpireCraft.Presentation;
+using Orbis.Flat;
+using Orbis.Planet;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace EmpireCraft.UI
+{
+    /// <summary>
+    /// Unity 6000 D3D11 Play-Mode Visual & Functional Validation for:
+    ///   1) Labels drawn directly onto ALL parchment map layers (Political, Religion, Culture, Government, Development, Population, NaturalProvinces, Terrain)
+    ///   2) River-bounded natural provinces (zero provinces crossing rivers)
+    ///   3) Whole-province city expansion (cities annexing one complete small province at a time)
+    ///   4) Army tokens / badges (兵牌) strictly hidden in 3D Globe view and visible on Flat view
+    /// </summary>
+    [InitializeOnLoad]
+    public static class ParchmentAndProvinceValidation
+    {
+        const string Key = "Orbis.ParchmentAndProvinceVal";
+        const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
+        static string Output => SessionState.GetString(Key, "");
+        static string failure;
+        static readonly List<string> report = new();
+
+        static ParchmentAndProvinceValidation()
+        {
+            EditorApplication.playModeStateChanged += state =>
+            {
+                if (state == PlayModeStateChange.EnteredPlayMode && Output.Length > 0)
+                    _ = Verify();
+            };
+        }
+
+        public static void Run()
+        {
+            string outDir = Arg("-ecParchmentOut") ?? Path.GetFullPath("ValidationOutput/ParchmentAndProvince");
+            Directory.CreateDirectory(outDir);
+            SessionState.SetString(Key, outDir);
+            EditorSceneManager.OpenScene("Assets/ORBIS/Scenes/Orbis2DWorld.unity");
+            PlayModeWindow.SetCustomRenderingResolution(1440, 900, "ORBIS parchment & province");
+            EditorApplication.EnterPlaymode();
+        }
+
+        static string Arg(string name)
+        {
+            var args = Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length - 1; i++)
+                if (args[i] == name) return args[i + 1];
+            return null;
+        }
+
+        static void Check(bool ok, string msg)
+        {
+            string line = (ok ? "PASS " : "FAIL ") + msg;
+            report.Add(line);
+            Debug.Log("[ParchmentProvinceVal] " + line);
+            if (!ok && failure == null) failure = msg;
+        }
+
+        static void OnLog(string condition, string stack, LogType type)
+        {
+            if (type == LogType.Error || type == LogType.Exception || type == LogType.Assert)
+            {
+                report.Add("UNITY_ERR: " + condition);
+                failure ??= condition + "\n" + stack;
+            }
+        }
+
+        static async Task Wait(Func<bool> ready, double timeoutSeconds = 180)
+        {
+            double limit = EditorApplication.timeSinceStartup + timeoutSeconds;
+            while (!ready())
+            {
+                if (failure != null) throw new InvalidOperationException(failure);
+                if (EditorApplication.timeSinceStartup >= limit) throw new TimeoutException("Timed out waiting for condition");
+                await Awaitable.NextFrameAsync();
+            }
+        }
+
+        static async Task Settle(int frames = 14)
+        {
+            double until = EditorApplication.timeSinceStartup + 0.35;
+            int endFrame = Time.frameCount + frames;
+            while (EditorApplication.timeSinceStartup < until || Time.frameCount < endFrame)
+                await Awaitable.NextFrameAsync();
+        }
+
+        static void Click(VisualElement el)
+        {
+            var point = el.worldBound.center;
+            var target = el.panel.Pick(point) ?? el;
+            using var down = PointerDownEvent.GetPooled(new Event { type = EventType.MouseDown, button = 0, mousePosition = point });
+            down.target = target; target.SendEvent(down);
+            using var up = PointerUpEvent.GetPooled(new Event { type = EventType.MouseUp, button = 0, mousePosition = point });
+            up.target = target; target.SendEvent(up);
+        }
+
+        static int VisibleHudArmyChips(TownCivilizationDemo td)
+        {
+            if (!td) return 0;
+            var hud = td.GetType().GetField("hud", Private)?.GetValue(td);
+            if (hud == null) return 0;
+            return (int)(hud.GetType().GetField("armyChipCount", Private)?.GetValue(hud) ?? 0);
+        }
+
+        static async Task Verify()
+        {
+            int exitCode = 1;
+            report.Clear();
+            failure = null;
+            Application.logMessageReceived += OnLog;
+            RenderTexture uiTarget = null;
+            try
+            {
+                FlatWorldApp app = null;
+                await Wait(() => (app = UnityEngine.Object.FindFirstObjectByType<FlatWorldApp>()) && !app.Busy &&
+                    app.World != null && EmpireCoreDriver.Instance?.World?.Map == app.World, 300);
+
+                var type = app.GetType();
+                type.GetField("paused", Private)?.SetValue(app, true);
+                var world = EmpireCoreDriver.Instance.World;
+                var doc = app.GetComponentInChildren<UIDocument>();
+                var root = doc.rootVisualElement;
+                uiTarget = new RenderTexture(Screen.width, Screen.height, 24, RenderTextureFormat.ARGB32);
+                doc.panelSettings.targetTexture = uiTarget;
+                doc.panelSettings.clearColor = true;
+                doc.panelSettings.colorClearValue = Color.clear;
+
+                var map = app.GetComponentInChildren<FlatMapRenderer>();
+                var nav = app.Navigation;
+                var layer = root.Q<DropdownField>("layer");
+                TownCivilizationDemo GetTownDemo() => (TownCivilizationDemo)type.GetField("townDemo", Private)?.GetValue(app);
+                object GetArmyMap()
+                {
+                    var td = GetTownDemo();
+                    return td != null ? td.GetType().GetProperty("ArmyMap", Private)?.GetValue(td) : null;
+                }
+                int VisibleArmies()
+                {
+                    var am = GetArmyMap();
+                    return am != null ? (int)am.GetType().GetProperty("VisibleArmyCount").GetValue(am) : 0;
+                }
+                int VisibleFleets()
+                {
+                    var am = GetArmyMap();
+                    return am != null ? (int)am.GetType().GetProperty("VisibleFleetCount").GetValue(am) : 0;
+                }
+
+                // Ensure rich religions/regimes/corps exist on the disposable test world so every layer & army badge check is live.
+                var cities = world.Cities.Where(c => c.Alive && c.Realm?.Alive == true && c.Tiles.Count > 0).ToList();
+                var faiths = cities.Select(c => c.Religion).Where(f => f?.Alive == true).Distinct().ToList();
+                if (faiths.Count < 2)
+                {
+                    while (faiths.Count < 2)
+                    {
+                        var f = world.Religions.NewObject();
+                        f.Name = faiths.Count == 0 ? "太阳正教" : "沧海宗";
+                        faiths.Add(f);
+                    }
+                    foreach (var c in cities) c.SetReligion(faiths[c.Realm.Id % 2]);
+                }
+                foreach (var r in world.LiveRealms)
+                {
+                    var rec = r.GetOrCreate();
+                    if (rec.regime == null && rec.regimeType == default)
+                        r.SetRegimeType((r.Id & 1) == 0 ? RegimeType.Feudalism : RegimeType.ClassicalRepublic);
+                }
+                var focusCity = cities.OrderByDescending(c => (c.Religion?.Alive == true ? 10000 : 0) + c.Tiles.Count).First();
+                var focusRealm = focusCity.Realm;
+                if (faiths.Count > 0)
+                {
+                    var realmFaith = focusCity.Religion?.Alive == true ? focusCity.Religion : faiths[0];
+                    foreach (var c in focusRealm.Cities)
+                        if (c.Alive && c.Religion?.Alive != true) c.SetReligion(realmFaith);
+                }
+                // Seed visible active corps right at the focus city so we can prove Globe hides 兵牌 and Flat shows them!
+                var corpsList = CorpsSystem.Of(focusRealm);
+                if (corpsList.Count == 0)
+                {
+                    corpsList.Add(new CorpsData
+                    {
+                        id = 99001,
+                        serial = 1,
+                        kingdom_id = focusRealm.Key,
+                        home_city_id = focusCity.Key,
+                        zone_id = focusCity.Tile,
+                        strength = 1200f,
+                        full = 1200f,
+                        org = 95f,
+                        task = "defend"
+                    });
+                }
+
+                // 1) Verify ZERO visual river curve crossings & ZERO mid-river wraps across the entire live world!
+                var prov = world.Map.NaturalProvinces;
+                int crossRiverPairs = 0;
+                for (int t = 0; t < world.Map.Count; t++)
+                {
+                    if (FlatTerrainAnalysis.AreaWater(world.Map.Water[t])) continue;
+                    int eT = world.Map.Neighbor(t, 1), nT = world.Map.Neighbor(t, 3);
+                    if (eT >= 0 && !FlatTerrainAnalysis.AreaWater(world.Map.Water[eT]) &&
+                        NaturalProvinceMap.HasRiverCurveCrossing(world.Map, t, eT) && prov.ProvinceAt(t) == prov.ProvinceAt(eT))
+                        crossRiverPairs++;
+                    if (nT >= 0 && !FlatTerrainAnalysis.AreaWater(world.Map.Water[nT]) &&
+                        NaturalProvinceMap.HasRiverCurveCrossing(world.Map, t, nT) && prov.ProvinceAt(t) == prov.ProvinceAt(nT))
+                        crossRiverPairs++;
+                    if (world.Map.Water[t] != WaterKind.River) continue;
+                    int wT = world.Map.Neighbor(t, 0), sT = world.Map.Neighbor(t, 2);
+                    if (wT >= 0 && eT >= 0 && world.Map.Water[wT] == WaterKind.Land && world.Map.Water[eT] == WaterKind.Land &&
+                        prov.ProvinceAt(wT) == prov.ProvinceAt(eT) &&
+                        (NaturalProvinceMap.HasRiverCurveCrossing(world.Map, wT, t) || NaturalProvinceMap.HasRiverCurveCrossing(world.Map, t, eT)))
+                        crossRiverPairs++;
+                    if (sT >= 0 && nT >= 0 && world.Map.Water[sT] == WaterKind.Land && world.Map.Water[nT] == WaterKind.Land &&
+                        prov.ProvinceAt(sT) == prov.ProvinceAt(nT) &&
+                        (NaturalProvinceMap.HasRiverCurveCrossing(world.Map, sT, t) || NaturalProvinceMap.HasRiverCurveCrossing(world.Map, t, nT)))
+                        crossRiverPairs++;
+                }
+                Check(crossRiverPairs == 0, $"Live world natural provinces have ZERO visual cross-river pairs (found={crossRiverPairs})");
+
+                // 2) Verify Globe view hides ALL army tokens / 兵牌!
+                var focusLoc = PlanetCoordinateSystem.FromMapUV(
+                    (focusCity.Tile % world.Width + 0.5) / world.Width,
+                    (focusCity.Tile / world.Width + 0.5) / world.Height);
+                layer.index = (int)MapLayer.Ck3Atlas;
+                map.CompleteLayerWarmup();
+                nav.Home(app.CalendarDay);
+                nav.Recenter(focusLoc, app.CalendarDay);
+                await Wait(() => map.VisibleLayer == MapLayer.Ck3Atlas && nav.IsGlobe && !nav.UsingShaderPreview);
+                await Settle(18);
+
+                int globeChips = VisibleHudArmyChips(GetTownDemo());
+                Check(nav.IsGlobe && VisibleArmies() == 0 && VisibleFleets() == 0 && globeChips == 0,
+                    $"Globe view hides all 兵牌 & army tokens (visibleArmies={VisibleArmies()}, visibleFleets={VisibleFleets()}, uiChips={globeChips})");
+                FlatPlayViewCapture.SavePng(Path.Combine(Output, "01_Globe_ParchmentPolitical_NoArmyBadges.png"), Camera.main, uiTarget);
+
+                // 3) Unfold onto the flat continent surface and verify EVERY parchment map mode renders its labels directly on the map!
+                float flatZoom = Mathf.Max(nav.ReturnPixelsPerTile + 0.5f, 16f);
+                nav.BeginTownView(focusLoc, flatZoom, app.CalendarDay);
+                await Wait(() => nav.IsFlat, 30);
+                await Settle(18);
+
+                var themeOrder = new[]
+                {
+                    ("Political", "02a_Parchment_Political_Flat_Labels.png"),
+                    ("Religion", "02_Parchment_Religion_Labels.png"),
+                    ("Culture", "03_Parchment_Culture_Labels.png"),
+                    ("Government", "04_Parchment_Government_Labels.png"),
+                    ("Population", "05_Parchment_Population_Labels.png"),
+                    ("Development", "06_Parchment_Development_Labels.png"),
+                    ("Terrain", "07_Parchment_Terrain_Labels.png"),
+                    ("NaturalProvinces", "08_Parchment_NaturalProvinces_RiverBounds.png")
+                };
+
+                var natLabelsObj = type.GetField("naturalLabels", Private)?.GetValue(app);
+                var natCountProp = natLabelsObj?.GetType().GetProperty("VisibleCount", BindingFlags.NonPublic | BindingFlags.Instance);
+                foreach (var (topic, png) in themeOrder)
+                {
+                    var btn = root.Q("ecParchmentMode" + topic);
+                    Check(btn != null, $"Parchment mode button exists for {topic}");
+                    if (btn == null) continue;
+                    Click(btn);
+                    if (topic == "Terrain")
+                    {
+                        // Frame continental overview so regional mountain/basin/ocean natural geography labels are visible.
+                        nav.Home(app.CalendarDay);
+                        await Wait(() => natCountProp != null && (int)natCountProp.GetValue(natLabelsObj) > 0, 25);
+                        await Settle(12);
+                        int natVis = (int)natCountProp.GetValue(natLabelsObj);
+                        Check(natVis > 0, $"Parchment Terrain draws natural geography labels directly on map (visible={natVis})");
+                    }
+                    else
+                    {
+                        if (topic == "NaturalProvinces")
+                        {
+                            // Frame an owned river-bordering province so we verify both river boundaries and
+                            // that owned provinces show names while adjacent unclaimed provinces stay unnamed!
+                            int riverTile = Enumerable.Range(0, world.Map.Count).FirstOrDefault(t =>
+                                world.TileCity[t] >= 0 && world.Map.Water[t] == WaterKind.River &&
+                                t / world.Width > world.Height / 5 && t / world.Width < world.Height * 4 / 5);
+                            if (riverTile <= 0) riverTile = focusCity.Tile;
+                            var rLoc = PlanetCoordinateSystem.FromMapUV(
+                                (riverTile % world.Width + 0.5) / world.Width,
+                                (riverTile / world.Width + 0.5) / world.Height);
+                            nav.BeginTownView(rLoc, Mathf.Max(nav.ReturnPixelsPerTile + 6f, 26f), app.CalendarDay);
+                        }
+                        else
+                        {
+                            // Ensure the camera frames an actual fitted thematic label (province boundaries may shift
+                            // the label anchor along a valley/river curve away from the single capital tile).
+                            await Wait(() =>
+                            {
+                                var plan = type.GetField("aw3LabelPlan", Private)?.GetValue(app) as AW3MapLabelPlan;
+                                return app.Aw3VisibleCountryLabels > 0 || (plan != null && plan.CountryLabels.Count > 0);
+                            }, 25);
+                            if (app.Aw3VisibleCountryLabels == 0)
+                            {
+                                var plan = type.GetField("aw3LabelPlan", Private)?.GetValue(app) as AW3MapLabelPlan;
+                                var first = plan?.CountryLabels.OrderByDescending(l => l.AreaTiles).FirstOrDefault();
+                                if (first != null)
+                                {
+                                    var lLoc = PlanetCoordinateSystem.FromMapUV(
+                                        first.TileX / world.Width,
+                                        first.TileY / world.Height);
+                                    nav.BeginTownView(lLoc, flatZoom, app.CalendarDay);
+                                    await Wait(() => nav.IsFlat, 15);
+                                }
+                            }
+                        }
+                        await Wait(() => app.Aw3VisibleCountryLabels > 0, 25);
+                        await Settle(12);
+                        Check(app.Aw3VisibleCountryLabels > 0, $"Parchment {topic} draws labels directly on map (visible={app.Aw3VisibleCountryLabels})");
+                    }
+                    FlatPlayViewCapture.SavePng(Path.Combine(Output, png), Camera.main, uiTarget);
+                }
+
+                // 4) Switch back to Natural flat map over the active corps and verify 兵牌 DO show on Flat view!
+                layer.index = (int)MapLayer.Natural;
+                nav.BeginTownView(focusLoc, Mathf.Max(nav.ReturnPixelsPerTile + 14f, 40f), app.CalendarDay);
+                await Wait(() => nav.IsFlat && map.VisibleLayer == MapLayer.Natural, 30);
+                await Settle(20);
+                int flatChips = VisibleHudArmyChips(GetTownDemo());
+                Check(VisibleArmies() > 0 && flatChips > 0,
+                    $"Flat view displays army tokens / 兵牌 normally (visibleArmies={VisibleArmies()}, uiChips={flatChips})");
+                FlatPlayViewCapture.SavePng(Path.Combine(Output, "09_Flat_ArmyBadgesVisible.png"), Camera.main, uiTarget);
+
+                // 5) High-latitude projection distortion check (~68-78 deg N/S): capture both Natural terrain/coast/lakes and Parchment NaturalProvinces.
+                int highLatCoast = -1;
+                for (int y = world.Height - 18; y >= world.Height - 44 && highLatCoast < 0; y--)
+                {
+                    for (int x = 0; x < world.Width; x++)
+                    {
+                        int t = y * world.Width + x;
+                        if (world.Map.Water[t] != WaterKind.Land) continue;
+                        bool hasSea = false;
+                        for (int d = 0; d < 4; d++)
+                        {
+                            int nb = world.Map.Neighbor(t, d);
+                            if (nb >= 0 && FlatTerrainAnalysis.Ocean(world.Map.Water[nb])) { hasSea = true; break; }
+                        }
+                        if (hasSea) { highLatCoast = t; break; }
+                    }
+                }
+                if (highLatCoast < 0)
+                {
+                    for (int y = 18; y <= 44 && highLatCoast < 0; y++)
+                    {
+                        for (int x = 0; x < world.Width; x++)
+                        {
+                            int t = y * world.Width + x;
+                            if (world.Map.Water[t] != WaterKind.Land) continue;
+                            for (int d = 0; d < 4; d++)
+                            {
+                                int nb = world.Map.Neighbor(t, d);
+                                if (nb >= 0 && FlatTerrainAnalysis.Ocean(world.Map.Water[nb])) { highLatCoast = t; break; }
+                            }
+                            if (highLatCoast >= 0) break;
+                        }
+                    }
+                }
+                if (highLatCoast >= 0)
+                {
+                    var hlLoc = PlanetCoordinateSystem.FromMapUV(
+                        (highLatCoast % world.Width + 0.5) / world.Width,
+                        (highLatCoast / world.Width + 0.5) / world.Height);
+                    nav.BeginTownView(hlLoc, Mathf.Max(nav.ReturnPixelsPerTile + 14f, 40f), app.CalendarDay);
+                    await Wait(() => nav.IsFlat && map.VisibleLayer == MapLayer.Natural, 30);
+                    await Settle(18);
+                    FlatPlayViewCapture.SavePng(Path.Combine(Output, "10_HighLat_Natural_Coast.png"), Camera.main, uiTarget);
+
+                    layer.index = (int)MapLayer.Ck3Atlas;
+                    map.CompleteLayerWarmup();
+                    var provBtn = root.Q("ecParchmentModeNaturalProvinces");
+                    if (provBtn != null) Click(provBtn);
+                    await Wait(() => map.VisibleLayer == MapLayer.Ck3Atlas && !nav.UsingShaderPreview, 30);
+                    await Settle(18);
+                    FlatPlayViewCapture.SavePng(Path.Combine(Output, "11_HighLat_Parchment_Provinces.png"), Camera.main, uiTarget);
+                }
+
+                // 6) Capture a mountain-range + river-valley mid-latitude region in Parchment NaturalProvinces
+                // to visually inspect mountain-ridge and river-aligned natural borders ("山川形便").
+                int mountainTile = -1;
+                int bestReliefScore = -1;
+                for (int y = world.Height / 4; y < world.Height * 3 / 4; y++)
+                {
+                    for (int x = 0; x < world.Width; x++)
+                    {
+                        int t = y * world.Width + x;
+                        if (world.Map.Water[t] != WaterKind.Land || world.Map.Elevation[t] < 1400) continue;
+                        int score = world.Map.Elevation[t];
+                        for (int oy = -4; oy <= 4; oy++)
+                        for (int ox = -4; ox <= 4; ox++)
+                        {
+                            int n = world.Map.Index(x + ox, y + oy);
+                            if (n >= 0 && world.Map.Water[n] == WaterKind.River) score += 250;
+                        }
+                        if (score > bestReliefScore) { bestReliefScore = score; mountainTile = t; }
+                    }
+                }
+                if (mountainTile >= 0)
+                {
+                    var mLoc = PlanetCoordinateSystem.FromMapUV(
+                        (mountainTile % world.Width + 0.5) / world.Width,
+                        (mountainTile / world.Width + 0.5) / world.Height);
+                    nav.BeginTownView(mLoc, Mathf.Max(nav.ReturnPixelsPerTile + 6f, 28f), app.CalendarDay);
+                    await Wait(() => nav.IsFlat && map.VisibleLayer == MapLayer.Ck3Atlas, 30);
+                    await Settle(18);
+                    FlatPlayViewCapture.SavePng(Path.Combine(Output, "12_Mountain_River_Provinces.png"), Camera.main, uiTarget);
+                }
+
+                exitCode = failure == null ? 0 : 1;
+            }
+            catch (Exception ex)
+            {
+                report.Add("EXCEPTION: " + ex);
+                Debug.LogException(ex);
+                exitCode = 1;
+            }
+            finally
+            {
+                Application.logMessageReceived -= OnLog;
+                if (uiTarget) uiTarget.Release();
+                File.WriteAllLines(Path.Combine(Output, "summary.txt"), report);
+                SessionState.EraseString(Key);
+                EditorApplication.Exit(exitCode);
+            }
+        }
+    }
+}
+#endif

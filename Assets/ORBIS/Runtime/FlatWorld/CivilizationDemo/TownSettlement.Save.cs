@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using EmpireCraft.Core;
 using System.IO;
 using UnityEngine;
 
@@ -7,6 +8,7 @@ namespace Orbis.Flat
 {
     internal sealed partial class TownSettlement
     {
+        const int PioneerWorkRecord = 0x50574E54; // TNWP wraps an ordinary, versioned town record.
         internal static string CargoLabel(TownCargo cargo)
         {
             var parts = new List<string>(5);
@@ -15,6 +17,10 @@ namespace Orbis.Flat
             if (cargo.Fruit > 0) parts.Add("果实 " + cargo.Fruit);
             if (cargo.Meat > 0) parts.Add("肉 " + cargo.Meat);
             if (cargo.Pelts > 0) parts.Add("皮革 " + cargo.Pelts);
+            if (cargo.Fish > 0) parts.Add("鲜鱼 " + cargo.Fish);
+            if (cargo.Stone > 0) parts.Add("石材 " + cargo.Stone);
+            if (cargo.Gold > 0) parts.Add("黄金 " + cargo.Gold);
+            if (cargo.Iron > 0) parts.Add("铁矿 " + cargo.Iron);
             return string.Join("、", parts);
         }
 
@@ -30,6 +36,15 @@ namespace Orbis.Flat
             bool hasExpansion = hasDemolition || HasNonDefaultExpansion || NeedsExtendedStreetRegister;
             bool hasHouseholds = hasExpansion || districtHealth != 100 || districtNutrition != 100 || streetRegister != null ||
                 Array.Exists(roster, p => p.Health != 100 || p.Nutrition != 100 || p.Satiety != 100 || p.SpouseIndex >= 0);
+            bool gathering=Array.Exists(roster,p=>IsMining(p.Task) || p.Carrying.Fish>0 || p.Carrying.Stone>0 || p.Carrying.Gold>0 || p.Carrying.Iron>0);
+            if (PioneerFounded)
+            {
+                w.Write(PioneerWorkRecord);
+                w.Write(pioneerLayout);
+                w.Write(PioneerLotFunded);
+                w.Write(DevelopmentDay);
+            }
+            if (gathering) w.Write(0x39574E54);
             w.Write(hasDemolition ? 0x38574E54 : hasExpansion ? 0x37574E54 : hasHouseholds ? 0x36574E54 : hasWallOrders ? 0x35574E54 : 0x34574E54);
             w.Write(Village); w.Write(observedSun); w.Write(IsNight); w.Write(GameDay);
             w.Write(Completed); w.Write(Lots.Length);
@@ -47,6 +62,7 @@ namespace Orbis.Flat
                 w.Write(p.WorkPoint.x); w.Write(p.WorkPoint.y); w.Write(p.WorkingAtSource);
                 w.Write(p.Carrying.Wood); w.Write(p.Carrying.Grain); w.Write(p.Carrying.Fruit);
                 w.Write(p.Carrying.Meat); w.Write(p.Carrying.Pelts);
+                if (gathering) { w.Write(p.Carrying.Fish); w.Write(p.Carrying.Stone); w.Write(p.Carrying.Gold); w.Write(p.Carrying.Iron); }
                 w.Write((byte)p.GuardRole); w.Write(p.NightShift); w.Write((byte)p.PostAttempt);
             }
             w.Write(FortificationsStarted); w.Write(FortificationWork); w.Write(ManualGateMask);
@@ -74,6 +90,7 @@ namespace Orbis.Flat
                 }
                 else WriteStreetRegister(w);
             }
+            if (PioneerFounded) WritePioneerOutskirts(w);
             w.Flush(); return stream.ToArray();
         }
 
@@ -85,6 +102,17 @@ namespace Orbis.Flat
             try
             {
                 int version = r.ReadInt32();
+                bool pioneer = version == PioneerWorkRecord;
+                bool savedPioneerLayout = pioneer && r.ReadBoolean();
+                bool funded = pioneer && r.ReadBoolean();
+                double workedThrough = pioneer ? r.ReadDouble() : double.NaN;
+                if (pioneer)
+                {
+                    if (Village || double.IsInfinity(workedThrough)) return;
+                    version = r.ReadInt32();
+                }
+                bool gathering=version==0x39574E54;
+                if (gathering) { version=r.ReadInt32(); if (version<0x34574E54 || version>0x38574E54) return; }
                 bool legacy = version == 0x31574E54;
                 bool hasDemolition = version == 0x38574E54;
                 bool hasExpansion = hasDemolition || version == 0x37574E54;
@@ -96,12 +124,16 @@ namespace Orbis.Flat
                 bool hadSun = r.ReadBoolean(), night = r.ReadBoolean();
                 double day = r.ReadDouble();
                 int completed = r.ReadInt32();
-                if (double.IsNaN(day) || double.IsInfinity(day) || completed < 1 || completed > Lots.Length || r.ReadInt32() != Lots.Length) return;
+                if (double.IsNaN(day) || double.IsInfinity(day) || completed < (savedPioneerLayout ? 0 : 1) ||
+                    completed > Lots.Length || r.ReadInt32() != Lots.Length || funded && completed == Lots.Length) return;
+                var template = savedPioneerLayout == pioneerLayout ? Lots : MakeLots(false, 1, savedPioneerLayout, out _);
                 var progress = new float[Lots.Length];
                 for (int i = 0; i < progress.Length; i++)
                 {
                     progress[i] = r.ReadSingle();
-                    if (!FMath.Finite(progress[i]) || progress[i] < 0 || progress[i] > Lots[i].Work || i < completed && progress[i] < Lots[i].Work) return;
+                    float work = template[i].Work;
+                    if (!FMath.Finite(progress[i]) || progress[i] < 0 || progress[i] > work || i < completed && progress[i] < work ||
+                        pioneer && (i > completed && progress[i] > 0 || i == completed && (progress[i] >= work || progress[i] > 0 && !funded))) return;
                 }
                 if (r.ReadInt32() != Beds.Length) return;
                 var sowing = new double[Beds.Length];
@@ -119,13 +151,18 @@ namespace Orbis.Flat
                     p.WorkPoint = ReadPoint(r); p.WorkingAtSource = r.ReadBoolean();
                     p.Carrying = new TownCargo { Wood = r.ReadInt32(), Grain = r.ReadInt32(), Fruit = r.ReadInt32(),
                         Meat = r.ReadInt32(), Pelts = r.ReadInt32() };
+                    if (gathering)
+                    {
+                        p.Carrying.Fish=r.ReadInt32(); p.Carrying.Stone=r.ReadInt32(); p.Carrying.Gold=r.ReadInt32(); p.Carrying.Iron=r.ReadInt32();
+                        if (p.Carrying.Fish<0 || p.Carrying.Stone<0 || p.Carrying.Gold<0 || p.Carrying.Iron<0) return;
+                    }
                     if (hasDistricts)
                     {
                         p.GuardRole = (TownGuardRole)r.ReadByte(); p.NightShift = r.ReadBoolean(); p.PostAttempt = r.ReadByte();
                         if (p.GuardRole > TownGuardRole.Artillery || p.PostAttempt >= TownFortifications.Sides * 4 ||
                             p.GuardRole == TownGuardRole.Civilian && (p.NightShift || p.Task == Activity.Guard)) return;
                     }
-                    if (p.Task < Activity.Collect || p.Task > (paidFieldTroops ? Activity.Muster : hasDistricts ? Activity.Guard : Activity.Unload) || !ValidPoint(p.Position) || !ValidPoint(p.Facing) ||
+                    if (p.Task < Activity.Collect || p.Task > (gathering ? Activity.MineIron : paidFieldTroops ? Activity.Muster : hasDistricts ? Activity.Guard : Activity.Unload) || !ValidPoint(p.Position) || !ValidPoint(p.Facing) ||
                         !ValidPoint(p.WorkPoint) || !FMath.Finite(p.Remaining) || p.Loads < 0 || p.Visits < 0 || p.JobCycle < 0 ||
                         (uint)p.Destination >= Lots.Length || (uint)p.Bed >= Beds.Length || p.Carrying.Wood < 0 ||
                         p.Carrying.Grain < 0 || p.Carrying.Fruit < 0 || p.Carrying.Meat < 0 || p.Carrying.Pelts < 0) return;
@@ -203,28 +240,162 @@ namespace Orbis.Flat
                     }
                     else if (!ReadStreetRegister(r, out savedStreet)) return;
                 }
+                SavedPioneerOutskirts outskirts = null;
+                if (pioneer && !ReadPioneerOutskirts(r, out outskirts)) return;
                 if (!ValidLayoutPlan(plan) || !ValidFortificationTiers(started, wallWork, targetTier, upgradeWork) ||
                     !ValidFortifications(started, wallWork, closed) || !(partial >= 0 && partial < WorkQuantum) || stream.Position != stream.Length) return;
                 var previousNav = navigation;
                 previousNav?.UnbindTown(this);
+                // An older city can have a real hall-first payload from before camps existed.
+                // Keep its layout, progress, and inhabitants even when its core record identifies a pioneer origin.
+                PioneerFounded |= pioneer;
+                pioneerLayout = savedPioneerLayout;
+                PioneerLotFunded = funded || !pioneer && PioneerFounded && completed < progress.Length && progress[completed] > 0;
+                if (pioneer) DevelopmentDay = workedThrough;
                 RestoreLayout(established, plan);
                 for (int i = 0; i < Lots.Length; i++) Lots[i].Done = progress[i];
                 for (int i = 0; i < Beds.Length; i++) Beds[i].SownDay = sowing[i];
+                if (SharesUrbanFields)
+                {
+                    RegisterGatheringGround();
+                    var state=FlatHarvestResources.Of(WorkWorld);
+                    if (!state.GatheringFarms.ContainsKey(Site.City.Id))
+                        {
+                        var seed=CityGatheringSites.Farm(Site.City); double origin=FarmCalendarOrigin();
+                        for(int i=0;i<sowing.Length;i++)seed.Sown[i]=sowing[i]-origin;
+                    }
+                    SyncUrbanFields();
+                }
                 roster = back;
                 districtHealth = streetHealth; districtNutrition = streetSatiety; streetRegister = savedStreet;
                 observedSun = hadSun; IsNight = night; GameDay = day; Completed = completed;
+                foreach (var person in roster) person.SleepingOutdoors = PioneerFounded && completed == 0 && person.Sleeping;
+                PublishTimberReserve();
+                if (PioneerFounded) RegisterGatheringGround();
                 pendingWorkSeconds = partial;
                 RestoreFortifications(started, wallWork, closed);
                 RestoreFortificationTiers(targetTier, upgradeWork);
                 if (hasExpansion) ApplyExpansionState(savedGrowthWork, savedExpansionTier, savedRings, savedExpansionLots);
                 if (hasDemolition) ApplyWallDemolitionState(savedDemolishedMask, savedInnerDemoP, savedMidDemoP, savedReclaimedLots);
                 else ResetWallDemolition();
+                if (pioneer) RestorePioneerOutskirts(outskirts);
                 wallPassages = null;
                 previousNav?.BindTown(this);
                 PublishWallWatch();
             }
             catch (IOException) { }
             catch (FormatException) { }
+        }
+
+        // Modern masterplans are first surveyed by the detailed map. Once a real
+        // site has been paid for, keep its plot and model available at every zoom.
+        sealed class SavedPioneerOutskirts
+        {
+            public float[] FarmWork, BlockWork;
+            public float Banked;
+            public int Target;
+            public Vector2[] Positions;
+            public bool[] Built;
+            public (TownArchitecture.ModernBlockKind Kind, Quaternion Yaw, Vector3 Scale)[] Models;
+            public readonly List<ModernBuildSite> Active = new List<ModernBuildSite>();
+        }
+
+        void WritePioneerOutskirts(BinaryWriter w)
+        {
+            w.Write(pioneerFarmWork != null);
+            if (pioneerFarmWork != null) foreach (float work in pioneerFarmWork) w.Write(work);
+            w.Write(bankedModernWorkSeconds);
+            int blocks = modernPlanPositions.Length;
+            w.Write(blocks);
+            if (blocks == 0) return;
+            bool models = ModernBlockModels.Length == blocks;
+            w.Write(models);
+            w.Write(ModernTargetBlocks);
+            for (int i = 0; i < blocks; i++)
+            {
+                var pos = modernPlanPositions[i];
+                w.Write(pos.x); w.Write(pos.y);
+                w.Write(i < modernPlanWork.Length ? modernPlanWork[i] : 14f);
+                w.Write(modernBlockBuilt[i]);
+                if (!models) continue;
+                var model = ModernBlockModels[i];
+                w.Write((byte)model.Kind);
+                w.Write(model.Yaw.x); w.Write(model.Yaw.y); w.Write(model.Yaw.z); w.Write(model.Yaw.w);
+                w.Write(model.Scale.x); w.Write(model.Scale.y); w.Write(model.Scale.z);
+            }
+            w.Write(ActiveModernSites.Count);
+            foreach (var site in ActiveModernSites)
+            {
+                w.Write(site.BlockIndex); w.Write(site.Progress); w.Write(site.CraneYaw);
+            }
+        }
+
+        static bool ReadPioneerOutskirts(BinaryReader r, out SavedPioneerOutskirts saved)
+        {
+            saved = new SavedPioneerOutskirts();
+            bool Between(float value, float min, float max) => FMath.Finite(value) && value >= min && value <= max;
+            if (r.ReadBoolean())
+            {
+                saved.FarmWork = new float[MaxFarmsteads];
+                for (int i = 0; i < saved.FarmWork.Length; i++)
+                    if (!Between(saved.FarmWork[i] = r.ReadSingle(), 0, FarmBuildWork)) return false;
+            }
+            saved.Banked = r.ReadSingle();
+            int count = r.ReadInt32();
+            // The largest supported grid contains 26 × 26 cells. Leave room for extensions.
+            if (!Between(saved.Banked, 0, 20000) || (uint)count > 1024) return false;
+            if (count == 0) return true;
+            bool models = r.ReadBoolean();
+            saved.Target = r.ReadInt32();
+            if ((uint)saved.Target > count) return false;
+            saved.Positions = new Vector2[count];
+            saved.BlockWork = new float[count];
+            saved.Built = new bool[count];
+            if (models) saved.Models = new (TownArchitecture.ModernBlockKind, Quaternion, Vector3)[count];
+            for (int i = 0; i < count; i++)
+            {
+                var pos = saved.Positions[i] = ReadPoint(r);
+                if (!Between(pos.x, -4096f, 4096f) || !Between(pos.y, -4096f, 4096f) ||
+                    !Between(saved.BlockWork[i] = r.ReadSingle(), 0f, 10000f)) return false;
+                saved.Built[i] = r.ReadBoolean();
+                if (!models) continue;
+                var kind = (TownArchitecture.ModernBlockKind)r.ReadByte();
+                var yaw = new Quaternion(r.ReadSingle(), r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+                var scale = new Vector3(r.ReadSingle(), r.ReadSingle(), r.ReadSingle());
+                if (!Enum.IsDefined(typeof(TownArchitecture.ModernBlockKind), kind) ||
+                    !Between(yaw.x, -1, 1) || !Between(yaw.y, -1, 1) || !Between(yaw.z, -1, 1) || !Between(yaw.w, -1, 1) ||
+                    !Between(scale.x, .001f, 4096f) || !Between(scale.y, .001f, 4096f) || !Between(scale.z, .001f, 4096f)) return false;
+                saved.Models[i] = (kind, yaw, scale);
+            }
+            int active = r.ReadInt32();
+            if ((uint)active > 6 || active > count) return false;
+            for (int i = 0; i < active; i++)
+            {
+                int id = r.ReadInt32();
+                float progress = r.ReadSingle(), yaw = r.ReadSingle();
+                if ((uint)id >= count || saved.Built[id] || saved.Active.Exists(site => site.BlockIndex == id) ||
+                    !Between(progress, 0, 1) || !Between(yaw, 0, 360)) return false;
+                saved.Active.Add(new ModernBuildSite { BlockIndex = id, Progress = progress, CraneYaw = yaw,
+                    LocalPos = saved.Positions[id], WorkRequired = Mathf.Max(6f, saved.BlockWork[id]) });
+            }
+            return true;
+        }
+
+        void RestorePioneerOutskirts(SavedPioneerOutskirts saved)
+        {
+            pioneerFarmWork = saved.FarmWork;
+            bankedModernWorkSeconds = saved.Banked;
+            modernPlanPositions = saved.Positions ?? Array.Empty<Vector2>();
+            modernPlanWork = saved.BlockWork ?? Array.Empty<float>();
+            modernBlockBuilt = saved.Built ?? Array.Empty<bool>();
+            ModernBlockModels = saved.Models ?? Array.Empty<(TownArchitecture.ModernBlockKind, Quaternion, Vector3)>();
+            ModernTargetBlocks = saved.Target;
+            ModernPlannedBlockCount = modernPlanPositions.Length;
+            ModernCompletedBlocks = 0;
+            foreach (bool built in modernBlockBuilt) if (built) ModernCompletedBlocks++;
+            modernPlanSeeded = ModernPlannedBlockCount > 0;
+            ActiveModernSites.Clear();
+            ActiveModernSites.AddRange(saved.Active);
         }
 
         static Vector2 ReadPoint(BinaryReader r) => new Vector2(r.ReadSingle(), r.ReadSingle());

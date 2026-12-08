@@ -7,7 +7,7 @@ namespace EmpireCraft.Core
     // The only mutators of polity state. Each call either completes and leaves
     // EmpireInvariants satisfied (given a ruler is assigned before the tick ends)
     // or throws without changing anything.
-    public static class WorldOps
+    public static partial class WorldOps
     {
         static void Require(bool ok,string message){if(!ok)throw new InvalidOperationException(message);}
         static Realm Live(EmpireWorld w,Realm r){Require(r!=null&&r.Alive&&r.Id<w.Realms.Count&&w.Realms[r.Id]==r,"No such living realm");return r;}
@@ -71,12 +71,13 @@ namespace EmpireCraft.Core
             else w.Annals.Add(w,AnnalKind.Accession,r.Id,p.Id);
         }
 
-        public static City FoundCity(EmpireWorld w,int tile,Realm r,string name)
+        public static City FoundCity(EmpireWorld w,int tile,Realm r,string name,int initialPopulation=200)
         {
-            Require(tile>=0&&tile<w.TileCity.Length&&w.Settleable(tile)&&w.TileCity[tile]<0,"City site must be free settleable land");
+            Require(CanFoundAt(w,tile),"City site must be in a free settleable province");
+            Require(initialPopulation>=0,"Negative founding population");
             Live(w,r);
-            var c=new City{Id=w.Cities.Count,World=w,Name=name,Tile=tile,Realm=r,FoundedMonth=w.Month,Population=200};
-            w.Cities.Add(c);w.TerritoryRevision++;c.Tiles.Add(tile);w.TileCity[tile]=c.Id;r.Cities.Add(c);
+            var c=new City{Id=w.Cities.Count,World=w,Name=name,Tile=tile,Realm=r,FoundedMonth=w.Month,Population=initialPopulation};
+            w.Cities.Add(c);r.Cities.Add(c);AcquireLand(w,c,tile);
             if(r.Capital==null)r.Capital=c;
             w.Annals.Add(w,AnnalKind.CityFounded,c.Id,r.Id);
             return c;
@@ -92,6 +93,7 @@ namespace EmpireCraft.Core
             Realm previous=city.Realm;
             if(previous!=null){ChronicleTracker.OnBeforeCityLoss(w,previous,city,r);TransferWarehouse(w,city,previous,r);Detach(city);}
             city.Realm=r;r.Cities.Add(city);r.Capital=city;w.TerritoryRevision++;
+            w.Map.MarkProvinceOwnershipEdited();
             r.Ruler=ruler;ruler.Throne=r;r.RulingClan=ruler.Clan;
             w.Annals.Add(w,previous!=null?AnnalKind.Secession:AnnalKind.RealmFounded,r.Id,previous!=null?city.Id:ruler.Id,previous!=null?previous.Id:city.Id);
             if(previous!=null)AfterLoss(w,previous);
@@ -101,12 +103,12 @@ namespace EmpireCraft.Core
         // Founding a realm on a city site that has no city yet.
         public static Realm FoundRealmAt(EmpireWorld w,string name,uint color,int tile,string cityName,Person ruler)
         {
-            Require(tile>=0&&tile<w.TileCity.Length&&w.Settleable(tile)&&w.TileCity[tile]<0,"Realm seat must be free settleable land");
+            Require(CanFoundAt(w,tile),"Realm seat must be in a free settleable province");
             Live(w,ruler);
             var r=new Realm{Id=w.Realms.Count,World=w,Name=name,Color=color,FoundedMonth=w.Month,Ruler=ruler,RulingClan=ruler.Clan};
             w.Realms.Add(r);w.LiveRealms.Add(r);ruler.Throne=r;
             var c=new City{Id=w.Cities.Count,World=w,Name=cityName,Tile=tile,Realm=r,FoundedMonth=w.Month,Population=200};
-            w.Cities.Add(c);w.TerritoryRevision++;c.Tiles.Add(tile);w.TileCity[tile]=c.Id;r.Cities.Add(c);r.Capital=c;
+            w.Cities.Add(c);r.Cities.Add(c);r.Capital=c;AcquireLand(w,c,tile);
             if(ruler.City==null)ruler.City=c;
             w.Annals.Add(w,AnnalKind.RealmFounded,r.Id,ruler.Id,c.Id);
             return r;
@@ -118,6 +120,7 @@ namespace EmpireCraft.Core
             Require(c.Realm!=to,"City already belongs to that realm");
             Realm from=c.Realm;ChronicleTracker.OnBeforeCityLoss(w,from,c,to);TransferWarehouse(w,c,from,to);Detach(c);
             c.Realm=to;to.Cities.Add(c);if(to.Capital==null)to.Capital=c;w.TerritoryRevision++;
+            w.Map.MarkProvinceOwnershipEdited();
             w.Annals.Add(w,AnnalKind.CityTransferred,c.Id,from.IdOf(),to.Id);
             AfterLoss(w,from);
         }
@@ -139,6 +142,10 @@ namespace EmpireCraft.Core
             Transfer(local.Pelts,ref old.Pelts,ref next.Pelts);
             Transfer(local.Fruit,ref old.Fruit,ref next.Fruit);
             Transfer(local.Meat,ref old.Meat,ref next.Meat);
+            Transfer(local.Fish,ref old.Fish,ref next.Fish);
+            Transfer(local.Stone,ref old.Stone,ref next.Stone);
+            Transfer(local.Gold,ref old.Gold,ref next.Gold);
+            Transfer(local.Iron,ref old.Iron,ref next.Iron);
         }
 
         public static void MoveCapital(EmpireWorld w,Realm r,City c)
@@ -152,11 +159,10 @@ namespace EmpireCraft.Core
         public static void ClaimTile(EmpireWorld w,City c,int tile)
         {
             Live(w,c);
-            Require(w.Claimable(tile)&&w.TileCity[tile]<0,"Tile must be free land");
-            bool adjacent=false;
-            for(int d=0;d<4&&!adjacent;d++){int n=w.Map.Neighbor(tile,d);adjacent=n>=0&&w.TileCity[n]==c.Id;}
-            Require(adjacent,"A city grows only into tiles adjacent to its territory");
-            w.TileCity[tile]=c.Id;c.Tiles.Add(tile);w.TerritoryRevision++;
+            Require((uint)tile<(uint)w.Map.Count&&w.Claimable(tile)&&w.TileCity[tile]<0,"Tile must be free land");
+            Require(ClaimEntryObstacle(w,c,tile)==null,"A city grows only across a shared passable frontier");
+            Require(ProvinceObstacle(w,tile,c)==null,"A city cannot annex a protected or disputed province");
+            AcquireLand(w,c,tile);
         }
 
         // A city gives up a tile of its territory, never its seat.
@@ -164,8 +170,22 @@ namespace EmpireCraft.Core
         {
             Live(w,c);
             Require(tile>=0&&tile<w.TileCity.Length&&w.TileCity[tile]==c.Id,"Tile is not this city's");
-            Require(tile!=c.Tile,"A city keeps its seat");
-            w.TileCity[tile]=-1;c.Tiles.Remove(tile);w.TerritoryRevision++;
+            Require(CanReleaseLand(w,c,tile),"A city keeps its seat province and existing disputed borders");
+            var provinces=w.Map.NaturalProvinces;
+            if(provinces==null){w.TileCity[tile]=-1;c.Tiles.Remove(tile);}
+            else
+            {
+                int province=provinces.ProvinceAt(tile);
+                foreach(int member in provinces.TilesOf(province))
+                {
+                    if (w.TileCity[member] != c.Id) continue;
+                    ClearOccupation(w,c,member);
+                    w.TileCity[member]=-1;
+                }
+                c.Tiles.RemoveAll(member=>provinces.ProvinceAt(member)==province);
+                w.Map.MarkProvinceOwnershipEdited();
+            }
+            w.TerritoryRevision++;
         }
 
         // The ruler steps down or is removed; the throne stays empty until SetRuler.
@@ -346,10 +366,12 @@ namespace EmpireCraft.Core
         // Territory by cell. A cell that is not free land next to the city is left alone.
         public static void AddZone(this City city,Cell cell)
         {
-            if(city==null||cell==null||!city.Alive||World.TileCity[cell.Index]>=0||!World.Claimable(cell.Index))return;
-            foreach(var near in cell.Neighbours)if(World.TileCity[near.Index]==city.Id){WorldOps.ClaimTile(World,city,cell.Index);return;}
+            if(city==null||cell==null||!city.Alive||!ReferenceEquals(cell.World,World)||city.World!=World||
+                World.TileCity[cell.Index]>=0||!World.Claimable(cell.Index)||WorldOps.ClaimEntryObstacle(World,city,cell.Index)!=null||
+                WorldOps.ProvinceObstacle(World,cell.Index,city)!=null)return;
+            WorldOps.ClaimTile(World,city,cell.Index);
         }
-        public static void RemoveZone(this City city,Cell cell){if(city!=null&&cell!=null&&city.Alive&&cell.Index!=city.Tile&&World.TileCity[cell.Index]==city.Id)WorldOps.ReleaseTile(World,city,cell.Index);}
+        public static void RemoveZone(this City city,Cell cell){if(city!=null&&cell?.World==World&&city.World==World&&city.Alive&&World.TileCity[cell.Index]==city.Id&&WorldOps.CanReleaseLand(World,city,cell.Index))WorldOps.ReleaseTile(World,city,cell.Index);}
         // A person dies by a system's hand. The cause is for whoever writes the biography.
         public static void Die(this Person person,bool destroy=false,DeathCause cause=DeathCause.Other,bool countDeath=true,bool announce=true){if(person!=null&&person.Alive)WorldOps.Death(World,person);}
         // A person goes over to another realm: home becomes its capital. A reigning ruler stays where the throne is.
@@ -375,7 +397,7 @@ namespace EmpireCraft.Core
         public static Action<City,Person> NewCityHandler,CityBuiltHandler;
         public static City BuildNewCity(Person founder,Cell zone)
         {
-            var w=World;if(w==null||founder==null||!founder.Alive||zone==null||w.TileCity[zone.Index]>=0||!w.Settleable(zone.Index))return null;
+            var w=World;if(w==null||founder==null||!founder.Alive||zone==null||zone.World!=w||!WorldOps.CanFoundAt(w,zone.Index))return null;
             var realm=founder.Realm;City built;
             if(realm!=null&&realm.Alive){built=WorldOps.FoundCity(w,zone.Index,realm,Names.Place(w,zone.Index+w.Month,Names.PeopleOf(founder)));if(founder.Throne==null)founder.City=built;}
             else

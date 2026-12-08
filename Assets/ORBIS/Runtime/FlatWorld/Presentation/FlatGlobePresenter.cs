@@ -18,7 +18,7 @@ namespace Orbis.Flat
             View=gameObject.AddComponent<OrbisPlanetView>();View.Initialize(Snapshot,viewCamera,null,null,scrollPresentation);View.showRivers=false;
             maps.TownLights?.Apply(View.SurfaceMaterial);
             View.SurfaceMaterial.SetFloat("_FlatWorldReady",1);View.SurfaceMaterial.SetTexture("_FlatTerrain",maps.TerrainTexture);View.SurfaceMaterial.SetTexture("_FlatDisplay",maps.DisplayTexture);View.SurfaceMaterial.SetTexture("_FlatOwners",maps.OwnerTexture);View.SurfaceMaterial.SetTexture("_FlatInfo",maps.InfoTexture);
-            View.SurfaceMaterial.SetFloat("_FlatDiagnosticDisplay",maps.VisibleLayer>=MapLayer.SurfaceWinds?1:0);
+            View.SurfaceMaterial.SetFloat("_FlatDiagnosticDisplay",FlatPalette.SurfaceLayer(maps.VisibleLayer)>=MapLayer.SurfaceWinds?1:0);
             View.SurfaceMaterial.SetFloat("_RiverGlobeNarrowing",FlatRiverCurves.GlobeWidthReduction(world.Preset,0));
             View.SurfaceMaterial.SetTexture("_VisualTex",maps.VisualTexture);View.SurfaceMaterial.SetFloat("_FieldReady",1);
             maps.BindPolarTerrain(View.SurfaceMaterial);
@@ -45,8 +45,9 @@ namespace Orbis.Flat
                 materialTerrainRevision=maps.PublishedTerrainRevision;
             }
 
-            View.SurfaceMaterial.SetFloat("_FlatPolitical",political?1:0);
-            View.SurfaceMaterial.SetFloat("_FlatDiagnosticDisplay",maps.VisibleLayer>=MapLayer.SurfaceWinds?1:0);
+            View.SurfaceMaterial.SetFloat("_FlatPolitical",political || maps.ShowsCk3Atlas ? 1 : 0);
+            View.SurfaceMaterial.SetFloat("_Ck3Atlas",maps.ShowsCk3Atlas ? 1 : 0);
+            View.SurfaceMaterial.SetFloat("_FlatDiagnosticDisplay",FlatPalette.SurfaceLayer(maps.VisibleLayer)>=MapLayer.SurfaceWinds?1:0);
             View.SurfaceMaterial.SetFloat("_RiverMap",maps.VisibleLayer==MapLayer.Rivers?1:0);
             View.SyncVolumeSettings(sun,clock,Snapshot.day);View.Sync(clock,sun,0);
         }
@@ -76,7 +77,8 @@ namespace Orbis.Flat
             Snapshot.settings.night=night;
             // The old shadow atlas belongs to the other weather source.
             Snapshot.settings.cloudShadows=false;
-            View.layer=natural?0:2;
+            // The chart supplies its own printed sea and hillshade. Use the normal display transform.
+            View.layer=natural && !maps.ShowsCk3Atlas ? 0 : 2;
             View.SyncVolumeSettings(sun,visualTime,calendarDay);
             // The HP radial column cache is also the spherical terrain's cloud
             // shadow source. The retired native shadow atlas must remain disabled.

@@ -7,13 +7,8 @@ using UnityEngine;
 namespace Orbis.Flat
 {
     /// <summary>
-    /// Real Overland Road Construction & Demand-Driven Trade/Migration Network:
-    ///   - Terrain-aware A* prefers flat plains and curves around mountains unless crossing a pass is mandatory;
-    ///   - Newly discovered city/village roads start unbuilt and are progressively constructed by 3D Road Worker Crews
-    ///     whose physical road strip grows tile-by-tile behind them (faster on plains, slower on mountain passes);
-    ///   - Zero fake ping-pong parties: Caravans (商队), Village Supply/Procurement (乡货/采买), and Migrants (人口迁徙)
-    ///     ONLY depart when genuine HarvestStockpile surplus/deficit or demographic pressure exists, and execute real
-    ///     resource/population transfers upon arrival!
+    /// Projects EmpireCraft's intercity roads, locally built village approaches, construction crews
+    /// and demand-driven journeys onto the same geographic surface.
     /// </summary>
     internal sealed partial class TownRoadNetwork : IDisposable
     {
@@ -22,18 +17,31 @@ namespace Orbis.Flat
             public TownSite A, B;
             public TownMapRoad Road;
             public RoadConstructionProject Construction;
+            public RoadNetwork.RoadPlan Plan;
+            public RoadLink EmpireRoad;
+            public int CrewId;
+            public bool Building => Plan != null ? EmpireRoad.building > 0 : Construction != null && !Construction.Completed;
+            public bool Open => Plan != null ? EmpireRoad.grade > 0 : Construction == null || Construction.Completed;
+            public float WorkFraction => Plan != null
+                ? Mathf.Clamp01(EmpireRoad.progress / Mathf.Max(.001f, Plan.terrain))
+                : Construction?.Progress ?? 1f;
+            public float Roadhead => Plan != null ? Road.PlanFront(WorkFraction) : WorkFraction;
             public HanTownVillager[] Workers;
             public Transform WorkerCart;
             public readonly List<OverlandDispatch> Dispatches = new List<OverlandDispatch>();
-            public readonly Dictionary<int, Transform> DispatchActors = new Dictionary<int, Transform>();
+            public readonly Dictionary<long, Transform> DispatchActors = new Dictionary<long, Transform>();
+            public readonly Dictionary<long, bool> DispatchModern = new Dictionary<long, bool>();
             public float TravelSeconds;
             public float NextDemandPoll;
         }
 
         readonly Transform root;
         readonly WorldData map;
+        readonly EmpireWorld boundWorld;
+        readonly FlatMapRenderer mapRenderer;
         readonly TownAstarNavigation paths;
         readonly List<Link> links = new List<Link>();
+        readonly List<OverlandDispatch> awaitingRoad = new List<OverlandDispatch>();
         readonly List<TownSite> candidates = new List<TownSite>();
         readonly HashSet<int> tried = new HashSet<int>();
         readonly float angle;
@@ -45,10 +53,12 @@ namespace Orbis.Flat
         internal int ActiveDispatchCount { get; private set; }
         internal int CompletedDispatches { get; private set; }
 
-        public TownRoadNetwork(Transform parent, WorldData world, TownAstarNavigation navigation)
+        public TownRoadNetwork(Transform parent, WorldData world, TownAstarNavigation navigation, FlatMapRenderer mapRenderer,
+            EmpireWorld empire = null)
         {
             root = TownDemoView.Child(parent, "城际道路与行旅");
-            map = world; paths = navigation;
+            map = world; paths = navigation; boundWorld = empire;
+            this.mapRenderer = mapRenderer;
             angle = (float)PlanetCoordinateSystem.Tau / world.Width;
             revision = world.EffectiveTerrainRevision; tileRevision = world.TileRevision;
         }
@@ -62,6 +72,50 @@ namespace Orbis.Flat
 
         public bool NeedsDiscovery(TownSite site) => !tried.Contains(site.Key);
 
+        internal void RestoreDispatches(EmpireWorld world)
+        {
+            awaitingRoad.Clear();
+            awaitingRoad.AddRange(world.OverlandDispatches);
+        }
+
+        // Road geometry is rediscovered near the camera. A saved party keeps moving even before
+        // that road is visible again, and attaches to the same two sites in either discovery order.
+        void ReconnectDispatches(EmpireWorld world, float dt)
+        {
+            for (int i = awaitingRoad.Count - 1; i >= 0; i--)
+            {
+                var trip = awaitingRoad[i];
+                if (trip.IsFinished) { awaitingRoad.RemoveAt(i); continue; }
+                var link = FindLink(trip.FromSiteKey, trip.ToSiteKey);
+                if (link != null)
+                {
+                    trip.ForwardOnLink = link.A.Key == trip.FromSiteKey;
+                    link.Dispatches.Add(trip);
+                    awaitingRoad.RemoveAt(i);
+                    continue;
+                }
+                StepExistingJourney(world, trip, dt);
+                if (trip.IsFinished) { awaitingRoad.RemoveAt(i); CompletedDispatches++; }
+                else ActiveDispatchCount++;
+            }
+        }
+
+        static void StepExistingJourney(EmpireWorld world, OverlandDispatch trip, float dt)
+        {
+            if (OverlandEconomyDirector.IsCityUnderAttack(world, trip.FromCityId) ||
+                OverlandEconomyDirector.IsCityUnderAttack(world, trip.ToCityId))
+                OverlandEconomyDirector.AbortForSiegeBlockade(world, trip);
+            else OverlandEconomyDirector.TickDispatch(world, trip, dt, trip.RoadSpeedMultiplier);
+        }
+
+        internal void AdvanceOffscreenJourneys(float dt)
+        {
+            if (dt <= 0 || boundWorld == null || !ReferenceEquals(boundWorld, EmpireWorld.Current)) return;
+            var trips = boundWorld.OverlandDispatches;
+            dt = Mathf.Min(dt, .25f);
+            for (int i = trips.Count - 1; i >= 0; i--) StepExistingJourney(boundWorld, trips[i], dt);
+        }
+
         public void CheckTerrain()
         {
             if (revision != map.EffectiveTerrainRevision || tileRevision != map.TileRevision)
@@ -71,49 +125,66 @@ namespace Orbis.Flat
             }
         }
 
-        bool HasLinkBetween(int keyA, int keyB)
+        Link FindLink(int keyA, int keyB)
         {
             for (int i = 0; i < links.Count; i++)
             {
                 var l = links[i];
-                if ((l.A.Key == keyA && l.B.Key == keyB) || (l.A.Key == keyB && l.B.Key == keyA)) return true;
+                if ((l.A.Key == keyA && l.B.Key == keyB) || (l.A.Key == keyB && l.B.Key == keyA)) return l;
             }
-            return false;
+            return null;
         }
 
         int LinkCountFor(int key)
         {
             int n = 0;
             for (int i = 0; i < links.Count; i++)
-                if (links[i].A.Key == key || links[i].B.Key == key) n++;
+                if (links[i].Plan == null && (links[i].A.Key == key || links[i].B.Key == key)) n++;
             return n;
         }
 
         public void Discover(TownSite anchor, List<TownSite> sites)
         {
-            if (anchor == null || !tried.Add(anchor.Key)) return;
-            // Cities can connect to up to 2 neighbors (e.g. a nearby village AND a neighboring city) so regional road networks genuinely grow!
-            int maxLinksForSite = anchor.Village ? 1 : 2;
+            if (anchor == null || boundWorld != null && !ReferenceEquals(boundWorld, EmpireWorld.Current) || !tried.Add(anchor.Key)) return;
+            int maxLinksForSite = anchor.Village ? 1 : 5;
             if (LinkCountFor(anchor.Key) >= maxLinksForSite) return;
 
             candidates.Clear();
             foreach (var site in sites)
             {
-                if (site.Tile == anchor.Tile || HasLinkBetween(anchor.Key, site.Key)) continue;
-                if (Separation(anchor.Location, site.Location) < angle * 18) candidates.Add(site);
+                if (site.Tile == anchor.Tile || FindLink(anchor.Key, site.Key) != null) continue;
+                // The local planner connects a rural settlement to its own city. Diplomatic
+                // and military intercity routes are exclusively selected by EmpireCraft.
+                if (boundWorld != null && (site.Village == anchor.Village || anchor.City == null ||
+                    site.City != anchor.City || CityStyleSystem.Roadless(anchor.City))) continue;
+                if (site.Village && LinkCountFor(site.Key) != 0) continue;
+                if (Separation(anchor.Location, site.Location) < angle * 22) candidates.Add(site);
             }
+            if (candidates.Count == 0) return;
             candidates.Sort((a, b) => Separation(anchor.Location, a.Location).CompareTo(Separation(anchor.Location, b.Location)));
+            // Always prioritize connecting at least one fellow city first for intercity railways & trunk expressways.
+            if (boundWorld == null && !anchor.Village)
+            {
+                int firstCity = candidates.FindIndex(c => !c.Village);
+                if (firstCity > 0)
+                {
+                    var city = candidates[firstCity];
+                    candidates.RemoveAt(firstCity);
+                    candidates.Insert(0, city);
+                }
+            }
             try
             {
                 int created = 0;
                 foreach (var other in candidates)
                 {
                     if (LinkCountFor(anchor.Key) >= maxLinksForSite) break;
-                    if (HasLinkBetween(anchor.Key, other.Key)) continue;
+                    if (FindLink(anchor.Key, other.Key) != null) continue;
                     if (!paths.TryFindRoad(map, anchor.Tile, other.Tile, out var tiles) || tiles.Length < 2) continue;
                     var points = GateRoad(anchor, other, tiles);
                     var road = new TownMapRoad(root, map, points, angle,
-                        startHalfWidthInTiles: .63f * anchor.Scale / angle, endHalfWidthInTiles: .63f * other.Scale / angle);
+                        startHalfWidthInTiles: .63f * anchor.Scale / angle, endHalfWidthInTiles: .63f * other.Scale / angle,
+                        roadSymbols: mapRenderer, constructionTiles: tiles);
                     if (!road.HasContinuousGround()) { road.Dispose(); continue; }
 
                     var project = RoadConstructionProject.Create(
@@ -127,18 +198,18 @@ namespace Orbis.Flat
                         B = other,
                         Road = road,
                         Construction = project,
+                        CrewId = project.ProjectId,
                         TravelSeconds = Mathf.Max(18f, (tiles.Length - 1) * 7.5f),
                         NextDemandPoll = 0.25f
                     };
-                    if (!project.Completed) SpawnRoadWorkers(link);
                     links.Add(link);
                     created++;
-                    if (links.Count > 16)
+                    if (links.Count > MaxProjectedLinks)
                     {
-                        tried.Remove(links[0].A.Key); tried.Remove(links[0].B.Key);
-                        Remove(links[0]); links.RemoveAt(0);
+                        EvictDistantLink(anchor.Location, link);
                     }
-                    if (created >= 2) break;
+                    if (boundWorld != null) { if (created < candidates.Count) tried.Remove(anchor.Key); break; }
+                    if (created >= maxLinksForSite) break;
                 }
             }
             finally { if (paths.HasRoadGraph) paths.ReleaseRoad(); }
@@ -150,7 +221,7 @@ namespace Orbis.Flat
             link.Workers = new HanTownVillager[3];
             for (int i = 0; i < link.Workers.Length; i++)
             {
-                var w = HanTownVillager.Create(root, 600 + link.Construction.ProjectId * 5 + i, family, link.A.Key ^ (3117 + i * 29));
+                var w = HanTownVillager.Create(root, 600 + link.CrewId * 5 + i, family, link.A.Key ^ (3117 + i * 29));
                 w.SetGuardRole(TownGuardRole.Civilian);
                 w.name = $"筑路工人_{link.A.Name}_{i + 1}";
                 link.Workers[i] = w;
@@ -164,10 +235,19 @@ namespace Orbis.Flat
             if (link.Workers != null)
             {
                 for (int i = 0; i < link.Workers.Length; i++)
-                    if (link.Workers[i]) UnityEngine.Object.Destroy(link.Workers[i].gameObject);
+                    if (link.Workers[i])
+                    {
+                        link.Workers[i].gameObject.SetActive(false);
+                        UnityEngine.Object.Destroy(link.Workers[i].gameObject);
+                    }
                 link.Workers = null;
             }
-            if (link.WorkerCart) { UnityEngine.Object.Destroy(link.WorkerCart.gameObject); link.WorkerCart = null; }
+            if (link.WorkerCart)
+            {
+                link.WorkerCart.gameObject.SetActive(false);
+                UnityEngine.Object.Destroy(link.WorkerCart.gameObject);
+                link.WorkerCart = null;
+            }
         }
 
         PlanetLocation[] GateRoad(TownSite a, TownSite b, int[] tiles)
@@ -180,6 +260,7 @@ namespace Orbis.Flat
                     (tiles[i] % map.Width + .5) / map.Width, (tiles[i] / map.Width + .5) / map.Height);
             void End(TownSite site, PlanetLocation toward, int i, int step)
             {
+                if (site.Scale <= 0f) { points[i] = points[i + step] = site.Location; return; }
                 Vector2 direction = site.LocalMetres(toward);
                 var layout = TownFortifications.For(site.Village);
                 var gate = layout.Sections[TownFortifications.GateSection(0)];
@@ -206,16 +287,24 @@ namespace Orbis.Flat
         public void Draw(FlatScrollNavigator nav, PlanetLocation center, float visibleRadius, float time, Camera camera, TownDemoHud hud,
             bool showParties, bool labels, EmpireWorld empire = null, float stepDt = 0f, bool advancing = true)
         {
+            if (boundWorld != null && (!ReferenceEquals(empire, boundWorld) || !ReferenceEquals(empire, EmpireWorld.Current)))
+            {
+                Hide();
+                return;
+            }
             if (!root.gameObject.activeSelf) root.gameObject.SetActive(true);
             ActiveConstructionCount = 0;
             ActiveDispatchCount = 0;
+            MaxActiveRoadCrewScaleRatio = 0f;
+            BeginModernFrame();
             float simDt = advancing ? Mathf.Clamp(stepDt, 0f, 0.25f) : 0f;
+            if (boundWorld != null) SyncEmpireLinks();
+            if (empire != null && awaitingRoad.Count > 0) ReconnectDispatches(empire, simDt);
 
             for (int li = 0; li < links.Count; li++)
             {
                 var link = links[li];
-                bool nearby = Separation(center, link.A.Location) < visibleRadius + angle * 14 ||
-                              Separation(center, link.B.Location) < visibleRadius + angle * 14;
+                bool nearby = Separation(center, link.Road.At(.5f)) <= visibleRadius + angle * 3 + link.Road.TotalLength * .5;
                 bool linkBlockaded = empire != null &&
                     (OverlandEconomyDirector.IsCityUnderAttack(empire, link.A.City) ||
                      OverlandEconomyDirector.IsCityUnderAttack(empire, link.B.City));
@@ -223,30 +312,28 @@ namespace Orbis.Flat
                 // 1. Advance real Road Construction Project & progressively reveal the road behind the workers!
                 // Halt & evacuate civilian road workers whenever either connected city is under siege/attack.
                 var proj = link.Construction;
-                if (proj != null && !proj.Completed)
+                if (link.Building && !linkBlockaded)
                 {
-                    if (!linkBlockaded)
+                    ActiveConstructionCount++;
+                    if (proj != null && simDt > 0f)
                     {
-                        ActiveConstructionCount++;
-                        if (simDt > 0f)
-                        {
-                            proj.Tick(map, simDt, stampWorldRoad: true);
-                            link.Road.SetBuildProgress(proj.Progress);
-                        }
-                        if (proj.Completed)
-                        {
-                            link.Road.SetBuildProgress(1f);
-                            ReleaseRoadWorkers(link);
-                        }
+                        proj.Tick(map, simDt, stampWorldRoad: true);
+                        link.Road.SetBuildProgress(proj.Progress);
                     }
                 }
+                if (!link.Building && link.Workers != null) ReleaseRoadWorkers(link);
+                if (proj?.Completed == true) link.Road.SetBuildProgress(1f);
 
                 link.Road.Refresh(nearby ? nav : null);
+                // Industrial railways & modern expressways paralleling the old post road
+                DrawModernTransport(link, nav, nearby, simDt, showParties);
 
                 // 2. Render 3D Road Construction Crew working right at the live advancing roadhead (evacuated during siege!)
-                if (proj != null && !proj.Completed && link.Workers != null)
+                if (link.Building)
                 {
-                    DrawRoadWorkers(link, nav, camera, hud, !linkBlockaded && nearby && showParties, labels, time);
+                    bool visible = !linkBlockaded && nearby && showParties;
+                    if (visible && link.Workers == null) SpawnRoadWorkers(link);
+                    if (link.Workers != null) DrawRoadWorkers(link, nav, camera, hud, visible, labels, time);
                 }
 
                 // 3. Demand-driven Caravans, Village Procurement & Population Migration (ZERO fake loops, SEVERED during siege!)
@@ -263,13 +350,14 @@ namespace Orbis.Flat
                             {
                                 if (blockedActor) UnityEngine.Object.Destroy(blockedActor.gameObject);
                                 link.DispatchActors.Remove(d.Id);
+                                link.DispatchModern.Remove(d.Id);
                             }
                             link.Dispatches.RemoveAt(di);
                         }
                         continue;
                     }
 
-                    if (simDt > 0f)
+                    if (simDt > 0f && link.Open)
                     {
                         link.NextDemandPoll -= simDt;
                         // Allow up to 2 real dispatches per road link when genuine need exists
@@ -284,14 +372,15 @@ namespace Orbis.Flat
                             if (created != null)
                             {
                                 link.Dispatches.Add(created);
-                                var actor = TownArchitecture.Party(root, cart: created.UsesWagon).transform;
-                                actor.name = $"{created.KindTitle()}_{created.Id}_{created.FromName}->{created.ToName}";
+                                bool modern = LinkUsesModernVehicles(link);
+                                var actor = CreateDispatchActor(created, modern);
                                 link.DispatchActors[created.Id] = actor;
+                                link.DispatchModern[created.Id] = modern;
                             }
                         }
                     }
 
-                    float roadMul = (proj == null || proj.Completed) ? 1.0f : 0.45f;
+                    float roadMul = link.Open ? 1f : .45f;
                     for (int di = link.Dispatches.Count - 1; di >= 0; di--)
                     {
                         var d = link.Dispatches[di];
@@ -305,12 +394,21 @@ namespace Orbis.Flat
                             {
                                 if (doneActor) UnityEngine.Object.Destroy(doneActor.gameObject);
                                 link.DispatchActors.Remove(d.Id);
+                                link.DispatchModern.Remove(d.Id);
                             }
                             link.Dispatches.RemoveAt(di);
                             continue;
                         }
 
                         ActiveDispatchCount++;
+                        bool wantModern = LinkUsesModernVehicles(link);
+                        if (!link.DispatchModern.TryGetValue(d.Id, out bool isModern) || isModern != wantModern)
+                        {
+                            if (link.DispatchActors.TryGetValue(d.Id, out var oldActor) && oldActor)
+                                UnityEngine.Object.Destroy(oldActor.gameObject);
+                            link.DispatchActors[d.Id] = CreateDispatchActor(d, wantModern);
+                            link.DispatchModern[d.Id] = wantModern;
+                        }
                         if (!link.DispatchActors.TryGetValue(d.Id, out var actor) || !actor) continue;
                         if (!nearby || !showParties)
                         {
@@ -322,7 +420,12 @@ namespace Orbis.Flat
                         var loc = link.Road.At(prog);
                         float townScale = Mathf.Max(link.A.Scale, link.B.Scale);
                         if (townScale <= 0f) townScale = angle / 65f;
-                        float scale = Mathf.Max(townScale * 1.2f, angle * 7.0f / Mathf.Max(1f, nav.PixelsPerTile));
+                        // Cap regional map icons relative to real settlement scale so zoomed-out carts never balloon and clip villages!
+                        float maxDispatchScale = wantModern
+                            ? HighwayHalfWidthTiles * angle * .26f / .56f
+                            : townScale * 2.10f;
+                        float rawScale = angle * (wantModern ? 3.85f : 7.0f) / Mathf.Max(1f, nav.PixelsPerTile);
+                        float scale = Mathf.Clamp(rawScale, townScale * (wantModern ? .95f : 1.15f), maxDispatchScale);
                         if (!TownDemoView.Place(actor, nav, loc, scale)) continue;
 
                         bool movingIncreasing = (d.ForwardOnLink && d.Phase == OverlandPhase.Outbound) ||
@@ -331,6 +434,8 @@ namespace Orbis.Flat
                         var frame = PlanetCoordinateSystem.LocalFrame(loc, default, 1);
                         var dir = frame.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(ahead));
                         actor.rotation *= Quaternion.Euler(0f, (float)Math.Atan2(dir.X, dir.Y) * Mathf.Rad2Deg, 0f);
+                        float laneOff = wantModern ? DispatchLaneOffsetRadians(link) : 0f;
+                        if (laneOff != 0f) actor.position += actor.right * laneOff;
 
                         if (labels)
                         {
@@ -340,22 +445,55 @@ namespace Orbis.Flat
                     }
                 }
             }
+            if (mapRenderer) mapRenderer.FlushRoadSymbols();
         }
+
+        Transform CreateDispatchActor(OverlandDispatch d, bool modern)
+        {
+            Transform tr;
+            if (modern)
+            {
+                var kind = d.UsesWagon || d.PartySize >= 8
+                    ? TownArchitecture.ModernVehicle.Bus
+                    : (d.Id & 1) == 0 ? TownArchitecture.ModernVehicle.SedanWhite : TownArchitecture.ModernVehicle.SedanNavy;
+                var holder = TownDemoView.Child(root, $"{d.KindTitle()}_{d.Id}_{d.FromName}->{d.ToName}");
+                var model = TownArchitecture.ModernVehicleObject(holder, kind);
+                model.transform.localScale = Vector3.one * (kind == TownArchitecture.ModernVehicle.Bus ? 1.0f : 1.15f);
+                tr = holder;
+            }
+            else
+            {
+                tr = TownArchitecture.Party(root, cart: d.UsesWagon).transform;
+                tr.name = $"{d.KindTitle()}_{d.Id}_{d.FromName}->{d.ToName}";
+            }
+            return tr;
+        }
+
+        internal float MaxActiveRoadCrewScaleRatio { get; private set; }
 
         void DrawRoadWorkers(Link link, FlatScrollNavigator nav, Camera camera, TownDemoHud hud, bool visible, bool labels, float time)
         {
-            var proj = link.Construction;
-            float head = Mathf.Clamp01(proj.Progress);
+            float head = link.Roadhead;
             var loc = link.Road.At(head);
             var ahead = link.Road.At(Mathf.Clamp01(head + 0.008f));
-            var behind = link.Road.At(Mathf.Clamp01(head - 0.032f));
             var frame = PlanetCoordinateSystem.LocalFrame(loc, default, 1);
             var dir = frame.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(ahead));
             float yaw = (float)Math.Atan2(dir.X, dir.Y) * Mathf.Rad2Deg;
             float townScale = Mathf.Max(link.A.Scale, link.B.Scale);
             if (townScale <= 0f) townScale = angle / 65f;
-            float workerScale = Mathf.Max(townScale * 1.55f, angle * 9.5f / Mathf.Max(1f, nav.PixelsPerTile));
-            float cartScale = Mathf.Max(townScale * 1.25f, angle * 7.2f / Mathf.Max(1f, nav.PixelsPerTile));
+            // Strictly bound worker & cart world scale so zoomed-out road crews fit neatly inside the road
+            // and NEVER balloon 10-16x larger than surrounding village squares or houses!
+            float workerScale = Mathf.Clamp(angle * 9.5f / Mathf.Max(1f, nav.PixelsPerTile), townScale * 1.35f, townScale * 2.10f);
+            float cartScale = Mathf.Clamp(angle * 7.2f / Mathf.Max(1f, nav.PixelsPerTile), townScale * 1.10f, townScale * 1.95f);
+            if (visible)
+                MaxActiveRoadCrewScaleRatio = Mathf.Max(MaxActiveRoadCrewScaleRatio, Mathf.Max(workerScale, cartScale) / Mathf.Max(1e-7f, townScale));
+
+            double roadLen = Math.Max(1e-6, link.Road.TotalLength);
+            float cartBack = Mathf.Min(head, (float)(3.4 * cartScale / roadLen));
+            var behind = link.Road.At(Mathf.Clamp01(head - cartBack));
+
+            // Dress road crew in contemporary workwear when either connected settlement is already a Modern Metropolis!
+            bool modernCrew = StageOf(link.A) >= TownModernStage.Metropolis || StageOf(link.B) >= TownModernStage.Metropolis;
 
             // Place 3 articulated 3D workers around the advancing roadhead actively hammering/paving!
             for (int i = 0; i < link.Workers.Length; i++)
@@ -363,8 +501,9 @@ namespace Orbis.Flat
                 var w = link.Workers[i];
                 if (!w) continue;
                 if (!visible) { if (w.gameObject.activeSelf) w.gameObject.SetActive(false); continue; }
-                float lat = (i - 1) * 1.15f;
-                float along = i == 1 ? 0.009f : -0.006f;
+                if (modernCrew) w.SetModernOutfit(2);
+                float lat = (i - 1) * 0.78f;
+                float along = (float)((i == 1 ? 1.45 : -0.75) * workerScale / roadLen);
                 var wLoc = link.Road.At(Mathf.Clamp01(head + along));
                 if (!TownDemoView.Place(w.transform, nav, wLoc, workerScale)) continue;
                 var right = w.transform.right;
@@ -386,7 +525,8 @@ namespace Orbis.Flat
             if (visible && labels && link.Workers.Length > 1 && link.Workers[1] && link.Workers[1].gameObject.activeInHierarchy)
             {
                 var pt = camera.WorldToScreenPoint(link.Workers[1].transform.position);
-                if (pt.z > 0f) hud.Pin(false, proj.WorkerCaption(), pt, 20f);
+                if (pt.z > 0f && Vector2.Distance(Input.mousePosition, pt) <= 8f)
+                    hud.Pin(false, CrewCaption(link), pt, 20f);
             }
         }
 
@@ -398,7 +538,7 @@ namespace Orbis.Flat
             for (int li = 0; li < links.Count; li++)
             {
                 var link = links[li];
-                if (link.Construction != null && !link.Construction.Completed && link.Workers != null && link.Workers.Length > 1 &&
+                if (link.Building && link.Workers != null && link.Workers.Length > 1 &&
                     link.Workers[1] && link.Workers[1].gameObject.activeInHierarchy)
                 {
                     Vector3 scr = camera.WorldToScreenPoint(link.Workers[1].transform.position);
@@ -409,7 +549,7 @@ namespace Orbis.Flat
                         {
                             best = d;
                             var p = link.Construction;
-                            summary = $"筑路工队（{p.WorkerCount}人）正于 {p.FromName}→{p.ToName} 施工：{p.CurrentTerrainWork}，进度 {Mathf.RoundToInt(p.Progress * 100f)}%"
+                            summary = p == null ? CrewCaption(link) : $"筑路工队（{p.WorkerCount}人）正于 {p.FromName}→{p.ToName} 施工：{p.CurrentTerrainWork}，进度 {Mathf.RoundToInt(p.Progress * 100f)}%"
                                 + (p.UsesMountainPass ? "（地形受限，经山口开凿）" : "（沿平缓地形绕避山地）");
                         }
                     }
@@ -433,7 +573,7 @@ namespace Orbis.Flat
             return summary != null;
         }
 
-        public void Reconcile(Dictionary<int, TownSite> current)
+        public void Reconcile(IReadOnlyDictionary<int, TownSite> current)
         {
             schoolMonth = -1;
             for (int i = links.Count - 1; i >= 0; i--)
@@ -441,23 +581,61 @@ namespace Orbis.Flat
                 var link = links[i];
                 if (current.TryGetValue(link.A.Key, out var a) && current.TryGetValue(link.B.Key, out var b)
                     && TownDemoView.SameGround(a, link.A) && TownDemoView.SameGround(b, link.B)
-                    && a.Realm == link.A.Realm && b.Realm == link.B.Realm) continue;
-                Remove(link); links.RemoveAt(i);
+                    && a.Realm == link.A.Realm && b.Realm == link.B.Realm && a.City == link.A.City && b.City == link.B.City)
+                {
+                    link.A = a; link.B = b;
+                    continue;
+                }
+                ForgetLink(i);
             }
             tried.Clear();
+            if (mapRenderer) mapRenderer.FlushRoadSymbols();
         }
 
-        public void Hide() { if (root.gameObject.activeSelf) root.gameObject.SetActive(false); }
-        static void Remove(Link link)
+        public void Hide()
+        {
+            if (!root.gameObject.activeSelf) return;
+            HidePioneers();
+            foreach (var link in links) link.Road.Refresh(null);
+            root.gameObject.SetActive(false);
+            if (mapRenderer) mapRenderer.FlushRoadSymbols();
+        }
+        void ForgetLink(int index)
+        {
+            var link = links[index];
+            ownershipChanged = true;
+            tried.Remove(link.A.Key);
+            tried.Remove(link.B.Key);
+            RemoveModern(link);
+            Remove(link);
+            links.RemoveAt(index);
+        }
+
+        void Remove(Link link)
         {
             link.Road.Dispose();
             ReleaseRoadWorkers(link);
-            foreach (var tr in link.DispatchActors.Values) if (tr) UnityEngine.Object.Destroy(tr.gameObject);
+            foreach (var tr in link.DispatchActors.Values)
+                if (tr) { tr.gameObject.SetActive(false); UnityEngine.Object.Destroy(tr.gameObject); }
             link.DispatchActors.Clear();
+            link.DispatchModern.Clear();
+            // Changing terrain, camera focus or a slot discards geometry only. Cargo
+            // remains in transit at its saved progress and can attach to the new strip.
+            foreach (var dispatch in link.Dispatches) if (!dispatch.IsFinished) awaitingRoad.Add(dispatch);
             link.Dispatches.Clear();
         }
 
-        public void Clear() { ClearScholars(); foreach (var link in links) Remove(link); links.Clear(); tried.Clear(); }
-        public void Dispose() { Clear(); if (root) UnityEngine.Object.Destroy(root.gameObject); }
+        public void Clear()
+        {
+            HidePioneers(); ClearScholars(); ClearModern();
+            foreach (var link in links) Remove(link);
+            links.Clear(); tried.Clear();
+            if (mapRenderer) mapRenderer.FlushRoadSymbols();
+        }
+        public void Dispose()
+        {
+            Clear(); awaitingRoad.Clear();
+            if (root) { root.gameObject.SetActive(false); UnityEngine.Object.Destroy(root.gameObject); }
+        }
     }
 }

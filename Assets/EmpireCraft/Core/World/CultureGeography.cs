@@ -197,7 +197,11 @@ namespace EmpireCraft.Core
             {
                 if (realm.HasCulture() || realm.Capital == null) continue;
                 var seat = realm.Capital.Culture;
-                if (seat != null && seat.Alive && seat.Family != null) Apply(w, realm, seat.Family);
+                string family = seat?.Alive == true ? seat.Family : null;
+                // A settlement can split into its own tribe before its founder or seat receives a
+                // native culture. The ported founding rules already recorded the new realm's family.
+                if (!CultureService.IsValidCulture(family)) family = realm.GetOrCreate(true)?.realm_culture;
+                if (CultureService.IsValidCulture(family)) Apply(w, realm, family);
             }
             foreach (var city in w.Cities) if (city.Alive && !city.HasCulture() && city.Realm != null && city.Realm.HasCulture()) city.SetCulture(city.Realm.Culture);
             foreach (var person in w.Living) if (!person.HasCulture() && person.City != null && person.City.HasCulture()) person.SetCulture(person.City.Culture);

@@ -87,8 +87,11 @@ namespace Orbis.Editor
     Check(report,Math.Abs(Mean(sample())-ridge)<.001,"landform shading remains continuous across wrapped longitude");
     material.SetVector("_ProbeOrigin",new Vector4(7.49f,3.49f,0,0));
     var slopeShades=new List<double>();
-    foreach(float slope in new[]{100f,-100f})
+    // This synthetic world has only 16 equatorial cells. Specify the grade in
+    // metres per kilometre so a change of fixture resolution preserves the face.
+    foreach(float grade in new[]{14f,-14f})
     {
+     float slope=grade*40030.2f/field.width;
      for(int y=0;y<8;y++)for(int x=0;x<16;x++)
       pixels[y*16+x]=new Color(1800+(x-7)*slope,-3,0,0);
      field.SetPixels(pixels);field.Apply();slopeShades.Add(Mean(sample()));
@@ -283,8 +286,9 @@ namespace Orbis.Editor
    double FaceDifference(Vector4 sun,Vector4 moon)
    {
     material.SetVector("_ProbeSun",sun);material.SetVector("_ProbeMoon",moon);
-    Plane(120);double risingEast=Mean(sample());
-    Plane(-120);return Mean(sample())-risingEast;
+    float risePerCell=14*40030.2f/field.width;
+    Plane(risePerCell);double risingEast=Mean(sample());
+    Plane(-risePerCell);return Mean(sample())-risingEast;
    }
    double eastSun=FaceDifference(east,Vector4.zero),westSun=FaceDifference(west,Vector4.zero);
    Check(report,eastSun>.15&&westSun<-.15,"opposite slopes exchange sunlight as solar bearing reverses; "+eastSun+", "+westSun);

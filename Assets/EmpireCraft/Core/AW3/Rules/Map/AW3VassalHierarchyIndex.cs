@@ -227,7 +227,14 @@ namespace EmpireCraft.Core
         public static Dictionary<long, long> BuildSuzerainMap(EmpireWorld w)
         {
             var map = new Dictionary<long, long>();
-            if (w == null) return map;
+            ReadSuzerains(w, map);
+            return map;
+        }
+
+        internal static void ReadSuzerains(EmpireWorld w, Dictionary<long, long> map)
+        {
+            map.Clear();
+            if (w == null) return;
             for (int i = 0; i < w.LiveRealms.Count; i++)
             {
                 var r = w.LiveRealms[i];
@@ -254,7 +261,14 @@ namespace EmpireCraft.Core
                 }
             }
 
-            return map;
+            // Direct fealty may cross imperial borders or have several generations.
+            // Read the existing record without creating one merely by opening the map.
+            foreach (var realm in w.LiveRealms)
+            {
+                if (realm == null || !realm.Alive) continue;
+                long lord = ExtensionManager<Realm, KingdomExtension.KingdomExtraData>.GetOrCreate(realm, true)?.feudal_overlord_kingdom_id ?? -1L;
+                if (lord != realm.Key && map.ContainsKey(lord)) map[realm.Key] = lord;
+            }
         }
 
         public static AW3VassalHierarchyIndex BuildHierarchy(EmpireWorld w, long focusRealmId = -1L) =>

@@ -53,6 +53,7 @@ namespace Orbis.Flat
             try
             {
                 using var nav = new TownAstarNavigation(root.transform);
+                CheckPioneerConstruction(nav);
                 CheckFieldHandoff(nav);
                 var near = new TownSettlement("观察", Vector2.zero, false);
                 var far = new TownSettlement("未查看", Vector2.zero, false);
@@ -122,6 +123,138 @@ namespace Orbis.Flat
             finally { UnityEngine.Object.DestroyImmediate(root); }
             Debug.Log("Town development PASS | workers arrived before lot and wall progress, nighttime halt, offscreen development, bounded A*, legacy crew and cargo");
             Debug.Log("Town field harvest PASS | unvisited harvest 24, active carrier 7 plus offscreen 17, save restored once, drought and rural livelihoods, 12000-day stagger");
+        }
+
+        internal static void CheckPioneerConstruction(TownAstarNavigation nav)
+        {
+            var map = FieldFixture().WorkWorld;
+            var world = new EmpireWorld(map, 731);
+            var clan = WorldOps.NewClan(world, "陆");
+            var chief = WorldOps.Birth(world, "宁", Sex.Female, clan, null, ageYears: 29);
+            var realm = WorldOps.FoundRealmAt(world, "母国", 0xff774422, map.Index(16, 16), "母城", chief);
+            int tile = map.Index(32, 16);
+            var city = WorldOps.FoundCity(world, tile, realm, "拓荒地", 90);
+            city.PioneerMotherRealmId = realm.Id;
+            Check(SettlementGround.TryFooting(map, tile, false, out var ground), "No footing for pioneer cottage");
+            var site = new TownSite(city.Id, tile, city.Name, realm.Name, false, 1, ground, city);
+            TownSettlement NewOutpost()
+            {
+                var town = new TownSettlement(site.Name, Vector2.zero, true, false, site.Key, pioneerFounded: true);
+                town.BindWorksite(map, site, realm.Id, city.Id);
+                return town;
+            }
+            var founders = NewOutpost();
+            world.Month = 36;
+            founders.SeedUrbanHistory();
+            Check(founders.Completed == 0 && founders.Current.Kind == TownBuildingKind.Cottage &&
+                !founders.FortificationsStarted && !founders.HasCompletedTownHall && founders.People.Length == 0,
+                "Pioneers arrived on land with a completed civic building or prebuilt walls");
+            Check((founders.Depot(0) - TownSettlement.Door(founders.Current, 0)).sqrMagnitude > 4f,
+                "The builder could pick up and deliver timber without leaving the first house site");
+            // A version-13 city predates transported kits and must pay for its first house locally.
+            FlatHarvestResources.StoreCargo(map, realm.Id, city.Id, new TownCargo { Wood = PioneerSettlementSystem.FoundingTimber });
+            nav.BindTown(founders);
+            try
+            {
+                var parcel = founders.Current.Position;
+                var footprint = TownAstarNavigation.Footprint(founders.Current);
+                nav.BeginResidentFrame(4);
+                Check(nav.CanWorkAt(founders, parcel, parcel) && nav.TryFindLocal(founders, founders.Depot(0), parcel, out _),
+                    "Empty pioneer land is blocked by a future cottage");
+                var crossing = founders.People[4];
+                var inside = founders.People[5];
+                crossing.Task = inside.Task = TownSettlement.Activity.Rest;
+                crossing.Remaining = inside.Remaining = 180f;
+                crossing.Route = new[] { parcel };
+                crossing.HasGoal = true;
+                inside.Position = parcel;
+                nav.BeginResidentFrame(0);
+                for (int frame = 0; frame < 25; frame++) founders.Tick(.05f, 0, 1);
+                Check(founders.Current.Done == 0, "The first cottage grew with no builder at its door");
+                for (int frame = 0; frame < 3600 && founders.Current.Done == 0; frame++)
+                {
+                    bool atDoor = founders.BuildersAtSite > 0;
+                    nav.BeginResidentFrame(4);
+                    founders.Tick(.05f, .5, 1);
+                    if (founders.Current.Done > 0) Check(atDoor, "The first cottage grew before a builder finished delivery");
+                }
+                Check(founders.Completed == 0 && founders.Current.Done > 0 && FlatHarvestResources.Of(map).CityStock(city.Id).Wood == 0,
+                    "A real builder did not spend the local kit and start the first legacy pioneer cottage");
+                Check(!nav.CanWorkAt(founders, parcel, parcel) && !footprint.Contains(inside.Position) && crossing.Route == null &&
+                    nav.CanWorkAt(founders, inside.Position, inside.Position),
+                    "A new scaffold left a walker inside its footprint or let a cached route cross the construction site");
+                float dayWork = founders.Current.Done;
+                for (int frame = 0; frame < 60; frame++) { nav.BeginResidentFrame(2); founders.Tick(.05f, 1, -1); }
+                Check(founders.Current.Done == dayWork, "The cottage grew at night");
+            }
+            finally { nav.UnbindTown(founders); }
+            var saved = founders.CaptureWork();
+            var resumed = NewOutpost();
+            resumed.RestoreWork(saved);
+            Check(resumed.People.Length == 0 && resumed.CaptureWork().SequenceEqual(saved), "Part-built cottage lost its delivery or labor on reload");
+            resumed.AdvanceDevelopment(1200, 90);
+            Check(resumed.Completed == 1 && resumed.Current.Done == 0 && !resumed.HasCompletedTownHall &&
+                resumed.MaterializedLotCount == 1, "A later building appeared before local logs were supplied");
+            var stores = FlatHarvestResources.Of(map);
+            int bill = resumed.CurrentTimberCost;
+            FlatHarvestResources.StoreCargo(map, realm.Id, city.Id, new TownCargo { Wood = bill });
+            Check(!EeCityWorks.TrySpend(city, 1, 0, 0, 0), "Military spending consumed the wood set aside for the next civilian building");
+            resumed.AdvanceDevelopment(.5, 90);
+            Check(resumed.Current.Done > 0 && stores.CityStock(city.Id).Wood == 0 && stores.RealmStock(realm.Id).Wood == 0 &&
+                stores.Camp.Wood == 0 && resumed.MaterializedLotCount == 2,
+                "The next local delivery did not fund exactly one construction site");
+            Vector2 storeRack = resumed.GranaryRack;
+            nav.BindTown(resumed);
+            try { Check(nav.CanWorkAt(resumed, storeRack, storeRack), "The unbuilt granary's rack already blocks the lane"); }
+            finally { nav.UnbindTown(resumed); }
+            saved = resumed.CaptureWork();
+            var reopened = NewOutpost();
+            reopened.RestoreWork(saved);
+            reopened.AdvanceDevelopment(1200, 90);
+            Check(reopened.Completed == 2 && !reopened.FortificationsStarted && reopened.People.Length == 0,
+                "Offscreen paid work was billed twice or furnished an entire city");
+            nav.BindTown(reopened);
+            try { Check(!nav.CanWorkAt(reopened, storeRack, storeRack), "The completed granary's rack left its lane passable"); }
+            finally { nav.UnbindTown(reopened); }
+            while (reopened.Current != null)
+            {
+                var lot = reopened.Current;
+                FlatHarvestResources.StoreCargo(map, realm.Id, city.Id, new TownCargo { Wood = reopened.CurrentTimberCost });
+                reopened.AdvanceDevelopment(Math.Ceiling(lot.Work / .625 * 4) / 4, 90);
+                Check(reopened.Current != lot, "A supplied town parcel never finished its daylight work");
+            }
+            Check(reopened.HasCompletedTownHall && city.PioneerTimberReserve == 0, "Completed core kept reserving another civic bill");
+            reopened.ModernStageOverride = (int)TownModernStage.Metropolis;
+            reopened.RegisterModernMasterplan(new[] { new Vector2(20, 20), new Vector2(-24, 20) }, new[] { 47f, 51f });
+            Check(reopened.ModernCompletedBlocks == 0 && reopened.ActiveModernSites.Count == 0,
+                "Surveying a pioneer metropolis created modern buildings without timber or labor");
+            FlatHarvestResources.StoreCargo(map, realm.Id, city.Id, new TownCargo { Wood = 10 });
+            reopened.AdvanceModernConstruction(2, 90, false);
+            Check(reopened.ActiveModernSites.Count == 1 && stores.CityStock(city.Id).Wood == 0,
+                "One paid modern building started twice");
+            saved = reopened.CaptureWork();
+            var mature = NewOutpost();
+            mature.RestoreWork(saved);
+            Check(mature.CaptureWork().SequenceEqual(saved) && mature.ActiveModernSites.Count == 1 &&
+                mature.ModernPlanPositions[0] == new Vector2(20, 20), "Reload discarded a paid modern plot or changed its position");
+            mature.RestartFromHall();
+            FlatHarvestResources.StoreCargo(map, realm.Id, city.Id, new TownCargo { Wood = PioneerSettlementSystem.FoundingTimber - 1 });
+            mature.AdvanceDevelopment(1200, 90);
+            Check(mature.MaterializedLotCount == 0 && mature.Current.Done == 0 &&
+                stores.CityStock(city.Id).Wood == PioneerSettlementSystem.FoundingTimber - 1,
+                "Manually rebuilding a pioneer town reused the demolished cottage's paid receipt");
+            FlatHarvestResources.StoreCargo(map, realm.Id, city.Id, new TownCargo { Wood = 1 });
+            mature.AdvanceDevelopment(.5, 90);
+            Check(mature.PioneerLotFunded && mature.Current.Done > 0 && stores.CityStock(city.Id).Wood == 0 &&
+                stores.RealmStock(realm.Id).Wood == 0 && stores.Camp.Wood == 0,
+                "Rebuilding the cottage did not debit exactly one new set of six local logs");
+            var legacy = NewOutpost();
+            legacy.RestoreWork(LegacySix());
+            Check(legacy.PioneerFounded && legacy.Completed == 1 && legacy.Lots[0].Kind == TownBuildingKind.Hall,
+                "Loading an older hall-first city erased its established buildings");
+            legacy.RestartFromHall();
+            Check(legacy.Completed == 1 && legacy.HasCompletedTownHall && PioneerSettlementSystem.TryIssueFoundingTimber(city),
+                "Restarting a legacy hall-first layout reset the founding receipt or removed its hall");
         }
 
         static void CheckWallLabor(TownAstarNavigation nav)

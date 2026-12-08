@@ -11,6 +11,7 @@ namespace Orbis.Flat
     {
         readonly TownSettlement town;
         readonly Transform root, rack;
+        Transform foundingLogs;
         readonly Transform[] beds, stems, ears;
         readonly GameObject[] stock = new GameObject[5];
         readonly Transform[] carriers;
@@ -41,8 +42,18 @@ namespace Orbis.Flat
             if (!root || town.Site == null || town.WorkWorld == null) return;
             SetVisible(true);
             var site = town.Site;
+            bool farmAndStore = town.ShowsPioneerFarmAndStore;
+            bool hasFoundingLogs = town.PioneerFounded && town.Completed == 0 &&
+                (site.City.PioneerSiteTimber > 0 || town.PioneerLotFunded);
+            if (hasFoundingLogs)
+            {
+                if (!foundingLogs) foundingLogs = TownArchitecture.WorkArt(root, TownWorkArt.Logs).transform;
+                TownDemoView.Place(foundingLogs, nav, site.Offset(town.Depot(0) + Vector2.right), site.Scale);
+            }
+            else if (foundingLogs) Show(foundingLogs.gameObject, false);
             for (int i = 0; i < beds.Length; i++)
             {
+                if (!farmAndStore) { Show(beds[i].gameObject, false); continue; }
                 var bed = town.Beds[i];
                 if (!TownDemoView.Place(beds[i], nav, site.Offset(bed.Position), site.Scale)) continue;
                 float growth = bed.Growth(town.GameDay);
@@ -56,7 +67,8 @@ namespace Orbis.Flat
                 }
                 if (growth > .65f) ears[i].localScale = new Vector3(1, .66f + .34f * growth, 1);
             }
-            if (TownDemoView.Place(rack, nav, site.Offset(town.WarehouseRack), site.Scale))
+            if (!farmAndStore) Show(rack.gameObject, false);
+            else if (TownDemoView.Place(rack, nav, site.Offset(town.WarehouseRack), site.Scale))
             {
                 FlatHarvestResources.TryGetExisting(town.WorkWorld, out var state);
                 var store = state == null ? null : town.CityId < 0 ? state.Camp : state.Cities.TryGetValue(town.CityId, out var recorded) ? recorded : null;

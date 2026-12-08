@@ -10,6 +10,9 @@ public static class Program {
     case "--climate-regions": RegionalStatisticsRegression.Run(); break;
     case "--climate-saves": RegionalStatisticsRegression.CheckSaves(args); break;
     case "--tectonics": TectonicsRegression.Run(); break;
+    case "--natural-provinces": NaturalProvinceRegression.Run(); NaturalProvinceSaveRegression.Run(); NaturalProvinceExpansionRegression.Run(); break;
+    case "--natural-province-scale": NaturalProvinceRegression.MeasureEarth(int.Parse(args[1]), args.Length > 2 && args[2] == "surface-only"); break;
+    case "--natural-geography": EarthNaturalGeographyRegression.Run(); ProceduralNaturalGeographyRegression.Run(); break;
     case "--earth": EarthPresetRegression(); break;
     case "--world-sizes": WorldSizeRegression(); break;
     case "--rebuild-snapshot": RebuildSnapshotRegression(); break;

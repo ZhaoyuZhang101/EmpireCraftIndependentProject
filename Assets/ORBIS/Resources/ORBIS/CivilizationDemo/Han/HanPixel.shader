@@ -56,6 +56,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
                 SHADOW_COORDS(8)
                 float3 worldPosition : TEXCOORD9;
             #endif
+            float bindHeight : TEXCOORD10;
         };
 
         float screenPixelsPerMetre(float eyeDepth)
@@ -78,6 +79,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             HanVaryings o;
             o.look = UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanLook);
             applyPose(v, currentPose());
+            o.bindHeight = gHanBindHeight;
             o.part = v.part;
             o.fabric = v.fabric;
             float3 worldKey, worldUp;
@@ -169,6 +171,29 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             light.warmth = i.localKeyAndWarmth.w;
             return light;
         }
+        // Contemporary wardrobe (outfit encoded in the tens of _HanLook.y): authored sRGB tops / trousers / shoes,
+        // split along the bind-pose body height (soles 0, hips ~.93 m, neck 1.42 m).
+        half3 modernGarment(float outfit, float height, float2 weave)
+        {
+            half3 top, bottom, shoes;
+            if (outfit < 1.5)      { top = half3(.93,.93,.90); bottom = half3(.17,.21,.34); shoes = half3(.10,.09,.09); } // white shirt + navy slacks
+            else if (outfit < 2.5) { top = half3(.80,.21,.19); bottom = half3(.27,.40,.60); shoes = half3(.92,.92,.90); } // red hoodie + jeans
+            else if (outfit < 3.5) { top = half3(.15,.15,.17); bottom = half3(.46,.47,.49); shoes = half3(.30,.20,.13); } // black jacket + grey chinos
+            else if (outfit < 4.5) { top = half3(.92,.74,.26); bottom = half3(.68,.60,.44); shoes = half3(.93,.93,.92); } // mustard tee + khaki
+            else if (outfit < 5.5) { top = half3(.58,.75,.90); bottom = half3(.22,.22,.25); shoes = half3(.10,.09,.09); } // sky-blue shirt + charcoal
+            else if (outfit < 6.5) { top = half3(.29,.48,.33); bottom = half3(.19,.27,.43); shoes = half3(.55,.55,.56); } // green bomber + dark denim
+            else if (outfit < 7.5) { top = half3(.93,.63,.69); bottom = half3(.89,.85,.75); shoes = half3(.85,.80,.74); } // pink blouse + cream trousers
+            else                   { top = half3(.97,.55,.16); bottom = half3(.20,.24,.36); shoes = half3(.22,.18,.14); } // hi-vis workwear
+            half3 c = height < .11 ? shoes : height < .93 ? bottom : top;
+            // Subtle denim / cotton weave & a belt line at the waist
+            c *= .94 + .06 * frac(sin(dot(floor(weave * 40), float2(12.9898, 78.233))) * 43758.5453);
+            if (abs(height - .93) < .022) c = half3(.12,.10,.09);
+            return c;
+        }
+        bool modernCloth(HanVaryings i, float sourceRow, float pigmentAlpha)
+        {
+            return i.look.y >= 10 && i.part.w != 3 && sourceRow != 2 && sourceRow != 5 && pigmentAlpha <= .5;
+        }
         #ifdef UNITY_PASS_FORWARDBASE
         float4 fragBody(HanVaryings i, bool front : SV_IsFrontFace) : SV_Target
         {
@@ -179,10 +204,11 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             float4 n = i.worldNormalAndUp + ddx(i.worldNormalAndUp) * delta.x + ddy(i.worldNormalAndUp) * delta.y;
             n *= (front ? 1 : -1) * rsqrt(max(dot(n.xyz, n.xyz), 1e-8));
             float3 p = i.fabric.xyz + ddx(i.fabric.xyz) * delta.x + ddy(i.fabric.xyz) * delta.y;
-            float row = remapPigment(front ? i.part.y : i.part.z, i.look);
+            float sourceRow = front ? i.part.y : i.part.z;
+            float row = remapPigment(sourceRow, i.look);
             if (i.part.w == 1 && frac(p.z / .05 + atan2(p.x, p.y) * (.9 / 6.2831853)) < .3) row = 9;
             if (i.part.w == 2 && p.z > i.fabric.w) row = 7;
-            if (i.part.w == 3) row = facePigment(p, i.look.x, i.look.y);
+            if (i.part.w == 3) row = facePigment(p, i.look.x, fmod(i.look.y, 10));
             FlatModelLight light = pixelLight(i);
             half lightCosine = dot(n.xyz, i.worldKey);
             half shadow = SHADOW_ATTENUATION(i);
@@ -191,7 +217,10 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             // Column 2 is the authored base pigment. The other columns already
             // contain painted lighting and would count the sun and shadows twice.
             float4 pigment = palette(row, 2);
-            half3 albedo = GammaToLinearSpace(GongbiPigment(pigment.rgb));
+            half3 rawRgb = modernCloth(i, sourceRow, pigment.a)
+                ? modernGarment(floor(i.look.y / 10), i.bindHeight, p.xy)
+                : pigment.rgb;
+            half3 albedo = GammaToLinearSpace(GongbiPigment(rawRgb));
             half3 colour = albedo * (indirect + direct * shadow + TownWatchDiffuse(i.worldPosition, n.xyz));
             if (pigment.a > .5 && lightCosine > 0)
             {
@@ -205,7 +234,11 @@ Shader "ORBIS/Civilization/Han RT Pixel"
         float4 fragInk(HanVaryings i) : SV_Target
         {
             clip(visiblePart(i.part.w, i.look.w));
-            float3 rgb = palette(remapPigment(i.part.y, i.look), 1).rgb * .81;
+            float inkSource = i.part.y;
+            float4 inkPigment = palette(remapPigment(inkSource, i.look), 1);
+            float3 rgb = inkPigment.rgb * .81;
+            if (modernCloth(i, inkSource, inkPigment.a))
+                rgb = modernGarment(floor(i.look.y / 10), i.bindHeight, i.fabric.xy) * .42;
             rgb = lerp(rgb, GongbiInkColour, .85 * _GongbiInkLine);
             half3 indirect, direct;
             FlatModelDiffuseParts(pixelLight(i), 0, 0, indirect, direct);

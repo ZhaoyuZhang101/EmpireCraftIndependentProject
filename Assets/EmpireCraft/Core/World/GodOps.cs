@@ -35,7 +35,7 @@ namespace EmpireCraft.Core
             if (w.TileCity[tile] >= 0) return "god_fail_owned";
             if (EmpireBootstrap.SiteScore(w, tile) < 0) return "god_fail_barren";
             if (Ported(w) && WildernessPlotSystem.Taken(w.CellAt(tile))) return "god_fail_plot";
-            return null;
+            return WorldOps.ProvinceObstacle(w, tile, null);
         }
 
         // Founds a realm at a free tile as the opening founds one: a ruling family (ruler, wife, children), its capital with
@@ -57,7 +57,7 @@ namespace EmpireCraft.Core
                 WildernessPlotSystem.OnCityBuilt(city);
             }
             // Two rings of hinterland, as at the opening, by the rules a city grows by.
-            for (int ring = 0; ring < 2; ring++)
+            for (int ring = 0; w.Map.NaturalProvinces == null && ring < 2; ring++)
             {
                 var claims = new List<int>();
                 foreach (int t in city.Tiles.ToArray())
@@ -71,6 +71,7 @@ namespace EmpireCraft.Core
             if (people != null) CultureGeography.Apply(w, realm, people);
             if (ported) WildernessPlotSystem.OnFounded(city);
             double fertility = 0; foreach (int t in city.Tiles) fertility += w.Map.Fertility[t];
+            if (w.Map.NaturalProvinces != null) fertility *= Math.Min(13, city.Tiles.Count) / (double)city.Tiles.Count;
             city.Population = Math.Round(600 + fertility * 900 * (.7 + .6 * w.Chance(Stream, city.Id, 7)));
             return realm;
         }
@@ -82,11 +83,14 @@ namespace EmpireCraft.Core
             if (tile < 0 || tile >= w.TileCity.Length) return "god_fail_tile";
             if (!w.Claimable(tile)) return "god_fail_water";
             if (w.TileCity[tile] >= 0) return "god_fail_owned";
-            bool adjacent = false;
-            for (int d = 0; d < 4 && !adjacent; d++) { int n = w.Map.Neighbor(tile, d); adjacent = n >= 0 && w.TileCity[n] == city.Id; }
-            if (!adjacent) return "god_fail_not_adjacent";
-            if (!Ported(w)) return null;
-            Cell zone = w.CellAt(tile);
+            string entry = WorldOps.ClaimEntryObstacle(w, city, tile, Ported(w) ? CheckEntry : null);
+            return entry ?? WorldOps.ProvinceObstacle(w, tile, city);
+
+            string CheckEntry(int gate) => PortedClaimObstacle(city, w.CellAt(gate));
+        }
+
+        static string PortedClaimObstacle(City city, Cell zone)
+        {
             if (WildernessSystem.IsWild(zone) && !WildernessSystem.SettlesPlateau(city, zone)) return "god_fail_wild";
             if (PlateauSides.Differ(city, zone)) return "god_fail_plateau_edge";
             if (!WildernessPlotSystem.MayTake(city, zone)) return "god_fail_plot";
@@ -111,11 +115,16 @@ namespace EmpireCraft.Core
             var found = new List<int>();
             if (CanClaimTile(w, city, city?.Tile ?? -1) == "god_fail_no_city") return found;
             var seen = new HashSet<int>();
+            var provinces = w.Map.NaturalProvinces;
             foreach (int t in city.Tiles)
                 for (int d = 0; d < 4; d++)
                 {
                     int n = w.Map.Neighbor(t, d);
-                    if (n >= 0 && seen.Add(n) && CanClaimTile(w, city, n) == null) found.Add(n);
+                    if (n < 0 || w.TileCity[n] >= 0 || !seen.Add(provinces?.ProvinceAt(n) ?? n) ||
+                        CanClaimTile(w, city, n) != null) continue;
+                    if (provinces == null) found.Add(n);
+                    else foreach (int member in provinces.TilesOf(provinces.ProvinceAt(n)))
+                        if (w.TileCity[member] < 0) found.Add(member);
                 }
             found.Sort();
             return found;

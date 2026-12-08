@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -27,6 +28,7 @@ namespace Orbis.Flat
         FlatWildlifePresenter wildlife;
         FlatTreePresenter trees;
         FlatWorldMinimap minimap;
+        FlatNaturalGeographyLabels naturalLabels;
         internal FlatClimateStatisticsPanel ClimateStatisticsPanel { get; private set; }
         VisualElement root,viewport,loadingCover,loadingProgressFill;Label info,stats,notice,nations,loadingTitle,loadingDetail,loadingProgressMeta;Button modeButton,pauseButton,speedButton,returnOriginalButton;
         sealed class StagedWorldInstall
@@ -42,6 +44,14 @@ namespace Orbis.Flat
             public int PreviousWidth,PreviousHeight;
         }
         StagedWorldInstall stagedInstall;
+        readonly ConditionalWeakTable<WorldData, WorldData> rebuildSources = new ConditionalWeakTable<WorldData, WorldData>();
+
+        WorldData CopyTerrainForRebuild()
+        {
+            var copy = World.CloneForTerrainRebuild();
+            rebuildSources.Add(copy, World);
+            return copy;
+        }
 #if UNITY_EDITOR
         Material surfaceProbe;
         int surfacePass,depthPass;
@@ -142,17 +152,22 @@ namespace Orbis.Flat
             sizeField.choices=new List<string>(Array.ConvertAll(playerWidths,width=>$"{width} × {width/2}"));
             sizeField.index=Math.Max(0,Array.FindLastIndex(playerWidths,width=>width<=initialWidth));
             presetField=root.Q<DropdownField>("preset");presetField.choices=new List<string>{"大陆与群山","群岛","超级大陆","内海世界","地球（真实地形）"};presetField.index=0;
-            layerField=root.Q<DropdownField>("layer");layerField.choices=new List<string>{"自然地表","文明版图","20 档高度","Köppen 柯本气候","本月温度","本月降水","海水与淡水","土地肥力","地貌 / 丘陵高原","地表材料 / 沙泥砾岩","土壤桶湿度","河流 / 河口悬沙","生态植被 / 14 类","河网","风带与气压","洋流与海温","高空急流与罗斯贝波","地形雨影与大陆度","月均相对湿度","生态群系","乔灌草植被结构 RGB","土壤质地砂粉黏 RGB","土壤厚度与矿质养分","基岩岩性 37 类","板块边界、造山与火山","含水层、冰期峡湾与珊瑚礁","起源作物与承载力","对流雨与层状雨（ExoPlaSim）","辐射收支与 OLR（ExoPlaSim）","昼夜温差与感潜热（ExoPlaSim）","风暴潜势 MPI / CAPE（ExoPlaSim）","Pasta 生物气候 19 类（ExoPlaSim）"};layerField.index=0;
+            layerField=root.Q<DropdownField>("layer");layerField.choices=new List<string>{"自然地表","文明版图","20 档高度","Köppen 柯本气候","本月温度","本月降水","海水与淡水","土地肥力","地貌 / 丘陵高原","地表材料 / 沙泥砾岩","土壤桶湿度","河流 / 河口悬沙","生态植被 / 14 类","河网","风带与气压","洋流与海温","高空急流与罗斯贝波","地形雨影与大陆度","月均相对湿度","生态群系","乔灌草植被结构 RGB","土壤质地砂粉黏 RGB","土壤厚度与矿质养分","基岩岩性 37 类","板块边界、造山与火山","含水层、冰期峡湾与珊瑚礁","起源作物与承载力","对流雨与层状雨（ExoPlaSim）","辐射收支与 OLR（ExoPlaSim）","昼夜温差与感潜热（ExoPlaSim）","风暴潜势 MPI / CAPE（ExoPlaSim）","Pasta 生物气候 19 类（ExoPlaSim）","自然地理",ParchmentMapTitle};layerField.index=0;
             climateYearField=root.Q<DropdownField>("climateYear");climateYearField.choices=new List<string>{"今年","明年","后年"};climateYearField.index=0;
             climateYearField.RegisterValueChangedCallback(e=>{if(map){map.SetClimateYearOffset(climateYearField.index);UpdateHUD();}});
             layerField.RegisterValueChangedCallback(e=>{
                 var layer=(MapLayer)layerField.index;
+                if (layer != MapLayer.Ck3Atlas) layerBeforeParchment = layer;
+                RefreshHudToolStates();
                 climateYearField.EnableInClassList("is-hidden",layer!=MapLayer.Temperature&&layer!=MapLayer.Rain);
-                if(map){map.SetLayer(layer);UpdateHUD();}
+                if(map){map.SetLayer(layer);SyncMapGrade();UpdateNaturalGeographyLabels();UpdateHUD();}
             });
-            toolField=root.Q<DropdownField>("tool");toolField.choices=new List<string>{"选择 Tile / Zone","建立文明","相邻 Zone 扩张","预设高度笔刷","修建农田","修建道路","修建桥梁","路径查看（首都出发）",SeaRouteToolName,HuntToolName,LumberToolName};toolField.index=0;
+            toolField=root.Q<DropdownField>("tool");toolField.choices=new List<string>{"选择 Tile / Zone","建立文明","相邻自然省块扩张","预设高度笔刷","修建农田","修建道路","修建桥梁","路径查看（首都出发）",SeaRouteToolName,HuntToolName,LumberToolName};
+            if(CoreEnabled)toolField.choices.AddRange(new[]{RoadPaintName,RoadEraseName,RoadConnectName});
+            toolField.index=0;
             toolField.RegisterValueChangedCallback(e=>
             {
+                RoadToolChanged(e.previousValue);
                 if(e.previousValue==SeaRouteToolName||e.newValue==SeaRouteToolName)ResetSeaRoute();
                 if(e.newValue==SeaRouteToolName)SetStatus("点击出发海面，再点击目的海面查看航线。");
             });
@@ -162,17 +177,18 @@ namespace Orbis.Flat
             pathField=root.Q<TextField>("path");pathField.value=Path.Combine(Application.persistentDataPath,"orbis-height16.png");
             gridToggle=root.Q<Toggle>("grid");gridToggle.value=false;cloudToggle=root.Q<Toggle>("clouds");cloudToggle.value=true;
             modeButton=root.Q<Button>("mode");pauseButton=root.Q<Button>("pause");speedButton=root.Q<Button>("speed");
-            Bind("generate",Generate);Bind("seedCivs",()=>{if(Ready()){int n=Simulation.SeedNations(4);map.Flush();SetStatus("新增 "+n+" 个文明。领地按 4×4 Zone 扩展。 ");}});
+            Bind("generate",Generate);Bind("seedCivs",()=>{if(Ready()){int n=Simulation.SeedNations(4);map.Flush();SetStatus("新增 "+n+" 个文明。领地沿相邻自然省块扩展。");}});
             Bind("pause",()=>{paused=!paused;UpdateHUD();});Bind("speed",()=>{speed=speed==1?4:speed==4?12:speed==12?20:1;UpdateHUD();});
             Bind("townDemo",OpenTownDemo);
             Bind("climateStatistics",()=>ShowClimateStatistics());
             Bind("confluence",()=>FocusRiver(true));Bind("mouth",()=>FocusRiver(false));
             Bind("home",Home);Bind("focus",Focus);Bind("save",Save);Bind("load",Load);
             Bind("export",()=>{if(Ready()){FlatRasterIO.Export(World,HeightPath);SetStatus("已导出高度、水体预览和透明河网图："+Path.ChangeExtension(HeightPath,"rivers.png"));}});
-            Bind("import",Import);Bind("rebuild",()=>{if(Ready()){solarClock.Flush(simulationStep);townDemo?.CaptureWork();var copy=World.CloneForTerrainRebuild();Queue(c=>{FlatGenerator.Rebuild(copy,c);return copy;},"重新计算排水、月均气候与生物群系…");}});
+            Bind("import",Import);Bind("rebuild",()=>{if(Ready())RebuildFromHud();});
             Bind("shot",()=>{if(World!=null&&!Busy)StartCoroutine(Capture());});
             Bind("folder",()=>Application.OpenURL(new Uri(Application.persistentDataPath+Path.DirectorySeparatorChar).AbsoluteUri));
             BindGroupedUI();
+            naturalLabels=new FlatNaturalGeographyLabels(viewport);
             minimap=new FlatWorldMinimap(viewport,location=>{
                 if(navigation&&!Busy)navigation.Recenter(location,CalendarDay);
             });
@@ -182,16 +198,20 @@ namespace Orbis.Flat
             viewport.RegisterCallback<PointerOutEvent>(e=>{if(e.target==viewport)pointerOnTerrain=false;});
             viewport.RegisterCallback<PointerDownEvent>(e=>
             {
-                if(Busy)return;
+                if(Busy||dragging||EmpireRoadToolActive&&e.target!=viewport)return;
                 dragging=true;moved=false;pointer=e.pointerId;lastPointer=downPointer=e.position;
                 paintingTerrain=e.button==0&&(e.modifiers&EventModifiers.Alt)==0&&World!=null&&navigation&&navigation.IsFlat&&toolField!=null&&toolField.index==3;
+                paintingRoad=e.button==0&&(e.modifiers&EventModifiers.Alt)==0&&navigation&&EmpireRoadToolActive&&IsEmpireRoadBrush(toolField.index);
+                lastRoadTile=-1;roadCellsChanged=0;
                 lastBrushTile=-1;strokeEditedTiles=0;
                 viewport.CapturePointer(pointer);viewport.Focus();e.StopPropagation();
                 if(paintingTerrain)PaintAtScreen(e.position,true);
+                if(paintingRoad)SampleRoadStroke(e.position);
             });
             viewport.RegisterCallback<PointerMoveEvent>(e=>
             {
-                if(!dragging||Busy)return;Vector2 now=e.position;
+                if(!dragging||Busy||e.pointerId!=pointer)return;Vector2 now=e.position;
+                if(paintingRoad){SampleRoadStroke(now);lastPointer=now;return;}
                 if(paintingTerrain)
                 {
                     editPointer=now;pointerOnTerrain=true;
@@ -208,18 +228,21 @@ namespace Orbis.Flat
             {
                 if(!dragging||e.pointerId!=pointer)return;
                 bool wasPainting=paintingTerrain;
-                dragging=false;paintingTerrain=false;lastBrushTile=-1;
+                bool wasRoad=paintingRoad;
+                if(wasRoad&&!Busy)SampleRoadStroke(e.position);
+                dragging=false;paintingTerrain=false;paintingRoad=false;lastBrushTile=-1;lastRoadTile=-1;
                 if(navigation)navigation.IsPointerDragging=false;
                 viewport.ReleasePointer(pointer);pointer=-1;
                 if(Busy)return;
+                if(wasRoad){FinishRoadStroke();return;}
                 if(wasPainting){FinishTerrainStrokeStatus();return;}
-                if(!moved&&e.button==0)Pick(e.position);else if(!moved&&e.button==1)
+                if(!moved&&e.button==0&&(!EmpireRoadToolActive||(e.modifiers&EventModifiers.Alt)==0))Pick(e.position);else if(!moved&&e.button==1)
                 {
                     if(toolField.value==SeaRouteToolName){ResetSeaRoute();SetStatus("点击海面选择新的出发点。");}
                     else ShowRoute();
                 }
             });
-            viewport.RegisterCallback<PointerCaptureOutEvent>(e=>{dragging=false;paintingTerrain=false;lastBrushTile=-1;pendingDragDelta=Vector2.zero;if(navigation)navigation.IsPointerDragging=false;pointer=-1;});
+            viewport.RegisterCallback<PointerCaptureOutEvent>(e=>{if(e.target!=viewport||e.pointerId!=pointer)return;dragging=false;paintingTerrain=false;paintingRoad=false;lastBrushTile=lastRoadTile=-1;pendingDragDelta=Vector2.zero;if(navigation)navigation.IsPointerDragging=false;pointer=-1;});
             viewport.RegisterCallback<WheelEvent>(e=>{if(Busy)return;Zoom(e.delta.y,e.mousePosition);e.StopPropagation();});
             root.RegisterCallback<KeyDownEvent>(MapShortcut,TrickleDown.TrickleDown);
             viewport.RegisterCallback<KeyDownEvent>(e=>
@@ -250,7 +273,7 @@ namespace Orbis.Flat
             else if(e.keyCode==KeyCode.L){ToggleHudGlobeSpinLock();}
             e.StopPropagation();
         }
-        void OnApplicationFocus(bool focused) { }
+        void OnApplicationFocus(bool focused) { if (!focused) { pointerOnTerrain=false;if(EmpireRoadToolActive)ClearRoadGesture(); } }
         void BindGroupedUI()
         {
             legend=root.Q<Label>("legend");waterStatus=root.Q<Label>("waterStatus");skyStatus=root.Q<Label>("skyStatus");
@@ -524,15 +547,17 @@ namespace Orbis.Flat
             }
         }
         void ChooseLayer(MapLayer layer) { layerField.index=(int)layer; }
-        bool ShowWeatherClouds => cloudToggle.value && map.VisibleLayer != MapLayer.Nations;
+        static bool MapWeatherVisible(FlatMapRenderer surface) => surface.VisibleLayer != MapLayer.Nations && !surface.ShowsCk3Atlas;
+        bool ShowMapWeather => MapWeatherVisible(map);
+        bool WeatherCloudsVisible(FlatMapRenderer surface) => cloudToggle != null && cloudToggle.value && MapWeatherVisible(surface);
+        bool ShowWeatherClouds => WeatherCloudsVisible(map);
         void BindSky(Material target,Vector3 sun)
         {
             // At the local-map endpoint the HP radial cache represents overhead
             // clouds while the globe endpoint keeps the full 3D HP ray marcher.
             // The map is below the cloud shell: show its projected translucent
             // shadow, not a gray overhead cloud sprite pasted onto the ground.
-            bool showWeather = map.VisibleLayer != MapLayer.Nations;
-            map.Sky.Bind(target,sun,ShowWeatherClouds,ShowWeatherClouds,true,true,showWeather,showWeather,true,0);
+            map.Sky.Bind(target,sun,ShowWeatherClouds,ShowWeatherClouds,!map.ShowsCk3Atlas,true,ShowMapWeather,ShowMapWeather,true,0);
             if(globe&&globe.Snapshot!=null)OrbisNightLighting.Bind(target,globe.Snapshot.settings,sun,CalendarDay);
             target.SetFloat("_FlatNightAdaptation",navigation?Mathf.SmoothStep(0,1,navigation.Morph):1);
         }
@@ -641,12 +666,12 @@ namespace Orbis.Flat
             },token);
             SetStatus(text);
         }
-        void Generate()
+        void Generate() => GenerateWorld((TerrainPreset)presetField.index, null);
+        void GenerateWorld(TerrainPreset preset, EmpireCraft.Core.WorldMapEra roadScenario)
         {
             if(IsDemoWorldActive){SetStatus("演示模式已与原局隔离，请先点击「返回原局」再生成新世界。");return;}
             int width=playerWidths[sizeField.index];
             string seed=seedField.value.Trim();
-            var preset=(TerrainPreset)presetField.index;
             byte[] earthHeights=null, geographicWater=null, geographicRivers=null;
             string statusText="生成板块地形、火山、侵蚀河谷、湖泊、河网和气候…";
             if(preset==TerrainPreset.Earth)
@@ -662,7 +687,11 @@ namespace Orbis.Flat
                 statusText="载入地球陆地和海床高程，生成河湖、气候与初始文明…";
             }
             var climate=activePlanetConfig!=null&&!activePlanetConfig.IsStandardModernEarth?activePlanetConfig.Clone():null;
-            Queue(c=>FlatGenerator.Generate(width,width/2,seed,preset,c,earthHeights,geographicWater,geographicRivers,climate),statusText,true);
+            Queue(c=>{
+                var world=FlatGenerator.Generate(width,width/2,seed,preset,c,earthHeights,geographicWater,geographicRivers,climate);
+                if(roadScenario!=null)roadScenarios.Add(world,roadScenario);
+                return world;
+            },statusText,true);
 #if UNITY_EDITOR
             // On a cache miss let Unity compile the usual river variant alongside world generation.
             if(UnityEditor.EditorSettings.asyncShaderCompilation && layerField.index==(int)MapLayer.Natural)
@@ -693,7 +722,7 @@ namespace Orbis.Flat
             }
             if(PrepareGeographicSurface(world))return;
             DisposeStagedInstall();
-            MapLayer targetLayer=(MapLayer)Mathf.Clamp(layerField.index,0,(int)MapLayer.ExoPastaClimate);
+            MapLayer targetLayer=(MapLayer)Mathf.Clamp(layerField.index,0,layerField.choices.Count-1);
             if(pendingDemoWorld!=null&&ReferenceEquals(world,pendingDemoWorld))targetLayer=MapLayer.Natural;
             else if(savedSession!=null&&ReferenceEquals(world,savedSession.World))targetLayer=savedSession.Layer;
             var nextObject=new GameObject("Authoritative 2D map / render-data provider");nextObject.transform.SetParent(transform,false);
@@ -738,8 +767,8 @@ namespace Orbis.Flat
             staged.Map.CompleteLayerWarmup();
             staged.Map.Configure(gridToggle.value,16f,(float)circulationClock);
             staged.Map.SetVegetationDay(staged.World.Day);
-            bool natural=staged.TargetLayer==MapLayer.Natural||staged.TargetLayer==MapLayer.Nations;
-            bool skyNeeded=natural&&cloudToggle!=null&&cloudToggle.value;
+            bool natural=FlatPalette.UsesNaturalScenery(staged.TargetLayer);
+            bool skyNeeded=natural&&WeatherCloudsVisible(staged.Map);
             bool skyReady=!skyNeeded||staged.Map.Sky.Ready||staged.SkyWarmupTicks>=8;
             if(skyNeeded&&!staged.Map.Sky.Ready&&staged.SkyWarmupTicks<8)
             {
@@ -804,20 +833,46 @@ namespace Orbis.Flat
                 nextNav.Initialize(world,viewCamera,next);
                 nextGlobe.Initialize(world,viewCamera,next,true);nextGlobe.PrepareScroll();
                 nextWildlife.Initialize(world,nextNav,next,viewCamera);
-                var lens=viewCamera.GetComponent<OrbisCelestialLens>();if(!lens)lens=viewCamera.gameObject.AddComponent<OrbisCelestialLens>();lens.view=nextGlobe.View;lens.navigation=nextNav;
+                var lens=viewCamera.GetComponent<OrbisCelestialLens>();if(!lens)lens=viewCamera.gameObject.AddComponent<OrbisCelestialLens>();
+                if (rebuildSources.TryGetValue(world, out var source))
+                {
+                    var driver = EmpireCraft.Presentation.EmpireCoreDriver.Instance;
+                    bool accepted = ReferenceEquals(World, source);
+                    string reason = "重算期间地图已切换，已保留当前世界。";
+                    if (accepted && CoreEnabled && driver) accepted = driver.TryInstallRebuiltTerrain(source, world, out reason);
+                    rebuildSources.Remove(world);
+                    if (!accepted)
+                    {
+                        DiscardPreparedView();
+                        FlatGenerationProgress.End();
+                        SetStatus(reason);
+                        return;
+                    }
+                }
+                lens.view=nextGlobe.View;lens.navigation=nextNav;
             }
             catch
             {
-                foreach(var volume in viewCamera.GetComponents<OrbisAtmosphereRenderer>())if(volume.view==nextGlobe.View){volume.enabled=false;Destroy(volume);}
-                Destroy(nextObject);Destroy(navObject);Destroy(globeObject);
-                if(navigation)navigation.Tick(0,CalendarDay);
+                DiscardPreparedView();
                 throw;
+            }
+
+            void DiscardPreparedView()
+            {
+                foreach(var volume in viewCamera.GetComponents<OrbisAtmosphereRenderer>())
+                    if(volume.view==nextGlobe.View){volume.enabled=false;Destroy(volume);}
+                nextObject.SetActive(false);Destroy(nextObject);Destroy(navObject);Destroy(globeObject);
+                if(navigation)SyncInitialPresentation();
             }
             DisposeTownLayer();
             trees?.Dispose(); trees=null;
             DestroyGlobe();if(navigation){navigation.gameObject.SetActive(false);Destroy(navigation.gameObject);}
             if(map){if(map.LocalWater)map.LocalWater.ClearHazard();map.gameObject.SetActive(false);Destroy(map.gameObject);}route=new int[0];
             if(next.LocalWater&&hazardLiveWeatherToggle!=null)next.LocalWater.AutoWeatherEvents=hazardLiveWeatherToggle.value;
+            naturalLabels?.Reset();
+            ResetNaturalAtlas();
+            if (districtWorld != null && !ReferenceEquals(World, world)) ReleaseThemeSurface();
+            DeselectEmpireRoadTool();
             World=world;Simulation=simulation;simulationStep=simulation.Step;map=next;navigation=nextNav;globe=nextGlobe;wildlife=nextWildlife;solarClock.Reset();
             // Keep the provider active so Unity releases its native/GPU caches on destruction.
             // The shared lattice owns the visible terrain, and the provider's quad stays hidden.
@@ -850,8 +905,8 @@ namespace Orbis.Flat
             globeMode=!navigation.IsFlat;pixelsPerTile=navigation.PixelsPerTile;pan=navigation.CenterTile;
             map.Configure(gridToggle.value,pixelsPerTile,(float)circulationClock);
             map.SetVegetationDay(CalendarDay);
-            bool natural=map.VisibleLayer==MapLayer.Natural||map.VisibleLayer==MapLayer.Nations;
-            bool skyNeeded=natural&&cloudToggle!=null&&cloudToggle.value;
+            bool natural=FlatPalette.UsesNaturalScenery(map.VisibleLayer);
+            bool skyNeeded=natural&&ShowWeatherClouds;
             for(int s=0;s<5&&skyNeeded&&!map.Sky.Ready;s++)
                 map.Sky.Tick(0,true,false,false,cloudQuality.index==0?512:1024,CalendarDay,pan,navigation.Morph>.5f);
             Vector3 sun=map.Sky.Sun(180f,CalendarDay,true);
@@ -869,6 +924,7 @@ namespace Orbis.Flat
             }
             minimap.Bind(navigation,map);
             if(!screenshotMode)minimap.Tick(viewCamera);
+            UpdateNaturalGeographyLabels();
             UpdateLoadingCover();
             UpdateHUD();
         }
@@ -898,7 +954,7 @@ namespace Orbis.Flat
             }
             map.Flush();if(animate)visualClock+=dt;if(!Busy)circulationClock+=dt;
             UpdateViewportRect();
-            navigation.IsPointerDragging=dragging&&!paintingTerrain;
+            navigation.IsPointerDragging=dragging&&!paintingTerrain&&!paintingRoad;
             if(pendingDragDelta.sqrMagnitude>0f)
             {
                 navigation.Drag(pendingDragDelta);
@@ -907,11 +963,12 @@ namespace Orbis.Flat
             navigation.Tick(dt,CalendarDay);
             UpdateLocalEditTarget();
             if(!screenshotMode)minimap.Tick(viewCamera);
+            UpdateNaturalGeographyLabels();
             globeMode=!navigation.IsFlat;pixelsPerTile=navigation.PixelsPerTile;pan=navigation.CenterTile;
             map.Configure(gridToggle.value,pixelsPerTile,(float)circulationClock);
             map.SetVegetationDay(CalendarDay);
-            bool natural=map.VisibleLayer==MapLayer.Natural||map.VisibleLayer==MapLayer.Nations;
-            bool skyNeeded=natural&&cloudToggle.value;
+            bool natural=FlatPalette.UsesNaturalScenery(map.VisibleLayer);
+            bool skyNeeded=natural&&ShowWeatherClouds;
             map.Sky.Tick(dt,skyNeeded,animate,false,cloudQuality.index==0?512:1024,CalendarDay,pan,navigation.Morph>.5f);
             Vector3 sun=map.Sky.Sun(180f,CalendarDay,true);
             bool waterView=natural||map.VisibleLayer==MapLayer.Water;
@@ -929,8 +986,25 @@ namespace Orbis.Flat
                 navigation.SyncMaterials();
                 SyncAW3Visibility();
             }
+            // Project territory names with the camera pose used to draw this frame.
+            if (Aw3VisibleCountryLabels > 0 || (aw3MapLabelsEnabled && map.ShowsPoliticalTerrain)) UpdateAW3MapLabels();
+            SyncMapGrade();
+            UpdateEmpireRoadMap();
             trees?.Tick(natural);
             hudAge+=dt;if(hudAge>.25f){hudAge=0;UpdateHUD();}
+        }
+
+        void UpdateNaturalGeographyLabels()
+        {
+            if (naturalLabels == null) return;
+            bool onNaturalAtlas = map.Layer == MapLayer.NaturalGeography && map.VisibleLayer == MapLayer.NaturalGeography;
+            bool onParchmentTerrain = map.ShowsCk3Atlas && map.Layer == MapLayer.Ck3Atlas &&
+                                      parchmentTheme == EmpireCraft.Core.ParchmentTheme.Terrain && aw3MapLabelsEnabled && !screenshotMode;
+            bool active = !Busy && map && navigation && viewCamera && (onNaturalAtlas || onParchmentTerrain);
+            if (active && GetNaturalAtlas() is INaturalAtlas atlas)
+                naturalLabels.Update(atlas, World, navigation, viewCamera);
+            else
+                naturalLabels.Hide();
         }
 
         void UpdateMapCamera()
@@ -957,6 +1031,7 @@ namespace Orbis.Flat
         public void ShowClimateStatistics(FlatBiomeStatistics biomeReferences=null)
         {
             if(World==null||Busy){SetStatus("世界就绪后可以打开气候统计图集。");return;}
+            DeselectEmpireRoadTool();
             if(ClimateStatisticsPanel==null)ClimateStatisticsPanel=new FlatClimateStatisticsPanel(root);
             ClimateStatisticsPanel.Open(World,World.Day,selected,biomeReferences);
         }
@@ -978,11 +1053,12 @@ namespace Orbis.Flat
         void UpdateLocalEditTarget()
         {
             int tool=toolField.index;
-            if(tool<1||tool>6||!navigation.IsFlat||navigation.IsAtlas)
+            bool hasFootprint=(tool>=1&&tool<=6)||IsEmpireRoadBrush(tool);
+            if(!hasFootprint||!navigation.IsFlat||navigation.IsAtlas)
             {
                 map.SetLocalTarget(selected,default);editPickValid=false;return;
             }
-            if(!pointerOnTerrain||(dragging&&!paintingTerrain)||Busy||screenshotMode||ClimateStatisticsPanel!=null&&ClimateStatisticsPanel.IsOpen||
+            if(!pointerOnTerrain||(dragging&&!paintingTerrain&&!paintingRoad)||Busy||screenshotMode||ClimateStatisticsPanel!=null&&ClimateStatisticsPanel.IsOpen||
                (!paintingTerrain&&root.panel.Pick(editPointer)!=viewport))
             {
                 map.SetLocalTarget(-1,default);editPickValid=false;return;
@@ -1010,14 +1086,15 @@ namespace Orbis.Flat
         }
         public static RectInt EditFootprint(WorldData world,int tile,int tool,int brush)
         {
-            if(tile<0||tile>=world.Count||tool<1||tool>6)return default;
+            bool sizedBrush=tool==3||IsEmpireRoadBrush(tool);
+            if(tile<0||tile>=world.Count||!sizedBrush&&(tool<1||tool>6))return default;
             int x=tile%world.Width,y=tile/world.Width;
-            if(tool==1||tool==2||(tool==3&&brush==1))
+            if(sizedBrush&&brush==1)
             {
                 int first=world.ZoneTile(world.ZoneOf(tile),0);
                 return new RectInt(first%world.Width,first/world.Width,4,4);
             }
-            int radius=tool==3?(brush==2?1:brush==3?4:0):0;
+            int radius=sizedBrush?(brush==2?1:brush==3?4:0):0;
             int low=Math.Max(0,y-radius),high=Math.Min(world.Height,y+radius+1);
             // X stays unwrapped for a continuous footprint across the date line. World.Index wraps on write.
             return new RectInt(x-radius,low,2*radius+1,high-low);
@@ -1025,8 +1102,12 @@ namespace Orbis.Flat
         void Pick(Vector2 position)
         {
             if(World==null||Busy||!navigation)return;
-            if(townDemo && toolField.index==0 && corePower==CorePower.None && townDemo.Pick(ScreenPoint(position)))return;
-            if(!navigation.TryGetPlanetLocation(ScreenPoint(position),out var location))return;
+            if(townDemo && !map.ShowsCk3Atlas && toolField.index==0 && corePower==CorePower.None && townDemo.Pick(ScreenPoint(position)))return;
+            if(!navigation.TryGetPlanetLocation(ScreenPoint(position),out var location))
+            {
+                if(map.ShowsCk3Atlas && toolField.index==0 && corePower==CorePower.None) ClearParchmentSelection();
+                return;
+            }
             if(toolField.value==SeaRouteToolName)
             {
                 PickSeaPoint(location);
@@ -1036,6 +1117,11 @@ namespace Orbis.Flat
                 Math.Min(World.Height-.0001,PlanetCoordinateSystem.MapV(location)*World.Height),World.Width,World.Height);
             if(hit<0)return;
             selected=hit;map.Select(hit,location);
+            if(EmpireRoadToolActive)
+            {
+                if(toolField.index==RoadConnectTool)PickRoadCity(hit);
+                return;
+            }
             // EmpireCraft god powers (外交、停战、称帝、立君) take the click while one is chosen.
             if(CorePowerPick(hit)){UpdateHUD();return;}
             if(toolField.value==HuntToolName)
@@ -1051,6 +1137,8 @@ namespace Orbis.Flat
                 return;
             }
             var water=WaterAtLocation(location);
+            if(map.ShowsCk3Atlas && toolField.index==0 && corePower==CorePower.None)
+                PickParchment(hit,water,position,location);
             bool matches=SameSurface(water,World.Water[hit]);
             if(matches&&World.Owner[hit]>=0)activeNation=World.Owner[hit];
             if(!navigation.IsFlat){UpdateHUD();return;}
@@ -1064,8 +1152,8 @@ namespace Orbis.Flat
             {
                 switch(toolField.index)
                 {
-                    case 1:int id=Simulation.Found(selected);if(id>=0){activeNation=id;SetStatus("已建立文明。500 人只放入首都 Tile，不会在 16 格中重复计数。");}else SetStatus("此 Zone 已有归属、不可居住，或文明数已达上限。");break;
-                    case 2:SetStatus(Simulation.Annex(selected,activeNation)?"已扩张一个相邻 Zone，并迁移部分人口。":"扩张需要本国接壤陆路、无主 Zone 和 60 粮食。先点击本国地块选择文明。");break;
+                    case 1:int id=Simulation.Found(selected);if(id>=0){activeNation=id;SetStatus("已建立文明，首都人口 500 人。");}else SetStatus("此地无法立国，请选择无主省块中的宜居陆地。");break;
+                    case 2:SetStatus(Simulation.Annex(selected,activeNation)?"已将相邻自然省块纳入领土，并迁移部分人口。":"扩张需要陆路接壤的无主自然省块和 60 粮食。先点击本国地块选择文明。");break;
                     case 3:Paint();break;
                     case 4:SetStatus(Simulation.Build(selected,Structure.Farm)?"农田已建立，将影响月度粮食产出。":"农田需要本国可居住地块和 15 粮食，不能覆盖聚落。");break;
                     case 5:SetStatus(Simulation.Build(selected,Structure.Road)?"道路已修建，将降低路径成本。":"道路需要本国地块和 15 粮食，不能覆盖聚落。");break;
@@ -1115,12 +1203,30 @@ namespace Orbis.Flat
             }
             finally { activeBrushMode=prev; }
         }
+        Func<int, bool> protectCityCenter;
+        bool IsOccupiedCityCenter(int tile)
+        {
+            var city = CoreHere()?.CityAt(tile);
+            if (city?.Alive == true && city.Tile == tile) return true;
+            int owner = World.Owner[tile];
+            return owner >= 0 && World.Nations[owner].Capital == tile;
+        }
+
         FlatBrushStrokeResult ApplyTerrainBrushStroke(int fromTile,int toTile,bool initialPress)
         {
             short meters=FlatLocalTerrainBrush.PresetMeters(heightField!=null?heightField.index:3);
             int brushIdx=brushField!=null?brushField.index:0;
             float strength=initialPress?1f:0.65f;
-            var res=FlatLocalTerrainBrush.ApplyStroke(World,fromTile,toTile,brushIdx,activeBrushMode,meters,strength);
+            var res=FlatLocalTerrainBrush.ApplyStroke(World,fromTile,toTile,brushIdx,activeBrushMode,meters,strength,protectCityCenter ??= IsOccupiedCityCenter);
+            if (res.AnyChanged && World.NaturalProvinces != null)
+            {
+                var changed = World.NaturalProvinces.LastChangedTiles;
+                var empire = CoreHere();
+                if (empire != null) EmpireCraft.Core.WorldOps.ReconcileNaturalProvinceChanges(empire, changed, World.NaturalProvinces.LastLandMaskChanged);
+                Simulation?.ReconcileProvinceEdit(changed);
+                provinceSurface?.RecordEdit();
+                if (parchmentVisible && parchmentTheme == EmpireCraft.Core.ParchmentTheme.NaturalProvinces) SyncCoreTerritory();
+            }
             if(res.AnyChanged&&map!=null)
             {
                 map.FlushLocalTerrainEdit();
@@ -1212,7 +1318,6 @@ namespace Orbis.Flat
             string failure=null;try{ScreenCapture.CaptureScreenshot(path,1);}catch(Exception e){failure=e.Message;}
             yield return null;screenshotMode=false;root.style.visibility=Visibility.Visible;UpdateMapCamera();SetStatus(failure==null?"截图请求已提交："+path:"截图失败："+failure);
         }
-        readonly int[] zoneCounts=new int[WorldData.MaxNations];
         readonly StringBuilder nationText=new StringBuilder(512);
         WaterKind WaterAtLocation(PlanetLocation p) => FlatGeographicSurface.WaterAt(World,
             new FlatSeaPoint(p.Longitude*(180/Math.PI), p.Latitude*(180/Math.PI)));
@@ -1226,12 +1331,16 @@ namespace Orbis.Flat
             stats.text="第 "+hudYear+" 年 / "+hudMonth+" 月 "+hudDay+" 日 · "+hudHour.ToString("00")+":"+hudMinute.ToString("00")+"    "+World.Width+" × "+World.Height+" Tiles    "+World.ZoneCount.ToString("N0")+" Zones    人口 "+Simulation.TotalPopulation().ToString("N0")+("    "+navigation.ModeName+(paused?" · 已暂停":" · 同一世界时钟"))+(IsDemoWorldActive?"    [隔离演示："+activeDemoLabel+"]":"");
             if(returnOriginalButton!=null)returnOriginalButton.EnableInClassList("is-hidden",!IsDemoWorldActive);
             if(modeButton!=null)modeButton.text=navigation.IsFlat?"返回星球":"进入地表";pauseButton.text=paused?"继续":"暂停";speedButton.text=speed+"×";
-            Array.Clear(zoneCounts,0,zoneCounts.Length);for(int z=0;z<World.ZoneCount;z++){int ownerId=World.ZoneOwner[z];if(ownerId>=0)zoneCounts[ownerId]++;}
-            var text=nationText;text.Clear();for(int c=0;c<World.Nations.Count;c++){var n=World.Nations[c];int zones=zoneCounts[c];text.Append(c==activeNation?"● ":"○ ").Append(n.Name).Append(" · ").Append(zones).Append("区 · 粮 ").Append(n.Food.ToString("N0")).Append('\n');}nations.text=text.ToString();
+            var text=nationText;text.Clear();for(int c=0;c<World.Nations.Count;c++){var n=World.Nations[c];int tiles=Simulation.OwnedTileCount(c);text.Append(c==activeNation?"● ":"○ ").Append(n.Name).Append(" · ").Append(tiles).Append(" 格陆地 · 粮 ").Append(n.Food.ToString("N0")).Append('\n');}nations.text=text.ToString();
             skyStatus.text=map.Sky.Status+(globeMode&&globe.View.UsingSurfaceFallback?"\n警告：球体当前为简化 fallback，需检查 Shader。":"")+(navigation&&navigation.UsingShaderPreview?"\n地表高精度着色器编译中（当前为平滑预览，就绪后自动切换）。":"");
-            legend.text=FlatPalette.Legend(map.Layer);waterStatus.text=globeMode&&!map.LocalWater.HasActiveHazard?"摄影模式不运行局部 SWE。":map.LocalWater.Status;
-            if(selected<0){info.text="点击地表查看位置，按 F 聚焦。\n\n每个 Zone 包含 4×4 个模拟格。";return;}
-            int i=selected,zone=World.ZoneOf(i),level=HeightBands.Level(World.Elevation[i]);string owner=World.Owner[i]<0?"无主":World.Nations[World.Owner[i]].Name;
+            legend.text=EmpireRoadLegend(map.Layer==MapLayer.NaturalGeography && GetNaturalAtlas()==null
+                ? NaturalAtlasError ?? "正在准备自然地名…" : FlatPalette.Legend(map.Layer));
+            waterStatus.text=globeMode&&!map.LocalWater.HasActiveHazard?"摄影模式不运行局部 SWE。":map.LocalWater.Status;
+            if(selected<0){info.text="点击地表查看位置与自然省界，按 F 聚焦。";return;}
+            int i=selected,zone=World.ZoneOf(i),level=HeightBands.Level(World.Elevation[i]);
+            var civicWorld = CoreHere();
+            string owner = civicWorld != null ? EffectiveRealmAt(civicWorld, i)?.Name ?? "无主" :
+                World.Owner[i]<0 ? "无主" : World.Nations[World.Owner[i]].Name;
             int forecast=map.Layer==MapLayer.Temperature||map.Layer==MapLayer.Rain?map.ClimateYearOffset:0;
             double monthStart=Math.Floor(World.Day/30)*30+360*forecast;
             var climate=FlatClimateYear.At(FMath.Seed(World.Seed),monthStart);
@@ -1244,6 +1353,7 @@ namespace Orbis.Flat
                 var water=WaterAtLocation(p);
                 string surface=FlatTerrainAnalysis.Ocean(water)?"海面":WaterName(water);
                 positionText=$"选中位置　{Math.Abs(lat):F4}°{(lat<0?"S":"N")}　{Math.Abs(lon):F4}°{(lon<0?"W":"E")}\n地表判定　{surface}\n";
+                positionText+=DescribeNaturalAddress(lon,lat,water)+NaturalProvinceLine(i,water,ThemeCell(p));
                 if(!SameSurface(water,World.Water[i]))
                 {
                     info.text = water == WaterKind.Land
@@ -1251,6 +1361,11 @@ namespace Orbis.Flat
                         : positionText + $"\n所属模拟格 {i} · {WaterName(World.Water[i])}\n此处的海岸细于模拟格。";
                     return;
                 }
+            }
+            else
+            {
+                var center=PlanetCoordinateSystem.FromMapUV((i%World.Width+.5)/World.Width,(i/World.Width+.5)/World.Height);
+                positionText=DescribeNaturalAddress(center.Longitude*180/Math.PI,center.Latitude*180/Math.PI,World.Water[i])+NaturalProvinceLine(i,World.Water[i]);
             }
             climate.AtTile(i,World.Width,World.Height,out float temperatureOffset,out float rainOffset);
             float currentTemperature=World.Temperature[i*12+World.Month]+temperatureOffset;
@@ -1289,6 +1404,26 @@ namespace Orbis.Flat
             else if(FlatTerrainAnalysis.AreaWater(World.Water[i]))info.text+="\n水深："+facts.Depth[i].ToString("F1")+" m";
             info.text+=FormatGlebaTileHud(i)+FormatExoPlaSimTileHud(i)+wildlife.DescribeTile(i);
         }
+        string NaturalProvinceLine(int tile, WaterKind surface, Vector2? cell = null)
+        {
+            int id = PickNaturalProvince(tile, cell, surface);
+            if (id <= 0) return string.Empty;
+            string name = EmpireCraft.Core.ParchmentProvinceLabels.ProvinceName(CoreHere(), id);
+            string head = string.IsNullOrEmpty(name) ? $"自然省块 #{id}" : $"{name} · 自然省块 #{id}";
+            return $"{head} · {World.NaturalProvinces.AreaKm2(id):N0} 平方公里\n";
+        }
+
+        string DescribeNaturalAddress(double longitude, double latitude, WaterKind surface)
+        {
+            var atlas = GetNaturalAtlas();
+            if (atlas == null) return "自然地理：" + (NaturalAtlasError ?? "正在准备自然地名…") + "\n";
+            var address = atlas.Lookup(longitude, latitude, surface);
+            string name = address.Major?.Name;
+            if (address.Region != null && address.Region.Name != name)
+                name = string.IsNullOrEmpty(name) ? address.Region.Name : name + " › " + address.Region.Name;
+            return "自然地理：" + (name ?? "此处暂无地名") + "\n";
+        }
+
         string DescribeLocalLand(PlanetLocation point, int tile, FlatClimateYear year, string climateDate)
         {
             double u = PlanetCoordinateSystem.MapU(point), v = PlanetCoordinateSystem.MapV(point);
@@ -1379,7 +1514,7 @@ namespace Orbis.Flat
             if(World==null||Busy){SetStatus("世界数据正在生成或重建；完成后才能应用行星气候。");return;}
             solarClock.Flush(simulationStep);
             townDemo?.CaptureWork();
-            var copy=World.CloneForTerrainRebuild();
+            var copy=CopyTerrainForRebuild();
             copy.PlanetClimate=activePlanetConfig.Clone();
             Queue(c=>{FlatGenerator.Rebuild(copy,c);return copy;},"按 ExoPlaSim 行星轨道与温室气体配置重算全球大气、洋流与生物群系…");
         }
@@ -1406,8 +1541,12 @@ namespace Orbis.Flat
         {return new[]{"无","聚落","农田","道路","桥梁"}[(int)s];}
         static string WaterName(WaterKind w)
         {switch(w){case WaterKind.DeepOcean:return "深海";case WaterKind.MiddleOcean:return "中海";case WaterKind.ShallowOcean:return "浅海";case WaterKind.Lake:return "淡水湖";case WaterKind.River:return "淡水河流";default:return "陆地";}}
+        void OnDisable() { naturalLabels?.Hide(); empireRoadOverlay?.Hide(); ResetParchmentLabels(); ReleaseParchmentBorders(); ReleaseThemeSurface(); }
         void OnDestroy()
         {
+            empireRoadOverlay?.Dispose();
+            naturalLabels?.Dispose();
+            ResetNaturalAtlas();
 #if UNITY_EDITOR
             if(surfaceProbe)Destroy(surfaceProbe);
 #endif

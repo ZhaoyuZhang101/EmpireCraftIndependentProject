@@ -91,7 +91,7 @@ namespace Orbis.Flat
             colors.AddRange(FlatPalette.ClimateColors);colors.AddRange(FlatPalette.LandformColors);colors.AddRange(FlatPalette.MaterialColors);
             palette=new NativeArray<uint>(colors.ToArray(),Allocator.Persistent);
         }
-        Tile Capture(int i)
+        Tile Capture(int i,MapLayer surfaceLayer)
         {
             var f=source.Facts;int owner=source.Owner[i];
             float canopy=f.Canopy[i];
@@ -111,14 +111,14 @@ namespace Orbis.Flat
                 if(weight>0)canopy=total/weight;
             }
             Color32 overlayColor=default;
-            if(layer>=MapLayer.ExoConvectiveRain)
+            if(surfaceLayer>=MapLayer.ExoConvectiveRain)
             {
-                ExoPlaSimSupplement.EvaluateMapmodeColor(source,i,month,ExoPlaSimSupplement.MapLayerToExoMode(layer),out byte mr,out byte mg,out byte mb);
+                ExoPlaSimSupplement.EvaluateMapmodeColor(source,i,month,ExoPlaSimSupplement.MapLayerToExoMode(surfaceLayer),out byte mr,out byte mg,out byte mb);
                 overlayColor=new Color32(mr,mg,mb,255);
             }
-            else if(layer>=MapLayer.SurfaceWinds)
+            else if(surfaceLayer>=MapLayer.SurfaceWinds)
             {
-                GlebaGeographySupplement.PackMapmodeDisplay(source,i,month,GlebaGeographySupplement.MapLayerToGlebaMode(layer),out byte mr,out byte mg,out byte mb,out byte ma);
+                GlebaGeographySupplement.PackMapmodeDisplay(source,i,month,GlebaGeographySupplement.MapLayerToGlebaMode(surfaceLayer),out byte mr,out byte mg,out byte mb,out byte ma);
                 overlayColor=new Color32(mr,mg,mb,ma);
             }
             byte islandCoverCode=source.Preset==TerrainPreset.Earth&&source.WaterReference!=null&&FlatTerrainAnalysis.AreaWater(source.Water[i])
@@ -151,10 +151,11 @@ namespace Orbis.Flat
                 chunks.Add(c);
                 for(int cy=0;cy<c.Height;cy++)for(int cx=0;cx<c.Width;cx++)indices[offset++]=(y+cy)*source.Width+x+cx;
             }
+            var surfaceLayer=FlatPalette.SurfaceLayer(layer);
             bool full=offset==source.Count;
             if(full)
             {
-                for(int i=0;i<source.Count;i++)tiles[i]=Capture(i);
+                for(int i=0;i<source.Count;i++)tiles[i]=Capture(i,surfaceLayer);
                 CapturedTiles=source.Count;
             }
             else foreach(var c in chunks)
@@ -162,10 +163,10 @@ namespace Orbis.Flat
                 // Halo supplies the coastal albedo search, including periodic longitude.
                 for(int y=Math.Max(0,c.Y-2);y<Math.Min(source.Height,c.Y+c.Height+2);y++)
                 for(int x=c.X-2;x<c.X+c.Width+2;x++)
-                {int i=source.Index(x,y);tiles[i]=Capture(i);CapturedTiles++;}
+                {int i=source.Index(x,y);tiles[i]=Capture(i,surfaceLayer);CapturedTiles++;}
             }
             ScheduledTiles=offset;Version++;
-            handle=new PackJob{Tiles=tiles,Indices=indices,Palette=palette,Bands=bands,Output=output,Width=source.Width,Height=source.Height,Seed=worldSeed,Layer=layer,SurveyedCoast=source.UsesGlobalStraits,
+            handle=new PackJob{Tiles=tiles,Indices=indices,Palette=palette,Bands=bands,Output=output,Width=source.Width,Height=source.Height,Seed=worldSeed,Layer=surfaceLayer,SurveyedCoast=source.UsesGlobalStraits,
                 ClimateYear=FlatClimateYear.At(worldSeed,climatePeriod*30.0)}.Schedule(offset,128);
             Pending=true;started=Stopwatch.GetTimestamp();
             // Ownership transfers only after successful scheduling. Subsequent main-thread dirties remain in this set.

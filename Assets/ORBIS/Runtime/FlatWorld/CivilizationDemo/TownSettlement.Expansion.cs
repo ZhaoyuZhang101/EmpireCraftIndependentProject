@@ -362,17 +362,21 @@ namespace Orbis.Flat
                 float th = Mathf.Atan2(lot.Position.y, lot.Position.x);
                 float rin = inner.RadiusAt(th), rout = outer.RadiusAt(th);
                 float beltWidth = rout - rin;
-                bool dry = beltWidth >= 4.4f && IsDryExpansionBox(lot.Position, 1.75f, 1.75f);
+                var ringStreets = lot.Ring == 1 ? middleRingStreets : outerRingStreets;
+                float lotRad = HistoricLotRadius(lot.Kind);
+                bool dry = beltWidth >= 4.4f && IsDryExpansionBox(lot.Position, 1.75f, 1.75f)
+                    && !PointClipsStreetArray(lot.Position, lotRad, ringStreets, 0.05f);
                 if (!dry && hasSurveySource && beltWidth >= 5.0f)
                 {
-                    // Coastal/cliff-adjacent lot: try nudging slightly inward toward the inner wall before discarding.
+                    // Coastal/cliff-adjacent lot: try nudging slightly inward toward the inner wall without hitting ring streets.
                     var dir = new Vector2(Mathf.Cos(th), Mathf.Sin(th));
                     float r = lot.Position.magnitude;
                     foreach (float shift in new[] { 1.4f, 2.5f })
                     {
                         if (r - shift < rin + 2.35f) break;
                         var cand = lot.Position - dir * shift;
-                        if (IsDryExpansionBox(cand, 1.65f, 1.65f))
+                        if (IsDryExpansionBox(cand, 1.65f, 1.65f)
+                            && !PointClipsStreetArray(cand, lotRad, ringStreets, 0.05f))
                         {
                             lot.Position = cand;
                             dry = true;
@@ -514,14 +518,15 @@ namespace Orbis.Flat
                 if (UrbanExpansionTier >= 1)
                 {
                     float ringBudget = liveForeground ? work * 0.65f : dt * popScale;
-                    if (AdvanceRingLots(1, ringBudget, maxConcurrent: 2)) layoutChanged = true;
+                    int midAllowed = AllowedExpansionLotsForDemand(1, population, middleDryLotCount);
+                    if (AdvanceRingLots(1, ringBudget, maxConcurrent: 2, maxAllowedLots: midAllowed)) layoutChanged = true;
 
                     var middleRing = ExpansionRings[0];
                     int middleDone = CountCompletedExpansionLots(1);
                     bool middleWallReady = middleDryLotCount > 0
                         ? middleDone >= Math.Max(1, Mathf.CeilToInt(middleDryLotCount * MiddleWallSprawlRatio))
                         : middleRing.DryFraction >= 0.5f;
-                    if (!middleRing.Started && middleWallReady)
+                    if (!middleRing.Started && middleWallReady && !WallsAreCeremonial && SpendLocalTimber(TownBuildingKind.Watchtower))
                     {
                         middleRing.Started = true;
                         layoutChanged = true;
@@ -537,9 +542,11 @@ namespace Orbis.Flat
 
                 // --- Phase 3: Unlock Outer Ring (外城巨郭 + 三期外城墙 / 海岛重垣) ---
                 bool canOut = outerDryLotCount > 0 || (TerrainArchetype == TownTerrainArchetype.Island && ExpansionRings[1].DryFraction >= 0.5f);
+                bool middleReady = ExpansionRings[0].Completed
+                    || (WallsAreCeremonial && CountCompletedExpansionLots(1) >= Math.Max(1, middleDryLotCount / 2));
                 if (UrbanExpansionTier < 2 &&
                     UrbanGrowthWork >= OuterRingTriggerWork &&
-                    ExpansionRings[0].Completed &&
+                    middleReady &&
                     canOut)
                 {
                     UrbanExpansionTier = 2;
@@ -548,14 +555,15 @@ namespace Orbis.Flat
                 if (UrbanExpansionTier >= 2)
                 {
                     float ringBudget = liveForeground ? work * 0.85f : dt * popScale * 1.15f;
-                    if (AdvanceRingLots(2, ringBudget, maxConcurrent: 3)) layoutChanged = true;
+                    int outAllowed = AllowedExpansionLotsForDemand(2, population, outerDryLotCount);
+                    if (AdvanceRingLots(2, ringBudget, maxConcurrent: 3, maxAllowedLots: outAllowed)) layoutChanged = true;
 
                     var outerRing = ExpansionRings[1];
                     int outerDone = CountCompletedExpansionLots(2);
                     bool outerWallReady = outerDryLotCount > 0
                         ? outerDone >= Math.Max(1, Mathf.CeilToInt(outerDryLotCount * OuterWallSprawlRatio))
                         : outerRing.DryFraction >= 0.5f;
-                    if (!outerRing.Started && outerWallReady)
+                    if (!outerRing.Started && outerWallReady && !WallsAreCeremonial && SpendLocalTimber(TownBuildingKind.Watchtower))
                     {
                         outerRing.Started = true;
                         layoutChanged = true;
@@ -569,8 +577,12 @@ namespace Orbis.Flat
                     }
                 }
 
+                if (PioneerFounded && UrbanExpansionTier > 0) AdvancePioneerFarmsteads(work);
                 if (AdvanceWallDemolitionAndInfill(dt, popScale, liveForeground)) layoutChanged = true;
             }
+
+            if (IsModernMetropolis)
+                AdvanceModernConstruction(daylightSeconds, population, liveForeground);
 
             if (layoutChanged || Mathf.FloorToInt(prevGrowth / 120f) != Mathf.FloorToInt(UrbanGrowthWork / 120f))
             {
@@ -579,16 +591,25 @@ namespace Orbis.Flat
             }
         }
 
-        bool AdvanceRingLots(int ring, float budget, int maxConcurrent)
+        bool AdvanceRingLots(int ring, float budget, int maxConcurrent, int maxAllowedLots = int.MaxValue)
         {
             if (budget <= 0f) return false;
             bool changed = false;
             int active = 0;
+            int builtOrActive = 0;
+            for (int i = 0; i < ExpansionLots.Length; i++)
+            {
+                var lot = ExpansionLots[i];
+                if (lot.Ring == ring && lot.Dry && (lot.Completed || lot.Done > 0f)) builtOrActive++;
+            }
             for (int i = 0; i < ExpansionLots.Length && active < maxConcurrent; i++)
             {
                 var lot = ExpansionLots[i];
                 if (lot.Ring != ring || !lot.Dry || lot.Completed) continue;
                 bool wasStarted = lot.Done > 0f;
+                if (!wasStarted && builtOrActive >= maxAllowedLots) continue;
+                if (!wasStarted && !SpendLocalTimber(lot.Kind)) continue;
+                if (!wasStarted) builtOrActive++;
                 bool wasDone = lot.Completed;
                 float slice = budget / maxConcurrent;
                 lot.Done = Mathf.Min(lot.Work, lot.Done + slice);
@@ -648,7 +669,7 @@ namespace Orbis.Flat
         /// </summary>
         internal void SeedUrbanHistory()
         {
-            if (!CanExpandUrbanRings || Site?.City == null || Site.City.World == null) return;
+            if (PioneerFounded || !CanExpandUrbanRings || Site?.City == null || Site.City.World == null) return;
             var city = Site.City;
             int monthsOld = Math.Max(0, city.World.Month - city.FoundedMonth);
             if (monthsOld < 6) return;
@@ -674,7 +695,7 @@ namespace Orbis.Flat
             if (ExpansionRings.Length == 0) return;
             for (int r = 0; r < ExpansionRings.Length; r++)
             {
-                bool seal = underAttack && !IsWallRingCaptured(ExpansionRings[r].Era);
+                bool seal = underAttack && !WallsAreCeremonial && !IsWallRingCaptured(ExpansionRings[r].Era);
                 byte mask = seal ? (byte)((1 << TownFortifications.Sides) - 1) : (byte)0;
                 if (ExpansionRings[r].ClosedGateMask != mask)
                     ExpansionRings[r].ClosedGateMask = mask;
@@ -731,6 +752,8 @@ namespace Orbis.Flat
                     }
                     area += ReclaimedUrbanAreaBonus();
                 }
+                if (IsModernMetropolis && !Village)
+                    area += ModernSprawlAreaSqM > 0f ? ModernSprawlAreaSqM : 16500f;
                 return area;
             }
         }
@@ -800,18 +823,106 @@ namespace Orbis.Flat
             return new Vector4(43.0f, 32.4f, 0f, 0f);
         }
 
-        internal float UrbanOuterRadiusMetres => Village ? 13f : UrbanExpansionTier switch
+        internal float UrbanOuterRadiusMetres => Village
+            ? (IsModernMetropolis ? 66f : 13f)
+            : IsModernMetropolis ? (ModernMaturity >= 2 ? 286f : ModernMaturity == 1 ? 204f : 136f)
+            : UrbanExpansionTier switch
         {
-            2 => ActiveFarmsteadCount > 0 ? 59f : 45f,
-            1 => ActiveFarmsteadCount > 0 ? 48f : 33f,
+            2 => HistoricWardCount > 0 ? (HistoricArchetype == HistoricCityArchetype.ParadisTripleWall ? 208f : 158f) : (ActiveFarmsteadCount > 0 ? 59f : 45f),
+            1 => HistoricWardCount > 0 ? (HistoricArchetype == HistoricCityArchetype.ParadisTripleWall ? 136f : 118f) : (ActiveFarmsteadCount > 0 ? 48f : 33f),
             _ => 18f
         };
 
         internal TownStreet[] ActiveCrowdStreets()
         {
-            if (Village || UrbanExpansionTier == 0) return Streets;
-            if (cachedCrowdStreets != null && cachedCrowdStreetsRev == UrbanLayoutRevision)
+            if (Village || UrbanExpansionTier == 0)
+                return IsModernMetropolis && !Village ? CoreStreetsForPresentation() : Streets;
+            int cacheKey = UrbanLayoutRevision * 67 + (IsModernMetropolis ? 1 : 0) + ModernWallClearanceRevision * 17;
+            if (cachedCrowdStreets != null && cachedCrowdStreetsRev == cacheKey)
                 return cachedCrowdStreets;
+
+            if (IsModernMetropolis)
+            {
+                var mod = new List<TownStreet>(20);
+                // 1) Clean orthogonal Modern Old-Town Core street grid (zero dead-end spurs or crooked medieval alleys!)
+                mod.AddRange(CoreStreetsForPresentation());
+
+                var core = TownFortifications.ForRing(0);
+                // 2) Straight cardinal Middle-Ring radial avenues (skipping coastal waterfront sea-gates)
+                if (UrbanExpansionTier >= 1 && ExpansionRings != null && ExpansionRings.Length >= 1)
+                {
+                    var ring1 = ExpansionRings[0].Layout;
+                    for (int side = 0; side < TownFortifications.Sides; side++)
+                    {
+                        if (IsWaterfrontGate(side)) continue;
+                        int gSec = TownFortifications.GateSection(side);
+                        var a = core.Sections[gSec].Center;
+                        var b = ring1.Sections[gSec].Center;
+                        // Keep cardinal avenues laser-straight along x=0 / y=0 (zero wobbly bends!)
+                        if (side == 0 || side == 2) { a.x = 0f; b.x = 0f; }
+                        else { a.y = 0f; b.y = 0f; }
+                        if (Vector2.Distance(a, b) >= 1.2f)
+                            mod.Add(new TownStreet(TownDistrict.MainStreet, 1.32f, a, Vector2.Lerp(a, b, .5f), b));
+                    }
+                    // ONE crisp Inner Ring Boulevard: when Era-1 inner wall is demolished, trace the clean rectangular
+                    // Era-1 wall line (±17.5 x ±13.0) and NEVER double-stack the curved middleRingStreets loop 1.5m outside it!
+                    if (InnerWallCleared)
+                    {
+                        float e = core.HalfEast, n = core.HalfNorth;
+                        mod.Add(new TownStreet(TownDistrict.Trade, 1.25f, new Vector2(-e, -n), new Vector2(0f, -n), new Vector2(e, -n)));
+                        mod.Add(new TownStreet(TownDistrict.Production, 1.25f, new Vector2(e, -n), new Vector2(e, 0f), new Vector2(e, n)));
+                        mod.Add(new TownStreet(TownDistrict.Housing, 1.25f, new Vector2(e, n), new Vector2(0f, n), new Vector2(-e, n)));
+                        mod.Add(new TownStreet(TownDistrict.Civic, 1.25f, new Vector2(-e, n), new Vector2(-e, 0f), new Vector2(-e, -n)));
+                    }
+                    else if (middleRingStreets != null)
+                    {
+                        for (int i = 0; i < middleRingStreets.Length; i++)
+                        {
+                            var s = middleRingStreets[i];
+                            if (s.Use == TownDistrict.MainStreet || s.Points == null || s.Points.Length < 2) continue;
+                            mod.Add(new TownStreet(s.Use, 1.15f, s.Points));
+                        }
+                    }
+                }
+
+                // 3) Clean straight cardinal Outer-Ring gate-bridge crossings (stopping cleanly at bridgeExit, skipping sea-gates)
+                if (UrbanExpansionTier >= 2 && outerRingStreets != null)
+                {
+                    float ringE = ModernParkwayHalfEast > 10f ? ModernParkwayHalfEast : 46f;
+                    float ringN = ModernParkwayHalfNorth > 10f ? ModernParkwayHalfNorth : 36f;
+                    for (int i = 0; i < outerRingStreets.Length; i++)
+                    {
+                        var s = outerRingStreets[i];
+                        if (s.Use != TownDistrict.MainStreet || s.Points == null || s.Points.Length < 2) continue;
+                        if (TryGetOuterRadialGateSide(s, out int gateSide))
+                        {
+                            if (IsWaterfrontGate(gateSide)) continue;
+                            GetStandingGateBridge(gateSide, ringE, ringN, out var gateCenter, out var bridgeExit, out var outward);
+                            Vector2 startPt = Vector2.Distance(s.Points[0], gateCenter) > 2.2f
+                                ? s.Points[0]
+                                : gateCenter - outward * 1.6f;
+                            if (gateSide == 0 || gateSide == 2) startPt.x = gateCenter.x = bridgeExit.x = 0f;
+                            else startPt.y = gateCenter.y = bridgeExit.y = 0f;
+                            mod.Add(new TownStreet(s.Use, 1.38f, startPt, gateCenter, bridgeExit));
+                        }
+                    }
+                }
+
+                // 4) Middle-wall Ringstraße boulevard if Era-2 middle wall has also been demolished
+                if (MiddleWallCleared && reclaimedMiddleStreets != null)
+                {
+                    for (int i = 0; i < reclaimedMiddleStreets.Length; i++)
+                    {
+                        var s = reclaimedMiddleStreets[i];
+                        if (s.Points != null && s.Points.Length >= 2)
+                            mod.Add(new TownStreet(s.Use, 1.25f, s.Points));
+                    }
+                }
+
+                cachedCrowdStreets = mod.ToArray();
+                cachedCrowdStreetsRev = cacheKey;
+                return cachedCrowdStreets;
+            }
 
             var list = new List<TownStreet>(Streets.Length + 24);
             list.AddRange(Streets);
@@ -820,7 +931,7 @@ namespace Orbis.Flat
             if (InnerWallCleared && reclaimedInnerStreets != null) list.AddRange(reclaimedInnerStreets);
             if (MiddleWallCleared && reclaimedMiddleStreets != null) list.AddRange(reclaimedMiddleStreets);
             cachedCrowdStreets = list.ToArray();
-            cachedCrowdStreetsRev = UrbanLayoutRevision;
+            cachedCrowdStreetsRev = cacheKey;
             return cachedCrowdStreets;
         }
 

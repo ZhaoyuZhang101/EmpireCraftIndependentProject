@@ -11,27 +11,33 @@
 .town-context { color: rgb(226, 195, 143); font-size: 12px; }
 .town-title { color: rgb(255, 247, 224); font-size: 22px; -unity-font-style: bold; margin: 1px 0 2px 0; }
 .town-summary, .town-work { font-size: 13px; color: rgb(239, 224, 191); }
-.town-track { height: 3px; margin-top: 5px; background-color: rgb(81, 84, 69); }
-.town-fill { height: 3px; background-color: rgb(220, 173, 94); }
+.town-track { height: 5px; margin-top: 5px; background-color: rgb(42, 47, 41); border-radius: 2px; border-width: 1px; border-color: rgb(30, 34, 29); }
+.town-fill { height: 100%; background-color: rgb(224, 178, 86); border-radius: 1px; }
 .town-controls, .town-row { flex-direction: row; margin-top: 4px; }
 .town-row { justify-content: space-between; align-items: center; }
 .town-action {
-    color: rgb(244, 234, 210); background-color: rgba(54, 60, 49, .92);
-    border-color: rgb(117, 111, 88); border-width: 1px; border-radius: 2px;
-    font-size: 12px; padding: 2px 6px; margin: 3px 4px 1px 0;
+    color: rgb(246, 237, 214); background-color: rgb(62, 70, 59);
+    border-color: rgb(118, 124, 106); border-width: 1px; border-radius: 3px;
+    font-size: 12px; padding: 3px 8px; margin: 3px 5px 2px 0;
 }
-.town-action:hover { background-color: rgb(81, 84, 65); }
+.town-action:hover { background-color: rgb(84, 94, 78); border-color: rgb(214, 176, 98); }
 .town-city-pin, .town-party-pin, .town-person-pin {
-    -unity-text-align: middle-center; background-color: rgba(35, 43, 38, .88); border-radius: 3px; margin: 0;
-    padding: 1px 7px; white-space: nowrap;
+    -unity-text-align: middle-center; background-color: rgba(31, 38, 33, .88); border-radius: 3px; margin: 0;
+    padding: 2px 8px; white-space: nowrap;
 }
-.town-city-pin { translate: -50% -100%; color: rgb(255, 238, 195); font-size: 15px; -unity-font-style: bold;
-    border-bottom-width: 1px; border-bottom-color: rgb(201, 169, 105); }
+.town-city-pin {
+    translate: -50% -100%; color: rgb(255, 240, 198); font-size: 15px; -unity-font-style: bold;
+    border-width: 1px; border-color: rgba(186, 155, 95, .65); border-bottom-width: 2px; border-bottom-color: rgb(222, 184, 108);
+}
+.town-city-pin:hover {
+    background-color: rgba(54, 64, 54, .96); color: rgb(255, 250, 226);
+    border-color: rgb(244, 206, 122);
+}
 .town-party-pin { translate: -50% 0; font-size: 12px; color: rgb(241, 235, 214); }
 .town-person-pin { translate: -50% -100%; font-size: 13px; color: rgb(253, 226, 154); }
 .town-inspector { left: 112px; bottom: 24%; min-width: 175px; }
 .town-actor-title { font-size: 19px; -unity-font-style: bold; }
-.town-secondary { font-size: 12px; color: rgb(197, 204, 183); margin-top: 3px; }
+.town-secondary { font-size: 12px; color: rgb(199, 206, 186); margin-top: 3px; white-space: normal; }
 .town-profile {
     position: absolute; right: 3%; top: 18%; width: 275px; max-width: 44%; max-height: 66%;
     padding: 10px 14px 12px 14px; background-color: rgba(30, 37, 32, .97);
@@ -48,4 +54,238 @@
     color: rgb(255, 231, 167); background-color: rgba(65, 39, 32, .92);
     border-bottom-width: 1px; border-bottom-color: rgb(226, 181, 99);
     border-radius: 2px; font-size: 12px; -unity-text-align: middle-center; white-space: nowrap;
+}
+
+/* ============================================================================
+   WorldBox-Style Standalone City Window (点击城市 Nameplate 弹出的独立城市信息窗口)
+   ============================================================================ */
+.wb-backdrop {
+    position: absolute; top: 0; right: 0; bottom: 0; left: 0;
+    background-color: rgba(9, 13, 10, .44);
+    align-items: center; justify-content: center;
+}
+.wb-shell {
+    flex-direction: row; align-items: flex-start; justify-content: center;
+    width: 632px; max-width: 92%; height: 615px; max-height: 85%;
+}
+
+/* Left docked vertical icon tab rail (WorldBox signature!) */
+.wb-left-rail {
+    width: 48px; margin-top: 46px; margin-right: -3px;
+    flex-direction: column; align-items: flex-end;
+}
+.wb-rail-action {
+    width: 40px; height: 38px; margin-bottom: 14px; padding: 0;
+    background-color: rgb(74, 82, 71); color: rgb(247, 198, 72);
+    border-width: 2px; border-color: rgb(35, 40, 34); border-right-width: 0;
+    border-top-left-radius: 6px; border-bottom-left-radius: 6px;
+    font-size: 17px; -unity-font-style: bold; -unity-text-align: middle-center;
+}
+.wb-rail-action:hover { background-color: rgb(95, 106, 90); color: rgb(255, 224, 120); }
+.wb-tab {
+    width: 44px; height: 46px; margin-bottom: 5px; padding: 0;
+    background-color: rgb(65, 73, 63); color: rgb(214, 219, 204);
+    border-width: 2px; border-color: rgb(35, 40, 34); border-right-width: 0;
+    border-top-left-radius: 7px; border-bottom-left-radius: 7px;
+    font-size: 13px; -unity-font-style: bold; -unity-text-align: middle-center;
+}
+.wb-tab:hover { background-color: rgb(84, 94, 80); color: rgb(255, 246, 220); }
+.wb-tab-active {
+    width: 48px; background-color: rgb(218, 72, 62); color: rgb(255, 250, 236);
+    border-color: rgb(118, 28, 24);
+}
+.wb-tab-active:hover { background-color: rgb(232, 84, 72); }
+
+/* Right docked mini quick-button rail */
+.wb-right-rail {
+    width: 40px; margin-top: 46px; margin-left: -3px;
+    flex-direction: column; align-items: flex-start;
+}
+.wb-right-btn {
+    width: 36px; height: 36px; margin-bottom: 6px; padding: 0;
+    background-color: rgb(65, 73, 63); color: rgb(232, 222, 186);
+    border-width: 2px; border-color: rgb(35, 40, 34); border-left-width: 0;
+    border-top-right-radius: 6px; border-bottom-right-radius: 6px;
+    font-size: 12px; -unity-font-style: bold; -unity-text-align: middle-center;
+}
+.wb-right-btn:hover { background-color: rgb(88, 98, 84); color: rgb(255, 232, 150); }
+
+/* Main stone-olive beveled window body */
+.wb-window {
+    flex-grow: 1; height: 100%;
+    background-color: rgb(76, 84, 73);
+    border-width: 3px; border-color: rgb(34, 39, 33);
+    border-radius: 9px;
+    padding: 8px 12px 10px 12px;
+    flex-direction: column;
+}
+
+/* Header: centered black title plaque + crimson corner X button */
+.wb-header {
+    flex-direction: row; align-items: center; justify-content: center;
+    height: 40px; margin-bottom: 6px; position: relative;
+}
+.wb-title-plaque {
+    min-width: 240px; max-width: 360px; height: 34px; padding: 2px 18px;
+    background-color: rgb(18, 21, 18);
+    border-width: 2px; border-color: rgb(42, 48, 40); border-radius: 6px;
+    flex-direction: row; align-items: center; justify-content: center;
+}
+.wb-title-text {
+    color: rgb(244, 247, 236); font-size: 18px; -unity-font-style: bold;
+    -unity-text-align: middle-center; margin: 0;
+}
+.wb-title-sub {
+    color: rgb(216, 186, 114); font-size: 12px; margin-left: 8px;
+    -unity-text-align: middle-center;
+}
+.wb-close-btn {
+    position: absolute; right: -4px; top: -4px;
+    width: 38px; height: 36px; padding: 0; margin: 0;
+    background-color: rgb(76, 84, 73); color: rgb(228, 66, 56);
+    border-width: 2px; border-color: rgb(34, 39, 33); border-radius: 7px;
+    font-size: 20px; -unity-font-style: bold; -unity-text-align: middle-center;
+}
+.wb-close-btn:hover { background-color: rgb(214, 58, 48); color: rgb(255, 248, 240); }
+
+/* 3-Column Hero Stat Block: Left 3 stats | Center Emblem Banner | Right 3 stats */
+.wb-hero {
+    flex-direction: row; align-items: stretch; justify-content: space-between;
+    background-color: rgb(58, 65, 56);
+    border-width: 2px; border-color: rgb(39, 44, 38); border-radius: 6px;
+    padding: 7px 8px; margin-bottom: 7px;
+}
+.wb-stat-col {
+    flex-grow: 1; flex-basis: 0; flex-direction: column; justify-content: space-between;
+}
+.wb-stat-row {
+    flex-direction: row; align-items: center; justify-content: space-between;
+    background-color: rgb(46, 52, 44);
+    border-width: 1px; border-color: rgb(35, 40, 34); border-radius: 4px;
+    padding: 3px 8px; margin: 2px 0; height: 26px;
+}
+.wb-stat-left { flex-direction: row; align-items: center; }
+.wb-stat-dot { width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; border-width: 1px; border-color: rgba(0, 0, 0, .45); }
+.wb-stat-key { font-size: 11px; color: rgb(192, 199, 180); margin: 0; }
+.wb-stat-val { font-size: 13px; color: rgb(250, 218, 128); -unity-font-style: bold; margin: 0; }
+
+.wb-emblem-box {
+    width: 82px; height: 86px; margin: 0 9px;
+    background-color: rgb(32, 37, 31);
+    border-width: 2px; border-color: rgb(94, 104, 88); border-radius: 6px;
+    align-items: center; justify-content: center; flex-direction: column; padding: 4px;
+}
+.wb-emblem-banner {
+    width: 60px; height: 64px;
+    background-color: rgb(46, 118, 174);
+    border-width: 2px; border-color: rgb(146, 224, 255); border-radius: 5px;
+    align-items: center; justify-content: center; flex-direction: column;
+}
+.wb-emblem-glyph { font-size: 24px; color: rgb(255, 248, 224); -unity-font-style: bold; -unity-text-align: middle-center; margin: 0; }
+.wb-emblem-tag { font-size: 10px; color: rgb(222, 240, 255); -unity-text-align: middle-center; margin-top: 1px; }
+
+/* Horizontal Active Trait / Feature Icon Ribbon */
+.wb-ribbon {
+    flex-direction: row; align-items: center; flex-wrap: nowrap; overflow: hidden;
+    background-color: rgb(39, 44, 38);
+    border-width: 2px; border-color: rgb(31, 35, 30); border-radius: 6px;
+    padding: 4px 6px; margin-bottom: 7px; min-height: 44px;
+}
+.wb-badge {
+    width: 36px; height: 34px; margin-right: 4px; padding: 0;
+    border-width: 2px; border-radius: 4px;
+    align-items: center; justify-content: center;
+    font-size: 11px; -unity-font-style: bold; -unity-text-align: middle-center;
+    color: rgb(255, 250, 236);
+}
+.wb-badge:hover { border-color: rgb(255, 232, 134); scale: 1.06 1.06; }
+
+/* Scrollable body well */
+.wb-body {
+    flex-grow: 1; min-height: 0;
+    background-color: rgb(53, 60, 51);
+    border-width: 2px; border-color: rgb(35, 40, 34); border-radius: 6px;
+    padding: 8px 10px;
+}
+.wb-body .unity-scroller--vertical { width: 10px; background-color: rgb(36, 42, 35); border-radius: 4px; }
+.wb-body .unity-scroller--vertical .unity-base-slider__tracker { background-color: rgb(36, 42, 35); border-width: 0; border-radius: 4px; }
+.wb-body .unity-scroller--vertical .unity-base-slider__dragger { background-color: rgb(214, 72, 60); border-radius: 4px; width: 8px; left: 1px; border-width: 0; }
+.wb-body .unity-scroller--vertical .unity-repeat-button { display: none; }
+.wb-section {
+    background-color: rgb(44, 50, 42);
+    border-width: 1px; border-color: rgb(34, 39, 33); border-radius: 5px;
+    padding: 7px 9px; margin-bottom: 8px;
+}
+.wb-sec-head {
+    flex-direction: row; justify-content: space-between; align-items: center;
+    margin-bottom: 5px; border-bottom-width: 1px; border-bottom-color: rgba(145, 155, 132, .25); padding-bottom: 3px;
+}
+.wb-sec-title { font-size: 13px; color: rgb(238, 214, 146); -unity-font-style: bold; margin: 0; }
+.wb-sec-count { font-size: 12px; color: rgb(180, 188, 168); margin: 0; }
+
+/* Categorized WorldBox Trait Tile Grid */
+.wb-tile-grid {
+    flex-direction: row; flex-wrap: wrap; align-items: flex-start;
+}
+.wb-trait-tile {
+    width: 56px; height: 52px; margin: 3px 4px 3px 0; padding: 2px;
+    border-width: 2px; border-radius: 5px;
+    align-items: center; justify-content: center; flex-direction: column;
+}
+.wb-trait-tile-on { border-color: rgb(236, 198, 98); opacity: 1; }
+.wb-trait-tile-off { border-color: rgb(56, 62, 54); opacity: 0.40; }
+.wb-trait-tile:hover { border-color: rgb(255, 240, 168); opacity: 1; }
+.wb-tile-code { font-size: 13px; -unity-font-style: bold; color: rgb(255, 250, 236); -unity-text-align: middle-center; margin: 0; }
+.wb-tile-sub { font-size: 9px; color: rgb(228, 232, 218); -unity-text-align: middle-center; margin: 0; }
+
+/* WorldBox Floating Dark Detail Tooltip Card (modeled on 遥远边陲 · 稀有特质 card!) */
+.wb-tooltip {
+    position: absolute; left: 26px; right: 26px; bottom: 16px;
+    background-color: rgba(20, 23, 25, .97);
+    border-width: 2px; border-color: rgb(72, 82, 74); border-radius: 9px;
+    padding: 10px 14px;
+}
+.wb-tip-title {
+    font-size: 16px; color: rgb(118, 206, 255); -unity-font-style: bold;
+    -unity-text-align: middle-center; margin-bottom: 7px;
+}
+.wb-tip-row { flex-direction: row; align-items: center; margin-bottom: 8px; }
+.wb-tip-icon {
+    width: 48px; height: 48px; border-radius: 6px; border-width: 2px; border-color: rgb(226, 192, 108);
+    align-items: center; justify-content: center; margin-right: 12px;
+    font-size: 16px; -unity-font-style: bold; color: rgb(255, 250, 236); -unity-text-align: middle-center;
+}
+.wb-tip-meta { flex-grow: 1; flex-direction: column; }
+.wb-tip-rarity {
+    font-size: 12px; color: rgb(138, 214, 178); -unity-font-style: bold;
+    background-color: rgb(32, 38, 42); border-radius: 4px; padding: 2px 8px;
+    margin-bottom: 4px; -unity-text-align: middle-center;
+}
+.wb-tip-metrics { font-size: 11px; color: rgb(212, 218, 206); -unity-text-align: middle-center; }
+.wb-tip-desc { font-size: 13px; color: rgb(240, 240, 234); white-space: normal; margin-bottom: 4px; }
+.wb-tip-foot { font-size: 11px; color: rgb(156, 166, 154); white-space: normal; }
+
+/* Resource & Suburb Cards inside Tabs 2 & 3 */
+.wb-res-grid { flex-direction: row; flex-wrap: wrap; justify-content: space-between; }
+.wb-res-card {
+    width: 31%; background-color: rgb(38, 44, 37);
+    border-width: 1px; border-color: rgb(62, 70, 58); border-radius: 5px;
+    padding: 5px 8px; margin-bottom: 6px; flex-direction: row; justify-content: space-between; align-items: center;
+}
+.wb-sub-row {
+    flex-direction: row; justify-content: space-between; align-items: center;
+    background-color: rgb(38, 44, 37); border-radius: 4px;
+    border-width: 1px; border-color: rgb(58, 66, 56);
+    padding: 5px 9px; margin-bottom: 5px;
+}
+
+.town-work-tip {
+    position: absolute;
+    max-width: 182px;
+    padding: 4px 7px;
+    color: rgb(246, 239, 217);
+    background-color: rgba(31, 38, 33, .94);
+    border-radius: 3px;
+    font-size: 13px;
+    white-space: normal;
 }

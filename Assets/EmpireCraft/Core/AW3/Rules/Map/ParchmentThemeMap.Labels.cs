@@ -1,0 +1,549 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using Orbis.Flat;
+
+namespace EmpireCraft.Core
+{
+    public sealed partial class ParchmentThemeMap
+    {
+        AW3MapLabelPlan labels;
+
+        public AW3MapLabelPlan Labels() => labels ??= CaptureLabels().Fit(default);
+
+        // Capture the live thematic tiles on the simulation thread so curved label fitting runs safely off-thread.
+        public LabelLayout CaptureLabels(LabelLayout previous = null) => new LabelLayout(this, previous);
+
+        public sealed class LabelLayout
+        {
+            sealed class Area
+            {
+                public readonly List<AW3TileCoord> Tiles = new();
+                public readonly HashSet<AW3TileCoord> Passages = new();
+                public readonly Dictionary<AW3TileCoord, int> TileCityIds = new();
+                public readonly Dictionary<int, long> CityRealmKeys = new();
+                public readonly Dictionary<int, string> CityValueTexts;
+                public readonly string Name;
+                public List<AW3MapLabelEntry> Names;
+
+                public Area(string name, bool trackCityValues)
+                {
+                    Name = name;
+                    if (trackCityValues)
+                        CityValueTexts = new Dictionary<int, string>();
+                }
+            }
+
+            readonly Dictionary<long, Area> areas = new();
+            readonly EmpireWorld world;
+            readonly ParchmentTheme theme;
+            readonly int width;
+            readonly int reusedAreas;
+            public AW3MapLabelPlan ReusedLabels { get; }
+            public bool FullyReused => reusedAreas == areas.Count;
+
+            internal LabelLayout(ParchmentThemeMap index, LabelLayout previous)
+            {
+                world = index.World;
+                theme = index.Theme;
+                width = world.Width;
+                ReusedLabels = new AW3MapLabelPlan();
+                if (!index.HasOverlay) return;
+
+                bool trackCityValues = index.bands != null;
+                foreach (var city in world.Cities)
+                {
+                    if (city == null || !city.Alive) continue;
+                    var district = index.ForCity(city.Id);
+                    if (district == null) continue;
+                    foreach (int tile in city.Tiles)
+                    {
+                        if ((uint)tile < world.TileCity.Length && world.TileCity[tile] == city.Id &&
+                            !FlatTerrainAnalysis.AreaWater(world.Map.Water[tile]))
+                            Add(tile, city.Id, district);
+                    }
+                }
+
+                void Add(int tile, int cityId, District district)
+                {
+                    var category = district.Category;
+                    if (!areas.TryGetValue(category.Key, out var area))
+                        areas.Add(category.Key, area = new Area(category.Name, trackCityValues));
+                    int x = tile % width, y = tile / width;
+                    var coord = new AW3TileCoord(x, y);
+                    area.Tiles.Add(coord);
+                    area.TileCityIds[coord] = cityId;
+                    if (!area.CityRealmKeys.ContainsKey(cityId))
+                        area.CityRealmKeys[cityId] = district.City?.Realm?.Key ?? -1L;
+                    if (trackCityValues)
+                        area.CityValueTexts[cityId] = district.ValueText;
+                    FindPassage(area, category, x, y, 1, 0);
+                    FindPassage(area, category, x, y, 0, 1);
+                }
+
+                void FindPassage(Area area, Category category, int x, int y, int dx, int dy)
+                {
+                    int limit = Math.Max(1, Math.Min(3, width / 512));
+                    for (int span = 1; span <= limit + 1; span++)
+                    {
+                        int row = y + dy * span;
+                        if (row >= world.Height) return;
+                        int col = (x + dx * span) % width, other = row * width + col;
+                        var water = world.Map.Water[other];
+                        if (water == WaterKind.ShallowOcean || water == WaterKind.Lake) continue;
+                        if (span == 1 || FlatTerrainAnalysis.AreaWater(water)) return;
+                        var opposite = index.ForCity(world.TileCity[other]);
+                        if (opposite != null && opposite.Category.Key == category.Key)
+                            for (int j = 1; j < span; j++)
+                                area.Passages.Add(new AW3TileCoord((x + dx * j) % width, y + dy * j));
+                        return;
+                    }
+                }
+
+                if (previous?.world != world || previous.theme != theme) return;
+                foreach (var pair in areas)
+                {
+                    var current = pair.Value;
+                    if (previous.areas.TryGetValue(pair.Key, out var old) && old.Names != null &&
+                        old.Name == current.Name && old.Tiles.Count == current.Tiles.Count &&
+                        old.Tiles.SequenceEqual(current.Tiles) && old.Passages.SetEquals(current.Passages) &&
+                        SameCityValues(old, current))
+                    {
+                        current.Names = old.Names;
+                        ReusedLabels.CountryLabels.AddRange(old.Names);
+                        reusedAreas++;
+                    }
+                }
+                Sort(ReusedLabels);
+            }
+
+            static bool SameCityValues(Area a, Area b)
+            {
+                if (a.CityValueTexts == null && b.CityValueTexts == null) return true;
+                if (a.CityValueTexts == null || b.CityValueTexts == null ||
+                    a.CityValueTexts.Count != b.CityValueTexts.Count) return false;
+                foreach (var pair in a.CityValueTexts)
+                    if (!b.CityValueTexts.TryGetValue(pair.Key, out string text) || text != pair.Value) return false;
+                return true;
+            }
+
+            public AW3MapLabelPlan Fit(CancellationToken token)
+            {
+                token.ThrowIfCancellationRequested();
+                if (FullyReused) return ReusedLabels;
+                var plan = new AW3MapLabelPlan();
+                foreach (var area in areas.Values)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (area.Names == null)
+                    {
+                        area.Names = new List<AW3MapLabelEntry>();
+                        FitThematicArea(area, token);
+                    }
+                    plan.CountryLabels.AddRange(area.Names);
+                }
+                Sort(plan);
+                return plan;
+            }
+
+            void FitThematicArea(Area area, CancellationToken token)
+            {
+                // Split into connected components matching the painted theme wash:
+                // 1) Each connected component gets a primary sweeping label (exact city count if single-city
+                //    quantitative, or the category name for religion/culture/government and multi-city bands).
+                // 2) Whenever a connected component spans multiple cities/realms, also emit lower-priority
+                //    per-realm (or per-city) sub-labels so zooming into one corner of a huge shared-government /
+                //    shared-culture / shared-faith bloc still displays crisp labels right on screen, while
+                //    zoomed-out views deduplicate overlapping sub-labels automatically via screen bounds!
+                bool quantitative = area.CityValueTexts != null;
+                var remaining = new HashSet<AW3TileCoord>(area.Tiles);
+                remaining.UnionWith(area.Passages);
+                var stack = new Stack<AW3TileCoord>();
+                foreach (var start in area.Tiles)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!remaining.Remove(start)) continue;
+                    var compTiles = new List<AW3TileCoord>();
+                    var compPassages = new HashSet<AW3TileCoord>();
+                    var citiesInComp = new Dictionary<int, List<AW3TileCoord>>();
+                    var realmsInComp = new Dictionary<long, List<AW3TileCoord>>();
+                    stack.Push(start);
+                    while (stack.Count > 0)
+                    {
+                        var p = stack.Pop();
+                        if (area.Passages.Contains(p)) compPassages.Add(p);
+                        else
+                        {
+                            compTiles.Add(p);
+                            if (area.TileCityIds.TryGetValue(p, out int cid))
+                            {
+                                if (!citiesInComp.TryGetValue(cid, out var cList))
+                                    citiesInComp.Add(cid, cList = new List<AW3TileCoord>());
+                                cList.Add(p);
+                                long rKey = area.CityRealmKeys.TryGetValue(cid, out long rk) ? rk : -1L;
+                                if (!realmsInComp.TryGetValue(rKey, out var rList))
+                                    realmsInComp.Add(rKey, rList = new List<AW3TileCoord>());
+                                rList.Add(p);
+                            }
+                        }
+                        Visit(p.X - 1, p.Y); Visit(p.X + 1, p.Y); Visit(p.X, p.Y - 1); Visit(p.X, p.Y + 1);
+                    }
+                    void Visit(int x, int y)
+                    {
+                        int wrapped = ((x % width) + width) % width;
+                        var next = new AW3TileCoord(wrapped, y);
+                        if (remaining.Remove(next)) stack.Push(next);
+                    }
+                    if (compTiles.Count == 0) continue;
+                    string primaryLabel = quantitative && citiesInComp.Count == 1 &&
+                        area.CityValueTexts.TryGetValue(citiesInComp.Keys.First(), out string exact)
+                        ? exact : area.Name;
+                    AppendCurves(area.Names, primaryLabel, ParchmentNameCurve.Fit(compTiles, width, token, compPassages, labelAllComponents: true));
+
+                    // Multi-city / multi-realm thematic blocs get secondary local sub-labels for zoomed-in readability.
+                    if (citiesInComp.Count >= 2)
+                    {
+                        if (quantitative)
+                        {
+                            foreach (var pair in citiesInComp)
+                            {
+                                if (pair.Value.Count < 4) continue;
+                                string cityLabel = area.CityValueTexts.TryGetValue(pair.Key, out string val) ? val : area.Name;
+                                AppendCurves(area.Names, cityLabel, ParchmentNameCurve.Fit(pair.Value, width, token, labelAllComponents: false));
+                            }
+                        }
+                        else if (realmsInComp.Count >= 2)
+                        {
+                            foreach (var pair in realmsInComp)
+                            {
+                                if (pair.Value.Count < 4) continue;
+                                AppendCurves(area.Names, area.Name, ParchmentNameCurve.Fit(pair.Value, width, token, labelAllComponents: false));
+                            }
+                        }
+                        else
+                        {
+                            foreach (var pair in citiesInComp)
+                            {
+                                if (pair.Value.Count < 6) continue;
+                                AppendCurves(area.Names, area.Name, ParchmentNameCurve.Fit(pair.Value, width, token, labelAllComponents: false));
+                            }
+                        }
+                    }
+                }
+            }
+
+            void AppendCurves(List<AW3MapLabelEntry> target, string label, List<ParchmentNameCurve> curves)
+            {
+                foreach (var curve in curves)
+                {
+                    var mid = curve.At(.5f, out var tangent);
+                    target.Add(new AW3MapLabelEntry
+                    {
+                        EntityKey = -1L,
+                        DisplayName = label,
+                        FormattedName = label,
+                        TileX = (mid.X % width + width) % width,
+                        TileY = mid.Y,
+                        TileSize = curve.Height,
+                        AreaTiles = curve.Area,
+                        Baseline = curve,
+                        AngleDeg = (float)(Math.Atan2(tangent.Y, tangent.X) * 180 / Math.PI),
+                        IsFocusMember = true
+                    });
+                }
+            }
+
+            static void Sort(AW3MapLabelPlan plan) => plan.CountryLabels.Sort((a, b) =>
+            {
+                int size = b.AreaTiles.CompareTo(a.AreaTiles);
+                if (size != 0) return size;
+                int y = a.TileY.CompareTo(b.TileY);
+                return y != 0 ? y : a.TileX.CompareTo(b.TileX);
+            });
+        }
+    }
+
+    // Curved province names drawn directly onto the Natural Provinces parchment map.
+    // Province names are dynamically localized per sovereign country/culture (and indigenous
+    // regional culture on unclaimed land), so different countries and cultures call the exact
+    // same natural province by different names.
+    public static class ParchmentProvinceLabels
+    {
+        static int StableStringHash(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return 0;
+            unchecked
+            {
+                uint h = 2166136261u;
+                for (int i = 0; i < text.Length; i++)
+                    h = (h ^ text[i]) * 16777619u;
+                return (int)h;
+            }
+        }
+
+        static int ProvinceAnchorTile(EmpireWorld world, int provinceId)
+        {
+            var tiles = world?.Map?.NaturalProvinces?.TilesOf(provinceId);
+            if (tiles == null || tiles.Count == 0) return -1;
+            int minTile = int.MaxValue;
+            for (int i = 0; i < tiles.Count; i++)
+                if (tiles[i] < minTile) minTile = tiles[i];
+            return minTile;
+        }
+
+        static int CultureSalt(string cultureFamily, long cultureKey, long realmKey)
+        {
+            unchecked
+            {
+                int salt = StableStringHash(cultureFamily);
+                if (cultureKey != 0L) salt ^= (int)((cultureKey * 2654435761L) ^ (cultureKey >> 16));
+                if (realmKey != 0L) salt ^= (int)((realmKey * 2246822519L) ^ (realmKey >> 13));
+                return salt;
+            }
+        }
+
+        /// <summary>
+        /// Resolves the deterministic name of <paramref name="provinceId"/> in the language/naming rules
+        /// of a specific culture family (and optional culture/realm identity).
+        /// Different cultures/realms produce distinct, stable names for the exact same province.
+        /// </summary>
+        public static string ProvinceNameForCulture(
+            EmpireWorld world, int provinceId, string cultureFamily, long cultureKey = 0L, long realmKey = 0L)
+        {
+            if (world?.Map?.NaturalProvinces == null || provinceId <= 0) return "";
+            int anchor = ProvinceAnchorTile(world, provinceId);
+            if (anchor < 0) return "";
+
+            string family = !string.IsNullOrWhiteSpace(cultureFamily)
+                ? cultureFamily
+                : CultureGeography.FamilyForSite(world, anchor);
+            int salt = CultureSalt(family, cultureKey, realmKey);
+            int subject = unchecked(provinceId * 131 + anchor ^ salt);
+            string generated = Names.Place(world, subject, family);
+            return string.IsNullOrWhiteSpace(generated) ? "省 #" + provinceId : generated;
+        }
+
+        public static string ProvinceNameForCulture(EmpireWorld world, int provinceId, Culture culture) =>
+            ProvinceNameForCulture(world, provinceId, culture?.Family, culture?.Key ?? 0L, 0L);
+
+        public static string ProvinceNameForRealm(EmpireWorld world, int provinceId, Realm realm)
+        {
+            if (world?.Map?.NaturalProvinces == null || provinceId <= 0) return "";
+            if (realm == null || !realm.Alive) return ProvinceName(world, provinceId);
+
+            // If this realm owns the province and holds a same-culture capital seat here, keep that capital's name.
+            var tiles = world.Map.NaturalProvinces.TilesOf(provinceId);
+            City seatCity = null;
+            for (int i = 0; i < tiles.Count; i++)
+            {
+                int tile = tiles[i];
+                int cid = (uint)tile < (uint)world.TileCity.Length ? world.TileCity[tile] : -1;
+                if (cid >= 0 && cid < world.Cities.Count)
+                {
+                    var city = world.Cities[cid];
+                    if (city?.Alive == true && city.Realm == realm && city.Tile == tile &&
+                        (seatCity == null || city.Id < seatCity.Id))
+                        seatCity = city;
+                }
+            }
+            string realmFamily = Names.PeopleOf(realm);
+            if (seatCity != null && !string.IsNullOrWhiteSpace(seatCity.Name))
+            {
+                string seatFamily = seatCity.Culture?.Family;
+                bool sameCulture = string.IsNullOrEmpty(seatFamily) || string.IsNullOrEmpty(realmFamily) ||
+                                   string.Equals(seatFamily, realmFamily, StringComparison.OrdinalIgnoreCase);
+                if (sameCulture) return seatCity.Name;
+            }
+            long cKey = realm.Culture?.Key ?? 0L;
+            return ProvinceNameForCulture(world, provinceId, realmFamily, cKey, realm.Key);
+        }
+
+        public static string ProvinceName(EmpireWorld world, int provinceId, Realm viewerRealm = null)
+        {
+            var provinces = world?.Map?.NaturalProvinces;
+            if (provinces == null || provinceId <= 0) return "";
+
+            var tiles = provinces.TilesOf(provinceId);
+            if (tiles.Count == 0) return "";
+
+            int ownerCityId = -1;
+            City seatCity = null;
+            Realm wildernessOwner = null;
+            for (int i = 0; i < tiles.Count; i++)
+            {
+                int tile = tiles[i];
+                int cid = (uint)tile < (uint)world.TileCity.Length ? world.TileCity[tile] : -1;
+                if (cid >= 0 && cid < world.Cities.Count)
+                {
+                    var city = world.Cities[cid];
+                    if (city?.Alive == true)
+                    {
+                        if (ownerCityId < 0) ownerCityId = cid;
+                        if (city.Tile == tile && (seatCity == null || city.Id < seatCity.Id)) seatCity = city;
+                    }
+                }
+                else if (wildernessOwner == null)
+                {
+                    var holder = ParchmentPoliticalMap.ClaimedWilderness(world, tile);
+                    if (holder != null && holder.Alive) wildernessOwner = holder;
+                }
+            }
+
+            City ownerCity = ownerCityId >= 0 ? world.Cities[ownerCityId] : null;
+            Realm ownerRealm = ownerCity?.Realm;
+            if (ownerRealm == null || !ownerRealm.Alive) ownerRealm = wildernessOwner;
+
+            // Unclaimed provinces (无主的地块) have no name on the map or inspector.
+            if (ownerRealm == null || !ownerRealm.Alive)
+                return seatCity != null && !string.IsNullOrWhiteSpace(seatCity.Name) ? seatCity.Name : "";
+
+            if (viewerRealm != null && viewerRealm.Alive)
+                return ProvinceNameForRealm(world, provinceId, viewerRealm);
+            return ProvinceNameForRealm(world, provinceId, ownerRealm);
+        }
+
+        static int ComputeCultureStamp(EmpireWorld world)
+        {
+            if (world == null) return 0;
+            unchecked
+            {
+                int stamp = world.LiveRealms.Count * 7919;
+                for (int i = 0; i < world.LiveRealms.Count; i++)
+                {
+                    var r = world.LiveRealms[i];
+                    if (r == null) continue;
+                    stamp = stamp * 31 + r.Id;
+                    if (r.Culture != null)
+                        stamp = stamp * 31 + (int)r.Culture.Key + StableStringHash(r.Culture.Family);
+                }
+                return stamp;
+            }
+        }
+
+        public static Layout Capture(EmpireWorld world, Layout previous = null, Realm viewerRealm = null) =>
+            new Layout(world, previous, viewerRealm);
+
+        public sealed class Layout
+        {
+            sealed class ProvinceArea
+            {
+                public readonly int Id;
+                public readonly string Name;
+                public readonly List<AW3TileCoord> Tiles;
+                public List<AW3MapLabelEntry> Names;
+
+                public ProvinceArea(int id, string name, List<AW3TileCoord> tiles)
+                {
+                    Id = id;
+                    Name = name;
+                    Tiles = tiles;
+                }
+            }
+
+            readonly Dictionary<int, ProvinceArea> areas = new();
+            readonly EmpireWorld world;
+            readonly int width;
+            readonly int provinceRevision;
+            readonly int territoryRevision;
+            readonly int wildernessVersion;
+            readonly int cultureStamp;
+            readonly long viewerRealmKey;
+            readonly int reusedAreas;
+
+            public AW3MapLabelPlan ReusedLabels { get; }
+            public bool FullyReused => reusedAreas == areas.Count;
+            public bool Matches(EmpireWorld candidate, Realm viewerRealm = null) =>
+                candidate != null && candidate == world &&
+                candidate.Map?.NaturalProvinces?.Revision == provinceRevision &&
+                candidate.TerritoryRevision == territoryRevision &&
+                WildernessSystem.Version == wildernessVersion &&
+                ComputeCultureStamp(candidate) == cultureStamp &&
+                (viewerRealm?.Alive == true ? viewerRealm.Key : -1L) == viewerRealmKey;
+
+            internal Layout(EmpireWorld world, Layout previous, Realm viewerRealm = null)
+            {
+                this.world = world;
+                width = world?.Width ?? 0;
+                var provinces = world?.Map?.NaturalProvinces;
+                provinceRevision = provinces?.Revision ?? -1;
+                territoryRevision = world?.TerritoryRevision ?? -1;
+                wildernessVersion = WildernessSystem.Version;
+                cultureStamp = ComputeCultureStamp(world);
+                viewerRealmKey = viewerRealm?.Alive == true ? viewerRealm.Key : -1L;
+                ReusedLabels = new AW3MapLabelPlan();
+                if (provinces == null || width <= 0) return;
+
+                var byId = new Dictionary<int, List<AW3TileCoord>>();
+                for (int tile = 0; tile < world.Map.Count; tile++)
+                {
+                    int id = provinces.ProvinceAt(tile);
+                    if (id <= 0) continue;
+                    if (!byId.TryGetValue(id, out var list)) byId.Add(id, list = new List<AW3TileCoord>());
+                    list.Add(new AW3TileCoord(tile % width, tile / width));
+                }
+
+                bool canReuse = previous?.world == world;
+                foreach (var pair in byId)
+                {
+                    int id = pair.Key;
+                    string name = ProvinceName(world, id, viewerRealm);
+                    if (string.IsNullOrWhiteSpace(name)) continue;
+                    var area = new ProvinceArea(id, name, pair.Value);
+                    areas.Add(id, area);
+                    if (canReuse && previous.areas.TryGetValue(id, out var old) && old.Names != null &&
+                        old.Name == name && old.Tiles.Count == area.Tiles.Count && old.Tiles.SequenceEqual(area.Tiles))
+                    {
+                        area.Names = old.Names;
+                        ReusedLabels.CountryLabels.AddRange(old.Names);
+                        reusedAreas++;
+                    }
+                }
+                Sort(ReusedLabels);
+            }
+
+            public AW3MapLabelPlan Fit(CancellationToken token)
+            {
+                token.ThrowIfCancellationRequested();
+                if (FullyReused) return ReusedLabels;
+                var plan = new AW3MapLabelPlan();
+                foreach (var area in areas.Values)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (area.Names == null)
+                    {
+                        area.Names = new List<AW3MapLabelEntry>();
+                        foreach (var curve in ParchmentNameCurve.FitProvince(area.Tiles, width, token))
+                        {
+                            var mid = curve.At(.5f, out var tangent);
+                            area.Names.Add(new AW3MapLabelEntry
+                            {
+                                EntityKey = -1L,
+                                DisplayName = area.Name,
+                                FormattedName = area.Name,
+                                TileX = (mid.X % width + width) % width,
+                                TileY = mid.Y,
+                                TileSize = curve.Height,
+                                AreaTiles = curve.Area,
+                                Baseline = curve,
+                                AngleDeg = (float)(Math.Atan2(tangent.Y, tangent.X) * 180 / Math.PI),
+                                IsFocusMember = true
+                            });
+                        }
+                    }
+                    plan.CountryLabels.AddRange(area.Names);
+                }
+                Sort(plan);
+                return plan;
+            }
+
+            static void Sort(AW3MapLabelPlan plan) => plan.CountryLabels.Sort((a, b) =>
+            {
+                int size = b.AreaTiles.CompareTo(a.AreaTiles);
+                if (size != 0) return size;
+                int y = a.TileY.CompareTo(b.TileY);
+                return y != 0 ? y : a.TileX.CompareTo(b.TileX);
+            });
+        }
+    }
+}

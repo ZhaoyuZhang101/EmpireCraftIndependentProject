@@ -1,0 +1,961 @@
+using System;
+using System.Collections.Generic;
+using Orbis.Flat;
+
+namespace EmpireCraft.Core
+{
+    /// <summary>
+    /// Five-stage growth ladder for subordinate settlements inside a capital's (首府) controlled territory:
+    ///   Hamlet (聚落) -> Village (村庄) -> Town (小镇) -> SmallCity (小城/县城) -> LargeCity (大城).
+    /// Subordinate settlements always remain administratively attached to their parent capital City,
+    /// whereas forward colonization outside owned territory founds a brand-new capital City.
+    /// </summary>
+    public enum SubordinateSettlementStage : int
+    {
+        Hamlet = 0,     // 聚落
+        Village = 1,    // 村庄
+        Town = 2,       // 小镇
+        SmallCity = 3,  // 小城（县城）
+        LargeCity = 4   // 大城
+    }
+
+    public readonly struct ProvinceCaptureStatus
+    {
+        public readonly int TotalSettlements;
+        public readonly int OccupiedByHostiles;
+        public readonly int OccupiedBySide;
+        public readonly bool CapitalOccupiedByHostiles;
+        public readonly bool CapitalOccupiedBySide;
+
+        public bool AllOccupiedByHostiles => TotalSettlements > 0 && OccupiedByHostiles >= TotalSettlements;
+        public bool AllOccupiedBySide => TotalSettlements > 0 && OccupiedBySide >= TotalSettlements;
+        public bool CapitalOnly => TotalSettlements <= 1;
+
+        public ProvinceCaptureStatus(int total, int hostiles, int side, bool capHostiles, bool capSide)
+        {
+            TotalSettlements = total;
+            OccupiedByHostiles = hostiles;
+            OccupiedBySide = side;
+            CapitalOccupiedByHostiles = capHostiles;
+            CapitalOccupiedBySide = capSide;
+        }
+    }
+
+    /// <summary>
+    /// Coordinates the Grand-Province (首府/主城) -> NaturalProvince (自然省块/县域) -> Subordinate Settlement
+    /// (聚落 -> 村庄 -> 小镇 -> 小城 -> 大城) hierarchy and enforces full-settlement wartime occupation:
+    ///   - Every natural province annexed by a capital may host a county-level subordinate settlement whose
+    ///     ownership ALWAYS stays under the parent capital City.
+    ///   - Forward colonization (PioneerSettlementSystem / StateSettlementSystem) founds new capital Cities.
+    ///   - In wartime, taking a big province requires occupying EVERY standing settlement inside the capital's
+    ///     territory (the capital plus every subordinate settlement, explicitly including hamlets and villages).
+    ///   - If a big province contains ONLY the capital (no subordinate villages/towns/cities), taking the
+    ///     capital alone immediately secures control of the entire big province.
+    /// </summary>
+    public static class ProvinceSettlementSystem
+    {
+        public const int MaxStage = (int)SubordinateSettlementStage.LargeCity;
+        const int FoundCooldownMonths = 12;
+        const double HamletToVillageYears = 2.0;
+        const double VillageToTownYears = 4.0;
+        const double TownToSmallCityYears = 8.0;
+        const double SmallToLargeCityYears = 14.0;
+
+        static EmpireWorld trackedWorld;
+        static readonly Dictionary<long, int> lastFoundMonthByCapital = new Dictionary<long, int>();
+
+        static void EnsureWorld(EmpireWorld world)
+        {
+            if (ReferenceEquals(trackedWorld, world)) return;
+            trackedWorld = world;
+            lastFoundMonthByCapital.Clear();
+        }
+
+        public static void ResetWorldState()
+        {
+            trackedWorld = null;
+            lastFoundMonthByCapital.Clear();
+        }
+
+        public static SubordinateSettlementStage StageOf(RuralSettlement s)
+        {
+            if (s == null || s.fort) return SubordinateSettlementStage.Village;
+            if (s.stage >= 0)
+                return (SubordinateSettlementStage)Math.Max(0, Math.Min(MaxStage, s.stage));
+            if (!s.town) return SubordinateSettlementStage.Village;
+            if (!s.walled) return SubordinateSettlementStage.Town;
+            return s.size >= 6 ? SubordinateSettlementStage.LargeCity : SubordinateSettlementStage.SmallCity;
+        }
+
+        public static void SetStage(RuralSettlement s, SubordinateSettlementStage stage)
+        {
+            if (s == null || s.cleared || s.fort) return;
+            int clamped = Math.Max(0, Math.Min(MaxStage, (int)stage));
+            s.stage = clamped;
+            s.town = clamped >= (int)SubordinateSettlementStage.Town;
+            s.walled = clamped >= (int)SubordinateSettlementStage.SmallCity;
+            s.size = clamped switch
+            {
+                0 => 0,
+                1 => 1,
+                2 => 3,
+                3 => 4,
+                _ => 6
+            };
+            RuralSettlementSystem.Touch();
+            CityDistricts.Reset();
+        }
+
+        public static string StageName(SubordinateSettlementStage stage) => stage switch
+        {
+            SubordinateSettlementStage.Hamlet => LM.Has("settlement_kind_hamlet") ? LM.Get("settlement_kind_hamlet") : "聚落",
+            SubordinateSettlementStage.Village => LM.Has("settlement_kind_village_full") ? LM.Get("settlement_kind_village_full") : "村庄",
+            SubordinateSettlementStage.Town => LM.Has("settlement_kind_small_town") ? LM.Get("settlement_kind_small_town") : "小镇",
+            SubordinateSettlementStage.SmallCity => LM.Has("settlement_kind_small_city") ? LM.Get("settlement_kind_small_city") : "小城",
+            _ => LM.Has("settlement_kind_large_city") ? LM.Get("settlement_kind_large_city") : "大城"
+        };
+
+        public static string StageName(RuralSettlement s)
+        {
+            if (s == null) return "聚落";
+            if (s.fort) return RuralSettlementSystem.TierName(s);
+            if (s.yurt) return RuralSettlementSystem.TierName(s);
+            return StageName(StageOf(s));
+        }
+
+        public static float PopulationWeight(RuralSettlement s)
+        {
+            if (s == null || s.fort) return 0f;
+            return StageOf(s) switch
+            {
+                SubordinateSettlementStage.Hamlet => 0.5f,
+                SubordinateSettlementStage.Village => 1.0f,
+                SubordinateSettlementStage.Town => 2.5f,
+                SubordinateSettlementStage.SmallCity => 4.5f,
+                _ => 7.0f
+            };
+        }
+
+        public static float CatalogStrength(RuralSettlement s)
+        {
+            if (s == null) return 0.24f;
+            return StageOf(s) switch
+            {
+                SubordinateSettlementStage.Hamlet => 0.20f,
+                SubordinateSettlementStage.Village => 0.28f,
+                SubordinateSettlementStage.Town => 0.42f,
+                SubordinateSettlementStage.SmallCity => 0.56f,
+                _ => 0.72f
+            };
+        }
+
+        public static string SuffixFor(RuralSettlement s) => StageOf(s) switch
+        {
+            SubordinateSettlementStage.Hamlet => "聚落",
+            SubordinateSettlementStage.Village => "村",
+            SubordinateSettlementStage.Town => "镇",
+            SubordinateSettlementStage.SmallCity => "县",
+            _ => "城"
+        };
+
+        public static int ProvinceIdOf(EmpireWorld world, RuralSettlement s)
+        {
+            var provinces = world?.Map?.NaturalProvinces;
+            if (provinces == null || s == null) return 0;
+            if ((uint)s.x >= (uint)world.Width || (uint)s.y >= (uint)world.Height) return 0;
+            return provinces.ProvinceAt(world.Map.Index(s.x, s.y));
+        }
+
+        /// <summary>
+        /// Returns all standing subordinate civic settlements inside a capital's territory
+        /// (explicitly including hamlets, villages, towns, small cities and large cities).
+        /// </summary>
+        public static List<RuralSettlement> StandingSubordinates(City capital)
+        {
+            var result = new List<RuralSettlement>();
+            if (capital == null || capital.IsGone()) return result;
+            var list = RuralSettlementSystem.InCity(capital);
+            for (int i = 0; i < list.Count; i++)
+            {
+                var s = list[i];
+                if (s == null || s.cleared || s.fort || s.ruined_at >= 0d) continue;
+                result.Add(s);
+            }
+            return result;
+        }
+
+        public static RuralSettlement SettlementInProvince(EmpireWorld world, City capital, int provinceId)
+        {
+            if (world?.Map?.NaturalProvinces == null || capital == null || provinceId <= 0) return null;
+            var list = StandingSubordinates(capital);
+            for (int i = 0; i < list.Count; i++)
+            {
+                if (ProvinceIdOf(world, list[i]) == provinceId) return list[i];
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Founds a brand-new subordinate settlement (starting as 聚落 / Hamlet by default) inside
+        /// the capital's already controlled territory. Ownership ALWAYS stays attached to the capital City.
+        /// </summary>
+        public static RuralSettlement FoundSubordinateInCapital(
+            EmpireWorld world, City capital, int tile, out string reason,
+            SubordinateSettlementStage initialStage = SubordinateSettlementStage.Hamlet,
+            bool manual = false)
+        {
+            reason = null;
+            if (world?.Map == null || capital == null || !capital.Alive)
+            {
+                reason = "settlement_place_no_city";
+                return null;
+            }
+            if ((uint)tile >= (uint)world.Map.Count || world.TileCity[tile] != capital.Id)
+            {
+                reason = "settlement_outside_capital";
+                return null;
+            }
+            if (tile == capital.Tile)
+            {
+                reason = "settlement_place_urban";
+                return null;
+            }
+            var map = world.Map;
+            if (map.Water[tile] != WaterKind.Land || (!manual && !world.Settleable(tile)))
+            {
+                reason = "settlement_place_no_land";
+                return null;
+            }
+            int tx = tile % map.Width, ty = tile / map.Width;
+            if (RuralSettlementSystem.At(tx, ty) != null)
+            {
+                reason = "settlement_place_taken";
+                return null;
+            }
+
+            // Enforce at most one county-level civic settlement per natural province (excluding the capital's own province
+            // when the capital already spans multiple provinces, unless placed manually on a distinct open tile).
+            var provinces = map.NaturalProvinces;
+            if (!manual && provinces != null)
+            {
+                int pid = provinces.ProvinceAt(tile);
+                int capPid = provinces.ProvinceAt(capital.Tile);
+                if (pid <= 0 || pid == capPid)
+                {
+                    reason = "settlement_same_province_as_capital";
+                    return null;
+                }
+                if (SettlementInProvince(world, capital, pid) != null)
+                {
+                    reason = "settlement_province_already_has_seat";
+                    return null;
+                }
+            }
+
+            if (!manual && !SettlementGround.TryFooting(map, tile, true, out _))
+            {
+                reason = "settlement_place_no_land";
+                return null;
+            }
+
+            bool isTown = (int)initialStage >= (int)SubordinateSettlementStage.Town;
+            bool isWalled = (int)initialStage >= (int)SubordinateSettlementStage.SmallCity;
+            int size = (int)initialStage switch { 0 => 0, 1 => 1, 2 => 3, 3 => 4, _ => 6 };
+            var rec = RuralSettlementSystem.Add(tx, ty, isTown, size, isWalled);
+            rec.stage = (int)initialStage;
+            if (RuralSettlementSystem.YurtCity(capital) && (manual || RuralSettlementSystem.YurtGround(tx, ty, isTown, size)))
+                RuralSettlementSystem.MarkYurt(rec, true);
+            RuralSettlementSystem.Label(rec);
+            CityDistricts.Reset();
+
+            var harvest = FlatHarvestResources.Of(map);
+            var stock = harvest.CityStock(OverlandEconomyDirector.StockIdForSite(-rec.id, true));
+            if (stock != null) { stock.Grain += 10; stock.Wood += 6; }
+            return rec;
+        }
+
+        /// <summary>
+        /// Evaluates whether a subordinate settlement qualifies to grow along the 5-stage hierarchy:
+        ///   聚落 (Hamlet) -> 村庄 (Village) -> 小镇 (Town) -> 小城 (SmallCity) -> 大城 (LargeCity).
+        /// Ownership NEVER detaches from the parent capital City.
+        /// </summary>
+        public static bool TryPromoteSubordinate(EmpireWorld world, City capital, RuralSettlement s)
+        {
+            if (world == null || capital == null || !capital.Alive || s == null || s.cleared || s.fort || s.ruined_at >= 0d)
+                return false;
+            var current = StageOf(s);
+            if (current >= SubordinateSettlementStage.LargeCity) return false;
+
+            int pop = OverlandEconomyDirector.GetSuburbanPopulation(world, s, capital);
+            int migrants = OverlandEconomyDirector.GetSuburbanMigrantsOf(world, s.id);
+            double ageYears = s.founded >= 0d ? Math.Max(0d, GameClock.YearsSince(s.founded)) : 6d;
+            string culture = capital.Realm != null ? TechnologySystem.GetCultureOf(capital.Realm) : "";
+            int era = string.IsNullOrEmpty(culture) ? 1 : Math.Max(1, TechnologySystem.GetEraTier(culture));
+
+            bool promote = current switch
+            {
+                SubordinateSettlementStage.Hamlet =>
+                    pop >= 60 || migrants >= 24 || ageYears >= HamletToVillageYears,
+                SubordinateSettlementStage.Village =>
+                    (pop >= 200 || migrants >= 72) && (ageYears >= VillageToTownYears || migrants >= 72),
+                SubordinateSettlementStage.Town =>
+                    !s.yurt && pop >= 550 && era >= 2 && ageYears >= TownToSmallCityYears,
+                SubordinateSettlementStage.SmallCity =>
+                    !s.yurt && pop >= 1600 && era >= 3 && ageYears >= SmallToLargeCityYears,
+                _ => false
+            };
+            if (!promote) return false;
+
+            SetStage(s, (SubordinateSettlementStage)((int)current + 1));
+            return true;
+        }
+
+        /// <summary>
+        /// Monthly simulation pass:
+        ///   1) Evolves existing subordinate settlements along 聚落 -> 村庄 -> 小镇 -> 小城 -> 大城.
+        ///   2) In capitals that control multiple natural provinces, gradually establishes a county
+        ///      settlement (starting as 聚落) in unseated subordinate provinces (still permanently owned by the capital).
+        /// Forward colonization outside owned land stays strictly in PioneerSettlementSystem / StateSettlementSystem
+        /// and continues founding brand-new capital Cities.
+        /// </summary>
+        public static void MonthTick(EmpireWorld world)
+        {
+            if (world?.Map == null || !ReferenceEquals(world, EmpireWorld.Current)) return;
+            if (RuralSettlementSystem.Fixed || ModClass.IS_CLEAR) return;
+            EnsureWorld(world);
+
+            var map = world.Map;
+            var provinces = map.NaturalProvinces;
+
+            for (int i = 0; i < world.Cities.Count; i++)
+            {
+                var capital = world.Cities[i];
+                if (capital == null || !capital.Alive || capital.IsGone() || capital.Realm == null || capital.Realm.IsWild) continue;
+                if (capital.HasPioneerFrontier || capital.HasOccupiedZones() || capital.Realm.HasEnemies()) continue;
+
+                // 1) Evolve existing subordinate settlements under this capital
+                var subs = StandingSubordinates(capital);
+                for (int k = 0; k < subs.Count; k++)
+                    TryPromoteSubordinate(world, capital, subs[k]);
+
+                // 2) Establish a new county settlement (聚落) inside one unseated natural province owned by this capital
+                if (provinces == null || capital.Population < 450) continue;
+                if (lastFoundMonthByCapital.TryGetValue(capital.Key, out int lastMonth) &&
+                    world.Month - lastMonth < FoundCooldownMonths)
+                    continue;
+
+                int capPid = provinces.ProvinceAt(capital.Tile);
+                if (capPid <= 0) continue;
+
+                var seatedProvinces = new HashSet<int> { capPid };
+                for (int k = 0; k < subs.Count; k++)
+                {
+                    int pid = ProvinceIdOf(world, subs[k]);
+                    if (pid > 0) seatedProvinces.Add(pid);
+                }
+
+                // Collect unseated natural provinces currently controlled by this capital
+                var candidateByProvince = new Dictionary<int, (int tile, float score)>();
+                for (int tIdx = 0; tIdx < capital.Tiles.Count; tIdx++)
+                {
+                    int tile = capital.Tiles[tIdx];
+                    if (tile == capital.Tile || map.Water[tile] != WaterKind.Land || !world.Settleable(tile)) continue;
+                    int pid = provinces.ProvinceAt(tile);
+                    if (pid <= 0 || seatedProvinces.Contains(pid)) continue;
+                    if (world.Distance(capital.Tile, tile) < 2.0f) continue;
+                    if (!SettlementGround.RoadTile(map, tile)) continue;
+                    int tx = tile % map.Width, ty = tile / map.Width;
+                    if (RuralSettlementSystem.At(tx, ty) != null) continue;
+
+                    bool crowded = false;
+                    for (int k = 0; k < subs.Count; k++)
+                    {
+                        if (world.Distance(tile, map.Index(subs[k].x, subs[k].y)) < 2.0f) { crowded = true; break; }
+                    }
+                    if (crowded) continue;
+
+                    float score = EmpireBootstrap.SiteScore(world, tile) + map.Fertility[tile] * 1.5f;
+                    if (score < 0f) continue;
+                    if (!candidateByProvince.TryGetValue(pid, out var cur) || score > cur.score)
+                        candidateByProvince[pid] = (tile, score);
+                }
+
+                if (candidateByProvince.Count == 0) continue;
+
+                // Pick the best unseated province and verify dry footing
+                int bestTile = -1;
+                float bestScore = float.NegativeInfinity;
+                foreach (var kv in candidateByProvince)
+                {
+                    if (kv.Value.score <= bestScore) continue;
+                    if (!SettlementGround.TryFooting(map, kv.Value.tile, true, out _)) continue;
+                    bestScore = kv.Value.score;
+                    bestTile = kv.Value.tile;
+                }
+                if (bestTile < 0) continue;
+
+                var created = FoundSubordinateInCapital(world, capital, bestTile, out _, SubordinateSettlementStage.Hamlet, manual: false);
+                if (created != null)
+                    lastFoundMonthByCapital[capital.Key] = world.Month;
+            }
+        }
+
+        // ==================== Wartime Full-Settlement Capture Rules ====================
+
+        /// <summary>
+        /// Collects every distinct settlement zone that MUST be occupied to capture a big province (City):
+        ///   - Always includes the capital's own seat zone (首府).
+        ///   - Includes EVERY standing subordinate settlement zone inside the capital's territory
+        ///     (聚落, 村庄, 小镇, 小城, 大城 — explicitly including villages!).
+        ///   - When a big province has ONLY the capital, the list has Count == 1 (just the capital).
+        /// </summary>
+        public static void CollectRequiredSettlementZones(City city, List<Cell> result)
+        {
+            result.Clear();
+            if (city == null || city.IsGone()) return;
+            var seen = new HashSet<int>();
+            var seat = city.SeatCell()?.Zone;
+            if (seat != null && seat.City == city && seen.Add(seat.Index))
+                result.Add(seat);
+
+            var world = city.World ?? EmpireWorld.Current;
+            if (world == null) return;
+            var subs = StandingSubordinates(city);
+            for (int i = 0; i < subs.Count; i++)
+            {
+                var s = subs[i];
+                var zone = world.CellAt(s.x, s.y)?.Zone;
+                if (zone == null || zone.City != city || TerrainSystem.Impassable(zone)) continue;
+                if (seen.Add(zone.Index)) result.Add(zone);
+            }
+        }
+
+        /// <summary>
+        /// Evaluates wartime settlement occupation progress for a big province (capital + all subordinate settlements).
+        /// </summary>
+        public static ProvinceCaptureStatus EvaluateCaptureStatus(City city, Realm attackerSide = null)
+        {
+            if (city == null || city.IsGone() || city.Realm == null)
+                return default;
+
+            var owner = city.Realm;
+            var seat = city.SeatCell()?.Zone;
+            var zones = new List<Cell>(8);
+            CollectRequiredSettlementZones(city, zones);
+            if (zones.Count == 0) return default;
+
+            int occupiedHostile = 0, occupiedSide = 0;
+            bool capHostile = false, capSide = false;
+            for (int i = 0; i < zones.Count; i++)
+            {
+                var z = zones[i];
+                var occ = city.GetTileZoneOccupier(z);
+                bool hostileHeld = occ != null && occ != owner && !occ.IsGone() && !occ.IsNeutral() &&
+                                   (!occ.IsOnSameSide(owner) || FrontSystem.Hostile(occ, owner));
+                bool sideHeld = hostileHeld && attackerSide != null &&
+                                (occ == attackerSide || FrontSystem.Friendly(attackerSide, occ));
+                if (hostileHeld) occupiedHostile++;
+                if (sideHeld) occupiedSide++;
+                if (seat != null && z.Index == seat.Index)
+                {
+                    capHostile = hostileHeld;
+                    capSide = sideHeld;
+                }
+            }
+            return new ProvinceCaptureStatus(zones.Count, occupiedHostile, occupiedSide, capHostile, capSide);
+        }
+
+        public static bool AreAllSettlementsOccupiedBySide(City city, Realm side) =>
+            EvaluateCaptureStatus(city, side).AllOccupiedBySide;
+
+        public static bool AreAllSettlementsOccupiedByEnemies(City city) =>
+            EvaluateCaptureStatus(city).AllOccupiedByHostiles;
+
+        /// <summary>
+        /// True when taking/controlling <paramref name="zone"/> occupies an uncaptured settlement
+        /// (capital OR subordinate hamlet/village/town/small city/large city).
+        /// </summary>
+        public static bool IsUnoccupiedSettlementZone(City city, Cell zone, Realm attacker)
+        {
+            if (city == null || zone == null || attacker == null) return false;
+            if (FrontSystem.Friendly(attacker, FrontSystem.Controller(zone))) return false;
+            var seat = city.SeatCell()?.Zone;
+            if (seat != null && zone.Index == seat.Index) return true;
+            var inZone = RuralSettlementSystem.InZone(zone);
+            for (int i = 0; i < inZone.Count; i++)
+            {
+                var s = inZone[i];
+                if (s != null && !s.cleared && !s.fort && s.ruined_at < 0d) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// True when any cell inside <paramref name="piece"/> holds the capital seat or a standing subordinate
+        /// settlement, preventing free encirclement auto-flips without capturing the settlement itself.
+        /// </summary>
+        public static bool ContainsStandingSettlement(City city, List<Cell> piece)
+        {
+            if (city == null || piece == null || piece.Count == 0) return false;
+            var seat = city.SeatCell()?.Zone;
+            for (int i = 0; i < piece.Count; i++)
+            {
+                var z = piece[i];
+                if (z == null) continue;
+                if (seat != null && z.Index == seat.Index) return true;
+                var list = RuralSettlementSystem.InZone(z);
+                for (int k = 0; k < list.Count; k++)
+                {
+                    var s = list[k];
+                    if (s != null && !s.cleared && !s.fort && s.ruined_at < 0d) return true;
+                }
+            }
+            return false;
+        }
+
+        // ==================== Decoupled State Administrative Planning ====================
+        // Every NaturalProvince carries a potential settlement site; physical settlements
+        // (聚落/村庄/小镇/小城/大城) are independent of administrative hierarchy. A realm's
+        // administrative division simply assigns NaturalProvinces to administrative provinces (City)
+        // and designates which settlement serves as each administrative province's capital (首府),
+        // allowing different realms ruling the same region to impose completely different layouts.
+
+        /// <summary>
+        /// Returns the natural potential settlement tile for any land NaturalProvince:
+        /// existing capital seat if present, else existing standing subordinate settlement,
+        /// else the highest-scoring dry settleable site inside the province.
+        /// </summary>
+        public static int PotentialSeatOfProvince(EmpireWorld world, int provinceId)
+        {
+            var provinces = world?.Map?.NaturalProvinces;
+            if (provinces == null || provinceId <= 0) return -1;
+            var tiles = provinces.TilesOf(provinceId);
+            if (tiles == null || tiles.Count == 0) return -1;
+
+            var map = world.Map;
+            // 1) Existing capital seat in this province
+            for (int i = 0; i < world.Cities.Count; i++)
+            {
+                var c = world.Cities[i];
+                if (c != null && c.Alive && (uint)c.Tile < (uint)map.Count && provinces.ProvinceAt(c.Tile) == provinceId)
+                    return c.Tile;
+            }
+            // 2) Existing standing settlement in this province
+            for (int i = 0; i < tiles.Count; i++)
+            {
+                int t = tiles[i];
+                var r = RuralSettlementSystem.At(t % map.Width, t / map.Width);
+                if (r != null && !r.cleared && !r.fort && r.ruined_at < 0d)
+                    return t;
+            }
+            // 3) Best potential dry settleable site inside this province
+            int bestTile = -1;
+            float bestScore = float.NegativeInfinity;
+            for (int i = 0; i < tiles.Count; i++)
+            {
+                int t = tiles[i];
+                if (map.Water[t] != WaterKind.Land || !world.Settleable(t)) continue;
+                float score = EmpireBootstrap.SiteScore(world, t) + map.Fertility[t] * 1.5f;
+                if (SettlementGround.RoadTile(map, t)) score += 1.5f;
+                if (SettlementGround.TryFooting(map, t, true, out _)) score += 2.0f;
+                if (score > bestScore || (score == bestScore && (bestTile < 0 || t < bestTile)))
+                {
+                    bestScore = score;
+                    bestTile = t;
+                }
+            }
+            return bestTile;
+        }
+
+        /// <summary>Returns the administrative province (City) currently assigned to <paramref name="provinceId"/>, or null if unowned/mixed.</summary>
+        public static City OwningAdminProvince(EmpireWorld world, int provinceId)
+        {
+            var provinces = world?.Map?.NaturalProvinces;
+            if (provinces == null || provinceId <= 0) return null;
+            var tiles = provinces.TilesOf(provinceId);
+            if (tiles == null || tiles.Count == 0) return null;
+            int owner = -1;
+            for (int i = 0; i < tiles.Count; i++)
+            {
+                int cid = world.TileCity[tiles[i]];
+                if (cid < 0) return null;
+                if (owner < 0) owner = cid;
+                else if (owner != cid) return null;
+            }
+            return owner >= 0 && owner < world.Cities.Count && world.Cities[owner].Alive ? world.Cities[owner] : null;
+        }
+
+        /// <summary>Returns the sorted distinct NaturalProvince IDs currently governed by <paramref name="adminProvince"/>.</summary>
+        public static List<int> OwnedNaturalProvinces(EmpireWorld world, City adminProvince)
+        {
+            var result = new List<int>();
+            var provinces = world?.Map?.NaturalProvinces;
+            if (provinces == null || adminProvince == null || !adminProvince.Alive) return result;
+            var seen = new HashSet<int>();
+            for (int i = 0; i < adminProvince.Tiles.Count; i++)
+            {
+                int pid = provinces.ProvinceAt(adminProvince.Tiles[i]);
+                if (pid > 0 && seen.Add(pid)) result.Add(pid);
+            }
+            result.Sort();
+            return result;
+        }
+
+        static SubordinateSettlementStage DemotedStageForPopulation(double population)
+        {
+            if (population >= 6000d) return SubordinateSettlementStage.LargeCity;
+            if (population >= 2000d) return SubordinateSettlementStage.SmallCity;
+            if (population >= 600d) return SubordinateSettlementStage.Town;
+            if (population >= 150d) return SubordinateSettlementStage.Village;
+            return SubordinateSettlementStage.Hamlet;
+        }
+
+        static int PromotedPopulationForStage(SubordinateSettlementStage stage) => stage switch
+        {
+            SubordinateSettlementStage.LargeCity => 3000,
+            SubordinateSettlementStage.SmallCity => 1200,
+            SubordinateSettlementStage.Town => 500,
+            SubordinateSettlementStage.Village => 240,
+            _ => 120
+        };
+
+        /// <summary>
+        /// Administrative re-zoning: reassigns a whole NaturalProvince from one administrative province
+        /// to another within the SAME realm. Any physical settlement sitting on that NaturalProvince
+        /// automatically follows the tile ownership to <paramref name="targetAdmin"/> without modifying
+        /// the settlement entity itself.
+        /// </summary>
+        public static bool ReassignProvince(EmpireWorld world, int provinceId, City targetAdmin, out string reason)
+        {
+            reason = null;
+            var provinces = world?.Map?.NaturalProvinces;
+            if (provinces == null || targetAdmin == null || !targetAdmin.Alive || targetAdmin.Realm == null || !targetAdmin.Realm.Alive)
+            {
+                reason = "admin_invalid_target";
+                return false;
+            }
+            var sourceAdmin = OwningAdminProvince(world, provinceId);
+            if (sourceAdmin == null || !sourceAdmin.Alive)
+            {
+                reason = "admin_province_unowned";
+                return false;
+            }
+            if (sourceAdmin == targetAdmin)
+            {
+                reason = "admin_same_province";
+                return false;
+            }
+            if (sourceAdmin.Realm != targetAdmin.Realm)
+            {
+                reason = "admin_different_realm";
+                return false;
+            }
+            if (provinces.ProvinceAt(sourceAdmin.Tile) == provinceId)
+            {
+                reason = "admin_cannot_reassign_seat_province";
+                return false;
+            }
+            if (sourceAdmin.HasOccupiedZones() || targetAdmin.HasOccupiedZones())
+            {
+                reason = "admin_under_occupation";
+                return false;
+            }
+
+            var tiles = provinces.TilesOf(provinceId);
+            int sourceTotalBefore = Math.Max(1, sourceAdmin.Tiles.Count);
+            double movePop = Math.Min(Math.Max(0d, sourceAdmin.Population - 50d),
+                sourceAdmin.Population * ((double)tiles.Count / sourceTotalBefore) * 0.65);
+
+            var movingSet = new HashSet<int>(tiles);
+            sourceAdmin.Tiles.RemoveAll(t => movingSet.Contains(t));
+            int insertAt = targetAdmin.Tiles.Count;
+            for (int i = 0; i < tiles.Count; i++)
+            {
+                int t = tiles[i];
+                world.TileCity[t] = targetAdmin.Id;
+                targetAdmin.Tiles.Add(t);
+            }
+            targetAdmin.Tiles.Sort(insertAt, targetAdmin.Tiles.Count - insertAt, Comparer<int>.Default);
+
+            if (movePop > 0d)
+            {
+                sourceAdmin.Population -= movePop;
+                targetAdmin.Population += movePop;
+            }
+
+            world.TerritoryRevision++;
+            world.Map.MarkProvinceOwnershipEdited();
+            RuralSettlementSystem.Touch();
+            CityDistricts.Reset();
+            return true;
+        }
+
+        /// <summary>
+        /// Designates any dry settleable site/settlement inside an administrative province as its new
+        /// capital seat (首府). The old capital remains standing on the map as a physical subordinate
+        /// settlement (with its name and stage preserved), and any existing settlement at the new seat
+        /// is seamlessly elevated into the capital seat.
+        /// </summary>
+        public static bool DesignateProvinceCapital(EmpireWorld world, City adminProvince, int newSeatTile, out string reason)
+        {
+            reason = null;
+            if (world?.Map == null || adminProvince == null || !adminProvince.Alive || adminProvince.Realm == null)
+            {
+                reason = "admin_invalid_city";
+                return false;
+            }
+            if (adminProvince.HasOccupiedZones())
+            {
+                reason = "admin_under_occupation";
+                return false;
+            }
+            if ((uint)newSeatTile >= (uint)world.Map.Count || world.TileCity[newSeatTile] != adminProvince.Id ||
+                world.Map.Water[newSeatTile] != WaterKind.Land || !world.Settleable(newSeatTile))
+            {
+                reason = "admin_invalid_seat_tile";
+                return false;
+            }
+            if (newSeatTile == adminProvince.Tile)
+            {
+                reason = "admin_already_capital";
+                return false;
+            }
+
+            var map = world.Map;
+            int oldTile = adminProvince.Tile;
+            string oldName = adminProvince.Name;
+            int newX = newSeatTile % map.Width, newY = newSeatTile / map.Width;
+            int oldX = oldTile % map.Width, oldY = oldTile / map.Width;
+
+            // If a standing settlement already exists at the chosen site, inherit its name & elevate it.
+            var existingAtNew = RuralSettlementSystem.At(newX, newY);
+            string promotedName = existingAtNew != null && !existingAtNew.cleared && !existingAtNew.fort
+                ? (!string.IsNullOrWhiteSpace(existingAtNew.name) ? existingAtNew.name : RuralSettlementSystem.Label(existingAtNew))
+                : null;
+            if (existingAtNew != null && !existingAtNew.fort)
+            {
+                var newZone = world.CellAt(newX, newY)?.Zone;
+                if (newZone != null) RuralSettlementSystem.Absorb(newZone);
+            }
+
+            // Move the administrative capital seat pointer and place newSeatTile at Tiles[0].
+            adminProvince.Tile = newSeatTile;
+            int idx = adminProvince.Tiles.IndexOf(newSeatTile);
+            if (idx > 0)
+            {
+                adminProvince.Tiles.RemoveAt(idx);
+                adminProvince.Tiles.Insert(0, newSeatTile);
+            }
+            if (!string.IsNullOrWhiteSpace(promotedName))
+                adminProvince.Name = promotedName;
+
+            var extra = adminProvince.GetOrCreate();
+            extra.center_tile_x = newX;
+            extra.center_tile_y = newY;
+
+            // Leave the former capital standing physically as a subordinate settlement on its own province!
+            if (RuralSettlementSystem.At(oldX, oldY) == null)
+            {
+                var demotedStage = DemotedStageForPopulation(adminProvince.Population);
+                var demoted = FoundSubordinateInCapital(world, adminProvince, oldTile, out _, demotedStage, manual: true);
+                if (demoted != null && !string.IsNullOrWhiteSpace(oldName))
+                    RuralSettlementSystem.Rename(demoted, oldName);
+            }
+
+            world.TerritoryRevision++;
+            world.Map.MarkProvinceOwnershipEdited();
+            RuralSettlementSystem.Touch();
+            CityDistricts.Reset();
+            return true;
+        }
+
+        /// <summary>
+        /// Splits a chosen set of NaturalProvinces (owned by the same realm, none currently holding
+        /// another administrative province's capital seat) into a brand-new administrative province (City).
+        /// Any existing settlements on those NaturalProvinces automatically belong to the new province.
+        /// </summary>
+        public static City SplitAdministrativeProvince(
+            EmpireWorld world, IReadOnlyList<int> provinceIds, int seatTile, string newName, out string reason)
+        {
+            reason = null;
+            var provinces = world?.Map?.NaturalProvinces;
+            if (provinces == null || provinceIds == null || provinceIds.Count == 0)
+            {
+                reason = "admin_empty_selection";
+                return null;
+            }
+
+            var uniquePids = new List<int>();
+            var pidSet = new HashSet<int>();
+            Realm realm = null;
+            var sourceByPid = new Dictionary<int, City>();
+
+            for (int i = 0; i < provinceIds.Count; i++)
+            {
+                int pid = provinceIds[i];
+                if (pid <= 0 || !pidSet.Add(pid)) continue;
+                var owner = OwningAdminProvince(world, pid);
+                if (owner == null || !owner.Alive || owner.Realm == null || !owner.Realm.Alive)
+                {
+                    reason = "admin_province_unowned";
+                    return null;
+                }
+                if (realm == null) realm = owner.Realm;
+                else if (realm != owner.Realm)
+                {
+                    reason = "admin_different_realm";
+                    return null;
+                }
+                if (provinces.ProvinceAt(owner.Tile) == pid)
+                {
+                    reason = "admin_cannot_steal_seat_province";
+                    return null;
+                }
+                if (owner.HasOccupiedZones())
+                {
+                    reason = "admin_under_occupation";
+                    return null;
+                }
+                uniquePids.Add(pid);
+                sourceByPid[pid] = owner;
+            }
+            if (uniquePids.Count == 0 || realm == null)
+            {
+                reason = "admin_empty_selection";
+                return null;
+            }
+
+            if (seatTile < 0) seatTile = PotentialSeatOfProvince(world, uniquePids[0]);
+            if ((uint)seatTile >= (uint)world.Map.Count || !world.Settleable(seatTile) ||
+                !pidSet.Contains(provinces.ProvinceAt(seatTile)))
+            {
+                reason = "admin_invalid_seat_tile";
+                return null;
+            }
+
+            var map = world.Map;
+            int sx = seatTile % map.Width, sy = seatTile / map.Width;
+            var promoted = RuralSettlementSystem.At(sx, sy);
+            string resolvedName = !string.IsNullOrWhiteSpace(newName) ? newName : null;
+            int seedPop = 200;
+            if (promoted != null && !promoted.cleared && !promoted.fort)
+            {
+                if (string.IsNullOrWhiteSpace(resolvedName))
+                    resolvedName = !string.IsNullOrWhiteSpace(promoted.name) ? promoted.name : RuralSettlementSystem.Label(promoted);
+                seedPop = PromotedPopulationForStage(StageOf(promoted));
+                var seatZone = world.CellAt(sx, sy)?.Zone;
+                if (seatZone != null) RuralSettlementSystem.Absorb(seatZone);
+            }
+            if (string.IsNullOrWhiteSpace(resolvedName))
+                resolvedName = Names.Place(world, seatTile + world.Month, Names.PeopleOf(realm));
+
+            // Release all selected NaturalProvinces cleanly from their former administrative owners.
+            double transferredPop = 0d;
+            foreach (int pid in uniquePids)
+            {
+                var src = sourceByPid[pid];
+                var tiles = provinces.TilesOf(pid);
+                int srcBefore = Math.Max(1, src.Tiles.Count);
+                double share = Math.Min(Math.Max(0d, src.Population - 50d),
+                    src.Population * ((double)tiles.Count / srcBefore) * 0.65);
+                src.Population -= share;
+                transferredPop += share;
+                var set = new HashSet<int>(tiles);
+                src.Tiles.RemoveAll(t => set.Contains(t));
+                for (int k = 0; k < tiles.Count; k++) world.TileCity[tiles[k]] = -1;
+            }
+
+            int initialPop = Math.Max(seedPop, (int)Math.Round(transferredPop));
+            var created = WorldOps.FoundCity(world, seatTile, realm, resolvedName, initialPop);
+            int seatPid = provinces.ProvinceAt(seatTile);
+            foreach (int pid in uniquePids)
+            {
+                if (pid == seatPid) continue;
+                var tiles = provinces.TilesOf(pid);
+                int insertAt = created.Tiles.Count;
+                for (int k = 0; k < tiles.Count; k++)
+                {
+                    int t = tiles[k];
+                    if (world.TileCity[t] >= 0) continue;
+                    world.TileCity[t] = created.Id;
+                    created.Tiles.Add(t);
+                }
+                created.Tiles.Sort(insertAt, created.Tiles.Count - insertAt, Comparer<int>.Default);
+            }
+
+            world.TerritoryRevision++;
+            world.Map.MarkProvinceOwnershipEdited();
+            RuralSettlementSystem.Touch();
+            CityDistricts.Reset();
+            return created;
+        }
+
+        /// <summary>
+        /// Merges an administrative province (<paramref name="absorbed"/>) into another administrative
+        /// province (<paramref name="target"/>) of the same realm. The absorbed capital stays standing
+        /// physically as a subordinate settlement, and all of its NaturalProvinces & settlements transfer
+        /// seamlessly into <paramref name="target"/>.
+        /// </summary>
+        public static bool MergeAdministrativeProvinces(EmpireWorld world, City absorbed, City target, out string reason)
+        {
+            reason = null;
+            if (world?.Map == null || absorbed == null || target == null || absorbed == target ||
+                !absorbed.Alive || !target.Alive || absorbed.Realm == null || absorbed.Realm != target.Realm)
+            {
+                reason = "admin_invalid_merge";
+                return false;
+            }
+            if (absorbed.HasOccupiedZones() || target.HasOccupiedZones())
+            {
+                reason = "admin_under_occupation";
+                return false;
+            }
+
+            var realm = target.Realm;
+            var map = world.Map;
+            int oldSeatTile = absorbed.Tile;
+            string oldSeatName = absorbed.Name;
+            double oldPop = absorbed.Population;
+
+            // Transfer every tile (all NaturalProvinces + any subordinate settlements) into target.
+            int insertAt = target.Tiles.Count;
+            for (int i = 0; i < absorbed.Tiles.Count; i++)
+            {
+                int t = absorbed.Tiles[i];
+                world.TileCity[t] = target.Id;
+                target.Tiles.Add(t);
+            }
+            target.Tiles.Sort(insertAt, target.Tiles.Count - insertAt, Comparer<int>.Default);
+            absorbed.Tiles.Clear();
+
+            // Merge population, residents, and realm capital pointer if needed.
+            target.Population += oldPop;
+            absorbed.Population = 0d;
+            for (int i = 0; i < world.People.Count; i++)
+                if (world.People[i].City == absorbed) world.People[i].City = target;
+            if (realm.Capital == absorbed) realm.Capital = target;
+
+            // Retire the old administrative container without erasing its physical settlement.
+            absorbed.EndedMonth = world.Month;
+            realm.Cities.Remove(absorbed);
+            absorbed.Realm = null;
+            absorbed.Leader = null;
+
+            // Preserve the absorbed capital physically on the map as a standing settlement under target!
+            int ox = oldSeatTile % map.Width, oy = oldSeatTile / map.Width;
+            if (RuralSettlementSystem.At(ox, oy) == null && world.TileCity[oldSeatTile] == target.Id)
+            {
+                var demotedStage = DemotedStageForPopulation(oldPop);
+                var demoted = FoundSubordinateInCapital(world, target, oldSeatTile, out _, demotedStage, manual: true);
+                if (demoted != null && !string.IsNullOrWhiteSpace(oldSeatName))
+                    RuralSettlementSystem.Rename(demoted, oldSeatName);
+            }
+
+            world.TerritoryRevision++;
+            world.Map.MarkProvinceOwnershipEdited();
+            RuralSettlementSystem.Touch();
+            CityDistricts.Reset();
+            return true;
+        }
+    }
+}

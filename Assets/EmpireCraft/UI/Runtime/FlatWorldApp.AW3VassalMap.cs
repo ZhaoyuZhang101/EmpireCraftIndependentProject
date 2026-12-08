@@ -16,12 +16,13 @@ namespace Orbis.Flat
     //      ORBIS's 3D Globe, Strategic Atlas, and zoomed Local Surface without touching ORBIS shaders.
     public sealed partial class FlatWorldApp
     {
-        AW3PoliticalMapMode aw3PoliticalMode = AW3PoliticalMapMode.Standard;
+        AW3PoliticalMapMode selectedPoliticalMode = AW3PoliticalMapMode.Standard;
+        AW3PoliticalMapMode aw3PoliticalMode => map && map.Layer == MapLayer.Ck3Atlas ? AW3PoliticalMapMode.Standard : selectedPoliticalMode;
         long aw3VassalFocusKey = -1L;
         const string Aw3LabelsPreference = "EmpireCraft.Map.TerritoryNames";
         bool aw3MapLabelsEnabled;
         MapLayer aw3ReturnLayer = MapLayer.Natural;
-        IVisualElementScheduledItem aw3Projection, aw3HoverUpdate;
+        IVisualElementScheduledItem aw3HoverUpdate;
         MapHoverTooltip aw3HoverTip;
 
         AW3MapLabelPlan aw3LabelPlan;
@@ -82,10 +83,9 @@ namespace Orbis.Flat
                 aw3LegendBar.Add(aw3BtnDrill);
                 aw3LegendBar.Add(aw3BtnUp);
                 hudLegend.Insert(hudLegend.IndexOf(legendScroll), aw3LegendBar);
+                InitParchmentControls(legendScroll);
             }
 
-            // 60 Hz UI Toolkit frame-synced label projection so calligraphy glides cleanly with pan/zoom/spin.
-            aw3Projection = aw3LabelLayer.schedule.Execute(UpdateAW3MapLabels).Every(16);
             aw3HoverUpdate = hud.schedule.Execute(UpdateAW3Hover).Every(80);
             layerField.RegisterValueChangedCallback(_ => SyncAW3Visibility());
             SyncAW3Visibility();
@@ -101,7 +101,7 @@ namespace Orbis.Flat
 
         public void SetAW3PoliticalMode(AW3PoliticalMapMode mode, long focusRealmKey = -1L)
         {
-            aw3PoliticalMode = mode;
+            selectedPoliticalMode = mode;
             aw3VassalFocusKey = mode == AW3PoliticalMapMode.VassalHierarchical ? focusRealmKey : -1L;
             if (layerField != null && layerField.index != (int)MapLayer.Nations)
                 ChooseLayer(MapLayer.Nations);
@@ -125,10 +125,11 @@ namespace Orbis.Flat
         {
             if (aw3LabelLayer == null) return;
             var layer = (MapLayer)layerField.index;
-            if (layer != MapLayer.Nations) aw3ReturnLayer = layer;
-            bool visible = layer == MapLayer.Nations && (!map || !map.InSettlementDetail);
-            if (visible && aw3MapLabelsEnabled) aw3Projection.Resume();
-            else aw3Projection.Pause();
+            bool political = FlatPalette.IsPolitical(layer);
+            SyncParchmentVisibility();
+            if (!political) aw3ReturnLayer = layer;
+            bool visible = political && (!map || !map.InSettlementDetail);
+            if (!visible || !aw3MapLabelsEnabled || layer != MapLayer.Ck3Atlas) ResetParchmentLabels();
             // Resolve pooled labels immediately, including while terrain textures are changing.
             UpdateAW3MapLabels();
             if (visible) aw3HoverUpdate.Resume();
@@ -142,6 +143,11 @@ namespace Orbis.Flat
                 navigation && map && map.ShowsPoliticalTerrain && toolField.index == 0 &&
                 corePower == CorePower.None && root.panel?.Pick(editPointer) == viewport)
             {
+                if (map.ShowsCk3Atlas)
+                {
+                    UpdateParchmentHover(w);
+                    return;
+                }
                 int tile = navigation.Pick(ScreenPoint(editPointer));
                 var realm = EffectiveRealmAt(w, tile);
                 if (realm != null && realm.Alive)
@@ -151,6 +157,7 @@ namespace Orbis.Flat
                     return;
                 }
             }
+            SetParchmentHover(0);
             aw3HoverTip.Hide();
         }
 
@@ -189,6 +196,7 @@ namespace Orbis.Flat
         void SyncAW3LegendControls()
         {
             if (aw3LegendBar == null) return;
+            SyncParchmentVisibility();
             bool onNations = CoreHere() != null && layerField != null && layerField.index == (int)MapLayer.Nations;
             aw3LegendBar.EnableInClassList("ec-hidden", !onNations);
             if (!onNations) return;
@@ -358,6 +366,12 @@ namespace Orbis.Flat
 
         void EnsureAW3LabelPlan(EmpireWorld w)
         {
+            if (map.ShowsCk3Atlas)
+            {
+                aw3LabelRevision = -1;
+                aw3LabelPlan = GetParchmentLabels(w);
+                return;
+            }
             long activeKey = activeRealm != null && activeRealm.Alive ? activeRealm.Key : -1L;
             if (aw3LabelPlan != null &&
                 ReferenceEquals(aw3LabelWorld, w) &&
@@ -382,12 +396,13 @@ namespace Orbis.Flat
             if (aw3LabelLayer == null) return;
             var w = CoreHere();
             bool visible = w != null && !Busy && !screenshotMode && aw3MapLabelsEnabled &&
-                           layerField.index == (int)MapLayer.Nations &&
+                           FlatPalette.IsPolitical((MapLayer)layerField.index) &&
                            navigation != null && viewCamera != null && map != null &&
                            map.ShowsPoliticalTerrain;
 
             if (!visible)
             {
+                if (parchmentInk?.Placements.Count > 0) parchmentInk.Hide();
                 HideLabelPool(aw3CountryPool, 0);
                 HideLabelPool(aw3CityPool, 0);
                 Aw3VisibleCountryLabels = 0;
@@ -396,16 +411,39 @@ namespace Orbis.Flat
             }
 
             EnsureAW3LabelPlan(w);
-            if (aw3LabelPlan == null) return;
+            if (aw3LabelPlan == null)
+            {
+                if (parchmentInk?.Placements.Count > 0) parchmentInk.Hide();
+                HideLabelPool(aw3CountryPool, 0);
+                HideLabelPool(aw3CityPool, 0);
+                Aw3VisibleCountryLabels = Aw3VisibleCityLabels = 0;
+                return;
+            }
+
+            if (map.ShowsCk3Atlas)
+            {
+                HideLabelPool(aw3CountryPool, 0);
+                HideLabelPool(aw3CityPool, 0);
+                parchmentInk ??= new FlatNaturalGeographyInk();
+                Aw3VisibleCountryLabels = parchmentInk.DrawTerritories(w, aw3LabelPlan, navigation, viewCamera,
+                    dragging || navigation.IsZoomMoving, SealRealm);
+                Aw3VisibleCityLabels = 0;
+                return;
+            }
+            if (parchmentInk?.Placements.Count > 0) parchmentInk.Hide();
 
             var camRect = viewCamera.pixelRect;
             float panelW = aw3LabelLayer.layout.width;
             float panelH = aw3LabelLayer.layout.height;
             if (panelW <= 8f || panelH <= 8f || camRect.width <= 8f || camRect.height <= 8f) return;
 
-            float scaleX = panelW / camRect.width;
-            float scaleY = panelH / camRect.height;
-            var beiwei = BeiweiFont.Definition;
+            // Invert ScreenPoint in the label layer's coordinates. The camera may occupy
+            // only part of the HUD when the viewport is inset.
+            Rect screenInLayer = root.ChangeCoordinatesTo(aw3LabelLayer, root.contentRect);
+            float scaleX = screenInLayer.width / Screen.width;
+            float scaleY = screenInLayer.height / Screen.height;
+            var viewportInLayer = new Rect(screenInLayer.xMin + camRect.x * scaleX,
+                screenInLayer.yMax - camRect.yMax * scaleY, camRect.width * scaleX, camRect.height * scaleY);
             aw3PlacedBoxes.Clear();
 
             // 1) Country / Suzerain calligraphy labels (Civilization observation shows ONLY country names in FZbeiwei!)
@@ -420,7 +458,7 @@ namespace Orbis.Flat
                 {
                     var e = list[i];
                     if (string.IsNullOrWhiteSpace(e.FormattedName)) continue;
-                    if (!ProjectLabelEntry(w, e, camRect, scaleX, scaleY, panelW, panelH,
+                    if (!ProjectLabelEntry(w, e, screenInLayer, viewportInLayer, scaleX, scaleY, panelW, panelH,
                             out float px, out float py, out float angleDeg, out float localPxPerTile, out float limbFade))
                         continue;
 
@@ -453,16 +491,12 @@ namespace Orbis.Flat
                     }
                     aw3PlacedBoxes.Add(box);
 
-                    var lbl = AcquireLabel(aw3CountryPool, usedCountry++, "ec-aw3-lbl-country", beiwei);
+                    var lbl = AcquireCountryLabel(usedCountry++);
                     // 铭牌字体 (TerritoryFonts): the chosen calligraphy, or the small seal for Huaxia names.
-                    bool sealName = TerritoryFonts.SealHuaxia && SealRealm(w, e.EntityKey) && TerritoryFonts.Seal.HasValue;
-                    var fontDef = sealName ? TerritoryFonts.Seal : TerritoryFonts.Main;
-                    string fontKey = sealName ? "seal" : "main:" + TerritoryFonts.Choice;
-                    if (fontDef.HasValue && !Equals(lbl.userData, fontKey)) { lbl.style.unityFontDefinition = fontDef.Value; lbl.userData = fontKey; }
-                    lbl.text = ArcText(sealName ? TerritoryFonts.SealText(e.FormattedName) : e.FormattedName, e.Curvature, fontPx);
+                    bool sealName = e.EntityKey >= 0 && TerritoryFonts.SealHuaxia && SealRealm(w, e.EntityKey) && TerritoryFonts.Seal.HasValue;
+                    lbl.SetCaption(e, sealName);
                     lbl.style.fontSize = fontPx;
-                    lbl.style.left = px;
-                    lbl.style.top = py;
+                    lbl.style.translate = new Translate(px - panelW * .5f, py - panelH * .5f);
                     lbl.style.rotate = new StyleRotate(new Rotate(Angle.Degrees(angleDeg)));
                     lbl.EnableInClassList("ec-aw3-lbl-enemy", e.IsEnemy);
                     lbl.EnableInClassList("ec-aw3-lbl-suzerain", !e.IsEnemy && e.HasDirectVassals && aw3PoliticalMode == AW3PoliticalMapMode.VassalHierarchical);
@@ -483,7 +517,8 @@ namespace Orbis.Flat
         bool ProjectLabelEntry(
             EmpireWorld w,
             AW3MapLabelEntry e,
-            Rect camRect,
+            Rect screenInLayer,
+            Rect viewportInLayer,
             float scaleX,
             float scaleY,
             float panelW,
@@ -501,8 +536,8 @@ namespace Orbis.Flat
             var loc = PlanetCoordinateSystem.FromMapUV(u, v);
             if (!navigation.TryProjectLocationToScreen(loc, out Vector2 sp)) return false;
 
-            panelX = (sp.x - camRect.x) * scaleX;
-            panelY = (camRect.height - (sp.y - camRect.y)) * scaleY;
+            panelX = screenInLayer.xMin + sp.x * scaleX;
+            panelY = screenInLayer.yMax - sp.y * scaleY;
             if (panelX < -60f || panelX > panelW + 60f || panelY < 52f || panelY > panelH - 44f)
                 return false;
 
@@ -510,8 +545,7 @@ namespace Orbis.Flat
             // names never poke past the atmosphere rim into outer space.
             if (navigation.IsGlobe)
             {
-                float cx = panelW * 0.5f, cy = panelH * 0.5f;
-                float rNorm = Vector2.Distance(new Vector2(panelX, panelY), new Vector2(cx, cy)) / Mathf.Max(1f, panelH * 0.44f);
+                float rNorm = Vector2.Distance(new Vector2(panelX, panelY), viewportInLayer.center) / Mathf.Max(1f, viewportInLayer.height * 0.44f);
                 if (rNorm > 0.95f) return false;
                 limbFade = Mathf.Clamp01(Mathf.InverseLerp(0.95f, 0.78f, rNorm));
             }
@@ -549,21 +583,19 @@ namespace Orbis.Flat
             return false;
         }
 
+        static readonly Vector2[] NudgeDirections =
+        {
+            Vector2.up, Vector2.down, Vector2.right, Vector2.left,
+            new(1, 1), new(-1, 1), new(1, -1), new(-1, -1), new(0, 2), new(0, -2)
+        };
+
         bool TryNudgeFreeBox(ref float px, ref float py, float boxW, float boxH, float panelW, float panelH, out Rect placed)
         {
             float stepY = boxH + 4f;
             float stepX = boxW * 0.65f + 6f;
-            Vector2[] offsets =
+            foreach (var direction in NudgeDirections)
             {
-                new Vector2(0f, stepY), new Vector2(0f, -stepY),
-                new Vector2(stepX, 0f), new Vector2(-stepX, 0f),
-                new Vector2(stepX, stepY), new Vector2(-stepX, stepY),
-                new Vector2(stepX, -stepY), new Vector2(-stepX, -stepY),
-                new Vector2(0f, stepY * 2f), new Vector2(0f, -stepY * 2f)
-            };
-            for (int i = 0; i < offsets.Length; i++)
-            {
-                float nx = px + offsets[i].x, ny = py + offsets[i].y;
+                float nx = px + direction.x * stepX, ny = py + direction.y * stepY;
                 if (nx < 30f || nx > panelW - 30f || ny < 60f || ny > panelH - 50f) continue;
                 var cand = new Rect(nx - boxW * 0.5f, ny - boxH * 0.5f, boxW, boxH);
                 if (!OverlapsPlaced(cand))
@@ -576,26 +608,44 @@ namespace Orbis.Flat
             return false;
         }
 
-        Label AcquireLabel(List<Label> pool, int index, string cssClass, FontDefinition? beiwei)
+        CountryMapLabel AcquireCountryLabel(int index)
         {
-            if (index < pool.Count) return pool[index];
-            var lbl = new Label { pickingMode = PickingMode.Ignore };
+            if (index < aw3CountryPool.Count) return (CountryMapLabel)aw3CountryPool[index];
+            var lbl = new CountryMapLabel { pickingMode = PickingMode.Ignore, usageHints = UsageHints.DynamicTransform };
             lbl.AddToClassList("ec-aw3-lbl");
-            lbl.AddToClassList(cssClass);
-            if (beiwei.HasValue) lbl.style.unityFontDefinition = beiwei.Value;
+            lbl.AddToClassList("ec-aw3-lbl-country");
             aw3LabelLayer.Add(lbl);
-            pool.Add(lbl);
+            aw3CountryPool.Add(lbl);
             return lbl;
+        }
+
+        sealed class CountryMapLabel : Label
+        {
+            string nameOnMap;
+            float curvature;
+            bool seal;
+
+            public void SetCaption(AW3MapLabelEntry entry, bool useSeal)
+            {
+                var font = useSeal ? TerritoryFonts.Seal : TerritoryFonts.Main;
+                style.unityFontDefinition = font.HasValue ? new StyleFontDefinition(font.Value) : StyleKeyword.Null;
+                if (nameOnMap == entry.FormattedName && curvature == entry.Curvature && seal == useSeal) return;
+                nameOnMap = entry.FormattedName;
+                curvature = entry.Curvature;
+                seal = useSeal;
+                text = ArcText(seal ? TerritoryFonts.SealText(nameOnMap) : nameOnMap, curvature);
+            }
         }
 
         // The mod bends a name along its territory (TerritoryLabelArc): each glyph rises by curvature * halfSpan * (1 - n^2)
         // and turns with the curve. Here that is per-glyph rich text: <voffset> lifts, <rotate> tilts.
-        static string ArcText(string name, float curvature, float fontPx)
+        static string ArcText(string name, float curvature)
         {
             name = name ?? "";
             int n = name.Length;
             if (n < 3 || Mathf.Abs(curvature) < 0.01f) return name;
-            float halfSpan = n * fontPx * 0.5f;
+            // Express lift in em so a zoom changes glyph size without rebuilding the rich text.
+            float halfSpan = n * 0.5f;
             var sb = new System.Text.StringBuilder(n * 40);
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             for (int i = 0; i < n; i++)
@@ -603,7 +653,7 @@ namespace Orbis.Flat
                 float t = (i + 0.5f) / n * 2f - 1f;
                 float lift = curvature * halfSpan * (1f - t * t);
                 float tilt = -Mathf.Atan(2f * curvature * t) * Mathf.Rad2Deg;
-                sb.Append("<voffset=").Append(lift.ToString("0.0", inv)).Append("px><rotate=")
+                sb.Append("<voffset=").Append(lift.ToString("0.000", inv)).Append("em><rotate=")
                   .Append(tilt.ToString("0.0", inv)).Append('>').Append(name[i]).Append("</rotate></voffset>");
             }
             return sb.ToString();

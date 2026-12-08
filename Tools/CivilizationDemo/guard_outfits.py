@@ -256,7 +256,7 @@ def archery(w,k):
     w.beam((-.196,.861,.003),(-.184,1.039,-.007),(.063,.062),LEATHER,26,8,(.065,.062))
 
 
-def horse(w,k):
+def horse(w,k,standard=True,plain=False):
     coat=HORSE_START+k.horse
     mane=DARKWOOD if k.horse!=4 else HOOF
     w.ball((0,1.112,-.058),(.269,.309,.658),coat,HORSE,14)
@@ -302,9 +302,10 @@ def horse(w,k):
         for i in range(4):
             def at(j,dy):
                 return (side*(.277 if dy<-.1 else .214),1.39+dy,z[j])
-            w.polygon([at(i,0),at(i+1,0),at(i+1,drop[i+1]),at(i,drop[i])],SECOND,HORSE,normal)
+            w.polygon([at(i,0),at(i+1,0),at(i+1,drop[i+1]),at(i,drop[i])],LEATHER if plain else SECOND,HORSE,normal)
             w.polygon([at(i,drop[i]+.040),at(i+1,drop[i+1]+.040),at(i+1,drop[i+1]),at(i,drop[i])],
-                      EDGE,HORSE,normal)
+                      DARKWOOD if plain else EDGE,HORSE,normal)
+        if plain: continue
         w.badge(k.badge,(side*.285,1.165,-.297),(0,0,.094),(0,.09,0),normal,HORSE)
         w.beam((side*.212,1.44,-.11),(side*.325,.844,-.035),.021,LEATHER,HORSE,6)
         for zoff in [-.049,.060]:
@@ -313,6 +314,7 @@ def horse(w,k):
     w.ball((0,1.421,-.133),(.226,.071,.255),LEATHER,HORSE,12)
     w.beam((-.184,1.451,-.326),(.184,1.451,-.326),(.055,.068),DARKWOOD,HORSE,8)
     w.beam((-.163,1.449,.071),(.163,1.449,.071),(.05,.065),LEATHER,HORSE,8)
+    if not standard:return
     # A saddle targe and a standard carried behind the seat identify mounted
     # guards independently of horse colour and remain clear of the rider's knees.
     disc=[(math.sin(i*math.pi/6),math.cos(i*math.pi/6)) for i in range(12)]

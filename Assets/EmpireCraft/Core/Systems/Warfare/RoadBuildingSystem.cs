@@ -1,5 +1,5 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Warfare/RoadBuildingSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
-// see Port/manifest.json and Tools/PortTool.
+// Ported from the EmpireCraft mod: Scripts/GeneralSystems/Warfare/RoadBuildingSystem.cs at eccc31be0ed5.
+// Host adaptations are tracked for three-way sync in Port/manifest.json.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
 using System.Collections.Generic;
@@ -48,7 +48,6 @@ public static class RoadBuildingSystem
 
     private static readonly Dictionary<(long, long), RoadLink> Links = new();
     private static double _lastMonth = -1d;
-    private static int _months;
     private static bool? _seed;
     private static object _world;
 
@@ -60,7 +59,6 @@ public static class RoadBuildingSystem
     {
         Links.Clear();
         _lastMonth = -1d;
-        _months = 0;
         _seed = null;
         _world = null;
     }
@@ -132,7 +130,7 @@ public static class RoadBuildingSystem
         try
         {
             MonthTick();
-            if (++_months % 12 == 0) YearTick();
+            if (EmpireWorld.Current.Month % 12 == 0) YearTick();
         }
         catch (Exception exception)
         {

@@ -224,10 +224,18 @@ float3 FlatEarthNativeLand(float2 uv,inout float weight)
         float2(east,north)*(heightRange.y*21600/40030.2));
 }
 
-// The water receiver is classified first. Only the rendered land height and
-// lighting change; water optics and the physical field retain their own bed.
-float FlatEarthLandRelief(float2 uv,float dry,inout float height,inout float2 gradient)
+// Grid and polar gradients measure rise per equatorial cell. The land survey
+// measures rise over 5 km of ground. Convert before blending a lighting normal.
+float FlatGridRiseScale()
 {
+    return _MapSize.x*(5.0/40030.2);
+}
+
+// The material controls keep their authored slope calibration. Hillshade uses
+// metres per 5 km east and north at every latitude, survey weight and map size.
+float FlatEarthLandRelief(float2 uv,float dry,inout float height,inout float2 gradient,out float2 landformRise)
+{
+    landformRise=gradient*FlatGridRiseScale();
     if(_EarthPolarReady<.5 || _EarthLandOverview_TexelSize.z<3600)return 0;
     float2 dx=ddx(uv),dy=ddy(uv);
     dx.x-=round(dx.x);dy.x-=round(dy.x);
@@ -249,8 +257,15 @@ float FlatEarthLandRelief(float2 uv,float dry,inout float height,inout float2 gr
     // Use the same five kilometres of ground for every simulation resolution.
     float2 slope=measurement.yz*float2(5/cos(latitude*.01745329252),5);
     height=lerp(height,measurement.x,weight);
+    landformRise=lerp(landformRise,slope,weight);
     gradient=lerp(gradient,slope,weight);
     return weight;
+}
+
+float FlatEarthLandRelief(float2 uv,float dry,inout float height,inout float2 gradient)
+{
+    float2 landformRise;
+    return FlatEarthLandRelief(uv,dry,height,gradient,landformRise);
 }
 
 // Ground footprint as a fraction of the equatorial circumference. This also

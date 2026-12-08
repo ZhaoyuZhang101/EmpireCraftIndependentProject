@@ -104,6 +104,15 @@ namespace Orbis.Flat
             var discharge=FlatHydrology.RouteRainfall(w,cancel);
             FlatGenerationProgress.Report(0.80f,"多线程合成生态群系、土壤基岩与河曲岸线…");
             FlatTerrainAnalysis.Build(w,cancel,true,riverDischarge:discharge);
+            FlatGenerationProgress.Report(0.86f,"沿海岸、山脊与流域划分自然省份…");
+            if(w.NaturalProvinces==null)w.NaturalProvinces=NaturalProvinceMap.Build(w,cancel);
+            else
+            {
+                w.NaturalProvinces.ReconcileAfterRebuild(w,cancel);
+                // Explicit recomputation can follow edits to the bed or climate inputs.
+                // Commit the existing IDs even when no boundary moved during the solve.
+                w.LegacyProvinceRevision=null;
+            }
             FlatGenerationProgress.Report(0.88f,"校验聚落适居地与地形修订…");
             ReconcileSettlements(w);
             w.TerrainRevision++;w.MarkAllDirty();
@@ -142,10 +151,17 @@ namespace Orbis.Flat
                 w.Population[i]=0;
                 if(w.Buildings[i]!=Structure.Bridge)w.Buildings[i]=Structure.None;
             }
+            // Use the same membership changes as a brush stroke. Unaffected old coastal
+            // holdings remain in place, and displaced populations have been evacuated above.
+            FlatSimulation.ReconcileProvinceOwnership(w,w.NaturalProvinces.LastChangedTiles);
             for(int n=0;n<w.Nations.Count;n++)
             {
-                var civ=w.Nations[n];int best=-1;
-                for(int i=0;i<w.Count;i++)if(w.Owner[i]==n&&w.Habitable(i)&&(best<0||w.Population[i]>w.Population[best]))best=i;
+                var civ=w.Nations[n];int best=civ.Capital;
+                if(!w.Habitable(best)||w.Owner[best]!=n)
+                {
+                    best=-1;
+                    for(int i=0;i<w.Count;i++)if(w.Owner[i]==n&&w.Habitable(i)&&(best<0||w.Population[i]>w.Population[best]))best=i;
+                }
                 civ.Capital=best;
                 if(best>=0){w.Population[best]+=(float)civ.Refuges;civ.Refuges=0;w.Buildings[best]=Structure.Settlement;}
             }

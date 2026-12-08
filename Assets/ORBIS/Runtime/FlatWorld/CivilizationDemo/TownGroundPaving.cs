@@ -53,6 +53,8 @@ namespace Orbis.Flat
         TownSettlement.Lot[] lastLots;
         int developed;
         int lastUrbanRevision = -1;
+        int lastCompleted;
+        bool lastModern;
         Texture2D texture;
         Color32[] pixels;
         Vector2 extent, step;
@@ -60,9 +62,11 @@ namespace Orbis.Flat
 
         internal Texture2D For(TownSettlement town)
         {
-            int count = town.Completed + (town.Current?.Done > 0 ? 1 : 0);
-            int urbanRev = town.UrbanLayoutRevision;
-            if (lastLots == town.Lots && count == developed && lastUrbanRevision == urbanRev) return texture;
+            int count = town.PioneerFounded ? town.MaterializedLotCount : town.Completed + (town.Current?.Done > 0 ? 1 : 0);
+            int urbanRev = town.UrbanLayoutRevision * 31 + town.ModernWallClearanceRevision;
+            bool modern = town.IsModernMetropolis;
+            if (lastLots == town.Lots && count == developed && lastCompleted == town.Completed &&
+                lastUrbanRevision == urbanRev && lastModern == modern) return texture;
             if (!texture)
             {
                 pixels = new Color32[Size * Size];
@@ -76,32 +80,56 @@ namespace Orbis.Flat
             extent = new Vector2(layout.x, layout.y);
             step = 2f / Size * extent;
             Array.Clear(pixels, 0, pixels.Length);
-            foreach (var street in town.ActiveCrowdStreets())
+            if (!modern)
             {
-                if (street.Use == TownDistrict.CropSoil) continue;
-                for (int i = 1; i < street.Points.Length; i++)
-                    WearStreet(street.Points[i-1], street.Points[i], street.HalfWidth);
+                foreach (var street in town.ActiveCrowdStreets())
+                {
+                    if (street.Use == TownDistrict.CropSoil || !town.PioneerStreetVisible(street)) continue;
+                    for (int i = 1; i < street.Points.Length; i++)
+                        WearStreet(street.Points[i - 1], street.Points[i], street.HalfWidth);
+                }
+                if (town.ShowsPioneerFarmAndStore)
+                {
+                    var field = town.Beds[1].Position;
+                    Yard(new Rect(field - new Vector2(2.20f, 1.58f), new Vector2(4.40f, 3.05f)), Earth, .42f, .60f);
+                }
             }
-            var field = town.Beds[1].Position;
-            Yard(new Rect(field - new Vector2(2.20f, 1.58f), new Vector2(4.40f, 3.05f)), Earth, .42f, .60f);
+            else if (!town.Village)
+            {
+                // Continuous impervious urban concrete/stone ground plane inside the ancient walls (like Google Earth Xi'an),
+                // leaving a narrow green ring-park strip right along the outer ramparts.
+                var urbanBox = Rect.MinMaxRect(-extent.x + 2.2f, -extent.y + 2.2f, extent.x - 2.2f, extent.y - 2.2f);
+                Yard(urbanBox, new Color32(110, 0, 140, 255), 2.5f, 1.4f);
+            }
             bool receiving = false;
             for (int i = 0; i < count; i++)
             {
                 var lot = town.Lots[i];
                 receiving |= lot.Kind == TownBuildingKind.Granary;
                 var yard = town.Courtyard(i);
-                // Worn soil reaches beyond the hard paving and blends into the local grass.
-                Yard(yard, Earth, 1.05f, 1.75f);
-                var finish = lot.Kind switch
+                if (!modern)
                 {
-                    TownBuildingKind.Hall => Flagstone,
-                    TownBuildingKind.Market => town.Village ? new Color32(0, 128, 35, 255) : Brick,
-                    TownBuildingKind.Cottage => Earth,
-                    _ => Gravel
-                };
-                Yard(yard, finish, .58f, .26f);
+                    // Worn soil reaches beyond the hard paving and blends into the local grass.
+                    Yard(yard, Earth, 1.05f, 1.75f);
+                }
+                var finish = modern
+                    ? lot.Kind switch
+                    {
+                        TownBuildingKind.Hall => Flagstone,
+                        TownBuildingKind.Workshop => Flagstone,
+                        TownBuildingKind.Market => Brick,
+                        _ => Gravel
+                    }
+                    : lot.Kind switch
+                    {
+                        TownBuildingKind.Hall => Flagstone,
+                        TownBuildingKind.Market => town.Village ? new Color32(0, 128, 35, 255) : Brick,
+                        TownBuildingKind.Cottage => Earth,
+                        _ => Gravel
+                    };
+                Yard(yard, finish, modern ? .32f : .58f, modern ? .18f : .26f);
                 // A narrow run of broad stepping stones connects the domestic threshold to its lane.
-                if (lot.Kind == TownBuildingKind.Cottage)
+                if (!modern && lot.Kind == TownBuildingKind.Cottage)
                 {
                     var door = TownSettlement.Door(lot, 2);
                     var walk = Rect.MinMaxRect(door.x - .44f, yard.yMin + .15f, door.x + .44f, door.y + .60f);
@@ -110,7 +138,7 @@ namespace Orbis.Flat
             }
             // The receiving rack and hand-off point sit outside the model. Keep the approach
             // surfaced even when a neighbouring market's longer grass verge overlaps this yard.
-            if (receiving)
+            if (receiving && town.ShowsPioneerFarmAndStore)
             {
                 var lo = Vector2.Min(town.WarehouseDoor(2), town.WarehouseRack);
                 var hi = Vector2.Max(town.WarehouseDoor(2), town.WarehouseRack);
@@ -123,24 +151,35 @@ namespace Orbis.Flat
                 for (int i = 0; i < expLots.Length; i++)
                 {
                     var lot = expLots[i];
-                    if (!lot.Dry || lot.Ring > town.UrbanExpansionTier || lot.Done <= 0f) continue;
+                    if (!lot.Dry || lot.Ring > town.UrbanExpansionTier || lot.Done <= 0f
+                        || (modern && town.IsExpansionLotClearedByModern(lot))) continue;
                     var yard = town.ExpansionCourtyard(lot);
-                    Yard(yard, Earth, 0.90f, 1.35f);
-                    var finish = lot.Kind switch
-                    {
-                        TownBuildingKind.Hall => Flagstone,
-                        TownBuildingKind.Market => Brick,
-                        TownBuildingKind.Cottage => Earth,
-                        _ => Gravel
-                    };
-                    Yard(yard, finish, 0.50f, 0.24f);
+                    if (!modern) Yard(yard, Earth, 0.90f, 1.35f);
+                    var finish = modern
+                        ? lot.Kind switch
+                        {
+                            TownBuildingKind.Hall => Flagstone,
+                            TownBuildingKind.Workshop => Flagstone,
+                            TownBuildingKind.Market => Brick,
+                            _ => Gravel
+                        }
+                        : lot.Kind switch
+                        {
+                            TownBuildingKind.Hall => Flagstone,
+                            TownBuildingKind.Market => Brick,
+                            TownBuildingKind.Cottage => Earth,
+                            _ => Gravel
+                        };
+                    Yard(yard, finish, modern ? .28f : .50f, modern ? .16f : .24f);
                 }
             }
             texture.SetPixels32(pixels);
             texture.Apply(false, false);
             lastLots = town.Lots;
+            lastCompleted = town.Completed;
             developed = count;
             lastUrbanRevision = urbanRev;
+            lastModern = modern;
             Revisions++;
             return texture;
         }

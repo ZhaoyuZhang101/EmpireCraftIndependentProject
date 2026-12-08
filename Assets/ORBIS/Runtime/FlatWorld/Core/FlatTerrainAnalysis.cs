@@ -200,13 +200,19 @@ namespace Orbis.Flat
                     var air=w.Climates[i]==Koppen.Aw&&!area?w.Moisture:null;
                     float u=(x+.5f)/w.Width,dryStress=0;
                     float riparian=0,waterHand=f.Hand[i];
-                    // Neighbouring freshwater supports low banks, but not elevated ridges.
-                    for(int oy=-2;oy<=2;oy++)for(int ox=-2;ox<=2;ox++)
+                    // Neighbouring freshwater supports low banks in spherical ground distance,
+                    // compensating east-west reach by cos(lat) so high-latitude riparian zones stay round.
+                    float rowCos = Math.Max(.15f, (float)Math.Cos((v - .5) * Math.PI));
+                    int rx = Math.Min(10, (int)Math.Ceiling(2f / rowCos));
+                    for(int oy=-2;oy<=2;oy++)for(int ox=-rx;ox<=rx;ox++)
                     {
+                        float mx=ox*rowCos;
+                        float d2=mx*mx+oy*oy;
+                        if(d2>8.1f)continue;
                         int n=w.Index(x+ox,y+oy);if(n<0||(w.Water[n]!=WaterKind.River&&w.Water[n]!=WaterKind.Lake))continue;
                         float above=Math.Max(0,w.Elevation[i]-w.WaterLevel[n]);
                         float supply=w.Water[n]==WaterKind.Lake?.85f:.4f+.6f*w.Runoff[n]/(w.Runoff[n]+30);
-                        float influence=supply*(float)Math.Exp(-Math.Sqrt(ox*ox+oy*oy)*.55-above/65);
+                        float influence=supply*(float)Math.Exp(-Math.Sqrt(d2)*.55-above/65);
                         riparian=Math.Max(riparian,influence);waterHand=Math.Min(waterHand,above);
                     }
                     // Three annual spins of a 150mm bucket. PET is a declared gameplay proxy,
@@ -351,16 +357,20 @@ namespace Orbis.Flat
                 bool ocean=Ocean(w.Water[mouth]);
                 if(ocean)f.MouthCount++;
                 stamp++;int head=0,tail=0;queue[tail++]=mouth;stamps[mouth]=stamp;
-                float dx=f.FlowX[i],dy=f.FlowY[i];float length=FMath.Clamp((ocean?4:2)+(float)Math.Sqrt(w.Runoff[i]/RiverThreshold(w))*(ocean?2:1.5f),2,ocean?16:8);
+                float mouthCos=FlatSurfaceSampling.RowLongitudeScale(i/w.Width,w.Height);
+                float dx=f.FlowX[i]*mouthCos,dy=f.FlowY[i];
+                float flen=(float)Math.Sqrt(dx*dx+dy*dy);
+                if(flen>1e-5f){dx/=flen;dy/=flen;}
+                float length=FMath.Clamp((ocean?4:2)+(float)Math.Sqrt(w.Runoff[i]/RiverThreshold(w))*(ocean?2:1.5f),2,ocean?16:8);
                 while(head<tail)
                 {
-                    int n=queue[head++];float ox=WrappedDX(n%w.Width,i%w.Width,w.Width),oy=n/w.Width-i/w.Width;
+                    int n=queue[head++];float ox=WrappedDX(n%w.Width,i%w.Width,w.Width)*mouthCos,oy=n/w.Width-i/w.Width;
                     float along=ox*dx+oy*dy,cross=-ox*dy+oy*dx,spread=.65f+Math.Max(0,along)*.55f;
                     if(along<0||along>length||Math.Abs(cross)>spread*2.6f)continue;
                     float density=(float)Math.Exp(-along/(length*.43f)-cross*cross/(2*spread*spread));
                     float old=f.Freshness[n],value=FMath.Clamp(density,0,1);f.Freshness[n]=Math.Max(old,value);
                     f.Sediment[n]=Math.Max(f.Sediment[n],value*f.Sediment[i]);
-                    if(value>old){f.FlowX[n]=dx;f.FlowY[n]=dy;}
+                    if(value>old){f.FlowX[n]=f.FlowX[i];f.FlowY[n]=f.FlowY[i];}
                     // Restrict a lake plume to the same horizontal basin surface.
                     for(int d=0;d<4;d++)
                     {

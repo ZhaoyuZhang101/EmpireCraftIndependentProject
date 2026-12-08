@@ -31,9 +31,9 @@ namespace EmpireCraft.Core
                 species=species, ideology=IdeologyPopulationSystem.GetDominant(city) };
         }
 
-        // A player's between-month recruit is already out of the groups. Publish
-        // the same delta to the saved head count without replaying it next month.
-        internal static void MilitaryTransfer(City city, float civilianChange)
+        // The transfer already changed the groups. Publish it to the saved head
+        // count and census baseline so the next month cannot replay it.
+        internal static void PublishTransfer(City city, float civilianChange)
         {
             city.Population = Math.Max(0d,city.Population+civilianChange);
             if (Synced.TryGetValue(city.Id,out double previous)) Synced[city.Id] = Math.Max(0d,previous+civilianChange);

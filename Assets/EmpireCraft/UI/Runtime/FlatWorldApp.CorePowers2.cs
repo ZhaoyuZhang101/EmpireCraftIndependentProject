@@ -142,14 +142,24 @@ namespace Orbis.Flat
             {
                 var city = w.Cities[ci];
                 expandCity = city;
-                SetStatus("扩张：已选" + city.Name + "，再点它旁边的无主地。");
+                SetStatus("扩张：已选" + city.Name + "，再点它旁边的无主自然省块。");
                 return;
             }
             if (expandCity == null || !expandCity.Alive) { SetStatus("扩张：先点本国一座城。"); return; }
             string reason = null; bool ok = false;
+            int provinceId = w.Map?.NaturalProvinces?.ProvinceAt(tile) ?? 0;
+            int beforeTiles = expandCity.Tiles.Count;
             try { ok = GodOps.ClaimTileByGod(w, expandCity, tile, out reason); }
             catch (Exception e) { Debug.LogException(e); }
-            SetStatus(ok ? expandCity.Name + "辟地一块。" : "划不过去：" + (reason != null ? LM.Get(reason) : "扩张没成") + "。");
+            if (ok)
+            {
+                int gained = Math.Max(1, expandCity.Tiles.Count - beforeTiles);
+                string pName = provinceId > 0 ? ParchmentProvinceLabels.ProvinceName(w, provinceId) : null;
+                SetStatus(provinceId > 0
+                    ? $"{expandCity.Name} 吞并了「{(string.IsNullOrEmpty(pName) ? "自然省块 #" + provinceId : pName)}」省块（+{gained} 格）。"
+                    : expandCity.Name + "辟地一块。");
+            }
+            else SetStatus("划不过去：" + (reason != null ? LM.Get(reason) : "扩张没成") + "。");
         }
     }
 }

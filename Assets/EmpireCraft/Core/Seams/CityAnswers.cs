@@ -55,15 +55,25 @@ namespace EmpireCraft.Core
                 case "stone": return hills;
                 case "leather": case "bones": return game;
                 case "crystal_salt": return coast || dry;
-                case "copper": case "common_metals": return hills && Draw(city, resource) < 0.6;
+                case "common_metals": return hills && OrePresent(city, GatheringKind.Iron);
+                case "copper": return hills && Draw(city, resource) < 0.6;
                 case "coal": return (hills || forest) && Draw(city, resource) < 0.55;
-                case "silver": case "gold": case "gems": return hills && Draw(city, resource) < 0.3;
+                case "gold": return hills && OrePresent(city, GatheringKind.Gold);
+                case "silver": case "gems": return hills && Draw(city, resource) < 0.3;
                 case "saltpeter": return (dry || hills) && Draw(city, resource) < 0.35;
                 case "oil": return (dry || wet || coast) && Draw(city, resource) < 0.3;
                 case "uranium": return mountains && Draw(city, resource) < 0.15;
                 default: return false;
             }
         }
+
+        // Same deterministic ore draw used by the physical deposits and tech requirements.
+        internal static bool OrePresent(City city, GatheringKind kind) => kind switch {
+            GatheringKind.Stone => true,
+            GatheringKind.Gold => Draw(city, "gold") < .3,
+            GatheringKind.Iron => Draw(city, "common_metals") < .6,
+            _ => false
+        };
 
         // A fixed number in [0, 1) for this city and this ore, the same in every run.
         static double Draw(City city, string resource) =>

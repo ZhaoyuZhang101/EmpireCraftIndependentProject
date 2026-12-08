@@ -67,8 +67,17 @@ namespace EmpireCraft.Core
         public bool HasCulture()=>Culture!=null&&Culture.Alive;
         public void SetReligion(Religion faith){Religion=faith;}
         public void SetCulture(Culture culture){Culture=culture;}
-        // The population is counted, not tracked: headcount and troops are numbers summed over the cities.
-        public int PopulationCount(){double total=0;foreach(var city in Cities)if(city.Alive)total+=city.Population;return (int)System.Math.Min(int.MaxValue,total);}
+        internal long PioneerPopulation;
+        public long CensusPopulation
+        {
+            get
+            {
+                double total = PioneerPopulation;
+                foreach (var city in Cities) if (city.Alive) total += city.Population;
+                return total >= long.MaxValue ? long.MaxValue : (long)total;
+            }
+        }
+        public int PopulationCount() => (int)System.Math.Min(int.MaxValue, CensusPopulation);
         public int CountUnits()=>People.Count;
         public int Warriors(){long total=0;foreach(var city in Cities)total+=city.Warriors();return (int)System.Math.Min(int.MaxValue,total);}
         // Years since the realm was founded.
@@ -101,6 +110,14 @@ namespace EmpireCraft.Core
         public int Tile;                // seat tile on the ORBIS grid
         public Realm Realm;
         public double Population;
+        public int PioneerMotherRealmId = -1;
+        internal bool HasPioneerFrontier;  // membership of this world's seasonal survey queue
+        // A positive balance is timber at the building site. A signed receipt keeps
+        // a restored or rebound town from paying for the same first house twice.
+        internal int PioneerTimberBalance;
+        public int PioneerSiteTimber => System.Math.Max(0, PioneerTimberBalance);
+        public int PioneerTimberReserve { get; set; }
+        public bool IsMotherCountrySettlement => Realm != null && Realm.Id == PioneerMotherRealmId;
         public int FoundedMonth;
         public int EndedMonth=-1;
         public readonly List<int> Tiles=new List<int>();

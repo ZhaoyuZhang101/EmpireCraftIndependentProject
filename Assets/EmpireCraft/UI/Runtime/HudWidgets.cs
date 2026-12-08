@@ -29,6 +29,7 @@ namespace EmpireCraft.UI
         public string Name, Icon, RailTitle;
         public bool Brush, Legend, DirectRail;
         public readonly List<HudCategory> Categories = new List<HudCategory>();
+        public readonly List<HudTool> RailShortcuts = new List<HudTool>();
     }
 
     // Element factory for the pixel-frame HUD. All clickable things are plain VisualElements

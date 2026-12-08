@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 namespace Orbis.Flat
 {
@@ -44,6 +45,13 @@ namespace Orbis.Flat
             CityBuildingKind.Kiln => (190, 120, 84), CityBuildingKind.Pen => (214, 196, 160), CityBuildingKind.Hearth or CityBuildingKind.Totem => (150, 110, 80),
             CityBuildingKind.House or CityBuildingKind.Market or CityBuildingKind.Workshop or CityBuildingKind.Granary => (208, 190, 166),
             CityBuildingKind.Hall or CityBuildingKind.Palace => (198, 164, 122),
+            CityBuildingKind.Barracks => (163, 83, 64), CityBuildingKind.ArcheryRange => (153, 125, 76),
+            CityBuildingKind.StableFactory => (144, 117, 77), CityBuildingKind.SiegeFoundry => (119, 98, 97),
+            CityBuildingKind.Airbase => (104, 124, 134), CityBuildingKind.NavalDockyard => (96, 126, 138),
+            CityBuildingKind.FishingDock => (153, 118, 78), CityBuildingKind.FishingBoat => (115, 78, 48),
+            CityBuildingKind.FarmGranary => (160, 162, 88), CityBuildingKind.TradeMarket => (184, 112, 70),
+            CityBuildingKind.TownCentre or CityBuildingKind.Academy => (179, 135, 95), CityBuildingKind.TimberYard => (158, 119, 75),
+            CityBuildingKind.Quarry => (153, 153, 141), CityBuildingKind.GoldMine => (183, 147, 73), CityBuildingKind.IronMine => (145, 107, 89),
             CityBuildingKind.Highrise => (172, 170, 196), CityBuildingKind.Slab => (190, 190, 208),
             CityBuildingKind.Factory or CityBuildingKind.Warehouse => (204, 192, 214),
             _ => (206, 198, 186)
@@ -125,10 +133,10 @@ namespace Orbis.Flat
         }
 
         // RGBA32, row 0 at the south edge (y = centre.y - halfExtent), size x size.
-        public static byte[] Render(CityGrowth city, CityLayout layout, int size, double halfExtent, bool detail, CitySiegeMarks siege = null)
+        public static byte[] Render(CityGrowth city, CityLayout layout, int size, double halfExtent, bool detail, CitySiegeMarks siege = null, CityBuilding outpost = null)
         {
             var img = new byte[size * size * 4];
-            var c = city.Site.Centre; double mpp = halfExtent * 2 / size, ox = c.X - halfExtent, oy = c.Y - halfExtent;
+            var c = outpost?.Centre ?? city.Site.Centre; double mpp = halfExtent * 2 / size, ox = c.X - halfExtent, oy = c.Y - halfExtent;
             var g = city.Graph;
             void Px(int x, int y, (byte r, byte g, byte b) col, int alpha)
             {
@@ -191,6 +199,60 @@ namespace Orbis.Flat
                 for (int i = 0; i < poly.Count; i++) Line(poly[i], poly[(i + 1) % poly.Count], halfMetres, col, minPx);
             }
 
+            void Facility(CityBuilding b)
+            {
+                if (Math.Abs(b.Centre.X - c.X) > halfExtent + b.Width || Math.Abs(b.Centre.Y - c.Y) > halfExtent + b.Width) return;
+                var colour = BuildingColour(b.Kind);
+                (byte,byte,byte) edge = ((byte)(colour.r * .65), (byte)(colour.g * .65), (byte)(colour.b * .65));
+                var axis = b.Axis; var side = axis.Perp;
+                var pale = ((byte)224,(byte)208,(byte)176);
+                void Part(double x, double y, double w, double d, (byte,byte,byte) ink)
+                {
+                    var centre = b.Centre + axis * (x * b.Width) + side * (y * b.Depth);
+                    var quad = CityGeometry.Quad(centre, axis, b.Width * w * .5, b.Depth * d * .5);
+                    Fill(quad, ink);
+                    if (detail && mpp < 1.8 && w > .17 && d > .17) Outline(quad, .22, edge, .4);
+                }
+                if (!CityFacility.Waterfront(b.Kind)) { Fill(b.Footprint, pale); Outline(b.Footprint, .42, edge, detail ? .65 : .75); }
+                if (b.Facility.Construction > 0)
+                {
+                    Part(0, .03, .70, .49, (187, 164, 135));
+                    for (int i = -2; i <= 2; i++) Part(i * .16, .03, .026, .55, edge);
+                    Part(-.24, -.34, .28, .1, colour);
+                    return;
+                }
+                switch (b.Kind)
+                {
+                    case CityBuildingKind.Barracks:
+                        Part(0,.25,.69,.31,colour); Part(-.33,-.13,.17,.4,colour); Part(.33,-.13,.17,.4,colour); break;
+                    case CityBuildingKind.ArcheryRange:
+                        Part(-.3,.04,.23,.60,colour);
+                        for (int i = -1; i <= 1; i++) { Part(.12+i*.15,-.04,.019,.54,edge); Part(.12+i*.15,.28,.11,.1,colour); } break;
+                    case CityBuildingKind.StableFactory:
+                        Part(-.03,.25,.70,.31,colour); Part(0,-.18,.68,.35,b.Facility.Tier>=8 ? edge : ((byte)173,(byte)176,(byte)119)); break;
+                    case CityBuildingKind.SiegeFoundry:
+                        Part(-.15,.12,.53,.39,colour); Part(.3,.24,.18,.19,edge); Part(.08,-.23,.3,.09,edge); break;
+                    case CityBuildingKind.Airbase:
+                        Part(0,-.19,.93,.29,edge); Part(-.18,.23,.32,.28,colour); Part(.18,.23,.25,.28,colour);
+                        for (int i=-3;i<=3;i++) Part(i*.12,-.19,.045,.02,pale); break;
+                    case CityBuildingKind.FishingDock: case CityBuildingKind.NavalDockyard:
+                        Part(0,.34,.85,.23,colour);
+                        Part(-.34,0,.17,.92,colour); Part(.34,0,.17,.92,colour); Part(-.12,.34,.36,.17,edge); break;
+                    case CityBuildingKind.FarmGranary:
+                        for(int i=-1;i<=1;i++) { Part(-.33,i*.28,.25,.21,colour); Part(.33,i*.28,.25,.21,colour); }
+                        Part(0,.03,.29,.27,edge); break;
+                    case CityBuildingKind.Quarry: case CityBuildingKind.GoldMine: case CityBuildingKind.IronMine:
+                        Part(-.12,.08,.64,.58,colour); Part(-.16,.14,.44,.36,pale); Part(-.18,.18,.27,.2,edge); Part(.27,-.22,.18,.11,colour); break;
+                    case CityBuildingKind.TradeMarket:
+                        Part(0,.19,.58,.32,colour); for(int i=-1;i<=1;i++)Part(i*.26,-.22,.19,.17,edge); break;
+                    case CityBuildingKind.TimberYard:
+                        Part(-.1,.16,.58,.32,colour); for(int i=0;i<3;i++)Part(-.17,-.32+i*.06,.38,.033,edge); break;
+                    case CityBuildingKind.FishingBoat: Part(0,0,.91,.71,colour); break;
+                    default: Part(0,.12,.69,.47,colour); Part(-.3,-.28,.11,.11,edge); Part(.3,-.28,.11,.11,edge); break;
+                }
+            }
+            if (outpost != null) { Facility(outpost); return img; }
+
             // ground: solid, in the colour of the soil the town stands on (sand in a desert, red earth in a
             // rainforest), never one pale slab. Built blocks are trodden bare; vacant ground between streets is worn
             // bare in patches; a modern town's ground is harder and paler; and round each building lies its yard
@@ -240,46 +302,59 @@ namespace Orbis.Flat
             // towards river banks and slopes inside the town.
             {
                 int ds = Math.Max(1, size / 1024), m = (size + ds - 1) / ds; float cell = (float)(mpp * ds);
-                var inside = new float[m * m]; var outside = new float[m * m];
-                for (int j = 0; j < m; j++)
-                    for (int i = 0; i < m; i++)
-                    {
-                        bool on = img[(Math.Min(size - 1, j * ds + ds / 2) * size + Math.Min(size - 1, i * ds + ds / 2)) * 4 + 3] > 0;
-                        inside[j * m + i] = on ? 1e6f : 0; outside[j * m + i] = on ? 0 : 1e6f;
-                    }
-                Chamfer(inside, m, cell); Chamfer(outside, m, cell);
-                double rOut = Math.Max(10, Math.Min(42, halfExtent * .036)), rIn = rOut * .55, ragged = rOut * .6;
-                for (int j = 0; j < size; j++)
-                    for (int i = 0; i < size; i++)
-                    {
-                        double fx = Math.Max(0, Math.Min(m - 1.001, (i + .5) / ds - .5)), fy = Math.Max(0, Math.Min(m - 1.001, (j + .5) / ds - .5));
-                        int i0 = (int)fx, j0 = (int)fy, k0 = j0 * m + i0, i1 = Math.Min(m - 1, i0 + 1), j1 = Math.Min(m - 1, j0 + 1);
-                        double tx = fx - i0, ty = fy - j0;
-                        double Signed(int q) => inside[q] - outside[q];
-                        double sd = (Signed(k0) * (1 - tx) + Signed(j0 * m + i1) * tx) * (1 - ty) + (Signed(j1 * m + i0) * (1 - tx) + Signed(j1 * m + i1) * tx) * ty;
-                        if (sd > rIn + ragged || sd < -rOut - ragged) continue;
-                        double wx = ox + (i + .5) * mpp, wy = oy + (j + .5) * mpp;
-                        double noise = (Wear(wx / 23 + 7.3, wy / 23 - 3.1) * .68 + Wear(wx / 6.5 - 9.2, wy / 6.5 + 2.4) * .32 - .5) * 2 * ragged;
-                        double t = Math.Max(0, Math.Min(1, (sd + noise + rOut) / (rIn + rOut))), f = t * t * (3 - 2 * t);
-                        int k = (j * size + i) * 4;
-                        if (img[k + 3] > 0) img[k + 3] = (byte)(img[k + 3] * f);
-                        else if (f > .03 && Open(i, j))
+                // Raster jobs own separate scratch buffers. Every used element is initialized
+                // before the chamfer passes, so even overlapping cities can reuse the pool.
+                var inside = ArrayPool<float>.Shared.Rent(m * m);
+                var outside = ArrayPool<float>.Shared.Rent(m * m);
+                try
+                {
+                    for (int j = 0; j < m; j++)
+                        for (int i = 0; i < m; i++)
                         {
-                            var col = Worn(veil, i, j);
-                            img[k] = col.Item1; img[k + 1] = col.Item2; img[k + 2] = col.Item3; img[k + 3] = (byte)(236 * f);
+                            bool on = img[(Math.Min(size - 1, j * ds + ds / 2) * size + Math.Min(size - 1, i * ds + ds / 2)) * 4 + 3] > 0;
+                            inside[j * m + i] = on ? 1e6f : 0; outside[j * m + i] = on ? 0 : 1e6f;
                         }
-                    }
+                    Chamfer(inside, m, cell); Chamfer(outside, m, cell);
+                    for (int k = 0; k < m * m; k++) inside[k] -= outside[k];
+                    double rOut = Math.Max(10, Math.Min(42, halfExtent * .036)), rIn = rOut * .55, ragged = rOut * .6;
+                    for (int j = 0; j < size; j++)
+                        for (int i = 0; i < size; i++)
+                        {
+                            double fx = Math.Max(0, Math.Min(m - 1.001, (i + .5) / ds - .5)), fy = Math.Max(0, Math.Min(m - 1.001, (j + .5) / ds - .5));
+                            int i0 = (int)fx, j0 = (int)fy, k0 = j0 * m + i0, i1 = Math.Min(m - 1, i0 + 1), j1 = Math.Min(m - 1, j0 + 1);
+                            double tx = fx - i0, ty = fy - j0;
+                            double sd = (inside[k0] * (1 - tx) + inside[j0 * m + i1] * tx) * (1 - ty) + (inside[j1 * m + i0] * (1 - tx) + inside[j1 * m + i1] * tx) * ty;
+                            if (sd > rIn + ragged || sd < -rOut - ragged) continue;
+                            double wx = ox + (i + .5) * mpp, wy = oy + (j + .5) * mpp;
+                            double noise = (Wear(wx / 23 + 7.3, wy / 23 - 3.1) * .68 + Wear(wx / 6.5 - 9.2, wy / 6.5 + 2.4) * .32 - .5) * 2 * ragged;
+                            double t = Math.Max(0, Math.Min(1, (sd + noise + rOut) / (rIn + rOut))), f = t * t * (3 - 2 * t);
+                            int k = (j * size + i) * 4;
+                            if (img[k + 3] > 0) img[k + 3] = (byte)(img[k + 3] * f);
+                            else if (f > .03 && Open(i, j))
+                            {
+                                var col = Worn(veil, i, j);
+                                img[k] = col.Item1; img[k + 1] = col.Item2; img[k + 2] = col.Item3; img[k + 3] = (byte)(236 * f);
+                            }
+                        }
+                }
+                finally
+                {
+                    ArrayPool<float>.Shared.Return(outside);
+                    ArrayPool<float>.Shared.Return(inside);
+                }
             }
             // buildings (near): a flat outline each, a shade darker round the edge
             if (detail)
                 foreach (var lot in layout.Lots)
                     foreach (var b in lot.Buildings)
                     {
+                        if (b.Facility != null) continue;
                         if (b.Kind == CityBuildingKind.Pen || b.Kind == CityBuildingKind.Hearth) { Outline(b.Footprint, .3, BuildingColour(b.Kind), .5); continue; }
                         var col = BuildingColour(b.Kind);
                         Fill(b.Footprint, col);
                         if (mpp < 3.2) Outline(b.Footprint, .35, ((byte)(col.r * .8), (byte)(col.g * .8), (byte)(col.b * .8)), .5);
                     }
+            foreach (var facility in layout.Facilities) Facility(facility);
             // streets
             bool tracks = city.Era <= 1;
             var order = new[] { StreetClass.Lane, StreetClass.Street, StreetClass.Trunk, StreetClass.Arterial, StreetClass.Expressway };

@@ -120,9 +120,14 @@ namespace Orbis.Flat
         readonly RenderTexture renderTexture, sceneTexture;
         readonly Material material, modelMaterial, resolveMaterial;
         readonly MaterialPropertyBlock instanceBlock = new MaterialPropertyBlock();
+        readonly MaterialPropertyBlock pioneerProperties = new MaterialPropertyBlock();
+        PioneerCityFootprint pioneer;
+        Mesh pioneerLane;
+        internal int PioneerConstructionCount => pioneer?.Construction ?? 0;
         readonly Dictionary<long, Bucket> buckets = new Dictionary<long, Bucket>();
         readonly Dictionary<(TownBuildingKind, int), Mesh> gameMeshes = new Dictionary<(TownBuildingKind, int), Mesh>();
         readonly Dictionary<Mesh, (Color32 wall, Color32 roof)> meshColours = new Dictionary<Mesh, (Color32, Color32)>();
+        readonly List<(Mesh mesh, Matrix4x4[] matrix)> facilityDraws = new();
         string family = "Huaxia";
         public int ModelCount { get; private set; }
         public int DetailedBuckets { get; private set; }
@@ -186,7 +191,72 @@ namespace Orbis.Flat
 
         static Color32 Shade(Color32 c, float k) => new Color32((byte)Mathf.Clamp(c.r * k, 0, 255), (byte)Mathf.Clamp(c.g * k, 0, 255), (byte)Mathf.Clamp(c.b * k, 0, 255), 255);
 
-        public void Load(CityGrowth city, CityLayout layout, string architectureFamily = null)
+        internal void LoadPioneer(TownSettlement town)
+        {
+            var footprint = PioneerCityFootprint.For(town);
+            bool first = pioneer != footprint;
+            if (first || footprint.HalfExtent * ModelScale * 1.3f > extent)
+            {
+                Clear();
+                extent = Mathf.NextPowerOfTwo(Mathf.CeilToInt(Mathf.Max(24, footprint.HalfExtent * 1.6f))) * ModelScale;
+                var terrain = new Batch();
+                const int cells = 32;
+                float width = 2 * extent / cells;
+                for (int j = 0; j < cells; j++)
+                for (int i = 0; i < cells; i++)
+                {
+                    float x = i * width - extent, z = j * width - extent;
+                    var sample = town.SampleUrbanTerrain(new Vector2(x + width * .5f, z + width * .5f) / ModelScale);
+                    Color32 color = sample == UrbanTerrainKind.River || sample == UrbanTerrainKind.SeaWater ? Water :
+                        sample == UrbanTerrainKind.SteepSlope ? Hill : Land;
+                    terrain.Quad(new Vector3(x, 0, z), new Vector3(x, 0, z + width),
+                        new Vector3(x + width, 0, z + width), new Vector3(x + width, 0, z), color);
+                }
+                Add(terrain, "聚落地形");
+                var lane = new Batch();
+                lane.Quad(new Vector3(-.5f, 0, -.5f), new Vector3(-.5f, 0, .5f),
+                    new Vector3(.5f, 0, .5f), new Vector3(.5f, 0, -.5f), Path);
+                pioneerLane = lane.ToMesh("聚落道路"); meshes.Add(pioneerLane);
+                if (first)
+                {
+                    Frame(footprint.HalfExtent * ModelScale);
+                    target = town.Completed <= 1 ? town.Lots[0].Position * ModelScale : Vector2.zero;
+                    distance = Mathf.Max(38, (footprint.HalfExtent + 2) * ModelScale * 3);
+                }
+            }
+            pioneer = footprint;
+            BuildingCount = footprint.Buildings;
+            ModelCount = footprint.Buildings + footprint.Construction;
+        }
+
+        void DrawPioneer()
+        {
+            foreach (var part in pioneer.Parts)
+            {
+                bool street = part.Use == PioneerCityFootprint.Kind.Street;
+                var at = StageOrigin + new Vector3(part.At.x * ModelScale, street ? .08f : .1f, part.At.y * ModelScale);
+                var rotation = Quaternion.Euler(0, part.Yaw, 0);
+                if (street)
+                {
+                    var matrix = Matrix4x4.TRS(at, rotation, new Vector3(part.Size.x, 1, part.Size.y) * ModelScale);
+                    Graphics.DrawMesh(pioneerLane, matrix, material, StageLayer, stageCam, 0, null, ShadowCastingMode.Off, false);
+                    continue;
+                }
+                var pose = Matrix4x4.TRS(at, rotation, part.Scale * ModelScale);
+                if (part.Progress > 0)
+                {
+                    pioneerProperties.SetFloat("_BuildProgress", part.Progress);
+                    Graphics.DrawMesh(part.Mesh, pose, modelMaterial, StageLayer, stageCam, 0, pioneerProperties, ShadowCastingMode.Off, false);
+                }
+                if (part.Scaffold)
+                {
+                    pioneerProperties.SetFloat("_BuildProgress", 1);
+                    Graphics.DrawMesh(part.Scaffold, pose, modelMaterial, StageLayer, stageCam, 0, pioneerProperties, ShadowCastingMode.Off, false);
+                }
+            }
+        }
+
+        public void Load(CityGrowth city, CityLayout layout, string architectureFamily = null, bool keepCamera = false)
         {
             Clear();
             if (city == null || layout == null) return;
@@ -280,6 +350,24 @@ namespace Orbis.Flat
                     var bucket = BucketAt(b.Centre);
                     Vector3 pos = P(b.Centre, 0);
                     var rot = Quaternion.LookRotation(new Vector3((float)-b.Axis.Y, 0, (float)b.Axis.X), Vector3.up);
+                    if (b.Facility != null)
+                    {
+                        var mesh = CityModernModels.Facility(b.Kind, b.Facility.Tier, b.Facility.Construction, family);
+                        facilityDraws.Add((mesh, new[] { Matrix4x4.TRS(StageOrigin + pos, rot, Vector3.one) }));
+                        // Large territorial outposts can lie beyond the urban terrain window. Keep the surveyed
+                        // working ground under the installation when a player focuses it.
+                        if (field.Index(b.Centre) < 0)
+                        {
+                            var patch = new Batch();
+                            bool port = CityFacility.Waterfront(b.Kind);
+                            var quad = CityGeometry.Quad(b.Centre, b.Axis, 105, 85);
+                            patch.Poly(quad, -.95f, port ? Water : Hill);
+                            if (port && b.Kind != CityBuildingKind.FishingBoat)
+                                patch.Poly(CityGeometry.Quad(b.Centre + b.Axis.Perp * 44, b.Axis, 105, 41), -.46f, Land);
+                            Add(patch, "Surveyed worksite");
+                        }
+                        continue;
+                    }
                     switch (b.Kind)
                     {
                         case CityBuildingKind.House: AddBuilding(bucket, GameMesh(TownBuildingKind.Cottage, (int)(hash >> 8) % 3), pos, rot, ModelScale, true); break;
@@ -412,7 +500,8 @@ namespace Orbis.Flat
             float reach = 300;
             foreach (var e in g.Edges)
                 if (e.Alive && e.Class <= StreetClass.Arterial) reach = Mathf.Max(reach, (float)CityPoint.Distance(g.PA(e), city.Site.Centre));
-            Frame(Mathf.Min(reach, extent));
+            if (!keepCamera) Frame(Mathf.Min(reach, extent));
+            ModelCount += facilityDraws.Count;
         }
 
         Bucket BucketAt(CityPoint p)
@@ -476,7 +565,7 @@ namespace Orbis.Flat
         {
             var go = TownArchitecture.Building(null, kind, true, family, kind == TownBuildingKind.Cottage ? variant : 0);
             var mesh = go.GetComponent<MeshFilter>().sharedMesh;
-            UnityEngine.Object.Destroy(go);
+            Free(go);
             return mesh;
         }
 
@@ -554,9 +643,10 @@ namespace Orbis.Flat
 
         void Clear()
         {
-            foreach (var go in parts) UnityEngine.Object.Destroy(go);
-            foreach (var mesh in meshes) UnityEngine.Object.Destroy(mesh);
-            parts.Clear(); meshes.Clear(); buckets.Clear(); gameMeshes.Clear(); meshColours.Clear(); BuildingCount = 0; VertexCount = 0; ModelCount = 0;
+            foreach (var go in parts) { go.SetActive(false); Free(go); }
+            foreach (var mesh in meshes) Free(mesh);
+            pioneer = null; pioneerLane = null;
+            facilityDraws.Clear(); parts.Clear(); meshes.Clear(); buckets.Clear(); gameMeshes.Clear(); meshColours.Clear(); BuildingCount = 0; VertexCount = 0; ModelCount = 0;
         }
 
         // ------------------------------------------------------------ camera
@@ -565,6 +655,14 @@ namespace Orbis.Flat
         {
             target = Vector2.zero; yaw = 0; pitch = 58f;
             distance = Mathf.Clamp(radius * 2.9f, 250f, 14000f);
+        }
+
+        public void Focus(CityBuilding building)
+        {
+            if (building == null) return;
+            target = new Vector2((float)building.Centre.X, (float)building.Centre.Y);
+            distance = Mathf.Clamp((float)Math.Max(building.Width, building.Depth) * 2.45f, 46, 195);
+            yaw = 18f - (float)building.Axis.Angle * Mathf.Rad2Deg; pitch = 39f;
         }
 
         public void Orbit(float yawDegrees, float pitchDegrees)
@@ -581,7 +679,7 @@ namespace Orbis.Flat
             target = new Vector2(Mathf.Clamp(target.x + move.x, -extent, extent), Mathf.Clamp(target.y + move.z, -extent, extent));
         }
 
-        public void Zoom(float steps) => distance = Mathf.Clamp(distance * Mathf.Pow(.88f, steps), 120f, 14000f);
+        public void Zoom(float steps) => distance = Mathf.Clamp(distance * Mathf.Pow(.88f, steps), pioneer == null ? 120f : 20f, 14000f);
 
         public float Distance => distance;
 
@@ -605,9 +703,18 @@ namespace Orbis.Flat
                 foreach (var (mesh, matrices) in bucket.Draws)
                     Graphics.DrawMeshInstanced(mesh, 0, modelMaterial, matrices, matrices.Length, instanceBlock, ShadowCastingMode.Off, false, StageLayer, stageCam);
             }
+            foreach (var draw in facilityDraws)
+                Graphics.DrawMeshInstanced(draw.mesh, 0, modelMaterial, draw.matrix, 1, instanceBlock, ShadowCastingMode.Off, false, StageLayer, stageCam);
+            if (pioneer != null) DrawPioneer();
             DetailedBuckets = detailed;
             stageCam.Render();
             Graphics.Blit(sceneTexture, renderTexture, resolveMaterial);
+        }
+
+        internal static void Free(UnityEngine.Object item)
+        {
+            if (Application.isPlaying) UnityEngine.Object.Destroy(item);
+            else UnityEngine.Object.DestroyImmediate(item);
         }
 
         public void Dispose()
@@ -615,12 +722,12 @@ namespace Orbis.Flat
             if (disposed) return;
             disposed = true;
             Clear();
-            if (renderTexture) { renderTexture.Release(); UnityEngine.Object.Destroy(renderTexture); }
-            if (sceneTexture) { sceneTexture.Release(); UnityEngine.Object.Destroy(sceneTexture); }
-            if (material) UnityEngine.Object.Destroy(material);
-            if (modelMaterial) UnityEngine.Object.Destroy(modelMaterial);
-            if (resolveMaterial) UnityEngine.Object.Destroy(resolveMaterial);
-            if (root) UnityEngine.Object.Destroy(root);
+            if (renderTexture) { renderTexture.Release(); Free(renderTexture); }
+            if (sceneTexture) { sceneTexture.Release(); Free(sceneTexture); }
+            if (material) Free(material);
+            if (modelMaterial) Free(modelMaterial);
+            if (resolveMaterial) Free(resolveMaterial);
+            if (root) Free(root);
         }
     }
 }

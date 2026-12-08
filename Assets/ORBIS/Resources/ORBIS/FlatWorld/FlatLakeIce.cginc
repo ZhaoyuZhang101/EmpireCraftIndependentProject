@@ -9,8 +9,8 @@ float4 _LakeIceTex_TexelSize,_LakeIceSeason;
 // river can cross a dry tile beside a lake: only the basin polygon freezes.
 float FlatLakeIceReceiver(float kind,float wetSupport,float surveyLake,float shore,float aa)
 {
-    float modelLake=step(1e-6,wetSupport)*saturate(kind-3)*step(kind,4.001);
-    return _LakeIceSeason.w*max(modelLake,surveyLake)*smoothstep(-aa,aa,shore);
+    float modelLake=smoothstep(0,.18,wetSupport)*saturate(kind-3)*step(kind,4.001);
+    return _LakeIceSeason.w*max(modelLake,surveyLake)*smoothstep(-aa,max(aa,.08),shore);
 }
 
 float FlatLakeIceMonth(float2 uv,float month)

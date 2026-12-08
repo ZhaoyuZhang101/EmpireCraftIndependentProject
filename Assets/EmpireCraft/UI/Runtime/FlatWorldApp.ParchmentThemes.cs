@@ -1,0 +1,352 @@
+using System;
+using EmpireCraft.Core;
+using EmpireCraft.UI;
+using Orbis.Planet;
+using UnityEngine;
+using UnityEngine.UIElements;
+
+namespace Orbis.Flat
+{
+    public sealed partial class FlatWorldApp
+    {
+        ParchmentTheme parchmentTheme = ParchmentTheme.Political;
+        ParchmentThemeMap thematicMap;
+        EmpireWorld districtWorld;
+        int districtRevision = -1, themeCityCount;
+        Vector4 publishedThemePage;
+        float nextThemePoll;
+        Texture2D themeDistricts, themeColors, boundDistricts, boundColors;
+        ParchmentProvinceSurface provinceSurface;
+        int hoverProvince;
+        string provinceTip;
+        VisualElement politicalLevelsRow;
+        ScrollView themeLegend;
+        WaterKind themePickedWater;
+        Vector2? themePickedCell;
+        static readonly int ThemeId = Shader.PropertyToID("_ParchmentTheme");
+        static readonly int DistrictsId = Shader.PropertyToID("_ParchmentDistricts");
+        static readonly int ThemeColorsId = Shader.PropertyToID("_ParchmentThemeColors");
+
+        void SetParchmentTheme(ParchmentTheme topic)
+        {
+            if (topic == parchmentTheme) return;
+            parchmentTheme = topic;
+            parchmentHover = 0;
+            parchmentSelected = null;
+            aw3HoverTip.Hide();
+            SyncCoreTerritory();
+            if (topic == ParchmentTheme.Political)
+                parchmentSelected = FlatTerrainAnalysis.AreaWater(themePickedWater) ? null : ParchmentAt(CoreHere(), parchmentTile);
+            PublishParchmentFocus();
+            UpdateNaturalGeographyLabels();
+            UpdateAW3MapLabels();
+            SyncParchmentModeBar(parchmentVisible);
+            RefreshThemeLegend();
+            RefreshParchmentCard();
+        }
+
+        void InitThemeLegend()
+        {
+            themeLegend = new ScrollView(ScrollViewMode.Vertical) { name = "ecParchmentThemeLegend" };
+            themeLegend.style.maxHeight = 74;
+            themeLegend.contentContainer.style.flexDirection = FlexDirection.Row;
+            themeLegend.contentContainer.style.flexWrap = Wrap.Wrap;
+            themeLegend.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
+            themeLegend.AddToClassList("ec-hidden");
+            parchmentLevels.Insert(1, themeLegend);
+        }
+
+        void RefreshThemeLegend()
+        {
+            if (themeLegend == null) return;
+            bool political = parchmentTheme == ParchmentTheme.Political;
+            politicalLevelsRow.EnableInClassList("ec-hidden", !political);
+            themeLegend.EnableInClassList("ec-hidden", political);
+            themeLegend.Clear();
+            if (political) return;
+            if (parchmentTheme == ParchmentTheme.NaturalProvinces)
+            {
+                themeLegend.Add(Hud.Text("各色为独立自然省块，点选可查面积与地名", "ec-parchment-note"));
+            }
+            else if (parchmentTheme == ParchmentTheme.Terrain)
+            {
+                Chip("低地", 0xd1ccb3); Chip("高地", 0xb3a38a); Chip("冰雪", 0xe8e6d1);
+                Chip("浅海", 0x8cb0b3); Chip("深海", 0x5c8294);
+            }
+            else
+            {
+                if (thematicMap?.Theme == parchmentTheme)
+                    foreach (var item in thematicMap.Legend) Chip(item.Name, item.Color);
+                Chip("无资料", 0xcac4b0);
+            }
+
+            void Chip(string name, uint color)
+            {
+                var row = new VisualElement();
+                row.style.flexDirection = FlexDirection.Row;
+                row.style.alignItems = Align.Center;
+                row.style.marginRight = 8;
+                var swatch = new VisualElement();
+                swatch.style.width = 9; swatch.style.height = 9; swatch.style.marginRight = 3;
+                swatch.style.backgroundColor = (Color)new Color32((byte)(color >> 16), (byte)(color >> 8), (byte)color, 255);
+                row.Add(swatch); row.Add(Hud.Text(name, "ec-parchment-note"));
+                themeLegend.Add(row);
+            }
+        }
+
+        // A province-index field and a separate color table let all topics reuse district geography.
+        // The CPU picker reads this texture's retained CPU data, including while a camera gesture defers publication.
+        void SyncThemeSurface(EmpireWorld world)
+        {
+            bool newWorld = districtWorld != world;
+            if (newWorld)
+            {
+                ReleaseThemeSurface();
+                districtWorld = world;
+                if (coreOwnersWorld != world) parchmentTile = -1;
+                parchmentSelected = null;
+                parchmentHover = 0;
+            }
+            if (parchmentTheme == ParchmentTheme.Terrain)
+            {
+                BindThemePage(new Vector4(1, 0, 0, 0));
+                return;
+            }
+            if (parchmentTheme == ParchmentTheme.NaturalProvinces)
+            {
+                if (world.Map.NaturalProvinces == null) { BindThemePage(new Vector4(1, 0, 0, 0)); return; }
+                if (provinceSurface == null || !provinceSurface.Matches(world.Map))
+                {
+                    provinceSurface?.Dispose();
+                    provinceSurface = new ParchmentProvinceSurface(world.Map);
+                }
+                if (provinceSurface.Publish()) { PublishParchmentFocus(); RefreshParchmentCard(); }
+                SetAtlasTextures(provinceSurface.Districts, provinceSurface.Colors);
+                BindThemePage(new Vector4(2, provinceSurface.Colors.width, provinceSurface.ColorCount, 0));
+                return;
+            }
+            bool newPage = thematicMap?.Theme != parchmentTheme;
+            bool moving = navigation && (navigation.IsZoomMoving || navigation.IsPointerDragging);
+            bool districtChange = districtRevision != world.TerritoryRevision;
+            bool publishDistrict = !themeDistricts || (districtChange && (!moving || newPage));
+            if (publishDistrict)
+            {
+                if (!themeDistricts)
+                {
+                    themeDistricts = new Texture2D(world.Width, world.Height, TextureFormat.RGBA32, false, true)
+                    { name = "Atlas city districts", filterMode = FilterMode.Point, anisoLevel = 0 };
+                }
+                if (BitConverter.IsLittleEndian) themeDistricts.SetPixelData(world.TileCity, 0);
+                else
+                {
+                    var pixels = themeDistricts.GetPixelData<Color32>(0);
+                    for (int i = 0; i < world.TileCity.Length; i++)
+                    {
+                        int id = world.TileCity[i];
+                        pixels[i] = new Color32((byte)id, (byte)(id >> 8), (byte)(id >> 16), (byte)(id >> 24));
+                    }
+                }
+                themeDistricts.Apply(false, false);
+                districtRevision = world.TerritoryRevision;
+            }
+
+            bool poll = !moving && Time.unscaledTime >= nextThemePoll;
+            if (poll || newPage || publishDistrict) nextThemePoll = Time.unscaledTime + .75f;
+            if (newPage || publishDistrict || (poll && thematicMap.RefreshValues()))
+            {
+                thematicMap = new ParchmentThemeMap(world, parchmentTheme, CompletedLotsForParchment);
+                int count = world.Cities.Count;
+                int width = Mathf.NextPowerOfTwo(Mathf.Max(1, Mathf.CeilToInt(Mathf.Sqrt(count))));
+                int height = Mathf.Max(1, (count + width - 1) / width);
+                if (!themeColors || themeColors.width != width || themeColors.height != height)
+                {
+                    if (themeColors) Destroy(themeColors);
+                    themeColors = new Texture2D(width, height, TextureFormat.RGBAFloat, false, true)
+                    { name = "Atlas city colors", filterMode = FilterMode.Point, anisoLevel = 0 };
+                }
+                var pixels = themeColors.GetPixelData<Color>(0);
+                for (int i = 0; i < count; i++)
+                {
+                    var group = thematicMap.ForCity(i)?.Category;
+                    uint rgb = group?.Color ?? 0;
+                    pixels[i] = new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f,
+                        (rgb & 255) / 255f, group?.Ink ?? 0);
+                }
+                themeColors.Apply(false, false);
+                themeCityCount = count;
+                parchmentHover = 0;
+                PublishParchmentFocus();
+                RefreshThemeLegend();
+            }
+            if (poll || newPage || publishDistrict) RefreshParchmentCard();
+            SetAtlasTextures(themeDistricts, themeColors);
+            BindThemePage(new Vector4(2, themeColors.width, themeCityCount, 0));
+        }
+
+        void SetAtlasTextures(Texture2D districts, Texture2D colors)
+        {
+            if (!ReferenceEquals(districts, boundDistricts)) Shader.SetGlobalTexture(DistrictsId, districts);
+            if (!ReferenceEquals(colors, boundColors)) Shader.SetGlobalTexture(ThemeColorsId, colors);
+            boundDistricts = districts;
+            boundColors = colors;
+        }
+
+        void BindThemePage(Vector4 page)
+        {
+            if (page == publishedThemePage) return;
+            publishedThemePage = page;
+            Shader.SetGlobalVector(ThemeId, page);
+        }
+
+        int? CompletedLotsForParchment(int cityId) =>
+            townDemo ? townDemo.ParchmentCompletedLots(districtWorld, cityId) : null;
+
+        Vector2 ThemeCell(PlanetLocation where) => new Vector2(
+            (float)(PlanetCoordinateSystem.MapU(where) * World.Width), (float)(PlanetCoordinateSystem.MapV(where) * World.Height));
+
+        int ThemeCityId(int tile, Vector2? cell)
+        {
+            if (thematicMap?.Theme != parchmentTheme || !themeDistricts || districtWorld == null ||
+                (uint)tile >= districtWorld.TileCity.Length) return -1;
+            var pixels = themeDistricts.GetPixelData<Color32>(0);
+            int Id(int index)
+            {
+                var rgba = pixels[index];
+                return rgba.r | (rgba.g << 8) | (rgba.b << 16) | (rgba.a << 24);
+            }
+            if (!cell.HasValue) return Id(tile);
+            int width = districtWorld.Width, height = districtWorld.Height;
+            var p = cell.Value - new Vector2(.5f,.5f);
+            int x = Mathf.FloorToInt(p.x), y = Mathf.FloorToInt(p.y);
+            int left = FMath.Wrap(x, width), right = (left + 1) % width;
+            int bottom = Mathf.Clamp(y, 0, height-1) * width, top = Mathf.Clamp(y+1, 0, height-1) * width;
+            return thematicMap.PickCity(Id(bottom+left), Id(bottom+right), Id(top+left), Id(top+right), p.x-x, p.y-y,
+                World?.Facts?.RiverCurves, cell.Value.x, cell.Value.y, x, y);
+        }
+
+        ParchmentThemeMap.District ThemeAt(int tile, Vector2? cell) => thematicMap?.ForCity(ThemeCityId(tile, cell));
+
+        int PickNaturalProvince(int tile, Vector2? cell, WaterKind water)
+        {
+            var provinces = World?.NaturalProvinces;
+            if (provinces == null || (uint)tile >= World.Count || FlatTerrainAnalysis.AreaWater(water)) return 0;
+            if (!cell.HasValue) return provinces.ProvinceAt(tile);
+            var p = cell.Value - new Vector2(.5f,.5f);
+            int x = Mathf.FloorToInt(p.x), y = Mathf.FloorToInt(p.y);
+            int south = Mathf.Clamp(y, 0, World.Height - 1), north = Mathf.Clamp(y + 1, 0, World.Height - 1);
+            return ParchmentThemeMap.PickNaturalProvince(provinces.ProvinceAt(World.Index(x, south)),
+                provinces.ProvinceAt(World.Index(x + 1, south)), provinces.ProvinceAt(World.Index(x, north)),
+                provinces.ProvinceAt(World.Index(x + 1, north)), p.x - x, p.y - y,
+                World.Facts?.RiverCurves, cell.Value.x, cell.Value.y, x, y);
+        }
+
+        City SurveyedCity(int id)
+        {
+            if (districtWorld == null || (uint)id >= districtWorld.Cities.Count) return null;
+            var city = districtWorld.Cities[id];
+            return city?.Alive == true && city.Realm?.Alive == true ? city : null;
+        }
+
+        string MissingThemeRecord() => parchmentTheme switch {
+            ParchmentTheme.Religion => "尚无当地宗教记录",
+            ParchmentTheme.Culture => "尚无当地文化记录",
+            ParchmentTheme.Development => "尚无竣工建筑记录",
+            _ => "尚无该主题记录" };
+
+        void ReleaseThemeSurface()
+        {
+            BindThemePage(Vector4.zero);
+            SetAtlasTextures(null, null);
+            provinceSurface?.Dispose();
+            provinceSurface = null;
+            hoverProvince = 0;
+            provinceTip = null;
+            if (themeDistricts) Destroy(themeDistricts);
+            if (themeColors) Destroy(themeColors);
+            themeDistricts = themeColors = null;
+            thematicMap = null;
+            districtWorld = null;
+            districtRevision = -1;
+        }
+
+        string TerrainDetail(int tile, WaterKind water)
+        {
+            int height = World.Elevation[tile];
+            if (!SameSurface(water, World.Water[tile])) return WaterName(water) + " · 精细岸线";
+            if (FlatTerrainAnalysis.AreaWater(water)) return WaterName(water) + " · 水深 " + Math.Max(0, World.WaterLevel[tile] - height) + " 米";
+            return BiomeName(World.Biomes[tile]) + " · 海拔 " + height + " 米";
+        }
+
+        void RefreshThemeCard()
+        {
+            parchmentBack.AddToClassList("ec-hidden");
+            parchmentWiki.AddToClassList("ec-hidden");
+            parchmentDrill.AddToClassList("ec-hidden");
+            parchmentContext.text = parchmentTheme switch {
+                ParchmentTheme.NaturalProvinces => "自然省界 · 山脊、河谷与海岸",
+                ParchmentTheme.Terrain => "地表 · 山川与水深",
+                ParchmentTheme.Religion => "宗教 · 各城信奉的宗教",
+                ParchmentTheme.Culture => "文化 · 各城的主体文化",
+                ParchmentTheme.Development => "发展度 · 城内已竣工的建筑",
+                ParchmentTheme.Population => "人口 · 各城现有人口",
+                _ => "政体 · 辖区所属国家的政体" };
+            bool hasTile = World != null && (uint)parchmentTile < World.Count;
+            parchmentCard.EnableInClassList("ec-has-region", hasTile);
+            if (!hasTile) return;
+            if (parchmentTheme == ParchmentTheme.NaturalProvinces)
+            {
+                int id = PickNaturalProvince(parchmentTile, themePickedCell, themePickedWater);
+                string provinceTitle = id > 0 ? ParchmentProvinceLabels.ProvinceName(CoreHere(), id) : null;
+                parchmentName.text = id > 0
+                    ? (string.IsNullOrEmpty(provinceTitle) ? "自然省块 #" + id : provinceTitle + " · 自然省块 #" + id)
+                    : (FlatTerrainAnalysis.AreaWater(themePickedWater) ? WaterName(themePickedWater) : "精细岸线");
+                parchmentNote.text = "";
+                if (id > 0)
+                {
+                    var cell = themePickedCell ?? new Vector2(parchmentTile % World.Width + .5f, parchmentTile / World.Width + .5f);
+                    string place = DescribeNaturalAddress((cell.x / World.Width - .5) * 360,
+                        (cell.y / World.Height - .5) * 180, themePickedWater).TrimEnd();
+                    string seatInfo = "";
+                    var core = CoreHere();
+                    if (core != null)
+                    {
+                        if (!string.IsNullOrEmpty(provinceTitle) && activeRealm != null && activeRealm.Alive)
+                        {
+                            string exonym = ParchmentProvinceLabels.ProvinceNameForRealm(core, id, activeRealm);
+                            if (!string.IsNullOrWhiteSpace(exonym) && exonym != provinceTitle)
+                                seatInfo += $" · {activeRealm.Name}称「{exonym}」";
+                        }
+                        var ownerCity = core.CityAt(parchmentTile);
+                        if (ownerCity != null && ownerCity.Alive)
+                        {
+                            int capPid = World.NaturalProvinces.ProvinceAt(ownerCity.Tile);
+                            if (capPid == id)
+                                seatInfo += $" · 属{ownerCity.Name}（大省首府）";
+                            else
+                            {
+                                var county = ProvinceSettlementSystem.SettlementInProvince(core, ownerCity, id);
+                                seatInfo += county != null
+                                    ? $" · 属{ownerCity.Name}首府 · 治所 {RuralSettlementSystem.Label(county)}({ProvinceSettlementSystem.StageName(county)})"
+                                    : $" · 属{ownerCity.Name}首府（未设县治）";
+                            }
+                        }
+                    }
+                    parchmentNote.text = World.NaturalProvinces.AreaKm2(id).ToString("N0") + " 平方公里 · " + place + seatInfo;
+                }
+                return;
+            }
+            if (parchmentTheme == ParchmentTheme.Terrain)
+            {
+                parchmentName.text = TerrainDetail(parchmentTile, themePickedWater);
+                parchmentNote.text = "";
+                return;
+            }
+            bool water = FlatTerrainAnalysis.AreaWater(themePickedWater);
+            int cityId = water ? -1 : ThemeCityId(parchmentTile, themePickedCell);
+            var value = thematicMap?.ForCity(cityId);
+            var city = value?.City ?? SurveyedCity(cityId);
+            parchmentName.text = city?.Name ?? (water ? WaterName(themePickedWater) : "无城辖资料");
+            parchmentNote.text = value?.ValueText ?? (city != null ? MissingThemeRecord() : "");
+        }
+    }
+}

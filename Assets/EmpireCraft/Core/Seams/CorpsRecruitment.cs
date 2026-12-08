@@ -119,12 +119,14 @@ namespace EmpireCraft.Core
             return (int)Math.Min(int.MaxValue, ready);
         }
 
-        static CorpsData LocalCompany(City city, Arm arm)
+        static CorpsData LocalCompany(City city, Arm arm, EeUnitSpec issued = null)
         {
             int zone = city.SeatCell()?.Zone?.Index ?? -1;
             var list = city.Realm.GetOrCreate().corps;
             var existing = list?.FirstOrDefault(c => AtHome(c,city,zone) && c.manual && c.phantom == 0 &&
-                CorpsArmSystem.PlannedArm(c) == arm && FormationSystem.AllowsArm(c,arm));
+                CorpsArmSystem.PlannedArm(c) == arm && FormationSystem.AllowsArm(c,arm) &&
+                (issued == null || c.ee_equipment != null && c.ee_equipment.Length > (int)issued.Line &&
+                    c.ee_equipment[(int)issued.Line] == (int)issued.Id + 1));
             if (existing != null) return existing;
             var company = new CorpsData { kingdom_id=city.Realm.Key, home_city_id=city.Key, legions=1,
                 manual=true, arm=(int)arm, zone_id=zone, raised_at=GameClock.Now,
@@ -170,31 +172,58 @@ namespace EmpireCraft.Core
             {
                 RecruitQuote quote = QuoteRecruit(city,arm,out CorpsData company,out PopGroup recruit);
                 if (!quote.CanRecruit) return false;
-                bool newCompany = company.id < 0;
-                if (newCompany)
-                {
-                    company.id = RecordIds.Next();
-                    company.serial = NextSerial(city.Realm);
-                }
                 IssueEquipment(city,quote,1,quote.Gold);
-                var groups = CityPopulationSystem.Get(city).groups;
-                if (groups.Count == 0) groups.Add(recruit);
-                CityPopulationSystem.RemoveBackground(recruit,1);
-                PopulationBridge.MilitaryTransfer(city,-1);
-                NaturalizationSystem.Drafted(city,1,false);
-                LegionPopulationRules.Add(company.population,city.Key,recruit,1);
-                CorpsVeterancy.Dilute(company,company.strength,1);
-                company.strength += 1;
-                company.full = Math.Max(company.full,company.strength);
-                if (newCompany)
-                {
-                    Of(city.Realm).Add(company);
-                    FormationSystem.Ensure(city.Realm,company);
-                }
-                CityPopulationSystem.InvalidateHouseholdCaches();
-                RebuildIndex();
+                EnrollLocal(city, company, recruit);
                 return true;
             }
+        }
+
+        // The yard has already selected a researched unit. Issue its local kit and a real resident together.
+        internal static bool TrainAtFacility(City city, EeUnitSpec spec, int wood, int food, int stone, int iron, int gold)
+        {
+            if (!CurrentCity(city) || spec == null || !Enabled || !PortedSystems.Enabled) return false;
+            lock (city.World.Ledger)
+            {
+                var arm = EeUnitCatalog.ToLegacyCorpsArm(spec);
+                var company = LocalCompany(city, arm, spec);
+                if (company.zone_id < 0 || !FormationSystem.AllowsArm(company, arm)) return false;
+                var recruit = Candidate(city, company);
+                if (recruit == null || !EeCityWorks.TrySpend(city, wood, food, stone, iron, gold)) return false;
+                if (company.id < 0)
+                {
+                    company.ee_equipment = new int[(int)EeUnitLine.AirStrike + 1];
+                    Array.Fill(company.ee_equipment, -1);
+                    company.ee_equipment[(int)spec.Line] = (int)spec.Id + 1;
+                }
+                EnrollLocal(city, company, recruit);
+                return true;
+            }
+        }
+
+        static void EnrollLocal(City city, CorpsData company, PopGroup recruit)
+        {
+            bool newCompany = company.id < 0;
+            if (newCompany)
+            {
+                company.id = RecordIds.Next();
+                company.serial = NextSerial(city.Realm);
+            }
+            var groups = CityPopulationSystem.Get(city).groups;
+            if (groups.Count == 0) groups.Add(recruit);
+            CityPopulationSystem.RemoveBackground(recruit,1);
+            PopulationBridge.PublishTransfer(city,-1);
+            NaturalizationSystem.Drafted(city,1,false);
+            LegionPopulationRules.Add(company.population,city.Key,recruit,1);
+            CorpsVeterancy.Dilute(company,company.strength,1);
+            company.strength += 1;
+            company.full = Math.Max(company.full,company.strength);
+            if (newCompany)
+            {
+                Of(city.Realm).Add(company);
+                FormationSystem.Ensure(city.Realm,company);
+            }
+            CityPopulationSystem.InvalidateHouseholdCaches();
+            RebuildIndex();
         }
 
         static bool CompatibleEquipment(CorpsData a, CorpsData b)

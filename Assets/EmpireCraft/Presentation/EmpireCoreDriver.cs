@@ -15,7 +15,6 @@ namespace EmpireCraft.Presentation
     // before loading one, hand its bytes back here (PendingCore); the next world that opens
     // takes them if they belong to its map, otherwise it opens afresh. EncodeCore/DecodeCore
     // are the base EmpireSave section for now; the ported systems' own state plugs in there.
-    // Not done yet: terrain edits do not re-check city sites.
     public sealed class EmpireCoreDriver : MonoBehaviour
     {
         public static EmpireCoreDriver Instance { get; private set; }
@@ -92,6 +91,20 @@ namespace EmpireCraft.Presentation
             }
         }
 
+        public bool TryInstallRebuiltTerrain(WorldData source, WorldData rebuilt, out string reason)
+        {
+            reason = null;
+            if (runner == null) return true;
+            if (!ReferenceEquals(map, source) || !ReferenceEquals(runner.World.Map, source))
+            {
+                reason = "文明所属地图已切换，已保留原有城市与国家。";
+                return false;
+            }
+            if (!runner.World.TryRebindTerrain(rebuilt, out reason)) return false;
+            map = rebuilt;
+            return true;
+        }
+
         void Open(WorldData world)
         {
             map = world; runner = null;
@@ -99,6 +112,7 @@ namespace EmpireCraft.Presentation
             try
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
+                var selectedScenario = app.TakeRoadScenario(world);
                 var pending = PendingCore; PendingCore = null;
                 EmpireWorld empire = null; Restored = false;
                 if (pending != null)
@@ -113,7 +127,7 @@ namespace EmpireCraft.Presentation
                     }
                     catch (Exception e) { Debug.LogWarning("[EmpireCraft] saved core not used, opening afresh: " + e.Message); }
                 }
-                if (empire == null) empire = EmpireRunner.Open(world, FMath.Seed(world.Seed));
+                if (empire == null) empire = EmpireRunner.Open(world, FMath.Seed(world.Seed), selectedScenario);
                 runner = new EmpireRunner(empire, world.Day);
                 int realms = 0; foreach (var realm in empire.Realms) if (realm.Alive) realms++;
                 Debug.Log("[EmpireCraft] core " + (Restored ? "restored" : "opened") + " on " + world.Width + "x" + world.Height + " world \"" + world.Seed + "\": " +

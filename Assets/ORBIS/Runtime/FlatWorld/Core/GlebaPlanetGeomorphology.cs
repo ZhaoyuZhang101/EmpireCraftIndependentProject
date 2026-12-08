@@ -212,7 +212,7 @@ namespace Orbis.Flat
             for (int i = 0; i < n; i++) if (!isOcean[i] && w.Elevation[i] > 0) landCount++;
             if (landCount < 64) return;
 
-            int maxGlacialLakeTiles = Math.Max(1, landCount / 220); // ~0.45% of land tiles on scoured upland shields
+            int maxGlacialLakeTiles = Math.Max(1, landCount / 160); // Bounded land share while compensating for cos(lat) cell narrowing
             int maxTilesPerLake = FMath.Clamp((int)Math.Round(1.4f * scale * scale + 1.0f), 1, 4);
             var blocked = new bool[n];
             for (int i = 0; i < n; i++)
@@ -281,7 +281,11 @@ namespace Orbis.Flat
                 lakeSet.Clear();
                 lakeSet.Add(s);
                 short seedElev = w.Elevation[s];
-                int targetSize = 1 + (int)(FMath.Unit(FMath.Hash((uint)(s * 4099) ^ seed)) * maxTilesPerLake);
+                // Compensate for longitude narrowing at 46-70 deg latitude so carved glacial lakes
+                // span matching physical width & length instead of 1-cell vertical sausages.
+                float cosLat = (float)Math.Max(0.28, Math.Cos(absLatDeg[s] * (Math.PI / 180.0)));
+                int baseTarget = 1 + (int)(FMath.Unit(FMath.Hash((uint)(s * 4099) ^ seed)) * maxTilesPerLake);
+                int targetSize = FMath.Clamp((int)Math.Round(baseTarget / cosLat), 2, Math.Max(6, maxTilesPerLake * 3));
 
                 while (lakeSet.Count < targetSize)
                 {
@@ -298,7 +302,8 @@ namespace Orbis.Flat
                             float chord = (ux[nb] - ux[s]) * (ux[nb] - ux[s])
                                         + (uy[nb] - uy[s]) * (uy[nb] - uy[s])
                                         + (uz[nb] - uz[s]) * (uz[nb] - uz[s]);
-                            float pri = (fbm6[nb] + 1f) * .35f - (float)Math.Sqrt(chord);
+                            float eqDist = (float)Math.Sqrt(chord) * (w.Height / (float)Math.PI);
+                            float pri = (fbm6[nb] + 1f) * .25f - eqDist * 1.6f;
                             if (pri > bestPri) { bestPri = pri; bestNb = nb; }
                         }
                     }

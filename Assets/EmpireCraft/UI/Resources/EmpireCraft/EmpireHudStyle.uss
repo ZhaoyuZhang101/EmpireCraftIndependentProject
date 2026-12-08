@@ -233,6 +233,7 @@
 .ec-brush { position: absolute; left: 51.5%; translate: -50% 0; bottom: 10px; flex-direction: row; align-items: center; padding: 4px 6px; }
 .ec-brush-lab { color: var(--ec-grey); font-size: var(--ec-fs-12); margin: 0 4px 0 3px; }
 .ec-brush-hint { color: var(--ec-sub); font-size: var(--ec-fs-12); margin: 0 6px 0 4px; max-width: 240px; white-space: nowrap; overflow: hidden; }
+.ec-brush-hint.ec-road-feedback { white-space: normal; }
 .ec-chip { flex-direction: row; align-items: center; min-height: 32px; padding: 3px 6px; margin-right: 2px; }
 .ec-chip > .ec-label { font-size: var(--ec-fs-12); }
 
@@ -579,7 +580,7 @@
     -unity-slice-left: 4; -unity-slice-right: 4; -unity-slice-top: 4; -unity-slice-bottom: 6; -unity-slice-type: sliced;
     border-width: 0; background-color: rgba(0, 0, 0, 0);
 }
-.theme-lacquer .ec-ib.ec-on, .theme-lacquer .ec-mode.ec-on, .theme-lacquer .ec-vbtn.ec-on, .theme-lacquer .ec-cat.ec-on, .theme-lacquer .ec-tool.ec-on,
+.theme-lacquer .ec-ib.ec-on, .theme-lacquer .ec-mode.ec-on, .theme-lacquer .ec-vbtn.ec-on, .theme-lacquer .ec-cat.ec-on, .theme-lacquer .ec-cat.ec-sel, .theme-lacquer .ec-tool.ec-on,
 .theme-lacquer .ec-ib.ec-sel, .theme-lacquer .ec-vbtn.ec-sel, .theme-lacquer .ec-tool.ec-sel, .theme-lacquer .ec-chip.ec-on, .theme-lacquer .ec-chip.ec-sel,
 .theme-lacquer .ec-arc-chip.ec-on, .theme-lacquer .ec-theme-card.ec-on {
     background-image: resource("EmpireCraft/Frames/Lacquer/btn_pressed");
@@ -911,10 +912,12 @@
 .ec-aw3-labels {
     position: absolute; left: 0; right: 0; top: 0; bottom: 0;
     overflow: hidden;
+    align-items: center;
+    justify-content: center;
 }
 .ec-aw3-lbl {
     position: absolute;
-    translate: -50% -50%;
+    margin: 0;
     white-space: nowrap;
     -unity-text-align: middle-center;
     -unity-font-style: normal;
@@ -947,6 +950,55 @@
     align-items: center;
     margin-bottom: 3px;
 }
+
+/* Parchment atlas tabs dock to the floating minimap; the gold inset marks the active map. */
+.ec-parchment-mode-spacer { height: 0; flex-shrink: 0; }
+.ec-frame.ec-parchment-mode-bar {
+    position: absolute; flex-direction: row; flex-wrap: wrap; align-items: center;
+    padding: 4px 5px; overflow: visible;
+}
+.ec-parchment-mode-bar > .ec-parchment-mode {
+    height: 46px; min-width: 36px; min-height: 46px; flex-grow: 1; flex-shrink: 0;
+    flex-direction: column; align-items: center; justify-content: center;
+    margin: 1px; padding: 2px 2px 5px; border-radius: 2px;
+    color: var(--ec-val); font-size: var(--ec-fs-13); -unity-text-align: middle-center;
+}
+.ec-parchment-mode-bar > .ec-parchment-mode-long { min-width: 56px; }
+.ec-parchment-mode-compact > .ec-parchment-mode { flex-basis: 22%; }
+.ec-parchment-mode > .unity-button__image {
+    width: 19px; height: 19px; flex-grow: 0; flex-shrink: 0; margin: 0; padding: 0;
+}
+.ec-parchment-mode > .ec-label {
+    margin: 0; padding: 0; white-space: nowrap; -unity-text-align: middle-center;
+    color: var(--ec-val); font-size: var(--ec-fs-13);
+}
+.ec-parchment-mode-mark {
+    display: none; position: absolute; left: 50%; bottom: 2px; translate: -50% 0;
+    width: 13px; height: 2px; background-color: var(--ec-gold);
+}
+.ec-parchment-mode.ec-on > .ec-parchment-mode-mark { display: flex; }
+.ec-parchment-mode.ec-on > .ec-label, .ec-parchment-mode:hover > .ec-label { color: var(--ec-gold); }
+.ec-parchment-mode-bar > .ec-parchment-mode:focus { border-width: 1px; border-color: var(--ec-cyan); }
+.ec-parchment-mode-bar > .ec-parchment-mode:active { scale: .96 .96; }
+
+.ec-legend.ec-parchment-open { max-height: 235px; }
+.ec-legend.ec-parchment-open.ec-parchment-has-status { max-height: 294px; }
+.ec-parchment-open #ecLegendScroll { display: none; }
+.ec-parchment-row { flex-direction: row; flex-wrap: wrap; align-items: center; margin-top: 3px; }
+.ec-parchment-level { flex-grow: 1; height: 22px; margin-left: 0; margin-right: 2px;
+    transition-property: background-color, border-color; transition-duration: 120ms; }
+.ec-parchment-level.ec-sel { background-color: rgb(91, 67, 36); border-color: rgb(206, 163, 86); }
+.ec-parchment-level.ec-sel > .ec-min-btn-text { color: rgb(255, 233, 185); }
+.ec-parchment-level:hover { border-color: rgb(241, 204, 137); }
+#ecParchmentLevels .ec-min-btn { transition-property: scale, background-color, border-color; transition-duration: 100ms; }
+#ecParchmentLevels .ec-min-btn:active { scale: .96 .96; }
+.ec-parchment-context { flex-grow: 1; color: var(--ec-sub); font-size: var(--ec-fs-11); }
+.ec-parchment-card { max-height: 0; overflow: hidden; transition-property: max-height; transition-duration: 180ms; }
+.ec-parchment-card.ec-has-region { max-height: 115px; }
+.ec-parchment-name { flex-grow: 1; flex-shrink: 1; color: var(--ec-gold); -unity-font-style: bold; font-size: var(--ec-fs-14); }
+.ec-parchment-note { color: var(--ec-sub); white-space: normal; font-size: var(--ec-fs-11); }
+.ec-parchment-ping { position: absolute; width: 24px; height: 24px; border-radius: 12px;
+    border-width: 2px; border-color: rgb(255, 229, 162); opacity: 0; }
 .ec-aw3-lbar > .ec-mini-btn {
     margin-left: 0;
     margin-right: 3px;

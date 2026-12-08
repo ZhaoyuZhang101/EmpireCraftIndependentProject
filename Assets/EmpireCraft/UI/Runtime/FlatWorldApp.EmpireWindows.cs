@@ -14,10 +14,11 @@ namespace Orbis.Flat
     {
         string hudWindowKey;
         double[] hudNationPeople = new double[WorldData.MaxNations];
-        int[] hudNationZones = new int[WorldData.MaxNations];
+        int[] hudNationTiles = new int[WorldData.MaxNations];
 
         void OpenHudWindow(string key, IHudWindow window, int page = 0)
         {
+            DeselectEmpireRoadTool();
             hudWindows.Clear();
             hudWindow = window; hudWindowKey = key; hudWindowAge = 0;
             hudWindows.RemoveFromClassList("ec-hidden");
@@ -51,11 +52,11 @@ namespace Orbis.Flat
         void CountHudNations()
         {
             Array.Clear(hudNationPeople, 0, hudNationPeople.Length);
-            Array.Clear(hudNationZones, 0, hudNationZones.Length);
+            Array.Clear(hudNationTiles, 0, hudNationTiles.Length);
             if (World == null) return;
             var owner = World.Owner; var people = World.Population;
             for (int i = 0; i < World.Count; i++) { int o = owner[i]; if (o >= 0 && o < hudNationPeople.Length) hudNationPeople[o] += people[i]; }
-            for (int z = 0; z < World.ZoneCount; z++) { int o = World.ZoneOwner[z]; if (o >= 0 && o < hudNationZones.Length) hudNationZones[o]++; }
+            for (int c = 0; c < World.Nations.Count; c++) hudNationTiles[c] = Simulation.OwnedTileCount(c);
         }
 
         static VisualElement HudEmpty(string text)
@@ -78,14 +79,14 @@ namespace Orbis.Flat
         {
             if (World == null) { page.Add(HudEmpty("世界尚在生成。")); return; }
             CountHudNations();
-            int taken = 0; for (int c = 0; c < World.Nations.Count; c++) taken += hudNationZones[c];
+            int taken = 0; for (int c = 0; c < World.Nations.Count; c++) taken += hudNationTiles[c];
             page.Add(Hud.Header("列国", "点一行选中该文明并对准其首都"));
             page.Add(Hud.Kpis(("文明", World.Nations.Count.ToString()), ("总人口", Simulation.TotalPopulation().ToString("N0")),
-                ("已辟区域", taken.ToString("N0") + " / " + World.ZoneCount.ToString("N0")), ("世界", World.Width + " × " + World.Height)));
+                ("已辟陆地", taken.ToString("N0") + " 格"), ("世界", World.Width + " × " + World.Height)));
             if (World.Nations.Count == 0) { page.Add(HudEmpty("世上尚无文明。可在「文明 › 列国」中建立或播种。")); return; }
             var order = new List<int>();
             for (int c = 0; c < World.Nations.Count; c++) order.Add(c);
-            order.Sort((a, b) => hudNationZones[b].CompareTo(hudNationZones[a]));
+            order.Sort((a, b) => hudNationTiles[b].CompareTo(hudNationTiles[a]));
             var card = Hud.Card("疆域排序", "civ_nations", "区域 · 人口 · 存粮");
             for (int k = 0; k < order.Count; k++)
             {
@@ -99,7 +100,7 @@ namespace Orbis.Flat
                 swatch.AddToClassList("ec-swatch"); swatch.style.backgroundColor = Hud.Rgb(n.Color);
                 row.Add(swatch);
                 row.Add(Hud.Text((k + 1) + ". " + n.Name, "ec-label"));
-                row.Add(Hud.Text(hudNationZones[c] + " 区 · " + hudNationPeople[c].ToString("N0") + " 人 · 粮 " + n.Food.ToString("N0"), "ec-opt-n"));
+                row.Add(Hud.Text(hudNationTiles[c] + " 格陆地 · " + hudNationPeople[c].ToString("N0") + " 人 · 粮 " + n.Food.ToString("N0"), "ec-opt-n"));
                 row.AddManipulator(new Clickable(() => FocusHudNation(c)));
                 card.Add(row);
             }
@@ -135,9 +136,9 @@ namespace Orbis.Flat
             { page.Add(HudEmpty("尚未选中文明。点地图上某国的地块，或在列国榜中点选。")); return; }
             CountHudNations();
             var n = World.Nations[activeNation];
-            int rank = 1; for (int c = 0; c < World.Nations.Count; c++) if (hudNationZones[c] > hudNationZones[activeNation]) rank++;
+            int rank = 1; for (int c = 0; c < World.Nations.Count; c++) if (hudNationTiles[c] > hudNationTiles[activeNation]) rank++;
             page.Add(Hud.Header(n.Name, "疆域第 " + rank + " 位"));
-            page.Add(Hud.Kpis(("区域", hudNationZones[activeNation].ToString("N0")), ("人口", hudNationPeople[activeNation].ToString("N0")),
+            page.Add(Hud.Kpis(("陆地格", hudNationTiles[activeNation].ToString("N0")), ("人口", hudNationPeople[activeNation].ToString("N0")),
                 ("存粮", n.Food.ToString("N0")), ("首都", n.Capital % World.Width + ", " + n.Capital / World.Width)));
             var two = new VisualElement(); two.AddToClassList("ec-two");
             var land = Hud.Card("国土", "civ_nations", null, true);

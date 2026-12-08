@@ -67,21 +67,20 @@ namespace Orbis.Flat
             return ClaimedWildernessAt(w, tile);
         }
 
-        static Realm ClaimedWildernessAt(EmpireWorld w, int tile)
-        {
-            if (w != EmpireWorld.Current || WildernessSystem.Regions.Count == 0 ||
-                FlatTerrainAnalysis.AreaWater(w.Map.Water[tile])) return null;
-            var cell = w.CellAt(tile);
-            var realm = WildernessSystem.IsWild(cell) ? WildernessSystem.OwnerOf(cell) : null;
-            return realm != null && realm.Alive && !realm.IsWild ? realm : null;
-        }
+        static Realm ClaimedWildernessAt(EmpireWorld w, int tile) => ParchmentPoliticalMap.ClaimedWilderness(w, tile);
 
         // ---------- political map (debounced during fast simulation) ----------
         void SyncCoreTerritory()
         {
-            if (!map || map.Material == null || (map.Layer != MapLayer.Nations && map.VisibleLayer != MapLayer.Nations)) return;
+            if (!map || map.Material == null || (!FlatPalette.IsPolitical(map.Layer) && !FlatPalette.IsPolitical(map.VisibleLayer))) return;
             var w = CoreHere();
             if (w == null) return;
+            if (map.Layer == MapLayer.Ck3Atlas && parchmentTheme != ParchmentTheme.Political)
+            {
+                SyncThemeSurface(w);
+                return;
+            }
+            BindThemePage(Vector4.zero);
             int size = w.Width * w.Height;
             if (coreOwners == null || coreOwners.width != w.Width || coreOwners.height != w.Height)
             {
@@ -91,34 +90,44 @@ namespace Orbis.Flat
                 coreOwnerPixels = new Color32[size];
                 coreOwnersRevision = -1;
                 if (coreCities) Destroy(coreCities);
-                coreCities = new Texture2D(w.Width, w.Height, TextureFormat.RGBA32, false, false)
+                coreCities = new Texture2D(w.Width, w.Height, TextureFormat.RGBA32, false, true)
                 { name = "EmpireCraft city districts", filterMode = FilterMode.Point, wrapModeU = TextureWrapMode.Repeat, wrapModeV = TextureWrapMode.Clamp, anisoLevel = 0 };
                 coreCityPixels = new Color32[size];
             }
             bool worldChanged = !ReferenceEquals(w, coreOwnersWorld);
+            bool parchment = map.Layer == MapLayer.Ck3Atlas;
             long activeKey = activeRealm != null && activeRealm.Alive ? activeRealm.Key : -1L;
             bool modeChanged = aw3PoliticalMode != coreOwnersMode || aw3VassalFocusKey != coreOwnersFocusKey ||
                                (aw3PoliticalMode == AW3PoliticalMapMode.VassalHierarchical && activeKey != coreOwnersActiveKey);
-            if (worldChanged || modeChanged || w.TerritoryRevision != coreOwnersRevision || w.Year != coreOwnersYear ||
-                coreWildernessVersion != WildernessSystem.Version)
+            bool differentPage = parchment ? ParchmentPageChanged(w) : parchmentIndex != null;
+            bool immediate = worldChanged || modeChanged || differentPage || coreOwnersRevision < 0;
+            // Keep the visible ink, picking and fitted names on one published revision during a gesture.
+            bool defer = parchment && navigation && (navigation.IsPointerDragging || navigation.IsZoomMoving);
+            float now = Time.realtimeSinceStartup;
+            bool changed = w.TerritoryRevision != coreOwnersRevision || w.Year != coreOwnersYear ||
+                           coreWildernessVersion != WildernessSystem.Version;
+            if (immediate || !defer && (changed && now - lastCoreOwnersBuildTime >= .45f ||
+                                        parchment && ParchmentRecordsChanged()))
             {
-                float now = Time.realtimeSinceStartup;
-                if (worldChanged || modeChanged || coreOwnersRevision < 0 || now - lastCoreOwnersBuildTime >= 0.45f)
+                coreOwnersWorld = w; coreOwnersRevision = w.TerritoryRevision; coreOwnersYear = w.Year;
+                coreWildernessVersion = WildernessSystem.Version;
+                coreOwnersMode = aw3PoliticalMode; coreOwnersFocusKey = aw3VassalFocusKey; coreOwnersActiveKey = activeKey;
+                lastCoreOwnersBuildTime = now;
+                if (parchment) PaintParchment(w, worldChanged);
+                else
                 {
-                    coreOwnersWorld = w; coreOwnersRevision = w.TerritoryRevision; coreOwnersYear = w.Year;
-                    coreWildernessVersion = WildernessSystem.Version;
-                    coreOwnersMode = aw3PoliticalMode; coreOwnersFocusKey = aw3VassalFocusKey; coreOwnersActiveKey = activeKey;
-                    lastCoreOwnersBuildTime = now;
+                    parchmentIndex = null;
                     PaintCoreTerritoryPixels(w, coreOwnerPixels);
-                    coreOwners.SetPixels32(coreOwnerPixels);
-                    coreOwners.Apply(false, false);
                     PaintCoreCityPixels(w, coreCityPixels);
-                    coreCities.SetPixels32(coreCityPixels);
-                    coreCities.Apply(false, false);
                 }
+                coreOwners.SetPixels32(coreOwnerPixels);
+                coreOwners.Apply(false, false);
+                coreCities.SetPixels32(coreCityPixels);
+                coreCities.Apply(false, false);
             }
             if (map.Material.GetTexture("_OwnerTex") != coreOwners) map.Material.SetTexture("_OwnerTex", coreOwners);
             if (map.Material.GetTexture("_CityTex") != coreCities) map.Material.SetTexture("_CityTex", coreCities);
+            if (parchment && map.ShowsCk3Atlas) SyncParchmentBorders();
             // Dashed county lines on the realm map, solid ones on the district map, none on the suzerain map.
             Shader.SetGlobalFloat("_TerritoryCityLines", aw3PoliticalMode == AW3PoliticalMapMode.CityDistricts ? 2f :
                 aw3PoliticalMode == AW3PoliticalMapMode.Standard ? 1f : 0f);
@@ -155,7 +164,7 @@ namespace Orbis.Flat
 
         static long CoreTotalPopulation(EmpireWorld w)
         {
-            double total = 0;
+            double total = w.PioneerPopulation;
             foreach (var city in w.Cities) if (city.Alive) total += city.Population;
             return (long)total;
         }

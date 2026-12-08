@@ -73,6 +73,12 @@ public static class CityPlacementSystem
     public static City Found(Cell zone, Realm owner, City source, City host, out string error)
     {
         error = null;
+        // Check the whole province before removing its former title or commissioning a founder.
+        if (zone?.World.Map.NaturalProvinces != null && !WorldOps.CanFoundAt(zone.World, zone.Index, host))
+        {
+            error = LM.Get("city_place_no_land");
+            return null;
+        }
         string culture = CultureService.GetRealmCulture(owner);
         if (!CultureService.IsValidCulture(culture)) culture = CultureService.GetMainCulture(source);
         Person founder = CityPopulationSystem.AbstractPopulationEnabled ? CityPopulationSystem.SpawnOfficial(source, owner) : null;

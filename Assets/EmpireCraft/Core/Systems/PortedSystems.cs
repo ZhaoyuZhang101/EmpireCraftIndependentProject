@@ -190,6 +190,8 @@ namespace EmpireCraft.Core
                 CityPopulationSystem.Tick();
                 for (int slice = 0; slice < PopulationMonthSlices && CityPopulationSystem.MonthPending; slice++) CityPopulationSystem.Tick();
             });
+            Run("land pioneers", () => PioneerSettlementSystem.Month(w));
+            Run("province county settlements", () => ProvinceSettlementSystem.MonthTick(w));
             // State settlement: a realm whose cities have taken all the land they may sends settlers to found a new city
             // on free land it can reach (paid from its treasury, people moved from its cities), and people flee famine or
             // crowding to found one of their own. The mod checked each realm once a month and searched a realm a frame.
@@ -254,13 +256,14 @@ namespace EmpireCraft.Core
             Run("scan: papacy", PapacySystem.TryYearlyDiagnose);
             Run("scan: legacy institutions", LegacyInstitutionSystem.TryYearlyScan);
             Run("aw3: monthly", () => AW3Systems.Month(w));
+            Run("ee: military", () => EeCityMilitarySystem.Month(w));
 
             if (w.Month % 12 != 0) { Run("population out", () => PopulationBridge.After(w)); return; }
             // Realms, cities and people that came about during the year take the culture of where they are.
             Run("culture upkeep", () => CultureGeography.Upkeep(w));
             Run("ambition", AmbitionSystem.Yearly);
             Run("hostages", HostageSystem.Yearly);
-            Run("road treaties", RoadTreatySystem.Yearly);
+            // RoadBuildingSystem settles road treaties once with annual road upkeep.
             foreach (var empire in w.Empires.list.ToArray())
                 if (empire.Alive && empire.CoreKingdom != null && empire.CoreKingdom.Alive) EmpireYear(empire);
             Run("aw3: yearly", () => AW3Systems.Year(w));

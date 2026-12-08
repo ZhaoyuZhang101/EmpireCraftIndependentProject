@@ -46,16 +46,54 @@ public static class CityDistricts
         }
         if (seats.Count > 0)
         {
+            var seatZones = new Dictionary<int, int>();
+            foreach ((int key, Cell seat) in seats)
+                if (seat != null && !seatZones.ContainsKey(seat.Index)) seatZones[seat.Index] = key;
+
             var core = new HashSet<int>(PureMapPatch.BuiltZones(city) ?? new HashSet<int>());
             Cell center = city.SeatCell()?.Zone;
             if (center != null) core.Add(center.Index);
+            // Any subordinate settlement anchored on a non-capital zone always retains its own
+            // district identity so capturing the capital alone never swallows a village/county seat.
+            if (center != null) seatZones.Remove(center.Index);
+            foreach (int sz in seatZones.Keys) core.Remove(sz);
+
+            // When NaturalProvinces are active, each province that holds a single settlement
+            // (either the capital or one county settlement) binds all of its tiles to that seat.
+            var provinces = EmpireWorld.Current?.Map?.NaturalProvinces;
+            var provinceKey = new Dictionary<int, int>();
+            if (provinces != null)
+            {
+                void BindProvince(int tileIdx, int key)
+                {
+                    int pid = provinces.ProvinceAt(tileIdx);
+                    if (pid <= 0) return;
+                    if (!provinceKey.TryGetValue(pid, out int existing)) provinceKey[pid] = key;
+                    else if (existing != key) provinceKey[pid] = int.MinValue; // Multiple seats in one province -> Voronoi
+                }
+                if (center != null) BindProvince(center.Index, CoreKey);
+                foreach ((int key, Cell seat) in seats)
+                    if (seat != null && (center == null || seat.Index != center.Index))
+                        BindProvince(seat.Index, key);
+            }
+
             List<Cell> coreZones = city.Zones.Where(zone => zone != null && core.Contains(zone.Index)).ToList();
             foreach (Cell zone in city.Zones)
             {
                 if (zone == null) continue;
+                if (seatZones.TryGetValue(zone.Index, out int directSeat))
+                {
+                    keys[zone.Index] = directSeat;
+                    continue;
+                }
                 if (core.Contains(zone.Index))
                 {
                     keys[zone.Index] = CoreKey;
+                    continue;
+                }
+                if (provinces != null && provinceKey.TryGetValue(provinces.ProvinceAt(zone.Index), out int bound) && bound != int.MinValue)
+                {
+                    keys[zone.Index] = bound;
                     continue;
                 }
                 int best = CoreKey;

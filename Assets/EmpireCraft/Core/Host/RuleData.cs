@@ -31,7 +31,15 @@ namespace EmpireCraft.Core
             // file adds (RegimeVariants), and the rules are read with that known.
             if (Newtonsoft.Json.JsonConvert.DefaultSettings == null)
                 Newtonsoft.Json.JsonConvert.DefaultSettings = () => new Newtonsoft.Json.JsonSerializerSettings { Converters = { new RegimeVariants.Reader() } };
-            RegimeManager.init();
+            if (RegimeManager.regimes == null) RegimeManager.init();
+            else
+            {
+                // The templates are cached, but the active language or text table may have changed.
+                string configs = Path.Combine(data, "Scripts", "Regimes", "Configs");
+                if (Directory.Exists(configs))
+                    foreach (string folder in Directory.EnumerateDirectories(configs).OrderBy(f => f, StringComparer.Ordinal))
+                        LM.LoadLocales(Path.Combine(folder, "OfficialType.csv"));
+            }
             OnomasticsRule.ReadSetting();
             FactionManager.init();
             EmpireLawSystem.init();

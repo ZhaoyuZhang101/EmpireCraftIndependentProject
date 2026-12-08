@@ -1,250 +1,267 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/WorldMap/SilkRoadSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
-// see Port/manifest.json and Tools/PortTool.
-using Mathf = EmpireCraft.Core.EcMath;
-using Vector2Int = EmpireCraft.Core.EcVector2Int;
+// Ported from the EmpireCraft mod: Scripts/GeneralSystems/WorldMap/SilkRoadSystem.cs.
+// Host adaptations for the ORBIS globe are tracked in Port/manifest.json.
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+using Orbis.Flat;
 
 namespace EmpireCraft.Core
 {
-
-// 剧本的一条丝路(时代文件的 silk 一节，见 Tools/WorldMap/silkroad_source.py)：名、海路与否、沿途各站的经纬度
-public sealed class WorldMapSilkRoute
-{
-    public string name = "";
-    public bool sea;
-    public List<float[]> pts = new();
-    public List<string> stops = new();
-
-    public string Name => WorldMapData.PickParts(name);
-}
-
-// 存档里的一条丝路：沿途各站对上的城
-public sealed class SilkRouteSave
-{
-    public string name = "";
-    public bool sea;
-    public List<long> cities = new();
-}
-
-// 丝绸之路(用户 10-30 "预设剧本里面的丝绸之路呢""要符合历史"，问答定"陆上和海上都做""修成路并连通沿途市场")：
-//   · 史实走向按时代(汉、三国走河西—西域南北道—葱岭—安息—叙利亚；唐走河西—安西—康国—木鹿—两河；宋金时走西夏—高昌—中亚；
-//     明末走嘉峪关—哈密—撒马尔罕—伊斯法罕；宋、唐、明末另有海上丝路)，各站写在时代文件里(见 Tools/WorldMap/silkroad_data.py)；
-//   · 开局(进世界安排里，长城关隘之后)：陆路相邻两站之间沿地形找路(走平地，翻山走山口，城墙只从关门过，见 Route)修成路；
-//     地表网格上没留出山口的(瓦罕走廊、别迭里山口、县度、兴都库什的哈瓦克山口……)第二回准翻山，翻过的山格平成丘陵，开出山口
-//     (RoadPaintSystem.Lay)：等级照所在国家的科技，无主之地是土路，过河的架桥；这些路不因无人养护、战事荒掉，路网图层上画成丝路的颜色；
-//   · 沿途各站对上最近的城(StopTiles 格以内)记下，随存档；市场互市(见 CommodityMarketSystem.Trade)时，各条丝路相邻两站的城
-//     所属的国家不交战就连通——中间的站没有城、城没了就跳过，丝绸、茶、香料沿路一程程流通；海路只连港口的市场，不画路。
-public static class SilkRoadSystem
-{
-    // 站对上城的远近(格)；找路时两站之间的走廊放宽多少
-    private const int StopTiles = 40, CorridorMin = 24;
-    private const float CorridorShare = 0.6f;
-    private const float HillCost = 1.6f, SandCost = 1.2f, WetCost = 2f, WaterCost = 8f, CityCost = 3f;
-    // 开山口时翻山的代价(只在走不通时才准翻，翻得越少越好)
-    private const float MountainCost = 30f, SummitCost = 60f;
-
-    private static List<SilkRouteSave> _routes = new();
-
-    public static IReadOnlyList<SilkRouteSave> Routes => _routes;
-
-    public static void ResetWorldState() => _routes = new List<SilkRouteSave>();
-
-    public static void Load(List<SilkRouteSave> saved) =>
-        _routes = saved?.Where(route => route?.cities != null && route.cities.Count >= 2).ToList() ?? new List<SilkRouteSave>();
-
-    public static List<SilkRouteSave> Save() => _routes.Count == 0 ? null : _routes;
-
-    // 剧本开局：修陆路、各站对上城
-#if EC_PENDING
-    public static void Build(WorldMapEra era, WorldMapFrame frame, Vector2Int size)
+    // The scenario format is shared with the original EmpireCraft era files.
+    public sealed class WorldMapSilkRoute
     {
-        _routes = new List<SilkRouteSave>();
-        if (era?.silk == null || frame == null || EmpireWorld.Current == null) return;
-        int laid = 0;
-        foreach (WorldMapSilkRoute route in era.silk)
+        public string name = "";
+        public bool sea;
+        public List<float[]> pts = new();
+        public List<string> stops = new();
+        public string Name => WorldMapData.PickParts(name);
+    }
+
+    public sealed class SilkRouteSave
+    {
+        public string name = "";
+        public bool sea;
+        public List<long> cities = new();
+    }
+
+    public static class SilkRoadSystem
+    {
+        // The source map spans about 180 degrees in 2,048 cells at its medium size.
+        const float SourceGlobeWidth = 4096f;
+        static List<SilkRouteSave> _routes = new();
+
+        public static IReadOnlyList<SilkRouteSave> Routes => _routes;
+        public static void ResetWorldState() => _routes = new List<SilkRouteSave>();
+        public static void Load(List<SilkRouteSave> saved) =>
+            _routes = saved?.Where(r => r?.cities != null && r.cities.Count >= 2).ToList() ?? new List<SilkRouteSave>();
+        public static List<SilkRouteSave> Save() => _routes.Count == 0 ? null : _routes;
+
+        // A scenario picker with only a built-in ID can use these original waypoints.
+        // A loaded or edited scenario passes its own silk list, including an empty list.
+        public static List<WorldMapSilkRoute> ReadBuiltInRoutes(string eraId)
         {
-            if (route?.pts == null) continue;
-            var save = new SilkRouteSave { name = route.name ?? "", sea = route.sea };
-            Vector2Int? last = null;
-            foreach (float[] point in route.pts)
+            if (string.IsNullOrEmpty(eraId)) return new List<WorldMapSilkRoute>();
+            try
             {
-                if (point == null || point.Length < 2) continue;
-                Vector2Int tile = EarthTerrain.TileOf(frame, size, point[0], point[1]);
-                if (!Inside(tile))
+                var catalog = JObject.Parse(File.ReadAllText(GameData.PathOf("HistoricalSilkRoads.json")));
+                return catalog[eraId]?.ToObject<List<WorldMapSilkRoute>>() ?? new List<WorldMapSilkRoute>();
+            }
+            catch (Exception e) when (e is IOException || e is JsonException || e is UnauthorizedAccessException)
+            {
+                LogService.LogWarning("Historical Silk Road data could not be loaded: " + e.Message);
+                return new List<WorldMapSilkRoute>();
+            }
+        }
+
+        // Call after the chosen scenario's cities and their territories are in place.
+        public static void BuildForScenario(EmpireWorld world, WorldMapEra era)
+        {
+            if (era?.silk == null || era.silk.Count == 0 || era.map != null ||
+                world?.Map.Preset != TerrainPreset.Earth || world != EmpireWorld.Current) return;
+
+            var connected = new List<SilkRouteSave>();
+            FlatSeaNavigation navigation = null;
+            var passages = new Dictionary<(int, int), bool>();
+
+            foreach (var route in era.silk)
+            {
+                if (route?.pts == null || route.pts.Count < 2) continue;
+                var markets = new List<long>();
+                void EndSection()
                 {
-                    last = null;
-                    continue;
+                    if (markets.Count >= 2)
+                        connected.Add(new SilkRouteSave { name = route.name ?? "", sea = route.sea, cities = markets });
+                    markets = new List<long>();
                 }
-                City city = NearestCity(tile);
-                if (city?.Record != null && (save.cities.Count == 0 || save.cities[save.cities.Count - 1] != city.Key))
-                    save.cities.Add(city.Key);
-                if (!route.sea && last is Vector2Int from) laid += Lay(Route(from, tile, false) is { Count: > 0 } path ? path : Pass(from, tile));
-                last = tile;
+
+                Cell previous = null;
+                City lastPort = null;
+                GatheringSite lastBerth = default;
+                foreach (var coordinates in route.pts)
+                {
+                    Cell raw = GeographicCell(world, coordinates);
+                    Cell station = route.sea ? raw : SnapToLand(raw);
+                    if (station == null)
+                    {
+                        EndSection();
+                        previous = null;
+                        lastPort = null;
+                        continue;
+                    }
+
+                    if (!route.sea && previous != null)
+                    {
+                        var path = LandRoute(previous, station);
+                        if (path == null) EndSection();
+                        else Lay(path);
+                    }
+                    previous = station;
+                    City city = NearestMarket(station, route.sea, out var berth);
+                    if (city == null || (markets.Count > 0 && markets[markets.Count - 1] == city.Key)) continue;
+                    if (route.sea)
+                    {
+                        if (lastPort != null)
+                        {
+                            var key = (Math.Min(lastPort.Id, city.Id), Math.Max(lastPort.Id, city.Id));
+                            if (!passages.TryGetValue(key, out bool canSail))
+                            {
+                                navigation ??= new FlatSeaNavigation(world.Map);
+                                canSail = navigation.Find(WaterPoint(lastBerth), WaterPoint(berth)).Length > 0;
+                                passages[key] = canSail;
+                            }
+                            if (!canSail) EndSection();
+                        }
+                        lastPort = city;
+                        lastBerth = berth;
+                    }
+                    markets.Add(city.Key);
+                }
+                EndSection();
             }
-            if (save.cities.Count >= 2) _routes.Add(save);
+            _routes = connected;
         }
-        if (laid > 0) RoadPaintSystem.RequestRedraw();
-        LogService.LogInfo($"[EmpireCraft][丝绸之路] {era.silk.Count} 条，修了 {laid} 格路，{_routes.Count} 条连上了沿途的城");
-    }
-#endif
 
-    // 市场互市：各条丝路相邻两站的城所属的国家(不同国、不交战)
-    public static IEnumerable<(Realm a, Realm b)> Links()
-    {
-        if (EmpireWorld.Current?.Cities == null) yield break;
-        foreach (SilkRouteSave route in _routes)
-        {
-            Realm previous = null;
-            foreach (long id in route.cities)
-            {
-                City city = EmpireWorld.Current.CityByKey(id);
-                Realm kingdom = city?.Record != null && city.Alive ? city.Realm : null;
-                if (kingdom?.Record == null || kingdom.IsGone() || kingdom.IsWild) continue;
-                if (previous != null && previous != kingdom && !previous.IsGone() && !previous.IsEnemy(kingdom)) yield return (previous, kingdom);
-                previous = kingdom;
-            }
-        }
-    }
-
-    private static bool Inside(Vector2Int tile) => tile.x >= 1 && tile.y >= 1 && tile.x < EmpireWorld.Current.Width - 1 && tile.y < EmpireWorld.Current.Height - 1;
-
-    private static City NearestCity(Vector2Int tile)
-    {
-        City best = null;
-        long bestDistance = (long)StopTiles * StopTiles;
-        foreach (City city in EmpireWorld.Current.Cities)
-        {
-            Cell seat = city?.Record == null || city.IsGone() ? null : city.SeatCell();
-            if (seat == null) continue;
-            long dx = seat.X - tile.x, dy = seat.Y - tile.y, distance = dx * dx + dy * dy;
-            if (distance > bestDistance) continue;
-            bestDistance = distance;
-            best = city;
-        }
-        return best;
-    }
-
-    // 一段路铺上：等级照所在国家的科技(无主之地土路)
-    private static int Lay(List<Cell> path)
-    {
-        int laid = 0;
-        foreach (Cell tile in path)
-        {
-            Realm owner = tile?.City?.Realm;
-            int grade = owner?.Record != null && !owner.IsGone() && !owner.IsWild ? Mathf.Max(1, RoadBuildingSystem.GradeFor(owner)) : 1;
-            if (RoadPaintSystem.Lay(tile, grade)) laid++;
-        }
-        return laid;
-    }
-
-    private static bool Passable(Cell tile, bool climb = false) =>
-        tile?.Type != null && !tile.Type.Ocean && !tile.Type.Lava && (climb || !tile.Type.Mountains && !tile.Type.Summit) &&
-        !(tile.Type.Block && !tile.Type.Wall && !tile.Type.Mountains && !tile.Type.Summit) && !MapWallSystem.Blocks(tile);
-
-    // 开山口：准翻山再找一回，翻过的山格平成丘陵(雪山平成雪丘)，路铺得上、人马走得过
 #if EC_PENDING
-    private static List<Cell> Pass(Vector2Int a, Vector2Int b)
-    {
-        List<Cell> path = Route(a, b, true);
-        int opened = 0;
-        foreach (Cell tile in path)
-        {
-            TerrainKind type = tile?.Type;
-            if (type == null || !type.Mountains && !type.Summit) continue;
-            TerrainKind snow = type.Summit ? TerrainLayers.Top.get("snow_hills") : null;
-            if (snow != null) tile.setTileTypes("hills", snow);
-            else tile.setTileType("hills");
-            tile.Height = tile.Type.HeightMin;
-            opened++;
-        }
-        if (opened > 0) LogService.LogInfo($"[EmpireCraft][丝绸之路] 开山口 {opened} 格({a} → {b})");
-        return path;
-    }
+        // Compatibility with the original scenario loader until its UI is ported.
+        public static void Build(WorldMapEra era, WorldMapFrame frame, EcVector2Int size) =>
+            BuildForScenario(EmpireWorld.Current, era);
 #endif
 
-    // 走一格的代价：平地 1，沙地、丘陵、林沼贵一些，过河(浅水)要架桥更贵；城心少穿；开山口时山、雪山很贵
-    private static float Cost(Cell tile)
-    {
-        TerrainKind type = tile.Type;
-        float cost = type.Summit ? SummitCost
-            : type.Mountains ? MountainCost
-            : type.Liquid ? WaterCost
-            : type.Id == "hills" || type.Id == "snow_hills" || tile.MainType?.Id == "hills" || type.Rocks ? HillCost
-            : type.Id.Contains("swamp") || type.Id.Contains("jungle") ? WetCost
-            : type.Id.Contains("sand") || type.Id.Contains("desert") ? SandCost
-            : 1f;
-        return tile.Zone?.City is City city && city.SeatCell()?.Zone == tile.Zone ? cost + CityCost : cost;
-    }
+        static FlatSeaPoint WaterPoint(GatheringSite berth) =>
+            new FlatSeaPoint(berth.WaterLongitude * (180 / Math.PI), berth.WaterLatitude * (180 / Math.PI));
 
-    // 两站之间的走廊里找路(四邻，路连得上)：山、城墙(关门除外)、海不走；走不通的这一段不修
-    // climb：准翻山(开山口用，见 Pass)
-#if EC_PENDING
-    private static List<Cell> Route(Vector2Int a, Vector2Int b, bool climb)
-    {
-        var path = new List<Cell>();
-        int margin = Mathf.Max(CorridorMin, Mathf.CeilToInt(Vector2Int.Distance(a, b) * CorridorShare));
-        int x0 = Mathf.Max(0, Mathf.Min(a.x, b.x) - margin), x1 = Mathf.Min(EmpireWorld.Current.Width - 1, Mathf.Max(a.x, b.x) + margin);
-        int y0 = Mathf.Max(0, Mathf.Min(a.y, b.y) - margin), y1 = Mathf.Min(EmpireWorld.Current.Height - 1, Mathf.Max(a.y, b.y) + margin);
-        int width = x1 - x0 + 1, count = width * (y1 - y0 + 1);
-        int Index(int x, int y) => (y - y0) * width + (x - x0);
-        Cell start = Snap(a), goal = Snap(b);
-        if (start == null || goal == null) return path;
-        var best = new float[count];
-        var from = new int[count];
-        for (int i = 0; i < count; i++)
+        static Cell GeographicCell(EmpireWorld world, float[] point)
         {
-            best[i] = float.MaxValue;
-            from[i] = -1;
+            if (point == null || point.Length < 2 ||
+                !(point[0] >= -180 && point[0] <= 180 && point[1] >= -90 && point[1] <= 90)) return null;
+            int x = (int)((point[0] + 180.0) * world.Width / 360);
+            int y = Math.Min(world.Height - 1, (int)((point[1] + 90.0) * world.Height / 180));
+            return world.CellAt(x, y);
         }
-        int first = Index(start.X, start.Y), last = Index(goal.X, goal.Y);
-        best[first] = 0f;
-        var heap = new WorldMapZones.MinHeap();
-        heap.Push(0f, first);
-        while (heap.Count > 0)
+
+        static bool Passable(Cell cell)
         {
-            heap.Pop(out float key, out int index);
-            if (key > best[index]) continue;
-            if (index == last) break;
-            int x = x0 + index % width, y = y0 + index / width;
-            for (int k = 0; k < 4; k++)
+            var type = cell?.Type;
+            return type != null && !type.Ocean && !type.Mountains && !type.Summit && !type.Lava &&
+                (!type.Block || type.Wall) && !MapWallSystem.Blocks(cell);
+        }
+
+        static Cell SnapToLand(Cell raw)
+        {
+            if (raw == null) return null;
+            if (Passable(raw) && !raw.Type.Liquid) return raw;
+            int limit = Math.Max(1, (int)Math.Ceiling(8 * raw.World.Width / SourceGlobeWidth));
+            Cell best = null;
+            float distance = float.MaxValue;
+            for (int y = -limit; y <= limit; y++)
+            for (int x = -limit; x <= limit; x++)
             {
-                int nx = x + (k == 0 ? 1 : k == 1 ? -1 : 0), ny = y + (k == 2 ? 1 : k == 3 ? -1 : 0);
-                if (nx < x0 || ny < y0 || nx > x1 || ny > y1) continue;
-                Cell tile = EmpireWorld.Current.CellAt(nx, ny);
-                if (!Passable(tile, climb)) continue;
-                float next = key + Cost(tile);
-                int neighbour = Index(nx, ny);
-                if (next >= best[neighbour]) continue;
-                best[neighbour] = next;
-                from[neighbour] = index;
-                heap.Push(next, neighbour);
+                var cell = raw.World.CellAt(raw.X + x, raw.Y + y);
+                if (!Passable(cell) || cell.Type.Liquid) continue;
+                float d = raw.World.Distance(raw.Index, cell.Index);
+                if (d < distance) { best = cell; distance = d; }
+            }
+            return best;
+        }
+
+        static City NearestMarket(Cell station, bool sea, out GatheringSite berth)
+        {
+            var world = station.World;
+            float limit = Math.Max(1, 40 * world.Width / SourceGlobeWidth);
+            City best = null;
+            berth = default;
+            foreach (var city in world.Cities)
+            {
+                if (city == null || !city.Alive) continue;
+                float distance = world.Distance(station.Index, city.Tile);
+                if (distance > limit || (best != null && distance == limit)) continue;
+                if (sea)
+                {
+                    if (!CityGatheringSites.TryFind(city, GatheringKind.Fish, out var site) ||
+                        !FlatSeaNavigation.IsMarineCell(world.Map, site.WaterTile)) continue;
+                    berth = site;
+                }
+                else if (world.LandmassOf(city.Tile) != world.LandmassOf(station.Index)) continue;
+                best = city;
+                limit = distance;
+            }
+            return best;
+        }
+
+        static List<Cell> LandRoute(Cell start, Cell end)
+        {
+            // A bounded corridor follows the recorded leg even across 180 degrees.
+            // Gaps remain gaps if there is no passable route on the actual DEM.
+            int width = start.World.Width;
+            int dx = FlatTerrainAnalysis.WrappedDX(end.X, start.X, width);
+            int dy = end.Y - start.Y;
+            int margin = Math.Max((int)Math.Ceiling(24 * width / SourceGlobeWidth),
+                (int)Math.Ceiling(.6 * Math.Sqrt((double)dx * dx + (double)dy * dy)));
+            int x0 = Math.Min(0, dx) - margin, x1 = Math.Max(0, dx) + margin;
+            int y0 = Math.Max(0, Math.Min(start.Y, end.Y) - margin);
+            int y1 = Math.Min(start.World.Height - 1, Math.Max(start.Y, end.Y) + margin);
+            float Step(Cell cell)
+            {
+                int x = FlatTerrainAnalysis.WrappedDX(cell.X, start.X, width);
+                if (cell.Y < y0 || cell.Y > y1 || x < x0 || x > x1 || !Passable(cell)) return -1f;
+                if (RoadNetwork.RequiresBridge(cell)) return 8f;
+                var type = cell.Type;
+                if (type.Rocks) return 1.6f;
+                if (type.Biome == Biome.Wetland || type.Biome == Biome.Rainforest) return 2f;
+                return type.Sand ? 1.2f : 1f;
+            }
+            int limit = Math.Min(width, x1 - x0 + 1) * (y1 - y0 + 1);
+            bool OpenCorner(Cell a, Cell b) => a.X == b.X || a.Y == b.Y ||
+                (Passable(start.World.CellAt(a.X,b.Y)) && Passable(start.World.CellAt(b.X,a.Y)));
+            return RoadNetwork.FindZones(start, end, Step, 1f, OpenCorner, limit);
+        }
+
+        // Stable save format: west, east, south, north, SW, SE, NW, NE.
+        public static byte EdgeBit(int dx, int dy)
+        {
+            if (dx < -1 || dx > 1 || dy < -1 || dy > 1 || (dx == 0 && dy == 0)) return 0;
+            if (dy == 0) return (byte)(dx < 0 ? 1 : 2);
+            if (dx == 0) return (byte)(dy < 0 ? 4 : 8);
+            return (byte)(1 << (4 + (dx > 0 ? 1 : 0) + (dy > 0 ? 2 : 0)));
+        }
+
+        static byte Edge(Cell a, Cell b) => EdgeBit(FlatTerrainAnalysis.WrappedDX(b.X, a.X, a.World.Width), b.Y - a.Y);
+
+        static void Lay(List<Cell> path)
+        {
+            for (int i = 0; i < path.Count; i++)
+            {
+                var cell = path[i];
+                var owner = cell.City?.Realm;
+                int grade = owner?.Alive == true && !owner.IsWild ? Math.Max(1, RoadBuildingSystem.GradeFor(owner)) : 1;
+                byte edges = 0;
+                if (i > 0) edges |= Edge(cell, path[i-1]);
+                if (i + 1 < path.Count) edges |= Edge(cell, path[i+1]);
+                RoadPaintSystem.Lay(cell, grade, edges);
             }
         }
-        if (from[last] < 0 && last != first) return path;
-        for (int index = last; index >= 0; index = from[index])
-        {
-            path.Add(EmpireWorld.Current.CellAt(x0 + index % width, y0 + index / width));
-            if (index == first) break;
-        }
-        path.Reverse();
-        return path;
-    }
-#endif
 
-    // 站落在山上、水里时就近挪到走得了的格(至多 8 格)
-    private static Cell Snap(Vector2Int at)
-    {
-        for (int radius = 0; radius <= 8; radius++)
-            for (int dy = -radius; dy <= radius; dy++)
-            for (int dx = -radius; dx <= radius; dx++)
+        public static IEnumerable<(Realm a, Realm b)> Links()
+        {
+            var world = EmpireWorld.Current;
+            if (world == null) yield break;
+            foreach (var route in _routes)
             {
-                if (Mathf.Max(Mathf.Abs(dx), Mathf.Abs(dy)) != radius) continue;
-                Cell tile = EmpireWorld.Current.CellAt(at.x + dx, at.y + dy);
-                if (Passable(tile) && !tile.Type.Liquid) return tile;
+                Realm previous = null;
+                foreach (long id in route.cities)
+                {
+                    var city = world.CityByKey(id);
+                    var realm = city?.Realm;
+                    if (realm == null || !realm.Alive || realm.IsWild) continue;
+                    // Coastal markets become active as their actual paid docks open.
+                    if (route.sea && !CityGatheringSites.TryGetOceanBerth(city, out _)) continue;
+                    if (previous != null && previous != realm && !previous.IsEnemy(realm)) yield return (previous, realm);
+                    previous = realm;
+                }
             }
-        return null;
+        }
     }
-}
 }

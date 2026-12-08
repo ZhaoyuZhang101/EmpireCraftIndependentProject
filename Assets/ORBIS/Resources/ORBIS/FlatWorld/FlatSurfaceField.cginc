@@ -154,6 +154,19 @@ float3 FlatEcotoneAlbedo(sampler2D terrain,float2 cell,float shore,float smoothi
     // put the intermediate sample back in the water between two dry banks.
     [branch] if(inland>0&&inland<1)
         albedo=lerp(tex2Dlod(terrain,float4(localUV,0,0)).rgb,albedo,inland);
+    // At high latitudes, equirectangular biome texels are narrower east-west than north-south.
+    // Filter dry-masked east/west samples along the parallel so biome transitions stay isotropic.
+    float lat=(cell.y*_MapSize.w-.5)*3.141592654;
+    float polarWeight=smoothstep(.6108652,1.0471976,abs(lat))*smoothing;
+    [branch] if(polarWeight>.001&&shore<.35)
+    {
+        float stepU=.55*_MapSize.z/max(.15,cos(lat));
+        float2 westUV=float2(sourceUV.x-stepU,sourceUV.y),eastUV=float2(sourceUV.x+stepU,sourceUV.y);
+        float wW=smoothstep(.05,-.35,FlatVisualSample(float4(westUV,0,0)).g);
+        float wE=smoothstep(.05,-.35,FlatVisualSample(float4(eastUV,0,0)).g);
+        float3 filtered=(albedo*2+tex2Dlod(terrain,float4(westUV,0,0)).rgb*wW+tex2Dlod(terrain,float4(eastUV,0,0)).rgb*wE)/(2+wW+wE);
+        albedo=lerp(albedo,filtered,polarWeight);
+    }
     return albedo;
 }
 float3 FlatEcotoneColor(float3 baseColor,float2 cell,float canopy,float wetness)
@@ -223,6 +236,22 @@ float2 FlatFieldGradient(float2 cell,float useDepth)
     if(useDepth>.5)return float2(log2(1+max(0,west.b))-log2(1+max(0,east.b)),log2(1+max(0,south.b))-log2(1+max(0,north.b)))*680;
     return float2(east.r-west.r,north.r-south.r)*.5;
 }
+// Reuses a single geodesic stencil to compute both the terrain gradient and high-latitude
+// isotropic surface rectification for procedural/edited regions (zero extra texture taps).
+float2 FlatFieldGradientAndRectify(float2 uv,float rectifyWeight,inout float4 field)
+{
+    float4 west,east,south,north;
+    FlatGroundSamples(uv,1,west,east,south,north);
+    float2 gradient=float2(east.r-west.r,north.r-south.r)*.5;
+    float absLat=abs(uv.y-.5)*3.141592654;
+    float polarWeight=smoothstep(.5235988,1.0471976,absLat)*saturate(rectifyWeight); // 30 deg -> 60 deg
+    if(_FieldReady>.5&&polarWeight>.001)
+    {
+        float4 geodesic=(field*3+west+east+south+north)*(1.0/7.0);
+        field=FlatPolarField(lerp(field,geodesic,polarWeight),uv.y);
+    }
+    return gradient;
+}
 // Orthorectifies high-latitude procedural/imported land elevation & contours using
 // isotropic geodesic tangent-frame samples while keeping G shoreline identical to CPU picking.
 void FlatPolarRectifiedLand(float2 uv,float dryWeight,inout float height,inout float2 gradient)
@@ -284,10 +313,19 @@ float FlatWetMineral(float retention,float wetness,float canopy)
 {
     return smoothstep(.48,.92,wetness)*(1-smoothstep(.16,.70,canopy))*retention;
 }
+// A distant pixel averages a mountain flank over many kilometres. Give that
+// broad grade more contrast; close views resolve the steeper faces themselves.
+// The soft limit keeps an extreme cliff facing upwards under the terrain light.
+float3 FlatLandformNormal(float2 rise,float pixelKm)
+{
+    float level=lerp(110,18,smoothstep(1,24,pixelKm));
+    return normalize(float3(-rise,sqrt(level*level+.25*dot(rise,rise))));
+}
+
 // A second, geodesic stencil describes the mountain mass around each slope.
 // Its distances cross poles and longitude seams on the sphere, independent of
 // projection, camera bearing and zoom. Only existing presentation heights are read.
-float4 FlatTerrainRelief(float2 cell,float height,float2 gradient,float4 light,float3 view,float wetMineral,float surveyWeight)
+float4 FlatTerrainRelief(float2 cell,float height,float2 rise,float4 light,float3 view,float wetMineral,float surveyWeight,float pixelKm)
 {
     if(_FieldReady<.5||_Relief<.01)return float4(1,1,1,0);
     float2 uv=cell*_MapSize.zw;
@@ -296,19 +334,19 @@ float4 FlatTerrainRelief(float2 cell,float height,float2 gradient,float4 light,f
     float polarDistance=min(uv.y,1-uv.y)*_MapSize.y;
     float stencilRows=4*_MapSize.y/_MapSize.x;
     float broadWeight=smoothstep(stencilRows+.5,stencilRows+1.5,polarDistance)*(1-surveyWeight);
-    float2 slope=gradient;
+    float2 slope=rise;
     float form=0,enclosure=0;
     [branch] if(broadWeight>0)
     {
         float4 west,east,south,north;FlatGroundSamples(uv,2,west,east,south,north);
-        float2 broadGradient=float2(east.r-west.r,north.r-south.r)*.25;
-        slope=lerp(gradient,broadGradient,.38*broadWeight);
-        float4 neighbours=float4(west.r,east.r,south.r,north.r);
-        form=(height-dot(neighbours,float4(.25,.25,.25,.25)))/220*broadWeight;
-        // Surrounding higher ground reduces sky light in valleys and on lower faces.
-        enclosure=dot(max(neighbours-height,0),float4(.25,.25,.25,.25))/400*broadWeight;
+        float2 broadRise=float2(east.r-west.r,north.r-south.r)*(.25*FlatGridRiseScale());
+        slope=lerp(rise,broadRise,.38*broadWeight);
+        float2 curvature=.5*float2(west.r+east.r,south.r+north.r)-height;
+        form=-dot(curvature,float2(.5,.5))/220*broadWeight;
+        // Opposite banks enclose a valley. A tilted plane has zero curvature.
+        enclosure=dot(max(curvature,0),float2(.5,.5))/400*broadWeight;
     }
-    float3 normal=normalize(float3(-slope/180,1));
+    float3 normal=FlatLandformNormal(slope,pixelKm);
     float direct=saturate(dot(normal,light.xyz));
     float face=(direct-saturate(light.z))*light.w;
     float sky=1-.26*saturate(enclosure)-.12*(1-normal.z);
@@ -327,7 +365,8 @@ float4 FlatTerrainRelief(float2 cell,float height,float2 gradient,float4 light,f
 }
 float4 FlatTerrainRelief(float2 cell,float height,float2 gradient,float4 light,float3 view,float wetMineral)
 {
-    return FlatTerrainRelief(cell,height,gradient,light,view,wetMineral,0);
+    return FlatTerrainRelief(cell,height,gradient*FlatGridRiseScale(),light,view,wetMineral,0,
+                             40030.2*FlatEarthGroundFootprint(cell*_MapSize.zw));
 }
 float FlatTerrainSnow(float coverage,float2 cell,float2 gradient,float pixelsPerTile)
 {

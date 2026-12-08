@@ -10,7 +10,7 @@ namespace EmpireCraft.Core
 {
 
 // Direct fealty is separate from both imperial membership and a personal-union alliance.
-public static class FeudalVassalService
+public static partial class FeudalVassalService
 {
     // 宗主每年加强控制花的名望(以前 300，封君、皇帝年入只有五十到一百，付不起；名望开销按身份年入的新名望重定(用户 2026-11-10 "名望开销也可以调整"；稳态皇帝八九百、一品大员五百上下、封君五百、五品一两百))
     public const int AnnualControlCost = 100;
@@ -496,6 +496,7 @@ public static class FeudalVassalService
     private static readonly Dictionary<(long, bool, long), (double power, float at)> WarPowerCache = new();
     private const float WarPowerCacheSeconds = 2f;
 
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     public static double GetWarPower(Realm kingdom, bool defending, Realm excluded = null)
     {
         if (kingdom == null || kingdom.IsGone()) return 0d;
@@ -508,6 +509,7 @@ public static class FeudalVassalService
         WarPowerCache[key] = (power, now);
         return power;
     }
+#endif
 
     private static double ComputeWarPower(Realm kingdom, bool defending, Realm excluded)
     {

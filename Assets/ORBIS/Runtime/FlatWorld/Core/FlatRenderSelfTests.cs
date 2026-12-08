@@ -145,6 +145,12 @@ namespace Orbis.Flat
             shoreWorld.Facts=new FlatTerrainFacts(shoreWorld.Count);FlatSurfaceSampling.BuildShore(shoreWorld,shoreWorld.Facts,CancellationToken.None);
             Check(shoreWorld.Facts.ShoreDistance[shoreWorld.Index(31,16)]<.2f,"Shallow water beside a steep bank intersects near the wet centre");
             Check(FlatSurfaceSampling.SampleShore(shoreWorld,32,16.5f)<0,"Terrain-constrained shore is not forced to the tile midpoint");
+            // High-latitude shoreline distance must use spherical cos(lat) horizontal spacing so coastlines do not stretch vertically.
+            int polarRow=28;
+            float polarCos=FlatSurfaceSampling.RowLongitudeScale(polarRow,shoreWorld.Height);
+            float polarThreeCols=Math.Abs(shoreWorld.Facts.ShoreDistance[shoreWorld.Index(35,polarRow)]);
+            float eqThreeCols=Math.Abs(shoreWorld.Facts.ShoreDistance[shoreWorld.Index(35,16)]);
+            Check(polarThreeCols<eqThreeCols*.6f&&polarThreeCols>polarCos,"High-latitude horizontal shore distance scales with cos(lat)");
             var sequential=w.Clone();var parallel=w.Clone();
             FlatTerrainAnalysis.Build(sequential,CancellationToken.None,true,1);
             FlatTerrainAnalysis.Build(parallel,CancellationToken.None,true,8);

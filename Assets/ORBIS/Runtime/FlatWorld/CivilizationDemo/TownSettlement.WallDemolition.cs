@@ -156,8 +156,59 @@ namespace Orbis.Flat
                 idx++;
             }
 
+            // 1) Build the Reclaimed Ringstraße boulevards FIRST so every reclaimed infill building sits cleanly FLANKING
+            //    the boulevard (never directly on top of the roadbed!).
+            var innerB = new List<TownStreet>(4);
+            for (int side = 0; side < TownFortifications.Sides; side++)
+            {
+                var a = core.Corners[side];
+                var b = core.Corners[(side + 1) % TownFortifications.Sides];
+                var m = core.Sections[TownFortifications.GateSection(side)].Center;
+                innerB.Add(new TownStreet(TownDistrict.MainStreet, .64f, a, m, b));
+            }
+            reclaimedInnerStreets = innerB.ToArray();
+
+            var midB = new List<TownStreet>(4);
+            for (int side = 0; side < TownFortifications.Sides; side++)
+            {
+                var pts = new List<Vector2>(6);
+                for (int sub = 0; sub < TownFortifications.SectionsPerSide; sub++)
+                {
+                    var p = ring1.Sections[side * TownFortifications.SectionsPerSide + sub].Center;
+                    if (!survey || SampleUrbanTerrain(p) == UrbanTerrainKind.DryFlat) pts.Add(p);
+                }
+                if (pts.Count >= 2) midB.Add(new TownStreet(TownDistrict.MainStreet, .68f, pts.ToArray()));
+            }
+            reclaimedMiddleStreets = midB.ToArray();
+
+            Vector2 PickClearFlank(TownFortifications.Section sec, int wallEra, TownBuildingKind kind, float[] inwardShifts)
+            {
+                float rad = HistoricLotRadius(kind);
+                var outerWall = wallEra == 1 ? ring1 : ring2;
+                var ownBoulevard = wallEra == 1 ? reclaimedInnerStreets : reclaimedMiddleStreets;
+                var ringStreets = wallEra == 1 ? middleRingStreets : outerRingStreets;
+                for (int si = 0; si < inwardShifts.Length; si++)
+                {
+                    var cand = sec.Center + sec.Inward * inwardShifts[si];
+                    if (!outerWall.OutlineContains(cand, 1.85f)) continue;
+                    if (PointClipsStreetArray(cand, rad, Streets, 0.22f)) continue;
+                    if (PointClipsStreetArray(cand, rad, ownBoulevard, 0.22f)) continue;
+                    if (PointClipsStreetArray(cand, rad, ringStreets, 0.22f)) continue;
+                    bool hitLot = false;
+                    for (int c = 0; c < Lots.Length; c++)
+                        if ((Lots[c].Position - cand).sqrMagnitude < 3.4f * 3.4f) { hitLot = true; break; }
+                    if (hitLot) continue;
+                    for (int e = 0; e < ExpansionLots.Length; e++)
+                        if ((ExpansionLots[e].Position - cand).sqrMagnitude < 3.2f * 3.2f) { hitLot = true; break; }
+                    if (hitLot) continue;
+                    for (int p = 0; p < list.Count; p++)
+                        if ((list[p].Position - cand).sqrMagnitude < 3.2f * 3.2f) { hitLot = true; break; }
+                    if (!hitLot) return cand;
+                }
+                return sec.Center + sec.Inward * inwardShifts[0];
+            }
+
             // --- Era 1 Former Inner Wall Line: 12 Prime Central Infill Parcels (旧内垣新筑) ---
-            // Placed along the 4 former curtains flanking the cardinal avenues so the core merges seamlessly with middle quarters!
             var e1Kinds = new[]
             {
                 TownBuildingKind.Market, TownBuildingKind.Cottage, TownBuildingKind.Workshop,
@@ -172,16 +223,15 @@ namespace Orbis.Flat
                 "旧北垣学里", "旧北垣新署", "旧北垣民居",
                 "旧西垣匠坊", "旧西垣清平里", "旧西垣新集"
             };
+            float[] e1Offsets = { -2.35f, 2.35f, -2.90f, 2.90f };
             int k1 = 0;
             for (int side = 0; side < TownFortifications.Sides; side++)
             {
-                // Pick curtain sections 0, 1, 4 (skipping the gate section 2, keeping a lively open avenue!)
                 int[] pick = { 0, 1, 4 };
                 foreach (int sub in pick)
                 {
                     var sec = core.Sections[side * TownFortifications.SectionsPerSide + sub];
-                    // Slight inward offset along the cleared wall footing so it aligns naturally with core & middle streets
-                    var pos = sec.Center + sec.Inward * 0.25f;
+                    var pos = PickClearFlank(sec, 1, e1Kinds[k1], e1Offsets);
                     AddLot(1, e1Kinds[k1], e1Names[k1], pos, sec.Yaw, 11f + (k1 % 3) * 2f, 1.18f + (k1 % 3) * 0.06f);
                     k1++;
                 }
@@ -200,13 +250,14 @@ namespace Orbis.Flat
             {
                 for (int sub = 0; sub < TownFortifications.SectionsPerSide; sub++)
                 {
-                    if (sub == 2) continue; // Keep the 4 radial avenues wide open
+                    if (sub == 2) continue;
                     var sec = ring1.Sections[side * TownFortifications.SectionsPerSide + sub];
-                    // Pull slightly inward if ring2 hugs closely outside (e.g., on an island seawall)
                     float th = Mathf.Atan2(sec.Center.y, sec.Center.x);
                     float gapOut = ring2.RadiusAt(th) - ring1.RadiusAt(th);
-                    float inwardShift = gapOut < 3.6f ? 1.85f : 0.35f;
-                    var pos = sec.Center + sec.Inward * inwardShift;
+                    float[] e2Offsets = gapOut < 4.8f
+                        ? new[] { 2.40f, 3.05f, -2.35f }
+                        : new[] { -2.35f, 2.40f, -2.95f, 3.05f };
+                    var pos = PickClearFlank(sec, 2, e2Kinds[k2], e2Offsets);
                     string label = $"旧中垣新坊{k2 + 1}";
                     AddLot(2, e2Kinds[k2], label, pos, sec.Yaw, 13f + (k2 % 3) * 2f, 1.22f + (k2 % 3) * 0.06f);
                     k2++;
@@ -214,30 +265,6 @@ namespace Orbis.Flat
             }
 
             ReclaimedLots = list.ToArray();
-
-            // Reclaimed Ringstraße boulevards tracing the former Era 1 & Era 2 wall footprints!
-            var innerB = new List<TownStreet>(4);
-            for (int side = 0; side < TownFortifications.Sides; side++)
-            {
-                var a = core.Corners[side];
-                var b = core.Corners[(side + 1) % TownFortifications.Sides];
-                var m = core.Sections[TownFortifications.GateSection(side)].Center;
-                innerB.Add(new TownStreet(TownDistrict.MainStreet, .68f, a, m, b));
-            }
-            reclaimedInnerStreets = innerB.ToArray();
-
-            var midB = new List<TownStreet>(4);
-            for (int side = 0; side < TownFortifications.Sides; side++)
-            {
-                var pts = new List<Vector2>(6);
-                for (int sub = 0; sub < TownFortifications.SectionsPerSide; sub++)
-                {
-                    var p = ring1.Sections[side * TownFortifications.SectionsPerSide + sub].Center;
-                    if (!survey || SampleUrbanTerrain(p) == UrbanTerrainKind.DryFlat) pts.Add(p);
-                }
-                if (pts.Count >= 2) midB.Add(new TownStreet(TownDistrict.MainStreet, .74f, pts.ToArray()));
-            }
-            reclaimedMiddleStreets = midB.ToArray();
         }
 
         void SurveyReclaimedLots(TownFortifications core, TownFortifications ring1, TownFortifications ring2, bool hasSurveySource)
@@ -266,7 +293,17 @@ namespace Orbis.Flat
                         }
                     }
                 }
-                // Avoid colliding directly with existing completed expansion lots or core lots
+                // Avoid colliding directly with existing completed expansion lots, core lots, or inner historic streets!
+                float lotRad = HistoricLotRadius(lot.Kind);
+                if (dry)
+                {
+                    var ownB = lot.WallEra == 1 ? reclaimedInnerStreets : reclaimedMiddleStreets;
+                    var ringS = lot.WallEra == 1 ? middleRingStreets : outerRingStreets;
+                    if (PointClipsStreetArray(lot.Position, lotRad, Streets, 0.10f)
+                        || PointClipsStreetArray(lot.Position, lotRad, ownB, 0.10f)
+                        || PointClipsStreetArray(lot.Position, lotRad, ringS, 0.10f))
+                        dry = false;
+                }
                 if (dry)
                 {
                     for (int c = 0; c < Lots.Length; c++)
@@ -361,6 +398,7 @@ namespace Orbis.Flat
                 var lot = ReclaimedLots[i];
                 if (lot.WallEra != wallEra || !lot.Dry || lot.Completed) continue;
                 bool wasStarted = lot.Done > 0f, wasDone = lot.Completed;
+                if (!wasStarted && !SpendLocalTimber(lot.Kind)) continue;
                 lot.Done = Mathf.Min(lot.Work, lot.Done + budget / maxConcurrent);
                 if (!wasStarted && lot.Done > 0f) changed = true;
                 if (!wasDone && lot.Completed) changed = true;

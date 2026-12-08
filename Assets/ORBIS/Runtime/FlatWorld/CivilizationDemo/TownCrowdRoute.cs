@@ -21,18 +21,27 @@ namespace Orbis.Flat
 
         readonly Node[] nodes;
         internal readonly TownDistrict District;
-        internal readonly float Width, Length;
+        internal readonly float Width, VisualHalfWidth, Length;
+        internal readonly bool ModernSidewalk;
 
-        internal TownCrowdRoute(TownStreet street, TownSite site)
+        internal TownCrowdRoute(TownStreet street, TownSite site, float visualWidthMul = 1f, bool modernSidewalk = false)
+            : this(street.Points, street.Use, street.HalfWidth, street.HalfWidth * Mathf.Max(1f, visualWidthMul), site, modernSidewalk)
         {
-            District = street.Use;
-            Width = street.HalfWidth;
+        }
+
+        internal TownCrowdRoute(Vector2[] points, TownDistrict district, float logicalHalfWidth, float visualHalfWidth,
+            TownSite site, bool modernSidewalk)
+        {
+            District = district;
+            Width = logicalHalfWidth;
+            VisualHalfWidth = Mathf.Max(logicalHalfWidth, visualHalfWidth);
+            ModernSidewalk = modernSidewalk;
             var result = new List<Node>();
-            result.Add(new Node { Local = street.Points[0], Location = site.Offset(street.Points[0]) });
+            result.Add(new Node { Local = points[0], Location = site.Offset(points[0]) });
             float distance = 0;
-            for (int i = 1; i < street.Points.Length; i++)
+            for (int i = 1; i < points.Length; i++)
             {
-                Vector2 a = street.Points[i - 1], b = street.Points[i];
+                Vector2 a = points[i - 1], b = points[i];
                 float span = Vector2.Distance(a, b);
                 if (span < .001f) continue;
                 int pieces = Mathf.CeilToInt(span / 2.6f);
@@ -65,6 +74,23 @@ namespace Orbis.Flat
                 ref var node = ref nodes[i];
                 node.Placed = nav.TryTownSurface(node.Location, out node.Ground, out node.Frame);
             }
+        }
+
+        internal void SampleLocal(float distance, float lane, out Vector2 position, out Vector2 forward, out Vector2 acrossDir)
+        {
+            int lo = 0, hi = nodes.Length - 1;
+            while (hi > lo + 1)
+            {
+                int mid = (lo + hi) / 2;
+                if (nodes[mid].Distance < distance) lo = mid;
+                else hi = mid;
+            }
+            ref var a = ref nodes[lo];
+            ref var b = ref nodes[hi];
+            float t = Mathf.InverseLerp(a.Distance, b.Distance, distance);
+            forward = Vector2.LerpUnclamped(a.Heading, b.Heading, t).normalized;
+            acrossDir = Vector2.LerpUnclamped(a.Across, b.Across, t);
+            position = Vector2.LerpUnclamped(a.Local, b.Local, t) + acrossDir * lane;
         }
 
         internal bool Sample(float distance, float lane, float scale, out Vector2 position, out Vector2 forward,

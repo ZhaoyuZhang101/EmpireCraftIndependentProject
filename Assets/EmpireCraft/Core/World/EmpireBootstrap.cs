@@ -4,17 +4,20 @@ using Orbis.Flat;
 
 namespace EmpireCraft.Core
 {
-    // Opening placement on an ORBIS world: score land by fertility, fresh water and
-    // coast, pick spaced city sites, group them into realms around far-apart
-    // capitals on the same landmass, seat a ruling family in each realm.
+    // Opening capitals are dispersed over fertile land. On generated worlds each
+    // family's other towns grow out of the places it can actually reach on foot.
     public static class EmpireBootstrap
     {
         const uint Stream=0x5345454Du;
+        const float MinimumCapitalSpacing = 5f;
+
+        internal static bool CanSupportSettlement(EmpireWorld w,int t) =>
+            w.Settleable(t) && w.Map.Elevation[t] <= 2800 && w.Map.Fertility[t] >= .12f;
 
         public static float SiteScore(EmpireWorld w,int t)
         {
             var m=w.Map;
-            if(!w.Settleable(t)||m.Elevation[t]>2800||m.Fertility[t]<.12f)return -1;
+            if(!CanSupportSettlement(w,t))return -1;
             float score=(float)Math.Pow(m.Fertility[t],1.2);
             bool river=false;
             for(int d=0;d<4;d++){int n=m.Neighbor(t,d);if(n>=0&&(m.Water[n]==WaterKind.River||m.Water[n]==WaterKind.Lake))river=true;}
@@ -26,26 +29,39 @@ namespace EmpireCraft.Core
         public static void Seed(EmpireWorld w,int cityCount,int realmCount)
         {
             if(w.Cities.Count>0)throw new InvalidOperationException("World already seeded");
+            if(cityCount<=0)return;
             var m=w.Map;var candidates=new List<int>();var score=new float[m.Count];int land=0;
             for(int t=0;t<m.Count;t++){score[t]=SiteScore(w,t);if(score[t]>0){candidates.Add(t);}if(w.Settleable(t))land++;}
+            if(candidates.Count==0)return;
             candidates.Sort((a,b)=>score[a]!=score[b]?score[b].CompareTo(score[a]):a.CompareTo(b));
-            var landmass=Landmasses(w);
-            // Spaced sites: shrink the spacing until the target count is reached.
+            bool localFounding = m.Preset != TerrainPreset.Earth;
+            // Dispersed candidate seats for capitals, or for the original Earth opening.
             var sites=new List<int>();float spacing=(float)Math.Sqrt(land/(cityCount*1.5));
             var taken=new bool[m.Count];
-            while(sites.Count<cityCount&&spacing>=1.5f)
+            var seatProvinces = new HashSet<int>();
+            while (sites.Count < cityCount && (localFounding || spacing >= 1.5f))
             {
+                float separation = localFounding ? Math.Max(MinimumCapitalSpacing, spacing) : spacing;
                 foreach(int t in candidates)
                 {
                     if(sites.Count>=cityCount)break;if(taken[t])continue;
-                    bool near=false;foreach(int s in sites)if(w.Distance(s,t)<spacing){near=true;break;}
-                    if(near)continue;sites.Add(t);taken[t]=true;
+                    int province = m.NaturalProvinces?.ProvinceAt(t) ?? 0;
+                    if (province > 0 && seatProvinces.Contains(province)) continue;
+                    bool near=false;foreach(int s in sites)if(w.Distance(s,t)<separation){near=true;break;}
+                    if(near)continue;
+                    taken[t]=true;
+                    if(localFounding && !PioneerLand.ValidDestination(w,t,-1))continue;
+                    sites.Add(t);
+                    if (province > 0) seatProvinces.Add(province);
                 }
+                if (sites.Count == 0 || (localFounding && separation == MinimumCapitalSpacing)) break;
                 spacing*=.85f;
             }
+            if(sites.Count==0)return;
+            var landmass=Landmasses(w);
             // Capitals: farthest-point sampling weighted by site quality.
             var capitals=new List<int>();
-            if(sites.Count>0)capitals.Add(0);
+            capitals.Add(0);
             var nearest=new float[sites.Count];for(int i=0;i<sites.Count;i++)nearest[i]=w.Distance(sites[0],sites[i]);
             while(capitals.Count<Math.Min(realmCount,sites.Count))
             {
@@ -59,23 +75,29 @@ namespace EmpireCraft.Core
             for(int i=0;i<sites.Count;i++)if(massHasCapital.Add(landmass[sites[i]]))capitals.Add(i);
             var realmOfSite=new Realm[sites.Count];
             foreach(int c in capitals)realmOfSite[c]=FoundHouse(w,sites[c]);
-            for(int i=0;i<sites.Count;i++)
+            if (localFounding) FoundNearbyCities(w, cityCount, candidates);
+            else
             {
-                if(realmOfSite[i]!=null)continue;
-                int best=-1;float bestDistance=float.MaxValue;
-                foreach(int c in capitals)
+                for(int i=0;i<sites.Count;i++)
                 {
-                    if(landmass[sites[c]]!=landmass[sites[i]])continue;
-                    float d=w.Distance(sites[c],sites[i]);if(d<bestDistance){bestDistance=d;best=c;}
+                    if(realmOfSite[i]!=null)continue;
+                    int best=-1;float bestDistance=float.MaxValue;
+                    foreach(int c in capitals)
+                    {
+                        if(landmass[sites[c]]!=landmass[sites[i]])continue;
+                        float d=w.Distance(sites[c],sites[i]);if(d<bestDistance){bestDistance=d;best=c;}
+                    }
+                    Realm realm=realmOfSite[best];
+                    WorldOps.FoundCity(w,sites[i],realm,Names.Place(w,sites[i]));
                 }
-                Realm realm=realmOfSite[best];
-                realmOfSite[i]=realm;WorldOps.FoundCity(w,sites[i],realm,Names.Place(w,sites[i]));
             }
             // Initial hinterland (2026-12-01: two four-way rings made every city a diamond that ignored the land):
             // all cities spread at once by terrain cost and each tile goes to the city that reaches it cheapest,
             // so neighbours meet along ridges and rivers. Reach follows the site spacing, so near cities share the
             // land between them and lone ones keep a hinterland of their own.
-            ClaimHinterland(w,Math.Max(2.2f,.55f*(float)Math.Sqrt(land/(cityCount*1.5))));
+            // On a partitioned map every founding already secured its own hinterland.
+            if (m.NaturalProvinces == null)
+                ClaimHinterland(w,Math.Max(2.2f,.55f*(float)Math.Sqrt(land/(cityCount*1.5))));
             foreach(var c in w.Cities)
             {
                 // Same scale as the old two-ring hinterland (at most 13 tiles), whatever the land a city got.
@@ -85,7 +107,42 @@ namespace EmpireCraft.Core
             }
         }
 
-        // Multi-source shortest paths from every city seat over claimable land (eight ways, so no diamonds), cut at
+        static void FoundNearbyCities(EmpireWorld world, int cityCount, List<int> candidates)
+        {
+            var frontier = new Queue<City>(world.Cities);
+            int nextCandidate = 0;
+            while (world.Cities.Count < cityCount)
+            {
+                if (frontier.Count == 0)
+                {
+                    // All existing towns are boxed in. A separate habitable valley or island
+                    // can found an independent house, just as an unrepresented landmass can.
+                    while (nextCandidate < candidates.Count && !PioneerLand.ValidDestination(world, candidates[nextCandidate], -1))
+                        nextCandidate++;
+                    if (nextCandidate == candidates.Count) break;
+                    frontier.Enqueue(FoundHouse(world, candidates[nextCandidate++]).Capital);
+                    continue;
+                }
+
+                City source = frontier.Dequeue();
+                if (!PioneerLand.TryPlan(world, source, out var route)) continue;
+                int seat = route[route.Length - 1];
+                City town = WorldOps.FoundCity(world, seat, source.Realm, Names.Place(world, seat));
+                // Trace the entire known walking route. A winding provincial boundary can
+                // enter the same holding twice with another neutral province between.
+                var builder = town;
+                for (int i = route.Length - 2; i > 0; i--)
+                {
+                    var holder = world.CityAt(route[i]);
+                    if (holder != null) builder = holder;
+                    else WorldOps.ClaimTile(world, builder, route[i]);
+                }
+                frontier.Enqueue(source);
+                frontier.Enqueue(town);
+            }
+        }
+
+        // Multi-source shortest paths from every seat and its secured approach over claimable land, cut at
         // `reach`. A tile waits for its city to hold a side neighbour, as a claim needs.
         static void ClaimHinterland(EmpireWorld w,float reach)
         {
@@ -147,6 +204,7 @@ namespace EmpireCraft.Core
         // when it is given (a realm founded once the world runs, see GodOps); the opening names them after (CultureNames).
         internal static Realm FoundHouse(EmpireWorld w,int tile,string people=null,string capitalName=null)
         {
+            if (!WorldOps.CanFoundAt(w,tile)) throw new InvalidOperationException("Founding needs a free settleable province");
             Clan clan=WorldOps.NewClan(w,Names.Surname(w,people!=null?w.Clans.Count:tile,people));
             int age=24+w.Pick(Stream,tile,24,1);
             Person ruler=WorldOps.Birth(w,Names.Given(w,Sex.Male,people!=null?w.People.Count:tile*7+1,people),Sex.Male,clan,null,null,null,age);

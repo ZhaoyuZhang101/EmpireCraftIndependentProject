@@ -8,6 +8,30 @@ namespace Orbis.Flat
         static readonly Dictionary<(CultureStyle, int, int, int, bool, int), Mesh> expansionWallSections = new();
         static readonly Dictionary<(CultureStyle, int, int, uint, uint), Mesh> expansionWallSides = new();
         static readonly Dictionary<(CultureStyle, int, bool, bool), Mesh> expansionCorners = new();
+        static readonly Dictionary<(CultureStyle, int, bool, bool), Mesh> expansionGateDoors = new();
+
+        internal static Mesh ExpansionGateDoors(string family, int era, bool open, bool simple)
+        {
+            era = Mathf.Clamp(era, 2, 3);
+            var style = StyleOf(family);
+            var key = (style, era, open, simple);
+            if (expansionGateDoors.TryGetValue(key, out var cached) && cached) return cached;
+            var leaf = FortMesh(style, false, FortPart.Leaf, 0, simple, era);
+            float scaleY = (ExpansionGateSpring(era) - 0.12f) / Mathf.Max(1.0f, GateSpring(false, era) - 0.12f);
+            var pair = new CombineInstance[2];
+            for (int i = 0; i < 2; i++)
+            {
+                FortLeafPose(family, era, i == 0, open ? 1f : 0f, out var p, out var q);
+                pair[i] = new CombineInstance
+                {
+                    mesh = leaf,
+                    transform = Matrix4x4.TRS(p, q, new Vector3(1f, scaleY, 1f))
+                };
+            }
+            var mesh = new Mesh { name = $"{style} era{era} gate doors {(open ? "open" : "shut")}", hideFlags = HideFlags.DontSave };
+            mesh.CombineMeshes(pair, true, true, false);
+            return expansionGateDoors[key] = mesh;
+        }
 
         static uint BlendHex(uint a, uint b, float t)
         {
@@ -177,6 +201,10 @@ namespace Orbis.Flat
                 art.Box(0, roofPeakY + 0.19f, 0, 0.26f, 0.34f, 0.26f, 0xf6c252);
                 art.Box(0, roofPeakY + 0.53f, 0, 0.42f, 0.10f, 0.42f, 0x3b3f46);
             }
+            else
+            {
+                AddCivCornerMoat(art, p, style, era, seawall: false);
+            }
 
             return expansionCorners[key] = art.Finish($"{style} era{era} corner bastion{(seawall ? " sea" : "")}{(simple ? " regional" : "")}");
         }
@@ -287,6 +315,9 @@ namespace Orbis.Flat
                 float x = -length * 0.5f + spacing * (i + 0.5f);
                 Crown(a, style, p, x, h + 0.06f, spacing * 0.70f, era, skin);
             }
+
+            // Civilization-specific outer wall defenses (护城河 / 扇坡石垣 / 双壕拒马 / 干壕斜坡 / 鹿砦土壕)
+            AddCivCurtainDefenses(a, p, style, length, era, h, skin, sectionInSide - 2, village: false, seawall: seawall, isExpansion: true);
         }
 
         static void BuildExpansionGatehouse(Form a, Pigments p, CultureStyle style, int era, bool seawall, bool harborPier)
@@ -328,6 +359,7 @@ namespace Orbis.Flat
 
             // Sea-Gate & Harbor Pier (水门木栈桥码头 + 泊岸艚船): only on the outermost waterfront gate!
             if (harborPier) BuildHarborPier(a, seaStone, p);
+            else AddCivGateDefenses(a, p, style, era, spring, village: false, seawall: seawall, harborPier: false);
 
             // Grand multi-tier gate tower (城楼 / 重檐箭楼)
             float w = era >= 3 ? 4.35f : 3.65f;

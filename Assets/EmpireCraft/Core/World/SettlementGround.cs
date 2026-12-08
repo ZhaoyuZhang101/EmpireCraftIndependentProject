@@ -8,6 +8,7 @@ namespace EmpireCraft.Core
     // geographic radians. Distances queried from FlatRiverCurves are meridional tiles.
     public static class SettlementGround
     {
+        public const double MetreInTiles = .017;
         public readonly struct Footing
         {
             public readonly double Longitude, Latitude;
@@ -57,7 +58,7 @@ namespace EmpireCraft.Core
                 double lat = (y / w.Height - .5) * Math.PI, cos = Math.Cos(lat);
                 // One town metre has equal angular length E and N. Only reduce its
                 // size when the physically narrower parallel cannot fit the plot.
-                double metres = Math.Min(.017, .43 * cos / halfEast) * (size == 0 ? 1 : size == 1 ? .72 : .48);
+                double metres = Math.Min(MetreInTiles, .43 * cos / halfEast) * (size == 0 ? 1 : size == 1 ? .72 : .48);
                 double hx = metres * halfEast / cos;
                 double hy = metres * halfNorth;
                 if (center.x <= hx || center.x >= 1 - hx || center.y <= hy || center.y >= 1 - hy) continue;
@@ -252,6 +253,7 @@ namespace EmpireCraft.Core
                         if (core.TileCity[n] < 0)
                         {
                             if (core.Settleable(n) && map.Water[n] == WaterKind.Land && core.Distance(city.Tile, n) >= 1.8f &&
+                                WorldOps.ProvinceObstacle(core, n, city) == null &&
                                 frontier.Add(n)) options.Add(n);
                             continue;
                         }
@@ -261,7 +263,9 @@ namespace EmpireCraft.Core
                     }
                 }
                 options.Sort((a, b) => {
-                    int priority = frontier.Contains(b).CompareTo(frontier.Contains(a));
+                    // A provincial city already has a hinterland; site its village there when possible.
+                    int priority = map.NaturalProvinces == null ? frontier.Contains(b).CompareTo(frontier.Contains(a)) :
+                        frontier.Contains(a).CompareTo(frontier.Contains(b));
                     if (priority != 0) return priority;
                     float scoreA = EmpireBootstrap.SiteScore(core, a), scoreB = EmpireBootstrap.SiteScore(core, b);
                     int order = scoreB.CompareTo(scoreA);
@@ -279,6 +283,181 @@ namespace EmpireCraft.Core
                     break;
                 }
             }
+        }
+
+        /// <summary>
+        /// Drives authentic urban-suburban co-evolution as a city grows:
+        ///   1) Metropolis Urban Annexation (撤村并区): Once a city enters the Modern Metropolis era, any friendly
+        ///      inner-ring village within ~2.75 tiles is absorbed directly into the continuous modern urban fabric
+        ///      (conserving all tracked suburban population & stockpiles).
+        ///   2) Dynamic Suburban Village Emergence (随城市发展不断涌现新郊区村庄): As a city expands across eras
+        ///      (Era 2 -> 2 villages, Era 3 -> 3 villages, Modern Metropolis -> 4 outer satellite villages/towns beyond
+        ///      the modern ring expressway at 3.25..8.5 tiles), new dry, road-reachable suburban villages emerge on
+        ///      multiple compass flanks around the city and receive out-migrants from the crowded urban core.
+        /// Returns the number of settlements annexed + newly founded.
+        /// </summary>
+        public static int SyncSuburbanEvolution(
+            EmpireWorld core, City city, int urbanExpansionTier, bool isModernMetropolis,
+            List<string> annexedNames = null, int maxFoundPerCall = 2)
+        {
+            if (core == null || !ReferenceEquals(core, EmpireWorld.Current) || city == null || !city.Alive || city.HasPioneerFrontier) return 0;
+            if (RuralSettlementSystem.Fixed || OverlandEconomyDirector.IsCityUnderAttack(core, city)) return 0;
+            var map = core.Map;
+            if (map == null || !RoadTile(map, city.Tile)) return 0;
+
+            int changes = 0;
+
+            // 1) Annex nearby friendly inner-ring villages into the sprawling modern metropolis
+            if (isModernMetropolis)
+            {
+                const float annexTiles = 3.25f;
+                var all = RuralSettlementSystem.Save();
+                for (int i = 0; i < all.Count; i++)
+                {
+                    var r = all[i];
+                    if (r == null || r.id <= 0 || r.fort || r.cleared || r.ruined_at >= 0d) continue;
+                    if ((uint)r.x >= (uint)map.Width || (uint)r.y >= (uint)map.Height) continue;
+                    int rTile = map.Index(r.x, r.y);
+                    var owner = core.CityAt(rTile);
+                    if (owner != null && owner != city && owner.Realm != city.Realm) continue;
+                    if (core.Distance(city.Tile, rTile) > annexTiles) continue;
+
+                    string name = RuralSettlementSystem.Label(r);
+                    OverlandEconomyDirector.AbsorbVillageIntoCity(core, city, r);
+                    var cell = core.CellAt(r.x, r.y);
+                    if (cell?.Zone != null) RuralSettlementSystem.Absorb(cell.Zone);
+                    if (annexedNames != null && !string.IsNullOrWhiteSpace(name) && !annexedNames.Contains(name))
+                        annexedNames.Add(name);
+                    changes++;
+                }
+            }
+
+            // 2) Dynamically found outer suburban villages as the city grows in scale & era
+            int targetCount = isModernMetropolis ? 4 : urbanExpansionTier >= 2 ? 3 : urbanExpansionTier >= 1 ? 2 : 0;
+            if (targetCount <= 0 || maxFoundPerCall <= 0) return changes;
+
+            float minDist = isModernMetropolis ? 3.85f : urbanExpansionTier >= 2 ? 2.35f : 1.95f;
+            float maxDist = isModernMetropolis ? 9.0f : urbanExpansionTier >= 2 ? 6.5f : 5.2f;
+
+            var existingOwned = new List<RuralSettlement>();
+            foreach (var r in RuralSettlementSystem.InCity(city))
+                if (r != null && !r.fort && !r.cleared && r.ruined_at < 0d) existingOwned.Add(r);
+
+            int toFound = Math.Min(maxFoundPerCall, targetCount - existingOwned.Count);
+            if (toFound <= 0) return changes;
+
+            // Collect all living settlements on the map for clean separation checks
+            var allRural = RuralSettlementSystem.Save();
+            var harvest = FlatHarvestResources.Of(map);
+
+            // Land BFS out from the city up to maxDist tiles, recording shortest claimable parent chain
+            var parent = new Dictionary<int, int> { [city.Tile] = -1 };
+            var open = new Queue<int>();
+            var candidates = new List<int>();
+            open.Enqueue(city.Tile);
+            while (open.Count > 0)
+            {
+                int tile = open.Dequeue();
+                for (int edge = 0; edge < 4; edge++)
+                {
+                    int n = map.Neighbor(tile, edge);
+                    if (n < 0 || parent.ContainsKey(n)) continue;
+                    int ownerId = core.TileCity[n];
+                    if (ownerId >= 0 && ownerId != city.Id) continue;
+                    if (ownerId < 0 && (!core.Claimable(n) || WorldOps.ProvinceObstacle(core, n, city) != null)) continue;
+                    if (!RoadTile(map, n) || !RoadEdge(map, tile, n)) continue;
+                    float dist = core.Distance(city.Tile, n);
+                    if (dist > maxDist) continue;
+                    parent[n] = tile;
+                    open.Enqueue(n);
+                    if (dist >= minDist && map.Water[n] == WaterKind.Land && core.Settleable(n))
+                        candidates.Add(n);
+                }
+            }
+
+            if (candidates.Count == 0) return changes;
+            int cx = city.Tile % map.Width, cy = city.Tile / map.Width;
+
+            for (int f = 0; f < toFound; f++)
+            {
+                int bestTile = -1;
+                float bestScore = float.NegativeInfinity;
+                for (int ci = 0; ci < candidates.Count; ci++)
+                {
+                    int cand = candidates[ci];
+                    int tx = cand % map.Width, ty = cand / map.Width;
+                    if (RuralSettlementSystem.At(tx, ty) != null) continue;
+
+                    // Keep clean spacing from every other rural village/town and every other city
+                    bool crowded = false;
+                    for (int ri = 0; ri < allRural.Count; ri++)
+                    {
+                        var r = allRural[ri];
+                        if (r == null || r.cleared || r.ruined_at >= 0d) continue;
+                        if (core.Distance(cand, map.Index(r.x, r.y)) < 2.25f) { crowded = true; break; }
+                    }
+                    if (crowded) continue;
+                    for (int k = 0; k < core.Cities.Count; k++)
+                    {
+                        var oc = core.Cities[k];
+                        if (oc == null || !oc.Alive || oc.Id == city.Id) continue;
+                        if (core.Distance(cand, oc.Tile) < 3.0f) { crowded = true; break; }
+                    }
+                    if (crowded) continue;
+                    if (!TryFooting(map, cand, true, out _)) continue;
+
+                    float dist = core.Distance(city.Tile, cand);
+                    float idealDist = isModernMetropolis ? 4.8f : 3.4f;
+                    float distScore = -Math.Abs(dist - idealDist) * 1.4f;
+
+                    // Encourage new suburban villages to spread around different compass flanks of the city
+                    double ang = Math.Atan2(ty - cy, tx - cx);
+                    float minAngSep = (float)Math.PI;
+                    for (int ei = 0; ei < existingOwned.Count; ei++)
+                    {
+                        var e = existingOwned[ei];
+                        double ea = Math.Atan2(e.y - cy, e.x - cx);
+                        double diff = Math.Abs(ang - ea);
+                        if (diff > Math.PI) diff = 2.0 * Math.PI - diff;
+                        if (diff < minAngSep) minAngSep = (float)diff;
+                    }
+                    float spreadScore = existingOwned.Count > 0 ? minAngSep * 3.5f : 0f;
+                    float siteScore = EmpireBootstrap.SiteScore(core, cand) * 0.4f;
+                    float total = siteScore + distScore + spreadScore;
+                    if (total > bestScore) { bestScore = total; bestTile = cand; }
+                }
+
+                if (bestTile < 0) break;
+                // Claim any unclaimed intermediate tiles along the shortest BFS corridor so territory stays contiguous.
+                if (core.TileCity[bestTile] < 0)
+                {
+                    var chain = new List<int>();
+                    int cur = bestTile;
+                    while (cur >= 0 && core.TileCity[cur] < 0)
+                    {
+                        chain.Add(cur);
+                        if (!parent.TryGetValue(cur, out cur)) break;
+                    }
+                    for (int ci = chain.Count - 1; ci >= 0; ci--)
+                    {
+                        int stepTile = chain[ci];
+                        if (core.TileCity[stepTile] < 0 && core.Claimable(stepTile))
+                            WorldOps.ClaimTile(core, city, stepTile);
+                    }
+                }
+                if (core.TileCity[bestTile] != city.Id) continue;
+                int bx = bestTile % map.Width, by = bestTile / map.Width;
+                var rec = RuralSettlementSystem.Add(bx, by, false, 0, false);
+                RuralSettlementSystem.Label(rec);
+                existingOwned.Add(rec);
+                allRural.Add(rec);
+                // Seed starter rural stores so the new suburban village participates naturally in trade & suburban growth
+                var vStock = harvest.CityStock(OverlandEconomyDirector.StockIdForSite(-rec.id, true));
+                if (vStock != null) { vStock.Grain += 12; vStock.Wood += 8; }
+                changes++;
+            }
+
+            return changes;
         }
     }
 }

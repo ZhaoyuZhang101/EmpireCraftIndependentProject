@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 namespace Orbis.Flat
 {
@@ -17,74 +18,245 @@ namespace Orbis.Flat
             if(world.Cyclones==null)world.Cyclones=FlatCycloneWeather.SpinUp(world);
             Reindex();
         }
+        readonly int[] ownedTiles = new int[WorldData.MaxNations];
+        BitArray ownedWater;
+        readonly HashSet<int> testedProvinces = new HashSet<int>();
+        readonly HashSet<int> editedProvinces = new HashSet<int>();
+        readonly HashSet<int> changedZones = new HashSet<int>();
+        public int OwnedTileCount(int nation) => ownedTiles[nation];
+
         public void Reindex()
         {
-            populated.Clear();farms.Clear();frontiers.Clear();for(int c=0;c<World.Nations.Count;c++)frontiers.Add(new HashSet<int>());
-            for(int i=0;i<World.Count;i++){if(World.Population[i]>0)populated.Add(i);if(World.Buildings[i]==Structure.Farm&&World.Owner[i]>=0)farms.Add(i);}
-            for(int z=0;z<World.ZoneCount;z++)if(World.ZoneOwner[z]>=0)AddFrontier(z,World.ZoneOwner[z]);
+            World.NaturalProvinces ??= NaturalProvinceMap.Build(World, default);
+            populated.Clear();
+            farms.Clear();
+            frontiers.Clear();
+            Array.Clear(ownedTiles, 0, ownedTiles.Length);
+            ownedWater?.SetAll(false);
+            for (int c = 0; c < World.Nations.Count; c++) frontiers.Add(new HashSet<int>());
+            for (int i = 0; i < World.Count; i++)
+            {
+                int owner = World.Owner[i];
+                if (World.Population[i] > 0) populated.Add(i);
+                if (owner < 0) continue;
+                if (World.Buildings[i] == Structure.Farm) farms.Add(i);
+                if (World.NaturalProvinces.ProvinceAt(i) == 0)
+                {
+                    // Historical coastal holdings can include water outside the land count.
+                    ownedWater ??= new BitArray(World.Count);
+                    ownedWater[i] = true;
+                    continue;
+                }
+                ownedTiles[owner]++;
+                AddFrontier(i, owner);
+            }
         }
+
         public int Found(int tile)
         {
-            var w=World;if(tile<0||tile>=w.Count||w.Nations.Count>=WorldData.MaxNations)return -1;
-            int zone=w.ZoneOf(tile);if(w.ZoneOwner[zone]>=0)return -1;
-            int capital=BestLand(zone);if(capital<0)return -1;
-            int id=w.Nations.Count;w.Nations.Add(new Nation{Name="文明 "+(id+1),Capital=capital,Color=Colors[id]});frontiers.Add(new HashSet<int>());
-            Claim(zone,id);w.Population[capital]=500;w.Buildings[capital]=Structure.Settlement;w.Touch(capital);populated.Add(capital);return id;
+            var w = World;
+            if ((uint)tile >= w.Count || w.Nations.Count >= WorldData.MaxNations || !w.Habitable(tile)) return -1;
+            int province = w.NaturalProvinces.ProvinceAt(tile);
+            if (province == 0 || !CanAcquire(province, -1)) return -1;
+            int id = w.Nations.Count;
+            w.Nations.Add(new Nation { Name = "文明 " + (id + 1), Capital = tile, Color = Colors[id] });
+            frontiers.Add(new HashSet<int>());
+            Claim(province, id);
+            w.Population[tile] = 500;
+            w.Buildings[tile] = Structure.Settlement;
+            w.Touch(tile);
+            if (!populated.Contains(tile)) populated.Add(tile);
+            return id;
         }
+
         public int SeedNations(int count)
         {
-            int founded=0;uint seed=FMath.Seed(World.Seed);
-            for(int attempt=0;attempt<World.ZoneCount*3&&founded<count;attempt++)
+            int founded = 0;
+            uint seed = FMath.Seed(World.Seed);
+            for (int attempt = 0; attempt < World.ZoneCount * 3 && founded < count; attempt++)
             {
-                int z=(int)(FMath.Hash(seed+(uint)attempt*97u)%(uint)World.ZoneCount),i=BestLand(z);if(i<0||World.Fertility[i]<.25f)continue;
-                bool close=false;foreach(var c in World.Nations)if(c.Capital>=0)
-                {int dx=Math.Abs(c.Capital%World.Width-i%World.Width);dx=Math.Min(dx,World.Width-dx);int dy=Math.Abs(c.Capital/World.Width-i/World.Width);if(dx+dy<World.Width/7)close=true;}
-                if(!close&&Found(i)>=0)founded++;
+                int tile = (int)(FMath.Hash(seed + (uint)attempt * 97u) % (uint)World.Count);
+                if (!World.Habitable(tile) || World.Fertility[tile] < .25f) continue;
+                bool close = false;
+                foreach (var nation in World.Nations)
+                {
+                    if (nation.Capital < 0) continue;
+                    int dx = Math.Abs(nation.Capital % World.Width - tile % World.Width);
+                    dx = Math.Min(dx, World.Width - dx);
+                    if (dx + Math.Abs(nation.Capital / World.Width - tile / World.Width) < World.Width / 7)
+                    { close = true; break; }
+                }
+                if (!close && Found(tile) >= 0) founded++;
             }
             return founded;
         }
-        int BestLand(int zone)
+
+        int BestLand(int province)
         {
-            int best=-1;for(int p=0;p<16;p++){int i=World.ZoneTile(zone,p);if(World.Habitable(i)&&(best<0||World.Fertility[i]>World.Fertility[best]))best=i;}return best;
-        }
-        int ZoneNeighbor(int z,int d)
-        {
-            int x=z%World.ZoneWidth,y=z/World.ZoneWidth;
-            switch(d){case 0:x--;break;case 1:x++;break;case 2:y--;break;default:y++;break;}
-            return y<0||y>=World.ZoneHeight?-1:y*World.ZoneWidth+FMath.Wrap(x,World.ZoneWidth);
-        }
-        bool ConnectedByLand(int from,int to)
-        {
-            for(int p=0;p<16;p++)
+            int best = -1;
+            var tiles = World.NaturalProvinces.TilesOf(province);
+            for (int k = 0; k < tiles.Count; k++)
             {
-                int i=World.ZoneTile(from,p);if(!World.Walkable(i))continue;
-                for(int d=0;d<4;d++){int j=World.Neighbor(i,d);if(j>=0&&World.ZoneOf(j)==to&&World.Walkable(j))return true;}
+                int tile = tiles[k];
+                if (World.Habitable(tile) && (best < 0 || World.Fertility[tile] > World.Fertility[best] ||
+                    (World.Fertility[tile] == World.Fertility[best] && tile < best))) best = tile;
+            }
+            return best;
+        }
+
+        bool BordersOwner(int tile, int owner)
+        {
+            for (int d = 0; d < 4; d++)
+            {
+                int next = World.Neighbor(tile, d);
+                if (next >= 0 && World.Owner[next] == owner && World.NaturalProvinces.ProvinceAt(next) > 0) return true;
             }
             return false;
         }
-        void AddFrontier(int z,int owner)
+
+        // A historical partial holding can be completed by its sole owner. Never displace
+        // a saved settlement or cross a sea channel to acquire the rest of a province.
+        bool CanAcquire(int province, int owner)
         {
-            for(int d=0;d<4;d++){int n=ZoneNeighbor(z,d);if(n>=0&&World.ZoneOwner[n]<0&&ConnectedByLand(z,n)&&BestLand(n)>=0)frontiers[owner].Add(n);}
+            var tiles = World.NaturalProvinces.TilesOf(province);
+            bool adjacent = owner < 0, free = false;
+            for (int k = 0; k < tiles.Count; k++)
+            {
+                int tile = tiles[k], held = World.Owner[tile];
+                if (held >= 0 && held != owner) return false;
+                if (held >= 0) continue;
+                free = true;
+                if (!adjacent) adjacent = BordersOwner(tile, owner);
+            }
+            return free && adjacent;
         }
-        void Claim(int z,int owner)
+
+        void AddFrontier(int tile, int owner)
         {
-            World.ZoneOwner[z]=owner;
-            for(int p=0;p<16;p++){int i=World.ZoneTile(z,p);World.Owner[i]=owner;World.Touch(i);}
-            foreach(var set in frontiers)set.Remove(z);AddFrontier(z,owner);
+            for (int d = 0; d < 4; d++)
+            {
+                int n = World.Neighbor(tile, d);
+                if (n >= 0 && World.Owner[n] < 0 && World.NaturalProvinces.ProvinceAt(n) > 0) frontiers[owner].Add(n);
+            }
         }
-        public bool Annex(int tile,int owner)
+
+        void Claim(int province, int owner)
         {
-            if(tile<0||tile>=World.Count||owner<0||owner>=World.Nations.Count)return false;
-            int z=World.ZoneOf(tile);if(!frontiers[owner].Contains(z)||World.ZoneOwner[z]>=0||World.Nations[owner].Food<60)return false;
-            Claim(z,owner);World.Nations[owner].Food-=60;Settle(z,owner);return true;
+            Claim(World, province, owner, changedZones, this);
+            SyncZoneSummaries(World, changedZones);
         }
-        void Settle(int zone,int owner)
+
+        // A detached terrain-rebuild snapshot has no live simulation indexes.
+        static void Claim(WorldData world, int province, int owner, HashSet<int> zones, FlatSimulation live)
         {
-            int target=BestLand(zone),source=-1;
+            var tiles = world.NaturalProvinces.TilesOf(province);
+            for (int k = 0; k < tiles.Count; k++)
+            {
+                int tile = tiles[k];
+                if (world.Owner[tile] >= 0) continue;
+                world.Owner[tile] = owner;
+                zones.Add(world.ZoneOf(tile));
+                if (live != null)
+                {
+                    live.ownedTiles[owner]++;
+                    foreach (var frontier in live.frontiers) frontier.Remove(tile);
+                }
+                world.Touch(tile);
+            }
+            if (live != null)
+                for (int k = 0; k < tiles.Count; k++) live.AddFrontier(tiles[k], owner);
+            world.MarkProvinceOwnershipEdited();
+        }
+
+        static void SyncZoneSummaries(WorldData world, HashSet<int> zones)
+        {
+            foreach (int zone in zones) world.ZoneOwner[zone] = world.CommonZoneOwner(zone);
+            zones.Clear();
+        }
+
+        public void ReconcileProvinceEdit(IReadOnlyList<int> changed)
+            => ReconcileProvinceOwnership(World, changed, this);
+
+        internal static void ReconcileProvinceOwnership(WorldData world, IReadOnlyList<int> changed, FlatSimulation live = null)
+        {
+            if (world.Nations.Count == 0 || changed.Count == 0) return;
+            var affected = live?.editedProvinces ?? new HashSet<int>();
+            var zones = live?.changedZones ?? new HashSet<int>();
+            affected.Clear();
+            for (int i = 0; i < changed.Count; i++)
+            {
+                int tile = changed[i], id = world.NaturalProvinces.ProvinceAt(tile), owner = world.Owner[tile];
+                if (id > 0)
+                {
+                    affected.Add(id);
+                    if (live?.ownedWater?[tile] == true)
+                    {
+                        live.ownedWater[tile] = false;
+                        if (owner >= 0)
+                        {
+                            live.ownedTiles[owner]++;
+                            live.AddFrontier(tile, owner);
+                        }
+                    }
+                }
+                else if (owner >= 0)
+                {
+                    world.Nations[owner].Refuges += world.Population[tile];
+                    world.Population[tile] = 0;
+                    world.Owner[tile] = -1;
+                    if (live != null)
+                    {
+                        if (live.ownedWater?[tile] == true) live.ownedWater[tile] = false;
+                        else live.ownedTiles[owner] = Math.Max(0, live.ownedTiles[owner] - 1);
+                    }
+                    zones.Add(world.ZoneOf(tile));
+                    world.Touch(tile);
+                }
+                if (live == null) continue;
+                foreach (var frontier in live.frontiers) frontier.Remove(tile);
+                for (int d = 0; d < 4; d++)
+                {
+                    int n = world.Neighbor(tile, d);
+                    if (n >= 0 && world.Owner[n] >= 0 && world.NaturalProvinces.ProvinceAt(n) > 0) live.AddFrontier(n, world.Owner[n]);
+                }
+            }
+            foreach (int id in affected)
+            {
+                int owner = -1;
+                bool free = false;
+                var members = world.NaturalProvinces.TilesOf(id);
+                for (int k = 0; k < members.Count; k++)
+                {
+                    int held = world.Owner[members[k]];
+                    if (held < 0) { free = true; continue; }
+                    if (owner >= 0 && held != owner) { owner = -1; break; }
+                    owner = held;
+                }
+                // A connected province containing both held and free land has a shared edge.
+                // An empty province or one with competing historical owners stays as it is.
+                if (owner >= 0 && free) Claim(world, id, owner, zones, live);
+            }
+            SyncZoneSummaries(world, zones);
+        }
+
+        public bool Annex(int tile, int owner)
+        {
+            if ((uint)tile >= World.Count || (uint)owner >= World.Nations.Count || World.Nations[owner].Food < 60) return false;
+            int id = World.NaturalProvinces.ProvinceAt(tile);
+            if (id == 0 || BestLand(id) < 0 || !CanAcquire(id, owner)) return false;
+            Claim(id, owner);
+            World.Nations[owner].Food -= 60;
+            Settle(id, owner);
+            return true;
+        }
+
+        void Settle(int province,int owner)
+        {
+            int target=BestLand(province),source=-1;
             foreach(int i in populated)if(World.Owner[i]==owner&&World.Population[i]>110&&(source<0||World.Population[i]>World.Population[source]))source=i;
             if(source<0||target<0)return;
             float settlers=Math.Min(60,World.Population[source]*.15f);World.Population[source]-=settlers;World.Population[target]+=settlers;
-            World.Buildings[target]=Structure.Settlement;populated.Add(target);World.Touch(source);World.Touch(target);
+            World.Buildings[target]=Structure.Settlement;if(!populated.Contains(target))populated.Add(target);World.Touch(source);World.Touch(target);
         }
         public bool Build(int tile,Structure structure)
         {
@@ -126,13 +298,17 @@ namespace Orbis.Flat
                 if(n.ExpansionClock<15)continue;n.ExpansionClock%=15;
                 if(n.Food<90)continue;
                 int best=-1;float score=-1;
-                foreach(int z in frontiers[c])
+                testedProvinces.Clear();
+                foreach(int tile in frontiers[c])
                 {
-                    if(w.ZoneOwner[z]>=0)continue;int land=BestLand(z);if(land<0)continue;
-                    float s=w.Fertility[land]+FMath.Unit((uint)z^FMath.Seed(w.Seed))*.15f;
-                    if(s>score||(s==score&&z<best)){score=s;best=z;}
+                    int province = w.NaturalProvinces.ProvinceAt(tile);
+                    if (province == 0 || !testedProvinces.Add(province) || !CanAcquire(province, c)) continue;
+                    int land = BestLand(province);
+                    if (land < 0) continue;
+                    float quality = w.Fertility[land] + FMath.Unit((uint)province ^ FMath.Seed(w.Seed)) * .15f;
+                    if (quality > score || (quality == score && land < best)) { score = quality; best = land; }
                 }
-                if(best>=0)Annex(w.ZoneTile(best,0),c);
+                if(best>=0)Annex(best,c);
             }
             w.Revision++;
         }

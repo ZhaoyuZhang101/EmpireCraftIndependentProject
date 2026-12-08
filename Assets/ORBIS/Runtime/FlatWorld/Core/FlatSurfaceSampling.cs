@@ -108,23 +108,177 @@ namespace Orbis.Flat
                 double delta=q-sites[k];target[q]=delta*delta+source[sites[k]];
             }
         }
+        internal static float RowLongitudeScale(int y, int height)
+        {
+            double lat = ((y + .5) / height - .5) * Math.PI;
+            return (float)Math.Max(.08, Math.Cos(lat));
+        }
+
+        // Latitude-metric squared Euclidean distance transform: horizontal steps along row y
+        // are weighted by cos(latitude)^2 so shoreline distances remain 1:1 isotropic on the sphere.
+        internal static float[] MetricDistanceSquared(bool[] seeds, int width, int height, CancellationToken cancel)
+        {
+            if (seeds == null || seeds.Length != width * height || width < 1 || height < 1)
+                throw new ArgumentException("Invalid distance field.");
+            var vertical = new float[seeds.Length];
+            var result = new float[seeds.Length];
+            var parallel = FlatWorkerPolicy.GenerationOptions(cancel);
+            Parallel.For(0, width, parallel,
+                () => (input: new double[height], output: new double[height], sites: new int[height], breaks: new double[height + 1]),
+                (x, _, buf) =>
+                {
+                    for (int y = 0; y < height; y++) buf.input[y] = seeds[y * width + x] ? 0 : 1e12;
+                    Transform1D(buf.input, buf.output, height, buf.sites, buf.breaks);
+                    for (int y = 0; y < height; y++) vertical[y * width + x] = (float)buf.output[y];
+                    return buf;
+                },
+                _ => { });
+            int w3 = width * 3;
+            Parallel.For(0, height, parallel,
+                () => (input: new double[w3], output: new double[w3], sites: new int[w3], breaks: new double[w3 + 1]),
+                (y, _, buf) =>
+                {
+                    int row = y * width;
+                    double s = RowLongitudeScale(y, height);
+                    double weight = s * s;
+                    for (int x = 0; x < w3; x++) buf.input[x] = vertical[row + x % width];
+                    Transform1DScaled(buf.input, buf.output, w3, buf.sites, buf.breaks, weight);
+                    for (int x = 0; x < width; x++) result[row + x] = (float)buf.output[x + width];
+                    return buf;
+                },
+                _ => { });
+            return result;
+        }
+
+        internal static void Transform1DScaled(double[] source, double[] target, int count, int[] sites, double[] breaks, double weight)
+        {
+            if (weight >= 0.999999) { Transform1D(source, target, count, sites, breaks); return; }
+            double invWeight = 1.0 / weight;
+            int k = 0; sites[0] = 0; breaks[0] = double.NegativeInfinity; breaks[1] = double.PositiveInfinity;
+            for (int q = 1; q < count; q++)
+            {
+                double intersection;
+                while (true)
+                {
+                    int p = sites[k];
+                    intersection = ((source[q] - source[p]) * invWeight + (double)q * q - (double)p * p) / (2.0 * (q - p));
+                    if (intersection > breaks[k] || k == 0) break;
+                    k--;
+                }
+                k++; sites[k] = q; breaks[k] = intersection; breaks[k + 1] = double.PositiveInfinity;
+            }
+            k = 0;
+            for (int q = 0; q < count; q++)
+            {
+                while (breaks[k + 1] < q) k++;
+                double delta = q - sites[k];
+                target[q] = delta * delta * weight + source[sites[k]];
+            }
+        }
+
+        internal static void HorizontalShoreKernel(float cosLat, float[] weights, out int radius)
+        {
+            if (cosLat >= 0.90f)
+            {
+                radius = 2;
+                weights[0] = 1f / 16f; weights[1] = 4f / 16f; weights[2] = 6f / 16f; weights[3] = 4f / 16f; weights[4] = 1f / 16f;
+                return;
+            }
+            float sigma = 1.0f / cosLat;
+            radius = FMath.Clamp((int)Math.Ceiling(2.2f * sigma), 2, 16);
+            double inv2Sig2 = 0.5 / (sigma * sigma);
+            double sum = 0;
+            for (int k = -radius; k <= radius; k++)
+            {
+                double v = Math.Exp(-k * k * inv2Sig2);
+                weights[k + radius] = (float)v;
+                sum += v;
+            }
+            float invSum = (float)(1.0 / sum);
+            for (int k = 0; k <= radius * 2; k++) weights[k] *= invSum;
+        }
+
+        public static float[] SmoothShoreMetric(float[] raw, bool[] wet, int width, int height)
+        {
+            var horiz = new float[raw.Length];
+            var result = new float[raw.Length];
+            var parallel = FlatWorkerPolicy.GenerationOptions(default);
+            // Separable isotropic filter: horizontal Gaussian width scales by 1/cos(lat)
+            // while vertical uses the equivalent 2-pass [1 4 6 4 1]/16 kernel (sigma = 1 eq-tile).
+            Parallel.For(0, height, parallel, () => new float[33], (y, _, kernel) =>
+            {
+                float cosLat = RowLongitudeScale(y, height);
+                HorizontalShoreKernel(cosLat, kernel, out int radius);
+                int row = y * width;
+                for (int x = 0; x < width; x++)
+                {
+                    float acc = 0;
+                    for (int k = -radius; k <= radius; k++)
+                        acc += raw[row + FMath.Wrap(x + k, width)] * kernel[k + radius];
+                    horiz[row + x] = acc;
+                }
+                return kernel;
+            }, _ => { });
+            Parallel.For(0, height, parallel, y =>
+            {
+                float minMag = SmoothShoreFloor(RowLongitudeScale(y, height));
+                int y0 = FMath.Clamp(y - 2, 0, height - 1) * width;
+                int y1 = FMath.Clamp(y - 1, 0, height - 1) * width;
+                int y2 = y * width;
+                int y3 = FMath.Clamp(y + 1, 0, height - 1) * width;
+                int y4 = FMath.Clamp(y + 2, 0, height - 1) * width;
+                for (int x = 0; x < width; x++)
+                {
+                    float v = (horiz[y0 + x] + 4f * horiz[y1 + x] + 6f * horiz[y2 + x] + 4f * horiz[y3 + x] + horiz[y4 + x]) * (1f / 16f);
+                    int i = y2 + x;
+                    result[i] = wet[i] ? Math.Max(minMag, v) : Math.Min(-minMag, v);
+                }
+            });
+            return result;
+        }
+
+        internal static float SmoothShoreFloor(float cosLat)
+        {
+            return Math.Max(.025f, .15f * cosLat * cosLat);
+        }
+
+        internal static float BoundaryShoreFloor(float cosLat)
+        {
+            return Math.Max(.025f, .08f * cosLat);
+        }
+
+        internal static float PolarBoundaryBlend(float cosLat)
+        {
+            float t = FMath.Clamp((.88f - cosLat) / (.88f - .45f), 0f, 1f);
+            return t * t * (3f - 2f * t) * .94f;
+        }
+
         public static void BuildShore(WorldData world,FlatTerrainFacts facts,CancellationToken cancel)
         {
             var wet=new bool[world.Count];var dry=new bool[world.Count];
             for(int i=0;i<world.Count;i++){wet[i]=FlatTerrainAnalysis.AreaWater(world.Water[i]);dry[i]=!wet[i];}
-            float[] toWet=DistanceSquared(wet,world.Width,world.Height,cancel);
-            float[] toDry=DistanceSquared(dry,world.Width,world.Height,cancel);
-            for(int i=0;i<world.Count;i++)
-                facts.ShoreDistance[i]=wet[i]?Math.Min(8,(float)Math.Sqrt(toDry[i])-.5f):-Math.Min(8,(float)Math.Sqrt(toWet[i])-.5f);
-            // Smooth quantisation of the binary boundary, not the world or its IDs.
-            // A constrained 2-pass [1 2 1] filter reduces tile staircases; retaining
-            // the sign at EVERY tile centre prevents deleting one-tile islands/lakes.
-            // The resulting display field is no longer an exact metric distance.
-            float[] filtered=SmoothShore(facts.ShoreDistance,wet,world.Width,world.Height);
+            float[] toWet=MetricDistanceSquared(wet,world.Width,world.Height,cancel);
+            float[] toDry=MetricDistanceSquared(dry,world.Width,world.Height,cancel);
+            for(int y=0;y<world.Height;y++)
+            {
+                float halfStep=.5f*(float)Math.Sqrt(RowLongitudeScale(y,world.Height));
+                int row=y*world.Width;
+                for(int x=0;x<world.Width;x++)
+                {
+                    int i=row+x;
+                    facts.ShoreDistance[i]=wet[i]
+                        ?Math.Min(8,(float)Math.Sqrt(toDry[i])-halfStep)
+                        :-Math.Min(8,(float)Math.Sqrt(toWet[i])-halfStep);
+                }
+            }
+            // Isotropic spherical smoothing eliminates high-latitude vertical tile staircases
+            // while preserving every tile centre's wet/dry classification.
+            float[] filtered=SmoothShoreMetric(facts.ShoreDistance,wet,world.Width,world.Height);
             Array.Copy(filtered,facts.ShoreDistance,world.Count);
             for(int i=0;i<world.Count;i++)
             {
                 if((i&4095)==0)cancel.ThrowIfCancellationRequested();
+                float cosLat=RowLongitudeScale(i/world.Width,world.Height);
                 float edge=1;bool boundary=false;
                 for(int direction=0;direction<4;direction++)
                 {
@@ -134,11 +288,14 @@ namespace Orbis.Flat
                     float depth=Math.Max(.25f,world.WaterLevel[water]-world.Elevation[water]);
                     float bank=Math.Max(1,world.Elevation[land]-world.WaterLevel[water]);
                     float crossing=FMath.Clamp(depth/(depth+bank),.10f,.90f);
-                    edge=Math.Min(edge,wet[i]?crossing:1-crossing);boundary=true;
+                    float stepScale=direction<2?cosLat:1f;
+                    edge=Math.Min(edge,(wet[i]?crossing:1-crossing)*stepScale);boundary=true;
                 }
-                // A horizontal water surface intersects the sloping bed, which
-                // need not be halfway between the wet and dry cell centres.
-                if(boundary)facts.ShoreDistance[i]=wet[i]?edge:-edge;
+                if(boundary)
+                {
+                    float mag=Math.Max(BoundaryShoreFloor(cosLat),FMath.Lerp(edge,Math.Abs(filtered[i]),PolarBoundaryBlend(cosLat)));
+                    facts.ShoreDistance[i]=wet[i]?mag:-mag;
+                }
             }
         }
         public static float[] SmoothShore(float[] raw,bool[] wet,int width,int height)

@@ -15,16 +15,21 @@ namespace Orbis.Flat
     ///   - CK3 Unit Banner Token (兵牌) with troop strength, arm badge, task tag & dual RTS HP/Morale bars
     ///   - Interactive Field Battle & Siege Battle map badges that zoom seamlessly into live Total War 3D battles
     /// </summary>
-    internal sealed class TownArmyMapLayer : IDisposable
+    internal sealed partial class TownArmyMapLayer : IDisposable
     {
         internal sealed class FieldBattleEncounter
         {
             public long Key;
             public int Tile;
+            public EeBattleTheater Theater = EeBattleTheater.Land;
             public PlanetLocation Location;
+            public FlatBattleShore Shore;
+            public bool CanObserve => Theater != EeBattleTheater.Littoral || Shore != null;
             public Realm AttackerRealm, DefenderRealm;
             public CorpsData AttackerCorps, DefenderCorps;
+            public FleetData AttackerFleet, DefenderFleet;
             public int AttackerTotal, DefenderTotal;
+            public Ck3BattleSimulation Ck3Sim;
         }
 
         internal sealed class SiegeBattleEncounter
@@ -37,18 +42,38 @@ namespace Orbis.Flat
             public int AttackerTotal, DefenderTotal;
         }
 
+        internal sealed class MapRoutState
+        {
+            public long CorpsId;
+            public long BattleKey;
+            public Ck3BattleSimulation Battle;
+            public Realm LoserRealm;
+            public CorpsData LoserCorps;
+            public PlanetLocation StartLoc;
+            public PlanetLocation TargetLoc;
+            public int StartTile;
+            public int TargetTile;
+            public City TargetCity;
+            public float Progress;
+            public float Duration;
+            public bool EnteredCity;
+            public bool Completed;
+        }
+
         sealed class ArmyVisual
         {
             public long CorpsId;
             public string CultureFamily;
-            public TownGuardRole Role;
+            public EeUnitSpec Order;
             public uint RealmRgb;
             public Transform Root;
             public HanTownVillager[] Soldiers;
+            public GameObject[] Figures;
             public TownBuildingShadows.Caster[] Shadows;
             public int ActivePhalanxCount;
             public RtsFormationTier LastTier;
             public GameObject BannerGo;
+            public MeshFilter BannerFilter;
             public Mesh BannerMesh;
             public GameObject ArrowGo;
             public Mesh ArrowMesh;
@@ -65,18 +90,248 @@ namespace Orbis.Flat
         readonly WorldData map;
         readonly float tileAngle;
         readonly Material glintMaterial;
+        readonly Material smokeMaterial;
+        readonly Mesh routBannerMesh;
+        readonly Mesh clashDustMesh;
+        readonly Mesh clashFlashMesh;
+        readonly List<GameObject> clashVfxPool = new List<GameObject>();
+        int clashVfxCursor;
         readonly Dictionary<long, ArmyVisual> visuals = new Dictionary<long, ArmyVisual>();
         readonly List<long> staleIds = new List<long>();
         readonly List<(Realm realm, CorpsData corps, int tile)> activeCorps = new List<(Realm, CorpsData, int)>();
         readonly Dictionary<int, int> tileSlotCounts = new Dictionary<int, int>();
         readonly Dictionary<int, int> tileSlotCursor = new Dictionary<int, int>();
+        readonly Dictionary<long, FieldBattleEncounter> encountersByKey = new Dictionary<long, FieldBattleEncounter>();
+        readonly Dictionary<long, MapRoutState> activeRouts = new Dictionary<long, MapRoutState>();
 
         public readonly List<FieldBattleEncounter> ActiveFieldBattles = new List<FieldBattleEncounter>();
         public readonly List<SiegeBattleEncounter> ActiveSieges = new List<SiegeBattleEncounter>();
         public int VisibleArmyCount { get; private set; }
+        public int ActiveMapClashCount { get; private set; }
         public long SelectedCorpsId { get; set; } = -1;
         public long HoveredCorpsId { get; private set; } = -1;
         public long ForcedHoverCorpsId { get; set; } = -1;
+        public long InspectedFieldBattleKey { get; set; } = -1;
+
+        public bool TryGetRoutState(long corpsId, out MapRoutState state) =>
+            activeRouts.TryGetValue(corpsId, out state);
+
+        public bool TryGetInspectedFieldBattle(out FieldBattleEncounter encounter)
+        {
+            encounter = null;
+            if (InspectedFieldBattleKey < 0) return false;
+            for (int i = 0; i < ActiveFieldBattles.Count; i++)
+                if (ActiveFieldBattles[i].Key == InspectedFieldBattleKey) { encounter = ActiveFieldBattles[i]; return true; }
+            return encountersByKey.TryGetValue(InspectedFieldBattleKey, out encounter) && encounter?.Ck3Sim != null;
+        }
+
+        /// <summary>
+        /// Advances all NON-observed field battles via the numerical phase engine, triggers defeated-army routs
+        /// (retreating away from battle and into nearby friendly cities), and syncs live CorpsData on the map!
+        /// </summary>
+        public void TickBackgroundCk3Battles(EmpireWorld empire, float dt, bool advancing)
+        {
+            for (int i = ActiveFieldBattles.Count - 1; i >= 0; i--)
+            {
+                var b = ActiveFieldBattles[i];
+                var sim = b.Ck3Sim;
+                if (sim == null || sim.ObservedInRts) continue;
+                if (!sim.IsFinished && (!b.AttackerRealm.Alive || !b.DefenderRealm.Alive || !b.AttackerRealm.IsAtWarWith(b.DefenderRealm)))
+                {
+                    sim.ReleaseFleets(b.AttackerFleet, b.DefenderFleet);
+                    encountersByKey.Remove(b.Key);
+                    ActiveFieldBattles.RemoveAt(i);
+                    continue;
+                }
+                if (!sim.IsFinished && advancing && dt > 0f) sim.Tick(dt);
+                if (sim.IsFinished)
+                {
+                    EnsureDefeatedRoutStarted(empire, b);
+                    ActiveFieldBattles.RemoveAt(i);
+                }
+                else SyncCk3ToEncounterAndCorps(b);
+            }
+            TickActiveRouts(dt, advancing);
+        }
+
+        public void EnsureDefeatedRoutStarted(EmpireWorld empire, FieldBattleEncounter b)
+        {
+            if (b?.Ck3Sim == null || !b.Ck3Sim.IsFinished || b.Ck3Sim.AftermathApplied) return;
+            var sim = b.Ck3Sim;
+            SyncCk3ToEncounterAndCorps(b);
+            if (!sim.ApplyCampaignOutcome(b.AttackerCorps, b.AttackerFleet, b.DefenderCorps, b.DefenderFleet)) return;
+            bool atkWon = sim.WinnerSide == 0;
+            var winnerRealm = atkWon ? b.AttackerRealm : b.DefenderRealm;
+            var loserRealm = atkWon ? b.DefenderRealm : b.AttackerRealm;
+            var winnerCorps = atkWon ? b.AttackerCorps : b.DefenderCorps;
+            var loserCorps = atkWon ? b.DefenderCorps : b.AttackerCorps;
+            if (loserCorps == null || loserRealm == null) return;
+            int winnerTile = winnerCorps != null && winnerCorps.zone_id >= 0 ? winnerCorps.zone_id : b.Tile;
+            FindRetreatTarget(empire, loserRealm, loserCorps, b.Tile, winnerTile, out int retreatTile, out City retreatCity);
+
+            loserCorps.target_zone_id = retreatTile;
+            loserCorps.march_progress = 0.05f;
+            if (winnerCorps != null && winnerCorps.task == "attack")
+            {
+                winnerCorps.task = "defend";
+                winnerCorps.target_zone_id = -1;
+                winnerCorps.march_progress = 0f;
+            }
+
+            var startLoc = b.Location;
+            var targetLoc = TileLocation(retreatTile);
+            float sepTiles = (float)(TownRoadNetwork.Separation(startLoc, targetLoc) / Math.Max(1e-5, tileAngle));
+            float duration = Mathf.Clamp(2.8f + sepTiles * 0.42f, 3.6f, 6.4f);
+
+            activeRouts[loserCorps.id] = new MapRoutState
+            {
+                CorpsId = loserCorps.id,
+                BattleKey = b.Key,
+                Battle = sim,
+                LoserRealm = loserRealm,
+                LoserCorps = loserCorps,
+                StartLoc = startLoc,
+                TargetLoc = targetLoc,
+                StartTile = b.Tile,
+                TargetTile = retreatTile,
+                TargetCity = retreatCity,
+                Progress = 0f,
+                Duration = duration,
+                EnteredCity = false,
+                Completed = false
+            };
+
+            int aLoss = Math.Max(0, sim.Attacker.InitialSoldiers - sim.Attacker.AliveSoldiers);
+            int dLoss = Math.Max(0, sim.Defender.InitialSoldiers - sim.Defender.AliveSoldiers);
+            string destText = retreatCity != null ? $"溃逃撤向{retreatCity.Name}城内" : "溃逃撤离战区";
+            sim.SetAftermathNote($"会战落幕：{winnerRealm.Name}大获全胜！{loserRealm.Name}残部{destText}（攻损{aLoss} / 守损{dLoss}）");
+        }
+
+        void TickActiveRouts(float dt, bool advancing)
+        {
+            if (activeRouts.Count == 0) return;
+            foreach (var rout in activeRouts.Values)
+            {
+                if (rout.Completed || rout.LoserCorps == null) continue;
+                if (advancing && dt > 0f)
+                    rout.Progress = Mathf.Min(1f, rout.Progress + dt / Math.Max(0.5f, rout.Duration));
+
+                rout.LoserCorps.task = "retreat";
+                rout.LoserCorps.target_zone_id = rout.TargetTile;
+                rout.LoserCorps.march_progress = rout.Progress;
+
+                if (rout.Progress >= 1f)
+                {
+                    rout.Completed = true;
+                    rout.LoserCorps.zone_id = rout.TargetTile;
+                    rout.LoserCorps.target_zone_id = -1;
+                    rout.LoserCorps.march_progress = 0f;
+                    rout.LoserCorps.task = "reserve";
+                    if (rout.TargetCity != null && rout.TargetCity.Alive)
+                    {
+                        rout.LoserCorps.home_city_id = rout.TargetCity.Id;
+                        rout.EnteredCity = true;
+                        if (rout.Battle != null)
+                        {
+                            var sim = rout.Battle;
+                            var winName = sim.WinnerSide == 0 ? sim.Attacker.RealmName : sim.Defender.RealmName;
+                            int aLoss = Math.Max(0, sim.Attacker.InitialSoldiers - sim.Attacker.AliveSoldiers);
+                            int dLoss = Math.Max(0, sim.Defender.InitialSoldiers - sim.Defender.AliveSoldiers);
+                            sim.SetAftermathNote($"会战落幕：{winName}大获全胜！{rout.LoserRealm.Name}残部已逃入{rout.TargetCity.Name}城内固守（攻损{aLoss} / 守损{dLoss}）");
+                        }
+                    }
+                }
+            }
+        }
+
+        void FindRetreatTarget(EmpireWorld empire, Realm loser, CorpsData corps, int battleTile, int winnerTile, out int targetTile, out City targetCity)
+        {
+            targetCity = null;
+            targetTile = battleTile;
+            int w = map.Width, h = map.Height;
+            int bx = battleTile % w, by = battleTile / w;
+
+            // Priority 1: Nearest living friendly city to flee into for shelter!
+            if (empire != null && loser != null && loser.Cities != null)
+            {
+                float bestDist = float.MaxValue;
+                City best = null;
+                for (int i = 0; i < loser.Cities.Count; i++)
+                {
+                    var c = loser.Cities[i];
+                    if (c == null || !c.Alive || c.Tile < 0 || c.Tile >= map.Count || c.Tile == battleTile) continue;
+                    int cx = c.Tile % w, cy = c.Tile / w;
+                    int dx = Math.Abs(cx - bx);
+                    if (dx > w / 2) dx = w - dx;
+                    int dy = Math.Abs(cy - by);
+                    float d = Mathf.Sqrt(dx * dx + dy * dy);
+                    if (d < bestDist && d <= 26f)
+                    {
+                        bestDist = d;
+                        best = c;
+                    }
+                }
+                if (best != null)
+                {
+                    targetCity = best;
+                    targetTile = best.Tile;
+                    return;
+                }
+            }
+
+            // Priority 2: Walkable land tile 3..5 tiles away from the battle in the direction opposite the winner!
+            int wx = winnerTile % w, wy = winnerTile / w;
+            float ax = bx - wx, ay = by - wy;
+            if (Mathf.Abs(ax) > w * 0.5f) ax = ax > 0 ? ax - w : ax + w;
+            if (ax * ax + ay * ay < 0.01f) { ax = -1f; ay = -0.35f; }
+            float len = Mathf.Sqrt(ax * ax + ay * ay);
+            ax /= len; ay /= len;
+
+            float bestScore = -1f;
+            int bestTile = battleTile;
+            for (int r = 5; r >= 2; r--)
+            {
+                for (int step = 0; step < 12; step++)
+                {
+                    float ang = (step == 0 ? 0f : ((step & 1) == 1 ? 1f : -1f) * ((step + 1) / 2) * 0.45f);
+                    float ca = Mathf.Cos(ang), sa = Mathf.Sin(ang);
+                    float dx = ax * ca - ay * sa;
+                    float dy = ax * sa + ay * ca;
+                    int tx = ((bx + Mathf.RoundToInt(dx * r)) % w + w) % w;
+                    int ty = Mathf.Clamp(by + Mathf.RoundToInt(dy * r), 1, h - 2);
+                    int idx = ty * w + tx;
+                    if (idx == battleTile || !map.Walkable(idx)) continue;
+                    float align = dx * ax + dy * ay;
+                    float score = r * 1.4f + align * 2.2f;
+                    if (score > bestScore)
+                    {
+                        bestScore = score;
+                        bestTile = idx;
+                    }
+                }
+            }
+            targetTile = bestTile;
+        }
+
+        public static void SyncCk3ToEncounterAndCorps(FieldBattleEncounter b)
+        {
+            if (b?.Ck3Sim == null || b.Ck3Sim.AftermathApplied) return;
+            var sim = b.Ck3Sim;
+            b.AttackerTotal = sim.Attacker.AliveSoldiers;
+            b.DefenderTotal = sim.Defender.AliveSoldiers;
+            if (b.AttackerCorps != null)
+            {
+                b.AttackerCorps.strength = Math.Max(0f, sim.Attacker.AliveSoldiers);
+                b.AttackerCorps.org = Mathf.Clamp(sim.Attacker.Morale, 0f, 100f);
+            }
+            if (b.DefenderCorps != null)
+            {
+                b.DefenderCorps.strength = Math.Max(0f, sim.Defender.AliveSoldiers);
+                b.DefenderCorps.org = Mathf.Clamp(sim.Defender.Morale, 0f, 100f);
+            }
+            sim.Attacker.SynchronizeFleet(b.AttackerFleet);
+            sim.Defender.SynchronizeFleet(b.DefenderFleet);
+        }
 
         public bool TryGetSelectedCorpsSnapshot(out RtsUnit unit, out string formationName, out string taskLabel)
         {
@@ -87,19 +342,26 @@ namespace Orbis.Flat
                 return false;
             var corps = vis.LastCorps;
             var realm = vis.LastRealm;
-            RtsArmType arm = RtsUnit.FromCorpsArm(corps.arm);
+            RtsArmType arm = EeBattlefieldModels.ArmFor(vis.Order);
             int strength = Math.Max(1, Mathf.RoundToInt(corps.strength));
             int full = Math.Max(strength, Mathf.RoundToInt(corps.full));
             var spec = RtsFormationSpec.ForArmyStrength(strength, arm);
             formationName = spec.DisplayName;
             bool inBattle = IsInFieldBattle(corps.id);
-            taskLabel = inBattle ? "野战激战中"
+            bool routingNow = activeRouts.TryGetValue(corps.id, out var rt) && !rt.Completed;
+            bool inCityShelter = rt != null && rt.Completed && rt.EnteredCity && corps.zone_id == rt.TargetTile;
+            taskLabel = routingNow ? (rt.TargetCity != null ? $"溃逃入{rt.TargetCity.Name}" : "溃逃撤离")
+                : inCityShelter ? $"逃入{rt.TargetCity.Name}固守"
+                : inBattle ? "野战激战中"
                 : corps.task == "attack" ? "进攻敌阵"
                 : corps.task == "march" ? "全军行军"
                 : corps.task == "retreat" ? "溃退撤离"
                 : corps.task == "defend" ? "布防警戒" : "原地驻防";
             unit = RtsUnit.Create((int)(corps.id & 0x7fffffff), 0, arm, $"{realm.Name} 第{Math.Max(1, corps.serial)}军",
                 realm.Name, vis.CultureFamily, vis.RealmRgb, full, 0f, 0f, corps.id, realm.Id);
+            unit.EeSpec = vis.Order;
+            unit.Domain = vis.Order.Domain;
+            unit.EpochTier = vis.Order.EpochTier;
             unit.Hp = unit.MaxHp * (full > 0 ? Mathf.Clamp01(strength / (float)full) : 1f);
             unit.Morale = Mathf.Clamp(corps.org, 0f, 100f);
             unit.Action = inBattle ? RtsUnitAction.Melee
@@ -137,6 +399,11 @@ namespace Orbis.Flat
             var shader = Resources.Load<Shader>("ORBIS/CivilizationDemo/TownVolleyGlint");
             if (!shader) shader = Shader.Find("Sprites/Default");
             glintMaterial = new Material(shader) { hideFlags = HideFlags.DontSave };
+            var smokeShader = Resources.Load<Shader>("ORBIS/CivilizationDemo/TownBattleSmoke");
+            smokeMaterial = smokeShader ? new Material(smokeShader) { hideFlags = HideFlags.DontSave } : glintMaterial;
+            routBannerMesh = BuildMapRoutBannerMesh();
+            clashDustMesh = TownArchitecture.BattleDust();
+            clashFlashMesh = TownArchitecture.VolleyFlash();
         }
 
         public PlanetLocation TileLocation(int tile) => PlanetCoordinateSystem.FromMapUV(
@@ -149,6 +416,7 @@ namespace Orbis.Flat
             for (int i = 0; i < ActiveFieldBattles.Count; i++)
             {
                 var b = ActiveFieldBattles[i];
+                if (!b.CanObserve) continue;
                 double d = TownRoadNetwork.Separation(center, b.Location);
                 if (d < best) { best = d; found = b; }
             }
@@ -170,17 +438,16 @@ namespace Orbis.Flat
             Action<SiegeBattleEncounter> onOpenSiegeBattle,
             Action<Realm, CorpsData> onSelectCorps)
         {
-            ActiveFieldBattles.Clear();
             ActiveSieges.Clear();
             VisibleArmyCount = 0;
+            ActiveMapClashCount = 0;
+            clashVfxCursor = 0;
 
             if (empire == null || !nav || !camera || suppressForCloseView)
             {
                 HideAll();
                 return;
             }
-
-            if (!root.gameObject.activeSelf) root.gameObject.SetActive(true);
 
             // 1. Collect all live land corps
             activeCorps.Clear();
@@ -196,9 +463,20 @@ namespace Orbis.Flat
                 tileSlotCounts.TryGetValue(c.zone_id, out int cnt);
                 tileSlotCounts[c.zone_id] = cnt + 1;
             }
+            CollectActiveFleets(empire);
 
-            // 2. Detect active Siege Battles & Field Battles from live Corps state
+            // 2. Detect active Siege Battles, Land Field Battles, Naval Battles & Land-vs-Sea Littoral Battles
             DetectBattles(empire);
+            DetectNavalAndLittoralBattles(empire);
+
+            // Never render army tokens, 3D soldiers, fleets or battle badges on the 3D Globe view.
+            if (!nav.IsFlat)
+            {
+                HideAll();
+                return;
+            }
+
+            if (!root.gameObject.activeSelf) root.gameObject.SetActive(true);
 
             // 3. Draw 3D Representative Soldier + Directional Movement Arrow + CK3 Unit Token for every visible corps
             foreach (var v in visuals.Values) v.SeenThisFrame = false;
@@ -212,25 +490,92 @@ namespace Orbis.Flat
                 bool hasTarget = corps.target_zone_id >= 0 && corps.target_zone_id != tile && (uint)corps.target_zone_id < (uint)map.Count;
                 var targetLoc = hasTarget ? TileLocation(corps.target_zone_id) : baseLoc;
 
-                // Interpolate slight progress toward target tile while marching
-                var loc = baseLoc;
-                if (hasTarget && corps.march_progress > 0.02f && (corps.task == "march" || corps.task == "attack" || corps.task == "retreat"))
-                {
-                    float frac = Mathf.Clamp(corps.march_progress * 0.42f, 0f, 0.42f);
-                    loc = LerpLoc(baseLoc, targetLoc, frac);
-                }
+                // Determine battle clash or active post-battle rout state!
+                bool inFieldBattle = TryGetFieldBattleForCorps(corps.id, out var clashEnc, out bool isClashAttacker);
+                bool isRouting = activeRouts.TryGetValue(corps.id, out var rout) && !rout.Completed;
+                bool shelteredInCity = rout != null && rout.Completed && rout.EnteredCity && corps.zone_id == rout.TargetTile;
 
-                // Separate stacked/clashing armies slightly on the same tile so both soldiers & banners read cleanly!
-                int totalOnTile = tileSlotCounts[tile];
-                tileSlotCursor.TryGetValue(tile, out int slotIdx);
-                tileSlotCursor[tile] = slotIdx + 1;
-                if (totalOnTile > 1)
+                // Normal human scale matching real town residents, with readability floor when far out
+                float ppt = Mathf.Max(8f, nav.PixelsPerTile);
+                float humanScale = tileAngle / 65f;
+                float worldScale = nav.IsGlobe
+                    ? Mathf.Clamp(0.0065f * (nav.Distance - 0.72f), 0.0032f, 0.0115f)
+                    : Mathf.Clamp(tileAngle * (9.5f / ppt), humanScale, tileAngle * 0.088f);
+
+                var order = MapCorpsOrder(corps);
+                RtsArmType arm = EeBattlefieldModels.ArmFor(order);
+                int strengthInt = Math.Max(1, Mathf.RoundToInt(corps.strength));
+                var phalanx = RtsFormationSpec.ForArmyStrength(strengthInt, arm);
+
+                var loc = baseLoc;
+                float headingDeg = 0f;
+                bool activeClashMelee = false;
+
+                if (isRouting)
                 {
-                    float angleOff = (slotIdx / (float)totalOnTile) * Mathf.PI * 2f + 0.35f;
-                    double radOff = tileAngle * 0.24;
-                    loc = new PlanetLocation(
-                        loc.Longitude + Math.Cos(angleOff) * radOff / Math.Max(0.25, Math.Cos(loc.Latitude)),
-                        Math.Max(-1.45, Math.Min(1.45, loc.Latitude + Math.Sin(angleOff) * radOff)));
+                    // Dramatic post-battle rout sprint: break away from battle seam toward friendly city / safe tile!
+                    float u = rout.Progress;
+                    float eased = 1f - Mathf.Pow(1f - u, 1.55f); // frantic burst right after breaking!
+                    loc = LerpLoc(rout.StartLoc, rout.TargetLoc, eased);
+                    targetLoc = rout.TargetLoc;
+                    hasTarget = true;
+                    headingDeg = BearingDeg(loc, rout.TargetLoc);
+                }
+                else if (inFieldBattle)
+                {
+                    // Pull BOTH clashing armies/fleets nose-to-nose at the battle center facing each other to fight!
+                    int atkTile = clashEnc.AttackerCorps != null ? clashEnc.AttackerCorps.zone_id
+                        : (clashEnc.AttackerFleet != null ? EeCityMilitarySystem.GetFleetSeaTile(empire, clashEnc.AttackerRealm, clashEnc.AttackerFleet) : clashEnc.Tile);
+                    int defTile = clashEnc.DefenderCorps != null ? clashEnc.DefenderCorps.zone_id
+                        : (clashEnc.DefenderFleet != null ? EeCityMilitarySystem.GetFleetSeaTile(empire, clashEnc.DefenderRealm, clashEnc.DefenderFleet) : clashEnc.Tile);
+                    var atkBase = TileLocation((uint)atkTile < (uint)map.Count ? atkTile : clashEnc.Tile);
+                    var defBase = TileLocation((uint)defTile < (uint)map.Count ? defTile : clashEnc.Tile);
+                    float clashBearing = BearingDeg(atkBase, defBase);
+                    if (TownRoadNetwork.Separation(atkBase, defBase) < tileAngle * 0.05) clashBearing = 90f;
+
+                    var phase = clashEnc.Ck3Sim?.Phase ?? Ck3BattlePhase.EarlyBattle;
+                    activeClashMelee = phase != Ck3BattlePhase.Maneuver;
+                    float halfDepthRad = worldScale * (phalanx.Rows * phalanx.DepthSpacing * 0.5f + 0.75f);
+                    float baseStandoff = phase == Ck3BattlePhase.Maneuver
+                        ? Mathf.Max(halfDepthRad * 1.45f, tileAngle * 0.22f)
+                        : Mathf.Max(halfDepthRad * 1.02f, tileAngle * 0.095f);
+                    // Rhythmic push-and-lunge press right across the battle line during active clash!
+                    float surge = activeClashMelee
+                        ? Mathf.Sin(time * 5.6f + (isClashAttacker ? 0f : 2.25f)) * worldScale * 0.42f
+                        : Mathf.Sin(time * 2.2f) * worldScale * 0.14f;
+                    float distFromCenter = Math.Max(halfDepthRad * 0.72f, baseStandoff - surge);
+
+                    float offsetBearing = isClashAttacker ? clashBearing + 180f : clashBearing;
+                    loc = OffsetByBearing(clashEnc.Location, offsetBearing, distFromCenter);
+                    headingDeg = isClashAttacker ? clashBearing : clashBearing + 180f;
+                    ActiveMapClashCount++;
+                }
+                else
+                {
+                    // Interpolate slight progress toward target tile while marching
+                    if (hasTarget && corps.march_progress > 0.02f && (corps.task == "march" || corps.task == "attack" || corps.task == "retreat"))
+                    {
+                        float frac = Mathf.Clamp(corps.march_progress * 0.42f, 0f, 0.42f);
+                        loc = LerpLoc(baseLoc, targetLoc, frac);
+                    }
+
+                    // Separate stacked armies slightly on the same tile
+                    int totalOnTile = tileSlotCounts[tile];
+                    tileSlotCursor.TryGetValue(tile, out int slotIdx);
+                    tileSlotCursor[tile] = slotIdx + 1;
+                    if (totalOnTile > 1)
+                    {
+                        float angleOff = (slotIdx / (float)totalOnTile) * Mathf.PI * 2f + 0.35f;
+                        double radOff = tileAngle * 0.24;
+                        loc = new PlanetLocation(
+                            loc.Longitude + Math.Cos(angleOff) * radOff / Math.Max(0.25, Math.Cos(loc.Latitude)),
+                            Math.Max(-1.45, Math.Min(1.45, loc.Latitude + Math.Sin(angleOff) * radOff)));
+                    }
+
+                    if (hasTarget)
+                        headingDeg = BearingDeg(loc, targetLoc);
+                    else if (corps.previous_zone_id >= 0 && corps.previous_zone_id != tile && (uint)corps.previous_zone_id < (uint)map.Count)
+                        headingDeg = BearingDeg(TileLocation(corps.previous_zone_id), loc);
                 }
 
                 if (TownRoadNetwork.Separation(center, loc) > visibleRadius + tileAngle * 6f) continue;
@@ -242,89 +587,163 @@ namespace Orbis.Flat
                 if (scr.z <= 0f || !expandedRect.Contains(scr)) continue;
 
                 VisibleArmyCount++;
-                var vis = EnsureVisual(realm, corps);
+                var vis = EnsureVisual(realm, corps, order);
                 vis.SeenThisFrame = true;
                 vis.LastRealm = realm;
                 vis.LastCorps = corps;
 
-                // Normal human scale matching real town residents (tileAngle / 65f), with a subtle readability floor when far out!
-                float ppt = Mathf.Max(8f, nav.PixelsPerTile);
-                float humanScale = tileAngle / 65f;
-                float worldScale = nav.IsGlobe
-                    ? Mathf.Clamp(0.0065f * (nav.Distance - 0.72f), 0.0032f, 0.0115f)
-                    : Mathf.Clamp(tileAngle * (9.5f / ppt), humanScale, tileAngle * 0.088f);
-
-                // Compute heading toward target tile (or east-west default)
-                float headingDeg = 0f;
-                if (hasTarget)
-                {
-                    var lf = PlanetCoordinateSystem.LocalFrame(loc, default, 1);
-                    var dir = lf.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(targetLoc));
-                    if (dir.X * dir.X + dir.Y * dir.Y > 1e-10)
-                        headingDeg = (float)Math.Atan2(dir.X, dir.Y) * Mathf.Rad2Deg;
-                }
-                else if (corps.previous_zone_id >= 0 && corps.previous_zone_id != tile && (uint)corps.previous_zone_id < (uint)map.Count)
-                {
-                    var prevLoc = TileLocation(corps.previous_zone_id);
-                    var lf = PlanetCoordinateSystem.LocalFrame(loc, default, 1);
-                    var dir = lf.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(prevLoc));
-                    if (dir.X * dir.X + dir.Y * dir.Y > 1e-10)
-                        headingDeg = (float)Math.Atan2(-dir.X, -dir.Y) * Mathf.Rad2Deg;
-                }
-
                 Quaternion facingRot = surfaceRot * Quaternion.Euler(0f, headingDeg, 0f);
                 if (!vis.Root.gameObject.activeSelf) vis.Root.gameObject.SetActive(true);
+                float cityShrink = shelteredInCity ? 0.84f : 1f;
                 vis.Root.SetPositionAndRotation(worldPos + radialUp * (worldScale * 0.025f), facingRot);
-                vis.Root.localScale = Vector3.one * worldScale;
+                vis.Root.localScale = Vector3.one * (worldScale * cityShrink);
 
-                // Dynamic condensed phalanx layout scaled by real corps troop strength!
-                RtsArmType arm = RtsUnit.FromCorpsArm(corps.arm);
-                int strengthInt = Math.Max(1, Mathf.RoundToInt(corps.strength));
-                var phalanx = RtsFormationSpec.ForArmyStrength(strengthInt, arm);
-                int showModels = Mathf.Clamp(phalanx.ModelCount, 1, vis.Soldiers.Length);
+                int showModels = Mathf.Clamp(phalanx.ModelCount, 1, vis.Figures.Length);
                 vis.ActivePhalanxCount = showModels;
                 vis.LastTier = phalanx.Tier;
 
-                bool inFieldBattle = IsInFieldBattle(corps.id);
-                bool marching = hasTarget && (corps.task == "march" || corps.task == "attack" || corps.task == "retreat");
-                for (int s = 0; s < vis.Soldiers.Length; s++)
+                bool marching = !inFieldBattle && (isRouting || (hasTarget && (corps.task == "march" || corps.task == "attack" || corps.task == "retreat")));
+                var geographic = PlanetCoordinateSystem.SurfaceNormal(loc);
+                var geoUp = new Vector3((float)geographic.X, (float)geographic.Y, (float)geographic.Z);
+                for (int s = 0; s < vis.Figures.Length; s++)
                 {
-                    var soldier = vis.Soldiers[s];
+                    var figure = vis.Figures[s];
                     if (s >= showModels)
                     {
-                        if (soldier.gameObject.activeSelf) soldier.gameObject.SetActive(false);
+                        if (figure.activeSelf) figure.SetActive(false);
                         continue;
                     }
-                    if (!soldier.gameObject.activeSelf) soldier.gameObject.SetActive(true);
-                    phalanx.SlotOffset(s, out float lat, out float dep);
-                    soldier.transform.localPosition = new Vector3(lat, 0f, dep);
-                    soldier.transform.localRotation = Quaternion.identity;
-                    soldier.transform.localScale = Vector3.one;
-                    soldier.SetMapFooting(radialUp, nav.IsAtlas ? surfaceRot * Vector3.forward : Vector3.zero);
-                    soldier.SetMotion(marching ? 1f : 0f, inFieldBattle);
+                    if (!figure.activeSelf) figure.SetActive(true);
+                    int slot = showModels < phalanx.ModelCount && showModels > 1
+                        ? Mathf.RoundToInt(s * (phalanx.ModelCount - 1f) / (showModels - 1)) : s;
+                    phalanx.SlotOffset(slot, out float lat, out float dep);
+                    float extraYaw = 0f;
+
+                    if (isRouting)
+                    {
+                        // Panicked scattered fleeing formation: weave sideways & trail stragglers backward!
+                        uint h = (uint)(corps.id * 73856093L ^ (s + 1) * 19349663L);
+                        float r1 = ((h & 0x3FFu) / 1023f) * 2f - 1f;
+                        float r2 = (((h >> 10) & 0x3FFu) / 1023f);
+                        float weave = Mathf.Sin(time * (6.2f + r2 * 2.5f) + s * 1.9f) * 0.34f;
+                        lat += r1 * 0.92f + weave;
+                        dep -= r2 * 1.25f;
+                        extraYaw = r1 * 26f + weave * 38f;
+                    }
+                    else if (inFieldBattle)
+                    {
+                        // Live nose-to-nose combat: front ranks lunge & swing weapons against the opposing army!
+                        float strikeCycle = Mathf.Sin(time * 7.2f + s * 1.37f + (isClashAttacker ? 0f : 1.9f));
+                        float lungeFwd = activeClashMelee ? strikeCycle * 0.28f : strikeCycle * 0.08f;
+                        float sidestep = activeClashMelee ? Mathf.Cos(time * 4.8f + s * 2.1f) * 0.12f : 0f;
+                        extraYaw = activeClashMelee ? strikeCycle * 16f : 0f;
+                        lat += sidestep;
+                        dep += lungeFwd;
+                    }
+                    float flightHeight = vis.Order.Domain == EeDomain.Air ? 1.42f : 0f;
+                    figure.transform.SetLocalPositionAndRotation(new Vector3(lat, flightHeight, dep), Quaternion.Euler(0f, extraYaw, 0f));
+                    if (vis.Soldiers == null)
+                    {
+                        TownArchitecture.SetBuildProgress(figure, 1f, geoUp);
+                        if (shadows != null && !nav.IsGlobe && vis.Order.Domain == EeDomain.Land)
+                            shadows.Draw(ref vis.Shadows[s], figure, geoUp, 1f, 1f);
+                        continue;
+                    }
+                    var soldier = vis.Soldiers[s];
+                    soldier.SetMapFooting(geoUp, nav.IsAtlas ? surfaceRot * Vector3.forward : Vector3.zero);
+                    if (!isRouting && inFieldBattle && activeClashMelee && soldier.GuardRole == TownGuardRole.Infantry &&
+                        vis.Order.Trajectory == EeWeaponTrajectory.Melee)
+                        soldier.SetWallPose(false, Mathf.Repeat(time * 1.25f + s * 0.27f, 1f));
+                    else
+                        soldier.SetMotion(isRouting ? 1.85f : inFieldBattle ? (activeClashMelee ? 1.38f : .95f) : marching ? 1f : 0f,
+                            !isRouting && inFieldBattle && activeClashMelee);
                     if (shadows != null && !nav.IsGlobe)
-                        shadows.DrawResident(ref vis.Shadows[s], soldier, radialUp);
+                        shadows.DrawResident(ref vis.Shadows[s], soldier, geoUp);
                 }
 
-                // Position compact standard flag cleanly behind the phalanx with live breeze sway
+                // Swap standard banner to tattered drooping white rout flag when fleeing!
                 float bannerBack = -(phalanx.Rows * phalanx.DepthSpacing * 0.5f + 0.55f);
                 vis.BannerGo.transform.localPosition = new Vector3(0f, 0f, bannerBack);
-                vis.BannerGo.transform.localRotation = Quaternion.Euler(0f, Mathf.Sin(time * 3.2f + (corps.id % 17) * 1.1f) * 6f, 0f);
+                if (vis.BannerFilter)
+                {
+                    var wantMesh = isRouting ? routBannerMesh : vis.BannerMesh;
+                    if (vis.BannerFilter.sharedMesh != wantMesh) vis.BannerFilter.sharedMesh = wantMesh;
+                }
+                if (isRouting)
+                {
+                    float panicSway = Mathf.Sin(time * 10.5f + (corps.id % 13) * 1.3f) * 16f;
+                    vis.BannerGo.transform.localRotation = Quaternion.Euler(18f, panicSway, 11f);
+                }
+                else
+                {
+                    float battleSway = inFieldBattle ? 12f : 6f;
+                    vis.BannerGo.transform.localRotation = Quaternion.Euler(0f, Mathf.Sin(time * (inFieldBattle ? 6.4f : 3.2f) + (corps.id % 17) * 1.1f) * battleSway, 0f);
+                }
+
+                // Trailing dust cloud kicked up behind a sprinting routing column!
+                if (isRouting && !nav.IsGlobe)
+                {
+                    Vector3 backDir = -(facingRot * Vector3.forward);
+                    for (int d = 0; d < 2; d++)
+                    {
+                        float phase = Mathf.Repeat(time * 1.4f + d * 0.5f + (corps.id % 7) * 0.13f, 1f);
+                        Vector3 dPos = worldPos + backDir * (worldScale * (1.2f + phase * 2.8f)) + radialUp * (worldScale * (0.35f + phase * 0.7f));
+                        EmitClashVfx(clashDustMesh, smokeMaterial, dPos, facingRot * Quaternion.Euler(0f, phase * 90f, 0f),
+                            worldScale * Mathf.Sin(phase * Mathf.PI) * 1.15f);
+                    }
+                }
 
                 Vector3 centerScr = camera.WorldToScreenPoint(vis.Root.position);
                 vis.LastScreenPos = centerScr;
                 vis.OnScreen = centerScr.z > 0f && camRect.Contains(centerScr);
 
-                // 4. Draw CK3 3D Directional Movement Arrow when army has a movement target!
-                if (hasTarget && (corps.task == "march" || corps.task == "attack" || corps.task == "retreat" || corps.task == "defend"))
+                // 4. Draw Directional Arrow (retreat arrow into friendly city when routing, march arrow when advancing; hidden during locked melee clash!)
+                if (!inFieldBattle && (isRouting || (hasTarget && (corps.task == "march" || corps.task == "attack" || corps.task == "retreat" || corps.task == "defend"))))
                 {
-                    UpdateDirectionArrow(vis, nav, loc, targetLoc, corps.task, worldScale * 2.2f, time);
+                    UpdateDirectionArrow(vis, nav, loc, targetLoc, isRouting ? "retreat" : corps.task, worldScale * 2.2f, time);
                 }
                 else if (vis.ArrowGo && vis.ArrowGo.activeSelf)
                 {
                     vis.ArrowGo.SetActive(false);
                 }
             }
+
+            // 5. Draw live 3D weapon-clash sparks & kicked-up battle dust right at the seam between clashing map armies!
+            for (int i = 0; i < ActiveFieldBattles.Count; i++)
+            {
+                var b = ActiveFieldBattles[i];
+                if (TownRoadNetwork.Separation(center, b.Location) > visibleRadius + tileAngle * 4f) continue;
+                if (!TryPlaceOnMap(nav, b.Location, out Vector3 cPos, out Quaternion cRot, out Vector3 cUp)) continue;
+                float ppt = Mathf.Max(8f, nav.PixelsPerTile);
+                float wScale = nav.IsGlobe
+                    ? Mathf.Clamp(0.0065f * (nav.Distance - 0.72f), 0.0032f, 0.0115f)
+                    : Mathf.Clamp(tileAngle * (9.5f / ppt), tileAngle / 65f, tileAngle * 0.088f);
+                bool meleeNow = b.Ck3Sim == null || b.Ck3Sim.Phase != Ck3BattlePhase.Maneuver;
+                if (!meleeNow) continue;
+
+                Vector3 rightW = cRot * Vector3.right;
+                Vector3 fwdW = cRot * Vector3.forward;
+                // 3 rhythmic golden clash-spark glints + 2 rising dust puffs across the melee line
+                for (int k = 0; k < 3; k++)
+                {
+                    float p = Mathf.Repeat(time * 2.9f + k * 0.33f + (b.Key % 11) * 0.17f, 1f);
+                    if (p > 0.42f) continue;
+                    float sideOff = (k - 1) * 1.15f;
+                    float flashS = Mathf.Sin((p / 0.42f) * Mathf.PI) * wScale * 0.95f;
+                    Vector3 fPos = cPos + fwdW * (sideOff * wScale) + cUp * (wScale * (0.95f + p * 0.6f));
+                    EmitClashVfx(clashFlashMesh, glintMaterial, fPos, cRot * Quaternion.Euler(0f, time * 120f + k * 60f, 0f), flashS);
+                }
+                for (int d = 0; d < 2; d++)
+                {
+                    float p = Mathf.Repeat(time * 1.15f + d * 0.5f, 1f);
+                    float sideOff = (d == 0 ? -0.8f : 0.8f);
+                    Vector3 dPos = cPos + fwdW * (sideOff * wScale) + rightW * (Mathf.Sin(time + d) * 0.4f * wScale) + cUp * (wScale * (0.25f + p * 1.35f));
+                    EmitClashVfx(clashDustMesh, smokeMaterial, dPos, cRot * Quaternion.Euler(0f, p * 85f + d * 45f, 0f),
+                        wScale * Mathf.Sin(p * Mathf.PI) * 1.45f);
+                }
+            }
+            for (int i = clashVfxCursor; i < clashVfxPool.Count; i++)
+                if (clashVfxPool[i].activeSelf) clashVfxPool[i].SetActive(false);
 
             // Detect mouse hover over any visible marching army phalanx (for Hover Health Bar Tooltip!)
             HoveredCorpsId = ForcedHoverCorpsId;
@@ -401,6 +820,9 @@ namespace Orbis.Flat
                 if (!pair.Value.SeenThisFrame)
                     pair.Value.Root.gameObject.SetActive(false);
 
+            // Draw 3D Naval Fleets on Ocean Tiles + Fleet Shields
+            DrawFleets(empire, nav, camera, hud, center, visibleRadius, time, showLabels);
+
             // 6. Pin clickable CK3 Battle & Siege Map Badges (clicking zooms straight into live Total War 3D battle!)
             if (showLabels && hud != null)
             {
@@ -410,9 +832,35 @@ namespace Orbis.Flat
                     if (nav.TryProjectLocationToScreen(b.Location, out var pt) && camRect.Contains(pt))
                     {
                         var cap = b;
-                        string title = $"{b.AttackerRealm.Name} {b.AttackerTotal:N0} vs {b.DefenderRealm.Name} {b.DefenderTotal:N0}";
-                        string sub = "实时野战交锋 · 点击放大观战";
-                        hud.PinBattleBadge(title, sub, isSiege: false, pt, () => onOpenFieldBattle?.Invoke(cap));
+                        string theaterPrefix = b.Theater == EeBattleTheater.Naval ? "[海战] "
+                            : b.Theater == EeBattleTheater.Littoral ? "[陆海战] "
+                            : "";
+                        string title = $"{theaterPrefix}{b.AttackerRealm.Name} {b.AttackerTotal:N0} vs {b.DefenderRealm.Name} {b.DefenderTotal:N0}";
+                        var sim = b.Ck3Sim;
+                        string sub;
+                        if (sim != null)
+                        {
+                            string advShort = sim.NetAdvantage > 0 ? $"攻优+{sim.NetAdvantage}"
+                                : sim.NetAdvantage < 0 ? $"守优+{-sim.NetAdvantage}" : "均势";
+                            sub = $"第{sim.BattleDay}日·{Ck3BattleSimulation.PhaseLabel(sim.Phase)} · {advShort} · 点击进入大战场";
+                        }
+                        else
+                        {
+                            sub = "交锋中 · 点击查看态势/进入3D大战场";
+                        }
+                        hud.PinBattleBadge(title, sub, isSiege: false, pt, () =>
+                        {
+                            if (InspectedFieldBattleKey == cap.Key && cap.CanObserve)
+                            {
+                                InspectedFieldBattleKey = -1;
+                                onOpenFieldBattle?.Invoke(cap);
+                            }
+                            else
+                            {
+                                SelectedCorpsId = -1;
+                                InspectedFieldBattleKey = cap.Key;
+                            }
+                        });
                     }
                 }
                 for (int i = 0; i < ActiveSieges.Count; i++)
@@ -464,6 +912,11 @@ namespace Orbis.Flat
 
             // B. Field battles: hostile corps clashing on same tile or adjacent tiles
             var paired = new HashSet<long>();
+            foreach (var encounter in ActiveFieldBattles)
+            {
+                if (encounter.AttackerCorps != null) paired.Add(encounter.AttackerCorps.id);
+                if (encounter.DefenderCorps != null) paired.Add(encounter.DefenderCorps.id);
+            }
             for (int i = 0; i < activeCorps.Count; i++)
             {
                 var (rA, cA, tA) = activeCorps[i];
@@ -479,6 +932,7 @@ namespace Orbis.Flat
                     float dist = CorpsSystem.ZoneDistance(cellA, cellB);
                     bool engaging = dist < 0.5f || (dist <= 1.5f && (cA.task == "attack" || cB.task == "attack"));
                     if (!engaging) continue;
+                    if (cA.task == "retreat" || cB.task == "retreat") continue;
                     // Skip if this tile is already an active city siege seat
                     int midTile = cA.task == "attack" && dist >= 0.5f ? tB : tA;
                     int cid = empire.TileCity[midTile];
@@ -487,71 +941,159 @@ namespace Orbis.Flat
                     paired.Add(cA.id);
                     paired.Add(cB.id);
                     var loc = dist < 0.5f ? TileLocation(tA) : LerpLoc(TileLocation(tA), TileLocation(tB), 0.5f);
-                    ActiveFieldBattles.Add(new FieldBattleEncounter
+                    long key = MakeBattleKey(cA.id, cB.id);
+                    var terrain = ClassifyTerrain(map, midTile, tA, tB, out bool riverCrossing);
+                    ResolveCommander(empire, rA, cA, out string atkCmd, out int atkMartial);
+                    ResolveCommander(empire, rB, cB, out string defCmd, out int defMartial);
+                    var sim = Ck3BattleSimulation.CreateEeTheaterBattle(
+                        empire, key, midTile, terrain, riverCrossing, EeBattleTheater.Land,
+                        rA, RealmRgbOf(rA), cA, null, atkCmd, atkMartial,
+                        rB, RealmRgbOf(rB), cB, null, defCmd, defMartial);
+                    var enc = new FieldBattleEncounter
                     {
-                        Key = (cA.id << 20) ^ cB.id,
+                        Key = key,
                         Tile = midTile,
                         Location = loc,
                         AttackerRealm = rA,
                         DefenderRealm = rB,
                         AttackerCorps = cA,
                         DefenderCorps = cB,
-                        AttackerTotal = Mathf.RoundToInt(cA.strength),
-                        DefenderTotal = Mathf.RoundToInt(cB.strength)
-                    });
+                        AttackerTotal = sim.Attacker.AliveSoldiers,
+                        DefenderTotal = sim.Defender.AliveSoldiers,
+                        Ck3Sim = sim
+                    };
+                    encountersByKey[key] = enc;
+                    ActiveFieldBattles.Add(enc);
                     break;
                 }
             }
         }
 
-        bool IsInFieldBattle(long corpsId)
+        static long MakeBattleKey(long idA, long idB) =>
+            idA <= idB ? ((idA << 20) ^ idB) : ((idB << 20) ^ idA);
+
+        static Ck3TerrainType ClassifyTerrain(WorldData w, int midTile, int tileA, int tileB, out bool riverCrossing)
+        {
+            riverCrossing = false;
+            if (w == null || (uint)midTile >= (uint)w.Count) return Ck3TerrainType.Plains;
+            if (w.Water != null)
+            {
+                if (w.Water[midTile] == WaterKind.River
+                    || ((uint)tileA < (uint)w.Count && w.Water[tileA] == WaterKind.River)
+                    || ((uint)tileB < (uint)w.Count && w.Water[tileB] == WaterKind.River))
+                    riverCrossing = true;
+            }
+            short elev = w.Elevation != null ? w.Elevation[midTile] : (short)200;
+            if (elev >= 1800) return Ck3TerrainType.Mountains;
+            if (elev >= 900) return Ck3TerrainType.Hills;
+            Biome b = w.Biomes != null ? w.Biomes[midTile] : Biome.Grassland;
+            return b switch
+            {
+                Biome.Woodland => Ck3TerrainType.Forest,
+                Biome.Taiga => Ck3TerrainType.Forest,
+                Biome.Rainforest => Ck3TerrainType.Jungle,
+                Biome.Desert => Ck3TerrainType.Desert,
+                Biome.Wetland => Ck3TerrainType.Wetlands,
+                Biome.Alpine => Ck3TerrainType.Mountains,
+                Biome.Snow => Ck3TerrainType.Mountains,
+                _ => Ck3TerrainType.Plains
+            };
+        }
+
+        static void ResolveCommander(EmpireWorld empire, Realm realm, CorpsData corps, out string name, out int martial)
+        {
+            Person general = corps != null && corps.general_id >= 0 ? empire?.PersonByKey(corps.general_id) : null;
+            Person leader = general ?? realm?.Ruler;
+            name = leader != null && !string.IsNullOrEmpty(leader.FullName())
+                ? leader.FullName()
+                : $"{realm?.Name ?? "军团"}第{Math.Max(1, corps?.serial ?? 1)}军统帅";
+            long seed = Math.Abs((leader != null ? leader.Id * 37L : 0L) + (corps != null ? corps.id * 17L : 0L) + (realm != null ? realm.Id * 13L : 0L));
+            int entrenchBonus = corps != null ? Mathf.RoundToInt(corps.entrench * 10f) : 0;
+            martial = Math.Clamp(10 + (int)(seed % 13L) + entrenchBonus, 8, 26);
+        }
+
+        bool IsInFieldBattle(long corpsId) => TryGetFieldBattleForCorps(corpsId, out _, out _);
+
+        bool TryGetFieldBattleForCorps(long corpsId, out FieldBattleEncounter battle, out bool isAttacker)
         {
             for (int i = 0; i < ActiveFieldBattles.Count; i++)
-                if (ActiveFieldBattles[i].AttackerCorps.id == corpsId || ActiveFieldBattles[i].DefenderCorps.id == corpsId)
-                    return true;
+            {
+                var b = ActiveFieldBattles[i];
+                if (b.AttackerCorps != null && b.AttackerCorps.id == corpsId) { battle = b; isAttacker = true; return true; }
+                if (b.DefenderCorps != null && b.DefenderCorps.id == corpsId) { battle = b; isAttacker = false; return true; }
+            }
+            battle = null;
+            isAttacker = false;
             return false;
         }
 
-        ArmyVisual EnsureVisual(Realm realm, CorpsData corps)
+        static float BearingDeg(PlanetLocation from, PlanetLocation to)
         {
-            RtsArmType arm = RtsUnit.FromCorpsArm(corps.arm);
-            TownGuardRole role = arm switch
+            var lf = PlanetCoordinateSystem.LocalFrame(from, default, 1);
+            var dir = lf.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(to));
+            if (dir.X * dir.X + dir.Y * dir.Y <= 1e-10) return 90f;
+            return (float)Math.Atan2(dir.X, dir.Y) * Mathf.Rad2Deg;
+        }
+
+        static PlanetLocation OffsetByBearing(PlanetLocation origin, float bearingDeg, double radians)
+        {
+            double rad = bearingDeg * Math.PI / 180.0;
+            double dEast = Math.Sin(rad) * radians;
+            double dNorth = Math.Cos(rad) * radians;
+            double cosLat = Math.Max(0.25, Math.Cos(origin.Latitude));
+            return new PlanetLocation(
+                origin.Longitude + dEast / cosLat,
+                Math.Max(-1.45, Math.Min(1.45, origin.Latitude + dNorth)));
+        }
+
+        void EmitClashVfx(Mesh mesh, Material mat, Vector3 pos, Quaternion rot, float scale)
+        {
+            if (!mesh || !mat || scale <= 1e-6f) return;
+            GameObject go;
+            if (clashVfxCursor < clashVfxPool.Count)
             {
-                RtsArmType.Archer => TownGuardRole.Archer,
-                RtsArmType.Cavalry => TownGuardRole.Cavalry,
-                RtsArmType.Artillery => TownGuardRole.Artillery,
-                _ => TownGuardRole.Infantry
-            };
+                go = clashVfxPool[clashVfxCursor++];
+            }
+            else
+            {
+                go = new GameObject($"地图交战特效_{clashVfxPool.Count}") { layer = root.gameObject.layer };
+                go.transform.SetParent(root, false);
+                go.AddComponent<MeshFilter>();
+                var mr = go.AddComponent<MeshRenderer>();
+                mr.shadowCastingMode = ShadowCastingMode.Off;
+                mr.receiveShadows = false;
+                clashVfxPool.Add(go);
+                clashVfxCursor++;
+            }
+            var mf = go.GetComponent<MeshFilter>();
+            if (mf.sharedMesh != mesh) mf.sharedMesh = mesh;
+            var r = go.GetComponent<MeshRenderer>();
+            if (r.sharedMaterial != mat) r.sharedMaterial = mat;
+            go.transform.SetPositionAndRotation(pos, rot);
+            go.transform.localScale = Vector3.one * scale;
+            if (!go.activeSelf) go.SetActive(true);
+        }
+
+        ArmyVisual EnsureVisual(Realm realm, CorpsData corps, EeUnitSpec order)
+        {
             string family = Names.PeopleOf(realm);
             uint rgb = RealmRgbOf(realm);
 
             if (visuals.TryGetValue(corps.id, out var v))
             {
-                if (v.Role != role)
-                {
-                    v.Role = role;
-                    for (int s = 0; s < v.Soldiers.Length; s++)
-                        v.Soldiers[s].SetGuardRole(arm == RtsArmType.Artillery && s > 0 ? TownGuardRole.Infantry : role);
-                }
+                if (v.Order != order || v.CultureFamily != family || v.RealmRgb != rgb)
+                    EquipMapFigures(v, order, family, rgb);
                 return v;
             }
 
             var holder = TownDemoView.Child(root, $"军团方阵_{realm.Name}_{corps.id}");
-            var soldiers = new HanTownVillager[MaxPhalanxModels];
-            var shadowsArr = new TownBuildingShadows.Caster[MaxPhalanxModels];
-            for (int s = 0; s < MaxPhalanxModels; s++)
-            {
-                soldiers[s] = HanTownVillager.Create(holder, (int)((corps.id * 17 + s) & 0x7fff), family, (int)(corps.id ^ (0x51a7 + s * 37)));
-                soldiers[s].SetGuardRole(arm == RtsArmType.Artillery && s > 0 ? TownGuardRole.Infantry : role);
-                soldiers[s].name = $"{realm.Name}·{RtsUnit.ArmLabel(arm)}_{s + 1}";
-                soldiers[s].gameObject.SetActive(false);
-            }
 
             // Compact Heraldic Standard Flagpole behind the phalanx
             var bannerMesh = BuildBannerAndPedestalMesh(rgb);
             var bannerGo = new GameObject("军旗") { layer = root.gameObject.layer };
             bannerGo.transform.SetParent(holder, false);
-            bannerGo.AddComponent<MeshFilter>().sharedMesh = bannerMesh;
+            var bannerFilter = bannerGo.AddComponent<MeshFilter>();
+            bannerFilter.sharedMesh = bannerMesh;
             var br = bannerGo.AddComponent<MeshRenderer>();
             br.sharedMaterial = glintMaterial;
             br.shadowCastingMode = ShadowCastingMode.Off;
@@ -573,18 +1115,91 @@ namespace Orbis.Flat
             {
                 CorpsId = corps.id,
                 CultureFamily = family,
-                Role = role,
                 RealmRgb = rgb,
                 Root = holder,
-                Soldiers = soldiers,
-                Shadows = shadowsArr,
                 BannerGo = bannerGo,
+                BannerFilter = bannerFilter,
                 BannerMesh = bannerMesh,
                 ArrowGo = arrowGo,
                 ArrowMesh = arrowMesh
             };
+            EquipMapFigures(v, order, family, rgb);
             visuals[corps.id] = v;
             return v;
+        }
+
+        // Drawing a strategic marker must never commission a design. Older corps may
+        // have only their legacy arm until the simulation issues their first equipment.
+        internal static EeUnitSpec MapCorpsOrder(CorpsData corps)
+        {
+            var line = EeCityMilitarySystem.ResolveLineForCorps(corps);
+            var kit = corps.ee_equipment;
+            EeUnitSpec Read(int index)
+            {
+                int encoded = kit != null && index < kit.Length ? kit[index] : 0;
+                if (encoded <= 0 || encoded > EeUnitCatalog.All.Count) return null;
+                var design = EeUnitCatalog.Get((EeUnitId)(encoded - 1));
+                return (int)design.Line == index ? design : null;
+            }
+            var primary = Read((int)line);
+            if (primary != null) return primary;
+            if (kit != null)
+                for (int n = 0; n < kit.Length; n++)
+                {
+                    var issued = Read(n);
+                    if (issued != null) return issued;
+                }
+            if (corps.arm >= 0)
+                foreach (var candidate in EeUnitCatalog.LineSpecs(line))
+                    if ((int)EeUnitCatalog.ToLegacyCorpsArm(candidate) == corps.arm) return candidate;
+            return EeUnitCatalog.Get(EeUnitId.Clubman);
+        }
+
+        void EquipMapFigures(ArmyVisual v, EeUnitSpec order, string family, uint rgb)
+        {
+            if (v.RealmRgb != rgb)
+            {
+                var oldBanner = v.BannerMesh;
+                v.BannerMesh = BuildBannerAndPedestalMesh(rgb);
+                v.BannerFilter.sharedMesh = v.BannerMesh;
+                UnityEngine.Object.Destroy(oldBanner);
+            }
+            bool machine = EeBattlefieldModels.UsesVehicleOrShipMesh(order);
+            bool reuse = v.Figures != null && (v.Soldiers == null) == machine && (machine || family == v.CultureFamily);
+            if (!reuse)
+            {
+                if (v.Figures != null)
+                    foreach (var fig in v.Figures) { fig.SetActive(false); UnityEngine.Object.Destroy(fig); }
+                int count = machine ? 4 : MaxPhalanxModels;
+                v.Figures = new GameObject[count];
+                v.Soldiers = machine ? null : new HanTownVillager[count];
+                v.Shadows = new TownBuildingShadows.Caster[count];
+            }
+            var mesh = machine ? mapModels.Get(order, rgb, true) : null;
+            for (int i = 0; i < v.Figures.Length; i++)
+            {
+                if (machine)
+                {
+                    if (reuse) v.Figures[i].GetComponent<MeshFilter>().sharedMesh = mesh;
+                    else v.Figures[i] = TownArchitecture.FortModel(v.Root, order.Name, mesh);
+                    v.Shadows[i].Source = null;
+                }
+                else
+                {
+                    if (!reuse)
+                    {
+                        v.Soldiers[i] = HanTownVillager.Create(v.Root, (int)((v.CorpsId * 17 + i) & 0x7fff),
+                            family, (int)(v.CorpsId ^ (0x51a7 + i * 37)));
+                        v.Figures[i] = v.Soldiers[i].gameObject;
+                    }
+                    v.Soldiers[i].SetEpochUniform(order);
+                }
+                v.Figures[i].name = $"{order.Name}_{i + 1}";
+                if (!reuse) v.Figures[i].SetActive(false);
+            }
+            v.Order = order;
+            v.CultureFamily = family;
+            v.RealmRgb = rgb;
         }
 
         void UpdateDirectionArrow(ArmyVisual vis, FlatScrollNavigator nav, PlanetLocation from, PlanetLocation to, string task, float scale, float time)
@@ -883,12 +1498,48 @@ namespace Orbis.Flat
                 AddTri(top, bot, lft, gold, gold, goldDark);
             }
 
-            var mesh = new Mesh { name = "CK3ArmyBanner" };
+            var mesh = new Mesh { name = "MapArmyBanner" };
             mesh.SetVertices(verts);
             mesh.SetColors(cols);
             mesh.SetTriangles(tris, 0);
             mesh.RecalculateBounds();
             return mesh;
+        }
+
+        static Mesh BuildMapRoutBannerMesh()
+        {
+            var verts = new List<Vector3>();
+            var cols = new List<Color32>();
+            var tris = new List<int>();
+            void Q(Vector3 a, Vector3 b, Vector3 c, Vector3 d, Color32 ca, Color32 cb, Color32 cc, Color32 cd)
+            {
+                int i = verts.Count;
+                verts.Add(a); verts.Add(b); verts.Add(c); verts.Add(d);
+                cols.Add(ca); cols.Add(cb); cols.Add(cc); cols.Add(cd);
+                tris.Add(i); tris.Add(i + 1); tris.Add(i + 2);
+                tris.Add(i); tris.Add(i + 2); tris.Add(i + 3);
+            }
+            void T(Vector3 a, Vector3 b, Vector3 c, Color32 ca, Color32 cb, Color32 cc)
+            {
+                int i = verts.Count;
+                verts.Add(a); verts.Add(b); verts.Add(c);
+                cols.Add(ca); cols.Add(cb); cols.Add(cc);
+                tris.Add(i); tris.Add(i + 1); tris.Add(i + 2);
+            }
+            Color32 pole = new Color32(102, 74, 52, 255);
+            Color32 clothHi = new Color32(252, 248, 240, 255);
+            Color32 clothShade = new Color32(204, 196, 184, 255);
+            float px = 0.42f;
+            Q(new Vector3(px - 0.03f, 0.04f, 0f), new Vector3(px + 0.03f, 0.04f, 0f), new Vector3(px + 0.025f, 2.55f, 0f), new Vector3(px - 0.025f, 2.55f, 0f), pole, pole, pole, pole);
+            Q(new Vector3(px, 0.04f, -0.03f), new Vector3(px, 0.04f, 0.03f), new Vector3(px, 2.55f, 0.025f), new Vector3(px, 2.55f, -0.025f), pole, pole, pole, pole);
+            // Drooping tattered white rout pennant (溃逃白旗)
+            Q(new Vector3(px + 0.03f, 1.72f, 0f), new Vector3(px + 0.78f, 1.54f, 0.10f), new Vector3(px + 0.78f, 2.40f, 0.10f), new Vector3(px + 0.03f, 2.52f, 0f), clothShade, clothHi, clothHi, clothShade);
+            T(new Vector3(px + 0.78f, 2.04f, 0.10f), new Vector3(px + 1.28f, 2.22f, -0.04f), new Vector3(px + 0.78f, 2.40f, 0.10f), clothHi, clothShade, clothHi);
+            T(new Vector3(px + 0.78f, 1.54f, 0.10f), new Vector3(px + 1.20f, 1.38f, 0.03f), new Vector3(px + 0.78f, 1.94f, 0.10f), clothShade, clothHi, clothShade);
+
+            var m = new Mesh { name = "MapRoutBanner" };
+            m.SetVertices(verts); m.SetColors(cols); m.SetTriangles(tris, 0); m.RecalculateBounds();
+            return m;
         }
 
         static bool TryPlaceOnMap(FlatScrollNavigator nav, PlanetLocation loc, out Vector3 position, out Quaternion rotation, out Vector3 radialUp)
@@ -932,10 +1583,18 @@ namespace Orbis.Flat
         public void HideAll()
         {
             if (root && root.gameObject.activeSelf) root.gameObject.SetActive(false);
+            foreach (var v in visuals.Values) { v.SeenThisFrame = false; v.OnScreen = false; }
+            foreach (var fv in fleetVisuals.Values) fv.SeenThisFrame = false;
+            VisibleArmyCount = 0;
+            VisibleFleetCount = 0;
+            HoveredCorpsId = -1;
         }
 
         public void Dispose()
         {
+            foreach (var encounter in ActiveFieldBattles)
+                encounter.Ck3Sim?.ReleaseFleets(encounter.AttackerFleet, encounter.DefenderFleet);
+            ActiveFieldBattles.Clear();
             foreach (var v in visuals.Values)
             {
                 if (v.BannerMesh) UnityEngine.Object.Destroy(v.BannerMesh);
@@ -944,6 +1603,11 @@ namespace Orbis.Flat
                 if (v.Root) UnityEngine.Object.Destroy(v.Root.gameObject);
             }
             visuals.Clear();
+            DisposeFleets();
+            foreach (var g in clashVfxPool) if (g) UnityEngine.Object.Destroy(g);
+            clashVfxPool.Clear();
+            if (routBannerMesh) UnityEngine.Object.Destroy(routBannerMesh);
+            if (smokeMaterial && smokeMaterial != glintMaterial) UnityEngine.Object.Destroy(smokeMaterial);
             if (glintMaterial) UnityEngine.Object.Destroy(glintMaterial);
             if (root) UnityEngine.Object.Destroy(root.gameObject);
         }

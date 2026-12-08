@@ -189,6 +189,7 @@ namespace Orbis.Flat
             app.World.Day = Math.Ceiling(app.World.Day) + .36 - site.Location.Longitude / (2 * Math.PI);
             nav.BeginTownView(site.Location, 820, app.CalendarDay);
             while (layer.DetailView == null) yield return null;
+            layer.OpenCityWindow(site, initialTab: 0);
             for (int i = 0; i < 18; i++) yield return null;
             var gateButton = app.GetComponentInChildren<UIDocument>().rootVisualElement.Q<Button>("townGate0");
             Require(gateButton != null && gateButton.resolvedStyle.display != DisplayStyle.None && gateButton.enabledInHierarchy, "South gate control unavailable");
@@ -386,6 +387,7 @@ namespace Orbis.Flat
         static IEnumerator CheckWatchAndWalls(FlatWorldApp app, TownCivilizationDemo layer, TownSettlement town)
         {
             var site = town.Site;
+            layer.OpenCityWindow(site, initialTab: 0);
             var root = app.GetComponentInChildren<UIDocument>().rootVisualElement;
             for (int targetTier = 2; targetTier <= 3; targetTier++)
             {
@@ -494,6 +496,8 @@ namespace Orbis.Flat
             {
                 foreach (var role in new[] { TownGuardRole.Cavalry, TownGuardRole.Artillery })
                 {
+                    layer.OpenCityWindow(town.Site, initialTab: 0);
+                    for (int i = 0; i < 6; i++) yield return null;
                     Submit(root, "townRecruitMenu");
                     int initialCount = town.Recruited(role);
                     int funds = realm.GetMoney(), grain = stock.Grain, wood = stock.Wood, pelts = stock.Pelts;

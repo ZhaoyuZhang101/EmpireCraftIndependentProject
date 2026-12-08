@@ -179,10 +179,10 @@ namespace Orbis.Flat
                             $"Unselected battlefield shows ONLY Hover HP Tooltip (bottom-center RTS console hidden until clicked!)");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "02_field_battle_total_war_opening.png"));
 
-                        // Command Charge & advance 8.5 seconds of live Total War combat (arrows, cannonballs, melee, cavalry flank!)
+                        // Command intelligent combined-arms Advance & advance 8.5 seconds of live RTS combat (arrows, cannonballs, flank charges, melee!)
                         if (battle != null)
                         {
-                            battle.Sim.PlayerOrder = RtsTacticalOrder.Charge;
+                            battle.Sim.PlayerOrder = RtsTacticalOrder.Advance;
                             for (int k = 0; k < 170; k++) battle.Sim.Tick(0.05f);
                             // Click/Select Artillery (or Infantry) to open Bottom-Center RTS Console (大头贴 + 兵种信息 + 状态) & hover enemy!
                             var sel = battle.Sim.Units.FirstOrDefault(u => u.Arm == RtsArmType.Artillery && u.IsAlive)
@@ -206,6 +206,42 @@ namespace Orbis.Flat
                             $"Selected unit opens Bottom-Center 3D Portrait RTS Console ('{hud?.BottomRtsConsoleName}') + Hover HP Tooltip on enemy");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "03_field_battle_clash_and_projectiles.png"));
 
+                        // Continue intelligent RTS battle with Flank envelopment until cavalry shock charges disrupt formations & spawn live sprinting deserters!
+                        if (battle != null)
+                        {
+                            battle.Sim.PlayerOrder = RtsTacticalOrder.Flank;
+                            for (int k = 0; k < 240; k++)
+                            {
+                                battle.Sim.Tick(0.05f);
+                                bool hasVisibleDeserter = battle.Sim.Deserters.Any(d => !d.Escaped);
+                                if (k >= 90 && battle.Sim.TotalCharges >= 1 && battle.Sim.TotalDeserters >= 2 && hasVisibleDeserter &&
+                                    (battle.Sim.TotalRouts >= 1 || battle.Sim.Units.Any(u => u.IsDisrupted)))
+                                    break;
+                            }
+                            var disrupted = battle.Sim.Units.FirstOrDefault(u => u.IsAlive && (u.Action == RtsUnitAction.Routing || u.IsDisrupted || u.DesertersLost > 0))
+                                ?? battle.Sim.Units.FirstOrDefault(u => u.Arm == RtsArmType.Cavalry && u.IsAlive)
+                                ?? battle.Sim.Units.FirstOrDefault(u => u.IsAlive);
+                            var foe = battle.Sim.Units.FirstOrDefault(u => u.IsAlive && disrupted != null && u.Side != disrupted.Side && (u.Action == RtsUnitAction.Routing || u.IsDisrupted))
+                                ?? battle.Sim.Units.FirstOrDefault(u => u.IsAlive && disrupted != null && u.Side != disrupted.Side);
+                            if (disrupted != null) battle.SelectedUnitId = disrupted.UnitId;
+                            if (foe != null) battle.ForcedHoverUnitId = foe.UnitId;
+                        }
+                        stage = 32; waitFrames = 6;
+                        break;
+                    }
+
+                    case 32:
+                    {
+                        if (--waitFrames > 0) return;
+                        var battle = townDemo.ActiveFieldBattle;
+                        int activeDeserters = battle != null ? battle.Sim.Deserters.Count(d => !d.Escaped) : 0;
+                        float minCohesion = battle != null && battle.Sim.Units.Count > 0 ? battle.Sim.Units.Min(u => u.Cohesion) : 100f;
+                        Check(battle != null && battle.Sim.TotalCharges >= 1 && (battle.Sim.TotalFlankHits >= 1 || battle.Sim.TotalSkirmishes >= 1),
+                            $"Intelligent RTS AI executed shock charges={battle?.Sim.TotalCharges}, flanks={battle?.Sim.TotalFlankHits}, skirmishes={battle?.Sim.TotalSkirmishes}");
+                        Check(battle != null && battle.Sim.TotalDeserters >= 1 && (battle.Sim.TotalRouts >= 1 || minCohesion < 65f),
+                            $"Formation disruption triggered deserters={battle?.Sim.TotalDeserters} (active3D={activeDeserters}), routs={battle?.Sim.TotalRouts}, minCohesion={minCohesion:0}");
+                        CaptureComposite(app, cam, nav, Path.Combine(outDir, "03b_field_battle_rts_ai_and_deserters.png"));
+
                         // Now transition seamlessly into the besieged walled 3D city (攻城战：进攻方 vs 城内守军) at local noon!
                         townDemo.CloseFieldBattle(returnToMap: false);
                         app.World.Day = Math.Ceiling(app.World.Day) + 5.48 - siegeLoc.Longitude / (2.0 * Math.PI);
@@ -220,12 +256,13 @@ namespace Orbis.Flat
                         if (detail == null && --waitFrames > 0) return;
                         if (detail != null)
                         {
-                            // Ensure Tier 2 stone city walls are completely built so ramparts, gates, artillery & sortie shine!
+                            // Ensure Tier 2 stone city walls are completely built so ramparts, gates, Wengcheng barbican, moat, artillery & sortie shine!
                             if (!detail.Town.FortificationsStarted) detail.Town.StartFortifications();
                             if (detail.Town.CompletedFortificationTier < 2)
                             {
                                 detail.Town.RestoreLayout(true, detail.Town.LayoutPlan);
-                                detail.Town.TryUpgradeFortifications();
+                                detail.Town.RestoreFortifications(true, TownFortifications.TotalWork, 0);
+                                detail.Town.RestoreFortificationTiers(2, TownFortifications.TierTwoWork);
                             }
                             app.World.Day = Math.Ceiling(app.World.Day) + 6.48 - siegeLoc.Longitude / (2.0 * Math.PI);
                             detail.Town.AdvanceTo(app.CalendarDay, 1);
@@ -250,6 +287,7 @@ namespace Orbis.Flat
                         batteryVisibleDuringReload = 0;
                         if (detail?.SiegeSim != null)
                         {
+                            detail.Town.AdvanceGateMotion(1.2f); // Finish closing animation so closed gate sits 100% flush shut!
                             detail.SelectedSiegeUnitId = detail.SiegeSim.SiegeBattery.Unit.UnitId;
                             detail.ForcedHoverSiegeUnitId = detail.SiegeSim.SiegeBattery.Unit.UnitId;
                             for (int k = 0; k < 56; k++)
@@ -291,6 +329,7 @@ namespace Orbis.Flat
                         if (detail?.SiegeSim != null)
                         {
                             detail.TriggerManualSortie();
+                            detail.Town.AdvanceGateMotion(1.2f); // Let the sortie gate swing fully open to 90 deg flush inside the archway!
                             for (int k = 0; k < 78; k++)
                                 detail.SiegeSim.Tick(0.05f, enemyArtilleryActive: true);
                             detail.SelectedSiegeUnitId = detail.SiegeSim.SortieCavalry.UnitId;
@@ -334,6 +373,7 @@ namespace Orbis.Flat
 
         static void SetupWarScenario(FlatWorldApp app, FlatScrollNavigator nav, TownCivilizationDemo townDemo, EmpireWorld core)
         {
+            TownCivilizationDemo.FlatCityMaps = false;
             core.Activate();
             var realms = core.LiveRealms.Where(r => r.Capital != null && r.Capital.Alive).ToList();
 
@@ -505,6 +545,7 @@ namespace Orbis.Flat
 
         static void Finish(string outDir, int exitCode)
         {
+            TownCivilizationDemo.FlatCityMaps = true;
             SessionState.EraseString(Flag);
             EditorApplication.update -= Step;
             if (hookInstalled) { Application.logMessageReceived -= OnLog; hookInstalled = false; }

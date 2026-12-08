@@ -53,10 +53,15 @@ def release(blob):
 
 
 SHADERS = [
+    "Assets/EmpireCraft/UI/Resources/EmpireCraft/Shaders/EmpireRoadOverlay.shader",
+    "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/BattleWater.shader",
+    "Assets/ORBIS/Resources/ORBIS/FlatWorld/PhysicalTrees.shader",
+    "Assets/ORBIS/Resources/ORBIS/FlatWorld/PhysicalGrass.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/FlatMap.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/LocalSurface.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/WildlifeActors.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/TownMapRoad.shader",
+    "Assets/ORBIS/Resources/ORBIS/FlatWorld/NaturalGeographyInk.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/ScrollSurface.shader",
     "Assets/ORBIS/Resources/ORBIS/Surface.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/TreeBanks.shader",
@@ -75,6 +80,7 @@ SHADERS = [
     "Assets/ORBIS/Editor/PropShadowProbe.shader",
     "Assets/ORBIS/Editor/TerrainQualityProbe.shader",
     "Assets/ORBIS/Editor/GroundCoverProbe.shader",
+    "Assets/ORBIS/Editor/GongbiSamplingProbe.shader",
     "Assets/ORBIS/Editor/VegetationDiversityProbe.shader",
     "Assets/ORBIS/Editor/AmbientLifeProbe.shader",
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/TownGroundShadow.shader",
@@ -97,9 +103,10 @@ def verify_surface_light_properties():
     required["_SkyTex"] = "2D"
     shaders = (
         "FlatWorld/FlatMap", "FlatWorld/LocalSurface", "FlatWorld/ScrollSurface",
-        "FlatWorld/PhysicalTrees", "FlatWorld/TownMapRoad", "FlatWorld/WildlifeModels",
+        "FlatWorld/PhysicalTrees", "FlatWorld/PhysicalGrass", "FlatWorld/TownMapRoad", "FlatWorld/WildlifeModels",
         "FlatWorld/WildlifeActors", "CivilizationDemo/TownArchitecture",
         "CivilizationDemo/Han/HanPixel", "CivilizationDemo/RegionalRoof", "CivilizationDemo/TownGroundShadow",
+        "CivilizationDemo/BattleWater",
     )
     for name in shaders:
         path = ROOT / "Assets/ORBIS/Resources/ORBIS" / (name + ".shader")
@@ -126,8 +133,8 @@ def main():
                 continue
             expanded = expand(shared + "\n" + source, path.parent)
             poses = ("", "TOWN_HAN_POSE") if "#pragma multi_compile_local _ TOWN_HAN_POSE" in source else ("",)
-            # The picking pass sends workers individually and street residents in instances.
-            instances = (False, True) if path.name == "TownCrowdPicking.shader" and "#pragma multi_compile_instancing" in source else (False,)
+            # Picking and geographic tree draws support both individual and instanced meshes.
+            instances = (False, True) if path.name in ("TownCrowdPicking.shader", "PhysicalTrees.shader", "PhysicalGrass.shader") and "#pragma multi_compile_instancing" in source else (False,)
             for gamma, stage, pose, instanced in product((False, True), ("vertex", "fragment"), poses, instances):
                 entry = re.search(rf"#pragma\s+{stage}\s+(\w+)", source).group(1)
                 profile = b"vs_5_0" if stage == "vertex" else b"ps_5_0"

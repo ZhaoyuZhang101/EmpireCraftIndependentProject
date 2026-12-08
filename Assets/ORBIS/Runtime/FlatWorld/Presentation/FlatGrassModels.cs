@@ -1,0 +1,110 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal static class FlatGrassModels
+    {
+        // All dimensions are town metres. Each strip folds along a raised midrib.
+        internal static Mesh Build(bool marsh, int variant)
+        {
+            variant = Mathf.Clamp(variant, 0, 2);
+            var mesh = new Mesh { name = (marsh ? "Marsh sedge " : "Meadow grass ") + variant, hideFlags = HideFlags.DontSave };
+            var positions = new List<Vector3>(72);
+            var colours = new List<Color32>(72);
+            var margins = new List<Vector4>(72);
+            var wings = new List<Vector3>(72);
+            var triangles = new List<int>(210);
+            var random = new System.Random(781 + variant * 887 + (marsh ? 1777 : 0));
+            float Range(float a, float b) => Mathf.LerpUnclamped(a, b, (float)random.NextDouble());
+            Vector3 Direction(float angle) => new Vector3(Mathf.Cos(angle), 0, Mathf.Sin(angle));
+
+            void Vertex(Vector3 position, Vector3 wing, float leftMargin, float rightMargin,
+                        float flexHeight, float phase, Color colour)
+            {
+                positions.Add(position);
+                colours.Add(colour);
+                margins.Add(new Vector4(leftMargin, rightMargin, 1f / flexHeight, phase));
+                wings.Add(wing);
+            }
+
+            Vector3 Blade(Vector3 root, Vector3 forward, Vector3 reach, float height, float width,
+                          float flexHeight, float phase, bool spike, Color baseColour, Color tipColour)
+            {
+                int first = positions.Count;
+                Vector3 right = new Vector3(-forward.z, 0, forward.x);
+                float twist = Range(-.68f, .68f), fold = Range(.27f, .52f);
+                float arch = spike ? .03f : Range(.12f, .40f);
+                for (int row = 0; row < 3; ++row)
+                {
+                    float t = row == 0 ? 0 : row == 1 ? .42f : .76f;
+                    float halfWidth = width * (row == 0 ? (spike ? .34f : .65f) : row == 1 ? 1f : .66f);
+                    Vector3 center = root + Vector3.up * (height * t * (1 + arch * (1 - t))) + reach * (t * (.22f + .78f * t));
+                    float s = Mathf.Sin(twist * t), c = Mathf.Cos(twist * t);
+                    Vector3 side = (right * c + forward * s) * halfWidth;
+                    Vector3 ridge = (forward * c - right * s) * (halfWidth * fold);
+                    Color colour = Color.Lerp(baseColour, tipColour, t);
+                    Vertex(center - side, -side - ridge, 0, 2 * halfWidth, flexHeight, phase, colour);
+                    Vertex(center + ridge, Vector3.zero, halfWidth, halfWidth, flexHeight, phase, colour);
+                    Vertex(center + side, side - ridge, 2 * halfWidth, 0, flexHeight, phase, colour);
+                    if (row == 0) continue;
+                    int old = first + (row - 1) * 3;
+                    for (int edge = old; edge < old + 2; ++edge)
+                    {
+                        triangles.Add(edge); triangles.Add(edge + 1); triangles.Add(edge + 3);
+                        triangles.Add(edge + 1); triangles.Add(edge + 4); triangles.Add(edge + 3);
+                    }
+                }
+                Vector3 tip = root + reach + Vector3.up * height;
+                int end = positions.Count;
+                Vertex(tip, Vector3.zero, 0, 0, flexHeight, phase, tipColour);
+                triangles.Add(end - 3); triangles.Add(end - 2); triangles.Add(end);
+                triangles.Add(end - 2); triangles.Add(end - 1); triangles.Add(end);
+                return tip;
+            }
+
+            float heading = Range(0, Mathf.PI * 2);
+            Vector3 sweep = Direction(heading + 1.13f);
+            int count = 5 + (variant == 2 ? 1 : 0);
+            for (int blade = 0; blade < count; ++blade)
+            {
+                bool flowering = marsh && variant == 1 && blade == 0;
+                Vector3 outward = Direction(heading + blade * 2.39996f + Range(-.46f, .46f));
+                Vector3 root = outward * Range(.008f, marsh ? .045f : .036f);
+                float height = marsh ? Range(.35f, .63f) : Range(.17f, .37f);
+                if (flowering) height = Range(.54f, .59f);
+                float head = flowering ? Range(.070f, .102f) : 0;
+                float width = flowering ? .013f : Range(.018f, marsh ? .033f : .031f);
+                float spread = flowering ? .17f : marsh ? Range(.24f, .55f) : Range(.38f, .79f);
+                Vector3 reach = (outward * spread + sweep * Range(.06f, .18f)) * height;
+                float phase = Range(0f, Mathf.PI * 2f);
+                float shade = Range(.91f, 1.08f);
+                Color lower = marsh ? new Color(.28f, .365f, .23f) : new Color(.32f, .395f, .215f);
+                Color upper = marsh ? new Color(.475f, .535f, .31f) : new Color(.52f, .565f, .29f);
+                lower *= shade; upper *= shade;
+                lower.a = upper.a = 0; // Leaf and seed tissue respond differently to moisture and snow.
+                Vector3 end = Blade(root, outward, reach, height, width, height + head, phase, false, lower, upper);
+                if (flowering)
+                {
+                    // The culm runs up inside the spike. Their junction stays solid even when a
+                    // grazing view filters out the thinnest portion of the stalk.
+                    float overlap = .040f;
+                    Vector3 collar = end - Vector3.up * overlap - reach * (1.78f * overlap / height);
+                    Blade(collar, outward, reach * .22f, head + overlap, .019f, height + head, phase, true,
+                          new Color(.40f, .345f, .225f, 1), new Color(.55f, .47f, .31f, 1));
+                }
+            }
+
+            mesh.SetVertices(positions);
+            mesh.SetColors(colours);
+            mesh.SetUVs(0, margins);
+            mesh.SetUVs(1, wings);
+            mesh.SetTriangles(triangles, 0);
+            mesh.RecalculateNormals();
+            // Include wind and the furthest grazing cast, which share this instanced mesh.
+            float radius = marsh ? 2.22f : 1.28f, top = marsh ? .73f : .40f;
+            mesh.bounds = new Bounds(Vector3.up * (top * .5f), new Vector3(2 * radius, top + .02f, 2 * radius));
+            return mesh;
+        }
+    }
+}
