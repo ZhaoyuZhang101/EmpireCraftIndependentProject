@@ -319,6 +319,33 @@ namespace Orbis.Flat
             return true;
         }
 
+        /// <summary>
+        /// Whether a close-up fill-in tree (drawn only, never harvested or saved) may stand here: the
+        /// same road strip, river curves, surveyed coast and settlement clearings as the standing timber.
+        /// Height and crown radius are in tiles.
+        /// </summary>
+        public static bool AllowsUnderstorey(WorldData w,double lon,double lat,float height,float radius)
+        {
+            if (w?.Facts == null || !Valid(lon,lat)) return false;
+            double x = (Wrap(lon)/Tau + .5)*w.Width, y = (lat/Math.PI + .5)*w.Height;
+            int col = Math.Min(w.Width-1,Math.Max(0,(int)Math.Floor(x))), row = (int)Math.Floor(y);
+            if (row < 0 || row >= w.Height) return false;
+            int tile = row*w.Width + col;
+            var structure = w.Buildings[tile];
+            if ((structure != Structure.None && structure != Structure.Road) || FlatTerrainAnalysis.AreaWater(w.Water[tile])) return false;
+            double fx = x - col, fy = y - row, cos = Math.Cos(lat);
+            if (structure == Structure.Road && RoadCoversTrunk(ConnectedRoadArms(w,tile),(fx - .5)*cos,fy - .5,height,cos)) return false;
+            var rivers = w.Facts.RiverCurves;
+            if ((rivers == null || rivers.SegmentCount == 0 || rivers.TileSegmentCount(tile) > 0) &&
+                FlatWaterGeometry.RiverDistance(w,tile,(float)fx,(float)fy) <= radius + .008f) return false;
+            if (!InlandBounds(w,x,y,x,y,radius + .008) && !DryCrown(w,lon,lat,radius)) return false;
+            if (Worlds.TryGetValue(w,out var state)) lock (state)
+            {
+                if (InsideTown(state,tile,lon,lat,radius*Tau/w.Width)) return false;
+            }
+            return true;
+        }
+
         static bool InsideTown(State state,int tile,double lon,double lat,double margin)
         {
             if (state.Towns.TryGetValue(tile,out var towns)) foreach (var town in towns)

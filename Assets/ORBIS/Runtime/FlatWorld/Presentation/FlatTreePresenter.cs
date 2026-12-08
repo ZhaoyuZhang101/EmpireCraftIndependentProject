@@ -60,9 +60,10 @@ namespace Orbis.Flat
         Matrix4x4 lastVP;
         public bool IsDrawingModels { get; private set; }
         bool regionalSprites;
+        int fillCount;
         public int VisibleSprites => regionalSprites ? drawn.Count : 0;
         public bool CanPickIndividuals => (regionalSprites || IsDrawingModels) && nav.PixelsPerTile>=PickPixelsPerTile;
-        public int VisibleCount => IsDrawingModels?drawn.Count:0;
+        public int VisibleCount => IsDrawingModels?drawn.Count-fillCount:0;
 #if UNITY_EDITOR
         int hiddenTile=-1,hiddenSlot=-1;
         internal void IsolateTreePixels(int tile,int slot,bool hidden)
@@ -75,7 +76,7 @@ namespace Orbis.Flat
         {
             if(!IsDrawingModels)return false;
             foreach(var item in drawn)
-                if(item.Tree.Tile==tile && item.Tree.Slot==slot && item.Group.Shape!=null)return true;
+                if(!item.Fill && item.Tree.Tile==tile && item.Tree.Slot==slot && item.Group.Shape!=null)return true;
             return false;
         }
 #endif
@@ -97,6 +98,7 @@ namespace Orbis.Flat
         struct Drawn
         {
             public FlatTreeInstance Tree;
+            public bool Fill; // drawn only, for close-up scale: not a tree of its own
             public Group Group;
             public Batch Batch;
             public int BatchIndex;
@@ -327,42 +329,34 @@ namespace Orbis.Flat
 
         void Rebuild(float pixels)
         {
-            drawn.Clear();
+            drawn.Clear();fillCount=0;
             foreach(var group in groups.Values)
             {group.Count=0;foreach(var batch in group.Batches)batch.Count=0;}
             var rect=camera.pixelRect;
+            float stature=CloseStature(pixels);
+            // Fill-in trees per standing tree, growing in one at a time as the camera closes.
+            float fill=regionalSprites||stature>=.999f?0:Mathf.Min(MaxFill,(1/stature-1)*FillPerShrink);
             foreach(var tree in candidates)
             {
 #if UNITY_EDITOR
                 if(tree.Tile==hiddenTile && tree.Slot==hiddenSlot)continue;
 #endif
-                float heightPx=tree.HeightInTiles*pixels;
-                float margin=heightPx*(regionalSprites?2.2f:ShadowReach)+3;
-                if(!nav.TryTownSurface(new PlanetLocation(tree.Longitude,tree.Latitude),camera,rect,margin,out var at,out var frame))continue;
-                bool detailed=IsDrawingModels&&heightPx>=18;
-                Vector3 up=frame*Vector3.up;
-                if(!nav.IsFlat&&Vector3.Dot(up,camera.transform.position-at)<=0)continue;
-                int variant=Math.Min(2,(int)(tree.Variation*3));
-                int key=regionalSprites ? -1 : (tree.IsStump?64+(int)tree.Species*2:((int)tree.Species*3+variant)*2)+(detailed?1:0);
-                if(!groups.TryGetValue(key,out var group))
+                Place(tree,tree.Longitude,tree.Latitude,tree.HeightInTiles*stature,tree.Variation,false,pixels,rect);
+                if(fill<=0||tree.IsStump)continue;
+                // The map-scale crown stood for a grove. Scatter it, sunflower-fashion, over that crown.
+                uint seed=FMath.Hash(unchecked((uint)tree.Tile*9u+(uint)tree.Slot)^0x51ed27u);
+                double cos=Math.Max(.05,Math.Cos(tree.Latitude));
+                for(int i=0;i<Mathf.CeilToInt(fill);i++)
                 {
-                    var shape=regionalSprites?null:FlatTreeModels.Build(tree.Species,variant,detailed,tree.IsStump);
-                    var mesh=regionalSprites?regionalQuad:shape.Upload(tree.IsStump?"Harvested tree stump":tree.Species+" geographic tree");
-                    if(!regionalSprites)mesh.bounds=new Bounds(new Vector3(0,.5f,0),new Vector3(ShadowReach*2,1.28f,ShadowReach*2));
-                    group=new Group{Shape=shape,Mesh=mesh};
-                    groups.Add(key,group);
+                    uint id=FMath.Hash(seed+(uint)i*0x9e3779b9u);
+                    float grow=Mathf.Clamp01(fill-i)*(.62f+.5f*FMath.Unit(id^0x2c1bu));
+                    float height=tree.HeightInTiles*stature*grow,radius=tree.RadiusInTiles*stature*grow;
+                    double reach=tree.RadiusInTiles*(.30+.70*Math.Sqrt((i+.5+.6*FMath.Unit(id^0x7a3u))/MaxFill));
+                    double turn=i*2.39996323+tree.Variation*Math.PI*2+.4*FMath.Unit(id^0x1f9u);
+                    double lat=tree.Latitude+reach*Math.Sin(turn)*tileAngle,lon=tree.Longitude+reach*Math.Cos(turn)*tileAngle/cos;
+                    if(!FlatPhysicalTrees.AllowsUnderstorey(world,lon,lat,height,radius))continue;
+                    Place(tree,lon,lat,height,FMath.Unit(id^0x63d5u),true,pixels,rect);
                 }
-                float scale=tree.HeightInTiles*tileAngle,yaw=tree.Variation*Mathf.PI*2;
-                var matrix=Matrix4x4.TRS(at+up*(scale*.006f),frame*Quaternion.Euler(0,yaw*Mathf.Rad2Deg,0),Vector3.one*scale);
-                var weather=Weather(tree);var localWind=regionalSprites?Vector2.zero:LocalWind(tree.Tile,yaw)*.10f;
-                var geo=new Vector4((float)tree.Longitude,(float)tree.Latitude,yaw,(int)tree.Species);
-                var life=new Vector4(weather.x,weather.y,tree.FruitReady?1:0,tree.Variation);
-                var flow=new Vector4(localWind.x,localWind.y,tree.RadiusInTiles/tree.HeightInTiles,tree.IsStump?1:0);
-                int block=group.Count/BatchSize,index=group.Count%BatchSize;
-                if(block==group.Batches.Count)group.Batches.Add(new Batch());
-                var batch=group.Batches[block];
-                batch.Matrices[index]=matrix;batch.Geo[index]=geo;batch.Flow[index]=flow;batch.Life[index]=life;batch.Count++;group.Count++;
-                drawn.Add(new Drawn{Tree=tree,Group=group,Batch=batch,BatchIndex=index,Matrix=matrix,Centre=at+up*(scale*.49f),Scale=scale,Life=life,Geo=geo,Flow=flow});
             }
             foreach(var group in groups.Values)foreach(var batch in group.Batches)
             {
@@ -370,6 +364,52 @@ namespace Orbis.Flat
                 batch.Properties.SetVectorArray(LifeId,batch.Life);batch.Properties.SetVectorArray(GeoId,batch.Geo);
                 batch.Properties.SetVectorArray(FlowId,batch.Flow);
             }
+        }
+
+        // At map zoom a tree stands for its whole grove and is drawn far larger than life. Closing in
+        // on towns it shrinks towards house proportions (about twice a town house's size), and
+        // fill-in trees take over the ground its crown covered.
+        const float ShrinkFromPixelsPerTile=180f,ShrinkFullPixelsPerTile=1100f,MinStature=.14f;
+        const int MaxFill=10;
+        const float FillPerShrink=1.6f;
+
+        static float CloseStature(float pixels)
+        {
+            if(pixels<=ShrinkFromPixelsPerTile)return 1;
+            float t=Mathf.Clamp01(Mathf.Log(pixels/ShrinkFromPixelsPerTile)/Mathf.Log(ShrinkFullPixelsPerTile/ShrinkFromPixelsPerTile));
+            return Mathf.Exp(Mathf.Log(MinStature)*t*t*(3-2*t));
+        }
+
+        void Place(FlatTreeInstance tree,double lon,double lat,float heightInTiles,float variation,bool fill,float pixels,Rect rect)
+        {
+            float heightPx=heightInTiles*pixels;
+            float margin=heightPx*(regionalSprites?2.2f:ShadowReach)+3;
+            if(!nav.TryTownSurface(new PlanetLocation(lon,lat),camera,rect,margin,out var at,out var frame))return;
+            bool detailed=IsDrawingModels&&heightPx>=18;
+            Vector3 up=frame*Vector3.up;
+            if(!nav.IsFlat&&Vector3.Dot(up,camera.transform.position-at)<=0)return;
+            int variant=Math.Min(2,(int)(variation*3));
+            int key=regionalSprites ? -1 : (tree.IsStump?64+(int)tree.Species*2:((int)tree.Species*3+variant)*2)+(detailed?1:0);
+            if(!groups.TryGetValue(key,out var group))
+            {
+                var shape=regionalSprites?null:FlatTreeModels.Build(tree.Species,variant,detailed,tree.IsStump);
+                var mesh=regionalSprites?regionalQuad:shape.Upload(tree.IsStump?"Harvested tree stump":tree.Species+" geographic tree");
+                if(!regionalSprites)mesh.bounds=new Bounds(new Vector3(0,.5f,0),new Vector3(ShadowReach*2,1.28f,ShadowReach*2));
+                group=new Group{Shape=shape,Mesh=mesh};
+                groups.Add(key,group);
+            }
+            float scale=heightInTiles*tileAngle,yaw=variation*Mathf.PI*2;
+            var matrix=Matrix4x4.TRS(at+up*(scale*.006f),frame*Quaternion.Euler(0,yaw*Mathf.Rad2Deg,0),Vector3.one*scale);
+            var weather=Weather(tree);var localWind=regionalSprites?Vector2.zero:LocalWind(tree.Tile,yaw)*.10f;
+            var geo=new Vector4((float)lon,(float)lat,yaw,(int)tree.Species);
+            var life=new Vector4(weather.x,weather.y,!fill&&tree.FruitReady?1:0,variation);
+            var flow=new Vector4(localWind.x,localWind.y,tree.RadiusInTiles/tree.HeightInTiles,tree.IsStump?1:0);
+            int block=group.Count/BatchSize,index=group.Count%BatchSize;
+            if(block==group.Batches.Count)group.Batches.Add(new Batch());
+            var batch=group.Batches[block];
+            batch.Matrices[index]=matrix;batch.Geo[index]=geo;batch.Flow[index]=flow;batch.Life[index]=life;batch.Count++;group.Count++;
+            if(fill)fillCount++;
+            drawn.Add(new Drawn{Tree=tree,Fill=fill,Group=group,Batch=batch,BatchIndex=index,Matrix=matrix,Centre=at+up*(scale*.49f),Scale=scale,Life=life,Geo=geo,Flow=flow});
         }
 
         void Record(Group group,Batch batch,Material drawMaterial)
@@ -398,6 +438,7 @@ namespace Orbis.Flat
             bool hit=false;
             foreach(var item in drawn)
             {
+                if(item.Fill)continue; // only real trees can be picked, felled or harvested
                 var offset=item.Centre-ray.origin;float d=Vector3.Dot(offset,ray.direction),bound=item.Scale*1.04f;
                 if(d+bound<=0||d-bound>nearest||(offset-ray.direction*d).sqrMagnitude>bound*bound)continue;
                 var inverse=item.Matrix.inverse;
