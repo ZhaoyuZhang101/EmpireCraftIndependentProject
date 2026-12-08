@@ -761,6 +761,12 @@
     align-items: center; justify-content: center;
 }
 .ec-wiki-seal-text { color: rgb(255, 243, 200); font-size: 12px; -unity-text-align: middle-center; white-space: normal; }
+/* 生成的国旗、圆徽：整图贴满，去掉占位的底色与描边 */
+.ec-wiki-flag-img { background-color: rgba(0, 0, 0, 0); -unity-background-scale-mode: stretch-to-fill; }
+.ec-wiki-badge-img {
+    width: 56px; height: 56px; background-color: rgba(0, 0, 0, 0); border-width: 0;
+    -unity-background-scale-mode: scale-to-fit;
+}
 .ec-wiki-emblem-cap { color: var(--ec-grey); font-size: 12px; margin-top: 4px; }
 
 /* Fact rows (strictly right-aligned values per ui-style.md §1.8) */

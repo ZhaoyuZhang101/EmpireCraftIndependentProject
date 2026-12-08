@@ -828,12 +828,58 @@ namespace EmpireCraft.UI
             return box;
         }
 
+        // 国旗、国徽照模组的生成器画(见 Core/Flags/PolityFlags)；同一组参数只成一次贴图
+        static readonly Dictionary<PolityFlags.Picture, Texture2D> flagTextures = new Dictionary<PolityFlags.Picture, Texture2D>();
+
+        static Texture2D FlagTexture(PolityFlags.Picture pic)
+        {
+            if (pic == null) return null;
+            if (flagTextures.TryGetValue(pic, out var hit) && hit != null) return hit;
+            if (flagTextures.Count > 300)
+            {
+                foreach (var old in flagTextures.Values) if (old != null) UnityEngine.Object.Destroy(old);
+                flagTextures.Clear();
+            }
+            var tex = new Texture2D(pic.Width, pic.Height, TextureFormat.RGBA32, false)
+            {
+                filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, hideFlags = HideFlags.DontSave
+            };
+            var px = new Color32[pic.Width * pic.Height];
+            for (int y = 0; y < pic.Height; y++)
+                for (int x = 0; x < pic.Width; x++)
+                {
+                    int o = (y * pic.Width + x) * 4;
+                    px[(pic.Height - 1 - y) * pic.Width + x] = new Color32(pic.Rgba[o], pic.Rgba[o + 1], pic.Rgba[o + 2], pic.Rgba[o + 3]);
+                }
+            tex.SetPixels32(px);
+            tex.Apply(false, true);
+            flagTextures[pic] = tex;
+            return tex;
+        }
+
+        static Texture2D PolityFlagTexture(EmpireWorld w, int polityId, bool badge)
+        {
+            PolityFlags.KitPath = System.IO.Path.Combine(Application.streamingAssetsPath, "flagkit", "FlagKit.bin");
+            try { return FlagTexture(badge ? PolityFlags.BadgeOf(w, polityId) : PolityFlags.FlagOf(w, polityId)); }
+            catch (Exception e) { Debug.LogWarning("[EmpireCraft] wiki flag: " + e.Message); return null; }
+        }
+
         VisualElement BuildFlagBadge(WikiArticleModel art)
         {
             var wrap = new VisualElement { pickingMode = PickingMode.Ignore };
             wrap.AddToClassList("ec-wiki-emblem");
             var flag = new VisualElement { pickingMode = PickingMode.Ignore };
             flag.AddToClassList("ec-wiki-flag");
+            var tex = PolityFlagTexture(getWorld?.Invoke(), art.PolityId, false);
+            if (tex != null)
+            {
+                flag.AddToClassList("ec-wiki-flag-img");
+                flag.style.backgroundImage = new StyleBackground(tex);
+                flag.style.width = 84; flag.style.height = Mathf.RoundToInt(84f * tex.height / tex.width);
+                wrap.Add(flag);
+                wrap.Add(Hud.Text(T("国旗"), "ec-wiki-emblem-cap"));
+                return wrap;
+            }
             flag.style.backgroundColor = Hud.Rgb(art.Color);
             string glyph = art.Title.Length > 0 ? art.Title.Substring(0, Math.Min(2, art.Title.Length)) : "国";
             flag.Add(Hud.Text(glyph, "ec-wiki-flag-glyph"));
@@ -848,6 +894,15 @@ namespace EmpireCraft.UI
             wrap.AddToClassList("ec-wiki-emblem");
             var seal = new VisualElement { pickingMode = PickingMode.Ignore };
             seal.AddToClassList("ec-wiki-seal");
+            var tex = PolityFlagTexture(getWorld?.Invoke(), art.PolityId, true);
+            if (tex != null)
+            {
+                seal.AddToClassList("ec-wiki-badge-img");
+                seal.style.backgroundImage = new StyleBackground(tex);
+                wrap.Add(seal);
+                wrap.Add(Hud.Text(T("国徽"), "ec-wiki-emblem-cap"));
+                return wrap;
+            }
             string title = art.Title ?? "";
             string first = title.Length > 0 ? title.Substring(0, 1) : "国";
             string sealText = (title.Length <= 2 || title.EndsWith("朝", StringComparison.Ordinal))
