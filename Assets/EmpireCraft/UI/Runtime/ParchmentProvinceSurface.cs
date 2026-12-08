@@ -8,11 +8,13 @@ namespace Orbis.Flat
 {
     // The atlas' existing indexed wash accepts geographic districts as well as city districts.
     // Dense render slots keep retired, durable province identifiers out of GPU allocation sizes.
-    // On the pre-made Earth preset, a dedicated 8192x4096-resolution Eurasia CK3 crop texture
-    // (4050x1956, ~31.7 MB) supplies exact CK3 polygon boundaries and sub-pixel CPU picking,
-    // with micro-counties adjacency-merged along genuine CK3 edges (zero coarse square tile fallbacks).
+    // On the pre-made Earth preset, a dedicated 8192x4096 global RG16 province texture (67 MB,
+    // CK3 Eurasia + EU5 Rest-of-World + Polar) supplies exact polygon boundaries and sub-pixel CPU picking,
+    // with micro-provinces adjacency-merged along genuine edges (zero coarse square tile fallbacks).
     internal sealed class ParchmentProvinceSurface : IDisposable
     {
+        struct Rg8 { public byte R, G; }
+
         readonly WorldData world;
         readonly NaturalProvinceMap provinces;
         readonly Dictionary<int, int> slots = new Dictionary<int, int>();
@@ -25,7 +27,7 @@ namespace Orbis.Flat
         readonly Texture2D districts;
         readonly EarthProvinceTemplate earthTemplate;
         Texture2D colors, patch, earthCk3Crop;
-        int[] earthCropSlots;
+        ushort[] earthCropSlots;
         long observedRevision;
         bool rebuild;
         int publishedColors;
@@ -185,13 +187,16 @@ namespace Orbis.Flat
                 }
             }
 
-            // 2) Decode the 8192x4096 Eurasia crop (4050x1956).
+            // 2) Decode the 8192x4096 Earth province crop (full globe or regional crop).
             var cropTpl = new ushort[cw * ch];
             tpl.DecodeCrop(cropTpl, useDuchies);
 
-            // 3) Adjacency-merge ANY micro-county/micro-island whose template ID didn't survive at coarse
-            //    world width (e.g. Earth1024/Earth512) into its most-bordering surviving CK3 neighbor!
-            //    This guarantees ZERO raw square tile edges ever appear inside CK3 Eurasia.
+            // 3) Adjacency-merge ANY micro-province/micro-island whose template ID didn't survive at coarse
+            //    world width (e.g. Earth1024/Earth512) into its most-bordering surviving neighbor!
+            //    Playable provinces strongly prefer merging into playable neighbors (keeping narrow Sahara/Amazon/
+            //    Siberia corridors playable rather than swallowed by adjacent wasteland), and vice versa.
+            int playableLimit = useDuchies ? tpl.DuchyCount : tpl.CountyCount;
+            bool wrapX = cw == fw;
             var unmappedEdges = new Dictionary<ushort, Dictionary<ushort, int>>();
             for (int ly = 0; ly < ch; ly++)
             {
@@ -201,9 +206,10 @@ namespace Orbis.Flat
                     ushort a = cropTpl[row + lx];
                     if (a == 0 || a > maxTplId) continue;
                     bool aMissing = tplToPid[a] == 0;
-                    if (lx + 1 < cw)
+                    int nx = lx + 1 < cw ? lx + 1 : (wrapX ? 0 : -1);
+                    if (nx >= 0)
                     {
-                        ushort b = cropTpl[row + lx + 1];
+                        ushort b = cropTpl[row + nx];
                         if (b > 0 && b <= maxTplId && b != a)
                         {
                             if (aMissing) RecordEdge(a, b);
@@ -233,16 +239,26 @@ namespace Orbis.Flat
                 var resolved = new List<(ushort tpl, int pid)>();
                 foreach (var pair in unmappedEdges)
                 {
-                    int bestPid = 0, bestCnt = 0;
+                    bool fromPlayable = pair.Key <= playableLimit;
+                    int bestSamePid = 0, bestSameCnt = 0;
+                    int bestAnyPid = 0, bestAnyCnt = 0;
                     foreach (var nb in pair.Value)
                     {
                         int npid = tplToPid[nb.Key];
-                        if (npid > 0 && (nb.Value > bestCnt || (nb.Value == bestCnt && npid < bestPid)))
+                        if (npid <= 0) continue;
+                        bool nbPlayable = nb.Key <= playableLimit;
+                        if (nbPlayable == fromPlayable && (nb.Value > bestSameCnt || (nb.Value == bestSameCnt && npid < bestSamePid)))
                         {
-                            bestCnt = nb.Value;
-                            bestPid = npid;
+                            bestSameCnt = nb.Value;
+                            bestSamePid = npid;
+                        }
+                        if (nb.Value > bestAnyCnt || (nb.Value == bestAnyCnt && npid < bestAnyPid))
+                        {
+                            bestAnyCnt = nb.Value;
+                            bestAnyPid = npid;
                         }
                     }
+                    int bestPid = bestSamePid > 0 ? bestSamePid : bestAnyPid;
                     if (bestPid > 0) resolved.Add((pair.Key, bestPid));
                 }
                 if (resolved.Count == 0) break;
@@ -253,27 +269,29 @@ namespace Orbis.Flat
                 }
             }
 
-            // 4) Upload the 4050x1956 RGBA32 crop texture and retain compact CPU slots for exact sub-pixel picking.
+            // 4) Upload the 8192x4096 RG16 texture (2 bytes/px = 16-bit slot index) and retain ushort[] CPU slots.
             if (!earthCk3Crop || earthCk3Crop.width != cw || earthCk3Crop.height != ch)
             {
                 if (earthCk3Crop) Object.Destroy(earthCk3Crop);
-                earthCk3Crop = NewTexture(cw, ch, TextureFormat.RGBA32, "Atlas Earth 8K CK3 crop");
+                earthCk3Crop = NewTexture(cw, ch, TextureFormat.RG16, "Atlas Earth 8K province map");
             }
             if (earthCropSlots == null || earthCropSlots.Length != cw * ch)
-                earthCropSlots = new int[cw * ch];
+                earthCropSlots = new ushort[cw * ch];
 
-            var tplToSlot = new int[maxTplId + 1];
-            var tplToColor = new Color32[maxTplId + 1];
+            var tplToSlot = new ushort[maxTplId + 1];
+            var tplToRg = new Rg8[maxTplId + 1];
             for (int t = 1; t <= maxTplId; t++)
             {
                 int pid = tplToPid[t];
                 if (pid <= 0) continue;
                 int slot = SlotForProvince(pid);
-                tplToSlot[t] = slot;
-                tplToColor[t] = new Color32((byte)slot, (byte)(slot >> 8), (byte)(slot >> 16), (byte)(slot >> 24));
+                if (slot <= 0 || slot > ushort.MaxValue) continue;
+                ushort s16 = (ushort)slot;
+                tplToSlot[t] = s16;
+                tplToRg[t] = new Rg8 { R = (byte)s16, G = (byte)(s16 >> 8) };
             }
 
-            var shapePixels = earthCk3Crop.GetPixelData<Color32>(0);
+            var shapePixels = earthCk3Crop.GetPixelData<Rg8>(0);
             bool edited = provinces.Revision > 1;
             if (!edited)
             {
@@ -289,7 +307,7 @@ namespace Orbis.Flat
                     else
                     {
                         earthCropSlots[i] = tplToSlot[tid];
-                        shapePixels[i] = tplToColor[tid];
+                        shapePixels[i] = tplToRg[tid];
                     }
                 }
             }
@@ -316,10 +334,9 @@ namespace Orbis.Flat
                         if (tilePid > 0 && (!pidToTpl.TryGetValue(tilePid, out ushort tileTpl) || tileTpl != tid))
                             pid = tilePid;
                         int slot = pid > 0 ? SlotForProvince(pid) : 0;
-                        earthCropSlots[i] = slot;
-                        shapePixels[i] = slot > 0
-                            ? new Color32((byte)slot, (byte)(slot >> 8), (byte)(slot >> 16), (byte)(slot >> 24))
-                            : default;
+                        ushort s16 = (slot > 0 && slot <= ushort.MaxValue) ? (ushort)slot : (ushort)0;
+                        earthCropSlots[i] = s16;
+                        shapePixels[i] = s16 > 0 ? new Rg8 { R = (byte)s16, G = (byte)(s16 >> 8) } : default;
                     }
                 }
             }

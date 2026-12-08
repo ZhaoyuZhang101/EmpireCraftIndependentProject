@@ -667,8 +667,9 @@ public static partial class RulesChecks
     {
         var tpl = EarthProvinceTemplate.TryGetDefault();
         Check(tpl != null && tpl.FullWidth == 8192 && tpl.FullHeight == 4096 &&
-              tpl.CountyCount >= 3000 && tpl.DuchyCount >= 770 && tpl.ImpassableCount > 500,
-            $"Loaded 8192x4096 ECP2 CK3 Eurasia template (counties={tpl?.CountyCount}, duchies={tpl?.DuchyCount}, impass={tpl?.ImpassableCount}).");
+              tpl.CropWidth == 8192 && tpl.CropHeight == 4096 &&
+              tpl.CountyCount >= 4500 && tpl.DuchyCount >= 1050 && tpl.ImpassableCount >= 1400,
+            $"Loaded full-globe 8192x4096 ECP2 Earth template (counties={tpl?.CountyCount}, duchies={tpl?.DuchyCount}, impass={tpl?.ImpassableCount}).");
 
         string resDir = System.IO.Path.Combine("Assets", "ORBIS", "Resources", "ORBIS", "FlatWorld");
         byte[] rivers = System.IO.File.ReadAllBytes(System.IO.Path.Combine(resDir, "EarthRivers.bytes"));
@@ -678,7 +679,7 @@ public static partial class RulesChecks
             byte[] heights = System.IO.File.ReadAllBytes(System.IO.Path.Combine(resDir, $"Earth{w}.bytes"));
             byte[] water = System.IO.File.ReadAllBytes(System.IO.Path.Combine(resDir, $"EarthWater{w}.bytes"));
             var map = FlatGenerator.Generate(w, w / 2, "EARTH-CK3-EURASIA", TerrainPreset.Earth, default, heights, water, rivers);
-            Check(map.NaturalProvinces != null && map.NaturalProvinces.Count > 500,
+            Check(map.NaturalProvinces != null && map.NaturalProvinces.Count > 1000,
                 $"Earth{w} built NaturalProvinces cleanly (total={map.NaturalProvinces?.Count}).");
 
             int CountInBox(double lo0, double lo1, double la0, double la1)
@@ -699,8 +700,13 @@ public static partial class RulesChecks
             int euCount = CountInBox(-10, 20, 36, 58);
             int cnCount = CountInBox(100, 123, 20, 42);
             int naCount = CountInBox(-120, -75, 25, 50);
-            Check(euCount >= (w >= 1024 ? 300 : 100) && cnCount >= (w >= 1024 ? 180 : 60) && naCount >= 40,
-                $"Earth{w} Eurasia CK3 + Americas fallback counts healthy (EU={euCount}, CN={cnCount}, NA={naCount}).");
+            int afCount = CountInBox(-15, 45, -34, 34);
+            int saCount = CountInBox(-78, -36, -50, 10);
+            int auCount = CountInBox(114, 154, -40, -12);
+            Check(euCount >= (w >= 1024 ? 300 : 100) && cnCount >= (w >= 1024 ? 180 : 60) &&
+                  naCount >= (w >= 1024 ? 180 : 40) && afCount >= (w >= 1024 ? 220 : 50) &&
+                  saCount >= (w >= 1024 ? 80 : 25) && auCount >= (w >= 1024 ? 30 : 12),
+                $"Earth{w} global province counts healthy (EU={euCount}, CN={cnCount}, NA={naCount}, AF={afCount}, SA={saCount}, AU={auCount}).");
 
             // Full FlatSave round-trip exercises NaturalProvinceMap.Restore (strict 4-connectivity + RestoreMaximum check!).
             byte[] flatBytes = FlatSave.Encode(map);
@@ -754,6 +760,17 @@ public static partial class RulesChecks
                 int pidHanoi = PidNear(105.85, 21.03, "升龙");
                 Check(pidRoma > 0 && pidParis > 0 && pidDanzig > 0 && pidBian > 0 && pidHenan > 0 && pidKyoto > 0 && pidBaghdad > 0 && pidHanoi > 0,
                     $"Resolved iconic CK3 Chinese counties on Earth1024 (Roma={pidRoma}, Paris={pidParis}, Danzig={pidDanzig}, Bian={pidBian}, Henan={pidHenan}, Kyoto={pidKyoto}, Baghdad={pidBaghdad}, Hanoi={pidHanoi}).");
+
+                // Verify EU5 global Rest-of-World provinces across Africa, North/South America, Oceania, and Siberia!
+                int pidCairo = PidNear(31.24, 30.04, "开罗");
+                int pidZimbabwe = PidNear(30.93, -20.27, "上伦德");
+                int pidCahokia = PidNear(-90.06, 38.65, "卡霍基亚");
+                int pidAnahuac = PidNear(-99.13, 19.43, "阿纳瓦克");
+                int pidLaPlata = PidNear(-58.38, -34.60, "拉普拉塔");
+                int pidDharug = PidNear(151.21, -33.87, "达鲁格");
+                int pidSurgut = PidNear(73.40, 61.25, "苏尔古特");
+                Check(pidCairo > 0 && pidZimbabwe > 0 && pidCahokia > 0 && pidAnahuac > 0 && pidLaPlata > 0 && pidDharug > 0 && pidSurgut > 0,
+                    $"Resolved iconic EU5 Chinese provinces across all non-Eurasian continents (Cairo={pidCairo}, Zimbabwe={pidZimbabwe}, Cahokia={pidCahokia}, Anahuac={pidAnahuac}, LaPlata={pidLaPlata}, Sydney={pidDharug}, Surgut={pidSurgut}).");
 
                 // Verify CK3 cultural_names exonyms (on Earth1024 provinces + direct 4096 template check for Byzantion)!
                 bool okDzSlav = ParchmentProvinceLabels.TryGetEarthCk3ProvinceName(eworld, pidDanzig, "Slavonic", out string dzSlav);

@@ -652,6 +652,10 @@ namespace EmpireCraft.UI
                 await CaptureRegion(12.0, 47.0, 14f, "01_Earth1024_Europe.png");
                 await CaptureRegion(116.0, 33.5, 13f, "02_Earth1024_EastAsia.png");
                 await CaptureRegion(60.0, 28.0, 12f, "03_Earth1024_MidEast_India.png");
+                await CaptureRegion(-92.0, 37.0, 10f, "08_Earth1024_NorthAmerica.png");
+                await CaptureRegion(-62.0, -18.0, 9f, "09_Earth1024_SouthAmerica.png");
+                await CaptureRegion(22.0, -4.0, 9f, "10_Earth1024_Africa.png");
+                await CaptureRegion(142.0, -28.0, 9f, "11_Earth1024_Australia_NZ.png");
                 await CaptureRegion(65.0, 38.0, 4.5f, "04_Earth1024_World_Atlas.png", atlasOverview: true);
 
                 // Also verify Political mode ("政区") uses exact crisp CK3 borders on Earth1024!

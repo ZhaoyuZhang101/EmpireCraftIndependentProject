@@ -6,9 +6,9 @@ float4 _ParchmentTheme;
 Texture2D _ParchmentDistricts;
 Texture2D _ParchmentThemeColors;
 
-// High-resolution pre-baked Earth CK3 Eurasia crop (8192x4096 native CK3 resolution, 4050x1956 crop).
-// Water/lake/lagoon margins are Chamfer-8 dilated so every Eurasia land pixel, coast and island
-// satisfies all-4-corners valid with zero probe seam flips and zero procedural warp.
+// High-resolution pre-baked Earth global province map (8192x4096: CK3 Eurasia + EU5 Rest-of-World + Polar).
+// Stored in TextureFormat.RG16 (2 bytes/px = 16-bit slot index) with Chamfer-8 coastal/lake dilation so every
+// land pixel, coast, island and antimeridian crossing satisfies all-4-corners valid with zero procedural warp.
 Texture2D _EarthCk3Crop;
 float4 _EarthCk3Bounds; // xy = (u0, v0), zw = (uSpan, vSpan)
 float4 _EarthCk3Size;   // xy = (cropW, cropH), zw = (1/cropW, 1/cropH)
@@ -28,8 +28,13 @@ float4 FlatParchmentDistrictColor(int2 tile)
 
 uint FlatEarthCk3Slot(int2 hrTile)
 {
-    uint4 bytes = (uint4)round(_EarthCk3Crop.Load(int3(hrTile, 0)) * 255);
-    return bytes.x | (bytes.y << 8) | (bytes.z << 16) | (bytes.w << 24);
+    int cw = (int)_EarthCk3Size.x;
+    int ch = (int)_EarthCk3Size.y;
+    if (_EarthCk3Bounds.z >= .999) hrTile.x = (hrTile.x % cw + cw) % cw;
+    else hrTile.x = clamp(hrTile.x, 0, cw - 1);
+    hrTile.y = clamp(hrTile.y, 0, ch - 1);
+    uint2 bytes = (uint2)round(_EarthCk3Crop.Load(int3(hrTile, 0)).xy * 255);
+    return bytes.x | (bytes.y << 8);
 }
 
 float4 FlatParchmentPaletteColor(uint slot)
@@ -68,7 +73,8 @@ float3 FlatParchmentThemeWash(float3 sheet, float2 cell, float water, float rive
     {
         float2 uv = float2(frac(cell.x * _MapSize.z), saturate(cell.y * _MapSize.w));
         float2 hrCell = (uv - _EarthCk3Bounds.xy) / max(_EarthCk3Bounds.zw, 1e-6) * _EarthCk3Size.xy;
-        if (hrCell.x >= 0.5 && hrCell.x <= _EarthCk3Size.x - 0.5 &&
+        bool fullLon = _EarthCk3Bounds.z >= .999;
+        if ((fullLon || (hrCell.x >= 0.5 && hrCell.x <= _EarthCk3Size.x - 0.5)) &&
             hrCell.y >= 0.5 && hrCell.y <= _EarthCk3Size.y - 0.5)
         {
             float2 hp = hrCell - .5;
