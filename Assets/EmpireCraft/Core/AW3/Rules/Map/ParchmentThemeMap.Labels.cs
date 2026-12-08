@@ -547,10 +547,11 @@ namespace EmpireCraft.Core
         /// cultural_names exonyms for <paramref name="cultureFamily"/>) on the pre-made Earth preset.
         /// Returns false for non-Earth worlds, provinces outside CK3 Eurasia, or impassable ranges.
         /// </summary>
-        public static bool TryGetEarthCk3ProvinceName(
-            EmpireWorld world, int provinceId, string cultureFamily, out string ck3Name)
+        public static bool TryGetEarthProvinceTemplateId(
+            EmpireWorld world, int provinceId, out ushort tplId, out bool isImpassable)
         {
-            ck3Name = null;
+            tplId = 0;
+            isImpassable = false;
             var map = world?.Map;
             var provinces = map?.NaturalProvinces;
             if (map == null || provinces == null || map.Preset != TerrainPreset.Earth || provinceId <= 0)
@@ -559,8 +560,6 @@ namespace EmpireCraft.Core
             var tpl = EarthProvinceTemplate.TryGetDefault();
             if (tpl == null) return false;
 
-            ushort tplId;
-            bool isImpassable;
             lock (EarthCacheLock)
             {
                 if (!EarthCaches.TryGetValue(provinces, out var cache) ||
@@ -585,11 +584,142 @@ namespace EmpireCraft.Core
                 }
             }
 
-            if (tplId == 0 || isImpassable) return false;
-            string resolved = tpl.GetName(tplId, tpl.UseDuchiesForWidth(map.Width), cultureFamily);
+            return tplId > 0;
+        }
+
+        public static bool TryGetEarthCk3ProvinceName(
+            EmpireWorld world, int provinceId, string cultureFamily, out string ck3Name)
+        {
+            ck3Name = null;
+            if (!TryGetEarthProvinceTemplateId(world, provinceId, out ushort tplId, out bool isImpassable) || isImpassable)
+                return false;
+            var tpl = EarthProvinceTemplate.TryGetDefault();
+            if (tpl == null) return false;
+            string resolved = tpl.GetName(tplId, tpl.UseDuchiesForWidth(world.Map.Width), cultureFamily);
             if (string.IsNullOrWhiteSpace(resolved)) return false;
             ck3Name = resolved;
             return true;
+        }
+
+        static AW3MapLabelEntry MakeAnchorEntry(
+            string name, EarthProvinceTemplate.LabelAnchor anchor, EarthProvinceTemplate tpl,
+            int worldW, int worldH, EarthDivisionLevel level)
+        {
+            float sx = (float)worldW / tpl.FullWidth;
+            float sy = (float)worldH / tpl.FullHeight;
+            float cx = anchor.Cx * sx;
+            float cy = anchor.Cy * sy;
+            float scale = level switch
+            {
+                EarthDivisionLevel.Location => 1.00f,
+                EarthDivisionLevel.Area => 0.90f,
+                EarthDivisionLevel.Region => 0.72f,
+                EarthDivisionLevel.Subcontinent => 0.56f,
+                _ => 0.92f
+            };
+            float minW = level == EarthDivisionLevel.Location ? 0.45f : 1.0f;
+            float minH = level == EarthDivisionLevel.Location ? 0.30f : 0.70f;
+            float spanW = Math.Max(minW, anchor.SpanX * sx * scale);
+            float spanH = Math.Max(minH, anchor.SpanY * sy * scale);
+            if (level == EarthDivisionLevel.Region) spanH = Math.Min(spanH, spanW * 0.38f);
+            else if (level == EarthDivisionLevel.Subcontinent) spanH = Math.Min(spanH, spanW * 0.30f);
+            int area = Math.Max(1, (int)(spanW * spanH));
+            var curve = ParchmentNameCurve.FromSegment(cx, cy, spanW, spanH, area);
+            return new AW3MapLabelEntry
+            {
+                EntityKey = -1L,
+                DisplayName = name,
+                FormattedName = name,
+                TileX = (cx % worldW + worldW) % worldW,
+                TileY = cy,
+                TileSize = curve.Height,
+                AreaTiles = area,
+                Baseline = curve,
+                AngleDeg = 0f,
+                IsFocusMember = true
+            };
+        }
+
+        /// <summary>
+        /// Builds instant pre-baked calligraphy labels for any of the 5 EU5 Earth division tiers
+        /// (Location / Province / Area / Region / Subcontinent), strictly honoring unclaimed-unnamed.
+        /// </summary>
+        public static AW3MapLabelPlan BuildEarthDivisionLabels(
+            EmpireWorld world, EarthDivisionLevel level, Realm viewerRealm = null)
+        {
+            var plan = new AW3MapLabelPlan();
+            var map = world?.Map;
+            var provinces = map?.NaturalProvinces;
+            var tpl = EarthProvinceTemplate.TryGetDefault();
+            if (map == null || provinces == null || map.Preset != TerrainPreset.Earth || tpl == null || !tpl.HasLocations)
+                return plan;
+
+            bool useDuchies = tpl.UseDuchiesForWidth(map.Width);
+            var ownedTplIds = new HashSet<ushort>();
+            var visitedPids = new HashSet<int>();
+            for (int t = 0; t < map.Count; t++)
+            {
+                int pid = provinces.ProvinceAt(t);
+                if (pid <= 0 || !visitedPids.Add(pid)) continue;
+                // Strictly respect 无主的地块没有名字: only owned provinces contribute labels!
+                if (string.IsNullOrWhiteSpace(ProvinceName(world, pid, viewerRealm))) continue;
+                if (TryGetEarthProvinceTemplateId(world, pid, out ushort tplId, out bool impass) && !impass)
+                    ownedTplIds.Add(tplId);
+            }
+
+            if (level == EarthDivisionLevel.Location)
+            {
+                var emitted = new HashSet<ushort>();
+                foreach (ushort pOrA in ownedTplIds)
+                {
+                    if (!useDuchies)
+                    {
+                        EmitLocationsForProvince(pOrA, emitted, plan.CountryLabels);
+                    }
+                    else
+                    {
+                        for (ushort p = 1; p <= tpl.CountyCount; p++)
+                            if (tpl.ProvinceToDivision(p, EarthDivisionLevel.Area, false) == pOrA)
+                                EmitLocationsForProvince(p, emitted, plan.CountryLabels);
+                    }
+                }
+            }
+            else if (level == EarthDivisionLevel.Area || level == EarthDivisionLevel.Region || level == EarthDivisionLevel.Subcontinent)
+            {
+                var divIds = new HashSet<ushort>();
+                foreach (ushort pOrA in ownedTplIds)
+                {
+                    ushort did = tpl.ProvinceToDivision(pOrA, level, useDuchies);
+                    if (did > 0 && !tpl.IsDivisionImpassable(level, did, useDuchies))
+                        divIds.Add(did);
+                }
+                foreach (ushort did in divIds)
+                {
+                    string name = tpl.GetDivisionName(level, did);
+                    if (string.IsNullOrWhiteSpace(name)) continue;
+                    var anchor = tpl.GetDivisionAnchor(level, did);
+                    if (!anchor.Valid) continue;
+                    plan.CountryLabels.Add(MakeAnchorEntry(name, anchor, tpl, map.Width, map.Height, level));
+                }
+            }
+
+            plan.CountryLabels.Sort((a, b) => b.AreaTiles.CompareTo(a.AreaTiles));
+            return plan;
+
+            void EmitLocationsForProvince(ushort provId, HashSet<ushort> seen, List<AW3MapLabelEntry> dst)
+            {
+                if (!tpl.GetProvinceLocations(provId, out int start, out int count, out ushort[] list)) return;
+                for (int i = 0; i < count; i++)
+                {
+                    ushort lid = list[start + i];
+                    if (!seen.Add(lid)) continue;
+                    string locName = tpl.GetLocationName(lid);
+                    if (string.IsNullOrWhiteSpace(locName)) continue;
+                    var anchor = tpl.GetDivisionAnchor(EarthDivisionLevel.Location, lid);
+                    if (!anchor.Valid) continue;
+                    dst.Add(MakeAnchorEntry(locName, anchor, tpl, map.Width, map.Height, EarthDivisionLevel.Location));
+                }
+            }
         }
 
         static string DefaultProvinceNameForCulture(
@@ -820,7 +950,49 @@ namespace EmpireCraft.Core
                         reusedAreas++;
                     }
                 }
+                if (world.Map.Preset == TerrainPreset.Earth)
+                    PopulateEarthSubLocations(ReusedLabels);
                 Sort(ReusedLabels);
+            }
+
+            void PopulateEarthSubLocations(AW3MapLabelPlan target)
+            {
+                target.CityLabels.Clear();
+                var tpl = EarthProvinceTemplate.TryGetDefault();
+                if (tpl == null || !tpl.HasLocations || world?.Map == null) return;
+                bool useDuchies = tpl.UseDuchiesForWidth(world.Width);
+                var seen = new HashSet<ushort>();
+                foreach (var area in areas.Values)
+                {
+                    if (!TryGetEarthProvinceTemplateId(world, area.Id, out ushort tplId, out bool impass) || impass)
+                        continue;
+                    if (!useDuchies)
+                    {
+                        EmitForProv(tplId);
+                    }
+                    else
+                    {
+                        for (ushort p = 1; p <= tpl.CountyCount; p++)
+                            if (tpl.ProvinceToDivision(p, EarthDivisionLevel.Area, false) == tplId)
+                                EmitForProv(p);
+                    }
+                }
+                target.CityLabels.Sort((a, b) => b.AreaTiles.CompareTo(a.AreaTiles));
+
+                void EmitForProv(ushort provId)
+                {
+                    if (!tpl.GetProvinceLocations(provId, out int start, out int count, out ushort[] list)) return;
+                    for (int i = 0; i < count; i++)
+                    {
+                        ushort lid = list[start + i];
+                        if (!seen.Add(lid)) continue;
+                        string locName = tpl.GetLocationName(lid);
+                        if (string.IsNullOrWhiteSpace(locName)) continue;
+                        var anchor = tpl.GetDivisionAnchor(EarthDivisionLevel.Location, lid);
+                        if (!anchor.Valid) continue;
+                        target.CityLabels.Add(MakeAnchorEntry(locName, anchor, tpl, world.Width, world.Height, EarthDivisionLevel.Location));
+                    }
+                }
             }
 
             public AW3MapLabelPlan Fit(CancellationToken token)
@@ -854,6 +1026,8 @@ namespace EmpireCraft.Core
                     }
                     plan.CountryLabels.AddRange(area.Names);
                 }
+                if (world.Map.Preset == TerrainPreset.Earth)
+                    PopulateEarthSubLocations(plan);
                 Sort(plan);
                 return plan;
             }

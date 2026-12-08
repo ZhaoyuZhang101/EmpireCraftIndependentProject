@@ -18,8 +18,12 @@ namespace Orbis.Flat
         Texture2D themeDistricts, themeColors, earthThemeColors, boundDistricts, boundColors, boundEarthCk3Crop, boundEarthLocToSlot;
         Vector4 publishedEarthCk3Bounds, publishedEarthCk3Size, publishedEarthLocMeta;
         ParchmentProvinceSurface provinceSurface;
+        EarthDivisionLevel earthDivisionLevel = EarthDivisionLevel.Province;
+        readonly System.Collections.Generic.Dictionary<EarthDivisionLevel, VisualElement> earthDivisionButtons = new();
+        VisualElement earthDivisionLevelsRow;
         int hoverProvince;
         string hoverLocationName;
+        EarthDivisionLevel hoverDivisionLevel = EarthDivisionLevel.Province;
         string provinceTip;
         VisualElement politicalLevelsRow;
         ScrollView themeLegend;
@@ -55,26 +59,78 @@ namespace Orbis.Flat
 
         void InitThemeLegend()
         {
+            earthDivisionLevelsRow = new VisualElement { name = "ecEarthDivisionLevels" };
+            earthDivisionLevelsRow.AddToClassList("ec-parchment-row");
+            earthDivisionLevelsRow.AddToClassList("ec-hidden");
+            parchmentLevels.Insert(1, earthDivisionLevelsRow);
+            AddDivision(EarthDivisionLevel.Location, "地段", "按最小地段（县级）着色并显示地段名");
+            AddDivision(EarthDivisionLevel.Province, "省", "按省份着色，拉近自动显现内层地段名");
+            AddDivision(EarthDivisionLevel.Area, "地区", "按历史地区（行省/公爵领级）合并着色");
+            AddDivision(EarthDivisionLevel.Region, "区域", "按宏观地理区域合并着色");
+            AddDivision(EarthDivisionLevel.Subcontinent, "次大陆", "按次大陆板块合并着色");
+
             themeLegend = new ScrollView(ScrollViewMode.Vertical) { name = "ecParchmentThemeLegend" };
             themeLegend.style.maxHeight = 74;
             themeLegend.contentContainer.style.flexDirection = FlexDirection.Row;
             themeLegend.contentContainer.style.flexWrap = Wrap.Wrap;
             themeLegend.horizontalScrollerVisibility = ScrollerVisibility.Hidden;
             themeLegend.AddToClassList("ec-hidden");
-            parchmentLevels.Insert(1, themeLegend);
+            parchmentLevels.Insert(2, themeLegend);
+
+            void AddDivision(EarthDivisionLevel level, string text, string hint)
+            {
+                var button = Hud.MiniButton(text, hint, () => SetEarthDivisionLevel(level));
+                button.name = "ecEarthDivision" + level;
+                button.AddToClassList("ec-parchment-level");
+                earthDivisionLevelsRow.Add(button);
+                earthDivisionButtons.Add(level, button);
+            }
+        }
+
+        void SetEarthDivisionLevel(EarthDivisionLevel level)
+        {
+            if (level == earthDivisionLevel) return;
+            earthDivisionLevel = level;
+            parchmentHover = 0;
+            hoverProvince = 0;
+            hoverLocationName = null;
+            aw3HoverTip?.Hide();
+            parchmentDivisionLabelPlan = null;
+            SyncCoreTerritory();
+            PublishParchmentFocus();
+            RefreshThemeLegend();
+            RefreshParchmentCard();
+            UpdateAW3MapLabels();
         }
 
         void RefreshThemeLegend()
         {
             if (themeLegend == null) return;
             bool political = parchmentTheme == ParchmentTheme.Political;
+            bool earthDivisions = parchmentTheme == ParchmentTheme.NaturalProvinces &&
+                World?.Preset == TerrainPreset.Earth &&
+                (provinceSurface?.HasEarthDivisions == true || EarthProvinceTemplate.TryGetDefault()?.HasDivisions == true);
             politicalLevelsRow.EnableInClassList("ec-hidden", !political);
+            earthDivisionLevelsRow?.EnableInClassList("ec-hidden", !earthDivisions);
+            if (earthDivisions)
+                foreach (var pair in earthDivisionButtons)
+                    pair.Value.EnableInClassList("ec-sel", pair.Key == earthDivisionLevel);
             themeLegend.EnableInClassList("ec-hidden", political);
             themeLegend.Clear();
             if (political) return;
             if (parchmentTheme == ParchmentTheme.NaturalProvinces)
             {
-                themeLegend.Add(Hud.Text("各色为独立自然省块，点选可查面积与地名", "ec-parchment-note"));
+                string desc = earthDivisions ? earthDivisionLevel switch
+                {
+                    EarthDivisionLevel.Location => "按地段（县级）精细着色，点选查层级",
+                    EarthDivisionLevel.Area => "合并同属一地区的省份（行省/公爵领级）",
+                    EarthDivisionLevel.Region => "合并同属一区域的地区（宏观地理区）",
+                    EarthDivisionLevel.Subcontinent => "按次大陆板块合并着色（洲际地理区）",
+                    _ => "外层为省，拉近自动显现内层地段名"
+                } : "各色为独立自然省块，点选可查面积与地名";
+                var note = Hud.Text(desc, "ec-parchment-note");
+                note.style.flexShrink = 1;
+                themeLegend.Add(note);
             }
             else if (parchmentTheme == ParchmentTheme.Terrain)
             {
@@ -115,10 +171,10 @@ namespace Orbis.Flat
             return true;
         }
 
-        void BindEarthCk3Crop(ParchmentProvinceSurface surface, float subBorderAlpha = 0f)
+        void BindEarthCk3Crop(ParchmentProvinceSurface surface, float subBorderAlpha = 0f, Texture2D locLutOverride = null)
         {
             var crop = surface != null && surface.HasEarthShape ? surface.EarthCk3Crop : null;
-            var locLut = crop && surface.HasEarthLocations ? surface.EarthLocToSlot : null;
+            var locLut = crop && surface.HasEarthLocations ? (locLutOverride ? locLutOverride : surface.EarthLocToSlot) : null;
             var bounds = crop ? surface.EarthCk3Bounds : Vector4.zero;
             var size = crop ? surface.EarthCk3Size : Vector4.zero;
             var locMeta = locLut ? surface.EarthLocMeta(subBorderAlpha) : Vector4.zero;
@@ -222,7 +278,24 @@ namespace Orbis.Flat
                     BindThemePage(new Vector4(1, 0, 0, 0));
                     return;
                 }
-                if (published) { PublishParchmentFocus(); RefreshParchmentCard(); }
+                if (published) { PublishParchmentFocus(); RefreshThemeLegend(); RefreshParchmentCard(); }
+                if (world.Map.Preset == TerrainPreset.Earth && provinceSurface.HasEarthDivisions &&
+                    earthDivisionLevel != EarthDivisionLevel.Province)
+                {
+                    provinceSurface.EnsureEarthDivisionOverlay(earthDivisionLevel, out var divColors, out int divCount, out var divLut);
+                    float subAlpha = earthDivisionLevel switch
+                    {
+                        EarthDivisionLevel.Location => 0f,
+                        EarthDivisionLevel.Area => 0.15f,
+                        EarthDivisionLevel.Region => 0.10f,
+                        EarthDivisionLevel.Subcontinent => 0.08f,
+                        _ => 0.22f
+                    };
+                    SetAtlasTextures(provinceSurface.Districts, divColors);
+                    BindEarthCk3Crop(provinceSurface, subAlpha, divLut);
+                    BindThemePage(new Vector4(2, divColors.width, divCount, 0));
+                    return;
+                }
                 SetAtlasTextures(provinceSurface.Districts, provinceSurface.Colors);
                 BindEarthCk3Crop(provinceSurface, 0.22f);
                 BindThemePage(new Vector4(2, provinceSurface.Colors.width, provinceSurface.ColorCount, 0));
@@ -342,16 +415,18 @@ namespace Orbis.Flat
 
         ParchmentThemeMap.District ThemeAt(int tile, Vector2? cell) => thematicMap?.ForCity(ThemeCityId(tile, cell));
 
-        bool PickEarthSubLocation(Vector2? cell, WaterKind water, out string locationName, out string areaName)
+        bool PickEarthSubLocation(
+            Vector2? cell, WaterKind water,
+            out int divisionInk, out string locationName, out string areaName, out string regionName, out string subName)
         {
-            locationName = null;
-            areaName = null;
+            divisionInk = 0;
+            locationName = areaName = regionName = subName = null;
             if (World == null || World.Preset != TerrainPreset.Earth || !cell.HasValue ||
                 FlatTerrainAnalysis.AreaWater(water) ||
                 provinceSurface == null || !provinceSurface.HasEarthLocations || !provinceSurface.Matches(World))
                 return false;
-            return provinceSurface.PickEarthLocation(cell.Value.x / World.Width, cell.Value.y / World.Height,
-                out _, out locationName, out areaName);
+            return provinceSurface.PickEarthHierarchy(cell.Value.x / World.Width, cell.Value.y / World.Height,
+                earthDivisionLevel, out _, out divisionInk, out locationName, out areaName, out regionName, out subName);
         }
 
         int PickNaturalProvince(int tile, Vector2? cell, WaterKind water)
@@ -424,7 +499,14 @@ namespace Orbis.Flat
             parchmentDrill.AddToClassList("ec-hidden");
             parchmentRenameBtn?.AddToClassList("ec-hidden");
             parchmentContext.text = parchmentTheme switch {
-                ParchmentTheme.NaturalProvinces => "自然省界 · 山脊、河谷与海岸",
+                ParchmentTheme.NaturalProvinces => World?.Preset == TerrainPreset.Earth ? earthDivisionLevel switch
+                {
+                    EarthDivisionLevel.Location => "EU5 地段 · 20,893 个全球县级地段",
+                    EarthDivisionLevel.Area => "EU5 地区 · 656 个历史地区",
+                    EarthDivisionLevel.Region => "EU5 区域 · 77 个地理区域",
+                    EarthDivisionLevel.Subcontinent => "EU5 次大陆 · 19 个次大陆分区",
+                    _ => "EU5 省界 · 3,819 省 · 20,893 地段"
+                } : "自然省界 · 山脊、河谷与海岸",
                 ParchmentTheme.Terrain => "地表 · 山川与水深",
                 ParchmentTheme.Religion => "宗教 · 各城信奉的宗教",
                 ParchmentTheme.Culture => "文化 · 各城的主体文化",
@@ -474,12 +556,16 @@ namespace Orbis.Flat
                         (cell.y / World.Height - .5) * 180, themePickedWater).TrimEnd();
                     string seatInfo = "";
                     if (!string.IsNullOrEmpty(provinceTitle) &&
-                        PickEarthSubLocation(cell, themePickedWater, out string locName, out string areaName))
+                        PickEarthSubLocation(cell, themePickedWater, out _, out string locName, out string areaName, out string regionName, out string subName))
                     {
                         if (!string.IsNullOrEmpty(locName))
                             seatInfo += " · 地段 " + locName;
                         if (!string.IsNullOrEmpty(areaName) && areaName != provinceTitle)
-                            seatInfo += " · 大区 " + areaName;
+                            seatInfo += " · 地区 " + areaName;
+                        if (!string.IsNullOrEmpty(regionName))
+                            seatInfo += " · 区域 " + regionName;
+                        if (!string.IsNullOrEmpty(subName))
+                            seatInfo += " · 次大陆 " + subName;
                     }
                     if (core != null)
                     {

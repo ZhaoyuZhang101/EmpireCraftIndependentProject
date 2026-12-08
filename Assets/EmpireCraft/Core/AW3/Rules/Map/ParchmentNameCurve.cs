@@ -30,6 +30,35 @@ namespace EmpireCraft.Core
             Area = land.Mask.Count;
         }
 
+        ParchmentNameCurve(AW3Vec2 origin, AW3Vec2[] samples, float height, int area)
+        {
+            this.origin = origin;
+            points = samples;
+            distances = new float[samples.Length];
+            for (int i = 1; i < samples.Length; i++)
+            {
+                var delta = Sub(samples[i], samples[i - 1]);
+                distances[i] = distances[i - 1] + Magnitude(delta);
+            }
+            Height = height;
+            Area = area;
+        }
+
+        /// <summary>
+        /// Builds a clean straight horizontal baseline in tile coordinates from a pre-baked 8K interior anchor.
+        /// </summary>
+        public static ParchmentNameCurve FromSegment(float centerX, float centerY, float spanX, float spanY, int area)
+        {
+            float halfW = Math.Max(0.25f, spanX * 0.45f);
+            float h = Math.Max(0.18f, spanY * 0.42f);
+            var origin = new AW3Vec2(centerX - halfW, centerY);
+            var samples = new AW3Vec2[Segments + 1];
+            float totalW = halfW * 2f;
+            for (int i = 0; i <= Segments; i++)
+                samples[i] = new AW3Vec2(totalW * i / Segments, 0f);
+            return new ParchmentNameCurve(origin, samples, h, Math.Max(1, area));
+        }
+
         public AW3Vec2 At(float fraction, out AW3Vec2 along)
         {
             float distance = Clamp(fraction, 0, 1) * Length;

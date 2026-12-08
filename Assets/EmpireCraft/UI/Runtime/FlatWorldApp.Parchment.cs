@@ -27,6 +27,10 @@ namespace Orbis.Flat
         ParchmentProvinceLabels.Layout parchmentProvinceLabelSource, lastFittedProvinceLabels;
         CancellationTokenSource parchmentProvinceLabelRequest;
         AW3MapLabelPlan parchmentProvinceLabels;
+        AW3MapLabelPlan parchmentDivisionLabelPlan;
+        EmpireWorld parchmentDivisionLabelWorld;
+        EarthDivisionLevel parchmentDivisionLabelLevel;
+        int parchmentDivisionLabelTerrRev = -1, parchmentDivisionLabelNameRev = -1;
         AW3MapLabelPlan parchmentLabels;
         FlatNaturalGeographyInk parchmentInk;
         CancellationTokenSource parchmentLabelRequest;
@@ -238,6 +242,21 @@ namespace Orbis.Flat
         AW3MapLabelPlan GetParchmentProvinceLabels(EmpireWorld world)
         {
             if (world?.Map?.NaturalProvinces == null) return null;
+            if (world.Map.Preset == TerrainPreset.Earth && earthDivisionLevel != EarthDivisionLevel.Province)
+            {
+                if (parchmentDivisionLabelPlan != null &&
+                    parchmentDivisionLabelWorld == world &&
+                    parchmentDivisionLabelLevel == earthDivisionLevel &&
+                    parchmentDivisionLabelTerrRev == world.TerritoryRevision &&
+                    parchmentDivisionLabelNameRev == world.ProvinceNameRevision)
+                    return parchmentDivisionLabelPlan;
+                parchmentDivisionLabelWorld = world;
+                parchmentDivisionLabelLevel = earthDivisionLevel;
+                parchmentDivisionLabelTerrRev = world.TerritoryRevision;
+                parchmentDivisionLabelNameRev = world.ProvinceNameRevision;
+                parchmentDivisionLabelPlan = ParchmentProvinceLabels.BuildEarthDivisionLabels(world, earthDivisionLevel);
+                return parchmentDivisionLabelPlan;
+            }
             if (parchmentProvinceLabelSource != null && parchmentProvinceLabelSource.Matches(world))
                 return parchmentProvinceLabels;
             parchmentProvinceLabelRequest?.Cancel();
@@ -310,6 +329,8 @@ namespace Orbis.Flat
             parchmentProvinceLabelSource = null;
             lastFittedProvinceLabels = null;
             parchmentProvinceLabels = null;
+            parchmentDivisionLabelPlan = null;
+            parchmentDivisionLabelWorld = null;
             parchmentInk?.Dispose();
             parchmentInk = null;
         }
@@ -512,9 +533,17 @@ namespace Orbis.Flat
 
         void PublishParchmentFocus()
         {
-            int selectedInk = parchmentTheme == ParchmentTheme.Political ? parchmentSelected?.Ink ?? 0 :
-                parchmentTheme == ParchmentTheme.NaturalProvinces ? provinceSurface?.Ink(PickNaturalProvince(parchmentTile, themePickedCell, themePickedWater)) ?? 0 :
-                FlatTerrainAnalysis.AreaWater(themePickedWater) ? 0 : ThemeAt(parchmentTile, themePickedCell)?.Category?.Ink ?? 0;
+            int selectedInk = 0;
+            if (parchmentTheme == ParchmentTheme.Political) selectedInk = parchmentSelected?.Ink ?? 0;
+            else if (parchmentTheme == ParchmentTheme.NaturalProvinces)
+            {
+                if (World?.Preset == TerrainPreset.Earth && earthDivisionLevel != EarthDivisionLevel.Province &&
+                    PickEarthSubLocation(themePickedCell, themePickedWater, out int divInk, out _, out _, out _, out _))
+                    selectedInk = divInk;
+                else
+                    selectedInk = provinceSurface?.Ink(PickNaturalProvince(parchmentTile, themePickedCell, themePickedWater)) ?? 0;
+            }
+            else selectedInk = FlatTerrainAnalysis.AreaWater(themePickedWater) ? 0 : ThemeAt(parchmentTile, themePickedCell)?.Category?.Ink ?? 0;
             Shader.SetGlobalVector(ParchmentSelectionId, new Vector4(parchmentHover, selectedInk,
                 parchmentLevel == ParchmentLevel.Cities ? 0 : 1, (int)parchmentLevel));
             SyncParchmentStatus();
@@ -532,25 +561,44 @@ namespace Orbis.Flat
                 {
                     var cell = ThemeCell(location);
                     int province = PickNaturalProvince(tile, cell, water);
-                    SetParchmentHover(provinceSurface?.Ink(province) ?? 0);
+                    bool hasHier = PickEarthSubLocation(cell, water, out int divInk,
+                        out string locName, out string areaName, out string regName, out string subName);
+                    SetParchmentHover(hasHier && earthDivisionLevel != EarthDivisionLevel.Province
+                        ? divInk : (provinceSurface?.Ink(province) ?? 0));
                     if (province == 0) aw3HoverTip.Hide();
                     else
                     {
-                        PickEarthSubLocation(cell, water, out string locName, out _);
                         if (hoverProvince != province ||
                             hoverLocationName != locName ||
+                            hoverDivisionLevel != earthDivisionLevel ||
                             hoverProvinceNameRev != w.ProvinceNameRevision ||
                             hoverProvinceTerritoryRev != w.TerritoryRevision)
                         {
                             hoverProvince = province;
                             hoverLocationName = locName;
+                            hoverDivisionLevel = earthDivisionLevel;
                             hoverProvinceNameRev = w.ProvinceNameRevision;
                             hoverProvinceTerritoryRev = w.TerritoryRevision;
                             string name = ParchmentProvinceLabels.ProvinceName(w, province);
                             if (string.IsNullOrEmpty(name))
                                 provinceTip = "自然省块 #" + province;
-                            else if (!string.IsNullOrEmpty(locName) && locName != name)
-                                provinceTip = name + " · " + locName + "（自然省块 #" + province + "）";
+                            else if (hasHier)
+                            {
+                                provinceTip = earthDivisionLevel switch
+                                {
+                                    EarthDivisionLevel.Location when !string.IsNullOrEmpty(locName) =>
+                                        locName + "（所属省：" + name + "）",
+                                    EarthDivisionLevel.Area when !string.IsNullOrEmpty(areaName) =>
+                                        areaName + "地区 · " + name + (string.IsNullOrEmpty(locName) ? "" : " · " + locName),
+                                    EarthDivisionLevel.Region when !string.IsNullOrEmpty(regName) =>
+                                        regName + "区域 · " + (areaName ?? name),
+                                    EarthDivisionLevel.Subcontinent when !string.IsNullOrEmpty(subName) =>
+                                        subName + "次大陆 · " + (regName ?? name),
+                                    _ => !string.IsNullOrEmpty(locName) && locName != name
+                                        ? name + " · " + locName + "（自然省块 #" + province + "）"
+                                        : name + " · 自然省块 #" + province
+                                };
+                            }
                             else
                                 provinceTip = name + " · 自然省块 #" + province;
                         }

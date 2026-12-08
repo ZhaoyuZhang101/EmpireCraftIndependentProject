@@ -53,6 +53,16 @@ namespace Orbis.Flat
                 territoryViewValid = false;
             }
             var names = plan.CountryLabels;
+            var subNames = plan.CityLabels;
+            bool hasSubTier = subNames != null && subNames.Count > 0;
+            // Smooth 2-tier zoom cross-fade on Earth Province mode:
+            // mid/far zoom shows outer Province names; zooming in close fades Provinces out and reveals nested EU5 Location names!
+            float hrPx = 8192f / Mathf.Max(1f, world.Width * Mathf.Max(0.01f, nav.PixelsPerTile));
+            float subT = hasSubTier && !nav.IsAtlas && !nav.IsGlobe
+                ? Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(0.20f, 0.12f, hrPx))
+                : 0f;
+            float outerAlpha = 0.97f * (1f - subT);
+            float innerAlpha = 0.95f * subT;
             bool dense = names.Count > 120;
             bool warmed = false;
             if (!navigating)
@@ -73,28 +83,58 @@ namespace Orbis.Flat
                 view.xMin - view.width * .45f, view.yMin - view.height * .45f,
                 view.xMax + view.width * .45f, view.yMax + view.height * .45f);
             int maxPlacements = dense ? 72 : 64;
-            for (int i = 0; i < names.Count && placements.Count < maxPlacements; i++)
+            if (outerAlpha > 0.03f)
             {
-                var name = names[i];
-                var anchor = PlanetCoordinateSystem.FromMapUV((double)name.TileX / world.Width, (double)name.TileY / world.Height);
-                if (!nav.TryProjectLocationToScreen(anchor, out var screen) || !expandedView.Contains(screen)) continue;
-                if (!territoryCaptions.TryGetValue(name, out var caption))
+                for (int i = 0; i < names.Count && placements.Count < maxPlacements; i++)
                 {
-                    if (navigating) continue;
-                    Prepare(name);
-                    territoryCaptions.TryGetValue(name, out caption);
+                    var name = names[i];
+                    var anchor = PlanetCoordinateSystem.FromMapUV((double)name.TileX / world.Width, (double)name.TileY / world.Height);
+                    if (!nav.TryProjectLocationToScreen(anchor, out var screen) || !expandedView.Contains(screen)) continue;
+                    if (!territoryCaptions.TryGetValue(name, out var caption))
+                    {
+                        if (navigating) continue;
+                        Prepare(name);
+                        territoryCaptions.TryGetValue(name, out caption);
+                    }
+                    if (caption?.Glyphs == null) continue;
+                    if (!AppendTerritory(caption, view, outerAlpha)) continue;
+                    var box = placements[placements.Count - 1].ScreenBounds;
+                    if (dense && box.height < 8f && box.width < 14f) { DiscardLast(); continue; }
+                    var padded = Rect.MinMaxRect(box.xMin - 3, box.yMin - 2, box.xMax + 3, box.yMax + 2);
+                    var sameTextPadded = Rect.MinMaxRect(box.xMin - 36, box.yMin - 24, box.xMax + 36, box.yMax + 24);
+                    for (int k = 0; k < placements.Count - 1; k++)
+                    {
+                        var prev = placements[k];
+                        bool sameText = string.Equals(prev.Name, caption.Text, StringComparison.Ordinal);
+                        if (prev.ScreenBounds.Overlaps(sameText ? sameTextPadded : padded)) { DiscardLast(); break; }
+                    }
                 }
-                if (caption?.Glyphs == null) continue;
-                if (!AppendTerritory(caption, view)) continue;
-                var box = placements[placements.Count - 1].ScreenBounds;
-                if (dense && box.height < 8f && box.width < 14f) { DiscardLast(); continue; }
-                var padded = Rect.MinMaxRect(box.xMin - 3, box.yMin - 2, box.xMax + 3, box.yMax + 2);
-                var sameTextPadded = Rect.MinMaxRect(box.xMin - 36, box.yMin - 24, box.xMax + 36, box.yMax + 24);
-                for (int k = 0; k < placements.Count - 1; k++)
+            }
+            if (innerAlpha > 0.03f)
+            {
+                int subStart = placements.Count;
+                int maxSubPlacements = subStart + 96;
+                for (int i = 0; i < subNames.Count && placements.Count < maxSubPlacements; i++)
                 {
-                    var prev = placements[k];
-                    bool sameText = string.Equals(prev.Name, caption.Text, StringComparison.Ordinal);
-                    if (prev.ScreenBounds.Overlaps(sameText ? sameTextPadded : padded)) { DiscardLast(); break; }
+                    var name = subNames[i];
+                    var anchor = PlanetCoordinateSystem.FromMapUV((double)name.TileX / world.Width, (double)name.TileY / world.Height);
+                    if (!nav.TryProjectLocationToScreen(anchor, out var screen) || !expandedView.Contains(screen)) continue;
+                    if (!territoryCaptions.TryGetValue(name, out var caption))
+                    {
+                        if (navigating) continue;
+                        Prepare(name);
+                        territoryCaptions.TryGetValue(name, out caption);
+                    }
+                    if (caption?.Glyphs == null) continue;
+                    if (!AppendTerritory(caption, view, innerAlpha)) continue;
+                    var box = placements[placements.Count - 1].ScreenBounds;
+                    if (box.height < 6.5f && box.width < 11f) { DiscardLast(); continue; }
+                    var padded = Rect.MinMaxRect(box.xMin - 2, box.yMin - 1.5f, box.xMax + 2, box.yMax + 1.5f);
+                    // Only collide sub-locations against other sub-locations so cross-fading outer Province doesn't block them!
+                    for (int k = subStart; k < placements.Count - 1; k++)
+                    {
+                        if (placements[k].ScreenBounds.Overlaps(padded)) { DiscardLast(); break; }
+                    }
                 }
             }
             End(reusePrintedTopology: true);
@@ -199,7 +239,7 @@ namespace Orbis.Flat
             }
         }
 
-        bool AppendTerritory(TerritoryCaption caption, Rect view)
+        bool AppendTerritory(TerritoryCaption caption, Rect view, float alpha = .97f)
         {
             if (!navigation.TryProjectLocationToWorld(caption.Anchor, out var anchor) ||
                 !navigation.TryProjectLocationToWorld(caption.Heading, out var heading)) return false;
@@ -213,8 +253,9 @@ namespace Orbis.Flat
             Vector2 lo = Vector2.positiveInfinity, hi = Vector2.negativeInfinity;
             int side = caption.Glyphs[0].Segments + 1;
             int vertsPerGlyph = side * side;
-            float wrapLimit = view.width * .45f;
-            Vector3 prevPoint = default;
+            float wrapLimit = Mathf.Min(view.width, view.height) * .32f;
+            float wrapLimitSq = wrapLimit * wrapLimit;
+            Vector2[] glyphPts = new Vector2[vertsPerGlyph];
             for (int vi = 0; vi < caption.Vertices.Length; vi++)
             {
                 var v = caption.Vertices[vi];
@@ -224,15 +265,19 @@ namespace Orbis.Flat
                 var point = camera.WorldToScreenPoint(position);
                 if (!(point.z > 0) || !FMath.Finite(point.x) || !FMath.Finite(point.y))
                 { Trim(start, firstGlyph); return false; }
-                // Catch a flat-atlas dateline seam jump inside one glyph without hiding large zoomed-in empire names.
+                // Catch flat-atlas / azimuthal projection-cut jumps along BOTH rows and columns inside one glyph.
                 int localV = vi % vertsPerGlyph;
-                if (localV > 0 && localV % side != 0 && Mathf.Abs(point.x - prevPoint.x) > wrapLimit)
+                var pt2 = new Vector2(point.x, point.y);
+                glyphPts[localV] = pt2;
+                int col = localV % side;
+                if (col > 0 && (pt2 - glyphPts[localV - 1]).sqrMagnitude > wrapLimitSq)
                 { Trim(start, firstGlyph); return false; }
-                prevPoint = point;
+                if (localV >= side && (pt2 - glyphPts[localV - side]).sqrMagnitude > wrapLimitSq)
+                { Trim(start, firstGlyph); return false; }
                 lo = Vector2.Min(lo, point); hi = Vector2.Max(hi, point);
                 vertices.Add(position);
                 uvs.Add(new Vector3(v.Uv.x, v.Uv.y, bias));
-                geography.Add(new Vector4((float)address.Longitude, (float)address.Latitude, 2, .97f));
+                geography.Add(new Vector4((float)address.Longitude, (float)address.Latitude, 2, alpha));
             }
             var box = Rect.MinMaxRect(lo.x, lo.y, hi.x, hi.y);
             // Require a meaningful visible portion inside the viewport (past the thin HUD border) so an

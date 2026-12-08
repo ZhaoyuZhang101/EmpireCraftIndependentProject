@@ -6,17 +6,37 @@ using System.Text;
 
 namespace Orbis.Flat
 {
+    public enum EarthDivisionLevel
+    {
+        Location = 0,
+        Province = 1,
+        Area = 2,
+        Region = 3,
+        Subcontinent = 4
+    }
+
     /// <summary>
-    /// Pre-baked high-resolution RLE template reprojecting full-globe 2-tier EU5 Locations/Provinces/Areas
-    /// (plus legacy ECP1/ECP2 CK3 templates), impassable terrain silhouettes, and localized Chinese names
-    /// (+ per-culture exonyms) onto ORBIS Earth.
+    /// Pre-baked high-resolution RLE template reprojecting full-globe 5-tier EU5 Locations/Provinces/Areas/
+    /// Regions/Subcontinents (plus legacy ECP1-ECP3 templates), impassable terrain silhouettes, pre-baked
+    /// 8K interior label anchors, and localized Chinese names (+ per-culture exonyms) onto ORBIS Earth.
     /// Pure C# (no Unity dependency) so Unity runtime, Editor tools, and headless .NET tests share one source of truth.
     /// </summary>
     public sealed class EarthProvinceTemplate
     {
+        public readonly struct LabelAnchor
+        {
+            public readonly ushort Cx, Cy, SpanX, SpanY;
+            public bool Valid => SpanX > 0 && SpanY > 0;
+            public LabelAnchor(ushort cx, ushort cy, ushort spanX, ushort spanY)
+            {
+                Cx = cx; Cy = cy; SpanX = spanX; SpanY = spanY;
+            }
+        }
+
         public const uint MagicV1 = 0x31504345; // "ECP1"
         public const uint MagicV2 = 0x32504345; // "ECP2"
         public const uint MagicV3 = 0x33504345; // "ECP3" (2-tier: Location -> Province -> Area)
+        public const uint MagicV4 = 0x34504345; // "ECP4" (5-tier: Location -> Province -> Area -> Region -> Subcontinent + 8K anchors)
         public const string ResourcePath = "ORBIS/FlatWorld/EarthEurasiaCk3Provinces";
 
         static readonly object CacheLock = new object();
@@ -32,23 +52,38 @@ namespace Orbis.Flat
         public int CropY0 { get; } // South-first row index (0 = south pole, FullHeight - 1 = north pole)
         public int CropWidth { get; }
         public int CropHeight { get; }
-        public int LocationCount { get; }    // Inner tier playable EU5 locations: 1 .. LocationCount (0 for V1/V2)
+        public int LocationCount { get; }     // Tier 0: playable EU5 locations (1 .. LocationCount)
         public bool HasLocations => LocationCount > 0;
-        public int CountyCount { get; }      // Outer tier playable provinces/counties: 1 .. CountyCount
-        public int DuchyCount { get; }       // Coarse tier playable areas/duchies:     1 .. DuchyCount
-        public int ImpassableCount { get; }  // Impassable mountain/desert/jungle/polar blocks
+        public int CountyCount { get; }       // Tier 1: playable provinces/counties (1 .. CountyCount)
+        public int DuchyCount { get; }        // Tier 2: playable areas/duchies (1 .. DuchyCount)
+        public int RegionCount { get; }       // Tier 3: playable regions (1 .. RegionCount, 0 for V1-V3)
+        public int SubcontinentCount { get; } // Tier 4: playable subcontinents (1 .. SubcontinentCount, 0 for V1-V3)
+        public bool HasDivisions => RegionCount > 0 && SubcontinentCount > 0;
+        public int ImpassableCount { get; }   // Impassable mountain/desert/jungle/polar blocks
         public int TotalLocationIds => LocationCount + ImpassableCount;
         public int TotalCountyIds => CountyCount + ImpassableCount;
         public int TotalDuchyIds => DuchyCount + ImpassableCount;
+        public int TotalRegionIds => RegionCount + ImpassableCount;
+        public int TotalSubcontinentIds => SubcontinentCount + ImpassableCount;
 
-        readonly ushort[] locationToProvince; // null for V1/V2; [0..LocationCount + ImpassableCount] for V3
-        readonly ushort[] countyToDuchy;
+        readonly ushort[] locationToProvince;   // [0..LocationCount + ImpassableCount]
+        readonly ushort[] countyToDuchy;        // [0..CountyCount + ImpassableCount]
+        readonly ushort[] areaToRegion;         // [0..DuchyCount + ImpassableCount] (V4)
+        readonly ushort[] regionToSubcontinent; // [0..RegionCount + ImpassableCount] (V4)
+        readonly int[] provLocOffsets;          // CSR offsets per province (1..CountyCount) -> child location IDs
+        readonly ushort[] provLocList;          // CSR child location IDs
         readonly int[] rowOffsets;
         readonly ushort[] runStarts;
         readonly ushort[] runValues;
-        readonly string[] locationNames;      // null for V1/V2; [0..LocationCount] for V3
+        readonly string[] locationNames;
         readonly string[] countyNames;
         readonly string[] duchyNames;
+        readonly string[] regionNames;
+        readonly string[] subcontinentNames;
+        readonly LabelAnchor[] locationAnchors;
+        readonly LabelAnchor[] areaAnchors;
+        readonly LabelAnchor[] regionAnchors;
+        readonly LabelAnchor[] subcontinentAnchors;
         readonly Dictionary<string, int> familyIndex;
         readonly Dictionary<int, string> countyExonyms; // key = (countyId << 8) | familyIdx
         readonly Dictionary<int, string> duchyExonyms;  // key = (duchyId << 8) | familyIdx
@@ -56,10 +91,11 @@ namespace Orbis.Flat
         EarthProvinceTemplate(
             int fullWidth, int fullHeight,
             int cropX0, int cropY0, int cropWidth, int cropHeight,
-            int locationCount, int countyCount, int duchyCount, int impassableCount,
-            ushort[] locationToProvince, ushort[] countyToDuchy,
+            int locationCount, int countyCount, int duchyCount, int regionCount, int subcontinentCount, int impassableCount,
+            ushort[] locationToProvince, ushort[] countyToDuchy, ushort[] areaToRegion, ushort[] regionToSubcontinent,
             int[] rowOffsets, ushort[] runStarts, ushort[] runValues,
-            string[] locationNames, string[] countyNames, string[] duchyNames,
+            string[] locationNames, string[] countyNames, string[] duchyNames, string[] regionNames, string[] subcontinentNames,
+            LabelAnchor[] locationAnchors, LabelAnchor[] areaAnchors, LabelAnchor[] regionAnchors, LabelAnchor[] subcontinentAnchors,
             Dictionary<string, int> familyIndex,
             Dictionary<int, string> countyExonyms,
             Dictionary<int, string> duchyExonyms)
@@ -73,18 +109,49 @@ namespace Orbis.Flat
             LocationCount = locationCount;
             CountyCount = countyCount;
             DuchyCount = duchyCount;
+            RegionCount = regionCount;
+            SubcontinentCount = subcontinentCount;
             ImpassableCount = impassableCount;
             this.locationToProvince = locationToProvince;
             this.countyToDuchy = countyToDuchy;
+            this.areaToRegion = areaToRegion;
+            this.regionToSubcontinent = regionToSubcontinent;
             this.rowOffsets = rowOffsets;
             this.runStarts = runStarts;
             this.runValues = runValues;
             this.locationNames = locationNames;
             this.countyNames = countyNames;
             this.duchyNames = duchyNames;
+            this.regionNames = regionNames;
+            this.subcontinentNames = subcontinentNames;
+            this.locationAnchors = locationAnchors;
+            this.areaAnchors = areaAnchors;
+            this.regionAnchors = regionAnchors;
+            this.subcontinentAnchors = subcontinentAnchors;
             this.familyIndex = familyIndex;
             this.countyExonyms = countyExonyms;
             this.duchyExonyms = duchyExonyms;
+
+            if (locationToProvince != null && locationCount > 0 && countyCount > 0)
+            {
+                var counts = new int[countyCount + 1];
+                for (int lid = 1; lid <= locationCount; lid++)
+                {
+                    ushort pid = locationToProvince[lid];
+                    if (pid > 0 && pid <= countyCount) counts[pid]++;
+                }
+                provLocOffsets = new int[countyCount + 2];
+                for (int pid = 1; pid <= countyCount; pid++)
+                    provLocOffsets[pid + 1] = provLocOffsets[pid] + counts[pid];
+                provLocList = new ushort[provLocOffsets[countyCount + 1]];
+                var cursor = new int[countyCount + 1];
+                for (int pid = 1; pid <= countyCount; pid++) cursor[pid] = provLocOffsets[pid];
+                for (int lid = 1; lid <= locationCount; lid++)
+                {
+                    ushort pid = locationToProvince[lid];
+                    if (pid > 0 && pid <= countyCount) provLocList[cursor[pid]++] = (ushort)lid;
+                }
+            }
         }
 
         public bool UseDuchiesForWidth(int worldWidth) => worldWidth <= 512;
@@ -175,7 +242,7 @@ namespace Orbis.Flat
             uint magic = rawReader.ReadUInt32();
             if (magic == MagicV1)
                 return ReadBody(rawReader, version: 1);
-            int version = magic == MagicV2 ? 2 : magic == MagicV3 ? 3 : 0;
+            int version = magic == MagicV2 ? 2 : magic == MagicV3 ? 3 : magic == MagicV4 ? 4 : 0;
             if (version == 0)
                 throw new InvalidDataException("Invalid Earth province template header.");
 
@@ -192,31 +259,50 @@ namespace Orbis.Flat
             return ReadBody(rawReader, version);
         }
 
+        static LabelAnchor[] ReadAnchors(BinaryReader reader, int count)
+        {
+            var arr = new LabelAnchor[count + 1];
+            for (int i = 1; i <= count; i++)
+            {
+                ushort cx = reader.ReadUInt16();
+                ushort cy = reader.ReadUInt16();
+                ushort sx = reader.ReadUInt16();
+                ushort sy = reader.ReadUInt16();
+                arr[i] = new LabelAnchor(cx, cy, sx, sy);
+            }
+            return arr;
+        }
+
         static EarthProvinceTemplate ReadBody(BinaryReader reader, int version)
         {
             bool isV2Plus = version >= 2;
-            bool isV3 = version >= 3;
+            bool isV3Plus = version >= 3;
+            bool isV4 = version >= 4;
             int fullW = reader.ReadUInt16();
             int fullH = reader.ReadUInt16();
             int cropX0 = reader.ReadUInt16();
             int cropY0 = reader.ReadUInt16();
             int cropW = reader.ReadUInt16();
             int cropH = reader.ReadUInt16();
-            int locationCount = isV3 ? reader.ReadUInt16() : 0;
+            int locationCount = isV3Plus ? reader.ReadUInt16() : 0;
             int countyCount = reader.ReadUInt16();
             int duchyCount = reader.ReadUInt16();
+            int regionCount = isV4 ? reader.ReadUInt16() : 0;
+            int subCount = isV4 ? reader.ReadUInt16() : 0;
             int impassCount = isV2Plus ? reader.ReadUInt16() : 0;
             int totalLocationIds = locationCount + impassCount;
             int totalCountyIds = countyCount + impassCount;
             int totalDuchyIds = duchyCount + impassCount;
-            int maxRunVal = isV3 ? totalLocationIds : totalCountyIds;
+            int totalRegionIds = regionCount + impassCount;
+            int totalSubIds = subCount + impassCount;
+            int maxRunVal = isV3Plus ? totalLocationIds : totalCountyIds;
             if (fullW == 0 || fullH == 0 || cropW == 0 || cropH == 0 ||
                 cropX0 + cropW > fullW || cropY0 + cropH > fullH || countyCount == 0 || duchyCount == 0 ||
-                (isV3 && locationCount == 0))
+                (isV3Plus && locationCount == 0) || (isV4 && (regionCount == 0 || subCount == 0)))
                 throw new InvalidDataException("Invalid Earth province template dimensions.");
 
             ushort[] locationToProvince = null;
-            if (isV3)
+            if (isV3Plus)
             {
                 locationToProvince = new ushort[totalLocationIds + 1];
                 for (int i = 0; i <= totalLocationIds; i++)
@@ -233,6 +319,26 @@ namespace Orbis.Flat
                 ushort d = reader.ReadUInt16();
                 if (d > totalDuchyIds) throw new InvalidDataException("Invalid county-to-duchy mapping.");
                 countyToDuchy[i] = d;
+            }
+
+            ushort[] areaToRegion = null;
+            ushort[] regionToSub = null;
+            if (isV4)
+            {
+                areaToRegion = new ushort[totalDuchyIds + 1];
+                for (int i = 0; i <= totalDuchyIds; i++)
+                {
+                    ushort r = reader.ReadUInt16();
+                    if (r > totalRegionIds) throw new InvalidDataException("Invalid area-to-region mapping.");
+                    areaToRegion[i] = r;
+                }
+                regionToSub = new ushort[totalRegionIds + 1];
+                for (int i = 0; i <= totalRegionIds; i++)
+                {
+                    ushort s = reader.ReadUInt16();
+                    if (s > totalSubIds) throw new InvalidDataException("Invalid region-to-subcontinent mapping.");
+                    regionToSub[i] = s;
+                }
             }
 
             var offsets = new int[cropH + 1];
@@ -265,6 +371,12 @@ namespace Orbis.Flat
             string[] locationNames = null;
             string[] countyNames = null;
             string[] duchyNames = null;
+            string[] regionNames = null;
+            string[] subNames = null;
+            LabelAnchor[] locAnchors = null;
+            LabelAnchor[] areaAnchors = null;
+            LabelAnchor[] regAnchors = null;
+            LabelAnchor[] subAnchors = null;
             Dictionary<string, int> familyIndex = null;
             Dictionary<int, string> countyExonyms = null;
             Dictionary<int, string> duchyExonyms = null;
@@ -279,7 +391,7 @@ namespace Orbis.Flat
                     if (!string.IsNullOrEmpty(fam)) familyIndex[fam] = i;
                 }
 
-                if (isV3)
+                if (isV3Plus)
                 {
                     locationNames = new string[locationCount + 1];
                     locationNames[0] = "";
@@ -293,6 +405,17 @@ namespace Orbis.Flat
                 duchyNames = new string[duchyCount + 1];
                 duchyNames[0] = "";
                 for (int i = 1; i <= duchyCount; i++) duchyNames[i] = ReadUtf8(reader);
+
+                if (isV4)
+                {
+                    regionNames = new string[regionCount + 1];
+                    regionNames[0] = "";
+                    for (int i = 1; i <= regionCount; i++) regionNames[i] = ReadUtf8(reader);
+
+                    subNames = new string[subCount + 1];
+                    subNames[0] = "";
+                    for (int i = 1; i <= subCount; i++) subNames[i] = ReadUtf8(reader);
+                }
 
                 int cExoCount = reader.ReadInt32();
                 countyExonyms = new Dictionary<int, string>(cExoCount);
@@ -315,6 +438,14 @@ namespace Orbis.Flat
                     if (did > 0 && did <= duchyCount && !string.IsNullOrEmpty(zh))
                         duchyExonyms[(did << 8) | fIdx] = zh;
                 }
+
+                if (isV4 && reader.BaseStream.Position < reader.BaseStream.Length)
+                {
+                    locAnchors = ReadAnchors(reader, locationCount);
+                    areaAnchors = ReadAnchors(reader, duchyCount);
+                    regAnchors = ReadAnchors(reader, regionCount);
+                    subAnchors = ReadAnchors(reader, subCount);
+                }
             }
 
             if (reader.BaseStream.Position != reader.BaseStream.Length)
@@ -322,9 +453,12 @@ namespace Orbis.Flat
 
             return new EarthProvinceTemplate(
                 fullW, fullH, cropX0, cropY0, cropW, cropH,
-                locationCount, countyCount, duchyCount, impassCount,
-                locationToProvince, countyToDuchy, offsets, starts, values,
-                locationNames, countyNames, duchyNames, familyIndex, countyExonyms, duchyExonyms);
+                locationCount, countyCount, duchyCount, regionCount, subCount, impassCount,
+                locationToProvince, countyToDuchy, areaToRegion, regionToSub,
+                offsets, starts, values,
+                locationNames, countyNames, duchyNames, regionNames, subNames,
+                locAnchors, areaAnchors, regAnchors, subAnchors,
+                familyIndex, countyExonyms, duchyExonyms);
         }
 
         public ushort AtLocation(int fullX, int fullY)
@@ -381,6 +515,123 @@ namespace Orbis.Flat
             if (aid == 0 || aid > DuchyCount || aid >= duchyNames.Length) return null;
             string nm = duchyNames[aid];
             return string.IsNullOrWhiteSpace(nm) ? null : nm;
+        }
+
+        public int DivisionPlayableCount(EarthDivisionLevel level, bool useDuchiesForProvince = false) => level switch
+        {
+            EarthDivisionLevel.Location => LocationCount,
+            EarthDivisionLevel.Province => useDuchiesForProvince ? DuchyCount : CountyCount,
+            EarthDivisionLevel.Area => DuchyCount,
+            EarthDivisionLevel.Region => RegionCount,
+            EarthDivisionLevel.Subcontinent => SubcontinentCount,
+            _ => CountyCount
+        };
+
+        public int DivisionTotalCount(EarthDivisionLevel level, bool useDuchiesForProvince = false) =>
+            DivisionPlayableCount(level, useDuchiesForProvince) + ImpassableCount;
+
+        public bool IsDivisionImpassable(EarthDivisionLevel level, ushort divId, bool useDuchiesForProvince = false) =>
+            divId > DivisionPlayableCount(level, useDuchiesForProvince);
+
+        public ushort LocationToDivision(ushort locId, EarthDivisionLevel level, bool useDuchiesForProvince = false)
+        {
+            if (locId == 0) return 0;
+            if (level == EarthDivisionLevel.Location) return locId <= TotalLocationIds ? locId : (ushort)0;
+            ushort prov = LocationToProvince(locId, false);
+            if (prov == 0) return 0;
+            if (level == EarthDivisionLevel.Province)
+                return useDuchiesForProvince ? (prov < countyToDuchy.Length ? countyToDuchy[prov] : (ushort)0) : prov;
+            ushort area = prov < countyToDuchy.Length ? countyToDuchy[prov] : (ushort)0;
+            if (area == 0 || level == EarthDivisionLevel.Area) return area;
+            if (areaToRegion == null || area >= areaToRegion.Length) return 0;
+            ushort reg = areaToRegion[area];
+            if (reg == 0 || level == EarthDivisionLevel.Region) return reg;
+            if (regionToSubcontinent == null || reg >= regionToSubcontinent.Length) return 0;
+            return regionToSubcontinent[reg];
+        }
+
+        public ushort ProvinceToDivision(ushort provId, EarthDivisionLevel level, bool useDuchiesForProvince = false)
+        {
+            if (provId == 0) return 0;
+            if (level == EarthDivisionLevel.Province)
+                return useDuchiesForProvince ? (provId < countyToDuchy.Length ? countyToDuchy[provId] : (ushort)0) : provId;
+            ushort area = useDuchiesForProvince
+                ? provId
+                : (provId < countyToDuchy.Length ? countyToDuchy[provId] : (ushort)0);
+            if (area == 0 || level == EarthDivisionLevel.Area) return area;
+            if (areaToRegion == null || area >= areaToRegion.Length) return 0;
+            ushort reg = areaToRegion[area];
+            if (reg == 0 || level == EarthDivisionLevel.Region) return reg;
+            if (regionToSubcontinent == null || reg >= regionToSubcontinent.Length) return 0;
+            return regionToSubcontinent[reg];
+        }
+
+        public string GetDivisionName(EarthDivisionLevel level, ushort id, string cultureFamily = null)
+        {
+            if (id == 0) return null;
+            switch (level)
+            {
+                case EarthDivisionLevel.Location:
+                    return GetLocationName(id);
+                case EarthDivisionLevel.Province:
+                    return GetName(id, false, cultureFamily);
+                case EarthDivisionLevel.Area:
+                    return GetName(id, true, cultureFamily);
+                case EarthDivisionLevel.Region:
+                    return regionNames != null && id <= RegionCount && id < regionNames.Length && !string.IsNullOrWhiteSpace(regionNames[id])
+                        ? regionNames[id] : null;
+                case EarthDivisionLevel.Subcontinent:
+                    return subcontinentNames != null && id <= SubcontinentCount && id < subcontinentNames.Length && !string.IsNullOrWhiteSpace(subcontinentNames[id])
+                        ? subcontinentNames[id] : null;
+                default:
+                    return null;
+            }
+        }
+
+        public LabelAnchor GetDivisionAnchor(EarthDivisionLevel level, ushort id)
+        {
+            if (id == 0) return default;
+            LabelAnchor[] arr = level switch
+            {
+                EarthDivisionLevel.Location => locationAnchors,
+                EarthDivisionLevel.Area => areaAnchors,
+                EarthDivisionLevel.Region => regionAnchors,
+                EarthDivisionLevel.Subcontinent => subcontinentAnchors,
+                _ => null
+            };
+            return arr != null && id < arr.Length ? arr[id] : default;
+        }
+
+        public bool GetProvinceLocations(ushort provId, out int start, out int count, out ushort[] list)
+        {
+            start = 0; count = 0; list = provLocList;
+            if (provLocOffsets == null || provLocList == null || provId == 0 || provId > CountyCount) return false;
+            start = provLocOffsets[provId];
+            count = provLocOffsets[provId + 1] - start;
+            return count > 0;
+        }
+
+        public void GetHierarchyNames(
+            ushort locId,
+            out string locName, out string provName, out string areaName, out string regionName, out string subName)
+        {
+            locName = provName = areaName = regionName = subName = null;
+            if (locId == 0 || locId > LocationCount) return;
+            locName = GetLocationName(locId);
+            ushort pid = LocationToProvince(locId, false);
+            if (pid == 0 || pid > CountyCount) return;
+            provName = GetName(pid, false);
+            ushort aid = pid < countyToDuchy.Length ? countyToDuchy[pid] : (ushort)0;
+            if (aid == 0 || aid > DuchyCount) return;
+            areaName = GetName(aid, true);
+            if (areaToRegion == null || aid >= areaToRegion.Length) return;
+            ushort rid = areaToRegion[aid];
+            if (rid == 0 || rid > RegionCount) return;
+            regionName = GetDivisionName(EarthDivisionLevel.Region, rid);
+            if (regionToSubcontinent == null || rid >= regionToSubcontinent.Length) return;
+            ushort sid = regionToSubcontinent[rid];
+            if (sid == 0 || sid > SubcontinentCount) return;
+            subName = GetDivisionName(EarthDivisionLevel.Subcontinent, sid);
         }
 
         /// <summary>

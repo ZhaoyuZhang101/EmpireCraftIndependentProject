@@ -669,27 +669,44 @@ public static partial class RulesChecks
         Check(tpl != null && tpl.FullWidth == 8192 && tpl.FullHeight == 4096 &&
               tpl.CropWidth == 8192 && tpl.CropHeight == 4096 &&
               tpl.HasLocations && tpl.LocationCount >= 20000 &&
-              tpl.CountyCount >= 3800 && tpl.DuchyCount >= 650 && tpl.ImpassableCount >= 1800,
-            $"Loaded full-globe 8192x4096 2-tier EU5 ECP3 template (locs={tpl?.LocationCount}, provs={tpl?.CountyCount}, areas={tpl?.DuchyCount}, impass={tpl?.ImpassableCount}).");
+              tpl.CountyCount >= 3800 && tpl.DuchyCount >= 650 &&
+              tpl.HasDivisions && tpl.RegionCount == 77 && tpl.SubcontinentCount == 19 &&
+              tpl.ImpassableCount >= 1800,
+            $"Loaded full-globe 8192x4096 5-tier EU5 ECP4 template (locs={tpl?.LocationCount}, provs={tpl?.CountyCount}, areas={tpl?.DuchyCount}, regs={tpl?.RegionCount}, subs={tpl?.SubcontinentCount}, impass={tpl?.ImpassableCount}).");
 
-        // Verify 2-tier Location -> Province -> Area lookup directly on 8K ECP3 raster!
+        // Verify 5-tier Location -> Province -> Area -> Region -> Subcontinent lookup & 8K anchors directly on ECP4!
         int Fx(double lon) => ((int)((lon + 180.0) / 360.0 * tpl.FullWidth) % tpl.FullWidth + tpl.FullWidth) % tpl.FullWidth;
         int Fy(double lat) => Math.Clamp((int)((lat + 90.0) / 180.0 * tpl.FullHeight), 0, tpl.FullHeight - 1);
         ushort locParis = tpl.AtLocation(Fx(2.35), Fy(48.86));
         ushort provParis = tpl.LocationToProvince(locParis, false);
-        Check(locParis > 0 && tpl.GetLocationName(locParis) == "巴黎" &&
-              tpl.GetName(provParis, false) == "法兰西地区" && tpl.GetAreaNameForProvince(provParis) == "法兰西岛",
-            $"2-tier EU5 Paris hierarchy: loc='{tpl.GetLocationName(locParis)}', prov='{tpl.GetName(provParis, false)}', area='{tpl.GetAreaNameForProvince(provParis)}'.");
+        tpl.GetHierarchyNames(locParis, out string pLoc, out string pProv, out string pArea, out string pReg, out string pSub);
+        Check(locParis > 0 && pLoc == "巴黎" && pProv == "法兰西地区" && pArea == "法兰西岛" && pReg == "法兰西" && pSub == "西欧",
+            $"5-tier EU5 Paris hierarchy: {pLoc} / {pProv} / {pArea} / {pReg} / {pSub}.");
         ushort locBeijing = tpl.AtLocation(Fx(116.40), Fy(39.90));
-        ushort provBeijing = tpl.LocationToProvince(locBeijing, false);
-        Check(locBeijing > 0 && tpl.GetLocationName(locBeijing) == "大都" &&
-              tpl.GetName(provBeijing, false) == "顺天" && tpl.GetAreaNameForProvince(provBeijing) == "北平",
-            $"2-tier EU5 Beijing hierarchy: loc='{tpl.GetLocationName(locBeijing)}', prov='{tpl.GetName(provBeijing, false)}', area='{tpl.GetAreaNameForProvince(provBeijing)}'.");
+        tpl.GetHierarchyNames(locBeijing, out string bLoc, out string bProv, out string bArea, out string bReg, out string bSub);
+        Check(locBeijing > 0 && bLoc == "大都" && bProv == "顺天" && bArea == "北平" && bReg == "华北" && bSub == "东亚",
+            $"5-tier EU5 Beijing hierarchy: {bLoc} / {bProv} / {bArea} / {bReg} / {bSub}.");
         ushort locZim = tpl.AtLocation(Fx(30.93), Fy(-20.27));
-        ushort provZim = tpl.LocationToProvince(locZim, false);
-        Check(locZim > 0 && tpl.GetLocationName(locZim) == "大津巴布韦" &&
-              tpl.GetName(provZim, false) == "上伦德" && tpl.GetAreaNameForProvince(provZim) == "萨韦",
-            $"2-tier EU5 Zimbabwe hierarchy: loc='{tpl.GetLocationName(locZim)}', prov='{tpl.GetName(provZim, false)}', area='{tpl.GetAreaNameForProvince(provZim)}'.");
+        tpl.GetHierarchyNames(locZim, out string zLoc, out string zProv, out string zArea, out string zReg, out string zSub);
+        Check(locZim > 0 && zLoc == "大津巴布韦" && zProv == "上伦德" && zArea == "萨韦" &&
+              !string.IsNullOrEmpty(zReg) && !string.IsNullOrEmpty(zSub),
+            $"5-tier EU5 Zimbabwe hierarchy: {zLoc} / {zProv} / {zArea} / {zReg} / {zSub}.");
+
+        ushort areaParis = tpl.LocationToDivision(locParis, EarthDivisionLevel.Area);
+        ushort regParis = tpl.LocationToDivision(locParis, EarthDivisionLevel.Region);
+        ushort subParis = tpl.LocationToDivision(locParis, EarthDivisionLevel.Subcontinent);
+        Check(tpl.GetDivisionAnchor(EarthDivisionLevel.Location, locParis).Valid &&
+              tpl.GetDivisionAnchor(EarthDivisionLevel.Area, areaParis).Valid &&
+              tpl.GetDivisionAnchor(EarthDivisionLevel.Region, regParis).Valid &&
+              tpl.GetDivisionAnchor(EarthDivisionLevel.Subcontinent, subParis).Valid,
+            "Pre-baked 8K interior label anchors valid across Location/Area/Region/Subcontinent.");
+        bool hasProvLocs = tpl.GetProvinceLocations(provParis, out int plStart, out int plCount, out ushort[] plArr);
+        bool parisInProv = false;
+        if (hasProvLocs)
+            for (int i = 0; i < plCount; i++)
+                if (plArr[plStart + i] == locParis) { parisInProv = true; break; }
+        Check(hasProvLocs && plCount >= 3 && parisInProv,
+            $"Reverse CSR index maps Paris province #{provParis} -> {plCount} child locations including Paris #{locParis}.");
 
         string resDir = System.IO.Path.Combine("Assets", "ORBIS", "Resources", "ORBIS", "FlatWorld");
         byte[] rivers = System.IO.File.ReadAllBytes(System.IO.Path.Combine(resDir, "EarthRivers.bytes"));
@@ -827,6 +844,38 @@ public static partial class RulesChecks
                 Check(ParchmentProvinceLabels.TryResetProvinceNameForCurrentOwner(eworld, pidHangzhou, out _, out string resetHz, out _) &&
                       resetHz == "杭州",
                     "Resetting custom name restores authentic EU5 Chinese name '杭州'.");
+
+                // Verify 2-tier zoom-in nested Location labels (CityLabels) & 5-tier BuildEarthDivisionLabels strictly respect unclaimed-unnamed!
+                var provPlan = ParchmentProvinceLabels.Capture(eworld).Fit(default);
+                Check(provPlan.CountryLabels.Count > 0 && provPlan.CityLabels.Count > 0,
+                    $"Earth1024 Province label plan populates outer provinces ({provPlan.CountryLabels.Count}) AND nested inner EU5 locations ({provPlan.CityLabels.Count}).");
+                int hzStart = 0, hzCount = 0; ushort[] hzLocs = null;
+                bool hasHzLocs = ParchmentProvinceLabels.TryGetEarthProvinceTemplateId(eworld, pidHangzhou, out ushort hzTplId, out _) &&
+                    tpl.GetProvinceLocations(hzTplId, out hzStart, out hzCount, out hzLocs) && hzCount > 0;
+                string firstHzLoc = hasHzLocs ? tpl.GetLocationName(hzLocs[hzStart]) : "";
+                Check(hasHzLocs && provPlan.CityLabels.Any(l => l.DisplayName == firstHzLoc),
+                    $"Nested EU5 location labels include owned Hangzhou's child location ('{firstHzLoc}').");
+
+                int uStart = 0, uCount = 0; ushort[] uLocs = null;
+                bool leakedUnclaimed = false;
+                if (ParchmentProvinceLabels.TryGetEarthProvinceTemplateId(eworld, unclaimedProv, out ushort uncTplId, out _) &&
+                    tpl.GetProvinceLocations(uncTplId, out uStart, out uCount, out uLocs) && uCount > 0)
+                {
+                    var uAnc = tpl.GetDivisionAnchor(EarthDivisionLevel.Location, uLocs[uStart]);
+                    float uTx = uAnc.Cx * ((float)w / tpl.FullWidth);
+                    float uTy = uAnc.Cy * ((float)(w / 2) / tpl.FullHeight);
+                    leakedUnclaimed = provPlan.CityLabels.Any(l => Math.Abs(l.TileX - uTx) < 0.05f && Math.Abs(l.TileY - uTy) < 0.05f);
+                }
+                Check(!leakedUnclaimed,
+                    "Unclaimed Earth province's child locations are strictly excluded from nested Location labels (无主的地块没有名字).");
+
+                foreach (var divLevel in new[] { EarthDivisionLevel.Location, EarthDivisionLevel.Area, EarthDivisionLevel.Region, EarthDivisionLevel.Subcontinent })
+                {
+                    var divPlan = ParchmentProvinceLabels.BuildEarthDivisionLabels(eworld, divLevel);
+                    Check(divPlan.CountryLabels.Count > 0 &&
+                          divPlan.CountryLabels.All(e => !string.IsNullOrWhiteSpace(e.DisplayName) && e.Baseline != null),
+                        $"Earth1024 BuildEarthDivisionLabels({divLevel}) produced {divPlan.CountryLabels.Count} valid labels (sample: {string.Join(", ", divPlan.CountryLabels.Take(5).Select(e => e.DisplayName))}).");
+                }
             }
         }
     }

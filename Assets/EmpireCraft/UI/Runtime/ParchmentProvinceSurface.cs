@@ -27,6 +27,9 @@ namespace Orbis.Flat
         readonly Texture2D districts;
         readonly EarthProvinceTemplate earthTemplate;
         Texture2D colors, patch, earthCk3Crop, earthLocToSlot;
+        Texture2D earthDivisionColors, earthDivisionLocLut;
+        EarthDivisionLevel builtDivisionLevel = EarthDivisionLevel.Province;
+        int builtDivisionColorCount;
         ushort[] earthCropSlots;
         ushort[] earthLocToSlotCpu;
         bool earthLocRasterUploaded;
@@ -42,6 +45,7 @@ namespace Orbis.Flat
         internal Texture2D EarthLocToSlot => earthLocToSlot;
         internal bool HasEarthShape => earthCk3Crop != null && earthTemplate != null;
         internal bool HasEarthLocations => earthTemplate != null && earthTemplate.HasLocations && earthLocToSlot != null;
+        internal bool HasEarthDivisions => HasEarthLocations && earthTemplate.HasDivisions;
         internal Vector4 EarthCk3Bounds => earthTemplate == null
             ? Vector4.zero
             : new Vector4(
@@ -513,11 +517,155 @@ namespace Orbis.Flat
             earthCk3Crop.Apply(false, false);
         }
 
-        internal bool PickEarthLocation(float u, float v, out int provinceId, out string locationName, out string areaName)
+        internal void EnsureEarthDivisionOverlay(
+            EarthDivisionLevel level,
+            out Texture2D outColors, out int outColorCount, out Texture2D outLocLut)
         {
-            provinceId = 0;
-            locationName = null;
-            areaName = null;
+            if (level == EarthDivisionLevel.Province || !HasEarthLocations || earthTemplate == null)
+            {
+                outColors = colors;
+                outColorCount = ids.Count;
+                outLocLut = earthLocToSlot;
+                return;
+            }
+            if (builtDivisionLevel == level && earthDivisionColors && earthDivisionLocLut)
+            {
+                outColors = earthDivisionColors;
+                outColorCount = builtDivisionColorCount;
+                outLocLut = earthDivisionLocLut;
+                return;
+            }
+
+            var tpl = earthTemplate;
+            int totalLocs = tpl.TotalLocationIds;
+            int playableCount = tpl.DivisionPlayableCount(level, false);
+            int totalDivs = tpl.DivisionTotalCount(level, false);
+            int colorCount = totalDivs + 1;
+
+            // Build neighbor-avoiding atlas palette indices for Area/Region/Subcontinent (fast 4x strided scan < 2 ms);
+            // Locations (20K) use deterministic multi-prime hash spread across all 14 warm hues.
+            var palIdx = new sbyte[playableCount + 1];
+            for (int i = 0; i < palIdx.Length; i++) palIdx[i] = -1;
+            if (level != EarthDivisionLevel.Location && earthCropSlots != null && playableCount <= 1024)
+            {
+                int cw = tpl.CropWidth, ch = tpl.CropHeight;
+                var adj = new HashSet<int>[playableCount + 1];
+                int step = level == EarthDivisionLevel.Area ? 4 : 8;
+                for (int y = 0; y < ch; y += step)
+                {
+                    int row = y * cw;
+                    for (int x = 0; x < cw; x += step)
+                    {
+                        ushort la = earthCropSlots[row + x];
+                        if (la == 0 || la > tpl.LocationCount) continue;
+                        ushort da = tpl.LocationToDivision(la, level, false);
+                        if (da == 0 || da > playableCount) continue;
+                        if (x + step < cw)
+                        {
+                            ushort lb = earthCropSlots[row + x + step];
+                            if (lb > 0 && lb <= tpl.LocationCount && lb != la)
+                            {
+                                ushort db = tpl.LocationToDivision(lb, level, false);
+                                if (db > 0 && db <= playableCount && db != da) Link(da, db);
+                            }
+                        }
+                        if (y + step < ch)
+                        {
+                            ushort lb = earthCropSlots[(y + step) * cw + x];
+                            if (lb > 0 && lb <= tpl.LocationCount && lb != la)
+                            {
+                                ushort db = tpl.LocationToDivision(lb, level, false);
+                                if (db > 0 && db <= playableCount && db != da) Link(da, db);
+                            }
+                        }
+                    }
+                }
+                void Link(int a, int b)
+                {
+                    (adj[a] ??= new HashSet<int>()).Add(b);
+                    (adj[b] ??= new HashSet<int>()).Add(a);
+                }
+                for (int d = 1; d <= playableCount; d++)
+                {
+                    uint used = 0u;
+                    var nbs = adj[d];
+                    if (nbs != null)
+                        foreach (int nb in nbs)
+                            if (palIdx[nb] >= 0) used |= 1u << palIdx[nb];
+                    uint h = FMath.Hash((uint)d ^ ((uint)level * 0x9e3779b9u) ^ 0x517cc1b7u);
+                    int start = (int)(h % (uint)AtlasPalette.Length);
+                    int chosen = start;
+                    for (int s = 0; s < AtlasPalette.Length; s++)
+                    {
+                        int cand = (start + s) % AtlasPalette.Length;
+                        if ((used & (1u << cand)) == 0u) { chosen = cand; break; }
+                    }
+                    palIdx[d] = (sbyte)chosen;
+                }
+            }
+
+            const int colW = 256;
+            int colRows = Mathf.NextPowerOfTwo(Math.Max(1, (colorCount + colW - 1) / colW));
+            if (!earthDivisionColors || earthDivisionColors.width != colW || earthDivisionColors.height != colRows)
+            {
+                if (earthDivisionColors) Object.Destroy(earthDivisionColors);
+                earthDivisionColors = NewTexture(colW, colRows, TextureFormat.RGBAFloat, "Atlas Earth division inks");
+            }
+            var cPix = earthDivisionColors.GetPixelData<Color>(0);
+            cPix[0] = default;
+            for (int d = 1; d <= totalDivs; d++)
+            {
+                uint hash = FMath.Hash((uint)d ^ ((uint)level * 0x9e3779b9u) ^ 0x517cc1b7u);
+                if (d > playableCount)
+                {
+                    float vJit = (((hash >> 12) & 15u) / 15f - .5f) * .04f;
+                    Color imp = Color.HSVToRGB(0.095f, 0.11f, Mathf.Clamp01(0.73f + vJit));
+                    imp.a = d;
+                    cPix[d] = imp;
+                }
+                else
+                {
+                    int chosen = palIdx[d] >= 0 ? palIdx[d] : (int)(hash % (uint)AtlasPalette.Length);
+                    var p = AtlasPalette[chosen];
+                    float hJit = (((hash >> 8) & 31u) / 31f - .5f) * .022f;
+                    float sJit = (((hash >> 13) & 31u) / 31f - .5f) * .045f;
+                    float vJit = (((hash >> 18) & 31u) / 31f - .5f) * .045f;
+                    Color tint = Color.HSVToRGB((p.H + hJit + 1f) % 1f, Mathf.Clamp01(p.S + sJit), Mathf.Clamp01(p.V + vJit));
+                    tint.a = d;
+                    cPix[d] = tint;
+                }
+            }
+            earthDivisionColors.Apply(false, false);
+
+            int lutRows = Mathf.NextPowerOfTwo(Math.Max(1, (totalLocs + 1 + EarthLocLutWidth - 1) / EarthLocLutWidth));
+            if (!earthDivisionLocLut || earthDivisionLocLut.width != EarthLocLutWidth || earthDivisionLocLut.height != lutRows)
+            {
+                if (earthDivisionLocLut) Object.Destroy(earthDivisionLocLut);
+                earthDivisionLocLut = NewTexture(EarthLocLutWidth, lutRows, TextureFormat.RG16, "Atlas Earth division LUT");
+            }
+            var lPix = earthDivisionLocLut.GetPixelData<Rg8>(0);
+            lPix[0] = default;
+            for (int lid = 1; lid <= totalLocs; lid++)
+            {
+                ushort did = tpl.LocationToDivision((ushort)lid, level, false);
+                lPix[lid] = new Rg8 { R = (byte)did, G = (byte)(did >> 8) };
+            }
+            earthDivisionLocLut.Apply(false, false);
+
+            builtDivisionLevel = level;
+            builtDivisionColorCount = colorCount;
+            outColors = earthDivisionColors;
+            outColorCount = colorCount;
+            outLocLut = earthDivisionLocLut;
+        }
+
+        internal bool PickEarthHierarchy(
+            float u, float v, EarthDivisionLevel activeLevel,
+            out int provinceId, out int divisionInk,
+            out string locName, out string areaName, out string regionName, out string subName)
+        {
+            provinceId = 0; divisionInk = 0;
+            locName = areaName = regionName = subName = null;
             if (earthTemplate == null || earthCropSlots == null) return false;
             u -= Mathf.Floor(u);
             int fx = Mathf.Clamp(Mathf.FloorToInt(u * earthTemplate.FullWidth), 0, earthTemplate.FullWidth - 1);
@@ -533,17 +681,22 @@ namespace Orbis.Flat
             {
                 if (earthLocToSlotCpu == null || raw >= earthLocToSlotCpu.Length) return false;
                 slot = earthLocToSlotCpu[raw];
-                locationName = earthTemplate.GetLocationName(raw);
-                ushort provId = earthTemplate.LocationToProvince(raw, false);
-                areaName = earthTemplate.GetAreaNameForProvince(provId);
+                earthTemplate.GetHierarchyNames(raw, out locName, out _, out areaName, out regionName, out subName);
+                divisionInk = activeLevel == EarthDivisionLevel.Province
+                    ? slot
+                    : earthTemplate.LocationToDivision(raw, activeLevel, false);
             }
             else
             {
                 slot = raw;
+                divisionInk = slot;
             }
             provinceId = (uint)slot < (uint)ids.Count ? ids[slot] : 0;
             return provinceId > 0;
         }
+
+        internal bool PickEarthLocation(float u, float v, out int provinceId, out string locationName, out string areaName) =>
+            PickEarthHierarchy(u, v, EarthDivisionLevel.Province, out provinceId, out _, out locationName, out areaName, out _, out _);
 
         internal int PickEarthProvince(float u, float v)
         {
@@ -681,6 +834,8 @@ namespace Orbis.Flat
             if (patch) Object.Destroy(patch);
             if (earthCk3Crop) Object.Destroy(earthCk3Crop);
             if (earthLocToSlot) Object.Destroy(earthLocToSlot);
+            if (earthDivisionColors) Object.Destroy(earthDivisionColors);
+            if (earthDivisionLocLut) Object.Destroy(earthDivisionLocLut);
         }
     }
 }

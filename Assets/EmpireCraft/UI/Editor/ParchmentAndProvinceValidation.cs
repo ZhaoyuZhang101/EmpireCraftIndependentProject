@@ -448,6 +448,9 @@ namespace EmpireCraft.UI
 
                 // 7) Verify player per-culture province rename UI & live map label update in NaturalProvinces mode.
                 var renameCity = world.Cities.FirstOrDefault(c => c.Alive && c.Realm?.Alive == true && c.Tiles.Count > 0);
+                var procDivRow = root.Q("ecEarthDivisionLevels");
+                Check(procDivRow != null && procDivRow.ClassListContains("ec-hidden"),
+                    "5-tier Earth division row stays hidden on procedural worlds");
                 if (renameCity != null)
                 {
                     int renameTile = renameCity.Tile;
@@ -593,6 +596,23 @@ namespace EmpireCraft.UI
                     await Settle(14);
                 }
 
+                List<string> lastCapturedInkNames = new List<string>();
+                int lastCapturedInkCount = 0;
+                List<string> PlacedInkNames()
+                {
+                    var res = new List<string>();
+                    var inkObj = type.GetField("parchmentInk", Private)?.GetValue(app);
+                    var placed = inkObj?.GetType().GetProperty("Placements", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(inkObj) as System.Collections.IEnumerable;
+                    if (placed == null) return res;
+                    foreach (var p in placed)
+                    {
+                        var nm = p?.GetType().GetField("Name", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(p) as string
+                            ?? p?.GetType().GetProperty("Name", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(p) as string;
+                        if (!string.IsNullOrEmpty(nm) && !res.Contains(nm)) res.Add(nm);
+                    }
+                    return res;
+                }
+
                 async Task CaptureRegion(double lonDeg, double latDeg, float ppt, string filename, bool atlasOverview = false)
                 {
                     if (atlasOverview)
@@ -601,6 +621,8 @@ namespace EmpireCraft.UI
                         if (!nav.IsAtlas) toggleAtlas?.Invoke(app, null);
                         await Wait(() => nav.IsAtlas && map.VisibleLayer == MapLayer.Ck3Atlas, 30);
                         await Settle(20);
+                        lastCapturedInkCount = app.Aw3VisibleCountryLabels;
+                        lastCapturedInkNames = PlacedInkNames();
                         FlatPlayViewCapture.SavePng(Path.Combine(EarthOutput, filename), Camera.main, uiTarget);
                         if (nav.IsAtlas) toggleAtlas?.Invoke(app, null);
                         await Settle(8);
@@ -612,6 +634,8 @@ namespace EmpireCraft.UI
                     nav.BeginTownView(loc, safePpt, app.CalendarDay);
                     await Wait(() => nav.IsFlat && map.VisibleLayer == MapLayer.Ck3Atlas && !nav.UsingShaderPreview, 30);
                     await Settle(22);
+                    lastCapturedInkCount = app.Aw3VisibleCountryLabels;
+                    lastCapturedInkNames = PlacedInkNames();
                     FlatPlayViewCapture.SavePng(Path.Combine(EarthOutput, filename), Camera.main, uiTarget);
                     report.Add("CAPTURED " + filename);
                 }
@@ -649,6 +673,17 @@ namespace EmpireCraft.UI
                     Check(ownedCk3Names.Count > 0 && unclaimedVerified >= 10,
                         $"Earth1024 live CK3 Chinese names active on owned Eurasia provinces ({ownedCk3Names.Count} matched: {string.Join(", ", ownedCk3Names.Take(8))}) and unclaimed remain unnamed ({unclaimedVerified}).");
                 }
+                var divRow = root.Q("ecEarthDivisionLevels");
+                var divLocBtn = root.Q("ecEarthDivisionLocation");
+                var divProvBtn = root.Q("ecEarthDivisionProvince");
+                var divAreaBtn = root.Q("ecEarthDivisionArea");
+                var divRegBtn = root.Q("ecEarthDivisionRegion");
+                var divSubBtn = root.Q("ecEarthDivisionSubcontinent");
+                Check(divRow != null && !divRow.ClassListContains("ec-hidden") &&
+                      divLocBtn != null && divProvBtn != null && divAreaBtn != null && divRegBtn != null && divSubBtn != null &&
+                      divProvBtn.ClassListContains("ec-sel") && root.Q("ecEarthDivisionContinent") == null,
+                    "Earth1024 NaturalProvinces shows 5-tier EU5 division bar (地段/省/地区/区域/次大陆, no Continent) with 省 selected by default.");
+
                 await CaptureRegion(12.0, 47.0, 14f, "01_Earth1024_Europe.png");
                 await CaptureRegion(116.0, 33.5, 13f, "02_Earth1024_EastAsia.png");
                 await CaptureRegion(60.0, 28.0, 12f, "03_Earth1024_MidEast_India.png");
@@ -657,6 +692,67 @@ namespace EmpireCraft.UI
                 await CaptureRegion(22.0, -4.0, 9f, "10_Earth1024_Africa.png");
                 await CaptureRegion(142.0, -28.0, 9f, "11_Earth1024_Australia_NZ.png");
                 await CaptureRegion(65.0, 38.0, 4.5f, "04_Earth1024_World_Atlas.png", atlasOverview: true);
+
+                // Verify zoom-in nested inner EU5 Location labels inside an owned Province (default 省 mode, ppt=72 -> hrPx=0.111 < 0.12 -> subT=1.0)!
+                City zoomCity = null;
+                double zoomLon = 116.4, zoomLat = 39.9;
+                if (core1024 != null)
+                {
+                    var tpl = EarthProvinceTemplate.TryGetDefault();
+                    foreach (var c in core1024.Cities)
+                    {
+                        if (c == null || !c.Alive) continue;
+                        int pid = w1024.NaturalProvinces.ProvinceAt(c.Tile);
+                        if (pid <= 0) continue;
+                        if (ParchmentProvinceLabels.TryGetEarthProvinceTemplateId(core1024, pid, out ushort tid, out bool imp) && !imp &&
+                            tpl != null && tpl.GetProvinceLocations(tid, out _, out int locCnt, out _) && locCnt >= 3)
+                        {
+                            double cLon = ((c.Tile % w1024.Width) + 0.5) / w1024.Width * 360.0 - 180.0;
+                            double cLat = ((c.Tile / w1024.Width) + 0.5) / w1024.Height * 180.0 - 90.0;
+                            if (zoomCity == null || (cLon >= -10 && cLon <= 140 && cLat >= 20 && cLat <= 55))
+                            {
+                                zoomCity = c; zoomLon = cLon; zoomLat = cLat;
+                                if (cLon >= -10 && cLon <= 140 && cLat >= 20 && cLat <= 55) break;
+                            }
+                        }
+                    }
+                }
+                await CaptureRegion(zoomLon, zoomLat, 72f, "12_Earth1024_ZoomIn_SubLocationLabels.png");
+                Check(lastCapturedInkCount > 0 && lastCapturedInkNames.Count > 0,
+                    $"Earth1024 zoomed-in Province mode reveals nested inner EU5 Location names on map ({lastCapturedInkNames.Count} unique: {string.Join(", ", lastCapturedInkNames.Take(10))}).");
+
+                // Verify all 4 additional EU5 division tiers via UI switcher (地段 / 地区 / 区域 / 次大陆) + map labels!
+                Click(divLocBtn);
+                await Settle(14);
+                Check(divLocBtn.ClassListContains("ec-sel"), "Clicking 地段 selects EarthDivisionLevel.Location.");
+                await CaptureRegion(zoomLon, zoomLat, 58f, "13_Earth1024_Div_Location.png");
+                Check(lastCapturedInkCount > 0 && lastCapturedInkNames.Count > 0,
+                    $"EarthDivisionLevel.Location draws map labels (visible={lastCapturedInkCount}, sample: {string.Join(", ", lastCapturedInkNames.Take(8))}).");
+
+                Click(divAreaBtn);
+                await Settle(14);
+                Check(divAreaBtn.ClassListContains("ec-sel"), "Clicking 地区 selects EarthDivisionLevel.Area.");
+                await CaptureRegion(zoomLon, zoomLat, 16f, "14_Earth1024_Div_Area.png");
+                Check(lastCapturedInkCount > 0 && lastCapturedInkNames.Count > 0,
+                    $"EarthDivisionLevel.Area draws map labels (visible={lastCapturedInkCount}, sample: {string.Join(", ", lastCapturedInkNames.Take(8))}).");
+
+                Click(divRegBtn);
+                await Settle(14);
+                Check(divRegBtn.ClassListContains("ec-sel"), "Clicking 区域 selects EarthDivisionLevel.Region.");
+                await CaptureRegion(65.0, 38.0, 4.5f, "15_Earth1024_Div_Region.png", atlasOverview: true);
+                Check(lastCapturedInkCount > 0 && lastCapturedInkNames.Count > 0,
+                    $"EarthDivisionLevel.Region draws world atlas labels (visible={lastCapturedInkCount}, sample: {string.Join(", ", lastCapturedInkNames.Take(12))}).");
+
+                Click(divSubBtn);
+                await Settle(14);
+                Check(divSubBtn.ClassListContains("ec-sel"), "Clicking 次大陆 selects EarthDivisionLevel.Subcontinent.");
+                await CaptureRegion(65.0, 38.0, 4.5f, "16_Earth1024_Div_Subcontinent.png", atlasOverview: true);
+                Check(lastCapturedInkCount > 0 && lastCapturedInkNames.Count > 0,
+                    $"EarthDivisionLevel.Subcontinent draws world atlas labels (visible={lastCapturedInkCount}, sample: {string.Join(", ", lastCapturedInkNames.Take(12))}).");
+
+                Click(divProvBtn);
+                await Settle(10);
+                Check(divProvBtn.ClassListContains("ec-sel"), "Switching back to 省 restores default Province tier.");
 
                 // Also verify Political mode ("政区") uses exact crisp CK3 borders on Earth1024!
                 var setThemeMethod = type.GetMethod("SetParchmentTheme", Private);
