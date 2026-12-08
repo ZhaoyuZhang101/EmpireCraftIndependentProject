@@ -1044,6 +1044,7 @@
 
 .ec-legend.ec-parchment-open { max-height: 235px; }
 .ec-legend.ec-parchment-open.ec-parchment-has-status { max-height: 294px; }
+.ec-legend.ec-parchment-open.ec-parchment-renaming { max-height: 360px; }
 .ec-parchment-open #ecLegendScroll { display: none; }
 .ec-parchment-row { flex-direction: row; flex-wrap: wrap; align-items: center; margin-top: 3px; }
 .ec-parchment-level { flex-grow: 1; height: 22px; margin-left: 0; margin-right: 2px;
@@ -1056,6 +1057,16 @@
 .ec-parchment-context { flex-grow: 1; color: var(--ec-sub); font-size: var(--ec-fs-11); }
 .ec-parchment-card { max-height: 0; overflow: hidden; transition-property: max-height; transition-duration: 180ms; }
 .ec-parchment-card.ec-has-region { max-height: 115px; }
+.ec-parchment-card.ec-has-region.ec-parchment-renaming { max-height: 215px; }
+.ec-parchment-rename-box { margin-top: 4px; margin-bottom: 2px; padding: 4px 5px; background-color: rgba(16, 11, 9, 0.72);
+    border-width: 1px; border-color: rgb(118, 90, 48); }
+.ec-info-rename-box { margin: 4px 8px 2px 8px; }
+.ec-parchment-rename-hint { color: var(--ec-gold); font-size: var(--ec-fs-11); margin-bottom: 3px; white-space: normal; }
+.ec-parchment-rename-row { flex-direction: row; align-items: center; }
+.ec-parchment-rename-input { flex-grow: 1; flex-shrink: 1; min-width: 84px; margin: 0 4px 0 0; }
+.ec-parchment-rename-input .unity-base-field__input { background-color: var(--ec-ins); color: var(--ec-val);
+    border-color: rgb(12, 8, 7); border-width: 1px; min-height: 22px; padding: 1px 6px; font-size: var(--ec-fs-12); }
+.ec-parchment-rename-row > .ec-min-btn { margin-left: 2px; height: 22px; }
 .ec-parchment-name { flex-grow: 1; flex-shrink: 1; color: var(--ec-gold); -unity-font-style: bold; font-size: var(--ec-fs-14); }
 .ec-parchment-note { color: var(--ec-sub); white-space: normal; font-size: var(--ec-fs-11); }
 .ec-parchment-ping { position: absolute; width: 24px; height: 24px; border-radius: 12px;

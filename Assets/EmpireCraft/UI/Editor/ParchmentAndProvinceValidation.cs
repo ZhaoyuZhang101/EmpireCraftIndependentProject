@@ -430,6 +430,69 @@ namespace EmpireCraft.UI
                     FlatPlayViewCapture.SavePng(Path.Combine(Output, "12_Mountain_River_Provinces.png"), Camera.main, uiTarget);
                 }
 
+                // 7) Verify player per-culture province rename UI & live map label update in NaturalProvinces mode.
+                var renameCity = world.Cities.FirstOrDefault(c => c.Alive && c.Realm?.Alive == true && c.Tiles.Count > 0);
+                if (renameCity != null)
+                {
+                    int renameTile = renameCity.Tile;
+                    int renamePid = world.Map.NaturalProvinces.ProvinceAt(renameTile);
+                    var rLoc = PlanetCoordinateSystem.FromMapUV(
+                        (renameTile % world.Width + 0.5) / world.Width,
+                        (renameTile / world.Width + 0.5) / world.Height);
+                    nav.BeginTownView(rLoc, Mathf.Max(nav.ReturnPixelsPerTile + 10f, 34f), app.CalendarDay);
+                    await Wait(() => nav.IsFlat && map.VisibleLayer == MapLayer.Ck3Atlas, 30);
+                    await Settle(14);
+
+                    // Select the owned province via PickParchment so both the card and rename controls activate.
+                    var pickParchment = type.GetMethod("PickParchment", Private);
+                    pickParchment?.Invoke(app, new object[] { renameTile, world.Map.Water[renameTile], new Vector2(720f, 450f), rLoc });
+                    await Settle(8);
+
+                    var renameBtn = root.Q("ecParchmentRename");
+                    Check(renameBtn != null && !renameBtn.ClassListContains("ec-hidden"),
+                        "Owned province shows '改名' button in NaturalProvinces inspector card");
+                    if (renameBtn != null) Click(renameBtn);
+                    await Settle(8);
+
+                    var renameBox = root.Q("ecParchmentRenameBox");
+                    var renameField = renameBox?.Q<TextField>();
+                    Check(renameBox != null && !renameBox.ClassListContains("ec-hidden") && renameBox.worldBound.height >= 36f,
+                        $"Inline rename box opens cleanly without clipping (h={renameBox?.worldBound.height:F1})");
+                    FlatPlayViewCapture.SavePng(Path.Combine(Output, "13_Province_Rename_Editor.png"), Camera.main, uiTarget);
+
+                    if (renameField != null)
+                    {
+                        renameField.value = "青州自定";
+                        var confirmBtn = root.Q("ecParchmentRenameBoxConfirm");
+                        if (confirmBtn != null) Click(confirmBtn);
+                        await Settle(12);
+                    }
+                    string afterName = ParchmentProvinceLabels.ProvinceName(world, renamePid);
+                    var parchmentNameLbl = root.Q<Label>("ecParchmentName");
+                    var planField = type.GetField("parchmentProvinceLabels", Private)?.GetValue(app) as AW3MapLabelPlan;
+                    bool labelHasCustom = planField?.CountryLabels?.Any(l => l.DisplayName == "青州自定") == true;
+                    Check(afterName == "青州自定" && parchmentNameLbl?.text?.Contains("青州自定") == true && labelHasCustom,
+                        $"Confirming rename immediately updates province name, card, and map label (name='{afterName}', card='{parchmentNameLbl?.text}', mapLabel={labelHasCustom})");
+                    FlatPlayViewCapture.SavePng(Path.Combine(Output, "14_Province_Renamed_Map.png"), Camera.main, uiTarget);
+
+                    // Verify another culture still gets its own name (NOT '青州自定').
+                    string otherCulture = ParchmentProvinceLabels.CultureScopeForRealm(world, renameCity.Realm, renamePid) == "Roma" ? "Huaxia" : "Roma";
+                    string foreignName = ParchmentProvinceLabels.ProvinceNameForCulture(world, renamePid, otherCulture);
+                    Check(foreignName != "青州自定",
+                        $"Foreign culture '{otherCulture}' keeps its own name ('{foreignName}') instead of owner's custom name");
+
+                    // Verify reset restores default name cleanly.
+                    if (renameBtn != null) Click(renameBtn);
+                    await Settle(6);
+                    var resetBtn = root.Q("ecParchmentRenameBoxReset");
+                    Check(resetBtn != null && !resetBtn.ClassListContains("ec-hidden"),
+                        "Reset ('恢复') button appears when a custom name is active");
+                    if (resetBtn != null) Click(resetBtn);
+                    await Settle(10);
+                    Check(!ParchmentProvinceLabels.HasCustomProvinceNameForCurrentOwner(world, renamePid),
+                        "Resetting province name clears custom override cleanly");
+                }
+
                 exitCode = failure == null ? 0 : 1;
             }
             catch (Exception ex)

@@ -21,6 +21,7 @@ public static partial class RulesChecks
         CheckSubordinateStageSaveRoundTrip();
         CheckDecoupledAdministrativePlanning();
         CheckCultureSpecificProvinceNaming();
+        CheckPerCulturePlayerProvinceRename();
 
         EmpireWorld.Current = null;
         Console.WriteLine("PASS province settlement hierarchy & wartime capture (" + checks + " checks)");
@@ -518,5 +519,146 @@ public static partial class RulesChecks
             .Count();
         Check(ownedOnlyPlan.CountryLabels.Count == ownedProvinceCount,
             $"NaturalProvinces map emits labels strictly for owned provinces only (expected={ownedProvinceCount}, actual={ownedOnlyPlan.CountryLabels.Count}).");
+    }
+
+    static void CheckPerCulturePlayerProvinceRename()
+    {
+        var world = BuildFourProvinceWorld("PROV-PLAYER-RENAME", out var capital, out var realmB, out var realmA, out var anchors);
+        var provinces = world.Map.NaturalProvinces;
+        int pidSeat = provinces.ProvinceAt(anchors[0]);
+        int pidSub = provinces.ProvinceAt(anchors[1]);
+
+        var cHuaxia = world.Cultures.NewObject(); cHuaxia.Name = "华夏"; cHuaxia.Family = "Huaxia";
+        var cRoma = world.Cultures.NewObject(); cRoma.Name = "罗马"; cRoma.Family = "Roma";
+        var cJapan = world.Cultures.NewObject(); cJapan.Name = "大和"; cJapan.Family = "Japan";
+
+        realmA.SetCulture(cHuaxia);
+        capital.SetCulture(cHuaxia);
+        realmB.SetCulture(cRoma);
+        realmB.Capital.SetCulture(cRoma);
+
+        // Found a second Huaxia realm so we can verify another realm sharing the same culture sees the custom name.
+        int realmA2Tile = world.Map.Index(10, 10);
+        var realmA2 = EmpireBootstrap.FoundHouse(world, realmA2Tile);
+        Check(realmA2 != null && realmA2.Alive, "Founded second Huaxia realm for same-culture sharing check.");
+        realmA2.SetCulture(cHuaxia);
+        realmA2.Capital.SetCulture(cHuaxia);
+
+        string origCapitalCityName = capital.Name;
+        string defaultSubHuaxia = ParchmentProvinceLabels.ProvinceName(world, pidSub);
+        string defaultSubRoma = ParchmentProvinceLabels.ProvinceNameForRealm(world, pidSub, realmB);
+        string defaultSeatRoma = ParchmentProvinceLabels.ProvinceNameForRealm(world, pidSeat, realmB);
+        Check(defaultSubHuaxia != defaultSubRoma, "Huaxia and Roma start with different default names.");
+
+        // 1) Renaming a non-seat province owned by Huaxia updates ONLY Huaxia's name and invalidates layout synchronously.
+        var layoutBefore = ParchmentProvinceLabels.Capture(world);
+        layoutBefore.Fit(default);
+        Check(ParchmentProvinceLabels.TryRenameProvinceForCurrentOwner(
+            world, pidSub, "  琅琊 \t", out string culLabel1, out string applied1, out string err1),
+            "Renaming owned province succeeds: " + err1);
+        Check(err1 == null && applied1 == "琅琊" && culLabel1 == "华夏",
+            $"Rename sanitizes whitespace and reports owner culture (cul='{culLabel1}', applied='{applied1}').");
+        Check(ParchmentProvinceLabels.HasCustomProvinceNameForCurrentOwner(world, pidSub),
+            "HasCustomProvinceNameForCurrentOwner reports true after rename.");
+        Check(!layoutBefore.Matches(world),
+            "Province label layout invalidates immediately upon player rename.");
+
+        var layoutAfter = ParchmentProvinceLabels.Capture(world, layoutBefore);
+        Check(layoutAfter.FullyReused,
+            "Renaming a province synchronously reuses existing curves with zero refit flicker.");
+        Check(layoutAfter.ReusedLabels.CountryLabels.Any(l => l.DisplayName == "琅琊"),
+            "Updated label plan immediately carries the new custom province name '琅琊'.");
+
+        Check(ParchmentProvinceLabels.ProvinceName(world, pidSub) == "琅琊",
+            "Current Huaxia owner sees custom name '琅琊'.");
+        Check(ParchmentProvinceLabels.ProvinceNameForRealm(world, pidSub, realmA2) == "琅琊",
+            "Another realm of the SAME Huaxia culture also calls the province '琅琊'.");
+        Check(ParchmentProvinceLabels.ProvinceNameForCulture(world, pidSub, cHuaxia) == "琅琊",
+            "ProvinceNameForCulture for Huaxia resolves '琅琊'.");
+        Check(ParchmentProvinceLabels.ProvinceNameForRealm(world, pidSub, realmB) == defaultSubRoma,
+            "Roma realm MUST NOT see Huaxia's custom name (keeps its own name).");
+        Check(ParchmentProvinceLabels.ProvinceNameForCulture(world, pidSub, cRoma) == defaultSubRoma,
+            "ProvinceNameForCulture for Roma MUST remain unchanged.");
+        Check(ParchmentProvinceLabels.ProvinceNameForCulture(world, pidSub, cJapan) != "琅琊",
+            "Japan culture MUST NOT inherit Huaxia's custom name.");
+
+        // 2) Renaming a capital-seat province overrides the province's name in Huaxia without mutating City.Name!
+        Check(ParchmentProvinceLabels.TryRenameProvinceForCurrentOwner(
+            world, pidSeat, "关中", out _, out string seatApplied, out _),
+            "Renaming capital-seat province succeeds.");
+        Check(seatApplied == "关中" && ParchmentProvinceLabels.ProvinceName(world, pidSeat) == "关中",
+            "Capital-seat province takes custom name '关中' in owner's culture.");
+        Check(capital.Name == origCapitalCityName,
+            "Renaming a natural province MUST NOT mutate the physical settlement's City.Name.");
+        Check(ParchmentProvinceLabels.ProvinceNameForRealm(world, pidSeat, realmB) == defaultSeatRoma,
+            "Roma still calls the capital-seat province by Roma's name, not '关中'.");
+
+        // 3) When Roma conquers the provinces, map names immediately switch to Roma's names (NOT Huaxia's custom names)!
+        WorldOps.TransferCity(world, capital, realmB);
+        Check(ParchmentProvinceLabels.ProvinceName(world, pidSub) == defaultSubRoma,
+            "After Roma conquers pidSub, map name switches back to Roma's own name.");
+        Check(ParchmentProvinceLabels.ProvinceName(world, pidSeat) == defaultSeatRoma,
+            "After Roma conquers pidSeat, map name switches to Roma's own name.");
+        Check(!ParchmentProvinceLabels.HasCustomProvinceNameForCurrentOwner(world, pidSub),
+            "Roma does not yet have a custom name for pidSub.");
+
+        // 4) Player renames pidSub under Roma -> ONLY Roma's name changes; Huaxia keeps '琅琊'!
+        Check(ParchmentProvinceLabels.TryRenameProvinceForCurrentOwner(
+            world, pidSub, "高卢行省", out string culLabelRoma, out string appliedRoma, out _),
+            "Renaming pidSub while owned by Roma succeeds.");
+        Check(culLabelRoma == "罗马" && appliedRoma == "高卢行省",
+            $"Roma rename reports Roma culture (cul='{culLabelRoma}', applied='{appliedRoma}').");
+        Check(ParchmentProvinceLabels.ProvinceName(world, pidSub) == "高卢行省",
+            "Roma now sees its own custom name '高卢行省'.");
+        Check(ParchmentProvinceLabels.ProvinceNameForCulture(world, pidSub, cHuaxia) == "琅琊",
+            "Huaxia's custom name '琅琊' stays intact after Roma sets its own name.");
+
+        // 5) Save & load round-trip preserves ALL per-culture custom names + byte-identical re-encode + v15 compat!
+        byte[] saved = EmpireSave.Encode(world);
+        var loaded = EmpireSave.Decode(saved, world.Map);
+        Check(EmpireSave.Encode(loaded).SequenceEqual(saved),
+            "Save with custom per-culture province names round-trips byte-identically.");
+        Check(ParchmentProvinceLabels.ProvinceName(loaded, pidSub) == "高卢行省",
+            "Loaded world keeps Roma's custom name '高卢行省'.");
+        Check(ParchmentProvinceLabels.ProvinceNameForCulture(loaded, pidSub, loaded.Cultures.Get(cHuaxia.Key)) == "琅琊",
+            "Loaded world keeps Huaxia's custom name '琅琊'.");
+        Check(ParchmentProvinceLabels.ProvinceNameForCulture(loaded, pidSeat, loaded.Cultures.Get(cHuaxia.Key)) == "关中",
+            "Loaded world keeps Huaxia's custom name '关中' on seat province.");
+
+        var legacyV15 = EmpireSave.Decode(EmpireSave.Encode(world, 15), world.Map);
+        Check(legacyV15.CustomProvinceNameCount == 0,
+            "Older v15 save layout remains readable with zero custom province names.");
+
+        // 6) Reconquest by Huaxia restores Huaxia's custom name '琅琊'; resetting restores default without touching Roma!
+        WorldOps.TransferCity(world, capital, realmA2);
+        Check(ParchmentProvinceLabels.ProvinceName(world, pidSub) == "琅琊",
+            "When another Huaxia realm reconquers pidSub, Huaxia's custom name '琅琊' returns.");
+        Check(ParchmentProvinceLabels.TryResetProvinceNameForCurrentOwner(
+            world, pidSub, out _, out string restoredHuaxia, out _),
+            "Resetting pidSub while owned by Huaxia succeeds.");
+        Check(restoredHuaxia != "琅琊" && !ParchmentProvinceLabels.HasCustomProvinceNameForCurrentOwner(world, pidSub),
+            "Reset clears Huaxia's custom override and restores default naming.");
+        Check(ParchmentProvinceLabels.ProvinceNameForRealm(world, pidSub, realmB) == "高卢行省",
+            "Resetting Huaxia's custom name MUST NOT clear Roma's custom name '高卢行省'.");
+
+        // 7) Unclaimed (无主) province cannot be renamed and remains unnamed.
+        int unclaimedPid = 0;
+        for (int t = 0; t < world.Map.Count; t++)
+        {
+            int pid = provinces.ProvinceAt(t);
+            if (pid <= 0 || world.TileCity[t] >= 0) continue;
+            bool anyOwned = false;
+            foreach (int pt in provinces.TilesOf(pid))
+                if (world.TileCity[pt] >= 0) { anyOwned = true; break; }
+            if (!anyOwned) { unclaimedPid = pid; break; }
+        }
+        Check(unclaimedPid > 0, "Found unclaimed province for negative rename test.");
+        int countBefore = world.CustomProvinceNameCount;
+        Check(!ParchmentProvinceLabels.TryRenameProvinceForCurrentOwner(
+            world, unclaimedPid, "荒原", out _, out _, out string unclaimedErr),
+            "Unclaimed province rejects player rename.");
+        Check(!string.IsNullOrEmpty(unclaimedErr) && world.CustomProvinceNameCount == countBefore &&
+              string.IsNullOrEmpty(ParchmentProvinceLabels.ProvinceName(world, unclaimedPid)),
+            "Rejected unclaimed rename leaves custom names unchanged and province unnamed.");
     }
 }

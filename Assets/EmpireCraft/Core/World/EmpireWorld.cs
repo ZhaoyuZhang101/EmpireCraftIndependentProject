@@ -149,6 +149,57 @@ namespace EmpireCraft.Core
         public long NextRecordId=1;
         public long TakeRecordId()=>NextRecordId++;
         public int TerritoryRevision;   // counts every change of who holds which tile or city; caches key on it
+        public int ProvinceNameRevision; // counts every change of player-customized per-culture province names
+        internal readonly Dictionary<int, Dictionary<string, string>> CustomProvinceNames =
+            new Dictionary<int, Dictionary<string, string>>();
+
+        public int CustomProvinceNameCount
+        {
+            get
+            {
+                int total = 0;
+                foreach (var byCulture in CustomProvinceNames.Values) total += byCulture.Count;
+                return total;
+            }
+        }
+
+        public bool TryGetCustomProvinceName(int provinceId, string cultureScope, out string name)
+        {
+            name = null;
+            if (provinceId <= 0 || string.IsNullOrWhiteSpace(cultureScope) || CustomProvinceNames.Count == 0)
+                return false;
+            return CustomProvinceNames.TryGetValue(provinceId, out var byCulture) &&
+                   byCulture.TryGetValue(cultureScope.Trim(), out name) &&
+                   !string.IsNullOrWhiteSpace(name);
+        }
+
+        internal bool SetCustomProvinceName(int provinceId, string cultureScope, string name)
+        {
+            if (provinceId <= 0 || string.IsNullOrWhiteSpace(cultureScope) || string.IsNullOrWhiteSpace(name))
+                return false;
+            string scope = cultureScope.Trim();
+            if (!CustomProvinceNames.TryGetValue(provinceId, out var byCulture))
+            {
+                byCulture = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                CustomProvinceNames.Add(provinceId, byCulture);
+            }
+            if (byCulture.TryGetValue(scope, out var existing) && string.Equals(existing, name, StringComparison.Ordinal))
+                return false;
+            byCulture[scope] = name;
+            ProvinceNameRevision++;
+            return true;
+        }
+
+        internal bool ClearCustomProvinceName(int provinceId, string cultureScope)
+        {
+            if (provinceId <= 0 || string.IsNullOrWhiteSpace(cultureScope) ||
+                !CustomProvinceNames.TryGetValue(provinceId, out var byCulture))
+                return false;
+            if (!byCulture.Remove(cultureScope.Trim())) return false;
+            if (byCulture.Count == 0) CustomProvinceNames.Remove(provinceId);
+            ProvinceNameRevision++;
+            return true;
+        }
         Cell[] _cells;ZoneGrid _grid;int[] _landmass;
         public Cell CellAt(int index){if(index<0||index>=TileCity.Length)return null;var cells=_cells??(_cells=new Cell[TileCity.Length]);return cells[index]??(cells[index]=new Cell(this,index));}
         public Cell CellAt(int x,int y){int index=Map.Index(x,y);return index<0?null:CellAt(index);}

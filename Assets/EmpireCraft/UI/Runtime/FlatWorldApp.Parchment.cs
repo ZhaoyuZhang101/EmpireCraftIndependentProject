@@ -46,7 +46,11 @@ namespace Orbis.Flat
         static readonly int ParchmentBorderReadyId = Shader.PropertyToID("_ParchmentBorderReady");
         readonly Dictionary<ParchmentLevel, VisualElement> parchmentButtons = new();
         VisualElement parchmentLevels, parchmentCard, parchmentBack, parchmentDrill, parchmentWiki, parchmentPing;
-        Label parchmentContext, parchmentName, parchmentNote;
+        VisualElement parchmentRenameBtn, parchmentRenameBox, parchmentRenameResetBtn;
+        TextField parchmentRenameField;
+        Label parchmentContext, parchmentName, parchmentNote, parchmentRenameHint;
+        int parchmentRenameProvinceId;
+        int hoverProvinceNameRev = -1, hoverProvinceTerritoryRev = -1;
         ValueAnimation<float> parchmentMotion, parchmentPingMotion;
 
         void InitParchmentControls(VisualElement legendScroll)
@@ -93,6 +97,19 @@ namespace Orbis.Flat
                 if (realm?.Alive == true) OpenNationWikiForRealm(realm);
             });
             cardHead.Add(parchmentWiki);
+            parchmentRenameBtn = Hud.MiniButton("改名", "修改当前拥有者文化下的地块名", BeginParchmentProvinceRename);
+            parchmentRenameBtn.name = "ecParchmentRename";
+            parchmentRenameBtn.AddToClassList("ec-hidden");
+            cardHead.Add(parchmentRenameBtn);
+            parchmentRenameBox = BuildProvinceRenameEditor(
+                "ecParchmentRenameBox",
+                out parchmentRenameHint,
+                out parchmentRenameField,
+                out parchmentRenameResetBtn,
+                ConfirmParchmentProvinceRename,
+                ResetParchmentProvinceRename,
+                CloseParchmentProvinceRename);
+            parchmentCard.Add(parchmentRenameBox);
             parchmentNote = Hud.Text("", "ec-parchment-note");
             parchmentCard.Add(parchmentNote);
             InitParchmentStatusLegend();
@@ -128,6 +145,7 @@ namespace Orbis.Flat
             }
             else
             {
+                CloseParchmentProvinceRename();
                 BindThemePage(Vector4.zero);
                 ReleaseParchmentBorders();
                 ClearParchmentSelection();
@@ -516,9 +534,13 @@ namespace Orbis.Flat
                     if (province == 0) aw3HoverTip.Hide();
                     else
                     {
-                        if (hoverProvince != province)
+                        if (hoverProvince != province ||
+                            hoverProvinceNameRev != w.ProvinceNameRevision ||
+                            hoverProvinceTerritoryRev != w.TerritoryRevision)
                         {
                             hoverProvince = province;
+                            hoverProvinceNameRev = w.ProvinceNameRevision;
+                            hoverProvinceTerritoryRev = w.TerritoryRevision;
                             string name = ParchmentProvinceLabels.ProvinceName(w, province);
                             provinceTip = string.IsNullOrEmpty(name) ? "自然省块 #" + province : name + " · 自然省块 #" + province;
                         }
@@ -640,6 +662,7 @@ namespace Orbis.Flat
 
         void ClearParchmentSelection()
         {
+            CloseParchmentProvinceRename();
             parchmentTile = -1;
             themePickedCell = null;
             parchmentSelected = null;
@@ -661,6 +684,8 @@ namespace Orbis.Flat
             parchmentName.EnableInClassList("ec-hidden", echoesTilePanel);
             parchmentNote.EnableInClassList("ec-hidden", echoesTilePanel);
             if (parchmentTheme != ParchmentTheme.Political) { RefreshThemeCard(); return; }
+            CloseParchmentProvinceRename();
+            parchmentRenameBtn?.AddToClassList("ec-hidden");
             foreach (var pair in parchmentButtons) pair.Value.EnableInClassList("ec-sel", pair.Key == parchmentLevel);
             var w = parchmentIndex?.World;
             var lord = w?.RealmByKey(parchmentFocus);

@@ -30,6 +30,7 @@ namespace Orbis.Flat
         void SetParchmentTheme(ParchmentTheme topic)
         {
             if (topic == parchmentTheme) return;
+            CloseParchmentProvinceRename();
             parchmentTheme = topic;
             parchmentHover = 0;
             parchmentSelected = null;
@@ -260,7 +261,10 @@ namespace Orbis.Flat
             provinceSurface?.Dispose();
             provinceSurface = null;
             hoverProvince = 0;
+            hoverProvinceNameRev = -1;
+            hoverProvinceTerritoryRev = -1;
             provinceTip = null;
+            CloseParchmentProvinceRename();
             if (themeDistricts) Destroy(themeDistricts);
             if (themeColors) Destroy(themeColors);
             themeDistricts = themeColors = null;
@@ -282,6 +286,7 @@ namespace Orbis.Flat
             parchmentBack.AddToClassList("ec-hidden");
             parchmentWiki.AddToClassList("ec-hidden");
             parchmentDrill.AddToClassList("ec-hidden");
+            parchmentRenameBtn?.AddToClassList("ec-hidden");
             parchmentContext.text = parchmentTheme switch {
                 ParchmentTheme.NaturalProvinces => "自然省界 · 山脊、河谷与海岸",
                 ParchmentTheme.Terrain => "地表 · 山川与水深",
@@ -292,11 +297,36 @@ namespace Orbis.Flat
                 _ => "政体 · 辖区所属国家的政体" };
             bool hasTile = World != null && (uint)parchmentTile < World.Count;
             parchmentCard.EnableInClassList("ec-has-region", hasTile);
-            if (!hasTile) return;
+            if (!hasTile)
+            {
+                CloseParchmentProvinceRename();
+                return;
+            }
             if (parchmentTheme == ParchmentTheme.NaturalProvinces)
             {
                 int id = PickNaturalProvince(parchmentTile, themePickedCell, themePickedWater);
-                string provinceTitle = id > 0 ? ParchmentProvinceLabels.ProvinceName(CoreHere(), id) : null;
+                var core = CoreHere();
+                string provinceTitle = id > 0 ? ParchmentProvinceLabels.ProvinceName(core, id) : null;
+                string ownerCultureLabel = "";
+                bool canRename = core != null && id > 0 &&
+                    ParchmentProvinceLabels.TryGetOwnerCultureInfo(core, id, out _, out _, out ownerCultureLabel);
+                if (!canRename || (parchmentRenameProvinceId > 0 && parchmentRenameProvinceId != id))
+                    CloseParchmentProvinceRename();
+                if (parchmentRenameBtn != null)
+                {
+                    parchmentRenameBtn.EnableInClassList("ec-hidden", !canRename);
+                    if (canRename)
+                        parchmentRenameBtn.tooltip = $"修改「{ownerCultureLabel}」文化下的地块名（不影响其他文化）";
+                }
+                // Keep the concise 1-line province header visible alongside the 改名 button on NaturalProvinces.
+                parchmentName.EnableInClassList("ec-hidden", !canRename);
+                if (canRename && parchmentRenameProvinceId == id)
+                {
+                    if (parchmentRenameHint != null)
+                        parchmentRenameHint.text = $"仅修改「{ownerCultureLabel}」文化下的叫法";
+                    parchmentRenameResetBtn?.EnableInClassList("ec-hidden",
+                        !ParchmentProvinceLabels.HasCustomProvinceNameForCurrentOwner(core, id));
+                }
                 parchmentName.text = id > 0
                     ? (string.IsNullOrEmpty(provinceTitle) ? "自然省块 #" + id : provinceTitle + " · 自然省块 #" + id)
                     : (FlatTerrainAnalysis.AreaWater(themePickedWater) ? WaterName(themePickedWater) : "精细岸线");
@@ -307,9 +337,10 @@ namespace Orbis.Flat
                     string place = DescribeNaturalAddress((cell.x / World.Width - .5) * 360,
                         (cell.y / World.Height - .5) * 180, themePickedWater).TrimEnd();
                     string seatInfo = "";
-                    var core = CoreHere();
                     if (core != null)
                     {
+                        if (canRename && ParchmentProvinceLabels.HasCustomProvinceNameForCurrentOwner(core, id))
+                            seatInfo += $" · 「{ownerCultureLabel}」自定名";
                         if (!string.IsNullOrEmpty(provinceTitle) && activeRealm != null && activeRealm.Alive)
                         {
                             string exonym = ParchmentProvinceLabels.ProvinceNameForRealm(core, id, activeRealm);
@@ -335,6 +366,7 @@ namespace Orbis.Flat
                 }
                 return;
             }
+            CloseParchmentProvinceRename();
             if (parchmentTheme == ParchmentTheme.Terrain)
             {
                 parchmentName.text = TerrainDetail(parchmentTile, themePickedWater);
@@ -347,6 +379,150 @@ namespace Orbis.Flat
             var city = value?.City ?? SurveyedCity(cityId);
             parchmentName.text = city?.Name ?? (water ? WaterName(themePickedWater) : "无城辖资料");
             parchmentNote.text = value?.ValueText ?? (city != null ? MissingThemeRecord() : "");
+        }
+
+        VisualElement BuildProvinceRenameEditor(
+            string boxName,
+            out Label hint,
+            out TextField field,
+            out VisualElement resetBtn,
+            Action onConfirm,
+            Action onReset,
+            Action onCancel)
+        {
+            var box = new VisualElement { name = boxName };
+            box.AddToClassList("ec-parchment-rename-box");
+            box.AddToClassList("ec-hidden");
+            box.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
+
+            hint = Hud.Text("", "ec-parchment-rename-hint");
+            box.Add(hint);
+
+            var row = new VisualElement();
+            row.AddToClassList("ec-parchment-rename-row");
+            field = new TextField { maxLength = ParchmentProvinceLabels.MaxCustomNameLength };
+            field.AddToClassList("ec-parchment-rename-input");
+            field.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
+            field.RegisterCallback<KeyDownEvent>(e =>
+            {
+                if (e.keyCode == KeyCode.Return || e.keyCode == KeyCode.KeypadEnter)
+                {
+                    onConfirm();
+                    e.StopPropagation();
+                }
+                else if (e.keyCode == KeyCode.Escape)
+                {
+                    onCancel();
+                    e.StopPropagation();
+                }
+                else
+                {
+                    e.StopPropagation();
+                }
+            });
+            row.Add(field);
+
+            var okBtn = Hud.MiniButton("确定", "保存该文化下的地块名 (Enter)", onConfirm);
+            okBtn.name = boxName + "Confirm";
+            row.Add(okBtn);
+
+            resetBtn = Hud.MiniButton("恢复", "恢复该文化下的默认地块名", onReset);
+            resetBtn.name = boxName + "Reset";
+            resetBtn.AddToClassList("ec-hidden");
+            row.Add(resetBtn);
+
+            var cancelBtn = Hud.MiniButton("取消", "取消改名 (Esc)", onCancel);
+            cancelBtn.name = boxName + "Cancel";
+            row.Add(cancelBtn);
+
+            box.Add(row);
+            return box;
+        }
+
+        void BeginParchmentProvinceRename()
+        {
+            if (parchmentTheme != ParchmentTheme.NaturalProvinces || World == null || (uint)parchmentTile >= World.Count)
+                return;
+            int id = PickNaturalProvince(parchmentTile, themePickedCell, themePickedWater);
+            var core = CoreHere();
+            if (core == null || id <= 0 ||
+                !ParchmentProvinceLabels.TryGetOwnerCultureInfo(core, id, out _, out _, out string cultureDisplay))
+            {
+                SetStatus("无主地块无法改名。");
+                return;
+            }
+            if (parchmentRenameProvinceId == id)
+            {
+                CloseParchmentProvinceRename();
+                return;
+            }
+            CloseHudInfoProvinceRename();
+            parchmentRenameProvinceId = id;
+            parchmentRenameHint.text = $"仅修改「{cultureDisplay}」文化下的叫法";
+            string current = ParchmentProvinceLabels.ProvinceName(core, id);
+            parchmentRenameField.SetValueWithoutNotify(current ?? "");
+            parchmentRenameResetBtn?.EnableInClassList("ec-hidden",
+                !ParchmentProvinceLabels.HasCustomProvinceNameForCurrentOwner(core, id));
+            parchmentRenameBox?.RemoveFromClassList("ec-hidden");
+            parchmentCard?.AddToClassList("ec-parchment-renaming");
+            hudLegend?.AddToClassList("ec-parchment-renaming");
+            parchmentRenameField?.Focus();
+            parchmentRenameField?.SelectAll();
+        }
+
+        void ConfirmParchmentProvinceRename()
+        {
+            if (parchmentRenameProvinceId <= 0 || parchmentRenameField == null) return;
+            ApplyProvinceRename(parchmentRenameProvinceId, parchmentRenameField.value, reset: false);
+        }
+
+        void ResetParchmentProvinceRename()
+        {
+            if (parchmentRenameProvinceId <= 0) return;
+            ApplyProvinceRename(parchmentRenameProvinceId, "", reset: true);
+        }
+
+        void CloseParchmentProvinceRename()
+        {
+            parchmentRenameProvinceId = 0;
+            parchmentRenameField?.Blur();
+            parchmentRenameBox?.AddToClassList("ec-hidden");
+            parchmentCard?.RemoveFromClassList("ec-parchment-renaming");
+            hudLegend?.RemoveFromClassList("ec-parchment-renaming");
+        }
+
+        void ApplyProvinceRename(int provinceId, string newName, bool reset)
+        {
+            var core = CoreHere();
+            if (core == null || provinceId <= 0)
+            {
+                CloseParchmentProvinceRename();
+                CloseHudInfoProvinceRename();
+                return;
+            }
+            bool ok = reset
+                ? ParchmentProvinceLabels.TryResetProvinceNameForCurrentOwner(core, provinceId, out string cultureDisplay, out string appliedName, out string error)
+                : ParchmentProvinceLabels.TryRenameProvinceForCurrentOwner(core, provinceId, newName, out cultureDisplay, out appliedName, out error);
+            if (!ok)
+            {
+                SetStatus(error ?? "改名失败。");
+                return;
+            }
+            CloseParchmentProvinceRename();
+            CloseHudInfoProvinceRename();
+            hoverProvince = 0;
+            hoverProvinceNameRev = -1;
+            hoverProvinceTerritoryRev = -1;
+            provinceTip = null;
+            hudInfoSource = null;
+            UpdateHUD();
+            UpdateHudInfo();
+            RefreshParchmentCard();
+            UpdateAW3MapLabels();
+            bool cleared = reset || string.IsNullOrWhiteSpace(newName);
+            SetStatus(cleared
+                ? $"已恢复「{cultureDisplay}」文化下的默认地块名「{appliedName}」。"
+                : $"已将「{cultureDisplay}」文化下的地块名改为「{appliedName}」（仅限该文化）。");
         }
     }
 }

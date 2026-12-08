@@ -27,7 +27,11 @@ namespace Orbis.Flat
         VisualElement hud, hudEra, hudModes, hudModesBody, hudViews, hudViewsBody, hudRail, hudRailList,
             hudPop, hudPopGrid, hudPopIcon, hudInfo, hudInfoButtons, hudBrush, hudBrushBody,
             hudTerrainBrushGroup, hudTerrainHeightGroup, hudActiveToolGroup, hudWindows, hudLegend, hudClock, hudInfoIcon,
-            hudDemoReturnBtn, hudLegendResetBtn, hudInfoNationBtn, hudTerrainBrushDoneBtn, hudBrushModeCycleBtn;
+            hudDemoReturnBtn, hudLegendResetBtn, hudInfoNationBtn, hudInfoRenameBtn, hudInfoRenameBox, hudInfoRenameResetBtn,
+            hudTerrainBrushDoneBtn, hudBrushModeCycleBtn;
+        TextField hudInfoRenameField;
+        Label hudInfoRenameHint;
+        int hudInfoRenameProvinceId;
         ScrollView hudInfoRows, hudFeedRows;
         Label hudDate, hudDateSub, hudRailTitle, hudPopTitle, hudPopNote, hudPopHint,
             hudInfoTitle, hudInfoNote, hudLegendTitle, hudLegendText, hudActiveToolName, hudActiveToolHint, hudBrushSculptHint;
@@ -179,6 +183,7 @@ namespace Orbis.Flat
 
         void ClearHudSelection()
         {
+            CloseHudInfoProvinceRename();
             selected = -1;
             map?.Select(-1);
             if (toolField != null && toolField.index != 0) toolField.index = 0;
@@ -358,6 +363,13 @@ namespace Orbis.Flat
 
         void HudKeys(KeyDownEvent e)
         {
+            if (e.keyCode == KeyCode.Escape && (parchmentRenameProvinceId > 0 || hudInfoRenameProvinceId > 0))
+            {
+                CloseParchmentProvinceRename();
+                CloseHudInfoProvinceRename();
+                e.StopPropagation();
+                return;
+            }
             if (e.keyCode == KeyCode.Escape && EmpireRoadToolActive) { CancelActiveHudTool(); e.StopImmediatePropagation(); return; }
             if (e.keyCode == KeyCode.Escape && townDemo && townDemo.HasSelection) { townDemo.ClearSelection(); e.StopPropagation(); return; }
             if (e.keyCode != KeyCode.Escape) return;
@@ -817,6 +829,79 @@ namespace Orbis.Flat
             hudInfoNationBtn.AddToClassList("ec-hidden");
             hudInfoNationBtn.tooltip = "打开此地块所属文明的国务总览";
             hudInfoButtons.Add(hudInfoNationBtn);
+
+            hudInfoRenameBtn = Hud.Button("ec-btn", null, "改地块名", BeginHudInfoProvinceRename);
+            hudInfoRenameBtn.name = "ecInfoRenameProvince";
+            hudInfoRenameBtn.AddToClassList("ec-hidden");
+            hudInfoRenameBtn.tooltip = "修改当前拥有者文化下的地块名（不影响其他文化）";
+            hudInfoButtons.Add(hudInfoRenameBtn);
+
+            hudInfoRenameBox = BuildProvinceRenameEditor(
+                "ecInfoRenameBox",
+                out hudInfoRenameHint,
+                out hudInfoRenameField,
+                out hudInfoRenameResetBtn,
+                ConfirmHudInfoProvinceRename,
+                ResetHudInfoProvinceRename,
+                CloseHudInfoProvinceRename);
+            hudInfoRenameBox.AddToClassList("ec-info-rename-box");
+            int btnIndex = hudInfo.IndexOf(hudInfoButtons);
+            if (btnIndex >= 0) hudInfo.Insert(btnIndex, hudInfoRenameBox);
+            else hudInfo.Add(hudInfoRenameBox);
+        }
+
+        int SelectedOwnedProvinceId(EmpireCraft.Core.EmpireWorld core)
+        {
+            if (core == null || World?.NaturalProvinces == null || (uint)selected >= (uint)World.Count)
+                return 0;
+            if (FlatTerrainAnalysis.AreaWater(World.Water[selected])) return 0;
+            return World.NaturalProvinces.ProvinceAt(selected);
+        }
+
+        void BeginHudInfoProvinceRename()
+        {
+            var core = CoreHere();
+            int id = SelectedOwnedProvinceId(core);
+            if (core == null || id <= 0 ||
+                !EmpireCraft.Core.ParchmentProvinceLabels.TryGetOwnerCultureInfo(core, id, out _, out _, out string cultureDisplay))
+            {
+                SetStatus("无主地块无法改名。");
+                return;
+            }
+            if (hudInfoRenameProvinceId == id)
+            {
+                CloseHudInfoProvinceRename();
+                return;
+            }
+            CloseParchmentProvinceRename();
+            hudInfoRenameProvinceId = id;
+            hudInfoRenameHint.text = $"仅修改「{cultureDisplay}」文化下的叫法";
+            string current = EmpireCraft.Core.ParchmentProvinceLabels.ProvinceName(core, id);
+            hudInfoRenameField.SetValueWithoutNotify(current ?? "");
+            hudInfoRenameResetBtn?.EnableInClassList("ec-hidden",
+                !EmpireCraft.Core.ParchmentProvinceLabels.HasCustomProvinceNameForCurrentOwner(core, id));
+            hudInfoRenameBox?.RemoveFromClassList("ec-hidden");
+            hudInfoRenameField?.Focus();
+            hudInfoRenameField?.SelectAll();
+        }
+
+        void ConfirmHudInfoProvinceRename()
+        {
+            if (hudInfoRenameProvinceId <= 0 || hudInfoRenameField == null) return;
+            ApplyProvinceRename(hudInfoRenameProvinceId, hudInfoRenameField.value, reset: false);
+        }
+
+        void ResetHudInfoProvinceRename()
+        {
+            if (hudInfoRenameProvinceId <= 0) return;
+            ApplyProvinceRename(hudInfoRenameProvinceId, "", reset: true);
+        }
+
+        void CloseHudInfoProvinceRename()
+        {
+            hudInfoRenameProvinceId = 0;
+            hudInfoRenameField?.Blur();
+            hudInfoRenameBox?.AddToClassList("ec-hidden");
         }
 
         void UpdateHudInfo()
@@ -825,6 +910,7 @@ namespace Orbis.Flat
             hudInfoPanel?.SetLogicalVisible(hasSelection);
             if (!hasSelection)
             {
+                CloseHudInfoProvinceRename();
                 hudInfoLastSelected = -1;
                 hudInfoSource = null;
                 return;
@@ -835,7 +921,8 @@ namespace Orbis.Flat
             var coreCity = coreWorld?.CityAt(selected);
             var coreRealm = coreCity != null && coreCity.Alive ? coreCity.Realm : null;
             int corePop = coreCity != null && coreCity.Alive ? coreCity.PopulationCount() : -1;
-            string source = info.text + "|" + coreNote + "|" + corePop;
+            int provinceNameRev = coreWorld?.ProvinceNameRevision ?? -1;
+            string source = info.text + "|" + coreNote + "|" + corePop + "|" + provinceNameRev;
             if (source == hudInfoSource && selected == hudInfoLastSelected) return;
             hudInfoSource = source;
             hudInfoLastSelected = selected;
@@ -848,6 +935,25 @@ namespace Orbis.Flat
             hudInfoNote.text = "地块 " + selected % World.Width + ", " + selected / World.Width;
             hudInfoPanel?.SetPillContent("civ_surface", hasNation ? (coreRealm != null ? coreRealm.Name : World.Nations[owner].Name) : "地块");
             hudInfoNationBtn?.EnableInClassList("ec-hidden", !hasNation);
+            int selectedPid = SelectedOwnedProvinceId(coreWorld);
+            string ownerCultureDisplay = "";
+            bool canRenameProvince = coreWorld != null && selectedPid > 0 &&
+                EmpireCraft.Core.ParchmentProvinceLabels.TryGetOwnerCultureInfo(coreWorld, selectedPid, out _, out _, out ownerCultureDisplay);
+            if (!canRenameProvince || (hudInfoRenameProvinceId > 0 && hudInfoRenameProvinceId != selectedPid))
+                CloseHudInfoProvinceRename();
+            if (hudInfoRenameBtn != null)
+            {
+                hudInfoRenameBtn.EnableInClassList("ec-hidden", !canRenameProvince);
+                if (canRenameProvince)
+                    hudInfoRenameBtn.tooltip = $"修改「{ownerCultureDisplay}」文化下的地块名（不影响其他文化）";
+            }
+            if (canRenameProvince && hudInfoRenameProvinceId == selectedPid)
+            {
+                if (hudInfoRenameHint != null)
+                    hudInfoRenameHint.text = $"仅修改「{ownerCultureDisplay}」文化下的叫法";
+                hudInfoRenameResetBtn?.EnableInClassList("ec-hidden",
+                    !EmpireCraft.Core.ParchmentProvinceLabels.HasCustomProvinceNameForCurrentOwner(coreWorld, selectedPid));
+            }
             var harvestState = FlatHarvestResources.Of(World);
             bool canHuntHere = FlatHarvestResources.CountHuntableNearTile(World, selected, 1, out _, out _, out _) > 0;
             bool canChopHere = harvestState != null && harvestState.StandingWood[selected] > 0;
@@ -886,7 +992,7 @@ namespace Orbis.Flat
         }
 
         readonly List<(int rank, int order, string key, string value)> hudInfoLines = new List<(int, int, string, string)>();
-        static readonly string[] HudInfoFirst = { "归属", "城中人口", "人口", "地表", "自然地理", "海拔", "水体", "气候" };
+        static readonly string[] HudInfoFirst = { "归属", "省块", "城中人口", "人口", "地表", "自然地理", "海拔", "水体", "气候" };
         static readonly string[] HudInfoLast = { "选中位置", "地表判定", "柯本", "坐标" };
 
         static int HudInfoRank(string key)

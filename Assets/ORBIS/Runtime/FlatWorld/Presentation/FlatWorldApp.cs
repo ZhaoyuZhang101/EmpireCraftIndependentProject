@@ -1420,7 +1420,7 @@ namespace Orbis.Flat
             if (id <= 0) return string.Empty;
             string name = EmpireCraft.Core.ParchmentProvinceLabels.ProvinceName(CoreHere(), id);
             string head = string.IsNullOrEmpty(name) ? $"自然省块 #{id}" : $"{name} · 自然省块 #{id}";
-            return $"{head} · {World.NaturalProvinces.AreaKm2(id):N0} 平方公里\n";
+            return $"省块：{head} · {World.NaturalProvinces.AreaKm2(id):N0} 平方公里\n";
         }
 
         string DescribeNaturalAddress(double longitude, double latitude, WaterKind surface)
