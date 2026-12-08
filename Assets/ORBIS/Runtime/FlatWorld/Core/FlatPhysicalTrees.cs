@@ -263,13 +263,40 @@ namespace Orbis.Flat
             return arms==0 ? 12 : arms;
         }
 
-        static bool RoadCoversTrunk(int arms,double east,double north,float treeHeight)
+        // Where a road turns inside a tile, TownMapRoad bends it from this fraction of a tile
+        // before the tile centre to the same fraction after it (a quadratic through the centre).
+        public const double CornerTrim = .48;
+
+        static bool RoadCoversTrunk(int arms,double east,double north,float treeHeight,double cosLatitude)
         {
             // Trees may overhang a cart road, but their trunk bases must clear its travelled strip.
             double clearance=CartRoadHalfWidthInTiles + .11*treeHeight;
             if (east*east+north*north<=clearance*clearance) return true;
-            return Math.Abs(north)<=clearance && (arms & (east<0 ? 1 : 2))!=0 ||
-                   Math.Abs(east)<=clearance && (arms & (north<0 ? 4 : 8))!=0;
+            if (Math.Abs(north)<=clearance && (arms & (east<0 ? 1 : 2))!=0 ||
+                Math.Abs(east)<=clearance && (arms & (north<0 ? 4 : 8))!=0) return true;
+            int eastWest=arms&3, northSouth=arms&12;
+            if (eastWest==0 || eastWest==3 || northSouth==0 || northSouth==12) return false;
+            // A turn: also clear the bend the road is actually drawn along. Staircase steps are one
+            // tile long, so the trim is measured along the east-west leg (narrower away from the equator).
+            double trim=CornerTrim*Math.Min(1,cosLatitude);
+            double ax=eastWest==1 ? -trim : trim, by=northSouth==4 ? -trim : trim;
+            double px=ax, py=0;
+            for (int k=1;k<=12;k++)
+            {
+                double t=k/12.0, s=1-t;
+                double qx=ax*s*s, qy=by*t*t; // control point at the tile centre
+                if (SegmentDistance(east,north,px,py,qx,qy)<=clearance) return true;
+                px=qx; py=qy;
+            }
+            return false;
+        }
+
+        static double SegmentDistance(double x,double y,double ax,double ay,double bx,double by)
+        {
+            double dx=bx-ax, dy=by-ay, length=dx*dx+dy*dy;
+            double t=length>0 ? Math.Max(0,Math.Min(1,((x-ax)*dx+(y-ay)*dy)/length)) : 0;
+            double ex=x-(ax+t*dx), ey=y-(ay+t*dy);
+            return Math.Sqrt(ex*ex+ey*ey);
         }
 
         // Ground-cover roots use the same measured road width, river curves,
@@ -280,7 +307,7 @@ namespace Orbis.Flat
             var structure = w.Buildings[tile];
             if ((structure != Structure.None && structure != Structure.Road) || FlatTerrainAnalysis.AreaWater(w.Water[tile])) return false;
             double fx = x - (tile % w.Width), fy = y - (tile / w.Width);
-            if (structure == Structure.Road && RoadCoversTrunk(ConnectedRoadArms(w,tile),(fx - .5)*Math.Cos(lat),fy - .5,.04f)) return false;
+            if (structure == Structure.Road && RoadCoversTrunk(ConnectedRoadArms(w,tile),(fx - .5)*Math.Cos(lat),fy - .5,.04f,Math.Cos(lat))) return false;
             var rivers = w.Facts.RiverCurves;
             if ((rivers == null || rivers.SegmentCount == 0 || rivers.TileSegmentCount(tile) > 0) &&
                 FlatWaterGeometry.RiverDistance(w,tile,(float)fx,(float)fy) <= margin) return false;
@@ -338,7 +365,7 @@ namespace Orbis.Flat
                 Shape(species,out float baseHeight,out float crownRatio);
                 float variation=FMath.Unit(id^0xbf67u), stature=.86f+.27f*FMath.Unit(id^0xe729u);
                 float height=baseHeight*stature, radius=height*crownRatio;
-                if(stand.RoadArms!=0 && RoadCoversTrunk(stand.RoadArms,(x-col-.5)*Math.Cos(lat),y-row-.5,height))continue;
+                if(stand.RoadArms!=0 && RoadCoversTrunk(stand.RoadArms,(x-col-.5)*Math.Cos(lat),y-row-.5,height,Math.Cos(lat)))continue;
                 if(checkRiver && FlatWaterGeometry.RiverDistance(w,tile,(float)(x-col),(float)(y-row))<=radius+.008f)continue;
                 if(!inland && !InlandBounds(w,x,y,x,y,radius+.008) && !DryCrown(w,lon,lat,radius))continue;
                 if (InsideTown(state,tile,lon,lat,radius*angle)) continue;

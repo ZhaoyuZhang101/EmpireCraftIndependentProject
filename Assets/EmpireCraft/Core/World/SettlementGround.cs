@@ -135,6 +135,72 @@ namespace EmpireCraft.Core
             return ClearReach(w, x, y, dx, dy);
         }
 
+        // A four-way grid search prices every staircase between two points the same, so on even
+        // ground it returns an arbitrary one: usually a long straight run and a single right-angle turn.
+        // Replace each stretch with the staircase that follows the straight line between its ends
+        // whenever that is still buildable road and costs no more than the searched route (within
+        // tolerance). Detours around relief, rivers and towards existing roads therefore survive.
+        public static int[] StraightenRoad(WorldData w, int[] tiles, double tolerance = .03, int reach = 24)
+        {
+            if (w == null || tiles == null || tiles.Length < 3) return tiles;
+            var result = new List<int>(tiles.Length) { tiles[0] };
+            var line = new List<int>();
+            int i = 0;
+            while (i < tiles.Length - 1)
+            {
+                int best = i + 1;
+                List<int> bestLine = null;
+                double searched = 0;
+                for (int j = i + 1; j < tiles.Length && j <= i + reach; j++)
+                {
+                    searched += StepCost(w, tiles[j - 1], tiles[j]);
+                    if (j < i + 2 || !GridLine(w, tiles[i], tiles[j], line)) continue;
+                    double cost = 0;
+                    bool valid = true;
+                    for (int k = 1; k < line.Count && valid; k++)
+                    {
+                        if (!RoadTile(w, line[k]) || !RoadEdge(w, line[k - 1], line[k])) valid = false;
+                        else cost += StepCost(w, line[k - 1], line[k]);
+                    }
+                    if (valid && cost <= searched * (1 + tolerance) + 1e-9) { best = j; bestLine = new List<int>(line); }
+                }
+                if (bestLine == null) result.Add(tiles[best]);
+                else for (int k = 1; k < bestLine.Count; k++) result.Add(bestLine[k]);
+                i = best;
+            }
+            return result.ToArray();
+        }
+
+        static double StepCost(WorldData w, int a, int b)
+        {
+            bool existing = (w.Buildings[a] == Structure.Road || w.Buildings[a] == Structure.Bridge) &&
+                            (w.Buildings[b] == Structure.Road || w.Buildings[b] == Structure.Bridge);
+            return (existing ? 0.78 : 1.25) * RoadTerrainCost(w, a, b);
+        }
+
+        // The four-connected cells crossed by the straight segment between two cell centres, in order
+        // (longitude wraps; a tie at a cell corner steps east-west first).
+        static bool GridLine(WorldData w, int from, int to, List<int> cells)
+        {
+            cells.Clear();
+            int x = from % w.Width, y = from / w.Width;
+            int dx = to % w.Width - x, dy = to / w.Width - y;
+            if (dx > w.Width / 2) dx -= w.Width;
+            if (dx < -w.Width / 2) dx += w.Width;
+            int nx = Math.Abs(dx), ny = Math.Abs(dy), sx = Math.Sign(dx), sy = Math.Sign(dy);
+            if (nx + ny > 4 * 24) return false;
+            cells.Add(from);
+            for (int ix = 0, iy = 0; ix < nx || iy < ny;)
+            {
+                // Compare the next vertical and horizontal crossings: (1+2ix)/nx against (1+2iy)/ny.
+                if (iy >= ny || ix < nx && (1 + 2 * ix) * ny <= (1 + 2 * iy) * nx) { x = FMath.Wrap(x + sx, w.Width); ix++; }
+                else { y += sy; iy++; }
+                if (y < 0 || y >= w.Height) return false;
+                cells.Add(y * w.Width + x);
+            }
+            return true;
+        }
+
         public static double RoadGrade(WorldData w, int a, int b)
         {
             double meridian = 2 * Math.PI / w.Width, radians = meridian;

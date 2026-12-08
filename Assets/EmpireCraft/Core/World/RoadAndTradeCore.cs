@@ -325,7 +325,7 @@ namespace EmpireCraft.Core
                         step = prev;
                     }
                     rev.Reverse();
-                    tiles = rev.ToArray();
+                    tiles = SettlementGround.StraightenRoad(world, rev.ToArray());
                     return true;
                 }
 

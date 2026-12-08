@@ -514,6 +514,7 @@ namespace Orbis.Flat
             {
                 tiles = new int[path.path.Count];
                 for (int i = 0; i < tiles.Length; i++) tiles[i] = ((RoadNode)path.path[i]).Tile;
+                tiles = SettlementGround.StraightenRoad(world, tiles);
                 RoadPathsFound++;
                 return true;
             }

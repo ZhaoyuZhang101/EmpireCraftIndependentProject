@@ -384,7 +384,9 @@ namespace Orbis.Flat
                 }
                 if (cosine < .985 && cosine > -.93)
                 {
-                    double trim = Math.Min(.32 * tileAngle, .36 * Math.Min(incoming.Angle, outgoing.Angle));
+                    // Bend from close to one tile edge to the next, so a straightened staircase of
+                    // single-tile steps reads as one continuous curve rather than a zig-zag.
+                    double trim = Math.Min(CornerTrim * tileAngle, CornerTrim * Math.Min(incoming.Angle, outgoing.Angle));
                     bool rounded = false;
                     for (int attempt = 0; attempt < 2 && !rounded; attempt++, trim *= .5)
                     {
@@ -409,6 +411,10 @@ namespace Orbis.Flat
             }
             return result.ToArray();
         }
+
+        // Kept just inside the half tile so the curve's ends stay in the corner tile. Matches
+        // FlatPhysicalTrees.CornerTrim, which keeps tree trunks off the same curve.
+        const double CornerTrim = FlatPhysicalTrees.CornerTrim;
 
         bool TryCorner(List<PlanetLocation> points, PlanetLocation entry, PlanetLocation bend, PlanetLocation exit,
             double cosine, int tile, double halfWidth)
