@@ -163,9 +163,15 @@ namespace EmpireCraft.EditorTools
             Require(RoadPaintSystem.Tiles.Count == painted, "Alt-drag leaves the road brush idle for camera movement.");
             yield return null;
 
+            // A city takes its whole natural province, so the two fixture cities need adjoining
+            // tiles in different provinces that the game would let a new city claim.
+            var canFound = typeof(WorldOps).GetMethod("CanFoundAt", BindingFlags.Static | BindingFlags.NonPublic);
+            bool CanFound(int k) => (bool)canFound.Invoke(null, new object[] { w, k, null });
+            var provinces = map.NaturalProvinces;
             int site = Enumerable.Range(map.Width * (map.Height / 3), map.Width * (map.Height / 3)).First(t =>
                 t % map.Width > 10 && t % map.Width < map.Width - 3 &&
-                new[] { t, t + 1 }.All(k => w.CityAt(k) == null && w.Settleable(k) && RoadPaintSystem.GradeAt(w.CellAt(k)) > 0));
+                (provinces == null || provinces.ProvinceAt(t) != provinces.ProvinceAt(t + 1)) &&
+                new[] { t, t + 1 }.All(k => w.CityAt(k) == null && w.Settleable(k) && RoadPaintSystem.GradeAt(w.CellAt(k)) > 0 && CanFound(k)));
             var clan = WorldOps.NewClan(w, "路");
             var ruler = WorldOps.Birth(w, "平", Sex.Male, clan, null, ageYears: 28);
             var realm = WorldOps.FoundRealmAt(w, "测试国", 0xffbb58ff, site, "西城", ruler);
