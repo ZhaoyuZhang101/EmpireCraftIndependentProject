@@ -196,14 +196,16 @@ namespace EmpireCraft.Core
             if (r.Alive)
             {
                 SyncPolityMetadata(w, p, r);
-                p.FlagHistory.Add(new FlagChangeEntry
-                {
-                    Month = foundedMonth,
-                    Color = r.Color,
-                    BannerIconId = r.BannerIconId,
-                    BannerBackgroundId = r.BannerBackgroundId,
-                    Note = foundingNote ?? "立国定制"
-                });
+                // 立国那一面：Sync 已按生成旗记了一条就改成立国的年份与说明，没记上(没有生成旗)就补一条
+                if (p.FlagHistory.Count == 0)
+                    p.FlagHistory.Add(new FlagChangeEntry
+                    {
+                        Color = r.Color,
+                        BannerIconId = r.BannerIconId,
+                        BannerBackgroundId = r.BannerBackgroundId,
+                    });
+                p.FlagHistory[0].Month = foundedMonth;
+                p.FlagHistory[0].Note = foundingNote ?? "立国定制";
                 if (r.Ruler != null)
                     OpenRulerReign(w, p, r, r.Ruler, foundedMonth, predecessorPolityId >= 0 ? "改朝换代" : "开国", false);
                 var snap = TerritorySnapshot.Capture(w, r, p.PolityId, ch.PolityIdOfRealm);
@@ -513,27 +515,42 @@ namespace EmpireCraft.Core
                 last.EndAge = last.AccessionAge + Math.Max(0, (m - last.StartMonth) / 12);
         }
 
+        // 旗帜沿革照模组(KingdomFlagSystem.Note)：挂的生成旗变了(立国、进入过渡期或近代、换执政理念、改国号)才记一条，
+        // 国家颜色变了不再算换旗(生成旗不按国家颜色染)
+        const int FlagHistoryCap = 24;
+
+        static void NoteFlagChange(EmpireWorld w, PolityRecord p, Realm r)
+        {
+            string key = PolityFlags.KeyOf(w, p.PolityId);
+            if (string.IsNullOrEmpty(key)) return;
+            var last = p.FlagHistory.Count > 0 ? p.FlagHistory[p.FlagHistory.Count - 1] : null;
+            if (last != null && last.FlagKey == key) return;
+            if (last != null && string.IsNullOrEmpty(last.FlagKey))
+            {
+                // 旧档的条目没记旗：最后一条认作现在这面，不另记
+                last.FlagKey = key;
+                return;
+            }
+            p.FlagHistory.Add(new FlagChangeEntry
+            {
+                Month = w.Month,
+                Color = r.Color,
+                BannerIconId = r.BannerIconId,
+                BannerBackgroundId = r.BannerBackgroundId,
+                Note = last == null ? "立国定旗" : PolityFlags.ChangeReason(last.FlagKey, key),
+                FlagKey = key
+            });
+            if (p.FlagHistory.Count > FlagHistoryCap) p.FlagHistory.RemoveAt(1);   // 头一面(立国)留着
+        }
+
         static void SyncPolityMetadata(EmpireWorld w, PolityRecord p, Realm r)
         {
             if (!string.IsNullOrEmpty(r.Name)) p.Name = r.Name;
             p.FullName = p.Name;
-            if (r.Color != p.Color || r.BannerIconId != p.BannerIconId || r.BannerBackgroundId != p.BannerBackgroundId)
-            {
-                p.Color = r.Color;
-                p.BannerIconId = r.BannerIconId;
-                p.BannerBackgroundId = r.BannerBackgroundId;
-                if (p.FlagHistory.Count < 16)
-                {
-                    p.FlagHistory.Add(new FlagChangeEntry
-                    {
-                        Month = w.Month,
-                        Color = r.Color,
-                        BannerIconId = r.BannerIconId,
-                        BannerBackgroundId = r.BannerBackgroundId,
-                        Note = "国旗变更"
-                    });
-                }
-            }
+            p.Color = r.Color;
+            p.BannerIconId = r.BannerIconId;
+            p.BannerBackgroundId = r.BannerBackgroundId;
+            NoteFlagChange(w, p, r);
             if (r.Capital != null && r.Capital.Alive)
             {
                 p.LastCapitalName = r.Capital.Name ?? p.LastCapitalName;

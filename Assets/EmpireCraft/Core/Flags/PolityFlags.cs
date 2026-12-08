@@ -32,6 +32,41 @@ public static class PolityFlags
     public static Picture FlagOf(EmpireWorld w, int polityId) => Draw(SpecOf(w, polityId), false);
     public static Picture BadgeOf(EmpireWorld w, int polityId) => Draw(SpecOf(w, polityId), true);
 
+    // 旗帜沿革：每条记下当时那面旗的参数(FlagSpec.Key)，界面照它重画
+    public static string KeyOf(EmpireWorld w, int polityId) => SpecOf(w, polityId)?.Key;
+    public static Picture FlagOfKey(string key) => Draw(SpecFromKey(key), false);
+    public static Picture BadgeOfKey(string key) => Draw(SpecFromKey(key), true);
+
+    // Key 的格式：文明|阶段|国|王朝|国号|理念|五德|错开号(国号里万一有 | 也拆得回来：前四后三固定)
+    public static FlagSpec SpecFromKey(string key)
+    {
+        if (string.IsNullOrEmpty(key)) return null;
+        string[] parts = key.Split('|');
+        if (parts.Length < 8) return null;
+        int n = parts.Length;
+        if (!Enum.TryParse(parts[1], out FlagStage stage) || !long.TryParse(parts[2], out long realm) || !long.TryParse(parts[3], out long dynasty) ||
+            !int.TryParse(parts[n - 2], out int virtue) || !int.TryParse(parts[n - 1], out int shift)) return null;
+        return new FlagSpec
+        {
+            Civ = parts[0], Stage = stage, Realm = realm, Dynasty = dynasty, Name = string.Join("|", parts, 4, n - 7),
+            Ideology = parts[n - 3], Virtue = virtue, Shift = shift,
+        };
+    }
+
+    // 换旗的说明(照模组 flag_reason_*)：进入近代、过渡、复古，换执政理念，改朝，改国号
+    public static string ChangeReason(string oldKey, string newKey)
+    {
+        FlagSpec a = SpecFromKey(oldKey), b = SpecFromKey(newKey);
+        if (a == null || b == null) return "国旗变更";
+        if (a.Stage != b.Stage)
+            return b.Stage == FlagStage.Modern ? "改行近代国旗" : b.Stage == FlagStage.Transition ? "改挂三辰龙旗" : "复用古制旗";
+        if (b.Stage == FlagStage.Modern && a.Ideology != b.Ideology) return "执政理念易帜";
+        if (a.Civ != b.Civ) return "文化更易改旗";
+        if (a.Dynasty != b.Dynasty || a.Virtue != b.Virtue) return "改朝易帜";
+        if (a.Name != b.Name) return "改国号易帜";
+        return "国旗变更";
+    }
+
     private static readonly Dictionary<PartyIdeology, string> IdeologyNames = new Dictionary<PartyIdeology, string>
     {
         [PartyIdeology.Anarchism] = "自由意志", [PartyIdeology.SocialDemocracy] = "社会民主", [PartyIdeology.Libertarianism] = "自由意志",
@@ -106,7 +141,8 @@ public static class PolityFlags
             Civ = civ,
             Realm = seed,
             Dynasty = p.RulingClanId >= 0 ? p.RulingClanId : 1000000L + head.PolityId,
-            Name = p.Name ?? "",
+            // 国号只有华夏旗用得上(取一个篆字)，别的文化不放进来：改国号不算换旗
+            Name = civ == "华夏" ? p.Name ?? "" : "",
             Virtue = (int)((seed % 5 + earlier) % 5),
             Shift = 0,
         };
@@ -119,7 +155,7 @@ public static class PolityFlags
                 PolityRecord coreRec = w.Chronicle.ActiveForRealm(flagRealm.Id);
                 if (coreRec != null)
                 {
-                    spec.Name = coreRec.Name ?? spec.Name;
+                    if (civ == "华夏") spec.Name = coreRec.Name ?? spec.Name;
                     spec.Dynasty = coreRec.RulingClanId >= 0 ? coreRec.RulingClanId : spec.Dynasty;
                 }
             }

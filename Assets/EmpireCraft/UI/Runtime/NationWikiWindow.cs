@@ -864,6 +864,14 @@ namespace EmpireCraft.UI
             catch (Exception e) { Debug.LogWarning("[EmpireCraft] wiki flag: " + e.Message); return null; }
         }
 
+        static Texture2D HistoryFlagTexture(EmpireWorld w, int polityId, string flagKey)
+        {
+            if (string.IsNullOrEmpty(flagKey)) return PolityFlagTexture(w, polityId, false);
+            PolityFlags.KitPath = System.IO.Path.Combine(Application.streamingAssetsPath, "flagkit", "FlagKit.bin");
+            try { return FlagTexture(PolityFlags.FlagOfKey(flagKey)); }
+            catch (Exception e) { Debug.LogWarning("[EmpireCraft] wiki flag history: " + e.Message); return null; }
+        }
+
         VisualElement BuildFlagBadge(WikiArticleModel art)
         {
             var wrap = new VisualElement { pickingMode = PickingMode.Ignore };
@@ -1183,7 +1191,16 @@ namespace EmpireCraft.UI
                     {
                         var item = new VisualElement();
                         item.AddToClassList("ec-wiki-flag-hist");
-                        var sw = new VisualElement(); sw.AddToClassList("ec-wiki-flag-sm"); sw.style.backgroundColor = Hud.Rgb(fc.Color);
+                        var sw = new VisualElement(); sw.AddToClassList("ec-wiki-flag-sm");
+                        // 当时挂的生成旗；旧档的条目没记旗，照本国现挂的那面
+                        var histTex = HistoryFlagTexture(w, art.PolityId, fc.FlagKey);
+                        if (histTex != null)
+                        {
+                            sw.AddToClassList("ec-wiki-flag-img");
+                            sw.style.backgroundImage = new StyleBackground(histTex);
+                            sw.style.width = 30; sw.style.height = Mathf.RoundToInt(30f * histTex.height / histTex.width);
+                        }
+                        else sw.style.backgroundColor = Hud.Rgb(fc.Color);
                         item.Add(sw);
                         item.Add(Hud.Text(T($"第 {w.StartYear + fc.Month / 12} 年 · {fc.Note}"), "ec-wiki-flag-hist-t"));
                         row.Add(item);

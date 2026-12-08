@@ -79,6 +79,8 @@ namespace EmpireCraft.Core
         public int BannerIconId;
         public int BannerBackgroundId;
         public string Note = "";
+        // 这时挂的生成旗(PolityFlags.FlagSpec.Key)；旧档没有，界面照本国现挂的旗
+        public string FlagKey = "";
     }
 
     public sealed class ChronicleWarSummary
@@ -174,6 +176,8 @@ namespace EmpireCraft.Core
 
         public bool Alive => EndedMonth < 0;
 
+        public const int SchemaVersion = 2;
+
         public void Write(BinaryWriter b)
         {
             b.Write(PolityId); b.Write(RealmId); b.Write(EmpireRecordId);
@@ -227,13 +231,13 @@ namespace EmpireCraft.Core
             b.Write(FlagHistory.Count);
             foreach (var f in FlagHistory)
             {
-                b.Write(f.Month); b.Write(f.Color); b.Write(f.BannerIconId); b.Write(f.BannerBackgroundId); b.Write(f.Note ?? "");
+                b.Write(f.Month); b.Write(f.Color); b.Write(f.BannerIconId); b.Write(f.BannerBackgroundId); b.Write(f.Note ?? ""); b.Write(f.FlagKey ?? "");
             }
             b.Write(HeldTitles.Count);
             foreach (var t in HeldTitles) b.Write(t ?? "");
         }
 
-        public static PolityRecord Read(BinaryReader b)
+        public static PolityRecord Read(BinaryReader b, int schema = SchemaVersion)
         {
             var p = new PolityRecord
             {
@@ -300,11 +304,13 @@ namespace EmpireCraft.Core
             n = b.ReadInt32();
             for (int i = 0; i < n; i++)
             {
-                p.FlagHistory.Add(new FlagChangeEntry
+                var f = new FlagChangeEntry
                 {
                     Month = b.ReadInt32(), Color = b.ReadUInt32(),
                     BannerIconId = b.ReadInt32(), BannerBackgroundId = b.ReadInt32(), Note = b.ReadString()
-                });
+                };
+                if (schema >= 2) f.FlagKey = b.ReadString();
+                p.FlagHistory.Add(f);
             }
             n = b.ReadInt32();
             for (int i = 0; i < n; i++) p.HeldTitles.Add(b.ReadString());
@@ -359,7 +365,7 @@ namespace EmpireCraft.Core
             using var raw = new MemoryStream();
             using (var b = new BinaryWriter(raw, System.Text.Encoding.UTF8, true))
             {
-                b.Write(1); // internal chronicle schema version
+                b.Write(PolityRecord.SchemaVersion); // internal chronicle schema version (2: flag history keeps the generated flag)
                 b.Write(LastTrackedAnnalIndex);
                 b.Write(LastTrackedMonth);
                 b.Write(Polities.Count);
@@ -404,14 +410,14 @@ namespace EmpireCraft.Core
             raw.Position = 0;
             using var b = new BinaryReader(raw, System.Text.Encoding.UTF8);
             int schema = b.ReadInt32();
-            if (schema != 1) throw new InvalidDataException("Unsupported chronicle schema " + schema);
+            if (schema < 1 || schema > PolityRecord.SchemaVersion) throw new InvalidDataException("Unsupported chronicle schema " + schema);
             LastTrackedAnnalIndex = b.ReadInt32();
             LastTrackedMonth = b.ReadInt32();
             LastSnapshotRevision = 0;
             int pCount = b.ReadInt32();
             for (int i = 0; i < pCount; i++)
             {
-                var p = PolityRecord.Read(b);
+                var p = PolityRecord.Read(b, schema);
                 Polities.Add(p);
                 if (p.Alive && p.RealmId >= 0) ActivePolityByRealmId[p.RealmId] = p.PolityId;
             }
