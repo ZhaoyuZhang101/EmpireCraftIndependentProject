@@ -876,6 +876,50 @@ public static partial class RulesChecks
                           divPlan.CountryLabels.All(e => !string.IsNullOrWhiteSpace(e.DisplayName) && e.Baseline != null),
                         $"Earth1024 BuildEarthDivisionLabels({divLevel}) produced {divPlan.CountryLabels.Count} valid labels (sample: {string.Join(", ", divPlan.CountryLabels.Take(5).Select(e => e.DisplayName))}).");
                 }
+
+                // Verify progressive 4-layer peel-open drill-down (Subcontinent -> Region -> Area -> Province -> Location) & branch switching!
+                Check(tpl.GetDivisionAnchor(EarthDivisionLevel.Province, provParis).Valid,
+                    "Derived 8K Province anchor is valid for peeled Province labels.");
+                ushort locRome = tpl.AtLocation(Fx(12.49), Fy(41.90));
+                ushort regRome = tpl.LocationToDivision(locRome, EarthDivisionLevel.Region);
+                ushort areaRome = tpl.LocationToDivision(locRome, EarthDivisionLevel.Area);
+                ushort subEastAsia = tpl.LocationToDivision(locBeijing, EarthDivisionLevel.Subcontinent);
+                var drill = new List<EarthDivisionScope>();
+                Check(tpl.ApplyDrillClick(drill, EarthDivisionLevel.Subcontinent, EarthDivisionLevel.Subcontinent, subParis) && drill.Count == 1,
+                    "Peel step 1: clicking West Europe Subcontinent pushes depth 1.");
+                Check(tpl.ResolveVisibleDivision(locParis, EarthDivisionLevel.Subcontinent, drill, out var vL1, out ushort vId1, out bool f1, out _) &&
+                      vL1 == EarthDivisionLevel.Region && vId1 == regParis && f1,
+                    "Depth 1: Paris inside peeled West Europe displays as France Region (focused).");
+                Check(tpl.ResolveVisibleDivision(locBeijing, EarthDivisionLevel.Subcontinent, drill, out var vB1, out ushort vBId1, out bool fB1, out _) &&
+                      vB1 == EarthDivisionLevel.Subcontinent && vBId1 == subEastAsia && !fB1,
+                    "Depth 1: Beijing outside West Europe stays East Asia Subcontinent (unfocused).");
+
+                Check(tpl.ApplyDrillClick(drill, EarthDivisionLevel.Subcontinent, EarthDivisionLevel.Region, regParis) && drill.Count == 2 &&
+                      tpl.ApplyDrillClick(drill, EarthDivisionLevel.Subcontinent, EarthDivisionLevel.Area, areaParis) && drill.Count == 3 &&
+                      tpl.ApplyDrillClick(drill, EarthDivisionLevel.Subcontinent, EarthDivisionLevel.Province, provParis) && drill.Count == 4,
+                    "Peel steps 2-4: clicking France -> Ile-de-France -> Paris Province drills cleanly to depth 4.");
+                Check(tpl.ResolveVisibleDivision(locParis, EarthDivisionLevel.Subcontinent, drill, out var vL4, out ushort vId4, out bool f4, out _) &&
+                      vL4 == EarthDivisionLevel.Location && vId4 == locParis && f4,
+                    "Depth 4: Paris resolves to leaf Location (巴黎, focused) while Rome remains Italy Region.");
+                Check(tpl.ResolveVisibleDivision(locRome, EarthDivisionLevel.Subcontinent, drill, out var vR4, out ushort vRId4, out bool fR4, out _) &&
+                      vR4 == EarthDivisionLevel.Region && vRId4 == regRome && !fR4,
+                    "Depth 4: sibling Italy stays Region while France/Paris is peeled to Location.");
+
+                // Clicking sibling Region (Italy) while at Depth 4 folds France branch cleanly and peels Italy!
+                Check(tpl.ApplyDrillClick(drill, EarthDivisionLevel.Subcontinent, EarthDivisionLevel.Region, regRome) && drill.Count == 2 &&
+                      tpl.ResolveVisibleDivision(locRome, EarthDivisionLevel.Subcontinent, drill, out var vR2, out ushort vRId2, out bool fR2, out _) &&
+                      vR2 == EarthDivisionLevel.Area && vRId2 == areaRome && fR2 &&
+                      tpl.ResolveVisibleDivision(locParis, EarthDivisionLevel.Subcontinent, drill, out var vP2, out ushort vPId2, out bool fP2, out _) &&
+                      vP2 == EarthDivisionLevel.Region && vPId2 == regParis && !fP2,
+                    "Branch switch: clicking sibling Italy Region folds France cleanly and peels Italy into Areas.");
+
+                // Verify mixed multi-tier labels on Earth1024 when East Asia is peeled!
+                var eaDrill = new List<EarthDivisionScope> { new EarthDivisionScope(EarthDivisionLevel.Subcontinent, subEastAsia) };
+                var eaPeeledPlan = ParchmentProvinceLabels.BuildEarthDivisionLabels(eworld, EarthDivisionLevel.Subcontinent, eaDrill);
+                Check(eaPeeledPlan.CountryLabels.Count > 0 &&
+                      eaPeeledPlan.CountryLabels.Any(e => e.DisplayName == "华东" || e.DisplayName == "华北") &&
+                      !eaPeeledPlan.CountryLabels.Any(e => e.DisplayName == "东亚"),
+                    $"Mixed peeled label plan replaces '东亚' with child Regions while keeping outer Subcontinents ({eaPeeledPlan.CountryLabels.Count} labels, top: {string.Join(", ", eaPeeledPlan.CountryLabels.Take(6).Select(e => e.DisplayName))}).");
             }
         }
     }

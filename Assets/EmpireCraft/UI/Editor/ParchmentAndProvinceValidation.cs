@@ -750,6 +750,48 @@ namespace EmpireCraft.UI
                 Check(lastCapturedInkCount > 0 && lastCapturedInkNames.Count > 0,
                     $"EarthDivisionLevel.Subcontinent draws world atlas labels (visible={lastCapturedInkCount}, sample: {string.Join(", ", lastCapturedInkNames.Take(12))}).");
 
+                // Progressive 4-layer peel-open verification ("一层层剥开"): Subcontinent -> Region -> Area -> Province -> Location!
+                if (zoomCity != null)
+                {
+                    var pickParchment = type.GetMethod("PickParchment", Private);
+                    var backBtn = root.Q("ecParchmentBack");
+                    var contextLbl = root.Q<Label>("ecParchmentContext") ?? root.Query<Label>(className: "ec-parchment-context").First();
+                    int zTile = zoomCity.Tile;
+                    var zLoc = PlanetCoordinateSystem.FromMapUV((zoomLon + 180.0) / 360.0, (zoomLat + 90.0) / 180.0);
+                    var zWater = w1024.Water[zTile];
+
+                    // Peel 1: Click Subcontinent (东亚) -> peels into Regions while rest of world stays Subcontinents!
+                    pickParchment?.Invoke(app, new object[] { zTile, zWater, new Vector2(720f, 450f), zLoc });
+                    await Settle(12);
+                    Check(backBtn != null && !backBtn.ClassListContains("ec-hidden"),
+                        $"Peel 1 (Subcontinent -> Regions) shows 上一级 button (context='{contextLbl?.text}').");
+                    await CaptureRegion(65.0, 38.0, 4.5f, "17_Earth1024_Peel1_SubToRegions.png", atlasOverview: true);
+                    Check(lastCapturedInkCount > 0, $"Peel 1 draws mixed Regions + outer Subcontinents (visible={lastCapturedInkCount}, sample: {string.Join(", ", lastCapturedInkNames.Take(10))}).");
+
+                    // Peel 2: Click Region (华东) -> peels into Areas while neighboring East Asia regions stay Regions!
+                    pickParchment?.Invoke(app, new object[] { zTile, zWater, new Vector2(720f, 450f), zLoc });
+                    await Settle(12);
+                    await CaptureRegion(zoomLon, zoomLat, 16f, "18_Earth1024_Peel2_RegToAreas.png");
+                    Check(lastCapturedInkCount > 0, $"Peel 2 (Region -> Areas) draws peeled Areas cleanly (context='{contextLbl?.text}', sample: {string.Join(", ", lastCapturedInkNames.Take(8))}).");
+
+                    // Peel 3: Click Area (江南) -> peels into Provinces while neighboring Areas stay Areas!
+                    pickParchment?.Invoke(app, new object[] { zTile, zWater, new Vector2(720f, 450f), zLoc });
+                    await Settle(12);
+                    await CaptureRegion(zoomLon, zoomLat, 38f, "19_Earth1024_Peel3_AreaToProvinces.png");
+                    Check(lastCapturedInkCount > 0, $"Peel 3 (Area -> Provinces) draws peeled Provinces cleanly (context='{contextLbl?.text}', sample: {string.Join(", ", lastCapturedInkNames.Take(8))}).");
+
+                    // Peel 4: Click Province (松江) -> peels into Locations while neighboring Provinces stay Provinces!
+                    pickParchment?.Invoke(app, new object[] { zTile, zWater, new Vector2(720f, 450f), zLoc });
+                    await Settle(12);
+                    await CaptureRegion(zoomLon, zoomLat, 62f, "20_Earth1024_Peel4_ProvToLocations.png");
+                    Check(lastCapturedInkCount > 0, $"Peel 4 (Province -> Locations) draws peeled Locations cleanly (context='{contextLbl?.text}', sample: {string.Join(", ", lastCapturedInkNames.Take(8))}).");
+
+                    // Click 上一级 4 times to unwind cleanly back to depth 0!
+                    for (int step = 0; step < 4; step++) { Click(backBtn); await Settle(6); }
+                    Check(backBtn != null && backBtn.ClassListContains("ec-hidden"),
+                        "Clicking 上一级 4 times unwinds the entire 4-layer peel stack cleanly.");
+                }
+
                 Click(divProvBtn);
                 await Settle(10);
                 Check(divProvBtn.ClassListContains("ec-sel"), "Switching back to 省 restores default Province tier.");

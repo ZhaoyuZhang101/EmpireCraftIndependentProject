@@ -29,7 +29,9 @@ namespace Orbis.Flat
         Texture2D colors, patch, earthCk3Crop, earthLocToSlot;
         Texture2D earthDivisionColors, earthDivisionLocLut;
         EarthDivisionLevel builtDivisionLevel = EarthDivisionLevel.Province;
+        int builtDivisionRevision = -1;
         int builtDivisionColorCount;
+        ushort[] earthDivisionLocToSlotCpu;
         ushort[] earthCropSlots;
         ushort[] earthLocToSlotCpu;
         bool earthLocRasterUploaded;
@@ -518,17 +520,19 @@ namespace Orbis.Flat
         }
 
         internal void EnsureEarthDivisionOverlay(
-            EarthDivisionLevel level,
+            EarthDivisionLevel baseLevel, IReadOnlyList<EarthDivisionScope> drillStack, int drillRevision,
             out Texture2D outColors, out int outColorCount, out Texture2D outLocLut)
         {
-            if (level == EarthDivisionLevel.Province || !HasEarthLocations || earthTemplate == null)
+            bool hasDrill = drillStack != null && drillStack.Count > 0;
+            if ((baseLevel == EarthDivisionLevel.Province && !hasDrill) || !HasEarthLocations || earthTemplate == null)
             {
                 outColors = colors;
                 outColorCount = ids.Count;
                 outLocLut = earthLocToSlot;
                 return;
             }
-            if (builtDivisionLevel == level && earthDivisionColors && earthDivisionLocLut)
+            if (builtDivisionLevel == baseLevel && builtDivisionRevision == drillRevision &&
+                earthDivisionColors && earthDivisionLocLut)
             {
                 outColors = earthDivisionColors;
                 outColorCount = builtDivisionColorCount;
@@ -538,19 +542,50 @@ namespace Orbis.Flat
 
             var tpl = earthTemplate;
             int totalLocs = tpl.TotalLocationIds;
-            int playableCount = tpl.DivisionPlayableCount(level, false);
-            int totalDivs = tpl.DivisionTotalCount(level, false);
-            int colorCount = totalDivs + 1;
+            if (earthDivisionLocToSlotCpu == null || earthDivisionLocToSlotCpu.Length != totalLocs + 1)
+                earthDivisionLocToSlotCpu = new ushort[totalLocs + 1];
+            else
+                Array.Clear(earthDivisionLocToSlotCpu, 0, earthDivisionLocToSlotCpu.Length);
 
-            // Build neighbor-avoiding atlas palette indices for Area/Region/Subcontinent (fast 4x strided scan < 2 ms);
-            // Locations (20K) use deterministic multi-prime hash spread across all 14 warm hues.
-            var palIdx = new sbyte[playableCount + 1];
+            // Pack dense 16-bit render slots for all visible (tier, divId) blocks in this mixed peel view.
+            var keyToSlot = new Dictionary<int, ushort>(hasDrill ? 512 : Math.Min(4096, tpl.DivisionTotalCount(baseLevel, false) + 1));
+            var slotLevel = new List<EarthDivisionLevel> { baseLevel };
+            var slotDivId = new List<ushort> { 0 };
+            var slotFocused = new List<bool> { false };
+            var slotImpass = new List<bool> { false };
+            int playableSlotCount = 0;
+
+            for (int lid = 1; lid <= totalLocs; lid++)
+            {
+                if (!tpl.ResolveVisibleDivision((ushort)lid, baseLevel, drillStack,
+                        out var visLevel, out ushort visId, out bool focused, out bool impass) || visId == 0)
+                    continue;
+                int key = ((int)visLevel << 18) | (impass ? 0x20000 : 0) | visId;
+                if (!keyToSlot.TryGetValue(key, out ushort slot))
+                {
+                    if (slotDivId.Count >= ushort.MaxValue) continue;
+                    slot = (ushort)slotDivId.Count;
+                    keyToSlot.Add(key, slot);
+                    slotLevel.Add(visLevel);
+                    slotDivId.Add(visId);
+                    slotFocused.Add(focused);
+                    slotImpass.Add(impass);
+                    if (!impass) playableSlotCount++;
+                }
+                earthDivisionLocToSlotCpu[lid] = slot;
+            }
+
+            int totalSlots = slotDivId.Count - 1;
+            int colorCount = totalSlots + 1;
+
+            // Neighbor-avoiding atlas palette coloring across all touching visible blocks (even across mixed peel boundaries!).
+            var palIdx = new sbyte[colorCount];
             for (int i = 0; i < palIdx.Length; i++) palIdx[i] = -1;
-            if (level != EarthDivisionLevel.Location && earthCropSlots != null && playableCount <= 1024)
+            if (baseLevel != EarthDivisionLevel.Location && earthCropSlots != null && playableSlotCount <= 6000)
             {
                 int cw = tpl.CropWidth, ch = tpl.CropHeight;
-                var adj = new HashSet<int>[playableCount + 1];
-                int step = level == EarthDivisionLevel.Area ? 4 : 8;
+                var adj = new HashSet<int>[colorCount];
+                int step = (baseLevel == EarthDivisionLevel.Region || baseLevel == EarthDivisionLevel.Subcontinent) && !hasDrill ? 8 : 4;
                 for (int y = 0; y < ch; y += step)
                 {
                     int row = y * cw;
@@ -558,15 +593,15 @@ namespace Orbis.Flat
                     {
                         ushort la = earthCropSlots[row + x];
                         if (la == 0 || la > tpl.LocationCount) continue;
-                        ushort da = tpl.LocationToDivision(la, level, false);
-                        if (da == 0 || da > playableCount) continue;
+                        ushort sa = earthDivisionLocToSlotCpu[la];
+                        if (sa == 0 || slotImpass[sa]) continue;
                         if (x + step < cw)
                         {
                             ushort lb = earthCropSlots[row + x + step];
                             if (lb > 0 && lb <= tpl.LocationCount && lb != la)
                             {
-                                ushort db = tpl.LocationToDivision(lb, level, false);
-                                if (db > 0 && db <= playableCount && db != da) Link(da, db);
+                                ushort sb = earthDivisionLocToSlotCpu[lb];
+                                if (sb > 0 && sb != sa && !slotImpass[sb]) Link(sa, sb);
                             }
                         }
                         if (y + step < ch)
@@ -574,8 +609,8 @@ namespace Orbis.Flat
                             ushort lb = earthCropSlots[(y + step) * cw + x];
                             if (lb > 0 && lb <= tpl.LocationCount && lb != la)
                             {
-                                ushort db = tpl.LocationToDivision(lb, level, false);
-                                if (db > 0 && db <= playableCount && db != da) Link(da, db);
+                                ushort sb = earthDivisionLocToSlotCpu[lb];
+                                if (sb > 0 && sb != sa && !slotImpass[sb]) Link(sa, sb);
                             }
                         }
                     }
@@ -585,22 +620,23 @@ namespace Orbis.Flat
                     (adj[a] ??= new HashSet<int>()).Add(b);
                     (adj[b] ??= new HashSet<int>()).Add(a);
                 }
-                for (int d = 1; d <= playableCount; d++)
+                for (int s = 1; s <= totalSlots; s++)
                 {
+                    if (slotImpass[s]) continue;
                     uint used = 0u;
-                    var nbs = adj[d];
+                    var nbs = adj[s];
                     if (nbs != null)
                         foreach (int nb in nbs)
                             if (palIdx[nb] >= 0) used |= 1u << palIdx[nb];
-                    uint h = FMath.Hash((uint)d ^ ((uint)level * 0x9e3779b9u) ^ 0x517cc1b7u);
+                    uint h = FMath.Hash((uint)slotDivId[s] ^ ((uint)slotLevel[s] * 0x9e3779b9u) ^ 0x517cc1b7u);
                     int start = (int)(h % (uint)AtlasPalette.Length);
                     int chosen = start;
-                    for (int s = 0; s < AtlasPalette.Length; s++)
+                    for (int k = 0; k < AtlasPalette.Length; k++)
                     {
-                        int cand = (start + s) % AtlasPalette.Length;
+                        int cand = (start + k) % AtlasPalette.Length;
                         if ((used & (1u << cand)) == 0u) { chosen = cand; break; }
                     }
-                    palIdx[d] = (sbyte)chosen;
+                    palIdx[s] = (sbyte)chosen;
                 }
             }
 
@@ -613,26 +649,34 @@ namespace Orbis.Flat
             }
             var cPix = earthDivisionColors.GetPixelData<Color>(0);
             cPix[0] = default;
-            for (int d = 1; d <= totalDivs; d++)
+            for (int s = 1; s <= totalSlots; s++)
             {
-                uint hash = FMath.Hash((uint)d ^ ((uint)level * 0x9e3779b9u) ^ 0x517cc1b7u);
-                if (d > playableCount)
+                uint hash = FMath.Hash((uint)slotDivId[s] ^ ((uint)slotLevel[s] * 0x9e3779b9u) ^ 0x517cc1b7u);
+                if (slotImpass[s])
                 {
                     float vJit = (((hash >> 12) & 15u) / 15f - .5f) * .04f;
                     Color imp = Color.HSVToRGB(0.095f, 0.11f, Mathf.Clamp01(0.73f + vJit));
-                    imp.a = d;
-                    cPix[d] = imp;
+                    imp.a = s;
+                    cPix[s] = imp;
                 }
                 else
                 {
-                    int chosen = palIdx[d] >= 0 ? palIdx[d] : (int)(hash % (uint)AtlasPalette.Length);
+                    int chosen = palIdx[s] >= 0 ? palIdx[s] : (int)(hash % (uint)AtlasPalette.Length);
                     var p = AtlasPalette[chosen];
                     float hJit = (((hash >> 8) & 31u) / 31f - .5f) * .022f;
                     float sJit = (((hash >> 13) & 31u) / 31f - .5f) * .045f;
                     float vJit = (((hash >> 18) & 31u) / 31f - .5f) * .045f;
-                    Color tint = Color.HSVToRGB((p.H + hJit + 1f) % 1f, Mathf.Clamp01(p.S + sJit), Mathf.Clamp01(p.V + vJit));
-                    tint.a = d;
-                    cPix[d] = tint;
+                    float sat = Mathf.Clamp01(p.S + sJit);
+                    float val = Mathf.Clamp01(p.V + vJit);
+                    // When peeled open, freshly revealed children pop with rich atlas hues while outer unpeeled context gently softens!
+                    if (hasDrill)
+                    {
+                        if (slotFocused[s]) { sat = Mathf.Clamp01(sat * 1.15f); val = Mathf.Clamp01(val * 1.02f); }
+                        else { sat *= 0.62f; val *= 0.96f; }
+                    }
+                    Color tint = Color.HSVToRGB((p.H + hJit + 1f) % 1f, sat, val);
+                    tint.a = s;
+                    cPix[s] = tint;
                 }
             }
             earthDivisionColors.Apply(false, false);
@@ -647,23 +691,26 @@ namespace Orbis.Flat
             lPix[0] = default;
             for (int lid = 1; lid <= totalLocs; lid++)
             {
-                ushort did = tpl.LocationToDivision((ushort)lid, level, false);
-                lPix[lid] = new Rg8 { R = (byte)did, G = (byte)(did >> 8) };
+                ushort slot = earthDivisionLocToSlotCpu[lid];
+                lPix[lid] = new Rg8 { R = (byte)slot, G = (byte)(slot >> 8) };
             }
             earthDivisionLocLut.Apply(false, false);
 
-            builtDivisionLevel = level;
+            builtDivisionLevel = baseLevel;
+            builtDivisionRevision = drillRevision;
             builtDivisionColorCount = colorCount;
             outColors = earthDivisionColors;
             outColorCount = colorCount;
             outLocLut = earthDivisionLocLut;
         }
 
-        internal bool PickEarthHierarchy(
-            float u, float v, EarthDivisionLevel activeLevel,
+        internal bool PickEarthVisibleDivision(
+            float u, float v, EarthDivisionLevel activeLevel, IReadOnlyList<EarthDivisionScope> drillStack,
+            out EarthDivisionLevel visLevel, out ushort visDivId, out bool visImpassable,
             out int provinceId, out int divisionInk,
             out string locName, out string areaName, out string regionName, out string subName)
         {
+            visLevel = activeLevel; visDivId = 0; visImpassable = false;
             provinceId = 0; divisionInk = 0;
             locName = areaName = regionName = subName = null;
             if (earthTemplate == null || earthCropSlots == null) return false;
@@ -676,24 +723,36 @@ namespace Orbis.Flat
                 return false;
             ushort raw = earthCropSlots[ly * earthTemplate.CropWidth + lx];
             if (raw == 0) return false;
-            int slot;
+            int provSlot;
             if (earthTemplate.HasLocations)
             {
                 if (earthLocToSlotCpu == null || raw >= earthLocToSlotCpu.Length) return false;
-                slot = earthLocToSlotCpu[raw];
+                provSlot = earthLocToSlotCpu[raw];
                 earthTemplate.GetHierarchyNames(raw, out locName, out _, out areaName, out regionName, out subName);
-                divisionInk = activeLevel == EarthDivisionLevel.Province
-                    ? slot
-                    : earthTemplate.LocationToDivision(raw, activeLevel, false);
+                bool hasDrill = drillStack != null && drillStack.Count > 0;
+                earthTemplate.ResolveVisibleDivision(raw, activeLevel, drillStack,
+                    out visLevel, out visDivId, out _, out visImpassable);
+                if (activeLevel == EarthDivisionLevel.Province && !hasDrill)
+                    divisionInk = provSlot;
+                else
+                    divisionInk = earthDivisionLocToSlotCpu != null && raw < earthDivisionLocToSlotCpu.Length
+                        ? earthDivisionLocToSlotCpu[raw] : 0;
             }
             else
             {
-                slot = raw;
-                divisionInk = slot;
+                provSlot = raw;
+                divisionInk = provSlot;
             }
-            provinceId = (uint)slot < (uint)ids.Count ? ids[slot] : 0;
+            provinceId = (uint)provSlot < (uint)ids.Count ? ids[provSlot] : 0;
             return provinceId > 0;
         }
+
+        internal bool PickEarthHierarchy(
+            float u, float v, EarthDivisionLevel activeLevel,
+            out int provinceId, out int divisionInk,
+            out string locName, out string areaName, out string regionName, out string subName) =>
+            PickEarthVisibleDivision(u, v, activeLevel, null, out _, out _, out _, out provinceId, out divisionInk,
+                out locName, out areaName, out regionName, out subName);
 
         internal bool PickEarthLocation(float u, float v, out int provinceId, out string locationName, out string areaName) =>
             PickEarthHierarchy(u, v, EarthDivisionLevel.Province, out provinceId, out _, out locationName, out areaName, out _, out _);

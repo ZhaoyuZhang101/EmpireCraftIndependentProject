@@ -15,6 +15,16 @@ namespace Orbis.Flat
         Subcontinent = 4
     }
 
+    public readonly struct EarthDivisionScope : IEquatable<EarthDivisionScope>
+    {
+        public readonly EarthDivisionLevel Level;
+        public readonly ushort Id;
+        public EarthDivisionScope(EarthDivisionLevel level, ushort id) { Level = level; Id = id; }
+        public bool Equals(EarthDivisionScope other) => Level == other.Level && Id == other.Id;
+        public override bool Equals(object obj) => obj is EarthDivisionScope other && Equals(other);
+        public override int GetHashCode() => ((int)Level << 16) | Id;
+    }
+
     /// <summary>
     /// Pre-baked high-resolution RLE template reprojecting full-globe 5-tier EU5 Locations/Provinces/Areas/
     /// Regions/Subcontinents (plus legacy ECP1-ECP3 templates), impassable terrain silhouettes, pre-baked
@@ -81,6 +91,7 @@ namespace Orbis.Flat
         readonly string[] regionNames;
         readonly string[] subcontinentNames;
         readonly LabelAnchor[] locationAnchors;
+        LabelAnchor[] provinceAnchors;
         readonly LabelAnchor[] areaAnchors;
         readonly LabelAnchor[] regionAnchors;
         readonly LabelAnchor[] subcontinentAnchors;
@@ -588,18 +599,131 @@ namespace Orbis.Flat
             }
         }
 
+        LabelAnchor[] EnsureProvinceAnchors()
+        {
+            if (provinceAnchors != null) return provinceAnchors;
+            if (locationAnchors == null || provLocOffsets == null || provLocList == null || CountyCount <= 0) return null;
+            var arr = new LabelAnchor[CountyCount + 1];
+            double twoPi = Math.PI * 2.0;
+            for (int pid = 1; pid <= CountyCount; pid++)
+            {
+                int start = provLocOffsets[pid], end = provLocOffsets[pid + 1];
+                if (end <= start) continue;
+                double sumW = 0, sumSin = 0, sumCos = 0, sumY = 0;
+                for (int i = start; i < end; i++)
+                {
+                    var a = locationAnchors[provLocList[i]];
+                    if (!a.Valid) continue;
+                    double w = Math.Max(1.0, (double)a.SpanX * a.SpanY);
+                    double ang = a.Cx / (double)FullWidth * twoPi;
+                    sumSin += Math.Sin(ang) * w;
+                    sumCos += Math.Cos(ang) * w;
+                    sumY += a.Cy * w;
+                    sumW += w;
+                }
+                if (sumW <= 0) continue;
+                double meanAng = Math.Atan2(sumSin, sumCos);
+                if (meanAng < 0) meanAng += twoPi;
+                double cxD = meanAng / twoPi * FullWidth;
+                double cyD = sumY / sumW;
+                double minDx = 0, maxDx = 0, minDy = 0, maxDy = 0;
+                for (int i = start; i < end; i++)
+                {
+                    var a = locationAnchors[provLocList[i]];
+                    if (!a.Valid) continue;
+                    double dx = a.Cx - cxD;
+                    if (dx > FullWidth * 0.5) dx -= FullWidth;
+                    else if (dx < -FullWidth * 0.5) dx += FullWidth;
+                    double hx = a.SpanX * 0.5, hy = a.SpanY * 0.5;
+                    if (dx - hx < minDx) minDx = dx - hx;
+                    if (dx + hx > maxDx) maxDx = dx + hx;
+                    double dy = a.Cy - cyD;
+                    if (dy - hy < minDy) minDy = dy - hy;
+                    if (dy + hy > maxDy) maxDy = dy + hy;
+                }
+                int cx = Math.Max(0, Math.Min(FullWidth - 1, (int)Math.Round(cxD)));
+                int cy = Math.Max(0, Math.Min(FullHeight - 1, (int)Math.Round(cyD)));
+                int sx = Math.Max(4, Math.Min(ushort.MaxValue, (int)Math.Round(maxDx - minDx)));
+                int sy = Math.Max(4, Math.Min(ushort.MaxValue, (int)Math.Round(maxDy - minDy)));
+                arr[pid] = new LabelAnchor((ushort)cx, (ushort)cy, (ushort)sx, (ushort)sy);
+            }
+            provinceAnchors = arr;
+            return arr;
+        }
+
         public LabelAnchor GetDivisionAnchor(EarthDivisionLevel level, ushort id)
         {
             if (id == 0) return default;
             LabelAnchor[] arr = level switch
             {
                 EarthDivisionLevel.Location => locationAnchors,
+                EarthDivisionLevel.Province => EnsureProvinceAnchors(),
                 EarthDivisionLevel.Area => areaAnchors,
                 EarthDivisionLevel.Region => regionAnchors,
                 EarthDivisionLevel.Subcontinent => subcontinentAnchors,
                 _ => null
             };
             return arr != null && id < arr.Length ? arr[id] : default;
+        }
+
+        /// <summary>
+        /// Resolves which geographic division tier and ID a raw location pixel displays at under
+        /// a base division tier plus an optional progressive peel-open drill stack (coarse -> fine).
+        /// </summary>
+        public bool ResolveVisibleDivision(
+            ushort locId, EarthDivisionLevel baseLevel, IReadOnlyList<EarthDivisionScope> drillStack,
+            out EarthDivisionLevel visLevel, out ushort visId, out bool isFocused, out bool isImpassable)
+        {
+            visLevel = baseLevel;
+            visId = 0;
+            isFocused = false;
+            isImpassable = false;
+            if (locId == 0 || locId > TotalLocationIds) return false;
+            if (locId > LocationCount)
+            {
+                isImpassable = true;
+                visLevel = baseLevel;
+                visId = (ushort)(DivisionPlayableCount(baseLevel, false) + (locId - LocationCount));
+                return true;
+            }
+            bool hasDrill = drillStack != null && drillStack.Count > 0;
+            isFocused = !hasDrill;
+            if (hasDrill)
+            {
+                for (int i = 0; i < drillStack.Count; i++)
+                {
+                    var scope = drillStack[i];
+                    if (LocationToDivision(locId, scope.Level, false) != scope.Id) break;
+                    if (scope.Level > EarthDivisionLevel.Location)
+                    {
+                        visLevel = (EarthDivisionLevel)((int)scope.Level - 1);
+                        if (i == drillStack.Count - 1) isFocused = true;
+                    }
+                }
+            }
+            visId = LocationToDivision(locId, visLevel, false);
+            return visId > 0;
+        }
+
+        /// <summary>
+        /// Updates <paramref name="drillStack"/> in-place when the player clicks a visible block
+        /// (<paramref name="clickedLevel"/>, <paramref name="clickedId"/>) to peel it open one layer.
+        /// Clicking a sibling or coarser outer block cleanly folds the old branch and peels the new block.
+        /// Returns true if the drill stack changed (i.e. a layer was peeled open).
+        /// </summary>
+        public bool ApplyDrillClick(
+            List<EarthDivisionScope> drillStack, EarthDivisionLevel baseLevel,
+            EarthDivisionLevel clickedLevel, ushort clickedId)
+        {
+            if (drillStack == null || clickedId == 0 || clickedLevel <= EarthDivisionLevel.Location || clickedLevel > baseLevel)
+                return false;
+            if (IsDivisionImpassable(clickedLevel, clickedId, false))
+                return false;
+            while (drillStack.Count > 0 && drillStack[drillStack.Count - 1].Level <= clickedLevel)
+                drillStack.RemoveAt(drillStack.Count - 1);
+            var scope = new EarthDivisionScope(clickedLevel, clickedId);
+            drillStack.Add(scope);
+            return true;
         }
 
         public bool GetProvinceLocations(ushort provId, out int start, out int count, out ushort[] list)

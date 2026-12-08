@@ -603,7 +603,7 @@ namespace EmpireCraft.Core
 
         static AW3MapLabelEntry MakeAnchorEntry(
             string name, EarthProvinceTemplate.LabelAnchor anchor, EarthProvinceTemplate tpl,
-            int worldW, int worldH, EarthDivisionLevel level)
+            int worldW, int worldH, EarthDivisionLevel level, bool focused = true)
         {
             float sx = (float)worldW / tpl.FullWidth;
             float sy = (float)worldH / tpl.FullHeight;
@@ -612,13 +612,14 @@ namespace EmpireCraft.Core
             float scale = level switch
             {
                 EarthDivisionLevel.Location => 1.00f,
+                EarthDivisionLevel.Province => 0.94f,
                 EarthDivisionLevel.Area => 0.90f,
                 EarthDivisionLevel.Region => 0.72f,
                 EarthDivisionLevel.Subcontinent => 0.56f,
                 _ => 0.92f
             };
-            float minW = level == EarthDivisionLevel.Location ? 0.45f : 1.0f;
-            float minH = level == EarthDivisionLevel.Location ? 0.30f : 0.70f;
+            float minW = level == EarthDivisionLevel.Location ? 0.45f : (level == EarthDivisionLevel.Province ? 0.75f : 1.0f);
+            float minH = level == EarthDivisionLevel.Location ? 0.30f : (level == EarthDivisionLevel.Province ? 0.50f : 0.70f);
             float spanW = Math.Max(minW, anchor.SpanX * sx * scale);
             float spanH = Math.Max(minH, anchor.SpanY * sy * scale);
             if (level == EarthDivisionLevel.Region) spanH = Math.Min(spanH, spanW * 0.38f);
@@ -636,16 +637,51 @@ namespace EmpireCraft.Core
                 AreaTiles = area,
                 Baseline = curve,
                 AngleDeg = 0f,
-                IsFocusMember = true
+                IsFocusMember = focused
             };
         }
 
         /// <summary>
+        /// Returns true if any natural province inside the given Earth EU5 division (Location/Province/Area/Region/Subcontinent)
+        /// is owned by a live realm, keeping unclaimed regions strictly unnamed ("无主的地块没有名字").
+        /// </summary>
+        public static bool IsEarthDivisionOwned(EmpireWorld world, EarthDivisionLevel level, ushort divId)
+        {
+            var map = world?.Map;
+            var provinces = map?.NaturalProvinces;
+            var tpl = EarthProvinceTemplate.TryGetDefault();
+            if (map == null || provinces == null || map.Preset != TerrainPreset.Earth || tpl == null || !tpl.HasLocations || divId == 0)
+                return false;
+            bool useDuchies = tpl.UseDuchiesForWidth(map.Width);
+            if (level == EarthDivisionLevel.Location)
+                divId = tpl.LocationToProvince(divId, useDuchies);
+            else if (level == EarthDivisionLevel.Province && useDuchies)
+                divId = tpl.ProvinceToDivision(divId, EarthDivisionLevel.Area, false);
+            var visited = new HashSet<int>();
+            for (int t = 0; t < map.Count; t++)
+            {
+                int pid = provinces.ProvinceAt(t);
+                if (pid <= 0 || !visited.Add(pid)) continue;
+                if (string.IsNullOrWhiteSpace(ProvinceName(world, pid))) continue;
+                if (!TryGetEarthProvinceTemplateId(world, pid, out ushort tplId, out bool impass) || impass) continue;
+                if (level == EarthDivisionLevel.Location || level == EarthDivisionLevel.Province)
+                {
+                    if (tplId == divId) return true;
+                }
+                else if (tpl.ProvinceToDivision(tplId, level, useDuchies) == divId)
+                    return true;
+            }
+            return false;
+        }
+
+        /// <summary>
         /// Builds instant pre-baked calligraphy labels for any of the 5 EU5 Earth division tiers
-        /// (Location / Province / Area / Region / Subcontinent), strictly honoring unclaimed-unnamed.
+        /// (Location / Province / Area / Region / Subcontinent) AND mixed progressive drill-down stacks,
+        /// strictly honoring unclaimed-unnamed.
         /// </summary>
         public static AW3MapLabelPlan BuildEarthDivisionLabels(
-            EmpireWorld world, EarthDivisionLevel level, Realm viewerRealm = null)
+            EmpireWorld world, EarthDivisionLevel baseLevel,
+            IReadOnlyList<EarthDivisionScope> drillStack = null, Realm viewerRealm = null)
         {
             var plan = new AW3MapLabelPlan();
             var map = world?.Map;
@@ -655,58 +691,143 @@ namespace EmpireCraft.Core
                 return plan;
 
             bool useDuchies = tpl.UseDuchiesForWidth(map.Width);
-            var ownedTplIds = new HashSet<ushort>();
+            bool hasDrill = drillStack != null && drillStack.Count > 0;
+            var ownedTplToName = new Dictionary<ushort, string>();
             var visitedPids = new HashSet<int>();
             for (int t = 0; t < map.Count; t++)
             {
                 int pid = provinces.ProvinceAt(t);
                 if (pid <= 0 || !visitedPids.Add(pid)) continue;
                 // Strictly respect 无主的地块没有名字: only owned provinces contribute labels!
-                if (string.IsNullOrWhiteSpace(ProvinceName(world, pid, viewerRealm))) continue;
+                string provLabel = ProvinceName(world, pid, viewerRealm);
+                if (string.IsNullOrWhiteSpace(provLabel)) continue;
                 if (TryGetEarthProvinceTemplateId(world, pid, out ushort tplId, out bool impass) && !impass)
-                    ownedTplIds.Add(tplId);
+                    ownedTplToName[tplId] = provLabel;
             }
 
-            if (level == EarthDivisionLevel.Location)
+            if (!hasDrill)
             {
-                var emitted = new HashSet<ushort>();
-                foreach (ushort pOrA in ownedTplIds)
+                if (baseLevel == EarthDivisionLevel.Location)
                 {
-                    if (!useDuchies)
+                    var emitted = new HashSet<ushort>();
+                    foreach (ushort pOrA in ownedTplToName.Keys)
                     {
-                        EmitLocationsForProvince(pOrA, emitted, plan.CountryLabels);
-                    }
-                    else
-                    {
-                        for (ushort p = 1; p <= tpl.CountyCount; p++)
-                            if (tpl.ProvinceToDivision(p, EarthDivisionLevel.Area, false) == pOrA)
-                                EmitLocationsForProvince(p, emitted, plan.CountryLabels);
+                        if (!useDuchies) EmitLocationsForProvince(pOrA, emitted, plan.CountryLabels, focused: true);
+                        else
+                        {
+                            for (ushort p = 1; p <= tpl.CountyCount; p++)
+                                if (tpl.ProvinceToDivision(p, EarthDivisionLevel.Area, false) == pOrA)
+                                    EmitLocationsForProvince(p, emitted, plan.CountryLabels, focused: true);
+                        }
                     }
                 }
+                else if (baseLevel == EarthDivisionLevel.Area || baseLevel == EarthDivisionLevel.Region || baseLevel == EarthDivisionLevel.Subcontinent)
+                {
+                    var divIds = new HashSet<ushort>();
+                    foreach (ushort pOrA in ownedTplToName.Keys)
+                    {
+                        ushort did = tpl.ProvinceToDivision(pOrA, baseLevel, useDuchies);
+                        if (did > 0 && !tpl.IsDivisionImpassable(baseLevel, did, useDuchies))
+                            divIds.Add(did);
+                    }
+                    foreach (ushort did in divIds)
+                    {
+                        string name = tpl.GetDivisionName(baseLevel, did);
+                        if (string.IsNullOrWhiteSpace(name)) continue;
+                        var anchor = tpl.GetDivisionAnchor(baseLevel, did);
+                        if (!anchor.Valid) continue;
+                        plan.CountryLabels.Add(MakeAnchorEntry(name, anchor, tpl, map.Width, map.Height, baseLevel, focused: true));
+                    }
+                }
+                plan.CountryLabels.Sort((a, b) => b.AreaTiles.CompareTo(a.AreaTiles));
+                return plan;
             }
-            else if (level == EarthDivisionLevel.Area || level == EarthDivisionLevel.Region || level == EarthDivisionLevel.Subcontinent)
+
+            // Mixed multi-tier progressive peel-open (drillStack non-empty):
+            // Resolve each owned province's visible division tier and prioritize freshly peeled children first!
+            var emittedLocs = new HashSet<ushort>();
+            var emittedSubLocs = new HashSet<ushort>();
+            var emittedProvs = new HashSet<ushort>();
+            var emittedMacros = new HashSet<int>();
+            var priorityEntries = new List<(int tierRank, bool focused, AW3MapLabelEntry entry)>();
+
+            foreach (var pair in ownedTplToName)
             {
-                var divIds = new HashSet<ushort>();
-                foreach (ushort pOrA in ownedTplIds)
+                ushort pOrA = pair.Key;
+                string liveName = pair.Value;
+                if (!useDuchies)
                 {
-                    ushort did = tpl.ProvinceToDivision(pOrA, level, useDuchies);
-                    if (did > 0 && !tpl.IsDivisionImpassable(level, did, useDuchies))
-                        divIds.Add(did);
+                    ProcessOwnedProvince(pOrA, liveName);
                 }
-                foreach (ushort did in divIds)
+                else
                 {
-                    string name = tpl.GetDivisionName(level, did);
-                    if (string.IsNullOrWhiteSpace(name)) continue;
-                    var anchor = tpl.GetDivisionAnchor(level, did);
-                    if (!anchor.Valid) continue;
-                    plan.CountryLabels.Add(MakeAnchorEntry(name, anchor, tpl, map.Width, map.Height, level));
+                    for (ushort p = 1; p <= tpl.CountyCount; p++)
+                        if (tpl.ProvinceToDivision(p, EarthDivisionLevel.Area, false) == pOrA)
+                            ProcessOwnedProvince(p, tpl.GetDivisionName(EarthDivisionLevel.Province, p));
                 }
             }
 
-            plan.CountryLabels.Sort((a, b) => b.AreaTiles.CompareTo(a.AreaTiles));
+            priorityEntries.Sort((a, b) =>
+            {
+                int foc = b.focused.CompareTo(a.focused);
+                if (foc != 0) return foc;
+                int tier = a.tierRank.CompareTo(b.tierRank);
+                if (tier != 0) return tier;
+                return b.entry.AreaTiles.CompareTo(a.entry.AreaTiles);
+            });
+            for (int i = 0; i < priorityEntries.Count; i++)
+                plan.CountryLabels.Add(priorityEntries[i].entry);
+            plan.CityLabels.Sort((a, b) => b.AreaTiles.CompareTo(a.AreaTiles));
             return plan;
 
-            void EmitLocationsForProvince(ushort provId, HashSet<ushort> seen, List<AW3MapLabelEntry> dst)
+            void ProcessOwnedProvince(ushort provId, string liveProvName)
+            {
+                if (!tpl.GetProvinceLocations(provId, out int start, out int count, out ushort[] list) || count <= 0)
+                    return;
+                ushort sampleLoc = list[start];
+                if (!tpl.ResolveVisibleDivision(sampleLoc, baseLevel, drillStack,
+                        out var visLevel, out ushort visId, out bool isFocused, out bool isImpass) || isImpass)
+                    return;
+
+                if (visLevel == EarthDivisionLevel.Location)
+                {
+                    for (int i = 0; i < count; i++)
+                    {
+                        ushort lid = list[start + i];
+                        if (!emittedLocs.Add(lid)) continue;
+                        string locName = tpl.GetLocationName(lid);
+                        if (string.IsNullOrWhiteSpace(locName)) continue;
+                        var anchor = tpl.GetDivisionAnchor(EarthDivisionLevel.Location, lid);
+                        if (!anchor.Valid) continue;
+                        priorityEntries.Add((0, isFocused, MakeAnchorEntry(locName, anchor, tpl, map.Width, map.Height, EarthDivisionLevel.Location, isFocused)));
+                    }
+                }
+                else if (visLevel == EarthDivisionLevel.Province)
+                {
+                    if (!emittedProvs.Add(provId)) return;
+                    string pName = !string.IsNullOrWhiteSpace(liveProvName) ? liveProvName : tpl.GetDivisionName(EarthDivisionLevel.Province, provId);
+                    if (!string.IsNullOrWhiteSpace(pName))
+                    {
+                        var anchor = tpl.GetDivisionAnchor(EarthDivisionLevel.Province, provId);
+                        if (anchor.Valid)
+                            priorityEntries.Add((1, isFocused, MakeAnchorEntry(pName, anchor, tpl, map.Width, map.Height, EarthDivisionLevel.Province, isFocused)));
+                    }
+                    // Keep zoom-in nested Location labels working inside peeled Provinces too!
+                    EmitLocationsForProvince(provId, emittedSubLocs, plan.CityLabels, focused: isFocused);
+                }
+                else
+                {
+                    int key = ((int)visLevel << 16) | visId;
+                    if (!emittedMacros.Add(key)) return;
+                    string mName = tpl.GetDivisionName(visLevel, visId);
+                    if (string.IsNullOrWhiteSpace(mName)) return;
+                    var anchor = tpl.GetDivisionAnchor(visLevel, visId);
+                    if (!anchor.Valid) return;
+                    priorityEntries.Add(((int)visLevel, isFocused, MakeAnchorEntry(mName, anchor, tpl, map.Width, map.Height, visLevel, isFocused)));
+                }
+            }
+
+            void EmitLocationsForProvince(ushort provId, HashSet<ushort> seen, List<AW3MapLabelEntry> dst, bool focused)
             {
                 if (!tpl.GetProvinceLocations(provId, out int start, out int count, out ushort[] list)) return;
                 for (int i = 0; i < count; i++)
@@ -717,7 +838,7 @@ namespace EmpireCraft.Core
                     if (string.IsNullOrWhiteSpace(locName)) continue;
                     var anchor = tpl.GetDivisionAnchor(EarthDivisionLevel.Location, lid);
                     if (!anchor.Valid) continue;
-                    dst.Add(MakeAnchorEntry(locName, anchor, tpl, map.Width, map.Height, EarthDivisionLevel.Location));
+                    dst.Add(MakeAnchorEntry(locName, anchor, tpl, map.Width, map.Height, EarthDivisionLevel.Location, focused));
                 }
             }
         }

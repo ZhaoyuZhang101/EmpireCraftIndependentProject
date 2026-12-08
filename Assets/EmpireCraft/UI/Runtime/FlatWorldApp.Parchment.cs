@@ -30,6 +30,7 @@ namespace Orbis.Flat
         AW3MapLabelPlan parchmentDivisionLabelPlan;
         EmpireWorld parchmentDivisionLabelWorld;
         EarthDivisionLevel parchmentDivisionLabelLevel;
+        int parchmentDivisionLabelDrillRev = -1;
         int parchmentDivisionLabelTerrRev = -1, parchmentDivisionLabelNameRev = -1;
         AW3MapLabelPlan parchmentLabels;
         FlatNaturalGeographyInk parchmentInk;
@@ -242,19 +243,22 @@ namespace Orbis.Flat
         AW3MapLabelPlan GetParchmentProvinceLabels(EmpireWorld world)
         {
             if (world?.Map?.NaturalProvinces == null) return null;
-            if (world.Map.Preset == TerrainPreset.Earth && earthDivisionLevel != EarthDivisionLevel.Province)
+            if (world.Map.Preset == TerrainPreset.Earth &&
+                (earthDivisionLevel != EarthDivisionLevel.Province || earthDrillStack.Count > 0))
             {
                 if (parchmentDivisionLabelPlan != null &&
                     parchmentDivisionLabelWorld == world &&
                     parchmentDivisionLabelLevel == earthDivisionLevel &&
+                    parchmentDivisionLabelDrillRev == earthDrillRevision &&
                     parchmentDivisionLabelTerrRev == world.TerritoryRevision &&
                     parchmentDivisionLabelNameRev == world.ProvinceNameRevision)
                     return parchmentDivisionLabelPlan;
                 parchmentDivisionLabelWorld = world;
                 parchmentDivisionLabelLevel = earthDivisionLevel;
+                parchmentDivisionLabelDrillRev = earthDrillRevision;
                 parchmentDivisionLabelTerrRev = world.TerritoryRevision;
                 parchmentDivisionLabelNameRev = world.ProvinceNameRevision;
-                parchmentDivisionLabelPlan = ParchmentProvinceLabels.BuildEarthDivisionLabels(world, earthDivisionLevel);
+                parchmentDivisionLabelPlan = ParchmentProvinceLabels.BuildEarthDivisionLabels(world, earthDivisionLevel, earthDrillStack);
                 return parchmentDivisionLabelPlan;
             }
             if (parchmentProvinceLabelSource != null && parchmentProvinceLabelSource.Matches(world))
@@ -517,10 +521,20 @@ namespace Orbis.Flat
             parchmentIndex?.Hierarchy?.CanDrill(r.Key) == true;
         void ParchmentDrill()
         {
+            if (parchmentTheme == ParchmentTheme.NaturalProvinces && CanDrillEarthDivision)
+            {
+                ApplyEarthDrillClick(earthSelectedDivLevel, earthSelectedDivId);
+                return;
+            }
             if (CanDrillParchment) ChangeParchmentFocus(((Realm)parchmentSelected.Entity).Key);
         }
         void ParchmentUp()
         {
+            if (parchmentTheme == ParchmentTheme.NaturalProvinces && earthDrillStack.Count > 0)
+            {
+                PopEarthDrill();
+                return;
+            }
             if (parchmentFocus >= 0 && parchmentIndex != null) ChangeParchmentFocus(parchmentIndex.ParentOf(parchmentFocus));
         }
 
@@ -537,8 +551,11 @@ namespace Orbis.Flat
             if (parchmentTheme == ParchmentTheme.Political) selectedInk = parchmentSelected?.Ink ?? 0;
             else if (parchmentTheme == ParchmentTheme.NaturalProvinces)
             {
-                if (World?.Preset == TerrainPreset.Earth && earthDivisionLevel != EarthDivisionLevel.Province &&
-                    PickEarthSubLocation(themePickedCell, themePickedWater, out int divInk, out _, out _, out _, out _))
+                if (earthLastClickPeeled)
+                    selectedInk = 0;
+                else if (World?.Preset == TerrainPreset.Earth &&
+                    (earthDivisionLevel != EarthDivisionLevel.Province || earthDrillStack.Count > 0) &&
+                    PickEarthVisibleDivision(themePickedCell, themePickedWater, out _, out _, out _, out int divInk, out _, out _, out _, out _, out _))
                     selectedInk = divInk;
                 else
                     selectedInk = provinceSurface?.Ink(PickNaturalProvince(parchmentTile, themePickedCell, themePickedWater)) ?? 0;
@@ -561,46 +578,63 @@ namespace Orbis.Flat
                 {
                     var cell = ThemeCell(location);
                     int province = PickNaturalProvince(tile, cell, water);
-                    bool hasHier = PickEarthSubLocation(cell, water, out int divInk,
-                        out string locName, out string areaName, out string regName, out string subName);
-                    SetParchmentHover(hasHier && earthDivisionLevel != EarthDivisionLevel.Province
-                        ? divInk : (provinceSurface?.Ink(province) ?? 0));
+                    bool hasHier = PickEarthVisibleDivision(cell, water,
+                        out var visLevel, out ushort visDivId, out bool visImpass,
+                        out int divInk, out _, out string locName, out string areaName, out string regName, out string subName);
+                    bool usesDivOverlay = hasHier && (earthDivisionLevel != EarthDivisionLevel.Province || earthDrillStack.Count > 0);
+                    SetParchmentHover(usesDivOverlay ? divInk : (provinceSurface?.Ink(province) ?? 0));
                     if (province == 0) aw3HoverTip.Hide();
                     else
                     {
                         if (hoverProvince != province ||
                             hoverLocationName != locName ||
                             hoverDivisionLevel != earthDivisionLevel ||
+                            hoverVisibleLevel != visLevel ||
+                            hoverVisibleDivId != visDivId ||
+                            hoverDrillRev != earthDrillRevision ||
                             hoverProvinceNameRev != w.ProvinceNameRevision ||
                             hoverProvinceTerritoryRev != w.TerritoryRevision)
                         {
                             hoverProvince = province;
                             hoverLocationName = locName;
                             hoverDivisionLevel = earthDivisionLevel;
+                            hoverVisibleLevel = visLevel;
+                            hoverVisibleDivId = visDivId;
+                            hoverDrillRev = earthDrillRevision;
                             hoverProvinceNameRev = w.ProvinceNameRevision;
                             hoverProvinceTerritoryRev = w.TerritoryRevision;
                             string name = ParchmentProvinceLabels.ProvinceName(w, province);
-                            if (string.IsNullOrEmpty(name))
-                                provinceTip = "自然省块 #" + province;
-                            else if (hasHier)
+                            bool macroOwned = hasHier && !visImpass && visLevel >= EarthDivisionLevel.Area &&
+                                ParchmentProvinceLabels.IsEarthDivisionOwned(w, visLevel, visDivId);
+                            string peelHint = hasHier && !visImpass && visLevel > EarthDivisionLevel.Location &&
+                                (earthDivisionLevel != EarthDivisionLevel.Province || earthDrillStack.Count > 0)
+                                ? " · 点击展开" + EarthDivisionChildTierName(visLevel)
+                                : "";
+                            if (string.IsNullOrEmpty(name) && !macroOwned)
                             {
-                                provinceTip = earthDivisionLevel switch
+                                provinceTip = usesDivOverlay && !visImpass
+                                    ? "无主" + EarthDivisionTierName(visLevel) + peelHint
+                                    : "自然省块 #" + province;
+                            }
+                            else if (hasHier && !visImpass)
+                            {
+                                provinceTip = visLevel switch
                                 {
                                     EarthDivisionLevel.Location when !string.IsNullOrEmpty(locName) =>
-                                        locName + "（所属省：" + name + "）",
+                                        locName + (string.IsNullOrEmpty(name) ? "" : "（所属省：" + name + "）"),
                                     EarthDivisionLevel.Area when !string.IsNullOrEmpty(areaName) =>
-                                        areaName + "地区 · " + name + (string.IsNullOrEmpty(locName) ? "" : " · " + locName),
+                                        areaName + "地区" + peelHint,
                                     EarthDivisionLevel.Region when !string.IsNullOrEmpty(regName) =>
-                                        regName + "区域 · " + (areaName ?? name),
+                                        regName + "区域" + peelHint,
                                     EarthDivisionLevel.Subcontinent when !string.IsNullOrEmpty(subName) =>
-                                        subName + "次大陆 · " + (regName ?? name),
+                                        subName + "次大陆" + peelHint,
                                     _ => !string.IsNullOrEmpty(locName) && locName != name
-                                        ? name + " · " + locName + "（自然省块 #" + province + "）"
-                                        : name + " · 自然省块 #" + province
+                                        ? name + " · " + locName + peelHint
+                                        : name + " · 自然省块 #" + province + peelHint
                                 };
                             }
                             else
-                                provinceTip = name + " · 自然省块 #" + province;
+                                provinceTip = string.IsNullOrEmpty(name) ? "自然省块 #" + province : name + " · 自然省块 #" + province;
                         }
                         aw3HoverTip.Show(provinceTip);
                         aw3HoverTip.PositionAt(editPointer);
@@ -691,6 +725,13 @@ namespace Orbis.Flat
             {
                 SyncCoreTerritory();
                 parchmentTile = tile;
+                if (parchmentTheme == ParchmentTheme.NaturalProvinces &&
+                    TryHandleEarthDivisionClick(themePickedCell, themePickedWater))
+                {
+                    RefreshParchmentCard();
+                    PingParchment(position);
+                    return;
+                }
                 PublishParchmentFocus();
                 RefreshParchmentCard();
                 RevealParchment(parchmentCard);
@@ -725,6 +766,8 @@ namespace Orbis.Flat
             themePickedCell = null;
             parchmentSelected = null;
             parchmentHover = 0;
+            earthSelectedDivId = 0;
+            earthLastClickPeeled = false;
             PublishParchmentFocus();
             if (parchmentPingMotion?.isRunning == true) parchmentPingMotion.Stop();
             parchmentPingMotion = null;
@@ -748,6 +791,8 @@ namespace Orbis.Flat
             var w = parchmentIndex?.World;
             var lord = w?.RealmByKey(parchmentFocus);
             parchmentBack.EnableInClassList("ec-hidden", lord == null);
+            SetMiniButtonLabel(parchmentBack, "上一级", "返回上一级宗主");
+            SetMiniButtonLabel(parchmentDrill, "看封臣", "展开选区内的直属封臣");
             parchmentContext.text = parchmentLevel switch {
                 ParchmentLevel.Domains => lord == null ? "宗主疆域 · 点击领地查看封臣" : lord.Name + " · 直属封臣",
                 ParchmentLevel.Realms => "列国直接管辖的土地",
