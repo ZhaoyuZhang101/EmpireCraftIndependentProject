@@ -6,12 +6,15 @@ float4 _ParchmentTheme;
 Texture2D _ParchmentDistricts;
 Texture2D _ParchmentThemeColors;
 
-// High-resolution pre-baked Earth global province map (8192x4096: CK3 Eurasia + EU5 Rest-of-World + Polar).
-// Stored in TextureFormat.RG16 (2 bytes/px = 16-bit slot index) with Chamfer-8 coastal/lake dilation so every
-// land pixel, coast, island and antimeridian crossing satisfies all-4-corners valid with zero procedural warp.
+// High-resolution pre-baked Earth 2-tier global province+location map (8192x4096 EU5).
+// _EarthCk3Crop (RG16, 2 bytes/px) stores raw 16-bit location IDs (uploaded once);
+// _EarthLocToSlot (RG16, 256x128 = 64 KB) maps location IDs -> live outer province render slots.
+// Outer tier draws crisp dark Province/Realm borders; inner tier draws subtle zoom-faded EU5 Location borders.
 Texture2D _EarthCk3Crop;
+Texture2D _EarthLocToSlot;
 float4 _EarthCk3Bounds; // xy = (u0, v0), zw = (uSpan, vSpan)
 float4 _EarthCk3Size;   // xy = (cropW, cropH), zw = (1/cropW, 1/cropH)
+float4 _EarthLocMeta;   // x = playableLocCount, y = hasLocations (0 or 1), z = lutWidth (256), w = subBorderAlpha
 
 float4 FlatParchmentDistrictColor(int2 tile)
 {
@@ -26,7 +29,7 @@ float4 FlatParchmentDistrictColor(int2 tile)
     return _ParchmentThemeColors.Load(int3(city % stride, city / stride, 0));
 }
 
-uint FlatEarthCk3Slot(int2 hrTile)
+uint FlatEarthCk3Raw(int2 hrTile)
 {
     int cw = (int)_EarthCk3Size.x;
     int ch = (int)_EarthCk3Size.y;
@@ -34,6 +37,15 @@ uint FlatEarthCk3Slot(int2 hrTile)
     else hrTile.x = clamp(hrTile.x, 0, cw - 1);
     hrTile.y = clamp(hrTile.y, 0, ch - 1);
     uint2 bytes = (uint2)round(_EarthCk3Crop.Load(int3(hrTile, 0)).xy * 255);
+    return bytes.x | (bytes.y << 8);
+}
+
+uint FlatEarthLocToSlot(uint rawId)
+{
+    if (rawId == 0) return 0;
+    if (_EarthLocMeta.y < .5) return rawId;
+    uint stride = max(1u, (uint)_EarthLocMeta.z);
+    uint2 bytes = (uint2)round(_EarthLocToSlot.Load(int3(rawId % stride, rawId / stride, 0)).xy * 255);
     return bytes.x | (bytes.y << 8);
 }
 
@@ -68,6 +80,7 @@ float3 FlatParchmentThemeWash(float3 sheet, float2 cell, float water, float rive
     float2 f = 0, vdx = cdx, vdy = cdy;
     float4 riverMatch = 1, finalMatch = 1, riverCut = 0;
     bool useEarth = false;
+    float earthSubLine = 0;
 
     [branch] if (_EarthCk3Size.x > .5)
     {
@@ -79,10 +92,14 @@ float3 FlatParchmentThemeWash(float3 sheet, float2 cell, float water, float rive
         {
             float2 hp = hrCell - .5;
             int2 hBase = (int2)floor(hp);
-            uint sA = FlatEarthCk3Slot(hBase);
-            uint sB = FlatEarthCk3Slot(hBase + int2(1, 0));
-            uint sC = FlatEarthCk3Slot(hBase + int2(0, 1));
-            uint sD = FlatEarthCk3Slot(hBase + int2(1, 1));
+            uint rA = FlatEarthCk3Raw(hBase);
+            uint rB = FlatEarthCk3Raw(hBase + int2(1, 0));
+            uint rC = FlatEarthCk3Raw(hBase + int2(0, 1));
+            uint rD = FlatEarthCk3Raw(hBase + int2(1, 1));
+            uint sA = FlatEarthLocToSlot(rA);
+            uint sB = FlatEarthLocToSlot(rB);
+            uint sC = FlatEarthLocToSlot(rC);
+            uint sD = FlatEarthLocToSlot(rD);
             if (sA > 0 && sB > 0 && sC > 0 && sD > 0)
             {
                 a = FlatParchmentPaletteColor(sA);
@@ -94,6 +111,37 @@ float3 FlatParchmentThemeWash(float3 sheet, float2 cell, float water, float rive
                 vdx = cdx * hrScale;
                 vdy = cdy * hrScale;
                 useEarth = true;
+
+                // Inner EU5 Location tier sub-border: subtle thin divider inside playable provinces, fading out on global atlas.
+                if (_EarthLocMeta.y > .5 && _EarthLocMeta.w > .001 && (rA != rB || rA != rC || rA != rD))
+                {
+                    uint locMax = (uint)_EarthLocMeta.x;
+                    if (rA <= locMax && rB <= locMax && rC <= locMax && rD <= locMax)
+                    {
+                        float4 locIds = float4(rA, rB, rC, rD);
+                        float4 lw = float4((1 - f.x) * (1 - f.y), f.x * (1 - f.y), (1 - f.x) * f.y, f.x * f.y);
+                        float4 lv = float4(dot(lw, 1 - step(.5, abs(locIds - locIds.x))),
+                                           dot(lw, 1 - step(.5, abs(locIds - locIds.y))),
+                                           dot(lw, 1 - step(.5, abs(locIds - locIds.z))),
+                                           dot(lw, 1 - step(.5, abs(locIds - locIds.w))));
+                        float lBest = max(max(lv.x, lv.y), max(lv.z, lv.w));
+                        float lCat = lv.x == lBest ? locIds.x : lv.y == lBest ? locIds.y : lv.z == lBest ? locIds.z : locIds.w;
+                        float4 lOth = lv * step(.5, abs(locIds - lCat));
+                        float lSecond = max(max(lOth.x, lOth.y), max(lOth.z, lOth.w));
+                        if (lSecond > 0)
+                        {
+                            float4 lWin = 1 - step(.5, abs(locIds - lCat));
+                            float2 lGrad = 2 * float2(
+                                dot(float4(-(1 - f.y), (1 - f.y), -f.y, f.y), lWin),
+                                dot(float4(-(1 - f.x), -f.x, (1 - f.x), f.x), lWin));
+                            float lStep = max(length(float2(dot(lGrad, vdx), dot(lGrad, vdy))), 1e-5);
+                            float lPix = (lBest - lSecond) / lStep;
+                            float hrPx = max(max(abs(vdx.x), abs(vdx.y)), max(abs(vdy.x), abs(vdy.y)));
+                            float subZoom = smoothstep(.75, .16, hrPx);
+                            earthSubLine = (1 - smoothstep(.08, .85, lPix)) * subZoom * _EarthLocMeta.w;
+                        }
+                    }
+                }
             }
         }
     }
@@ -187,7 +235,8 @@ float3 FlatParchmentThemeWash(float3 sheet, float2 cell, float water, float rive
     float ck3Crisp = (1 - smoothstep(.18, 1.15, borderPixels)) * lerp(.48, 1.0, smoothstep(3.2, 0.45, max(length(vdx), length(vdy))));
     float border = useEarth ? ck3Crisp : (1 - smoothstep(.35, 1.55, borderPixels));
     float3 ink = FlatParchmentRealm(FlatColor(rgb), light, relief, paper, sheetLight, hill);
-    ink *= 1 - (useEarth ? .30 : .23) * border;
+    ink *= 1 - (useEarth ? .42 : .23) * border;
+    ink *= 1 - earthSubLine * (1 - border);
     float highlight = category > 0 && (category == selection.x || category == selection.y) ? 1 : 0;
     ink = lerp(ink, FlatColor(float3(.98, .83, .53)) * sheetLight, highlight * (.07 + .43 * border));
     return lerp(sheet, ink, coverage * (1 - water) * lerp(.68, .86, paper));

@@ -7,14 +7,16 @@ using System.Text;
 namespace Orbis.Flat
 {
     /// <summary>
-    /// Pre-baked high-resolution RLE template reprojecting CK3's Eurasian county/duchy divisions,
-    /// impassable mountain silhouettes, and localized Chinese names (+ per-culture exonyms) onto ORBIS Earth.
+    /// Pre-baked high-resolution RLE template reprojecting full-globe 2-tier EU5 Locations/Provinces/Areas
+    /// (plus legacy ECP1/ECP2 CK3 templates), impassable terrain silhouettes, and localized Chinese names
+    /// (+ per-culture exonyms) onto ORBIS Earth.
     /// Pure C# (no Unity dependency) so Unity runtime, Editor tools, and headless .NET tests share one source of truth.
     /// </summary>
     public sealed class EarthProvinceTemplate
     {
         public const uint MagicV1 = 0x31504345; // "ECP1"
         public const uint MagicV2 = 0x32504345; // "ECP2"
+        public const uint MagicV3 = 0x33504345; // "ECP3" (2-tier: Location -> Province -> Area)
         public const string ResourcePath = "ORBIS/FlatWorld/EarthEurasiaCk3Provinces";
 
         static readonly object CacheLock = new object();
@@ -30,16 +32,21 @@ namespace Orbis.Flat
         public int CropY0 { get; } // South-first row index (0 = south pole, FullHeight - 1 = north pole)
         public int CropWidth { get; }
         public int CropHeight { get; }
-        public int CountyCount { get; }      // Playable CK3 Eurasia counties: 1 .. CountyCount
-        public int DuchyCount { get; }       // Playable CK3 Eurasia duchies:  1 .. DuchyCount
-        public int ImpassableCount { get; }  // CK3 Eurasia impassable mountain/desert blocks
+        public int LocationCount { get; }    // Inner tier playable EU5 locations: 1 .. LocationCount (0 for V1/V2)
+        public bool HasLocations => LocationCount > 0;
+        public int CountyCount { get; }      // Outer tier playable provinces/counties: 1 .. CountyCount
+        public int DuchyCount { get; }       // Coarse tier playable areas/duchies:     1 .. DuchyCount
+        public int ImpassableCount { get; }  // Impassable mountain/desert/jungle/polar blocks
+        public int TotalLocationIds => LocationCount + ImpassableCount;
         public int TotalCountyIds => CountyCount + ImpassableCount;
         public int TotalDuchyIds => DuchyCount + ImpassableCount;
 
+        readonly ushort[] locationToProvince; // null for V1/V2; [0..LocationCount + ImpassableCount] for V3
         readonly ushort[] countyToDuchy;
         readonly int[] rowOffsets;
         readonly ushort[] runStarts;
         readonly ushort[] runValues;
+        readonly string[] locationNames;      // null for V1/V2; [0..LocationCount] for V3
         readonly string[] countyNames;
         readonly string[] duchyNames;
         readonly Dictionary<string, int> familyIndex;
@@ -49,9 +56,10 @@ namespace Orbis.Flat
         EarthProvinceTemplate(
             int fullWidth, int fullHeight,
             int cropX0, int cropY0, int cropWidth, int cropHeight,
-            int countyCount, int duchyCount, int impassableCount,
-            ushort[] countyToDuchy, int[] rowOffsets, ushort[] runStarts, ushort[] runValues,
-            string[] countyNames, string[] duchyNames,
+            int locationCount, int countyCount, int duchyCount, int impassableCount,
+            ushort[] locationToProvince, ushort[] countyToDuchy,
+            int[] rowOffsets, ushort[] runStarts, ushort[] runValues,
+            string[] locationNames, string[] countyNames, string[] duchyNames,
             Dictionary<string, int> familyIndex,
             Dictionary<int, string> countyExonyms,
             Dictionary<int, string> duchyExonyms)
@@ -62,13 +70,16 @@ namespace Orbis.Flat
             CropY0 = cropY0;
             CropWidth = cropWidth;
             CropHeight = cropHeight;
+            LocationCount = locationCount;
             CountyCount = countyCount;
             DuchyCount = duchyCount;
             ImpassableCount = impassableCount;
+            this.locationToProvince = locationToProvince;
             this.countyToDuchy = countyToDuchy;
             this.rowOffsets = rowOffsets;
             this.runStarts = runStarts;
             this.runValues = runValues;
+            this.locationNames = locationNames;
             this.countyNames = countyNames;
             this.duchyNames = duchyNames;
             this.familyIndex = familyIndex;
@@ -163,8 +174,9 @@ namespace Orbis.Flat
             using var rawReader = new BinaryReader(rawStream);
             uint magic = rawReader.ReadUInt32();
             if (magic == MagicV1)
-                return ReadBody(rawReader, isV2: false);
-            if (magic != MagicV2)
+                return ReadBody(rawReader, version: 1);
+            int version = magic == MagicV2 ? 2 : magic == MagicV3 ? 3 : 0;
+            if (version == 0)
                 throw new InvalidDataException("Invalid Earth province template header.");
 
             uint flags = rawReader.ReadUInt32();
@@ -175,27 +187,45 @@ namespace Orbis.Flat
                 deflate.CopyTo(mem);
                 mem.Position = 0;
                 using var reader = new BinaryReader(mem);
-                return ReadBody(reader, isV2: true);
+                return ReadBody(reader, version);
             }
-            return ReadBody(rawReader, isV2: true);
+            return ReadBody(rawReader, version);
         }
 
-        static EarthProvinceTemplate ReadBody(BinaryReader reader, bool isV2)
+        static EarthProvinceTemplate ReadBody(BinaryReader reader, int version)
         {
+            bool isV2Plus = version >= 2;
+            bool isV3 = version >= 3;
             int fullW = reader.ReadUInt16();
             int fullH = reader.ReadUInt16();
             int cropX0 = reader.ReadUInt16();
             int cropY0 = reader.ReadUInt16();
             int cropW = reader.ReadUInt16();
             int cropH = reader.ReadUInt16();
+            int locationCount = isV3 ? reader.ReadUInt16() : 0;
             int countyCount = reader.ReadUInt16();
             int duchyCount = reader.ReadUInt16();
-            int impassCount = isV2 ? reader.ReadUInt16() : 0;
+            int impassCount = isV2Plus ? reader.ReadUInt16() : 0;
+            int totalLocationIds = locationCount + impassCount;
             int totalCountyIds = countyCount + impassCount;
             int totalDuchyIds = duchyCount + impassCount;
+            int maxRunVal = isV3 ? totalLocationIds : totalCountyIds;
             if (fullW == 0 || fullH == 0 || cropW == 0 || cropH == 0 ||
-                cropX0 + cropW > fullW || cropY0 + cropH > fullH || countyCount == 0 || duchyCount == 0)
+                cropX0 + cropW > fullW || cropY0 + cropH > fullH || countyCount == 0 || duchyCount == 0 ||
+                (isV3 && locationCount == 0))
                 throw new InvalidDataException("Invalid Earth province template dimensions.");
+
+            ushort[] locationToProvince = null;
+            if (isV3)
+            {
+                locationToProvince = new ushort[totalLocationIds + 1];
+                for (int i = 0; i <= totalLocationIds; i++)
+                {
+                    ushort p = reader.ReadUInt16();
+                    if (p > totalCountyIds) throw new InvalidDataException("Invalid location-to-province mapping.");
+                    locationToProvince[i] = p;
+                }
+            }
 
             var countyToDuchy = new ushort[totalCountyIds + 1];
             for (int i = 0; i <= totalCountyIds; i++)
@@ -223,7 +253,7 @@ namespace Orbis.Flat
                 {
                     ushort count = reader.ReadUInt16();
                     ushort val = reader.ReadUInt16();
-                    if (count == 0 || col + count > cropW || val > totalCountyIds)
+                    if (count == 0 || col + count > cropW || val > maxRunVal)
                         throw new InvalidDataException("Invalid Earth province template run.");
                     starts[i] = (ushort)col;
                     values[i] = val;
@@ -232,13 +262,14 @@ namespace Orbis.Flat
                 if (col != cropW) throw new InvalidDataException("Incomplete Earth province template row.");
             }
 
+            string[] locationNames = null;
             string[] countyNames = null;
             string[] duchyNames = null;
             Dictionary<string, int> familyIndex = null;
             Dictionary<int, string> countyExonyms = null;
             Dictionary<int, string> duchyExonyms = null;
 
-            if (isV2 && reader.BaseStream.Position < reader.BaseStream.Length)
+            if (isV2Plus && reader.BaseStream.Position < reader.BaseStream.Length)
             {
                 int famCount = reader.ReadUInt16();
                 familyIndex = new Dictionary<string, int>(famCount, StringComparer.OrdinalIgnoreCase);
@@ -246,6 +277,13 @@ namespace Orbis.Flat
                 {
                     string fam = ReadUtf8(reader);
                     if (!string.IsNullOrEmpty(fam)) familyIndex[fam] = i;
+                }
+
+                if (isV3)
+                {
+                    locationNames = new string[locationCount + 1];
+                    locationNames[0] = "";
+                    for (int i = 1; i <= locationCount; i++) locationNames[i] = ReadUtf8(reader);
                 }
 
                 countyNames = new string[countyCount + 1];
@@ -284,12 +322,12 @@ namespace Orbis.Flat
 
             return new EarthProvinceTemplate(
                 fullW, fullH, cropX0, cropY0, cropW, cropH,
-                countyCount, duchyCount, impassCount,
-                countyToDuchy, offsets, starts, values,
-                countyNames, duchyNames, familyIndex, countyExonyms, duchyExonyms);
+                locationCount, countyCount, duchyCount, impassCount,
+                locationToProvince, countyToDuchy, offsets, starts, values,
+                locationNames, countyNames, duchyNames, familyIndex, countyExonyms, duchyExonyms);
         }
 
-        public ushort At(int fullX, int fullY)
+        public ushort AtLocation(int fullX, int fullY)
         {
             int lx = fullX - CropX0;
             int ly = fullY - CropY0;
@@ -304,14 +342,71 @@ namespace Orbis.Flat
             return runValues[low];
         }
 
+        public ushort At(int fullX, int fullY)
+        {
+            ushort raw = AtLocation(fullX, fullY);
+            if (raw == 0) return 0;
+            return locationToProvince != null ? locationToProvince[raw] : raw;
+        }
+
         public ushort AtMapped(int fullX, int fullY, bool useDuchies)
         {
             ushort cid = At(fullX, fullY);
             return cid == 0 ? (ushort)0 : (useDuchies ? countyToDuchy[cid] : cid);
         }
 
+        public ushort LocationToProvince(ushort locId, bool useDuchies)
+        {
+            if (locId == 0) return 0;
+            ushort prov = locationToProvince != null
+                ? (locId < locationToProvince.Length ? locationToProvince[locId] : (ushort)0)
+                : locId;
+            if (prov == 0) return 0;
+            return useDuchies ? (prov < countyToDuchy.Length ? countyToDuchy[prov] : (ushort)0) : prov;
+        }
+
+        public string GetLocationName(ushort locId)
+        {
+            if (locationNames == null || locId == 0 || locId > LocationCount || locId >= locationNames.Length)
+                return null;
+            string nm = locationNames[locId];
+            return string.IsNullOrWhiteSpace(nm) ? null : nm;
+        }
+
+        public string GetAreaNameForProvince(ushort provId)
+        {
+            if (duchyNames == null || provId == 0 || provId > CountyCount || provId >= countyToDuchy.Length)
+                return null;
+            ushort aid = countyToDuchy[provId];
+            if (aid == 0 || aid > DuchyCount || aid >= duchyNames.Length) return null;
+            string nm = duchyNames[aid];
+            return string.IsNullOrWhiteSpace(nm) ? null : nm;
+        }
+
         /// <summary>
-        /// Decodes the full Eurasia crop (CropWidth x CropHeight, south-first) into <paramref name="dst"/>.
+        /// Decodes the raw 8K location raster (1..TotalLocationIds for ECP3, or 1..TotalCountyIds for ECP1/ECP2) into <paramref name="dst"/>.
+        /// </summary>
+        public void DecodeLocationCrop(ushort[] dst)
+        {
+            if (dst == null || dst.Length < CropWidth * CropHeight)
+                throw new ArgumentException("Destination buffer too small for Earth location crop.", nameof(dst));
+            for (int r = 0; r < CropHeight; r++)
+            {
+                int rowBase = r * CropWidth;
+                int start = rowOffsets[r], end = rowOffsets[r + 1];
+                for (int i = start; i < end; i++)
+                {
+                    int colStart = runStarts[i];
+                    int colEnd = (i + 1 < end) ? runStarts[i + 1] : CropWidth;
+                    ushort raw = runValues[i];
+                    for (int c = colStart; c < colEnd; c++)
+                        dst[rowBase + c] = raw;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Decodes the province/area crop (CropWidth x CropHeight, south-first) into <paramref name="dst"/>.
         /// </summary>
         public void DecodeCrop(ushort[] dst, bool useDuchies)
         {
@@ -326,7 +421,7 @@ namespace Orbis.Flat
                     int colStart = runStarts[i];
                     int colEnd = (i + 1 < end) ? runStarts[i + 1] : CropWidth;
                     ushort raw = runValues[i];
-                    ushort val = raw == 0 ? (ushort)0 : (useDuchies ? countyToDuchy[raw] : raw);
+                    ushort val = LocationToProvince(raw, useDuchies);
                     for (int c = colStart; c < colEnd; c++)
                         dst[rowBase + c] = val;
                 }

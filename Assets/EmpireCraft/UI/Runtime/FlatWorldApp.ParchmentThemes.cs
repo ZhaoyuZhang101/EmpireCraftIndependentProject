@@ -15,10 +15,11 @@ namespace Orbis.Flat
         int districtRevision = -1, themeCityCount;
         Vector4 publishedThemePage;
         float nextThemePoll;
-        Texture2D themeDistricts, themeColors, earthThemeColors, boundDistricts, boundColors, boundEarthCk3Crop;
-        Vector4 publishedEarthCk3Bounds, publishedEarthCk3Size;
+        Texture2D themeDistricts, themeColors, earthThemeColors, boundDistricts, boundColors, boundEarthCk3Crop, boundEarthLocToSlot;
+        Vector4 publishedEarthCk3Bounds, publishedEarthCk3Size, publishedEarthLocMeta;
         ParchmentProvinceSurface provinceSurface;
         int hoverProvince;
+        string hoverLocationName;
         string provinceTip;
         VisualElement politicalLevelsRow;
         ScrollView themeLegend;
@@ -28,8 +29,10 @@ namespace Orbis.Flat
         static readonly int DistrictsId = Shader.PropertyToID("_ParchmentDistricts");
         static readonly int ThemeColorsId = Shader.PropertyToID("_ParchmentThemeColors");
         static readonly int EarthCk3CropId = Shader.PropertyToID("_EarthCk3Crop");
+        static readonly int EarthLocToSlotId = Shader.PropertyToID("_EarthLocToSlot");
         static readonly int EarthCk3BoundsId = Shader.PropertyToID("_EarthCk3Bounds");
         static readonly int EarthCk3SizeId = Shader.PropertyToID("_EarthCk3Size");
+        static readonly int EarthLocMetaId = Shader.PropertyToID("_EarthLocMeta");
 
         void SetParchmentTheme(ParchmentTheme topic)
         {
@@ -112,15 +115,22 @@ namespace Orbis.Flat
             return true;
         }
 
-        void BindEarthCk3Crop(ParchmentProvinceSurface surface)
+        void BindEarthCk3Crop(ParchmentProvinceSurface surface, float subBorderAlpha = 0f)
         {
             var crop = surface != null && surface.HasEarthShape ? surface.EarthCk3Crop : null;
+            var locLut = crop && surface.HasEarthLocations ? surface.EarthLocToSlot : null;
             var bounds = crop ? surface.EarthCk3Bounds : Vector4.zero;
             var size = crop ? surface.EarthCk3Size : Vector4.zero;
+            var locMeta = locLut ? surface.EarthLocMeta(subBorderAlpha) : Vector4.zero;
             if (!ReferenceEquals(crop, boundEarthCk3Crop))
             {
                 Shader.SetGlobalTexture(EarthCk3CropId, crop ? crop : Texture2D.blackTexture);
                 boundEarthCk3Crop = crop;
+            }
+            if (!ReferenceEquals(locLut, boundEarthLocToSlot))
+            {
+                Shader.SetGlobalTexture(EarthLocToSlotId, locLut ? locLut : Texture2D.blackTexture);
+                boundEarthLocToSlot = locLut;
             }
             if (bounds != publishedEarthCk3Bounds)
             {
@@ -131,6 +141,11 @@ namespace Orbis.Flat
             {
                 Shader.SetGlobalVector(EarthCk3SizeId, size);
                 publishedEarthCk3Size = size;
+            }
+            if (locMeta != publishedEarthLocMeta)
+            {
+                Shader.SetGlobalVector(EarthLocMetaId, locMeta);
+                publishedEarthLocMeta = locMeta;
             }
         }
 
@@ -209,7 +224,7 @@ namespace Orbis.Flat
                 }
                 if (published) { PublishParchmentFocus(); RefreshParchmentCard(); }
                 SetAtlasTextures(provinceSurface.Districts, provinceSurface.Colors);
-                BindEarthCk3Crop(provinceSurface);
+                BindEarthCk3Crop(provinceSurface, 0.22f);
                 BindThemePage(new Vector4(2, provinceSurface.Colors.width, provinceSurface.ColorCount, 0));
                 return;
             }
@@ -269,12 +284,12 @@ namespace Orbis.Flat
             }
             if (poll || newPage || publishDistrict) RefreshParchmentCard();
 
-            // On Earth, reuse the exact 8192x4096 CK3 Eurasia crop for Religion/Culture/Government/Population/Development too.
+            // On Earth, reuse the exact 8192x4096 2-tier EU5 map for Religion/Culture/Government/Population/Development too.
             if (world.Map.Preset == TerrainPreset.Earth &&
                 ((!earthThemeColors || refreshed) ? TryPublishEarthThemeColors(world) : (provinceSurface != null && provinceSurface.HasEarthShape && earthThemeColors)))
             {
                 SetAtlasTextures(provinceSurface.Districts, earthThemeColors);
-                BindEarthCk3Crop(provinceSurface);
+                BindEarthCk3Crop(provinceSurface, 0.13f);
                 BindThemePage(new Vector4(2, earthThemeColors.width, provinceSurface.ColorCount, 0));
                 return;
             }
@@ -327,6 +342,18 @@ namespace Orbis.Flat
 
         ParchmentThemeMap.District ThemeAt(int tile, Vector2? cell) => thematicMap?.ForCity(ThemeCityId(tile, cell));
 
+        bool PickEarthSubLocation(Vector2? cell, WaterKind water, out string locationName, out string areaName)
+        {
+            locationName = null;
+            areaName = null;
+            if (World == null || World.Preset != TerrainPreset.Earth || !cell.HasValue ||
+                FlatTerrainAnalysis.AreaWater(water) ||
+                provinceSurface == null || !provinceSurface.HasEarthLocations || !provinceSurface.Matches(World))
+                return false;
+            return provinceSurface.PickEarthLocation(cell.Value.x / World.Width, cell.Value.y / World.Height,
+                out _, out locationName, out areaName);
+        }
+
         int PickNaturalProvince(int tile, Vector2? cell, WaterKind water)
         {
             var provinces = World?.NaturalProvinces;
@@ -368,6 +395,7 @@ namespace Orbis.Flat
             provinceSurface?.Dispose();
             provinceSurface = null;
             hoverProvince = 0;
+            hoverLocationName = null;
             hoverProvinceNameRev = -1;
             hoverProvinceTerritoryRev = -1;
             provinceTip = null;
@@ -445,6 +473,14 @@ namespace Orbis.Flat
                     string place = DescribeNaturalAddress((cell.x / World.Width - .5) * 360,
                         (cell.y / World.Height - .5) * 180, themePickedWater).TrimEnd();
                     string seatInfo = "";
+                    if (!string.IsNullOrEmpty(provinceTitle) &&
+                        PickEarthSubLocation(cell, themePickedWater, out string locName, out string areaName))
+                    {
+                        if (!string.IsNullOrEmpty(locName))
+                            seatInfo += " · 地段 " + locName;
+                        if (!string.IsNullOrEmpty(areaName) && areaName != provinceTitle)
+                            seatInfo += " · 大区 " + areaName;
+                    }
                     if (core != null)
                     {
                         if (canRename && ParchmentProvinceLabels.HasCustomProvinceNameForCurrentOwner(core, id))
@@ -619,6 +655,7 @@ namespace Orbis.Flat
             CloseParchmentProvinceRename();
             CloseHudInfoProvinceRename();
             hoverProvince = 0;
+            hoverLocationName = null;
             hoverProvinceNameRev = -1;
             hoverProvinceTerritoryRev = -1;
             provinceTip = null;

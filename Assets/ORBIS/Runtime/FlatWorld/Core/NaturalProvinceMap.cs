@@ -40,10 +40,10 @@ namespace Orbis.Flat
                 Seed = FMath.Seed(world.Seed);
                 Target = (int)Math.Round(WeightUnit * NominalTilesAt(Width, Height, Height / 2));
                 Maximum = Target * 7 / 4;
-                // Earth carries authentic CK3 Eurasia + EU5 global provinces and impassable ranges (Amazon/Congo/Sahara/
-                // Greenland/Antarctica/Rub' al Khali blocks can be larger than the procedural holding cap); procedural presets keep Maximum unchanged.
+                // Earth carries authentic global 2-tier EU5 provinces and impassable ranges (Amazon/Congo/Sahara/
+                // Greenland/Antarctica blocks can be larger than the procedural holding cap); procedural presets keep Maximum unchanged.
                 RestoreMaximum = world.Preset == TerrainPreset.Earth
-                    ? Math.Max(Maximum, (int)Math.Ceiling(WeightUnit * (2200000.0 / Math.Max(1.0, TileAreaKm2(Width, Height, Height / 2)))))
+                    ? Math.Max(Maximum, (int)Math.Ceiling(WeightUnit * (2500000.0 / Math.Max(1.0, TileAreaKm2(Width, Height, Height / 2)))))
                     : Maximum;
                 Bands = Math.Max(1, (int)Math.Round(Height / Math.Sqrt((double)Target / WeightUnit)));
                 Area = new double[Height];

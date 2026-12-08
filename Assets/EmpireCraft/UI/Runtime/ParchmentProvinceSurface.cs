@@ -26,16 +26,22 @@ namespace Orbis.Flat
         readonly HashSet<int> recolored = new HashSet<int>();
         readonly Texture2D districts;
         readonly EarthProvinceTemplate earthTemplate;
-        Texture2D colors, patch, earthCk3Crop;
+        Texture2D colors, patch, earthCk3Crop, earthLocToSlot;
         ushort[] earthCropSlots;
+        ushort[] earthLocToSlotCpu;
+        bool earthLocRasterUploaded;
         long observedRevision;
         bool rebuild;
         int publishedColors;
 
+        const int EarthLocLutWidth = 256;
+
         internal Texture2D Districts => districts;
         internal Texture2D Colors => colors;
         internal Texture2D EarthCk3Crop => earthCk3Crop;
+        internal Texture2D EarthLocToSlot => earthLocToSlot;
         internal bool HasEarthShape => earthCk3Crop != null && earthTemplate != null;
+        internal bool HasEarthLocations => earthTemplate != null && earthTemplate.HasLocations && earthLocToSlot != null;
         internal Vector4 EarthCk3Bounds => earthTemplate == null
             ? Vector4.zero
             : new Vector4(
@@ -50,6 +56,9 @@ namespace Orbis.Flat
                 earthTemplate.CropHeight,
                 1f / earthTemplate.CropWidth,
                 1f / earthTemplate.CropHeight);
+        internal Vector4 EarthLocMeta(float subBorderAlpha) => HasEarthLocations
+            ? new Vector4(earthTemplate.LocationCount, 1f, EarthLocLutWidth, subBorderAlpha)
+            : Vector4.zero;
         internal int ColorCount => ids.Count;
         internal int ProvinceIdOfSlot(int slot) => (uint)slot < (uint)ids.Count ? ids[slot] : 0;
         internal bool Matches(WorldData source) => world == source && provinces == source.NaturalProvinces;
@@ -187,7 +196,168 @@ namespace Orbis.Flat
                 }
             }
 
-            // 2) Decode the 8192x4096 Earth province crop (full globe or regional crop).
+            // 2) Decode the 8192x4096 Earth raster.
+            //    For 2-tier ECP3 templates (EU5 Locations -> Provinces -> Areas), decode raw 16-bit Location IDs ONCE
+            //    into earthCropSlots and upload to earthCk3Crop (RG16, 67 MB), then publish only a tiny 64 KB
+            //    earthLocToSlot LUT mapping each locId -> live outer Province render slot!
+            if (tpl.HasLocations)
+            {
+                if (earthCropSlots == null || earthCropSlots.Length != cw * ch)
+                {
+                    earthCropSlots = new ushort[cw * ch];
+                    earthLocRasterUploaded = false;
+                }
+                if (!earthCk3Crop || earthCk3Crop.width != cw || earthCk3Crop.height != ch)
+                {
+                    if (earthCk3Crop) Object.Destroy(earthCk3Crop);
+                    earthCk3Crop = NewTexture(cw, ch, TextureFormat.RG16, "Atlas Earth 8K location map");
+                    earthLocRasterUploaded = false;
+                }
+                if (!earthLocRasterUploaded)
+                {
+                    tpl.DecodeLocationCrop(earthCropSlots);
+                    var shapePixels = earthCk3Crop.GetPixelData<Rg8>(0);
+                    int total = cw * ch;
+                    for (int i = 0; i < total; i++)
+                    {
+                        ushort lid = earthCropSlots[i];
+                        shapePixels[i] = new Rg8 { R = (byte)lid, G = (byte)(lid >> 8) };
+                    }
+                    earthCk3Crop.Apply(false, false);
+                    earthLocRasterUploaded = true;
+                }
+
+                // Adjacency-merge unmapped micro-provinces using province IDs projected from the raw location raster.
+                int playableLimit = useDuchies ? tpl.DuchyCount : tpl.CountyCount;
+                bool wrapX = cw == fw;
+                var unmappedEdges = new Dictionary<ushort, Dictionary<ushort, int>>();
+                int totalLocIds = tpl.TotalLocationIds;
+                var locToProvCache = new ushort[totalLocIds + 1];
+                for (int lid = 1; lid <= totalLocIds; lid++)
+                    locToProvCache[lid] = tpl.LocationToProvince((ushort)lid, useDuchies);
+
+                bool anyMissing = false;
+                for (int p = 1; p <= maxTplId; p++)
+                    if (tplToPid[p] == 0) { anyMissing = true; break; }
+
+                if (anyMissing)
+                {
+                    for (int ly = 0; ly < ch; ly++)
+                    {
+                        int row = ly * cw;
+                        for (int lx = 0; lx < cw; lx++)
+                        {
+                            ushort la = earthCropSlots[row + lx];
+                            if (la == 0 || la > totalLocIds) continue;
+                            ushort a = locToProvCache[la];
+                            if (a == 0 || a > maxTplId) continue;
+                            bool aMissing = tplToPid[a] == 0;
+                            int nx = lx + 1 < cw ? lx + 1 : (wrapX ? 0 : -1);
+                            if (nx >= 0)
+                            {
+                                ushort lb = earthCropSlots[row + nx];
+                                if (lb > 0 && lb <= totalLocIds && lb != la)
+                                {
+                                    ushort b = locToProvCache[lb];
+                                    if (b > 0 && b <= maxTplId && b != a)
+                                    {
+                                        if (aMissing) RecordEdge(a, b);
+                                        if (tplToPid[b] == 0) RecordEdge(b, a);
+                                    }
+                                }
+                            }
+                            if (ly + 1 < ch)
+                            {
+                                ushort lb = earthCropSlots[row + cw + lx];
+                                if (lb > 0 && lb <= totalLocIds && lb != la)
+                                {
+                                    ushort b = locToProvCache[lb];
+                                    if (b > 0 && b <= maxTplId && b != a)
+                                    {
+                                        if (aMissing) RecordEdge(a, b);
+                                        if (tplToPid[b] == 0) RecordEdge(b, a);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    void RecordEdge(ushort from, ushort to)
+                    {
+                        if (!unmappedEdges.TryGetValue(from, out var map))
+                            unmappedEdges[from] = map = new Dictionary<ushort, int>();
+                        map.TryGetValue(to, out int cnt);
+                        map[to] = cnt + 1;
+                    }
+                    for (int pass = 0; pass < 8 && unmappedEdges.Count > 0; pass++)
+                    {
+                        var resolved = new List<(ushort tpl, int pid)>();
+                        foreach (var pair in unmappedEdges)
+                        {
+                            bool fromPlayable = pair.Key <= playableLimit;
+                            int bestSamePid = 0, bestSameCnt = 0;
+                            int bestAnyPid = 0, bestAnyCnt = 0;
+                            foreach (var nb in pair.Value)
+                            {
+                                int npid = tplToPid[nb.Key];
+                                if (npid <= 0) continue;
+                                bool nbPlayable = nb.Key <= playableLimit;
+                                if (nbPlayable == fromPlayable && (nb.Value > bestSameCnt || (nb.Value == bestSameCnt && npid < bestSamePid)))
+                                {
+                                    bestSameCnt = nb.Value;
+                                    bestSamePid = npid;
+                                }
+                                if (nb.Value > bestAnyCnt || (nb.Value == bestAnyCnt && npid < bestAnyPid))
+                                {
+                                    bestAnyCnt = nb.Value;
+                                    bestAnyPid = npid;
+                                }
+                            }
+                            int bestPid = bestSamePid > 0 ? bestSamePid : bestAnyPid;
+                            if (bestPid > 0) resolved.Add((pair.Key, bestPid));
+                        }
+                        if (resolved.Count == 0) break;
+                        for (int i = 0; i < resolved.Count; i++)
+                        {
+                            tplToPid[resolved[i].tpl] = resolved[i].pid;
+                            unmappedEdges.Remove(resolved[i].tpl);
+                        }
+                    }
+                }
+
+                // Upload tiny 256x128 RG16 LUT (64 KB) mapping every locId -> outer Province render slot!
+                int lutRows = Mathf.NextPowerOfTwo(Math.Max(1, (totalLocIds + 1 + EarthLocLutWidth - 1) / EarthLocLutWidth));
+                if (!earthLocToSlot || earthLocToSlot.width != EarthLocLutWidth || earthLocToSlot.height != lutRows)
+                {
+                    if (earthLocToSlot) Object.Destroy(earthLocToSlot);
+                    earthLocToSlot = NewTexture(EarthLocLutWidth, lutRows, TextureFormat.RG16, "Atlas Earth location-to-slot LUT");
+                }
+                if (earthLocToSlotCpu == null || earthLocToSlotCpu.Length != totalLocIds + 1)
+                    earthLocToSlotCpu = new ushort[totalLocIds + 1];
+
+                var tplToSlot = new ushort[maxTplId + 1];
+                for (int p = 1; p <= maxTplId; p++)
+                {
+                    int pid = tplToPid[p];
+                    if (pid <= 0) continue;
+                    int slot = SlotForProvince(pid);
+                    if (slot > 0 && slot <= ushort.MaxValue) tplToSlot[p] = (ushort)slot;
+                }
+
+                var lutPixels = earthLocToSlot.GetPixelData<Rg8>(0);
+                lutPixels[0] = default;
+                earthLocToSlotCpu[0] = 0;
+                for (int lid = 1; lid <= totalLocIds; lid++)
+                {
+                    ushort p = locToProvCache[lid];
+                    ushort s16 = (p > 0 && p <= maxTplId) ? tplToSlot[p] : (ushort)0;
+                    earthLocToSlotCpu[lid] = s16;
+                    lutPixels[lid] = new Rg8 { R = (byte)s16, G = (byte)(s16 >> 8) };
+                }
+                earthLocToSlot.Apply(false, false);
+                return;
+            }
+
+            // Legacy V1/V2 single-tier path (stores render slot directly in earthCk3Crop).
             var cropTpl = new ushort[cw * ch];
             tpl.DecodeCrop(cropTpl, useDuchies);
 
@@ -195,9 +365,9 @@ namespace Orbis.Flat
             //    world width (e.g. Earth1024/Earth512) into its most-bordering surviving neighbor!
             //    Playable provinces strongly prefer merging into playable neighbors (keeping narrow Sahara/Amazon/
             //    Siberia corridors playable rather than swallowed by adjacent wasteland), and vice versa.
-            int playableLimit = useDuchies ? tpl.DuchyCount : tpl.CountyCount;
-            bool wrapX = cw == fw;
-            var unmappedEdges = new Dictionary<ushort, Dictionary<ushort, int>>();
+            int legacyPlayableLimit = useDuchies ? tpl.DuchyCount : tpl.CountyCount;
+            bool legacyWrapX = cw == fw;
+            var legacyUnmappedEdges = new Dictionary<ushort, Dictionary<ushort, int>>();
             for (int ly = 0; ly < ch; ly++)
             {
                 int row = ly * cw;
@@ -206,14 +376,14 @@ namespace Orbis.Flat
                     ushort a = cropTpl[row + lx];
                     if (a == 0 || a > maxTplId) continue;
                     bool aMissing = tplToPid[a] == 0;
-                    int nx = lx + 1 < cw ? lx + 1 : (wrapX ? 0 : -1);
+                    int nx = lx + 1 < cw ? lx + 1 : (legacyWrapX ? 0 : -1);
                     if (nx >= 0)
                     {
                         ushort b = cropTpl[row + nx];
                         if (b > 0 && b <= maxTplId && b != a)
                         {
-                            if (aMissing) RecordEdge(a, b);
-                            if (tplToPid[b] == 0) RecordEdge(b, a);
+                            if (aMissing) RecordLegacyEdge(a, b);
+                            if (tplToPid[b] == 0) RecordLegacyEdge(b, a);
                         }
                     }
                     if (ly + 1 < ch)
@@ -221,32 +391,32 @@ namespace Orbis.Flat
                         ushort b = cropTpl[row + cw + lx];
                         if (b > 0 && b <= maxTplId && b != a)
                         {
-                            if (aMissing) RecordEdge(a, b);
-                            if (tplToPid[b] == 0) RecordEdge(b, a);
+                            if (aMissing) RecordLegacyEdge(a, b);
+                            if (tplToPid[b] == 0) RecordLegacyEdge(b, a);
                         }
                     }
                 }
             }
-            void RecordEdge(ushort from, ushort to)
+            void RecordLegacyEdge(ushort from, ushort to)
             {
-                if (!unmappedEdges.TryGetValue(from, out var map))
-                    unmappedEdges[from] = map = new Dictionary<ushort, int>();
+                if (!legacyUnmappedEdges.TryGetValue(from, out var map))
+                    legacyUnmappedEdges[from] = map = new Dictionary<ushort, int>();
                 map.TryGetValue(to, out int cnt);
                 map[to] = cnt + 1;
             }
-            for (int pass = 0; pass < 8 && unmappedEdges.Count > 0; pass++)
+            for (int pass = 0; pass < 8 && legacyUnmappedEdges.Count > 0; pass++)
             {
                 var resolved = new List<(ushort tpl, int pid)>();
-                foreach (var pair in unmappedEdges)
+                foreach (var pair in legacyUnmappedEdges)
                 {
-                    bool fromPlayable = pair.Key <= playableLimit;
+                    bool fromPlayable = pair.Key <= legacyPlayableLimit;
                     int bestSamePid = 0, bestSameCnt = 0;
                     int bestAnyPid = 0, bestAnyCnt = 0;
                     foreach (var nb in pair.Value)
                     {
                         int npid = tplToPid[nb.Key];
                         if (npid <= 0) continue;
-                        bool nbPlayable = nb.Key <= playableLimit;
+                        bool nbPlayable = nb.Key <= legacyPlayableLimit;
                         if (nbPlayable == fromPlayable && (nb.Value > bestSameCnt || (nb.Value == bestSameCnt && npid < bestSamePid)))
                         {
                             bestSameCnt = nb.Value;
@@ -265,7 +435,7 @@ namespace Orbis.Flat
                 for (int i = 0; i < resolved.Count; i++)
                 {
                     tplToPid[resolved[i].tpl] = resolved[i].pid;
-                    unmappedEdges.Remove(resolved[i].tpl);
+                    legacyUnmappedEdges.Remove(resolved[i].tpl);
                 }
             }
 
@@ -278,7 +448,7 @@ namespace Orbis.Flat
             if (earthCropSlots == null || earthCropSlots.Length != cw * ch)
                 earthCropSlots = new ushort[cw * ch];
 
-            var tplToSlot = new ushort[maxTplId + 1];
+            var legacyTplToSlot = new ushort[maxTplId + 1];
             var tplToRg = new Rg8[maxTplId + 1];
             for (int t = 1; t <= maxTplId; t++)
             {
@@ -287,11 +457,11 @@ namespace Orbis.Flat
                 int slot = SlotForProvince(pid);
                 if (slot <= 0 || slot > ushort.MaxValue) continue;
                 ushort s16 = (ushort)slot;
-                tplToSlot[t] = s16;
+                legacyTplToSlot[t] = s16;
                 tplToRg[t] = new Rg8 { R = (byte)s16, G = (byte)(s16 >> 8) };
             }
 
-            var shapePixels = earthCk3Crop.GetPixelData<Rg8>(0);
+            var legacyShapePixels = earthCk3Crop.GetPixelData<Rg8>(0);
             bool edited = provinces.Revision > 1;
             if (!edited)
             {
@@ -302,12 +472,12 @@ namespace Orbis.Flat
                     if (tid == 0 || tid > maxTplId)
                     {
                         earthCropSlots[i] = 0;
-                        shapePixels[i] = default;
+                        legacyShapePixels[i] = default;
                     }
                     else
                     {
-                        earthCropSlots[i] = tplToSlot[tid];
-                        shapePixels[i] = tplToRg[tid];
+                        earthCropSlots[i] = legacyTplToSlot[tid];
+                        legacyShapePixels[i] = tplToRg[tid];
                     }
                 }
             }
@@ -325,7 +495,7 @@ namespace Orbis.Flat
                         if (tid == 0 || tid > maxTplId)
                         {
                             earthCropSlots[i] = 0;
-                            shapePixels[i] = default;
+                            legacyShapePixels[i] = default;
                             continue;
                         }
                         int tx = Math.Min(w - 1, (int)((long)(cx0 + lx) * w / fw));
@@ -336,25 +506,49 @@ namespace Orbis.Flat
                         int slot = pid > 0 ? SlotForProvince(pid) : 0;
                         ushort s16 = (slot > 0 && slot <= ushort.MaxValue) ? (ushort)slot : (ushort)0;
                         earthCropSlots[i] = s16;
-                        shapePixels[i] = s16 > 0 ? new Rg8 { R = (byte)s16, G = (byte)(s16 >> 8) } : default;
+                        legacyShapePixels[i] = s16 > 0 ? new Rg8 { R = (byte)s16, G = (byte)(s16 >> 8) } : default;
                     }
                 }
             }
             earthCk3Crop.Apply(false, false);
         }
 
-        internal int PickEarthProvince(float u, float v)
+        internal bool PickEarthLocation(float u, float v, out int provinceId, out string locationName, out string areaName)
         {
-            if (earthTemplate == null || earthCropSlots == null) return 0;
+            provinceId = 0;
+            locationName = null;
+            areaName = null;
+            if (earthTemplate == null || earthCropSlots == null) return false;
             u -= Mathf.Floor(u);
             int fx = Mathf.Clamp(Mathf.FloorToInt(u * earthTemplate.FullWidth), 0, earthTemplate.FullWidth - 1);
             int fy = Mathf.Clamp(Mathf.FloorToInt(v * earthTemplate.FullHeight), 0, earthTemplate.FullHeight - 1);
             int lx = fx - earthTemplate.CropX0;
             int ly = fy - earthTemplate.CropY0;
             if ((uint)lx >= (uint)earthTemplate.CropWidth || (uint)ly >= (uint)earthTemplate.CropHeight)
-                return 0;
-            int slot = earthCropSlots[ly * earthTemplate.CropWidth + lx];
-            return (uint)slot < (uint)ids.Count ? ids[slot] : 0;
+                return false;
+            ushort raw = earthCropSlots[ly * earthTemplate.CropWidth + lx];
+            if (raw == 0) return false;
+            int slot;
+            if (earthTemplate.HasLocations)
+            {
+                if (earthLocToSlotCpu == null || raw >= earthLocToSlotCpu.Length) return false;
+                slot = earthLocToSlotCpu[raw];
+                locationName = earthTemplate.GetLocationName(raw);
+                ushort provId = earthTemplate.LocationToProvince(raw, false);
+                areaName = earthTemplate.GetAreaNameForProvince(provId);
+            }
+            else
+            {
+                slot = raw;
+            }
+            provinceId = (uint)slot < (uint)ids.Count ? ids[slot] : 0;
+            return provinceId > 0;
+        }
+
+        internal int PickEarthProvince(float u, float v)
+        {
+            PickEarthLocation(u, v, out int pid, out _, out _);
+            return pid;
         }
 
         internal int Ink(int province) => slots.TryGetValue(province, out int slot) ? slot : 0;
@@ -486,6 +680,7 @@ namespace Orbis.Flat
             if (colors) Object.Destroy(colors);
             if (patch) Object.Destroy(patch);
             if (earthCk3Crop) Object.Destroy(earthCk3Crop);
+            if (earthLocToSlot) Object.Destroy(earthLocToSlot);
         }
     }
 }

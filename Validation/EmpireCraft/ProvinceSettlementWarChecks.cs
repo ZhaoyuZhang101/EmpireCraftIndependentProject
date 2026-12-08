@@ -668,8 +668,28 @@ public static partial class RulesChecks
         var tpl = EarthProvinceTemplate.TryGetDefault();
         Check(tpl != null && tpl.FullWidth == 8192 && tpl.FullHeight == 4096 &&
               tpl.CropWidth == 8192 && tpl.CropHeight == 4096 &&
-              tpl.CountyCount >= 4500 && tpl.DuchyCount >= 1050 && tpl.ImpassableCount >= 1400,
-            $"Loaded full-globe 8192x4096 ECP2 Earth template (counties={tpl?.CountyCount}, duchies={tpl?.DuchyCount}, impass={tpl?.ImpassableCount}).");
+              tpl.HasLocations && tpl.LocationCount >= 20000 &&
+              tpl.CountyCount >= 3800 && tpl.DuchyCount >= 650 && tpl.ImpassableCount >= 1800,
+            $"Loaded full-globe 8192x4096 2-tier EU5 ECP3 template (locs={tpl?.LocationCount}, provs={tpl?.CountyCount}, areas={tpl?.DuchyCount}, impass={tpl?.ImpassableCount}).");
+
+        // Verify 2-tier Location -> Province -> Area lookup directly on 8K ECP3 raster!
+        int Fx(double lon) => ((int)((lon + 180.0) / 360.0 * tpl.FullWidth) % tpl.FullWidth + tpl.FullWidth) % tpl.FullWidth;
+        int Fy(double lat) => Math.Clamp((int)((lat + 90.0) / 180.0 * tpl.FullHeight), 0, tpl.FullHeight - 1);
+        ushort locParis = tpl.AtLocation(Fx(2.35), Fy(48.86));
+        ushort provParis = tpl.LocationToProvince(locParis, false);
+        Check(locParis > 0 && tpl.GetLocationName(locParis) == "巴黎" &&
+              tpl.GetName(provParis, false) == "法兰西地区" && tpl.GetAreaNameForProvince(provParis) == "法兰西岛",
+            $"2-tier EU5 Paris hierarchy: loc='{tpl.GetLocationName(locParis)}', prov='{tpl.GetName(provParis, false)}', area='{tpl.GetAreaNameForProvince(provParis)}'.");
+        ushort locBeijing = tpl.AtLocation(Fx(116.40), Fy(39.90));
+        ushort provBeijing = tpl.LocationToProvince(locBeijing, false);
+        Check(locBeijing > 0 && tpl.GetLocationName(locBeijing) == "大都" &&
+              tpl.GetName(provBeijing, false) == "顺天" && tpl.GetAreaNameForProvince(provBeijing) == "北平",
+            $"2-tier EU5 Beijing hierarchy: loc='{tpl.GetLocationName(locBeijing)}', prov='{tpl.GetName(provBeijing, false)}', area='{tpl.GetAreaNameForProvince(provBeijing)}'.");
+        ushort locZim = tpl.AtLocation(Fx(30.93), Fy(-20.27));
+        ushort provZim = tpl.LocationToProvince(locZim, false);
+        Check(locZim > 0 && tpl.GetLocationName(locZim) == "大津巴布韦" &&
+              tpl.GetName(provZim, false) == "上伦德" && tpl.GetAreaNameForProvince(provZim) == "萨韦",
+            $"2-tier EU5 Zimbabwe hierarchy: loc='{tpl.GetLocationName(locZim)}', prov='{tpl.GetName(provZim, false)}', area='{tpl.GetAreaNameForProvince(provZim)}'.");
 
         string resDir = System.IO.Path.Combine("Assets", "ORBIS", "Resources", "ORBIS", "FlatWorld");
         byte[] rivers = System.IO.File.ReadAllBytes(System.IO.Path.Combine(resDir, "EarthRivers.bytes"));
@@ -678,7 +698,7 @@ public static partial class RulesChecks
         {
             byte[] heights = System.IO.File.ReadAllBytes(System.IO.Path.Combine(resDir, $"Earth{w}.bytes"));
             byte[] water = System.IO.File.ReadAllBytes(System.IO.Path.Combine(resDir, $"EarthWater{w}.bytes"));
-            var map = FlatGenerator.Generate(w, w / 2, "EARTH-CK3-EURASIA", TerrainPreset.Earth, default, heights, water, rivers);
+            var map = FlatGenerator.Generate(w, w / 2, "EARTH-EU5-GLOBAL", TerrainPreset.Earth, default, heights, water, rivers);
             Check(map.NaturalProvinces != null && map.NaturalProvinces.Count > 1000,
                 $"Earth{w} built NaturalProvinces cleanly (total={map.NaturalProvinces?.Count}).");
 
@@ -703,10 +723,10 @@ public static partial class RulesChecks
             int afCount = CountInBox(-15, 45, -34, 34);
             int saCount = CountInBox(-78, -36, -50, 10);
             int auCount = CountInBox(114, 154, -40, -12);
-            Check(euCount >= (w >= 1024 ? 300 : 100) && cnCount >= (w >= 1024 ? 180 : 60) &&
+            Check(euCount >= (w >= 1024 ? 220 : 60) && cnCount >= (w >= 1024 ? 140 : 35) &&
                   naCount >= (w >= 1024 ? 180 : 40) && afCount >= (w >= 1024 ? 220 : 50) &&
                   saCount >= (w >= 1024 ? 80 : 25) && auCount >= (w >= 1024 ? 30 : 12),
-                $"Earth{w} global province counts healthy (EU={euCount}, CN={cnCount}, NA={naCount}, AF={afCount}, SA={saCount}, AU={auCount}).");
+                $"Earth{w} global EU5 province counts healthy (EU={euCount}, CN={cnCount}, NA={naCount}, AF={afCount}, SA={saCount}, AU={auCount}).");
 
             // Full FlatSave round-trip exercises NaturalProvinceMap.Restore (strict 4-connectivity + RestoreMaximum check!).
             byte[] flatBytes = FlatSave.Encode(map);
@@ -718,13 +738,13 @@ public static partial class RulesChecks
             {
                 var eworld = EmpireRunner.Open(map, 42);
                 Check(EmpireInvariants.Check(eworld).Count == 0,
-                    "Earth512 EmpireRunner.Open passes all EmpireInvariants on CK3 Eurasia provinces.");
+                    "Earth512 EmpireRunner.Open passes all EmpireInvariants on EU5 global provinces.");
             }
             else if (w == 1024)
             {
                 var eworld = EmpireRunner.Open(map, 42);
                 Check(EmpireInvariants.Check(eworld).Count == 0,
-                    "Earth1024 EmpireRunner.Open passes all EmpireInvariants on CK3 Eurasia provinces.");
+                    "Earth1024 EmpireRunner.Open passes all EmpireInvariants on EU5 global provinces.");
 
                 int TileAtLonLat(double lon, double lat)
                 {
@@ -750,18 +770,17 @@ public static partial class RulesChecks
                     return 0;
                 }
 
-                int pidRoma = PidNear(12.50, 41.90, "罗马");
-                int pidParis = PidNear(2.35, 48.86, "法兰西岛");
-                int pidDanzig = PidNear(18.65, 54.35, "格但斯克");
-                int pidBian = PidNear(114.31, 34.80, "汴州");
+                // Verify iconic EU5 Chinese provinces across Eurasia AND all other continents!
+                int pidParis = PidNear(2.35, 48.86, "法兰西地区");
+                int pidVenice = PidNear(12.33, 45.44, "威尼斯");
+                int pidDanzig = PidNear(18.65, 54.35, "但泽");
+                int pidKaifeng = PidNear(114.31, 34.80, "开封");
                 int pidHenan = PidNear(112.45, 34.62, "河南");
+                int pidBeijing = PidNear(116.40, 39.90, "顺天");
+                int pidHangzhou = PidNear(120.15, 30.27, "杭州");
                 int pidKyoto = PidNear(135.76, 35.01, "山城");
                 int pidBaghdad = PidNear(44.37, 33.31, "巴格达");
-                int pidHanoi = PidNear(105.85, 21.03, "升龙");
-                Check(pidRoma > 0 && pidParis > 0 && pidDanzig > 0 && pidBian > 0 && pidHenan > 0 && pidKyoto > 0 && pidBaghdad > 0 && pidHanoi > 0,
-                    $"Resolved iconic CK3 Chinese counties on Earth1024 (Roma={pidRoma}, Paris={pidParis}, Danzig={pidDanzig}, Bian={pidBian}, Henan={pidHenan}, Kyoto={pidKyoto}, Baghdad={pidBaghdad}, Hanoi={pidHanoi}).");
-
-                // Verify EU5 global Rest-of-World provinces across Africa, North/South America, Oceania, and Siberia!
+                int pidByz = PidNear(28.98, 41.01, "拜占庭");
                 int pidCairo = PidNear(31.24, 30.04, "开罗");
                 int pidZimbabwe = PidNear(30.93, -20.27, "上伦德");
                 int pidCahokia = PidNear(-90.06, 38.65, "卡霍基亚");
@@ -769,50 +788,45 @@ public static partial class RulesChecks
                 int pidLaPlata = PidNear(-58.38, -34.60, "拉普拉塔");
                 int pidDharug = PidNear(151.21, -33.87, "达鲁格");
                 int pidSurgut = PidNear(73.40, 61.25, "苏尔古特");
-                Check(pidCairo > 0 && pidZimbabwe > 0 && pidCahokia > 0 && pidAnahuac > 0 && pidLaPlata > 0 && pidDharug > 0 && pidSurgut > 0,
-                    $"Resolved iconic EU5 Chinese provinces across all non-Eurasian continents (Cairo={pidCairo}, Zimbabwe={pidZimbabwe}, Cahokia={pidCahokia}, Anahuac={pidAnahuac}, LaPlata={pidLaPlata}, Sydney={pidDharug}, Surgut={pidSurgut}).");
+                Check(pidParis > 0 && pidVenice > 0 && pidDanzig > 0 && pidKaifeng > 0 && pidHenan > 0 &&
+                      pidBeijing > 0 && pidHangzhou > 0 && pidKyoto > 0 && pidBaghdad > 0 && pidByz > 0 &&
+                      pidCairo > 0 && pidZimbabwe > 0 && pidCahokia > 0 && pidAnahuac > 0 && pidLaPlata > 0 &&
+                      pidDharug > 0 && pidSurgut > 0,
+                    $"Resolved iconic global EU5 Chinese provinces across all 6 continents (Paris={pidParis}, Venice={pidVenice}, Danzig={pidDanzig}, Kaifeng={pidKaifeng}, Beijing={pidBeijing}, Kyoto={pidKyoto}, Baghdad={pidBaghdad}, Byz={pidByz}, Cairo={pidCairo}, Zimbabwe={pidZimbabwe}, Cahokia={pidCahokia}, Anahuac={pidAnahuac}, LaPlata={pidLaPlata}, Sydney={pidDharug}, Surgut={pidSurgut}).");
 
-                // Verify CK3 cultural_names exonyms (on Earth1024 provinces + direct 4096 template check for Byzantion)!
+                // Verify curated cultural exonyms on EU5 Eurasian provinces!
                 bool okDzSlav = ParchmentProvinceLabels.TryGetEarthCk3ProvinceName(eworld, pidDanzig, "Slavonic", out string dzSlav);
                 bool okDzGer = ParchmentProvinceLabels.TryGetEarthCk3ProvinceName(eworld, pidDanzig, "Germanic", out string dzGer);
                 Check(okDzSlav && dzSlav == "格但斯克" && okDzGer && dzGer == "但泽",
-                    $"CK3 cultural_names for Gdańsk: Slavonic='{dzSlav}', Germanic='{dzGer}'.");
-                bool okVnDef = ParchmentProvinceLabels.TryGetEarthCk3ProvinceName(eworld, pidHanoi, null, out string vnDef);
-                bool okVnHan = ParchmentProvinceLabels.TryGetEarthCk3ProvinceName(eworld, pidHanoi, "Huaxia", out string vnHan);
-                Check(okVnDef && vnDef == "升龙" && okVnHan && vnHan == "交州",
-                    $"CK3 cultural_names for Thăng Long: default='{vnDef}', Huaxia='{vnHan}'.");
-                ushort byzId = tpl.At((int)((28.98 + 180.0) / 360.0 * tpl.FullWidth), (int)((41.01 + 90.0) / 180.0 * tpl.FullHeight));
-                if (byzId == 0 || tpl.GetName(byzId, false) != "拜占庭")
-                {
-                    for (ushort cand = 1; cand <= tpl.CountyCount; cand++)
-                        if (tpl.GetName(cand, false) == "拜占庭") { byzId = cand; break; }
-                }
-                Check(byzId > 0 && tpl.GetName(byzId, false, "Roma") == "拜占庭" && tpl.GetName(byzId, false, "Youmu") == "君士坦丁尼耶",
-                    $"CK3 4K template cultural_names for Byzantion: Roma='{tpl.GetName(byzId, false, "Roma")}', Youmu='{tpl.GetName(byzId, false, "Youmu")}'.");
+                    $"Cultural exonyms for Gdańsk/Danzig: Slavonic='{dzSlav}', Germanic='{dzGer}'.");
+                bool okByzRom = ParchmentProvinceLabels.TryGetEarthCk3ProvinceName(eworld, pidByz, "Roma", out string byzRom);
+                bool okByzTur = ParchmentProvinceLabels.TryGetEarthCk3ProvinceName(eworld, pidByz, "Youmu", out string byzTur);
+                Check(okByzRom && byzRom == "拜占庭" && okByzTur && byzTur == "君士坦丁尼耶",
+                    $"Cultural exonyms for Byzantion: Roma='{byzRom}', Youmu='{byzTur}'.");
 
-                // Verify unclaimed-unnamed rule on Earth AND owned CK3 naming + player rename override!
-                int unclaimedCk3 = 0;
-                foreach (int cand in new[] { pidBian, pidHenan, pidRoma, pidParis, pidDanzig, pidKyoto, pidBaghdad, pidHanoi })
-                    if (ParchmentProvinceLabels.ProvinceOwner(eworld, cand) == null) { unclaimedCk3 = cand; break; }
-                Check(unclaimedCk3 > 0 && string.IsNullOrEmpty(ParchmentProvinceLabels.ProvinceName(eworld, unclaimedCk3)),
-                    $"Unclaimed Earth CK3 province #{unclaimedCk3} stays unnamed (无主的地块没有名字).");
+                // Verify unclaimed-unnamed rule on Earth AND owned EU5 naming + player rename override!
+                int unclaimedProv = 0;
+                foreach (int cand in new[] { pidKaifeng, pidHenan, pidParis, pidVenice, pidDanzig, pidKyoto, pidBaghdad, pidCairo, pidCahokia })
+                    if (ParchmentProvinceLabels.ProvinceOwner(eworld, cand) == null) { unclaimedProv = cand; break; }
+                Check(unclaimedProv > 0 && string.IsNullOrEmpty(ParchmentProvinceLabels.ProvinceName(eworld, unclaimedProv)),
+                    $"Unclaimed Earth EU5 province #{unclaimedProv} stays unnamed (无主的地块没有名字).");
 
-                // Found a city with an arbitrary non-CK3 city name inside Bianzhou and verify CK3 name beats random city name AND player rename works!
+                // Found a city with an arbitrary random name inside Hangzhou and verify EU5 name beats random city name AND player rename works!
                 var someRealm = eworld.LiveRealms.First(r => r.Capital != null);
-                int testTile = map.NaturalProvinces.TilesOf(pidBian)[0];
+                int testTile = map.NaturalProvinces.TilesOf(pidHangzhou)[0];
                 if (eworld.TileCity[testTile] < 0)
                     WorldOps.FoundCity(eworld, testTile, someRealm, "随机测试城名");
-                string ownedBian = ParchmentProvinceLabels.ProvinceName(eworld, pidBian);
-                Check(ownedBian == "汴州",
-                    $"Owned Earth CK3 province shows CK3 Chinese name '汴州' instead of random city name (got '{ownedBian}').");
-                Check(ParchmentProvinceLabels.TryRenameProvinceForCurrentOwner(eworld, pidBian, "东京开封", out _, out string renamedBian, out _) &&
-                      renamedBian == "东京开封" && ParchmentProvinceLabels.ProvinceName(eworld, pidBian) == "东京开封",
-                    "Player per-culture rename overrides CK3 Earth province name cleanly.");
-                Check(ParchmentProvinceLabels.ProvinceNameForCulture(eworld, pidBian, "Roma") == "汴州",
-                    "Other cultures still see default CK3 name '汴州' after owner renames it.");
-                Check(ParchmentProvinceLabels.TryResetProvinceNameForCurrentOwner(eworld, pidBian, out _, out string resetBian, out _) &&
-                      resetBian == "汴州",
-                    "Resetting custom name restores authentic CK3 Chinese name '汴州'.");
+                string ownedHz = ParchmentProvinceLabels.ProvinceName(eworld, pidHangzhou);
+                Check(ownedHz == "杭州",
+                    $"Owned Earth EU5 province shows EU5 Chinese name '杭州' instead of random city name (got '{ownedHz}').");
+                Check(ParchmentProvinceLabels.TryRenameProvinceForCurrentOwner(eworld, pidHangzhou, "临安府", out _, out string renamedHz, out _) &&
+                      renamedHz == "临安府" && ParchmentProvinceLabels.ProvinceName(eworld, pidHangzhou) == "临安府",
+                    "Player per-culture rename overrides EU5 Earth province name cleanly.");
+                Check(ParchmentProvinceLabels.ProvinceNameForCulture(eworld, pidHangzhou, "Roma") == "杭州",
+                    "Other cultures still see default EU5 name '杭州' after owner renames it.");
+                Check(ParchmentProvinceLabels.TryResetProvinceNameForCurrentOwner(eworld, pidHangzhou, out _, out string resetHz, out _) &&
+                      resetHz == "杭州",
+                    "Resetting custom name restores authentic EU5 Chinese name '杭州'.");
             }
         }
     }

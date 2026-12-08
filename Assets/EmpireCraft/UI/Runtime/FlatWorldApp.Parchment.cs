@@ -530,20 +530,29 @@ namespace Orbis.Flat
                 var water = WaterAtLocation(location);
                 if (parchmentTheme == ParchmentTheme.NaturalProvinces)
                 {
-                    int province = PickNaturalProvince(tile, ThemeCell(location), water);
+                    var cell = ThemeCell(location);
+                    int province = PickNaturalProvince(tile, cell, water);
                     SetParchmentHover(provinceSurface?.Ink(province) ?? 0);
                     if (province == 0) aw3HoverTip.Hide();
                     else
                     {
+                        PickEarthSubLocation(cell, water, out string locName, out _);
                         if (hoverProvince != province ||
+                            hoverLocationName != locName ||
                             hoverProvinceNameRev != w.ProvinceNameRevision ||
                             hoverProvinceTerritoryRev != w.TerritoryRevision)
                         {
                             hoverProvince = province;
+                            hoverLocationName = locName;
                             hoverProvinceNameRev = w.ProvinceNameRevision;
                             hoverProvinceTerritoryRev = w.TerritoryRevision;
                             string name = ParchmentProvinceLabels.ProvinceName(w, province);
-                            provinceTip = string.IsNullOrEmpty(name) ? "自然省块 #" + province : name + " · 自然省块 #" + province;
+                            if (string.IsNullOrEmpty(name))
+                                provinceTip = "自然省块 #" + province;
+                            else if (!string.IsNullOrEmpty(locName) && locName != name)
+                                provinceTip = name + " · " + locName + "（自然省块 #" + province + "）";
+                            else
+                                provinceTip = name + " · 自然省块 #" + province;
                         }
                         aw3HoverTip.Show(provinceTip);
                         aw3HoverTip.PositionAt(editPointer);
