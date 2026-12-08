@@ -27,8 +27,10 @@ namespace EmpireCraft.UI
     public static class ParchmentAndProvinceValidation
     {
         const string Key = "Orbis.ParchmentAndProvinceVal";
+        const string EarthKey = "Orbis.EarthEurasiaPreview";
         const BindingFlags Private = BindingFlags.NonPublic | BindingFlags.Instance;
         static string Output => SessionState.GetString(Key, "");
+        static string EarthOutput => SessionState.GetString(EarthKey, "");
         static string failure;
         static readonly List<string> report = new();
 
@@ -36,9 +38,23 @@ namespace EmpireCraft.UI
         {
             EditorApplication.playModeStateChanged += state =>
             {
-                if (state == PlayModeStateChange.EnteredPlayMode && Output.Length > 0)
-                    _ = Verify();
+                if (state == PlayModeStateChange.EnteredPlayMode)
+                {
+                    if (EarthOutput.Length > 0) _ = VerifyEarthEurasia();
+                    else if (Output.Length > 0) _ = Verify();
+                }
             };
+        }
+
+        public static void RunEarthEurasiaPreview()
+        {
+            string outDir = Arg("-ecEarthOut") ?? Path.GetFullPath("ValidationOutput/EarthCk3Eurasia");
+            Directory.CreateDirectory(outDir);
+            SessionState.EraseString(Key);
+            SessionState.SetString(EarthKey, outDir);
+            EditorSceneManager.OpenScene("Assets/ORBIS/Scenes/Orbis2DWorld.unity");
+            PlayModeWindow.SetCustomRenderingResolution(1440, 900, "ORBIS Earth CK3 Eurasia");
+            EditorApplication.EnterPlaymode();
         }
 
         public static void Run()
@@ -507,6 +523,165 @@ namespace EmpireCraft.UI
                 if (uiTarget) uiTarget.Release();
                 File.WriteAllLines(Path.Combine(Output, "summary.txt"), report);
                 SessionState.EraseString(Key);
+                EditorApplication.Exit(exitCode);
+            }
+        }
+
+        static async Task VerifyEarthEurasia()
+        {
+            int exitCode = 1;
+            report.Clear();
+            failure = null;
+            Application.logMessageReceived += OnLog;
+            RenderTexture uiTarget = null;
+            try
+            {
+                FlatWorldApp app = null;
+                await Wait(() => (app = UnityEngine.Object.FindFirstObjectByType<FlatWorldApp>()) && !app.Busy &&
+                    app.World != null && EmpireCoreDriver.Instance?.World?.Map == app.World, 300);
+
+                var type = app.GetType();
+                type.GetField("paused", Private)?.SetValue(app, true);
+                var doc = app.GetComponentInChildren<UIDocument>();
+                var root = doc.rootVisualElement;
+                uiTarget = new RenderTexture(Screen.width, Screen.height, 24, RenderTextureFormat.ARGB32);
+                doc.panelSettings.targetTexture = uiTarget;
+                doc.panelSettings.clearColor = true;
+                doc.panelSettings.colorClearValue = Color.clear;
+
+                var map = app.GetComponentInChildren<FlatMapRenderer>();
+                var nav = app.Navigation;
+                var layer = root.Q<DropdownField>("layer");
+                var presetField = root.Q<DropdownField>("preset");
+                var sizeField = root.Q<DropdownField>("size");
+                var generateMethod = type.GetMethod("Generate", Private);
+
+                async Task SwitchToEarth(int width)
+                {
+                    presetField.index = (int)TerrainPreset.Earth;
+                    int sizeIdx = sizeField.choices.FindIndex(c => c.StartsWith(width + " "));
+                    Check(sizeIdx >= 0, $"Found Earth size choice for {width}");
+                    sizeField.index = sizeIdx;
+                    var prevWorld = app.World;
+                    generateMethod?.Invoke(app, null);
+                    double limit = EditorApplication.timeSinceStartup + 480;
+                    double nextLog = EditorApplication.timeSinceStartup + 10;
+                    while (!(!app.Busy && app.World != null && app.World != prevWorld &&
+                        app.World.Preset == TerrainPreset.Earth && app.World.Width == width &&
+                        EmpireCoreDriver.Instance?.World?.Map == app.World))
+                    {
+                        if (failure != null) throw new InvalidOperationException(failure);
+                        if (EditorApplication.timeSinceStartup >= nextLog)
+                        {
+                            FlatGenerationProgress.Snapshot(out float prog, out string stage, out double el, out _);
+                            var st = type.GetField("status", Private)?.GetValue(app);
+                            var hasStaged = type.GetField("stagedInstall", Private)?.GetValue(app) != null;
+                            Debug.Log($"[EarthPreview] waiting width={width}: Busy={app.Busy} staged={hasStaged} prog={prog:P0} stage='{stage}' status='{st}' worldW={app.World?.Width} coreMatch={EmpireCoreDriver.Instance?.World?.Map == app.World}");
+                            nextLog = EditorApplication.timeSinceStartup + 5;
+                        }
+                        if (EditorApplication.timeSinceStartup >= limit)
+                            throw new TimeoutException($"Timed out waiting for Earth {width}");
+                        await Awaitable.NextFrameAsync();
+                    }
+                    type.GetField("paused", Private)?.SetValue(app, true);
+                    map = app.GetComponentInChildren<FlatMapRenderer>();
+                    nav = app.Navigation;
+                    layer.index = (int)MapLayer.Ck3Atlas;
+                    map.CompleteLayerWarmup();
+                    var setTheme = type.GetMethod("SetParchmentTheme", Private);
+                    setTheme?.Invoke(app, new object[] { ParchmentTheme.NaturalProvinces });
+                    await Settle(14);
+                }
+
+                async Task CaptureRegion(double lonDeg, double latDeg, float ppt, string filename, bool atlasOverview = false)
+                {
+                    if (atlasOverview)
+                    {
+                        var toggleAtlas = type.GetMethod("ToggleAtlas", Private);
+                        if (!nav.IsAtlas) toggleAtlas?.Invoke(app, null);
+                        await Wait(() => nav.IsAtlas && map.VisibleLayer == MapLayer.Ck3Atlas, 30);
+                        await Settle(20);
+                        FlatPlayViewCapture.SavePng(Path.Combine(EarthOutput, filename), Camera.main, uiTarget);
+                        if (nav.IsAtlas) toggleAtlas?.Invoke(app, null);
+                        await Settle(8);
+                        report.Add("CAPTURED " + filename);
+                        return;
+                    }
+                    var loc = PlanetCoordinateSystem.FromMapUV((lonDeg + 180.0) / 360.0, (latDeg + 90.0) / 180.0);
+                    float safePpt = Mathf.Max(nav.ReturnPixelsPerTile + 2.5f, ppt);
+                    nav.BeginTownView(loc, safePpt, app.CalendarDay);
+                    await Wait(() => nav.IsFlat && map.VisibleLayer == MapLayer.Ck3Atlas && !nav.UsingShaderPreview, 30);
+                    await Settle(22);
+                    FlatPlayViewCapture.SavePng(Path.Combine(EarthOutput, filename), Camera.main, uiTarget);
+                    report.Add("CAPTURED " + filename);
+                }
+
+                // 1) Earth 1024x512 (full CK3 Eurasia counties rendered with exact 4096x2048 zero-warp shapes + CK3 Chinese names!)
+                await SwitchToEarth(1024);
+                var w1024 = app.World;
+                var core1024 = EmpireCoreDriver.Instance?.World;
+                Check(w1024.NaturalProvinces != null && w1024.NaturalProvinces.Count >= 3000,
+                    $"Earth1024 CK3 Eurasia provinces loaded cleanly (total={w1024.NaturalProvinces?.Count}, minFlatPpt={nav.ReturnPixelsPerTile:F1})");
+                if (core1024 != null)
+                {
+                    // Verify owned Eurasia provinces use CK3 Chinese names (not random city names) and unclaimed stay unnamed.
+                    var ownedCk3Names = new List<string>();
+                    int unclaimedVerified = 0;
+                    foreach (var city in core1024.Cities)
+                    {
+                        if (city == null || !city.Alive) continue;
+                        int pid = w1024.NaturalProvinces.ProvinceAt(city.Tile);
+                        if (pid <= 0) continue;
+                        if (ParchmentProvinceLabels.TryGetEarthCk3ProvinceName(core1024, pid, null, out string expectedCk3))
+                        {
+                            string actual = ParchmentProvinceLabels.ProvinceName(core1024, pid);
+                            if (actual == expectedCk3 || ParchmentProvinceLabels.TryGetEarthCk3ProvinceName(core1024, pid, city.Realm?.Culture?.Family, out string exo) && actual == exo)
+                                ownedCk3Names.Add(actual);
+                        }
+                    }
+                    for (int t = 0; t < w1024.Count && unclaimedVerified < 20; t += 97)
+                    {
+                        int pid = w1024.NaturalProvinces.ProvinceAt(t);
+                        if (pid > 0 && ParchmentProvinceLabels.ProvinceOwner(core1024, pid) == null &&
+                            string.IsNullOrEmpty(ParchmentProvinceLabels.ProvinceName(core1024, pid)))
+                            unclaimedVerified++;
+                    }
+                    Check(ownedCk3Names.Count > 0 && unclaimedVerified >= 10,
+                        $"Earth1024 live CK3 Chinese names active on owned Eurasia provinces ({ownedCk3Names.Count} matched: {string.Join(", ", ownedCk3Names.Take(8))}) and unclaimed remain unnamed ({unclaimedVerified}).");
+                }
+                await CaptureRegion(12.0, 47.0, 14f, "01_Earth1024_Europe.png");
+                await CaptureRegion(116.0, 33.5, 13f, "02_Earth1024_EastAsia.png");
+                await CaptureRegion(60.0, 28.0, 12f, "03_Earth1024_MidEast_India.png");
+                await CaptureRegion(65.0, 38.0, 4.5f, "04_Earth1024_World_Atlas.png", atlasOverview: true);
+
+                // Also verify Political mode ("政区") uses exact crisp CK3 borders on Earth1024!
+                var setThemeMethod = type.GetMethod("SetParchmentTheme", Private);
+                setThemeMethod?.Invoke(app, new object[] { ParchmentTheme.Political });
+                await Settle(14);
+                await CaptureRegion(116.0, 33.5, 13f, "07_Earth1024_EastAsia_Political.png");
+
+                // 2) Earth 2048x1024 (ultra-crisp CK3 Eurasia counties close-up)
+                await SwitchToEarth(2048);
+                var w2048 = app.World;
+                Check(w2048.NaturalProvinces != null && w2048.NaturalProvinces.Count >= 3000,
+                    $"Earth2048 CK3 Eurasia provinces loaded cleanly (total={w2048.NaturalProvinces?.Count}, minFlatPpt={nav.ReturnPixelsPerTile:F1})");
+                await CaptureRegion(10.0, 46.5, 11f, "05_Earth2048_Europe_Detail.png");
+                await CaptureRegion(117.5, 33.5, 10f, "06_Earth2048_EastAsia_Detail.png");
+
+                exitCode = failure == null ? 0 : 1;
+            }
+            catch (Exception ex)
+            {
+                report.Add("EXCEPTION: " + ex);
+                Debug.LogException(ex);
+                exitCode = 1;
+            }
+            finally
+            {
+                Application.logMessageReceived -= OnLog;
+                if (uiTarget) uiTarget.Release();
+                File.WriteAllLines(Path.Combine(EarthOutput, "summary.txt"), report);
+                SessionState.EraseString(EarthKey);
                 EditorApplication.Exit(exitCode);
             }
         }

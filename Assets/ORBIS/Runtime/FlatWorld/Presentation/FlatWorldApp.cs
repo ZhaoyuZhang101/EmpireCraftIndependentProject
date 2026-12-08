@@ -687,6 +687,8 @@ namespace Orbis.Flat
                 earthHeights=asset.bytes;
                 geographicWater=water.bytes;
                 geographicRivers=rivers.bytes;
+                var earthProvinces=Resources.Load<TextAsset>(EarthProvinceTemplate.ResourcePath);
+                if(earthProvinces)EarthProvinceTemplate.EnsureLoaded(earthProvinces.bytes);
                 statusText="载入地球陆地和海床高程，生成河湖、气候与初始文明…";
             }
             var climate=activePlanetConfig!=null&&!activePlanetConfig.IsStandardModernEarth?activePlanetConfig.Clone():null;

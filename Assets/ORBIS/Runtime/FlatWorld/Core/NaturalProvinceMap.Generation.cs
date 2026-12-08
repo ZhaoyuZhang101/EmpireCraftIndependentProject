@@ -908,6 +908,7 @@ namespace Orbis.Flat
             seeds.Sort();
             var heap = new FloodHeap();
             int firstId = NextId;
+            int protectBelowId = edit == null ? firstId : 1;
             // Reserve headroom (~0.35 * Target below Maximum) during the primary wave so leftover
             // riverbank bends & small interfluve pockets can cleanly merge into their same-bank neighbor.
             int softMax = Math.Max(geometry.Target, geometry.Target * 11 / 8);
@@ -918,7 +919,7 @@ namespace Orbis.Flat
             // Remainder pass: collect unclaimed valleys, narrow river banks and islands into
             // connected basins, seed their best terrain heartlands simultaneously (splitting
             // oversized basins cleanly) rather than slicing them in row-major order.
-            SeedRemainingOpenBasins(world, cells, count, heap, edit, cancel, ctx);
+            SeedRemainingOpenBasins(world, cells, count, protectBelowId, heap, edit, cancel, ctx);
 
             // Absorb small dry-land fringes & pinched river-bend slivers (smallest first) into an
             // adjoining unit on the SAME bank/flank/valley. Never merge across a river, cliff or crest.
@@ -958,7 +959,7 @@ namespace Orbis.Flat
                     if (n < 0) continue;
                     edit?.Visited.Add(n);
                     int nid = labels[n];
-                    if (nid <= 0 || IsBarrierTile(world, n) || RiverCurveCrossing(world, tile, n) != 0) continue;
+                    if (nid < protectBelowId || IsBarrierTile(world, n) || RiverCurveCrossing(world, tile, n) != 0) continue;
                     if (!tileRiver && CrossesOppositeRiverBank(world, tile, nid)) continue;
                     heap.Push(tile, ((long)Edge(world, tile, n, ctx) << 32) | (uint)nid);
                 }
@@ -972,7 +973,7 @@ namespace Orbis.Flat
                 if ((i & 4095) == 0) cancel.ThrowIfCancellationRequested();
                 int tile = barrierOpen[i];
                 if (labels[tile] != Open) continue;
-                int id = NeighborFor(world, new List<int> { tile }, WeightOf(tile), 0, 1, false, edit, out _, barrierAttach: true, ctx: ctx);
+                int id = NeighborFor(world, new List<int> { tile }, WeightOf(tile), 0, protectBelowId, false, edit, out _, barrierAttach: true, ctx: ctx);
                 if (id == 0) id = NewId();
                 Assign(tile, id, edit);
                 OfferNeighbors(world, tile, id, 0, heap, edit, barrierPass: true, ctx);
@@ -980,7 +981,175 @@ namespace Orbis.Flat
             }
         }
 
-        void SeedRemainingOpenBasins(WorldData world, List<int> cells, int count, FloodHeap heap, Edit edit, CancellationToken cancel, PartitionContext ctx)
+        /// <summary>
+        /// Stamps CK3's authentic Eurasian county/duchy divisions onto Earth land tiles, snapping tiny coastal
+        /// resolution slivers and enforcing strict 4-connectivity. Remaining land outside CK3 Eurasia
+        /// (mountain wastelands, Northern Siberia, Africa, Americas, Oceania) stays Open for procedural Partition.
+        /// </summary>
+        void ApplyEarthTemplate(WorldData world, CancellationToken cancel)
+        {
+            var template = EarthProvinceTemplate.TryGetDefault();
+            if (template == null) return;
+            int w = world.Width, h = world.Height;
+            bool useDuchies = template.UseDuchiesForWidth(w);
+
+            var raw = new ushort[world.Count];
+            int stampedCount = 0;
+            for (int tile = 0; tile < world.Count; tile++)
+            {
+                if ((tile & 4095) == 0) cancel.ThrowIfCancellationRequested();
+                if (labels[tile] != Open) continue;
+                ushort tplId = template.Sample(w, h, tile % w, tile / w, useDuchies);
+                if (tplId != 0)
+                {
+                    raw[tile] = tplId;
+                    stampedCount++;
+                }
+            }
+            if (stampedCount == 0) return;
+
+            // Gentle coastal-only snap (1-2 tiles on shore cells touching water, playable counties only) so resolutions
+            // differing from the 4096 baked template never leave 1-tile shore fringes un-stamped.
+            int snapRadius = w >= 4096 ? 2 : 1;
+            var snapQueue = new Queue<int>();
+            var snapDist = new byte[world.Count];
+            for (int tile = 0; tile < world.Count; tile++)
+            {
+                ushort tplId = raw[tile];
+                if (tplId == 0 || template.IsImpassable(tplId, useDuchies)) continue;
+                for (int d = 0; d < 4; d++)
+                {
+                    int nb = world.Neighbor(tile, d);
+                    if (nb < 0 || labels[nb] != Open || raw[nb] != 0) continue;
+                    if (!TouchesAreaWater(world, nb)) continue;
+                    snapQueue.Enqueue(tile);
+                    break;
+                }
+            }
+            while (snapQueue.Count != 0)
+            {
+                int cur = snapQueue.Dequeue();
+                int dist = snapDist[cur];
+                if (dist >= snapRadius) continue;
+                ushort tplId = raw[cur];
+                for (int d = 0; d < 4; d++)
+                {
+                    int nb = world.Neighbor(cur, d);
+                    if (nb < 0 || labels[nb] != Open || raw[nb] != 0) continue;
+                    if (!TouchesAreaWater(world, nb)) continue;
+                    raw[nb] = tplId;
+                    snapDist[nb] = (byte)(dist + 1);
+                    snapQueue.Enqueue(nb);
+                }
+            }
+
+            // Extract strict 4-connected components per CK3 template ID.
+            var visited = new bool[world.Count];
+            var byTpl = new Dictionary<ushort, List<List<int>>>();
+            var bfs = new Queue<int>();
+            for (int start = 0; start < world.Count; start++)
+            {
+                if ((start & 4095) == 0) cancel.ThrowIfCancellationRequested();
+                ushort tplId = raw[start];
+                if (tplId == 0 || visited[start]) continue;
+                var comp = new List<int>();
+                visited[start] = true;
+                bfs.Enqueue(start);
+                while (bfs.Count != 0)
+                {
+                    int cur = bfs.Dequeue();
+                    comp.Add(cur);
+                    for (int d = 0; d < 4; d++)
+                    {
+                        int nb = world.Neighbor(cur, d);
+                        if (nb >= 0 && !visited[nb] && raw[nb] == tplId)
+                        {
+                            visited[nb] = true;
+                            bfs.Enqueue(nb);
+                        }
+                    }
+                }
+                comp.Sort();
+                if (!byTpl.TryGetValue(tplId, out var list)) byTpl.Add(tplId, list = new List<List<int>>());
+                list.Add(comp);
+            }
+
+            var orderedKeys = new List<ushort>(byTpl.Keys);
+            orderedKeys.Sort();
+            var tinyFragments = new List<List<int>>();
+
+            for (int k = 0; k < orderedKeys.Count; k++)
+            {
+                if ((k & 255) == 0) cancel.ThrowIfCancellationRequested();
+                var comps = byTpl[orderedKeys[k]];
+                if (comps.Count > 1)
+                    comps.Sort((a, b) => b.Count != a.Count ? b.Count.CompareTo(a.Count) : a[0].CompareTo(b[0]));
+
+                for (int c = 0; c < comps.Count; c++)
+                {
+                    var comp = comps[c];
+                    if (c > 0 && comp.Count <= 2)
+                    {
+                        tinyFragments.Add(comp);
+                        continue;
+                    }
+                    int weight = 0;
+                    for (int i = 0; i < comp.Count; i++) weight += WeightOf(comp[i]);
+                    if (weight > geometry.RestoreMaximum) continue; // Safety fallback: leave Open for Partition
+                    int id = NewId();
+                    for (int i = 0; i < comp.Count; i++) Assign(comp[i], id, null);
+                }
+            }
+
+            // Absorb tiny 1-2 tile disconnected slivers into their most-bordering stamped neighbor (or give isolated islets their own ID).
+            var nbrCounts = new Dictionary<int, int>();
+            for (int f = 0; f < tinyFragments.Count; f++)
+            {
+                var frag = tinyFragments[f];
+                int fragWeight = 0;
+                nbrCounts.Clear();
+                for (int i = 0; i < frag.Count; i++)
+                {
+                    int tile = frag[i];
+                    fragWeight += WeightOf(tile);
+                    for (int d = 0; d < 4; d++)
+                    {
+                        int nb = world.Neighbor(tile, d);
+                        if (nb < 0) continue;
+                        int nid = labels[nb];
+                        if (nid > 0)
+                        {
+                            nbrCounts.TryGetValue(nid, out int cnt);
+                            nbrCounts[nid] = cnt + 1;
+                        }
+                    }
+                }
+                int bestTarget = 0, bestBorder = 0;
+                foreach (var pair in nbrCounts)
+                {
+                    if (provinces[pair.Key].Weight + fragWeight > geometry.RestoreMaximum) continue;
+                    if (pair.Value > bestBorder || (pair.Value == bestBorder && pair.Key < bestTarget))
+                    {
+                        bestBorder = pair.Value;
+                        bestTarget = pair.Key;
+                    }
+                }
+                int assignId = bestTarget > 0 ? bestTarget : NewId();
+                for (int i = 0; i < frag.Count; i++) Assign(frag[i], assignId, null);
+            }
+        }
+
+        static bool TouchesAreaWater(WorldData world, int tile)
+        {
+            for (int d = 0; d < 4; d++)
+            {
+                int nb = world.Neighbor(tile, d);
+                if (nb >= 0 && FlatTerrainAnalysis.AreaWater(world.Water[nb])) return true;
+            }
+            return false;
+        }
+
+        void SeedRemainingOpenBasins(WorldData world, List<int> cells, int count, int protectBelowId, FloodHeap heap, Edit edit, CancellationToken cancel, PartitionContext ctx)
         {
             for (int round = 0; round < 8; round++)
             {
@@ -1009,7 +1178,7 @@ namespace Orbis.Flat
                     // absorb it directly instead of spawning a pinched 1-4 tile micro-province!
                     if (weight < geometry.Target / 2 || basin.Count <= 3)
                     {
-                        int host = NeighborFor(world, basin, weight, 0, 1, false, edit, out _, barrierAttach: false, ctx: ctx);
+                        int host = NeighborFor(world, basin, weight, 0, protectBelowId, false, edit, out _, barrierAttach: false, ctx: ctx);
                         if (host != 0)
                         {
                             for (int k = 0; k < basin.Count; k++) Assign(basin[k], host, edit);

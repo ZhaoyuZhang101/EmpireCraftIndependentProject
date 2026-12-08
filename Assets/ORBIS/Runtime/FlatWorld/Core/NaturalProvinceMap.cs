@@ -28,7 +28,7 @@ namespace Orbis.Flat
 
         sealed class Geometry
         {
-            internal readonly int Width, Height, Target, Maximum, Bands;
+            internal readonly int Width, Height, Target, Maximum, RestoreMaximum, Bands;
             internal readonly uint Seed;
             internal readonly int[] Weight, Columns, Phase;
             internal readonly double[] Area;
@@ -40,6 +40,11 @@ namespace Orbis.Flat
                 Seed = FMath.Seed(world.Seed);
                 Target = (int)Math.Round(WeightUnit * NominalTilesAt(Width, Height, Height / 2));
                 Maximum = Target * 7 / 4;
+                // Earth carries authentic CK3 Eurasia counties/duchies and impassable ranges (Steppe/Arabia/Tibet/Rub' al Khali
+                // units can be larger than the procedural holding cap); procedural presets keep Maximum unchanged.
+                RestoreMaximum = world.Preset == TerrainPreset.Earth
+                    ? Math.Max(Maximum, (int)Math.Ceiling(WeightUnit * (1500000.0 / Math.Max(1.0, TileAreaKm2(Width, Height, Height / 2)))))
+                    : Maximum;
                 Bands = Math.Max(1, (int)Math.Round(Height / Math.Sqrt((double)Target / WeightUnit)));
                 Area = new double[Height];
                 Weight = new int[Height];
@@ -114,6 +119,8 @@ namespace Orbis.Flat
                 result.terrain[tile] = Signature(world, tile);
                 if (result.terrain[tile] != 0) result.labels[tile] = Open;
             }
+            if (world.Preset == TerrainPreset.Earth)
+                result.ApplyEarthTemplate(world, cancel);
             result.Partition(world, null, null, cancel);
             result.Revision = 1;
             result.LastVisitedTiles = world.Count;
@@ -134,7 +141,7 @@ namespace Orbis.Flat
                     throw new InvalidDataException("Natural province disagrees with land or ID range.");
                 if (id == 0) continue;
                 if (map.provinces.TryGetValue(id, out var existing) &&
-                    existing.Weight > map.geometry.Maximum - map.WeightOf(tile))
+                    existing.Weight > map.geometry.RestoreMaximum - map.WeightOf(tile))
                     throw new InvalidDataException("Natural province exceeds the maximum area.");
                 map.Assign(tile, id, null);
             }

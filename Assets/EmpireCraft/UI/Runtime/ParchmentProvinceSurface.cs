@@ -8,6 +8,9 @@ namespace Orbis.Flat
 {
     // The atlas' existing indexed wash accepts geographic districts as well as city districts.
     // Dense render slots keep retired, durable province identifiers out of GPU allocation sizes.
+    // On the pre-made Earth preset, a dedicated 8192x4096-resolution Eurasia CK3 crop texture
+    // (4050x1956, ~31.7 MB) supplies exact CK3 polygon boundaries and sub-pixel CPU picking,
+    // with micro-counties adjacency-merged along genuine CK3 edges (zero coarse square tile fallbacks).
     internal sealed class ParchmentProvinceSurface : IDisposable
     {
         readonly WorldData world;
@@ -15,18 +18,38 @@ namespace Orbis.Flat
         readonly Dictionary<int, int> slots = new Dictionary<int, int>();
         readonly List<int> ids = new List<int> { 0 };
         readonly List<int> paletteIndex = new List<int> { -1 };
+        readonly HashSet<int> impassableProvinces = new HashSet<int>();
         readonly HashSet<int> dirtyChunks = new HashSet<int>();
         readonly Stack<int> freeSlots = new Stack<int>();
         readonly HashSet<int> recolored = new HashSet<int>();
         readonly Texture2D districts;
-        Texture2D colors, patch;
+        readonly EarthProvinceTemplate earthTemplate;
+        Texture2D colors, patch, earthCk3Crop;
+        int[] earthCropSlots;
         long observedRevision;
         bool rebuild;
         int publishedColors;
 
         internal Texture2D Districts => districts;
         internal Texture2D Colors => colors;
+        internal Texture2D EarthCk3Crop => earthCk3Crop;
+        internal bool HasEarthShape => earthCk3Crop != null && earthTemplate != null;
+        internal Vector4 EarthCk3Bounds => earthTemplate == null
+            ? Vector4.zero
+            : new Vector4(
+                earthTemplate.CropX0 / (float)earthTemplate.FullWidth,
+                earthTemplate.CropY0 / (float)earthTemplate.FullHeight,
+                earthTemplate.CropWidth / (float)earthTemplate.FullWidth,
+                earthTemplate.CropHeight / (float)earthTemplate.FullHeight);
+        internal Vector4 EarthCk3Size => earthTemplate == null
+            ? Vector4.zero
+            : new Vector4(
+                earthTemplate.CropWidth,
+                earthTemplate.CropHeight,
+                1f / earthTemplate.CropWidth,
+                1f / earthTemplate.CropHeight);
         internal int ColorCount => ids.Count;
+        internal int ProvinceIdOfSlot(int slot) => (uint)slot < (uint)ids.Count ? ids[slot] : 0;
         internal bool Matches(WorldData source) => world == source && provinces == source.NaturalProvinces;
 
         internal ParchmentProvinceSurface(WorldData source)
@@ -34,6 +57,12 @@ namespace Orbis.Flat
             world = source;
             provinces = source.NaturalProvinces;
             districts = NewTexture(world.Width, world.Height, TextureFormat.RGBA32, "Atlas natural provinces");
+            if (world.Preset == TerrainPreset.Earth)
+            {
+                var tpl = EarthProvinceTemplate.TryGetDefault();
+                if (tpl != null && SystemInfo.maxTextureSize >= Math.Max(tpl.CropWidth, tpl.CropHeight))
+                    earthTemplate = tpl;
+            }
             rebuild = true;
         }
 
@@ -44,7 +73,7 @@ namespace Orbis.Flat
         internal void RecordEdit()
         {
             if (observedRevision == provinces.Revision || rebuild) return;
-            if (observedRevision + 1 != provinces.Revision) rebuild = true;
+            if (observedRevision + 1 != provinces.Revision || earthTemplate != null) rebuild = true;
             else
             {
                 var changed = provinces.LastChangedTiles;
@@ -77,10 +106,21 @@ namespace Orbis.Flat
             if (!rebuild && dirtyChunks.Count == 0) return false;
             if (rebuild)
             {
-                slots.Clear(); ids.Clear(); ids.Add(0); paletteIndex.Clear(); paletteIndex.Add(-1); freeSlots.Clear(); recolored.Clear(); publishedColors = 0;
+                slots.Clear();
+                ids.Clear(); ids.Add(0);
+                paletteIndex.Clear(); paletteIndex.Add(-1);
+                impassableProvinces.Clear();
+                freeSlots.Clear();
+                recolored.Clear();
+                publishedColors = 0;
+
                 var pixels = districts.GetPixelData<Color32>(0);
                 for (int i = 0; i < world.Count; i++) pixels[i] = Pixel(i);
                 districts.Apply(false, false);
+
+                if (earthTemplate != null)
+                    PublishEarthCk3Crop();
+
                 observedRevision = provinces.Revision;
                 rebuild = false;
             }
@@ -116,12 +156,195 @@ namespace Orbis.Flat
             return true;
         }
 
+        void PublishEarthCk3Crop()
+        {
+            var tpl = earthTemplate;
+            int fw = tpl.FullWidth, fh = tpl.FullHeight;
+            int cx0 = tpl.CropX0, cy0 = tpl.CropY0, cw = tpl.CropWidth, ch = tpl.CropHeight;
+            int w = world.Width, h = world.Height;
+            bool useDuchies = tpl.UseDuchiesForWidth(w);
+            int maxTplId = useDuchies ? tpl.TotalDuchyIds : tpl.TotalCountyIds;
+
+            // 1) Map every live NaturalProvince ID on Earth -> its CK3 template ID.
+            var tplToPid = new int[maxTplId + 1];
+            var tplBestSize = new int[maxTplId + 1];
+            var pidToTpl = new Dictionary<int, ushort>(ids.Count);
+            for (int s = 1; s < ids.Count; s++)
+            {
+                int pid = ids[s];
+                if (pid <= 0) continue;
+                ushort tplId = tpl.ResolveForProvince(provinces, w, h, pid, out bool impass);
+                if (tplId == 0 || tplId > maxTplId) continue;
+                pidToTpl[pid] = tplId;
+                if (impass) impassableProvinces.Add(pid);
+                int tileCount = provinces.TilesOf(pid).Count;
+                if (tileCount > tplBestSize[tplId] || (tileCount == tplBestSize[tplId] && (tplToPid[tplId] == 0 || pid < tplToPid[tplId])))
+                {
+                    tplBestSize[tplId] = tileCount;
+                    tplToPid[tplId] = pid;
+                }
+            }
+
+            // 2) Decode the 8192x4096 Eurasia crop (4050x1956).
+            var cropTpl = new ushort[cw * ch];
+            tpl.DecodeCrop(cropTpl, useDuchies);
+
+            // 3) Adjacency-merge ANY micro-county/micro-island whose template ID didn't survive at coarse
+            //    world width (e.g. Earth1024/Earth512) into its most-bordering surviving CK3 neighbor!
+            //    This guarantees ZERO raw square tile edges ever appear inside CK3 Eurasia.
+            var unmappedEdges = new Dictionary<ushort, Dictionary<ushort, int>>();
+            for (int ly = 0; ly < ch; ly++)
+            {
+                int row = ly * cw;
+                for (int lx = 0; lx < cw; lx++)
+                {
+                    ushort a = cropTpl[row + lx];
+                    if (a == 0 || a > maxTplId) continue;
+                    bool aMissing = tplToPid[a] == 0;
+                    if (lx + 1 < cw)
+                    {
+                        ushort b = cropTpl[row + lx + 1];
+                        if (b > 0 && b <= maxTplId && b != a)
+                        {
+                            if (aMissing) RecordEdge(a, b);
+                            if (tplToPid[b] == 0) RecordEdge(b, a);
+                        }
+                    }
+                    if (ly + 1 < ch)
+                    {
+                        ushort b = cropTpl[row + cw + lx];
+                        if (b > 0 && b <= maxTplId && b != a)
+                        {
+                            if (aMissing) RecordEdge(a, b);
+                            if (tplToPid[b] == 0) RecordEdge(b, a);
+                        }
+                    }
+                }
+            }
+            void RecordEdge(ushort from, ushort to)
+            {
+                if (!unmappedEdges.TryGetValue(from, out var map))
+                    unmappedEdges[from] = map = new Dictionary<ushort, int>();
+                map.TryGetValue(to, out int cnt);
+                map[to] = cnt + 1;
+            }
+            for (int pass = 0; pass < 8 && unmappedEdges.Count > 0; pass++)
+            {
+                var resolved = new List<(ushort tpl, int pid)>();
+                foreach (var pair in unmappedEdges)
+                {
+                    int bestPid = 0, bestCnt = 0;
+                    foreach (var nb in pair.Value)
+                    {
+                        int npid = tplToPid[nb.Key];
+                        if (npid > 0 && (nb.Value > bestCnt || (nb.Value == bestCnt && npid < bestPid)))
+                        {
+                            bestCnt = nb.Value;
+                            bestPid = npid;
+                        }
+                    }
+                    if (bestPid > 0) resolved.Add((pair.Key, bestPid));
+                }
+                if (resolved.Count == 0) break;
+                for (int i = 0; i < resolved.Count; i++)
+                {
+                    tplToPid[resolved[i].tpl] = resolved[i].pid;
+                    unmappedEdges.Remove(resolved[i].tpl);
+                }
+            }
+
+            // 4) Upload the 4050x1956 RGBA32 crop texture and retain compact CPU slots for exact sub-pixel picking.
+            if (!earthCk3Crop || earthCk3Crop.width != cw || earthCk3Crop.height != ch)
+            {
+                if (earthCk3Crop) Object.Destroy(earthCk3Crop);
+                earthCk3Crop = NewTexture(cw, ch, TextureFormat.RGBA32, "Atlas Earth 8K CK3 crop");
+            }
+            if (earthCropSlots == null || earthCropSlots.Length != cw * ch)
+                earthCropSlots = new int[cw * ch];
+
+            var tplToSlot = new int[maxTplId + 1];
+            var tplToColor = new Color32[maxTplId + 1];
+            for (int t = 1; t <= maxTplId; t++)
+            {
+                int pid = tplToPid[t];
+                if (pid <= 0) continue;
+                int slot = SlotForProvince(pid);
+                tplToSlot[t] = slot;
+                tplToColor[t] = new Color32((byte)slot, (byte)(slot >> 8), (byte)(slot >> 16), (byte)(slot >> 24));
+            }
+
+            var shapePixels = earthCk3Crop.GetPixelData<Color32>(0);
+            bool edited = provinces.Revision > 1;
+            if (!edited)
+            {
+                int total = cw * ch;
+                for (int i = 0; i < total; i++)
+                {
+                    ushort tid = cropTpl[i];
+                    if (tid == 0 || tid > maxTplId)
+                    {
+                        earthCropSlots[i] = 0;
+                        shapePixels[i] = default;
+                    }
+                    else
+                    {
+                        earthCropSlots[i] = tplToSlot[tid];
+                        shapePixels[i] = tplToColor[tid];
+                    }
+                }
+            }
+            else
+            {
+                for (int ly = 0; ly < ch; ly++)
+                {
+                    int ty = Math.Min(h - 1, (int)((long)(cy0 + ly) * h / fh));
+                    int tileRow = ty * w;
+                    int cropRow = ly * cw;
+                    for (int lx = 0; lx < cw; lx++)
+                    {
+                        int i = cropRow + lx;
+                        ushort tid = cropTpl[i];
+                        if (tid == 0 || tid > maxTplId)
+                        {
+                            earthCropSlots[i] = 0;
+                            shapePixels[i] = default;
+                            continue;
+                        }
+                        int tx = Math.Min(w - 1, (int)((long)(cx0 + lx) * w / fw));
+                        int tilePid = provinces.ProvinceAt(tileRow + tx);
+                        int pid = tplToPid[tid];
+                        if (tilePid > 0 && (!pidToTpl.TryGetValue(tilePid, out ushort tileTpl) || tileTpl != tid))
+                            pid = tilePid;
+                        int slot = pid > 0 ? SlotForProvince(pid) : 0;
+                        earthCropSlots[i] = slot;
+                        shapePixels[i] = slot > 0
+                            ? new Color32((byte)slot, (byte)(slot >> 8), (byte)(slot >> 16), (byte)(slot >> 24))
+                            : default;
+                    }
+                }
+            }
+            earthCk3Crop.Apply(false, false);
+        }
+
+        internal int PickEarthProvince(float u, float v)
+        {
+            if (earthTemplate == null || earthCropSlots == null) return 0;
+            u -= Mathf.Floor(u);
+            int fx = Mathf.Clamp(Mathf.FloorToInt(u * earthTemplate.FullWidth), 0, earthTemplate.FullWidth - 1);
+            int fy = Mathf.Clamp(Mathf.FloorToInt(v * earthTemplate.FullHeight), 0, earthTemplate.FullHeight - 1);
+            int lx = fx - earthTemplate.CropX0;
+            int ly = fy - earthTemplate.CropY0;
+            if ((uint)lx >= (uint)earthTemplate.CropWidth || (uint)ly >= (uint)earthTemplate.CropHeight)
+                return 0;
+            int slot = earthCropSlots[ly * earthTemplate.CropWidth + lx];
+            return (uint)slot < (uint)ids.Count ? ids[slot] : 0;
+        }
+
         internal int Ink(int province) => slots.TryGetValue(province, out int slot) ? slot : 0;
 
-        Color32 Pixel(int tile)
+        int SlotForProvince(int id)
         {
-            int id = provinces.ProvinceAt(tile);
-            if (id <= 0) return default;
+            if (id <= 0) return 0;
             if (!slots.TryGetValue(id, out int slot))
             {
                 if (freeSlots.Count > 0)
@@ -139,6 +362,14 @@ namespace Orbis.Flat
                 }
                 slots.Add(id, slot);
             }
+            return slot;
+        }
+
+        Color32 Pixel(int tile)
+        {
+            int id = provinces.ProvinceAt(tile);
+            if (id <= 0) return default;
+            int slot = SlotForProvince(id);
             return new Color32((byte)slot, (byte)(slot >> 8), (byte)(slot >> 16), (byte)(slot >> 24));
         }
 
@@ -185,6 +416,17 @@ namespace Orbis.Flat
             {
                 int pid = ids[i];
                 if (pid <= 0) { paletteIndex[i] = -1; pixels[i] = default; return; }
+                uint hash = FMath.Hash((uint)pid ^ 0x517cc1b7u);
+                if (impassableProvinces.Contains(pid))
+                {
+                    // CK3-style muted parchment stone wash for Alps, Pyrenees, Himalayas, Taklamakan, Gobi, Rub' al Khali.
+                    paletteIndex[i] = -1;
+                    float vJitImp = (((hash >> 12) & 15u) / 15f - .5f) * .04f;
+                    Color impTint = Color.HSVToRGB(0.095f, 0.11f, Mathf.Clamp01(0.73f + vJitImp));
+                    impTint.a = i;
+                    pixels[i] = impTint;
+                    return;
+                }
                 uint used = 0u;
                 var tiles = provinces.TilesOf(pid);
                 for (int k = 0; k < tiles.Count; k++)
@@ -203,7 +445,6 @@ namespace Orbis.Flat
                         }
                     }
                 }
-                uint hash = FMath.Hash((uint)pid ^ 0x517cc1b7u);
                 int start = (int)(hash % (uint)AtlasPalette.Length);
                 int chosen = start;
                 for (int step = 0; step < AtlasPalette.Length; step++)
@@ -227,6 +468,7 @@ namespace Orbis.Flat
             if (districts) Object.Destroy(districts);
             if (colors) Object.Destroy(colors);
             if (patch) Object.Destroy(patch);
+            if (earthCk3Crop) Object.Destroy(earthCk3Crop);
         }
     }
 }

@@ -147,6 +147,7 @@ namespace Orbis.Flat
             {
                 CloseParchmentProvinceRename();
                 BindThemePage(Vector4.zero);
+                BindEarthCk3Crop(null);
                 ReleaseParchmentBorders();
                 ClearParchmentSelection();
                 if (parchmentMotion?.isRunning == true) parchmentMotion.Stop();

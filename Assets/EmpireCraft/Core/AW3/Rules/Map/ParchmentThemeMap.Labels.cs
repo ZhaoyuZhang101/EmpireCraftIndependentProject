@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using Orbis.Flat;
 
@@ -520,6 +521,77 @@ namespace EmpireCraft.Core
             out string cultureDisplayName, out string restoredName, out string error) =>
             TryRenameProvinceForCurrentOwner(world, provinceId, "", out cultureDisplayName, out restoredName, out error);
 
+        sealed class EarthProvinceTemplateCache
+        {
+            public readonly int Revision;
+            public readonly int Width;
+            public readonly int Height;
+            public readonly EarthProvinceTemplate Template;
+            public readonly Dictionary<int, ushort> ProvinceToTemplate = new();
+            public readonly HashSet<int> Impassable = new();
+
+            public EarthProvinceTemplateCache(int revision, int width, int height, EarthProvinceTemplate template)
+            {
+                Revision = revision;
+                Width = width;
+                Height = height;
+                Template = template;
+            }
+        }
+
+        static readonly ConditionalWeakTable<NaturalProvinceMap, EarthProvinceTemplateCache> EarthCaches = new();
+        static readonly object EarthCacheLock = new();
+
+        /// <summary>
+        /// Resolves the localized Simplified Chinese CK3 historical county/duchy name (honoring CK3
+        /// cultural_names exonyms for <paramref name="cultureFamily"/>) on the pre-made Earth preset.
+        /// Returns false for non-Earth worlds, provinces outside CK3 Eurasia, or impassable ranges.
+        /// </summary>
+        public static bool TryGetEarthCk3ProvinceName(
+            EmpireWorld world, int provinceId, string cultureFamily, out string ck3Name)
+        {
+            ck3Name = null;
+            var map = world?.Map;
+            var provinces = map?.NaturalProvinces;
+            if (map == null || provinces == null || map.Preset != TerrainPreset.Earth || provinceId <= 0)
+                return false;
+
+            var tpl = EarthProvinceTemplate.TryGetDefault();
+            if (tpl == null) return false;
+
+            ushort tplId;
+            bool isImpassable;
+            lock (EarthCacheLock)
+            {
+                if (!EarthCaches.TryGetValue(provinces, out var cache) ||
+                    cache.Revision != provinces.Revision ||
+                    cache.Width != map.Width ||
+                    cache.Height != map.Height ||
+                    !ReferenceEquals(cache.Template, tpl))
+                {
+                    cache = new EarthProvinceTemplateCache(provinces.Revision, map.Width, map.Height, tpl);
+                    EarthCaches.Remove(provinces);
+                    EarthCaches.Add(provinces, cache);
+                }
+                if (!cache.ProvinceToTemplate.TryGetValue(provinceId, out tplId))
+                {
+                    tplId = tpl.ResolveForProvince(provinces, map.Width, map.Height, provinceId, out isImpassable);
+                    cache.ProvinceToTemplate[provinceId] = tplId;
+                    if (isImpassable) cache.Impassable.Add(provinceId);
+                }
+                else
+                {
+                    isImpassable = cache.Impassable.Contains(provinceId);
+                }
+            }
+
+            if (tplId == 0 || isImpassable) return false;
+            string resolved = tpl.GetName(tplId, tpl.UseDuchiesForWidth(map.Width), cultureFamily);
+            if (string.IsNullOrWhiteSpace(resolved)) return false;
+            ck3Name = resolved;
+            return true;
+        }
+
         static string DefaultProvinceNameForCulture(
             EmpireWorld world, int provinceId, string cultureFamily, long cultureKey, long realmKey)
         {
@@ -529,6 +601,8 @@ namespace EmpireCraft.Core
             string family = !string.IsNullOrWhiteSpace(cultureFamily)
                 ? cultureFamily
                 : CultureGeography.FamilyForSite(world, anchor);
+            if (TryGetEarthCk3ProvinceName(world, provinceId, family, out string ck3Name))
+                return ck3Name;
             int salt = CultureSalt(family, cultureKey, realmKey);
             int subject = unchecked(provinceId * 131 + anchor ^ salt);
             string generated = Names.Place(world, subject, family);
@@ -537,6 +611,12 @@ namespace EmpireCraft.Core
 
         static string DefaultProvinceNameForRealm(EmpireWorld world, int provinceId, Realm realm)
         {
+            string realmFamily = RealmCultureFamily(realm);
+            // On the pre-made Earth map, authentic CK3 historical county/duchy names (and CK3 cultural_names)
+            // take precedence over procedurally generated city names.
+            if (TryGetEarthCk3ProvinceName(world, provinceId, realmFamily, out string ck3Name))
+                return ck3Name;
+
             // If this realm owns the province and holds a same-culture capital seat here, keep that capital's name.
             var tiles = world.Map.NaturalProvinces.TilesOf(provinceId);
             City seatCity = null;
@@ -552,7 +632,6 @@ namespace EmpireCraft.Core
                         seatCity = city;
                 }
             }
-            string realmFamily = RealmCultureFamily(realm);
             if (seatCity != null && !string.IsNullOrWhiteSpace(seatCity.Name))
             {
                 string seatFamily = seatCity.Culture?.Family;

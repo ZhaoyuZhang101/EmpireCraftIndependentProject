@@ -1,10 +1,17 @@
 #ifndef ORBIS_FLAT_PARCHMENT_THEMES
 #define ORBIS_FLAT_PARCHMENT_THEMES
 
-// x: political / ground / thematic, y: palette row width, z: number of city slots.
+// x: political / ground / thematic, y: palette row width, z: number of slots.
 float4 _ParchmentTheme;
 Texture2D _ParchmentDistricts;
 Texture2D _ParchmentThemeColors;
+
+// High-resolution pre-baked Earth CK3 Eurasia crop (8192x4096 native CK3 resolution, 4050x1956 crop).
+// Water/lake/lagoon margins are Chamfer-8 dilated so every Eurasia land pixel, coast and island
+// satisfies all-4-corners valid with zero probe seam flips and zero procedural warp.
+Texture2D _EarthCk3Crop;
+float4 _EarthCk3Bounds; // xy = (u0, v0), zw = (uSpan, vSpan)
+float4 _EarthCk3Size;   // xy = (cropW, cropH), zw = (1/cropW, 1/cropH)
 
 float4 FlatParchmentDistrictColor(int2 tile)
 {
@@ -17,6 +24,19 @@ float4 FlatParchmentDistrictColor(int2 tile)
     if (city >= (uint)_ParchmentTheme.z) return 0;
     uint stride = (uint)_ParchmentTheme.y;
     return _ParchmentThemeColors.Load(int3(city % stride, city / stride, 0));
+}
+
+uint FlatEarthCk3Slot(int2 hrTile)
+{
+    uint4 bytes = (uint4)round(_EarthCk3Crop.Load(int3(hrTile, 0)) * 255);
+    return bytes.x | (bytes.y << 8) | (bytes.z << 16) | (bytes.w << 24);
+}
+
+float4 FlatParchmentPaletteColor(uint slot)
+{
+    if (slot == 0 || slot >= (uint)_ParchmentTheme.z) return 0;
+    uint stride = (uint)_ParchmentTheme.y;
+    return _ParchmentThemeColors.Load(int3(slot % stride, slot / stride, 0));
 }
 
 float4 FlatParchmentTileVisual(int2 tile)
@@ -39,55 +59,90 @@ float3 FlatParchmentThemeWash(float3 sheet, float2 cell, float water, float rive
     float edge = clamp(metricPixel * .85, .014, .44);
     [branch] if (_ParchmentTheme.x < 1.5 || _ParchmentTheme.y < 1 || water >= 1) return sheet;
 
-    // WarpMask fades cleanly to 1.0 strictly inside FlatRiverCurves.FieldMargin (0.30) so crossing
-    // river-atlas tile boundaries never teleports warpedCell or produces horizontal/vertical shears.
-    float riverRad = length(river.ba);
-    float riverDist = riverRad > 1e-5 ? river.r + riverRad : 8;
-    float warpMask = smoothstep(.04, .22, riverDist) * (1 - saturate(riverInk * 2.5));
-    float2 warpedCell = cell + FlatTerritoryWarp(cell) * (.52 * warpMask);
-    float2 p = warpedCell - .5, f = frac(p);
-    int2 tile = (int2)floor(p);
+    float4 a = 0, b = 0, c = 0, d = 0;
+    float2 f = 0, vdx = cdx, vdy = cdy;
+    float4 riverMatch = 1, finalMatch = 1, riverCut = 0;
+    bool useEarth = false;
 
-    float4 a = FlatParchmentDistrictColor(tile);
-    float4 b = FlatParchmentDistrictColor(tile + int2(1, 0));
-    float4 c = FlatParchmentDistrictColor(tile + int2(0, 1));
-    float4 d = FlatParchmentDistrictColor(tile + 1);
-    float4 categories = float4(a.a, b.a, c.a, d.a);
-
-    float4 weights = float4((1 - f.x) * (1 - f.y), f.x * (1 - f.y), (1 - f.x) * f.y, f.x * f.y);
-    float4 riverMatch = 1;
-    float4 finalMatch = 1;
-    float4 riverCut = 0;
-    [branch] if (any(abs(categories - a.a) > .5))
+    [branch] if (_EarthCk3Size.x > .5)
     {
-        float here = FlatField(lerp(cell, warpedCell, .5)).r;
-        float4 va = FlatParchmentTileVisual(tile);
-        float4 vb = FlatParchmentTileVisual(tile + int2(1, 0));
-        float4 vc = FlatParchmentTileVisual(tile + int2(0, 1));
-        float4 vd = FlatParchmentTileVisual(tile + 1);
-        float4 isWater = step(.01, float4(va.g, vb.g, vc.g, vd.g)) * step(categories, .5);
-        float4 rise = (float4(va.r, vb.r, vc.r, vd.r) - here) / 260.0;
-        // Bounded bilateral elevation weight smoothly hugs ridges/foothills without tile-seam stair teeth.
-        float4 reliefW = (1 - isWater) * lerp(.35, 1.0, 1.0 / (1.0 + rise * rise));
-
-        riverCut = FlatRiverBoundaryCut(cell, river, riverBank, metric, true);
-        if (riverCut.w > .001)
+        float2 uv = float2(frac(cell.x * _MapSize.z), saturate(cell.y * _MapSize.w));
+        float2 hrCell = (uv - _EarthCk3Bounds.xy) / max(_EarthCk3Bounds.zw, 1e-6) * _EarthCk3Size.xy;
+        if (hrCell.x >= 0.5 && hrCell.x <= _EarthCk3Size.x - 0.5 &&
+            hrCell.y >= 0.5 && hrCell.y <= _EarthCk3Size.y - 0.5)
         {
-            float2 baseCenter = (float2)tile + .5 - cell;
-            float4 tileSigned = float4(
-                riverCut.z + dot((baseCenter + float2(0, 0)) * metric, riverCut.xy),
-                riverCut.z + dot((baseCenter + float2(1, 0)) * metric, riverCut.xy),
-                riverCut.z + dot((baseCenter + float2(0, 1)) * metric, riverCut.xy),
-                riverCut.z + dot((baseCenter + float2(1, 1)) * metric, riverCut.xy));
-            float aaRiver = clamp(metricPixel * .75, .006, .08);
-            float bankSide = smoothstep(-aaRiver, aaRiver, riverCut.z);
-            float4 tilePlus = smoothstep(-.05, .05, tileSigned - .003);
-            float4 match = lerp(1 - tilePlus, tilePlus, bankSide);
-            riverMatch = lerp(1, max(1e-5, match), riverCut.w);
+            float2 hp = hrCell - .5;
+            int2 hBase = (int2)floor(hp);
+            uint sA = FlatEarthCk3Slot(hBase);
+            uint sB = FlatEarthCk3Slot(hBase + int2(1, 0));
+            uint sC = FlatEarthCk3Slot(hBase + int2(0, 1));
+            uint sD = FlatEarthCk3Slot(hBase + int2(1, 1));
+            if (sA > 0 && sB > 0 && sC > 0 && sD > 0)
+            {
+                a = FlatParchmentPaletteColor(sA);
+                b = FlatParchmentPaletteColor(sB);
+                c = FlatParchmentPaletteColor(sC);
+                d = FlatParchmentPaletteColor(sD);
+                f = frac(hp);
+                float2 hrScale = (_MapSize.zw / max(_EarthCk3Bounds.zw, 1e-6)) * _EarthCk3Size.xy;
+                vdx = cdx * hrScale;
+                vdy = cdy * hrScale;
+                useEarth = true;
+            }
         }
-        finalMatch = riverMatch * max(1e-4, reliefW);
     }
 
+    [branch] if (!useEarth)
+    {
+        // WarpMask fades cleanly to 1.0 strictly inside FlatRiverCurves.FieldMargin (0.30) so crossing
+        // river-atlas tile boundaries never teleports warpedCell or produces horizontal/vertical shears.
+        float riverRad = length(river.ba);
+        float riverDist = riverRad > 1e-5 ? river.r + riverRad : 8;
+        float warpMask = smoothstep(.04, .22, riverDist) * (1 - saturate(riverInk * 2.5));
+        float2 warpedCell = cell + FlatTerritoryWarp(cell) * (.52 * warpMask);
+        float2 p = warpedCell - .5;
+        f = frac(p);
+        int2 tile = (int2)floor(p);
+
+        a = FlatParchmentDistrictColor(tile);
+        b = FlatParchmentDistrictColor(tile + int2(1, 0));
+        c = FlatParchmentDistrictColor(tile + int2(0, 1));
+        d = FlatParchmentDistrictColor(tile + 1);
+        float4 procCats = float4(a.a, b.a, c.a, d.a);
+
+        [branch] if (any(abs(procCats - a.a) > .5))
+        {
+            float here = FlatField(lerp(cell, warpedCell, .5)).r;
+            float4 va = FlatParchmentTileVisual(tile);
+            float4 vb = FlatParchmentTileVisual(tile + int2(1, 0));
+            float4 vc = FlatParchmentTileVisual(tile + int2(0, 1));
+            float4 vd = FlatParchmentTileVisual(tile + 1);
+            float4 isWater = step(.01, float4(va.g, vb.g, vc.g, vd.g)) * step(procCats, .5);
+            float4 rise = (float4(va.r, vb.r, vc.r, vd.r) - here) / 260.0;
+            // Bounded bilateral elevation weight smoothly hugs ridges/foothills without tile-seam stair teeth.
+            float4 reliefW = (1 - isWater) * lerp(.35, 1.0, 1.0 / (1.0 + rise * rise));
+
+            riverCut = FlatRiverBoundaryCut(cell, river, riverBank, metric, true);
+            if (riverCut.w > .001)
+            {
+                float2 baseCenter = (float2)tile + .5 - cell;
+                float4 tileSigned = float4(
+                    riverCut.z + dot((baseCenter + float2(0, 0)) * metric, riverCut.xy),
+                    riverCut.z + dot((baseCenter + float2(1, 0)) * metric, riverCut.xy),
+                    riverCut.z + dot((baseCenter + float2(0, 1)) * metric, riverCut.xy),
+                    riverCut.z + dot((baseCenter + float2(1, 1)) * metric, riverCut.xy));
+                float aaRiver = clamp(metricPixel * .75, .006, .08);
+                float bankSide = smoothstep(-aaRiver, aaRiver, riverCut.z);
+                float4 tilePlus = smoothstep(-.05, .05, tileSigned - .003);
+                float4 match = lerp(1 - tilePlus, tilePlus, bankSide);
+                riverMatch = lerp(1, max(1e-5, match), riverCut.w);
+            }
+            finalMatch = riverMatch * max(1e-4, reliefW);
+        }
+    }
+
+    float4 categories = float4(a.a, b.a, c.a, d.a);
+    float4 weights = float4((1 - f.x) * (1 - f.y), f.x * (1 - f.y), (1 - f.x) * f.y, f.x * f.y);
     float4 weighted = weights * finalMatch;
     float wSum = max(dot(weighted, 1), 1e-5);
     float4 nw = weighted / wSum;
@@ -109,23 +164,24 @@ float3 FlatParchmentThemeWash(float3 sheet, float2 cell, float water, float rive
     float2 cellGrad = 2 * float2(
         (dot(dWdx, winMask) - winRatio * dot(dWdx, 1)) / wSum,
         (dot(dWdy, winMask) - winRatio * dot(dWdy, 1)) / wSum);
-    float marginStep = max(length(float2(dot(cellGrad, cdx), dot(cellGrad, cdy))), 1e-5);
-    float aaMargin = second > 0 ? clamp(marginStep * .95, .014, .44) : edge;
+    float marginStep = max(length(float2(dot(cellGrad, vdx), dot(cellGrad, vdy))), 1e-5);
+    float aaMargin = second > 0 ? clamp(marginStep * .92, .012, .44) : edge;
     float4 visible = nw * (1 - smoothstep(0, aaMargin, best - votes));
     float total = dot(visible, 1);
     float painted = dot(visible, step(.5, categories));
     float coverage = painted / max(total, .0001);
     float3 rgb = (a.rgb * visible.x + b.rgb * visible.y + c.rgb * visible.z + d.rgb * visible.w) / max(painted, .0001);
     float borderPixels = second > 0 ? (best - second) / marginStep : 1e5;
-    if (riverCut.w > .5 && second > 0)
+    if (!useEarth && riverCut.w > .5 && second > 0)
     {
         float oppDiff = dot(1 - riverMatch, 1 - winMask);
         if (oppDiff > .25)
             borderPixels = min(borderPixels, abs(riverCut.z) / max(metricPixel, 1e-5));
     }
-    float border = 1 - smoothstep(.35, 1.55, borderPixels);
+    float ck3Crisp = (1 - smoothstep(.18, 1.15, borderPixels)) * lerp(.48, 1.0, smoothstep(3.2, 0.45, max(length(vdx), length(vdy))));
+    float border = useEarth ? ck3Crisp : (1 - smoothstep(.35, 1.55, borderPixels));
     float3 ink = FlatParchmentRealm(FlatColor(rgb), light, relief, paper, sheetLight, hill);
-    ink *= 1 - .23 * border;
+    ink *= 1 - (useEarth ? .30 : .23) * border;
     float highlight = category > 0 && (category == selection.x || category == selection.y) ? 1 : 0;
     ink = lerp(ink, FlatColor(float3(.98, .83, .53)) * sheetLight, highlight * (.07 + .43 * border));
     return lerp(sheet, ink, coverage * (1 - water) * lerp(.68, .86, paper));

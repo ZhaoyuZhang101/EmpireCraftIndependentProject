@@ -15,7 +15,8 @@ namespace Orbis.Flat
         int districtRevision = -1, themeCityCount;
         Vector4 publishedThemePage;
         float nextThemePoll;
-        Texture2D themeDistricts, themeColors, boundDistricts, boundColors;
+        Texture2D themeDistricts, themeColors, earthThemeColors, boundDistricts, boundColors, boundEarthCk3Crop;
+        Vector4 publishedEarthCk3Bounds, publishedEarthCk3Size;
         ParchmentProvinceSurface provinceSurface;
         int hoverProvince;
         string provinceTip;
@@ -26,6 +27,9 @@ namespace Orbis.Flat
         static readonly int ThemeId = Shader.PropertyToID("_ParchmentTheme");
         static readonly int DistrictsId = Shader.PropertyToID("_ParchmentDistricts");
         static readonly int ThemeColorsId = Shader.PropertyToID("_ParchmentThemeColors");
+        static readonly int EarthCk3CropId = Shader.PropertyToID("_EarthCk3Crop");
+        static readonly int EarthCk3BoundsId = Shader.PropertyToID("_EarthCk3Bounds");
+        static readonly int EarthCk3SizeId = Shader.PropertyToID("_EarthCk3Size");
 
         void SetParchmentTheme(ParchmentTheme topic)
         {
@@ -95,6 +99,87 @@ namespace Orbis.Flat
             }
         }
 
+        bool EnsureProvinceSurface(WorldData mapData, out bool published)
+        {
+            published = false;
+            if (mapData?.NaturalProvinces == null) return false;
+            if (provinceSurface == null || !provinceSurface.Matches(mapData))
+            {
+                provinceSurface?.Dispose();
+                provinceSurface = new ParchmentProvinceSurface(mapData);
+            }
+            published = provinceSurface.Publish();
+            return true;
+        }
+
+        void BindEarthCk3Crop(ParchmentProvinceSurface surface)
+        {
+            var crop = surface != null && surface.HasEarthShape ? surface.EarthCk3Crop : null;
+            var bounds = crop ? surface.EarthCk3Bounds : Vector4.zero;
+            var size = crop ? surface.EarthCk3Size : Vector4.zero;
+            if (!ReferenceEquals(crop, boundEarthCk3Crop))
+            {
+                Shader.SetGlobalTexture(EarthCk3CropId, crop ? crop : Texture2D.blackTexture);
+                boundEarthCk3Crop = crop;
+            }
+            if (bounds != publishedEarthCk3Bounds)
+            {
+                Shader.SetGlobalVector(EarthCk3BoundsId, bounds);
+                publishedEarthCk3Bounds = bounds;
+            }
+            if (size != publishedEarthCk3Size)
+            {
+                Shader.SetGlobalVector(EarthCk3SizeId, size);
+                publishedEarthCk3Size = size;
+            }
+        }
+
+        bool TryPublishEarthThemeColors(EmpireWorld world)
+        {
+            if (world?.Map == null || world.Map.Preset != TerrainPreset.Earth ||
+                !EnsureProvinceSurface(world.Map, out _) || !provinceSurface.HasEarthShape)
+                return false;
+
+            int count = provinceSurface.ColorCount;
+            const int stride = 256;
+            int rows = Math.Max(1, (count + stride - 1) / stride);
+            int texH = Mathf.NextPowerOfTwo(rows);
+            if (!earthThemeColors || earthThemeColors.width != stride || earthThemeColors.height != texH)
+            {
+                if (earthThemeColors) Destroy(earthThemeColors);
+                earthThemeColors = new Texture2D(stride, texH, TextureFormat.RGBAFloat, false, true)
+                { name = "Atlas Earth province theme colors", filterMode = FilterMode.Point, wrapMode = TextureWrapMode.Clamp, anisoLevel = 0 };
+            }
+
+            var provinces = world.Map.NaturalProvinces;
+            var pixels = earthThemeColors.GetPixelData<Color>(0);
+            pixels[0] = default;
+            for (int slot = 1; slot < count; slot++)
+            {
+                int pid = provinceSurface.ProvinceIdOfSlot(slot);
+                var tiles = pid > 0 ? provinces.TilesOf(pid) : null;
+                if (tiles == null || tiles.Count == 0) { pixels[slot] = default; continue; }
+                int cityId = -1;
+                bool mixed = false;
+                for (int i = 0; i < tiles.Count; i++)
+                {
+                    int t = tiles[i];
+                    if ((uint)t >= (uint)world.TileCity.Length) continue;
+                    int cid = world.TileCity[t];
+                    if (cid < 0) continue;
+                    if (cityId < 0) cityId = cid;
+                    else if (cityId != cid) { mixed = true; break; }
+                }
+                if (mixed) return false;
+                var group = cityId >= 0 ? thematicMap?.ForCity(cityId)?.Category : null;
+                uint rgb = group?.Color ?? 0;
+                pixels[slot] = new Color(((rgb >> 16) & 255) / 255f, ((rgb >> 8) & 255) / 255f,
+                    (rgb & 255) / 255f, group?.Ink ?? 0);
+            }
+            earthThemeColors.Apply(false, false);
+            return true;
+        }
+
         // A province-index field and a separate color table let all topics reuse district geography.
         // The CPU picker reads this texture's retained CPU data, including while a camera gesture defers publication.
         void SyncThemeSurface(EmpireWorld world)
@@ -110,19 +195,21 @@ namespace Orbis.Flat
             }
             if (parchmentTheme == ParchmentTheme.Terrain)
             {
+                BindEarthCk3Crop(null);
                 BindThemePage(new Vector4(1, 0, 0, 0));
                 return;
             }
             if (parchmentTheme == ParchmentTheme.NaturalProvinces)
             {
-                if (world.Map.NaturalProvinces == null) { BindThemePage(new Vector4(1, 0, 0, 0)); return; }
-                if (provinceSurface == null || !provinceSurface.Matches(world.Map))
+                if (!EnsureProvinceSurface(world.Map, out bool published))
                 {
-                    provinceSurface?.Dispose();
-                    provinceSurface = new ParchmentProvinceSurface(world.Map);
+                    BindEarthCk3Crop(null);
+                    BindThemePage(new Vector4(1, 0, 0, 0));
+                    return;
                 }
-                if (provinceSurface.Publish()) { PublishParchmentFocus(); RefreshParchmentCard(); }
+                if (published) { PublishParchmentFocus(); RefreshParchmentCard(); }
                 SetAtlasTextures(provinceSurface.Districts, provinceSurface.Colors);
+                BindEarthCk3Crop(provinceSurface);
                 BindThemePage(new Vector4(2, provinceSurface.Colors.width, provinceSurface.ColorCount, 0));
                 return;
             }
@@ -153,7 +240,8 @@ namespace Orbis.Flat
 
             bool poll = !moving && Time.unscaledTime >= nextThemePoll;
             if (poll || newPage || publishDistrict) nextThemePoll = Time.unscaledTime + .75f;
-            if (newPage || publishDistrict || (poll && thematicMap.RefreshValues()))
+            bool refreshed = newPage || publishDistrict || (poll && thematicMap.RefreshValues());
+            if (refreshed)
             {
                 thematicMap = new ParchmentThemeMap(world, parchmentTheme, CompletedLotsForParchment);
                 int count = world.Cities.Count;
@@ -180,7 +268,19 @@ namespace Orbis.Flat
                 RefreshThemeLegend();
             }
             if (poll || newPage || publishDistrict) RefreshParchmentCard();
+
+            // On Earth, reuse the exact 8192x4096 CK3 Eurasia crop for Religion/Culture/Government/Population/Development too.
+            if (world.Map.Preset == TerrainPreset.Earth &&
+                ((!earthThemeColors || refreshed) ? TryPublishEarthThemeColors(world) : (provinceSurface != null && provinceSurface.HasEarthShape && earthThemeColors)))
+            {
+                SetAtlasTextures(provinceSurface.Districts, earthThemeColors);
+                BindEarthCk3Crop(provinceSurface);
+                BindThemePage(new Vector4(2, earthThemeColors.width, provinceSurface.ColorCount, 0));
+                return;
+            }
+
             SetAtlasTextures(themeDistricts, themeColors);
+            BindEarthCk3Crop(null);
             BindThemePage(new Vector4(2, themeColors.width, themeCityCount, 0));
         }
 
@@ -232,6 +332,12 @@ namespace Orbis.Flat
             var provinces = World?.NaturalProvinces;
             if (provinces == null || (uint)tile >= World.Count || FlatTerrainAnalysis.AreaWater(water)) return 0;
             if (!cell.HasValue) return provinces.ProvinceAt(tile);
+            if (World.Preset == TerrainPreset.Earth &&
+                provinceSurface != null && provinceSurface.HasEarthShape && provinceSurface.Matches(World))
+            {
+                int earthPid = provinceSurface.PickEarthProvince(cell.Value.x / World.Width, cell.Value.y / World.Height);
+                if (earthPid > 0) return earthPid;
+            }
             var p = cell.Value - new Vector2(.5f,.5f);
             int x = Mathf.FloorToInt(p.x), y = Mathf.FloorToInt(p.y);
             int south = Mathf.Clamp(y, 0, World.Height - 1), north = Mathf.Clamp(y + 1, 0, World.Height - 1);
@@ -257,6 +363,7 @@ namespace Orbis.Flat
         void ReleaseThemeSurface()
         {
             BindThemePage(Vector4.zero);
+            BindEarthCk3Crop(null);
             SetAtlasTextures(null, null);
             provinceSurface?.Dispose();
             provinceSurface = null;
@@ -267,7 +374,8 @@ namespace Orbis.Flat
             CloseParchmentProvinceRename();
             if (themeDistricts) Destroy(themeDistricts);
             if (themeColors) Destroy(themeColors);
-            themeDistricts = themeColors = null;
+            if (earthThemeColors) Destroy(earthThemeColors);
+            themeDistricts = themeColors = earthThemeColors = null;
             thematicMap = null;
             districtWorld = null;
             districtRevision = -1;
