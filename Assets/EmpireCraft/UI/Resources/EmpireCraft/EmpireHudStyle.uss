@@ -807,6 +807,37 @@
 }
 .ec-wmap-tip-name { color: var(--ec-gold); font-size: 12px; margin-right: 6px; max-width: 100%; white-space: normal; }
 .ec-wmap-tip-role { color: var(--ec-sub); font-size: 12px; }
+.ec-wmap-tip.ec-wmap-tip-card {
+    flex-direction: column; align-items: stretch; flex-wrap: nowrap;
+    min-width: 168px; max-width: 280px; padding: 9px 12px 8px 12px;
+    background-color: rgba(21, 16, 14, 0.96);
+}
+.ec-wmap-tip-head { flex-direction: row; align-items: center; }
+.ec-wmap-tip-swatch {
+    width: 12px; height: 12px; margin-right: 7px; flex-shrink: 0;
+    border-width: 1px; border-color: rgb(246, 212, 138); rotate: 45deg;
+}
+.ec-wmap-tip-card .ec-wmap-tip-name { font-size: 15px; margin-right: 0; -unity-font-style: bold; flex-shrink: 1; }
+.ec-wmap-tip-kind { color: var(--ec-sub); font-size: 11px; margin: 1px 0 0 19px; }
+.ec-wmap-tip-rows {
+    margin-top: 6px; padding-top: 5px;
+    border-top-width: 1px; border-top-color: rgba(246, 212, 138, 0.35);
+}
+.ec-wmap-tip-row { flex-direction: row; justify-content: space-between; align-items: center; min-height: 17px; }
+.ec-wmap-tip-key { color: var(--ec-sub); font-size: 12px; margin-right: 14px; flex-shrink: 0; }
+.ec-wmap-tip-val { color: var(--ec-val); font-size: 12px; -unity-text-align: middle-right; white-space: normal; flex-shrink: 1; }
+.ec-wmap-tip-hint { color: var(--ec-grey); font-size: 11px; margin-top: 5px; -unity-text-align: middle-right; }
+.theme-lacquer .ec-wmap-tip {
+    border-width: 0; background-color: rgba(0, 0, 0, 0);
+    background-image: resource("EmpireCraft/Frames/Lacquer/toast");
+    -unity-slice-left: 4; -unity-slice-right: 4; -unity-slice-top: 4; -unity-slice-bottom: 4; -unity-slice-type: sliced;
+    padding: 4px 10px;
+}
+.theme-lacquer .ec-wmap-tip.ec-wmap-tip-card {
+    background-image: resource("EmpireCraft/Frames/Lacquer/card_gold");
+    -unity-slice-left: 12; -unity-slice-right: 12; -unity-slice-top: 12; -unity-slice-bottom: 12;
+    padding: 11px 14px 10px 14px;
+}
 
 .ec-wiki-mleg { flex-direction: row; flex-wrap: wrap; align-items: center; margin-bottom: 4px; }
 .ec-wiki-mleg-i { flex-direction: row; align-items: center; margin: 0 8px 2px 0; }
@@ -951,35 +982,65 @@
     margin-bottom: 3px;
 }
 
-/* Parchment atlas tabs dock to the floating minimap; the gold inset marks the active map. */
+/* Map-view switcher docked above the minimap: group tabs, then the maps of that group.
+   The active map is marked with gold text and an underline, never a gold fill. */
 .ec-parchment-mode-spacer { height: 0; flex-shrink: 0; }
-.ec-frame.ec-parchment-mode-bar {
-    position: absolute; flex-direction: row; flex-wrap: wrap; align-items: center;
-    padding: 4px 5px; overflow: visible;
+.ec-frame.ec-mapview-bar {
+    position: absolute; flex-direction: column; align-items: stretch;
+    padding: 5px 6px 6px 6px; overflow: visible;
 }
-.ec-parchment-mode-bar > .ec-parchment-mode {
-    height: 46px; min-width: 36px; min-height: 46px; flex-grow: 1; flex-shrink: 0;
-    flex-direction: column; align-items: center; justify-content: center;
-    margin: 1px; padding: 2px 2px 5px; border-radius: 2px;
-    color: var(--ec-val); font-size: var(--ec-fs-13); -unity-text-align: middle-center;
+.ec-mapview-tabs { flex-direction: row; border-bottom-width: 1px; border-bottom-color: var(--ec-line); margin-bottom: 5px; }
+.ec-mapview-tab {
+    flex-grow: 1; flex-basis: 0; flex-direction: column; align-items: center; justify-content: center;
+    padding: 3px 2px 4px 2px; border-bottom-width: 2px; border-bottom-color: rgba(0, 0, 0, 0);
 }
-.ec-parchment-mode-bar > .ec-parchment-mode-long { min-width: 56px; }
-.ec-parchment-mode-compact > .ec-parchment-mode { flex-basis: 22%; }
-.ec-parchment-mode > .unity-button__image {
-    width: 19px; height: 19px; flex-grow: 0; flex-shrink: 0; margin: 0; padding: 0;
+.ec-mapview-tab > .ec-icon { width: 26px; height: 26px; margin-bottom: 0; opacity: .7; }
+.ec-mapview-tab:hover > .ec-icon, .ec-mapview-tab.ec-on > .ec-icon, .ec-mapview-tab.ec-mapview-live > .ec-icon { opacity: 1; }
+.ec-mapview-tab > .ec-label { font-size: 11px; color: var(--ec-sub); }
+.ec-mapview-tab:hover > .ec-label { color: var(--ec-val); }
+.ec-hud .ec-mapview-tab.ec-on, .theme-lacquer .ec-hud .ec-mapview-tab.ec-on {
+    border-bottom-color: var(--ec-gold); background-image: none; background-color: rgba(0, 0, 0, 0);
 }
-.ec-parchment-mode > .ec-label {
-    margin: 0; padding: 0; white-space: nowrap; -unity-text-align: middle-center;
-    color: var(--ec-val); font-size: var(--ec-fs-13);
+.ec-hud .ec-mapview-tab.ec-on > .ec-label, .theme-lacquer .ec-hud .ec-mapview-tab.ec-on > .ec-label { color: var(--ec-gold); }
+.ec-mapview-tab.ec-mapview-live > .ec-label { color: var(--ec-val); -unity-font-style: bold; }
+/* Maps are an icon palette: four tiles a row, icon over a short caption. */
+.ec-mapview-chips { flex-direction: row; flex-wrap: wrap; margin-right: -3px; }
+.ec-mapview-chip {
+    width: 25%; flex-direction: column; align-items: center; justify-content: center;
+    height: 56px; padding: 3px 1px 3px 1px; margin: 0;
+    border-width: 1px; border-color: rgba(0, 0, 0, 0); border-radius: 3px; background-color: rgba(0, 0, 0, 0);
 }
-.ec-parchment-mode-mark {
-    display: none; position: absolute; left: 50%; bottom: 2px; translate: -50% 0;
-    width: 13px; height: 2px; background-color: var(--ec-gold);
+.ec-mapview-chip > .ec-icon { width: 32px; height: 32px; margin-bottom: 1px; }
+.ec-mapview-chip > .ec-label { font-size: 11px; color: var(--ec-sub); white-space: nowrap; -unity-text-align: middle-center; }
+.ec-mapview-chip:hover { background-color: var(--ec-ins); }
+.ec-mapview-chip:hover > .ec-label { color: var(--ec-val); }
+.ec-mapview-chip.ec-mapview-toggle > .ec-icon { opacity: .6; }
+.ec-mapview-chip.ec-mapview-toggle { border-style: dashed; border-color: var(--ec-line); }
+.ec-hud .ec-mapview-chip.ec-on, .theme-lacquer .ec-hud .ec-mapview-chip.ec-on {
+    border-color: var(--ec-gold); background-image: none; background-color: var(--ec-title);
 }
-.ec-parchment-mode.ec-on > .ec-parchment-mode-mark { display: flex; }
-.ec-parchment-mode.ec-on > .ec-label, .ec-parchment-mode:hover > .ec-label { color: var(--ec-gold); }
-.ec-parchment-mode-bar > .ec-parchment-mode:focus { border-width: 1px; border-color: var(--ec-cyan); }
-.ec-parchment-mode-bar > .ec-parchment-mode:active { scale: .96 .96; }
+.ec-hud .ec-mapview-chip.ec-on > .ec-label, .theme-lacquer .ec-hud .ec-mapview-chip.ec-on > .ec-label { color: var(--ec-gold); }
+.ec-mapview-chip.ec-on > .ec-icon { opacity: 1; }
+.ec-mapview-chip.ec-off { opacity: .45; }
+
+/* Camera views share the minimap header: 星球 / 展开 / 地表 as one segmented control. */
+.ec-camera-views { flex-direction: row; align-items: center; border-width: 1px; border-color: var(--ec-line); border-radius: 2px; }
+.ec-camera-views > .ec-min-btn { margin: 0; border-width: 0; border-radius: 0; padding: 1px 7px; }
+.ec-camera-views > .ec-min-btn.ec-on { background-color: var(--ec-title); }
+.ec-camera-views > .ec-min-btn.ec-on > .ec-min-btn-text { color: var(--ec-gold); }
+.ec-camera-aid.ec-on { border-color: var(--ec-gold); }
+.ec-camera-aid.ec-on > .ec-min-btn-text { color: var(--ec-gold); }
+
+/* Secondary HUD panels use the quiet frame; only the main mode bar keeps the gilded corners. */
+.theme-lacquer #ecEra, .theme-lacquer #ecViews, .theme-lacquer #ecRail, .theme-lacquer #ecPop,
+.theme-lacquer #ecInfo, .theme-lacquer #ecLegend, .theme-lacquer #ecFeed, .theme-lacquer #ecBrush,
+.theme-lacquer .ec-mapview-bar, .theme-lacquer.ec-hud-on .minimap-frame {
+    background-image: resource("EmpireCraft/Frames/Lacquer/card_dim");
+}
+
+/* Tile card: keys in a fixed column, values read left to right so long ones don't break oddly. */
+#ecInfo .ec-row-key { min-width: 64px; }
+#ecInfo .ec-row-val { margin-left: 8px; -unity-text-align: middle-left; flex-grow: 1; }
 
 .ec-legend.ec-parchment-open { max-height: 235px; }
 .ec-legend.ec-parchment-open.ec-parchment-has-status { max-height: 294px; }

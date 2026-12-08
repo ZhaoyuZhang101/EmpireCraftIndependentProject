@@ -95,6 +95,19 @@ namespace EmpireCraft.UI
                 await Awaitable.NextFrameAsync();
         }
 
+        // Map chips live in groups behind tabs; a hidden group has no layout, so open its tab first.
+        static async Task ClickMapChip(VisualElement chip)
+        {
+            var group = chip.parent;
+            if (group != null && group.ClassListContains("ec-hidden") && group.parent != null)
+            {
+                int index = group.parent.IndexOf(group);
+                var tabs = chip.panel.visualTree.Q("ecMapViewBar")?.Query(className: "ec-mapview-tab").ToList();
+                if (tabs != null && index >= 0 && index < tabs.Count) { Click(tabs[index]); await Settle(3); }
+            }
+            Click(chip);
+        }
+
         static void Click(VisualElement el)
         {
             var point = el.worldBound.center;
@@ -268,7 +281,7 @@ namespace EmpireCraft.UI
                     var btn = root.Q("ecParchmentMode" + topic);
                     Check(btn != null, $"Parchment mode button exists for {topic}");
                     if (btn == null) continue;
-                    Click(btn);
+                    await ClickMapChip(btn);
                     if (topic == "Terrain")
                     {
                         // Frame continental overview so regional mountain/basin/ocean natural geography labels are visible.
@@ -380,7 +393,7 @@ namespace EmpireCraft.UI
                     layer.index = (int)MapLayer.Ck3Atlas;
                     map.CompleteLayerWarmup();
                     var provBtn = root.Q("ecParchmentModeNaturalProvinces");
-                    if (provBtn != null) Click(provBtn);
+                    if (provBtn != null) await ClickMapChip(provBtn);
                     await Wait(() => map.VisibleLayer == MapLayer.Ck3Atlas && !nav.UsingShaderPreview, 30);
                     await Settle(18);
                     FlatPlayViewCapture.SavePng(Path.Combine(Output, "11_HighLat_Parchment_Provinces.png"), Camera.main, uiTarget);

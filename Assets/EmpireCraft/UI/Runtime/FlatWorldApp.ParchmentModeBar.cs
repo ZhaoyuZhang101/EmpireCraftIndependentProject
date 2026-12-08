@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using EmpireCraft.Core;
 using EmpireCraft.UI;
@@ -6,44 +7,87 @@ using UnityEngine.UIElements;
 
 namespace Orbis.Flat
 {
+    // The one place to change what the map shows. It docks above the minimap: a row of groups
+    // (自然 / 气候 / 水文 / 政治 / 社会) and, below it, the maps of the chosen group. It replaces
+    // the observe-mode layer rail, the top-bar map buttons and the parchment-only mode bar.
     public sealed partial class FlatWorldApp
     {
         const float ParchmentBarGap = 4f;
-        readonly Dictionary<ParchmentTheme, Button> parchmentModeButtons = new();
-        VisualElement parchmentModeBar, parchmentModeSpacer;
+
+        sealed class MapViewGroup
+        {
+            public string Name, Icon;
+            public readonly List<HudTool> Maps = new List<HudTool>();
+            public VisualElement Tab, Chips;
+        }
+
+        readonly List<MapViewGroup> mapViewGroups = new List<MapViewGroup>();
+        readonly List<(VisualElement el, HudTool tool)> mapViewChips = new List<(VisualElement, HudTool)>();
+        readonly Dictionary<HudTool, string> mapViewNames = new Dictionary<HudTool, string>();
+        VisualElement parchmentModeBar, parchmentModeSpacer, mapViewTabs, mapViewChipRow;
         MapHoverTooltip parchmentModeHint;
         IVisualElementScheduledItem parchmentModeHintDelay;
         bool parchmentModeBarVisible;
-        ParchmentTheme? displayedParchmentTheme;
+        int mapViewGroup = -1, mapViewLayer = -1;
+        ParchmentTheme? mapViewTheme;
 
-        void InitParchmentModeBar()
+        // Kept for the parchment initialiser; the switcher is built once the HUD modes exist.
+        void InitParchmentModeBar() { }
+
+        void SyncParchmentModeBar(bool visible) => RefreshMapViewBar();
+
+        void InitMapViewBar()
         {
             var frame = minimap?.Frame;
-            if (frame == null || parchmentModeBar != null) return;
+            if (frame == null || parchmentModeBar != null || hudModeList == null || hudModeList.Count == 0) return;
 
-            // The actual floating frame owns hit testing, dragging, reset, collapse and screenshot visibility.
-            // Only reserve space inside it when the upper edge of the screen leaves no room above it.
             parchmentModeSpacer = new VisualElement { pickingMode = PickingMode.Ignore };
             parchmentModeSpacer.AddToClassList("ec-parchment-mode-spacer");
             frame.Insert(0, parchmentModeSpacer);
 
-            parchmentModeBar = new VisualElement { name = "ecParchmentModeBar" };
+            parchmentModeBar = new VisualElement { name = "ecMapViewBar" };
             parchmentModeBar.AddToClassList("ec-frame");
-            parchmentModeBar.AddToClassList("ec-parchment-mode-bar");
-            parchmentModeBar.AddToClassList("ec-hidden");
-            frame.Add(parchmentModeBar);
+            parchmentModeBar.AddToClassList("ec-mapview-bar");
+            // It lives in the HUD layer, not inside the minimap: the HUD sits above the whole map
+            // viewport, so a child of the viewport can lose clicks to any HUD panel over it.
+            // Below the window layer, so open windows still cover it.
+            int windows = hudWindows != null ? hud.IndexOf(hudWindows) : -1;
+            if (windows >= 0) hud.Insert(windows, parchmentModeBar); else hud.Add(parchmentModeBar);
+            mapViewTabs = new VisualElement();
+            mapViewTabs.AddToClassList("ec-mapview-tabs");
+            mapViewChipRow = new VisualElement();
+            parchmentModeBar.Add(mapViewTabs);
+            parchmentModeBar.Add(mapViewChipRow);
 
             parchmentModeHint = new MapHoverTooltip { name = "ecParchmentModeHint" };
             hud.Insert(0, parchmentModeHint);
 
-            AddMode(ParchmentTheme.Terrain, "地形", "nat_terrain", "查看山川地貌与水系");
-            AddMode(ParchmentTheme.NaturalProvinces, "省界", "civ_atlas", "查看按山脊、河流和海岸划分的自然省块");
-            AddMode(ParchmentTheme.Political, "政治", "civ_crown", "查看疆域、宗主与法理层级");
-            AddMode(ParchmentTheme.Religion, "宗教", "iconToolHolyCity", "查看各地信仰的分布");
-            AddMode(ParchmentTheme.Culture, "文化", "realm_culture_kingdom", "查看各地的文化归属");
-            AddMode(ParchmentTheme.Development, "发展度", "civ_build", "比较各地的发展水平");
-            AddMode(ParchmentTheme.Population, "人口", "iconPopulation50", "比较各地的人口规模");
-            AddMode(ParchmentTheme.Government, "政体", "governance_layer", "查看各国施行的政体");
+            BuildMapViewGroups();
+            for (int i = 0; i < mapViewGroups.Count; i++)
+            {
+                int index = i;
+                var group = mapViewGroups[i];
+                group.Tab = Hud.Button("ec-mapview-tab", group.Icon, group.Name, () => ShowMapViewGroup(index));
+                group.Tab.RemoveFromClassList("ec-frame");
+                group.Tab.tooltip = group.Name + "地图";
+                mapViewTabs.Add(group.Tab);
+                group.Chips = new VisualElement();
+                group.Chips.AddToClassList("ec-mapview-chips");
+                mapViewChipRow.Add(group.Chips);
+                foreach (var tool in group.Maps)
+                {
+                    var t = tool;
+                    var chip = Hud.Button("ec-mapview-chip", t.Icon, t.Name, () => { RunHudTool(t); RefreshMapViewBar(); });
+                    chip.RemoveFromClassList("ec-frame");
+                    chip.tooltip = string.IsNullOrEmpty(t.Hint) ? t.Name : t.Name + "：" + t.Hint;
+                    if (t.StayOpen) chip.AddToClassList("ec-mapview-toggle");
+                    if (mapViewNames.TryGetValue(t, out var name)) chip.name = name;
+                    chip.RegisterCallback<PointerEnterEvent>(_ => QueueParchmentModeHint(chip));
+                    chip.RegisterCallback<PointerLeaveEvent>(_ => HideParchmentModeHint());
+                    mapViewChips.Add((chip, t));
+                    group.Chips.Add(chip);
+                }
+            }
 
             // The minimap recenters on release; the viewport pans, edits and zooms on bubbling events.
             parchmentModeBar.RegisterCallback<PointerDownEvent>(e => e.StopPropagation());
@@ -58,59 +102,129 @@ namespace Orbis.Flat
             {
                 if (e.newRect.size != e.oldRect.size) LayoutParchmentModeBar();
             });
-
-            void AddMode(ParchmentTheme theme, string label, string icon, string hint)
-            {
-                var button = new Button(Background.FromTexture2D(Hud.IconTexture(icon)), () => SetParchmentTheme(theme))
-                {
-                    name = "ecParchmentMode" + theme,
-                    text = label,
-                    tooltip = hint
-                };
-                button.AddToClassList("ec-click");
-                button.AddToClassList("ec-arc-chip");
-                button.AddToClassList("ec-parchment-mode");
-                if (label.Length > 2) button.AddToClassList("ec-parchment-mode-long");
-                foreach (var child in button.Children())
-                {
-                    child.pickingMode = PickingMode.Ignore;
-                    if (child is TextElement) child.AddToClassList("ec-label");
-                }
-                var mark = new VisualElement { pickingMode = PickingMode.Ignore };
-                mark.AddToClassList("ec-parchment-mode-mark");
-                button.Add(mark);
-                button.RegisterCallback<PointerEnterEvent>(_ => QueueParchmentModeHint(button));
-                button.RegisterCallback<PointerLeaveEvent>(_ => HideParchmentModeHint());
-                button.RegisterCallback<FocusInEvent>(_ => QueueParchmentModeHint(button));
-                button.RegisterCallback<FocusOutEvent>(_ => HideParchmentModeHint());
-                parchmentModeButtons.Add(theme, button);
-                parchmentModeBar.Add(button);
-            }
+            ShowMapViewGroup(Math.Max(0, ActiveMapViewGroup()));
         }
 
-        void SyncParchmentModeBar(bool visible)
+        void BuildMapViewGroups()
+        {
+            mapViewGroups.Clear();
+            var cats = hudModeList[0].Categories;
+            HudCategory Cat(string name) => cats.Find(c => c.Name == name);
+            MapViewGroup Group(string name, string icon)
+            {
+                var g = new MapViewGroup { Name = name, Icon = icon };
+                mapViewGroups.Add(g);
+                return g;
+            }
+            bool parchment = CoreEnabled;
+
+            var nature = Group("自然", "nat_terrain");
+            if (Cat("自然") is HudCategory n) nature.Maps.AddRange(n.Tools);
+            if (parchment) nature.Maps.Add(ParchmentMap(ParchmentTheme.Terrain, "纸图山川", "civ_atlas", "羊皮纸风格的山川地貌与水系"));
+
+            var climate = Group("气候", "nat_climate");
+            if (Cat("气候") is HudCategory c) climate.Maps.AddRange(c.Tools);
+
+            var water = Group("水文", "nat_lake");
+            if (Cat("水文") is HudCategory h) water.Maps.AddRange(h.Tools);
+
+            var politics = Group("政治", "civ_crown");
+            var society = Group("社会", "realm_culture_kingdom");
+            if (parchment)
+            {
+                politics.Maps.Add(ParchmentMap(ParchmentTheme.Political, "政区", "civ_crown", "行政区划：疆域、宗主与帝国/王国各级政区，左下角可切换层级"));
+                politics.Maps.Add(ParchmentMap(ParchmentTheme.NaturalProvinces, "省界", "civ_atlas", "按山脊、河流和海岸划分的自然省块"));
+                society.Maps.Add(ParchmentMap(ParchmentTheme.Religion, "宗教", "iconToolHolyCity", "各地信仰的分布"));
+                society.Maps.Add(ParchmentMap(ParchmentTheme.Culture, "文化", "realm_culture_kingdom", "各地的文化归属"));
+                society.Maps.Add(ParchmentMap(ParchmentTheme.Development, "发展度", "civ_build", "各地的发展水平"));
+                society.Maps.Add(ParchmentMap(ParchmentTheme.Population, "人口", "iconPopulation50", "各地的人口规模"));
+                society.Maps.Add(ParchmentMap(ParchmentTheme.Government, "政体", "governance_layer", "各国施行的政体"));
+            }
+            if (Cat("人文") is HudCategory human)
+                foreach (var tool in human.Tools)
+                    (tool.Name == "作物承载" ? society : politics).Maps.Add(tool);
+        }
+
+        HudTool ParchmentMap(ParchmentTheme theme, string name, string icon, string hint)
+        {
+            var tool = new HudTool
+            {
+                Name = name, Icon = icon, Hint = hint + "。",
+                Run = () => ShowParchmentTheme(theme),
+                IsOn = () => layerField.index == (int)MapLayer.Ck3Atlas && parchmentTheme == theme
+            };
+            mapViewNames[tool] = "ecParchmentMode" + theme;
+            return tool;
+        }
+
+        void ShowParchmentTheme(ParchmentTheme theme)
+        {
+            if (layerField.index != (int)MapLayer.Ck3Atlas) ChooseLayer(MapLayer.Ck3Atlas);
+            SetParchmentTheme(theme);
+        }
+
+        void ShowMapViewGroup(int index)
+        {
+            if (index < 0 || index >= mapViewGroups.Count) return;
+            mapViewGroup = index;
+            HideParchmentModeHint();
+            for (int g = 0; g < mapViewGroups.Count; g++) mapViewGroups[g].Chips.EnableInClassList("ec-hidden", g != index);
+            RefreshMapViewBar();
+        }
+
+        // Which group holds the map now on screen; switches (国名大字, 同月对比 …) don't count.
+        int ActiveMapViewGroup()
+        {
+            for (int g = 0; g < mapViewGroups.Count; g++)
+                foreach (var tool in mapViewGroups[g].Maps)
+                    if (!tool.StayOpen && ToolOn(tool)) return g;
+            return -1;
+        }
+
+        static bool ToolOn(HudTool tool)
+        {
+            if (tool.IsOn == null) return false;
+            try { return tool.IsOn(); } catch { return false; }
+        }
+
+        void RefreshMapViewBar()
         {
             if (parchmentModeBar == null) return;
-            if (visible && displayedParchmentTheme != parchmentTheme)
+            bool visible = World != null && !Busy && !screenshotMode;
+            if (visible != parchmentModeBarVisible)
             {
-                displayedParchmentTheme = parchmentTheme;
-                foreach (var entry in parchmentModeButtons)
-                    Hud.State(entry.Value, entry.Key == parchmentTheme);
+                parchmentModeBarVisible = visible;
+                parchmentModeBar.EnableInClassList("ec-hidden", !visible);
+                if (visible) LayoutParchmentModeBar();
+                else { parchmentModeSpacer.style.height = 0f; HideParchmentModeHint(); }
             }
-            if (visible == parchmentModeBarVisible) return;
-            parchmentModeBarVisible = visible;
-            parchmentModeBar.EnableInClassList("ec-hidden", !visible);
-            if (visible) LayoutParchmentModeBar();
-            else
+            if (!visible) return;
+            // When the map itself changes, the switcher follows it to the group that holds it.
+            int layer = layerField.index;
+            ParchmentTheme? theme = layer == (int)MapLayer.Ck3Atlas ? parchmentTheme : (ParchmentTheme?)null;
+            int active = ActiveMapViewGroup();
+            if (layer != mapViewLayer || theme != mapViewTheme)
             {
-                parchmentModeSpacer.style.height = 0f;
-                HideParchmentModeHint();
+                mapViewLayer = layer;
+                mapViewTheme = theme;
+                if (active >= 0 && active != mapViewGroup) { ShowMapViewGroup(active); return; }
+            }
+            for (int g = 0; g < mapViewGroups.Count; g++)
+            {
+                var tab = mapViewGroups[g].Tab;
+                tab.EnableInClassList("ec-on", g == mapViewGroup);
+                tab.EnableInClassList("ec-mapview-live", g == active && g != mapViewGroup);
+            }
+            foreach (var (el, tool) in mapViewChips)
+            {
+                el.EnableInClassList("ec-on", ToolOn(tool));
+                el.EnableInClassList("ec-off", tool.Run == null);
             }
         }
 
         static Rect PlaceParchmentModeBar(Rect viewportBounds, Rect frameBounds, float barHeight)
         {
-            float width = Mathf.Clamp(viewportBounds.width - 2f * ParchmentBarGap, 0f, 380f);
+            float width = Mathf.Clamp(Mathf.Max(frameBounds.width, 300f), 0f, Mathf.Min(380f, viewportBounds.width - 2f * ParchmentBarGap));
             float leftEdge = viewportBounds.xMin + ParchmentBarGap;
             float left = Mathf.Clamp(frameBounds.xMax - width, leftEdge,
                 Mathf.Max(leftEdge, viewportBounds.xMax - ParchmentBarGap - width));
@@ -122,7 +236,9 @@ namespace Orbis.Flat
         {
             if (!parchmentModeBarVisible) return;
             var frame = minimap.Frame;
-            if (minimap.Collapsed || frame.resolvedStyle.display == DisplayStyle.None)
+            bool frameShown = frame.resolvedStyle.display != DisplayStyle.None && !minimap.Collapsed;
+            parchmentModeBar.style.display = frameShown ? DisplayStyle.Flex : DisplayStyle.None;
+            if (!frameShown)
             {
                 HideParchmentModeHint();
                 return;
@@ -133,20 +249,19 @@ namespace Orbis.Flat
             if (!(limits.width > 1f && frameBounds.width > 1f)) return;
             float height = parchmentModeBar.layout.height;
             var bounds = PlaceParchmentModeBar(limits, frameBounds, height > 0f ? height : 0f);
-            parchmentModeBar.EnableInClassList("ec-parchment-mode-compact", bounds.width < 350f);
             parchmentModeBar.style.width = bounds.width;
-            var position = frame.WorldToLocal(viewport.LocalToWorld(bounds.position));
+            var position = hud.WorldToLocal(viewport.LocalToWorld(bounds.position));
             parchmentModeBar.style.left = position.x;
             parchmentModeBar.style.top = position.y;
             parchmentModeSpacer.style.height = Mathf.Max(0f, bounds.yMax + ParchmentBarGap - frameBounds.yMin);
         }
 
-        void QueueParchmentModeHint(Button button)
+        void QueueParchmentModeHint(VisualElement button)
         {
             HideParchmentModeHint();
             parchmentModeHintDelay = button.schedule.Execute(() =>
             {
-                if (!parchmentModeBarVisible || minimap.Collapsed || !minimap.Bound || screenshotMode) return;
+                if (!parchmentModeBarVisible || screenshotMode) return;
                 parchmentModeHint.Show(button.tooltip);
                 var bounds = button.worldBound;
                 parchmentModeHint.PositionAt(new Vector2(bounds.center.x, bounds.yMin));
@@ -157,7 +272,7 @@ namespace Orbis.Flat
         {
             parchmentModeHintDelay?.Pause();
             parchmentModeHintDelay = null;
-            parchmentModeHint.Hide();
+            parchmentModeHint?.Hide();
         }
     }
 }

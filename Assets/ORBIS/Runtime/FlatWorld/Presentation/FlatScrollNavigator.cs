@@ -448,8 +448,7 @@ namespace Orbis.Flat
         }
         public void OpenAtlas(double day)
         {
-            // Flat unfolded strategic atlas has been retired in favor of the 3D Globe <-> Local Surface zoom flow.
-            GoGlobe(day);
+            if(!atlasMode)OpenStrategic(day);
         }
         public void Home(double day){GoGlobe(day);if(!globeSpinLocked)orbitRotation=Quaternion.Euler(18,0,0);Tick(0,day);}
         public void Recenter(PlanetLocation location,double day)

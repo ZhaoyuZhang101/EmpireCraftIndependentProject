@@ -22,7 +22,7 @@ namespace Orbis.Flat
         const string HudGlobeLockPref = "EmpireCraft.GlobeSpinLock";
         static readonly string[] HudThemes = { "lacquer", "star", "atlas", "slate" };
         static readonly string[] HudThemeNames = { "漆器朱", "星图青铜", "舆图羊皮", "石青白玉" };
-        const int HudFeedRows = 5, HudCompactRows = 8;
+        const int HudFeedRows = 5, HudCompactRows = 5;
 
         VisualElement hud, hudEra, hudModes, hudModesBody, hudViews, hudViewsBody, hudRail, hudRailList,
             hudPop, hudPopGrid, hudPopIcon, hudInfo, hudInfoButtons, hudBrush, hudBrushBody,
@@ -128,6 +128,7 @@ namespace Orbis.Flat
                 var b = Hud.Button("ec-mode", hudModeList[i].Icon, hudModeList[i].Name, () => SelectHudMode(index));
                 hudModeButtons.Add(b); hudModesBody.Add(b);
             }
+            InitMapViewBar();
             hudWindows.RegisterCallback<PointerDownEvent>(e =>
             {
                 if (e.target == hudWindows && (hudWindow == null || !hudWindow.IsCollapsed)) CloseHudWindow();
@@ -253,11 +254,20 @@ namespace Orbis.Flat
                 var miniFrame = minimap.Frame;
                 var miniHead = new VisualElement { name = "ecMinimapHead", tooltip = "按住拖动小地图；双击复位" };
                 miniHead.AddToClassList("ec-mini-hd");
-                miniHead.Add(Hud.Icon("civ_atlas", "ec-sm"));
-                miniHead.Add(Hud.Text("小地图", "ec-ch-title"));
+                // The camera lives with the minimap: three views of one world, then two camera aids.
+                var cameraViews = new VisualElement { name = "ecCameraViews" };
+                cameraViews.AddToClassList("ec-camera-views");
+                AddCameraView(cameraViews, "星球", Home, () => navigation && navigation.IsGlobe || navigation && navigation.IsTransitioning, "三维星球 (Home)");
+                AddCameraView(cameraViews, "展开", ToggleAtlas, () => navigation && navigation.IsAtlas, "展开的全球地图，再点一次回到之前的视图 (M)");
+                AddCameraView(cameraViews, "地表", Focus, () => navigation && navigation.IsFlat && !navigation.IsAtlas, "进入局部地表细看 (F)");
+                miniHead.Add(cameraViews);
                 var miniActions = new VisualElement();
                 miniActions.AddToClassList("ec-ch-actions");
                 miniHead.Add(miniActions);
+                var lockView = Hud.MiniButton("锁定", "锁定星球视角：不再随自转转动，固定在当前地区 (L)", ToggleHudGlobeSpinLock, "ec-camera-aid");
+                hudViewButtons.Add((lockView, () => hudGlobeSpinLocked));
+                miniActions.Add(lockView);
+                miniActions.Add(Hud.MiniButton("城镇", "在地表定位一座城镇，继续滚轮放大查看居民", OpenTownDemo, "ec-camera-aid"));
                 miniFrame.Insert(0, miniHead);
 
                 hudMinimapPanel = RegisterPanel(new HudFloatingPanel(
@@ -668,6 +678,8 @@ namespace Orbis.Flat
             }
 
             foreach (var tool in currentMode.RailShortcuts) AddHudRailTool(tool);
+            // Map views live in the switcher above the minimap; the rail only holds tools.
+            hudRailPanel?.SetLogicalVisible(currentMode.DirectRail);
             hudRail.EnableInClassList("ec-rail-dense", currentMode.DirectRail && hudDirectRailTools.Count > 5);
             hudModesPanel?.SetPillContent(currentMode.Icon, currentMode.Name);
             hudRailPanel?.SetPillContent(currentMode.Icon, currentMode.Name + "栏");
@@ -739,13 +751,6 @@ namespace Orbis.Flat
         // ---------- top-right view navigation + settings ----------
         void BuildHudViews()
         {
-            AddHudView("civ_globe", "星球", Home, () => navigation && !navigation.IsFlat, "返回三维星球视图 (Home)");
-            AddHudView(null, "锁定", ToggleHudGlobeSpinLock, () => hudGlobeSpinLocked, "锁定星球视角：不再显示星球自转，把视角固定在当前地区 (快捷键 L)");
-            AddHudView("civ_surface", "地表", Focus, () => navigation && navigation.IsFlat, "进入局部地表细看 (F)");
-            if (CoreEnabled) AddHudView("civ_crown", "政区", ToggleAdministrativeMap,
-                () => layerField.index == (int)MapLayer.Ck3Atlas && parchmentTheme == global::EmpireCraft.Core.ParchmentTheme.Political,
-                "打开行政区划图：疆域、宗主与帝国/王国/公国各级政区；上方可切换省界、宗教、文化等地图模式。再点一次返回");
-            AddHudView("civ_nations", "城镇", OpenTownDemo, null, "在地表定位一座城镇，继续滚轮放大查看居民");
             hudDemoReturnBtn = Hud.Button("ec-vbtn", "iconHistory", "返回原局", () => { try { ExitIsolatedDemoWorld(); } catch (Exception e) { SetStatus(e.Message); Debug.LogException(e); } });
             hudDemoReturnBtn.AddToClassList("ec-demo-return");
             hudDemoReturnBtn.AddToClassList("ec-on");
@@ -755,14 +760,11 @@ namespace Orbis.Flat
             AddHudView("TabColor", "设置", () => OpenHudWorld(0), () => hudWindow != null && hudWindowKey == "world", "打开世界设置中心");
         }
 
-        // One click from the top bar to the political (administrative) parchment map. The map-mode
-        // bar above the minimap only exists on the parchment layer, which was buried in a side list.
-        void ToggleAdministrativeMap()
+        void AddCameraView(VisualElement host, string text, Action click, Func<bool> on, string tooltip)
         {
-            bool parchment = layerField.index == (int)MapLayer.Ck3Atlas;
-            if (parchment && parchmentTheme == global::EmpireCraft.Core.ParchmentTheme.Political) { ChooseLayer(layerBeforeParchment); return; }
-            if (!parchment) ChooseLayer(MapLayer.Ck3Atlas);
-            SetParchmentTheme(global::EmpireCraft.Core.ParchmentTheme.Political);
+            var b = Hud.MiniButton(text, tooltip, () => { click(); TickEmpireHud(); }, "ec-camera-view");
+            host.Add(b);
+            hudViewButtons.Add((b, on));
         }
 
         void AddHudView(string icon, string text, Action click, Func<bool> on, string tooltip = null)
@@ -841,8 +843,9 @@ namespace Orbis.Flat
             int owner = World.Owner[selected];
             bool owned = owner >= 0 && owner < World.Nations.Count;
             bool hasNation = coreWorld != null ? (coreRealm != null && coreRealm.Alive) : owned;
-            hudInfoTitle.text = "地块 " + selected % World.Width + ", " + selected / World.Width;
-            hudInfoNote.text = coreNote ?? (owned ? World.Nations[owner].Name : "无主");
+            // The place leads; the grid coordinates are a footnote.
+            hudInfoTitle.text = coreNote ?? (owned ? World.Nations[owner].Name : "无主之地");
+            hudInfoNote.text = "地块 " + selected % World.Width + ", " + selected / World.Width;
             hudInfoPanel?.SetPillContent("civ_surface", hasNation ? (coreRealm != null ? coreRealm.Name : World.Nations[owner].Name) : "地块");
             hudInfoNationBtn?.EnableInClassList("ec-hidden", !hasNation);
             var harvestState = FlatHarvestResources.Of(World);
@@ -851,28 +854,48 @@ namespace Orbis.Flat
             hudInfoHuntBtn?.EnableInClassList("ec-hidden", !canHuntHere);
             hudInfoChopBtn?.EnableInClassList("ec-hidden", !canChopHere);
 
-            int totalRows = 0;
-            int shown = 0;
-            var lines = info.text.Split('\n');
-            foreach (var raw in lines)
+            hudInfoLines.Clear();
+            foreach (var raw in info.text.Split('\n'))
             {
                 string line = raw.Trim();
                 if (line.Length == 0 || line.StartsWith("TILE") || line.StartsWith("ZONE")) continue;
-                totalRows++;
-                if (!hudInfoExpanded && shown >= HudCompactRows) continue;
                 int colon = line.IndexOf('：');
                 string key = colon > 0 ? line.Substring(0, colon) : null;
+                string value = colon > 0 ? line.Substring(colon + 1).Trim() : line;
                 // With the core on, ownership and people are the core's: the city's realm and its count.
-                if (coreNote != null && key == "归属") { SetHudInfoRow(shown++, "归属", coreNote); continue; }
-                if (coreNote != null && key == "人口") { SetHudInfoRow(shown++, "城中人口", corePop >= 0 ? corePop.ToString("N0") : "—"); continue; }
-                if (colon > 0) SetHudInfoRow(shown++, key, line.Substring(colon + 1));
-                else if (line.EndsWith("以下") || line.Contains(" m · ")) SetHudInfoRow(shown++, "海拔", line);
-                else SetHudInfoRow(shown++, "", line);
+                if (coreNote != null && key == "归属") value = coreNote;
+                else if (coreNote != null && key == "人口") { key = "城中人口"; value = corePop >= 0 ? corePop.ToString("N0") : "—"; }
+                else if (key == null && (line.EndsWith("以下") || line.Contains(" m · "))) key = "海拔";
+                // The title already names the holder, and open land has no townsfolk to count.
+                if (key == "归属" && value == hudInfoTitle.text || key == "城中人口" && corePop < 0) continue;
+                hudInfoLines.Add((HudInfoRank(key), hudInfoLines.Count, key ?? "", value));
+            }
+            // What a player asks first (who holds it, what ground it is) before survey data.
+            hudInfoLines.Sort((a, b) => a.rank != b.rank ? a.rank.CompareTo(b.rank) : a.order.CompareTo(b.order));
+            int totalRows = hudInfoLines.Count;
+            int shown = 0;
+            foreach (var line in hudInfoLines)
+            {
+                if (!hudInfoExpanded && shown >= HudCompactRows) break;
+                SetHudInfoRow(shown++, line.key, line.value);
             }
 
             hudExpand.EnableInClassList("ec-hidden", totalRows <= HudCompactRows);
             Hud.SetText(hudExpand, hudInfoExpanded ? "收起" : "详情 (" + totalRows + ")");
             for (int i = 0; i < hudInfoPool.Count; i++) hudInfoPool[i].row.EnableInClassList("ec-hidden", i >= shown);
+        }
+
+        readonly List<(int rank, int order, string key, string value)> hudInfoLines = new List<(int, int, string, string)>();
+        static readonly string[] HudInfoFirst = { "归属", "城中人口", "人口", "地表", "自然地理", "海拔", "水体", "气候" };
+        static readonly string[] HudInfoLast = { "选中位置", "地表判定", "柯本", "坐标" };
+
+        static int HudInfoRank(string key)
+        {
+            if (string.IsNullOrEmpty(key)) return 50;
+            int first = Array.IndexOf(HudInfoFirst, key);
+            if (first >= 0) return first;
+            foreach (var last in HudInfoLast) if (key.StartsWith(last)) return 100;
+            return 20;
         }
 
         void SetHudInfoRow(int index, string key, string value)
@@ -1105,6 +1128,7 @@ namespace Orbis.Flat
             Hud.SetText(hudSpeed, speed + "×");
             if (hudDemoReturnBtn != null) hudDemoReturnBtn.EnableInClassList("ec-hidden", !IsDemoWorldActive);
             foreach (var (el, on) in hudViewButtons) Hud.State(el, false, on());
+            RefreshMapViewBar();
             RefreshHudToolStates();
             UpdateHudBrushBar();
 

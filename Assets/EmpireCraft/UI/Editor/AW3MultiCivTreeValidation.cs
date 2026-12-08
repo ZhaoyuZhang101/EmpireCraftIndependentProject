@@ -120,14 +120,15 @@ namespace EmpireCraft.EditorTools
                         bool hasCross = labels.Any(l => l.text.Contains("跨文明影响与外邦采纳"));
                         Check(hasMultiCiv && hasReligion && hasCross,
                             "Page 0 (学派与国教总览) renders multi-civilization filters, derived State Religions & Cross-Civ Influence card");
-                        // Verify flat unfolded strategic atlas ('总览') button is completely removed from top HUD view bar & nav.OpenAtlas stays on 3D Globe!
-                        var hudViews = Get<VisualElement>(app, "hudViewsBody");
-                        var viewBtnLabels = hudViews?.Query<Label>().ToList().Select(l => l.text).ToList() ?? new List<string>();
-                        bool atlasBtnRemoved = !viewBtnLabels.Contains("总览") && viewBtnLabels.Contains("星球") && viewBtnLabels.Contains("地表");
+                        // The camera views sit on the minimap header: globe, unfolded map and surface.
+                        var cameraViews = Get<VisualElement>(app, "viewport")?.Q("ecCameraViews");
+                        var viewBtnLabels = cameraViews?.Query<Label>().ToList().Select(l => l.text).ToList() ?? new List<string>();
+                        bool cameraViewsPresent = viewBtnLabels.Contains("星球") && viewBtnLabels.Contains("展开") && viewBtnLabels.Contains("地表");
                         nav.OpenAtlas(app.CalendarDay);
-                        bool atlasDisabled = !nav.IsAtlas;
-                        Check(atlasBtnRemoved && atlasDisabled,
-                            $"Flat unfolded strategic atlas ('总览') removed from HUD view bar ({string.Join("|", viewBtnLabels)}) and nav.IsAtlas={nav.IsAtlas}");
+                        bool atlasOpens = nav.IsAtlas;
+                        nav.GoGlobe(app.CalendarDay);
+                        Check(cameraViewsPresent && atlasOpens && !nav.IsAtlas,
+                            $"Camera views on the minimap ({string.Join("|", viewBtnLabels)}); the unfolded map opens (IsAtlas={atlasOpens}) and closes back to the globe");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "01_multiciv_overview_religion.png"));
 
                         // Switch to Page 1: Visual Lineage Tree for Confucianism (3+ gens, deceased founder + living successor + disciples!)

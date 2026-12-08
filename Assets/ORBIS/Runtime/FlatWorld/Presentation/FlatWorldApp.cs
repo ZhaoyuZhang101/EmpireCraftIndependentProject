@@ -103,6 +103,7 @@ namespace Orbis.Flat
         Matrix4x4 lastEditView;
         Rect lastEditViewport;
         bool pointerOnTerrain,editPickValid;
+        bool mapKeyHeld;
         int editHit,editRevision;
         FlatBrushMode activeBrushMode=FlatBrushMode.SetHeight;
         bool paintingTerrain;
@@ -245,6 +246,7 @@ namespace Orbis.Flat
             viewport.RegisterCallback<PointerCaptureOutEvent>(e=>{if(e.target!=viewport||e.pointerId!=pointer)return;dragging=false;paintingTerrain=false;paintingRoad=false;lastBrushTile=lastRoadTile=-1;pendingDragDelta=Vector2.zero;if(navigation)navigation.IsPointerDragging=false;pointer=-1;});
             viewport.RegisterCallback<WheelEvent>(e=>{if(Busy)return;Zoom(e.delta.y,e.mousePosition);e.StopPropagation();});
             root.RegisterCallback<KeyDownEvent>(MapShortcut,TrickleDown.TrickleDown);
+            root.RegisterCallback<KeyUpEvent>(e=>{if(e.keyCode==KeyCode.M)mapKeyHeld=false;},TrickleDown.TrickleDown);
             viewport.RegisterCallback<KeyDownEvent>(e=>
             {
                 if(e.keyCode==KeyCode.Space){paused=!paused;UpdateHUD();}
@@ -266,14 +268,15 @@ namespace Orbis.Flat
         }
         void MapShortcut(KeyDownEvent e)
         {
-            if((e.keyCode!=KeyCode.Home&&e.keyCode!=KeyCode.L)||e.ctrlKey||e.commandKey||e.altKey)return;
+            if((e.keyCode!=KeyCode.M&&e.keyCode!=KeyCode.Home&&e.keyCode!=KeyCode.L)||e.ctrlKey||e.commandKey||e.altKey)return;
             var target=e.target as VisualElement;
             if(target is TextField||target?.GetFirstAncestorOfType<TextField>()!=null||ClimateStatisticsPanel?.IsOpen==true)return;
             if(e.keyCode==KeyCode.Home)Home();
             else if(e.keyCode==KeyCode.L){ToggleHudGlobeSpinLock();}
+            else if(!mapKeyHeld){mapKeyHeld=true;ToggleAtlas();}
             e.StopPropagation();
         }
-        void OnApplicationFocus(bool focused) { if (!focused) { pointerOnTerrain=false;if(EmpireRoadToolActive)ClearRoadGesture(); } }
+        void OnApplicationFocus(bool focused) { if (!focused) { mapKeyHeld=false;pointerOnTerrain=false;if(EmpireRoadToolActive)ClearRoadGesture(); } }
         void BindGroupedUI()
         {
             legend=root.Q<Label>("legend");waterStatus=root.Q<Label>("waterStatus");skyStatus=root.Q<Label>("skyStatus");
@@ -1026,7 +1029,14 @@ namespace Orbis.Flat
         void OpenAtlas()
         {
             if(World==null||Busy||!navigation)return;
-            Home();viewport.Focus();UpdateHUD();SetStatus("已返回三维星球视图，滚轮放大可无缝深入局部地表。");
+            navigation.OpenAtlas(CalendarDay);viewport.Focus();UpdateHUD();SetStatus("已展开全球地图：滚轮放大进入局部地表，M 返回之前的视图。");
+        }
+        // The unfolded world map: opens it, or returns to the globe or surface view it was opened from.
+        void ToggleAtlas()
+        {
+            if(World==null||Busy||!navigation)return;
+            navigation.ToggleStrategic(CalendarDay);viewport.Focus();UpdateHUD();
+            SetStatus(navigation.IsAtlas?"已展开全球地图：滚轮放大进入局部地表，M 返回之前的视图。":"已返回展开前的视图。");
         }
         public void ShowClimateStatistics(FlatBiomeStatistics biomeReferences=null)
         {

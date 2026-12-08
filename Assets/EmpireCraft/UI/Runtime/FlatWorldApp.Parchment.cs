@@ -543,13 +543,62 @@ namespace Orbis.Flat
                 if (area != null)
                 {
                     SetParchmentHover(area.Ink);
-                    aw3HoverTip.Show(area.Name);
+                    ShowParchmentAreaTip(w, area, tile);
                     aw3HoverTip.PositionAt(editPointer);
                     return;
                 }
             }
             SetParchmentHover(0);
             aw3HoverTip.Hide();
+        }
+
+        Region hoverArea;
+        int hoverAreaCity = int.MinValue, hoverAreaMonth = int.MinValue;
+        ParchmentLevel hoverAreaLevel;
+        readonly List<(string, string)> hoverAreaRows = new List<(string, string)>();
+
+        // The hover card for the political parchment: what the region is, who holds it and how
+        // large it is, and for the place under the pointer which town and realm rule it.
+        void ShowParchmentAreaTip(EmpireWorld w, Region area, int tile)
+        {
+            var city = w.CityAt(tile);
+            int cityId = city?.Alive == true ? city.Id : -1;
+            if (area == hoverArea && cityId == hoverAreaCity && parchmentLevel == hoverAreaLevel &&
+                w.Month == hoverAreaMonth && !aw3HoverTip.ClassListContains("ec-hidden")) return;
+            hoverArea = area; hoverAreaCity = cityId; hoverAreaLevel = parchmentLevel; hoverAreaMonth = w.Month;
+            hoverAreaRows.Clear();
+            string kindText;
+            var owner = EffectiveRealmAt(w, tile);
+            switch (area.Entity)
+            {
+                case Realm realm:
+                    kindText = (parchmentLevel == ParchmentLevel.Domains ? "宗主疆域" : "国家") +
+                        (realm.IsEmpire() ? " · 帝国" : "");
+                    if (realm.Ruler != null && realm.Ruler.Alive) hoverAreaRows.Add(("君主", realm.Ruler.Name));
+                    if (realm.Capital != null && realm.Capital.Alive) hoverAreaRows.Add(("都城", realm.Capital.Name));
+                    int cities = 0;
+                    foreach (var c in realm.Cities) if (c.Alive) cities++;
+                    hoverAreaRows.Add(("城池", cities + " 座"));
+                    hoverAreaRows.Add(("人口", Arc.Count(realm.CensusPopulation)));
+                    if (owner != null && owner != realm) hoverAreaRows.Add(("此地属", owner.Name));
+                    break;
+                case City district:
+                    kindText = district.IsCapital() ? "城市辖区 · 都城" : "城市辖区";
+                    if (district.Realm != null) hoverAreaRows.Add(("所属", district.Realm.Name));
+                    if (district.HasLeader()) hoverAreaRows.Add(("城主", district.Leader.Name));
+                    hoverAreaRows.Add(("人口", Arc.Count(district.Population)));
+                    hoverAreaRows.Add(("辖地", district.Tiles.Count.ToString("N0") + " 格"));
+                    break;
+                default:
+                    kindText = parchmentLevel == ParchmentLevel.EmpireTitles ? "帝国法理" : "王国法理";
+                    if (owner != null) hoverAreaRows.Add(("管辖国", owner.Name));
+                    if (city?.Alive == true) hoverAreaRows.Add(("城辖", city.Name));
+                    break;
+            }
+            var occupier = parchmentIndex?.Occupier(tile);
+            if (occupier != null) hoverAreaRows.Add(("占领国", occupier.Name));
+            if (area.Entity is Realm && city?.Alive == true) hoverAreaRows.Add(("此处城辖", city.Name));
+            aw3HoverTip.ShowCard(area.Name, kindText, Hud.Rgb(area.Color), hoverAreaRows, "点击查看详情");
         }
 
         void PickParchment(int tile, WaterKind water, Vector2 position, PlanetLocation location)
@@ -605,6 +654,12 @@ namespace Orbis.Flat
         void RefreshParchmentCard()
         {
             if (parchmentCard == null) return;
+            // The tile panel on the right already names the place, its holder and its province; the
+            // left card keeps only what a thematic map adds (the city's faith, culture, numbers …).
+            bool echoesTilePanel = parchmentTheme == ParchmentTheme.Political ||
+                parchmentTheme == ParchmentTheme.NaturalProvinces || parchmentTheme == ParchmentTheme.Terrain;
+            parchmentName.EnableInClassList("ec-hidden", echoesTilePanel);
+            parchmentNote.EnableInClassList("ec-hidden", echoesTilePanel);
             if (parchmentTheme != ParchmentTheme.Political) { RefreshThemeCard(); return; }
             foreach (var pair in parchmentButtons) pair.Value.EnableInClassList("ec-sel", pair.Key == parchmentLevel);
             var w = parchmentIndex?.World;
