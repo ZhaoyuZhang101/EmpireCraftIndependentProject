@@ -742,6 +742,9 @@ namespace Orbis.Flat
             AddHudView("civ_globe", "星球", Home, () => navigation && !navigation.IsFlat, "返回三维星球视图 (Home)");
             AddHudView(null, "锁定", ToggleHudGlobeSpinLock, () => hudGlobeSpinLocked, "锁定星球视角：不再显示星球自转，把视角固定在当前地区 (快捷键 L)");
             AddHudView("civ_surface", "地表", Focus, () => navigation && navigation.IsFlat, "进入局部地表细看 (F)");
+            if (CoreEnabled) AddHudView("civ_crown", "政区", ToggleAdministrativeMap,
+                () => layerField.index == (int)MapLayer.Ck3Atlas && parchmentTheme == global::EmpireCraft.Core.ParchmentTheme.Political,
+                "打开行政区划图：疆域、宗主与帝国/王国/公国各级政区；上方可切换省界、宗教、文化等地图模式。再点一次返回");
             AddHudView("civ_nations", "城镇", OpenTownDemo, null, "在地表定位一座城镇，继续滚轮放大查看居民");
             hudDemoReturnBtn = Hud.Button("ec-vbtn", "iconHistory", "返回原局", () => { try { ExitIsolatedDemoWorld(); } catch (Exception e) { SetStatus(e.Message); Debug.LogException(e); } });
             hudDemoReturnBtn.AddToClassList("ec-demo-return");
@@ -750,6 +753,16 @@ namespace Orbis.Flat
             hudViewsBody.Add(hudDemoReturnBtn);
             if (CoreEnabled) AddHudView("iconHistory", "存档", OpenCoreSaves, () => hudWindow != null && hudWindowKey == "saves", "保存或读取世界与列国存档");
             AddHudView("TabColor", "设置", () => OpenHudWorld(0), () => hudWindow != null && hudWindowKey == "world", "打开世界设置中心");
+        }
+
+        // One click from the top bar to the political (administrative) parchment map. The map-mode
+        // bar above the minimap only exists on the parchment layer, which was buried in a side list.
+        void ToggleAdministrativeMap()
+        {
+            bool parchment = layerField.index == (int)MapLayer.Ck3Atlas;
+            if (parchment && parchmentTheme == global::EmpireCraft.Core.ParchmentTheme.Political) { ChooseLayer(layerBeforeParchment); return; }
+            if (!parchment) ChooseLayer(MapLayer.Ck3Atlas);
+            SetParchmentTheme(global::EmpireCraft.Core.ParchmentTheme.Political);
         }
 
         void AddHudView(string icon, string text, Action click, Func<bool> on, string tooltip = null)
