@@ -15,7 +15,7 @@ namespace Orbis.Flat
         internal static readonly Color32[] Colours =
         {
             default, new Color32(238,232,220,170), new Color32(255,255,255,215), new Color32(255,240,170,235),
-            new Color32(255,216,110,245), new Color32(255,176,70,250), new Color32(214,72,52,245),
+            new Color32(255,216,110,245), new Color32(255,176,70,250), new Color32(128,58,186,245),
             new Color32(170,170,170,150), new Color32(226,204,158,175), new Color32(232,244,255,205)
         };
         internal static bool Major(EmpireRoadInk kind) => kind >= EmpireRoadInk.Imperial && kind <= EmpireRoadInk.Silk;
