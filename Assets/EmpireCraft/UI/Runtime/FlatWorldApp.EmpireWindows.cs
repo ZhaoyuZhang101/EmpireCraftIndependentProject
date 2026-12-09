@@ -604,6 +604,7 @@ namespace Orbis.Flat
             two.Add(raster);
 
             page.Add(two);
+            page.Add(BuildUpdateCard());
         }
     }
 }
