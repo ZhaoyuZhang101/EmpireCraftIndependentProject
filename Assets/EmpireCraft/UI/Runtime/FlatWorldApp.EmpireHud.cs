@@ -16,12 +16,14 @@ namespace Orbis.Flat
     {
         // The lacquer theme is the house style (docs/design/ui-style.md) and comes first; the
         // key changed with it so an older saved index does not pick another theme.
-        const string HudThemePref = "EmpireCraft.UiTheme2";
+        // UiTheme3：加了核心像素主题并设为默认(用户 2026-12-10 "先把核心管理页的像素主题搬过来")，旧的选择重置一次
+        const string HudThemePref = "EmpireCraft.UiTheme3";
+        const int DefaultHudTheme = 4;
         const string HudFontPref = "EmpireCraft.UiFont";
         const string HudFontSizePref = "EmpireCraft.UiFontSize";
         const string HudGlobeLockPref = "EmpireCraft.GlobeSpinLock";
-        static readonly string[] HudThemes = { "lacquer", "star", "atlas", "slate" };
-        static readonly string[] HudThemeNames = { "漆器朱", "星图青铜", "舆图羊皮", "石青白玉" };
+        static readonly string[] HudThemes = { "lacquer", "star", "atlas", "slate", "pixel" };
+        static readonly string[] HudThemeNames = { "漆器朱", "星图青铜", "舆图羊皮", "石青白玉", "核心像素" };
         const int HudFeedRows = 5, HudCompactRows = 5;
 
         VisualElement hud, hudEra, hudModes, hudModesBody, hudViews, hudViewsBody, hudRail, hudRailList,
@@ -65,11 +67,14 @@ namespace Orbis.Flat
             var tree = Resources.Load<VisualTreeAsset>("EmpireCraft/EmpireHud");
             if (!sheet || !tree) { Debug.LogWarning("EmpireCraft HUD assets missing; keeping the ORBIS sidebar."); return; }
             root.styleSheets.Add(sheet);
+            // 核心像素主题(Tools/HudTheme/make_pixel_theme.py 生成)
+            var pixelSheet = Resources.Load<StyleSheet>("EmpireCraft/EmpireHudPixelTheme");
+            if (pixelSheet) root.styleSheets.Add(pixelSheet);
             hud = tree.Instantiate().Q("ecHud");
             var app = viewport.parent;
             app.Insert(app.IndexOf(viewport) + 1, hud);
             root.AddToClassList("ec-hud-on");
-            hudTheme = Mathf.Clamp(PlayerPrefs.GetInt(HudThemePref, 0), 0, HudThemes.Length - 1);
+            hudTheme = Mathf.Clamp(PlayerPrefs.GetInt(HudThemePref, DefaultHudTheme), 0, HudThemes.Length - 1);
             hudFontId = HudTypography.FindOrDefault(PlayerPrefs.GetString(HudFontPref, HudTypography.DefaultFontId)).Id;
             hudFontSize = HudTypography.ClampSize(PlayerPrefs.GetInt(HudFontSizePref, HudTypography.DefaultFontSize));
             hudGlobeSpinLocked = PlayerPrefs.GetInt(HudGlobeLockPref, 0) != 0;

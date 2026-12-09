@@ -220,8 +220,9 @@ namespace Orbis.Flat
             new[] { new Color32(18, 28, 38, 255), new Color32(222, 184, 112, 255), new Color32(132, 214, 232, 255) },
             new[] { new Color32(60, 48, 34, 255), new Color32(238, 218, 170, 255), new Color32(196, 52, 40, 255) },
             new[] { new Color32(32, 41, 50, 255), new Color32(218, 226, 232, 255), new Color32(104, 190, 150, 255) },
+            new[] { new Color32(36, 41, 36, 255), new Color32(240, 199, 90, 255), new Color32(79, 148, 66, 255) },
         };
-        static readonly string[] HudThemeNotes = { "黑漆朱边、金角立体框与朱金配色", "青铜星盘、刻度与星芒", "羊皮舆图、绳纹与罗盘", "石青底板、白玉与铆钉" };
+        static readonly string[] HudThemeNotes = { "黑漆朱边、金角立体框与朱金配色", "青铜星盘、刻度与星芒", "羊皮舆图、绳纹与罗盘", "石青底板、白玉与铆钉", "核心管理页的金框青石、平涂卡片与像素按钮" };
 
         void BuildHudThemePage(VisualElement page)
         {
