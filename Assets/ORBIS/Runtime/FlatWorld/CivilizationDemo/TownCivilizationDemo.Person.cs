@@ -105,7 +105,7 @@ namespace Orbis.Flat
             var st = streetView;
             if (st?.Town == null || st.Site == null) return false;
             bool found = st.FindResident(inspected,out var r);
-            string activity = found && r.Drawn ? r.Activity : st.Town.IsNight ? "已回家休息" : "现居" + st.Site.Name;
+            string activity = found && r.Drawn ? st.Activity(r) : st.Town.IsNight ? "已回家休息" : "现居" + st.Site.Name;
             if (inspected.IsRecorded)
             {
                 // Route windows and wardrobe batches are transient. An open card

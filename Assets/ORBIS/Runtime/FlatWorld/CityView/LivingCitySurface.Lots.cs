@@ -37,6 +37,8 @@ namespace Orbis.Flat
         void DrawLots()
         {
             lotsInFront.Clear();
+            if (OpenRoom!=null && (frame.PixelsPerMetre<7 ||
+                !frame.Visible(P(OpenRoom.Centre),(float)(OpenRoom.Width+OpenRoom.Depth)))) CloseRoom();
             // Use the same variant and envelope on both sides of the switch. Hysteresis
             // keeps roof detail from blinking when the wheel spring comes to rest.
             finest = frame.PixelsPerMetre > (finest ? 2.25f : 2.65f);
@@ -52,6 +54,12 @@ namespace Orbis.Flat
                     var pos = P(b.Centre, .10f);
                     float h = Mathf.Max(10, b.Storeys * 3.5f);
                     if (!frame.Visible(pos + Vector3.up * (.5f*h), (width+depth+h)*.6f)) continue;
+                    if (b==OpenRoom)
+                    {
+                        DrawRoom(b,pos);
+                        HousesDrawn++;
+                        continue;
+                    }
                     uint hash = unchecked((uint)(int)(b.Centre.X*10) * 2654435761u ^ (uint)(int)(b.Centre.Y*10)*2246822519u);
                     Mesh mesh = Model(b, (int)((hash ^ (hash>>13)) % 6));
                     if (!mesh) continue;

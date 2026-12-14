@@ -95,13 +95,14 @@ namespace Orbis.Flat
             commands.Clear();
             Batches = HousesDrawn = 0;
             foreach (var group in groups.Values) group.Clear();
-            DrawLots();
             lanternCount = 0;
             BeginPeople(seconds);
+            DrawLots();
             DrawWalls(maps.SiegeOf(site.Key),dt);
             DrawNeighbours(nav,maps,tileAngle,dt);
             BindLanterns();
             DrawPeople();
+            DrawInside();
             actors?.PrepareStreets(nav.SurfaceMaterial,frame);
             bool shadow = RecordSunShadows();
             var desc = new RenderTextureDescriptor(camera.pixelWidth,camera.pixelHeight,RenderTextureFormat.ARGBHalf,24)
@@ -207,6 +208,7 @@ namespace Orbis.Flat
             groups.Clear();
             blocks.Clear();
             lotsInFront.Clear();
+            CloseRoom();
             ReleaseHouses();
             ReleasePeople();
             ReleaseWalls();

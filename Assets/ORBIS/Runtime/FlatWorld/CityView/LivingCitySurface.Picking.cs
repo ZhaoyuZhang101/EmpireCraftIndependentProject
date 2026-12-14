@@ -42,6 +42,7 @@ namespace Orbis.Flat
 
         internal bool FindResident(TownPersonRef who,out TownCrowdResident result)
         {
+            if (RoomResident!=null && RoomResident.Person==who) {result=RoomResident;return true;}
             foreach (var r in residents)
             {
                 if (r.Person != who) continue;
@@ -57,7 +58,20 @@ namespace Orbis.Flat
         internal bool PersonAt(Vector2 pixel,out TownCrowdResident result)
         {
             result = null;
-            if (!Visible || WalkersDrawn == 0 || !frame.Viewport.Contains(pixel)) return false;
+            if (!Visible || !frame.Viewport.Contains(pixel)) return false;
+            if (RoomResident!=null && RoomResident.Drawn)
+            {
+                var feet=frame.Screen(RoomResident.Feet);
+                var span=frame.Screen(RoomResident.Head)-feet;
+                var to=pixel-feet;
+                float a=Mathf.Clamp01(Vector2.Dot(to,span)/Mathf.Max(.01f,span.sqrMagnitude));
+                if ((to-span*a).magnitude<=Mathf.Max(5,frame.PixelsPerMetre*.4f) && HouseAt(pixel,out _) == OpenRoom)
+                {
+                    result=RoomResident;
+                    return true;
+                }
+            }
+            if (WalkersDrawn == 0) return false;
             float max = Mathf.Max(5,frame.PixelsPerMetre*.40f);
             float best = max*max;
             float front = float.MaxValue;

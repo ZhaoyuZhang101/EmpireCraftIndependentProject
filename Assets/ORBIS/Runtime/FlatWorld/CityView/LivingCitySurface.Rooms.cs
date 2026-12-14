@@ -1,0 +1,161 @@
+using EmpireCraft.Core;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class LivingCitySurface
+    {
+        // One exposed ground floor. The mesh is shared with the building window,
+        // while the street, sun, shadows and people stay on the gameplay camera.
+        internal CityBuilding OpenRoom { get; private set; }
+        internal Vector3 RoomScale { get; private set; }
+        internal TownCrowdResident RoomResident { get; private set; }
+        internal int Indoors => RoomResident?.Drawn==true ? 1 : 0;
+        Mesh roomMesh;
+        Quaternion roomRotation;
+        Vector3 station;
+        float stationAngle;
+        BuildingInteriorKind roomKind;
+        bool audience;
+
+        static string Title(CityBuilding b) => b.Kind switch
+        {
+            CityBuildingKind.House or CityBuildingKind.Villa or CityBuildingKind.Rowhouse => "民居",
+            CityBuildingKind.Hut or CityBuildingKind.Longhouse => "居所",
+            CityBuildingKind.Workshop or CityBuildingKind.TimberYard => "工坊",
+            CityBuildingKind.Market or CityBuildingKind.TradeMarket => "市集",
+            CityBuildingKind.Granary or CityBuildingKind.FarmGranary => "粮仓",
+            CityBuildingKind.Hall or CityBuildingKind.TownCentre => "议事厅",
+            CityBuildingKind.Palace => "宫殿",
+            CityBuildingKind.Academy => "书院",
+            _ => null
+        };
+        internal bool RoomAt(Vector2 pixel,out CityBuilding building)
+        {
+            building=null;
+            if (!Visible || frame.PixelsPerMetre<7 || !frame.Viewport.Contains(pixel)) return false;
+            var b=HouseAt(pixel,out _);
+            if (b==null || Title(b)==null || b.Facility?.Construction>0) return false;
+            building=b;
+            return true;
+        }
+
+        internal string RoomTip(CityBuilding b) => Title(b)+(b==OpenRoom ? " · 点击合上屋顶" : " · 点击查看室内");
+        internal string Activity(TownCrowdResident who) => who!=null && who==RoomResident && OpenRoom!=null
+            ? Title(OpenRoom)+"室内 · "+(audience ? "接见来访者" :
+                roomKind==BuildingInteriorKind.Workshop ? "手工作业" : Town.IsNight ? "歇息" : "料理日常事务")
+            : who?.Activity;
+
+        internal void CloseRoom()
+        {
+            if (RoomResident!=null) RoomResident.Drawn=false;
+            RoomResident=null;
+            OpenRoom=null;
+            roomMesh=null;
+            audience=false;
+        }
+
+        internal void ToggleRoom(CityBuilding b)
+        {
+            bool same=b==OpenRoom;
+            CloseRoom();
+            if (same || b==null) return;
+            OpenRoom=b;
+            var civ=AW3SchoolCatalog.ResolveCivCircle(site.Family)??AW3CivCircle.Huaxia;
+            var style=TownArchitecture.ResolveAcademyStyle(family,civ);
+            roomKind=b.Kind switch
+            {
+                CityBuildingKind.Workshop or CityBuildingKind.TimberYard => BuildingInteriorKind.Workshop,
+                CityBuildingKind.Granary or CityBuildingKind.FarmGranary => BuildingInteriorKind.Granary,
+                CityBuildingKind.Market or CityBuildingKind.TradeMarket => BuildingInteriorKind.Market,
+                CityBuildingKind.Palace or CityBuildingKind.Hall or CityBuildingKind.TownCentre
+                    or CityBuildingKind.Academy => BuildingInteriorKind.Hall,
+                _ => BuildingInteriorKind.Cottage
+            };
+            audience=b.Kind==CityBuildingKind.Palace && !site.Village && site.City!=null && site.City.Realm?.Capital==site.City;
+            roomMesh=b.Kind switch
+            {
+                CityBuildingKind.Palace => TownArchitecture.RoyalCourtHallMesh(style),
+                CityBuildingKind.Academy => TownArchitecture.AcademyInteriorHallMesh(style,b.Facility?.Tier??1),
+                _ => TownArchitecture.BuildingInteriorHallMesh(roomKind,style)
+            };
+
+            // Pick a cut side once on opening. Do not flip the furniture as the user pans.
+            var along=P(b.Axis);
+            var normal=P(b.Axis.Perp);
+            bool across=Mathf.Abs(Vector3.Dot(along,frame.Forward))>Mathf.Abs(Vector3.Dot(normal,frame.Forward));
+            var back=across?along:normal;
+            roomRotation=Quaternion.LookRotation(Vector3.Dot(back,frame.Forward)<0 ? -back : back,Vector3.up);
+            var bounds=roomMesh.bounds;
+            RoomScale=new Vector3((float)(across?b.Depth:b.Width)/bounds.size.x,
+                1,(float)(across?b.Width:b.Depth)/bounds.size.z);
+        }
+
+        void DrawRoom(CityBuilding b,Vector3 pos)
+        {
+            var bounds=roomMesh.bounds;
+            Vector3 foot=new Vector3(bounds.center.x,bounds.min.y,bounds.center.z);
+            var origin=pos-roomRotation*Vector3.Scale(foot,RoomScale);
+            Enqueue(roomMesh,Matrix4x4.TRS(origin,roomRotation,RoomScale));
+            lotsInFront.Add(new LotHit(b,pos,roomRotation,Vector3.Scale(bounds.size,RoomScale)));
+            var task=roomKind switch
+            {
+                BuildingInteriorKind.Workshop=>InteriorStationKind.CarpenterBench,
+                BuildingInteriorKind.Market=>InteriorStationKind.ShopCounter,
+                BuildingInteriorKind.Granary=>InteriorStationKind.GrainSacks,
+                BuildingInteriorKind.Hall=>InteriorStationKind.MagistrateDesk,
+                _=>InteriorStationKind.DiningTable
+            };
+            var pose=TownArchitecture.BuildingStationPose(roomKind,task,0);
+            var point=b.Kind==CityBuildingKind.Palace ? new Vector3(0,.68f,2.1f) :
+                b.Kind==CityBuildingKind.Academy ? new Vector3(1.45f,.08f,-.75f) :
+                // The existing dining station is on a stool in the dialogue stage.
+                // A standing Han character needs the clear aisle beside that stool.
+                roomKind==BuildingInteriorKind.Cottage ? new Vector3(-1.70f,.046f,-.78f) : pose.pos;
+            station=origin+roomRotation*Vector3.Scale(point,RoomScale);
+            stationAngle=pose.yawDeg;
+            if(Town!=null && Town.IsNight)AddLantern(origin+Vector3.up*2,5.2f);
+        }
+
+        void DrawInside()
+        {
+            if (OpenRoom==null || actors==null || residents.Count==0 || Town==null) return;
+            // Reserve a member of the existing visual census. Never duplicate an
+            // outdoor worker, create a new person, or write jobs to the simulation.
+            if (audience)
+            {
+                var ruler=site.City?.Realm?.Ruler;
+                if (ruler==null || !ruler.Alive || ruler.City!=site.City || site.City.Realm.Capital!=site.City)
+                {
+                    RoomResident=null;
+                    return;
+                }
+                if (RoomResident?.Record!=ruler)
+                    RoomResident=new TownCrowdResident(site,0,ruler,residents[0].Route,(uint)ruler.Id,true);
+            }
+            else
+            {
+                if (RoomResident?.Record!=null && !Eligible(RoomResident.Record,site.City))RoomResident=null;
+                if (RoomResident==null)
+                {
+                    int start=(int)(CityRng.Hash(plan.City.Site.Seed,(long)OpenRoom.Centre.X,(long)OpenRoom.Centre.Y)%(ulong)residents.Count);
+                    for(int i=0;i<residents.Count;i++)
+                    {
+                        var r=residents[(i+start)%residents.Count];
+                        if (r.Drawn || r.Carrying || r.AgeClass!=0 || r.Record!=null && !Eligible(r.Record,site.City)) continue;
+                        RoomResident=r;
+                        break;
+                    }
+                }
+            }
+            var resident=RoomResident;
+            if (resident==null) return;
+            resident.Drawn=frame.Visible(station,2) && WalkersDrawn<actors.Limit;
+            if (!resident.Drawn) return;
+            resident.Feet=station;
+            resident.Head=station+Vector3.up*1.68f;
+            resident.Motion=roomKind==BuildingInteriorKind.Workshop && !Town.IsNight ? TownStreetMotion.Work : TownStreetMotion.Idle;
+            actors.Add(resident,0,Matrix4x4.TRS(station,roomRotation*Quaternion.Euler(0,stationAngle,0),Vector3.one),streetTime);
+        }
+    }
+}

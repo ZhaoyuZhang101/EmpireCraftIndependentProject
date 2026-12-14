@@ -217,6 +217,41 @@ namespace Orbis.Flat
             Shot("wall-restored");
         }
 
+        static async Task CheckHome(CityBuilding house, float ppt)
+        {
+            var xy=new Vector2((float)house.Centre.X,(float)house.Centre.Y);
+            nav.BeginTownView(site.Offset(xy),ppt*63,app.CalendarDay);
+            await Frames(14);
+            var layer=demo.Streets;
+            var spot=layer.Frame.Screen(new Vector3(xy.x,2,xy.y));
+            Check(layer.HouseAt(spot,out _)==house, "missed occupied lot");
+            var before=Shot("house",true);
+            Check(demo.Pick(spot),"click on a house was ignored");
+            await Frames(4);
+            Check(layer.OpenRoom==house && layer.RoomScale.x>0 && layer.RoomScale.y==1, "room left its lot");
+            var open=Shot("interior",true);
+            int changed=0;
+            for(int i=0;i<before.Length;i++) if(Math.Abs(before[i].r-open[i].r)>32)changed++;
+            Check(changed>17000,"roof still covers the room");
+            Report($"interior {house.Kind}, size={house.Width:F1}x{house.Depth:F1}, scale={layer.RoomScale} affected={changed}, indoors={layer.Indoors}");
+            Check(layer.Indoors>0,"room has no resident");
+            if (layer.Indoors>0)
+            {
+                var guest=layer.RoomResident;
+                var p=layer.Frame.Screen((guest.Feet+guest.Head)*.5f);
+                Check(demo.Pick(p) && demo.Inspected==guest.Person && demo.TryReadPerson(out var card)
+                    && card.Activity.Contains("室内"),"cannot select the resident inside");
+                demo.ClosePerson();
+            }
+            var edge=layer.Frame.Screen(new Vector3(xy.x, .3f,xy.y));
+            Check(demo.Pick(edge) && layer.OpenRoom==null,"second click did not close cutaway");
+            await Frames(2);
+            Check(demo.Pick(spot),"could not open twice");
+            nav.BeginTownView(site.Location,ppt*4,app.CalendarDay);
+            await Frames(10);
+            Check(layer.OpenRoom==null,"interior stayed active at city scale");
+        }
+
         static async Task Observe()
         {
             int code = 1;
@@ -354,6 +389,7 @@ namespace Orbis.Flat
                         Check(cast > 750,"missing cast shadows");
                         ground.SetFloat("_FlatDayNight",old);
                         ground.SetFloat("_FlatCloudShadows",clouds);
+                        await CheckHome(house,ppt);
                     }
                     if (plan.City.Walls.Any(r=>!r.Demolished && r.Gates.Count>0))
                     {

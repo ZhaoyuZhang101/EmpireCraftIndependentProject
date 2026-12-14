@@ -49,6 +49,7 @@ namespace Orbis.Flat
             count = Mathf.Min(count,Mathf.CeilToInt(Mathf.Sqrt(Mathf.Max(1,site.Population))*(site.Village ? 1.55f : 4f)));
             if (residents.Count == count && censusMonth == (ledger?.World.Month ?? 0)) return;
             censusMonth = ledger?.World.Month ?? 0;
+            RoomResident=null;
             residents.Clear();
             int n = routes.Routes.Count;
             if (n == 0 || count == 0) return;
@@ -102,7 +103,7 @@ namespace Orbis.Flat
             {
                 var r = residents[i];
                 r.Drawn = false;
-                if (i>=cap || (r.Record != null && !Eligible(r.Record,site.City))) continue;
+                if (r==RoomResident || i>=cap || (r.Record != null && !Eligible(r.Record,site.City))) continue;
                 r.AtNight = night;
                 r.InNightMarket = nightMarket;
                 r.ComputeScheduledState(streetTime,out float travel,out float lane,out bool returning,out bool stationary);
@@ -127,6 +128,7 @@ namespace Orbis.Flat
             routes?.Dispose();
             routes = null;
             censusMonth = -1;
+            RoomResident=null;
             residents.Clear();
             WalkersDrawn = 0;
         }

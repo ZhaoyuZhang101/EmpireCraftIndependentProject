@@ -11,6 +11,11 @@ namespace Orbis.Flat
 
         public static GameObject BuildingInteriorHall(Transform parent, BuildingInteriorKind kind, AcademyStyle style, int layer)
         {
+            return InteriorInstance(parent, $"{style}_{kind}_Interior", BuildingInteriorHallMesh(kind, style), layer);
+        }
+
+        internal static Mesh BuildingInteriorHallMesh(BuildingInteriorKind kind, AcademyStyle style)
+        {
             int idx = (int)style * 6 + (int)kind;
             if (!buildingInteriorMeshes[idx])
             {
@@ -18,10 +23,15 @@ namespace Orbis.Flat
                 BuildBuildingInteriorGeometry(art, kind, style);
                 buildingInteriorMeshes[idx] = art.Finish($"{style}_{kind}_Interior");
             }
-            return InteriorInstance(parent, $"{style}_{kind}_Interior", buildingInteriorMeshes[idx], layer);
+            return buildingInteriorMeshes[idx];
         }
 
         public static GameObject RoyalCourtHall(Transform parent, AcademyStyle style, int layer)
+        {
+            return InteriorInstance(parent, $"{style}_RoyalCourtHall", RoyalCourtHallMesh(style), layer);
+        }
+
+        internal static Mesh RoyalCourtHallMesh(AcademyStyle style)
         {
             int idx = (int)style;
             if (!royalCourtHallMeshes[idx])
@@ -30,7 +40,7 @@ namespace Orbis.Flat
                 BuildRoyalCourtGeometry(art, style);
                 royalCourtHallMeshes[idx] = art.Finish($"{style}_RoyalCourtHall");
             }
-            return InteriorInstance(parent, $"{style}_RoyalCourtHall", royalCourtHallMeshes[idx], layer);
+            return royalCourtHallMeshes[idx];
         }
 
         // ---------- Station Pose Lookup for Every Cutaway Building Interior ----------

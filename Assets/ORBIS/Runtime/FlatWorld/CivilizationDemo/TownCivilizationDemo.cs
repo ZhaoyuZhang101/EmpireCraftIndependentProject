@@ -582,9 +582,10 @@ namespace Orbis.Flat
         {
             string text = null;
             if (overTerrain && InStreets && streetView.PersonAt(screen,out var resident))
-                text = resident.Name + " · " + resident.Activity;
+                text = resident.Name + " · " + streetView.Activity(resident);
             else if (overTerrain && InStreets && streetView.GateAt(screen,out int gate)) text = streetView.GateTip(gate);
             else if (overTerrain && InStreets && streetView.WallAt(screen,out int section)) text = streetView.WallTip(section);
+            else if (overTerrain && InStreets && streetView.RoomAt(screen,out var building)) text = streetView.RoomTip(building);
             else if (overTerrain && !roads.TryInspectPioneer(cameraView, screen, out text))
                 gathering.TryHover(cameraView, screen, out text);
             hud.ShowGatheringTip(screen, text);
@@ -905,6 +906,12 @@ namespace Orbis.Flat
                     else host?.SetTownStatus("此处不适合演练，请选临陆地的完好墙段。");
                     return true;
                 }
+                if (streetView.RoomAt(screen,out var building))
+                {
+                    streetView.ToggleRoom(building);
+                    return true;
+                }
+                streetView.CloseRoom();
             }
             if (!InStreets && detailed == null && armies != null && armies.TryPickArmy(cameraView, screen, out var pickedRealm, out var pickedCorps))
             {
