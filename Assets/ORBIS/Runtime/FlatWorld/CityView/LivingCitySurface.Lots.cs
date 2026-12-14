@@ -150,7 +150,7 @@ namespace Orbis.Flat
                 case CityBuildingKind.Hearth: return CityModernModels.Hearth();
                 case CityBuildingKind.Pen: return CityModernModels.Pen();
                 case CityBuildingKind.Totem: return CityModernModels.Totem();
-                default: return CityModernModels.Get(b.Kind,(float)b.Width,(float)b.Depth,b.Storeys,v,family);
+                default: return CityModernModels.Get(b.Kind,(float)b.Width,(float)b.Depth,b.Storeys,v,family,finest);
             }
         }
     }

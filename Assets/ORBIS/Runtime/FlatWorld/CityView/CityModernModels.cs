@@ -189,11 +189,13 @@ namespace Orbis.Flat
         };
 
         // A mesh for exactly this size; sizes come from the layout already rounded to a few values.
-        public static Mesh Get(CityBuildingKind kind, float width, float depth, int storeys, int variant, string family = null)
+        public static Mesh Get(CityBuildingKind kind, float width, float depth, int storeys, int variant, string family = null,
+            bool detailedDock = false)
         {
             var style = StyleOf(family);
             int w = Mathf.RoundToInt(width * 2), d = Mathf.RoundToInt(depth * 2);
             long key = ((long)kind << 58) | ((long)style << 56) | ((long)(w & 0xfff) << 40) | ((long)(d & 0xfff) << 24) | ((long)(storeys & 0xff) << 8) | (uint)(variant & 0xff);
+            if (kind == CityBuildingKind.Warehouse && detailedDock) key |= 1L << 55;
             if (cache.TryGetValue(key, out var mesh) && mesh) return mesh;
             var b = new Builder(); var look = Looks[(int)style];
             width = w / 2f; depth = d / 2f;
@@ -204,7 +206,7 @@ namespace Orbis.Flat
                 case CityBuildingKind.Slab: if (width > depth * 1.6f) Slab(b, look, width, depth, storeys, variant); else PointBlock(b, look, width, depth, storeys, variant); break;
                 case CityBuildingKind.Highrise: Tower(b, look, style, width, storeys, variant); break;
                 case CityBuildingKind.Factory: Factory(b, look, width, depth, storeys, variant); break;
-                case CityBuildingKind.Warehouse: Warehouse(b, look, width, depth, variant); break;
+                case CityBuildingKind.Warehouse: Warehouse(b, look, width, depth, variant,detailedDock); break;
                 default: Villa(b, look, style, width, depth, variant); break;
             }
             return cache[key] = b.Build($"City {style} {kind} {width}x{depth} {storeys}f v{variant}");
@@ -377,13 +379,67 @@ namespace Orbis.Flat
         }
 
         // Warehouse or goods shed: long, low, corrugated roof, big doors.
-        static void Warehouse(Builder b, Look look, float w, float d, int v)
+        static void Warehouse(Builder b, Look look, float w, float d, int v,bool close)
         {
             Color32 wall = v % 2 == 0 ? Concrete : look.Brick[3];
             b.Box(0, 0, 0, w, 5.5f, d, wall, RoofGrey);
             b.Gable(0, 5.5f, 0, w, d, 2.5f, true, v % 2 == 0 ? Steel : RoofGrey, wall, .4f);
             int doors = Mathf.Max(1, Mathf.RoundToInt(w / 12));
-            for (int i = 0; i < doors; i++) b.Panel(-w / 2 + (i + .5f) * w / doors, 0, -d / 2, 4f, 4f, true, Door);
+            for (int i=0;i<doors;i++)
+            {
+                float x=-w/2+(i+.5f)*w/doors;
+                b.Panel(x,0,-d/2,4,4,true,Door);
+                if (!close) continue;
+                float front=-d*.5f;
+                var strip=C(0xd4a553);
+                b.Panel(x,.45f,front-.02f,3.64f,3.46f,true,Dim(Steel,.72f));
+                for(int row=0;row<6;row++)
+                    b.Panel(x,.56f+row*.57f,front-.042f,3.63f,.47f,true,row==4?Glass:Steel);
+                b.Box(x,0,front-.18f,5.54f,.37f,.36f,Stone,Concrete);
+                b.Box(x,4.17f,front-.19f,4.7f,.19f,.38f,Slate,Steel);
+                for(int k=-1;k<=1;k+=2)
+                {
+                    b.Box(x+k*2,.37f,front-.11f,.26f,3.8f,.22f,Slate,RoofGrey);
+                    b.Prism(x+k*2.36f,.37f,front-.177f,.112f,.95f,6,strip,strip);
+                    for(int j=0;j<2;j++)
+                        b.Prism(x+k*2.36f,.5f+j*.41f,front-.177f,.118f,.175f,6,Slate,Slate);
+                }
+                for(int row=0;row<4;row++)
+                    b.Panel(x+(row-1.5f)*1.04f,4.55f,front,.85f,.53f,true,Glass);
+            }
+            if (!close) return;
+            // Leave the eaves and the surveyed loading line untouched. On both
+            // slopes, narrow skylights follow the exact pitch of the shed.
+            float extent=d*.5f+.4f;
+            int bays=Mathf.Clamp(Mathf.FloorToInt(w/5),1,12);
+            for(int i=0;i<bays;i++)
+            {
+                float cx=-w*.5f+(i+.5f)*w/bays;
+                float cut=w/bays*.21f;
+                for(int k=-1;k<=1;k+=2)
+                {
+                    var u=new Vector3(cx-cut,7.58f,k*extent*.18f);
+                    var v1=new Vector3(cx-cut,6.42f,k*extent*.644f);
+                    var across=new Vector3(cut*2,0,0);
+                    b.Face(u,u+across,v1+across,v1,new Vector3(0,1,k*.25f),Glass);
+                    for(int rib=0;rib<4;rib++)
+                    {
+                        var p=Vector3.Lerp(u,v1,rib*.25f)+Vector3.up*.014f;
+                        var q=Vector3.Lerp(u,v1,(rib+.86f)*.25f)+Vector3.up*.014f;
+                        b.Face(p,p+across,q+across,q,new Vector3(0,1,k*.25f),GlassBright);
+                    }
+                }
+                b.Panel(cx,1.3f,d*.5f,cut*2,1.8f,false,Glass);
+            }
+            int frames=Mathf.Clamp(Mathf.FloorToInt(d/4),2,15);
+            for (int j=0;j<frames;j++)
+            for (int k=-1;k<=1;k+=2)
+            {
+                float z=-d*.5f+(j+.5f)*d/frames;
+                b.Box(k*(w*.5f+.07f),0,z-d/frames*.42f,.155f,5.5f,.215f,Dim(wall,.78f),wall);
+                b.SidePanel(k*w*.5f,2.73f,z,d/frames*.6f,1.28f,k<0,Glass);
+                b.SidePanel(k*(w*.5f+.02f),3.28f,z,d/frames*.6f,.1f,k<0,Steel);
+            }
         }
 
         // Detached suburban house with a garage wing. West: pitched tile or slate. East: white walls, dark

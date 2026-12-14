@@ -908,6 +908,28 @@ namespace Orbis.Flat
                 Report($"SHOPS site={id} era={era} plots={plots.Count} extra detail={diff}/20");
                 Check(diff==20,"detailed meshes were not used at street scale");
                 fine.SetValue(layer,true);
+                if (era==5)
+                {
+                    var depot=layer.Plan.Layout.Lots.SelectMany(l=>l.Buildings)
+                        .Where(b=>b.Kind==CityBuildingKind.Warehouse).OrderBy(b=>b.Centre.Length).FirstOrDefault();
+                    if(depot!=null)
+                    {
+                        await CentreOn(site.Offset(new Vector2((float)depot.Centre.X,(float)depot.Centre.Y)),tile/site.Scale*19);
+                        await Frames(28);
+                        Shot($"dock-{id}");
+                    }
+                    foreach(int size in new[]{8,14,28,51})
+                    {
+                        var test=new CityBuilding {Kind=CityBuildingKind.Warehouse, Width=size, Depth=14,Storeys=1};
+                        fine.SetValue(layer,false);
+                        var remote=(Mesh)lookup.Invoke(layer,new object[]{test,2});
+                        fine.SetValue(layer,true);
+                        var dock=(Mesh)lookup.Invoke(layer,new object[]{test,2});
+                        Report($"DEPOT {size}m far={remote.vertexCount} near={dock.vertexCount} bounds delta={(dock.bounds.size-remote.bounds.size).magnitude:F4}");
+                        Check(dock.vertexCount>remote.vertexCount && (dock.bounds.size-remote.bounds.size).sqrMagnitude<.0001f &&
+                            dock.GetIndexCount(0)<5600,"warehouse lacks a bounded loading area or changes footprint");
+                    }
+                }
             }
             Report($"TRADE models={access} near={local} modern={modern} invalid={bad} maxTriangles={maxTris}");
             Check(local==access && modern>=16 && bad==0 && maxTris<16000,"close lots still reuse the map mesh or wrong-era shop");
