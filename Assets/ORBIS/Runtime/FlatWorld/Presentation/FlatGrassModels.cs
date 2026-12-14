@@ -97,6 +97,46 @@ namespace Orbis.Flat
                 }
             }
 
+            if(!simple)
+            {
+                // Young blades share the established root's visibility and wind.
+                // They add a low skirt, not more sites, colliders or draw groups.
+                for(int shoot=0;shoot<(variant==0?3:4);shoot++)
+                {
+                    var dir=Direction(heading+1.82f+shoot*2.39996f);
+                    float height=marsh?Range(.16f,.29f):Range(.082f,.16f);
+                    var root=dir*Range(.044f,.087f);
+                    Blade(root,dir,(dir*.74f+sweep*.19f)*height,height,Range(.017f,.028f),height,shoot,
+                          false,new Color(.248f,.302f,.138f,0),new Color(.508f,.605f,.297f,0));
+                }
+                if(!marsh && variant==2)
+                {
+                    // Keep every petal and the stalk on the very same flexible
+                    // axis. The half-alpha pigment marks seasonal flowers.
+                    const float height=.326f;
+                    var dir=Direction(heading-.72f);
+                    var end=Blade(dir*.039f,dir,dir*.034f,height,.013f,height,heading,true,
+                        new Color(.28f,.345f,.14f,0),new Color(.56f,.61f,.28f,0));
+                    for(int k=0;k<5;k++)
+                    {
+                        var outwards=Direction(heading+k*1.256637f);
+                        Blade(end-Vector3.up*.008f,outwards,outwards*.056f,.027f,.018f,height,heading,true,
+                            new Color(.99f,.67f,.18f,.5f),new Color(.98f,.911f,.75f,.5f));
+                    }
+                }
+                if(marsh && variant==2)
+                {
+                    var dir=Direction(heading+.11f);
+                    for(int k=0;k<2;k++)
+                    {
+                        float height=.503f+.092f*k;
+                        var end=Blade(dir*(k>.5f?.045f:-.046f),dir,dir*.029f,height,.014f,height+.107f,k,true,
+                            new Color(.28f,.367f,.165f,0),new Color(.633f,.661f,.298f,0));
+                        Blade(end-Vector3.up*.018f,dir,dir*.014f,.127f,.028f,height+.107f,k,true,
+                            new Color(.352f,.21f,.111f,1),new Color(.626f,.409f,.218f,1));
+                    }
+                }
+            }
             mesh.SetVertices(positions);
             mesh.SetColors(colours);
             mesh.SetUVs(0, margins);

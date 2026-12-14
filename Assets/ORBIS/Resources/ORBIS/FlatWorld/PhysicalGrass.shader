@@ -116,6 +116,13 @@ Shader "ORBIS/FlatWorld/PhysicalGrass"
                     FlatModelDiffuseParts(light, up, facing, indirect, direct);
                     half leaf = 1 - v.colour.a;
                     half3 pigment = v.colour.rgb;
+                    // Flowers appear on only a fraction of adult, snow-free
+                    // tussocks. The seed stalk stays green outside bloom.
+                    if(abs(v.colour.a-.5h)<.04h)
+                    {
+                        half bloom=smoothstep(.78h,.94h,life.w)*smoothstep(.48h,.80h,life.x)*(1-life.y);
+                        pigment=lerp(half3(.48h,.553h,.286h),pigment,bloom);
+                    }
                     pigment += leaf * (life.z - .5h) * half3(-.048h, .016h, .024h);
                     pigment = lerp(pigment, half3(.49h,.425h,.29h) * (.84h + .22h * t), leaf * (1 - life.x) * .82h);
                     pigment *= 1 + (life.w - .5h) * half3(.13h,.073h,-.055h);

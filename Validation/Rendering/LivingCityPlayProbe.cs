@@ -98,6 +98,18 @@ namespace Orbis.Flat
         }
         static async Task CheckGreen()
         {
+            for(int variant=0;variant<3;variant++)
+            {
+                var a=FlatGrassModels.Build(false,variant);
+                var b=FlatGrassModels.Build(true,variant);
+                var lite=FlatGrassModels.Build(false,variant,true);
+                int flowers=a.colors32.Count(v=>v.a>100 && v.a<170);
+                Report($"GRASS {variant} meadow={a.vertexCount}, marsh={b.vertexCount}, distant={lite.vertexCount} flower vertices={flowers}");
+                Check(a.vertexCount>lite.vertexCount && a.vertexCount<=165 && b.vertexCount<=150 && lite.vertexCount<=36,
+                    "grass geometry budget");
+                if(variant==2)Check(flowers>0,"meadow missing seasonal wildflowers");
+                UnityEngine.Object.Destroy(a);UnityEngine.Object.Destroy(b);UnityEngine.Object.Destroy(lite);
+            }
             var trees = (FlatTreePresenter)typeof(FlatWorldApp).GetField("trees",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(app);
             var world = app.World;
@@ -125,6 +137,29 @@ namespace Orbis.Flat
                     trees.Tick(true);
                     string key = (wet ? "wetland-" : "forest-") + (int)target;
                     Shot(key);
+                    if(target>=1500)
+                    {
+                        try
+                        {
+                            trees.GrassClockForValidation=1.23f;
+                            trees.HideGrassGeometryForValidation=true; trees.Tick(true);
+                            var bare=Shot(key+"-hidden",true);
+                            trees.HideGrassGeometryForValidation=false; trees.Tick(true);
+                            var start=Shot(key+"-still",true);
+                            trees.GrassClockForValidation=1.88f;
+                            var moved=Shot(key+"-breeze",true);
+                            int visible=0,active=0;
+                            for(int pixel=0;pixel<start.Length;pixel++)
+                            {
+                                if(Math.Abs(bare[pixel].g-start[pixel].g)<6)continue;
+                                visible++;
+                                if(Math.Abs(moved[pixel].g-start[pixel].g)>=2)active++;
+                            }
+                            Report($"Wind {key} moved={active} grass pixels={visible}");
+                            Check(visible>100 && active>8,"no visible response to atmospheric wind");
+                        }
+                        finally { trees.GrassClockForValidation=null; trees.HideGrassGeometryForValidation=false; }
+                    }
                     Check(trees.VisibleSprites == 0 && trees.IsDrawingModels, "Flat vegetation in " + key);
                     Check(trees.GrassTuftsInView <= 2048 && (!wet || trees.SedgesInView > 0), "grass or sedge missing");
                     Report($"terrain={i} meshes={trees.VisibleCount} grass={trees.GrassTuftsInView} sedge={trees.SedgesInView} groups={trees.GrassBatchesInView}");
@@ -1839,6 +1874,10 @@ namespace Orbis.Flat
                 if (Mode=="Bridges")
                 {
                     await CheckBridges(); Report("PASS"); code=0;return;
+                }
+                if (Mode=="Meadow")
+                {
+                    await CheckGreen(); Report("PASS"); code=0;return;
                 }
                 if (Mode=="Fold")
                 {
