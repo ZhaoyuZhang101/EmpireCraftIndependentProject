@@ -326,6 +326,7 @@ namespace EmpireCraft.Core
                     if(city.Alive && city.IsMotherCountrySettlement)
                         PioneerFrontier.Start(w,city,-1,w.Month);
             if(version>=16) ReadCustomProvinceNames(b,w);
+            foreach(var p in w.Living) w.Residents.Add(p);
             w.Diplomacy.Rebuild();
             Check(stream.Position==stream.Length,"Trailing bytes in EmpireCraft section");
             foreach(var r in w.Realms)

@@ -221,7 +221,7 @@ namespace EmpireCraft.Core
         // Troops are counted too: the guards the books paid for this month.
         public int Warriors()=>World==null||Id>=World.Ledger.Cities.Count||!Alive?0:World.Ledger.Cities[Id].Garrison;
         // The persons on record whose home is here. Not the population, which is the number above.
-        public List<Person> People{get{var found=new List<Person>();if(World!=null)foreach(var person in World.Living)if(person.City==this)found.Add(person);return found;}}
+        public List<Person> People=>World==null ? new List<Person>() : new List<Person>(World.Residents.In(this));
 
         // The world this city stands in; set when it is founded or loaded.
         public EmpireWorld World;
@@ -269,7 +269,19 @@ namespace EmpireCraft.Core
         public int DeathMonth=-1;
         public Person Father,Mother,Spouse;
         public Clan Clan;
-        public City City;
+        City residence;
+        internal ResidentIndex ResidentBook;
+        public City City
+        {
+            get=>residence;
+            set
+            {
+                if(residence==value)return;
+                var prior=residence;
+                residence=value;
+                ResidentBook?.Move(this,prior,value);
+            }
+        }
         public readonly List<Person> Children=new List<Person>();
         public override bool Alive=>DeathMonth<0;
 

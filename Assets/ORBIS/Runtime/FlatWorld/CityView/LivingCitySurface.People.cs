@@ -13,7 +13,7 @@ namespace Orbis.Flat
         internal bool HanWardrobe => actors?.FullSize == true;
         readonly List<TownCrowdResident> residents = new List<TownCrowdResident>(TownCrowdPopulation.Capacity);
         CityStreetPaths routes;
-        int censusMonth = -1;
+        int censusMonth = -1, censusRevision;
         float streetTime;
 
         internal TownSettlement Town { get; private set; }
@@ -47,7 +47,9 @@ namespace Orbis.Flat
             var ledger = site.City;
             int count = Mathf.Min(TownCrowdPopulation.Capacity,Mathf.Max(0,site.Population - Town.People.Length));
             count = Mathf.Min(count,Mathf.CeilToInt(Mathf.Sqrt(Mathf.Max(1,site.Population))*(site.Village ? 1.55f : 4f)));
-            if (residents.Count == count && censusMonth == (ledger?.World.Month ?? 0)) return;
+            int revision=ledger?.World.Residents.Revision(ledger)??0;
+            if (residents.Count == count && censusMonth == (ledger?.World.Month ?? 0) && revision==censusRevision) return;
+            censusRevision=revision;
             censusMonth = ledger?.World.Month ?? 0;
             RoomResident=null;
             residents.Clear();
@@ -69,8 +71,10 @@ namespace Orbis.Flat
             }
             if (!site.Village && ledger != null)
             {
-                foreach (var p in ledger.World.Living)
+                var present=ledger.World.Residents.In(ledger);
+                for(int i=0;i<present.Count;i++)
                 {
+                    var p=present[i];
                     if (!Eligible(p,ledger)) continue;
                     Resident(p);
                     if (residents.Count==count) break;
