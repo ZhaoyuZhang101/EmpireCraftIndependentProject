@@ -171,7 +171,8 @@ public static class FlagAncient
     };
 
     // ───────── 小篆 ─────────
-    private const string Generic = "大国國朝王";
+    // 方位字(北魏、南唐、东晋、后周……)也跳过，取后面的国号字
+    private const string Generic = "大国國朝王东東西南北前后後";
 
     public static char? SealChar(string name)
     {

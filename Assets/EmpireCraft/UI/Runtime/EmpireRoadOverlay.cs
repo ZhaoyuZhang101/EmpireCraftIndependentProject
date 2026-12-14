@@ -13,7 +13,7 @@ namespace Orbis.Flat
     internal sealed class EmpireRoadOverlay : IDisposable
     {
         const CameraEvent DrawEvent = CameraEvent.AfterForwardAlpha;
-        static readonly float[] HalfWidths = { 0, .74f, .92f, 1.05f, 1.2f, 1.4f, 1.35f, .95f, .68f, .8f };
+        static readonly float[] HalfWidths = { 0, .74f, .92f, 1.05f, 1.2f, 1.4f, 1.9f, .95f, .68f, .8f };
         readonly Camera camera;
         readonly Material material;
         readonly Mesh mesh;
@@ -146,7 +146,8 @@ namespace Orbis.Flat
                     ink.a = (byte)Mathf.RoundToInt(ink.a * opacity);
                     float half = HalfWidths[(int)stroke.Kind] * weight;
                     float casing = stroke.Kind >= EmpireRoadInk.Post && stroke.Kind <= EmpireRoadInk.Silk ? .62f : 0;
-                    AddStroke(a,b,rect,half,casing,ink);
+                    // 丝路画成紫边、中间一道素绢色的绸带(用户 2026-12-10 "丝绸之路的颜色真的好容易和战线搞混")
+                    AddStroke(a,b,rect,half,casing,ink,stroke.Kind == EmpireRoadInk.Silk ? 1 : 0);
                 }
             }
             mesh.Clear();
@@ -182,7 +183,7 @@ namespace Orbis.Flat
             return projected[point] = result;
         }
 
-        void AddStroke(Vector2 a, Vector2 b, Rect rect, float half, float casing, Color32 ink)
+        void AddStroke(Vector2 a, Vector2 b, Rect rect, float half, float casing, Color32 ink, float ribbon = 0)
         {
             Vector2 direction = b-a;
             float length = direction.magnitude;
@@ -195,7 +196,7 @@ namespace Orbis.Flat
                 var p = a + direction*along + normal*side;
                 vertices.Add(new Vector3((p.x-rect.xMin)*2/rect.width-1,(p.y-rect.yMin)*2/rect.height-1,0));
                 distances.Add(new Vector4(along,side,length,half));
-                outlines.Add(new Vector2(casing,0));
+                outlines.Add(new Vector2(casing,ribbon));
                 colours.Add(ink);
             }
             Corner(-margin,-margin); Corner(length+margin,-margin);

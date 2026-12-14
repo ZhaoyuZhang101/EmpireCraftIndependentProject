@@ -161,6 +161,13 @@ public static class PolityFlags
                     spec.Dynasty = coreRec.RulingClanId >= 0 ? coreRec.RulingClanId : spec.Dynasty;
                 }
             }
+            // 帝国的旗写帝国国号(用户 2026-12-10 "不应该是empirename的魏吗")：北魏朝写"魏"，不取方位"北"
+            if (civ == "华夏")
+            {
+                Empire empire = flagRealm.GetEmpire();
+                string coreName = empire != null && empire.CoreKingdom == flagRealm ? empire.EnsureEmpireCoreName() : null;
+                if (!string.IsNullOrWhiteSpace(coreName)) spec.Name = coreName;
+            }
             if (ModernStability.IsModern(realm))
             {
                 spec.Stage = FlagStage.Modern;

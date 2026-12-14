@@ -79,7 +79,7 @@ namespace Orbis.Flat
             if (CoreHere() == null || !RoadMapShown(map.Layer)) return underlying;
             return "<b>路网</b>\n<color=#EEE8DC>━</color> 土路　<color=#FFFFFF>━</color> 驿道\n" +
                 "<color=#FFF0AA>━</color> 官道　<color=#FFD86E>━</color> 公路\n" +
-                "<color=#FFB046>━</color> 柏油公路　<color=#D64834>━</color> 丝路\n" +
+                "<color=#FFB046>━</color> 柏油公路　<color=#803ABA>━</color> 丝路(紫边白芯)\n" +
                 "<color=#AAAAAA>━</color> 在建路段\n<color=#E2CC9E>┄</color> 荒野小径　<color=#E8F4FF>┄</color> 海上航线\n\n" + underlying;
         }
     }
