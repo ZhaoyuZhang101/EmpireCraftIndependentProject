@@ -56,9 +56,27 @@ public static partial class RulesChecks
         var fruitTrip=state.GatheringTrips[workers.Single(w=>w.Kind==CityWorkKind.Fruit).Id];
         int treeSlot=treeTrip.Target,berries=fruitTrip.Target;
         Check(treeSlot!=berries,"A logger leaves the reserved fruit tree to its picker");
+        Check(workers.Single(w=>w.Kind==CityWorkKind.Wood).Target==treeSlot &&
+            workers.Single(w=>w.Kind==CityWorkKind.Fruit).Target==berries &&
+            workers.All(w=>w.SourceTile==seat && w.JourneyFraction==0),"View retains actual targets, starts at the depot");
+        bool sow=false,reap=false,working=false;
+        void Inspect(double day)
+        {
+            CityGatheringSites.CollectWorkers(city,day,workers);
+            foreach(var w in workers)
+            {
+                if(w.JourneyFraction<0 || w.JourneyFraction>1 || double.IsNaN(w.JourneyFraction))
+                    throw new Exception("Walking fraction outside route");
+                if(w.Phase!=WorkPhase.Working)continue;
+                working=true;
+                if(w.Kind!=CityWorkKind.Grain)continue;
+                if(w.Harvesting)reap=true;else sow=true;
+            }
+        }
+        Inspect(.98);
         for(int day=1;day<=17;day++)
         {
-            map.Day=212+day;
+            map.Day=212+day; Inspect(day-.02);
             CityGatheringSites.AdvanceWorld(world,day);
         }
         Check(stock.Fruit>0 && stock.Wood>0 && stock.Meat==140 && stock.Pelts==2, "Food, logs and game delivered after round trips");
@@ -69,8 +87,9 @@ public static partial class RulesChecks
         Check(stock.Grain==0 && CityGatheringSites.Farm(city).Sown.Any(d=>!double.IsNaN(d)),"Farm must first sow and grow before harvesting");
         for(int day=18;day<=54;day++)
         {
-            map.Day=212+day;world.Month=day/30;CityGatheringSites.AdvanceWorld(world,day);
+            map.Day=212+day; Inspect(day-.02);world.Month=day/30;CityGatheringSites.AdvanceWorld(world,day);
         }
+        Check(sow && reap && working,"Field crews use the saved sowing calendar to distinguish sowing from harvest");
         Check(stock.Grain>0 && state.Camp.Grain==stock.Grain+oreStock.Grain,"Mature grain is carried to the granary");
         CheckRoadsideTrees(map);
         Console.WriteLine($"Farm/forage/forest/herd PASS | {checks} checks | actual fruit and stump, consumed animal, sown field and granary");

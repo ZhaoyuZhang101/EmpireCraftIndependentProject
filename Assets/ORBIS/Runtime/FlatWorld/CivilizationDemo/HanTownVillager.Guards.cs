@@ -15,6 +15,7 @@ namespace Orbis.Flat
         {
             if ((role == GuardRole && epochLease == null) || !bodyMesh) return;
             if ((byte)role > (byte)TownGuardRole.Artillery) role = TownGuardRole.Civilian;
+            EndLabour();
             SetNightWatchTorch(false);
             ClearWallPose();
             IdentityLease next = null;

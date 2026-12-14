@@ -108,6 +108,7 @@ namespace Orbis.Flat
         public void SetMotion(float walking01, bool working)
         {
             if (properties == null) return;
+            EndLabour();
             ClearWallPose();
             // walking01 in (1, 2] requests a run: civilians get the shader forward-lean + accelerated stride,
             // while military units & battlefield deserters keep their armor look intact with accelerated stride!
@@ -369,6 +370,7 @@ namespace Orbis.Flat
             public void Release()
             {
                 foreach (var outfit in outfits.Values) if (outfit.Mesh) Free(outfit.Mesh);
+                if(labourAtlas)Free(labourAtlas);
                 ReleaseGuardMeshes();
                 ReleaseWatchTorches();
                 ReleaseIdentities();

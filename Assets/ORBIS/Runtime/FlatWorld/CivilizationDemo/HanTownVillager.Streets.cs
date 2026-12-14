@@ -39,6 +39,8 @@ namespace Orbis.Flat
 
             void BeginStreetPass()
             {
+                LabourCount=0;
+                foreach (var b in labour) if (b!=null)b.Count=0;
                 GearPieces=0;
                 CrownPosition=Vector3.zero;
                 SubmittedPeople=0;
@@ -144,9 +146,10 @@ namespace Orbis.Flat
                 foreach(var b in batches) Issue(b,false);
                 foreach(var b in near) Issue(b,false);
                 for (int k=0;k<soldiers.Length;k++) Issue(soldiers[k],k==1);
+                foreach(var b in labour)Issue(b,false,true);
                 return Submissions-before;
 
-                void Issue(Batch b,bool lit)
+                void Issue(Batch b,bool lit,bool work=false)
                 {
                     if (b==null || b.Count==0) return;
                     if (!shadows) SubmittedPeople+=b.Count;
@@ -161,6 +164,7 @@ namespace Orbis.Flat
                     }
                     else for (int i=0;i<b.Count;i++)
                     {
+                        BindPoseMap(single,work?assets.Labour:assets.PoseAtlas);
                         single.SetVector(PoseId,b.Poses[i]);
                         single.SetVector(LookId,b.Looks[i]);
                         single.SetFloat(nightWatchId,lit?1:0);

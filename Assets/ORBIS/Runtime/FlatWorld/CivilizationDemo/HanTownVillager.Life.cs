@@ -37,6 +37,7 @@ namespace Orbis.Flat
         internal void SetLife(TownProfession job, int lifeStage)
         {
             if (properties == null) return;
+            EndLabour();
             ageClass = Mathf.Clamp(lifeStage, 0, 3);
             profession = ageClass != 0 ? TownProfession.Child : job;
             ApplyLifeLook();

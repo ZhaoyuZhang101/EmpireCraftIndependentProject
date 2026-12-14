@@ -78,6 +78,25 @@ namespace Orbis.Flat
             TownStreetDuty.Farmer => "查看农具", TownStreetDuty.Neighbour => "与街坊交谈", TownStreetDuty.Play => "蹲在路边玩耍", _ => "在路旁歇脚"
         };
 
+        internal LabourCycle Craft
+        {
+            get
+            {
+                if(Motion==TownStreetMotion.Walk || AgeClass!=0 || Age<16 || AtCourt || IsRoyal || Conversing ||
+                   IsOfficial || (AtNight && !InNightMarket))return LabourCycle.None;
+                if(IsScholar)return LabourCycle.Read;
+                if(Motion!=TownStreetMotion.Work || Record!=null)return LabourCycle.None;
+                return duty switch
+                {
+                    TownStreetDuty.Porter => LabourCycle.Hoist,
+                    TownStreetDuty.Artisan when Profession is TownProfession.Scholar or TownProfession.Doctor => LabourCycle.Read,
+                    TownStreetDuty.Farmer => LabourCycle.Inspect,
+                    TownStreetDuty.Market or TownStreetDuty.Artisan => LabourCycle.Sort,
+                    _ => LabourCycle.None
+                };
+            }
+        }
+
         // Render-only member of an existing freight party or work group.
         // This does not add a new person to a city or its population ledger.
         internal TownCrowdResident(string name,uint seed,TownProfession job,bool female)
@@ -224,6 +243,8 @@ namespace Orbis.Flat
 
         // The authored walk plants its foot about 0.058 m per 1/20-second frame.
         internal float AnimationTime(float clock) => clock * (Motion == TownStreetMotion.Walk ? stride / 1.16f : 1) + PoseOffset;
+
+        internal void ResetAnimationBlend()=>sampledPose=false;
 
         internal Vector4 BlendPose(float sample, float clock)
         {

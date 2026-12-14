@@ -189,6 +189,24 @@ namespace Orbis.Flat
             worksite?.Dispose(); worksite = null;
         }
 
+        float labourClock;
+        LabourCycle TaskAt(TownSettlement.Resident person)
+        {
+            if(person.HammeringWall)return LabourCycle.Build;
+            return person.Task switch
+            {
+                TownSettlement.Activity.Build => LabourCycle.Build,
+                TownSettlement.Activity.Farm when (uint)person.Bed<Town.Beds.Length && Town.Beds[person.Bed].Sown => LabourCycle.Reap,
+                TownSettlement.Activity.Farm => person.Remaining>.96f ? LabourCycle.Till : LabourCycle.Sow,
+                TownSettlement.Activity.Forage => LabourCycle.Pick,
+                TownSettlement.Activity.Fell => LabourCycle.Fell,
+                TownSettlement.Activity.Hunt => LabourCycle.Track,
+                TownSettlement.Activity.MineIron or TownSettlement.Activity.Quarry => LabourCycle.Quarry,
+                TownSettlement.Activity.MineGold => LabourCycle.Pan,
+                _ => LabourCycle.Sort
+            };
+        }
+
         public void Refresh(FlatScrollNavigator nav, bool detailed, bool running, TownBuildingShadows shadows, Camera camera, float tickRemainder,
             float crowdDelta = 0)
         {
@@ -295,6 +313,7 @@ namespace Orbis.Flat
             if (detailed && worksite == null) worksite = new TownWorksiteView(Root, Town);
             worksite?.SetVisible(detailed);
             if (!detailed) return;
+            if (running) labourClock += crowdDelta;
             ResolveCrewDisplayPositions();
             if (civicLife) DrawCrowd(nav, camera, running ? crowdDelta : 0);
             worksite.Draw(nav);
@@ -325,7 +344,12 @@ namespace Orbis.Flat
                 bool contact = person.WallFighting && person.WallSide == Town.WallContactSide &&
                     (uint)person.WallSlot < TownWallWalk.SlotsPerSide && (atParapet & 1 << person.WallSlot) != 0;
                 bool breach = person.BreachFighting && (uint)person.BreachPost < TownBreachApproach.Slots && (atBreach & 1 << person.BreachPost) != 0;
-                if (!breach && !contact) actor.SetMotion(running && person.Walking ? 1f : 0f, running && person.Working);
+                if (!breach && !contact)
+                {
+                    if (person.Working && !person.Walking && actor.GuardRole==TownGuardRole.Civilian && person.Age>=16)
+                        actor.SetLabour(TaskAt(person),labourClock+i*.379f);
+                    else actor.SetMotion(running && person.Walking ? 1f : 0f, false);
+                }
                 actor.SetNightWatchTorch(Town.IsNight && person.GuardRole == TownGuardRole.Infantry &&
                     person.Task == TownSettlement.Activity.Guard && person.AtPost && !person.WallFighting && !person.BreachFighting);
                 var radial = GeographicUp(location);

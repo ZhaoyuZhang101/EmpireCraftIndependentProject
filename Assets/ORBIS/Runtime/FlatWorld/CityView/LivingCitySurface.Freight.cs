@@ -275,7 +275,7 @@ namespace Orbis.Flat
             var mat=basis*Matrix4x4.TRS(position,Quaternion.LookRotation(forward),Vector3.one);
             worker.Motion=TownStreetMotion.Work;
             LastPorter=mat.MultiplyPoint3x4(Vector3.zero);
-            actors.Add(worker,PortersDrawn,mat,streetTime);
+            actors.Add(worker,PortersDrawn,mat,turn*LabourPose.Period(LabourCycle.Hoist),LabourCycle.Hoist);
             PortersDrawn++;
         }
     }

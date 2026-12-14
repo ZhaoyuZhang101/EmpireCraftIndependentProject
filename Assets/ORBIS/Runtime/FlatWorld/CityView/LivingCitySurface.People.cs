@@ -161,7 +161,8 @@ namespace Orbis.Flat
                 float size = r.AgeClass switch { 1 => .70f, 2 => .88f, 3 => .56f, _ => 1f };
                 if (WalkersDrawn+PortersDrawn+DriversDrawn>=actors.Limit) continue;
                 var rot = Quaternion.LookRotation(new Vector3(facing.x,0,facing.y),Vector3.up);
-                actors.Add(r,i,Matrix4x4.TRS(at,rot,Vector3.one),streetTime);
+                var craft=frame.PixelsPerMetre>=8f?r.Craft:LabourCycle.None;
+                actors.Add(r,i,Matrix4x4.TRS(at,rot,Vector3.one),craft==LabourCycle.None?streetTime:streetTime+r.PoseOffset,craft);
                 r.Drawn = true;
                 r.Feet = at;
                 r.Head = at + Vector3.up*(1.68f*size);

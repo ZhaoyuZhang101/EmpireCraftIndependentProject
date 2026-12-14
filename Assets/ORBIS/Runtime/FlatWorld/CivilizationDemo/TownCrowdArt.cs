@@ -140,14 +140,26 @@ namespace Orbis.Flat
             /// <summary>Modern metropolis: pedestrians wear contemporary clothing.</summary>
             internal bool Modern;
 
-            internal void Add(TownCrowdResident person, int slot, Matrix4x4 matrix, float clock)
+            internal void Add(TownCrowdResident person, int slot, Matrix4x4 matrix, float clock, LabourCycle job=LabourCycle.None)
             {
                 int sex = person.Female ? 1 : 0;
                 var batch = DetailBatch(sex,person) ?? batches[sex];
+                if (job!=LabourCycle.None)
+                    batch=WorkBatch(batch,sex,person);
+                if(batch.Count>=batch.Matrices.Length)return;
                 int i = batch.Count++;
-                var clip = assets.Clips[(int)person.Motion].Playback(1, person.AnimationTime(clock));
-                float sample = clip.x + Mathf.Floor(clip.y * clip.w);
-                batch.Poses[i] = person.BlendPose(sample, clock);
+                if(job!=LabourCycle.None)
+                {
+                    PoseWork(person,matrix,job,clock);
+                    batch.Poses[i]=person.Pose;
+                    person.ResetAnimationBlend();
+                }
+                else
+                {
+                    var clip = assets.Clips[(int)person.Motion].Playback(1, person.AnimationTime(clock));
+                    float sample = clip.x + Mathf.Floor(clip.y * clip.w);
+                    batch.Poses[i] = person.BlendPose(sample, clock);
+                }
                 var look = looks[sex, person.Style];
                 // Occupation garment pigment & props, then pack life stage (child proportions) and running lean.
                 int row = GarmentRow(person.Profession, person.Style);
@@ -178,7 +190,7 @@ namespace Orbis.Flat
                 batch.Looks[i] = look;
                 batch.Matrices[i] = matrix;
                 batch.Ids[i] = (Color)ReadbackColor(slot);
-                if (special && detailed && person.AgeClass==0 && GearQueue!=null)
+                if (special && detailed && person.AgeClass==0 && GearQueue!=null && job==LabourCycle.None)
                     Dress(person,matrix,sex+2*(person.Style%3));
             }
 

@@ -802,6 +802,78 @@ namespace Orbis.Flat
             Check(walking>0 && submerged==0,"pedestrians do not follow the deck");
         }
 
+        static async Task CheckFieldCrew()
+        {
+            await Frames(2);
+        }
+
+        static async Task CheckLabour()
+        {
+            // Bind-pose lengths, planted soles and end effectors, independent of
+            // the photographic checks. These are the actual frames sent to the GPU.
+            int frames=0;
+            foreach(LabourCycle cycle in Enum.GetValues(typeof(LabourCycle)))
+            {
+                if(cycle==LabourCycle.None)continue;
+                float low=10f,high=-10f,maxStep=0;
+                Vector3 previous=default;
+                for(int n=0;n<=LabourPose.Frames;n++)
+                {
+                    var key=LabourPose.At(cycle,n%LabourPose.Frames);
+                    int index=0;
+                    foreach(int k in new[]{0,7,16,18,23,25,27,28,30,32,242})
+                    {
+                        var m=key.Motor(k);
+                        Check(Mathf.Abs(m.determinant-1)<.0002f,"non-rigid work pose "+cycle+"/"+k);
+                        if(k==7 || k==16)Check(m==Matrix4x4.identity,"sliding sole "+cycle);
+                        index++;
+                    }
+                    float reach=Vector3.Distance(key.Right,key.RightElbow);
+                    Check(Mathf.Abs(reach-.32f)<.012f && Mathf.Abs(Vector3.Distance(key.Left,key.LeftElbow)-.32f)<.012f,
+                        $"stretched arm {cycle} {reach}");
+                    Check((key.Motor(32).MultiplyPoint3x4(LabourPose.RightBind)-key.Right).magnitude<.001f,"detached prop "+cycle);
+                    if(n>0)maxStep=Mathf.Max(maxStep,Vector3.Distance(previous,key.Right));
+                    previous=key.Right;
+                    low=Mathf.Min(low,key.Right.y);high=Mathf.Max(high,key.Right.y);
+                    frames++;
+                }
+                Check(maxStep<.43f,"joint popped "+cycle);
+                Report($"WORK {cycle} palmY={low:f2}..{high:f2} maxDelta={maxStep:f3}");
+            }
+            Report($"Measured {frames} rigid poses");
+            var holder=new GameObject("Worker · motion switches");
+            var actor=HanTownVillager.Create(holder.transform,3,site.Family,site.Key);
+            actor.SetLife(TownProfession.Farmer,0);
+            var renderer=actor.GetComponent<MeshRenderer>();
+            var mesh=actor.GetComponent<MeshFilter>().sharedMesh;
+            var block=new MaterialPropertyBlock();
+            var watch=System.Diagnostics.Stopwatch.StartNew();
+            actor.SetLabour(LabourCycle.Reap,0);
+            Report($"work atlas ready in {watch.Elapsed.TotalMilliseconds:F2}ms");
+            foreach(LabourCycle cycle in Enum.GetValues(typeof(LabourCycle)))
+            {
+                if(cycle==LabourCycle.None)continue;
+                actor.SetLabour(cycle,1.091f);
+                renderer.GetPropertyBlock(block);
+                var tex=block.GetTexture("_HanAtlas");
+                Check(tex && tex.height==LabourPose.Count && actor.GetComponent<MeshFilter>().sharedMesh==mesh,
+                    "work pose changed rig or bound wrong atlas");
+                var grip=actor.HandPoint;
+                actor.SetLabour(cycle,1.091f);
+                Check(actor.HandPoint==grip && actor.CurrentLabour==cycle,"pause jitter on "+cycle);
+                actor.SetMotion(1,false);
+                renderer.GetPropertyBlock(block);
+                Check(actor.CurrentLabour==LabourCycle.None && block.GetTexture("_HanAtlas")!=tex,
+                    "work pose persisted into walk");
+            }
+            actor.SetLabour(LabourCycle.Build,.1f);
+            actor.SetGuardRole(TownGuardRole.Infantry);
+            Check(actor.CurrentLabour==LabourCycle.None,"tool persisted into guard state");
+            UnityEngine.Object.Destroy(holder);
+            await CheckFieldCrew();
+            await Frames(3);
+        }
+
         static bool Depot(CityBuilding b) => b.Construction==0 && b.Kind is
             CityBuildingKind.FarmGranary or CityBuildingKind.Warehouse or CityBuildingKind.Granary or
             CityBuildingKind.Market or CityBuildingKind.TradeMarket or CityBuildingKind.Store or CityBuildingKind.TimberYard;
@@ -1423,6 +1495,10 @@ namespace Orbis.Flat
                 if (Mode=="Bridges")
                 {
                     await CheckBridges(); Report("PASS"); code=0;return;
+                }
+                if (Mode=="Labour")
+                {
+                    await CheckLabour(); Report("PASS"); code=0;return;
                 }
                 if (Mode=="Freight")
                 {
