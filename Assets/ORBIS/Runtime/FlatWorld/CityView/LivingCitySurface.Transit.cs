@@ -166,7 +166,7 @@ namespace Orbis.Flat
             }
             return false;
         }
-        void DrawTransit()
+        void DrawTransit(bool footpathsChanged)
         {
             if(plan.Era<5 || Town==null || footways==null || frame.PixelsPerMetre<(transit==null?3.2f:2.8f) ||
                 Town.UnderSiegeBlockade || site.Population<100)
@@ -174,6 +174,9 @@ namespace Orbis.Flat
             if(transit!=null && !transit.Near(frame.Centre)) ClearTransit();
             if(transit==null)
             {
+                // A new A* graph takes a write lock. Avoid two such flushes on
+                // the same wheel tick while continuing any existing service.
+                if(footpathsChanged)return;
                 var access=Roads?.StreetMaps?.Access(site.Key);
                 if(access==null || !navigation.Engine || !access.HasStreets)return;
                 transit=new CityStreetTransit(navigation.Engine,plan,access,frame.Centre,SealedByWall,footways);

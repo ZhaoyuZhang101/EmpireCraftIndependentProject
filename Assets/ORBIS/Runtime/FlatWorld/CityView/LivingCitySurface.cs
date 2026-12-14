@@ -108,8 +108,9 @@ namespace Orbis.Flat
             // Rebuild only after adjacent sites have supplied their street and lot masks.
             trees?.TickStreets(this);
             DrawCourtyards();
+            var previousFootpaths=routes;
             DrawPeople();
-            DrawTransit();
+            DrawTransit(previousFootpaths!=routes);
             DrawInside();
             BindLanterns();
             actors?.PrepareStreets(nav.SurfaceMaterial,frame);

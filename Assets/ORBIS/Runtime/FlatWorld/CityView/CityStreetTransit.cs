@@ -136,11 +136,9 @@ namespace Orbis.Flat
             }
             if(entries.Count<3) { Ready=true;return; }
             entries.Sort((a,b)=>a.Priority!=b.Priority?a.Priority.CompareTo(b.Priority):a.Id!=b.Id?a.Id.CompareTo(b.Id):a.A.CompareTo(b.A));
-            graph=FlatPlanetPathfinder.ReplacePointGraph(engine,null,g=>
+            graph=CityStreetPaths.BuildGraph(engine,entries.Count,g=>
             {
                 g.name="ORBIS · streets / right-hand traffic";
-                g.optimizeForSparseGraph=true;
-                g.nodes=new PointNode[entries.Count];
                 foreach(var lane in entries)
                 {
                     var mid=(lane.Source+lane.End)*.5f;
