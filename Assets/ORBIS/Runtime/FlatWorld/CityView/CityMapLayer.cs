@@ -135,6 +135,22 @@ namespace Orbis.Flat
             return e.Near ? e.NearSize : 0;
         }
         internal int Count => entries.Count;
+
+        // The drawing and the 3D renderer share this exact completed survey. Never expose a
+        // worker's partly grown streets, nor the next preview behind an older map picture.
+        internal CityViewResult StreetPlan(int key)
+        {
+            if (!entries.TryGetValue(key, out var e) || e.PioneerMode || !e.Far || !e.Go ||
+                !e.Go.activeSelf || e.Kept == null || e.ShownEra != e.KeptEra || e.ShownWorks != e.KeptWorks) return null;
+            return e.Kept;
+        }
+
+        internal void SetPaperOpacity(int key, float opacity, FlatScrollNavigator nav)
+        {
+            if (!entries.TryGetValue(key, out var entry) || !entry.Mat) return;
+            entry.SceneryWeight = Mathf.Clamp01(opacity) * nav.ParchmentSceneryWeight;
+            entry.Mat.SetFloat(SceneryWeightId, entry.SceneryWeight);
+        }
         internal int PioneerBuildingCount(int siteKey) => entries.TryGetValue(siteKey, out var e) ? e.PioneerBuildings : -1;
         internal int PioneerConstructionCount(int siteKey) => entries.TryGetValue(siteKey, out var e) ? e.PioneerConstruction : -1;
 
@@ -211,7 +227,7 @@ namespace Orbis.Flat
                     e.Marks = PreviewSiege ?? siege?.Invoke(site);
                     e.Siege = e.Marks?.Signature ?? 0;
                     e.Facilities = e.Era == e.LiveEra ? CityFacilitySnapshot.Capture(site, town, false) : null;
-                    if (e.Marks == null && e.Task == null && e.ShownSiege == 0) e.Kept = null;
+                    if (!wantNear && e.Marks == null && e.Task == null && e.ShownSiege == 0) e.Kept = null;
                 }
                 if (e.Survey != null && !e.Survey.Matches(town))
                 {
@@ -222,7 +238,7 @@ namespace Orbis.Flat
                     e.TaskStep = e.KeptStep = -1; e.Failed = false;
                 }
                 if (e.Task != null && e.Task.IsCompleted) Finish(e, ref usedUploadBudget);
-                bool stale = !e.Far || e.TaskEra != e.Era || e.TaskStep != e.Step || e.TaskSiege != e.Siege || e.TaskWorks != (e.Facilities?.Signature ?? 0) || wantNear && !e.Near && !e.WantNear || wantNear && nearSize > e.TaskNearSize;
+                bool stale = !e.Far || e.TaskEra != e.Era || e.TaskStep != e.Step || e.TaskSiege != e.Siege || e.TaskWorks != (e.Facilities?.Signature ?? 0) || wantNear && (!e.Near && !e.WantNear || nearSize > e.TaskNearSize || e.Kept == null);
                 if (e.Task == null && stale && !e.Failed && e.History != null && workers.Count < MaxTasks && !usedSurveyBudget)
                 {
                     usedSurveyBudget = true;
@@ -279,7 +295,7 @@ namespace Orbis.Flat
                 {
                     var result = kept ?? CityViewBuilder.Grow(citySite, name, plan, modelSizes, facilities?.Plots);
                     if (result.Error != null) throw result.Error;
-                    if (marks != null) painted.Result = result;
+                    if (wantNear || marks != null) painted.Result = result;
                     double half = CityMapRaster.Extent(result.City);
                     painted.Half = (float)half;
                     foreach (var work in result.Layout.Facilities)
