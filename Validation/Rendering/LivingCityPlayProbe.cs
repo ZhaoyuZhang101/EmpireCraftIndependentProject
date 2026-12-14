@@ -1895,6 +1895,75 @@ namespace Orbis.Flat
 
         // Separate application-frame cadence from the street CPU budget.
         // No readbacks, screenshots, test inputs or per-frame logging during sampling.
+        static async Task MeasureStreetLife()
+        {
+            app.SetFieldSaveTestPause(true);
+            var catalogue=new TownSiteCatalog(site.City.World);
+            catalogue.Refresh();
+            float angle=Mathf.PI*2/app.World.Width;
+            int mid=0,visible=0,close=0,all=0;
+            foreach(var era in new[]{2,5})
+            foreach(var id in new[]{68,5,12})
+            {
+                CityMapLayer.PreviewEra=era;
+                site=catalogue.Sites.First(s=>s.Key==id);
+                double midday=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                app.World.Day+=midday-Math.Floor(midday);
+                foreach(float ppm in new[]{5f,16f,38f})
+                {
+                    await CentreOn(site.Location,angle/site.Scale*ppm);
+                    await Wait(()=>demo.InStreets && demo.Streets.Site.Key==site.Key &&
+                        demo.Streets.Plan.Era==era && demo.Streets.ResidentCount>0,"crowd "+site.Name,60);
+                    await Frames(53);
+                    var street=demo.Streets;
+                    int low=int.MaxValue,high=0,hits=0,total=0,seen=0,walking=0;
+                    double sum=0; long bytes=0;
+                    float[] ms=new float[180];
+                    for(int i=0;i<ms.Length;i++)
+                    {
+                        long before=GC.GetAllocatedBytesForCurrentThread(),start=System.Diagnostics.Stopwatch.GetTimestamp();
+                        street.Tick(nav,demo.CityMaps,site,angle,.13f,street.Town,.13f);
+                        ms[i]=(float)((System.Diagnostics.Stopwatch.GetTimestamp()-start)*1000.0/System.Diagnostics.Stopwatch.Frequency);
+                        if(i>=30)bytes+=GC.GetAllocatedBytesForCurrentThread()-before;
+                        if(i%30==0)await Frames(1);
+                        if(i%5!=0)continue;
+                        var list=street.Residents;
+                        int current=0;
+                        for(int j=0;j<list.Count;j++)
+                        {
+                            var a=list[j];
+                            if(!a.Drawn || a.AtWork!=null || a.AtCourt) continue;
+                            var p=street.Frame.Screen(a.Feet+Vector3.up*.8f);
+                            if(!street.Frame.Viewport.Contains(p))continue;
+                            current++;
+                            if(a.Motion==TownStreetMotion.Walk)walking++;
+                            for(int k=0;k<j;k++)
+                            {
+                                var b=list[k];
+                                if(b.Drawn && b.AtWork==null && !b.AtCourt && (a.Feet-b.Feet).sqrMagnitude<.38f*.38f)
+                                {hits++;break;}
+                            }
+                        }
+                        low=Math.Min(low,current);high=Math.Max(high,current);
+                        sum+=current;seen++;total+=current;
+                    }
+                    Array.Sort(ms);
+                    Report($"CROWD site={id} E{era} ppm={ppm} pop={site.Population} night={street.Town.IsNight} residents={street.ResidentCount} mean={sum/seen:F1} low={low} high={high} walk={walking}/{total} close={hits} tick={ms[90]:F3}/{ms[171]:F3}ms alloc={bytes/150}");
+                    if(ppm==38 || ppm==16)Shot($"life-{id}-e{era}-{ppm}");
+                    if(ppm==38 && id!=5 && !street.Town.IsNight)
+                    {
+                        mid++;visible+=total/seen;
+                    }
+                    close+=hits;all+=total;
+                    Check(street.ResidentCount<=240 && street.RoutedPaths<=22,"resident budget failed");
+                    Check(total>0 && hits<.10f*total && walking>total*.55f,"empty, jammed or overlapping local street");
+                    Check(bytes==0,"street tick allocated during steady crowd simulation");
+                }
+            }
+            Report($"DENSITY crowded samples={mid} screen mean={visible/(float)Math.Max(mid,1):F1} encounters too close={close}/{all} ({100f*close/Math.Max(all,1):F2}%)");
+            Check(mid>=2 && visible>=mid*10 && close<.04f*all,"street density or pedestrian overlap");
+        }
+
         static async Task Measure()
         {
             float angle=Mathf.PI*2/app.World.Width;
@@ -2207,6 +2276,10 @@ namespace Orbis.Flat
                 if (Mode=="Links")
                 {
                     await CheckLinks(); Report("PASS"); code=0;return;
+                }
+                if (Mode=="Density")
+                {
+                    await MeasureStreetLife(); Report("PASS");code=0;return;
                 }
                 if (Mode=="Bench")
                 {

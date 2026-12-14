@@ -70,7 +70,7 @@ namespace Orbis.Flat
             DefaultITraversalProvider.CanTraverse(request,node) && directions.TryGetValue(node,out var lane) && Open(lane);
         readonly HashSet<(Lane,Lane)> tried=new();
         readonly Vector2 anchor;
-        readonly List<(CityPoint a,CityPoint b)> walks;
+        readonly List<(CityPoint a,CityPoint b,float room)> walks;
         int noPath,overlap,noStops,unsafeRoad,shortRoad;
         internal string Diagnostics=>$"lanes={entries.Count} scc={components} invalid={noPath} used={overlap} no-stop={noStops} unsafe={unsafeRoad} length={shortRoad}";
         internal readonly List<Line> Lines=new();
@@ -80,7 +80,7 @@ namespace Orbis.Flat
         int attempt,turn,components;
 
         internal CityStreetTransit(AstarPath engine,CityViewResult plan,CityStreetAccess access,
-            Vector3 centre,Func<CityPoint,CityPoint,bool> sealedRoad,List<(CityPoint a,CityPoint b)> walks)
+            Vector3 centre,Func<CityPoint,CityPoint,bool> sealedRoad,List<(CityPoint a,CityPoint b,float room)> walks)
         {
             this.engine=engine;
             this.walks=walks;

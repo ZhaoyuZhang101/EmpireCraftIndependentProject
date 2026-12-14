@@ -245,7 +245,7 @@ namespace Orbis.Flat
         internal static float Fraction(uint x) => (Hash(x) >> 8) / 16777216f;
 
         // The authored walk plants its foot about 0.058 m per 1/20-second frame.
-        internal float AnimationTime(float clock) => clock * (Motion == TownStreetMotion.Walk ? stride / 1.16f : 1) + PoseOffset;
+        internal float AnimationTime(float clock) => (Motion == TownStreetMotion.Walk ? (clock-TrafficWait)*stride/1.16f : clock) + PoseOffset;
 
         internal void ResetAnimationBlend()=>sampledPose=false;
 
@@ -306,6 +306,13 @@ namespace Orbis.Flat
             Motion = outward || returning ? TownStreetMotion.Walk :
                 !AtNight && atEnd && duty != TownStreetDuty.Errand && duty != TownStreetDuty.Neighbour ? TownStreetMotion.Work : TownStreetMotion.Idle;
             baseLane = lane;
+            if (Route.HasPassingRoom)
+            {
+                // A side is relative to the direction of travel. Ease back to
+                // the centre before turning around at the door or kerb.
+                float edge = Mathf.Min(distance-start,end-distance);
+                baseLane = (returning ? -1f : 1f) * Mathf.Clamp01(edge/.86f);
+            }
         }
 
         internal bool CommitPlacement(float distance, float resolvedLane, bool returning, bool stationary, float scale,

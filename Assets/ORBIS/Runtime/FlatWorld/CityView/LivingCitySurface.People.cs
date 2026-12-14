@@ -69,9 +69,10 @@ namespace Orbis.Flat
             censusMonth = ledger?.World.Month ?? 0;
             RoomResident=null;
             residents.Clear();
+            ClearWalkers();
             int n = routes.Routes.Count;
             if (n == 0 || count == 0) return;
-            int perRoute = (count+n-1)/n;
+            AllocateWalks(count);
 
             void Resident(Person record,TownCrowdRoute together=null,Person companion=null,float spot=0)
             {
@@ -79,8 +80,9 @@ namespace Orbis.Flat
                 int key = record?.Id ?? TownSettlement.MaxCrew+slot;
                 uint seed = record!=null ? ledger.World.Lives.Appearance(record) :
                     TownCrowdResident.Hash(unchecked((uint)site.Key * 2654435761u + (uint)key * 251u));
-                int rank = slot/n;
-                var route = together ?? routes.Routes[slot%n];
+                int rank = streetRank[slot];
+                int perRoute = walkingSlots[streetSlots[slot]];
+                var route = together ?? routes.Routes[streetSlots[slot]];
                 var who = new TownCrowdResident(site,slot,record,route,seed,companion!=null,rank,perRoute,(rank&1)==0 ? 1 : -1,companion,spot);
                 if (record != null) represented.Add(record.Id);
                 if (record == null)
@@ -152,6 +154,8 @@ namespace Orbis.Flat
             if(!night && workOrders.Count>0 && !Town.UnderSiegeBlockade) AssignBuilders();
             bool nightMarket = night && Town.HasNightMarket;
             int cap = !night ? residents.Count : nightMarket ? (residents.Count+1)/2 : (residents.Count+7)/8;
+            QueueOnStreet();
+            ClearWalkers();
             for (int i=0;i<residents.Count;i++)
             {
                 var r = residents[i];
@@ -178,6 +182,8 @@ namespace Orbis.Flat
                     r.Motion=TownStreetMotion.Idle;
                 }
                 if (returning) facing = -facing;
+                RememberWalker(i,r,facing,!stationary && r.Companion==null &&
+                    (!r.Route.ModernSidewalk || r.Route.SurfaceHeight(travel)>.103f));
                 if (stationary && !r.Conversing) facing = lane<0 ? -across : across;
                 Vector3 at = new Vector3(r.Position.x, r.Route.SurfaceHeight(travel),r.Position.y);
                 if(plan.Layout.Bridges.Count>0)
@@ -188,7 +194,7 @@ namespace Orbis.Flat
                 var rot = Quaternion.LookRotation(new Vector3(facing.x,0,facing.y),Vector3.up);
                 var craft=frame.PixelsPerMetre>=8f?r.Craft:LabourCycle.None;
                 actors.Add(r,i,Matrix4x4.TRS(at,rot,Vector3.one),craft==LabourCycle.None?streetTime:streetTime+r.PoseOffset,craft);
-                r.Drawn = true;
+                r.Drawn = walkers[i].InView = true;
                 r.Feet = at;
                 r.Head = at + Vector3.up*(1.68f*size);
                 WalkersDrawn++;
@@ -197,6 +203,7 @@ namespace Orbis.Flat
 
         void ReleaseRoutes()
         {
+            ClearWalkers();
             ClearSurveys(); construction.Clear(); hadBuilders=false;
             routes?.Dispose();
             routes = null;

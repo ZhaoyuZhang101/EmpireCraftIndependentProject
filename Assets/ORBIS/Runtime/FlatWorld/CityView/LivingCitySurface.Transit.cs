@@ -98,19 +98,7 @@ namespace Orbis.Flat
                 if(Mathf.Abs(Vector2.Dot(delta,dir))<car.Half+3.1f &&
                     Mathf.Abs(delta.x*dir.y-delta.y*dir.x)<2.22f)return true;
             }
-            if(crossings)
-            {
-                foreach(var r in residents)
-                {
-                    if(!r.Drawn || r.Motion!=TownStreetMotion.Walk) continue;
-                    var delta=r.Position-at;
-                    if(delta.sqrMagnitude>45) continue;
-                    float front=Vector2.Dot(delta,dir);
-                    if(front>0 && front<car.Half+1.15f && Mathf.Abs(delta.x*dir.y-delta.y*dir.x)<car.Width+.38f)
-                        return true;
-                }
-            }
-            return false;
+            return crossings && PedestrianAhead(at,dir,car.Half+1.15f,car.Width+.38f);
         }
         const float Dwell=4.8f;
         internal void TickCommute(float dt)

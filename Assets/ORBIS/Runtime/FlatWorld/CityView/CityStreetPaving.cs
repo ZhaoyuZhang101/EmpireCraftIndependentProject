@@ -27,7 +27,7 @@ namespace Orbis.Flat
 
         // Walk links are cut out of the same clipped polygons as the visible kerb.
         // A centreline offset cannot follow the outside of a bend or a chamfer.
-        internal readonly List<(CityPoint a, CityPoint b)> Footways = new();
+        internal readonly List<(CityPoint a, CityPoint b, float room)> Footways = new();
         readonly List<Vector3> vertices, normals;
         readonly List<Vector2> uv, data;
         readonly List<Color32> colours;
@@ -439,10 +439,9 @@ namespace Orbis.Flat
             Panel(walk, plane, road, 2, era);
             if (era >= 4 && !road.Motorway && walk.Count >= 3)
             {
-                // Two continuous tracks on either pavement. The same normalised
-                // insets meet across width changes, end caps and mitred corners.
+                // One connected centreline on each pavement. The clipped polygon
+                // determines how much room is left for opposing foot traffic.
                 TraceWalk(walk, plane.Level(-.49));
-                TraceWalk(walk, plane.Level(-.73));
             }
             Return(riser); Return(walk);
         }
@@ -462,13 +461,40 @@ namespace Orbis.Flat
                     if (!found) { start = hit; found = true; }
                     else
                     {
-                        if (CityPoint.Distance(start, hit) > .0001) Footways.Add((start,hit));
+                        if (CityPoint.Distance(start, hit) > .0001) Footways.Add((start,hit,PassingRoom(part,start,hit)));
                         break;
                     }
                 }
                 a = b;
                 da = db;
             }
+        }
+
+        // In a convex cell clearance to any edge is affine along the track.
+        // For a and b its values at the endpoints, min(t,1-t)*(a+b) is a
+        // conservative lower bound. Taper to zero over .88 m at either end
+        // so even a sharp skew corner or a newly split zebra stays walkable.
+        static float PassingRoom(List<CityPoint> cell, CityPoint start, CityPoint end)
+        {
+            double room=.275;
+            var u=end-start;
+            double length=u.Length;
+            var last=cell[cell.Count-1];
+            foreach (var p in cell)
+            {
+                var edge=p-last;
+                double dot=Math.Abs(CityPoint.Dot(u,edge));
+                if (dot>1e-10)
+                {
+                    var n=edge.Perp;
+                    double a=Math.Abs(CityPoint.Dot(start-last,n))*length/dot;
+                    double b=Math.Abs(CityPoint.Dot(end-last,n))*length/dot;
+                    if (Math.Min(a,b)<room+.005)
+                        room=Math.Min(room,Math.Max(Math.Min(a,b), TownCrowdRoute.FootwayTaper*(a+b)/length)-.005);
+                }
+                last=p;
+            }
+            return (float)Math.Max(0,room);
         }
 
         void Panel(List<CityPoint> part, Plane plane, Road r, int band, int era)

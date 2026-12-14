@@ -57,7 +57,7 @@ namespace Orbis.Flat
             CityPoint origin = fromB ? r.B : r.A;
             CityPoint forward = fromB ? r.U * -1 : r.U;
             double limit = Math.Min(23, r.Length - (other > 0 ? other+15 : 4));
-            var offset = r.L * (r.Half - .73*r.Walk);
+            var offset = r.L * (r.Half - .49*r.Walk);
             for (double d=4.5; d<=limit; d+=.5)
             {
                 var centre = origin + forward*d;
@@ -88,7 +88,7 @@ namespace Orbis.Flat
         {
             for (int i=first; i<Footways.Count; i++)
             {
-                var (a,b) = Footways[i];
+                var (a,b,_) = Footways[i];
                 if (CityGeometry.SegmentDistance(p,a,b,out _) < .00001) return i;
             }
             return -1;
@@ -96,10 +96,10 @@ namespace Orbis.Flat
 
         void Cut(int i, CityPoint p)
         {
-            var (a,b) = Footways[i];
+            var (a,b,room) = Footways[i];
             if (CityPoint.Distance(a,p)<.00001 || CityPoint.Distance(b,p)<.00001) return;
-            Footways[i]=(a,p);
-            Footways.Add((p,b));
+            Footways[i]=(a,p,room);
+            Footways.Add((p,b,room));
         }
     }
 }

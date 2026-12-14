@@ -13,12 +13,14 @@ namespace Orbis.Flat
             internal Vector2 Local;
             internal Vector2 Across, Heading;
             internal PlanetLocation Location;
-            internal float Distance;
+            internal float Distance, Room;
             internal Vector3 Ground;
             internal Quaternion Frame;
             internal bool Placed;
         }
 
+        internal const float FootwayTaper = .88f;
+        internal bool HasPassingRoom { get; }
         readonly Node[] nodes;
         internal readonly TownDistrict District;
         internal readonly float Width, VisualHalfWidth, Length;
@@ -78,8 +80,9 @@ namespace Orbis.Flat
         }
 
         internal TownCrowdRoute(Vector2[] points, TownDistrict district, float logicalHalfWidth, float visualHalfWidth,
-            TownSite site, bool modernSidewalk, bool[] painted = null)
+            TownSite site, bool modernSidewalk, bool[] painted = null, float[] passingRoom = null)
         {
+            HasPassingRoom = passingRoom!=null;
             District = district;
             Width = logicalHalfWidth;
             VisualHalfWidth = Mathf.Max(logicalHalfWidth, visualHalfWidth);
@@ -99,7 +102,8 @@ namespace Orbis.Flat
                 {
                     float t = j / (float)pieces;
                     var local = Vector2.LerpUnclamped(a, b, t);
-                    result.Add(new Node { Local = local, Distance = distance + t * span, Location = site?.Offset(local) ?? default });
+                    result.Add(new Node { Local = local, Distance = distance + t * span,
+                        Room = passingRoom?[i] ?? 0f, Location = site?.Offset(local) ?? default });
                 }
                 if (painted != null && painted[i])
                 {
@@ -145,7 +149,14 @@ namespace Orbis.Flat
             float t = Mathf.InverseLerp(a.Distance, b.Distance, distance);
             forward = Vector2.LerpUnclamped(a.Heading, b.Heading, t).normalized;
             acrossDir = Vector2.LerpUnclamped(a.Across, b.Across, t);
-            position = Vector2.LerpUnclamped(a.Local, b.Local, t) + acrossDir * lane;
+            position = Vector2.LerpUnclamped(a.Local, b.Local, t);
+            if (HasPassingRoom)
+            {
+                var axis = (b.Local-a.Local).normalized;
+                float taper = Mathf.Clamp01(Mathf.Min(distance-a.Distance,b.Distance-distance)/FootwayTaper);
+                position += new Vector2(axis.y,-axis.x)*(b.Room*lane*taper);
+            }
+            else position += acrossDir * lane;
         }
 
         internal bool Sample(float distance, float lane, float scale, out Vector2 position, out Vector2 forward,

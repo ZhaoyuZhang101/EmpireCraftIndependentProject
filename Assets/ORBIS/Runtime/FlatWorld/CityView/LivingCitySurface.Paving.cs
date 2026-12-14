@@ -11,7 +11,8 @@ namespace Orbis.Flat
 #if UNITY_EDITOR
         internal bool SkipOpenGround;
 #endif
-        System.Collections.Generic.List<(CityPoint a, CityPoint b)> footways, crossings;
+        System.Collections.Generic.List<(CityPoint a, CityPoint b, float room)> footways;
+        System.Collections.Generic.List<(CityPoint a, CityPoint b)> crossings;
         Vector3 bedOrigin, bakingAt;
         float bedCoverage, bakingCoverage;
         Task<CityStreetPaving> baking;
@@ -112,7 +113,8 @@ namespace Orbis.Flat
             DeckCount=0;
             yardGeo=null;
             yards=null;
-            footways = crossings = null;
+            footways = null;
+            crossings = null;
             baking = null;
             pavingFailed = false;
         }
