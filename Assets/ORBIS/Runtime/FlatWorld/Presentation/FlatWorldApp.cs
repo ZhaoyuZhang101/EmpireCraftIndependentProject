@@ -27,6 +27,7 @@ namespace Orbis.Flat
         Camera viewCamera;FlatMapRenderer map;FlatGlobePresenter globe;UIDocument document;PanelSettings panel;Font font;
         FlatWildlifePresenter wildlife;
         FlatTreePresenter trees;
+        internal FlatTreePresenter TerrainTrees => trees;
         FlatWorldMinimap minimap;
         FlatNaturalGeographyLabels naturalLabels;
         internal FlatClimateStatisticsPanel ClimateStatisticsPanel { get; private set; }
@@ -176,6 +177,7 @@ namespace Orbis.Flat
             for(int i=1;i<=20;i++)heightField.choices.Add("L"+i.ToString("00")+" · "+HeightBands.Preset(i)+" m");heightField.index=3;
             brushField=root.Q<DropdownField>("brush");brushField.choices=new List<string>{"1 Tile","1 Zone · 4×4","3×3 Tiles","9×9 Tiles"};brushField.index=0;
             pathField=root.Q<TextField>("path");pathField.value=Path.Combine(Application.persistentDataPath,"orbis-height16.png");
+            StreetViewEnabled=PlayerPrefs.GetInt(StreetViewPreference,1)!=0;
             gridToggle=root.Q<Toggle>("grid");gridToggle.value=false;cloudToggle=root.Q<Toggle>("clouds");cloudToggle.value=true;
             modeButton=root.Q<Button>("mode");pauseButton=root.Q<Button>("pause");speedButton=root.Q<Button>("speed");
             Bind("generate",Generate);Bind("seedCivs",()=>{if(Ready()){int n=Simulation.SeedNations(4);map.Flush();SetStatus("新增 "+n+" 个文明。领地沿相邻自然省块扩展。");}});
@@ -928,7 +930,7 @@ namespace Orbis.Flat
                     ShowWeatherClouds,true,true,ShowWeatherClouds,sun,natural);
             }
             minimap.Bind(navigation,map);
-            if(!screenshotMode)minimap.Tick(viewCamera);
+            if(!screenshotMode)minimap.Tick(viewCamera,townDemo ? townDemo.Streets : null);
             UpdateNaturalGeographyLabels();
             UpdateLoadingCover();
             UpdateHUD();
@@ -967,7 +969,7 @@ namespace Orbis.Flat
             }
             navigation.Tick(dt,CalendarDay);
             UpdateLocalEditTarget();
-            if(!screenshotMode)minimap.Tick(viewCamera);
+            if(!screenshotMode)minimap.Tick(viewCamera,townDemo ? townDemo.Streets : null);
             UpdateNaturalGeographyLabels();
             globeMode=!navigation.IsFlat;pixelsPerTile=navigation.PixelsPerTile;pan=navigation.CenterTile;
             map.Configure(gridToggle.value,pixelsPerTile,(float)circulationClock);
@@ -986,7 +988,7 @@ namespace Orbis.Flat
             if(globe)globe.TickScroll(animate?dt:0,visualClock,CalendarDay,navigation.DisplaySpin,navigation.Morph,
                 ShowWeatherClouds,true,true,ShowWeatherClouds,sun,natural);
             TickTownLayer(dt, animate, natural, sun);
-            if (map.SetSettlementDetail(townDemo && townDemo.DetailView != null))
+            if (map.SetSettlementDetail(townDemo && (townDemo.DetailView != null || townDemo.InStreets)))
             {
                 navigation.SyncMaterials();
                 SyncAW3Visibility();
@@ -996,7 +998,9 @@ namespace Orbis.Flat
             if (Aw3VisibleCountryLabels > 0 || (aw3MapLabelsEnabled && map.ShowsPoliticalTerrain)) UpdateAW3MapLabels();
             SyncMapGrade();
             UpdateEmpireRoadMap();
-            trees?.Tick(natural);
+            // The street pass has already projected forest geometry and grass
+            // during this tick. The ordinary terrain pass owns them elsewhere.
+            if (!townDemo || !townDemo.InStreets) trees?.Tick(natural);
             hudAge+=dt;if(hudAge>.25f){hudAge=0;UpdateHUD();}
         }
 

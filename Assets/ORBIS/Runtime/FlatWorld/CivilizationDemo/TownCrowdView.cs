@@ -28,6 +28,7 @@ namespace Orbis.Flat
         FlatScrollNavigator streetChart;
         Camera streetCamera;
         City streetCity;
+        int streetCensus, streetRetinue;
         int streetSurface = -1, streetMonth = -1, streetUrbanRevision = -1, streetTransitRevision = -1, recordedCount;
         bool streetModern;
         Matrix4x4 streetRoot;
@@ -53,11 +54,9 @@ namespace Orbis.Flat
             streetModern = false; PedestriansDrawn = recordedCount = 0;
         }
 
-        static bool Eligible(Person p, City city)
+        bool Eligible(Person p, City city)
         {
-            if (p == null || p.City != city || !p.Alive || !p.IsProfessionCitizen || !p.IsAdult()) return false;
-            var members = city.World.AW3?.Schools?.Memberships;
-            return members == null || !members.TryGetValue(p.Id, out var member) || member == null || !member.Active || !member.InTransit;
+            return city!=null && city.World.Lives.IsPresent(p,city) && p.IsProfessionCitizen && !p.IsRuler() && p.IsAdult() && !displayedKin.Contains(p.Id);
         }
 
         void BindPedestrians(int count)
@@ -96,6 +95,8 @@ namespace Orbis.Flat
             }
             streetCity = Site.City;
             streetMonth = streetCity.World.Month;
+            streetCensus=streetCity.World.Residents.Revision(streetCity);
+            streetRetinue=streetCity.World.Lives.Revision;
             var result = new TownCrowdResident[count];
             int routeCount = pedestrianRoutes.Length;
             var routeLoads = new int[routeCount];
@@ -104,7 +105,7 @@ namespace Orbis.Flat
                 routeCaps[r] = Math.Max(2, Mathf.FloorToInt(pedestrianRoutes[r].Length / (streetModern ? 3.2f : 2.1f)));
             int lastMeetingRoute = -1;
             recordedCount = 0;
-            foreach (var person in streetCity.World.Living)
+            foreach (var person in streetCity.World.Residents.In(streetCity))
             {
                 if (!Eligible(person, streetCity)) continue;
                 result[recordedCount] = MakePedestrian(recordedCount, person, routeLoads, routeCaps, ref lastMeetingRoute);
@@ -122,7 +123,7 @@ namespace Orbis.Flat
         TownCrowdResident MakePedestrian(int slot, Person record, int[] routeLoads, int[] routeCaps, ref int lastMeetingRoute)
         {
             int id = record?.Id ?? TownSettlement.MaxCrew + slot;
-            uint seed = TownCrowdResident.Hash(unchecked((uint)Site.Key * 2654435761u + (uint)id * 251u + (record == null ? 0u : 1u)));
+            uint seed = record!=null ? Site.City.World.Lives.Appearance(record) : TownCrowdResident.Hash(unchecked((uint)Site.Key * 2654435761u + (uint)id * 251u));
             bool meeting = slot % 12 == 8 || slot % 12 == 9;
             int routeIdx = 0;
             int routeCount = pedestrianRoutes.Length;
@@ -204,6 +205,7 @@ namespace Orbis.Flat
             dayCount = Mathf.Min(dayCount, streetArt.Limit);
             int transitRev = transit?.BuiltTopologyRevision ?? -1;
             bool rebind = streetCity != Site.City || streetMonth != Site.City.World.Month ||
+                          streetCensus!=Site.City.World.Residents.Revision(Site.City) || streetRetinue!=Site.City.World.Lives.Revision ||
                           streetUrbanRevision != Town.UrbanLayoutRevision || streetModern != Town.IsModernMetropolis ||
                           streetTransitRevision != transitRev || pedestrians.Length != dayCount;
             for (int i = 0; !rebind && i < recordedCount; i++) rebind = !Eligible(pedestrians[i].Record, Site.City);

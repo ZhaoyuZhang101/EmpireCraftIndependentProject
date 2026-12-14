@@ -10,7 +10,7 @@ namespace EmpireCraft.Core
     // a bed fingerprint. Derived indices (tile owners, living list) are rebuilt.
     public static partial class EmpireSave
     {
-        public const int Version=16;
+        public const int Version=18;
         const uint Magic=0x44574345; // "ECWD"
         const int MaxEntities=4_000_000,MaxString=256;
 
@@ -27,6 +27,7 @@ namespace EmpireCraft.Core
         }
 
         // `version` below the current one writes that older layout (used to check old sections still load). Left out, it is
+        // version 18 with household journeys and identity, version 17 with personal histories,
         // version 16 with custom per-culture province names, version 15 with founded pioneer cities, version 14 with pioneer parties, version 12 with road parties, version 11 with personal vitals, version 10 with AW3 fusion data, version 9 with chronicle history, version 8 when there
         // is ported state to carry, otherwise version 7.
         public static byte[] Encode(EmpireWorld w,int version=-1)
@@ -34,6 +35,7 @@ namespace EmpireCraft.Core
             using var stream=new MemoryStream();using var b=new BinaryWriter(stream,Encoding.UTF8);
             int vitalCount=0;
             if(version<0||version>=11)foreach(var p in w.People)if(p.Health!=100||p.Nutrition!=100)vitalCount++;
+            if(version<0 && (w.Lives.Count>0 || w.Lives.LastMonth>=0)) version=18;
             if(version<0 && w.CustomProvinceNameCount>0) version=16;
             if(version<0 && w.Cities.Exists(city=>city.PioneerMotherRealmId>=0)) version=15;
             if(version<0 && w.Pioneers.Count>0) version=14;
@@ -147,6 +149,7 @@ namespace EmpireCraft.Core
             if(version>=14) WritePioneerTimber(b,w);
             if(version>=15) WritePioneerFrontiers(b,w);
             if(version>=16) WriteCustomProvinceNames(b,w);
+            if(version>=17) WriteLives(b,w,version);
             b.Flush();return stream.ToArray();
         }
 
@@ -326,6 +329,8 @@ namespace EmpireCraft.Core
                     if(city.Alive && city.IsMotherCountrySettlement)
                         PioneerFrontier.Start(w,city,-1,w.Month);
             if(version>=16) ReadCustomProvinceNames(b,w);
+            if(version>=17) ReadLives(b,w,version);
+            foreach(var p in w.Living) w.Residents.Add(p);
             w.Diplomacy.Rebuild();
             Check(stream.Position==stream.Length,"Trailing bytes in EmpireCraft section");
             foreach(var r in w.Realms)

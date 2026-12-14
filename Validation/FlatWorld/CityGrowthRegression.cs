@@ -29,9 +29,381 @@ internal static class CityGrowthRegression
         return new CityGrowth(site);
     }
 
+    // Narrow, oblique headland with a widening landward end and a ridge. The size
+    // of people and houses is fixed, so the perimeter and road plan have to yield.
+    sealed class Headland : ICityTerrain
+    {
+        public bool IsWater(double x, double y) => x+.5*y > 320 || Math.Abs(y-.5*x) > 74 - .062*(x+.5*y);
+        public bool IsSteep(double x, double y) => x+.5*y < -350;
+    }
+    // A port on a very small spit has no vacant hinterland. Street clearances and
+    // houses are still measured in metres when the city advances into later ages.
+    sealed class Harbour : ICityGroundLimits
+    {
+        public bool IsWater(double x,double y)=>x*x/(112*112)+(y+.32*x)*(y+.32*x)/(85*85)>1;
+        public bool IsSteep(double x,double y)=>false;
+        public bool StopRoad(double x,double y)=>IsWater(x,y);
+    }
+
+    static void CheckPavingClearance()
+    {
+        var g=new CityStreetGraph();
+        var x=new CityPoint(1,0);
+        var parcels=new CityParcelIndex();
+        var centre=new CityPoint(-61,75);
+        var u=CityPoint.FromAngle(.61);
+        var house=CityGeometry.Quad(centre,u,12.3,5.8);
+        parcels.Add(house);
+        for(int step=0;step<2000;step++)
+        {
+            var a=centre+CityPoint.FromAngle(step*.351,24);
+            var b=centre+CityPoint.FromAngle(step*.152,20);
+            double radius=.2+(step%20)*.25;
+            bool hit=CityGeometry.TouchesParcel(a,b,radius,house);
+            Check(parcels.Blocked(a,b,radius)==hit,"regional parcel sweep disagrees with surveyed edge "+step);
+            var root=centre+CityPoint.FromAngle(step*.277,(step%97)*.22);
+            double width=step%11==0 ? 0 : radius*.18;
+            Check(parcels.Blocked(root,root,width)==CityGeometry.TouchesParcel(root,root,width,house),
+                "vegetation exclusion changed at "+step);
+        }
+        Check(parcels.Blocked(centre,centre,0),"parcel point at house");
+        Check(!parcels.Blocked(centre+u*14,centre+u*22,1.5),"unrelated parcel in same cell");
+        foreach(var cls in new[]{StreetClass.Street,StreetClass.Lane,StreetClass.Rail,StreetClass.Trunk})
+        {
+            g=new CityStreetGraph();
+            g.Insert(new CityPoint(-20,0),new CityPoint(0,0),cls,5);
+            double h=g.PavedHalfWidth(cls);
+            Check(CityLayout.OnRoad(g,CityGeometry.Quad(new CityPoint(h+1.92,0),x,2,10)),cls+" cap through a long facade");
+            Check(CityLayout.OnRoad(g,CityGeometry.Quad(new CityPoint(-11,h+1.92),x,4,2)),cls+" clips eaves parallel to the road");
+            Check(!CityLayout.OnRoad(g,CityGeometry.Quad(new CityPoint(-11,h+3),x,4,2)),cls+" lost an unrelated lot");
+        }
+    }
+
+    static void CheckPioneerBlocks()
+    {
+        var kinds = new[]{CityBuildingKind.House,CityBuildingKind.Granary,CityBuildingKind.House,CityBuildingKind.Workshop,
+            CityBuildingKind.Hall,CityBuildingKind.Market,CityBuildingKind.House,CityBuildingKind.Watchtower};
+        foreach (var form in new[]{CityForm.Grid,CityForm.Organic,CityForm.Radial})
+        foreach (bool shore in new[]{false,true})
+        {
+            var site=new CitySite { Seed=42, Form=form, HalfExtent=650, Terrain=shore ? new Harbour() : new Terrain() };
+            site.AddTrunks(.34,2.4,4.24);
+            CityBuilding[] old=Array.Empty<CityBuilding>();
+            // A neighbouring crew may run out of timber while a later order is
+            // already active. A reserved site is not a free house or new road.
+            var gap=Enumerable.Range(0,35).Select(i=>new CityContract(i<8?kinds[i]:
+                i==32?CityBuildingKind.Market:CityBuildingKind.House,0,i==32 || i==34)).ToArray();
+            var pending=new CityConstructionBook(gap,1600,1);
+            var district=CityGrowth.FromContracts(site,pending,2);
+            Check(pending.Count==33 && pending.Finished==33 && pending.Active==0 && pending.ParcelCount==34 &&
+                district.Frontages.Count==33 && !district.Frontages.Any(b=>b.FrontageSlot==32),"unpaid building materialized");
+            var neighbour=district.Frontages.Single(b=>b.FrontageSlot==33);
+            gap[32]=new CityContract(CityBuildingKind.Market,1);
+            var market=new CityConstructionBook(gap,1600,1);
+            var filled=CityGrowth.FromContracts(site,market,2);
+            var standing=filled.Frontages.Single(b=>b.FrontageSlot==33);
+            Check(market.Count==34 && market.Active==1 && pending.Signature!=market.Signature &&
+                standing.Centre.Equals(neighbour.Centre) && standing.Axis.Equals(neighbour.Axis) &&
+                filled.Frontages.Single(b=>b.FrontageSlot==32).Construction==1,
+                "an earlier contract displaced a later roof");
+            foreach(var count in new[]{1,2,3,4,6,7,8,18,34,72})
+            {
+                var ledger=new CityContract[count];
+                for(int i=0;i<count;i++)
+                    ledger[i]=new CityContract(i<kinds.Length?kinds[i]:CityBuildingKind.House,
+                        i==count-1 && count==2 ? 2 : 0);
+                var book=new CityConstructionBook(ledger,180, count>=8 ? 1 : 0);
+                var city=CityGrowth.FromContracts(site,book,2);
+                var layout=CityLayout.Build(city,null,new[]{new CityFacility(CityBuildingKind.Academy)});
+                var bodies=layout.Lots.SelectMany(l=>l.Buildings).ToArray();
+                var paid=bodies.Where(b=>b.ContractIndex>=0).OrderBy(b=>b.ContractIndex).ToArray();
+                string t=$"{form}, shore={shore}, paid={count}";
+                Check(city.Population==180 && city.Stockade==null && city.Hamlets.Count==0,t+": generated speculative town");
+                Check(paid.Length==count && bodies.Length==count+1,t+": lost paid works or duplicated a facility, found "+paid.Length+"/"+bodies.Length);
+                for(int i=0;i<paid.Length;i++)
+                {
+                    var b=paid[i];
+                    Check(b.Kind==ledger[i].Kind && b.Construction==ledger[i].Construction,t+": changed commission");
+                    Check(CityLayout.OnLand(city,b.Centre,b.Footprint) && !CityLayout.OnRoad(city.Graph,b.Footprint) &&
+                        !CityLayout.OnWall(city,b.Footprint),t+": invalid frontage "+i);
+                    for(int j=0;j<i;j++) Check(!CityGeometry.ConvexOverlap(b.Footprint,paid[j].Footprint),t+": overlap");
+                    if(i<old.Length) Check(b.Centre.Equals(old[i].Centre) && b.Axis.Equals(old[i].Axis),t+": house moved "+i);
+                }
+                if(count==1) Check(city.Graph.Edges.Count(e=>e.Alive)<=3 && city.Walls.Count==0,t+": prebuilt streets");
+                if(count>=6) Check(city.Graph.Edges.Count(e=>e.Alive)>=6 && layout.Blocks.Count>0,t+": no connected street block");
+                if(!shore && count>=8) Check(city.Walls.Count==1 && city.Walls[0].Gates.Count>=3,t+": missing completed defences");
+                var g=city.Graph;
+                var seen=new HashSet<int>{g.FindNode(site.Centre,.1)};
+                var next=new Queue<int>(seen);
+                while(next.Count>0)
+                {
+                    int n=next.Dequeue();
+                    foreach(int index in g.Nodes[n].Edges)
+                    {
+                        var e=g.Edges[index]; if(!e.Alive) continue;
+                        int other=e.A==n?e.B:e.A;
+                        if(seen.Add(other)) next.Enqueue(other);
+                    }
+                }
+                Check(g.Edges.All(e=>!e.Alive || seen.Contains(e.A)&&seen.Contains(e.B)),t+": isolated street");
+                if(count==7 || count==72)
+                {
+                    var again=CityGrowth.FromContracts(site,book,2);
+                    Check(g.Encode().SequenceEqual(again.Graph.Encode()),t+": reload moved roads");
+                    Check(CityMapRaster.Extent(city)<400,t+": hidden trunks stretched the regional map");
+                    Console.WriteLine($"paid {t}: {layout.Blocks.Count} blocks, {g.Edges.Count(e=>e.Alive)} visible streets, {city.Walls.Count} walls");
+                }
+                old=paid;
+            }
+        }
+    }
+
+    static void CheckRoadCanopy()
+    {
+        const int width=2048;
+        const double angle=Math.PI*2/width;
+        var cover=new CityRoadCover(width);
+        foreach(double lat in new[]{0,1.15,-1.45})
+        {
+            double dl=angle*.08/Math.Cos(lat);
+            var a=new Orbis.Planet.PlanetLocation(Math.PI-dl,lat);
+            var b=new Orbis.Planet.PlanetLocation(-Math.PI+dl,lat);
+            var middle=new Orbis.Planet.PlanetLocation(Math.PI,lat);
+            var fringe=new Orbis.Planet.PlanetLocation(-Math.PI,lat+angle*.076);
+            var r1=new object();var r2=new object();
+            cover.Change(r1,8,a,b,.053f,true);
+            Check(cover.Covers(a,0) && cover.Covers(b,0) && cover.Covers(middle,0),"date-line road missing");
+            Check(!cover.Covers(fringe,0) && cover.Covers(fringe,.03f),"crown reach or road width inaccurate");
+            cover.Change(r2,8,a,b,.053f,true);
+            cover.Change(r1,8,a,b,.053f,false);
+            Check(cover.Covers(middle,0),"overlapping route lost clearance");
+            cover.Change(r2,8,a,b,.053f,false);
+            Check(!cover.Covers(middle,.08f) && cover.CellCount==0,"discarded road still hiding woodland");
+            var lots=new CityParcelIndex();
+            var streets=new CityParcelIndex();
+            lots.Add(CityGeometry.Quad(new CityPoint(0,0),new CityPoint(1,0),6,4));
+            streets.Add(CityGeometry.Quad(new CityPoint(-14,0),new CityPoint(0,1),25,2.5));
+            var left=new Orbis.Planet.PlanetLocation(Math.PI-.14*angle/Math.Cos(lat),lat);
+            cover.AddDistrict(r1,middle,.01*angle,lots,streets);
+            Check(cover.Covers(middle,0) && cover.Covers(left,0),"missing roof or side street clearance");
+            Check(!cover.Covers(fringe,0) && cover.Covers(fringe,.04),"open garden or canopy margin lost");
+            cover.RemoveDistrict(r1);
+            Check(!cover.Covers(middle,.08),"hidden city erases natural trees");
+        }
+    }
+
+    static void VerifyHarbour()
+    {
+        var site=new CitySite { Terrain=new Harbour(), Seed=777, Form=CityForm.Organic, HalfExtent=810, FoundingScale=2.5 };
+        site.AddTrunks(.3,1.8,3.55,4.7);
+        var city=new CityGrowth(site);
+        for(int era=0;era<=5;era++)
+        {
+            city.Grow(era,era==0?550:era==1?1000:era==2?6000:era==3?15000:era==4?32000:62000);
+            var layout=CityLayout.Build(city);
+            var b=layout.Lots.SelectMany(l=>l.Buildings).ToArray();
+            double coverage=b.Sum(x=>x.Width*x.Depth);
+            var terrain=(ICityGroundLimits)site.Terrain;
+            int lost=0;
+            foreach(var e in city.Graph.Edges.Where(e=>e.Alive))
+            {
+                var a=city.Graph.PA(e);var z=city.Graph.PB(e);
+                int steps=Math.Max(1,(int)Math.Ceiling(CityPoint.Distance(a,z)/1.5));
+                for(int k=0;k<=steps;k++)
+                {
+                    var c=CityPoint.Lerp(a,z,(double)k/steps);
+                    if(terrain.StopRoad(c.X,c.Y)){ lost++;break; }
+                }
+            }
+            Check(lost==0,$"harbour {era}: {lost} streets over sea");
+            Check(!city.Station.HasValue || !terrain.StopRoad(city.Station.Value.X,city.Station.Value.Y), $"harbour {era}: no station at sea");
+            if(era>=4)
+            {
+                // A road map is narrower than the full kerb-to-kerb pavement. Check
+                // actual ink over water, including the floating station and end caps.
+                int size=480; double half=240;
+                var img=CityMapRaster.Render(city,layout,size,half,true);
+                int stray=0;
+                for(int j=0;j<size;j++)for(int i=0;i<size;i++)
+                {
+                    int addr=4*(j*size+i);
+                    if(img[addr+3]>128 && terrain.StopRoad(i+.5-half,j+.5-half))stray++;
+                }
+                Console.WriteLine($"harbour {era} wet ground strokes={stray}, invalid spans={lost}");
+                Check(stray==0,$"harbour {era} painted {stray} marine pixels");
+            }
+            var gardens=CityStreetYards.Survey(city,layout,new CityPoint(0,0),310);
+            var inner=CityStreetYards.Survey(city,layout,new CityPoint(9,-7),50);
+            int pierced=0;
+            foreach (var spot in gardens)
+            {
+                var q=CityGeometry.Quad(spot.Centre,spot.Axis,spot.Radius,spot.Radius);
+                if(!CityLayout.OnLand(city,spot.Centre,q) || CityLayout.OnWall(city,q) ||
+                    CityLayout.OnRoad(city.Graph,q) || b.Any(h=>CityGeometry.ConvexOverlap(h.Footprint,q)))pierced++;
+            }
+            Check(pierced==0,$"harbour {era} misplaced {pierced} yard details");
+            Check(inner.All(s=>gardens.Any(p=>p.Centre.Equals(s.Centre) && p.Kind==s.Kind)),"garden moved when panning");
+            Check(gardens.Count>18 && gardens.Any(p=>p.Kind==CityYardKind.Tree), $"harbour {era}: no shaded courtyard");
+            Console.WriteLine($"yards {era}: {gardens.Count} objects, {gardens.Count(s=>s.Kind==CityYardKind.Tree)} trees, {pierced} invasions");
+            foreach (var edge in city.Graph.Edges.Where(e=>e.Alive))
+            {
+                var mid=CityPoint.Lerp(city.Graph.PA(edge),city.Graph.PB(edge),.5);
+                Check(city.Graph.InPaving(mid,.45),$"tree in {edge.Class} median");
+                var side=(city.Graph.PB(edge)-city.Graph.PA(edge)).Normalized.Perp;
+                var kerb=mid+side*(city.Graph.PavedHalfWidth(edge.Class)+.3);
+                Check(city.Graph.InPaving(kerb,.45),$"trunk pierces {edge.Class} kerb");
+            }
+            Check(!city.Graph.InPaving(new CityPoint(235,-311),.8),"distant canopy cleared");
+            int clashes=0, invalid=0;
+            for(int i=0;i<b.Length;i++)
+            {
+                var block=b[i];
+                if(!CityLayout.OnLand(city,block.Centre,block.Footprint) || CityLayout.OnWall(city,block.Footprint)
+                    || CityLayout.OnRoad(city.Graph,block.Footprint))invalid++;
+                for(int j=0;j<i;j++)if(CityGeometry.ConvexOverlap(block.Footprint,b[j].Footprint))clashes++;
+            }
+            Console.WriteLine($"harbour era {era}: buildings={b.Length} footprint={coverage:F0} m2, conflicts={clashes}, invalid={invalid}");
+            Check(clashes==0 && invalid==0,$"harbour era {era} collision");
+            Check(era<2 || (b.Length>=90 && coverage>6150),$"harbour {era} lost its buildings over the age transition");
+            Check(b.All(x=>x.Kind!=CityBuildingKind.House || (x.Width>=5 && x.Depth>=5)),"people must still fit inside narrow houses");
+        }
+    }
+
+    static void VerifyHeadland()
+    {
+        foreach (var form in new[]{CityForm.Grid, CityForm.Organic, CityForm.Radial})
+        {
+            var terrain = new Headland();
+            var site = new CitySite { Terrain=terrain, Form=form, Seed=443, HalfExtent=1000 };
+            site.AddTrunks(.48, 1.7, 3.6, 4.8);
+            var city=new CityGrowth(site);
+            foreach(int era in new[]{0,2,3})
+            {
+                city.Grow(era,era==0?600:era==2?4300:9300);
+                var wall=city.Walls.Last(w=>!w.Demolished);
+                bool Dry(CityPoint p) => !terrain.IsWater(p.X,p.Y) && !terrain.IsSteep(p.X,p.Y);
+                var p=wall.Outline;
+                int wet=0;
+                for (int i=0;i<p.Count;i++)
+                    for(int j=0;j<20;j++)
+                        if (!Dry(CityPoint.Lerp(p[i],p[(i+1)%p.Count],j*.05))) wet++;
+                var b=CityLayout.Build(city).Lots.SelectMany(l=>l.Buildings).ToArray();
+                int flooded=b.Count(x=>!Dry(x.Centre)||x.Footprint.Any(f=>!Dry(f)));
+                double length=p.Max(q=>q.X+q.Y*.5)-p.Min(q=>q.X+q.Y*.5);
+                double width=p.Max(q=>q.Y-q.X*.5)-p.Min(q=>q.Y-q.X*.5);
+                Console.WriteLine($"headland {form} era {era}: aspect={length/width:F2} wall invalid={wet} lots={b.Length} invalid={flooded}");
+                Check(wet==0 && flooded==0,$"headland {form} {era}: invaded water or ridge");
+                Check(era==0 || length>width*2.5,$"headland {form} {era}: did not follow the headland");
+                Check(b.Length>=10 && wall.Gates.Count>0,$"headland {form} {era}: empty city or no gate");
+            }
+        }
+    }
+
+    // Thin inlets between dry samples and an occupied border close to the
+    // seat once caused the fallback circle to cross most of a neighbouring town.
+    sealed class Delta : ICityGroundLimits
+    {
+        public bool IsWater(double x,double y)=>Math.Abs(y+44+Math.Sin(x/16)*8)<2.3 || x < -93 + Math.Sin(y/9)*8;
+        public bool IsSteep(double x,double y)=>y>84-.17*x || x>120;
+        public bool StopRoad(double x,double y)=>IsSteep(x,y) || x< -93 + Math.Sin(y/9)*8;
+    }
+
+    static void VerifySeats()
+    {
+        foreach(var form in new[]{CityForm.Grid,CityForm.Radial,CityForm.Organic})
+        foreach(bool capital in new[]{true,false})
+        {
+            var t = new Delta();
+            var site = new CitySite { Form=form, Seed=716, HalfExtent=810, Terrain=t, IsCapital=capital, FoundingScale=capital?2.5:1 };
+            site.AddTrunks(0,1.4,2.9,4.1);
+            var city=new CityGrowth(site);
+            city.Grow(2,3214);
+            var ring=CityStreetWallPlan.Build(city).First(r=>r.Rank==0);
+            int bad=0;
+            foreach(var s in ring.Spans)
+            {
+                for(int step=0;step<=12;step++)
+                {
+                    var q=CityPoint.Lerp(s.A,s.B,step/12.0);
+                    if (t.IsWater(q.X,q.Y) || t.IsSteep(q.X,q.Y)) bad++;
+                }
+                if (CityStreetWallPlan.HasDryApproach(s,t))
+                    Check(CityStreetWallPlan.HasDryApproach(ring.HitSpan(s.Section),t),"missed a walkable wall sector");
+            }
+            var b=CityLayout.Build(city).Lots.SelectMany(l=>l.Buildings).ToArray();
+            var seats=b.Where(v=>v.Kind==CityBuildingKind.Palace).ToArray();
+            string id=$"delta {form} capital={capital}";
+            Console.WriteLine($"{id} wet/blocked={bad}, houses={b.Length}, royal residences={seats.Length}");
+            Check(bad==0,id+" returned to a wet circular plan");
+            Check(b.Length>=28,id+" too few inhabited lots");
+            Check(seats.Length==(capital?1:0),id+" incorrect number of royal residences");
+            foreach(var v in seats)
+                Check(CityLayout.OnLand(city,v.Centre,v.Footprint) && !CityLayout.OnRoad(city.Graph,v.Footprint) &&
+                    !CityLayout.OnWall(city,v.Footprint),id+" unusable palace");
+        }
+    }
+
+    static void VerifyStreetWalls()
+    {
+        int gates=0, walls=0, spans=0;
+        foreach (var form in new[]{CityForm.Grid,CityForm.Organic,CityForm.Radial})
+        {
+            var town = NewCity(7,form);
+            for (int e=0;e<=5;e++)
+            {
+                town.Grow(e,Population[e]);
+                var rings = CityStreetWallPlan.Build(town);
+                Check(rings.Count == town.Walls.Count(w=>!w.Demolished && w.Outline != null), "only standing walls in the city pass");
+                foreach (var ring in rings)
+                {
+                    walls++;
+                    Check(ring.Spans.Count > 0, "standing perimeter has wall segments");
+                    double length=0;
+                    foreach (var s in ring.Spans)
+                    {
+                        spans++;
+                        length+=s.Length;
+                        Check(s.Length>0 && s.Length<=12.001,"positive bounded wall piece");
+                        Check(s.Section>=0 && s.Section<20,"street wall maps to a campaign sector");
+                        if (s.Gate>=0) continue;
+                        Check(ring.Blocks(s.Centre-s.Outside*2,s.Centre+s.Outside*2,0,null),"intact curtain blocks passage");
+                        var marks = new CitySiegeMarks{Damage=3UL<<(2*s.Section)};
+                        var struck = ring.HitSpan(s.Section);
+                        Check(struck.Length>0 && struck.Gate<0 && struck.Section==s.Section,"impact must land on actual masonry");
+                        Check(ring.Blocks(s.Centre-s.Outside*.1,s.Centre+s.Outside*.1,15,marks)
+                            != struck.Centre.Equals(s.Centre),"only the real opening admits a crossing");
+                        Check(ring.SpanStage(s,marks)==3 == struck.Centre.Equals(s.Centre),"same physical and depicted opening");
+                        Check(ring.Blocks(s.Centre-s.Outside*2,s.Centre+s.Outside*2,0,
+                            new CitySiegeMarks{Damage=2UL<<(2*s.Section)}),"damaged wall still blocks passage");
+                    }
+                    Check(Math.Abs(length-ring.Length)<1e-4,"complete perimeter including gate cutouts");
+                    foreach (var gate in ring.Portals)
+                    {
+                        gates++;
+                        var a = gate.Centre-gate.Outside*.6;
+                        var b = gate.Centre+gate.Outside*.6;
+                        Check(!ring.Blocks(a,b,0,null),"open gate crosses wall");
+                        Check(ring.Blocks(a,b,1<<gate.Face,null),"closed gate rejects path");
+                        Check(Math.Abs(gate.Outside.Length-1)<1e-6 && Math.Abs(CityPoint.Dot(gate.Along,gate.Outside))<1e-6,"orthogonal gate basis");
+                    }
+                    Check(ring.Wall.Gates.Count==0 || ring.Portals.Count>0,"missing gatehouse");
+                }
+            }
+        }
+        Check(gates>0 && spans>0,"no active ramparts");
+        Console.WriteLine($"Street defences {walls} rings {gates} portals {spans} pieces · six eras, three city forms");
+    }
+
     public static void Run(string outDir)
     {
         var started = DateTime.UtcNow;
+        VerifyHeadland();
+        CheckRoadCanopy();
+        CheckPavingClearance();
+        CheckPioneerBlocks();
+        VerifyHarbour();
+        VerifySeats();
+        VerifyStreetWalls();
         var city = NewCity(7);
         var snapshots = new List<(int era, byte[] graph, CityLayout layout)>();
         List<(CityPoint a, CityPoint b)> planned = null, grown = null;
@@ -214,6 +586,23 @@ internal static class CityGrowthRegression
             if (far[k] != near[k] || far[k + 1] != near[k + 1] || far[k + 2] != near[k + 2]) differ++;
         }
         Check(farPainted > 200 && nearPainted >= farPainted * .97 && differ > 100, $"era {era}: flat map painted (far {farPainted}, near {nearPainted} pixels, {differ} differ), extent {half:0} m");
+        if (era == 5)
+        {
+            // Offset crops should sample identical streets and buildings at the same
+            // world points. The irregular faded land margin can differ at the crop edge.
+            var focus=c.Site.Centre+new CityPoint(half*.125,-half*.125);
+            var crop=CityMapRaster.Render(c,layout,256,half*.5,true,windowCentre:focus);
+            int exact=0,compared=0;
+            for(int y=32;y<224;y++)
+            for(int x=32;x<224;x++)
+            {
+                int a=(x+y*256)*4, b=(x+160+(y+96)*512)*4;
+                if(near[b+3]!=255)continue;
+                compared++;
+                if(crop[a]==near[b] && crop[a+1]==near[b+1] && crop[a+2]==near[b+2]) exact++;
+            }
+            Check(compared>120 && exact>.98*compared,$"magnified city window: {exact}/{compared} stable pixels");
+        }
         if (era == 3)
         {
             // a siege: the outer wall fallen, the north face of the inner wall battered and breached
@@ -317,7 +706,7 @@ internal static class CityGrowthRegression
                     {
                         var e = c.Graph.Edges[id];
                         if (e.Class == StreetClass.Rail) continue;
-                        if (CityGeometry.SegmentDistance(p, c.Graph.PA(e), c.Graph.PB(e), out _) < CityStreetGraph.HalfWidth(e.Class) - .5) { onRoad++; goto next; }
+                        if (CityGeometry.SegmentDistance(p, c.Graph.PA(e), c.Graph.PB(e), out _) < c.Graph.RoadHalfWidth(e.Class) - .5) { onRoad++; goto next; }
                     }
                 next:;
             }
@@ -403,10 +792,10 @@ internal static class CityGrowthRegression
         (byte, byte, byte) Body(StreetClass s) => s == StreetClass.Expressway ? ((byte)251, (byte)191, (byte)119) : s >= StreetClass.Arterial ? ((byte)255, (byte)236, (byte)168) : ((byte)255, (byte)255, (byte)255);
         foreach (var cls in order)
             foreach (var e in c.Graph.Edges)
-                if (e.Alive && e.Class == cls && cls != StreetClass.Lane) Line(c.Graph.PA(e), c.Graph.PB(e), CityStreetGraph.HalfWidth(cls) + 2.5, Casing(cls), 1.1);
+                if (e.Alive && e.Class == cls && cls != StreetClass.Lane) Line(c.Graph.PA(e), c.Graph.PB(e), c.Graph.RoadHalfWidth(cls) + 2.5, Casing(cls), 1.1);
         foreach (var cls in order)
             foreach (var e in c.Graph.Edges)
-                if (e.Alive && e.Class == cls) Line(c.Graph.PA(e), c.Graph.PB(e), CityStreetGraph.HalfWidth(cls), Body(cls), cls == StreetClass.Lane ? .55 : .8);
+                if (e.Alive && e.Class == cls) Line(c.Graph.PA(e), c.Graph.PB(e), c.Graph.RoadHalfWidth(cls), Body(cls), cls == StreetClass.Lane ? .55 : .8);
         foreach (var e in c.Graph.Edges)
             if (e.Alive && e.Class == StreetClass.Rail) Line(c.Graph.PA(e), c.Graph.PB(e), 2, (150, 150, 150), .9);
         foreach (var w in c.Walls)

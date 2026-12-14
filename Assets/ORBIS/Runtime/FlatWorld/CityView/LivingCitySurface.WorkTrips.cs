@@ -1,0 +1,244 @@
+using System;
+using System.Collections.Generic;
+using EmpireCraft.Core;
+using Orbis.Planet;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class LivingCitySurface
+    {
+        // Survey the last few metres at street resolution. Moving the depiction
+        // within its source cell never changes the ownership or the date of harvest.
+        internal sealed class WorkSurvey
+        {
+            internal int Tile, Target, Cover;
+            internal double Started;
+            internal CityStreetPaths.WorkRoute Route;
+            internal bool Tree, Located, Wide;
+            internal Vector2 Middle => Wide ? Route.Resource+(Route.Resource-Route.Stance)*(1.56f/1.11f) : Route.Resource;
+            internal float Radius => Wide ? 3.96f : 1.27f;
+            internal PlanetLocation Root;
+        }
+
+        readonly Dictionary<int,WorkSurvey> surveys=new();
+        readonly Dictionary<(int tile,int slot),PlanetLocation> projectedRoots=new();
+        internal int RootRevision {get;private set;}
+        internal bool SurveyedTree(int tile,int slot,out PlanetLocation where) =>
+            projectedRoots.TryGetValue((tile,slot),out where);
+        internal CityStreetPaths.WorkRoute WorkPath(int id) =>
+            surveys.TryGetValue(id,out var survey)?survey.Route:null;
+        void ClearSurveys()
+        {
+            surveys.Clear();
+        }
+        void ForgetPlotLocations()
+        {
+            projectedRoots.Clear();
+            Array.Clear(plots,0,plots.Length);
+            RootRevision++;
+        }
+
+        bool FarmSpace(Vector2 centre,float pad,CityStreetAccess access)
+        {
+            var spot=OnLot(centre);
+            if(InFold(centre,pad) || access.Parcels.Blocked(spot,spot,pad) || Occupied(P(spot),pad))return false;
+            if(yards!=null)
+                foreach(var yard in yards)
+                    if((yard.Centre-spot).Length<yard.Radius+pad)return false;
+            foreach(var plot in plots)
+                if(plot!=null && plot.Located && (plot.Middle-centre).sqrMagnitude<Mathf.Pow(pad+plot.Radius+.39f,2))return false;
+            foreach(var entry in surveys.Values)
+                if(entry.Located && (entry.Route.Resource-centre).sqrMagnitude<(pad+1.46f)*(pad+1.46f))return false;
+            var loc=site.Offset(centre);
+            if(trees!=null && trees.CourtyardOnRoad(loc,pad*site.Scale))return false;
+            var map=site.City.World.Map;
+            // Only survey the whole footprint once geometry and rights of way
+            // are clear. A farm on one bank must never grow through the other.
+            for(int y=-1;y<=1;y++)
+            for(int x=-1;x<=1;x++)
+            {
+                var xy=centre+new Vector2(x,y)*(.7071f*pad);
+                var where=site.Offset(xy);
+                double u=PlanetCoordinateSystem.MapU(where)*map.Width,v=PlanetCoordinateSystem.MapV(where)*map.Height;
+                int tile=FlatScrollMath.Tile(u,v,map.Width,map.Height);
+                if(tile<0 || site.City.World.TileCity[tile]!=site.City.Id ||
+                    !SettlementGround.DryWorkPoint(map,tile,u,v) || !Town.IsUrbanDrySegment(centre,xy))return false;
+            }
+            return true;
+        }
+
+        bool LocateRows(CityStreetAccess access,Vector2 source,WorkSurvey work)
+        {
+            // Prefer a real strip of tillable ground. Where a full field
+            // cannot fit, keep the previous single kitchen-garden fallback.
+            for(int n=0;n<138;n++)
+            {
+                float a=n*2.3999632f+work.Target*.65f;
+                var centre=source+new Vector2(Mathf.Cos(a),Mathf.Sin(a))*(1.9f*Mathf.Sqrt(n));
+                if(!FarmSpace(centre,4.13f,access))continue;
+                var outward=centre.sqrMagnitude<1 ? Vector2.up : centre.normalized;
+                work.Wide=true;
+                work.Route.Resource=centre-1.56f*outward;
+                work.Route.Stance=work.Route.Resource-1.11f*outward;
+                work.Root=site.Offset(work.Route.Resource);
+                RootRevision++;
+                return true;
+            }
+            return false;
+        }
+
+        bool LocateGround(CityStreetAccess access,GatheringWorkerView job,WorkSurvey work)
+        {
+            var original=new PlanetLocation(job.SourceLongitude,job.SourceLatitude);
+            var source=site.LocalMetres(original);
+            var map=site.City.World.Map;
+            bool tree=job.Kind is CityWorkKind.Fruit or CityWorkKind.Wood;
+            bool field=job.Kind==CityWorkKind.Grain;
+            work.Tree=tree;
+            if(field && LocateRows(access,source,work))return true;
+            float pad=tree?.74f:field?1.24f:.97f;
+            // Existing trees take priority at their surveyed coordinates. Only
+            // remap when a newer street or a roof now occupies that exact point.
+            bool Try(Vector2 pos)
+            {
+                var spot=new CityPoint(pos.x,pos.y);
+                if(InFold(pos,pad) || access.Parcels.Blocked(spot,spot,pad))return false;
+                if(Occupied(new Vector3(pos.x,.03f,pos.y),pad))return false;
+                var loc=site.Offset(pos);
+                if(trees!=null && trees.CourtyardOnRoad(loc,pad*site.Scale))return false;
+                double x=PlanetCoordinateSystem.MapU(loc)*map.Width,y=PlanetCoordinateSystem.MapV(loc)*map.Height;
+                int t=FlatScrollMath.Tile(x,y,map.Width,map.Height);
+                if(t<0 || (tree && job.SourceTile!=t) || site.City.World.TileCity[t]!=site.City.Id ||
+                    !SettlementGround.DryWorkPoint(map,t,x,y))return false;
+                foreach(var entry in surveys.Values)
+                    if(entry!=work && entry.Located && (entry.Route.Resource-pos).sqrMagnitude<7.84f)return false;
+                foreach(var plot in plots)
+                    if(plot!=null && plot!=work && plot.Located && (plot.Middle-pos).sqrMagnitude<Mathf.Pow(plot.Radius+pad+.23f,2))return false;
+                if(yards!=null)
+                    foreach(var yard in yards)
+                        if((yard.Centre-spot).Length<yard.Radius+pad*.85)return false;
+                for(int n=0;n<8;n++)
+                {
+                    float angle=((n+1)/2)*(n%2==0?-.7853982f:.7853982f);
+                    var side=new Vector2(Mathf.Sin(angle),-Mathf.Cos(angle));
+                    var stand=pos+side*(field?1.11f:tree?.932f:.971f);
+                    var a=new CityPoint(stand.x,stand.y);
+                    if(access.Parcels.Blocked(a,spot,.39) || Town.SampleUrbanTerrain(stand)!=UrbanTerrainKind.DryFlat)continue;
+                    work.Route.Stance=stand;
+                    work.Route.Resource=pos;
+                    work.Root=loc;
+                    return true;
+                }
+                return false;
+            }
+            if(tree && projectedRoots.TryGetValue((job.SourceTile,job.Target),out var previous) &&
+                Try(site.LocalMetres(previous)))return true;
+            if(Try(source))return true;
+            // Search rings at most 24 metres from a masked source. The number
+            // of probes is capped per trip and results survive camera movement.
+            for(int ring=1;ring<=16;ring++)
+            {
+                int count=5*ring;
+                for(int n=0;n<count;n++)
+                {
+                    float angle=(n+.37f*ring)*(2f*Mathf.PI/count);
+                    if(Try(source+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(ring*1.5f)))return true;
+                }
+            }
+            return false;
+        }
+
+        internal bool GroundTrip(TownSite source,ref GatheringWorkerView job,double day,out float face)
+        {
+            face=0;
+            if(!Visible || routes==null || source.Key!=site.Key || job.Kind==CityWorkKind.Fish ||
+                !FlatHarvestResources.TryGetExisting(site.City.World.Map,out var stock) ||
+                !stock.GatheringTrips.TryGetValue(job.Id,out var trip))return false;
+            int rev=trees?.CourtyardRoadVersion??0;
+            if(!surveys.TryGetValue(job.Id,out var survey) || survey.Tile!=job.SourceTile ||
+                survey.Target!=job.Target || survey.Started!=trip.Started ||
+                (survey.Cover!=rev && survey.Located && survey.Tree &&
+                    trees!=null && trees.CourtyardOnRoad(survey.Root,.55f*site.Scale)))
+            {
+                var access=Roads.StreetMaps?.Access(site.Key);
+                if(access==null || access.Pioneer)return false;
+                survey=new WorkSurvey{Tile=job.SourceTile,Target=job.Target,Started=trip.Started,Cover=rev,
+                    Route=new CityStreetPaths.WorkRoute()};
+                surveys[job.Id]=survey;
+                if(job.Kind==CityWorkKind.Grain && (uint)job.Target<plots.Length && plots[job.Target]?.Located==true)
+                {
+                    var bed=plots[job.Target];
+                    survey.Wide=bed.Wide;
+                    survey.Route.Stance=bed.Route.Stance;
+                    survey.Route.Resource=bed.Route.Resource;
+                    survey.Root=bed.Root;
+                    survey.Located=true;
+                }
+                else survey.Located=LocateGround(access,job,survey);
+                if(survey.Located && job.Kind==CityWorkKind.Grain && (uint)job.Target<plots.Length)
+                    plots[job.Target]=survey;
+                if(survey.Located)
+                {
+                    if(survey.Tree)
+                    {
+                        projectedRoots[(job.SourceTile,job.Target)]=survey.Root;
+                        RootRevision++;
+                    }
+                    var home=site.LocalMetres(new PlanetLocation(job.HomeLongitude,job.HomeLatitude));
+                    if(!routes.WorkTo(access,survey.Route,home,(int)job.Kind,SealedByWall))survey.Route.Complete=true;
+                }
+            }
+            // Other districts also publish revisions as they enter the view.
+            // Keep this route until one of its own locations actually changes.
+            survey.Cover=rev;
+            if(!survey.Located)return false;
+            var route=survey.Route;
+            var direction=route.Resource-route.Stance;
+            var pos=route.Stance;
+            if(route.Length>.01f)
+            {
+                // Spend the reserved shift walking the surveyed street length.
+                // Warehouse accounting still advances on its original tick.
+                double seconds=FlatSolarClock.SecondsPerDayAtNormalSpeed;
+                double arrive=Math.Min(trip.WorkDay,trip.Started+route.Length/(CityGatheringSites.WalkingMetresPerSecond*seconds));
+                double finish=Math.Ceiling(trip.ReturnDay);
+                double depart=Math.Max(Math.Ceiling(trip.FetchDay),finish-route.Length/(CityGatheringSites.HaulingMetresPerSecond*seconds));
+                if(day<arrive && !trip.Fetched)
+                {
+                    job.Phase=WorkPhase.Outbound;
+                    job.JourneyFraction=Math.Clamp((day-trip.Started)/Math.Max(.00001,arrive-trip.Started),0,1);
+                    pos=route.Sample((float)job.JourneyFraction,out direction);
+                }
+                else if(trip.Fetched && day>=depart)
+                {
+                    job.Phase=WorkPhase.Returning;
+                    job.JourneyFraction=Math.Clamp((finish-day)/Math.Max(.00001,finish-depart),0,1);
+                    pos=route.Sample((float)job.JourneyFraction,out direction);
+                    direction=-direction;
+                }
+                else
+                {
+                    job.Phase=trip.Fetched?WorkPhase.Packing:WorkPhase.Working;
+                    job.WorkFraction=Math.Clamp((day-arrive)/Math.Max(.001,trip.FetchDay-arrive),0,1);
+                }
+                var restore=site.Offset(route.Dock);
+                job.HomeLongitude=restore.Longitude;
+                job.HomeLatitude=restore.Latitude;
+            }
+            else if(job.Phase is WorkPhase.Outbound or WorkPhase.Returning)return false;
+            if(survey.Wide && job.Phase==WorkPhase.Working)
+            {
+                var side=new Vector2(direction.y,-direction.x).normalized;
+                pos+=side*(1.94f*Mathf.Sin(2*Mathf.PI*(float)job.WorkFraction));
+            }
+            face=Mathf.Atan2(direction.x,direction.y)*Mathf.Rad2Deg;
+            var where=site.Offset(pos);
+            job.SourceLongitude=survey.Root.Longitude;
+            job.SourceLatitude=survey.Root.Latitude;
+            job.Longitude=where.Longitude;
+            job.Latitude=where.Latitude;
+            return true;
+        }
+    }
+}

@@ -26,7 +26,11 @@ namespace Orbis.Flat
             for (int tile = 0; tile < labels.Length; tile++)
             {
                 if ((tile & 4095) == 0) cancel.ThrowIfCancellationRequested();
-                if (terrain[tile] != Signature(world, tile)) dirty.Add(tile);
+                // Channels can move between otherwise unchanged dry cells. A legacy Earth
+                // map keeps its provisional partition until the real survey is attached.
+                if (terrain[tile] != Signature(world, tile) ||
+                    !world.LegacyProvincesAwaitEarthSurvey && labels[tile] > 0 &&
+                    CrossesOppositeRiverBank(world, tile, labels[tile])) dirty.Add(tile);
             }
             cancel.ThrowIfCancellationRequested();
             UpdateLocal(world, dirty);
@@ -107,6 +111,18 @@ namespace Orbis.Flat
             foreach (int tile in newLand) Assign(tile, Pending, edit);
             SettleOpenComponents(world, newLand, true, edit);
 
+            // An incomplete channel may still leave a walkable route round its source.
+            // Recheck the banks in the edited neighborhood even if the land mask did not change.
+            var crossed = new SortedSet<int>();
+            foreach (int tile in cells)
+            {
+                int id = labels[tile];
+                if (id > 0 && !crossed.Contains(id) && CrossesOppositeRiverBank(world, tile, id)) crossed.Add(id);
+            }
+            if (crossed.Count > 0 && samples.Count == 0) EnsureEditable();
+            foreach (int id in crossed)
+                Split(world, id, Components(world, id, null, edit, cutBanks: true), edit, geological: true);
+
             var result = new List<int>();
             foreach (var pair in edit.Original)
                 if (pair.Value != labels[pair.Key]) result.Add(pair.Key);
@@ -119,16 +135,26 @@ namespace Orbis.Flat
 
         const int CliffMeters = 600;
 
-        List<Component> Components(WorldData world, int id, HashSet<int> excluded, Edit edit)
+        List<Component> Components(WorldData world, int id, HashSet<int> excluded, Edit edit, bool cutBanks = false)
         {
             var groups = new List<Component>();
             var seen = new HashSet<int>();
-            foreach (int tile in provinces[id].Tiles)
+            var bank = cutBanks ? new HashSet<int>() : null;
+            var members = provinces[id].Tiles;
+            if (cutBanks)
             {
-                edit.Visited.Add(tile);
+                // Keep growth order identical to a reload, without reordering the membership index.
+                members = new List<int>(members);
+                members.Sort();
+            }
+            foreach (int tile in members)
+            {
+                edit?.Visited.Add(tile);
                 if ((excluded != null && excluded.Contains(tile)) || !seen.Add(tile)) continue;
                 var part = new Component();
                 part.Tiles.Add(tile);
+                bank?.Clear();
+                bank?.Add(tile);
                 for (int head = 0; head < part.Tiles.Count; head++)
                 {
                     int t = part.Tiles[head];
@@ -138,10 +164,16 @@ namespace Orbis.Flat
                     {
                         int n = world.Neighbor(t, d);
                         if (n < 0) continue;
-                        edit.Visited.Add(n);
+                        edit?.Visited.Add(n);
                         if (labels[n] != id || (excluded != null && (excluded.Contains(n) ||
                             Math.Abs(world.Elevation[t] - world.Elevation[n]) >= CliffMeters || RiverCurveCrossing(world, t, n) != 0))) continue;
-                        if (seen.Add(n)) part.Tiles.Add(n);
+                        if (seen.Contains(n)) continue;
+                        // A single blocked step is insufficient at bends. Check the growing bank
+                        // against every face of the candidate, including the far side of a channel.
+                        if (cutBanks && CrossesOppositeRiverBank(world, n, id, bank)) continue;
+                        seen.Add(n);
+                        bank?.Add(n);
+                        part.Tiles.Add(n);
                     }
                 }
                 groups.Add(part);

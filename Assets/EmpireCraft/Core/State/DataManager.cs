@@ -512,7 +512,10 @@ public static class DataManager
         foreach (Person actor in EmpireWorld.Current.Living)
         {
             if (actor?.Record == null || AncientWarfareCompatibility.OwnsObject(actor)) continue;
-            actor.Name = actor.Name.UseLocalizedNameSeparator();
+            // Person.Name composes Given and the clan in the culture's order.
+            // Reassigning that display string to the given-name field appended
+            // the surname again on every load in given-first cultures.
+            actor.Given = actor.Given.UseLocalizedNameSeparator();
             if (actor.Clan?.Record != null)
                 actor.Clan.Name = actor.Clan.Name.UseLocalizedNameSeparator();
             if (actor.Family?.Record != null)

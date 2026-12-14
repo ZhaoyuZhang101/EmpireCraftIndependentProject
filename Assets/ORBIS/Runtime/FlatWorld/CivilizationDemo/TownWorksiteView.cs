@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace Orbis.Flat
 {
-    internal enum TownWorkArt { Soil, Stem, Ear, Rack, Logs, Sacks, Fruit, Meat, Hides, TimberLoad, BasketLoad }
+    internal enum TownWorkArt { Soil, Stem, Ear, Rack, Logs, Sacks, Fruit, Meat, Hides, TimberLoad, BasketLoad, Camp }
 
     // Each farm bed and the receiving rack is seated independently on the native
     // terrain. Inventory and growth only choose the contents of these meshes.
@@ -11,7 +11,7 @@ namespace Orbis.Flat
     {
         readonly TownSettlement town;
         readonly Transform root, rack;
-        Transform foundingLogs;
+        Transform foundingLogs, camp;
         readonly Transform[] beds, stems, ears;
         readonly GameObject[] stock = new GameObject[5];
         readonly Transform[] carriers;
@@ -43,6 +43,12 @@ namespace Orbis.Flat
             SetVisible(true);
             var site = town.Site;
             bool farmAndStore = town.ShowsPioneerFarmAndStore;
+            if (town.HasTentCamp)
+            {
+                if (!camp) camp = TownArchitecture.WorkArt(root, TownWorkArt.Camp).transform;
+                TownDemoView.Place(camp, nav, site.Offset(town.Lots[town.HallLotIndex].Position), site.Scale);
+            }
+            else if (camp) Show(camp.gameObject, false);
             bool hasFoundingLogs = town.PioneerFounded && town.Completed == 0 &&
                 (site.City.PioneerSiteTimber > 0 || town.PioneerLotFunded);
             if (hasFoundingLogs)
@@ -106,9 +112,12 @@ namespace Orbis.Flat
 
     public static partial class TownArchitecture
     {
-        static readonly Mesh[] workMeshes = new Mesh[11];
+        static readonly Mesh[] workMeshes = new Mesh[(int)TownWorkArt.Camp+1];
 
-        internal static GameObject WorkArt(Transform parent, TownWorkArt kind)
+        internal static GameObject WorkArt(Transform parent, TownWorkArt kind) =>
+            Instance(parent,kind.ToString(),WorkMesh(kind));
+
+        internal static Mesh WorkMesh(TownWorkArt kind)
         {
             int key = (int)kind;
             if (!workMeshes[key])
@@ -116,6 +125,15 @@ namespace Orbis.Flat
                 var a = new Form(false);
                 switch (kind)
                 {
+                    case TownWorkArt.Camp:
+                        // Two pieces of portable canvas stay on the future hall
+                        // parcel, leaving the surveyed supply door to the south.
+                        CampShelter(a,-.84f,.26f,1f,Linen,0x99472d);
+                        CampShelter(a,1.30f,.39f,.70f,0xc0b598,Indigo);
+                        a.Box(1.23f,.18f,-.96f,.67f,.36f,.41f,Timber);
+                        a.Box(1.23f,.38f,-.96f,.72f,.07f,.46f,DarkWood);
+                        a.Round(.64f,.22f,-.98f,.16f,.16f,.44f,1f,Reed,9);
+                        break;
                     case TownWorkArt.Soil:
                         a.Box(0,.005f,0,.84f,.055f,1.82f,0x62442f);
                         for (int j=0;j<4;j++) a.Box((j-1.5f)*.20f,.055f,0,.10f,.045f,1.75f,Shade(0x9b704b,j*4));
@@ -184,7 +202,31 @@ namespace Orbis.Flat
                 }
                 workMeshes[key]=a.Finish(kind.ToString());
             }
-            return Instance(parent,kind.ToString(),workMeshes[key]);
+            return workMeshes[key];
+        }
+
+        static void CampShelter(Form f,float x,float z,float scale,uint cloth,uint trim)
+        {
+            Vector3 At(float u,float v,float w) => P(x+scale*u,scale*v,z+scale*w);
+            f.Box(x,.09f*scale,z,1.94f*scale,.17f*scale,2.59f*scale,0x746045);
+            f.Tri(At(-1,.14f,1.3f),At(0,1.94f,1.3f),At(1,.14f,1.3f),Vector3.forward,cloth);
+            f.Tri(At(-1,.14f,-1.3f),At(0,1.94f,-1.3f),At(1,.14f,-1.3f),Vector3.back,0x4c3a2d);
+            for(int side=-1;side<=1;side+=2)
+            {
+                var n=P(side,1,0);
+                Vector3 Fold(float u,float w)=>At(side*u,1.94f-1.8f*u-.11f*Mathf.Sin(u*Mathf.PI),w);
+                for(int i=0;i<2;i++)
+                {
+                    float a=i*.5f,b=a+.5f;
+                    f.Quad(Fold(a,-1.42f),Fold(a,1.42f),Fold(b,1.42f),Fold(b,-1.42f),n,cloth);
+                }
+                f.Quad(At(side,.14f,-1.33f),At(side*.52f,.14f,-1.33f),At(0,1.44f,-1.33f),
+                    At(0,1.94f,-1.33f),Vector3.back,cloth);
+                f.Beam(At(0,1.94f,-1.44f),At(side,.14f,-1.44f),.045f*scale,.055f*scale,trim);
+                f.Beam(At(side,.1f,-1.45f),At(side,.1f,1.45f),.08f*scale,.12f*scale,trim);
+                f.Beam(At(0,.02f,side*1.34f),At(0,2.08f,side*1.34f),.075f*scale,.075f*scale,DarkWood);
+            }
+            f.Beam(At(0,1.96f,-1.5f),At(0,1.96f,1.5f),.09f*scale,.09f*scale,trim);
         }
     }
 }

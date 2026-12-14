@@ -84,6 +84,7 @@ namespace Orbis.Flat
                 float townScale = site?.Scale ?? angle * (float)SettlementGround.MetreInTiles;
                 float scale = Mathf.Clamp(angle * 6 / Mathf.Max(1, nav.PixelsPerTile), townScale,
                     Mathf.Max(townScale * 2.1f, angle * .095f));
+                scale = nav.StreetModelScale(scale,angle);
                 view.Root.localScale = Vector3.one * scale;
                 view.Root.SetPositionAndRotation(ground + orientation * (Vector3.up * (.025f * scale)),
                     orientation * Quaternion.Euler(0, yaw, 0));

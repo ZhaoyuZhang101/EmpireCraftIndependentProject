@@ -867,11 +867,12 @@ public static partial class CityPopulationSystem
     {
         var counted = new Dictionary<(SocialClass, string, string, PartyIdeology), int>();
         int named = 0;
-        if (city.People != null)
+        var censusResidents = city.World.Residents.In(city);
+        if (censusResidents.Count != 0)
         {
-            for (int i = 0; i < city.People.Count; i++)
+            for (int i = 0; i < censusResidents.Count; i++)
             {
-                Person actor = city.People[i];
+                Person actor = censusResidents[i];
                 if (actor?.Record == null || actor.IsGone() || !actor.Alive || IsVehicle(actor)) continue;
                 VirtualGenealogySystem.RestoreStoredWallet(actor);
                 SocialClass socialClass = EmpireCaftActorJudgeClass.JudgeClass(actor);

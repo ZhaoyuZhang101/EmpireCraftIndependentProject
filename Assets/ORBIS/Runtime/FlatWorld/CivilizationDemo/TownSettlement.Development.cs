@@ -70,6 +70,11 @@ namespace Orbis.Flat
             AdvanceDevelopment(lit * FlatWorldApp.CalendarSecondsPerDay * workRate, Site.Population);
         }
 
+        // Off-camera the same shift is represented by one headcount. Entering
+        // street view lends it existing adult residents, never extra production.
+        internal int ConstructionShift(int population) => population<=0?0:
+            Village || population<100?1:population<1000?2:3;
+
         internal void AdvanceDevelopment(double daylightSeconds, int population)
         {
             if (navigation != null || daylightSeconds <= 0 || double.IsNaN(daylightSeconds) || double.IsInfinity(daylightSeconds) ||
@@ -80,7 +85,8 @@ namespace Orbis.Flat
             double seconds = quanta * WorkQuantum;
             // Towns outside the street simulation use census-based labor shifts.
             // Quarter-second quanta make their catch-up independent of frame rate.
-            float productivity = Village ? .5f : population < 100 ? .625f : population < 1000 ? 1f : 1.5f;
+            int hands=ConstructionShift(population);
+            float productivity = Village ? .5f : hands<=1 ? .625f : hands*.5f;
             while (seconds > 0)
             {
                 var lot = Current;
@@ -106,7 +112,9 @@ namespace Orbis.Flat
             if (PioneerFounded && !PioneerLotFunded) return;
             lot.Done = Math.Min(lot.Work, lot.Done + work);
             if (lot.Done < lot.Work) return;
+            bool packedCamp = HasTentCamp;
             Completed++;
+            if (packedCamp) navigation?.UpdatePioneerParcels(this);
             PioneerLotFunded = false;
             PublishTimberReserve();
             if (PioneerFounded && lot.Kind == TownBuildingKind.Granary)

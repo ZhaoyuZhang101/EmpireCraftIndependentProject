@@ -1,0 +1,195 @@
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    public sealed partial class TownCivilizationDemo
+    {
+        internal bool MayVisitStation=>nav && host.StreetViewEnabled && FlatCityMaps && activeBattle==null;
+
+        internal void VisitStation(TownSite target)
+        {
+            if(!MayVisitStation || target==null || target.Scale<=0 ||
+                CityMaps?.Access(target.Key)?.Station is not CityPoint at)return;
+            var position=new Vector2((float)at.X,(float)at.Y);
+            if(InStreets && streetView.Site.Key==target.Key && streetView.ServingRail)
+            {
+                var railway=streetView.Railway;
+                position=railway.Point(railway.Platform,-4f);
+            }
+            farmVisit=null;
+            CloseCityWindow();
+            nav.EndPartyTracking();
+            if(nav.IsAtlas)nav.GoGlobe(host.CalendarDay);
+            nav.BeginTownView(target.Offset(position*CityViewTerrain.TownMetresPerCityMetre),
+                tileAngle/(target.Scale*CityViewTerrain.TownMetresPerCityMetre)*14f,host.CalendarDay);
+            refreshIn=0;
+        }
+    }
+
+    internal sealed partial class LivingCitySurface
+    {
+        CityStreetRail rail;
+        TownCrowdResident railTraveller;
+        internal CityStreetRail Railway=>rail;
+        internal bool ServingRail=>rail?.Active==true;
+        internal int CoachesDrawn {get;private set;}
+
+        void ClearRail() { rail=null;railTraveller=null;CoachesDrawn=0; }
+
+        bool RailAt(Vector2 screen,out string label)
+        {
+            label=null;
+            if(!ServingRail)return false;
+            var p=frame.Ground(screen,1.82f);
+            var d=new Vector2(p.x,p.z)-rail.Point(rail.Centre);
+            if(Mathf.Abs(Vector2.Dot(d,rail.Axis))>CityStreetRail.HalfTrain ||
+                Mathf.Abs(Vector2.Dot(d,rail.Right))>1.5f)return false;
+            string kind=rail.Modern?"市郊电车":"蒸汽客车";
+            string state=rail.Doors?"停站上下客":rail.AtTerminal?"折返":$"{rail.Speed*3.6f:F0} 公里/时";
+            label=$"{site.Name}站 · {kind} · {rail.Passengers} 人 · {state}";
+            return true;
+        }
+
+        bool HoldTrain()
+        {
+            if(rail.Pause>0)return false;
+            bool InWay(Vector2 at,float radius)
+            {
+                var d=at-rail.Point(rail.Centre);
+                float ahead=Vector2.Dot(d,rail.Axis)*rail.Side;
+                return ahead>0 && ahead<CityStreetRail.HalfTrain+radius+3 &&
+                    Mathf.Abs(Vector2.Dot(d,rail.Right))<1.46f+radius;
+            }
+            foreach(var wagon in vehicles)
+                if(InWay(new Vector2(wagon.centre.x,wagon.centre.z),2.82f))return true;
+            foreach(var car in Riders)
+            {
+                float radius=Mathf.Abs(Vector2.Dot(car.Dir,rail.Right))*car.Half+car.Width;
+                if(InWay(car.At,radius))return true;
+            }
+            return false;
+        }
+
+        void DrawRail(CityMapLayer maps)
+        {
+            CoachesDrawn=0;
+            if(plan.Era<4 || !plan.City.Station.HasValue)return;
+            if(rail==null)
+            {
+                var access=maps.Access(site.Key);
+                if(access==null)return;
+                rail=new CityStreetRail(plan.City,access.Parcels);
+            }
+            if(!rail.Active)return;
+            var origin=new Vector3(rail.Origin.x,0,rail.Origin.y);
+            var forward=new Vector3(rail.Axis.x,0,rail.Axis.y);
+            var rot=Quaternion.LookRotation(forward);
+            var local=Matrix4x4.TRS(origin,rot,Vector3.one);
+            float distance=Vector3.Dot(frame.Centre-origin,forward);
+            if(distance<rail.West-frame.Radius-45 || distance>rail.East+frame.Radius+45 ||
+                Mathf.Abs(Vector2.Dot(new Vector2(frame.Centre.x,frame.Centre.z)-rail.Origin,rail.Right))>frame.Radius+22)return;
+            if(!HoldTrain())rail.Advance(streetDelta);
+
+            void Part(RailPart part,float x,float y,float z,Quaternion q)
+            {
+                Enqueue(TownArchitecture.RailVehicle(part),local*Matrix4x4.TRS(new Vector3(x,y,z),q,Vector3.one));
+            }
+            var identity=Quaternion.identity;
+            var reverse=Quaternion.AngleAxis(180,Vector3.up);
+            float station=rail.Platform;
+            if(frame.Visible(origin+forward*station,23))
+            {
+                for(int n=-1;n<=1;n++)Part(RailPart.Board,-3.09f,0,station+n*10,identity);
+                if(rail.Hall)
+                {
+                    var apron=TownArchitecture.RailVehicle(RailPart.Apron);
+                    Enqueue(apron,local*Matrix4x4.TRS(new Vector3(-9f,0,station),identity,new Vector3(10.29f,1,28)));
+                    Enqueue(CityModernModels.Station(),local*Matrix4x4.TRS(new Vector3(-10.35f,.069f,station),
+                        Quaternion.Euler(0,90,0),new Vector3(.175f,.484f,.264f)));
+                    Part(RailPart.HallFront,-10.35f,.072f,station,identity);
+                    Part(RailPart.Clock,-13.752f,10.968f,station,Quaternion.Euler(0,0,90));
+                    double day=(site.City?.World?.Map?.Day??0)+site.Location.Longitude/(2*System.Math.PI);
+                    float localTime=(float)(day-System.Math.Floor(day));
+                    for(int i=0;i<2;i++)
+                    {
+                        float degrees=localTime*(i==0?720f:8640f);
+                        Enqueue(TownArchitecture.RailVehicle(RailPart.Hand),local*Matrix4x4.TRS(
+                            new Vector3(-14.073f-i*.074f,10.968f,station),Quaternion.Euler(degrees,0,0),
+                            new Vector3(1,i==0?.67f:1,1)));
+                    }
+                    if(rail.Forecourt>.16f)
+                        Enqueue(apron,local*Matrix4x4.TRS(new Vector3(-14-rail.Forecourt*.5f,0,station),
+                            Quaternion.Euler(0,90,0),new Vector3(3.6f,1,rail.Forecourt+.21f)));
+                }
+                if(rail.Approach>.34f)
+                {
+                    float z=station-Mathf.Sign(station)*(17+rail.Approach*.5f);
+                    Enqueue(TownArchitecture.RailVehicle(RailPart.Apron),
+                        local*Matrix4x4.TRS(new Vector3(-3.09f,0,z),identity,new Vector3(2.62f,1,rail.Approach+.32f)));
+                }
+                if(!rail.Hall)Part(RailPart.Shelter,-3.09f,0,station+7.1f,identity);
+                Part(RailPart.Stairs,-3.09f,0,station-15,reverse);
+                Part(RailPart.Stairs,-3.09f,0,station+15,identity);
+                Part(RailPart.Semaphore,-4.21f,1,station-14.6f,identity);
+                Part(RailPart.Semaphore,-4.21f,1,station+14.6f,identity);
+                if(Town?.IsNight==true)AddLantern(local.MultiplyPoint3x4(new Vector3(-3,3.77f,station)),6f);
+            }
+            if(frame.Visible(origin+forward*rail.West,20))
+                Part(RailPart.Buffer,0,0,rail.West-CityStreetRail.HalfTrain-1,reverse);
+            if(frame.Visible(origin+forward*rail.East,20))
+                Part(RailPart.Buffer,0,0,rail.East+CityStreetRail.HalfTrain+1,identity);
+            float at=rail.Centre;
+            if(!frame.Visible(origin+forward*at,17) || frame.PixelsPerMetre<2.1f)return;
+            float slide=rail.Doors?Mathf.SmoothStep(0,1,Mathf.Min(rail.Pause,CityStreetRail.StationDwell-rail.Pause)):0;
+            for(int end=-1;end<=1;end+=2)
+            {
+                float pos=at+end*5.604f;
+                CoachesDrawn++;
+                if(!rail.Modern && end==1)
+                {
+                    Part(RailPart.Boiler,0,.135f,pos,identity);
+                    Part(RailPart.Tank,0,2.384f,pos-1.197f,Quaternion.AngleAxis(90,Vector3.right));
+                    for(int side=-1;side<=1;side+=2)
+                    {
+                        float angle=at/.692f+(side==1?1.571f:0);
+                        var turn=Quaternion.AngleAxis(angle*Mathf.Rad2Deg,Vector3.right)*Quaternion.AngleAxis(90,Vector3.forward);
+                        for(int j=-1;j<=1;j++)
+                            Part(RailPart.Wheel,.79f*side,.81f,pos+.713f+j*1.49f,turn);
+                        Part(RailPart.Rod,side*.996f,.81f+.32f*Mathf.Cos(angle),pos+.713f+.32f*Mathf.Sin(angle),identity);
+                    }
+                }
+                else
+                {
+                    var part=rail.Modern?RailPart.Motor:RailPart.Coach;
+                    Part(part,0,.117f,pos,end>0?identity:reverse);
+                    for(int side=-1;side<=1;side+=2)
+                    for(int door=-1;door<=1;door+=2)
+                    {
+                        float d=side<0?slide:0;
+                        Part(RailPart.Doors,side*(1.398f+.042f*d),.117f,pos-3.596f*end+door*(.313f+.57f*d),identity);
+                    }
+                }
+                var rolling=Quaternion.AngleAxis(at/.41f*Mathf.Rad2Deg,Vector3.right)*Quaternion.AngleAxis(90,Vector3.forward);
+                for(int truck=-1;truck<=1;truck+=2)
+                for(int axle=-1;axle<=1;axle+=2)
+                for(int side=-1;side<=1;side+=2)
+                {
+                    float z=pos+truck*3.584f+axle*.691f;
+                    if(!rail.Modern && end==1 && truck==1 && axle==-1)continue;
+                    Enqueue(TownArchitecture.Carrier(FreightPart.Tyre),
+                        local*Matrix4x4.TRS(new Vector3(.76f*side,.527f,z),rolling,Vector3.one));
+                }
+            }
+            if(slide<=.99f || actors==null || frame.PixelsPerMetre<6.5f || actors.SubmittedPeople>=actors.Limit)return;
+            railTraveller??=new TownCrowdResident("旅客",TownCrowdResident.Hash((uint)site.Key),TownProfession.Merchant,false);
+            float travel=Mathf.InverseLerp(1,CityStreetRail.StationDwell-1,rail.Pause);
+            bool boarding=(rail.Departures&1)==0;
+            float progress=boarding?1-travel:travel;
+            if(progress>.966f)return;
+            railTraveller.Motion=TownStreetMotion.Walk;
+            var passenger=Vector3.Lerp(new Vector3(-3.54f,1.026f,station-4.24f),new Vector3(-1.25f,1.178f,station-2.01f),progress);
+            var look=Quaternion.LookRotation(new Vector3(1,0,.97f)*(boarding?1:-1));
+            actors.Add(railTraveller,532,local*Matrix4x4.TRS(passenger,look,Vector3.one),streetTime);
+        }
+    }
+}

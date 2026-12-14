@@ -212,6 +212,9 @@ namespace Orbis.Flat
                 var location=PlanetCoordinateSystem.FromMapUV(actor.X/world.Width,actor.Y/world.Height);
                 var frame=PlanetCoordinateSystem.LocalFrame(location,default,1);
                 if(!navigation.IsAtlas&&PlanetVector.Dot(centre,frame.Up)<minimumDot)continue;
+                // The background herd keeps moving, but the flat map must not
+                // composite a pasture animal on top of an occupied rooftop.
+                if(navigation.StreetCover?.Covers(location,.003)==true)continue;
                 var size=FlatWildlifeModel.Dimensions(actor.Species);
                 float variant=FMath.Unit((uint)actor.Id^seed);
                 int tile=FlatWildlifeSimulation.Tile(world,actor);

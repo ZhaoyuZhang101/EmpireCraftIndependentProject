@@ -10,7 +10,7 @@ namespace Orbis.Flat
     {
         // Just two rigged meshes are resident for a detailed street, with individual
         // clothing pigments, poses and phase offsets delivered in the instance block.
-        internal sealed class StreetArt : IDisposable
+        internal sealed partial class StreetArt : IDisposable
         {
             sealed class Batch
             {
@@ -78,6 +78,7 @@ namespace Orbis.Flat
                 {
                     assets.Model(family, 0, false, out _, out _, out string name);
                     string normalized = name == "Han RT" ? "Huaxia" : name;
+                    wardrobeFamily=normalized;
                     Load(normalized);
                     for (int style = 0; style < 6; style++)
                     {
@@ -131,6 +132,7 @@ namespace Orbis.Flat
 
             internal void Begin()
             {
+                BeginStreetPass();
                 Submissions = Triangles = 0;
                 foreach (var batch in batches) batch.Count = 0;
             }
@@ -138,30 +140,58 @@ namespace Orbis.Flat
             /// <summary>Modern metropolis: pedestrians wear contemporary clothing.</summary>
             internal bool Modern;
 
-            internal void Add(TownCrowdResident person, int slot, Matrix4x4 matrix, float clock)
+            internal void Add(TownCrowdResident person, int slot, Matrix4x4 matrix, float clock, LabourCycle job=LabourCycle.None)
             {
                 int sex = person.Female ? 1 : 0;
-                var batch = batches[sex];
+                var batch = DetailBatch(sex,person) ?? batches[sex];
+                if (job!=LabourCycle.None)
+                    batch=WorkBatch(batch,sex,person);
+                if(batch.Count>=batch.Matrices.Length)return;
                 int i = batch.Count++;
-                var clip = assets.Clips[(int)person.Motion].Playback(1, person.AnimationTime(clock));
-                float sample = clip.x + Mathf.Floor(clip.y * clip.w);
-                batch.Poses[i] = person.BlendPose(sample, clock);
+                if(job!=LabourCycle.None)
+                {
+                    PoseWork(person,matrix,job,clock);
+                    batch.Poses[i]=person.Pose;
+                    person.ResetAnimationBlend();
+                }
+                else
+                {
+                    var clip = assets.Clips[(int)person.Motion].Playback(1, person.AnimationTime(clock));
+                    float sample = clip.x + Mathf.Floor(clip.y * clip.w);
+                    batch.Poses[i] = person.BlendPose(sample, clock);
+                }
                 var look = looks[sex, person.Style];
                 // Occupation garment pigment & props, then pack life stage (child proportions) and running lean.
                 int row = GarmentRow(person.Profession, person.Style);
                 if (row >= 0) look.z = row;
                 float hat = ProfessionHat(person.Profession, look.w);
+                bool special=person.IsOfficial || person.IsRoyal || person.IsScholar || person.Roaming;
+                if (person.Record!=null)
+                {
+                    // A person keeps skin and beard on migration. Their clothes
+                    // follow local tailoring and, when appropriate, their office.
+                    if (person.Skin>=0) look.x=person.Skin;
+                    if (!person.Female && person.AgeClass==0) look.y=person.Style%3;
+                }
+                if (special && person.AgeClass==0)
+                {
+                    hat=0;
+                    look.z=person.IsRoyal ? ((person.Roles&EmpireCraft.Core.LifeRole.Ruler)!=0 ? 17 : 14) :
+                        person.IsOfficial ? 12 : person.IsScholar ? 16 : 13;
+                }
                 if (Modern)
                 {
                     // Contemporary street wardrobe; carried loads read as shopping bags.
-                    look.y = Mathf.Repeat(look.y, 10f) + ModernOutfitFor(person.Profession, slot * 31 + person.Style) * 10f;
+                    look.y = Mathf.Repeat(look.y, 10f) + ModernOutfitFor(person.Profession, (person.Record?.Id ?? slot) * 31 + person.Style) * 10f;
                     hat = 0f;
                 }
-                if (person.Carrying && hat < 2f) hat += 2f;
+                if (person.HasBasket && hat < 2f) hat += 2f;
                 look.w = PackLookW(hat, person.AgeClass, person.Running);
                 batch.Looks[i] = look;
                 batch.Matrices[i] = matrix;
                 batch.Ids[i] = (Color)ReadbackColor(slot);
+                if (special && detailed && person.AgeClass==0 && GearQueue!=null && job is LabourCycle.None or LabourCycle.Converse)
+                    Dress(person,matrix,sex+2*(person.Style%3),job==LabourCycle.Converse);
             }
 
             internal void Draw(Camera camera, int layer, Vector3 radial, Vector3 north)
@@ -248,6 +278,7 @@ namespace Orbis.Flat
             {
                 if (drawCamera) drawCamera.RemoveCommandBuffer(CameraEvent.BeforeForwardAlpha, draws);
                 draws.Release();
+                ReleaseStreetPass();
                 foreach (var batch in batches)
                     if (batch.Mesh) UnityEngine.Object.Destroy(batch.Mesh);
                 ReleaseCache();

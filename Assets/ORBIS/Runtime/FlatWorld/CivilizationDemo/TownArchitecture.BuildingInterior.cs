@@ -7,9 +7,14 @@ namespace Orbis.Flat
     public static partial class TownArchitecture
     {
         static readonly Mesh[] buildingInteriorMeshes = new Mesh[AcademyStyleCount * 6];
-        static readonly Mesh[] royalCourtHallMeshes = new Mesh[AcademyStyleCount];
+        static readonly Mesh[] royalCourtHallMeshes = new Mesh[AcademyStyleCount*2];
 
         public static GameObject BuildingInteriorHall(Transform parent, BuildingInteriorKind kind, AcademyStyle style, int layer)
+        {
+            return InteriorInstance(parent, $"{style}_{kind}_Interior", BuildingInteriorHallMesh(kind, style), layer);
+        }
+
+        internal static Mesh BuildingInteriorHallMesh(BuildingInteriorKind kind, AcademyStyle style)
         {
             int idx = (int)style * 6 + (int)kind;
             if (!buildingInteriorMeshes[idx])
@@ -18,19 +23,24 @@ namespace Orbis.Flat
                 BuildBuildingInteriorGeometry(art, kind, style);
                 buildingInteriorMeshes[idx] = art.Finish($"{style}_{kind}_Interior");
             }
-            return InteriorInstance(parent, $"{style}_{kind}_Interior", buildingInteriorMeshes[idx], layer);
+            return buildingInteriorMeshes[idx];
         }
 
         public static GameObject RoyalCourtHall(Transform parent, AcademyStyle style, int layer)
         {
-            int idx = (int)style;
+            return InteriorInstance(parent, $"{style}_RoyalCourtHall", RoyalCourtHallMesh(style), layer);
+        }
+
+        internal static Mesh RoyalCourtHallMesh(AcademyStyle style, bool cutaway=false)
+        {
+            int idx = (int)style+(cutaway?AcademyStyleCount:0);
             if (!royalCourtHallMeshes[idx])
             {
                 var art = new Form(false);
-                BuildRoyalCourtGeometry(art, style);
+                BuildRoyalCourtGeometry(art, style, cutaway);
                 royalCourtHallMeshes[idx] = art.Finish($"{style}_RoyalCourtHall");
             }
-            return InteriorInstance(parent, $"{style}_RoyalCourtHall", royalCourtHallMeshes[idx], layer);
+            return royalCourtHallMeshes[idx];
         }
 
         // ---------- Station Pose Lookup for Every Cutaway Building Interior ----------
@@ -429,7 +439,7 @@ namespace Orbis.Flat
 
         // ---------- Grand CK3-Style 3D Royal Court Throne Hall ----------
 
-        static void BuildRoyalCourtGeometry(Form a, AcademyStyle style)
+        static void BuildRoyalCourtGeometry(Form a, AcademyStyle style, bool cutaway)
         {
             var p = AcademyPaletteFor(style);
             float hallW = 12.4f, hallD = 10.6f, wallH = 5.65f;
@@ -565,7 +575,9 @@ namespace Orbis.Flat
             for (int i = 0; i < 3; i++)
             {
                 float bz = -2.0f + i * 2.6f;
-                a.Box(0, wallH - .36f, bz, hallW - .8f, .28f, .26f, p.beam);
+                if (!cutaway) a.Box(0, wallH - .36f, bz, hallW - .8f, .28f, .26f, p.beam);
+                else for (int side=-1;side<=1;side+=2)
+                    a.Box(side*4.35f,wallH-.36f,bz,2.90f,.28f,.26f,p.beam);
                 for (int side = -1; side <= 1; side += 2)
                 {
                     float lx = side * 3.15f;

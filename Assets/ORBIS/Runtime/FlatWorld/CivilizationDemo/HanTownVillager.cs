@@ -58,10 +58,27 @@ namespace Orbis.Flat
             var identity = new TownResidentIdentity(settlementKey, variant);
             uint seed = unchecked((uint)identity.Subject * 2654435761u);
             int style = (int)((settlementKey == 0 ? (uint)variant : seed >> 8) % 6u);
-            assets.Model(family, style, identity.Appearance == 0, out var mesh, out var look, out var familyName);
+            return CreateResident(parent,family,seed,style,identity.Appearance,identity.Female);
+        }
+
+        internal static HanTownVillager CreateRecorded(Transform parent,EmpireCraft.Core.EmpireWorld world,
+            EmpireCraft.Core.Person person,string localFamily)
+        {
+            assets ??= new SharedAssets();
+            var record=world.Lives.For(person);
+            string family=string.IsNullOrEmpty(record?.AppearanceOrigin)?localFamily:record.AppearanceOrigin;
+            uint seed=world.Lives.Appearance(person);
+            int style=(int)(TownCrowdResident.Hash(seed+3)%6);
+            bool female=person.Sex==EmpireCraft.Core.Sex.Female;
+            return CreateResident(parent,family,seed,style,style%3*2+(female?1:0),female);
+        }
+
+        static HanTownVillager CreateResident(Transform parent,string family,uint seed,int style,int appearance,bool female)
+        {
+            assets.Model(family, style, appearance == 0, out var mesh, out var look, out var familyName);
             string normalized = familyName == "Han RT" ? "Huaxia" : familyName;
-            var lease = identity.Appearance == 0 ? null : assets.AcquireIdentity(normalized, identity.Appearance, TownGuardRole.Civilian);
-            if (identity.Female) look.y = 0;
+            var lease = appearance == 0 ? null : assets.AcquireIdentity(normalized, appearance, TownGuardRole.Civilian);
+            if (female) look.y = 0;
             var root = new GameObject(familyName + " · 平民");
             root.transform.SetParent(parent, false);
             if (parent) root.layer = parent.gameObject.layer;
@@ -70,7 +87,7 @@ namespace Orbis.Flat
             actor.bodyMesh = root.AddComponent<MeshFilter>();
             actor.bodyMesh.sharedMesh = actor.civilianMesh = lease?.Mesh ?? mesh;
             actor.civilianLease = lease;
-            actor.AppearanceIndex = identity.Appearance;
+            actor.AppearanceIndex = appearance;
             actor.cultureFamily = normalized;
             actor.body.sharedMaterial = assets.Material;
             actor.body.shadowCastingMode = ShadowCastingMode.On;
@@ -91,6 +108,7 @@ namespace Orbis.Flat
         public void SetMotion(float walking01, bool working)
         {
             if (properties == null) return;
+            EndLabour();
             ClearWallPose();
             // walking01 in (1, 2] requests a run: civilians get the shader forward-lean + accelerated stride,
             // while military units & battlefield deserters keep their armor look intact with accelerated stride!
@@ -217,8 +235,9 @@ namespace Orbis.Flat
                 civilianPalette = palette;
                 ramps = Texture(4, palette.Length / 16, TextureFormat.RGBA32, palette, "Town resident pigments");
                 original = ReadMesh(data, vertices, indices, lower, upper, "Han RT · Pingmin");
-                poses = Texture(controls * 3, frames, TextureFormat.RGBAFloat,
-                    data.ReadBytes(checked(controls * 3 * frames * 16)), "Han RT pose atlas");
+                var motion=data.ReadBytes(checked(controls * 3 * frames * 16));
+                ReadSockets(motion,controls,frames);
+                poses = Texture(controls * 3, frames, TextureFormat.RGBAFloat,motion,"Han RT pose atlas");
                 Material = new Material(shader) { name = "Town residents · 地表光照像素", enableInstancing = true };
                 Material.SetTexture("_HanAtlas", poses);
                 Material.SetTexture("_HanPalette", ramps);
@@ -351,6 +370,7 @@ namespace Orbis.Flat
             public void Release()
             {
                 foreach (var outfit in outfits.Values) if (outfit.Mesh) Free(outfit.Mesh);
+                if(labourAtlas)Free(labourAtlas);
                 ReleaseGuardMeshes();
                 ReleaseWatchTorches();
                 ReleaseIdentities();

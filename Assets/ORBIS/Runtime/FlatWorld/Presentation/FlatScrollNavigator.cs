@@ -12,6 +12,7 @@ namespace Orbis.Flat
         // One zoom coordinate spans globe, unfold and local chart: altitude=EndGap*exp(zoom*ZoomRate).
         // A single critically damped spring drives it, so no hand-off stalls at the fold endpoints.
         const float EndGap=(float)PlanetScrollNavigationMath.EndGap,ZoomRate=(float)PlanetScrollNavigationMath.ZoomRate,ZoomOmega=(float)PlanetScrollNavigationMath.ZoomOmega,MaxAltitude=(float)PlanetScrollNavigationMath.MaxAltitude,HomeAltitude=(float)PlanetScrollNavigationMath.HomeAltitude;
+        internal CityRoadCover StreetCover => maps ? maps.StreetCover : null;
         Camera viewCamera;WorldData world;FlatMapRenderer maps;PlanetLocalProjection projection;
         Mesh mesh,routeMesh;Material surface,routeMaterial;MeshRenderer terrain,routeRenderer;MarkleyAtlasNavigator atlas;bool atlasMode;
         readonly List<Vector3> routeVertices=new List<Vector3>();
@@ -22,7 +23,7 @@ namespace Orbis.Flat
         double currentDay,lockDay;bool locked,globeSpinLocked;float globeLockedSpin;Vector3 normal,east,north;Vector2 poles;int revision=-1;
         float smoothedCenterHeight;bool hasCenterHeight;
         public bool IsPointerDragging { get; set; }
-        internal bool IsZoomMoving => !atlasMode && (zoom != targetZoom || townFocusPath != null);
+        internal bool IsZoomMoving => !atlasMode && (zoom != targetZoom || townFocusPath != null && (!TrackingParty || townFocusTime<townFocusDuration));
         PlanetLocation[] route=Array.Empty<PlanetLocation>();bool seaRoute;
         public IReadOnlyList<PlanetLocation> RoutePoints => route;
         public bool GlobeSpinLocked => globeSpinLocked;
@@ -293,7 +294,9 @@ namespace Orbis.Flat
         {
             for(int iteration=0;iteration<8;iteration++)
             {
-                if(!TryReliefPoint(screen,out var hit))return;
+                Vector2 hit;
+                if(InStreetPlane) hit=StreetPoint(screen);
+                else if(!TryReliefPoint(screen,out hit))return;
                 var desired=hit*TileScale;
                 var actual=projection.StereographicLog(anchor);
                 double error=Math.Abs(actual.X-desired.x)+Math.Abs(actual.Y-desired.y);
@@ -341,20 +344,25 @@ namespace Orbis.Flat
         }
         void ApplyProjectionProperties(Material target,float radius,Vector4 relief,Vector4 mapSize,float riverNarrowing,Vector4 footprint,Vector4 focus)
         {
+            BindLatticeProjection(target,radius,relief,mapSize);
+            target.SetFloat("_RiverGlobeNarrowing",riverNarrowing);
+            target.SetFloat("_PixelsPerTile",pixels);target.SetFloat("_DetailWeight",DetailWeight);
+            target.SetFloat("_LocalPhysicalArtwork",1);
+            target.SetVector("_LocalEditFootprint",footprint);
+            target.SetVector("_LocalFocus",focus);
+            BindTownGround(target);
+        }
+        void BindLatticeProjection(Material target,float radius,Vector4 relief,Vector4 mapSize)
+        {
             target.SetVector("_LocalCenter",V(projection.Frame.Up));target.SetVector("_LocalEast",V(projection.Frame.East));target.SetVector("_LocalNorth",V(projection.Frame.North));
             target.SetVector("_ScrollNormal",normal);target.SetVector("_ScrollRight",east);target.SetVector("_ScrollUp",north);
             target.SetFloat("_ScrollMorph",morph);target.SetFloat("_ScrollSpin",spin);target.SetFloat("_LocalRadius",radius);
             target.SetFloat("_FoldHeightWeight",foldHeightWeight);
             target.SetVector("_ParchmentProjection",parchmentProjection);
             if(foldHeightWeight>0)target.SetTexture("_FoldHeightTex",maps.FoldHeights.Texture);
-            target.SetFloat("_RiverGlobeNarrowing",riverNarrowing);
-            target.SetFloat("_PixelsPerTile",pixels);target.SetFloat("_DetailWeight",DetailWeight);target.SetVector("_ScrollPoleHeights",poles);target.SetFloat("_ScrollHeightScale",FlatGlobeGeometry.HeightScale);
             target.SetVector("_ScrollRelief",relief);
             target.SetVector("_MapSize",mapSize);
-            target.SetFloat("_LocalPhysicalArtwork",1);
-            target.SetVector("_LocalEditFootprint",footprint);
-            target.SetVector("_LocalFocus",focus);
-            BindTownGround(target);
+            target.SetVector("_ScrollPoleHeights",poles);target.SetFloat("_ScrollHeightScale",FlatGlobeGeometry.HeightScale);
         }
         public void SyncMaterials()
         {
@@ -414,20 +422,29 @@ namespace Orbis.Flat
         {
             if(RouteAtlasWheel(wheel,screen,day))return;
             wheel=Mathf.Clamp(wheel,-24,24);if(Mathf.Abs(wheel)<.00001f)return;
-            CancelTownFocus();
+            if(!TrackingParty || wheel>0 && pixels<100f)CancelTownFocus();
             // Globe, fold and chart share one coordinate, so a burst of notches flows across
             // the fold without a pause. Reversing direction starts from the displayed zoom
             // and clears opposing spring velocity so fast wheel gestures never overshoot.
+            wheel=StreetWheel(wheel);
             double velocity=zoomVelocity;
             float desired=(float)PlanetScrollNavigationMath.ApplyWheelTarget(zoom,targetZoom,ref velocity,wheel,MinZoom,MaxZoom);
             zoomVelocity=(float)velocity;
             // Unfolding always captures the viewport centre, independent of the wheel cursor.
             if(desired<FoldZoom&&!locked)Capture(viewCamera.pixelRect.center,day);
-            if(!IsFlat)zoomAnchor=false;
+            if(!IsFlat || TrackingParty)zoomAnchor=false;
             else if(!zoomAnchor||screen!=zoomScreen||zoom==targetZoom)
             {
-                zoomAnchor=TryGetPlanetLocation(screen,out var location);
-                if(zoomAnchor)SetLocalZoomAnchor(screen,PlanetCoordinateSystem.SurfaceNormal(location));
+                if(InStreetPlane)
+                {
+                    var at=StreetPoint(screen);
+                    SetLocalZoomAnchor(screen,projection.StereographicExp(at.x*TileScale,at.y*TileScale));
+                }
+                else
+                {
+                    zoomAnchor=TryGetPlanetLocation(screen,out var location);
+                    if(zoomAnchor)SetLocalZoomAnchor(screen,PlanetCoordinateSystem.SurfaceNormal(location));
+                }
             }
             targetZoom=desired;
         }

@@ -105,7 +105,8 @@ namespace Orbis.Flat
             int cap = ring == 1
                 ? 8 + pop / 48 + econBonus
                 : 8 + Math.Max(0, pop - 320) / 85 + econBonus;
-            return Mathf.Clamp(cap, Math.Min(dryCount, 8), dryCount);
+            cap = Mathf.Clamp(cap, Math.Min(dryCount, 8), dryCount);
+            return Math.Min(cap,PioneerRoom(pop,ownRing:ring));
         }
 
         /// <summary>
@@ -125,7 +126,8 @@ namespace Orbis.Flat
             float econFrac = Mathf.Clamp01(econ / 95f);
             float demandFrac = Mathf.Clamp(0.06f + 0.94f * (0.64f * popFrac + 0.36f * econFrac), 0.06f, 1.0f);
             int target = Mathf.RoundToInt(totalPlanned * demandFrac);
-            return Mathf.Clamp(target, Math.Min(totalPlanned, 6), totalPlanned);
+            target = Mathf.Clamp(target, Math.Min(totalPlanned, 6), totalPlanned);
+            return ModernStageOverride>=0 ? target : Math.Min(target,PioneerRoom(pop,ownModern:true));
         }
 
         /// <summary>

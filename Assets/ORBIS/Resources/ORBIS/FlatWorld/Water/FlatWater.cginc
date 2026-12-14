@@ -560,14 +560,15 @@ float FlatPlantRiverEdge(float2 root,float pixelsPerTile)
     return edgeRadius.x+radius-FlatRiverDisplayRadius(FlatRiverActiveRadius(radius,stage),pixelsPerTile);
 }
 
+// Distant vegetation reads as broad cover. Never project a crown or a reed onto the globe.
+float3 FlatVegetationCover(float3 col,float canopy)
+{
+    float coverage=smoothstep(.25,.85,canopy)*saturate(_Vegetation);
+    return col*lerp(float3(1,1,1),float3(.89,.94,.87),coverage);
+}
 float3 FlatVegetation(float3 col,float2 cell,float canopy,float pixelsPerTile)
 {
-    if(_Vegetation<.5)return col;
-    float4 plant=FlatCanopyPlacement(cell);
-    float2 offset=(cell-plant.xy)*2;
-    offset.y/=lerp(1,FlatArtworkLatitudeScale(plant.y*_MapSize.w),_LocalPhysicalArtwork);
-    float edge=FlatPlantRiverEdge(plant.xy,pixelsPerTile);
-    return FlatCanopyColor(col,cell,canopy,pixelsPerTile,plant.zw,offset,edge);
+    return FlatVegetationCover(col,canopy);
 }
 float FlatRiverDistance(float2 p,float4 hydro,float connections,float meander,float2 uv,out float2 tangent)
 {

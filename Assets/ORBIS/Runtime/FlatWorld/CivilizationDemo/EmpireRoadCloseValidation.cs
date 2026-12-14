@@ -67,7 +67,15 @@ namespace Orbis.Flat
                 map.DrainOrder[i] = i;
                 map.Downstream[i] = -1;
             }
-            for (int y = 0; y < map.Height; y++) map.Water[map.Index(61, y)] = WaterKind.River;
+            for (int y = 0; y < map.Height; y++)
+            {
+                int t=map.Index(61,y);
+                map.Water[t]=WaterKind.River;
+                map.Runoff[t]=24;
+                if (y+1<map.Height) map.Downstream[t]=map.Index(61,y+1);
+            }
+            FlatTerrainAnalysis.Build(map,default,false);
+            Check(map.Facts.RiverCurves.SegmentCount>0,"Fixture has a sub-cell channel.");
             var world = new EmpireWorld(map, 741);
             world.Activate();
             City Found(string name, int x, int y)
@@ -181,6 +189,27 @@ namespace Orbis.Flat
                 View(mid);
                 Draw();
                 Capture("completed-crossing");
+                // The printed palette used to return before reading the deck
+                // channel. Check both shores on the actual funded road.
+                var crossingFilter = root.GetComponentsInChildren<MeshFilter>()
+                    .First(f=>f.sharedMesh && f.sharedMesh.name=="Geographic cart road"
+                        && f.GetComponent<MeshRenderer>().enabled);
+                var marks = crossingFilter.sharedMesh.uv3;
+                Check(marks.Any(m=>m.x>0 && m.y>0) && marks.Any(m=>m.x<0 || m.y<0),
+                    "Paid crossing carries two bank distances instead of a tile-wide boolean.");
+                float width=marks.Where(m=>m.x>0 && m.y>0).Max(m=>m.x+m.y);
+                Check(width>.09f && width<.65f,$"Crossing follows the river, measured {width:F3} of a cell.");
+                var crossing=PlanetCoordinateSystem.FromMapUV(61.5/map.Width,32.5/map.Height);
+                var printed=link.Road.IsPrinted;
+                link.Road.PrintAs(StreetClass.Trunk);
+                nav.BeginTownView(crossing,644f,.5);
+                renderer.Configure(false,nav.PixelsPerTile);
+                nav.SyncMaterials();
+                link.Road.Refresh(nav);
+                Capture("paid-bridge-map");
+                if (!printed) link.Road.PrintAs(null);
+                View(mid);
+                Draw();
 
                 // A higher-grade project may start while the road remains open.
                 paid.building = Math.Min(5, paid.grade + 1);
@@ -248,6 +277,32 @@ namespace Orbis.Flat
                 gates.Refresh(null);
                 Check(!renderer.HasProjectedRoad(sharedTiles[0]) && !renderer.HasProjectedRoad(sharedTiles[sharedTiles.Length - 1]),
                     "Both logical seat strokes return when the gate spans leave the view.");
+
+                // Replace the terrain under a live bridge. This must not require
+                // rebuilding the road object or reactivating the campaign.
+                var fordTiles=Enumerable.Range(59,6).Select(x=>map.Index(x,32)).ToArray();
+                var fordPoints=Array.ConvertAll(fordTiles,t=>PlanetCoordinateSystem.FromMapUV(
+                    (t%map.Width+.5)/map.Width,(t/map.Width+.5)/map.Height));
+                var fordRoot=new GameObject("Edited crossing");
+                fordRoot.transform.SetParent(root.transform,false);
+                View(crossing);
+                using var ford=new TownMapRoad(fordRoot.transform,map,fordPoints,angle,renderer,fordTiles,empireCorridor:true);
+                ford.Refresh(nav);
+                var drawn=fordRoot.GetComponentInChildren<MeshFilter>().sharedMesh;
+                Check(ford.HasContinuousGround() && drawn.uv3.Any(m=>m.x>0 && m.y>0),"Edited fixture starts with a funded bridge.");
+                for(int y=0;y<map.Height;y++) map.Water[map.Index(61,y)]=WaterKind.Land;
+                map.Facts=null;
+                map.MarkLocalTerrainEdited();
+                ford.Refresh(nav);
+                Check(ford.HasContinuousGround() && drawn.uv3.Length==0,"Removing the channel clears the former abutments.");
+                map.Water[map.Index(61,32)]=WaterKind.Lake;
+                map.MarkLocalTerrainEdited();
+                ford.Refresh(nav);
+                Check(ford.HasContinuousGround() && drawn.uv3.Any(m=>m.x>0 && m.y>0),"A funded lake crossing rebuilds its deck.");
+                map.Water[map.Index(61,32)]=WaterKind.DeepOcean;
+                map.MarkLocalTerrainEdited();
+                ford.Refresh(nav);
+                Check(!ford.HasContinuousGround() && drawn.uv3.Length==0,"Drowning the crossing cannot create an ocean highway.");
             }
             finally
             {

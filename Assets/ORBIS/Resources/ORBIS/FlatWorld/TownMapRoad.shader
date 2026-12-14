@@ -17,6 +17,10 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
         [HideInInspector] _SkyTex("Geographic cloud column", 2D) = "black" {}
         [HideInInspector] _RoadShape("Length and half widths in tiles", Vector) = (1,.019,.019,.019)
         [HideInInspector] _MapHalfPixel("Minimum regional road half-width in pixels", Float) = 0
+        [HideInInspector] _CityStreetBlend ("Street surface", Range(0,1)) = 0
+        [HideInInspector] _CityRoadInk ("Printed road", Float) = 0
+        [HideInInspector] _CityRoadBody ("Street fill", Vector) = (1,1,1,1)
+        [HideInInspector] _CityRoadRim ("Street rim", Vector) = (.76,.75,.71,1)
         [HideInInspector] _TownDistrict("Parcel surface", Float) = 0
         [HideInInspector] _RoadStyle("Engineered surface: 0 historic, 1 asphalt, 2 expressway, 3 railway, 4 light rail, 5 urban collector", Float) = 0
         [HideInInspector] _EmpireRoadGrades("Open grade, target grade, work front in tiles, enabled", Vector) = (0,0,0,0)
@@ -42,6 +46,8 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
             #include "../CivilizationDemo/TownWatchLighting.cginc"
             float4 _RoadShape;
             float _MapHalfPixel;
+            half _CityRoadInk, _CityStreetBlend;
+            half4 _CityRoadBody, _CityRoadRim;
             half _TownDistrict;
             half _RoadStyle;
             float4 _EmpireRoadGrades;
@@ -60,7 +66,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                 half daylight : TEXCOORD1;
                 half3 illumination : TEXCOORD2;
                 float3 world : TEXCOORD3;
-                half deck : TEXCOORD4;
+                float2 deck : TEXCOORD4;
             };
             Out vert(In v)
             {
@@ -80,7 +86,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                     }
                 }
                 o.road = v.road;
-                o.deck = v.deck.x;
+                o.deck = v.deck;
                 o.world = mul(unity_ObjectToWorld, v.vertex).xyz;
                 float2 uv = OrbisFastWeatherUV(v.radial);
                 o.daylight = FlatDayWeight(v.radial);
@@ -108,6 +114,49 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
             {
                 float x = i.road.x, along = i.road.y;
                 float pixel = max(fwidth(x), .002);
+                // Signed distances (in local road half-widths). On a dry road
+                // the channel is unset and the two distances sum to zero.
+                float2 banks = i.deck / max(.0001, _RoadShape.w);
+                float nearSeat = min(banks.x,banks.y);
+                float span = banks.x+banks.y;
+                float alongPixel = clamp(fwidth(along)/max(.0001,_RoadShape.w),.015,1.6);
+                float deckMask = step(.002,span)*smoothstep(-.55*alongPixel,.55*alongPixel,nearSeat);
+                // Same ink and daylight as CityMap. No cart ruts, end fade or
+                // secondary line across the centre of an adjoining city street.
+                UNITY_BRANCH if (_CityRoadInk > .5h)
+                {
+                    float edge = abs(x);
+                    float aa = clamp(.52 * pixel, .006, .46);
+                    float rim = smoothstep(.81 - aa, .81 + aa, edge);
+                    half3 colour = lerp(_CityRoadBody.rgb, _CityRoadRim.rgb, rim);
+                    // The short connector sits outside both paved sheets. Fade
+                    // from ink into their stone/asphalt palette at street scale.
+                    UNITY_BRANCH if (_CityStreetBlend > 0)
+                    {
+                        half3 paving = _RoadStyle < .5h ? half3(.68,.59,.48) :
+                            _RoadStyle > 4.5h ? half3(.56,.51,.46) : half3(.43,.43,.41);
+                        if (_RoadStyle == 3 || _RoadStyle == 4)
+                            paving = lerp(half3(.46,.44,.40),half3(.76,.76,.75),
+                                1-smoothstep(.025,.025+pixel,abs(edge-.32)));
+                        float grain = Noise(float2(x,along/max(.0001,_RoadShape.w))*4) - .5;
+                        paving *= 1 + .08h*grain*(1-smoothstep(.09,.35,pixel));
+                        paving = lerp(paving,half3(.73,.70,.65),rim);
+                        colour = lerp(colour,paving,_CityStreetBlend);
+                    }
+                    // Keep the route colour through the crossing. Two dark
+                    // parapets, pale kerbs, splayed wing walls and discreet
+                    // joints distinguish the bridge across map and street zoom.
+                    float flare = 1-smoothstep(0,1.05,nearSeat);
+                    float outside = smoothstep(.78-.13*flare-aa,.78-.13*flare+aa,edge);
+                    float inside = smoothstep(.65-.13*flare-aa,.65-.13*flare+aa,edge);
+                    float joint = (1-smoothstep(.055,.075+alongPixel,abs(nearSeat-.23)))
+                        * (1-smoothstep(.21,.86,alongPixel));
+                    half3 deck = lerp(colour,half3(.92,.92,.88),inside);
+                    deck = lerp(deck,half3(.265,.31,.345),outside);
+                    deck *= 1-.17*joint;
+                    colour = lerp(colour,deck,deckMask);
+                    return fixed4(GammaToLinearSpace(colour) * i.illumination, 1 - smoothstep(.98 - aa, 1.0 + aa, edge));
+                }
                 float detail = 1 - smoothstep(.12, .82, pixel);
                 // Both axes are in road half widths. This keeps pebbles round when zoomed
                 // into a narrow village path as well as on a longer cart road.
@@ -282,11 +331,15 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                     }
                     opaqueRoad = 1;
                 }
-                if (_EmpireRoadGrades.w > .5 && i.deck > .5)
+                if (deckMask>0)
                 {
-                    float plank = 1 - smoothstep(.015, max(.045, fwidth(ground.y * 3.2)), abs(frac(ground.y * 3.2) - .5));
-                    base = lerp(half3(.47,.39,.30) * (1 - .22 * plank * detail), half3(.66,.59,.47), smoothstep(.78,.88,abs(x)));
-                    alpha = 1 - smoothstep(.88 - pixel*.3, .99 + pixel*.25, abs(x));
+                    float plank = 1 - smoothstep(.015, max(.045,alongPixel * 3.2), abs(frac(ground.y * 3.2) - .5));
+                    half3 paving = _RoadStyle < .5 ? half3(.47,.39,.30) *
+                        (1 - .22 * plank * detail*(1-smoothstep(.06,.18,alongPixel))) : base;
+                    half3 deck = lerp(paving,half3(.73,.72,.67),smoothstep(.72,.8,abs(x)));
+                    deck = lerp(deck,half3(.32,.34,.35),smoothstep(.83,.94,abs(x)));
+                    base = lerp(base,deck,deckMask);
+                    alpha = lerp(alpha,1 - smoothstep(.88 - pixel*.3, .99 + pixel*.25, abs(x)),deckMask);
                     opaqueRoad = 1;
                 }
                 // The ORBIS native camera consumes linear scene radiance even in its Gamma project.

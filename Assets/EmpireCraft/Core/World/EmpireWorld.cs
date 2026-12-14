@@ -22,6 +22,8 @@ namespace EmpireCraft.Core
         public readonly Diplomacy Diplomacy;                     // relations and opinions between realms
         public readonly List<Person> Living=new List<Person>(); // living people, insertion order
         public readonly int[] TileCity;                        // city id per tile, -1 unclaimed
+        public readonly ResidentIndex Residents;
+        public readonly NotableLives Lives;
         public readonly Annals Annals=new Annals();
         public readonly List<OverlandDispatch> OverlandDispatches = new List<OverlandDispatch>();
         readonly List<PioneerExpedition> pioneers = new List<PioneerExpedition>();
@@ -59,6 +61,8 @@ namespace EmpireCraft.Core
         {
             Map=map??throw new ArgumentNullException(nameof(map));Seed=seed;
             TileCity=new int[map.Count];for(int i=0;i<TileCity.Length;i++)TileCity[i]=-1;
+            Residents=new ResidentIndex(this);
+            Lives=new NotableLives(this);
             Diplomacy=new Diplomacy(this);
             Religions=new ReligionStore(this);Cultures=new CultureStore(this);Books=new BookStore(this);Plots=new PlotStore(this);
         }

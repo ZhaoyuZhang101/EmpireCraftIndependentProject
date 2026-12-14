@@ -46,7 +46,8 @@
   ],
   "CityExtraData": [],
   "RuralSettlementSystem": [
-    "FortFactor"
+    "FortFactor",
+    "ClaimAround"
   ],
   "FrontSystem": [
     "FrontZone",
@@ -91,7 +92,8 @@
     "TryParseTime"
   ],
   "CityExpansionPatch": [
-    "ZoneLimit"
+    "ZoneLimit",
+    "AtLimit"
   ],
   "EarthBeaches": [
     "Migrate"

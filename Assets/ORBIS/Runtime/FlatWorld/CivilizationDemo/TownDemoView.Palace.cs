@@ -20,7 +20,7 @@ namespace Orbis.Flat
             get
             {
                 var ruler = IsCapitalSeat ? Site.City.Realm.Ruler : null;
-                return ruler != null && ruler.Alive ? ruler : null;
+                return ruler != null && Site.City.World.Lives.IsPresent(ruler,Site.City) ? ruler : null;
             }
         }
         internal bool PalaceVisible => palaceCourt && palaceCourt.activeInHierarchy;
@@ -48,8 +48,7 @@ namespace Orbis.Flat
                 royalOccupant = occupant;
                 if (occupant != null)
                 {
-                    int look = unchecked((occupant.Id & 0x3fffffff) * 2 + (occupant.Sex == Sex.Female ? 1 : 0));
-                    royalActor = HanTownVillager.Create(people, look, Site.Family, Site.Key);
+                    royalActor = HanTownVillager.CreateRecorded(people,Site.City.World,occupant,Site.Family);
                     royalActor.name = "宫中 · " + occupant.Name;
                 }
             }

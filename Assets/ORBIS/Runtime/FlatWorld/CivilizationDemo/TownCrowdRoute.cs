@@ -13,16 +13,66 @@ namespace Orbis.Flat
             internal Vector2 Local;
             internal Vector2 Across, Heading;
             internal PlanetLocation Location;
-            internal float Distance;
+            internal float Distance, Room;
             internal Vector3 Ground;
             internal Quaternion Frame;
             internal bool Placed;
         }
 
+        internal const float FootwayTaper = .88f;
+        internal bool HasPassingRoom { get; }
         readonly Node[] nodes;
         internal readonly TownDistrict District;
         internal readonly float Width, VisualHalfWidth, Length;
         internal readonly bool ModernSidewalk;
+        readonly List<(float start, float end)> crossings;
+
+        // End a scheduled errand on the raised pavement. Move the two stops
+        // away from each other, keeping even a short through-route walkable.
+        internal float PavementStop(float distance, bool outbound)
+        {
+            if (crossings != null)
+                foreach (var c in crossings)
+                    if (distance>c.start && distance<c.end) return outbound ? c.end : c.start;
+            return distance;
+        }
+
+        // Find enough level footway for two stationary people. Spread
+        // rendezvous along the route, keeping both feet clear of a crossing.
+        internal bool ConversationSpot(out float centre)
+        {
+            float best=float.MaxValue;
+            centre=0;
+            for (int i=1;i<nodes.Length;i++)
+            {
+                float lo=nodes[i-1].Distance, hi=nodes[i].Distance;
+                if (hi-lo<2.25f) continue;
+                float candidate=Mathf.Clamp(Length*.5f,lo+1.05f,hi-1.05f);
+                if(candidate<1.85f || Length-candidate<1.85f) continue;
+                float error=Mathf.Abs(candidate-Length*.5f);
+                if(error>=best) continue;
+                bool road=false;
+                if(crossings!=null)
+                    foreach(var band in crossings)
+                        if(candidate>band.start-.95f && candidate<band.end+.95f){ road=true;break; }
+                if(road) continue;
+                centre=candidate;
+                best=error;
+            }
+            return best<float.MaxValue;
+        }
+
+        internal float SurfaceHeight(float distance)
+        {
+            if (!ModernSidewalk) return .061f;
+            if (crossings != null)
+                foreach (var c in crossings)
+                {
+                    float d=Mathf.Min(distance-c.start,c.end-distance);
+                    if (d>0) return Mathf.Lerp(.104f,.059f,Mathf.InverseLerp(.18f,.47f,d));
+                }
+            return .104f;
+        }
 
         internal TownCrowdRoute(TownStreet street, TownSite site, float visualWidthMul = 1f, bool modernSidewalk = false)
             : this(street.Points, street.Use, street.HalfWidth, street.HalfWidth * Mathf.Max(1f, visualWidthMul), site, modernSidewalk)
@@ -30,26 +80,35 @@ namespace Orbis.Flat
         }
 
         internal TownCrowdRoute(Vector2[] points, TownDistrict district, float logicalHalfWidth, float visualHalfWidth,
-            TownSite site, bool modernSidewalk)
+            TownSite site, bool modernSidewalk, bool[] painted = null, float[] passingRoom = null)
         {
+            HasPassingRoom = passingRoom!=null;
             District = district;
             Width = logicalHalfWidth;
             VisualHalfWidth = Mathf.Max(logicalHalfWidth, visualHalfWidth);
             ModernSidewalk = modernSidewalk;
             var result = new List<Node>();
-            result.Add(new Node { Local = points[0], Location = site.Offset(points[0]) });
+            result.Add(new Node { Local = points[0], Location = site?.Offset(points[0]) ?? default });
             float distance = 0;
             for (int i = 1; i < points.Length; i++)
             {
                 Vector2 a = points[i - 1], b = points[i];
                 float span = Vector2.Distance(a, b);
                 if (span < .001f) continue;
-                int pieces = Mathf.CeilToInt(span / 2.6f);
+                // The street renderer samples local metres directly. Only the terrain
+                // renderer needs dense geographic samples to follow the ground.
+                int pieces = site == null ? 1 : Mathf.CeilToInt(span / 2.6f);
                 for (int j = 1; j <= pieces; j++)
                 {
                     float t = j / (float)pieces;
                     var local = Vector2.LerpUnclamped(a, b, t);
-                    result.Add(new Node { Local = local, Distance = distance + t * span, Location = site.Offset(local) });
+                    result.Add(new Node { Local = local, Distance = distance + t * span,
+                        Room = passingRoom?[i] ?? 0f, Location = site?.Offset(local) ?? default });
+                }
+                if (painted != null && painted[i])
+                {
+                    crossings ??= new List<(float,float)>();
+                    crossings.Add((distance,distance+span));
                 }
                 distance += span;
             }
@@ -90,7 +149,14 @@ namespace Orbis.Flat
             float t = Mathf.InverseLerp(a.Distance, b.Distance, distance);
             forward = Vector2.LerpUnclamped(a.Heading, b.Heading, t).normalized;
             acrossDir = Vector2.LerpUnclamped(a.Across, b.Across, t);
-            position = Vector2.LerpUnclamped(a.Local, b.Local, t) + acrossDir * lane;
+            position = Vector2.LerpUnclamped(a.Local, b.Local, t);
+            if (HasPassingRoom)
+            {
+                var axis = (b.Local-a.Local).normalized;
+                float taper = Mathf.Clamp01(Mathf.Min(distance-a.Distance,b.Distance-distance)/FootwayTaper);
+                position += new Vector2(axis.y,-axis.x)*(b.Room*lane*taper);
+            }
+            else position += acrossDir * lane;
         }
 
         internal bool Sample(float distance, float lane, float scale, out Vector2 position, out Vector2 forward,

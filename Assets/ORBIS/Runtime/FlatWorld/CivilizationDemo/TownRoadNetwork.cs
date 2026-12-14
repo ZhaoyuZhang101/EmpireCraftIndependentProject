@@ -16,6 +16,27 @@ namespace Orbis.Flat
         {
             public TownSite A, B;
             public TownMapRoad Road;
+            internal CityStreetAccess AccessA, AccessB;
+            internal CityStreetAccess RejectedA, RejectedB;
+            internal int StreetRevision = -1;
+            internal TownMapRoad.Leg[] DriveA, DriveB;
+            internal CityStreetAccess.Bay? BayA, BayB;
+            internal bool SurveyA, SurveyB;
+            static double Extent(TownMapRoad.Leg[] legs) => legs==null || legs.Length==0 ? 0 : legs[legs.Length-1].End;
+            internal double TripLength => Extent(DriveA) + Road.TotalLength + Extent(DriveB);
+
+            internal PlanetLocation TravelAt(float progress)
+            {
+                double d = Mathf.Clamp01(progress)*TripLength - Extent(DriveA);
+                if (d >= 0 && d <= Road.TotalLength) return Road.At((float)(d / Road.TotalLength));
+                bool first = d < 0;
+                var legs = first ? DriveA : DriveB;
+                if (legs==null || legs.Length==0) return Road.At(first ? 0 : 1);
+                double along = first ? -d : d-Road.TotalLength;
+                foreach (var leg in legs)
+                    if (along <= leg.End) return leg.At((along-leg.Start)/leg.Angle);
+                return legs[legs.Length-1].B;
+            }
             public RoadConstructionProject Construction;
             public RoadNetwork.RoadPlan Plan;
             public RoadLink EmpireRoad;
@@ -30,6 +51,7 @@ namespace Orbis.Flat
             public Transform WorkerCart;
             public readonly List<OverlandDispatch> Dispatches = new List<OverlandDispatch>();
             public readonly Dictionary<long, Transform> DispatchActors = new Dictionary<long, Transform>();
+            public readonly Dictionary<long, MeshFilter> CargoModels = new();
             public readonly Dictionary<long, bool> DispatchModern = new Dictionary<long, bool>();
             public float TravelSeconds;
             public float NextDemandPoll;
@@ -42,6 +64,11 @@ namespace Orbis.Flat
         readonly TownAstarNavigation paths;
         readonly List<Link> links = new List<Link>();
         readonly List<OverlandDispatch> awaitingRoad = new List<OverlandDispatch>();
+        readonly FreightService freight=new FreightService();
+        readonly Dictionary<(int,int),Link> projected=new();
+        readonly Dictionary<int,bool> unseenSiege=new();
+        float siegeRefresh;
+        static (int,int) Pair(int a,int b) => a<b ? (a,b) : (b,a);
         readonly List<TownSite> candidates = new List<TownSite>();
         readonly HashSet<int> tried = new HashSet<int>();
         readonly float angle;
@@ -86,7 +113,7 @@ namespace Orbis.Flat
             {
                 var trip = awaitingRoad[i];
                 if (trip.IsFinished) { awaitingRoad.RemoveAt(i); continue; }
-                var link = FindLink(trip.FromSiteKey, trip.ToSiteKey);
+                projected.TryGetValue(Pair(trip.FromSiteKey,trip.ToSiteKey),out var link);
                 if (link != null)
                 {
                     trip.ForwardOnLink = link.A.Key == trip.FromSiteKey;
@@ -100,10 +127,24 @@ namespace Orbis.Flat
             }
         }
 
-        static void StepExistingJourney(EmpireWorld world, OverlandDispatch trip, float dt)
+        // Reuse one blockade check per city for distant freight. Nearby crews and
+        // dispatches are still checked against their live link on every update.
+        bool Besieged(EmpireWorld world,int id)
         {
-            if (OverlandEconomyDirector.IsCityUnderAttack(world, trip.FromCityId) ||
-                OverlandEconomyDirector.IsCityUnderAttack(world, trip.ToCityId))
+            if(unseenSiege.TryGetValue(id,out bool value)) return value;
+            return unseenSiege[id]=OverlandEconomyDirector.IsCityUnderAttack(world,id);
+        }
+
+        void PollFreight(EmpireWorld world,float dt)
+        {
+            if(dt<=0f || world==null) return;
+            if((siegeRefresh-=dt)<=0f) { unseenSiege.Clear(); siegeRefresh=.25f; }
+            freight.Poll(world,dt,awaitingRoad);
+        }
+
+        void StepExistingJourney(EmpireWorld world, OverlandDispatch trip, float dt)
+        {
+            if (Besieged(world, trip.FromCityId) || Besieged(world, trip.ToCityId))
                 OverlandEconomyDirector.AbortForSiegeBlockade(world, trip);
             else OverlandEconomyDirector.TickDispatch(world, trip, dt, trip.RoadSpeedMultiplier);
         }
@@ -113,6 +154,8 @@ namespace Orbis.Flat
             if (dt <= 0 || boundWorld == null || !ReferenceEquals(boundWorld, EmpireWorld.Current)) return;
             var trips = boundWorld.OverlandDispatches;
             dt = Mathf.Min(dt, .25f);
+            PollFreight(boundWorld,dt);
+            if(awaitingRoad.Count>0) awaitingRoad.RemoveAll(static d=>d.IsFinished);
             for (int i = trips.Count - 1; i >= 0; i--) StepExistingJourney(boundWorld, trips[i], dt);
         }
 
@@ -203,6 +246,7 @@ namespace Orbis.Flat
                         NextDemandPoll = 0.25f
                     };
                     links.Add(link);
+                    projected[Pair(link.A.Key,link.B.Key)]=link;
                     created++;
                     if (links.Count > MaxProjectedLinks)
                     {
@@ -302,7 +346,9 @@ namespace Orbis.Flat
             MaxActiveRoadCrewScaleRatio = 0f;
             BeginModernFrame();
             float simDt = advancing ? Mathf.Clamp(stepDt, 0f, 0.25f) : 0f;
-            if (boundWorld != null) SyncEmpireLinks();
+            JoinPublishedStreets();
+            StepApproaches();
+            if (boundWorld != null) { SyncEmpireLinks(); PollFreight(boundWorld,simDt); }
             if (empire != null && awaitingRoad.Count > 0) ReconnectDispatches(empire, simDt);
 
             for (int li = 0; li < links.Count; li++)
@@ -355,13 +401,14 @@ namespace Orbis.Flat
                                 if (blockedActor) UnityEngine.Object.Destroy(blockedActor.gameObject);
                                 link.DispatchActors.Remove(d.Id);
                                 link.DispatchModern.Remove(d.Id);
+                                link.CargoModels.Remove(d.Id);
                             }
                             link.Dispatches.RemoveAt(di);
                         }
                         continue;
                     }
 
-                    if (simDt > 0f && link.Open)
+                    if (simDt > 0f && link.Open && link.Plan==null)
                     {
                         link.NextDemandPoll -= simDt;
                         // Allow up to 2 real dispatches per road link when genuine need exists
@@ -376,10 +423,7 @@ namespace Orbis.Flat
                             if (created != null)
                             {
                                 link.Dispatches.Add(created);
-                                bool modern = LinkUsesModernVehicles(link);
-                                var actor = CreateDispatchActor(created, modern);
-                                link.DispatchActors[created.Id] = actor;
-                                link.DispatchModern[created.Id] = modern;
+
                             }
                         }
                     }
@@ -399,12 +443,19 @@ namespace Orbis.Flat
                                 if (doneActor) UnityEngine.Object.Destroy(doneActor.gameObject);
                                 link.DispatchActors.Remove(d.Id);
                                 link.DispatchModern.Remove(d.Id);
+                                link.CargoModels.Remove(d.Id);
                             }
                             link.Dispatches.RemoveAt(di);
                             continue;
                         }
 
                         ActiveDispatchCount++;
+                        if (!nearby || !showParties || StreetView?.HasCarrier(d)==true)
+                        {
+                            if (link.DispatchActors.TryGetValue(d.Id,out var sleeping) && sleeping && sleeping.gameObject.activeSelf)
+                                sleeping.gameObject.SetActive(false);
+                            continue;
+                        }
                         bool wantModern = LinkUsesModernVehicles(link);
                         if (!link.DispatchModern.TryGetValue(d.Id, out bool isModern) || isModern != wantModern)
                         {
@@ -412,16 +463,16 @@ namespace Orbis.Flat
                                 UnityEngine.Object.Destroy(oldActor.gameObject);
                             link.DispatchActors[d.Id] = CreateDispatchActor(d, wantModern);
                             link.DispatchModern[d.Id] = wantModern;
+                            if (d.IsFreight) link.CargoModels[d.Id]=link.DispatchActors[d.Id].GetComponent<MeshFilter>();
                         }
                         if (!link.DispatchActors.TryGetValue(d.Id, out var actor) || !actor) continue;
-                        if (!nearby || !showParties)
+                        if (d.IsFreight && link.CargoModels.TryGetValue(d.Id,out var filter) && filter)
                         {
-                            if (actor.gameObject.activeSelf) actor.gameObject.SetActive(false);
-                            continue;
+                            var visual=TownArchitecture.CarrierIcon(wantModern,d.LoadFraction>.35f);
+                            if(filter.sharedMesh!=visual)filter.sharedMesh=visual;
                         }
-
                         float prog = Mathf.Clamp01(d.LinkProgress);
-                        var loc = link.Road.At(prog);
+                        var loc = link.TravelAt(prog);
                         float townScale = Mathf.Max(link.A.Scale, link.B.Scale);
                         if (townScale <= 0f) townScale = angle / 65f;
                         // Cap regional map icons relative to real settlement scale so zoomed-out carts never balloon and clip villages!
@@ -430,14 +481,17 @@ namespace Orbis.Flat
                             : townScale * 2.10f;
                         float rawScale = angle * (wantModern ? 3.85f : 7.0f) / Mathf.Max(1f, nav.PixelsPerTile);
                         float scale = Mathf.Clamp(rawScale, townScale * (wantModern ? .95f : 1.15f), maxDispatchScale);
+                        scale = nav.StreetModelScale(scale,angle,wantModern ? 1.8f : 1.24f);
                         if (!TownDemoView.Place(actor, nav, loc, scale)) continue;
 
                         bool movingIncreasing = (d.ForwardOnLink && d.Phase == OverlandPhase.Outbound) ||
                                                 (!d.ForwardOnLink && d.Phase == OverlandPhase.Returning);
-                        var ahead = link.Road.At(Mathf.Clamp01(prog + (movingIncreasing ? .003f : -.003f)));
+                        var ahead = link.TravelAt(prog + (movingIncreasing ? .003f : -.003f));
+                        var behind = link.TravelAt(prog + (movingIncreasing ? -.003f : .003f));
                         var frame = PlanetCoordinateSystem.LocalFrame(loc, default, 1);
                         var dir = frame.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(ahead));
-                        actor.rotation *= Quaternion.Euler(0f, (float)Math.Atan2(dir.X, dir.Y) * Mathf.Rad2Deg, 0f);
+                        var tail = frame.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(behind));
+                        actor.rotation *= Quaternion.Euler(0f, (float)Math.Atan2(dir.X-tail.X, dir.Y-tail.Y) * Mathf.Rad2Deg, 0f);
                         float laneOff = wantModern ? DispatchLaneOffsetRadians(link) : 0f;
                         if (laneOff != 0f) actor.position += actor.right * laneOff;
 
@@ -454,6 +508,7 @@ namespace Orbis.Flat
 
         Transform CreateDispatchActor(OverlandDispatch d, bool modern)
         {
+            if(d.IsFreight) return TownArchitecture.SupplyVehicle(root,modern).transform;
             Transform tr;
             if (modern)
             {
@@ -489,6 +544,8 @@ namespace Orbis.Flat
             // and NEVER balloon 10-16x larger than surrounding village squares or houses!
             float workerScale = Mathf.Clamp(angle * 9.5f / Mathf.Max(1f, nav.PixelsPerTile), townScale * 1.35f, townScale * 2.10f);
             float cartScale = Mathf.Clamp(angle * 7.2f / Mathf.Max(1f, nav.PixelsPerTile), townScale * 1.10f, townScale * 1.95f);
+            workerScale = nav.StreetModelScale(workerScale,angle);
+            cartScale = nav.StreetModelScale(cartScale,angle,1.24f);
             if (visible)
                 MaxActiveRoadCrewScaleRatio = Mathf.Max(MaxActiveRoadCrewScaleRatio, Mathf.Max(workerScale, cartScale) / Mathf.Max(1e-7f, townScale));
 
@@ -617,12 +674,14 @@ namespace Orbis.Flat
 
         void Remove(Link link)
         {
+            projected.Remove(Pair(link.A.Key,link.B.Key));
             link.Road.Dispose();
             ReleaseRoadWorkers(link);
             foreach (var tr in link.DispatchActors.Values)
                 if (tr) { tr.gameObject.SetActive(false); UnityEngine.Object.Destroy(tr.gameObject); }
             link.DispatchActors.Clear();
             link.DispatchModern.Clear();
+            link.CargoModels.Clear();
             // Changing terrain, camera focus or a slot discards geometry only. Cargo
             // remains in transit at its saved progress and can attach to the new strip.
             foreach (var dispatch in link.Dispatches) if (!dispatch.IsFinished) awaitingRoad.Add(dispatch);
@@ -631,7 +690,8 @@ namespace Orbis.Flat
 
         public void Clear()
         {
-            HidePioneers(); ClearScholars(); ClearModern();
+            approach?.Dispose(); approach=null;
+            HidePioneers(); ClearScholars(); ClearHouseholds(); ClearModern(); ClearDistrictJoins();
             foreach (var link in links) Remove(link);
             links.Clear(); tried.Clear();
             if (mapRenderer) mapRenderer.FlushRoadSymbols();

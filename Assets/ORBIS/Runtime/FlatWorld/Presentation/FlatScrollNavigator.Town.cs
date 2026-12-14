@@ -6,10 +6,119 @@ namespace Orbis.Flat
 {
     public sealed partial class FlatScrollNavigator
     {
-        const float TownPixelLimit = 2000;
+        const float BaseTownLimit = 2000;
+        // Allow the full outdoor worker view on the same metre scale. The final
+        // stop is independent of the number of buildings or available coastline.
+        internal float StreetClose => Mathf.Clamp(viewCamera ? viewCamera.pixelHeight/900f : 1f,.75f,2f)*69;
+        float streetLimit;
+        float TownPixelLimit => Mathf.Max(BaseTownLimit, streetLimit);
+        internal PlanetLocation ChartCentre => projection.Center;
+        internal bool ReturningFromTown => townZoomReturning;
+        internal float StreetTilt => townOblique ? TownTilt : 0f;
+        internal float CityMetresPerTile { get; private set; }
+
+        // Transition from minimum-size transport symbols to the same physical metre
+        // as the houses. A full-size worker is already on this scale.
+        internal float StreetScaleBlend => CityMetresPerTile <= 0 ? 0 :
+            Mathf.SmoothStep(0,1,Mathf.InverseLerp(.035f,.43f,PixelsPerTile / CityMetresPerTile));
+        internal float StreetModelScale(float regional, float tileAngle, float trueScale=1)
+        {
+            if (CityMetresPerTile <= 0 || regional <= 0) return regional;
+            float target = trueScale*tileAngle/CityMetresPerTile;
+            return regional*Mathf.Pow(target/regional,StreetScaleBlend);
+        }
+
+        // Keep the ordinary zoom spring and geographic cursor anchor. Only a surveyed city
+        // unlocks the final stops. Cropped/high-latitude footprints can have a smaller scale.
+        internal void SetStreetScale(float tilesPerMetre)
+        {
+            float oldLimit = TownPixelLimit;
+            CityMetresPerTile = tilesPerMetre > 0 ? 1f / tilesPerMetre : 0;
+            streetLimit = Mathf.Min(3000000f, CityMetresPerTile * StreetClose);
+            if (oldLimit <= TownPixelLimit || !TownZoomAvailable || world == null || !viewCamera) return;
+            targetZoom = Mathf.Max(targetZoom, MinZoom);
+            if (zoom < MinZoom)
+            {
+                townZoomReturning = true;
+                zoomVelocity = Mathf.Max(0, zoomVelocity);
+            }
+        }
+        // Compress the long distance between town footprint and doorway in wheel space.
+        // An equal movement in reverse must return to the same chart zoom. The spring
+        // still animates the optical zoom continuously, including through the boundary.
+        float StreetWheel(float delta)
+        {
+            if (CityMetresPerTile<=0 || !IsFlat || !TownZoomAvailable) return delta;
+            float stop=ZoomForPixels(Mathf.Max(EntryPixels,CityMetresPerTile*1.4f));
+            float start=delta*(targetZoom-zoom)<0 ? zoom : targetZoom;
+            const float gain=1.48f;
+            float at=start-stop;
+            float end=(at<0 ? at/gain : at)+delta;
+            return Mathf.Clamp(stop+(end<0 ? end*gain : end)-start,-24,24);
+        }
+
+        // The street depth pass works in the tangent plane. The float triangle picked
+        // on the globe can be several screen pixels off at door scale, especially on
+        // larger worlds. Reconstruct the east/north point analytically for wheel and pan.
+        bool InStreetPlane => CityMetresPerTile>0 && pixels/CityMetresPerTile>.51f && townOblique;
+        // Look 22 degrees west of north. At street zoom align the horizon to
+        // the ground plane, otherwise the old north-up reference rolls every
+        // vertical (trees, people and facades) sideways by almost 30 degrees.
+        // The game camera, street buffer and inverse wheel/drag all use this basis.
+        internal void TownAxes(Vector3 eastAxis,Vector3 northAxis,Vector3 vertical,float tilt,
+            out Vector3 forward,out Vector3 right,out Vector3 up)
+        {
+            var bearing=northAxis*.92718385f-eastAxis*.3746066f;
+            forward=(bearing*Mathf.Sin(tilt)-vertical*Mathf.Cos(tilt)).normalized;
+            float level=CityMetresPerTile<=0 ? 0 :
+                Mathf.SmoothStep(0,1,Mathf.InverseLerp(.75f,4.2f,pixels/CityMetresPerTile));
+            var reference=Vector3.LerpUnclamped(northAxis,bearing,level);
+            right=Vector3.Cross(reference,forward).normalized;
+            up=Vector3.Cross(forward,right);
+        }
+
+        Vector2 StreetPoint(Vector2 screen)
+        {
+            var xy=(screen-viewCamera.pixelRect.center)/pixels;
+            TownAxes(Vector3.right,Vector3.forward,Vector3.up,TownTilt,out var forward,out var right,out var up);
+            var p=right*xy.x+up*xy.y;
+            p-=forward*(p.y/forward.y);
+            return new Vector2(p.x,p.z);
+        }
         const float TownTiltDegrees = 32;
         bool townView, townAvailable, townZoomReturning, townOblique;
         PlanetLocalProjection townFocusPath;
+        internal long MovingShipment {get;private set;}
+        internal int MovingResident {get;private set;}=-1;
+        internal bool TrackingParty=>MovingShipment!=0 || MovingResident>=0;
+
+        internal void TrackResident(int id,PlanetLocation at,float pixelsPerTile,double day)
+        {
+            FocusTownView(at,pixelsPerTile,day);
+            if (townFocusPath!=null) MovingResident=id;
+        }
+
+        internal void MoveResident(PlanetLocation position)
+        {
+            if (MovingResident>=0 && townFocusPath!=null)
+                townFocusDelta=townFocusPath.Log(PlanetCoordinateSystem.SurfaceNormal(position));
+        }
+
+        internal void TrackShipment(long id,PlanetLocation at,float pixelsPerTile,double day)
+        {
+            FocusTownView(at,pixelsPerTile,day);
+            if(townFocusPath!=null)MovingShipment=id;
+        }
+
+        internal void MoveShipment(long id,PlanetLocation position)
+        {
+            if(id!=0 && id==MovingShipment && townFocusPath!=null)
+                townFocusDelta=townFocusPath.Log(PlanetCoordinateSystem.SurfaceNormal(position));
+        }
+        internal void EndPartyTracking()
+        {
+            if(TrackingParty)CancelTownFocus();
+        }
         PlanetVector townFocusDelta;
         float townFocusTime, townFocusDuration;
         float townSurfaceRadius;
@@ -78,6 +187,7 @@ namespace Orbis.Flat
         public void SetTownZoomAvailable(bool available)
         {
             if (townAvailable == available) return;
+            if (!available) SetStreetScale(0);
             townAvailable = available;
             if (available) townZoomReturning = false;
             else ReturnToNativeRange();
@@ -101,6 +211,8 @@ namespace Orbis.Flat
             townAvailable = true;
             townZoomReturning = false;
             townFocusPath = null;
+            MovingShipment=0;
+            MovingResident=-1;
             zoomAnchor = false;
             hasCenterHeight = false;
             projection = new PlanetLocalProjection(loc);
@@ -128,6 +240,8 @@ namespace Orbis.Flat
             townZoomReturning = false;
             if (!locked) Capture(viewCamera.pixelRect.center, day);
             zoomAnchor = false;
+            MovingShipment=0;
+            MovingResident=-1;
             townFocusPath = new PlanetLocalProjection(projection.Center);
             townFocusDelta = townFocusPath.Log(PlanetCoordinateSystem.SurfaceNormal(loc));
             double arc = Math.Sqrt(PlanetVector.Dot(townFocusDelta, townFocusDelta));
@@ -144,6 +258,8 @@ namespace Orbis.Flat
             townView = false;
             townAvailable = false;
             townFocusPath = null;
+            MovingShipment=0;
+            MovingResident=-1;
             ReturnToNativeRange();
         }
 
@@ -151,6 +267,8 @@ namespace Orbis.Flat
         {
             if (townFocusPath == null) return;
             townFocusPath = null;
+            MovingShipment=0;
+            MovingResident=-1;
             ReturnToNativeRange();
         }
 
@@ -171,7 +289,7 @@ namespace Orbis.Flat
             projection.Move(offset.X, offset.Y);
             Frame();
             if (!IsFlat) orbitRotation = Quaternion.LookRotation(-normal, north) * Quaternion.Inverse(previous) * orbitRotation;
-            if (townFocusTime >= townFocusDuration) CancelTownFocus();
+            if (townFocusTime >= townFocusDuration && !TrackingParty) CancelTownFocus();
         }
 
         // The fold starts in the native overhead pose. Only the additional local zoom
@@ -181,8 +299,13 @@ namespace Orbis.Flat
             get
             {
                 float start = Mathf.Max(128, NativeMaximumPixelsPerTile);
-                float full = Mathf.Max(start + 1, Mathf.Min(TownPixelLimit, Mathf.Max(320, start * 2)));
-                return TownTiltDegrees * Mathf.Deg2Rad * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(start, full, pixels));
+                float full = Mathf.Max(start + 1, Mathf.Min(BaseTownLimit, Mathf.Max(320, start * 2)));
+                float street = CityMetresPerTile <= 0 ? 0 :
+                    Mathf.SmoothStep(0,1,Mathf.InverseLerp(.75f,4.2f,pixels / CityMetresPerTile));
+                float ordinary=Mathf.SmoothStep(0,1,Mathf.InverseLerp(start,full,pixels));
+                float urban=CityMetresPerTile>0 ? Mathf.SmoothStep(0,1,Mathf.InverseLerp(
+                    Mathf.Max(EntryPixels,CityMetresPerTile*1.2f),Mathf.Max(EntryPixels*2,CityMetresPerTile*7.5f),pixels)) : 0;
+                return (TownTiltDegrees + 13f * street) * Mathf.Deg2Rad * Mathf.Max(ordinary,urban);
             }
         }
 
@@ -193,9 +316,8 @@ namespace Orbis.Flat
             var relief = ReliefParameters;
             Vector3 ground = FlatGlobeGeometry.ReliefPosition(Vector2.zero, SampleTargetCenterHeight(), relief);
             Vector3 aim = normal * (1 + ground.z) + east * ground.x + north * ground.y;
-            Vector3 toCity = north * .92718385f - east * .3746066f; // looking 22° west of north
-            Vector3 forward = -normal * Mathf.Cos(angle) + toCity * Mathf.Sin(angle);
-            viewCamera.transform.SetPositionAndRotation(aim - forward * EndGap, Quaternion.LookRotation(forward, north));
+            TownAxes(east,north,normal,angle,out var forward,out _,out var up);
+            viewCamera.transform.SetPositionAndRotation(aim - forward * EndGap, Quaternion.LookRotation(forward, up));
             return true;
         }
 
@@ -210,6 +332,11 @@ namespace Orbis.Flat
         {
             movement = default;
             Vector2 center = viewCamera.pixelRect.center;
+            if (InStreetPlane)
+            {
+                movement=StreetPoint(center-delta);
+                return true;
+            }
             if (!TryProjectionPoint(center, out var start) || !TryProjectionPoint(center - delta, out var end)) return false;
             movement = end - start;
             return true;
@@ -287,6 +414,16 @@ namespace Orbis.Flat
             return true;
         }
 
+        // In the unfolded chart x=2R(east·u)/(1+up·u), and similarly for y.
+        // Differentiate along geographic north. The positive common factor
+        // cancels when LookRotation normalizes the forward vector.
+        internal static Vector2 ChartNorth(PlanetTangentFrame geo,PlanetTangentFrame chart)
+        {
+            double lean=PlanetVector.Dot(geo.North,chart.Up)/(1+PlanetVector.Dot(geo.Up,chart.Up));
+            var tangent=geo.North-geo.Up*lean;
+            return new Vector2((float)PlanetVector.Dot(tangent,chart.East),(float)PlanetVector.Dot(tangent,chart.North));
+        }
+
         internal bool TryTownSurface(PlanetLocation loc,Camera visibilityCamera,Rect viewport,float margin,
             out Vector3 position,out Quaternion rotation)
         {
@@ -307,11 +444,19 @@ namespace Orbis.Flat
             // The source sphere is reflected in Z on its way into Unity world space.
             // Chart north cross east is the visible outward normal after that reflection.
             Vector3 up = Vector3.Cross(axisY, axisX);
-            const double step = .0001;
-            var plus = projection.LocalLog(geographic.Up + geographic.North * step, morph);
-            var minus = projection.LocalLog(geographic.Up - geographic.North * step, morph);
-            Vector3 forward = axisX * (float)((plus.X - minus.X) / (2 * step))
-                            + axisY * (float)((plus.Y - minus.Y) / (2 * step));
+            Vector3 forward;
+            if (morph>=1 && PlanetVector.Dot(geographic.Up,projection.Frame.Up)>-.9999)
+            {
+                var direction=ChartNorth(geographic,projection.Frame);
+                forward=axisX*direction.x+axisY*direction.y;
+            }
+            else
+            {
+                const double step = .0001;
+                var plus = projection.LocalLog(geographic.Up + geographic.North * step, morph);
+                var minus = projection.LocalLog(geographic.Up - geographic.North * step, morph);
+                forward=axisX*(float)((plus.X-minus.X)/(2*step))+axisY*(float)((plus.Y-minus.Y)/(2*step));
+            }
             if (up.sqrMagnitude < 1e-10f || forward.sqrMagnitude < 1e-10f) return false;
             rotation = Quaternion.LookRotation(forward, up);
             return true;

@@ -91,11 +91,18 @@ namespace Orbis.Flat
 
         internal bool PioneerStreetVisible(TownStreet street)
         {
-            if (!PioneerFounded || HasCompletedTownHall) return true;
+            if (!HasPioneerMilestones) return true;
             if (Completed == 0) return false;
-            if (street.Use == TownDistrict.Housing) return true;
-            return Completed > granaryIndex && (street.Use == TownDistrict.Production ||
-                street.Use == TownDistrict.Farming || street.Use == TownDistrict.CropSoil);
+            return street.Use switch
+            {
+                TownDistrict.Housing => true,
+                TownDistrict.Farming or TownDistrict.CropSoil => Completed>granaryIndex,
+                TownDistrict.Production => Completed>=3,
+                TownDistrict.Trade => Completed>=6,
+                TownDistrict.Defence => FortificationsStarted || Completed>=8,
+                TownDistrict.Civic => HasCompletedTownHall,
+                _ => Completed>=4
+            };
         }
 
         internal static TownDistrict DistrictOf(TownBuildingKind kind)

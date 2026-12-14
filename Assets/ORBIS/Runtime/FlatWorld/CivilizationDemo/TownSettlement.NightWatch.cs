@@ -20,6 +20,39 @@ namespace Orbis.Flat
         // Optional test/preview override (-1 = automatic from real civilization technology & urban era).
         internal int NightStageOverride = -1;
         // The work payload keeps the day orders. Scheduled closures are recalculated on load.
+        // Generated street rings can exist before the individual crew finishes the
+        // corresponding guard post. Keep orders for those doors in this settlement
+        // for the session. Never write an invalid construction bit to the save.
+        int streetClosing, streetNightPass;
+        internal int StreetOrders(bool curfew)
+        {
+            if (WallsAreCeremonial) { streetClosing=streetNightPass=0; return 0; }
+            int bits=0;
+            for (int s=0;s<TownFortifications.Sides;s++)
+            {
+                int bit=1<<s;
+                if (GateBuilt(s))
+                {
+                    if ((streetClosing&bit)!=0 && (GateClosed(s) || SetGateClosed(s,true))) streetClosing&=~bit;
+                    if (GateClosed(s)) bits|=bit;
+                }
+                else if ((streetClosing&bit)!=0 || curfew && (streetNightPass&bit)==0) bits|=bit;
+            }
+            return bits;
+        }
+
+        internal bool SetStreetOrder(int side,bool close)
+        {
+            if ((uint)side>=TownFortifications.Sides || WallsAreCeremonial) return false;
+            if (GateBuilt(side)) return SetGateClosed(side,close);
+            int bit=1<<side;
+            if (close) streetClosing|=bit;
+            else streetClosing&=~bit;
+            if (IsNight && !close) streetNightPass|=bit;
+            else streetNightPass&=~bit;
+            return true;
+        }
+
         byte ManualGateMask => (byte)(ClosedGateMask & ~nightClosedGates);
 
         internal TownNightStage NightLifeStage
@@ -85,12 +118,14 @@ namespace Orbis.Flat
         void SampleNightWatch(double day, float altitude)
         {
             // Two night samples can straddle an entire local daylight window.
-            if (day < GameDay || altitude <= 0 && (nightGateOverrides != 0 || nightWatchFilled) && ElapsedDaylight(day))
+            if (day < GameDay || altitude <= 0 && (nightGateOverrides != 0 || nightWatchFilled || streetNightPass != 0) && ElapsedDaylight(day))
             {
+                streetNightPass = 0;
                 nightGateOverrides = 0;
                 nightWatchFilled = false;
             }
             GameDay = day;
+            if (altitude > NightWatchEnd) streetNightPass = 0;
             if (altitude < NightWatchStart) IsNight = true;
             else if (altitude > NightWatchEnd) IsNight = false;
 

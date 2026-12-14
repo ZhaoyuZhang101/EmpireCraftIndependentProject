@@ -1,0 +1,120 @@
+using System;
+using System.Linq;
+using Orbis.Flat;
+
+static class CityBridgeRegression
+{
+    sealed class Coast : ICityCoastalGround
+    {
+        internal double Left=0,Right=30;
+        internal bool Sea, Cliff, Island;
+        public bool IsWater(double x,double y) => x>Left && x<Right && (!Island || x<26 || x>50);
+        public bool IsSteep(double x,double y) => Cliff && x>=Right && x<Right+4;
+        public bool IsSea(double x,double y) => Sea && IsWater(x,y);
+        public bool StopRoad(double x,double y) => IsSea(x,y) || IsSteep(x,y);
+    }
+
+    internal static void Run()
+    {
+        int tests=0;
+        void Check(bool ok,string why)
+        {
+            if(!ok)throw new InvalidOperationException(why);
+            tests++;
+        }
+        var a=new CityPoint(-95,0);
+        var b=new CityPoint(49,0);
+        var coast=new Coast();
+        var g=new CityStreetGraph { Water=coast.IsWater, Survey=coast };
+        g.Insert(a,b,StreetClass.Arterial,2);
+        var spans=CityBridgeSurvey.Build(g,2);
+        Check(spans.Count==1,"river away from midpoint is missing");
+        var first=spans[0];
+        Check(Math.Abs(first.WaterLength-30)<.12 && first.Start.X<0 && first.End.X>30 &&
+            first.Start.X>-8 && first.End.X<38,"abutments must sit on the banks");
+        Check(first.Kind==CityBridgeKind.StoneArch,"old stone crossing");
+        Check(CityBridgeSurvey.Build(g,0)[0].Kind==CityBridgeKind.Timber,"timber era");
+        Check(CityBridgeSurvey.Build(g,5)[0].Kind==CityBridgeKind.Girder,"short modern span");
+        var raw=g.Encode();
+        Check(CityBridgeSurvey.Build(g,2)[0].Start.Equals(first.Start) &&
+            raw.SequenceEqual(g.Encode()),"presentation changes saved graph");
+
+        var split=new CityStreetGraph { Water=coast.IsWater, Survey=coast };
+        split.Insert(a,new CityPoint(16,0),StreetClass.Arterial,2);
+        split.Insert(b,new CityPoint(16,0),StreetClass.Arterial,2);
+        var rejoined=CityBridgeSurvey.Build(split,3);
+        Check(rejoined.Count==1 && Math.Abs(rejoined[0].WaterLength-30)<.12,"split at a river node");
+
+        // Subdivision may add a junction on dry land and several nodes in
+        // the channel, in either order. Only wet pieces belong to the span.
+        var cut=new CityStreetGraph { Water=coast.IsWater,Survey=coast };
+        int whole=cut.Insert(b,a,StreetClass.Arterial,2).Single();
+        cut.Split(whole,new CityPoint(-44,0));
+        foreach (double x in new[]{18d,8d,25d,40d})
+        {
+            int edge=cut.Edges.Single(e=>e.Alive && (cut.PA(e).X-x)*(cut.PB(e).X-x)<0).Id;
+            cut.Split(edge,new CityPoint(x,0));
+        }
+        Check(cut.Edges.Count(e=>e.Alive && !e.Bridge)==2,"dry approaches retained bridge flags after subdivision");
+        var run=CityBridgeSurvey.Build(cut,4);
+        Check(run.Count==1 && Math.Abs(run[0].WaterLength-30)<.04,"bridge duplicated across consecutive water nodes");
+        Check(cut.InsertBridge(new CityPoint(-57,-59),new CityPoint(87,59),StreetClass.Street,4).Count==0,
+            "intersecting water decks without a land junction");
+        var sea=new Coast { Sea=true, Right=148 };
+        g=new CityStreetGraph { Water=sea.IsWater,Survey=sea };
+        b=new CityPoint(187,0);
+        Check(g.Insert(a,b,StreetClass.Trunk,5).Count==0,"ordinary street crossed the sea");
+        Check(g.InsertBridge(a,b,StreetClass.Trunk,2).Count==0,"anachronistic sea bridge");
+        Check(g.InsertBridge(a,new CityPoint(30,0),StreetClass.Trunk,5).Count==0,"ends in water");
+        Check(g.InsertBridge(a,new CityPoint(198,680),StreetClass.Trunk,5).Count==0,"excessive skew");
+        sea.Cliff=true;
+        Check(g.InsertBridge(a,b,StreetClass.Trunk,5).Count==0,"abutment on cliff");
+        sea.Cliff=false;
+        Check(g.InsertBridge(a,b,StreetClass.Trunk,5).Count==1,"no crossing across a legal narrows");
+        var bridge=CityBridgeSurvey.Build(g,5).Single();
+        Check(bridge.Marine && bridge.Kind==CityBridgeKind.CableStayed,"long marine crossing requires high span");
+        Check(bridge.Bays%2==1 && bridge.Bays>=3,"navigation bay");
+        for(int i=1;i<bridge.Bays;i++)
+            Check(Math.Abs(bridge.PierFraction(i)-.5)>.18,"pier in central fairway");
+        Check(Math.Abs(bridge.Height(bridge.Start))<1e-6 && Math.Abs(bridge.Height(bridge.End))<1e-6,"ramp seam");
+        double previous=0;
+        for(int i=1;i<=80;i++)
+        {
+            double h=bridge.Height(CityPoint.Lerp(bridge.Start,bridge.End,i/80.0));
+            Check(h>=0 && Math.Abs(h-previous)*80/bridge.Length<.081,"bridge profile");
+            previous=h;
+        }
+        Check(bridge.Height((bridge.Start+bridge.End)*.5)>2,"no central clearance");
+        sea.Right=600;
+        var ocean=new CityStreetGraph { Water=sea.IsWater, Survey=sea };
+        Check(ocean.InsertBridge(a,new CityPoint(650,0),StreetClass.Trunk,5).Count==0 &&
+              ocean.Edges.Count==0 && ocean.Nodes.Count==0,"fabricated ocean motorway");
+        sea.Island=true;
+        sea.Right=99;
+        Check(ocean.InsertBridge(a,new CityPoint(120,0),StreetClass.Arterial,5).Count==0,
+            "two channels must not become a single bridge over an island");
+        sea.Sea=false;
+        ocean.Insert(a,new CityPoint(120,0),StreetClass.Arterial,4);
+        var pair=CityBridgeSurvey.Build(ocean,4);
+        Check(pair.Count==2 && pair[0].End.X<35 && pair[1].Start.X>42,"island lost between channels");
+        Check(pair[1].Kind==CityBridgeKind.Truss,"industrial iron span");
+        var lonely=new CityStreetGraph { Water=sea.IsWater, Survey=sea };
+        lonely.Insert(a,new CityPoint(12,0),StreetClass.Street,3);
+        Check(CityBridgeSurvey.Build(lonely,3).Count==0,"bridge missing the far bank");
+
+        // Actual city sheet: the river remains visible either side of the deck.
+        var terrain=new Coast { Left=-9, Right=9 };
+        var city=new CityGrowth(new CitySite { Terrain=terrain,HalfExtent=230,Seed=2044 });
+        city.Graph.Insert(new CityPoint(-68,0),new CityPoint(68,0),StreetClass.Trunk,2);
+        var layout=CityLayout.Build(city);
+        Check(layout.Bridges.Count==1,"layout lacks bridge");
+        var pixels=CityMapRaster.Render(city,layout,512,64,true);
+        int Ink(double x,double y,int ch=3) => pixels[4*(256+(int)(4*x)+(256+(int)(4*y))*512)+ch];
+        Check(Ink(0,0)>240 && Ink(0,14)==0 && Ink(0,-14)==0,"filled channel/vanished deck");
+        int contrasts=0;
+        for(int j=1;j<36;j++)
+            if(Ink(0,j*.25)>170 && Math.Abs(Ink(0,j*.25,0)-Ink(-45,j*.25,0))>28)contrasts++;
+        Check(contrasts>=3,"a yellow road without bridge casing");
+        Console.WriteLine($"Bridge survey PASS: {tests} assertions, water {first.WaterLength:F2} m, marine {bridge.Length:F2} m, profile {bridge.Rise:F2} m, island {pair.Count} spans, map edges {contrasts}.");
+    }
+}

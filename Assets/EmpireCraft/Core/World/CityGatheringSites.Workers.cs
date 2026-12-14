@@ -10,7 +10,10 @@ namespace EmpireCraft.Core
 
     public struct GatheringWorkerView
     {
-        public int Id, Count;
+        public int Id, Count, SourceTile, Target;
+        // Read-only view data. The map and the street camera consume the same trip.
+        public double JourneyFraction, WorkFraction;
+        public bool Harvesting;
         public CityWorkKind Kind;
         public WorkPhase Phase;
         public double Longitude, Latitude, HomeLongitude, HomeLatitude, SourceLongitude, SourceLatitude;
@@ -20,7 +23,7 @@ namespace EmpireCraft.Core
     public static partial class CityGatheringSites
     {
         public const double WalkingMetresPerSecond = 1.5;
-        const double HaulingMetresPerSecond = 1.15;
+        public const double HaulingMetresPerSecond = 1.15;
         readonly struct Point
         {
             public readonly double Lon, Lat;
@@ -70,6 +73,16 @@ namespace EmpireCraft.Core
             var farms = FlatHarvestResources.Of(city.World.Map).GatheringFarms;
             if (!farms.TryGetValue(city.Id,out var f)) farms.Add(city.Id,f = new GatheringFarm());
             return f;
+        }
+
+        // Presentation must never create a farm, reseed a bed, or change its
+        // date. Return the same site the daily dispatch code will visit.
+        public static bool FieldLocation(City city,int bed,out double lon,out double lat)
+        {
+            lon=lat=0;
+            if(city?.World==null || (uint)bed>=3 || !TryGround(city,out var g))return false;
+            lon=g.Beds[bed].Lon;lat=g.Beds[bed].Lat;
+            return true;
         }
 
         static bool TryGround(City city,out WorkGround g)
@@ -189,6 +202,7 @@ namespace EmpireCraft.Core
                 {
                     if(!FishingBoatAt(city,empireDay,out var boat) || boat.Phase==BoatPhase.Docked || !TryFind(city,GatheringKind.Fish,out var dock))continue;
                     output.Add(new GatheringWorkerView{ Id=id,Count=1,Kind=kind,Phase=boat.Phase==BoatPhase.Returning?WorkPhase.Returning:boat.Phase==BoatPhase.Fishing?WorkPhase.Working:WorkPhase.Outbound,
+                        SourceTile=dock.WaterTile,Target=-1,
                         Longitude=boat.Longitude,Latitude=boat.Latitude,HomeLongitude=dock.BerthLongitude,HomeLatitude=dock.BerthLatitude,
                         SourceLongitude=dock.WaterLongitude,SourceLatitude=dock.WaterLatitude,Cargo=new TownCargo{Fish=boat.Cargo} });
                     continue;
@@ -207,11 +221,13 @@ namespace EmpireCraft.Core
                 double deliver = Math.Ceiling(t.ReturnDay);
                 double depart = Math.Max(Math.Ceiling(t.FetchDay),deliver - metres / (HaulingMetresPerSecond * FlatSolarClock.SecondsPerDayAtNormalSpeed));
                 var phase = WorkPhase.Working;
+                double fraction=1;
                 var p = source;
                 if (empireDay < arrive)
                 {
                     phase = WorkPhase.Outbound;
-                    p = Along(map,t,home,source,(empireDay-t.Started)/(arrive-t.Started),length);
+                    fraction=Math.Clamp((empireDay-t.Started)/(arrive-t.Started),0,1);
+                    p = Along(map,t,home,source,fraction,length);
                 }
                 else if (t.Fetched)
                 {
@@ -220,11 +236,17 @@ namespace EmpireCraft.Core
                     {
                         phase = WorkPhase.Returning;
                         double remaining = deliver > depart ? (deliver-empireDay)/(deliver-depart) : 0;
-                        p = Along(map,t,home,source,remaining,length);
+                        fraction=Math.Clamp(remaining,0,1);
+                        p = Along(map,t,home,source,fraction,length);
                     }
                 }
                 output.Add(new GatheringWorkerView{Id=id,Count=t.Count,Kind=kind,Phase=phase,Longitude=p.Lon,Latitude=p.Lat,HomeLongitude=t.HomeLon,
-                    HomeLatitude=t.HomeLat,SourceLongitude=t.SourceLon,SourceLatitude=t.SourceLat,Cargo=t.Cargo});
+                    HomeLatitude=t.HomeLat,SourceLongitude=t.SourceLon,SourceLatitude=t.SourceLat,Cargo=t.Cargo,
+                    SourceTile=t.SourceTile, Target=t.Target, JourneyFraction=fraction,
+                    WorkFraction=Math.Clamp((empireDay-arrive)/Math.Max(.001,t.FetchDay-arrive),0,1),
+                    Harvesting=kind==CityWorkKind.Grain && (t.Fetched ? t.Cargo.Grain>0 :
+                        state.GatheringFarms.TryGetValue(city.Id,out var farm) && (uint)t.Target<farm.Sown.Length &&
+                        !double.IsNaN(farm.Sown[t.Target]))});
             }
         }
 
@@ -238,6 +260,7 @@ namespace EmpireCraft.Core
             {
                 if (state.LastSettledCoreMonth>=0)
                     FlatHarvestResources.StepMonthlyEcology(world.Map,world.Month,t=>world.TileCity[t]>=0 && world.Cities[world.TileCity[t]].Population>2500);
+                CityLivestock.Settle(world,state);
                 state.LastSettledCoreMonth=world.Month;
             }
             double next=state.LastGatherDay<0 ? Math.Floor(empireDay) : Math.Floor(state.LastGatherDay)+1;

@@ -670,6 +670,26 @@ public static partial class RulesChecks
         // Saving tidies a little first (the mod prunes empty offices as it saves): read the state after it.
         var bytes = EmpireSave.Encode(w);
         string before = State(w);
+        // Loading the ported modules can mutate live references. Snapshot the actual
+        // family links and event history before activation, not just the save length.
+        static string[] Register(EmpireWorld world)
+        {
+            var result = new List<string>();
+            foreach (var p in world.People)
+            {
+                var entry = world.Lives.For(p);
+                if (entry == null) continue;
+                result.Add(string.Join("|",p.Id,p.Name,p.Alive,p.BirthMonth,p.City?.Id,p.Father?.Id,p.Mother?.Id,
+                    p.Spouse?.Id,string.Join(",",p.Children.Select(c=>c?.Id).OrderBy(id=>id)),
+                    entry.PersonId,world.Lives.Appearance(p),entry.AppearanceOrigin,entry.Home,entry.City,
+                    entry.Roles,entry.Remembered,entry.Moves,entry.Destination,entry.Departure,entry.Arrival,entry.Guide,
+                    entry.Friend,entry.LastContact,entry.Rapport,entry.UnionMonth,entry.Expected,entry.Father,entry.LastBirth,
+                    string.Join(";",entry.Events.Select(e=>$"{e.Month},{e.Kind},{e.Place},{e.Other}"))));
+            }
+            return result.ToArray();
+        }
+        var register = Register(w);
+        Check(register.Length>0 && register.Length==w.Lives.Count,"living register entries resolve before saving");
         int officesBefore = OfficeManager.Offices.Count;
         Check(BitConverter.ToInt32(bytes, 4) >= 8, "the current world with the ported systems running saves as version 8+");
         var loaded = EmpireSave.Decode(bytes, map.Clone());
@@ -680,6 +700,11 @@ public static partial class RulesChecks
         // The mod takes back two things on the first frame after a load: the wilderness (checked against the land again)
         // and the decisions under way (their plots put back up).
         WildernessSystem.Tick(); DecisionSystem.Tick();
+        var restored = Register(loaded);
+        Check(register.SequenceEqual(restored) && restored.Length==loaded.Lives.Count,
+            "activation changed a life, kinship or travel record: "+register.Except(restored).FirstOrDefault()+
+            " -> "+restored.Except(register).FirstOrDefault());
+        Console.WriteLine($"   {restored.Length} life records, appearances, family links and event histories unchanged after activation");
         string after = State(loaded);
         Console.WriteLine("   before: " + before);
         if (after != before) Console.WriteLine("   after:  " + after);
@@ -1031,6 +1056,9 @@ public static partial class RulesChecks
         var samples = w.LiveRealms.GroupBy(r => CultureService.GetRealmCulture(r)).OrderBy(g => g.Key, StringComparer.Ordinal)
             .Select(g => g.Key + ": " + string.Join("/", g.Take(2).Select(r => r.Name + " " + (r.Ruler == null ? "-" : r.Ruler.FullName()))));
         Console.WriteLine("   opening names: " + string.Join("; ", samples));
+        var zulu=PartySystem.GetCultureWordPool("Zulu","UnitNamesMale1");
+        Check(zulu.Count>=200 && zulu.All(s=>!s.StartsWith("zulu_male_",StringComparison.Ordinal))
+            && zulu.Contains("西波"),"Zulu men must have localized names, including the first row");
         var huaxia = w.LiveRealms.Where(r => CultureService.GetRealmCulture(r) == "Huaxia" && r.Ruler != null).ToList();
         Check(huaxia.Count == 0 || huaxia.All(r => FromLists("Huaxia", r.Ruler.Given, "UnitNamesMale1", "UnitNamesMale2", "AncientMaleNames") &&
                                                    FromLists("Huaxia", r.Capital.Name, "CityNames1", "CityNames2", "CityNames3")),
@@ -1488,11 +1516,13 @@ public static partial class RulesChecks
                 treasuryBefore[realm.Id] = account.Treasury;
             }
         });
+        Check(a.Lives.Count == 0 && a.Lives.LastMonth == -1, "disabled social simulation touched the skeleton");
         var b = Start(map); Run(b, 60);
         Check(EmpireSave.Encode(a).SequenceEqual(EmpireSave.Encode(b)), "same seed must give the same 60 years of books");
         var bytes = EmpireSave.Encode(a); var loaded = EmpireSave.Decode(bytes, a.Map);
         Check(EmpireSave.Encode(loaded).SequenceEqual(bytes), "save round trip with books");
         Run(a, 15); Run(loaded, 15);
+        Check(a.NextRecordId == loaded.NextRecordId, "flag history must not generate faction IDs after loading a bare world");
         Check(EmpireSave.Encode(a).SequenceEqual(EmpireSave.Encode(loaded)), "a loaded world keeps the same books");
         // A section written before the books existed still loads, and its world goes on with fresh books.
         var old = EmpireSave.Encode(a, 1); var fromOld = EmpireSave.Decode(old, a.Map);

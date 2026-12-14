@@ -1,0 +1,313 @@
+using System;
+using System.Collections.Generic;
+using EmpireCraft.Core;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class TownRoadNetwork
+    {
+        internal LivingCitySurface StreetView;
+    }
+
+    internal sealed partial class LivingCitySurface
+    {
+        internal TownRoadNetwork Roads;
+        internal int PortersDrawn {get;private set;}
+        internal int DriversDrawn {get;private set;}
+        internal int CarriersDrawn=>vehicles.Count;
+        internal int PackagesDrawn {get;private set;}
+        internal Vector3 LastHub, LastPorter;
+        internal float LastWheel;
+        readonly List<(OverlandDispatch d, Vector3 centre, Vector3 along)> vehicles=new();
+        readonly Dictionary<long,TownCrowdResident> porters=new();
+        readonly List<long> retiredPorters=new();
+        void ClearFreight()
+        {
+            porters.Clear(); vehicles.Clear(); retiredPorters.Clear();
+            PortersDrawn=DriversDrawn=PackagesDrawn=0;
+        }
+        internal bool HasCarrier(OverlandDispatch d)
+        {
+            if(!Visible)return false;
+            foreach(var item in vehicles)if(item.d==d)return true;
+            return false;
+        }
+        internal bool FreightAt(Vector2 screen,out string text)
+        {
+            text=null;
+            if(!Visible)return false;
+            foreach(var item in vehicles)
+            {
+                var x=frame.Screen(item.centre-item.along*1.7f);
+                var axis=frame.Screen(item.centre+item.along*1.7f)-x;
+                var p=screen-x;
+                var nearest=x+axis*Mathf.Clamp01(Vector2.Dot(p,axis)/Mathf.Max(.001f,axis.sqrMagnitude));
+                float r=Mathf.Max(8,frame.PixelsPerMetre*1.25f);
+                if((nearest-screen).sqrMagnitude>r*r)continue;
+                text=item.d.Manifest();
+                return true;
+            }
+            return TransitAt(screen,out text);
+        }
+
+        Vector3 FreightPosition(TownRoadNetwork.Link link,float t)
+        {
+            var loc=link.TravelAt(t);
+            var offset=site.LocalMetres(loc);
+            var p=new CityPoint(offset.x,offset.y);
+            float y=(float)plan.Layout.BridgeHeight(p);
+            return new Vector3(offset.x,y+.045f,offset.y);
+        }
+
+        bool following;
+        Vector3 focusVehicle;
+        internal int TrafficYields {get;private set;}
+
+        // On mixed streets pedestrians keep to the clear shoulder. On the
+        // sidewalk graph wait at the kerb before a conflicting zebra crossing.
+        void YieldToTraffic(TownCrowdResident r,ref float travel,float lane,bool returning,
+            ref Vector2 direction,ref Vector2 across,ref bool stationary)
+        {
+            if(vehicles.Count==0)return;
+            foreach(var item in vehicles)
+            {
+                Vector2 pos=new Vector2(item.centre.x,item.centre.z);
+                Vector2 f=new Vector2(item.along.x,item.along.z);
+                var d=r.Position-pos;
+                if(d.sqrMagnitude>100f)continue;
+                float front=Vector2.Dot(d,f);
+                var side=new Vector2(f.y,-f.x);
+                float perpendicular=Vector2.Dot(d,side);
+                if(Mathf.Abs(perpendicular)>2.12f)continue;
+                if(r.Route.ModernSidewalk)
+                {
+                    if(stationary || front< -2.6f || front>6f || r.Companion!=null)continue;
+                    float approach=returning?-1:1;
+                    float edge=r.Route.PavementStop(travel+approach*.35f,returning);
+                    if(Mathf.Abs(edge-(travel+approach*.35f))<.001f || Mathf.Abs(travel-edge)>.51f)continue;
+                    travel=edge;
+                    r.Route.SampleLocal(travel,lane,out r.Position,out direction,out across);
+                    stationary=true;
+                    r.TrafficWait+=streetDelta;
+                    r.Motion=TownStreetMotion.Idle;
+                    TrafficYields++;
+                    continue;
+                }
+                float ahead=item.d.Stop==FreightStop.OnRoad ? 7f : 4.75f;
+                if(front< -4.1f || front>ahead)continue;
+                float ease=Mathf.Min(Mathf.SmoothStep(0,1,Mathf.InverseLerp(-4.1f,-2.36f,front)),
+                    Mathf.SmoothStep(0,1,Mathf.InverseLerp(ahead,3.06f,front)));
+                float room=(1.364f-Mathf.Abs(perpendicular))*ease;
+                if(room<=0f)continue;
+                var shifted=r.Position+side*(perpendicular<0?-room:room);
+                var p=new CityPoint(shifted.x,shifted.y);
+                if(Roads.StreetMaps?.Access(site.Key)?.Parcels.Blocked(p,p,.235)==true) continue;
+                r.Position=shifted;
+                TrafficYields++;
+            }
+        }
+
+        bool MasksTrackedWagon(Vector3 centre,float height,float width,float depth,CityPoint axis)
+        {
+            if(!following || OpenRoom!=null || frame.PixelsPerMetre<10 || height<=1.25f)return false;
+            var forward=frame.Forward;
+            var behind=focusVehicle-centre;
+            var segment=-forward*((height-1.2f)/Mathf.Max(.1f,-forward.y));
+            float lo=0,hi=1;
+            bool Intersects(CityPoint normal,float half)
+            {
+                float d=Vector3.Dot(behind,P(normal)),v=Vector3.Dot(segment,P(normal));
+                if(Mathf.Abs(v)<.0001f)return Mathf.Abs(d)<half;
+                float a=(-half-d)/v,b=(half-d)/v;
+                lo=Mathf.Max(lo,Mathf.Min(a,b)); hi=Mathf.Min(hi,Mathf.Max(a,b));
+                return lo<=hi;
+            }
+            return Intersects(axis,width*.5f+.46f) && Intersects(axis.Perp,depth*.5f+.46f);
+        }
+
+        void DrawFreight(long tracking)
+        {
+            following=false;
+            TrafficYields=0;
+            vehicles.Clear();
+            PortersDrawn=DriversDrawn=PackagesDrawn=0;
+            if(Roads==null || frame.PixelsPerMetre<1.72f)return;
+            foreach(var link in Roads.Links)
+            {
+                if(link.Dispatches.Count==0 || link.TripLength<=.001*site.Scale)continue;
+                bool modern=Roads.LinkUsesModernVehicles(link);
+                foreach(var d in link.Dispatches)
+                {
+                    if(!d.IsFreight || d.IsFinished)continue;
+                    float t=d.LinkProgress;
+                    Vector3 pos=FreightPosition(link,t);
+                    if(!frame.Visible(pos,4.5f))continue;
+                    // Sample both sides: a parked vehicle at t=0 or t=1 must
+                    // use its actual last road heading rather than atan2(0,0).
+                    float look=(float)(1.17*site.Scale/link.TripLength)*(d.ForwardOnLink!=d.Returning?1:-1);
+                    var vector=FreightPosition(link,t+look)-FreightPosition(link,t-look);
+                    if(vector.sqrMagnitude<1e-8f)continue;
+                    var along=vector.normalized;
+                    var rot=Quaternion.LookRotation(along);
+                    var basis=Matrix4x4.TRS(pos,rot,Vector3.one);
+                    vehicles.Add((d,pos+Vector3.up,along));
+                    if(tracking==d.Id){ following=true;focusVehicle=pos+Vector3.up*1.2f; }
+                    var stop=d.Stop;
+                    float metres=(float)((d.ForwardOnLink?t:1f-t)*link.TripLength/site.Scale);
+                    if(d.Returning)metres=(float)(2*link.TripLength/site.Scale)-metres;
+                    float phase=metres*2.56f;
+                    void Part(FreightPart kind,Vector3 at,Quaternion pivot) =>
+                        Enqueue(TownArchitecture.Carrier(kind),basis*Matrix4x4.TRS(at,pivot,Vector3.one));
+                    Part(modern?FreightPart.Truck:FreightPart.Cart,Vector3.zero,Quaternion.identity);
+                    float radius=modern?.41f:.571f;
+                    LastHub=pos;
+                    LastWheel=metres/radius;
+                    var spin=Quaternion.AngleAxis(LastWheel*Mathf.Rad2Deg,Vector3.right)*Quaternion.Euler(0,0,90);
+                    for(int s=-1;s<=1;s+=2)
+                    {
+                        if(modern)
+                        {
+                            Part(FreightPart.Tyre,new Vector3(s*.871f,radius,-1.45f),spin);
+                            Part(FreightPart.Tyre,new Vector3(s*.871f,radius,1.54f),spin);
+                        }
+                        else Part(FreightPart.CartWheel,new Vector3(s*.872f,radius,-.83f),spin);
+                    }
+                    if(!modern)
+                    {
+                        float travel=stop==FreightStop.OnRoad ? 1f : 0;
+                        float breathe=Mathf.Sin(streetTime*1.91f+(int)(d.Id%79));
+                        float lift=.024f*Mathf.Abs(Mathf.Sin(phase))*travel+.012f*breathe;
+                        Part(FreightPart.DraftHorse,new Vector3(0,lift,1.5f),Quaternion.identity);
+                        Part(FreightPart.Tail,new Vector3(0,1.344f+lift,.646f),
+                            Quaternion.Euler(9+6*breathe,0,13*Mathf.Sin(phase+streetTime*1.3f)));
+                        for(int flank=-1;flank<=1;flank+=2)
+                        for(int s=-1;s<=1;s+=2)
+                        {
+                            float tick=phase+(flank<0?Mathf.PI:0)+(s<0?Mathf.PI*.5f:0);
+                            float kick=travel*Mathf.Sin(tick);
+                            Part(s>0?FreightPart.NearLeg:FreightPart.FarLeg,
+                                new Vector3(flank*.21f,.961f+.041f*travel*Mathf.Max(0,Mathf.Cos(tick)),1.5f+s*.516f),
+                                Quaternion.Euler(22*kick,0,0));
+                        }
+                    }
+                    if(!modern && stop==FreightStop.OnRoad && actors!=null && frame.PixelsPerMetre>=3f &&
+                        PortersDrawn+DriversDrawn<8)
+                    {
+                        var driver=Member(d);
+                        driver.Motion=TownStreetMotion.Idle;
+                        actors.Add(driver,DriversDrawn,basis*Matrix4x4.Translate(new Vector3(0,.776f,.41f)),streetTime);
+                        DriversDrawn++;
+                    }
+                    if(d.Payload.IsEmpty)continue;
+                    // Stand on the side facing the receiving building. Loading and
+                    // unloading both run from the same saved, paid consignment.
+                    float side=1;
+                    var bay=t<.5f ? link.BayA : link.BayB;
+                    if(bay.HasValue && stop!=FreightStop.OnRoad)
+                    {
+                        var dest=bay.Value.Centre;
+                        var terminal=t<.5f?link.A:link.B;
+                        var centre=site.LocalMetres(terminal.Offset(new Vector2((float)dest.X,(float)dest.Y)));
+                        var local=Quaternion.Inverse(rot)*(new Vector3(centre.x,0,centre.y)-pos);
+                        side=local.x<0?-1:1;
+                    }
+                    DrawManifest(d,modern,basis,side);
+                }
+            }
+            if(porters.Count==0)return;
+            retiredPorters.Clear();
+            foreach(var pair in porters)
+            {
+                bool keep=false;
+                foreach(var item in vehicles)if(item.d.Id==pair.Key) {keep=true;break;}
+                if(!keep)retiredPorters.Add(pair.Key);
+            }
+            foreach(long key in retiredPorters)porters.Remove(key);
+        }
+
+        TownCrowdResident Member(OverlandDispatch trip)
+        {
+            if(!porters.TryGetValue(trip.Id,out var worker))
+                porters[trip.Id]=worker=new TownCrowdResident(trip.LeaderName,(uint)trip.Id,TownProfession.Porter,(trip.Id&1)==0);
+            return worker;
+        }
+
+        readonly OverlandCargoType[] cargoSlots=new OverlandCargoType[12];
+
+        // A slot is a visual sample, never a change to the manifest. Give
+        // each product a slot where possible, then fill by relative volume.
+        internal static int PackLoad(OverlandCargoBundle cargo,bool truck,OverlandCargoType[] slots)
+        {
+            int total=cargo.TotalUnits;
+            if (total==0) return 0;
+            const int kinds=(int)OverlandCargoType.Iron;
+            Span<byte> assigned=stackalloc byte[kinds+1];
+            assigned.Clear();
+            int distinct=0;
+            for (int i=1;i<=kinds;i++) if (cargo.Get((OverlandCargoType)i)>0) distinct++;
+            int count=Math.Min(Math.Min(truck?12:8,slots.Length),Math.Max(distinct,(total-1)/3+1));
+            for (int k=0;k<count;k++)
+            {
+                int best=0;
+                long bestVolume=0;
+                for (int i=1;i<=kinds;i++)
+                {
+                    int volume=cargo.Get((OverlandCargoType)i);
+                    if (volume<=0 || k<distinct && assigned[i]!=0) continue;
+                    if ((long)volume*(assigned[best]+1)<=bestVolume*(assigned[i]+1)) continue;
+                    best=i;
+                    bestVolume=volume;
+                }
+                slots[k]=(OverlandCargoType)best;
+                assigned[best]++;
+            }
+            return count;
+        }
+
+        void DrawManifest(OverlandDispatch trip,bool truck,Matrix4x4 basis,float side)
+        {
+            int packCount=PackLoad(trip.Payload,truck,cargoSlots);
+            if(packCount==0)return;
+            float booked=trip.LoadFraction*packCount;
+            float deck=truck?.87f:.819f;
+            bool handling=trip.Stop!=FreightStop.OnRoad;
+            var shelf=new Vector3(side*2.23f,0,-1.54f);
+            // The pallet is on the street apron and may not clip a shop.
+            if(handling)
+            {
+                var depot=TownArchitecture.Carrier(FreightPart.Pallet);
+                Enqueue(depot,basis*Matrix4x4.Translate(shelf));
+            }
+            for(int i=0;i<packCount;i++)
+            {
+                int k=i%(truck?6:4);
+                Vector3 secured=new Vector3(((k&1)-.5f)*.63f,deck+(i/(truck?6:4))*.505f,
+                    (k/2)*(truck?.885f:.878f)-(truck?1.69f:1.274f));
+                float ratio=Mathf.Clamp01(booked-i);
+                if(ratio<=0f && !handling)continue;
+                // Only the current package travels through the worker's hands.
+                // The rest of the shipment is checked in, inside the warehouse.
+                if(ratio<=0f && i>Mathf.FloorToInt(booked)+1)break;
+                var off=shelf+Vector3.up*.157f;
+                var at=Vector3.Lerp(off,secured,Mathf.SmoothStep(0,1,ratio));
+                at.y+=Mathf.Sin(ratio*Mathf.PI)*1.14f;
+                if(ratio<=0f && i>Mathf.FloorToInt(booked))continue;
+                PackagesDrawn++;
+                var load=TownArchitecture.Carrier(TownArchitecture.Package(cargoSlots[i]));
+                Enqueue(load,basis*Matrix4x4.TRS(at,Quaternion.identity,Vector3.one));
+            }
+            if(!handling || actors==null || frame.PixelsPerMetre<3f || PortersDrawn>=4)return;
+            var worker=Member(trip);
+            float turn=Mathf.Repeat(booked,1f);
+            float swing=Mathf.SmoothStep(0,1,turn);
+            var position=new Vector3(side*(1.78f-swing*.41f),.013f,-.92f);
+            var forward=Vector3.Slerp(new Vector3(side*.56f,0,-.7f),new Vector3(-side,0,.54f),swing);
+            var mat=basis*Matrix4x4.TRS(position,Quaternion.LookRotation(forward),Vector3.one);
+            worker.Motion=TownStreetMotion.Work;
+            LastPorter=mat.MultiplyPoint3x4(Vector3.zero);
+            actors.Add(worker,PortersDrawn,mat,turn*LabourPose.Period(LabourCycle.Hoist),LabourCycle.Hoist);
+            PortersDrawn++;
+        }
+    }
+}

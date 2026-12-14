@@ -17,30 +17,6 @@ float FlatGongbiNoise(float2 cell, float frequency, float offset)
     return lerp(lerp(pigment.x, pigment.y, f.x), lerp(pigment.z, pigment.w, f.x), f.y);
 }
 
-// One softly tapered mark per lattice cell. Rotating about its own jittered centre
-// keeps a changing brush direction from multiplying the absolute longitude/latitude.
-float FlatGongbiStroke(float2 cell, float frequency, float2 direction, float2 footprint)
-{
-    float2 p = cell * frequency;
-    float2 id = floor(p);
-    float3 hash = frac(id.xyx * float3(.1031, .1030, .0973));
-    hash += dot(hash, hash.yxz + 33.33);
-    float3 seed = frac((hash.xxy + hash.yzz) * hash.zyx);
-    float2 extent = float2(lerp(.20, .35, seed.z), lerp(.06, .11, seed.x));
-    float2 normal = float2(-direction.y, direction.x);
-    // Leave room for the tip while scattering the narrow side across the cell.
-    float2 margin = .49 - (abs(direction) * extent.x + abs(normal) * extent.y * 1.5);
-    float2 local = frac(p) - .5 - (seed.xy * 2 - 1) * margin;
-    float2 brush = float2(dot(local, direction), dot(local, normal)) / extent;
-    brush.y = (brush.y + .40 * (brush.x * brush.x - .30)) * (1 + .30 * clamp(brush.x, -1, 1));
-    float ink = (1 - smoothstep(.16, 1, dot(brush, brush))) * lerp(.48, 1, seed.y);
-
-    // Fade to the mean coverage once the projected width/length approaches two
-    // pixels, including tilted surfaces where the camera's nominal zoom overstates it.
-    float2 pixel = footprint * frequency / extent;
-    return lerp(ink, .033, smoothstep(.40, 1, max(pixel.x, pixel.y)));
-}
-
 float3 FlatGongbiWash(float3 col, float2 cell, float pixelsPerTile, float natural)
 {
     float near = smoothstep(40, 200, pixelsPerTile) * natural;
@@ -66,26 +42,9 @@ float3 FlatGongbiWash(float3 col, float2 cell, float pixelsPerTile, float natura
             frequency *= 3.1;
         }
         pool /= max(weight, 1e-3);
+        // Ground washes remain continuous beneath the instanced grass.
         float3 tint = lerp(float3(1.05, 1.0, .88), float3(.86, .93, .96), saturate(.5 + pool * 1.4));
         col *= lerp(1, tint * (1 + pool * .35), near);
-
-        float paintedGrass = 1;
-        #ifdef ORBIS_LOCAL_SURFACE
-        // The local camera supplies real blades at street scale. Keep the broad soil washes underneath.
-        paintedGrass -= saturate(_OrbisGrassMeshWeight);
-        #endif
-        [branch] if (paintedGrass > .0001)
-        {
-            float angle = FlatGongbiNoise(cell, .9, 3.1) * 3.14159265;
-            float2 dir = float2(cos(angle), sin(angle)), normal = float2(-dir.y, dir.x);
-            float2 footprint = abs(float2(dot(dx, dir), dot(dx, normal))) + abs(float2(dot(dy, dir), dot(dy, normal)));
-            // At a power-of-two transition both sides sample exactly the same world lattice.
-            float level = log2(max(1, pixelsPerTile / 64));
-            float coarse = exp2(floor(level));
-            float stroke = lerp(FlatGongbiStroke(cell, coarse, dir, footprint),
-                                FlatGongbiStroke(cell, coarse * 2, dir, footprint), smoothstep(0, 1, frac(level)));
-            col *= 1 - stroke * .16 * near * paintedGrass;
-        }
     }
     return col;
 }

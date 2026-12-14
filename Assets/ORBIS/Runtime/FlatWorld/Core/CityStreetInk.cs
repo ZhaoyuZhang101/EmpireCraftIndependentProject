@@ -1,0 +1,127 @@
+using System;
+using System.Collections.Generic;
+
+namespace Orbis.Flat
+{
+    // Cartographic widths include the rim. Paving, parcel clearance and walking
+    // distances keep their own surveyed widths at street level.
+    public static class CityStreetInk
+    {
+        public static double Radius(StreetClass cls, double pavement) => cls switch
+        {
+            StreetClass.Expressway => Math.Min(5.05, pavement * .55),
+            StreetClass.Trunk or StreetClass.Arterial => Math.Min(3.62, pavement * .64),
+            StreetClass.Street => Math.Min(2.26, pavement * .70),
+            StreetClass.Rail => 1.1,
+            _ => Math.Min(1.48, pavement * .70)
+        };
+
+        public static (byte r, byte g, byte b) Colour(StreetClass cls, bool rim) => cls switch
+        {
+            StreetClass.Expressway => rim ? ((byte)222,(byte)153,(byte)76) : ((byte)255,(byte)203,(byte)126),
+            StreetClass.Trunk or StreetClass.Arterial => rim ? ((byte)221,(byte)185,(byte)109) : ((byte)255,(byte)236,(byte)169),
+            StreetClass.Rail => rim ? ((byte)140,(byte)140,(byte)144) : ((byte)215,(byte)216,(byte)214),
+            _ => rim ? ((byte)194,(byte)190,(byte)179) : ((byte)252,(byte)250,(byte)244)
+        };
+
+        readonly struct Segment
+        {
+            public readonly CityPoint A, B;
+            public readonly StreetClass Class;
+            public Segment(CityPoint a, CityPoint b, StreetClass kind) { A=a; B=b; Class=kind; }
+        }
+
+        // Trim degree-two bends only. Quadratic fillets fit inside the reserved
+        // verge, and an actual T, bridge or gate keeps its surveyed anchor.
+        static List<Segment> Trace(CityStreetGraph g, bool detail)
+        {
+            var result = new List<Segment>(g.Edges.Count);
+            var trim = new double[g.Nodes.Count];
+            foreach (var n in g.Nodes)
+            {
+                if (g.Degree(n.Id) != 2) continue;
+                StreetEdge a = null, b = null;
+                foreach (int id in n.Edges)
+                {
+                    var e = g.Edges[id];
+                    if (!e.Alive) continue;
+                    if (a == null) a = e; else b = e;
+                }
+                if (a.Bridge || b.Bridge || a.Class != b.Class || a.Class == StreetClass.Rail ||
+                    !detail && a.Class < StreetClass.Arterial) continue;
+                var u = g.P(a.A == n.Id ? a.B : a.A)-n.P;
+                var v = g.P(b.A == n.Id ? b.B : b.A)-n.P;
+                double cosine = CityPoint.Dot(u.Normalized,v.Normalized);
+                if (cosine < -.998 || cosine > .68) continue;
+                double half = g.RoadHalfWidth(a.Class);
+                double amount = Math.Min(.39 * Math.Min(u.Length,v.Length),1.65*half);
+                // The curve deviates by at most a quarter of either arm at
+                // the vertex, with more clearance left on sharper bends.
+                amount = Math.Min(amount, 3.6*(half-Radius(a.Class,half)));
+                if (amount < .15) continue;
+                trim[n.Id] = amount;
+                var p = n.P + u.Normalized*amount;
+                var q = n.P + v.Normalized*amount;
+                var prev = p;
+                for (int i=1;i<=5;i++)
+                {
+                    double t = i*.2;
+                    var next = CityPoint.Lerp(CityPoint.Lerp(p,n.P,t),CityPoint.Lerp(n.P,q,t),t);
+                    result.Add(new Segment(prev,next,a.Class));
+                    prev = next;
+                }
+            }
+            foreach (var e in g.Edges)
+            {
+                if (!e.Alive || !detail && e.Class < StreetClass.Arterial) continue;
+                var a = g.PA(e); var b = g.PB(e);
+                var axis = (b-a).Normalized;
+                result.Add(new Segment(a+axis*trim[e.A],b-axis*trim[e.B],e.Class));
+            }
+            return result;
+        }
+
+        internal static void Paint(CityGrowth city, int size, double mpp, double ox, double oy,
+            bool detail, Action<int,int,(byte,byte,byte),int> paint)
+        {
+            var survey = city.Site.Terrain as ICityGroundLimits;
+            var g = city.Graph;
+            var lines = Trace(g,detail);
+            // Prefer main roads in the final layer, irrespective of insertion order.
+            for (int pass=0;pass<2;pass++)
+            for (StreetClass cls=StreetClass.Lane;cls<=StreetClass.Rail;cls++)
+            {
+                bool rim = pass == 0;
+                bool major = cls >= StreetClass.Arterial && cls != StreetClass.Rail;
+                var colour = Colour(cls,rim);
+                double outer = Math.Max(major ? 1.35 : .89, Radius(cls,g.RoadHalfWidth(cls))/mpp);
+                double r = rim ? outer : outer-Math.Clamp(outer*.19, .36, Math.Max(.36,.64/mpp));
+                foreach (var s in lines)
+                {
+                    if (s.Class != cls) continue;
+                    var a = new CityPoint((s.A.X-ox)/mpp,(s.A.Y-oy)/mpp);
+                    var b = new CityPoint((s.B.X-ox)/mpp,(s.B.Y-oy)/mpp);
+                    int y0 = Math.Max(0,(int)Math.Floor(Math.Min(a.Y,b.Y)-r-1));
+                    int y1 = Math.Min(size-1,(int)Math.Ceiling(Math.Max(a.Y,b.Y)+r));
+                    // Bound work to the strip even for kilometre-long diagonals.
+                    double dx=b.X-a.X, dy=b.Y-a.Y;
+                    double slope = Math.Abs(dy)<1e-8 ? 0 : dx/dy;
+                    double pad = (r+1)*Math.Sqrt(1+slope*slope);
+                    double x0 = Math.Min(a.X,b.X)-r-1, x1=Math.Max(a.X,b.X)+r+1;
+                    for (int y=y0;y<=y1;y++)
+                    {
+                        double xmid=a.X+(y+.5-a.Y)*slope;
+                        int lo=(int)Math.Max(0,Math.Floor(Math.Abs(dy)<1e-8 ? x0 : Math.Max(x0,xmid-pad)));
+                        int hi=(int)Math.Min(size-1,Math.Ceiling(Math.Abs(dy)<1e-8 ? x1 : Math.Min(x1,xmid+pad)));
+                        for (int x=lo;x<=hi;x++)
+                        {
+                            double coverage = r+.5-CityGeometry.SegmentDistance(new CityPoint(x+.5,y+.5),a,b,out _);
+                            if (coverage<=0 || survey!=null && survey.StopRoad(ox+(x+.5)*mpp,oy+(y+.5)*mpp)) continue;
+                            paint(x,y,colour,(int)(255*Math.Min(coverage,1)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

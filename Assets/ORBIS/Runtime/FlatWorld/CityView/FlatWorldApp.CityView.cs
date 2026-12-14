@@ -6,6 +6,17 @@ namespace Orbis.Flat
     // 城郭全景: opens the real-scale city view (CityViewStage) for a town on the map.
     public sealed partial class FlatWorldApp
     {
+        const string StreetViewPreference = "Orbis.LivingStreets";
+        internal bool StreetViewEnabled { get; private set; } = true;
+
+        void SetStreetView(bool enabled)
+        {
+            StreetViewEnabled = enabled;
+            UnityEngine.PlayerPrefs.SetInt(StreetViewPreference, enabled ? 1 : 0);
+            if (!enabled && navigation) navigation.SetStreetScale(0);
+            SetStatus(enabled ? "立体街区已开启，向聚落继续放大即可走近街巷。" : "已切回平面街区，原有城镇与发展记录保留。");
+        }
+
         CityPanoramaWindow cityPanorama;
         internal CityPanoramaWindow CityPanorama => cityPanorama;
 
@@ -13,12 +24,13 @@ namespace Orbis.Flat
         {
             if (site == null) { SetStatus("这里还没有聚落。"); return; }
             DisposeCityPanorama();
-            bool pioneer = town?.PioneerFounded == true;
+            bool pioneer = town?.UsesPioneerCamp == true;
+            bool founded = town?.PioneerFounded == true;
             var citySite = pioneer ? null : CityViewBuilder.MakeSite(site, town, all);
-            int era = CityViewBuilder.EraOf(site), population = CityViewBuilder.PopulationOf(site);
+            int era = CityViewBuilder.StreetEra(site, town), population = CityViewBuilder.PopulationOf(site);
             cityPanorama = new CityPanoramaWindow(citySite, site.Name, site.ArchitectureFamily ?? site.Family, era, population,
                 pioneer ? null : CityViewBuilder.History(site, era), () => { DisposeCityPanorama(); CloseHudWindow(); },
-                pioneer ? null : () => CityFacilitySnapshot.Capture(site, town, true), pioneer ? town : null,
+                () => town?.UsesPioneerCamp == true ? null : CityFacilitySnapshot.Capture(site, town, true), founded ? town : null,
                 pioneer ? () => CityViewBuilder.MakeSite(site, town, all) : null);
             OpenHudWindow("city_panorama", cityPanorama, 0);
             SetStatus(pioneer ? $"已展开 {site.Name} 的施工现场。" :

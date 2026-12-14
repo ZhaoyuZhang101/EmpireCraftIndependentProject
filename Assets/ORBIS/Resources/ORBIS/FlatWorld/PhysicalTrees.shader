@@ -17,9 +17,7 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
         [HideInInspector] _SkyTex("Geographic cloud column",2D)="black" {}
         [HideInInspector] _TreeClock("Wind time",Float)=0
         [HideInInspector] _TreeContact("Ground shadow mode",Float)=0
-        [HideInInspector] _TreeRegional("Regional crown sprite",Float)=0
         [HideInInspector] _ParchmentSceneryWeight("Visible scenery on printed ground",Float)=1
-        [HideInInspector] _TreeAtlas("Regional tree pigments and coverage",2D)="white" {}
         [HideInInspector] _TreeZWrite("Write depth",Float)=1
         [HideInInspector] _TreeStencilWrite("Shadow stencil write mask",Float)=0
         [HideInInspector] _TreeStencilTest("Shadow stencil comparison",Float)=8
@@ -40,12 +38,15 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_instancing
+            #pragma multi_compile_local __ CITY_CANOPY CITY_HEIGHT
             #pragma instancing_options assumeuniformscaling maxcount:256
             #include "UnityCG.cginc"
             #include "FlatModelLighting.cginc"
-            float _TreeClock,_TreeContact,_TreeBlendOp,_TreeRegional;
+            #if defined(CITY_CANOPY) || defined(CITY_HEIGHT)
+            #include "../CityStreetLighting.cginc"
+            #endif
+            float _TreeClock,_TreeContact,_TreeBlendOp;
             float _ParchmentSceneryWeight;
-            sampler2D _TreeAtlas;
             UNITY_INSTANCING_BUFFER_START(Forest)
                 UNITY_DEFINE_INSTANCED_PROP(float4,_TreeLife)
                 UNITY_DEFINE_INSTANCED_PROP(float4,_TreeGeo)
@@ -56,6 +57,9 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
             {
                 float4 pos:SV_POSITION;float3 local:TEXCOORD0;half3 tint:COLOR;
                 half4 light:TEXCOORD1;half3 season:TEXCOORD2;half3 illumination:TEXCOORD3;
+                #ifdef CITY_CANOPY
+                float4 street:TEXCOORD4; half3 direct:TEXCOORD5;
+                #endif
             };
             Out vert(In i)
             {
@@ -63,25 +67,29 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
                 float4 life=UNITY_ACCESS_INSTANCED_PROP(Forest,_TreeLife), geo=UNITY_ACCESS_INSTANCED_PROP(Forest,_TreeGeo);
                 float4 motion=UNITY_ACCESS_INSTANCED_PROP(Forest,_TreeFlow);
                 Out o=(Out)0;
+                #ifdef CITY_HEIGHT
+                const bool projecting=true;
+                #else
                 bool projecting=_TreeContact>.5;
+                #endif
                 float3 p,normal=0;
                 half leafTransmission=0;
-                UNITY_BRANCH if (_TreeRegional>.5)
-                {
-                    p=float3(i.vertex.x*.8,lerp(.52,.07,motion.w),i.vertex.z*.8);
-                    // The four atlas corners describe a broad crown; a cut stump has a level top.
-                    float2 slope=i.vertex.xz*(.65*(1-motion.w));
-                    normal=normalize(float3(slope.x,1,slope.y));
-                    o.local=float3(.5+.5*i.vertex.xz,lerp(2*saturate(life.x),3,motion.w));
-                    o.season=half3(geo.w,life.x,life.y*(1-motion.w));
-                }
-                else
                 {
                     float2 flow=motion.xy;
                     float leaf=step(.5,i.part.x)*(1-step(1.5,i.part.x));
                     float fruit=step(1.5,i.part.x);
                     float expansion=saturate((life.x-i.part.y+.09)*3.7)*saturate(life.x*14);
                     p=lerp(i.anchor,i.vertex.xyz,lerp(1,expansion,leaf)*lerp(1,life.z,fruit));
+                    #if defined(CITY_CANOPY) || defined(CITY_HEIGHT)
+                    // Same local flex in the visible pass, solar projection and
+                    // CPU picking. New tips ripple while their anchors stay put.
+                    float3 lever=p-i.anchor;
+                    float tip=saturate(dot(lever,lever)*19)*leaf;
+                    float ripple=sin(_TreeClock*4.18+geo.z*3.13+i.part.y*13.73+dot(p.xz,float2(4.5,6.1)));
+                    float flutter=ripple*tip*min(.155,abs(flow.x)+abs(flow.y));
+                    p.y+=.116*flutter;
+                    p.xz+=float2(-flow.y,flow.x)*(.62*flutter);
+                    #endif
                     float stem=max(0,p.y-.10),wave,derivative;
                     sincos(_TreeClock*1.9+geo.z*2.7+p.y*3.4,wave,derivative);
                     float flex=1+leaf*.27;
@@ -101,6 +109,31 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
                         leafTransmission=leaf*(1-life.y);
                     }
                 }
+                #if defined(CITY_CANOPY) || defined(CITY_HEIGHT)
+                float3 city=mul(unity_ObjectToWorld,float4(p,1)).xyz;
+                #ifdef CITY_HEIGHT
+                    // Same animated and seasonally expanded silhouette as the colour pass.
+                    float3 sun=normalize(_FlatSun+float3(0,1e-7,0));
+                    float3 ray=FlatModelSunShadowRay(FlatGeographicLight(OrbisFastWeatherUV(_CityRadial),sun).xzy,0).xyz;
+                    float2 at=city.xz-city.y*ray.xz/max(.32,ray.y);
+                    o.pos=float4((at-_CityShadowGrid.xy)*(_CityShadowGrid.z*2),.5,1);
+                    #if UNITY_UV_STARTS_AT_TOP
+                    o.pos.y=-o.pos.y;
+                    #endif
+                    o.local.y=city.y;
+                #else
+                    o.pos=mul(_CityClip,float4(city,1));
+                    float4 ray;
+                    FlatModelLight light=FlatModelLighting(_CityRadial,OrbisFastWeatherUV(_CityRadial),ray);
+                    float3 n=UnityObjectToWorldNormal(normal);
+                    half cosine=dot(n,light.key);
+                    half3 indirect,direct;
+                    FlatModelDiffuseParts(light,n.y,cosine,indirect,direct);
+                    o.illumination=indirect;
+                    o.street=float4(CityShadowProjection(city,ray),city.y);
+                    o.direct=direct+light.irradiance*(.16h*leafTransmission*saturate(-cosine)*light.direct)*half3(1.08h,1,.66h);
+                #endif
+                #else
                 float2 uv=geo.xy*float2(.159154943,.318309886)+.5;
                 float3 radial=FlatRadial(uv);
                 float2 heading;
@@ -112,7 +145,7 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
                     float3 key=mul(cast.xyz,frame);
                     p.xz-=key.xz*p.y/max(.46,key.y);
                     p.y=.013;
-                    o.light.x=lerp(.37h,.34h,_TreeRegional)*cast.w*smoothstep(0,.12,key.y);
+                    o.light.x=.37h*cast.w*smoothstep(0,.12,key.y);
                 }
                 else
                 {
@@ -124,6 +157,7 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
                     o.illumination=indirect+direct+light.irradiance*transmission*half3(1.08h,1,.66h);
                 }
                 o.pos=UnityObjectToClipPos(float4(p,1));
+                #endif
                 return o;
             }
             float Hash3(float3 p)
@@ -141,30 +175,11 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
 
             half4 frag(Out i):SV_Target
             {
+                #ifdef CITY_HEIGHT
+                return half4(max(0,i.local.y),0,0,1);
+                #endif
                 if(_TreeContact<.5 && _ParchmentSceneryWeight<1)
                     clip(_ParchmentSceneryWeight-TreeCoverageThreshold(i.pos.xy));
-                UNITY_BRANCH if (_TreeRegional>.5)
-                {
-                    float stage = floor(i.local.z);
-                    float2 scale = float2(.125,.25);
-                    float2 uv = (float2(i.season.x,stage)+saturate(i.local.xy))*scale;
-                    half4 crown = tex2D(_TreeAtlas,uv);
-                    if (frac(i.local.z)>.001)
-                        crown = lerp(crown,tex2D(_TreeAtlas,uv+float2(0,scale.y)),frac(i.local.z));
-                    clip(crown.a-.36h);
-                    if (_TreeContact<.5)
-                    {
-                        half3 pigment = crown.rgb;
-                        #ifndef UNITY_COLORSPACE_GAMMA
-                            pigment = LinearToGammaSpace(pigment);
-                        #endif
-                        half foliage = saturate((pigment.g-pigment.r)*9);
-                        pigment = lerp(pigment,pigment*half3(1.38h,.94h,.69h),
-                                       foliage*(1-smoothstep(.26h,.86h,i.season.y)));
-                        pigment = lerp(pigment,half3(.80h,.85h,.81h),i.season.z*.76h);
-                        return half4(GammaToLinearSpace(saturate(pigment))*i.illumination,1);
-                    }
-                }
                 if(_TreeContact>.5)
                 {
                     half opacity=i.light.x*_ParchmentSceneryWeight;
@@ -186,6 +201,10 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
                 color=lerp(color,color*float3(1.5,.92,.62)+float3(.07,.018,0),fall*.92);
                 float snow=leaf*i.season.z*saturate(i.light.z*1.20+.15);
                 color=lerp(color,float3(.80,.85,.81),snow*.82);
+                #ifdef CITY_CANOPY
+                half shade=CityShadow(i.street.xyz,i.street.w);
+                i.illumination=i.illumination*(1-.28h*shade)+i.direct*(1-.95h*shade);
+                #endif
                 return half4(GammaToLinearSpace(saturate(color))*i.illumination,1);
             }
             ENDCG

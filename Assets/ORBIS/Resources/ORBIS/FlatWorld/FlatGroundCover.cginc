@@ -3,6 +3,10 @@
 
 #ifdef ORBIS_LOCAL_SURFACE
 #include "TownGroundDetail.cginc"
+#endif
+
+#ifndef ORBIS_GEOMETRY_PLANTS
+#ifdef ORBIS_LOCAL_SURFACE
 // Set only around the camera render that also draws the physical blades.
 float _OrbisGrassMeshWeight;
 
@@ -155,6 +159,8 @@ float3 PDGroundPlant(float3 col,PDPlantView view,float2 cell,float2 source,float
  #endif
 }
 
+#endif // isolated plant-art probes
+
 float3 PixelGround(float3 baseColor,float2 cell,float4 field,float waterMask,float2 heightGradient,float4 ecology,float rockWeathering,PDPlantView view,float channelEdge)
 {
  float2 id=floor(cell),uv=(id+.5)*_MapSize.zw;
@@ -183,18 +189,27 @@ float3 PixelGround(float3 baseColor,float2 cell,float4 field,float waterMask,flo
 
  float cover=floor(ecology.r+.5);
  if(cover<-.5)cover=field.a>.5?6:1;
+ #ifdef ORBIS_GEOMETRY_PLANTS
+ if(cover>12.5)return col;
+ #else
  if(cover>12.5&&view.weight<=0)return col;
+ #endif
  float wetness=saturate(ecology.b);
  float2 artDx,artDy;FlatCellScreenDerivatives(cell,artDx,artDy);
  artDx*=float2(32,32/latitudeScale);artDy*=float2(32,32/latitudeScale);
  float detail=1-smoothstep(.65,1.8,max(length(artDx),length(artDy)));
  float support=(1-waterMask)*(1-face*.8)*smoothstep(.12,.45,-field.g);
+ #ifdef ORBIS_GEOMETRY_PLANTS
+ detail*=support;
+ if(detail<.001)return col;
+ #else
  float plantDetail=detail;
  float artSize=PDPlantArtSize(view,latitudeScale);
  if(view.weight>0)plantDetail=lerp(detail,1-smoothstep(.65,1.8,view.chartPerPixel/artSize),view.weight);
  detail*=support;plantDetail*=support;
  if(max(detail,plantDetail)<.001)return col;
  float growth=FlatVegetationSeason(cell).x;
+ #endif
 
  float patch=FlatDetailNoise(artwork*3.7+91);
  float forest=step(4.5,cover)*step(cover,9.5);
@@ -203,8 +218,9 @@ float3 PixelGround(float3 baseColor,float2 cell,float4 field,float waterMask,flo
  col=PDPaint(col,float3(.27,.39,.21),moss*.18*detail);
  col=PDPaint(col,lerp(float3(.37,.31,.20),float3(.49,.42,.25),grain),litter*.13*detail);
 
- float2 source=floor(cell);
  float2 cluster=floor(q/8);
+ #ifndef ORBIS_GEOMETRY_PLANTS
+ float2 source=floor(cell);
  float mapPlantWeight=1;
  #ifdef ORBIS_LOCAL_SURFACE
  mapPlantWeight=1-saturate(_OrbisGrassMeshWeight);
@@ -264,6 +280,7 @@ float3 PixelGround(float3 baseColor,float2 cell,float4 field,float waterMask,flo
  }
 
  if(cover>12.5)return col;
+ #endif
  float seed=PDHash(id+cluster*.127+ecology.a*23);
  float variation=PDHash(id+cluster*.213+ecology.a*41+71);
  float2 p=q-cluster*8-float2(1+floor(variation*5),1+floor(frac(variation*7)*2));

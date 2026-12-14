@@ -47,6 +47,9 @@ public static partial class RulesChecks
         CheckLandmassAfterProvinceEdit();
         CheckPoliticalTerrainRebuild();
         CheckRiverProvinceCityGrowth();
+        CheckProvinceExpansionLimits();
+        CheckLargeProvinceGrowth();
+        CheckSuburbanProvinceClaims();
         Console.WriteLine("PASS natural province polity (" + checks + " checks)");
     }
 
@@ -104,7 +107,7 @@ public static partial class RulesChecks
         var rival = EmpireBootstrap.FoundHouse(world, far);
         var record = city.GetOrCreate();
         EmpireSimulation.Month(world);
-        Check(city.Tiles.Count > before, "The normal monthly simulation expands a seeded city by provinces.");
+        Check(city.Tiles.Count == before + 4, "The normal monthly simulation annexes one neighboring four-cell province.");
         CheckProvinceOwners(world);
         double people = city.Population;
         int[] holdings = city.Tiles.ToArray();
@@ -116,6 +119,125 @@ public static partial class RulesChecks
             "Founding, conquest and named administrative titles cannot redraw the natural geography.");
         Check(world.Titles.Get(title.Key) == title && world.Titles.Count == 1,
             "Owning and releasing provinces do not manufacture administrative titles.");
+    }
+
+    static void CheckProvinceExpansionLimits()
+    {
+        int previousLimit = ModClass.CITY_MAX_ZONES;
+        try
+        {
+            ModClass.CITY_MAX_ZONES = 3;
+            var world = PioneerFixture(timber: 0, prepareMap: PartitionPlain);
+            var city = world.Cities[0];
+            var map = world.Map;
+            Check(!CityExpansionPatch.AtLimit(city), "A four-cell founding province spends one of three expansion slots.");
+            for (int held = 1; held < 3; held++)
+            {
+                var choice = CityExpansionPatch.PickNeighborProvinceEntry(city);
+                Check(choice != null && CityZoneGrowth.Instance.getZoneToClaim(city.Leader, city) == choice,
+                    "The stock growth entry must keep the province choice instead of rescoring individual cells.");
+                var before = new HashSet<int>(city.Tiles);
+                EmpireSimulation.Month(world);
+                var added = city.Tiles.Where(t => !before.Contains(t)).ToArray();
+                Check(added.Length == 4 && added.All(t => map.NaturalProvinces.ProvinceAt(t) == map.NaturalProvinces.ProvinceAt(choice.Index)) &&
+                    added.Any(t => Enumerable.Range(0, 4).Any(d => before.Contains(map.Neighbor(t, d)))),
+                    "Each simulated month takes exactly one entire province along a shared edge.");
+            }
+            Check(CityExpansionPatch.AtLimit(city), "The configured province cap takes effect at exactly three holdings.");
+            EmpireSimulation.Month(world);
+            Check(city.Tiles.Count == 12, "Monthly growth respects the configured province limit.");
+            int manual = GodOps.ClaimableTiles(world, city).First();
+            Check(GodOps.ClaimTileByGod(world, city, manual, out _) && city.Tiles.Count == 16,
+                "The manual border brush can take a full province beyond the automatic cap.");
+            city.RemoveZone(world.CellAt(manual));
+            city.RemoveZone(world.CellAt(city.Tiles[^1]));
+            Check(!CityExpansionPatch.AtLimit(city) && city.Tiles.Count == 8, "Releasing provinces frees their slots.");
+            ModClass.CITY_MAX_ZONES = 0;
+            Check(!CityExpansionPatch.AtLimit(city), "A zero limit still permits unlimited expansion.");
+            var legacy = PioneerFixture(timber: 0);
+            var legacyCity = legacy.Cities[0];
+            ModClass.CITY_MAX_ZONES = 2;
+            Check(!CityExpansionPatch.AtLimit(legacyCity), "A legacy map without a partition still counts single cells.");
+            WorldOps.ClaimTile(legacy, legacyCity, legacyCity.Tile - 1);
+            Check(CityExpansionPatch.AtLimit(legacyCity), "The legacy city reaches the configured two-cell limit.");
+        }
+        finally { ModClass.CITY_MAX_ZONES = previousLimit; }
+    }
+
+    static void CheckLargeProvinceGrowth()
+    {
+        // Large Earth holdings can individually exceed the default 50-cell cap.
+        var map = new WorldData(512, 256, "large Earth holdings", TerrainPreset.Earth);
+        Array.Fill(map.Water, WaterKind.DeepOcean);
+        var labels = new int[map.Count];
+        for (int y = 124; y < 132; y++)
+            for (int x = 248; x < 264; x++)
+            {
+                int tile = map.Index(x, y);
+                map.Water[tile] = WaterKind.Land;
+                map.Elevation[tile] = 100;
+                map.Fertility[tile] = .8f;
+                labels[tile] = x < 256 ? 1 : 2;
+            }
+        map.NaturalProvinces = NaturalProvinceMap.Restore(map, labels, 3);
+        var world = new EmpireWorld(map, 32);
+        world.Activate();
+        var city = EmpireBootstrap.FoundHouse(world, map.Index(252, 127)).Capital;
+        int limit = ModClass.CITY_MAX_ZONES;
+        bool priorMode = WorldLaws.NoCommoners.Enabled, expansion = WorldLaws.KingdomExpansion.Enabled;
+        try
+        {
+            ModClass.CITY_MAX_ZONES = 50;
+            Check(city.Tiles.Count == 64 && !CityExpansionPatch.AtLimit(city),
+                "A large Earth province cannot fill fifty expansion slots by itself.");
+            WorldLaws.NoCommoners.Enabled = false;
+            city.Population = SkeletonRules.Capacity(world, city);
+            world.Month = 11;
+            WorldLaws.KingdomExpansion.Enabled = false;
+            EmpireSimulation.Month(world);
+            Check(city.Tiles.Count == 64 && world.Cities.Count == 1 && world.CityAt(map.Index(256, 127)) == null,
+                "The yearly growth path cannot bypass a closed expansion law by founding a daughter town.");
+            world.Month = 23;
+            WorldLaws.KingdomExpansion.Enabled = true;
+            EmpireSimulation.Month(world);
+            Check(city.Tiles.Count == 128 && map.NaturalProvinces.TilesOf(2).All(t => world.CityAt(t) == city),
+                "The yearly growth path annexes the entire neighboring large Earth province.");
+        }
+        finally
+        {
+            ModClass.CITY_MAX_ZONES = limit;
+            WorldLaws.NoCommoners.Enabled = priorMode;
+            WorldLaws.KingdomExpansion.Enabled = expansion;
+        }
+    }
+
+    static void CheckSuburbanProvinceClaims()
+    {
+        var world = PioneerFixture(timber: 0, prepareMap: PartitionPlain);
+        var city = world.Cities[0];
+        var map = world.Map;
+        int before = city.Tiles.Count;
+        var claimed = new HashSet<int>(city.Tiles);
+        int changes = SettlementGround.SyncSuburbanEvolution(world, city, 1, false, maxFoundPerCall: 4);
+        var added = city.Tiles.Where(t => !claimed.Contains(t)).ToArray();
+        Check(changes > 0 && added.Length == 4 && added.Select(map.NaturalProvinces.ProvinceAt).Distinct().Count() == 1 &&
+            added.Any(t => Enumerable.Range(0, 4).Any(d => claimed.Contains(map.Neighbor(t, d)))),
+            "One suburban update may add only one adjacent province, even when several village slots are empty.");
+        CheckProvinceOwners(world);
+        WorldLaws.KingdomExpansion.Enabled = false;
+        try
+        {
+            SettlementGround.SyncSuburbanEvolution(world, city, 2, false, maxFoundPerCall: 4);
+            Check(city.Tiles.Count == before + 4, "Suburban surveys cannot extend borders when expansion is off.");
+        }
+        finally { WorldLaws.KingdomExpansion.Enabled = true; }
+        world = PioneerFixture(timber: 0, prepareMap: PartitionPlain);
+        city = world.Cities[0];
+        var village = RuralSettlementSystem.Add(17, 16, false, 0, false);
+        RuralSettlementSystem.Found(city, village, 18, 16, 8);
+        RuralSettlementSystem.ClaimPending();
+        Check(city.Tiles.Count == 8 && world.CityAt(world.Map.Index(17, 16)) == city,
+            "A newly founded village claims its own province without grabbing neighboring provinces in a tile ring.");
     }
 
     static void CheckProvincePioneers()

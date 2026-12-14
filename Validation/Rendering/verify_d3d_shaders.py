@@ -55,6 +55,8 @@ def release(blob):
 SHADERS = [
     "Assets/EmpireCraft/UI/Resources/EmpireCraft/Shaders/EmpireRoadOverlay.shader",
     "Assets/ORBIS/Resources/ORBIS/CivilizationDemo/BattleWater.shader",
+    "Assets/ORBIS/Resources/ORBIS/CityStreet.shader",
+    "Assets/ORBIS/Resources/ORBIS/CityStreetComposite.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/PhysicalTrees.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/PhysicalGrass.shader",
     "Assets/ORBIS/Resources/ORBIS/FlatWorld/FlatMap.shader",
@@ -133,9 +135,13 @@ def main():
                 continue
             expanded = expand(shared + "\n" + source, path.parent)
             poses = ("", "TOWN_HAN_POSE") if "#pragma multi_compile_local _ TOWN_HAN_POSE" in source else ("",)
+            street = ("",)
+            for variants in ("CITY_CANOPY CITY_HEIGHT", "CITY_PAVING", "HAN_STREET"):
+                if f"#pragma multi_compile_local __ {variants}" in source:
+                    street += tuple(variants.split())
             # Picking and geographic tree draws support both individual and instanced meshes.
-            instances = (False, True) if path.name in ("TownCrowdPicking.shader", "PhysicalTrees.shader", "PhysicalGrass.shader") and "#pragma multi_compile_instancing" in source else (False,)
-            for gamma, stage, pose, instanced in product((False, True), ("vertex", "fragment"), poses, instances):
+            instances = (False, True) if path.name in ("TownCrowdPicking.shader", "PhysicalTrees.shader", "PhysicalGrass.shader", "CityStreet.shader", "HanPixel.shader") and "#pragma multi_compile_instancing" in source else (False,)
+            for gamma, stage, pose, instanced, local in product((False, True), ("vertex", "fragment"), poses, instances, street):
                 entry = re.search(rf"#pragma\s+{stage}\s+(\w+)", source).group(1)
                 profile = b"vs_5_0" if stage == "vertex" else b"ps_5_0"
                 defines = (
@@ -152,6 +158,8 @@ def main():
                     defines += "#define UNITY_COLORSPACE_GAMMA 1\n"
                 if pose:
                     defines += f"#define {pose} 1\n"
+                if local:
+                    defines += f"#define {local} 1\n"
                 if instanced:
                     defines += "#define INSTANCING_ON 1\n"
                 data = (defines + expanded).encode("utf-8")
@@ -165,7 +173,7 @@ def main():
                     if result < 0:
                         diagnostics = blob_bytes(errors).decode("utf-8", errors="replace")
                         (OUTPUT / "failed.hlsl").write_bytes(data)
-                        raise RuntimeError(f"{relative} pass {index}, {stage}, gamma={gamma}, pose={pose}, instanced={instanced}\n{diagnostics}")
+                        raise RuntimeError(f"{relative} pass {index}, {stage}, gamma={gamma}, pose={pose}, instanced={instanced}, local={local}\n{diagnostics}")
                     passed += 1
                 finally:
                     release(shader)

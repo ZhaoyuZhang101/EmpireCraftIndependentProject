@@ -256,6 +256,7 @@ namespace EmpireCraft.Core
             Run("scan: papacy", PapacySystem.TryYearlyDiagnose);
             Run("scan: legacy institutions", LegacyInstitutionSystem.TryYearlyScan);
             Run("aw3: monthly", () => AW3Systems.Month(w));
+            Run("residences and families", w.Lives.Month);
             Run("ee: military", () => EeCityMilitarySystem.Month(w));
 
             if (w.Month % 12 != 0) { Run("population out", () => PopulationBridge.After(w)); return; }

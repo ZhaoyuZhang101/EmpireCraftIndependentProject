@@ -27,10 +27,11 @@ namespace EmpireCraft.Core
             if(father!=null)Require(father.Sex==Sex.Male,"Father must be male");
             if(mother!=null)Require(mother.Sex==Sex.Female,"Mother must be female");
             var p=new Person{Id=w.People.Count,Given=given,Sex=sex,Clan=clan,City=city,Father=father,Mother=mother,BirthMonth=w.Month-ageYears*12};
-            w.People.Add(p);w.Living.Add(p);
+            w.People.Add(p);w.Living.Add(p);w.Residents.Add(p);
             Talents(w,p);
             if(father!=null)father.Children.Add(p);
             if(mother!=null)mother.Children.Add(p);
+            w.Lives.OnBirth(p);
             return p;
         }
 
@@ -48,13 +49,15 @@ namespace EmpireCraft.Core
             Live(w,a);Live(w,b);
             Require(a.Sex!=b.Sex&&a.Spouse==null&&b.Spouse==null,"Marriage needs two unmarried people of opposite sex");
             a.Spouse=b;b.Spouse=a;
+            w.Lives.OnMarriage(a,b);
         }
 
         // Death clears the spouse link's survivor side and vacates any throne.
         public static void Death(EmpireWorld w,Person p)
         {
             Live(w,p);
-            p.DeathMonth=w.Month;w.Living.Remove(p);
+            w.Lives.OnDeath(p);
+            p.DeathMonth=w.Month;w.Living.Remove(p);w.Residents.Remove(p);
             if(p.Spouse!=null){p.Spouse.Spouse=null;p.Spouse=null;}
             foreach(var r in w.Realms)if(r.Alive&&r.Ruler==p){r.Ruler=null;r.PreviousRuler=p;w.Annals.Add(w,AnnalKind.RulerDied,r.Id,p.Id,w.AgeOf(p));}
             p.Throne=null;

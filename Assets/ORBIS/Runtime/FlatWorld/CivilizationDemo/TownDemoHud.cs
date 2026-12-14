@@ -29,6 +29,8 @@ namespace Orbis.Flat
         int cityCount, partyCount, bubbleCount;
         TownSite contextSite;
         int contextPopulation;
+        string contextStage;
+        readonly List<Label> stageBadges = new List<Label>();
         bool contextCapital;
 
         sealed class DebateBubbleSlot
@@ -166,11 +168,24 @@ namespace Orbis.Flat
 
         readonly Button panoramaPin;
 
-        public float RegionalCityLabelOffset(Vector2 screen, TownSettlement town)
+        public float RegionalCityLabelOffset(Vector2 screen, TownSettlement town, FlatScrollNavigator nav, CityMapLayer maps)
         {
-            if (town?.PioneerFounded != true || town.MaterializedLotCount == 0 || Root.panel == null) return 0;
-            // Leave room for the roofs under the city name and its panorama button.
-            return Local(screen).y >= 68 ? -38 : 65;
+            if (town?.PioneerFounded != true || (!town.HasTentCamp && town.MaterializedLotCount == 0) || Root.panel == null) return 0;
+            // Reserve the actual projected space of the settlement and keep
+            // the shortcut above its northern entrance as the walls grow.
+            float y=Local(screen).y;
+            float lift=38;
+            if (town.Site!=null && nav.TryProjectLocationToScreen(town.Site.Location,out var centre))
+            {
+                float r=town.UsesPioneerCamp ? PioneerCityFootprint.For(town).HalfExtent :
+                    Mathf.Max(22,(maps?.StreetRadius(town.Site.Key)??0)/1.25f);
+                if (nav.TryProjectLocationToScreen(town.Site.Offset(new Vector2(0,r)),out var north))
+                {
+                    float reach=(Local(north)-Local(centre)).magnitude;
+                    lift=Mathf.Clamp(36+reach-(Local(centre).y-y),38,Mathf.Max(38,Root.layout.height*.32f));
+                }
+            }
+            return y>=lift+28 ? -lift : lift+31;
         }
 
         public void PinPanorama(Vector2 screen, bool show, float drop = 0)
@@ -213,22 +228,27 @@ namespace Orbis.Flat
             }));
         }
 
-        public void PinCity(TownSite site, Vector2 screen, float lift, Action onClick)
+        public void PinCity(TownSite site, Vector2 screen, float lift, Action onClick, TownSettlement town = null)
         {
             if (site == null || Root.panel == null) return;
-            PinInternal(true, site.Name, screen, lift, null, onClick, site.Key);
+            string rank = town?.HasPioneerMilestones == true ? town.PioneerRank : null;
+            PinInternal(true, site.Name, screen, lift, null, onClick, site.Key, rank);
         }
 
         public void Pin(bool isCity, string caption, Vector2 screen, float lift, AW3ScholarJourneyRecord journey = null) =>
             PinInternal(isCity, caption, screen, lift, journey, null, 0);
 
-        void PinInternal(bool isCity, string caption, Vector2 screen, float lift, AW3ScholarJourneyRecord journey, Action onCityClick, int cityKey)
+        internal void PinHousehold(NotableLife life,string caption,Vector2 screen) =>
+            PinInternal(false,caption,screen,14f,life,null,0);
+
+        void PinInternal(bool isCity, string caption, Vector2 screen, float lift, object journey, Action onCityClick, int cityKey, string stage = null)
         {
             if (Root.panel == null) return;
             bool scholar = journey != null;
             var pos = Local(screen);
             pos.y += lift;
             float width = scholar ? 160 : Mathf.Clamp(caption.IndexOf('\n') >= 0 ? 104 : caption.Length * 14 + 18, 44, 155);
+            if (stage!=null) width=caption.Length*15+74;
             float height = isCity ? CityPinHeight : 35f;
             var rect = new Rect(pos.x - width * .5f, pos.y - (isCity ? height : 0), width, height);
             if (rect.xMin < 2 || rect.xMax > Root.layout.width - 2 || rect.yMin < 1 || rect.yMax > Root.layout.height) return;
@@ -247,7 +267,11 @@ namespace Orbis.Flat
             if (index == list.Count)
             {
                 var added = Text(Root, isCity ? "town-city-pin" : "town-party-pin");
-                if (isCity) BindCityPinLabel(added);
+                if (isCity)
+                {
+                    BindCityPinLabel(added);
+                    stageBadges.Add(null);
+                }
                 else BindScholarLabel(added);
                 list.Add(added);
             }
@@ -257,11 +281,30 @@ namespace Orbis.Flat
                 label.name = "townCityPin_" + cityKey;
                 label.userData = onCityClick;
                 label.pickingMode = onCityClick != null ? PickingMode.Position : PickingMode.Ignore;
-                label.tooltip = onCityClick != null ? $"点击查看 {caption} 城市信息窗口" : "";
+                var badge=stageBadges[index];
+                if (stage!=null)
+                {
+                    badge ??= stageBadges[index]=Text(label,"town-stage-badge");
+                    badge.name="townPioneerStage_"+cityKey;
+                    if (badge.text!=stage) badge.text=stage;
+                }
+                if (badge!=null)
+                {
+                    if (stage==null) badge.name="";
+                    Visible(badge,stage!=null);
+                }
+                // With an absolutely positioned child UI Toolkit can shrink a
+                // Label to the badge width. Reserve the caption box explicitly,
+                // then clear both inline sizes when this pooled pin is reused.
+                label.style.width=stage!=null ? new StyleLength(width) : new StyleLength(StyleKeyword.Null);
+                label.style.height=stage!=null ? new StyleLength(height) : new StyleLength(StyleKeyword.Null);
+                label.EnableInClassList("town-city-has-stage",stage!=null);
+                label.tooltip = onCityClick==null ? "" : stage==null ? $"点击查看 {caption} 城市信息窗口" :
+                    $"{caption} · {stage}，点击查看升级条件";
             }
             else
             {
-                label.name = scholar ? "town-scholar-journey" : "";
+                label.name = journey is NotableLife ? "town-family-journey" : scholar ? "town-scholar-journey" : "";
                 label.userData = journey;
                 label.pickingMode = scholar ? PickingMode.Position : PickingMode.Ignore;
                 label.style.width = scholar ? new StyleLength(width) : new StyleLength(StyleKeyword.Null);
@@ -400,12 +443,15 @@ namespace Orbis.Flat
                     windowTown.Lots[0].Kind == TownBuildingKind.Cottage ? "从首间民居重建" : "从议事厅重建";
                 int population = windowSite.Population;
                 bool isCapital = windowView != null ? windowView.IsCapitalSeat : (!windowSite.Village && windowSite.City != null && windowSite.City.IsCapital());
-                if (contextSite != windowSite || contextPopulation != population || contextCapital != isCapital)
+                string rank=windowTown.HasPioneerMilestones ? windowTown.PioneerRank : null;
+                Visible(realmName,rank==null);
+                if (contextSite != windowSite || contextPopulation != population || contextCapital != isCapital || contextStage!=rank)
                 {
                     contextSite = windowSite;
                     contextPopulation = population;
                     contextCapital = isCapital;
-                    realmName.text = windowSite.Village ? windowSite.Realm + "  /  村落" : $"{windowSite.Realm}  /  {(contextCapital ? "首都 · 王宫" : "城邑")}　人口 {population:N0}";
+                    contextStage=rank;
+                    realmName.text = rank!=null ? $"{windowSite.Realm}  /  {rank}　人口 {population:N0}" : windowSite.Village ? windowSite.Realm + "  /  村落" : $"{windowSite.Realm}  /  {(contextCapital ? "首都 · 王宫" : "城邑")}　人口 {population:N0}";
                 }
                 name.text = windowSite.Name;
                 var lot = windowTown.Current;
@@ -530,13 +576,13 @@ namespace Orbis.Flat
             Visible(buildWall, canBuild);
             Visible(wallStatus, town.FortificationsStarted);
 
-            bool showUrban = !town.Village;
+            bool showUrban = !town.Village && (!town.HasPioneerMilestones || town.UrbanExpansionTier>0);
             Visible(urbanStatus, showUrban);
             bool canMidLand = town.CountDryExpansionLots(1) > 0 || (town.TerrainArchetype == TownTerrainArchetype.Island && town.ExpansionRings.Length >= 1 && town.ExpansionRings[0].DryFraction >= 0.5f);
             bool canOutLand = town.CountDryExpansionLots(2) > 0 || (town.TerrainArchetype == TownTerrainArchetype.Island && town.ExpansionRings.Length >= 2 && town.ExpansionRings[1].DryFraction >= 0.5f);
-            bool canExpandMiddle = town.CanExpandUrbanRings && town.Completed >= town.Lots.Length &&
+            bool canExpandMiddle = town.CanExpandUrbanRings && town.RingDemand(1,town.Site?.Population ?? 0) && town.Completed >= town.Lots.Length &&
                 town.FortificationWork >= TownFortifications.TotalWork && town.UrbanExpansionTier == 0 && canMidLand;
-            bool canExpandOuter = town.CanExpandUrbanRings && town.UrbanExpansionTier == 1 &&
+            bool canExpandOuter = town.CanExpandUrbanRings && town.RingDemand(2,town.Site?.Population ?? 0) && town.UrbanExpansionTier == 1 &&
                 town.ExpansionRings.Length >= 2 && town.ExpansionRings[0].Completed && canOutLand;
             bool canExpand = canExpandMiddle || canExpandOuter;
             Visible(expandCity, canExpand);

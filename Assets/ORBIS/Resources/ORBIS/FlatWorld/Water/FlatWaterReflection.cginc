@@ -38,6 +38,10 @@ float4 FlatWaterPropReflection(float2 cell,float waterHeight,float3 ray,float3 l
         float4 info=tex2Dlod(_InfoTex,float4(uv,0,0))*255;
         if((info.g>.5&&info.g<4.5)||info.b>1.5)continue;
         bool settlement=info.b>.5;
+        #ifdef ORBIS_GEOMETRY_PLANTS
+        // A painted tree reflection would not track the real tree, wind or stump.
+        if(!settlement)continue;
+        #endif
         float scale=FlatArtworkLatitudeScale(uv.y);
         float4 placement=settlement?float4(16,16-11*scale,1,0):PDTreePlacement(source);
         if(!settlement)scale=FlatTreeLatitudeScale(source,placement.y);
@@ -56,11 +60,17 @@ float4 FlatWaterPropReflection(float2 cell,float waterHeight,float3 ray,float3 l
         #endif
         heightScale*=32/((6.283185307/_MapSize.x)*scale*placement.z);
         float height=(waterHeight-elevation)*heightScale+ray.z*travel;
+        #ifdef ORBIS_GEOMETRY_PLANTS
+        float2 pixel=float2(ground.x+ray.x*travel,height*PDSettlementHeightProjection);
+        if(abs(pixel.x)>17||pixel.y<0||pixel.y>40)continue;
+        float4 art;
+        #else
         float heightProjection=settlement?PDSettlementHeightProjection:PDTreeUp.z;
         float2 pixel=float2(ground.x+ray.x*travel,height*heightProjection);
         if(settlement?(abs(pixel.x)>17||pixel.y<0||pixel.y>40):!PDTreeInDrawBounds(pixel))continue;
         float4 art;
         if(settlement)
+        #endif
         {
             float2 canonicalSrc=source;canonicalSrc.x-=floor(canonicalSrc.x/_MapSize.x)*_MapSize.x;
             float sSeed=PDHash(canonicalSrc+float2(17.3,53.7));
@@ -68,6 +78,7 @@ float4 FlatWaterPropReflection(float2 cell,float waterHeight,float3 ray,float3 l
             float2 sWind=PDSettlementWind(canonicalSrc,sSeed,sStorm);
             art=PDSettlementArtwork(floor(pixel+float2(16,5)),light,sWind,sSeed);
         }
+        #ifndef ORBIS_GEOMETRY_PLANTS
         else
         {
             float tree;
@@ -85,6 +96,7 @@ float4 FlatWaterPropReflection(float2 cell,float waterHeight,float3 ray,float3 l
             float3 sun=FlatGeographicLight(uv,normalize(_FlatSun+float3(0,1e-7,0)));
             art=PDTreeArtwork(floor(pixel),source,species,placement.w,leaf,light,sun);
         }
+        #endif
         if(art.a<.5)continue;
         nearest=travel*scale*placement.z;
         reflected=float4(art.rgb,art.a*fade*smoothstep(.03,.12,abs(ray.y)));

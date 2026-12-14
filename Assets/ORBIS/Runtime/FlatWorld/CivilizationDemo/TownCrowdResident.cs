@@ -14,13 +14,28 @@ namespace Orbis.Flat
         internal TownSettlement.StreetPerson Household;
         internal readonly bool Female;
         internal readonly int Style;
+        internal readonly LifeRole Roles;
+        internal readonly int Skin=-1;
+        internal bool Roaming => (Roles&(LifeRole.Adventurer|LifeRole.Family))==LifeRole.Adventurer;
+        internal readonly Person Companion;
+        internal readonly uint Appearance;
+        internal bool Conversing { get; private set; }
+        internal float ConversationClock { get; private set; }
+        internal int TalkSide { get; }
+        internal bool IsOfficial => (Roles&(LifeRole.Officer|LifeRole.Commander|LifeRole.Governor))!=0;
+        internal bool IsRoyal => (Roles&(LifeRole.Ruler|LifeRole.Heir|LifeRole.Royal))!=0;
+        internal bool IsScholar => (Roles&(LifeRole.Historical|LifeRole.Scholar|LifeRole.Renowned))!=0;
         readonly string localName;
         readonly int localAge;
         internal string Name => Record != null ? Record.FullName() : Household?.Name ?? localName;
         internal int Age => Record != null ? Record.Age() : Household?.Age ?? localAge;
         internal Vector2 Position;
+        internal CityBuilding AtWork;
+        internal bool HasBasket => Carrying && AtWork==null;
+        internal LabourCycle Assignment;
+        internal float TrafficWait;
         internal Vector3 Feet, Head;
-        internal bool Drawn, AtNight, InNightMarket, Carrying;
+        internal bool Drawn, AtNight, InNightMarket, Carrying, AtCourt;
         internal TownStreetMotion Motion;
         internal Vector4 Pose;
         TownStreetMotion lastMotion;
@@ -47,7 +62,11 @@ namespace Orbis.Flat
             TownStreetDuty.Farmer => "农户", TownStreetDuty.Neighbour => "街坊", TownStreetDuty.Play => "孩童", _ => "居民"
         };
 
-        internal string Activity => AtNight
+        internal string Activity => Companion!=null && !AtNight ?
+            (Conversing ? "正在与"+Companion.Name+"交谈" : "与"+Companion.Name+"在街口相约") :
+            !AtNight && IsOfficial ? (Motion==TownStreetMotion.Walk ? "巡视街区" : "听取民情") :
+            !AtNight && IsScholar ? (Motion==TownStreetMotion.Walk ? "到学院访学" : "翻阅书籍") :
+            !AtNight && (Roles & LifeRole.Adventurer)!=0 ? (Motion==TownStreetMotion.Walk ? "步行游历" : "打听当地消息") : AtNight
             ? (InNightMarket
                 ? (Motion == TownStreetMotion.Walk
                     ? (duty == TownStreetDuty.Market ? "挑灯穿行夜市" : "逛夜市赏花灯")
@@ -63,12 +82,48 @@ namespace Orbis.Flat
             TownStreetDuty.Farmer => "查看农具", TownStreetDuty.Neighbour => "与街坊交谈", TownStreetDuty.Play => "蹲在路边玩耍", _ => "在路旁歇脚"
         };
 
+        internal LabourCycle Craft
+        {
+            get
+            {
+                if(Conversing && AgeClass==0 && !AtCourt && !AtNight) return LabourCycle.Converse;
+                if(Motion==TownStreetMotion.Walk || AgeClass!=0 || Age<16 || AtCourt || IsRoyal ||
+                   IsOfficial || (AtNight && !InNightMarket))return LabourCycle.None;
+                if(IsScholar)return LabourCycle.Read;
+                if(Motion!=TownStreetMotion.Work || Record!=null)return LabourCycle.None;
+                return duty switch
+                {
+                    TownStreetDuty.Porter => LabourCycle.Hoist,
+                    TownStreetDuty.Artisan when Profession is TownProfession.Scholar or TownProfession.Doctor => LabourCycle.Read,
+                    TownStreetDuty.Farmer => LabourCycle.Inspect,
+                    TownStreetDuty.Market or TownStreetDuty.Artisan => LabourCycle.Sort,
+                    _ => LabourCycle.None
+                };
+            }
+        }
+
+        // Render-only member of an existing freight party or work group.
+        // This does not add a new person to a city or its population ledger.
+        internal TownCrowdResident(string name,uint seed,TownProfession job,bool female)
+        {
+            localName=name; localAge=20+(int)(seed%35);
+            Appearance=seed; Female=female; Style=(int)(Hash(seed+3)%6);
+            Profession=job;
+            duty=job==TownProfession.Porter?TownStreetDuty.Porter:TownStreetDuty.Artisan;
+            PoseOffset=Fraction(seed+15)*1.8f;
+            stride=1.16f;
+        }
+
         internal TownCrowdResident(TownSite site, int slot, Person record, TownCrowdRoute route, uint seed, bool meeting,
-            int routeRank = 0, int routeBudget = 1, int preferredSide = 0)
+            int routeRank = 0, int routeBudget = 1, int preferredSide = 0, Person companion = null, float meetAt = 0)
         {
             int local = TownSettlement.MaxCrew + slot;
             Person = record == null ? TownPersonRef.Local(local) : TownPersonRef.Recorded(record.Id);
             Record = record;
+            Appearance=seed;
+            Roles=record==null ? LifeRole.None : PersonRegister.Roles(site.City?.World,record);
+            Companion=companion;
+            TalkSide=companion==null?0:record.Id<companion.Id?-1:1;
             var identity = new TownResidentIdentity(site.Key, record?.Id ?? local);
             Female = record == null ? identity.Female : record.Sex == Sex.Female;
             // Roughly one street local in five is a child (small children, children and teens).
@@ -89,6 +144,14 @@ namespace Orbis.Flat
             }
             Route = route;
             Style = (int)(Hash(seed + 3) % 6);
+            if (record!=null)
+            {
+                var book=site.City?.World.Lives.For(record);
+                var home=book!=null && (uint)book.Home<site.City.World.Cities.Count ?
+                    site.City.World.Cities[book.Home] : site.City;
+                Skin=HanTownVillager.ResidentSkin(!string.IsNullOrEmpty(book?.AppearanceOrigin) ? book.AppearanceOrigin :
+                    home!=null ? Names.PeopleOf(home) : site.Family,Style);
+            }
             stride = .82f + .43f * Fraction(seed + 4);
             PoseOffset = 3.9f * Fraction(seed + 5);
             duty = meeting ? TownStreetDuty.Neighbour : route.District switch
@@ -105,7 +168,10 @@ namespace Orbis.Flat
                 // Small children toddle, children & teens sprint (1.7–2.4 m/s) between short pauses.
                 stride = AgeClass == 3 ? 1.05f + .25f * Fraction(seed + 4) : 1.7f + .7f * Fraction(seed + 4);
             }
-            Profession = AgeClass != 0 ? TownProfession.Child : HanTownVillager.ProfessionOf(Trade, (int)(seed >> 3));
+            if (AgeClass==0 && (IsRoyal || IsOfficial || IsScholar || (Roles&LifeRole.Adventurer)!=0))
+                duty=companion!=null ? TownStreetDuty.Neighbour : TownStreetDuty.Errand;
+            Profession = AgeClass != 0 ? TownProfession.Child : IsRoyal || IsOfficial || IsScholar
+                ? TownProfession.Scholar : HanTownVillager.ProfessionOf(Trade, (int)(seed >> 3));
             // The ends of a street may be gate leaves or doorsteps. Stop indoors of
             // both gate lines and distribute destinations cleanly along the entire usable street.
             float inset = Mathf.Min(route.Length * .2f, 1.65f);
@@ -129,6 +195,8 @@ namespace Orbis.Flat
             }
             if (route.ModernSidewalk)
             {
+                start = route.PavementStop(start,false);
+                end = route.PavementStop(end,true);
                 // Modern metropolis streets have raised concrete sidewalks on both sides (|x| in [0.72, 0.985] of VisualHalfWidth).
                 // Pedestrians walk strictly inside the paved sidewalk band [0.77, 0.93] — NEVER down the asphalt vehicle lanes!
                 float sidewalkSign = meeting
@@ -156,6 +224,21 @@ namespace Orbis.Flat
                 ? Fraction(schedule + 7)
                 : Mathf.Repeat((routeRank + .25f + .5f * Fraction(seed + 7)) / Mathf.Max(1, routeBudget), 1f);
             phase = strat * cycle;
+            if (companion!=null)
+            {
+                // Both ends share the same clock and pavement. They approach from
+                // opposite directions and face each other while talking.
+                float reach=Mathf.Min(5.6f,Mathf.Min(meetAt,route.Length-meetAt)-.40f);
+                end=meetAt+TalkSide*.54f;
+                start=route.PavementStop(meetAt+TalkSide*reach,TalkSide>0);
+                // Pause near the edge of an older shared street. Both
+                // neighbours use the same verge and face each other.
+                lane=route.ModernSidewalk ? route.VisualHalfWidth*.84f : route.Width*.68f;
+                ActiveLane=lane;
+                stride=Mathf.Abs(end-start)/Mathf.Max(1f,reach-.54f);
+                stop=6.4f;
+                phase=Fraction(unchecked((uint)(Math.Min(record.Id,companion.Id)*97+Math.Max(record.Id,companion.Id))))*(reach*2+stop);
+            }
         }
 
         internal static uint Hash(uint x)
@@ -166,7 +249,9 @@ namespace Orbis.Flat
         internal static float Fraction(uint x) => (Hash(x) >> 8) / 16777216f;
 
         // The authored walk plants its foot about 0.058 m per 1/20-second frame.
-        internal float AnimationTime(float clock) => clock * (Motion == TownStreetMotion.Walk ? stride / 1.16f : 1) + PoseOffset;
+        internal float AnimationTime(float clock) => (Motion == TownStreetMotion.Walk ? (clock-TrafficWait)*stride/1.16f : clock) + PoseOffset;
+
+        internal void ResetAnimationBlend()=>sampledPose=false;
 
         internal Vector4 BlendPose(float sample, float clock)
         {
@@ -200,6 +285,22 @@ namespace Orbis.Flat
 
         internal void ComputeScheduledState(float clock, out float distance, out float baseLane, out bool returning, out bool stationary)
         {
+            Conversing=false;
+            if (Companion!=null)
+            {
+                float walk=Mathf.Max(.2f,Mathf.Abs(end-start)/stride);
+                float part=Mathf.Repeat(clock+phase,2f*walk+stop);
+                bool home=part>=walk+stop;
+                stationary=part>=walk && !home;
+                Conversing=stationary && !AtNight;
+                ConversationClock=part-walk+(TalkSide>0 ? stop*.5f : 0);
+                distance=home ? Mathf.Lerp(end,start,(part-walk-stop)/walk) : Mathf.Lerp(start,end,part/walk);
+                baseLane=lane;
+                returning=home ? TalkSide<0 : TalkSide>0;
+                Motion=stationary ? TownStreetMotion.Idle : TownStreetMotion.Walk;
+                Carrying=false;
+                return;
+            }
             float travel = Mathf.Max(.2f, end - start) / stride;
             float time = Mathf.Repeat(clock + phase, 2 * travel + stop + .6f);
             bool outward = time < travel, atEnd = !outward && time < travel + stop;
@@ -210,6 +311,13 @@ namespace Orbis.Flat
             Motion = outward || returning ? TownStreetMotion.Walk :
                 !AtNight && atEnd && duty != TownStreetDuty.Errand && duty != TownStreetDuty.Neighbour ? TownStreetMotion.Work : TownStreetMotion.Idle;
             baseLane = lane;
+            if (Route.HasPassingRoom)
+            {
+                // A side is relative to the direction of travel. Ease back to
+                // the centre before turning around at the door or kerb.
+                float edge = Mathf.Min(distance-start,end-distance);
+                baseLane = (returning ? -1f : 1f) * Mathf.Clamp01(edge/.86f);
+            }
         }
 
         internal bool CommitPlacement(float distance, float resolvedLane, bool returning, bool stationary, float scale,

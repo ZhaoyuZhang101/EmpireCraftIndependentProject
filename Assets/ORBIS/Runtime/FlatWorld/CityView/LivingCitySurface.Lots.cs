@@ -1,0 +1,157 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class LivingCitySurface
+    {
+        const int BlockSize = 128;
+        readonly Dictionary<Vector2Int,List<CityBuilding>> blocks = new Dictionary<Vector2Int,List<CityBuilding>>();
+        readonly Dictionary<(TownBuildingKind,string,int,bool,bool),Mesh> sharedModels = new();
+
+        readonly Dictionary<(CityBuildingKind,int,bool),Mesh> houses = new Dictionary<(CityBuildingKind,int,bool),Mesh>();
+        bool finest;
+
+        void ReleaseHouses()
+        {
+            foreach (var mesh in houses.Values) if (mesh) UnityEngine.Object.Destroy(mesh);
+            houses.Clear();
+        }
+
+        static Vector3 P(CityPoint p, float y = 0) => new Vector3((float)p.X, y, (float)p.Y);
+        static int Block(float n) => Mathf.FloorToInt(n/BlockSize);
+        static Quaternion Alignment(CityPoint axis) => Quaternion.LookRotation(P(axis.Perp), Vector3.up);
+
+        void IndexLots()
+        {
+            foreach (var lot in plan.Layout.Lots)
+            foreach (var b in lot.Buildings)
+            {
+                var k = new Vector2Int(Block((float)b.Centre.X),Block((float)b.Centre.Y));
+                if (!blocks.TryGetValue(k,out var list)) blocks.Add(k,list=new List<CityBuilding>());
+                list.Add(b);
+                if(b.Construction>0 || b.Facility?.Construction>0) workOrders.Add(b);
+            }
+        }
+
+        void DrawLots()
+        {
+            lotsInFront.Clear();
+            ForegroundRoofs=0;
+            if (OpenRoom!=null && (frame.PixelsPerMetre<7 ||
+                !frame.Visible(P(OpenRoom.Centre),(float)(OpenRoom.Width+OpenRoom.Depth)))) CloseRoom();
+            // Use the same variant and envelope on both sides of the switch. Hysteresis
+            // keeps roof detail from blinking when the wheel spring comes to rest.
+            finest = frame.PixelsPerMetre > (finest ? 2.25f : 2.65f);
+            float r = frame.Radius + 160;
+            var at = frame.Centre;
+            for (int iz=Block(at.z-r); iz<=Block(at.z+r); ++iz)
+            for (int ix=Block(at.x-r); ix<=Block(at.x+r); ++ix)
+            {
+                if (!blocks.TryGetValue(new Vector2Int(ix,iz), out var lots)) continue;
+                foreach (var b in lots)
+                {
+                    float width = (float)b.Width, depth = (float)b.Depth;
+                    var pos = P(b.Centre, .10f);
+                    float h = Mathf.Max(10, b.Storeys * 3.5f);
+                    if (!frame.Visible(pos + Vector3.up * (.5f*h), (width+depth+h)*.6f)) continue;
+                    if (b==OpenRoom)
+                    {
+                        DrawRoom(b,pos);
+                        HousesDrawn++;
+                        continue;
+                    }
+                    uint hash = unchecked((uint)(int)(b.Centre.X*10) * 2654435761u ^ (uint)(int)(b.Centre.Y*10)*2246822519u);
+                    Mesh mesh = Model(b, (int)((hash ^ (hash>>13)) % 6));
+                    if (!mesh) continue;
+                    var bounds = mesh.bounds;
+                    // The local model origin need not be the lot centre (notably animal pens and kilns).
+                    float x = width / Mathf.Max(.001f,bounds.size.x);
+                    float z = depth / Mathf.Max(.001f,bounds.size.z);
+                    float y = b.Facility != null || b.Construction > 0 ? 1 : Mathf.Min(x,z);
+                    if (StreetHouse(b)) y = Mathf.Clamp(y,.90f,1.13f);
+                    var scale = new Vector3(x,y,z);
+                    var rotation = Alignment(b.Axis);
+                    if (OpenRoom!=null && MasksFloor(pos,bounds.size.y*y,width,depth,b.Axis) ||
+                        MasksTrackedWagon(pos,bounds.size.y*y,width,depth,b.Axis))
+                    {
+                        LowerForeground(b,pos,rotation);
+                        continue;
+                    }
+                    var foot = new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
+                    var anchor = pos - rotation * Vector3.Scale(foot,scale);
+                    if (b.Kind==CityBuildingKind.Palace && b.Construction==0)
+                    {
+                        var court=TownArchitecture.PalaceCourtMesh(family);
+                        var box=court.bounds;
+                        var garden=new Vector3(width/box.size.x,1,depth/box.size.z);
+                        garden.y=Mathf.Clamp(Mathf.Min(garden.x,garden.z)*.82f,1.6f,2.85f);
+                        var basePoint=new Vector3(box.center.x,box.min.y,box.center.z);
+                        Enqueue(court,Matrix4x4.TRS(pos-rotation*Vector3.Scale(basePoint,garden),rotation,garden));
+                        // Reserve the gatehouse and two banner courts, keeping the
+                        // main building on the raised rear portion of the lot.
+                        scale.x*=.815f;
+                        scale.z*=.595f;
+                        scale.y=Mathf.Clamp(Mathf.Min(scale.x,scale.z),1.65f,3.35f);
+                        anchor=pos+rotation*(new Vector3(0,0,depth*.157f)-Vector3.Scale(foot,scale));
+                    }
+                    Enqueue(mesh, Matrix4x4.TRS(anchor,rotation,scale));
+                    if (frame.PixelsPerMetre >= 1.5f)
+                        lotsInFront.Add(new LotHit(b,pos,rotation,Vector3.Scale(bounds.size,scale)));
+                    HousesDrawn++;
+                }
+            }
+        }
+
+        Mesh Shared(TownBuildingKind kind, int variant = 0)
+        {
+            // A working granary becomes a delivery depot, never a parking
+            // garage. Courts and gate towers retain their local architecture.
+            bool modern=(plan.Era>=5 && kind is TownBuildingKind.Market or TownBuildingKind.Granary) ||
+                (plan.Era>=4 && kind==TownBuildingKind.Workshop);
+            if (modern)
+                variant=kind==TownBuildingKind.Workshop ? 1 : kind==TownBuildingKind.Granary ? 2 : variant%4;
+            var key=(kind,family,variant,modern,finest);
+            if (!sharedModels.TryGetValue(key,out var mesh) || !mesh)
+                sharedModels[key]=mesh=modern ? TownArchitecture.ModernMesh(kind,!finest,variant) :
+                    TownArchitecture.StreetMesh(family,kind,variant,!finest);
+            return mesh;
+        }
+
+        bool StreetHouse(CityBuilding b) => plan.Era >= 1 && b.Facility == null && b.Construction == 0 &&
+            (b.Kind == CityBuildingKind.House || b.Kind == CityBuildingKind.Rowhouse || b.Kind == CityBuildingKind.Villa);
+
+        Mesh Model(CityBuilding b, int v)
+        {
+            if (b.Construction > 0) return CityModernModels.Facility(b.Kind, 1, b.Construction, family);
+            if (StreetHouse(b))
+            {
+                var k = (b.Kind,v,finest);
+                if (!houses.TryGetValue(k,out var mesh))
+                    houses.Add(k, mesh = CityStreetHouses.Build(family,plan.Era,b.Kind,v,finest));
+                return mesh;
+            }
+            if (b.Facility != null) return CityModernModels.Facility(b.Kind,b.Facility.Tier,b.Facility.Construction,family);
+            switch (b.Kind)
+            {
+                case CityBuildingKind.House: return Shared(TownBuildingKind.Cottage, v%3);
+                case CityBuildingKind.Hall: return Shared(TownBuildingKind.Hall);
+                case CityBuildingKind.Palace: return TownArchitecture.PalaceResidence(family,!finest);
+                case CityBuildingKind.Market: return Shared(TownBuildingKind.Market,plan.Era>=5?v:0);
+                case CityBuildingKind.Workshop: return Shared(TownBuildingKind.Workshop);
+                case CityBuildingKind.Watchtower: return Shared(TownBuildingKind.Watchtower);
+                case CityBuildingKind.Granary: return Shared(TownBuildingKind.Granary);
+                case CityBuildingKind.Hut: return TownArchitecture.CampWallStyle(family)
+                    ? Shared(TownBuildingKind.Cottage,v%3) : CityModernModels.Hut(family,v%3);
+                case CityBuildingKind.Longhouse: return CityModernModels.Longhouse();
+                case CityBuildingKind.Kiln: return CityModernModels.Kiln();
+                case CityBuildingKind.Store: return CityModernModels.Store();
+                case CityBuildingKind.Hearth: return CityModernModels.Hearth();
+                case CityBuildingKind.Pen: return CityModernModels.Pen();
+                case CityBuildingKind.Totem: return CityModernModels.Totem();
+                default: return CityModernModels.Get(b.Kind,(float)b.Width,(float)b.Depth,b.Storeys,v,family,finest);
+            }
+        }
+    }
+}

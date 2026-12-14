@@ -425,6 +425,11 @@ namespace Orbis.Flat
             if (volumetricToggle != null) card.Add(HudMirror("体积云", volumetricToggle));
             card.Add(HudMirror("等高线 (快捷键 C)", contourToggle));
             card.Add(HudMirror("地块网格 (快捷键 G)", gridToggle));
+            var streets = new Toggle("立体街区与行人") { name="livingStreets", value=StreetViewEnabled,
+                tooltip="向聚落放大查看立体街巷。关闭后恢复原平面街区，城镇与存档不变。" };
+            streets.AddToClassList("ec-field");
+            streets.RegisterValueChangedCallback(e => SetStreetView(e.newValue));
+            card.Add(streets);
             if (hazardLiveWeatherToggle != null) card.Add(HudMirror("接通实时台风与暴雨事件", hazardLiveWeatherToggle));
             two.Add(card);
 

@@ -5,8 +5,9 @@ namespace Orbis.Flat
 {
     internal static class FlatGrassModels
     {
-        // All dimensions are town metres. Each strip folds along a raised midrib.
-        internal static Mesh Build(bool marsh, int variant)
+        // Dimensions are metres. Each independently oriented blade has a raised midrib,
+        // a tapered cross-section and a rooted bend evaluated by PhysicalGrass.shader.
+        internal static Mesh Build(bool marsh, int variant, bool simple = false)
         {
             variant = Mathf.Clamp(variant, 0, 2);
             var mesh = new Mesh { name = (marsh ? "Marsh sedge " : "Meadow grass ") + variant, hideFlags = HideFlags.DontSave };
@@ -35,9 +36,10 @@ namespace Orbis.Flat
                 Vector3 right = new Vector3(-forward.z, 0, forward.x);
                 float twist = Range(-.68f, .68f), fold = Range(.27f, .52f);
                 float arch = spike ? .03f : Range(.12f, .40f);
-                for (int row = 0; row < 3; ++row)
+                int rows = simple ? 2 : 3;
+                for (int row = 0; row < rows; ++row)
                 {
-                    float t = row == 0 ? 0 : row == 1 ? .42f : .76f;
+                    float t = row == 0 ? 0 : simple ? .53f : row == 1 ? .42f : .76f;
                     float halfWidth = width * (row == 0 ? (spike ? .34f : .65f) : row == 1 ? 1f : .66f);
                     Vector3 center = root + Vector3.up * (height * t * (1 + arch * (1 - t))) + reach * (t * (.22f + .78f * t));
                     float s = Mathf.Sin(twist * t), c = Mathf.Cos(twist * t);
@@ -65,16 +67,16 @@ namespace Orbis.Flat
 
             float heading = Range(0, Mathf.PI * 2);
             Vector3 sweep = Direction(heading + 1.13f);
-            int count = 5 + (variant == 2 ? 1 : 0);
+            int count = (simple ? 4 : 5) + (variant == 2 ? 1 : 0);
             for (int blade = 0; blade < count; ++blade)
             {
                 bool flowering = marsh && variant == 1 && blade == 0;
                 Vector3 outward = Direction(heading + blade * 2.39996f + Range(-.46f, .46f));
                 Vector3 root = outward * Range(.008f, marsh ? .045f : .036f);
-                float height = marsh ? Range(.35f, .63f) : Range(.17f, .37f);
+                float height = marsh ? Range(.42f, .65f) : Range(.25f, .42f);
                 if (flowering) height = Range(.54f, .59f);
                 float head = flowering ? Range(.070f, .102f) : 0;
-                float width = flowering ? .013f : Range(.018f, marsh ? .033f : .031f);
+                float width = flowering ? .017f : Range(.021f, marsh ? .036f : .032f);
                 float spread = flowering ? .17f : marsh ? Range(.24f, .55f) : Range(.38f, .79f);
                 Vector3 reach = (outward * spread + sweep * Range(.06f, .18f)) * height;
                 float phase = Range(0f, Mathf.PI * 2f);
@@ -95,6 +97,46 @@ namespace Orbis.Flat
                 }
             }
 
+            if(!simple)
+            {
+                // Young blades share the established root's visibility and wind.
+                // They add a low skirt, not more sites, colliders or draw groups.
+                for(int shoot=0;shoot<(variant==0?3:4);shoot++)
+                {
+                    var dir=Direction(heading+1.82f+shoot*2.39996f);
+                    float height=marsh?Range(.16f,.29f):Range(.082f,.16f);
+                    var root=dir*Range(.044f,.087f);
+                    Blade(root,dir,(dir*.74f+sweep*.19f)*height,height,Range(.017f,.028f),height,shoot,
+                          false,new Color(.248f,.302f,.138f,0),new Color(.508f,.605f,.297f,0));
+                }
+                if(!marsh && variant==2)
+                {
+                    // Keep every petal and the stalk on the very same flexible
+                    // axis. The half-alpha pigment marks seasonal flowers.
+                    const float height=.326f;
+                    var dir=Direction(heading-.72f);
+                    var end=Blade(dir*.039f,dir,dir*.034f,height,.013f,height,heading,true,
+                        new Color(.28f,.345f,.14f,0),new Color(.56f,.61f,.28f,0));
+                    for(int k=0;k<5;k++)
+                    {
+                        var outwards=Direction(heading+k*1.256637f);
+                        Blade(end-Vector3.up*.008f,outwards,outwards*.056f,.027f,.018f,height,heading,true,
+                            new Color(.99f,.67f,.18f,.5f),new Color(.98f,.911f,.75f,.5f));
+                    }
+                }
+                if(marsh && variant==2)
+                {
+                    var dir=Direction(heading+.11f);
+                    for(int k=0;k<2;k++)
+                    {
+                        float height=.503f+.092f*k;
+                        var end=Blade(dir*(k>.5f?.045f:-.046f),dir,dir*.029f,height,.014f,height+.107f,k,true,
+                            new Color(.28f,.367f,.165f,0),new Color(.633f,.661f,.298f,0));
+                        Blade(end-Vector3.up*.018f,dir,dir*.014f,.127f,.028f,height+.107f,k,true,
+                            new Color(.352f,.21f,.111f,1),new Color(.626f,.409f,.218f,1));
+                    }
+                }
+            }
             mesh.SetVertices(positions);
             mesh.SetColors(colours);
             mesh.SetUVs(0, margins);
@@ -102,7 +144,7 @@ namespace Orbis.Flat
             mesh.SetTriangles(triangles, 0);
             mesh.RecalculateNormals();
             // Include wind and the furthest grazing cast, which share this instanced mesh.
-            float radius = marsh ? 2.22f : 1.28f, top = marsh ? .73f : .40f;
+            float radius = marsh ? 2.35f : 1.51f, top = marsh ? .75f : .44f;
             mesh.bounds = new Bounds(Vector3.up * (top * .5f), new Vector3(2 * radius, top + .02f, 2 * radius));
             return mesh;
         }

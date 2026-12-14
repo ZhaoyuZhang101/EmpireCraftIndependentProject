@@ -6,50 +6,111 @@ using UnityEngine;
 
 namespace Orbis.Flat
 {
-    // The map draws a town enlarged about a thousand times (one "town metre" is up to 0.017 tile), so a whole
-    // city sits on roughly one tile. Inside the city view everything is in real metres instead: the street
-    // network grown by CityGrowth (FlatWorld/Core). The two are tied by one factor, so the river, coast and
-    // hills a city sees are the ones drawn round its site on the map.
-    internal sealed class CityViewTerrain : ICityTerrain
+    // One city metre is the same length as one metre of an outdoor worker.
+    // The site fixes the local chart, including longitude contraction. Neighbours
+    // and the dry shoreline change which streets fit, never the actor scale.
+    internal sealed class CityViewTerrain : ICityCoastalGround
     {
-        // The city's 3.6 km half extent covers the same ground as 60 town metres (the old three-ring town).
-        public const float TownMetresPerCityMetre = 1f / 60f;
+        public const float TownMetresPerCityMetre = 1;
         public const double Cell = 40;
         public const double MapHalfExtent = 3600;
-        readonly double half; readonly int n; readonly byte[] kind;   // 0 dry, 1 water, 2 steep
+        const byte Dry=0, Sea=1, Slope=2, River=3, Occupied=4;
+        readonly Band[] bands;
+        readonly int rows;
+        readonly List<(Vector2 axis,float edge)> borders=new();
 
-        CityViewTerrain(double halfExtent)
+        sealed class Band
         {
-            half = halfExtent; n = (int)Math.Ceiling(halfExtent * 2 / Cell);
-            kind = new byte[n * n];
+            public readonly double Half, Pitch;
+            public readonly int N;
+            public readonly byte[] Kind;
+            public Band(double half,double pitch)
+            {
+                Half=half; Pitch=pitch;
+                N=(int)Math.Ceiling(half*2/pitch);
+                Kind=new byte[N*N];
+            }
+
+            // Bilinear voting between the nearest terrain samples. Keep the water
+            // kind distinct: a fordable channel and an arm of the sea differ.
+            public byte Sample(double x,double y)
+            {
+                double fx=(x+Half)/Pitch-.5,fy=(y+Half)/Pitch-.5;
+                int a=(int)Math.Floor(fx),b=(int)Math.Floor(fy);
+                double tx=fx-a,ty=fy-b;
+                int i0=Math.Clamp(a,0,N-1), i1=Math.Clamp(a+1,0,N-1);
+                int j0=Math.Clamp(b,0,N-1)*N,j1=Math.Clamp(b+1,0,N-1)*N;
+                byte sw=Kind[j0+i0],se=Kind[j0+i1],nw=Kind[j1+i0],ne=Kind[j1+i1];
+                if(sw==se && nw==ne && sw==nw) return sw;
+                double dry=(sw==Dry?(1-tx)*(1-ty):0)+(se==Dry?tx*(1-ty):0)
+                    +(nw==Dry?(1-tx)*ty:0)+(ne==Dry?tx*ty:0);
+                if(dry>.5) return Dry;
+                byte hit=ty<.5 ? (tx<.5?sw:se) : (tx<.5?nw:ne);
+                return hit!=Dry?hit:sw!=Dry?sw:se!=Dry?se:nw!=Dry?nw:ne;
+            }
         }
 
-        public CityViewTerrain(TownSettlement town, double halfExtent) : this(halfExtent)
+        CityViewTerrain(double halfExtent,TownSite site,IReadOnlyList<TownSite> all)
         {
-            int row = 0;
-            Sample(town, ref row, long.MaxValue);
+            // A six-metre street can pass through a single old survey cell.
+            // Spend the extra samples around the historic centre, not over 52 km².
+            bands=halfExtent>=MapHalfExtent
+                ? new[]{new Band(halfExtent,Cell),new Band(720,12),new Band(240,4)}
+                : new[]{new Band(halfExtent,Cell)};
+            foreach(var band in bands) rows+=band.N;
+            if (site==null || all==null || site.Scale<=0) return;
+            foreach(var other in all)
+            {
+                if (other==null || site.Key==other.Key || other.Scale<=0) continue;
+                var d=site.LocalMetres(other.Location);
+                double distance=d.magnitude;
+                if(!(distance>.1 && distance<halfExtent*4)) continue;
+                float share=other.Village==site.Village?.5f:site.Village?.38f:.62f;
+                double limit=distance*share;
+                if(limit>1.42*halfExtent) continue;
+                borders.Add((d.normalized,(float)limit-1));
+            }
+            borders.Sort((a,b)=>a.edge.CompareTo(b.edge));
         }
 
-        // Only the main thread reads live terrain. A worker receives the finished byte grid.
-        bool Sample(TownSettlement town, ref int row, long deadline)
+        public CityViewTerrain(TownSettlement town,double halfExtent,IReadOnlyList<TownSite> all=null)
+            : this(halfExtent,town?.Site,all)
         {
-            if (row >= n || town == null) { row = n; return true; }
+            int row=0;
+            Sample(town,ref row,long.MaxValue);
+        }
+
+        byte Read(TownSettlement town,Vector2 p)
+        {
+            foreach(var border in borders)
+            {
+                if (border.edge>Math.Abs(p.x)+Math.Abs(p.y)) break;
+                if (Vector2.Dot(border.axis,p)>border.edge) return Occupied;
+            }
+            return town.SurveyTerrain(p,true) switch {
+                UrbanTerrainKind.River=>River, UrbanTerrainKind.SeaWater=>Sea,
+                UrbanTerrainKind.SteepSlope=>Slope,_=>Dry };
+        }
+
+        bool Sample(TownSettlement town,ref int row,long deadline)
+        {
+            if(row>=rows || town==null) {row=rows;return true;}
             do
             {
-                int j = row++;
-                for (int i = 0; i < n; i++)
+                int j=row++;
+                foreach(var band in bands)
                 {
-                    var p = new Vector2((float)(-half + (i + .5) * Cell), (float)(-half + (j + .5) * Cell)) * TownMetresPerCityMetre;
-                    var k = town.SampleUrbanTerrain(p);
-                    kind[j * n + i] = (byte)(k == UrbanTerrainKind.River || k == UrbanTerrainKind.SeaWater ? 1 : k == UrbanTerrainKind.SteepSlope ? 2 : 0);
+                    if(j>=band.N) {j-=band.N;continue;}
+                    float y=(float)((j+.5)*band.Pitch-band.Half);
+                    for(int i=0;i<band.N;i++)
+                    {
+                        float x=(float)((i+.5)*band.Pitch-band.Half);
+                        band.Kind[j*band.N+i]=Read(town,new Vector2(x,y));
+                    }
+                    break;
                 }
-            } while (row < n && System.Diagnostics.Stopwatch.GetTimestamp() < deadline);
-            if (row < n) return false;
-            // the crossroads itself is always buildable
-            int c = n / 2;
-            for (int j = Math.Max(0, c - 2); j <= Math.Min(n - 1, c + 2); j++)
-                for (int i = Math.Max(0, c - 2); i <= Math.Min(n - 1, c + 2); i++) kind[j * n + i] = 0;
-            return true;
+            } while (row<rows && System.Diagnostics.Stopwatch.GetTimestamp()<deadline);
+            return row==rows;
         }
 
         internal sealed class Survey
@@ -57,7 +118,7 @@ namespace Orbis.Flat
             readonly TownSettlement town;
             readonly TownSite site;
             readonly WorldData world;
-            readonly int revision;
+            readonly int revision, neighbourRevision;
             readonly FlatTerrainFacts facts;
             readonly FlatGeographicSurface shore;
             readonly FlatRiverCurves rivers;
@@ -65,42 +126,38 @@ namespace Orbis.Flat
             readonly CityViewTerrain terrain;
             int row;
 
-            internal Survey(TownSettlement town, double halfExtent)
+            internal Survey(TownSettlement town, double halfExtent, IReadOnlyList<TownSite> all = null)
             {
                 this.town = town;
                 site = town.Site; world = town.WorkWorld;
                 revision = world?.EffectiveTerrainRevision ?? 0;
+                neighbourRevision = town.NeighborRevision;
                 facts = world?.Facts; shore = world?.GeographicSurface; rivers = facts?.RiverCurves;
                 probe = town.TerrainProbeOverride;
-                terrain = new CityViewTerrain(halfExtent);
+                terrain = new CityViewTerrain(halfExtent,site,all);
             }
 
             internal bool Matches(TownSettlement current) =>
                 current == town && current.WorkWorld == world && (world?.EffectiveTerrainRevision ?? 0) == revision &&
                 world?.Facts == facts && world?.GeographicSurface == shore && facts?.RiverCurves == rivers &&
-                current.TerrainProbeOverride == probe &&
+                current.TerrainProbeOverride == probe && current.NeighborRevision == neighbourRevision &&
                 (current.Site == site || current.Site != null && site != null && TownDemoView.SameGround(site, current.Site));
 
             internal bool Advance(long deadline) => terrain.Sample(town, ref row, deadline);
-            internal CityViewTerrain Terrain => row == terrain.n ? terrain : throw new InvalidOperationException("City terrain survey is incomplete");
+            internal CityViewTerrain Terrain => row == terrain.rows ? terrain : throw new InvalidOperationException("City terrain survey is incomplete");
         }
 
-        // Share of the four nearest samples that are of this kind, weighted bilinearly: shores come out as
-        // straight slanted lines instead of 40 m stairs.
-        double Share(double x, double y, byte what)
+        byte Ground(double x,double y)
         {
-            double fx = (x + half) / Cell - .5, fy = (y + half) / Cell - .5;
-            int i0 = (int)Math.Floor(fx), j0 = (int)Math.Floor(fy); double tx = fx - i0, ty = fy - j0, sum = 0;
-            for (int dj = 0; dj <= 1; dj++)
-                for (int di = 0; di <= 1; di++)
-                {
-                    int i = Math.Max(0, Math.Min(n - 1, i0 + di)), j = Math.Max(0, Math.Min(n - 1, j0 + dj));
-                    if (kind[j * n + i] == what) sum += (di == 0 ? 1 - tx : tx) * (dj == 0 ? 1 - ty : ty);
-                }
-            return sum;
+            double r=Math.Max(Math.Abs(x),Math.Abs(y));
+            for(int k=bands.Length-1;k>=1;k--)
+                if(r<bands[k].Half-bands[k].Pitch*.5) return bands[k].Sample(x,y);
+            return bands[0].Sample(x,y);
         }
-        public bool IsWater(double x, double y) => Share(x, y, 1) > .5;
-        public bool IsSteep(double x, double y) => !IsWater(x, y) && Share(x, y, 2) > .5;
+        public bool IsWater(double x,double y) => Ground(x,y) is Sea or River;
+        public bool IsSea(double x,double y) => Ground(x,y)==Sea;
+        public bool IsSteep(double x,double y) => Ground(x,y) is Slope or Occupied;
+        public bool StopRoad(double x,double y) => Ground(x,y) is Sea or Slope or Occupied;
     }
 
     internal sealed class CityViewResult
@@ -132,6 +189,11 @@ namespace Orbis.Flat
             if (tier >= 6) return 4;
             return site.Population >= StagePopulation[2] ? 3 : 2;
         }
+
+        // One completed home is a settlement even in a stone-age culture. Technology continues to
+        // control its architecture. Replaying the tribe era would create a second stockade.
+        public static int StreetEra(TownSite site, TownSettlement town) =>
+            town?.PioneerFounded == true ? Math.Max(1, EraOf(site)) : EraOf(site);
 
         public static int PopulationOf(TownSite site) => site == null || site.Village ? 600 :
             site.City?.PioneerMotherRealmId >= 0 ? site.Population : Math.Max(800, site.Population);
@@ -169,10 +231,11 @@ namespace Orbis.Flat
             var citySite = new CitySite
             {
                 Centre = new CityPoint(0, 0), Seed = seed, HalfExtent = CityViewTerrain.MapHalfExtent,
-                FoundingScale = site.City != null && site.City.IsCapital() ? 2.5 : 1,
+                IsCapital = !site.Village && site.City != null && site.City.IsCapital(),
+                FoundingScale = !site.Village && site.City != null && site.City.IsCapital() ? 2.5 : 1,
                 // the town art numbers its forms 0 planned grid, 1 organic burg, 2 round/radial city
                 Form = TownArchitecture.UrbanFormOf(site.ArchitectureFamily ?? site.Family) switch { 0 => CityForm.Grid, 2 => CityForm.Radial, _ => CityForm.Organic },
-                Terrain = terrain ?? new CityViewTerrain(town, CityViewTerrain.MapHalfExtent),
+                Terrain = terrain ?? new CityViewTerrain(town, CityViewTerrain.MapHalfExtent, all),
                 Soil = SoilOf(site, town)
             };
             // trunk roads lead to the nearest other cities
@@ -243,14 +306,16 @@ namespace Orbis.Flat
         }
 
         // Any thread: replays the plan.
-        public static CityViewResult Grow(CitySite citySite, string name, List<(int era, int population)> plan, CitySizes modelSizes = null, CityFacility[] facilities = null, CityGrowth existing = null)
+        public static CityViewResult Grow(CitySite citySite, string name, List<(int era, int population)> plan, CitySizes modelSizes = null, CityFacility[] facilities = null, CityGrowth existing = null, CityConstructionBook contracts = null)
         {
             var last = plan[plan.Count - 1];
             var result = new CityViewResult { Era = last.era, Population = last.population, Name = name };
             try
             {
-                var city = existing ?? new CityGrowth(citySite);
-                if (existing == null) foreach (var (e, population) in plan) city.Grow(e, population);
+                var city = contracts != null ? CityGrowth.FromContracts(citySite, contracts, last.era, modelSizes) :
+                    existing ?? new CityGrowth(citySite);
+                if (contracts != null) result.Population = contracts.Population;
+                else if (existing == null) foreach (var (e, population) in plan) city.Grow(e, population);
                 result.City = city; result.Layout = CityLayout.Build(city, modelSizes, facilities);
             }
             catch (Exception ex) { result.Error = ex; }

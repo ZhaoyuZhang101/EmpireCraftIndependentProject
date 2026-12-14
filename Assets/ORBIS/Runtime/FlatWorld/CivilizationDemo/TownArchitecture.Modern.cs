@@ -67,6 +67,12 @@ namespace Orbis.Flat
         /// </summary>
         internal static GameObject ModernBuilding(Transform parent, TownBuildingKind kind, bool simplified, int variant, bool suburban = false)
         {
+            var mesh = ModernMesh(kind,simplified,variant,suburban);
+            return mesh ? Instance(parent, "Modern " + kind, mesh) : null;
+        }
+
+        internal static Mesh ModernMesh(TownBuildingKind kind, bool simplified, int variant, bool suburban = false)
+        {
             if (IsHeritageKind(kind)) return null;
             int v = EffectiveModernVariant(kind, variant, suburban);
             var key = ((int)kind, v, simplified);
@@ -77,7 +83,7 @@ namespace Orbis.Flat
                 mesh = a.Finish($"Modern {kind} {(char)('A' + v)}{(simplified ? " · atlas" : " · local")}");
                 modernBuildings[key] = mesh;
             }
-            return Instance(parent, "Modern " + kind, mesh);
+            return mesh;
         }
 
         static void BuildModernInto(Form a, TownBuildingKind kind, int v)
@@ -91,10 +97,10 @@ namespace Orbis.Flat
                     else RooftopTownhouse(a);
                     break;
                 case TownBuildingKind.Market:
-                    if (v == 0) ConvenienceStreet(a, MAwnRed, MSignYellow);
+                    if (v == 0) ConvenienceStreet(a);
                     else if (v == 1) DepartmentMall(a);
                     else if (v == 2) CornerCafe(a);
-                    else ConvenienceStreet(a, MAwnGreen, MWhite, twoStorey: true);
+                    else ConvenienceStreet(a, twoStorey: true);
                     break;
                 case TownBuildingKind.Workshop:
                     if (v == 0) GlassOfficeTower(a, 8, MGlass);
@@ -356,25 +362,82 @@ namespace Orbis.Flat
 
         // ---------------------------------------------------------------- commercial
 
-        static void ConvenienceStreet(Form a, uint awning, uint sign, bool twoStorey = false)
+        static void ConvenienceStreet(Form a, bool twoStorey = false)
         {
             const float w = 3.10f, d = 1.94f, cx = 0f, cz = .18f;
-            float groundH = 1.60f;
+            float groundH = 1.30f;
             float h = twoStorey ? groundH + 1.20f : groundH + .30f;
+            float front=cz-d*.5f;
+            uint fabric=twoStorey ? 0x486e50u : 0xb64e38u;
+            uint keepsign=twoStorey ? MWhite : 0xd3a654u;
             a.Box(cx, 0, cz, w, h, d, twoStorey ? MBeige : MTile);
-            GroundShopfront(a, cx - w * .25f, cz - d * .5f, w * .48f, groundH, awning, sign);
-            GroundShopfront(a, cx + w * .25f, cz - d * .5f, w * .48f, groundH, MAwnBlue, MSignBlue);
+            GroundShopfront(a, cx - w * .25f, front, w * .48f, groundH, fabric, keepsign);
+            GroundShopfront(a, cx + w * .25f, front, w * .48f, groundH, 0x346179, 0x527d89);
             if (twoStorey) WindowGrid(a, cx, cz, w, d, groundH, 1, 1.20f, 4, 2, MGlass, MDarkMetal, winH: .62f);
             a.Box(cx, h, cz, w + .08f, .10f, d + .08f, MRoofDark);
-            if (!a.simple)
+            // Same silhouette on the approach. Put the grocer's produce symbol
+            // and the roof equipment on the detailed instance only.
+            float board=cz+d*.3f;
+            a.Box(cx,h+.23f,board,1.50f,.47f,.065f,0x395950);
+            for (int side=-1;side<=1;side+=2)
+                a.Box(side*.57f,h+.10f,board+.055f,.043f,.60f,.045f,MDarkMetal);
+            if (a.simple) return;
+            for(int side=-1;side<=1;side+=2)
             {
-                // Rooftop billboard on struts
-                a.Box(cx, h + .10f, cz + d * .3f, w * .70f, .70f, .06f, sign);
-                a.Box(cx, h + .22f, cz + d * .3f - .04f, w * .55f, .38f, .02f, MWhite);
-                for (int s = -1; s <= 1; s += 2) a.Box(cx + s * w * .30f, h + .10f, cz + d * .3f + .10f, .05f, .70f, .05f, MDarkMetal);
-                // Vending machines & bicycle rack on the pavement
-                a.Box(cx + w * .46f, 0, cz - d * .5f - .22f, .26f, .62f, .22f, MSignRed);
-                a.Box(cx - w * .46f, 0, cz - d * .5f - .26f, .40f, .30f, .06f, MSteel);
+                float z=board+side*.044f;
+                a.Box(0,h+.285f,z,1.39f,.36f,.03f,0xeaddbb);
+                for(int item=-1;item<=1;item++)
+                {
+                    float x=item*.36f;
+                    a.Box(x,h+.345f,z+side*.023f,.169f,.112f,.028f,
+                        item==0?0xb44f2bu:item>0?0xd0902fu:0x9ea448u);
+                    a.Box(x,h+.375f,z+side*.023f,.214f,.088f,.028f,item==0?0xb44f2bu:item>0?0xd0902fu:0x9ea448u);
+                    a.Box(x-.044f,h+.481f,z+side*.024f,.116f,.057f,.025f,0x4a7642);
+                }
+                // High side lights above a tiled base, rain pipes at the back.
+                float edge=side*(w*.5f+.012f);
+                a.Box(edge,0,cz,.04f,.22f,d,0xa9957b);
+                a.Box(edge,.22f,cz+d*.44f,.057f,h-.22f,.058f,MSteel);
+                for(int n=-1;n<=1;n++)
+                {
+                    float at=cz+n*.51f;
+                    a.Box(edge,.56f,at,.04f,.49f,.39f,MDarkMetal);
+                    a.Box(edge+side*.019f,.60f,at,.044f,.41f,.33f,MGlass);
+                    a.Box(edge+side*.044f,.79f,at,.022f,.028f,.35f,MTile);
+                    a.Box(edge+side*.019f,.51f,at,.084f,.055f,.45f,0xb6a081);
+                }
+                float shop=side*w*.25f;
+                for(int n=-2;n<=2;n++)
+                {
+                    float x=shop+n*.274f;
+                    a.Box(x,groundH*.80f+.002f,front-.265f,.091f,.016f,.52f,0xf0e2c9);
+                    a.Box(x,groundH*.80f-.165f,front-.523f,.091f,.156f,.02f,0xf0e2c9);
+                }
+            }
+            // A pair of rooftop condensers, with a short pipe to the service wall.
+            a.Box(.04f,h+.106f,cz-.13f,1.68f,.035f,.082f,MSteel);
+            for (int i=0;i<2;i++)
+            {
+                float x=-1.06f+i*.49f;
+                a.Box(x,h+.1f,cz-.19f,.42f,.217f,.44f,0xb4b7b2);
+                a.Round(x,h+.31f,cz-.19f,.157f,.157f,.037f,1,MDarkMetal,10);
+                for(int rib=-2;rib<=2;rib++)
+                    a.Box(x+rib*.055f,h+.35f,cz-.19f,.019f,.016f,.235f,MSteel);
+            }
+            float machine=w*.445f;
+            a.Box(machine,0,front-.22f,.26f,.59f,.22f,0x944637);
+            a.Box(machine,.265f,front-.336f,.208f,.265f,.014f,0xf3e6bf);
+            a.Box(machine,.067f,front-.336f,.178f,.08f,.014f,MDarkMetal);
+            for(int i=0;i<3;i++)
+                a.Box(machine-.066f+i*.066f,.30f,front-.35f,.042f,.134f,.028f,i==0?0x598493u:i==1?0xc55a43u:0xcdb258u);
+            for(int i=0;i<3;i++)
+            {
+                float x=-.9f+i*.3f;
+                a.Box(x,0,front-.22f,.28f,.18f,.228f,MWood);
+                a.Box(x,.115f,front-.22f,.285f,.048f,.234f,0xb88453);
+                for(int n=-1;n<=1;n++)
+                    a.Round(x+n*.078f,.18f,front-.22f,.051f,.08f,.067f,.63f,
+                        i==0?0xe4a13du:i==1?0x70a044u:0xc74c39u,5);
             }
         }
 

@@ -510,7 +510,7 @@ namespace Orbis.Flat
 
                 // --- Phase 2: Unlock Middle Ring (中城新区 + 二期中城墙 / 海岛环岸墙) ---
                 bool canMid = middleDryLotCount > 0 || (TerrainArchetype == TownTerrainArchetype.Island && ExpansionRings[0].DryFraction >= 0.5f);
-                if (UrbanExpansionTier < 1 && UrbanGrowthWork >= MiddleRingTriggerWork && canMid)
+                if (UrbanExpansionTier < 1 && RingDemand(1,population) && UrbanGrowthWork >= MiddleRingTriggerWork && canMid)
                 {
                     UrbanExpansionTier = 1;
                     layoutChanged = true;
@@ -544,7 +544,7 @@ namespace Orbis.Flat
                 bool canOut = outerDryLotCount > 0 || (TerrainArchetype == TownTerrainArchetype.Island && ExpansionRings[1].DryFraction >= 0.5f);
                 bool middleReady = ExpansionRings[0].Completed
                     || (WallsAreCeremonial && CountCompletedExpansionLots(1) >= Math.Max(1, middleDryLotCount / 2));
-                if (UrbanExpansionTier < 2 &&
+                if (UrbanExpansionTier < 2 && RingDemand(2,population) &&
                     UrbanGrowthWork >= OuterRingTriggerWork &&
                     middleReady &&
                     canOut)
@@ -640,7 +640,7 @@ namespace Orbis.Flat
         /// </summary>
         internal bool TriggerNextUrbanExpansion()
         {
-            if (!CanExpandUrbanRings) return false;
+            if (!CanExpandUrbanRings || !RingDemand(UrbanExpansionTier+1,Site?.Population ?? 0)) return false;
             if (Completed < Lots.Length || FortificationWork < TownFortifications.TotalWork) return false;
             EnsureExpansionSurvey();
             bool canMid = middleDryLotCount > 0 || (TerrainArchetype == TownTerrainArchetype.Island && ExpansionRings[0].DryFraction >= 0.5f);

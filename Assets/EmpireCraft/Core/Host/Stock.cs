@@ -433,6 +433,9 @@ namespace EmpireCraft.Core
         {
             Cell result = null;
             if (!CityExpansionPatch.BeforeGetZoneToClaim(city, false, ref result)) return result;
+            // The legacy postfix scores cells, which would overwrite the province-wide choice.
+            if (city?.World?.Map?.NaturalProvinces != null)
+                return city.CanGrowZones() ? CityExpansionPatch.PickNeighborProvinceEntry(city) : null;
             result = FirstPick(city);
             CityExpansionPatch.AfterGetZoneToClaim(this, claimer, city, false, ref result);
             return result;
@@ -440,7 +443,6 @@ namespace EmpireCraft.Core
         Cell FirstPick(City city)
         {
             var w = city?.World; if (w == null || !city.Alive) return null;
-            if (w.Map.NaturalProvinces != null) return CityExpansionPatch.PickNeighborProvinceEntry(city);
             int best = -1; float bestScore = -1f;
             foreach (int t in city.Tiles)
                 for (int d = 0; d < 4; d++)

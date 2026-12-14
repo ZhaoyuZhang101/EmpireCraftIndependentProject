@@ -17,6 +17,36 @@ namespace Orbis.Flat
         static readonly int MapHalfPixelId = Shader.PropertyToID("_MapHalfPixel");
         static readonly int EmpireGradesId = Shader.PropertyToID("_EmpireRoadGrades");
 
+        static readonly int MapInkId = Shader.PropertyToID("_CityRoadInk");
+        static readonly int MapStreetId = Shader.PropertyToID("_CityStreetBlend");
+        static readonly int MapBodyId = Shader.PropertyToID("_CityRoadBody");
+        static readonly int MapEdgeId = Shader.PropertyToID("_CityRoadRim");
+        internal float WorksiteScale;
+        bool localPaving;
+        StreetClass? mapClass;
+        internal bool IsPrinted => mapClass.HasValue;
+
+        // Only the regional road network opts into the printed palette. Keep
+        // the physical street/rail materials available to standalone 3D views.
+        internal void PrintAs(StreetClass? kind)
+        {
+            if(!material || mapClass==kind)return;
+            mapClass=kind;
+            material.name=kind.HasValue ? "Surveyed city road" : "Worn stone and gravel road";
+            material.SetFloat(MapInkId,kind.HasValue ? 1 : 0);
+            if(kind.HasValue)
+            {
+                Vector4 Paint(bool rim)
+                {
+                    var c=CityStreetInk.Colour(kind.Value,rim);
+                    return new Vector4(c.r/255f,c.g/255f,c.b/255f,1);
+                }
+                material.SetVector(MapBodyId,Paint(false));
+                material.SetVector(MapEdgeId,Paint(true));
+            }
+            if(rowCentres!=null)material.SetFloat(MapHalfPixelId,kind.HasValue?1.38f:.9f);
+        }
+
         readonly WorldData world;
         readonly double tileAngle;
         readonly Leg[] legs;
@@ -35,7 +65,7 @@ namespace Orbis.Flat
         readonly FlatMapRenderer roadSymbols;
         readonly int[] rowTiles;
         readonly HashSet<int> empireTiles;
-        readonly int firstEmpireTile = -1, lastEmpireTile = -1;
+        readonly ArraySegment<int> firstPlanTiles, lastPlanTiles;
         readonly float[] planBoundaries;
         readonly (long, long)[] empireSpans;
         readonly bool[] sharedSpansHidden;
@@ -49,7 +79,7 @@ namespace Orbis.Flat
         FlatScrollNavigator projectedChart;
         Matrix4x4 projectedTransform;
         float builtProgress = 1f;
-        float projectedBuildProgress = -1f;
+        float projectedBuildProgress = -1f, projectedWidth = 1;
 
         public bool HasPath => legs.Length != 0;
         public float BuiltProgress => builtProgress;
@@ -131,6 +161,11 @@ namespace Orbis.Flat
         internal void SetDistrict(TownDistrict district)
         {
             if (material) material.SetFloat(DistrictId, (int)district);
+            if (TownCivilizationDemo.FlatCityMaps && district!=TownDistrict.CropSoil)
+            {
+                localPaving=true;
+                PrintAs(StreetClass.Street);
+            }
         }
 
         /// <summary>Engineered modern surfaces painted by the road shader.</summary>
@@ -165,7 +200,8 @@ namespace Orbis.Flat
 
         internal TownMapRoad(Transform parent, WorldData w, PlanetLocation[] geographicPath, float tileAngle,
             FlatMapRenderer roadSymbols, int[] constructionTiles, float halfWidthInTiles = FlatPhysicalTrees.CartRoadHalfWidthInTiles,
-            float? startHalfWidthInTiles = null, float? endHalfWidthInTiles = null, bool empireCorridor = false)
+            float? startHalfWidthInTiles = null, float? endHalfWidthInTiles = null, bool empireCorridor = false,
+            int startPlanCount = 1, int endPlanCount = 1)
         {
             world = w ?? throw new ArgumentNullException(nameof(w));
             if (!FMath.Finite(tileAngle) || tileAngle <= 0f) throw new ArgumentOutOfRangeException(nameof(tileAngle));
@@ -174,11 +210,13 @@ namespace Orbis.Flat
             if (!FMath.Finite(startWidth) || startWidth <= 0f) throw new ArgumentOutOfRangeException(nameof(startHalfWidthInTiles));
             if (!FMath.Finite(endWidth) || endWidth <= 0f) throw new ArgumentOutOfRangeException(nameof(endHalfWidthInTiles));
             this.tileAngle = tileAngle;
-            if (empireCorridor && constructionTiles?.Length >= 2)
+            if (constructionTiles?.Length >= 2)
             {
-                empireTiles = new HashSet<int>(constructionTiles);
-                firstEmpireTile = constructionTiles[0];
-                lastEmpireTile = constructionTiles[constructionTiles.Length - 1];
+                if (empireCorridor) empireTiles = new HashSet<int>(constructionTiles);
+                if (startPlanCount < 1 || endPlanCount < 1 || startPlanCount + endPlanCount > constructionTiles.Length)
+                    throw new ArgumentException("Overlapping road approaches.", nameof(constructionTiles));
+                firstPlanTiles = new ArraySegment<int>(constructionTiles, 0, startPlanCount);
+                lastPlanTiles = new ArraySegment<int>(constructionTiles, constructionTiles.Length - endPlanCount, endPlanCount);
             }
             first = geographicPath != null && geographicPath.Length > 0 ? geographicPath[0] : default;
             var stops = new List<PlanetLocation>();
@@ -254,18 +292,6 @@ namespace Orbis.Flat
                     }
                 }
                 mesh.uv = uv;
-                if (empireTiles != null)
-                {
-                    var decks = new Vector2[vertices.Length];
-                    for (int i = 0; i < rows.Length; i++)
-                    {
-                        if (rowTiles[i] < 0) continue;
-                        var water = WaterAt(rows[i].Center);
-                        if (water == WaterKind.River || water == WaterKind.Lake)
-                            decks[i * 3] = decks[i * 3 + 1] = decks[i * 3 + 2] = Vector2.right;
-                    }
-                    mesh.uv3 = decks;
-                }
                 // Shader uses canonical geographic normals for the map's day/night terminator.
                 mesh.normals = geographicUp;
                 material = new Material(shader) { name = "Worn stone and gravel road", hideFlags = HideFlags.DontSave };
@@ -348,10 +374,46 @@ namespace Orbis.Flat
             }
         }
 
+        // Test the finished ribbon, including its tapered ends, bend smoothing and mitres.
+        // Local metres are valid on each town's own chart even at the longitude seam.
+        internal bool CrossesParcels(TownSite site, CityStreetAccess access) =>
+            CrossesParcels(rows,site,access);
+
+        bool CrossesParcels(Row[] strip,TownSite site,CityStreetAccess access)
+        {
+            if(site.Scale<=0 || access==null || strip.Length<2) return false;
+            var q=site.LocalMetres(strip[0].Center);
+            var a=new CityPoint(q.x,q.y);
+            for(int i=1;i<strip.Length;i++)
+            {
+                q=site.LocalMetres(strip[i].Center);
+                var b=new CityPoint(q.x,q.y);
+                double r=tileAngle*Math.Max(strip[i-1].HalfTiles,strip[i].HalfTiles)/site.Scale+.12;
+                if(access.Parcels.Blocked(a,b,r)) return true;
+                a=b;
+            }
+            return false;
+        }
+
+        internal bool FitsRoute(List<PlanetLocation> stops, float width, float start, float end,
+            List<(TownSite site, CityStreetAccess access)> neighbours)
+        {
+            var path=PreparePath(stops,tileAngle*width);
+            if(path.Length==0) return false;
+            var candidate=BuildRows(path,tileAngle,width,start,end);
+            foreach(var (site,access) in neighbours)
+                if(CrossesParcels(candidate,site,access))return false;
+            foreach(var leg in path) if(!ClearSpan(leg,-1,0))return false;
+            return true;
+        }
+
+        internal int SurveyRows => rows.Length;
+        internal (PlanetLocation left, PlanetLocation right) StripAt(int i) => (rows[i].LeftEdge, rows[i].RightEdge);
+
         struct Row
         {
             public PlanetLocation Center, LeftEdge, RightEdge;
-            public double Distance;
+            public double Distance, HalfTiles;
         }
 
         Leg[] PreparePath(List<PlanetLocation> stops, double halfWidth)
@@ -449,7 +511,15 @@ namespace Orbis.Flat
             return t * t * (3 - 2 * t);
         }
 
-        static Row[] BuildRows(Leg[] path, double tile, double halfWidthInTiles, double startWidth, double endWidth)
+        bool CrossingTile(PlanetLocation p)
+        {
+            int cell = TileAt(p);
+            return cell >= 0 && (world.Buildings[cell] == Structure.Bridge ||
+                empireTiles != null && empireTiles.Contains(cell) &&
+                (world.Water[cell] == WaterKind.River || world.Water[cell] == WaterKind.Lake));
+        }
+
+        Row[] BuildRows(Leg[] path, double tile, double halfWidthInTiles, double startWidth, double endWidth)
         {
             if (path.Length == 0) return Array.Empty<Row>();
             var result = new List<Row> { new Row { Center = path[0].A } };
@@ -459,7 +529,18 @@ namespace Orbis.Flat
                 for (int j = 1; j <= steps; j++)
                 {
                     double t = (double)j / steps;
-                    result.Add(new Row { Center = leg.At(t), Distance = leg.Start + leg.Angle * t });
+                    var point = leg.At(t);
+                    // Preserve the exact old endpoints for shared plans. Only
+                    // densify the neighbourhood of a bridge, not the entire road.
+                    if (leg.Angle / steps > tile * .04 && (CrossingTile(result[result.Count-1].Center) || CrossingTile(point)))
+                    {
+                        for (int part=1; part<4; part++)
+                        {
+                            double at=(j-1+.25*part)/steps;
+                            result.Add(new Row { Center=leg.At(at), Distance=leg.Start+leg.Angle*at });
+                        }
+                    }
+                    result.Add(new Row { Center = point, Distance = leg.Start + leg.Angle * t });
                 }
             }
             var rows = result.ToArray();
@@ -480,6 +561,7 @@ namespace Orbis.Flat
                 double half = PlanetVector.Dot(before, after) < -.93 ? 0 : tile * width / Math.Max(.70, PlanetVector.Dot(across, after));
                 var middle = center * Math.Cos(half);
                 var offset = across * Math.Sin(half);
+                rows[i].HalfTiles = half/tile;
                 rows[i].LeftEdge = Location(middle + offset);
                 rows[i].RightEdge = Location(middle - offset);
             }
@@ -520,20 +602,35 @@ namespace Orbis.Flat
             return FlatGeographicSurface.WaterAt(world, point);
         }
 
-        bool IsRoadGround(PlanetLocation p, int requiredTile = -1)
+        bool IsRoadGround(PlanetLocation p, int requiredTile = -1) =>
+            GroundAt(p,requiredTile,false,out _);
+
+        bool GroundAt(PlanetLocation p, int requiredTile, bool survey, out bool deck)
         {
+            deck=false;
             double x = PlanetCoordinateSystem.MapU(p) * world.Width;
             double y = Math.Min(world.Height - 1e-8, PlanetCoordinateSystem.MapV(p) * world.Height);
             int tile = FlatScrollMath.Tile(x, y, world.Width, world.Height);
             if (tile < 0 || (requiredTile >= 0 && tile != requiredTile)) return false;
             var kind = WaterAt(p);
-            // The funded core plan already priced its river/lake crossings. A bridge
-            // belongs to this corridor without overwriting the world's structure slot.
-            if (empireTiles != null && (kind == WaterKind.Land || kind == WaterKind.River || kind == WaterKind.Lake) &&
-                empireTiles.Contains(tile)) return true;
-            if (kind != WaterKind.Land && kind != WaterKind.River) return false;
-            if (world.Buildings[tile] == Structure.Bridge) return true;
             var curves = world.Facts?.RiverCurves;
+            // Crossing rights stay with the paid corridor or a player-built
+            // bridge. A lake needs a plan, and neither grants ocean passage.
+            bool paid=empireTiles!=null && empireTiles.Contains(tile);
+            if (kind==WaterKind.Lake) { deck=paid; return paid; }
+            if (kind!=WaterKind.Land && kind!=WaterKind.River) return false;
+            if (paid || world.Buildings[tile]==Structure.Bridge)
+            {
+                if (survey)
+                {
+                    const float bank=.012f;
+                    deck=curves!=null && curves.SegmentCount>0
+                        ? !curves.CanExcludeBank((float)x,(float)y,bank) &&
+                          curves.SampleMap((float)x,(float)y).Distance<=bank
+                        : kind==WaterKind.River;
+                }
+                return true;
+            }
             // Adjacent probes cover overlapping discs. A stream narrower than their spacing
             // still intersects a probe's signed bank-distance margin.
             if (curves == null) return kind == WaterKind.Land;
@@ -558,6 +655,51 @@ namespace Orbis.Flat
             return true;
         }
 
+        // Store distances to the two surveyed abutments, in map cells.
+        // Both interpolate linearly even where the entire river is narrower
+        // than one normal road segment. Reverse the two components on every
+        // other bridge so an interpolated dry gap cannot become another deck.
+        Vector2[] banks;
+        readonly List<(double from,double to)> crossings=new List<(double,double)>();
+
+        void AddCrossing(double start,double end,double halfWidth,ref double lastBank)
+        {
+            // Limit the two seats on a dry island to 40% of each side of
+            // the actual gap. The island remains dry even for unequal spans.
+            double seat=Math.Min(.028,Math.Min(halfWidth*.9,(end-start)*.22));
+            double approach=Math.Min(start,seat);
+            if (crossings.Count>0)
+            {
+                double limit=(start-lastBank)*.4;
+                var other=crossings[crossings.Count-1];
+                crossings[crossings.Count-1]=(other.from,Math.Min(other.to,lastBank+limit));
+                approach=Math.Min(approach,limit);
+            }
+            crossings.Add((start-approach,Math.Min(length/tileAngle,end+seat)));
+            lastBank=end;
+        }
+
+        void WriteBanks()
+        {
+            if (crossings.Count==0)
+            {
+                if (banks!=null) { mesh.uv3=null; banks=null; }
+                return;
+            }
+            banks ??= new Vector2[vertices.Length];
+            int k=0;
+            for (int i=0;i<rows.Length;i++)
+            {
+                double d=rows[i].Distance/tileAngle;
+                while (k+1<crossings.Count && d>(crossings[k].to+crossings[k+1].from)*.5) k++;
+                var crossing=crossings[k];
+                var value=new Vector2((float)(d-crossing.from),(float)(crossing.to-d));
+                if ((k&1)!=0) value=new Vector2(value.y,value.x);
+                banks[3*i]=banks[3*i+1]=banks[3*i+2]=value;
+            }
+            mesh.uv3=banks;
+        }
+
         void RefreshGroundMask()
         {
             if (sampledLand && terrainRevision == world.EffectiveTerrainRevision && tileRevision == world.TileRevision &&
@@ -568,11 +710,14 @@ namespace Orbis.Flat
             groundFacts = world.Facts;
             sampledLand = true;
             projectedChart = null;
+            crossings.Clear();
+            double start=-1,lastBank=0;
+            bool previousWet=false;
             for (int i = 0; i < rows.Length; i++)
             {
                 var row = rows[i];
                 int bits = 0;
-                if (IsRoadGround(row.Center))
+                if (GroundAt(row.Center,-1,true,out bool wet))
                 {
                     bits = Centre;
                     if (IsRoadGround(row.LeftEdge)) bits |= Left;
@@ -580,11 +725,41 @@ namespace Orbis.Flat
                 }
                 groundMask[i] = (byte)bits;
                 dryJoin[i] = i > 0 && (bits & groundMask[i - 1] & Centre) != 0;
-                if (!dryJoin[i]) continue;
-                // A stream or surveyed shoreline can cross the road between two dry mesh samples.
-                var span = new Leg(rows[i - 1].Center, row.Center, 0);
-                dryJoin[i] = ClearSpan(span, -1, 0);
+                if (dryJoin[i])
+                {
+                    // Reuse the permission probes between adjacent rows for
+                    // bank detection. Do not resample when the camera moves.
+                    var last=rows[i-1];
+                    var span=new Leg(last.Center,row.Center,0);
+                    int steps=Math.Max(1,(int)Math.Ceiling(span.Angle/(tileAngle*GroundProbeStep)));
+                    for (int j=1;j<=steps;j++)
+                    {
+                        bool hit=wet;
+                        if (j<steps && !GroundAt(span.At((double)j/steps),-1,true,out hit))
+                        { dryJoin[i]=false; break; }
+                        if (hit==previousWet) continue;
+                        double lo=(double)(j-1)/steps, hi=(double)j/steps;
+                        for (int n=0;n<7;n++)
+                        {
+                            double mid=(lo+hi)*.5;
+                            if (!GroundAt(span.At(mid),-1,true,out bool side)) { dryJoin[i]=false; break; }
+                            if (side==previousWet) lo=mid; else hi=mid;
+                        }
+                        if (!dryJoin[i]) break;
+                        double at=(last.Distance+(row.Distance-last.Distance)*(lo+hi)*.5)/tileAngle;
+                        if (hit) start=at;
+                        else if (start>=0 && at>start)
+                        {
+                            AddCrossing(start,at,row.HalfTiles,ref lastBank);
+                            start=-1;
+                        }
+                        previousWet=hit;
+                    }
+                }
+                if (!dryJoin[i]) start=-1;
+                previousWet=wet;
             }
+            WriteBanks();
         }
 
         void SetRoadSymbolCoverage(bool active)
@@ -597,15 +772,25 @@ namespace Orbis.Flat
 
         void ChangeSpanCoverage(int row, bool add)
         {
+            var a=rows[row-1]; var b=rows[row];
+            roadSymbols.StreetCover?.Change(this,row,a.Center,b.Center,Math.Max(a.HalfTiles,b.HalfTiles),add);
             int start = rowTiles[row - 1], end = rowTiles[row];
             if (start >= 0) roadSymbols.ChangeRoadCoverage(start,add);
             if (end >= 0 && end != start) roadSymbols.ChangeRoadCoverage(end,add);
-            // An off-centre surveyed seat can have its entrance across the cell boundary.
-            // Once the gate span is rendered it also replaces the map stroke to the seat.
-            if (row == 1 && firstEmpireTile >= 0 && firstEmpireTile != start && firstEmpireTile != end)
-                roadSymbols.ChangeRoadCoverage(firstEmpireTile, add);
-            if (row == rowTiles.Length - 1 && lastEmpireTile >= 0 && lastEmpireTile != start && lastEmpireTile != end)
-                roadSymbols.ChangeRoadCoverage(lastEmpireTile, add);
+            // The same rule applies to rural and imperial roads. A gate may
+            // replace several waypoints inside its town. Bind the terrain symbols
+            // to the visible approach so hiding it restores the exact same set.
+            if (row == 1) ReplaceApproach(firstPlanTiles);
+            if (row == rowTiles.Length - 1) ReplaceApproach(lastPlanTiles);
+
+            void ReplaceApproach(ArraySegment<int> tiles)
+            {
+                for (int i = 0; i < tiles.Count; i++)
+                {
+                    int tile = tiles.Array[tiles.Offset + i];
+                    if (tile >= 0 && tile != start && tile != end) roadSymbols.ChangeRoadCoverage(tile, add);
+                }
+            }
         }
 
         public void Refresh(FlatScrollNavigator nav)
@@ -618,7 +803,18 @@ namespace Orbis.Flat
             RefreshGroundMask();
             FlatSkyRenderer.CopySurfaceLighting(nav.SurfaceMaterial,material);
             var worldToLocal = root.transform.worldToLocalMatrix;
-            if (!nav.IsAtlas && projectedChart==nav && projectedRevision==nav.TownSurfaceRevision
+            if(IsPrinted)
+            {
+                float ppm=nav.CityMetresPerTile>0 ? nav.PixelsPerTile/nav.CityMetresPerTile : 0;
+                float blend=Mathf.SmoothStep(0,1,Mathf.InverseLerp(1.28f,2.15f,ppm));
+                if (WorksiteScale>0)
+                    blend=Mathf.Max(blend,Mathf.SmoothStep(0,1,Mathf.InverseLerp(4f,10f,WorksiteScale*nav.PixelsPerTile)));
+                material.SetFloat(MapStreetId,localPaving ? 1f : blend);
+            }
+            float widthScale = nav.CityMetresPerTile > 0
+                ? Mathf.Pow(Mathf.Clamp(3.8f/(FlatPhysicalTrees.CartRoadHalfWidthInTiles*nav.CityMetresPerTile), .01f,1f),nav.StreetScaleBlend)
+                : 1f;
+            if (!nav.IsAtlas && projectedChart==nav && projectedRevision==nav.TownSurfaceRevision && projectedWidth == widthScale
                 && projectedTransform.Equals(worldToLocal) && Mathf.Abs(projectedBuildProgress - builtProgress) <= 0.0005f)
             {
                 renderer.enabled=indices.Count!=0;
@@ -626,6 +822,7 @@ namespace Orbis.Flat
             }
             projectedChart=nav.IsAtlas?null:nav;
             projectedRevision=nav.TownSurfaceRevision;
+            projectedWidth=widthScale;
             projectedTransform=worldToLocal;
             projectedBuildProgress=builtProgress;
             double builtCutoff = length * builtProgress + 1e-6;
@@ -642,6 +839,12 @@ namespace Orbis.Flat
                 if (builtRow && (groundMask[i] & Centre) != 0 && TryVertex(nav, row.Center, worldToLocal, lift, k + 1, ref positionsChanged))
                 {
                     mask = Centre;
+                    if (widthScale < 1)
+                    {
+                        var middle = PlanetCoordinateSystem.SurfaceNormal(row.Center) * (1 - widthScale);
+                        row.LeftEdge = Location(middle + PlanetCoordinateSystem.SurfaceNormal(row.LeftEdge) * widthScale);
+                        row.RightEdge = Location(middle + PlanetCoordinateSystem.SurfaceNormal(row.RightEdge) * widthScale);
+                    }
                     if ((groundMask[i] & Left) != 0 && TryVertex(nav, row.LeftEdge, worldToLocal, lift, k, ref positionsChanged) &&
                         (vertices[k] - vertices[k + 1]).sqrMagnitude <= maxHalf * maxHalf) mask |= Left;
                     if ((groundMask[i] & Right) != 0 && TryVertex(nav, row.RightEdge, worldToLocal, lift, k + 2, ref positionsChanged) &&

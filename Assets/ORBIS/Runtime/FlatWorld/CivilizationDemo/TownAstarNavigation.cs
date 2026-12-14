@@ -20,6 +20,7 @@ namespace Orbis.Flat
         const ulong FarmAndStoreBit = 1UL << (FirstParcelBit + 8);
         const int FirstAcademyBit = FirstParcelBit + 9;
         readonly AstarPath engine;
+        internal AstarPath Engine => engine;
         static readonly ConditionalWeakTable<TownSettlement, TownAstarNavigation> owners =
             new ConditionalWeakTable<TownSettlement, TownAstarNavigation>();
         readonly Dictionary<TownSettlement, District> districts = new Dictionary<TownSettlement, District>();
@@ -220,6 +221,7 @@ namespace Orbis.Flat
                 district.AcademyMask = ((1UL << campuses) - 1) << FirstAcademyBit;
             }
             ulong lots = ((1UL << town.MaterializedLotCount) - 1) << FirstParcelBit;
+            if (town.HasTentCamp) lots |= district.ParcelBits[town.HallLotIndex];
             return lots | (town.ShowsPioneerFarmAndStore ? FarmAndStoreBit : 0) | district.AcademyMask;
         }
 

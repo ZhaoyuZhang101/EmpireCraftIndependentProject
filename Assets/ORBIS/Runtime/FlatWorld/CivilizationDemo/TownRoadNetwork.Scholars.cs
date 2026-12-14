@@ -214,6 +214,7 @@ namespace Orbis.Flat
                 if (townScale <= 0) townScale = angle / 65f;
                 float maxScholarScale = mode == AW3TravelTransportMode.OceanShip ? townScale * 3.8f : townScale * 2.25f;
                 float scale = Mathf.Clamp(angle * 6f / Mathf.Max(1f, nav.PixelsPerTile), townScale, maxScholarScale);
+                scale = nav.StreetModelScale(scale,angle,mode == AW3TravelTransportMode.OceanShip ? 3.2f : 1f);
                 if (!TownDemoView.Place(party.Actor,nav,loc,scale)) continue;
                 var frame = PlanetCoordinateSystem.LocalFrame(loc, default, 1);
                 var direction = frame.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(leg.B));

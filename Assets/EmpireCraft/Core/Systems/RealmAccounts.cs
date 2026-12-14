@@ -263,6 +263,8 @@ namespace EmpireCraft.Core
             SettlementGround.FoundOpeningVillages(world);
             SilkRoadSystem.BuildForScenario(world, selectedScenario);
             ChronicleTracker.InitializeOpening(world);
+            // An opening king has a home even if the player pauses on day one.
+            if (PortedSystems.Enabled) world.Lives.Refresh();
             return world;
         }
     }

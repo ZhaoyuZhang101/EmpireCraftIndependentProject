@@ -56,6 +56,12 @@ namespace Orbis.Flat
         public static GameObject AcademyInteriorHall(Transform parent, AcademyStyle style, int level, int layer)
         {
             int tier = Mathf.Clamp(level, 1, AcademyTierCount);
+            return InteriorInstance(parent, $"{style} Interior Lv{tier}", AcademyInteriorHallMesh(style, level), layer);
+        }
+
+        internal static Mesh AcademyInteriorHallMesh(AcademyStyle style, int level)
+        {
+            int tier = Mathf.Clamp(level, 1, AcademyTierCount);
             int idx = (int)style * AcademyTierCount + (tier - 1);
             if (!interiorHallMeshes[idx])
             {
@@ -63,7 +69,7 @@ namespace Orbis.Flat
                 BuildInteriorHallGeometry(art, style, tier);
                 interiorHallMeshes[idx] = art.Finish($"{style} Interior Lv{tier}");
             }
-            return InteriorInstance(parent, $"{style} Interior Lv{tier}", interiorHallMeshes[idx], layer);
+            return interiorHallMeshes[idx];
         }
 
         // ---------- Open-Cutaway 3D Civilization Interior Hall (Faces -Z toward camera) ----------

@@ -1,0 +1,241 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class LivingCitySurface
+    {
+        // Visual sampling of local trips. The intercity manifest is separate:
+        // parking or releasing this view must never book deliveries.
+        internal sealed class Commuter
+        {
+            internal CityStreetTransit.Line Line;
+            internal int Route,Next,Occupants,Changes,Paint;
+            internal float Wait,Odometer,S,Speed,ToStop;
+            internal Vector2 At,Dir;
+            internal bool Bus,Board;
+            internal float Half=>Bus?3.14f:1.98f;
+            internal float Width=>Bus?1.04f:.87f;
+            internal CityStreetTransit.Stop Stop=>Line.Stops[Next];
+            internal TownCrowdResident Passenger;
+            internal string Describe()
+            {
+                string vehicle=Bus?$"公交 {Route+1} 线 · {Occupants}/28 人":Paint==1?"出租车":"小客车";
+                if(Wait>0)return vehicle+" · 到站上下客";
+                return vehicle+" · "+(Speed<.05f?"等候":$"{Speed*3.6f:F0} 公里/时");
+            }
+        }
+        internal readonly List<Commuter> Riders=new();
+        CityStreetTransit transit;
+        int served;
+        internal int CityLines=>transit?.Lines.Count??0;
+        internal int BusCount
+        {
+            get
+            {
+                int count=0;
+                foreach(var rider in Riders) if(rider.Bus)count++;
+                return count;
+            }
+        }
+        internal string ReportBuses()=>$"lines={CityLines} searches={transit?.Queries} {transit?.Diagnostics} agents={Riders.Count}";
+
+        void ClearTransit()
+        {
+            transit?.Dispose();
+            transit=null;
+            Riders.Clear(); served=0;
+        }
+
+        void EnterService(CityStreetTransit.Line line,int route)
+        {
+            int quota=Mathf.Clamp(Mathf.CeilToInt(Mathf.Sqrt(site.Population)*.32f),3,32);
+            int number=Mathf.Min(quota-Riders.Count,Mathf.Clamp((int)(line.Length/47),3,6));
+            for(int k=0;k<number;k++)
+            {
+                bool bus=k==0 && line.Stops.Count>0 && (route==0 || site.Population>=1500);
+                float first=line.Stops.Count==0?0:line.Stops[0].At-19f;
+                var car=new Commuter {Line=line,Route=route,Bus=bus,Occupants=bus?3+route:1,
+                    Paint=bus?0:1+(route*5+k+1)%5,S=Mathf.Repeat(first+line.Length*k/number,line.Length)};
+                line.Sample(car.S,out car.At,out car.Dir);
+                if(Obstructed(car,car.At,car.Dir,false))continue;
+                if(bus)
+                {
+                    car.ToStop=19f;
+                    uint seed=TownCrowdResident.Hash(unchecked((uint)site.Key*3697u+(uint)route));
+                    car.Passenger=new TownCrowdResident("乘客",seed,TownProfession.Commoner,(seed&1)==0);
+                }
+                Riders.Add(car);
+            }
+        }
+
+        static bool Overlaps(Commuter a,Vector2 at,Vector2 dir,Commuter b)
+        {
+            var offset=b.At-at;
+            if(offset.sqrMagnitude>52)return false;
+            // Project both footprints onto each of their own two axes.
+            float c=Mathf.Abs(Vector2.Dot(dir,b.Dir));
+            float s=Mathf.Abs(dir.x*b.Dir.y-dir.y*b.Dir.x);
+            return Mathf.Abs(Vector2.Dot(dir,offset))<a.Half+b.Half*c+b.Width*s+.39f &&
+                Mathf.Abs(dir.x*offset.y-dir.y*offset.x)<a.Width+b.Half*s+b.Width*c+.13f &&
+                Mathf.Abs(Vector2.Dot(b.Dir,offset))<b.Half+a.Half*c+a.Width*s+.39f &&
+                Mathf.Abs(b.Dir.x*offset.y-b.Dir.y*offset.x)<b.Width+a.Half*s+a.Width*c+.13f;
+        }
+
+        bool Obstructed(Commuter car,Vector2 at,Vector2 dir,bool crossings)
+        {
+            if(ServingRail)
+            {
+                float width=Mathf.Abs(Vector2.Dot(dir,rail.Right))*car.Half+car.Width+.72f;
+                if(rail.Crossing(at,width) && !rail.Crossing(car.At,width))return true;
+            }
+            foreach(var other in Riders)
+                if(car!=other && Overlaps(car,at,dir,other))return true;
+            foreach(var other in vehicles)
+            {
+                var delta=new Vector2(other.centre.x-at.x,other.centre.z-at.y);
+                if(delta.sqrMagnitude>78)continue;
+                if(Mathf.Abs(Vector2.Dot(delta,dir))<car.Half+3.1f &&
+                    Mathf.Abs(delta.x*dir.y-delta.y*dir.x)<2.22f)return true;
+            }
+            return crossings && PedestrianAhead(at,dir,car.Half+1.15f,car.Width+.38f);
+        }
+        const float Dwell=4.8f;
+        internal void TickCommute(float dt)
+        {
+            if(dt<=0)return;
+            foreach(var car in Riders)
+            {
+                if(car.Wait>0)
+                {
+                    float wait=car.Wait;
+                    car.Wait=Mathf.Max(0,wait-dt);
+                    if(wait>Dwell*.5f && car.Wait<=Dwell*.5f)
+                    {
+                        car.Changes++;
+                        car.Occupants+=car.Board?1:-1;
+                    }
+                    if(car.Wait<=0)
+                    {
+                        car.Next=(car.Next+1)%car.Line.Stops.Count;
+                        car.ToStop=Mathf.Repeat(car.Stop.At-car.S,car.Line.Length);
+                        if(car.ToStop<.05f) car.ToStop+=car.Line.Length;
+                    }
+                    continue;
+                }
+                float remain=car.Bus?car.ToStop:float.PositiveInfinity;
+                var ahead=car.Line.Point(car.S+6)-car.At;
+                float cruise=car.Bus?7.22f:8.8f+car.Paint*.38f;
+                if(Vector2.Dot(ahead,car.Dir)<4.6f) cruise=3.7f;
+                float target=Mathf.Min(cruise,Mathf.Sqrt(6.2f*remain));
+                float look=Mathf.Min(remain,1.6f+car.Speed*.58f);
+                car.Line.Sample(car.S+look,out var future,out var axis);
+                if(Obstructed(car,future,axis,true))target=0;
+                car.Speed=Mathf.MoveTowards(car.Speed,target,(car.Speed>target?6f:2.78f)*dt);
+                float d=Mathf.Min(remain,car.Speed*dt);
+                if(d<=0 && remain>.01f)continue;
+                float s=Mathf.Repeat(car.S+d,car.Line.Length);
+                car.Line.Sample(s,out var pos,out var dir);
+                if(Obstructed(car,pos,dir,true)) { car.Speed=0;continue; }
+                if(car.Bus)car.ToStop-=d;
+                car.S=s; car.Odometer+=d; car.At=pos; car.Dir=dir;
+                if(remain-d<=.01f)
+                {
+                    car.Wait=Dwell;
+                    car.Board=car.Occupants==0 || (car.Occupants<28 && car.Changes%3!=2);
+                    car.Speed=0;
+                }
+            }
+        }
+        float RoadBed(Vector2 at)=>plan.Layout.Bridges.Count==0?.047f:
+            .047f+(float)plan.Layout.BridgeHeight(new CityPoint(at.x,at.y));
+        Vector3 OnRoad(Vector2 at)=>new(at.x,RoadBed(at),at.y);
+        bool TransitAt(Vector2 cursor,out string text)
+        {
+            if(RailAt(cursor,out text))return true;
+            foreach(var car in Riders)
+            {
+                var p=OnRoad(car.At)+Vector3.up*(car.Bus?1.55f:.88f);
+                if(!frame.Visible(p,4))continue;
+                var d=frame.Ground(cursor,p.y)-p;
+                var delta=new Vector2(d.x,d.z);
+                if(Mathf.Abs(Vector2.Dot(delta,car.Dir))>car.Half ||
+                    Mathf.Abs(delta.x*car.Dir.y-delta.y*car.Dir.x)>car.Width+.18f)continue;
+                text=car.Describe();
+                return true;
+            }
+            return false;
+        }
+        void DrawTransit(bool footpathsChanged)
+        {
+            if(plan.Era<5 || Town==null || footways==null || frame.PixelsPerMetre<(transit==null?3.2f:2.8f) ||
+                Town.UnderSiegeBlockade || site.Population<100)
+            { if(transit!=null)ClearTransit(); return; }
+            if(transit!=null && !transit.Near(frame.Centre)) ClearTransit();
+            if(transit==null)
+            {
+                // A new A* graph takes a write lock. Avoid two such flushes on
+                // the same wheel tick while continuing any existing service.
+                if(footpathsChanged)return;
+                var access=Roads?.StreetMaps?.Access(site.Key);
+                if(access==null || !navigation.Engine || !access.HasStreets)return;
+                transit=new CityStreetTransit(navigation.Engine,plan,access,frame.Centre,SealedByWall,footways);
+            }
+            transit.Step();
+            while(served<transit.Lines.Count)
+            {
+                EnterService(transit.Lines[served],served);
+                served++;
+            }
+            TickCommute(streetDelta);
+            foreach(var car in Riders)
+            {
+                if(car.Bus)
+                {
+                    foreach(var stop in car.Line.Stops)
+                    {
+                        var marker=stop.Kerb+stop.Ahead*2.65f;
+                        var location=new Vector3(marker.x,.176f,marker.y);
+                        if(frame.Visible(location,4))
+                            Enqueue(TownArchitecture.RoadVehicle(8),Matrix4x4.TRS(location,
+                                Quaternion.LookRotation(new Vector3(stop.Ahead.x,0,stop.Ahead.y)),Vector3.one));
+                    }
+                }
+                var centre=OnRoad(car.At);
+                if(!frame.Visible(centre,4)) continue;
+                float tilt=(RoadBed(car.At+car.Dir*1.3f)-RoadBed(car.At-car.Dir*1.3f))/2.6f;
+                var axis=new Vector3(car.Dir.x,tilt,car.Dir.y);
+                var basis=Matrix4x4.TRS(centre,Quaternion.LookRotation(axis),Vector3.one);
+                Enqueue(TownArchitecture.RoadVehicle(car.Paint),basis);
+                float radius=car.Bus?.41f:.32f;
+                var spin=Quaternion.AngleAxis(car.Odometer/radius*Mathf.Rad2Deg,Vector3.right)*Quaternion.Euler(0,0,90);
+                for(int side=-1;side<=1;side+=2)
+                {
+                    for(int end=-1;end<=1;end+=2)
+                    {
+                        var hub=new Vector3(side*(car.Bus?.913f:.779f),radius,end*(car.Bus?1.77f:1.27f));
+                        Enqueue(TownArchitecture.Carrier(FreightPart.Tyre),
+                            basis*Matrix4x4.TRS(hub,spin,Vector3.one*(radius/.41f)));
+                    }
+                    if(!car.Bus)continue;
+                    float slide=Mathf.SmoothStep(0,1,Mathf.Min(car.Wait,Dwell-car.Wait)*1.26f);
+                    Enqueue(TownArchitecture.RoadVehicle(6),
+                        basis*Matrix4x4.Translate(new Vector3(1.042f+slide*.068f,0,2.35f+side*(.25f+slide*.47f))));
+                }
+                if(Town.IsNight)AddLantern(centre+axis*(car.Half+1.1f)+Vector3.up*.65f,3.55f);
+                if(!car.Bus || car.Wait<=.72f || car.Wait>=Dwell-.72f || actors==null ||
+                    frame.PixelsPerMetre<8 || actors.SubmittedPeople>=actors.Limit)continue;
+                bool boarding=car.Board;
+                var kerb=car.Stop.Kerb+car.Stop.Ahead*2.35f;
+                var edge=new Vector3(kerb.x,.173f,kerb.y);
+                var entry=basis.MultiplyPoint3x4(new Vector3(.72f,.445f,2.35f));
+                float progress=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.72f,Dwell-.72f,car.Wait));
+                var direction=boarding?entry-edge:edge-entry;
+                direction.y=0;
+                car.Passenger.Motion=TownStreetMotion.Walk;
+                actors.Add(car.Passenger,500+car.Route,Matrix4x4.TRS(Vector3.Lerp(edge,entry,boarding?1-progress:progress),
+                    Quaternion.LookRotation(direction),Vector3.one),streetTime);
+            }
+        }
+    }
+}

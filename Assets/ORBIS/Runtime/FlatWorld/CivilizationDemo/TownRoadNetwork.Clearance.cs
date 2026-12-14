@@ -1,0 +1,127 @@
+using System;
+using System.Collections.Generic;
+using Orbis.Planet;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class TownRoadNetwork
+    {
+        readonly List<(TownSite site, CityStreetAccess access)> corridor = new();
+
+        bool CutsBuilding(TownMapRoad road)
+        {
+            foreach (var (site,access) in corridor)
+                if (road.CrossesParcels(site,access)) return true;
+            return false;
+        }
+
+        // Fit just the approach to the A* itinerary. Keep the paid waypoints away from town,
+        // validate the actual smoothed ribbon, and use precisely that geometry for travellers.
+        void FitToParcels(Link link,CityStreetAccess a, CityStreetAccess b, ref PlanetLocation[] path,
+            ref float width,ref float startWidth,ref float endWidth)
+        {
+            var route=link.Road;
+            var direct=new List<PlanetLocation>(path);
+            if (route.FitsRoute(direct,width,startWidth,endWidth,corridor)) return;
+
+            var x=link.A; var y=link.B;
+            int last=path.Length-1;
+            var left=new List<PlanetLocation>{path[0]};
+            var right=new List<PlanetLocation>{path[last]};
+            a?.Approaches(x,path[last],left);
+            b?.Approaches(y,path[0],right);
+            bool shortTrip=Separation(x.Location,y.Location)<angle*3;
+            var pairs=new List<(double distance,int i,int j)>();
+            for(int i=0;i<left.Count;i++)
+            for(int j=0;j<right.Count;j++)
+            {
+                double d=Separation(left[i],right[j]);
+                if(d>1e-9)pairs.Add((d+(i+j)*.035*angle,i,j));
+            }
+            pairs.Sort((u,v)=>u.distance.CompareTo(v.distance));
+            var input=new List<PlanetLocation>(path.Length+6);
+            float w=width, sw=startWidth, ew=endWidth;
+            for (int pass=0;pass<3;pass++)
+            {
+                // At a confined gate, taper the local approach to the width of a minor street.
+                // The width of the trunk outside the settlements stays unchanged.
+                if (pass==2)
+                {
+                    if (shortTrip) w=Mathf.Min(width,1.45f*Mathf.Min(x.Scale,y.Scale)/angle);
+                    sw=Mathf.Min(sw,w,1.45f*x.Scale/angle);
+                    ew=Mathf.Min(ew,w,1.45f*y.Scale/angle);
+                    if (sw<=0 || ew<=0) break;
+                }
+                int attempts=0;
+                foreach(var (_,i,j) in pairs)
+                {
+                    if(++attempts>(pass==0?32:10))break;
+                    input.Clear();
+                    input.Add(left[i]);
+                    if (!shortTrip)
+                        for(int k=1;k<last;k++) input.Add(path[k]);
+                    input.Add(right[j]);
+                    if (pass>0 && !RoundBuildings(input,w)) continue;
+                    if (!route.FitsRoute(input,w,sw,ew,corridor)) continue;
+                    path=input.ToArray();
+                    width=w;startWidth=sw;endWidth=ew;
+                    return;
+                }
+            }
+        }
+
+        // Treat the house as a set of tangent corners with space for the verge and the
+        // quadratic trim. This local cartographic operation never adds a new bridge or a
+        // connection across water: FitsRoute rechecks the original corridor's ground mask.
+        bool RoundBuildings(List<PlanetLocation> path, float width)
+        {
+            int budget=16;
+            foreach (var (site,access) in corridor)
+            {
+                double radius=angle*width/site.Scale+.20;
+                var index=access.Parcels;
+                CityPoint Local(PlanetLocation at)
+                {
+                    var v=site.LocalMetres(at);
+                    return new CityPoint(v.x,v.y);
+                }
+                PlanetLocation World(CityPoint p)=>site.Offset(new Vector2((float)p.X,(float)p.Y));
+                for(int i=path.Count-2;i>0;i--)
+                {
+                    var p=Local(path[i]);
+                    if(index.Blocked(p,p,radius))path.RemoveAt(i);
+                }
+                for(int i=1;i<path.Count;i++)
+                {
+                    var a=Local(path[i-1]);var b=Local(path[i]);
+                    var hit=index.FirstHit(a,b,radius);
+                    if(hit==null)continue;
+                    if (budget--<=0 || index.Blocked(a,a,radius) || index.Blocked(b,b,radius))return false;
+                    var centre=(hit[0]+hit[2])*.5;
+                    var x=(hit[1]-hit[0]);var y=(hit[2]-hit[1]);
+                    double pad=radius*1.35+.7;
+                    var corners=CityGeometry.Quad(centre,x.Normalized,x.Length*.5+pad,y.Length*.5+pad);
+                    double best=double.MaxValue;
+                    CityPoint start=default,finish=default;
+                    foreach (var p in corners)
+                    {
+                        if(index.Blocked(a,p,radius))continue;
+                        foreach (var q in corners)
+                        {
+                            if(index.Blocked(p,q,radius) || CityGeometry.TouchesParcel(q,b,radius,hit))continue;
+                            double cost=(p-a).Length+(q-p).Length+(b-q).Length;
+                            if(cost>=best)continue;
+                            best=cost;start=p;finish=q;
+                        }
+                    }
+                    if (best==double.MaxValue)return false;
+                    path.Insert(i,World(start));
+                    if(!start.Equals(finish))path.Insert(i+1,World(finish));
+                    i--;
+                }
+            }
+            return true;
+        }
+    }
+}

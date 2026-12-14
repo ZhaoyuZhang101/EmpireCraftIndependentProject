@@ -1,0 +1,122 @@
+using System;
+using System.Threading.Tasks;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class LivingCitySurface
+    {
+        readonly Material paving;
+        Mesh streetBed, bridgeCasters, openGround;
+#if UNITY_EDITOR
+        internal bool SkipOpenGround;
+#endif
+        System.Collections.Generic.List<(CityPoint a, CityPoint b, float room)> footways;
+        System.Collections.Generic.List<(CityPoint a, CityPoint b)> crossings;
+        Vector3 bedOrigin, bakingAt;
+        float bedCoverage, bakingCoverage;
+        Task<CityStreetPaving> baking;
+        bool pavingFailed;
+        internal int DeckCount {get;private set;}
+        internal bool Paved => streetBed && streetBed.vertexCount > 0;
+
+        // Only detached layout data reaches the worker. The old mesh stays in the command
+        // stream until its successor is uploaded, including while panning across a district.
+        void PrepareStreets()
+        {
+            if (baking != null && baking.IsCompleted)
+            {
+                if (baking.IsCompletedSuccessfully)
+                {
+                    var replacement = baking.Result.CreateMesh();
+                    if (bridgeCasters) UnityEngine.Object.Destroy(bridgeCasters);
+                    bridgeCasters=baking.Result.BridgeCasters();
+                    DeckCount=baking.Result.BuiltBridges;
+                    yards=baking.Result.Yards;
+                    yardGeo=null;
+                    footways = baking.Result.Footways;
+                    crossings = baking.Result.Crossings;
+                    replacement.hideFlags = HideFlags.DontSave;
+                    replacement.UploadMeshData(true);
+                    if (streetBed) UnityEngine.Object.Destroy(streetBed);
+                    streetBed = replacement;
+                    bedOrigin = bakingAt;
+                    bedCoverage = bakingCoverage;
+                }
+                else
+                {
+                    pavingFailed = true;
+                    Debug.LogWarning("City street surface unavailable: " + baking.Exception?.GetBaseException().Message);
+                }
+                baking = null;
+            }
+            if (baking != null || pavingFailed) return;
+            var offset = frame.Centre - bedOrigin;
+            float reach = Mathf.Min(frame.Radius,plan.Era < 4 ? 1600f : 1120f);
+            float required = Mathf.Max(Mathf.Abs(offset.x), Mathf.Abs(offset.z)) + reach;
+            if (streetBed && required <= bedCoverage-64f) return;
+            bakingAt = frame.Centre;
+            bakingCoverage = Mathf.Max(510, reach + 240);
+            var centre = new CityPoint(bakingAt.x,bakingAt.z);
+            float extent = bakingCoverage;
+            var snapshot = plan;
+            baking = Task.Run(()=>CityStreetPaving.Bake(snapshot.City,snapshot.Layout,centre,extent));
+        }
+
+        void DrawStreets(FlatScrollNavigator nav)
+        {
+            if (!streetBed || !paving) return;
+            FlatSkyRenderer.CopySurfaceLighting(nav.SurfaceMaterial,paving);
+            paving.SetMatrix(ClipId,frame.Clip);
+            paving.SetFloat("_CityPixelsPerMetre",frame.PixelsPerMetre);
+            paving.SetVector(RadialId,frame.Radial);
+            foreach(var n in adjoining)
+            {
+                if (!n.drawing || !n.streetBed) continue;
+                commands.DrawMesh(n.streetBed,n.placement,paving,0,0);
+                Batches++;
+            }
+            commands.DrawMesh(streetBed,Matrix4x4.identity,paving,0,0);
+            Batches++;
+        }
+
+        // Roads already receive shadows. The uncovered terrain belongs to
+        // another depth target, so use the bridge receiver's transparent
+        // material only where the street pass left depth untouched. It does
+        // not paint a base colour and is never submitted as a caster.
+        void ReceiveOnTerrain()
+        {
+            if(!paving || !streetBed || ShadowResolution==0)return;
+#if UNITY_EDITOR
+            if(SkipOpenGround)return;
+#endif
+            if(!openGround)
+            {
+                openGround=new Mesh{name="Street / open ground light",hideFlags=HideFlags.DontSave};
+                openGround.vertices=new[]{new Vector3(-1,0,-1),new Vector3(1,0,-1),new Vector3(1,0,1),new Vector3(-1,0,1)};
+                openGround.normals=new[]{Vector3.up,Vector3.up,Vector3.up,Vector3.up};
+                openGround.colors32=new Color32[4];
+                openGround.triangles=new[]{0,2,1,0,3,2};
+                openGround.UploadMeshData(true);
+            }
+            float half=frame.Radius+4;
+            var at=new Vector3(frame.Centre.x,-.014f,frame.Centre.z);
+            commands.DrawMesh(openGround,Matrix4x4.TRS(at,Quaternion.identity,new Vector3(half,1,half)),paving,0,0);
+            Batches++;
+        }
+
+        void ReleaseStreets()
+        {
+            if (streetBed) UnityEngine.Object.Destroy(streetBed);
+            if (bridgeCasters) UnityEngine.Object.Destroy(bridgeCasters);
+            streetBed = bridgeCasters = null;
+            DeckCount=0;
+            yardGeo=null;
+            yards=null;
+            footways = null;
+            crossings = null;
+            baking = null;
+            pavingFailed = false;
+        }
+    }
+}

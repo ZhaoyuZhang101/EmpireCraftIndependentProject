@@ -49,6 +49,7 @@ namespace Orbis.Flat
         internal const byte ProjectedRoadCode = 5;
         readonly Dictionary<int,int> projectedRoadSpans = new Dictionary<int,int>();
         internal int RoadCoverageRevision { get; private set; }
+        internal CityRoadCover StreetCover { get; private set; }
         internal bool HasProjectedRoad(int tile) => projectedRoadSpans.ContainsKey(tile);
         readonly HashSet<int> dirtyRoadSymbols = new HashSet<int>();
         FlatRiverAtlas riverAtlas;
@@ -100,6 +101,7 @@ namespace Orbis.Flat
         }
         void BindWorld(WorldData world,int maximumTextureSize)
         {
+            if (!ReferenceEquals(World,world)) StreetCover=new CityRoadCover(world.Width);
             World=world;
             // Keep large worlds' two interpolated months at full tile resolution.
             vegetationMonthPair=world.Width>2048||Math.Max((world.Width+2)*3,(world.Height+2)*4)>maximumTextureSize;

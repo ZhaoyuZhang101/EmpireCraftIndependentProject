@@ -48,6 +48,28 @@ def generated_header(text, path):
         # first monthly corps update must not clear routes found during pause.
         rest = rest.replace("        RoadNetwork.ResetWorldState();",
                             "        // The host owns road planning independently of the army. WorldSwitch resets both systems.")
+    if path == "Scripts/GeneralSystems/CityPopulationSystem.cs":
+        # City.People is a defensive snapshot. Do not copy it for every
+        # subscript inside Census; the world maintains an ordered read index.
+        start = rest.index("    public static void Census(City city,")
+        end = rest.index("        if (keepBackground",start)
+        block = rest[start:end].replace("if (city.People != null)",
+            "var censusResidents = city.World.Residents.In(city);\n        if (censusResidents.Count != 0)")
+        rest = rest[:start] + block.replace("city.People.Count", "censusResidents.Count").replace(
+            "city.People[i]", "censusResidents[i]") + rest[end:]
+    if path == "Scripts/GeneralSystems/VirtualGenealogySystem.cs":
+        # A travelling or recorded person is still a live individual, not
+        # background population. Preserve the host guard across regeneration.
+        signature = "    public static bool TryVirtualize(Person actor, City city)\n    {"
+        guard = "        if (EmpireWorld.Current?.Lives.Protected(actor) == true) return false;"
+        if guard not in rest:
+            if signature not in rest:
+                raise ValueError("VirtualGenealogySystem.TryVirtualize signature changed")
+            rest = rest.replace(signature, signature + "\n" + guard, 1)
+    if path == "Scripts/GeneralSystems/StateSettlementSystem.cs":
+        # Settlement and its treasury reserve must use the same territorial cap as city growth.
+        rest = rest.replace("StateSettlementRules.AtZoneLimit(city.zones.Count, ModClass.CITY_MAX_ZONES)",
+                            "CityExpansionPatch.AtLimit(city)")
     return first + "\n" + rest
 
 

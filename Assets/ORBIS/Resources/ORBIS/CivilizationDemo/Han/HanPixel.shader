@@ -39,6 +39,11 @@ Shader "ORBIS/Civilization/Han RT Pixel"
         #endif
 
         #include "HanTownPose.cginc"
+        #ifdef HAN_STREET
+            #include "../../CityStreetLighting.cginc"
+            float3 _StreetEye;
+            float _StreetPpm;
+        #endif
         sampler2D _HanPalette;
         float4 _HanPalette_TexelSize;
         struct HanVaryings
@@ -57,6 +62,9 @@ Shader "ORBIS/Civilization/Han RT Pixel"
                 float3 worldPosition : TEXCOORD9;
             #endif
             float bindHeight : TEXCOORD10;
+            #if defined(HAN_STREET) && defined(UNITY_PASS_FORWARDBASE)
+                float3 streetShadow : TEXCOORD11;
+            #endif
         };
 
         float screenPixelsPerMetre(float eyeDepth)
@@ -77,20 +85,59 @@ Shader "ORBIS/Civilization/Han RT Pixel"
         {
             UNITY_SETUP_INSTANCE_ID(v);
             HanVaryings o;
+            UNITY_INITIALIZE_OUTPUT(HanVaryings,o);
             o.look = UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanLook);
             applyPose(v, currentPose());
             o.bindHeight = gHanBindHeight;
             o.part = v.part;
             o.fabric = v.fabric;
             float3 worldKey, worldUp;
-            FlatModelLight light = TownModelLight(UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanFooting).xyz,
-                UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanMapNorth).xyz, worldKey, worldUp);
+            #ifdef HAN_STREET
+                float4 ray;
+                FlatModelLight light = FlatModelLighting(_CityRadial, OrbisFastWeatherUV(_CityRadial),ray);
+                worldKey = light.key;
+                worldUp = float3(0,1,0);
+            #else
+                FlatModelLight light = TownModelLight(UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanFooting).xyz,
+                    UNITY_ACCESS_INSTANCED_PROP(HanPeople, _HanMapNorth).xyz, worldKey, worldUp);
+            #endif
             o.worldKey = worldKey;
             o.irradianceAndDirect = half4(light.irradiance, light.direct);
             o.localKeyAndWarmth = half4(light.key, light.warmth);
             float3 worldNormal = UnityObjectToWorldNormal(v.normal);
             o.worldNormalAndUp = float4(worldNormal, dot(worldNormal, worldUp));
             float3 worldPosition = mul(unity_ObjectToWorld, v.vertex).xyz;
+            #ifdef HAN_STREET
+            // Same mesh, atlas, garment palette and pose as the original town residents.
+            // The close neighbourhood has its own depth buffer in surveyed metres.
+            float pixelsPerMetre = _StreetPpm;
+            float block = clamp(floor(pixelsPerMetre / 54 + .5), 1, 8);
+            o.pixelAndEye = float4(block,_StreetEye);
+            o.pos = mul(_CityClip,float4(worldPosition,1));
+            if (block>1)
+            {
+                float4 origin = mul(_CityClip,float4(unity_ObjectToWorld._m03_m13_m23,1));
+                float2 delta = (o.pos.xy-origin.xy)*.5*_ScreenParams.xy;
+                o.pos.xy += (floor(delta/block+.5)*block-delta)*(1.65/_ScreenParams.xy);
+            }
+            if (outline)
+            {
+                float2 normal = mul((float3x3)_CityClip,worldNormal).xy*_ScreenParams.xy;
+                normal *= rsqrt(max(dot(normal,normal),.0001));
+                float4 middle = mul(_CityClip,mul(unity_ObjectToWorld,float4(0,.9,0,1)));
+                float2 radial = (o.pos.xy-middle.xy)*_ScreenParams.xy;
+                radial *= rsqrt(max(dot(radial,radial),.0001));
+                float2 ring = normal + radial*1.5;
+                float2 dir=lerp(normal,ring*rsqrt(max(dot(ring,ring),.0001)),_GongbiInkLine);
+                float width=lerp(min(block*.46,2.0)*smoothstep(7,27,pixelsPerMetre),
+                                     clamp(block,1.5,4.0)*smoothstep(2.5,6,pixelsPerMetre),_GongbiInkLine);
+                o.pos.xy+=dir*width*(2/_ScreenParams.xy);
+            }
+            #ifdef UNITY_PASS_FORWARDBASE
+                o.worldPosition=worldPosition;
+                o.streetShadow=CityShadowProjection(worldPosition,ray);
+            #endif
+            #else
             float3 view = UnityWorldToViewPos(worldPosition);
             float pixelsPerMetre = screenPixelsPerMetre(-view.z);
             float block = clamp(floor(pixelsPerMetre / 54 + .5), 1, 8);
@@ -125,6 +172,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             #ifdef UNITY_PASS_FORWARDBASE
                 o.worldPosition = worldPosition;
                 TRANSFER_SHADOW(o);
+            #endif
             #endif
             return o;
         }
@@ -211,7 +259,13 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             if (i.part.w == 3) row = facePigment(p, i.look.x, fmod(i.look.y, 10));
             FlatModelLight light = pixelLight(i);
             half lightCosine = dot(n.xyz, i.worldKey);
-            half shadow = SHADOW_ATTENUATION(i);
+            #ifdef HAN_STREET
+                half shadow = 1-.95h*CityShadow(i.streetShadow,i.worldPosition.y);
+                half3 watch=CityLanternLight(i.worldPosition,n.xyz);
+            #else
+                half shadow = SHADOW_ATTENUATION(i);
+                half3 watch=TownWatchDiffuse(i.worldPosition,n.xyz);
+            #endif
             half3 indirect, direct;
             FlatModelDiffuseParts(light, n.w, lightCosine, indirect, direct);
             // Column 2 is the authored base pigment. The other columns already
@@ -221,7 +275,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
                 ? modernGarment(floor(i.look.y / 10), i.bindHeight, p.xy)
                 : pigment.rgb;
             half3 albedo = GammaToLinearSpace(GongbiPigment(rawRgb));
-            half3 colour = albedo * (indirect + direct * shadow + TownWatchDiffuse(i.worldPosition, n.xyz));
+            half3 colour = albedo * (indirect + direct * shadow + watch);
             if (pigment.a > .5 && lightCosine > 0)
             {
                 float3 halfway = i.worldKey + normalize(i.pixelAndEye.yzw);
@@ -255,6 +309,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             Cull Front ZWrite Off
             CGPROGRAM
             #pragma target 3.5
+            #pragma multi_compile_local __ HAN_STREET
             #pragma vertex vertInk
             #pragma fragment fragInk
             #pragma multi_compile_instancing
@@ -267,6 +322,7 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             Cull Off ZWrite On
             CGPROGRAM
             #pragma target 3.5
+            #pragma multi_compile_local __ HAN_STREET
             #pragma vertex vertBody
             #pragma fragment fragBody
             #pragma multi_compile_fwdbase nolightmap nodirlightmap nodynlightmap novertexlight
@@ -298,6 +354,42 @@ Shader "ORBIS/Civilization/Han RT Pixel"
             {
                 clip(i.visibility);
                 SHADOW_CASTER_FRAGMENT(i)
+            }
+            ENDCG
+        }
+        // Issued explicitly by LivingCitySurface only. The height pass uses the same
+        // posed vertices and visibility bits as the colour/outline passes.
+        Pass
+        {
+            Name "StreetCaster"
+            Tags { "LightMode"="OrbisStreetHeight" }
+            Cull Off ZTest Always ZWrite Off Blend One One BlendOp Max ColorMask R
+            CGPROGRAM
+            #pragma target 4.0
+            #pragma multi_compile_instancing
+            #pragma vertex vertStreetShadow
+            #pragma fragment fragStreetShadow
+            #include "../../CityStreetLighting.cginc"
+            struct StreetShadowVarying { float4 pos: SV_POSITION; float2 data: TEXCOORD0; };
+            StreetShadowVarying vertStreetShadow(HanVertex v)
+            {
+                UNITY_SETUP_INSTANCE_ID(v);
+                applyPose(v,currentPose());
+                float3 p=mul(unity_ObjectToWorld,v.vertex).xyz;
+                float3 sun=normalize(_FlatSun+float3(0,1e-7,0));
+                float4 ray=FlatModelSunShadowRay(FlatGeographicLight(OrbisFastWeatherUV(_CityRadial),sun).xzy,0);
+                StreetShadowVarying o;
+                o.pos=float4(CityShadowProjection(p,ray).xy*2-1,.5,1);
+                #if UNITY_UV_STARTS_AT_TOP
+                    o.pos.y=-o.pos.y;
+                #endif
+                o.data=float2(p.y,visiblePart(v.part.w,UNITY_ACCESS_INSTANCED_PROP(HanPeople,_HanLook).w));
+                return o;
+            }
+            float4 fragStreetShadow(StreetShadowVarying i) : SV_Target
+            {
+                clip(i.data.y);
+                return max(0,i.data.x);
             }
             ENDCG
         }

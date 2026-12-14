@@ -31,15 +31,18 @@ namespace Orbis.Flat
         }
 
         VisualElement wbBackdrop, wbShell, wbWindow;
-        Label wbTitle, wbTitleSub;
+        Label wbTitle, wbTitleSub, pioneerNext;
+        VisualElement pioneerLadder;
+        readonly Label[] pioneerSteps=new Label[PioneerProgress.Count];
         Button wbCloseBtn;
-        readonly Button[] wbTabs = new Button[4];
-        readonly VisualElement[] wbTabPages = new VisualElement[4];
+        readonly Button[] wbTabs = new Button[5];
+        readonly VisualElement[] wbTabPages = new VisualElement[5];
         int wbActiveTab;
 
         // Hero 6-stat labels + central crest banner
         Label wbStatPop, wbStatBuildings, wbStatArea, wbStatSuburbs, wbStatOutMig, wbStatTransitOrGarrison;
         Label wbStatTransitKey;
+        Button visitStation;
         VisualElement wbEmblemBanner;
         Label wbEmblemGlyph, wbEmblemTag;
 
@@ -108,9 +111,9 @@ namespace Orbis.Flat
             focusBtn.AddToClassList("wb-rail-action");
             leftRail.Add(focusBtn);
 
-            string[] tabTitles = { "总览", "特质", "仓兵", "郊区" };
-            string[] tabTips = { "城市总览与市政控制", "城市特质、现代分区与百城形态布局", "城市仓库与守军募兵", "城区人口、撤村并区与外围卫星村镇" };
-            for (int i = 0; i < 4; i++)
+            string[] tabTitles = { "总览", "特质", "仓兵", "郊区", "人物" };
+            string[] tabTips = { "城市总览与市政控制", "城市特质、现代分区与百城形态布局", "城市仓库与守军募兵", "城区人口、撤村并区与外围卫星村镇", "在城人物、亲属与行迹" };
+            for (int i = 0; i < wbTabs.Length; i++)
             {
                 int idx = i;
                 var btn = new Button(() => SelectCityWindowTab(idx)) { text = tabTitles[i], tooltip = tabTips[i] };
@@ -155,7 +158,10 @@ namespace Orbis.Flat
             hero.Add(leftStats);
             wbStatPop = AddHeroStat(leftStats, "人口", new Color(0.95f, 0.56f, 0.44f), out _);
             wbStatBuildings = AddHeroStat(leftStats, "建筑", new Color(0.45f, 0.80f, 0.44f), out _);
-            wbStatArea = AddHeroStat(leftStats, "城区", new Color(0.92f, 0.78f, 0.38f), out _);
+            wbStatArea = AddHeroStat(leftStats, "占地", new Color(0.92f, 0.78f, 0.38f), out _);
+            wbStatBuildings.name="townSurveyCount";
+            wbStatArea.name="townSurveyArea";
+            wbStatArea.pickingMode=wbStatBuildings.pickingMode=PickingMode.Position;
 
             var emblemBox = new VisualElement { pickingMode = PickingMode.Ignore };
             emblemBox.AddToClassList("wb-emblem-box");
@@ -190,6 +196,17 @@ namespace Orbis.Flat
             wbTabPages[0] = page0;
 
             var secSummary = MakeSection(page0, "营造与城市概况", out _);
+            pioneerLadder = new VisualElement { pickingMode = PickingMode.Ignore, name="pioneerStages" };
+            pioneerLadder.AddToClassList("town-stage-list");
+            secSummary.Add(pioneerLadder);
+            for(int i=0;i<pioneerSteps.Length;i++)
+            {
+                var step=Text(pioneerLadder,"town-stage");
+                step.text=PioneerProgress.Label((PioneerStage)i);
+                pioneerSteps[i]=step;
+            }
+            pioneerNext=Text(secSummary,"town-stage-note");
+            pioneerNext.name="pioneerNextStep";
             secSummary.Add(realmName);
             secSummary.Add(work);
             secSummary.Add(track);
@@ -211,6 +228,12 @@ namespace Orbis.Flat
             secGov.Add(wbGridGovernance);
 
             var secMod = MakeSection(page1, "现代分区与交通", out wbCountModern);
+            visitStation=Action(secMod,"前往火车站",()=>wbOwner.VisitStation(wbOwner.CityWindowSite));
+            visitStation.name="townVisitStation";
+            visitStation.style.flexShrink=0;
+            visitStation.style.height=30;
+            visitStation.style.alignSelf=Align.Stretch;
+            visitStation.tooltip="在地图上定位本站，查看客运列车及其停靠站台。";
             wbGridModern = new VisualElement { pickingMode = PickingMode.Ignore };
             wbGridModern.AddToClassList("wb-tile-grid");
             secMod.Add(wbGridModern);
@@ -239,6 +262,8 @@ namespace Orbis.Flat
                 wbResourceVals[i] = Text(card, "wb-stat-val");
             }
 
+            BuildFarmButton(secRes);
+            BuildShipmentLedger(page2);
             var secRecruit = MakeSection(page2, "驻军招募与兵员配额", out _);
             secRecruit.Add(recruitment);
 
@@ -255,6 +280,7 @@ namespace Orbis.Flat
             var secSubs = MakeSection(page3, "外围郊区卫星村镇名录", out _);
             wbSuburbsList = new VisualElement { pickingMode = PickingMode.Ignore };
             secSubs.Add(wbSuburbsList);
+            InitializeCityRegister(body);
 
             // Interactive WorldBox Floating Dark Tooltip Card (over lower window area!)
             wbTooltip = new VisualElement { name = "townCityTraitTooltip", pickingMode = PickingMode.Ignore };
@@ -370,6 +396,8 @@ namespace Orbis.Flat
                 HideTraitTooltip();
                 return;
             }
+            if (wbActiveTab==4) RefreshCityRegister(site);
+            if (wbActiveTab==2) { UpdateShipmentLedger(site); UpdateFarmButton(site); }
             if (wbLastSiteKey != site.Key)
             {
                 wbLastSiteKey = site.Key;
@@ -380,7 +408,20 @@ namespace Orbis.Flat
             // Header plaque
             bool isCapital = view != null ? view.IsCapitalSeat : (!site.Village && site.City != null && site.City.IsCapital());
             wbTitle.text = site.Name;
-            string subRole = site.Village ? ProvinceSettlementSystem.StageName(site.Rural) : (isCapital ? "国都·首府" : "首府");
+            bool founded=town.HasPioneerMilestones;
+            var settlement=founded ? town.PioneerGrowth : default;
+            Visible(pioneerLadder,founded);
+            Visible(pioneerNext,founded);
+            if(founded)
+            {
+                for(int i=0;i<pioneerSteps.Length;i++)
+                {
+                    pioneerSteps[i].EnableInClassList("town-stage-complete",i<(int)settlement.Stage);
+                    pioneerSteps[i].EnableInClassList("town-stage-current",i==(int)settlement.Stage);
+                }
+                pioneerNext.text=town.NextPioneerWork(settlement,stock?.Wood ?? 0);
+            }
+            string subRole = founded ? (isCapital ? "国都 · " : "")+settlement.Name : site.Village ? ProvinceSettlementSystem.StageName(site.Rural) : (isCapital ? "国都·首府" : "首府");
             string parentSuffix = site.Village && site.City != null ? $" · 属{site.City.Name}首府" : "";
             wbTitleSub.text = $"{site.Realm} · {subRole}{parentSuffix}";
 
@@ -400,7 +441,7 @@ namespace Orbis.Flat
                 wbEmblemBanner.style.backgroundColor = new Color(0.20f, 0.46f, 0.68f, 1f);
             }
             wbEmblemGlyph.text = !string.IsNullOrEmpty(site.Name) ? site.Name.Substring(0, 1) : "城";
-            wbEmblemTag.text = town.IsModernMetropolis ? "现代都市"
+            wbEmblemTag.text = founded ? settlement.Name : town.IsModernMetropolis ? "现代都市"
                 : town.HasRailway ? "工业时代"
                 : site.Village ? ProvinceSettlementSystem.StageName(site.Rural)
                 : (town.HasHistoricGreatCityFabric && town.HistoricWardCount > 0 ? TownSettlement.HistoricArchetypeName(town.HistoricArchetype) : "大省首府");
@@ -420,11 +461,27 @@ namespace Orbis.Flat
                 outMig = OverlandEconomyDirector.GetCitySuburbanOutMigrants(site.City.World, site.City.Id);
             }
             wbStatPop.text = pop.ToString("N0");
+            var survey=wbOwner.CityMaps?.Access(site.Key);
+            bool published=survey is { Pioneer:false };
+            Visible(visitStation,published && survey.Station.HasValue);
+            visitStation.SetEnabled(wbOwner.MayVisitStation);
+            if(published) totalBuildings=survey.Structures;
+            double area=published?survey.BuildingFootprint:town.InternalAreaSqM;
             wbStatBuildings.text = totalBuildings.ToString("N0");
-            wbStatArea.text = $"{town.InternalAreaSqM:N0}㎡";
+            wbStatBuildings.tooltip=published?$"街区实测，另有 {survey.SitesInProgress} 处在建，不计渔船":"据聚落建设账册统计";
+            wbStatArea.text = area>10000?$"{area/10000:N2} 公顷":$"{area:N0}㎡";
+            wbStatArea.tooltip=published?"已建成建筑的首层占地面积，不含道路与空地":"聚落规划范围面积";
             wbStatSuburbs.text = town.Village ? "-" : subCount.ToString();
             wbStatOutMig.text = town.Village ? (site.Rural != null ? OverlandEconomyDirector.GetSuburbanMigrantsOf(site.City?.World, site.Rural.id).ToString() : "0") : outMig.ToString();
-            if (town.IsModernMetropolis && view != null)
+            var streets=wbOwner.InStreets && wbOwner.Streets.Site.Key==site.Key ? wbOwner.Streets : null;
+            wbStatTransitOrGarrison.tooltip="";
+            if (streets?.Plan.Era>=5)
+            {
+                wbStatTransitKey.text="车辆/公交";
+                wbStatTransitOrGarrison.text=$"{streets.Riders.Count} / {streets.BusCount}";
+                wbStatTransitOrGarrison.tooltip="当前街区的通勤车辆与其中的公交车数量，城际货单另计";
+            }
+            else if (town.IsModernMetropolis && view != null)
             {
                 wbStatTransitKey.text = "车流/轻轨";
                 wbStatTransitOrGarrison.text = $"{view.ModernVehicleCount} / {view.ModernTramCount}";
@@ -463,6 +520,8 @@ namespace Orbis.Flat
                 ^ (town.ModernCbdBlocks * 1013) ^ (town.ModernIndustrialBlocks * 2027) ^ (town.ModernSuburbanFringeBlocks * 4099)
                 ^ (town.HistoricWardCount * 5381) ^ ((int)town.HistoricArchetype * 199)
                 ^ (town.AnnexedVillageNames.Count * 8191) ^ (subCount * 16381) ^ (outMig * 31) ^ (town.IsNight ? 104729 : 0)
+                ^ ((streets?.Riders.Count??0)*7919) ^ ((streets?.BusCount??0)*4127)
+                ^ (streets?.ServingRail==true?509:0)
                 ^ (wbPinnedTooltipKey != null ? wbPinnedTooltipKey.GetHashCode() : 0);
             if (hash == wbLastRefreshHash) return;
             wbLastRefreshHash = hash;
@@ -520,6 +579,8 @@ namespace Orbis.Flat
                 }
             };
 
+            var streets=wbOwner.InStreets && wbOwner.Streets.Site.Key==site.Key ? wbOwner.Streets : null;
+            bool liveRoads=streets?.Plan.Era>=5;
             var modSpecs = new List<CityTraitSpec>
             {
                 new CityTraitSpec
@@ -548,19 +609,23 @@ namespace Orbis.Flat
                 },
                 new CityTraitSpec
                 {
-                    Code = "路网", ShortSub = "正交干道", Title = "现代正交分级路网", CategoryTag = "现代路网",
-                    Metrics = view != null ? $"在途车流: {view.ModernVehicleCount} 辆  |  独立斑马线路口" : "四级道路体系",
-                    Desc = "取消突兀的环形切街道路，采用纯粹正交主干道与无黄线社区支路网格，配独立沥青十字路口与人行道斑马线，直连城际高速。",
-                    Foot = "城际复线铁路专连城市之间，城—村走廊全部采用高速公路。",
-                    BgColor = new Color(0.36f, 0.38f, 0.44f), Active = town.IsModernMetropolis
+                    Code = "路网", ShortSub = "市内通勤", Title = "现代街道与公交", CategoryTag = "现代路网",
+                    Metrics = liveRoads ? $"街区车流 {streets.Riders.Count} 辆  ·  公交 {streets.BusCount} 辆"
+                        : view!=null ? $"在途车流 {view.ModernVehicleCount} 辆" : "放大到街区查看车流",
+                    Desc = "市内车辆沿实际车道靠右行驶，在斑马线前让行。公交车在有连续人行道的路段停靠。",
+                    Foot = "悬停查看车速和载客情况。这里按城区人口抽样显示通勤车辆，货运数量请查物流账本。",
+                    BgColor = new Color(0.36f, 0.38f, 0.44f), Active = liveRoads || town.IsModernMetropolis
                 },
                 new CityTraitSpec
                 {
-                    Code = "轻轨", ShortSub = "轨交", Title = "中轴绿轨轻轨电车", CategoryTag = "公共交通",
-                    Metrics = view != null ? $"运行列车: {view.ModernTramCount} 列" : "城市轨道交通",
-                    Desc = "宽阔主轴林荫大道中央铺设草坪轨道与双节轻轨电车，串联历史古城门、CBD 核心与外围换乘枢纽。",
-                    Foot = "与双向多车道沥青车流及人行道严格分道运行。",
-                    BgColor = new Color(0.26f, 0.58f, 0.46f), Active = town.IsModernMetropolis && (view == null || view.ModernTramCount > 0)
+                    Code = "铁路", ShortSub = "客运", Title = "城市客运铁路", CategoryTag = "公共交通",
+                    Metrics = streets?.ServingRail==true
+                        ? $"{(streets.Railway.Modern?"市郊电车":"蒸汽客车")} · 行车区间 {streets.Railway.East-streets.Railway.West:N0} 米"
+                        : view!=null ? $"运行列车 {view.ModernTramCount} 列" : "在车站附近观察列车",
+                    Desc = "列车沿穿过本站的连续铁路行驶，在站台停靠，抵达线路尽头后折返。",
+                    Foot = "放大到站台可以看到乘客上下车。市内客运按街景抽样展示。",
+                    BgColor = new Color(0.26f, 0.58f, 0.46f), Active = streets?.ServingRail==true ||
+                        view!=null && town.IsModernMetropolis && view.ModernTramCount>0
                 },
                 new CityTraitSpec
                 {
@@ -676,7 +741,7 @@ namespace Orbis.Flat
             }
             wbSuburbsSummary.text = town.Village
                 ? $"当前等级：{ProvinceSettlementSystem.StageName(site.Rural)} · 常住人口 {site.Population:N0} 人 · 归属首府：{site.City?.Name ?? "无"}{warCaptureText}"
-                : $"首府人口 {site.Population:N0} 人  |  下辖聚落/县城 {subCount} 处  |  累计外迁落户 {outMig} 人{warCaptureText}";
+                : $"{(town.HasPioneerMilestones ? town.PioneerRank : "首府")}人口 {site.Population:N0} 人  |  下辖聚落/县城 {subCount} 处  |  累计外迁落户 {outMig} 人{warCaptureText}";
 
             wbSuburbsList.Clear();
             if (!town.Village && site.City != null)

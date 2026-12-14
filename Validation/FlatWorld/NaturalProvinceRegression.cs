@@ -299,8 +299,15 @@ internal static class NaturalProvinceRegression
         var river = NaturalProvinceMap.Build(w, CancellationToken.None);
         int CountSameBank(NaturalProvinceMap map) => Enumerable.Range(8, 48)
             .Count(y => map.ProvinceAt(w.Index(65, y)) == map.ProvinceAt(w.Index(66, y)));
-        Check(CountSameBank(river) == 0, "surveyed river crossing tile faces must strictly separate its banks");
         Console.WriteLine($"WGS84 survey-only transect, same ID across the measured river: plain {CountSameBank(plain)}, river {CountSameBank(river)} of 48.");
+        Check(Enumerable.Range(8, 48).All(y => NaturalProvinceMap.HasRiverCurveCrossing(w, w.Index(65, y), w.Index(66, y))),
+            "the survey fixture must cross all measured tile faces");
+        Check(CountSameBank(river) == 0, "surveyed river crossing tile faces must strictly separate its banks");
+        CheckMap(w, river);
+        var rebuilt = plain.Clone();
+        rebuilt.ReconcileAfterRebuild(w, default);
+        Check(CountSameBank(rebuilt) == 0, "an updated survey must split banks even when the bed heights are unchanged");
+        CheckMap(w, rebuilt);
 
         // The saved labels restore before Earth resources are attached. A one-cell
         // extension on the east bank must subsequently respect the measured river
@@ -421,6 +428,19 @@ internal static class NaturalProvinceRegression
 
     static void LocalLandforms()
     {
+        var bend = Sea();
+        var valley = Land(bend, 10, 30, 4, 3);
+        var oldValley = new int[bend.Count];
+        foreach (int tile in valley) oldValley[tile] = 1;
+        var banks = NaturalProvinceMap.Restore(bend, oldValley, 2);
+        int spring = bend.Index(11, 31);
+        bend.Water[spring] = WaterKind.River;
+        banks.UpdateLocal(bend, new[] { spring });
+        Check(banks.ProvinceAt(spring - 1) != banks.ProvinceAt(spring + 1) &&
+            banks.ProvinceAt(spring - bend.Width) != banks.ProvinceAt(spring + bend.Width),
+            "a short locally drawn river cannot leave both banks connected around its source");
+        CheckMap(bend, banks);
+
         var w = Sea();
         var ridgeSite = Land(w, 20, 30, 7, 2);
         var shelf = Land(w, 40, 30, 6, 4);
@@ -560,6 +580,20 @@ internal static class NaturalProvinceRegression
         var timer = Stopwatch.StartNew();
         var map = NaturalProvinceMap.Build(world, token);
         timer.Stop();
+        int sameBank = 0, crossedFaces = 0;
+        for (int t = 0; t < world.Count; t++)
+        {
+            if (map.ProvinceAt(t) <= 0) continue;
+            for (int d = 1; d < 4; d += 2)
+            {
+                int n = world.Neighbor(t, d);
+                if (n < 0 || map.ProvinceAt(n) <= 0 || !NaturalProvinceMap.HasRiverCurveCrossing(world, t, n)) continue;
+                crossedFaces++;
+                if (map.ProvinceAt(t) == map.ProvinceAt(n)) sameBank++;
+            }
+        }
+        Console.WriteLine($"Earth{width}: {sameBank} unsplit province faces out of {crossedFaces} river crossings.");
+        Check(crossedFaces > 0 && sameBank == 0, "every measured river crossing must separate Earth provinces");
         var france = new HashSet<int>();
         var polar = new HashSet<int>();
         for (int row = 0; row < world.Height; row++)
