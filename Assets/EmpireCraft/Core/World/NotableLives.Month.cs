@@ -42,7 +42,7 @@ namespace EmpireCraft.Core
                 ordered.Clear();
                 foreach(var town in recount)if(town.Alive)ordered.Add(town);
                 ordered.Sort((a,b)=>a.Id.CompareTo(b.Id));
-                if(CityPopulationSystem.AbstractPopulationEnabled)
+                if(PortedSystems.Enabled && CityPopulationSystem.AbstractPopulationEnabled)
                     foreach(var c in ordered)
                         CityPopulationSystem.Census(c,CityPopulationSystem.Get(c),true,true);
                 recount.Clear();
@@ -77,7 +77,7 @@ namespace EmpireCraft.Core
             // transfers that worker's per-capita reserve through the existing seam.
             if(phase==0 && city.Population>=450 && wanderer==null && familiars<3 && w.Chance(Stream,city.Id,11)<.36)
             {
-                if(available==null && immigrants>0 && CityPopulationSystem.AbstractPopulationEnabled &&
+                if(available==null && immigrants>0 && PortedSystems.Enabled && CityPopulationSystem.AbstractPopulationEnabled &&
                     CityPopulationSystem.BackgroundOfClass(city,SocialClass.Peasant)>=80)
                 {
                     available=CityPopulationSystem.SpawnCivilianOfClass(city,SocialClass.Peasant);

@@ -32,12 +32,17 @@ namespace Orbis.Flat
             actors?.BeginStreets(frame.PixelsPerMetre,plan.Era>=4);
         }
 
+        readonly List<Person> prominent = new List<Person>();
+        readonly HashSet<int> represented = new HashSet<int>();
+        int livesRevision;
+
         static bool Eligible(Person p, City city)
         {
-            if (p == null || !p.Alive || p.City != city || !p.IsProfessionCitizen || p.IsRuler() || !p.IsAdult()) return false;
-            var members = city.World.AW3?.Schools?.Memberships;
-            return members == null || !members.TryGetValue(p.Id, out var member) ||
-                member == null || !member.Active || !member.InTransit;
+            if (city==null || !city.World.Lives.IsPresent(p,city)) return false;
+            if (p.IsRuler() && city.Realm?.Capital==city) return false; // an audience has its own pose
+            if (p.IsProfessionCitizen && p.IsAdult()) return true;
+            return city.World.AgeOf(p)>=4 && (PersonRegister.Roles(city.World,p)!=LifeRole.None ||
+                city.World.Lives.For(p)?.MayReadTree==true);
         }
 
         // The same bounded street register as the pioneer-town view. Visiting a city
@@ -48,7 +53,10 @@ namespace Orbis.Flat
             int count = Mathf.Min(TownCrowdPopulation.Capacity,Mathf.Max(0,site.Population - Town.People.Length));
             count = Mathf.Min(count,Mathf.CeilToInt(Mathf.Sqrt(Mathf.Max(1,site.Population))*(site.Village ? 1.55f : 4f)));
             int revision=ledger?.World.Residents.Revision(ledger)??0;
-            if (residents.Count == count && censusMonth == (ledger?.World.Month ?? 0) && revision==censusRevision) return;
+            int lives=ledger?.World.Lives.Revision??0;
+            if (residents.Count == count && censusMonth == (ledger?.World.Month ?? 0) && revision==censusRevision && lives==livesRevision) return;
+            livesRevision=lives;
+            represented.Clear();
             censusRevision=revision;
             censusMonth = ledger?.World.Month ?? 0;
             RoomResident=null;
@@ -57,27 +65,53 @@ namespace Orbis.Flat
             if (n == 0 || count == 0) return;
             int perRoute = (count+n-1)/n;
 
-            void Resident(Person record)
+            void Resident(Person record,TownCrowdRoute together=null,Person companion=null,float spot=0)
             {
                 int slot = residents.Count;
                 int key = record?.Id ?? TownSettlement.MaxCrew+slot;
-                uint seed = TownCrowdResident.Hash(unchecked((uint)site.Key * 2654435761u + (uint)key * 251u + (record == null ? 0u : 1u)));
+                uint seed = record!=null ? ledger.World.Lives.Appearance(record) :
+                    TownCrowdResident.Hash(unchecked((uint)site.Key * 2654435761u + (uint)key * 251u));
                 int rank = slot/n;
-                var route = routes.Routes[slot%n];
-                var who = new TownCrowdResident(site,slot,record,route,seed,false,rank,perRoute,(rank&1)==0 ? 1 : -1);
+                var route = together ?? routes.Routes[slot%n];
+                var who = new TownCrowdResident(site,slot,record,route,seed,companion!=null,rank,perRoute,(rank&1)==0 ? 1 : -1,companion,spot);
+                if (record != null) represented.Add(record.Id);
                 if (record == null)
                     who.Household = Town.RegisterStreetResident(who.Person.Id,who.Name,who.Age,who.Female,who.Trade);
                 residents.Add(who);
             }
             if (!site.Village && ledger != null)
             {
-                var present=ledger.World.Residents.In(ledger);
-                for(int i=0;i<present.Count;i++)
+                var world=ledger.World;
+                PersonRegister.Collect(world,ledger,prominent);
+                foreach (var p in prominent)
+                {
+                    if (residents.Count>=count) break;
+                    if (represented.Contains(p.Id) || !Eligible(p,ledger)) continue;
+                    var record=world.Lives.For(p);
+                    if (record!=null && record.LastContact==world.Month && residents.Count+1<count)
+                    {
+                        var friend=world.PersonByKey(record.Friend);
+                        if (friend!=null && world.Lives.For(friend)?.Friend==p.Id &&
+                            !represented.Contains(friend.Id) && Eligible(friend,ledger))
+                        {
+                            for (int i=0;i<n;i++)
+                            {
+                                var path=routes.Routes[(residents.Count+i)%n];
+                                if (!path.ConversationSpot(out float where)) continue;
+                                Resident(p,path,friend,where);
+                                Resident(friend,path,p,where);
+                                break;
+                            }
+                            if (represented.Contains(p.Id)) continue;
+                        }
+                    }
+                    Resident(p);
+                }
+                var present=world.Residents.In(ledger);
+                for(int i=0;i<present.Count && residents.Count<count;i++)
                 {
                     var p=present[i];
-                    if (!Eligible(p,ledger)) continue;
-                    Resident(p);
-                    if (residents.Count==count) break;
+                    if (!represented.Contains(p.Id) && Eligible(p,ledger)) Resident(p);
                 }
             }
             while (residents.Count < count) Resident(null);
@@ -107,13 +141,14 @@ namespace Orbis.Flat
             {
                 var r = residents[i];
                 r.Drawn = false;
-                if (r==RoomResident || i>=cap || (r.Record != null && !Eligible(r.Record,site.City))) continue;
+                if (r==RoomResident || i>=cap || (night && (r.AgeClass!=0 || r.Companion!=null)) ||
+                    (r.Record != null && !Eligible(r.Record,site.City))) continue;
                 r.AtNight = night;
                 r.InNightMarket = nightMarket;
                 r.ComputeScheduledState(streetTime,out float travel,out float lane,out bool returning,out bool stationary);
                 r.Route.SampleLocal(travel,lane,out r.Position,out var facing,out var across);
                 if (returning) facing = -facing;
-                if (stationary) facing = lane<0 ? -across : across;
+                if (stationary && !r.Conversing) facing = lane<0 ? -across : across;
                 Vector3 at = new Vector3(r.Position.x, r.Route.SurfaceHeight(travel),r.Position.y);
                 if(plan.Layout.Bridges.Count>0)
                     at.y+=(float)plan.Layout.BridgeHeight(new CityPoint(at.x,at.z));
@@ -133,6 +168,7 @@ namespace Orbis.Flat
         {
             routes?.Dispose();
             routes = null;
+            represented.Clear(); prominent.Clear();
             censusMonth = -1;
             RoomResident=null;
             residents.Clear();

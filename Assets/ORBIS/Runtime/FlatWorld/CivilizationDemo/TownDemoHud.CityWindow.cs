@@ -35,8 +35,8 @@ namespace Orbis.Flat
         VisualElement pioneerLadder;
         readonly Label[] pioneerSteps=new Label[PioneerProgress.Count];
         Button wbCloseBtn;
-        readonly Button[] wbTabs = new Button[4];
-        readonly VisualElement[] wbTabPages = new VisualElement[4];
+        readonly Button[] wbTabs = new Button[5];
+        readonly VisualElement[] wbTabPages = new VisualElement[5];
         int wbActiveTab;
 
         // Hero 6-stat labels + central crest banner
@@ -110,9 +110,9 @@ namespace Orbis.Flat
             focusBtn.AddToClassList("wb-rail-action");
             leftRail.Add(focusBtn);
 
-            string[] tabTitles = { "总览", "特质", "仓兵", "郊区" };
-            string[] tabTips = { "城市总览与市政控制", "城市特质、现代分区与百城形态布局", "城市仓库与守军募兵", "城区人口、撤村并区与外围卫星村镇" };
-            for (int i = 0; i < 4; i++)
+            string[] tabTitles = { "总览", "特质", "仓兵", "郊区", "人物" };
+            string[] tabTips = { "城市总览与市政控制", "城市特质、现代分区与百城形态布局", "城市仓库与守军募兵", "城区人口、撤村并区与外围卫星村镇", "在城人物、亲属与行迹" };
+            for (int i = 0; i < wbTabs.Length; i++)
             {
                 int idx = i;
                 var btn = new Button(() => SelectCityWindowTab(idx)) { text = tabTitles[i], tooltip = tabTips[i] };
@@ -268,6 +268,7 @@ namespace Orbis.Flat
             var secSubs = MakeSection(page3, "外围郊区卫星村镇名录", out _);
             wbSuburbsList = new VisualElement { pickingMode = PickingMode.Ignore };
             secSubs.Add(wbSuburbsList);
+            InitializeCityRegister(body);
 
             // Interactive WorldBox Floating Dark Tooltip Card (over lower window area!)
             wbTooltip = new VisualElement { name = "townCityTraitTooltip", pickingMode = PickingMode.Ignore };
@@ -383,6 +384,7 @@ namespace Orbis.Flat
                 HideTraitTooltip();
                 return;
             }
+            if (wbActiveTab==4) RefreshCityRegister(site);
             if (wbLastSiteKey != site.Key)
             {
                 wbLastSiteKey = site.Key;

@@ -9,7 +9,12 @@ namespace EmpireCraft.Core
         public static string Standing(EmpireWorld world, Person p, out bool mayReadGenealogy)
         {
             mayReadGenealogy = false;
-            if (world == null || p == null || !p.Alive) return "居民";
+            if (world == null || p == null) return "居民";
+            var life = world.Lives.For(p);
+            mayReadGenealogy = life?.MayReadTree == true;
+            if (!p.Alive) return life?.Title ?? "居民";
+            if (life?.Has(LifeRole.Historical | LifeRole.Heir | LifeRole.Ruler | LifeRole.Governor |
+                          LifeRole.Scholar | LifeRole.Commander | LifeRole.Royal) == true) return life.Title;
             var careers = world.AW3?.Court?.Careers;
             AW3OfficialCareerRecord career = null;
             careers?.TryGetValue(p.Id, out career);
@@ -38,7 +43,7 @@ namespace EmpireCraft.Core
                 mayReadGenealogy = true;
                 return "士大夫";
             }
-            return reigns ? "在位统治者" : career?.Active == true && !string.IsNullOrEmpty(career.CurrentOfficeTitle) ? career.CurrentOfficeTitle : "居民";
+            return reigns ? "在位统治者" : career?.Active == true && !string.IsNullOrEmpty(career.CurrentOfficeTitle) ? career.CurrentOfficeTitle : life?.Title ?? "居民";
         }
 
         static string RelativeName(Person p) => p.Name + (p.Alive ? "" : "（已故）");

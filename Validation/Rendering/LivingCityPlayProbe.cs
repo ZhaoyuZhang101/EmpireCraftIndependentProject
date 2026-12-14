@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Orbis.Planet;
+using EC = EmpireCraft.Core;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -1042,6 +1043,130 @@ namespace Orbis.Flat
             }
         }
 
+        // Open the production UI with pointer events, never by invoking a private
+        // button callback. All experimental people live only in this test player.
+        static void Press(VisualElement control)
+        {
+            Check(control!=null && control.panel!=null && control.resolvedStyle.display!=DisplayStyle.None,"missing control "+control?.name);
+            var where=control.worldBound.center;
+            var target=control.panel.Pick(where);
+            Check(target==control || target!=null && control.Contains(target),control.name+" intercepted by "+target?.name+" at "+where);
+            using var down=PointerDownEvent.GetPooled(new Event{type=EventType.MouseDown,button=0,mousePosition=where});
+            down.target=target; target.SendEvent(down);
+            using var up=PointerUpEvent.GetPooled(new Event{type=EventType.MouseUp,button=0,mousePosition=where});
+            up.target=target; target.SendEvent(up);
+        }
+
+        static async Task CheckPeople(VisualElement root,float ppt)
+        {
+            var w=demo.Empire;
+            var here=site.City;
+            var save=app.GetType().GetField("paused",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic);
+            save.SetValue(app,true);
+            var king=here.Realm.Ruler;
+            Check(here.Realm.Capital==here && w.Lives.IsPresent(king,here),"missing sovereign in opening capital");
+            Report($"opening lives={w.Lives.Count} king={king.Name}/{king.Id} city={here.Name}");
+            Check(w.Lives.For(king)?.Has(EC.LifeRole.Ruler)==true,"opening ruler is unrecorded");
+            king.BirthMonth=w.Month-54*12;
+            var kin=EC.WorldOps.Birth(w,"阿蒙",EC.Sex.Male,king.Clan,here,king,null,21);
+            var teacher=EC.WorldOps.Birth(w,"安妮",EC.Sex.Female,EC.WorldOps.NewClan(w,"舒"),here,null,null,29);
+            var visitor=EC.WorldOps.Birth(w,"阿努",EC.Sex.Male,EC.WorldOps.NewClan(w,"罗"),here,null,null,25);
+            var child=EC.WorldOps.Birth(w,"荷",EC.Sex.Female,king.Clan,here,king,null,9);
+            w.AW3.Schools.SpawnedCanonicalMasters["probe-teacher"]=teacher.Id;
+            w.Lives.Refresh();
+            Check(w.Lives.BeginAdventure(visitor) && w.Lives.Meet(teacher,visitor),"encounter in a real settlement");
+            var appearance=w.Lives.Appearance(visitor);
+            var doc=app.GetComponentInChildren<UIDocument>();
+            var panel=doc.panelSettings;
+            var last=panel.targetTexture;
+            bool clears=panel.clearColor; Color before=panel.colorClearValue;
+            var target=new RenderTexture(Screen.width,Screen.height,24,RenderTextureFormat.ARGB32);
+            try
+            {
+                panel.targetTexture=target; panel.clearColor=true; panel.colorClearValue=Color.clear;
+                void Ui(string name) => FlatPlayViewCapture.SavePng(Path.Combine(Folder,name+".png"),cam,target);
+                await Frames(12);
+                demo.OpenCityWindow(site);
+                await Frames(24);
+                Press(root.Q<Button>("townCityTab4"));
+                await Frames(18);
+                Ui("city-directory");
+                var rows=root.Q<VisualElement>("townRegisterRows");
+                int count=rows.childCount;
+                Report("register entries first page="+count);
+                Check(count>=5,"missing present people");
+                Press(rows.Q<Button>("townRegisterPerson"+king.Id));
+                await Frames(18);
+                var window=root.Q<VisualElement>("townPersonWindow");
+                Check(demo.Inspected.Id==king.Id && demo.TryReadPerson(out var card) && card.MayReadGenealogy,"king's page not readable");
+                Ui("sovereign");
+                Press(window.Q<Button>("townPersonGenealogy"));
+                await Frames(12);
+                Check(window.Q<Label>("townPersonTree").text.Contains(kin.Name),"son missing in real genealogy");
+                Ui("family");
+                Press(window.Q<Button>("townRelation"+kin.Id));
+                await Frames(14);
+                Check(demo.Inspected.Id==kin.Id && demo.TryReadPerson(out var son) && son.Record==kin,"cannot follow relation");
+                Press(window.Q<Button>("townPersonBiography"));
+                await Frames(12);
+                Check(window.Q<Label>("townPersonHistory").resolvedStyle.display!=DisplayStyle.None,"biography hidden");
+                Ui("heir-record");
+                Press(window.Q<Button>("townRegisterBack"));
+                await Frames(14);
+                Check(demo.Inspected.Id==king.Id,"lost previous record");
+                Press(window.Q<Button>("townRegisterBack"));
+                await Frames(14);
+                Check(demo.CityWindowSite==site && rows.resolvedStyle.display!=DisplayStyle.None,"back to city roster");
+                demo.CloseCityWindow();
+                await Frames(10);
+            }
+            finally
+            {
+                panel.targetTexture=last;panel.clearColor=clears;panel.colorClearValue=before;
+                target.Release(); UnityEngine.Object.Destroy(target);
+            }
+            nav.BeginTownView(site.Location,ppt*6f,app.CalendarDay);
+            await Wait(()=>demo.InStreets && demo.Streets.ResidentCount>0,"recorded walkers");
+            await Frames(16);
+            var layer=demo.Streets;
+            TownCrowdResident At(EC.Person who)=>layer.Residents.SingleOrDefault(x=>x.Record==who);
+            var a=At(teacher);var b=At(visitor);
+            Check(a!=null && b!=null && At(kin)!=null && At(child)?.AgeClass==1 && At(king)==null,"street register must include priority adults and children, no duplicate sovereign");
+            Check(a.Route==b.Route,"acquaintances assigned unrelated streets");
+            float nearest=1000;
+            int meetings=0;
+            for(int f=0;f<360;f++)
+            {
+                float t=f*.25f;
+                a.ComputeScheduledState(t,out var s1,out var l1,out _,out bool idle1);
+                b.ComputeScheduledState(t,out var s2,out var l2,out _,out bool idle2);
+                if(!idle1 || !idle2)continue;
+                a.Route.SampleLocal(s1,l1,out var p1,out _,out _);
+                b.Route.SampleLocal(s2,l2,out var p2,out _,out _);
+                float gap=Vector2.Distance(p1,p2);
+                if(gap>.55f && gap<1.65f){meetings++;nearest=Mathf.Min(nearest,gap);}
+            }
+            Report($"meeting frames={meetings} closest={nearest:F2}m youth={At(child).AgeClass} visitor={visitor.Id} style={b.Style}");
+            Check(meetings>=5,"acquaintances never talk");
+            Shot("street-visitors");
+            var other=w.Cities.FirstOrDefault(c=>c.Alive && c!=here && w.Lives.Travel(visitor,c));
+            Check(other!=null,"test destination unreachable");
+            await Frames(10);
+            Check(At(visitor)==null && !w.Lives.IsPresent(visitor,other),"traveller on two streets");
+            var bytes=EC.EmpireSave.Encode(w);
+            var loaded=EC.EmpireSave.Decode(bytes,w.Map);
+            var rebound=loaded.People[visitor.Id];
+            Check(loaded.Lives.InTransit(rebound) && loaded.Lives.Appearance(rebound)==appearance,"readback lost moving figure");
+            w.Activate();
+            Report("journey "+EC.PersonRegister.Where(w,visitor)+" saved="+bytes.Length);
+            EC.WorldOps.Death(w,kin);
+            demo.InspectRecord(kin.Id);
+            await Frames(15);
+            Check(demo.TryReadPerson(out var archive) && !archive.Record.Alive && archive.MayReadGenealogy && At(kin)==null,"death without archive");
+            Report("deceased relative remains readable without a street body");
+            demo.ClosePerson();
+        }
+
         static async Task Observe()
         {
             int code = 1;
@@ -1137,6 +1262,10 @@ namespace Orbis.Flat
                 {
                     float ppt = 1f / CityMapLayer.PixelsPerMetre(nav,site,Mathf.PI*2/app.World.Width) * nav.PixelsPerTile;
                     Report($"tile span={ppt:F2}m, actual worker metre={site.Scale*app.World.Width/(Mathf.PI*2):F5} tiles");
+                    if (Mode=="People")
+                    {
+                        await CheckPeople(root,ppt); Report("PASS"); code=0; return;
+                    }
                     foreach (float resolution in new[]{2.35f, 4.5f, 11f})
                     {
                         nav.BeginTownView(site.Location, ppt*resolution, app.CalendarDay);

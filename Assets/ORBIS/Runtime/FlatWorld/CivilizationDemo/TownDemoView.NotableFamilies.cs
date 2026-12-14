@@ -21,7 +21,11 @@ namespace Orbis.Flat
         List<NotableFamilyGroup> notableFamilies = new List<NotableFamilyGroup>();
         readonly List<NotableMemberActor> notableActors = new List<NotableMemberActor>();
         int notableMonth = -1;
-        int notablePeopleCount = -1;
+        int notableChange, notableLivesChange;
+        readonly HashSet<int> displayedKin=new HashSet<int>();
+        readonly Vector2[] notablePos=new Vector2[20]; // four families of five, never allocate on camera ticks
+        readonly bool[] notableWalk=new bool[20], notableActive=new bool[20];
+        readonly float[] notableYaw=new float[20];
         float notableClock;
 
         internal IReadOnlyList<NotableFamilyGroup> NotableFamilies => notableFamilies;
@@ -36,15 +40,12 @@ namespace Orbis.Flat
             }
 
             var world = Site.City.World;
-            if (notableMonth != world.Month || notablePeopleCount != world.People.Count || notableActors.Count == 0)
+            if (notableMonth != world.Month || notableChange != world.Residents.Revision(Site.City) || notableLivesChange != world.Lives.Revision)
                 RebuildNotableFamilies(world);
 
             if (running) notableClock += Time.deltaTime;
 
-            var notablePos = new Vector2[notableActors.Count];
-            var notableWalk = new bool[notableActors.Count];
-            var notableYaw = new float[notableActors.Count];
-            var notableActive = new bool[notableActors.Count];
+            Array.Clear(notableActive,0,notableActors.Count);
 
             for (int i = 0; i < notableActors.Count; i++)
             {
@@ -127,7 +128,8 @@ namespace Orbis.Flat
         {
             ReleaseNotableFamilies();
             notableMonth = world.Month;
-            notablePeopleCount = world.People.Count;
+            notableChange=world.Residents.Revision(Site.City);
+            notableLivesChange=world.Lives.Revision;
             notableFamilies = CityNotableFamilyRegistry.Collect(world, Site.City, maxFamilies: 4, maxMembersPerFamily: 5);
 
             for (int gi = 0; gi < notableFamilies.Count; gi++)
@@ -136,8 +138,10 @@ namespace Orbis.Flat
                 for (int mi = 0; mi < g.Members.Count; mi++)
                 {
                     var m = g.Members[mi];
-                    int look = unchecked((Math.Max(1, m.PersonId) & 0x3fffffff) * 2 + (m.Female ? 1 : 0));
-                    var actor = HanTownVillager.Create(people, look, Site.Family, Site.Key ^ (gi * 409 + mi * 71));
+                    displayedKin.Add(m.PersonId);
+                    var key=world.Lives.Appearance(world.PersonByKey(m.PersonId));
+                    int look=unchecked((int)(key & 0x1fffffff) * 2 + (m.Female ? 1 : 0));
+                    var actor = HanTownVillager.Create(people, look, Site.Family, unchecked((int)key));
                     actor.name = $"名望 · {g.HouseholdTitle} · {m.KinshipTitle} {m.Name}";
                     actor.SetGuardRole(TownGuardRole.Civilian);
                     // Life stage & dress: children get child proportions; heads of household dress as scholars/merchants.
@@ -450,7 +454,7 @@ namespace Orbis.Flat
             notableActors.Clear();
             notableFamilies.Clear();
             notableMonth = -1;
-            notablePeopleCount = -1;
+            displayedKin.Clear();
         }
     }
 }

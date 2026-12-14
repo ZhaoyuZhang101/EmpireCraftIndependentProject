@@ -91,6 +91,11 @@ public static partial class RulesChecks
         Check(!book.Travel(adventurer,seat) && !book.Travel(king,destination),"no conflicting travel");
         int due=book.For(adventurer).Arrival;
         Check(due>0,"positive travel time");
+        var present=new System.Collections.Generic.List<Person>();
+        PersonRegister.Collect(w,seat,present);
+        Check(present[0]==king && present.Contains(prince) && !present.Contains(adventurer) && !present.Contains(maiden),
+            "register at city contains present notables in precedence order, not anonymous workers or travellers");
+        Check(PersonRegister.Where(w,adventurer).Contains(destination.Name),"journey card knows destination");
         uint look=book.Appearance(adventurer);
         var saved=EmpireSave.Encode(w);
         Check(BitConverter.ToInt32(saved,4)==17,"notable section version");
@@ -138,11 +143,22 @@ public static partial class RulesChecks
         w.Activate();
         prince.City=destination; book.Refresh();
         Check(book.For(prince).City==destination.Id && book.For(prince).Events.Any(e=>e.Kind==LifeMoment.Arrived),"external move realised");
+        var families=CityNotableFamilyRegistry.Collect(w,seat,8,12);
+        Check(!families.SelectMany(g=>g.Members).Any(m=>m.PersonId==prince.Id),
+            "the palace cannot duplicate a son living in another city");
+        Check(PersonHousehold.Genealogy(w,teacher)?.Contains(baby.Name)==true,
+            "historical figures have a real tree");
         WorldOps.Death(w,adventurer);
         Check(!book.IsPresent(adventurer,destination) && book.For(adventurer).Events.Last().Kind==LifeMoment.Died,"dead person history");
         Check(teacher.Spouse==null && book.For(teacher).Events.Any(e=>e.Kind==LifeMoment.Widowed),"widow keeps family history");
+        Check(PersonHousehold.Genealogy(w,adventurer)?.Contains(baby.Name)==true &&
+            PersonHousehold.Genealogy(w,baby)?.Contains("已故")==true,"deceased parent and recorded child can be inspected");
         var record=EmpireSave.Decode(EmpireSave.Encode(w),map);
         Check(record.People[baby.Id].Father==record.People[adventurer.Id] && !record.People[adventurer.Id].Alive,"genealogy survives death/load");
+        var log=PersonRegister.History(record,record.People[teacher.Id]);
+        Check(log.Contains("成婚") && log.Contains("丧偶") && log.Contains(baby.Name) && log.Contains(adventurer.Name) &&
+              PersonRegister.Where(record,record.People[adventurer.Id]).Contains("离世"),
+              "chronicle linked to saved persons, not text at last click");
         Console.WriteLine($"PASS lives: {book.Count} records, two cross-estate marriages, travel {due} months, 9-month birth, death + widow, v16 & v17, {saved.Length} bytes");
     }
     public static void LivingHistory()

@@ -165,13 +165,13 @@ namespace Orbis.Flat
             if (audience)
             {
                 var ruler=site.City?.Realm?.Ruler;
-                if (ruler==null || !ruler.Alive || ruler.City!=site.City || site.City.Realm.Capital!=site.City)
+                if (ruler==null || !site.City.World.Lives.IsPresent(ruler,site.City) || site.City.Realm.Capital!=site.City)
                 {
                     RoomResident=null;
                     return;
                 }
                 if (RoomResident?.Record!=ruler)
-                    RoomResident=new TownCrowdResident(site,0,ruler,residents[0].Route,(uint)ruler.Id,true);
+                    RoomResident=new TownCrowdResident(site,0,ruler,residents[0].Route,site.City.World.Lives.Appearance(ruler),true);
             }
             else
             {

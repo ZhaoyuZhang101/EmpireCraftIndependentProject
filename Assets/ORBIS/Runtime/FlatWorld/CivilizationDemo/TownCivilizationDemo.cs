@@ -793,12 +793,12 @@ namespace Orbis.Flat
                 bool enter = overTown && host.StreetViewEnabled && activeBattle == null && detailed == null;
                 if (enter && focus.Scale > 0 && CityMapLayer.PixelsPerMetre(nav, focus, tileAngle) > LivingCitySurface.StartPpm)
                     streetView ??= new LivingCitySurface(cameraView,paths,host.TerrainTrees);
-                if (InStreets && (!enter || streetView.Site.Key != focus.Key)) ClosePerson();
+                if (!ReadingRegister && InStreets && (!enter || streetView.Site.Key != focus.Key)) ClosePerson();
                 if (enter && streetView != null) states[focus.Key].SampleNightWatch(host.CalendarDay,sun);
                 streetView?.Tick(nav, cityMaps, enter ? focus : null, tileAngle, Time.unscaledDeltaTime,
                     enter ? states[focus.Key] : null, advancing ? dt * Mathf.Min(3,host.TownClockRate * rate) : 0);
                 if (InStreets && names) hud.PinStreetPerson(streetView,inspected);
-                else if (detailed == null && inspected.IsValid) ClosePerson();
+                else if (detailed == null && inspected.IsValid && !ReadingRegister) ClosePerson();
                 panoramaSite = names && !InStreets && focus != null && overTown && detailed == null && activeBattle == null ? focus : null;
                 Vector2 panoramaPoint = default;
                 bool pinned = panoramaSite != null && nav.TryProjectLocationToScreen(panoramaSite.Offset(new Vector2(0, 7)), out panoramaPoint);

@@ -60,10 +60,15 @@
 .town-actor-title { font-size: 19px; -unity-font-style: bold; }
 .town-secondary { font-size: 12px; color: rgb(199, 206, 186); margin-top: 3px; white-space: normal; }
 .town-profile {
-    position: absolute; right: 3%; top: 18%; width: 275px; max-width: 44%; max-height: 66%;
+    position: absolute; right: 3%; top: 14%; width: 330px; max-width: 46%; max-height: 74%;
     padding: 10px 14px 12px 14px; background-color: rgba(30, 37, 32, .97);
     border-left-width: 2px; border-left-color: rgb(216, 172, 99); border-radius: 3px;
 }
+.town-register-person { -unity-text-align: middle-left; font-size: 13px; padding: 5px 9px; white-space: normal; }
+.town-family-links { flex-direction: row; flex-wrap: wrap; }
+.town-kin { max-width: 98%; white-space: normal; }
+.town-profile .town-actor-title { flex-shrink: 1; white-space: normal; }
+.town-profile .town-context { white-space: normal; }
 .town-profile-scroll { flex-shrink: 1; min-height: 0; margin-top: 8px; }
 .town-profile-note { white-space: normal; font-size: 13px; color: rgb(239, 230, 210); margin: 2px 2px 5px 0; }
 .town-profile-label { color: rgb(226, 195, 143); font-size: 13px; -unity-font-style: bold; margin-top: 7px; }

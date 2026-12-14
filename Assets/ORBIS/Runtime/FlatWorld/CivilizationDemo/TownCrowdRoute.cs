@@ -35,6 +35,31 @@ namespace Orbis.Flat
             return distance;
         }
 
+        // Find enough level footway for two stationary people. Spread
+        // rendezvous along the route, keeping both feet clear of a crossing.
+        internal bool ConversationSpot(out float centre)
+        {
+            float best=float.MaxValue;
+            centre=0;
+            for (int i=1;i<nodes.Length;i++)
+            {
+                float lo=nodes[i-1].Distance, hi=nodes[i].Distance;
+                if (hi-lo<2.25f) continue;
+                float candidate=Mathf.Clamp(Length*.5f,lo+1.05f,hi-1.05f);
+                if(candidate<1.85f || Length-candidate<1.85f) continue;
+                float error=Mathf.Abs(candidate-Length*.5f);
+                if(error>=best) continue;
+                bool road=false;
+                if(crossings!=null)
+                    foreach(var band in crossings)
+                        if(candidate>band.start-.95f && candidate<band.end+.95f){ road=true;break; }
+                if(road) continue;
+                centre=candidate;
+                best=error;
+            }
+            return best<float.MaxValue;
+        }
+
         internal float SurfaceHeight(float distance)
         {
             if (!ModernSidewalk) return .061f;

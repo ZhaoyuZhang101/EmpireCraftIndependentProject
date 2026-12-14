@@ -158,7 +158,7 @@ namespace EmpireCraft.Core
             if (isCapital && realm.Ruler != null && realm.Ruler.Alive)
             {
                 var g = BuildGroup(world, city, realm.Ruler, NotableStandingKind.Royal, "君主",
-                    groups.Count, 0, claimed, maxMembersPerFamily, allowRealmWideKin: true);
+                    groups.Count, 0, claimed, maxMembersPerFamily);
                 if (g != null) groups.Add(g);
             }
 
@@ -166,7 +166,7 @@ namespace EmpireCraft.Core
             if (groups.Count < maxFamilies && city.Leader != null && city.Leader.Alive && !claimed.Contains(city.Leader.Id))
             {
                 var g = BuildGroup(world, city, city.Leader, NotableStandingKind.Governor, "城守",
-                    groups.Count, 1, claimed, maxMembersPerFamily, allowRealmWideKin: false);
+                    groups.Count, 1, claimed, maxMembersPerFamily);
                 if (g != null) groups.Add(g);
             }
 
@@ -200,21 +200,19 @@ namespace EmpireCraft.Core
             }
 
             // 4. Resident Academy Masters, Nobles & Clan Elders living in this city
-            if (world.Living != null)
+            var residents = world.Residents.In(city);
+            for (int i = 0; i < residents.Count; i++)
             {
-                for (int i = 0; i < world.Living.Count; i++)
-                {
-                    var p = world.Living[i];
-                    if (p == null || !p.Alive || p.City != city || claimed.Contains(p.Id)) continue;
-                    if (!p.IsAdult()) continue;
-                    int score = p.Renown + (p.Spouse != null && p.Spouse.Alive ? 25 : 0) + p.Children.Count * 15;
-                    bool isScholar = world.AW3?.Schools?.Memberships != null &&
-                        world.AW3.Schools.Memberships.TryGetValue(p.Id, out var m) && m != null && m.Active && !m.InTransit;
-                    if (isScholar)
-                        officialCandidates.Add((p, 8 + score / 20, "学派名士", NotableStandingKind.Scholar));
-                    else if (EmpireCaftActorJudgeClass.IsNoble(p) || p.Clan != null || score >= 25)
-                        officialCandidates.Add((p, 4 + score / 20, p.Clan != null ? p.Clan.Name + "家主" : "乡绅名望", NotableStandingKind.Noble));
-                }
+                var p = residents[i];
+                if (p == null || !p.Alive || p.City != city || claimed.Contains(p.Id)) continue;
+                if (!p.IsAdult()) continue;
+                int score = p.Renown + (p.Spouse != null && p.Spouse.Alive ? 25 : 0) + p.Children.Count * 15;
+                bool isScholar = world.AW3?.Schools?.Memberships != null &&
+                    world.AW3.Schools.Memberships.TryGetValue(p.Id, out var m) && m != null && m.Active && !m.InTransit;
+                if (isScholar)
+                    officialCandidates.Add((p, 8 + score / 20, "学派名士", NotableStandingKind.Scholar));
+                else if (EmpireCaftActorJudgeClass.IsNoble(p) || world.Lives.For(p)?.MayReadTree == true || p.Renown >= 25)
+                    officialCandidates.Add((p, 4 + score / 20, p.Clan != null ? p.Clan.Name + "家主" : "乡绅名望", NotableStandingKind.Noble));
             }
 
             officialCandidates.Sort((a, b) =>
@@ -231,7 +229,7 @@ namespace EmpireCraft.Core
                 if (claimed.Contains(cand.p.Id)) continue;
                 int lotPref = cand.kind == NotableStandingKind.Royal ? 0 : nextHomeLot++;
                 var g = BuildGroup(world, city, cand.p, cand.kind, cand.title,
-                    groups.Count, lotPref, claimed, maxMembersPerFamily, allowRealmWideKin: false);
+                    groups.Count, lotPref, claimed, maxMembersPerFamily);
                 if (g != null) groups.Add(g);
             }
 
@@ -239,9 +237,9 @@ namespace EmpireCraft.Core
         }
 
         static NotableFamilyGroup BuildGroup(EmpireWorld world, City city, Person head, NotableStandingKind standing,
-            string headRole, int groupIndex, int lotPref, HashSet<int> claimed, int maxMembers, bool allowRealmWideKin)
+            string headRole, int groupIndex, int lotPref, HashSet<int> claimed, int maxMembers)
         {
-            if (head == null || !head.Alive || !claimed.Add(head.Id)) return null;
+            if (!world.Lives.IsPresent(head, city) || !claimed.Add(head.Id)) return null;
 
             string surname = head.Clan != null && !string.IsNullOrWhiteSpace(head.Clan.Surname)
                 ? head.Clan.Surname
@@ -286,7 +284,7 @@ namespace EmpireCraft.Core
 
             void AddMember(Person p, string kinship, string roleText, bool isHead)
             {
-                if (p == null || !p.Alive || group.Members.Count >= maxMembers) return;
+                if (!world.Lives.IsPresent(p, city) || group.Members.Count >= maxMembers) return;
                 if (!isHead && !claimed.Add(p.Id)) return;
                 int age = world.AgeOf(p);
                 int idx = group.Members.Count;
@@ -312,7 +310,7 @@ namespace EmpireCraft.Core
             AddMember(head, headRole, string.IsNullOrEmpty(standingText) ? headRole : standingText, isHead: true);
 
             // 1) Spouse
-            if (head.Spouse != null && head.Spouse.Alive && (allowRealmWideKin || head.Spouse.City == city || head.Spouse.Realm == city.Realm))
+            if (world.Lives.IsPresent(head.Spouse, city))
             {
                 string spKin = standing == NotableStandingKind.Royal
                     ? (head.Spouse.Sex == Sex.Female ? "王后" : "王夫")
@@ -343,7 +341,6 @@ namespace EmpireCraft.Core
                 {
                     var child = head.Children[i];
                     if (child == null || !child.Alive) continue;
-                    if (!allowRealmWideKin && child.City != city && child.Realm != city.Realm) continue;
                     bool fem = child.Sex == Sex.Female;
                     string cKin;
                     if (standing == NotableStandingKind.Royal)
@@ -356,21 +353,19 @@ namespace EmpireCraft.Core
             }
 
             // 4) Living Parents if room remains
-            if (group.Members.Count < maxMembers && head.Father != null && head.Father.Alive &&
-                (allowRealmWideKin || head.Father.City == city))
+            if (group.Members.Count < maxMembers && world.Lives.IsPresent(head.Father, city))
                 AddMember(head.Father, standing == NotableStandingKind.Royal ? "太上" : "老太爷", householdTitle + "长辈", false);
-            if (group.Members.Count < maxMembers && head.Mother != null && head.Mother.Alive &&
-                (allowRealmWideKin || head.Mother.City == city))
+            if (group.Members.Count < maxMembers && world.Lives.IsPresent(head.Mother, city))
                 AddMember(head.Mother, standing == NotableStandingKind.Royal ? "太后" : "老夫人", householdTitle + "长辈", false);
 
             // 5) Same-clan kin living in this city if family still small (< 3 members)
-            if (group.Members.Count < Math.Min(3, maxMembers) && head.Clan != null && world.Living != null)
+            if (group.Members.Count < Math.Min(3, maxMembers) && head.Clan != null)
             {
-                for (int i = 0; i < world.Living.Count && group.Members.Count < Math.Min(3, maxMembers); i++)
+                var occupants = world.Residents.In(city);
+                for (int i = 0; i < occupants.Count && group.Members.Count < Math.Min(3, maxMembers); i++)
                 {
-                    var kin = world.Living[i];
+                    var kin = occupants[i];
                     if (kin == null || !kin.Alive || kin.Clan != head.Clan || claimed.Contains(kin.Id)) continue;
-                    if (!allowRealmWideKin && kin.City != city) continue;
                     if (kin.Realm != city.Realm) continue;
                     AddMember(kin, standing == NotableStandingKind.Royal ? "宗室" : "宗亲", householdTitle + "宗亲", false);
                 }

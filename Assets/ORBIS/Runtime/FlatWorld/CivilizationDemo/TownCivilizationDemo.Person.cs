@@ -24,6 +24,7 @@ namespace Orbis.Flat
 
         void OpenPerson(TownPersonRef identity, bool atPalace = false)
         {
+            ResetRegister();
             inspected = identity;
             palaceAudience = atPalace;
             person = detailed != null && !identity.IsRecorded && identity.Id < detailed.Town.People.Length ? identity.Id : -1;
@@ -33,6 +34,7 @@ namespace Orbis.Flat
 
         internal void ClosePerson()
         {
+            ResetRegister();
             inspected = default;
             palaceAudience = false;
             person = -1;
@@ -44,6 +46,7 @@ namespace Orbis.Flat
         {
             profile = default;
             if (!inspected.IsValid) return false;
+            if (ReadingRegister) return RegisterProfile(out profile);
             if (detailed == null) return InStreets && StreetProfile(out profile);
             var town = detailed.Town;
             if (palaceAudience)
@@ -57,7 +60,7 @@ namespace Orbis.Flat
                 if ((uint)inspected.Id >= empire.People.Count) return false;
                 var p = empire.People[inspected.Id];
                 bool isNotable = detailed.TryFindNotableMember(p.Id, out var vipGroup, out var vipMember);
-                if (!p.Alive || (!palaceAudience && !isNotable && (p.City != detailed.Site.City || p.IsRuler()))) return false;
+                if (!empire.Lives.IsPresent(p, detailed.Site.City) || (!palaceAudience && !isNotable && p.IsRuler())) return false;
                 if (!palaceAudience && !isNotable && empire.AW3?.Schools?.Memberships?.TryGetValue(p.Id, out var member) == true &&
                     member != null && member.Active && member.InTransit) return false;
                 string activity = palaceAudience ? "在王宫前庭接见来访者"
@@ -71,7 +74,7 @@ namespace Orbis.Flat
                     (isNotable && vipGroup?.Standing == NotableStandingKind.Royal));
                 profile = new TownPersonProfile { Name = p.Name, Age = empire.AgeOf(p), Female = p.Sex == Sex.Female,
                     Health = p.Health, Satiety = p.Nutrition, Role = standing, Activity = activity,
-                    Family = PersonHousehold.Immediate(empire, p), MayReadGenealogy = canRead || isNotable,
+                    Family = PersonHousehold.Immediate(empire, p), MayReadGenealogy = canRead,
                     CanOpenRoyalCourt = canCourt, Record = p };
                 return true;
             }
@@ -112,7 +115,7 @@ namespace Orbis.Flat
                 // belongs to the citizen, even when their route is being rebuilt.
                 if ((uint)inspected.Id >= empire.People.Count) return false;
                 var p = empire.People[inspected.Id];
-                if (p == null || !p.Alive || p.City != st.Site.City) return false;
+                if (!empire.Lives.IsPresent(p,st.Site.City)) return false;
                 var role = PersonHousehold.Standing(empire,p,out bool allowed);
                 profile = new TownPersonProfile { Name=p.FullName(), Age=empire.AgeOf(p), Female=p.Sex==Sex.Female,
                     Health=p.Health, Satiety=p.Nutrition, Role=role, Activity=activity, Record=p,

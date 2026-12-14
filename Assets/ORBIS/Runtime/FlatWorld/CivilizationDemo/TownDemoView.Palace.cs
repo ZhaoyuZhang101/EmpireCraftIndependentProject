@@ -20,7 +20,7 @@ namespace Orbis.Flat
             get
             {
                 var ruler = IsCapitalSeat ? Site.City.Realm.Ruler : null;
-                return ruler != null && ruler.Alive ? ruler : null;
+                return ruler != null && Site.City.World.Lives.IsPresent(ruler,Site.City) ? ruler : null;
             }
         }
         internal bool PalaceVisible => palaceCourt && palaceCourt.activeInHierarchy;
