@@ -8,7 +8,9 @@ namespace Orbis.Flat
     internal sealed partial class LivingCitySurface
     {
         readonly TownAstarNavigation navigation;
-        readonly Dictionary<int,Mesh> costumes = new Dictionary<int,Mesh>();
+        HanTownVillager.StreetArt actors;
+        internal int HanSubmitted => actors?.SubmittedPeople ?? 0;
+        internal bool HanWardrobe => actors?.FullSize == true;
         readonly List<TownCrowdResident> residents = new List<TownCrowdResident>(TownCrowdPopulation.Capacity);
         CityStreetPaths routes;
         int censusMonth = -1;
@@ -22,19 +24,12 @@ namespace Orbis.Flat
         internal float WalkClock => streetTime;
         internal IReadOnlyList<TownCrowdResident> Residents => residents;
 
-        Mesh Figure(int job, int variant, int pose)
+        void BeginPeople(float seconds)
         {
-            bool near = frame.PixelsPerMetre >= 10;
-            if (!near) variant = 1;
-            int id = (((job*3+variant)*14+pose+1)*2) + (near ? 1 : 0);
-            if (costumes.TryGetValue(id,out var existing)) return existing;
-            var mesh = CityStreetFigures.Build(family,plan.Era,job,variant,pose,near);
-            if (mesh)
-            {
-                mesh.hideFlags=HideFlags.DontSave;
-                mesh.UploadMeshData(true);
-            }
-            return costumes[id]=mesh;
+            streetTime+=Mathf.Clamp(seconds,0,.16f);
+            if (frame.PixelsPerMetre>=1.55f && Town!=null && actors==null)
+                actors=new HanTownVillager.StreetArt(site.Family??family);
+            actors?.BeginStreets(frame.PixelsPerMetre,plan.Era>=4);
         }
 
         static bool Eligible(Person p, City city)
@@ -84,7 +79,7 @@ namespace Orbis.Flat
             Town.RegisterStreetHouseholds();
         }
 
-        void DrawPeople(float seconds)
+        void DrawPeople()
         {
             WalkersDrawn = 0;
             if (Town == null || frame.PixelsPerMetre < (routes == null ? 1.82f : 1.55f))
@@ -92,7 +87,6 @@ namespace Orbis.Flat
                 ReleaseRoutes();
                 return;
             }
-            streetTime += Mathf.Clamp(seconds,0,.16f);
             if (routes == null || !routes.HasCentre(frame.Centre))
             {
                 ReleaseRoutes();
@@ -118,11 +112,9 @@ namespace Orbis.Flat
                 Vector3 at = new Vector3(r.Position.x, r.Route.ModernSidewalk ? .104f : .061f,r.Position.y);
                 if (!frame.Visible(at,2.6f)) continue;
                 float size = r.AgeClass switch { 1 => .70f, 2 => .88f, 3 => .56f, _ => 1f };
-                int job = r.Carrying ? 2 : r.Female ? 1 : r.Style==5 && r.AgeClass==0 ? 5 : 0;
-                float stride = (job==2 ? .976f : 1.076f)*size;
-                int pose = stationary ? -1 : Mathf.FloorToInt((returning?-travel:travel)*8/stride) & 7;
+                if (WalkersDrawn>=actors.Limit) continue;
                 var rot = Quaternion.LookRotation(new Vector3(facing.x,0,facing.y),Vector3.up);
-                Enqueue(Figure(job,r.Style%3,pose),Matrix4x4.TRS(at,rot,Vector3.one*size));
+                actors.Add(r,i,Matrix4x4.TRS(at,rot,Vector3.one),streetTime);
                 r.Drawn = true;
                 r.Feet = at;
                 r.Head = at + Vector3.up*(1.68f*size);
@@ -142,8 +134,8 @@ namespace Orbis.Flat
         void ReleasePeople()
         {
             ReleaseRoutes();
-            foreach (var mesh in costumes.Values) if (mesh) UnityEngine.Object.Destroy(mesh);
-            costumes.Clear();
+            actors?.Dispose();
+            actors=null;
             Town=null;
             streetTime=0;
         }

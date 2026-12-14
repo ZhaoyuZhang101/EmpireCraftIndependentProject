@@ -59,7 +59,7 @@ namespace Orbis.Flat
                     if (tower) watch=0;
                     var at=P(span.Centre);
                     if(!frame.Visible(at+Vector3.up*(height*.5f),18)) continue;
-                    int stage=fallen?3:CityStreetWallPlan.Stage(attacks,span.Section);
+                    int stage=fallen?3:ring.SpanStage(span,attacks);
                     var part=stage switch { 3=>WallPart.Rubble, 2=>WallPart.Ruined, 1=>WallPart.Chipped, _=>WallPart.Curtain };
                     var rot=Quaternion.LookRotation(P(span.Outside)*-1,Vector3.up);
                     float w=(float)span.Length;
@@ -81,7 +81,7 @@ namespace Orbis.Flat
                     var at=P(gate.Centre);
                     if(!frame.Visible(at+Vector3.up*height,20)) continue;
                     var rot=Quaternion.LookRotation(-P(gate.Outside),Vector3.up);
-                    bool broken=fallen || CityStreetWallPlan.Stage(attacks,gate.Section)==3;
+                    bool broken=fallen || ring.GateLost(gate,attacks);
                     float k=(float)gate.Width/(ring.Timber?5.5f:8.4f);
                     Enqueue(Part(broken?WallPart.Rubble:WallPart.Gate,tier),Matrix4x4.TRS(at,rot,new Vector3(k,1,1)));
                     if (broken) continue;

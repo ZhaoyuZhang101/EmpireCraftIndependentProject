@@ -10,7 +10,7 @@ namespace Orbis.Flat
     {
         // Just two rigged meshes are resident for a detailed street, with individual
         // clothing pigments, poses and phase offsets delivered in the instance block.
-        internal sealed class StreetArt : IDisposable
+        internal sealed partial class StreetArt : IDisposable
         {
             sealed class Batch
             {
@@ -78,6 +78,7 @@ namespace Orbis.Flat
                 {
                     assets.Model(family, 0, false, out _, out _, out string name);
                     string normalized = name == "Han RT" ? "Huaxia" : name;
+                    wardrobeFamily=normalized;
                     Load(normalized);
                     for (int style = 0; style < 6; style++)
                     {
@@ -131,6 +132,7 @@ namespace Orbis.Flat
 
             internal void Begin()
             {
+                BeginStreetPass();
                 Submissions = Triangles = 0;
                 foreach (var batch in batches) batch.Count = 0;
             }
@@ -141,7 +143,7 @@ namespace Orbis.Flat
             internal void Add(TownCrowdResident person, int slot, Matrix4x4 matrix, float clock)
             {
                 int sex = person.Female ? 1 : 0;
-                var batch = batches[sex];
+                var batch = DetailBatch(sex,person) ?? batches[sex];
                 int i = batch.Count++;
                 var clip = assets.Clips[(int)person.Motion].Playback(1, person.AnimationTime(clock));
                 float sample = clip.x + Mathf.Floor(clip.y * clip.w);
@@ -248,6 +250,7 @@ namespace Orbis.Flat
             {
                 if (drawCamera) drawCamera.RemoveCommandBuffer(CameraEvent.BeforeForwardAlpha, draws);
                 draws.Release();
+                ReleaseStreetPass();
                 foreach (var batch in batches)
                     if (batch.Mesh) UnityEngine.Object.Destroy(batch.Mesh);
                 ReleaseCache();

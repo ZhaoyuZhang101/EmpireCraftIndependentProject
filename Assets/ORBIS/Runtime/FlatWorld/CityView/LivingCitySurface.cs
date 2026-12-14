@@ -95,9 +95,11 @@ namespace Orbis.Flat
             foreach (var group in groups.Values) group.Clear();
             DrawLots();
             lanternCount = 0;
+            BeginPeople(seconds);
             DrawWalls(maps.SiegeOf(site.Key),dt);
             BindLanterns();
-            DrawPeople(seconds);
+            DrawPeople();
+            actors?.PrepareStreets(nav.SurfaceMaterial,frame);
             bool shadow = RecordSunShadows();
             var desc = new RenderTextureDescriptor(camera.pixelWidth,camera.pixelHeight,RenderTextureFormat.ARGBHalf,24)
                 { msaaSamples=2, sRGB=false };
@@ -107,6 +109,7 @@ namespace Orbis.Flat
             commands.ClearRenderTarget(true,true,Color.clear);
             DrawStreets(nav);
             Submit(surface, 0);
+            Batches += actors?.SubmitStreet(commands,false,frame.PixelsPerMetre>6) ?? 0;
             commands.Blit(SceneId,BuiltinRenderTextureType.CameraTarget,composite,0);
             commands.ReleaseTemporaryRT(SceneId);
             if (shadow) commands.ReleaseTemporaryRT(ShadowId);
@@ -136,11 +139,17 @@ namespace Orbis.Flat
                 paving.SetVector(GridId,grid);
                 paving.SetFloat(UnitId,step);
             }
+            if (actors!=null)
+            {
+                actors.StreetMaterial.SetVector(GridId,grid);
+                actors.StreetMaterial.SetFloat(UnitId,step);
+            }
             if (!enabled) return false;
             commands.GetTemporaryRT(ShadowId,n,n,0,FilterMode.Point,RenderTextureFormat.RHalf,RenderTextureReadWrite.Linear);
             commands.SetRenderTarget(ShadowId);
             commands.ClearRenderTarget(false,true,Color.clear);
             Submit(surface,1);
+            Batches += actors?.SubmitStreet(commands,true,false) ?? 0;
             return true;
         }
 

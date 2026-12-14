@@ -36,14 +36,7 @@ Shader "ORBIS/CityStreet"
             #ifdef CITY_PAVING
             #include "CityStreetPaving.cginc"
             #endif
-            float4x4 _CityClip;
-            float3 _CityRadial;
-            float4 _CityShadowGrid;
-            float _CityShadowUnit;
-            float4 _CityLanterns[8];
-            int _CityLightCount;
-            float _CityClock;
-            sampler2D _CityShadowHeights;
+            #include "CityStreetLighting.cginc"
             struct Input
             {
                 float4 vertex : POSITION;
@@ -75,31 +68,12 @@ Shader "ORBIS/CityStreet"
                 o.normal = n;
                 float4 ray;
                 FlatModelLight light = FlatModelLighting(_CityRadial, OrbisFastWeatherUV(_CityRadial), ray);
-                float2 receiver = o.city.xz - o.city.y * ray.xz / max(.32,ray.y);
-                o.cast = float3((receiver-_CityShadowGrid.xy)*_CityShadowGrid.z+.5,ray.w);
+                o.cast = CityShadowProjection(o.city,ray);
                 FlatModelDiffuseParts(light, n.y, dot(n,light.key), o.indirect, o.direct);
                 o.night = 1 - FlatDayWeight(_CityRadial);
                 o.pigment = v.color;
                 o.paint = float4(v.uv,v.data);
                 return o;
-            }
-            // The atlas holds the highest casting point along the local solar ray, in metres.
-            // Filter the comparisons themselves. Filtering heights across a roof edge creates
-            // phantom casters halfway up the facade.
-            half CityShadow(float3 cast, float y)
-            {
-                if (_CityShadowGrid.z == 0 || cast.z < .005 || any(abs(cast.xy-.5) > .499)) return 0;
-                float2 grid = cast.xy * _CityShadowGrid.w - .5;
-                float2 q = (floor(grid)+.5) / _CityShadowGrid.w;
-                float u = 1/_CityShadowGrid.w;
-                float4 h = float4(tex2D(_CityShadowHeights,q).r,
-                    tex2D(_CityShadowHeights,q+float2(u,0)).r,
-                    tex2D(_CityShadowHeights,q+float2(0,u)).r,
-                    tex2D(_CityShadowHeights,q+u).r);
-                float bias = .035 + _CityShadowUnit * .77;
-                float4 occ = smoothstep(bias, bias*1.95, h-y);
-                float2 t = frac(grid);
-                return lerp(lerp(occ.x,occ.y,t.x),lerp(occ.z,occ.w,t.x),t.y)*sqrt(saturate(cast.z));
             }
             half4 frag(Varyings i) : SV_Target
             {
@@ -127,14 +101,7 @@ Shader "ORBIS/CityStreet"
                 #endif
                 half3 pigment = GammaToLinearSpace(GongbiPigment(albedo));
                 half3 result = pigment * shade * occlusion;
-                [loop] for(int l=0;l<_CityLightCount;l++)
-                {
-                    float3 toFlame = _CityLanterns[l].xyz-i.city;
-                    float fall = saturate(1-dot(toFlame,toFlame)*_CityLanterns[l].w);
-                    half face = .28h+.72h*saturate(dot(i.normal,toFlame*rsqrt(.01+dot(toFlame,toFlame))));
-                    float flame = .93+.07*sin(_CityClock*9+l*2)+.03*sin(_CityClock*17+l);
-                    result += half3(1,.39,.11)*pigment*face*fall*fall*flame*1.56;
-                }
+                result += pigment * CityLanternLight(i.city,i.normal);
                 if (abs(i.pigment.a-.62745h)<.01h)
                     result += half3(1,.35,.05)*(.24+.77*i.night)*(.96+.04*sin(_CityClock*11));
                 return half4(result,1);

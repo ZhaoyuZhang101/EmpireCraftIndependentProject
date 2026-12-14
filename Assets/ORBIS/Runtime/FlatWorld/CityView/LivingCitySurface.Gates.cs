@@ -57,8 +57,9 @@ namespace Orbis.Flat
                 WatchDrawn++;
                 bool lit=Town.IsNight;
                 var facing=rot*Quaternion.Euler(0,180+side*19,0);
-                Enqueue(Figure(3,side>0?1:0,lit?12:-1),Matrix4x4.TRS(pos,facing,Vector3.one));
-                if (lit) AddLantern(pos+facing*new Vector3(.33f,1.90f,.36f),4.7f);
+                var model=Matrix4x4.TRS(pos,facing,Vector3.one);
+                actors.Soldier(model,null,lit,null,streetTime+side*.32f,side>0?1:0);
+                if (lit) AddLantern(actors.HoldTorch(model,Enqueue),4.7f);
             }
         }
         void AddLantern(Vector3 pos,float radius)
@@ -69,6 +70,7 @@ namespace Orbis.Flat
         {
             Set(surface);
             if (paving) Set(paving);
+            if (actors!=null) Set(actors.StreetMaterial);
             void Set(Material m)
             {
                 m.SetInt(LightCountId,lanternCount);
@@ -89,7 +91,7 @@ namespace Orbis.Flat
                 float h=CityStreetRampartArt.Height(Tier(ring))+(ring.Timber ? 2.4f : 5.55f);
                 foreach (var gate in ring.Portals)
                 {
-                    if (CityStreetWallPlan.Stage(Damage(ring),gate.Section)==3) continue;
+                    if (ring.GateLost(gate,Damage(ring))) continue;
                     var rot=Quaternion.Inverse(Quaternion.LookRotation(-P(gate.Outside),Vector3.up));
                     var test=new Ray(rot*(ray.origin-P(gate.Centre)),rot*ray.direction);
                     var box=new Bounds(Vector3.up*(h*.5f),new Vector3((float)gate.Width+(ring.Timber?1.8f:8.8f),h,ring.Timber?3:6));

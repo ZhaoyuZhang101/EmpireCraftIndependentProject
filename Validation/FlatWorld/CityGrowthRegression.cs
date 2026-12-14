@@ -53,8 +53,12 @@ internal static class CityGrowthRegression
                         Check(s.Section>=0 && s.Section<20,"street wall maps to a campaign sector");
                         if (s.Gate>=0) continue;
                         Check(ring.Blocks(s.Centre-s.Outside*2,s.Centre+s.Outside*2,0,null),"intact curtain blocks passage");
-                        Check(!ring.Blocks(s.Centre-s.Outside*.1,s.Centre+s.Outside*.1,0,
-                            new CitySiegeMarks{Damage=3UL<<(2*s.Section)}),"breached curtain allows passage");
+                        var marks = new CitySiegeMarks{Damage=3UL<<(2*s.Section)};
+                        var struck = ring.HitSpan(s.Section);
+                        Check(struck.Length>0 && struck.Gate<0 && struck.Section==s.Section,"impact must land on actual masonry");
+                        Check(ring.Blocks(s.Centre-s.Outside*.1,s.Centre+s.Outside*.1,15,marks)
+                            != struck.Centre.Equals(s.Centre),"only the real opening admits a crossing");
+                        Check(ring.SpanStage(s,marks)==3 == struck.Centre.Equals(s.Centre),"same physical and depicted opening");
                         Check(ring.Blocks(s.Centre-s.Outside*2,s.Centre+s.Outside*2,0,
                             new CitySiegeMarks{Damage=2UL<<(2*s.Section)}),"damaged wall still blocks passage");
                     }

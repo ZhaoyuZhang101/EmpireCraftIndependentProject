@@ -35,6 +35,7 @@ namespace Orbis.Flat
         public readonly int Rank;
         public bool Timber => Wall.Era==0;
         readonly double[] vertex;
+        readonly Span[] impact = new Span[20];
         readonly double winding;
         readonly double cx, cy, hx, hy;
 
@@ -131,7 +132,35 @@ namespace Orbis.Flat
                     Spans.Add(new Span(a,b,outward,GateAt(begin+size*(j+.5)/n,HalfGate),SectionAt((a+b)*.5)));
                 }
             }
+            // Each campaign sector can be hundreds of metres long. Pick one piece
+            // for the hole, away from the doors, with the widest continuous deck.
+            var best=new double[impact.Length];
+            foreach (var span in Spans)
+            {
+                if (span.Gate>=0) continue;
+                double gap=22;
+                foreach (var gate in Portals)
+                    gap=Math.Min(gap,CityPoint.Distance(gate.Centre,span.Centre));
+                double score=Math.Min(span.Length,8.5)+Math.Max(0,gap-7)*.22;
+                if (score<=best[span.Section]) continue;
+                impact[span.Section]=span;
+                best[span.Section]=score;
+            }
         }
+
+        public Span HitSpan(int section) => (uint)section<impact.Length ? impact[section] : default;
+        public int SpanStage(Span span,CitySiegeMarks damage)
+        {
+            int stage=Stage(damage,span.Section);
+            if (stage==0) return 0;
+            var focus=impact[span.Section];
+            if (span.Centre.Equals(focus.Centre)) return stage;
+            double distance=CityPoint.Distance(focus.Centre,span.Centre);
+            return distance<=14 ? Math.Max(0,stage-1) : 0;
+        }
+        // On a tiny stockade the entire section can be occupied by a gate.
+        public bool GateLost(Portal gate,CitySiegeMarks damage) =>
+            impact[gate.Section].Length==0 && Stage(damage,gate.Section)==3;
 
         int SectionAt(CityPoint p)
         {
@@ -166,12 +195,12 @@ namespace Orbis.Flat
             // A door is a straight chord, including at sharp corners of an organic stockade.
             if (closed!=0) foreach (var gate in Portals)
             {
-                if ((closed & (1<<gate.Face))==0 || Stage(damage,gate.Section)==3) continue;
+                if ((closed & (1<<gate.Face))==0 || GateLost(gate,damage)) continue;
                 var half=gate.Along*(gate.Width*.5);
                 if (CityGeometry.Intersect(a,b,gate.Centre-half,gate.Centre+half,out _,out _)) return true;
             }
             foreach (var span in Spans)
-                if (span.Gate<0 && Stage(damage,span.Section)<3 && CityGeometry.Intersect(a,b,span.A,span.B,out _,out _))
+                if (span.Gate<0 && CityGeometry.Intersect(a,b,span.A,span.B,out _,out _) && SpanStage(span,damage)<3)
                     return true;
             return false;
         }

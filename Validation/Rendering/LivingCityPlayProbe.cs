@@ -167,6 +167,8 @@ namespace Orbis.Flat
             nav.BeginTownView(site.Offset(new Vector2(at.x,at.z)*CityViewTerrain.TownMetresPerCityMetre),ppt*52,app.CalendarDay);
             await Frames(22);
             Shot("scale-door");
+            Report($"Han RT positions={layer.HanSubmitted} real wardrobe={layer.HanWardrobe}");
+            Check(layer.HanWardrobe && layer.HanSubmitted>0,"original Han RT wardrobe missing");
         }
 
         static async Task Observe()
