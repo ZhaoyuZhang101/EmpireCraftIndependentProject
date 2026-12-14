@@ -551,6 +551,15 @@ namespace Orbis.Flat
                     float f=leaf?Mathf.Clamp01((item.Life.x-shape.Parts[i].y+.09f)*3.7f)*Mathf.Clamp01(item.Life.x*14):
                         part>1.5f?item.Life.z:1;
                     p=shape.Anchors[i]+(p-shape.Anchors[i])*f;
+                    if(street!=null && leaf)
+                    {
+                        float tip=Mathf.Clamp01((p-shape.Anchors[i]).sqrMagnitude*19f);
+                        float ripple=Mathf.Sin(timeDrawn*4.18f+item.Geo.z*3.13f+shape.Parts[i].y*13.73f+p.x*4.5f+p.z*6.1f);
+                        float flutter=ripple*tip*Mathf.Min(.155f,Mathf.Abs(item.Flow.x)+Mathf.Abs(item.Flow.y));
+                        p.y+=.116f*flutter;
+                        p.x-=item.Flow.y*(.62f*flutter);
+                        p.z+=item.Flow.x*(.62f*flutter);
+                    }
                     float stem=Mathf.Max(0,p.y-.10f),phase=timeDrawn*1.9f+item.Geo.z*2.7f+p.y*3.4f;
                     float along=.66f+.46f*Mathf.Sin(phase),cross=.20f*Mathf.Cos(phase),flex=stem*stem*(leaf?1.27f:1);
                     p.x+=(item.Flow.x*along-item.Flow.y*cross)*flex;

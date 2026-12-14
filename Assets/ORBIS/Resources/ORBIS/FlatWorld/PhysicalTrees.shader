@@ -80,6 +80,16 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
                     float fruit=step(1.5,i.part.x);
                     float expansion=saturate((life.x-i.part.y+.09)*3.7)*saturate(life.x*14);
                     p=lerp(i.anchor,i.vertex.xyz,lerp(1,expansion,leaf)*lerp(1,life.z,fruit));
+                    #if defined(CITY_CANOPY) || defined(CITY_HEIGHT)
+                    // Same local flex in the visible pass, solar projection and
+                    // CPU picking. New tips ripple while their anchors stay put.
+                    float3 lever=p-i.anchor;
+                    float tip=saturate(dot(lever,lever)*19)*leaf;
+                    float ripple=sin(_TreeClock*4.18+geo.z*3.13+i.part.y*13.73+dot(p.xz,float2(4.5,6.1)));
+                    float flutter=ripple*tip*min(.155,abs(flow.x)+abs(flow.y));
+                    p.y+=.116*flutter;
+                    p.xz+=float2(-flow.y,flow.x)*(.62*flutter);
+                    #endif
                     float stem=max(0,p.y-.10),wave,derivative;
                     sincos(_TreeClock*1.9+geo.z*2.7+p.y*3.4,wave,derivative);
                     float flex=1+leaf*.27;

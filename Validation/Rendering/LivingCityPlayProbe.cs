@@ -405,6 +405,23 @@ namespace Orbis.Flat
 
         static void CheckTreeDepth(LivingCitySurface layer, float angle, string id)
         {
+            int budget=0;
+            for(int s=0;s<8;s++)
+            for(int variant=0;variant<3;variant++)
+            {
+                var near=FlatTreeModels.Build((TreeSpecies)s,variant,true,false,true);
+                var far=FlatTreeModels.Build((TreeSpecies)s,variant,false,false,true);
+                int count=near.Triangles.Length/3;
+                budget=Math.Max(count,budget);
+                Check(count>far.Triangles.Length/3 && count<2600 && near.RootRadius<.15f,"species budget "+s+" "+count);
+                Check(near.Vertices.All(v=>v.sqrMagnitude<2 && v.y>-.11f) && near.Normals.All(n=>n.sqrMagnitude>.98f),"tree geometry "+s);
+                if((TreeSpecies)s!=TreeSpecies.Palm)continue;
+                int fronds=near.Parts.Count(v=>v.x>.5f && v.x<1.5f)/3;
+                int tips=near.Parts.Select((v,i)=>v.x>.5f && v.x<1.5f?near.Anchors[i]:Vector3.zero).Distinct().Count();
+                Report($"PALM LOD {variant} triangles={count} leaf faces={fronds} joint anchors={tips}");
+                Check(fronds>=390 && tips>=36,"single hub and detached triangular palm fronds");
+            }
+            Report($"24 close and 24 middle tree meshes, maximum {budget} triangles");
             var trees=(FlatTreePresenter)typeof(FlatWorldApp).GetField("trees",
                 System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(app);
             var frame=layer.Frame;

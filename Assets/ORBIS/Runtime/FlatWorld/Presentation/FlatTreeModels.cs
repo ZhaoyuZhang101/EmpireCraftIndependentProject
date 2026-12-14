@@ -143,6 +143,33 @@ namespace Orbis.Flat
                 {
                     var tip=to+(to-from).normalized*reach*.50f+Vector3.up*height*.31f;
                     Crown(tip,new Vector3(reach*.63f,height*.68f,reach*.60f));
+                    if(street)
+                    {
+                        // Folded leaf clusters break a regular polygon outline.
+                        // Keep their roots within the supporting crown.
+                        var up=Vector3.up;
+                        for(int k=0;k<8;k++)
+                        {
+                            float angle=twist+k*2.399963f+tip.z*5;
+                            var axis=P(angle,1,0);
+                            var side=P(angle+1.5708f,1,0);
+                            float layer=(k%3-1)*.31f;
+                            var centre=to+axis*(reach*.77f)+up*(layer*height);
+                            float scale=Mathf.Min(.076f,reach*.36f);
+                            var cluster=leaves*Between(.80f,1.17f);
+                            float joint=Between(.12f,.49f);
+                            for(int v=-1;v<=1;v++)
+                            {
+                                var outwards=axis*(1.38f-Mathf.Abs(v)*.24f)+side*(v*.87f);
+                                var end=centre+(outwards+up*(layer-.26f-.39f*v))*scale;
+                                var ridge=Vector3.Lerp(centre,end,.42f)+up*scale*.46f;
+                                var bladeCentre=(centre+end)*.5f;
+                                Vector3 half=side*(scale*.522f);
+                                Quad(centre,bladeCentre-half,end,ridge,cluster*.93f,1,joint,centre,bladeCentre-up);
+                                Quad(centre,ridge,end,bladeCentre+half,cluster*1.075f,1,joint,centre,bladeCentre-up);
+                            }
+                        }
+                    }
                     if(hanging)for(int j=0;j<3;j++)
                     {
                         var tiplet=to+P(twist+j*2.1f,reach*.72f,0);
@@ -192,39 +219,98 @@ namespace Orbis.Flat
                 {
                     float f=j/(float)(tiers-1),r=Mathf.Lerp(.34f,.10f,f),y=Mathf.Lerp(.32f,.86f,f);
                     Crown(new Vector3(top.x*f,y,top.z*f),new Vector3(r,.21f-f*.075f,r),.09f,.91f,detailed?8:5);
+                    if(street && detailed)
+                    {
+                        var centre=new Vector3(top.x*f,y,top.z*f);
+                        var up=Vector3.up;
+                        for(int k=0;k<11;k++)
+                        {
+                            float angle=twist+2.399963f*k+j*.735f;
+                            var dir=P(angle,1,0);var side=P(angle+1.5708f,r*.171f,0);
+                            var baseAt=centre+dir*r*.524f-up*.015f;
+                            var tip=centre+dir*r*Between(.93f,1.22f)-up*Between(.096f,.164f);
+                            var brow=Vector3.Lerp(baseAt,tip,.566f)+up*.038f;
+                            var tint=leaves*Between(.77f,1.08f);
+                            float joint=Between(.12f,.41f);
+                            Quad(baseAt,baseAt-side,tip,brow,tint*.93f,1,joint,baseAt,centre-up);
+                            Quad(baseAt,brow,tip,baseAt+side,tint*1.1f,1,joint,baseAt,centre-up);
+                        }
+                    }
                     if(detailed&&j<3)for(int i=0;i<3;i++)
                         Stem(new Vector3(0,y+.05f,0),P(twist+i*2.1f+j,r*.92f,y-.12f),.019f,.006f);
                 }
             }
 
+            // A continuous keel, paired folded pinnae and older drooping
+            // fronds below a shorter upright crown. Do not build a palm out
+            // of diamonds that only touch their neighbours at one vertex.
             void Palm()
             {
-                var a=P(twist,.048f,.23f);var b=P(twist,.09f,.49f);var head=P(twist,.075f,.80f);
-                Stem(Vector3.zero,a,.074f,.060f);Stem(a,b,.060f,.045f);Stem(b,head,.045f,.040f);
-                if(detailed)for(int i=0;i<7;i++)
+                bool close=detailed&&street;
+                var knee=P(twist,.037f,.217f);
+                var bend=P(twist,.064f,.526f);
+                var head=P(twist,.052f,.782f);
+                Stem(Vector3.zero,knee,.064f,.048f);
+                Stem(knee,bend,.048f,.039f);
+                Stem(bend,head,.039f,.044f);
+                if(detailed)
                 {
-                    var at=Vector3.Lerp(a,head,i/7f);
-                    float r=Mathf.Lerp(.057f,.043f,i/7f);Stem(at,at+Vector3.up*.015f,r,r*.97f,bark*.76f);
+                    for(int i=0;i<11;i++)
+                    {
+                        var start=i<3 ? Vector3.Lerp(Vector3.zero,knee,(i+.52f)/3) :
+                            i<7?Vector3.Lerp(knee,bend,(i-2.68f)/4):Vector3.Lerp(bend,head,(i-6.73f)/4);
+                        float r=i<3?.061f-i*.003f:i<7?.053f-i*.001f:.048f;
+                        Stem(start,start+Vector3.up*.013f,r,r*.831f,bark*.786f,5);
+                    }
+                    Stem(head-Vector3.up*.055f,head+Vector3.up*.033f,.098f,.082f,C(116,115,54),6);
                 }
-                int count=detailed?10:7;
+                int count=close?13:detailed?10:8;
+                int segments=close?8:detailed?6:4;
                 for(int i=0;i<count;i++)
                 {
-                    float ang=twist+i*6.2831853f/count,span=Between(.33f,.46f),group=Between(.05f,.53f);
-                    Vector3 dir=P(ang,1,0),side=P(ang+1.5708f,1,0),prev=head;
-                    int sections=detailed?6:3;
-                    for(int j=1;j<=sections;j++)
+                    float age=i/(float)(count-1);
+                    float ang=twist+i*2.399963f+Between(-.074f,.074f);
+                    float span=(.408f-.221f*age*age)*Between(.955f,1.155f);
+                    float dive=Mathf.Lerp(-.234f,.241f,age)+Between(-.023f,.023f);
+                    var dir=P(ang,1,0);
+                    var side=P(ang+1.5708f,1,0);
+                    float group=Between(.052f,.412f);
+                    float arch=Between(.088f,.139f);
+                    Color frond=Color.Lerp(C(57,115,60),C(125,164,64),age)*Between(.91f,1.05f);
+                    if(i==0)frond=Color.Lerp(frond,C(151,119,50),.42f);
+                    Vector3 Mid(float t)=>head+dir*(span*t)+Vector3.up*(arch*Mathf.Sin(2.91f*t)+dive*t*t)
+                        +side*(.027f*t*t*Mathf.Sin(ang*4));
+                    Vector3 prev=head;
+                    for(int k=0;k<segments;k++)
                     {
-                        float u=j/(float)sections;
-                        var next=head+dir*(span*u)+Vector3.up*(.16f*Mathf.Sin(u*Mathf.PI)-.14f*u*u);
-                        float width=.083f*Mathf.Sin(Mathf.PI*(u-.5f/sections))*(i%2==0?1:.75f);
-                        var centre=(prev+next)*.5f+Vector3.up*.022f;
-                        Face(prev,centre+side*width,next,leaves*.97f,1,group,head,centre-Vector3.up);
-                        Face(prev,next,centre-side*width,leaves*1.11f,1,group,head,centre-Vector3.up);
-                        if(detailed)Stem(prev,next,.008f,.006f,C(135,155,82),3);
+                        float t=(k+.5f)/segments;
+                        float size=Mathf.Sin(t*Mathf.PI);
+                        Vector3 next=Mid((k+1f)/segments);
+                        Vector3 joint=(prev+next)*.5f;
+                        float width=(close?.016f:.036f)*size+.006f;
+                        float spanLeaf=(.051f+size*.063f)*(1-.33f*age)*Between(.89f,1.09f);
+                        var rib=side*width;
+                        Quad(prev-rib,next-rib,next+rib,prev+rib,frond*1.09f,1,group,head,joint-Vector3.up);
+                        if(k>0 || !close)for(int sign=-1;sign<=1;sign+=2)
+                        {
+                            float length=spanLeaf*(sign>0?1:.928f);
+                            var outSide=side*(sign*length);
+                            var drop=Vector3.down*(length*(.43f+.34f*(1-age)));
+                            var tip=joint+outSide+dir*(length*(.78f+t*.294f))+drop;
+                            var fold=Vector3.Lerp(joint,tip,.46f)+Vector3.up*(.018f+age*.017f);
+                            var tint=frond*Between(.912f,1.073f);
+                            if(close)
+                            {
+                                Face(prev,fold,next,tint*1.032f,1,group,joint,joint-Vector3.up);
+                                Face(prev,tip,fold,tint*.812f,1,group,joint,joint-Vector3.up);
+                                Face(fold,tip,next,tint,1,group,joint,joint-Vector3.up);
+                            }
+                            else Face(prev,tip,next,tint,1,group,joint,joint-Vector3.up);
+                        }
                         prev=next;
                     }
                 }
-                for(int j=0;j<5;j++)Fruit(head+P(twist+j*1.26f,.066f,-.060f),.047f);
+                for(int j=0;j<6;j++)Fruit(head+P(twist+j*1.0472f,.046f,-.042f-(j%2)*.031f),.026f);
             }
 
             // Only a few pixels high on the regional map. Use a solid tapered trunk and
