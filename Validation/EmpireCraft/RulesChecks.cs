@@ -1488,6 +1488,7 @@ public static partial class RulesChecks
                 treasuryBefore[realm.Id] = account.Treasury;
             }
         });
+        Check(a.Lives.Count == 0 && a.Lives.LastMonth == -1, "disabled social simulation touched the skeleton");
         var b = Start(map); Run(b, 60);
         Check(EmpireSave.Encode(a).SequenceEqual(EmpireSave.Encode(b)), "same seed must give the same 60 years of books");
         var bytes = EmpireSave.Encode(a); var loaded = EmpireSave.Decode(bytes, a.Map);

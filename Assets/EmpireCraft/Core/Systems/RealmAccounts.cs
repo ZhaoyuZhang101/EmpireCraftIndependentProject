@@ -193,7 +193,6 @@ namespace EmpireCraft.Core
                 using (FrameProfiler.Measure("empire.accounts.year")) RealmAccounts.Year(w);
             // The systems brought over from the mod, in their fixed order (see PortedSystems).
             PortedSystems.Month(w);
-            if (!PortedSystems.Enabled) w.Lives.Month();
             PersonalVitals.Month(w);
             ChronicleTracker.TickMonth(w);
         }
@@ -265,7 +264,7 @@ namespace EmpireCraft.Core
             SilkRoadSystem.BuildForScenario(world, selectedScenario);
             ChronicleTracker.InitializeOpening(world);
             // An opening king has a home even if the player pauses on day one.
-            world.Lives.Refresh();
+            if (PortedSystems.Enabled) world.Lives.Refresh();
             return world;
         }
     }
