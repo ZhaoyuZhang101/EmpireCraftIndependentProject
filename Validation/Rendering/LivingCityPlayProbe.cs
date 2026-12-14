@@ -68,7 +68,7 @@ namespace Orbis.Flat
         {
             while (n-- > 0) { Check(true, "frame"); await Awaitable.NextFrameAsync(); }
         }
-        static void Shot(string name)
+        static Color32[] Shot(string name, bool compare=false)
         {
             int w = cam.pixelWidth, h = cam.pixelHeight;
             var old = cam.targetTexture;
@@ -84,6 +84,7 @@ namespace Orbis.Flat
                 pixels.Apply(false);
                 File.WriteAllBytes(Path.Combine(Folder, name + ".png"), pixels.EncodeToPNG());
                 Report($"{name} {w}x{h} ppt={nav.PixelsPerTile:F1} ppm={CityMapLayer.PixelsPerMetre(nav,site,Mathf.PI*2/app.World.Width):F3} era={demo.CityMaps?.ShownEra(site.Key)}");
+                return compare ? pixels.GetPixels32() : null;
             }
             finally
             {
@@ -181,6 +182,7 @@ namespace Orbis.Flat
                         var layer = demo.Streets;
                         var frame = layer.Frame;
                         Check(layer.Paved,"missing road mesh");
+                        Check(layer.ShadowResolution >= 1024, "solar atlas unavailable");
                         float angle = Mathf.PI*2/app.World.Width;
                         float height = nav.StreetModelScale(site.Scale, angle) / angle * nav.CityMetresPerTile;
                         Check(Mathf.Abs(height-1) < .001f, "a road person and a city person use different metres");
@@ -190,6 +192,33 @@ namespace Orbis.Flat
                         Check(Mathf.Abs(frame.PixelsPerMetre-resolution) < .02, "zoom clamp");
                         Report($"models={layer.HousesDrawn}, batches={layer.Batches}, opacity={demo.InStreets}");
                         Shot("street-"+Mathf.RoundToInt(resolution*10));
+                    }
+                    var house = plan.Layout.Lots.SelectMany(l=>l.Buildings).Where(b=>b.Kind==CityBuildingKind.House)
+                        .OrderBy(b=>b.Centre.Length).FirstOrDefault();
+                    if (house != null)
+                    {
+                        var point = new Vector2((float)house.Centre.X,(float)house.Centre.Y);
+                        nav.BeginTownView(site.Offset(point * CityViewTerrain.TownMetresPerCityMetre),ppt * 13,app.CalendarDay);
+                        await Frames(12);
+                        var city = demo.Streets;
+                        var ground = nav.SurfaceMaterial;
+                        float old = ground.GetFloat("_FlatDayNight"), clouds = ground.GetFloat("_FlatCloudShadows");
+                        Report($"live day/night={old} clouds={clouds} sun={ground.GetVector("_FlatSun")}");
+                        Shot("courtyard-live");
+                        ground.SetFloat("_FlatDayNight",0);
+                        ground.SetFloat("_FlatCloudShadows",0);
+                        city.SkipShadows=true;
+                        city.Tick(nav,demo.CityMaps,site,Mathf.PI*2/app.World.Width,0);
+                        var a=Shot("courtyard-unshaded",true);
+                        city.SkipShadows=false;
+                        city.Tick(nav,demo.CityMaps,site,Mathf.PI*2/app.World.Width,0);
+                        var b=Shot("courtyard",true);
+                        int cast = 0;
+                        for (int p=0;p<a.Length;p++) if (a[p].g-b[p].g > 12) cast++;
+                        Report("Solar shadow affected pixels=" + cast);
+                        Check(cast > 750,"missing cast shadows");
+                        ground.SetFloat("_FlatDayNight",old);
+                        ground.SetFloat("_FlatCloudShadows",clouds);
                     }
                     nav.BeginTownView(site.Location, 440, app.CalendarDay);
                     await Frames(12);

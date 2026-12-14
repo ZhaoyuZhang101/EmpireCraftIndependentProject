@@ -38,6 +38,9 @@ Shader "ORBIS/CityStreet"
             #endif
             float4x4 _CityClip;
             float3 _CityRadial;
+            float4 _CityShadowGrid;
+            float _CityShadowUnit;
+            sampler2D _CityShadowHeights;
             struct Input
             {
                 float4 vertex : POSITION;
@@ -56,6 +59,7 @@ Shader "ORBIS/CityStreet"
                 float3 city : TEXCOORD2;
                 half night : TEXCOORD3;
                 float4 paint : TEXCOORD4;
+                float3 cast : TEXCOORD5;
             };
             Varyings vert(Input v)
             {
@@ -64,17 +68,39 @@ Shader "ORBIS/CityStreet"
                 o.city = mul(unity_ObjectToWorld, v.vertex).xyz;
                 o.pos = mul(_CityClip, float4(o.city, 1));
                 float3 n = UnityObjectToWorldNormal(v.normal);
-                FlatModelLight light = FlatModelLighting(_CityRadial, OrbisFastWeatherUV(_CityRadial));
+                float4 ray;
+                FlatModelLight light = FlatModelLighting(_CityRadial, OrbisFastWeatherUV(_CityRadial), ray);
+                float2 receiver = o.city.xz - o.city.y * ray.xz / max(.32,ray.y);
+                o.cast = float3((receiver-_CityShadowGrid.xy)*_CityShadowGrid.z+.5,ray.w);
                 FlatModelDiffuseParts(light, n.y, dot(n,light.key), o.indirect, o.direct);
                 o.night = 1 - FlatDayWeight(_CityRadial);
                 o.pigment = v.color;
                 o.paint = float4(v.uv,v.data);
                 return o;
             }
+            // The atlas holds the highest casting point along the local solar ray, in metres.
+            // Filter the comparisons themselves. Filtering heights across a roof edge creates
+            // phantom casters halfway up the facade.
+            half CityShadow(float3 cast, float y)
+            {
+                if (_CityShadowGrid.z == 0 || cast.z < .005 || any(abs(cast.xy-.5) > .499)) return 0;
+                float2 grid = cast.xy * _CityShadowGrid.w - .5;
+                float2 q = (floor(grid)+.5) / _CityShadowGrid.w;
+                float u = 1/_CityShadowGrid.w;
+                float4 h = float4(tex2D(_CityShadowHeights,q).r,
+                    tex2D(_CityShadowHeights,q+float2(u,0)).r,
+                    tex2D(_CityShadowHeights,q+float2(0,u)).r,
+                    tex2D(_CityShadowHeights,q+u).r);
+                float bias = .035 + _CityShadowUnit * .77;
+                float4 occ = smoothstep(bias, bias*1.95, h-y);
+                float2 t = frac(grid);
+                return lerp(lerp(occ.x,occ.y,t.x),lerp(occ.z,occ.w,t.x),t.y)*sqrt(saturate(cast.z));
+            }
             half4 frag(Varyings i) : SV_Target
             {
                 half3 albedo = i.pigment.rgb;
-                half3 shade = i.indirect + i.direct;
+                half shadow = CityShadow(i.cast,i.city.y);
+                half3 shade = i.indirect * (1 - .28h*shadow) + i.direct * (1 - .95h*shadow);
                 half occlusion = lerp(.69h,1.h,smoothstep(.05h,2.6h,i.city.y));
                 #ifdef CITY_PAVING
                     albedo = CityPavingAlbedo(i.paint.xy, i.paint.zw, albedo);
@@ -82,6 +108,47 @@ Shader "ORBIS/CityStreet"
                 #endif
                 return half4(GammaToLinearSpace(GongbiPigment(albedo)) * shade * occlusion, 1);
             }
+            ENDCG
+        }
+        // Off-screen orthographic height writer. One channel, no depth target and no
+        // per-object colliders or Unity lights. Wind, gates and residents can move every frame.
+        Pass
+        {
+            Cull Off ZTest Always ZWrite Off
+            Blend One One
+            BlendOp Max
+            ColorMask R
+            CGPROGRAM
+            #pragma target 4.0
+            #pragma multi_compile_instancing
+            #pragma vertex vertCast
+            #pragma fragment fragCast
+            #include "UnityCG.cginc"
+            #include "FlatWorld/FlatModelLighting.cginc"
+            float4 _CityShadowGrid;
+            float3 _CityRadial;
+            struct CastInput
+            {
+                float4 vertex : POSITION;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+            };
+            struct CastPixel { float4 pos : SV_POSITION; float height : TEXCOORD0; };
+            CastPixel vertCast(CastInput v)
+            {
+                UNITY_SETUP_INSTANCE_ID(v);
+                CastPixel o;
+                float3 city = mul(unity_ObjectToWorld,v.vertex).xyz;
+                float3 sun = normalize(_FlatSun + float3(0,1e-7,0));
+                float3 ray = FlatModelSunShadowRay(FlatGeographicLight(OrbisFastWeatherUV(_CityRadial),sun).xzy,0).xyz;
+                float2 at = city.xz - city.y * ray.xz / max(.32,ray.y);
+                o.pos = float4((at-_CityShadowGrid.xy)*(_CityShadowGrid.z*2),.5,1);
+                #if UNITY_UV_STARTS_AT_TOP
+                    o.pos.y = -o.pos.y;
+                #endif
+                o.height = city.y;
+                return o;
+            }
+            float4 fragCast(CastPixel i) : SV_Target { return max(0,i.height); }
             ENDCG
         }
     }

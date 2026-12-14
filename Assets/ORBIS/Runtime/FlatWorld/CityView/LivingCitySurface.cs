@@ -11,6 +11,9 @@ namespace Orbis.Flat
     {
         const CameraEvent Event = CameraEvent.AfterForwardAlpha;
         static readonly int SceneId = Shader.PropertyToID("_LivingCityScene");
+        static readonly int ShadowId = Shader.PropertyToID("_CityShadowHeights");
+        static readonly int GridId = Shader.PropertyToID("_CityShadowGrid");
+        static readonly int UnitId = Shader.PropertyToID("_CityShadowUnit");
         static readonly int ClipId = Shader.PropertyToID("_CityClip");
         static readonly int RadialId = Shader.PropertyToID("_CityRadial");
         static readonly int OpacityId = Shader.PropertyToID("_CityOpacity");
@@ -89,6 +92,7 @@ namespace Orbis.Flat
             Batches = HousesDrawn = 0;
             foreach (var group in groups.Values) group.Clear();
             DrawLots();
+            bool shadow = RecordSunShadows();
             var desc = new RenderTextureDescriptor(camera.pixelWidth,camera.pixelHeight,RenderTextureFormat.ARGBHalf,24)
                 { msaaSamples=2, sRGB=false };
             desc.msaaSamples = SystemInfo.GetRenderTextureSupportedMSAASampleCount(desc);
@@ -99,6 +103,39 @@ namespace Orbis.Flat
             Submit(surface, 0);
             commands.Blit(SceneId,BuiltinRenderTextureType.CameraTarget,composite,0);
             commands.ReleaseTemporaryRT(SceneId);
+            if (shadow) commands.ReleaseTemporaryRT(ShadowId);
+        }
+
+#if UNITY_EDITOR
+        internal bool SkipShadows;
+#endif
+        internal int ShadowResolution { get; private set; }
+        bool RecordSunShadows()
+        {
+            // Quantising the footprint and its centre keeps the shadow grid anchored
+            // in street space during a drag, even when the map camera is oblique.
+            int n = frame.PixelsPerMetre < 1 ? 1024 : Mathf.Clamp(Mathf.NextPowerOfTwo(camera.pixelWidth),1024,2048);
+            bool enabled = SystemInfo.SupportsRenderTextureFormat(RenderTextureFormat.RHalf);
+#if UNITY_EDITOR
+            enabled &= !SkipShadows;
+#endif
+            ShadowResolution = enabled ? n : 0;
+            float span = Mathf.Ceil((frame.Radius*2 + 16) / 8) * 8;
+            float step = span / n;
+            var grid = new Vector4(Mathf.Round(frame.Centre.x/step)*step,Mathf.Round(frame.Centre.z/step)*step,enabled ? 1/span : 0,n);
+            surface.SetVector(GridId,grid);
+            surface.SetFloat(UnitId,step);
+            if (paving)
+            {
+                paving.SetVector(GridId,grid);
+                paving.SetFloat(UnitId,step);
+            }
+            if (!enabled) return false;
+            commands.GetTemporaryRT(ShadowId,n,n,0,FilterMode.Point,RenderTextureFormat.RHalf,RenderTextureReadWrite.Linear);
+            commands.SetRenderTarget(ShadowId);
+            commands.ClearRenderTarget(false,true,Color.clear);
+            Submit(surface,1);
+            return true;
         }
 
         void Enqueue(Mesh mesh, Matrix4x4 matrix)
