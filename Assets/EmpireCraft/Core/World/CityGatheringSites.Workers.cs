@@ -260,6 +260,7 @@ namespace EmpireCraft.Core
             {
                 if (state.LastSettledCoreMonth>=0)
                     FlatHarvestResources.StepMonthlyEcology(world.Map,world.Month,t=>world.TileCity[t]>=0 && world.Cities[world.TileCity[t]].Population>2500);
+                CityLivestock.Settle(world,state);
                 state.LastSettledCoreMonth=world.Month;
             }
             double next=state.LastGatherDay<0 ? Math.Floor(empireDay) : Math.Floor(state.LastGatherDay)+1;

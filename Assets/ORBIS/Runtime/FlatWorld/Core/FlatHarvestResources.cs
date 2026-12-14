@@ -141,6 +141,12 @@ namespace Orbis.Flat
         }
 
         public static void StoreCargo(WorldData world, int realmId, int cityId, TownCargo cargo)
+            => StoreCargo(world,realmId,cityId,cargo,true);
+
+        public static void StoreHerdYield(WorldData world,int realmId,int cityId,int meat,int pelts)
+            => StoreCargo(world,realmId,cityId,new TownCargo { Meat=meat, Pelts=pelts },false);
+
+        static void StoreCargo(WorldData world, int realmId, int cityId, TownCargo cargo, bool hunted)
         {
             if (world == null || cargo.IsEmpty) return;
             if (cargo.Wood < 0 || cargo.Meat < 0 || cargo.Pelts < 0 || cargo.Grain < 0 || cargo.Fruit < 0 ||
@@ -166,7 +172,8 @@ namespace Orbis.Flat
             void Add(HarvestStockpile stock)
             {
                 RecordWood(stock, cargo.Wood);
-                RecordMeat(stock, cargo.Meat, cargo.Pelts);
+                if (hunted) RecordMeat(stock, cargo.Meat, cargo.Pelts);
+                else { stock.Meat+=cargo.Meat; stock.Pelts+=cargo.Pelts; }
                 stock.Grain += cargo.Grain;
                 stock.Fruit += cargo.Fruit;
                 stock.Fish += cargo.Fish;
