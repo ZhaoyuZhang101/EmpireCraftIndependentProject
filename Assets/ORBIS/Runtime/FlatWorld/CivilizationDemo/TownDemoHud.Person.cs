@@ -71,7 +71,7 @@ namespace Orbis.Flat
 
         void RefreshProfile(TownDemoView view)
         {
-            if (view == null || !profileOwner.Inspected.IsValid)
+            if ((view == null && !profileOwner.InStreets) || !profileOwner.Inspected.IsValid)
             {
                 if (displayedPerson.IsValid) HideProfile();
                 return;
@@ -139,6 +139,18 @@ namespace Orbis.Flat
             monarchPin.style.left = local.x;
             monarchPin.style.top = local.y - 3;
             Visible(monarchPin, true);
+        }
+
+        internal void PinStreetPerson(LivingCitySurface layer, TownPersonRef selection)
+        {
+            if (!selection.IsValid || !layer.FindResident(selection,out var p) || !p.Drawn) return;
+            var local = Local(layer.Frame.Screen(p.Head));
+            if (!Root.contentRect.Contains(local)) return;
+            streetPersonPinned = true;
+            streetPersonPin.text = p.Name;
+            streetPersonPin.style.left = local.x;
+            streetPersonPin.style.top = local.y - 2;
+            Visible(streetPersonPin,true);
         }
 
         internal void PinStreetPerson(TownDemoView view, TownPersonRef selection)

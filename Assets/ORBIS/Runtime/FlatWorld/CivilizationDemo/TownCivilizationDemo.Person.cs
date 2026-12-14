@@ -26,7 +26,7 @@ namespace Orbis.Flat
         {
             inspected = identity;
             palaceAudience = atPalace;
-            person = !identity.IsRecorded && identity.Id < detailed.Town.People.Length ? identity.Id : -1;
+            person = detailed != null && !identity.IsRecorded && identity.Id < detailed.Town.People.Length ? identity.Id : -1;
             showStore = false;
             hudIn = 0;
         }
@@ -43,7 +43,8 @@ namespace Orbis.Flat
         internal bool TryReadPerson(out TownPersonProfile profile)
         {
             profile = default;
-            if (!inspected.IsValid || detailed == null) return false;
+            if (!inspected.IsValid) return false;
+            if (detailed == null) return InStreets && StreetProfile(out profile);
             var town = detailed.Town;
             if (palaceAudience)
             {
@@ -95,6 +96,33 @@ namespace Orbis.Flat
                 Health = entry.Health, Satiety = entry.Satiety, Role = entry.Trade, Activity = whereabouts,
                 Family = partner == null ? "暂无亲属登记" : "配偶　" + partner.Name,
                 Spouse = partner == null ? default : TownPersonRef.Local(partner.Id) };
+            return true;
+        }
+
+        bool StreetProfile(out TownPersonProfile profile)
+        {
+            profile = default;
+            var st = streetView;
+            if (st?.Town == null || st.Site == null) return false;
+            bool found = st.FindResident(inspected,out var r);
+            string activity = found && r.Drawn ? r.Activity : st.Town.IsNight ? "已回家休息" : "现居" + st.Site.Name;
+            if (inspected.IsRecorded)
+            {
+                var p = r?.Record;
+                if (p == null || !p.Alive || p.City != st.Site.City) return false;
+                var role = PersonHousehold.Standing(empire,p,out bool allowed);
+                profile = new TownPersonProfile { Name=p.FullName(), Age=empire.AgeOf(p), Female=p.Sex==Sex.Female,
+                    Health=p.Health, Satiety=p.Nutrition, Role=role, Activity=activity, Record=p,
+                    Family=PersonHousehold.Immediate(empire,p), MayReadGenealogy=allowed };
+                return true;
+            }
+            var local = st.Town.StreetRecord(inspected.Id);
+            if (local == null) return false;
+            var spouse = st.Town.StreetRecord(local.SpouseIndex);
+            profile = new TownPersonProfile { Name=local.Name, Age=local.Age, Female=local.Female,
+                Health=local.Health, Satiety=local.Satiety, Role=local.Trade, Activity=activity,
+                Family=spouse==null ? "暂无亲属登记" : "配偶　"+spouse.Name,
+                Spouse=spouse==null ? default : TownPersonRef.Local(spouse.Id) };
             return true;
         }
 

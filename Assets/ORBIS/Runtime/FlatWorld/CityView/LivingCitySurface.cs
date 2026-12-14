@@ -185,6 +185,7 @@ namespace Orbis.Flat
         {
             groups.Clear();
             blocks.Clear();
+            lotsInFront.Clear();
             ReleaseHouses();
             ReleasePeople();
             ReleaseStreets();

@@ -211,6 +211,18 @@ namespace Orbis.Flat
                                 layer.Tick(nav,demo.CityMaps,site,angle,0,layer.Town,0);
                                 Check(Vector3.Distance(stop,walker.Feet)<.0001f,"route advanced during pause");
                                 Report($"walked={walked:F3}m dt={layer.WalkClock-t:F3}s paused=stable");
+                                var selected = layer.Residents.FirstOrDefault(r=>r.Drawn && layer.PersonAt(
+                                    layer.Frame.Screen((r.Head+r.Feet)*.5f),out var match) && r==match);
+                                Check(selected!=null && demo.Pick(layer.Frame.Screen((selected.Head+selected.Feet)*.5f)),
+                                    "street resident not pickable");
+                                Check(demo.Inspected==selected.Person && demo.TryReadPerson(out var card) &&
+                                    !string.IsNullOrEmpty(card.Name) && !string.IsNullOrEmpty(card.Family),"missing street profile");
+                                await Frames(12);
+                                var window = root.Q<VisualElement>("townPersonWindow");
+                                Check(window!=null && window.resolvedStyle.display!=DisplayStyle.None &&
+                                    window.Q<Label>("townPersonHealth").text.Contains("/ 100"),"person window did not open");
+                                Report("resident card "+window.Q<Label>("townPersonName").text+" shown");
+                                demo.ClosePerson();
                             }
                         }
                         Shot("street-"+Mathf.RoundToInt(resolution*10));

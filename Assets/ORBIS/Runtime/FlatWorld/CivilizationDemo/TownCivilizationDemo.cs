@@ -549,6 +549,7 @@ namespace Orbis.Flat
             foreach (var view in views.Values) view.Root.gameObject.SetActive(false);
             gathering?.Hide(); hud.ShowGatheringTip(default, null);
             roads.Hide(); armies?.HideAll(); sunlight.enabled = false;
+            if (InStreets) ClosePerson();
             streetView?.Hide();
             cityMaps?.Hide();
             TownWatchLighting.Clear();
@@ -559,7 +560,9 @@ namespace Orbis.Flat
         internal void UpdateGatheringHover(Vector2 screen, bool overTerrain)
         {
             string text = null;
-            if (overTerrain && !roads.TryInspectPioneer(cameraView, screen, out text))
+            if (overTerrain && InStreets && streetView.PersonAt(screen,out var resident))
+                text = resident.Name + " · " + resident.Activity;
+            else if (overTerrain && !roads.TryInspectPioneer(cameraView, screen, out text))
                 gathering.TryHover(cameraView, screen, out text);
             hud.ShowGatheringTip(screen, text);
         }
@@ -605,6 +608,7 @@ namespace Orbis.Flat
                     foreach (var view in views.Values) view.Dispose();
                     views.Clear(); visible.Clear(); near = null;
                     roads.Hide();
+                    if (InStreets) ClosePerson();
                     streetView?.Hide();
                     cityMaps?.Hide();
                     hud.PinPanorama(default, false);
@@ -764,8 +768,11 @@ namespace Orbis.Flat
                 bool enter = overTown && host.StreetViewEnabled && activeBattle == null && detailed == null;
                 if (enter && focus.Scale > 0 && CityMapLayer.PixelsPerMetre(nav, focus, tileAngle) > .30f)
                     streetView ??= new LivingCitySurface(cameraView,paths);
+                if (InStreets && (!enter || streetView.Site.Key != focus.Key)) ClosePerson();
                 streetView?.Tick(nav, cityMaps, enter ? focus : null, tileAngle, Time.unscaledDeltaTime,
                     enter ? states[focus.Key] : null, advancing ? dt * Mathf.Min(3,host.TownClockRate * rate) : 0);
+                if (InStreets && names) hud.PinStreetPerson(streetView,inspected);
+                else if (detailed == null && inspected.IsValid) ClosePerson();
                 panoramaSite = names && !InStreets && focus != null && overTown && detailed == null && activeBattle == null ? focus : null;
                 Vector2 panoramaPoint = default;
                 bool pinned = panoramaSite != null && nav.TryProjectLocationToScreen(panoramaSite.Offset(new Vector2(0, 7)), out panoramaPoint);
@@ -853,7 +860,17 @@ namespace Orbis.Flat
             {
                 return activeBattle.HitRegiment(cameraView, screen);
             }
-            if (detailed == null && armies != null && armies.TryPickArmy(cameraView, screen, out var pickedRealm, out var pickedCorps))
+            if (InStreets)
+            {
+                if (streetView.PersonAt(screen,out var pedestrian))
+                {
+                    hud.SelectScholar(null);
+                    OpenPerson(pedestrian.Person);
+                    return true;
+                }
+                ClosePerson();
+            }
+            if (!InStreets && detailed == null && armies != null && armies.TryPickArmy(cameraView, screen, out var pickedRealm, out var pickedCorps))
             {
                 armies.InspectedFieldBattleKey = -1;
                 host?.SetTownStatus($"选中军团：{pickedRealm.Name} 第{Math.Max(1, pickedCorps.serial)}军（{Mathf.RoundToInt(pickedCorps.strength):N0}人）");

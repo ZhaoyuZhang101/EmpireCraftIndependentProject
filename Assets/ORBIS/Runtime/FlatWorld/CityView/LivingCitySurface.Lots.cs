@@ -36,6 +36,7 @@ namespace Orbis.Flat
 
         void DrawLots()
         {
+            lotsInFront.Clear();
             // Use the same variant and envelope on both sides of the switch. Hysteresis
             // keeps roof detail from blinking when the wheel spring comes to rest.
             finest = frame.PixelsPerMetre > (finest ? 2.25f : 2.65f);
@@ -65,6 +66,8 @@ namespace Orbis.Flat
                     var foot = new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
                     var anchor = pos - rotation * Vector3.Scale(foot,scale);
                     Enqueue(mesh, Matrix4x4.TRS(anchor,rotation,scale));
+                    if (frame.PixelsPerMetre >= 1.5f)
+                        lotsInFront.Add(new LotHit(b,pos,rotation,Vector3.Scale(bounds.size,scale)));
                     HousesDrawn++;
                 }
             }
