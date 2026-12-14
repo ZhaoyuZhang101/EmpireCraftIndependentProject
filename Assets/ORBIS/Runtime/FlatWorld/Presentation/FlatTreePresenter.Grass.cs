@@ -24,6 +24,7 @@ namespace Orbis.Flat
         byte[] grassRoadMask = Array.Empty<byte>();
         CityRoadCover grassRoads;
         int grassRoadRevision;
+        FlatGrassSites.RootSurvey grassSurvey;
         void ClearGrassRoadMask()
         {
             if(grassRoadMask.Length<grassSites.Count)grassRoadMask=new byte[Mathf.NextPowerOfTwo(grassSites.Count)];
@@ -154,7 +155,8 @@ namespace Orbis.Flat
                 grassRadius = Math.Min(maxRadius,viewRadius*1.22 + tileAngle*metre);
                 cachedRank = tier;
                 cachedBands = bands;
-                FlatGrassSites.CollectLocal(world,centre.Longitude,centre.Latitude,grassRadius,grassSites,bands,cachedRank);
+                FlatGrassSites.CollectLocal(world,centre.Longitude,centre.Latitude,grassRadius,grassSites,bands,cachedRank,
+                    grassSurvey??=new FlatGrassSites.RootSurvey());
                 grassSeason.Clear();
                 ClearGrassRoadMask();
             }

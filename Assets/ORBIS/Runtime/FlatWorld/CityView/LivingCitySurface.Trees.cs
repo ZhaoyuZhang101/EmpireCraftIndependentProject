@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Orbis.Planet;
 using UnityEngine;
 
@@ -30,10 +31,26 @@ namespace Orbis.Flat
             return true;
         }
 
+        // Ground plans stay immutable while the wheel changes. Retain the
+        // street/parcel answer for a trunk at the same physical radius, even
+        // when another district enters the camera. Farms and trains are
+        // tested outside this table and never inherit stale plot clearance.
+        readonly Dictionary<(float,float,float),bool> occupiedGround=new();
         bool Occupied(Vector3 position,float radius)
         {
+            if(rail?.InStation(new Vector2(position.x,position.z),radius)==true)return true;
+            var key=(position.x,position.z,radius);
+            if(occupiedGround.TryGetValue(key,out bool occupied))return occupied;
+            occupied=SurveyGround(position,radius);
+            if(occupiedGround.Count>=8192)occupiedGround.Clear();
+            occupiedGround.Add(key,occupied);
+            return occupied;
+        }
+
+        bool SurveyGround(Vector3 position,float radius)
+        {
             var at=new CityPoint(position.x,position.z);
-            if (plan.City.Graph.InPaving(at,radius) || rail?.InStation(new Vector2(position.x,position.z),radius)==true) return true;
+            if (plan.City.Graph.InPaving(at,radius)) return true;
             foreach (var wall in plan.City.Walls)
             {
                 if (wall.Demolished || wall.Outline==null) continue;

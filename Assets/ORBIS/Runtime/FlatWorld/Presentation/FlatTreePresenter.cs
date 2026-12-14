@@ -447,7 +447,6 @@ namespace Orbis.Flat
             // In the atlas crowns may not obscure the route symbol. At street
             // level allow branches above the pavement; only the trunk must clear it.
             if(street==null && nav.StreetCover?.Covers(location,heightInTiles*.32)==true)return;
-            if(!nav.TryTownSurface(location,camera,rect,margin,out var at,out var frame))return;
             Vector3 streetRoot=default;
             float metres=0;
             if(street!=null)
@@ -459,6 +458,9 @@ namespace Orbis.Flat
                 metres=heightInTiles*streetMetres;
                 if (!street.Frame.Visible(streetRoot,metres*ShadowReach+1)) return;
             }
+            // A root rejected in street coordinates cannot contribute even
+            // its longest shadow. Avoid a second projection into the map.
+            if(!nav.TryTownSurface(location,camera,rect,margin,out var at,out var frame))return;
             bool compact=street==null && heightPx<14f;
             bool detailed=heightPx>=32f;
             Vector3 up=frame*Vector3.up;

@@ -456,6 +456,22 @@ public static class ForestStandRegression
         var expanded = new System.Collections.Generic.List<FlatGrassSite>();
         void Street(int bands, System.Collections.Generic.List<FlatGrassSite> output) =>
             FlatGrassSites.CollectLocal(world, lon+.15*tileAngle, lat, tileAngle*.023, output, bands, 1);
+        var survey=new FlatGrassSites.RootSurvey();
+        void Cached(int bands,float rank) =>
+            FlatGrassSites.CollectLocal(world,lon+.15*tileAngle,lat,tileAngle*.023,expanded,bands,rank,survey);
+        Cached(640,1);
+        Cached(640,1);
+        Street(640,street);
+        Check(survey.Hits>0 && street.Count==expanded.Count,"street survey reused exactly the same land mask");
+        for(int i=0;i<street.Count;i++)
+            Check(street[i].Equals(expanded[i]),"warm tuft order, coordinates, rank and species changed");
+        foreach(float rank in new[]{.108f,.43f,.92f,1f})
+        {
+            FlatGrassSites.CollectLocal(world,lon+.15*tileAngle,lat,tileAngle*.023,street,1280,rank);
+            Cached(1280,rank);
+            Check(street.Count==expanded.Count,"weighted tuft count changed under zoom");
+            for(int i=0;i<street.Count;i++)Check(street[i].Equals(expanded[i]),"cached planting differs with camera scale");
+        }
         Street(640,street);
         Street(1280,expanded);
         Check(street.Count>50 && expanded.Count>street.Count, "The street camera adds nearby meadow detail.");
@@ -478,9 +494,17 @@ public static class ForestStandRegression
         Check(sites.Count == 0, "The settlement footprint keeps paved land and buildings clear.");
         Street(1280,street);
         Check(street.Count==0, "Street planting honours the same settlement footprint.");
+        Cached(1280,1);
+        Check(expanded.Count==0,"cached roots under new settlement");
         FlatPhysicalTrees.SetTownFootprints(world, null);
         world.Buildings[tile] = Structure.None;
+        world.Touch(tile);
+        Cached(1280,1);
+        Check(expanded.Count>0,"cached roots missing after clearing the settlement");
         world.Water[tile] = WaterKind.Lake;
+        world.MarkLocalTerrainEdited();
+        Cached(1280,1);
+        Check(expanded.Count==0,"cached roots survived a water brush");
         Collect();
         Check(sites.Count == 0, "Water tiles do not spawn meadow or reed meshes.");
         Street(1280,street);

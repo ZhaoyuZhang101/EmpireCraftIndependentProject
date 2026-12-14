@@ -226,6 +226,7 @@ namespace Orbis.Flat
         {
             groups.Clear();
             blocks.Clear();
+            occupiedGround.Clear();
             workOrders.Clear(); construction.Clear();
             lotsInFront.Clear();
             CloseRoom();

@@ -48,13 +48,43 @@ namespace Orbis.Flat
             return Math.Min(8, 140.0 / (Math.Max(BandsPerTile, finestBands) * density));
         }
 
+        // One per active camera. Only terrain/land-use eligibility is cached.
+        // The full geographical address is compared on every hit, so colliding
+        // hash slots can only cost a resurvey and cannot move or hide a tuft.
+        public sealed class RootSurvey
+        {
+            internal struct Entry
+            {
+                internal int Row,Column;
+                internal ushort Spacing;
+                internal byte Kind; // 1 excluded, 2 grass, 3 sedge
+            }
+            internal readonly Entry[] Cells=new Entry[32768];
+            WorldData world;
+            int land,terrain,forest;
+            internal int Hits;
+            internal void Begin(WorldData next)
+            {
+                Hits=0;
+                int version=FlatPhysicalTrees.Revision(next);
+                if(world==next && land==next.TileRevision && terrain==next.EffectiveTerrainRevision && forest==version)return;
+                world=next; land=next.TileRevision; terrain=next.EffectiveTerrainRevision; forest=version;
+                Array.Clear(Cells,0,Cells.Length);
+            }
+        }
+
         // Nested geographic layers add detail only in the visible cap. A layer never moves its roots
         // when another layer fades in. These samples have no harvest slots, objects or save records.
         public static void CollectLocal(WorldData world, double longitude, double latitude, double radius,
-            List<FlatGrassSite> sites, int finestBands, float maxLodRank)
+            List<FlatGrassSite> sites, int finestBands, float maxLodRank) =>
+            CollectLocal(world,longitude,latitude,radius,sites,finestBands,maxLodRank,null);
+
+        public static void CollectLocal(WorldData world, double longitude, double latitude, double radius,
+            List<FlatGrassSite> sites, int finestBands, float maxLodRank,RootSurvey survey)
         {
             sites.Clear();
             if (world?.Facts == null || !(radius > 0)) return;
+            survey?.Begin(world);
             finestBands = Math.Min(MaxBands, Math.Max(BandsPerTile, finestBands));
             double tileAngle = Tau / world.Width;
             // Even a bad camera inverse cannot request a planet's worth of metre-scale decoration.
@@ -62,13 +92,13 @@ namespace Orbis.Flat
             for (int bands = BandsPerTile; bands <= finestBands; bands *= 2)
             {
                 CollectBand(world, longitude, latitude, radius, sites, bands == finestBands ? maxLodRank : 1,
-                    bands, MaxLocalSites);
+                    bands, MaxLocalSites,survey);
                 if (sites.Count >= MaxLocalSites) break;
             }
         }
 
         static void CollectBand(WorldData world, double longitude, double latitude, double radius,
-            List<FlatGrassSite> sites, float maxLodRank, int bandsPerTile, int limit)
+            List<FlatGrassSite> sites, float maxLodRank, int bandsPerTile, int limit,RootSurvey survey=null)
         {
             if (world?.Facts == null || !(radius > 0 && radius <= Math.PI) ||
                 double.IsNaN(longitude) || double.IsInfinity(longitude) || !(Math.Abs(latitude) <= Math.PI * .5)) return;
@@ -104,21 +134,40 @@ namespace Orbis.Flat
                     int tile = (int)y * world.Width + (int)x;
                     float density = Density(world.Facts.Vegetation[tile]);
                     if (FMath.Unit(id ^ 0xa3e1u) >= density) continue;
-                    if (!FlatPhysicalTrees.AllowsGrass(world, tile, x, y, lon, lat)) continue;
-                    // Only the dry side of a surveyed bank is eligible. Do not bypass the
-                    // road, town, open-water or coastline checks to place aquatic vegetation.
-                    bool sedge = world.Facts.Vegetation[tile] == VegetationCover.Marsh;
-                    var curves = world.Facts.RiverCurves;
-                    if (!sedge && (world.Facts.HalfWidth[tile] > .01f ||
-                        (curves != null && curves.TileSegmentCount(tile) > 0)))
+                    byte kind;
+                    if(survey==null)kind=GroundCover(world,tile,x,y,lon,lat);
+                    else
                     {
-                        float bank = FlatWaterGeometry.RiverDistance(world, tile, (float)(x - Math.Floor(x)), (float)(y - Math.Floor(y)));
-                        sedge = bank > 0 && bank < .055f;
+                        ref var e=ref survey.Cells[id & (uint)(survey.Cells.Length-1)];
+                        if(e.Spacing==bandsPerTile && e.Row==row && e.Column==col)
+                        {
+                            kind=e.Kind;
+                            survey.Hits++;
+                        }
+                        else
+                        {
+                            kind=GroundCover(world,tile,x,y,lon,lat);
+                            e=new RootSurvey.Entry{Row=row,Column=col,Spacing=(ushort)bandsPerTile,Kind=kind};
+                        }
                     }
-                    sites.Add(new FlatGrassSite(tile, lon, lat, FMath.Unit(id ^ 0xb219u), lodRank, bandsPerTile, sedge));
+                    if(kind==1)continue;
+                    sites.Add(new FlatGrassSite(tile, lon, lat, FMath.Unit(id ^ 0xb219u), lodRank, bandsPerTile, kind==3));
                     if (sites.Count >= limit) return;
                 }
             }
+        }
+
+        static byte GroundCover(WorldData world,int tile,double x,double y,double lon,double lat)
+        {
+            if (!FlatPhysicalTrees.AllowsGrass(world,tile,x,y,lon,lat))return 1;
+            if (world.Facts.Vegetation[tile]==VegetationCover.Marsh)return 3;
+            var curves=world.Facts.RiverCurves;
+            if (world.Facts.HalfWidth[tile]>.01f || (curves!=null && curves.TileSegmentCount(tile)>0))
+            {
+                float bank=FlatWaterGeometry.RiverDistance(world,tile,(float)(x-Math.Floor(x)),(float)(y-Math.Floor(y)));
+                if (bank>0 && bank<.055f)return 3;
+            }
+            return 2;
         }
 
         static float Density(VegetationCover cover)
