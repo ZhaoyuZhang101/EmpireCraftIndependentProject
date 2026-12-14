@@ -138,6 +138,37 @@ namespace Orbis.Flat
             }
         }
 
+        static async Task CheckStreetScale(LivingCitySurface layer,float ppt,CityStreetWallPlan.Portal gate)
+        {
+            var doorway = new Vector3((float)gate.Centre.X,0,(float)gate.Centre.Y);
+            // The reference street view has an adult about 64 pixels tall on a 900px frame.
+            // Increase the room available to the camera. Never rescale the resident to fit.
+            var near = new Vector2(doorway.x,doorway.z)+(new Vector2((float)gate.Outside.X,(float)gate.Outside.Y)*7);
+            nav.BeginTownView(site.Offset(near * CityViewTerrain.TownMetresPerCityMetre),ppt*1.15f,app.CalendarDay);
+            await Frames(8);
+            var cursor = cam.pixelRect.center+new Vector2(-17,11);
+            var anchor = layer.Frame.Ground(cursor);
+            float drift=0;
+            int count=0;
+            while(count<18 && layer.Frame.PixelsPerMetre<51.5f)
+            {
+                demo.BeforeWheel(cursor,-3);
+                nav.Wheel(-3,cursor,app.CalendarDay);
+                await Frames(5);
+                drift=Mathf.Max(drift,(layer.Frame.Screen(anchor)-cursor).magnitude);
+                count++;
+            }
+            await Frames(42);
+            float actor=(layer.Frame.Screen(anchor+Vector3.up*1.68f)-layer.Frame.Screen(anchor)).magnitude;
+            Report($"wheel {count} steps, cursor slip {drift:F3}px, adult {actor:F2}px, street {layer.Frame.PixelsPerMetre:F2}px/m");
+            Check(actor>=58 && actor<=68,"city cannot be enlarged to match reference worker");
+            Check(drift<=3.5f,"street slips away under wheel");
+            Vector3 at = doorway + new Vector3((float)gate.Outside.X,0,(float)gate.Outside.Y)*5;
+            nav.BeginTownView(site.Offset(new Vector2(at.x,at.z)*CityViewTerrain.TownMetresPerCityMetre),ppt*52,app.CalendarDay);
+            await Frames(22);
+            Shot("scale-door");
+        }
+
         static async Task Observe()
         {
             int code = 1;
@@ -298,6 +329,8 @@ namespace Orbis.Flat
                         Step(1);
                         Check(layer.Opening(face)==1,"not reopened at dawn");
                         town.NightStageOverride=prevStage;
+                        await CheckStreetScale(layer,ppt,gate);
+
                     }
                     nav.BeginTownView(site.Location, 440, app.CalendarDay);
                     await Frames(12);

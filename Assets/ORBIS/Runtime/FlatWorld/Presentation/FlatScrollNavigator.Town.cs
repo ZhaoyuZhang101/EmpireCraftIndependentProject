@@ -7,6 +7,10 @@ namespace Orbis.Flat
     public sealed partial class FlatScrollNavigator
     {
         const float BaseTownLimit = 2000;
+        // One adult projects to about 62 px on a 900p frame. Derive the last stop from
+        // the view height, so a narrow foothill site and a flat capital have the same
+        // street scale. This changes the camera only; neighbourhoods don't take extra tiles.
+        internal float StreetClose => Mathf.Clamp(viewCamera ? viewCamera.pixelHeight/900f : 1f,.75f,2f)*52;
         float streetLimit;
         float TownPixelLimit => Mathf.Max(BaseTownLimit, streetLimit);
         internal PlanetLocation ChartCentre => projection.Center;
@@ -32,7 +36,7 @@ namespace Orbis.Flat
         {
             float oldLimit = TownPixelLimit;
             CityMetresPerTile = tilesPerMetre > 0 ? 1f / tilesPerMetre : 0;
-            streetLimit = Mathf.Min(250000f, CityMetresPerTile * 19f);
+            streetLimit = Mathf.Min(3000000f, CityMetresPerTile * StreetClose);
             if (oldLimit <= TownPixelLimit || !TownZoomAvailable || world == null || !viewCamera) return;
             targetZoom = Mathf.Max(targetZoom, MinZoom);
             if (zoom < MinZoom)
@@ -40,6 +44,35 @@ namespace Orbis.Flat
                 townZoomReturning = true;
                 zoomVelocity = Mathf.Max(0, zoomVelocity);
             }
+        }
+        // Compress the long distance between town footprint and doorway in wheel space.
+        // An equal movement in reverse must return to the same chart zoom. The spring
+        // still animates the optical zoom continuously, including through the boundary.
+        float StreetWheel(float delta)
+        {
+            if (CityMetresPerTile<=0 || !IsFlat || !TownZoomAvailable) return delta;
+            float stop=ZoomForPixels(CityMetresPerTile*.33f);
+            float start=delta*(targetZoom-zoom)<0 ? zoom : targetZoom;
+            const float gain=2.14f;
+            float at=start-stop;
+            float end=(at<0 ? at/gain : at)+delta;
+            return Mathf.Clamp(stop+(end<0 ? end*gain : end)-start,-24,24);
+        }
+
+        // The street depth pass works in the tangent plane. The float triangle picked
+        // on the globe can be several screen pixels off at door scale, especially on
+        // larger worlds. Reconstruct the east/north point analytically for wheel and pan.
+        bool InStreetPlane => CityMetresPerTile>0 && pixels/CityMetresPerTile>.51f && townOblique;
+        Vector2 StreetPoint(Vector2 screen)
+        {
+            var xy=(screen-viewCamera.pixelRect.center)/pixels;
+            float angle=TownTilt, s=Mathf.Sin(angle);
+            var forward=new Vector3(-.3746066f*s,-Mathf.Cos(angle),.92718385f*s).normalized;
+            var right=Vector3.Cross(Vector3.forward,forward).normalized;
+            var up=Vector3.Cross(forward,right);
+            var p=right*xy.x+up*xy.y;
+            p-=forward*(p.y/forward.y);
+            return new Vector2(p.x,p.z);
         }
         const float TownTiltDegrees = 32;
         bool townView, townAvailable, townZoomReturning, townOblique;
@@ -247,6 +280,11 @@ namespace Orbis.Flat
         {
             movement = default;
             Vector2 center = viewCamera.pixelRect.center;
+            if (InStreetPlane)
+            {
+                movement=StreetPoint(center-delta);
+                return true;
+            }
             if (!TryProjectionPoint(center, out var start) || !TryProjectionPoint(center - delta, out var end)) return false;
             movement = end - start;
             return true;

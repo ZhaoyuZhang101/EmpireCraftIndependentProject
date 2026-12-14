@@ -293,7 +293,9 @@ namespace Orbis.Flat
         {
             for(int iteration=0;iteration<8;iteration++)
             {
-                if(!TryReliefPoint(screen,out var hit))return;
+                Vector2 hit;
+                if(InStreetPlane) hit=StreetPoint(screen);
+                else if(!TryReliefPoint(screen,out hit))return;
                 var desired=hit*TileScale;
                 var actual=projection.StereographicLog(anchor);
                 double error=Math.Abs(actual.X-desired.x)+Math.Abs(actual.Y-desired.y);
@@ -418,6 +420,7 @@ namespace Orbis.Flat
             // Globe, fold and chart share one coordinate, so a burst of notches flows across
             // the fold without a pause. Reversing direction starts from the displayed zoom
             // and clears opposing spring velocity so fast wheel gestures never overshoot.
+            wheel=StreetWheel(wheel);
             double velocity=zoomVelocity;
             float desired=(float)PlanetScrollNavigationMath.ApplyWheelTarget(zoom,targetZoom,ref velocity,wheel,MinZoom,MaxZoom);
             zoomVelocity=(float)velocity;
@@ -426,8 +429,16 @@ namespace Orbis.Flat
             if(!IsFlat)zoomAnchor=false;
             else if(!zoomAnchor||screen!=zoomScreen||zoom==targetZoom)
             {
-                zoomAnchor=TryGetPlanetLocation(screen,out var location);
-                if(zoomAnchor)SetLocalZoomAnchor(screen,PlanetCoordinateSystem.SurfaceNormal(location));
+                if(InStreetPlane)
+                {
+                    var at=StreetPoint(screen);
+                    SetLocalZoomAnchor(screen,projection.StereographicExp(at.x*TileScale,at.y*TileScale));
+                }
+                else
+                {
+                    zoomAnchor=TryGetPlanetLocation(screen,out var location);
+                    if(zoomAnchor)SetLocalZoomAnchor(screen,PlanetCoordinateSystem.SurfaceNormal(location));
+                }
             }
             targetZoom=desired;
         }
