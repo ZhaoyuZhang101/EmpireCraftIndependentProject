@@ -10,6 +10,7 @@ namespace Orbis.Flat
         float streetLimit;
         float TownPixelLimit => Mathf.Max(BaseTownLimit, streetLimit);
         internal PlanetLocation ChartCentre => projection.Center;
+        internal bool ReturningFromTown => townZoomReturning;
         internal float StreetTilt => townOblique ? TownTilt : 0f;
         internal float CityMetresPerTile { get; private set; }
 

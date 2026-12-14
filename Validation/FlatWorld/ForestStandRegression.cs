@@ -307,7 +307,18 @@ public static class ForestStandRegression
         {
             if (Admitted(world, world.Index(riverX - 1, y))) bankRoots++;
             if (Admitted(world, world.Index(riverX + 1, y))) bankRoots++;
-            Check(!Admitted(world, world.Index(riverX - 5, y)), "Dry desert beyond the freshwater corridor remains treeless.");
+            // Five columns at the pole can be less than one cell of ground distance.
+            // Use the same east/west metric as the spherical groundwater stencil.
+            double width = Math.Max(.15, Math.Cos(((y + .5) / world.Height - .5) * Math.PI));
+            int remote = (int)Math.Ceiling(5 / width);
+            foreach (int sign in new[] { -1, 1 })
+            {
+                int tile = world.Index(riverX + sign * remote, y);
+                Check(!Admitted(world, tile) && world.Facts.Canopy[tile] <= .2f,
+                    "Dry desert beyond the freshwater corridor remains treeless on both banks.");
+                if (5 * width > 3)
+                    Check(!Admitted(world, world.Index(riverX + sign * 5, y)), "Five-column dry margin remains clear.");
+            }
         }
         Check(bankRoots > world.Height * 2 * .45, "Perennial groundwater supports a wooded river corridor within the desert.");
         FlatTerrainAnalysis.Build(world, default, true, 2);
@@ -440,17 +451,40 @@ public static class ForestStandRegression
         world.Buildings[tile] = Structure.Road;
         Collect();
         Check(sites.Count > 10, "A cart track retains grass on its verges.");
+        foreach (var site in sites) Check(site.Sedge, "Wetland roots use the geometric sedge model.");
+        var street = new System.Collections.Generic.List<FlatGrassSite>();
+        var expanded = new System.Collections.Generic.List<FlatGrassSite>();
+        void Street(int bands, System.Collections.Generic.List<FlatGrassSite> output) =>
+            FlatGrassSites.CollectLocal(world, lon+.15*tileAngle, lat, tileAngle*.023, output, bands, 1);
+        Street(640,street);
+        Street(1280,expanded);
+        Check(street.Count>50 && expanded.Count>street.Count, "The street camera adds nearby meadow detail.");
+        roots.Clear();
+        foreach(var site in expanded)
+        {
+            Check(site.Sedge && roots.Add((site.Longitude,site.Latitude)), "Street wetland meshes retain unique anchors.");
+            Check(Math.Abs(site.Longitude-lon)*Math.Cos(site.Latitude)/tileAngle>FlatPhysicalTrees.CartRoadHalfWidthInTiles,
+                "Additional bands respect the road clearance.");
+        }
+        foreach(var site in street)
+            Check(roots.Contains((site.Longitude,site.Latitude)), "A finer band leaves existing roots fixed.");
+        FlatGrassSites.CollectLocal(world, lon, lat, Math.PI, expanded, int.MaxValue, 1);
+        Check(expanded.Count<=FlatGrassSites.MaxLocalSites, "An invalid camera footprint cannot request unbounded decoration.");
         foreach (var site in sites)
             Check(Math.Abs(site.Longitude - lon) * Math.Cos(site.Latitude) / tileAngle > FlatPhysicalTrees.CartRoadHalfWidthInTiles,
                   "The travelled strip stays clear of grass.");
         FlatPhysicalTrees.SetTownFootprints(world, new[] { new FlatTreeFootprint(lon, lat, tileAngle * .47) });
         Collect();
         Check(sites.Count == 0, "The settlement footprint keeps paved land and buildings clear.");
+        Street(1280,street);
+        Check(street.Count==0, "Street planting honours the same settlement footprint.");
         FlatPhysicalTrees.SetTownFootprints(world, null);
         world.Buildings[tile] = Structure.None;
         world.Water[tile] = WaterKind.Lake;
         Collect();
         Check(sites.Count == 0, "Water tiles do not spawn meadow or reed meshes.");
+        Street(1280,street);
+        Check(street.Count==0, "Additional bands cannot populate open water.");
         world.Water[tile] = WaterKind.Land;
         world.Facts.Vegetation[tile] = VegetationCover.Ice;
         Collect();

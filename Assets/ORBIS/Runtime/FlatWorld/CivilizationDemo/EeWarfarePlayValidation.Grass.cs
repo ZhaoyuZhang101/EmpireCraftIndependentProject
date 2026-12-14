@@ -70,26 +70,10 @@ namespace Orbis.Flat
                 Check(camera.cameraType==CameraType.Game && rendered>200 && seenLive>=rendered*.60f,
                     $"Automatic Game camera contains {seenLive}/{rendered} independently isolated roadside grass pixels");
                 trees.SuppressGrassForValidation=true;
-                var painted=Shot("07f_painted_fallback_ground.png");
-                var ground=nav.SurfaceMaterial;
-                var footprint=ground.GetVector("_TownFootprint");
-                try
-                {
-                    ground.SetVector("_TownFootprint",Vector4.zero);
-                    var regional=Shot("06d_regional_plants_at_street_zoom.png");
-                    var humanScale=footprint;
-                    humanScale.w=humanScale.w>0 ? humanScale.w :
-                        (float)(app.World.Width/(2*Math.PI*EmpireCraft.Core.SettlementGround.MetreInTiles));
-                    ground.SetVector("_TownFootprint",humanScale);
-                    var street=Shot("06e_street_scale_plants.png");
-                    int coarse=PixelChanges(regional,street,15), wrong=PixelChanges(painted,street,15);
-                    Check(coarse>5000 && wrong<coarse*.05,
-                        $"Grass verge uses worker-scale plants: {wrong} mismatches; regional control changes {coarse} pixels");
-                }
-                finally { ground.SetVector("_TownFootprint",footprint); }
+                var suppressed=Shot("07f_vegetation_geometry_off.png");
                 trees.SuppressGrassForValidation=false;
-                int replaced=PixelChanges(hidden,painted,5);
-                Check(replaced>1000,$"The street handoff replaces {replaced} painted pixels with both 3D draws hidden");
+                int fallback=PixelChanges(hidden,suppressed,5);
+                Check(fallback<=2,$"Disabling the grass meshes leaves bare ground, with {fallback} changed pixels from painted alternatives");
                 trees.GrassClockForValidation=.5f;
                 var climateWind=Shot(null);
                 trees.GrassClockForValidation=1.8f;

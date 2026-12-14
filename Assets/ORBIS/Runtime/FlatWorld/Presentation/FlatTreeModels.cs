@@ -26,6 +26,9 @@ namespace Orbis.Flat
         internal static Shape Build(TreeSpecies species,int variant,bool detailed,bool stump)
         { return new Builder(species,variant,detailed).Build(stump); }
 
+        internal static Shape BuildRegional(TreeSpecies species,bool stump)
+        { return new Builder(species,0,false).Build(stump,true); }
+
         sealed class Builder
         {
             readonly List<Vector3> positions=new List<Vector3>(),normals=new List<Vector3>(),anchors=new List<Vector3>();
@@ -213,9 +216,61 @@ namespace Orbis.Flat
                 for(int j=0;j<5;j++)Fruit(head+P(twist+j*1.26f,.066f,-.060f),.047f);
             }
 
-            public Shape Build(bool stump)
+            // Only a few pixels high on the regional map. Use a solid tapered trunk and
+            // closed, faceted masses. The leaf anchor and part data use the ordinary wind,
+            // seasonal growth and picking code, including the deciduous winter silhouette.
+            void Regional(bool stump)
             {
                 if(stump)
+                {
+                    Stem(Vector3.zero,Vector3.up*.15f,.11f,.08f,bark,4);
+                    return;
+                }
+                bool pine=species==TreeSpecies.Pine, shrub=species==TreeSpecies.Shrub;
+                bool flat=species==TreeSpecies.Acacia, palm=species==TreeSpecies.Palm;
+                float height=palm?.79f:shrub?.48f:.72f;
+                Vector3 fork=P(twist,palm?.07f:.025f,height);
+                Stem(Vector3.zero,fork,shrub?.105f:.072f,.034f,bark,3);
+                if(palm)
+                {
+                    for(int i=0;i<6;i++)
+                    {
+                        float a=twist+i*Mathf.PI/3;
+                        Vector3 ridge=fork+P(a,.21f,.15f), tip=fork+P(a,.42f,-.085f);
+                        Vector3 side=P(a+Mathf.PI*.5f,.104f,0);
+                        Face(fork,ridge+side,tip,leaves*.91f,1,.08f,fork,fork-Vector3.up);
+                        Face(fork,tip,ridge-side,leaves*1.08f,1,.08f,fork,fork-Vector3.up);
+                    }
+                    return;
+                }
+
+                void Tier(float bottom,float rim,float top,float radius,int sides,float phase)
+                {
+                    Vector3 pivot=Vector3.up*rim;
+                    for(int i=0;i<sides;i++)
+                    {
+                        float a=phase+i*(2*Mathf.PI/sides), b=phase+(i+1)*(2*Mathf.PI/sides);
+                        Vector3 p=P(a,radius,rim), q=P(b,radius,rim);
+                        Face(Vector3.up*bottom,p,q,leaves*.71f,1,.08f,pivot,pivot);
+                        Face(fork*.04f+Vector3.up*(top-.04f*height),p,q,leaves*(.93f+(i%3)*.08f),1,.08f,pivot,pivot);
+                    }
+                }
+                if(pine)
+                {
+                    Tier(.17f,.33f,.83f,.33f,4,twist);
+                    Tier(.49f,.65f,1,.24f,4,twist+.75f);
+                }
+                else
+                {
+                    float radius=flat?.62f:species==TreeSpecies.Birch?.32f:shrub?.55f:.49f;
+                    Tier(shrub?.085f:flat?.55f:.29f,shrub?.49f:flat?.78f:.67f,1,radius,6,twist);
+                }
+            }
+
+            public Shape Build(bool stump,bool regional=false)
+            {
+                if(regional)Regional(stump);
+                else if(stump)
                 {
                     var at=new Vector3(.012f,.139f,.005f);
                     Stem(Vector3.zero,at,.10f,.078f,bark,7);Stem(at,at+Vector3.up*.008f,.071f,.065f,C(177,146,99),7);

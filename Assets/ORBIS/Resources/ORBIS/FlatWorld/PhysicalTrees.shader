@@ -17,9 +17,7 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
         [HideInInspector] _SkyTex("Geographic cloud column",2D)="black" {}
         [HideInInspector] _TreeClock("Wind time",Float)=0
         [HideInInspector] _TreeContact("Ground shadow mode",Float)=0
-        [HideInInspector] _TreeRegional("Regional crown sprite",Float)=0
         [HideInInspector] _ParchmentSceneryWeight("Visible scenery on printed ground",Float)=1
-        [HideInInspector] _TreeAtlas("Regional tree pigments and coverage",2D)="white" {}
         [HideInInspector] _TreeZWrite("Write depth",Float)=1
         [HideInInspector] _TreeStencilWrite("Shadow stencil write mask",Float)=0
         [HideInInspector] _TreeStencilTest("Shadow stencil comparison",Float)=8
@@ -43,9 +41,8 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
             #pragma instancing_options assumeuniformscaling maxcount:256
             #include "UnityCG.cginc"
             #include "FlatModelLighting.cginc"
-            float _TreeClock,_TreeContact,_TreeBlendOp,_TreeRegional;
+            float _TreeClock,_TreeContact,_TreeBlendOp;
             float _ParchmentSceneryWeight;
-            sampler2D _TreeAtlas;
             UNITY_INSTANCING_BUFFER_START(Forest)
                 UNITY_DEFINE_INSTANCED_PROP(float4,_TreeLife)
                 UNITY_DEFINE_INSTANCED_PROP(float4,_TreeGeo)
@@ -66,16 +63,6 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
                 bool projecting=_TreeContact>.5;
                 float3 p,normal=0;
                 half leafTransmission=0;
-                UNITY_BRANCH if (_TreeRegional>.5)
-                {
-                    p=float3(i.vertex.x*.8,lerp(.52,.07,motion.w),i.vertex.z*.8);
-                    // The four atlas corners describe a broad crown; a cut stump has a level top.
-                    float2 slope=i.vertex.xz*(.65*(1-motion.w));
-                    normal=normalize(float3(slope.x,1,slope.y));
-                    o.local=float3(.5+.5*i.vertex.xz,lerp(2*saturate(life.x),3,motion.w));
-                    o.season=half3(geo.w,life.x,life.y*(1-motion.w));
-                }
-                else
                 {
                     float2 flow=motion.xy;
                     float leaf=step(.5,i.part.x)*(1-step(1.5,i.part.x));
@@ -112,7 +99,7 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
                     float3 key=mul(cast.xyz,frame);
                     p.xz-=key.xz*p.y/max(.46,key.y);
                     p.y=.013;
-                    o.light.x=lerp(.37h,.34h,_TreeRegional)*cast.w*smoothstep(0,.12,key.y);
+                    o.light.x=.37h*cast.w*smoothstep(0,.12,key.y);
                 }
                 else
                 {
@@ -143,28 +130,6 @@ Shader "ORBIS/FlatWorld/PhysicalTrees"
             {
                 if(_TreeContact<.5 && _ParchmentSceneryWeight<1)
                     clip(_ParchmentSceneryWeight-TreeCoverageThreshold(i.pos.xy));
-                UNITY_BRANCH if (_TreeRegional>.5)
-                {
-                    float stage = floor(i.local.z);
-                    float2 scale = float2(.125,.25);
-                    float2 uv = (float2(i.season.x,stage)+saturate(i.local.xy))*scale;
-                    half4 crown = tex2D(_TreeAtlas,uv);
-                    if (frac(i.local.z)>.001)
-                        crown = lerp(crown,tex2D(_TreeAtlas,uv+float2(0,scale.y)),frac(i.local.z));
-                    clip(crown.a-.36h);
-                    if (_TreeContact<.5)
-                    {
-                        half3 pigment = crown.rgb;
-                        #ifndef UNITY_COLORSPACE_GAMMA
-                            pigment = LinearToGammaSpace(pigment);
-                        #endif
-                        half foliage = saturate((pigment.g-pigment.r)*9);
-                        pigment = lerp(pigment,pigment*half3(1.38h,.94h,.69h),
-                                       foliage*(1-smoothstep(.26h,.86h,i.season.y)));
-                        pigment = lerp(pigment,half3(.80h,.85h,.81h),i.season.z*.76h);
-                        return half4(GammaToLinearSpace(saturate(pigment))*i.illumination,1);
-                    }
-                }
                 if(_TreeContact>.5)
                 {
                     half opacity=i.light.x*_ParchmentSceneryWeight;

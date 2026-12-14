@@ -5,6 +5,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using Orbis.Planet;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -92,6 +93,50 @@ namespace Orbis.Flat
                 UnityEngine.Object.Destroy(pixels);
             }
         }
+        static async Task CheckGreen()
+        {
+            var trees = (FlatTreePresenter)typeof(FlatWorldApp).GetField("trees",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(app);
+            var world = app.World;
+            bool grove = false, marsh = false;
+            for (int i = world.Count/3; i < world.Count*2/3 && (!grove || !marsh); i++)
+            {
+                var wet = world.Facts.Vegetation[i] == VegetationCover.Marsh;
+                if (wet ? marsh : grove || world.Facts.Canopy[i] < .81f) continue;
+                if (FlatTerrainAnalysis.AreaWater(world.Water[i]) || world.Elevation[i] > 1800 || world.Buildings[i] != Structure.None) continue;
+                var loc = PlanetCoordinateSystem.FromMapUV(((i%world.Width)+.5)/world.Width, ((i/world.Width)+.5)/world.Height);
+                if (!wet)
+                {
+                    if (!FlatPhysicalTrees.TryGet(world,i,0,out var tree)) continue;
+                    loc = new PlanetLocation(tree.Longitude,tree.Latitude);
+                }
+                nav.SetStreetScale(0);
+                nav.BeginTownView(loc, 1250, app.CalendarDay);
+                nav.SurfaceMaterial.SetFloat("_FlatDayNight",0);
+                trees.Tick(true);
+                if (wet && trees.SedgesInView < 30 || !wet && trees.VisibleCount < 2) continue;
+                foreach (var target in wet ? new[]{1600f} : new[]{60f, 350f, 1500f})
+                {
+                    nav.BeginTownView(loc,target,app.CalendarDay);
+                    nav.SurfaceMaterial.SetFloat("_FlatDayNight",0);
+                    trees.Tick(true);
+                    string key = (wet ? "wetland-" : "forest-") + (int)target;
+                    Shot(key);
+                    Check(trees.VisibleSprites == 0 && trees.IsDrawingModels, "Flat vegetation in " + key);
+                    Check(trees.GrassTuftsInView <= 2048 && (!wet || trees.SedgesInView > 0), "grass or sedge missing");
+                    Report($"terrain={i} meshes={trees.VisibleCount} grass={trees.GrassTuftsInView} sedge={trees.SedgesInView} groups={trees.GrassBatchesInView}");
+                }
+                if (wet) marsh = true; else grove = true;
+                await Frames(1);
+            }
+            Check(grove && marsh,"No forest or marsh test site");
+            for (float metres=3500;metres<=15000;metres+=500)
+            {
+                float size = FlatTreePresenter.CloseStature(metres,metres)*.172f*metres;
+                Check(size >= 9.9f && size < 10.8f, "tree not at world scale " + size);
+            }
+        }
+
         static async Task Observe()
         {
             int code = 1;
@@ -151,6 +196,7 @@ namespace Orbis.Flat
                     Check(!demo.InStreets && demo.Streets.HousesDrawn==0,"still rendering residents offscreen");
                     Shot("return");
                 }
+                if (Mode == "Green" || Mode == "All") await CheckGreen();
                 Check(true,"render");
                 Report("PASS");
                 code = 0;

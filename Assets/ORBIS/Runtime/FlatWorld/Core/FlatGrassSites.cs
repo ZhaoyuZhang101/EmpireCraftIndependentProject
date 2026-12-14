@@ -8,14 +8,18 @@ namespace Orbis.Flat
         public readonly int Tile;
         public readonly double Longitude, Latitude;
         public readonly float Variation, LodRank;
+        public readonly int Bands;
+        public readonly bool Sedge;
 
-        internal FlatGrassSite(int tile, double longitude, double latitude, float variation, float lodRank)
+        internal FlatGrassSite(int tile, double longitude, double latitude, float variation, float lodRank, int bands, bool sedge)
         {
             Tile = tile;
             Longitude = longitude;
             Latitude = latitude;
             Variation = variation;
             LodRank = lodRank;
+            Bands = bands;
+            Sedge = sedge;
         }
     }
 
@@ -24,29 +28,65 @@ namespace Orbis.Flat
         const double Tau = 2 * Math.PI;
         // A tile spans about 59 town metres. Candidate roots are roughly 1.5 m
         // apart before thinning by vegetation, roads, shore and level of detail.
-        const int BandsPerTile = 40;
+        public const int BandsPerTile = 40;
+        public const int MaxBands = BandsPerTile * 128;
+        internal const int MaxLocalSites = 12288;
 
         // Jittered geographic bands have fewer sites near the poles. The camera only
         // selects a cap from this fixed population; it never seeds or reorients it.
         public static void Collect(WorldData world, double longitude, double latitude, double radius, List<FlatGrassSite> sites, float maxLodRank = 1)
         {
             sites.Clear();
+            CollectBand(world, longitude, latitude, radius, sites, maxLodRank, BandsPerTile, int.MaxValue);
+        }
+
+        // A wide screen can see several tiles while only a few percent of the coarse
+        // roots are admitted. Expand that cap without enabling any finer layer.
+        public static double LocalRadiusInTiles(int finestBands, float maxLodRank)
+        {
+            double density = finestBands == BandsPerTile ? Math.Sqrt(Math.Max(.25, maxLodRank)) : 1;
+            return Math.Min(8, 140.0 / (Math.Max(BandsPerTile, finestBands) * density));
+        }
+
+        // Nested geographic layers add detail only in the visible cap. A layer never moves its roots
+        // when another layer fades in. These samples have no harvest slots, objects or save records.
+        public static void CollectLocal(WorldData world, double longitude, double latitude, double radius,
+            List<FlatGrassSite> sites, int finestBands, float maxLodRank)
+        {
+            sites.Clear();
+            if (world?.Facts == null || !(radius > 0)) return;
+            finestBands = Math.Min(MaxBands, Math.Max(BandsPerTile, finestBands));
+            double tileAngle = Tau / world.Width;
+            // Even a bad camera inverse cannot request a planet's worth of metre-scale decoration.
+            radius = Math.Min(radius, tileAngle * LocalRadiusInTiles(finestBands, maxLodRank));
+            for (int bands = BandsPerTile; bands <= finestBands; bands *= 2)
+            {
+                CollectBand(world, longitude, latitude, radius, sites, bands == finestBands ? maxLodRank : 1,
+                    bands, MaxLocalSites);
+                if (sites.Count >= MaxLocalSites) break;
+            }
+        }
+
+        static void CollectBand(WorldData world, double longitude, double latitude, double radius,
+            List<FlatGrassSite> sites, float maxLodRank, int bandsPerTile, int limit)
+        {
             if (world?.Facts == null || !(radius > 0 && radius <= Math.PI) ||
                 double.IsNaN(longitude) || double.IsInfinity(longitude) || !(Math.Abs(latitude) <= Math.PI * .5)) return;
             double u = longitude / Tau + .5;
             u -= Math.Floor(u);
-            int bands = world.Height * BandsPerTile;
+            int bands = world.Height * bandsPerTile;
             double step = Math.PI / bands;
             int first = Math.Max(0, (int)Math.Floor((latitude - radius + Math.PI * .5) / step));
             int last = Math.Min(bands - 1, (int)Math.Floor((latitude + radius + Math.PI * .5) / step));
             double sin = Math.Sin(latitude), cos = Math.Cos(latitude);
             double cap = Math.Cos(radius), paddedCap = Math.Cos(Math.Min(Math.PI, radius + step));
             uint seed = FMath.Seed(world.Seed);
+            if (bandsPerTile != BandsPerTile) seed ^= FMath.Hash((uint)bandsPerTile ^ 0x7a5193cbu);
             for (int row = first; row <= last; row++)
             {
                 double rowLat = (row + .5) * step - Math.PI * .5;
                 double rowCos = Math.Cos(rowLat);
-                int columns = Math.Max(1, (int)Math.Round(world.Width * BandsPerTile * rowCos));
+                int columns = Math.Max(1, (int)Math.Round(world.Width * bandsPerTile * rowCos));
                 double bound = cos * rowCos > 1e-14 ? (paddedCap - sin * Math.Sin(rowLat)) / (cos * rowCos) : -1;
                 int span = 1 + (int)Math.Ceiling(Math.Acos(Math.Min(1, Math.Max(-1, bound))) * columns / Tau);
                 int count = Math.Min(columns, 2 * span + 1);
@@ -65,7 +105,18 @@ namespace Orbis.Flat
                     float density = Density(world.Facts.Vegetation[tile]);
                     if (FMath.Unit(id ^ 0xa3e1u) >= density) continue;
                     if (!FlatPhysicalTrees.AllowsGrass(world, tile, x, y, lon, lat)) continue;
-                    sites.Add(new FlatGrassSite(tile, lon, lat, FMath.Unit(id ^ 0xb219u), lodRank));
+                    // Only the dry side of a surveyed bank is eligible. Do not bypass the
+                    // road, town, open-water or coastline checks to place aquatic vegetation.
+                    bool sedge = world.Facts.Vegetation[tile] == VegetationCover.Marsh;
+                    var curves = world.Facts.RiverCurves;
+                    if (!sedge && (world.Facts.HalfWidth[tile] > .01f ||
+                        (curves != null && curves.TileSegmentCount(tile) > 0)))
+                    {
+                        float bank = FlatWaterGeometry.RiverDistance(world, tile, (float)(x - Math.Floor(x)), (float)(y - Math.Floor(y)));
+                        sedge = bank > 0 && bank < .055f;
+                    }
+                    sites.Add(new FlatGrassSite(tile, lon, lat, FMath.Unit(id ^ 0xb219u), lodRank, bandsPerTile, sedge));
+                    if (sites.Count >= limit) return;
                 }
             }
         }

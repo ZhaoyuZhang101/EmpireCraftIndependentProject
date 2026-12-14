@@ -2,7 +2,7 @@
 #define ORBIS_FLAT_PIXEL_DETAIL
 // Presentation only: 32 artwork pixels per authoritative Tile. No new simulation cells.
 float _DetailWeight;
-// Camera-scoped forestry: 1 uses the ground canopy, 2 uses geographic instances, 3 hides vegetation.
+// Camera-scoped forestry: 1 uses aggregate ground colour, 2 uses geographic meshes, 3 hides vegetation.
 float _OrbisPhysicalTreeMode;
 #include "FlatSettlementSilhouette.cginc"
 #include "FlatTreePlacement.cginc"
@@ -25,20 +25,29 @@ float2 FlatCachedTreeBank(float2 id,float gridShore)
 float3 PDPaint(float3 col,float3 ink,float mask){return lerp(col,FlatColor(ink),saturate(mask));}
 #include "FlatEcologyDetail.cginc"
 #include "FlatVegetationWind.cginc"
+#ifndef ORBIS_GEOMETRY_PLANTS
+// Analytic artwork is retained only for the isolated editor probes.
 #include "FlatVegetationArt.cginc"
+#endif
 #include "FlatPlantProjection.cginc"
 float3 FlatVegetation(float3 col,float2 cell,float canopy,float pixelsPerTile,PDPlantView view,float channelEdge)
 {
  if(_Vegetation<.5||_OrbisPhysicalTreeMode>1.5)return col;
+ #ifdef ORBIS_GEOMETRY_PLANTS
+ // Keep a continuous forest/soil tint when the camera is too far out for individual trees.
+ return FlatVegetationCover(col,canopy);
+ #else
  float4 plant=FlatCanopyPlacement(cell);
  float scale=lerp(1,FlatArtworkLatitudeScale(plant.y*_MapSize.w),_LocalPhysicalArtwork);
  float2 offset=PDPlantPixel(view,cell,plant.xy,scale)/16;
  float edge=channelEdge>.70?8:FlatPlantRiverEdge(plant.xy,pixelsPerTile);
  return FlatCanopyColor(col,cell,canopy,pixelsPerTile,plant.zw,offset,edge);
+ #endif
 }
 float3 FlatVegetation(float3 col,float2 cell,float canopy,float pixelsPerTile,PDPlantView view)
 {return FlatVegetation(col,cell,canopy,pixelsPerTile,view,0);}
 #include "FlatAmbientLife.cginc"
+#ifndef ORBIS_GEOMETRY_PLANTS
 float PDTreeSizeAt(float2 id,float4 placement,float4 info,float4 ecology,bool directProbe)
 {
  if((!directProbe&&_OrbisPhysicalTreeMode>.5)||info.b>.5||(info.g>.5&&info.g<4.5))return 0;
@@ -92,6 +101,7 @@ float PDTreeSize(float2 id,float4 placement,float4 info,float4 ecology)
 {return PDTreeSizeAt(id,placement,info,ecology,false);}
 bool PDTreeAvailable(float2 id,float4 placement,float4 info,float4 ecology)
 {return PDTreeSize(id,placement,info,ecology)>0;}
+#endif
 static const float PDSettlementHeightProjection=.46947156;
 struct PDSettlementShadowWind
 {
@@ -183,7 +193,7 @@ float PixelPropShadow(float2 cell)
   if(root.y<0||root.y>=_MapSize.y)continue;
   float2 uv=(root+.5)*_MapSize.zw;
   float4 info=tex2Dlod(_InfoTex,float4(uv,0,0))*255;
-  #ifdef ORBIS_INSTANCE_FOREST
+  #if defined(ORBIS_INSTANCE_FOREST) || defined(ORBIS_GEOMETRY_PLANTS)
   // Tree instances cast their own shadows. A settlement is the only remaining caster here.
   [branch] if(info.b<=.5||info.b>=1.5)continue;
   #endif
@@ -204,7 +214,7 @@ float PixelPropShadow(float2 cell)
    float2 sWind=PDSettlementWind(canonicalRoot,sSeed,sStorm);
    mask=PDSettlementCastShadow(q,direction,sWind,sSeed)*.27;
   }
-  #ifndef ORBIS_INSTANCE_FOREST
+  #if !defined(ORBIS_INSTANCE_FOREST) && !defined(ORBIS_GEOMETRY_PLANTS)
   else if(info.b<.5&&!(info.g>.5&&info.g<4.5))
   {
    float4 placement=PDTreePlacement(root);
@@ -229,6 +239,7 @@ float PixelPropShadow(float2 cell)
  }
  return coverage;
 }
+#ifndef ORBIS_GEOMETRY_PLANTS
 float4 PDTreeArtwork(float2 pixel,float2 id,float species,float seed,float leaf,float3 light,float3 localSun)
 {
  id.x-=floor(id.x/_MapSize.x)*_MapSize.x;
@@ -242,6 +253,7 @@ float4 PDTreeArtwork(float2 pixel,float2 id,float species,float seed,float leaf,
  col=PDPaint(col,foliage*light,crown.a);
  return float4(col,saturate(crown.a+trunk));
 }
+#endif
 float4 PDSettlementArtwork(float2 q,float3 light,float2 wind,float seed)
 {
  float3 col=0;
@@ -267,7 +279,7 @@ float4 PDSettlementArtwork(float2 q,float3 light,float2 wind,float seed)
 }
 float4 PDSettlementArtwork(float2 q,float3 light)
 {return PDSettlementArtwork(q,light,0,0);}
-#ifndef ORBIS_INSTANCE_FOREST
+#if !defined(ORBIS_INSTANCE_FOREST) && !defined(ORBIS_GEOMETRY_PLANTS)
 float3 PDPaintGeographicTrees(float3 col,float2 cell,float3 light,PDPlantView plantView)
 {
  float2 id=floor(cell);
@@ -366,8 +378,8 @@ float3 PixelProps(float3 col,float2 cell,float4 field,float waterMask,float stru
  if(_OrbisPhysicalTreeMode>.5&&_OrbisPhysicalTreeMode<1.5)
   col=FlatVegetation(col,cell,field.a,_PixelsPerTile,plantView);
  col*=1-PixelPropShadow(cell);
- // Standalone maps paint their own trees. The geographic presenter supplies crowns and shadows for the game camera.
- #ifndef ORBIS_INSTANCE_FOREST
+ // Only editor art probes exercise the earlier silhouette pipeline.
+ #if !defined(ORBIS_INSTANCE_FOREST) && !defined(ORBIS_GEOMETRY_PLANTS)
  col=PDPaintGeographicTrees(col,cell,light,plantView);
  #endif
  float2 id=floor(cell),q=PDStructurePixel(cell);
