@@ -217,8 +217,9 @@ namespace Orbis.Flat
                 civilianPalette = palette;
                 ramps = Texture(4, palette.Length / 16, TextureFormat.RGBA32, palette, "Town resident pigments");
                 original = ReadMesh(data, vertices, indices, lower, upper, "Han RT · Pingmin");
-                poses = Texture(controls * 3, frames, TextureFormat.RGBAFloat,
-                    data.ReadBytes(checked(controls * 3 * frames * 16)), "Han RT pose atlas");
+                var motion=data.ReadBytes(checked(controls * 3 * frames * 16));
+                ReadSockets(motion,controls,frames);
+                poses = Texture(controls * 3, frames, TextureFormat.RGBAFloat,motion,"Han RT pose atlas");
                 Material = new Material(shader) { name = "Town residents · 地表光照像素", enableInstancing = true };
                 Material.SetTexture("_HanAtlas", poses);
                 Material.SetTexture("_HanPalette", ramps);

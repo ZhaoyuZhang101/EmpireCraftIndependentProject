@@ -71,7 +71,7 @@ namespace Orbis.Flat
                     return true;
                 }
             }
-            if (WalkersDrawn == 0) return false;
+            if (WalkersDrawn == 0 && CourtAttendance==0) return false;
             float max = Mathf.Max(5,frame.PixelsPerMetre*.40f);
             float best = max*max;
             float front = float.MaxValue;
@@ -91,7 +91,8 @@ namespace Orbis.Flat
                 result=r;
             }
             if (result == null) return false;
-            if (HouseAt(pixel,out float roof)!=null && roof < front-.2f)
+            var facade=HouseAt(pixel,out float roof);
+            if (facade!=null && !(result.AtCourt && facade==OpenRoom) && roof < front-.2f)
             {
                 result=null;
                 return false;

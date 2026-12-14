@@ -200,10 +200,27 @@ namespace Orbis.Flat
                 layer.ToggleRoom(seat);
                 await Frames(12);
                 Shot("royal-hall");
+                Report("royal household attending="+layer.CourtAttendance);
+                Check(layer.Residents.Where(r=>r.AtCourt && r.Drawn).All(r=>r.Record!=null && site.City.World.Lives.IsPresent(r.Record,site.City)),"phantom visitor");
+                foreach(var guest in layer.Residents.Where(r=>r.AtCourt && r.Drawn))
+                {
+                    var pointer=layer.Frame.Screen((guest.Head+guest.Feet)*.5f);
+                    Check(layer.PersonAt(pointer,out var seen) && seen.Record==guest.Record,"attendee photo and selection disagree");
+                }
                 Report($"Palace {seat.Width:F1}x{seat.Depth:F1} occupant={layer.RoomResident?.Record?.Id} ruler={site.City?.Realm?.Ruler?.Id}");
                 var ruler=site.City?.Realm?.Ruler;
                 if(ruler!=null && ruler.Alive && ruler.City==site.City)
+                {
                     Check(layer.RoomResident?.Record==ruler && layer.RoomResident.Drawn,"capital ruler not inside palace");
+                    Check(layer.GearPieces>=2,"ruler has no identity regalia");
+                    var mark=layer.RoomResident.Feet;
+                    await CentreOn(site.Offset(new Vector2(mark.x,mark.z)),ppt*68f);
+                    await Frames(14);
+                    Shot("kings-audience");
+                    float y=layer.CrownPosition.y-layer.RoomResident.Feet.y;
+                    Report($"regalia={layer.GearPieces} crown base {y:F4}m above the floor");
+                    Check(layer.GearPieces>=2 && y>1.48f && y<1.79f,"poor royal accessory fit");
+                }
                 layer.CloseRoom();
             }
             var t=layer.Plan.City.Site.Terrain;

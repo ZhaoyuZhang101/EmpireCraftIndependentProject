@@ -11,6 +11,8 @@ namespace Orbis.Flat
         HanTownVillager.StreetArt actors;
         internal int HanSubmitted => actors?.SubmittedPeople ?? 0;
         internal bool HanWardrobe => actors?.FullSize == true;
+        internal int GearPieces=>actors?.GearPieces??0;
+        internal Vector3 CrownPosition=>actors?.CrownPosition??Vector3.zero;
         readonly List<TownCrowdResident> residents = new List<TownCrowdResident>(TownCrowdPopulation.Capacity);
         CityStreetPaths routes;
         int censusMonth = -1, censusRevision;
@@ -28,7 +30,7 @@ namespace Orbis.Flat
         {
             streetTime+=Mathf.Clamp(seconds,0,.16f);
             if (frame.PixelsPerMetre>=2.8f && Town!=null && actors==null)
-                actors=new HanTownVillager.StreetArt(site.Family??family);
+                actors=new HanTownVillager.StreetArt(site.Family??family) { GearQueue=Enqueue };
             actors?.BeginStreets(frame.PixelsPerMetre,plan.Era>=4);
         }
 
@@ -134,6 +136,7 @@ namespace Orbis.Flat
             routes.Step();
             if (!routes.Ready || routes.Routes.Count == 0) return;
             Census();
+            ReserveIndoorRoles();
             bool night = Town.IsNight;
             bool nightMarket = night && Town.HasNightMarket;
             int cap = !night ? residents.Count : nightMarket ? (residents.Count+1)/2 : (residents.Count+7)/8;
@@ -141,7 +144,7 @@ namespace Orbis.Flat
             {
                 var r = residents[i];
                 r.Drawn = false;
-                if (r==RoomResident || i>=cap || (night && (r.AgeClass!=0 || r.Companion!=null)) ||
+                if (r==RoomResident || r.AtCourt || i>=cap || (night && (r.AgeClass!=0 || r.Companion!=null)) ||
                     (r.Record != null && !Eligible(r.Record,site.City))) continue;
                 r.AtNight = night;
                 r.InNightMarket = nightMarket;
@@ -168,6 +171,7 @@ namespace Orbis.Flat
         {
             routes?.Dispose();
             routes = null;
+            ClearCourt();
             represented.Clear(); prominent.Clear();
             censusMonth = -1;
             RoomResident=null;

@@ -15,6 +15,8 @@ namespace Orbis.Flat
         internal readonly bool Female;
         internal readonly int Style;
         internal readonly LifeRole Roles;
+        internal readonly int Skin=-1;
+        internal bool Roaming => (Roles&(LifeRole.Adventurer|LifeRole.Family))==LifeRole.Adventurer;
         internal readonly Person Companion;
         internal readonly uint Appearance;
         internal bool Conversing { get; private set; }
@@ -28,7 +30,7 @@ namespace Orbis.Flat
         internal int Age => Record != null ? Record.Age() : Household?.Age ?? localAge;
         internal Vector2 Position;
         internal Vector3 Feet, Head;
-        internal bool Drawn, AtNight, InNightMarket, Carrying;
+        internal bool Drawn, AtNight, InNightMarket, Carrying, AtCourt;
         internal TownStreetMotion Motion;
         internal Vector4 Pose;
         TownStreetMotion lastMotion;
@@ -105,6 +107,13 @@ namespace Orbis.Flat
             }
             Route = route;
             Style = (int)(Hash(seed + 3) % 6);
+            if (record!=null)
+            {
+                var book=site.City?.World.Lives.For(record);
+                var home=book!=null && (uint)book.Home<site.City.World.Cities.Count ?
+                    site.City.World.Cities[book.Home] : site.City;
+                Skin=HanTownVillager.ResidentSkin(home!=null ? Names.PeopleOf(home) : site.Family,Style);
+            }
             stride = .82f + .43f * Fraction(seed + 4);
             PoseOffset = 3.9f * Fraction(seed + 5);
             duty = meeting ? TownStreetDuty.Neighbour : route.District switch

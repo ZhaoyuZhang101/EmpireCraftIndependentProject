@@ -39,6 +39,8 @@ namespace Orbis.Flat
 
             void BeginStreetPass()
             {
+                GearPieces=0;
+                CrownPosition=Vector3.zero;
                 SubmittedPeople=0;
                 foreach (var batch in near) if (batch!=null) batch.Count=0;
                 foreach (var batch in soldiers) if (batch!=null) batch.Count=0;
@@ -170,6 +172,7 @@ namespace Orbis.Flat
             }
             void ReleaseStreetPass()
             {
+                ReleaseGear();
                 if (wallPoses) assets.ReleaseWallPoses();
                 foreach(var lease in clothing) if (lease!=null) assets.ReturnIdentity(lease);
                 if (torch) UnityEngine.Object.Destroy(torch);

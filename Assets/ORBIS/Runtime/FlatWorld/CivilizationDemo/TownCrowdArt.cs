@@ -153,10 +153,24 @@ namespace Orbis.Flat
                 int row = GarmentRow(person.Profession, person.Style);
                 if (row >= 0) look.z = row;
                 float hat = ProfessionHat(person.Profession, look.w);
+                bool special=person.IsOfficial || person.IsRoyal || person.IsScholar || person.Roaming;
+                if (person.Record!=null)
+                {
+                    // A person keeps skin and beard on migration. Their clothes
+                    // follow local tailoring and, when appropriate, their office.
+                    if (person.Skin>=0) look.x=person.Skin;
+                    if (!person.Female && person.AgeClass==0) look.y=person.Style%3;
+                }
+                if (special && person.AgeClass==0)
+                {
+                    hat=0;
+                    look.z=person.IsRoyal ? ((person.Roles&EmpireCraft.Core.LifeRole.Ruler)!=0 ? 17 : 14) :
+                        person.IsOfficial ? 12 : person.IsScholar ? 16 : 13;
+                }
                 if (Modern)
                 {
                     // Contemporary street wardrobe; carried loads read as shopping bags.
-                    look.y = Mathf.Repeat(look.y, 10f) + ModernOutfitFor(person.Profession, slot * 31 + person.Style) * 10f;
+                    look.y = Mathf.Repeat(look.y, 10f) + ModernOutfitFor(person.Profession, (person.Record?.Id ?? slot) * 31 + person.Style) * 10f;
                     hat = 0f;
                 }
                 if (person.Carrying && hat < 2f) hat += 2f;
@@ -164,6 +178,8 @@ namespace Orbis.Flat
                 batch.Looks[i] = look;
                 batch.Matrices[i] = matrix;
                 batch.Ids[i] = (Color)ReadbackColor(slot);
+                if (special && detailed && person.AgeClass==0 && GearQueue!=null)
+                    Dress(person,matrix,sex+2*(person.Style%3));
             }
 
             internal void Draw(Camera camera, int layer, Vector3 radial, Vector3 north)

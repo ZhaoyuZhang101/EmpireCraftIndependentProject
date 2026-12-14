@@ -11,7 +11,11 @@ namespace Orbis.Flat
         internal CityBuilding OpenRoom { get; private set; }
         internal Vector3 RoomScale { get; private set; }
         internal TownCrowdResident RoomResident { get; private set; }
-        internal int Indoors => RoomResident?.Drawn==true ? 1 : 0;
+        internal int Indoors => (RoomResident?.Drawn==true ? 1 : 0)+CourtAttendance;
+        internal int CourtAttendance {get; private set;}
+        readonly TownCrowdResident[] court=new TownCrowdResident[4];
+        int courtCount;
+        Vector3 chamberOrigin;
         Mesh roomMesh;
         Quaternion roomRotation;
         Vector3 station;
@@ -81,7 +85,7 @@ namespace Orbis.Flat
         }
 
         internal string RoomTip(CityBuilding b) => Title(b)+(b==OpenRoom ? " · 点击合上屋顶" : " · 点击查看室内");
-        internal string Activity(TownCrowdResident who) => who!=null && who==RoomResident && OpenRoom!=null
+        internal string Activity(TownCrowdResident who) => who?.AtCourt==true ? "在王宫参加朝会" : who!=null && who==RoomResident && OpenRoom!=null
             ? Title(OpenRoom)+"室内 · "+(audience ? "接见来访者" :
                 roomKind==BuildingInteriorKind.Workshop ? "手工作业" : Town.IsNight ? "歇息" : "料理日常事务")
             : who?.Activity;
@@ -90,6 +94,7 @@ namespace Orbis.Flat
         {
             if (RoomResident!=null) RoomResident.Drawn=false;
             RoomResident=null;
+            ClearCourt();
             OpenRoom=null;
             roomMesh=null;
             audience=false;
@@ -153,8 +158,64 @@ namespace Orbis.Flat
                 // A standing Han character needs the clear aisle beside that stool.
                 roomKind==BuildingInteriorKind.Cottage ? new Vector3(-1.70f,.046f,-.78f) : pose.pos;
             station=origin+roomRotation*Vector3.Scale(point,RoomScale);
-            stationAngle=pose.yawDeg;
+            chamberOrigin=origin;
+            stationAngle=audience ? 180 : pose.yawDeg;
             if(Town!=null && Town.IsNight)AddLantern(origin+Vector3.up*2,5.2f);
+        }
+
+        void ClearCourt()
+        {
+            for(int i=0;i<courtCount;i++){court[i].AtCourt=false;court[i]=null;}
+            courtCount=CourtAttendance=0;
+        }
+
+        void ReserveIndoorRoles()
+        {
+            ClearCourt();
+            if (OpenRoom==null || Town==null || Town.IsNight) return;
+            if (audience)
+            {
+                var ruler=site.City?.Realm?.Ruler;
+                if (ruler==null || !site.City.World.Lives.IsPresent(ruler,site.City)) return;
+                foreach (var r in residents)
+                {
+                    if (r.Record==null || r.Companion!=null || (!r.IsRoyal && !r.IsOfficial && !r.IsScholar) ||
+                        !Eligible(r.Record,site.City)) continue;
+                    r.AtCourt=true;
+                    court[courtCount++]=r;
+                    if (courtCount==court.Length) break;
+                }
+            }
+            else if (roomKind==BuildingInteriorKind.Hall && RoomResident==null)
+            {
+                foreach (var r in residents)
+                {
+                    if (r.Record==null || r.Companion!=null || r.AgeClass!=0 ||
+                        !(OpenRoom.Kind==CityBuildingKind.Academy ? r.IsScholar : r.IsOfficial)) continue;
+                    RoomResident=r;
+                    break;
+                }
+            }
+        }
+
+        void DrawRetinue()
+        {
+            for(int i=0;i<courtCount && WalkersDrawn+CourtAttendance+1<actors.Limit;i++)
+            {
+                var r=court[i];
+                float side=(i&1)==0?-1:1;
+                Vector3 point=new Vector3(side*(1.14f+.24f*(i/2)),.082f,-.32f-(i/2)*1.05f);
+                var at=chamberOrigin+roomRotation*Vector3.Scale(point,RoomScale);
+                if(!frame.Visible(at,2)) continue;
+                r.Feet=at;
+                r.Head=at+Vector3.up*(r.AgeClass switch {1=>1.17f,2=>1.47f,3=>.94f,_=>1.68f});
+                r.Motion=TownStreetMotion.Idle;
+                r.AtNight=r.Carrying=false;
+                r.Drawn=true;
+                var to=station-at; to.y=0;
+                actors.Add(r,0,Matrix4x4.TRS(at,Quaternion.LookRotation(to),Vector3.one),streetTime);
+                CourtAttendance++;
+            }
         }
 
         void DrawInside()
@@ -172,6 +233,7 @@ namespace Orbis.Flat
                 }
                 if (RoomResident?.Record!=ruler)
                     RoomResident=new TownCrowdResident(site,0,ruler,residents[0].Route,site.City.World.Lives.Appearance(ruler),true);
+                DrawRetinue();
             }
             else
             {
@@ -182,7 +244,7 @@ namespace Orbis.Flat
                     for(int i=0;i<residents.Count;i++)
                     {
                         var r=residents[(i+start)%residents.Count];
-                        if (r.Drawn || r.Carrying || r.AgeClass!=0 || r.Record!=null && !Eligible(r.Record,site.City)) continue;
+                        if (r.Drawn || r.Carrying || r.Companion!=null || r.AgeClass!=0 || r.Record!=null && !Eligible(r.Record,site.City)) continue;
                         RoomResident=r;
                         break;
                     }
@@ -193,9 +255,10 @@ namespace Orbis.Flat
             resident.Drawn=frame.Visible(station,2) && WalkersDrawn<actors.Limit;
             if (!resident.Drawn) return;
             resident.Feet=station;
-            resident.Head=station+Vector3.up*1.68f;
+            resident.Head=station+Vector3.up*(resident.IsRoyal?1.83f:1.68f);
             resident.Motion=roomKind==BuildingInteriorKind.Workshop && !Town.IsNight ? TownStreetMotion.Work : TownStreetMotion.Idle;
-            actors.Add(resident,0,Matrix4x4.TRS(station,roomRotation*Quaternion.Euler(0,stationAngle,0),Vector3.one),streetTime);
+            float turn=audience && courtCount>0 ? Mathf.Sin(streetTime*.63f)*14 : 0;
+            actors.Add(resident,0,Matrix4x4.TRS(station,roomRotation*Quaternion.Euler(0,stationAngle+turn,0),Vector3.one),streetTime);
         }
     }
 }
