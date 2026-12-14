@@ -12,6 +12,16 @@ namespace Orbis.Flat
         internal int WorkPlotsDrawn {get;private set;}
         readonly WorkSurvey[] plots=new WorkSurvey[3];
 
+        internal bool FarmTarget(bool needFold,out Vector2 point)
+        {
+            point=FoldCentre;
+            if(needFold && HasFold)return true;
+            if(needFold && !FoldSurveyDone)return false;
+            foreach(var field in plots)
+                if(field?.Located==true) { point=field.Middle; return true; }
+            return false;
+        }
+
         // Rows persist after the hands have walked away. Their height and grain
         // heads come from the campaign sowing dates, including after reloading.
         void DrawFields()

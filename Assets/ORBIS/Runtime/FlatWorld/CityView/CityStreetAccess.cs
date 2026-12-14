@@ -34,6 +34,9 @@ namespace Orbis.Flat
         }
 
         internal readonly int Era;
+        // Retain a compact survey when the far-map cache sheds the 3D lots.
+        internal readonly int Structures, SitesInProgress;
+        internal readonly double BuildingFootprint;
         internal readonly List<Entry> Ends = new();
         internal readonly CityParcelIndex Parcels=new();
         readonly List<Edge> roads = new();
@@ -132,7 +135,13 @@ namespace Orbis.Flat
             }
             foreach(var lot in layout.Lots)
                 foreach(var b in lot.Buildings)
-                    if (b.Kind!=CityBuildingKind.FishingBoat) Parcels.Add(b.Footprint);
+                {
+                    if (b.Kind==CityBuildingKind.FishingBoat) continue;
+                    Parcels.Add(b.Footprint);
+                    if (b.Construction>0 || b.Facility?.Construction>0) { SitesInProgress++; continue; }
+                    Structures++;
+                    if(b.Footprint!=null) BuildingFootprint+=Math.Abs(CityGeometry.SignedArea(b.Footprint));
+                }
             SurveyDepots(layout);
             // Only the outermost standing perimeter accepts traffic from outside.
             for(int i=city.Walls.Count-1;i>=0;i--)

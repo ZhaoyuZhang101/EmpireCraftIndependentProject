@@ -157,7 +157,10 @@ namespace Orbis.Flat
             hero.Add(leftStats);
             wbStatPop = AddHeroStat(leftStats, "人口", new Color(0.95f, 0.56f, 0.44f), out _);
             wbStatBuildings = AddHeroStat(leftStats, "建筑", new Color(0.45f, 0.80f, 0.44f), out _);
-            wbStatArea = AddHeroStat(leftStats, "城区", new Color(0.92f, 0.78f, 0.38f), out _);
+            wbStatArea = AddHeroStat(leftStats, "占地", new Color(0.92f, 0.78f, 0.38f), out _);
+            wbStatBuildings.name="townSurveyCount";
+            wbStatArea.name="townSurveyArea";
+            wbStatArea.pickingMode=wbStatBuildings.pickingMode=PickingMode.Position;
 
             var emblemBox = new VisualElement { pickingMode = PickingMode.Ignore };
             emblemBox.AddToClassList("wb-emblem-box");
@@ -252,6 +255,7 @@ namespace Orbis.Flat
                 wbResourceVals[i] = Text(card, "wb-stat-val");
             }
 
+            BuildFarmButton(secRes);
             BuildShipmentLedger(page2);
             var secRecruit = MakeSection(page2, "驻军招募与兵员配额", out _);
             secRecruit.Add(recruitment);
@@ -386,7 +390,7 @@ namespace Orbis.Flat
                 return;
             }
             if (wbActiveTab==4) RefreshCityRegister(site);
-            if (wbActiveTab==2) UpdateShipmentLedger(site);
+            if (wbActiveTab==2) { UpdateShipmentLedger(site); UpdateFarmButton(site); }
             if (wbLastSiteKey != site.Key)
             {
                 wbLastSiteKey = site.Key;
@@ -450,8 +454,14 @@ namespace Orbis.Flat
                 outMig = OverlandEconomyDirector.GetCitySuburbanOutMigrants(site.City.World, site.City.Id);
             }
             wbStatPop.text = pop.ToString("N0");
+            var survey=wbOwner.CityMaps?.Access(site.Key);
+            bool published=survey is { Pioneer:false };
+            if(published) totalBuildings=survey.Structures;
+            double area=published?survey.BuildingFootprint:town.InternalAreaSqM;
             wbStatBuildings.text = totalBuildings.ToString("N0");
-            wbStatArea.text = $"{town.InternalAreaSqM:N0}㎡";
+            wbStatBuildings.tooltip=published?$"街区实测，另有 {survey.SitesInProgress} 处在建，不计渔船":"据聚落建设账册统计";
+            wbStatArea.text = area>10000?$"{area/10000:N2} 公顷":$"{area:N0}㎡";
+            wbStatArea.tooltip=published?"已建成建筑的首层占地面积，不含道路与空地":"聚落规划范围面积";
             wbStatSuburbs.text = town.Village ? "-" : subCount.ToString();
             wbStatOutMig.text = town.Village ? (site.Rural != null ? OverlandEconomyDirector.GetSuburbanMigrantsOf(site.City?.World, site.Rural.id).ToString() : "0") : outMig.ToString();
             if (town.IsModernMetropolis && view != null)

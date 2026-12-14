@@ -820,6 +820,38 @@ namespace Orbis.Flat
             await Wait(()=>view.HasFold,"a clear grazable site",10);
             var at=view.FoldCentre;
             Report($"Paddock centre={at} town={site.Name} species={EC.CityLivestock.MainStock(c)} probes={view.FoldProbes} heads={EC.CityLivestock.Head(c)}");
+            var doc=app.GetComponentInChildren<UIDocument>();
+            var panel=doc.panelSettings;
+            var last=panel.targetTexture;
+            bool clears=panel.clearColor; Color beforeColor=panel.colorClearValue;
+            var target=new RenderTexture(Screen.width,Screen.height,24,RenderTextureFormat.ARGB32);
+            try
+            {
+                panel.targetTexture=target; panel.clearColor=true; panel.colorClearValue=Color.clear;
+                demo.OpenCityWindow(site,2);
+                await Frames(35);
+                var root=doc.rootVisualElement;
+                FlatPlayViewCapture.SavePng(Path.Combine(Folder,"farm-ledger.png"),cam,target);
+                var b=root.Q<Button>("townVisitFarm");
+                Check(b!=null && b.text.Contains("12"),"missing real herd on warehouse page");
+                var buildings=root.Q<Label>("townSurveyCount");
+                var footprint=root.Q<Label>("townSurveyArea");
+                int count=0; double area=0;
+                foreach(var lot in view.Plan.Layout.Lots)
+                    foreach(var house in lot.Buildings)
+                        if(house.Kind!=CityBuildingKind.FishingBoat && house.Construction==0 && !(house.Facility?.Construction>0))
+                        { count++;area+=Math.Abs(CityGeometry.SignedArea(house.Footprint)); }
+                Report($"STREETS survey structures={count} area={area:F1}m² vs HUD={buildings?.text} {footprint?.text}");
+                Check(buildings?.text==count.ToString("N0") && area>0 && footprint.text.Contains(area>10000?"公顷":"㎡"),"unrelated town statistics");
+                Press(b);
+                await Frames(14);
+                Check(!demo.IsCityWindowOpen && demo.InStreets && (site.LocalMetres(nav.ChartCentre)-at).magnitude<1.5,"farm navigation failed");
+            }
+            finally
+            {
+                panel.targetTexture=last;panel.clearColor=clears;panel.colorClearValue=beforeColor;
+                target.Release();UnityEngine.Object.Destroy(target);
+            }
             await CentreOn(site.Offset(at),ppt*61);
             await Frames(43);
             view.SkipOpenGround=true;
