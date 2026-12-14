@@ -63,6 +63,9 @@ namespace Orbis.Flat
             var mode = root.Q<Label>("ecDateSub");
             var scale = root.Q<Label>("mapScaleDistance");
             var viewport = root.Q("viewport");
+            var towns=Object.FindFirstObjectByType<TownCivilizationDemo>();
+            var bar=root.Q("mapScaleLine");
+            var view=Camera.main;
             string expected = null;
             int stable = 0;
             for (int i = 0; i < 300 && stable < 3; i++)
@@ -70,6 +73,18 @@ namespace Orbis.Flat
                 yield return null;
                 var nav = app.Navigation;
                 float width = viewport.contentRect.width;
+                if(towns && towns.InStreets && nav.IsFlat && !nav.IsAtlas)
+                {
+                    // Measure the actual line in the street plane. The same
+                    // geographic arc is much larger on the compressed planet.
+                    float px=towns.Streets.Frame.PixelsPerMetre*width/view.pixelWidth;
+                    float distance=bar.worldBound.width/px;
+                    int length=Mathf.RoundToInt(distance);
+                    expected=$"街景 {length} 米";
+                    stable=length>0 && Mathf.Abs(length-distance)<.21f && mode.text.EndsWith(nav.ModeName)
+                        && scale.text==expected ? stable+1 : 0;
+                    continue;
+                }
                 var offset = new Vector2(Mathf.Min(96, width * .16f) / width, 0);
                 var projection = nav.MinimapProjection();
                 var left = projection.Sample(-offset);
