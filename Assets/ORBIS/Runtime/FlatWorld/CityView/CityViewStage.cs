@@ -397,7 +397,7 @@ namespace Orbis.Flat
                         {
                             // the great hall in its court, two lesser halls behind
                             float k = Mathf.Clamp((float)Math.Min(b.Width, b.Depth) / 34f, 1.2f, 2.2f) * ModelScale;
-                            AddBuilding(bucket, GameMesh(TownBuildingKind.Hall, 0), pos, rot, k, true);
+                            AddBuilding(bucket, TownArchitecture.PalaceResidence(family,true), pos, rot, k, true);
                             var court = TownArchitecture.PalaceCourt(root.transform, family);
                             court.transform.SetLocalPositionAndRotation(pos, rot); court.transform.localScale = Vector3.one * k;
                             foreach (var t in court.GetComponentsInChildren<Transform>(true)) t.gameObject.layer = StageLayer;

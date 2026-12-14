@@ -6,6 +6,67 @@ namespace Orbis.Flat
     {
         static readonly Mesh[] palaceCourts = new Mesh[CultureCount];
 
+        static readonly Mesh[] nileHalls=new Mesh[2];
+
+        // Reserve the taller, clerestory-lit profile for the royal residence.
+        // Keep the civic hall (and its baked atlas address) untouched.
+        internal static Mesh PalaceResidence(string family,bool simplified)
+        {
+            var style=StyleOf(family);
+            if(style!=CultureStyle.Egypt)return BuildingMesh(style,TownBuildingKind.Hall,simplified,0);
+            int k=simplified?1:0;
+            if(nileHalls[k])return nileHalls[k];
+            var a=new Form(simplified);
+            CultureBuilding(a,style,TownBuildingKind.Hall);
+            var p=Palette(style);
+            const uint lapis=0x24566a, ochre=0xa4442b, gold=0xeac471, reed=0xe8d09d;
+            // On the original hall the terrace is at 2.13, the back wall at
+            // z=1.59 and the podium ends at 2.055. Keep every shaft on the stone.
+            a.Box(0,2.11f,.29f,3.25f,.14f,1.54f,p.wall);
+            a.Box(0,2.235f,.29f,2.95f,.49f,1.26f,lapis);
+            a.Box(0,2.665f,.29f,3.16f,.095f,1.43f,p.trim);
+            Taper(a,0,2.75f,.29f,3.16f,1.43f,.125f,3.43f,1.63f,reed);
+            a.Box(0,2.872f,.29f,3.49f,.054f,1.69f,gold);
+            a.Box(0,2.923f,.29f,3.29f,.026f,1.49f,p.roof);
+            a.Box(0,1.72f,1.76f,5.36f,.16f,.53f,p.wall);
+            a.Box(0,1.86f,1.765f,5.46f,.075f,.555f,p.trim);
+            for(int i=-3;i<=3;i++)
+            {
+                float x=i*.78f;
+                if(simplified)
+                    a.Box(x,.24f,1.82f,.16f,1.5f,.16f,reed);
+                else
+                {
+                    a.Box(x,.24f,1.82f,.27f,.14f,.27f,p.baseStone);
+                    a.Round(x,.37f,1.82f,.112f,.112f,1.13f,.75f,reed,6);
+                    a.Round(x,1.495f,1.82f,.09f,.09f,.15f,1.76f,p.trim,6);
+                    a.Box(x,1.64f,1.82f,.31f,.09f,.31f,gold);
+                }
+            }
+            if(!simplified)
+            {
+                for(int side=-1;side<=1;side+=2)
+                {
+                    for(int i=-5;i<=5;i++)
+                        a.Box(i*.28f,2.234f,.29f+side*.635f,.081f,.445f,.066f,reed);
+                    a.Box(0,2.59f,.29f+side*.67f,2.99f,.064f,.07f,ochre);
+                    for(int i=-2;i<=2;i++)
+                        a.Box(side*1.48f,2.235f,.29f+i*.264f,.075f,.44f,.071f,reed);
+                    a.Box(side*2.55f,1.79f,.25f,.064f,.145f,2.51f,lapis);
+                    a.Box(side*2.55f,1.69f,.25f,.056f,.077f,2.52f,gold);
+                }
+                for(int i=-3;i<3;i++)
+                {
+                    float x=(i+.5f)*.78f;
+                    a.Box(x,.74f,1.55f,.42f,.81f,.08f,lapis);
+                    a.Box(x,.78f,1.603f,.34f,.73f,.042f,ochre);
+                    a.Box(x,1.01f,1.63f,.08f,.39f,.018f,gold);
+                    a.Box(x,1.78f,2.029f,.62f,.055f,.022f,ochre);
+                }
+            }
+            return nileHalls[k]=a.Finish("王宫 · 采光高窗与莲柱回廊"+(simplified?" · 远景":""));
+        }
+
         // The seat's own cultural hall remains the central residence. Twin entrance
         // pavilions, a ceremonial gate, royal standards and a walled court mark its rank.
         internal static GameObject PalaceCourt(Transform parent, string family) =>

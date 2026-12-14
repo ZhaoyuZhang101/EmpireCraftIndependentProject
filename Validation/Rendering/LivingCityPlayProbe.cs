@@ -219,6 +219,7 @@ namespace Orbis.Flat
 
         static async Task CheckWalls(LivingCitySurface layer, float ppt)
         {
+            CheckPalaceModel();
             Report($"After wheel: primary={layer.Site?.Key} expected={site.Key}, walls={layer.Rings?.Count}");
             await CentreOn(site.Location,ppt*6);
             await Wait(()=>layer.Site==site && layer.Rings!=null,"return to walled town");
@@ -941,6 +942,26 @@ namespace Orbis.Flat
             }
             Report($"TRADE models={access} near={local} modern={modern} invalid={bad} maxTriangles={maxTris}");
             Check(local==access && modern>=16 && bad==0 && maxTris<16000,"close lots still reuse the map mesh or wrong-era shop");
+        }
+
+        static void CheckPalaceModel()
+        {
+            var original=TownArchitecture.StreetMesh("Egypt",TownBuildingKind.Hall,0,false);
+            var near=TownArchitecture.PalaceResidence("Egypt",false);
+            var far=TownArchitecture.PalaceResidence("Egypt",true);
+            var a=original.bounds;
+            var b=near.bounds;
+            int rear=near.vertices.Count(v=>v.z>1.59f && v.y>.4f && v.y<1.95f);
+            int skylight=near.vertices.Count(v=>v.y>2.30f && v.z>0 && Mathf.Abs(v.x)<1.7f);
+            Report($"PALACE old={original.triangles.Length/3} near={near.triangles.Length/3} far={far.triangles.Length/3} rear={rear} clerestory={skylight} bounds={b}");
+            Check(near==TownArchitecture.PalaceResidence("Egypt",false) && near!=original && rear>40 && skylight>28,
+                "palace needs shaded rear bays and an elevated clerestory");
+            Check(Mathf.Abs(b.size.x-a.size.x)<.001f && Mathf.Abs(b.size.z-a.size.z)<.001f &&
+                (b.size-far.bounds.size).sqrMagnitude<1e-6f && (b.center-far.bounds.center).sqrMagnitude<1e-6f,
+                "royal stage or street footprint changed at the detail transition");
+            Check(near.triangles.Length/3<2000 && far.triangles.Length<near.triangles.Length &&
+                TownArchitecture.PalaceResidence("Huaxia",false)==TownArchitecture.StreetMesh("Huaxia",TownBuildingKind.Hall,0,false),
+                "royal mesh exceeds budget or replaced another culture");
         }
 
         static async Task CheckRoofForms()
@@ -2811,6 +2832,7 @@ namespace Orbis.Flat
                 }
                 if (Mode=="Roof")
                 {
+                    CheckPalaceModel();
                     await CheckRoofForms(); Report("PASS");code=0;return;
                 }
                 if (Mode=="Rail")

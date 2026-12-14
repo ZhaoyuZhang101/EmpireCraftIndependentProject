@@ -136,8 +136,8 @@ namespace Orbis.Flat
             switch (b.Kind)
             {
                 case CityBuildingKind.House: return Shared(TownBuildingKind.Cottage, v%3);
-                case CityBuildingKind.Hall:
-                case CityBuildingKind.Palace: return Shared(TownBuildingKind.Hall);
+                case CityBuildingKind.Hall: return Shared(TownBuildingKind.Hall);
+                case CityBuildingKind.Palace: return TownArchitecture.PalaceResidence(family,!finest);
                 case CityBuildingKind.Market: return Shared(TownBuildingKind.Market,plan.Era>=5?v:0);
                 case CityBuildingKind.Workshop: return Shared(TownBuildingKind.Workshop);
                 case CityBuildingKind.Watchtower: return Shared(TownBuildingKind.Watchtower);
