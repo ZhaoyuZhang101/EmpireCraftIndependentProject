@@ -79,6 +79,10 @@ public static partial class RulesChecks
             try
             {
                 var cultures = new ParchmentThemeMap(world, ParchmentTheme.Culture);
+                var cultureLabels = cultures.Labels();
+                Is(cultureLabels.CountryLabels.Count > 0 &&
+                    cultureLabels.CountryLabels.All(l => l.DisplayName == culture.Name && l.Baseline != null),
+                    "culture parchment theme emits curved local culture names on the map");
                 Is(cultures.ForCity(port.Id) == null && cultures.ForCity(seat.Id).Category.Color == 0x8F514D &&
                     cultures.ForCity(seat.Id).Category.Key == culture.Key, "culture reads the city and its configured palette");
                 palette[culture.Family] = EcColor.FromRgb(0x2C574C);
@@ -117,12 +121,16 @@ public static partial class RulesChecks
 
             int?[] completed = { 0, 4, null };
             var construction = new ParchmentThemeMap(world, ParchmentTheme.Development, id => completed[id]);
+            var initialBuildingLabels = construction.Labels();
             Is(construction.ForCity(seat.Id).Value == 0 && construction.ForCity(seat.Id).ValueText == "0 座" &&
                 construction.ForCity(island.Id) == null && construction.ForCity(port.Id).Value == 4 &&
                 construction.Legend.All(c => c.Name.Contains("座")), "completed building units, genuine zero, absent survey");
             completed[port.Id] = 3;
             Is(construction.RecordsChanged() && !construction.RefreshValues() && construction.ForCity(port.Id).Value == 3 &&
                 construction.ForCity(port.Id).ValueText == "3 座", "within-band construction updates the exact inspector count");
+            Is(initialBuildingLabels.CountryLabels.Any(l => l.DisplayName == "4 座") &&
+                construction.Labels().CountryLabels.Any(l => l.DisplayName == "3 座"),
+                "within-band construction replaces the building count on the parchment itself");
             completed[port.Id] = 5;
             Is(construction.RefreshValues(), "a newly completed building moves a district over a legend boundary");
             Is(new ParchmentThemeMap(world, ParchmentTheme.Development).ForCity(port.Id) == null,
@@ -131,13 +139,15 @@ public static partial class RulesChecks
             seat.Population = 0; port.Population = 499.99; island.Population = 3000000001d;
             var population = new ParchmentThemeMap(world, ParchmentTheme.Population);
             var popLabels = population.Labels();
+            var beforeCensus = population.CaptureLabels();
+            beforeCensus.Fit(default);
             Is(popLabels.CountryLabels.Count > 0 && popLabels.CountryLabels.All(l => l.DisplayName.Contains("人") && l.Baseline != null),
                 "population parchment theme emits curved population labels on the map");
             var devLabels = construction.Labels();
             Is(devLabels.CountryLabels.Count > 0 && devLabels.CountryLabels.All(l => l.DisplayName.Contains("座") && l.Baseline != null),
                 "development parchment theme emits curved building-count labels on the map");
             var govLabels = government.Labels();
-            Is(govLabels.CountryLabels.Count > 0 && govLabels.CountryLabels.All(l => !string.IsNullOrWhiteSpace(l.DisplayName) && l.Baseline != null),
+            Is(govLabels.CountryLabels.Count > 0 && govLabels.CountryLabels.All(l => l.DisplayName == government.ForCity(seat.Id).Category.Name && l.Baseline != null),
                 "government parchment theme emits curved regime names on the map");
             Is(population.ForCity(port.Id).Value == 499 && population.ForCity(seat.Id).ValueText == "0 人" &&
                 population.ForCity(island.Id).ValueText == "3,000,000,001 人" && population.Legend.All(c => c.Name.Contains("人")),
@@ -145,6 +155,11 @@ public static partial class RulesChecks
             port.Population = 498;
             Is(population.RecordsChanged() && !population.RefreshValues() && !population.RecordsChanged() &&
                 population.ForCity(port.Id).Value == 498, "same-band births and deaths update without repainting the atlas");
+            var newCensus = population.CaptureLabels(beforeCensus);
+            Is(popLabels.CountryLabels.Any(l => l.DisplayName == "499 人") && !newCensus.FullyReused &&
+                newCensus.Fit(default).CountryLabels.Any(l => l.DisplayName == "498 人") &&
+                population.Labels().CountryLabels.Any(l => l.DisplayName == "498 人"),
+                "the refreshed layout and the synchronous preview both show the exact updated census");
             port.Population = 500;
             Is(population.RefreshValues() && new ParchmentThemeMap(world, ParchmentTheme.Population).ForCity(port.Id).Category.Key !=
                 population.ForCity(port.Id).Category.Key, "population threshold changes band");

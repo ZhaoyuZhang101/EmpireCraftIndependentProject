@@ -305,6 +305,7 @@ namespace EmpireCraft.Core
                 if (previous.Value == next.Value) continue;
                 if (!updateValues) return true;
                 previous.UpdateValue(next.Value);
+                labels = null; // The same color band can now have a different printed count.
                 ValueVersion++;
             }
             if (bands == null)
