@@ -48,7 +48,7 @@ namespace Orbis.Flat
                 text=item.d.Manifest();
                 return true;
             }
-            return false;
+            return TransitAt(screen,out text);
         }
 
         Vector3 FreightPosition(TownRoadNetwork.Link link,float t)

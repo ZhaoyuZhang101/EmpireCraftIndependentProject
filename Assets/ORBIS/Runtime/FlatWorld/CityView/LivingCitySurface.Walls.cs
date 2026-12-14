@@ -45,7 +45,7 @@ namespace Orbis.Flat
             CurtainsDrawn=PortalsDrawn=0;
             int previous=closedSides;
             UpdateGates(dt);
-            if (previous!=closedSides || changed) ReleaseRoutes();
+            if (previous!=closedSides || changed) { ReleaseRoutes(); ClearTransit(); }
             AlignAssault();
             foreach (var ring in rings)
             {

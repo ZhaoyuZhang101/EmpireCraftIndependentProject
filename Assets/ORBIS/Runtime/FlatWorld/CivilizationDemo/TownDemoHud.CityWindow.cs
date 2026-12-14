@@ -464,7 +464,15 @@ namespace Orbis.Flat
             wbStatArea.tooltip=published?"已建成建筑的首层占地面积，不含道路与空地":"聚落规划范围面积";
             wbStatSuburbs.text = town.Village ? "-" : subCount.ToString();
             wbStatOutMig.text = town.Village ? (site.Rural != null ? OverlandEconomyDirector.GetSuburbanMigrantsOf(site.City?.World, site.Rural.id).ToString() : "0") : outMig.ToString();
-            if (town.IsModernMetropolis && view != null)
+            var streets=wbOwner.InStreets && wbOwner.Streets.Site.Key==site.Key ? wbOwner.Streets : null;
+            wbStatTransitOrGarrison.tooltip="";
+            if (streets?.Plan.Era>=5)
+            {
+                wbStatTransitKey.text="车辆/公交";
+                wbStatTransitOrGarrison.text=$"{streets.Riders.Count} / {streets.BusCount}";
+                wbStatTransitOrGarrison.tooltip="当前街区的通勤车辆与其中的公交车数量，城际货单另计";
+            }
+            else if (town.IsModernMetropolis && view != null)
             {
                 wbStatTransitKey.text = "车流/轻轨";
                 wbStatTransitOrGarrison.text = $"{view.ModernVehicleCount} / {view.ModernTramCount}";
@@ -503,6 +511,7 @@ namespace Orbis.Flat
                 ^ (town.ModernCbdBlocks * 1013) ^ (town.ModernIndustrialBlocks * 2027) ^ (town.ModernSuburbanFringeBlocks * 4099)
                 ^ (town.HistoricWardCount * 5381) ^ ((int)town.HistoricArchetype * 199)
                 ^ (town.AnnexedVillageNames.Count * 8191) ^ (subCount * 16381) ^ (outMig * 31) ^ (town.IsNight ? 104729 : 0)
+                ^ ((streets?.Riders.Count??0)*7919) ^ ((streets?.BusCount??0)*4127)
                 ^ (wbPinnedTooltipKey != null ? wbPinnedTooltipKey.GetHashCode() : 0);
             if (hash == wbLastRefreshHash) return;
             wbLastRefreshHash = hash;
@@ -560,6 +569,8 @@ namespace Orbis.Flat
                 }
             };
 
+            var streets=wbOwner.InStreets && wbOwner.Streets.Site.Key==site.Key ? wbOwner.Streets : null;
+            bool liveRoads=streets?.Plan.Era>=5;
             var modSpecs = new List<CityTraitSpec>
             {
                 new CityTraitSpec
@@ -588,11 +599,12 @@ namespace Orbis.Flat
                 },
                 new CityTraitSpec
                 {
-                    Code = "路网", ShortSub = "正交干道", Title = "现代正交分级路网", CategoryTag = "现代路网",
-                    Metrics = view != null ? $"在途车流: {view.ModernVehicleCount} 辆  |  独立斑马线路口" : "四级道路体系",
-                    Desc = "取消突兀的环形切街道路，采用纯粹正交主干道与无黄线社区支路网格，配独立沥青十字路口与人行道斑马线，直连城际高速。",
-                    Foot = "城际复线铁路专连城市之间，城—村走廊全部采用高速公路。",
-                    BgColor = new Color(0.36f, 0.38f, 0.44f), Active = town.IsModernMetropolis
+                    Code = "路网", ShortSub = "市内通勤", Title = "现代街道与公交", CategoryTag = "现代路网",
+                    Metrics = liveRoads ? $"街区车流 {streets.Riders.Count} 辆  ·  公交 {streets.BusCount} 辆"
+                        : view!=null ? $"在途车流 {view.ModernVehicleCount} 辆" : "放大到街区查看车流",
+                    Desc = "市内车辆沿实际车道靠右行驶，在斑马线前让行。公交车在有连续人行道的路段停靠。",
+                    Foot = "悬停查看车速和载客情况。这里按城区人口抽样显示通勤车辆，货运数量请查物流账本。",
+                    BgColor = new Color(0.36f, 0.38f, 0.44f), Active = liveRoads || town.IsModernMetropolis
                 },
                 new CityTraitSpec
                 {

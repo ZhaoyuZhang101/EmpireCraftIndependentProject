@@ -107,9 +107,10 @@ namespace Orbis.Flat
             // Rebuild only after adjacent sites have supplied their street and lot masks.
             trees?.TickStreets(this);
             DrawCourtyards();
-            BindLanterns();
             DrawPeople();
+            DrawTransit();
             DrawInside();
+            BindLanterns();
             actors?.PrepareStreets(nav.SurfaceMaterial,frame);
             bool shadow = RecordSunShadows();
             var desc = new RenderTextureDescriptor(camera.pixelWidth,camera.pixelHeight,RenderTextureFormat.ARGBHalf,24)
@@ -232,6 +233,7 @@ namespace Orbis.Flat
             if(lowNeighbour) UnityEngine.Object.Destroy(lowNeighbour);
             lowNeighbour=null;
             ClearFreight();
+            ClearTransit();
             ClearFold();
             ForgetPlotLocations();
             ReleasePeople();

@@ -854,6 +854,147 @@ namespace Orbis.Flat
             Check(walking>0 && submerged==0,"pedestrians do not follow the deck");
         }
 
+        static async Task SurveyServices()
+        {
+            app.SetFieldSaveTestPause(true);
+            var catalogue=new TownSiteCatalog(site.City.World);
+            catalogue.Refresh();
+            int found=0,vehicles=0,pass=0,modern=0;
+            var hud=app.GetComponentInChildren<UIDocument>();
+            hud?.rootVisualElement.RegisterCallback<WheelEvent>(e=>e.StopImmediatePropagation(),TrickleDown.TrickleDown);
+            foreach(var era in new[]{5,4})
+            {
+                CityMapLayer.PreviewEra=era;
+                foreach(int key in new[]{68,5,25,53,48,12,4,16,33,60})
+                {
+                    site=catalogue.Sites.First(s=>s.Key==key);
+                    double midday=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                    app.World.Day+=midday-Math.Floor(midday);
+                    float ppm=Mathf.PI*2/app.World.Width/site.Scale;
+                    await CentreOn(site.Location,ppm*4.5f);
+                    await Wait(()=>demo.InStreets && demo.Streets.Site.Key==site.Key && demo.Streets.Plan.Era==era,"traffic in "+site.Name,65);
+                    var layer=demo.Streets;
+                    await Frames(77);
+                    if(layer.Plan==null || layer.Site!=null && layer.Site.Key!=key)
+                    {
+                        await CentreOn(site.Location,ppm*4.5f);
+                        await Wait(()=>demo.InStreets && layer.Site.Key==key && layer.Plan?.Era==era,"return to streets",45);
+                        await Frames(60);
+                    }
+                    Check(layer.Plan!=null && layer.Site?.Key==key,"camera lost district "+key);
+                    var plan=layer.Plan.City; var g=plan.Graph;
+                    var tracks=g.Edges.Where(e=>e.Alive && e.Class==StreetClass.Rail);
+                    Report($"CITY {key} pop={site.Population} era={era} {site.Name} {layer.ReportBuses()} station={plan.Station} rail={tracks.Count()} length={tracks.Sum(e=>(g.PA(e)-g.PB(e)).Length):F1}m");
+                    if(plan.Station.HasValue)found++;
+                    if(era==5 && layer.Riders.Count>0)
+                    {
+                        modern++;
+                        if(key==68 || key==25)Shot($"city-{key}-traffic");
+                        var cars=layer.Riders.ToArray();
+                        int outside=0,collide=0;
+                        var lots=demo.CityMaps.Access(site.Key).Parcels;
+                        for(int i=0;i<420;i++)
+                        {
+                            layer.Tick(nav,demo.CityMaps,site,Mathf.PI*2/app.World.Width,.13f,layer.Town,.13f);
+                            for(int j=0;j<cars.Length;j++)
+                            {
+                                var agent=cars[j];
+                                var pos=new CityPoint(agent.At.x,agent.At.y);
+                                var dir=new CityPoint(agent.Dir.x,agent.Dir.y)*agent.Half;
+                                if(!g.InPaving(pos,0) || lots.Blocked(pos-dir,pos+dir,.96))outside++;
+                                for(int k=0;k<j;k++) if((agent.At-cars[k].At).sqrMagnitude<3.24f)collide++;
+                            }
+                            if((i%60)==0) await Frames(1);
+                        }
+                        int passed=cars.Count(c=>c.Odometer>22);
+                        Report($"SERVICE {key} traffic={cars.Length} active={passed} least={cars.Min(c=>c.Odometer):F1} most={cars.Max(c=>c.Odometer):F1} stops={cars.Sum(c=>c.Changes)} off={outside} overlap={collide}");
+                        Check(outside+collide==0,"street safety "+key);
+                        vehicles+=cars.Length; pass+=passed;
+                    }
+                    if(era<5) Check(layer.Riders.Count==0,"motors in early era");
+                }
+            }
+            Report($"SERVICES cities={modern} total={vehicles} active={pass} rail locations={found}");
+            Check(found>0 && modern>=6 && vehicles>=18 && pass>=vehicles*.85f,"missing working local services");
+        }
+
+        static async Task CheckTransit()
+        {
+            app.SetFieldSaveTestPause(true);
+            CityMapLayer.PreviewEra=5;
+            float ppt=Mathf.PI*2/app.World.Width/site.Scale;
+            double midday=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+            app.World.Day+=midday-Math.Floor(midday);
+            await CentreOn(site.Location,ppt*5f);
+            await Wait(()=>demo.InStreets && demo.Streets.Site.Key==site.Key && demo.Streets.ResidentCount>0,"modern lanes",55);
+            var layer=demo.Streets;
+            await Frames(125);
+            Report($"TRANSIT city={site.Name} era={layer.Plan.Era} edges={layer.Plan.City.Graph.Edges.Count} road agents={layer.Riders.Count}, {layer.ReportBuses()}");
+            Shot("transit-centre");
+            Check(layer.Riders.Count>=3 && layer.Riders.Count<=32,"no bounded commuter service on the street plan");
+            var depot=layer.Riders.FirstOrDefault(x=>x.Bus);
+            Check(depot!=null,"no passenger vehicle or stops");
+            var park=depot.Odometer;
+            await Frames(12);
+            Check(Mathf.Abs(depot.Odometer-park)<.001f,"traffic moves during pause");
+            int samples=0,offRoad=0,hits=0,near=0;
+            float jump=0;
+            var swept=new Vector2[layer.Riders.Count];
+            int stops=0;
+            float delta=.1f;
+            var lots=demo.CityMaps.Access(site.Key).Parcels;
+            var graph=layer.Plan.City.Graph;
+            bool sawStop=false,boarding=false;
+            for(int time=0;time<1300;time++)
+            {
+                for(int i=0;i<layer.Riders.Count;i++)swept[i]=layer.Riders[i].At;
+                // Advance both clocks. Freezing pedestrians while stepping only
+                // the buses leaves a person standing in the zebra indefinitely.
+                layer.Tick(nav,demo.CityMaps,site,Mathf.PI*2/app.World.Width,delta,layer.Town,delta);
+                if(!sawStop && depot.Wait>0)
+                {
+                    sawStop=true;
+                    var where=site.Offset(depot.At);
+                    await CentreOn(where,ppt*29);
+                    await Frames(15);
+                    Shot("bus-stop");
+                }
+                if(!boarding && depot.Wait>2.1f && depot.Wait<2.63f)
+                {
+                    boarding=true;
+                    await Frames(6);
+                    Shot("boarding");
+                    await CentreOn(site.Location,ppt*5);
+                    await Frames(12);
+                }
+                if(time%50==0)await Frames(1);
+                for(int i=0;i<layer.Riders.Count;i++)
+                {
+                    var driver=layer.Riders[i];
+                    if(driver.Wait>0)stops++;
+                    jump=Mathf.Max(jump,(driver.At-swept[i]).magnitude);
+                    var at=new CityPoint(driver.At.x,driver.At.y);
+                    var end=new CityPoint(driver.Dir.x,driver.Dir.y)*driver.Half;
+                    if(!graph.InPaving(at,0))offRoad++;
+                    if(lots.Blocked(at-end,at+end,.96))hits++;
+                    for(int j=0;j<i;j++) if((driver.At-layer.Riders[j].At).sqrMagnitude<3.24f)near++;
+                    samples++;
+                }
+            }
+            Report($"DRIVE samples={samples} outside={offRoad} roofs={hits} close={near} largest step={jump:F3}m stops={stops} first bus={depot.Odometer:F1}m passenger changes={depot.Changes} {layer.ReportBuses()}");
+            foreach(var i in layer.Riders)
+                Report($"route={i.Route} bus={i.Bus} ring={i.Line.Length:F2}m s={i.S:F1}m next={i.ToStop:F2}m driven={i.Odometer:F2}m stops={i.Line.Stops.Count} speed={i.Speed:F2}");
+            Check(samples>3600 && offRoad==0 && hits==0 && near==0 && jump<1.21f,"unsafe lane or movement");
+            Check(stops>0 && sawStop && boarding && depot.Changes>0 && depot.Odometer>=depot.Line.Length,
+                "no complete service after passengers board");
+            await CentreOn(site.Offset(depot.At),ppt*34);
+            await Frames(24);
+            Shot("bus-line");
+            await CentreOn(site.Location,ppt*1.8f);
+            await Frames(40);
+            Check(layer.Riders.Count==0,"distant traffic still ticking");
+        }
+
         static async Task CheckFold()
         {
             app.SetFieldSaveTestPause(true);
@@ -1874,6 +2015,14 @@ namespace Orbis.Flat
                 if (Mode=="Bridges")
                 {
                     await CheckBridges(); Report("PASS"); code=0;return;
+                }
+                if (Mode=="Services")
+                {
+                    await SurveyServices(); Report("PASS"); code=0;return;
+                }
+                if (Mode=="Transit")
+                {
+                    await CheckTransit(); Report("PASS"); code=0;return;
                 }
                 if (Mode=="Meadow")
                 {
