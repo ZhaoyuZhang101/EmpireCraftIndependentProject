@@ -24,6 +24,7 @@ namespace Orbis.Flat
             monarchPin = Text(Root, "town-monarch-pin");
             Visible(monarchPin, false);
             streetPersonPin = Text(Root, "town-person-pin");
+            streetPersonPin.name="townSelectedResident";
             Visible(streetPersonPin, false);
             profileWindow = Box(Root, "town-profile");
             profileWindow.name = "townPersonWindow";

@@ -146,8 +146,12 @@ namespace Orbis.Flat
                     streetView.Town.IsNight ? "此人已经歇息，天亮后再来寻访。" : "此人目前没有出现在街上。");
                 return true;
             }
+            float zoom=palace ? 41 : 52;
+            var view=streetView.Frame;
+            var right=new Vector2(view.Right.x,view.Right.z);
+            metres+=right*(hud.VisitShift(view.Viewport.width)/zoom);
             nav.BeginTownView(target.Offset(metres*CityViewTerrain.TownMetresPerCityMetre),
-                tileAngle/target.Scale*(palace ? 36 : 52),host.CalendarDay);
+                tileAngle/target.Scale*zoom,host.CalendarDay);
             hudIn=0;
             return true;
         }

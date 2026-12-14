@@ -2373,6 +2373,11 @@ namespace Orbis.Flat
                 Check(demo.Inspected.Id==king.Id && demo.Streets.OpenRoom?.Kind==CityBuildingKind.Palace &&
                     demo.Streets.Residents.All(r=>r.Record!=king),"palace visit lost identity or duplicated the ruler");
                 Report($"AUDIENCE ruler={king.Id} record and model matched, ppm={demo.Streets.Frame.PixelsPerMetre:F2}");
+                var tag=root.Q<Label>("townSelectedResident");
+                Check(tag!=null && tag.resolvedStyle.display!=DisplayStyle.None &&
+                    tag.worldBound.xMax+8<window.worldBound.xMin && tag.worldBound.yMin>60,
+                    "king's name lost behind the register or the top bar");
+                Report($"VISIT pin right={tag.worldBound.xMax:F1} register left={window.worldBound.xMin:F1}");
                 Ui("meet-ruler");
                 demo.Streets.CloseRoom();
                 Press(window.Q<Button>("townPersonGenealogy"));

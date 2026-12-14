@@ -64,7 +64,8 @@ namespace Orbis.Flat
                 {
                     if (b.Kind!=CityBuildingKind.Palace || b.Construction!=0 || b.Facility?.Construction>0) continue;
                     if (OpenRoom!=b) ToggleRoom(b);
-                    metres=new Vector2((float)b.Centre.X,(float)b.Centre.Y);
+                    var hall=roomRotation*(Vector3.forward*hallOffset);
+                    metres=new Vector2((float)b.Centre.X+hall.x,(float)b.Centre.Y+hall.z);
                     return true;
                 }
                 return false;

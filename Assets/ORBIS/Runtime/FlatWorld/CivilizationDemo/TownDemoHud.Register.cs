@@ -114,6 +114,15 @@ namespace Orbis.Flat
             profileWindow.style.right=inset;
         }
 
+        // The map toolbar and register can leave less than half of a narrow
+        // screen clear. Aim inside the free part without assuming a UI scale.
+        internal float VisitShift(float width)
+        {
+            if (Root.panel==null || Root.contentRect.width<1 || profileWindow.worldBound.width<1) return 0;
+            float edge=Root.WorldToLocal(profileWindow.worldBound.min).x/Root.contentRect.width;
+            return width*UnityEngine.Mathf.Clamp(.5f-.715f*edge,0,.148f);
+        }
+
         void RefreshRecord(TownPersonProfile profile)
         {
             var world=profileOwner.Empire;
