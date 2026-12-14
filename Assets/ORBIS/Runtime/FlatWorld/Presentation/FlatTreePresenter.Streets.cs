@@ -10,6 +10,21 @@ namespace Orbis.Flat
         LivingCitySurface street;
         CityViewResult treePlan;
         CityBuilding treeRoom;
+        Matrix4x4 treeClip;
+#if UNITY_EDITOR
+        internal float StreetStatureError(out int count)
+        {
+            float worst=0;
+            count=0;
+            foreach(var d in drawn)
+            {
+                if(d.Fill)continue;
+                count++;
+                worst=Mathf.Max(worst,Mathf.Abs(d.Scale-d.Tree.HeightInTiles*60f));
+            }
+            return worst;
+        }
+#endif
         Material streetCrown,streetCaster;
         bool streetOpaque;
         int treeNeighbours,workRoots;
@@ -20,7 +35,8 @@ namespace Orbis.Flat
         {
             if (disposed) return;
             if (street!=view || treeRoom!=view.OpenRoom || treePlan!=view.Plan || streetOpaque!=view.StreetsOpaque ||
-                treeNeighbours!=view.AdjacentSites || workRoots!=view.RootRevision) hasView=false;
+                treeNeighbours!=view.AdjacentSites || workRoots!=view.RootRevision || !treeClip.Equals(view.Frame.Clip))hasView=false;
+            treeClip=view.Frame.Clip;
             workRoots=view.RootRevision;
             street=view;
             treePlan=view.Plan;

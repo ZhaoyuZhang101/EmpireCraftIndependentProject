@@ -84,6 +84,11 @@ namespace Orbis.Flat
 
         bool Obstructed(Commuter car,Vector2 at,Vector2 dir,bool crossings)
         {
+            if(ServingRail)
+            {
+                float width=Mathf.Abs(Vector2.Dot(dir,rail.Right))*car.Half+car.Width+.72f;
+                if(rail.Crossing(at,width) && !rail.Crossing(car.At,width))return true;
+            }
             foreach(var other in Riders)
                 if(car!=other && Overlaps(car,at,dir,other))return true;
             foreach(var other in vehicles)
@@ -159,7 +164,7 @@ namespace Orbis.Flat
         Vector3 OnRoad(Vector2 at)=>new(at.x,RoadBed(at),at.y);
         bool TransitAt(Vector2 cursor,out string text)
         {
-            text=null;
+            if(RailAt(cursor,out text))return true;
             foreach(var car in Riders)
             {
                 var p=OnRoad(car.At)+Vector3.up*(car.Bus?1.55f:.88f);

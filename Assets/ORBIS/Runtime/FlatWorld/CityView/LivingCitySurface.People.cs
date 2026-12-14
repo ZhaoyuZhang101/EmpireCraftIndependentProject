@@ -164,6 +164,19 @@ namespace Orbis.Flat
                 r.ComputeScheduledState(streetTime-r.TrafficWait,out float travel,out float lane,out bool returning,out bool stationary);
                 r.Route.SampleLocal(travel,lane,out r.Position,out var facing,out var across);
                 YieldToTraffic(r,ref travel,lane,returning,ref facing,ref across,ref stationary);
+                if(ServingRail && rail.Crossing(r.Position,.65f))
+                {
+                    // Wait a short distance back along this same sidewalk.
+                    r.TrafficWait+=streetDelta;
+                    for(int k=0;k<24 && rail.Crossing(r.Position,.65f);k++)
+                    {
+                        travel=Mathf.Clamp(travel+(returning?.32f:-.32f),0,r.Route.Length);
+                        r.Route.SampleLocal(travel,lane,out r.Position,out facing,out across);
+                    }
+                    if(rail.Crossing(r.Position,.34f))continue;
+                    stationary=true;
+                    r.Motion=TownStreetMotion.Idle;
+                }
                 if (returning) facing = -facing;
                 if (stationary && !r.Conversing) facing = lane<0 ? -across : across;
                 Vector3 at = new Vector3(r.Position.x, r.Route.SurfaceHeight(travel),r.Position.y);

@@ -99,6 +99,7 @@ namespace Orbis.Flat
             lanternCount = 0;
             BeginPeople(seconds);
             DrawFreight(nav.MovingShipment);
+            DrawRail(maps);
             DrawLabour();
             DrawFold();
             DrawLots();
@@ -234,6 +235,7 @@ namespace Orbis.Flat
             lowNeighbour=null;
             ClearFreight();
             ClearTransit();
+            ClearRail();
             ClearFold();
             ForgetPlotLocations();
             ReleasePeople();

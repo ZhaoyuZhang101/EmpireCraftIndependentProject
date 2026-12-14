@@ -486,7 +486,7 @@ namespace Orbis.Flat
                     // town's paid streets as well as this graph's roadbeds.
                     var atRoot=site.Offset(new Vector2((float)root.X,(float)root.Y));
                     if (nav.StreetCover?.Covers(atRoot,.5*site.Scale/angle)==true ||
-                        !layer.CanRoot(atRoot,layer.TreeRoot(atRoot),.5f) ||
+                        !layer.CanRoot(atRoot,layer.TreeRoot(atRoot),.5f,height) ||
                         layer.Plan.City.Site.Terrain.IsWater(root.X,root.Y) || layer.Plan.City.Site.Terrain.IsSteep(root.X,root.Y)) continue;
                     var centre=frame.Screen(new Vector3((float)mid.X,0,(float)mid.Y));
                     if(centre.x<120 || centre.x>cam.pixelWidth-120 || centre.y<120 || centre.y>cam.pixelHeight-120)continue;
@@ -852,6 +852,97 @@ namespace Orbis.Flat
             Report($"Footfalls: {walking}, outside the deck height range: {submerged}");
             Check(sea>0 && bridges>sea && close==picks.Count && close>=2,"missing bridge sample");
             Check(walking>0 && submerged==0,"pedestrians do not follow the deck");
+        }
+
+        static async Task CheckRail()
+        {
+            app.SetFieldSaveTestPause(true);
+            var catalogue=new TownSiteCatalog(site.City.World);
+            catalogue.Refresh();
+            var hud=app.GetComponentInChildren<UIDocument>();
+            hud?.rootVisualElement.RegisterCallback<WheelEvent>(e=>e.StopImmediatePropagation(),TrickleDown.TrickleDown);
+            int surveyed=0,trains=0,observed=0;
+            foreach(var era in new[]{4,5})
+            {
+                CityMapLayer.PreviewEra=era;
+                foreach(int key in new[]{68,12,16,53})
+                {
+                    site=catalogue.Sites.First(s=>s.Key==key);
+                    double midday=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                    app.World.Day+=midday-Math.Floor(midday);
+                    float ppm=Mathf.PI*2/app.World.Width/site.Scale;
+                    await CentreOn(site.Location,ppm*3.6f);
+                    await Wait(()=>demo.InStreets && demo.Streets.Site.Key==key && demo.Streets.Plan.Era==era,"rail map "+site.Name,60);
+                    var city=demo.Streets.Plan.City;
+                    if(!city.Station.HasValue)continue;
+                    var track=city.Graph;
+                    var stop=city.Station.Value;
+                    var g=site.Offset(new Vector2((float)stop.X,(float)stop.Y));
+                    Report($"STATION {key} {site.Name} E{era} {stop} edges="+string.Join(" ",track.Edges.Where(e=>e.Class==StreetClass.Rail && e.Alive).Select(e=>$"{track.PA(e)}->{track.PB(e)}")));
+                    await CentreOn(g,ppm*9);
+                    for(int t=0;t<240 && !(demo.InStreets && demo.Streets.Site.Key==key && demo.Streets.Paved);t++)await Frames(1);
+                    await Frames(48);
+                    if(!demo.InStreets || demo.Streets.Site.Key!=key){Report($"station camera lost at {key}");continue;}
+                    surveyed++;
+                    var layer=demo.Streets;
+                    Shot($"station-{key}-e{era}");
+                    Report($"STATION frames={layer.Frame.Centre} away={layer.Frame.PixelsPerMetre:F2} roof={layer.HousesDrawn}");
+                    var engine=layer.Railway;
+                    if(engine==null || !engine.Active){Report($"No dry platform {key}");continue;}
+                    trains++;
+                    var pos=engine.Centre;
+                    await Frames(6);
+                    Check(engine.Centre==pos && engine.Doors && layer.CoachesDrawn==2,"train not paused at platform");
+                    int clipped=0,dry=0,overlap=0,arrivals=0;
+                    var booking=engine.Passengers;
+                    bool vacant=false;
+                    var rails=track.Edges.Where(e=>e.Class==StreetClass.Rail && e.Alive).ToArray();
+                    var parcel=demo.CityMaps.Access(site.Key).Parcels;
+                    var stopOnTrack=site.Offset(engine.Point(engine.Platform));
+                    if(key==68 || key==12)
+                    {
+                        await CentreOn(stopOnTrack,ppm*27);
+                        await Frames(22);
+                    }
+                    for(int i=0;i<1820;i++)
+                    {
+                        var before=engine.Doors;
+                        if(i<90)layer.Tick(nav,demo.CityMaps,site,Mathf.PI*2/app.World.Width,.12f,layer.Town,.12f);
+                        else engine.Advance(.12f);
+                        if(!before && engine.Doors)arrivals++;
+                        if(i==27 && (key==68 || key==12))
+                        {
+                            await Frames(6);
+                            float error=app.TerrainTrees.StreetStatureError(out int count);
+                            Report($"Rapid zoom tree roots={count}, maximum height error={error:F5}m");
+                            Check(error<.001f,"tree size changed while zooming to the station");
+                            Shot($"train-{key}-e{era}");
+                        }
+                        if(i==65)vacant=booking!=engine.Passengers;
+                        if(i==83 && key==68)
+                        {
+                            await Frames(5);
+                            Shot($"depart-{key}-e{era}");
+                        }
+                        foreach(float point in new[]{-11.2f,0,11.2f})
+                        {
+                            var q=engine.Point(engine.Centre+point);
+                            var p=new CityPoint(q.x,q.y);
+                            if(!rails.Any(e=>CityGeometry.SegmentDistance(p,track.PA(e),track.PB(e),out _)<=.2))clipped++;
+                            if(city.Site.Terrain.IsWater(p.X,p.Y))dry++;
+                            if(parcel.Blocked(p,p,1.36))overlap++;
+                            observed++;
+                        }
+                    }
+                    Report($"TRAIN {key} era={era} travel={engine.Metres:F2}m ends={engine.West:F1}..{engine.East:F1} platform={engine.Platform} hall={engine.Hall} link={engine.Approach:F2} doors={arrivals} exchanges={vacant} offtrack={clipped} in-water={dry} parcel={overlap}");
+                    Check(vacant && arrivals>=1 && engine.Metres>120 && clipped+dry+overlap==0,"bad rail clearance or no return");
+                    await CentreOn(site.Location,ppm*1.03f);
+                    await Frames(20);
+                    Check(!layer.ServingRail && layer.CoachesDrawn==0,"train not released on zoom out");
+                }
+            }
+            Report($"RAIL surveyed={surveyed} running={trains} checked={observed}");
+            Check(surveyed>=4 && trains>=4 && observed>=12000,"no visible train at both generations of stations");
         }
 
         static async Task SurveyServices()
@@ -2015,6 +2106,10 @@ namespace Orbis.Flat
                 if (Mode=="Bridges")
                 {
                     await CheckBridges(); Report("PASS"); code=0;return;
+                }
+                if (Mode=="Rail")
+                {
+                    await CheckRail(); Report("PASS");code=0;return;
                 }
                 if (Mode=="Services")
                 {

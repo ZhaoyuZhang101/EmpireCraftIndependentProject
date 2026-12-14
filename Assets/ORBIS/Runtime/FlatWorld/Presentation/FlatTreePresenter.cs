@@ -207,7 +207,9 @@ namespace Orbis.Flat
                 pixels>=threshold && (camera.cullingMask & (1<<layer))!=0;
             // The zoom spring can still be returning from street level when the surveyed site changes.
             // Keep the small models until the camera actually returns to the ordinary map.
-            if(!nav.ReturningFromTown || nav.CityMetresPerTile>0 || pixels<=StreetStart) streetMetres=nav.CityMetresPerTile;
+            if(street!=null)
+                streetMetres=tileAngle/(street.Site.Scale*CityViewTerrain.TownMetresPerCityMetre);
+            else if(!nav.ReturningFromTown || nav.CityMetresPerTile>0 || pixels<=StreetStart) streetMetres=nav.CityMetresPerTile;
             float nextGrassWeight=GrassVisibility(pixels)*sceneryWeight;
             bool grassChanged=grassWeight!=nextGrassWeight;
             grassWeight=nextGrassWeight;
@@ -451,7 +453,10 @@ namespace Orbis.Flat
             if(street!=null)
             {
                 streetRoot=street.TreeRoot(location);
-                metres=heightPx/street.Frame.PixelsPerMetre;
+                // A camera pre-cull can see this frame's tile size while the
+                // street clip still belongs to the previous wheel position.
+                // Keep physical height independent of both screen scales.
+                metres=heightInTiles*streetMetres;
                 if (!street.Frame.Visible(streetRoot,metres*ShadowReach+1)) return;
             }
             bool compact=street==null && heightPx<14f;
@@ -477,7 +482,7 @@ namespace Orbis.Flat
             {
                 float root=.09f+metres*group.Shape.RootRadius;
                 if(nav.StreetCover?.Covers(location,heightInTiles*root/Mathf.Max(.01f,metres))==true ||
-                    !street.CanRoot(location,streetRoot,root) ||
+                    !street.CanRoot(location,streetRoot,root,metres) ||
                     street.MasksFloor(streetRoot,metres,metres*.62f,metres*.62f,new CityPoint(1,0)))return;
             }
             float scale=heightInTiles*tileAngle,yaw=variation*Mathf.PI*2;

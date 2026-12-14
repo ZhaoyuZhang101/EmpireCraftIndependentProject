@@ -17,11 +17,11 @@ namespace Orbis.Flat
             return new Vector3(xy.x,.035f,xy.y);
         }
 
-        internal bool CanRoot(PlanetLocation location,Vector3 position,float radius)
+        internal bool CanRoot(PlanetLocation location,Vector3 position,float radius,float height)
         {
             if (Occupied(position,radius)) return false;
             var point=new Vector2(position.x,position.z);
-            if (InFold(point,radius)) return false;
+            if (InFold(point,radius) || rail?.TreeConflict(point,height)==true) return false;
             foreach (var bed in plots)
                 if(bed!=null && bed.Located && (point-bed.Middle).sqrMagnitude<(radius+bed.Radius)*(radius+bed.Radius)) return false;
             foreach(var n in adjoining)
@@ -33,7 +33,7 @@ namespace Orbis.Flat
         bool Occupied(Vector3 position,float radius)
         {
             var at=new CityPoint(position.x,position.z);
-            if (plan.City.Graph.InPaving(at,radius)) return true;
+            if (plan.City.Graph.InPaving(at,radius) || rail?.InStation(new Vector2(position.x,position.z),radius)==true) return true;
             foreach (var wall in plan.City.Walls)
             {
                 if (wall.Demolished || wall.Outline==null) continue;

@@ -512,6 +512,7 @@ namespace Orbis.Flat
                 ^ (town.HistoricWardCount * 5381) ^ ((int)town.HistoricArchetype * 199)
                 ^ (town.AnnexedVillageNames.Count * 8191) ^ (subCount * 16381) ^ (outMig * 31) ^ (town.IsNight ? 104729 : 0)
                 ^ ((streets?.Riders.Count??0)*7919) ^ ((streets?.BusCount??0)*4127)
+                ^ (streets?.ServingRail==true?509:0)
                 ^ (wbPinnedTooltipKey != null ? wbPinnedTooltipKey.GetHashCode() : 0);
             if (hash == wbLastRefreshHash) return;
             wbLastRefreshHash = hash;
@@ -608,11 +609,14 @@ namespace Orbis.Flat
                 },
                 new CityTraitSpec
                 {
-                    Code = "轻轨", ShortSub = "轨交", Title = "中轴绿轨轻轨电车", CategoryTag = "公共交通",
-                    Metrics = view != null ? $"运行列车: {view.ModernTramCount} 列" : "城市轨道交通",
-                    Desc = "宽阔主轴林荫大道中央铺设草坪轨道与双节轻轨电车，串联历史古城门、CBD 核心与外围换乘枢纽。",
-                    Foot = "与双向多车道沥青车流及人行道严格分道运行。",
-                    BgColor = new Color(0.26f, 0.58f, 0.46f), Active = town.IsModernMetropolis && (view == null || view.ModernTramCount > 0)
+                    Code = "铁路", ShortSub = "客运", Title = "城市客运铁路", CategoryTag = "公共交通",
+                    Metrics = streets?.ServingRail==true
+                        ? $"{(streets.Railway.Modern?"市郊电车":"蒸汽客车")} · 行车区间 {streets.Railway.East-streets.Railway.West:N0} 米"
+                        : view!=null ? $"运行列车 {view.ModernTramCount} 列" : "在车站附近观察列车",
+                    Desc = "列车沿穿过本站的连续铁路行驶，在站台停靠，抵达线路尽头后折返。",
+                    Foot = "放大到站台可以看到乘客上下车。市内客运按街景抽样展示。",
+                    BgColor = new Color(0.26f, 0.58f, 0.46f), Active = streets?.ServingRail==true ||
+                        view!=null && town.IsModernMetropolis && view.ModernTramCount>0
                 },
                 new CityTraitSpec
                 {
