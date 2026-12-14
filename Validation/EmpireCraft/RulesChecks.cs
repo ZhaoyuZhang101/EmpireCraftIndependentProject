@@ -1056,6 +1056,9 @@ public static partial class RulesChecks
         var samples = w.LiveRealms.GroupBy(r => CultureService.GetRealmCulture(r)).OrderBy(g => g.Key, StringComparer.Ordinal)
             .Select(g => g.Key + ": " + string.Join("/", g.Take(2).Select(r => r.Name + " " + (r.Ruler == null ? "-" : r.Ruler.FullName()))));
         Console.WriteLine("   opening names: " + string.Join("; ", samples));
+        var zulu=PartySystem.GetCultureWordPool("Zulu","UnitNamesMale1");
+        Check(zulu.Count>=200 && zulu.All(s=>!s.StartsWith("zulu_male_",StringComparison.Ordinal))
+            && zulu.Contains("西波"),"Zulu men must have localized names, including the first row");
         var huaxia = w.LiveRealms.Where(r => CultureService.GetRealmCulture(r) == "Huaxia" && r.Ruler != null).ToList();
         Check(huaxia.Count == 0 || huaxia.All(r => FromLists("Huaxia", r.Ruler.Given, "UnitNamesMale1", "UnitNamesMale2", "AncientMaleNames") &&
                                                    FromLists("Huaxia", r.Capital.Name, "CityNames1", "CityNames2", "CityNames3")),
