@@ -15,6 +15,8 @@ namespace Orbis.Flat
         readonly List<FlatGrassSite> grassSites = new List<FlatGrassSite>();
         readonly Dictionary<int,Vector3> grassSeason = new Dictionary<int,Vector3>();
         Material grassMaterial, grassShadow;
+        const string GrassPath = "ORBIS/FlatWorld/PhysicalGrassMaterial";
+        ResourceRequest grassRequest;
         PlanetLocation grassCentre;
         double grassRadius;
         float grassWeight, cachedRank;
@@ -87,15 +89,25 @@ namespace Orbis.Flat
         float GrassVisibility(float pixels)
         {
             float pixelsPerMetre = pixels * GrassMetre(pixels);
-            if (!IsDrawingModels || !nav.IsFlat || pixelsPerMetre <= 6 || (camera.cullingMask & (1 << layer)) == 0 || !SystemInfo.supportsInstancing)
+            if (!IsDrawingModels || !nav.IsFlat || (camera.cullingMask & (1 << layer)) == 0 || !SystemInfo.supportsInstancing)
                 return 0;
 #if UNITY_EDITOR
             if (suppressGrass) return 0;
 #endif
+            // Read the material while approaching the streets. The first visible
+            // blade need not pay for a disk read, two materials and the survey.
+            // A direct jump from orbit still builds the same full first frame.
+            if (!triedGrassMaterial && grassRequest==null && pixelsPerMetre<=6)
+            {
+                if (pixelsPerMetre>1) grassRequest=Resources.LoadAsync<Material>(GrassPath);
+                return 0;
+            }
             if (!triedGrassMaterial)
             {
+                if (pixelsPerMetre<=6 && !grassRequest.isDone) return 0;
+                var template = grassRequest?.asset as Material ?? Resources.Load<Material>(GrassPath);
+                grassRequest=null;
                 triedGrassMaterial = true;
-                var template = Resources.Load<Material>("ORBIS/FlatWorld/PhysicalGrassMaterial");
                 if (template && template.shader && template.shader.isSupported)
                 {
                     grassMaterial = new Material(template) { hideFlags = HideFlags.DontSave, enableInstancing = true };
@@ -104,6 +116,7 @@ namespace Orbis.Flat
                     grassShadow.SetFloat("_GrassZWrite",0);
                 }
             }
+            if (pixelsPerMetre<=6) return 0;
             // Below two screen pixels per blade the ground colour carries the coverage.
             return grassMaterial ? Mathf.SmoothStep(0,1,Mathf.InverseLerp(6,15,pixelsPerMetre)) : 0;
         }
