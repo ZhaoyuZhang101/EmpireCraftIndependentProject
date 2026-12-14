@@ -29,9 +29,57 @@ internal static class CityGrowthRegression
         return new CityGrowth(site);
     }
 
+    static void VerifyStreetWalls()
+    {
+        int gates=0, walls=0, spans=0;
+        foreach (var form in new[]{CityForm.Grid,CityForm.Organic,CityForm.Radial})
+        {
+            var town = NewCity(7,form);
+            for (int e=0;e<=5;e++)
+            {
+                town.Grow(e,Population[e]);
+                var rings = CityStreetWallPlan.Build(town);
+                Check(rings.Count == town.Walls.Count(w=>!w.Demolished && w.Outline != null), "only standing walls in the city pass");
+                foreach (var ring in rings)
+                {
+                    walls++;
+                    Check(ring.Spans.Count > 0, "standing perimeter has wall segments");
+                    double length=0;
+                    foreach (var s in ring.Spans)
+                    {
+                        spans++;
+                        length+=s.Length;
+                        Check(s.Length>0 && s.Length<=12.001,"positive bounded wall piece");
+                        Check(s.Section>=0 && s.Section<20,"street wall maps to a campaign sector");
+                        if (s.Gate>=0) continue;
+                        Check(ring.Blocks(s.Centre-s.Outside*2,s.Centre+s.Outside*2,0,null),"intact curtain blocks passage");
+                        Check(!ring.Blocks(s.Centre-s.Outside*.1,s.Centre+s.Outside*.1,0,
+                            new CitySiegeMarks{Damage=3UL<<(2*s.Section)}),"breached curtain allows passage");
+                        Check(ring.Blocks(s.Centre-s.Outside*2,s.Centre+s.Outside*2,0,
+                            new CitySiegeMarks{Damage=2UL<<(2*s.Section)}),"damaged wall still blocks passage");
+                    }
+                    Check(Math.Abs(length-ring.Length)<1e-4,"complete perimeter including gate cutouts");
+                    foreach (var gate in ring.Portals)
+                    {
+                        gates++;
+                        var a = gate.Centre-gate.Outside*.6;
+                        var b = gate.Centre+gate.Outside*.6;
+                        Check(!ring.Blocks(a,b,0,null),"open gate crosses wall");
+                        Check(ring.Blocks(a,b,1<<gate.Face,null),"closed gate rejects path");
+                        Check(Math.Abs(gate.Outside.Length-1)<1e-6 && Math.Abs(CityPoint.Dot(gate.Along,gate.Outside))<1e-6,"orthogonal gate basis");
+                    }
+                    Check(ring.Wall.Gates.Count==0 || ring.Portals.Count>0,"missing gatehouse");
+                }
+            }
+        }
+        Check(gates>0 && spans>0,"no active ramparts");
+        Console.WriteLine($"Street defences {walls} rings {gates} portals {spans} pieces · six eras, three city forms");
+    }
+
     public static void Run(string outDir)
     {
         var started = DateTime.UtcNow;
+        VerifyStreetWalls();
         var city = NewCity(7);
         var snapshots = new List<(int era, byte[] graph, CityLayout layout)>();
         List<(CityPoint a, CityPoint b)> planned = null, grown = null;

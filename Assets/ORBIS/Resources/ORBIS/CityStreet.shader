@@ -60,6 +60,7 @@ Shader "ORBIS/CityStreet"
                 half night : TEXCOORD3;
                 float4 paint : TEXCOORD4;
                 float3 cast : TEXCOORD5;
+                half3 normal : TEXCOORD6;
             };
             Varyings vert(Input v)
             {
@@ -68,6 +69,7 @@ Shader "ORBIS/CityStreet"
                 o.city = mul(unity_ObjectToWorld, v.vertex).xyz;
                 o.pos = mul(_CityClip, float4(o.city, 1));
                 float3 n = UnityObjectToWorldNormal(v.normal);
+                o.normal = n;
                 float4 ray;
                 FlatModelLight light = FlatModelLighting(_CityRadial, OrbisFastWeatherUV(_CityRadial), ray);
                 float2 receiver = o.city.xz - o.city.y * ray.xz / max(.32,ray.y);
@@ -99,6 +101,20 @@ Shader "ORBIS/CityStreet"
             half4 frag(Varyings i) : SV_Target
             {
                 half3 albedo = i.pigment.rgb;
+                #ifndef CITY_PAVING
+                if (abs(i.pigment.a - .862745h) < .015h && abs(i.normal.y)<.82h)
+                {
+                    float along = abs(i.normal.x)>abs(i.normal.z) ? i.city.z : i.city.x;
+                    float2 st = float2(along*.86,i.city.y*2.32);
+                    float2 width = max(fwidth(st),.001);
+                    st.x += .5 * frac(.5*floor(st.y))*2;
+                    float2 edge = .5 - abs(frac(st)-.5);
+                    float2 mortar = saturate((.044-edge)/width+.5);
+                    float variation = frac(dot(floor(st),float2(.383,.678)));
+                    albedo *= 1+(1-smoothstep(.46,1.36,max(width.x,width.y)))*
+                        ((variation-.5)*.14-max(mortar.x,mortar.y)*.18);
+                }
+                #endif
                 half shadow = CityShadow(i.cast,i.city.y);
                 half3 shade = i.indirect * (1 - .28h*shadow) + i.direct * (1 - .95h*shadow);
                 half occlusion = lerp(.69h,1.h,smoothstep(.05h,2.6h,i.city.y));

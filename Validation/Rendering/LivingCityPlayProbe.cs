@@ -254,6 +254,18 @@ namespace Orbis.Flat
                         ground.SetFloat("_FlatDayNight",old);
                         ground.SetFloat("_FlatCloudShadows",clouds);
                     }
+                    if (plan.City.Walls.Any(r=>!r.Demolished && r.Gates.Count>0))
+                    {
+                        var layer = demo.Streets;
+                        var ring = layer.Rings.First(r=>r.Portals.Count>0);
+                        var gate = ring.Portals.OrderBy(g=>g.Outside.Y).First();
+                        var p = new Vector2((float)gate.Centre.X,(float)gate.Centre.Y);
+                        nav.BeginTownView(site.Offset(p*CityViewTerrain.TownMetresPerCityMetre),ppt*15,app.CalendarDay);
+                        await Frames(18);
+                        Report($"gate camera {p} walls={layer.CurtainsDrawn} gates={layer.PortalsDrawn} visible={layer.Visible}");
+                        Check(layer.CurtainsDrawn>0 && layer.PortalsDrawn>0,"no gate at the surveyed threshold");
+                        Shot("gate");
+                    }
                     nav.BeginTownView(site.Location, 440, app.CalendarDay);
                     await Frames(12);
                     Check(!demo.InStreets && demo.Streets.HousesDrawn==0,"still rendering residents offscreen");

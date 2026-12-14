@@ -16,10 +16,10 @@ namespace Orbis.Flat
             return new House(RegionOf(family), era, kind, variant, detailed).Build();
         }
 
-        enum Region { Timber, North, Mediterranean, East, Japan, Terrace, Earth, Steppe }
+        internal enum Region { Timber, North, Mediterranean, East, Japan, Terrace, Earth, Steppe }
 
         // Include the localised names and Culture_ prefix accepted by TownArchitecture.
-        static Region RegionOf(string family)
+        internal static Region RegionOf(string family)
         {
             string key = (family ?? "").Trim();
             if (key.StartsWith("Culture_", StringComparison.OrdinalIgnoreCase)) key = key.Substring(8);
