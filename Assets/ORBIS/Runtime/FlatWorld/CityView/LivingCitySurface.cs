@@ -94,7 +94,9 @@ namespace Orbis.Flat
             Batches = HousesDrawn = 0;
             foreach (var group in groups.Values) group.Clear();
             DrawLots();
-            DrawWalls(maps.SiegeOf(site.Key));
+            lanternCount = 0;
+            DrawWalls(maps.SiegeOf(site.Key),dt);
+            BindLanterns();
             DrawPeople(seconds);
             bool shadow = RecordSunShadows();
             var desc = new RenderTextureDescriptor(camera.pixelWidth,camera.pixelHeight,RenderTextureFormat.ARGBHalf,24)

@@ -40,6 +40,9 @@ Shader "ORBIS/CityStreet"
             float3 _CityRadial;
             float4 _CityShadowGrid;
             float _CityShadowUnit;
+            float4 _CityLanterns[8];
+            int _CityLightCount;
+            float _CityClock;
             sampler2D _CityShadowHeights;
             struct Input
             {
@@ -122,7 +125,19 @@ Shader "ORBIS/CityStreet"
                     albedo = CityPavingAlbedo(i.paint.xy, i.paint.zw, albedo);
                     occlusion = .94h;
                 #endif
-                return half4(GammaToLinearSpace(GongbiPigment(albedo)) * shade * occlusion, 1);
+                half3 pigment = GammaToLinearSpace(GongbiPigment(albedo));
+                half3 result = pigment * shade * occlusion;
+                [loop] for(int l=0;l<_CityLightCount;l++)
+                {
+                    float3 toFlame = _CityLanterns[l].xyz-i.city;
+                    float fall = saturate(1-dot(toFlame,toFlame)*_CityLanterns[l].w);
+                    half face = .28h+.72h*saturate(dot(i.normal,toFlame*rsqrt(.01+dot(toFlame,toFlame))));
+                    float flame = .93+.07*sin(_CityClock*9+l*2)+.03*sin(_CityClock*17+l);
+                    result += half3(1,.39,.11)*pigment*face*fall*fall*flame*1.56;
+                }
+                if (abs(i.pigment.a-.62745h)<.01h)
+                    result += half3(1,.35,.05)*(.24+.77*i.night)*(.96+.04*sin(_CityClock*11));
+                return half4(result,1);
             }
             ENDCG
         }

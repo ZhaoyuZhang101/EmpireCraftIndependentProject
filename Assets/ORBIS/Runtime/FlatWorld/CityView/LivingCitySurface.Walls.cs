@@ -31,7 +31,7 @@ namespace Orbis.Flat
                 if (!Fallen(ring) && ring.Blocks(a,b,closedSides,Damage(ring))) return true;
             return false;
         }
-        void DrawWalls(CitySiegeMarks active)
+        void DrawWalls(CitySiegeMarks active,float dt)
         {
             bool changed=(marks?.Signature??0)!=(active?.Signature??0);
             marks=active;
@@ -42,7 +42,7 @@ namespace Orbis.Flat
                 marks.Remaining>0 || marks.FallenWalls==0 ? Math.Max(0,count-1) : count);
             CurtainsDrawn=PortalsDrawn=0;
             int previous=closedSides;
-            closedSides=Town?.ClosedGateMask??0;
+            UpdateGates(dt);
             if (previous!=closedSides || changed) ReleaseRoutes();
             foreach (var ring in rings)
             {
@@ -88,8 +88,8 @@ namespace Orbis.Flat
                     PortalsDrawn++;
                     if (finest && !ring.Timber)
                         Enqueue(Part(WallPart.Standard,tier),Matrix4x4.TRS(at+Vector3.up*(height+5.6f),rot,Vector3.one));
-                    float open=(closedSides & (1<<gate.Face))!=0 ? 0 : 1;
-                    DrawLeaves(gate,at,rot,tier,k,open);
+                    DrawLeaves(gate,at,rot,tier,k,Opening(gate.Face));
+                    DrawWatch(gate,at,rot,tier);
                 }
             }
         }
@@ -112,6 +112,8 @@ namespace Orbis.Flat
             rings=null;
             marks=null;
             CurtainsDrawn=PortalsDrawn=closedSides=0;
+            gateInitialised=false;
+            lanternCount=WatchDrawn=0;
         }
     }
 }

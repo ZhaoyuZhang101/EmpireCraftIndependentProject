@@ -562,6 +562,7 @@ namespace Orbis.Flat
             string text = null;
             if (overTerrain && InStreets && streetView.PersonAt(screen,out var resident))
                 text = resident.Name + " · " + resident.Activity;
+            else if (overTerrain && InStreets && streetView.GateAt(screen,out int gate)) text = streetView.GateTip(gate);
             else if (overTerrain && !roads.TryInspectPioneer(cameraView, screen, out text))
                 gathering.TryHover(cameraView, screen, out text);
             hud.ShowGatheringTip(screen, text);
@@ -769,6 +770,7 @@ namespace Orbis.Flat
                 if (enter && focus.Scale > 0 && CityMapLayer.PixelsPerMetre(nav, focus, tileAngle) > .30f)
                     streetView ??= new LivingCitySurface(cameraView,paths);
                 if (InStreets && (!enter || streetView.Site.Key != focus.Key)) ClosePerson();
+                if (enter && streetView != null) states[focus.Key].SampleNightWatch(host.CalendarDay,sun);
                 streetView?.Tick(nav, cityMaps, enter ? focus : null, tileAngle, Time.unscaledDeltaTime,
                     enter ? states[focus.Key] : null, advancing ? dt * Mathf.Min(3,host.TownClockRate * rate) : 0);
                 if (InStreets && names) hud.PinStreetPerson(streetView,inspected);
@@ -869,6 +871,12 @@ namespace Orbis.Flat
                     return true;
                 }
                 ClosePerson();
+                if (streetView.GateAt(screen,out var gate))
+                {
+                    if (!streetView.ToggleGate(gate)) host?.SetTownStatus("城门正在戒严或通道尚未清空。");
+                    else host?.SetTownStatus(streetView.GateTip(gate));
+                    return true;
+                }
             }
             if (!InStreets && detailed == null && armies != null && armies.TryPickArmy(cameraView, screen, out var pickedRealm, out var pickedCorps))
             {
