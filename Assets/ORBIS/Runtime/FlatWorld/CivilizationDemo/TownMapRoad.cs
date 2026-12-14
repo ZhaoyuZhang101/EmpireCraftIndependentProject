@@ -389,7 +389,7 @@ namespace Orbis.Flat
         struct Row
         {
             public PlanetLocation Center, LeftEdge, RightEdge;
-            public double Distance;
+            public double Distance, HalfTiles;
         }
 
         Leg[] PreparePath(List<PlanetLocation> stops, double halfWidth)
@@ -518,6 +518,7 @@ namespace Orbis.Flat
                 double half = PlanetVector.Dot(before, after) < -.93 ? 0 : tile * width / Math.Max(.70, PlanetVector.Dot(across, after));
                 var middle = center * Math.Cos(half);
                 var offset = across * Math.Sin(half);
+                rows[i].HalfTiles = half/tile;
                 rows[i].LeftEdge = Location(middle + offset);
                 rows[i].RightEdge = Location(middle - offset);
             }
@@ -635,6 +636,8 @@ namespace Orbis.Flat
 
         void ChangeSpanCoverage(int row, bool add)
         {
+            var a=rows[row-1]; var b=rows[row];
+            roadSymbols.StreetCover?.Change(this,row,a.Center,b.Center,Math.Max(a.HalfTiles,b.HalfTiles),add);
             int start = rowTiles[row - 1], end = rowTiles[row];
             if (start >= 0) roadSymbols.ChangeRoadCoverage(start,add);
             if (end >= 0 && end != start) roadSymbols.ChangeRoadCoverage(end,add);

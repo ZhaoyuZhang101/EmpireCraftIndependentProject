@@ -149,7 +149,8 @@ namespace Orbis.Flat
                 bool main=l.Kind>=StreetClass.Arterial && r.Kind>=StreetClass.Arterial;
                 float width=(main ? 2.93f : 2.06f)*Mathf.Min(a.Scale,b.Scale)/angle;
                 var pts=Fillet(a,l,b,r);
-                var road=new TownMapRoad(root,map,pts,angle,width);
+                // Only visual clearance. An apron owns no logical road or bridge tile.
+                var road=new TownMapRoad(root,map,pts,angle,mapRenderer,Array.Empty<int>(),width);
                 if(!road.HasContinuousGround()){road.Dispose();continue;}
                 road.PrintAs(main?StreetClass.Trunk:StreetClass.Street);
                 road.SetSurfaceStyle(Math.Min(left.Era,right.Era)>=5 ? TownMapRoad.SurfaceStyle.CityAsphalt :

@@ -16,5 +16,6 @@
   <ItemGroup><Compile Include="NaturalProvinceRegression.cs"/><Compile Include="NaturalProvinceSaveRegression.cs"/><Compile Include="NaturalProvinceExpansionRegression.cs"/></ItemGroup>
   <ItemGroup><Compile Include="EarthNaturalGeographyRegression.cs"/><Compile Include="ProceduralNaturalGeographyRegression.cs"/></ItemGroup>
   <ItemGroup><Compile Include="../../Assets/ORBIS/Runtime/V4/OrbisRasterCodec.cs"/></ItemGroup>
+  <ItemGroup><Compile Include="../../Assets/ORBIS/Runtime/FlatWorld/Presentation/CityRoadCover.cs"/></ItemGroup>
   <ItemGroup><Compile Include="../../Assets/ORBIS/Runtime/Planet/Core/PlanetCoordinateSystem.cs"/><Compile Include="../../Assets/ORBIS/Runtime/Planet/Core/PlanetSurfaceData.cs"/></ItemGroup>
 </Project>

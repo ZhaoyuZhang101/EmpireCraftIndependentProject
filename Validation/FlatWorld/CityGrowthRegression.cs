@@ -45,6 +45,30 @@ internal static class CityGrowthRegression
         public bool StopRoad(double x,double y)=>IsWater(x,y);
     }
 
+    static void CheckRoadCanopy()
+    {
+        const int width=2048;
+        const double angle=Math.PI*2/width;
+        var cover=new CityRoadCover(width);
+        foreach(double lat in new[]{0,1.15,-1.45})
+        {
+            double dl=angle*.08/Math.Cos(lat);
+            var a=new Orbis.Planet.PlanetLocation(Math.PI-dl,lat);
+            var b=new Orbis.Planet.PlanetLocation(-Math.PI+dl,lat);
+            var middle=new Orbis.Planet.PlanetLocation(Math.PI,lat);
+            var fringe=new Orbis.Planet.PlanetLocation(-Math.PI,lat+angle*.076);
+            var r1=new object();var r2=new object();
+            cover.Change(r1,8,a,b,.053f,true);
+            Check(cover.Covers(a,0) && cover.Covers(b,0) && cover.Covers(middle,0),"date-line road missing");
+            Check(!cover.Covers(fringe,0) && cover.Covers(fringe,.03f),"crown reach or road width inaccurate");
+            cover.Change(r2,8,a,b,.053f,true);
+            cover.Change(r1,8,a,b,.053f,false);
+            Check(cover.Covers(middle,0),"overlapping route lost clearance");
+            cover.Change(r2,8,a,b,.053f,false);
+            Check(!cover.Covers(middle,.08f) && cover.CellCount==0,"discarded road still hiding woodland");
+        }
+    }
+
     static void VerifyHarbour()
     {
         var site=new CitySite { Terrain=new Harbour(), Seed=777, Form=CityForm.Organic, HalfExtent=810, FoundingScale=2.5 };
@@ -194,6 +218,7 @@ internal static class CityGrowthRegression
     {
         var started = DateTime.UtcNow;
         VerifyHeadland();
+        CheckRoadCanopy();
         VerifyHarbour();
         VerifyStreetWalls();
         var city = NewCity(7);

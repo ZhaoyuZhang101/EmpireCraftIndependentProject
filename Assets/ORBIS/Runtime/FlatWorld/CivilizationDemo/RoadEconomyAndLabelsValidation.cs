@@ -94,6 +94,8 @@ namespace Orbis.Flat
                 first.Refresh(nav); map.FlushRoadSymbols();
                 Expect(tiles[1],mesh,"constructed span");
                 Expect(tiles[4],road,"ahead of construction");
+                if (!nav.StreetCover.Covers(points[1],0) || nav.StreetCover.Covers(points[4],0))
+                    throw new InvalidOperationException("Only paid road spans clear the visual canopy");
                 first.SetBuildProgress(1);
                 first.Refresh(nav); map.FlushRoadSymbols();
                 Expect(tiles[2],mesh,"completed extension");
@@ -119,8 +121,11 @@ namespace Orbis.Flat
                 Expect(tiles[2],mesh,"in-flight chunk keeps the projected road");
                 first.Refresh(null); map.FlushRoadSymbols();
                 Expect(tiles[2],mesh,"hiding one of two overlapping roads");
+                if (!nav.StreetCover.Covers(points[2],0)) throw new InvalidOperationException("Lost shared canopy clearance");
                 overlap.Dispose(); map.FlushRoadSymbols();
                 Expect(tiles[2],road,"removing the last projected span");
+                if (nav.StreetCover.CellCount != 0) throw new InvalidOperationException("Stale canopy clearance");
+                Debug.Log("ROAD SYMBOL PASS | vegetation follows paid, visible and overlapping strips");
                 first.Refresh(nav); map.FlushRoadSymbols();
                 Expect(tiles[2],mesh,"showing a previously hidden road");
                 first.Dispose(); map.FlushRoadSymbols();

@@ -48,6 +48,7 @@ namespace Orbis.Flat
         float windBlend,nextWindSample;
         Vector4 northWind,southWind;
         float previousMode,mode,timeDrawn,lastPixels,lastMorph,queryMorph,lastCityMetres,streetMetres;
+        int roadRevision;
         int revision=-1,terrainRevision,lastTileRevision,projectedRevision,lastCullingMask;
         double seasonStamp,queryRadius;
         PlanetLocation queryCentre;
@@ -145,11 +146,11 @@ namespace Orbis.Flat
 
         void BeforeCamera(Camera rendering)
         {
-            if(disposed||rendering!=camera)return;
+            if(disposed||rendering!=camera||!nav)return;
             ConfigureShadowTarget();
             // Canvas resizing, explicit captures and zoom can change projection
             // between simulation Update and camera culling.
-            if (!hasView || !(camera.projectionMatrix*camera.worldToCameraMatrix).Equals(lastVP) ||
+            if (!hasView || roadRevision!=(nav.StreetCover?.Revision??0) || !(camera.projectionMatrix*camera.worldToCameraMatrix).Equals(lastVP) ||
                 queryRect!=camera.pixelRect || lastCullingMask!=camera.cullingMask || lastCityMetres!=nav.CityMetresPerTile) PrepareView(vegetationRequested);
             previousMode=Shader.GetGlobalFloat(ModeId);Shader.SetGlobalFloat(ModeId,mode);bound=true;
         }
@@ -221,11 +222,13 @@ namespace Orbis.Flat
             double stamp=Math.Floor(world.Day*2);
             bool changedState=treeRevision!=revision||terrainRevision!=world.EffectiveTerrainRevision||
                 lastTileRevision!=world.TileRevision||seasonStamp!=stamp;
-            bool changedView=!hasView||wasModels!=IsDrawingModels||!vp.Equals(lastVP)||centre!=lastCentre||pixels!=lastPixels||
+            int nextRoad=nav.StreetCover?.Revision??0;
+            bool changedView=!hasView||nextRoad!=roadRevision||wasModels!=IsDrawingModels||!vp.Equals(lastVP)||centre!=lastCentre||pixels!=lastPixels||
                 grassChanged||lastCityMetres!=nav.CityMetresPerTile||queryRect!=camera.pixelRect||lastCullingMask!=camera.cullingMask
                 ||nav.Morph!=lastMorph||projectedRevision!=nav.TownSurfaceRevision;
             if(changedState||changedView)
             {
+                roadRevision=nextRoad;
                 var loc=nav.ChartCentre;
                 // At street magnification an entire screen is a small fraction of one tile.
                 // Only keep enough offscreen land for the widest original grove and its shadow.
@@ -430,6 +433,7 @@ namespace Orbis.Flat
             float heightPx=heightInTiles*pixels;
             float margin=heightPx*ShadowReach+3;
             var location=new PlanetLocation(lon,lat);
+            if(nav.StreetCover?.Covers(location,heightInTiles*.32)==true)return;
             if(!nav.TryTownSurface(location,camera,rect,margin,out var at,out var frame))return;
             Vector3 streetRoot=default;
             float metres=0;

@@ -162,6 +162,7 @@ namespace Orbis.Flat
                     weight *= Mathf.SmoothStep(0,1,Mathf.InverseLerp(site.LodRank-ramp,site.LodRank+ramp,admitted));
                 if (weight < .01f) continue;
                 var loc = new PlanetLocation(site.Longitude,site.Latitude);
+                if (nav.StreetCover?.Covers(loc,.002)==true) continue;
                 if (!nav.TryTownSurface(loc,camera,rect,margin,out var at,out var frame)) continue;
                 bool marsh = site.Sedge;
                 int variant = Math.Min(2,(int)(site.Variation*3));

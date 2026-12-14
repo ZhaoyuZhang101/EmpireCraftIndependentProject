@@ -12,6 +12,7 @@ namespace Orbis.Flat
         // One zoom coordinate spans globe, unfold and local chart: altitude=EndGap*exp(zoom*ZoomRate).
         // A single critically damped spring drives it, so no hand-off stalls at the fold endpoints.
         const float EndGap=(float)PlanetScrollNavigationMath.EndGap,ZoomRate=(float)PlanetScrollNavigationMath.ZoomRate,ZoomOmega=(float)PlanetScrollNavigationMath.ZoomOmega,MaxAltitude=(float)PlanetScrollNavigationMath.MaxAltitude,HomeAltitude=(float)PlanetScrollNavigationMath.HomeAltitude;
+        internal CityRoadCover StreetCover => maps ? maps.StreetCover : null;
         Camera viewCamera;WorldData world;FlatMapRenderer maps;PlanetLocalProjection projection;
         Mesh mesh,routeMesh;Material surface,routeMaterial;MeshRenderer terrain,routeRenderer;MarkleyAtlasNavigator atlas;bool atlasMode;
         readonly List<Vector3> routeVertices=new List<Vector3>();
