@@ -66,7 +66,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                 half daylight : TEXCOORD1;
                 half3 illumination : TEXCOORD2;
                 float3 world : TEXCOORD3;
-                half deck : TEXCOORD4;
+                float2 deck : TEXCOORD4;
             };
             Out vert(In v)
             {
@@ -86,7 +86,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                     }
                 }
                 o.road = v.road;
-                o.deck = v.deck.x;
+                o.deck = v.deck;
                 o.world = mul(unity_ObjectToWorld, v.vertex).xyz;
                 float2 uv = OrbisFastWeatherUV(v.radial);
                 o.daylight = FlatDayWeight(v.radial);
@@ -114,6 +114,13 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
             {
                 float x = i.road.x, along = i.road.y;
                 float pixel = max(fwidth(x), .002);
+                // Signed distances (in local road half-widths). On a dry road
+                // the channel is unset and the two distances sum to zero.
+                float2 banks = i.deck / max(.0001, _RoadShape.w);
+                float nearSeat = min(banks.x,banks.y);
+                float span = banks.x+banks.y;
+                float alongPixel = clamp(fwidth(along)/max(.0001,_RoadShape.w),.015,1.6);
+                float deckMask = step(.002,span)*smoothstep(-.55*alongPixel,.55*alongPixel,nearSeat);
                 // Same ink and daylight as CityMap. No cart ruts, end fade or
                 // secondary line across the centre of an adjoining city street.
                 UNITY_BRANCH if (_CityRoadInk > .5h)
@@ -136,6 +143,18 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                         paving = lerp(paving,half3(.73,.70,.65),rim);
                         colour = lerp(colour,paving,_CityStreetBlend);
                     }
+                    // Keep the route colour through the crossing. Two dark
+                    // parapets, pale kerbs, splayed wing walls and discreet
+                    // joints distinguish the bridge across map and street zoom.
+                    float flare = 1-smoothstep(0,1.05,nearSeat);
+                    float outside = smoothstep(.78-.13*flare-aa,.78-.13*flare+aa,edge);
+                    float inside = smoothstep(.65-.13*flare-aa,.65-.13*flare+aa,edge);
+                    float joint = (1-smoothstep(.055,.075+alongPixel,abs(nearSeat-.23)))
+                        * (1-smoothstep(.21,.86,alongPixel));
+                    half3 deck = lerp(colour,half3(.92,.92,.88),inside);
+                    deck = lerp(deck,half3(.265,.31,.345),outside);
+                    deck *= 1-.17*joint;
+                    colour = lerp(colour,deck,deckMask);
                     return fixed4(GammaToLinearSpace(colour) * i.illumination, 1 - smoothstep(.98 - aa, 1.0 + aa, edge));
                 }
                 float detail = 1 - smoothstep(.12, .82, pixel);
@@ -312,11 +331,15 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                     }
                     opaqueRoad = 1;
                 }
-                if (_EmpireRoadGrades.w > .5 && i.deck > .5)
+                if (deckMask>0)
                 {
-                    float plank = 1 - smoothstep(.015, max(.045, fwidth(ground.y * 3.2)), abs(frac(ground.y * 3.2) - .5));
-                    base = lerp(half3(.47,.39,.30) * (1 - .22 * plank * detail), half3(.66,.59,.47), smoothstep(.78,.88,abs(x)));
-                    alpha = 1 - smoothstep(.88 - pixel*.3, .99 + pixel*.25, abs(x));
+                    float plank = 1 - smoothstep(.015, max(.045,alongPixel * 3.2), abs(frac(ground.y * 3.2) - .5));
+                    half3 paving = _RoadStyle < .5 ? half3(.47,.39,.30) *
+                        (1 - .22 * plank * detail*(1-smoothstep(.06,.18,alongPixel))) : base;
+                    half3 deck = lerp(paving,half3(.73,.72,.67),smoothstep(.72,.8,abs(x)));
+                    deck = lerp(deck,half3(.32,.34,.35),smoothstep(.83,.94,abs(x)));
+                    base = lerp(base,deck,deckMask);
+                    alpha = lerp(alpha,1 - smoothstep(.88 - pixel*.3, .99 + pixel*.25, abs(x)),deckMask);
                     opaqueRoad = 1;
                 }
                 // The ORBIS native camera consumes linear scene radiance even in its Gamma project.

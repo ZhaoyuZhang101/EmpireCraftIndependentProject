@@ -292,18 +292,6 @@ namespace Orbis.Flat
                     }
                 }
                 mesh.uv = uv;
-                if (empireTiles != null)
-                {
-                    var decks = new Vector2[vertices.Length];
-                    for (int i = 0; i < rows.Length; i++)
-                    {
-                        if (rowTiles[i] < 0) continue;
-                        var water = WaterAt(rows[i].Center);
-                        if (water == WaterKind.River || water == WaterKind.Lake)
-                            decks[i * 3] = decks[i * 3 + 1] = decks[i * 3 + 2] = Vector2.right;
-                    }
-                    mesh.uv3 = decks;
-                }
                 // Shader uses canonical geographic normals for the map's day/night terminator.
                 mesh.normals = geographicUp;
                 material = new Material(shader) { name = "Worn stone and gravel road", hideFlags = HideFlags.DontSave };
@@ -523,7 +511,15 @@ namespace Orbis.Flat
             return t * t * (3 - 2 * t);
         }
 
-        static Row[] BuildRows(Leg[] path, double tile, double halfWidthInTiles, double startWidth, double endWidth)
+        bool CrossingTile(PlanetLocation p)
+        {
+            int cell = TileAt(p);
+            return cell >= 0 && (world.Buildings[cell] == Structure.Bridge ||
+                empireTiles != null && empireTiles.Contains(cell) &&
+                (world.Water[cell] == WaterKind.River || world.Water[cell] == WaterKind.Lake));
+        }
+
+        Row[] BuildRows(Leg[] path, double tile, double halfWidthInTiles, double startWidth, double endWidth)
         {
             if (path.Length == 0) return Array.Empty<Row>();
             var result = new List<Row> { new Row { Center = path[0].A } };
@@ -533,7 +529,18 @@ namespace Orbis.Flat
                 for (int j = 1; j <= steps; j++)
                 {
                     double t = (double)j / steps;
-                    result.Add(new Row { Center = leg.At(t), Distance = leg.Start + leg.Angle * t });
+                    var point = leg.At(t);
+                    // Preserve the exact old endpoints for shared plans. Only
+                    // densify the neighbourhood of a bridge, not the entire road.
+                    if (leg.Angle / steps > tile * .04 && (CrossingTile(result[result.Count-1].Center) || CrossingTile(point)))
+                    {
+                        for (int part=1; part<4; part++)
+                        {
+                            double at=(j-1+.25*part)/steps;
+                            result.Add(new Row { Center=leg.At(at), Distance=leg.Start+leg.Angle*at });
+                        }
+                    }
+                    result.Add(new Row { Center = point, Distance = leg.Start + leg.Angle * t });
                 }
             }
             var rows = result.ToArray();
@@ -595,20 +602,35 @@ namespace Orbis.Flat
             return FlatGeographicSurface.WaterAt(world, point);
         }
 
-        bool IsRoadGround(PlanetLocation p, int requiredTile = -1)
+        bool IsRoadGround(PlanetLocation p, int requiredTile = -1) =>
+            GroundAt(p,requiredTile,false,out _);
+
+        bool GroundAt(PlanetLocation p, int requiredTile, bool survey, out bool deck)
         {
+            deck=false;
             double x = PlanetCoordinateSystem.MapU(p) * world.Width;
             double y = Math.Min(world.Height - 1e-8, PlanetCoordinateSystem.MapV(p) * world.Height);
             int tile = FlatScrollMath.Tile(x, y, world.Width, world.Height);
             if (tile < 0 || (requiredTile >= 0 && tile != requiredTile)) return false;
             var kind = WaterAt(p);
-            // The funded core plan already priced its river/lake crossings. A bridge
-            // belongs to this corridor without overwriting the world's structure slot.
-            if (empireTiles != null && (kind == WaterKind.Land || kind == WaterKind.River || kind == WaterKind.Lake) &&
-                empireTiles.Contains(tile)) return true;
-            if (kind != WaterKind.Land && kind != WaterKind.River) return false;
-            if (world.Buildings[tile] == Structure.Bridge) return true;
             var curves = world.Facts?.RiverCurves;
+            // Crossing rights stay with the paid corridor or a player-built
+            // bridge. A lake needs a plan, and neither grants ocean passage.
+            bool paid=empireTiles!=null && empireTiles.Contains(tile);
+            if (kind==WaterKind.Lake) { deck=paid; return paid; }
+            if (kind!=WaterKind.Land && kind!=WaterKind.River) return false;
+            if (paid || world.Buildings[tile]==Structure.Bridge)
+            {
+                if (survey)
+                {
+                    const float bank=.012f;
+                    deck=curves!=null && curves.SegmentCount>0
+                        ? !curves.CanExcludeBank((float)x,(float)y,bank) &&
+                          curves.SampleMap((float)x,(float)y).Distance<=bank
+                        : kind==WaterKind.River;
+                }
+                return true;
+            }
             // Adjacent probes cover overlapping discs. A stream narrower than their spacing
             // still intersects a probe's signed bank-distance margin.
             if (curves == null) return kind == WaterKind.Land;
@@ -633,6 +655,51 @@ namespace Orbis.Flat
             return true;
         }
 
+        // Store distances to the two surveyed abutments, in map cells.
+        // Both interpolate linearly even where the entire river is narrower
+        // than one normal road segment. Reverse the two components on every
+        // other bridge so an interpolated dry gap cannot become another deck.
+        Vector2[] banks;
+        readonly List<(double from,double to)> crossings=new List<(double,double)>();
+
+        void AddCrossing(double start,double end,double halfWidth,ref double lastBank)
+        {
+            // Limit the two seats on a dry island to 40% of each side of
+            // the actual gap. The island remains dry even for unequal spans.
+            double seat=Math.Min(.028,Math.Min(halfWidth*.9,(end-start)*.22));
+            double approach=Math.Min(start,seat);
+            if (crossings.Count>0)
+            {
+                double limit=(start-lastBank)*.4;
+                var other=crossings[crossings.Count-1];
+                crossings[crossings.Count-1]=(other.from,Math.Min(other.to,lastBank+limit));
+                approach=Math.Min(approach,limit);
+            }
+            crossings.Add((start-approach,Math.Min(length/tileAngle,end+seat)));
+            lastBank=end;
+        }
+
+        void WriteBanks()
+        {
+            if (crossings.Count==0)
+            {
+                if (banks!=null) { mesh.uv3=null; banks=null; }
+                return;
+            }
+            banks ??= new Vector2[vertices.Length];
+            int k=0;
+            for (int i=0;i<rows.Length;i++)
+            {
+                double d=rows[i].Distance/tileAngle;
+                while (k+1<crossings.Count && d>(crossings[k].to+crossings[k+1].from)*.5) k++;
+                var crossing=crossings[k];
+                var value=new Vector2((float)(d-crossing.from),(float)(crossing.to-d));
+                if ((k&1)!=0) value=new Vector2(value.y,value.x);
+                banks[3*i]=banks[3*i+1]=banks[3*i+2]=value;
+            }
+            mesh.uv3=banks;
+        }
+
         void RefreshGroundMask()
         {
             if (sampledLand && terrainRevision == world.EffectiveTerrainRevision && tileRevision == world.TileRevision &&
@@ -643,11 +710,14 @@ namespace Orbis.Flat
             groundFacts = world.Facts;
             sampledLand = true;
             projectedChart = null;
+            crossings.Clear();
+            double start=-1,lastBank=0;
+            bool previousWet=false;
             for (int i = 0; i < rows.Length; i++)
             {
                 var row = rows[i];
                 int bits = 0;
-                if (IsRoadGround(row.Center))
+                if (GroundAt(row.Center,-1,true,out bool wet))
                 {
                     bits = Centre;
                     if (IsRoadGround(row.LeftEdge)) bits |= Left;
@@ -655,11 +725,41 @@ namespace Orbis.Flat
                 }
                 groundMask[i] = (byte)bits;
                 dryJoin[i] = i > 0 && (bits & groundMask[i - 1] & Centre) != 0;
-                if (!dryJoin[i]) continue;
-                // A stream or surveyed shoreline can cross the road between two dry mesh samples.
-                var span = new Leg(rows[i - 1].Center, row.Center, 0);
-                dryJoin[i] = ClearSpan(span, -1, 0);
+                if (dryJoin[i])
+                {
+                    // Reuse the permission probes between adjacent rows for
+                    // bank detection. Do not resample when the camera moves.
+                    var last=rows[i-1];
+                    var span=new Leg(last.Center,row.Center,0);
+                    int steps=Math.Max(1,(int)Math.Ceiling(span.Angle/(tileAngle*GroundProbeStep)));
+                    for (int j=1;j<=steps;j++)
+                    {
+                        bool hit=wet;
+                        if (j<steps && !GroundAt(span.At((double)j/steps),-1,true,out hit))
+                        { dryJoin[i]=false; break; }
+                        if (hit==previousWet) continue;
+                        double lo=(double)(j-1)/steps, hi=(double)j/steps;
+                        for (int n=0;n<7;n++)
+                        {
+                            double mid=(lo+hi)*.5;
+                            if (!GroundAt(span.At(mid),-1,true,out bool side)) { dryJoin[i]=false; break; }
+                            if (side==previousWet) lo=mid; else hi=mid;
+                        }
+                        if (!dryJoin[i]) break;
+                        double at=(last.Distance+(row.Distance-last.Distance)*(lo+hi)*.5)/tileAngle;
+                        if (hit) start=at;
+                        else if (start>=0 && at>start)
+                        {
+                            AddCrossing(start,at,row.HalfTiles,ref lastBank);
+                            start=-1;
+                        }
+                        previousWet=hit;
+                    }
+                }
+                if (!dryJoin[i]) start=-1;
+                previousWet=wet;
             }
+            WriteBanks();
         }
 
         void SetRoadSymbolCoverage(bool active)
