@@ -116,9 +116,9 @@ namespace Orbis.Flat
                         paint = v % 2 == 0 ? 0x32726b : 0x913b27;
                         break;
                     case Region.Terrace:
-                        tile = 0xb59872;
-                        wall = v % 2 == 0 ? 0xe6cc9c : 0xd8b485;
-                        paint = v % 2 == 0 ? 0x267374 : 0xb75032;
+                        tile = v switch { 0=>0xae855e,1=>0xd1b58a,2=>0xb9a280,3=>0xa76f52,4=>0xb69973,_=>0xceb790 };
+                        wall = v switch { 0=>0xe6cc9c,1=>0xcf9169,2=>0xf0e4cb,3=>0xd8b485,4=>0xe4bf95,_=>0xd3c6ae };
+                        paint = v switch {0 or 2=>0x287273,1 or 4=>0xac5036,3=>0x466d90,_=>0x58725e};
                         break;
                     case Region.North:
                         wall = v % 2 == 0 ? 0xb58455 : 0xa4623d;
@@ -310,6 +310,8 @@ namespace Orbis.Flat
                                     Flowers(w, u, baseY, width);
                             }
                         }
+                        if (front && level==1 && (terrace || region==Region.Mediterranean) && v%3!=0)
+                            Balcony(w,y,pitch);
                         if (front && level == 0)
                         {
                             if (shop) Awning(w, doorBay == 0 ? pitch * .5f : doorBay == 2 ? -pitch * .5f : 0,
@@ -639,6 +641,150 @@ namespace Orbis.Flat
                 if (detail) Panel(w, 0, front.y + .105f, .071f, wallH * .75f, .045f, trim);
             }
 
+            void Balcony(Wall w,float y,float pitch)
+            {
+                float x=(v%2==0?1:-1)*pitch*.68f;
+                float span=Mathf.Min(pitch*1.86f,3.9f);
+                Block(w.P(x,y+.03f,.4f),span,.17f,.82f,stone,trim,true);
+                Block(w.P(x,y+.94f,.744f),span,.105f,.106f,wood,accent,true);
+                var c=era>=4?C(0x3e4d4e):wood;
+                int posts=detail?11:4;
+                for(int i=0;i<posts;i++)
+                {
+                    float z=x+(i/(float)(posts-1)-.5f)*(span-.127f);
+                    Block(w.P(z,y+.171f,.746f),.072f,.808f,.069f,c,wood);
+                    if(i==0 || i==posts-1)
+                    {
+                        Block(w.P(z,y+.947f,.421f),.079f,.079f,.717f,c,wood,true);
+                        if(detail)Block(w.P(z,y-.193f,.31f),.158f,.244f,.585f,stone,trim);
+                    }
+                }
+                if(detail && v%2==1)
+                {
+                    Panel(w,x+.23f,y+.339f,span*.37f,.735f,.81f,accent);
+                    Panel(w,x+.23f,y+.45f,span*.37f,.064f,.82f,Linen);
+                    Panel(w,x+.23f,y+.561f,span*.37f,.037f,.82f,Linen);
+                }
+            }
+
+            void Planter(Vector3 origin,int count)
+            {
+                var clay=C(0x9e533c);
+                Block(origin,.59f,.327f,count*.52f,clay,Tone(wood,.73f));
+                for(int i=0;i<count;i++)
+                {
+                    var at=origin+new Vector3(.062f*Mathf.Sin(i*4),.287f,.52f*(i-(count-1)*.5f));
+                    Color32 leaves=(i&1)==0?C(0x527442):C(0x77833e);
+                    Block(at,.486f,.345f,.443f,leaves,Tone(leaves,1.25f));
+                    if(detail)
+                    {
+                        Block(at+Up*.28f,.306f,.165f+(i%3)*.043f,.265f,leaves,Tone(leaves,1.33f));
+                        if(i%3!=1)Block(at+new Vector3(.121f,.447f,.086f),.103f,.108f,.097f,accent,Linen);
+                    }
+                }
+            }
+
+            void RooftopUse(Vector3 o,int kind)
+            {
+                if(kind==1)
+                {
+                    // A cloth merchant's shade. Each strip bends across a ridge pole.
+                    for(int i=-1;i<=1;i+=2)for(int j=-1;j<=1;j+=2)
+                        Block(o+new Vector3(i*1.07f,0,j*1.41f),.113f,1.807f,.114f,wood,wood);
+                    int n=detail?9:5;
+                    for(int k=0;k<n;k++)
+                    {
+                        float a=-1.605f+3.21f*k/n, b=a+3.21f/n;
+                        var cloth=(k&1)==0?accent:Linen;
+                        for(int side=-1;side<=1;side+=2)
+                        {
+                            Vector3 p=o+new Vector3(0,2.198f,a),q=o+new Vector3(side*1.157f,1.743f,a);
+                            Vector3 d=Vector3.forward*(b-a);
+                            Face(p,q,q+d,p+d,Up,cloth);
+                            Face(q,q+d,q+d-Up*.199f,q-Up*.199f,Vector3.right*side,Tone(cloth,.82f));
+                        }
+                    }
+                    Block(o+Vector3.forward*.89f,.95f,.29f,.49f,wood,Linen);
+                    return;
+                }
+                if(kind==2)
+                {
+                    if(era>=5)
+                    {
+                        // Two tilted roof collectors and the insulated header.
+                        var ink=C(0x303f57);
+                        for(int i=-1;i<=1;i+=2)
+                        {
+                            var a=o+new Vector3(.543f*i-.504f,.22f,-1.159f);
+                            var w=Vector3.right*1.008f;
+                            var t=new Vector3(0,.53f,2.22f);
+                            Face(a,a+w,a+w+t,a+t,Up,ink);
+                            Block(o+new Vector3(.543f*i,0,.946f),.144f,.745f,.105f,stone,stone);
+                            if(detail)for(int j=0;j<=6;j++)
+                            {
+                                var q=a+t*(j/6f)+Up*.011f;
+                                Face(q,q+w,q+w+t*.012f,q+t*.012f,Up,C(0x8396af));
+                            }
+                        }
+                        Block(o+new Vector3(0,.012f,1.27f),1.93f,.737f,.386f,stone,trim);
+                    }
+                    else
+                    {
+                        Block(o,.84f,.179f,2.58f,stone,trim);
+                        for(int s=-1;s<=1;s+=2)
+                            Block(o+new Vector3(s*.643f,.004f,0),.473f,.453f,2.66f,wood,s>0?accent:Linen);
+                        for(int i=0;i<4;i++)Block(o+new Vector3(.634f,.441f,-1+i*.66f),.365f,.192f,.448f,stone,(i&1)==0?Linen:accent);
+                    }
+                    return;
+                }
+                if(kind==3)
+                {
+                    // Four-sided windcatcher. The louvers are recessed into a
+                    // separate collar to keep the skyline legible at street zoom.
+                    var column=o+new Vector3(0,0,.48f);
+                    Block(column,1.44f,2.43f,1.38f,Tone(plaster,.93f),trim);
+                    Block(column+Up*2.377f,1.66f,.17f,1.62f,accent,trim);
+                    Block(column+Up*2.517f,1.38f,1.25f,1.36f,Shadow,Shadow);
+                    Block(column+Up*3.719f,1.66f,.166f,1.64f,trim,roof);
+                    for(int i=0;i<4;i++)
+                    {
+                        var normal=Quaternion.Euler(0,90*i,0)*Vector3.forward;
+                        var slats=new Wall(column+normal*.707f,normal,1.43f);
+                        for(int k=-2;k<=2;k++)
+                            if(detail || k%2==0)Block(slats.P(k*.325f,2.52f,.054f),.124f,1.253f,.124f,plaster,trim);
+                    }
+                    Planter(o-Vector3.forward*1.49f,2);
+                    return;
+                }
+                if(kind==4)
+                {
+                    Planter(o+Vector3.right*.723f,6);
+                    Planter(o-Vector3.right*.717f,6);
+                    if(era>=5)
+                    {
+                        Block(o+Vector3.forward*1.71f,1.91f,.711f,.35f,stone,trim);
+                        for(int k=-2;k<=2;k++)
+                            Block(o+new Vector3(k*.292f,.557f,1.668f),.13f,.307f,.19f,accent,trim);
+                    }
+                    return;
+                }
+                // Low parapet seats, a tile rug and a small table.
+                Block(o+Up*.012f,2.35f,.029f,2.756f,accent,accent);
+                Block(o+Up*.043f,2.079f,.017f,2.46f,Linen,Linen);
+                Block(o+Up*.062f,1.965f,.017f,2.32f,accent,Tone(accent,1.17f));
+                Block(o+Up*.082f,1.034f,.404f,.671f,wood,Tone(wood,1.3f));
+                for(int i=-1;i<=1;i+=2)
+                {
+                    Block(o+new Vector3(0,.062f,i*1.076f),1.787f,.385f,.527f,wood,trim);
+                    Block(o+new Vector3(0,.445f,i*1.225f),1.811f,.483f,.209f,accent,Linen);
+                }
+                if(detail)
+                {
+                    Block(o+new Vector3(.08f,.501f,-.066f),.313f,.147f,.323f,C(0xc89448),C(0x8b4d22));
+                    Planter(o+Vector3.right*1.243f,4);
+                }
+            }
+
             void RoofTerrace()
             {
                 Vector3 deck = new Vector3(0, eave, CentreZ);
@@ -655,12 +801,22 @@ namespace Orbis.Flat
                     Face(c, d, d - Up * .45f, c - Up * .45f, -w.normal, Tone(plaster, .77f));
                     if (detail) Panel(w, 0, eave + .55f, w.width + .22f, .095f, edge + .02f, trim);
                 }
-                Vector3 stair = deck + new Vector3(hx * (v % 2 == 0 ? .46f : -.46f), .185f, hz * .41f);
+                Vector3 stair = deck + new Vector3(hx * (v % 2 == 0 ? .46f : -.46f), .192f, hz * (v==3?.29f:.41f));
                 Block(stair, 2.08f, 1.86f, 2.15f, Tone(plaster, .96f), roof);
                 Block(stair + Up * 1.86f, 2.3f, .18f, 2.37f, trim, Tone(roof, 1.18f));
                 var room = new Wall(new Vector3(stair.x, 0, stair.z - 1.075f), Vector3.back, 2.08f);
                 Panel(room, 0, stair.y, .89f, 1.61f, .032f, wood);
-                Vector3 shade = new Vector3(-stair.x, stair.y, CentreZ - .35f);
+                Vector3 shade = new Vector3(-stair.x, stair.y, CentreZ - .25f);
+                if(v!=0)
+                {
+                    RooftopUse(shade,v);
+                    if(detail)
+                    {
+                        Panel(room,0,stair.y+1.6f,1.13f,.135f,.053f,accent);
+                        if(v==1 || v==5)Planter(deck+new Vector3(stair.x,.192f,-1.626f),2);
+                    }
+                    return;
+                }
                 if (!detail)
                 {
                     // Keep the rooftop canopy in the middle distance, replacing its individual slats with one sheet.

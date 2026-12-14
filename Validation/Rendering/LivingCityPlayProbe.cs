@@ -854,6 +854,55 @@ namespace Orbis.Flat
             Check(walking>0 && submerged==0,"pedestrians do not follow the deck");
         }
 
+        static async Task CheckRoofForms()
+        {
+            app.SetFieldSaveTestPause(true);
+            CityMapLayer.PreviewEra=5;
+            float ppm=Mathf.PI*2/app.World.Width/site.Scale;
+            double midday=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+            app.World.Day+=midday-Math.Floor(midday);
+            await CentreOn(site.Location,ppm*6.8f);
+            await Wait(()=>demo.InStreets && demo.Streets.Site.Key==site.Key && demo.Streets.ResidentCount>0,"street art",50);
+            await Frames(90);
+            Shot("roofs");
+            var layer=demo.Streets;
+            var buildings=layer.Plan.Layout.Lots.SelectMany(l=>l.Buildings).Where(h=>h.Kind==CityBuildingKind.Rowhouse ||
+                h.Kind==CityBuildingKind.House || h.Kind==CityBuildingKind.Villa).OrderBy(h=>h.Centre.Length).ToArray();
+            Check(buildings.Length>12,"missing residential street");
+            var where=buildings[0].Centre;
+            await CentreOn(site.Offset(new Vector2((float)where.X,(float)where.Y)),ppm*25f);
+            await Frames(28);
+            Shot("market-street");
+            int models=0,bad=0,worst=0;
+            var shapes=new HashSet<int>();
+            foreach(string region in new[]{"Egypt","Japan","Huaxia","Arab","Roma","Viking","Zulu","Slavonic","Youmu","France"})
+            foreach(int era in new[]{1,2,3,4,5})
+            foreach(var kind in new[]{CityBuildingKind.Rowhouse,CityBuildingKind.House,CityBuildingKind.Villa})
+            for(int v=0;v<6;v++)
+            foreach(bool detail in new[]{false,true})
+            {
+                var m=CityStreetHouses.Build(region,era,kind,v,detail);
+                try
+                {
+                    var size=m.bounds.size;
+                    if(size.sqrMagnitude<.1 || size.y<2 || size.y>27 || size.x>12 || size.z>12 ||
+                        m.vertices.Any(p=>!float.IsFinite(p.x+p.y+p.z)))bad++;
+                    worst=Mathf.Max(worst,(int)m.GetIndexCount(0)/3);
+                    models++;
+                    if(region=="Egypt" && era==5 && kind==CityBuildingKind.Rowhouse && detail)
+                    {
+                        float top=.29f+3*(3.1f+(v%3-1)*.07f);
+                        int distinct=m.vertices.Count(p=>p.y>top+.74f);
+                        shapes.Add(distinct);
+                        Report($"Terrace {v} vertices above parapet={distinct} height={size.y:F1}");
+                    }
+                }
+                finally {UnityEngine.Object.Destroy(m);}
+            }
+            Report($"HOUSING models={models} invalid={bad} worst={worst} triangles unique terrace counts={shapes.Count}");
+            Check(bad==0 && models==1800 && shapes.Count>=4 && worst<4200,"repeated roof kits or invalid art");
+        }
+
         static async Task CheckRail()
         {
             app.SetFieldSaveTestPause(true);
@@ -2106,6 +2155,10 @@ namespace Orbis.Flat
                 if (Mode=="Bridges")
                 {
                     await CheckBridges(); Report("PASS"); code=0;return;
+                }
+                if (Mode=="Roof")
+                {
+                    await CheckRoofForms(); Report("PASS");code=0;return;
                 }
                 if (Mode=="Rail")
                 {
