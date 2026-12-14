@@ -235,7 +235,9 @@ namespace Orbis.Flat
                 layer.ToggleRoom(seat);
                 await Frames(12);
                 Shot("royal-hall");
-                Report("royal household attending="+layer.CourtAttendance);
+                Report($"Court room scale={layer.RoomScale} attending={layer.CourtAttendance} annex={layer.HasCourtYard}");
+                Check(layer.RoomScale.x<=1.151f && layer.RoomScale.z<=1.151f &&
+                    (seat.Width<22 || seat.Depth<22 || layer.HasCourtYard),"royal furniture scaled to the palace parcel");
                 Check(layer.Residents.Where(r=>r.AtCourt && r.Drawn).All(r=>r.Record!=null && site.City.World.Lives.IsPresent(r.Record,site.City)),"phantom visitor");
                 foreach(var guest in layer.Residents.Where(r=>r.AtCourt && r.Drawn))
                 {
@@ -252,6 +254,12 @@ namespace Orbis.Flat
                     await CentreOn(site.Offset(new Vector2(mark.x,mark.z)),ppt*68f);
                     await Frames(14);
                     Shot("kings-audience");
+                    if(!layer.Town.IsNight && layer.CourtAttendance>0)
+                    {
+                        var audiencePose=layer.RoomResident.Pose;
+                        for(int i=0;i<12;i++)layer.Tick(nav,demo.CityMaps,site,Mathf.PI*2/app.World.Width,.1f,layer.Town,.1f);
+                        Check(layer.RoomResident.Pose!=audiencePose,"court audience stuck in one pose");
+                    }
                     float y=layer.CrownPosition.y-layer.RoomResident.Feet.y;
                     Report($"regalia={layer.GearPieces} crown base {y:F4}m above the floor");
                     Check(layer.GearPieces>=2 && y>1.48f && y<1.79f,"poor royal accessory fit");

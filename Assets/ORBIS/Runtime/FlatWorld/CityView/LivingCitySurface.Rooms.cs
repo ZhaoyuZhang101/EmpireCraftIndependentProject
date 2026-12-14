@@ -16,7 +16,10 @@ namespace Orbis.Flat
         readonly TownCrowdResident[] court=new TownCrowdResident[4];
         int courtCount;
         Vector3 chamberOrigin;
-        Mesh roomMesh;
+        Mesh roomMesh,courtYard;
+        internal bool HasCourtYard=>courtYard;
+        float hallOffset;
+        Vector3 lotSize;
         Quaternion roomRotation;
         Vector3 station;
         float stationAngle;
@@ -101,6 +104,13 @@ namespace Orbis.Flat
             RoomResident=null;
             ClearCourt();
             OpenRoom=null;
+            if(courtYard)
+            {
+                groups.Remove(courtYard);
+                UnityEngine.Object.Destroy(courtYard);
+                courtYard=null;
+            }
+            hallOffset=0;
             roomMesh=null;
             audience=false;
         }
@@ -137,17 +147,29 @@ namespace Orbis.Flat
             var back=across?along:normal;
             roomRotation=Quaternion.LookRotation(Vector3.Dot(back,frame.Forward)<0 ? -back : back,Vector3.up);
             var bounds=roomMesh.bounds;
-            RoomScale=new Vector3((float)(across?b.Depth:b.Width)/bounds.size.x,
-                1,(float)(across?b.Width:b.Depth)/bounds.size.z);
+            float width=(float)(across?b.Depth:b.Width),depth=(float)(across?b.Width:b.Depth);
+            lotSize=new Vector3(width,bounds.size.y,depth);
+            RoomScale=new Vector3(width/bounds.size.x,1,depth/bounds.size.z);
+            if(b.Kind==CityBuildingKind.Palace && Mathf.Max(RoomScale.x,RoomScale.z)>1.15f)
+            {
+                // The palace is a complex. Keep the chair, steps and guests on
+                // one metre scale and give surplus space to the outer courts.
+                float scale=Mathf.Min(1.15f,RoomScale.x,RoomScale.z);
+                RoomScale=new Vector3(scale,1,scale);
+                var size=Vector3.Scale(bounds.size,RoomScale);
+                hallOffset=(depth-size.z)*.28f;
+                courtYard=TownArchitecture.AudienceGarden(style,width,depth,size.x,size.z,hallOffset);
+            }
         }
 
         void DrawRoom(CityBuilding b,Vector3 pos)
         {
             var bounds=roomMesh.bounds;
             Vector3 foot=new Vector3(bounds.center.x,bounds.min.y,bounds.center.z);
-            var origin=pos-roomRotation*Vector3.Scale(foot,RoomScale);
+            var origin=pos+roomRotation*(Vector3.forward*hallOffset-Vector3.Scale(foot,RoomScale));
+            if(courtYard) Enqueue(courtYard,Matrix4x4.TRS(pos,roomRotation,Vector3.one));
             Enqueue(roomMesh,Matrix4x4.TRS(origin,roomRotation,RoomScale));
-            lotsInFront.Add(new LotHit(b,pos,roomRotation,Vector3.Scale(bounds.size,RoomScale)));
+            lotsInFront.Add(new LotHit(b,pos,roomRotation,lotSize));
             var task=roomKind switch
             {
                 BuildingInteriorKind.Workshop=>InteriorStationKind.CarpenterBench,
@@ -218,7 +240,9 @@ namespace Orbis.Flat
                 r.AtNight=r.Carrying=false;
                 r.Drawn=true;
                 var to=station-at; to.y=0;
-                actors.Add(r,0,Matrix4x4.TRS(at,Quaternion.LookRotation(to),Vector3.one),streetTime);
+                int speaking=(int)(streetTime/6.4f)%courtCount;
+                actors.Add(r,0,Matrix4x4.TRS(at,Quaternion.LookRotation(to),Vector3.one),streetTime+3.2f,
+                    i==speaking && r.AgeClass==0 ? LabourCycle.Converse : LabourCycle.None);
                 CourtAttendance++;
             }
         }
@@ -263,7 +287,8 @@ namespace Orbis.Flat
             resident.Head=station+Vector3.up*(resident.IsRoyal?1.83f:1.68f);
             resident.Motion=roomKind==BuildingInteriorKind.Workshop && !Town.IsNight ? TownStreetMotion.Work : TownStreetMotion.Idle;
             float turn=audience && courtCount>0 ? Mathf.Sin(streetTime*.63f)*14 : 0;
-            actors.Add(resident,0,Matrix4x4.TRS(station,roomRotation*Quaternion.Euler(0,stationAngle+turn,0),Vector3.one),streetTime);
+            actors.Add(resident,0,Matrix4x4.TRS(station,roomRotation*Quaternion.Euler(0,stationAngle+turn,0),Vector3.one),streetTime,
+                audience && CourtAttendance>0 && resident.AgeClass==0 ? LabourCycle.Converse : LabourCycle.None);
         }
     }
 }
