@@ -158,6 +158,11 @@ namespace Orbis.Flat
             commands.SetRenderTarget(ShadowId);
             commands.ClearRenderTarget(false,true,Color.clear);
             Submit(surface,1);
+            if (bridgeCasters)
+            {
+                commands.DrawMesh(bridgeCasters,Matrix4x4.identity,surface,0,1);
+                Batches++;
+            }
             if (trees!=null) Batches+=trees.SubmitStreets(commands,true);
             Batches += actors?.SubmitStreet(commands,true,false) ?? 0;
             return true;

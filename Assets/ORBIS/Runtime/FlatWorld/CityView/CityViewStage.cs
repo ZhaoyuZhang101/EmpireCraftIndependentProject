@@ -338,6 +338,7 @@ namespace Orbis.Flat
                 for (int k = 0; k < 8; k++) { float a = k * Mathf.PI / 4; flats.V.Add(c + new Vector3(Mathf.Cos(a) * r, 0, Mathf.Sin(a) * r)); flats.C.Add(body); }
                 for (int k = 0; k < 8; k++) { flats.T.Add(i0); flats.T.Add(i0 + 1 + k); flats.T.Add(i0 + 1 + (k + 1) % 8); }
             }
+            CityStreetPaving.PanoramaBridges(city,layout,flats.V,flats.T,flats.C);
             Add(flats, "BlocksAndStreets");
 
             // buildings: the game's culture models and the modern ones, bucketed for level of detail

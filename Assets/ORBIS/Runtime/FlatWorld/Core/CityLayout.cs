@@ -55,6 +55,14 @@ namespace Orbis.Flat
         // Every built-up face of the street network, street to street: the ground a map tints as "town",
         // whether or not the face could be cut into lots.
         public readonly List<List<CityPoint>> Ground = new List<List<CityPoint>>();
+        public List<CityBridge> Bridges { get; private set; } = new List<CityBridge>();
+
+        public double BridgeHeight(CityPoint at)
+        {
+            double y=0;
+            foreach(var b in Bridges) y=Math.Max(y,b.Height(at));
+            return y;
+        }
         public readonly List<CityBuilding> Facilities = new List<CityBuilding>();
         public readonly List<CityLot> Lots = new List<CityLot>();
         const double MaxBlockArea = 250000;
@@ -72,8 +80,8 @@ namespace Orbis.Flat
         public static CityLayout Build(CityGrowth city, CitySizes modelSizes = null, CityFacility[] facilities = null)
         {
             sizes = modelSizes ?? CitySizes.Default;
-            var layout = new CityLayout();
             var g = city.Graph;
+            var layout = new CityLayout { Bridges=CityBridgeSurvey.Build(g,city.Era) };
             if (city.Contracts != null)
             {
                 // The same graph, insets and frontage surfaces as the regional street map.

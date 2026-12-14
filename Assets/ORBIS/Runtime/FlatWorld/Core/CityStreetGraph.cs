@@ -162,15 +162,29 @@ namespace Orbis.Flat
             return false;
         }
 
-        // Split edge at a point lying on it; both halves keep class, era and bridge flag.
+        // Mark just the pieces that touch a surveyed channel. Keeping a
+        // parent's flag on dry approaches removes them from the gate search.
+        bool OverWater(CityPoint a,CityPoint b,bool fallback)
+        {
+            if (Survey==null) return fallback;
+            int n=Math.Max(1,(int)Math.Ceiling((a-b).Length/1.25));
+            for (int i=0;i<=n;i++)
+            {
+                var p=CityPoint.Lerp(a,b,(double)i/n);
+                if (Survey.IsWater(p.X,p.Y)) return true;
+            }
+            return false;
+        }
+
+        // Split edge at a point lying on it; preserve its class, age and ownership.
         public int Split(int edge, CityPoint at)
         {
             var e = Edges[edge];
             int n = NodeAt(at);
             if (n == e.A || n == e.B) return n;
             e.Alive = false;
-            Edges[AddEdge(e.A, n, e.Class, e.Era, e.Bridge)].Born = e.Born;
-            Edges[AddEdge(n, e.B, e.Class, e.Era, e.Bridge)].Born = e.Born;
+            Edges[AddEdge(e.A, n, e.Class, e.Era, OverWater(P(e.A),P(n),e.Bridge))].Born = e.Born;
+            Edges[AddEdge(n, e.B, e.Class, e.Era, OverWater(P(n),P(e.B),e.Bridge))].Born = e.Born;
             return n;
         }
 
@@ -182,8 +196,19 @@ namespace Orbis.Flat
         // Planned insertion (grids, walls-as-roads, rail, expressways): nodes every crossing, no constraints.
         public List<int> Insert(CityPoint a, CityPoint b, StreetClass cls, byte era)
         {
+            if (CityPoint.Distance(a,b)<NodeEps*4 || !Allowed(a,b)) return new List<int>();
+            return InsertSurveyed(a,b,cls,era);
+        }
+
+        public List<int> InsertBridge(CityPoint a,CityPoint b,StreetClass cls,byte era)
+        {
+            if(!CityBridgeSurvey.CanCross(this,a,b,cls,era))return new List<int>();
+            return InsertSurveyed(a,b,cls,era);
+        }
+
+        List<int> InsertSurveyed(CityPoint a, CityPoint b, StreetClass cls, byte era)
+        {
             var made = new List<int>();
-            if (CityPoint.Distance(a, b) < NodeEps * 4 || !Allowed(a,b)) return made;
             var cuts = new List<(double t, int edge, CityPoint p)>();
             foreach (int id in EdgesNear(a, b, 1))
             {
@@ -221,8 +246,10 @@ namespace Orbis.Flat
             for (int i = 0; i + 1 < stops.Count; i++)
             {
                 if (stops[i] == stops[i + 1] || Connected(stops[i], stops[i + 1])) continue;
-                var mid = CityPoint.Lerp(P(stops[i]), P(stops[i + 1]), .5);
-                made.Add(AddEdge(stops[i], stops[i + 1], cls, era, Water(mid.X, mid.Y)));
+                var x=P(stops[i]); var y=P(stops[i+1]);
+                var mid=CityPoint.Lerp(x,y,.5);
+                bool water=OverWater(x,y,Water(mid.X,mid.Y));
+                made.Add(AddEdge(stops[i], stops[i + 1], cls, era, water));
             }
             return made;
         }

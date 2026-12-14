@@ -77,7 +77,12 @@ namespace Orbis.Flat
             }
         }
 
-        internal UrbanTerrainKind SampleUrbanTerrain(Vector2 position)
+        internal UrbanTerrainKind SampleUrbanTerrain(Vector2 position) => SurveyTerrain(position,false);
+
+        // The strategic water tile can be sixty metres wide while the visible
+        // channel occupies only a fifth of it. Use the published mean bank, not
+        // daily flow, to keep permanent lots and bridge seats fixed across seasons.
+        internal UrbanTerrainKind SurveyTerrain(Vector2 position,bool useChannel)
         {
             if (TerrainProbeOverride != null) return TerrainProbeOverride(position);
             if (Site == null || WorkWorld == null || Site.Scale <= 0f) return UrbanTerrainKind.DryFlat;
@@ -96,7 +101,9 @@ namespace Orbis.Flat
             var wk = FlatGeographicSurface.WaterAt(WorkWorld, seaPt);
             if (wk == WaterKind.DeepOcean || wk == WaterKind.MiddleOcean || wk == WaterKind.ShallowOcean || wk == WaterKind.Lake)
                 return UrbanTerrainKind.SeaWater;
-            if (wk == WaterKind.River)
+            var curves=useChannel ? WorkWorld.Facts?.RiverCurves : null;
+            bool precise=curves!=null && curves.SegmentCount>0;
+            if (!precise && wk == WaterKind.River)
                 return UrbanTerrainKind.River;
 
             // Match the exact signed shoreline distance field rendered by the terrain/ocean shader.
@@ -106,7 +113,14 @@ namespace Orbis.Flat
                 if (sd > -0.015f) return UrbanTerrainKind.SeaWater;
             }
 
-            if (!EmpireCraft.Core.SettlementGround.DryWorkPoint(WorkWorld, tile, wrappedGx, gy))
+            if (precise)
+            {
+                float x=(float)wrappedGx, y=(float)gy;
+                const float bank=.012f;
+                if(!curves.CanExcludeBank(x,y,bank) && curves.SampleMap(x,y).Distance<=bank)
+                    return UrbanTerrainKind.River;
+            }
+            else if (!EmpireCraft.Core.SettlementGround.DryWorkPoint(WorkWorld, tile, wrappedGx, gy))
                 return UrbanTerrainKind.River;
 
             int centerTile = Site.Tile;

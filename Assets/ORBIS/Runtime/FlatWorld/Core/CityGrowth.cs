@@ -709,21 +709,35 @@ namespace Orbis.Flat
         CityPoint railA, railB;
         double RailDistance(CityPoint p) => double.IsNaN(RailBearing) ? 1e9 : CityGeometry.SegmentDistance(p, railA, railB, out _);
 
-        void Bridges()
+        void Bridges(bool straitsOnly=false)
         {
+            var coast=Graph.Survey as ICityCoastalGround;
+            if(straitsOnly && coast==null)return;
             var picked = new List<double>();
+            var heads = new List<CityPoint>();
+            foreach(var span in CityBridgeSurvey.Build(Graph,Era)) { heads.Add(span.Start);heads.Add(span.End); }
+            double spacing=Math.Max(38,Graph.PavedHalfWidth(StreetClass.Arterial)*7);
+            bool CloseToBridge(CityPoint point)
+            {
+                foreach(var anchor in heads)if(CityPoint.Distance(anchor,point)<spacing)return true;
+                return false;
+            }
             var candidates = new List<(double width, double angle, double d0, double d1)>();
+            double reach=straitsOnly ? Math.Min(Site.HalfExtent-12, Math.Max(OldRadius*2,UrbanRadius(.95)+120)) : OldRadius*1.6;
             for (int b = 0; b < 72; b++)
             {
                 double a = 2 * Math.PI * b / 72; var dir = CityPoint.FromAngle(a);
                 double d0 = -1, d1 = -1;
-                for (double r = 0; r < OldRadius * 1.6; r += 5)
+                bool marine=false;
+                for (double r = 0; r < reach; r += 3)
                 {
-                    bool w = Field.IsWater(C + dir * r);
+                    var sample=C+dir*r;
+                    bool w = Graph.Survey?.IsWater(sample.X,sample.Y) ?? Field.IsWater(sample);
+                    if(w && coast!=null && coast.IsSea(sample.X,sample.Y))marine=true;
                     if (w && d0 < 0) d0 = r;
                     if (!w && d0 >= 0) { d1 = r; break; }
                 }
-                if (d0 < 0 || d1 < 0 || d1 - d0 > 400) continue;
+                if (d0 < 0 || d1 < 0 || d1 - d0 > 400 || straitsOnly && !marine) continue;
                 candidates.Add((d1 - d0, a, d0, d1));
             }
             // trunks already ford/bridge the river
@@ -735,16 +749,8 @@ namespace Orbis.Flat
                 bool near = false; foreach (double a in picked) near |= Math.Abs(Math.IEEERemainder(a - c.angle, 2 * Math.PI)) < .45;
                 if (near) continue;
                 var dir = CityPoint.FromAngle(c.angle);
-                if(Site.Terrain is ICityGroundLimits bounds)
-                {
-                    bool blocked=false;
-                    for(double j=c.d0;j<c.d1;j+=3)
-                    {
-                        var p=C+dir*j;
-                        if(bounds.StopRoad(p.X,p.Y)) {blocked=true;break;}
-                    }
-                    if(blocked) continue;
-                }
+                var leftBank=C+dir*c.d0; var rightBank=C+dir*c.d1;
+                if(CloseToBridge(leftBank) || CloseToBridge(rightBank))continue;
                 var landing=C + dir * Math.Max(0, c.d0 - 70);
                 var far=C + dir * (c.d1 + 90);
                 // A bridge needs land on BOTH approaches. Never extrapolate its
@@ -754,8 +760,23 @@ namespace Orbis.Flat
                     while(!Clear(far,4) && CityPoint.Distance(far,C)>c.d1+10) far-=dir*5;
                     if(!Clear(landing,4) || !Clear(far,4))continue;
                 }
-                if(Graph.Insert(landing,far,StreetClass.Arterial,4).Count==0)continue;
+                // Establish a connection on this side before opening a crossing.
+                // The far approach has to clear the beach even at minimum length.
+                if (Graph.Survey!=null)
+                {
+                    bool joined=false;
+                    foreach(int id in Graph.EdgesNear(landing,far,1))
+                    {
+                        var edge=Graph.Edges[id];
+                        if(!edge.Alive || edge.Class==StreetClass.Rail)continue;
+                        if(CityGeometry.Intersect(landing,far,Graph.PA(edge),Graph.PB(edge),out double t,out _) &&
+                            CityPoint.Distance(C,CityPoint.Lerp(landing,far,t))<c.d0-1) {joined=true;break;}
+                    }
+                    if(!joined)continue;
+                }
+                if(Graph.InsertBridge(landing,far,StreetClass.Arterial,(byte)Era).Count==0)continue;
                 picked.Add(c.angle);
+                heads.Add(leftBank);heads.Add(rightBank);
                 if (++built >= 2) break;
             }
         }
@@ -872,6 +893,7 @@ namespace Orbis.Flat
         // Era 5: expressway ring, radial expressways, superblock arterial grid, CBD, parks.
         void Metropolis()
         {
+            Bridges(true);
             double target = TargetArea(5, Population);
             double rr = Math.Max(UrbanRadius(.95) * 1.1, Math.Sqrt(target / Math.PI) * .85);
             rr = Math.Min(rr, Site.HalfExtent * .8);

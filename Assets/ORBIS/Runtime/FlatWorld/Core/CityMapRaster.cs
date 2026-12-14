@@ -379,6 +379,51 @@ namespace Orbis.Flat
             // Shared line work, with all casings laid down before the centres so a
             // joining street never has a dark bar across its mouth.
             CityStreetInk.Paint(city, size, mpp, ox, oy, detail, Px);
+            foreach (var bridge in layout.Bridges)
+            {
+                if (!detail && bridge.Class<StreetClass.Arterial)continue;
+                double len=bridge.Length;
+                double w=Math.Max(1.45*mpp,CityStreetInk.Radius(bridge.Class,g.RoadHalfWidth(bridge.Class)));
+                var mid=(bridge.Start+bridge.End)*.5;
+                if(Math.Max(Math.Abs(mid.X-c.X),Math.Abs(mid.Y-c.Y))>halfExtent+len*.5+2*w)continue;
+                var u=bridge.Axis;var v=u.Perp;
+                // Keep the route colour through the crossing. The paired outer strokes,
+                // lighter coping and splayed wing walls read as a bridge even zoomed out.
+                (byte,byte,byte) outline=(78,85,91), ashlar=(232,227,210);
+                var body=CityStreetInk.Colour(bridge.Class,false);
+                var rim=CityStreetInk.Colour(bridge.Class,true);
+                double kerb=Math.Max(.46*mpp,w*.15);
+                if(len>mpp*4)
+                    Fill(CityGeometry.Quad(mid+new CityPoint(.25,-.58)*w,u,len*.48,w+kerb), (31,52,62),92);
+                Fill(CityGeometry.Quad(mid,u,len*.5,w+kerb),outline);
+                Fill(CityGeometry.Quad(mid,u,len*.5,w),ashlar);
+                Fill(CityGeometry.Quad(mid,u,len*.5,w*.84),rim);
+                Fill(CityGeometry.Quad(mid,u,len*.5,w*.73),body);
+                if(len<5*mpp)continue;
+                for(int side=-1;side<=1;side+=2)
+                {
+                    var across=v*side;
+                    for(int end=-1;end<=1;end+=2)
+                    {
+                        var heel=mid+u*(end*len*.5)+across*(w+kerb*.5);
+                        var tip=heel+(across+u*end)*Math.Min(w*.45,len*.13);
+                        Line(heel,tip,kerb*.72,outline,.62);
+                    }
+                    if(!detail || len/bridge.Bays<6*mpp)continue;
+                    for(int j=1;j<bridge.Bays;j++)
+                    {
+                        var p=bridge.Start+u*(bridge.PierFraction(j)*len)+across*w;
+                        double cap=Math.Min(w*.38,len/bridge.Bays*.17);
+                        if(bridge.Kind==CityBridgeKind.CableStayed)
+                        {
+                            Line(p-u*cap,p-u*(cap*3.3),kerb*.46,outline,.48);
+                            Line(p+u*cap,p+u*(cap*3.3),kerb*.46,outline,.48);
+                        }
+                        Fill(CityGeometry.Quad(p,u,cap,cap*.9),outline);
+                        Fill(CityGeometry.Quad(p,u,cap*.56,cap*.48),ashlar);
+                    }
+                }
+            }
             // walls and stockades with gaps at the gates; under siege, the outer walls already taken are drawn
             // broken and faded, and the wall being fought over shows its battered stretches and breaches
             var around = new List<CityWall>();

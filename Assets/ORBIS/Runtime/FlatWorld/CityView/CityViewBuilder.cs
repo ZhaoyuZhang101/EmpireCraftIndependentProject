@@ -9,7 +9,7 @@ namespace Orbis.Flat
     // One city metre is the same length as one metre of an outdoor worker.
     // The site fixes the local chart, including longitude contraction. Neighbours
     // and the dry shoreline change which streets fit, never the actor scale.
-    internal sealed class CityViewTerrain : ICityGroundLimits
+    internal sealed class CityViewTerrain : ICityCoastalGround
     {
         public const float TownMetresPerCityMetre = 1;
         public const double Cell = 40;
@@ -87,7 +87,7 @@ namespace Orbis.Flat
                 if (border.edge>Math.Abs(p.x)+Math.Abs(p.y)) break;
                 if (Vector2.Dot(border.axis,p)>border.edge) return Occupied;
             }
-            return town.SampleUrbanTerrain(p) switch {
+            return town.SurveyTerrain(p,true) switch {
                 UrbanTerrainKind.River=>River, UrbanTerrainKind.SeaWater=>Sea,
                 UrbanTerrainKind.SteepSlope=>Slope,_=>Dry };
         }
@@ -155,6 +155,7 @@ namespace Orbis.Flat
             return bands[0].Sample(x,y);
         }
         public bool IsWater(double x,double y) => Ground(x,y) is Sea or River;
+        public bool IsSea(double x,double y) => Ground(x,y)==Sea;
         public bool IsSteep(double x,double y) => Ground(x,y) is Slope or Occupied;
         public bool StopRoad(double x,double y) => Ground(x,y) is Sea or Slope or Occupied;
     }

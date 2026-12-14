@@ -35,6 +35,7 @@ Shader "ORBIS/CityStreet"
             #include "CivilizationDemo/GongbiPigment.cginc"
             #ifdef CITY_PAVING
             #include "CityStreetPaving.cginc"
+            float _CityPixelsPerMetre;
             #endif
             #include "CityStreetLighting.cginc"
             struct Input
@@ -68,6 +69,14 @@ Shader "ORBIS/CityStreet"
             {
                 UNITY_SETUP_INSTANCE_ID(v);
                 Varyings o;
+                #ifdef CITY_PAVING
+                if(v.marks.w < -.5)
+                {
+                    float radius = length(v.marks.xyz);
+                    float screenRadius = min(.21, .78 / max(.1,_CityPixelsPerMetre));
+                    v.vertex.xyz += v.marks.xyz * max(0, screenRadius / max(.0001,radius) - 1);
+                }
+                #endif
                 o.city = mul(unity_ObjectToWorld, v.vertex).xyz;
                 o.pos = mul(_CityClip, float4(o.city, 1));
                 float3 n = UnityObjectToWorldNormal(v.normal);
@@ -105,6 +114,9 @@ Shader "ORBIS/CityStreet"
                 half3 shade = i.indirect * (1 - .28h*shadow) + i.direct * (1 - .95h*shadow);
                 half occlusion = lerp(.69h,1.h,smoothstep(.05h,2.6h,i.city.y));
                 #ifdef CITY_PAVING
+                    // The bridge has a transparent water receiver below the
+                    // deck, carrying only the local sun shadow into the scene.
+                    if(i.pigment.a<.01h)return half4(0,0,0,shadow*.44h);
                     albedo = CityPavingAlbedo(i.paint.xy, i.paint.zw, i.marks, albedo);
                     occlusion = .94h;
                 #endif

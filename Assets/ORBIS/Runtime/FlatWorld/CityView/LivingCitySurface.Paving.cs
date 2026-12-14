@@ -7,12 +7,13 @@ namespace Orbis.Flat
     internal sealed partial class LivingCitySurface
     {
         readonly Material paving;
-        Mesh streetBed;
+        Mesh streetBed, bridgeCasters;
         System.Collections.Generic.List<(CityPoint a, CityPoint b)> footways, crossings;
         Vector3 bedOrigin, bakingAt;
         float bedCoverage, bakingCoverage;
         Task<CityStreetPaving> baking;
         bool pavingFailed;
+        internal int DeckCount {get;private set;}
         internal bool Paved => streetBed && streetBed.vertexCount > 0;
 
         // Only detached layout data reaches the worker. The old mesh stays in the command
@@ -24,6 +25,9 @@ namespace Orbis.Flat
                 if (baking.IsCompletedSuccessfully)
                 {
                     var replacement = baking.Result.CreateMesh();
+                    if (bridgeCasters) UnityEngine.Object.Destroy(bridgeCasters);
+                    bridgeCasters=baking.Result.BridgeCasters();
+                    DeckCount=baking.Result.BuiltBridges;
                     footways = baking.Result.Footways;
                     crossings = baking.Result.Crossings;
                     replacement.hideFlags = HideFlags.DontSave;
@@ -58,6 +62,7 @@ namespace Orbis.Flat
             if (!streetBed || !paving) return;
             FlatSkyRenderer.CopySurfaceLighting(nav.SurfaceMaterial,paving);
             paving.SetMatrix(ClipId,frame.Clip);
+            paving.SetFloat("_CityPixelsPerMetre",frame.PixelsPerMetre);
             paving.SetVector(RadialId,frame.Radial);
             foreach(var n in adjoining)
             {
@@ -72,7 +77,9 @@ namespace Orbis.Flat
         void ReleaseStreets()
         {
             if (streetBed) UnityEngine.Object.Destroy(streetBed);
-            streetBed = null;
+            if (bridgeCasters) UnityEngine.Object.Destroy(bridgeCasters);
+            streetBed = bridgeCasters = null;
+            DeckCount=0;
             footways = crossings = null;
             baking = null;
             pavingFailed = false;

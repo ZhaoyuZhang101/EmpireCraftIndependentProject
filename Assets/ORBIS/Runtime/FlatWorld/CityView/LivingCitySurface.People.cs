@@ -111,6 +111,8 @@ namespace Orbis.Flat
                 if (returning) facing = -facing;
                 if (stationary) facing = lane<0 ? -across : across;
                 Vector3 at = new Vector3(r.Position.x, r.Route.SurfaceHeight(travel),r.Position.y);
+                if(plan.Layout.Bridges.Count>0)
+                    at.y+=(float)plan.Layout.BridgeHeight(new CityPoint(at.x,at.z));
                 if (!frame.Visible(at,2.6f)) continue;
                 float size = r.AgeClass switch { 1 => .70f, 2 => .88f, 3 => .56f, _ => 1f };
                 if (WalkersDrawn>=actors.Limit) continue;

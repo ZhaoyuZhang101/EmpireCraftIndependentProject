@@ -117,6 +117,14 @@ namespace Orbis.Flat
                 mesh.Street(r, neighbours, city.Era, nearby);
                 if (city.Era >= 5) mesh.SurveyMarkings(g, r, nearby, sidewalkStart, vertexStart);
             }
+            mesh.bridgeStart=mesh.vertices.Count;
+            mesh.bridgeIndex=mesh.triangles.Count;
+            foreach(var span in layout.Bridges)
+            {
+                var mid=(span.Start+span.End)*.5;
+                if (Math.Max(Math.Abs(mid.X-centre.X),Math.Abs(mid.Y-centre.Y)) > halfExtent+span.Length*.5+span.Half)continue;
+                mesh.CrossingDeck(span,GetRoad(g.Edges[span.Edge]),city.Era);
+            }
             mesh.FillMarkings();
             return mesh;
         }
@@ -140,7 +148,7 @@ namespace Orbis.Flat
         {
             public readonly int Id;
             public readonly CityPoint A, B, U, L, Mid;
-            public readonly double Half, Length, Walk, FreeA, FreeB;
+            public readonly double Half, Length, Walk;
             public readonly Surface Finish;
             public readonly Color32 Stone;
             public readonly bool Rail, Bridge, Tracks, Motorway;
@@ -157,21 +165,16 @@ namespace Orbis.Flat
                 Half = graph.PavedHalfWidth(e.Class);
                 if (Rail || Length <= .001) return;
                 Walk = Tracks ? Half : .32 + Half * .163;
-                if (Bridge)
-                {
-                    FreeA = TrackClearance(graph, e.A);
-                    FreeB = TrackClearance(graph, e.B);
-                }
                 bool lane = e.Class == StreetClass.Lane, local = e.Class == StreetClass.Street;
                 if (Tracks)
                 {
-                    Finish = Bridge ? Surface.Planks : Surface.Track;
-                    Stone = Bridge ? C(151, 115, 78) : Tint(soil, C(233, 214, 180), e.Class == StreetClass.Trunk ? .57 : .41);
+                    Finish = Surface.Track;
+                    Stone = Tint(soil, C(233, 214, 180), e.Class == StreetClass.Trunk ? .57 : .41);
                 }
                 else if (era <= 3 || lane && e.Era <= 3 || era == 4 && local && e.Era <= 3)
                 {
                     Finish = lane || local ? Surface.Setts : Surface.Flags;
-                    Stone = Bridge ? C(177, 164, 144) : lane ? Tint(soil, C(190, 173, 147), .72)
+                    Stone = lane ? Tint(soil, C(190, 173, 147), .72)
                         : local ? C(191, 176, 152) : e.Class == StreetClass.Arterial ? C(209, 192, 163) : C(201, 182, 154);
                 }
                 else if (era == 4)
@@ -198,20 +201,6 @@ namespace Orbis.Flat
                     normal *= 1 / (Walk * (i % Side == 0 ? 1 : Math.Cos(.5 * Math.PI / Cap)));
                     Planes[i] = new Plane(normal, -CityPoint.Dot(Rim[i], normal));
                 }
-            }
-
-            double TrackClearance(CityStreetGraph graph, int node)
-            {
-                double clearance = 0;
-                foreach (int id in graph.Nodes[node].Edges)
-                {
-                    var track = graph.Edges[id];
-                    if (!track.Alive || track.Class != StreetClass.Rail) continue;
-                    var axis = (graph.PB(track) - graph.PA(track)).Normalized;
-                    clearance = Math.Max(clearance, (2.4 + Half * Math.Abs(CityPoint.Dot(axis, U))) /
-                        Math.Max(.001, Math.Abs(CityPoint.Cross(axis, U))));
-                }
-                return clearance;
             }
 
             public bool Spans(CityPoint p)
@@ -306,7 +295,6 @@ namespace Orbis.Flat
             if (rest != polygon) Return(rest);
         }
 
-        readonly List<(double from, double to)> spans = new List<(double, double)>();
         void Street(Road road, List<Road> neighbours, int era, List<Road> nearby)
         {
             for (int i = 0; i < Sectors; i++)
@@ -335,21 +323,13 @@ namespace Orbis.Flat
                 bool straight = i == 0 || i == Side;
                 foreach (var part in pieces)
                 {
-                    // Close the outer edge down to grade. Bridge handrails only follow exposed
-                    // edges, leaving T junctions, crossings and both bridge approaches clear.
+                    // Only dry grade here. Each surveyed channel gets its own
+                    // raised abutments, piers and rails after all streets are joined.
                     var a = part[part.Count - 1];
                     foreach (var b in part)
                     {
                         if (Math.Abs(plane.At(a)) < Eps && Math.Abs(plane.At(b)) < Eps)
-                        {
-                            Wall(a, b, road.Bridge ? -.84f : -.006f, road.Tracks ? RoadY : WalkY,
-                                V(plane.N.Normalized, 0), road.Bridge ? C(103, 89, 75) : C(183, 163, 135));
-                            if (road.Bridge && straight)
-                            {
-                                double u = CityPoint.Dot(a - road.A, road.U), v = CityPoint.Dot(b - road.A, road.U);
-                                spans.Add((Math.Min(u, v), Math.Max(u, v)));
-                            }
-                        }
+                            Wall(a,b,-.006f,road.Tracks ? RoadY : WalkY,V(plane.N.Normalized,0),C(183,163,135));
                         a = b;
                     }
                     if (road.Tracks) Panel(part, plane, road, 0, era);
@@ -358,18 +338,7 @@ namespace Orbis.Flat
                 }
                 pieces.Clear();
 
-                if (spans.Count == 0) continue;
-                spans.Sort((x, y) => x.from.CompareTo(y.from));
-                for (int j = 0; j < spans.Count; j++)
-                {
-                    var (from, to) = spans[j];
-                    while (j + 1 < spans.Count && spans[j + 1].from <= to + .01) to = Math.Max(to, spans[++j].to);
-                    from = Math.Max(from, road.FreeA);
-                    to = Math.Min(to, road.Length - road.FreeB);
-                    if (to - from > 1)
-                        Parapet(road.A + road.U * from, road.U, i == 0 ? -road.Half : road.Half, to - from, era);
-                }
-                spans.Clear();
+
             }
         }
 
@@ -559,25 +528,6 @@ namespace Orbis.Flat
             Fan(n);
         }
 
-        void Parapet(CityPoint origin, CityPoint u, double offset, double length, int era)
-        {
-            bool masonry = era == 2 || era == 3;
-            var edge = origin + u.Perp * (offset - Math.Sign(offset) * .23);
-            Color32 face = masonry ? C(152, 135, 114) : era < 2 ? C(99, 68, 47) : C(74, 79, 78);
-            Color32 top = masonry ? C(209, 191, 160) : era < 2 ? C(164, 122, 77) : C(142, 146, 139);
-            Beam(edge, u, length, masonry ? .34 : .22, .045f, masonry ? .39f : .22f, face, top);
-            Beam(edge, u, length, masonry ? .24 : .13, .87f, 1.02f, face, top);
-            if (!masonry) Beam(edge, u, length, .09, .51f, .6f, face, top);
-            int spans = Math.Max(1, (int)Math.Round(length / (masonry ? 2.7 : 3.3)));
-            for (int i = 0; i <= spans; i++)
-            {
-                var p = edge + u * (.24 + (length - .48) * i / spans);
-                double w = masonry ? .34 : .17;
-                Beam(p - u * (.5 * w), u, w, w, .055f, 1.1f, face, top);
-                if (masonry) Beam(p - u * .22, u, .44, .44, 1.1f, 1.23f, face, top);
-            }
-        }
-
         void Railway(Road r, int era)
         {
             // Ballast and sleepers run below road level at crossings. Rail heads continue through.
@@ -595,7 +545,6 @@ namespace Orbis.Flat
             {
                 Beam(r.A + r.L * (.75 * side), r.U, r.Length, .105, .039f, .117f,
                     C(76, 58, 48), C(180, 173, 156), false);
-                if (r.Bridge && r.Length > 1) Parapet(r.A, r.U, side * r.Half, r.Length, era);
             }
         }
 

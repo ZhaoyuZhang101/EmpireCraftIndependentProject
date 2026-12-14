@@ -427,7 +427,7 @@ namespace Orbis.Flat
         static async Task CentreOn(PlanetLocation centre, float ppt)
         {
             // Ignore an in-flight startup focus or wheel event when measuring another zoom level.
-            for(int n=0;n<4;n++)
+            for(int n=0;n<8;n++)
             {
                 nav.BeginTownView(centre,ppt,app.CalendarDay);
                 await Frames(12);
@@ -472,6 +472,10 @@ namespace Orbis.Flat
             typeof(FlatWorldApp).GetProperty("StreetViewEnabled",
                 System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).SetValue(app,false);
             app.SetFieldSaveTestPause(true);
+            // A batch GameView can receive real desktop wheel events. Only
+            // isolate the fixed-camera measurements, not the interactive game.
+            var hud=app.GetComponentInChildren<UIDocument>();
+            hud?.rootVisualElement.RegisterCallback<WheelEvent>(e=>e.StopImmediatePropagation(),TrickleDown.TrickleDown);
         }
 
         // Measure the two surfaces alone: a full-camera Always comparison also
@@ -502,8 +506,6 @@ namespace Orbis.Flat
                 RenderTexture.active=rt;
                 pixels.ReadPixels(new Rect(0,0,w,h),0,0);
                 pixels.Apply(false);
-                if(site.Key==4 && Mathf.Abs(nav.PixelsPerTile-610)<1)
-                    File.WriteAllBytes(Path.Combine(Folder,"depth-only-"+compare+".png"),pixels.EncodeToPNG());
                 return pixels.GetPixels32();
             }
             finally
@@ -617,6 +619,119 @@ namespace Orbis.Flat
             }
             Report($"regional roads: views={views} strips={routes} overlaps={misses} third-party={crossings}");
             Check(views>=seats.Length && routes>=20 && misses==0,"Regional survey overlaps or inadequate samples");
+        }
+
+        static async Task CheckBridges()
+        {
+            RegionalCamera();
+            var toggle=typeof(FlatWorldApp).GetProperty("StreetViewEnabled",
+                System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic);
+            var catalogue=new TownSiteCatalog(site.City.World);
+            catalogue.Refresh();
+            CityMapLayer.PreviewEra=5;
+            int bridges=0,sea=0,views=0,close=0,walking=0,submerged=0;
+            var samples=new List<(TownSite town,CityBridge bridge)>();
+            foreach(int id in new[]{4,5,16,25,28,60,33,70,6,12,24,48,53,35,2})
+            {
+                site=catalogue.Sites.First(s=>s.Key==id);
+                await CentreOn(site.Location,80);
+                await Wait(()=>demo.CityMaps?.StreetPlan(id)!=null && demo.CityMaps.ShownEra(id)==5,"modern bridge in "+site.Name,45);
+                var plan=demo.CityMaps.StreetPlan(id);
+                var spans=plan.Layout.Bridges;
+                var terrain=plan.City.Site.Terrain;
+                int marine=0;
+                if(id==4)
+                {
+                    int surveyed=0,water=0,coarse=0;
+                    for(int j=0;j<=105;j++)
+                    {
+                        var l=site.Offset(new Vector2(0,-j));
+                        var map=app.World;
+                        double gx=PlanetCoordinateSystem.MapU(l)*map.Width,gy=PlanetCoordinateSystem.MapV(l)*map.Height;
+                        if(terrain.IsWater(0,-j))surveyed++;
+                        if(FlatWaterGeometry.Coverage(map,(float)gx,(float)gy,out _ )>.08)water++;
+                        if(FlatGeographicSurface.WaterAt(map,new FlatSeaPoint(l.Longitude*180/Math.PI,l.Latitude*180/Math.PI))==WaterKind.River)coarse++;
+                    }
+                    Report($"Channel cross-section in metres: survey={surveyed} surface={water} coarse grid={coarse}");
+                    Check(water>5 && Math.Abs(surveyed-water)<=3,"mouth bridge uses an entire river tile");
+                }
+                foreach(var bridge in spans)
+                {
+                    Check(!terrain.IsWater(bridge.Start.X,bridge.Start.Y) && !terrain.IsWater(bridge.End.X,bridge.End.Y),
+                        "unsupported crossing "+id);
+                    var p=(bridge.Start+bridge.End)*.5;
+                    Check(terrain.IsWater(p.X,p.Y),"island in the span "+id);
+                    if (bridge.Marine)marine++;
+                    if(p.Length<demo.CityMaps.StreetRadius(id))samples.Add((site,bridge));
+                }
+                Report($"BRIDGES {id} {site.Name} spans={spans.Count} marine={marine} graph={plan.City.Graph.Edges.Count(e=>e.Alive && e.Bridge)}");
+                bridges+=spans.Count;sea+=marine;views++;
+                if(id==4 || marine>0 || spans.Count>0 && views<6)
+                {
+                    for(int frame=0;frame<360 && !demo.CityMaps.HasNear(id);frame++)await Frames(1);
+                    await Frames(16);
+                    await CentreOn(site.Location,80);
+                    Shot("banks-"+id);
+                }
+                if(id==4)
+                {
+                    await CentreOn(site.Location,610);
+                    for(int k=0;k<480 && demo.CityMaps.WindowTown!=4;k++) await Frames(1);
+                    await CentreOn(site.Location,610);
+                    Shot("river-mouth");
+                }
+            }
+            var picks=samples.OrderByDescending(x=>x.bridge.Marine).ThenByDescending(x=>x.bridge.Length)
+                .GroupBy(x=>x.town.Key).Select(g=>g.First()).Take(4).ToList();
+            var focus=samples.Where(x=>x.town.Key==4).OrderBy(x=>(x.bridge.Start+x.bridge.End).Length).FirstOrDefault();
+            if(focus.town!=null) picks.Insert(0,focus);
+            int serial=0;
+            foreach(var (s,b) in picks)
+            {
+                site=s;serial++;
+                toggle.SetValue(app,false);
+                float ppt=Mathf.PI*2/app.World.Width/s.Scale;
+                var mid=(b.Start+b.End)*.5;
+                var at=s.Offset(new Vector2((float)mid.X,(float)mid.Y));
+                float ppm=Mathf.Clamp(800f/(float)(b.Length+35),4,13);
+                await CentreOn(at,ppm*ppt);
+                await Wait(()=>demo.CityMaps.StreetPlan(s.Key)!=null && demo.CityMaps.ShownEra(s.Key)==5,"bridge regional "+s.Name);
+                for (int k=0;k<240 && demo.CityMaps.WindowTown!=s.Key;k++)await Frames(1);
+                Report($"FOCUS {serial} {s.Key} {s.Name} {b.Kind} wet={b.WaterLength:F1}m deck={b.Length:F1}m bays={b.Bays} midpoint={mid.X:F1},{mid.Y:F1}");
+                Shot($"bridge-{serial}-map");
+                toggle.SetValue(app,true);
+                await CentreOn(at,ppm*ppt);
+                for(int k=0;k<400 && !(demo.InStreets && demo.Streets.Site.Key==s.Key && demo.Streets.Paved);k++)await Frames(1);
+                if(!(demo.InStreets && demo.Streets.Site.Key==s.Key && demo.Streets.Paved))
+                { Report($"No street focus for bridge {serial}"); continue; }
+                await Frames(30);
+                Report($"mesh {serial} street bridges={demo.Streets.DeckCount}");
+                Check(demo.Streets.DeckCount>0,"street mesh missing bridge structures");
+                Shot($"bridge-{serial}-near");
+                int steps=0;
+                for(int frame=0;frame<75;frame++)
+                {
+                    foreach (var person in demo.Streets.Residents)
+                    {
+                        if (!person.Drawn) continue;
+                        var foot=person.Feet;
+                        var p=new CityPoint(foot.x,foot.z);
+                        double height=b.Height(p);
+                        if (height<.12) continue;
+                        steps++;
+                        if (foot.y<height-.03 || foot.y>height+.23) submerged++;
+                    }
+                    if (steps>80) break;
+                    await Frames(1);
+                }
+                Report($"bridge {serial}: tracked {steps} visible pedestrian footfalls on the raised deck");
+                walking+=steps;
+                close++;
+            }
+            Report($"Bridge test: towns={views} crossings={bridges} marine={sea} street views={close}");
+            Report($"Footfalls: {walking}, outside the deck height range: {submerged}");
+            Check(sea>0 && bridges>sea && close==picks.Count && close>=2,"missing bridge sample");
+            Check(walking>0 && submerged==0,"pedestrians do not follow the deck");
         }
 
         static async Task CheckLinks()
@@ -884,6 +999,13 @@ namespace Orbis.Flat
             try
             {
                 Report($"{Application.unityVersion} {SystemInfo.graphicsDeviceType} {SystemInfo.graphicsDeviceName}");
+                if (Mode=="Outposts")
+                {
+                    TownDevelopmentRegression.Run();
+                    Report("PASS independent district construction and reload");
+                    code=0;
+                    return;
+                }
                 await Wait(() => (app = UnityEngine.Object.FindFirstObjectByType<FlatWorldApp>()) && app.World != null && !app.Busy
                     && (demo = UnityEngine.Object.FindFirstObjectByType<TownCivilizationDemo>()) && demo.DemonstrationSite != null, "world", 420);
                 nav = app.Navigation;
@@ -923,6 +1045,10 @@ namespace Orbis.Flat
                 if (Mode=="Regional")
                 {
                     await SurveyRegionalRoads(); Report("PASS"); code=0; return;
+                }
+                if (Mode=="Bridges")
+                {
+                    await CheckBridges(); Report("PASS"); code=0;return;
                 }
                 if (Mode=="Links")
                 {
