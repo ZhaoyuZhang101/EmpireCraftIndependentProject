@@ -418,8 +418,15 @@ namespace Orbis.Flat
         {
             if(metresPerTile>0)
             {
-                float tMetres=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.7f,2.1f,pixels/metresPerTile));
-                return Mathf.Lerp(1,60f/metresPerTile,tMetres);
+                // A cropped or high-latitude site may represent thousands of
+                // metres per tile. Reach human scale by one pixel per metre;
+                // linear interpolation left a 10 m tree over 500 m tall there.
+                float scale=60f/metresPerTile;
+                float start=Mathf.Min(120f,metresPerTile*.45f);
+                if(pixels<=start) return 1;
+                if(pixels>=metresPerTile) return scale;
+                float tMetres=Mathf.Log(pixels/start)/Mathf.Log(metresPerTile/start);
+                return Mathf.Exp(Mathf.Log(scale)*tMetres*tMetres*(3-2*tMetres));
             }
             if(pixels<=ShrinkFromPixelsPerTile)return 1;
             float t=Mathf.Clamp01(Mathf.Log(pixels/ShrinkFromPixelsPerTile)/Mathf.Log(ShrinkFullPixelsPerTile/ShrinkFromPixelsPerTile));
@@ -433,7 +440,9 @@ namespace Orbis.Flat
             float heightPx=heightInTiles*pixels;
             float margin=heightPx*ShadowReach+3;
             var location=new PlanetLocation(lon,lat);
-            if(nav.StreetCover?.Covers(location,heightInTiles*.32)==true)return;
+            // In the atlas crowns may not obscure the route symbol. At street
+            // level allow branches above the pavement; only the trunk must clear it.
+            if(street==null && nav.StreetCover?.Covers(location,heightInTiles*.32)==true)return;
             if(!nav.TryTownSurface(location,camera,rect,margin,out var at,out var frame))return;
             Vector3 streetRoot=default;
             float metres=0;
@@ -462,8 +471,13 @@ namespace Orbis.Flat
                 group=new Group{Shape=shape,Mesh=mesh};
                 groups.Add(key,group);
             }
-            if (street!=null && (!street.CanRoot(location,streetRoot,.09f+metres*group.Shape.RootRadius) ||
-                street.MasksFloor(streetRoot,metres,metres*.62f,metres*.62f,new CityPoint(1,0)))) return;
+            if (street!=null)
+            {
+                float root=.09f+metres*group.Shape.RootRadius;
+                if(nav.StreetCover?.Covers(location,heightInTiles*root/Mathf.Max(.01f,metres))==true ||
+                    !street.CanRoot(location,streetRoot,root) ||
+                    street.MasksFloor(streetRoot,metres,metres*.62f,metres*.62f,new CityPoint(1,0)))return;
+            }
             float scale=heightInTiles*tileAngle,yaw=variation*Mathf.PI*2;
             var matrix=Matrix4x4.TRS(at+up*(scale*.006f),frame*Quaternion.Euler(0,yaw*Mathf.Rad2Deg,0),Vector3.one*scale);
             var weather=Weather(tree.Tile);var localWind=LocalWind(tree.Tile,yaw)*.10f;

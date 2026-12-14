@@ -305,7 +305,10 @@ namespace Orbis.Flat
             var u=pavement.uv;var paint=pavement.uv2;
             var strips=new System.Collections.Generic.List<Vector4>();
             pavement.GetUVs(2,strips);
-            int bands=strips.Count(m=>m.y>0 || m.z>0);
+            // Same discriminator as CityStreetPaving.cginc. Negative W stores
+            // a screen-space thickness vector for 3D bridge members.
+            bool Zebra(Vector4 m)=>m.w>=.5f && (m.y>=.01f || m.z>=.01f);
+            int bands=strips.Count(Zebra);
             Report($"MARKINGS {id}: {bands} vertices on streets with crossings");
             Check(layer.Plan.Era==5 ? bands>0 : bands==0,"zebra crossings must belong to modern streets");
             var squares=new System.Collections.Generic.Dictionary<(int,int),System.Collections.Generic.List<int>>();
@@ -314,7 +317,7 @@ namespace Orbis.Flat
             {
                 var a=v[t[n]];var b=v[t[n+1]];var c=v[t[n+2]];
                 bool sidewalk=Math.Abs(a.y-.101f)+Math.Abs(b.y-.101f)+Math.Abs(c.y-.101f)<.00001f;
-                bool marked=strips.Count>0 && (strips[t[n]].y>0 || strips[t[n]].z>0);
+                bool marked=strips.Count>0 && Zebra(strips[t[n]]);
                 if(!sidewalk&&!marked) continue;
                 var lo=Vector3.Min(Vector3.Min(a,b),c);var hi=Vector3.Max(Vector3.Max(a,b),c);
                 for(int j=Bin(lo.z-.01f);j<=Bin(hi.z+.01f);j++)
@@ -409,6 +412,12 @@ namespace Orbis.Flat
                     var q=CityGeometry.Quad(root,axis,.68,.68);
                     if(CityLayout.OnRoad(graph,q)||CityLayout.OnWall(layer.Plan.City,q)||
                        buildings.Any(h=>CityGeometry.ConvexOverlap(h.Footprint,q))) continue;
+                    // Exclude roots on the actual regional approach and the next
+                    // town's paid streets as well as this graph's roadbeds.
+                    var atRoot=site.Offset(new Vector2((float)root.X,(float)root.Y));
+                    if (nav.StreetCover?.Covers(atRoot,.5*site.Scale/angle)==true ||
+                        !layer.CanRoot(atRoot,layer.TreeRoot(atRoot),.5f) ||
+                        layer.Plan.City.Site.Terrain.IsWater(root.X,root.Y) || layer.Plan.City.Site.Terrain.IsSteep(root.X,root.Y)) continue;
                     var centre=frame.Screen(new Vector3((float)mid.X,0,(float)mid.Y));
                     if(centre.x<120 || centre.x>cam.pixelWidth-120 || centre.y<120 || centre.y>cam.pixelHeight-120)continue;
                     void At(CityPoint p)
