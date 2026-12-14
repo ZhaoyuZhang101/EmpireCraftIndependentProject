@@ -2105,6 +2105,76 @@ namespace Orbis.Flat
             Check(mid>=2 && visible>=mid*10 && close<.04f*all,"street density or pedestrian overlap");
         }
 
+        // Feed actual camera gestures in an unpaused city at local midday.
+        // Buffer the trace: avoid allocations, screenshots and file I/O during motion.
+        static async Task DriveStreet(TownSite target,float ppt)
+        {
+            var street=demo.Streets;
+            var cursor=cam.pixelRect.center+new Vector2(-12,6);
+            const int leg=152, pan=196, n=leg*2+pan;
+            var frames=new double[n];
+            var scales=new float[n];
+            var heads=new int[n];
+            var houses=new int[n];
+            var ids=new int[n];
+            var allocs=new long[n];
+            var gen=new int[n];
+            var batches=new int[n];
+            var inputTime=new double[n];
+            float travel=0;
+            var centre=target.LocalMetres(nav.ChartCentre);
+            int collection=GC.CollectionCount(0);
+            double hour=app.CalendarDay;
+            long memory=GC.GetAllocatedBytesForCurrentThread();
+            double stamp=Time.realtimeSinceStartupAsDouble;
+            for(int j=0;j<n;j++)
+            {
+                if(j>=leg && j<leg+pan)
+                {
+                    float a=(j-leg)*Mathf.PI*2/pan;
+                    nav.Drag(new Vector2(11f*Mathf.Cos(a),5.5f*Mathf.Sin(a*2)));
+                }
+                else
+                {
+                    int slot=j<leg?j:j-leg-pan;
+                    if(slot<14*8 && slot%8==0)
+                    {
+                        float d=j<leg?-3:3;
+                        demo.BeforeWheel(cursor,d);
+                        nav.Wheel(d,cursor,app.CalendarDay);
+                    }
+                }
+                inputTime[j]=(Time.realtimeSinceStartupAsDouble-stamp)*1000;
+                await Awaitable.NextFrameAsync();
+                double now=Time.realtimeSinceStartupAsDouble;
+                frames[j]=(now-stamp)*1000; stamp=now;
+                long bytes=GC.GetAllocatedBytesForCurrentThread();
+                allocs[j]=bytes-memory; memory=bytes;
+                var loc=target.LocalMetres(nav.ChartCentre);
+                travel+=(centre-loc).magnitude;
+                centre=loc;
+                scales[j]=nav.PixelsPerTile/ppt;
+                heads[j]=street.WalkersDrawn;
+                ids[j]=demo.InStreets ? street.Site.Key : -1;
+                houses[j]=street.HousesDrawn;
+                batches[j]=street.Batches;
+                gen[j]=GC.CollectionCount(0)-collection;
+            }
+            var csv=new System.Text.StringBuilder("frame,ms,inputMs,ppm,walkers,houses,batches,site,mainThreadBytes,collections\n");
+            for(int i=0;i<n;i++)
+                csv.AppendLine(FormattableString.Invariant($"{i},{frames[i]:F3},{inputTime[i]:F3},{scales[i]:F3},{heads[i]},{houses[i]},{batches[i]},{ids[i]},{allocs[i]},{gen[i]}"));
+            File.WriteAllText(Path.Combine(Folder,$"drive-{target.Key}.csv"),csv.ToString());
+            void Leg(string tag,int at,int count)
+            {
+                var dt=frames.Skip(at).Take(count).OrderBy(x=>x).ToArray();
+                int worst=Array.IndexOf(frames,dt.Last(),at,count);
+                Report($"DRIVE {target.Key} {target.Population} {tag} frames={count} ppm={scales[at]:F1}..{scales[at+count-1]:F1} fps={1000/dt.Average():F1} p50={dt[count/2]:F2} p95={dt[count*95/100]:F2} max={dt.Last():F2}@{worst} >16.67={dt.Count(x=>x>1000.0/60)} >33.33={dt.Count(x=>x>1000.0/30)} >47={dt.Count(x=>x>47)}");
+            }
+            Leg("wheel-in",0,leg); Leg("pan",leg,pan); Leg("wheel-out",leg+pan,leg);
+            Report($"SIM travel={travel:F1}m days={app.CalendarDay-hour:F3} night={street.Town?.IsNight} visible={heads.Max()} collections={gen[n-1]} uniqueSites={string.Join(",",ids.Distinct())}");
+            Check(scales.Max()>34 && scales.Last()<4 && travel>12 && heads.Max()>0 && app.CalendarDay>hour,"drive missed the active street");
+        }
+
         static async Task Measure()
         {
             float angle=Mathf.PI*2/app.World.Width;
@@ -2123,6 +2193,21 @@ namespace Orbis.Flat
                     site=s;
                     CityMapLayer.PreviewEra=s==original ? 5 : 2;
                     float ppt=angle/s.Scale;
+                    if(Mode=="Drive")
+                    {
+                        app.SetFieldSaveTestPause(true);
+                        double midday=.5-s.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                        app.World.Day+=midday-Math.Floor(midday);
+                        double start=Time.realtimeSinceStartupAsDouble;
+                        nav.BeginTownView(s.Location,ppt*2.35f,app.CalendarDay);
+                        await Wait(()=>demo.InStreets && demo.Streets.Site.Key==s.Key && demo.Streets.Paved &&
+                            demo.Streets.Plan.Era==Math.Max(CityMapLayer.PreviewEra,CityViewBuilder.EraOf(s)),"drive ready "+s.Name,60);
+                        Report($"START {s.Key} {s.Name} E{demo.Streets.Plan.Era} day={app.CalendarDay:F3} ready={(Time.realtimeSinceStartupAsDouble-start):F3}s");
+                        app.SetFieldSaveTestPause(false);
+                        await Frames(48);
+                        await DriveStreet(s,ppt);
+                        continue;
+                    }
                     foreach(float ppm in new[]{2.35f,5f,13f,38f})
                     {
                         double enter=Time.realtimeSinceStartupAsDouble;
@@ -2439,7 +2524,7 @@ namespace Orbis.Flat
             try
             {
                 Report($"{Application.unityVersion} {SystemInfo.graphicsDeviceType} {SystemInfo.graphicsDeviceName}");
-                if(Mode=="Play" || Mode=="World" || Mode=="Bench")
+                if(Mode=="Play" || Mode=="World" || Mode=="Bench" || Mode=="Drive")
                 {
                     var ui=UnityEngine.Object.FindFirstObjectByType<FlatWorldApp>()?.GetComponentInChildren<UIDocument>();
                     ui?.rootVisualElement.RegisterCallback<WheelEvent>(e=>e.StopImmediatePropagation(),TrickleDown.TrickleDown);
@@ -2543,7 +2628,7 @@ namespace Orbis.Flat
                 {
                     await MeasureStreetLife(); Report("PASS");code=0;return;
                 }
-                if (Mode=="Bench")
+                if (Mode=="Bench" || Mode=="Drive")
                 {
                     await Measure(); Report("PASS"); code=0; return;
                 }
