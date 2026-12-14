@@ -73,6 +73,8 @@ namespace Orbis.Flat
             triangles.Add(facing > 0 ? c : b);
         }
 
+        internal List<CityYard> Yards { get; private set; }
+
         internal static CityStreetPaving Bake(CityGrowth city, CityLayout layout, CityPoint centre, double halfExtent)
         {
             if (city == null || layout == null || halfExtent <= 0) return new CityStreetPaving(0);
@@ -97,6 +99,7 @@ namespace Orbis.Flat
             }
             var mesh = new CityStreetPaving(visible.Count * (city.Era <= 1 ? 70 : 105));
             mesh.Ground(city, layout, centre, halfExtent, soil);
+            mesh.Yards=CityStreetYards.Survey(city,layout,centre,halfExtent);
             var neighbours = new List<Road>();
             var nearby = new List<Road>();
             foreach (var r in visible)

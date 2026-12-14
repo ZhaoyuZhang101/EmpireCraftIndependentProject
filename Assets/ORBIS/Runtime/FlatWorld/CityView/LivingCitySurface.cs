@@ -103,6 +103,7 @@ namespace Orbis.Flat
             DrawNeighbours(nav,maps,tileAngle,dt);
             // Rebuild only after adjacent sites have supplied their street and lot masks.
             trees?.TickStreets(this);
+            DrawCourtyards();
             BindLanterns();
             DrawPeople();
             DrawInside();
@@ -222,6 +223,9 @@ namespace Orbis.Flat
             lotsInFront.Clear();
             CloseRoom();
             ReleaseHouses();
+            ReleaseYardModels();
+            if(lowNeighbour) UnityEngine.Object.Destroy(lowNeighbour);
+            lowNeighbour=null;
             ReleasePeople();
             ReleaseWalls();
             ReleaseStreets();

@@ -132,7 +132,6 @@ namespace Orbis.Flat
                     if (zone == CityZone.Park || zone == CityZone.Palace)
                     {
                         var lot = new CityLot { Outline = block, Zone = zone };
-                        if (zone == CityZone.Palace) Houses(lot, rng);
                         layout.Lots.Add(lot); continue;
                     }
                     foreach (var piece in Split(block, TargetLotArea(zone), rng, 0))
@@ -143,6 +142,7 @@ namespace Orbis.Flat
                 }
                 else Frontage(city, layout, raw, poly, area > 0, occupied);
             }
+            PlaceCivicSeat(city,layout);
             // dead-end lanes reach into blocks without bounding them: keep their line clear of houses
             foreach (var lot in layout.Lots) lot.Buildings.RemoveAll(b => OnRoad(g, b.Footprint));
             Resolve(city, layout);
@@ -553,9 +553,6 @@ namespace Orbis.Flat
                     }
                     break;
                 }
-                case CityZone.Palace:
-                    lot.Buildings.Add(Make(CityBuildingKind.Palace, c, axis, Math.Min(l, 110), Math.Min(s, 90), 2));
-                    break;
                 case CityZone.Grid:
                     // terraces: houses joined side by side, gardens between the rows
                     if (Pack(lot, CityGeometry.Inset(o, _ => 2), 8, 12, 0, 7, () => CityBuildingKind.Rowhouse, () => 3) == 0)

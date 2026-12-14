@@ -228,6 +228,19 @@ internal static class CityGrowthRegression
                 Console.WriteLine($"harbour {era} wet ground strokes={stray}, invalid spans={lost}");
                 Check(stray==0,$"harbour {era} painted {stray} marine pixels");
             }
+            var gardens=CityStreetYards.Survey(city,layout,new CityPoint(0,0),310);
+            var inner=CityStreetYards.Survey(city,layout,new CityPoint(9,-7),50);
+            int pierced=0;
+            foreach (var spot in gardens)
+            {
+                var q=CityGeometry.Quad(spot.Centre,spot.Axis,spot.Radius,spot.Radius);
+                if(!CityLayout.OnLand(city,spot.Centre,q) || CityLayout.OnWall(city,q) ||
+                    CityLayout.OnRoad(city.Graph,q) || b.Any(h=>CityGeometry.ConvexOverlap(h.Footprint,q)))pierced++;
+            }
+            Check(pierced==0,$"harbour {era} misplaced {pierced} yard details");
+            Check(inner.All(s=>gardens.Any(p=>p.Centre.Equals(s.Centre) && p.Kind==s.Kind)),"garden moved when panning");
+            Check(gardens.Count>18 && gardens.Any(p=>p.Kind==CityYardKind.Tree), $"harbour {era}: no shaded courtyard");
+            Console.WriteLine($"yards {era}: {gardens.Count} objects, {gardens.Count(s=>s.Kind==CityYardKind.Tree)} trees, {pierced} invasions");
             foreach (var edge in city.Graph.Edges.Where(e=>e.Alive))
             {
                 var mid=CityPoint.Lerp(city.Graph.PA(edge),city.Graph.PB(edge),.5);
@@ -279,6 +292,50 @@ internal static class CityGrowthRegression
                 Check(era==0 || length>width*2.5,$"headland {form} {era}: did not follow the headland");
                 Check(b.Length>=10 && wall.Gates.Count>0,$"headland {form} {era}: empty city or no gate");
             }
+        }
+    }
+
+    // Thin inlets between dry samples and an occupied border close to the
+    // seat once caused the fallback circle to cross most of a neighbouring town.
+    sealed class Delta : ICityGroundLimits
+    {
+        public bool IsWater(double x,double y)=>Math.Abs(y+44+Math.Sin(x/16)*8)<2.3 || x < -93 + Math.Sin(y/9)*8;
+        public bool IsSteep(double x,double y)=>y>84-.17*x || x>120;
+        public bool StopRoad(double x,double y)=>IsSteep(x,y) || x< -93 + Math.Sin(y/9)*8;
+    }
+
+    static void VerifySeats()
+    {
+        foreach(var form in new[]{CityForm.Grid,CityForm.Radial,CityForm.Organic})
+        foreach(bool capital in new[]{true,false})
+        {
+            var t = new Delta();
+            var site = new CitySite { Form=form, Seed=716, HalfExtent=810, Terrain=t, IsCapital=capital, FoundingScale=capital?2.5:1 };
+            site.AddTrunks(0,1.4,2.9,4.1);
+            var city=new CityGrowth(site);
+            city.Grow(2,3214);
+            var ring=CityStreetWallPlan.Build(city).First(r=>r.Rank==0);
+            int bad=0;
+            foreach(var s in ring.Spans)
+            {
+                for(int step=0;step<=12;step++)
+                {
+                    var q=CityPoint.Lerp(s.A,s.B,step/12.0);
+                    if (t.IsWater(q.X,q.Y) || t.IsSteep(q.X,q.Y)) bad++;
+                }
+                if (CityStreetWallPlan.HasDryApproach(s,t))
+                    Check(CityStreetWallPlan.HasDryApproach(ring.HitSpan(s.Section),t),"missed a walkable wall sector");
+            }
+            var b=CityLayout.Build(city).Lots.SelectMany(l=>l.Buildings).ToArray();
+            var seats=b.Where(v=>v.Kind==CityBuildingKind.Palace).ToArray();
+            string id=$"delta {form} capital={capital}";
+            Console.WriteLine($"{id} wet/blocked={bad}, houses={b.Length}, royal residences={seats.Length}");
+            Check(bad==0,id+" returned to a wet circular plan");
+            Check(b.Length>=28,id+" too few inhabited lots");
+            Check(seats.Length==(capital?1:0),id+" incorrect number of royal residences");
+            foreach(var v in seats)
+                Check(CityLayout.OnLand(city,v.Centre,v.Footprint) && !CityLayout.OnRoad(city.Graph,v.Footprint) &&
+                    !CityLayout.OnWall(city,v.Footprint),id+" unusable palace");
         }
     }
 
@@ -341,6 +398,7 @@ internal static class CityGrowthRegression
         CheckPavingClearance();
         CheckPioneerBlocks();
         VerifyHarbour();
+        VerifySeats();
         VerifyStreetWalls();
         var city = NewCity(7);
         var snapshots = new List<(int era, byte[] graph, CityLayout layout)>();

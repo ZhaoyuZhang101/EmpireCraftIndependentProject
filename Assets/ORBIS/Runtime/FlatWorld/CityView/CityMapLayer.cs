@@ -32,6 +32,7 @@ namespace Orbis.Flat
             public CityParcelIndex Paving;
             public CityRoadCover Cover;
             public TownSite Site; public int Era = -1, Step = -1; public bool WantNear;
+            public bool Capital, TaskCapital;
             public Task<Painted> Task; public int TaskEra, TaskStep; public int LiveEra, ShownEra = -1; public int NearSize, TaskNearSize;
             public Texture2D Far;
             public Texture Near;
@@ -287,6 +288,7 @@ namespace Orbis.Flat
                 {
                     e.LastPaid = town.Completed; e.LastPaidSites = town.MaterializedLotCount;
                     e.NextCheck = now + (paidStreets && wantNear ? .45f : 2f + (site.Key & 7) * .13f);
+                    e.Capital = !site.Village && site.City!=null && site.City.IsCapital();
                     e.LiveEra = CityViewBuilder.StreetEra(site, town);
                     e.Era = PreviewEra >= 0 ? Mathf.Max(e.LiveEra, PreviewEra) : e.LiveEra;
                     e.History = CityViewBuilder.History(site, e.LiveEra);
@@ -307,7 +309,7 @@ namespace Orbis.Flat
                     e.TaskStep = e.KeptStep = -1; e.Failed = false;
                 }
                 if (e.Task != null && e.Task.IsCompleted) Finish(e, ref usedUploadBudget);
-                bool stale = !e.Far || e.TaskEra != e.Era || e.TaskStep != e.Step || e.TaskSiege != e.Siege || e.TaskWorks != (e.Facilities?.Signature ?? 0) || wantNear && (!e.Near && !e.WantNear || nearSize > e.TaskNearSize || e.Kept == null);
+                bool stale = !e.Far || e.Capital!=e.TaskCapital || e.TaskEra != e.Era || e.TaskStep != e.Step || e.TaskSiege != e.Siege || e.TaskWorks != (e.Facilities?.Signature ?? 0) || wantNear && (!e.Near && !e.WantNear || nearSize > e.TaskNearSize || e.Kept == null);
                 if (e.Task == null && stale && !e.Failed && e.History != null && workers.Count < MaxTasks && !usedSurveyBudget)
                 {
                     usedSurveyBudget = true;
@@ -360,11 +362,12 @@ namespace Orbis.Flat
             var citySite = CityViewBuilder.MakeSite(site, town, all, e.Survey.Terrain);
             int era = e.Era, step = e.Step; string name = site.Name;
             var plan = CityViewBuilder.Plan(e.History, e.LiveEra, era);
+            e.TaskCapital = citySite.IsCapital;
             e.TaskEra = era; e.TaskStep = step; e.WantNear = wantNear; e.TaskSiege = e.Siege;
             var marks = e.Marks; long signature = e.Siege;
             var facilities = e.Facilities;
             long works = e.TaskWorks = facilities?.Signature ?? 0;
-            var kept = e.Kept != null && e.KeptEra == era && e.KeptStep == step && e.KeptWorks == works ? e.Kept : null;
+            var kept = e.Kept != null && e.Kept.City.Site.IsCapital==citySite.IsCapital && e.KeptEra == era && e.KeptStep == step && e.KeptWorks == works ? e.Kept : null;
             e.Task = Task.Run(() =>
             {
                 var painted = new Painted { Era = era, Step = step, NearSize = nearSize, Siege = signature, Works = works };

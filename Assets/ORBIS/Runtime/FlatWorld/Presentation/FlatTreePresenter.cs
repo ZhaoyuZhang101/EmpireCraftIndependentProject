@@ -299,11 +299,11 @@ namespace Orbis.Flat
             return 2*Math.Asin(Math.Sqrt(Math.Min(1,x*x+y*y*Math.Cos(a.Latitude)*Math.Cos(b.Latitude))));
         }
 
-        Vector2 Weather(FlatTreeInstance tree)
+        Vector2 Weather(int tile)
         {
-            if(tileWeather.TryGetValue(tree.Tile,out var climate))return climate;
-            FlatEcology.SampleSurfaceSeason(world,tree.Tile,world.Day,out _,out float leaf,out float snow,out _);
-            climate=new Vector2(leaf,snow);tileWeather.Add(tree.Tile,climate);return climate;
+            if(tileWeather.TryGetValue(tile,out var climate))return climate;
+            FlatEcology.SampleSurfaceSeason(world,tile,world.Day,out _,out float leaf,out float snow,out _);
+            climate=new Vector2(leaf,snow);tileWeather.Add(tile,climate);return climate;
         }
 
         bool ReadWindSource(Material surface)
@@ -462,10 +462,11 @@ namespace Orbis.Flat
                 group=new Group{Shape=shape,Mesh=mesh};
                 groups.Add(key,group);
             }
-            if (street!=null && !street.CanRoot(location,streetRoot,.09f+metres*group.Shape.RootRadius)) return;
+            if (street!=null && (!street.CanRoot(location,streetRoot,.09f+metres*group.Shape.RootRadius) ||
+                street.MasksFloor(streetRoot,metres,metres*.62f,metres*.62f,new CityPoint(1,0)))) return;
             float scale=heightInTiles*tileAngle,yaw=variation*Mathf.PI*2;
             var matrix=Matrix4x4.TRS(at+up*(scale*.006f),frame*Quaternion.Euler(0,yaw*Mathf.Rad2Deg,0),Vector3.one*scale);
-            var weather=Weather(tree);var localWind=LocalWind(tree.Tile,yaw)*.10f;
+            var weather=Weather(tree.Tile);var localWind=LocalWind(tree.Tile,yaw)*.10f;
             var geo=new Vector4((float)lon,(float)lat,yaw,(int)tree.Species);
             var life=new Vector4(weather.x,weather.y,!fill&&tree.FruitReady?1:0,variation);
             var flow=new Vector4(localWind.x,localWind.y,tree.RadiusInTiles/tree.HeightInTiles,tree.IsStump?1:0);
@@ -583,6 +584,8 @@ namespace Orbis.Flat
             DisposeGrass();
             foreach(var group in groups.Values)if(group.Shape!=null)Release(group.Mesh);
             Release(streetCrown);Release(streetCaster);
+            foreach(var courtyard in courtyardTrees.Values) Release(courtyard.Mesh);
+            courtyardTrees.Clear();
             Release(castShadow);Release(material);
             groups.Clear();drawn.Clear();candidates.Clear();tileWeather.Clear();tileWind.Clear();
         }

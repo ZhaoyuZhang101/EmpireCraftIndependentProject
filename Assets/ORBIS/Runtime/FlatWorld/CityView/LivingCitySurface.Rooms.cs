@@ -1,3 +1,4 @@
+using System;
 using EmpireCraft.Core;
 using UnityEngine;
 
@@ -17,6 +18,45 @@ namespace Orbis.Flat
         float stationAngle;
         BuildingInteriorKind roomKind;
         bool audience;
+
+        Mesh lowNeighbour;
+        internal int ForegroundRoofs {get;private set;}
+
+        // Orthographic projection of a building onto the open floor. Test the
+        // swept footprint on both sets of axes and on the perpendicular to
+        // the view. This is only active while looking into a specific room.
+        internal bool MasksFloor(Vector3 pos,float height,float width,float depth,CityPoint axis)
+        {
+            if(OpenRoom==null || height<.1f)return false;
+            var x=OpenRoom.Axis;
+            var y=x.Perp;
+            var f=frame.Forward;
+            var sweep=new CityPoint(f.x,f.z)*(height/Mathf.Max(.1f,-f.y));
+            var centre=new CityPoint(pos.x,pos.z)-OpenRoom.Centre+sweep*.5;
+            if(Math.Abs(centre.X)+Math.Abs(centre.Y) >
+                OpenRoom.Width+OpenRoom.Depth+width+depth+sweep.Length*1.5+3) return false;
+            bool Overlaps(CityPoint n)
+            {
+                double extent=Math.Abs(CityPoint.Dot(x,n))*Math.Max(.3,OpenRoom.Width-.75)+
+                    Math.Abs(CityPoint.Dot(y,n))*Math.Max(.3,OpenRoom.Depth-.75)+
+                    Math.Abs(CityPoint.Dot(axis,n))*width+Math.Abs(CityPoint.Dot(axis.Perp,n))*depth+
+                    Math.Abs(CityPoint.Dot(sweep,n));
+                return 2*Math.Abs(CityPoint.Dot(centre,n))<extent;
+            }
+            return Overlaps(x) && Overlaps(y) && Overlaps(axis) && Overlaps(axis.Perp) &&
+                (sweep.Length<.001 || Overlaps(sweep.Perp));
+        }
+
+        void LowerForeground(CityBuilding b, Vector3 at, Quaternion orientation)
+        {
+            // Use a real low wall section, with a matching picking volume.
+            // Never make a pedestrian selectable through an unchanged roof.
+            if (!lowNeighbour) lowNeighbour=TownArchitecture.CutawayFoundation();
+            var size=new Vector3((float)b.Width,.34f,(float)b.Depth);
+            Enqueue(lowNeighbour,Matrix4x4.TRS(at,orientation,size));
+            lotsInFront.Add(new LotHit(b,at,orientation,size));
+            ForegroundRoofs++;
+        }
 
         static string Title(CityBuilding b) => b.Kind switch
         {
@@ -75,7 +115,7 @@ namespace Orbis.Flat
             audience=b.Kind==CityBuildingKind.Palace && !site.Village && site.City!=null && site.City.Realm?.Capital==site.City;
             roomMesh=b.Kind switch
             {
-                CityBuildingKind.Palace => TownArchitecture.RoyalCourtHallMesh(style),
+                CityBuildingKind.Palace => TownArchitecture.RoyalCourtHallMesh(style,true),
                 CityBuildingKind.Academy => TownArchitecture.AcademyInteriorHallMesh(style,b.Facility?.Tier??1),
                 _ => TownArchitecture.BuildingInteriorHallMesh(roomKind,style)
             };

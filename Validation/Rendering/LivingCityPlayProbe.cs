@@ -149,6 +149,9 @@ namespace Orbis.Flat
             await Frames(8);
             var cursor = cam.pixelRect.center+new Vector2(-17,11);
             var anchor = layer.Frame.Ground(cursor);
+            var originSite=layer.Site;
+            var anchorGeo=originSite.Offset(new Vector2(anchor.x,anchor.z)*CityViewTerrain.TownMetresPerCityMetre);
+            int previous=originSite.Key;
             float drift=0;
             int count=0;
             while(count<24 && layer.Frame.PixelsPerMetre<68.5f)
@@ -156,7 +159,12 @@ namespace Orbis.Flat
                 demo.BeforeWheel(cursor,-3);
                 nav.Wheel(-3,cursor,app.CalendarDay);
                 await Frames(5);
-                drift=Mathf.Max(drift,(layer.Frame.Screen(anchor)-cursor).magnitude);
+                // A neighbouring town may own the next view. Its local origin is
+                // different, so compare the same *geographic* point under the cursor.
+                if(previous!=layer.Site.Key) Report($"wheel step {count} origin {previous} -> {layer.Site.Key}");
+                previous=layer.Site.Key;
+                var coordinate=layer.Site.LocalMetres(anchorGeo)/CityViewTerrain.TownMetresPerCityMetre;
+                drift=Mathf.Max(drift,(layer.Frame.Screen(new Vector3(coordinate.x,0,coordinate.y))-cursor).magnitude);
                 count++;
             }
             await Frames(42);
@@ -175,9 +183,42 @@ namespace Orbis.Flat
 
         static async Task CheckWalls(LivingCitySurface layer, float ppt)
         {
+            Report($"After wheel: primary={layer.Site?.Key} expected={site.Key}, walls={layer.Rings?.Count}");
+            await CentreOn(site.Location,ppt*6);
+            await Wait(()=>layer.Site==site && layer.Rings!=null,"return to walled town");
             var ring=layer.Rings.First(r=>r.Rank==0);
-            var part=Enumerable.Range(0,20).Select(k=>ring.HitSpan(k)).Where(layer.CanPractice)
-                .OrderByDescending(s=>s.Length-Math.Abs(s.Outside.Y+1)*3).First();
+            var seats=layer.Plan.Layout.Lots.SelectMany(l=>l.Buildings).Where(b=>b.Kind==CityBuildingKind.Palace).ToList();
+            Check(seats.Count==(layer.Plan.City.Site.IsCapital?1:0),"royal district missing or duplicated");
+            if (seats.Count>0)
+            {
+                var seat=seats[0];
+                await CentreOn(site.Offset(new Vector2((float)seat.Centre.X,(float)seat.Centre.Y)),ppt*23);
+                await Frames(12);
+                Shot("royal-court");
+                Check(layer.Site==site,"palace selects neighbouring town");
+                layer.ToggleRoom(seat);
+                await Frames(12);
+                Shot("royal-hall");
+                Report($"Palace {seat.Width:F1}x{seat.Depth:F1} occupant={layer.RoomResident?.Record?.Id} ruler={site.City?.Realm?.Ruler?.Id}");
+                var ruler=site.City?.Realm?.Ruler;
+                if(ruler!=null && ruler.Alive && ruler.City==site.City)
+                    Check(layer.RoomResident?.Record==ruler && layer.RoomResident.Drawn,"capital ruler not inside palace");
+                layer.CloseRoom();
+            }
+            var t=layer.Plan.City.Site.Terrain;
+            var c=layer.Plan.City;
+            Report($"Shore core={c.Core?.Count} palace={c.Palace?.Count} form={c.Site.Form} center={t.IsWater(0,0)}/{t.IsSteep(0,0)} scale={c.Site.FoundingScale} wall wet={ring.Spans.Count(s=>t.IsWater(s.Centre.X,s.Centre.Y))} steep={ring.Spans.Count(s=>t.IsSteep(s.Centre.X,s.Centre.Y))}");
+            Check(ring.Spans.All(s=>!t.IsWater(s.Centre.X,s.Centre.Y) && !t.IsSteep(s.Centre.X,s.Centre.Y)), "curtain crosses shoreline or adjoining settlement");
+            for(int r=5;r<=200;r*=2)
+            {
+                var samples=Enumerable.Range(0,64).Select(k=>CityPoint.FromAngle(k*Math.PI/32,r));
+                Report($"Radius {r} wet={samples.Count(q=>t.IsWater(q.X,q.Y))}/64 steep={samples.Count(q=>t.IsSteep(q.X,q.Y))}/64");
+            }
+            var options=Enumerable.Range(0,20).Select(k=>ring.HitSpan(k)).Where(layer.CanPractice)
+                .OrderByDescending(s=>s.Length-Math.Abs(s.Outside.Y+1)*3).ToList();
+            Report($"Segments with dry approaches: {options.Count} of 20; curtain={ring.Spans.Count} dry={ring.Spans.Count(layer.CanPractice)}");
+            Check(options.Count>0,"no dry wall view remains");
+            var part=options[0];
             var at=new Vector2((float)part.Centre.X,(float)part.Centre.Y);
             nav.BeginTownView(site.Offset(at),ppt*31,app.CalendarDay);
             await Frames(14);
@@ -234,7 +275,7 @@ namespace Orbis.Flat
             int changed=0;
             for(int i=0;i<before.Length;i++) if(Math.Abs(before[i].r-open[i].r)>32)changed++;
             Check(changed>17000,"roof still covers the room");
-            Report($"interior {house.Kind}, size={house.Width:F1}x{house.Depth:F1}, scale={layer.RoomScale} affected={changed}, indoors={layer.Indoors}");
+            Report($"interior {house.Kind}, size={house.Width:F1}x{house.Depth:F1}, scale={layer.RoomScale} affected={changed}, indoors={layer.Indoors}, foreground cutaways={layer.ForegroundRoofs}");
             Check(layer.Indoors>0,"room has no resident");
             if (layer.Indoors>0)
             {
@@ -999,6 +1040,11 @@ namespace Orbis.Flat
             try
             {
                 Report($"{Application.unityVersion} {SystemInfo.graphicsDeviceType} {SystemInfo.graphicsDeviceName}");
+                if(Mode=="Play" || Mode=="World" || Mode=="Bench")
+                {
+                    var ui=UnityEngine.Object.FindFirstObjectByType<FlatWorldApp>()?.GetComponentInChildren<UIDocument>();
+                    ui?.rootVisualElement.RegisterCallback<WheelEvent>(e=>e.StopImmediatePropagation(),TrickleDown.TrickleDown);
+                }
                 if (Mode=="Outposts")
                 {
                     TownDevelopmentRegression.Run();
@@ -1099,6 +1145,11 @@ namespace Orbis.Flat
                         Check(ReferenceEquals(layer.Plan,plan), "lost published plan");
                         Check(Mathf.Abs(frame.PixelsPerMetre-resolution) < .02, "zoom clamp");
                         Report($"models={layer.HousesDrawn}, adjacent={layer.AdjacentSites}, batches={layer.Batches}, opacity={demo.InStreets}");
+                        if(resolution>=5 && resolution<=15)
+                        {
+                            Report($"yards drawn={layer.YardsDrawn} trees={layer.YardTreesDrawn}");
+                            Check(layer.YardsDrawn>0,"missing household details");
+                        }
                         if (resolution < 2.5f)
                             Check(layer.ResidentCount == 0 && layer.RouteSearches == 0, "street agents active at map zoom");
                         if (resolution >= 4)

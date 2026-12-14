@@ -1,0 +1,88 @@
+using System.Collections.Generic;
+using UnityEngine;
+using Orbis.Planet;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class LivingCitySurface
+    {
+        readonly Dictionary<(CityYardKind,bool,int,bool),Mesh> yardModels=new();
+        List<CityYard> yards;
+        struct YardLocation
+        {
+            internal PlanetLocation Where;
+            internal int Revision;
+            internal bool Known, Blocked;
+        }
+        YardLocation[] yardGeo;
+        internal int YardsDrawn {get;private set;}
+        internal int YardTreesDrawn {get;private set;}
+
+        void DrawCourtyards()
+        {
+            YardsDrawn=YardTreesDrawn=0;
+            trees?.BeginCourtyardTrees();
+            DrawYards(this);
+            foreach(var district in adjoining)
+                if(district.drawing) DrawYards(district);
+            trees?.FinishCourtyardTrees();
+        }
+
+        void DrawYards(LivingCitySurface district)
+        {
+            if(district.yards==null) return;
+            bool modern=district.plan.Era>=4;
+            float ppm=district.frame.PixelsPerMetre;
+            bool close=ppm>=8;
+            int version=trees?.CourtyardRoadVersion ?? -1;
+            district.yardGeo??=new YardLocation[district.yards.Count];
+            for(int index=0;index<district.yards.Count;index++)
+            {
+                var item=district.yards[index];
+                bool tree=item.Kind==CityYardKind.Tree;
+                if(!tree && ppm*item.Radius<2.1f) continue;
+                var pos=P(item.Centre,.085f);
+                if(!district.frame.Visible(pos,tree?9:3))continue;
+                if(OpenRoom!=null && district==this &&
+                    MasksFloor(pos,tree?7f:2.6f,(float)item.Radius*2,(float)item.Radius*2,item.Axis))continue;
+                // A new survey connection can run over formerly vacant ground.
+                ref var geo=ref district.yardGeo[index];
+                if(!geo.Known || geo.Revision!=version)
+                {
+                    if(!geo.Known)geo.Where=district.site.Offset(new Vector2(pos.x,pos.z)*CityViewTerrain.TownMetresPerCityMetre);
+                    geo.Blocked=trees!=null && trees.CourtyardOnRoad(geo.Where,(float)item.Radius*district.site.Scale);
+                    geo.Revision=version;
+                    geo.Known=true;
+                }
+                if(geo.Blocked)continue;
+                if(tree)
+                {
+                    var point=district==this ? pos : district.placement.MultiplyPoint3x4(pos);
+                    if(trees!=null && trees.CourtyardTree(district.site.Tile,geo.Where,point,
+                        ppm/frame.PixelsPerMetre,item.Variant))
+                    {
+                        YardTreesDrawn++;
+                        YardsDrawn++;
+                    }
+                    continue;
+                }
+                int dye=item.Kind==CityYardKind.Bench || item.Kind==CityYardKind.Well ? 0 : (int)(item.Variant>>7)&1;
+                var key=(item.Kind,modern,dye,close);
+                if(!yardModels.TryGetValue(key,out var mesh))
+                {
+                    mesh=TownArchitecture.YardModel(item.Kind,modern,dye,close);
+                    yardModels.Add(key,mesh);
+                }
+                district.Enqueue(mesh,Matrix4x4.TRS(pos,Alignment(item.Axis),Vector3.one));
+                YardsDrawn++;
+            }
+        }
+
+        void ReleaseYardModels()
+        {
+            foreach(var mesh in yardModels.Values) if(mesh) UnityEngine.Object.Destroy(mesh);
+            yardModels.Clear();
+            YardsDrawn=YardTreesDrawn=0;
+        }
+    }
+}

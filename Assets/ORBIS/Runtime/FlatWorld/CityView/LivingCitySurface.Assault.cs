@@ -41,18 +41,8 @@ namespace Orbis.Flat
             WallGuardCount=WallOpponents=InsideCount=0;
         }
 
-        internal bool CanPractice(CityStreetWallPlan.Span span)
-        {
-            if(span.Gate>=0 || span.Length<3) return false;
-            var t=plan.City.Site.Terrain;
-            if(t==null) return true;
-            for(int i=-5;i<=8;i++)
-            {
-                var p=span.Centre+span.Outside*i;
-                if(t.IsWater(p.X,p.Y)||t.IsSteep(p.X,p.Y))return false;
-            }
-            return true;
-        }
+        internal bool CanPractice(CityStreetWallPlan.Span span) =>
+            CityStreetWallPlan.HasDryApproach(span,plan.City.Site.Terrain);
 
         internal bool WallAt(Vector2 screen,out int section)
         {
@@ -251,7 +241,9 @@ namespace Orbis.Flat
                     }
                     if(!HasPassage || after<i*.5f) continue;
                     float travel=Mathf.Min(passage.Length,Mathf.Max(0,after-i*.5f)*2.45f);
-                    if(watches>0) travel=Mathf.Min(travel,Mathf.Max(0,passage.Length*.59f-i*.24f));
+                    // A courtyard can shorten only the inside leg of the path.
+                    // Stop at the measured threshold, not a fraction of the route.
+                    if(watches>0) travel=Mathf.Min(travel,passage.Threshold+1.22f-i*.24f);
                     var other=passage.Position(travel,out var forward,out float side);
                     // The centre lane is always clear. A second file needs a wide aperture.
                     if(contact.Length>4) other+=edge*((i%2==0?1:-1)*.38f);

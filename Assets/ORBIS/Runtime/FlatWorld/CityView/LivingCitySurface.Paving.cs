@@ -28,6 +28,8 @@ namespace Orbis.Flat
                     if (bridgeCasters) UnityEngine.Object.Destroy(bridgeCasters);
                     bridgeCasters=baking.Result.BridgeCasters();
                     DeckCount=baking.Result.BuiltBridges;
+                    yards=baking.Result.Yards;
+                    yardGeo=null;
                     footways = baking.Result.Footways;
                     crossings = baking.Result.Crossings;
                     replacement.hideFlags = HideFlags.DontSave;
@@ -80,6 +82,8 @@ namespace Orbis.Flat
             if (bridgeCasters) UnityEngine.Object.Destroy(bridgeCasters);
             streetBed = bridgeCasters = null;
             DeckCount=0;
+            yardGeo=null;
+            yards=null;
             footways = crossings = null;
             baking = null;
             pavingFailed = false;

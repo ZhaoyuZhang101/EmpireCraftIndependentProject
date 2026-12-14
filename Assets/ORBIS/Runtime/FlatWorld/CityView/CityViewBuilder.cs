@@ -231,7 +231,8 @@ namespace Orbis.Flat
             var citySite = new CitySite
             {
                 Centre = new CityPoint(0, 0), Seed = seed, HalfExtent = CityViewTerrain.MapHalfExtent,
-                FoundingScale = site.City != null && site.City.IsCapital() ? 2.5 : 1,
+                IsCapital = !site.Village && site.City != null && site.City.IsCapital(),
+                FoundingScale = !site.Village && site.City != null && site.City.IsCapital() ? 2.5 : 1,
                 // the town art numbers its forms 0 planned grid, 1 organic burg, 2 round/radial city
                 Form = TownArchitecture.UrbanFormOf(site.ArchitectureFamily ?? site.Family) switch { 0 => CityForm.Grid, 2 => CityForm.Radial, _ => CityForm.Organic },
                 Terrain = terrain ?? new CityViewTerrain(town, CityViewTerrain.MapHalfExtent, all),

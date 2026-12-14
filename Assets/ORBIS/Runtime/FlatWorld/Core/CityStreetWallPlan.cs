@@ -50,12 +50,12 @@ namespace Orbis.Flat
             }
             main.Sort((x,y)=>Math.Abs(CityGeometry.SignedArea(y.Outline)).CompareTo(Math.Abs(CityGeometry.SignedArea(x.Outline))));
             var rings = new List<CityStreetWallPlan>();
-            for (int i=0;i<main.Count;i++) rings.Add(new CityStreetWallPlan(main[i],i,city.Graph));
-            foreach (var hamlet in minor) rings.Add(new CityStreetWallPlan(hamlet,-1,city.Graph));
+            for (int i=0;i<main.Count;i++) rings.Add(new CityStreetWallPlan(main[i],i,city.Graph,city.Site.Terrain));
+            foreach (var hamlet in minor) rings.Add(new CityStreetWallPlan(hamlet,-1,city.Graph,city.Site.Terrain));
             return rings;
         }
 
-        CityStreetWallPlan(CityWall wall,int rank,CityStreetGraph streets)
+        CityStreetWallPlan(CityWall wall,int rank,CityStreetGraph streets,ICityTerrain terrain)
         {
             Wall=wall;
             Rank=rank;
@@ -144,10 +144,25 @@ namespace Orbis.Flat
                 foreach (var gate in Portals)
                     gap=Math.Min(gap,CityPoint.Distance(gate.Centre,span.Centre));
                 double score=Math.Min(span.Length,8.5)+Math.Max(0,gap-7)*.22;
+                // A short section with a real land approach is preferable to an
+                // otherwise perfect stretch that drops straight into a harbour.
+                if (HasDryApproach(span,terrain)) score+=16;
                 if (score<=best[span.Section]) continue;
                 impact[span.Section]=span;
                 best[span.Section]=score;
             }
+        }
+
+        public static bool HasDryApproach(Span span,ICityTerrain terrain)
+        {
+            if(span.Gate>=0 || span.Length<3) return false;
+            if(terrain==null) return true;
+            for(int i=-5;i<=8;i++)
+            {
+                var p=span.Centre+span.Outside*i;
+                if(terrain.IsWater(p.X,p.Y) || terrain.IsSteep(p.X,p.Y)) return false;
+            }
+            return true;
         }
 
         public Span HitSpan(int section) => (uint)section<impact.Length ? impact[section] : default;

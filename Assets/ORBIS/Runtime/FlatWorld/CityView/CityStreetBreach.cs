@@ -15,6 +15,7 @@ namespace Orbis.Flat
         internal Vector3[] Path { get; private set; }
         internal bool Pending { get; private set; }
         internal float Length { get; private set; }
+        internal float Threshold { get; private set; }
         internal int Section { get; }
 
         internal CityStreetBreach(AstarPath engine,CityViewResult plan,CityStreetWallPlan.Span opening,
@@ -92,7 +93,12 @@ namespace Orbis.Flat
                 for(int i=0;i<Path.Length;i++)
                 {
                     Path[i]=(Vector3)result.path[i].position;
-                    if(i>0) Length+=Vector3.Distance(Path[i-1],Path[i]);
+                    if(i==0)continue;
+                    float segment=Vector3.Distance(Path[i-1],Path[i]);
+                    float before=Vector3.Dot(Path[i-1]-origin,outside);
+                    float after=Vector3.Dot(Path[i]-origin,outside);
+                    if(before>=0 && after<0) Threshold=Length+segment*before/(before-after);
+                    Length+=segment;
                 }
             });
             request.nnConstraint.graphMask=GraphMask.FromGraph(graph);

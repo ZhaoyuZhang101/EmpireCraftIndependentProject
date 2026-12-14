@@ -109,8 +109,18 @@ namespace Orbis.Flat
         // slopes. Trace the outer contour, ignoring ponds inside the walls.
         List<CityPoint> Foothold(double radius,bool timber,out CityPoint axis)
         {
+            var result=SurveyFootprint(radius,timber,false,out axis);
+            if(result!=null || !Dry(C)) return result;
+            // A thin tributary can fit between the eight radial clearance samples
+            // and invalidate a whole contour. Retry the affected survey with the
+            // actual edges of each square before considering an inland plan.
+            return SurveyFootprint(radius,timber,true,out axis);
+        }
+
+        List<CityPoint> SurveyFootprint(double radius,bool timber,bool refine,out CityPoint axis)
+        {
             axis=new CityPoint(1,0);
-            double step=Math.Max(timber?3:4, radius/90);
+            double step=refine ? Math.Max(2,Math.Min(4,radius/125)) : Math.Max(timber?3:4, radius/90);
             double reach=Math.Min(Site.HalfExtent-step*2,radius*(timber?1.48:1.85));
             int half=(int)Math.Ceiling(reach/step)+2, stride=half*2+1;
             int origin=half*stride+half;
@@ -118,6 +128,16 @@ namespace Orbis.Flat
             var queue=new Queue<int>();
             double margin=step*.78+(timber?2:10);
             if (!Clear(C,margin)) margin=Math.Max(2,step*.78);
+            if (refine) margin=Math.Min(margin,step*.78+(timber?2:6));
+            bool Usable(CityPoint q)
+            {
+                if (!Clear(q,margin)) return false;
+                if (!refine) return true;
+                double r=timber?1.2:2.3;
+                for(int ix=-1;ix<=1;ix++) for(int iy=-1;iy<=1;iy++)
+                    if((ix!=0 || iy!=0) && !Clear(q+new CityPoint(ix,iy)*(step*.5),r)) return false;
+                return true;
+            }
             int budget=Math.Max(30,(int)Math.Round(Math.PI*radius*radius/(step*step)));
             var dir=new[]{1,stride,-1,-stride};
             CityPoint At(int k)=>new CityPoint(k%stride-half,k/stride-half)*step;
@@ -128,7 +148,7 @@ namespace Orbis.Flat
             {
                 int k=queue.Dequeue();
                 var d=At(k);
-                if (d.Length>reach || !Clear(C+d,margin)) continue;
+                if (d.Length>reach || !Usable(C+d)) continue;
                 state[k]=2;
                 if(k<first) first=k;
                 count++;
@@ -169,7 +189,8 @@ namespace Orbis.Flat
             if(Good(smooth)) return smooth;
             if(Good(clean)) return clean;
             var tidy=CityGeometry.Simplify(raw,step*.05);
-            return Good(tidy)?tidy:null;
+            if(Good(tidy)) return tidy;
+            return refine && Good(raw) ? raw : null;
         }
 
         void PlanByShore(CityWall wall, List<CityPoint> ring, CityPoint axis)

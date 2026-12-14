@@ -37,6 +37,7 @@ namespace Orbis.Flat
         void DrawLots()
         {
             lotsInFront.Clear();
+            ForegroundRoofs=0;
             if (OpenRoom!=null && (frame.PixelsPerMetre<7 ||
                 !frame.Visible(P(OpenRoom.Centre),(float)(OpenRoom.Width+OpenRoom.Depth)))) CloseRoom();
             // Use the same variant and envelope on both sides of the switch. Hysteresis
@@ -71,8 +72,28 @@ namespace Orbis.Flat
                     if (StreetHouse(b)) y = Mathf.Clamp(y,.90f,1.13f);
                     var scale = new Vector3(x,y,z);
                     var rotation = Alignment(b.Axis);
+                    if (OpenRoom!=null && MasksFloor(pos,bounds.size.y*y,width,depth,b.Axis))
+                    {
+                        LowerForeground(b,pos,rotation);
+                        continue;
+                    }
                     var foot = new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
                     var anchor = pos - rotation * Vector3.Scale(foot,scale);
+                    if (b.Kind==CityBuildingKind.Palace && b.Construction==0)
+                    {
+                        var court=TownArchitecture.PalaceCourtMesh(family);
+                        var box=court.bounds;
+                        var garden=new Vector3(width/box.size.x,1,depth/box.size.z);
+                        garden.y=Mathf.Clamp(Mathf.Min(garden.x,garden.z)*.82f,1.6f,2.85f);
+                        var basePoint=new Vector3(box.center.x,box.min.y,box.center.z);
+                        Enqueue(court,Matrix4x4.TRS(pos-rotation*Vector3.Scale(basePoint,garden),rotation,garden));
+                        // Reserve the gatehouse and two banner courts, keeping the
+                        // main building on the raised rear portion of the lot.
+                        scale.x*=.815f;
+                        scale.z*=.595f;
+                        scale.y=Mathf.Clamp(Mathf.Min(scale.x,scale.z),1.65f,3.35f);
+                        anchor=pos+rotation*(new Vector3(0,0,depth*.157f)-Vector3.Scale(foot,scale));
+                    }
                     Enqueue(mesh, Matrix4x4.TRS(anchor,rotation,scale));
                     if (frame.PixelsPerMetre >= 1.5f)
                         lotsInFront.Add(new LotHit(b,pos,rotation,Vector3.Scale(bounds.size,scale)));
