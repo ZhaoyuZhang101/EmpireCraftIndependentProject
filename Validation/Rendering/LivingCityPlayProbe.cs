@@ -172,6 +172,51 @@ namespace Orbis.Flat
             Check(layer.HanWardrobe && layer.HanSubmitted>0,"original Han RT wardrobe missing");
         }
 
+        static async Task CheckWalls(LivingCitySurface layer, float ppt)
+        {
+            var ring=layer.Rings.First(r=>r.Rank==0);
+            var part=Enumerable.Range(0,20).Select(k=>ring.HitSpan(k)).Where(layer.CanPractice)
+                .OrderByDescending(s=>s.Length-Math.Abs(s.Outside.Y+1)*3).First();
+            var at=new Vector2((float)part.Centre.X,(float)part.Centre.Y);
+            nav.BeginTownView(site.Offset(at),ppt*31,app.CalendarDay);
+            await Frames(14);
+            var town=layer.Town;
+            var real=demo.CityMaps.SiegeOf(site.Key);
+            long original=real?.Signature??0;
+            Check(layer.ToggleExercise(part.Section),"exercise unavailable");
+            void Step(float time)
+            {
+                while(time>.0001f)
+                {
+                    var dt=Mathf.Min(.1f,time);
+                    time-=dt;
+                    layer.Tick(nav,demo.CityMaps,site,Mathf.PI*2/app.World.Width,dt,town,dt);
+                }
+            }
+            Step(2.4f);
+            Check(layer.WallGuardCount>0 && layer.WallOpponents>0,"no animated soldiers");
+            Shot("wall-ascent");
+            Step(2.25f);
+            Report($"rampart section={part.Section} length={part.Length:F2}m guards={layer.WallGuardCount} opponents={layer.WallOpponents}");
+            Shot("wall-exchange");
+            Step(5);
+            Check(layer.ContactStage==1,"wall scar missing");
+            Step(2);
+            Check(layer.ContactStage==2,"wall damage missing");
+            Shot("wall-damaged");
+            Step(1.6f);
+            await Wait(()=>!layer.PassagePending,"breach A*",8);
+            Check(layer.HasPassage,"A* could not reach inner street");
+            Step(5.8f);
+            Check(layer.ContactStage==3 && layer.InsideCount>0,"no one passed the actual gap");
+            Report($"stage={layer.ContactStage} A* crossing={layer.HasPassage} inside={layer.InsideCount}");
+            Shot("wall-breach");
+            Check(layer.ToggleExercise(part.Section),"could not end practice");
+            Step(1);
+            Check(!layer.Exercising && !layer.HasPassage && (demo.CityMaps.SiegeOf(site.Key)?.Signature??0)==original,"drill changed campaign");
+            Shot("wall-restored");
+        }
+
         static async Task Observe()
         {
             int code = 1;
@@ -355,6 +400,7 @@ namespace Orbis.Flat
                         Check(layer.Opening(face)==1,"not reopened at dawn");
                         town.NightStageOverride=prevStage;
                         await CheckStreetScale(layer,ppt,gate);
+                        await CheckWalls(layer,ppt);
 
                     }
                     nav.BeginTownView(site.Location, 70, app.CalendarDay);

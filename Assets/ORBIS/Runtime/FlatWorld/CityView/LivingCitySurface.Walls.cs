@@ -11,6 +11,7 @@ namespace Orbis.Flat
         CitySiegeMarks marks;
         int taken;
         int closedSides;
+        long wallSignature;
         internal int CurtainsDrawn { get; private set; }
         internal int PortalsDrawn { get; private set; }
         internal IReadOnlyList<CityStreetWallPlan> Rings => rings;
@@ -33,9 +34,10 @@ namespace Orbis.Flat
         }
         void DrawWalls(CitySiegeMarks active,float dt)
         {
-            bool changed=(marks?.Signature??0)!=(active?.Signature??0);
-            marks=active;
             rings ??= CityStreetWallPlan.Build(plan.City);
+            marks=ReadAssault(active,dt);
+            bool changed=wallSignature!=(marks?.Signature??0);
+            wallSignature=marks?.Signature??0;
             int count=0;
             foreach (var r in rings) if (r.Rank>=0) count++;
             taken=marks==null ? 0 : Math.Min(marks.FallenWalls,
@@ -44,6 +46,7 @@ namespace Orbis.Flat
             int previous=closedSides;
             UpdateGates(dt);
             if (previous!=closedSides || changed) ReleaseRoutes();
+            AlignAssault();
             foreach (var ring in rings)
             {
                 int tier=Tier(ring);
@@ -65,7 +68,7 @@ namespace Orbis.Flat
                     float w=(float)span.Length;
                     Enqueue(Part(part,tier),Matrix4x4.TRS(at,rot,new Vector3(w*.1f,1,1)));
                     CurtainsDrawn++;
-                    if (!tower || stage>=2 || w<4.5f) continue;
+                    if (!tower || stage>=2 || w<4.5f || (Engaged && ring==front && contact.Centre.Equals(span.Centre))) continue;
                     bool nearGate=false;
                     foreach (var gate in ring.Portals)
                         if (CityPoint.Distance(gate.Centre,span.Centre)<13) { nearGate=true; break; }
@@ -92,6 +95,7 @@ namespace Orbis.Flat
                     DrawWatch(gate,at,rot,tier);
                 }
             }
+            DrawAssault();
         }
 
         void DrawLeaves(CityStreetWallPlan.Portal gate,Vector3 at,Quaternion rot,int tier,float scale,float t)
@@ -109,6 +113,8 @@ namespace Orbis.Flat
         {
             foreach (var mesh in wallArt.Values) if (mesh) UnityEngine.Object.Destroy(mesh);
             wallArt.Clear();
+            ClearAssault();
+            wallSignature=0;
             rings=null;
             marks=null;
             CurtainsDrawn=PortalsDrawn=closedSides=0;

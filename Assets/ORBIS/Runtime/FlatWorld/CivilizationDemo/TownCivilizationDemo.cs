@@ -584,6 +584,7 @@ namespace Orbis.Flat
             if (overTerrain && InStreets && streetView.PersonAt(screen,out var resident))
                 text = resident.Name + " · " + resident.Activity;
             else if (overTerrain && InStreets && streetView.GateAt(screen,out int gate)) text = streetView.GateTip(gate);
+            else if (overTerrain && InStreets && streetView.WallAt(screen,out int section)) text = streetView.WallTip(section);
             else if (overTerrain && !roads.TryInspectPioneer(cameraView, screen, out text))
                 gathering.TryHover(cameraView, screen, out text);
             hud.ShowGatheringTip(screen, text);
@@ -895,6 +896,13 @@ namespace Orbis.Flat
                 {
                     if (!streetView.ToggleGate(gate)) host?.SetTownStatus("城门正在戒严或通道尚未清空。");
                     else host?.SetTownStatus(streetView.GateTip(gate));
+                    return true;
+                }
+                if(streetView.WallAt(screen,out var section))
+                {
+                    if (streetView.ToggleExercise(section))
+                        host?.SetTownStatus(streetView.Exercising ? "城防演练 · 24 秒后复原，再次点击城墙可提前结束" : "城防演练结束");
+                    else host?.SetTownStatus("此处不适合演练，请选临陆地的完好墙段。");
                     return true;
                 }
             }

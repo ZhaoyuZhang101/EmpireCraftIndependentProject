@@ -19,7 +19,7 @@ namespace Orbis.Flat
         void UpdateGates(float dt)
         {
             bool curfew = Town != null && Town.IsNight && Town.NightLifeStage<=TownNightStage.OilLamps;
-            martialLaw=marks?.UnderAttack==true;
+            martialLaw=marks?.UnderAttack==true || Engaged;
             requestedClosed=martialLaw ? 15 : Town?.StreetOrders(curfew)??0;
             closedSides=0;
             for (int side=0;side<4;side++)
