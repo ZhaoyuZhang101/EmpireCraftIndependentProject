@@ -17,7 +17,7 @@ namespace Orbis.Flat
         internal CityConstructionBook CapturePaidStreets()
         {
             if (!UsesPaidStreets) return null;
-            var paid = new System.Collections.Generic.List<CityContract>();
+            var parcels = new System.Collections.Generic.List<CityContract>();
             int Phase(float progress) => progress >= 1 ? 0 : Math.Max(1, (int)Math.Ceiling(progress * 3));
             CityBuildingKind Kind(TownBuildingKind kind) => kind switch {
                 TownBuildingKind.Hall => CityBuildingKind.Hall,
@@ -28,18 +28,24 @@ namespace Orbis.Flat
                 _ => CityBuildingKind.House
             };
             for (int i = 0; i < MaterializedLotCount; i++)
-                paid.Add(new CityContract(Kind(Lots[i].Kind), i < Completed ? 0 : Phase(Lots[i].Progress)));
+                parcels.Add(new CityContract(Kind(Lots[i].Kind), i < Completed ? 0 : Phase(Lots[i].Progress)));
             foreach (var lot in ExpansionLots)
-                if (lot.Dry && lot.Done > 0)
-                    paid.Add(new CityContract(Kind(lot.Kind), lot.Completed ? 0 : Phase(lot.Progress)));
+                if (lot.Dry)
+                    parcels.Add(new CityContract(Kind(lot.Kind), lot.Completed ? 0 : Phase(lot.Progress),lot.Done<=0));
             foreach (var lot in ReclaimedLots)
-                if (lot.Dry && lot.Done > 0)
-                    paid.Add(new CityContract(Kind(lot.Kind), lot.Completed ? 0 : Phase(lot.Progress)));
-            for (int i = 0; i < ModernCompletedBlocks; i++)
-                paid.Add(new CityContract(i % 5 == 0 ? CityBuildingKind.Highrise : CityBuildingKind.Midrise));
-            foreach (var site in ActiveModernSites)
-                paid.Add(new CityContract(site.BlockIndex % 5 == 0 ? CityBuildingKind.Highrise : CityBuildingKind.Midrise, Phase(site.Progress)));
-            return new CityConstructionBook(paid, Site?.Population ?? 0, InnerWallCleared ? 0 : CompletedFortificationTier);
+                if (lot.Dry)
+                    parcels.Add(new CityContract(Kind(lot.Kind), lot.Completed ? 0 : Phase(lot.Progress),lot.Done<=0));
+            // An older-era view must not inherit tower cranes. Keep the orders
+            // in the save and use their actual block numbers when visible again.
+            // A faster crew finishing first must not reorder adjacent towers.
+            if (IsModernMetropolis)
+                for (int i=0; i<ModernPlannedBlockCount; i++)
+                {
+                    bool paid=GetModernBlockState(i,out float progress,out bool active,out _);
+                    parcels.Add(new CityContract(i%5==0 ? CityBuildingKind.Highrise : CityBuildingKind.Midrise,
+                        active ? Phase(progress) : 0,!paid));
+                }
+            return new CityConstructionBook(parcels, Site?.Population ?? 0, InnerWallCleared ? 0 : CompletedFortificationTier);
         }
 
         internal bool HasTentCamp => HasPioneerMilestones && Completed==0 && HallLotIndex>=0;

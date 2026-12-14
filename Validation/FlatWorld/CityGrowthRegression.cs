@@ -85,6 +85,23 @@ internal static class CityGrowthRegression
             var site=new CitySite { Seed=42, Form=form, HalfExtent=650, Terrain=shore ? new Harbour() : new Terrain() };
             site.AddTrunks(.34,2.4,4.24);
             CityBuilding[] old=Array.Empty<CityBuilding>();
+            // A neighbouring crew may run out of timber while a later order is
+            // already active. A reserved site is not a free house or new road.
+            var gap=Enumerable.Range(0,35).Select(i=>new CityContract(i<8?kinds[i]:
+                i==32?CityBuildingKind.Market:CityBuildingKind.House,0,i==32 || i==34)).ToArray();
+            var pending=new CityConstructionBook(gap,1600,1);
+            var district=CityGrowth.FromContracts(site,pending,2);
+            Check(pending.Count==33 && pending.Finished==33 && pending.Active==0 && pending.ParcelCount==34 &&
+                district.Frontages.Count==33 && !district.Frontages.Any(b=>b.FrontageSlot==32),"unpaid building materialized");
+            var neighbour=district.Frontages.Single(b=>b.FrontageSlot==33);
+            gap[32]=new CityContract(CityBuildingKind.Market,1);
+            var market=new CityConstructionBook(gap,1600,1);
+            var filled=CityGrowth.FromContracts(site,market,2);
+            var standing=filled.Frontages.Single(b=>b.FrontageSlot==33);
+            Check(market.Count==34 && market.Active==1 && pending.Signature!=market.Signature &&
+                standing.Centre.Equals(neighbour.Centre) && standing.Axis.Equals(neighbour.Axis) &&
+                filled.Frontages.Single(b=>b.FrontageSlot==32).Construction==1,
+                "an earlier contract displaced a later roof");
             foreach(var count in new[]{1,2,3,4,6,7,8,18,34,72})
             {
                 var ledger=new CityContract[count];

@@ -9,9 +9,11 @@ namespace Orbis.Flat
         public readonly CityBuildingKind Kind;
         // Zero is finished. Values 1..3 are the three visible construction phases.
         public readonly int Construction;
-        public CityContract(CityBuildingKind kind, int construction = 0)
+        internal readonly bool Reserved;
+        public CityContract(CityBuildingKind kind, int construction = 0, bool reserved = false)
         {
             Kind = kind;
+            Reserved = reserved;
             Construction = Math.Min(3, Math.Max(0, construction));
         }
     }
@@ -19,6 +21,9 @@ namespace Orbis.Flat
     public sealed class CityConstructionBook
     {
         readonly CityContract[] works;
+        readonly CityContract[] survey;
+        internal int ParcelCount => survey.Length;
+        internal CityContract Parcel(int slot) => survey[slot];
         public readonly int Population, WallTier, Finished;
         public int Count => works.Length;
         public int Active => Count - Finished;
@@ -29,13 +34,22 @@ namespace Orbis.Flat
         {
             Population = Math.Max(0, population);
             WallTier = Math.Max(0, Math.Min(3, wallTier));
-            works = new CityContract[contracts.Count];
+            // Two crews may start out of order. Keep a gap in the founding
+            // plan without counting, painting, or opening a street to it.
+            int length=contracts.Count, paid=0;
+            while(length>0 && contracts[length-1].Reserved) length--;
+            for(int i=0;i<length;i++) if(!contracts[i].Reserved) paid++;
+            works = new CityContract[paid];
+            survey = paid==length ? works : new CityContract[length];
             long hash = 127 + WallTier;
-            for (int i = 0; i < works.Length; i++)
+            int next=0;
+            for (int i = 0; i < length; i++)
             {
-                var order = works[i] = contracts[i];
+                var order = survey[i] = contracts[i];
+                hash = unchecked(hash * 397 + 8 * (int)order.Kind + (order.Reserved ? 4 : order.Construction));
+                if (order.Reserved) continue;
+                works[next++]=order;
                 if (order.Construction == 0) Finished++;
-                hash = unchecked(hash * 397 + 4 * (int)order.Kind + order.Construction);
             }
             // The census changes every month. It drives residents independently from the road and roof survey.
             Signature = hash;
@@ -55,7 +69,7 @@ namespace Orbis.Flat
             if (book == null) throw new ArgumentNullException(nameof(book));
             var town = new CitySite {
                 Centre = site.Centre, Seed = site.Seed, Form = site.Form, Terrain = site.Terrain, Soil = site.Soil,
-                HalfExtent = Math.Min(site.HalfExtent, 40 * Math.Ceiling(11 + Math.Sqrt(book.Count) * 1.4))
+                HalfExtent = Math.Min(site.HalfExtent, 40 * Math.Ceiling(11 + Math.Sqrt(book.ParcelCount) * 1.4))
             };
             var city = new CityGrowth(town) {
                 Contracts = book, Era = Math.Min(5, Math.Max(1, era)), Population = book.Population
@@ -129,7 +143,7 @@ namespace Orbis.Flat
             var edges = new HashSet<(int,int,int,int)>();
             int origin = survey.NodeAt(C);
             fringe.Enqueue((0,0));
-            int limit = Math.Max(50, 36 + Contracts.Count*2);
+            int limit = Math.Max(Contracts.ParcelCount<=8 ? 64 : 194, 36 + Contracts.ParcelCount*2);
             while (fringe.Count!=0 && survey.Edges.Count < limit)
             {
                 var (x,y) = fringe.Dequeue();
@@ -183,9 +197,12 @@ namespace Orbis.Flat
             // Each order tries the nearest available frontage. Widths include the actual eaves
             // measured from the culture model. Full-sized doors and clear sidewalks survive infill.
             var occupied = new List<CityPoint[]>();
-            for (int i=0;i<Contracts.Count;i++)
+            var reserved = new List<CityBuilding>(Contracts.ParcelCount);
+            int paidIndex=-1;
+            for (int i=0;i<Contracts.ParcelCount;i++)
             {
-                var order=Contracts[i];
+                var order=Contracts.Parcel(i);
+                if (!order.Reserved) paidIndex++;
                 double w=sizes.Width[(int)order.Kind], d=sizes.Depth[(int)order.Kind];
                 if (w<=0 || d<=0) { w=15; d=13; }
                 CityBuilding found=null;
@@ -219,21 +236,23 @@ namespace Orbis.Flat
                             var quad=CityGeometry.Quad(centre,axis,w*.5+pad,d*.5+pad);
                             if(!CityLayout.OnLand(this,centre,quad) || CityLayout.OnRoad(survey,quad))continue;
                             bool free=true;
-                            for(int j=0;j<plots.Count;j++)
-                                if(CityPoint.Distance(plots[j].Centre,centre)<w+d+plots[j].Width &&
+                            for(int j=0;j<reserved.Count;j++)
+                                if(CityPoint.Distance(reserved[j].Centre,centre)<w+d+reserved[j].Width &&
                                     CityGeometry.ConvexOverlap(occupied[j],quad)) {free=false;break;}
                             if(!free)continue;
                             found=new CityBuilding { Kind=order.Kind, Centre=centre, Axis=axis, Width=w, Depth=d,
                                 Footprint=CityGeometry.Quad(centre,axis,w*.5,d*.5), Construction=order.Construction,
-                                ContractIndex=i, Storeys=order.Kind==CityBuildingKind.Highrise?9:order.Kind==CityBuildingKind.Midrise?5:1 };
+                                ContractIndex=paidIndex, FrontageSlot=i, Storeys=order.Kind==CityBuildingKind.Highrise?9:order.Kind==CityBuildingKind.Midrise?5:1 };
                             selected=edge.Id;
                             score=cost;
                         }
                     }
                 }
                 if (found==null) continue;
-                plots.Add(found);
                 occupied.Add(CityGeometry.Quad(found.Centre,found.Axis,w*.5+.55,d*.5+.55));
+                reserved.Add(found);
+                if (order.Reserved) continue;
+                plots.Add(found);
                 Open(selected);
                 Field.FillPolygon(CityField.Urban,found.Footprint);
             }

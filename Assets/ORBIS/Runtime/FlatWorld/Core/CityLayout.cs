@@ -19,7 +19,7 @@ namespace Orbis.Flat
         public double Width, Depth;
         public CityFacility Facility;
         // Paid parcel in the settlement ledger. Ordinary generated buildings have no contract.
-        public int ContractIndex = -1, Construction;
+        public int ContractIndex = -1, FrontageSlot = -1, Construction;
     }
 
     // The ground each kind of building really covers, eaves and all (metres). The city view measures the

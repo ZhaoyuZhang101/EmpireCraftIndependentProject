@@ -254,6 +254,15 @@ namespace Orbis.Flat
             mature.RestoreWork(saved);
             Check(mature.CaptureWork().SequenceEqual(saved) && mature.ActiveModernSites.Count == 1 &&
                 mature.ModernPlanPositions[0] == new Vector2(20, 20), "Reload discarded a paid modern plot or changed its position");
+            mature.ModernStageOverride=(int)TownModernStage.Metropolis;
+            var modern=mature.CapturePaidStreets();
+            var tower=modern[modern.Count-1];
+            Check(tower.Kind==CityBuildingKind.Highrise && tower.Construction>0,"The paid building site lost its own block index");
+            mature.ModernStageOverride=(int)TownModernStage.Historic;
+            Check(mature.CapturePaidStreets().Count==modern.Count-1 && mature.CaptureWork().SequenceEqual(saved),
+                "The historical view must not place or cancel the paid tower crane");
+            mature.ModernStageOverride=(int)TownModernStage.Metropolis;
+            Check(mature.CapturePaidStreets().Signature==modern.Signature,"Modern site failed to return at the same stage");
             mature.RestartFromHall();
             FlatHarvestResources.StoreCargo(map, realm.Id, city.Id, new TownCargo { Wood = PioneerSettlementSystem.FoundingTimber - 1 });
             mature.AdvanceDevelopment(1200, 90);
@@ -280,6 +289,8 @@ namespace Orbis.Flat
             reopened.AdvanceDevelopment(4800,site.Population);
             Check(reopened.UrbanExpansionTier==0 && reopened.PioneerRank=="集镇",
                 "An idle market town spent stock on vacant city blocks");
+            var district=new CitySite { Seed=731, HalfExtent=560, Terrain=new CityViewTerrain(reopened,560) };
+            CityGrowth previous=null;
             foreach(var (population,stage) in new[] { (550,PioneerStage.SmallCity),
                 (1600,PioneerStage.LargeCity),(5000,PioneerStage.Metropolis) })
             {
@@ -305,7 +316,33 @@ namespace Orbis.Flat
                 Check(state.SequenceEqual(reload.CaptureWork()) && reload.PioneerRank==progress.Name &&
                     reload.PioneerGrowth.FinishedLots==progress.FinishedLots && reload.People.Length==0,
                     "Reload dropped completed expansion lots or spawned an offscreen crowd");
-                Debug.Log($"PIONEER DISTRICT PASS {population} {progress.Name} paid lots={progress.FinishedLots} byte-identical reload");
+                var order=reopened.CapturePaidStreets();
+                var streets=CityGrowth.FromContracts(district,order,2);
+                var published=CityLayout.Build(streets);
+                reload.ModernStageOverride=(int)TownModernStage.Historic;
+                var loaded=CityGrowth.FromContracts(district,reload.CapturePaidStreets(),2);
+                var doors=new CityStreetAccess(streets,published,district.HalfExtent);
+                Check(order.Count==streets.Frontages.Count && order.Count==published.Lots.Sum(l=>l.Buildings.Count)
+                    && loaded.Frontages.Count==order.Count && streets.Graph.Encode().SequenceEqual(loaded.Graph.Encode()),
+                    $"Published lots {streets.Frontages.Count}/{order.Count} or road graph changed on reload at {population}");
+                for (int i=0;i<order.Count;i++)
+                {
+                    var home=streets.Frontages[i];
+                    Check(home.ContractIndex==i && home.Kind==order[i].Kind && home.Centre.Equals(loaded.Frontages[i].Centre)
+                        && home.FrontageSlot==loaded.Frontages[i].FrontageSlot,
+                        $"Paid frontage {i} changed on reload at {population}");
+                }
+                if (previous!=null)
+                foreach(var old in previous.Frontages)
+                {
+                    var home=streets.Frontages.SingleOrDefault(x=>x.FrontageSlot==old.FrontageSlot);
+                    Check(home!=null && home.Kind==old.Kind && home.Centre.Equals(old.Centre) && home.Axis.Equals(old.Axis),
+                        $"Paid slot {old.FrontageSlot} moved during expansion to {population}");
+                }
+                Check(doors.Join(site,site.Offset(new Vector2(560,0)),out var endPoint) &&
+                    doors.Inward(site,endPoint.World(site)).Length>0,"New district lost its road entrance");
+                previous=streets;
+                Debug.Log($"PIONEER DISTRICT PASS {population} {progress.Name} paid lots={progress.FinishedLots}, published={order.Count} byte-identical reload");
             }
         }
 
