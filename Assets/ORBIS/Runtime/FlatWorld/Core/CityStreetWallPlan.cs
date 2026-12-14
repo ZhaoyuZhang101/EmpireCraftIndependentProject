@@ -102,7 +102,9 @@ namespace Orbis.Flat
                     closest=d;
                     station=vertex[k]+t*(vertex[k+1]-vertex[k]);
                 }
-                if (GateAt(station,HalfGate*2+2)>=0) continue;
+                // Leave room for both flanking towers and an actual section of
+                // wall. Several road segments can mark the very same land gate.
+                if (GateAt(station,Timber?10:24)>=0) continue;
                 var left=At(station-HalfGate); var right=At(station+HalfGate);
                 var u=(right-left).Normalized;
                 if (u.Length<.9) continue;

@@ -29,6 +29,43 @@ internal static class CityGrowthRegression
         return new CityGrowth(site);
     }
 
+    // Narrow, oblique headland with a widening landward end and a ridge. The size
+    // of people and houses is fixed, so the perimeter and road plan have to yield.
+    sealed class Headland : ICityTerrain
+    {
+        public bool IsWater(double x, double y) => x+.5*y > 320 || Math.Abs(y-.5*x) > 74 - .062*(x+.5*y);
+        public bool IsSteep(double x, double y) => x+.5*y < -350;
+    }
+    static void VerifyHeadland()
+    {
+        foreach (var form in new[]{CityForm.Grid, CityForm.Organic, CityForm.Radial})
+        {
+            var terrain = new Headland();
+            var site = new CitySite { Terrain=terrain, Form=form, Seed=443, HalfExtent=1000 };
+            site.AddTrunks(.48, 1.7, 3.6, 4.8);
+            var city=new CityGrowth(site);
+            foreach(int era in new[]{0,2,3})
+            {
+                city.Grow(era,era==0?600:era==2?4300:9300);
+                var wall=city.Walls.Last(w=>!w.Demolished);
+                bool Dry(CityPoint p) => !terrain.IsWater(p.X,p.Y) && !terrain.IsSteep(p.X,p.Y);
+                var p=wall.Outline;
+                int wet=0;
+                for (int i=0;i<p.Count;i++)
+                    for(int j=0;j<20;j++)
+                        if (!Dry(CityPoint.Lerp(p[i],p[(i+1)%p.Count],j*.05))) wet++;
+                var b=CityLayout.Build(city).Lots.SelectMany(l=>l.Buildings).ToArray();
+                int flooded=b.Count(x=>!Dry(x.Centre)||x.Footprint.Any(f=>!Dry(f)));
+                double length=p.Max(q=>q.X+q.Y*.5)-p.Min(q=>q.X+q.Y*.5);
+                double width=p.Max(q=>q.Y-q.X*.5)-p.Min(q=>q.Y-q.X*.5);
+                Console.WriteLine($"headland {form} era {era}: aspect={length/width:F2} wall invalid={wet} lots={b.Length} invalid={flooded}");
+                Check(wet==0 && flooded==0,$"headland {form} {era}: invaded water or ridge");
+                Check(era==0 || length>width*2.5,$"headland {form} {era}: did not follow the headland");
+                Check(b.Length>=10 && wall.Gates.Count>0,$"headland {form} {era}: empty city or no gate");
+            }
+        }
+    }
+
     static void VerifyStreetWalls()
     {
         int gates=0, walls=0, spans=0;
@@ -83,6 +120,7 @@ internal static class CityGrowthRegression
     public static void Run(string outDir)
     {
         var started = DateTime.UtcNow;
+        VerifyHeadland();
         VerifyStreetWalls();
         var city = NewCity(7);
         var snapshots = new List<(int era, byte[] graph, CityLayout layout)>();

@@ -27,7 +27,7 @@ namespace Orbis.Flat
         void BeginPeople(float seconds)
         {
             streetTime+=Mathf.Clamp(seconds,0,.16f);
-            if (frame.PixelsPerMetre>=1.55f && Town!=null && actors==null)
+            if (frame.PixelsPerMetre>=2.8f && Town!=null && actors==null)
                 actors=new HanTownVillager.StreetArt(site.Family??family);
             actors?.BeginStreets(frame.PixelsPerMetre,plan.Era>=4);
         }
@@ -82,7 +82,7 @@ namespace Orbis.Flat
         void DrawPeople()
         {
             WalkersDrawn = 0;
-            if (Town == null || frame.PixelsPerMetre < (routes == null ? 1.82f : 1.55f))
+            if (Town == null || frame.PixelsPerMetre < (routes == null ? 3.2f : 2.8f))
             {
                 ReleaseRoutes();
                 return;

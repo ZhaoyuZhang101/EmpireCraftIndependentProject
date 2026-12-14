@@ -135,6 +135,8 @@ namespace Orbis.Flat
             return e.Near ? e.NearSize : 0;
         }
         internal int Count => entries.Count;
+        internal float StreetRadius(int key) =>
+            entries.TryGetValue(key,out var e) && !e.PioneerMode && e.Half>0 ? 1.25f*e.Half : 0;
 
         // The drawing and the 3D renderer share this exact completed survey. Never expose a
         // worker's partly grown streets, nor the next preview behind an older map picture.
@@ -145,11 +147,26 @@ namespace Orbis.Flat
             return e.Kept;
         }
 
+        // A township at the edge of a close-up shares the same depth and lighting
+        // pass. Limit these static neighbours to the plans already in the near cache.
+        internal void Neighbours(int focus, List<TownSite> output)
+        {
+            output.Clear();
+            foreach(var e in entries.Values)
+                if (e.Site.Key!=focus && e.WantNear && StreetPlan(e.Site.Key)!=null) output.Add(e.Site);
+        }
+
         internal void SetPaperOpacity(int key, float opacity, FlatScrollNavigator nav)
         {
             if (!entries.TryGetValue(key, out var entry) || !entry.Mat) return;
             entry.SceneryWeight = Mathf.Clamp01(opacity) * nav.ParchmentSceneryWeight;
             entry.Mat.SetFloat(SceneryWeightId, entry.SceneryWeight);
+            if(entry.Outposts!=null) foreach(var o in entry.Outposts)
+            {
+                if(!o.Mat) continue;
+                o.SceneryWeight=entry.SceneryWeight;
+                o.Mat.SetFloat(SceneryWeightId,entry.SceneryWeight);
+            }
         }
         internal int PioneerBuildingCount(int siteKey) => entries.TryGetValue(siteKey, out var e) ? e.PioneerBuildings : -1;
         internal int PioneerConstructionCount(int siteKey) => entries.TryGetValue(siteKey, out var e) ? e.PioneerConstruction : -1;
@@ -214,7 +231,8 @@ namespace Orbis.Flat
                     continue;
                 }
                 // more than about two metres to a texel under the camera: paint the closest town finer
-                int nearSize = wantNear && rank == 0 && e.Half > 0 && ppm * e.Half * 2 / NearSize > 1.6f ? NearSizeClose : NearSize;
+                int nearSize = wantNear && rank == 0 && nav.CityMetresPerTile<=0 && e.Half > 0 &&
+                    ppm * e.Half * 2 / NearSize > 1.6f ? NearSizeClose : NearSize;
 
                 // what stage and size is the town at now? (asked every couple of seconds; it also records its history)
                 if (now >= e.NextCheck)
@@ -242,7 +260,7 @@ namespace Orbis.Flat
                 if (e.Task == null && stale && !e.Failed && e.History != null && workers.Count < MaxTasks && !usedSurveyBudget)
                 {
                     usedSurveyBudget = true;
-                    e.Survey ??= new CityViewTerrain.Survey(town, CityViewTerrain.MapHalfExtent);
+                    e.Survey ??= new CityViewTerrain.Survey(town, CityViewTerrain.MapHalfExtent, all);
                     if (e.Survey.Advance(System.Diagnostics.Stopwatch.GetTimestamp() + SurveyBudgetTicks))
                         Start(e, town, all, wantNear, nearSize);
                 }

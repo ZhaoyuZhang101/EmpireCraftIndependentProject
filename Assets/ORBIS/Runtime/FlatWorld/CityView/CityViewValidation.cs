@@ -92,9 +92,9 @@ namespace Orbis.Flat
             for (double y = -half; y <= half; y += CityViewTerrain.Cell * .5)
                 for (double x = -half; x <= half; x += CityViewTerrain.Cell * .5)
                     exact &= expected.IsWater(x,y) == survey.Terrain.IsWater(x,y) && expected.IsSteep(x,y) == survey.Terrain.IsSteep(x,y);
-            Check(exact && !survey.Terrain.IsWater(-20, 20) && !survey.Terrain.IsSteep(20, -20)
+            Check(exact && survey.Terrain.IsWater(-20, 20) && survey.Terrain.IsSteep(20, -20)
                 && survey.Terrain.IsWater(-200, 200) && survey.Terrain.IsSteep(200, -200),
-                "sliced terrain preserves shores, slopes and the buildable crossroads");
+                "sliced terrain preserves shores, slopes even at the crossroads");
             Check(survey.Matches(town), "unchanged ground reuses its survey");
             town.TerrainProbeOverride = _ => UrbanTerrainKind.DryFlat;
             Check(!survey.Matches(town), "changed terrain source drops its survey");

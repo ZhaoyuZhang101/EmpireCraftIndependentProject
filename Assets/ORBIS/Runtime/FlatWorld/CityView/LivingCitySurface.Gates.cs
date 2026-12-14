@@ -35,7 +35,7 @@ namespace Orbis.Flat
             gateInitialised=true;
             WatchDrawn=0;
             watchBudget=0;
-            if (Town==null || rings.Count==0 || frame.PixelsPerMetre<1.55f) return;
+            if (Town==null || rings.Count==0 || frame.PixelsPerMetre<2.8f) return;
             int assigned=0;
             foreach (var r in Town.People)
                 if (r.GuardRole==TownGuardRole.Infantry && (r.NightShift==Town.IsNight || martialLaw)) assigned++;

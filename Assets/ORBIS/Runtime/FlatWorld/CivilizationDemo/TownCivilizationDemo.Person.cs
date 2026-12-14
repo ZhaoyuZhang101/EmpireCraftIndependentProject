@@ -108,7 +108,10 @@ namespace Orbis.Flat
             string activity = found && r.Drawn ? r.Activity : st.Town.IsNight ? "已回家休息" : "现居" + st.Site.Name;
             if (inspected.IsRecorded)
             {
-                var p = r?.Record;
+                // Route windows and wardrobe batches are transient. An open card
+                // belongs to the citizen, even when their route is being rebuilt.
+                if ((uint)inspected.Id >= empire.People.Count) return false;
+                var p = empire.People[inspected.Id];
                 if (p == null || !p.Alive || p.City != st.Site.City) return false;
                 var role = PersonHousehold.Standing(empire,p,out bool allowed);
                 profile = new TownPersonProfile { Name=p.FullName(), Age=empire.AgeOf(p), Female=p.Sex==Sex.Female,

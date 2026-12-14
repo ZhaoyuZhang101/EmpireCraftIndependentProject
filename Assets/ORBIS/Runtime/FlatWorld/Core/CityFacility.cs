@@ -109,6 +109,7 @@ namespace Orbis.Flat
                         if (!outside && (CityLayout.OnRoad(city.Graph, quad) || CityLayout.OnWall(city, quad))) continue;
                         if (!outside && !marine)
                         {
+                            if(!CityLayout.OnLand(city,point,quad)) continue;
                             bool blocked = false;
                             foreach (var corner in quad) if (city.Field.IsBlocked(corner)) { blocked = true; break; }
                             if (blocked) continue;

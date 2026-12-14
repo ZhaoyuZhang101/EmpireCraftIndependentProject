@@ -7,10 +7,9 @@ namespace Orbis.Flat
     public sealed partial class FlatScrollNavigator
     {
         const float BaseTownLimit = 2000;
-        // One adult projects to about 62 px on a 900p frame. Derive the last stop from
-        // the view height, so a narrow foothill site and a flat capital have the same
-        // street scale. This changes the camera only; neighbourhoods don't take extra tiles.
-        internal float StreetClose => Mathf.Clamp(viewCamera ? viewCamera.pixelHeight/900f : 1f,.75f,2f)*52;
+        // Allow the full outdoor worker view on the same metre scale. The final
+        // stop is independent of the number of buildings or available coastline.
+        internal float StreetClose => Mathf.Clamp(viewCamera ? viewCamera.pixelHeight/900f : 1f,.75f,2f)*69;
         float streetLimit;
         float TownPixelLimit => Mathf.Max(BaseTownLimit, streetLimit);
         internal PlanetLocation ChartCentre => projection.Center;
@@ -18,9 +17,8 @@ namespace Orbis.Flat
         internal float StreetTilt => townOblique ? TownTilt : 0f;
         internal float CityMetresPerTile { get; private set; }
 
-        // Geographic convoys and individual people were map-size icons. Shrink them on
-        // the same continuous scale as the building footprints. The logarithmic blend
-        // avoids a last-frame jump where a very small local meter takes over.
+        // Transition from minimum-size transport symbols to the same physical metre
+        // as the houses. A full-size worker is already on this scale.
         internal float StreetScaleBlend => CityMetresPerTile <= 0 ? 0 :
             Mathf.SmoothStep(0,1,Mathf.InverseLerp(.035f,.43f,PixelsPerTile / CityMetresPerTile));
         internal float StreetModelScale(float regional, float tileAngle, float trueScale=1)
@@ -51,9 +49,9 @@ namespace Orbis.Flat
         float StreetWheel(float delta)
         {
             if (CityMetresPerTile<=0 || !IsFlat || !TownZoomAvailable) return delta;
-            float stop=ZoomForPixels(CityMetresPerTile*.33f);
+            float stop=ZoomForPixels(Mathf.Max(EntryPixels,CityMetresPerTile*1.4f));
             float start=delta*(targetZoom-zoom)<0 ? zoom : targetZoom;
-            const float gain=2.14f;
+            const float gain=1.48f;
             float at=start-stop;
             float end=(at<0 ? at/gain : at)+delta;
             return Mathf.Clamp(stop+(end<0 ? end*gain : end)-start,-24,24);
@@ -252,7 +250,10 @@ namespace Orbis.Flat
                 float full = Mathf.Max(start + 1, Mathf.Min(BaseTownLimit, Mathf.Max(320, start * 2)));
                 float street = CityMetresPerTile <= 0 ? 0 :
                     Mathf.SmoothStep(0,1,Mathf.InverseLerp(.75f,4.2f,pixels / CityMetresPerTile));
-                return (TownTiltDegrees + 13f * street) * Mathf.Deg2Rad * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(start, full, pixels));
+                float ordinary=Mathf.SmoothStep(0,1,Mathf.InverseLerp(start,full,pixels));
+                float urban=CityMetresPerTile>0 ? Mathf.SmoothStep(0,1,Mathf.InverseLerp(
+                    Mathf.Max(EntryPixels,CityMetresPerTile*1.2f),Mathf.Max(EntryPixels*2,CityMetresPerTile*7.5f),pixels)) : 0;
+                return (TownTiltDegrees + 13f * street) * Mathf.Deg2Rad * Mathf.Max(ordinary,urban);
             }
         }
 

@@ -379,7 +379,7 @@ namespace Orbis.Flat
         internal static float StreetScale(float pixels,float metresPerTile,float ordinary,float metres,float endPixelsPerMetre)
         {
             if(metresPerTile<=0 || pixels<=StreetStart)return ordinary;
-            float target=Mathf.Min(ordinary,metres/metresPerTile);
+            float target=metres/metresPerTile;
             float end=Mathf.Max(StreetStart*1.6f,metresPerTile*endPixelsPerMetre);
             float t=Mathf.Clamp01(Mathf.Log(pixels/StreetStart)/Mathf.Log(end/StreetStart));
             return ordinary*Mathf.Exp(Mathf.Log(target/ordinary)*t*t*(3-2*t));
@@ -387,11 +387,16 @@ namespace Orbis.Flat
 
         internal static float CloseStature(float pixels,float metresPerTile)
         {
+            if(metresPerTile>0)
+            {
+                float tMetres=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.7f,2.1f,pixels/metresPerTile));
+                return Mathf.Lerp(1,60f/metresPerTile,tMetres);
+            }
             if(pixels<=ShrinkFromPixelsPerTile)return 1;
             float t=Mathf.Clamp01(Mathf.Log(pixels/ShrinkFromPixelsPerTile)/Mathf.Log(ShrinkFullPixelsPerTile/ShrinkFromPixelsPerTile));
             float town=Mathf.Exp(Mathf.Log(MinStature)*t*t*(3-2*t));
             // Heights authored as 0.136..0.205 tiles become 8..12 metre trees. Shrubs remain smaller.
-            return StreetScale(pixels,metresPerTile,town,60f,.84f);
+            return town;
         }
 
         void Place(FlatTreeInstance tree,double lon,double lat,float heightInTiles,float variation,bool fill,float pixels,Rect rect)

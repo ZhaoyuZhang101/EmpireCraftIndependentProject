@@ -9,6 +9,7 @@ namespace Orbis.Flat
     // adjacent building faces sharing a planet-scale depth value, even on a 4096-wide world.
     internal sealed partial class LivingCitySurface : IDisposable
     {
+        internal const float StartPpm = 1.28f;
         const CameraEvent Event = CameraEvent.AfterForwardAlpha;
         static readonly int SceneId = Shader.PropertyToID("_LivingCityScene");
         static readonly int ShadowId = Shader.PropertyToID("_CityShadowHeights");
@@ -17,7 +18,7 @@ namespace Orbis.Flat
         static readonly int ClipId = Shader.PropertyToID("_CityClip");
         static readonly int RadialId = Shader.PropertyToID("_CityRadial");
         static readonly int OpacityId = Shader.PropertyToID("_CityOpacity");
-        readonly CommandBuffer commands = new CommandBuffer { name = "ORBIS / City streets" };
+        readonly CommandBuffer commands;
         readonly Camera camera;
         readonly Material surface, composite;
         readonly Dictionary<Mesh,List<Matrix4x4>> groups = new Dictionary<Mesh,List<Matrix4x4>>();
@@ -38,6 +39,7 @@ namespace Orbis.Flat
 
         public LivingCitySurface(Camera camera, TownAstarNavigation navigation)
         {
+            commands=new CommandBuffer { name = "ORBIS / City streets" };
             this.camera = camera;
             this.navigation = navigation;
             surface = MakeMaterial("CityStreet", true);
@@ -57,7 +59,7 @@ namespace Orbis.Flat
         {
             var next = focus != null ? maps.StreetPlan(focus.Key) : null;
             float ppm = next != null ? CityMapLayer.PixelsPerMetre(nav, focus, tileAngle) : 0;
-            if (next == null || ppm < .30f || !surface || !composite || !nav.IsFlat || nav.IsAtlas)
+            if (next == null || ppm < StartPpm || !surface || !composite || !nav.IsFlat || nav.IsAtlas)
             {
                 Hide();
                 return;
@@ -76,7 +78,7 @@ namespace Orbis.Flat
             frame = new CityStreetFrame(nav, camera, site, ppm);
             PrepareStreets();
             if (!streetBed && !pavingFailed) return;
-            float target = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.30f, .83f, ppm));
+            float target = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(StartPpm, 2.15f, ppm));
             fade = Mathf.MoveTowards(fade, target, Mathf.Min(.16f, dt * 5));
             if (fade <= 0) { Hide(); return; }
             if (!attached)
@@ -97,6 +99,7 @@ namespace Orbis.Flat
             lanternCount = 0;
             BeginPeople(seconds);
             DrawWalls(maps.SiegeOf(site.Key),dt);
+            DrawNeighbours(nav,maps,tileAngle,dt);
             BindLanterns();
             DrawPeople();
             actors?.PrepareStreets(nav.SurfaceMaterial,frame);
@@ -156,6 +159,11 @@ namespace Orbis.Flat
         void Enqueue(Mesh mesh, Matrix4x4 matrix)
         {
             if (!mesh) return;
+            if (districtOwner!=null)
+            {
+                districtOwner.Enqueue(mesh,placement*matrix);
+                return;
+            }
             if (!groups.TryGetValue(mesh, out var group)) groups.Add(mesh, group = new List<Matrix4x4>());
             group.Add(matrix);
         }
@@ -191,6 +199,7 @@ namespace Orbis.Flat
             HousesDrawn = Batches = 0;
             commands.Clear();
             if (plan != null) ResetPlan();
+            ReleaseDistricts();
         }
 
         void ResetPlan()

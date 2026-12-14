@@ -118,6 +118,21 @@ namespace Orbis.Flat
         // Clearance a building keeps from a wall line: the wall's own half thickness and room to walk behind it.
         public static double WallClearance(CityWall wall) => wall.Era == 0 ? 1.4 : 2.8;
 
+        internal static bool OnLand(CityGrowth city,CityPoint centre,IReadOnlyList<CityPoint> corners)
+        {
+            var terrain=city.Site.Terrain;
+            if(terrain==null) return true;
+            bool Dry(CityPoint p)=>!terrain.IsWater(p.X,p.Y) && !terrain.IsSteep(p.X,p.Y);
+            if(!Dry(centre)) return false;
+            for(int i=0;i<corners.Count;i++)
+            {
+                var a=corners[i]; var b=corners[(i+1)%corners.Count];
+                int n=Math.Max(1,(int)Math.Ceiling(CityPoint.Distance(a,b)/4));
+                for(int k=0;k<n;k++) if(!Dry(CityPoint.Lerp(a,b,(double)k/n))) return false;
+            }
+            return true;
+        }
+
         // Does a footprint touch a standing wall or stockade?
         public static bool OnWall(CityGrowth city, IReadOnlyList<CityPoint> fp)
         {
@@ -138,12 +153,11 @@ namespace Orbis.Flat
         }
 
         // Nothing stands in a wall, and no two buildings of different lots stand in each other: the grander
-        // building stays, the later one goes. (Buildings of one lot were set out together and already fit;
-        // terraces are meant to touch.)
+        // building stays, the later one goes. Check within a lot without extra margin so terraces may touch.
         static void Resolve(CityGrowth city, CityLayout layout)
         {
             const double cell = 90;
-            var placed = new Dictionary<long, List<(CityPoint[] quad, int lot)>>();
+            var placed = new Dictionary<long, List<(CityPoint[] quad, int lot, CityPoint[] footprint)>>();
             bool Clash(CityBuilding b, int lot, CityPoint[] quad)
             {
                 int ci = (int)Math.Floor(b.Centre.X / cell), cj = (int)Math.Floor(b.Centre.Y / cell);
@@ -151,7 +165,7 @@ namespace Orbis.Flat
                     for (int j = cj - 1; j <= cj + 1; j++)
                         if (placed.TryGetValue(((long)i << 32) ^ (uint)j, out var list))
                             foreach (var other in list)
-                                if (other.lot != lot && CityGeometry.ConvexOverlap(quad, other.quad)) return true;
+                                if (other.lot == lot ? CityGeometry.ConvexOverlap(b.Footprint,other.footprint) : CityGeometry.ConvexOverlap(quad, other.quad)) return true;
                 return false;
             }
             var remove = new HashSet<CityBuilding>();
@@ -163,10 +177,10 @@ namespace Orbis.Flat
                         // modern buildings carry eaves, balconies and canopies a little beyond the size asked for
                         double margin = sizes.Fixed(b.Kind) ? .15 : 1.0;
                         var quad = CityGeometry.Quad(b.Centre, b.Axis, b.Width / 2 + margin, b.Depth / 2 + margin);
-                        if (OnWall(city, b.Footprint) || Clash(b, l, quad)) { remove.Add(b); continue; }
+                        if (!OnLand(city,b.Centre,quad) || OnWall(city, b.Footprint) || Clash(b, l, quad)) { remove.Add(b); continue; }
                         long key = ((long)(int)Math.Floor(b.Centre.X / cell) << 32) ^ (uint)(int)Math.Floor(b.Centre.Y / cell);
-                        if (!placed.TryGetValue(key, out var mine)) placed[key] = mine = new List<(CityPoint[], int)>();
-                        mine.Add((quad, l));
+                        if (!placed.TryGetValue(key, out var mine)) placed[key] = mine = new List<(CityPoint[], int, CityPoint[])>();
+                        mine.Add((quad, l, b.Footprint));
                     }
             if (remove.Count > 0) foreach (var lot in layout.Lots) lot.Buildings.RemoveAll(remove.Contains);
         }

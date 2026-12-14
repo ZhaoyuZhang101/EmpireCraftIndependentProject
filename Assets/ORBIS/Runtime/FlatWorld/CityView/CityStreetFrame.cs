@@ -9,7 +9,7 @@ namespace Orbis.Flat
     internal readonly struct CityStreetFrame
     {
         public readonly Matrix4x4 Clip;
-        public readonly Vector3 Centre, Right, Up, Forward;
+        public readonly Vector3 Centre, Right, Up, Forward, ChartEast;
         public readonly Vector3 Radial;
         public readonly Rect Viewport;
         public readonly float PixelsPerMetre, Radius;
@@ -27,6 +27,7 @@ namespace Orbis.Flat
             Radial = new Vector3((float)normal.X, (float)normal.Y, (float)normal.Z);
             var eastAxis = new Vector3((float)PlanetVector.Dot(east, chart.East), 0,
                 (float)PlanetVector.Dot(north, chart.East)).normalized;
+            ChartEast=eastAxis;
             var northAxis = Vector3.Cross(eastAxis, Vector3.up);
             float tilt = nav.StreetTilt;
             Forward = ((northAxis * .92718385f - eastAxis * .3746066f) * Mathf.Sin(tilt)

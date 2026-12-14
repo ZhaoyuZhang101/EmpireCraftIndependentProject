@@ -56,6 +56,12 @@ namespace Orbis.Flat
             FlatSkyRenderer.CopySurfaceLighting(nav.SurfaceMaterial,paving);
             paving.SetMatrix(ClipId,frame.Clip);
             paving.SetVector(RadialId,frame.Radial);
+            foreach(var n in adjoining)
+            {
+                if (!n.drawing || !n.streetBed) continue;
+                commands.DrawMesh(n.streetBed,n.placement,paving,0,0);
+                Batches++;
+            }
             commands.DrawMesh(streetBed,Matrix4x4.identity,paving,0,0);
             Batches++;
         }

@@ -144,13 +144,13 @@ namespace Orbis.Flat
             // The reference street view has an adult about 64 pixels tall on a 900px frame.
             // Increase the room available to the camera. Never rescale the resident to fit.
             var near = new Vector2(doorway.x,doorway.z)+(new Vector2((float)gate.Outside.X,(float)gate.Outside.Y)*7);
-            nav.BeginTownView(site.Offset(near * CityViewTerrain.TownMetresPerCityMetre),ppt*1.15f,app.CalendarDay);
+            nav.BeginTownView(site.Offset(near * CityViewTerrain.TownMetresPerCityMetre),ppt*2.35f,app.CalendarDay);
             await Frames(8);
             var cursor = cam.pixelRect.center+new Vector2(-17,11);
             var anchor = layer.Frame.Ground(cursor);
             float drift=0;
             int count=0;
-            while(count<18 && layer.Frame.PixelsPerMetre<51.5f)
+            while(count<24 && layer.Frame.PixelsPerMetre<68.5f)
             {
                 demo.BeforeWheel(cursor,-3);
                 nav.Wheel(-3,cursor,app.CalendarDay);
@@ -161,7 +161,8 @@ namespace Orbis.Flat
             await Frames(42);
             float actor=(layer.Frame.Screen(anchor+Vector3.up*1.68f)-layer.Frame.Screen(anchor)).magnitude;
             Report($"wheel {count} steps, cursor slip {drift:F3}px, adult {actor:F2}px, street {layer.Frame.PixelsPerMetre:F2}px/m");
-            Check(actor>=58 && actor<=68,"city cannot be enlarged to match reference worker");
+            Check(actor>=80 && actor<=84 && Math.Abs(ppt*69-4058.8f)<1,"camera cannot reach original worker scale");
+            Check(CityViewTerrain.TownMetresPerCityMetre==1,"original workers must not be scaled to the map plan");
             Check(drift<=3.5f,"street slips away under wheel");
             Vector3 at = doorway + new Vector3((float)gate.Outside.X,0,(float)gate.Outside.Y)*5;
             nav.BeginTownView(site.Offset(new Vector2(at.x,at.z)*CityViewTerrain.TownMetresPerCityMetre),ppt*52,app.CalendarDay);
@@ -184,6 +185,25 @@ namespace Orbis.Flat
                 cam = Camera.main;
                 site = demo.DemonstrationSite;
                 Report($"world={app.World.Width}, site={site.Name}/{site.Key} family={site.ArchitectureFamily} population={site.Population} live={CityViewBuilder.EraOf(site)} scale={site.Scale}");
+                if (Mode=="Terrain")
+                {
+                    var town=demo.DevelopmentAt(site.Key);
+                    var others = new TownSiteCatalog(site.City.World);
+                    others.Refresh();
+                    foreach(var other in others.Sites.Where(s=>s.Key!=site.Key).OrderBy(s=>site.LocalMetres(s.Location).magnitude).Take(20))
+                        Report($"{other.Key}: {other.Name} {site.LocalMetres(other.Location)} {(other.Village?"village":"town")}");
+                    for(int y=360;y>=-360;y-=12)
+                    {
+                        var line="";
+                        for(int x=-540;x<=540;x+=12)
+                            line+=(x==0 && y==0) ? "+" : town.SampleUrbanTerrain(new Vector2(x,y)) switch {
+                            UrbanTerrainKind.DryFlat=>".", UrbanTerrainKind.River=>"R", UrbanTerrainKind.SteepSlope=>"^",_=>"~" };
+                        Report(line);
+                    }
+                    Check(Mathf.Abs(1-CityViewTerrain.TownMetresPerCityMetre)<.0001f, "The town and its workers must use a common metre");
+                    Report("PASS");
+                    code=0;return;
+                }
                 var root = app.GetComponentInChildren<UIDocument>().rootVisualElement;
                 root.Q<DropdownField>("layer").index = (int)MapLayer.Natural;
                 var grid = root.Q<Toggle>("grid");
@@ -192,7 +212,7 @@ namespace Orbis.Flat
                 if (contours != null) contours.value = false;
                 app.GetComponentInChildren<FlatMapRenderer>().CompleteLayerWarmup();
                 CityMapLayer.PreviewEra = 2;
-                nav.BeginTownView(site.Location, 1050, app.CalendarDay);
+                nav.BeginTownView(site.Location, 70, app.CalendarDay);
                 await Wait(() => demo.CityMaps != null && demo.CityMaps.HasNear(site.Key) && !nav.UsingShaderPreview, "first plan");
                 await Frames(12);
                 var plan = demo.CityMaps.StreetPlan(site.Key);
@@ -200,14 +220,15 @@ namespace Orbis.Flat
                 Report($"plan {plan.Era}, {plan.City.Graph.Nodes.Count} nodes, {plan.City.Graph.Edges.Count(e=>e.Alive)} roads, " +
                     $"{plan.Layout.Lots.Sum(l=>l.Buildings.Count)} lots, {plan.City.Walls.Count(w=>!w.Demolished)} walls, {plan.City.Walls.Sum(w=>w.Gates.Count)} gates.");
                 Shot("overview");
-                nav.BeginTownView(site.Location, 2000, app.CalendarDay);
+                nav.BeginTownView(site.Location, 87, app.CalendarDay);
                 await Frames(16);
                 Shot("map");
                 Check(ReferenceEquals(plan, demo.CityMaps.StreetPlan(site.Key)), "Zoom rebuilt the city");
                 if (Mode != "Baseline")
                 {
                     float ppt = 1f / CityMapLayer.PixelsPerMetre(nav,site,Mathf.PI*2/app.World.Width) * nav.PixelsPerTile;
-                    foreach (float resolution in new[]{1.15f, 4.5f, 11f})
+                    Report($"tile span={ppt:F2}m, actual worker metre={site.Scale*app.World.Width/(Mathf.PI*2):F5} tiles");
+                    foreach (float resolution in new[]{2.35f, 4.5f, 11f})
                     {
                         nav.BeginTownView(site.Location, ppt*resolution, app.CalendarDay);
                         await Wait(()=>demo.InStreets && demo.Streets.HousesDrawn>0,"street view");
@@ -223,8 +244,8 @@ namespace Orbis.Flat
                         Check((frame.Ground(frame.Screen(test))-test).magnitude < .02f, "street pick projection");
                         Check(ReferenceEquals(layer.Plan,plan), "lost published plan");
                         Check(Mathf.Abs(frame.PixelsPerMetre-resolution) < .02, "zoom clamp");
-                        Report($"models={layer.HousesDrawn}, batches={layer.Batches}, opacity={demo.InStreets}");
-                        if (resolution < 1.5f)
+                        Report($"models={layer.HousesDrawn}, adjacent={layer.AdjacentSites}, batches={layer.Batches}, opacity={demo.InStreets}");
+                        if (resolution < 2.5f)
                             Check(layer.ResidentCount == 0 && layer.RouteSearches == 0, "street agents active at map zoom");
                         if (resolution >= 4)
                         {
@@ -250,8 +271,10 @@ namespace Orbis.Flat
                                     "street resident not pickable");
                                 Check(demo.Inspected==selected.Person && demo.TryReadPerson(out var card) &&
                                     !string.IsNullOrEmpty(card.Name) && !string.IsNullOrEmpty(card.Family),"missing street profile");
-                                await Frames(12);
                                 var window = root.Q<VisualElement>("townPersonWindow");
+                                await Frames(12);
+                                Report($"profile {selected.Person.Id} record={selected.Person.IsRecorded} selection={demo.Inspected.Id} active={demo.Inspected.IsValid} site={layer.Site?.Key} visible={window?.resolvedStyle.display} residents={layer.ResidentCount} name={selected.Name}");
+                                Shot("people");
                                 Check(window!=null && window.resolvedStyle.display!=DisplayStyle.None &&
                                     window.Q<Label>("townPersonHealth").text.Contains("/ 100"),"person window did not open");
                                 Report("resident card "+window.Q<Label>("townPersonName").text+" shown");
@@ -334,7 +357,7 @@ namespace Orbis.Flat
                         await CheckStreetScale(layer,ppt,gate);
 
                     }
-                    nav.BeginTownView(site.Location, 440, app.CalendarDay);
+                    nav.BeginTownView(site.Location, 70, app.CalendarDay);
                     await Frames(12);
                     Check(!demo.InStreets && demo.Streets.HousesDrawn==0,"still rendering residents offscreen");
                     Check(demo.Streets.ResidentCount==0 && demo.Streets.RouteSearches==0,"resident graph retained offscreen");

@@ -320,6 +320,17 @@ namespace Orbis.Flat
             return true;
         }
 
+        // The camera can be over the far gate even when the founding junction
+        // is several screens away. Use the published plan, not the demo's hut radius.
+        float ReachMetres(TownSite s)
+        {
+            bool known=states.TryGetValue(s.Key,out var town);
+            if(!FlatCityMaps || (known && town.PioneerFounded))
+                return known?town.UrbanOuterRadiusMetres:(s.Village?13f:18f);
+            float extent=cityMaps?.StreetRadius(s.Key)??0;
+            return extent>0 ? extent : s.Village ? 145f : 510f;
+        }
+
         internal void BeforeWheel(Vector2 screen, float delta)
         {
             if (delta >= 0 || !RegionVisible || !nav.TryGetPlanetLocation(screen, out var loc)) return;
@@ -331,7 +342,8 @@ namespace Orbis.Flat
             }
             foreach (var site in visible)
             {
-                float outerMetres = states.TryGetValue(site.Key, out var st) ? st.UrbanOuterRadiusMetres : (site.Village ? 13f : 18f);
+                float outerMetres=ReachMetres(site);
+                states.TryGetValue(site.Key,out var st);
                 if (TownRoadNetwork.Separation(loc, site.Location) >= site.Scale * outerMetres + tileAngle * .14f) continue;
                 wheelSite = site.Key;
                 nav.SetTownZoomAvailable(true);
@@ -352,14 +364,23 @@ namespace Orbis.Flat
             var cityRect = Rect.MinMaxRect(rect.xMin - cityMargin, rect.yMin - cityMargin, rect.xMax + cityMargin, rect.yMax + cityMargin);
             foreach (var site in catalog.Sites)
             {
-                if (TownRoadNetwork.Separation(site.Location, center) > reach + (site.Village ? tileAngle * 1.4f : tileAngle * 5.4f)) continue;
+                double separation=TownRoadNetwork.Separation(site.Location,center);
+                float radius=ReachMetres(site)*site.Scale;
+                if (separation > reach + Mathf.Max(radius, tileAngle*(site.Village?1.4f:5.4f))) continue;
                 // A close-up can show a neighbourhood whose founding junction lies outside
                 // the draped terrain mesh. Keep the site's cache alive while crossing it.
-                if (nav.CityMetresPerTile > 0 && TownRoadNetwork.Separation(site.Location, center) < site.Scale * 74
+                if (FlatCityMaps && separation < radius+reach
                     || nav.TryProjectLocationToScreen(site.Location, out var point) && (site.Village ? villageRect : cityRect).Contains(point))
                     visible.Add(site);
             }
-            visible.Sort((a, b) => TownRoadNetwork.Separation(a.Location, center).CompareTo(TownRoadNetwork.Separation(b.Location, center)));
+            double Score(TownSite s)
+            {
+                double d=TownRoadNetwork.Separation(s.Location,center);
+                if(!FlatCityMaps) return d;
+                double outside=Math.Max(0,d-s.Scale*ReachMetres(s));
+                return d*(s.Village?1/.38:1/.62)+outside*3;
+            }
+            visible.Sort((a,b)=>Score(a).CompareTo(Score(b)));
             if (visible.Count > 24) visible.RemoveRange(24, visible.Count - 24);
             visibleKeys.Clear();
             foreach (var site in visible) visibleKeys.Add(site.Key);
@@ -382,7 +403,7 @@ namespace Orbis.Flat
             {
                 double sep = TownRoadNetwork.Separation(s.Location, center);
                 float outerM = states.TryGetValue(s.Key, out var st) ? st.UrbanOuterRadiusMetres : (s.Village ? 13f : 18f);
-                double score = sep - s.Scale * outerM;
+                double score = FlatCityMaps ? Score(s) : sep - s.Scale * outerM;
                 if (score < bestNearScore) { bestNearScore = score; near = s; }
             }
             roads.CheckTerrain();
@@ -669,8 +690,7 @@ namespace Orbis.Flat
             if (aimed) focus = byKey[wheelSite.Value];
             else wheelSite = null;
             float distance = focus == null ? float.MaxValue : (float)TownRoadNetwork.Separation(focus.Location, center) / tileAngle;
-            float focusOuterMetres = focus != null && states.TryGetValue(focus.Key, out var focusState)
-                ? focusState.UrbanOuterRadiusMetres : (focus != null && focus.Village ? 13f : 18f);
+            float focusOuterMetres = focus!=null ? ReachMetres(focus) : 0;
             float radius = focus == null ? 0 : focus.Scale * focusOuterMetres / tileAngle;
             float inputMargin = Mathf.Clamp(100f / nav.PixelsPerTile, .07f, .3f);
             bool overTown = RegionVisible && (aimed || distance < radius + inputMargin + (detailed == null ? 0 : .06f));
@@ -767,7 +787,7 @@ namespace Orbis.Flat
                 cityMaps.Draw(nav, visible, s => states[s.Key], catalog.Sites, s => detailed != null && detailed.Site == s, SiegeMarks, tileAngle, Time.unscaledTime);
                 // with the camera on a town, a button under its name opens the real-scale view
                 bool enter = overTown && host.StreetViewEnabled && activeBattle == null && detailed == null;
-                if (enter && focus.Scale > 0 && CityMapLayer.PixelsPerMetre(nav, focus, tileAngle) > .30f)
+                if (enter && focus.Scale > 0 && CityMapLayer.PixelsPerMetre(nav, focus, tileAngle) > LivingCitySurface.StartPpm)
                     streetView ??= new LivingCitySurface(cameraView,paths);
                 if (InStreets && (!enter || streetView.Site.Key != focus.Key)) ClosePerson();
                 if (enter && streetView != null) states[focus.Key].SampleNightWatch(host.CalendarDay,sun);
