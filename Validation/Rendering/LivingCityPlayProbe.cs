@@ -135,6 +135,7 @@ namespace Orbis.Flat
                         await Frames(24);
                         var layer = demo.Streets;
                         var frame = layer.Frame;
+                        Check(layer.Paved,"missing road mesh");
                         var test = new Vector3(23,0,18);
                         Check((frame.Ground(frame.Screen(test))-test).magnitude < .02f, "street pick projection");
                         Check(ReferenceEquals(layer.Plan,plan), "lost published plan");

@@ -37,6 +37,8 @@ namespace Orbis.Flat
         {
             this.camera = camera;
             surface = MakeMaterial("CityStreet", true);
+            paving = MakeMaterial("CityStreet", false);
+            if (paving) paving.EnableKeyword("CITY_PAVING");
             composite = MakeMaterial("CityStreetComposite", false);
         }
 
@@ -67,6 +69,8 @@ namespace Orbis.Flat
             }
             site = focus;
             frame = new CityStreetFrame(nav, camera, site, ppm);
+            PrepareStreets();
+            if (!streetBed && !pavingFailed) return;
             float target = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(.30f, .83f, ppm));
             fade = Mathf.MoveTowards(fade, target, Mathf.Min(.16f, dt * 5));
             if (fade <= 0) { Hide(); return; }
@@ -91,6 +95,7 @@ namespace Orbis.Flat
             commands.GetTemporaryRT(SceneId,desc,FilterMode.Bilinear);
             commands.SetRenderTarget(SceneId);
             commands.ClearRenderTarget(true,true,Color.clear);
+            DrawStreets(nav);
             Submit(surface, 0);
             commands.Blit(SceneId,BuiltinRenderTextureType.CameraTarget,composite,0);
             commands.ReleaseTemporaryRT(SceneId);
@@ -141,6 +146,7 @@ namespace Orbis.Flat
             groups.Clear();
             blocks.Clear();
             ReleaseHouses();
+            ReleaseStreets();
             plan = null;
             site = null;
         }
@@ -150,6 +156,7 @@ namespace Orbis.Flat
             Hide();
             commands.Release();
             if (surface) UnityEngine.Object.Destroy(surface);
+            if (paving) UnityEngine.Object.Destroy(paving);
             if (composite) UnityEngine.Object.Destroy(composite);
         }
     }

@@ -1,0 +1,662 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.Rendering;
+
+namespace Orbis.Flat
+{
+    // One independently disposable mesh. Only CreateMesh touches Unity objects.
+    internal sealed class CityStreetPaving
+    {
+        // TEXCOORD0 = metres. TEXCOORD1 = surface, signed distance from kerb (or asphalt half-length).
+        // Keep the surface numbers in sync with CityStreetPaving.cginc.
+        enum Surface
+        {
+            Plain, Earth, Grass, Crops, Setts, Flags, Brick, Concrete, Track,
+            Planks, Macadam, Asphalt, Avenue, Motorway, Ballast
+        }
+
+        const float RoadY = .056f, WalkY = .101f, BallastY = .043f;
+        const double Lip = .068; // fraction of a pavement occupied by its bevel
+        const double Eps = 1e-8, CornerReach = 6;
+        static Color32 C(byte r, byte g, byte b) => new Color32(r, g, b, 255);
+        static Color32 Tint(Color32 a, Color32 b, double mix) =>
+            C((byte)(a.r + (b.r - a.r) * mix), (byte)(a.g + (b.g - a.g) * mix), (byte)(a.b + (b.b - a.b) * mix));
+        static Vector3 V(CityPoint p, float y) => new Vector3((float)p.X, y, (float)p.Y);
+        static Vector2 UV(CityPoint p, CityPoint u) => new Vector2((float)CityPoint.Dot(p, u), (float)CityPoint.Dot(p, u.Perp));
+
+        readonly List<Vector3> vertices, normals;
+        readonly List<Vector2> uv, data;
+        readonly List<Color32> colours;
+        readonly List<int> triangles;
+
+        CityStreetPaving(int capacity)
+        {
+            vertices = new List<Vector3>(capacity);
+            normals = new List<Vector3>(capacity);
+            uv = new List<Vector2>(capacity);
+            data = new List<Vector2>(capacity);
+            colours = new List<Color32>(capacity);
+            triangles = new List<int>(capacity + capacity / 2);
+        }
+
+        internal Mesh CreateMesh()
+        {
+            var mesh = new Mesh
+            {
+                name = "City streets and courtyards",
+                indexFormat = vertices.Count > 65535 ? IndexFormat.UInt32 : IndexFormat.UInt16
+            };
+            mesh.SetVertices(vertices); mesh.SetNormals(normals); mesh.SetColors(colours);
+            mesh.SetUVs(0, uv); mesh.SetUVs(1, data);
+            mesh.SetTriangles(triangles, 0, true);
+            return mesh;
+        }
+
+        void Vertex(Vector3 position, Vector3 normal, Color32 colour, Vector2 tex, Surface surface, float detail)
+        {
+            vertices.Add(position); normals.Add(normal); colours.Add(colour);
+            uv.Add(tex); data.Add(new Vector2((int)surface, detail));
+        }
+
+        void Triangle(int a, int b, int c)
+        {
+            Vector3 cross = Vector3.Cross(vertices[b] - vertices[a], vertices[c] - vertices[a]);
+            float facing = Vector3.Dot(cross, normals[a]);
+            if (Math.Abs(facing) < 1e-7f || facing * facing < cross.sqrMagnitude * .995f) return; // corners which collapsed during conversion to float
+            triangles.Add(a);
+            triangles.Add(facing > 0 ? b : c);
+            triangles.Add(facing > 0 ? c : b);
+        }
+
+        internal static CityStreetPaving Bake(CityGrowth city, CityLayout layout, CityPoint centre, double halfExtent)
+        {
+            if (city == null || layout == null || halfExtent <= 0) return new CityStreetPaving(0);
+            var g = city.Graph;
+            var corner = new CityPoint(halfExtent, halfExtent);
+            var roads = new Dictionary<int, Road>();
+            var visible = new List<Road>();
+            var soil = C(city.Site.Soil.r, city.Site.Soil.g, city.Site.Soil.b);
+            double widest = CityStreetGraph.HalfWidth(StreetClass.Expressway) + .5;
+
+            Road GetRoad(StreetEdge e)
+            {
+                if (!roads.TryGetValue(e.Id, out var r))
+                    roads.Add(e.Id, r = new Road(g, e, city.Era, soil));
+                return r;
+            }
+
+            foreach (int id in g.EdgesNear(centre - corner, centre + corner, widest))
+            {
+                var r = GetRoad(g.Edges[id]);
+                if (r.Length > .001 && r.InView(centre, halfExtent)) visible.Add(r);
+            }
+            var mesh = new CityStreetPaving(visible.Count * (city.Era <= 1 ? 70 : 105));
+            mesh.Ground(city, layout, centre, halfExtent, soil);
+            var neighbours = new List<Road>();
+            var nearby = new List<Road>();
+            foreach (var r in visible)
+            {
+                if (r.Rail) { mesh.Railway(r, city.Era); continue; }
+                // Include outside neighbours of a visible edge. A camera pan must not alter a junction.
+                neighbours.Clear(); nearby.Clear();
+                foreach (int id in g.EdgesNear(r.A, r.B, widest + r.Half + CornerReach))
+                {
+                    var e = g.Edges[id];
+                    if (id == r.Id || e.Class == StreetClass.Rail) continue;
+                    var other = GetRoad(e);
+                    if (other.Length <= .001 || !r.Touches(other, CornerReach)) continue;
+                    nearby.Add(other);
+                    if (r.Touches(other)) neighbours.Add(other);
+                }
+                mesh.Street(r, neighbours, city.Era, nearby);
+            }
+            return mesh;
+        }
+
+        // A capsule made of straight facets. On a facet the distance from the outer edge,
+        // measured in pavement widths, is affine. Its maximum over the facets describes the
+        // whole road: -1 is the kerb, 0 is the outside of the walk.
+        readonly struct Plane
+        {
+            public readonly CityPoint N;
+            readonly double c;
+            public Plane(CityPoint n, double offset) { N = n; c = offset; }
+            public double At(CityPoint p) => CityPoint.Dot(p, N) + c;
+            public static Plane operator -(Plane a, Plane b) => new Plane(a.N - b.N, a.c - b.c);
+            public Plane Level(double h) => new Plane(N, c - h);
+            public Plane Bisect(Plane other) => new Plane((N + other.N) * .5, (c + other.c) * .5);
+        }
+
+        const int Cap = 4, Side = Cap + 1, Sectors = Side * 2;
+        sealed class Road
+        {
+            public readonly int Id;
+            public readonly CityPoint A, B, U, L, Mid;
+            public readonly double Half, Length, Walk, FreeA, FreeB;
+            public readonly Surface Finish;
+            public readonly Color32 Stone;
+            public readonly bool Rail, Bridge, Tracks;
+            public readonly CityPoint[] Rim;
+            public readonly Plane[] Planes;
+
+            public Road(CityStreetGraph graph, StreetEdge e, int era, Color32 soil)
+            {
+                Id = e.Id; Bridge = e.Bridge; Rail = e.Class == StreetClass.Rail;
+                A = graph.PA(e); B = graph.PB(e); Mid = (A + B) * .5;
+                Length = (B - A).Length; U = (B - A).Normalized; L = U.Perp;
+                Tracks = era <= 1;
+                Half = Rail ? 2.2 : Tracks ? (e.Class == StreetClass.Trunk ? 3.2 : 1.5)
+                    : CityStreetGraph.HalfWidth(e.Class) + .33;
+                if (Rail || Length <= .001) return;
+                Walk = Tracks ? Half : .32 + Half * .163;
+                if (Bridge)
+                {
+                    FreeA = TrackClearance(graph, e.A);
+                    FreeB = TrackClearance(graph, e.B);
+                }
+                bool lane = e.Class == StreetClass.Lane, local = e.Class == StreetClass.Street;
+                if (Tracks)
+                {
+                    Finish = Bridge ? Surface.Planks : Surface.Track;
+                    Stone = Bridge ? C(151, 115, 78) : Tint(soil, C(233, 214, 180), e.Class == StreetClass.Trunk ? .57 : .41);
+                }
+                else if (era <= 3 || lane && e.Era <= 3 || era == 4 && local && e.Era <= 3)
+                {
+                    Finish = lane || local ? Surface.Setts : Surface.Flags;
+                    Stone = Bridge ? C(177, 164, 144) : lane ? Tint(soil, C(190, 173, 147), .72)
+                        : local ? C(191, 176, 152) : e.Class == StreetClass.Arterial ? C(209, 192, 163) : C(201, 182, 154);
+                }
+                else if (era == 4)
+                {
+                    Finish = local || lane ? Surface.Brick : Surface.Macadam;
+                    Stone = local || lane ? C(158, 132, 111) : C(141, 134, 121);
+                }
+                else
+                {
+                    Finish = e.Class == StreetClass.Expressway ? Surface.Motorway : lane || local ? Surface.Asphalt : Surface.Avenue;
+                    Stone = lane || local ? C(133, 130, 122) : C(105, 105, 101);
+                }
+                Rim = new CityPoint[Sectors]; Planes = new Plane[Sectors];
+                for (int i = 0; i <= Cap; i++)
+                {
+                    double t = i * (Math.PI / Cap);
+                    var offset = (U * Math.Sin(t) - L * Math.Cos(t)) * Half;
+                    Rim[1 + i] = B + offset;
+                    Rim[(Side + 1 + i) % Sectors] = A - offset;
+                }
+                for (int i = 0; i < Sectors; i++)
+                {
+                    var normal = (Rim[i] - Rim[(i + 1) % Sectors]).Normalized.Perp;
+                    normal *= 1 / (Walk * (i % Side == 0 ? 1 : Math.Cos(.5 * Math.PI / Cap)));
+                    Planes[i] = new Plane(normal, -CityPoint.Dot(Rim[i], normal));
+                }
+            }
+
+            double TrackClearance(CityStreetGraph graph, int node)
+            {
+                double clearance = 0;
+                foreach (int id in graph.Nodes[node].Edges)
+                {
+                    var track = graph.Edges[id];
+                    if (!track.Alive || track.Class != StreetClass.Rail) continue;
+                    var axis = (graph.PB(track) - graph.PA(track)).Normalized;
+                    clearance = Math.Max(clearance, (2.4 + Half * Math.Abs(CityPoint.Dot(axis, U))) /
+                        Math.Max(.001, Math.Abs(CityPoint.Cross(axis, U))));
+                }
+                return clearance;
+            }
+
+            public bool Spans(CityPoint p)
+            {
+                double d = CityPoint.Dot(p - A, U);
+                return d > .005 && d < Length - .005;
+            }
+
+            public bool InView(CityPoint p, double h)
+            {
+                // Separating axes of the square and the buffered line segment.
+                return Math.Abs(p.X - Mid.X) <= h + Half + Math.Abs(B.X - A.X) * .5 &&
+                    Math.Abs(p.Y - Mid.Y) <= h + Half + Math.Abs(B.Y - A.Y) * .5 &&
+                    Math.Abs(CityPoint.Dot(p - Mid, L)) <= h * (Math.Abs(L.X) + Math.Abs(L.Y)) + Half;
+            }
+
+            public bool Touches(Road r, double extra = 0)
+            {
+                // The street graph is planar; every crossing has already been split at a shared node.
+                double reach = Half + r.Half + extra;
+                return CityGeometry.SegmentDistance(r.A, A, B, out _) < reach ||
+                    CityGeometry.SegmentDistance(r.B, A, B, out _) < reach ||
+                    CityGeometry.SegmentDistance(A, r.A, r.B, out _) < reach ||
+                    CityGeometry.SegmentDistance(B, r.A, r.B, out _) < reach;
+            }
+        }
+
+        // Intersect the lower envelope of the roads on the CPU. Only one road owns any
+        // piece of pavement, even at acute junctions or on a link shorter than a street is wide.
+        // Pool the scratch polygons per bake rather than allocating per cut.
+        readonly Stack<List<CityPoint>> pool = new Stack<List<CityPoint>>();
+        readonly List<List<CityPoint>> pieces = new List<List<CityPoint>>();
+        List<CityPoint> Rent() => pool.Count > 0 ? pool.Pop() : new List<CityPoint>(10);
+        void Return(List<CityPoint> p) { p.Clear(); pool.Push(p); }
+
+        static void Split(List<CityPoint> polygon, Plane plane, List<CityPoint> below, List<CityPoint> above)
+        {
+            var a = polygon[polygon.Count - 1];
+            double da = plane.At(a);
+            for (int i = 0; i < polygon.Count; i++)
+            {
+                var b = polygon[i];
+                double db = plane.At(b);
+                if (da < -Eps && db > Eps || da > Eps && db < -Eps)
+                {
+                    var hit = CityPoint.Lerp(a, b, da / (da - db));
+                    below.Add(hit); above.Add(hit);
+                }
+                if (db <= Eps) below.Add(b);
+                if (db >= -Eps) above.Add(b);
+                a = b; da = db;
+            }
+        }
+
+        void Subtract(List<CityPoint> polygon, Plane face, Road owner, Road neighbour)
+        {
+            // The portion where every neighbour plane lies below this facet is convex.
+            // Test separation first so distant caps don't split a long straight street.
+            int cuts = 0;
+            for (int i = 0; i < Sectors; i++)
+            {
+                Plane test = neighbour.Planes[i] - face;
+                bool pos = false, neg = false;
+                for (int j = 0; j < polygon.Count; j++)
+                {
+                    double d = test.At(polygon[j]);
+                    pos |= d > Eps; neg |= d < -Eps;
+                    if (pos && neg) break;
+                }
+                if (!neg && (pos || owner.Id < neighbour.Id)) { pieces.Add(polygon); return; }
+                if (pos) cuts |= 1 << i;
+            }
+            int start = pieces.Count;
+            var rest = polygon;
+            for (int i = 0; i < Sectors && rest.Count >= 3; i++)
+            {
+                if ((cuts & (1 << i)) == 0) continue;
+                var inside = Rent(); var outside = Rent();
+                Split(rest, neighbour.Planes[i] - face, inside, outside);
+                if (rest != polygon) Return(rest);
+                if (outside.Count >= 3) pieces.Add(outside); else Return(outside);
+                rest = inside;
+            }
+            if (rest.Count < 3)
+            {
+                // Separated by a corner. Reuse the intact polygon, not a collection of slivers.
+                for (int i = start; i < pieces.Count; i++) Return(pieces[i]);
+                pieces.RemoveRange(start, pieces.Count - start);
+                pieces.Add(polygon);
+            }
+            else Return(polygon);
+            if (rest != polygon) Return(rest);
+        }
+
+        readonly List<(double from, double to)> spans = new List<(double, double)>();
+        void Street(Road road, List<Road> neighbours, int era, List<Road> nearby)
+        {
+            for (int i = 0; i < Sectors; i++)
+            {
+                Plane plane = road.Planes[i];
+                var poly = Rent();
+                if (i == 0) poly.Add(road.A);
+                else if (i == Side) poly.Add(road.B);
+                poly.Add(road.Rim[i]); poly.Add(road.Rim[(i + 1) % Sectors]);
+                poly.Add(i < Side ? road.B : road.A);
+                if (!road.Tracks)
+                {
+                    var body = Rent(); var walk = Rent();
+                    Split(poly, plane.Level(-1), body, walk);
+                    Return(poly);
+                    ClipRoad(body, road, plane, neighbours, true);
+                    foreach (var part in pieces)
+                    {
+                        Panel(part, plane, road, 0, era);
+                        Return(part);
+                    }
+                    pieces.Clear();
+                    poly = walk;
+                }
+                ClipRoad(poly, road, plane, neighbours, false);
+                bool straight = i == 0 || i == Side;
+                foreach (var part in pieces)
+                {
+                    // Close the outer edge down to grade. Bridge handrails only follow exposed
+                    // edges, leaving T junctions, crossings and both bridge approaches clear.
+                    var a = part[part.Count - 1];
+                    foreach (var b in part)
+                    {
+                        if (Math.Abs(plane.At(a)) < Eps && Math.Abs(plane.At(b)) < Eps)
+                        {
+                            Wall(a, b, road.Bridge ? -.84f : -.006f, road.Tracks ? RoadY : WalkY,
+                                V(plane.N.Normalized, 0), road.Bridge ? C(103, 89, 75) : C(183, 163, 135));
+                            if (road.Bridge && straight)
+                            {
+                                double u = CityPoint.Dot(a - road.A, road.U), v = CityPoint.Dot(b - road.A, road.U);
+                                spans.Add((Math.Min(u, v), Math.Max(u, v)));
+                            }
+                        }
+                        a = b;
+                    }
+                    if (road.Tracks) Panel(part, plane, road, 0, era);
+                    else Sidewalk(part, road, plane, era, neighbours, straight, nearby);
+                    Return(part);
+                }
+                pieces.Clear();
+
+                if (spans.Count == 0) continue;
+                spans.Sort((x, y) => x.from.CompareTo(y.from));
+                for (int j = 0; j < spans.Count; j++)
+                {
+                    var (from, to) = spans[j];
+                    while (j + 1 < spans.Count && spans[j + 1].from <= to + .01) to = Math.Max(to, spans[++j].to);
+                    from = Math.Max(from, road.FreeA);
+                    to = Math.Min(to, road.Length - road.FreeB);
+                    if (to - from > 1)
+                        Parapet(road.A + road.U * from, road.U, i == 0 ? -road.Half : road.Half, to - from, era);
+                }
+                spans.Clear();
+            }
+        }
+
+        void ClipRoad(List<CityPoint> shape, Road road, Plane plane, List<Road> neighbours, bool carriageway)
+        {
+            pieces.Add(shape);
+            foreach (var other in neighbours)
+            {
+                int count = pieces.Count;
+                if (count == 0) break;
+                // Let the main carriageway pass through a crossing uninterrupted. Walks and
+                // roads of equal rank still meet at their shared mitre.
+                if (carriageway && other.Half < road.Half) continue;
+                Plane test = carriageway && other.Half > road.Half ? new Plane(default, -1) : plane;
+                for (int n = 0; n < count; n++) Subtract(pieces[n], test, road, other);
+                pieces.RemoveRange(0, count);
+            }
+        }
+
+        void Sidewalk(List<CityPoint> polygon, Road road, Plane plane, int era, List<Road> neighbours, bool straight, List<Road> nearby)
+        {
+            // Clip off the point of a pavement corner. Both adjoining walks construct the
+            // same bevel from their two distance planes, including at an oblique junction.
+            var rest = polygon;
+            const double radius = .43;
+            if (straight)
+            {
+                foreach (var other in neighbours)
+                {
+                    if (Math.Abs(CityPoint.Dot(road.U, other.U)) > .9) continue;
+                    for (int i = 0; i <= Side && rest.Count >= 3; i += Side)
+                    {
+                        Plane side = other.Planes[i], gap = side - plane;
+                        // Locate the full corner before testing this clipped piece: cuts by
+                        // a third road may leave just half a bevel in a given polygon.
+                        double det = CityPoint.Cross(plane.N, side.N);
+                        var ds = side.N.Perp * (-1 / det);
+                        var dt = plane.N.Perp * (1 / det);
+                        var corner = road.A - ds * plane.At(road.A) - dt * side.At(road.A);
+                        var foot = corner - ds - dt;
+                        var left = corner + ds * (radius * 2);
+                        var right = corner + dt * (radius * 2);
+                        if (!road.Spans(foot) || !road.Spans(left) || !road.Spans(right)
+                            || !other.Spans(foot) || !other.Spans(left) || !other.Spans(right)) continue;
+                        bool touches = false;
+                        foreach (var q in rest)
+                        {
+                            if (gap.At(q) < -Eps) { touches = false; break; }
+                            if (gap.At(q) < radius * 2) touches = true;
+                        }
+                        if (!touches) continue;
+
+                        // Keep a conventional mitre in a three-way overlap. Both sides use
+                        // the same clearance test, so they always meet at the same height.
+                        double reach = Math.Max((foot - corner).Length, Math.Max((left - corner).Length, (right - corner).Length));
+                        if (reach > CornerReach) continue;
+                        foreach (var blocker in nearby)
+                        {
+                            if (blocker == other) continue;
+                            double d = CityGeometry.SegmentDistance(corner, blocker.A, blocker.B, out double t);
+                            if (d >= reach + blocker.Half) continue;
+                            var away = (corner - CityPoint.Lerp(blocker.A, blocker.B, t)).Normalized;
+                            double nearest = Math.Min(CityPoint.Dot(foot - corner, away),
+                                Math.Min(CityPoint.Dot(left - corner, away), CityPoint.Dot(right - corner, away)));
+                            if (d + nearest <= blocker.Half + .001) { touches = false; break; }
+                        }
+                        if (!touches) continue;
+                        var bend = Rent(); var strip = Rent();
+                        Split(rest, gap.Level(2 * radius), bend, strip);
+                        if (rest != polygon) Return(rest);
+                        rest = strip;
+                        if (bend.Count >= 3)
+                        {
+                            Plane chamfer = plane.Bisect(side).Level(radius);
+                            var lane = Rent(); var walk = Rent();
+                            Split(bend, chamfer.Level(-1), lane, walk);
+                            Panel(lane, chamfer, road, 0, era);
+                            Kerb(walk, road, chamfer, era);
+                            Return(lane); Return(walk);
+                        }
+                        Return(bend);
+                    }
+                }
+            }
+            Kerb(rest, road, plane, era);
+            if (rest != polygon) Return(rest);
+        }
+
+        void Kerb(List<CityPoint> edge, Road road, Plane plane, int era)
+        {
+            if (edge.Count < 3) return;
+            var riser = Rent(); var walk = Rent();
+            Split(edge, plane.Level(-1 + Lip), riser, walk);
+            Panel(riser, plane, road, 1, era);
+            Panel(walk, plane, road, 2, era);
+            Return(riser); Return(walk);
+        }
+
+        void Panel(List<CityPoint> part, Plane plane, Road r, int band, int era)
+        {
+            if (part.Count < 3) return;
+            int start = vertices.Count;
+            Color32 colour = band == 0 ? r.Stone : band == 1 ? C(159, 144, 118)
+                : era <= 3 ? C(212, 195, 167) : C(196, 189, 175);
+            var surface = band == 0 ? r.Finish : band == 1 ? Surface.Plain : era <= 3 ? Surface.Flags : Surface.Concrete;
+            var normal = band == 1 ? V(plane.N * ((RoadY - WalkY) / Lip), 1).normalized : Vector3.up;
+            bool marked = surface == Surface.Avenue || surface == Surface.Motorway;
+            foreach (var p in part)
+            {
+                double d = plane.At(p) + (r.Tracks ? 0 : 1);
+                float y = band == 0 ? RoadY : band == 2 ? WalkY : RoadY + (WalkY - RoadY) * (float)(d / Lip);
+                var tex = UV(p - r.Mid, r.U);
+                // Setts continue across collinear splits. Paint is local to the link so it
+                // can stop short of a crossing. Both origins belong to the survey, never the view.
+                if (!marked) tex.x = (float)CityPoint.Dot(p, r.U);
+                Vertex(V(p, y), normal, colour, tex, surface, (float)(marked ? r.Length * .5 : d * r.Walk));
+            }
+            Fan(start);
+        }
+
+        void Fan(int start)
+        {
+            for (int i = start + 2; i < vertices.Count; i++) Triangle(start, i - 1, i);
+        }
+
+        void Wall(CityPoint a, CityPoint b, float low, float high, Vector3 normal, Color32 colour)
+        {
+            int n = vertices.Count;
+            Vertex(V(a, low), normal, colour, default, Surface.Plain, 0);
+            Vertex(V(b, low), normal, colour, default, Surface.Plain, 0);
+            Vertex(V(b, high), normal, colour, default, Surface.Plain, 0);
+            Vertex(V(a, high), normal, colour, default, Surface.Plain, 0);
+            Fan(n);
+        }
+
+        // Longitudinal beam. The underside is hidden in a deck or seen from above.
+        void Beam(CityPoint a, CityPoint u, double length, double width, float low, float high,
+            Color32 face, Color32 top, bool ends = true)
+        {
+            var side = u.Perp * (width * .5);
+            var b = a + u * length;
+            Wall(a + side, b + side, low, high, V(u.Perp, 0), face);
+            Wall(a - side, b - side, low, high, V(u.Perp * -1, 0), face);
+            if (ends)
+            {
+                Wall(a - side, a + side, low, high, V(u * -1, 0), face);
+                Wall(b - side, b + side, low, high, V(u, 0), face);
+            }
+            int n = vertices.Count;
+            Vertex(V(a + side, high), Vector3.up, top, default, Surface.Plain, 0);
+            Vertex(V(b + side, high), Vector3.up, top, default, Surface.Plain, 0);
+            Vertex(V(b - side, high), Vector3.up, top, default, Surface.Plain, 0);
+            Vertex(V(a - side, high), Vector3.up, top, default, Surface.Plain, 0);
+            Fan(n);
+        }
+
+        void Parapet(CityPoint origin, CityPoint u, double offset, double length, int era)
+        {
+            bool masonry = era == 2 || era == 3;
+            var edge = origin + u.Perp * (offset - Math.Sign(offset) * .23);
+            Color32 face = masonry ? C(152, 135, 114) : era < 2 ? C(99, 68, 47) : C(74, 79, 78);
+            Color32 top = masonry ? C(209, 191, 160) : era < 2 ? C(164, 122, 77) : C(142, 146, 139);
+            Beam(edge, u, length, masonry ? .34 : .22, .045f, masonry ? .39f : .22f, face, top);
+            Beam(edge, u, length, masonry ? .24 : .13, .87f, 1.02f, face, top);
+            if (!masonry) Beam(edge, u, length, .09, .51f, .6f, face, top);
+            int spans = Math.Max(1, (int)Math.Round(length / (masonry ? 2.7 : 3.3)));
+            for (int i = 0; i <= spans; i++)
+            {
+                var p = edge + u * (.24 + (length - .48) * i / spans);
+                double w = masonry ? .34 : .17;
+                Beam(p - u * (.5 * w), u, w, w, .055f, 1.1f, face, top);
+                if (masonry) Beam(p - u * .22, u, .44, .44, 1.1f, 1.23f, face, top);
+            }
+        }
+
+        void Railway(Road r, int era)
+        {
+            // Ballast and sleepers run below road level at crossings. Rail heads continue through.
+            int n = vertices.Count;
+            var s = r.L * r.Half;
+            void Bed(CityPoint p, float v)
+            {
+                var tex = new Vector2((float)CityPoint.Dot(p, r.U), v);
+                Vertex(V(p, BallastY), Vector3.up, C(120, 112, 101), tex, Surface.Ballast, 0);
+            }
+            Bed(r.A + s, (float)r.Half); Bed(r.B + s, (float)r.Half);
+            Bed(r.B - s, -(float)r.Half); Bed(r.A - s, -(float)r.Half);
+            Fan(n);
+            for (int side = -1; side <= 1; side += 2)
+            {
+                Beam(r.A + r.L * (.75 * side), r.U, r.Length, .105, .039f, .117f,
+                    C(76, 58, 48), C(180, 173, 156), false);
+                if (r.Bridge && r.Length > 1) Parapet(r.A, r.U, side * r.Half, r.Length, era);
+            }
+        }
+
+        void Ground(CityGrowth city, CityLayout layout, CityPoint centre, double extent, Color32 soil)
+        {
+            var earth = Tint(soil, city.Era < 4 ? C(190, 167, 132) : C(184, 175, 157), .68);
+            var east = new CityPoint(1, 0);
+            var field = city.Field;
+            bool Visible(List<CityPoint> shape)
+            {
+                if (shape == null || shape.Count < 3) return false;
+                double loX = shape[0].X, hiX = loX, loY = shape[0].Y, hiY = loY;
+                foreach (var p in shape)
+                {
+                    loX = Math.Min(loX, p.X); hiX = Math.Max(hiX, p.X);
+                    loY = Math.Min(loY, p.Y); hiY = Math.Max(hiY, p.Y);
+                }
+                return hiX >= centre.X - extent && loX <= centre.X + extent &&
+                    hiY >= centre.Y - extent && loY <= centre.Y + extent;
+            }
+
+            bool Dry(List<CityPoint> shape)
+            {
+                // A graph face may contain an entire stretch of river between two bridges.
+                // Leave that face open and let its individual dry parcels provide the ground.
+                var c = CityGeometry.Centroid(shape);
+                double radius = 0;
+                foreach (var p in shape) radius = Math.Max(radius, CityPoint.Distance(c, p));
+                if (field.WaterDistanceAt(c) > radius * 1.1 + field.Cell) return true;
+                foreach (var p in shape) if (field.IsWater(p)) return false;
+                int i0 = Math.Max(0, (int)((c.X - radius - field.MinX) / field.Cell));
+                int j0 = Math.Max(0, (int)((c.Y - radius - field.MinY) / field.Cell));
+                int i1 = Math.Min(field.W - 1, (int)((c.X + radius - field.MinX) / field.Cell));
+                int j1 = Math.Min(field.H - 1, (int)((c.Y + radius - field.MinY) / field.Cell));
+                for (int y = j0; y <= j1; y++)
+                    for (int x = i0; x <= i1; x++)
+                    {
+                        int k = y * field.W + x;
+                        if (field.Water[k] && CityGeometry.Contains(shape, field.CentreOf(k))) return false;
+                    }
+                return true;
+            }
+
+            foreach (var face in layout.Ground)
+                if (Visible(face) && Dry(face)) Floor(face, .017f, earth, Surface.Earth, east);
+            foreach (var lot in layout.Lots)
+            {
+                var shape = lot.Outline;
+                if (!Visible(shape) || lot.Buildings.Count == 1 && lot.Buildings[0].Facility != null || !Dry(shape)) continue;
+                var axis = (shape[1] - shape[0]).Normalized;
+                if (axis.Length < .9) axis = east;
+                switch (lot.Zone)
+                {
+                    case CityZone.Park:
+                        Floor(shape, .028f, C(117, 135, 78), Surface.Grass, east); break;
+                    case CityZone.Field:
+                        Floor(shape, .028f, (int)Math.Abs(shape[0].X) % 2 == 0 ? C(161, 153, 80) : C(135, 146, 81), Surface.Crops, axis); break;
+                    case CityZone.Tribe:
+                        Floor(shape, .026f, Tint(soil, C(221, 188, 141), .48), Surface.Earth, east); break;
+                    case CityZone.Palace:
+                        Floor(shape, .03f, C(189, 171, 143), Surface.Flags, axis); break;
+                    case CityZone.Industry:
+                    case CityZone.Cbd:
+                        Floor(shape, .028f, lot.Zone == CityZone.Cbd ? C(176, 172, 161) : C(153, 146, 132), Surface.Concrete, axis); break;
+                    case CityZone.Suburb:
+                    case CityZone.Slab:
+                        Floor(shape, .028f, C(133, 143, 96), Surface.Grass, east); break;
+                    case CityZone.Grid:
+                    case CityZone.Mid:
+                        Floor(shape, .028f, C(165, 144, 122), Surface.Brick, axis); break;
+                    default:
+                        Floor(shape, .026f, Tint(earth, C(197, 170, 138), .21), Surface.Earth, east);
+                        foreach (var b in lot.Buildings)
+                        {
+                            if (b.Kind != CityBuildingKind.Market && b.Kind != CityBuildingKind.Hall) continue;
+                            // A flagstone apron at the market or hall, clipped inside its own lot.
+                            var yard = shape;
+                            foreach (int sign in new[] { -1, 1 })
+                            {
+                                yard = CityGeometry.ClipHalfPlane(yard, b.Centre, b.Axis * sign, -b.Width * .5 - 1.6);
+                                yard = CityGeometry.ClipHalfPlane(yard, b.Centre, b.Axis.Perp * sign, -b.Depth * .5 - 2.2);
+                                double bevel = -(b.Width + b.Depth) * .5 - 2.5;
+                                yard = CityGeometry.ClipHalfPlane(yard, b.Centre, (b.Axis + b.Axis.Perp) * sign, bevel);
+                                yard = CityGeometry.ClipHalfPlane(yard, b.Centre, (b.Axis - b.Axis.Perp) * sign, bevel);
+                            }
+                            foreach (var other in lot.Buildings)
+                                if (b != other && (other.Kind == CityBuildingKind.Market || other.Kind == CityBuildingKind.Hall))
+                                    yard = CityGeometry.ClipHalfPlane(yard, (b.Centre + other.Centre) * .5, b.Centre - other.Centre);
+                            if (yard.Count >= 3) Floor(yard, .035f, C(185, 168, 141), Surface.Flags, b.Axis);
+                        }
+                        break;
+                }
+            }
+        }
+
+        void Floor(List<CityPoint> outline, float y, Color32 colour, Surface finish, CityPoint axis)
+        {
+            int start = vertices.Count;
+            foreach (var p in outline) Vertex(V(p, y), Vector3.up, colour, UV(p, axis), finish, -10);
+            var t = CityGeometry.Triangulate(outline);
+            for (int i = 0; i < t.Count; i += 3) Triangle(start + t[i], start + t[i + 1], start + t[i + 2]);
+        }
+    }
+}

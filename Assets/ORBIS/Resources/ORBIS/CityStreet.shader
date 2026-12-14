@@ -26,12 +26,16 @@ Shader "ORBIS/CityStreet"
             ZWrite On
             CGPROGRAM
             #pragma target 4.0
+            #pragma multi_compile_local __ CITY_PAVING
             #pragma multi_compile_instancing
             #pragma vertex vert
             #pragma fragment frag
             #include "UnityCG.cginc"
             #include "FlatWorld/FlatModelLighting.cginc"
             #include "CivilizationDemo/GongbiPigment.cginc"
+            #ifdef CITY_PAVING
+            #include "CityStreetPaving.cginc"
+            #endif
             float4x4 _CityClip;
             float3 _CityRadial;
             struct Input
@@ -72,6 +76,10 @@ Shader "ORBIS/CityStreet"
                 half3 albedo = i.pigment.rgb;
                 half3 shade = i.indirect + i.direct;
                 half occlusion = lerp(.69h,1.h,smoothstep(.05h,2.6h,i.city.y));
+                #ifdef CITY_PAVING
+                    albedo = CityPavingAlbedo(i.paint.xy, i.paint.zw, albedo);
+                    occlusion = .94h;
+                #endif
                 return half4(GammaToLinearSpace(GongbiPigment(albedo)) * shade * occlusion, 1);
             }
             ENDCG
