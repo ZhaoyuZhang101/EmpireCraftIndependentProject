@@ -20,6 +20,9 @@ namespace Orbis.Flat
         internal bool CanRoot(PlanetLocation location,Vector3 position,float radius)
         {
             if (Occupied(position,radius)) return false;
+            var point=new Vector2(position.x,position.z);
+            foreach (var bed in plots)
+                if(bed!=null && bed.Located && (point-bed.Middle).sqrMagnitude<(radius+bed.Radius)*(radius+bed.Radius)) return false;
             foreach(var n in adjoining)
                 if (n.drawing && n.Occupied(n.TreeRoot(location),radius*frame.PixelsPerMetre/n.frame.PixelsPerMetre))
                     return false;

@@ -34,22 +34,28 @@ namespace Orbis.Flat
                 if(!bed.Located)continue;
                 var spot=bed.Route.Resource;
                 var at=new Vector3(spot.x,.052f,spot.y);
-                if(!frame.Visible(at,2.2f))continue;
+                if(!frame.Visible(at,bed.Wide?6f:2.2f))continue;
                 var axis=spot-bed.Route.Stance;
                 var align=Quaternion.LookRotation(new Vector3(axis.x,0,axis.y));
                 var model=Matrix4x4.TRS(at,align,Vector3.one);
-                Enqueue(TownArchitecture.Plot(WorkPlot.Furrows),model);
-                FieldRowsDrawn+=5;
-                if(!sown)continue;
-                float growth=Mathf.Clamp01((float)((Gathering.Day-farm.Sown[i])/18));
-                if(growth<=.015f)continue;
+                float growth=sown ? Mathf.Clamp01((float)((Gathering.Day-farm.Sown[i])/18)) : 0;
                 bool ripe=growth>=.92f;
                 float h=.095f+Mathf.SmoothStep(0,1,growth);
-                float gust=Mathf.Sin(streetTime*2.1f+spot.y)*.08f*growth;
-                var stems=Matrix4x4.Scale(new Vector3(1,h,1));stems.m01=gust;
-                Enqueue(TownArchitecture.Plot(ripe?WorkPlot.Ripe:WorkPlot.Shoots),
-                    model*Matrix4x4.Translate(Vector3.up*.068f)*stems);
-                if(ripe)RipeRowsDrawn+=5;
+                int count=bed.Wide?9:1;
+                for(int b=0;b<count;b++)
+                {
+                    int row=b/3,col=bed.Wide?b%3-1:0;
+                    var offset=model*Matrix4x4.Translate(new Vector3(col*2.013f,0,row*1.56f));
+                    Enqueue(TownArchitecture.Plot(!bed.Wide || row==2 ? WorkPlot.Furrows : WorkPlot.OpenBed),offset);
+                    FieldRowsDrawn+=5;
+                    if(growth<=.015f)continue;
+                    float gust=Mathf.Sin(streetTime*2.1f+spot.y+col*.37f+row*.64f)*.08f*growth;
+                    float jitter=.965f+.05f*Mathf.Cos(11.02f*b+spot.x);
+                    var stems=Matrix4x4.Scale(new Vector3(1,h*jitter,1));stems.m01=gust;
+                    Enqueue(TownArchitecture.Plot(ripe?WorkPlot.Ripe:WorkPlot.Shoots),
+                        offset*Matrix4x4.Translate(Vector3.up*.068f)*stems);
+                    if(ripe)RipeRowsDrawn+=5;
+                }
             }
         }
 

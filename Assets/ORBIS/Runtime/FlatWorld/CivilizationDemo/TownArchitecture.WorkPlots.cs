@@ -2,7 +2,7 @@ using UnityEngine;
 
 namespace Orbis.Flat
 {
-    internal enum WorkPlot { Furrows, Shoots, Ripe, Stone, Gold, Iron, Chips, OrePannier, SeedMeasure, Hurdle }
+    internal enum WorkPlot { Furrows, OpenBed, Shoots, Ripe, Stone, Gold, Iron, Chips, OrePannier, SeedMeasure, Hurdle }
 
     public static partial class TownArchitecture
     {
@@ -14,6 +14,7 @@ namespace Orbis.Flat
             const uint reed=0xd2a765, grain=0xe7bd64, stem=0xa4863f, leaf=0x78a446, tie=0x67402e;
             switch(kind)
             {
+                case WorkPlot.OpenBed:
                 case WorkPlot.Furrows:
                     // Small raised rows leave the actual soil visible between
                     // ridges. No opaque field-sized ground quad.
@@ -28,6 +29,7 @@ namespace Orbis.Flat
                                 Shade(0x885830,(k+row)*4),7);
                         }
                     }
+                    if(kind==WorkPlot.OpenBed)break;
                     for(int s=-1;s<=1;s+=2)
                     {
                         f.Box(.954f*s,-.017f,.64f,.065f,.39f,.066f,tie);

@@ -15,7 +15,9 @@ namespace Orbis.Flat
             internal int Tile, Target, Cover;
             internal double Started;
             internal CityStreetPaths.WorkRoute Route;
-            internal bool Tree, Located;
+            internal bool Tree, Located, Wide;
+            internal Vector2 Middle => Wide ? Route.Resource+(Route.Resource-Route.Stance)*(1.56f/1.11f) : Route.Resource;
+            internal float Radius => Wide ? 3.96f : 1.27f;
             internal PlanetLocation Root;
         }
 
@@ -37,6 +39,55 @@ namespace Orbis.Flat
             RootRevision++;
         }
 
+        bool FarmSpace(Vector2 centre,float pad,CityStreetAccess access)
+        {
+            var spot=OnLot(centre);
+            if(access.Parcels.Blocked(spot,spot,pad) || Occupied(P(spot),pad))return false;
+            if(yards!=null)
+                foreach(var yard in yards)
+                    if((yard.Centre-spot).Length<yard.Radius+pad)return false;
+            foreach(var plot in plots)
+                if(plot!=null && plot.Located && (plot.Middle-centre).sqrMagnitude<Mathf.Pow(pad+plot.Radius+.39f,2))return false;
+            foreach(var entry in surveys.Values)
+                if(entry.Located && (entry.Route.Resource-centre).sqrMagnitude<(pad+1.46f)*(pad+1.46f))return false;
+            var loc=site.Offset(centre);
+            if(trees!=null && trees.CourtyardOnRoad(loc,pad*site.Scale))return false;
+            var map=site.City.World.Map;
+            // Only survey the whole footprint once geometry and rights of way
+            // are clear. A farm on one bank must never grow through the other.
+            for(int y=-1;y<=1;y++)
+            for(int x=-1;x<=1;x++)
+            {
+                var xy=centre+new Vector2(x,y)*(.7071f*pad);
+                var where=site.Offset(xy);
+                double u=PlanetCoordinateSystem.MapU(where)*map.Width,v=PlanetCoordinateSystem.MapV(where)*map.Height;
+                int tile=FlatScrollMath.Tile(u,v,map.Width,map.Height);
+                if(tile<0 || site.City.World.TileCity[tile]!=site.City.Id ||
+                    !SettlementGround.DryWorkPoint(map,tile,u,v) || !Town.IsUrbanDrySegment(centre,xy))return false;
+            }
+            return true;
+        }
+
+        bool LocateRows(CityStreetAccess access,Vector2 source,WorkSurvey work)
+        {
+            // Prefer a real strip of tillable ground. Where a full field
+            // cannot fit, keep the previous single kitchen-garden fallback.
+            for(int n=0;n<138;n++)
+            {
+                float a=n*2.3999632f+work.Target*.65f;
+                var centre=source+new Vector2(Mathf.Cos(a),Mathf.Sin(a))*(1.9f*Mathf.Sqrt(n));
+                if(!FarmSpace(centre,4.13f,access))continue;
+                var outward=centre.sqrMagnitude<1 ? Vector2.up : centre.normalized;
+                work.Wide=true;
+                work.Route.Resource=centre-1.56f*outward;
+                work.Route.Stance=work.Route.Resource-1.11f*outward;
+                work.Root=site.Offset(work.Route.Resource);
+                RootRevision++;
+                return true;
+            }
+            return false;
+        }
+
         bool LocateGround(CityStreetAccess access,GatheringWorkerView job,WorkSurvey work)
         {
             var original=new PlanetLocation(job.SourceLongitude,job.SourceLatitude);
@@ -45,6 +96,7 @@ namespace Orbis.Flat
             bool tree=job.Kind is CityWorkKind.Fruit or CityWorkKind.Wood;
             bool field=job.Kind==CityWorkKind.Grain;
             work.Tree=tree;
+            if(field && LocateRows(access,source,work))return true;
             float pad=tree?.74f:field?1.24f:.97f;
             // Existing trees take priority at their surveyed coordinates. Only
             // remap when a newer street or a roof now occupies that exact point.
@@ -62,7 +114,7 @@ namespace Orbis.Flat
                 foreach(var entry in surveys.Values)
                     if(entry!=work && entry.Located && (entry.Route.Resource-pos).sqrMagnitude<7.84f)return false;
                 foreach(var plot in plots)
-                    if(plot!=null && plot!=work && plot.Located && (plot.Route.Resource-pos).sqrMagnitude<6.76f)return false;
+                    if(plot!=null && plot!=work && plot.Located && (plot.Middle-pos).sqrMagnitude<Mathf.Pow(plot.Radius+pad+.23f,2))return false;
                 if(yards!=null)
                     foreach(var yard in yards)
                         if((yard.Centre-spot).Length<yard.Radius+pad*.85)return false;
@@ -117,6 +169,7 @@ namespace Orbis.Flat
                 if(job.Kind==CityWorkKind.Grain && (uint)job.Target<plots.Length && plots[job.Target]?.Located==true)
                 {
                     var bed=plots[job.Target];
+                    survey.Wide=bed.Wide;
                     survey.Route.Stance=bed.Route.Stance;
                     survey.Route.Resource=bed.Route.Resource;
                     survey.Root=bed.Root;
@@ -174,6 +227,11 @@ namespace Orbis.Flat
                 job.HomeLatitude=restore.Latitude;
             }
             else if(job.Phase is WorkPhase.Outbound or WorkPhase.Returning)return false;
+            if(survey.Wide && job.Phase==WorkPhase.Working)
+            {
+                var side=new Vector2(direction.y,-direction.x).normalized;
+                pos+=side*(1.94f*Mathf.Sin(2*Mathf.PI*(float)job.WorkFraction));
+            }
             face=Mathf.Atan2(direction.x,direction.y)*Mathf.Rad2Deg;
             var where=site.Offset(pos);
             job.SourceLongitude=survey.Root.Longitude;

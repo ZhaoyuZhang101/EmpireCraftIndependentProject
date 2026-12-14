@@ -1009,7 +1009,8 @@ namespace Orbis.Flat
                     if(field.Count==0)continue;
                     var harvest=await See(home,field.Id,Date(),"reaping",61);
                     if(harvest.Job.Phase==EC.WorkPhase.Outbound)continue;
-                    Check(harvest.Cycle==LabourCycle.Reap && demo.Streets.RipeRowsDrawn>0,"no ears in ripe field");
+                    Report($"SEASON visible rows={demo.Streets.FieldRowsDrawn} ripe={demo.Streets.RipeRowsDrawn}");
+                    Check(harvest.Cycle==LabourCycle.Reap && demo.Streets.RipeRowsDrawn>=20,"ripe field squeezed under the eaves");
                     sawHarvest=true;
                     Report("HARVEST PASS sowing through to ripe grain");
                     break;
