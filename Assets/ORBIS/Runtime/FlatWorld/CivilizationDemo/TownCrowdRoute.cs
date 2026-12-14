@@ -23,6 +23,29 @@ namespace Orbis.Flat
         internal readonly TownDistrict District;
         internal readonly float Width, VisualHalfWidth, Length;
         internal readonly bool ModernSidewalk;
+        readonly List<(float start, float end)> crossings;
+
+        // End a scheduled errand on the raised pavement. Move the two stops
+        // away from each other, keeping even a short through-route walkable.
+        internal float PavementStop(float distance, bool outbound)
+        {
+            if (crossings != null)
+                foreach (var c in crossings)
+                    if (distance>c.start && distance<c.end) return outbound ? c.end : c.start;
+            return distance;
+        }
+
+        internal float SurfaceHeight(float distance)
+        {
+            if (!ModernSidewalk) return .061f;
+            if (crossings != null)
+                foreach (var c in crossings)
+                {
+                    float d=Mathf.Min(distance-c.start,c.end-distance);
+                    if (d>0) return Mathf.Lerp(.104f,.059f,Mathf.InverseLerp(.18f,.47f,d));
+                }
+            return .104f;
+        }
 
         internal TownCrowdRoute(TownStreet street, TownSite site, float visualWidthMul = 1f, bool modernSidewalk = false)
             : this(street.Points, street.Use, street.HalfWidth, street.HalfWidth * Mathf.Max(1f, visualWidthMul), site, modernSidewalk)
@@ -30,7 +53,7 @@ namespace Orbis.Flat
         }
 
         internal TownCrowdRoute(Vector2[] points, TownDistrict district, float logicalHalfWidth, float visualHalfWidth,
-            TownSite site, bool modernSidewalk)
+            TownSite site, bool modernSidewalk, bool[] painted = null)
         {
             District = district;
             Width = logicalHalfWidth;
@@ -52,6 +75,11 @@ namespace Orbis.Flat
                     float t = j / (float)pieces;
                     var local = Vector2.LerpUnclamped(a, b, t);
                     result.Add(new Node { Local = local, Distance = distance + t * span, Location = site?.Offset(local) ?? default });
+                }
+                if (painted != null && painted[i])
+                {
+                    crossings ??= new List<(float,float)>();
+                    crossings.Add((distance,distance+span));
                 }
                 distance += span;
             }

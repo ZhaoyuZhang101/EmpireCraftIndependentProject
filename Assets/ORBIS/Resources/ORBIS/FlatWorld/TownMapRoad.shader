@@ -17,6 +17,10 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
         [HideInInspector] _SkyTex("Geographic cloud column", 2D) = "black" {}
         [HideInInspector] _RoadShape("Length and half widths in tiles", Vector) = (1,.019,.019,.019)
         [HideInInspector] _MapHalfPixel("Minimum regional road half-width in pixels", Float) = 0
+        [HideInInspector] _CityStreetBlend ("Street surface", Range(0,1)) = 0
+        [HideInInspector] _CityRoadInk ("Printed road", Float) = 0
+        [HideInInspector] _CityRoadBody ("Street fill", Vector) = (1,1,1,1)
+        [HideInInspector] _CityRoadRim ("Street rim", Vector) = (.76,.75,.71,1)
         [HideInInspector] _TownDistrict("Parcel surface", Float) = 0
         [HideInInspector] _RoadStyle("Engineered surface: 0 historic, 1 asphalt, 2 expressway, 3 railway, 4 light rail, 5 urban collector", Float) = 0
         [HideInInspector] _EmpireRoadGrades("Open grade, target grade, work front in tiles, enabled", Vector) = (0,0,0,0)
@@ -42,6 +46,8 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
             #include "../CivilizationDemo/TownWatchLighting.cginc"
             float4 _RoadShape;
             float _MapHalfPixel;
+            half _CityRoadInk, _CityStreetBlend;
+            half4 _CityRoadBody, _CityRoadRim;
             half _TownDistrict;
             half _RoadStyle;
             float4 _EmpireRoadGrades;
@@ -108,6 +114,30 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
             {
                 float x = i.road.x, along = i.road.y;
                 float pixel = max(fwidth(x), .002);
+                // Same ink and daylight as CityMap. No cart ruts, end fade or
+                // secondary line across the centre of an adjoining city street.
+                UNITY_BRANCH if (_CityRoadInk > .5h)
+                {
+                    float edge = abs(x);
+                    float aa = clamp(.52 * pixel, .006, .46);
+                    float rim = smoothstep(.81 - aa, .81 + aa, edge);
+                    half3 colour = lerp(_CityRoadBody.rgb, _CityRoadRim.rgb, rim);
+                    // The short connector sits outside both paved sheets. Fade
+                    // from ink into their stone/asphalt palette at street scale.
+                    UNITY_BRANCH if (_CityStreetBlend > 0)
+                    {
+                        half3 paving = _RoadStyle < .5h ? half3(.68,.59,.48) :
+                            _RoadStyle > 4.5h ? half3(.56,.51,.46) : half3(.43,.43,.41);
+                        if (_RoadStyle == 3 || _RoadStyle == 4)
+                            paving = lerp(half3(.46,.44,.40),half3(.76,.76,.75),
+                                1-smoothstep(.025,.025+pixel,abs(edge-.32)));
+                        float grain = Noise(float2(x,along/max(.0001,_RoadShape.w))*4) - .5;
+                        paving *= 1 + .08h*grain*(1-smoothstep(.09,.35,pixel));
+                        paving = lerp(paving,half3(.73,.70,.65),rim);
+                        colour = lerp(colour,paving,_CityStreetBlend);
+                    }
+                    return fixed4(GammaToLinearSpace(colour) * i.illumination, 1 - smoothstep(.98 - aa, 1.0 + aa, edge));
+                }
                 float detail = 1 - smoothstep(.12, .82, pixel);
                 // Both axes are in road half widths. This keeps pebbles round when zoomed
                 // into a narrow village path as well as on a longer cart road.

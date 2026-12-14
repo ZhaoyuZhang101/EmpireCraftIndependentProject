@@ -19,6 +19,7 @@ namespace Orbis.Flat
         readonly Dictionary<int,PointNode> bySurvey = new Dictionary<int,PointNode>();
         internal readonly List<TownCrowdRoute> Routes = new List<TownCrowdRoute>();
         readonly int era;
+        readonly HashSet<(GraphNode a,GraphNode b)> marked = new();
         int pending, sent;
         bool disposed;
         internal int Nodes => points.Count;
@@ -31,7 +32,7 @@ namespace Orbis.Flat
         static Vector2 XZ(CityPoint p) => new Vector2((float)p.X,(float)p.Y);
         static Vector2 Point(GraphNode n) => XZ((Vector3)n.position);
         internal CityStreetPaths(AstarPath engine, CityGrowth city, Vector3 focus, Func<CityPoint,CityPoint,bool> closed,
-            IReadOnlyList<(CityPoint a, CityPoint b)> footways)
+            IReadOnlyList<(CityPoint a, CityPoint b)> footways, IReadOnlyList<(CityPoint a, CityPoint b)> crossings)
         {
             this.engine = engine;
             era = city.Era;
@@ -87,6 +88,18 @@ namespace Orbis.Flat
                                 if (x != y) GraphNode.Connect(x,y,(uint)Math.Max(1,Math.Ceiling(CityPoint.Distance(last,p)*1000)));
                             }
                             last = p;
+                        }
+                    }
+                    if (crossings != null)
+                    {
+                        foreach (var (a,b) in crossings)
+                        {
+                            if (!vertices.TryGetValue((Int3)new Vector3((float)a.X,0,(float)a.Y),out var x) ||
+                                !vertices.TryGetValue((Int3)new Vector3((float)b.X,0,(float)b.Y),out var y) ||
+                                x==y || (closed!=null && closed(a,b))) continue;
+                            // A small waiting cost favours staying on the same kerb.
+                            GraphNode.Connect(x,y,(uint)Math.Ceiling((CityPoint.Distance(a,b)+2.5)*1000));
+                            marked.Add((x,y)); marked.Add((y,x));
                         }
                     }
                     return;
@@ -168,12 +181,18 @@ namespace Orbis.Flat
                     if (disposed || p.error || p.path.Count < 2 || p.path[0] != start || p.path[p.path.Count-1] != goal) return;
                     float half = 10;
                     var way = new Vector2[p.path.Count];
+                    bool[] cross = null;
                     for (int i=0;i<way.Length;i++)
                     {
                         var at = p.path[i];
                         if (!clearance.TryGetValue(at,out float width)) return;
                         half = Mathf.Min(half,width);
                         way[i] = Point(at);
+                        if (i>0 && marked.Contains((p.path[i-1],at)))
+                        {
+                            cross ??= new bool[way.Length];
+                            cross[i] = true;
+                        }
                     }
                     TownDistrict district = (pair.start % 5) switch
                     {
@@ -182,7 +201,7 @@ namespace Orbis.Flat
                     };
                     // Footway nodes carry the final lateral position. Keep the
                     // lateral spread only on historical, unsegregated roads.
-                    Routes.Add(new TownCrowdRoute(way,district,half,half,null,era>=4));
+                    Routes.Add(new TownCrowdRoute(way,district,half,half,null,era>=4,cross));
                 });
                 query.nnConstraint.graphMask = GraphMask.FromGraph(graph);
                 query.heuristic = Heuristic.Euclidean;

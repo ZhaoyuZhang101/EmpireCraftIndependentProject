@@ -234,16 +234,22 @@ namespace Orbis.Flat
         {
             var rgba = new byte[size * size * 4];
             float pixels = size / (2 * HalfExtent);
-            for (int pass = 0; pass < 2; pass++)
+            // Paint farm soil, all road rims, all road centres, then the
+            // completed roofs. A crossing never has a hairline through its heart.
+            var edge = CityStreetInk.Colour(StreetClass.Street,true);
+            var face = CityStreetInk.Colour(StreetClass.Street,false);
+            for (int pass = 0; pass < 4; pass++)
             foreach (var p in Parts)
             {
-                bool ground = p.Use == Kind.Field || p.Use == Kind.Street;
-                if (ground != (pass == 0)) continue;
+                bool street = p.Use == Kind.Street;
+                if (street ? pass!=1 && pass!=2 : pass!=(p.Use==Kind.Field ? 0 : 3)) continue;
                 float sin = Mathf.Sin(p.Yaw * Mathf.Deg2Rad), cos = Mathf.Cos(p.Yaw * Mathf.Deg2Rad);
                 var centre = p.At + new Vector2(cos * p.BoundsOffset.x + sin * p.BoundsOffset.y,
                     -sin * p.BoundsOffset.x + cos * p.BoundsOffset.y);
                 float hx = p.Size.x * .5f, hy = p.Size.y * .5f;
-                float rx = Mathf.Abs(cos) * hx + Mathf.Abs(sin) * hy, ry = Mathf.Abs(sin) * hx + Mathf.Abs(cos) * hy;
+                if (street) hx = Mathf.Max(1.05f/pixels,hx*.82f);
+                float reach = street ? hy+hx : hy;
+                float rx = Mathf.Abs(cos) * hx + Mathf.Abs(sin) * reach, ry = Mathf.Abs(sin) * hx + Mathf.Abs(cos) * reach;
                 int left = Mathf.Max(0, Mathf.FloorToInt((centre.x - rx + HalfExtent) * pixels));
                 int right = Mathf.Min(size - 1, Mathf.FloorToInt((centre.x + rx + HalfExtent) * pixels));
                 int bottom = Mathf.Max(0, Mathf.FloorToInt((centre.y - ry + HalfExtent) * pixels));
@@ -253,10 +259,20 @@ namespace Orbis.Flat
                 {
                     float dx = (x + .5f) / pixels - HalfExtent - centre.x, dy = (y + .5f) / pixels - HalfExtent - centre.y;
                     float u = dx * cos - dy * sin, v = dx * sin + dy * cos;
-                    if (Mathf.Abs(u) > hx || Mathf.Abs(v) > hy) continue;
+                    if (street)
+                    {
+                        float dv = Mathf.Max(0,Mathf.Abs(v)-hy);
+                        float radius = pass==1 ? hx : Mathf.Max(.6f*hx,hx-.68f/pixels);
+                        if (u*u+dv*dv > radius*radius) continue;
+                    }
+                    else if (Mathf.Abs(u) > hx || Mathf.Abs(v) > hy) continue;
                     bool outline = (hx - Mathf.Abs(u)) * pixels < 1 || (hy - Mathf.Abs(v)) * pixels < 1;
                     int color;
-                    if (p.Use == Kind.Street) color = 0xc4aa82;
+                    if (street)
+                    {
+                        var ink=pass==1 ? edge : face;
+                        color=(ink.r<<16)|(ink.g<<8)|ink.b;
+                    }
                     else if (p.Use == Kind.Field || p.Use == Kind.Wall)
                     {
                         if (v + hy > 2 * hy * (p.MapProgress + 1) / 8f) continue;

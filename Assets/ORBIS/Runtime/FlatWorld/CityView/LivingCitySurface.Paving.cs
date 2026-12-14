@@ -8,7 +8,7 @@ namespace Orbis.Flat
     {
         readonly Material paving;
         Mesh streetBed;
-        System.Collections.Generic.List<(CityPoint a, CityPoint b)> footways;
+        System.Collections.Generic.List<(CityPoint a, CityPoint b)> footways, crossings;
         Vector3 bedOrigin, bakingAt;
         float bedCoverage, bakingCoverage;
         Task<CityStreetPaving> baking;
@@ -25,6 +25,7 @@ namespace Orbis.Flat
                 {
                     var replacement = baking.Result.CreateMesh();
                     footways = baking.Result.Footways;
+                    crossings = baking.Result.Crossings;
                     replacement.hideFlags = HideFlags.DontSave;
                     replacement.UploadMeshData(true);
                     if (streetBed) UnityEngine.Object.Destroy(streetBed);
@@ -72,7 +73,7 @@ namespace Orbis.Flat
         {
             if (streetBed) UnityEngine.Object.Destroy(streetBed);
             streetBed = null;
-            footways = null;
+            footways = crossings = null;
             baking = null;
             pavingFailed = false;
         }

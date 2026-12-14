@@ -260,12 +260,20 @@ namespace Orbis.Flat
             var at=layer.Frame.Centre;
             var pavement=CityStreetPaving.Bake(layer.Plan.City,layer.Plan.Layout,new CityPoint(at.x,at.z),440).CreateMesh();
             var v=pavement.vertices;var t=pavement.triangles;
+            var u=pavement.uv;var paint=pavement.uv2;
+            var strips=new System.Collections.Generic.List<Vector4>();
+            pavement.GetUVs(2,strips);
+            int bands=strips.Count(m=>m.y>0 || m.z>0);
+            Report($"MARKINGS {id}: {bands} vertices on streets with crossings");
+            Check(layer.Plan.Era==5 ? bands>0 : bands==0,"zebra crossings must belong to modern streets");
             var squares=new System.Collections.Generic.Dictionary<(int,int),System.Collections.Generic.List<int>>();
             int Bin(float s)=>Mathf.FloorToInt(s/8);
             for(int n=0;n<t.Length;n+=3)
             {
                 var a=v[t[n]];var b=v[t[n+1]];var c=v[t[n+2]];
-                if(Math.Abs(a.y-.101f)+Math.Abs(b.y-.101f)+Math.Abs(c.y-.101f)>.00001f)continue;
+                bool sidewalk=Math.Abs(a.y-.101f)+Math.Abs(b.y-.101f)+Math.Abs(c.y-.101f)<.00001f;
+                bool marked=strips.Count>0 && (strips[t[n]].y>0 || strips[t[n]].z>0);
+                if(!sidewalk&&!marked) continue;
                 var lo=Vector3.Min(Vector3.Min(a,b),c);var hi=Vector3.Max(Vector3.Max(a,b),c);
                 for(int j=Bin(lo.z-.01f);j<=Bin(hi.z+.01f);j++)
                 for(int i=Bin(lo.x-.01f);i<=Bin(hi.x+.01f);i++)
@@ -277,21 +285,30 @@ namespace Orbis.Flat
             UnityEngine.Object.Destroy(pavement);
             bool Right(Vector3 a,Vector3 b,Vector3 p) =>
                 Vector3.Cross(b-a,p-a).y>=-.003f*(b-a).magnitude;
-            bool OnWalk(Vector3 p)
+            int SurfaceAt(Vector3 p)
             {
-                if(!squares.TryGetValue((Bin(p.x),Bin(p.z)),out var list))return false;
+                if(!squares.TryGetValue((Bin(p.x),Bin(p.z)),out var list))return 0;
                 foreach(int n in list)
                 {
-                    var a=v[t[n]];var b=v[t[n+1]];var c=v[t[n+2]];
-                    if(Right(a,b,p)&&Right(b,c,p)&&Right(c,a,p))return true;
+                    int k=t[n],j=t[n+1],l=t[n+2];
+                    var a=v[k];var b=v[j];var c=v[l];
+                    if(!Right(a,b,p)||!Right(b,c,p)||!Right(c,a,p)) continue;
+                    if(Math.Abs(a.y-.101f)+Math.Abs(b.y-.101f)+Math.Abs(c.y-.101f)<.00001f)return 1;
+                    float area=Vector3.Cross(b-a,c-a).y;
+                    if(Math.Abs(area)<.000001f) continue;
+                    var uv=u[k]+(u[j]-u[k])*(Vector3.Cross(p-a,c-a).y/area)+(u[l]-u[k])*(Vector3.Cross(b-a,p-a).y/area);
+                    var m=strips[k];
+                    if(m.y>0 && Math.Abs(paint[k].y+uv.x-m.y)<1.42 ||
+                       m.z>0 && Math.Abs(paint[k].y-uv.x-m.z)<1.42)
+                        return paint[k].x==0 ? 3 : 2; // the 4.5 cm kerb bevel inside the same stripe
                 }
-                return false;
+                return 0;
             }
-            int total=0,bad=0,still=0,walk=0;
+            int total=0,bad=0,still=0,walk=0,crossed=0,kerb=0,stoppedInRoad=0;
             float biggest=0;
             var old=new Vector3[256];
             var seen=new bool[256];
-            Vector3 example=default;
+            Vector3 example=default, crossCentre=default;
             for(int frame=0;frame<180;frame++)
             {
                 layer.Tick(nav,demo.CityMaps,site,angle,0,layer.Town,.15f);
@@ -302,12 +319,25 @@ namespace Orbis.Flat
                     old[i]=r.Feet;seen[i]=r.Drawn;
                     if (!r.Drawn) continue;
                     if(r.Motion==TownStreetMotion.Walk)walk++;else still++;
-                    if(!OnWalk(r.Feet)){bad++;example=r.Feet;}
+                    int surface=SurfaceAt(r.Feet);
+                    if(surface==0){bad++;example=r.Feet;}
+                    if(surface==2 || surface==3)
+                    {
+                        if(surface==2){crossed++;if(crossCentre==default)crossCentre=r.Feet;}else kerb++;
+                        if(r.Motion!=TownStreetMotion.Walk)stoppedInRoad++;
+                    }
                     total++;
                 }
             }
-            Report($"SIDEWALK {id}: {total-bad}/{total}, moving={walk} stopped={still} invalid={bad} example={example}, maxStep={biggest:F3}m / .15s, A* routes={layer.RoutedPaths}");
-            Check(total>300 && walk>0 && still>0 && bad==0 && biggest<.55f,"modern feet left the paved sidewalk or jumped");
+            Report($"SIDEWALK {id}: {total-bad}/{total}, moving={walk} stopped={still} zebra={crossed} stepOff={kerb} waitingOnRoad={stoppedInRoad} invalid={bad} example={example}, maxStep={biggest:F3}m / .15s, A* routes={layer.RoutedPaths}");
+            Check(total>300 && walk>0 && still>0 && bad==0 && biggest<.55f,"feet outside pavement and marked crossings or jumped");
+            Check(stoppedInRoad==0 && (layer.Plan.Era<5 || crossed>0),"pedestrians do not use the crossings or stopped on asphalt");
+            if (crossed>0)
+            {
+                await CentreOn(site.Offset(new Vector2(crossCentre.x,crossCentre.z)),angle/site.Scale*38);
+                await Frames(15);
+                Shot(id+"-crossing");
+            }
         }
 
         static void CheckTreeDepth(LivingCitySurface layer, float angle, string id)
@@ -393,6 +423,127 @@ namespace Orbis.Flat
             Check(false,"no visible street for tree probe");
         }
 
+        static async Task CentreOn(PlanetLocation centre, float ppt)
+        {
+            // Ignore an in-flight startup focus or wheel event when measuring another zoom level.
+            for(int n=0;n<4;n++)
+            {
+                nav.BeginTownView(centre,ppt,app.CalendarDay);
+                await Frames(12);
+                if(Mathf.Abs(nav.PixelsPerTile-ppt)<.25f)return;
+            }
+            Check(false,$"Camera zoom {nav.PixelsPerTile} did not settle at {ppt}");
+        }
+
+        static async Task CheckLinks()
+        {
+            var catalogue=new TownSiteCatalog(site.City.World);
+            catalogue.Refresh();
+            var delta = catalogue.Sites.Where(s=>s.Scale>0 && site.LocalMetres(s.Location).magnitude<500).OrderBy(s=>s.Key).ToArray();
+            var centre=site.Offset(new Vector2(98,-126));
+            foreach(int era in new[]{4,2,5})
+            {
+                CityMapLayer.PreviewEra=era;
+                await CentreOn(centre,61);
+                await Wait(()=>delta.Count(s=>demo.CityMaps?.ShownEra(s.Key)==Math.Max(CityViewBuilder.EraOf(s),era))>=4,"delta "+era,50);
+                await Frames(142);
+                await CentreOn(centre,61);
+                Shot("delta-"+era);
+                Report($"districts={demo.Roads.DistrictJoins}");
+                Check(era >= 4 ? demo.Roads.DistrictJoins>=2 : demo.Roads.DistrictJoins==0, "district joins inconsistent with the road survey");
+                int aligned=0;
+                foreach(var link in demo.Roads.Links)
+                {
+                    if(!delta.Any(d=>d.Key==link.A.Key) || !delta.Any(d=>d.Key==link.B.Key))continue;
+                    foreach(var s in new[]{link.A,link.B})
+                    {
+                        var plan=demo.CityMaps.StreetPlan(s.Key);
+                        if(plan==null)continue;
+                        var point=s.LocalMetres(link.Road.At(s.Key==link.A.Key?0f:1f));
+                        var p=new CityPoint(point.x,point.y);
+                        var graph=plan.City.Graph;
+                        double depth=graph.Edges.Where(e=>e.Alive && e.Class!=StreetClass.Rail)
+                            .Min(e=>CityGeometry.SegmentDistance(p,graph.PA(e),graph.PB(e),out _));
+                        Report($"JOIN {s.Key} at {point} offset={depth:F4}m routeLength={link.Road.TotalLength/s.Scale:F2}m trip={link.TripLength/s.Scale:F2}m");
+                        Check(point.magnitude>3f && depth<.08,"intercity traffic must meet an actual street at the boundary");
+                        if (s.Key==-11 || s.Key==55)
+                        {
+                            var gate=s.Key==link.A.Key?0f:1f;
+                            Check(link.TripLength>link.Road.TotalLength+3*s.Scale, "travellers disappeared at the city boundary");
+                            var p2=s.LocalMetres(link.TravelAt(gate));
+                            Check(graph.Edges.Any(e=>e.Alive && CityGeometry.SegmentDistance(new CityPoint(p2.x,p2.y),
+                                graph.PA(e),graph.PB(e),out _) <.08),"cart entered a house instead of the last street");
+                        }
+                        aligned++;
+                    }
+                }
+                Check(aligned>=2,"no projected routes at the photographed delta");
+                foreach(var s in delta)
+                {
+                    var plan=demo.CityMaps.StreetPlan(s.Key);
+                    if(plan==null)continue;
+                    var g=plan.City.Graph;
+                    var tips=g.Nodes.Where(n=>g.Degree(n.Id)==1 && n.Edges.Any(e=>g.Edges[e].Alive && g.Edges[e].Class>=StreetClass.Arterial)).ToArray();
+                    var limits=(ICityGroundLimits)plan.City.Site.Terrain;
+                    int wet=0;
+                    foreach(var edge in g.Edges)
+                    {
+                        if(!edge.Alive || edge.Bridge) continue;
+                        var a=g.PA(edge); var b=g.PB(edge);
+                        int n=Math.Max(1,(int)Math.Ceiling(CityPoint.Distance(a,b)/1.5));
+                        for(int k=0;k<=n;k++)
+                        {
+                            var q=CityPoint.Lerp(a,b,k/(double)n);
+                            if(!limits.StopRoad(q.X,q.Y))continue;
+                            wet++;
+                            if(wet<4) Report($"  blocked {s.Key}/{edge.Class} {q.X:f2},{q.Y:f2} step={k}/{n}");
+                            break;
+                        }
+                    }
+                    Check(wet==0,"unbridged street enters excluded ground");
+                    Report($"DELTA {s.Key} {s.Name} era={plan.Era} terminus={tips.Length} blockedStreets={wet} half={CityMapRaster.Extent(plan.City):f1} streets={g.Edges.Count(e=>e.Alive)}");
+                }
+                if(era!=4)continue;
+                var dam=delta.First(s=>s.Key==55);
+                await CentreOn(dam.Location,72);
+                await Frames(110);
+                Shot("approach");
+                // Hold the existing flat-map option just for this probe. Do not
+                // modify the player's saved setting to obtain the detail view.
+                var setting=typeof(FlatWorldApp).GetProperty("StreetViewEnabled",
+                    System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic);
+                bool before=app.StreetViewEnabled;
+                try
+                {
+                    setting.SetValue(app,false);
+                    var street=demo.Roads.Links.First(l=>(l.A.Key==55 && l.B.Key==-11)||(l.B.Key==55 && l.A.Key==-11));
+                    await CentreOn(street.Road.At(.48f),200);
+                    await Frames(46);
+                    Check(!demo.InStreets && street.Road.IsPrinted,"wheel exposed wheel tracks on the regional map");
+                    Shot("flat-junction");
+                    var surface=(FlatMapRenderer)typeof(FlatWorldApp).GetField("map",
+                        System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(app);
+                    int covered=0, missing=0;
+                    foreach (int tile in street.Construction.Tiles)
+                    {
+                        if (app.World.Buildings[tile]!=Structure.Road) continue;
+                        byte symbol=surface.InfoTexture.GetPixelData<Color32>(0)[tile].b;
+                        if (!surface.HasProjectedRoad(tile) || symbol!=FlatMapRenderer.ProjectedRoadCode) missing++;
+                        else covered++;
+                    }
+                    Report($"ROAD SYMBOLS replaced={covered} orphaned={missing} route={street.A.Key}/{street.B.Key}");
+                    Check(covered>0 && missing==0,"duplicate terrain stroke under a paid village approach");
+                    await CentreOn(dam.Location,72);
+                    await Frames(15);
+                }
+                finally { setting.SetValue(app,before); }
+                var strips=demo.GetComponentsInChildren<MeshRenderer>().Where(r=>r.enabled && r.sharedMaterial && r.sharedMaterial.shader.name.EndsWith("/TownMapRoad")).ToArray();
+                Report("LINKS "+string.Join(",",strips.Select(r=>r.name+" / "+r.sharedMaterial.name).Take(32)));
+                Check(strips.Length>0 && strips.All(r=>r.sharedMaterial.HasProperty("_CityRoadInk") &&
+                    r.sharedMaterial.GetFloat("_CityRoadInk")>.5f), "old dirt links still overlay the map");
+            }
+        }
+
         static async Task Survey()
         {
             var catalogue = new TownSiteCatalog(site.City.World);
@@ -428,7 +579,8 @@ namespace Orbis.Flat
                         Report($"MISSING {id} {s.Name} at {s.Location.Longitude}, active={demo.Streets?.Site?.Name}, era={demo.Streets?.Plan?.Era}");
                         continue;
                     }
-                    await Frames(20);
+                    await CentreOn(s.Location,Mathf.Max(96,ppt*2.45f));
+                    await Frames(10);
                     var layer=demo.Streets;
                     var plan=layer.Plan;
                     var buildings=plan.Layout.Lots.SelectMany(l=>l.Buildings).ToArray();
@@ -442,8 +594,9 @@ namespace Orbis.Flat
                         $"walls={area:F0} lots={plan.Layout.Lots.Count} roads={plan.City.Graph.Edges.Count(e=>e.Alive)} " +
                         $"visible={layer.HousesDrawn} batches={layer.Batches} time={Time.realtimeSinceStartup-start:F2}s");
                     Shot(id);
-                    nav.BeginTownView(s.Location,ppt*8.5f,app.CalendarDay);
-                    await Frames(28);
+                    await CentreOn(s.Location,ppt*8.5f);
+                    await Wait(()=>layer.ResidentCount>0 && layer.RoutedPaths>0 && Mathf.Abs(layer.Frame.PixelsPerMetre-8.5f)<.1f,"sidewalk crowd "+id,15);
+                    await Frames(18);
                     Shot(id+"-streets");
                     Check(flooded==0, "non-wharf building over water");
                     if (Mode=="Trees")
@@ -463,6 +616,71 @@ namespace Orbis.Flat
                 }
             }
             site=original;
+        }
+
+        // Separate application-frame cadence from the street CPU budget.
+        // No readbacks, screenshots, test inputs or per-frame logging during sampling.
+        static async Task Measure()
+        {
+            float angle=Mathf.PI*2/app.World.Width;
+            var catalogue=new TownSiteCatalog(site.City.World);
+            catalogue.Refresh();
+            var busy=catalogue.Sites.Where(s=>!s.Village && s.Scale>0 && s.Key!=site.Key)
+                .OrderByDescending(s=>s.Population).First();
+            var original=site;
+            int vsync=QualitySettings.vSyncCount, limit=Application.targetFrameRate;
+            QualitySettings.vSyncCount=0;Application.targetFrameRate=-1;
+            Report($"BENCH {cam.pixelWidth}x{cam.pixelHeight} {SystemInfo.processorType} RAM={SystemInfo.systemMemorySize} MB, Editor Play, original vSync={vsync} cap={limit}");
+            try
+            {
+                foreach(var s in new[]{original,busy})
+                {
+                    site=s;
+                    CityMapLayer.PreviewEra=s==original ? 5 : 2;
+                    float ppt=angle/s.Scale;
+                    foreach(float ppm in new[]{2.35f,5f,13f,38f})
+                    {
+                        double enter=Time.realtimeSinceStartupAsDouble;
+                        nav.BeginTownView(s.Location,ppt*ppm,app.CalendarDay);
+                        await Wait(()=>demo.InStreets && demo.Streets.Site.Key==s.Key && demo.Streets.Paved &&
+                            demo.Streets.Plan.Era==Math.Max(CityMapLayer.PreviewEra,CityViewBuilder.EraOf(s)) &&
+                            (ppm<=3 || demo.Streets.ResidentCount>0),"benchmark ready "+s.Name,60);
+                        await Frames(2);
+                        double first=Time.realtimeSinceStartupAsDouble-enter;
+                        var city=demo.Streets;
+                        await Frames(38);
+                        int n=96;
+                        double[] frame=new double[n], cpu=new double[n];
+                        long[] alloc=new long[n];
+                        double t=Time.realtimeSinceStartupAsDouble;
+                        for(int i=0;i<n;i++)
+                        {
+                            await Awaitable.NextFrameAsync();
+                            double now=Time.realtimeSinceStartupAsDouble;
+                            frame[i]=(now-t)*1000;t=now;
+                        }
+                        for(int i=0;i<n;i++)
+                        {
+                            long before=GC.GetAllocatedBytesForCurrentThread();
+                            long begin=System.Diagnostics.Stopwatch.GetTimestamp();
+                            city.Tick(nav,demo.CityMaps,s,angle,.016f,city.Town,.016f);
+                            cpu[i]=(System.Diagnostics.Stopwatch.GetTimestamp()-begin)*1000.0/System.Diagnostics.Stopwatch.Frequency;
+                            alloc[i]=GC.GetAllocatedBytesForCurrentThread()-before;
+                        }
+                        Array.Sort(cpu);Array.Sort(frame);Array.Sort(alloc);
+                        Report($"PERF site={s.Key} {s.Name} pop={s.Population} era={city.Plan.Era} ppm={ppm:F2} ready={first:F2}s houses={city.HousesDrawn} residents={city.ResidentCount} visible={city.WalkersDrawn} A*={city.RoutedPaths} batches={city.Batches} " +
+                            $"fps={1000/frame.Average():F1} frameMs p50={frame[n/2]:F2} p95={frame[n*95/100]:F2} worst={frame[n-1]:F2} tickMs p50={cpu[n/2]:F3} p95={cpu[n*95/100]:F3} GC p50={alloc[n/2]} p95={alloc[n*95/100]}");
+                        Check(city.ResidentCount<=240 && city.RoutedPaths<=22,"crowd budget");
+                        if (ppm<3) Check(city.ResidentCount==0 && city.RoutedPaths==0,"unnecessary street simulation");
+                        Shot($"bench-{s.Key}-{Mathf.RoundToInt(ppm*10)}");
+                    }
+                }
+            }
+            finally
+            {
+                QualitySettings.vSyncCount=vsync;Application.targetFrameRate=limit;
+                site=original;
+            }
         }
 
         static async Task Observe()
@@ -504,6 +722,14 @@ namespace Orbis.Flat
                 var contours = root.Q<Toggle>("contours");
                 if (contours != null) contours.value = false;
                 app.GetComponentInChildren<FlatMapRenderer>().CompleteLayerWarmup();
+                if (Mode=="Links")
+                {
+                    await CheckLinks(); Report("PASS"); code=0;return;
+                }
+                if (Mode=="Bench")
+                {
+                    await Measure(); Report("PASS"); code=0; return;
+                }
                 if (Mode=="World" || Mode=="Walk" || Mode=="Trees")
                 {
                     await Survey();

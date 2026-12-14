@@ -24,10 +24,11 @@ namespace Orbis.Flat
         static readonly long SurveyBudgetTicks = Math.Max(1L, System.Diagnostics.Stopwatch.Frequency * 2 / 1000);
         const float NearFrom = .10f, NearFull = .22f;   // pixels per city metre at which the near picture fades in
 
-        sealed class Painted { public byte[] Far, Near; public float Half; public int Era, Step, NearSize; public long Siege, Works; public List<(CityPoint at, float half, byte[] rgba)> Outposts; public CityViewResult Result; public Exception Error; }
+        sealed class Painted { public CityStreetAccess Access; public byte[] Far, Near; public float Half; public int Era, Step, NearSize; public long Siege, Works; public List<(CityPoint at, float half, byte[] rgba)> Outposts; public CityViewResult Result; public Exception Error; }
 
         sealed class Entry
         {
+            public CityStreetAccess Access;
             public TownSite Site; public int Era = -1, Step = -1; public bool WantNear;
             public Task<Painted> Task; public int TaskEra, TaskStep; public int LiveEra, ShownEra = -1; public int NearSize, TaskNearSize;
             public Texture2D Far;
@@ -135,6 +136,8 @@ namespace Orbis.Flat
             return e.Near ? e.NearSize : 0;
         }
         internal int Count => entries.Count;
+        internal CityStreetAccess Access(int key) =>
+            entries.TryGetValue(key,out var e) ? e.Access : null;
         internal float StreetRadius(int key) =>
             entries.TryGetValue(key,out var e) && !e.PioneerMode && e.Half>0 ? 1.25f*e.Half : 0;
 
@@ -316,6 +319,7 @@ namespace Orbis.Flat
                     if (wantNear || marks != null) painted.Result = result;
                     double half = CityMapRaster.Extent(result.City);
                     painted.Half = (float)half;
+                    painted.Access = new CityStreetAccess(result.City,result.Layout,half);
                     foreach (var work in result.Layout.Facilities)
                     {
                         if (Math.Max(Math.Abs(work.Centre.X), Math.Abs(work.Centre.Y)) + work.Width < half) continue;
@@ -374,6 +378,7 @@ namespace Orbis.Flat
                     {
                         e.Far = Upload(null, painted.Far, FarSize, e.Site.Name + " far");
                         e.Half = painted.Half;
+                        e.Access = painted.Access;
                         e.PublishedFirstFar = true;
                     }
                     if (!e.Upload.Advance(painted.Near)) return;
@@ -390,6 +395,7 @@ namespace Orbis.Flat
                         e.Outposts.Add(new Entry { Site = e.Site, Centre = source.at, Half = source.half,
                             Far = Upload(null, source.rgba, 96, e.Site.Name + " worksite") });
                     }
+                e.Access = painted.Access;
                 e.Kept = painted.Result; e.KeptEra = painted.Era; e.KeptStep = painted.Step;
                 e.Half = painted.Half;
                 if (!e.PublishedFirstFar) e.Far = Upload(e.Far, painted.Far, FarSize, e.Site.Name + " far");

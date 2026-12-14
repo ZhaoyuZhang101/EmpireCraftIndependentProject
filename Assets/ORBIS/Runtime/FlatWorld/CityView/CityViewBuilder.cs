@@ -118,7 +118,7 @@ namespace Orbis.Flat
             readonly TownSettlement town;
             readonly TownSite site;
             readonly WorldData world;
-            readonly int revision;
+            readonly int revision, neighbourRevision;
             readonly FlatTerrainFacts facts;
             readonly FlatGeographicSurface shore;
             readonly FlatRiverCurves rivers;
@@ -131,6 +131,7 @@ namespace Orbis.Flat
                 this.town = town;
                 site = town.Site; world = town.WorkWorld;
                 revision = world?.EffectiveTerrainRevision ?? 0;
+                neighbourRevision = town.NeighborRevision;
                 facts = world?.Facts; shore = world?.GeographicSurface; rivers = facts?.RiverCurves;
                 probe = town.TerrainProbeOverride;
                 terrain = new CityViewTerrain(halfExtent,site,all);
@@ -139,7 +140,7 @@ namespace Orbis.Flat
             internal bool Matches(TownSettlement current) =>
                 current == town && current.WorkWorld == world && (world?.EffectiveTerrainRevision ?? 0) == revision &&
                 world?.Facts == facts && world?.GeographicSurface == shore && facts?.RiverCurves == rivers &&
-                current.TerrainProbeOverride == probe &&
+                current.TerrainProbeOverride == probe && current.NeighborRevision == neighbourRevision &&
                 (current.Site == site || current.Site != null && site != null && TownDemoView.SameGround(site, current.Site));
 
             internal bool Advance(long deadline) => terrain.Sample(town, ref row, deadline);

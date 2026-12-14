@@ -27,6 +27,20 @@ namespace Orbis.Flat
         readonly Dictionary<long, List<int>> nodeCells = new Dictionary<long, List<int>>();
         public Func<double, double, bool> Blocked = (x, y) => false;   // water or steep ground
         public Func<double, double, bool> Water = (x, y) => false;
+        // The 10 m planning field cannot distinguish every inlet or parcel
+        // boundary. Verify the actual snapped segment before changing the graph.
+        internal ICityGroundLimits Survey;
+        bool Allowed(CityPoint a,CityPoint b)
+        {
+            if (Survey==null) return true;
+            int n=Math.Max(1,(int)Math.Ceiling(CityPoint.Distance(a,b)/1.5));
+            for(int i=0;i<=n;i++)
+            {
+                var p=CityPoint.Lerp(a,b,(double)i/n);
+                if(Survey.StopRoad(p.X,p.Y))return false;
+            }
+            return true;
+        }
         public int Generation;   // current growth call; only streets laid in it may still be tidied away
 
         public static double HalfWidth(StreetClass c) => c switch
@@ -169,7 +183,7 @@ namespace Orbis.Flat
         public List<int> Insert(CityPoint a, CityPoint b, StreetClass cls, byte era)
         {
             var made = new List<int>();
-            if (CityPoint.Distance(a, b) < NodeEps * 4) return made;
+            if (CityPoint.Distance(a, b) < NodeEps * 4 || !Allowed(a,b)) return made;
             var cuts = new List<(double t, int edge, CityPoint p)>();
             foreach (int id in EdgesNear(a, b, 1))
             {
@@ -308,6 +322,7 @@ namespace Orbis.Flat
                     if (CityPoint.Distance(end, PA(he)) < 8) finalEnd = PA(he); else if (CityPoint.Distance(end, PB(he)) < 8) finalEnd = PB(he);
                     endA = he.A; endB = he.B;
                 }
+                if (!Allowed(a,finalEnd)) return -1;
                 double fl = CityPoint.Distance(a, finalEnd);
                 for (double sdist = 2; sdist < fl - 1; sdist += 4)
                 {

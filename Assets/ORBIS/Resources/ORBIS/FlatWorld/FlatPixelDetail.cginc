@@ -355,22 +355,20 @@ float3 PDRoad(float3 col,float2 cell,float2 cellPerPixel,float waterMask,bool br
   float2 offset=p-clamp(p,-.5*metric*float2(west,south),.5*metric*float2(east,north));
   across=min(length(float2(offset.x,p.y)),length(float2(p.x,offset.y)));
  }
- // Blend paired ruts into a thin single stroke as their separation becomes subpixel.
+ // A distant, unprojected road is the same map symbol as a surveyed
+ // street. Never resurrect the old paired wheel tracks between LODs.
  float footprint=max(.0001,max(cellPerPixel.x*metric.x,cellPerPixel.y*metric.y));
  float aa=min(.5*footprint,.11*min(metric.x,metric.y));
- float halfWidth=bridge?.046:.019;
- float width=max(halfWidth,min(.48*footprint,.20*min(metric.x,metric.y)));
+ float halfWidth=bridge?.046:.034;
+ float width=max(halfWidth,min(.64*footprint,.20*min(metric.x,metric.y)));
  float coverage=1-smoothstep(max(0,width-aa),width+aa,across);
- float detail=1-smoothstep(.004,.017,footprint);
- float ruts=(1-smoothstep(.002,.005+aa,abs(across-.0074)))*detail;
- float3 road=lerp(float3(.56,.47,.345),float3(.72,.625,.465),ruts*.82);
- if(bridge)
- {
-  float along=horizontal>=vertical?p.x:p.y;
-  float plank=step(.18,frac(along*105));
-  road=lerp(float3(.58,.46,.31),lerp(float3(.34,.25,.16),float3(.66,.51,.32),plank),detail);
- }
- return PDPaint(col,road*light,coverage*smoothstep(2,7,_PixelsPerTile)*(bridge?1:1-waterMask)*.87);
+ float casing=smoothstep(max(0,width*.78-aa),width*.78+aa,across);
+ // Same face and casing as CityStreetInk. Retain land masking and the
+ // continuous bridge deck, including on either side of a wrapped tile.
+ float3 face=bridge?float3(255,236,169):float3(252,250,244);
+ float3 edge=bridge?float3(221,185,109):float3(194,190,179);
+ float3 ink=lerp(face,edge,casing)/255;
+ return lerp(col,FlatColor(ink)*light,saturate(coverage*smoothstep(2,7,_PixelsPerTile)*(bridge?1:1-waterMask)));
 }
 
 float3 PixelProps(float3 col,float2 cell,float4 field,float waterMask,float structure,float3 light,PDPlantView plantView)

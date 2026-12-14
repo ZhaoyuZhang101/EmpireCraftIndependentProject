@@ -126,6 +126,32 @@ namespace Orbis.Flat
                 first.Dispose(); map.FlushRoadSymbols();
                 Expect(tiles[2],road,"releasing all geometry restores the road");
 
+                // The village entrance can be on another cell after the city
+                // grows around the first surveyed waypoint. The obsolete short
+                // stroke through the village must follow the paid approach.
+                using var village = new TownMapRoad(root.transform,world,
+                    new[] { points[1], points[2], points[3] },angle,map,tiles);
+                village.SetBuildProgress(.4f);
+                village.Refresh(nav); map.FlushRoadSymbols();
+                Expect(tiles[0],mesh,"village seat under its projected approach");
+                Expect(tiles[4],road,"unbuilt village approach remains visible");
+                village.SetBuildProgress(1);
+                village.Refresh(nav); map.FlushRoadSymbols();
+                Expect(tiles[4],mesh,"other village seat after completion");
+                Expect(bridge,(byte)Structure.Bridge,"short approach retains bridge");
+                Expect(manual,road,"short approach retains manual road");
+                village.Refresh(null); map.FlushRoadSymbols();
+                Expect(tiles[0],road,"hiding an approach releases the first seat");
+                Expect(tiles[4],road,"hiding an approach releases the last seat");
+
+                using var retarget = new TownMapRoad(root.transform,world,
+                    new[] { points[2], points[3] },angle,map,tiles, startPlanCount: 3, endPlanCount: 2);
+                retarget.Refresh(nav); map.FlushRoadSymbols();
+                Expect(tiles[1],mesh,"interior waypoint replaced by the town streets");
+                Expect(manual,road,"retargeted route leaves the neighbour alone");
+                retarget.Dispose(); map.FlushRoadSymbols();
+                Expect(tiles[1],road,"retargeted route releases its interior waypoints");
+
                 int[] newRoad = {world.Index(4,5),world.Index(5,5),world.Index(6,5)};
                 var build = RoadConstructionProject.Create(7,world,1,2,"A","B","","",newRoad);
                 build.Tick(world,120);

@@ -36,8 +36,8 @@ namespace Orbis.Flat
 
     public static class CityMapRaster
     {
-        static readonly (byte r, byte g, byte b) Urban = (233, 229, 220), Earth = (226, 211, 182), FieldA = (196, 201, 128), FieldB = (178, 189, 118),
-            Park = (197, 231, 201), Track = (203, 184, 146), Path = (214, 198, 165), Wall = (150, 118, 98), Stockade = (110, 84, 60), Rail = (150, 150, 150);
+        static readonly (byte r, byte g, byte b) FieldA = (196, 201, 128), FieldB = (178, 189, 118),
+            Park = (197, 231, 201), Wall = (150, 118, 98), Stockade = (110, 84, 60);
 
         public static (byte r, byte g, byte b) BuildingColour(CityBuildingKind kind) => kind switch
         {
@@ -126,8 +126,11 @@ namespace Orbis.Flat
             foreach (var e in city.Graph.Edges)
             {
                 if (!e.Alive || e.Class == StreetClass.Trunk || e.Class == StreetClass.Rail || e.Class == StreetClass.Expressway && e.Era < 5) continue;
-                reach = Math.Max(reach, Math.Max(Math.Abs(city.Graph.PA(e).X - c.X), Math.Abs(city.Graph.PA(e).Y - c.Y)));
+                void Include(CityPoint p) => reach=Math.Max(reach,Math.Max(Math.Abs(p.X-c.X),Math.Abs(p.Y-c.Y)));
+                Include(city.Graph.PA(e)); Include(city.Graph.PB(e));
             }
+            if (city.Station is CityPoint at)
+                reach=Math.Max(reach,Math.Max(Math.Abs(at.X-c.X),Math.Abs(at.Y-c.Y))+68);
             foreach (var h in city.Hamlets) reach = Math.Max(reach, Math.Max(Math.Abs(h.Centre.X - c.X), Math.Abs(h.Centre.Y - c.Y)) + h.Radius);
             return Math.Min(city.Site.HalfExtent, reach * 1.12 + 60);
         }
@@ -150,7 +153,12 @@ namespace Orbis.Flat
             var xs = new List<double>();
             // ground tints go on dry, level land only, so rivers, shores and hillsides keep showing through the town
             var field = city.Field;
-            bool Open(int i, int j) => !field.IsBlocked(new CityPoint(ox + (i + .5) * mpp, oy + (j + .5) * mpp));
+            var survey = city.Site.Terrain as ICityGroundLimits;
+            bool Open(int i, int j)
+            {
+                var p = new CityPoint(ox + (i + .5) * mpp, oy + (j + .5) * mpp);
+                return !field.IsBlocked(p) && (survey == null || !survey.IsWater(p.X,p.Y) && !survey.IsSteep(p.X,p.Y));
+            }
             // ground is never one flat colour: broad stains and a fine grain, the same in the far and near pictures
             (byte, byte, byte) Worn((byte r, byte g, byte b) col, int i, int j)
             {
@@ -355,35 +363,9 @@ namespace Orbis.Flat
                         if (mpp < 3.2) Outline(b.Footprint, .35, ((byte)(col.r * .8), (byte)(col.g * .8), (byte)(col.b * .8)), .5);
                     }
             foreach (var facility in layout.Facilities) Facility(facility);
-            // streets
-            bool tracks = city.Era <= 1;
-            var order = new[] { StreetClass.Lane, StreetClass.Street, StreetClass.Trunk, StreetClass.Arterial, StreetClass.Expressway };
-            // an old town's streets are beaten earth and its main streets paved stone; only modern streets are pale
-            (byte, byte, byte) Casing(StreetClass s) => s == StreetClass.Expressway ? ((byte)226, (byte)150, (byte)74)
-                : s >= StreetClass.Arterial ? (old ? ((byte)178, (byte)150, (byte)102) : ((byte)236, (byte)198, (byte)110))
-                : old ? Mix(soil, ((byte)60, (byte)48, (byte)36), .30) : ((byte)204, (byte)202, (byte)196);
-            (byte, byte, byte) Body(StreetClass s) => s == StreetClass.Expressway ? ((byte)251, (byte)191, (byte)119)
-                : s >= StreetClass.Arterial ? (old ? ((byte)234, (byte)214, (byte)168) : ((byte)255, (byte)236, (byte)168))
-                : old ? Mix(soil, ((byte)244, (byte)230, (byte)200), .62) : ((byte)246, (byte)244, (byte)238);
-            if (tracks)
-            {
-                foreach (var e in g.Edges)
-                    if (e.Alive && (detail || e.Class == StreetClass.Trunk))
-                        Line(g.PA(e), g.PB(e), e.Class == StreetClass.Trunk ? 3.2 : 1.5, e.Class == StreetClass.Trunk ? Track : Path, e.Class == StreetClass.Trunk ? 1.0 : .6);
-            }
-            else
-            {
-                foreach (var cls in order)
-                    foreach (var e in g.Edges)
-                        if (e.Alive && e.Class == cls && cls != StreetClass.Lane && (detail || cls >= StreetClass.Trunk))
-                            Line(g.PA(e), g.PB(e), g.RoadHalfWidth(cls) + (city.Era <= 3 ? .55 : 1.4), Casing(cls), detail ? 1.1 : 1.5);
-                foreach (var cls in order)
-                    foreach (var e in g.Edges)
-                        if (e.Alive && e.Class == cls && (detail || cls >= StreetClass.Street))
-                            Line(g.PA(e), g.PB(e), g.RoadHalfWidth(cls), Body(cls), cls == StreetClass.Lane ? .55 : cls == StreetClass.Street ? .7 : detail ? .8 : 1.1);
-            }
-            foreach (var e in g.Edges)
-                if (e.Alive && e.Class == StreetClass.Rail) Line(g.PA(e), g.PB(e), 2, Rail, .8);
+            // Shared line work, with all casings laid down before the centres so a
+            // joining street never has a dark bar across its mouth.
+            CityStreetInk.Paint(city, size, mpp, ox, oy, detail, Px);
             // walls and stockades with gaps at the gates; under siege, the outer walls already taken are drawn
             // broken and faded, and the wall being fought over shows its battered stretches and breaches
             var around = new List<CityWall>();

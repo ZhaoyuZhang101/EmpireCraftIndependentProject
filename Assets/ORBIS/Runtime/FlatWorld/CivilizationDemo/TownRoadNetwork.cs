@@ -16,6 +16,24 @@ namespace Orbis.Flat
         {
             public TownSite A, B;
             public TownMapRoad Road;
+            internal CityStreetAccess AccessA, AccessB;
+            internal CityStreetAccess RejectedA, RejectedB;
+            internal TownMapRoad.Leg[] DriveA, DriveB;
+            static double Extent(TownMapRoad.Leg[] legs) => legs==null || legs.Length==0 ? 0 : legs[legs.Length-1].End;
+            internal double TripLength => Extent(DriveA) + Road.TotalLength + Extent(DriveB);
+
+            internal PlanetLocation TravelAt(float progress)
+            {
+                double d = Mathf.Clamp01(progress)*TripLength - Extent(DriveA);
+                if (d >= 0 && d <= Road.TotalLength) return Road.At((float)(d / Road.TotalLength));
+                bool first = d < 0;
+                var legs = first ? DriveA : DriveB;
+                if (legs==null || legs.Length==0) return Road.At(first ? 0 : 1);
+                double along = first ? -d : d-Road.TotalLength;
+                foreach (var leg in legs)
+                    if (along <= leg.End) return leg.At((along-leg.Start)/leg.Angle);
+                return legs[legs.Length-1].B;
+            }
             public RoadConstructionProject Construction;
             public RoadNetwork.RoadPlan Plan;
             public RoadLink EmpireRoad;
@@ -302,6 +320,7 @@ namespace Orbis.Flat
             MaxActiveRoadCrewScaleRatio = 0f;
             BeginModernFrame();
             float simDt = advancing ? Mathf.Clamp(stepDt, 0f, 0.25f) : 0f;
+            JoinPublishedStreets();
             if (boundWorld != null) SyncEmpireLinks();
             if (empire != null && awaitingRoad.Count > 0) ReconnectDispatches(empire, simDt);
 
@@ -421,7 +440,7 @@ namespace Orbis.Flat
                         }
 
                         float prog = Mathf.Clamp01(d.LinkProgress);
-                        var loc = link.Road.At(prog);
+                        var loc = link.TravelAt(prog);
                         float townScale = Mathf.Max(link.A.Scale, link.B.Scale);
                         if (townScale <= 0f) townScale = angle / 65f;
                         // Cap regional map icons relative to real settlement scale so zoomed-out carts never balloon and clip villages!
@@ -435,7 +454,7 @@ namespace Orbis.Flat
 
                         bool movingIncreasing = (d.ForwardOnLink && d.Phase == OverlandPhase.Outbound) ||
                                                 (!d.ForwardOnLink && d.Phase == OverlandPhase.Returning);
-                        var ahead = link.Road.At(Mathf.Clamp01(prog + (movingIncreasing ? .003f : -.003f)));
+                        var ahead = link.TravelAt(prog + (movingIncreasing ? .003f : -.003f));
                         var frame = PlanetCoordinateSystem.LocalFrame(loc, default, 1);
                         var dir = frame.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(ahead));
                         actor.rotation *= Quaternion.Euler(0f, (float)Math.Atan2(dir.X, dir.Y) * Mathf.Rad2Deg, 0f);
@@ -634,7 +653,7 @@ namespace Orbis.Flat
 
         public void Clear()
         {
-            HidePioneers(); ClearScholars(); ClearModern();
+            HidePioneers(); ClearScholars(); ClearModern(); ClearDistrictJoins();
             foreach (var link in links) Remove(link);
             links.Clear(); tried.Clear();
             if (mapRenderer) mapRenderer.FlushRoadSymbols();

@@ -45,7 +45,7 @@ float CityPavingBlocks(float2 uv, float2 pixel, float2 size, float joint, float 
     return 1 + lod * (tone * (.077 + .104 * uneven) + bevel * .066 - seam * .235);
 }
 
-half3 CityPavingAlbedo(float2 uv, float2 data, half3 srgb)
+half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb)
 {
     float2 pixel = max(fwidth(uv), .001);
     float edgeAA = max(fwidth(data.y), .002);
@@ -104,18 +104,51 @@ half3 CityPavingAlbedo(float2 uv, float2 data, half3 srgb)
     if (surface < 13.5) // macadam, residential asphalt, avenues and expressways
     {
         float3 base = srgb * (tone + .055 * flecks);
-        if (surface < 11.5) return saturate(base);
+        if (surface < 10.5 || marks.w < .5) return saturate(base);
         float lateral = abs(uv.y);
+        float2 along = data.y + float2(uv.x,-uv.x);
+        float2 crossing = marks.yz;
         float highway = step(12.5, surface);
-        float approach = data.y - abs(uv.x);
-        float clear = smoothstep(6 + 5 * highway, 9 + 5 * highway, approach);
-        float centre = CityPavingStripe(lateral - .156, .072, pixel.y);
-        float dash = CityPavingStripe((frac(uv.x / 7.4) - .5) * 7.4, 1.77, pixel.x);
-        dash *= 1 - smoothstep(1.45, 3.7, pixel.x);
-        float lane = CityPavingStripe(lateral - 3.48, .084, pixel.y)
-                   + highway * CityPavingStripe(lateral - 6.96, .084, pixel.y);
-        base = lerp(base, float3(.87, .73, .43), centre * clear * .84);
-        return saturate(lerp(base, float3(.87, .86, .79), lane * dash * clear * .85));
+        float2 has = step(.01, crossing);
+        float2 margin = lerp((4.0 + 7.0*highway).xx, crossing + 2.6, has);
+        margin *= step(-.5,crossing);
+        float room = min(along.x - margin.x, along.y - margin.y);
+        float clear = smoothstep(-pixel.x, pixel.x, room) * smoothstep(2.5,5.0,2*data.y-margin.x-margin.y);
+        float primary = step(1.5,marks.w);
+        float lanes = clamp(floor((marks.x-.18)/2.91),1,4);
+        float laneWidth = (marks.x-.18)/lanes;
+        float centre = CityPavingStripe(lateral - .154*primary, .072, pixel.y) * step(2.65,marks.x);
+        float dash = CityPavingStripe((frac(uv.x/6.4)-.5)*6.4, 1.55, pixel.x);
+        dash *= 1 - smoothstep(1.45, 3.2, pixel.x);
+        float lane = CityPavingStripe(lateral - laneWidth, .078, pixel.y) * step(2,lanes)
+                   + CityPavingStripe(lateral - 2*laneWidth, .078, pixel.y) * step(3,lanes)
+                   + CityPavingStripe(lateral - 3*laneWidth, .078, pixel.y) * step(4,lanes);
+        float edge = CityPavingStripe(lateral - marks.x + .23, .077, pixel.y) * step(3.35,marks.x);
+        float white = (lane*dash + edge) * clear;
+        if (has.x + has.y > .5)
+        {
+            float2 arm = along - crossing;
+            float bars = CityPavingStripe((frac(uv.y/.86)-.5)*.86, .227, pixel.y);
+            bars = lerp(bars, .528, smoothstep(.29,.72,pixel.y));
+            float zebra = has.x*CityPavingStripe(arm.x,1.40,pixel.x)
+                        + has.y*CityPavingStripe(arm.y,1.40,pixel.x);
+            white += zebra*bars*smoothstep(.06,.30,marks.x-lateral);
+            // Right-hand traffic. Each stop bar controls its own approaching lanes.
+            float2 side = uv.y > 0 ? float2(1,0) : float2(0,1);
+            float toward = dot(arm,side);
+            float limit = dot(has,side)*smoothstep(.05,.25,min(lateral,marks.x-lateral));
+            white += limit*CityPavingStripe(toward-2.30,.18,pixel.x);
+            if (primary > .5 && room > 1.0 && toward < 9.0)
+            {
+                float y = abs((frac(lateral/laneWidth)-.5)*laneWidth);
+                float x = toward-4.45;
+                float shaft = CityPavingStripe(x-2.02,1.18,pixel.x)*CityPavingStripe(y,.112,pixel.y);
+                float tip = saturate((min(min(x,1.32-x),x*.48-y))/footprint+.5);
+                white += limit*max(shaft,tip)*(1-smoothstep(.42,1.1,footprint));
+            }
+        }
+        base = lerp(base,float3(.95,.77,.37),centre*clear*.90);
+        return saturate(lerp(base,float3(.96,.95,.90),saturate(white)*(.91+.08*wear)));
     }
 
     // The raised steel rails are geometry. Sleepers sit in the gravel below road level.

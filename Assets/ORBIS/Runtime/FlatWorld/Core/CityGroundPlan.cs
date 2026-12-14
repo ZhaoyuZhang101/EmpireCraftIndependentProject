@@ -38,6 +38,61 @@ namespace Orbis.Flat
             return true;
         }
 
+        // A gate can fall a few metres short of a ring after clipping. Snap
+        // its drive to the actual street, before any lots are awarded. Preserve
+        // the through axis of a T and avoid bridging a bay at a sharp corner.
+        void JoinApproaches()
+        {
+            var g=Graph;
+            int count=g.Edges.Count;
+            for(int i=0;i<count;i++)
+            {
+                var e=g.Edges[i];
+                if(!e.Alive || e.Class<StreetClass.Arterial || e.Class>StreetClass.Trunk || e.Bridge)continue;
+                void TryEnd(int from,int to)
+                {
+                    if(!e.Alive || g.Degree(to)!=1)return;
+                    var p=g.P(to);
+                    var exit=(p-g.P(from)).Normalized;
+                    int next=-1;
+                    CityPoint join=default;
+                    double best=18;
+                    foreach(int id in g.EdgesNear(p,p,best))
+                    {
+                        var target=g.Edges[id];
+                        if(id==i || target.Class>=StreetClass.Expressway || target.Bridge ||
+                            target.A==from || target.B==from)continue;
+                        var a=g.PA(target);var b=g.PB(target);
+                        CityGeometry.SegmentDistance(p,a,b,out double t);
+                        var hit=CityPoint.Lerp(a,b,t);
+                        if(CityGeometry.Intersect(p,p+exit*best,a,b,out _,out double u))
+                            hit=CityPoint.Lerp(a,b,u);
+                        if(CityPoint.Distance(hit,a)<2)hit=a;
+                        if(CityPoint.Distance(hit,b)<2)hit=b;
+                        double len=CityPoint.Distance(p,hit);
+                        if(len<.2 || len>=best)continue;
+                        var dir=(hit-p).Normalized;
+                        double facing=CityPoint.Dot(dir,exit);
+                        if(facing<.52 || Math.Abs(CityPoint.Dot(dir,(b-a).Normalized))>.92 && g.Degree(target.A)>1 && g.Degree(target.B)>1)continue;
+                        double cost=len*(1+(1-facing)*2);
+                        if(cost>=best || !DryLine(p,hit,1.1))continue;
+                        next=id; best=cost; join=hit;
+                    }
+                    if(next>=0) g.Insert(p,join,e.Class,(byte)Era);
+                }
+                TryEnd(e.A,e.B);
+                TryEnd(e.B,e.A);
+            }
+            // A trunk cut free of the ring at both ends cannot serve traffic.
+            // Drop only these unconnected remnants, never an occupied frontage.
+            for(int i=0;i<count;i++)
+            {
+                var e=g.Edges[i];
+                if(e.Alive && e.Class>=StreetClass.Arterial && e.Class<=StreetClass.Trunk &&
+                    !e.Bridge && g.Degree(e.A)==1 && g.Degree(e.B)==1) e.Alive=false;
+            }
+        }
+
         // Dry inland sites take the original historical grid, radial or organic
         // path. Constrained sites spend the same land budget along the shore.
         bool Constrained(double r)

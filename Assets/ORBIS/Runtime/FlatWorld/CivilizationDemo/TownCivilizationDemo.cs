@@ -805,6 +805,8 @@ namespace Orbis.Flat
                 hud.PinPanorama(panoramaPoint, pinned, labelOffset + (besieged ? TownDemoHud.CityPinRowSpacing : 0f));
             }
             TownWatchLighting.Bind(detailed, cameraView);
+            roads.StreetMaps = FlatCityMaps ? cityMaps : null;
+            roads.DrawDistrictJoins(nav,visible);
             roads.Draw(nav, center, ViewRadius(), elapsed, cameraView, hud, showParties, names && detailed == null && activeBattle == null,
                 empire, dt * rate, advancing);
             if (showParties)

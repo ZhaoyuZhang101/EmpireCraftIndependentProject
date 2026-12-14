@@ -196,6 +196,7 @@ namespace Orbis.Flat
 
             if (m.Rail != null)
             {
+                m.Rail.PrintAs(StreetMaps!=null ? StreetClass.Rail : null);
                 m.Rail.Refresh(nearby ? nav : null);
                 RailwayCount++;
                 // Grand Shanghai-style Terminus Hub uses exact 1:1 real-metre scale locked to the city blocks & boulevards!
@@ -204,7 +205,11 @@ namespace Orbis.Flat
                 PlaceStation(m.StationA, nav, m.Rail, 0f, nearby, scaleA);
                 PlaceStation(m.StationB, nav, m.Rail, 1f, nearby, scaleB);
             }
-            if (m.Highway != null) { m.Highway.Refresh(nearby ? nav : null); HighwayCount++; }
+            if (m.Highway != null)
+            {
+                m.Highway.PrintAs(StreetMaps!=null ? StreetClass.Expressway : null);
+                m.Highway.Refresh(nearby ? nav : null); HighwayCount++;
+            }
             if (m.ConurbationBuilt && m.ConurbationBlocks.Count > 0)
             {
                 ConurbationCount++;
@@ -330,8 +335,13 @@ namespace Orbis.Flat
             var road = link.Road;
             double len = road.TotalLength;
             if (len <= 0) return null;
+            // Already clipped to the outer streets. A second cut would
+            // open a gap between the boulevard and its regional approach.
+            if (link.AccessA!=null && link.AccessB!=null && len<angle*.42) return null;
             float startR = forHighway ? HighwayEntryRadians(link.A, link.B.Location) : StationRadians(link.A, link.B.Location);
             float endR = forHighway ? HighwayEntryRadians(link.B, link.A.Location) : StationRadians(link.B, link.A.Location);
+            if (link.AccessA!=null) startR=0;
+            if (link.AccessB!=null) endR=0;
             // Locate exact entry/exit t along the road using a dense scan + binary refinement
             float tStart = 0f, tEnd = 1f;
             const int probe = 96;
@@ -777,7 +787,10 @@ namespace Orbis.Flat
                 m.ConurbationRoot.gameObject.SetActive(visible);
             if (!visible) return;
             for (int i = 0; i < m.ConurbationRoads.Count; i++)
+            {
+                m.ConurbationRoads[i].PrintAs(StreetMaps!=null?StreetClass.Street:null);
                 m.ConurbationRoads[i].Refresh(nav);
+            }
             for (int i = 0; i < m.ConurbationBlocks.Count; i++)
             {
                 var b = m.ConurbationBlocks[i];

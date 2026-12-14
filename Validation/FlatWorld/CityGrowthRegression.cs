@@ -56,6 +56,35 @@ internal static class CityGrowthRegression
             var layout=CityLayout.Build(city);
             var b=layout.Lots.SelectMany(l=>l.Buildings).ToArray();
             double coverage=b.Sum(x=>x.Width*x.Depth);
+            var terrain=(ICityGroundLimits)site.Terrain;
+            int lost=0;
+            foreach(var e in city.Graph.Edges.Where(e=>e.Alive))
+            {
+                var a=city.Graph.PA(e);var z=city.Graph.PB(e);
+                int steps=Math.Max(1,(int)Math.Ceiling(CityPoint.Distance(a,z)/1.5));
+                for(int k=0;k<=steps;k++)
+                {
+                    var c=CityPoint.Lerp(a,z,(double)k/steps);
+                    if(terrain.StopRoad(c.X,c.Y)){ lost++;break; }
+                }
+            }
+            Check(lost==0,$"harbour {era}: {lost} streets over sea");
+            Check(!city.Station.HasValue || !terrain.StopRoad(city.Station.Value.X,city.Station.Value.Y), $"harbour {era}: no station at sea");
+            if(era>=4)
+            {
+                // A road map is narrower than the full kerb-to-kerb pavement. Check
+                // actual ink over water, including the floating station and end caps.
+                int size=480; double half=240;
+                var img=CityMapRaster.Render(city,layout,size,half,true);
+                int stray=0;
+                for(int j=0;j<size;j++)for(int i=0;i<size;i++)
+                {
+                    int addr=4*(j*size+i);
+                    if(img[addr+3]>128 && terrain.StopRoad(i+.5-half,j+.5-half))stray++;
+                }
+                Console.WriteLine($"harbour {era} wet ground strokes={stray}, invalid spans={lost}");
+                Check(stray==0,$"harbour {era} painted {stray} marine pixels");
+            }
             foreach (var edge in city.Graph.Edges.Where(e=>e.Alive))
             {
                 var mid=CityPoint.Lerp(city.Graph.PA(edge),city.Graph.PB(edge),.5);

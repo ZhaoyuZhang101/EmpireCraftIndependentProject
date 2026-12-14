@@ -1,0 +1,197 @@
+using System;
+using System.Collections.Generic;
+using UnityEngine;
+using Orbis.Planet;
+
+namespace Orbis.Flat
+{
+    // Immutable frontage of a published map. Retain no growth fields, texture
+    // buffers or Unity objects after a district leaves the expensive near cache.
+    internal sealed class CityStreetAccess
+    {
+        internal readonly struct Edge
+        {
+            internal readonly CityPoint A, B;
+            internal readonly StreetClass Kind;
+            internal readonly bool TipA, TipB;
+
+            internal Edge(CityPoint a, CityPoint b, StreetClass kind, bool tipA, bool tipB)
+            { A=a; B=b; Kind=kind; TipA=tipA; TipB=tipB; }
+        }
+
+        internal readonly struct Entry
+        {
+            internal readonly CityPoint Point, Out;
+            internal readonly StreetClass Kind;
+            internal Entry(CityPoint at, CityPoint outward, StreetClass kind)
+            { Point=at; Out=outward; Kind=kind; }
+
+            internal PlanetLocation World(TownSite site, double ahead=0)
+            {
+                var p=Point+Out*ahead;
+                return site.Offset(new Vector2((float)p.X,(float)p.Y));
+            }
+        }
+
+        internal readonly int Era;
+        internal readonly List<Entry> Ends = new();
+        readonly List<(CityPoint p,double r)> parcels=new();
+        readonly List<Edge> roads = new();
+        readonly List<Entry> gates = new();
+        internal bool HasStreets => roads.Count>0;
+        internal readonly double Reach;
+
+        internal CityStreetAccess(CityGrowth city,CityLayout layout,double extent)
+        {
+            Era=city.Era;
+            var g=city.Graph;
+            foreach (var e in g.Edges)
+            {
+                if (!e.Alive || e.Bridge || e.Class==StreetClass.Rail) continue;
+                var a=g.PA(e); var b=g.PB(e);
+                // A trunk may continue off this sheet. Connect on the visible
+                // side of the paper edge, even when the far tile is unloaded.
+                double t0=0,t1=1;
+                bool Crop(double p,double q)
+                {
+                    double d=q-p, h=Math.Max(1,extent-3);
+                    if(Math.Abs(d)<1e-8)return Math.Abs(p)<=h;
+                    double l=(-h-p)/d,r=(h-p)/d;
+                    t0=Math.Max(t0,Math.Min(l,r));
+                    t1=Math.Min(t1,Math.Max(l,r));
+                    return t0<t1;
+                }
+                if(!Crop(a.X,b.X) || !Crop(a.Y,b.Y))continue;
+                var from=CityPoint.Lerp(a,b,t0);
+                var to=CityPoint.Lerp(a,b,t1);
+                roads.Add(new Edge(from,to,e.Class,t0>0 || g.Degree(e.A)==1,t1<1 || g.Degree(e.B)==1));
+                Reach=Math.Max(Reach,Math.Max(from.Length,to.Length));
+            }
+            // Join only real outgoing streets. Degree-two corners and facade
+            // outlines are never used as free-standing road ends.
+            if (Era>=4)
+            {
+                foreach(var e in roads)
+                {
+                    if(e.Kind==StreetClass.Expressway)continue;
+                    if(e.TipA)Ends.Add(new Entry(e.A,(e.A-e.B).Normalized,e.Kind));
+                    if(e.TipB)Ends.Add(new Entry(e.B,(e.B-e.A).Normalized,e.Kind));
+                }
+                foreach(var lot in layout.Lots)
+                    foreach(var b in lot.Buildings)
+                        parcels.Add((b.Centre,.5*Math.Sqrt(b.Width*b.Width+b.Depth*b.Depth)));
+            }
+            // Only the outermost standing perimeter accepts traffic from outside.
+            for(int i=city.Walls.Count-1;i>=0;i--)
+            {
+                var wall=city.Walls[i];
+                if(wall.Demolished || wall.Outline==null || !CityGeometry.Contains(wall.Outline,city.Site.Centre))continue;
+                foreach(var gate in wall.Gates)
+                    if(Nearest(gate,true,out var found) && CityPoint.Distance(gate,found.Point)<12)
+                        gates.Add(new Entry(found.Point,gate.Normalized,found.Kind));
+                if(gates.Count!=0)break;
+            }
+        }
+
+        bool Nearest(CityPoint target,bool exact,out Entry found, double range=double.PositiveInfinity)
+        {
+            double best=double.PositiveInfinity;
+            found=default;
+            foreach(var r in roads)
+            {
+                double limit=Math.Min(range,best+6);
+                if (target.X < Math.Min(r.A.X,r.B.X)-limit || target.X > Math.Max(r.A.X,r.B.X)+limit ||
+                    target.Y < Math.Min(r.A.Y,r.B.Y)-limit || target.Y > Math.Max(r.A.Y,r.B.Y)+limit) continue;
+                double distance=CityGeometry.SegmentDistance(target,r.A,r.B,out double t);
+                if(distance>best+6) continue;
+                var p=CityPoint.Lerp(r.A,r.B,t);
+                var axis=(r.B-r.A).Normalized;
+                var dir=(target-p).Normalized;
+                bool tip=t<.001 && r.TipA || t>.999 && r.TipB;
+                var tangent=tip ? axis*(t<.5?-1:1) : axis.Perp*Math.Sign(CityPoint.Dot(axis.Perp,dir));
+                double facing=CityPoint.Dot(dir,tangent);
+                double score=distance;
+                if(!exact)
+                {
+                    // Select the approach in the facing half of the settlement.
+                    if(CityPoint.Dot(p,target)<0)continue;
+                    if(r.Kind==StreetClass.Lane) score+=6;
+                    if(tip && facing>.6)score-=4;
+                    if(facing<.15)score+=3;
+                }
+                if(score>=best)continue;
+                best=score;
+                found=new Entry(p,facing>.3?tangent:dir,r.Kind);
+            }
+            return !double.IsPositiveInfinity(best);
+        }
+
+        internal bool EmptyApron(TownSite site, Entry from, PlanetLocation end)
+        {
+            var q=site.LocalMetres(end);
+            var to=new CityPoint(q.x,q.y);
+            foreach(var (p,r) in parcels)
+                if(CityGeometry.SegmentDistance(p,from.Point,to,out _) < r+1.75)return false;
+            foreach(var road in roads)
+                if(CityGeometry.Intersect(from.Point,to,road.A,road.B,out double t,out _) && t>.015 && t<.985)return false;
+            return true;
+        }
+
+        // Continue a dispatch from the street mouth along up to three
+        // surveyed blocks. The legs are traffic-only: the streets have already
+        // been drawn by the city and the regional builder stops at the mouth.
+        internal TownMapRoad.Leg[] Inward(TownSite site, PlanetLocation mouth)
+        {
+            var q=site.LocalMetres(mouth);
+            var cursor=new CityPoint(q.x,q.y);
+            var result=new List<TownMapRoad.Leg>(3);
+            double length=0, remaining=Math.Min(42,cursor.Length);
+            for (int turn=0;turn<3 && remaining>.25;turn++)
+            {
+                double best=.005;
+                CityPoint next=cursor;
+                void Consider(CityPoint p)
+                {
+                    var d=p-cursor;
+                    double span=d.Length;
+                    if(span<.10) return;
+                    var end=cursor+d*(Math.Min(span,remaining)/span);
+                    double gain=(cursor.Length-end.Length)/Math.Min(span,remaining);
+                    if(gain<=best) return;
+                    best=gain;next=end;
+                }
+                foreach(var road in roads)
+                {
+                    if (road.Kind==StreetClass.Expressway ||
+                        CityGeometry.SegmentDistance(cursor,road.A,road.B,out _)>.01) continue;
+                    Consider(road.A); Consider(road.B);
+                }
+                if (best<=.005) break;
+                var finish=site.Offset(new Vector2((float)next.X,(float)next.Y));
+                var step=new TownMapRoad.Leg(mouth,finish,length);
+                if(step.Angle<=1e-10)break;
+                result.Add(step);
+                length=step.End;
+                remaining-=CityPoint.Distance(cursor,next);
+                cursor=next;
+                mouth=finish;
+            }
+            return result.ToArray();
+        }
+
+        internal bool Join(TownSite site,PlanetLocation toward,out Entry found, double range=double.PositiveInfinity)
+        {
+            var q=site.LocalMetres(toward);
+            var target=new CityPoint(q.x,q.y);
+            if(gates.Count==0)return Nearest(target,false,out found,range);
+            double best=double.PositiveInfinity;
+            found=default;
+            foreach(var gate in gates)
+            {
+                double d=CityPoint.Distance(gate.Point,target);
+                if(d<best){best=d;found=gate;}
+            }
+            return true;
+        }
+    }
+}

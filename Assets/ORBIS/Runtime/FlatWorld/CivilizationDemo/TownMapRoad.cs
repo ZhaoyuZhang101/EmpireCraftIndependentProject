@@ -17,6 +17,34 @@ namespace Orbis.Flat
         static readonly int MapHalfPixelId = Shader.PropertyToID("_MapHalfPixel");
         static readonly int EmpireGradesId = Shader.PropertyToID("_EmpireRoadGrades");
 
+        static readonly int MapInkId = Shader.PropertyToID("_CityRoadInk");
+        static readonly int MapStreetId = Shader.PropertyToID("_CityStreetBlend");
+        static readonly int MapBodyId = Shader.PropertyToID("_CityRoadBody");
+        static readonly int MapEdgeId = Shader.PropertyToID("_CityRoadRim");
+        StreetClass? mapClass;
+        internal bool IsPrinted => mapClass.HasValue;
+
+        // Only the regional road network opts into the printed palette. Keep
+        // the physical street/rail materials available to standalone 3D views.
+        internal void PrintAs(StreetClass? kind)
+        {
+            if(!material || mapClass==kind)return;
+            mapClass=kind;
+            material.name=kind.HasValue ? "Surveyed city road" : "Worn stone and gravel road";
+            material.SetFloat(MapInkId,kind.HasValue ? 1 : 0);
+            if(kind.HasValue)
+            {
+                Vector4 Paint(bool rim)
+                {
+                    var c=CityStreetInk.Colour(kind.Value,rim);
+                    return new Vector4(c.r/255f,c.g/255f,c.b/255f,1);
+                }
+                material.SetVector(MapBodyId,Paint(false));
+                material.SetVector(MapEdgeId,Paint(true));
+            }
+            if(rowCentres!=null)material.SetFloat(MapHalfPixelId,kind.HasValue?1.38f:.9f);
+        }
+
         readonly WorldData world;
         readonly double tileAngle;
         readonly Leg[] legs;
@@ -35,7 +63,7 @@ namespace Orbis.Flat
         readonly FlatMapRenderer roadSymbols;
         readonly int[] rowTiles;
         readonly HashSet<int> empireTiles;
-        readonly int firstEmpireTile = -1, lastEmpireTile = -1;
+        readonly ArraySegment<int> firstPlanTiles, lastPlanTiles;
         readonly float[] planBoundaries;
         readonly (long, long)[] empireSpans;
         readonly bool[] sharedSpansHidden;
@@ -165,7 +193,8 @@ namespace Orbis.Flat
 
         internal TownMapRoad(Transform parent, WorldData w, PlanetLocation[] geographicPath, float tileAngle,
             FlatMapRenderer roadSymbols, int[] constructionTiles, float halfWidthInTiles = FlatPhysicalTrees.CartRoadHalfWidthInTiles,
-            float? startHalfWidthInTiles = null, float? endHalfWidthInTiles = null, bool empireCorridor = false)
+            float? startHalfWidthInTiles = null, float? endHalfWidthInTiles = null, bool empireCorridor = false,
+            int startPlanCount = 1, int endPlanCount = 1)
         {
             world = w ?? throw new ArgumentNullException(nameof(w));
             if (!FMath.Finite(tileAngle) || tileAngle <= 0f) throw new ArgumentOutOfRangeException(nameof(tileAngle));
@@ -174,11 +203,13 @@ namespace Orbis.Flat
             if (!FMath.Finite(startWidth) || startWidth <= 0f) throw new ArgumentOutOfRangeException(nameof(startHalfWidthInTiles));
             if (!FMath.Finite(endWidth) || endWidth <= 0f) throw new ArgumentOutOfRangeException(nameof(endHalfWidthInTiles));
             this.tileAngle = tileAngle;
-            if (empireCorridor && constructionTiles?.Length >= 2)
+            if (constructionTiles?.Length >= 2)
             {
-                empireTiles = new HashSet<int>(constructionTiles);
-                firstEmpireTile = constructionTiles[0];
-                lastEmpireTile = constructionTiles[constructionTiles.Length - 1];
+                if (empireCorridor) empireTiles = new HashSet<int>(constructionTiles);
+                if (startPlanCount < 1 || endPlanCount < 1 || startPlanCount + endPlanCount > constructionTiles.Length)
+                    throw new ArgumentException("Overlapping road approaches.", nameof(constructionTiles));
+                firstPlanTiles = new ArraySegment<int>(constructionTiles, 0, startPlanCount);
+                lastPlanTiles = new ArraySegment<int>(constructionTiles, constructionTiles.Length - endPlanCount, endPlanCount);
             }
             first = geographicPath != null && geographicPath.Length > 0 ? geographicPath[0] : default;
             var stops = new List<PlanetLocation>();
@@ -600,12 +631,20 @@ namespace Orbis.Flat
             int start = rowTiles[row - 1], end = rowTiles[row];
             if (start >= 0) roadSymbols.ChangeRoadCoverage(start,add);
             if (end >= 0 && end != start) roadSymbols.ChangeRoadCoverage(end,add);
-            // An off-centre surveyed seat can have its entrance across the cell boundary.
-            // Once the gate span is rendered it also replaces the map stroke to the seat.
-            if (row == 1 && firstEmpireTile >= 0 && firstEmpireTile != start && firstEmpireTile != end)
-                roadSymbols.ChangeRoadCoverage(firstEmpireTile, add);
-            if (row == rowTiles.Length - 1 && lastEmpireTile >= 0 && lastEmpireTile != start && lastEmpireTile != end)
-                roadSymbols.ChangeRoadCoverage(lastEmpireTile, add);
+            // The same rule applies to rural and imperial roads. A gate may
+            // replace several waypoints inside its town. Bind the terrain symbols
+            // to the visible approach so hiding it restores the exact same set.
+            if (row == 1) ReplaceApproach(firstPlanTiles);
+            if (row == rowTiles.Length - 1) ReplaceApproach(lastPlanTiles);
+
+            void ReplaceApproach(ArraySegment<int> tiles)
+            {
+                for (int i = 0; i < tiles.Count; i++)
+                {
+                    int tile = tiles.Array[tiles.Offset + i];
+                    if (tile >= 0 && tile != start && tile != end) roadSymbols.ChangeRoadCoverage(tile, add);
+                }
+            }
         }
 
         public void Refresh(FlatScrollNavigator nav)
@@ -618,6 +657,11 @@ namespace Orbis.Flat
             RefreshGroundMask();
             FlatSkyRenderer.CopySurfaceLighting(nav.SurfaceMaterial,material);
             var worldToLocal = root.transform.worldToLocalMatrix;
+            if(IsPrinted)
+            {
+                float ppm=nav.PixelsPerTile/Mathf.Max(1,nav.CityMetresPerTile);
+                material.SetFloat(MapStreetId,nav.CityMetresPerTile>0 ? Mathf.SmoothStep(0,1,Mathf.InverseLerp(1.28f,2.15f,ppm)) : 0);
+            }
             float widthScale = nav.CityMetresPerTile > 0
                 ? Mathf.Pow(Mathf.Clamp(3.8f/(FlatPhysicalTrees.CartRoadHalfWidthInTiles*nav.CityMetresPerTile), .01f,1f),nav.StreetScaleBlend)
                 : 1f;

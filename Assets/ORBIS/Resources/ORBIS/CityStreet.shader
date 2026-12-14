@@ -44,6 +44,9 @@ Shader "ORBIS/CityStreet"
                 float4 color : COLOR;
                 float2 uv : TEXCOORD0;
                 float2 data : TEXCOORD1;
+                #ifdef CITY_PAVING
+                float4 marks : TEXCOORD2;
+                #endif
                 UNITY_VERTEX_INPUT_INSTANCE_ID
             };
             struct Varyings
@@ -57,6 +60,9 @@ Shader "ORBIS/CityStreet"
                 float4 paint : TEXCOORD4;
                 float3 cast : TEXCOORD5;
                 half3 normal : TEXCOORD6;
+                #ifdef CITY_PAVING
+                float4 marks : TEXCOORD7;
+                #endif
             };
             Varyings vert(Input v)
             {
@@ -73,6 +79,9 @@ Shader "ORBIS/CityStreet"
                 o.night = 1 - FlatDayWeight(_CityRadial);
                 o.pigment = v.color;
                 o.paint = float4(v.uv,v.data);
+                #ifdef CITY_PAVING
+                o.marks = v.marks;
+                #endif
                 return o;
             }
             half4 frag(Varyings i) : SV_Target
@@ -96,7 +105,7 @@ Shader "ORBIS/CityStreet"
                 half3 shade = i.indirect * (1 - .28h*shadow) + i.direct * (1 - .95h*shadow);
                 half occlusion = lerp(.69h,1.h,smoothstep(.05h,2.6h,i.city.y));
                 #ifdef CITY_PAVING
-                    albedo = CityPavingAlbedo(i.paint.xy, i.paint.zw, albedo);
+                    albedo = CityPavingAlbedo(i.paint.xy, i.paint.zw, i.marks, albedo);
                     occlusion = .94h;
                 #endif
                 half3 pigment = GammaToLinearSpace(GongbiPigment(albedo));

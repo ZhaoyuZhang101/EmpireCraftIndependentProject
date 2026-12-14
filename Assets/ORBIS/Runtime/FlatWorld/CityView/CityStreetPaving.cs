@@ -6,7 +6,7 @@ using UnityEngine.Rendering;
 namespace Orbis.Flat
 {
     // One independently disposable mesh. Only CreateMesh touches Unity objects.
-    internal sealed class CityStreetPaving
+    internal sealed partial class CityStreetPaving
     {
         // TEXCOORD0 = metres. TEXCOORD1 = surface, signed distance from kerb (or asphalt half-length).
         // Keep the surface numbers in sync with CityStreetPaving.cginc.
@@ -52,6 +52,7 @@ namespace Orbis.Flat
             };
             mesh.SetVertices(vertices); mesh.SetNormals(normals); mesh.SetColors(colours);
             mesh.SetUVs(0, uv); mesh.SetUVs(1, data);
+            if (markings != null) mesh.SetUVs(2, markings);
             mesh.SetTriangles(triangles, 0, true);
             return mesh;
         }
@@ -112,8 +113,11 @@ namespace Orbis.Flat
                     nearby.Add(other);
                     if (r.Touches(other)) neighbours.Add(other);
                 }
+                int sidewalkStart = mesh.Footways.Count, vertexStart = mesh.vertices.Count;
                 mesh.Street(r, neighbours, city.Era, nearby);
+                if (city.Era >= 5) mesh.SurveyMarkings(g, r, nearby, sidewalkStart, vertexStart);
             }
+            mesh.FillMarkings();
             return mesh;
         }
 
@@ -503,7 +507,9 @@ namespace Orbis.Flat
                 : era <= 3 ? C(212, 195, 167) : C(196, 189, 175);
             var surface = band == 0 ? r.Finish : band == 1 ? Surface.Plain : era <= 3 ? Surface.Flags : Surface.Concrete;
             var normal = band == 1 ? V(plane.N * ((RoadY - WalkY) / Lip), 1).normalized : Vector3.up;
-            bool marked = surface == Surface.Avenue || surface == Surface.Motorway;
+            // Keep longitudinal coordinates on the kerb bevel too. Its footprint
+            // belongs to the crossing but its concrete remains unpainted.
+            bool marked = band <= 1 && r.Finish >= Surface.Asphalt;
             foreach (var p in part)
             {
                 double d = plane.At(p) + (r.Tracks ? 0 : 1);

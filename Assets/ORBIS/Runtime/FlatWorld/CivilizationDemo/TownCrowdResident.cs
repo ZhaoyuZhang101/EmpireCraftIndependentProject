@@ -129,6 +129,8 @@ namespace Orbis.Flat
             }
             if (route.ModernSidewalk)
             {
+                start = route.PavementStop(start,false);
+                end = route.PavementStop(end,true);
                 // Modern metropolis streets have raised concrete sidewalks on both sides (|x| in [0.72, 0.985] of VisualHalfWidth).
                 // Pedestrians walk strictly inside the paved sidewalk band [0.77, 0.93] — NEVER down the asphalt vehicle lanes!
                 float sidewalkSign = meeting

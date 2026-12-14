@@ -83,7 +83,7 @@ namespace Orbis.Flat
         void DrawPeople()
         {
             WalkersDrawn = 0;
-            if (Town == null || frame.PixelsPerMetre < (routes == null ? 3.2f : 2.8f))
+            if (Town == null || (plan.Era >= 4 && footways == null) || frame.PixelsPerMetre < (routes == null ? 3.2f : 2.8f))
             {
                 ReleaseRoutes();
                 return;
@@ -91,7 +91,7 @@ namespace Orbis.Flat
             if (routes == null || !routes.HasCentre(frame.Centre))
             {
                 ReleaseRoutes();
-                routes = new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,SealedByWall,footways);
+                routes = new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,SealedByWall,footways,crossings);
             }
             routes.Step();
             if (!routes.Ready || routes.Routes.Count == 0) return;
@@ -110,7 +110,7 @@ namespace Orbis.Flat
                 r.Route.SampleLocal(travel,lane,out r.Position,out var facing,out var across);
                 if (returning) facing = -facing;
                 if (stationary) facing = lane<0 ? -across : across;
-                Vector3 at = new Vector3(r.Position.x, r.Route.ModernSidewalk ? .104f : .061f,r.Position.y);
+                Vector3 at = new Vector3(r.Position.x, r.Route.SurfaceHeight(travel),r.Position.y);
                 if (!frame.Visible(at,2.6f)) continue;
                 float size = r.AgeClass switch { 1 => .70f, 2 => .88f, 3 => .56f, _ => 1f };
                 if (WalkersDrawn>=actors.Limit) continue;
