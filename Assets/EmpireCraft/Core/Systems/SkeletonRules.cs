@@ -150,7 +150,7 @@ namespace EmpireCraft.Core
             for(int k=0;k<snapshot;k++)
             {
                 var mother=w.Living[k];
-                if(mother.Sex!=Sex.Female||mother.Spouse==null)continue;
+                if(mother.Sex!=Sex.Female||mother.Spouse==null||w.Lives.HasFamilyClock(mother))continue;
                 int age=w.AgeOf(mother);if(age<16||age>40)continue;
                 var father=mother.Spouse;if(w.AgeOf(father)<16)continue;
                 if(!reigning.TryGetValue(father.Clan.Id,out int members)||members>=HouseCap)continue;

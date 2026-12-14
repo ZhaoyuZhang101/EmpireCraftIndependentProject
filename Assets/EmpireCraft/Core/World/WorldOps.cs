@@ -31,6 +31,7 @@ namespace EmpireCraft.Core
             Talents(w,p);
             if(father!=null)father.Children.Add(p);
             if(mother!=null)mother.Children.Add(p);
+            w.Lives.OnBirth(p);
             return p;
         }
 
@@ -48,12 +49,14 @@ namespace EmpireCraft.Core
             Live(w,a);Live(w,b);
             Require(a.Sex!=b.Sex&&a.Spouse==null&&b.Spouse==null,"Marriage needs two unmarried people of opposite sex");
             a.Spouse=b;b.Spouse=a;
+            w.Lives.OnMarriage(a,b);
         }
 
         // Death clears the spouse link's survivor side and vacates any throne.
         public static void Death(EmpireWorld w,Person p)
         {
             Live(w,p);
+            w.Lives.OnDeath(p);
             p.DeathMonth=w.Month;w.Living.Remove(p);w.Residents.Remove(p);
             if(p.Spouse!=null){p.Spouse.Spouse=null;p.Spouse=null;}
             foreach(var r in w.Realms)if(r.Alive&&r.Ruler==p){r.Ruler=null;r.PreviousRuler=p;w.Annals.Add(w,AnnalKind.RulerDied,r.Id,p.Id,w.AgeOf(p));}

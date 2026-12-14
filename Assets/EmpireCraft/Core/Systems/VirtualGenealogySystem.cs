@@ -231,6 +231,7 @@ public static partial class VirtualGenealogySystem
     // Cannot remove the entity unless its existing wallet has a durable owner.
     public static bool TryVirtualize(Person actor, City city)
     {
+        if (EmpireWorld.Current?.Lives.Protected(actor) == true) return false;
         if (actor?.Record == null || !actor.Alive || EmpireWorld.Current == null || city?.Record == null || city.IsGone()) return false;
         PersonalClanIdentity person = actor?.GetPersonalIdentity();
         if (person != null && (!person.is_alive || person.is_virtual || person.actor_id != actor.Key)) return false;
