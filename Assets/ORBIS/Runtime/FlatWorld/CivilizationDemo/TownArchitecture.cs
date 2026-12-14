@@ -100,6 +100,11 @@ namespace Orbis.Flat
             return Instance(parent, kind.ToString(), BuildingMesh(style, kind, simplified, houseVariant));
         }
 
+        // Streets instance the mesh directly. Avoid spawning (and immediately
+        // destroying) a GameObject on every first encounter with a new facade.
+        internal static Mesh StreetMesh(string family,TownBuildingKind kind,int variant,bool simplified)
+            => BuildingMesh(StyleOf(family),kind,simplified,variant);
+
         // The first bank retains the six original addresses for every culture. Extra
         // cottage plans occupy one bank per form, after all the original addresses.
         static int PrototypeIndex(CultureStyle style, TownBuildingKind kind, int houseVariant)

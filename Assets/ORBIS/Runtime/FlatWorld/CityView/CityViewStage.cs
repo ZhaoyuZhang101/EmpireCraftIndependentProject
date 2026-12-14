@@ -578,10 +578,7 @@ namespace Orbis.Flat
 
         internal static Mesh GameMeshOf(TownBuildingKind kind, string family, int variant)
         {
-            var go = TownArchitecture.Building(null, kind, true, family, kind == TownBuildingKind.Cottage ? variant : 0);
-            var mesh = go.GetComponent<MeshFilter>().sharedMesh;
-            Free(go);
-            return mesh;
+            return TownArchitecture.StreetMesh(family,kind,kind == TownBuildingKind.Cottage ? variant : 0,true);
         }
 
         // The ground each model of this culture really covers, measured from the meshes (eaves, porches and all),

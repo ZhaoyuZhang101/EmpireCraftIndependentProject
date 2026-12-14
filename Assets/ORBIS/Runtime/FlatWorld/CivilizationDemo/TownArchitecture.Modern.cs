@@ -67,6 +67,12 @@ namespace Orbis.Flat
         /// </summary>
         internal static GameObject ModernBuilding(Transform parent, TownBuildingKind kind, bool simplified, int variant, bool suburban = false)
         {
+            var mesh = ModernMesh(kind,simplified,variant,suburban);
+            return mesh ? Instance(parent, "Modern " + kind, mesh) : null;
+        }
+
+        internal static Mesh ModernMesh(TownBuildingKind kind, bool simplified, int variant, bool suburban = false)
+        {
             if (IsHeritageKind(kind)) return null;
             int v = EffectiveModernVariant(kind, variant, suburban);
             var key = ((int)kind, v, simplified);
@@ -77,7 +83,7 @@ namespace Orbis.Flat
                 mesh = a.Finish($"Modern {kind} {(char)('A' + v)}{(simplified ? " · atlas" : " · local")}");
                 modernBuildings[key] = mesh;
             }
-            return Instance(parent, "Modern " + kind, mesh);
+            return mesh;
         }
 
         static void BuildModernInto(Form a, TownBuildingKind kind, int v)

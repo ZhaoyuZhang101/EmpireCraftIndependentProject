@@ -854,6 +854,65 @@ namespace Orbis.Flat
             Check(walking>0 && submerged==0,"pedestrians do not follow the deck");
         }
 
+        static async Task CheckShoppingStreets()
+        {
+            app.SetFieldSaveTestPause(true);
+            var cities=new TownSiteCatalog(site.City.World);
+            cities.Refresh();
+            float tile=Mathf.PI*2/app.World.Width;
+            var kinds=new[]{CityBuildingKind.Market,CityBuildingKind.Workshop,CityBuildingKind.Granary,
+                CityBuildingKind.Hall,CityBuildingKind.Watchtower};
+            const System.Reflection.BindingFlags flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+            var lookup=typeof(LivingCitySurface).GetMethod("Model",flags);
+            var fine=typeof(LivingCitySurface).GetField("finest",flags);
+            int local=0,modern=0,bad=0,access=0,maxTris=0;
+            foreach(var (id,era) in new[]{(68,5),(5,2),(72,5),(12,3)})
+            {
+                site=cities.Sites.First(s=>s.Key==id);
+                CityMapLayer.PreviewEra=era;
+                double midday=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                app.World.Day+=midday-Math.Floor(midday);
+                await CentreOn(site.Location,tile/site.Scale*9);
+                await Wait(()=>demo.InStreets && demo.Streets.Site.Key==id && demo.Streets.Plan.Era==era &&
+                    demo.Streets.ResidentCount>0,"artisan district",60);
+                await Frames(36);
+                var layer=demo.Streets;
+                var plots=layer.Plan.Layout.Lots.SelectMany(l=>l.Buildings).Where(b=>kinds.Contains(b.Kind))
+                    .OrderBy(b=>b.Centre.Length).ToList();
+                if(plots.Count>0)
+                {
+                    var at=(plots.FirstOrDefault(b=>b.Kind==CityBuildingKind.Market)??plots[0]).Centre;
+                    await CentreOn(site.Offset(new Vector2((float)at.X,(float)at.Y)),tile/site.Scale*33f);
+                    await Frames(30);
+                    Shot($"shops-{id}-e{era}");
+                }
+                int diff=0;
+                foreach(var kind in kinds)
+                for(int i=0;i<4;i++)
+                {
+                    var sample=new CityBuilding {Kind=kind,Width=11,Depth=8,Storeys=1};
+                    Mesh Get(bool close)
+                    {
+                        fine.SetValue(layer,close);
+                        return (Mesh)lookup.Invoke(layer,new object[]{sample,i});
+                    }
+                    var far=Get(false);
+                    var near=Get(true);
+                    access++;
+                    if(near!=far && near.vertexCount>far.vertexCount) diff++;
+                    if(near.name.Contains("local"))local++;
+                    if(near.name.StartsWith("Modern"))modern++;
+                    if(near!=Get(true) || !far || near.bounds.size.y<1 || near.vertices.Any(p=>!float.IsFinite(p.x+p.y+p.z)))bad++;
+                    maxTris=Math.Max(maxTris,(int)near.GetIndexCount(0)/3);
+                }
+                Report($"SHOPS site={id} era={era} plots={plots.Count} extra detail={diff}/20");
+                Check(diff==20,"detailed meshes were not used at street scale");
+                fine.SetValue(layer,true);
+            }
+            Report($"TRADE models={access} near={local} modern={modern} invalid={bad} maxTriangles={maxTris}");
+            Check(local==access && modern>=16 && bad==0 && maxTris<16000,"close lots still reuse the map mesh or wrong-era shop");
+        }
+
         static async Task CheckRoofForms()
         {
             app.SetFieldSaveTestPause(true);
@@ -2236,6 +2295,10 @@ namespace Orbis.Flat
                 if (Mode=="Bridges")
                 {
                     await CheckBridges(); Report("PASS"); code=0;return;
+                }
+                if (Mode=="Shops")
+                {
+                    await CheckShoppingStreets(); Report("PASS");code=0;return;
                 }
                 if (Mode=="Roof")
                 {

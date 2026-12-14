@@ -8,7 +8,7 @@ namespace Orbis.Flat
     {
         const int BlockSize = 128;
         readonly Dictionary<Vector2Int,List<CityBuilding>> blocks = new Dictionary<Vector2Int,List<CityBuilding>>();
-        readonly Dictionary<(TownBuildingKind,string,int),Mesh> sharedModels = new Dictionary<(TownBuildingKind,string,int),Mesh>();
+        readonly Dictionary<(TownBuildingKind,string,int,bool,bool),Mesh> sharedModels = new();
 
         readonly Dictionary<(CityBuildingKind,int,bool),Mesh> houses = new Dictionary<(CityBuildingKind,int,bool),Mesh>();
         bool finest;
@@ -106,9 +106,16 @@ namespace Orbis.Flat
 
         Mesh Shared(TownBuildingKind kind, int variant = 0)
         {
-            var key = (kind,family,variant);
+            // A working granary becomes a delivery depot, never a parking
+            // garage. Courts and gate towers retain their local architecture.
+            bool modern=(plan.Era>=5 && kind is TownBuildingKind.Market or TownBuildingKind.Granary) ||
+                (plan.Era>=4 && kind==TownBuildingKind.Workshop);
+            if (modern)
+                variant=kind==TownBuildingKind.Workshop ? 1 : kind==TownBuildingKind.Granary ? 2 : variant%4;
+            var key=(kind,family,variant,modern,finest);
             if (!sharedModels.TryGetValue(key,out var mesh) || !mesh)
-                sharedModels[key] = mesh = CityViewStage.GameMeshOf(kind,family,variant);
+                sharedModels[key]=mesh=modern ? TownArchitecture.ModernMesh(kind,!finest,variant) :
+                    TownArchitecture.StreetMesh(family,kind,variant,!finest);
             return mesh;
         }
 
@@ -131,7 +138,7 @@ namespace Orbis.Flat
                 case CityBuildingKind.House: return Shared(TownBuildingKind.Cottage, v%3);
                 case CityBuildingKind.Hall:
                 case CityBuildingKind.Palace: return Shared(TownBuildingKind.Hall);
-                case CityBuildingKind.Market: return Shared(TownBuildingKind.Market);
+                case CityBuildingKind.Market: return Shared(TownBuildingKind.Market,plan.Era>=5?v:0);
                 case CityBuildingKind.Workshop: return Shared(TownBuildingKind.Workshop);
                 case CityBuildingKind.Watchtower: return Shared(TownBuildingKind.Watchtower);
                 case CityBuildingKind.Granary: return Shared(TownBuildingKind.Granary);
