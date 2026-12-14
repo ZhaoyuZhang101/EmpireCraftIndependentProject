@@ -11,9 +11,40 @@ namespace Orbis.Flat
     // View of the campaign's work trips. The collection/deposit clock runs whether or not this layer exists.
     internal sealed class TownGatheringMapLayer : IDisposable
     {
-        sealed class Actor
+        internal sealed class Actor
         {
-            public Transform Root;
+            public Transform Root, Hull, Wake;
+            public Renderer Foam;
+            public MaterialPropertyBlock Ripples;
+            public TownCrowdResident Representative;
+            public Mesh HullMesh, LoadMesh;
+            public Vector3 DeckAt, LoadAt, LoadScale=Vector3.one;
+            public Quaternion Roll=Quaternion.identity, DeckRotation=Quaternion.identity;
+            public float Heave, Clock, Walk;
+            public bool Loading, InStreet;
+            public Vector2 ScreenFoot, ScreenHead;
+            public float HoverRadius;
+            public LabourCycle Cycle;
+            public TownSite Origin;
+            public bool AtSea => Hull!=null;
+            public void SetStreet(bool street)
+            {
+                if(InStreet==street)return;
+                InStreet=street;
+                if(Hull)Hull.gameObject.SetActive(!street);
+                else Person.gameObject.SetActive(!street);
+            }
+            public void SetCourse(float time)
+            {
+                if(!Hull)return;
+                float activity=Cycle==LabourCycle.Row?1.3f:.95f;
+                Heave=(.054f*Mathf.Sin(time*2.7f)+.017f*Mathf.Sin(time*3.61f))*activity;
+                Roll=Quaternion.Euler(1.19f*Mathf.Sin(time*2.49f),0,3.04f*Mathf.Cos(time*1.83f)*activity);
+                Hull.SetLocalPositionAndRotation(new Vector3(0,Heave,0),Roll);
+                DeckRotation=Quaternion.Euler(0,Cycle==LabourCycle.Net?77f:5f,0);
+                DeckAt=new Vector3(Cycle==LabourCycle.Net?.277f:.052f,TownArchitecture.FishingDeck,.672f);
+                Person.transform.SetLocalPositionAndRotation(DeckAt,DeckRotation);
+            }
             public HanTownVillager Person;
             public GameObject Load;
             public Bounds HitBounds;
@@ -23,7 +54,7 @@ namespace Orbis.Flat
             public float LastSeen;
             public PlanetLocation PreviousFooting;
             public double PreviousDay;
-            public int PreviousFrame = -1;
+            public int PreviousFrame = -1, OnStreetFrame=-1;
             public float Heading;
             public Vector2 TreeSide, LastViewSide;
             public float StanceScale;
@@ -31,14 +62,67 @@ namespace Orbis.Flat
         }
 
         readonly Transform root;
+        Material wakeMaterial;
+        int waterFrame=-1;
+        static readonly int waterRadial=Shader.PropertyToID("_WaterRadial");
+        static readonly int foamTime=Shader.PropertyToID("_WaveTime");
+
+        // Project the existing SW3 crest into the water pass, underneath the
+        // street depth composite. The boat is the only owner of its wake.
+        void UpdateWater(Actor a,FlatScrollNavigator nav,PlanetLocation loc)
+        {
+            bool rowing=a.Cycle==LabourCycle.Row;
+            if(!a.Wake)
+            {
+                if(!wakeMaterial)
+                {
+                    var shader=Resources.Load<Shader>("ORBIS/CivilizationDemo/BattleWater");
+                    if(!shader || !shader.isSupported)return;
+                    wakeMaterial=new Material(shader){name="SW3 · 渔舟水迹",hideFlags=HideFlags.DontSave};
+                    OrbisAssetVisuals.BindWater(wakeMaterial);
+                }
+                a.Wake=TownDemoView.Child(a.Root,"船尾水迹");
+                a.Wake.gameObject.AddComponent<MeshFilter>().sharedMesh=EeBattlefieldModels.WakeMesh;
+                a.Foam=a.Wake.gameObject.AddComponent<MeshRenderer>();
+                a.Foam.sharedMaterial=wakeMaterial;
+                a.Foam.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;
+                a.Foam.receiveShadows=false;
+                a.Ripples=new MaterialPropertyBlock();
+            }
+            if(waterFrame!=Time.frameCount)
+            {
+                waterFrame=Time.frameCount;
+                TownArchitecture.ApplyMapLighting(wakeMaterial,nav.SurfaceMaterial);
+            }
+            var up=PlanetCoordinateSystem.SurfaceNormal(loc);
+            a.Ripples.SetVector(waterRadial,new Vector4((float)up.X,(float)up.Y,(float)up.Z,0));
+            a.Ripples.SetFloat(foamTime,a.Clock);
+            a.Foam.SetPropertyBlock(a.Ripples);
+            float pull=Mathf.Sin(2*Mathf.PI*a.Clock/LabourPose.Period(a.Cycle));
+            a.Wake.localPosition=new Vector3(0,.048f,rowing?.98f:.3f);
+            a.Wake.localScale=rowing?new Vector3(1.93f,1,1.56f+.144f*pull):new Vector3(1.34f,1,.77f+.053f*pull);
+        }
         readonly Dictionary<int, Actor> actors = new();
         readonly List<GatheringWorkerView> jobs = new();
         readonly List<TownSite> candidates = new();
         readonly List<int> expired = new();
+        internal readonly List<Actor> VisibleActors = new();
+        internal void EndFrame(LivingCitySurface streets)
+        {
+            foreach(var actor in VisibleActors)
+            {
+                bool overlaid=streets!=null && streets.Visible && actor.OnStreetFrame==Time.frameCount;
+                actor.SetStreet(overlaid);
+                bool drawLoad=actor.Loading && !overlaid;
+                if(actor.Load.activeSelf!=drawLoad)actor.Load.SetActive(drawLoad);
+            }
+        }
         float refreshAt, previousRadius;
         double previousDay;
         PlanetLocation previousCenter;
         public int VisibleCount { get; private set; }
+        internal LivingCitySurface Streets;
+        int previousStreet=int.MinValue;
 
         public TownGatheringMapLayer(Transform parent) => root = TownDemoView.Child(parent, "城外作业队");
 
@@ -49,13 +133,15 @@ namespace Orbis.Flat
             double day = (runner?.World == world ? runner.MapMonth(calendarDay) : world.Month) * EmpireRunner.DaysPerMonth;
             float now = Time.unscaledTime;
             if (!root.gameObject.activeSelf) root.gameObject.SetActive(true);
-            if (now >= refreshAt || Math.Abs(day - previousDay) >= .5 || previousRadius == 0 ||
+            int street=Streets?.Visible==true?Streets.Site.Key:int.MinValue;
+            if (previousStreet!=street || now >= refreshAt || Math.Abs(day - previousDay) >= .5 || previousRadius == 0 ||
                 radius > previousRadius * 1.25f || TownRoadNetwork.Separation(previousCenter, center) > radius * .25f)
             {
                 candidates.Clear();
                 foreach (var site in sites)
                 {
                     if (site.City == null || site.Village || !site.City.Alive) continue;
+                    if(street==site.Key){candidates.Add(site);continue;}
                     jobs.Clear();
                     CityGatheringSites.CollectWorkers(site.City, day, jobs);
                     foreach (var job in jobs)
@@ -66,9 +152,11 @@ namespace Orbis.Flat
                         break;
                     }
                 }
+                previousStreet=street;
                 refreshAt = now + .5f; previousCenter = center; previousRadius = radius; previousDay = day;
             }
 
+            VisibleActors.Clear();
             foreach (var a in actors.Values) a.Visible = false;
             VisibleCount = 0;
             var rect = camera.pixelRect;
@@ -76,8 +164,11 @@ namespace Orbis.Flat
             {
                 jobs.Clear();
                 CityGatheringSites.CollectWorkers(site.City, day, jobs);
-                foreach (var job in jobs)
+                foreach (var record in jobs)
                 {
+                    var job=record;
+                    float heading=0;
+                    bool local=street==site.Key && Streets.GroundTrip(site,ref job,day,out heading);
                     var location = new PlanetLocation(job.Longitude, job.Latitude);
                     if (!nav.TryProjectLocationToScreen(location, out var screen) || !rect.Contains(screen)) continue;
                     if (!actors.TryGetValue(job.Id, out var actor))
@@ -89,7 +180,7 @@ namespace Orbis.Flat
                         site.Scale, Mathf.Max(site.Scale * 2.1f, tileAngle * .095f));
                     scale = nav.StreetModelScale(scale,tileAngle);
                     if (!TownDemoView.Place(actor.Root, nav, location, scale)) continue;
-                    var footing = job.Kind is CityWorkKind.Wood or CityWorkKind.Fruit
+                    var footing = !local && job.Kind is (CityWorkKind.Wood or CityWorkKind.Fruit)
                         ? PlaceAtTree(world,site.City,nav,camera,actor,job,location,scale) : location;
                     bool travelling = job.Phase == WorkPhase.Outbound || job.Phase == WorkPhase.Returning;
                     float stride = 0;
@@ -111,15 +202,26 @@ namespace Orbis.Flat
                             stride = Mathf.Round(Mathf.Clamp((float)(distance / normalStep), 0, 2) * 16f) / 16f;
                         }
                     }
+                    if(local)actor.Heading=heading;
+                    bool moving=advancing && day>actor.PreviousDay && actor.PreviousFrame==Time.frameCount-1;
+                    if(moving) actor.Clock+=Mathf.Min(.1f,Time.unscaledDeltaTime);
+                    actor.Cycle=TradeAt(job);
+                    actor.Walk=stride;
+                    if(actor.AtSea)
+                    {
+                        actor.SetCourse(actor.Clock+job.Id*.093f);
+                        UpdateWater(actor,nav,footing);
+                    }
                     actor.Root.rotation *= Quaternion.Euler(0, actor.Heading, 0);
                     if (actor.Person)
                     {
                         var normal = PlanetCoordinateSystem.SurfaceNormal(location);
                         actor.Person.SetMapFooting(new Vector3((float)normal.X, (float)normal.Y, (float)normal.Z), Vector3.zero);
-                        actor.Person.SetMotion(stride, advancing && job.Phase == WorkPhase.Working);
+                        if(actor.Cycle==LabourCycle.None)actor.Person.SetMotion(stride,false);
+                        else actor.Person.SetLabour(actor.Cycle,actor.Clock);
                     }
-                    bool laden = !job.Cargo.IsEmpty && job.Phase == WorkPhase.Returning;
-                    if (actor.Load.activeSelf != laden) actor.Load.SetActive(laden);
+                    actor.Loading=!job.Cargo.IsEmpty && job.Phase==WorkPhase.Returning;
+                    VisibleActors.Add(actor);
                     actor.Job = job; actor.Visible = true; actor.LastSeen = now;
                     actor.PreviousFooting = footing; actor.PreviousDay = day; actor.PreviousFrame = Time.frameCount;
                     VisibleCount++;
@@ -197,30 +299,71 @@ namespace Orbis.Flat
             return PlanetCoordinateSystem.FromWorld(frame.Up*Math.Cos(radius)+direction*Math.Sin(radius),default,1);
         }
 
+        internal static LabourCycle TradeAt(GatheringWorkerView job)
+        {
+            if(job.Kind==CityWorkKind.Fish)
+                return job.Phase==WorkPhase.Working?LabourCycle.Net:LabourCycle.Row;
+            if(job.Phase==WorkPhase.Packing)return job.Cargo.IsEmpty?LabourCycle.Sort:LabourCycle.Hoist;
+            if(job.Phase!=WorkPhase.Working)return LabourCycle.None;
+            return job.Kind switch
+            {
+                CityWorkKind.Grain when job.Harvesting=>LabourCycle.Reap,
+                CityWorkKind.Grain=>job.WorkFraction<.44?LabourCycle.Till:LabourCycle.Sow,
+                CityWorkKind.Fruit=>LabourCycle.Pick,
+                CityWorkKind.Wood=>LabourCycle.Fell,
+                CityWorkKind.Hunt=>LabourCycle.Track,
+                CityWorkKind.Gold=>job.WorkFraction<.48?LabourCycle.Quarry:LabourCycle.Pan,
+                _=>LabourCycle.Quarry
+            };
+        }
+
         Actor Create(TownSite site, GatheringWorkerView job)
         {
-            var a = new Actor { Root = TownDemoView.Child(root, $"作业队 {job.Id}"), City = site.Name };
+            var a = new Actor { Root = TownDemoView.Child(root, $"作业队 {job.Id}"), City = site.Name, Origin=site, Clock=job.Id%47*.237f };
+            var trade = job.Kind switch
+            {
+                CityWorkKind.Grain or CityWorkKind.Fruit => TownProfession.Farmer,
+                CityWorkKind.Wood => TownProfession.Woodcutter,
+                CityWorkKind.Fish => TownProfession.Fisher,
+                CityWorkKind.Stone or CityWorkKind.Iron or CityWorkKind.Gold => TownProfession.Stonecutter,
+                _ => TownProfession.Commoner
+            };
             if (job.Kind == CityWorkKind.Fish)
             {
-                var boat = TownArchitecture.WorkBoat(a.Root, site.ArchitectureFamily ?? site.Family);
-                boat.transform.localRotation = Quaternion.Euler(0, -90f, 0);
-                boat.transform.localScale = Vector3.one * .6f;
-                a.HitBounds = new Bounds(new Vector3(0,.65f,0), new Vector3(2.2f,1.8f,5.0f));
+                string family=site.ArchitectureFamily??site.Family;
+                a.Hull = TownArchitecture.WorkBoat(a.Root,family).transform;
+                a.HullMesh=TownArchitecture.FishingHull(family);
+                a.HitBounds = new Bounds(new Vector3(0,.94f,0), new Vector3(2.18f,2.48f,5.12f));
+                a.LoadAt=new Vector3(0,.29f,-1.183f);
             }
             else
             {
-                a.Person = HanTownVillager.Create(a.Root, job.Id, site.Family, site.Key);
-                var trade = job.Kind switch
-                {
-                    CityWorkKind.Grain or CityWorkKind.Fruit => TownProfession.Farmer,
-                    CityWorkKind.Wood => TownProfession.Woodcutter,
-                    CityWorkKind.Stone or CityWorkKind.Iron or CityWorkKind.Gold => TownProfession.Stonecutter,
-                    _ => TownProfession.Commoner
-                };
-                a.Person.SetLife(trade, 0);
-                a.HitBounds = new Bounds(new Vector3(0,.88f,0), new Vector3(.8f,1.76f,.8f));
+                a.HitBounds = new Bounds(new Vector3(0,.88f,0), new Vector3(.84f,1.81f,.89f));
+                a.LoadAt=new Vector3(0,.74f,-.324f);
+                a.LoadScale=Vector3.one*.65f;
             }
-            a.Load = TownArchitecture.WorkArt(a.Root, job.Kind == CityWorkKind.Wood ? TownWorkArt.TimberLoad : TownWorkArt.BasketLoad);
+            Transform parent=a.Hull?a.Hull:a.Root;
+            a.Person=HanTownVillager.Create(parent,job.Id,site.Family,site.Key);
+            a.Person.SetLife(trade,0);
+            var id=new TownResidentIdentity(site.Key,job.Id);
+            a.Representative=new TownCrowdResident(site.Name,unchecked((uint)id.Subject*2654435761u),trade,id.Female);
+            if(job.Kind==CityWorkKind.Wood)
+            {
+                a.LoadAt=Vector3.zero; a.LoadScale=Vector3.one;
+                a.LoadMesh=TownArchitecture.WorkMesh(TownWorkArt.TimberLoad);
+                a.Load=TownArchitecture.WorkArt(a.Root,TownWorkArt.TimberLoad);
+            }
+            else
+            {
+                a.LoadMesh=TownArchitecture.Carrier(job.Kind switch
+                {
+                    CityWorkKind.Fruit=>FreightPart.Fruit, CityWorkKind.Grain=>FreightPart.Grain,
+                    CityWorkKind.Fish=>FreightPart.Fish, CityWorkKind.Hunt=>FreightPart.Leather, _=>FreightPart.Ore
+                });
+                a.Load=TownArchitecture.PackedGoods(parent,a.LoadMesh);
+                a.Load.transform.localPosition=a.LoadAt;
+                a.Load.transform.localScale=a.LoadScale;
+            }
             a.Load.SetActive(false);
             return a;
         }
@@ -247,6 +390,14 @@ namespace Orbis.Flat
             foreach (var a in actors.Values)
             {
                 if (!a.Visible || !a.Root.gameObject.activeInHierarchy) continue;
+                if(a.InStreet)
+                {
+                    var axis=a.ScreenHead-a.ScreenFoot;
+                    float t=Mathf.Clamp01(Vector2.Dot(screen-a.ScreenFoot,axis)/Mathf.Max(.001f,axis.sqrMagnitude));
+                    float error=(screen-a.ScreenFoot-axis*t).sqrMagnitude;
+                    if(error<a.HoverRadius*a.HoverRadius && error<best){nearest=a;best=error;}
+                    continue;
+                }
                 var local = a.Root.worldToLocalMatrix;
                 var localRay = new Ray(local.MultiplyPoint3x4(ray.origin), local.MultiplyVector(ray.direction));
                 if (!a.HitBounds.IntersectRay(localRay, out float hit)) continue;
@@ -257,7 +408,7 @@ namespace Orbis.Flat
             var job = nearest.Job;
             string work = job.Kind switch
             {
-                CityWorkKind.Grain => "耕作", CityWorkKind.Fruit => "采果", CityWorkKind.Wood => "伐木",
+                CityWorkKind.Grain => job.Harvesting ? "收割" : nearest.Cycle==LabourCycle.Till ? "翻土" : "播种", CityWorkKind.Fruit => "采果", CityWorkKind.Wood => "伐木",
                 CityWorkKind.Hunt => "狩猎", CityWorkKind.Fish => "捕鱼", CityWorkKind.Stone => "采石",
                 CityWorkKind.Gold => "采金", _ => "采铁"
             };
@@ -277,16 +428,24 @@ namespace Orbis.Flat
         public void Hide()
         {
             if (root && root.gameObject.activeSelf) root.gameObject.SetActive(false);
-            VisibleCount = 0; previousRadius = 0;
+            VisibleActors.Clear(); VisibleCount = 0; previousRadius = 0;
         }
 
-        public void Dispose() { if (root) UnityEngine.Object.Destroy(root.gameObject); }
+        public void Dispose()
+        {
+            if (root) UnityEngine.Object.Destroy(root.gameObject);
+            if (wakeMaterial) UnityEngine.Object.Destroy(wakeMaterial);
+            VisibleActors.Clear();
+            actors.Clear();
+        }
     }
 
     public static partial class TownArchitecture
     {
         internal static GameObject WorkBoat(Transform parent, string family) =>
-            Instance(parent, "渔船", CityModernModels.Facility(CityBuildingKind.FishingBoat, 1, 0, family));
+            Instance(parent, "渔船", FishingHull(family));
+
+        internal static GameObject PackedGoods(Transform parent,Mesh mesh) => Instance(parent,"在途货物",mesh);
     }
 
     internal sealed partial class TownDemoHud

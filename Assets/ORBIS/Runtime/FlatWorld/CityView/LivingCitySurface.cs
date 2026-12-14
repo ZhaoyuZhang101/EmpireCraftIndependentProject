@@ -99,6 +99,7 @@ namespace Orbis.Flat
             lanternCount = 0;
             BeginPeople(seconds);
             DrawFreight(nav.MovingShipment);
+            DrawLabour();
             DrawLots();
             DrawWalls(maps.SiegeOf(site.Key),dt);
             DrawNeighbours(nav,maps,tileAngle,dt);
@@ -228,6 +229,7 @@ namespace Orbis.Flat
             if(lowNeighbour) UnityEngine.Object.Destroy(lowNeighbour);
             lowNeighbour=null;
             ClearFreight();
+            ForgetPlotLocations();
             ReleasePeople();
             ReleaseWalls();
             ReleaseStreets();

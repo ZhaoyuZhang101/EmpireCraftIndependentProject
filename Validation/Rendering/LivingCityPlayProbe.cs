@@ -804,7 +804,143 @@ namespace Orbis.Flat
 
         static async Task CheckFieldCrew()
         {
-            await Frames(2);
+            app.SetFieldSaveTestPause(true);
+            CityMapLayer.PreviewEra=2;
+            var world=site.City.World;
+            double Date()=>EmpireCraft.Presentation.EmpireCoreDriver.Instance.Runner.MapMonth(app.CalendarDay)*EC.EmpireRunner.DaysPerMonth;
+            var stock=FlatHarvestResources.Of(world.Map);
+            EC.CityGatheringSites.AdvanceWorld(world,Date());
+            var jobs=new List<EC.GatheringWorkerView>();
+            var choices=new Dictionary<EC.CityWorkKind,(EC.City city,EC.GatheringWorkerView job)>();
+            foreach(var city in world.Cities)
+            {
+                if(!city.Alive || demo.FindSiteForCity(city.Id) is not {Scale:>0}) continue;
+                EC.CityGatheringSites.CollectWorkers(city,Date(),jobs);
+                foreach(var j in jobs)
+                {
+                    if(!choices.ContainsKey(j.Kind))choices.Add(j.Kind,(city,j));
+                }
+            }
+            Report("Crews day="+Date()+" "+string.Join(" ",choices.Keys));
+            Check(choices.ContainsKey(EC.CityWorkKind.Wood),"No forestry crews");
+            var (home,wood)=choices[EC.CityWorkKind.Wood];
+            var treeTrip=stock.GatheringTrips[wood.Id];
+            var clock=Date();
+            double startDay=treeTrip.Started;
+            async Task<TownGatheringMapLayer.Actor> See(EC.City city,int id,double at,string label,float ppm)
+            {
+                app.World.Day+=at-Date();
+                EC.CityGatheringSites.AdvanceWorld(world,Date());
+                EC.CityGatheringSites.CollectWorkers(city,Date(),jobs);
+                var job=jobs.FirstOrDefault(x=>x.Id==id);
+                Check(job.Count>0,"no work "+label+" "+Date()+" expected "+at);
+                var source=demo.FindSiteForCity(city.Id);
+                var loc=new PlanetLocation(job.Longitude,job.Latitude);
+                float zoom=ppm*Mathf.PI*2/world.Map.Width/source.Scale;
+                nav.BeginTownView(loc,zoom,app.CalendarDay);
+                await Frames(100);
+                nav.BeginTownView(loc,zoom,app.CalendarDay);
+                await Frames(95);
+                if(demo.InStreets && demo.Streets.Site.Key==source.Key && job.Kind!=EC.CityWorkKind.Fish)
+                {
+                    var adjusted=job;
+                    var path=demo.Streets.WorkPath(id);
+                    bool moved=demo.Streets.GroundTrip(source,ref adjusted,Date(),out _);
+                    Report($"Work path {id} changed={moved} len={path?.Length} stops={path?.Points?.Length} depot={path?.Dock} face={path?.Resource} stance={path?.Stance}");
+                    if(moved)
+                    {
+                        nav.BeginTownView(new PlanetLocation(adjusted.Longitude,adjusted.Latitude),zoom,app.CalendarDay);
+                        await Frames(25);
+                    }
+                }
+                nav.SurfaceMaterial.SetFloat("_FlatDayNight",0);
+                nav.SurfaceMaterial.SetFloat("_FlatCloudShadows",0);
+                await Frames(7);
+                await Wait(()=>demo.FieldCrews.VisibleActors.Any(a=>a.Job.Id==id),"workers "+label+" "+city.Id,20);
+                var actor=demo.FieldCrews.VisibleActors.First(a=>a.Job.Id==id);
+                Report($"FIELD {label} city={city.Name}/{city.Id} day={Date():F3} {actor.Job.Kind}:{actor.Job.Phase} {actor.Cycle} cargo={!actor.Job.Cargo.IsEmpty} ppm={nav.PixelsPerTile*source.Scale*world.Map.Width/(2*Math.PI):F2} street={actor.InStreet} location={source.LocalMetres(actor.PreviousFooting)}");
+                Check(actor.Person.CurrentLabour==actor.Cycle && actor.InStreet!=actor.Person.gameObject.activeInHierarchy,"crew drawn twice or lost rig");
+                float frozen=actor.Clock;
+                for(int hold=0;hold<24;hold++)
+                {
+                    await Frames(1);
+                    Check(actor.Visible,$"lost active crew {label} frame={hold} revision={demo.Streets?.RootRevision} cover={nav.StreetCover?.Revision}");
+                }
+                Check(actor.Clock==frozen,"paused crew moved "+label);
+                if(demo.InStreets)
+                {
+                    var v=demo.Streets;
+                    Report($"TRACE {label} active={actor.Visible} centre={v.Frame.Centre} projector={v.Frame.Screen(v.TreeRoot(actor.PreviousFooting))} foot={actor.ScreenFoot} last={Time.frameCount-actor.PreviousFrame} paths={v.WorkPath(id)?.Dock} revision={v.RootRevision} cover={nav.StreetCover?.Revision} subject={source.Key} surface={v.Site.Key}");
+                }
+                Shot(label);
+                var trees=app.TerrainTrees;
+                var access=demo.CityMaps?.Access(source.Key);
+                var xy=source.LocalMetres(actor.PreviousFooting);
+                var foot=new CityPoint(xy.x,xy.y);
+                Report($"inspection {label} streets={demo.InStreets} city={demo.Streets?.Site?.Key} activeLayout={access!=null} masks={access?.Parcels.Blocked(foot,foot,.3)}/{nav.StreetCover?.Covers(actor.PreviousFooting,.01)} tree={trees?.ProjectsModel(job.SourceTile,job.Target)} trees={trees?.VisibleCount} overlap={demo.FieldCrews.VisibleActors.Count(x=>TownRoadNetwork.Separation(x.PreviousFooting,actor.PreviousFooting)<source.Scale*.62f)}");
+                if(actor.InStreet && !actor.AtSea)
+                {
+                    Check(actor.Visible && demo.FieldCrews.VisibleActors.Contains(actor),label+" crew disappeared while paused");
+                    Check(actor.HoverRadius>0 && demo.FieldCrews.TryHover(cam,(actor.ScreenHead+actor.ScreenFoot)*.5f,out var tip) &&
+                        tip.Contains(city.Name),"no worker tooltip at "+label);
+                    Check(access!=null && !access.Parcels.Blocked(foot,foot,.28),label+" crew behind a facade");
+                    if(label=="wood-source")
+                        Check(trees.ProjectsModel(job.SourceTile,job.Target),"worker missing real tree "+job.SourceTile+"/"+job.Target);
+                }
+                return actor;
+            }
+            var cutting=await See(home,wood.Id,Math.Max(clock,treeTrip.WorkDay+.69),"wood-source",65);
+            Check(cutting.Cycle==LabourCycle.Fell,"not working at actual tree");
+            var path=demo.Streets.WorkPath(wood.Id);
+            Check(path?.Length>0 && path.Points.Length>=3,"no warehouse route");
+            int tested=0;
+            var parcels=demo.CityMaps.Access(demo.Streets.Site.Key).Parcels;
+            for(int k=1;k<path.Points.Length;k++)
+            {
+                var a=path.Points[k-1];var b=path.Points[k];
+                Check(!parcels.Blocked(new CityPoint(a.x,a.y),new CityPoint(b.x,b.y),.25),"crew walked through roof");
+                tested++;
+            }
+            Report($"Employment plugin A* path {path.Length:F2}m / {tested} legs tested");
+            EC.CityGatheringSites.CollectWorkers(home,Date(),jobs);
+            foreach(var j in jobs)
+            {
+                var way=demo.Streets.WorkPath(j.Id);
+                Report($"SURVEY {j.Kind} {j.Phase} {j.SourceTile}/{j.Target} cargo={j.Cargo.IsEmpty} length={way?.Length} root={way?.Resource} target={way?.Stance} bay={way?.Dock}");
+            }
+            var returnCrew=await See(home,wood.Id,Math.Ceiling(treeTrip.ReturnDay)-.011,"wood-delivery",52);
+            Check(returnCrew.Loading && returnCrew.Cycle==LabourCycle.None,"tree delivery has no load");
+            double now=Date();
+            EC.City fishery=null;
+            foreach(var city in world.Cities)
+            {
+                if(!city.Alive || demo.FindSiteForCity(city.Id) is not {Scale:>0} ||
+                    !EC.CityGatheringSites.TryFind(city,GatheringKind.Fish,out _))continue;
+                fishery=city; break;
+            }
+            Check(fishery!=null,"no navigable fishery in campaign");
+            // Supply 20 timber to a surveyed shore in this disposable world.
+            // Advance the actual pier/boat/voyage code, including its fishing allowance.
+            stock.CityStock(fishery.Id).Wood+=32;
+            stock.RealmStock(fishery.Realm.Id).Wood+=32;
+            for(int i=0;i<12;i++)
+            {
+                now=Math.Ceiling(Date())+.37;
+                app.World.Day+=now-Date();
+                EC.CityGatheringSites.AdvanceWorld(world,Date());
+                EC.CityGatheringSites.CollectWorkers(fishery,Date(),jobs);
+                var j=jobs.FirstOrDefault(x=>x.Kind==EC.CityWorkKind.Fish);
+                if(j.Count<=0 || j.Phase!=EC.WorkPhase.Working)continue;
+                var boat=await See(fishery,j.Id,now,"fishing",94);
+                Check(boat.Cycle==LabourCycle.Net && boat.Person && boat.Hull,"empty fishing boat");
+                var row=await See(fishery,j.Id,now+1,"fish-return",98);
+                Check(row.Cycle==LabourCycle.Row && row.Loading,"returning fishing boat without cargo");
+                Check(row.Wake && row.Foam.sharedMaterial.name.StartsWith("SW3") && row.Foam.sharedMaterial.GetFloat("_VendorWaterReady")>.5,
+                    "fishing boat lost its SW3 material");
+                Report("FIELD PASS working tree, loading and a paid fishing trip with crew, net, oar and fish");
+                return;
+            }
+            throw new Exception("no fishery trip in 12 days at "+fishery.Id);
         }
 
         static async Task CheckLabour()

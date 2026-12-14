@@ -151,6 +151,7 @@ namespace Orbis.Flat
             sunlight.type = LightType.Directional; sunlight.shadows = LightShadows.Soft;
             sunlight.shadowBias = .012f; sunlight.shadowNormalBias = .02f;
             sunlight.cullingMask = 1 << ObjectLayer; sunlight.renderMode = LightRenderMode.ForcePixel;
+            gathering.EndFrame(streetView);
             sunlight.enabled = false;
             catalog.Refresh();
             PublishCatalog();
@@ -587,6 +588,7 @@ namespace Orbis.Flat
             else if (overTerrain && InStreets && streetView.FreightAt(screen,out text)) { }
             else if (overTerrain && InStreets && streetView.GateAt(screen,out int gate)) text = streetView.GateTip(gate);
             else if (overTerrain && InStreets && streetView.WallAt(screen,out int section)) text = streetView.WallTip(section);
+            else if (overTerrain && InStreets && gathering.TryHover(cameraView,screen,out text)) { }
             else if (overTerrain && InStreets && streetView.RoomAt(screen,out var building)) text = streetView.RoomTip(building);
             else if (overTerrain && !roads.TryInspectPioneer(cameraView, screen, out text))
                 gathering.TryHover(cameraView, screen, out text);
@@ -658,7 +660,8 @@ namespace Orbis.Flat
                         host?.SetTownStatus($"选中军团：{r.Name} 第{Math.Max(1, c.serial)}军（{Mathf.RoundToInt(c.strength):N0}人 · 士气 {c.org:0}）");
                     });
                 armies?.TickBackgroundCk3Battles(empire, dt * rate, advancing);
-                sunlight.enabled = armies != null && armies.VisibleArmyCount > 0 && mapSun.sqrMagnitude > 1e-8f;
+                gathering.EndFrame(streetView);
+            sunlight.enabled = armies != null && armies.VisibleArmyCount > 0 && mapSun.sqrMagnitude > 1e-8f;
                 if (sunlight.enabled) sunlight.transform.rotation = Quaternion.LookRotation(-mapSun);
 
                 if (nav.IsFlat && armies != null && armies.TryGetInspectedFieldBattle(out var globeInspected))
@@ -747,6 +750,7 @@ namespace Orbis.Flat
             }
             else nav.SetTownFootprint(default, 0);
             bool showParties = RegionVisible && activeBattle == null;
+            gathering.Streets=streetView;
             if (showParties)
                 gathering.Draw(empire, catalog.Sites, nav, cameraView, center, ViewRadius(), tileAngle, host.CalendarDay, animate);
             else gathering.Hide();
@@ -795,7 +799,7 @@ namespace Orbis.Flat
                 // with the camera on a town, a button under its name opens the real-scale view
                 bool enter = overTown && host.StreetViewEnabled && activeBattle == null && detailed == null;
                 if (enter && focus.Scale > 0 && CityMapLayer.PixelsPerMetre(nav, focus, tileAngle) > LivingCitySurface.StartPpm)
-                    streetView ??= new LivingCitySurface(cameraView,paths,host.TerrainTrees) { Roads=roads };
+                    streetView ??= new LivingCitySurface(cameraView,paths,host.TerrainTrees) { Roads=roads, Gathering=gathering };
                 roads.StreetView=streetView;
                 if (!ReadingRegister && InStreets && (!enter || streetView.Site.Key != focus.Key)) ClosePerson();
                 if (enter && streetView != null) states[focus.Key].SampleNightWatch(host.CalendarDay,sun);
@@ -830,6 +834,7 @@ namespace Orbis.Flat
                 activeBattle == null && states.TryGetValue(focus.Key, out var streetTown) && !streetTown.UsesPioneerCamp;
             nav.SetStreetScale(enterStreets ? focus.Scale * CityViewTerrain.TownMetresPerCityMetre / tileAngle : 0);
             bool overTerrain = host.TryGetGatheringPointer(out Vector2 workPointer);
+            gathering.EndFrame(streetView);
             UpdateGatheringHover(workPointer, overTerrain && showHud && !IsCityWindowOpen);
             sunlight.enabled = (views.Count > 0 || gathering.VisibleCount > 0 || roads.VisiblePioneerCount > 0 || roads.VisibleHouseholds>0 ||
                 activeBattle != null || (armies != null && armies.VisibleArmyCount > 0)) && shadowDirection.sqrMagnitude > 1e-8f;
@@ -1144,6 +1149,7 @@ namespace Orbis.Flat
         CityMapLayer cityMaps;
         LivingCitySurface streetView;
         internal LivingCitySurface Streets => streetView;
+        internal TownGatheringMapLayer FieldCrews => gathering;
         internal bool InStreets => streetView?.Visible == true;
         TownSite panoramaSite;
         internal CityMapLayer CityMaps => cityMaps;

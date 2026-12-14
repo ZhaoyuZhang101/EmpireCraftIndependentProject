@@ -159,7 +159,7 @@ namespace Orbis.Flat
                     at.y+=(float)plan.Layout.BridgeHeight(new CityPoint(at.x,at.z));
                 if (!frame.Visible(at,2.6f)) continue;
                 float size = r.AgeClass switch { 1 => .70f, 2 => .88f, 3 => .56f, _ => 1f };
-                if (WalkersDrawn+PortersDrawn+DriversDrawn>=actors.Limit) continue;
+                if (WalkersDrawn+LabourersDrawn+PortersDrawn+DriversDrawn>=actors.Limit) continue;
                 var rot = Quaternion.LookRotation(new Vector3(facing.x,0,facing.y),Vector3.up);
                 var craft=frame.PixelsPerMetre>=8f?r.Craft:LabourCycle.None;
                 actors.Add(r,i,Matrix4x4.TRS(at,rot,Vector3.one),craft==LabourCycle.None?streetTime:streetTime+r.PoseOffset,craft);
@@ -172,6 +172,7 @@ namespace Orbis.Flat
 
         void ReleaseRoutes()
         {
+            ClearSurveys();
             routes?.Dispose();
             routes = null;
             ClearCourt();

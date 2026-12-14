@@ -439,6 +439,8 @@ namespace Orbis.Flat
         {
             float heightPx=heightInTiles*pixels;
             float margin=heightPx*ShadowReach+3;
+            if(!fill && street!=null && street.SurveyedTree(tree.Tile,tree.Slot,out var local))
+            { lon=local.Longitude;lat=local.Latitude; }
             var location=new PlanetLocation(lon,lat);
             // In the atlas crowns may not obscure the route symbol. At street
             // level allow branches above the pavement; only the trunk must clear it.

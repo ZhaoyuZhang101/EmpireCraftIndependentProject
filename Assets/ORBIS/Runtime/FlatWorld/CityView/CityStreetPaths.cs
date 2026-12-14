@@ -7,7 +7,7 @@ namespace Orbis.Flat
 {
     // A small window of the surveyed street graph. Routes are shared by residents. Never
     // creates a Seeker, physical collider or an A* request for each member of a crowd.
-    internal sealed class CityStreetPaths : IDisposable
+    internal sealed partial class CityStreetPaths : IDisposable
     {
         readonly AstarPath engine;
         readonly PointGraph graph;

@@ -12,7 +12,7 @@ namespace Orbis.Flat
         CityBuilding treeRoom;
         Material streetCrown,streetCaster;
         bool streetOpaque;
-        int treeNeighbours;
+        int treeNeighbours,workRoots;
 
         // One set of species meshes, harvest identities, weather and motion
         // parameters. Only the final transform changes at street magnification.
@@ -20,7 +20,8 @@ namespace Orbis.Flat
         {
             if (disposed) return;
             if (street!=view || treeRoom!=view.OpenRoom || treePlan!=view.Plan || streetOpaque!=view.StreetsOpaque ||
-                treeNeighbours!=view.AdjacentSites) hasView=false;
+                treeNeighbours!=view.AdjacentSites || workRoots!=view.RootRevision) hasView=false;
+            workRoots=view.RootRevision;
             street=view;
             treePlan=view.Plan;
             treeRoom=view.OpenRoom;

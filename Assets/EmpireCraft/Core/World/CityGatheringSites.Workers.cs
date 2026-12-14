@@ -23,7 +23,7 @@ namespace EmpireCraft.Core
     public static partial class CityGatheringSites
     {
         public const double WalkingMetresPerSecond = 1.5;
-        const double HaulingMetresPerSecond = 1.15;
+        public const double HaulingMetresPerSecond = 1.15;
         readonly struct Point
         {
             public readonly double Lon, Lat;
