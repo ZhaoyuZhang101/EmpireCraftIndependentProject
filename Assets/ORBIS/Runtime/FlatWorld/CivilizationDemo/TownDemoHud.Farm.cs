@@ -28,7 +28,7 @@ namespace Orbis.Flat
                 foreach(double sown in field.Sown)if(!double.IsNaN(sown))beds++;
             Visible(farm,head+beds>0);
             if(head+beds==0)return;
-            farm.SetEnabled(wbOwner.MayVisitFarm);
+            farm.SetEnabled(wbOwner.MayVisitCity);
             farm.text=head>0?$"牧群 {head:N0} 头    ·    在耕 {beds} 块    ›    查看牧场":$"在耕 {beds} 块    ›    查看农田";
         }
     }
@@ -37,13 +37,14 @@ namespace Orbis.Flat
     {
         TownSite farmVisit;
         float visitTimeout,visitZoom;
-        internal bool MayVisitFarm=>nav && host.StreetViewEnabled && FlatCityMaps && activeBattle==null;
+        internal bool MayVisitCity=>nav && host.StreetViewEnabled && FlatCityMaps && activeBattle==null;
 
         internal void VisitFarm(TownSite target)
         {
-            if(!MayVisitFarm || target==null || target.Scale<=0 || target.Village)return;
+            if(!MayVisitCity || target==null || target.Scale<=0 || target.Village)return;
             CloseCityWindow();
             nav.EndPartyTracking();
+            CancelPersonVisit();
             farmVisit=target;
             visitTimeout=Time.unscaledTime+8;
             visitZoom=tileAngle/target.Scale*6;
@@ -69,7 +70,7 @@ namespace Orbis.Flat
             if(farmVisit==null)return;
             // Wait for the normal asynchronous survey without taking control
             // back if the player has moved away in the meantime.
-            if(!MayVisitFarm || !nav.IsFlat || nav.IsAtlas || Time.unscaledTime>visitTimeout ||
+            if(!MayVisitCity || !nav.IsFlat || nav.IsAtlas || Time.unscaledTime>visitTimeout ||
                 IsCityWindowOpen || farmVisit.City?.World!=empire ||
                 Mathf.Abs(nav.PixelsPerTile-visitZoom)>1.5f ||
                 farmVisit.LocalMetres(nav.ChartCentre).sqrMagnitude>9)

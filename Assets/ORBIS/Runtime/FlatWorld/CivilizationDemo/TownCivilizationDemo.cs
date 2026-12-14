@@ -807,6 +807,7 @@ namespace Orbis.Flat
                 streetView?.Tick(nav, cityMaps, enter ? focus : null, tileAngle, Time.unscaledDeltaTime,
                     enter ? states[focus.Key] : null, advancing ? dt * Mathf.Min(3,host.TownClockRate * rate) : 0);
                 FinishFarmVisit();
+                FinishPersonVisit();
                 if (InStreets && names) hud.PinStreetPerson(streetView,inspected);
                 else if (detailed == null && inspected.IsValid && !ReadingRegister) ClosePerson();
                 panoramaSite = names && !InStreets && focus != null && overTown && detailed == null && activeBattle == null ? focus : null;

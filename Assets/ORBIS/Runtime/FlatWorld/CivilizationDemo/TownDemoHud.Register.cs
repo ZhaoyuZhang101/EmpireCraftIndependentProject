@@ -10,7 +10,7 @@ namespace Orbis.Flat
         readonly List<Person> roster=new List<Person>();
         VisualElement registerRows, registerNav, relativeLinks;
         Label registerTitle, registerPageNumber, recordSummary, recordHistory;
-        Button rosterPrev, rosterNext, backInRegister, findSite, toggleHistory;
+        Button rosterPrev, rosterNext, backInRegister, findSite, visitResident, toggleHistory;
         int rosterPage, rosterRevision, rosterMonth, rosterLife, recordMonth, recordRevision, recordId=-1;
         City rosterCity;
         bool showingHistory, hasFamilyLinks, followingRecord;
@@ -71,7 +71,10 @@ namespace Orbis.Flat
         {
             recordSummary=Text(body,"town-profile-note");
             recordSummary.name="townPersonResidence";
-            findSite=Action(body,"定位居城",profileOwner.LocateRecord);
+            var locations=Box(body,"town-row");
+            findSite=Action(locations,"定位居城",profileOwner.LocateRecord);
+            visitResident=Action(locations,"街上寻访",profileOwner.VisitPerson);
+            visitResident.name="townVisitResident";
             findSite.name="townPersonLocate";
         }
 
@@ -122,6 +125,9 @@ namespace Orbis.Flat
             Visible(satietyText,alive); Visible(satietyBar.parent,alive);
             var life=world?.Lives.For(p);
             Visible(toggleHistory,life!=null);
+            bool visit=profileOwner.MayVisitPerson(p,out bool palace);
+            Visible(visitResident,visit);
+            if (visit) visitResident.text=palace?"入宫觐见":"街上寻访";
             if (p==null)
             {
                 hasFamilyLinks=false;

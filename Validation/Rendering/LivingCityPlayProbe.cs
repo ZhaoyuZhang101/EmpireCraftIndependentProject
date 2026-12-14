@@ -2318,6 +2318,18 @@ namespace Orbis.Flat
                 var window=root.Q<VisualElement>("townPersonWindow");
                 Check(demo.Inspected.Id==king.Id && demo.TryReadPerson(out var card) && card.MayReadGenealogy,"king's page not readable");
                 Ui("sovereign");
+                var visit=window.Q<Button>("townVisitResident");
+                Check(visit!=null && visit.resolvedStyle.display!=DisplayStyle.None && visit.text.Contains("宫"),
+                    "the sovereign's city record has no palace visit");
+                Press(visit);
+                await Wait(()=>demo.InStreets && demo.Streets.RoomResident?.Record==king && demo.Streets.RoomResident.Drawn,
+                    "governor register did not reach a live royal audience");
+                await Frames(22);
+                Check(demo.Inspected.Id==king.Id && demo.Streets.OpenRoom?.Kind==CityBuildingKind.Palace &&
+                    demo.Streets.Residents.All(r=>r.Record!=king),"palace visit lost identity or duplicated the ruler");
+                Report($"AUDIENCE ruler={king.Id} record and model matched, ppm={demo.Streets.Frame.PixelsPerMetre:F2}");
+                Ui("meet-ruler");
+                demo.Streets.CloseRoom();
                 Press(window.Q<Button>("townPersonGenealogy"));
                 await Frames(12);
                 Check(window.Q<Label>("townPersonTree").text.Contains(kin.Name),"son missing in real genealogy");
@@ -2369,6 +2381,22 @@ namespace Orbis.Flat
             Report($"meeting frames={meetings} closest={nearest:F2}m youth={At(child).AgeClass} visitor={visitor.Id} style={b.Style}");
             Check(meetings>=5,"acquaintances never talk");
             Shot("street-visitors");
+            demo.InspectRecord(visitor.Id);
+            await Frames(16);
+            var seek=root.Q<Button>("townVisitResident");
+            Check(seek!=null && seek.resolvedStyle.display!=DisplayStyle.None && seek.text.Contains("寻"),
+                "the resident's street visit is unavailable");
+            Press(seek);
+            await Wait(()=>At(visitor)?.Drawn==true && layer.Frame.PixelsPerMetre>20,"visit a resident at their street location");
+            await Frames(14);
+            var found=At(visitor);
+            Check(found.Drawn && found.Record==visitor && found.Style==b.Style && demo.Inspected.Id==visitor.Id &&
+                Vector2.Distance(found.Position,new Vector2(layer.Frame.Centre.x,layer.Frame.Centre.z))<4,"visitor was replaced or the camera went to the wrong feet");
+            Report($"SEEK resident={found.Record.Id} offset={Vector2.Distance(found.Position,new Vector2(layer.Frame.Centre.x,layer.Frame.Centre.z)):F2} m");
+            Shot("meet-wanderer");
+            demo.ClosePerson();
+            await CentreOn(site.Location,ppt*6f);
+            await Frames(10);
             int talks=0;
             for (int tick=0;tick<240;tick++)
             {
@@ -2425,6 +2453,7 @@ namespace Orbis.Flat
             demo.InspectRecord(visitor.Id);
             await Frames(10);
             Check(demo.TryReadPerson(out var onRoad) && onRoad.Activity.Contains(other.Name),"traveller card missing the destination");
+            Check(seek.resolvedStyle.display==DisplayStyle.None,"in-transit resident can still be visited in town");
             var follow=root.Q<Button>("townPersonLocate");
             Check(follow!=null && follow.resolvedStyle.display!=DisplayStyle.None && follow.text.Contains(other.Name),
                 "cannot follow an active recorded household from their profile");
@@ -2507,6 +2536,9 @@ namespace Orbis.Flat
                 await Frames(12);
                 FlatPlayViewCapture.SavePng(Path.Combine(Folder,"family-arrival.png"),cam,screen);
                 Report($"ARRIVED all 3 in {other.Name}, tracking released, location={follow.text}");
+                demo.InspectRecord(baby.Id);
+                await Frames(18);
+                Check(seek.resolvedStyle.display==DisplayStyle.None,"infant assigned an independent street route");
             }
             finally
             {
@@ -2521,6 +2553,7 @@ namespace Orbis.Flat
             demo.InspectRecord(kin.Id);
             await Frames(15);
             Check(demo.TryReadPerson(out var archive) && !archive.Record.Alive && archive.MayReadGenealogy && At(kin)==null,"death without archive");
+            Check(seek.resolvedStyle.display==DisplayStyle.None,"deceased person still has a visit command");
             Report("deceased relative remains readable without a street body");
             demo.ClosePerson();
         }

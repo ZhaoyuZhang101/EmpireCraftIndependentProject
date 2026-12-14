@@ -53,6 +53,31 @@ namespace Orbis.Flat
             return false;
         }
 
+        // Resolve against the same roster and buildings used for rendering and picking.
+        internal bool VisitPoint(EmpireCraft.Core.Person person,bool palace,out Vector2 metres)
+        {
+            metres=default;
+            if (palace)
+            {
+                foreach (var lot in plan.Layout.Lots)
+                foreach (var b in lot.Buildings)
+                {
+                    if (b.Kind!=CityBuildingKind.Palace || b.Construction!=0 || b.Facility?.Construction>0) continue;
+                    if (OpenRoom!=b) ToggleRoom(b);
+                    metres=new Vector2((float)b.Centre.X,(float)b.Centre.Y);
+                    return true;
+                }
+                return false;
+            }
+            if (!FindResident(TownPersonRef.Recorded(person.Id),out var r) || r.Record!=person) return false;
+            if (r.Drawn) metres=new Vector2(r.Feet.x,r.Feet.z);
+            else if (OpenRoom!=null && (r==RoomResident || r.AtCourt))
+                metres=new Vector2((float)OpenRoom.Centre.X,(float)OpenRoom.Centre.Y);
+            else if (!Town.IsNight) metres=r.Position;
+            else return false;
+            return true;
+        }
+
         // Test the projected body segment, accounting for the tilt, then reject people
         // hidden by a nearer roof. A pointer in the UI does not enter this path.
         internal bool PersonAt(Vector2 pixel,out TownCrowdResident result)

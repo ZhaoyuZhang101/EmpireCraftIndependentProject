@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using EmpireCraft.Core;
+using UnityEngine;
 
 namespace Orbis.Flat
 {
@@ -9,12 +10,14 @@ namespace Orbis.Flat
         // distant spouse can be inspected without spawning them in this city.
         readonly List<int> backPages = new List<int>(8);
         EmpireWorld registerWorld;
-        TownSite registerFrom;
+        TownSite registerFrom, visitCity;
+        Person visitPerson;
         internal bool ReadingRegister => registerWorld != null && registerWorld == empire;
         internal bool HasRegisterParent => ReadingRegister && (backPages.Count != 0 || registerFrom != null);
 
         void ResetRegister()
         {
+            CancelPersonVisit();
             backPages.Clear();
             registerWorld = null;
             registerFrom = null;
@@ -23,6 +26,7 @@ namespace Orbis.Flat
         internal void InspectRecord(int id, bool fromRoster=false)
         {
             if (empire==null || (uint)id >= empire.People.Count || empire.People[id]==null) return;
+            CancelPersonVisit();
             if (fromRoster)
             {
                 ResetRegister();
@@ -43,6 +47,7 @@ namespace Orbis.Flat
 
         internal void BackInRegister()
         {
+            CancelPersonVisit();
             if (!ReadingRegister) return;
             if (backPages.Count>0)
             {
@@ -61,6 +66,7 @@ namespace Orbis.Flat
 
         internal void LocateRecord()
         {
+            CancelPersonVisit();
             if (!inspected.IsRecorded) return;
             if (FollowsRecord(inspected.Id))
             {
@@ -85,6 +91,85 @@ namespace Orbis.Flat
             if (destination==null) return;
             ClosePerson();
             FocusSite(destination);
+        }
+
+        internal bool MayVisitPerson(Person p, out bool palace)
+        {
+            palace=false;
+            if (!MayVisitCity || p?.City==null || empire==null ||
+                !empire.Lives.IsPresent(p,p.City) || empire.AgeOf(p)<4) return false;
+            var site=FindSiteForCity(p.City.Id);
+            if (site==null || site.City!=p.City || site.Village || site.Scale<=0 ||
+                (states.TryGetValue(site.Key,out var state) && state.UsesPioneerCamp)) return false;
+            palace=p.City.Realm?.Capital==p.City && p.City.Realm.Ruler==p;
+            return true;
+        }
+
+        void CancelPersonVisit()
+        {
+            visitCity=null;
+            visitPerson=null;
+        }
+
+        // Keep the record open. No resident or job is created by a visit.
+        internal void VisitPerson()
+        {
+            if (!inspected.IsRecorded) return;
+            var p=empire?.PersonByKey(inspected.Id);
+            if (!MayVisitPerson(p,out bool palace)) return;
+            farmVisit=null;
+            CloseCityWindow();
+            nav.EndPartyTracking();
+            registerWorld=empire;
+            visitPerson=p;
+            visitCity=FindSiteForCity(p.City.Id);
+            visitTimeout=Time.unscaledTime+8;
+            visitZoom=tileAngle/visitCity.Scale*6;
+            if (!ReadyForPerson(palace))
+            {
+                if (nav.IsAtlas) nav.GoGlobe(host.CalendarDay);
+                nav.BeginTownView(visitCity.Location,visitZoom,host.CalendarDay);
+            }
+            hudIn=refreshIn=0;
+        }
+
+        bool ReadyForPerson(bool palace)
+        {
+            if (!InStreets || streetView.Site.City!=visitPerson.City || streetView.Site.Key!=visitCity.Key ||
+                streetView.Plan?.Layout==null || streetView.ResidentCount==0) return false;
+            var target=visitCity;
+            var p=visitPerson;
+            CancelPersonVisit();
+            if (!streetView.VisitPoint(p,palace,out var metres))
+            {
+                host.SetTownStatus(palace ? "本城暂无落成的王宫。" :
+                    streetView.Town.IsNight ? "此人已经歇息，天亮后再来寻访。" : "此人目前没有出现在街上。");
+                return true;
+            }
+            nav.BeginTownView(target.Offset(metres*CityViewTerrain.TownMetresPerCityMetre),
+                tileAngle/target.Scale*(palace ? 36 : 52),host.CalendarDay);
+            hudIn=0;
+            return true;
+        }
+
+        // During a cold survey a pan, another selection or a changed address
+        // must cancel the request before it can take back the camera.
+        void FinishPersonVisit()
+        {
+            if (visitPerson==null) return;
+            if (!ReadingRegister || !inspected.IsRecorded || inspected.Id!=visitPerson.Id ||
+                !MayVisitPerson(visitPerson,out bool palace) || visitCity.City!=visitPerson.City ||
+                IsCityWindowOpen || !nav.IsFlat || nav.IsAtlas ||
+                Mathf.Abs(nav.PixelsPerTile-visitZoom)>1.5f ||
+                visitCity.LocalMetres(nav.ChartCentre).sqrMagnitude>9)
+            { CancelPersonVisit(); return; }
+            if (Time.unscaledTime>visitTimeout)
+            {
+                CancelPersonVisit();
+                host.SetTownStatus("街区还未准备好，稍后可以再次寻访。");
+                return;
+            }
+            ReadyForPerson(palace);
         }
 
         bool LocateHousehold(Person person,out Orbis.Planet.PlanetLocation position)
