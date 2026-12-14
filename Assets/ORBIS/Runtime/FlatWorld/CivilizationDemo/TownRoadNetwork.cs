@@ -61,6 +61,11 @@ namespace Orbis.Flat
         readonly TownAstarNavigation paths;
         readonly List<Link> links = new List<Link>();
         readonly List<OverlandDispatch> awaitingRoad = new List<OverlandDispatch>();
+        readonly FreightService freight=new FreightService();
+        readonly Dictionary<(int,int),Link> projected=new();
+        readonly Dictionary<int,bool> unseenSiege=new();
+        float siegeRefresh;
+        static (int,int) Pair(int a,int b) => a<b ? (a,b) : (b,a);
         readonly List<TownSite> candidates = new List<TownSite>();
         readonly HashSet<int> tried = new HashSet<int>();
         readonly float angle;
@@ -105,7 +110,7 @@ namespace Orbis.Flat
             {
                 var trip = awaitingRoad[i];
                 if (trip.IsFinished) { awaitingRoad.RemoveAt(i); continue; }
-                var link = FindLink(trip.FromSiteKey, trip.ToSiteKey);
+                projected.TryGetValue(Pair(trip.FromSiteKey,trip.ToSiteKey),out var link);
                 if (link != null)
                 {
                     trip.ForwardOnLink = link.A.Key == trip.FromSiteKey;
@@ -119,10 +124,24 @@ namespace Orbis.Flat
             }
         }
 
-        static void StepExistingJourney(EmpireWorld world, OverlandDispatch trip, float dt)
+        // Reuse one blockade check per city for distant freight. Nearby crews and
+        // dispatches are still checked against their live link on every update.
+        bool Besieged(EmpireWorld world,int id)
         {
-            if (OverlandEconomyDirector.IsCityUnderAttack(world, trip.FromCityId) ||
-                OverlandEconomyDirector.IsCityUnderAttack(world, trip.ToCityId))
+            if(unseenSiege.TryGetValue(id,out bool value)) return value;
+            return unseenSiege[id]=OverlandEconomyDirector.IsCityUnderAttack(world,id);
+        }
+
+        void PollFreight(EmpireWorld world,float dt)
+        {
+            if(dt<=0f || world==null) return;
+            if((siegeRefresh-=dt)<=0f) { unseenSiege.Clear(); siegeRefresh=.25f; }
+            freight.Poll(world,dt,awaitingRoad);
+        }
+
+        void StepExistingJourney(EmpireWorld world, OverlandDispatch trip, float dt)
+        {
+            if (Besieged(world, trip.FromCityId) || Besieged(world, trip.ToCityId))
                 OverlandEconomyDirector.AbortForSiegeBlockade(world, trip);
             else OverlandEconomyDirector.TickDispatch(world, trip, dt, trip.RoadSpeedMultiplier);
         }
@@ -132,6 +151,8 @@ namespace Orbis.Flat
             if (dt <= 0 || boundWorld == null || !ReferenceEquals(boundWorld, EmpireWorld.Current)) return;
             var trips = boundWorld.OverlandDispatches;
             dt = Mathf.Min(dt, .25f);
+            PollFreight(boundWorld,dt);
+            if(awaitingRoad.Count>0) awaitingRoad.RemoveAll(static d=>d.IsFinished);
             for (int i = trips.Count - 1; i >= 0; i--) StepExistingJourney(boundWorld, trips[i], dt);
         }
 
@@ -222,6 +243,7 @@ namespace Orbis.Flat
                         NextDemandPoll = 0.25f
                     };
                     links.Add(link);
+                    projected[Pair(link.A.Key,link.B.Key)]=link;
                     created++;
                     if (links.Count > MaxProjectedLinks)
                     {
@@ -322,7 +344,7 @@ namespace Orbis.Flat
             BeginModernFrame();
             float simDt = advancing ? Mathf.Clamp(stepDt, 0f, 0.25f) : 0f;
             JoinPublishedStreets();
-            if (boundWorld != null) SyncEmpireLinks();
+            if (boundWorld != null) { SyncEmpireLinks(); PollFreight(boundWorld,simDt); }
             if (empire != null && awaitingRoad.Count > 0) ReconnectDispatches(empire, simDt);
 
             for (int li = 0; li < links.Count; li++)
@@ -381,7 +403,7 @@ namespace Orbis.Flat
                         continue;
                     }
 
-                    if (simDt > 0f && link.Open)
+                    if (simDt > 0f && link.Open && link.Plan==null)
                     {
                         link.NextDemandPoll -= simDt;
                         // Allow up to 2 real dispatches per road link when genuine need exists
@@ -396,10 +418,7 @@ namespace Orbis.Flat
                             if (created != null)
                             {
                                 link.Dispatches.Add(created);
-                                bool modern = LinkUsesModernVehicles(link);
-                                var actor = CreateDispatchActor(created, modern);
-                                link.DispatchActors[created.Id] = actor;
-                                link.DispatchModern[created.Id] = modern;
+
                             }
                         }
                     }
@@ -425,6 +444,12 @@ namespace Orbis.Flat
                         }
 
                         ActiveDispatchCount++;
+                        if (!nearby || !showParties)
+                        {
+                            if (link.DispatchActors.TryGetValue(d.Id,out var sleeping) && sleeping && sleeping.gameObject.activeSelf)
+                                sleeping.gameObject.SetActive(false);
+                            continue;
+                        }
                         bool wantModern = LinkUsesModernVehicles(link);
                         if (!link.DispatchModern.TryGetValue(d.Id, out bool isModern) || isModern != wantModern)
                         {
@@ -434,12 +459,6 @@ namespace Orbis.Flat
                             link.DispatchModern[d.Id] = wantModern;
                         }
                         if (!link.DispatchActors.TryGetValue(d.Id, out var actor) || !actor) continue;
-                        if (!nearby || !showParties)
-                        {
-                            if (actor.gameObject.activeSelf) actor.gameObject.SetActive(false);
-                            continue;
-                        }
-
                         float prog = Mathf.Clamp01(d.LinkProgress);
                         var loc = link.TravelAt(prog);
                         float townScale = Mathf.Max(link.A.Scale, link.B.Scale);
@@ -640,6 +659,7 @@ namespace Orbis.Flat
 
         void Remove(Link link)
         {
+            projected.Remove(Pair(link.A.Key,link.B.Key));
             link.Road.Dispose();
             ReleaseRoadWorkers(link);
             foreach (var tr in link.DispatchActors.Values)

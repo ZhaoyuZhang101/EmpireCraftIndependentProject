@@ -69,6 +69,7 @@ namespace Orbis.Flat
             };
             ApplyEmpireSurface(link);
             links.Add(link);
+            projected[Pair(link.A.Key,link.B.Key)]=link;
             return true;
         }
 

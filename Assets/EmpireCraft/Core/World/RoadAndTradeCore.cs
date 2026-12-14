@@ -106,7 +106,7 @@ namespace EmpireCraft.Core
     /// Never loops as fake ping-pong animation: departs ONLY on real economic or demographic demand, deducts real
     /// stock/population on departure, settles real resource/population transfers on arrival, and retires when finished.
     /// </summary>
-    public sealed class OverlandDispatch
+    public sealed partial class OverlandDispatch
     {
         public long Id;
         public OverlandDispatchKind Kind;
@@ -137,7 +137,7 @@ namespace EmpireCraft.Core
         public bool DestinationSettled;
         public bool HomeSettled;
 
-        public float LinkProgress => ForwardOnLink ? Progress : (1f - Progress);
+        public float LinkProgress => ForwardOnLink ? RoadProgress : (1f - RoadProgress);
         public bool IsFinished => Phase == OverlandPhase.Completed;
 
         public string KindTitle() => Kind switch
@@ -150,18 +150,7 @@ namespace EmpireCraft.Core
             _ => "行旅"
         };
 
-        public string MapCaption()
-        {
-            if (Kind == OverlandDispatchKind.PopulationMigration)
-                return $"迁徙 · {MigrantsCount}人\n{FromName}→{ToName}";
-            if (Kind == OverlandDispatchKind.SuburbanMigration)
-                return $"郊区外迁 · {MigrantsCount}人\n{FromName}→{ToName}";
-            string cargo = Phase == OverlandPhase.Returning
-                ? (ReturnCargo.IsEmpty ? "返程归乡" : "载回 " + ReturnCargo.Summary())
-                : (OutboundCargo.IsEmpty ? "赴" + ToName + "采买" + OverlandCargoBundle.NameOf(DesiredBuyType) : "运 " + OutboundCargo.Summary());
-            string head = UsesWagon ? $"商队 · {PartySize}人" : $"{KindTitle()} · {PartySize}人";
-            return $"{head}\n{cargo}";
-        }
+
     }
 
     /// <summary>
@@ -929,7 +918,8 @@ namespace EmpireCraft.Core
 
         public static void TickDispatch(EmpireWorld world, OverlandDispatch d, float dt, float roadSpeedMultiplier)
         {
-            if (d == null || d.IsFinished || dt <= 0f) return;
+            if (d == null || d.IsFinished || !(dt > 0f) || float.IsInfinity(dt) ||
+                float.IsNaN(roadSpeedMultiplier) || float.IsInfinity(roadSpeedMultiplier)) return;
             d.RoadSpeedMultiplier = Math.Max(0.25f, roadSpeedMultiplier);
             float speed = d.RoadSpeedMultiplier / Math.Max(4f, d.TravelDurationSeconds);
 
