@@ -122,6 +122,7 @@ namespace Orbis.Flat
         // The square of ground worth painting: the built-up area with a margin, not the whole growth domain.
         public static double Extent(CityGrowth city)
         {
+            if (city.Contracts != null) return Math.Min(city.Site.HalfExtent, city.FrontageRadius + 14);
             double reach = 120; var c = city.Site.Centre;
             foreach (var e in city.Graph.Edges)
             {
@@ -136,10 +137,13 @@ namespace Orbis.Flat
         }
 
         // RGBA32, row 0 at the south edge (y = centre.y - halfExtent), size x size.
-        public static byte[] Render(CityGrowth city, CityLayout layout, int size, double halfExtent, bool detail, CitySiegeMarks siege = null, CityBuilding outpost = null)
+        public static byte[] Render(CityGrowth city, CityLayout layout, int size, double halfExtent, bool detail, CitySiegeMarks siege = null, CityBuilding outpost = null,
+            CityPoint? windowCentre = null, byte[] reuse = null)
         {
-            var img = new byte[size * size * 4];
-            var c = outpost?.Centre ?? city.Site.Centre; double mpp = halfExtent * 2 / size, ox = c.X - halfExtent, oy = c.Y - halfExtent;
+            int bytes = checked(size * size * 4);
+            var img = reuse != null && reuse.Length == bytes ? reuse : new byte[bytes];
+            if (ReferenceEquals(img,reuse)) Array.Clear(img,0,img.Length);
+            var c = outpost?.Centre ?? windowCentre ?? city.Site.Centre; double mpp = halfExtent * 2 / size, ox = c.X - halfExtent, oy = c.Y - halfExtent;
             var g = city.Graph;
             void Px(int x, int y, (byte r, byte g, byte b) col, int alpha)
             {
@@ -157,7 +161,10 @@ namespace Orbis.Flat
             bool Open(int i, int j)
             {
                 var p = new CityPoint(ox + (i + .5) * mpp, oy + (j + .5) * mpp);
-                return !field.IsBlocked(p) && (survey == null || !survey.IsWater(p.X,p.Y) && !survey.IsSteep(p.X,p.Y));
+                // Prefer the high resolution shore over the growth field's
+                // coarser cell mask; otherwise the last land cell leaves a stair step.
+                return survey == null ? !field.IsBlocked(p) :
+                    field.Inside(p) && !survey.IsWater(p.X,p.Y) && !survey.IsSteep(p.X,p.Y);
             }
             // ground is never one flat colour: broad stains and a fine grain, the same in the far and near pictures
             (byte, byte, byte) Worn((byte r, byte g, byte b) col, int i, int j)
@@ -324,7 +331,7 @@ namespace Orbis.Flat
                         }
                     Chamfer(inside, m, cell); Chamfer(outside, m, cell);
                     for (int k = 0; k < m * m; k++) inside[k] -= outside[k];
-                    double rOut = Math.Max(10, Math.Min(42, halfExtent * .036)), rIn = rOut * .55, ragged = rOut * .6;
+                    double rOut = Math.Max(10, Math.Min(42, (windowCentre.HasValue ? Extent(city) : halfExtent) * .036)), rIn = rOut * .55, ragged = rOut * .6;
                     for (int j = 0; j < size; j++)
                         for (int i = 0; i < size; i++)
                         {
@@ -358,6 +365,12 @@ namespace Orbis.Flat
                     {
                         if (b.Facility != null) continue;
                         if (b.Kind == CityBuildingKind.Pen || b.Kind == CityBuildingKind.Hearth) { Outline(b.Footprint, .3, BuildingColour(b.Kind), .5); continue; }
+                        if (b.Construction > 0)
+                        {
+                            Fill(b.Footprint, (218, 188, 147));
+                            Outline(b.Footprint, .55, (130, 92, 62), .65);
+                            continue;
+                        }
                         var col = BuildingColour(b.Kind);
                         Fill(b.Footprint, col);
                         if (mpp < 3.2) Outline(b.Footprint, .35, ((byte)(col.r * .8), (byte)(col.g * .8), (byte)(col.b * .8)), .5);
@@ -370,7 +383,7 @@ namespace Orbis.Flat
             // broken and faded, and the wall being fought over shows its battered stretches and breaches
             var around = new List<CityWall>();
             foreach (var wall in city.Walls)
-                if (!wall.Demolished && wall.Outline != null && CityGeometry.Contains(wall.Outline, c)) around.Add(wall);
+                if (!wall.Demolished && wall.Outline != null && CityGeometry.Contains(wall.Outline, city.Site.Centre)) around.Add(wall);
             around.Sort((x, y) => Math.Abs(CityGeometry.SignedArea(y.Outline)).CompareTo(Math.Abs(CityGeometry.SignedArea(x.Outline))));
             foreach (var wall in city.Walls)
             {

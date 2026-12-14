@@ -35,7 +35,7 @@ namespace Orbis.Flat
 
         internal readonly int Era;
         internal readonly List<Entry> Ends = new();
-        readonly List<(CityPoint p,double r)> parcels=new();
+        internal readonly CityParcelIndex Parcels=new();
         readonly List<Edge> roads = new();
         readonly List<Entry> gates = new();
         internal bool HasStreets => roads.Count>0;
@@ -47,12 +47,18 @@ namespace Orbis.Flat
             (t.Completed<<8) | (t.UrbanExpansionTier<<4) | (t.IsModernMetropolis?8:0) |
             (t.InnerWallCleared?4:0) | (t.MiddleWallCleared?2:0) | (t.FortificationsStarted?1:0);
 
-        // A founded settlement uses its paid parcel plan, not procedural blocks.
-        // Publish the same streets even while the 3D worksite hides the map.
+        // Only the initial builders still use the camp survey. As soon as the first
+        // cottage is complete both views use the published layout below.
         internal CityStreetAccess(TownSettlement town)
         {
             Pioneer=true;
             PioneerRevision=FrontierRevision(town);
+            for(int i=0;i<town.MaterializedLotCount;i++)
+            {
+                var lot=town.Lots[i];
+                var p=new CityPoint(lot.Position.x,lot.Position.y);
+                Parcels.Add(CityGeometry.Quad(p,new CityPoint(1,0),2.2,1.9));
+            }
             var openings = town.UrbanExpansionTier>0
                 ? town.ExpansionRings[town.UrbanExpansionTier-1].Layout : town.FortificationLayout;
             foreach(var street in town.ActiveCrowdStreets())
@@ -115,10 +121,10 @@ namespace Orbis.Flat
                     if(e.TipA)Ends.Add(new Entry(e.A,(e.A-e.B).Normalized,e.Kind));
                     if(e.TipB)Ends.Add(new Entry(e.B,(e.B-e.A).Normalized,e.Kind));
                 }
-                foreach(var lot in layout.Lots)
-                    foreach(var b in lot.Buildings)
-                        parcels.Add((b.Centre,.5*Math.Sqrt(b.Width*b.Width+b.Depth*b.Depth)));
             }
+            foreach(var lot in layout.Lots)
+                foreach(var b in lot.Buildings)
+                    if (b.Kind!=CityBuildingKind.FishingBoat) Parcels.Add(b.Footprint);
             // Only the outermost standing perimeter accepts traffic from outside.
             for(int i=city.Walls.Count-1;i>=0;i--)
             {
@@ -168,8 +174,7 @@ namespace Orbis.Flat
         {
             var q=site.LocalMetres(end);
             var to=new CityPoint(q.x,q.y);
-            foreach(var (p,r) in parcels)
-                if(CityGeometry.SegmentDistance(p,from.Point,to,out _) < r+1.75)return false;
+            if (Parcels.Blocked(from.Point,to,1.8)) return false;
             foreach(var road in roads)
                 if(CityGeometry.Intersect(from.Point,to,road.A,road.B,out double t,out _) && t>.015 && t<.985)return false;
             return true;
@@ -215,6 +220,45 @@ namespace Orbis.Flat
                 mouth=finish;
             }
             return result.ToArray();
+        }
+
+        // Only actual gates or surveyed street points are admissible. A second choice is useful when
+        // the nearest entrance is hidden behind a corner building or a harbour installation.
+        internal void Approaches(TownSite site, PlanetLocation toward, List<PlanetLocation> options)
+        {
+            var q=site.LocalMetres(toward);
+            var p=new CityPoint(q.x,q.y);
+            var choices=new List<(double score, CityPoint at)>();
+            if(gates.Count>0)
+            {
+                foreach (var gate in gates)
+                    choices.Add((CityPoint.Distance(gate.Point,p),gate.Point));
+            }
+            else
+            {
+                foreach (var edge in roads)
+                {
+                    if(edge.Kind==StreetClass.Expressway) continue;
+                    double d=CityGeometry.SegmentDistance(p,edge.A,edge.B,out var t);
+                    var at=CityPoint.Lerp(edge.A,edge.B,t);
+                    if(CityPoint.Dot(at,p)<-.1 || at.Length<1) continue;
+                    choices.Add((d+(edge.Kind==StreetClass.Lane?6:0),at));
+                    if(t>.05) choices.Add((CityPoint.Distance(edge.A,p)+2,edge.A));
+                    if(t<.95) choices.Add((CityPoint.Distance(edge.B,p)+2,edge.B));
+                }
+            }
+            choices.Sort((a,b)=>a.score.CompareTo(b.score));
+            foreach (var candidate in choices)
+            {
+                if (options.Count>=12) break;
+                var at=candidate.at;
+                if(at.Length<1)continue;
+                var point=site.Offset(new Vector2((float)at.X,(float)at.Y));
+                bool duplicate=false;
+                foreach(var old in options)
+                    if(TownRoadNetwork.Separation(old,point)<site.Scale*1.5) {duplicate=true;break;}
+                if(!duplicate) options.Add(point);
+            }
         }
 
         internal bool Join(TownSite site,PlanetLocation toward,out Entry found, double range=double.PositiveInfinity)

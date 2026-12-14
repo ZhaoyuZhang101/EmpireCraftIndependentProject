@@ -35,7 +35,7 @@ namespace Orbis.Flat
             building=null;
             if (!Visible || frame.PixelsPerMetre<7 || !frame.Viewport.Contains(pixel)) return false;
             var b=HouseAt(pixel,out _);
-            if (b==null || Title(b)==null || b.Facility?.Construction>0) return false;
+            if (b==null || Title(b)==null || b.Construction>0 || b.Facility?.Construction>0) return false;
             building=b;
             return true;
         }

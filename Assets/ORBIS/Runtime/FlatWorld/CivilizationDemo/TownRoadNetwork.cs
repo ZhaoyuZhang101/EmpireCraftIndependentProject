@@ -18,6 +18,7 @@ namespace Orbis.Flat
             public TownMapRoad Road;
             internal CityStreetAccess AccessA, AccessB;
             internal CityStreetAccess RejectedA, RejectedB;
+            internal int StreetRevision = -1;
             internal TownMapRoad.Leg[] DriveA, DriveB;
             static double Extent(TownMapRoad.Leg[] legs) => legs==null || legs.Length==0 ? 0 : legs[legs.Length-1].End;
             internal double TripLength => Extent(DriveA) + Road.TotalLength + Extent(DriveB);

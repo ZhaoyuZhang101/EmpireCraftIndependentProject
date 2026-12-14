@@ -74,12 +74,57 @@ namespace Orbis.Flat
             unchecked { Revision++; }
         }
 
+        // District overlays register only the real roofs, street strips and curtain
+        // walls. Gardens and undeveloped hillside inside the bounding disc stay green.
+        sealed class District
+        {
+            internal object Owner;
+            internal PlanetLocalProjection Chart;
+            internal double ExtentSquared, RadiansPerMetre;
+            internal CityParcelIndex Lots, Streets;
+
+            internal bool Covers(PlanetVector radial,double fringe)
+            {
+                var d=radial-Chart.Frame.Up;
+                if(PlanetVector.Dot(d,d)>ExtentSquared)return false;
+                var offset=Chart.Log(radial);
+                var p=new CityPoint(offset.X/RadiansPerMetre,offset.Y/RadiansPerMetre);
+                double radius=fringe/RadiansPerMetre;
+                return Lots.Blocked(p,p,radius) || Streets.Blocked(p,p,radius);
+            }
+        }
+        readonly List<District> districts=new();
+
+        internal void AddDistrict(object owner,PlanetLocation origin,double radiansPerMetre,
+            CityParcelIndex lots,CityParcelIndex streets)
+        {
+            RemoveDistrict(owner);
+            if (radiansPerMetre<=0 || lots==null || streets==null)return;
+            double extent=Math.Max(lots.Radius,streets.Radius)*radiansPerMetre+MaxFringe/scale;
+            districts.Add(new District { Owner=owner,Chart=new PlanetLocalProjection(origin),
+                ExtentSquared=extent*extent,RadiansPerMetre=radiansPerMetre,Lots=lots,Streets=streets });
+            unchecked { Revision++; }
+        }
+
+        internal void RemoveDistrict(object owner)
+        {
+            for(int i=districts.Count-1;i>=0;i--)
+            {
+                if(!ReferenceEquals(districts[i].Owner,owner))continue;
+                districts.RemoveAt(i);
+                unchecked { Revision++; }
+            }
+        }
+
         internal bool Covers(PlanetLocation root,double fringe)
         {
-            if (cells.Count==0) return false;
-            var p=PlanetCoordinateSystem.SurfaceNormal(root)*scale;
-            if(!cells.TryGetValue((Bin(p.X),Bin(p.Y),Bin(p.Z)),out var bucket))return false;
+            if (cells.Count==0 && districts.Count==0) return false;
             fringe=Math.Max(0,Math.Min(MaxFringe,fringe));
+            var radial=PlanetCoordinateSystem.SurfaceNormal(root);
+            foreach(var district in districts)
+                if(district.Covers(radial,fringe/scale))return true;
+            var p=radial*scale;
+            if(!cells.TryGetValue((Bin(p.X),Bin(p.Y),Bin(p.Z)),out var bucket))return false;
             foreach(var span in bucket)
                 if(span.Covers(p,fringe))return true;
             return false;

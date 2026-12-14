@@ -169,7 +169,7 @@ namespace EmpireCraft.UI
         internal void Request(int era)
         {
             wantedEra = Mathf.Clamp(era, 0, 5);
-            if (pioneerTown != null && wantedEra == liveEra)
+            if (pioneerTown?.UsesPioneerCamp == true && wantedEra == liveEra)
             {
                 PresentPioneer();
                 RebuildControls();
@@ -196,7 +196,7 @@ namespace EmpireCraft.UI
             var sizes = modelSizes; var current = era == liveEra ? facilities : null;
             pendingWorks = current?.Signature ?? 0;
             var existing = shown?.Era == era ? shown.City : null;
-            pending = Task.Run(() => CityViewBuilder.Grow(s, name, plan, sizes, current?.Plots, existing));
+            pending = Task.Run(() => CityViewBuilder.Grow(s, name, plan, sizes, current?.Plots, existing, current?.Contracts));
         }
 
         void PresentPioneer()
@@ -221,6 +221,7 @@ namespace EmpireCraft.UI
         void Present(CityViewResult result)
         {
             bool keepCamera = shown?.Era == result.Era;
+            showingPioneer = false;
             shown = result;
             busyLabel.style.display = DisplayStyle.None;
             if (result.Error != null || result.City == null)
@@ -236,10 +237,13 @@ namespace EmpireCraft.UI
                     if (building.Kind == focused.Value && building.Kind == CityBuildingKind.FishingBoat) stage.Focus(building);
             var m = CityMetrics.Measure(result.City.Graph);
             int walls = 0; foreach (var w in result.City.Walls) if (!w.Demolished) walls++;
-            subtitleLabel.text = pioneerTown != null ? $"{CityViewBuilder.EraNames[result.Era]} · 阶段推演 · 约 {result.Population:N0} 人" :
+            subtitleLabel.text = result.City.Contracts != null ?
+                $"{pioneerTown.PioneerRank} · {CityViewBuilder.EraNames[result.Era]} · 人口 {pioneerTown.Site.Population:N0}" :
+                pioneerTown != null ? $"{CityViewBuilder.EraNames[result.Era]} · 阶段推演 · 约 {result.Population:N0} 人" :
                 result.Era == liveEra ? $"{CityViewBuilder.EraNames[result.Era]} · 人口 {livePopulation:N0}"
                 : result.Era < liveEra ? $"{CityViewBuilder.EraNames[result.Era]} · 当年约 {result.Population:N0} 人" : $"{CityViewBuilder.EraNames[result.Era]} · 长到约 {result.Population:N0} 人时";
-            factsLabel.text = $"建成区 {result.City.UrbanArea / 10000:0} 公顷 · 街道 {m.StreetLength / 1000:0.0} 公里 · 路口 {m.Junctions} 个 · 房屋 {stage.BuildingCount:N0} 栋"
+            factsLabel.text = $"建成区 {result.City.UrbanArea / 10000:0.#} 公顷 · 街道 {m.StreetLength / 1000:0.0} 公里 · 路口 {m.Junctions} 个 · 房屋 {stage.BuildingCount:N0} 栋"
+                + (stage.PioneerConstructionCount > 0 ? $" · 在建 {stage.PioneerConstructionCount} 处" : "")
                 + (walls > 0 ? (result.City.Stockade != null ? " · 寨栅一圈" : $" · 城墙 {walls} 道") : "") + (result.City.Station.HasValue ? " · 已通铁路" : "")
                 + "　　左键拖动平移，右键拖动旋转，滚轮缩放";
             RebuildControls();
@@ -280,10 +284,16 @@ namespace EmpireCraft.UI
         public void Tick(float dt)
         {
             if (disposed) return;
-            if (pioneerTown != null && wantedEra == liveEra && !IsCollapsed) PresentPioneer();
-            if (wantedEra == liveEra && refreshFacilities != null && Time.unscaledTime >= nextSurvey)
+            if (pioneerTown?.UsesPioneerCamp == true && wantedEra == liveEra)
             {
-                nextSurvey = Time.unscaledTime + 2.5f;
+                if (!IsCollapsed) PresentPioneer();
+                grown.Remove(liveEra);
+                facilities = null;
+            }
+            else if (showingPioneer && wantedEra == liveEra && pending == null) nextSurvey = 0;
+            if (wantedEra == liveEra && pioneerTown?.UsesPioneerCamp != true && refreshFacilities != null && Time.unscaledTime >= nextSurvey)
+            {
+                nextSurvey = Time.unscaledTime + (pioneerTown != null ? .5f : 2.5f);
                 var current = refreshFacilities();
                 if (current?.Signature != facilities?.Signature)
                 {
@@ -299,7 +309,7 @@ namespace EmpireCraft.UI
                 if (pendingEra == liveEra && pendingWorks != (facilities?.Signature ?? 0))
                 { StartGrowth(); return; }
                 grown[pendingEra] = result;
-                if (pioneerTown != null && wantedEra == liveEra) PresentPioneer();
+                if (pioneerTown?.UsesPioneerCamp == true && wantedEra == liveEra) PresentPioneer();
                 else if (pendingEra == wantedEra) Present(result);
                 else if (!grown.ContainsKey(wantedEra)) StartGrowth();
                 else Present(grown[wantedEra]);

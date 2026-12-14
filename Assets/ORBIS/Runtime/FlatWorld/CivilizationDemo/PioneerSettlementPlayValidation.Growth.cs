@@ -160,9 +160,10 @@ namespace Orbis.Flat
             Require(badge.worldBound.xMin>=pin.worldBound.xMin+9+Math.Min(165,pin.text.Length*15) &&
                 badge.worldBound.xMax<=pin.worldBound.xMax && badge.worldBound.yMax<=pin.worldBound.yMax &&
                 badge.worldBound.yMin>=pin.worldBound.yMin, $"Pioneer rank overlaps name or pin: {pin.worldBound} / {badge.worldBound}");
-            var places=PioneerCityFootprint.For(towns.DevelopmentAt(site.Key));
-            bool hasTents=places.Parts.Any(part=>part.Use==PioneerCityFootprint.Kind.Camp && part.Mesh && part.BuildingUnits==0);
-            Require(hasTents==(completed==0), "Temporary camp must be present exactly until the first roof");
+            bool hasTents=completed==0 && PioneerCityFootprint.For(towns.DevelopmentAt(site.Key)).Parts.Any(
+                part=>part.Use==PioneerCityFootprint.Kind.Camp && part.Mesh && part.BuildingUnits==0);
+            Require(hasTents==(completed==0) && towns.CityMaps.Access(site.Key)?.Pioneer == hasTents,
+                "Camp footprint must stop at the first roof");
             Record($"pioneer stage={badge.text} buildings={completed} sites={partial} label={pin.text} camp={hasTents}");
             var surface = CaptureSurface(app, filename);
             while (surface.MoveNext()) yield return null;
@@ -317,14 +318,14 @@ namespace Orbis.Flat
                 float previous = house.Done; int workers = town.BuildersAtSite;
                 int loads = town.People.Sum(p => p.Loads);
                 yield return null;
-                if (towns.DetailView?.Town != town)
+                if (town.Completed == 0 && towns.DetailView?.Town != town)
                 {
                     var xy = navigation.CenterTile;
                     var center = PlanetCoordinateSystem.FromMapUV(xy.x / world.Width, xy.y / world.Height);
                     double offset = TownRoadNetwork.Separation(center, site.Location) * world.Width / (2 * Math.PI);
                     throw new InvalidOperationException($"Lost the loaded site {site.Key} at {navigation.PixelsPerTile:F1} px/tile, center offset={offset:F3} tiles, detailed={towns.DetailView?.Site.Key}");
                 }
-                if (house.Done > previous && workers == 0 && town.BuildersAtSite == 0)
+                if (house.Done > previous && workers == 0 && town.BuildersAtSite == 0 && towns.DetailView != null)
                 {
                     int delivered = town.People.Sum(p => p.Loads) - loads;
                     int atDoor = town.People.Count(p => p.GuardRole == TownGuardRole.Civilian &&
@@ -336,9 +337,24 @@ namespace Orbis.Flat
                 }
             }
             app.SetFieldSaveTestPause(true);
+            float ppt = (Mathf.PI*2/app.World.Width)/site.Scale;
+            for (int i=0;i<500 && (!towns.InStreets || towns.Streets.Site.Key!=site.Key);i++) yield return null;
             Require(town.Completed == 1 && house.Progress == 1 && !town.HasCompletedTownHall &&
-                VisibleBuilding(view, house), $"The first finished plot must be the real cottage: completed={town.Completed}, hall={town.HasCompletedTownHall}");
-            SavePanel("04-first-house-complete.png");
+                towns.DetailView == null && towns.InStreets && towns.Streets.Site.Key == site.Key,
+                $"First cottage did not hand off to city streets: roofs={town.Completed}, hall={town.HasCompletedTownHall}, legacyView={towns.DetailView!=null}, streets={towns.InStreets}, ppm={navigation.PixelsPerTile/ppt:F2}");
+            var firstPlan = towns.CityMaps.StreetPlan(site.Key);
+            Require(firstPlan!=null && ReferenceEquals(firstPlan,towns.Streets.Plan) &&
+                firstPlan.City.Stockade==null && !firstPlan.City.Walls.Any(w=>!w.Demolished) &&
+                towns.CityMaps.PioneerBuildingCount(site.Key)==1 &&
+                firstPlan.Layout.Lots.SelectMany(l=>l.Buildings).Count(b=>b.Kind==CityBuildingKind.House)==1,
+                "First occupied street is missing, stockaded or contains speculative houses");
+            var home=firstPlan.City.Frontages[0].Centre;
+            navigation.BeginTownView(site.Offset(new Vector2((float)home.X,(float)home.Y)), ppt*11, app.CalendarDay);
+            for (int i=0;i<24;i++) yield return null;
+            Require(towns.Streets.HousesDrawn>0, "The new street does not show a real dwelling");
+            var firstPicture=CaptureSurface(app, "04-first-house-complete.png");
+            while(firstPicture.MoveNext()) yield return null;
+            Record($"handoff same camera, street edges={firstPlan.City.Graph.Edges.Count(e=>e.Alive)}, population={firstPlan.Population}, paid roofs=1");
             Record($"completed first cottage work={house.Done}/{house.Work} second={town.Current?.Kind} secondTimberCost={town.CurrentTimberCost} localWood={harvest.CityStock(cityId).Wood} initialLocalWood={localStart}");
 
             // Leave this city completely. Each dated sample goes through the normal game calendar,
@@ -404,26 +420,28 @@ namespace Orbis.Flat
             GrowthPhase("developed city in the real near and regional views");
             double noon = .5 - site.Location.Longitude / (2 * Math.PI);
             app.World.Day = Math.Ceiling(app.World.Day - noon) + noon;
-            navigation.BeginTownView(site.Location, 1080, app.CalendarDay);
-            for (int i = 0; i < 160 && (towns.DetailView?.Site.Key != site.Key || towns.DetailView.Actors == null); i++) yield return null;
-            view = towns.DetailView;
-            Require(view?.Town == town && town.Lots.Take(town.Completed).All(lot => VisibleBuilding(view, lot)),
-                "A completed core plot was absent from the developed street view");
-            // An empire road can arrive before the colony builds its wall.
-            // Let publication and the geographic projection see the same gates.
-            for (int i=0;i<4;i++) yield return null;
+            navigation.BeginTownView(site.Location, ppt*6, app.CalendarDay);
+            for (int i=0;i<600 && (!towns.InStreets || towns.Streets.Site.Key!=site.Key ||
+                towns.CityMaps.PioneerBuildingCount(site.Key)!=town.Completed);i++) yield return null;
+            for (int i=0;i<24;i++) yield return null;
+            var developed=towns.CityMaps.StreetPlan(site.Key);
+            Require(towns.DetailView==null && towns.InStreets && towns.Streets.Site.Key==site.Key &&
+                developed!=null && ReferenceEquals(towns.Streets.Plan,developed) &&
+                developed.City.Stockade==null && developed.City.Graph.Edges.Count(e=>e.Alive)>=6 &&
+                towns.Streets.HousesDrawn>0 && towns.CityMaps.PioneerBuildingCount(site.Key)==town.Completed,
+                $"Market town has not graduated: paid={town.Completed}, streets={towns.InStreets}, rendered={towns.CityMaps.PioneerBuildingCount(site.Key)}");
+            Record($"market town paid={town.Completed} street edges={developed.City.Graph.Edges.Count(e=>e.Alive)} buildings drawn={towns.Streets.HousesDrawn} citizens={towns.Streets.ResidentCount}");
             int approaches=0, cut=0;
             foreach(var road in towns.Roads.Links)
             {
                 if (road.A.Key!=site.Key && road.B.Key!=site.Key) continue;
                 Vector2 end=site.LocalMetres(road.Road.At(road.A.Key==site.Key ? 0 : 1));
                 float distance=float.PositiveInfinity;
-                for (int i=0;i<TownFortifications.Sides;i++)
-                {
-                    var gate=town.FortificationLayout.Sections[TownFortifications.GateSection(i)];
-                    distance=Math.Min(distance,(end-gate.Center).magnitude);
-                }
-                Record($"regional approach {road.A.Key}/{road.B.Key}: mouth={end}, gate gap={distance:F3}m, built={road.Road.BuiltProgress:F3}, printed={road.Road.IsPrinted}");
+                var g=developed.City.Graph;
+                foreach(var edge in g.Edges)
+                    if(edge.Alive) distance=Math.Min(distance,(float)CityGeometry.SegmentDistance(
+                        new CityPoint(end.x,end.y),g.PA(edge),g.PB(edge),out _));
+                Record($"regional approach {road.A.Key}/{road.B.Key}: mouth={end}, street gap={distance:F3}m, built={road.Road.BuiltProgress:F3}, printed={road.Road.IsPrinted}");
                 if (distance>.09f || !road.Road.IsPrinted) cut++;
                 approaches++;
             }
@@ -433,6 +451,9 @@ namespace Orbis.Flat
             int partial = town.MaterializedLotCount - town.Completed;
             mapCheck = CheckPioneerMap(app, towns, site, town.Completed, partial, "06-developed-settlement-map.png", true);
             while (mapCheck.MoveNext()) yield return null;
+            Require(app.CityPanorama?.Shown?.City!=null &&
+                app.CityPanorama.Shown.City.Graph.Encode().SequenceEqual(developed.City.Graph.Encode()),
+                "The panorama diverged from the regional/street graph");
         }
     }
 }

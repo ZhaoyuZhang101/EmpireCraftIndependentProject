@@ -4,8 +4,11 @@ Shader "ORBIS/FlatWorld/CityMap"
     // picture, premultiplied alpha, lit by the map's day and night like the cart roads.
     Properties
     {
+        [HideInInspector] _MapDepthTest ("Depth comparison", Float) = 4
         _Far ("Far picture", 2D) = "black" {}
         _Near ("Near picture", 2D) = "black" {}
+        [HideInInspector] _StreetWindow ("Local streets", 2D) = "black" {}
+        [HideInInspector] _StreetRect ("Town UV to window", Vector) = (0,0,0,0)
         _Blend ("Near weight", Range(0,1)) = 0
         [HideInInspector] _ParchmentSceneryWeight ("Visible scenery on printed ground", Float) = 1
         [HideInInspector] _OrbisNightParams ("Night light settings", Vector) = (0,1,1,1)
@@ -28,7 +31,7 @@ Shader "ORBIS/FlatWorld/CityMap"
         Pass
         {
             Cull Off
-            ZTest LEqual
+            ZTest [_MapDepthTest]
             ZWrite Off
             Offset -1, -1
             Blend One OneMinusSrcAlpha
@@ -39,16 +42,38 @@ Shader "ORBIS/FlatWorld/CityMap"
             #pragma target 3.0
             #include "UnityCG.cginc"
             #include "FlatSurfaceField.cginc"
+            #include "LocalProjection.cginc"
             #include "FlatSkyComposite.cginc"
-            sampler2D _Far, _Near;
+            float4 _CitySheet;
+            float3 _CityUp, _CityEast, _CityNorth;
+            sampler2D _Far, _Near, _StreetWindow;
+            float4 _StreetRect;
             half _Blend, _ParchmentSceneryWeight;
             struct In { float4 vertex : POSITION; float3 radial : NORMAL; float2 uv : TEXCOORD0; };
             struct Out { float4 pos : SV_POSITION; float2 uv : TEXCOORD0; half3 illumination : TEXCOORD1; };
             Out vert(In v)
             {
                 Out o;
-                o.pos = UnityObjectToClipPos(v.vertex);
-                o.uv = v.uv;
+                if (_CitySheet.w > 0)
+                {
+                    // Use exactly the same vertices and perspective weights as LocalSurface.
+                    // Convert the radial direction back through TownSite's exponential map.
+                    float2 xy; float weight;
+                    float3 p = ScrollPosition(v.uv, 0, xy, weight);
+                    o.pos = UnityObjectToClipPos(float4(p,1)) * weight;
+                    v.radial = LocalDirection(xy);
+                    float2 tangent = float2(dot(v.radial, _CityEast), dot(v.radial, _CityNorth));
+                    float s = length(tangent);
+                    float c = dot(v.radial, _CityUp);
+                    float scale = (s < .001 && c > 0) ? 1 : atan2(s,c) / max(s,1e-8);
+                    o.uv = _CitySheet.xy + tangent * (scale * _CitySheet.z);
+                    if (c < 0) o.uv = -2;
+                }
+                else
+                {
+                    o.pos = UnityObjectToClipPos(v.vertex);
+                    o.uv = v.uv;
+                }
                 float2 sky = OrbisFastWeatherUV(v.radial);
                 half daylight = FlatDayWeight(v.radial);
                 o.illumination = FlatDayLight(v.radial, sky) * (1 - .52h * daylight *
@@ -60,7 +85,15 @@ Shader "ORBIS/FlatWorld/CityMap"
             }
             fixed4 frag(Out i) : SV_Target
             {
+                clip(.5 - max(abs(i.uv.x-.5),abs(i.uv.y-.5)));
                 half4 c = lerp(tex2D(_Far, i.uv), tex2D(_Near, i.uv), _Blend);
+                if (_StreetRect.w > 0)
+                {
+                    float2 local = i.uv * _StreetRect.z + _StreetRect.xy;
+                    float2 dist = abs(local - .5);
+                    half weight = 1 - smoothstep(.425, .495, max(dist.x,dist.y));
+                    c = lerp(c, tex2D(_StreetWindow, local), weight);
+                }
                 clip(c.a - .004);
                 // premultiplied in, premultiplied out; the map camera takes linear radiance even in this gamma project
                 half3 base = c.rgb / max(c.a, .004);

@@ -60,6 +60,21 @@ namespace Orbis.Flat
             return CityPoint.Distance(p, a + ab * t);
         }
 
+        // A paved span is a capsule. The shortest separation may involve a street tip
+        // and the middle of a long facade, even when every corner and centreline clear it.
+        public static bool TouchesParcel(CityPoint a, CityPoint b, double radius, CityPoint[] footprint)
+        {
+            if (footprint == null || footprint.Length < 3) return false;
+            var p = footprint[footprint.Length - 1];
+            foreach (var q in footprint)
+            {
+                if (SegmentDistance(q,a,b,out _) < radius || SegmentDistance(a,p,q,out _) < radius ||
+                    SegmentDistance(b,p,q,out _) < radius || Intersect(a,b,p,q,out _,out _)) return true;
+                p=q;
+            }
+            return Contains(footprint,a);
+        }
+
         public static double SignedArea(IReadOnlyList<CityPoint> poly)
         {
             double s = 0;

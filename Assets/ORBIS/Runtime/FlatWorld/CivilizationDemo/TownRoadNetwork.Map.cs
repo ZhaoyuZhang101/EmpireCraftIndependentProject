@@ -151,7 +151,8 @@ namespace Orbis.Flat
                 var pts=Fillet(a,l,b,r);
                 // Only visual clearance. An apron owns no logical road or bridge tile.
                 var road=new TownMapRoad(root,map,pts,angle,mapRenderer,Array.Empty<int>(),width);
-                if(!road.HasContinuousGround()){road.Dispose();continue;}
+                if(!road.HasContinuousGround() || road.CrossesParcels(a,left) || road.CrossesParcels(b,right))
+                { road.Dispose();continue; }
                 road.PrintAs(main?StreetClass.Trunk:StreetClass.Street);
                 road.SetSurfaceStyle(Math.Min(left.Era,right.Era)>=5 ? TownMapRoad.SurfaceStyle.CityAsphalt :
                     TownMapRoad.SurfaceStyle.UrbanCollector);
@@ -200,8 +201,18 @@ namespace Orbis.Flat
                     a??=link.AccessA;
                     b??=link.AccessB;
                 }
-                if (a==link.AccessA && b==link.AccessB ||
-                    (a!=null || b!=null) && a==link.RejectedA && b==link.RejectedB) continue;
+                int revision=StreetMaps?.StreetRevision ?? -1;
+                bool same=a==link.AccessA && b==link.AccessB;
+                if (revision==link.StreetRevision && (same ||
+                    (a!=null || b!=null) && a==link.RejectedA && b==link.RejectedB)) continue;
+                link.StreetRevision=revision;
+                corridor.Clear();
+                if (a!=null) corridor.Add((link.A,a));
+                if (b!=null) corridor.Add((link.B,b));
+                StreetMaps?.Surroundings(link.Road.At(.5f),link.Road.TotalLength*.5+angle,corridor);
+                // A new third town can settle on an existing route. Only revisit
+                // roads in its footprint, and only when a map actually changes.
+                if (same && !CutsBuilding(link.Road)) continue;
                 var tiles=link.Construction?.Tiles ?? link.Plan?.tiles.ToArray();
                 if(tiles==null || tiles.Length<2)continue;
                 var printed=StreetMaps!=null;
@@ -209,11 +220,14 @@ namespace Orbis.Flat
                 float width=printed ? (kind==StreetClass.Trunk?.053f:.034f) : FlatPhysicalTrees.CartRoadHalfWidthInTiles;
                 float End(TownSite site,CityStreetAccess access) =>
                     site.Scale<=0 || printed && access?.Pioneer!=true ? width : Mathf.Min(width,.63f*site.Scale/angle);
-                var replacement = new TownMapRoad(root,map,pts,angle,mapRenderer,tiles,width,End(link.A,a),End(link.B,b),
+                float firstWidth=End(link.A,a), lastWidth=End(link.B,b);
+                if (printed && corridor.Count>0)
+                    FitToParcels(link,a,b,ref pts,ref width,ref firstWidth,ref lastWidth);
+                var replacement = new TownMapRoad(root,map,pts,angle,mapRenderer,tiles,width,firstWidth,lastWidth,
                     link.Plan!=null,startCount,endCount);
                 if (printed && (a?.Pioneer==true || b?.Pioneer==true))
                     replacement.WorksiteScale=(a?.Pioneer==true?link.A:link.B).Scale/angle;
-                if(!replacement.HasPath || !replacement.HasContinuousGround())
+                if(!replacement.HasPath || !replacement.HasContinuousGround() || CutsBuilding(replacement))
                 {
                     replacement.Dispose();
                     // Do not accept or repeatedly rebuild a bad survey. Keep a paid

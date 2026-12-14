@@ -9,7 +9,7 @@ namespace Orbis.Flat
     public enum CityBuildingKind : byte { House, Hall, Market, Workshop, Granary, Palace, Rowhouse, Midrise, Slab, Highrise, Factory, Warehouse, Villa,
         Hut, Longhouse, Kiln, Pen, Store, Hearth, Totem,
         Barracks, ArcheryRange, StableFactory, SiegeFoundry, NavalDockyard, Airbase, TownCentre, FarmGranary, TradeMarket,
-        TimberYard, Academy, Quarry, GoldMine, IronMine, FishingDock, FishingBoat }
+        TimberYard, Academy, Quarry, GoldMine, IronMine, FishingDock, FishingBoat, Watchtower }
 
     public sealed class CityBuilding
     {
@@ -18,16 +18,19 @@ namespace Orbis.Flat
         public CityPoint Centre, Axis;      // Axis: unit vector along the width (the building's front runs along it)
         public double Width, Depth;
         public CityFacility Facility;
+        // Paid parcel in the settlement ledger. Ordinary generated buildings have no contract.
+        public int ContractIndex = -1, Construction;
     }
 
     // The ground each kind of building really covers, eaves and all (metres). The city view measures the
     // game's models for the city's culture and passes them in; the defaults stand for the tests.
     public sealed class CitySizes
     {
-        public readonly double[] Width = new double[(int)CityBuildingKind.FishingBoat + 1], Depth = new double[(int)CityBuildingKind.FishingBoat + 1];
+        public readonly double[] Width = new double[(int)CityBuildingKind.Watchtower + 1], Depth = new double[(int)CityBuildingKind.Watchtower + 1];
         public static readonly CitySizes Default = new CitySizes();
         public CitySizes()
         {
+            Set(CityBuildingKind.Watchtower, 6.5, 6.5);
             Set(CityBuildingKind.House, 9.4, 9.6); Set(CityBuildingKind.Hall, 22.4, 13.6); Set(CityBuildingKind.Market, 11.8, 8.2);
             Set(CityBuildingKind.Workshop, 10.9, 7.6); Set(CityBuildingKind.Granary, 11.2, 8.2); Set(CityBuildingKind.Hut, 8.6, 8.6);
             Set(CityBuildingKind.Longhouse, 18.4, 10.4); Set(CityBuildingKind.Kiln, 6.2, 4.4); Set(CityBuildingKind.Pen, 17.4, 13.4);
@@ -71,6 +74,33 @@ namespace Orbis.Flat
             sizes = modelSizes ?? CitySizes.Default;
             var layout = new CityLayout();
             var g = city.Graph;
+            if (city.Contracts != null)
+            {
+                // The same graph, insets and frontage surfaces as the regional street map.
+                // Unoccupied ground has no speculative dwellings, even in a populous expedition.
+                foreach (var (_, face) in Faces(g))
+                {
+                    if (face.Count < 3) continue;
+                    var poly = new List<CityPoint>(face.Count);
+                    foreach (var (node, _) in face) poly.Add(g.P(node));
+                    if (CityGeometry.SignedArea(poly) < 90) continue;
+                    var block = CityGeometry.Inset(poly, i => g.RoadHalfWidth(g.Edges[face[i].edge].Class) + .5);
+                    if (block == null || !OnLand(city, CityGeometry.Centroid(block), block)) continue;
+                    layout.Ground.Add(poly);
+                    layout.Blocks.Add(block);
+                }
+                foreach (var building in city.Frontages)
+                {
+                    var plot = new CityLot { Zone = building.Kind == CityBuildingKind.Factory ? CityZone.Industry :
+                        city.Era >= 4 ? CityZone.Mid : CityZone.Old, Frontage = true,
+                        Outline = new List<CityPoint>(CityGeometry.Quad(building.Centre, building.Axis,
+                            building.Width * .5 + 1.3, building.Depth * .5 + 1.7)) };
+                    plot.Buildings.Add(building);
+                    layout.Lots.Add(plot);
+                }
+                CityFacility.Place(city, layout, facilities);
+                return layout;
+            }
             var occupied = new Dictionary<long, List<CityPoint[]>>();
             if (city.Stockade != null) Tribe(city, layout);
             foreach (var (raw, face) in Faces(g))
@@ -279,13 +309,11 @@ namespace Orbis.Flat
             foreach (int id in g.EdgesNear(new CityPoint(minX, minY), new CityPoint(maxX, maxY), 20))
             {
                 var e = g.Edges[id];
-                if (e.Class == StreetClass.Rail) continue;
-                CityPoint a = g.PA(e), b = g.PB(e);
-                double hw = g.RoadHalfWidth(e.Class) - .3;
-                foreach (var p in fp) if (CityGeometry.SegmentDistance(p, a, b, out _) < hw) return true;
-                if (CityGeometry.Contains(fp, a) || CityGeometry.Contains(fp, b)) return true;
-                for (int i = 0; i < fp.Length; i++)
-                    if (CityGeometry.Intersect(a, b, fp[i], fp[(i + 1) % fp.Length], out _, out _)) return true;
+                var a=g.PA(e); var b=g.PB(e);
+                double clearance=g.PavedHalfWidth(e.Class)+.12;
+                if (Math.Min(a.X,b.X)>maxX+clearance || Math.Min(a.Y,b.Y)>maxY+clearance ||
+                    Math.Max(a.X,b.X)<minX-clearance || Math.Max(a.Y,b.Y)<minY-clearance) continue;
+                if (CityGeometry.TouchesParcel(a,b,clearance,fp)) return true;
             }
             return false;
         }

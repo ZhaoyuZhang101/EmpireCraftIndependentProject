@@ -168,7 +168,7 @@ namespace Orbis.Flat
 
         readonly Button panoramaPin;
 
-        public float RegionalCityLabelOffset(Vector2 screen, TownSettlement town, FlatScrollNavigator nav)
+        public float RegionalCityLabelOffset(Vector2 screen, TownSettlement town, FlatScrollNavigator nav, CityMapLayer maps)
         {
             if (town?.PioneerFounded != true || (!town.HasTentCamp && town.MaterializedLotCount == 0) || Root.panel == null) return 0;
             // Reserve the actual projected space of the settlement and keep
@@ -177,7 +177,8 @@ namespace Orbis.Flat
             float lift=38;
             if (town.Site!=null && nav.TryProjectLocationToScreen(town.Site.Location,out var centre))
             {
-                float r=PioneerCityFootprint.For(town).HalfExtent;
+                float r=town.UsesPioneerCamp ? PioneerCityFootprint.For(town).HalfExtent :
+                    Mathf.Max(22,(maps?.StreetRadius(town.Site.Key)??0)/1.25f);
                 if (nav.TryProjectLocationToScreen(town.Site.Offset(new Vector2(0,r)),out var north))
                 {
                     float reach=(Local(north)-Local(centre)).magnitude;

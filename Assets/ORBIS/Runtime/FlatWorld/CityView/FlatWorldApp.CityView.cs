@@ -24,12 +24,13 @@ namespace Orbis.Flat
         {
             if (site == null) { SetStatus("这里还没有聚落。"); return; }
             DisposeCityPanorama();
-            bool pioneer = town?.PioneerFounded == true;
+            bool pioneer = town?.UsesPioneerCamp == true;
+            bool founded = town?.PioneerFounded == true;
             var citySite = pioneer ? null : CityViewBuilder.MakeSite(site, town, all);
-            int era = CityViewBuilder.EraOf(site), population = CityViewBuilder.PopulationOf(site);
+            int era = CityViewBuilder.StreetEra(site, town), population = CityViewBuilder.PopulationOf(site);
             cityPanorama = new CityPanoramaWindow(citySite, site.Name, site.ArchitectureFamily ?? site.Family, era, population,
                 pioneer ? null : CityViewBuilder.History(site, era), () => { DisposeCityPanorama(); CloseHudWindow(); },
-                pioneer ? null : () => CityFacilitySnapshot.Capture(site, town, true), pioneer ? town : null,
+                () => town?.UsesPioneerCamp == true ? null : CityFacilitySnapshot.Capture(site, town, true), founded ? town : null,
                 pioneer ? () => CityViewBuilder.MakeSite(site, town, all) : null);
             OpenHudWindow("city_panorama", cityPanorama, 0);
             SetStatus(pioneer ? $"已展开 {site.Name} 的施工现场。" :

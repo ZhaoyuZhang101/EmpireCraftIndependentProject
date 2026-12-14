@@ -386,6 +386,42 @@ namespace Orbis.Flat
             }
         }
 
+        // Test the finished ribbon, including its tapered ends, bend smoothing and mitres.
+        // Local metres are valid on each town's own chart even at the longitude seam.
+        internal bool CrossesParcels(TownSite site, CityStreetAccess access) =>
+            CrossesParcels(rows,site,access);
+
+        bool CrossesParcels(Row[] strip,TownSite site,CityStreetAccess access)
+        {
+            if(site.Scale<=0 || access==null || strip.Length<2) return false;
+            var q=site.LocalMetres(strip[0].Center);
+            var a=new CityPoint(q.x,q.y);
+            for(int i=1;i<strip.Length;i++)
+            {
+                q=site.LocalMetres(strip[i].Center);
+                var b=new CityPoint(q.x,q.y);
+                double r=tileAngle*Math.Max(strip[i-1].HalfTiles,strip[i].HalfTiles)/site.Scale+.12;
+                if(access.Parcels.Blocked(a,b,r)) return true;
+                a=b;
+            }
+            return false;
+        }
+
+        internal bool FitsRoute(List<PlanetLocation> stops, float width, float start, float end,
+            List<(TownSite site, CityStreetAccess access)> neighbours)
+        {
+            var path=PreparePath(stops,tileAngle*width);
+            if(path.Length==0) return false;
+            var candidate=BuildRows(path,tileAngle,width,start,end);
+            foreach(var (site,access) in neighbours)
+                if(CrossesParcels(candidate,site,access))return false;
+            foreach(var leg in path) if(!ClearSpan(leg,-1,0))return false;
+            return true;
+        }
+
+        internal int SurveyRows => rows.Length;
+        internal (PlanetLocation left, PlanetLocation right) StripAt(int i) => (rows[i].LeftEdge, rows[i].RightEdge);
+
         struct Row
         {
             public PlanetLocation Center, LeftEdge, RightEdge;

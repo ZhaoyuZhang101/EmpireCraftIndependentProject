@@ -3,6 +3,7 @@
 #if UNITY_EDITOR
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using Orbis.Planet;
@@ -82,8 +83,8 @@ namespace Orbis.Flat
                 RenderTexture.active = output;
                 pixels.ReadPixels(new Rect(0,0,w,h),0,0);
                 pixels.Apply(false);
-                File.WriteAllBytes(Path.Combine(Folder, name + ".png"), pixels.EncodeToPNG());
-                Report($"{name} {w}x{h} ppt={nav.PixelsPerTile:F1} ppm={CityMapLayer.PixelsPerMetre(nav,site,Mathf.PI*2/app.World.Width):F3} era={demo.CityMaps?.ShownEra(site.Key)}");
+                if(name!=null)File.WriteAllBytes(Path.Combine(Folder, name + ".png"), pixels.EncodeToPNG());
+                if(name!=null)Report($"{name} {w}x{h} ppt={nav.PixelsPerTile:F1} ppm={CityMapLayer.PixelsPerMetre(nav,site,Mathf.PI*2/app.World.Width):F3} era={demo.CityMaps?.ShownEra(site.Key)}");
                 return compare ? pixels.GetPixels32() : null;
             }
             finally
@@ -435,12 +436,196 @@ namespace Orbis.Flat
             Check(false,$"Camera zoom {nav.PixelsPerTile} did not settle at {ppt}");
         }
 
+        // Independent test on final, rounded road ribbons. Includes routes unrelated to
+        // a town as well as incoming lanes, and observes the projected edges at their widest LOD.
+        static int RoadContacts(TownMapRoad road,TownSite s,CityViewResult plan,string label)
+        {
+            CityPoint Local(PlanetLocation p)
+            {
+                var v=s.LocalMetres(p);
+                return new CityPoint(v.x,v.y);
+            }
+            int hits=0;
+            var seen=new HashSet<CityBuilding>();
+            var buildings=plan.Layout.Lots.SelectMany(l=>l.Buildings).ToArray();
+            var q=new CityPoint[4];
+            for(int i=1;i<road.SurveyRows;i++)
+            {
+                var a=road.StripAt(i-1); var b=road.StripAt(i);
+                q[0]=Local(a.left); q[1]=Local(a.right); q[2]=Local(b.right); q[3]=Local(b.left);
+                var at=(q[0]+q[2])*.5;
+                double r=(q[0]-q[2]).Length*.5+8;
+                foreach(var building in buildings)
+                {
+                    if (Math.Abs(building.Centre.X-at.X)>building.Width+building.Depth+r ||
+                        Math.Abs(building.Centre.Y-at.Y)>building.Width+building.Depth+r || seen.Contains(building)) continue;
+                    if(!CityGeometry.ConvexOverlap(building.Footprint,q))continue;
+                    seen.Add(building);
+                    if(hits++<3)Report($"CLASH {label} city {s.Key} road {i}, {building.Kind} centre={building.Centre.X:F1},{building.Centre.Y:F1} at={at.X:F1},{at.Y:F1}");
+                }
+            }
+            return hits;
+        }
+
+        static void RegionalCamera()
+        {
+            typeof(FlatWorldApp).GetProperty("StreetViewEnabled",
+                System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).SetValue(app,false);
+            app.SetFieldSaveTestPause(true);
+        }
+
+        // Measure the two surfaces alone: a full-camera Always comparison also
+        // includes foreground walkers, carts and the next temporal cloud sample.
+        // Normal screenshots still use cam.Render with all foreground enabled.
+        static Color32[] DepthPair(MeshRenderer ground, MeshRenderer[] pictures, int compare)
+        {
+            int w=cam.pixelWidth,h=cam.pixelHeight;
+            var rt=RenderTexture.GetTemporary(w,h,24,RenderTextureFormat.ARGB32);
+            var old=RenderTexture.active;
+            var pixels=new Texture2D(w,h,TextureFormat.RGB24,false,false);
+            try
+            {
+                using var cmd=new CommandBuffer { name="Local surface + published city ink" };
+                cmd.SetRenderTarget(rt);
+                cmd.ClearRenderTarget(true,true,Color.black);
+                cmd.SetViewProjectionMatrices(cam.worldToCameraMatrix,cam.projectionMatrix);
+                cmd.DrawRenderer(ground,ground.sharedMaterial,0,ground.sharedMaterial.passCount-1);
+                // Keep the actual relief depth but remove time-dependent water colour.
+                cmd.ClearRenderTarget(false,true,Color.black);
+                if(compare>0)
+                    foreach(var r in pictures)
+                    {
+                        r.sharedMaterial.SetInt("_MapDepthTest",compare);
+                        cmd.DrawRenderer(r,r.sharedMaterial,0,0);
+                    }
+                Graphics.ExecuteCommandBuffer(cmd);
+                RenderTexture.active=rt;
+                pixels.ReadPixels(new Rect(0,0,w,h),0,0);
+                pixels.Apply(false);
+                if(site.Key==4 && Mathf.Abs(nav.PixelsPerTile-610)<1)
+                    File.WriteAllBytes(Path.Combine(Folder,"depth-only-"+compare+".png"),pixels.EncodeToPNG());
+                return pixels.GetPixels32();
+            }
+            finally
+            {
+                foreach(var r in pictures) r.sharedMaterial.SetInt("_MapDepthTest",4);
+                RenderTexture.active=old;
+                RenderTexture.ReleaseTemporary(rt);
+                UnityEngine.Object.Destroy(pixels);
+            }
+        }
+
+        static async Task CheckDrape()
+        {
+            RegionalCamera();
+            var catalogue=new TownSiteCatalog(site.City.World);
+            catalogue.Refresh();
+            int peak=0, visible=0, total=0;
+            foreach (var (id,era) in new[]{ (16,2), (25,2), (5,5), (4,5), (70,5), (33,5), (60,5) })
+            {
+                site=catalogue.Sites.First(s=>s.Key==id);
+                CityMapLayer.PreviewEra=era;
+                await CentreOn(site.Location,145);
+                await Wait(()=>demo.CityMaps?.StreetPlan(site.Key)!=null && demo.CityMaps.ShownEra(site.Key)==era,
+                    "regional drape at "+site.Name,60);
+                foreach(float ppt in new[]{145,610,1280,46})
+                {
+                    string tag=$"drape-{id}-e{era}-p{ppt}";
+                    await CentreOn(site.Location,ppt);
+                    await Frames(12);
+                    if(ppt>=600)
+                    {
+                        for(int k=0;k<360 && (demo.CityMaps.WindowTown!=id || demo.CityMaps.WindowHalf*CityMapLayer.PixelsPerMetre(nav,site,Mathf.PI*2/app.World.Width)>1550);k++)
+                            await Frames(1);
+                        Report($"window for {id} at {ppt}: {demo.CityMaps.WindowTown} half={demo.CityMaps.WindowHalf:F1} m");
+                        if(id==33 && ppt==610) Check(demo.CityMaps.WindowTown==id,"no high resolution city window");
+                    }
+                    Shot(tag);
+                    var ground=(MeshRenderer)typeof(FlatScrollNavigator).GetField("terrain",
+                        System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(nav);
+                    var sheets=Resources.FindObjectsOfTypeAll<MeshRenderer>()
+                        .Where(r=>r.enabled && r.gameObject.activeInHierarchy && r.sharedMaterial && r.sharedMaterial.shader && r.sharedMaterial.shader.name=="ORBIS/FlatWorld/CityMap").ToArray();
+                    Check(sheets.Length>0 && ground && ground.enabled,$"missing projected map or terrain ({sheets.Length} sheets, ground={ground?.enabled})");
+                    Check(sheets.All(r=>r.sharedMaterial.GetInt("_MapDepthTest")==4),"wrong depth comparison");
+                    var a=DepthPair(ground,sheets,4);
+                    var b=DepthPair(ground,sheets,8);
+                    var blank=DepthPair(ground,sheets,0);
+                    bool Different(Color32 x,Color32 y) => Math.Abs((int)x.r-y.r)+Math.Abs((int)x.g-y.g)+Math.Abs((int)x.b-y.b)>12;
+                    int changed=0, ink=0;
+                    for(int k=0;k<a.Length;k++)
+                    {
+                        if (Different(a[k],b[k]))changed++;
+                        if (Different(a[k],blank[k]))ink++;
+                    }
+                    total++; if(ink>500)visible++;
+                    peak=Math.Max(peak,changed);
+                    Report($"DEPTH {id} {era} at {ppt} lost={changed}/{a.Length} visible={ink}");
+                }
+            }
+            Report($"Drape views with visible artwork {visible}/{total}, peak={peak}");
+            Check(visible==total,"missing or completely obscured city plan");
+            Check(peak==0,$"ground clipped city texture peak={peak}");
+        }
+
+        static async Task SurveyRegionalRoads()
+        {
+            var catalogue = new TownSiteCatalog(site.City.World);
+            catalogue.Refresh();
+            float angle = Mathf.PI*2/app.World.Width;
+            var towns = catalogue.Sites.Where(s=>s.Scale>0).OrderBy(s=>s.Key).ToArray();
+            var seats = towns.Where(s=>!s.Village).ToArray();
+            RegionalCamera();
+            int routes=0, misses=0, views=0, crossings=0, shots=0;
+            Report($"survey: {seats.Length} capitals and seats, {towns.Length} inhabited sites");
+            foreach(int era in new[]{-1,2,5})
+            {
+                CityMapLayer.PreviewEra=era;
+                foreach(var s in era<0 ? seats : seats.Where((v,k)=>k%2==0).ToArray())
+                {
+                    float zoom=Mathf.Min(77,angle*.92f/s.Scale);
+                    nav.BeginTownView(s.Location,zoom,app.CalendarDay);
+                    await Frames(8);
+                    int rank=Math.Max(CityViewBuilder.EraOf(s),era);
+                    for(int k=0;k<420 && (demo.CityMaps?.StreetPlan(s.Key)==null || demo.CityMaps.ShownEra(s.Key)!=rank);k++)
+                        await Frames(1);
+                    await Frames(12);
+                    if (demo.CityMaps?.StreetPlan(s.Key)==null || demo.CityMaps.ShownEra(s.Key)!=rank)
+                    {
+                        Report($"not published: {s.Key}, era={era}");
+                        continue;
+                    }
+                    int local=0, tests=0;
+                    foreach(var seen in towns)
+                    {
+                        var plan=demo.CityMaps.StreetPlan(seen.Key);
+                        if (plan==null || seen.LocalMetres(s.Location).magnitude>840) continue;
+                        double radius=CityMapRaster.Extent(plan.City)*seen.Scale*1.5+angle*2;
+                        foreach(var link in demo.Roads.Links)
+                        {
+                            var road=link.Road;
+                            if (road.SurveyRows<2 || TownRoadNetwork.Separation(road.At(.5f),seen.Location)>radius+road.TotalLength*.5)continue;
+                            tests++;
+                            int hit=RoadContacts(road,seen,plan,$"era {era} {link.A.Key}->{link.B.Key}");
+                            local+=hit;
+                            if (hit>0 && seen.Key!=link.A.Key && seen.Key!=link.B.Key) crossings+=hit;
+                        }
+                    }
+                    views++; routes+=tests; misses+=local;
+                    if (local>0 && shots++<16 || s.Key==16 || s.Key==33 || s.Key==47) Shot($"road-{s.Key}-e{era}");
+                    Report($"view {s.Key} {s.Name}, era={era}, tested={tests}, roof overlaps={local}, totals={misses}/{routes} third-party={crossings}");
+                }
+            }
+            Report($"regional roads: views={views} strips={routes} overlaps={misses} third-party={crossings}");
+            Check(views>=seats.Length && routes>=20 && misses==0,"Regional survey overlaps or inadequate samples");
+        }
+
         static async Task CheckLinks()
         {
             var catalogue=new TownSiteCatalog(site.City.World);
             catalogue.Refresh();
             var delta = catalogue.Sites.Where(s=>s.Scale>0 && site.LocalMetres(s.Location).magnitude<500).OrderBy(s=>s.Key).ToArray();
             var centre=site.Offset(new Vector2(98,-126));
+            int clashes=0;
             foreach(int era in new[]{4,2,5})
             {
                 CityMapLayer.PreviewEra=era;
@@ -452,6 +637,14 @@ namespace Orbis.Flat
                 Report($"districts={demo.Roads.DistrictJoins}");
                 Check(era >= 4 ? demo.Roads.DistrictJoins>=2 : demo.Roads.DistrictJoins==0, "district joins inconsistent with the road survey");
                 int aligned=0;
+                foreach(var s in delta)
+                {
+                    var plan=demo.CityMaps.StreetPlan(s.Key);
+                    if (plan==null) continue;
+                    foreach(var road in demo.Roads.Links)
+                        clashes+=RoadContacts(road.Road,s,plan,$"era {era} {road.A.Key}->{road.B.Key}");
+                }
+                Report($"road/ribbon overlaps through era {era} = {clashes}");
                 foreach(var link in demo.Roads.Links)
                 {
                     if(!delta.Any(d=>d.Key==link.A.Key) || !delta.Any(d=>d.Key==link.B.Key))continue;
@@ -542,6 +735,7 @@ namespace Orbis.Flat
                 Check(strips.Length>0 && strips.All(r=>r.sharedMaterial.HasProperty("_CityRoadInk") &&
                     r.sharedMaterial.GetFloat("_CityRoadInk")>.5f), "old dirt links still overlay the map");
             }
+            Check(clashes==0,$"Road width crosses {clashes} roofs");
         }
 
         static async Task Survey()
@@ -722,6 +916,14 @@ namespace Orbis.Flat
                 var contours = root.Q<Toggle>("contours");
                 if (contours != null) contours.value = false;
                 app.GetComponentInChildren<FlatMapRenderer>().CompleteLayerWarmup();
+                if (Mode=="Drape")
+                {
+                    await CheckDrape(); Report("PASS"); code=0; return;
+                }
+                if (Mode=="Regional")
+                {
+                    await SurveyRegionalRoads(); Report("PASS"); code=0; return;
+                }
                 if (Mode=="Links")
                 {
                     await CheckLinks(); Report("PASS"); code=0;return;

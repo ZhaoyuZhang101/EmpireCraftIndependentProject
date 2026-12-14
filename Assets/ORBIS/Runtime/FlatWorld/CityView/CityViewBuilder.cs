@@ -189,6 +189,11 @@ namespace Orbis.Flat
             return site.Population >= StagePopulation[2] ? 3 : 2;
         }
 
+        // One completed home is a settlement even in a stone-age culture. Technology continues to
+        // control its architecture. Replaying the tribe era would create a second stockade.
+        public static int StreetEra(TownSite site, TownSettlement town) =>
+            town?.PioneerFounded == true ? Math.Max(1, EraOf(site)) : EraOf(site);
+
         public static int PopulationOf(TownSite site) => site == null || site.Village ? 600 :
             site.City?.PioneerMotherRealmId >= 0 ? site.Population : Math.Max(800, site.Population);
 
@@ -299,14 +304,16 @@ namespace Orbis.Flat
         }
 
         // Any thread: replays the plan.
-        public static CityViewResult Grow(CitySite citySite, string name, List<(int era, int population)> plan, CitySizes modelSizes = null, CityFacility[] facilities = null, CityGrowth existing = null)
+        public static CityViewResult Grow(CitySite citySite, string name, List<(int era, int population)> plan, CitySizes modelSizes = null, CityFacility[] facilities = null, CityGrowth existing = null, CityConstructionBook contracts = null)
         {
             var last = plan[plan.Count - 1];
             var result = new CityViewResult { Era = last.era, Population = last.population, Name = name };
             try
             {
-                var city = existing ?? new CityGrowth(citySite);
-                if (existing == null) foreach (var (e, population) in plan) city.Grow(e, population);
+                var city = contracts != null ? CityGrowth.FromContracts(citySite, contracts, last.era, modelSizes) :
+                    existing ?? new CityGrowth(citySite);
+                if (contracts != null) result.Population = contracts.Population;
+                else if (existing == null) foreach (var (e, population) in plan) city.Grow(e, population);
                 result.City = city; result.Layout = CityLayout.Build(city, modelSizes, facilities);
             }
             catch (Exception ex) { result.Error = ex; }

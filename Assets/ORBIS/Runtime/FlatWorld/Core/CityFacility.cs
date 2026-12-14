@@ -47,17 +47,43 @@ namespace Orbis.Flat
         {
             if (facilities == null || facilities.Length == 0) return;
             var reserved = new List<CityBuilding>();
+            // A school, mine or armed-services building may not evict a paid home.
+            if (city.Frontages != null) reserved.AddRange(city.Frontages);
             var lots = new Dictionary<CityBuildingKind, CityBuilding>();
             // Allocate each municipal plot even if its building is still on the drawing board.
             // Starting a different project cannot evict an earlier establishment.
             for (var kind = CityBuildingKind.Barracks; kind <= CityBuildingKind.Academy; kind++)
             {
                 if (Waterfront(kind)) continue;
+                if (city.Contracts != null && !Array.Exists(facilities, p => p.Kind == kind && !p.Survey.HasValue)) continue;
                 int index = (int)kind - (int)CityBuildingKind.Barracks;
                 double angle = index * 2.399963 + (city.Site.Seed % 29) * .04;
                 double radius = kind == CityBuildingKind.TownCentre ? 38 : 74 + 13 * (index % 4);
                 var at = city.Site.Centre + CityPoint.FromAngle(angle, radius);
                 var plot = Find(kind, at, CityPoint.FromAngle(angle + Math.PI * .5), false);
+                if (plot == null && city.Contracts != null)
+                {
+                    // A landlocked courtyard or an island may fit a compact institution.
+                    // Align the smaller compound to a vacant street instead of erasing houses.
+                    foreach (var scale in new[]{.8,.6,.48})
+                    {
+                        var size = Size(kind);
+                        foreach (var edge in city.Graph.Edges)
+                        {
+                            if(!edge.Alive) continue;
+                            var a=city.Graph.PA(edge); var b=city.Graph.PB(edge);
+                            var axis=(b-a).Normalized;
+                            foreach(var hand in new[]{1,-1})
+                            {
+                                var p=CityPoint.Lerp(a,b,.5)+axis.Perp*(hand*(city.Graph.PavedHalfWidth(edge.Class)+size.depth*.5*scale+1));
+                                plot=Find(kind,p,axis*hand,false,scale);
+                                if (plot!=null) break;
+                            }
+                            if (plot!=null) break;
+                        }
+                        if (plot!=null) break;
+                    }
+                }
                 if (plot == null) continue;
                 reserved.Add(plot); lots.Add(kind, plot);
             }
@@ -90,11 +116,12 @@ namespace Orbis.Flat
                 lot.Buildings.Add(plot); layout.Lots.Add(lot);
             }
 
-            CityBuilding Find(CityBuildingKind kind, CityPoint at, CityPoint axis, bool surveyed)
+            CityBuilding Find(CityBuildingKind kind, CityPoint at, CityPoint axis, bool surveyed, double scale = 1)
             {
                 var (w, d) = Size(kind);
+                w *= scale; d *= scale;
                 bool marine = Waterfront(kind);
-                for (int ring = 0; ring <= (surveyed ? 9 : 30); ring++)
+                for (int ring = 0; ring <= (scale < 1 ? 1 : surveyed ? 9 : 30); ring++)
                 {
                     int samples = ring == 0 ? 1 : Math.Min(96, 8 * ring);
                     for (int i = 0; i < samples; i++)

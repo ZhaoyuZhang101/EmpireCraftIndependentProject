@@ -9,6 +9,39 @@ namespace Orbis.Flat
         // a pioneer roof or make an established province pay a second kit.
         internal bool HasPioneerMilestones => PioneerFounded && pioneerLayout;
 
+        // Provenance is permanent. The founding scene lasts only until the first completed roof,
+        // including for a restored town or a player restart with a new supply of timber.
+        internal bool UsesPioneerCamp => PioneerFounded && Completed == 0;
+        internal bool UsesPaidStreets => PioneerFounded && Completed != 0;
+
+        internal CityConstructionBook CapturePaidStreets()
+        {
+            if (!UsesPaidStreets) return null;
+            var paid = new System.Collections.Generic.List<CityContract>();
+            int Phase(float progress) => progress >= 1 ? 0 : Math.Max(1, (int)Math.Ceiling(progress * 3));
+            CityBuildingKind Kind(TownBuildingKind kind) => kind switch {
+                TownBuildingKind.Hall => CityBuildingKind.Hall,
+                TownBuildingKind.Granary => CityBuildingKind.Granary,
+                TownBuildingKind.Market => CityBuildingKind.Market,
+                TownBuildingKind.Workshop => CityBuildingKind.Workshop,
+                TownBuildingKind.Watchtower => CityBuildingKind.Watchtower,
+                _ => CityBuildingKind.House
+            };
+            for (int i = 0; i < MaterializedLotCount; i++)
+                paid.Add(new CityContract(Kind(Lots[i].Kind), i < Completed ? 0 : Phase(Lots[i].Progress)));
+            foreach (var lot in ExpansionLots)
+                if (lot.Dry && lot.Done > 0)
+                    paid.Add(new CityContract(Kind(lot.Kind), lot.Completed ? 0 : Phase(lot.Progress)));
+            foreach (var lot in ReclaimedLots)
+                if (lot.Dry && lot.Done > 0)
+                    paid.Add(new CityContract(Kind(lot.Kind), lot.Completed ? 0 : Phase(lot.Progress)));
+            for (int i = 0; i < ModernCompletedBlocks; i++)
+                paid.Add(new CityContract(i % 5 == 0 ? CityBuildingKind.Highrise : CityBuildingKind.Midrise));
+            foreach (var site in ActiveModernSites)
+                paid.Add(new CityContract(site.BlockIndex % 5 == 0 ? CityBuildingKind.Highrise : CityBuildingKind.Midrise, Phase(site.Progress)));
+            return new CityConstructionBook(paid, Site?.Population ?? 0, InnerWallCleared ? 0 : CompletedFortificationTier);
+        }
+
         internal bool HasTentCamp => HasPioneerMilestones && Completed==0 && HallLotIndex>=0;
 
         // A pin only needs the rank. Defer surveying expansion rings until

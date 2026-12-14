@@ -123,7 +123,8 @@ namespace Orbis.Flat
         readonly MaterialPropertyBlock pioneerProperties = new MaterialPropertyBlock();
         PioneerCityFootprint pioneer;
         Mesh pioneerLane;
-        internal int PioneerConstructionCount => pioneer?.Construction ?? 0;
+        int paidSites;
+        internal int PioneerConstructionCount => pioneer?.Construction ?? paidSites;
         readonly Dictionary<long, Bucket> buckets = new Dictionary<long, Bucket>();
         readonly Dictionary<(TownBuildingKind, int), Mesh> gameMeshes = new Dictionary<(TownBuildingKind, int), Mesh>();
         readonly Dictionary<Mesh, (Color32 wall, Color32 roof)> meshColours = new Dictionary<Mesh, (Color32, Color32)>();
@@ -305,7 +306,7 @@ namespace Orbis.Flat
                         if (!gate) flats.Quad(P(a + (a - city.Site.Centre).Normalized * 1.5, .13f), P(b + (b - city.Site.Centre).Normalized * 1.5, .13f), P(outB, .13f), P(outA, .13f), Ditch);
                     }
             // before the town is founded the roads are trodden tracks
-            bool tracks = city.Era <= 1;
+            bool tracks = city.Era <= 1 && city.Contracts==null;
 
             // streets: casing below, body on top, a small disc on every junction of streets and above
             var nodeClass = new Dictionary<int, StreetClass>();
@@ -345,15 +346,19 @@ namespace Orbis.Flat
             {
                 foreach (var b in lot.Buildings)
                 {
-                    count++;
+                    if (b.Construction > 0) paidSites++;
+                    else if (city.Contracts == null || b.ContractIndex >= 0) count++;
                     uint hash = (uint)count * 2654435761u;
                     var bucket = BucketAt(b.Centre);
                     Vector3 pos = P(b.Centre, 0);
                     var rot = Quaternion.LookRotation(new Vector3((float)-b.Axis.Y, 0, (float)b.Axis.X), Vector3.up);
-                    if (b.Facility != null)
+                    if (b.Construction > 0 || b.Facility != null)
                     {
-                        var mesh = CityModernModels.Facility(b.Kind, b.Facility.Tier, b.Facility.Construction, family);
-                        facilityDraws.Add((mesh, new[] { Matrix4x4.TRS(StageOrigin + pos, rot, Vector3.one) }));
+                        var mesh = CityModernModels.Facility(b.Kind, b.Facility?.Tier ?? 1,
+                            b.Facility?.Construction ?? b.Construction, family);
+                        var size = CityFacility.Size(b.Kind);
+                        var scale = new Vector3((float)(b.Width / size.width),1,(float)(b.Depth / size.depth));
+                        facilityDraws.Add((mesh, new[] { Matrix4x4.TRS(StageOrigin + pos, rot, scale) }));
                         // Large territorial outposts can lie beyond the urban terrain window. Keep the surveyed
                         // working ground under the installation when a player focuses it.
                         if (field.Index(b.Centre) < 0)
@@ -374,6 +379,7 @@ namespace Orbis.Flat
                         case CityBuildingKind.Hall: AddBuilding(bucket, GameMesh(TownBuildingKind.Hall, 0), pos, rot, ModelScale, true); break;
                         case CityBuildingKind.Market: AddBuilding(bucket, GameMesh(TownBuildingKind.Market, 0), pos, rot, ModelScale, true); break;
                         case CityBuildingKind.Workshop: AddBuilding(bucket, GameMesh(TownBuildingKind.Workshop, 0), pos, rot, ModelScale, true); break;
+                        case CityBuildingKind.Watchtower: AddBuilding(bucket, GameMesh(TownBuildingKind.Watchtower, 0), pos, rot, ModelScale, true); break;
                         case CityBuildingKind.Granary: AddBuilding(bucket, GameMesh(TownBuildingKind.Granary, 0), pos, rot, ModelScale, true); break;
                         case CityBuildingKind.Hut:
                             // the camp cultures' dwellings in the town art are already tents and huts
@@ -500,7 +506,15 @@ namespace Orbis.Flat
             float reach = 300;
             foreach (var e in g.Edges)
                 if (e.Alive && e.Class <= StreetClass.Arterial) reach = Mathf.Max(reach, (float)CityPoint.Distance(g.PA(e), city.Site.Centre));
-            if (!keepCamera) Frame(Mathf.Min(reach, extent));
+            if (!keepCamera)
+            {
+                if (city.Contracts == null) Frame(Mathf.Min(reach, extent));
+                else
+                {
+                    Frame((float)city.FrontageRadius);
+                    distance = Mathf.Max(65f, (float)city.FrontageRadius * 3.85f);
+                }
+            }
             ModelCount += facilityDraws.Count;
         }
 
@@ -586,6 +600,7 @@ namespace Orbis.Flat
             Measure(CityBuildingKind.Market, ModelScale, GameMeshOf(TownBuildingKind.Market, family, 0));
             Measure(CityBuildingKind.Workshop, ModelScale, GameMeshOf(TownBuildingKind.Workshop, family, 0));
             Measure(CityBuildingKind.Granary, ModelScale, GameMeshOf(TownBuildingKind.Granary, family, 0));
+            Measure(CityBuildingKind.Watchtower, ModelScale, GameMeshOf(TownBuildingKind.Watchtower, family, 0));
             if (TownArchitecture.CampWallStyle(family)) Measure(CityBuildingKind.Hut, ModelScale, cottages);
             else Measure(CityBuildingKind.Hut, 1, CityModernModels.Hut(family, 0), CityModernModels.Hut(family, 1), CityModernModels.Hut(family, 2));
             Measure(CityBuildingKind.Longhouse, 1, CityModernModels.Longhouse()); Measure(CityBuildingKind.Kiln, 1, CityModernModels.Kiln());
@@ -645,7 +660,7 @@ namespace Orbis.Flat
         {
             foreach (var go in parts) { go.SetActive(false); Free(go); }
             foreach (var mesh in meshes) Free(mesh);
-            pioneer = null; pioneerLane = null;
+            pioneer = null; pioneerLane = null; paidSites = 0;
             facilityDraws.Clear(); parts.Clear(); meshes.Clear(); buckets.Clear(); gameMeshes.Clear(); meshColours.Clear(); BuildingCount = 0; VertexCount = 0; ModelCount = 0;
         }
 

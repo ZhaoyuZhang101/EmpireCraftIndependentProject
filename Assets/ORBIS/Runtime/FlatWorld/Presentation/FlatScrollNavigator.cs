@@ -344,20 +344,25 @@ namespace Orbis.Flat
         }
         void ApplyProjectionProperties(Material target,float radius,Vector4 relief,Vector4 mapSize,float riverNarrowing,Vector4 footprint,Vector4 focus)
         {
+            BindLatticeProjection(target,radius,relief,mapSize);
+            target.SetFloat("_RiverGlobeNarrowing",riverNarrowing);
+            target.SetFloat("_PixelsPerTile",pixels);target.SetFloat("_DetailWeight",DetailWeight);
+            target.SetFloat("_LocalPhysicalArtwork",1);
+            target.SetVector("_LocalEditFootprint",footprint);
+            target.SetVector("_LocalFocus",focus);
+            BindTownGround(target);
+        }
+        void BindLatticeProjection(Material target,float radius,Vector4 relief,Vector4 mapSize)
+        {
             target.SetVector("_LocalCenter",V(projection.Frame.Up));target.SetVector("_LocalEast",V(projection.Frame.East));target.SetVector("_LocalNorth",V(projection.Frame.North));
             target.SetVector("_ScrollNormal",normal);target.SetVector("_ScrollRight",east);target.SetVector("_ScrollUp",north);
             target.SetFloat("_ScrollMorph",morph);target.SetFloat("_ScrollSpin",spin);target.SetFloat("_LocalRadius",radius);
             target.SetFloat("_FoldHeightWeight",foldHeightWeight);
             target.SetVector("_ParchmentProjection",parchmentProjection);
             if(foldHeightWeight>0)target.SetTexture("_FoldHeightTex",maps.FoldHeights.Texture);
-            target.SetFloat("_RiverGlobeNarrowing",riverNarrowing);
-            target.SetFloat("_PixelsPerTile",pixels);target.SetFloat("_DetailWeight",DetailWeight);target.SetVector("_ScrollPoleHeights",poles);target.SetFloat("_ScrollHeightScale",FlatGlobeGeometry.HeightScale);
             target.SetVector("_ScrollRelief",relief);
             target.SetVector("_MapSize",mapSize);
-            target.SetFloat("_LocalPhysicalArtwork",1);
-            target.SetVector("_LocalEditFootprint",footprint);
-            target.SetVector("_LocalFocus",focus);
-            BindTownGround(target);
+            target.SetVector("_ScrollPoleHeights",poles);target.SetFloat("_ScrollHeightScale",FlatGlobeGeometry.HeightScale);
         }
         public void SyncMaterials()
         {

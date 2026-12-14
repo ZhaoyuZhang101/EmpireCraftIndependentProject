@@ -89,10 +89,8 @@ half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb)
         return saturate(srgb * tone + half3(.016, .003, -.015) * fine);
     }
 
-    if (surface < 8.5) // rutted track
+    if (surface < 8.5) // a continuous compacted-earth surface, including junctions
     {
-        float rut = abs(uv.y + .086 * wear) - .76;
-        tone -= .107 * CityPavingStripe(rut, .153, pixel.y);
         tone -= .132 * smoothstep(-.70 - edgeAA, .02 + edgeAA, data.y + .28 * wear);
         return saturate(srgb * (tone + .13 * wear));
     }

@@ -67,7 +67,7 @@ namespace Orbis.Flat
                     // The local model origin need not be the lot centre (notably animal pens and kilns).
                     float x = width / Mathf.Max(.001f,bounds.size.x);
                     float z = depth / Mathf.Max(.001f,bounds.size.z);
-                    float y = b.Facility != null ? 1 : Mathf.Min(x,z);
+                    float y = b.Facility != null || b.Construction > 0 ? 1 : Mathf.Min(x,z);
                     if (StreetHouse(b)) y = Mathf.Clamp(y,.90f,1.13f);
                     var scale = new Vector3(x,y,z);
                     var rotation = Alignment(b.Axis);
@@ -89,11 +89,12 @@ namespace Orbis.Flat
             return mesh;
         }
 
-        bool StreetHouse(CityBuilding b) => plan.Era >= 1 && b.Facility == null &&
+        bool StreetHouse(CityBuilding b) => plan.Era >= 1 && b.Facility == null && b.Construction == 0 &&
             (b.Kind == CityBuildingKind.House || b.Kind == CityBuildingKind.Rowhouse || b.Kind == CityBuildingKind.Villa);
 
         Mesh Model(CityBuilding b, int v)
         {
+            if (b.Construction > 0) return CityModernModels.Facility(b.Kind, 1, b.Construction, family);
             if (StreetHouse(b))
             {
                 var k = (b.Kind,v,finest);
@@ -109,6 +110,7 @@ namespace Orbis.Flat
                 case CityBuildingKind.Palace: return Shared(TownBuildingKind.Hall);
                 case CityBuildingKind.Market: return Shared(TownBuildingKind.Market);
                 case CityBuildingKind.Workshop: return Shared(TownBuildingKind.Workshop);
+                case CityBuildingKind.Watchtower: return Shared(TownBuildingKind.Watchtower);
                 case CityBuildingKind.Granary: return Shared(TownBuildingKind.Granary);
                 case CityBuildingKind.Hut: return TownArchitecture.CampWallStyle(family)
                     ? Shared(TownBuildingKind.Cottage,v%3) : CityModernModels.Hut(family,v%3);

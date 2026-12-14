@@ -325,7 +325,7 @@ namespace Orbis.Flat
         float ReachMetres(TownSite s)
         {
             bool known=states.TryGetValue(s.Key,out var town);
-            if(!FlatCityMaps || (known && town.PioneerFounded))
+            if(!FlatCityMaps || (known && town.UsesPioneerCamp))
                 return known?town.UrbanOuterRadiusMetres:(s.Village?13f:18f);
             float extent=cityMaps?.StreetRadius(s.Key)??0;
             return extent>0 ? extent : s.Village ? 145f : 510f;
@@ -347,7 +347,7 @@ namespace Orbis.Flat
                 if (TownRoadNetwork.Separation(loc, site.Location) >= site.Scale * outerMetres + tileAngle * .14f) continue;
                 wheelSite = site.Key;
                 nav.SetTownZoomAvailable(true);
-                if (FlatCityMaps && host.StreetViewEnabled && st != null && !st.PioneerFounded)
+                if (FlatCityMaps && host.StreetViewEnabled && st != null && !st.UsesPioneerCamp)
                     nav.SetStreetScale(site.Scale * CityViewTerrain.TownMetresPerCityMetre / tileAngle);
                 break;
             }
@@ -709,7 +709,9 @@ namespace Orbis.Flat
             }
             TownDemoView nextDetail = null;
             if (activeBattle == null && overTown && nav.PixelsPerTile >= detailLimit * (detailed == null ? 1 : .91f) &&
-                states.TryGetValue(focus.Key, out var focusedTown) && (!FlatCityMaps || focusedTown.PioneerFounded))
+                states.TryGetValue(focus.Key, out var focusedTown) && (!FlatCityMaps || focusedTown.UsesPioneerCamp ||
+                    // Keep the builders at the first roof while its street picture is in flight.
+                    focusedTown.UsesPaidStreets && detailed?.Town == focusedTown && cityMaps?.HasPublishedStreets(focus.Key) != true))
             {
                 if (!views.TryGetValue(focus.Key, out nextDetail))
                 {
@@ -759,7 +761,7 @@ namespace Orbis.Flat
                         nav.TryProjectLocationToScreen(site.Offset(new Vector2(0, 7)), out var namePoint))
                     {
                         var clickedSite = site;
-                        float nameOffset = hud.RegionalCityLabelOffset(namePoint, siteTown, nav) - 3f;
+                        float nameOffset = hud.RegionalCityLabelOffset(namePoint, siteTown, nav, cityMaps) - 3f;
                         hud.PinCity(site, namePoint, nameOffset, () => OpenCityWindow(clickedSite),siteTown);
                         var marks = cityMaps?.SiegeOf(site.Key);
                         if (marks != null && marks.UnderAttack) hud.Pin(true, SiegeLine(marks), namePoint, nameOffset + TownDemoHud.CityPinRowSpacing);
@@ -801,7 +803,7 @@ namespace Orbis.Flat
                 Vector2 panoramaPoint = default;
                 bool pinned = panoramaSite != null && nav.TryProjectLocationToScreen(panoramaSite.Offset(new Vector2(0, 7)), out panoramaPoint);
                 bool besieged = pinned && cityMaps.SiegeOf(panoramaSite.Key) is CitySiegeMarks under && under.UnderAttack;
-                float labelOffset = pinned ? hud.RegionalCityLabelOffset(panoramaPoint, states[panoramaSite.Key], nav) : 0;
+                float labelOffset = pinned ? hud.RegionalCityLabelOffset(panoramaPoint, states[panoramaSite.Key], nav, cityMaps) : 0;
                 hud.PinPanorama(panoramaPoint, pinned, labelOffset + (besieged ? TownDemoHud.CityPinRowSpacing : 0f));
             }
             TownWatchLighting.Bind(detailed, cameraView);
@@ -818,7 +820,7 @@ namespace Orbis.Flat
                 gathering.HasWorkNear(center, outdoorRadius) || roads.HasPioneerNear(center, outdoorRadius));
             nav.SetTownZoomAvailable(overTown || overFieldBattle || nearParty);
             bool enterStreets = FlatCityMaps && overTown && host.StreetViewEnabled && detailed == null &&
-                activeBattle == null && states.TryGetValue(focus.Key, out var streetTown) && !streetTown.PioneerFounded;
+                activeBattle == null && states.TryGetValue(focus.Key, out var streetTown) && !streetTown.UsesPioneerCamp;
             nav.SetStreetScale(enterStreets ? focus.Scale * CityViewTerrain.TownMetresPerCityMetre / tileAngle : 0);
             bool overTerrain = host.TryGetGatheringPointer(out Vector2 workPointer);
             UpdateGatheringHover(workPointer, overTerrain && showHud && !IsCityWindowOpen);
