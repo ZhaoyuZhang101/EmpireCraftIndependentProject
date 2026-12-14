@@ -2608,6 +2608,110 @@ namespace Orbis.Flat
             demo.ClosePerson();
         }
 
+        // Fixed-step review footage, never used for performance measurements.
+        // Advance one frame between captures so presentation and skinning also update.
+        static async Task RecordReel()
+        {
+            app.SetFieldSaveTestPause(true);
+            double midday=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+            app.World.Day+=midday-Math.Floor(midday);
+            const float dt=1f/24;
+            float angle=Mathf.PI*2/app.World.Width, ppt=angle/site.Scale;
+            int w=cam.pixelWidth,h=cam.pixelHeight,number=0;
+            string dest=Path.Combine(Folder,"frames");
+            Directory.CreateDirectory(dest);
+            var output=RenderTexture.GetTemporary(w,h,24,RenderTextureFormat.ARGB32);
+            var pixels=new Texture2D(w,h,TextureFormat.RGB24,false,false);
+            var capture=Time.captureDeltaTime;
+            Time.captureDeltaTime=dt;
+            async Task Enter(int era)
+            {
+                await CentreOn(site.Location,70);
+                CityMapLayer.PreviewEra=era;
+                await Frames(18);
+                await CentreOn(site.Location,ppt*6);
+                await Wait(()=>demo.InStreets && demo.Streets.Site.Key==site.Key &&
+                    demo.Streets.Plan?.Era==era && demo.Streets.ResidentCount>0,"street plan "+era,70);
+                await Frames(100);
+            }
+            void Step(float delta)
+            {
+                var view=demo.Streets;
+                view.Tick(nav,demo.CityMaps,site,angle,delta,view.Town,delta);
+            }
+            async Task Clip(string label,int count)
+            {
+                await Frames(10);
+                Report($"SHOT {label} from={number} frames={count} city={site.Key} era={demo.Streets.Plan.Era} ppm={demo.Streets.Frame.PixelsPerMetre:F2} size={w}x{h}");
+                for(int i=0;i<count;i++)
+                {
+                    await Frames(1);
+                    Step(dt);
+                    var old=cam.targetTexture;
+                    var active=RenderTexture.active;
+                    try
+                    {
+                        cam.targetTexture=output;
+                        cam.Render();
+                        RenderTexture.active=output;
+                        pixels.ReadPixels(new Rect(0,0,w,h),0,0);
+                        pixels.Apply(false);
+                        File.WriteAllBytes(Path.Combine(dest,(number++).ToString("D4")+".jpg"),pixels.EncodeToJPG(97));
+                    }
+                    finally
+                    {
+                        cam.targetTexture=old;
+                        RenderTexture.active=active;
+                    }
+                }
+            }
+            try
+            {
+                await Enter(2);
+                var layer=demo.Streets;
+                await CentreOn(site.Location,ppt*14);
+                await Clip("streets",72);
+                var walkers=layer.Residents.Where(r=>r.Drawn && r.Age>=18 && !r.AtCourt && r.AtWork==null).ToList();
+                Check(walkers.Count>0,"no pedestrian street");
+                Vector2 hub=walkers.OrderByDescending(a=>walkers.Count(b=>(b.Position-a.Position).sqrMagnitude<130)).First().Position;
+                await CentreOn(site.Offset(hub),ppt*50);
+                await Clip("pedestrians",120);
+                var seat=layer.Plan.Layout.Lots.SelectMany(l=>l.Buildings).First(b=>b.Kind==CityBuildingKind.Palace);
+                await CentreOn(site.Offset(new Vector2((float)seat.Centre.X,(float)seat.Centre.Y)),ppt*26);
+                layer.ToggleRoom(seat);
+                await Wait(()=>layer.RoomResident?.Drawn==true,"audience",15);
+                var at=layer.RoomResident.Feet;
+                await CentreOn(site.Offset(new Vector2(at.x,at.z)),ppt*60);
+                await Clip("audience",96);
+                layer.CloseRoom();
+                EC.CityPopulationSystem.Get(site.City).herd=12.8f;
+                await Enter(1);
+                await Wait(()=>demo.Streets.HasFold,"herd",20);
+                await CentreOn(site.Offset(demo.Streets.FoldCentre),ppt*57);
+                await Clip("pasture",168);
+                EC.CityPopulationSystem.Get(site.City).herd=0;
+                await Enter(5);
+                var bus=demo.Streets.Riders.First(x=>x.Bus);
+                for(int i=0;i<1300 && bus.Wait<=0;i++)
+                {
+                    Step(.1f);
+                    if(i%40==0)await Frames(1);
+                }
+                Check(bus.Wait>0,"public transport has not arrived");
+                await CentreOn(site.Offset(bus.At),ppt*33);
+                float before=bus.Odometer;
+                await Clip("boarding",168);
+                Report($"Passenger service advanced {bus.Odometer-before:F2}m");
+                Check(bus.Odometer>before && number==624,"reel incomplete");
+            }
+            finally
+            {
+                Time.captureDeltaTime=capture;
+                RenderTexture.ReleaseTemporary(output);
+                UnityEngine.Object.Destroy(pixels);
+            }
+        }
+
         static void CheckProjectedNorth()
         {
             float worst=0;
@@ -2685,6 +2789,10 @@ namespace Orbis.Flat
                 var contours = root.Q<Toggle>("contours");
                 if (contours != null) contours.value = false;
                 app.GetComponentInChildren<FlatMapRenderer>().CompleteLayerWarmup();
+                if (Mode=="Reel")
+                {
+                    await RecordReel(); Report("PASS"); code=0; return;
+                }
                 if (Mode=="Drape")
                 {
                     await CheckDrape(); Report("PASS"); code=0; return;
