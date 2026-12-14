@@ -125,6 +125,28 @@ namespace Orbis.Flat
                 await Frames(16);
                 Shot("map");
                 Check(ReferenceEquals(plan, demo.CityMaps.StreetPlan(site.Key)), "Zoom rebuilt the city");
+                if (Mode != "Baseline")
+                {
+                    float ppt = 1f / CityMapLayer.PixelsPerMetre(nav,site,Mathf.PI*2/app.World.Width) * nav.PixelsPerTile;
+                    foreach (float resolution in new[]{1.15f, 4.5f, 11f})
+                    {
+                        nav.BeginTownView(site.Location, ppt*resolution, app.CalendarDay);
+                        await Wait(()=>demo.InStreets && demo.Streets.HousesDrawn>0,"street view");
+                        await Frames(24);
+                        var layer = demo.Streets;
+                        var frame = layer.Frame;
+                        var test = new Vector3(23,0,18);
+                        Check((frame.Ground(frame.Screen(test))-test).magnitude < .02f, "street pick projection");
+                        Check(ReferenceEquals(layer.Plan,plan), "lost published plan");
+                        Check(Mathf.Abs(frame.PixelsPerMetre-resolution) < .02, "zoom clamp");
+                        Report($"models={layer.HousesDrawn}, batches={layer.Batches}, opacity={demo.InStreets}");
+                        Shot("street-"+Mathf.RoundToInt(resolution*10));
+                    }
+                    nav.BeginTownView(site.Location, 440, app.CalendarDay);
+                    await Frames(12);
+                    Check(!demo.InStreets && demo.Streets.HousesDrawn==0,"still rendering residents offscreen");
+                    Shot("return");
+                }
                 Check(true,"render");
                 Report("PASS");
                 code = 0;

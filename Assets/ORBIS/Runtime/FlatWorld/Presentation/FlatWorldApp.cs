@@ -987,7 +987,7 @@ namespace Orbis.Flat
             if(globe)globe.TickScroll(animate?dt:0,visualClock,CalendarDay,navigation.DisplaySpin,navigation.Morph,
                 ShowWeatherClouds,true,true,ShowWeatherClouds,sun,natural);
             TickTownLayer(dt, animate, natural, sun);
-            if (map.SetSettlementDetail(townDemo && townDemo.DetailView != null))
+            if (map.SetSettlementDetail(townDemo && (townDemo.DetailView != null || townDemo.InStreets)))
             {
                 navigation.SyncMaterials();
                 SyncAW3Visibility();

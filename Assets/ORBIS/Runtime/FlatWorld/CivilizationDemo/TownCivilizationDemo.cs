@@ -549,6 +549,7 @@ namespace Orbis.Flat
             foreach (var view in views.Values) view.Root.gameObject.SetActive(false);
             gathering?.Hide(); hud.ShowGatheringTip(default, null);
             roads.Hide(); armies?.HideAll(); sunlight.enabled = false;
+            streetView?.Hide();
             cityMaps?.Hide();
             TownWatchLighting.Clear();
             nav.SetTownZoomAvailable(false);
@@ -604,6 +605,7 @@ namespace Orbis.Flat
                     foreach (var view in views.Values) view.Dispose();
                     views.Clear(); visible.Clear(); near = null;
                     roads.Hide();
+                    streetView?.Hide();
                     cityMaps?.Hide();
                     hud.PinPanorama(default, false);
                     nav.SetTownFootprint(default, 0);
@@ -726,7 +728,7 @@ namespace Orbis.Flat
                 if (!views.TryGetValue(site.Key, out var view))
                 {
                     // no model view (the town is a flat street map): clickable city nameplate + siege status line
-                    if (names && activeBattle == null && !IsCityWindowOpen &&
+                    if (names && !InStreets && activeBattle == null && !IsCityWindowOpen &&
                         nav.TryProjectLocationToScreen(site.Offset(new Vector2(0, 7)), out var namePoint))
                     {
                         var clickedSite = site;
@@ -759,7 +761,11 @@ namespace Orbis.Flat
                 cityMaps ??= new CityMapLayer(transform);
                 cityMaps.Draw(nav, visible, s => states[s.Key], catalog.Sites, s => detailed != null && detailed.Site == s, SiegeMarks, tileAngle, Time.unscaledTime);
                 // with the camera on a town, a button under its name opens the real-scale view
-                panoramaSite = names && focus != null && overTown && detailed == null && activeBattle == null ? focus : null;
+                bool enter = overTown && host.StreetViewEnabled && activeBattle == null && detailed == null;
+                if (enter && focus.Scale > 0 && CityMapLayer.PixelsPerMetre(nav, focus, tileAngle) > .30f)
+                    streetView ??= new LivingCitySurface(cameraView);
+                streetView?.Tick(nav, cityMaps, enter ? focus : null, tileAngle, Time.unscaledDeltaTime);
+                panoramaSite = names && !InStreets && focus != null && overTown && detailed == null && activeBattle == null ? focus : null;
                 Vector2 panoramaPoint = default;
                 bool pinned = panoramaSite != null && nav.TryProjectLocationToScreen(panoramaSite.Offset(new Vector2(0, 7)), out panoramaPoint);
                 bool besieged = pinned && cityMaps.SiegeOf(panoramaSite.Key) is CitySiegeMarks under && under.UnderAttack;
@@ -1062,6 +1068,9 @@ namespace Orbis.Flat
         // its construction sites to the resident and building renderers.
         internal static bool FlatCityMaps = true;
         CityMapLayer cityMaps;
+        LivingCitySurface streetView;
+        internal LivingCitySurface Streets => streetView;
+        internal bool InStreets => streetView?.Visible == true;
         TownSite panoramaSite;
         internal CityMapLayer CityMaps => cityMaps;
         // What the campaign's siege has done to a town: null when it is at peace with whole walls.
@@ -1122,7 +1131,7 @@ namespace Orbis.Flat
             CaptureWork();
             CloseFieldBattle(returnToMap: false);
             CloseCityWindow();
-            SetDetail(null); StopWork(); paths?.Dispose(); gathering?.Dispose(); roads?.Dispose(); armies?.Dispose(); buildingShadows?.Dispose(); cityMaps?.Dispose();
+            SetDetail(null); StopWork(); paths?.Dispose(); gathering?.Dispose(); roads?.Dispose(); armies?.Dispose(); buildingShadows?.Dispose(); streetView?.Dispose(); cityMaps?.Dispose();
             foreach (var view in views.Values) view.Dispose();
             if (residentCacheHeld) { HanTownVillager.ReleaseCache(); residentCacheHeld = false; }
             hud?.DisposeBattleHud();
