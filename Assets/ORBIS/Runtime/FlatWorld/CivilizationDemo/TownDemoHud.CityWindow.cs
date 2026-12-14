@@ -252,6 +252,7 @@ namespace Orbis.Flat
                 wbResourceVals[i] = Text(card, "wb-stat-val");
             }
 
+            BuildShipmentLedger(page2);
             var secRecruit = MakeSection(page2, "驻军招募与兵员配额", out _);
             secRecruit.Add(recruitment);
 
@@ -385,6 +386,7 @@ namespace Orbis.Flat
                 return;
             }
             if (wbActiveTab==4) RefreshCityRegister(site);
+            if (wbActiveTab==2) UpdateShipmentLedger(site);
             if (wbLastSiteKey != site.Key)
             {
                 wbLastSiteKey = site.Key;

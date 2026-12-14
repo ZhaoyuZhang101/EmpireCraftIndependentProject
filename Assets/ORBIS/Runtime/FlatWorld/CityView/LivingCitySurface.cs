@@ -98,6 +98,7 @@ namespace Orbis.Flat
             foreach (var group in groups.Values) group.Clear();
             lanternCount = 0;
             BeginPeople(seconds);
+            DrawFreight(nav.MovingShipment);
             DrawLots();
             DrawWalls(maps.SiegeOf(site.Key),dt);
             DrawNeighbours(nav,maps,tileAngle,dt);
@@ -226,6 +227,7 @@ namespace Orbis.Flat
             ReleaseYardModels();
             if(lowNeighbour) UnityEngine.Object.Destroy(lowNeighbour);
             lowNeighbour=null;
+            ClearFreight();
             ReleasePeople();
             ReleaseWalls();
             ReleaseStreets();

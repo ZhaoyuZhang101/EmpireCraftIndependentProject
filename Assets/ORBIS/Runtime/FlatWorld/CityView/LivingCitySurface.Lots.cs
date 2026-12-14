@@ -72,7 +72,8 @@ namespace Orbis.Flat
                     if (StreetHouse(b)) y = Mathf.Clamp(y,.90f,1.13f);
                     var scale = new Vector3(x,y,z);
                     var rotation = Alignment(b.Axis);
-                    if (OpenRoom!=null && MasksFloor(pos,bounds.size.y*y,width,depth,b.Axis))
+                    if (OpenRoom!=null && MasksFloor(pos,bounds.size.y*y,width,depth,b.Axis) ||
+                        MasksTrackedWagon(pos,bounds.size.y*y,width,depth,b.Axis))
                     {
                         LowerForeground(b,pos,rotation);
                         continue;

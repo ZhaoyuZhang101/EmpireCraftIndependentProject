@@ -309,7 +309,7 @@ namespace Orbis.Flat
             if (workTip.text != caption) workTip.text = caption;
             Vector2 at = Local(screen);
             workTip.style.left = Mathf.Clamp(at.x + 12, 2, Mathf.Max(2, Root.layout.width - 186));
-            workTip.style.top = Mathf.Clamp(at.y + 12, 2, Mathf.Max(2, Root.layout.height - 48));
+            workTip.style.top = Mathf.Clamp(at.y + 12, 2, Mathf.Max(2, Root.layout.height - (float.IsNaN(workTip.layout.height) ? 112f : Mathf.Max(48f,workTip.layout.height+4))));
         }
     }
 }

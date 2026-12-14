@@ -239,6 +239,9 @@ namespace Orbis.Flat
                 link.RejectedA=link.RejectedB=null;
                 link.AccessA=a;
                 link.AccessB=b;
+                link.BayA=link.BayB=null;
+                link.SurveyA=a?.Bays.Count>0;
+                link.SurveyB=b?.Bays.Count>0;
                 link.DriveA=a?.Inward(link.A,replacement.At(0));
                 link.DriveB=b?.Inward(link.B,replacement.At(1));
                 replacement.PrintAs(printed ? kind : null);
@@ -251,6 +254,29 @@ namespace Orbis.Flat
                     ApplyEmpireSurface(link);
                     ownershipChanged=true;
                 }
+            }
+        }
+
+        FreightApproach approach;
+        internal int FreightRoutes { get; private set; }
+
+        void StepApproaches()
+        {
+            if(approach!=null)
+            {
+                if(!approach.Finished)return;
+                if(approach.Accepted)FreightRoutes++;
+                approach.Dispose();
+                approach=null;
+            }
+            if(paths==null || !paths.Engine)return;
+            foreach(var link in links)
+            {
+                if(!link.SurveyA && !link.SurveyB)continue;
+                bool first=link.SurveyA;
+                if(first)link.SurveyA=false; else link.SurveyB=false;
+                approach=new FreightApproach(paths.Engine,link,first);
+                break;
             }
         }
 

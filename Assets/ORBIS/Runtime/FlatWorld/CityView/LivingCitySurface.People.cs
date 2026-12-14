@@ -16,7 +16,7 @@ namespace Orbis.Flat
         readonly List<TownCrowdResident> residents = new List<TownCrowdResident>(TownCrowdPopulation.Capacity);
         CityStreetPaths routes;
         int censusMonth = -1, censusRevision;
-        float streetTime;
+        float streetTime, streetDelta;
 
         internal TownSettlement Town { get; private set; }
         internal int ResidentCount => residents.Count;
@@ -28,7 +28,8 @@ namespace Orbis.Flat
 
         void BeginPeople(float seconds)
         {
-            streetTime+=Mathf.Clamp(seconds,0,.16f);
+            streetDelta=Mathf.Clamp(seconds,0,.16f);
+            streetTime+=streetDelta;
             if (frame.PixelsPerMetre>=2.8f && Town!=null && actors==null)
                 actors=new HanTownVillager.StreetArt(site.Family??family) { GearQueue=Enqueue };
             actors?.BeginStreets(frame.PixelsPerMetre,plan.Era>=4);
@@ -148,8 +149,9 @@ namespace Orbis.Flat
                     (r.Record != null && !Eligible(r.Record,site.City))) continue;
                 r.AtNight = night;
                 r.InNightMarket = nightMarket;
-                r.ComputeScheduledState(streetTime,out float travel,out float lane,out bool returning,out bool stationary);
+                r.ComputeScheduledState(streetTime-r.TrafficWait,out float travel,out float lane,out bool returning,out bool stationary);
                 r.Route.SampleLocal(travel,lane,out r.Position,out var facing,out var across);
+                YieldToTraffic(r,ref travel,lane,returning,ref facing,ref across,ref stationary);
                 if (returning) facing = -facing;
                 if (stationary && !r.Conversing) facing = lane<0 ? -across : across;
                 Vector3 at = new Vector3(r.Position.x, r.Route.SurfaceHeight(travel),r.Position.y);
@@ -157,7 +159,7 @@ namespace Orbis.Flat
                     at.y+=(float)plan.Layout.BridgeHeight(new CityPoint(at.x,at.z));
                 if (!frame.Visible(at,2.6f)) continue;
                 float size = r.AgeClass switch { 1 => .70f, 2 => .88f, 3 => .56f, _ => 1f };
-                if (WalkersDrawn>=actors.Limit) continue;
+                if (WalkersDrawn+PortersDrawn+DriversDrawn>=actors.Limit) continue;
                 var rot = Quaternion.LookRotation(new Vector3(facing.x,0,facing.y),Vector3.up);
                 actors.Add(r,i,Matrix4x4.TRS(at,rot,Vector3.one),streetTime);
                 r.Drawn = true;

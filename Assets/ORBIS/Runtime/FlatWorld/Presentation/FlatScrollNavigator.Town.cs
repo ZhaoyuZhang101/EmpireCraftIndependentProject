@@ -88,6 +88,23 @@ namespace Orbis.Flat
         const float TownTiltDegrees = 32;
         bool townView, townAvailable, townZoomReturning, townOblique;
         PlanetLocalProjection townFocusPath;
+        internal long MovingShipment {get;private set;}
+
+        internal void TrackShipment(long id,PlanetLocation at,float pixelsPerTile,double day)
+        {
+            FocusTownView(at,pixelsPerTile,day);
+            if(townFocusPath!=null)MovingShipment=id;
+        }
+
+        internal void MoveShipment(long id,PlanetLocation position)
+        {
+            if(id!=0 && id==MovingShipment && townFocusPath!=null)
+                townFocusDelta=townFocusPath.Log(PlanetCoordinateSystem.SurfaceNormal(position));
+        }
+        internal void EndShipmentTracking()
+        {
+            if(MovingShipment!=0)CancelTownFocus();
+        }
         PlanetVector townFocusDelta;
         float townFocusTime, townFocusDuration;
         float townSurfaceRadius;
@@ -180,6 +197,7 @@ namespace Orbis.Flat
             townAvailable = true;
             townZoomReturning = false;
             townFocusPath = null;
+            MovingShipment=0;
             zoomAnchor = false;
             hasCenterHeight = false;
             projection = new PlanetLocalProjection(loc);
@@ -207,6 +225,7 @@ namespace Orbis.Flat
             townZoomReturning = false;
             if (!locked) Capture(viewCamera.pixelRect.center, day);
             zoomAnchor = false;
+            MovingShipment=0;
             townFocusPath = new PlanetLocalProjection(projection.Center);
             townFocusDelta = townFocusPath.Log(PlanetCoordinateSystem.SurfaceNormal(loc));
             double arc = Math.Sqrt(PlanetVector.Dot(townFocusDelta, townFocusDelta));
@@ -223,6 +242,7 @@ namespace Orbis.Flat
             townView = false;
             townAvailable = false;
             townFocusPath = null;
+            MovingShipment=0;
             ReturnToNativeRange();
         }
 
@@ -230,6 +250,7 @@ namespace Orbis.Flat
         {
             if (townFocusPath == null) return;
             townFocusPath = null;
+            MovingShipment=0;
             ReturnToNativeRange();
         }
 
@@ -250,7 +271,7 @@ namespace Orbis.Flat
             projection.Move(offset.X, offset.Y);
             Frame();
             if (!IsFlat) orbitRotation = Quaternion.LookRotation(-normal, north) * Quaternion.Inverse(previous) * orbitRotation;
-            if (townFocusTime >= townFocusDuration) CancelTownFocus();
+            if (townFocusTime >= townFocusDuration && MovingShipment==0) CancelTownFocus();
         }
 
         // The fold starts in the native overhead pose. Only the additional local zoom

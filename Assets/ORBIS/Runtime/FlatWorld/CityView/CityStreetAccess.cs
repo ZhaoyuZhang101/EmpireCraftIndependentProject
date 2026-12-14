@@ -7,7 +7,7 @@ namespace Orbis.Flat
 {
     // Immutable frontage of a published map. Retain no growth fields, texture
     // buffers or Unity objects after a district leaves the expensive near cache.
-    internal sealed class CityStreetAccess
+    internal sealed partial class CityStreetAccess
     {
         internal readonly struct Edge
         {
@@ -89,9 +89,17 @@ namespace Orbis.Flat
         {
             Era=city.Era;
             var g=city.Graph;
+            var spans=new HashSet<int>();
+            foreach(var bridge in layout.Bridges) spans.Add(bridge.Edge);
             foreach (var e in g.Edges)
             {
-                if (!e.Alive || e.Bridge || e.Class==StreetClass.Rail) continue;
+                if (!e.Alive || e.Class==StreetClass.Rail) continue;
+                if (e.Bridge)
+                {
+                    if(spans.Contains(e.Id))
+                        Crossings.Add(new Edge(g.PA(e),g.PB(e),e.Class,false,false));
+                    continue;
+                }
                 var a=g.PA(e); var b=g.PB(e);
                 // A trunk may continue off this sheet. Connect on the visible
                 // side of the paper edge, even when the far tile is unloaded.
@@ -125,6 +133,7 @@ namespace Orbis.Flat
             foreach(var lot in layout.Lots)
                 foreach(var b in lot.Buildings)
                     if (b.Kind!=CityBuildingKind.FishingBoat) Parcels.Add(b.Footprint);
+            SurveyDepots(layout);
             // Only the outermost standing perimeter accepts traffic from outside.
             for(int i=city.Walls.Count-1;i>=0;i--)
             {
@@ -180,8 +189,8 @@ namespace Orbis.Flat
             return true;
         }
 
-        // Continue a dispatch from the street mouth along up to three
-        // surveyed blocks. The legs are traffic-only: the streets have already
+        // Temporary approach while the shared route to the depot is being
+        // calculated. Also serves new camps without a depot. Streets have already
         // been drawn by the city and the regional builder stops at the mouth.
         internal TownMapRoad.Leg[] Inward(TownSite site, PlanetLocation mouth)
         {

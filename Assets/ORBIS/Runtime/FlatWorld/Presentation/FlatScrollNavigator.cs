@@ -23,7 +23,7 @@ namespace Orbis.Flat
         double currentDay,lockDay;bool locked,globeSpinLocked;float globeLockedSpin;Vector3 normal,east,north;Vector2 poles;int revision=-1;
         float smoothedCenterHeight;bool hasCenterHeight;
         public bool IsPointerDragging { get; set; }
-        internal bool IsZoomMoving => !atlasMode && (zoom != targetZoom || townFocusPath != null);
+        internal bool IsZoomMoving => !atlasMode && (zoom != targetZoom || townFocusPath != null && (MovingShipment==0 || townFocusTime<townFocusDuration));
         PlanetLocation[] route=Array.Empty<PlanetLocation>();bool seaRoute;
         public IReadOnlyList<PlanetLocation> RoutePoints => route;
         public bool GlobeSpinLocked => globeSpinLocked;
@@ -422,7 +422,7 @@ namespace Orbis.Flat
         {
             if(RouteAtlasWheel(wheel,screen,day))return;
             wheel=Mathf.Clamp(wheel,-24,24);if(Mathf.Abs(wheel)<.00001f)return;
-            CancelTownFocus();
+            if(MovingShipment==0 || wheel>0 && pixels<100f)CancelTownFocus();
             // Globe, fold and chart share one coordinate, so a burst of notches flows across
             // the fold without a pause. Reversing direction starts from the displayed zoom
             // and clears opposing spring velocity so fast wheel gestures never overshoot.
@@ -432,7 +432,7 @@ namespace Orbis.Flat
             zoomVelocity=(float)velocity;
             // Unfolding always captures the viewport centre, independent of the wheel cursor.
             if(desired<FoldZoom&&!locked)Capture(viewCamera.pixelRect.center,day);
-            if(!IsFlat)zoomAnchor=false;
+            if(!IsFlat || MovingShipment!=0)zoomAnchor=false;
             else if(!zoomAnchor||screen!=zoomScreen||zoom==targetZoom)
             {
                 if(InStreetPlane)

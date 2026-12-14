@@ -802,6 +802,160 @@ namespace Orbis.Flat
             Check(walking>0 && submerged==0,"pedestrians do not follow the deck");
         }
 
+        static bool Depot(CityBuilding b) => b.Construction==0 && b.Kind is
+            CityBuildingKind.FarmGranary or CityBuildingKind.Warehouse or CityBuildingKind.Granary or
+            CityBuildingKind.Market or CityBuildingKind.TradeMarket or CityBuildingKind.Store or CityBuildingKind.TimberYard;
+        static async Task CheckFreight()
+        {
+            var centre=site.Offset(new Vector2(98,-126));
+            foreach(int era in new[]{2,5})
+            {
+                CityMapLayer.PreviewEra=era;
+                await CentreOn(centre,61);
+                await Wait(()=>demo.Roads.Links.Any(l=>l.AccessA!=null && l.AccessB!=null &&
+                    (l.A.Key==55 && l.B.Key==-11 || l.B.Key==55 && l.A.Key==-11) &&
+                    Math.Max(l.AccessA.Era,l.AccessB.Era)==era),"terminal survey "+era,70);
+                await Frames(155);
+                var link=demo.Roads.Links.First(l=>l.A.Key==55 && l.B.Key==-11 || l.B.Key==55 && l.A.Key==-11);
+                int good=0, count=0;
+                foreach(var city in new[]{link.A,link.B})
+                {
+                    var plan=demo.CityMaps.StreetPlan(city.Key);
+                    if(plan==null)continue;
+                    var bays=plan.Layout.Lots.SelectMany(l=>l.Buildings).Where(Depot).ToArray();
+                    var g=plan.City.Graph;
+                    var legs=city==link.A ? link.DriveA : link.DriveB;
+                    var point=city.LocalMetres(link.TravelAt(city==link.A?0:1));
+                    var end=new CityPoint(point.x,point.y);
+                    double dock=bays.Select(b=>CityPoint.Distance(end,b.Centre)).DefaultIfEmpty(-1).Min();
+                    int bad=0, wall=0;
+                    var parcel=city==link.A?link.AccessA:link.AccessB;
+                    foreach(var leg in legs)
+                    {
+                        var first=city.LocalMetres(leg.A);
+                        var second=city.LocalMetres(leg.B);
+                        if(parcel.Parcels.Blocked(new CityPoint(first.x,first.y),new CityPoint(second.x,second.y),.8))wall++;
+                        int n=Math.Max(1,(int)Math.Ceiling(leg.Angle/city.Scale/1.5));
+                        for(int k=0;k<=n;k++)
+                        {
+                            var v=city.LocalMetres(leg.At((double)k/n));
+                            if(!g.Edges.Any(e=>e.Alive && e.Class!=StreetClass.Rail &&
+                                CityGeometry.SegmentDistance(new CityPoint(v.x,v.y),g.PA(e),g.PB(e),out _) <.08)) bad++;
+                            count++;
+                        }
+                    }
+                    Report($"FREIGHT {city.Key} era={era} A*={demo.Roads.FreightRoutes} bays={parcel.Bays.Count} binding={(city==link.A?link.BayA:link.BayB)?.Kind} waypoint={legs.Length} terminal={point} nearest of {bays.Length} stalls={dock:f2} m offroad={bad} facade={wall}");
+                    Check(bad==0 && wall==0,"freight did not follow the drivable street");
+                    if(dock>=0 && dock<32) good++;
+                }
+                Check(good==2 && count>0 && link.BayA.HasValue && link.BayB.HasValue,"dispatch did not reach the market or warehouse");
+                await InspectFreight(link,era);
+            }
+        }
+
+        static async Task InspectFreight(TownRoadNetwork.Link link,int era)
+        {
+            var w=demo.Empire;
+            var a=link.A; var b=link.B;
+            var origin=a.Village?a:b;
+            var sink=a.Village?b:a;
+            var stocks=FlatHarvestResources.Of(app.World);
+            var vs=stocks.CityStock(EC.OverlandEconomyDirector.StockIdForSite(origin.Key,true));
+            var dest=stocks.CityStock(sink.Key);
+            vs.Wood=40; vs.Grain=2; dest.Grain=40; dest.Wood=3;
+            app.SetFieldSaveTestPause(true);
+            var booking=EC.OverlandEconomyDirector.TryCreateDemandDispatch(w,a.Key,a.Village,a.Name,a.City.Id,a.Realm,a.Family,
+                b.Key,b.Village,b.Name,b.City.Id,b.Realm,b.Family,24);
+            Check(booking!=null && booking.Payload.Wood>0,"dispatch did not pick up timber");
+            link.Dispatches.Add(booking);
+            int timber=booking.Payload.Wood;
+            float seconds=booking.TravelDurationSeconds;
+            float handling=seconds*booking.HandlingFraction;
+            void Step(float dt) => EC.OverlandEconomyDirector.TickDispatch(w,booking,dt,1);
+            float ppm=(float)(2*Math.PI/app.World.Width)/sink.Scale;
+            Step(seconds*.5f);
+            await CentreOn(link.TravelAt(booking.LinkProgress),68);
+            await Frames(10);
+            Check(link.DispatchActors.TryGetValue(booking.Id,out var symbol) && symbol && symbol.gameObject.activeInHierarchy,
+                "dispatch missing from regional view");
+            Shot("supply-route-"+era);
+            Step(seconds*.5f-handling*.68f);
+            var entry=link.TravelAt(booking.LinkProgress);
+            await CentreOn(sink.Location,ppm*5);
+            await Wait(()=>demo.InStreets,"freight streets");
+            await CentreOn(entry,ppm*56);
+            await Frames(16);
+            var layer=demo.Streets;
+            Report($"TRADE era={era} city={layer.Site.Key} wheels={layer.LastWheel:f1}m parts={layer.PackagesDrawn} porters={layer.PortersDrawn} near={layer.CarriersDrawn} camera={layer.Frame.Centre} target={layer.LastHub} trip={booking.Progress:f3}");
+            Check(layer.HasCarrier(booking) && !symbol.gameObject.activeInHierarchy && layer.PortersDrawn>0 &&
+                layer.PackagesDrawn>0 && dest.Wood==3,"unloading is not rendered once in street layer before settlement");
+            Check(layer.FreightAt(layer.Frame.Screen(layer.LastHub+Vector3.up),out var caption) && caption.Contains("木材"),"freight hover missing");
+            Shot("unload-"+era);
+            float wheels=layer.LastWheel;
+            int bundles=layer.PackagesDrawn;
+            Step(handling*.59f);
+            await Frames(8);
+            Check(layer.LastWheel==wheels && layer.PackagesDrawn<bundles && dest.Wood==3,"wheels turn while stopped or cargo settled prematurely");
+            Shot("pallet-"+era);
+            Step(handling*.1f);
+            Check(booking.Returning && booking.Payload.Grain>0 && dest.Wood==3+timber,"wrong warehouse on first settlement");
+            Step(seconds*booking.HandlingFraction*.86f);
+            await Frames(10);
+            Shot("return-grain-"+era);
+            int grain=booking.Payload.Grain;
+            float rest=booking.Progress*seconds;
+            Step(rest*.18f);
+            await CentreOn(link.TravelAt(booking.LinkProgress),ppm*64);
+            await Frames(6);
+            Check(layer.HasCarrier(booking) && layer.LastWheel!=wheels && layer.PortersDrawn==0,"loaded vehicle did not leave the terminal");
+            nav.TrackShipment(booking.Id,link.TravelAt(booking.LinkProgress),ppm*64,app.CalendarDay);
+            await Frames(20);
+            Shot("enroute-"+era);
+            if(era==2)Check(layer.DriversDrawn>0,"no driver on the loaded wagon");
+            float spin=layer.LastWheel;
+            Step(.05f);
+            await Frames(5);
+            Check(Math.Abs(layer.LastWheel-spin)>.02f && layer.HasCarrier(booking),"wheels did not advance with shipment");
+            await Frames(16);
+            Check(nav.MovingShipment==booking.Id && demo.Roads.LocateShipment(booking,out var followed) &&
+                TownRoadNetwork.Separation(nav.ChartCentre,followed)<.25f*sink.Scale,"tracking did not keep up with the party");
+            Report($"TRACK era={era} tracking={nav.MovingShipment} low roofs={layer.ForegroundRoofs} yields={layer.TrafficYields}");
+            nav.Drag(new Vector2(15,0));
+            Check(nav.MovingShipment==0,"manual pan did not release moving party");
+            if(era==5)
+            {
+                var doc=app.GetComponentInChildren<UIDocument>();
+                var panel=doc.panelSettings;
+                var last=panel.targetTexture;
+                bool clears=panel.clearColor; Color before=panel.colorClearValue;
+                var target=new RenderTexture(Screen.width,Screen.height,24,RenderTextureFormat.ARGB32);
+                try
+                {
+                    panel.targetTexture=target; panel.clearColor=true; panel.colorClearValue=Color.clear;
+                    await Frames(10);
+                    demo.OpenCityWindow(sink,2);
+                    await Frames(26);
+                    var ledger=doc.rootVisualElement.Q<VisualElement>("townFreightLedger");
+                    var row=ledger.Query<Button>().ToList().FirstOrDefault(q=>q.tooltip?.Contains(booking.LeaderName)==true && q.text.Contains("谷物"));
+                    Check(row!=null,"no row for the returning party");
+                    FlatPlayViewCapture.SavePng(Path.Combine(Folder,"shipment-ledger.png"),cam,target);
+                    Press(row);
+                    await Frames(45);
+                    Check(!demo.IsCityWindowOpen,"freight row not interactive");
+                }
+                finally
+                {
+                    panel.targetTexture=last;panel.clearColor=clears;panel.colorClearValue=before;
+                    target.Release(); UnityEngine.Object.Destroy(target);
+                }
+            }
+            Step(seconds);
+            await Frames(8);
+            Check(booking.IsFinished && nav.MovingShipment==0 && !w.OverlandDispatches.Contains(booking) && vs.Grain==2+grain,
+                "settlement failed on the final return");
+            Report($"FREIGHT PASS {era}: {timber} timber delivered, {grain} grain returned, single vehicle across zoom and unload");
+        }
+
         static async Task CheckLinks()
         {
             var catalogue=new TownSiteCatalog(site.City.World);
@@ -1269,6 +1423,10 @@ namespace Orbis.Flat
                 if (Mode=="Bridges")
                 {
                     await CheckBridges(); Report("PASS"); code=0;return;
+                }
+                if (Mode=="Freight")
+                {
+                    await CheckFreight(); Report("PASS"); code=0;return;
                 }
                 if (Mode=="Links")
                 {

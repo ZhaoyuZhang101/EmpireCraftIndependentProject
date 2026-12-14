@@ -20,6 +20,8 @@ namespace Orbis.Flat
             internal CityStreetAccess RejectedA, RejectedB;
             internal int StreetRevision = -1;
             internal TownMapRoad.Leg[] DriveA, DriveB;
+            internal CityStreetAccess.Bay? BayA, BayB;
+            internal bool SurveyA, SurveyB;
             static double Extent(TownMapRoad.Leg[] legs) => legs==null || legs.Length==0 ? 0 : legs[legs.Length-1].End;
             internal double TripLength => Extent(DriveA) + Road.TotalLength + Extent(DriveB);
 
@@ -49,6 +51,7 @@ namespace Orbis.Flat
             public Transform WorkerCart;
             public readonly List<OverlandDispatch> Dispatches = new List<OverlandDispatch>();
             public readonly Dictionary<long, Transform> DispatchActors = new Dictionary<long, Transform>();
+            public readonly Dictionary<long, MeshFilter> CargoModels = new();
             public readonly Dictionary<long, bool> DispatchModern = new Dictionary<long, bool>();
             public float TravelSeconds;
             public float NextDemandPoll;
@@ -344,6 +347,7 @@ namespace Orbis.Flat
             BeginModernFrame();
             float simDt = advancing ? Mathf.Clamp(stepDt, 0f, 0.25f) : 0f;
             JoinPublishedStreets();
+            StepApproaches();
             if (boundWorld != null) { SyncEmpireLinks(); PollFreight(boundWorld,simDt); }
             if (empire != null && awaitingRoad.Count > 0) ReconnectDispatches(empire, simDt);
 
@@ -397,6 +401,7 @@ namespace Orbis.Flat
                                 if (blockedActor) UnityEngine.Object.Destroy(blockedActor.gameObject);
                                 link.DispatchActors.Remove(d.Id);
                                 link.DispatchModern.Remove(d.Id);
+                                link.CargoModels.Remove(d.Id);
                             }
                             link.Dispatches.RemoveAt(di);
                         }
@@ -438,13 +443,14 @@ namespace Orbis.Flat
                                 if (doneActor) UnityEngine.Object.Destroy(doneActor.gameObject);
                                 link.DispatchActors.Remove(d.Id);
                                 link.DispatchModern.Remove(d.Id);
+                                link.CargoModels.Remove(d.Id);
                             }
                             link.Dispatches.RemoveAt(di);
                             continue;
                         }
 
                         ActiveDispatchCount++;
-                        if (!nearby || !showParties)
+                        if (!nearby || !showParties || StreetView?.HasCarrier(d)==true)
                         {
                             if (link.DispatchActors.TryGetValue(d.Id,out var sleeping) && sleeping && sleeping.gameObject.activeSelf)
                                 sleeping.gameObject.SetActive(false);
@@ -457,8 +463,14 @@ namespace Orbis.Flat
                                 UnityEngine.Object.Destroy(oldActor.gameObject);
                             link.DispatchActors[d.Id] = CreateDispatchActor(d, wantModern);
                             link.DispatchModern[d.Id] = wantModern;
+                            if (d.IsFreight) link.CargoModels[d.Id]=link.DispatchActors[d.Id].GetComponent<MeshFilter>();
                         }
                         if (!link.DispatchActors.TryGetValue(d.Id, out var actor) || !actor) continue;
+                        if (d.IsFreight && link.CargoModels.TryGetValue(d.Id,out var filter) && filter)
+                        {
+                            var visual=TownArchitecture.CarrierIcon(wantModern,d.LoadFraction>.35f);
+                            if(filter.sharedMesh!=visual)filter.sharedMesh=visual;
+                        }
                         float prog = Mathf.Clamp01(d.LinkProgress);
                         var loc = link.TravelAt(prog);
                         float townScale = Mathf.Max(link.A.Scale, link.B.Scale);
@@ -475,9 +487,11 @@ namespace Orbis.Flat
                         bool movingIncreasing = (d.ForwardOnLink && d.Phase == OverlandPhase.Outbound) ||
                                                 (!d.ForwardOnLink && d.Phase == OverlandPhase.Returning);
                         var ahead = link.TravelAt(prog + (movingIncreasing ? .003f : -.003f));
+                        var behind = link.TravelAt(prog + (movingIncreasing ? -.003f : .003f));
                         var frame = PlanetCoordinateSystem.LocalFrame(loc, default, 1);
                         var dir = frame.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(ahead));
-                        actor.rotation *= Quaternion.Euler(0f, (float)Math.Atan2(dir.X, dir.Y) * Mathf.Rad2Deg, 0f);
+                        var tail = frame.DirectionToLocal(PlanetCoordinateSystem.SurfaceNormal(behind));
+                        actor.rotation *= Quaternion.Euler(0f, (float)Math.Atan2(dir.X-tail.X, dir.Y-tail.Y) * Mathf.Rad2Deg, 0f);
                         float laneOff = wantModern ? DispatchLaneOffsetRadians(link) : 0f;
                         if (laneOff != 0f) actor.position += actor.right * laneOff;
 
@@ -494,6 +508,7 @@ namespace Orbis.Flat
 
         Transform CreateDispatchActor(OverlandDispatch d, bool modern)
         {
+            if(d.IsFreight) return TownArchitecture.SupplyVehicle(root,modern).transform;
             Transform tr;
             if (modern)
             {
@@ -666,6 +681,7 @@ namespace Orbis.Flat
                 if (tr) { tr.gameObject.SetActive(false); UnityEngine.Object.Destroy(tr.gameObject); }
             link.DispatchActors.Clear();
             link.DispatchModern.Clear();
+            link.CargoModels.Clear();
             // Changing terrain, camera focus or a slot discards geometry only. Cargo
             // remains in transit at its saved progress and can attach to the new strip.
             foreach (var dispatch in link.Dispatches) if (!dispatch.IsFinished) awaitingRoad.Add(dispatch);
@@ -674,6 +690,7 @@ namespace Orbis.Flat
 
         public void Clear()
         {
+            approach?.Dispose(); approach=null;
             HidePioneers(); ClearScholars(); ClearHouseholds(); ClearModern(); ClearDistrictJoins();
             foreach (var link in links) Remove(link);
             links.Clear(); tried.Clear();

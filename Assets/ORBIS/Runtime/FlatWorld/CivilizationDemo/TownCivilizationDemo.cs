@@ -563,6 +563,7 @@ namespace Orbis.Flat
         {
             if (suspended || released) return;
             suspended = true;
+            if(nav)nav.EndShipmentTracking();
             CloseFieldBattle(returnToMap: false);
             CloseCityWindow();
             SetDetail(null);
@@ -583,6 +584,7 @@ namespace Orbis.Flat
             string text = null;
             if (overTerrain && InStreets && streetView.PersonAt(screen,out var resident))
                 text = resident.Name + " · " + streetView.Activity(resident);
+            else if (overTerrain && InStreets && streetView.FreightAt(screen,out text)) { }
             else if (overTerrain && InStreets && streetView.GateAt(screen,out int gate)) text = streetView.GateTip(gate);
             else if (overTerrain && InStreets && streetView.WallAt(screen,out int section)) text = streetView.WallTip(section);
             else if (overTerrain && InStreets && streetView.RoomAt(screen,out var building)) text = streetView.RoomTip(building);
@@ -604,6 +606,7 @@ namespace Orbis.Flat
                 refreshIn = 0;
             }
             if (catalog.Refresh()) PublishCatalog();
+            UpdateTrackedShipment();
             AdvanceBackground(host.CalendarDay, sun);
             paths.BeginResidentFrame(MaxResidentPaths);
             int day = (int)Math.Floor(host.CalendarDay);
@@ -792,7 +795,8 @@ namespace Orbis.Flat
                 // with the camera on a town, a button under its name opens the real-scale view
                 bool enter = overTown && host.StreetViewEnabled && activeBattle == null && detailed == null;
                 if (enter && focus.Scale > 0 && CityMapLayer.PixelsPerMetre(nav, focus, tileAngle) > LivingCitySurface.StartPpm)
-                    streetView ??= new LivingCitySurface(cameraView,paths,host.TerrainTrees);
+                    streetView ??= new LivingCitySurface(cameraView,paths,host.TerrainTrees) { Roads=roads };
+                roads.StreetView=streetView;
                 if (!ReadingRegister && InStreets && (!enter || streetView.Site.Key != focus.Key)) ClosePerson();
                 if (enter && streetView != null) states[focus.Key].SampleNightWatch(host.CalendarDay,sun);
                 streetView?.Tick(nav, cityMaps, enter ? focus : null, tileAngle, Time.unscaledDeltaTime,
@@ -819,7 +823,7 @@ namespace Orbis.Flat
                 roads.DrawHouseholds(empire,nav,cameraView,center,ViewRadius(),roads.CurrentMapMonth(empire,host.CalendarDay),advancing,names?hud:null);
             else roads.HideHouseholds();
             float outdoorRadius = tileAngle * (.24f + inputMargin);
-            bool nearParty = showParties && (Time.unscaledTime < outdoorZoomUntil ||
+            bool nearParty = showParties && (nav.MovingShipment!=0 || Time.unscaledTime < outdoorZoomUntil ||
                 gathering.HasWorkNear(center, outdoorRadius) || roads.HasPioneerNear(center, outdoorRadius));
             nav.SetTownZoomAvailable(overTown || overFieldBattle || nearParty);
             bool enterStreets = FlatCityMaps && overTown && host.StreetViewEnabled && detailed == null &&

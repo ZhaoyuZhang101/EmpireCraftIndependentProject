@@ -29,6 +29,7 @@ namespace Orbis.Flat
         internal string Name => Record != null ? Record.FullName() : Household?.Name ?? localName;
         internal int Age => Record != null ? Record.Age() : Household?.Age ?? localAge;
         internal Vector2 Position;
+        internal float TrafficWait;
         internal Vector3 Feet, Head;
         internal bool Drawn, AtNight, InNightMarket, Carrying, AtCourt;
         internal TownStreetMotion Motion;
@@ -76,6 +77,18 @@ namespace Orbis.Flat
             TownStreetDuty.Market => "照看摊位", TownStreetDuty.Porter => "搬卸货物", TownStreetDuty.Artisan => "整理工具",
             TownStreetDuty.Farmer => "查看农具", TownStreetDuty.Neighbour => "与街坊交谈", TownStreetDuty.Play => "蹲在路边玩耍", _ => "在路旁歇脚"
         };
+
+        // Render-only member of an existing freight party or work group.
+        // This does not add a new person to a city or its population ledger.
+        internal TownCrowdResident(string name,uint seed,TownProfession job,bool female)
+        {
+            localName=name; localAge=20+(int)(seed%35);
+            Appearance=seed; Female=female; Style=(int)(Hash(seed+3)%6);
+            Profession=job;
+            duty=job==TownProfession.Porter?TownStreetDuty.Porter:TownStreetDuty.Artisan;
+            PoseOffset=Fraction(seed+15)*1.8f;
+            stride=1.16f;
+        }
 
         internal TownCrowdResident(TownSite site, int slot, Person record, TownCrowdRoute route, uint seed, bool meeting,
             int routeRank = 0, int routeBudget = 1, int preferredSide = 0, Person companion = null, float meetAt = 0)

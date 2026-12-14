@@ -55,7 +55,7 @@ namespace EmpireCraft.Core
             }
         }
 
-        string caption;
+        string caption, manifest;
         FreightStop captionStop;
         OverlandPhase captionPhase;
 
@@ -65,17 +65,22 @@ namespace EmpireCraft.Core
             // names, cargo lists and counts on every rendered frame.
             var stop=Stop;
             if (caption!=null && stop==captionStop && Phase==captionPhase) return caption;
+            manifest=null;
             captionStop=stop;
             captionPhase=Phase;
             string title=KindTitle();
             string head=$"{title} · {(IsFreight?PartySize:MigrantsCount)}人";
-            if(!IsFreight) return caption=$"{head}\\n{FromName}→{ToName}";
+            if(!IsFreight) return caption=$"{head}\n{FromName}→{ToName}";
             string cargo=Payload.IsEmpty ? (Returning?"空车返程":"采买"+OverlandCargoBundle.NameOf(DesiredBuyType)) :
                 (stop==FreightStop.Loading ? "装货 " : stop==FreightStop.Unloading ? "卸货 " : Returning ? "载回 " : "运 ")+Payload.Summary();
-            return caption=$"{head} · {Destination}\\n{cargo}";
+            return caption=$"{head} · {Destination}\n{cargo}";
         }
 
-        public string Manifest() => $"{MapCaption()}\\n{LeaderName} · {RealmName}\\n{DemandReason}";
+        public string Manifest()
+        {
+            string cargo=MapCaption();
+            return manifest??=$"{cargo}\n{LeaderName} · {RealmName}\n{DemandReason}";
+        }
     }
 
     /// <summary>

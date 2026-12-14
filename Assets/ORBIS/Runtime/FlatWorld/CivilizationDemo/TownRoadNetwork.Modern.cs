@@ -66,6 +66,7 @@ namespace Orbis.Flat
         internal bool LinkUsesModernVehicles(Link link)
         {
             if (link == null) return false;
+            if(link.AccessA?.Era>=5 || link.AccessB?.Era>=5)return true;
             return StageOf(link.A) >= TownModernStage.Metropolis || StageOf(link.B) >= TownModernStage.Metropolis;
         }
 
