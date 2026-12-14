@@ -30,6 +30,7 @@ namespace Orbis.Flat
         internal int Age => Record != null ? Record.Age() : Household?.Age ?? localAge;
         internal Vector2 Position;
         internal CityBuilding AtWork;
+        internal bool HasBasket => Carrying && AtWork==null;
         internal LabourCycle Assignment;
         internal float TrafficWait;
         internal Vector3 Feet, Head;

@@ -55,6 +55,11 @@ namespace Orbis.Flat
             var ledger = site.City;
             int count = Mathf.Min(TownCrowdPopulation.Capacity,Mathf.Max(0,site.Population - Town.People.Length));
             count = Mathf.Min(count,Mathf.CeilToInt(Mathf.Sqrt(Mathf.Max(1,site.Population))*(site.Village ? 1.55f : 4f)));
+            // A large parent population may arrive before its first street exists.
+            // Four or five passers-by per occupied plot, plus the paid crew, is
+            // enough to populate that street without filling every doorstep.
+            if (plan.City.Contracts is CityConstructionBook book)
+                count=Mathf.Min(count,Mathf.Max(6,book.Finished*5+book.Active*3));
             int revision=ledger?.World.Residents.Revision(ledger)??0;
             int lives=ledger?.World.Lives.Revision??0;
             if (residents.Count == count && censusMonth == (ledger?.World.Month ?? 0) && revision==censusRevision && lives==livesRevision) return;
@@ -85,13 +90,16 @@ namespace Orbis.Flat
             if (!site.Village && ledger != null)
             {
                 var world=ledger.World;
+                // Reserve a few local slots for the active shifts. A scholar or
+                // a visiting child cannot fill a carpenter's slot by accident.
+                int civilSlots = count-Mathf.Min(count/2,workOrders.Count*5);
                 PersonRegister.Collect(world,ledger,prominent);
                 foreach (var p in prominent)
                 {
-                    if (residents.Count>=count) break;
+                    if (residents.Count>=civilSlots) break;
                     if (represented.Contains(p.Id) || !Eligible(p,ledger)) continue;
                     var record=world.Lives.For(p);
-                    if (record!=null && record.LastContact==world.Month && residents.Count+1<count)
+                    if (record!=null && record.LastContact==world.Month && residents.Count+1<civilSlots)
                     {
                         var friend=world.PersonByKey(record.Friend);
                         if (friend!=null && world.Lives.For(friend)?.Friend==p.Id &&
@@ -111,7 +119,7 @@ namespace Orbis.Flat
                     Resident(p);
                 }
                 var present=world.Residents.In(ledger);
-                for(int i=0;i<present.Count && residents.Count<count;i++)
+                for(int i=0;i<present.Count && residents.Count<civilSlots;i++)
                 {
                     var p=present[i];
                     if (!represented.Contains(p.Id) && Eligible(p,ledger)) Resident(p);

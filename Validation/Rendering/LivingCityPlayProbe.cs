@@ -838,7 +838,8 @@ namespace Orbis.Flat
             var layer=demo.Streets;
             Report($"BUILD paid={lot.ContractIndex} night={state.IsNight} streets={layer?.WalkersDrawn} workers={layer?.BuildersDrawn} population={site.Population} routes={layer?.Residents.Count} ppm={nav.PixelsPerTile/ppt}");
             Shot("site");
-            Check(layer.BuildersDrawn>0,"no builders on the paid scaffold");
+            Check(layer.ResidentCount>=6 && layer.ResidentCount<=22,"the first three homes cannot supply a metropolitan crowd");
+            Check(layer.BuildersDrawn==3,"unfilled jobs on the paid scaffold");
             var builder=layer.Residents.First(r=>r.AtWork!=null && r.Drawn);
             Check(builder.Age>=18 && !builder.IsRoyal && builder.AtWork==lot && layer.Activity(builder).Contains("施工"),"wrong construction roster");
             await CentreOn(site.Offset(builder.Position),ppt*54);

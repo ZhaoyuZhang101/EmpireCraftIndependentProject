@@ -50,7 +50,7 @@ namespace Orbis.Flat
 
             Batch DetailBatch(int sex,TownCrowdResident resident)
             {
-                if (!detailed || resident.Carrying) return null; // LOD includes the rigged basket
+                if (!detailed || resident.HasBasket) return null; // LOD includes the rigged basket
                 int look=sex+2*(resident.Style%3);
                 if (near[look]!=null) return near[look];
                 Mesh mesh;

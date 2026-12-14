@@ -185,7 +185,7 @@ namespace Orbis.Flat
                     look.y = Mathf.Repeat(look.y, 10f) + ModernOutfitFor(person.Profession, (person.Record?.Id ?? slot) * 31 + person.Style) * 10f;
                     hat = 0f;
                 }
-                if (person.Carrying && hat < 2f) hat += 2f;
+                if (person.HasBasket && hat < 2f) hat += 2f;
                 look.w = PackLookW(hat, person.AgeClass, person.Running);
                 batch.Looks[i] = look;
                 batch.Matrices[i] = matrix;
