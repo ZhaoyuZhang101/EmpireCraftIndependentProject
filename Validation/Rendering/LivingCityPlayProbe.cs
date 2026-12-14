@@ -1614,6 +1614,20 @@ namespace Orbis.Flat
                 var grip=actor.HandPoint;
                 actor.SetLabour(cycle,1.091f);
                 Check(actor.HandPoint==grip && actor.CurrentLabour==cycle,"pause jitter on "+cycle);
+                float window=LabourPose.Period(cycle)/LabourPose.Frames;
+                int good=0;
+                for(int k=0;k<LabourPose.Frames;k++)
+                {
+                    actor.SetLabour(cycle,(k+.5f)*window);
+                    var left=LabourPose.At(cycle,k).PropPosition(cycle);
+                    var right=LabourPose.At(cycle,(k+1)%LabourPose.Frames).PropPosition(cycle);
+                    renderer.GetPropertyBlock(block);
+                    var pose=block.GetVector("_HanPose");
+                    if ((actor.HandPoint-(left+right)*.5f).magnitude<.001f &&
+                        pose.x==LabourPose.Index(cycle,k) && pose.y==LabourPose.Index(cycle,(k+1)%LabourPose.Frames) &&
+                        Mathf.Abs(pose.z-.5f)<.001f)good++;
+                }
+                Check(good==LabourPose.Frames,"tool/head motion still advances by whole frames: "+cycle+" "+good);
                 actor.SetMotion(1,false);
                 renderer.GetPropertyBlock(block);
                 Check(actor.CurrentLabour==LabourCycle.None && block.GetTexture("_HanAtlas")!=tex,
@@ -2190,6 +2204,8 @@ namespace Orbis.Flat
                 panel.targetTexture=last;panel.clearColor=clears;panel.colorClearValue=before;
                 target.Release(); UnityEngine.Object.Destroy(target);
             }
+            double lunch=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+            app.World.Day+=lunch-Math.Floor(lunch);
             nav.BeginTownView(site.Location,ppt*6f,app.CalendarDay);
             await Wait(()=>demo.InStreets && demo.Streets.ResidentCount>0,"recorded walkers");
             await Frames(16);
@@ -2214,6 +2230,39 @@ namespace Orbis.Flat
             Report($"meeting frames={meetings} closest={nearest:F2}m youth={At(child).AgeClass} visitor={visitor.Id} style={b.Style}");
             Check(meetings>=5,"acquaintances never talk");
             Shot("street-visitors");
+            int talks=0;
+            for (int tick=0;tick<240;tick++)
+            {
+                a.ComputeScheduledState(tick*.1f,out _,out _,out _,out _);
+                b.ComputeScheduledState(tick*.1f,out _,out _,out _,out _);
+                if(a.Conversing && b.Conversing && a.Craft!=LabourCycle.None && b.Craft!=LabourCycle.None)
+                    talks++;
+            }
+            Check(talks>5,"recorded neighbours only stand rigidly when conversing");
+            Check(a.Route.ConversationSpot(out float spot),"dialogue missing a pavement");
+            a.Route.SampleLocal(spot,0,out var meeting,out _,out _);
+            await CentreOn(site.Offset(meeting),ppt*69);
+            await Frames(17);
+            layer=demo.Streets;
+            int peopleShots=0;
+            for(int tick=0;tick<228 && peopleShots<2;tick++)
+            {
+                layer.Tick(nav,demo.CityMaps,site,Mathf.PI*2/app.World.Width,.11f,layer.Town,.11f);
+                a=At(teacher);b=At(visitor);
+                if(a is not {Conversing:true,Drawn:true} || b is not {Conversing:true,Drawn:true})continue;
+                float t=Mathf.Repeat(a.ConversationClock,6.4f);
+                if(Mathf.Abs(t-(peopleShots==0?1.45f:4.65f))>.09f)continue;
+                Check(Mathf.Abs(Mathf.Abs(a.ConversationClock-b.ConversationClock)-3.2f)<.002f &&
+                    a.Craft==LabourCycle.Converse && b.Craft==LabourCycle.Converse,"conversation timing out of step");
+                int poses=layer.GearPieces;
+                await Frames(2);
+                Shot(peopleShots==0?"greeting":"answer");
+                Report($"DIALOGUE phase={t:F2} gap={Vector2.Distance(a.Position,b.Position):F2}m attachments={poses}");
+                peopleShots++;
+            }
+            Check(peopleShots==2,"street pair did not take turns");
+            await CentreOn(site.Location,ppt*6f);
+            await Frames(10);
             var other=w.Cities.FirstOrDefault(c=>c.Alive && c!=here && w.Lives.Travel(visitor,c));
             Check(other!=null,"test destination unreachable");
             await Frames(10);

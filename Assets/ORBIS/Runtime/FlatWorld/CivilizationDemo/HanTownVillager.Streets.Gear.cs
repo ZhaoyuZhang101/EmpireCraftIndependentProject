@@ -39,8 +39,9 @@ namespace Orbis.Flat
                 }
             }
 
-            public Matrix4x4 SocketPose(Socket key,Vector4 pose)
+            public Matrix4x4 SocketPose(Socket key,Vector4 pose,bool gestures=false)
             {
+                if(gestures)return LabourPose.Attachment(pose,SocketControls[(int)key]);
                 int i=(int)pose.y*SocketControls.Length+(int)key;
                 if ((uint)i>=sockets.Length) return Matrix4x4.identity;
                 var m=sockets[i];
@@ -76,7 +77,7 @@ namespace Orbis.Flat
                 GearQueue=null;
             }
 
-            void Dress(TownCrowdResident p,Matrix4x4 model,int fit)
+            void Dress(TownCrowdResident p,Matrix4x4 model,int fit,bool gestures=false)
             {
                 bool reigns=(p.Roles&LifeRole.Ruler)!=0;
                 if (p.IsRoyal)
@@ -107,7 +108,7 @@ namespace Orbis.Flat
                         gear.Add(key,piece);
                     }
                     var point=assets.FitSocket(bind,fit);
-                    var mat=model*assets.SocketPose(bone,p.Pose)*Matrix4x4.Translate(point);
+                    var mat=model*assets.SocketPose(bone,p.Pose,gestures)*Matrix4x4.Translate(point);
                     if(kind==StreetGear.Diadem) CrownPosition=mat.GetColumn(3);
                     GearQueue(piece,mat);
                     GearPieces++;

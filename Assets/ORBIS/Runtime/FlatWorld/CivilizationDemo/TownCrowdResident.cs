@@ -20,6 +20,7 @@ namespace Orbis.Flat
         internal readonly Person Companion;
         internal readonly uint Appearance;
         internal bool Conversing { get; private set; }
+        internal float ConversationClock { get; private set; }
         internal int TalkSide { get; }
         internal bool IsOfficial => (Roles&(LifeRole.Officer|LifeRole.Commander|LifeRole.Governor))!=0;
         internal bool IsRoyal => (Roles&(LifeRole.Ruler|LifeRole.Heir|LifeRole.Royal))!=0;
@@ -85,7 +86,8 @@ namespace Orbis.Flat
         {
             get
             {
-                if(Motion==TownStreetMotion.Walk || AgeClass!=0 || Age<16 || AtCourt || IsRoyal || Conversing ||
+                if(Conversing && AgeClass==0 && !AtCourt && !AtNight) return LabourCycle.Converse;
+                if(Motion==TownStreetMotion.Walk || AgeClass!=0 || Age<16 || AtCourt || IsRoyal ||
                    IsOfficial || (AtNight && !InNightMarket))return LabourCycle.None;
                 if(IsScholar)return LabourCycle.Read;
                 if(Motion!=TownStreetMotion.Work || Record!=null)return LabourCycle.None;
@@ -229,7 +231,9 @@ namespace Orbis.Flat
                 float reach=Mathf.Min(5.6f,Mathf.Min(meetAt,route.Length-meetAt)-.40f);
                 end=meetAt+TalkSide*.54f;
                 start=route.PavementStop(meetAt+TalkSide*reach,TalkSide>0);
-                lane=route.ModernSidewalk?route.VisualHalfWidth*.84f:0f;
+                // Pause near the edge of an older shared street. Both
+                // neighbours use the same verge and face each other.
+                lane=route.ModernSidewalk ? route.VisualHalfWidth*.84f : route.Width*.68f;
                 ActiveLane=lane;
                 stride=Mathf.Abs(end-start)/Mathf.Max(1f,reach-.54f);
                 stop=6.4f;
@@ -289,6 +293,7 @@ namespace Orbis.Flat
                 bool home=part>=walk+stop;
                 stationary=part>=walk && !home;
                 Conversing=stationary && !AtNight;
+                ConversationClock=part-walk+(TalkSide>0 ? stop*.5f : 0);
                 distance=home ? Mathf.Lerp(end,start,(part-walk-stop)/walk) : Mathf.Lerp(start,end,part/walk);
                 baseLane=lane;
                 returning=home ? TalkSide<0 : TalkSide>0;

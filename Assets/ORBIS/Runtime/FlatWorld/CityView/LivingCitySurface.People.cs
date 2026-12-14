@@ -193,7 +193,9 @@ namespace Orbis.Flat
                 if (WalkersDrawn+LabourersDrawn+PortersDrawn+DriversDrawn>=actors.Limit) continue;
                 var rot = Quaternion.LookRotation(new Vector3(facing.x,0,facing.y),Vector3.up);
                 var craft=frame.PixelsPerMetre>=8f?r.Craft:LabourCycle.None;
-                actors.Add(r,i,Matrix4x4.TRS(at,rot,Vector3.one),craft==LabourCycle.None?streetTime:streetTime+r.PoseOffset,craft);
+                float clipTime=craft==LabourCycle.None ? streetTime :
+                    craft==LabourCycle.Converse ? r.ConversationClock : streetTime+r.PoseOffset;
+                actors.Add(r,i,Matrix4x4.TRS(at,rot,Vector3.one),clipTime,craft);
                 r.Drawn = walkers[i].InView = true;
                 r.Feet = at;
                 r.Head = at + Vector3.up*(1.68f*size);

@@ -190,8 +190,8 @@ namespace Orbis.Flat
                 batch.Looks[i] = look;
                 batch.Matrices[i] = matrix;
                 batch.Ids[i] = (Color)ReadbackColor(slot);
-                if (special && detailed && person.AgeClass==0 && GearQueue!=null && job==LabourCycle.None)
-                    Dress(person,matrix,sex+2*(person.Style%3));
+                if (special && detailed && person.AgeClass==0 && GearQueue!=null && job is LabourCycle.None or LabourCycle.Converse)
+                    Dress(person,matrix,sex+2*(person.Style%3),job==LabourCycle.Converse);
             }
 
             internal void Draw(Camera camera, int layer, Vector3 radial, Vector3 north)

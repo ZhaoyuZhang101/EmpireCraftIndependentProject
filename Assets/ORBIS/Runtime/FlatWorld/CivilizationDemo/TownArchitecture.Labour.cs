@@ -4,13 +4,13 @@ namespace Orbis.Flat
 {
     public static partial class TownArchitecture
     {
-        static readonly Mesh[] implements=new Mesh[(int)LabourCycle.Track+1];
+        static readonly Mesh[] implements=new Mesh[LabourPose.Count/LabourPose.Frames+1];
         internal static GameObject HeldImplement(Transform parent,Mesh mesh) => Instance(parent,"工器",mesh);
 
         // Tool origins are the grips on the authored civilian skeleton.
         internal static Mesh LabourTool(LabourCycle work)
         {
-            if(work is LabourCycle.None or LabourCycle.Hoist or LabourCycle.Sort)return null;
+            if(work is LabourCycle.None or LabourCycle.Hoist or LabourCycle.Sort or LabourCycle.Converse)return null;
             int id=(int)work;
             if(implements[id])return implements[id];
             var f=new Form(false);

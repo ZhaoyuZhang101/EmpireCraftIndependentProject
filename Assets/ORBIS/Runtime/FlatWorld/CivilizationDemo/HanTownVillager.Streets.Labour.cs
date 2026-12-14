@@ -7,7 +7,7 @@ namespace Orbis.Flat
     // The ordinary, guard and campaign atlases keep their native frame indices.
     internal enum LabourCycle : byte
     {
-        None,Till,Sow,Reap,Pick,Fell,Quarry,Pan,Net,Row,Hoist,Build,Sort,Inspect,Read,Track
+        None,Till,Sow,Reap,Pick,Fell,Quarry,Pan,Net,Row,Hoist,Build,Sort,Inspect,Read,Track,Converse
     }
 
     internal readonly struct LabourPose
@@ -25,19 +25,42 @@ namespace Orbis.Flat
         internal readonly float Stroke;
         readonly Matrix4x4 trunk,neck,lower,upperL,foreL,handL,upperR,foreR,handR;
 
-        internal static int Count => (int)LabourCycle.Track*Frames;
+        internal static int Count => (int)LabourCycle.Converse*Frames;
         internal static float Period(LabourCycle job) => job switch
         {
             LabourCycle.Till=>1.52f, LabourCycle.Sow=>2.1f, LabourCycle.Reap=>1.46f,
             LabourCycle.Pick=>2.45f, LabourCycle.Fell=>1.75f, LabourCycle.Quarry=>1.42f,
             LabourCycle.Pan=>1.24f, LabourCycle.Net=>3.5f, LabourCycle.Row=>2.04f,
             LabourCycle.Hoist=>2.08f, LabourCycle.Build=>.93f, LabourCycle.Sort=>2.2f,
-            LabourCycle.Inspect=>2.56f, LabourCycle.Read=>4.2f, _=>3.2f
+            LabourCycle.Inspect=>2.56f, LabourCycle.Read=>4.2f, LabourCycle.Converse=>6.4f, _=>3.2f
         };
 
         internal static int Index(LabourCycle job,int frame) => ((int)job-1)*Frames+frame;
-        internal static int Frame(LabourCycle job,float seconds) =>
-            Mathf.Clamp((int)(Mathf.Repeat(seconds/Period(job),1f)*Frames),0,Frames-1);
+        // Keep both samples inside the same clip, including the final frame.
+        // The body, props and picking pass share this fractional frame pair.
+        internal static Vector4 Playback(LabourCycle job,float seconds)
+        {
+            float tick=Mathf.Repeat(seconds/Period(job),1f)*Frames;
+            int i=Mathf.Min((int)tick,Frames-1);
+            float f=tick-i;
+            int first=Index(job,i);
+            if (f<.0001f) return new Vector4(first,first,1,0);
+            return new Vector4(first,Index(job,i+1==Frames?0:i+1),f,0);
+        }
+        internal static void Grip(LabourCycle job,Vector4 frames,out Vector3 point,out Quaternion rotation)
+        {
+            ref readonly var a=ref Atlas.keys[(int)frames.x];
+            ref readonly var b=ref Atlas.keys[(int)frames.y];
+            point=Vector3.LerpUnclamped(a.PropPosition(job),b.PropPosition(job),frames.z);
+            rotation=Quaternion.SlerpUnclamped(a.Tool,b.Tool,frames.z);
+        }
+        internal static Matrix4x4 Attachment(Vector4 pair,int handle)
+        {
+            var a=Atlas.keys[(int)pair.x].Motor(handle);
+            var b=Atlas.keys[(int)pair.y].Motor(handle);
+            for(int i=0;i<3;i++)a.SetRow(i,Vector4.LerpUnclamped(a.GetRow(i),b.GetRow(i),pair.z));
+            return a;
+        }
         internal static LabourPose At(LabourCycle job,int frame) => Atlas.keys[Index(job,frame)];
 
         static class Atlas
@@ -161,6 +184,18 @@ namespace Orbis.Flat
                     l=new(-.108f,1.105f+.032f*rock,.322f);
                     r=l+new Vector3(.254f-.174f*Mathf.Pow(u,4),.088f*Mathf.Pow(u,4),.032f);
                     grip=Quaternion.Euler(-23,0,0);break;
+                case LabourCycle.Converse:
+                    // The other party starts half a cycle later: speak and
+                    // illustrate, then relax the hands and nod in reply.
+                    float explain=Mathf.Pow(Mathf.Max(0,swing),.9f);
+                    float listen=Mathf.Max(0,-swing);
+                    bend=1f+3.8f*explain; twist=-8*explain+2*rock;
+                    head=12*listen*listen*(.5f+.5f*Mathf.Cos(4*a)) - 3*explain;
+                    r=new(.234f+explain*.102f*Mathf.Sin(2*a),.82f+explain*(.44f+.114f*Mathf.Sin(3*a)),
+                        .082f+explain*(.303f+.078f*Mathf.Cos(3*a)));
+                    l=new(-.205f,.828f+.097f*explain,.095f+.105f*explain);
+                    grip=Quaternion.Euler(-53*explain,15*rock,17*explain);
+                    break;
                 case LabourCycle.Track:
                     bend=34+7*swing; twist=27*rock; head=11*swing;
                     l=new(-.148f,.709f,.343f);
@@ -244,7 +279,7 @@ namespace Orbis.Flat
         static readonly int WorkTexelId=Shader.PropertyToID("_HanAtlas_TexelSize");
         MaterialPropertyBlock baseBlock, craftBlock;
         GameObject handTool;
-        int shownWorkFrame=-1;
+        Vector4 shownWorkFrame;
         internal LabourCycle CurrentLabour {get;private set;}
         internal Vector3 HandPoint {get;private set;}
 
@@ -277,10 +312,9 @@ namespace Orbis.Flat
                 properties=craftBlock;
                 BindPoseMap(properties,assets.Labour);
             }
-            int n=LabourPose.Frame(job,clock);
-            int index=LabourPose.Index(job,n);
-            if(shownWorkFrame==index)return;
-            shownWorkFrame=index;
+            var sample=LabourPose.Playback(job,clock);
+            if(CurrentLabour==job && shownWorkFrame==sample)return;
+            shownWorkFrame=sample;
             if(CurrentLabour!=job)
             {
                 CurrentLabour=job;
@@ -296,18 +330,18 @@ namespace Orbis.Flat
                 }
                 else if(handTool)handTool.SetActive(false);
             }
-            var key=LabourPose.At(job,n);
-            HandPoint=key.PropPosition(job);
+            LabourPose.Grip(job,sample,out var point,out var rotation);
+            HandPoint=point;
             if(handTool && handTool.activeSelf)
-                handTool.transform.SetLocalPositionAndRotation(HandPoint,key.Tool);
-            properties.SetVector(PoseId,new Vector4(index,index,1,0));
+                handTool.transform.SetLocalPositionAndRotation(point,rotation);
+            properties.SetVector(PoseId,sample);
             body.SetPropertyBlock(properties);
         }
 
         void EndLabour()
         {
             if(CurrentLabour==LabourCycle.None)return;
-            shownWorkFrame=-1;CurrentLabour=LabourCycle.None;
+            shownWorkFrame=default;CurrentLabour=LabourCycle.None;
             if(handTool) handTool.SetActive(false);
             properties=baseBlock; baseBlock=null;
             body.SetPropertyBlock(properties);
@@ -334,16 +368,13 @@ namespace Orbis.Flat
 
             void PoseWork(TownCrowdResident person,Matrix4x4 model,LabourCycle job,float time)
             {
-                int n=LabourPose.Frame(job,time);
-                int f=LabourPose.Index(job,n);
-                person.Pose=new Vector4(f,f,1,0);
+                person.Pose=LabourPose.Playback(job,time);
                 LabourCount++;
                 if(GearQueue==null)return;
                 var tool=TownArchitecture.LabourTool(job);
                 if(!tool)return;
-                var key=LabourPose.At(job,n);
-                var grip=key.PropPosition(job);
-                GearQueue(tool,model*Matrix4x4.TRS(grip,key.Tool,Vector3.one));
+                LabourPose.Grip(job,person.Pose,out var grip,out var turn);
+                GearQueue(tool,model*Matrix4x4.TRS(grip,turn,Vector3.one));
             }
         }
     }
