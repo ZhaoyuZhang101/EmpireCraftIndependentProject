@@ -376,11 +376,11 @@ namespace Orbis.Flat
                 foreach (var cls in order)
                     foreach (var e in g.Edges)
                         if (e.Alive && e.Class == cls && cls != StreetClass.Lane && (detail || cls >= StreetClass.Trunk))
-                            Line(g.PA(e), g.PB(e), CityStreetGraph.HalfWidth(cls) + 2.2, Casing(cls), detail ? 1.1 : 1.5);
+                            Line(g.PA(e), g.PB(e), g.RoadHalfWidth(cls) + (city.Era <= 3 ? .55 : 1.4), Casing(cls), detail ? 1.1 : 1.5);
                 foreach (var cls in order)
                     foreach (var e in g.Edges)
                         if (e.Alive && e.Class == cls && (detail || cls >= StreetClass.Street))
-                            Line(g.PA(e), g.PB(e), CityStreetGraph.HalfWidth(cls), Body(cls), cls == StreetClass.Lane ? .55 : cls == StreetClass.Street ? .7 : detail ? .8 : 1.1);
+                            Line(g.PA(e), g.PB(e), g.RoadHalfWidth(cls), Body(cls), cls == StreetClass.Lane ? .55 : cls == StreetClass.Street ? .7 : detail ? .8 : 1.1);
             }
             foreach (var e in g.Edges)
                 if (e.Alive && e.Class == StreetClass.Rail) Line(g.PA(e), g.PB(e), 2, Rail, .8);

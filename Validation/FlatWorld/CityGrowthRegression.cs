@@ -36,6 +36,50 @@ internal static class CityGrowthRegression
         public bool IsWater(double x, double y) => x+.5*y > 320 || Math.Abs(y-.5*x) > 74 - .062*(x+.5*y);
         public bool IsSteep(double x, double y) => x+.5*y < -350;
     }
+    // A port on a very small spit has no vacant hinterland. Street clearances and
+    // houses are still measured in metres when the city advances into later ages.
+    sealed class Harbour : ICityGroundLimits
+    {
+        public bool IsWater(double x,double y)=>x*x/(112*112)+(y+.32*x)*(y+.32*x)/(85*85)>1;
+        public bool IsSteep(double x,double y)=>false;
+        public bool StopRoad(double x,double y)=>IsWater(x,y);
+    }
+
+    static void VerifyHarbour()
+    {
+        var site=new CitySite { Terrain=new Harbour(), Seed=777, Form=CityForm.Organic, HalfExtent=810, FoundingScale=2.5 };
+        site.AddTrunks(.3,1.8,3.55,4.7);
+        var city=new CityGrowth(site);
+        for(int era=0;era<=5;era++)
+        {
+            city.Grow(era,era==0?550:era==1?1000:era==2?6000:era==3?15000:era==4?32000:62000);
+            var layout=CityLayout.Build(city);
+            var b=layout.Lots.SelectMany(l=>l.Buildings).ToArray();
+            double coverage=b.Sum(x=>x.Width*x.Depth);
+            foreach (var edge in city.Graph.Edges.Where(e=>e.Alive))
+            {
+                var mid=CityPoint.Lerp(city.Graph.PA(edge),city.Graph.PB(edge),.5);
+                Check(city.Graph.InPaving(mid,.45),$"tree in {edge.Class} median");
+                var side=(city.Graph.PB(edge)-city.Graph.PA(edge)).Normalized.Perp;
+                var kerb=mid+side*(city.Graph.PavedHalfWidth(edge.Class)+.3);
+                Check(city.Graph.InPaving(kerb,.45),$"trunk pierces {edge.Class} kerb");
+            }
+            Check(!city.Graph.InPaving(new CityPoint(235,-311),.8),"distant canopy cleared");
+            int clashes=0, invalid=0;
+            for(int i=0;i<b.Length;i++)
+            {
+                var block=b[i];
+                if(!CityLayout.OnLand(city,block.Centre,block.Footprint) || CityLayout.OnWall(city,block.Footprint)
+                    || CityLayout.OnRoad(city.Graph,block.Footprint))invalid++;
+                for(int j=0;j<i;j++)if(CityGeometry.ConvexOverlap(block.Footprint,b[j].Footprint))clashes++;
+            }
+            Console.WriteLine($"harbour era {era}: buildings={b.Length} footprint={coverage:F0} m2, conflicts={clashes}, invalid={invalid}");
+            Check(clashes==0 && invalid==0,$"harbour era {era} collision");
+            Check(era<2 || (b.Length>=90 && coverage>6150),$"harbour {era} lost its buildings over the age transition");
+            Check(b.All(x=>x.Kind!=CityBuildingKind.House || (x.Width>=5 && x.Depth>=5)),"people must still fit inside narrow houses");
+        }
+    }
+
     static void VerifyHeadland()
     {
         foreach (var form in new[]{CityForm.Grid, CityForm.Organic, CityForm.Radial})
@@ -121,6 +165,7 @@ internal static class CityGrowthRegression
     {
         var started = DateTime.UtcNow;
         VerifyHeadland();
+        VerifyHarbour();
         VerifyStreetWalls();
         var city = NewCity(7);
         var snapshots = new List<(int era, byte[] graph, CityLayout layout)>();
@@ -407,7 +452,7 @@ internal static class CityGrowthRegression
                     {
                         var e = c.Graph.Edges[id];
                         if (e.Class == StreetClass.Rail) continue;
-                        if (CityGeometry.SegmentDistance(p, c.Graph.PA(e), c.Graph.PB(e), out _) < CityStreetGraph.HalfWidth(e.Class) - .5) { onRoad++; goto next; }
+                        if (CityGeometry.SegmentDistance(p, c.Graph.PA(e), c.Graph.PB(e), out _) < c.Graph.RoadHalfWidth(e.Class) - .5) { onRoad++; goto next; }
                     }
                 next:;
             }
@@ -493,10 +538,10 @@ internal static class CityGrowthRegression
         (byte, byte, byte) Body(StreetClass s) => s == StreetClass.Expressway ? ((byte)251, (byte)191, (byte)119) : s >= StreetClass.Arterial ? ((byte)255, (byte)236, (byte)168) : ((byte)255, (byte)255, (byte)255);
         foreach (var cls in order)
             foreach (var e in c.Graph.Edges)
-                if (e.Alive && e.Class == cls && cls != StreetClass.Lane) Line(c.Graph.PA(e), c.Graph.PB(e), CityStreetGraph.HalfWidth(cls) + 2.5, Casing(cls), 1.1);
+                if (e.Alive && e.Class == cls && cls != StreetClass.Lane) Line(c.Graph.PA(e), c.Graph.PB(e), c.Graph.RoadHalfWidth(cls) + 2.5, Casing(cls), 1.1);
         foreach (var cls in order)
             foreach (var e in c.Graph.Edges)
-                if (e.Alive && e.Class == cls) Line(c.Graph.PA(e), c.Graph.PB(e), CityStreetGraph.HalfWidth(cls), Body(cls), cls == StreetClass.Lane ? .55 : .8);
+                if (e.Alive && e.Class == cls) Line(c.Graph.PA(e), c.Graph.PB(e), c.Graph.RoadHalfWidth(cls), Body(cls), cls == StreetClass.Lane ? .55 : .8);
         foreach (var e in c.Graph.Edges)
             if (e.Alive && e.Class == StreetClass.Rail) Line(c.Graph.PA(e), c.Graph.PB(e), 2, (150, 150, 150), .9);
         foreach (var w in c.Walls)

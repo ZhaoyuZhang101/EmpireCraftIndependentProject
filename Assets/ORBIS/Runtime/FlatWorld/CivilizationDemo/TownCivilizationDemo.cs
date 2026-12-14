@@ -790,7 +790,7 @@ namespace Orbis.Flat
                 // with the camera on a town, a button under its name opens the real-scale view
                 bool enter = overTown && host.StreetViewEnabled && activeBattle == null && detailed == null;
                 if (enter && focus.Scale > 0 && CityMapLayer.PixelsPerMetre(nav, focus, tileAngle) > LivingCitySurface.StartPpm)
-                    streetView ??= new LivingCitySurface(cameraView,paths);
+                    streetView ??= new LivingCitySurface(cameraView,paths,host.TerrainTrees);
                 if (InStreets && (!enter || streetView.Site.Key != focus.Key)) ClosePerson();
                 if (enter && streetView != null) states[focus.Key].SampleNightWatch(host.CalendarDay,sun);
                 streetView?.Tick(nav, cityMaps, enter ? focus : null, tileAngle, Time.unscaledDeltaTime,

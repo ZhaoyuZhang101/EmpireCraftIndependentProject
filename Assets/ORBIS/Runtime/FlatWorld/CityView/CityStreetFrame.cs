@@ -29,11 +29,7 @@ namespace Orbis.Flat
                 (float)PlanetVector.Dot(north, chart.East)).normalized;
             ChartEast=eastAxis;
             var northAxis = Vector3.Cross(eastAxis, Vector3.up);
-            float tilt = nav.StreetTilt;
-            Forward = ((northAxis * .92718385f - eastAxis * .3746066f) * Mathf.Sin(tilt)
-                - Vector3.up * Mathf.Cos(tilt)).normalized;
-            Right = Vector3.Cross(northAxis, Forward).normalized;
-            Up = Vector3.Cross(Forward, Right);
+            nav.TownAxes(eastAxis,northAxis,Vector3.up,nav.StreetTilt,out Forward,out Right,out Up);
             float h = Viewport.height * .5f / ppm, w = Viewport.width * .5f / ppm;
             Radius = Mathf.Sqrt(w*w + h*h) / Mathf.Max(.45f, -Forward.y);
             var view = Matrix4x4.identity;

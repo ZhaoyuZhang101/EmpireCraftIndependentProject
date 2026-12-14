@@ -30,7 +30,8 @@ namespace Orbis.Flat
         static Vector2 XZ(Vector3 p) => new Vector2(p.x,p.z);
         static Vector2 XZ(CityPoint p) => new Vector2((float)p.X,(float)p.Y);
         static Vector2 Point(GraphNode n) => XZ((Vector3)n.position);
-        internal CityStreetPaths(AstarPath engine, CityGrowth city, Vector3 focus, Func<CityPoint,CityPoint,bool> closed)
+        internal CityStreetPaths(AstarPath engine, CityGrowth city, Vector3 focus, Func<CityPoint,CityPoint,bool> closed,
+            IReadOnlyList<(CityPoint a, CityPoint b)> footways)
         {
             this.engine = engine;
             era = city.Era;
@@ -58,6 +59,38 @@ namespace Orbis.Flat
                     points.Add(node);
                     return node;
                 }
+                if (era >= 4)
+                {
+                    // A* runs directly on the pavement, never via a median or a
+                    // shortcut between different sidewalks at an intersection.
+                    var vertices = new Dictionary<Int3,PointNode>();
+                    PointNode WalkPoint(CityPoint p)
+                    {
+                        var key = (Int3)new Vector3((float)p.X,0,(float)p.Y);
+                        if (vertices.TryGetValue(key,out var node)) return node;
+                        return vertices[key] = At(-1,p,0);
+                    }
+                    if (footways == null) return;
+                    foreach (var (a,b) in footways)
+                    {
+                        if (CityGeometry.SegmentDistance(origin,a,b,out _) > 550) continue;
+                        int steps = Math.Max(1,(int)Math.Ceiling(CityPoint.Distance(a,b)/22));
+                        var last = a;
+                        for (int j=1;j<=steps;j++)
+                        {
+                            var p = CityPoint.Lerp(a,b,j/(double)steps);
+                            if ((p-origin).Length <= 610 && (last-origin).Length <= 610 &&
+                                (closed == null || !closed(last,p)))
+                            {
+                                var x = WalkPoint(last);
+                                var y = WalkPoint(p);
+                                if (x != y) GraphNode.Connect(x,y,(uint)Math.Max(1,Math.Ceiling(CityPoint.Distance(last,p)*1000)));
+                            }
+                            last = p;
+                        }
+                    }
+                    return;
+                }
                 // Split long roads so the urban traffic can also stop between junctions.
                 // Roads leading out of a closed gate are cut on either side of its actual leaves.
                 foreach (var i in source.EdgesNear(origin,origin,550))
@@ -66,7 +99,7 @@ namespace Orbis.Flat
                     if (e.Class == StreetClass.Rail || e.Class == StreetClass.Expressway) continue;
                     var a = source.PA(e);
                     var b = source.PB(e);
-                    float width = (float)CityStreetGraph.HalfWidth(e.Class);
+                    float width = (float)source.RoadHalfWidth(e.Class);
                     double span = CityPoint.Distance(a,b);
                     if (span < .015) continue;
                     int count = Math.Max(1,(int)Math.Ceiling(span/35));
@@ -147,6 +180,8 @@ namespace Orbis.Flat
                         0 => TownDistrict.Trade, 1 => TownDistrict.Housing,
                         2 => TownDistrict.Civic, _ => TownDistrict.Production
                     };
+                    // Footway nodes carry the final lateral position. Keep the
+                    // lateral spread only on historical, unsegregated roads.
                     Routes.Add(new TownCrowdRoute(way,district,half,half,null,era>=4));
                 });
                 query.nnConstraint.graphMask = GraphMask.FromGraph(graph);

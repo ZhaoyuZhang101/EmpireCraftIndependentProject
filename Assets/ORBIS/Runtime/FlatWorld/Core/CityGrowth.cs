@@ -137,7 +137,7 @@ namespace Orbis.Flat
             Population = Math.Max(Population, population);
             era = Math.Max(0, Math.Min(5, era));
             Graph.Generation++;
-            while (Era < era) { Era++; Transition(Era); RestampUrban(); }
+            while (Era < era) { Era++; Graph.PlanEra=Era; Transition(Era); RestampUrban(); }
             Expand();
             if (Era == 3) MaybeOuterWall();
             Graph.TidyDeadEnds((byte)Era); Graph.TidyDeadEnds((byte)Era);
@@ -487,6 +487,9 @@ namespace Orbis.Flat
             if(Constrained(radius*(Site.Form==CityForm.Grid?1.38:1.12)) &&
                 Foothold(radius,false,out var axis) is List<CityPoint> shoreline)
             {
+                // A historic quarter boxed in by the shore cannot be widened to
+                // motorway dimensions without demolishing most of its frontage.
+                Graph.LimitedFrontage=Math.Abs(CityGeometry.SignedArea(shoreline))<area*.68;
                 PlanByShore(wall,shoreline,axis);
                 return;
             }
@@ -865,9 +868,19 @@ namespace Orbis.Flat
             CityPoint cbd = C + CityPoint.FromAngle(bearing, OldRadius * .6);
             for (int i = 0; i < 60 && Core != null && CityGeometry.Contains(Core, cbd); i++) cbd = cbd + CityPoint.FromAngle(bearing, 20);
             CbdCentre = cbd; CbdRadius = Math.Max(250, OldRadius * .35);
-            // parks: the old palace and a riverside belt through the centre
+            // A fixed 70 m waterfront setback can convert a whole peninsula into
+            // parkland. Use a fraction of hydraulic radius for narrow towns and
+            // keep established streets inside their historic ring.
+            double waterfront=70;
+            if (Core!=null && Core.Count>2)
+            {
+                double perimeter=0;
+                for(int i=0;i<Core.Count;i++)perimeter+=CityPoint.Distance(Core[i],Core[(i+1)%Core.Count]);
+                waterfront=Math.Clamp(Math.Abs(CityGeometry.SignedArea(Core))*.52/Math.Max(1,perimeter),6,70);
+            }
             for (int k = 0; k < Field.Flags.Length; k++)
-                if (!Field.Water[k] && Field.WaterDistance[k] < 70 && (Field.Flags[k] & CityField.Ring) != 0 && CityPoint.Distance(Field.CentreOf(k), C) < OldRadius * 1.25)
+                if (!Field.Water[k] && Field.WaterDistance[k] < waterfront && (Field.Flags[k] & CityField.Ring) != 0 &&
+                    (!Graph.LimitedFrontage || (Field.Flags[k]&CityField.Core)==0) && CityPoint.Distance(Field.CentreOf(k), C) < OldRadius * 1.25)
                     Field.Set(k, CityField.Park);
         }
     }

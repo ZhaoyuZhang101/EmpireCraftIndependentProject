@@ -61,13 +61,26 @@ namespace Orbis.Flat
         // on the globe can be several screen pixels off at door scale, especially on
         // larger worlds. Reconstruct the east/north point analytically for wheel and pan.
         bool InStreetPlane => CityMetresPerTile>0 && pixels/CityMetresPerTile>.51f && townOblique;
+        // Look 22 degrees west of north. At street zoom align the horizon to
+        // the ground plane, otherwise the old north-up reference rolls every
+        // vertical (trees, people and facades) sideways by almost 30 degrees.
+        // The game camera, street buffer and inverse wheel/drag all use this basis.
+        internal void TownAxes(Vector3 eastAxis,Vector3 northAxis,Vector3 vertical,float tilt,
+            out Vector3 forward,out Vector3 right,out Vector3 up)
+        {
+            var bearing=northAxis*.92718385f-eastAxis*.3746066f;
+            forward=(bearing*Mathf.Sin(tilt)-vertical*Mathf.Cos(tilt)).normalized;
+            float level=CityMetresPerTile<=0 ? 0 :
+                Mathf.SmoothStep(0,1,Mathf.InverseLerp(.75f,4.2f,pixels/CityMetresPerTile));
+            var reference=Vector3.LerpUnclamped(northAxis,bearing,level);
+            right=Vector3.Cross(reference,forward).normalized;
+            up=Vector3.Cross(forward,right);
+        }
+
         Vector2 StreetPoint(Vector2 screen)
         {
             var xy=(screen-viewCamera.pixelRect.center)/pixels;
-            float angle=TownTilt, s=Mathf.Sin(angle);
-            var forward=new Vector3(-.3746066f*s,-Mathf.Cos(angle),.92718385f*s).normalized;
-            var right=Vector3.Cross(Vector3.forward,forward).normalized;
-            var up=Vector3.Cross(forward,right);
+            TownAxes(Vector3.right,Vector3.forward,Vector3.up,TownTilt,out var forward,out var right,out var up);
             var p=right*xy.x+up*xy.y;
             p-=forward*(p.y/forward.y);
             return new Vector2(p.x,p.z);
@@ -264,9 +277,8 @@ namespace Orbis.Flat
             var relief = ReliefParameters;
             Vector3 ground = FlatGlobeGeometry.ReliefPosition(Vector2.zero, SampleTargetCenterHeight(), relief);
             Vector3 aim = normal * (1 + ground.z) + east * ground.x + north * ground.y;
-            Vector3 toCity = north * .92718385f - east * .3746066f; // looking 22° west of north
-            Vector3 forward = -normal * Mathf.Cos(angle) + toCity * Mathf.Sin(angle);
-            viewCamera.transform.SetPositionAndRotation(aim - forward * EndGap, Quaternion.LookRotation(forward, north));
+            TownAxes(east,north,normal,angle,out var forward,out _,out var up);
+            viewCamera.transform.SetPositionAndRotation(aim - forward * EndGap, Quaternion.LookRotation(forward, up));
             return true;
         }
 

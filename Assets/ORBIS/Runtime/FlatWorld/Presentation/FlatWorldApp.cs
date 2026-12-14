@@ -27,6 +27,7 @@ namespace Orbis.Flat
         Camera viewCamera;FlatMapRenderer map;FlatGlobePresenter globe;UIDocument document;PanelSettings panel;Font font;
         FlatWildlifePresenter wildlife;
         FlatTreePresenter trees;
+        internal FlatTreePresenter TerrainTrees => trees;
         FlatWorldMinimap minimap;
         FlatNaturalGeographyLabels naturalLabels;
         internal FlatClimateStatisticsPanel ClimateStatisticsPanel { get; private set; }
@@ -997,7 +998,9 @@ namespace Orbis.Flat
             if (Aw3VisibleCountryLabels > 0 || (aw3MapLabelsEnabled && map.ShowsPoliticalTerrain)) UpdateAW3MapLabels();
             SyncMapGrade();
             UpdateEmpireRoadMap();
-            trees?.Tick(natural);
+            // The street pass has already projected forest geometry and grass
+            // during this tick. The ordinary terrain pass owns them elsewhere.
+            if (!townDemo || !townDemo.InStreets) trees?.Tick(natural);
             hudAge+=dt;if(hudAge>.25f){hudAge=0;UpdateHUD();}
         }
 

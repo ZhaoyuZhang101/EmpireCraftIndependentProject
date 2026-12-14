@@ -320,9 +320,9 @@ namespace Orbis.Flat
                     continue;
                 }
                 var (body, casing, y) = RoadStyle(e.Class);
-                float hw = (float)CityStreetGraph.HalfWidth(e.Class);
+                float hw = (float)g.RoadHalfWidth(e.Class);
                 if (tracks) { Strip(flats, a, b, side, e.Class == StreetClass.Trunk ? 3.2f : 1.5f, y, e.Class == StreetClass.Trunk ? Track : Path); continue; }
-                if (e.Class != StreetClass.Lane) Strip(flats, a, b, side, hw + 2.2f, y - .08f, casing);
+                if (e.Class != StreetClass.Lane) Strip(flats, a, b, side, hw + (city.Era <= 3 ? .55f : 1.4f), y - .08f, casing);
                 Strip(flats, a, b, side, hw, y, body);
                 foreach (int node in new[] { e.A, e.B })
                     if (!nodeClass.TryGetValue(node, out var have) || Rank(e.Class) > Rank(have)) nodeClass[node] = e.Class;
@@ -331,7 +331,7 @@ namespace Orbis.Flat
             {
                 if (kv.Value == StreetClass.Lane) continue;
                 var (body, _, y) = RoadStyle(kv.Value);
-                float r = (float)CityStreetGraph.HalfWidth(kv.Value);
+                float r = (float)g.RoadHalfWidth(kv.Value);
                 Vector3 c = P(g.P(kv.Key), y + .01f); int i0 = flats.V.Count;
                 flats.V.Add(c); flats.C.Add(body);
                 for (int k = 0; k < 8; k++) { float a = k * Mathf.PI / 4; flats.V.Add(c + new Vector3(Mathf.Cos(a) * r, 0, Mathf.Sin(a) * r)); flats.C.Add(body); }

@@ -46,7 +46,7 @@ namespace Orbis.Flat
 
     // Derived data: blocks are the faces of the street graph, lots are cut from blocks, houses depend on the zone and era.
     // Rebuilt from the graph at any time; the streets themselves never move, only what stands between them.
-    public sealed class CityLayout
+    public sealed partial class CityLayout
     {
         public readonly List<List<CityPoint>> Blocks = new List<List<CityPoint>>();
         // Every built-up face of the street network, street to street: the ground a map tints as "town",
@@ -85,7 +85,7 @@ namespace Orbis.Flat
                 if (urban && area <= MaxBlockArea * 2.5) layout.Ground.Add(poly);
                 if (area >= 150 && area <= MaxBlockArea && urban && CityGeometry.Contains(poly, centre))
                 {
-                    var block = CityGeometry.Inset(poly, i => CityStreetGraph.HalfWidth(g.Edges[face[i].edge].Class) + .5);
+                    var block = CityGeometry.Inset(poly, i => g.RoadHalfWidth(g.Edges[face[i].edge].Class) + .5);
                     if (block == null) continue;
                     layout.Blocks.Add(block);
                     ulong h = CityRng.Hash(city.Site.Seed, (long)Math.Round(centre.X), (long)Math.Round(centre.Y));
@@ -108,6 +108,7 @@ namespace Orbis.Flat
             // dead-end lanes reach into blocks without bounding them: keep their line clear of houses
             foreach (var lot in layout.Lots) lot.Buildings.RemoveAll(b => OnRoad(g, b.Footprint));
             Resolve(city, layout);
+            FitStreetFronts(city,layout);
             CityFacility.Place(city, layout, facilities);
             return layout;
         }
@@ -146,7 +147,8 @@ namespace Orbis.Flat
                     foreach (var p in fp) if (CityGeometry.SegmentDistance(p, a, b, out _) < clear) return true;
                     for (int k = 0; k < fp.Count; k++)
                         if (CityGeometry.Intersect(a, b, fp[k], fp[(k + 1) % fp.Count], out _, out _)) return true;
-                    if (CityGeometry.SegmentDistance(a, fp[0], fp[1 % fp.Count], out _) < clear) return true;
+                    for(int k=0;k<fp.Count;k++)
+                        if (CityGeometry.SegmentDistance(a,fp[k],fp[(k+1)%fp.Count],out _) < clear) return true;
                 }
             }
             return false;
@@ -205,7 +207,7 @@ namespace Orbis.Flat
                 foreach (int id in g.EdgesNear(p, p, clear + 12))
                 {
                     var e = g.Edges[id];
-                    if (e.Class == StreetClass.Trunk && CityGeometry.SegmentDistance(p, g.PA(e), g.PB(e), out _) < clear + CityStreetGraph.HalfWidth(e.Class)) return false;
+                    if (e.Class == StreetClass.Trunk && CityGeometry.SegmentDistance(p, g.PA(e), g.PB(e), out _) < clear + g.RoadHalfWidth(e.Class)) return false;
                 }
                 return true;
             }
@@ -279,7 +281,7 @@ namespace Orbis.Flat
                 var e = g.Edges[id];
                 if (e.Class == StreetClass.Rail) continue;
                 CityPoint a = g.PA(e), b = g.PB(e);
-                double hw = CityStreetGraph.HalfWidth(e.Class) - .3;
+                double hw = g.RoadHalfWidth(e.Class) - .3;
                 foreach (var p in fp) if (CityGeometry.SegmentDistance(p, a, b, out _) < hw) return true;
                 if (CityGeometry.Contains(fp, a) || CityGeometry.Contains(fp, b)) return true;
                 for (int i = 0; i < fp.Length; i++)
@@ -383,7 +385,7 @@ namespace Orbis.Flat
                 if (zone == CityZone.Park || zone == CityZone.Palace) continue;
                 double width = zone == CityZone.Industry ? 40 : zone == CityZone.Suburb ? 20 : zone == CityZone.Old ? 12 : 18;
                 double depth = zone == CityZone.Industry ? 60 : zone == CityZone.Suburb ? 30 : 24;
-                double hw = CityStreetGraph.HalfWidth(e.Class) + .5;
+                double hw = g.RoadHalfWidth(e.Class) + .5;
                 var rng = new CityRng(CityRng.Hash(city.Site.Seed, face[i].edge, city.Era));
                 for (double s = 8; s + width + 8 <= len; s += width + .6)
                 {

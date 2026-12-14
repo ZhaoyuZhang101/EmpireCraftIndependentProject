@@ -252,6 +252,219 @@ namespace Orbis.Flat
             Check(layer.OpenRoom==null,"interior stayed active at city scale");
         }
 
+        // Compare feet against the triangles actually uploaded by the street baker.
+        // Actor lane ratios are not evidence: a lane can belong to a narrower road.
+        static async Task CheckFootfalls(LivingCitySurface layer,float angle,string id)
+        {
+            await Wait(()=>layer.WalkersDrawn>0 && layer.ResidentCount>0,"modern pedestrians in "+id,35);
+            var at=layer.Frame.Centre;
+            var pavement=CityStreetPaving.Bake(layer.Plan.City,layer.Plan.Layout,new CityPoint(at.x,at.z),440).CreateMesh();
+            var v=pavement.vertices;var t=pavement.triangles;
+            var squares=new System.Collections.Generic.Dictionary<(int,int),System.Collections.Generic.List<int>>();
+            int Bin(float s)=>Mathf.FloorToInt(s/8);
+            for(int n=0;n<t.Length;n+=3)
+            {
+                var a=v[t[n]];var b=v[t[n+1]];var c=v[t[n+2]];
+                if(Math.Abs(a.y-.101f)+Math.Abs(b.y-.101f)+Math.Abs(c.y-.101f)>.00001f)continue;
+                var lo=Vector3.Min(Vector3.Min(a,b),c);var hi=Vector3.Max(Vector3.Max(a,b),c);
+                for(int j=Bin(lo.z-.01f);j<=Bin(hi.z+.01f);j++)
+                for(int i=Bin(lo.x-.01f);i<=Bin(hi.x+.01f);i++)
+                {
+                    if(!squares.TryGetValue((i,j),out var list))squares.Add((i,j),list=new());
+                    list.Add(n);
+                }
+            }
+            UnityEngine.Object.Destroy(pavement);
+            bool Right(Vector3 a,Vector3 b,Vector3 p) =>
+                Vector3.Cross(b-a,p-a).y>=-.003f*(b-a).magnitude;
+            bool OnWalk(Vector3 p)
+            {
+                if(!squares.TryGetValue((Bin(p.x),Bin(p.z)),out var list))return false;
+                foreach(int n in list)
+                {
+                    var a=v[t[n]];var b=v[t[n+1]];var c=v[t[n+2]];
+                    if(Right(a,b,p)&&Right(b,c,p)&&Right(c,a,p))return true;
+                }
+                return false;
+            }
+            int total=0,bad=0,still=0,walk=0;
+            float biggest=0;
+            var old=new Vector3[256];
+            var seen=new bool[256];
+            Vector3 example=default;
+            for(int frame=0;frame<180;frame++)
+            {
+                layer.Tick(nav,demo.CityMaps,site,angle,0,layer.Town,.15f);
+                for(int i=0;i<layer.Residents.Count;i++)
+                {
+                    var r=layer.Residents[i];
+                    if(seen[i] && r.Drawn)biggest=Mathf.Max(biggest,(old[i]-r.Feet).magnitude);
+                    old[i]=r.Feet;seen[i]=r.Drawn;
+                    if (!r.Drawn) continue;
+                    if(r.Motion==TownStreetMotion.Walk)walk++;else still++;
+                    if(!OnWalk(r.Feet)){bad++;example=r.Feet;}
+                    total++;
+                }
+            }
+            Report($"SIDEWALK {id}: {total-bad}/{total}, moving={walk} stopped={still} invalid={bad} example={example}, maxStep={biggest:F3}m / .15s, A* routes={layer.RoutedPaths}");
+            Check(total>300 && walk>0 && still>0 && bad==0 && biggest<.55f,"modern feet left the paved sidewalk or jumped");
+        }
+
+        static void CheckTreeDepth(LivingCitySurface layer, float angle, string id)
+        {
+            var trees=(FlatTreePresenter)typeof(FlatWorldApp).GetField("trees",
+                System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(app);
+            var frame=layer.Frame;
+            var graph=layer.Plan.City.Graph;
+            float height=8.9f;
+            var direction=frame.Forward;
+            var lean=new CityPoint(direction.x,direction.z).Normalized;
+            var buildings=layer.Plan.Layout.Lots.SelectMany(l=>l.Buildings).ToArray();
+            foreach(var road in graph.Edges.Where(e=>e.Alive && e.Class!=StreetClass.Rail)
+                .OrderByDescending(e=>CityPoint.Distance(graph.PA(e),graph.PB(e))))
+            {
+                var a=graph.PA(road);var b=graph.PB(road);
+                var axis=(b-a).Normalized;
+                var across=axis.Perp;
+                if(Math.Abs(CityPoint.Dot(across,lean))<.31) continue;
+                if(CityPoint.Dot(across,lean)>0)across=across*-1;
+                double half=graph.RoadHalfWidth(road.Class)+.18;
+                if(half<2.2 || CityPoint.Distance(a,b)<9)continue;
+                for(int sample=1;sample<10;sample++)
+                {
+                    var mid=CityPoint.Lerp(a,b,sample*.1);
+                    var root=mid+across*(half+1.35);
+                    var q=CityGeometry.Quad(root,axis,.68,.68);
+                    if(CityLayout.OnRoad(graph,q)||CityLayout.OnWall(layer.Plan.City,q)||
+                       buildings.Any(h=>CityGeometry.ConvexOverlap(h.Footprint,q))) continue;
+                    var centre=frame.Screen(new Vector3((float)mid.X,0,(float)mid.Y));
+                    if(centre.x<120 || centre.x>cam.pixelWidth-120 || centre.y<120 || centre.y>cam.pixelHeight-120)continue;
+                    void At(CityPoint p)
+                    {
+                        var location=site.Offset(new Vector2((float)p.X,(float)p.Y));
+                        object specimen = new FlatTreeInstance();
+                        void Set(string name, object value) => typeof(FlatTreeInstance).GetProperty(name).SetValue(specimen,value);
+                        Set("Tile",site.Tile); Set("Slot",987); Set("Species",TreeSpecies.Palm);
+                        Set("Longitude",location.Longitude); Set("Latitude",location.Latitude); Set("Variation",.4f);
+                        Set("HeightInTiles",height/60); Set("RadiusInTiles",height*.42f/60);
+                        trees.ProbeTree=(FlatTreeInstance)specimen;
+                        layer.Tick(nav,demo.CityMaps,site,angle,0,layer.Town,0);
+                    }
+                    try
+                    {
+                        layer.Tick(nav,demo.CityMaps,site,angle,0,layer.Town,0);
+                        var normal=Shot(id+"-reference",true);
+                        At(root);
+                        var with=Shot(id+"-canopy",true);
+                        int over=0,hit=0,changed=0;
+                        for(int y=(int)centre.y-116;y<centre.y+116;y++)
+                        for(int x=(int)centre.x-116;x<centre.x+116;x++)
+                        {
+                            var pixel=new Vector2(x+.5f,y+.5f);
+                            int i=y*cam.pixelWidth+x;
+                            var s=with[i];
+                            if(s.g<=s.r+7||s.g<=s.b+7||Math.Abs(s.g-normal[i].g)+Math.Abs(s.r-normal[i].r)<12)continue;
+                            changed++;
+                            var p=frame.Ground(pixel,.056f);
+                            if(CityGeometry.SegmentDistance(new CityPoint(p.x,p.z),a,b,out _)>=half-.4)continue;
+                            over++;
+                            if(hit<5 && trees.TryPick(pixel,out var tree) && tree.Slot==987)hit++;
+                        }
+                        Report($"TREE {id} root={root} road={mid} green={changed} over-road={over} pick={hit}");
+                        Check(over>=45 && hit>0,"pavement cut the crown or tree picked in another projection");
+                        float trunk=trees.TrunkRadiusForProbe(site.Tile,987);
+                        Report($"Palm {height:F1}m trunk radius {trunk:F3}m");
+                        Check(trunk>.08f && trunk<.40f,"street palm has a map-scale trunk");
+                        At(mid);
+                        Shot(id+"-lane");
+                        Check(!trees.ProjectsModel(site.Tile,987),"tree rooted in traffic");
+                        var plumb=frame.Screen(frame.Centre+Vector3.up*height)-frame.Screen(frame.Centre);
+                        Report($"Tree vertical projected Δx={plumb.x:F3}px, Δy={plumb.y:F3}px");
+                        Check(Math.Abs(plumb.x)<.05f,"city camera roll makes upright trees look tilted");
+                        return;
+                    }
+                    finally
+                    {
+                        trees.ProbeTree=null;
+                        layer.Tick(nav,demo.CityMaps,site,angle,0,layer.Town,0);
+                    }
+                }
+            }
+            Check(false,"no visible street for tree probe");
+        }
+
+        static async Task Survey()
+        {
+            var catalogue = new TownSiteCatalog(site.City.World);
+            catalogue.Refresh();
+            var towns=catalogue.Sites.Where(s=>!s.Village && s.Scale>0).ToArray();
+            Report($"catalogue {towns.Length} seats, {catalogue.Sites.Count} settlements");
+            foreach(var s in towns.OrderBy(s=>s.Key))
+                Report($"site {s.Key} {s.Name} {s.ArchitectureFamily} {s.Population} {s.Location.Longitude*180/Math.PI:F2} {s.Location.Latitude*180/Math.PI:F2}");
+            float angle=Mathf.PI*2/app.World.Width;
+            var original=site;
+            var samples=towns.GroupBy(s=>s.ArchitectureFamily)
+                .Select(g=>g.OrderByDescending(s=>s.Population).First()).OrderByDescending(s=>s.Population)
+                .Where(s=>s.Key!=original.Key).Take(15).Prepend(original);
+            if(Mode=="Walk" || Mode=="Trees")samples=new[]{original};
+            foreach (var s in samples)
+            {
+                site=s;
+                int[] eras=s==original ? new[]{-1,2,3,4,5} : new[]{2};
+                if(Mode=="Walk")eras=new[]{4,5};
+                if(Mode=="Trees")eras=new[]{5};
+                foreach(int era in eras)
+                {
+                    string id=$"s{s.Key}-e{era}";
+                    CityMapLayer.PreviewEra=era;
+                    int target=Math.Max(CityViewBuilder.EraOf(s),era);
+                    float ppt=angle/s.Scale;
+                    nav.BeginTownView(s.Location,Mathf.Max(96,ppt*2.45f),app.CalendarDay);
+                    float start=Time.realtimeSinceStartup;
+                    while(Time.realtimeSinceStartup-start<15 && !(demo.InStreets && demo.Streets.Site.Key==s.Key &&
+                        demo.Streets.Plan.Era==target && demo.Streets.Paved)) await Frames(2);
+                    if (!demo.InStreets || demo.Streets.Site.Key!=s.Key || demo.Streets.Plan.Era!=target)
+                    {
+                        Report($"MISSING {id} {s.Name} at {s.Location.Longitude}, active={demo.Streets?.Site?.Name}, era={demo.Streets?.Plan?.Era}");
+                        continue;
+                    }
+                    await Frames(20);
+                    var layer=demo.Streets;
+                    var plan=layer.Plan;
+                    var buildings=plan.Layout.Lots.SelectMany(l=>l.Buildings).ToArray();
+                    int occupied=buildings.Count(b=>CityPoint.Distance(b.Centre,plan.City.Site.Centre)<100);
+                    var ground=plan.City.Site.Terrain;
+                    bool Wet(CityPoint p)=>ground.IsWater(p.X,p.Y)||ground.IsSteep(p.X,p.Y);
+                    int flooded=buildings.Count(b=>b.Facility==null && (Wet(b.Centre)||b.Footprint.Any(Wet)));
+                    var wall=plan.City.Walls.LastOrDefault(w=>!w.Demolished);
+                    double area=wall==null?0:Math.Abs(CityGeometry.SignedArea(wall.Outline));
+                    Report($"sample {id} {s.Name} {s.ArchitectureFamily}era={target} core={occupied} total={buildings.Length} water={flooded} " +
+                        $"walls={area:F0} lots={plan.Layout.Lots.Count} roads={plan.City.Graph.Edges.Count(e=>e.Alive)} " +
+                        $"visible={layer.HousesDrawn} batches={layer.Batches} time={Time.realtimeSinceStartup-start:F2}s");
+                    Shot(id);
+                    nav.BeginTownView(s.Location,ppt*8.5f,app.CalendarDay);
+                    await Frames(28);
+                    Shot(id+"-streets");
+                    Check(flooded==0, "non-wharf building over water");
+                    if (Mode=="Trees")
+                    {
+                        CheckTreeDepth(layer,angle,id);
+                        foreach(float ppm in new[]{5.5f,13f,8.5f})
+                        {
+                            nav.BeginTownView(s.Location,ppt*ppm,app.CalendarDay);
+                            await Frames(14);
+                            var plumb=layer.Frame.Screen(layer.Frame.Centre+Vector3.up*10)-layer.Frame.Screen(layer.Frame.Centre);
+                            Report($"vertical {ppm:F1}px/m horizontal={plumb.x:F3}px");
+                            Check(Mathf.Abs(plumb.x)<.05f,"upright lost on zoom");
+                            Shot(id+"-zoom-"+Mathf.RoundToInt(ppm*10));
+                        }
+                    }
+                    else if (target>=4) await CheckFootfalls(layer,angle,id);
+                }
+            }
+            site=original;
+        }
+
         static async Task Observe()
         {
             int code = 1;
@@ -291,6 +504,13 @@ namespace Orbis.Flat
                 var contours = root.Q<Toggle>("contours");
                 if (contours != null) contours.value = false;
                 app.GetComponentInChildren<FlatMapRenderer>().CompleteLayerWarmup();
+                if (Mode=="World" || Mode=="Walk" || Mode=="Trees")
+                {
+                    await Survey();
+                    Report("PASS");
+                    code=0;
+                    return;
+                }
                 CityMapLayer.PreviewEra = 2;
                 nav.BeginTownView(site.Location, 70, app.CalendarDay);
                 await Wait(() => demo.CityMaps != null && demo.CityMaps.HasNear(site.Key) && !nav.UsingShaderPreview, "first plan");

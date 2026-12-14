@@ -35,6 +35,50 @@ namespace Orbis.Flat
             StreetClass.Expressway => 16, _ => 5
         };
 
+        // The street centreline is permanent. Its developed width is derived from
+        // the current stage, so the version-1 graph payload stays unchanged.
+        internal int PlanEra=5;
+        internal bool LimitedFrontage;
+        public double RoadHalfWidth(StreetClass c)
+        {
+            if (c==StreetClass.Rail) return 2.2;
+            if (PlanEra<=1) return c==StreetClass.Trunk ? 3.2 : 1.5;
+            if (PlanEra<=3) return c switch
+            {
+                StreetClass.Lane=>1.52, StreetClass.Street=>2.72,
+                StreetClass.Arterial=>4.35, StreetClass.Trunk=>3.55, _=>HalfWidth(c)
+            };
+            if (LimitedFrontage) return c switch
+            {
+                StreetClass.Lane=>1.9, StreetClass.Street=>3.2,
+                StreetClass.Arterial=>5.18, StreetClass.Trunk=>4.6, _=>HalfWidth(c)
+            };
+            return HalfWidth(c);
+        }
+
+        public double PavedHalfWidth(StreetClass c) =>
+            RoadHalfWidth(c) + (PlanEra <= 1 || c == StreetClass.Rail ? 0 : .18);
+
+        // Test the trunk footprint against the same widths used by the mesh.
+        // The canopy may overhang. Query the existing cells without allocating
+        // an iterator and a HashSet for each visible tree on each camera pan.
+        public bool InPaving(CityPoint p, double radius)
+        {
+            double pad = HalfWidth(StreetClass.Expressway) + .18 + radius;
+            for (int j=C(p.Y-pad);j<=C(p.Y+pad);j++)
+            for (int i=C(p.X-pad);i<=C(p.X+pad);i++)
+            {
+                if (!edgeCells.TryGetValue(Key(i,j),out var edges)) continue;
+                foreach (var id in edges)
+                {
+                    var edge = Edges[id];
+                    if (edge.Alive && CityGeometry.SegmentDistance(p,PA(edge),PB(edge),out _) <
+                        PavedHalfWidth(edge.Class) + radius) return true;
+                }
+            }
+            return false;
+        }
+
         static long Key(int i, int j) => ((long)i << 32) ^ (uint)j;
         static int C(double v) => (int)Math.Floor(v / Cell);
 

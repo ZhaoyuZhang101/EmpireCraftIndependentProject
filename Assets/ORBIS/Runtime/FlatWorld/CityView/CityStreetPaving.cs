@@ -25,6 +25,9 @@ namespace Orbis.Flat
         static Vector3 V(CityPoint p, float y) => new Vector3((float)p.X, y, (float)p.Y);
         static Vector2 UV(CityPoint p, CityPoint u) => new Vector2((float)CityPoint.Dot(p, u), (float)CityPoint.Dot(p, u.Perp));
 
+        // Walk links are cut out of the same clipped polygons as the visible kerb.
+        // A centreline offset cannot follow the outside of a bend or a chamfer.
+        internal readonly List<(CityPoint a, CityPoint b)> Footways = new();
         readonly List<Vector3> vertices, normals;
         readonly List<Vector2> uv, data;
         readonly List<Color32> colours;
@@ -136,18 +139,18 @@ namespace Orbis.Flat
             public readonly double Half, Length, Walk, FreeA, FreeB;
             public readonly Surface Finish;
             public readonly Color32 Stone;
-            public readonly bool Rail, Bridge, Tracks;
+            public readonly bool Rail, Bridge, Tracks, Motorway;
             public readonly CityPoint[] Rim;
             public readonly Plane[] Planes;
 
             public Road(CityStreetGraph graph, StreetEdge e, int era, Color32 soil)
             {
+                Motorway = e.Class == StreetClass.Expressway;
                 Id = e.Id; Bridge = e.Bridge; Rail = e.Class == StreetClass.Rail;
                 A = graph.PA(e); B = graph.PB(e); Mid = (A + B) * .5;
                 Length = (B - A).Length; U = (B - A).Normalized; L = U.Perp;
                 Tracks = era <= 1;
-                Half = Rail ? 2.2 : Tracks ? (e.Class == StreetClass.Trunk ? 3.2 : 1.5)
-                    : CityStreetGraph.HalfWidth(e.Class) + .33;
+                Half = graph.PavedHalfWidth(e.Class);
                 if (Rail || Length <= .001) return;
                 Walk = Tracks ? Half : .32 + Half * .163;
                 if (Bridge)
@@ -458,7 +461,38 @@ namespace Orbis.Flat
             Split(edge, plane.Level(-1 + Lip), riser, walk);
             Panel(riser, plane, road, 1, era);
             Panel(walk, plane, road, 2, era);
+            if (era >= 4 && !road.Motorway && walk.Count >= 3)
+            {
+                // Two continuous tracks on either pavement. The same normalised
+                // insets meet across width changes, end caps and mitred corners.
+                TraceWalk(walk, plane.Level(-.49));
+                TraceWalk(walk, plane.Level(-.73));
+            }
             Return(riser); Return(walk);
+        }
+
+        void TraceWalk(List<CityPoint> part, Plane level)
+        {
+            var a = part[part.Count - 1];
+            double da = level.At(a);
+            CityPoint start = default;
+            bool found = false;
+            foreach (var b in part)
+            {
+                double db = level.At(b);
+                if ((da < 0) != (db < 0))
+                {
+                    var hit = CityPoint.Lerp(a,b,da/(da-db));
+                    if (!found) { start = hit; found = true; }
+                    else
+                    {
+                        if (CityPoint.Distance(start, hit) > .0001) Footways.Add((start,hit));
+                        break;
+                    }
+                }
+                a = b;
+                da = db;
+            }
         }
 
         void Panel(List<CityPoint> part, Plane plane, Road r, int band, int era)

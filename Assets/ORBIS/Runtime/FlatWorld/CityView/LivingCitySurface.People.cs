@@ -91,7 +91,7 @@ namespace Orbis.Flat
             if (routes == null || !routes.HasCentre(frame.Centre))
             {
                 ReleaseRoutes();
-                routes = new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,SealedByWall);
+                routes = new CityStreetPaths(navigation.Engine,plan.City,frame.Centre,SealedByWall,footways);
             }
             routes.Step();
             if (!routes.Ready || routes.Routes.Count == 0) return;

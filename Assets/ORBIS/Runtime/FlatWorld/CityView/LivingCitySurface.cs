@@ -37,10 +37,11 @@ namespace Orbis.Flat
         internal CityViewResult Plan => plan;
         internal TownSite Site => site;
 
-        public LivingCitySurface(Camera camera, TownAstarNavigation navigation)
+        public LivingCitySurface(Camera camera, TownAstarNavigation navigation, FlatTreePresenter trees)
         {
             commands=new CommandBuffer { name = "ORBIS / City streets" };
             this.camera = camera;
+            this.trees = trees;
             this.navigation = navigation;
             surface = MakeMaterial("CityStreet", true);
             paving = MakeMaterial("CityStreet", false);
@@ -100,6 +101,8 @@ namespace Orbis.Flat
             DrawLots();
             DrawWalls(maps.SiegeOf(site.Key),dt);
             DrawNeighbours(nav,maps,tileAngle,dt);
+            // Rebuild only after adjacent sites have supplied their street and lot masks.
+            trees?.TickStreets(this);
             BindLanterns();
             DrawPeople();
             DrawInside();
@@ -113,6 +116,7 @@ namespace Orbis.Flat
             commands.ClearRenderTarget(true,true,Color.clear);
             DrawStreets(nav);
             Submit(surface, 0);
+            if (trees!=null) Batches+=trees.SubmitStreets(commands,false);
             Batches += actors?.SubmitStreet(commands,false,frame.PixelsPerMetre>6) ?? 0;
             commands.Blit(SceneId,BuiltinRenderTextureType.CameraTarget,composite,0);
             commands.ReleaseTemporaryRT(SceneId);
@@ -148,11 +152,13 @@ namespace Orbis.Flat
                 actors.StreetMaterial.SetVector(GridId,grid);
                 actors.StreetMaterial.SetFloat(UnitId,step);
             }
+            trees?.BindStreetShadow(grid,step);
             if (!enabled) return false;
             commands.GetTemporaryRT(ShadowId,n,n,0,FilterMode.Point,RenderTextureFormat.RHalf,RenderTextureReadWrite.Linear);
             commands.SetRenderTarget(ShadowId);
             commands.ClearRenderTarget(false,true,Color.clear);
             Submit(surface,1);
+            if (trees!=null) Batches+=trees.SubmitStreets(commands,true);
             Batches += actors?.SubmitStreet(commands,true,false) ?? 0;
             return true;
         }
@@ -195,6 +201,7 @@ namespace Orbis.Flat
         internal void Hide()
         {
             if (attached && camera) camera.RemoveCommandBuffer(Event,commands);
+            if (attached) trees?.LeaveStreets(this);
             attached = false;
             fade = 0;
             HousesDrawn = Batches = 0;

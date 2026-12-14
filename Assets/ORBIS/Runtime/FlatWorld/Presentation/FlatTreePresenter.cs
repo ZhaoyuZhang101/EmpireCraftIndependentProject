@@ -62,12 +62,31 @@ namespace Orbis.Flat
         public int VisibleCount => IsDrawingModels?drawn.Count-fillCount:0;
 #if UNITY_EDITOR
         int hiddenTile=-1,hiddenSlot=-1;
+        internal FlatTreeInstance? ProbeTree
+        {
+            get => testTree;
+            set { testTree=value; hasView=false; }
+        }
+        FlatTreeInstance? testTree;
         internal void IsolateTreePixels(int tile,int slot,bool hidden)
         {
             hiddenTile=hidden?tile:-1;
             hiddenSlot=hidden?slot:-1;
             hasView=false;
         }
+        internal float TrunkRadiusForProbe(int tile,int slot)
+        {
+            foreach(var d in drawn)
+            {
+                if(d.Tree.Tile!=tile || d.Tree.Slot!=slot || d.Fill) continue;
+                float radius=0;
+                foreach(var p in d.Group.Shape.Vertices)
+                    if(p.y<.1f) radius=Mathf.Max(radius,Mathf.Sqrt(p.x*p.x+p.z*p.z)*d.Scale);
+                return radius;
+            }
+            return 0;
+        }
+
         internal bool ProjectsModel(int tile,int slot)
         {
             if(!IsDrawingModels)return false;
@@ -80,6 +99,7 @@ namespace Orbis.Flat
         sealed class Batch
         {
             public readonly Matrix4x4[] Matrices=new Matrix4x4[BatchSize];
+            public Matrix4x4[] Street;
             public readonly Vector4[] Life=new Vector4[BatchSize],Geo=new Vector4[BatchSize],Flow=new Vector4[BatchSize];
             public readonly MaterialPropertyBlock Properties=new MaterialPropertyBlock();
             public int Count;
@@ -170,6 +190,7 @@ namespace Orbis.Flat
 
         public void Tick(bool vegetationVisible)
         {
+            if (street!=null) LeaveStreets(street);
             vegetationRequested=vegetationVisible;
             PrepareView(vegetationVisible);
         }
@@ -263,8 +284,9 @@ namespace Orbis.Flat
                     foreach(var batch in group.Batches)if(batch.Count>0)Record(group,batch,castShadow);
                 if (grassCastsShadows) RecordGrass(grassShadow);
                 RecordGrass(grassMaterial);
-                foreach(var group in groups.Values)
-                    foreach(var batch in group.Batches)if(batch.Count>0)Record(group,batch,material);
+                if (!streetOpaque)
+                    foreach(var group in groups.Values)
+                        foreach(var batch in group.Batches)if(batch.Count>0)Record(group,batch,material);
             }
         }
 
@@ -335,6 +357,10 @@ namespace Orbis.Flat
             var rect=camera.pixelRect;
             // Fill-in trees per standing tree, growing in one at a time as the camera closes.
             float fill=stature>=.999f?0:Mathf.Min(MaxFill,(1/stature-1)*FillPerShrink);
+#if UNITY_EDITOR
+            if (testTree is FlatTreeInstance sample)
+                Place(sample,sample.Longitude,sample.Latitude,sample.HeightInTiles*stature,sample.Variation,false,pixels,rect);
+#endif
             foreach(var tree in candidates)
             {
 #if UNITY_EDITOR
@@ -403,8 +429,17 @@ namespace Orbis.Flat
         {
             float heightPx=heightInTiles*pixels;
             float margin=heightPx*ShadowReach+3;
-            if(!nav.TryTownSurface(new PlanetLocation(lon,lat),camera,rect,margin,out var at,out var frame))return;
-            bool compact=heightPx<14f;
+            var location=new PlanetLocation(lon,lat);
+            if(!nav.TryTownSurface(location,camera,rect,margin,out var at,out var frame))return;
+            Vector3 streetRoot=default;
+            float metres=0;
+            if(street!=null)
+            {
+                streetRoot=street.TreeRoot(location);
+                metres=heightPx/street.Frame.PixelsPerMetre;
+                if (!street.Frame.Visible(streetRoot,metres*ShadowReach+1)) return;
+            }
+            bool compact=street==null && heightPx<14f;
             bool detailed=heightPx>=32f;
             Vector3 up=frame*Vector3.up;
             if(!nav.IsFlat&&Vector3.Dot(up,camera.transform.position-at)<=0)return;
@@ -413,15 +448,17 @@ namespace Orbis.Flat
             // Keep the exact same geometry for picking at every scale.
             int key=compact ? 128+(int)tree.Species*2+(tree.IsStump?1:0) :
                 (tree.IsStump ? 64+(int)tree.Species*2 : ((int)tree.Species*3+variant)*2)+(detailed?1:0);
+            if (street!=null) key+=256;
             if(!groups.TryGetValue(key,out var group))
             {
                 var shape=compact ? FlatTreeModels.BuildRegional(tree.Species,tree.IsStump) :
-                    FlatTreeModels.Build(tree.Species,variant,detailed,tree.IsStump);
+                    FlatTreeModels.Build(tree.Species,variant,detailed,tree.IsStump,street!=null);
                 var mesh=shape.Upload(tree.IsStump?"Harvested tree stump":tree.Species+(compact?" regional tree":" geographic tree"));
                 mesh.bounds=new Bounds(new Vector3(0,.5f,0),new Vector3(ShadowReach*2,1.28f,ShadowReach*2));
                 group=new Group{Shape=shape,Mesh=mesh};
                 groups.Add(key,group);
             }
+            if (street!=null && !street.CanRoot(location,streetRoot,.09f+metres*group.Shape.RootRadius)) return;
             float scale=heightInTiles*tileAngle,yaw=variation*Mathf.PI*2;
             var matrix=Matrix4x4.TRS(at+up*(scale*.006f),frame*Quaternion.Euler(0,yaw*Mathf.Rad2Deg,0),Vector3.one*scale);
             var weather=Weather(tree);var localWind=LocalWind(tree.Tile,yaw)*.10f;
@@ -432,21 +469,31 @@ namespace Orbis.Flat
             if(block==group.Batches.Count)group.Batches.Add(new Batch());
             var batch=group.Batches[block];
             batch.Matrices[index]=matrix;batch.Geo[index]=geo;batch.Flow[index]=flow;batch.Life[index]=life;batch.Count++;group.Count++;
+            if (street!=null)
+            {
+                batch.Street ??= new Matrix4x4[BatchSize];
+                scale=metres;
+                up=Vector3.up;
+                at=streetRoot;
+                batch.Street[index]=matrix=Matrix4x4.TRS(at,Quaternion.Euler(0,yaw*Mathf.Rad2Deg,0),Vector3.one*scale);
+            }
             if(fill)fillCount++;
             drawn.Add(new Drawn{Tree=tree,Fill=fill,Group=group,Batch=batch,BatchIndex=index,Matrix=matrix,Centre=at+up*(scale*.49f),Scale=scale,Life=life,Geo=geo,Flow=flow});
         }
 
-        void Record(Group group,Batch batch,Material drawMaterial)
+        void Record(Group group,Batch batch,Material drawMaterial,CommandBuffer streetBuffer=null)
         {
+            var buffer=streetBuffer??forest;
+            var transforms=streetBuffer==null?batch.Matrices:batch.Street;
             if(SystemInfo.supportsInstancing)
             {
-                forest.DrawMeshInstanced(group.Mesh,0,drawMaterial,0,batch.Matrices,batch.Count,batch.Properties);
+                buffer.DrawMeshInstanced(group.Mesh,0,drawMaterial,0,transforms,batch.Count,batch.Properties);
                 return;
             }
             for(int i=0;i<batch.Count;i++)
             {
                 single.SetVector(LifeId,batch.Life[i]); single.SetVector(FlowId,batch.Flow[i]); single.SetVector(GeoId,batch.Geo[i]);
-                forest.DrawMesh(group.Mesh,batch.Matrices[i],drawMaterial,0,0,single);
+                buffer.DrawMesh(group.Mesh,transforms[i],drawMaterial,0,0,single);
             }
         }
 
@@ -457,7 +504,14 @@ namespace Orbis.Flat
             tree=default;rayDistance=float.PositiveInfinity;
             if(disposed||!CanPickIndividuals||!camera.pixelRect.Contains(screen))return false;
             var ray=camera.ScreenPointToRay(screen);float nearest=float.PositiveInfinity;
-            if(nav.TryGetPlanetLocation(screen,out var ground)&&nav.TryTownSurface(ground,out var receiver,out _))
+            if(street!=null)
+            {
+                var view=street.Frame;
+                ray=new Ray(view.Ground(screen,1024),view.Forward);
+                nearest=1024/-view.Forward.y;
+                if (street.HouseAt(screen,out float roof)!=null) nearest=Mathf.Min(nearest,roof);
+            }
+            else if(nav.TryGetPlanetLocation(screen,out var ground)&&nav.TryTownSurface(ground,out var receiver,out _))
                 nearest=Vector3.Dot(receiver-ray.origin,ray.direction)+tileAngle*.00004f;
             bool hit=false;
             foreach(var item in drawn)
@@ -488,7 +542,20 @@ namespace Orbis.Flat
                     nearest=t;tree=item.Tree;hit=true;
                 }
             }
-            if(hit)rayDistance=nearest;
+            if(hit)
+            {
+                rayDistance=nearest;
+                if(street!=null)
+                {
+                    // Keep the public hit distance in the camera ray's world units.
+                    var surfaceRay=camera.ScreenPointToRay(screen);
+                    var geo=nav.TryGetPlanetLocation(screen,out var origin)?origin:nav.ChartCentre;
+                    if (!nav.TryTownSurface(geo,out var anchor,out _)) anchor=surfaceRay.GetPoint(camera.nearClipPlane);
+                    float groundDepth=Vector3.Dot(anchor-surfaceRay.origin,surfaceRay.direction);
+                    rayDistance=Mathf.Max(0,groundDepth+(nearest-1024/-street.Frame.Forward.y)*tileAngle*
+                        street.Frame.PixelsPerMetre/nav.PixelsPerTile);
+                }
+            }
             return hit;
         }
 
@@ -511,6 +578,7 @@ namespace Orbis.Flat
             if(bound){Shader.SetGlobalFloat(ModeId,previousMode);bound=false;}
             DisposeGrass();
             foreach(var group in groups.Values)if(group.Shape!=null)Release(group.Mesh);
+            Release(streetCrown);Release(streetCaster);
             Release(castShadow);Release(material);
             groups.Clear();drawn.Clear();candidates.Clear();tileWeather.Clear();tileWind.Clear();
         }

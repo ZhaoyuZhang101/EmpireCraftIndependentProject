@@ -13,6 +13,7 @@ namespace Orbis.Flat
             public Vector2[] Parts;
             public Color32[] Colors;
             public int[] Triangles;
+            public float RootRadius;
             public Mesh Upload(string name)
             {
                 var m = new Mesh { name=name, hideFlags=HideFlags.DontSave };
@@ -23,8 +24,8 @@ namespace Orbis.Flat
             }
         }
 
-        internal static Shape Build(TreeSpecies species,int variant,bool detailed,bool stump)
-        { return new Builder(species,variant,detailed).Build(stump); }
+        internal static Shape Build(TreeSpecies species,int variant,bool detailed,bool stump,bool street=false)
+        { return new Builder(species,variant,detailed,street).Build(stump); }
 
         internal static Shape BuildRegional(TreeSpecies species,bool stump)
         { return new Builder(species,0,false).Build(stump,true); }
@@ -36,13 +37,14 @@ namespace Orbis.Flat
             readonly List<Vector2> parts=new List<Vector2>();
             readonly List<int> indices=new List<int>();
             readonly TreeSpecies species;
-            readonly bool detailed;
+            readonly bool detailed,street;
             readonly Color bark,leaves;
             readonly float twist;
             uint random;
 
-            public Builder(TreeSpecies species,int variant,bool detailed)
+            public Builder(TreeSpecies species,int variant,bool detailed,bool street=false)
             {
+                this.street=street;
                 this.species=species;this.detailed=detailed;
                 random=unchecked(114007u+(uint)species*98167u+(uint)variant*17123u);
                 twist=Next()*6.28f;
@@ -72,6 +74,15 @@ namespace Orbis.Flat
 
             void Stem(Vector3 a,Vector3 b,float ra,float rb,Color? tint=null,int sides=5)
             {
+                // Regional silhouettes use exaggerated trunks for legibility.
+                // In street metres taper the wood, keeping branch tips and leaf
+                // attachment points unchanged. Leave fine twigs thick enough to read.
+                if(street)
+                {
+                    float taper=species==TreeSpecies.Shrub ? .71f : species==TreeSpecies.Palm ? .40f : .47f;
+                    ra=Mathf.Min(ra,Mathf.Max(.008f,ra*taper));
+                    rb=Mathf.Min(rb,Mathf.Max(.006f,rb*taper));
+                }
                 Vector3 axis=(b-a).normalized;
                 if(axis.sqrMagnitude<.01f)return;
                 Vector3 right=Vector3.Cross(axis,Mathf.Abs(axis.y)<.84f?Vector3.up:Vector3.forward).normalized;
@@ -151,7 +162,7 @@ namespace Orbis.Flat
                 var fork=knee+P(twist+1.4f,.06f,shrub?.15f:tropical?.31f:.19f);
                 float girth=shrub?.108f:birch?.045f:tropical?.105f:.073f;
                 Stem(Vector3.zero,knee,girth,girth*.70f);Stem(knee,fork,girth*.70f,girth*.50f);
-                if(tropical&&detailed)for(int j=0;j<4;j++)Stem(P(twist+j*1.57f,.19f,.016f),knee,.045f,.065f);
+                if(tropical&&detailed)for(int j=0;j<4;j++)Stem(P(twist+j*1.57f,street?.098f:.19f,.016f),knee,.045f,.065f);
                 if(birch&&detailed)for(int j=0;j<4;j++)
                 {
                     var p=Vector3.Lerp(Vector3.zero,knee,.20f+j*.19f);
@@ -279,7 +290,14 @@ namespace Orbis.Flat
                 else if(species==TreeSpecies.Pine)Cone();
                 else if(species==TreeSpecies.Palm)Palm();
                 else Branching();
-                return new Shape{Vertices=positions.ToArray(),Normals=normals.ToArray(),Colors=colors.ToArray(),Parts=parts.ToArray(),
+                float radius=0;
+                if(street)
+                    for(int i=0;i<positions.Count;i++)
+                    {
+                        var p=positions[i];
+                        if(parts[i].x<.5f && p.y<=.10f) radius=Mathf.Max(radius,Mathf.Sqrt(p.x*p.x+p.z*p.z));
+                    }
+                return new Shape{RootRadius=radius,Vertices=positions.ToArray(),Normals=normals.ToArray(),Colors=colors.ToArray(),Parts=parts.ToArray(),
                     Anchors=anchors.ToArray(),Triangles=indices.ToArray()};
             }
         }
