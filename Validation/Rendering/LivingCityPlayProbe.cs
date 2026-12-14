@@ -802,6 +802,63 @@ namespace Orbis.Flat
             Check(walking>0 && submerged==0,"pedestrians do not follow the deck");
         }
 
+        static async Task CheckBuilders()
+        {
+            app.SetFieldSaveTestPause(true);
+            CityMapLayer.PreviewEra=-1;
+            var ledger=site.City;
+            var state=new TownSettlement(site.Name,Vector2.zero,false,false,site.Key,true);
+            ledger.PioneerMotherRealmId=ledger.Realm.Id;
+            state.BindWorksite(app.World,site,ledger.Realm.Id,ledger.Id);
+            var towns=(Dictionary<int,TownSettlement>)typeof(TownCivilizationDemo).GetField("states",
+                System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance).GetValue(demo);
+            towns[site.Key]=state;
+            var stock=FlatHarvestResources.Of(app.World);
+            var depot=stock.CityStock(ledger.Id);
+            FlatHarvestResources.StoreCargo(app.World,ledger.Realm.Id,ledger.Id,new TownCargo{Wood=240});
+            int before=depot.Wood;
+            double midday=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+            app.World.Day+=midday-Math.Floor(midday);
+            state.DevelopmentDay=app.CalendarDay;
+            for(int n=0;n<500 && (state.Completed<3 || (state.Completed==3 && state.Current.Progress<.41f));n++)
+                state.AdvanceDevelopment(.25,site.Population);
+            Check(state.Completed==3 && state.PioneerLotFunded && state.Current.Progress>=.41f && depot.Wood<before,
+                $"No paid works after 3 buildings {state.Completed} stock={depot.Wood}");
+            var bills=state.CapturePaidStreets();
+            Report($"PAID site active={bills.Active} complete={bills.Finished} timber={before}->{depot.Wood} progress={state.Current.Progress:F4}");
+            float ppt=Mathf.PI*2/app.World.Width/site.Scale;
+            await CentreOn(site.Location,ppt*7f);
+            await Wait(()=>demo.InStreets && demo.Streets.Site.Key==site.Key && demo.Streets.Plan.City.Contracts?.Active>0,"paid site",50);
+            var plan=demo.Streets.Plan;
+            var lot=plan.City.Frontages.First(b=>b.Construction>0);
+            var at=new Vector2((float)lot.Centre.X,(float)lot.Centre.Y);
+            var where=site.Offset(at);
+            await CentreOn(where,ppt*27);
+            await Frames(105);
+            var layer=demo.Streets;
+            Report($"BUILD paid={lot.ContractIndex} night={state.IsNight} streets={layer?.WalkersDrawn} workers={layer?.BuildersDrawn} population={site.Population} routes={layer?.Residents.Count} ppm={nav.PixelsPerTile/ppt}");
+            Shot("site");
+            Check(layer.BuildersDrawn>0,"no builders on the paid scaffold");
+            var builder=layer.Residents.First(r=>r.AtWork!=null && r.Drawn);
+            Check(builder.Age>=18 && !builder.IsRoyal && builder.AtWork==lot && layer.Activity(builder).Contains("施工"),"wrong construction roster");
+            await CentreOn(site.Offset(builder.Position),ppt*54);
+            await Frames(32);
+            Check(builder.Drawn && layer.PersonAt(layer.Frame.Screen((builder.Head+builder.Feet)*.5f),out var hit) && hit==builder,
+                "construction worker is not selectable");
+            var start=builder.Pose;
+            Shot("beam");
+            app.SetFieldSaveTestPause(false);
+            await Frames(14);
+            app.SetFieldSaveTestPause(true);
+            await Frames(3);
+            Check(builder.Pose!=start,"builder animation did not advance");
+            Report($"BUILDER {builder.Name} age={builder.Age} work={layer.Activity(builder)} pose={start}=>{builder.Pose}");
+            app.World.Day+=.5;
+            await Frames(90);
+            Report($"BUILD after dark night={state.IsNight} workers={layer.BuildersDrawn}");
+            Check(state.IsNight && layer.BuildersDrawn==0,"construction continues at night");
+        }
+
         static async Task CheckFieldCrew()
         {
             app.SetFieldSaveTestPause(true);
@@ -1651,6 +1708,10 @@ namespace Orbis.Flat
                 if (Mode=="Bridges")
                 {
                     await CheckBridges(); Report("PASS"); code=0;return;
+                }
+                if (Mode=="Building")
+                {
+                    await CheckBuilders(); Report("PASS"); code=0;return;
                 }
                 if (Mode=="Labour")
                 {

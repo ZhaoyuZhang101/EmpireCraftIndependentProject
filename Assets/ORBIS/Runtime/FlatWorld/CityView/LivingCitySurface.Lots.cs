@@ -31,6 +31,7 @@ namespace Orbis.Flat
                 var k = new Vector2Int(Block((float)b.Centre.X),Block((float)b.Centre.Y));
                 if (!blocks.TryGetValue(k,out var list)) blocks.Add(k,list=new List<CityBuilding>());
                 list.Add(b);
+                if(b.Construction>0 || b.Facility?.Construction>0) workOrders.Add(b);
             }
         }
 

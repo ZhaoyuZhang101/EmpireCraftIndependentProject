@@ -29,6 +29,8 @@ namespace Orbis.Flat
         internal string Name => Record != null ? Record.FullName() : Household?.Name ?? localName;
         internal int Age => Record != null ? Record.Age() : Household?.Age ?? localAge;
         internal Vector2 Position;
+        internal CityBuilding AtWork;
+        internal LabourCycle Assignment;
         internal float TrafficWait;
         internal Vector3 Feet, Head;
         internal bool Drawn, AtNight, InNightMarket, Carrying, AtCourt;

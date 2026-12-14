@@ -123,7 +123,7 @@ namespace Orbis.Flat
 
         void DrawPeople()
         {
-            WalkersDrawn = 0;
+            WalkersDrawn = BuildersDrawn = 0;
             if (Town == null || (plan.Era >= 4 && footways == null) || frame.PixelsPerMetre < (routes == null ? 3.2f : 2.8f))
             {
                 ReleaseRoutes();
@@ -139,11 +139,15 @@ namespace Orbis.Flat
             Census();
             ReserveIndoorRoles();
             bool night = Town.IsNight;
+            if(hadBuilders) foreach(var r in residents)r.AtWork=null;
+            hadBuilders=false;
+            if(!night && workOrders.Count>0 && !Town.UnderSiegeBlockade) AssignBuilders();
             bool nightMarket = night && Town.HasNightMarket;
             int cap = !night ? residents.Count : nightMarket ? (residents.Count+1)/2 : (residents.Count+7)/8;
             for (int i=0;i<residents.Count;i++)
             {
                 var r = residents[i];
+                if(r.AtWork!=null)continue;
                 r.Drawn = false;
                 if (r==RoomResident || r.AtCourt || i>=cap || (night && (r.AgeClass!=0 || r.Companion!=null)) ||
                     (r.Record != null && !Eligible(r.Record,site.City))) continue;
@@ -172,7 +176,7 @@ namespace Orbis.Flat
 
         void ReleaseRoutes()
         {
-            ClearSurveys();
+            ClearSurveys(); construction.Clear(); hadBuilders=false;
             routes?.Dispose();
             routes = null;
             ClearCourt();
