@@ -48,6 +48,10 @@ def generated_header(text, path):
         # first monthly corps update must not clear routes found during pause.
         rest = rest.replace("        RoadNetwork.ResetWorldState();",
                             "        // The host owns road planning independently of the army. WorldSwitch resets both systems.")
+    if path == "Scripts/GeneralSystems/StateSettlementSystem.cs":
+        # Settlement and its treasury reserve must use the same territorial cap as city growth.
+        rest = rest.replace("StateSettlementRules.AtZoneLimit(city.zones.Count, ModClass.CITY_MAX_ZONES)",
+                            "CityExpansionPatch.AtLimit(city)")
     return first + "\n" + rest
 
 

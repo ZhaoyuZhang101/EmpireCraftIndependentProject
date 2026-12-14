@@ -81,7 +81,7 @@ public static partial class StateSettlementSystem
     }
 
     private static bool AllCitiesAtLimit(Realm payer) => ModClass.CITY_MAX_ZONES <= 0 ||
-        ExpansionCities(payer).All(city => StateSettlementRules.AtZoneLimit(city.Zones.Count, ModClass.CITY_MAX_ZONES));
+        ExpansionCities(payer).All(city => CityExpansionPatch.AtLimit(city));
 
     private static bool PopulationMode => CityPopulationSystem.AbstractPopulationEnabled && !ModClass.IS_CLEAR;
     private static bool Enabled => PopulationMode &&
@@ -242,7 +242,7 @@ public static partial class StateSettlementSystem
         long projectReserve = Enabled && state?.project?.paid != true
             ? Math.Max(0L, state?.reserved_project_gold ?? 0) : 0;
         if (Enabled && (state == null || state.last_checked < 0d) && FundingRealm(kingdom) == kingdom && AllCitiesAtLimit(kingdom) && kingdom.Cities.Any(city =>
-                ValidCity(city) && StateSettlementRules.AtZoneLimit(city.Zones.Count, ModClass.CITY_MAX_ZONES)))
+                ValidCity(city) && CityExpansionPatch.AtLimit(city)))
             projectReserve = Math.Max(projectReserve, StateSettlementRules.AdministrativeCost(
                 kingdom.Cities.Count, ModClass.SETTLEMENT_BASE_GOLD, ModClass.SETTLEMENT_PER_CITY_GOLD));
         return TreasuryRules.AvailableBalance(money, reserve, projectReserve);
@@ -250,7 +250,7 @@ public static partial class StateSettlementSystem
 
     private static bool NeedsSettlement(City city, Realm payer, StateSettlementData state)
     {
-        if (StateSettlementRules.AtZoneLimit(city.Zones.Count, ModClass.CITY_MAX_ZONES)) return true;
+        if (CityExpansionPatch.AtLimit(city)) return true;
         CityPopulationData population = CityPopulationSystem.Get(city);
         var growth = CityPopulationSystem.GetGrowthFactors(city, population);
         bool pressure = growth.Capacity <= 0f || growth.Total >= growth.Capacity * 0.9f ||

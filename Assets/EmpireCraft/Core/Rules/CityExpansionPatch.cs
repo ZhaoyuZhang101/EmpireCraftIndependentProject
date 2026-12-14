@@ -56,12 +56,14 @@ public partial class CityExpansionPatch : GamePatch
     }
 #endif
 
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     public static bool AtLimit(City city)
     {
         if (city?.Zones == null) return false;
         int limit = ZoneLimit;
         return limit > 0 && city.Zones.Count >= limit;
     }
+#endif
 
     // 每城地块上限：直接读模组设置里的当前值(至多一秒读一次)，不只靠回调写进 ModClass.CITY_MAX_ZONES(用户 2026-11-05 转群友
     // "城市面积限制的设置失效")。加载器按"类名:方法名"找回调，类名只写了 ConfigActions、靠按名字搜所有程序集，装了别的有同名类的

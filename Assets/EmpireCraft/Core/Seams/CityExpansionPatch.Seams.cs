@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using Orbis.Flat;
 
 namespace EmpireCraft.Core
@@ -12,6 +13,39 @@ namespace EmpireCraft.Core
     public partial class CityExpansionPatch
     {
         public static int ZoneLimit => ModClass.CITY_MAX_ZONES;
+
+        // A large Earth holding can exceed the entire old cell allowance on its own.
+        // Keep cell lists for navigation, but spend one expansion slot per distinct province.
+        sealed class HoldingCount
+        {
+            public int Territory = -1, Geography = -1, Cells;
+            public readonly HashSet<int> Ids = new HashSet<int>();
+        }
+
+        static readonly ConditionalWeakTable<City, HoldingCount> Holdings = new();
+
+        public static bool AtLimit(City city)
+        {
+            int limit = ZoneLimit;
+            if (city == null || limit <= 0 || city.Tiles.Count < limit) return false;
+            var provinces = city.World?.Map?.NaturalProvinces;
+            if (provinces == null) return true;
+            var count = Holdings.GetOrCreateValue(city);
+            if (count.Territory != city.World.TerritoryRevision || count.Geography != provinces.Revision ||
+                count.Cells != city.Tiles.Count)
+            {
+                count.Ids.Clear();
+                foreach (int tile in city.Tiles)
+                {
+                    int id = provinces.ProvinceAt(tile);
+                    if (id > 0) count.Ids.Add(id);
+                }
+                count.Territory = city.World.TerritoryRevision;
+                count.Geography = provinces.Revision;
+                count.Cells = city.Tiles.Count;
+            }
+            return count.Ids.Count >= limit;
+        }
 
         sealed class CandidateProvince
         {
@@ -31,7 +65,7 @@ namespace EmpireCraft.Core
             var provinces = map?.NaturalProvinces;
             if (world == null || map == null || provinces == null || !city.Alive || city.Tiles.Count == 0)
                 return null;
-            if (AtLimit(city) || CityTerritoryProtection.BordersLocked) return null;
+            if (!WorldLaws.KingdomExpansion.IsEnabled() || AtLimit(city) || CityTerritoryProtection.BordersLocked) return null;
 
             bool active = ReferenceEquals(EmpireWorld.Current, world);
             var candidates = new Dictionary<int, CandidateProvince>();
@@ -160,6 +194,29 @@ namespace EmpireCraft.Core
                 h ^= h >> 32;
                 return (h & 0xFFFFFFUL) / 16777216f;
             }
+        }
+    }
+
+    public static partial class RuralSettlementSystem
+    {
+        static void ClaimAround(City city, RuralSettlement settlement, int gateX, int gateY, float far)
+        {
+            Cell seat = EmpireWorld.Current.CellAt(settlement.x, settlement.y)?.Zone;
+            if (seat == null) return;
+            if (seat.City == null && CanClaim(city, seat)) city.AddZone(seat);
+            if (seat.City != city) return;
+            // The village already has its hinterland on a partitioned map. The old ring of
+            // neighboring cells would take several additional provinces in a single call.
+            if (city.World.Map.NaturalProvinces == null && seat.NeighboursAll != null)
+                foreach (Cell zone in seat.NeighboursAll)
+                {
+                    if (zone?.Center == null || !CanClaim(city, zone)) continue;
+                    bool corner = zone.X != seat.X && zone.Y != seat.Y;
+                    if (CityExpansionPatch.Jitter(city, zone, 4) < (corner ? 0.6f : 0.2f)) continue;
+                    float dx = zone.Center.X - gateX, dy = zone.Center.Y - gateY;
+                    if (dx * dx + dy * dy <= far * far) city.AddZone(zone);
+                }
+            Revision++;
         }
     }
 }

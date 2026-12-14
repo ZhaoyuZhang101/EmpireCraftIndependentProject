@@ -63,22 +63,23 @@ namespace Orbis.Flat
 
         // True when assigning a tile to targetId would put targetId on BOTH banks of a river
         // (either across an exact visual river curve or across a fallback grid river cell).
-        bool CrossesOppositeRiverBank(WorldData world, int tile, int targetId)
+        bool CrossesOppositeRiverBank(WorldData world, int tile, int targetId, HashSet<int> bank = null)
         {
             if (targetId <= 0 || terrain[tile] == 0 || IsFallbackRiver(world, tile)) return false;
+            bool Held(int cell) => bank == null ? labels[cell] == targetId : bank.Contains(cell);
             for (int d = 0; d < 4; d++)
             {
                 int adj = world.Neighbor(tile, d);
                 if (adj < 0) continue;
                 bool crossTA = RiverCurveCrossing(world, tile, adj) != 0;
-                if (labels[adj] == targetId && crossTA) return true;
+                if (crossTA && Held(adj)) return true;
                 int opp = world.Neighbor(adj, d);
                 // Prevent wrapping around a headwater in either expansion order to claim both sides
                 // of a visual river crossing separated by a single riverbank tile (stranding an enclave).
-                if (opp >= 0 && labels[opp] == targetId && (crossTA != (RiverCurveCrossing(world, adj, opp) != 0)))
+                if (opp >= 0 && Held(opp) && (crossTA != (RiverCurveCrossing(world, adj, opp) != 0)))
                     return true;
                 if (!IsFallbackRiver(world, adj)) continue;
-                if (opp >= 0 && terrain[opp] != 0 && !IsFallbackRiver(world, opp) && labels[opp] == targetId) return true;
+                if (opp >= 0 && terrain[opp] != 0 && !IsFallbackRiver(world, opp) && Held(opp)) return true;
                 // Guard diagonal river staircases: if two dry banks touch a river tile on orthogonal
                 // sides and the shared corner is also river/water, they are on opposite banks.
                 int p0 = d < 2 ? 2 : 0, p1 = d < 2 ? 3 : 1;
@@ -86,7 +87,7 @@ namespace Orbis.Flat
                 {
                     int pd = k == 0 ? p0 : p1;
                     int side = world.Neighbor(adj, pd);
-                    if (side < 0 || terrain[side] == 0 || IsFallbackRiver(world, side) || labels[side] != targetId) continue;
+                    if (side < 0 || terrain[side] == 0 || IsFallbackRiver(world, side) || !Held(side)) continue;
                     int corner = world.Neighbor(tile, pd);
                     if (corner < 0 || terrain[corner] == 0 || IsFallbackRiver(world, corner)) return true;
                 }
@@ -982,9 +983,8 @@ namespace Orbis.Flat
         }
 
         /// <summary>
-        /// Stamps CK3's authentic Eurasian county/duchy divisions onto Earth land tiles, snapping tiny coastal
-        /// resolution slivers and enforcing strict 4-connectivity. Remaining land outside CK3 Eurasia
-        /// (mountain wastelands, Northern Siberia, Africa, Americas, Oceania) stays Open for procedural Partition.
+        /// Stamp the Earth atlas, then subdivide its holdings along rivers. The atlas hierarchy
+        /// and names stay independent of the playable province IDs. Unmapped land stays Open.
         /// </summary>
         void ApplyEarthTemplate(WorldData world, CancellationToken cancel)
         {
@@ -1043,7 +1043,7 @@ namespace Orbis.Flat
                 }
             }
 
-            // Extract strict 4-connected components per CK3 template ID.
+            // Extract strict 4-connected components per template ID.
             var visited = new bool[world.Count];
             var byTpl = new Dictionary<ushort, List<List<int>>>();
             var bfs = new Queue<int>();
@@ -1136,6 +1136,17 @@ namespace Orbis.Flat
                 }
                 int assignId = bestTarget > 0 ? bestTarget : NewId();
                 for (int i = 0; i < frag.Count; i++) Assign(frag[i], assignId, null);
+            }
+
+            // Stamped land bypasses the procedural flood. Split AFTER snapping and merging slivers
+            // so neither pass can join the two banks again. Unaffected holdings keep their IDs.
+            int end = NextId;
+            for (int id = 1; id < end; id++)
+            {
+                if ((id & 255) == 0) cancel.ThrowIfCancellationRequested();
+                var tiles = provinces[id].Tiles;
+                if (tiles.Count < 2 || !MergeCrossesOppositeRiverBank(world, tiles, id)) continue;
+                Split(world, id, Components(world, id, null, null, cutBanks: true), null, geological: true);
             }
         }
 

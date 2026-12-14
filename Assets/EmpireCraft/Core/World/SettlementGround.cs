@@ -416,7 +416,11 @@ namespace EmpireCraft.Core
             var allRural = RuralSettlementSystem.Save();
             var harvest = FlatHarvestResources.Of(map);
 
-            // Land BFS out from the city up to maxDist tiles, recording shortest claimable parent chain
+            // Provincial surveys may use the city's existing hinterland and one bordering
+            // province. A road to a distant village must not annex every province along it.
+            var provinces = map.NaturalProvinces;
+            bool mayExtend = provinces == null || WorldLaws.KingdomExpansion.IsEnabled() &&
+                !CityTerritoryProtection.BordersLocked && !CityExpansionPatch.AtLimit(city);
             var parent = new Dictionary<int, int> { [city.Tile] = -1 };
             var open = new Queue<int>();
             var candidates = new List<int>();
@@ -430,6 +434,15 @@ namespace EmpireCraft.Core
                     if (n < 0 || parent.ContainsKey(n)) continue;
                     int ownerId = core.TileCity[n];
                     if (ownerId >= 0 && ownerId != city.Id) continue;
+                    if (ownerId < 0 && provinces != null)
+                    {
+                        if (!mayExtend) continue;
+                        if (core.TileCity[tile] < 0)
+                        {
+                            if (provinces.ProvinceAt(tile) != provinces.ProvinceAt(n)) continue;
+                        }
+                        else if (!CityExpansionPatch.CanClaimZone(city, core.CellAt(n))) continue;
+                    }
                     if (ownerId < 0 && (!core.Claimable(n) || WorldOps.ProvinceObstacle(core, n, city) != null)) continue;
                     if (!RoadTile(map, n) || !RoadEdge(map, tile, n)) continue;
                     float dist = core.Distance(city.Tile, n);
@@ -451,6 +464,7 @@ namespace EmpireCraft.Core
                 for (int ci = 0; ci < candidates.Count; ci++)
                 {
                     int cand = candidates[ci];
+                    if (!mayExtend && core.TileCity[cand] < 0) continue;
                     int tx = cand % map.Width, ty = cand / map.Width;
                     if (RuralSettlementSystem.At(tx, ty) != null) continue;
 
@@ -494,9 +508,14 @@ namespace EmpireCraft.Core
                 }
 
                 if (bestTile < 0) break;
-                // Claim any unclaimed intermediate tiles along the shortest BFS corridor so territory stays contiguous.
-                if (core.TileCity[bestTile] < 0)
+                if (provinces != null && core.TileCity[bestTile] < 0)
                 {
+                    WorldOps.ClaimTile(core, city, bestTile);
+                    mayExtend = false;
+                }
+                else if (core.TileCity[bestTile] < 0)
+                {
+                    // Unpartitioned legacy maps still need the individual cells of the corridor.
                     var chain = new List<int>();
                     int cur = bestTile;
                     while (cur >= 0 && core.TileCity[cur] < 0)
