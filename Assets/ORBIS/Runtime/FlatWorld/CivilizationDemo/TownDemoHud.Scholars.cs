@@ -30,6 +30,12 @@ namespace Orbis.Flat
             label.AddManipulator(new Clickable(() =>
             {
                 if (label.userData is AW3ScholarJourneyRecord j && j.Active) SelectScholar(j);
+                else if (label.userData is NotableLife life && life.OnRoad)
+                {
+                    SelectScholar(null);
+                    profileOwner.CloseCityWindow();
+                    profileOwner.InspectRecord(life.PersonId);
+                }
             }));
         }
 

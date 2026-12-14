@@ -8,7 +8,7 @@ namespace EmpireCraft.Core
         // Personal notes supplement the existing people table. The same person id
         // survives a marriage, appointment, journey and death. No scene objects,
         // path cache, map tile pointers or copied person names enter the section.
-        static void WriteLives(BinaryWriter b,EmpireWorld w)
+        static void WriteLives(BinaryWriter b,EmpireWorld w,int version)
         {
             var lives=w.Lives;
             b.Write(lives.LastMonth);
@@ -23,6 +23,7 @@ namespace EmpireCraft.Core
                 b.Write(r.Destination);b.Write(r.Departure);b.Write(r.Arrival);
                 b.Write(r.Expected);b.Write(r.Father);b.Write(r.LastBirth);
                 b.Write(r.Friend);b.Write(r.LastContact);b.Write((byte)r.Rapport);b.Write(r.UnionMonth);
+                if(version>=18){ b.Write(r.Guide);b.Write(r.AppearanceOrigin??""); }
                 b.Write((byte)r.History.Count);
                 foreach(var e in r.History)
                 {
@@ -31,7 +32,7 @@ namespace EmpireCraft.Core
             }
         }
 
-        static void ReadLives(BinaryReader b,EmpireWorld w)
+        static void ReadLives(BinaryReader b,EmpireWorld w,int version)
         {
             var lives=w.Lives;
             lives.LastMonth=b.ReadInt32();
@@ -65,6 +66,9 @@ namespace EmpireCraft.Core
                 Check(Person(r.Friend) && r.Friend!=id && Date(r.LastContact) && r.Rapport<=12 &&
                     ((r.Friend<0 && r.Rapport==0 && r.LastContact<0) || (r.Friend>=0 && r.Rapport>0 && r.LastContact>=0)) &&
                     Date(r.UnionMonth),"Invalid personal relation");
+                r.Guide=version>=18 ? b.ReadInt32() : r.OnRoad ? id : -1;
+                r.AppearanceOrigin=version>=18 ? Text(b) : (r.Home>=0 ? Names.PeopleOf(w.Cities[r.Home]) : null)??"";
+                Check(r.OnRoad ? r.Guide>=0 && Person(r.Guide) : r.Guide==-1,"Invalid household guide");
                 int n=b.ReadByte();
                 Check(n>0 && n<=NotableLife.HistoryLimit,"Invalid personal history count");
                 int previous=0;
@@ -79,6 +83,10 @@ namespace EmpireCraft.Core
                 lives.records.Add(id,r);
                 prior=id;
             }
+            foreach(var r in lives.records.Values)
+                if(r.OnRoad) Check(lives.records.TryGetValue(r.Guide,out var guide) &&
+                    guide.Guide==guide.PersonId && guide.City==r.City && guide.Destination==r.Destination &&
+                    guide.Departure==r.Departure && guide.Arrival==r.Arrival,"Inconsistent travelling household");
         }
     }
 }

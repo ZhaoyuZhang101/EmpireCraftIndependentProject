@@ -654,7 +654,7 @@ namespace Orbis.Flat
 
         public void Clear()
         {
-            HidePioneers(); ClearScholars(); ClearModern(); ClearDistrictJoins();
+            HidePioneers(); ClearScholars(); ClearHouseholds(); ClearModern(); ClearDistrictJoins();
             foreach (var link in links) Remove(link);
             links.Clear(); tried.Clear();
             if (mapRenderer) mapRenderer.FlushRoadSymbols();

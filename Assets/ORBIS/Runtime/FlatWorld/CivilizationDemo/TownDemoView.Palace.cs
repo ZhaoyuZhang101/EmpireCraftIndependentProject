@@ -48,8 +48,7 @@ namespace Orbis.Flat
                 royalOccupant = occupant;
                 if (occupant != null)
                 {
-                    int look = unchecked((occupant.Id & 0x3fffffff) * 2 + (occupant.Sex == Sex.Female ? 1 : 0));
-                    royalActor = HanTownVillager.Create(people, look, Site.Family, Site.Key);
+                    royalActor = HanTownVillager.CreateRecorded(people,Site.City.World,occupant,Site.Family);
                     royalActor.name = "宫中 · " + occupant.Name;
                 }
             }

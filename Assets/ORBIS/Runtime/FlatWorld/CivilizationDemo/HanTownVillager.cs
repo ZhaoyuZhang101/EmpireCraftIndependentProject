@@ -58,10 +58,27 @@ namespace Orbis.Flat
             var identity = new TownResidentIdentity(settlementKey, variant);
             uint seed = unchecked((uint)identity.Subject * 2654435761u);
             int style = (int)((settlementKey == 0 ? (uint)variant : seed >> 8) % 6u);
-            assets.Model(family, style, identity.Appearance == 0, out var mesh, out var look, out var familyName);
+            return CreateResident(parent,family,seed,style,identity.Appearance,identity.Female);
+        }
+
+        internal static HanTownVillager CreateRecorded(Transform parent,EmpireCraft.Core.EmpireWorld world,
+            EmpireCraft.Core.Person person,string localFamily)
+        {
+            assets ??= new SharedAssets();
+            var record=world.Lives.For(person);
+            string family=string.IsNullOrEmpty(record?.AppearanceOrigin)?localFamily:record.AppearanceOrigin;
+            uint seed=world.Lives.Appearance(person);
+            int style=(int)(TownCrowdResident.Hash(seed+3)%6);
+            bool female=person.Sex==EmpireCraft.Core.Sex.Female;
+            return CreateResident(parent,family,seed,style,style%3*2+(female?1:0),female);
+        }
+
+        static HanTownVillager CreateResident(Transform parent,string family,uint seed,int style,int appearance,bool female)
+        {
+            assets.Model(family, style, appearance == 0, out var mesh, out var look, out var familyName);
             string normalized = familyName == "Han RT" ? "Huaxia" : familyName;
-            var lease = identity.Appearance == 0 ? null : assets.AcquireIdentity(normalized, identity.Appearance, TownGuardRole.Civilian);
-            if (identity.Female) look.y = 0;
+            var lease = appearance == 0 ? null : assets.AcquireIdentity(normalized, appearance, TownGuardRole.Civilian);
+            if (female) look.y = 0;
             var root = new GameObject(familyName + " · 平民");
             root.transform.SetParent(parent, false);
             if (parent) root.layer = parent.gameObject.layer;
@@ -70,7 +87,7 @@ namespace Orbis.Flat
             actor.bodyMesh = root.AddComponent<MeshFilter>();
             actor.bodyMesh.sharedMesh = actor.civilianMesh = lease?.Mesh ?? mesh;
             actor.civilianLease = lease;
-            actor.AppearanceIndex = identity.Appearance;
+            actor.AppearanceIndex = appearance;
             actor.cultureFamily = normalized;
             actor.body.sharedMaterial = assets.Material;
             actor.body.shadowCastingMode = ShadowCastingMode.On;

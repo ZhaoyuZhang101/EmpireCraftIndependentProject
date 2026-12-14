@@ -18,6 +18,7 @@ namespace EmpireCraft.Core
             if(LastMonth==w.Month || EmpireWorld.Current!=w)return;
             LastMonth=w.Month;
             Refresh();
+            Reunite();
             int travel=MonthlyJourneys, immigrants=MonthlyNewResidents;
             int towns=w.Cities.Count;
             for(int i=0;i<towns;i++)

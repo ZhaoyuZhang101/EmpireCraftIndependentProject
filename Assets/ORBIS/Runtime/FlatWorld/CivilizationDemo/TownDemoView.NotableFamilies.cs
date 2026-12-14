@@ -139,9 +139,7 @@ namespace Orbis.Flat
                 {
                     var m = g.Members[mi];
                     displayedKin.Add(m.PersonId);
-                    var key=world.Lives.Appearance(world.PersonByKey(m.PersonId));
-                    int look=unchecked((int)(key & 0x1fffffff) * 2 + (m.Female ? 1 : 0));
-                    var actor = HanTownVillager.Create(people, look, Site.Family, unchecked((int)key));
+                    var actor = HanTownVillager.CreateRecorded(people,world,world.PersonByKey(m.PersonId),Site.Family);
                     actor.name = $"名望 · {g.HouseholdTitle} · {m.KinshipTitle} {m.Name}";
                     actor.SetGuardRole(TownGuardRole.Civilian);
                     // Life stage & dress: children get child proportions; heads of household dress as scholars/merchants.

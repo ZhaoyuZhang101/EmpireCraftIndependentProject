@@ -112,7 +112,8 @@ namespace Orbis.Flat
                 var book=site.City?.World.Lives.For(record);
                 var home=book!=null && (uint)book.Home<site.City.World.Cities.Count ?
                     site.City.World.Cities[book.Home] : site.City;
-                Skin=HanTownVillager.ResidentSkin(home!=null ? Names.PeopleOf(home) : site.Family,Style);
+                Skin=HanTownVillager.ResidentSkin(!string.IsNullOrEmpty(book?.AppearanceOrigin) ? book.AppearanceOrigin :
+                    home!=null ? Names.PeopleOf(home) : site.Family,Style);
             }
             stride = .82f + .43f * Fraction(seed + 4);
             PoseOffset = 3.9f * Fraction(seed + 5);

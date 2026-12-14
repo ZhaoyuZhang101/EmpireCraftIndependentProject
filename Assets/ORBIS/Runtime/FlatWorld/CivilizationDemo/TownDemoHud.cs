@@ -238,7 +238,10 @@ namespace Orbis.Flat
         public void Pin(bool isCity, string caption, Vector2 screen, float lift, AW3ScholarJourneyRecord journey = null) =>
             PinInternal(isCity, caption, screen, lift, journey, null, 0);
 
-        void PinInternal(bool isCity, string caption, Vector2 screen, float lift, AW3ScholarJourneyRecord journey, Action onCityClick, int cityKey, string stage = null)
+        internal void PinHousehold(NotableLife life,string caption,Vector2 screen) =>
+            PinInternal(false,caption,screen,14f,life,null,0);
+
+        void PinInternal(bool isCity, string caption, Vector2 screen, float lift, object journey, Action onCityClick, int cityKey, string stage = null)
         {
             if (Root.panel == null) return;
             bool scholar = journey != null;
@@ -301,7 +304,7 @@ namespace Orbis.Flat
             }
             else
             {
-                label.name = scholar ? "town-scholar-journey" : "";
+                label.name = journey is NotableLife ? "town-family-journey" : scholar ? "town-scholar-journey" : "";
                 label.userData = journey;
                 label.pickingMode = scholar ? PickingMode.Position : PickingMode.Ignore;
                 label.style.width = scholar ? new StyleLength(width) : new StyleLength(StyleKeyword.Null);

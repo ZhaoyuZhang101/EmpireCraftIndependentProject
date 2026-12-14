@@ -815,6 +815,9 @@ namespace Orbis.Flat
                 roads.DrawPioneers(empire, byKey, nav, cameraView, center, ViewRadius(), host.CalendarDay, advancing,
                     names && detailed == null ? hud : null);
             else roads.HidePioneers();
+            if (showParties && !InStreets && detailed==null)
+                roads.DrawHouseholds(empire,nav,cameraView,center,ViewRadius(),roads.CurrentMapMonth(empire,host.CalendarDay),advancing,names?hud:null);
+            else roads.HideHouseholds();
             float outdoorRadius = tileAngle * (.24f + inputMargin);
             bool nearParty = showParties && (Time.unscaledTime < outdoorZoomUntil ||
                 gathering.HasWorkNear(center, outdoorRadius) || roads.HasPioneerNear(center, outdoorRadius));
@@ -824,7 +827,7 @@ namespace Orbis.Flat
             nav.SetStreetScale(enterStreets ? focus.Scale * CityViewTerrain.TownMetresPerCityMetre / tileAngle : 0);
             bool overTerrain = host.TryGetGatheringPointer(out Vector2 workPointer);
             UpdateGatheringHover(workPointer, overTerrain && showHud && !IsCityWindowOpen);
-            sunlight.enabled = (views.Count > 0 || gathering.VisibleCount > 0 || roads.VisiblePioneerCount > 0 ||
+            sunlight.enabled = (views.Count > 0 || gathering.VisibleCount > 0 || roads.VisiblePioneerCount > 0 || roads.VisibleHouseholds>0 ||
                 activeBattle != null || (armies != null && armies.VisibleArmyCount > 0)) && shadowDirection.sqrMagnitude > 1e-8f;
             if (sunlight.enabled) sunlight.transform.rotation = Quaternion.LookRotation(-shadowDirection);
             roads.DrawScholars(empire, states, nav, center, ViewRadius(), host.CalendarDay, cameraView, hud, showHud && activeBattle == null);
@@ -930,6 +933,8 @@ namespace Orbis.Flat
                 return true;
             }
             if (detailed == null && armies != null) armies.SelectedCorpsId = -1;
+            var traveller = roads.HitHousehold(cameraView,screen);
+            if (traveller>=0) { hud.SelectScholar(null); CloseCityWindow(); InspectRecord(traveller); return true; }
             var journey = roads.HitScholar(cameraView, screen);
             if (journey != null) { ClosePerson(); showStore = false; hud.SelectScholar(journey); return true; }
             hud.SelectScholar(null);

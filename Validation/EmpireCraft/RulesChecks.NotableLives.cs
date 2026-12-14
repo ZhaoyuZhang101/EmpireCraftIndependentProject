@@ -98,7 +98,11 @@ public static partial class RulesChecks
         Check(PersonRegister.Where(w,adventurer).Contains(destination.Name),"journey card knows destination");
         uint look=book.Appearance(adventurer);
         var saved=EmpireSave.Encode(w);
-        Check(BitConverter.ToInt32(saved,4)==17,"notable section version");
+        Check(BitConverter.ToInt32(saved,4)==EmpireSave.Version,"notable section version");
+        var single17=EmpireSave.Encode(w,17);
+        var oldTrip=EmpireSave.Decode(single17,map);
+        Check(oldTrip.Lives.For(oldTrip.People[adventurer.Id]).Guide==adventurer.Id &&
+             single17.SequenceEqual(EmpireSave.Encode(oldTrip,17)),"v17 independent traveller upgrade");
         var round=EmpireSave.Decode(saved,map);
         Check(EmpireSave.Encode(round).SequenceEqual(saved),"pending travel and personal histories byte stable");
         Check(round.Lives.InTransit(round.People[adventurer.Id]) && round.Lives.Appearance(round.People[adventurer.Id])==look,"saved traveller");
@@ -159,8 +163,69 @@ public static partial class RulesChecks
         Check(log.Contains("成婚") && log.Contains("丧偶") && log.Contains(baby.Name) && log.Contains(adventurer.Name) &&
               PersonRegister.Where(record,record.People[adventurer.Id]).Contains("离世"),
               "chronicle linked to saved persons, not text at last click");
-        Console.WriteLine($"PASS lives: {book.Count} records, two cross-estate marriages, travel {due} months, 9-month birth, death + widow, v16 & v17, {saved.Length} bytes");
+        Console.WriteLine($"PASS lives: {book.Count} records, two cross-estate marriages, travel {due} months, 9-month birth, death + widow, v16–v18, {saved.Length} bytes");
     }
+    public static void HouseholdJourneys()
+    {
+        GameData.Folder=DataFolder();RuleData.Load();WorldLaws.Reset();
+        FrameClock.Reset();FrameJobs.Reset();SimulationFrameBudget.Reset();
+        var map=RoadMap("a household on the move");
+        var w=new EmpireWorld(map,829);
+        w.Activate();
+        var realm=RoadRealm(w,6,11,"岚城");
+        var hill=realm.Capital;
+        var sea=WorldOps.FoundCity(w,map.Index(33,14),realm,"港湾");
+        var parent=WorldOps.Birth(w,"白",Sex.Female,WorldOps.NewClan(w,"苏"),hill,ageYears:32);
+        var other=WorldOps.Birth(w,"平",Sex.Male,WorldOps.NewClan(w,"章"),hill,ageYears:33);
+        w.AW3.Schools.SpawnedCanonicalMasters["historian"]=parent.Id;
+        w.Lives.Refresh();
+        WorldOps.Marry(w,parent,other);
+        var child=WorldOps.Birth(w,"荷",Sex.Female,other.Clan,hill,other,parent,6);
+        var eldest=WorldOps.Birth(w,"川",Sex.Male,other.Clan,hill,other,parent,19);
+        int[] ids={parent.Id,other.Id,child.Id};
+        var party=new System.Collections.Generic.List<HouseholdJourney>();
+        var lives=w.Lives;
+        Check(!lives.Travel(child,sea),"a minor must not travel alone");
+        Check(lives.Travel(parent,sea),"a household can travel to another city");
+        lives.CollectJourneys(party);
+        Check(party.Count==1 && party[0].Count==3 && party[0].Leader==parent.Id &&
+              party[0].To==sea.Id && party[0].From==hill.Id,"one route, two parents and one dependent");
+        Check(ids.All(id=>lives.InTransit(w.People[id])) && !lives.InTransit(eldest),"adult children make their own choices");
+        int due=party[0].Arrival;
+        Check(due>1 && party[0].Progress(0)==0 && party[0].Progress(due*.5)==.5f && party[0].Progress(due)==1,"calendar interpolation");
+        w.Month=1;lives.Refresh();
+        Check(!lives.Travel(other,sea) && !lives.Meet(parent,realm.Ruler),"no travel or encounter during relocation");
+        var archive=EmpireSave.Encode(w);
+        var copy=EmpireSave.Decode(archive,map);
+        Check(archive.SequenceEqual(EmpireSave.Encode(copy)),"household in transit roundtrip");
+        copy.Lives.CollectJourneys(party);
+        Check(party.Count==1 && party[0].Count==3 && party[0].Arrival==due,"saved group not split");
+        copy.Activate();copy.Month=due;copy.Lives.Refresh();
+        Check(ids.All(id=>copy.Lives.IsPresent(copy.People[id],copy.Cities[sea.Id]) &&
+              copy.Lives.For(copy.People[id]).Moves==1),"everyone arrives once after reading back");
+        Check(copy.Lives.For(copy.People[child.Id]).Home==hill.Id && copy.People[eldest.Id].City.Id==hill.Id,
+            "origin and independent adult preserved");
+        copy.Lives.CollectJourneys(party);
+        Check(party.Count==0,"no travelling ghosts after arrival");
+        w.Activate();
+        WorldOps.Death(w,parent);
+        lives.CollectJourneys(party);
+        Check(party.Count==0 && lives.IsPresent(child,hill) && lives.IsPresent(other,hill),"bereavement safely cancels a group journey");
+        // External appointments take precedence. The rest of the household
+        // makes a separate dated trip and cannot teleport to a new post.
+        w=copy;w.Activate();lives=w.Lives;
+        other=w.People[other.Id];hill=w.Cities[hill.Id];sea=w.Cities[sea.Id];
+        other.City=hill;hill.Leader=other;
+        for(int i=0;i<6 && !lives.InTransit(w.People[parent.Id]);i++){w.Month++;lives.Month();}
+        lives.CollectJourneys(party);
+        Check(party.Count==1 && party[0].Count==2 && party[0].To==hill.Id && !lives.InTransit(other),
+            "spouse and child follow an appointment after a scheduled departure");
+        w.Month=party[0].Arrival;lives.Refresh();
+        Check(ids.All(id=>lives.IsPresent(w.People[id],hill)),"reunited without duplicate occupants");
+        Check(w.Living.Distinct().Count()==w.Living.Count,"relocation never creates a clone");
+        Console.WriteLine($"PASS household: 3 travellers, {due} months, saved mid-route, cancelled on death, family reunited after appointment");
+    }
+
     public static void LivingHistory()
     {
         GameData.Folder=DataFolder();RuleData.Load();WorldLaws.Reset();

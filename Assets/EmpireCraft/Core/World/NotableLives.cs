@@ -34,6 +34,8 @@ namespace EmpireCraft.Core
         public IReadOnlyList<LifeEvent> Events=>History;
         public int PersonId { get; internal set; }
         public int Home { get; internal set; }
+        public string AppearanceOrigin { get; internal set; }
+        public int Guide { get; internal set; }=-1;
         public int City { get; internal set; }
         public int Destination { get; internal set; }=-1;
         public int Departure { get; internal set; }=-1;
@@ -63,7 +65,7 @@ namespace EmpireCraft.Core
             if(History.Count==HistoryLimit) History.RemoveAt(0);
             History.Add(new LifeEvent(month,kind,at,other));
         }
-        internal void EndTrip(){ Destination=Departure=Arrival=-1; }
+        internal void EndTrip(){ Destination=Departure=Arrival=Guide=-1; }
         internal void EndTerm(){ Expected=Father=-1; }
     }
 
@@ -113,7 +115,7 @@ namespace EmpireCraft.Core
             if(!records.TryGetValue(p.Id,out var r))
             {
                 int city=p.City?.Id??-1;
-                records.Add(p.Id,r=new NotableLife{PersonId=p.Id,Home=city,City=city,Roles=role,Remembered=role});
+                records.Add(p.Id,r=new NotableLife{PersonId=p.Id,Home=city,City=city,AppearanceOrigin=p.Culture?.Family??Names.PeopleOf(p.City)??"",Roles=role,Remembered=role});
                 r.Note(w.Month,first,city);
                 Revision++;
             }
@@ -184,6 +186,7 @@ namespace EmpireCraft.Core
         public void Refresh()
         {
             Offices();
+            moving.Clear();
             // A delivery appends to Living, so capture the current count.
             int limit=w.Living.Count;
             for(int i=0;i<limit;i++)
@@ -200,11 +203,12 @@ namespace EmpireCraft.Core
                 var next=role|(r.Roles&Origin);
                 if((role&Duty)!=0)next&=~LifeRole.Adventurer;
                 if(r.Roles!=next) { r.Roles=next; Revision++; }
-                HandleTransfer(p,r);
+                if (r.OnRoad) moving.Add(r); else HandleTransfer(p,r);
                 if(r.Expected>=0 && w.Month>=r.Expected) Deliver(p,r);
                 if(r.Remembered==LifeRole.Commoner && r.LastContact<w.Month-36 && !r.OnRoad && r.Expected<0)
                     retired.Add(p.Id);
             }
+            AdvanceHouseholds();
             foreach(int id in retired)records.Remove(id);
             if(retired.Count>0){ retired.Clear();Revision++; }
         }
@@ -214,6 +218,7 @@ namespace EmpireCraft.Core
             var r=For(p);
             if(r!=null)
             {
+                if (r.OnRoad) Recall(r.Guide);
                 r.Note(w.Month,LifeMoment.Died,p.City?.Id??-1);
                 r.EndTerm();
                 r.EndTrip();
