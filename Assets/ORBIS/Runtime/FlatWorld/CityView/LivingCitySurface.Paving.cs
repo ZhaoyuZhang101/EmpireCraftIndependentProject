@@ -7,7 +7,10 @@ namespace Orbis.Flat
     internal sealed partial class LivingCitySurface
     {
         readonly Material paving;
-        Mesh streetBed, bridgeCasters;
+        Mesh streetBed, bridgeCasters, openGround;
+#if UNITY_EDITOR
+        internal bool SkipOpenGround;
+#endif
         System.Collections.Generic.List<(CityPoint a, CityPoint b)> footways, crossings;
         Vector3 bedOrigin, bakingAt;
         float bedCoverage, bakingCoverage;
@@ -73,6 +76,31 @@ namespace Orbis.Flat
                 Batches++;
             }
             commands.DrawMesh(streetBed,Matrix4x4.identity,paving,0,0);
+            Batches++;
+        }
+
+        // Roads already receive shadows. The uncovered terrain belongs to
+        // another depth target, so use the bridge receiver's transparent
+        // material only where the street pass left depth untouched. It does
+        // not paint a base colour and is never submitted as a caster.
+        void ReceiveOnTerrain()
+        {
+            if(!paving || !streetBed || ShadowResolution==0)return;
+#if UNITY_EDITOR
+            if(SkipOpenGround)return;
+#endif
+            if(!openGround)
+            {
+                openGround=new Mesh{name="Street / open ground light",hideFlags=HideFlags.DontSave};
+                openGround.vertices=new[]{new Vector3(-1,0,-1),new Vector3(1,0,-1),new Vector3(1,0,1),new Vector3(-1,0,1)};
+                openGround.normals=new[]{Vector3.up,Vector3.up,Vector3.up,Vector3.up};
+                openGround.colors32=new Color32[4];
+                openGround.triangles=new[]{0,2,1,0,3,2};
+                openGround.UploadMeshData(true);
+            }
+            float half=frame.Radius+4;
+            var at=new Vector3(frame.Centre.x,-.014f,frame.Centre.z);
+            commands.DrawMesh(openGround,Matrix4x4.TRS(at,Quaternion.identity,new Vector3(half,1,half)),paving,0,0);
             Batches++;
         }
 

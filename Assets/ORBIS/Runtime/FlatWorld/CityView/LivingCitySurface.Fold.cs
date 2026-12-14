@@ -1,0 +1,150 @@
+using EmpireCraft.Core;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class LivingCitySurface
+    {
+        internal int HerdDrawn {get;private set;}
+        internal int HerdSpecies {get;private set;}
+        internal int HerdParts {get;private set;}
+        internal int Sleepers {get;private set;}
+        internal Vector4 HerdPose {get;private set;}
+        internal bool HasFold {get;private set;}
+        internal Vector2 FoldCentre {get;private set;}
+        internal int FoldProbes {get;private set;}
+
+        const int MaxFoldProbes=320;
+        const float FoldRadius=9.13f;
+        int foldRoads;
+        internal bool FoldSurveyDone => HasFold || FoldProbes>=MaxFoldProbes;
+
+        void ClearFold()
+        {
+            if(HasFold)RootRevision++;
+            HasFold=false;
+            FoldProbes=0;
+            foldRoads=0;
+            HerdDrawn=Sleepers=HerdParts=HerdSpecies=0;
+        }
+
+        bool InFold(Vector2 pos,float radius) => HasFold &&
+            Mathf.Abs(pos.x-FoldCentre.x)<6.92f+radius && Mathf.Abs(pos.y-FoldCentre.y)<5.61f+radius;
+
+        void SurveyFold(CityStreetAccess access)
+        {
+            // Search the edge of the worked land in short bounded batches.
+            // Never place a pen across a street, a parcel or the river.
+            float range=Mathf.Clamp((float)access.Reach*.6f,28,183);
+            int stop=Mathf.Min(MaxFoldProbes,FoldProbes+7);
+            while(FoldProbes<stop)
+            {
+                int n=FoldProbes++;
+                float a=n*2.3999632f+site.Key*.784f;
+                float d=n<64?20+Mathf.Sqrt(n)*7:Mathf.Lerp(38,range,(n-64)/256f);
+                var centre=new Vector2(Mathf.Cos(a),Mathf.Sin(a))*d;
+                if(!FarmSpace(centre,FoldRadius,access))continue;
+                HasFold=true;
+                FoldCentre=centre;
+                RootRevision++;
+                foldRoads=trees?.CourtyardRoadVersion??0;
+                break;
+            }
+        }
+
+        // Keep the two smaller fowl near the feed store, and reserve turning
+        // clearance at the manger, the drinking trough and the gate.
+        static readonly Vector2[] runs={
+            new(-3.38f,-2.31f),new(1.33f,-3.14f),new(-5.78f,2.86f),
+            new(-4.72f,3.47f),new(-1.07f,.73f),new(4.38f,-.86f),
+            new(-3.41f,1.78f),new(1.42f,2.48f),new(3.68f,-3.61f)
+        };
+        void DrawFold()
+        {
+            HerdDrawn=HerdParts=HerdSpecies=Sleepers=0;
+            if(Town==null || site.Village || site.City==null || frame.PixelsPerMetre<3.2f)return;
+            int live=CityLivestock.Head(site.City);
+            if(live<=0) { if(HasFold)ClearFold(); return; }
+            if(Roads?.StreetMaps?.Access(site.Key) is not { Pioneer:false } access)return;
+            int version=trees?.CourtyardRoadVersion??0;
+            if(HasFold && version!=foldRoads)
+            {
+                if(trees!=null && trees.CourtyardOnRoad(site.Offset(FoldCentre),FoldRadius*site.Scale))ClearFold();
+                foldRoads=version;
+            }
+            if(!FoldSurveyDone)SurveyFold(access);
+            if(!HasFold)return;
+            Vector3 baseAt=new Vector3(FoldCentre.x,.042f,FoldCentre.y);
+            if(!frame.Visible(baseAt,FoldRadius+1))return;
+            Enqueue(TownArchitecture.StockModel(FarmAnimal.Cattle,StockPart.Fold),Matrix4x4.Translate(baseAt));
+            int kinds=0;
+            // A bounded sample of the persisted head count. Neither a distant
+            // settlement nor its rural children draw another copy of the herd.
+            for(int i=0;i<Mathf.Min(live,9);i++)
+            {
+                var animal=CityLivestock.Kind(site.City,i);
+                bool hen=animal==FarmAnimal.Hen;
+                float size=TownArchitecture.Withers(animal)*(i>=7?.75f:1);
+                var origin=baseAt+new Vector3(runs[i].x,0,runs[i].y);
+                if(!frame.Visible(origin,2.7f))continue;
+                bool asleep=Town.IsNight;
+                float seed=i*2.1691f+site.Key*.6083f;
+                float phase=streetTime*(hen?1.82f:.613f+.1f*Mathf.Sin(seed))+seed;
+                float swing=Mathf.Sin(phase);
+                float forward=Mathf.Cos(phase);
+                float move=asleep?0:Mathf.SmoothStep(0,1,Mathf.InverseLerp(.21f,.83f,Mathf.Abs(forward)));
+                float gait=hen?phase*8f:phase*10;
+                float step=move*Mathf.Sin(gait);
+                float bearing=i==5?23:i==4?139:i==0?-38:i*57+46;
+                float yaw=bearing+Mathf.Atan2(forward,.44f*Mathf.Cos(2*phase))*Mathf.Rad2Deg;
+                var feet=origin+Quaternion.Euler(0,bearing,0)*new Vector3(.56f*swing,0,.123f*Mathf.Sin(2*phase));
+                float lower=asleep?-.56f:Mathf.Abs(step)*.018f;
+                if(hen)lower*=.56f;
+                var frameAt=Matrix4x4.TRS(feet+Vector3.up*lower*size,Quaternion.Euler(0,yaw,0),Vector3.one*size);
+                if((kinds&(1<<(int)animal))==0){kinds|=1<<(int)animal;HerdSpecies++;}
+                HerdDrawn++;
+                if(asleep)Sleepers++;
+                if(!asleep && frame.PixelsPerMetre<11)
+                {
+                    Enqueue(TownArchitecture.StockModel(animal,StockPart.Distant),frameAt);
+                    HerdParts++;
+                    continue;
+                }
+                void Bone(StockPart part,Matrix4x4 m)
+                {
+                    Enqueue(TownArchitecture.StockModel(animal,part),m);
+                    HerdParts++;
+                }
+                Bone(StockPart.Torso,frameAt);
+                // Flexible neck, independent jaw-height/ear and tail clocks.
+                float peck=hen?Mathf.Sin(gait*2):Mathf.Sin(streetTime*2.66f+seed);
+                float nod=asleep?18:Mathf.Lerp(hen?61:56,2,move)+(1-move)*peck*(hen?19:4);
+                if(asleep && hen)nod=2;
+                var neck=frameAt*Matrix4x4.TRS(TownArchitecture.FarmPivot(animal,StockPart.Head),
+                    Quaternion.Euler(nod,asleep?(hen?131:51):Mathf.Sin(phase*1.538f)*10,0),Vector3.one);
+                Bone(StockPart.Head,neck);
+                float twitch=Mathf.Max(0,Mathf.Sin(phase*3.33f)-.71f)*62;
+                Bone(StockPart.Ears,neck*Matrix4x4.TRS(TownArchitecture.FarmPivot(animal,StockPart.Ears),
+                    Quaternion.Euler(asleep?-22:twitch,0,0),Vector3.one));
+                float wag=asleep?4:Mathf.Sin(streetTime*3.4f+seed)*27;
+                Bone(StockPart.Tail,frameAt*Matrix4x4.TRS(TownArchitecture.FarmPivot(animal,StockPart.Tail),
+                    Quaternion.Euler(asleep?51:0,hen?wag:0,hen?0:wag),Vector3.one));
+                for(int leg=hen?2:0;leg<4;leg++)
+                {
+                    var part=leg<2?StockPart.Fore:StockPart.Hind;
+                    int sign=(leg&1)*2-1;
+                    float stride=leg<2?step:-step;
+                    var pivot=TownArchitecture.FarmPivot(animal,part,sign);
+                    if(asleep)
+                    {
+                        pivot.y-=hen?.09f:.17f;
+                        pivot.x*=1.14f;
+                    }
+                    float bend=asleep?(leg<2?-83:83):(hen?24:10)*sign*stride;
+                    Bone(part,frameAt*Matrix4x4.TRS(pivot,Quaternion.Euler(bend,0,0),Vector3.one));
+                }
+                if(i==0)HerdPose=new Vector4(phase,step,nod,wag);
+            }
+        }
+    }
+}

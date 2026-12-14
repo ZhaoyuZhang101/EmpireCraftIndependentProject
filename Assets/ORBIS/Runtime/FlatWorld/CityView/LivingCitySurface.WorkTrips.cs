@@ -42,7 +42,7 @@ namespace Orbis.Flat
         bool FarmSpace(Vector2 centre,float pad,CityStreetAccess access)
         {
             var spot=OnLot(centre);
-            if(access.Parcels.Blocked(spot,spot,pad) || Occupied(P(spot),pad))return false;
+            if(InFold(centre,pad) || access.Parcels.Blocked(spot,spot,pad) || Occupied(P(spot),pad))return false;
             if(yards!=null)
                 foreach(var yard in yards)
                     if((yard.Centre-spot).Length<yard.Radius+pad)return false;
@@ -103,7 +103,7 @@ namespace Orbis.Flat
             bool Try(Vector2 pos)
             {
                 var spot=new CityPoint(pos.x,pos.y);
-                if(access.Parcels.Blocked(spot,spot,pad))return false;
+                if(InFold(pos,pad) || access.Parcels.Blocked(spot,spot,pad))return false;
                 if(Occupied(new Vector3(pos.x,.03f,pos.y),pad))return false;
                 var loc=site.Offset(pos);
                 if(trees!=null && trees.CourtyardOnRoad(loc,pad*site.Scale))return false;

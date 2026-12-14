@@ -802,6 +802,66 @@ namespace Orbis.Flat
             Check(walking>0 && submerged==0,"pedestrians do not follow the deck");
         }
 
+        static async Task CheckFold()
+        {
+            app.SetFieldSaveTestPause(true);
+            CityMapLayer.PreviewEra=1;
+            double midday=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+            app.World.Day+=midday-Math.Floor(midday);
+            var c=site.City;
+            var data=EC.CityPopulationSystem.Get(c);
+            float ppt=Mathf.PI*2/app.World.Width/site.Scale;
+            data.herd=0;
+            await CentreOn(site.Location,ppt*6);
+            await Wait(()=>demo.InStreets && demo.Streets.Site.Key==site.Key && demo.Streets.ResidentCount>0,"fold census",50);
+            var view=demo.Streets;
+            Check(view.HerdDrawn==0 && !view.HasFold,"stock painted without live animals");
+            data.herd=12.8f;
+            await Wait(()=>view.HasFold,"a clear grazable site",10);
+            var at=view.FoldCentre;
+            Report($"Paddock centre={at} town={site.Name} species={EC.CityLivestock.MainStock(c)} probes={view.FoldProbes} heads={EC.CityLivestock.Head(c)}");
+            await CentreOn(site.Offset(at),ppt*61);
+            await Frames(43);
+            view.SkipOpenGround=true;
+            view.Tick(nav,demo.CityMaps,site,Mathf.PI*2/app.World.Width,0);
+            var before=Shot("no-ground",true);
+            view.SkipOpenGround=false;
+            view.Tick(nav,demo.CityMaps,site,Mathf.PI*2/app.World.Width,0);
+            var after=Shot("stockyard",true);
+            int darker=0,lighter=0;
+            for(int i=0;i<before.Length;i++)
+            {
+                if(before[i].g-after[i].g>6)darker++;
+                if(after[i].g-before[i].g>6)lighter++;
+            }
+            Report($"GROUND pixels with new cast={darker}, lighter={lighter}");
+            Check(darker>340 && darker<before.Length*.27 && lighter<500,"missing or global shadow under uncovered ground");
+            Check(!view.Town.IsNight && view.HerdDrawn==9 && view.HerdSpecies>=4 && view.HerdParts>40,"no active mixed herd");
+            var still=view.HerdPose;
+            await Frames(14);
+            Check(view.HerdPose==still,"paused animals changed pose");
+            app.SetFieldSaveTestPause(false);
+            await Frames(38);
+            app.SetFieldSaveTestPause(true);
+            await Frames(6);
+            Check(view.HerdPose!=still,"articulated animals remained frozen");
+            Report($"Animals={view.HerdDrawn} breeds={view.HerdSpecies} parts={view.HerdParts} pose={still}=>{view.HerdPose}");
+            await CentreOn(site.Offset(at+new Vector2(-1,-.77f)),ppt*69);
+            await Frames(24);
+            Shot("graze");
+            app.World.Day+=.5;
+            await Frames(72);
+            Report($"NIGHT {view.Town.IsNight}, resting={view.Sleepers}, animals={view.HerdDrawn}");
+            Check(view.Town.IsNight && view.Sleepers==view.HerdDrawn && view.Sleepers>0,"stock walking in the night pen");
+            Shot("roost");
+            data.herd=2;
+            await Frames(12);
+            Check(view.HerdDrawn<=2,"the camera invented animals beyond the census");
+            await CentreOn(site.Location,ppt*1.9f);
+            await Frames(32);
+            Check(view.HerdDrawn==0,"distant stock are still animating");
+        }
+
         static async Task CheckBuilders()
         {
             app.SetFieldSaveTestPause(true);
@@ -1710,6 +1770,10 @@ namespace Orbis.Flat
                 if (Mode=="Bridges")
                 {
                     await CheckBridges(); Report("PASS"); code=0;return;
+                }
+                if (Mode=="Fold")
+                {
+                    await CheckFold(); Report("PASS"); code=0;return;
                 }
                 if (Mode=="Building")
                 {

@@ -21,6 +21,7 @@ namespace Orbis.Flat
         {
             if (Occupied(position,radius)) return false;
             var point=new Vector2(position.x,position.z);
+            if (InFold(point,radius)) return false;
             foreach (var bed in plots)
                 if(bed!=null && bed.Located && (point-bed.Middle).sqrMagnitude<(radius+bed.Radius)*(radius+bed.Radius)) return false;
             foreach(var n in adjoining)

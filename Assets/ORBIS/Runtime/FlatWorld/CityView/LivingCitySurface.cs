@@ -100,6 +100,7 @@ namespace Orbis.Flat
             BeginPeople(seconds);
             DrawFreight(nav.MovingShipment);
             DrawLabour();
+            DrawFold();
             DrawLots();
             DrawWalls(maps.SiegeOf(site.Key),dt);
             DrawNeighbours(nav,maps,tileAngle,dt);
@@ -121,6 +122,7 @@ namespace Orbis.Flat
             Submit(surface, 0);
             if (trees!=null) Batches+=trees.SubmitStreets(commands,false);
             Batches += actors?.SubmitStreet(commands,false,frame.PixelsPerMetre>6) ?? 0;
+            ReceiveOnTerrain();
             commands.Blit(SceneId,BuiltinRenderTextureType.CameraTarget,composite,0);
             commands.ReleaseTemporaryRT(SceneId);
             if (shadow) commands.ReleaseTemporaryRT(ShadowId);
@@ -230,6 +232,7 @@ namespace Orbis.Flat
             if(lowNeighbour) UnityEngine.Object.Destroy(lowNeighbour);
             lowNeighbour=null;
             ClearFreight();
+            ClearFold();
             ForgetPlotLocations();
             ReleasePeople();
             ReleaseWalls();
@@ -243,6 +246,7 @@ namespace Orbis.Flat
             Hide();
             commands.Release();
             if (surface) UnityEngine.Object.Destroy(surface);
+            if (openGround) UnityEngine.Object.Destroy(openGround);
             if (paving) UnityEngine.Object.Destroy(paving);
             if (composite) UnityEngine.Object.Destroy(composite);
         }
