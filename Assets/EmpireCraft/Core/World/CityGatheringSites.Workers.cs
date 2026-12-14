@@ -75,6 +75,16 @@ namespace EmpireCraft.Core
             return f;
         }
 
+        // Presentation must never create a farm, reseed a bed, or change its
+        // date. Return the same site the daily dispatch code will visit.
+        public static bool FieldLocation(City city,int bed,out double lon,out double lat)
+        {
+            lon=lat=0;
+            if(city?.World==null || (uint)bed>=3 || !TryGround(city,out var g))return false;
+            lon=g.Beds[bed].Lon;lat=g.Beds[bed].Lat;
+            return true;
+        }
+
         static bool TryGround(City city,out WorkGround g)
         {
             g = Grounds.GetOrCreateValue(city);

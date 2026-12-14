@@ -33,6 +33,7 @@ namespace Orbis.Flat
         void ForgetPlotLocations()
         {
             projectedRoots.Clear();
+            Array.Clear(plots,0,plots.Length);
             RootRevision++;
         }
 
@@ -60,6 +61,8 @@ namespace Orbis.Flat
                     !SettlementGround.DryWorkPoint(map,t,x,y))return false;
                 foreach(var entry in surveys.Values)
                     if(entry!=work && entry.Located && (entry.Route.Resource-pos).sqrMagnitude<7.84f)return false;
+                foreach(var plot in plots)
+                    if(plot!=null && plot!=work && plot.Located && (plot.Route.Resource-pos).sqrMagnitude<6.76f)return false;
                 if(yards!=null)
                     foreach(var yard in yards)
                         if((yard.Centre-spot).Length<yard.Radius+pad*.85)return false;
@@ -111,7 +114,17 @@ namespace Orbis.Flat
                 survey=new WorkSurvey{Tile=job.SourceTile,Target=job.Target,Started=trip.Started,Cover=rev,
                     Route=new CityStreetPaths.WorkRoute()};
                 surveys[job.Id]=survey;
-                survey.Located=LocateGround(access,job,survey);
+                if(job.Kind==CityWorkKind.Grain && (uint)job.Target<plots.Length && plots[job.Target]?.Located==true)
+                {
+                    var bed=plots[job.Target];
+                    survey.Route.Stance=bed.Route.Stance;
+                    survey.Route.Resource=bed.Route.Resource;
+                    survey.Root=bed.Root;
+                    survey.Located=true;
+                }
+                else survey.Located=LocateGround(access,job,survey);
+                if(survey.Located && job.Kind==CityWorkKind.Grain && (uint)job.Target<plots.Length)
+                    plots[job.Target]=survey;
                 if(survey.Located)
                 {
                     if(survey.Tree)

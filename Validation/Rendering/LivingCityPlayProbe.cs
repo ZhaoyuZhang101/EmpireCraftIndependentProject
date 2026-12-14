@@ -908,6 +908,10 @@ namespace Orbis.Flat
                 var way=demo.Streets.WorkPath(j.Id);
                 Report($"SURVEY {j.Kind} {j.Phase} {j.SourceTile}/{j.Target} cargo={j.Cargo.IsEmpty} length={way?.Length} root={way?.Resource} target={way?.Stance} bay={way?.Dock}");
             }
+            var planting=jobs.First(j=>j.Kind==EC.CityWorkKind.Grain);
+            var planter=await See(home,planting.Id,Date(),"planting",61);
+            Check(planter.Cycle is LabourCycle.Sow or LabourCycle.Till,"sowing labour not connected");
+            Check(demo.InStreets && demo.Streets.FieldRowsDrawn>0 && demo.Streets.RipeRowsDrawn==0,"no empty field before sowing");
             var returnCrew=await See(home,wood.Id,Math.Ceiling(treeTrip.ReturnDay)-.011,"wood-delivery",52);
             Check(returnCrew.Loading && returnCrew.Cycle==LabourCycle.None,"tree delivery has no load");
             double now=Date();
@@ -937,6 +941,22 @@ namespace Orbis.Flat
                 Check(row.Cycle==LabourCycle.Row && row.Loading,"returning fishing boat without cargo");
                 Check(row.Wake && row.Foam.sharedMaterial.name.StartsWith("SW3") && row.Foam.sharedMaterial.GetFloat("_VendorWaterReady")>.5,
                     "fishing boat lost its SW3 material");
+                bool sawHarvest=false;
+                for(int d=(int)Math.Floor(Date())+1;d<30;d++)
+                {
+                    app.World.Day+=d+.51-Date();
+                    EC.CityGatheringSites.AdvanceWorld(world,Date());
+                    EC.CityGatheringSites.CollectWorkers(home,Date(),jobs);
+                    var field=jobs.FirstOrDefault(x=>x.Kind==EC.CityWorkKind.Grain && x.Harvesting && x.Phase==EC.WorkPhase.Working);
+                    if(field.Count==0)continue;
+                    var harvest=await See(home,field.Id,Date(),"reaping",61);
+                    if(harvest.Job.Phase==EC.WorkPhase.Outbound)continue;
+                    Check(harvest.Cycle==LabourCycle.Reap && demo.Streets.RipeRowsDrawn>0,"no ears in ripe field");
+                    sawHarvest=true;
+                    Report("HARVEST PASS sowing through to ripe grain");
+                    break;
+                }
+                Check(sawHarvest,"the planted bed never progressed to harvest");
                 Report("FIELD PASS working tree, loading and a paid fishing trip with crew, net, oar and fish");
                 return;
             }

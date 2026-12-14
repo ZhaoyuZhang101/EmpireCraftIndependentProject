@@ -7,11 +7,82 @@ namespace Orbis.Flat
     {
         internal TownGatheringMapLayer Gathering;
         internal int LabourersDrawn {get;private set;}
+        internal int FieldRowsDrawn {get;private set;}
+        internal int RipeRowsDrawn {get;private set;}
+        internal int WorkPlotsDrawn {get;private set;}
+        readonly WorkSurvey[] plots=new WorkSurvey[3];
+
+        // Rows persist after the hands have walked away. Their height and grain
+        // heads come from the campaign sowing dates, including after reloading.
+        void DrawFields()
+        {
+            if(site.Village || site.City==null || Roads?.StreetMaps?.Access(site.Key) is not { Pioneer:false } access ||
+                !FlatHarvestResources.TryGetExisting(site.City.World.Map,out var stock) ||
+                !stock.GatheringFarms.TryGetValue(site.City.Id,out var farm))return;
+            for(int i=0;i<plots.Length;i++)
+            {
+                bool sown=!double.IsNaN(farm.Sown[i]);
+                if(plots[i]==null)
+                {
+                    if(!sown || !CityGatheringSites.FieldLocation(site.City,i,out var x,out var y))continue;
+                    var job=new GatheringWorkerView{Kind=CityWorkKind.Grain,SourceTile=site.Tile,Target=i,SourceLongitude=x,SourceLatitude=y};
+                    var fresh=new WorkSurvey{Tile=site.Tile,Target=i,Route=new CityStreetPaths.WorkRoute()};
+                    fresh.Located=LocateGround(access,job,fresh);
+                    plots[i]=fresh;
+                }
+                var bed=plots[i];
+                if(!bed.Located)continue;
+                var spot=bed.Route.Resource;
+                var at=new Vector3(spot.x,.052f,spot.y);
+                if(!frame.Visible(at,2.2f))continue;
+                var axis=spot-bed.Route.Stance;
+                var align=Quaternion.LookRotation(new Vector3(axis.x,0,axis.y));
+                var model=Matrix4x4.TRS(at,align,Vector3.one);
+                Enqueue(TownArchitecture.Plot(WorkPlot.Furrows),model);
+                FieldRowsDrawn+=5;
+                if(!sown)continue;
+                float growth=Mathf.Clamp01((float)((Gathering.Day-farm.Sown[i])/18));
+                if(growth<=.015f)continue;
+                bool ripe=growth>=.92f;
+                float h=.095f+Mathf.SmoothStep(0,1,growth);
+                float gust=Mathf.Sin(streetTime*2.1f+spot.y)*.08f*growth;
+                var stems=Matrix4x4.Scale(new Vector3(1,h,1));stems.m01=gust;
+                Enqueue(TownArchitecture.Plot(ripe?WorkPlot.Ripe:WorkPlot.Shoots),
+                    model*Matrix4x4.Translate(Vector3.up*.068f)*stems);
+                if(ripe)RipeRowsDrawn+=5;
+            }
+        }
+
+        void WorkFace(TownGatheringMapLayer.Actor crew)
+        {
+            var job=crew.Job;
+            if(crew.Origin.Key!=site.Key || job.Phase is WorkPhase.Outbound or WorkPhase.Returning ||
+                !surveys.TryGetValue(job.Id,out var survey) || !survey.Located)return;
+            var spot=survey.Route.Resource;
+            var axis=spot-survey.Route.Stance;
+            var model=Matrix4x4.TRS(new Vector3(spot.x,.047f,spot.y),
+                Quaternion.LookRotation(new Vector3(axis.x,0,axis.y)),Vector3.one);
+            switch(job.Kind)
+            {
+                case CityWorkKind.Gold:
+                case CityWorkKind.Iron:
+                case CityWorkKind.Stone:
+                    Enqueue(TownArchitecture.Plot(job.Kind==CityWorkKind.Gold?WorkPlot.Gold:
+                        job.Kind==CityWorkKind.Stone?WorkPlot.Stone:WorkPlot.Iron),model);
+                    break;
+                case CityWorkKind.Wood:
+                    if(job.WorkFraction>.08)Enqueue(TownArchitecture.Plot(WorkPlot.Chips),model);
+                    break;
+                default:return;
+            }
+            WorkPlotsDrawn++;
+        }
 
         void DrawLabour()
         {
-            LabourersDrawn=0;
+            LabourersDrawn=FieldRowsDrawn=RipeRowsDrawn=WorkPlotsDrawn=0;
             if(Gathering==null || actors==null || frame.PixelsPerMetre<2.8f)return;
+            DrawFields();
             foreach(var crew in Gathering.VisibleActors)
             {
                 var relative=site.LocalMetres(crew.PreviousFooting);
@@ -28,6 +99,7 @@ namespace Orbis.Flat
                     continue;
                 }
                 if(LabourersDrawn+DriversDrawn+PortersDrawn>=actors.Limit)break;
+                WorkFace(crew);
                 var facing=Quaternion.Euler(0,crew.Heading,0)*crew.Roll;
                 var model=Matrix4x4.TRS(feet,facing,Vector3.one);
                 if(boat)Enqueue(crew.HullMesh,model);

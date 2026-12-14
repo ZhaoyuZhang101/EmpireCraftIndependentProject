@@ -122,6 +122,7 @@ namespace Orbis.Flat
         PlanetLocation previousCenter;
         public int VisibleCount { get; private set; }
         internal LivingCitySurface Streets;
+        internal double Day {get;private set;}
         int previousStreet=int.MinValue;
 
         public TownGatheringMapLayer(Transform parent) => root = TownDemoView.Child(parent, "城外作业队");
@@ -131,6 +132,7 @@ namespace Orbis.Flat
         {
             var runner = EmpireCoreDriver.Instance ? EmpireCoreDriver.Instance.Runner : null;
             double day = (runner?.World == world ? runner.MapMonth(calendarDay) : world.Month) * EmpireRunner.DaysPerMonth;
+            Day=day;
             float now = Time.unscaledTime;
             if (!root.gameObject.activeSelf) root.gameObject.SetActive(true);
             int street=Streets?.Visible==true?Streets.Site.Key:int.MinValue;

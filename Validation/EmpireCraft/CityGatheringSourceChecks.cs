@@ -52,6 +52,11 @@ public static partial class RulesChecks
         CityGatheringSites.CollectWorkers(mining,0,mineWorkers);
         Check(mineWorkers.Any(w=>w.Kind==CityWorkKind.Gold) && mineWorkers.Any(w=>w.Kind==CityWorkKind.Iron),"Separate workers depart for real gold and iron sites");
         Check(stock.Grain==0 && stock.Wood==0 && stock.Fruit==0 && stock.Meat==0,"Dispatch cannot credit food or timber");
+        var row=workers.Single(w=>w.Kind==CityWorkKind.Grain);
+        Check(CityGatheringSites.FieldLocation(city,row.Target,out var xBed,out var yBed) &&
+            xBed==row.SourceLongitude && yBed==row.SourceLatitude &&
+            !CityGatheringSites.FieldLocation(city,-1,out _,out _) && !CityGatheringSites.FieldLocation(city,3,out _,out _),
+            "Only the three working field sites are visible to presentation");
         var treeTrip=state.GatheringTrips[workers.Single(w=>w.Kind==CityWorkKind.Wood).Id];
         var fruitTrip=state.GatheringTrips[workers.Single(w=>w.Kind==CityWorkKind.Fruit).Id];
         int treeSlot=treeTrip.Target,berries=fruitTrip.Target;
