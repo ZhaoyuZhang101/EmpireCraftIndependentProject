@@ -87,6 +87,7 @@ namespace Orbis.Flat
                     }
                     float scale = Mathf.Clamp(tileAngle * 8f / Mathf.Max(1, nav.PixelsPerTile),
                         site.Scale, Mathf.Max(site.Scale * 2.1f, tileAngle * .095f));
+                    scale = nav.StreetModelScale(scale,tileAngle);
                     if (!TownDemoView.Place(actor.Root, nav, location, scale)) continue;
                     var footing = job.Kind is CityWorkKind.Wood or CityWorkKind.Fruit
                         ? PlaceAtTree(world,site.City,nav,camera,actor,job,location,scale) : location;

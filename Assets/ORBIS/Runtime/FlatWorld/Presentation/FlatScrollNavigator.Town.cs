@@ -13,6 +13,18 @@ namespace Orbis.Flat
         internal float StreetTilt => townOblique ? TownTilt : 0f;
         internal float CityMetresPerTile { get; private set; }
 
+        // Geographic convoys and individual people were map-size icons. Shrink them on
+        // the same continuous scale as the building footprints. The logarithmic blend
+        // avoids a last-frame jump where a very small local meter takes over.
+        internal float StreetScaleBlend => CityMetresPerTile <= 0 ? 0 :
+            Mathf.SmoothStep(0,1,Mathf.InverseLerp(.035f,.43f,PixelsPerTile / CityMetresPerTile));
+        internal float StreetModelScale(float regional, float tileAngle, float trueScale=1)
+        {
+            if (CityMetresPerTile <= 0 || regional <= 0) return regional;
+            float target = trueScale*tileAngle/CityMetresPerTile;
+            return regional*Mathf.Pow(target/regional,StreetScaleBlend);
+        }
+
         // Keep the ordinary zoom spring and geographic cursor anchor. Only a surveyed city
         // unlocks the final stops. Cropped/high-latitude footprints can have a smaller scale.
         internal void SetStreetScale(float tilesPerMetre)
@@ -204,7 +216,9 @@ namespace Orbis.Flat
             {
                 float start = Mathf.Max(128, NativeMaximumPixelsPerTile);
                 float full = Mathf.Max(start + 1, Mathf.Min(BaseTownLimit, Mathf.Max(320, start * 2)));
-                return TownTiltDegrees * Mathf.Deg2Rad * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(start, full, pixels));
+                float street = CityMetresPerTile <= 0 ? 0 :
+                    Mathf.SmoothStep(0,1,Mathf.InverseLerp(.75f,4.2f,pixels / CityMetresPerTile));
+                return (TownTiltDegrees + 13f * street) * Mathf.Deg2Rad * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(start, full, pixels));
             }
         }
 

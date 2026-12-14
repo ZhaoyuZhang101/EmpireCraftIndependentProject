@@ -136,6 +136,9 @@ namespace Orbis.Flat
                         var layer = demo.Streets;
                         var frame = layer.Frame;
                         Check(layer.Paved,"missing road mesh");
+                        float angle = Mathf.PI*2/app.World.Width;
+                        float height = nav.StreetModelScale(site.Scale, angle) / angle * nav.CityMetresPerTile;
+                        Check(Mathf.Abs(height-1) < .001f, "a road person and a city person use different metres");
                         var test = new Vector3(23,0,18);
                         Check((frame.Ground(frame.Screen(test))-test).magnitude < .02f, "street pick projection");
                         Check(ReferenceEquals(layer.Plan,plan), "lost published plan");

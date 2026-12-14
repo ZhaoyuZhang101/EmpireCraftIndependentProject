@@ -430,6 +430,7 @@ namespace Orbis.Flat
                             : townScale * 2.10f;
                         float rawScale = angle * (wantModern ? 3.85f : 7.0f) / Mathf.Max(1f, nav.PixelsPerTile);
                         float scale = Mathf.Clamp(rawScale, townScale * (wantModern ? .95f : 1.15f), maxDispatchScale);
+                        scale = nav.StreetModelScale(scale,angle,wantModern ? 1.8f : 1.24f);
                         if (!TownDemoView.Place(actor, nav, loc, scale)) continue;
 
                         bool movingIncreasing = (d.ForwardOnLink && d.Phase == OverlandPhase.Outbound) ||
@@ -489,6 +490,8 @@ namespace Orbis.Flat
             // and NEVER balloon 10-16x larger than surrounding village squares or houses!
             float workerScale = Mathf.Clamp(angle * 9.5f / Mathf.Max(1f, nav.PixelsPerTile), townScale * 1.35f, townScale * 2.10f);
             float cartScale = Mathf.Clamp(angle * 7.2f / Mathf.Max(1f, nav.PixelsPerTile), townScale * 1.10f, townScale * 1.95f);
+            workerScale = nav.StreetModelScale(workerScale,angle);
+            cartScale = nav.StreetModelScale(cartScale,angle,1.24f);
             if (visible)
                 MaxActiveRoadCrewScaleRatio = Mathf.Max(MaxActiveRoadCrewScaleRatio, Mathf.Max(workerScale, cartScale) / Mathf.Max(1e-7f, townScale));
 

@@ -49,7 +49,7 @@ namespace Orbis.Flat
         FlatScrollNavigator projectedChart;
         Matrix4x4 projectedTransform;
         float builtProgress = 1f;
-        float projectedBuildProgress = -1f;
+        float projectedBuildProgress = -1f, projectedWidth = 1;
 
         public bool HasPath => legs.Length != 0;
         public float BuiltProgress => builtProgress;
@@ -618,7 +618,10 @@ namespace Orbis.Flat
             RefreshGroundMask();
             FlatSkyRenderer.CopySurfaceLighting(nav.SurfaceMaterial,material);
             var worldToLocal = root.transform.worldToLocalMatrix;
-            if (!nav.IsAtlas && projectedChart==nav && projectedRevision==nav.TownSurfaceRevision
+            float widthScale = nav.CityMetresPerTile > 0
+                ? Mathf.Pow(Mathf.Clamp(3.8f/(FlatPhysicalTrees.CartRoadHalfWidthInTiles*nav.CityMetresPerTile), .01f,1f),nav.StreetScaleBlend)
+                : 1f;
+            if (!nav.IsAtlas && projectedChart==nav && projectedRevision==nav.TownSurfaceRevision && projectedWidth == widthScale
                 && projectedTransform.Equals(worldToLocal) && Mathf.Abs(projectedBuildProgress - builtProgress) <= 0.0005f)
             {
                 renderer.enabled=indices.Count!=0;
@@ -626,6 +629,7 @@ namespace Orbis.Flat
             }
             projectedChart=nav.IsAtlas?null:nav;
             projectedRevision=nav.TownSurfaceRevision;
+            projectedWidth=widthScale;
             projectedTransform=worldToLocal;
             projectedBuildProgress=builtProgress;
             double builtCutoff = length * builtProgress + 1e-6;
@@ -642,6 +646,12 @@ namespace Orbis.Flat
                 if (builtRow && (groundMask[i] & Centre) != 0 && TryVertex(nav, row.Center, worldToLocal, lift, k + 1, ref positionsChanged))
                 {
                     mask = Centre;
+                    if (widthScale < 1)
+                    {
+                        var middle = PlanetCoordinateSystem.SurfaceNormal(row.Center) * (1 - widthScale);
+                        row.LeftEdge = Location(middle + PlanetCoordinateSystem.SurfaceNormal(row.LeftEdge) * widthScale);
+                        row.RightEdge = Location(middle + PlanetCoordinateSystem.SurfaceNormal(row.RightEdge) * widthScale);
+                    }
                     if ((groundMask[i] & Left) != 0 && TryVertex(nav, row.LeftEdge, worldToLocal, lift, k, ref positionsChanged) &&
                         (vertices[k] - vertices[k + 1]).sqrMagnitude <= maxHalf * maxHalf) mask |= Left;
                     if ((groundMask[i] & Right) != 0 && TryVertex(nav, row.RightEdge, worldToLocal, lift, k + 2, ref positionsChanged) &&
