@@ -66,6 +66,7 @@ namespace Orbis.Flat
             readonly List<Vector3> vertices, normals;
             readonly List<Color32> colours;
             readonly List<int> triangles;
+            readonly List<(int start,int key)> panes=new();
             readonly Region region;
             readonly CityBuildingKind kind;
             readonly int era, v, floors;
@@ -158,6 +159,14 @@ namespace Orbis.Flat
                 foreach (var p in vertices) peak = Mathf.Max(peak, p.y);
                 var uv = new List<Vector2>(vertices.Count);
                 foreach (var p in vertices) uv.Add(new Vector2(p.y / peak, 0));
+                // Only the glass quad carries a room key. Use the same keys in
+                // both mesh resolutions so the house never changes at a zoom stop.
+                foreach (var pane in panes)
+                {
+                    float bottom=vertices[pane.start].y;
+                    for (int i=pane.start;i<pane.start+4;i++)
+                        uv[i]=new Vector2(vertices[i].y>bottom ? 1 : 0,-pane.key);
+                }
                 var mesh = new Mesh { name = $"Street {region} {kind} E{era} V{v} {(detail ? "near" : "mid")}", hideFlags = HideFlags.DontSave };
                 mesh.SetVertices(vertices);
                 mesh.SetNormals(normals);
@@ -328,6 +337,7 @@ namespace Orbis.Flat
                 Color32 glass = seed % 5 == 0 || display && seed % 2 == 0 ? C(0xdca563, 200) :
                     east ? C(seed % 2 == 0 ? 0xb69a72 : 0x624940) : C(seed % 3 == 0 ? 0x48525a : 0x343237);
                 if (detail || front) Panel(w, u, y - .085f, width + .18f, h + .17f, .075f, frame);
+                panes.Add((vertices.Count,(display ? 512 : 256)+seed));
                 Panel(w, u, y, width, h, .092f, glass);
                 if (!detail) return;
 

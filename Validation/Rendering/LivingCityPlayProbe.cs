@@ -974,6 +974,8 @@ namespace Orbis.Flat
                 try
                 {
                     var size=m.bounds.size;
+                    int panes=m.uv.Count(uv=>uv.y<=-256);
+                    Check(panes>0 && panes%4==0 && panes<m.vertexCount*.35f,"window mask must cover glass faces only");
                     if(size.sqrMagnitude<.1 || size.y<2 || size.y>27 || size.x>12 || size.z>12 ||
                         m.vertices.Any(p=>!float.IsFinite(p.x+p.y+p.z)))bad++;
                     worst=Mathf.Max(worst,(int)m.GetIndexCount(0)/3);
@@ -2785,8 +2787,49 @@ namespace Orbis.Flat
                         for (int p=0;p<a.Length;p++) if (a[p].g-b[p].g > 12) cast++;
                         Report("Solar shadow affected pixels=" + cast);
                         Check(cast > 750,"missing cast shadows");
-                        ground.SetFloat("_FlatDayNight",old);
-                        ground.SetFloat("_FlatCloudShadows",clouds);
+                        var originalSun=ground.GetVector("_FlatSun");
+                        var sky=city.Frame.Radial;
+                        var clock=city.Town.GameDay;
+                        var stage=city.Town.NightStageOverride;
+                        try
+                        {
+                            double evening=System.Math.Floor(clock)+.84-site.Location.Longitude/(System.Math.PI*2);
+                            ground.SetFloat("_FlatDayNight",1);
+                            city.Town.NightStageOverride=(int)TownNightStage.OilLamps;
+                            city.Town.SampleNightWatch(evening,-sky);
+                            ground.SetVector("_FlatSun",-sky);
+                            int Difference(string name)
+                            {
+                                void TickLamps()=>city.Tick(nav,demo.CityMaps,site,Mathf.PI*2/app.World.Width,0);
+                                city.SkipWindowLight=true;
+                                TickLamps();
+                                var dark=Shot(name+"-unlit",true);
+                                city.SkipWindowLight=false;
+                                TickLamps();
+                                var bright=Shot(name,true);
+                                int changed=0;
+                                for(int i=0;i<dark.Length;i++)if(bright[i].r-dark[i].r>14) changed++;
+                                return changed;
+                            }
+                            int lamps=Difference("evening");
+                            city.Town.SampleNightWatch(evening+.235,-sky);
+                            int curfew=Difference("past-midnight");
+                            city.Town.SampleNightWatch(evening+.65,sky);
+                            ground.SetVector("_FlatSun",sky);
+                            int noon=Difference("noon");
+                            Report($"WINDOWS evening={lamps} predawn={curfew} noon={noon}");
+                            Check(lamps>180 && lamps<Screen.width*Screen.height/15 && curfew<lamps && noon<10,
+                                "glass illumination missing, brightening the whole facade, or detached from the local day");
+                        }
+                        finally
+                        {
+                            city.SkipWindowLight=false;
+                            city.Town.NightStageOverride=stage;
+                            city.Town.SampleNightWatch(clock,originalSun);
+                            ground.SetVector("_FlatSun",originalSun);
+                            ground.SetFloat("_FlatDayNight",old);
+                            ground.SetFloat("_FlatCloudShadows",clouds);
+                        }
                         await CheckHome(house,ppt);
                     }
                     if (plan.City.Walls.Any(r=>!r.Demolished && r.Gates.Count>0))

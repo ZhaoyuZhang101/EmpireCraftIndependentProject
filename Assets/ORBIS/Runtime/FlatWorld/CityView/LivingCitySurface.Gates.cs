@@ -66,8 +66,37 @@ namespace Orbis.Flat
         {
             if (lanternCount<lanterns.Length) lanterns[lanternCount++]=new Vector4(pos.x,pos.y,pos.z,1/(radius*radius));
         }
+        static readonly int WindowLightId=Shader.PropertyToID("_CityWindowLight");
+#if UNITY_EDITOR
+        internal bool SkipWindowLight;
+#endif
+        Vector4 WindowLight()
+        {
+#if UNITY_EDITOR
+            if (SkipWindowLight) return Vector4.zero;
+#endif
+            if (Town==null || !Town.IsNight || site.Population<=0) return Vector4.zero;
+            double day=Town.GameDay+site.Location.Longitude/(2*System.Math.PI);
+            float hour=24f*(float)(day-System.Math.Floor(day));
+            var stage=Town.NightLifeStage;
+            float late=Mathf.SmoothStep(0,1,Mathf.InverseLerp(20,25.5f,hour<12?hour+24:hour));
+            float electric=stage==TownNightStage.ElectricNight?1:0;
+            float evening=stage switch
+            {
+                TownNightStage.ElectricNight=>.69f,
+                TownNightStage.NightMarket=>.46f,
+                TownNightStage.OilLamps=>.34f,
+                _=>.235f
+            };
+            float awake=Mathf.Lerp(evening,.055f+.115f*electric,late);
+            float shop=Town.HasNightMarket?Mathf.Lerp(.91f,.23f,late):awake*.5f;
+            if (Town.UnderSiegeBlockade) { awake*=.28f; shop=0; }
+            return new Vector4(awake,shop,electric,.178f+.094f*electric);
+        }
+
         void BindLanterns()
         {
+            surface.SetVector(WindowLightId,WindowLight());
             Set(surface);
             if (paving) Set(paving);
             if (actors!=null) Set(actors.StreetMaterial);

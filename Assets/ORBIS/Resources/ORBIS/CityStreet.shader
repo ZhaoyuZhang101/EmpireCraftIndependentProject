@@ -38,6 +38,7 @@ Shader "ORBIS/CityStreet"
             float _CityPixelsPerMetre;
             #endif
             #include "CityStreetLighting.cginc"
+            float4 _CityWindowLight;
             struct Input
             {
                 float4 vertex : POSITION;
@@ -87,9 +88,22 @@ Shader "ORBIS/CityStreet"
                 FlatModelDiffuseParts(light, n.y, dot(n,light.key), o.indirect, o.direct);
                 o.night = 1 - FlatDayWeight(_CityRadial);
                 o.pigment = v.color;
-                o.paint = float4(v.uv,v.data);
                 #ifdef CITY_PAVING
+                o.paint = float4(v.uv,v.data);
                 o.marks = v.marks;
+                #else
+                o.paint = 0;
+                // A pane shares its key at all four vertices. Local building
+                // coordinates remain fixed as the camera moves or crosses LODs.
+                if (v.uv.y <= -256 && _CityWindowLight.x > 0)
+                {
+                    float2 house = mul(unity_ObjectToWorld,float4(0,0,0,1)).xz;
+                    float key = frac(dot(round(house*.25),float2(.56984,.43829))-v.uv.y*.618034);
+                    float awake = v.uv.y <= -512 ? _CityWindowLight.y : _CityWindowLight.x;
+                    float glow = smoothstep(key-.036,key+.036,awake) * o.night;
+                    glow *= lerp(1.12,.67,v.uv.x) * _CityWindowLight.w;
+                    o.paint.rgb = lerp(float3(1,.419,.095),float3(1,.704,.391),_CityWindowLight.z)*glow;
+                }
                 #endif
                 return o;
             }
@@ -123,6 +137,9 @@ Shader "ORBIS/CityStreet"
                 half3 pigment = GammaToLinearSpace(GongbiPigment(albedo));
                 half3 result = pigment * shade * occlusion;
                 result += pigment * CityLanternLight(i.city,i.normal);
+                #ifndef CITY_PAVING
+                result += i.paint.rgb;
+                #endif
                 if (abs(i.pigment.a-.62745h)<.01h)
                     result += half3(1,.35,.05)*(.24+.77*i.night)*(.96+.04*sin(_CityClock*11));
                 return half4(result,1);
