@@ -57,15 +57,65 @@ namespace Orbis.Flat
             if (origin?.City?.Alive==true) OpenCityWindow(origin,4);
         }
 
+        internal bool FollowsRecord(int id)=>nav && id>=0 && nav.MovingResident==id;
+
         internal void LocateRecord()
         {
             if (!inspected.IsRecorded) return;
+            if (FollowsRecord(inspected.Id))
+            {
+                nav.EndPartyTracking();
+                hudIn=0;
+                return;
+            }
             var p=empire?.PersonByKey(inspected.Id);
-            if (p?.City==null || !empire.Lives.IsPresent(p,p.City)) return;
+            if (p?.City==null || !p.Alive) return;
+            if (LocateHousehold(p,out var position))
+            {
+                CloseCityWindow();
+                // Keep the dossier open and the individual selected, even
+                // when the selected traveller is a dependent, not the guide.
+                registerWorld=empire;
+                nav.TrackResident(p.Id,position,UnityEngine.Mathf.Clamp(nav.PixelsPerTile,80,145),host.CalendarDay);
+                refreshIn=0;
+                return;
+            }
+            if (!empire.Lives.IsPresent(p,p.City)) return;
             var destination=FindSiteForCity(p.City.Id);
             if (destination==null) return;
             ClosePerson();
             FocusSite(destination);
+        }
+
+        bool LocateHousehold(Person person,out Orbis.Planet.PlanetLocation position)
+        {
+            position=default;
+            if (person==null || !person.Alive || roads==null) return false;
+            var life=empire.Lives.For(person);
+            if (life?.OnRoad!=true || life.Guide<0) return false;
+            double now=roads.CurrentMapMonth(empire,host.CalendarDay);
+            float t=(float)((now-life.Departure)/System.Math.Max(1,life.Arrival-life.Departure));
+            return roads.TryJourney(life.Guide,t,out position);
+        }
+
+        void UpdateTrackedResident()
+        {
+            var p=empire.PersonByKey(nav.MovingResident);
+            if (LocateHousehold(p,out var position))
+            {
+                nav.MoveResident(position);
+                return;
+            }
+            nav.EndPartyTracking();
+            // A recall, death or arrival changes the authoritative address.
+            // Only focus a real, living resident at the resulting destination.
+            if (p?.City!=null && empire.Lives.IsPresent(p,p.City))
+            {
+                var destination=FindSiteForCity(p.City.Id);
+                if (destination!=null) nav.FocusTownView(destination.Location,
+                    UnityEngine.Mathf.Clamp(nav.PixelsPerTile,80,145),host.CalendarDay);
+            }
+            hudIn=0;
         }
 
         bool RegisterProfile(out TownPersonProfile result)

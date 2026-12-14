@@ -43,7 +43,7 @@ namespace Orbis.Flat
         {
             if(!MayVisitFarm || target==null || target.Scale<=0 || target.Village)return;
             CloseCityWindow();
-            nav.EndShipmentTracking();
+            nav.EndPartyTracking();
             farmVisit=target;
             visitTimeout=Time.unscaledTime+8;
             visitZoom=tileAngle/target.Scale*6;

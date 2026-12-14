@@ -2237,6 +2237,24 @@ namespace Orbis.Flat
             demo.InspectRecord(visitor.Id);
             await Frames(10);
             Check(demo.TryReadPerson(out var onRoad) && onRoad.Activity.Contains(other.Name),"traveller card missing the destination");
+            var follow=root.Q<Button>("townPersonLocate");
+            Check(follow!=null && follow.resolvedStyle.display!=DisplayStyle.None && follow.text.Contains(other.Name),
+                "cannot follow an active recorded household from their profile");
+            Press(follow);
+            await Frames(70);
+            var travelTime=roadNet.CurrentMapMonth(w,app.CalendarDay);
+            Check(nav.MovingResident==visitor.Id && nav.MovingShipment==0 &&
+                demo.Roads.TryJourney(visitor.Id,(float)((travelTime-flight.Departure)/(flight.Arrival-flight.Departure)),out var expected) &&
+                TownRoadNetwork.Separation(nav.ChartCentre,expected)<.3f*site.Scale,"camera did not follow the saved person");
+            Report($"TRACKPERSON target={other.Name} command={follow.text}");
+            Check(follow.text.Contains("停止跟随"),"missing follow release");
+            Press(follow);
+            await Frames(14);
+            Check(!nav.TrackingParty,"toggle did not release family tracking");
+            Press(follow);
+            await Frames(12);
+            nav.Drag(new Vector2(41,0));
+            Check(!nav.TrackingParty,"manual pan cannot leave person tracking");
             demo.ClosePerson();
             var bytes=EC.EmpireSave.Encode(w);
             var loaded=EC.EmpireSave.Decode(bytes,w.Map);
@@ -2244,6 +2262,70 @@ namespace Orbis.Flat
             Check(loaded.Lives.InTransit(rebound) && loaded.Lives.Appearance(rebound)==appearance,"readback lost moving figure");
             w.Activate();
             Report("journey "+EC.PersonRegister.Where(w,visitor)+" saved="+bytes.Length);
+            // Use the same calendar seams as the campaign to visit successive
+            // months in this QA world. Both parties remain the original records.
+            int beforeJourney=w.Month;
+            w.Month=flight.Arrival;
+            w.Lives.Refresh();
+            Check(w.Lives.IsPresent(visitor,other) && w.Lives.Appearance(visitor)==appearance,"arrival changed identity");
+            Check(w.Lives.Travel(visitor,here),"return through a safe route");
+            w.Month=flight.Arrival;
+            w.Lives.Refresh();
+            Check(w.Lives.Meet(teacher,visitor) && !w.Lives.TryMarry(teacher,visitor),"relationship advanced too fast");
+            w.Month++;
+            Check(w.Lives.Meet(teacher,visitor) && w.Lives.TryMarry(teacher,visitor) &&
+                w.Lives.ExpectChild(teacher,visitor),"historical scholar and visiting adventurer could not form a household");
+            int birth=w.Lives.For(teacher).Expected;
+            w.Month=birth-1;
+            w.Lives.Refresh();
+            Check(teacher.Children.Count==0,"early birth");
+            w.Month=birth;
+            w.Lives.Refresh();
+            var baby=teacher.Children.Single();
+            Check(baby.Mother==teacher && baby.Father==visitor && visitor.Children.Contains(baby) &&
+                w.Lives.Travel(visitor,other) && w.Lives.For(baby).Guide==visitor.Id,"family did not migrate as one party");
+            var group=new List<EC.HouseholdJourney>();
+            w.Lives.CollectJourneys(group);
+            Check(group.Single(g=>g.Leader==visitor.Id).Count==3,"family party lost a dependent");
+            // Align the terrain and household dates during this accelerated
+            // fixture, then follow the party partway down its actual road.
+            app.World.Day+=(w.Month-beforeJourney+.42)*EC.EmpireRunner.DaysPerMonth;
+            demo.InspectRecord(teacher.Id);
+            await Frames(18);
+            Press(follow);
+            await Frames(38);
+            Check(nav.MovingResident==teacher.Id && w.Lives.For(teacher).Guide==visitor.Id,"selected spouse did not follow the guide");
+            var tripSave=EC.EmpireSave.Encode(w);
+            var reload=EC.EmpireSave.Decode(tripSave,w.Map);
+            Check(reload.People[teacher.Id].Spouse==reload.People[visitor.Id] &&
+                reload.People[baby.Id].Mother==reload.People[teacher.Id] && reload.Lives.For(reload.People[baby.Id]).Guide==visitor.Id,
+                "saved household members no longer related");
+            w.Activate();
+            Report($"FAMILY guide={visitor.Id} spouse={teacher.Id} child={baby.Id} born={birth} next={other.Name} saved={tripSave.Length}");
+            var screen=new RenderTexture(Screen.width,Screen.height,24,RenderTextureFormat.ARGB32);
+            try
+            {
+                panel.targetTexture=screen;panel.clearColor=true;panel.colorClearValue=Color.clear;
+                await Frames(12);
+                FlatPlayViewCapture.SavePng(Path.Combine(Folder,"follow-household.png"),cam,screen);
+                app.World.Day+=(flight.Arrival-w.Month-.42)*EC.EmpireRunner.DaysPerMonth;
+                w.Month=flight.Arrival;
+                w.Lives.Refresh();
+                await Frames(65);
+                Check(!nav.TrackingParty && new[]{teacher,visitor,baby}.All(p=>w.Lives.IsPresent(p,other)),
+                    "tracking did not terminate at the household's new residence");
+                Check(follow.text.Contains(other.Name) && !follow.text.Contains("行旅"),"profile still describes a past trip");
+                Press(root.Q<Button>("townPersonBiography"));
+                await Frames(12);
+                FlatPlayViewCapture.SavePng(Path.Combine(Folder,"family-arrival.png"),cam,screen);
+                Report($"ARRIVED all 3 in {other.Name}, tracking released, location={follow.text}");
+            }
+            finally
+            {
+                panel.targetTexture=last;panel.clearColor=clears;panel.colorClearValue=before;
+                screen.Release();UnityEngine.Object.Destroy(screen);
+            }
+            demo.ClosePerson();
             await CentreOn(site.Location,ppt*6f);
             await Wait(()=>demo.InStreets && demo.Streets.ResidentCount>0,"return to seat");
             layer=demo.Streets;

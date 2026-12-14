@@ -103,7 +103,7 @@ namespace Orbis.Flat
                 if(roads.LocateShipment(d,out var loc))nav.MoveShipment(d.Id,loc);
                 return;
             }
-            nav.EndShipmentTracking();
+            nav.EndPartyTracking();
         }
 
         internal void FindShipment(OverlandDispatch d)

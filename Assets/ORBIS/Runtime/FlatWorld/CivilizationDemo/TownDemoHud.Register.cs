@@ -13,7 +13,7 @@ namespace Orbis.Flat
         Button rosterPrev, rosterNext, backInRegister, findSite, toggleHistory;
         int rosterPage, rosterRevision, rosterMonth, rosterLife, recordMonth, recordRevision, recordId=-1;
         City rosterCity;
-        bool showingHistory, hasFamilyLinks;
+        bool showingHistory, hasFamilyLinks, followingRecord;
 
         void InitializeCityRegister(VisualElement body)
         {
@@ -129,7 +129,9 @@ namespace Orbis.Flat
                 Visible(relativeLinks,false); Visible(findSite,false);
                 return;
             }
-            if (recordId==p.Id && recordMonth==world.Month && recordRevision==world.Lives.Revision) return;
+            bool following=profileOwner.FollowsRecord(p.Id);
+            if (recordId==p.Id && recordMonth==world.Month && recordRevision==world.Lives.Revision && following==followingRecord) return;
+            followingRecord=following;
             recordId=p.Id; recordMonth=world.Month; recordRevision=world.Lives.Revision;
             var place=PersonRegister.Where(world,p);
             string origin=life==null?"":(life.Remembered&LifeRole.Adventurer)!=0?"曾为无地冒险者":
@@ -139,8 +141,10 @@ namespace Orbis.Flat
             recordSummary.text=place+(place!="" && origin!=""?"　":"")+origin;
             Visible(recordSummary,recordSummary.text.Length!=0);
             bool locate=p.City!=null && world.Lives.IsPresent(p,p.City) && profileOwner.FindSiteForCity(p.City.Id)!=null;
-            Visible(findSite,locate);
-            if (locate) findSite.text="定位 · "+p.City.Name;
+            var destination=life?.OnRoad==true && p.Alive ? world.CityByKey(life.Destination) : null;
+            Visible(findSite,locate || destination!=null);
+            if (destination!=null) findSite.text=(following ? "停止跟随 · 赴" : "跟随行旅 · 赴")+destination.Name;
+            else if (locate) findSite.text="定位 · "+p.City.Name;
             recordHistory.text=PersonRegister.History(world,p);
             ShowHistory();
             ShowRelations(world,p,life);
@@ -153,7 +157,7 @@ namespace Orbis.Flat
             void Relative(Person q,string relation)
             {
                 if (q==null || !known.Add(q.Id)) return;
-                string tag=q.Alive?"":"（已故）";
+                string tag=!q.Alive?"（已故）":life?.OnRoad==true && life.Guide==q.Id && relation!="同行领队"?" · 领队":"";
                 var button=Action(relativeLinks,relation+"　"+q.Name+tag,()=>profileOwner.InspectRecord(q.Id));
                 button.name="townRelation"+q.Id;
                 button.tooltip=PersonRegister.Where(world,q);
@@ -177,6 +181,7 @@ namespace Orbis.Flat
             }
             if (life!=null)
             {
+                if (life.OnRoad) Relative(world.PersonByKey(life.Guide),"同行领队");
                 for (int i=life.Events.Count-1;i>=0;i--)
                 {
                     var e=life.Events[i];

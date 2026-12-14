@@ -564,7 +564,7 @@ namespace Orbis.Flat
         {
             if (suspended || released) return;
             suspended = true;
-            if(nav)nav.EndShipmentTracking();
+            if(nav)nav.EndPartyTracking();
             CloseFieldBattle(returnToMap: false);
             CloseCityWindow();
             SetDetail(null);
@@ -608,7 +608,8 @@ namespace Orbis.Flat
                 refreshIn = 0;
             }
             if (catalog.Refresh()) PublishCatalog();
-            UpdateTrackedShipment();
+            if (nav.MovingResident>=0) UpdateTrackedResident();
+            else UpdateTrackedShipment();
             AdvanceBackground(host.CalendarDay, sun);
             paths.BeginResidentFrame(MaxResidentPaths);
             int day = (int)Math.Floor(host.CalendarDay);
@@ -824,11 +825,11 @@ namespace Orbis.Flat
                 roads.DrawPioneers(empire, byKey, nav, cameraView, center, ViewRadius(), host.CalendarDay, advancing,
                     names && detailed == null ? hud : null);
             else roads.HidePioneers();
-            if (showParties && !InStreets && detailed==null)
+            if (showParties && (!InStreets || nav.MovingResident>=0) && detailed==null)
                 roads.DrawHouseholds(empire,nav,cameraView,center,ViewRadius(),roads.CurrentMapMonth(empire,host.CalendarDay),advancing,names?hud:null);
             else roads.HideHouseholds();
             float outdoorRadius = tileAngle * (.24f + inputMargin);
-            bool nearParty = showParties && (nav.MovingShipment!=0 || Time.unscaledTime < outdoorZoomUntil ||
+            bool nearParty = showParties && (nav.TrackingParty || Time.unscaledTime < outdoorZoomUntil ||
                 gathering.HasWorkNear(center, outdoorRadius) || roads.HasPioneerNear(center, outdoorRadius));
             nav.SetTownZoomAvailable(overTown || overFieldBattle || nearParty);
             bool enterStreets = FlatCityMaps && overTown && host.StreetViewEnabled && detailed == null &&
