@@ -7,7 +7,7 @@ namespace Orbis.Flat
     // The ordinary, guard and campaign atlases keep their native frame indices.
     internal enum LabourCycle : byte
     {
-        None,Till,Sow,Reap,Pick,Fell,Quarry,Pan,Net,Row,Hoist,Build,Sort,Inspect,Read,Track,Converse
+        None,Till,Sow,Reap,Pick,Fell,Quarry,Pan,Net,Row,Hoist,Build,Sort,Inspect,Read,Track,Converse,Fodder,Water
     }
 
     internal readonly struct LabourPose
@@ -25,14 +25,15 @@ namespace Orbis.Flat
         internal readonly float Stroke;
         readonly Matrix4x4 trunk,neck,lower,upperL,foreL,handL,upperR,foreR,handR;
 
-        internal static int Count => (int)LabourCycle.Converse*Frames;
+        internal static int Count => (int)LabourCycle.Water*Frames;
         internal static float Period(LabourCycle job) => job switch
         {
             LabourCycle.Till=>1.52f, LabourCycle.Sow=>2.1f, LabourCycle.Reap=>1.46f,
             LabourCycle.Pick=>2.45f, LabourCycle.Fell=>1.75f, LabourCycle.Quarry=>1.42f,
             LabourCycle.Pan=>1.24f, LabourCycle.Net=>3.5f, LabourCycle.Row=>2.04f,
             LabourCycle.Hoist=>2.08f, LabourCycle.Build=>.93f, LabourCycle.Sort=>2.2f,
-            LabourCycle.Inspect=>2.56f, LabourCycle.Read=>4.2f, LabourCycle.Converse=>6.4f, _=>3.2f
+            LabourCycle.Inspect=>2.56f, LabourCycle.Read=>4.2f, LabourCycle.Converse=>6.4f,
+            LabourCycle.Fodder=>2.6f, LabourCycle.Water=>3.2f, _=>3.2f
         };
 
         internal static int Index(LabourCycle job,int frame) => ((int)job-1)*Frames+frame;
@@ -184,6 +185,18 @@ namespace Orbis.Flat
                     l=new(-.108f,1.105f+.032f*rock,.322f);
                     r=l+new Vector3(.254f-.174f*Mathf.Pow(u,4),.088f*Mathf.Pow(u,4),.032f);
                     grip=Quaternion.Euler(-23,0,0);break;
+                case LabourCycle.Fodder:
+                    bend=8+21*u; twist=7*swing; head=6*rock;
+                    l=new(-.09f,.99f-.14f*u,.37f+.08f*u);
+                    r=new(.23f+.135f*swing,.95f-.295f*u,.31f+.33f*u);
+                    grip=Quaternion.Euler(14-24*u,-8*swing,9*rock);
+                    break;
+                case LabourCycle.Water:
+                    bend=9+19*hit; twist=7*rock; head=5*swing;
+                    l=new(-.154f,1.01f-.171f*hit,.372f+.214f*hit);
+                    r=l+new Vector3(.271f,.043f+.141f*hit,.014f);
+                    grip=Quaternion.Euler(11+61*hit,0,7*swing);
+                    break;
                 case LabourCycle.Converse:
                     // The other party starts half a cycle later: speak and
                     // illustrate, then relax the hands and nod in reply.
@@ -213,7 +226,7 @@ namespace Orbis.Flat
 
         internal Vector3 PropPosition(LabourCycle job) => job switch
         {
-            LabourCycle.Pan or LabourCycle.Hoist or LabourCycle.Read => (Left+Right)*.5f,
+            LabourCycle.Water or LabourCycle.Pan or LabourCycle.Hoist or LabourCycle.Read => (Left+Right)*.5f,
             LabourCycle.Sow or LabourCycle.Pick => Left, _=>Right
         };
 

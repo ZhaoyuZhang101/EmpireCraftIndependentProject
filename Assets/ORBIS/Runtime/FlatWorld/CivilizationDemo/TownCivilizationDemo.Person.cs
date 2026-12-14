@@ -126,7 +126,7 @@ namespace Orbis.Flat
             if (local == null) return false;
             var spouse = st.Town.StreetRecord(local.SpouseIndex);
             profile = new TownPersonProfile { Name=local.Name, Age=local.Age, Female=local.Female,
-                Health=local.Health, Satiety=local.Satiety, Role=local.Trade, Activity=activity,
+                Health=local.Health, Satiety=local.Satiety, Role=found && r==st.Keeper?"牧人":local.Trade, Activity=activity,
                 Family=spouse==null ? "暂无亲属登记" : "配偶　"+spouse.Name,
                 Spouse=spouse==null ? default : TownPersonRef.Local(spouse.Id) };
             return true;

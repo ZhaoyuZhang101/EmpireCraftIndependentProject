@@ -85,7 +85,9 @@ namespace Orbis.Flat
         }
 
         internal string RoomTip(CityBuilding b) => Title(b)+(b==OpenRoom ? " · 点击合上屋顶" : " · 点击查看室内");
-        internal string Activity(TownCrowdResident who) => who?.AtWork!=null ?
+        internal string Activity(TownCrowdResident who) => who!=null && who==Keeper ?
+            (who.Assignment==LabourCycle.Fodder?"牧场 · 整理草料":who.Assignment==LabourCycle.Water?
+                "牧场 · 照料饮水槽":"牧场 · 巡视围栏") : who?.AtWork!=null ?
             (who.Motion==TownStreetMotion.Walk ? (who.Carrying?"施工 · 运送木料":"施工 · 返回取材") :
                 who.Assignment==LabourCycle.Build?"施工 · 加固梁架":"施工 · 整理木料") :
             who?.AtCourt==true ? "在王宫参加朝会" : who!=null && who==RoomResident && OpenRoom!=null

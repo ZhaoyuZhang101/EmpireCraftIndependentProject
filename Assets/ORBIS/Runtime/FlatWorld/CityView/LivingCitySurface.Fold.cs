@@ -17,10 +17,56 @@ namespace Orbis.Flat
         const int MaxFoldProbes=320;
         const float FoldRadius=9.13f;
         int foldRoads;
+        internal TownCrowdResident Keeper {get;private set;}
+        internal bool Drinking {get;private set;}
+
+        // The feed rack and trough sit on the same dry strip at the rear of
+        // the enclosure. The keeper walks it at the authored Han stride.
+        float FoldClock=>Mathf.Repeat(streetTime,24.8f);
+        void AttendFold()
+        {
+            if(HerdDrawn==0 || !HasFold || Town.IsNight || Town.UnderSiegeBlockade ||
+               WalkersDrawn+LabourersDrawn+PortersDrawn+DriversDrawn>=actors.Limit)return;
+            int slot=-1;
+            for(int i=0;i<residents.Count;i++)
+            {
+                var candidate=residents[i];
+                if(candidate.AtWork!=null || candidate.AtCourt || candidate==RoomResident ||
+                   candidate.Record!=null || candidate.Companion!=null || candidate.AgeClass!=0 ||
+                   candidate.Age<18 || candidate.Age>65)continue;
+                if(slot<0)slot=i;
+                if(candidate.Profession==TownProfession.Farmer) { slot=i;break; }
+            }
+            if(slot<0)return;
+            // Two bundles at the hayrack, then two pailfuls by the trough.
+            // Stock and winter feed belong to CityLivestock.Settle; the
+            // observer never consumes a second ration or creates a new citizen.
+            float t=FoldClock;
+            var action=t<5.2f?LabourCycle.Fodder:t>=11.8f && t<18.2f?LabourCycle.Water:LabourCycle.None;
+            float x=t<5.2f?-3.55f:t<11.8f?Mathf.Lerp(-3.55f,3.61f,(t-5.2f)/6.6f)
+                :t<18.2f?3.61f:Mathf.Lerp(3.61f,-3.55f,(t-18.2f)/6.6f);
+            float yaw=t<5.2f?-90:90;
+            if(t>=4.9f && t<5.5f)yaw=Mathf.SmoothStep(-90,90,(t-4.9f)/.6f);
+            if(t>=17.9f)yaw=Mathf.SmoothStep(90,-90,(t-17.9f)/.6f);
+            var at=FoldCentre+new Vector2(x,4.563f);
+            var feet=new Vector3(at.x,.047f,at.y);
+            if(!frame.Visible(feet,2.2f))return;
+            var r=Keeper=residents[slot];
+            r.Drawn=true;
+            r.AtNight=r.InNightMarket=r.Carrying=false;
+            r.Motion=action==LabourCycle.None ? TownStreetMotion.Walk : TownStreetMotion.Work;
+            r.Position=at; r.Feet=feet; r.Head=feet+Vector3.up*1.68f;
+            r.Assignment=action;
+            float beat=t<5.2f?t:t-11.8f;
+            var model=Matrix4x4.TRS(feet,Quaternion.Euler(0,yaw,0),Vector3.one);
+            actors.Add(r,slot,model,action==LabourCycle.None?streetTime:beat,action);
+            WalkersDrawn++;
+        }
         internal bool FoldSurveyDone => HasFold || FoldProbes>=MaxFoldProbes;
 
         void ClearFold()
         {
+            Keeper=null;
             if(HasFold)RootRevision++;
             HasFold=false;
             FoldProbes=0;
@@ -62,6 +108,8 @@ namespace Orbis.Flat
         void DrawFold()
         {
             HerdDrawn=HerdParts=HerdSpecies=Sleepers=0;
+            Drinking=false;
+            Keeper=null;
             if(Town==null || site.Village || site.City==null || frame.PixelsPerMetre<3.2f)return;
             int live=CityLivestock.Head(site.City);
             if(live<=0) { if(HasFold)ClearFold(); return; }
@@ -86,7 +134,7 @@ namespace Orbis.Flat
                 bool hen=animal==FarmAnimal.Hen;
                 float size=TownArchitecture.Withers(animal)*(i>=7?.75f:1);
                 var origin=baseAt+new Vector3(runs[i].x,0,runs[i].y);
-                if(!frame.Visible(origin,2.7f))continue;
+                if(!frame.Visible(origin,i==7?6.7f:2.7f))continue;
                 bool asleep=Town.IsNight;
                 float seed=i*2.1691f+site.Key*.6083f;
                 float phase=streetTime*(hen?1.82f:.613f+.1f*Mathf.Sin(seed))+seed;
@@ -98,6 +146,26 @@ namespace Orbis.Flat
                 float bearing=i==5?23:i==4?139:i==0?-38:i*57+46;
                 float yaw=bearing+Mathf.Atan2(forward,.44f*Mathf.Cos(2*phase))*Mathf.Rad2Deg;
                 var feet=origin+Quaternion.Euler(0,bearing,0)*new Vector3(.56f*swing,0,.123f*Mathf.Sin(2*phase));
+                float drink=0;
+                if(i==7 && !asleep)
+                {
+                    // The young stock reaches water from the south. The
+                    // attendant works from the west, outside its approach.
+                    float t=FoldClock;
+                    float go=Mathf.SmoothStep(0,1,Mathf.InverseLerp(6.1f,12.1f,t));
+                    float back=Mathf.SmoothStep(0,1,Mathf.InverseLerp(17.1f,23.1f,t));
+                    float path=go-back;
+                    feet=Vector3.Lerp(feet,baseAt+new Vector3(5.29f,0,3.38f),path);
+                    float visit=Mathf.SmoothStep(0,1,Mathf.InverseLerp(11.6f,13.2f,t))*
+                        (1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(16.2f,17.4f,t)));
+                    float direction=t<14f ? 77f : -103f;
+                    yaw=Mathf.LerpAngle(yaw,direction,Mathf.Clamp01(path*5));
+                    yaw=Mathf.LerpAngle(yaw,0,Mathf.Clamp01((path-.84f)*6.25f));
+                    step=Mathf.Lerp(step,Mathf.Sin(t*6.29f),Mathf.Clamp01(path*5))*(1-visit);
+                    move=Mathf.Max(move,Mathf.Clamp01(path*4));
+                    drink=visit;
+                    Drinking=visit>.85f;
+                }
                 float lower=asleep?-.56f:Mathf.Abs(step)*.018f;
                 if(hen)lower*=.56f;
                 var frameAt=Matrix4x4.TRS(feet+Vector3.up*lower*size,Quaternion.Euler(0,yaw,0),Vector3.one*size);
@@ -119,6 +187,7 @@ namespace Orbis.Flat
                 // Flexible neck, independent jaw-height/ear and tail clocks.
                 float peck=hen?Mathf.Sin(gait*2):Mathf.Sin(streetTime*2.66f+seed);
                 float nod=asleep?18:Mathf.Lerp(hen?61:56,2,move)+(1-move)*peck*(hen?19:4);
+                if(drink>0)nod=Mathf.Lerp(nod,38+peck*2,drink);
                 if(asleep && hen)nod=2;
                 var neck=frameAt*Matrix4x4.TRS(TownArchitecture.FarmPivot(animal,StockPart.Head),
                     Quaternion.Euler(nod,asleep?(hen?131:51):Mathf.Sin(phase*1.538f)*10,0),Vector3.one);

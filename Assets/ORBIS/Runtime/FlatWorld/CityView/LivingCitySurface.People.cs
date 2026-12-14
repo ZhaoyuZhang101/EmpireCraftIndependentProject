@@ -152,6 +152,7 @@ namespace Orbis.Flat
             if(hadBuilders) foreach(var r in residents)r.AtWork=null;
             hadBuilders=false;
             if(!night && workOrders.Count>0 && !Town.UnderSiegeBlockade) AssignBuilders();
+            AttendFold();
             bool nightMarket = night && Town.HasNightMarket;
             int cap = !night ? residents.Count : nightMarket ? (residents.Count+1)/2 : (residents.Count+7)/8;
             QueueOnStreet();
@@ -159,7 +160,7 @@ namespace Orbis.Flat
             for (int i=0;i<residents.Count;i++)
             {
                 var r = residents[i];
-                if(r.AtWork!=null)continue;
+                if(r.AtWork!=null || r==Keeper)continue;
                 r.Drawn = false;
                 if (r==RoomResident || r.AtCourt || i>=cap || (night && (r.AgeClass!=0 || r.Companion!=null)) ||
                     (r.Record != null && !Eligible(r.Record,site.City))) continue;

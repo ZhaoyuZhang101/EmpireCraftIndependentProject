@@ -20,6 +20,22 @@ namespace Orbis.Flat
             void Stem(Vector3 a,Vector3 b,float w,uint col) => f.Beam(a,b,w,w,col);
             switch(work)
             {
+                case LabourCycle.Fodder:
+                    for(int i=-3;i<=3;i++)
+                    {
+                        float x=i*.029f;
+                        Stem(P(x,-.014f,-.105f),P(x*1.65f,.079f+(i&1)*.027f,.24f+i*.018f),.041f,(i&1)==0?reed:rope);
+                    }
+                    Box(0,.006f,.037f,.246f,.062f,.034f,tie);
+                    break;
+                case LabourCycle.Water:
+                    f.Round(0,-.273f,0,.141f,.14f,.24f,1.17f,wood,10);
+                    f.Round(0,-.048f,0,.137f,.134f,.021f,1,0x4c98a2,10);
+                    for(int n=0;n<2;n++)
+                        f.Round(0,-.258f+n*.166f,0,.149f+n*.011f,.149f+n*.011f,.031f,1,steel,10);
+                    for(int side=-1;side<=1;side+=2) Stem(P(side*.156f,-.081f,0),P(side*.14f,.024f,0),.032f,tie);
+                    Stem(P(-.142f,.024f,0),P(.142f,.024f,0),.035f,oak);
+                    break;
                 case LabourCycle.Till:
                     Stem(P(.11f,.12f,-.24f),P(-.177f,-.046f,1.061f),.049f,wood);
                     Box(-.172f,-.142f,.98f,.224f,.111f,.055f,steel);

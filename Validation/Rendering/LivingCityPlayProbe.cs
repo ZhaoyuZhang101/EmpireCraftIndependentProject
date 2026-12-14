@@ -1319,10 +1319,42 @@ namespace Orbis.Flat
             await CentreOn(site.Offset(at+new Vector2(-1,-.77f)),ppt*69);
             await Frames(24);
             Shot("graze");
+            var shift=view.Residents.Where(r=>r.Drawn && view.Activity(r).StartsWith("牧场")).ToArray();
+            Check(shift.Length==1 && shift[0].Age>=18 && shift[0].AtWork==null,
+                "pasture lacks a single adult attendant from this city's census");
+            var hand=shift[0];
+            Vector2 lastAt=hand.Position;
+            float travelled=0;
+            int care=0,legs=0,drinks=0;
+            var duties=new HashSet<string>();
+            var oldHerd=data.herd;
+            for (int j=0;j<226;j++)
+            {
+                view.Tick(nav,demo.CityMaps,site,Mathf.PI*2/app.World.Width,.12f,view.Town,.12f);
+                var previous=lastAt;
+                lastAt=hand.Position;
+                Check(hand.Drawn && (lastAt-previous).magnitude<.22f &&
+                    Mathf.Abs(lastAt.x-at.x)<6.55f && Mathf.Abs(lastAt.y-at.y)<5.22f,
+                    "keeper left the paddock, duplicated or hopped between tasks");
+                travelled+=(previous-lastAt).magnitude;
+                if(view.Drinking)drinks++;
+                if(hand.Motion==TownStreetMotion.Walk)legs++;
+                else if(hand.Assignment!=LabourCycle.None)care++;
+                string duty=view.Activity(hand);
+                if(duties.Add(duty))
+                {
+                    Report($"FOLD {duty} at {lastAt-at} {hand.Assignment}");
+                    await Frames(2);
+                    Shot("keeper-"+duties.Count);
+                }
+            }
+            Check(care>30 && legs>30 && drinks>5 && duties.Count>=3 && travelled>10 && data.herd==oldHerd,"pasture task loop or accounting");
+            Report($"KEEPER {hand.Name} age={hand.Age} distance={travelled:F1}m care={care} walking={legs} drinking={drinks} tasks={duties.Count}");
             app.World.Day+=.5;
             await Frames(72);
             Report($"NIGHT {view.Town.IsNight}, resting={view.Sleepers}, animals={view.HerdDrawn}");
             Check(view.Town.IsNight && view.Sleepers==view.HerdDrawn && view.Sleepers>0,"stock walking in the night pen");
+            Check(!view.Residents.Any(r=>r.Drawn && view.Activity(r).StartsWith("牧场")),"keeper still working after dusk");
             Shot("roost");
             data.herd=2;
             await Frames(12);
