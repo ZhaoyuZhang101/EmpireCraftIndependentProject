@@ -153,6 +153,17 @@ namespace Orbis.Flat
                 towns.CityMaps.PioneerBuildingCount(site.Key) == completed && towns.CityMaps.PioneerConstructionCount(site.Key) == partial &&
                 pin?.text == site.Name && pin.panel.Pick(pin.worldBound.center) == pin,
                 $"Regional picture at {app.Navigation.PixelsPerTile:F1} px/tile: buildings={towns.CityMaps?.PioneerBuildingCount(site.Key)}, building sites={towns.CityMaps?.PioneerConstructionCount(site.Key)}, expected={completed}/{partial}, pin={pin?.text}");
+            var badge = root.Q<Label>("townPioneerStage_" + site.Key);
+            Require(badge != null && badge.resolvedStyle.display != DisplayStyle.None &&
+                badge.text == (completed == 0 ? "新营地" : completed < 3 ? "聚落" : completed < 4 ? "小村" : completed < 6 ? "村庄" : "集镇"),
+                $"Pioneer nameplate has no settlement stage for {completed} buildings, found {badge?.text}");
+            Require(badge.worldBound.xMin>=pin.worldBound.xMin+9+Math.Min(165,pin.text.Length*15) &&
+                badge.worldBound.xMax<=pin.worldBound.xMax && badge.worldBound.yMax<=pin.worldBound.yMax &&
+                badge.worldBound.yMin>=pin.worldBound.yMin, $"Pioneer rank overlaps name or pin: {pin.worldBound} / {badge.worldBound}");
+            var places=PioneerCityFootprint.For(towns.DevelopmentAt(site.Key));
+            bool hasTents=places.Parts.Any(part=>part.Use==PioneerCityFootprint.Kind.Camp && part.Mesh && part.BuildingUnits==0);
+            Require(hasTents==(completed==0), "Temporary camp must be present exactly until the first roof");
+            Record($"pioneer stage={badge.text} buildings={completed} sites={partial} label={pin.text} camp={hasTents}");
             var surface = CaptureSurface(app, filename);
             while (surface.MoveNext()) yield return null;
             Record($"regional pin={pin.name} buildings={completed} constructionSites={partial} image={filename}");
@@ -194,6 +205,11 @@ namespace Orbis.Flat
                 census.Any(l => l.Contains("人口 " + site.Population.ToString("N0"))) &&
                 summary != null && !census.Any(l => l.Contains("城内小人 0 人")),
                 $"Offscreen city window: rebuild={rebuild?.text}, hit={rebuildHit?.name}, population={site.Population}, plots={completed}/{town.Lots.Length}, labels={string.Join(" | ", census.Where(l => l.Length > 0))}");
+            var milestone=window.Q<Label>("pioneerNextStep");
+            Require(milestone?.text?.Length>0 && milestone.text.Contains("小城") &&
+                census.Any(l=>l.Contains("集镇")) && !census.Any(l=>l.Contains("大省首府")),
+                "The city window did not explain how to establish a small city");
+            Record("pioneer milestones: "+milestone.text);
             SavePanel("07-settlement-window.png");
             Record($"clickable city pin={pin.name} opened={towns.CityWindowSite.Name} mother={towns.CityWindowSite.Realm} rebuild={rebuild.text} display={summary}");
             SubmitButton(root, "townCityPanorama");
@@ -337,7 +353,7 @@ namespace Orbis.Flat
             long receivedBeforeHaul = 0;
             bool deposited = false;
             var crews = new List<GatheringWorkerView>();
-            int goal = Math.Min(5, town.Lots.Length);
+            int goal = Math.Min(6, town.Lots.Length);
             double nextStep = 1;
             for (int day = 0; day < 550; day++)
             {
@@ -393,8 +409,27 @@ namespace Orbis.Flat
             view = towns.DetailView;
             Require(view?.Town == town && town.Lots.Take(town.Completed).All(lot => VisibleBuilding(view, lot)),
                 "A completed core plot was absent from the developed street view");
+            // An empire road can arrive before the colony builds its wall.
+            // Let publication and the geographic projection see the same gates.
+            for (int i=0;i<4;i++) yield return null;
+            int approaches=0, cut=0;
+            foreach(var road in towns.Roads.Links)
+            {
+                if (road.A.Key!=site.Key && road.B.Key!=site.Key) continue;
+                Vector2 end=site.LocalMetres(road.Road.At(road.A.Key==site.Key ? 0 : 1));
+                float distance=float.PositiveInfinity;
+                for (int i=0;i<TownFortifications.Sides;i++)
+                {
+                    var gate=town.FortificationLayout.Sections[TownFortifications.GateSection(i)];
+                    distance=Math.Min(distance,(end-gate.Center).magnitude);
+                }
+                Record($"regional approach {road.A.Key}/{road.B.Key}: mouth={end}, gate gap={distance:F3}m, built={road.Road.BuiltProgress:F3}, printed={road.Road.IsPrinted}");
+                if (distance>.09f || !road.Road.IsPrinted) cut++;
+                approaches++;
+            }
             var nearPicture = CaptureSurface(app, "05-developed-settlement-near.png");
             while (nearPicture.MoveNext()) yield return null;
+            Require(approaches>0 && cut==0, $"Missing or misaligned pioneer road: {cut}/{approaches}");
             int partial = town.MaterializedLotCount - town.Completed;
             mapCheck = CheckPioneerMap(app, towns, site, town.Completed, partial, "06-developed-settlement-map.png", true);
             while (mapCheck.MoveNext()) yield return null;

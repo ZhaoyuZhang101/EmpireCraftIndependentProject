@@ -9,7 +9,7 @@ namespace Orbis.Flat
     // Keep mesh references and a small picture per observed town, never a second construction clock.
     internal sealed class PioneerCityFootprint
     {
-        internal enum Kind { Street, Field, Wall, Building, Block }
+        internal enum Kind { Street, Field, Wall, Building, Block, Camp }
         internal struct Part : IEquatable<Part>
         {
             public Kind Use;
@@ -75,7 +75,11 @@ namespace Orbis.Flat
             next.Clear();
             family = town.Site?.ArchitectureFamily ?? town.Site?.Family ?? "Huaxia";
             bool modern = town.IsModernMetropolis;
-            // Even a town with all its plots surveyed starts on bare ground.
+            // Temporary shelter occupies the future hall site without changing
+            // completed buildings, construction counts or timber accounting.
+            if (town.HasTentCamp)
+                AddModel(Kind.Camp,TownArchitecture.WorkMesh(TownWorkArt.Camp),null,
+                    town.Lots[town.HallLotIndex].Position,0,Vector3.one,1,buildingUnits:0);
             if (materialized > 0)
                 foreach (var street in town.ActiveCrowdStreets())
                     if (town.PioneerStreetVisible(street) && street.Use != TownDistrict.CropSoil)
@@ -272,6 +276,16 @@ namespace Orbis.Flat
                     {
                         var ink=pass==1 ? edge : face;
                         color=(ink.r<<16)|(ink.g<<8)|ink.b;
+                    }
+                    else if (p.Use == Kind.Camp)
+                    {
+                        float cx=u+p.BoundsOffset.x, cz=v+p.BoundsOffset.y;
+                        bool small=cx>.26f;
+                        float front=Mathf.Abs(cx-(small ? 1.30f : -.84f))/(small ? .70f : 1f);
+                        float length=Mathf.Abs(cz-(small ? .39f : .26f))/(small ? .70f : 1f);
+                        if (front>1 || length>1.44f) continue;
+                        color=front<.10f || length>1.3f ? (small ? 0x536e79 : 0x99472d)
+                            : cx<(small ? 1.30f : -.84f) ? 0xb2986b : 0xf3dfab;
                     }
                     else if (p.Use == Kind.Field || p.Use == Kind.Wall)
                     {

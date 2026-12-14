@@ -221,6 +221,7 @@ namespace Orbis.Flat
                 district.AcademyMask = ((1UL << campuses) - 1) << FirstAcademyBit;
             }
             ulong lots = ((1UL << town.MaterializedLotCount) - 1) << FirstParcelBit;
+            if (town.HasTentCamp) lots |= district.ParcelBits[town.HallLotIndex];
             return lots | (town.ShowsPioneerFarmAndStore ? FarmAndStoreBit : 0) | district.AcademyMask;
         }
 

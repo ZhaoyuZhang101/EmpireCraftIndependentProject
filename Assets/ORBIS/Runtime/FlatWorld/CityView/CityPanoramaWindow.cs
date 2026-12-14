@@ -209,7 +209,8 @@ namespace EmpireCraft.UI
             busyLabel.style.display = DisplayStyle.None;
             if (!changed) return;
             pioneerRevision = picture.Revision; pioneerPopulation = population;
-            subtitleLabel.text = $"{CityViewBuilder.EraNames[liveEra]} · 人口 {population:N0}";
+            string stageName = pioneerTown.HasPioneerMilestones ? pioneerTown.PioneerGrowth.Name+" · " : "";
+            subtitleLabel.text = $"{stageName}{CityViewBuilder.EraNames[liveEra]} · 人口 {population:N0}";
             var current = pioneerTown.Current;
             string work = picture.Construction == 0 ? "" : $" · 在建 {picture.Construction} 处";
             if (current != null && pioneerTown.MaterializedLotCount > pioneerTown.Completed)

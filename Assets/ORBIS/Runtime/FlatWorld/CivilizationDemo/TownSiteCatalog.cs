@@ -20,7 +20,8 @@ namespace Orbis.Flat
             : Math.Max(0, City?.PopulationCount() ?? 0);
         public readonly bool Village;
         internal int RuralStage => Rural != null ? (int)ProvinceSettlementSystem.StageOf(Rural) : -1;
-        internal string RoleLabel => Rural != null ? ProvinceSettlementSystem.StageName(Rural) : (City != null && City.IsCapital() ? "国都首府" : "大省首府");
+        internal string RoleLabel => Rural != null ? ProvinceSettlementSystem.StageName(Rural) :
+            City?.PioneerMotherRealmId >= 0 ? "开拓地" : City != null && City.IsCapital() ? "国都首府" : "大省首府";
         public readonly PlanetLocation Location;
         public readonly float Strength, RiverScore, Scale;
         readonly PlanetLocalProjection chart;

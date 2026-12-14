@@ -106,7 +106,9 @@ namespace Orbis.Flat
             if (PioneerFounded && !PioneerLotFunded) return;
             lot.Done = Math.Min(lot.Work, lot.Done + work);
             if (lot.Done < lot.Work) return;
+            bool packedCamp = HasTentCamp;
             Completed++;
+            if (packedCamp) navigation?.UpdatePioneerParcels(this);
             PioneerLotFunded = false;
             PublishTimberReserve();
             if (PioneerFounded && lot.Kind == TownBuildingKind.Granary)

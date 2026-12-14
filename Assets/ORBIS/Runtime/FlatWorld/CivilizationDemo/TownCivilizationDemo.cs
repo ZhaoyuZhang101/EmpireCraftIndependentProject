@@ -759,8 +759,8 @@ namespace Orbis.Flat
                         nav.TryProjectLocationToScreen(site.Offset(new Vector2(0, 7)), out var namePoint))
                     {
                         var clickedSite = site;
-                        float nameOffset = hud.RegionalCityLabelOffset(namePoint, siteTown) - 3f;
-                        hud.PinCity(site, namePoint, nameOffset, () => OpenCityWindow(clickedSite));
+                        float nameOffset = hud.RegionalCityLabelOffset(namePoint, siteTown, nav) - 3f;
+                        hud.PinCity(site, namePoint, nameOffset, () => OpenCityWindow(clickedSite),siteTown);
                         var marks = cityMaps?.SiegeOf(site.Key);
                         if (marks != null && marks.UnderAttack) hud.Pin(true, SiegeLine(marks), namePoint, nameOffset + TownDemoHud.CityPinRowSpacing);
                     }
@@ -777,7 +777,7 @@ namespace Orbis.Flat
                     nav.TryProjectLocationToScreen(site.Offset(new Vector2(0, view == detailed ? 6 : 7)), out var point))
                 {
                     var clickedSite = site;
-                    hud.PinCity(site, point, view == detailed ? -4f : -3f, () => OpenCityWindow(clickedSite));
+                    hud.PinCity(site, point, view == detailed ? -4f : -3f, () => OpenCityWindow(clickedSite),siteTown);
                 }
                 if (names && view == detailed) { hud.PinMonarch(view, cameraView); hud.PinStreetPerson(view, inspected); view.PinNotableFamilies(cameraView, hud); }
 
@@ -801,7 +801,7 @@ namespace Orbis.Flat
                 Vector2 panoramaPoint = default;
                 bool pinned = panoramaSite != null && nav.TryProjectLocationToScreen(panoramaSite.Offset(new Vector2(0, 7)), out panoramaPoint);
                 bool besieged = pinned && cityMaps.SiegeOf(panoramaSite.Key) is CitySiegeMarks under && under.UnderAttack;
-                float labelOffset = pinned ? hud.RegionalCityLabelOffset(panoramaPoint, states[panoramaSite.Key]) : 0;
+                float labelOffset = pinned ? hud.RegionalCityLabelOffset(panoramaPoint, states[panoramaSite.Key], nav) : 0;
                 hud.PinPanorama(panoramaPoint, pinned, labelOffset + (besieged ? TownDemoHud.CityPinRowSpacing : 0f));
             }
             TownWatchLighting.Bind(detailed, cameraView);

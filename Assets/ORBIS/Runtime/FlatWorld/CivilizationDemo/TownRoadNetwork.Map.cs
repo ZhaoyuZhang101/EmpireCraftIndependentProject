@@ -206,8 +206,12 @@ namespace Orbis.Flat
                 var printed=StreetMaps!=null;
                 var (pts,startCount,endCount)=printed ? Approach(link,tiles,a,b) : (GateRoad(link.A,link.B,tiles),1,1);
                 float width=printed ? (kind==StreetClass.Trunk?.053f:.034f) : FlatPhysicalTrees.CartRoadHalfWidthInTiles;
-                float End(TownSite site)=>printed || site.Scale<=0 ? width : .63f*site.Scale/angle;
-                var replacement = new TownMapRoad(root,map,pts,angle,mapRenderer,tiles,width,End(link.A),End(link.B),link.Plan!=null,startCount,endCount);
+                float End(TownSite site,CityStreetAccess access) =>
+                    site.Scale<=0 || printed && access?.Pioneer!=true ? width : Mathf.Min(width,.63f*site.Scale/angle);
+                var replacement = new TownMapRoad(root,map,pts,angle,mapRenderer,tiles,width,End(link.A,a),End(link.B,b),
+                    link.Plan!=null,startCount,endCount);
+                if (printed && (a?.Pioneer==true || b?.Pioneer==true))
+                    replacement.WorksiteScale=(a?.Pioneer==true?link.A:link.B).Scale/angle;
                 if(!replacement.HasPath || !replacement.HasContinuousGround())
                 {
                     replacement.Dispose();
@@ -283,6 +287,11 @@ namespace Orbis.Flat
                 if(leftSet && rightSet && Separation(way[0],way[1])<angle*1.9)
                     return (Fillet(A,left,B,right),start,end);
             }
+            // The gateway has a short straight throat before the first bend.
+            if (leftSet && a.Pioneer && Separation(way[0],way[1])>A.Scale*6)
+                way.Insert(1,left.World(A,3));
+            if (rightSet && b.Pioneer && Separation(way[way.Count-1],way[way.Count-2])>B.Scale*6)
+                way.Insert(way.Count-1,right.World(B,3));
             return (way.ToArray(),start,end);
         }
     }

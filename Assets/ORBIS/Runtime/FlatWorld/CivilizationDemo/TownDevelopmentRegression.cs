@@ -149,6 +149,8 @@ namespace Orbis.Flat
             Check(founders.Completed == 0 && founders.Current.Kind == TownBuildingKind.Cottage &&
                 !founders.FortificationsStarted && !founders.HasCompletedTownHall && founders.People.Length == 0,
                 "Pioneers arrived on land with a completed civic building or prebuilt walls");
+            Check(founders.HasTentCamp && founders.PioneerGrowth.Stage == PioneerStage.Camp &&
+                founders.PioneerRank == "新营地", "The expedition did not settle in a temporary camp");
             Check((founders.Depot(0) - TownSettlement.Door(founders.Current, 0)).sqrMagnitude > 4f,
                 "The builder could pick up and deliver timber without leaving the first house site");
             // A version-13 city predates transported kits and must pay for its first house locally.
@@ -156,6 +158,9 @@ namespace Orbis.Flat
             nav.BindTown(founders);
             try
             {
+                var tent = founders.Lots[founders.HallLotIndex].Position;
+                Check(!nav.CanWorkAt(founders,tent,tent) && nav.CanWorkAt(founders,founders.Depot(0),founders.Depot(0)),
+                    "The shelter must block its own parcel and leave the timber handoff clear");
                 var parcel = founders.Current.Position;
                 var footprint = TownAstarNavigation.Footprint(founders.Current);
                 nav.BeginResidentFrame(4);
@@ -195,6 +200,8 @@ namespace Orbis.Flat
             resumed.AdvanceDevelopment(1200, 90);
             Check(resumed.Completed == 1 && resumed.Current.Done == 0 && !resumed.HasCompletedTownHall &&
                 resumed.MaterializedLotCount == 1, "A later building appeared before local logs were supplied");
+            Check(!resumed.HasTentCamp && resumed.PioneerGrowth.Stage==PioneerStage.Settlement,
+                "First roof neither retired the tents nor established a settlement");
             var stores = FlatHarvestResources.Of(map);
             int bill = resumed.CurrentTimberCost;
             FlatHarvestResources.StoreCargo(map, realm.Id, city.Id, new TownCargo { Wood = bill });
@@ -222,8 +229,18 @@ namespace Orbis.Flat
                 FlatHarvestResources.StoreCargo(map, realm.Id, city.Id, new TownCargo { Wood = reopened.CurrentTimberCost });
                 reopened.AdvanceDevelopment(Math.Ceiling(lot.Work / .625 * 4) / 4, 90);
                 Check(reopened.Current != lot, "A supplied town parcel never finished its daylight work");
+                var rank=reopened.Completed switch
+                {
+                    3 => PioneerStage.Hamlet,
+                    4 or 5 => PioneerStage.Village,
+                    _ => PioneerStage.MarketTown
+                };
+                Check(reopened.PioneerGrowth.Stage==rank && reopened.PioneerRank==PioneerProgress.Label(rank),
+                    "A paid landmark did not agree with the map pin: "+reopened.Completed);
             }
             Check(reopened.HasCompletedTownHall && city.PioneerTimberReserve == 0, "Completed core kept reserving another civic bill");
+            Check(!reopened.TriggerNextUrbanExpansion() && reopened.PioneerGrowth.NextPlots==3,
+                "A small frontier town opened a vacant district or failed to count future lots");
             reopened.ModernStageOverride = (int)TownModernStage.Metropolis;
             reopened.RegisterModernMasterplan(new[] { new Vector2(20, 20), new Vector2(-24, 20) }, new[] { 47f, 51f });
             Check(reopened.ModernCompletedBlocks == 0 && reopened.ActiveModernSites.Count == 0,
@@ -250,11 +267,46 @@ namespace Orbis.Flat
                 "Rebuilding the cottage did not debit exactly one new set of six local logs");
             var legacy = NewOutpost();
             legacy.RestoreWork(LegacySix());
-            Check(legacy.PioneerFounded && legacy.Completed == 1 && legacy.Lots[0].Kind == TownBuildingKind.Hall,
+            Check(legacy.PioneerFounded && !legacy.HasPioneerMilestones && legacy.Completed == 1 && legacy.Lots[0].Kind == TownBuildingKind.Hall,
                 "Loading an older hall-first city erased its established buildings");
             legacy.RestartFromHall();
             Check(legacy.Completed == 1 && legacy.HasCompletedTownHall && PioneerSettlementSystem.TryIssueFoundingTimber(city),
                 "Restarting a legacy hall-first layout reset the founding receipt or removed its hall");
+
+            // Isolated accelerated fixture. Change only the census and supply,
+            // never the building counts, lot progress or the displayed rank.
+            FlatHarvestResources.StoreCargo(map,realm.Id,city.Id,new TownCargo { Wood = 4800 });
+            reopened.ModernStageOverride=(int)TownModernStage.Historic;
+            reopened.AdvanceDevelopment(4800,site.Population);
+            Check(reopened.UrbanExpansionTier==0 && reopened.PioneerRank=="集镇",
+                "An idle market town spent stock on vacant city blocks");
+            foreach(var (population,stage) in new[] { (550,PioneerStage.SmallCity),
+                (1600,PioneerStage.LargeCity),(5000,PioneerStage.Metropolis) })
+            {
+                city.Population=population;
+                int previousWood=stores.CityStock(city.Id).Wood;
+                reopened.AdvanceDevelopment(5600,site.Population);
+                var progress=reopened.PioneerGrowth;
+                Check(progress.Stage==stage && progress.Name==reopened.PioneerRank &&
+                    stores.CityStock(city.Id).Wood<previousWood && progress.FinishedLots<=PioneerProgress.GrowthLimit(population),
+                    $"Pioneer district at {population}: {progress.Name}, finished={progress.FinishedLots}/{progress.AvailableLots}, expected={stage}");
+                var mapEntrance=new CityStreetAccess(reopened);
+                var walls=reopened.ExpansionRings[reopened.UrbanExpansionTier-1].Layout;
+                for(int side=0;side<TownFortifications.Sides;side++)
+                {
+                    var gate=walls.Sections[TownFortifications.GateSection(side)];
+                    Check(mapEntrance.Join(site,site.Offset(gate.Center*1.8f),out var end) &&
+                        CityPoint.Distance(end.Point,new CityPoint(gate.Center.x,gate.Center.y))<.05 &&
+                        mapEntrance.Inward(site,end.World(site)).Length>0,"An expanded frontier road no longer meets its outer gate");
+                }
+                byte[] state=reopened.CaptureWork();
+                var reload=NewOutpost();
+                reload.RestoreWork(state);
+                Check(state.SequenceEqual(reload.CaptureWork()) && reload.PioneerRank==progress.Name &&
+                    reload.PioneerGrowth.FinishedLots==progress.FinishedLots && reload.People.Length==0,
+                    "Reload dropped completed expansion lots or spawned an offscreen crowd");
+                Debug.Log($"PIONEER DISTRICT PASS {population} {progress.Name} paid lots={progress.FinishedLots} byte-identical reload");
+            }
         }
 
         static void CheckWallLabor(TownAstarNavigation nav)

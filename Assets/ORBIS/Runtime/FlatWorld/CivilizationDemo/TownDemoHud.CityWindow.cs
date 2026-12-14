@@ -31,7 +31,9 @@ namespace Orbis.Flat
         }
 
         VisualElement wbBackdrop, wbShell, wbWindow;
-        Label wbTitle, wbTitleSub;
+        Label wbTitle, wbTitleSub, pioneerNext;
+        VisualElement pioneerLadder;
+        readonly Label[] pioneerSteps=new Label[PioneerProgress.Count];
         Button wbCloseBtn;
         readonly Button[] wbTabs = new Button[4];
         readonly VisualElement[] wbTabPages = new VisualElement[4];
@@ -190,6 +192,17 @@ namespace Orbis.Flat
             wbTabPages[0] = page0;
 
             var secSummary = MakeSection(page0, "营造与城市概况", out _);
+            pioneerLadder = new VisualElement { pickingMode = PickingMode.Ignore, name="pioneerStages" };
+            pioneerLadder.AddToClassList("town-stage-list");
+            secSummary.Add(pioneerLadder);
+            for(int i=0;i<pioneerSteps.Length;i++)
+            {
+                var step=Text(pioneerLadder,"town-stage");
+                step.text=PioneerProgress.Label((PioneerStage)i);
+                pioneerSteps[i]=step;
+            }
+            pioneerNext=Text(secSummary,"town-stage-note");
+            pioneerNext.name="pioneerNextStep";
             secSummary.Add(realmName);
             secSummary.Add(work);
             secSummary.Add(track);
@@ -380,7 +393,20 @@ namespace Orbis.Flat
             // Header plaque
             bool isCapital = view != null ? view.IsCapitalSeat : (!site.Village && site.City != null && site.City.IsCapital());
             wbTitle.text = site.Name;
-            string subRole = site.Village ? ProvinceSettlementSystem.StageName(site.Rural) : (isCapital ? "国都·首府" : "首府");
+            bool founded=town.HasPioneerMilestones;
+            var settlement=founded ? town.PioneerGrowth : default;
+            Visible(pioneerLadder,founded);
+            Visible(pioneerNext,founded);
+            if(founded)
+            {
+                for(int i=0;i<pioneerSteps.Length;i++)
+                {
+                    pioneerSteps[i].EnableInClassList("town-stage-complete",i<(int)settlement.Stage);
+                    pioneerSteps[i].EnableInClassList("town-stage-current",i==(int)settlement.Stage);
+                }
+                pioneerNext.text=town.NextPioneerWork(settlement,stock?.Wood ?? 0);
+            }
+            string subRole = founded ? (isCapital ? "国都 · " : "")+settlement.Name : site.Village ? ProvinceSettlementSystem.StageName(site.Rural) : (isCapital ? "国都·首府" : "首府");
             string parentSuffix = site.Village && site.City != null ? $" · 属{site.City.Name}首府" : "";
             wbTitleSub.text = $"{site.Realm} · {subRole}{parentSuffix}";
 
@@ -400,7 +426,7 @@ namespace Orbis.Flat
                 wbEmblemBanner.style.backgroundColor = new Color(0.20f, 0.46f, 0.68f, 1f);
             }
             wbEmblemGlyph.text = !string.IsNullOrEmpty(site.Name) ? site.Name.Substring(0, 1) : "城";
-            wbEmblemTag.text = town.IsModernMetropolis ? "现代都市"
+            wbEmblemTag.text = founded ? settlement.Name : town.IsModernMetropolis ? "现代都市"
                 : town.HasRailway ? "工业时代"
                 : site.Village ? ProvinceSettlementSystem.StageName(site.Rural)
                 : (town.HasHistoricGreatCityFabric && town.HistoricWardCount > 0 ? TownSettlement.HistoricArchetypeName(town.HistoricArchetype) : "大省首府");
@@ -676,7 +702,7 @@ namespace Orbis.Flat
             }
             wbSuburbsSummary.text = town.Village
                 ? $"当前等级：{ProvinceSettlementSystem.StageName(site.Rural)} · 常住人口 {site.Population:N0} 人 · 归属首府：{site.City?.Name ?? "无"}{warCaptureText}"
-                : $"首府人口 {site.Population:N0} 人  |  下辖聚落/县城 {subCount} 处  |  累计外迁落户 {outMig} 人{warCaptureText}";
+                : $"{(town.HasPioneerMilestones ? town.PioneerRank : "首府")}人口 {site.Population:N0} 人  |  下辖聚落/县城 {subCount} 处  |  累计外迁落户 {outMig} 人{warCaptureText}";
 
             wbSuburbsList.Clear();
             if (!town.Village && site.City != null)

@@ -213,6 +213,8 @@ namespace Orbis.Flat
                 if (pioneer)
                 {
                     e.Marks = PreviewSiege ?? siege?.Invoke(site);
+                    if (e.Access==null || !e.Access.Pioneer || e.Access.PioneerRevision!=CityStreetAccess.FrontierRevision(town))
+                        e.Access=new CityStreetAccess(town);
                     if (hidden != null && hidden(site)) { if (e.Go && e.Go.activeSelf) e.Go.SetActive(false); continue; }
                     e.ShownSiege = e.Marks?.Signature ?? 0;
                     e.ShownEra = CityViewBuilder.EraOf(site);

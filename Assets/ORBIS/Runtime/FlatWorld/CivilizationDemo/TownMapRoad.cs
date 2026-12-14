@@ -21,6 +21,8 @@ namespace Orbis.Flat
         static readonly int MapStreetId = Shader.PropertyToID("_CityStreetBlend");
         static readonly int MapBodyId = Shader.PropertyToID("_CityRoadBody");
         static readonly int MapEdgeId = Shader.PropertyToID("_CityRoadRim");
+        internal float WorksiteScale;
+        bool localPaving;
         StreetClass? mapClass;
         internal bool IsPrinted => mapClass.HasValue;
 
@@ -159,6 +161,11 @@ namespace Orbis.Flat
         internal void SetDistrict(TownDistrict district)
         {
             if (material) material.SetFloat(DistrictId, (int)district);
+            if (TownCivilizationDemo.FlatCityMaps && district!=TownDistrict.CropSoil)
+            {
+                localPaving=true;
+                PrintAs(StreetClass.Street);
+            }
         }
 
         /// <summary>Engineered modern surfaces painted by the road shader.</summary>
@@ -659,8 +666,11 @@ namespace Orbis.Flat
             var worldToLocal = root.transform.worldToLocalMatrix;
             if(IsPrinted)
             {
-                float ppm=nav.PixelsPerTile/Mathf.Max(1,nav.CityMetresPerTile);
-                material.SetFloat(MapStreetId,nav.CityMetresPerTile>0 ? Mathf.SmoothStep(0,1,Mathf.InverseLerp(1.28f,2.15f,ppm)) : 0);
+                float ppm=nav.CityMetresPerTile>0 ? nav.PixelsPerTile/nav.CityMetresPerTile : 0;
+                float blend=Mathf.SmoothStep(0,1,Mathf.InverseLerp(1.28f,2.15f,ppm));
+                if (WorksiteScale>0)
+                    blend=Mathf.Max(blend,Mathf.SmoothStep(0,1,Mathf.InverseLerp(4f,10f,WorksiteScale*nav.PixelsPerTile)));
+                material.SetFloat(MapStreetId,localPaving ? 1f : blend);
             }
             float widthScale = nav.CityMetresPerTile > 0
                 ? Mathf.Pow(Mathf.Clamp(3.8f/(FlatPhysicalTrees.CartRoadHalfWidthInTiles*nav.CityMetresPerTile), .01f,1f),nav.StreetScaleBlend)

@@ -498,6 +498,10 @@ namespace Orbis.Flat
                 if (PioneerFounded && Completed < Lots.Length) return TownModernStage.Historic;
                 if (ModernStageOverride >= 0)
                     return (TownModernStage)Mathf.Clamp(ModernStageOverride, 0, (int)TownModernStage.Metropolis);
+                // Technology alone cannot replace the founders' eight-house
+                // settlement with a skyline. Keep paid modern works on reload.
+                if (HasPioneerMilestones && !RingDemand(1,Site?.Population ?? 0) &&
+                    ModernCompletedBlocks==0 && ActiveModernSites.Count==0) return TownModernStage.Historic;
                 int frame = Time.frameCount;
                 if (frame == modernStageFrame) return modernStageCache;
                 modernStageFrame = frame;

@@ -41,6 +41,44 @@ namespace Orbis.Flat
         internal bool HasStreets => roads.Count>0;
         internal readonly double Reach;
 
+        internal readonly bool Pioneer;
+        internal readonly int PioneerRevision;
+        internal static int FrontierRevision(TownSettlement t) =>
+            (t.Completed<<8) | (t.UrbanExpansionTier<<4) | (t.IsModernMetropolis?8:0) |
+            (t.InnerWallCleared?4:0) | (t.MiddleWallCleared?2:0) | (t.FortificationsStarted?1:0);
+
+        // A founded settlement uses its paid parcel plan, not procedural blocks.
+        // Publish the same streets even while the 3D worksite hides the map.
+        internal CityStreetAccess(TownSettlement town)
+        {
+            Pioneer=true;
+            PioneerRevision=FrontierRevision(town);
+            var openings = town.UrbanExpansionTier>0
+                ? town.ExpansionRings[town.UrbanExpansionTier-1].Layout : town.FortificationLayout;
+            foreach(var street in town.ActiveCrowdStreets())
+            {
+                if (!town.PioneerStreetVisible(street) || street.Use==TownDistrict.CropSoil) continue;
+                var points=street.Points;
+                for (int i=1;i<points.Length;i++)
+                {
+                    var a=new CityPoint(points[i-1].x,points[i-1].y);
+                    var b=new CityPoint(points[i].x,points[i].y);
+                    if (CityPoint.Distance(a,b)<.01)continue;
+                    roads.Add(new Edge(a,b,StreetClass.Street,i==1,i==points.Length-1));
+                    Reach=Math.Max(Reach,Math.Max(a.Length,b.Length));
+                }
+            }
+            for (int side=0;side<TownFortifications.Sides;side++)
+            {
+                if(town.UrbanExpansionTier>0 && !town.ExpansionRings[town.UrbanExpansionTier-1].SectionDry(
+                    TownFortifications.GateSection(side)))continue;
+                var gate=openings.Sections[TownFortifications.GateSection(side)];
+                var at=new CityPoint(gate.Center.x,gate.Center.y);
+                if (Nearest(at,true,out var end) && CityPoint.Distance(at,end.Point)<.25)
+                    gates.Add(new Entry(at,new CityPoint(-gate.Inward.x,-gate.Inward.y),StreetClass.Street));
+            }
+        }
+
         internal CityStreetAccess(CityGrowth city,CityLayout layout,double extent)
         {
             Era=city.Era;
