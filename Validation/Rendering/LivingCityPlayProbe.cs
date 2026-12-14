@@ -1700,8 +1700,36 @@ namespace Orbis.Flat
         static bool Depot(CityBuilding b) => b.Construction==0 && b.Kind is
             CityBuildingKind.FarmGranary or CityBuildingKind.Warehouse or CityBuildingKind.Granary or
             CityBuildingKind.Market or CityBuildingKind.TradeMarket or CityBuildingKind.Store or CityBuildingKind.TimberYard;
+        static void CheckLoadModels()
+        {
+            var items=new EC.OverlandCargoType[12];
+            var empty=default(EC.OverlandCargoBundle);
+            Check(LivingCitySurface.PackLoad(empty,false,items)==0,"cargo on an empty cart");
+            var mixed=empty;
+            var kits=new HashSet<Mesh>();
+            for (int i=1;i<=(int)EC.OverlandCargoType.Iron;i++)
+            {
+                var kind=(EC.OverlandCargoType)i;
+                var mesh=TownArchitecture.Carrier(TownArchitecture.Package(kind));
+                var size=mesh.bounds.size;
+                Check(kits.Add(mesh) && size.x<.64f && size.y<.56f && size.z<.87f &&
+                    mesh.vertexCount>30,"missing, duplicated or oversized package: "+kind+" "+size);
+                mixed.Add(kind,1);
+            }
+            mixed.Add(EC.OverlandCargoType.Wood,31);
+            int n=LivingCitySurface.PackLoad(mixed,true,items);
+            Check(n==12 && items.Distinct().Count()==9 && items.Count(t=>t==EC.OverlandCargoType.Wood)==4,
+                "mixed load hides goods or ignores quantities");
+            Check(LivingCitySurface.PackLoad(mixed,false,items)==8 && items.Take(8).Distinct().Count()==8,
+                "cart exceeds physical capacity");
+            Check(LivingCitySurface.PackLoad(new EC.OverlandCargoBundle{Gold=int.MaxValue},true,items)==12,
+                "overflow in a very large manifest");
+            Report($"CARGO {kits.Count} unique packages, 8 cart spots, 12 truck spots, mixed and empty loads passed");
+        }
+
         static async Task CheckFreight()
         {
+            CheckLoadModels();
             var centre=site.Offset(new Vector2(98,-126));
             foreach(int era in new[]{2,5})
             {
@@ -1786,6 +1814,21 @@ namespace Orbis.Flat
                 layer.PackagesDrawn>0 && dest.Wood==3,"unloading is not rendered once in street layer before settlement");
             Check(layer.FreightAt(layer.Frame.Screen(layer.LastHub+Vector3.up),out var caption) && caption.Contains("木材"),"freight hover missing");
             Shot("unload-"+era);
+            if (era==5)
+            {
+                // Paused art fixture only. Restore the real booked outbound
+                // cargo before advancing the economy or recording a save.
+                var original=booking.OutboundCargo;
+                try
+                {
+                    booking.OutboundCargo=new EC.OverlandCargoBundle{Wood=4,Fish=3,Meat=3,Gold=4,
+                        Iron=4,Stone=5,Pelts=2,Fruit=3,Grain=4};
+                    await Frames(8);
+                    Shot("mixed-pallet");
+                }
+                finally { booking.OutboundCargo=original; }
+                await Frames(8);
+            }
             float wheels=layer.LastWheel;
             int bundles=layer.PackagesDrawn;
             Step(handling*.59f);

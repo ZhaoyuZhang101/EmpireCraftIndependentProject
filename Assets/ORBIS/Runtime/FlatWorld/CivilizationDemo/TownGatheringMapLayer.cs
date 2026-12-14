@@ -360,7 +360,9 @@ namespace Orbis.Flat
                 a.LoadMesh=TownArchitecture.Carrier(job.Kind switch
                 {
                     CityWorkKind.Fruit=>FreightPart.Fruit, CityWorkKind.Grain=>FreightPart.Grain,
-                    CityWorkKind.Fish=>FreightPart.Fish, CityWorkKind.Hunt=>FreightPart.Leather, _=>FreightPart.Ore
+                    CityWorkKind.Fish=>FreightPart.Fish, CityWorkKind.Hunt=>FreightPart.Leather,
+                    CityWorkKind.Stone=>FreightPart.Stone, CityWorkKind.Gold=>FreightPart.Gold,
+                    CityWorkKind.Iron=>FreightPart.Iron, _=>FreightPart.Ore
                 });
                 a.Load=TownArchitecture.PackedGoods(parent,a.LoadMesh);
                 a.Load.transform.localPosition=a.LoadAt;

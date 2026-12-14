@@ -7,7 +7,7 @@ namespace Orbis.Flat
     internal enum FreightPart
     {
         Cart, Truck, CartWheel, Tyre, DraftHorse, NearLeg, FarLeg, Tail, Timber, Grain, Ore,
-        Fruit, Fish, Leather, Food, CartIcon, TruckIcon, LoadedCartIcon, LoadedTruckIcon, Pallet
+        Fruit, Fish, Leather, Food, CartIcon, TruckIcon, LoadedCartIcon, LoadedTruckIcon, Pallet, Stone, Gold, Iron
     }
 
     // Every part is a shared mesh in metres. +Z is the front. Tyres and the
@@ -29,7 +29,9 @@ namespace Orbis.Flat
             OverlandCargoType.Meat=>FreightPart.Food,
             OverlandCargoType.Pelts=>FreightPart.Leather,
             OverlandCargoType.Fish=>FreightPart.Fish,
-            OverlandCargoType.Stone or OverlandCargoType.Gold or OverlandCargoType.Iron=>FreightPart.Ore,
+            OverlandCargoType.Stone=>FreightPart.Stone,
+            OverlandCargoType.Gold=>FreightPart.Gold,
+            OverlandCargoType.Iron=>FreightPart.Iron,
             _=>FreightPart.Grain
         };
 
@@ -235,6 +237,59 @@ namespace Orbis.Flat
                     for(int j=0;j<4;j++)Box((j&1)*.039f,j*.09f,0,.536f,.091f,.666f,(j&1)==0?oak:0x9e5737);
                     for(int j=-1;j<=1;j+=2) Box(j*.162f,0,0,.05f,.377f,.678f,band);
                     break;
+                case FreightPart.Stone:
+                    // Squared masonry, timber bearers and two binding straps.
+                    for(int s=-1;s<=1;s+=2) Box(s*.17f,0,0,.098f,.064f,.74f,oak);
+                    for(int row=0;row<2;row++)
+                    for(int k=0;k<3;k++)
+                        Box(0,.064f+row*.163f,(k-1)*.234f,.54f,.155f,.219f,
+                            (k+row)%2==0?0xa49889u:0xb7aea1u);
+                    for(int s=-1;s<=1;s+=2)
+                        Box(.174f*s,.043f,0,.034f,.354f,.726f,band);
+                    break;
+                case FreightPart.Gold:
+                case FreightPart.Iron:
+                    // These are ore shipments, not refined ingots. Differently
+                    // coloured veins and crate seals identify the mineral.
+                    WoodenTray();
+                    bool gold=part==FreightPart.Gold;
+                    for(int row=0;row<3;row++)
+                    for(int k=0;k<3;k++)
+                    {
+                        float x=(k-1)*.15f, z=(row-1)*.186f;
+                        float top=.337f+((row*3+k*5)%4)*.024f;
+                        f.Round(x,.192f,z,.091f,.096f,top-.192f,.57f,
+                            gold ? (k==1?0x796550u:0x635447u) : (row==1?0x663f36u:0x563d35u),5);
+                        if((k+row)%2==0)
+                            Rod(x-.045f,top-.006f,z-.038f,x+.041f,top+.004f,z+.032f,.028f,
+                                gold?0xe6af3cu:0xc7663cu);
+                    }
+                    Box(0,.136f,-.343f,.177f,.125f,.018f,gold?0xe5b24bu:0x8b3723u);
+                    break;
+                case FreightPart.Fish:
+                    WoodenTray();
+                    for(int k=0;k<4;k++)
+                    {
+                        float x=(k-1.5f)*.116f;
+                        int flip=(k&1)==0?1:-1;
+                        f.Round(x,.249f,.036f*flip,.058f,.194f,.111f,.73f,
+                            k<2?0xaac1c1u:0x829ea9u,7);
+                        Box(x,.331f,.046f*flip,.054f,.037f,.246f,0x577581);
+                        Box(x,.334f,.154f*flip,.028f,.037f,.031f,shade);
+                        for(int j=-1;j<=1;j+=2)
+                            Rod(x,.306f,-.127f*flip,x+j*.046f,.32f,-.248f*flip,.038f,0x476576);
+                    }
+                    break;
+                case FreightPart.Food:
+                    WoodenTray();
+                    for(int k=-1;k<=1;k++)
+                    {
+                        float z=k*.174f;
+                        Box(0,.195f,z,.417f,.157f,.137f,k==0?0x973e36u:red);
+                        Box(-.072f,.336f,z,.027f,.023f,.14f,0xf2c59e);
+                        Box(.091f,.33f,z,.042f,.027f,.14f,0xe6ae92);
+                    }
+                    break;
                 default:
                     WoodenTray();
                     for(int row=0;row<3;row++)
@@ -243,8 +298,7 @@ namespace Orbis.Flat
                         float x=(col-1)*.157f,z=(row-1)*.188f;
                         int k=col+3*row;
                         uint pigment=part==FreightPart.Fruit ? k%3==0?0xd99731u:0xb84123u :
-                            part==FreightPart.Fish ? k%2==0?0xbed2cau:0x7497a4u :
-                            part==FreightPart.Food ? red : k%2==0?0x656368u:0x807e79u;
+                            k%2==0?0x656368u:0x807e79u;
                         f.Round(x,.198f,z,.081f,.104f,.153f+(k%3)*.023f,.61f,pigment,6);
                     }
                     break;

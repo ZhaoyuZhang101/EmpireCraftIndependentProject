@@ -233,12 +233,42 @@ namespace Orbis.Flat
             return worker;
         }
 
+        readonly OverlandCargoType[] cargoSlots=new OverlandCargoType[12];
+
+        // A slot is a visual sample, never a change to the manifest. Give
+        // each product a slot where possible, then fill by relative volume.
+        internal static int PackLoad(OverlandCargoBundle cargo,bool truck,OverlandCargoType[] slots)
+        {
+            int total=cargo.TotalUnits;
+            if (total==0) return 0;
+            const int kinds=(int)OverlandCargoType.Iron;
+            Span<byte> assigned=stackalloc byte[kinds+1];
+            assigned.Clear();
+            int distinct=0;
+            for (int i=1;i<=kinds;i++) if (cargo.Get((OverlandCargoType)i)>0) distinct++;
+            int count=Math.Min(Math.Min(truck?12:8,slots.Length),Math.Max(distinct,(total-1)/3+1));
+            for (int k=0;k<count;k++)
+            {
+                int best=0;
+                long bestVolume=0;
+                for (int i=1;i<=kinds;i++)
+                {
+                    int volume=cargo.Get((OverlandCargoType)i);
+                    if (volume<=0 || k<distinct && assigned[i]!=0) continue;
+                    if ((long)volume*(assigned[best]+1)<=bestVolume*(assigned[i]+1)) continue;
+                    best=i;
+                    bestVolume=volume;
+                }
+                slots[k]=(OverlandCargoType)best;
+                assigned[best]++;
+            }
+            return count;
+        }
+
         void DrawManifest(OverlandDispatch trip,bool truck,Matrix4x4 basis,float side)
         {
-            var cargo=trip.Payload;
-            var kind=TownArchitecture.Package(trip.PrincipalGood);
-            var load=TownArchitecture.Carrier(kind);
-            int packCount=Mathf.Clamp((cargo.TotalUnits+2)/3,1,truck?12:8);
+            int packCount=PackLoad(trip.Payload,truck,cargoSlots);
+            if(packCount==0)return;
             float booked=trip.LoadFraction*packCount;
             float deck=truck?.87f:.819f;
             bool handling=trip.Stop!=FreightStop.OnRoad;
@@ -264,6 +294,7 @@ namespace Orbis.Flat
                 at.y+=Mathf.Sin(ratio*Mathf.PI)*1.14f;
                 if(ratio<=0f && i>Mathf.FloorToInt(booked))continue;
                 PackagesDrawn++;
+                var load=TownArchitecture.Carrier(TownArchitecture.Package(cargoSlots[i]));
                 Enqueue(load,basis*Matrix4x4.TRS(at,Quaternion.identity,Vector3.one));
             }
             if(!handling || actors==null || frame.PixelsPerMetre<3f || PortersDrawn>=4)return;
