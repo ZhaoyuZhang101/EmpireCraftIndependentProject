@@ -414,6 +414,16 @@ namespace Orbis.Flat
             return true;
         }
 
+        // In the unfolded chart x=2R(east·u)/(1+up·u), and similarly for y.
+        // Differentiate along geographic north. The positive common factor
+        // cancels when LookRotation normalizes the forward vector.
+        internal static Vector2 ChartNorth(PlanetTangentFrame geo,PlanetTangentFrame chart)
+        {
+            double lean=PlanetVector.Dot(geo.North,chart.Up)/(1+PlanetVector.Dot(geo.Up,chart.Up));
+            var tangent=geo.North-geo.Up*lean;
+            return new Vector2((float)PlanetVector.Dot(tangent,chart.East),(float)PlanetVector.Dot(tangent,chart.North));
+        }
+
         internal bool TryTownSurface(PlanetLocation loc,Camera visibilityCamera,Rect viewport,float margin,
             out Vector3 position,out Quaternion rotation)
         {
@@ -434,11 +444,19 @@ namespace Orbis.Flat
             // The source sphere is reflected in Z on its way into Unity world space.
             // Chart north cross east is the visible outward normal after that reflection.
             Vector3 up = Vector3.Cross(axisY, axisX);
-            const double step = .0001;
-            var plus = projection.LocalLog(geographic.Up + geographic.North * step, morph);
-            var minus = projection.LocalLog(geographic.Up - geographic.North * step, morph);
-            Vector3 forward = axisX * (float)((plus.X - minus.X) / (2 * step))
-                            + axisY * (float)((plus.Y - minus.Y) / (2 * step));
+            Vector3 forward;
+            if (morph>=1 && PlanetVector.Dot(geographic.Up,projection.Frame.Up)>-.9999)
+            {
+                var direction=ChartNorth(geographic,projection.Frame);
+                forward=axisX*direction.x+axisY*direction.y;
+            }
+            else
+            {
+                const double step = .0001;
+                var plus = projection.LocalLog(geographic.Up + geographic.North * step, morph);
+                var minus = projection.LocalLog(geographic.Up - geographic.North * step, morph);
+                forward=axisX*(float)((plus.X-minus.X)/(2*step))+axisY*(float)((plus.Y-minus.Y)/(2*step));
+            }
             if (up.sqrMagnitude < 1e-10f || forward.sqrMagnitude < 1e-10f) return false;
             rotation = Quaternion.LookRotation(forward, up);
             return true;

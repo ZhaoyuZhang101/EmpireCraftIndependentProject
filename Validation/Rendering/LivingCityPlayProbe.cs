@@ -2608,6 +2608,32 @@ namespace Orbis.Flat
             demo.ClosePerson();
         }
 
+        static void CheckProjectedNorth()
+        {
+            float worst=0;
+            int count=0;
+            foreach (double lat in new[]{-1.54,-1.1,-.1,.75,1.49})
+            foreach (double lon in new[]{-3.1415,0,3.14})
+            {
+                var chart=new PlanetLocalProjection(new PlanetLocation(lon,lat));
+                chart.AlignEast(chart.Frame.East*.78+chart.Frame.North*.62);
+                for (int ix=-8;ix<=8;ix++) for (int iy=-8;iy<=8;iy++)
+                {
+                    var v=chart.LocalExp(ix*.17,iy*.17,1);
+                    var where=PlanetCoordinateSystem.FromWorld(v,default,1);
+                    var geo=PlanetCoordinateSystem.LocalFrame(where,default,1);
+                    var a=chart.LocalLog(geo.Up+geo.North*.0001,1);
+                    var b=chart.LocalLog(geo.Up-geo.North*.0001,1);
+                    var reference=new Vector2((float)(a.X-b.X),(float)(a.Y-b.Y)).normalized;
+                    var actual=FlatScrollNavigator.ChartNorth(geo,chart.Frame).normalized;
+                    worst=Mathf.Max(worst,(actual-reference).magnitude);
+                    count++;
+                }
+            }
+            Check(worst<.000002f,"spherical north changed at polar or chart-seam locations");
+            Report($"PROJECTED NORTH {count} centres, poles and date line, maximum unit error={worst:E3}");
+        }
+
         static async Task Observe()
         {
             int code = 1;
@@ -2693,6 +2719,7 @@ namespace Orbis.Flat
                 }
                 if (Mode=="Meadow")
                 {
+                    CheckProjectedNorth();
                     await CheckGreen(); Report("PASS"); code=0;return;
                 }
                 if (Mode=="Fold")

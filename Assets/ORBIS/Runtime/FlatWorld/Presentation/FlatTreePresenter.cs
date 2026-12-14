@@ -36,6 +36,13 @@ namespace Orbis.Flat
         float lastSceneryWeight=1;
         readonly Dictionary<int,Group> groups=new Dictionary<int,Group>();
         readonly List<FlatTreeInstance> candidates=new List<FlatTreeInstance>();
+        // Atlas crowns have a fixed footprint until either the surveyed roots,
+        // display scale, a road or a town parcel changes. Local groves, working
+        // trees and street trunks still use the current footprint individually.
+        byte[] crownMask=Array.Empty<byte>();
+        CityRoadCover crownRoads;
+        int crownRevision=-1;
+        float crownScale;
         readonly List<Drawn> drawn=new List<Drawn>();
         readonly Dictionary<int,Vector2> tileWeather=new Dictionary<int,Vector2>(),tileWind=new Dictionary<int,Vector2>();
         readonly MaterialPropertyBlock single=new MaterialPropertyBlock();
@@ -259,6 +266,7 @@ namespace Orbis.Flat
                     queryCentre=loc;queryRadius=Math.Min(Math.PI,desired*1.17+tileAngle*.26*padding);
                     queryRotation=camera.transform.rotation;queryRect=rect;queryMorph=nav.Morph;
                     FlatPhysicalTrees.CollectNear(world,loc.Longitude,loc.Latitude,queryRadius,candidates);
+                    crownRoads=null;
                     tileWeather.Clear();tileWind.Clear();
                 }
                 Rebuild(pixels,stature);
@@ -366,12 +374,28 @@ namespace Orbis.Flat
             if (testTree is FlatTreeInstance sample)
                 Place(sample,sample.Longitude,sample.Latitude,sample.HeightInTiles*stature,sample.Variation,false,pixels,rect);
 #endif
-            foreach(var tree in candidates)
+            var roads=street==null?nav.StreetCover:null;
+            if (roads!=null && (roads!=crownRoads || roads.Revision!=crownRevision || crownScale!=stature))
             {
+                if(crownMask.Length<candidates.Count)crownMask=new byte[Mathf.NextPowerOfTwo(candidates.Count)];
+                else Array.Clear(crownMask,0,candidates.Count);
+                crownRoads=roads;
+                crownRevision=roads.Revision;
+                crownScale=stature;
+            }
+            for(int k=0;k<candidates.Count;k++)
+            {
+                var tree=candidates[k];
 #if UNITY_EDITOR
                 if(tree.Tile==hiddenTile && tree.Slot==hiddenSlot)continue;
 #endif
-                Place(tree,tree.Longitude,tree.Latitude,tree.HeightInTiles*stature,tree.Variation,false,pixels,rect);
+                if(roads!=null && crownMask[k]==0)
+                {
+                    var root=new PlanetLocation(tree.Longitude,tree.Latitude);
+                    crownMask[k]=roads.Covers(root,tree.HeightInTiles*stature*.32)?(byte)1:(byte)2;
+                }
+                if (roads==null || crownMask[k]==2)
+                    Place(tree,tree.Longitude,tree.Latitude,tree.HeightInTiles*stature,tree.Variation,false,pixels,rect,true);
                 if(fill<=0||tree.IsStump)continue;
                 // The map-scale crown stood for a grove. Scatter it, sunflower-fashion, over that crown.
                 uint seed=FMath.Hash(unchecked((uint)tree.Tile*9u+(uint)tree.Slot)^0x51ed27u);
@@ -437,7 +461,7 @@ namespace Orbis.Flat
             return town;
         }
 
-        void Place(FlatTreeInstance tree,double lon,double lat,float heightInTiles,float variation,bool fill,float pixels,Rect rect)
+        void Place(FlatTreeInstance tree,double lon,double lat,float heightInTiles,float variation,bool fill,float pixels,Rect rect,bool checkedRoad=false)
         {
             float heightPx=heightInTiles*pixels;
             float margin=heightPx*ShadowReach+3;
@@ -446,7 +470,7 @@ namespace Orbis.Flat
             var location=new PlanetLocation(lon,lat);
             // In the atlas crowns may not obscure the route symbol. At street
             // level allow branches above the pavement; only the trunk must clear it.
-            if(street==null && nav.StreetCover?.Covers(location,heightInTiles*.32)==true)return;
+            if(!checkedRoad && street==null && nav.StreetCover?.Covers(location,heightInTiles*.32)==true)return;
             Vector3 streetRoot=default;
             float metres=0;
             if(street!=null)
