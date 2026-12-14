@@ -763,8 +763,9 @@ namespace Orbis.Flat
                 // with the camera on a town, a button under its name opens the real-scale view
                 bool enter = overTown && host.StreetViewEnabled && activeBattle == null && detailed == null;
                 if (enter && focus.Scale > 0 && CityMapLayer.PixelsPerMetre(nav, focus, tileAngle) > .30f)
-                    streetView ??= new LivingCitySurface(cameraView);
-                streetView?.Tick(nav, cityMaps, enter ? focus : null, tileAngle, Time.unscaledDeltaTime);
+                    streetView ??= new LivingCitySurface(cameraView,paths);
+                streetView?.Tick(nav, cityMaps, enter ? focus : null, tileAngle, Time.unscaledDeltaTime,
+                    enter ? states[focus.Key] : null, advancing ? dt * Mathf.Min(3,host.TownClockRate * rate) : 0);
                 panoramaSite = names && !InStreets && focus != null && overTown && detailed == null && activeBattle == null ? focus : null;
                 Vector2 panoramaPoint = default;
                 bool pinned = panoramaSite != null && nav.TryProjectLocationToScreen(panoramaSite.Offset(new Vector2(0, 7)), out panoramaPoint);
@@ -795,7 +796,7 @@ namespace Orbis.Flat
 
             // CK3 World/Region Map Army Tokens & 3D Representative Soldiers + Directional March Arrows
             armies?.Draw(empire, nav, cameraView, hud, buildingShadows, center, ViewRadius(), elapsed,
-                suppressForCloseView: detailed != null || activeBattle != null,
+                suppressForCloseView: detailed != null || InStreets || activeBattle != null,
                 showLabels: showHud && detailed == null && activeBattle == null && nav.IsFlat,
                 onOpenFieldBattle: OpenFieldBattle,
                 onOpenSiegeBattle: OpenSiegeBattle,

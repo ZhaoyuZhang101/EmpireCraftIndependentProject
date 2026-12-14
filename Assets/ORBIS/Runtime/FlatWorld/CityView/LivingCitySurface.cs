@@ -36,9 +36,10 @@ namespace Orbis.Flat
         internal CityViewResult Plan => plan;
         internal TownSite Site => site;
 
-        public LivingCitySurface(Camera camera)
+        public LivingCitySurface(Camera camera, TownAstarNavigation navigation)
         {
             this.camera = camera;
+            this.navigation = navigation;
             surface = MakeMaterial("CityStreet", true);
             paving = MakeMaterial("CityStreet", false);
             if (paving) paving.EnableKeyword("CITY_PAVING");
@@ -52,7 +53,7 @@ namespace Orbis.Flat
             return new Material(shader) { name = path, hideFlags = HideFlags.DontSave, enableInstancing = instanced && SystemInfo.supportsInstancing };
         }
 
-        internal void Tick(FlatScrollNavigator nav, CityMapLayer maps, TownSite focus, float tileAngle, float dt)
+        internal void Tick(FlatScrollNavigator nav, CityMapLayer maps, TownSite focus, float tileAngle, float dt, TownSettlement town = null, float seconds = 0)
         {
             var next = focus != null ? maps.StreetPlan(focus.Key) : null;
             float ppm = next != null ? CityMapLayer.PixelsPerMetre(nav, focus, tileAngle) : 0;
@@ -71,6 +72,7 @@ namespace Orbis.Flat
                 IndexLots();
             }
             site = focus;
+            Town = town ?? Town;
             frame = new CityStreetFrame(nav, camera, site, ppm);
             PrepareStreets();
             if (!streetBed && !pavingFailed) return;
@@ -92,6 +94,7 @@ namespace Orbis.Flat
             Batches = HousesDrawn = 0;
             foreach (var group in groups.Values) group.Clear();
             DrawLots();
+            DrawPeople(seconds);
             bool shadow = RecordSunShadows();
             var desc = new RenderTextureDescriptor(camera.pixelWidth,camera.pixelHeight,RenderTextureFormat.ARGBHalf,24)
                 { msaaSamples=2, sRGB=false };
@@ -183,6 +186,7 @@ namespace Orbis.Flat
             groups.Clear();
             blocks.Clear();
             ReleaseHouses();
+            ReleasePeople();
             ReleaseStreets();
             plan = null;
             site = null;

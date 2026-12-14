@@ -37,19 +37,21 @@ namespace Orbis.Flat
             VisualHalfWidth = Mathf.Max(logicalHalfWidth, visualHalfWidth);
             ModernSidewalk = modernSidewalk;
             var result = new List<Node>();
-            result.Add(new Node { Local = points[0], Location = site.Offset(points[0]) });
+            result.Add(new Node { Local = points[0], Location = site?.Offset(points[0]) ?? default });
             float distance = 0;
             for (int i = 1; i < points.Length; i++)
             {
                 Vector2 a = points[i - 1], b = points[i];
                 float span = Vector2.Distance(a, b);
                 if (span < .001f) continue;
-                int pieces = Mathf.CeilToInt(span / 2.6f);
+                // The street renderer samples local metres directly. Only the terrain
+                // renderer needs dense geographic samples to follow the ground.
+                int pieces = site == null ? 1 : Mathf.CeilToInt(span / 2.6f);
                 for (int j = 1; j <= pieces; j++)
                 {
                     float t = j / (float)pieces;
                     var local = Vector2.LerpUnclamped(a, b, t);
-                    result.Add(new Node { Local = local, Distance = distance + t * span, Location = site.Offset(local) });
+                    result.Add(new Node { Local = local, Distance = distance + t * span, Location = site?.Offset(local) ?? default });
                 }
                 distance += span;
             }

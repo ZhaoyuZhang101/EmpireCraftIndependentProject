@@ -191,6 +191,28 @@ namespace Orbis.Flat
                         Check(ReferenceEquals(layer.Plan,plan), "lost published plan");
                         Check(Mathf.Abs(frame.PixelsPerMetre-resolution) < .02, "zoom clamp");
                         Report($"models={layer.HousesDrawn}, batches={layer.Batches}, opacity={demo.InStreets}");
+                        if (resolution < 1.5f)
+                            Check(layer.ResidentCount == 0 && layer.RouteSearches == 0, "street agents active at map zoom");
+                        if (resolution >= 4)
+                        {
+                            await Wait(()=>layer.ResidentCount>0,"pedestrian routes");
+                            Report($"A* searches={layer.RouteSearches} routes={layer.RoutedPaths} residents={layer.ResidentCount}, visible={layer.WalkersDrawn}, night={layer.Town.IsNight}");
+                            Check(layer.RoutedPaths>0 && layer.ResidentCount<=240,"uncapped census");
+                            var walker = layer.Residents.FirstOrDefault(r=>r.Drawn && r.Motion==TownStreetMotion.Walk);
+                            if (resolution<5)
+                            {
+                                Check(walker!=null,"no pedestrians near the square");
+                                var start=walker.Feet;
+                                var t=layer.WalkClock;
+                                for(int j=0;j<12;j++) layer.Tick(nav,demo.CityMaps,site,angle,0,layer.Town,.05f);
+                                float walked = Vector3.Distance(start,walker.Feet);
+                                Check(walked>.05f && walked < 2.5f,"unphysical walk " + walked);
+                                var stop=walker.Feet;
+                                layer.Tick(nav,demo.CityMaps,site,angle,0,layer.Town,0);
+                                Check(Vector3.Distance(stop,walker.Feet)<.0001f,"route advanced during pause");
+                                Report($"walked={walked:F3}m dt={layer.WalkClock-t:F3}s paused=stable");
+                            }
+                        }
                         Shot("street-"+Mathf.RoundToInt(resolution*10));
                     }
                     var house = plan.Layout.Lots.SelectMany(l=>l.Buildings).Where(b=>b.Kind==CityBuildingKind.House)
@@ -223,6 +245,7 @@ namespace Orbis.Flat
                     nav.BeginTownView(site.Location, 440, app.CalendarDay);
                     await Frames(12);
                     Check(!demo.InStreets && demo.Streets.HousesDrawn==0,"still rendering residents offscreen");
+                    Check(demo.Streets.ResidentCount==0 && demo.Streets.RouteSearches==0,"resident graph retained offscreen");
                     Shot("return");
                 }
                 if (Mode == "Green" || Mode == "All") await CheckGreen();
