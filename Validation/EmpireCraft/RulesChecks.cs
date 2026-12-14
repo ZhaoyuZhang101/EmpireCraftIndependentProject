@@ -1494,6 +1494,7 @@ public static partial class RulesChecks
         var bytes = EmpireSave.Encode(a); var loaded = EmpireSave.Decode(bytes, a.Map);
         Check(EmpireSave.Encode(loaded).SequenceEqual(bytes), "save round trip with books");
         Run(a, 15); Run(loaded, 15);
+        Check(a.NextRecordId == loaded.NextRecordId, "flag history must not generate faction IDs after loading a bare world");
         Check(EmpireSave.Encode(a).SequenceEqual(EmpireSave.Encode(loaded)), "a loaded world keeps the same books");
         // A section written before the books existed still loads, and its world goes on with fresh books.
         var old = EmpireSave.Encode(a, 1); var fromOld = EmpireSave.Decode(old, a.Map);

@@ -117,10 +117,15 @@ public static class PolityFlags
         if (p == null) return null;
         Realm realm = p.Alive && p.RealmId >= 0 && p.RealmId < w.Realms.Count ? w.Realms[p.RealmId] : null;
         if (realm != null && !realm.Alive) realm = null;
-        Realm flagRealm = realm != null ? FlagRealm(realm) ?? realm : null;
+        // A flag query for a bare or inactive world cannot call GetRegime:
+        // lazy faction creation would consume the world's saved record IDs.
+        // Use the chronicle, just as for an extinct polity.
+        bool active = PortedSystems.Enabled && ReferenceEquals(w, EmpireWorld.Current);
+        Realm flagRealm = active && realm != null ? FlagRealm(realm) ?? realm : null;
 
         string culture = flagRealm != null ? CultureService.GetRealmCulture(flagRealm) : null;
         if (string.IsNullOrEmpty(culture)) culture = p.CultureId;
+        if (string.IsNullOrEmpty(culture)) culture = realm?.Culture?.Family;
         string civ = CivOf(culture);
         if (civ == null || !FlagForge.Supports(civ)) return null;
         // 游牧汉化政权(用户 2026-12-08 "游牧汉化政权也是")挂华夏的汉字旗
