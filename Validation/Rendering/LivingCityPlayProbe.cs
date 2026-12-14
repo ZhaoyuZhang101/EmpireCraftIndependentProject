@@ -928,6 +928,18 @@ namespace Orbis.Flat
                     var stop=city.Station.Value;
                     var g=site.Offset(new Vector2((float)stop.X,(float)stop.Y));
                     Report($"STATION {key} {site.Name} E{era} {stop} edges="+string.Join(" ",track.Edges.Where(e=>e.Class==StreetClass.Rail && e.Alive).Select(e=>$"{track.PA(e)}->{track.PB(e)}")));
+                    if(key==68)
+                    {
+                        demo.OpenCityWindow(site,1);
+                        await Frames(29);
+                        var visit=hud.rootVisualElement.Q<Button>("townVisitStation");
+                        Check(visit!=null && visit.enabledInHierarchy,"no station button on the city transport page");
+                        Press(visit);
+                        await Frames(15);
+                        Check(!demo.IsCityWindowOpen && site.LocalMetres(nav.ChartCentre).magnitude>300,
+                            "station click did not move the camera");
+                        Report($"Rail directory pointer jump {site.LocalMetres(nav.ChartCentre)}");
+                    }
                     await CentreOn(g,ppm*9);
                     for(int t=0;t<240 && !(demo.InStreets && demo.Streets.Site.Key==key && demo.Streets.Paved);t++)await Frames(1);
                     await Frames(48);

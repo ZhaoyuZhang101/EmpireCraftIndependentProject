@@ -2,6 +2,30 @@ using UnityEngine;
 
 namespace Orbis.Flat
 {
+    public sealed partial class TownCivilizationDemo
+    {
+        internal bool MayVisitStation=>nav && host.StreetViewEnabled && FlatCityMaps && activeBattle==null;
+
+        internal void VisitStation(TownSite target)
+        {
+            if(!MayVisitStation || target==null || target.Scale<=0 ||
+                CityMaps?.Access(target.Key)?.Station is not CityPoint at)return;
+            var position=new Vector2((float)at.X,(float)at.Y);
+            if(InStreets && streetView.Site.Key==target.Key && streetView.ServingRail)
+            {
+                var railway=streetView.Railway;
+                position=railway.Point(railway.Platform,-4f);
+            }
+            farmVisit=null;
+            CloseCityWindow();
+            nav.EndShipmentTracking();
+            if(nav.IsAtlas)nav.GoGlobe(host.CalendarDay);
+            nav.BeginTownView(target.Offset(position*CityViewTerrain.TownMetresPerCityMetre),
+                tileAngle/(target.Scale*CityViewTerrain.TownMetresPerCityMetre)*14f,host.CalendarDay);
+            refreshIn=0;
+        }
+    }
+
     internal sealed partial class LivingCitySurface
     {
         CityStreetRail rail;
@@ -82,6 +106,20 @@ namespace Orbis.Flat
                     Enqueue(apron,local*Matrix4x4.TRS(new Vector3(-9f,0,station),identity,new Vector3(10.29f,1,28)));
                     Enqueue(CityModernModels.Station(),local*Matrix4x4.TRS(new Vector3(-10.35f,.069f,station),
                         Quaternion.Euler(0,90,0),new Vector3(.175f,.484f,.264f)));
+                    Part(RailPart.HallFront,-10.35f,.072f,station,identity);
+                    Part(RailPart.Clock,-13.752f,10.968f,station,Quaternion.Euler(0,0,90));
+                    double day=(site.City?.World?.Map?.Day??0)+site.Location.Longitude/(2*System.Math.PI);
+                    float localTime=(float)(day-System.Math.Floor(day));
+                    for(int i=0;i<2;i++)
+                    {
+                        float degrees=localTime*(i==0?720f:8640f);
+                        Enqueue(TownArchitecture.RailVehicle(RailPart.Hand),local*Matrix4x4.TRS(
+                            new Vector3(-14.073f-i*.074f,10.968f,station),Quaternion.Euler(degrees,0,0),
+                            new Vector3(1,i==0?.67f:1,1)));
+                    }
+                    if(rail.Forecourt>.16f)
+                        Enqueue(apron,local*Matrix4x4.TRS(new Vector3(-14-rail.Forecourt*.5f,0,station),
+                            Quaternion.Euler(0,90,0),new Vector3(3.6f,1,rail.Forecourt+.21f)));
                 }
                 if(rail.Approach>.34f)
                 {
@@ -89,7 +127,7 @@ namespace Orbis.Flat
                     Enqueue(TownArchitecture.RailVehicle(RailPart.Apron),
                         local*Matrix4x4.TRS(new Vector3(-3.09f,0,z),identity,new Vector3(2.62f,1,rail.Approach+.32f)));
                 }
-                Part(RailPart.Shelter,-3.09f,0,station+7.1f,identity);
+                if(!rail.Hall)Part(RailPart.Shelter,-3.09f,0,station+7.1f,identity);
                 Part(RailPart.Stairs,-3.09f,0,station-15,reverse);
                 Part(RailPart.Stairs,-3.09f,0,station+15,identity);
                 Part(RailPart.Semaphore,-4.21f,1,station-14.6f,identity);

@@ -34,6 +34,7 @@ namespace Orbis.Flat
         }
 
         internal readonly int Era;
+        internal readonly CityPoint? Station;
         // Retain a compact survey when the far-map cache sheds the 3D lots.
         internal readonly int Structures, SitesInProgress;
         internal readonly double BuildingFootprint;
@@ -91,6 +92,7 @@ namespace Orbis.Flat
         internal CityStreetAccess(CityGrowth city,CityLayout layout,double extent)
         {
             Era=city.Era;
+            Station=city.Station;
             var g=city.Graph;
             var spans=new HashSet<int>();
             foreach(var bridge in layout.Bridges) spans.Add(bridge.Edge);

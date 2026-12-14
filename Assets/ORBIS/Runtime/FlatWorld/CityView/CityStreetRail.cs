@@ -19,7 +19,7 @@ namespace Orbis.Flat
         internal bool AtTerminal=>Pause>0 && Target!=Platform;
         internal float Travel=>Mathf.Abs(Centre-Platform);
         internal readonly bool Modern,Hall;
-        internal readonly float Approach;
+        internal readonly float Approach,Forecourt;
         internal Vector2 Point(float distance,float offset=0)=>Origin+Axis*distance+Right*offset;
         static Vector2 V(CityPoint p)=>new((float)p.X,(float)p.Y);
         static CityPoint P(Vector2 p)=>new(p.x,p.y);
@@ -98,6 +98,16 @@ namespace Orbis.Flat
                 return true;
             }
             Hall=Arcade();
+            if(Hall)
+            {
+                for(float x=14;x<=29;x+=.3f)
+                {
+                    var centre=P(Point(Platform,-x));
+                    if(!Dry(centre) || !Dry(centre+side.Perp*1.68) || !Dry(centre-side.Perp*1.68) ||
+                        lots.Blocked(centre,centre,1.87) || graph.InPaving(centre,-.15))break;
+                    Forecourt=x-14;
+                }
+            }
             // Join the stairs to the passenger street where the apron fits.
             for(float d=0;d<Mathf.Abs(Platform)-16;d+=.4f)
             {
@@ -117,6 +127,7 @@ namespace Orbis.Flat
             if(!Active)return false;
             var delta=point-Origin;
             float x=Vector2.Dot(delta,Right),z=Vector2.Dot(delta,Axis);
+            if(Hall && Mathf.Abs(z-Platform)<1.81f+radius && x> -14.36f-Forecourt-radius && x< -13)return true;
             return x>-(Hall?14.15f:4.6f)-radius && x< -1.61f+radius &&
                 Mathf.Abs(z-Platform)<17.6f+radius;
         }

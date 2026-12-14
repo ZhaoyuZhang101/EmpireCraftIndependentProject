@@ -2,11 +2,11 @@ using UnityEngine;
 
 namespace Orbis.Flat
 {
-    internal enum RailPart { Boiler, Coach, Motor, Wheel, Rod, Tank, Board, Doors, Buffer, Stairs, Shelter, Semaphore, Apron }
+    internal enum RailPart { Boiler, Coach, Motor, Wheel, Rod, Tank, Board, Doors, Buffer, Stairs, Shelter, Semaphore, Apron, HallFront, Clock, Hand }
 
     public static partial class TownArchitecture
     {
-        static readonly Mesh[] rollingStock=new Mesh[13];
+        static readonly Mesh[] rollingStock=new Mesh[16];
         internal static Mesh RailVehicle(RailPart part)
         {
             if(rollingStock[(int)part])return rollingStock[(int)part];
@@ -146,6 +146,59 @@ namespace Orbis.Flat
                     Box(0,.024f,0,1,.047f,1,0xc4b397);
                     Box(.475f,.069f,0,.042f,.018f,1,0xdbcfb7);
                     Box(-.475f,.069f,0,.042f,.018f,1,0xdbcfb7);
+                    break;
+                case RailPart.HallFront:
+                    // Platform side is at +X. A covered entrance, masonry
+                    // piers, copper gutters and baggage cart face the town.
+                    Box(-2.27f,.31f,0,.37f,.272f,21.15f,iron);
+                    Box(-2.15f,4.18f,0,.303f,.215f,21.29f,deep);
+                    Box(-2.11f,4.49f,0,.177f,.082f,21.16f,trim);
+                    for(int side=-1;side<=1;side+=2)
+                    {
+                        Box(-3.329f,.085f,side*1.19f,.592f,3.352f,.278f,deep);
+                        Box(-3.378f,.088f,side*.378f,.152f,2.418f,.716f,glass);
+                        Box(-3.461f,1.617f,side*.377f,.071f,.076f,.765f,trim);
+                        Box(-3.361f,.104f,side*1.19f,.748f,.546f,.478f,cream);
+                        for(int i=0;i<5;i++)
+                        {
+                            float z=side*(2.212f+i*1.993f);
+                            Box(-2.145f,.14f,z,.243f,4.162f,.138f,cream);
+                            Box(-2.194f,.15f,z,.335f,.784f,.279f,rods);
+                        }
+                        Box(-2.698f,6.13f,side*.577f,1.46f,6.569f,.104f,deep);
+                    }
+                    Box(-2.65f,9.571f,0,1.72f,.237f,1.664f,deep);
+                    Box(-2.65f,12.05f,0,1.709f,.206f,1.649f,trim);
+                    Box(-3.403f,3.174f,0,1.159f,.227f,3.893f,deep);
+                    Box(-3.351f,3.358f,0,1.034f,.095f,3.812f,trim);
+                    Box(-3.457f,2.573f,0,.134f,.479f,1.633f,deep);
+                    Box(-3.539f,2.752f,0,.063f,.143f,1.312f,cream);
+                    Box(-3.331f,.094f,0,1.535f,.174f,2.659f,rods);
+                    Box(-3.169f,.258f,0,.912f,.153f,2.499f,cream);
+                    Box(-3.101f,.556f,5,.91f,.096f,1.881f,iron);
+                    for(int i=0;i<3;i++)
+                    {
+                        Box(-3.167f,.633f,4.451f+i*.53f,.66f,.49f,.51f,i==1?trim:brick);
+                        Box(-3.167f,1.107f,4.451f+i*.53f,.094f,.046f,.505f,gold);
+                    }
+                    for(int s=-1;s<=1;s+=2)
+                    {
+                        Box(-3.095f,.145f,5+s*.617f,.848f,.446f,.337f,coal);
+                        Box(-3.095f,.599f,5+s*.96f,.791f,.741f,.082f,iron);
+                    }
+                    break;
+                case RailPart.Clock:
+                    f.Round(0,0,0,1.077f,1.077f,.16f,1,deep,18);
+                    f.Round(0,.151f,0,.942f,.942f,.072f,1,trim,18);
+                    f.Round(0,.209f,0,.877f,.877f,.061f,1,cream,18);
+                    for(int i=0;i<12;i++)
+                    {
+                        float angle=i*Mathf.PI/6;
+                        Box(.726f*Mathf.Sin(angle),.267f,.726f*Mathf.Cos(angle),.081f,.043f,.081f,coal);
+                    }
+                    break;
+                case RailPart.Hand:
+                    Box(0,-.141f,0,.058f,.951f,.093f,deep);
                     break;
                 case RailPart.Semaphore:
                     Box(0,.114f,0,.137f,2.973f,.137f,iron);

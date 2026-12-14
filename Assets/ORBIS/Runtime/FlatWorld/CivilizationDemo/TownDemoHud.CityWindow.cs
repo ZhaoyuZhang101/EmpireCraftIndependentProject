@@ -42,6 +42,7 @@ namespace Orbis.Flat
         // Hero 6-stat labels + central crest banner
         Label wbStatPop, wbStatBuildings, wbStatArea, wbStatSuburbs, wbStatOutMig, wbStatTransitOrGarrison;
         Label wbStatTransitKey;
+        Button visitStation;
         VisualElement wbEmblemBanner;
         Label wbEmblemGlyph, wbEmblemTag;
 
@@ -227,6 +228,12 @@ namespace Orbis.Flat
             secGov.Add(wbGridGovernance);
 
             var secMod = MakeSection(page1, "现代分区与交通", out wbCountModern);
+            visitStation=Action(secMod,"前往火车站",()=>wbOwner.VisitStation(wbOwner.CityWindowSite));
+            visitStation.name="townVisitStation";
+            visitStation.style.flexShrink=0;
+            visitStation.style.height=30;
+            visitStation.style.alignSelf=Align.Stretch;
+            visitStation.tooltip="在地图上定位本站，查看客运列车及其停靠站台。";
             wbGridModern = new VisualElement { pickingMode = PickingMode.Ignore };
             wbGridModern.AddToClassList("wb-tile-grid");
             secMod.Add(wbGridModern);
@@ -456,6 +463,8 @@ namespace Orbis.Flat
             wbStatPop.text = pop.ToString("N0");
             var survey=wbOwner.CityMaps?.Access(site.Key);
             bool published=survey is { Pioneer:false };
+            Visible(visitStation,published && survey.Station.HasValue);
+            visitStation.SetEnabled(wbOwner.MayVisitStation);
             if(published) totalBuildings=survey.Structures;
             double area=published?survey.BuildingFootprint:town.InternalAreaSqM;
             wbStatBuildings.text = totalBuildings.ToString("N0");
