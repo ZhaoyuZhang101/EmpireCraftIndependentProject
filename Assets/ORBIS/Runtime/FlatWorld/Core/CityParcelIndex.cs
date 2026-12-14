@@ -8,7 +8,40 @@ namespace Orbis.Flat
     public sealed class CityParcelIndex
     {
         const double Cell = 36;
-        readonly Dictionary<(int x,int y),List<CityPoint[]>> occupied = new();
+        readonly Dictionary<(int x,int y),List<Parcel>> occupied = new();
+
+        // A blade of grass or a trunk tests the same point at both ends.
+        // Reject nearby unrelated parcels before walking their polygons.
+        readonly struct Parcel
+        {
+            internal readonly CityPoint[] Roof;
+            readonly double x0,y0,x1,y1;
+
+            internal Parcel(CityPoint[] roof)
+            {
+                Roof=roof;
+                x0=x1=roof[0].X; y0=y1=roof[0].Y;
+                foreach(var q in roof)
+                {
+                    x0=Math.Min(x0,q.X); y0=Math.Min(y0,q.Y);
+                    x1=Math.Max(x1,q.X); y1=Math.Max(y1,q.Y);
+                }
+            }
+
+            internal bool Covers(CityPoint p,double radius)
+            {
+                if(p.X<x0-radius || p.Y<y0-radius || p.X>x1+radius || p.Y>y1+radius)return false;
+                bool inside=false;
+                var b=Roof[Roof.Length-1];
+                foreach(var a in Roof)
+                {
+                    if((a.Y>p.Y)!=(b.Y>p.Y) && p.X<(b.X-a.X)*(p.Y-a.Y)/(b.Y-a.Y)+a.X)inside=!inside;
+                    if(radius>0 && CityGeometry.SegmentDistance(p,b,a,out _)<radius)return true;
+                    b=a;
+                }
+                return inside;
+            }
+        }
         int left = int.MaxValue, bottom = int.MaxValue, right = int.MinValue, top = int.MinValue;
         public double Radius { get; private set; }
         static int Bin(double at) => (int)Math.Floor(at/Cell);
@@ -50,6 +83,7 @@ namespace Orbis.Flat
         public void Add(CityPoint[] roof)
         {
             if (roof == null || roof.Length < 3) return;
+            var parcel=new Parcel(roof);
             int x0=int.MaxValue, y0=int.MaxValue, x1=int.MinValue, y1=int.MinValue;
             foreach(var p in roof)
             {
@@ -63,8 +97,8 @@ namespace Orbis.Flat
             for(int x=x0;x<=x1;x++)
             for(int y=y0;y<=y1;y++)
             {
-                if (!occupied.TryGetValue((x,y),out var list)) occupied[(x,y)]=list=new List<CityPoint[]>(4);
-                list.Add(roof);
+                if (!occupied.TryGetValue((x,y),out var list)) occupied[(x,y)]=list=new List<Parcel>(4);
+                list.Add(parcel);
             }
         }
 
@@ -77,12 +111,14 @@ namespace Orbis.Flat
             int y0=Math.Max(bottom,Bin(Math.Min(a.Y,b.Y)-halfWidth));
             int y1=Math.Min(top,Bin(Math.Max(a.Y,b.Y)+halfWidth));
             if (x1<x0 || y1<y0) return null;
+            bool point=a.Equals(b) && halfWidth>=0;
             for(int x=x0;x<=x1;x++)
             for(int y=y0;y<=y1;y++)
             {
                 if (!occupied.TryGetValue((x,y),out var list)) continue;
-                foreach (var roof in list)
-                    if (CityGeometry.TouchesParcel(a,b,halfWidth,roof)) return roof;
+                foreach (var parcel in list)
+                    if (point ? parcel.Covers(a,halfWidth) : CityGeometry.TouchesParcel(a,b,halfWidth,parcel.Roof))
+                        return parcel.Roof;
             }
             return null;
         }

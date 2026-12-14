@@ -28,6 +28,7 @@ namespace Orbis.Flat
         Material streetCrown,streetCaster;
         bool streetOpaque;
         int treeNeighbours,workRoots;
+        bool streetPoseChanged;
 
         // One set of species meshes, harvest identities, weather and motion
         // parameters. Only the final transform changes at street magnification.
@@ -35,7 +36,10 @@ namespace Orbis.Flat
         {
             if (disposed) return;
             if (street!=view || treeRoom!=view.OpenRoom || treePlan!=view.Plan || streetOpaque!=view.StreetsOpaque ||
-                treeNeighbours!=view.AdjacentSites || workRoots!=view.RootRevision || !treeClip.Equals(view.Frame.Clip))hasView=false;
+                treeNeighbours!=view.AdjacentSites || workRoots!=view.RootRevision)hasView=false;
+            // A changing street matrix needs fresh instance transforms. It
+            // does not invalidate the padded spherical candidate survey.
+            streetPoseChanged=!treeClip.Equals(view.Frame.Clip);
             treeClip=view.Frame.Clip;
             workRoots=view.RootRevision;
             street=view;
@@ -45,6 +49,7 @@ namespace Orbis.Flat
             treeNeighbours=view.AdjacentSites;
             vegetationRequested=true;
             PrepareView(true);
+            streetPoseChanged=false;
             if (!IsDrawingModels) return;
             if (!streetCrown)
             {

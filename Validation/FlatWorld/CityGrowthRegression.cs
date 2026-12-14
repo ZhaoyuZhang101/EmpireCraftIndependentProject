@@ -61,6 +61,10 @@ internal static class CityGrowthRegression
             double radius=.2+(step%20)*.25;
             bool hit=CityGeometry.TouchesParcel(a,b,radius,house);
             Check(parcels.Blocked(a,b,radius)==hit,"regional parcel sweep disagrees with surveyed edge "+step);
+            var root=centre+CityPoint.FromAngle(step*.277,(step%97)*.22);
+            double width=step%11==0 ? 0 : radius*.18;
+            Check(parcels.Blocked(root,root,width)==CityGeometry.TouchesParcel(root,root,width,house),
+                "vegetation exclusion changed at "+step);
         }
         Check(parcels.Blocked(centre,centre,0),"parcel point at house");
         Check(!parcels.Blocked(centre+u*14,centre+u*22,1.5),"unrelated parcel in same cell");

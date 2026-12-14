@@ -18,6 +18,19 @@ namespace Orbis.Flat
         PlanetLocation grassCentre;
         double grassRadius;
         float grassWeight, cachedRank;
+        // Sites are geographic and retain their order until the next survey.
+        // Cache only the answer from the paid road/parcel overlay; screen
+        // visibility, blade density, season and wind are always evaluated live.
+        byte[] grassRoadMask = Array.Empty<byte>();
+        CityRoadCover grassRoads;
+        int grassRoadRevision;
+        void ClearGrassRoadMask()
+        {
+            if(grassRoadMask.Length<grassSites.Count)grassRoadMask=new byte[Mathf.NextPowerOfTwo(grassSites.Count)];
+            else Array.Clear(grassRoadMask,0,grassSites.Count);
+            grassRoads=nav.StreetCover;
+            grassRoadRevision=grassRoads?.Revision??0;
+        }
         int grassCount, cachedBands;
         bool triedGrassMaterial, grassCastsShadows;
 
@@ -143,7 +156,10 @@ namespace Orbis.Flat
                 cachedBands = bands;
                 FlatGrassSites.CollectLocal(world,centre.Longitude,centre.Latitude,grassRadius,grassSites,bands,cachedRank);
                 grassSeason.Clear();
+                ClearGrassRoadMask();
             }
+            else if(grassRoads!=nav.StreetCover || grassRoadRevision!=(nav.StreetCover?.Revision??0))
+                ClearGrassRoadMask();
 
             grassCount = 0;
             foreach (var group in grassGroups)
@@ -162,7 +178,11 @@ namespace Orbis.Flat
                     weight *= Mathf.SmoothStep(0,1,Mathf.InverseLerp(site.LodRank-ramp,site.LodRank+ramp,admitted));
                 if (weight < .01f) continue;
                 var loc = new PlanetLocation(site.Longitude,site.Latitude);
-                if (nav.StreetCover?.Covers(loc,.002)==true) continue;
+                if(grassRoads!=null)
+                {
+                    if(grassRoadMask[i]==0)grassRoadMask[i]=grassRoads.Covers(loc,.002)?(byte)1:(byte)2;
+                    if(grassRoadMask[i]==1)continue;
+                }
                 if (!nav.TryTownSurface(loc,camera,rect,margin,out var at,out var frame)) continue;
                 bool marsh = site.Sedge;
                 int variant = Math.Min(2,(int)(site.Variation*3));

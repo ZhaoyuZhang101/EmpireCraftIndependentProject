@@ -225,7 +225,7 @@ namespace Orbis.Flat
             bool changedState=treeRevision!=revision||terrainRevision!=world.EffectiveTerrainRevision||
                 lastTileRevision!=world.TileRevision||seasonStamp!=stamp;
             int nextRoad=nav.StreetCover?.Revision??0;
-            bool changedView=!hasView||nextRoad!=roadRevision||wasModels!=IsDrawingModels||!vp.Equals(lastVP)||centre!=lastCentre||pixels!=lastPixels||
+            bool changedView=!hasView||streetPoseChanged||nextRoad!=roadRevision||wasModels!=IsDrawingModels||!vp.Equals(lastVP)||centre!=lastCentre||pixels!=lastPixels||
                 grassChanged||lastCityMetres!=nav.CityMetresPerTile||queryRect!=camera.pixelRect||lastCullingMask!=camera.cullingMask
                 ||nav.Morph!=lastMorph||projectedRevision!=nav.TownSurfaceRevision;
             if(changedState||changedView)
