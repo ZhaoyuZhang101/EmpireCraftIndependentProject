@@ -19,6 +19,7 @@ namespace Orbis.Flat
         readonly VisualElement scale, scaleLine;
         readonly Label scaleDistance;
         int lastScaleMetres = -1;
+        float lastStreetPixels;
         readonly Action<PlanetLocation> recenter;
         readonly List<Vector2> segments = new List<Vector2>(440);
         FlatScrollNavigator navigation;
@@ -102,11 +103,27 @@ namespace Orbis.Flat
 
         // Two symmetric screen samples measure the ground distance at the view centre,
         // including local projection, atlas distortion, date-line wrapping and zoom.
-        void UpdateScale(FlatMinimapProjection projection)
+        void UpdateScale(FlatMinimapProjection projection, float streetPixels)
         {
             float panelWidth = viewport.contentRect.width;
             if (panelWidth < 60) { scale.style.display = DisplayStyle.None; return; }
             float lineWidth = Mathf.Min(96, panelWidth * .16f);
+            if (streetPixels>0)
+            {
+                // Metres on the city plan, not the geographic distance
+                // occupied by its enlarged model on a compressed planet.
+                float span=lineWidth/streetPixels;
+                int step=span>=60 ? 10 : span>=25 ? 5 : span>=12 ? 2 : 1;
+                int length=Mathf.Max(1,Mathf.RoundToInt(span/step)*step);
+                scale.style.display=DisplayStyle.Flex;
+                scaleLine.style.width=length*streetPixels;
+                if(lastScaleMetres!=-length || lastStreetPixels==0)
+                    scaleDistance.text=$"街景 {length} 米";
+                lastScaleMetres=-length;
+                lastStreetPixels=streetPixels;
+                return;
+            }
+            lastStreetPixels=0;
             var offset = new Vector2(lineWidth / panelWidth, 0);
             var left = projection.Sample(-offset);
             var right = projection.Sample(offset);
@@ -204,7 +221,7 @@ namespace Orbis.Flat
             if (basemap) UnityEngine.Object.Destroy(basemap);
         }
 
-        internal void Tick(Camera camera)
+        internal void Tick(Camera camera, LivingCitySurface streets=null)
         {
             if (!navigation || Time.unscaledTime < nextRefresh) return;
             nextRefresh = Time.unscaledTime + .05f;
@@ -214,8 +231,15 @@ namespace Orbis.Flat
             var origin = navigation.MinimapOrigin;
             float spin = navigation.DisplaySpin, morph = navigation.MinimapMorph;
             bool atlas = navigation.IsAtlas;
+            float streetPixels=0;
+            if(!atlas && navigation.IsFlat && streets?.Visible==true && camera.pixelWidth>0)
+                streetPixels=streets.Frame.PixelsPerMetre*viewport.contentRect.width/camera.pixelWidth;
             if (valid && matrix.Equals(previousMatrix) && previousSpin == spin && previousMorph == morph
-                && origin == previousOrigin && atlas == previousAtlas && previousRevision == revision) return;
+                && origin == previousOrigin && atlas == previousAtlas && previousRevision == revision)
+            {
+                if(streetPixels!=lastStreetPixels)UpdateScale(navigation.MinimapProjection(),streetPixels);
+                return;
+            }
             previousMatrix = matrix;
             previousSpin = spin;
             previousMorph = morph;
@@ -225,7 +249,7 @@ namespace Orbis.Flat
             valid = true;
 
             var projection = navigation.MinimapProjection();
-            UpdateScale(projection);
+            UpdateScale(projection,streetPixels);
             center = projection.Sample(Vector2.zero);
             segments.Clear();
             int steps = projection.IsFlatAtlas ? 32 : morph <= 0 ? 20 : 8;

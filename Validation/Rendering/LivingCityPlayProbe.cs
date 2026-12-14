@@ -843,9 +843,21 @@ namespace Orbis.Flat
                         { count++;area+=Math.Abs(CityGeometry.SignedArea(house.Footprint)); }
                 Report($"STREETS survey structures={count} area={area:F1}m² vs HUD={buildings?.text} {footprint?.text}");
                 Check(buildings?.text==count.ToString("N0") && area>0 && footprint.text.Contains(area>10000?"公顷":"㎡"),"unrelated town statistics");
+                void CheckScale()
+                {
+                    var scale=root.Q<Label>("mapScaleDistance");
+                    float line=root.Q("mapScaleLine").worldBound.width;
+                    float metres=line*cam.pixelWidth/root.worldBound.width/view.Frame.PixelsPerMetre;
+                    Report($"SCALE {scale.text} projects {metres:F3} street metres");
+                    Check(scale.text.StartsWith("街景 ") && scale.text.EndsWith(" 米") &&
+                          float.TryParse(scale.text.Split(' ')[1],out float stated) && Math.Abs(metres-stated)<.21f,
+                          "city showing geographic kilometres");
+                }
+                CheckScale();
                 Press(b);
                 await Frames(14);
                 Check(!demo.IsCityWindowOpen && demo.InStreets && (site.LocalMetres(nav.ChartCentre)-at).magnitude<1.5,"farm navigation failed");
+                CheckScale();
             }
             finally
             {
@@ -892,6 +904,14 @@ namespace Orbis.Flat
             await CentreOn(site.Location,ppt*1.9f);
             await Frames(32);
             Check(view.HerdDrawn==0,"distant stock are still animating");
+            await CentreOn(site.Location,ppt*.62f);
+            await Frames(28);
+            Check(!demo.InStreets && !doc.rootVisualElement.Q<Label>("mapScaleDistance").text.StartsWith("街景"),"street units leaked onto regional map");
+            demo.VisitFarm(site);
+            await Wait(()=>demo.InStreets && demo.Streets.HerdDrawn>0 && demo.Streets.Frame.PixelsPerMetre>45,
+                "enter fold from the regional map",35);
+            Check((site.LocalMetres(nav.ChartCentre)-demo.Streets.FoldCentre).magnitude<1.5,"wrong distant farm");
+            Report("REGIONAL visit -> paddock passed");
         }
 
         static async Task CheckBuilders()

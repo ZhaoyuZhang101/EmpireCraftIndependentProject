@@ -930,7 +930,7 @@ namespace Orbis.Flat
                     ShowWeatherClouds,true,true,ShowWeatherClouds,sun,natural);
             }
             minimap.Bind(navigation,map);
-            if(!screenshotMode)minimap.Tick(viewCamera);
+            if(!screenshotMode)minimap.Tick(viewCamera,townDemo ? townDemo.Streets : null);
             UpdateNaturalGeographyLabels();
             UpdateLoadingCover();
             UpdateHUD();
@@ -969,7 +969,7 @@ namespace Orbis.Flat
             }
             navigation.Tick(dt,CalendarDay);
             UpdateLocalEditTarget();
-            if(!screenshotMode)minimap.Tick(viewCamera);
+            if(!screenshotMode)minimap.Tick(viewCamera,townDemo ? townDemo.Streets : null);
             UpdateNaturalGeographyLabels();
             globeMode=!navigation.IsFlat;pixelsPerTile=navigation.PixelsPerTile;pan=navigation.CenterTile;
             map.Configure(gridToggle.value,pixelsPerTile,(float)circulationClock);
