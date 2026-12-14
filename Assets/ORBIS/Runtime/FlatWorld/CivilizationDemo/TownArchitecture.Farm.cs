@@ -191,6 +191,23 @@ namespace Orbis.Flat
             return livestockMesh[(int)a,(int)part]=f.Finish("Farm / "+a+" / "+part);
         }
 
+        // The small basin is fed by the high one. Aim the underside of the
+        // muzzle at the water, using the same hinge as the head mesh.
+        internal const float LowTroughRadius=.223f;
+        internal static readonly Vector3 MuzzleLip=new(0,-.145f,.924f);
+        internal static Vector3 StockWater(FarmAnimal a) =>
+            a==FarmAnimal.Cattle ? P(5.701f,.406f,4.578f) : P(4.918f,.221f,3.969f);
+        internal static Vector3 DrinkingStand(FarmAnimal a,float size,out float dip)
+        {
+            var hinge=FarmPivot(a,StockPart.Head);
+            var water=StockWater(a);
+            float drop=hinge.y-water.y/size;
+            dip=(Mathf.Asin(Mathf.Clamp(drop/MuzzleLip.magnitude,-1,1))-
+                 Mathf.Atan2(-MuzzleLip.y,MuzzleLip.z))*Mathf.Rad2Deg;
+            var lip=hinge+Quaternion.Euler(dip,0,0)*MuzzleLip;
+            return P(water.x,0,water.z-lip.z*size);
+        }
+
         // Low, open railings leave sight lines to the stock. A tied gate,
         // shaded water trough and a small hayrick are outside the walking runs.
         static void Paddock(Form f)
@@ -250,6 +267,14 @@ namespace Orbis.Flat
                 f.Box(4.214f+j*2.188f,0,4.665f,.07f,.484f,.72f,pole);
             }
             f.Box(5.322f,.344f,4.666f,2.12f,.062f,.591f,water);
+            var low=StockWater(FarmAnimal.Goat);
+            for(int side=-1;side<=1;side+=2)
+            {
+                f.Box(low.x,0,low.z+side*(LowTroughRadius-.0245f),1.017f,.259f,.049f,oak);
+                f.Box(low.x+side*.486f,0,low.z,.049f,.259f,.385f,pole);
+            }
+            f.Box(low.x,low.y-.037f,low.z,.938f,.037f,.349f,water);
+            f.Box(low.x,.288f,4.214f,.133f,.073f,.284f,shade);
             for(int j=0;j<4;j++)
             {
                 float x=-5.94f+(j<3?j*.803f:.431f),y=j<3?0:.577f;

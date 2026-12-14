@@ -1319,6 +1319,17 @@ namespace Orbis.Flat
             await CentreOn(site.Offset(at+new Vector2(-1,-.77f)),ppt*69);
             await Frames(24);
             Shot("graze");
+            foreach(var animal in new[]{EC.FarmAnimal.Cattle,EC.FarmAnimal.Goat,EC.FarmAnimal.Sheep})
+            {
+                float size=TownArchitecture.Withers(animal)*.75f;
+                var pad=TownArchitecture.DrinkingStand(animal,size,out var dip);
+                var mouth=pad+size*(TownArchitecture.FarmPivot(animal,StockPart.Head)+
+                                    Quaternion.Euler(dip,0,0)*TownArchitecture.MuzzleLip);
+                var goal=TownArchitecture.StockWater(animal);
+                Report($"DRINK {animal} stand={pad} dip={dip:F2} contact={mouth} water={goal}");
+                Check((goal-mouth).magnitude<.001f && dip>10 && dip<54 && pad.z+size*.62f<goal.z-(animal==EC.FarmAnimal.Cattle?.282f:TownArchitecture.LowTroughRadius)-.025f,
+                    "muzzle misses trough or forefeet in water");
+            }
             var shift=view.Residents.Where(r=>r.Drawn && view.Activity(r).StartsWith("牧场")).ToArray();
             Check(shift.Length==1 && shift[0].Age>=18 && shift[0].AtWork==null,
                 "pasture lacks a single adult attendant from this city's census");
@@ -1356,6 +1367,9 @@ namespace Orbis.Flat
             Check(view.Town.IsNight && view.Sleepers==view.HerdDrawn && view.Sleepers>0,"stock walking in the night pen");
             Check(!view.Residents.Any(r=>r.Drawn && view.Activity(r).StartsWith("牧场")),"keeper still working after dusk");
             Shot("roost");
+            var bedding=view.HerdPose;
+            for(int tick=0;tick<40;tick++)view.Tick(nav,demo.CityMaps,site,Mathf.PI*2/app.World.Width,.12f,view.Town,.12f);
+            Check(view.HerdPose==bedding && view.Sleepers==9,"sleeping animals still sliding around their pen");
             data.herd=2;
             await Frames(12);
             Check(view.HerdDrawn<=2,"the camera invented animals beyond the census");

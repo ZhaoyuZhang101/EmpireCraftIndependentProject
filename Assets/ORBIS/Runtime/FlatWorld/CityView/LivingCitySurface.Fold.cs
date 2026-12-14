@@ -137,16 +137,16 @@ namespace Orbis.Flat
                 if(!frame.Visible(origin,i==7?6.7f:2.7f))continue;
                 bool asleep=Town.IsNight;
                 float seed=i*2.1691f+site.Key*.6083f;
-                float phase=streetTime*(hen?1.82f:.613f+.1f*Mathf.Sin(seed))+seed;
+                float phase=asleep?seed:streetTime*(hen?1.82f:.613f+.1f*Mathf.Sin(seed))+seed;
                 float swing=Mathf.Sin(phase);
                 float forward=Mathf.Cos(phase);
                 float move=asleep?0:Mathf.SmoothStep(0,1,Mathf.InverseLerp(.21f,.83f,Mathf.Abs(forward)));
                 float gait=hen?phase*8f:phase*10;
                 float step=move*Mathf.Sin(gait);
                 float bearing=i==5?23:i==4?139:i==0?-38:i*57+46;
-                float yaw=bearing+Mathf.Atan2(forward,.44f*Mathf.Cos(2*phase))*Mathf.Rad2Deg;
-                var feet=origin+Quaternion.Euler(0,bearing,0)*new Vector3(.56f*swing,0,.123f*Mathf.Sin(2*phase));
-                float drink=0;
+                float yaw=asleep?bearing:bearing+Mathf.Atan2(forward,.44f*Mathf.Cos(2*phase))*Mathf.Rad2Deg;
+                var feet=asleep?origin:origin+Quaternion.Euler(0,bearing,0)*new Vector3(.56f*swing,0,.123f*Mathf.Sin(2*phase));
+                float drink=0, dip=0;
                 if(i==7 && !asleep)
                 {
                     // The young stock reaches water from the south. The
@@ -155,14 +155,21 @@ namespace Orbis.Flat
                     float go=Mathf.SmoothStep(0,1,Mathf.InverseLerp(6.1f,12.1f,t));
                     float back=Mathf.SmoothStep(0,1,Mathf.InverseLerp(17.1f,23.1f,t));
                     float path=go-back;
-                    feet=Vector3.Lerp(feet,baseAt+new Vector3(5.29f,0,3.38f),path);
+                    var stand=TownArchitecture.DrinkingStand(animal,size,out dip);
+                    var to=baseAt+stand;
+                    // Approach parallel to the rail and curve north only on
+                    // the last stretch. Stay behind the lip while turning.
+                    float turn=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.75f,1f,path));
+                    float approach=Mathf.Atan2(to.x-origin.x,to.z-origin.z-.45f)*Mathf.Rad2Deg;
+                    feet=Vector3.Lerp(feet,to-Vector3.forward*.45f,path)+Vector3.forward*(turn*.45f);
                     float visit=Mathf.SmoothStep(0,1,Mathf.InverseLerp(11.6f,13.2f,t))*
                         (1-Mathf.SmoothStep(0,1,Mathf.InverseLerp(16.2f,17.4f,t)));
-                    float direction=t<14f ? 77f : -103f;
-                    yaw=Mathf.LerpAngle(yaw,direction,Mathf.Clamp01(path*5));
-                    yaw=Mathf.LerpAngle(yaw,0,Mathf.Clamp01((path-.84f)*6.25f));
-                    step=Mathf.Lerp(step,Mathf.Sin(t*6.29f),Mathf.Clamp01(path*5))*(1-visit);
-                    move=Mathf.Max(move,Mathf.Clamp01(path*4));
+                    float direction=t<14f ? approach : approach-180f;
+                    float travel=Mathf.SmoothStep(0,1,Mathf.InverseLerp(0,.15f,path));
+                    yaw=Mathf.LerpAngle(yaw,direction*(1-turn),travel);
+                    float stride=Mathf.Clamp01((1-path)*9);
+                    step=Mathf.Lerp(step,Mathf.Sin(t*6.29f)*stride,travel)*(1-visit);
+                    move=Mathf.Max(move,travel);
                     drink=visit;
                     Drinking=visit>.85f;
                 }
@@ -187,10 +194,10 @@ namespace Orbis.Flat
                 // Flexible neck, independent jaw-height/ear and tail clocks.
                 float peck=hen?Mathf.Sin(gait*2):Mathf.Sin(streetTime*2.66f+seed);
                 float nod=asleep?18:Mathf.Lerp(hen?61:56,2,move)+(1-move)*peck*(hen?19:4);
-                if(drink>0)nod=Mathf.Lerp(nod,38+peck*2,drink);
+                if(drink>0)nod=Mathf.Lerp(nod,dip+peck*1.1f,drink);
                 if(asleep && hen)nod=2;
                 var neck=frameAt*Matrix4x4.TRS(TownArchitecture.FarmPivot(animal,StockPart.Head),
-                    Quaternion.Euler(nod,asleep?(hen?131:51):Mathf.Sin(phase*1.538f)*10,0),Vector3.one);
+                    Quaternion.Euler(nod,asleep?(hen?131:51):Mathf.Sin(phase*1.538f)*10*(1-drink),0),Vector3.one);
                 Bone(StockPart.Head,neck);
                 float twitch=Mathf.Max(0,Mathf.Sin(phase*3.33f)-.71f)*62;
                 Bone(StockPart.Ears,neck*Matrix4x4.TRS(TownArchitecture.FarmPivot(animal,StockPart.Ears),
