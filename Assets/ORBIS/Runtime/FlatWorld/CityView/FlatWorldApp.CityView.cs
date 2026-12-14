@@ -6,6 +6,17 @@ namespace Orbis.Flat
     // 城郭全景: opens the real-scale city view (CityViewStage) for a town on the map.
     public sealed partial class FlatWorldApp
     {
+        const string StreetViewPreference = "Orbis.LivingStreets";
+        internal bool StreetViewEnabled { get; private set; } = true;
+
+        void SetStreetView(bool enabled)
+        {
+            StreetViewEnabled = enabled;
+            UnityEngine.PlayerPrefs.SetInt(StreetViewPreference, enabled ? 1 : 0);
+            if (!enabled && navigation) navigation.SetStreetScale(0);
+            SetStatus(enabled ? "立体街区已开启，向聚落继续放大即可走近街巷。" : "已切回平面街区，原有城镇与发展记录保留。");
+        }
+
         CityPanoramaWindow cityPanorama;
         internal CityPanoramaWindow CityPanorama => cityPanorama;
 

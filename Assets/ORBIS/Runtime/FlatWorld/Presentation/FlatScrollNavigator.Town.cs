@@ -6,7 +6,28 @@ namespace Orbis.Flat
 {
     public sealed partial class FlatScrollNavigator
     {
-        const float TownPixelLimit = 2000;
+        const float BaseTownLimit = 2000;
+        float streetLimit;
+        float TownPixelLimit => Mathf.Max(BaseTownLimit, streetLimit);
+        internal PlanetLocation ChartCentre => projection.Center;
+        internal float StreetTilt => townOblique ? TownTilt : 0f;
+        internal float CityMetresPerTile { get; private set; }
+
+        // Keep the ordinary zoom spring and geographic cursor anchor. Only a surveyed city
+        // unlocks the final stops. Cropped/high-latitude footprints can have a smaller scale.
+        internal void SetStreetScale(float tilesPerMetre)
+        {
+            float oldLimit = TownPixelLimit;
+            CityMetresPerTile = tilesPerMetre > 0 ? 1f / tilesPerMetre : 0;
+            streetLimit = Mathf.Min(250000f, CityMetresPerTile * 19f);
+            if (oldLimit <= TownPixelLimit || !TownZoomAvailable || world == null || !viewCamera) return;
+            targetZoom = Mathf.Max(targetZoom, MinZoom);
+            if (zoom < MinZoom)
+            {
+                townZoomReturning = true;
+                zoomVelocity = Mathf.Max(0, zoomVelocity);
+            }
+        }
         const float TownTiltDegrees = 32;
         bool townView, townAvailable, townZoomReturning, townOblique;
         PlanetLocalProjection townFocusPath;
@@ -78,6 +99,7 @@ namespace Orbis.Flat
         public void SetTownZoomAvailable(bool available)
         {
             if (townAvailable == available) return;
+            if (!available) SetStreetScale(0);
             townAvailable = available;
             if (available) townZoomReturning = false;
             else ReturnToNativeRange();
@@ -181,7 +203,7 @@ namespace Orbis.Flat
             get
             {
                 float start = Mathf.Max(128, NativeMaximumPixelsPerTile);
-                float full = Mathf.Max(start + 1, Mathf.Min(TownPixelLimit, Mathf.Max(320, start * 2)));
+                float full = Mathf.Max(start + 1, Mathf.Min(BaseTownLimit, Mathf.Max(320, start * 2)));
                 return TownTiltDegrees * Mathf.Deg2Rad * Mathf.SmoothStep(0, 1, Mathf.InverseLerp(start, full, pixels));
             }
         }

@@ -335,6 +335,8 @@ namespace Orbis.Flat
                 if (TownRoadNetwork.Separation(loc, site.Location) >= site.Scale * outerMetres + tileAngle * .14f) continue;
                 wheelSite = site.Key;
                 nav.SetTownZoomAvailable(true);
+                if (FlatCityMaps && host.StreetViewEnabled && st != null && !st.PioneerFounded)
+                    nav.SetStreetScale(site.Scale * CityViewTerrain.TownMetresPerCityMetre / tileAngle);
                 break;
             }
         }
@@ -351,7 +353,10 @@ namespace Orbis.Flat
             foreach (var site in catalog.Sites)
             {
                 if (TownRoadNetwork.Separation(site.Location, center) > reach + (site.Village ? tileAngle * 1.4f : tileAngle * 5.4f)) continue;
-                if (nav.TryProjectLocationToScreen(site.Location, out var point) && (site.Village ? villageRect : cityRect).Contains(point))
+                // A close-up can show a neighbourhood whose founding junction lies outside
+                // the draped terrain mesh. Keep the site's cache alive while crossing it.
+                if (nav.CityMetresPerTile > 0 && TownRoadNetwork.Separation(site.Location, center) < site.Scale * 74
+                    || nav.TryProjectLocationToScreen(site.Location, out var point) && (site.Village ? villageRect : cityRect).Contains(point))
                     visible.Add(site);
             }
             visible.Sort((a, b) => TownRoadNetwork.Separation(a.Location, center).CompareTo(TownRoadNetwork.Separation(b.Location, center)));
@@ -636,7 +641,8 @@ namespace Orbis.Flat
             }
             geometryLast = true;
             var xy = nav.CenterTile;
-            var center = PlanetCoordinateSystem.FromMapUV(xy.x / empire.Width, xy.y / empire.Height);
+            var center = nav.IsFlat && !nav.IsAtlas ? nav.ChartCentre :
+                PlanetCoordinateSystem.FromMapUV(xy.x / empire.Width, xy.y / empire.Height);
             if (nav.IsGlobe && nav.TryGetPlanetLocation(cameraView.pixelRect.center, out var front)) center = front;
             refreshIn -= dt;
             // The local projection can open over the same centre as the globe.
@@ -771,6 +777,9 @@ namespace Orbis.Flat
             bool nearParty = showParties && (Time.unscaledTime < outdoorZoomUntil ||
                 gathering.HasWorkNear(center, outdoorRadius) || roads.HasPioneerNear(center, outdoorRadius));
             nav.SetTownZoomAvailable(overTown || overFieldBattle || nearParty);
+            bool enterStreets = FlatCityMaps && overTown && host.StreetViewEnabled && detailed == null &&
+                activeBattle == null && states.TryGetValue(focus.Key, out var streetTown) && !streetTown.PioneerFounded;
+            nav.SetStreetScale(enterStreets ? focus.Scale * CityViewTerrain.TownMetresPerCityMetre / tileAngle : 0);
             bool overTerrain = host.TryGetGatheringPointer(out Vector2 workPointer);
             UpdateGatheringHover(workPointer, overTerrain && showHud && !IsCityWindowOpen);
             sunlight.enabled = (views.Count > 0 || gathering.VisibleCount > 0 || roads.VisiblePioneerCount > 0 ||
