@@ -10,6 +10,15 @@ namespace Orbis.Flat
         readonly Dictionary<Vector2Int,List<CityBuilding>> blocks = new Dictionary<Vector2Int,List<CityBuilding>>();
         readonly Dictionary<(TownBuildingKind,string,int),Mesh> sharedModels = new Dictionary<(TownBuildingKind,string,int),Mesh>();
 
+        readonly Dictionary<(CityBuildingKind,int,bool),Mesh> houses = new Dictionary<(CityBuildingKind,int,bool),Mesh>();
+        bool finest;
+
+        void ReleaseHouses()
+        {
+            foreach (var mesh in houses.Values) if (mesh) UnityEngine.Object.Destroy(mesh);
+            houses.Clear();
+        }
+
         static Vector3 P(CityPoint p, float y = 0) => new Vector3((float)p.X, y, (float)p.Y);
         static int Block(float n) => Mathf.FloorToInt(n/BlockSize);
         static Quaternion Alignment(CityPoint axis) => Quaternion.LookRotation(P(axis.Perp), Vector3.up);
@@ -27,6 +36,9 @@ namespace Orbis.Flat
 
         void DrawLots()
         {
+            // Use the same variant and envelope on both sides of the switch. Hysteresis
+            // keeps roof detail from blinking when the wheel spring comes to rest.
+            finest = frame.PixelsPerMetre > (finest ? 2.25f : 2.65f);
             float r = frame.Radius + 160;
             var at = frame.Centre;
             for (int iz=Block(at.z-r); iz<=Block(at.z+r); ++iz)
@@ -47,6 +59,7 @@ namespace Orbis.Flat
                     float x = width / Mathf.Max(.001f,bounds.size.x);
                     float z = depth / Mathf.Max(.001f,bounds.size.z);
                     float y = b.Facility != null ? 1 : Mathf.Min(x,z);
+                    if (StreetHouse(b)) y = Mathf.Clamp(y,.90f,1.13f);
                     var scale = new Vector3(x,y,z);
                     var rotation = Alignment(b.Axis);
                     var foot = new Vector3(bounds.center.x, bounds.min.y, bounds.center.z);
@@ -65,8 +78,18 @@ namespace Orbis.Flat
             return mesh;
         }
 
+        bool StreetHouse(CityBuilding b) => plan.Era >= 1 && b.Facility == null &&
+            (b.Kind == CityBuildingKind.House || b.Kind == CityBuildingKind.Rowhouse || b.Kind == CityBuildingKind.Villa);
+
         Mesh Model(CityBuilding b, int v)
         {
+            if (StreetHouse(b))
+            {
+                var k = (b.Kind,v,finest);
+                if (!houses.TryGetValue(k,out var mesh))
+                    houses.Add(k, mesh = CityStreetHouses.Build(family,plan.Era,b.Kind,v,finest));
+                return mesh;
+            }
             if (b.Facility != null) return CityModernModels.Facility(b.Kind,b.Facility.Tier,b.Facility.Construction,family);
             switch (b.Kind)
             {

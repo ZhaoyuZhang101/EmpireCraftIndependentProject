@@ -140,6 +140,7 @@ namespace Orbis.Flat
         {
             groups.Clear();
             blocks.Clear();
+            ReleaseHouses();
             plan = null;
             site = null;
         }
