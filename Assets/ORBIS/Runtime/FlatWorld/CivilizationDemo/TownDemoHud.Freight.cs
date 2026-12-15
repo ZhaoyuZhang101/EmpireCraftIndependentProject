@@ -9,7 +9,7 @@ namespace Orbis.Flat
     internal sealed partial class TownDemoHud
     {
         readonly List<OverlandDispatch> manifests=new();
-        readonly Button[] shipmentLines=new Button[4];
+        readonly Button[] shipmentLines=new Button[4], captainLines=new Button[4];
         Label shipmentCount,shipmentHelp;
         Button previousGoods,nextGoods;
         int shipmentPage,shipmentCity=int.MinValue,manifestHash;
@@ -22,7 +22,9 @@ namespace Orbis.Flat
             for(int i=0;i<shipmentLines.Length;i++)
             {
                 int row=i;
-                var button=Action(container,"",()=>
+                var holder=Box(container,"town-row");
+                holder.style.marginTop=0;
+                var button=Action(holder,"",()=>
                 {
                     int index=row+shipmentPage*shipmentLines.Length;
                     if(index<manifests.Count && !manifests[index].IsFinished)
@@ -32,10 +34,23 @@ namespace Orbis.Flat
                 button.style.unityTextAlign=TextAnchor.MiddleLeft;
                 button.style.marginBottom=3;
                 button.style.height=30;
-                button.style.flexShrink=0;
+                button.style.flexShrink=1;
+                button.style.flexGrow=1;
                 button.style.minWidth=0;
-                button.style.alignSelf=Align.Stretch;
+                button.style.overflow=Overflow.Hidden;
+                button.style.textOverflow=TextOverflow.Ellipsis;
                 shipmentLines[i]=button;
+                var captain=Action(holder,"领队档案",()=>
+                {
+                    int index=row+shipmentPage*shipmentLines.Length;
+                    if(index<manifests.Count && wbOwner.Empire.Lives.FreightCaptain(manifests[index]) is Person p)
+                        wbOwner.InspectRecord(p.Id,true);
+                });
+                captain.name="townShipmentLeader"+row;
+                captain.style.height=30;
+                captain.style.marginBottom=3;
+                captain.style.flexShrink=0;
+                captainLines[i]=captain;
             }
             var nav=Box(container,"town-row");
             previousGoods=Action(nav,"上一页",()=>{shipmentPage=Math.Max(0,shipmentPage-1); ShowShipments();});
@@ -77,9 +92,12 @@ namespace Orbis.Flat
                 var button=shipmentLines[i];
                 int row=i+size*shipmentPage;
                 bool visible=row<manifests.Count;
-                Visible(button,visible);
+                Visible(button.parent,visible);
                 if(!visible)continue;
                 var d=manifests[row];
+                bool registered=wbOwner.Empire.Lives.FreightCaptain(d)!=null;
+                Visible(captainLines[i],registered);
+                captainLines[i].tooltip=registered?"查看"+d.LeaderName+"的档案":null;
                 bool inbound=(d.Returning?d.FromSiteKey:d.ToSiteKey)==shipmentCity;
                 string far=shipmentCity==d.FromSiteKey ? d.ToName : d.FromName;
                 string state=d.Stop==FreightStop.Loading ? "装货" : d.Stop==FreightStop.Unloading ? "卸货" :
@@ -90,7 +108,7 @@ namespace Orbis.Flat
                 if (d.Payload.TotalUnits>d.Payload.Get(type)) cargo+=" 等";
                 string prefix=d.Kind==OverlandDispatchKind.ReconstructionAid?"重建援运 · ":"";
                 button.text=$"{prefix}{(inbound?"来自":"发往")} {far}   ·   {cargo}   ·   {state}";
-                button.tooltip=d.Manifest();
+                button.tooltip=registered?d.Manifest():d.Manifest()+"\n临时雇工，无在册档案";
             }
         }
     }
@@ -98,6 +116,19 @@ namespace Orbis.Flat
     public sealed partial class TownCivilizationDemo
     {
         FreightFocus freightFocus;
+
+        void InspectShipment(OverlandDispatch trip,bool assistant=false)
+        {
+            hud.SelectScholar(null);
+            CloseCityWindow();
+            if(!assistant && empire.Lives.FreightCaptain(trip) is Person captain)
+                InspectRecord(captain.Id);
+            else
+            {
+                ClosePerson();
+                host?.SetTownStatus(assistant?"随车搬运工\n"+trip.Manifest():trip.Manifest());
+            }
+        }
 
         void UpdateTrackedShipment()
         {

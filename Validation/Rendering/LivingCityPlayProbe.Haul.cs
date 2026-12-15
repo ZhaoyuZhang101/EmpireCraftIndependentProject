@@ -15,6 +15,12 @@ namespace Orbis.Flat
             porters.TryGetValue(d.Id,out var p) ? p : null;
         internal TownCrowdResident ValidationLoader(EC.OverlandDispatch d)=>
             assistants.TryGetValue(d.Id,out var p) ? p : ValidationCaptain(d);
+        internal Vector2 ValidationCrewPoint(EC.OverlandDispatch d,bool assistant)
+        {
+            foreach(var body in freightCrew)
+                if(body.d==d && body.assistant==assistant)return frame.Screen(body.worker.Feet+Vector3.up*.95f);
+            throw new InvalidOperationException($"missing drawn freight crew {d.Id} assistant={assistant}");
+        }
         internal float ValidationCarrierError(EC.OverlandDispatch trip,Orbis.Planet.PlanetLocation marker)
         {
             if(!Visible)return -1;
@@ -358,6 +364,11 @@ namespace Orbis.Flat
                 {
                     Check(nav.TryTownSurface(marker,out var foot,out var basis),"missing regional ground");
                     map=Vector3.ProjectOnPlane(icon.position-foot,basis*Vector3.up).magnitude/city.Scale;
+                    var pointOnScreen=(Vector2)cam.WorldToScreenPoint(icon.position);
+                    Check(demo.Roads.TryInspectRoadEntity(cam,pointOnScreen,out _,out var tapped) && tapped==trip,
+                        "regional receipt opened an unrelated freight order");
+                    if(hired)Check(demo.Pick(pointOnScreen) && !demo.Inspected.IsValid,
+                        "a hired driver opened a stranger's register");
                 }
                 Report($"ZOOM id={trip.Id} target={ppm:F2} street={street:F4}m map={map:F4}m motion={movement:F4}m camera={camera:F4}m");
                 Check((street>=0)!=(map>=0) && (street>=0)==(ppm>=1.72f),"cargo duplicated or absent at crossover");
@@ -470,8 +481,35 @@ namespace Orbis.Flat
                     Check(!root.Query<Label>(className:"town-party-pin").ToList().Any(p=>p.resolvedStyle.display!=DisplayStyle.None),
                         "regional party pins cover the warehouse account");
                     capture("haul-relief-ledger");
+                    var leader=root.Q<Button>("townShipmentLeader0");
+                    Check(leader?.tooltip?.Contains(trip.LeaderName)==true,"missing roster button on relief receipt");
+                    Press(leader);
+                    await Wait(()=>demo.ReadingRegister && demo.Inspected.IsRecorded && demo.Inspected.Id==captain.Id,
+                        "captain dossier",10);
+                    await Frames(12);
+                    var locate=root.Q<Button>("townPersonLocate");
+                    Check(demo.TryReadPerson(out var dossier) && dossier.Record==captain &&
+                        dossier.Health==captain.Health && dossier.Satiety==captain.Nutrition &&
+                        dossier.Activity.Contains("重建援运") && dossier.Activity.Contains(trip.Destination) &&
+                        root.Q<Label>("townPersonName").text==trip.LeaderName &&
+                        root.Q<Button>("townVisitResident").resolvedStyle.display==DisplayStyle.None &&
+                        locate.text.Contains("跟随车队") && locate.text.Contains(trip.Destination),
+                        "the captain was listed as at home or missing live vitals");
+                    capture("haul-relief-dossier");
+                    Press(locate);
+                    await Wait(()=>demo.FollowsRecord(captain.Id) && nav.MovingShipment==trip.Id &&
+                        locate.text.Contains("停止跟随"),"tracking a captain from the register",10);
+                    await Frames(6);
+                    Press(locate);
+                    await Wait(()=>nav.MovingShipment==0 && locate.text.Contains("跟随车队"),"stop tracking a captain",10);
+                    Press(root.Q<Button>("townRegisterBack"));
+                    await Frames(16);
+                    Check(demo.CityWindowSite?.Key==city.Key && !demo.ReadingRegister,"lost the warehouse on returning from a dossier");
+                    line.GetFirstAncestorOfType<ScrollView>()?.ScrollTo(line);
+                    await Frames(9);
                     Press(line);
                     await Wait(()=>nav.MovingShipment==trip.Id,"following the relief order",10);
+                    Report($"RELIEF dossier={captain.Id} details={dossier.Health}/{dossier.Satiety} follow=1 stop=1 back=warehouse");
                 });
                 nav.TrackShipment(trip.Id,marker,angle/city.Scale*18,app.CalendarDay);
                 await Wait(()=>demo.InStreets && demo.Streets.HasCarrier(trip),"loaded recovery carrier",25);
@@ -499,22 +537,53 @@ namespace Orbis.Flat
                     (captain==null || !demo.Streets.Residents.Any(r=>r.Record==captain && r.Drawn)),
                     "driver identity, warehouse shift or assigned rain gear mismatch");
                 Shot("haul-relief-unload");
+                if(lead!=loader)
+                {
+                    var helper=demo.Streets.ValidationCrewPoint(trip,true);
+                    Check(demo.Streets.ShipmentAt(helper,out var handled,out bool assistant) && handled==trip &&
+                        assistant && demo.Pick(helper) && !demo.Inspected.IsValid,
+                        "assistant borrowed the captain's identity");
+                }
+                var officer=demo.Streets.ValidationCrewPoint(trip,false);
+                Check(demo.Streets.FreightAt(officer,out var tip) && tip.Contains(trip.LeaderName) &&
+                    demo.Pick(officer) && demo.ReadingRegister && demo.Inspected.Id==captain.Id &&
+                    demo.TryReadPerson(out var onStreet) && onStreet.Record==captain && demo.FollowsRecord(captain.Id),
+                    "could not inspect the working captain in the street");
+                await OnCityPanel(async (root,capture)=>
+                {
+                    await Frames(5);
+                    var pin=root.Q<Label>("townSelectedResident");
+                    var panel=root.Q("townPersonWindow");
+                    Check(pin?.text==trip.LeaderName && pin.resolvedStyle.display!=DisplayStyle.None &&
+                        panel.resolvedStyle.display!=DisplayStyle.None && !pin.worldBound.Overlaps(panel.worldBound),
+                        "street captain's name was hidden behind the dossier");
+                    capture("haul-relief-portrait");
+                });
                 Check(job.Labour==0 && dest.Wood==0,"early unload at a zoom change");
                 Step(1);
                 Check(trip.Returning && trip.Payload.IsEmpty && dest.Wood==12 && dest.Stone==3 &&
                     dest.Grain==3 && Work(100,3)>0 && Math.Abs(job.Labour-88)<.001 && post.recovery==null &&
                     dest.Wood==0 && dest.Stone==0 && dest.Grain==0,"paid recovery did not consume exactly one delivery");
+                await Frames(10);
+                Check(demo.TryReadPerson(out var moving) && moving.Record==captain &&
+                    moving.Activity.EndsWith(trip.FromName) && demo.FollowsRecord(captain.Id),
+                    "return manifest was stale in the open dossier");
                 Step(1);
                 await Frames(8);
                 Check(trip.IsFinished && !world.OverlandDispatches.Contains(trip) && nav.MovingShipment==0 &&
                     stores.Camp.Wood==8 && stores.Camp.Stone==4 && stores.Camp.Grain==19 &&
                     (captain==null || world.Lives.IsPresent(captain,target)),
                     "recovery carrier did not return empty exactly once");
+                Check(demo.TryReadPerson(out var home) && home.Record==captain &&
+                    !home.Activity.Contains("重建援运") && !demo.FollowsRecord(captain.Id),
+                    "returned captain lost the open card or was still shown at work");
+                Report($"RELIEF selected={captain.Id} helper={lead!=loader} returning={moving.Activity} home={home.Activity}");
                 Report($"RELIEF delivery=12/3/3 labour={job.Labour} remaining=8/4/19 route={route} pointer=followed");
             }
             finally
             {
                 if(trip!=null && !trip.IsFinished)EC.OverlandEconomyDirector.AbortForSiegeBlockade(world,trip);
+                demo.ClosePerson();
                 if(applicant?.Alive==true)EC.WorldOps.Death(world,applicant);
                 demo.CloseCityWindow();
                 ext.town_wall_posts=old;

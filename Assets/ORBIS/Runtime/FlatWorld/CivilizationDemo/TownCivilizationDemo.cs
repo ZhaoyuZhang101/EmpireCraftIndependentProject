@@ -977,6 +977,11 @@ namespace Orbis.Flat
                     OpenPerson(pedestrian.Person);
                     return true;
                 }
+                if (streetView.ShipmentAt(screen,out var duty,out var helper))
+                {
+                    InspectShipment(duty,helper);
+                    return true;
+                }
                 ClosePerson();
                 if (streetView.RecoveryAt(screen,out var repair))
                 {
@@ -1009,10 +1014,12 @@ namespace Orbis.Flat
                 host?.SetTownStatus($"选中军团：{pickedRealm.Name} 第{Math.Max(1, pickedCorps.serial)}军（{Mathf.RoundToInt(pickedCorps.strength):N0}人）");
                 return true;
             }
+            OverlandDispatch shipment=null;
             if (detailed == null && roads != null && (roads.TryInspectPioneer(cameraView, screen, out var roadSummary) ||
-                roads.TryInspectRoadEntity(cameraView, screen, out roadSummary)))
+                roads.TryInspectRoadEntity(cameraView, screen, out roadSummary, out shipment)))
             {
-                host?.SetTownStatus(roadSummary);
+                if(shipment!=null) InspectShipment(shipment);
+                else host?.SetTownStatus(roadSummary);
                 return true;
             }
             if (detailed == null && armies != null) armies.SelectedCorpsId = -1;

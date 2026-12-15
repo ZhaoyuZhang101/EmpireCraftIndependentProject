@@ -156,9 +156,24 @@ namespace Orbis.Flat
 
         internal void PinStreetPerson(LivingCitySurface layer, TownPersonRef selection)
         {
-            if (!selection.IsValid || !layer.FindResident(selection,out var p) || !p.Drawn) return;
+            if (!selection.IsValid) return;
+            bool captain=layer.FindCaptain(selection,out var p);
+            if (!captain && (!layer.FindResident(selection,out p) || !p.Drawn)) return;
             var local = Local(layer.Frame.Screen(p.Head));
             if (!Root.contentRect.Contains(local)) return;
+            if(captain && profileWindow.resolvedStyle.display!=DisplayStyle.None)
+            {
+                // Keep the visible name in the available street, even while the
+                // truck is turning and the captain changes sides of the cab.
+                var area=profileWindow.worldBound;
+                var corner=Root.WorldToLocal(area.min);
+                if(local.y>corner.y && local.y-streetPersonPin.layout.height<Root.WorldToLocal(area.max).y &&
+                    streetPersonPin.layout.width>0)
+                {
+                    if(local.x>=corner.x)return;
+                    local.x=UnityEngine.Mathf.Min(local.x,corner.x-.5f*streetPersonPin.layout.width-8);
+                }
+            }
             streetPersonPinned = true;
             streetPersonPin.text = p.Name;
             streetPersonPin.style.left = local.x;

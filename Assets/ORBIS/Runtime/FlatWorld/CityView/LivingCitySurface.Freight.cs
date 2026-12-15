@@ -20,12 +20,13 @@ namespace Orbis.Flat
         internal Vector3 LastHub, LastPorter;
         internal float LastWheel;
         readonly List<(OverlandDispatch d, Vector3 centre, Vector3 along)> vehicles=new();
+        readonly List<(OverlandDispatch d,TownCrowdResident worker,bool assistant)> freightCrew=new(8);
         readonly Dictionary<long,TownCrowdResident> porters=new();
         readonly Dictionary<long,TownCrowdResident> assistants=new();
         readonly List<long> retiredPorters=new();
         void ClearFreight()
         {
-            porters.Clear(); assistants.Clear(); vehicles.Clear(); retiredPorters.Clear(); approaching.Clear();
+            porters.Clear(); assistants.Clear(); vehicles.Clear(); freightCrew.Clear(); retiredPorters.Clear(); approaching.Clear();
             TravellersDrawn=PortersDrawn=DriversDrawn=PackagesDrawn=0;
         }
         internal bool HasCarrier(OverlandDispatch d)
@@ -38,18 +39,72 @@ namespace Orbis.Flat
         {
             text=null;
             if(!Visible)return false;
+            if(!ShipmentAt(screen,out var trip,out var assistant))return TransitAt(screen,out text);
+            text=assistant?"随车搬运工 · 正在装卸":trip.Manifest();
+            return true;
+        }
+
+        // The captain may be on foot supervising a hired porter. Hit-test the
+        // actual presented bodies first so selecting the porter never opens
+        // somebody else's family record.
+        internal bool ShipmentAt(Vector2 screen,out OverlandDispatch trip,out bool assistant)
+        {
+            trip=null;
+            assistant=false;
+            if(!Visible || !frame.Viewport.Contains(screen))return false;
+            float best=float.MaxValue;
+            foreach(var body in freightCrew)
+            {
+                if(body.d.IsFinished || !HitTraveller(body.worker,screen,ref best))continue;
+                trip=body.d;
+                assistant=body.assistant;
+            }
+            if(trip!=null)return true;
+            float radius=Mathf.Max(8,frame.PixelsPerMetre*1.25f);
+            best=radius*radius;
+            Vector3 nearest=default;
             foreach(var item in vehicles)
             {
-                var x=frame.Screen(item.centre-item.along*1.7f);
-                var axis=frame.Screen(item.centre+item.along*1.7f)-x;
-                var p=screen-x;
-                var nearest=x+axis*Mathf.Clamp01(Vector2.Dot(p,axis)/Mathf.Max(.001f,axis.sqrMagnitude));
-                float r=Mathf.Max(8,frame.PixelsPerMetre*1.25f);
-                if((nearest-screen).sqrMagnitude>r*r)continue;
-                text=item.d.Manifest();
+                if(item.d.IsFinished)continue;
+                var start=item.centre-item.along*1.7f;
+                var end=item.centre+item.along*1.7f;
+                var a=frame.Screen(start);
+                var dir=frame.Screen(end)-a;
+                float t=Mathf.Clamp01(Vector2.Dot(screen-a,dir)/Mathf.Max(.001f,dir.sqrMagnitude));
+                float dist=(screen-(a+t*dir)).sqrMagnitude;
+                if(dist>=best)continue;
+                best=dist;
+                trip=item.d;
+                nearest=Vector3.Lerp(start,end,t);
+            }
+            if(trip!=null && HouseAt(screen,out var roof)!=null &&
+                roof<Vector3.Dot(nearest-frame.Ground(screen,1024),frame.Forward)-.2f)trip=null;
+            return trip!=null;
+        }
+
+        int CrewSlot=>TownCrowdPopulation.Capacity+TownSettlement.MaxCrew+TravellersDrawn+freightCrew.Count;
+
+        void MarkWorker(OverlandDispatch d,TownCrowdResident worker,Vector3 foot)
+        {
+            worker.Drawn=true;
+            worker.Feet=foot;
+            worker.Head=foot+Vector3.up*1.68f;
+            freightCrew.Add((d,worker,worker!=porters[d.Id]));
+        }
+
+        internal bool FindCaptain(TownPersonRef who,out TownCrowdResident captain)
+        {
+            captain=null;
+            if(!Visible || !who.IsRecorded)return false;
+            foreach(var body in freightCrew)
+            {
+                if(body.d.IsFinished || body.d.CaptainId!=who.Id || body.worker.Person!=who || body.assistant)continue;
+                float best=float.MaxValue;
+                if(!HitTraveller(body.worker,frame.Screen(body.worker.Head),ref best))continue;
+                captain=body.worker;
                 return true;
             }
-            return TransitAt(screen,out text);
+            return false;
         }
 
         // Overland cargo retains its own clock. A vehicle beyond this frame
@@ -235,6 +290,7 @@ namespace Orbis.Flat
             following=false;
             TrafficYields=0;
             vehicles.Clear();
+            freightCrew.Clear();
             approaching.Clear();
             TravellersDrawn=PortersDrawn=DriversDrawn=PackagesDrawn=0;
             if(Roads==null || frame.PixelsPerMetre<1.72f)return;
@@ -304,7 +360,9 @@ namespace Orbis.Flat
                     {
                         var driver=Member(d);
                         driver.Motion=TownStreetMotion.Idle;
-                        actors.Add(driver,DriversDrawn,basis*Matrix4x4.Translate(new Vector3(0,.776f,.41f)),streetTime);
+                        var ride=basis*Matrix4x4.Translate(new Vector3(0,.776f,.41f));
+                        actors.Add(driver,CrewSlot,ride,streetTime);
+                        MarkWorker(d,driver,ride.MultiplyPoint3x4(Vector3.zero));
                         DriversDrawn++;
                     }
                     if(d.Payload.IsEmpty)continue;
@@ -420,7 +478,8 @@ namespace Orbis.Flat
                     worker.Motion=TownStreetMotion.Idle;
                     var guard=basis*Matrix4x4.TRS(new Vector3(side*1.62f,.013f,.75f),
                         Quaternion.LookRotation(new Vector3(-side*.21f,0,-1)),Vector3.one);
-                    actors.Add(worker,DriversDrawn,guard,streetTime);
+                    actors.Add(worker,CrewSlot,guard,streetTime);
+                    MarkWorker(trip,worker,guard.MultiplyPoint3x4(Vector3.zero));
                     DriversDrawn++;
                 }
                 if(!assistants.TryGetValue(trip.Id,out worker))
@@ -438,7 +497,8 @@ namespace Orbis.Flat
             var mat=basis*Matrix4x4.TRS(position,Quaternion.LookRotation(forward),Vector3.one);
             worker.Motion=TownStreetMotion.Work;
             LastPorter=mat.MultiplyPoint3x4(Vector3.zero);
-            actors.Add(worker,PortersDrawn,mat,turn*LabourPose.Period(LabourCycle.Hoist),LabourCycle.Hoist);
+            actors.Add(worker,CrewSlot,mat,turn*LabourPose.Period(LabourCycle.Hoist),LabourCycle.Hoist);
+            MarkWorker(trip,worker,LastPorter);
             PortersDrawn++;
         }
     }

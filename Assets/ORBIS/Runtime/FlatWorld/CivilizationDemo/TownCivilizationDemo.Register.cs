@@ -11,6 +11,7 @@ namespace Orbis.Flat
         readonly List<int> backPages = new List<int>(8);
         EmpireWorld registerWorld;
         TownSite registerFrom, visitCity;
+        int registerTab;
         Person visitPerson;
         TownCrowdResident framedResident;
         Vector2 visitCentre;
@@ -24,6 +25,7 @@ namespace Orbis.Flat
             backPages.Clear();
             registerWorld = null;
             registerFrom = null;
+            registerTab = 4;
         }
 
         internal void InspectRecord(int id, bool fromRoster=false)
@@ -34,6 +36,7 @@ namespace Orbis.Flat
             {
                 ResetRegister();
                 registerFrom = CityWindowSite;
+                registerTab = hud?.ActiveCityWindowTab ?? 4;
                 CloseCityWindow();
             }
             else if (inspected.IsRecorded && inspected.Id!=id)
@@ -61,11 +64,13 @@ namespace Orbis.Flat
                 return;
             }
             var origin=registerFrom;
+            int tab=registerTab;
             ClosePerson();
-            if (origin?.City?.Alive==true) OpenCityWindow(origin,4);
+            if (origin?.City?.Alive==true) OpenCityWindow(origin,tab);
         }
 
-        internal bool FollowsRecord(int id)=>nav && id>=0 && nav.MovingResident==id;
+        internal bool FollowsRecord(int id)=>nav && id>=0 && (nav.MovingResident==id ||
+            nav.MovingShipment>0 && empire.Lives.FreightDuty(empire.PersonByKey(id))?.Id==nav.MovingShipment);
 
         internal void LocateRecord()
         {
@@ -79,6 +84,13 @@ namespace Orbis.Flat
             }
             var p=empire?.PersonByKey(inspected.Id);
             if (p?.City==null || !p.Alive) return;
+            if (empire.Lives.FreightDuty(p) is OverlandDispatch trip)
+            {
+                registerWorld=empire;
+                FindShipment(trip);
+                hudIn=0;
+                return;
+            }
             if (LocateHousehold(p,out var position))
             {
                 CloseCityWindow();
@@ -241,8 +253,7 @@ namespace Orbis.Flat
             if (p==null) return false;
             var role=PersonHousehold.Standing(empire,p,out bool tree);
             if (p.Alive && streetView?.Visible==true && streetView.Site.City==p.City &&
-                empire.Lives.IsPresent(p,p.City))
-                return StreetProfile(out result);
+                empire.Lives.IsPresent(p,p.City) && StreetProfile(out result)) return true;
             result=new TownPersonProfile
             {
                 Name=p.Name, Role=role, Female=p.Sex==Sex.Female, Age=empire.AgeOf(p),

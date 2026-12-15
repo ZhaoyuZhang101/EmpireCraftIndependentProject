@@ -609,9 +609,13 @@ namespace Orbis.Flat
             }
         }
 
-        public bool TryInspectRoadEntity(Camera camera, Vector2 screen, out string summary)
+        public bool TryInspectRoadEntity(Camera camera, Vector2 screen, out string summary) =>
+            TryInspectRoadEntity(camera,screen,out summary,out _);
+
+        internal bool TryInspectRoadEntity(Camera camera, Vector2 screen, out string summary, out OverlandDispatch freight)
         {
             summary = null;
+            freight = null;
             if (!camera) return false;
             if (InspectPassenger(camera,screen,out summary)) return true;
             float best = 36f;
@@ -628,6 +632,7 @@ namespace Orbis.Flat
                         if (d < best)
                         {
                             best = d;
+                            freight = null;
                             var p = link.Construction;
                             summary = p == null ? CrewCaption(link) : $"筑路工队（{p.WorkerCount}人）正于 {p.FromName}→{p.ToName} 施工：{p.CurrentTerrainWork}，进度 {Mathf.RoundToInt(p.Progress * 100f)}%"
                                 + (p.UsesMountainPass ? "（地形受限，经山口开凿）" : "（沿平缓地形绕避山地）");
@@ -637,6 +642,7 @@ namespace Orbis.Flat
                 for (int di = 0; di < link.Dispatches.Count; di++)
                 {
                     var disp = link.Dispatches[di];
+                    if (disp.IsFinished) continue;
                     if (!link.DispatchActors.TryGetValue(disp.Id, out var tr) || !tr || !tr.gameObject.activeInHierarchy) continue;
                     Vector3 scr = camera.WorldToScreenPoint(tr.position);
                     if (scr.z > 0f)
@@ -645,6 +651,7 @@ namespace Orbis.Flat
                         if (d < best)
                         {
                             best = d;
+                            freight = disp.IsFreight ? disp : null;
                             summary = $"[{disp.KindTitle()}] {disp.LeaderName}（{disp.PartySize}人）· {disp.DemandReason}";
                         }
                     }

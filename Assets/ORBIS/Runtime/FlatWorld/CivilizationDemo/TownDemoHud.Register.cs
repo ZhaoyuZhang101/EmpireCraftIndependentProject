@@ -14,6 +14,8 @@ namespace Orbis.Flat
         int rosterPage, rosterRevision, rosterMonth, rosterLife, recordMonth, recordRevision, recordId=-1;
         City rosterCity;
         bool showingHistory, hasFamilyLinks, followingRecord;
+        long recordShipment;
+        bool recordReturning;
 
         void InitializeCityRegister(VisualElement body)
         {
@@ -145,8 +147,13 @@ namespace Orbis.Flat
                 return;
             }
             bool following=profileOwner.FollowsRecord(p.Id);
-            if (recordId==p.Id && recordMonth==world.Month && recordRevision==world.Lives.Revision && following==followingRecord) return;
+            var duty=world.Lives.FreightDuty(p);
+            long consignment=duty?.Id??0;
+            bool returning=duty?.Returning==true;
+            if (recordId==p.Id && recordMonth==world.Month && recordRevision==world.Lives.Revision &&
+                following==followingRecord && recordShipment==consignment && recordReturning==returning) return;
             followingRecord=following;
+            recordShipment=consignment; recordReturning=returning;
             recordId=p.Id; recordMonth=world.Month; recordRevision=world.Lives.Revision;
             var place=PersonRegister.Where(world,p);
             string origin=life==null?"":(life.Remembered&LifeRole.Adventurer)!=0?"曾为无地冒险者":
@@ -157,8 +164,9 @@ namespace Orbis.Flat
             Visible(recordSummary,recordSummary.text.Length!=0);
             bool locate=p.City!=null && world.Lives.IsPresent(p,p.City) && profileOwner.FindSiteForCity(p.City.Id)!=null;
             var destination=life?.OnRoad==true && p.Alive ? world.CityByKey(life.Destination) : null;
-            Visible(findSite,locate || destination!=null);
-            if (destination!=null) findSite.text=(following ? "停止跟随 · 赴" : "跟随行旅 · 赴")+destination.Name;
+            Visible(findSite,locate || destination!=null || duty!=null);
+            if (duty!=null) findSite.text=(following ? "停止跟随 · 赴" : "跟随车队 · 赴")+duty.Destination;
+            else if (destination!=null) findSite.text=(following ? "停止跟随 · 赴" : "跟随行旅 · 赴")+destination.Name;
             else if (locate) findSite.text="定位 · "+p.City.Name;
             recordHistory.text=PersonRegister.History(world,p);
             ShowHistory();
