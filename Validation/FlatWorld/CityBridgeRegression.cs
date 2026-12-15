@@ -64,6 +64,9 @@ static class CityBridgeRegression
             Check(CityHillside.Steep(world,seat,pad,.25,128.5),"steep approach from western wrapped neighbour");
             world.Elevation[seat]=-5000;world.Water[seat]=WaterKind.DeepOcean;
             Check(!CityHillside.Steep(world,world.Index(510,128),pad,.25,128.5),"quay wrongly inherited ocean bathymetry");
+            // Shoreline masks resolve dry land inside a coarse ocean cell.
+            // A sound dry pad uses its upland neighbours, never the seabed.
+            Check(!CityHillside.Steep(world,pad,seat,511.75,128.5),"dry point in coarse ocean inherited seabed height");
             int high=world.Index(0,255);
             world.Elevation[world.Index(511,255)]=1800;
             Check(CityHillside.Steep(world,world.Index(511,255),high,.25,255.5),"polar cliff lost longitude contraction");
@@ -89,6 +92,20 @@ static class CityBridgeRegression
                 Check(!brook.IsWater(h.Centre.X,h.Centre.Y),"ring of houses founded across a narrow creek");
             Check(!planned.Graph.Edges.Any(e=>e.Alive && e.Class==StreetClass.Lane && e.Bridge),
                 "an unserved hamlet acquired a circular bridge");
+        }
+
+        // The last metre after a snap can be across a narrow stream that
+        // the 10 m strategic field and the original midpoint test both miss.
+        for(int i=0;i<6;i++)
+        {
+            var banks=new Coast{Left=43.3,Right=46.8};
+            var plot=new CityStreetGraph{Survey=i<4?new Coarse{StreetGround=banks}:banks,PlanEra=i,Generation=1};
+            var spur=plot.NodeAt(new CityPoint(0,0));
+            var opposite=plot.NodeAt(new CityPoint(44,0));
+            int result=plot.Grow(spur,new CityPoint(1,0),40,StreetClass.Lane,(byte)i,out _);
+            Check(result<0 && !plot.Connected(spur,opposite) && plot.Edges.Count==0,"unfunded lane snapped into water era "+i);
+            result=plot.Grow(spur,new CityPoint(-1,0),40,StreetClass.Lane,(byte)i,out _);
+            Check(result>=0,"dry lane refused era "+i);
         }
 
         // A planned arterial clipped by the raster on opposite banks and

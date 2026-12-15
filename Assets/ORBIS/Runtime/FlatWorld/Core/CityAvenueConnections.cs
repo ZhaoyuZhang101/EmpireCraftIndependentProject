@@ -25,16 +25,22 @@ namespace Orbis.Flat
             // The same 10 m planning cell can host both a dry centre and
             // a submerged footway. Test the final snapped alignment. Keep
             // a small verge along the outer edge of an unbridged street.
+            // A lane may be built centuries before the main road survey
+            // switches to metre precision. Inspect the same shoreline here
+            // in every era, without changing trunk permits or ford placement.
+            var ground=(g.Survey as ICityRoadSurvey)?.StreetGround??g.Survey;
             var u=(b-a).Normalized;
             double reach=g.PavedHalfWidth(kind)+.68;
             var offset=u.Perp*reach;
-            int n=Math.Max(1,(int)Math.Ceiling((b-a).Length/2.5));
+            int n=Math.Max(1,(int)Math.Ceiling((b-a).Length/1.25));
             for(int i=0;i<=n;i++)
             {
                 var p=CityPoint.Lerp(a,b,(double)i/n);
+                if(ground.IsWater(p.X,p.Y) || ground.StopRoad(p.X,p.Y))return false;
+                if((i&1)!=0 && i<n)continue;
                 var l=p-offset;var r=p+offset;
-                if(g.Survey.IsWater(l.X,l.Y) || g.Survey.IsWater(r.X,r.Y) ||
-                   g.Survey.IsSteep(l.X,l.Y) || g.Survey.IsSteep(r.X,r.Y))return false;
+                if(ground.IsWater(l.X,l.Y) || ground.IsWater(r.X,r.Y) ||
+                   ground.IsSteep(l.X,l.Y) || ground.IsSteep(r.X,r.Y))return false;
             }
             return true;
         }
@@ -44,6 +50,7 @@ namespace Orbis.Flat
         // leaving triangles of tarmac where the bridge head should be.
         internal static bool DryHead(CityStreetGraph g,CityPoint a,CityPoint b,StreetClass kind)
         {
+            var ground=(g.Survey as ICityRoadSurvey)?.StreetGround??g.Survey;
             double radius=g.PavedHalfWidth(kind)+2.25;
             var u=(b-a).Normalized;
             var v=u.Perp;
@@ -51,7 +58,7 @@ namespace Orbis.Flat
             {
                 double angle=i*Math.PI/6;
                 var p=b+(u*Math.Cos(angle)+v*Math.Sin(angle))*radius;
-                if(g.Survey.IsWater(p.X,p.Y) || g.Survey.StopRoad(p.X,p.Y))return false;
+                if(ground.IsWater(p.X,p.Y) || ground.StopRoad(p.X,p.Y))return false;
             }
             return true;
         }

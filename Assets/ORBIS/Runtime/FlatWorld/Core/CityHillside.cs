@@ -14,9 +14,14 @@ namespace Orbis.Flat
         public static bool Steep(WorldData world,int centre,int tile,double x,double y)
         {
             if(tile==centre || (uint)centre>=(uint)world.Count)return false;
-            int level=world.Elevation[tile];
-            int rise=Math.Abs(level-world.Elevation[centre]);
-            if(level>=WorldData.HabitableCeilingMeters && level>world.Elevation[centre])return true;
+            bool Land(int k)=>world.Water[k] is WaterKind.Land or WaterKind.River;
+            // The caller has already checked the precise shoreline. A dry
+            // strip in an offshore cell inherits the neighbouring dry slope,
+            // never a fictitious ascent from the floor of the ocean.
+            int level=Land(tile)?world.Elevation[tile]:Land(centre)?world.Elevation[centre]:0;
+            int baseLevel=Land(centre)?world.Elevation[centre]:level;
+            int rise=Math.Abs(level-baseLevel);
+            if(level>=WorldData.HabitableCeilingMeters && level>baseLevel)return true;
             double north=Circumference*.5/world.Height;
             double east=Circumference/world.Width*Math.Cos((y/world.Height-.5)*Math.PI);
             if(rise<=HillsideRelief && Math.Min(east,north)*CliffGrade>=HillsideRelief &&
@@ -31,8 +36,7 @@ namespace Orbis.Flat
             int b=a+1==world.Width?0:a+1;
             int i=Math.Clamp((int)row,0,world.Height-1)*world.Width;
             int j=Math.Clamp((int)row+1,0,world.Height-1)*world.Width;
-            int Bed(int k)=>world.Water[k] is WaterKind.Land or WaterKind.River
-                ?world.Elevation[k]:level;
+            int Bed(int k)=>Land(k)?world.Elevation[k]:level;
             int sw=Bed(i+a),se=Bed(i+b),nw=Bed(j+a),ne=Bed(j+b);
             double u=x-.5-col,v=y-.5-row;
             double dx=((se-sw)*(1-v)+(ne-nw)*v)/Math.Max(1,east);

@@ -387,8 +387,8 @@ namespace Orbis.Flat
                 if (!Allowed(a,finalEnd,cls)) return -1;
                 // A side street has no bridge budget. Snapping its last
                 // metre to a node on the opposite bank still needs a survey.
-                if(PlanEra>=4 && Survey!=null &&
-                   (OverWater(a,finalEnd,false) || !CityAvenueConnections.DryShoulders(this,a,finalEnd,cls) ||
+                if(Survey!=null &&
+                   (!CityAvenueConnections.DryShoulders(this,a,finalEnd,cls) ||
                     !stopped && cls<=StreetClass.Street &&
                         !CityAvenueConnections.DryHead(this,a,finalEnd,cls)))return -1;
                 double fl = CityPoint.Distance(a, finalEnd);
