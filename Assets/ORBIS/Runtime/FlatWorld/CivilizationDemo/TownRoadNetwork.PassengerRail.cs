@@ -28,6 +28,17 @@ namespace Orbis.Flat
         }
         static readonly ConditionalWeakTable<EmpireWorld,Entry> boards=new();
 
+        // A scheduling hint only. Never start a survey, consume the rail
+        // budget or attach an old timetable when a city map asks for it.
+        internal static IntercityRailStation RecentStop(TownSite focus)
+        {
+            if(focus==null || focus.Village || focus.City?.World is not EmpireWorld world ||
+                world!=EmpireWorld.Current || !boards.TryGetValue(world,out var cache) ||
+                cache.Frame<Time.frameCount-1 || cache.Era!=CityMapLayer.PreviewEra ||
+                !cache.Ready || cache.Book==null)return null;
+            return cache.Book.TryStation(focus.Key,out var stop)?stop:null;
+        }
+
         // One bounded survey slice shared by the atlas, the station building
         // and its open departure board. All live in the main thread.
         internal static bool Query(EmpireWorld world,out IntercityRailNetwork book)

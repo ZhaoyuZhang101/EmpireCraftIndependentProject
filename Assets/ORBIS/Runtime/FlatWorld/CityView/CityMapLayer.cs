@@ -259,6 +259,35 @@ namespace Orbis.Flat
         internal int PioneerBuildingCount(int siteKey) => entries.TryGetValue(siteKey, out var e) ? e.PioneerBuildings : -1;
         internal int PioneerConstructionCount(int siteKey) => entries.TryGetValue(siteKey, out var e) ? e.PioneerConstruction : -1;
 
+        // Prioritise the first map of a visible connecting station over
+        // distant background repaints. Keep all four closest towns, the
+        // near-resolution threshold and the spare edge plan at their own
+        // ranks. This only changes queue order, never the surveyed route.
+        readonly List<int> distantOrder = new();
+
+        void RankConnections(IReadOnlyList<TownSite> visible, int count)
+        {
+            distantOrder.Clear();
+            if (count <= MaxNear + 1) return;
+            var station = RegionalPassengerService.RecentStop(visible[0]);
+            if (station == null) return;
+            for (int i = MaxNear; i < count; i++)
+            {
+                var site = visible[i];
+                if (site.Village || entries.TryGetValue(site.Key,out var e) && (e.Access != null || e.Failed)) continue;
+                for (int j = 0; j < station.Degree; j++)
+                {
+                    if (station.Services[j].Other(station.CityId) != site.Key) continue;
+                    distantOrder.Add(i);
+                    break;
+                }
+            }
+            int priority = distantOrder.Count;
+            if (priority == 0) return;
+            for (int i = MaxNear; i < count; i++)
+                if (distantOrder.IndexOf(i,0,priority) < 0) distantOrder.Add(i);
+        }
+
         // How many screen pixels one city metre takes at this zoom.
         public static float PixelsPerMetre(FlatScrollNavigator nav, TownSite site, float tileAngle) =>
             nav.PixelsPerTile * CityViewTerrain.TownMetresPerCityMetre * site.Scale / tileAngle;
@@ -274,8 +303,10 @@ namespace Orbis.Flat
             bool fullyPrinted = nav.ParchmentSceneryWeight <= 0;
             int visibleCount = fullyPrinted ? 0 : visible.Count;
             bool usedSurveyBudget = false, usedUploadBudget = false;
-            for (int rank = 0; rank < visibleCount; rank++)
+            RankConnections(visible, visibleCount);
+            for (int index = 0; index < visibleCount; index++)
             {
+                int rank = index < MaxNear || distantOrder.Count == 0 ? index : distantOrder[index-MaxNear];
                 var site = visible[rank];
                 if (site.Scale <= 0) continue;
                 var town = state(site);
