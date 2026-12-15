@@ -54,6 +54,7 @@ namespace Orbis.Flat
         readonly double length;
         readonly PlanetLocation first;
         readonly Row[] rows;
+        readonly PlanetVector[] directions;
         readonly Vector3[] vertices;
         readonly Vector3[] rowCentres;
         readonly byte[] groundMask, stripMask;
@@ -282,9 +283,15 @@ namespace Orbis.Flat
                 mesh.vertices = vertices;
                 var uv = new Vector2[vertices.Length];
                 var geographicUp = new Vector3[vertices.Length];
+                // Only cache the final strip. Alternative survey routes never
+                // allocate projection data, and retain the same land checks.
+                directions = new PlanetVector[vertices.Length];
                 for (int i = 0; i < rows.Length; i++)
                 {
                     var n = PlanetCoordinateSystem.SurfaceNormal(rows[i].Center);
+                    directions[i*3] = PlanetCoordinateSystem.SurfaceNormal(rows[i].LeftEdge);
+                    directions[i*3+1] = n;
+                    directions[i*3+2] = PlanetCoordinateSystem.SurfaceNormal(rows[i].RightEdge);
                     var radial = new Vector3((float)n.X, (float)n.Y, (float)n.Z);
                     for (int side = 0; side < 3; side++)
                     {
@@ -841,24 +848,35 @@ namespace Orbis.Flat
             float maxHalf = tile * .85f;
             bool positionsChanged = false, topologyChanged = false;
             int previousMask = 0;
+            bool ready = nav.TryDrapeDisc(out var pole,out double radiusSquared);
             using(measureDrape.Auto())
             for (int i = 0; i < rows.Length; i++)
             {
-                var row = rows[i];
+                ref readonly var row = ref rows[i];
                 int k = i * 3, mask = 0;
                 bool builtRow = builtProgress >= 0.9995f || row.Distance <= builtCutoff;
-                if (builtRow && (groundMask[i] & Centre) != 0 && TryVertex(nav, row.Center, worldToLocal, lift, k + 1, ref positionsChanged))
+                var centre = directions[k+1];
+                var d = centre-pole;
+                // A row without either adjacent span cannot contribute a
+                // triangle (e.g. underground or jointly printed alignment).
+                // Still process its zero mask to release any old coverage.
+                if (ready && builtRow && (groundMask[i] & Centre) != 0 &&
+                    (dryJoin[i] || i+1<rows.Length && dryJoin[i+1]) &&
+                    PlanetVector.Dot(d,d)<=radiusSquared &&
+                    TryVertex(nav, centre, worldToLocal, lift, k + 1, ref positionsChanged))
                 {
                     mask = Centre;
+                    var left = directions[k];
+                    var right = directions[k+2];
                     if (widthScale < 1)
                     {
-                        var middle = PlanetCoordinateSystem.SurfaceNormal(row.Center) * (1 - widthScale);
-                        row.LeftEdge = Location(middle + PlanetCoordinateSystem.SurfaceNormal(row.LeftEdge) * widthScale);
-                        row.RightEdge = Location(middle + PlanetCoordinateSystem.SurfaceNormal(row.RightEdge) * widthScale);
+                        var middle = centre * (1 - widthScale);
+                        left = middle + left * widthScale;
+                        right = middle + right * widthScale;
                     }
-                    if ((groundMask[i] & Left) != 0 && TryVertex(nav, row.LeftEdge, worldToLocal, lift, k, ref positionsChanged) &&
+                    if ((groundMask[i] & Left) != 0 && TryVertex(nav, left, worldToLocal, lift, k, ref positionsChanged) &&
                         (vertices[k] - vertices[k + 1]).sqrMagnitude <= maxHalf * maxHalf) mask |= Left;
-                    if ((groundMask[i] & Right) != 0 && TryVertex(nav, row.RightEdge, worldToLocal, lift, k + 2, ref positionsChanged) &&
+                    if ((groundMask[i] & Right) != 0 && TryVertex(nav, right, worldToLocal, lift, k + 2, ref positionsChanged) &&
                         (vertices[k + 2] - vertices[k + 1]).sqrMagnitude <= maxHalf * maxHalf) mask |= Right;
                 }
                 int join = dryJoin[i] && (sharedSpansHidden == null || !sharedSpansHidden[i]) ? mask & previousMask : 0;
@@ -903,10 +921,10 @@ namespace Orbis.Flat
             renderer.enabled = indices.Count != 0;
         }
 
-        bool TryVertex(FlatScrollNavigator nav, PlanetLocation loc, Matrix4x4 inverse, float lift, int slot, ref bool changed)
+        bool TryVertex(FlatScrollNavigator nav, PlanetVector direction, Matrix4x4 inverse, float lift, int slot, ref bool changed)
         {
-            if (!nav.TryTownSurface(loc, out var ground, out var orientation)) return false;
-            var p = inverse.MultiplyPoint3x4(ground + orientation * (Vector3.up * lift));
+            if (!nav.TryDrapeCityVertex(direction, lift, out var ground)) return false;
+            var p = inverse.MultiplyPoint3x4(ground);
             // Unity's approximate Vector3 == tolerance is larger than some close-up overlay motions.
             if (!vertices[slot].Equals(p)) { vertices[slot] = p; changed = true; }
             return true;

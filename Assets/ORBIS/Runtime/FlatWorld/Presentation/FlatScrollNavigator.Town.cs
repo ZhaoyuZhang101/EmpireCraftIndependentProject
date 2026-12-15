@@ -491,6 +491,22 @@ namespace Orbis.Flat
         public bool TryTownSurface(PlanetLocation loc, out Vector3 position, out Quaternion rotation)
             => TryTownSurface(loc,null,default,0,out position,out rotation);
 
+        // The chord from the pole is bounded by its central angle, which
+        // in turn is bounded by the distance on every intermediate chart:
+        // theta=(1-morph)*r + morph*2*atan(r/2) <= r. Work on the sphere
+        // to avoid a longitude seam or singular polar longitude. The exact
+        // lattice clip still decides points on or near the outer ring.
+        internal bool TryDrapeDisc(out PlanetVector pole,out double squaredChord)
+        {
+            pole=default;squaredChord=double.PositiveInfinity;
+            if(world==null || !viewCamera || projection==null)return false;
+            if(atlasMode || townSurfaceRadius<=0)return true;
+            pole=projection.Frame.Up;
+            double outer=townSurfaceRadius/projection.Radius+1e-6;
+            squaredChord=outer*outer;
+            return true;
+        }
+
         // A street-map vertex only needs the surface normal for its depth bias. Residents also
         // need geographic north, which costs two more chart inversions and a rotation.
         internal bool TryDrapeCityVertex(PlanetVector direction, float lift, out Vector3 position)
