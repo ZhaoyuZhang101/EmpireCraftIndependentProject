@@ -31,6 +31,7 @@ namespace Orbis.Flat
         bool attached;
 
         internal bool Visible => attached && fade > .001f;
+        internal float StreetOpacity => attached ? fade : 0;
         internal int HousesDrawn { get; private set; }
         internal int Batches { get; private set; }
         internal CityStreetFrame Frame => frame;

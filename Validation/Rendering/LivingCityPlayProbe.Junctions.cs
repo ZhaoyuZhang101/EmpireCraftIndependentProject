@@ -27,6 +27,7 @@ namespace Orbis.Flat
         {
             if(name=="Junctions")test=CheckStreetJunctions();
             if(name=="Crowd")test=CheckJunctionCrowd();
+            if(name=="Planting")test=CheckStreetPlanting();
         }
 
         static async Task CheckStreetJunctions()
