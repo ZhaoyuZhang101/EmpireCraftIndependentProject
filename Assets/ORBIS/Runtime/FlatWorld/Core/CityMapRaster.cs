@@ -721,10 +721,11 @@ namespace Orbis.Flat
                         Fill(CityGeometry.Quad(at-outward*10.1,axis,12.56,1.53),(170,196,211),land:true);
                     }
                 }
-                // A station roundel in both atlas LODs. Its centre, the
-                // timetable hotspot and the stop in the street share Stop.
+                // Standalone printouts have no campaign marker layer. In a
+                // campaign an independently scaled symbol owns both LODs.
                 double x=(at.X-ox)/mpp,y=(at.Y-oy)/mpp;
                 double radius=detail?8.7:6.2;
+                if(city.Site.PassengerCorridors==null)
                 for(int j=Math.Max(0,(int)(y-radius-1));j<=Math.Min(size-1,y+radius+1);j++)
                 for(int i=Math.Max(0,(int)(x-radius-1));i<=Math.Min(size-1,x+radius+1);i++)
                 {

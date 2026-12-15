@@ -144,10 +144,10 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                         {
                             // A translucent cartographic guide between the two
                             // portals. It never becomes a surface rail at street zoom.
-                            half3 trace = lerp(half3(.285,.408,.512),half3(.896,.946,.964),rim);
-                            float opacity = (.18+.62*paper)*(1-smoothstep(.78-aa,.94+aa,edge));
+                            half3 trace = lerp(half3(.155,.349,.523),half3(.928,.972,1),rim);
+                            float opacity = (.18+.72*paper)*(1-smoothstep(.86-aa,.99+aa,edge));
                             opacity *= 1-smoothstep(.0,.83,_CityStreetBlend);
-                            return fixed4(GammaToLinearSpace(trace)*i.illumination,opacity);
+                            return fixed4(GammaToLinearSpace(trace)*max(i.illumination,.71h),opacity);
                         }
                     }
                     // The short connector sits outside both paved sheets. Fade

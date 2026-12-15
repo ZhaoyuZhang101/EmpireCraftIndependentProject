@@ -11,8 +11,150 @@ using UnityEngine.UIElements;
 
 namespace Orbis.Flat
 {
+    public sealed partial class TownMapRoad
+    {
+        internal int PrintedRailRows()=>stripMask.Count(mask=>mask!=0);
+
+        internal string SurveyRailTurns(TownSite chart,out int reversals)
+        {
+            reversals=0;
+            var heading=default(Vector2);
+            double turn=0,carTurn=0;
+            float stride=(float)(tileAngle*.055/length);
+            int steps=(int)Math.Ceiling(1/stride);
+            var p=chart.LocalMetres(At(0));
+            var knots=new List<string>();
+            for(int i=1;i<=steps;i++)
+            {
+                var q=chart.LocalMetres(At((float)i/steps));
+                var forward=(q-p).normalized;
+                if(i>1)turn=Math.Max(turn,Vector2.Angle(heading,forward));
+                if(i==1 || (i%12)==0 || i==steps)knots.Add($"({q.x:F0}/{q.y:F0})");
+                heading=forward;
+                p=q;
+            }
+            // Repeat the same symmetric truck chord as PosePassenger. Advancing
+            // a quarter of a map coach must not flip the locomotive backwards.
+            Vector2 front=default;
+            for(int i=0;i<=steps;i++)
+            {
+                float t=(float)i/steps;
+                var axis=chart.LocalMetres(At(Mathf.Min(1,t+stride*1.72f)))-
+                    chart.LocalMetres(At(Mathf.Max(0,t-stride*1.72f)));
+                if(i>0)carTurn=Math.Max(carTurn,Vector2.Angle(axis,front));
+                if(Vector2.Dot(axis,front)<0 || axis.sqrMagnitude<1e-5f)reversals++;
+                front=axis;
+            }
+            return $"step-max={turn:F1}deg nose-max={carTurn:F1}deg reversals={reversals} path={string.Join(" ",knots)}";
+        }
+
+        internal (int visible,int rooftops,int farmland,int repeated,int coast) SurveyRailPrint(
+            List<(TownSite site,CityStreetAccess access)> near,HashSet<(long,long)> plotted)
+        {
+            int visible=0,roofs=0,fields=0,repeated=0,coast=0;
+            for(int i=1;i<rows.Length;i++)
+            {
+                if(stripMask[i]==0)continue;
+                visible++;
+                var start=rows[i-1].Center;
+                var end=rows[i].Center;
+                var a=SpanPoint(start);var b=SpanPoint(end);
+                if(!plotted.Add(a<b?(a,b):(b,a)))repeated++;
+                if(!ClearSpan(new Leg(start,end,0),-1,0))coast++;
+                foreach(var pair in near)
+                {
+                    var u=pair.site.LocalMetres(start);
+                    var v=pair.site.LocalMetres(end);
+                    var x=new CityPoint(u.x,u.y);
+                    var y=new CityPoint(v.x,v.y);
+                    double w=Math.Max(rows[i-1].HalfTiles,rows[i].HalfTiles)*tileAngle/pair.site.Scale;
+                    if(pair.access.Parcels.Blocked(x,y,w))roofs++;
+                    if(pair.access.Crops?.Blocked(x,y,w)==true)fields++;
+                }
+            }
+            return (visible,roofs,fields,repeated,coast);
+        }
+    }
+
     internal sealed partial class TownRoadNetwork
     {
+        internal string PassengerClearance(int[] keys,out int faults)
+        {
+            int pins=0,local=0,roofs=0,doubles=0,sea=0,fields=0,segments=0,inactive=0,tunnels=0,flips=0;
+            var traces=new List<string>();
+            var near=new List<(TownSite site,CityStreetAccess access)>();
+            foreach(int key in keys)
+            {
+                var info=StreetMaps.Access(key);
+                if(info==null)continue;
+                near.Add((railSites[key],info));
+                foreach(var pin in passengerPins)
+                    if(pin.key==key && InspectStation(pin.screen,out var text) &&
+                        text.StartsWith(railSites[key].Name))pins++;
+                var plan=StreetMaps.StreetPlan(key);
+                if(plan==null)continue;
+                var g=plan.City.Graph;
+                foreach(var edge in g.Edges)
+                {
+                    if(!edge.Alive || edge.Class!=StreetClass.Rail)continue;
+                    var a=g.PA(edge);var b=g.PB(edge);
+                    if(info.Parcels.Blocked(a,b,1.59))local++;
+                }
+            }
+            var footprints=new HashSet<(long,long)>();
+            foreach(var pair in railDrawing)
+            {
+                if(!keys.Contains(pair.Key.Item1) || !keys.Contains(pair.Key.Item2))continue;
+                var line=pair.Value;
+                if(line.Frame!=railFrame || line.Track==null){inactive++;continue;}
+                var check=line.Track.SurveyRailPrint(near,footprints);
+                segments+=check.visible;roofs+=check.rooftops;fields+=check.farmland;
+                doubles+=check.repeated;sea+=check.coast;
+                var turns=line.Track.SurveyRailTurns(near[0].site,out int backwards);
+                int ink=line.Tunnels.Sum(t=>t.PrintedRailRows());
+                tunnels+=ink;flips+=backwards;
+                traces.Add($"  {pair.Key} surface={check.visible} tunnel={ink} smooth={line.Bypasses} {turns}");
+            }
+            faults=local+roofs+fields+doubles+sea+inactive+flips+(keys.Length-pins)+(segments>0?0:1);
+            return $"pins={pins}/{keys.Length} rows={segments}/{tunnels} terminal-overlap={local} roofs={roofs} fields={fields} duplicate-rows={doubles} sea={sea} inactive={inactive}\n"+string.Join("\n",traces);
+        }
+
+        internal string PassengerDigest(int[] keys,out int lines,out int missing,out int unserved)
+        {
+            lines=missing=unserved=0;
+            if(published==null){missing=-1;return "";}
+            var parts=new List<string>();
+            foreach(var key in keys)
+            {
+                var info=StreetMaps.Access(key);
+                var stop=info?.Railway;
+                if(stop==null){unserved++;parts.Add($"#{key} no terminal");continue;}
+                parts.Add($"#{key}={stop.Stop}, houses={info.Structures}, ends={stop.NegativeReach:F2}/{stop.PositiveReach:F2}");
+            }
+            foreach(var route in published.Links.OrderBy(l=>l.A).ThenBy(l=>l.B))
+            {
+                if(!keys.Contains(route.A) || !keys.Contains(route.B))continue;
+                var id=(route.A,route.B);
+                string trace="unprojected";
+                if(railDrawing.TryGetValue(id,out var passage) && passage.Track!=null)
+                {
+                    var track=passage.Track;
+                    bool linked=track.PassengerLandConnected;
+                    bool visible=passage.Frame==railFrame && linked;
+                    if(visible)lines++;
+                    else missing++;
+                    var line=railSites[id.A];
+                    var other=railSites[id.B];
+                    var p=line.LocalMetres(track.At(0));
+                    var q=other.LocalMetres(track.At(1));
+                    trace=$"{(visible?"active":linked?"hidden":"wet")} {track.TotalLength/angle:F2} tiles, {passage.Tunnels.Count} covered, {track.PassengerPortals.Count} mouths, {p:F2}->{q:F2}";
+                }
+                else missing++;
+                parts.Add($"{route.A}-{route.B} {trace}");
+            }
+            return string.Join(" | ",parts);
+        }
+
         internal void VerifyPassengerSeats(FlatScrollNavigator nav)
         {
             foreach(var pair in railDrawing)
@@ -57,6 +199,31 @@ namespace Orbis.Flat
             return $"tiles={r.Link.Tiles.Count} len={entry.Track.TotalLength/angle:F4} A={Separation(entry.A,railSites[r.Link.A].Location)/angle:F3} B={Separation(entry.B,railSites[r.Link.B].Location)/angle:F3} vehicle=({p.Longitude:F6},{p.Latitude:F6})";
         }
 
+        internal bool NamedStationPin(int key)
+        {
+            foreach(var pin in passengerPins)
+                if(pin.key==key && InspectStation(pin.screen,out string s) && s.StartsWith(railSites[key].Name))
+                    return true;
+            return false;
+        }
+
+        internal int ActiveBranches(int key,HashSet<(int,int)> seen,List<string> findings)
+        {
+            int n=0;
+            foreach(var pair in railDrawing)
+            {
+                var link=pair.Value;
+                if(link.Frame!=railFrame || link.Track==null ||
+                    key!=pair.Key.Item1 && key!=pair.Key.Item2)continue;
+                n++;
+                if(!seen.Add(pair.Key))continue;
+                if(!link.Track.PassengerLandConnected)findings.Add($"wet trace {pair.Key}");
+                var turns=link.Track.SurveyRailTurns(railSites[key],out int back);
+                if(back>0)findings.Add($"sharp branch {pair.Key}: {turns}");
+            }
+            return n;
+        }
+
         internal bool PassengerCameraHit(Camera viewer,int a,int b,out IntercityRailRun observed,
             out Vector2 screen,out PlanetLocation location,IntercityRailRun? follow=null)
         {
@@ -82,6 +249,258 @@ namespace Orbis.Flat
 
     public static partial class LivingCityPlayProbe
     {
+        // Optional campaign sweep. Check the actual camera publication and
+        // call board at every served town, not a fixed set of favourable hubs.
+        static async Task CheckRailAtlas()
+        {
+            app.SetFieldSaveTestPause(true);
+            CityMapLayer.PreviewEra=5;
+            var world=demo.Empire;
+            var roads=demo.Roads;
+            await Wait(()=>RegionalPassengerService.Query(world,out _),"railway service survey",120);
+            RegionalPassengerService.Query(world,out var network);
+            var seen=new HashSet<(int,int)>();
+            var findings=new List<string>();
+            int pins=0,served=0,gates=0,active=0,halls=0,squares=0,aligned=0,isolated=0,obstructed=0;
+            foreach(var station in network.Stations.OrderBy(s=>s.Tile))
+            {
+                int key=station.CityId;
+                site=demo.FindSiteForCity(key);
+                if(site==null || site.Scale<=0){findings.Add("absent town "+key);continue;}
+                double day=.5-site.Location.Longitude/(Math.PI*2)-app.CalendarDay;
+                app.World.Day+=day-Math.Floor(day);
+                float unit=Mathf.PI*2/world.Map.Width/site.Scale;
+                await CentreOn(site.Location,Mathf.Clamp(.94f*unit,47,86));
+                for(int i=0;i<520 && demo.CityMaps?.StreetPlan(key)?.Era!=5;i++)await Frames(1);
+                var plan=demo.CityMaps?.StreetPlan(key);
+                var access=demo.CityMaps?.Access(key);
+                if(plan==null || access?.Era!=5)
+                {
+                    findings.Add($"plan unavailable #{key}");
+                    continue;
+                }
+                served++;
+                var stop=access.Railway;
+                if(stop==null)
+                {
+                    Report($"NO STATION #{key} {site.Name} dwellings={access.Structures}");
+                    WriteCase(site,plan);
+                    continue;
+                }
+                for(int i=0;i<32 && !roads.NamedStationPin(key);i++)await Frames(1);
+                if(roads.NamedStationPin(key))pins++;
+                else findings.Add("pin not selectable "+key);
+                int lines=roads.ActiveBranches(key,seen,findings);
+                if(lines==0)isolated++;
+                var train=new CityStreetRail(plan.City,access.Parcels);
+                if(train.CrossingHalfWidth>0)gates++;
+                if(train.Hall)halls++;
+                if(train.Square)squares++;
+                if(train.Active)
+                {
+                    active++;
+                    var at=train.Point(train.Platform);
+                    if(CityPoint.Distance(stop.Stop,new CityPoint(at.x,at.y))<.012)aligned++;
+                    else findings.Add($"off-centre platform #{key}");
+                }
+                if(!train.Active || lines==0 || train.CrossingHalfWidth<=0)WriteCase(site,plan);
+                foreach(var edge in plan.City.Graph.Edges)
+                    if(edge.Alive && edge.Class==StreetClass.Rail &&
+                        access.Parcels.Blocked(plan.City.Graph.PA(edge),plan.City.Graph.PB(edge),1.46))
+                        obstructed++;
+                Report($"ATLAS #{key} {site.Name} active={train.Active} arms={train.CrossingHalfWidth:F1} " +
+                    $"lines={lines}/{station.Degree} done={served}/{network.Stations.Count} snapshots={seen.Count}");
+            }
+            foreach(var line in network.Links)
+                if(!seen.Contains((line.A,line.B)))findings.Add($"not observed {line.A}-{line.B}");
+            foreach(var issue in findings)Report("REVIEW "+issue);
+            Report($"CAMPAIGN sites={served}/{network.Stations.Count} pins={pins} operable={active} aligned={aligned} " +
+                $"halls={halls} squares={squares} gates={gates} routes={seen.Count}/{network.Links.Count} " +
+                $"isolated={isolated} through-lots={obstructed}");
+            Check(served==network.Stations.Count && served==pins && active==aligned && isolated==0 &&
+                obstructed==0 && findings.Count==0,"incomplete or unsafe campaign rail projection");
+            CityMapLayer.PreviewEra=-1;
+        }
+
+        // The three original cities occupy the same 67-cell island in the
+        // frozen founding campaign. Keep this camera independent of the
+        // current seed spacing, technology preview and the user's autosaves.
+        static async Task CheckRailDelta()
+        {
+            CheckSharedRailInk();
+            string slot=Environment.GetEnvironmentVariable("ORBIS_DELTA_SLOT");
+            int[] keys={5,28,53};
+            var centre=PlanetCoordinateSystem.FromMapUV(360.56/512,124.89/256);
+            async Task<string> Survey(bool fresh)
+            {
+                await RestoreCampaign(slot,false);
+                var clouds=app.GetComponentInChildren<UIDocument>().rootVisualElement.Q<Toggle>("clouds");
+                bool old=clouds.value;
+                clouds.SetValueWithoutNotify(false);
+                void ClearShot(string name)
+                {
+                    var material=nav.SurfaceMaterial;
+                    float rain=material.GetFloat("_FlatRain");
+                    try
+                    {
+                        material.SetFloat("_FlatRain",0);
+                        Shot(name);
+                    }
+                    finally {material.SetFloat("_FlatRain",rain);}
+                }
+                try
+                {
+                CityMapLayer.PreviewEra=5;
+                var world=demo.Empire;
+                Check(world.Map.Width==512 && world.Cities[5].Tile==world.Map.Index(359,127) &&
+                    world.Cities[28].Tile==world.Map.Index(356,123) && world.Cities[53].Tile==world.Map.Index(362,121),
+                    "frozen three-station island not found");
+                site=demo.FindSiteForCity(5);
+                double day=.5-centre.Longitude/(Math.PI*2)-app.CalendarDay;
+                app.World.Day+=day-Math.Floor(day);
+                await CentreOn(centre,71);
+                await Wait(()=>RegionalPassengerService.Query(world,out _),"island timetable",120);
+                await Wait(()=>keys.All(k=>demo.CityMaps?.Access(k)?.Era==5),"three island plans",125);
+                await Frames(28);
+                var roads=demo.Roads;
+                foreach(var key in keys)
+                {
+                    var town=demo.FindSiteForCity(key);
+                    var district=demo.CityMaps.StreetPlan(key);
+                    var station=demo.CityMaps.Access(key)?.Railway;
+                    if(district!=null)WriteCase(town,district);
+                    if(station==null || district==null)continue;
+                    var homes=district.Layout.Lots.SelectMany(l=>l.Buildings);
+                    int close=homes.Count(b=>CityPoint.Distance(station.Stop,b.Centre)<110);
+                    Report($"TOWN {key} {town.Name} built within 110m={close}, station={station.Stop}, headhouse={station.Hall} square={station.Square}");
+                    Check(close>0,"isolated station "+key);
+                }
+                string fixture=roads.PassengerDigest(keys,out int active,out int missing,out int absent);
+                Report($"RESTORED active={active} missing={missing} absent={absent} {fixture}");
+                Report("PRINT "+roads.PassengerClearance(keys,out int faults));
+                ClearShot(fresh?"rail-delta":"rail-delta-reopened");
+                Check(active==3 && missing==0 && absent==0 && faults==0,"missing or obstructed island rail service");
+                if(!fresh)return fixture;
+                foreach(float ppt in new[]{106f,62f,36f,71f})
+                {
+                    await CentreOn(centre,ppt);
+                    await Frames(20);
+                    string trace=roads.PassengerDigest(keys,out active,out missing,out absent);
+                    Report($"MAG {ppt:F1} regional={demo.RegionVisible} {trace}");
+                    Report("PRINT "+roads.PassengerClearance(keys,out faults));
+                    ClearShot("rail-delta-"+Mathf.RoundToInt(ppt));
+                    Check(trace==fixture && faults==0,"island service changed with magnification");
+                }
+                var access=demo.CityMaps.Access(5)?.Railway;
+                if(access!=null)
+                {
+                    float unit=Mathf.PI*2/world.Map.Width/site.Scale;
+                    RegionalPassengerService.Query(world,out var timetable);
+                    for(int minute=0;minute<120;minute++)
+                    {
+                        double candidate=app.CalendarDay+minute/1440d;
+                        if(timetable.CallAt(site.Key,candidate,out _) || timetable.CallAt(site.Key,candidate+3d/1440,out _))continue;
+                        app.World.Day+=candidate-app.CalendarDay;
+                        break;
+                    }
+                    await CentreOn(site.Offset(new Vector2((float)access.Crossing.X,(float)access.Crossing.Y)),unit*14);
+                    await Frames(40);
+                    var live=demo.Streets;
+                    Check(live.ServingRail && live.Site.Key==site.Key && !live.MainlineDwell,"local railway was not activated");
+                    var train=live.Railway;
+                    var parcels=demo.CityMaps.Access(site.Key).Parcels;
+                    Report($"CROSSING half={train.CrossingHalfWidth:F2} platform={train.Platform:F2} buffers={train.West:F2}..{train.East:F2}");
+                    ClearShot("rail-delta-crossing");
+                    VerifyRailGates(live.Plan.City,parcels);
+                    train.Side=train.Platform<0?1:-1;
+                    bool shut=false,reopened=false,warning=false;
+                    for(int i=0;i<310;i++)
+                    {
+                        live.Tick(nav,demo.CityMaps,site,Mathf.PI*2/world.Map.Width,.1f,live.Town,.1f);
+                        if(!warning && train.GateClosed>.32f && train.GateClosed<.75f)
+                        {
+                            ClearShot("rail-delta-closing");warning=true;
+                        }
+                        if(!shut && train.OnCrossing && Mathf.Abs(train.Centre)<4)
+                        {
+                            Check(train.Warning && train.GateClosed>=.98f,"unprotected train in traffic");
+                            ClearShot("rail-delta-train");shut=true;
+                        }
+                        if(shut && !train.Warning && train.GateClosed<=0)
+                        {
+                            ClearShot("rail-delta-open");reopened=true;break;
+                        }
+                    }
+                    Report($"LIVE GATES warning={warning} down={shut} reopened={reopened}, centre={train.Centre:F2}, speed={train.Speed:F2}, gate={train.GateClosed:F2}");
+                    Check(warning && shut && reopened,"missing road barrier sequence");
+                    await CentreOn(centre,71);
+                    await Frames(35);
+                    string back=roads.PassengerDigest(keys,out _,out _,out _);
+                    Report("BACK "+back);
+                    Check(back==fixture,"returning from the gate displaced the island railway");
+                }
+                return fixture;
+                }
+                finally {clouds.SetValueWithoutNotify(old);}
+            }
+            var first=await Survey(true);
+            var loaded=await Survey(false);
+            Check(first==loaded,"reloading the same campaign moved a surveyed railway");
+            CityMapLayer.PreviewEra=-1;
+            Report("REOPEN island rail geometry stable");
+        }
+
+        static void CheckSharedRailInk()
+        {
+            var ink=new PassengerInk();
+            var a=Vector3.zero;var b=new Vector3(.13f,0,0);var c=b*2;
+            Check(ink.Reserve(1,2,5,53,0,a,b) && ink.Reserve(2,3,5,53,0,b,c),
+                "original station throat was not plotted");
+            var shift=new Vector3(0,0,.022f);
+            Check(!ink.Reserve(4,5,28,53,1,c*.76f+shift,c*.24f+shift),
+                "differently sampled reverse tunnel painted over an open line");
+            Check(ink.Reserve(6,7,28,53,1,b+shift*2,b-shift*2) &&
+                ink.Reserve(8,9,28,53,1,a+shift*4,b+shift*4),
+                "a true crossing or parallel track was hidden");
+            ink.Clear();
+            Check(ink.Reserve(4,5,28,53,1,c*.76f+shift,c*.24f+shift),
+                "a retired line kept its ink reservation");
+            Report("SHARED open track before tunnel; reverse unequal sampling, crossing, parallel line and release OK");
+        }
+
+        static void VerifyRailGates(CityGrowth city,CityParcelIndex lots)
+        {
+            foreach(float step in new[]{.08f,.16f})
+            {
+                var train=new CityStreetRail(city,lots);
+                Check(train.CrossingHalfWidth>0 && train.Active,"public crossing without an operable arm");
+                train.Side=train.Platform<0?1:-1;
+                int warnings=0,openings=0,samples=0,halted=0;
+                bool obstructed=true;
+                for(int i=0;i<Mathf.CeilToInt(124/step);i++)
+                {
+                    float previous=train.GateClosed;
+                    bool prior=train.Warning;
+                    if(!train.AwaitBarrier)train.Advance(step);
+                    else if(obstructed && ++halted>=8)obstructed=false;
+                    train.SignalCrossing(step,obstructed);
+                    if(!prior && train.Warning)
+                    {
+                        warnings++;
+                        Check(train.GateClosed==0,"gate lowered without first warning traffic");
+                    }
+                    if(previous>0 && train.GateClosed==0)openings++;
+                    Check(Mathf.Abs(previous-train.GateClosed)<=step*.67f,"barrier skipped a movement frame");
+                    if(!train.OnCrossing)continue;
+                    samples++;
+                    Check(train.Warning && train.GateClosed>=.98f && train.Crossing(train.Origin,.4f),
+                        "traffic released under a train");
+                }
+                Report($"INTERLOCK dt={step:F2}s mobile obstruction held={halted} warnings={warnings} protected-ticks={samples} openings={openings}");
+                Check(halted>=8 && warnings>=2 && openings>=2 && samples>20,"railway interlock did not recover");
+            }
+        }
+
         static void VerifyPlatformWalks()
         {
             int sampled=0,threshold=0;

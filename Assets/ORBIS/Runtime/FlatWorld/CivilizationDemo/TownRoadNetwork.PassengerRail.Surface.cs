@@ -5,9 +5,78 @@ using UnityEngine;
 
 namespace Orbis.Flat
 {
+    // One sparse list for each shared station throat. A bend may have
+    // additional samples compared to a through train, in which case equal
+    // endpoint hashes alone cannot detect two ribbons on the same track.
+    internal sealed class PassengerInk
+    {
+        readonly HashSet<(long,long)> exact=new();
+        readonly Dictionary<int,int> first=new();
+        readonly List<(Vector3 a,Vector3 step,float inverse,int owner,int next)> spans=new();
+
+        internal void Clear(){exact.Clear();first.Clear();spans.Clear();}
+
+        internal bool Reserve(long a,long b,int origin,int destination,int owner,
+            Vector3 start,Vector3 end)
+        {
+            if(!exact.Add(a<b?(a,b):(b,a)))return false;
+            var dir=end-start;
+            float sq=dir.sqrMagnitude;
+            if(sq<.00000001f)return false;
+            if(origin>=0 && Covered(origin,owner,start,end,dir,sq) ||
+                destination>=0 && Covered(destination,owner,start,end,dir,sq))return false;
+            if(origin>=0)Add(origin,owner,start,dir,sq);
+            if(destination>=0)Add(destination,owner,start,dir,sq);
+            return true;
+        }
+
+        void Add(int key,int owner,Vector3 p,Vector3 tangent,float sq)
+        {
+            int next=first.TryGetValue(key,out int old)?old:-1;
+            first[key]=spans.Count;
+            spans.Add((p,tangent,1/sq,owner,next));
+        }
+
+        bool Covered(int key,int owner,Vector3 x,Vector3 y,Vector3 axis,float sq)
+        {
+            if(!first.TryGetValue(key,out int i))return false;
+            bool start=false,end=false;
+            // The public half-width is .038 cells. Keep a true crossing and
+            // both branches of a switch, suppress only the overlapping run.
+            const float limit=.043f*.043f;
+            while(i>=0)
+            {
+                var line=spans[i];
+                i=line.next;
+                if(line.owner==owner || (x-line.a).sqrMagnitude>.143f)continue;
+                float dot=Vector3.Dot(axis,line.step);
+                if(dot*dot*line.inverse<.918f*sq)continue;
+                if(!start)
+                {
+                    var d=x-line.a;
+                    float t=Mathf.Clamp01(Vector3.Dot(d,line.step)*line.inverse);
+                    start=(d-line.step*t).sqrMagnitude<=limit;
+                }
+                if(!end)
+                {
+                    var d=y-line.a;
+                    float t=Mathf.Clamp01(Vector3.Dot(d,line.step)*line.inverse);
+                    end=(d-line.step*t).sqrMagnitude<=limit;
+                }
+                if(start && end)return true;
+            }
+            return false;
+        }
+    }
+
     public sealed partial class TownMapRoad
     {
         bool[] railOpenGround;
+        // A service owns its timetable even when another express prints the
+        // same span of track. Do not use the final ink mask to cull coaches.
+        byte[] railRows;
+        const byte Carriage=1,Ink=2;
+        bool railPublished;
         internal int PassengerUnderpasses {get;private set;}
         internal int PassengerConflicts {get;private set;}
         internal bool PassengerLandConnected {get;private set;}
@@ -27,6 +96,7 @@ namespace Orbis.Flat
             // A through rail service must have continuous authorised ground.
             PassengerLandConnected=Array.IndexOf(railOpenGround,false,1)<0;
             projectedChart=null;
+            railPublished=false;
             PassengerUnderpasses=PassengerConflicts=0;
             foreach(var (site,access) in surroundings)
             {
@@ -57,13 +127,59 @@ namespace Orbis.Flat
             }
             PassengerTunnelSurvey();
             PrintRailTunnels(tunnels);
+            railRows??=new byte[rows.Length];
+            for(int i=1;i<rows.Length;i++)
+                railRows[i]=dryJoin[i]?(byte)(Carriage|Ink):(byte)0;
             foreach(var (town,access) in surroundings)
             {
-                if(access?.Station==null)continue;
-                if(town.Key==origin)
-                    for(int i=1;i<rows.Length && rows[i-1].Distance<tileAngle*.16;i++)dryJoin[i]=false;
-                if(town.Key==destination)
-                    for(int i=rows.Length-1;i>0 && length-rows[i].Distance<tileAngle*.16;i--)dryJoin[i]=false;
+                if(access?.Railway is not CityRailTerminal stop || (town.Key!=origin && town.Key!=destination))continue;
+                // The local street mesh and printed district already paint
+                // the first metres of this alignment. Keep their centreline
+                // until a turnout actually leaves it, without clipping a bend.
+                bool from=town.Key==origin;
+                int j=from?1:rows.Length-1;
+                for(;j>=1 && j<rows.Length;j+=from?1:-1)
+                {
+                    var far=rows[from?j:j-1];
+                    var p=town.LocalMetres(far.Center);
+                    var delta=new CityPoint(p.x,p.y)-stop.Stop;
+                    double along=CityPoint.Dot(delta,stop.Axis);
+                    if(Math.Abs(along)>64 || along< -stop.NegativeReach || along>stop.PositiveReach ||
+                        Math.Abs(CityPoint.Dot(delta,stop.Outward))>.75)break;
+                    railRows[j]&=Carriage;
+                }
+            }
+            railPublished=true;
+        }
+
+        internal void PublishRailRows(PassengerInk printed,int from,int to,int owner)
+        {
+            if(railRows==null)
+            {
+                // Thin tunnel guides have no rolling stock of their own. The
+                // first publication precedes the first renderer refresh: an
+                // uninitialised dryJoin would permanently erase their ink on
+                // the next route insertion or zoom.
+                RefreshGroundMask();
+                railRows=new byte[rows.Length];
+                for(int i=1;i<rows.Length;i++)if(dryJoin[i])railRows[i]=Ink;
+            }
+            long a=SpanPoint(rows[0].Center);
+            Vector3 Position(PlanetLocation centre)
+            {
+                var n=PlanetCoordinateSystem.SurfaceNormal(centre);
+                return new Vector3((float)(n.X/tileAngle),(float)(n.Y/tileAngle),(float)(n.Z/tileAngle));
+            }
+            var start=Position(rows[0].Center);
+            for(int i=1;i<rows.Length;i++)
+            {
+                long b=SpanPoint(rows[i].Center);
+                var end=Position(rows[i].Center);
+                int origin=!railPublished || rows[i-1].Distance<tileAngle*4.5?from:-1;
+                int destination=!railPublished || length-rows[i].Distance<tileAngle*4.5?to:-1;
+                bool ink=(railRows[i]&Ink)!=0 && printed.Reserve(a,b,origin,destination,owner,start,end);
+                if(ink!=dryJoin[i]){dryJoin[i]=ink;projectedChart=null;}
+                a=b;start=end;
             }
         }
 
@@ -82,7 +198,7 @@ namespace Orbis.Flat
                 else right=k;
             }
             for(int j=left;j<rows.Length && rows[j-1].Distance<=end;j++)
-                if(!dryJoin[j])return false;
+                if(railPublished?(railRows[j]&Carriage)==0:!dryJoin[j])return false;
             return true;
         }
     }

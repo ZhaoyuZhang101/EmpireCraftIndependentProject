@@ -13,8 +13,9 @@ namespace Orbis.Flat
         // the UI speed setting must never be applied again to a train's progress.
         internal double PassengerDay=>currentDay;
 
-        internal bool InPassengerWindow(PlanetLocation at) =>
-            TryProjectLocationToScreen(at,out var screen) && viewCamera.pixelRect.Contains(screen);
+        internal bool InPassengerWindow(PlanetLocation at) => InPassengerWindow(at,out _);
+        internal bool InPassengerWindow(PlanetLocation at,out Vector2 screen) =>
+            TryProjectLocationToScreen(at,out screen) && viewCamera.pixelRect.Contains(screen);
     }
 
     internal static class RegionalPassengerService
@@ -146,6 +147,8 @@ namespace Orbis.Flat
         }
 
         readonly List<NearbyLine> railArea=new();
+        readonly List<(int a,int b,PassengerPath path)> passengerPrint=new();
+        readonly PassengerInk passengerSpans=new();
         readonly Dictionary<(int,int),PassengerPath> railDrawing=new();
         readonly List<IntercityRailRun> rolling=new();
         readonly List<TrainHit> trainHits=new();
@@ -190,6 +193,7 @@ namespace Orbis.Flat
                 if(show && ppm<2.14f)DispatchPassengerTrains(nav,centre,radius);
             }
             else published=null;
+            RefreshPassengerPins(nav);
             for(int i=0;i<trainModels.Length;i++)
                 for(int j=usedCar[i];j<trainModels[i].Count;j++)
                     if(trainModels[i][j].activeSelf)trainModels[i][j].SetActive(false);
@@ -247,6 +251,9 @@ namespace Orbis.Flat
         void DrapePassengerRails(FlatScrollNavigator nav,PlanetLocation centre,float radius)
         {
             bool made=false;
+            int previous=passengerPrint.Count;
+            passengerPrint.Clear();
+            bool revised=false;
             foreach(var near in railArea)
             {
                 var line=near.Line;
@@ -292,6 +299,7 @@ namespace Orbis.Flat
                     {
                         int old=track.PassengerConflicts;
                         track.BuryUrbanRail(railTowns,line.A,line.B,entry.Tunnels);
+                        revised=true;
                         if(entry.PlanRevision>=0 && track.PassengerConflicts!=0 &&
                             track.PassengerConflicts!=old)entry.Realign=true;
                         entry.MaskRevision=mask;
@@ -304,7 +312,34 @@ namespace Orbis.Flat
                     entry.Refresh(null);
                     continue;
                 }
+                revised|=entry.Frame!=railFrame-1;
                 entry.Frame=railFrame;
+                passengerPrint.Add((line.A,line.B,entry));
+            }
+            if(revised || previous!=passengerPrint.Count)
+            {
+                // The lower route key always owns a shared segment. Camera
+                // order changes must never reverse the dashes on a junction.
+                passengerPrint.Sort((l,r)=>l.a!=r.a?l.a.CompareTo(r.a):l.b.CompareTo(r.b));
+                passengerSpans.Clear();
+                // Surface track always wins over a covered guide, including
+                // where a curved throat and a straight route differ in pitch.
+                for(int i=0;i<passengerPrint.Count;i++)
+                {
+                    var item=passengerPrint[i];
+                    item.path.Track.PublishRailRows(passengerSpans,item.a,item.b,i);
+                }
+                for(int i=0;i<passengerPrint.Count;i++)
+                {
+                    var item=passengerPrint[i];
+                    foreach(var tunnel in item.path.Tunnels)
+                        tunnel.PublishRailRows(passengerSpans,item.a,item.b,i);
+                }
+            }
+            foreach(var item in passengerPrint)
+            {
+                var entry=item.path;
+                var track=entry.Track;
                 entry.Refresh(nav);
                 DrawPassengerPortals(track,nav,centre,radius);
                 CoveredRailSpans+=track.PassengerUnderpasses;
@@ -387,6 +422,7 @@ namespace Orbis.Flat
         {
             text=null;
             if(published==null || !root || !root.gameObject.activeInHierarchy)return false;
+            if(InspectStation(screen,out text))return true;
             float distance=19*19;
             TrainHit found=default;
             foreach(var pick in trainHits)
@@ -412,6 +448,8 @@ namespace Orbis.Flat
             published=null;
             foreach(var entry in railDrawing.Values)entry.Dispose();
             railDrawing.Clear();
+            passengerPrint.Clear();passengerSpans.Clear();
+            ReleasePassengerPins();
             ReleaseRailMouths(true);
             foreach(var fleet in trainModels)
             {
