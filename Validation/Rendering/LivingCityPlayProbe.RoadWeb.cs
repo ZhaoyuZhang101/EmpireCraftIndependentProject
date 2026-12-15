@@ -27,6 +27,12 @@ namespace Orbis.Flat
             return passable>0 || j.Seam?.Passable==true || j.Paid?.HasContinuousGround()==true;
         }
 
+        internal (TownMapRoad,CityStreetJoin) MarketWalk(int first,int second)
+        {
+            if(!junctions.TryGetValue(Pair(first,second),out var joint) || !joint.Market)return default;
+            return(joint.Walk,joint.Seam);
+        }
+
         internal string SurveyOf(TownSite a,TownSite b)
         {
             var key=Pair(a.Key,b.Key);
@@ -38,8 +44,8 @@ namespace Orbis.Flat
             return $"sameRealm={a.City.Realm==b.City.Realm} neighbour={a.City.NeighbourCities.Contains(b.City)} " +
                 $"tilePath={plan?.tiles?.Count} eligible={MarketNeighbours(a,b,access,right)} " +
                 $"twin={access.TwinKeys.Contains(b.Key)}/{right.TwinKeys.Contains(a.Key)} " +
-                $"joint={joint!=null} seam={joint?.Seam!=null} walk={r!=null} dry={r?.HasContinuousGround()} " +
-                $"metres={r?.TotalLength/a.Scale:F1} funded={FindLink(a.Key,b.Key)!=null}";
+                $"joint={joint!=null} surfaces={joint?.Surfaces.Count} seam={joint?.Seam!=null} walk={r!=null} dry={r?.HasContinuousGround()} " +
+                $"metres={r?.TotalLength/a.Scale:F1} funded={FindLink(a.Key,b.Key)!=null} passable={joint?.Seam?.Passable}";
         }
     }
     public static partial class LivingCityPlayProbe
@@ -48,6 +54,9 @@ namespace Orbis.Flat
         {
             bool legacy=Mode=="RoadWebLegacy";
             if(legacy)await RestoreCampaign(Environment.GetEnvironmentVariable("ORBIS_QA_SLOT"));
+            bool walks=Mode=="MarketWalks";
+            bool saved=Mode=="MarketRoads" || walks;
+            if(saved)await RestoreCampaign(Environment.GetEnvironmentVariable("ORBIS_DELTA_SLOT"),false);
             var catalogue=new TownSiteCatalog(demo.Empire);
             catalogue.Refresh();
             var all=catalogue.Sites.Where(t=>t.Scale>0 && !t.Village).OrderBy(t=>t.Key).ToArray();
@@ -63,6 +72,7 @@ namespace Orbis.Flat
             var same=pairs.Where(p=>p.first.City?.Realm!=null && p.first.City.Realm==p.second.City?.Realm).ToArray();
             Check(same.Length>0,"no domestic links");
             CityMapLayer.PreviewEra=-1;
+            int audited=0,connected=0,branches=0,through=0,missing=0;
             foreach(var (a,b,free) in same.Take(3).Concat(same.Where(p=>p.gap>196).Take(4)).Distinct())
             {
                 site=a;
@@ -78,6 +88,45 @@ namespace Orbis.Flat
                 var delta=catalogue.Sites.Where(t=>t.Scale>0 && a.LocalMetres(t.Location).magnitude<850).ToArray();
                 Report($"REGION {label} width={a.LocalMetres(b.Location).magnitude:F2} gap={free:F1} neighbours={delta.Length} links={demo.Roads.Links.Count} plans={EC.RoadNetwork.Plans.Count} projects={EC.RoadBuildingSystem.All.Count} joins={demo.Roads.DistrictJoins}");
                 Report($"SURVEY {a.Key}-{b.Key} {demo.Roads.SurveyOf(a,b)}");
+                if(saved)
+                {
+                    bool eligible=(a.Key,b.Key) is (5,28) or (6,29) or (36,67) or (30,56) or (30,57) or (35,65);
+                    var (ink,seam)=demo.Roads.MarketWalk(a.Key,b.Key);
+                    bool trading=demo.Roads.Links.Any(l=>
+                        l.A.Key==a.Key && l.B.Key==b.Key || l.A.Key==b.Key && l.B.Key==a.Key);
+                    Check(!trading && eligible==(ink!=null) && eligible==(seam!=null),
+                        "dry footpath or trade permissions changed in "+label);
+                    audited++;
+                    if(!eligible)continue;
+                    Check(seam.Passable && ink.HasContinuousGround() && ink.ValidationMapInk.enabled &&
+                        demo.Roads.LinkedStreet(a.Key,b.Key,out _),"missing dry market footpath "+label);
+                    connected++;
+                    if(walks)
+                    {
+                        var gate=seam.PathA[0];
+                        var focus=a.Offset(new Vector2((float)gate.X,(float)gate.Y));
+                        nav.BeginTownView(focus,unit*6.5f,app.CalendarDay);
+                        int drop=0,printed=0;
+                        for(int frame=0;frame<65;frame++)
+                        {
+                            await Frames(1);
+                            var (map,latest)=demo.Roads.MarketWalk(a.Key,b.Key);
+                            if(map==null || latest==null)continue;
+                            bool plotted=map.ValidationMapInk.enabled;
+                            var sheet=demo.InStreets?demo.Streets.ValidationSheet(a.Key):null;
+                            if(plotted)printed++;
+                            else if(sheet==null || !sheet.Paved || !sheet.ValidationJoined(latest) || !demo.Streets.StreetsOpaque)drop++;
+                        }
+                        var view=demo.Streets;
+                        int arms=view?.TrunkPaths??0,paths=view?.ThroughTrips??0;
+                        if(arms>0)branches++;
+                        if(paths>0)through++;
+                        missing+=drop;
+                        Report($"MARKET {label} A*={arms}/{paths} sheet={view?.Site?.Key} main={a.Key} metres={ink.TotalLength/a.Scale:F2} drop={drop} print={printed} ready={view?.Paved} joined={view?.ValidationJoined(seam)}");
+                        Shot(label+"-walk");
+                        continue;
+                    }
+                }
                 Shot(label);
                 foreach(var t in delta.OrderBy(s=>s.Key))
                 {
@@ -93,6 +142,12 @@ namespace Orbis.Flat
                     await Frames(55);
                     Shot(label+"-detail");
                 }
+            }
+            if(saved)Check(audited==7 && connected==6,"frozen campaign market pairs were not replayed");
+            if(walks)
+            {
+                Report($"PASSAGES {branches}/{connected} A* entries, {through}/{connected} trips, uncovered={missing}");
+                Check(missing==0 && branches==6 && through==6,"market survey did not hand off to live pedestrian routes");
             }
         }
     }

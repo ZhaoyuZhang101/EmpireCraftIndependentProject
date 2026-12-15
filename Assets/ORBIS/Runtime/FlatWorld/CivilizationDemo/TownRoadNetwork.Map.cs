@@ -83,7 +83,7 @@ namespace Orbis.Flat
                     var link=FindLink(x.Key,y.Key);
                     bool market=historic && link==null && MarketNeighbours(x,y,ax,ay);
                     if(distance>reach && !market)continue;
-                    bool passable=link==null ? !historic : link.Open && !link.Building &&
+                    bool passable=link==null ? !historic || market && ax.Era<=1 && ay.Era<=1 : link.Open && !link.Building &&
                         link.RejectedA==null && link.RejectedB==null && link.Road?.BuiltProgress>=.99999f;
                     if(!passable && !historic)continue;
                     bool stable=x.Key<y.Key;
@@ -134,7 +134,7 @@ namespace Orbis.Flat
                     if(joint.Walk!=null)
                     {
                         if(joint.Seam==null)DistrictJoins++;
-                        joint.Walk.Refresh(joint.Seam!=null && nav.StreetScaleBlend>=.999f ? null : nav);
+                        joint.Walk.Refresh(StreetView?.CoversConnection(joint.Seam)==true ? null : nav);
                     }
                     DistrictJoins+=joint.Surfaces.Count;
                     foreach (var surface in joint.Surfaces)

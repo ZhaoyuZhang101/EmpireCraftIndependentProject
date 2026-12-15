@@ -45,6 +45,23 @@ namespace Orbis.Flat
         internal int DeckCount {get;private set;}
         internal bool Paved => streetBed && streetBed.vertexCount > 0;
 
+        // A owns the actual strip. Both sheets can have the same join in
+        // their survey, but B only cuts a recess. Keep the regional stroke
+        // until A's mesh has been uploaded and the paper has faded out.
+        internal bool CoversConnection(CityStreetJoin join)
+        {
+            if(!Visible || !StreetsOpaque || join==null)return false;
+            LivingCitySurface owner=site.Key==join.A ? this : null;
+            if(owner==null)foreach(var peer in adjoining)
+                if(peer.drawing && peer.site.Key==join.A){owner=peer;break;}
+            if(owner==null || !owner.Paved || Array.IndexOf(owner.surveyed,join)<0)return false;
+            if(owner.wholePlan)return true;
+            var centre=owner.bedOrigin;
+            foreach(var p in join.PathA)
+                if(Math.Max(Math.Abs(p.X-centre.x),Math.Abs(p.Y-centre.z))>owner.bedCoverage-join.HalfA)return false;
+            return true;
+        }
+
         // Reuse the walls already drawn on this sheet. A retained paper
         // plan alone must never trigger a 3D survey as the camera zooms out.
         internal IReadOnlyList<CityStreetWallPlan> StreetWalls(int key,CityViewResult published)

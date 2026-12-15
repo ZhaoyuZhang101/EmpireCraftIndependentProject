@@ -202,6 +202,7 @@ namespace Orbis.Flat
             if(name=="Valley")test=CheckValleys();
             if(name=="PaidBridges")test=CheckPaidBridges();
             if(name=="VillageMarkets")test=CheckVillageMarkets();
+            if(name=="MarketRoads" || name=="MarketWalks")test=CheckRoadWeb();
             if(name=="Junctions")test=CheckStreetJunctions();
             if(name=="Stream")test=CheckStreetStreaming();
             if(name=="Haul")test=CheckHaul();

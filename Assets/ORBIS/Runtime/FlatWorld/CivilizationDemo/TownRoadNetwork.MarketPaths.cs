@@ -6,6 +6,28 @@ using UnityEngine;
 
 namespace Orbis.Flat
 {
+    public sealed partial class TownMapRoad
+    {
+        // Both walkable shoulders must be dry, including the portions of
+        // strategic river cells that belong to the bank. No bridge rights.
+        internal bool DryMarket(List<(TownSite site,CityStreetAccess access)> neighbours)=>
+            HasPath && HasContinuousGround() && DryStreet(rows,neighbours);
+
+        internal CityStreetJoin SurveyMarket(TownSite a,TownSite b,CityStreetAccess left,CityStreetAccess right,
+            CityStreetAccess.Entry from,CityStreetAccess.Entry into,double half)
+        {
+            if(left.Era>1 || right.Era>1 || length<.25*a.Scale || length>520*Math.Min(a.Scale,b.Scale))return null;
+            // A gate on a continuous segment is not a free end. Do not
+            // shorten a wall approach to make a fake terminal node.
+            if(!left.Ends.Contains(from) || !right.Ends.Contains(into))return null;
+            var path=SimplifiedArc(a,rows);
+            if(path.Length<2 || (path[0]-path[path.Length-1]).Length<.25)return null;
+            path[0]=from.Point;
+            return new CityStreetJoin(a,b,left,right,StreetClass.Lane,half,path,Local(b,first),
+                into.Point,from.Point,into.Point);
+        }
+    }
+
     internal sealed partial class CityStreetAccess
     {
         // Include the end of a real gate apron first. A field/hamlet turning
@@ -112,12 +134,19 @@ namespace Orbis.Flat
                         var p=a.Offset(Vector2.Lerp(start,end,j/(float)count));
                         int t=FlatScrollMath.Tile(PlanetCoordinateSystem.MapU(p)*map.Width,
                             PlanetCoordinateSystem.MapV(p)*map.Height,map.Width,map.Height);
-                        if(t<0 || boundWorld.RealmAt(t)!=a.City.Realm || !SettlementGround.RoadTile(map,t))return false;
+                        if(t<0 || boundWorld.RealmAt(t)!=a.City.Realm)return false;
+                        // RoadTile tests a strategic tile's centre. An entire
+                        // river tile can contain tens of metres of dry bank.
+                        // Keep its ownership check, then survey the actual
+                        // feet and both verges on the curved geographic bank.
+                        if(map.Water[t] is not (WaterKind.River or WaterKind.Land))return false;
+                        if(map.Facts?.RiverCurves?.SegmentCount is not >0 && !SettlementGround.RoadTile(map,t))return false;
+                        if(TownSettlement.SurveyTerrain(a,map,a.LocalMetres(p),true)!=UrbanTerrainKind.DryFlat)return false;
                     }
                 }
                 return true;
             }
-            TownMapRoad Build()
+            TownMapRoad Build(CityStreetAccess.Entry origin,CityStreetAccess.Entry target)
             {
                 foreach(var (s,access) in corridor)
                 {
@@ -133,9 +162,9 @@ namespace Orbis.Flat
                 }
                 if(!Local())return null;
                 var road=new TownMapRoad(root,map,stops.ToArray(),angle,null,null,width);
-                bool valid=road.HasContinuousGround() && !CutsBuilding(road);
-                if(!valid){road.Dispose();return null;}
-                road.PrintAs(StreetClass.Street);
+                if(!road.DryMarket(corridor)){road.Dispose();return null;}
+                joint.Seam=road.SurveyMarket(a,b,left,right,origin,target,width*angle);
+                road.PrintAs(StreetClass.Lane);
                 return road;
             }
             // Try the smooth home-to-home route, then follow the same core
@@ -167,11 +196,11 @@ namespace Orbis.Flat
                     }
                     if(throat>2)stops.Add(q.World(b,throat));
                     stops.Add(y);
-                    var choice=Build();
+                    var choice=Build(p,q);
                     if(choice!=null)return choice;
                     if(RoundBuildings(stops,width))
                     {
-                        choice=Build();
+                        choice=Build(p,q);
                         if(choice!=null)return choice;
                     }
                 }
