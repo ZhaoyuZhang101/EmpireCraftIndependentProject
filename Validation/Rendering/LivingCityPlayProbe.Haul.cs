@@ -83,6 +83,51 @@ namespace Orbis.Flat
 
     internal sealed partial class TownRoadNetwork
     {
+        internal (double fastest,double slowest,double reset,double jump,double finish,long bytes)
+            ValidationSurvey(EC.OverlandDispatch trip)
+        {
+            var path=new ShipmentSurvey();
+            int w=map.Width;
+            int[] tiles={map.Index(w-2,6),map.Index(w-1,6),map.Index(0,6),map.Index(1,6),
+                map.Index(1,7),map.Index(1,8),map.Index(1,8),map.Index(2,8)};
+            path.Build(map,tiles);
+            if(!(path.Length>0))throw new InvalidOperationException("empty dateline freight plan");
+            object stamp=path.Stamp;
+            path.Build(map,tiles);
+            if(path.Stamp!=stamp)throw new InvalidOperationException("unrelated ground edits restart a stable survey");
+            const int frames=2048;
+            double high=0,low=1,reset=0;
+            var head=path.At(0);
+            var current=head;
+            double expected=path.Length/frames;
+            for(int i=1;i<=2*frames;i++)
+            {
+                double f=i<=frames?(double)i/frames:(double)(2*frames-i)/frames;
+                var next=path.At(f);
+                double ratio=Separation(current,next)/expected;
+                high=Math.Max(high,ratio);low=Math.Min(low,ratio);
+                current=next;
+            }
+            reset=Separation(current,head);
+            if(!LocateDistantShipment(trip,out var remote,out var from) ||
+                !LocateShipment(trip,out var exported,out var target) || from==target)
+                throw new InvalidOperationException("missing rural handover geometry");
+            var follow=default(FreightFocus);
+            var p=follow.Follow(trip.Id,from,remote,0);
+            double span=Separation(p,exported),jump=0;
+            for(int i=0;i<30;i++)
+            {
+                var next=follow.Follow(trip.Id,target,exported,1d/60);
+                jump=Math.Max(jump,span>1e-9?Separation(p,next)/span:0);
+                p=next;
+            }
+            long before=GC.GetAllocatedBytesForCurrentThread();
+            for(int i=0;i<frames;i++)current=path.At(i/(double)frames);
+            long bytes=GC.GetAllocatedBytesForCurrentThread()-before;
+            GC.KeepAlive(current);
+            return(high,low,reset,jump,Separation(p,exported),bytes);
+        }
+
         // The map draws after the street pass. Measure against the very
         // station the player was tracking at the start of this update.
         internal (float drift,float jump,float survey,float wheel,float elapsed) ValidationHandover(TownSite town,FlatScrollNavigator nav,
@@ -261,6 +306,8 @@ namespace Orbis.Flat
             var trip=EC.OverlandEconomyDirector.TryCreateDemandDispatch(demo.Empire,a.Key,a.Village,a.Name,a.City.Id,a.Realm,a.Family,
                 b.Key,b.Village,b.Name,b.City.Id,b.Realm,b.Family,24,freightOnly:true);
             Check(trip!=null && trip.IsFreight && trip.Payload.Wood>0 && trip.ToSiteKey==city.Key,"no real loaded cargo");
+            bool hired=trip.CaptainId<0;
+            Report($"HAUL original ledger captain={trip.CaptainId} name={trip.LeaderName} synthetic={hired}");
             int wood=trip.Payload.Wood;
             Check(supply.Wood+wood==40 && warehouse.Wood==3,"dispatch did not reserve the outbound timber once");
             var duplicate=EC.OverlandEconomyDirector.TryCreateDemandDispatch(demo.Empire,b.Key,b.Village,b.Name,b.City.Id,b.Realm,b.Family,
@@ -329,12 +376,12 @@ namespace Orbis.Flat
             await Frames(6);
             Check(trip.IsFinished && nav.MovingShipment==0 && !demo.Empire.OverlandDispatches.Contains(trip),
                 "in-transit order was not cleared after settlement");
-            await CheckReliefHaul(link,city,village,angle);
+            await CheckReliefHaul(link,city,village,angle,hired);
         }
 
         // Follow a completely new order from a real village warehouse to the
         // city's repair site. Only this disposable, paused Play copy is changed.
-        static async Task CheckReliefHaul(TownRoadNetwork.Link link,TownSite city,TownSite village,float angle)
+        static async Task CheckReliefHaul(TownRoadNetwork.Link link,TownSite city,TownSite village,float angle,bool addApplicant)
         {
             var world=demo.Empire;
             var target=city.City;
@@ -361,6 +408,7 @@ namespace Orbis.Flat
             int wood=stores.Camp.Wood,stone=stores.Camp.Stone,grain=stores.Camp.Grain;
             var post=new EC.CityExtension.TownWallPost{site_key=city.Key,tier=2,standing_rings_mask=1,damage=1};
             EC.OverlandDispatch trip=null;
+            EC.Person applicant=null;
             double Work(double seconds,int hands)=>EC.TownWallDefense.AdvanceRecovery(target,city.Key,city.Tile,seconds,hands,false);
             try
             {
@@ -371,6 +419,19 @@ namespace Orbis.Flat
                 stores.Realms[realmId]=new HarvestStockpile();
                 stores.Camp.Wood=stores.Camp.Grain=stores.Camp.Stone=0;
                 FlatHarvestResources.StoreCargo(app.World,realmId,villageId,new TownCargo{Wood=20,Stone=7,Grain=22});
+                // Some old slots have only the ruler and a child. Let the
+                // original exchange above use ordinary hired labour. For a
+                // second trip, add a real adult to this disposable Play copy
+                // and let the unmodified dispatcher decide who is available.
+                if(addApplicant)
+                {
+                    int subject=world.People.Count;
+                    string family=EC.Names.PeopleOf(target);
+                    var clan=EC.WorldOps.NewClan(world,EC.Names.Surname(world,subject,family));
+                    applicant=EC.WorldOps.Birth(world,EC.Names.Given(world,EC.Sex.Female,subject,family),
+                        EC.Sex.Female,clan,target,ageYears:28);
+                    Report($"RELIEF disposable applicant id={applicant.Id} name={applicant.FullName()}");
+                }
                 Check(Work(2,3)==0 && post.recovery?.State==EC.TownRepairState.ShortStock,"missing initial shortage");
                 var job=post.recovery;
                 trip=EC.OverlandEconomyDirector.TryCreateDemandDispatch(world,a.Key,a.Village,a.Name,a.City.Id,a.Realm,a.Family,
@@ -380,14 +441,20 @@ namespace Orbis.Flat
                     source.Grain==19 && Work(2,3)==0 && job.Labour==0,"reserving relief should not pay a crew");
                 var captain=world.Lives.FreightCaptain(trip);
                 uint expected=captain==null?trip.CrewSeed:world.Lives.Appearance(captain);
-                Check(captain==null || !world.Lives.IsPresent(captain,target) &&
+                Check(captain!=null && !world.Lives.IsPresent(captain,target) &&
                     world.Lives.FreightDuty(captain)==trip && captain.FullName()==trip.LeaderName,
-                    "a booked driver remained on the city roster");
+                    "available named driver was skipped or remained simultaneously on the street");
                 if(!link.Dispatches.Contains(trip))link.Dispatches.Add(trip);
                 void Step(float fraction)=>EC.OverlandEconomyDirector.TickDispatch(world,trip,trip.TravelDurationSeconds*fraction,1);
                 float stop=trip.HandlingFraction;
                 Step(stop+(1-2*stop)*.92f);
                 Check(demo.Roads.LocateShipment(trip,out var marker),"unprojected recovery freight");
+                var measured=demo.Roads.ValidationSurvey(trip);
+                Report($"RELIEF seam=4096 fastest={measured.fastest:F5}x slowest={measured.slowest:F5}x "+
+                    $"home={measured.reset:E2} jump={measured.jump:P2} end={measured.finish:E2} alloc={measured.bytes}");
+                Check(measured.fastest<=1.00001 && measured.slowest>.65 && measured.reset<1e-10 &&
+                    measured.jump<.071 && measured.finish<1e-10 && measured.bytes==0,
+                    "stair-step or allocation in detached shipment tracking");
                 await OnCityPanel(async (root,capture)=>
                 {
                     demo.OpenCityWindow(city,2);
@@ -419,10 +486,14 @@ namespace Orbis.Flat
                 await Frames(16);
                 var lead=demo.Streets.ValidationCaptain(trip);
                 var loader=demo.Streets.ValidationLoader(trip);
+                var original=new TownCrowdResident(city,captain);
                 Report($"RELIEF captain={trip.CaptainId} roster={world.Residents.In(target).Count} name={trip.LeaderName} "+
                     $"appearance={lead.Appearance} skin={lead.Skin} role={lead.Roles} helper={lead!=loader} "+
                     $"porters={demo.Streets.PortersDrawn} drivers={demo.Streets.DriversDrawn} parcels={demo.Streets.PackagesDrawn}");
                 Check(lead.Record==captain && lead.Appearance==expected && lead.Name==trip.LeaderName &&
+                    lead.Style==original.Style && lead.Skin==original.Skin && lead.Roles==original.Roles &&
+                    lead.RainGearPref.Umbrella==original.RainGearPref.Umbrella &&
+                    lead.RainGearPref.Colour==original.RainGearPref.Colour &&
                     lead.Female==(captain!=null?captain.Sex==EC.Sex.Female:trip.CrewFemale) &&
                     loader.RainGearPref.HandsFree && demo.Streets.PortersDrawn>0 && demo.Streets.PackagesDrawn>0 &&
                     (captain==null || !demo.Streets.Residents.Any(r=>r.Record==captain && r.Drawn)),
@@ -444,6 +515,7 @@ namespace Orbis.Flat
             finally
             {
                 if(trip!=null && !trip.IsFinished)EC.OverlandEconomyDirector.AbortForSiegeBlockade(world,trip);
+                if(applicant?.Alive==true)EC.WorldOps.Death(world,applicant);
                 demo.CloseCityWindow();
                 ext.town_wall_posts=old;
                 target.PioneerTimberReserve=reserve;

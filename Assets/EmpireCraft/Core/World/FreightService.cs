@@ -98,6 +98,7 @@ namespace EmpireCraft.Core
         // small search scratch and time-slice long lists of provincial villages.
         readonly Queue<(int Tile,int Steps)> frontier=new Queue<(int,int)>();
         readonly HashSet<int> reached=new HashSet<int>();
+        Dictionary<int,int> predecessor;
         List<RuralSettlement> villages;
         int villageVersion=-1, villageNext;
         int version=-1, next;
@@ -176,13 +177,20 @@ namespace EmpireCraft.Core
         }
 
         // Used by the settlement survey as well as the freight scheduler. Caller must have a live rural settlement and its parent.
-        public int RouteLength(EmpireWorld world,RuralSettlement rural,City parent)
+        public int RouteLength(EmpireWorld world,RuralSettlement rural,City parent)=>TraceLane(world,rural,parent,null);
+
+        // Only a camera following a remote load asks for geometry. Keep the
+        // scheduler's normal reachability check free of predecessor records.
+        public int TraceLane(EmpireWorld world,RuralSettlement rural,City parent,List<int> route)
         {
+            route?.Clear();
+            if(world?.Map==null || rural==null || parent?.World!=world || !parent.Alive)return 0;
             var map=world.Map;
             int start=map.Index(rural.x,rural.y), end=parent.Tile;
             if(start==end || map.Buildings[start] is not (Orbis.Flat.Structure.Road or Orbis.Flat.Structure.Bridge) ||
                 !SettlementGround.RoadTile(map,start) || !SettlementGround.RoadTile(map,end))return 0;
             frontier.Clear(); reached.Clear();
+            if(route!=null)(predecessor??=new Dictionary<int,int>()).Clear();
             reached.Add(start);
             frontier.Enqueue((start,0));
             while(frontier.Count>0 && reached.Count<=256)
@@ -195,7 +203,18 @@ namespace EmpireCraft.Core
                     if(reached.Contains(tile) || tile!=end && map.Buildings[tile] is not (Orbis.Flat.Structure.Road or Orbis.Flat.Structure.Bridge) ||
                         world.TileCity[tile]>=0 && world.RealmAt(tile)!=parent.Realm ||
                         !SettlementGround.RoadTile(map,tile) || !SettlementGround.RoadEdge(map,here,tile))continue;
-                    if(tile==end)return steps+1;
+                    if(tile==end)
+                    {
+                        if(route!=null)
+                        {
+                            route.Add(end);
+                            for(int at=here;at!=start;at=predecessor[at])route.Add(at);
+                            route.Add(start);
+                            route.Reverse();
+                        }
+                        return steps+1;
+                    }
+                    if(route!=null)predecessor[tile]=here;
                     reached.Add(tile);
                     frontier.Enqueue((tile,steps+1));
                 }

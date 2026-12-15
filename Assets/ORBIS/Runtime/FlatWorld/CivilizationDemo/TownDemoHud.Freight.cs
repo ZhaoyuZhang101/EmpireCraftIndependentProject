@@ -97,27 +97,33 @@ namespace Orbis.Flat
 
     public sealed partial class TownCivilizationDemo
     {
+        FreightFocus freightFocus;
+
         void UpdateTrackedShipment()
         {
-            if(nav.MovingShipment==0)return;
+            if(nav.MovingShipment==0){freightFocus=default;return;}
             foreach(var d in empire.OverlandDispatches)
             {
                 if(d.Id!=nav.MovingShipment)continue;
-                if(roads.LocateShipment(d,out var loc))nav.MoveShipment(d.Id,loc);
+                if(roads.LocateShipment(d,out var loc,out var survey))
+                    nav.MoveShipment(d.Id,freightFocus.Follow(d.Id,survey,loc,Time.unscaledDeltaTime));
                 return;
             }
+            freightFocus=default;
             nav.EndPartyTracking();
         }
 
         internal void FindShipment(OverlandDispatch d)
         {
             if(!nav || d==null || d.IsFinished || !empire.OverlandDispatches.Contains(d))return;
-            if(!roads.LocateShipment(d,out var location))
+            if(!roads.LocateShipment(d,out var location,out var survey))
             {
                 if(!byKey.TryGetValue(d.FromSiteKey,out var fallback))return;
                 location=fallback.Location;
             }
             CloseCityWindow();
+            freightFocus=default;
+            freightFocus.Follow(d.Id,survey,location,0);
             nav.TrackShipment(d.Id,location, Mathf.Clamp(nav.PixelsPerTile,190,990),host.CalendarDay);
             refreshIn=0;
         }
@@ -125,25 +131,22 @@ namespace Orbis.Flat
 
     internal sealed partial class TownRoadNetwork
     {
-        internal bool LocateShipment(OverlandDispatch d,out Orbis.Planet.PlanetLocation location)
+        internal bool LocateShipment(OverlandDispatch d,out Orbis.Planet.PlanetLocation location) =>
+            LocateShipment(d,out location,out _);
+
+        internal bool LocateShipment(OverlandDispatch d,out Orbis.Planet.PlanetLocation location,out object survey)
         {
             location=default;
+            survey=null;
             if(d==null || d.IsFinished)return false;
             if(projected.TryGetValue(Pair(d.FromSiteKey,d.ToSiteKey),out var link))
             {
+                survey=link.Road;
                 var carrier=d.IsFreight?ProjectCarrier(link,d):null;
                 location=carrier?.At(carrier.Station) ?? link.TravelAt(d.FromSiteKey==link.A.Key ? d.RoadProgress : 1f-d.RoadProgress);
                 return true;
             }
-            // A distant map may not have a mesh yet. Centre on the paid plan
-            // so the normal visibility pass can publish the exact route.
-            var key=Pair(d.FromSiteKey,d.ToSiteKey);
-            var plan=RoadNetwork.PlanOf(key);
-            if(plan==null || plan.tiles.Count<2)return false;
-            float progress=d.FromSiteKey==key.Item1?d.RoadProgress:1f-d.RoadProgress;
-            int tile=plan.tiles[Mathf.RoundToInt((plan.tiles.Count-1)*progress)];
-            location=Orbis.Planet.PlanetCoordinateSystem.FromMapUV((tile%map.Width+.5)/map.Width,(tile/map.Width+.5)/map.Height);
-            return true;
+            return LocateDistantShipment(d,out location,out survey);
         }
     }
 }

@@ -186,13 +186,20 @@ public static partial class RulesChecks
         var route=Enumerable.Range(18,5).Select(x=>map.Index(x,16)).ToArray();
         var build=RoadConstructionProject.Create(1,map,home.Id,-rural.id,home.Name,rural.name,home.Realm.Name,"Huaxia",route);
         build.Tick(map,2);
+        var survey=new List<int> { -1 };
+        Check(service.TraceLane(world,rural,home,survey)==0 && survey.Count==0,
+            "no detached camera route to a partially built village lane");
         Check(Next()==null && village.Wood==20,"no rural relief before the lane is finished");
         build.Tick(map,30);
+        Check(service.TraceLane(world,rural,home,survey)==route.Length-1 && route.Reverse().SequenceEqual(survey),
+            "the remote follower sees the same stamped path, ordered from village to city");
         var trip=Next();
         Check(trip?.Kind==OverlandDispatchKind.ReconstructionAid && trip.FromSiteKey==-rural.id &&
             village.Wood==8 && village.Stone==4 && village.Fish==19 && trip.Payload.TotalUnits==18 &&
             town.Wood==0 && Next()==null,"village loads spare resources exactly once at its own depot");
         map.Buildings[route[2]]=Structure.None;
+        Check(service.TraceLane(world,rural,home,survey)==0 && survey.Count==0,
+            "a cut road clears the previous camera path, never interpolating over the closed crossing");
         Tick(trip);Tick(trip);
         Check(trip.IsFinished && village.Wood==20 && village.Stone==7 && village.Fish==22 && town.Wood==0,
             "an interrupted lane puts the manifest back in rural stock exactly once");
