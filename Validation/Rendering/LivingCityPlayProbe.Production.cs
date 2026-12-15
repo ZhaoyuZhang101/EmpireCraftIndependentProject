@@ -74,6 +74,38 @@ namespace Orbis.Flat
             return flourRoutes.ContainsKey(b);
         }
 
+        // Cut and restore the active supplier while the bakery is still open.
+        // Only the disposable play probe may edit a local survey this way.
+        internal (int before,int reduced,int restored,bool valid) TestMillClosure()
+        {
+            var oven=OpenRoom;
+            if(oven==null || !flourRoutes.TryGetValue(oven,out var route))return default;
+            var mill=mills[route.source];
+            var old=InteriorFlour;
+            if(ruins.ContainsKey(mill) || old.Received<=0)return default;
+            int before=flourRoutes.Count, reduced=0;
+            bool valid=false;
+            try
+            {
+                ruins.Add(mill,new Scar(1,0,3));
+                CheckFlourClosures();
+                AdvanceShift();
+                var replacement=ProvisionShop(Counter.Mill);
+                reduced=flourRoutes.Count;
+                bool rerouted=flourRoutes.TryGetValue(oven,out var other);
+                valid=replacement!=mill && !flourRoutes.Values.Any(r=>mills[r.source]==mill) &&
+                    (rerouted ? CounterAvailable(mills[other.source]) : InteriorFlour.Received==0);
+            }
+            finally
+            {
+                CheckFlourClosures();
+                ruins.Remove(mill);
+                AdvanceShift();
+            }
+            return (before,reduced,flourRoutes.Count,valid && flourRoutes.TryGetValue(oven,out var back) &&
+                back==route && InteriorFlour.Received==old.Received && InteriorFlour.Dispatched==old.Dispatched);
+        }
+
         internal bool DrawEmptyBench(bool noWorkers)
         {
             var saved=interiorShift;
@@ -588,6 +620,10 @@ namespace Orbis.Flat
                             linked++;
                             Report($"MILL ROUTE destinations={v.InteriorFlourStops} door={v.InteriorFlour.Metres} m "+
                                 $"travel={v.InteriorFlour.Minutes} min received={v.InteriorFlour.Received}");
+                            var closure=v.TestMillClosure();
+                            Report($"MILL RECOVERY links={closure.before}/{closure.reduced}/{closure.restored} valid={closure.valid}");
+                            Check(closure.valid && closure.before>0 && closure.restored==closure.before,
+                                "damaged mill kept supplying a bakery or lost a route after restoration");
                         }
                         if(use==CityInteriorUse.Academy)
                         {

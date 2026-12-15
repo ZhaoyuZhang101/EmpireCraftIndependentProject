@@ -34,8 +34,8 @@ namespace Orbis.Flat
                     provisionOven=b;
                     metres=route.distance;
                 }
-                if(provisionMill==null && mills.Count>0)provisionMill=mills[0];
-                if(provisionOven==null && ovens.Count>0)provisionOven=ovens[0];
+                if(provisionMill==null && mills.Count>0)provisionMill=mills.Find(CounterAvailable);
+                if(provisionOven==null && ovens.Count>0)provisionOven=ovens.Find(CounterAvailable);
                 provisionSurvey=true;
             }
             var shop=station==Station.Mill?provisionMill:station==Station.Oven?provisionOven:provisionKitchen;

@@ -15,9 +15,30 @@ namespace Orbis.Flat
         void ClearFlourRoutes()
         {
             mills.Clear();ovens.Clear();
+            ResetFlourSurvey();
+        }
+
+        void ResetFlourSurvey()
+        {
             flourRoutes.Clear();flourStops.Clear();
-            assignedOvens=false;
+            assignedOvens=provisionSurvey=false;
+            provisionMill=provisionOven=null;
             InteriorFlour=default;
+        }
+
+        // Called on the old and new damage sets at survey boundaries.
+        // Leave shop ranks and the paid invoice alone. Only a closed or
+        // reopened mill/bakery needs a fresh catchment, lazily on demand.
+        void CheckFlourClosures()
+        {
+            if(!assignedOvens || ruins.Count==0)return;
+            foreach(var b in ruins.Keys)
+            {
+                if(!supplyIndex.TryGetValue((b,1),out var slot) || slot.material!=CityInteriorInput.Grain ||
+                    !mills.Contains(b) && !ovens.Contains(b))continue;
+                ResetFlourSurvey();
+                return;
+            }
         }
 
         void SurveyBakeries()
@@ -26,6 +47,7 @@ namespace Orbis.Flat
             assignedOvens=true;
             MeasureSupplyLinks(mills,ovens,(bakery,mill,metres)=>
             {
+                if(!CounterAvailable(bakery))return;
                 flourStops.TryGetValue(mill,out int stop);
                 flourRoutes[bakery]=(mill,stop,metres);
                 flourStops[mill]=stop+1;
@@ -68,6 +90,7 @@ namespace Orbis.Flat
             }
             for(int i=0;i<sources.Count;i++)
             {
+                if(!CounterAvailable(sources[i]))continue;
                 int node=Door(sources[i],out int cost);
                 if(node>=0)Reach(node,cost,i);
             }
@@ -102,7 +125,7 @@ namespace Orbis.Flat
             SurveyBakeries();
             if(!flourRoutes.TryGetValue(OpenRoom,out var route))return false;
             var mill=mills[route.source];
-            if(IsSiteWork(mill) || !supplyIndex.TryGetValue((mill,1),out var source) ||
+            if(!CounterAvailable(mill) || !supplyIndex.TryGetValue((mill,1),out var source) ||
                 source.material!=CityInteriorInput.Grain || ProgramOf(mill,1)!=CityInteriorUse.Mill)return false;
             int count=businessCounts[(int)source.material];
             var bag=ShopStock(CityInteriorUse.Mill,source.rank,count,people,out _);

@@ -79,6 +79,7 @@ namespace Orbis.Flat
             repairTarget=null;
             joinery=null;
             joineryDistance=0;
+            CheckFlourClosures();
             ruins.Clear();
             Array.Clear(damagedRings,0,damagedRings.Length);
             Array.Clear(surveyedStreets,0,surveyedStreets.Length);
@@ -136,6 +137,7 @@ namespace Orbis.Flat
             practiceInStreet=drill;
             recentIncident=null;
             surveyedIncident=incidentKey;
+            CheckFlourClosures();
             ruins.Clear();
             if (repairTarget!=null) construction.Remove(repairTarget);
             repairTarget=null;
@@ -163,6 +165,7 @@ namespace Orbis.Flat
                 }
             }
             if(OpenRoom!=null && ruins.ContainsKey(OpenRoom)) CloseRoom();
+            CheckFlourClosures();
             SurveyJoinery();
             ReserveRepairShift(StaffingRepair());
         }
