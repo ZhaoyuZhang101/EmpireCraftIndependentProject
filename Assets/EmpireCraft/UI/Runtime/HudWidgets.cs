@@ -11,6 +11,9 @@ namespace EmpireCraft.UI
     public sealed class HudTool
     {
         public string Name, Icon, Hint;
+        // 摆在主界面案上时：短名(空着就用 Name)、外壳图标、前面空一格
+        public string Short, Art;
+        public bool Gap;
         public Action Run;
         public Func<bool> IsOn;
         public bool Opener, StayOpen;
@@ -30,6 +33,7 @@ namespace EmpireCraft.UI
         public bool Brush, Legend, DirectRail;
         public readonly List<HudCategory> Categories = new List<HudCategory>();
         public readonly List<HudTool> RailShortcuts = new List<HudTool>();
+        public readonly List<HudTool> Desk = new List<HudTool>();   // 这一模式案上摆的工具，按次序
     }
 
     // Element factory for the pixel-frame HUD. All clickable things are plain VisualElements
@@ -233,7 +237,7 @@ namespace EmpireCraft.UI
     // whose collapsed thumbnail pill is also independently draggable and restores on click.
     public sealed class HudFloatingPanel
     {
-        const string PrefPrefix = "EmpireCraft.HudPanel.";
+        const string PrefPrefix = "EmpireCraft.HudPanel2.";   // 2：主界面换成翘头案，旧版式记下的位置作废
         const float DragThresholdSq = 25f; // 5 px
 
         public readonly string Id;
@@ -313,10 +317,12 @@ namespace EmpireCraft.UI
 
             // Build the compact draggable collapsed thumbnail pill.
             Pill = new VisualElement { name = "ecPill_" + id, tooltip = "点击展开「" + pillText + "」，按住可拖动位置" };
-            Pill.AddToClassList("ec-frame");
             Pill.AddToClassList("ec-pill");
+            ShellSkin.Frame(Pill, ShellStyle.Window);
+            ShellFont.Apply(Pill);
             Pill.AddToClassList("ec-hidden");
             pillIconEl = Hud.Icon(pillIcon, "ec-sm");
+            pillIconEl.style.backgroundImage = new StyleBackground(ShellArt.Icon(pillIcon));
             pillIconEl.EnableInClassList("ec-hidden", string.IsNullOrEmpty(pillIcon));
             pillLabelEl = Hud.Text(pillText, "ec-pill-label");
             var plus = Hud.Text("+", "ec-pill-plus");
@@ -350,7 +356,7 @@ namespace EmpireCraft.UI
         {
             if (icon != null)
             {
-                Hud.SetIcon(pillIconEl, icon);
+                pillIconEl.style.backgroundImage = new StyleBackground(ShellArt.Icon(icon));
                 pillIconEl.EnableInClassList("ec-hidden", string.IsNullOrEmpty(icon));
             }
             if (!string.IsNullOrEmpty(text) && pillLabelEl.text != text)

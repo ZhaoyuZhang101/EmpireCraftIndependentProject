@@ -215,7 +215,7 @@ namespace Orbis.Flat
             {
                 var item = items[i];
                 if (!item.OnScreen || string.IsNullOrWhiteSpace(item.Text)) continue;
-                hudFeed.Insert(0, ("第 " + YearOf(w, item.Month) + " 年 " + (item.Month % 12 + 1) + " 月", item.Text.Trim()));
+                hudFeed.Insert(0, (YearText(w, item.Month) + " 年" + MonthName(item.Month), item.Text.Trim()));
                 added = true;
             }
             while (hudFeed.Count > HudFeedRows) hudFeed.RemoveAt(hudFeed.Count - 1);

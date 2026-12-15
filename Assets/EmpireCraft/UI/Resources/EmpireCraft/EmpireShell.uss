@@ -1,0 +1,17 @@
+/* 宽窗口的外壳(Runtime/Shell)。框、字、颜色都在代码里按像素画，这里只放窗口摆在哪、滚动条与输入框。
+   在 EmpireHudStyle.uss 与各主题之后载入，所有主题共用。 */
+.ec-shell { position: absolute; left: 50%; top: 50%; translate: -50% -50%; font-size: 15px; }
+.ec-shell .ec-shell-main > .unity-scroll-view__content-and-vertical-scroll-container > .unity-scroll-view__content-viewport { margin-right: 4px; }
+.ec-shell-hit:hover { background-color: rgba(255, 239, 196, 0.06); }
+.ec-shell-hit:active { background-color: rgba(0, 0, 0, 0.16); }
+
+.ec-shell .unity-scroller--vertical { width: 8px; min-width: 8px; border-width: 0; background-color: rgb(29, 31, 25); }
+.ec-shell .unity-scroller--vertical > .unity-scroller__low-button,
+.ec-shell .unity-scroller--vertical > .unity-scroller__high-button { display: none; }
+.ec-shell .unity-scroller--vertical > .unity-scroller__slider { margin: 0; width: 8px; }
+.ec-shell .unity-scroller--vertical .unity-base-slider__tracker { width: 8px; left: 0; margin: 0; border-width: 2px; border-radius: 0; border-color: rgb(21, 22, 18); background-color: rgb(29, 31, 25); }
+.ec-shell .unity-scroller--vertical .unity-base-slider__dragger { width: 8px; left: 0; margin: 0; border-width: 2px; border-radius: 0; border-color: rgb(122, 97, 50); background-color: rgb(23, 20, 15); }
+
+.ec-shell-input { margin: 0; padding: 0; background-color: rgba(0, 0, 0, 0); }
+.ec-shell-input > .unity-base-text-field__input { margin: 0; padding: 0 4px; border-width: 0; border-radius: 0; background-color: rgba(0, 0, 0, 0); background-image: none; color: rgb(230, 224, 208); font-size: 15px; -unity-text-align: middle-left; }
+.ec-shell .ec-savename > .unity-base-text-field__input { border-width: 2px; border-color: rgb(122, 97, 50); background-color: rgb(23, 20, 15); min-height: 32px; }

@@ -19,6 +19,10 @@ namespace EmpireCraft.EditorTools
             importer.alphaIsTransparency = true;
             importer.wrapMode = TextureWrapMode.Clamp;
             importer.sRGBTexture = true;
+            // 外壳图标要按像素算出灰掉的版本；人像是平滑画稿，用双线性
+            string path = assetPath.Replace('\\', '/');
+            if (path.Contains("/Shell/Icons/")) importer.isReadable = true;
+            if (path.Contains("/Shell/People/")) { importer.filterMode = FilterMode.Bilinear; importer.mipmapEnabled = true; }
         }
     }
 }

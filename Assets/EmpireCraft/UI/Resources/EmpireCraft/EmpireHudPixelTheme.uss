@@ -102,16 +102,7 @@
 .theme-pixel .ec-hud .ec-mapview-tab.ec-on > .ec-label { color: var(--ec-gold); }
 .theme-pixel .ec-hud .ec-mapview-chip.ec-on { border-color: var(--ec-gold); background-image: none; background-color: var(--ec-title); }
 .theme-pixel .ec-hud .ec-mapview-chip.ec-on > .ec-label { color: var(--ec-gold); }
-.theme-pixel #ecEra,
-.theme-pixel #ecViews,
-.theme-pixel #ecRail,
-.theme-pixel #ecPop,
-.theme-pixel #ecInfo,
-.theme-pixel #ecLegend,
-.theme-pixel #ecFeed,
-.theme-pixel #ecBrush,
-.theme-pixel .ec-mapview-bar,
-.theme-pixel.ec-hud-on .minimap-frame { background-image: resource("EmpireCraft/Frames/Pixel/card_dim"); }
+.theme-pixel #ecPop { background-image: resource("EmpireCraft/Frames/Pixel/card_dim"); }
 
 /* ---------- hand rules (host.html details the lacquer copy has no counterpart for) ---------- */
 .theme-pixel .ec-ch { border-bottom-width: 1px; border-bottom-color: var(--ec-line); }

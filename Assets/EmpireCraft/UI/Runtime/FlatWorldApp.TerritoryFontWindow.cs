@@ -24,8 +24,8 @@ namespace Orbis.Flat
             if (hudWindowKey == "fonts") { CloseHudWindow(); return; }
             if (!fontsHooked) { fontsHooked = true; TerritoryFonts.Changed += () => { aw3LabelRevision = -1; UpdateAW3MapLabels(); }; }
             fontSearch = ""; fontPage = 0;
-            var win = new ArchiveWindow("铭牌字体", "iconKingdom", CloseHudWindow, "styles", "others", "fallback");
-            win.Rail = BuildFontsRail;
+            var win = new ArchiveWindow("铭牌字体", "calligraphy", CloseHudWindow, "styles", "others", "fallback");
+            win.Rail = FontsRail;
             win.Main = BuildFontsPage;
             OpenHudWindow("fonts", win);
         }
@@ -51,19 +51,12 @@ namespace Orbis.Flat
             return r?.Name ?? "大晋";
         }
 
-        void BuildFontsRail(ArchiveWindow x, VisualElement rail)
+        ShellRail FontsRail(ArchiveWindow x)
         {
-            var now = Arc.InfoCard("当前", null, Arc.Badge(FontModeText(), "g"));
-            now.Add(FontSample(SampleRealmName(), TerritoryFonts.Main, 28));
-            now.Add(Arc.Note(FontNameText(TerritoryFonts.Resolved())));
-            rail.Add(now);
-            var menu = Arc.Card();
-            menu.Add(Arc.MenuItem("iconKingdom", "传统书体", TerritoryFonts.Traditional().Count.ToString(), x.Page == "styles", () => { fontPage = 0; x.Go("styles"); }));
-            menu.Add(Arc.MenuItem("iconHistory", "其他字体", TerritoryFonts.Others().Count.ToString(), x.Page == "others", () => { fontPage = 0; x.Go("others"); }));
-            menu.Add(Arc.MenuItem("iconQuestionMark", "兜底与国号", null, x.Page == "fallback", () => x.Go("fallback")));
-            rail.Add(menu);
-            rail.Add(Arc.Steps("怎么用", "iconQuestionMark", "新装的字体：右键「为所有用户安装」，再按「重新扫描」",
-                (Arc.StepState.Now, "在字体卡上按「选用」"), (Arc.StepState.Todo, "地图上的国名当场换字")));
+            return ShellRail.Of("brush", FontModeText(), FontNameText(TerritoryFonts.Resolved()))
+                .Nav("styles", "brush", "传统书体", TerritoryFonts.Traditional().Count.ToString(), open: () => { fontPage = 0; x.Go("styles"); }, on: x.Page == "styles")
+                .Nav("others", "book", "其他字体", TerritoryFonts.Others().Count.ToString(), open: () => { fontPage = 0; x.Go("others"); }, on: x.Page == "others")
+                .Nav("fallback", "seal", "兜底与国号");
         }
 
         void BuildFontsPage(ArchiveWindow x, VisualElement page)

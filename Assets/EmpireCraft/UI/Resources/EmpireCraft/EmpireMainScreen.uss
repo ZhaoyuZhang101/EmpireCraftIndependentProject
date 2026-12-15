@@ -1,0 +1,135 @@
+/* 星球主界面(Runtime/FlatWorldApp.MainScreen.cs)：顶栏、左列、翘头案、木框小地图、图层选单。
+   最后载入，各主题共用；框由 ShellPaint 画，这里放位置、字与状态。 */
+.ec-hud-on .ec-word { margin: 0; padding: 0; color: rgb(230, 224, 208); font-size: 15px; white-space: nowrap; -unity-text-align: middle-center; -unity-font-style: normal; }
+
+/* ---------- 顶栏 ---------- */
+.ec-main-top { position: absolute; left: 8px; right: 8px; top: 8px; height: 60px; padding: 8px; }
+.ec-main-strip { flex-grow: 1; flex-direction: row; align-items: center; justify-content: space-between; padding: 0 10px 0 12px; }
+.ec-main-era { flex-direction: row; align-items: center; }
+.ec-main-date { flex-direction: row; align-items: center; margin-right: 14px; }
+#ecDate { margin: 0 0 0 8px; padding: 0; color: rgb(255, 239, 196); font-size: 19px; white-space: nowrap; -unity-text-align: middle-left; -unity-font-style: normal; }
+.ec-main-clock, .ec-main-views { flex-direction: row; align-items: center; }
+.ec-top-btn { height: 30px; margin-right: 4px; flex-shrink: 0; }
+.ec-top-btn:hover { background-color: rgba(255, 239, 196, 0.1); }
+.ec-top-word { flex-direction: row; align-items: center; padding: 0 9px 0 7px; margin: 0 0 0 5px; }
+.ec-top-word > .ec-word { margin-left: 5px; }
+.ec-top-btn.ec-lit > .ec-word { color: rgb(240, 204, 112); }
+.ec-top-btn > .ec-ink-on, .ec-top-btn.ec-lit > .ec-ink { display: none; }
+.ec-top-btn.ec-lit > .ec-ink-on { display: flex; }
+.ec-main-facts { position: absolute; left: 0; right: 0; top: 0; bottom: 0; flex-direction: row; align-items: center; justify-content: center; }
+.ec-top-fact { flex-direction: row; align-items: center; margin: 0 11px; }
+.ec-hud-on .ec-top-num { font-size: 16px; margin-left: 5px; }
+
+/* ---------- 翘头案 ---------- */
+.ec-desk { position: absolute; left: 200px; bottom: -4px; width: 900px; height: 96px; }
+.ec-desk-half { position: absolute; top: 0; height: 96px; overflow: hidden; }
+#ecDeskLeft { left: 0; }
+#ecDeskRight { right: 0; }
+#ecModes { position: absolute; left: 38px; top: 0; width: 172px; height: 28px; }
+.ec-tablet-on, .ec-tablet.ec-on > .ec-tablet-off { display: none; }
+.ec-tablet.ec-on > .ec-tablet-on { display: flex; }
+.ec-tablet:hover > .ec-tablet-off { -unity-background-image-tint-color: rgb(255, 244, 214); }
+.ec-hud-on .ec-tablet-text { position: absolute; left: 12px; top: 18px; width: 20px; height: 40px; font-size: 16px; white-space: normal; }
+.ec-hud-on .ec-tablet.ec-on > .ec-tablet-text { color: rgb(255, 239, 196); }
+#ecRail { position: absolute; left: 222px; top: 0; }
+#ecRailList { position: absolute; left: 0; top: -44px; height: 98px; flex-direction: row; }
+.ec-desk-tool { width: 60px; height: 98px; flex-shrink: 0; }
+.ec-desk-tool > .ec-desk-icon { left: 50%; top: 12px; translate: -50% 0; }
+.ec-desk-tool > .ec-desk-glow { left: 50%; top: 4px; translate: -50% 0; display: none; }
+.ec-desk-tool > .ec-desk-shade { left: 50%; top: 64px; translate: -50% 0; background-color: rgba(0, 0, 0, 0.36); }
+.ec-hud-on .ec-desk-cap { position: absolute; left: -8px; right: -8px; top: 75px; height: 20px; }
+.ec-hud-on .ec-desk-tight .ec-desk-cap { font-size: 13px; }
+.ec-desk-tool:hover > .ec-desk-icon { top: 10px; }
+.ec-desk-tool:hover > .ec-desk-cap { color: rgb(255, 239, 196); }
+.ec-desk-tool.ec-sel > .ec-desk-icon { top: 6px; }
+.ec-desk-tool.ec-sel > .ec-desk-glow { display: flex; }
+.ec-hud-on .ec-desk-tool.ec-sel > .ec-desk-cap { color: rgb(240, 204, 112); }
+.ec-desk-tool.ec-off { opacity: 0.5; }
+.ec-hud-on #ecDeskHint { position: absolute; left: 56px; right: 56px; top: 54px; height: 22px; color: rgb(243, 235, 216); overflow: hidden; }
+
+/* ---------- 小案与木框 ---------- */
+.ec-hud-on .minimap-frame, .ec-hud-on.theme-pixel .minimap-frame, .ec-hud-on.theme-lacquer .minimap-frame,
+.ec-hud-on.theme-star .minimap-frame, .ec-hud-on.theme-atlas .minimap-frame, .ec-hud-on.theme-slate .minimap-frame {
+    right: 4px; bottom: 0; width: 224px; height: 190px; padding: 0; border-width: 0; overflow: visible;
+    background-image: none; background-color: rgba(0, 0, 0, 0);
+}
+.ec-hud-on .minimap { flex-grow: 0; background-color: rgba(0, 0, 0, 0); }
+.ec-mini-views { flex-direction: row; }
+.ec-mini-word { flex-grow: 1; flex-basis: 0; justify-content: center; }
+.ec-mini-word:hover > .ec-word, .ec-mini-layer:hover > .ec-word { color: rgb(255, 239, 196); }
+.ec-hud-on .ec-mini-word.ec-sel > .ec-word { color: rgb(240, 204, 112); }
+.ec-mini-layer { justify-content: center; }
+.ec-hud-on .ec-mini-layer > .ec-word { color: rgb(243, 235, 216); }
+.ec-hud-on .map-scale { left: auto; right: 4px; bottom: 192px; width: 224px; padding: 0; background-color: rgba(0, 0, 0, 0); }
+.ec-hud-on .map-scale Label { font-size: 13px; color: rgb(230, 224, 208); margin: 0 0 2px 0; padding: 1px 6px; background-color: rgba(15, 13, 10, 0.62); }
+
+/* ---------- 左列 ---------- */
+.ec-main-feed { position: absolute; left: 8px; top: 76px; width: 330px; padding: 13px; }
+.ec-main-card { padding: 9px 11px; }
+.ec-main-head { flex-direction: row; align-items: center; height: 28px; margin-bottom: 8px; border-bottom-width: 2px; border-bottom-color: rgb(69, 74, 59); flex-shrink: 0; }
+.ec-main-head > .ec-main-icon { width: 28px; height: 28px; margin: -4px 6px 0 0; flex-shrink: 0; }
+.ec-hud-on .ec-main-title { margin: 0; padding: 0 0 4px 0; color: rgb(232, 188, 85); font-size: 16px; -unity-font-style: normal; white-space: nowrap; }
+.ec-main-actions { flex-direction: row; margin-left: auto; align-items: center; }
+.ec-main-x { width: 26px; height: 26px; margin-left: 4px; align-items: center; justify-content: center; flex-shrink: 0; }
+.ec-main-head .ec-main-x { width: 22px; height: 22px; margin-bottom: 4px; }
+.ec-main-x:hover > .ec-word { color: rgb(240, 204, 112); }
+
+.ec-main-info { position: absolute; left: 8px; top: 270px; width: 330px; padding: 13px; overflow: hidden; }
+.ec-main-nation { flex-direction: row; align-items: center; height: 42px; padding: 0 7px 0 9px; flex-shrink: 0; }
+.ec-main-flag { width: 42px; height: 30px; flex-shrink: 0; }
+.ec-main-flag.ec-main-flag-icon { width: 28px; height: 28px; }
+.ec-hud-on #ecInfoTitle { margin: 0 0 0 9px; padding: 0; color: rgb(255, 239, 196); font-size: 18px; -unity-font-style: normal; white-space: nowrap; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; }
+.ec-hud-on #ecInfoNote { margin: 0 6px 0 8px; padding: 0; color: rgb(200, 196, 180); font-size: 13px; white-space: nowrap; flex-shrink: 1; overflow: hidden; }
+#ecInfoNation { margin-top: 8px; flex-shrink: 0; }
+#ecInfoRows { margin-top: 8px; flex-shrink: 1; min-height: 0; }
+#ecInfoRows .ec-row { background-color: rgb(29, 31, 25); padding: 0 8px; margin: 0 0 3px 0; border-width: 0; min-height: 30px; }
+#ecInfoRows .ec-row > Label { margin: 0; padding: 4px 0; }
+#ecInfoRows .ec-row-key { min-width: 66px; color: rgb(141, 150, 144); font-size: 14px; -unity-font-style: normal; }
+#ecInfoRows .ec-row-val { color: rgb(230, 224, 208); font-size: 14px; -unity-font-style: normal; white-space: normal; }
+#ecInfoButtons { flex-direction: row; flex-wrap: wrap; margin: 5px 0 0 0; flex-shrink: 0; }
+.ec-main-act { height: 32px; padding: 0 12px; margin: 0 6px 0 0; justify-content: center; flex-grow: 1; }
+.ec-main-act:hover > .ec-label { color: rgb(255, 239, 196); }
+.ec-hud-on .ec-hud .ec-main-act > .ec-label { color: rgb(230, 224, 208); font-size: 15px; -unity-font-style: normal; }
+
+.ec-hud .ec-legend { left: 8px; bottom: 8px; width: 330px; max-height: 136px; padding: 11px 13px; }
+.ec-hud .ec-legend .ec-legend-text { font-size: 13px; color: rgb(200, 196, 180); }
+
+/* ---------- 笔刷条 ---------- */
+.ec-hud .ec-brush { left: 50%; bottom: 140px; padding: 9px 11px; }
+.ec-hud .ec-brush .ec-chip { min-height: 30px; height: 30px; padding: 0 11px; margin: 0 5px 0 0; justify-content: center; }
+.ec-hud .ec-brush .ec-chip > .ec-label { font-size: 15px; -unity-font-style: normal; color: rgb(169, 175, 162); }
+.ec-hud .ec-brush .ec-chip:hover > .ec-label { color: rgb(255, 239, 196); }
+.ec-hud .ec-brush .ec-chip.ec-sel > .ec-label { color: rgb(240, 204, 112); }
+.ec-hud .ec-brush .ec-label { font-size: 15px; color: rgb(230, 224, 208); -unity-font-style: normal; }
+.ec-hud .ec-brush .ec-brush-lab, .ec-hud .ec-brush .ec-brush-hint { font-size: 15px; color: rgb(141, 150, 144); margin: 0 7px 0 4px; }
+.ec-hud .ec-brush .ec-brush-hint { max-width: 360px; }
+.ec-hud .ec-brush .ec-ch-title { font-size: 16px; color: rgb(232, 188, 85); margin: 0 8px 0 2px; -unity-font-style: normal; }
+
+/* ---------- 图层选单 ---------- */
+.ec-layers { position: absolute; flex-direction: column; align-items: stretch; padding: 12px; }
+.ec-layers .ec-mapview-tabs { border-bottom-width: 2px; border-bottom-color: rgb(69, 74, 59); margin-bottom: 8px; }
+.ec-layers .ec-mapview-tab { padding: 2px 2px 5px 2px; }
+.ec-layers .ec-mapview-tab > .ec-icon { width: 28px; height: 28px; }
+.ec-hud .ec-layers .ec-mapview-tab > .ec-label { font-size: 15px; color: rgb(169, 175, 162); -unity-font-style: normal; }
+.ec-hud .ec-layers .ec-mapview-tab.ec-on > .ec-label, .ec-hud .ec-layers .ec-mapview-tab.ec-mapview-live > .ec-label { color: rgb(240, 204, 112); }
+.ec-hud .ec-layers .ec-mapview-tab.ec-on { border-bottom-color: rgb(176, 138, 62); }
+.ec-hud .ec-layers .ec-mapview-chip { width: auto; height: 30px; padding: 0 11px; margin: 0 5px 5px 0; border-width: 0; border-radius: 0; background-color: rgba(0, 0, 0, 0); }
+.ec-hud .ec-layers .ec-mapview-chip > .ec-label { font-size: 15px; color: rgb(169, 175, 162); -unity-font-style: normal; }
+.ec-hud .ec-layers .ec-mapview-chip:hover > .ec-label { color: rgb(255, 239, 196); }
+.ec-hud .ec-layers .ec-mapview-chip.ec-on > .ec-label { color: rgb(240, 204, 112); }
+
+/* 收起后的小牌 */
+.ec-hud-on .ec-pill { min-height: 40px; padding: 0 14px; border-width: 0; background-image: none; }
+.ec-hud-on .ec-pill > .ec-pill-label { font-size: 16px; color: rgb(232, 188, 85); -unity-font-style: normal; }
+.ec-hud-on .ec-pill > .ec-pill-plus { font-size: 16px; color: rgb(141, 150, 144); -unity-font-style: normal; }
+.ec-hud-on .ec-pill:hover > .ec-pill-label { color: rgb(255, 239, 196); }
+
+/* 图例里的小钮与小标题，跟案上同一套字 */
+.ec-hud .ec-legend .ec-min-btn { background-image: none; background-color: rgb(29, 31, 25); border-width: 1px; border-color: rgb(74, 78, 66); border-radius: 0; height: 24px; padding: 0 7px; margin: 0 4px 4px 0; }
+.ec-hud .ec-legend .ec-min-btn > .ec-min-btn-text { font-size: 14px; color: rgb(169, 175, 162); -unity-font-style: normal; text-shadow: 0 0 0 rgba(0, 0, 0, 0); }
+.ec-hud .ec-legend .ec-min-btn:hover > .ec-min-btn-text { color: rgb(255, 239, 196); }
+.ec-hud .ec-legend .ec-min-btn.ec-on, .ec-hud .ec-legend .ec-min-btn.ec-sel { border-color: rgb(192, 146, 58); }
+.ec-hud .ec-legend .ec-min-btn.ec-on > .ec-min-btn-text, .ec-hud .ec-legend .ec-min-btn.ec-sel > .ec-min-btn-text { color: rgb(240, 204, 112); }
+.ec-hud .ec-legend .ec-legend-text { -unity-font-style: normal; }
+.ec-hud .ec-legend.ec-parchment-open { max-height: 250px; }
+.ec-hud .ec-legend.ec-parchment-open.ec-parchment-has-status { max-height: 310px; }

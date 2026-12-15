@@ -1032,9 +1032,7 @@
 .ec-camera-aid.ec-on > .ec-min-btn-text { color: var(--ec-gold); }
 
 /* Secondary HUD panels use the quiet frame; only the main mode bar keeps the gilded corners. */
-.theme-lacquer #ecEra, .theme-lacquer #ecViews, .theme-lacquer #ecRail, .theme-lacquer #ecPop,
-.theme-lacquer #ecInfo, .theme-lacquer #ecLegend, .theme-lacquer #ecFeed, .theme-lacquer #ecBrush,
-.theme-lacquer .ec-mapview-bar, .theme-lacquer.ec-hud-on .minimap-frame {
+.theme-lacquer #ecPop {
     background-image: resource("EmpireCraft/Frames/Lacquer/card_dim");
 }
 

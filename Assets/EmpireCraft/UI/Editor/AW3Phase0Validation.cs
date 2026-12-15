@@ -146,8 +146,8 @@ namespace EmpireCraft.EditorTools
                         var legend = Get<VisualElement>(app, "hudLegend");
                         var feed = Get<VisualElement>(app, "hud")?.Q("ecFeed");
                         if (legend != null && feed != null)
-                            Check(legend.worldBound.yMax <= feed.worldBound.yMin - 4f,
-                                $"Legend with AW3 sub-mode bar stays disjoint from bottom-left feed (legendYMax={legend.worldBound.yMax:F1}, feedYMin={feed.worldBound.yMin:F1})");
+                            Check(!legend.worldBound.Overlaps(feed.worldBound),
+                                $"Legend with AW3 sub-mode bar stays disjoint from the feed (legendYMin={legend.worldBound.yMin:F1}, feedYMax={feed.worldBound.yMax:F1})");
                         CaptureComposite(app, cam, nav, Path.Combine(outDir, "01_globe_beiwei_standard.png"));
                         CheckTerritoryPixels(app, nav, cam, core, map);
 

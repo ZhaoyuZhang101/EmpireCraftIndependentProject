@@ -864,6 +864,8 @@ namespace EmpireCraft.UI
             catch (Exception e) { Debug.LogWarning("[EmpireCraft] wiki flag: " + e.Message); return null; }
         }
 
+        internal static Texture2D FlagOfPolity(EmpireWorld w, int polityId) => PolityFlagTexture(w, polityId, false);
+
         static Texture2D HistoryFlagTexture(EmpireWorld w, int polityId, string flagKey)
         {
             if (string.IsNullOrEmpty(flagKey)) return PolityFlagTexture(w, polityId, false);
