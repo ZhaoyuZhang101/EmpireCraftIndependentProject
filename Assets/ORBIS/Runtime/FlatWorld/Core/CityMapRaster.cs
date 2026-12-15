@@ -506,6 +506,13 @@ namespace Orbis.Flat
                     Rect(.01,-.37+.14*row,.76,.065,role==CountryTrade.Fish?pale:timber);
             }
 
+            // Open shop courts have their own entrance and planting strip.
+            // Keeping them out of the city-wide soil distance field avoids
+            // a large pale square around a lone building in a meadow.
+            bool ShopCourt(CityLot lot)=>city.Era==5 && lot.Frontage && lot.Outline?.Count==4 &&
+                lot.Buildings.Count==1 && (lot.Buildings[0].Kind==CityBuildingKind.Market ||
+                    CityLandmarkPlanner.AdaptedShop(lot.Buildings[0]));
+
             int blockAlpha = 246;
             if(city.Era<=1 && city.Site.Twins.Length>0)
                 foreach(var wall in city.Walls)
@@ -538,12 +545,12 @@ namespace Orbis.Flat
                         Line(CityPoint.Lerp(q[0],q[3],s),CityPoint.Lerp(q[1],q[2],s),.12,(108,101,70),.43,55);
                     }
                 }
-                else if (lot.Frontage && CityLayout.HasYard(lot)) Fill(lot.Outline, veil, blockAlpha, true);
+                else if (lot.Frontage && CityLayout.HasYard(lot) && !ShopCourt(lot)) Fill(lot.Outline, veil, blockAlpha, true);
             }
             // far away, where single houses are not drawn, built lots read as a denser tone
             if (!detail && !rural)
                 foreach (var lot in layout.Lots)
-                    if (lot.Buildings.Count > 0 && lot.Zone != CityZone.Park && lot.Zone != CityZone.Field)
+                    if (lot.Buildings.Count > 0 && lot.Zone != CityZone.Park && lot.Zone != CityZone.Field && !ShopCourt(lot))
                         Fill(lot.Outline, Mix(veil, old ? ((byte)206, (byte)190, (byte)166) : ((byte)206, (byte)200, (byte)196), .36), 250, true);
             // A village has small measured yards around each farmhouse.
             if (detail && !rural)
@@ -552,7 +559,7 @@ namespace Orbis.Flat
                 foreach (var lot in layout.Lots)
                     foreach (var b in lot.Buildings)
                     {
-                        if (b.Footprint == null || b.Footprint.Length != 4 || !Yard(b.Kind, out var yardColour, out double margin, out int yardAlpha)) continue;
+                        if (b.Footprint == null || b.Footprint.Length != 4 || ShopCourt(lot) || !Yard(b.Kind, out var yardColour, out double margin, out int yardAlpha)) continue;
                         // beaten earth is the local soil, packed pale
                         if (b.Kind == CityBuildingKind.House || b.Kind == CityBuildingKind.Hut || b.Kind == CityBuildingKind.Longhouse
                             || b.Kind == CityBuildingKind.Store || b.Kind == CityBuildingKind.Kiln) { yardColour = beaten; yardAlpha = 250; }
@@ -625,6 +632,100 @@ namespace Orbis.Flat
             CityBuilding restoring=null;
             var losses=repair?.Losses(city,layout,enclosures,out restoring);
 
+            // Paint isolated commercial forecourts after the terrain feather.
+            // A path follows the surveyed perpendicular to the nearest street.
+            void Court(CityLot lot)
+            {
+                var b=lot.Buildings[0];
+                double distance=29;
+                var door=b.Centre;
+                foreach(int id in g.EdgesNear(b.Centre,b.Centre,distance))
+                {
+                    var e=g.Edges[id];
+                    if(!e.Alive || e.Bridge || e.Class>=StreetClass.Expressway)continue;
+                    var a=g.PA(e);var z=g.PB(e);
+                    double d=CityGeometry.SegmentDistance(b.Centre,a,z,out double t);
+                    if(d>=distance)continue;
+                    var foot=CityPoint.Lerp(a,z,t);
+                    // An adjacent alley at a corner may be nearer but it
+                    // cannot move the front door to the side of the shop.
+                    if(CityPoint.Dot(b.Centre-foot,b.Axis.Perp)<d*.92 ||
+                       d>b.Depth*.5+g.RoadHalfWidth(e.Class)+3.9)continue;
+                    distance=d;door=foot;
+                }
+                Fill(lot.Outline,(178,195,159),183,true);
+                if(distance>=29)return;
+                var u=(door-b.Centre).Normalized;
+                var portico=b.Centre+u*(Math.Min(b.Width,b.Depth)*.43);
+                var apron=CityGeometry.Quad((portico+door)*.5,u,(door-portico).Length*.5,2.15);
+                var surveyPad=CityGeometry.Quad((portico+door)*.5,u,(door-portico).Length*.5,1.6);
+                if(!CityLayout.GroundOnBank(city,apron))return;
+                Fill(apron,(212,205,188),248,true);
+                Fill(surveyPad,(240,230,213),242,true);
+            }
+
+            var shadow=new CityPoint[4];
+            if(city.Era>=4 && !rural)
+            {
+                foreach(var lot in layout.Lots)if(ShopCourt(lot))Court(lot);
+                // Low, consistent cartographic relief. Cast onto the ground
+                // before painting any roof so adjacent outlines always win.
+                foreach(var lot in layout.Lots)
+                foreach(var b in lot.Buildings)
+                {
+                    if(b.Footprint?.Length!=4 || b.Facility!=null || b.Construction>0 ||
+                       b.Storeys<3 || !detail && !ShopCourt(lot) ||
+                       Math.Max(Math.Abs(b.Centre.X-c.X),Math.Abs(b.Centre.Y-c.Y))>halfExtent+b.Width+b.Depth)continue;
+                    var offset=new CityPoint(.68,-1)*Math.Min(3.45,.92+b.Storeys*.24);
+                    for(int i=0;i<4;i++)shadow[i]=b.Footprint[i]+offset;
+                    Fill(shadow,(75,86,97),89,true);
+                }
+            }
+
+            void UpperFloors(CityBuilding b)
+            {
+                var fp=b.Footprint;
+                var edge=CityLandmarkPlanner.AdaptedShop(b)?((byte)119,(byte)126,(byte)134):((byte)129,(byte)136,(byte)149);
+                Fill(fp,edge);
+                // At small scales a single, cool inset communicates the
+                // parapet. Only draw plant rooms above their sampling limit.
+                double trim=Math.Clamp(mpp*.82,.42,1.43);
+                double u=b.Width*.5-trim,z=b.Depth*.5-trim;
+                if(u<.55 || z<.55)return;
+                CityPoint along=b.Axis*u,inside=b.Axis.Perp*z;
+                var roof=b.Centre;
+                if(!CityGeometry.Contains(fp,roof+along+inside) || !CityGeometry.Contains(fp,roof-along+inside) ||
+                    !CityGeometry.Contains(fp,roof+along-inside) || !CityGeometry.Contains(fp,roof-along-inside))return;
+                void Panel(double x,double y,double w,double h,(byte,byte,byte) ink)
+                {
+                    var at=roof+along*x+inside*y;
+                    var a=along*w;var b0=inside*h;
+                    shadow[0]=at-a-b0;shadow[1]=at+a-b0;
+                    shadow[2]=at+a+b0;shadow[3]=at-a+b0;
+                    Fill(shadow,ink);
+                }
+                bool garden=b.Landmark==CityLandmarkKind.ForestTower;
+                var tint=garden?((byte)165,(byte)194,(byte)157):b.Landmark!=CityLandmarkKind.None?
+                    ((byte)223,(byte)214,(byte)198):((byte)198,(byte)205,(byte)213);
+                Panel(0,0,1,1,tint);
+                if(Math.Min(u,z)<4.5*mpp)return;
+                Panel(-.19,-.09,.48,.46,(165,174,185));
+                Panel(-.24,-.02,.45,.41,(232,232,230));
+                if(Math.Min(u,z)>=7*mpp)
+                {
+                    Panel(.58,.37,.19,.30,(139,160,177));
+                    Panel(.58,-.33,.19,.25,(151,169,182));
+                }
+            }
+
+            if(!detail && !rural && city.Era>=5)
+                foreach(var lot in layout.Lots)if(ShopCourt(lot))
+                {
+                    var b=lot.Buildings[0];
+                    if(b.Storeys>=4)UpperFloors(b);
+                    else Fill(b.Footprint,BuildingColour(b.Kind));
+                }
+
             // Preserve isolated farmsteads even on the regional atlas.
             if (detail || rural)
                 foreach (var lot in layout.Lots)
@@ -639,6 +740,14 @@ namespace Orbis.Flat
                         {
                             Fill(b.Footprint, (218, 188, 147));
                             Outline(b.Footprint, .55, (130, 92, 62), .65);
+                            continue;
+                        }
+                        if(city.Era>=4 && b.Storeys>=4 && b.Footprint?.Length==4 &&
+                           (b.Landmark!=CityLandmarkKind.None || CityLandmarkPlanner.AdaptedShop(b) ||
+                            b.Kind is CityBuildingKind.Highrise or CityBuildingKind.Slab or CityBuildingKind.Midrise))
+                        {
+                            if(Math.Max(Math.Abs(b.Centre.X-c.X),Math.Abs(b.Centre.Y-c.Y))<=halfExtent+b.Width+b.Depth)
+                                UpperFloors(b);
                             continue;
                         }
                         var col = BuildingColour(b.Kind);
@@ -776,7 +885,7 @@ namespace Orbis.Flat
                         Line(trail[i-1],trail[i],3.8,(149,186,131),.72,207);
                         Line(trail[i-1],trail[i],1.11,(234,223,198),.46,245);
                     }
-            CityStreetInk.Paint(city, size, mpp, ox, oy, detail, Px);
+            CityStreetInk.Paint(city, size, mpp, ox, oy, detail || city.Era>=4 && mpp<1.4, Px);
             foreach (var bridge in layout.Bridges)
             {
                 if (!detail && bridge.Class<StreetClass.Arterial)continue;

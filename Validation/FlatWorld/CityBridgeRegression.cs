@@ -274,6 +274,42 @@ static class CityBridgeRegression
             Check(localGraph.Edges.Where(e=>e.Alive && e.Era<5).All(e=>e.Class==StreetClass.Arterial),
                 "parent avenue lost priority");
         }
+        // The map once tinted a nine-floor shop tower exactly like a
+        // single-storey stall and left a luminous apron on the meadow.
+        {
+            var ground=new Coast{Left=90,Right=150,Sea=true};
+            var ward=new CityGrowth(new CitySite{HalfExtent=160,Terrain=ground}){Era=5};
+            ward.Graph.PlanEra=5;
+            ward.Graph.Insert(new CityPoint(-45,-21),new CityPoint(45,-21),StreetClass.Street,5);
+            var floor=CityGeometry.Quad(default,new CityPoint(1,0),7.5,7);
+            var shop=new CityBuilding{Kind=CityBuildingKind.Market,Width=15,Depth=14,
+                Storeys=1,Axis=new CityPoint(1,0),Footprint=floor};
+            var area=new CityLayout();
+            var retail=new CityLot{Frontage=true,Outline=CityGeometry.Quad(default,new CityPoint(1,0),9,12).ToList()};
+            retail.Buildings.Add(shop);area.Lots.Add(retail);
+            foreach(int width in new[]{96,288,640})
+            {
+                shop.Storeys=1;
+                var stallColour=CityMapRaster.Render(ward,area,width,48,true);
+                shop.Storeys=8;
+                var tall=CityMapRaster.Render(ward,area,width,48,true);
+                int changed=0,roof=0,arbitrary=0;
+                for(int j=0;j<width;j++)
+                for(int i=0;i<width;i++)
+                {
+                    int o=(j*width+i)*4;
+                    var point=new CityPoint((i+.5)*96/width-48,(j+.5)*96/width-48);
+                    bool inside=CityGeometry.Contains(floor,point);
+                    if(inside)roof++;
+                    if(stallColour[o]==tall[o] && stallColour[o+1]==tall[o+1] && stallColour[o+2]==tall[o+2] && stallColour[o+3]==tall[o+3])continue;
+                    if(inside)changed++;
+                    if(Math.Abs(point.X)>18 || Math.Abs(point.Y)>28)arbitrary++;
+                }
+                Console.WriteLine($"SHOPS {width} changed={changed}/{roof} fringe={arbitrary}");
+                Check(changed>roof*.69 && arbitrary==0,"vertical shop indistinguishable from stall on the map at "+width);
+                Check(tall.SequenceEqual(CityMapRaster.Render(ward,area,width,48,true)),"repaint changed a store roof");
+            }
+        }
         // The centreline itself must turn onto a bridge, including a
         // crossing interrupted by an old, submerged waypoint.
         foreach(double skew in new[]{.57,1.0,1.62,-1.25})

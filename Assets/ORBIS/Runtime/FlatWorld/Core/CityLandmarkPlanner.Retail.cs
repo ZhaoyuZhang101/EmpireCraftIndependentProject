@@ -73,6 +73,18 @@ namespace Orbis.Flat
                     var p=CityGeometry.Centroid(lot.Outline);
                     if(city.Field.Has(p,CityField.Core|CityField.Park))continue;
                     CityGeometry.OrientedBox(lot.Outline,out _,out var t,out _,out var width,out var depth);
+                    // An open frontage records its street side as the first
+                    // edge. The long axis of its parcel may point inland.
+                    // Face the entrance to the pavement, not its neighbour.
+                    if(lot.Frontage && lot.Outline.Count==4)
+                    {
+                        var frontage=lot.Outline[1]-lot.Outline[0];
+                        var side=lot.Outline[2]-lot.Outline[1];
+                        if(frontage.Length>=11.5 && Math.Abs(CityPoint.Dot(frontage.Normalized,side.Normalized))<.01)
+                        {
+                            t=frontage.Normalized;width=frontage.Length;depth=side.Length;
+                        }
+                    }
                     double w=Math.Min(17,Math.Floor(width-2.4)),d=Math.Min(14,Math.Floor(depth-2.4));
                     if(w<9 || d<8)continue;
                     var b=new CityBuilding{Centre=p,Axis=t,Kind=CityBuildingKind.Market,Storeys=1,Width=w,Depth=d,
