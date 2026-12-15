@@ -13,8 +13,14 @@ namespace Orbis.Flat
         internal readonly struct Stop
         {
             public readonly Vector2 Kerb, Ahead;
-            public readonly float At;
-            public Stop(Vector2 kerb,Vector2 ahead,float at) { Kerb=kerb; Ahead=ahead; At=at; }
+            public readonly float At,Width,DoorGap;
+            public Vector2 Right => new(Ahead.y,-Ahead.x);
+            public Vector2 Door => Kerb+Ahead*2.35f;
+            public Vector2 Lane => Kerb-Right*DoorGap;
+            public Stop(Vector2 kerb,Vector2 ahead,float at,float width,float doorGap)
+            {
+                Kerb=kerb; Ahead=ahead; At=at; Width=width; DoorGap=doorGap;
+            }
         }
         internal sealed class Line
         {
@@ -238,6 +244,18 @@ namespace Orbis.Flat
             return candidates;
         }
 
+        // Keep wheel paths on the same lane centres as CityStreetPaving.cginc.
+        // On a broad avenue the outer strip belongs to cycles. A narrower
+        // street keeps the original through lanes and an undivided gutter.
+        internal static float CycleWidth(float drive,StreetClass kind) =>
+            drive>=8.5f && drive<10 && kind!=StreetClass.Expressway ? 1.55f : 0;
+        internal static float OutsideLane(float drive,StreetClass kind)
+        {
+            float clear=drive-.18f-CycleWidth(drive,kind);
+            int lanes=Mathf.Clamp(Mathf.FloorToInt(clear/2.91f),1,4);
+            return clear*(1-.5f/lanes);
+        }
+
         static void Shape(CityStreetGraph streets,CityParcelIndex lots,ref Candidate item)
         {
             var edge=item.Edge;
@@ -245,8 +263,7 @@ namespace Orbis.Flat
             float drive=half-(.32f+.163f*half);
             if(drive<2.4f)return;
             // Use the outside lane, clear of the median and footway.
-            int lanes=Mathf.Clamp(Mathf.FloorToInt((drive-.18f)/2.91f),1,4);
-            float offset=(drive-.18f)*(1-.5f/lanes);
+            float offset=OutsideLane(drive,edge.Class);
             var va=V(streets.PA(edge));var vb=V(streets.PB(edge));
             float length=(vb-va).magnitude;
             bool ordinary=!edge.Bridge && edge.Class!=StreetClass.Expressway;
@@ -449,9 +466,13 @@ namespace Orbis.Flat
             walks=next;
             foreach(var line in Lines)
             foreach(var stop in line.Stops)
-                if(!HasFootway(stop.Kerb+stop.Ahead*2.35f,stop.Ahead))return false;
+                if(!HasFootway(stop.Door,stop.Ahead))return false;
             return true;
         }
+
+        internal bool BoardingPath(Stop s) =>
+            HasFootway(s.Kerb-s.Ahead*1.74f,s.Ahead) && HasFootway(s.Kerb,s.Ahead) &&
+            HasFootway(s.Kerb+s.Ahead*1.22f,s.Ahead);
 
         bool HasFootway(Vector2 door,Vector2 along)
         {
@@ -479,9 +500,12 @@ namespace Orbis.Flat
                 if(a.Shelter && (line.Stops.Count==0 || line.Length-line.Stops[line.Stops.Count-1].At>=40))
                 {
                     var mid=(a.Source+a.End)*.5f;
-                    var kerb=mid+a.Side*((a.Drive+a.Half)*.5f-a.Offset);
-                    if(HasFootway(kerb+a.Axis*2.35f,a.Axis) && !lots.Blocked(P(kerb-a.Axis*2),P(kerb+a.Axis*3.6f),.6))
-                        line.Stops.Add(new Stop(kerb,a.Axis,line.Length+a.Length*.5f-trim));
+                    float walk=a.Half-a.Drive;
+                    float gap=a.Drive+.51f*walk-a.Offset;
+                    var kerb=mid+a.Side*gap;
+                    var stop=new Stop(kerb,a.Axis,line.Length+a.Length*.5f-trim,walk,gap);
+                    if(HasFootway(stop.Door,a.Axis) && !lots.Blocked(P(kerb-a.Axis*2),P(kerb+a.Axis*3.6f),.6))
+                        line.Stops.Add(stop);
                 }
                 var start=a.End-a.Axis*trim; var end=b.Source+b.Axis*Cut(b);
                 line.Add(start);

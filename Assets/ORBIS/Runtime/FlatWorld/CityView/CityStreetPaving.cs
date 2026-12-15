@@ -202,6 +202,7 @@ namespace Orbis.Flat
             public readonly Surface Finish;
             public readonly Color32 Stone;
             public readonly bool Rail, Bridge, Tracks, Motorway;
+            public bool Guide => !Motorway && Kind!=StreetClass.Lane && Finish>=Surface.Asphalt && Walk>=.81;
             public readonly CityPoint[] Rim;
             public readonly Plane[] Planes;
 
@@ -685,6 +686,9 @@ namespace Orbis.Flat
             // Keep longitudinal coordinates on the kerb bevel too. Its footprint
             // belongs to the crossing but its concrete remains unpainted.
             bool marked = band <= 1 && r.Finish >= Surface.Asphalt;
+            // The guide strip shares the crossing station but still needs its
+            // own signed kerb distance. Leave older courts and alleys untouched.
+            bool guide = band == 2 && r.Guide;
             foreach (var q in part)
             {
                 double d = plane.At(q) + (r.Tracks ? 0 : 1);
@@ -693,7 +697,7 @@ namespace Orbis.Flat
                 var tex = UV(p - r.Mid, r.U);
                 // Setts continue across collinear splits. Paint is local to the link so it
                 // can stop short of a crossing. Both origins belong to the survey, never the view.
-                if (!marked) tex.x = (float)CityPoint.Dot(p, r.U);
+                if (!marked && !guide) tex.x = (float)CityPoint.Dot(p, r.U);
                 else if(r.Join)
                 {
                     // Both sides of a bend assign the same station to the

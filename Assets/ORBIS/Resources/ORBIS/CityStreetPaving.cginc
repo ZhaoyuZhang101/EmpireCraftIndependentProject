@@ -45,6 +45,64 @@ float CityPavingBlocks(float2 uv, float2 pixel, float2 size, float joint, float 
     return 1 + lod * (tone * (.077 + .104 * uneven) + bevel * .066 - seam * .235);
 }
 
+// The accessibility line follows the same 51% kerb offset as the sidewalk
+// graph. At each actual zebra, change to a wide warning pad and turn out to
+// the kerb. Close detail fades to the area-weighted tile pigment.
+float3 CityTactile(float3 ground, float2 uv, float d, float4 marks, float footprint, float edgeAA)
+{
+    float width=marks.w*10;
+    float across=d-.51*width;
+    float2 ab=abs(marks.x+float2(uv.x,-uv.x)-marks.yz);
+    float along=min(ab.x+(marks.y<.01?1000:0),ab.y+(marks.z<.01?1000:0));
+    float stripe=CityPavingStripe(across,.158,edgeAA);
+    float pad=CityPavingStripe(along,.615,footprint)*CityPavingStripe(d-.347*width,.255*width,edgeAA);
+    float fork=CityPavingStripe(along,.208,footprint)*CityPavingStripe(across,.24,edgeAA);
+    float shape=max(stripe,max(pad,fork))*(1-smoothstep(.20,.49,footprint));
+    float2 pattern=(frac(float2(uv.x,d)*13.333)-.5)*.075;
+    float ribs=CityPavingStripe(pattern.y,.015,edgeAA);
+    float dots=CityPavingStripe(length(pattern),.021,footprint);
+    float seam=CityPavingStripe((frac(uv.x/.3)-.5)*.3,.008,footprint);
+    float relief=lerp(ribs,dots,max(fork,pad));
+    relief=(relief-.42)*(1-smoothstep(.018,.065,footprint));
+    float3 ochre=lerp(float3(.84,.67,.309),float3(.947,.755,.326),pad);
+    return lerp(ground,ochre*(1+.23*relief-.23*seam),shape*.90);
+}
+
+float CityInletDistance(float2 uv,float drive)
+{
+    // Offset left and right inlets along the kerb in opposite directions.
+    float2 q=abs(float2((frac(uv.x/18.5+sign(uv.y)*.13+.5)-.5)*18.5,abs(uv.y)-drive+.25));
+    return max(q.x-.368,q.y-.17);
+}
+
+float3 CityIronwork(float3 ground,float2 uv,float drive,float clear,float px)
+{
+    float inlet=CityInletDistance(uv,drive);
+    float2 centre=float2((frac(uv.x/32.5+.5)-.5)*32.5,uv.y-min(1.01,drive*.36));
+    float cover=length(centre)-.333;
+    float d=min(cover,inlet);
+    float aa=1-smoothstep(.105,.34,px);
+    float edge=CityPavingStripe(d+.027,.026,px);
+    float slot=CityPavingStripe((frac(uv.x/.083+.5)-.5)*.083,.026,px);
+    float2 ribs=abs(frac(float2(uv.x+uv.y,uv.x-uv.y)*10)-.5)*.10;
+    float plate=CityPavingStripe(min(ribs.x,ribs.y),.012,px);
+    float detail=(cover<inlet?(plate-.5)*.20:(slot-.6)*-.37)*(1-smoothstep(.031,.10,px));
+    float3 tone=float3(.247,.248,.238)+edge*.124+detail;
+    float solid=saturate(.5-d/px);
+    return lerp(ground,tone,solid*aa*clear);
+}
+
+float CityCycleGlyph(float2 p,float px)
+{
+    // Wheels, frame, fork and handlebars. Suppress subpixel linework.
+    float wheel=abs(length(float2(abs(p.x)-.441,p.y+.141))-.241);
+    float frame=abs(abs(p.x+.112)*1.08+abs(p.y-.018)*2.3-.339)*.423;
+    float fork=abs(p.x-.4+p.y*.23)+max(abs(p.y-.085)-.213,0);
+    float bars=max(abs(p.x-.4)-.128,abs(p.y-.315));
+    float sketch=min(min(abs(frame),wheel),min(fork,bars));
+    return CityPavingStripe(sketch,.038,px)*(1-smoothstep(.088,.26,px));
+}
+
 half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb, float2 city)
 {
     float2 pixel = max(fwidth(uv), .001);
@@ -118,7 +176,10 @@ half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb, float2 
             float coping = CityPavingStripe(data.y - .157, .136, edgeAA);
             tone += .072 * coping - .172 * channel - .135 * CityPavingStripe(data.y - .30, .021, edgeAA);
         }
-        return saturate(srgb * tone + half3(.016, .003, -.015) * fine);
+        float3 paving=srgb * tone + half3(.016, .003, -.015) * fine;
+        [branch] if (surface>6.5 && marks.w>.05 && marks.w<.5 && footprint<.49)
+            paving=CityTactile(paving,uv,data.y,marks,footprint,edgeAA);
+        return saturate(paving);
     }
 
     if (surface < 8.5) // a continuous compacted-earth surface, including junctions
@@ -148,8 +209,12 @@ half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb, float2 
         float room = min(along.x - margin.x, along.y - margin.y);
         float clear = smoothstep(-pixel.x, pixel.x, room) * smoothstep(2.5,5.0,2*data.y-margin.x-margin.y);
         float primary = step(1.5,marks.w);
-        float lanes = clamp(floor((marks.x-.18)/2.91),1,4);
-        float laneWidth = (marks.x-.18)/lanes;
+        // Same cross-section as CityStreetTransit.OutsideLane. A full-width
+        // avenue reserves its outer 1.55 m without moving either sidewalk.
+        float cycle=marks.x>=8.5 && marks.x<10 && highway<.5 ? 1.55 : 0;
+        float drive=marks.x-.18-cycle;
+        float lanes = clamp(floor(drive/2.91),1,4);
+        float laneWidth = drive/lanes;
         float centre = CityPavingStripe(lateral - .154*primary, .072, pixel.y) * step(2.65,marks.x);
         float dash = CityPavingStripe((frac(uv.x/6.4)-.5)*6.4, 1.55, pixel.x);
         dash *= 1 - smoothstep(1.45, 3.2, pixel.x);
@@ -158,6 +223,17 @@ half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb, float2 
                    + CityPavingStripe(lateral - 3*laneWidth, .078, pixel.y) * step(4,lanes);
         float edge = CityPavingStripe(lateral - marks.x + .23, .077, pixel.y) * step(3.35,marks.x);
         float white = (lane*dash + edge) * clear;
+        [branch] if (cycle>0)
+        {
+            float band=CityPavingStripe(lateral-drive-cycle*.5,cycle*.5,pixel.y);
+            base=lerp(base,float3(.254,.475,.425)*tone,band*clear*.69);
+            white+=clear*CityPavingStripe(lateral-drive,.082,pixel.y);
+            float2 glyph=float2((frac(uv.x/24+.5)-.5)*24,lateral-drive-.775);
+            if(abs(glyph.x)<1 && abs(glyph.y)<.7 && footprint<.26)
+                white+=clear*CityCycleGlyph(float2(-sign(uv.y)*glyph.x,glyph.y),footprint);
+        }
+        [branch] if(footprint<.34 && clear>0 && frac(marks.w)<.1)
+            base=CityIronwork(base,uv,marks.x,clear,footprint);
         if (has.x + has.y > .5)
         {
             float2 arm = along - crossing;
@@ -171,7 +247,7 @@ half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb, float2 
             float toward = dot(arm,side);
             float limit = dot(has,side)*smoothstep(.05,.25,min(lateral,marks.x-lateral));
             white += limit*CityPavingStripe(toward-2.30,.18,pixel.x);
-            if (primary > .5 && room > 1.0 && toward < 9.0)
+            if (primary > .5 && room > 1.0 && toward < 9.0 && lateral < drive)
             {
                 float y = abs((frac(lateral/laneWidth)-.5)*laneWidth);
                 float x = toward-4.45;

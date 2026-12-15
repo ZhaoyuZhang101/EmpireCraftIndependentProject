@@ -121,18 +121,21 @@ namespace Orbis.Flat
                 var normal=Vector3.Cross(At(b,0,y)-At(a,0,y),V(across,0)).normalized;
                 if(normal.y<0)normal=-normal;
                 bool painted=kind>=Surface.Asphalt && kind!=Surface.Ballast;
+                bool guided=kind==Surface.Concrete && road.Guide && !wood;
                 void Point(double d,double lateral)
                 {
                     var p=At(d,lateral,y+.006);
                     var uv=UV(new CityPoint(p.x,p.z)-road.Mid,road.U);
-                    Vertex(p,normal,colour,uv,kind,painted?(float)(road.Length*.5):-4);
+                    Vertex(p,normal,colour,uv,kind,painted?(float)(road.Length*.5):
+                        guided?(float)(Math.Abs(lateral)-car):-4);
                 }
                 Point(a,x); Point(b,x); Point(b,z); Point(a,z);
                 Fan(start);
-                if(!painted)return;
+                if(!painted && !guided)return;
                 markings ??= PaintStream();
                 while(markings.Count<start)markings.Add(default);
-                var mark=new Vector4((float)car,-1,-1,span.Class==StreetClass.Street?1:2);
+                var mark=guided?WalkGuide(road,-1,-1):
+                    new Vector4((float)car,-1,-1,span.Class==StreetClass.Street?1.25f:2.25f);
                 for(int j=0;j<4;j++)markings.Add(mark);
             }
             var finish=road.Rail ? Surface.Ballast : wood ? Surface.Planks : road.Finish;

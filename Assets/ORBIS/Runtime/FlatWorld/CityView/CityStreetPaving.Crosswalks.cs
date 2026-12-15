@@ -73,7 +73,7 @@ namespace Orbis.Flat
                     for(int i=start;i<end;i++)
                     {
                         var m=markings[i];
-                        if(m.w<.5f)continue;
+                        if(m.w<=0)continue; // both the painted arm and its tactile warning pads
                         if(curve.Station*2f<road.ChainLength)m.y=curve.Station;
                         else m.z=(float)road.ChainLength-curve.Station;
                         markings[i]=m;

@@ -45,6 +45,15 @@ float CityPavementRain(inout half3 rgb,half3 light,float3 city,float3 n,float4 p
     float gutter=(surface>=10 && surface<14 && marks.x>.5) ?
           1-smoothstep(.09,.67,abs(abs(paint.y)-marks.x+.16)) : 0;
     float low=basins+gutter*.102;
+    // Water collects beside the curb but drains through the same surveyed
+    // inlets visible in CityStreetPaving. Raised deck panels have none.
+    if(gutter>0 && marks.w>=.5 && marks.w<2.5 && frac(marks.w)<.1)
+    {
+        float2 reach=paint.w+float2(paint.x,-paint.x);
+        float2 setback=lerp((surface>12.5?11.0:4.0).xx,abs(marks.yz)+2.6,step(.01,abs(marks.yz)));
+        float clear=step(.0,min(reach.x-setback.x,reach.y-setback.y));
+        low-=clear*.424*(1-smoothstep(.03,.54,CityInletDistance(paint.xy,marks.x)));
+    }
     float threshold=.924-.272*_CityRain.z;
     float aa=.045+.14*min(1,px);
     float pool=smoothstep(threshold-aa,threshold+aa,low)*flat*_CityRain.z;

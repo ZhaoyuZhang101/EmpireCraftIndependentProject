@@ -8,7 +8,8 @@ namespace Orbis.Flat
     {
         // x = real vehicle half-width. y,z = zebra centres in metres from A/B.
         // w = 0 unmarked, 1 neighbourhood street, 2 primary, 3 lane threshold.
-        // CityStreetPaving.cginc reads this stream only on paved modern roads.
+        // +.25 on bridge decks. 0 < w < .5 is the pavement strip below.
+        // Negative W stays exclusively reserved for the wire thickness pass.
         List<Vector4> markings;
         internal readonly List<(CityPoint a, CityPoint b)> Crossings = new();
 
@@ -159,13 +160,21 @@ namespace Orbis.Flat
             Paint(r,vertexStart,a,b);
         }
 
+        // At a crossing, the yellow blister tiles touch the same footway that
+        // A* uses. W holds the surveyed sidewalk width in 10 m units, X the
+        // longitudinal origin of the road. No extra mesh or texture stream.
+        static Vector4 WalkGuide(Road r,float a,float b) => r.Guide ?
+            new Vector4((float)(r.ChainLength*.5),a,b,(float)Math.Min(.49,r.Walk*.1)) : default;
+
         void Paint(Road r,int vertexStart,float a,float b)
         {
             markings ??= PaintStream();
             var paint = new Vector4((float)(r.Half-r.Walk), a, b, r.Kind==StreetClass.Lane ? 3 : r.Kind == StreetClass.Street ? 1 : 2);
+            var guide = WalkGuide(r,a,b);
             while (markings.Count < vertexStart) markings.Add(default);
             for (int i=vertexStart; i<vertices.Count; i++)
-                markings.Add(data[i].x == (int)r.Finish || data[i].x == (int)Surface.Plain ? paint : default);
+                markings.Add(data[i].x == (int)r.Finish || data[i].x == (int)Surface.Plain ? paint :
+                    data[i].x == (int)Surface.Concrete ? guide : default);
         }
 
         // Search out from the junction until the entire stripe is beyond the
