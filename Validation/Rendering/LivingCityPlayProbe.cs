@@ -2185,6 +2185,8 @@ namespace Orbis.Flat
             var street=demo.Streets;
             var cursor=cam.pixelRect.center+new Vector2(-12,6);
             const int leg=152, pan=196, n=leg*2+pan;
+            bool oldAtlas=Orbis.Planet.MarkleyProjection.Directions;
+            bool atlasVisited=nav.IsAtlas;
             var frames=new double[n];
             var scales=new float[n];
             var heads=new int[n];
@@ -2227,6 +2229,7 @@ namespace Orbis.Flat
                 travel+=(centre-loc).magnitude;
                 centre=loc;
                 scales[j]=nav.PixelsPerTile/ppt;
+                atlasVisited|=nav.IsAtlas;
                 heads[j]=street.WalkersDrawn;
                 ids[j]=demo.InStreets ? street.Site.Key : -1;
                 houses[j]=street.HousesDrawn;
@@ -2244,6 +2247,9 @@ namespace Orbis.Flat
                 Report($"DRIVE {target.Key} {target.Population} {tag} frames={count} ppm={scales[at]:F1}..{scales[at+count-1]:F1} fps={1000/dt.Average():F1} p50={dt[count/2]:F2} p95={dt[count*95/100]:F2} max={dt.Last():F2}@{worst} >16.67={dt.Count(x=>x>1000.0/60)} >33.33={dt.Count(x=>x>1000.0/30)} >47={dt.Count(x=>x>47)}");
             }
             Leg("wheel-in",0,leg); Leg("pan",leg,pan); Leg("wheel-out",leg+pan,leg);
+            bool newAtlas=Orbis.Planet.MarkleyProjection.Directions;
+            Report($"PROJECTION before={oldAtlas} after={newAtlas} visited={atlasVisited}");
+            Check(oldAtlas || atlasVisited || !newAtlas,"city wheel loaded the global atlas lookup");
             Report($"SIM travel={travel:F1}m days={app.CalendarDay-hour:F3} night={street.Town?.IsNight} visible={heads.Max()} collections={gen[n-1]} uniqueSites={string.Join(",",ids.Distinct())}");
             Check(scales.Max()>34 && scales.Last()<4 && travel>12 && heads.Max()>0 && app.CalendarDay>hour,"drive missed the active street");
         }
@@ -2456,10 +2462,20 @@ namespace Orbis.Flat
             var seek=root.Q<Button>("townVisitResident");
             Check(seek!=null && seek.resolvedStyle.display!=DisplayStyle.None && seek.text.Contains("寻"),
                 "the resident's street visit is unavailable");
+            void ReportSeek(string phase)
+            {
+                var visitorBody=At(visitor);
+                var centre=new Vector2(layer.Frame.Centre.x,layer.Frame.Centre.z);
+                float gap=visitorBody==null?float.NaN:Vector2.Distance(visitorBody.Position,centre);
+                Report($"SEEK {phase} frame={Time.frameCount} time={Time.unscaledTime:F3} selected={demo.Inspected.Id}/{visitor.Id} drawn={visitorBody?.Drawn} record={visitorBody?.Record==visitor} model={visitorBody==b} style={visitorBody?.Style}/{b.Style} position={visitorBody?.Position} feet={visitorBody?.Feet} centre={centre} gap={gap:F3}m ppm={layer.Frame.PixelsPerMetre:F2} parties={demo.Roads.VisibleHouseholds} travellers={layer.TravellersDrawn}");
+            }
+            ReportSeek("before");
             Press(seek);
             await Wait(()=>At(visitor)?.Drawn==true && layer.Frame.PixelsPerMetre>20,"visit a resident at their street location");
+            ReportSeek("zoom");
             await Frames(14);
             var found=At(visitor);
+            ReportSeek("settled");
             Check(found.Drawn && found.Record==visitor && found.Style==b.Style && demo.Inspected.Id==visitor.Id &&
                 Vector2.Distance(found.Position,new Vector2(layer.Frame.Centre.x,layer.Frame.Centre.z))<4,"visitor was replaced or the camera went to the wrong feet");
             Report($"SEEK resident={found.Record.Id} offset={Vector2.Distance(found.Position,new Vector2(layer.Frame.Centre.x,layer.Frame.Centre.z)):F2} m");
