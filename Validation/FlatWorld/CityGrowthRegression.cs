@@ -663,12 +663,28 @@ internal static class CityGrowthRegression
             if(!detail)continue;
             var first=Print(3,true); var masonry=Print(3,true,.76f);
             Check(!first.SequenceEqual(masonry) && clear.SequenceEqual(Print(0)),"post-siege stone courses or clean restoration missing");
+            var gap=Print(3);
+            int worked=0,blocked=0,spilled=0;
+            foreach(var paid in new[]{first,masonry})
+            for(int i=0;i<gap.Length;i+=4)
+            {
+                if(gap.AsSpan(i,4).SequenceEqual(paid.AsSpan(i,4)))continue;
+                worked++;
+                var offset=new CityPoint((i/4%size+.5)*64/size-32,(i/4/size+.5)*64/size-32);
+                if(Math.Abs(CityPoint.Dot(offset,focus.Outside.Perp))<focus.Length*.17 &&
+                    Math.Abs(CityPoint.Dot(offset,focus.Outside))<.56)blocked++;
+                if(clear[i]!=(ring.Timber?110:150) || clear[i+1]!=(ring.Timber?84:118) ||
+                    clear[i+2]!=(ring.Timber?60:98))spilled++;
+            }
+            Check(worked>8 && blocked==0 && spilled==0,
+                $"wall works era={era} changed={worked} crossing={blocked} outside={spilled}");
             if(outDir!=null)
             {
                 Directory.CreateDirectory(outDir);
                 File.WriteAllBytes(Path.Combine(outDir,$"era{era}-wall-masonry.png"),OrbisRasterCodec.RGBA8(size,size,masonry));
             }
-            Console.WriteLine($"Wall works era={era} changed={touched} outside={overflow} false alarm={alarm}");
+            Console.WriteLine($"Wall works era={era} changed={touched} outside={overflow} false alarm={alarm} "+
+                $"paid={worked} crossing={blocked} spill={spilled}");
         }
     }
 
