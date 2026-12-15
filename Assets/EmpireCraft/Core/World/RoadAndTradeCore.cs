@@ -109,6 +109,7 @@ namespace EmpireCraft.Core
     /// </summary>
     public sealed partial class OverlandDispatch
     {
+        internal object Book;
         public long Id;
         public OverlandDispatchKind Kind;
         public OverlandPhase Phase = OverlandPhase.Outbound;
@@ -640,17 +641,21 @@ namespace EmpireCraft.Core
             return false;
         }
 
+        // Check membership only when funds, cargo or people change hands.
+        // An ordinary movement sample compares just the two book references.
+        static bool CanSettle(EmpireWorld world,OverlandDispatch d) =>
+            world?.DispatchReady==true && ReferenceEquals(d.Book,world.DispatchBook) &&
+            world.OverlandDispatches.Contains(d);
+
         /// <summary>
         /// Immediately cancels an in-transit overland dispatch whose route touches a besieged city,
         /// safely returning carried cargo or migrants to origin so total resources & population stay conserved.
         /// </summary>
         public static void AbortForSiegeBlockade(EmpireWorld world, OverlandDispatch d)
         {
-            if (d == null || d.IsFinished) return;
-            if(d.CaptainId>=0 && world?.Lives.CheckCaptain(d)!=true)return;
-            if(d.Kind==OverlandDispatchKind.ReconstructionAid &&
-                (world?.Map==null || world!=EmpireWorld.Current || !world.OverlandDispatches.Contains(d)))return;
-            if (world?.Map != null)
+            if (d == null || d.IsFinished || !CanSettle(world,d)) return;
+            if(d.CaptainId>=0 && !world.Lives.CheckCaptain(d))return;
+            if (world.Map != null)
             {
                 if (!d.OutboundCargo.IsEmpty && !d.DestinationSettled)
                 {
@@ -673,8 +678,8 @@ namespace EmpireCraft.Core
             }
             d.HomeSettled = true;
             d.Phase = OverlandPhase.Completed;
-            world?.Lives.EndFreight(d);
-            world?.OverlandDispatches.Remove(d);
+            world.Lives.EndFreight(d);
+            world.OverlandDispatches.Remove(d);
         }
 
         /// <summary>
@@ -694,7 +699,7 @@ namespace EmpireCraft.Core
             {
                 trip.Id = world.TakeRecordId();
                 world.Lives.Staff(trip);
-                world.OverlandDispatches.Add(trip);
+                world.RegisterDispatch(trip);
             }
             return trip;
         }
@@ -705,7 +710,7 @@ namespace EmpireCraft.Core
             int keyB, bool villageB, string nameB, int cityIdB, string realmB, string familyB,
             float travelSeconds, bool freightOnly)
         {
-            if (world?.Map == null || keyA==keyB || keyA==int.MinValue || keyB==int.MinValue ||
+            if (world?.DispatchReady!=true || keyA==keyB || keyA==int.MinValue || keyB==int.MinValue ||
                 villageA!=(keyA<0) || villageB!=(keyB<0) ||
                 villageA && villageB || !FMath.Finite(travelSeconds) || travelSeconds<=0) return null;
 
@@ -933,7 +938,7 @@ namespace EmpireCraft.Core
             }
 
             // 3. Real Demographic Population Migration (人口迁移：高密度/缺粮城 -> 富庶低密度友城，真实扣减并落户)
-            if (cA != null && cB != null && !villageA && !villageB)
+            if (!freightOnly && cA != null && cB != null && !villageA && !villageB)
             {
                 bool aToB = ShouldMigrate(world, cA, cB, stA, stB);
                 bool bToA = !aToB && ShouldMigrate(world, cB, cA, stB, stA);
@@ -1009,29 +1014,24 @@ namespace EmpireCraft.Core
 
         public static void TickDispatch(EmpireWorld world, OverlandDispatch d, float dt, float roadSpeedMultiplier)
         {
-            if (world?.Map == null || d == null || d.IsFinished || !(dt > 0f) || float.IsInfinity(dt) ||
+            // Unbooked motion previews may interpolate along a road but never
+            // cross a settlement point or collect a refund.
+            if (world?.DispatchReady!=true || d == null || d.IsFinished ||
+                d.Book!=null && !ReferenceEquals(d.Book,world.DispatchBook) || !(dt > 0f) || float.IsInfinity(dt) ||
                 float.IsNaN(roadSpeedMultiplier) || float.IsInfinity(roadSpeedMultiplier)) return;
             if(d.CaptainId>=0 && !world.Lives.CheckCaptain(d))return;
             d.RoadSpeedMultiplier = Math.Max(0.25f, roadSpeedMultiplier);
             float speed = d.RoadSpeedMultiplier / Math.Max(4f, d.TravelDurationSeconds);
 
-            if(d.Kind==OverlandDispatchKind.ReconstructionAid)
-            {
-                if(world!=EmpireWorld.Current || world.PendingPortedState!=null)return;
-                // After reload even an old actor with the same numeric ID
-                // cannot settle the new record. Only scan at a handover.
-                if(d.Returning ? d.Progress<=speed*dt : d.Progress+speed*dt>=1f)
-                {
-                    if(!world.OverlandDispatches.Contains(d))return;
-                    if(!d.Returning && !ReadyToUnloadAid(world,d))return;
-                }
-            }
+            bool handingOver=d.Returning ? d.Progress<=speed*dt : d.Progress+speed*dt>=1f;
+            if(handingOver && !CanSettle(world,d))return;
+            if(handingOver && !d.Returning && d.Kind==OverlandDispatchKind.ReconstructionAid &&
+                !ReadyToUnloadAid(world,d))return;
 
             // Political redistricting can invalidate an in-flight local road
             // even if the two old addresses still exist. Check at settlement,
             // not on every frame. Legacy independent sellers carry no owner.
-            if ((d.FromSiteKey<0 && d.FromCityId>=0 || d.ToSiteKey<0) &&
-                (d.Returning ? d.Progress<=speed*dt : d.Progress+speed*dt>=1f))
+            if (handingOver && (d.FromSiteKey<0 && d.FromCityId>=0 || d.ToSiteKey<0))
             {
                 if(!ReferenceEquals(world,EmpireWorld.Current))return;
                 var rural=RuralSettlementSystem.ById(-(d.FromSiteKey<0 ? d.FromSiteKey : d.ToSiteKey));

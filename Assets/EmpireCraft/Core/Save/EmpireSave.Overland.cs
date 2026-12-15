@@ -30,6 +30,7 @@ namespace EmpireCraft.Core
 
         static void ReadOverland(BinaryReader b, EmpireWorld world)
         {
+            world.DispatchNeedsActivation=true;
             long previous = 0;
             int count = Count(b);
             for (int i = 0; i < count; i++)
@@ -58,7 +59,7 @@ namespace EmpireCraft.Core
                 if(d.Kind==OverlandDispatchKind.ReconstructionAid)
                     Check(OverlandEconomyDirector.ValidReliefRecord(d,world.Cities.Count),"Invalid reconstruction relief manifest");
                 previous = d.Id;
-                world.OverlandDispatches.Add(d);
+                world.RegisterDispatch(d);
             }
         }
 

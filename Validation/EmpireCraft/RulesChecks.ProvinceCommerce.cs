@@ -147,16 +147,26 @@ public static partial class RulesChecks
             }
             Balance();
             OverlandEconomyDirector.TickDispatch(w,trip,5,1);
-            w=ReloadCommerce(w);
-            trip=w.OverlandDispatches.Single();
+            void Reopen()
+            {
+                var obsolete=trip;
+                var former=w;
+                w=ReloadCommerce(w);
+                trip=w.OverlandDispatches.Single();
+                OverlandEconomyDirector.TickDispatch(former,obsolete,90,1);
+                OverlandEconomyDirector.TickDispatch(w,obsolete,90,1);
+                OverlandEconomyDirector.AbortForSiegeBlockade(w,obsolete);
+                Check(obsolete.Progress==trip.Progress && !obsolete.IsFinished && w.OverlandDispatches.Single()==trip,
+                    "Parked village receipt survived a world change and re-entered the delivery chain.");
+                Balance();
+            }
+            Reopen();
             Check(trip.Manifest().Contains("采木") && RuralSettlementSystem.ById(key).trade==(int)CountryTrade.Forest,"The loaded route keeps its origin and trade.");
             Balance();
             OverlandEconomyDirector.TickDispatch(w,trip,20,1);
             Balance();
             Check(trip.Returning && trip.Payload.Grain>0 && trip.OutboundCargo.IsEmpty && FlatHarvestResources.Of(w.Map).CityStock(0).Wood==13,"Timber actually reached the capital.");
-            w=ReloadCommerce(w);
-            trip=w.OverlandDispatches.Single();
-            Balance();
+            Reopen();
             OverlandEconomyDirector.TickDispatch(w,trip,30,1);
             OverlandEconomyDirector.TickDispatch(w,trip,30,1);
             Balance();

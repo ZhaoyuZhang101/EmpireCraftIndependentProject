@@ -127,8 +127,12 @@ public static partial class RulesChecks
             FromCityId=donor.Id,FromSiteKey=donor.Id,FromStockCityId=donor.Id,
             ToCityId=town.Id,ToSiteKey=town.Id,ToStockCityId=town.Id,
             DesiredBuyType=OverlandCargoType.Wood,DesiredBuyAmount=25,TravelDurationSeconds=20 };
+        buyer.Id=world.TakeRecordId();
+        world.RegisterDispatch(buyer);
         OverlandEconomyDirector.TickDispatch(world,buyer,25,1);
         Check(buyer.Returning && buyer.Payload.IsEmpty && dest.Wood==38,"protect paid local reconstruction reserves");
+        OverlandEconomyDirector.TickDispatch(world,buyer,25,1);
+        Check(buyer.IsFinished && world.OverlandDispatches.Count==0,"empty purchasing party returned to its own city");
         Check(Work(1000,3)>0 && Ledger()==null && dest.Wood==town.PioneerTimberReserve &&
             dest.Stone==0 && dest.Grain==0 && !Needs().Active,"all work paid, first-house reserve survives");
         // Reload an actual trip, including the campaign's road book and the

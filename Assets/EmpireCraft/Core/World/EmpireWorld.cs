@@ -26,6 +26,19 @@ namespace EmpireCraft.Core
         public readonly NotableLives Lives;
         public readonly Annals Annals=new Annals();
         public readonly List<OverlandDispatch> OverlandDispatches = new List<OverlandDispatch>();
+        // Numeric ids recur on reload. Use an unsaved identity so a lingering
+        // vehicle cannot advance another ledger or keep its entire map alive.
+        internal readonly object DispatchBook = new object();
+        // A standalone simulation may run against its private map. Once a
+        // campaign has been activated or loaded, parking it suspends all trips.
+        internal bool DispatchNeedsActivation;
+        internal bool DispatchReady => PendingPortedState==null &&
+            (ReferenceEquals(Current,this) || !DispatchNeedsActivation && !ReferenceEquals(Current?.Map,Map));
+        internal void RegisterDispatch(OverlandDispatch dispatch)
+        {
+            dispatch.Book=DispatchBook;
+            OverlandDispatches.Add(dispatch);
+        }
         readonly List<PioneerExpedition> pioneers = new List<PioneerExpedition>();
         public IReadOnlyList<PioneerExpedition> Pioneers => pioneers;
         public long PioneerPopulation { get; private set; }
@@ -134,6 +147,7 @@ namespace EmpireCraft.Core
         public void Activate()
         {
             if(!ReferenceEquals(Current,this))WorldSwitch.Leaving(this);
+            DispatchNeedsActivation=true;
             Current=this;ModClass.EMPIRE_MANAGER=Empires;ModClass.KINGDOM_TITLE_MANAGER=Titles;ModClass.IS_CLEAR=false;
             if(PendingPortedState!=null){var state=PendingPortedState;PendingPortedState=null;PortedSave.Restore(this,state);}
         }

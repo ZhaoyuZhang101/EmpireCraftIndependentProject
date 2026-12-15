@@ -51,6 +51,15 @@ public static partial class RulesChecks
             var q=copy.OverlandDispatches.Single();
             Check(bytes.SequenceEqual(EmpireSave.Encode(copy,12)) && q.Stop==d.Stop && q.LoadFraction==d.LoadFraction &&
                 q.LinkProgress==d.LinkProgress && q.Payload.TotalUnits==d.Payload.TotalUnits,checkpoint+" v12 handoff");
+            // A parked map icon can still point to the other incarnation of
+            // a hired driver's manifest. Numeric ids survive every reload.
+            var retired=EmpireSave.Decode(bytes,map).OverlandDispatches.Single();
+            var counters=(start.Wood,end.Wood,start.Grain,end.Grain);
+            OverlandEconomyDirector.TickDispatch(w,q,q.TravelDurationSeconds+1,1);
+            OverlandEconomyDirector.AbortForSiegeBlockade(w,retired);
+            Check(!retired.IsFinished && q.Progress==d.Progress && w.OverlandDispatches.Single()==d &&
+                counters==(start.Wood,end.Wood,start.Grain,end.Grain),
+                $"{checkpoint} stale cart settled or refunded against the active ledger; {counters} to {(start.Wood,end.Wood,start.Grain,end.Grain)}");
         }
         float leg=d.TravelDurationSeconds, handling=d.HandlingFraction*leg;
         Step(handling*.5f);
@@ -82,6 +91,52 @@ public static partial class RulesChecks
         OverlandEconomyDirector.AbortForSiegeBlockade(w,d);
         OverlandEconomyDirector.AbortForSiegeBlockade(w,d);
         Check(start.Wood==45 && end.Wood==0 && w.OverlandDispatches.Count==0,"cancel at loading dock returns goods exactly once");
+        OverlandDispatch Book(EmpireWorld book,bool onlyCargo=false) =>
+            OverlandEconomyDirector.TryCreateDemandDispatch(book,a.Id,false,a.Name,a.Id,realm.Name,"Huaxia",
+                b.Id,false,b.Name,b.Id,realm.Name,"Huaxia",18,onlyCargo);
+        d=Book(w);
+        Check(d!=null && d.IsFreight && d.Payload.Wood>0,"open a manifest before switching campaigns");
+        var duplicate=EmpireSave.Decode(EmpireSave.Encode(w,12),map);
+        var shadow=duplicate.OverlandDispatches.Single();
+        int sent=d.Payload.Wood, waiting=start.Wood;
+        void RejectStale(EmpireWorld ledger,OverlandDispatch old,string where)
+        {
+            OverlandEconomyDirector.TickDispatch(ledger,old,.3f,2);
+            OverlandEconomyDirector.TickDispatch(ledger,old,100,2);
+            OverlandEconomyDirector.AbortForSiegeBlockade(ledger,old);
+            Check(old.Progress==0 && old.RoadSpeedMultiplier==1 && !old.IsFinished && old.Payload.Wood==sent &&
+                waiting==start.Wood && end.Wood==0 && ledger.OverlandDispatches.Count==1,
+                where+" wrote to the wrong campaign, stock or projected vehicle");
+        }
+        RejectStale(duplicate,shadow,"decoding before activation");
+        RejectStale(w,shadow,"foreign pointer before world swap");
+        OverlandEconomyDirector.AbortForSiegeBlockade(null,d);
+        Check(!d.IsFinished && d.Payload.Wood==sent,"a missing campaign cannot remove unsettled cargo");
+        duplicate.Activate();
+        RejectStale(w,d,"parked campaign");
+        RejectStale(duplicate,d,"old cart on a new ledger");
+        Check(Book(w)==null && start.Wood==waiting,"a parked campaign cannot open a new waybill");
+        w.Activate();
+        RejectStale(duplicate,shadow,"retired copy");
+        RejectStale(w,shadow,"retired pointer");
+        Step(100); Step(100);
+        Check(d.IsFinished && start.Wood==waiting && end.Wood==sent && start.Wood+end.Wood==45 &&
+            w.OverlandDispatches.Count==0,"reactivating the original campaign settles its own cart once");
+        start.Wood=end.Wood=10;
+        a.Population=420; b.Population=120;
+        Check(Book(w,true)==null && a.Population==420,"a freight-only pass cannot dispatch migrant families");
+        d=Book(w);
+        Check(d?.Kind==OverlandDispatchKind.PopulationMigration,"open a passenger trip");
+        var saved=EmpireSave.Encode(w,12);
+        var passenger=EmpireSave.Decode(saved,map).OverlandDispatches.Single();
+        var reversal=EmpireSave.Decode(saved,map).OverlandDispatches.Single();
+        OverlandEconomyDirector.TickDispatch(w,passenger,100,1);
+        OverlandEconomyDirector.AbortForSiegeBlockade(w,reversal);
+        Check(a.Population+d.MigrantsCount==420 && b.Population==120 &&
+            !passenger.IsFinished && !reversal.IsFinished,"queued families cannot arrive or return twice through stale map icons");
+        Step(100);
+        Check(d.IsFinished && b.Population==120+d.MigrantsCount && a.Population+b.Population==540,
+            "a real passenger trip survives the same checks");
         CheckFreightRosters();
         Console.WriteLine($"Freight: {checks} checks, {units} timber outbound, {purchased} grain inbound. Legacy v1–18 and crew v19 roundtrips; no camera needed.");
     }
