@@ -37,6 +37,10 @@ namespace Orbis.Flat
             }
             if (use is CityInteriorUse.Station or CityInteriorUse.Metro)
             {
+                // The mapped entrance wins above. An unrelated tower beside
+                // the intercity railway is never a second subway entrance.
+                if(use==CityInteriorUse.Metro && plan.City.Chronicle.Transit.Count>0)
+                    return CityInteriorUse.Office;
                 // A concourse has to connect to an actual transit node.
                 if (plan.City.Station is not CityPoint terminal || (b.Centre-terminal).Length>185)
                     return CityInteriorUse.Office;

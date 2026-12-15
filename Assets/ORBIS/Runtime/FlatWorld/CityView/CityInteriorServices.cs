@@ -192,8 +192,37 @@ namespace Orbis.Flat
                 case CityInteriorUse.Station: case CityInteriorUse.Metro:
                     // The concourse faces the platform. Doors open on the
                     // platform side only, using the same dwell clock as rail.
-                    Box(0,.004f,2.734f,9.608f,.085f,1.996f,Rail);
-                    for(int i=-1;i<=1;i+=2) Box(0,.089f,2.723f+i*.629f,9.591f,.044f,.101f,Steel);
+                    if(floor==1)
+                    {
+                        Box(0,.004f,2.734f,9.608f,.085f,1.996f,Rail);
+                        for(int i=-1;i<=1;i+=2) Box(0,.089f,2.723f+i*.629f,9.591f,.044f,.101f,Steel);
+                    }
+                    else
+                    {
+                        // The gallery overlooks the two stair heads. There
+                        // is only one train, never a second track upstairs.
+                        for(int side=-1;side<=1;side+=2)
+                        {
+                            float x=side*1.879f;
+                            Box(x,.013f,3.037f,1.737f,2.519f,1.046f,InkBlue);
+                            Box(x,.013f,2.484f,1.321f,2.273f,.092f,Coal);
+                            Box(x,2.277f,2.398f,1.778f,.28f,.219f,accent);
+                            for(int n=0;n<5;n++)
+                            {
+                                float z=1.451f+n*.209f;
+                                Box(x,.008f,z,1.387f,.097f*(1+n),.212f,Steel);
+                                Box(x,.103f+n*.097f,z-.079f,1.368f,.009f,.042f,0xfcd876);
+                            }
+                            for(int hand=-1;hand<=1;hand+=2)
+                            {
+                                float edge=x+hand*.711f;
+                                Post(edge,1.422f,.956f,Rail,.075f);
+                                Post(edge,2.391f,1.379f,Rail,.075f);
+                                Bar(edge,.948f,1.386f,edge,1.386f,2.442f,.074f,Rail);
+                                Bar(x,2.349f,2.267f,x+hand*.128f,2.459f,2.267f,.043f,Cream);
+                            }
+                        }
+                    }
                     Box(0,.021f,1.308f,9.571f,.024f,.313f,0xeaad43);
                     for(int i=-4;i<=4;i++)Box(i*1.052f,.045f,1.301f,.724f,.008f,.079f,0xffda85);
                     for(int i=-2;i<=2;i++)

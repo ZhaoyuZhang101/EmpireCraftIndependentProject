@@ -139,6 +139,7 @@ namespace Orbis.Flat
 
         void ReserveIndoorStaff()
         {
+            if(InConcourse)AdvanceShift();
             bool junction=OpenRoom==null && closingRoom==null && ServingRail && rail.Doors &&
                 frame.PixelsPerMetre>=6.5f && frame.Visible(P(new CityPoint(rail.Origin.x+rail.Axis.x*rail.Platform,
                     rail.Origin.y+rail.Axis.y*rail.Platform)),19f);

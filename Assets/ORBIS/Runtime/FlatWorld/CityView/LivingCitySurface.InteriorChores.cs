@@ -11,7 +11,7 @@ namespace Orbis.Flat
         float MedicalRun => Mathf.Repeat(streetTime/36f,1f);
         float SchoolRun => Mathf.Repeat(streetTime*.03333333f,1f);
         float TrolleyRun => Mathf.Repeat(streetTime/13f,1f);
-        bool ConcourseArrival() => ServingRail && rail.Travel<CityStreetRail.HalfTrain+3.7f;
+        bool ConcourseArrival() => concourse.Active && concourse.Travel<CityStreetRail.HalfTrain+3.7f;
         static float Ease(float start,float end,float t) => Mathf.SmoothStep(0,1,Mathf.InverseLerp(start,end,t));
         static float Bounce(float t) => .5f-.5f*Mathf.Cos(2*Mathf.PI*t);
 

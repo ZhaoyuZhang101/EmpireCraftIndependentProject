@@ -86,9 +86,13 @@ namespace Orbis.Flat
             var rot=Quaternion.LookRotation(forward);
             var local=Matrix4x4.TRS(origin,rot,Vector3.one);
             float distance=Vector3.Dot(frame.Centre-origin,forward);
-            if(distance<rail.West-frame.Radius-45 || distance>rail.East+frame.Radius+45 ||
-                Mathf.Abs(Vector2.Dot(new Vector2(frame.Centre.x,frame.Centre.z)-rail.Origin,rail.Right))>frame.Radius+22)return;
+            bool culled=distance<rail.West-frame.Radius-45 || distance>rail.East+frame.Radius+45 ||
+                Mathf.Abs(Vector2.Dot(new Vector2(frame.Centre.x,frame.Centre.z)-rail.Origin,rail.Right))>frame.Radius+22;
+            // A linked concourse can remain visible after zooming past the
+            // track. Keep that train moving without submitting hidden coaches.
+            if(culled && !ViewingRail)return;
             if(!HoldTrain())rail.Advance(streetDelta);
+            if(culled)return;
 
             void Part(RailPart part,float x,float y,float z,Quaternion q)
             {

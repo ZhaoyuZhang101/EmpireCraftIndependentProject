@@ -94,6 +94,11 @@ namespace Orbis.Flat
                     finally{RenderTexture.active=previous;}
                 }
 
+                if(Mode=="Concourse")
+                {
+                    await ObserveConcourse(v,result,AimAt,Tick,file=>Capture(file,true));
+                    return;
+                }
                 await AimAt(buildings.First(b=>b.Landmark==CityLandmarkKind.DecoTower),5.4f);
                 Check(v.HousesDrawn>0 && v.ValidationSkylineModels>0,"no model submitted in financial district");
                 Capture("fixture-district");

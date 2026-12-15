@@ -5,7 +5,10 @@ namespace Orbis.Flat
 {
     internal sealed partial class LivingCitySurface
     {
-        int priorRailState;
+        int priorRailState,priorLine;
+        MetroCall concourse;
+        bool InConcourse=>OpenRoom!=null && interiorUse is CityInteriorUse.Station or CityInteriorUse.Metro;
+        bool ViewingRail=>InConcourse && (interiorUse==CityInteriorUse.Station || metro==null);
 
         Chore DockDuty()
         {
@@ -80,10 +83,18 @@ namespace Orbis.Flat
         {
             InteriorFlour=default;
             bool open=people>0 && InteriorMinute>=interiorRecipe.Open && InteriorMinute<interiorRecipe.Close;
-            int state=!ServingRail?0:!open?1:rail.Doors?3:2;
-            int count=state<2?0:rail.Passengers,departures=ServingRail?rail.Departures:0;
-            if(lastMinute==InteriorMinute && priorRailState==state && lastInput==count && lastMade==departures)return;
+            concourse=interiorUse==CityInteriorUse.Metro?MetroAt(OpenRoom):default;
+            // A closed subway still has an assigned line. Fall back to a
+            // railway only in a city without a surveyed underground route.
+            if(!concourse.Linked && ViewingRail && ServingRail)
+                concourse=new MetroCall(0,0,open,rail.Passengers,rail.Departures,
+                    rail.Centre-rail.Platform,rail.Doors?rail.Pause:0);
+            int state=!concourse.Linked?0:!open || !concourse.Active?1:concourse.Doors?3:2;
+            int count=state<2?0:concourse.Passengers,departures=concourse.Departures;
+            if(lastMinute==InteriorMinute && priorRailState==state && priorLine==concourse.Line &&
+                lastInput==count && lastMade==departures)return;
             lastMinute=InteriorMinute;priorRailState=state;lastInput=count;lastMade=departures;
+            priorLine=concourse.Line;
             string time=$"{InteriorMinute/60:00}:{InteriorMinute%60:00}";
             string task=state switch
             {
@@ -94,27 +105,28 @@ namespace Orbis.Flat
             // Read the already running train. A concourse or a ticket
             // gallery must not count a second fictional hourly timetable.
             interiorShift=new CityInteriorShift(count,0,departures,departures,state>=2,state>=2,0);
-            interiorProcess=!ServingRail?"等待线路连通":"车上 "+count+" 人 · 本站已发 "+departures+" 班";
+            string line=concourse.Line==0?"市郊铁路":concourse.Line+" 号线 · 第 "+(concourse.Station+1)+" 站";
+            interiorProcess=!concourse.Linked?"等待线路连通":line+" · 车上 "+count+" 人 · 本站已发 "+departures+" 班";
         }
 
         Chore ConcourseTask(int i)
         {
-            bool boarding=!ServingRail || (rail.Departures&1)==0;
-            float elapsed=!ServingRail || !rail.Doors?0:CityStreetRail.StationDwell-rail.Pause;
+            bool boarding=(concourse.Departures&1)==0;
+            float elapsed=concourse.Doors?CityStreetRail.StationDwell-concourse.Pause:0;
             var p=new CityInteriorMotion.Passenger(i-1,elapsed,boarding);
             // On the ticket gallery passengers head into the stair portal,
             // while the train and actual coach doors remain on the platform.
-            float y=roomLevel==1?p.Height:.017f;
+            float y=roomLevel==1?p.Height:.017f+.485f*Mathf.InverseLerp(1.258f,2.293f,p.Z);
             return new(p.X,p.Z,p.Turn,LabourCycle.None,
                 p.Walking ? boarding?"过闸乘车":"到站换乘":"排队候车",y,p.Walking,p.Inside,true);
         }
 
         void DrawConcourse()
         {
-            if(roomLevel!=1 || !ServingRail || rail.Travel>=CityStreetRail.HalfTrain)return;
-            float offset=9.155f*(rail.Centre-rail.Platform)/CityStreetRail.HalfTrain;
+            if(roomLevel!=1 || !interiorShift.Open || !concourse.Active || concourse.Travel>=CityStreetRail.HalfTrain)return;
+            float offset=9.155f*concourse.Offset/CityStreetRail.HalfTrain;
             const float centre=1.879f;
-            float gap=rail.Doors?CityInteriorMotion.Doorway(CityStreetRail.StationDwell-rail.Pause):0;
+            float gap=concourse.Doors?CityInteriorMotion.Doorway(CityStreetRail.StationDwell-concourse.Pause):0;
             void Span(Piece piece,float x,float width,bool leaf=false)
             {
                 // Clip the leading and trailing slice only. The windows,

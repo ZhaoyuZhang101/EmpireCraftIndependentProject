@@ -108,7 +108,8 @@ namespace Orbis.Flat
                     roomLevel=level;
                     BuildInteriorBay(OpenRoom);
                 }
-                AdvanceShift();
+                // The station runs after DrawRail, before casting riders.
+                if(!InConcourse)AdvanceShift();
             }
             // At most the two storeys below the selected one remain in the
             // section. This keeps high floors on screen at street-camera zoom.
