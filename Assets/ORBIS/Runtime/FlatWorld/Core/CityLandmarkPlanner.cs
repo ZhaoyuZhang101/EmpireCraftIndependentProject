@@ -43,6 +43,11 @@ namespace Orbis.Flat
                 Centre=CityGeometry.Centroid(lot.Outline);
                 CityGeometry.OrientedBox(lot.Outline,out _,out Axis,out _,out Width,out Depth);
             }
+            internal Parcel(Parcel across)
+            {
+                Lot=across.Lot;Area=across.Area;Centre=across.Centre;
+                Axis=across.Axis.Perp;Width=across.Depth;Depth=across.Width;
+            }
         }
         readonly struct Target
         {
@@ -177,9 +182,19 @@ namespace Orbis.Flat
                     }
                     ranked[p]=(k,score);
                 }
+                // A freight shed can fill the centre of a long industrial
+                // block but leave a deep forecourt on either end. If no hall
+                // fits parallel to the block, try a transverse entrance before
+                // giving up. Never erase the shed or move the rail terminal.
+                for(int pass=0;pass<(role==CityLandmarkKind.RailHall?2:1);pass++)
                 for(int i=0;i<slots;i++)
                 {
                     var parcel=parcels[ranked[i].index];
+                    if(pass==1)
+                    {
+                        if(parcel.Depth<minW+.49)continue;
+                        parcel=new Parcel(parcel);
+                    }
                     if(TryFit(city,layout,target,parcel,used,out var landmark))
                     {
                         parcel.Lot.Buildings.Add(landmark);
@@ -215,6 +230,9 @@ namespace Orbis.Flat
                 {
                     double dx=Math.Max(0,p.Width-width-1.5)*.437;
                     double dz=Math.Max(0,p.Depth-depth-1.5)*.437;
+                    // The transverse parcel's negative local depth faces
+                    // the tracks. Test that shorter walk before the rear.
+                    if(p.Width<p.Depth && target.Role==CityLandmarkKind.RailHall)dz=-dz;
                     CityPoint centre=p.Centre;
                     if(offset>0)
                     {
