@@ -1,4 +1,4 @@
-// Ported from the EmpireCraft mod: Scripts/GeneralSystems/InstitutionDefinitionRegistry.cs @ 55d6d4f8. Body kept line-for-line for three-way sync;
+// Ported from the EmpireCraft mod: Scripts/GeneralSystems/Institutions/InstitutionDefinitionRegistry.cs @ 2965dd88. Body kept line-for-line for three-way sync;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -84,6 +84,7 @@ public static class InstitutionDefinitionRegistry
     public static void Load()
     {
         Definitions.Clear();
+        lock (LineCacheLock) LineCache.Clear();
         Trees.Clear();
         InvalidNodes.Clear();
         Templates.Clear();
@@ -170,6 +171,8 @@ public static class InstitutionDefinitionRegistry
                 : int.MaxValue)
             .ThenBy(branch => branch, StringComparer.Ordinal)
             .ToList();
+        // 载入途中有人问过的(节点还没收齐、禁用名单还没定)作废
+        lock (LineCacheLock) LineCache.Clear();
     }
 
     private static void LoadTemplates(string commonFolder)
@@ -287,10 +290,12 @@ public static class InstitutionDefinitionRegistry
                 if (Definitions.TryGetValue(required, out InstitutionNodeConfig prerequisite) &&
                     prerequisite.advancement > node.advancement)
                 {
-                    // 只是警告：树状图按等级分层、同级内按前置深度排布，只有前置等级高于自己才会让连线往回跨层。
+                    // 只是警告：树状图按等级分列，前置等级比自己高会让连线往回画。
+                    // 同一等级的不算：树状图在一个等级里按前后次序再分小列(见 ShellTree 的 Step)，
+                    // 如华夏的母系→父系→部落联盟→家天下→宗法、罗马的城邦共和→公民军团。以前同级也报，一开游戏就是十几条
                     LogService.LogWarning(
                         $"制度节点 {node.id}(等级 {node.advancement}) 的前置 {required}" +
-                        $"(等级 {prerequisite.advancement}) 等级高于它，树状图分层会显示异常。");
+                        $"(等级 {prerequisite.advancement}) 等级比它高，树状图上连线会往回画。");
                 }
             }
 
@@ -505,15 +510,26 @@ public static class InstitutionDefinitionRegistry
     }
 
     // 一条线的全部节点，按等级、分支、id 稳定排序（树状图布点直接吃这个顺序）
+    // 结果按线缓存(只读包装，调用方改不了)：节点表、节点的线/等级/分支、禁用名单只在 Load 里变，Load 时清空。
+    // 以前每问一回都把全部节点筛一遍再排序，制度接触年结里一个外来节点就问一回(年度扫描·制度接触 单次几百毫秒)
+    private static readonly Dictionary<string, IReadOnlyList<InstitutionNodeConfig>> LineCache = new(StringComparer.Ordinal);
+    private static readonly object LineCacheLock = new();
+
     public static IReadOnlyList<InstitutionNodeConfig> GetForLine(string line)
     {
         if (string.IsNullOrWhiteSpace(line)) return Array.Empty<InstitutionNodeConfig>();
-        return Definitions.Values
-            .Where(node => IsValid(node) && string.Equals(node.line, line, StringComparison.Ordinal))
-            .OrderBy(node => node.advancement)
-            .ThenBy(node => node.branch, StringComparer.Ordinal)
-            .ThenBy(node => node.id, StringComparer.Ordinal)
-            .ToList();
+        lock (LineCacheLock)
+        {
+            if (LineCache.TryGetValue(line, out IReadOnlyList<InstitutionNodeConfig> cached)) return cached;
+            IReadOnlyList<InstitutionNodeConfig> built = Definitions.Values
+                .Where(node => IsValid(node) && string.Equals(node.line, line, StringComparison.Ordinal))
+                .OrderBy(node => node.advancement)
+                .ThenBy(node => node.branch, StringComparer.Ordinal)
+                .ThenBy(node => node.id, StringComparer.Ordinal)
+                .ToList().AsReadOnly();
+            LineCache[line] = built;
+            return built;
+        }
     }
 }
 }

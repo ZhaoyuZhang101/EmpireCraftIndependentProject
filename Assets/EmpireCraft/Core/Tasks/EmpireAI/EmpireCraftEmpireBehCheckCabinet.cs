@@ -87,10 +87,12 @@ public class EmpireCraftEmpireBehCheckCabinet : GameAIEmpireBase
         if (regime == null || empire == null) return false;
         if (ParliamentSystem.HasParliament(empire)) return ParliamentSystem.HasWorkingMajority(empire);
         var dominate = regime.GetDominateFaction();
-        List<Person> members = empire.GetCabinetMembers();
-        return members != null && members.All(m=>m?.GetFaction()?.GetID()==dominate?.GetID());
+        // 阁员按人认(纯净地图下多半没有实体，见 Empire.GetCabinetPeople)
+        List<PersonView> members = empire.GetCabinetPeople();
+        return members.All(m => CourtSystem.FactionOf(empire, m)?.GetID() == dominate?.GetID());
     }
 
+    // 主导派系的人入阁(朝堂博弈不适用时：幕府三席、旧式律令)。派系成员按人物编号取人，纯净地图下没有实体的也能入阁
     public void SetCabinetForLvLing(Empire empire)
     {
         Regime regime = empire.CoreKingdom.GetRegime();
@@ -98,36 +100,39 @@ public class EmpireCraftEmpireBehCheckCabinet : GameAIEmpireBase
         if (dominateFaction==null) return;
         if (dominateFaction.Members.Count<=0) return;
         // —— 1) 计算内阁规模：0~15 → 1~5 ——
-        int S = empire.Emperor?.Stewardship??0;        // 组织能力
+        int S = empire.EmperorPerson.Stat("stewardship");        // 组织能力(皇帝按人认，没有实体的读人物表)
         if (S < 3) S = 0; if (S > 15) S = 15;      // 手动 clamp
         int cabinetSize = 1 + (S * regime.cabinet_number-1) / 15;        // 线性映射到 1..5，最多 5 个
 
-        Person cabinetLeader = dominateFaction.Members
-            .Select(id => world.PersonByKey(id))
-            .Where(actor => actor != null && !actor.IsGone() && actor.HasOfficeIdentity())
-            .OrderByDescending(actor => OfficeSelector.IsPreferredOfficeCandidate(actor, empire.CoreKingdom))
-            .ThenByDescending(actor => actor.GetIdentity()?.TotalPerformance ?? double.MinValue)
+        PersonView cabinetLeader = dominateFaction.Members.ToList()
+            .Select(id => PersonView.Of(id, -1L))
+            .Where(person => CourtSystem.Present(person) && person.GetIdentity() != null)
+            .OrderByDescending(person => FactionPeople.Preferred(person, empire.CoreKingdom))
+            .ThenByDescending(person => person.GetIdentity()?.TotalPerformance ?? double.MinValue)
             .FirstOrDefault();
-        if (cabinetLeader != null && cabinetLeader.Key != empire.GetCabinetLeader()?.Key)
+        if (cabinetLeader.Alive && cabinetLeader.Id != empire.GetCabinetLeaderPerson().Id)
         {
             empire.SetCabinetLeader(cabinetLeader);
         }
 
         if (empire.data.CabinetMembers.Count > cabinetSize)
         {
-            empire.data.CabinetMembers.Remove(empire.data.CabinetMembers.Last());
+            empire.RemoveCabinetMember(empire.data.CabinetMembers.Last());
         }
         else if  (empire.data.CabinetMembers.Count < cabinetSize)
         {
-            Person newFactionMember = regime.GetAllFactionMembers()
-                .Where(actor => actor != null && !actor.IsGone() && actor.HasOfficeIdentity() &&
-                                !empire.data.CabinetMembers.Contains(actor.Key))
-                .OrderByDescending(actor => OfficeSelector.IsPreferredOfficeCandidate(actor, empire.CoreKingdom))
-                .ThenByDescending(actor => actor.GetIdentity()?.TotalPerformance ?? double.MinValue)
+            PersonView newFactionMember = regime.GetPlayerFactions()
+                .Where(faction => faction?.Members != null)
+                .SelectMany(faction => faction.Members.ToList())
+                .Select(id => PersonView.Of(id, -1L))
+                .Where(person => CourtSystem.Present(person) && person.GetIdentity() != null &&
+                                 !empire.data.CabinetMembers.Contains(person.Id))
+                .OrderByDescending(person => FactionPeople.Preferred(person, empire.CoreKingdom))
+                .ThenByDescending(person => person.GetIdentity()?.TotalPerformance ?? double.MinValue)
                 .FirstOrDefault();
-            if (newFactionMember != null) empire.AddCabinetMember(newFactionMember);
+            if (newFactionMember.Alive) empire.AddCabinetMember(newFactionMember);
         }
-        
+
     }
 
     public void SetCabinetForFeudalism(Empire empire)
@@ -143,10 +148,11 @@ public class EmpireCraftEmpireBehCheckCabinet : GameAIEmpireBase
         // 有帝国议会的帝国，世俗四席绑定领国、可授可夺(见 HolyRomanSystem.Electors)，不再每次按兵力重排
         List<long> normalKingList = HolyRomanSystem.HasDiet(empire)
             ? HolyRomanSystem.SecularElectorKings(empire)
-            : activeKingdoms.FindAll(k => k.HasRuler() && k.Ruler?.Record != null && !k.IsEmpire()
+            // 国君按人认、席位记人物编号(=单位编号)；君主改纯数据后没有实体的国君也占席、照样投票
+            : activeKingdoms.FindAll(k => k.RulerPerson().Id > 0 && !k.IsEmpire()
                     && k.GetRegime()?.GetReligionLevel() != ReligionLevel.High && !HolyRomanSystem.IsBanned(k) &&
                     HolyRomanSystem.Estate(k) == HolyRomanSystem.EstateNone)
-                .OrderByDescending(k => k.Warriors()).Select(k => k.Ruler.Key).Take(4).ToList();
+                .OrderByDescending(k => k.Warriors()).Select(k => k.RulerPerson().Id).Take(4).ToList();
         // 教会席位：主教领的主教优先(见 HolyRomanSystem.ChurchElectors)
         religionLeaderList.AddRange(HolyRomanSystem.ChurchElectors(empire));
         if (empire.Religion != null && !empire.Religion.IsGone())
@@ -160,9 +166,12 @@ public class EmpireCraftEmpireBehCheckCabinet : GameAIEmpireBase
                 var religionAreas = kingdom.Cities
                     .Where(c => c?.Record != null && !c.IsGone())
                     .OrderByDescending(c => c.Warriors());
+                // 城主按人收(纯净地图下城主多是纯数据人，见 CityLeaders)：选帝侯会选、帝国议会、席位授夺都已按人算票
+                // (见 HolyRomanSystem.ElectorPrinces)，没有实体的城主照样列席投票
                 religionLeaderList.AddRange(from area in religionAreas
-                    where area.HasLeader() && area.Leader?.Record != null
-                    select area.Leader.Key);
+                    let leader = area.LeaderPerson()
+                    where leader.Alive && leader.Id > 0
+                    select leader.Id);
             }
         }
         religionLeaderList = religionLeaderList.Distinct().Take(3).ToList();
@@ -178,15 +187,16 @@ public class EmpireCraftEmpireBehCheckCabinet : GameAIEmpireBase
         religionLeaderList.AddRange(normalKingList);
         empire.data.CabinetMembers = religionLeaderList;
 
+        // 生平按人记(教会席位的城主可以没有实体)
         foreach (long electorId in religionLeaderList.Where(id => id > 0 && !previousElectors.Contains(id)))
         {
-            world.PersonByKey(electorId)?.RecordPersonalHistory(LM.Get("personal_history_became_elector"));
+            PersonView.Of(electorId, -1L).Note(LM.Get("personal_history_became_elector"));
         }
 
         long chiefElector = religionLeaderList.FirstOrDefault(id => id > 0);
         if (chiefElector > 0 && chiefElector != previousChiefElector)
         {
-            world.PersonByKey(chiefElector)?.RecordPersonalHistory(LM.Get("personal_history_became_chief_elector"));
+            PersonView.Of(chiefElector, -1L).Note(LM.Get("personal_history_became_chief_elector"));
         }
     }
 }

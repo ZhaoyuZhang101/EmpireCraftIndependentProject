@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/StateSettlementSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Population/StateSettlementSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -87,11 +87,69 @@ public static partial class StateSettlementSystem
     private static bool Enabled => PopulationMode &&
         WorldLaws.KingdomExpansion.IsEnabled();
 
-    private static Person Founder(Realm owner, City source)
+    // 建城人只给原版建城提供物种、文化的底子(不派人、不看人在哪)：源城城主的实体，没有就君主的实体。
+    // 纯净地图下城主、君主多是没有实体的纯数据人(见 CityLeaders、KingdomRulers)，这里常是空的——
+    // 所以挑源城、选址、筹备各步只问"有没有建城人"(HasFounder，按人认，不落成)，真要建城那一刻才 TakeFounder
+    private static Person FounderBody(Realm owner, City source)
     {
-        Person actor = source?.Leader;
-        if (actor == null || actor.IsGone() || !actor.Alive || actor.Realm != owner) actor = owner?.Ruler;
+        Person actor = source?.LeaderBody();
+        if (actor == null || actor.IsGone() || !actor.Alive || actor.Realm != owner) actor = owner?.RulerBody();
         return actor?.Record != null && !actor.IsGone() && actor.Alive && actor.Realm == owner ? actor : null;
+    }
+
+    // 有没有建城人：有现成的实体，或者城主/君主是纯数据人(到时候从源城人口里落成一位随迁的)。
+    // 以前这里只认实体，城主、君主都改纯数据以后两样都是空，各国就不再自己建新城了
+    private static bool HasFounder(Realm owner, City source)
+    {
+        if (owner == null || source == null) return false;
+        if (FounderBody(owner, source) != null) return true;
+        return (CityLeaders.DataMode(source) || KingdomRulers.DataMode(owner)) &&
+               (source.HasLeaderPerson() || owner.HasRulerPerson());
+    }
+
+    // 选址时拿谁的亚种核对"这种地貌能不能定居"(只有带地貌限制的亚种才分得出)：现成建城人的；没有就源城还在地图上的人的
+    // (纯数据人不记亚种)；都取不到给空，不核对(同原版无城主时，见 CityExpansionPatch.SettlerSubspecies)。
+    // 选址到建城始终用这一个口径，不拿建城那一刻落成的人的亚种再核，免得选好的地到头来又被否掉、周而复始
+    private static Subspecies Settlers(Realm owner, City source)
+    {
+        Subspecies own = FounderBody(owner, source)?.Subspecies;
+        if (own != null) return own;
+        try { return source?.getMainSubspecies(); }
+        catch { return null; }
+    }
+
+    // 真要建城这一刻取一个实体：现成的直接用(how = 0)；没有就从源城人口里落成一位官员(how = 1，同神力建城
+    // CityPlacementSystem.Found、殖民 ColonySystem.Arrive；原版建城只读他的物种、文化、名字，建完并回源城)，不惊动君主；
+    // 实在落成不了才请君主出面(how = 2，落成在都城，建完回都城并回)。用完交给 ReleaseFounder
+    private static Person TakeFounder(Realm owner, City source, out int how)
+    {
+        how = 0;
+        Person actor = FounderBody(owner, source);
+        if (actor != null || !HasFounder(owner, source)) return actor;
+        bool Fits(Person candidate) => candidate?.Record != null && !candidate.IsGone() && candidate.Alive &&
+                                      candidate.Realm == owner && candidate.Subspecies != null;
+        if (CityPopulationSystem.AbstractPopulationEnabled)
+        {
+            actor = CityPopulationSystem.SpawnOfficial(source, owner);
+            if (Fits(actor)) { how = 1; return actor; }
+            if (actor?.Record != null && !actor.IsGone()) CityPopulationSystem.DisbandIntoPopulation(actor, source);
+        }
+        actor = KingdomRulerSummon.Take(owner, Fits, out bool fresh);
+        if (actor != null) how = fresh ? 2 : 0;
+        return actor;
+    }
+
+    private static void ReleaseFounder(Person actor, int how, Realm owner, City source)
+    {
+        if (how == 0 || actor?.Record == null || actor.IsGone() || !actor.Alive) return;
+        if (how == 1)
+        {
+            CityPopulationSystem.DisbandIntoPopulation(actor, source);
+            return;
+        }
+        City capital = owner?.Capital;
+        if (capital?.Record != null && !capital.IsGone() && actor.City != capital) actor.JoinCity(capital);
+        KingdomRulerSummon.Release(actor, true);
     }
 
     private static bool SafeCity(City city)
@@ -138,7 +196,7 @@ public static partial class StateSettlementSystem
             bool planning = project != null && project.zone >= 0;
             City source = Cities(payer).FirstOrDefault(city => SpontaneousCause(city) is string cause &&
                 (!planning || cause == "famine" || cause == "war") &&
-                CityPopulationSystem.CivilianBackground(city) >= 1f && Founder(city.Realm, city) != null);
+                CityPopulationSystem.CivilianBackground(city) >= 1f && HasFounder(city.Realm, city));
             if (source != null)
             {
                 // 未支付的官办计划让位给实际迁民；已创建的城市继续原有恢复流程。
@@ -168,7 +226,8 @@ public static partial class StateSettlementSystem
             { Cancel(payer, state, migrationReason); return; }
             if (project.zone < 0) { QueueSearch(payer, source); return; }
             Cell target = EmpireWorld.Current.Zones.ById(project.zone);
-            if (!ValidSite(project, target, source, Founder(landOwner, source), out string siteReason))
+            if (!HasFounder(landOwner, source)) { Cancel(payer, state, "land"); return; }
+            if (!ValidSite(project, target, source, Settlers(landOwner, source), out string siteReason))
             { Cancel(payer, state, siteReason); return; }
             if (!Ready(project))
             { state.status = project.overseas ? "sailing" : "planning"; return; }
@@ -210,7 +269,7 @@ public static partial class StateSettlementSystem
         {
             string safety = SafetyReason(source);
             if (safety != null) { state.status = safety; continue; }
-            if (Founder(source.Realm, source) == null) { state.status = "ruler"; continue; }
+            if (!HasFounder(source.Realm, source)) { state.status = "ruler"; continue; }
             project = new StateSettlementProject { owner = source.Realm.Key, source = source.Key };
             if (!Prepare(payer, project, source, null, out string reason))
             {
@@ -279,12 +338,12 @@ public static partial class StateSettlementSystem
 
     private static bool HasClaimableLand(City city)
     {
-        Person actor = Founder(city.Realm, city);
-        if (actor == null) return false;
+        if (!HasFounder(city.Realm, city)) return false;
+        Subspecies settlers = Settlers(city.Realm, city);
         foreach (Cell border in city.BorderZones)
             foreach (Cell zone in border.Neighbours)
                 if (zone?.City == null && zone?.Center != null && zone.GroundCount > 0 &&
-                    zone.CanBeClaimedByCity(city) && zone.CheckCanSettleInThisBiomes(actor.Subspecies) &&
+                    zone.CanBeClaimedByCity(city) && (settlers == null || zone.CheckCanSettleInThisBiomes(settlers)) &&
                     zone.Center.IsSameIsland(city.SeatCell()) && zone.Center.ReachableFrom(city.SeatCell())) return true;
         return false;
     }
@@ -337,20 +396,20 @@ public static partial class StateSettlementSystem
         if (!Searches.TryGetValue(id, out Search search)) return;
         City source = EmpireWorld.Current.CityByKey(project.source);
         Realm owner = EmpireWorld.Current.RealmByKey(project.owner);
-        Person actor = Founder(owner, source);
-        if (!ValidCity(source) || source.Realm != owner || FundingRealm(owner) != payer || actor == null)
+        if (!ValidCity(source) || source.Realm != owner || FundingRealm(owner) != payer || !HasFounder(owner, source))
         { Cancel(payer, state, "changed"); return; }
+        Subspecies settlers = Settlers(owner, source);
         if (!project.spontaneous && (payer.HasEnemies() || owner.HasEnemies()))
         { state.status = "unsafe"; PendingSearches.Enqueue(id); return; }
-        // 人物只提供原版物种/文化初始化上下文，不派人寻路，也不检查人物所在位置。
+        // 建城人只提供原版物种/文化初始化上下文，不派人寻路，也不检查人物所在位置；选址只用得着亚种(可能取不到，见 Settlers)。
         state.status = search.sea != null ? "sea_searching" : project.spontaneous ? "spontaneous_searching" : "searching";
-        if (search.weighted) WeightedSteps(search, source, actor, project, payer);
+        if (search.weighted) WeightedSteps(search, source, settlers, project, payer);
         else
             for (int steps = 0; steps < 8 && search.queue.Count > 0 && SimulationFrameBudget.HasTime; steps++)
             {
                 (Cell zone, int depth) = search.queue.Dequeue();
-                if (depth >= (project.spontaneous ? 2 : 5) && GoodSite(zone, source, actor, project.spontaneous))
-                    search.candidates.Add((zone, SiteScore(zone, depth, source, actor, search)));
+                if (depth >= (project.spontaneous ? 2 : 5) && GoodSite(zone, source, settlers, project.spontaneous))
+                    search.candidates.Add((zone, SiteScore(zone, depth, source, settlers, search)));
                 if (depth >= 8) continue;
                 foreach (Cell neighbour in zone.Neighbours)
                     if (neighbour?.Center != null && (neighbour.City == null || neighbour.City == source) &&
@@ -380,11 +439,11 @@ public static partial class StateSettlementSystem
             {
                 SettlementSeaSearch.Landing landing = search.sea.NextLanding();
                 if (landing == null) break;
-                if (!GoodSite(landing.zone, source, actor, project.spontaneous, landing.landfall, true)) continue;
+                if (!GoodSite(landing.zone, source, settlers, project.spontaneous, landing.landfall, true)) continue;
                 SettlementSeaSearch.Candidate candidate = search.sea.Accept(landing);
                 search.seaCandidates[landing.zone.Index] = candidate;
                 search.candidates.Add((landing.zone, SiteScore(landing.zone, candidate.distance / 8 + landing.depth,
-                    source, actor, search, landing.landfall)));
+                    source, settlers, search, landing.landfall)));
             }
             if (!search.sea.Finished || !SimulationFrameBudget.HasTime)
             { PendingSearches.Enqueue(id); return; }
@@ -397,7 +456,7 @@ public static partial class StateSettlementSystem
         Cell target = search.candidates[chosen].zone;
         if (search.seaCandidates.TryGetValue(target.Index, out SettlementSeaSearch.Candidate seaCandidate))
             seaCandidate.Apply(project);
-        if (!ValidSite(project, target, source, actor, out _))
+        if (!ValidSite(project, target, source, settlers, out _))
         { search.candidates.RemoveAt(chosen); PendingSearches.Enqueue(id); return; }
         project.zone = target.Index;
         project.started = GameClock.Now;
@@ -413,7 +472,7 @@ public static partial class StateSettlementSystem
     }
 
     // 按成本的选址搜索(见类头)：每帧至多 8 块
-    private static void WeightedSteps(Search search, City source, Person actor, StateSettlementProject project, Realm payer)
+    private static void WeightedSteps(Search search, City source, Subspecies settlers, StateSettlementProject project, Realm payer)
     {
         ConnectivityConfig config = ConnectivitySystem.Config;
         float near = project.spontaneous ? config.settle_min_cost_spontaneous : config.settle_min_cost;
@@ -422,8 +481,8 @@ public static partial class StateSettlementSystem
             (float cost, Cell zone) = search.open.Pop();
             if (!search.seen.Add(zone.Index)) continue;
             if (search.best.TryGetValue(zone.Index, out float known) && cost > known) continue;
-            if (cost >= near && GoodSite(zone, source, actor, project.spontaneous))
-                search.candidates.Add((zone, SiteScore(zone, (int)Math.Round(cost), source, actor, search)));
+            if (cost >= near && GoodSite(zone, source, settlers, project.spontaneous))
+                search.candidates.Add((zone, SiteScore(zone, (int)Math.Round(cost), source, settlers, search)));
             if (cost >= config.settle_budget) continue;
             foreach (Cell neighbour in zone.Neighbours ?? Array.Empty<Cell>())
             {
@@ -439,21 +498,21 @@ public static partial class StateSettlementSystem
         }
     }
 
-    private static int SiteScore(Cell zone, int depth, City source, Person actor, Search search, Cell landOrigin = null)
+    private static int SiteScore(Cell zone, int depth, City source, Subspecies settlers, Search search, Cell landOrigin = null)
     {
-        int score = TerrainScore(zone, source, actor, search, landOrigin);
+        int score = TerrainScore(zone, source, settlers, search, landOrigin);
         foreach (Cell neighbour in zone.NeighboursAll ?? zone.Neighbours)
-            score += TerrainScore(neighbour, source, actor, search, landOrigin);
+            score += TerrainScore(neighbour, source, settlers, search, landOrigin);
         return Math.Max(1, score - depth * 16);
     }
 
-    private static int TerrainScore(Cell zone, City source, Person actor, Search search, Cell landOrigin)
+    private static int TerrainScore(Cell zone, City source, Subspecies settlers, Search search, Cell landOrigin)
     {
         if (zone == null) return 0;
         Cell origin = landOrigin ?? source.SeatCell();
         if (zone.City != null || zone.Center == null || zone.GroundCount <= 0 ||
             !zone.Center.IsSameIsland(origin) || !zone.Center.ReachableFrom(origin) ||
-            !zone.CheckCanSettleInThisBiomes(actor.Subspecies)) return 0;
+            settlers != null && !zone.CheckCanSettleInThisBiomes(settlers)) return 0;
         if (search.terrainScores.TryGetValue(zone.Index, out int score)) return score;
         int fields = 0;
         if (zone.Tiles != null)
@@ -467,12 +526,13 @@ public static partial class StateSettlementSystem
         return score;
     }
 
-    private static bool GoodSite(Cell zone, City source, Person actor, bool spontaneous = false,
+    // settlers：定居者的亚种，取不到为空(不核地貌，见 Settlers)；有没有建城人由调用方先用 HasFounder 判
+    private static bool GoodSite(Cell zone, City source, Subspecies settlers, bool spontaneous = false,
         Cell landOrigin = null, bool overseas = false)
     {
         Cell origin = landOrigin ?? source.SeatCell();
-        if (zone?.Center == null || actor == null || zone.City != null || !zone.CanStartCityHere() ||
-            !zone.CheckCanSettleInThisBiomes(actor.Subspecies) ||
+        if (zone?.Center == null || zone.City != null || !zone.CanStartCityHere() ||
+            settlers != null && !zone.CheckCanSettleInThisBiomes(settlers) ||
             zone.Center.Region?.island == null || !spontaneous && !overseas && zone.Center.Region.island.getTileCount() < 300 ||
             !zone.Center.IsSameIsland(origin) || !zone.Center.ReachableFrom(origin)) return false;
         // 自发聚落可以靠近原居地，不沿用官办城市的四层留白。
@@ -490,13 +550,13 @@ public static partial class StateSettlementSystem
         return true;
     }
 
-    private static bool ValidSite(StateSettlementProject project, Cell target, City source, Person actor, out string reason)
+    private static bool ValidSite(StateSettlementProject project, Cell target, City source, Subspecies settlers, out string reason)
     {
         Cell landfall = null;
         reason = "land";
         if (project.overseas && !SettlementSeaSearch.Validate(project, source, out landfall, out reason)) return false;
         reason = "land";
-        return GoodSite(target, source, actor, project.spontaneous, landfall, project.overseas);
+        return GoodSite(target, source, settlers, project.spontaneous, landfall, project.overseas);
     }
 
     // 建城筹备月数(模组设置)：官办建城与百姓因住房拥挤、缺少岗位自发迁出的聚落都要筹备；逃荒、避战的难民当即动身。
@@ -643,16 +703,19 @@ public static partial class StateSettlementSystem
         {
             if (city == null)
             {
-                Person actor = Founder(owner, source);
                 if (!Ready(project)) { state.status = project.overseas ? "sailing" : "planning"; return; }
                 if (!project.spontaneous && !AllCitiesAtLimit(payer))
                 { Cancel(payer, state, "expanding"); return; }
                 // 异常恢复时重新报价；空地或来源易主则取消尚未支付的项目。
                 if (!ValidCity(source) || source.Realm != owner || FundingRealm(owner) != payer ||
-                    SafetyReason(source, project.spontaneous) != null ||
-                    !ValidSite(project, target, source, actor, out _) ||
+                    SafetyReason(source, project.spontaneous) != null || !HasFounder(owner, source) ||
+                    !ValidSite(project, target, source, Settlers(owner, source), out _) ||
                     !Prepare(payer, project, source, target, out _))
                 { Cancel(payer, state, "changed"); return; }
+                // 到这一刻才要建城人的实体(纯数据的城主、君主不为选址、筹备落成)。一时落成不了(人口见底、君主落成还在冷却)
+                // 不取消，项目留着下一轮再试
+                Person actor = TakeFounder(owner, source, out int how);
+                if (actor == null) { state.status = "ruler"; return; }
                 project.committing = true;
                 CreatingCity = true;
                 try
@@ -664,6 +727,7 @@ public static partial class StateSettlementSystem
                 finally
                 {
                     CreatingCity = false;
+                    ReleaseFounder(actor, how, owner, source);
                     // 原版建城在注册城市后可能抛错，保留该城 ID，下次只补完安置。
                     if (city == null && target.City?.Realm == owner) city = target.City;
                     if (city != null) project.city = city.Key;
@@ -676,9 +740,16 @@ public static partial class StateSettlementSystem
             if (project.spontaneous) population.spontaneous_settlement = true;
             if (!project.initialized)
             {
-                Person actor = Founder(owner, source);
-                if (!project.native_initialized && actor != null)
-                { city.SetUnitMetas(actor); city.NewCityEvent(actor); project.native_initialized = true; }
+                // 原版建城中途抛过错的补完：这时才要建城人(同上)，取不到就照以前跳过
+                if (!project.native_initialized)
+                {
+                    Person actor = TakeFounder(owner, source, out int how);
+                    if (actor != null)
+                    {
+                        try { city.SetUnitMetas(actor); city.NewCityEvent(actor); project.native_initialized = true; }
+                        finally { ReleaseFounder(actor, how, owner, source); }
+                    }
+                }
                 CultureService.SetCityMainCulture(city, CultureService.GetMainCulture(source));
                 project.initialized = true;
             }
@@ -753,9 +824,11 @@ public static partial class StateSettlementSystem
                 CityPopulationSystem.Census(city, population, keepBackground: true, preserveSmallGroups: true);
                 CityPopulationSystem.EnsureLeader(city);
                 CityPopulationSystem.Census(city, population, keepBackground: true, preserveSmallGroups: true);
-                if ((CityStateService.IsCityState(city.Realm) || TribalFissionService.IsTribal(city.Realm)) &&
-                    city.Realm.Cities.Count > 1 &&
-                    (city.Leader == null || !city.Leader.IsAdult() || !city.Leader.IsFitToRule()))
+                // 城邦、部落名下多出来的新城由城主分出去立国：城主还没补上(或不成年、不能立国)就等下一轮。
+                // 城主按人认——纯净地图下是城官职上的纯数据人，原版 City.leader 一直空着，以前在这里一直回 recovery
+                bool spins = (CityStateService.IsCityState(city.Realm) || TribalFissionService.IsTribal(city.Realm)) &&
+                             city.Realm.Cities.Count > 1;
+                if (spins && !CanFound(city.LeaderPerson()))
                 { state.status = "recovery"; return; }
                 if (project.create_fief)
                 {
@@ -763,8 +836,18 @@ public static partial class StateSettlementSystem
                 }
                 else
                 {
-                    CityStateService.OnCityBuilt(city, city.Leader);
-                    TribalFissionService.OnCityBuilt(city, city.Leader);
+                    // 城主本人出面分出新城邦、新部落：纯数据城主这时才落成，没分出去的并回人口
+                    bool fresh = false;
+                    Person founder = spins ? CityLeaderSummon.Take(city, FoundsRealm, out fresh) : null;
+                    try
+                    {
+                        CityStateService.OnCityBuilt(city, founder);
+                        TribalFissionService.OnCityBuilt(city, founder);
+                    }
+                    finally
+                    {
+                        if (founder != null && !founder.IsRulerPerson()) CityLeaderSummon.Release(founder, fresh);
+                    }
                 }
                 project.politics_done = true;
             }
@@ -794,6 +877,13 @@ public static partial class StateSettlementSystem
         }
     }
 
+    // 城主能出面立国(同原版 isUnitFitToRule，再要成年)：有实体的照实体判；纯数据城主按族谱判，他的国就是所在城的国
+    private static bool CanFound(PersonView leader) =>
+        leader.Exists && leader.Alive && leader.Adult &&
+        (leader.Body != null ? leader.Body.IsFitToRule() : leader.Realm?.IsCivilized() == true);
+
+    private static bool FoundsRealm(Person actor) => actor.IsAdult() && actor.IsFitToRule();
+
     private static bool FinishFief(Realm payer, StateSettlementProject project, City city)
     {
         Empire empire = payer.GetEmpire();
@@ -802,18 +892,21 @@ public static partial class StateSettlementSystem
         if (fief == null)
         {
             if (EnfeoffmentHelper.IsRealmCapital(city)) return false;
-            Person leader = city.Leader;
-            if (leader == null || !leader.IsAdult() || !leader.IsFitToRule()) return false;
+            // 封君是新城的城主本人：纯净地图下城主多是纯数据人(见 CityLeaders，原版 City.leader 空着，以前这里一直返回、
+            // 项目每轮回 recovery 卡住)，按人立国不落成(见 KingdomFounding.Found)
+            PersonView leader = city.LeaderPerson();
+            if (!CanFound(leader) || leader.Body == null && KingdomRulers.IsRuler(leader)) return false;
             // 复用城市立国入口，只拆新建城市，不把旧法理下的其它城市一起划走。
             Realm previous = city.Realm;
             // 新城立封国：受命立国，不许自立的闸放行(见 SecessionGate)
-            try { fief = SecessionGate.Sanctioned(() => city.MakeOwnRealm(leader)); }
+            try { fief = SecessionGate.Sanctioned(() => KingdomFounding.Found(city, leader, fit: FoundsRealm)); }
             finally
             {
                 if (fief == null && city.Realm != previous) fief = city.Realm;
                 if (fief != null) project.fief = fief.Key;
             }
             if (fief == null) return false;
+
         }
         fief.SetRegimeType((RegimeType)project.fief_regime);
         fief.LoadRegime();

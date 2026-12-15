@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/LandmarkBookSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/History/LandmarkBookSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -136,18 +136,46 @@ public static class LandmarkBookSystem
 
     public static void YearlyCheck(string culture, List<City> cities, CultureTechState state)
     {
-        state.landmark_books ??= new List<string>();
-        state.known_books ??= new List<string>();
-        state.ideology_book_outbreaks ??= new List<string>();
-        foreach (LandmarkBookConfig book in Books)
+        AbortYearly();
+        while (StepYearly(culture, cities, state)) { }
+    }
+
+    // 一个文化的一年分段做(见 TechnologySystem.StepSlicedYear)：先逐部名著，一段至多过 BooksPerStep 部到了年代的；
+    // 再士人著述，一段至多 ScholarCitiesPerStep 座城、写成一本就歇(请执笔人、写书都重)。还有剩下的返回 true
+    private const int BooksPerStep = 3, ScholarCitiesPerStep = 16;
+    private static readonly List<City> YearScholarCities = new();
+    private static int _yearBook, _yearScholar = -1, _yearBudget;
+
+    public static void AbortYearly()
+    {
+        YearScholarCities.Clear();
+        _yearBook = _yearBudget = 0;
+        _yearScholar = -1;
+    }
+
+    public static bool StepYearly(string culture, List<City> cities, CultureTechState state)
+    {
+        if (_yearBook < Books.Count)
         {
-            if (!IsTriggered(culture, book)) continue;
-            if (state.known_books.Contains(book.id))
-                TryApplyIdeologyEffect(culture, cities, state, book, 1f, GetTitle(book.id, culture));
-            if (state.landmark_books.Contains(book.id)) continue;
-            if (TryWrite(culture, cities, book)) state.landmark_books.Add(book.id);
+            state.landmark_books ??= new List<string>();
+            state.known_books ??= new List<string>();
+            state.ideology_book_outbreaks ??= new List<string>();
+            int done = 0;
+            while (_yearBook < Books.Count && done < BooksPerStep)
+            {
+                LandmarkBookConfig book = Books[_yearBook++];
+                if (!IsTriggered(culture, book)) continue;
+                done++;
+                if (state.known_books.Contains(book.id))
+                    TryApplyIdeologyEffect(culture, cities, state, book, 1f, GetTitle(book.id, culture));
+                if (state.landmark_books.Contains(book.id)) continue;
+                if (TryWrite(culture, cities, book)) state.landmark_books.Add(book.id);
+            }
+            return true;
         }
-        WriteScholarlyBooks(cities);
+        if (StepScholarlyBooks(cities)) return true;
+        AbortYearly();
+        return false;
     }
 
     #region 士人著述
@@ -161,14 +189,20 @@ public static class LandmarkBookSystem
     private const int ScholarLiterateCap = 5;
     private const float ScholarMaxChance = 0.3f;
 
-    private static void WriteScholarlyBooks(List<City> cities)
+    private static bool StepScholarlyBooks(List<City> cities)
     {
-        if (cities == null || EmpireWorld.Current?.Books == null) return;
-        using var timing = FrameProfiler.Measure("士人著述");
-        int budget = Math.Max(1, cities.Count / 4);
-        foreach (City city in cities.OrderBy(_ => EcRandom.value))
+        if (cities == null || EmpireWorld.Current?.Books == null) return false;
+        if (_yearScholar < 0)
         {
-            if (budget <= 0) return;
+            _yearScholar = 0;
+            _yearBudget = Math.Max(1, cities.Count / 4);
+            YearScholarCities.AddRange(cities.OrderBy(_ => EcRandom.value));
+        }
+        using var timing = FrameProfiler.Measure("科技·士人著述");
+        int end = Math.Min(YearScholarCities.Count, _yearScholar + ScholarCitiesPerStep);
+        while (_yearScholar < end)
+        {
+            City city = YearScholarCities[_yearScholar++];
             if (city == null || city.IsGone() || city.People == null || !city.HasBookSlots()) continue;
             // 先掷骰：概率最高 30%，掷不中就不必统计全城人口(概率分布与先算后掷相同)
             float roll = EcRandom.value;
@@ -190,13 +224,15 @@ public static class LandmarkBookSystem
             if (author == null) continue;
             try
             {
-                if (EmpireWorld.Current.Books.GenerateNewBook(author) != null) budget--;
+                if (EmpireWorld.Current.Books.GenerateNewBook(author) != null && --_yearBudget <= 0) return false;
             }
             catch (Exception exception)
             {
                 LogService.LogWarning($"[EmpireCraft] 士人著述失败: {exception.Message}");
             }
+            break;
         }
+        return _yearScholar < YearScholarCities.Count;
     }
 
     private static bool IsLiterate(Person actor) =>
@@ -562,7 +598,9 @@ public static class LandmarkBookSystem
 
     private static void InfluenceFromCity(City city)
     {
-        if (city == null || city.IsGone() || city.People == null || city.People.Count == 0) return;
+        // 城里有人才算(纯净地图下城主也没有实体，多数城一个实体都没有，按人口认，见 CityLeaderChecks.Peopled)：
+        // 以前写"城里没有单位就不算"，名著对本城理念的推动、向邻城的外溢只剩有君主实体的都城还在跑
+        if (!CityLeaderChecks.Peopled(city)) return;
         Dictionary<PartyIdeology, float> influences = GetCityBookInfluences(city);
         // 手抄本出不了城，雕版印刷开始外溢到邻城，机械印刷外溢更广(见 MediaSystem)；
         // 通达层算好后(用户 2026-11-06，见 ConnectivitySystem)外溢到每座邻城再乘两城之间的通达强度：隔山隔江的邻城读到得少

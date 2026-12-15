@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ClanBranchSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Clans/ClanBranchSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Vector2 = EmpireCraft.Core.EcVector2;
@@ -87,18 +87,25 @@ public static class ClanBranchSystem
     private static bool TryEnfeoffBranch(SpecificClan clan, List<PersonalClanIdentity> living, PersonalClanIdentity chiefIdentity)
     {
         // 宗子本人得是一国之君，"别子"才有意义：宗子自己的国家之外受封为君的族人、受封为王的成年宗室，各另立一支
-        Person chief = chiefIdentity.is_virtual ? null : chiefIdentity._actor;
-        if (chief == null || chief.IsGone() || !chief.IsRuler() || chief.Realm == null) return false;
+        // 宗子按人认：纯数据君主(国官职任上者，见 KingdomRulers)没有实体也算
+        PersonView chief = PersonView.Of(chiefIdentity);
+        Realm chiefRealm = KingdomRulers.RealmOf(chief);
+        if (chiefRealm == null) return false;
         // 宗子本人与他的直系先人不分出去；储君留在本宗
         var chiefLine = new HashSet<long>();
         for (PersonalClanIdentity cursor = chiefIdentity; cursor != null && chiefLine.Count < 64 && chiefLine.Add(cursor.id);)
             cursor = GetLineParent(cursor);
+        // 储君留在本宗：宗子本国的储君按族谱身份认(有没有实体都一样，立储不落成)，循环外取一次
+        long heirId = chiefRealm.GetHeirPerson().Identity?.id ?? -1L;
         foreach (PersonalClanIdentity identity in living.Where(identity => identity.is_main && !chiefLine.Contains(identity.id)))
         {
+            if (identity.id == heirId) continue;
             Person actor = identity.is_virtual ? null : identity._actor;
             if (actor != null && actor.IsGone()) actor = null;
-            bool ruler = actor != null && actor.IsRuler() && actor.Realm != null && actor.Realm != chief.Realm &&
-                         !actor.Realm.IsGone();
+            Realm realm = actor != null && actor.IsRuler() ? actor.Realm
+                : KingdomRulers.Active ? KingdomRulers.RealmOf(PersonView.Of(identity)) : null;
+            bool ruler = realm != null && realm != chiefRealm && !realm.IsGone();
+            // 地图上别国(封国)的储君照旧留在本宗(同以前)
             bool prince = !ruler && !string.IsNullOrWhiteSpace(identity.prince_title) && identity.age >= PrinceBranchAge &&
                           (actor == null || actor.Realm?.GetHeir() != actor);
             if (!ruler && !prince) continue;
@@ -107,13 +114,13 @@ public static class ClanBranchSystem
             SpecificClan branch;
             if (ruler)
             {
-                string fief = actor.Realm.GetMainTitle()?.data?.name;
-                if (string.IsNullOrWhiteSpace(fief)) fief = actor.Realm.Capital?.GetCityName();
-                if (string.IsNullOrWhiteSpace(fief)) fief = actor.Realm.GetKingdomName();
+                string fief = realm.GetMainTitle()?.data?.name;
+                if (string.IsNullOrWhiteSpace(fief)) fief = realm.Capital?.GetCityName();
+                if (string.IsNullOrWhiteSpace(fief)) fief = realm.GetKingdomName();
                 branch = Split(clan, identity, identity, members, ReasonEnfeoff,
-                    string.Format(LM.Get("clan_branch_label_fief"), fief), actor.Realm.Capital, fief);
+                    string.Format(LM.Get("clan_branch_label_fief"), fief), realm.Capital, fief);
                 if (branch == null) continue;
-                Announce(branch, actor.Realm, string.Format(LM.Get("clan_branch_enfeoff_history"),
+                Announce(branch, realm, string.Format(LM.Get(ModernWording.Key(StateModernization.IsModernPower(realm), "clan_branch_enfeoff_history")),
                     identity.name, fief, clan.GetDisplayName(), branch.GetDisplayName()), identity);
                 return true;
             }
@@ -122,7 +129,7 @@ public static class ClanBranchSystem
             branch = Split(clan, identity, identity, members, ReasonEnfeoff, string.Format(LM.Get("clan_branch_label_fief"), title),
                 seat, title);
             if (branch == null) continue;
-            Announce(branch, seat?.Realm ?? chief.Realm, string.Format(LM.Get("clan_branch_prince_history"),
+            Announce(branch, seat?.Realm ?? chiefRealm, string.Format(LM.Get(ModernWording.Key(StateModernization.IsModernPower(chiefRealm), "clan_branch_prince_history")),
                 identity.name, title, clan.GetDisplayName(), branch.GetDisplayName()), identity);
             return true;
         }
@@ -260,6 +267,7 @@ public static class ClanBranchSystem
         if (members.Count == 0) return null;
         // 分家析产：记下时间，那一年本宗田产少了记作分家(见 GentrySystem.OnSplit)
         GentrySystem.OnSplit(parent);
+        int before = parent.LivingPeople.Count;
         Person founderActor = vanillaFounder?.is_virtual == false ? vanillaFounder._actor : null;
         if (founderActor == null || founderActor.IsGone())
             founderActor = members.Where(identity => !identity.is_virtual).Select(identity => identity._actor)
@@ -321,14 +329,14 @@ public static class ClanBranchSystem
 
         foreach (KeyValuePair<City, float> pair in landRatios)
             LandEconomySystem.TransferClanLand(pair.Key, parent, branch, pair.Value);
+        // 门第、族众、积蓄也按人数分(见 GentrySystem.Grades)
+        GentrySystem.DivideHouse(parent, branch, members.Count, before);
         return branch;
     }
 
     private static void Announce(SpecificClan branch, Realm kingdom, string content, PersonalClanIdentity person)
     {
-        Person actor = person?.is_virtual == false ? person._actor : null;
-        if (actor != null && !actor.IsGone()) actor.RecordPersonalHistory(content, "clan_branch");
-        else person?.RecordPersonalHistory(content, eventKey: "clan_branch");
+        if (person != null) PersonView.Of(person).Note(content, "clan_branch");
         TranslateHelper.LogEventMessage(content, kingdom);
     }
 
@@ -337,23 +345,16 @@ public static class ClanBranchSystem
     #region 工具
 
     // 在世族人：有实体的，加上虚拟族人
-    private static List<PersonalClanIdentity> LivingMembers(SpecificClan clan) =>
+    internal static List<PersonalClanIdentity> LivingMembers(SpecificClan clan) =>
         clan.SnapshotPeople().Where(identity => identity != null && identity.is_alive &&
                                                 (identity.is_virtual || identity._actor != null && !identity._actor.IsGone()))
             .ToList();
 
     // 族人所在的城：有实体看实体，虚拟族人看族谱记的城
-    private static City CityOf(PersonalClanIdentity identity)
-    {
-        if (identity == null) return null;
-        City city = identity.is_virtual
-            ? identity.virtual_city_id > 0 ? EmpireWorld.Current.CityByKey(identity.virtual_city_id) : null
-            : identity._actor?.City;
-        return city?.Record != null && !city.IsGone() ? city : null;
-    }
+    private static City CityOf(PersonalClanIdentity identity) => identity == null ? null : PersonView.Of(identity).City;
 
     // 宗子 = 原版氏族族长；取本宗族在世成员所在的原版氏族。整族虚拟(没有原版氏族)时取辈分最高、最年长的正支族人
-    private static PersonalClanIdentity GetChief(SpecificClan clan, List<PersonalClanIdentity> living)
+    internal static PersonalClanIdentity GetChief(SpecificClan clan, List<PersonalClanIdentity> living)
     {
         Clan vanilla = living.Where(identity => !identity.is_virtual).Select(identity => identity._actor?.Clan)
             .FirstOrDefault(candidate => candidate != null && candidate.GetSpecificClan() == clan);

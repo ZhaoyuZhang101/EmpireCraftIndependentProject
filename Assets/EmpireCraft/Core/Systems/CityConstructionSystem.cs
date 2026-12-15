@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CityConstructionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Cities/CityConstructionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -59,24 +59,46 @@ public static partial class CityConstructionSystem
     //   工商 CommerceWeight：商人市民的比例与高级民居(见 IdeologyPopulationSystem.CityProsperity，那是自由主义的依据，这里不改它)；
     //   家底 AssetWeight：民间资产(含存货估值，见 PopulationEconomySystem.Savings)÷ 财政户，百金为零、两万金拉满(按对数)。
     // 合计再乘 0.4 + 0.6 × 地利(地利好的城更富庶，富庶度又加快建设；只乘六成，免得山城沙城在产出之外再被重罚一遍)。
-    // 开小人(没有背景人口经济)时只有人口与工商，按比例放大
+    // 开小人(没有背景人口经济)时只有人口与工商，按比例放大。
+    // 最后加上拉滑条另定的部分(CityPopulationData.wealth_bonus，见 SetWealth)
     private const float OutputWeight = 0.4f, PopulationWeight = 0.3f, CommerceWeight = 0.15f, AssetWeight = 0.15f;
 
     public readonly struct WealthParts
     {
-        public readonly float Output, Population, Commerce, Assets, Total;
+        // Own 是城市自身的，Total 加上了另定的部分
+        public readonly float Output, Population, Commerce, Assets, Own, Total;
 
-        public WealthParts(float output, float population, float commerce, float assets, float total)
+        public WealthParts(float output, float population, float commerce, float assets, float own, float bonus)
         {
             Output = output;
             Population = population;
             Commerce = commerce;
             Assets = assets;
-            Total = total;
+            Own = own;
+            Total = Mathf.Clamp01(own + bonus);
         }
     }
 
     public static float Wealth(City city) => WealthBreakdown(city).Total;
+
+    // 把富庶度定在 target(0~1)：记下与自身的差，之后城市自身涨落，它跟着涨落
+    public static void SetWealth(City city, float target)
+    {
+        CityPopulationData data = CityPopulationSystem.Get(city);
+        if (data == null) return;
+        data.wealth_bonus = Mathf.Clamp01(target) - WealthBreakdown(city).Own;
+        EmpireCraft.Core.LayerCityCache.Invalidate(city);
+    }
+
+    public static void ResetWealth(City city)
+    {
+        CityPopulationData data = CityPopulationSystem.Get(city);
+        if (data == null) return;
+        data.wealth_bonus = 0f;
+        EmpireCraft.Core.LayerCityCache.Invalidate(city);
+    }
+
+    public static float WealthBonus(City city) => city?.Record == null ? 0f : city.GetOrCreate().population?.wealth_bonus ?? 0f;
 
     public static WealthParts WealthBreakdown(City city)
     {
@@ -109,8 +131,8 @@ public static partial class CityConstructionSystem
             population = PopulationScore(people, zones);
             raw = (PopulationWeight * population + CommerceWeight * commerce) / (PopulationWeight + CommerceWeight);
         }
-        float total = Mathf.Clamp01(raw * (0.4f + 0.6f * CityGeographySystem.Factor(city)));
-        return new WealthParts(output, population, commerce, assets, total);
+        float own = Mathf.Clamp01(raw * (0.4f + 0.6f * CityGeographySystem.Factor(city)));
+        return new WealthParts(output, population, commerce, assets, own, WealthBonus(city));
     }
 
     private static float PopulationScore(float people, int zones) =>
@@ -165,6 +187,8 @@ public static partial class CityConstructionSystem
     private static void AbandonBarrenHouses(City city)
     {
         if (city.Status == null || EcRandom.value >= 0.25f) return;
+        // 「建筑不受损」开着不弃房(用户 2026-12-08 "世界法则不生效")
+        if (EmpireCraft.Core.WorldLaws.PreventBuildingDestroy?.IsEnabled() == true) return;
         if (city.CountBuildingsType("type_house", false) <= city.Status.HousesMax + 1) return;
         if (AbandonLedgerHouse(city)) return;
         Building worst = null;
@@ -187,7 +211,6 @@ public static partial class CityConstructionSystem
 #endif
 
     // 建筑台账里的民居没有位置(见 CityLedger)：整座城多半是薄地(每块地的宜居度平均不到一半)时，超出上限就销掉一座等级最低的
-#if EC_PENDING
     private static bool AbandonLedgerHouse(City city)
     {
         if (!CityLedger.Uses(city) || city.Zones == null || city.Zones.Count == 0) return false;
@@ -201,7 +224,6 @@ public static partial class CityConstructionSystem
         }
         return lowest != null && CityLedger.Remove(city, lowest.Id) > 0;
     }
-#endif
 
     // ---- 拓荒 ----
     // 民居(含在建)不到 PioneerHouses 座时，仓库里的木头、石头每次结算各补到 PioneerWood / PioneerStone 为止(每次最多补 10 / 5)；

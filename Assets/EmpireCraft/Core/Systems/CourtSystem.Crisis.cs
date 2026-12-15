@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CourtSystem.Crisis.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Court/CourtSystem.Crisis.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System.Collections.Generic;
@@ -14,11 +14,19 @@ public static partial class CourtSystem
 
     public static bool InCrisis(Empire empire) => empire?.Legitimacy < 30 && State(empire)?.crisis_years >= 2;
 
+    // 成员国之君所在的派系(按人认：纯数据君主没有实体，读扩展数据记的派系，见 FactionPeople.FactionOf)
+    internal static FixedFaction RulerFaction(Empire empire, Realm kingdom)
+    {
+        PersonView ruler = kingdom.RulerPerson();
+        return ruler.Exists ? FactionPeople.FactionOf(ruler, empire) : null;
+    }
+
     private static void AdvanceCrisis(Empire empire, CourtState state, List<FixedFaction> factions)
     {
         ReleaseCoalitionRebels(state);
-        long emperor = empire.Emperor.Key;
-        if (state.crisis_emperor_id != emperor) state.crisis_years = 0;
+        // 记着是哪位皇帝(纯数据皇帝记族谱身份，见 RulerKeys)
+        long emperor = RulerKeys.Of(empire);
+        if (!RulerKeys.IsEmperor(empire, state.crisis_emperor_id)) state.crisis_years = 0;
         state.crisis_emperor_id = emperor;
         float share = factions.Where(faction => IsBoycotting(FactionState(empire, faction)))
             .Sum(faction => Mathf.Max(0, faction.CentralRatio));
@@ -29,7 +37,6 @@ public static partial class CourtSystem
 
     // 各派可暂时联合逼退失去支持的君主，无须其中一派独占两成。
     // 地方兵谏与中枢废立沿用既有战争、继承和整城归属结算，不修改城市地块。
-#if EC_PENDING
     private static bool TryCoalition(Empire empire, CourtState state, List<FixedFaction> factions)
     {
         Realm core = empire.CoreKingdom;
@@ -53,7 +60,7 @@ public static partial class CourtSystem
         var supporters = new HashSet<FixedFaction>(coalition);
         // 政治兵谏的组织基础是本派主政的成员国，不能再要求先发生民间动乱。
         List<Realm> provinces = empire.kingdoms_list.Where(kingdom => kingdom?.Record != null && !kingdom.IsGone() &&
-                kingdom != core && kingdom.Capital != null && kingdom.Ruler != null && supporters.Contains(kingdom.Ruler.GetFaction()) &&
+                kingdom != core && kingdom.Capital != null && RulerFaction(empire, kingdom) is FixedFaction own && supporters.Contains(own) &&
                 !kingdom.IsFactionRebelling() && !kingdom.IsLocalRebelling() && RebellionSystem.CanAttempt(kingdom) &&
                 !kingdom.GetWars().Any(war => war != null && !war.HasEnded()))
             .OrderByDescending(kingdom => kingdom.Warriors()).ToList();
@@ -62,14 +69,14 @@ public static partial class CourtSystem
             Realm leader = provinces[0];
             var cause = RebellionSystem.Capture(leader, leader.Capital, "rebellion_reason_court",
                 string.Join("、", coalition.Select(faction => faction.Name)));
-            leader.StartFactionRebelling(leader.Ruler.GetFaction());
+            leader.StartFactionRebelling(RulerFaction(empire, leader));
             War war = EmpireWorld.Current.StartWar(leader, core, WarKinds.Normal);
             if (war == null) { leader.EndFactionRebelling(); return false; }
             war.SetEmpireWarType(EmpireWarType.派系叛乱);
             var risen = new List<Realm> { leader };
             foreach (Realm province in provinces.Skip(1))
             {
-                province.StartFactionRebelling(province.Ruler.GetFaction());
+                province.StartFactionRebelling(RulerFaction(empire, province));
                 war.JoinAttackers(province);
                 if (war.Attackers.Contains(province)) risen.Add(province);
                 else province.EndFactionRebelling();
@@ -82,21 +89,24 @@ public static partial class CourtSystem
             RebellionSystem.Record(leader, war, cause);
             string places = string.Join("、", risen.Select(province => province.GetKingdomName()));
             Log(state, "court_log_coalition", places);
-            empire.RecordHistory(directContent: string.Format(ModernWording.Get(empire, "court_history_coalition"),
+            empire.RecordHistory(directContent: string.Format(CourtCustoms.Text("court_history_coalition", empire),
                 string.Join("、", coalition.Select(faction => faction.Name)), places), kingdomId: core.Key);
             SettleCoalition(state, coalition, "mutiny", places, now);
             return true;
         }
 
         // 有成员国也不代表中枢永远不能逼宫，但必须掌握议事会、权臣或过半不忠禁军。
-        List<Person> council = Council(empire);
+        List<PersonView> council = CouncilPeople(empire);
         List<CorpsData> palace = PalaceArmySystem.Palace(core).ToList();
         float troops = palace.Sum(corps => Mathf.Max(0f, corps.strength));
-        float backing = palace.Where(corps => corps.loyalty < 40f && corps.general_id >= 0 &&
-                supporters.Contains(EmpireWorld.Current.PersonByKey(corps.general_id)?.GetFaction()))
+        // 禁军统领按人认(挂名的统领在地图上才有派系，见 CorpsSystem.Generals)
+        float backing = palace.Where(corps => corps.loyalty < 40f && CorpsSystem.HasGeneral(corps) &&
+                supporters.Contains(CorpsSystem.GeneralView(corps).Body?.GetFaction()))
             .Sum(corps => Mathf.Max(0f, corps.strength));
-        bool controlsCourt = council.Count > 0 && council.Count(actor => supporters.Contains(actor.GetFaction())) * 2 >= council.Count;
-        bool controlsMinister = empire.GetPowerfulMinister() is Person minister && supporters.Contains(minister.GetFaction());
+        // 阁臣、权臣按人认(纯净地图下多半没有实体)
+        bool controlsCourt = council.Count > 0 && council.Count(person => supporters.Contains(FactionOf(empire, person))) * 2 >= council.Count;
+        PersonView minister = MinisterPerson(empire);
+        bool controlsMinister = minister.Alive && supporters.Contains(FactionOf(empire, minister));
         if (power < 50f || !controlsCourt && !controlsMinister && !(troops > 0f && backing >= troops * 0.5f)) return false;
         ConstitutionalEconomyState economy = empire.data.constitutional_economy;
         if (economy?.last_coup_at >= 0d && now >= economy.last_coup_at && GameClock.YearsSince(economy.last_coup_at) < 20)
@@ -108,7 +118,6 @@ public static partial class CourtSystem
         SettleCoalition(state, coalition, "palace_coup", installed.FullName(), now);
         return true;
     }
-#endif
 
     // 联省兵谏的成员中途退出战争(城破求和、被打出战争)时不在停战名单里，叛乱状态与临时国名一直挂着、以后也选不进兵谏：
     // 每年把已不在任何派系叛乱战争里的撤掉

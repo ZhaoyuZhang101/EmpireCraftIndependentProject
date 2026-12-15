@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/NomadRaidSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Nomads/NomadRaidSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -65,13 +65,115 @@ public static partial class NomadRaidSystem
         _lastYear = now;
         // 读档后头一个月只记起点，满一年再结算(不在读档时爆发结盟)
         if (first) return;
-        try
+        // 以前到期那一帧全做完(单次一百来毫秒)；现在照原来的先后分帧推进(见 YearlySlices)：
+        // 逐国算草原压力(同一个结算时刻)、争草场等三项各一段、按国力从强到弱逐个盟主召集
+        YearSlices.Start(() =>
         {
-            using (FrameProfiler.Measure("游牧劫掠·年度")) YearTick();
-        }
-        catch (Exception exception)
+            ClearYear();
+            _yearNow = now;
+            YearCandidates.AddRange(EmpireWorld.Current.LiveRealms);
+        }, StepYear);
+    }
+#endif
+
+    private static readonly YearlySlices YearSlices = new("年度扫描·游牧劫掠·分帧");
+    private static readonly List<Realm> YearCandidates = new();
+    private static readonly List<Realm> YearRaiders = new();
+    private static readonly List<Realm> YearLeaders = new();
+    private static readonly HashSet<Realm> YearAssigned = new();
+    private static int _yearStage, _yearCursor;
+    private static double _yearNow;
+    private const int AssessPerStep = 8;
+
+    private static void ClearYear()
+    {
+        YearCandidates.Clear();
+        YearRaiders.Clear();
+        YearLeaders.Clear();
+        YearAssigned.Clear();
+        SteppeOrderSystem.AbortYear();
+        _yearStage = _yearCursor = 0;
+    }
+
+    // 做一段，还有剩下的返回 true
+#if EC_PENDING
+    private static bool StepYear()
+    {
+        using var timing = FrameProfiler.Measure("游牧劫掠·年度");
+        switch (_yearStage)
         {
-            LogService.LogWarning($"{LogTag} 年度结算失败: {exception.Message}");
+            case 0:
+            {
+                // 草原压力：逐国
+                int end = Math.Min(YearCandidates.Count, _yearCursor + AssessPerStep);
+                for (; _yearCursor < end; _yearCursor++)
+                {
+                    Realm kingdom = YearCandidates[_yearCursor];
+                    if (!IsRaider(kingdom)) continue;
+                    try
+                    {
+                        Assess(kingdom, _yearNow);
+                        YearRaiders.Add(kingdom);
+                    }
+                    catch (Exception exception)
+                    {
+                        LogService.LogWarning($"{LogTag} {kingdom.GetKingdomName()} 草原压力结算失败: {exception.Message}");
+                    }
+                }
+                if (_yearCursor < YearCandidates.Count) return true;
+                YearCandidates.Clear();
+                // 前几帧里亡了的不再往下算
+                YearRaiders.RemoveAll(kingdom => !Alive(kingdom));
+                foreach (Realm kingdom in YearRaiders)
+                {
+                    if (!IsRealm(kingdom)) continue;
+                    SteppeState state = State(kingdom);
+                    LogService.LogInfo($"{LogTag} {kingdom.GetKingdomName()} 草原压力{state.pressure:0}(纪元{state.era:0} 牲畜{state.herd:0} " +
+                                       $"国库{state.treasury:0} 互市{state.market:0}){(IsNomad(kingdom) ? "" : "[非游牧]")}" +
+                                       (state.prestige > 0 ? $" 盟主威望{state.prestige}" : ""));
+                }
+                _yearStage = 1;
+                return true;
+            }
+            case 1:
+            case 2:
+            case 3:
+                // 草原常态：争草场、依附强部、朝贡换赏赐(见 SteppeOrderSystem)，一项一段
+                YearRaiders.RemoveAll(kingdom => !Alive(kingdom));
+                using (FrameProfiler.Measure("游牧劫掠·草原常态"))
+                    if (SteppeOrderSystem.StepYearlyPart(_yearStage - 1, YearRaiders)) return true;
+                _yearStage++;
+                if (_yearStage == 4)
+                {
+                    YearLeaders.AddRange(YearRaiders.Where(kingdom => IsRealm(kingdom) && State(kingdom).pressure >= SteppeRules.RaidThreshold)
+                        .OrderByDescending(PowerOf));
+                    _yearCursor = 0;
+                }
+                return true;
+            default:
+            {
+                // 结盟劫掠：按国力从强到弱，一段一个盟主
+                if (_yearCursor >= YearLeaders.Count)
+                {
+                    ClearYear();
+                    return false;
+                }
+                Realm leader = YearLeaders[_yearCursor++];
+                if (!YearAssigned.Contains(leader) && CanRaid(leader))
+                {
+                    try
+                    {
+                        Muster(leader, YearAssigned);
+                    }
+                    catch (Exception exception)
+                    {
+                        LogService.LogWarning($"{LogTag} {leader.GetKingdomName()} 结盟劫掠失败: {exception}");
+                    }
+                }
+                if (_yearCursor < YearLeaders.Count) return true;
+                ClearYear();
+                return false;
+            }
         }
     }
 #endif
@@ -252,54 +354,10 @@ public static partial class NomadRaidSystem
 
     #region 结盟与选目标
 
-#if EC_PENDING
-    private static void YearTick()
-    {
-        double now = GameClock.Now;
-        var raiders = new List<Realm>();
-        foreach (Realm kingdom in EmpireWorld.Current.LiveRealms.ToList())
-        {
-            if (!IsRaider(kingdom)) continue;
-            try
-            {
-                Assess(kingdom, now);
-                raiders.Add(kingdom);
-            }
-            catch (Exception exception)
-            {
-                LogService.LogWarning($"{LogTag} {kingdom.GetKingdomName()} 草原压力结算失败: {exception.Message}");
-            }
-        }
-        foreach (Realm kingdom in raiders.Where(IsRealm))
-        {
-            SteppeState state = State(kingdom);
-            LogService.LogInfo($"{LogTag} {kingdom.GetKingdomName()} 草原压力{state.pressure:0}(纪元{state.era:0} 牲畜{state.herd:0} " +
-                               $"国库{state.treasury:0} 互市{state.market:0}){(IsNomad(kingdom) ? "" : "[非游牧]")}" +
-                               (state.prestige > 0 ? $" 盟主威望{state.prestige}" : ""));
-        }
-        // 草原常态：争草场等(见 SteppeOrderSystem)
-        using (FrameProfiler.Measure("游牧劫掠·草原常态")) SteppeOrderSystem.Yearly(raiders);
-        var assigned = new HashSet<Realm>();
-        foreach (Realm leader in raiders.Where(kingdom => IsRealm(kingdom) && State(kingdom).pressure >= SteppeRules.RaidThreshold)
-                     .OrderByDescending(PowerOf).ToList())
-        {
-            if (assigned.Contains(leader) || !CanRaid(leader)) continue;
-            try
-            {
-                Muster(leader, assigned);
-            }
-            catch (Exception exception)
-            {
-                LogService.LogWarning($"{LogTag} {leader.GetKingdomName()} 结盟劫掠失败: {exception.Message}");
-            }
-        }
-    }
-#endif
-
     // 能不能出兵：活着、有君、不在打仗、冷却已过、时代还没到工业
     private static bool CanRaid(Realm kingdom)
     {
-        if (!Alive(kingdom) || !kingdom.HasRuler() || kingdom.HasEnemies() || WarSituation.TooBusyForWar(kingdom)) return false;
+        if (!Alive(kingdom) || !kingdom.HasRulerPerson() || kingdom.HasEnemies() || WarSituation.TooBusyForWar(kingdom)) return false;
         if (kingdom.IsFactionRebelling() || kingdom.IsLocalRebelling()) return false;
         if (TechnologySystem.GetEraTier(TechnologySystem.GetCultureOf(kingdom)) > MaxRaidEraTier) return false;
         SteppeState state = State(kingdom);
@@ -339,10 +397,11 @@ public static partial class NomadRaidSystem
             var candidates = new List<Realm>();
             foreach (City city in from.Cities)
                 foreach (Realm next in city?.NeighbourRealms ?? new HashSet<Realm>())
-                    if (next != null && !candidates.Contains(next)) candidates.Add(next);
+                    // 邻国表隔一阵才重算，刚灭的国还留在里面(数据已空，取编号就报错，整场召集作废)
+                    if (Alive(next) && !candidates.Contains(next)) candidates.Add(next);
             if (from == leader && own?.CoreKingdom == leader)
                 foreach (Realm member in own.kingdoms_list)
-                    if (member != null && !candidates.Contains(member)) candidates.Add(member);
+                    if (Alive(member) && !candidates.Contains(member)) candidates.Add(member);
             foreach (Realm candidate in candidates.OrderBy(kingdom => kingdom.Key))
             {
                 if (members.Count >= MaxMembers) break;
@@ -413,6 +472,8 @@ public static partial class NomadRaidSystem
         // 劫异族：同一文化的不劫(维京不劫维京)
         if (CultureService.GetRealmCulture(ModRealm(target)) == CultureService.GetRealmCulture(leader)) return false;
         Empire theirs = target.GetEmpire();
+        // 对方的君主兼领着本部这一圈的共主之号(见 CoTitleSystem)：不劫共主
+        if (CoTitleSystem.ShieldsFromRaid(leader, target)) return false;
         foreach (Realm member in members)
         {
             if (theirs != null && member.GetEmpire() == theirs) return false;
@@ -492,7 +553,7 @@ public static partial class NomadRaidSystem
         war.Name = string.Format(LM.Get(league ? "nomad_raid_league_war_name" : "nomad_raid_war_name"),
             state.leader_name, state.target_name);
         string text = league
-            ? string.Format(LM.Get("nomad_raid_league_history"), state.leader_name, leader.Ruler?.FullName() ?? "", others,
+            ? string.Format(LM.Get("nomad_raid_league_history"), state.leader_name, leader.RulerPerson().Name, others,
                 state.target_name)
             : string.Format(LM.Get("nomad_raid_single_history"), state.leader_name, state.target_name);
         Chronicle(text, joined.Concat(new[] { target }));

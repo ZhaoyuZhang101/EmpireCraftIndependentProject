@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/SocialCrisisSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Rebellion/SocialCrisisSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -46,7 +46,7 @@ public static class SocialCrisisSystem
         Realm core = empire?.CoreKingdom;
         if (core == null || core.IsGone()) return snapshot;
         snapshot.Tax = Mathf.Clamp(((float)core.GetTaxRate() - 0.25f) * 100f, -10f, 50f);
-        snapshot.Tyranny = RulerQualitySystem.Of(empire.Emperor) switch
+        snapshot.Tyranny = RulerQualitySystem.Of(empire) switch
         {
             RulerQualitySystem.Grade.Tyrant => 30f,
             RulerQualitySystem.Grade.Fatuous or RulerQualitySystem.Grade.Dissolute => 12f,
@@ -152,6 +152,22 @@ public static class SocialCrisisSystem
     public static Person SpawnClassLeader(IEnumerable<Realm> kingdoms, SocialClass socialClass)
     {
         if (!CityPopulationSystem.AbstractPopulationEnabled) return null;
+        City best = LeaderCity(kingdoms, socialClass);
+        return best == null ? null : CityPopulationSystem.SpawnCivilianOfClass(best, socialClass);
+    }
+
+    // 按人推举(2026-12-03 第 7 期收尾)：纯净地图下不生成实体，从同一座城的该阶层人口里记一位新人入谱(按人立国，见 KingdomFounding.Found)；
+    // 别的模式照旧生成实体
+    public static PersonView ClassLeaderPerson(IEnumerable<Realm> kingdoms, SocialClass socialClass)
+    {
+        if (!RoleRecruit.Active) return PersonView.Of(SpawnClassLeader(kingdoms, socialClass));
+        City best = LeaderCity(kingdoms, socialClass);
+        return best == null ? default : RoleRecruit.OfClass(best, socialClass);
+    }
+
+    // 该阶层人数最多、能起事的非首都城市
+    private static City LeaderCity(IEnumerable<Realm> kingdoms, SocialClass socialClass)
+    {
         City best = null;
         float bestCount = 1f;
         foreach (Realm kingdom in kingdoms)
@@ -166,7 +182,7 @@ public static class SocialCrisisSystem
                 bestCount = count;
             }
         }
-        return best == null ? null : CityPopulationSystem.SpawnCivilianOfClass(best, socialClass);
+        return best;
     }
 }
 }

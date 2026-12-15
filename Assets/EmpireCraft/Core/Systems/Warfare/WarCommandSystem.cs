@@ -45,10 +45,48 @@ public static class WarCommandSystem
         return realm?.Record == null ? null : Living(realm.GetOrCreate().war_commander_id);
     }
 
+    // 统帅这个人(按人)：有实体的同 Commander；御驾亲征的君主没有实体时(君主改纯数据的国，见 KingdomRulers)
+    // 统帅编号记的是他的人物编号，按在位的君主认——亲征只是挂帅加成，不为这个落成
+    public static PersonView CommanderPerson(Realm kingdom)
+    {
+        Realm realm = ModRealm(kingdom);
+        if (realm?.Record == null) return default;
+        long id = realm.GetOrCreate().war_commander_id;
+        if (id < 0) return default;
+        Person body = Living(id);
+        if (body != null) return PersonView.Of(body);
+        if (KingdomRulers.DataMode(realm))
+        {
+            PersonView ruler = realm.RulerPerson();
+            if (ruler.Alive && ruler.Id == id) return ruler;
+        }
+        return Folded(id, realm);
+    }
+
+    // 拜了帅、拜了粮草官的人没有实体(纯净地图下按人挑的数据官员、名将、宗室，或落成办事后租约过了并回的，见 CourtBodies)：
+    // 按人物编号认，照旧在职，不然每月当成出缺另拜、又为挂帅落成一回。并回后又为别的事落成换了编号的，编号由
+    // RulerKeys.Rekeyed 跟到新编号；万一没跟上，按旧编号认回族谱、有了新实体的也认他
+    private static PersonView Folded(long id, Realm realm)
+    {
+        if (!PureMapMode.Enabled || id < 0) return default;
+        PersonView person = PersonView.Of(id, -1L);
+        return person.Exists && person.Alive && person.Realm == realm ? person : default;
+    }
+
     public static Person Quartermaster(Realm kingdom)
     {
         Realm realm = ModRealm(kingdom);
         return realm?.Record == null ? null : Living(realm.GetOrCreate().war_quartermaster_id);
+    }
+
+    // 粮草官这个人(按人：并回了人口的照旧认，见 Folded)
+    public static PersonView QuartermasterPerson(Realm kingdom)
+    {
+        Realm realm = ModRealm(kingdom);
+        if (realm?.Record == null) return default;
+        long id = realm.GetOrCreate().war_quartermaster_id;
+        Person body = Living(id);
+        return body != null ? PersonView.Of(body) : Folded(id, realm);
     }
 
     public static string TitleOf(Realm kingdom)
@@ -68,21 +106,21 @@ public static class WarCommandSystem
     // 统帅对本国各军兵力的加成
     public static float Factor(Realm kingdom)
     {
-        Person commander = Commander(kingdom);
-        return commander == null ? 1f : 1f + Mathf.Min(MaxBonus, Mathf.Max(0, commander.Warfare) * PerWarfare);
+        PersonView commander = CommanderPerson(kingdom);
+        return !commander.Alive ? 1f : 1f + Mathf.Min(MaxBonus, Mathf.Max(0, commander.Stat("warfare")) * PerWarfare);
     }
 
     // 粮草官对补给的加成、对军粮的节省
     public static float QuartermasterSupply(Realm kingdom)
     {
-        Person quartermaster = Quartermaster(kingdom);
-        return quartermaster == null ? 0f : Mathf.Min(MaxBonus, Mathf.Max(0, quartermaster.Stewardship) * SupplyPerStewardship);
+        PersonView quartermaster = QuartermasterPerson(kingdom);
+        return !quartermaster.Alive ? 0f : Mathf.Min(MaxBonus, Mathf.Max(0, quartermaster.Stat("stewardship")) * SupplyPerStewardship);
     }
 
     public static float QuartermasterSaving(Realm kingdom)
     {
-        Person quartermaster = Quartermaster(kingdom);
-        return quartermaster == null ? 0f : Mathf.Min(MaxBonus, Mathf.Max(0, quartermaster.Stewardship) * SavingPerStewardship);
+        PersonView quartermaster = QuartermasterPerson(kingdom);
+        return !quartermaster.Alive ? 0f : Mathf.Min(MaxBonus, Mathf.Max(0, quartermaster.Stat("stewardship")) * SavingPerStewardship);
     }
 
     // 每月(CorpsSystem 月度结算里逐国调用；开战时 WarGoalSystem 也立即调一次)：交战或谋划开战、缺人的补拜；太平了罢去
@@ -96,29 +134,62 @@ public static class WarCommandSystem
             if (data.war_commander_id >= 0 || data.war_quartermaster_id >= 0) Dismiss(kingdom);
             return;
         }
-        Person commander = Living(data.war_commander_id);
-        if (commander == null || commander.Realm != kingdom) Appoint(kingdom);
-        Person quartermaster = Living(data.war_quartermaster_id);
-        if (quartermaster == null || quartermaster.Realm != kingdom || quartermaster.Key == data.war_commander_id)
+        PersonView commander = CommanderPerson(kingdom);
+        if (!commander.Alive || commander.Body != null && commander.Body.Realm != kingdom) Appoint(kingdom);
+        PersonView quartermaster = QuartermasterPerson(kingdom);
+        if (!quartermaster.Alive || quartermaster.Realm != kingdom || quartermaster.Id == data.war_commander_id)
             AppointQuartermaster(kingdom);
     }
 
     public static void Appoint(Realm kingdom)
     {
         if (kingdom?.Record == null || kingdom.IsGone() || kingdom.People == null) return;
-        Person pick = Best(kingdom, actor => actor.Warfare, -1L);
+        PersonView pick = Best(kingdom, "warfare", actor => actor.Warfare, -1L);
         // 君主兵略最好(或无人可用)时御驾亲征；幼主、被挟制的不亲征，帝国的辅政权臣兵略够就由他挂帅
-        Person king = kingdom.Ruler;
+        // 君主有实体的照实体比兵略；没有实体的君主(见 KingdomRulers)按人比，见下；幼主按人判
+        Person king = kingdom.RulerBody();
         Empire empire = kingdom.GetEmpire();
-        bool sidelined = RealisticAgeSystem.IsMinor(king) || empire?.CoreKingdom == kingdom && empire.data.is_been_controlled;
+        bool sidelined = RulerQualitySystem.IsMinor(kingdom.RulerPerson()) || empire?.CoreKingdom == kingdom && empire.data.is_been_controlled;
         if (king?.Record != null && !king.IsGone() && king.Alive && !sidelined &&
-            (pick == null || king.Warfare >= pick.Warfare)) pick = king;
-        Person regent = sidelined && empire?.CoreKingdom == kingdom ? empire.GetPowerfulMinister() : null;
-        if (regent?.Record != null && !regent.IsGone() && regent.Alive && regent.Realm == kingdom && !RealisticAgeSystem.IsMinor(regent) &&
-            (pick == null || regent.Warfare >= pick.Warfare)) pick = regent;
-        if (pick == null) return;
+            (!pick.Alive || king.Warfare >= Skill(pick, "warfare", actor => actor.Warfare))) pick = PersonView.Of(king);
+        // 辅政权臣按人认(纯净地图下多半没有实体)：兵略够、真由他挂帅时才落成(见 Empire.TakePowerfulMinister)
+        // 在不在朝按官职所属认(中枢官挂在核心国就算，同 Empire.IsCentralMinister)；有小人的模式照旧看人在哪
+        PersonView regentView = sidelined && empire?.CoreKingdom == kingdom ? CourtSystem.MinisterPerson(empire) : default;
+        bool atCourt = regentView.Body != null && !PureMapMode.Enabled
+            ? regentView.Body.Realm == kingdom
+            : EmpireCraft.Core.FactionPeople.KingdomOf(regentView) == kingdom || regentView.GetOffice()?.meta_object == kingdom;
+        bool grown = regentView.Body != null ? !RealisticAgeSystem.IsMinor(regentView.Body) : regentView.Adult;
+        if (regentView.Alive && atCourt && grown &&
+            (!pick.Alive || (regentView.Body != null ? regentView.Body.Warfare : regentView.Stat("warfare")) >= Skill(pick, "warfare", actor => actor.Warfare)))
+        {
+            // 没有实体的这时落成并迁到京城(见 Empire.TakePowerfulMinister)；纯净地图下住在别处的也迁来挂帅
+            bool fresh = regentView.Body == null;
+            Person regent = regentView.Body ?? empire.TakePowerfulMinister();
+            if (PureMapMode.Enabled && !fresh) empire.SeatMinisterAtCourt(regent);
+            if (regent?.Record != null && regent.Realm == kingdom) pick = PersonView.Of(regent);
+            // 落成了却挂不了帅(迁不进京城)：当场并回人口，不白留在地图上
+            else PersonRef.Release(regent, fresh);
+        }
         var data = kingdom.GetOrCreate();
-        data.war_commander_id = pick.Key;
+        // 没有实体的君主(君主改纯数据的国)：兵略最好(或无人可用)时一样御驾亲征，统帅记他的人物编号，不为挂帅落成(见 CommanderPerson)
+        PersonView monarch = kingdom.RulerPerson();
+        if (king == null && monarch.Virtual && monarch.Id > 0 && !sidelined && KingdomRulers.DataMode(kingdom) &&
+            (!pick.Alive || monarch.Stat("warfare") >= Skill(pick, "warfare", actor => actor.Warfare)))
+        {
+            data.war_commander_id = monarch.Id;
+            data.war_commander_title = TitleKey(kingdom, MainWar(kingdom));
+            string title = LM.Get(data.war_commander_title);
+            if (!Announced.TryGetValue((kingdom.Key, "war_commander_appointed"), out long last) || last != monarch.Id)
+            {
+                if (Announced.Count > 2000) Announced.Clear();
+                Announced[(kingdom.Key, "war_commander_appointed")] = monarch.Id;
+                TranslateHelper.LogEventOnly(string.Format(LM.Get("war_commander_appointed"), kingdom.GetKingdomName(), monarch.Name, title), kingdom);
+                monarch.Note(string.Format(LM.Get("personal_history_war_commander"), kingdom.GetKingdomName(), title));
+            }
+            return;
+        }
+        if (!pick.Alive || pick.Id <= 0) return;
+        data.war_commander_id = pick.Id;
         data.war_commander_title = TitleKey(kingdom, MainWar(kingdom));
         Announce(kingdom, pick, LM.Get(data.war_commander_title), "war_commander_appointed");
     }
@@ -127,40 +198,67 @@ public static class WarCommandSystem
     {
         if (kingdom?.Record == null || kingdom.IsGone() || kingdom.People == null) return;
         var data = kingdom.GetOrCreate();
-        Person pick = Best(kingdom, actor => actor.Stewardship, data.war_commander_id);
-        if (pick == null) return;
-        data.war_quartermaster_id = pick.Key;
+        PersonView pick = Best(kingdom, "stewardship", actor => actor.Stewardship, data.war_commander_id);
+        if (!pick.Alive || pick.Id <= 0) return;
+        data.war_quartermaster_id = pick.Id;
         data.war_quartermaster_title = QuartermasterKey(kingdom);
         Announce(kingdom, pick, LM.Get(data.war_quartermaster_title), "war_quartermaster_appointed");
     }
 
-    // 本国成年人里某项能力最好的(在任官员 +3、贵族 +2)，不选君主与 exclude
-    private static Person Best(Realm kingdom, global::System.Func<Person, int> skill, long exclude)
+    // 某项能力：有实体的读实体，没有实体的读人物表
+    private static float Skill(PersonView person, string stat, global::System.Func<Person, int> skill) =>
+        person.Body != null ? skill(person.Body) : person.Stat(stat);
+
+    // 本国成年人里某项能力最好的(在任官员 +3、贵族宗室 +2)，不选君主与 exclude。
+    // 纯净地图下(2026-12-03 7.6 收尾)在任官员、名将、宗室都不再留实体，地图上多半只剩兵和刚为办事落成的人：
+    // 另按人列本国在任官员、没有实体的候补官员(做过官、有科名的)、名将名臣、宗室子弟，挂帅记人物编号，不为这个落成
+    // (按人认见 CommanderPerson/QuartermasterPerson；真要实体的凯旋受赏那时才落成)
+    private static PersonView Best(Realm kingdom, string stat, global::System.Func<Person, int> skill, long exclude)
     {
         Person pick = null;
         float best = float.MinValue;
         foreach (Person actor in kingdom.People)
         {
-            if (actor?.Record == null || actor.IsGone() || !actor.Alive || !actor.IsAdult() || actor.IsRuler() ||
+            if (actor?.Record == null || actor.IsGone() || !actor.Alive || !actor.IsAdult() || actor.IsRulerPerson() ||
                 actor.Key == exclude || actor.Asset == null || !actor.Asset.Civ || CityPopulationSystem.IsVehicle(actor)) continue;
             float score = skill(actor) + (actor.IsOnOffice() ? 3f : 0f) + (EmpireCaftActorJudgeClass.IsNoble(actor) ? 2f : 0f);
             if (score <= best) continue;
             best = score;
             pick = actor;
         }
-        return pick;
+        PersonView chosen = PersonView.Of(pick);
+        if (!PureMapMode.Enabled) return chosen;
+        var seen = new HashSet<long>();
+        void Consider(PersonView person, bool royal)
+        {
+            // 有实体的上面已比过
+            if (person.Body != null || !person.Alive || person.Id <= 0 || person.Id == exclude || !seen.Add(person.Id)) return;
+            if (!person.Adult || person.IsKing || person.Realm != kingdom) return;
+            float score = person.Stat(stat) + (person.InOffice ? 3f : 0f) + (royal ? 2f : 0f);
+            if (score <= best) return;
+            best = score;
+            chosen = person;
+        }
+        foreach (PersonView person in CourtSystem.CoreOfficeHolders(kingdom)) Consider(person, false);
+        foreach (PersonView person in EmpireCraft.Core.OfficeCandidateRoster.DataPeople(new[] { kingdom })) Consider(person, false);
+        foreach (TalentRecord record in FamousTalentSystem.Alive().Where(record => record.kingdom_id == kingdom.Key).ToList())
+            Consider(FamousTalentSystem.ViewOf(record), false);
+        foreach (PersonView person in EmpireCraft.Core.EmpireCraftKingdomBehCheckHeir.HeirCandidatePeople(kingdom))
+            Consider(person, true);
+        return chosen;
     }
 
     // 同一个人再被拜同一职(战事停了又起、罢了又拜)不再报
     private static readonly Dictionary<(long, string), long> Announced = new();
 
-    private static void Announce(Realm kingdom, Person actor, string title, string logKey)
+    // 按人报(没有实体的生平记进族谱，见 PersonView.Note)
+    private static void Announce(Realm kingdom, PersonView person, string title, string logKey)
     {
-        if (Announced.TryGetValue((kingdom.Key, logKey), out long last) && last == actor.Key) return;
+        if (Announced.TryGetValue((kingdom.Key, logKey), out long last) && last == person.Id) return;
         if (Announced.Count > 2000) Announced.Clear();
-        Announced[(kingdom.Key, logKey)] = actor.Key;
-        TranslateHelper.LogEventOnly(string.Format(LM.Get(logKey), kingdom.GetKingdomName(), actor.FullName(), title), kingdom);
-        actor.RecordPersonalHistory(string.Format(LM.Get("personal_history_war_commander"), kingdom.GetKingdomName(), title));
+        Announced[(kingdom.Key, logKey)] = person.Id;
+        TranslateHelper.LogEventOnly(string.Format(LM.Get(logKey), kingdom.GetKingdomName(), person.Name, title), kingdom);
+        person.Note(string.Format(LM.Get("personal_history_war_commander"), kingdom.GetKingdomName(), title));
     }
 
     private static void Dismiss(Realm kingdom)
@@ -169,9 +267,10 @@ public static class WarCommandSystem
         foreach ((long id, string title) in new[] { (data.war_commander_id, data.war_commander_title),
                      (data.war_quartermaster_id, data.war_quartermaster_title) })
         {
-            Person former = Living(id);
-            if (former != null && !string.IsNullOrEmpty(title))
-                former.RecordPersonalHistory(string.Format(LM.Get("personal_history_war_commander_dismissed"), LM.Get(title)));
+            // 按人记(亲征的君主可以没有实体)
+            PersonView former = id >= 0 ? PersonView.Of(id, -1L) : default;
+            if (former.Alive && !string.IsNullOrEmpty(title))
+                former.Note(string.Format(LM.Get("personal_history_war_commander_dismissed"), LM.Get(title)));
         }
         data.war_commander_id = -1L;
         data.war_commander_title = "";
@@ -229,12 +328,25 @@ public static class WarCommandSystem
         try
         {
             Realm realm = ModRealm(main) ?? main;
-            Person commander = Commander(realm);
-            if (commander == null || commander == realm.Ruler) return;
+            // 统帅按人认(纯净地图下多半没有实体，见 Best)
+            PersonView person = CommanderPerson(realm);
+            if (!person.Alive || KingdomRulers.IsRulerOf(person, realm)) return;
+            Person commander = person.Body;
             float host = Host(realm);
-            RenownSystem.OnBattle(commander, TriumphRenown * Mathf.Clamp(host / 20000f, 0.5f, 3f));
+            float renown = TriumphRenown * Mathf.Clamp(host / 20000f, 0.5f, 3f);
             Realm foe = winner == WarOutcome.Attackers ? war.MainDefender : war.MainAttacker;
             string title = TitleOf(realm), foeName = foe?.GetKingdomName() ?? "";
+            if (commander == null && host < WarMuster.GrandHost)
+            {
+                // 没有实体的统帅：军功名望、生平按人记，不为这个落成
+                person.AddRenown(Mathf.RoundToInt(renown));
+                person.Note(string.Format(LM.Get("personal_history_triumph"), title, foeName));
+                return;
+            }
+            // 十万之师的统帅要赐爵、册名将(爵位还按实体记)：没有实体的这时才落成
+            if (commander == null && person.Identity != null) commander = PersonRef.Take(person.Identity, null, out _);
+            if (commander == null) return;
+            RenownSystem.OnBattle(commander, renown);
             if (host < WarMuster.GrandHost)
             {
                 commander.RecordPersonalHistory(string.Format(LM.Get("personal_history_triumph"), title, foeName));

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/FamousTalentSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/People/FamousTalentSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using ColorUtility = EmpireCraft.Core.EcColorUtility;
@@ -116,17 +116,39 @@ public static class FamousTalentSystem
 
     public static bool IsFamous(Person actor) => Of(actor)?.alive == true;
 
+    // 按人(地图上有没有实体都行)：在世的名将名臣
+    public static bool IsFamous(PersonView person) =>
+        person.Body != null ? IsFamous(person.Body) : person.Alive && RecordOf(person) is { alive: true, rank: >= TalentRank.Fine };
+
+    // 这个人在名册里的条目(含候选)：按人物编号，编号换过的按族谱身份
+    private static TalentRecord RecordOf(PersonView person)
+    {
+        if (!person.Exists) return null;
+        if (person.Id > 0 && ByActor.TryGetValue(person.Id, out TalentRecord record)) return record;
+        long identity = person.Identity?.id ?? -1L;
+        return identity > 0 ? Records.FirstOrDefault(entry => entry.identity_id == identity) : null;
+    }
+
     // 按人取(在世或已故)，列传用
     public static TalentRecord OfActorId(long actorId) =>
         actorId >= 0 && ByActor.TryGetValue(actorId, out TalentRecord record) && record.rank >= TalentRank.Fine ? record : null;
 
+    // 在地图上的实体(不落成：转成了虚拟族人的读人物视图，见 ViewOf)
     public static Person ActorOf(TalentRecord record)
     {
         if (record == null || !record.alive || EmpireWorld.Current == null) return null;
-        return Rebind(record, record.rank >= TalentRank.Fine);
+        return Rebind(record, false);
     }
 
-    // 按族谱找回记着的人(见 PersonRef)：已成名的转成了虚拟族人就落成一次(之后名将名臣留在地图上)，改记新编号
+    // 这个人(在世的；地图上有没有实体都行，见 PersonView)
+    public static PersonView ViewOf(TalentRecord record)
+    {
+        if (record == null || EmpireWorld.Current == null) return default;
+        Rebind(record, false);
+        return PersonView.Of(record.actor_id, record.identity_id);
+    }
+
+    // 按族谱找回记着的人(见 PersonRef)，改记新编号；realize 为真时转成了虚拟族人的落成一次(现在都不落成，见 ActorOf、Assess)
     private static Person Rebind(TalentRecord record, bool realize)
     {
         long actorId = record.actor_id, identityId = record.identity_id;
@@ -152,6 +174,20 @@ public static class FamousTalentSystem
     }
 
     public static IReadOnlyList<string> Traits => AllTraits;
+
+    // 按人：地图上的照实体；没有实体的记在人物表上(落成后年评时再套到实体上)
+    private static void ApplyTrait(PersonView person, TalentRecord record)
+    {
+        if (person.Body != null)
+        {
+            ApplyTrait(person.Body, record);
+            return;
+        }
+        string wanted = TraitOf(record.kind, record.rank);
+        foreach (string trait in AllTraits)
+            if (trait != wanted) person.RemoveTrait(trait);
+        person.AddTrait(wanted);
+    }
 
     private static void ApplyTrait(Person actor, TalentRecord record)
     {
@@ -190,6 +226,50 @@ public static class FamousTalentSystem
         return record;
     }
 
+    // 没有实体的人(挂名的统领)记功：同 Track，按人物编号记；编号换过的按族谱身份找回
+    private static TalentRecord Track(PersonView person, TalentKind kind)
+    {
+        TalentRecord record = RecordOf(person);
+        if (record == null)
+        {
+            if (person.Id <= 0 || ByActor.ContainsKey(person.Id)) return null;
+            record = new TalentRecord { actor_id = person.Id, identity_id = person.Identity?.id ?? -1L, kind = kind, name = person.Name };
+            Records.Add(record);
+            ByActor[person.Id] = record;
+        }
+        else if (record.kind != kind)
+        {
+            if (record.rank >= TalentRank.Fine || record.fame >= SwitchKindFame) return null;
+            record.kind = kind;
+            record.fame = 0f;
+            record.performance_seen = -1d;
+        }
+        return record;
+    }
+
+    // 按人记功：地图上的照实体；没有实体的(挂名的统领)按人物视图记，世家子弟同样成名快一半
+    private static void Credit(PersonView person, TalentKind kind, float amount, string deed, string deedArg)
+    {
+        if (person.Body != null)
+        {
+            Credit(person.Body, kind, amount, deed, deedArg);
+            return;
+        }
+        if (amount <= 0f || !person.Alive || !person.Adult || person.Identity == null) return;
+        amount *= GentrySystem.FameFactor(person.Identity._specificClan);
+        TalentRecord record = Track(person, kind);
+        if (record == null || !record.alive) return;
+        record.fame += amount;
+        record.credited_at = GameClock.Now;
+        if (!string.IsNullOrEmpty(deed))
+        {
+            record.deed = deed;
+            record.deed_arg = deedArg ?? "";
+        }
+        RefreshRealm(record, person.Realm, person.Name, null);
+        if (CorpsSystem.CorpsOf(person) is CorpsData corps) record.post = string.Format(LM.Get("talent_post_general"), CorpsSystem.Name(corps));
+    }
+
     private static void Credit(Person actor, TalentKind kind, float amount, string deed, string deedArg)
     {
         if (amount <= 0f || !IsRealActor(actor)) return;
@@ -219,18 +299,22 @@ public static class FamousTalentSystem
         foreach ((Realm kingdom, CorpsData corps) in winners)
         {
             if (corps == null || corps.militia) continue;
-            if (corps.general_id >= 0)
+            // 统领实体，或挂名的统领(没有实体的按人物视图记，见 CorpsSystem.Generals)
+            PersonView general = CorpsSystem.GeneralView(corps);
+            if (general.Alive)
             {
-                Person general = EmpireWorld.Current.PersonByKey(corps.general_id);
                 Credit(general, TalentKind.General, fame, deed, cityName);
                 // 战功也是名望(见 RenownSystem)
-                RenownSystem.OnBattle(general, fame);
+                if (general.Body != null) RenownSystem.OnBattle(general.Body, fame);
+                else general.AddRenown(Mathf.RoundToInt(fame));
             }
-            Person commander = WarCommandSystem.Commander(kingdom);
-            if (commander != null && commanders.Add(commander.Key))
+            // 战争统帅：有实体的照旧；纯净地图下挂帅的多是纯数据人(见 WarCommandSystem.CommanderPerson)，按人记功与名望
+            PersonView commander = WarCommandSystem.CommanderPerson(kingdom);
+            if (commander.Alive && commanders.Add(commander.Id))
             {
                 Credit(commander, TalentKind.General, fame * CommanderShare, deed, cityName);
-                RenownSystem.OnBattle(commander, fame * CommanderShare);
+                if (commander.Body != null) RenownSystem.OnBattle(commander.Body, fame * CommanderShare);
+                else commander.AddRenown(Mathf.RoundToInt(fame * CommanderShare));
             }
         }
     }
@@ -239,12 +323,15 @@ public static class FamousTalentSystem
 
     #region 势力
 
-    private static void RefreshRealm(TalentRecord record, Person actor)
+    private static void RefreshRealm(TalentRecord record, Person actor) =>
+        RefreshRealm(record, actor?.Realm, actor?.FullName(), actor);
+
+    // 势力与官职快照；actor 为空(虚拟族人)时官职快照不动
+    private static void RefreshRealm(TalentRecord record, Realm kingdom, string name, Person actor)
     {
-        Realm kingdom = actor?.Realm;
         if (kingdom?.Record == null || kingdom.IsGone()) return;
         Empire empire = kingdom.IsInEmpire() ? kingdom.GetEmpire() : null;
-        record.name = actor.FullName();
+        if (!string.IsNullOrEmpty(name)) record.name = name;
         record.kingdom_id = kingdom.Key;
         record.empire_id = empire?.Key ?? -1L;
         record.realm_name = empire != null ? empire.GetEmpireFullName() : kingdom.GetKingdomFullName();
@@ -254,18 +341,15 @@ public static class FamousTalentSystem
             record.realm_color = "#" + ColorUtility.ToHtmlStringRGB(color.GetColorMain());
             record.realm_text_color = "#" + ColorUtility.ToHtmlStringRGB(color.ColorText);
         }
-        record.post = PostOf(actor, kingdom);
+        if (actor != null) record.post = PostOf(actor, kingdom);
     }
 
     // 官职/职务：统领写军名，战争统帅写统帅官名，名臣取在任官职
     private static string PostOf(Person actor, Realm kingdom)
     {
-        if (CorpsSystem.IsGeneral(actor))
-        {
-            foreach ((Realm _, CorpsData corps) in CorpsSystem.All())
-                if (corps.general_id == actor.Key) return string.Format(LM.Get("talent_post_general"), CorpsSystem.Name(corps));
-        }
-        if (WarCommandSystem.Commander(kingdom) == actor)
+        // 统领实体，或挂名的统领本人在地图上
+        if (CorpsSystem.CorpsOf(actor) is CorpsData corps) return string.Format(LM.Get("talent_post_general"), CorpsSystem.Name(corps));
+        if (actor != null && WarCommandSystem.CommanderPerson(kingdom).Id == actor.Key)
         {
             string title = WarCommandSystem.TitleOf(kingdom);
             if (!string.IsNullOrEmpty(title)) return title;
@@ -282,7 +366,6 @@ public static class FamousTalentSystem
     #region 每年
 
     // 每年一次(CityPatch 的全世界年度扫描挂着)：名臣记政绩、候选衰减、成名与晋档、清理
-#if EC_PENDING
     public static void TryYearlyScan()
     {
         if (EmpireWorld.Current == null || ModClass.EMPIRE_MANAGER == null) return;
@@ -299,7 +382,6 @@ public static class FamousTalentSystem
             LogService.LogWarning($"[EmpireCraft][名将名臣] 年度结算失败: {exception.Message}");
         }
     }
-#endif
 
     // 名臣候选：各帝国中央官员(中枢、各部；不含后宫、地方官)
     private static void ScanMinisters()
@@ -313,7 +395,7 @@ public static class FamousTalentSystem
             {
                 if (!OfficeManager.Offices.TryGetValue(officeId, out OfficeObject office) || office == null) continue;
                 Person actor = office.GetActor();
-                if (!IsRealActor(actor) || actor.IsRuler()) continue;
+                if (!IsRealActor(actor) || actor.IsRulerPerson()) continue;
                 CreditMinister(actor);
             }
         }
@@ -338,37 +420,63 @@ public static class FamousTalentSystem
         record.performance_seen = performance;
     }
 
-#if EC_PENDING
     private static void Assess()
     {
         foreach (TalentRecord record in Records.ToList())
         {
             if (!record.alive) continue;
-            Person actor = Rebind(record, record.rank >= TalentRank.Fine);
-            if (actor == null)
+            // 不落成：转成了虚拟族人的名将名臣不参加年评(年结只管地图上的人，见 PersonView)
+            Person actor = Rebind(record, false);
+            if (actor == null && CorpsSystem.NamedGenerals)
             {
-                // 实体没了：候选直接清掉；已成名的按族谱看——真死了才记"亡故"，人还在世(并回了人口又落成不了)
-                // 这一年先不判(以前人一并回人口就记成亡故，名册上的名将名臣成批"陨落")
-                if (record.rank < TalentRank.Fine) Remove(record);
-                else if (PersonRef.Person(record.actor_id, record.identity_id)?.is_alive != true) Fall(record, null, TalentFall.Other);
-                continue;
-            }
-            RefreshRealm(record, actor);
-            if (record.rank < TalentRank.Fine && (record.credited_at < 0d || GameClock.YearsSince(record.credited_at) >= 1))
-            {
-                record.fame *= CandidateDecay;
-                if (record.fame < CandidateFloor)
+                // 挂名的军团统领(没有实体，见 CorpsSystem.Generals)：照地图上的人年评——候选衰减、成名晋档、功高震主
+                PersonView general = PersonView.Of(record.actor_id, record.identity_id);
+                if (general.Alive && CorpsSystem.CorpsOf(general) is CorpsData command)
                 {
-                    Remove(record);
+                    RefreshRealm(record, general.Realm, general.Name, null);
+                    record.post = string.Format(LM.Get("talent_post_general"), CorpsSystem.Name(command));
+                    if (Decayed(record)) continue;
+                    Advance(record, general);
+                    if (record.alive) ThroneSuspicion.Yearly(record, general);
                     continue;
                 }
             }
-            Advance(record, actor);
+            if (actor == null)
+            {
+                // 实体没了：候选直接清掉；已成名的按族谱看——真死了才落局，人还在世(并回了人口又落成不了)
+                // 这一年先不判(以前人一并回人口就记成亡故，名册上的名将名臣成批"陨落")。
+                // 身故时身故入口已按死因落局(见 PersonDeath)，走到这里的是那时没对上名册的人：死因按身故入口记下的，享年按族谱
+                if (record.rank < TalentRank.Fine) Remove(record);
+                else if (PersonRef.Person(record.actor_id, record.identity_id) is var gone && gone?.is_alive != true)
+                {
+                    Fall(record, null, PersonDeath.FallOf(gone));
+                    if (gone != null && gone.recordedAge >= 0) record.died_age = gone.recordedAge;
+                }
+                else
+                {
+                    // 转成了虚拟族人：不记功(年结只管地图上的人)，势力按所在城现在的国记，免得一直占着旧势力的名额
+                    PersonView view = PersonView.Of(record.actor_id, record.identity_id);
+                    if (view.Alive) RefreshRealm(record, view.Realm, view.Name, null);
+                }
+                continue;
+            }
+            RefreshRealm(record, actor);
+            if (Decayed(record)) continue;
+            Advance(record, PersonView.Of(actor));
             // 功高震主：成名的，君主的猜忌逐年累积(见 ThroneSuspicion)
             if (record.alive && actor.Alive) ThroneSuspicion.Yearly(record, actor);
         }
     }
-#endif
+
+    // 候选一年没立功，功业衰减；减到底就除名(返回 true)
+    private static bool Decayed(TalentRecord record)
+    {
+        if (record.rank >= TalentRank.Fine || record.credited_at >= 0d && GameClock.YearsSince(record.credited_at) < 1) return false;
+        record.fame *= CandidateDecay;
+        if (record.fame >= CandidateFloor) return false;
+        Remove(record);
+        return true;
+    }
 
     private static TalentRank RankFor(float fame)
     {
@@ -378,29 +486,37 @@ public static class FamousTalentSystem
         return rank;
     }
 
-    private static void Advance(TalentRecord record, Person actor)
+    // 成名与晋档(按人：地图上的看实体，没有实体的挂名统领看人物表记的才干)
+    private static void Advance(TalentRecord record, PersonView person)
     {
         TalentRank target = RankFor(record.fame);
         if (target == TalentRank.None) return;
         if (record.rank >= TalentRank.Fine)
         {
-            if (target > record.rank) Promote(record, actor, target);
-            else ApplyTrait(actor, record);
+            if (target > record.rank) Promote(record, person, target);
+            else ApplyTrait(person, record);
             return;
         }
-        if (record.kind == TalentKind.General ? actor.Warfare < GeneralGate : actor.Stewardship < MinisterGate) return;
+        if (!PassesGate(person, record.kind)) return;
         string key = RealmKey(record, record.kind);
         if (Alive().Count(other => other != record && other.kind == record.kind && RealmKey(other, other.kind) == key) >=
             MaxPerRealmKind) return;
         if (LastFounded.TryGetValue(key, out double last) && GameClock.YearsSince(last) < FoundingCooldownYears) return;
-        if (EcRandom.value > FoundChance * Season(actor, record.kind)) return;
-        Found(record, actor, target, key);
+        if (EcRandom.value > FoundChance * Season(person.Realm, record.kind)) return;
+        Found(record, person, target, key);
+    }
+
+    // 本事跟得上(名将兵略、名臣治事)：地图上的看实体；没有实体的看人物表记下的(有过实体时同步的)；
+    // 从没有过实体的(挂名统领里新入谱的兵)才干不详，按够了门槛算
+    private static bool PassesGate(PersonView person, TalentKind kind)
+    {
+        if (person.Body == null && person.Record?.bodied != true) return true;
+        return kind == TalentKind.General ? person.Stat("warfare") >= GeneralGate : person.Stat("stewardship") >= MinisterGate;
     }
 
     // 时势：战时名将易出、治世少；开国、中兴期都旺；末世(积弊重)逼出贤臣，昏君手下的贤臣被埋没
-    private static float Season(Person actor, TalentKind kind)
+    private static float Season(Realm kingdom, TalentKind kind)
     {
-        Realm kingdom = actor.Realm;
         Empire empire = kingdom != null && kingdom.IsInEmpire() ? kingdom.GetEmpire() : null;
         float season = 1f;
         if (kind == TalentKind.General) season *= kingdom != null && kingdom.HasEnemies() ? 1.6f : 0.6f;
@@ -410,7 +526,7 @@ public static class FamousTalentSystem
             if (kind == TalentKind.Minister)
             {
                 if (DynasticCycleSystem.GetPressure(empire) >= 60f) season *= 1.5f;
-                if (RulerQualitySystem.Of(empire.Emperor) is RulerQualitySystem.Grade.Fatuous or RulerQualitySystem.Grade.Tyrant)
+                if (RulerQualitySystem.Of(empire) is RulerQualitySystem.Grade.Fatuous or RulerQualitySystem.Grade.Tyrant)
                     season *= 0.7f;
             }
         }
@@ -421,21 +537,21 @@ public static class FamousTalentSystem
 
     #region 成名与晋档
 
-    private static void Found(TalentRecord record, Person actor, TalentRank rank, string realmKey)
+    private static void Found(TalentRecord record, PersonView person, TalentRank rank, string realmKey)
     {
         record.rank = rank;
         record.founded_at = GameClock.Now;
         LastFounded[realmKey] = record.founded_at;
         SetTitle(record);
-        ApplyTrait(actor, record);
-        Announce(record, actor, "talent_founded_history");
+        ApplyTrait(person, record);
+        Announce(record, person.Realm, "talent_founded_history");
     }
 
-    private static void Promote(TalentRecord record, Person actor, TalentRank rank)
+    private static void Promote(TalentRecord record, PersonView person, TalentRank rank)
     {
         record.rank = rank;
-        ApplyTrait(actor, record);
-        Announce(record, actor, "talent_promoted_history");
+        ApplyTrait(person, record);
+        Announce(record, person.Realm, "talent_promoted_history");
     }
 
     // 神力册封：不看功业门槛、数量上限、冷却与时势，直接成名；已成名的再封一次晋一档(国柱封顶)
@@ -448,8 +564,25 @@ public static class FamousTalentSystem
         if (next == record.rank) return false;
         record.fame = Mathf.Max(record.fame, RankFame[(int)next]);
         RefreshRealm(record, actor);
-        if (record.rank < TalentRank.Fine) Found(record, actor, next, RealmKey(record, record.kind));
-        else Promote(record, actor, next);
+        if (record.rank < TalentRank.Fine) Found(record, PersonView.Of(actor), next, RealmKey(record, record.kind));
+        else Promote(record, PersonView.Of(actor), next);
+        return true;
+    }
+
+    // 按人册封(2026-12-01 第 6 期，剧本开局记成族谱人的名将名臣，见 WorldMapScenario.SeatFamous)：地图上的照实体；
+    // 没有实体的按人物编号、族谱身份记进名册(同挂名统领记功，见 Track(PersonView))，不落成
+    public static bool Bestow(PersonView person, TalentKind kind)
+    {
+        if (person.Body != null) return Bestow(person.Body, kind);
+        if (!person.Alive || person.Identity == null || EmpireWorld.Current == null) return false;
+        TalentRecord record = Track(person, kind);
+        if (record == null || !record.alive) return false;
+        TalentRank next = record.rank >= TalentRank.Fine ? (TalentRank)Math.Min((int)record.rank + 1, 2) : TalentRank.Fine;
+        if (next == record.rank) return false;
+        record.fame = Mathf.Max(record.fame, RankFame[(int)next]);
+        RefreshRealm(record, person.Realm, person.Name, null);
+        if (record.rank < TalentRank.Fine) Found(record, person, next, RealmKey(record, record.kind));
+        else Promote(record, person, next);
         return true;
     }
 
@@ -465,34 +598,42 @@ public static class FamousTalentSystem
     // 剧本开局成批册封时不逐个播报(见 WorldMapScenario.SeatFamous)
     public static bool Quiet { get; set; }
 
-    private static void Announce(TalentRecord record, Person actor, string key)
+    private static void Announce(TalentRecord record, Realm kingdom, string key)
     {
         if (Quiet) return;
         string content = string.Format(LM.Get(key), record.name, TitleText(record), RankName(record.rank), record.realm_name);
-        TranslateHelper.LogEventMessage(content, actor.Realm);
+        TranslateHelper.LogEventMessage(content, kingdom);
     }
 
     #endregion
 
     #region 陨落
 
-    public static void OnActorDied(Person actor, DeathCause type)
+    // 并回人口(族谱先转成虚拟族人，实体再照原版"死"一下移除，见 PersonDeath.OnFolded)：人还在世，名册照记，只改按族谱身份认
+    // (以前记成病逝，剧本名人就位后并回人口就成批进了青史)
+    public static void OnFolded(Person actor)
     {
         if (actor?.Record == null || !ByActor.TryGetValue(actor.Key, out TalentRecord record) || !record.alive) return;
+        if (EmpireCraft.Core.SpecificClanManager.PersonByActorId(actor.Key) is { is_alive: true, is_virtual: true } folded)
+            record.identity_id = folded.id;
+    }
+
+    // 人物身故(统一入口 PersonDeath 调，地图上有没有实体都一样)：候选清掉，已成名的按死因落局(战死、老死、病逝、伏诛……)转入青史，
+    // 享年按死时的年纪(age，地图上的人取实体的)
+    public static void OnDied(PersonView person, TalentFall fall, int age)
+    {
+        if (EmpireWorld.Current == null || !person.Exists) return;
+        TalentRecord record = person.Body != null && ByActor.TryGetValue(person.Body.Key, out TalentRecord own) ? own : RecordOf(person);
+        if (record == null || !record.alive) return;
         if (record.rank < TalentRank.Fine)
         {
             Remove(record);
             return;
         }
-        RefreshRealm(record, actor);
-        // 赐死、处决的(见 BiographySystem.NoteDeath)记"伏诛"
-        TalentFall fall = BiographySystem.WasExecuted(actor) ? TalentFall.Executed : type switch
-        {
-            DeathCause.Age => TalentFall.Age,
-            DeathCause.Weapon or DeathCause.Explosion => TalentFall.Battle,
-            _ => TalentFall.Illness
-        };
-        Fall(record, actor, fall);
+        if (person.Body != null) RefreshRealm(record, person.Body);
+        else if (person.Alive) RefreshRealm(record, person.Realm, person.Name, null);
+        Fall(record, person.Body, fall);
+        if (person.Body == null) record.died_age = Mathf.Max(0, age);
     }
 
     private static void Fall(TalentRecord record, Person actor, TalentFall fall)
@@ -537,12 +678,12 @@ public static class FamousTalentSystem
 
     public static string RankHex(TalentRank rank) => rank switch
     {
-        TalentRank.Pillar => "#F3C34A",
-        TalentRank.Famous => "#7FD8EA",
-        _ => "#8FA0A8"
+        TalentRank.Pillar => "#E8BC55",
+        TalentRank.Famous => "#8FB8BC",
+        _ => "#8D9690"
     };
 
-    public static string KindHex(TalentKind kind) => kind == TalentKind.General ? "#E9A85B" : "#7FD8EA";
+    public static string KindHex(TalentKind kind) => kind == TalentKind.General ? "#D9934A" : "#8FB8BC";
 
     // 在世者现取官职(统领、统帅、官位都会变)，没取到用快照
     public static string PostText(TalentRecord record)

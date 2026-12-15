@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/InterregnumSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Succession/InterregnumSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -53,7 +53,6 @@ public static class InterregnumSystem
 
     // 议立开列不出宗室时调用(SuccessionCouncilSystem.Open)，或权臣废帝而宗室无人可立(EmpirePartitionSystem)：
     // 裂土成了返回真(京城已立新君，议立作罢)；opening 为空时史册开头写"某崩，皇族绝嗣"
-#if EC_PENDING
     public static bool TryFracture(Empire empire, PersonalClanIdentity predecessor, Person court, string opening = null)
     {
         if (!Applies(empire) || court?.Record == null || court.IsGone() || !court.Alive) return false;
@@ -62,8 +61,8 @@ public static class InterregnumSystem
         Realm core = empire.CoreKingdom;
         List<Realm> regions = empire.kingdoms_list
             .Where(kingdom => kingdom?.Record != null && !kingdom.IsGone() && kingdom != core && kingdom.Capital != null &&
-                              (kingdom.Cities?.Count ?? 0) >= MinClaimantCities && kingdom.Ruler?.Record != null &&
-                              kingdom.Ruler.Alive && kingdom.Ruler.IsAdult() && kingdom.Ruler != court)
+                              (kingdom.Cities?.Count ?? 0) >= MinClaimantCities && kingdom.RulerPerson().Alive &&
+                              kingdom.RulerPerson().Adult && !KingdomRulers.IsRulerOf(PersonView.Of(court), kingdom))
             .OrderByDescending(Might).Take(MaxClaimants).ToList();
         string fallen = predecessor?.name ?? LM.Get("label_none");
         City capital = core.Capital;
@@ -84,12 +83,20 @@ public static class InterregnumSystem
         for (int i = 0; i < regions.Count; i++)
         {
             Realm region = regions[i];
-            string ruler = region.Ruler.FullName(), seatName = region.Capital.GetCityName();
+            string ruler = region.RulerPerson().Name, seatName = region.Capital.GetCityName();
+            // 行政区名(离开帝国前认，离开后就不算行政区了)：称帝时不拿它当国号(见 RealmNamingSystem.BeginFractureFounding)
+            string regionName = region.EnsureKingdomCoreName();
             empire.leave(region, isLeave: false);
             Empire rival = null;
+            // 禁止帝国：强藩不据地称帝，只自立(下面按称帝不成走，用户 2026-12-08 "世界法则不生效")
             try
             {
-                rival = ModClass.EMPIRE_MANAGER.NewEmpire(region, allowCultureRival: true, forceNewCore: true);
+                if (!EmpireCraft.Core.WorldLaws.BanEmpire.IsEnabled())
+                {
+                    RealmNamingSystem.BeginFractureFounding(regionName);
+                    try { rival = ModClass.EMPIRE_MANAGER.NewEmpire(region, allowCultureRival: true, forceNewCore: true); }
+                    finally { RealmNamingSystem.EndFractureFounding(); }
+                }
             }
             catch (Exception exception)
             {
@@ -99,7 +106,9 @@ public static class InterregnumSystem
             InheritDecline(empire, rival);
             // 一片地一个帝国法理(用户 2026-10-20 定)：据地称帝者另立的法理只是与京城朝廷并立时的伪法理，
             // 不把旧法理的王国法理挖走；朝廷亡了、自己据有旧法理过半时并回旧法理(见 ImperialLegitimacyChallengeService.TryLegitimizeFalseCore)
-            RealmNamingSystem.MarkProvisionalCore(rival, empire);
+            // 据的是一片地方自己的帝国法理(按它起了国号、绑了它)的不算伪法理
+            if (rival?.data == null || rival.data.name_source != RealmNamingSystem.SourceEmpireTitle)
+                RealmNamingSystem.MarkProvisionalCore(rival, empire);
             if (rival?.data == null)
             {
                 texts.Add(string.Format(LM.Get("interregnum_claim_independent_history"), ruler, seatName));
@@ -139,6 +148,5 @@ public static class InterregnumSystem
         TranslateHelper.LogEventMessage(content, core);
         return true;
     }
-#endif
 }
 }

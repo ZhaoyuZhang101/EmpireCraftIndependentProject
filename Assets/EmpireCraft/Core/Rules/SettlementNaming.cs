@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/SettlementNaming.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Naming/SettlementNaming.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Time = EmpireCraft.Core.FrameClock;
@@ -69,7 +69,7 @@ public static class SettlementNaming
     }
 
     // 读当前语言那一列；"_"开头换成空格，单个"_"是空串
-    private static List<string> Read(string path)
+    internal static List<string> Read(string path)
     {
         string language = Language();
         if (_language != language)

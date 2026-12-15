@@ -24,6 +24,10 @@ public static class MetaTypeExtension
     public const EntityKind Tianxia = (EntityKind)109;
     // 商品市场图层(见 Layer/MarketMap.cs)
     public const EntityKind Market = (EntityKind)110;
+    // 封地图层：西方伯爵领、周制采邑(见 Layer/FiefMap.cs)
+    public const EntityKind Fief = (EntityKind)111;
+    // 世家图层(见 Layer/GentryMap.cs)
+    public const EntityKind Gentry = (EntityKind)112;
     
     public static string ToMetaString(this EntityKind type)
     {
@@ -51,6 +55,10 @@ public static class MetaTypeExtension
                 return "Tianxia";
             case (EntityKind)110:
                 return "Market";
+            case (EntityKind)111:
+                return "Fief";
+            case (EntityKind)112:
+                return "Gentry";
             default:
                 return type.ToString();
         }

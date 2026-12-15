@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CultureModernizationSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Culture/CultureModernizationSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -37,7 +37,6 @@ public static class CultureModernizationSystem
         PartyIdeology.ConservativeLiberalism
     };
 
-#if EC_PENDING
     public static CultureModernizationResult ModernizeWorld()
     {
         CultureModernizationResult total = new(0, 0, 0, 0);
@@ -53,7 +52,6 @@ public static class CultureModernizationSystem
         WarlordEraSystem.UpdateWorld(force: true);
         return total;
     }
-#endif
 
     public static CultureModernizationResult Modernize(string culture)
     {
@@ -128,7 +126,6 @@ public static class CultureModernizationSystem
     // 文化自然进入现代政治后，旧王国不能永远停在封建政体。每年承接一次：
     // 有法理的独立国、附庸及次级附庸均可按首领理念组建政府；不能组建政府者
     // 不论有无法理，都走理念对应的地方武装命名。纯行政区不参与。
-#if EC_PENDING
     public static void TryYearlyRealmTransitionScan()
     {
         if (EmpireWorld.Current == null || ModClass.IS_CLEAR || TechnologySystem.PremodernLocked) return;
@@ -157,7 +154,6 @@ public static class CultureModernizationSystem
         }
         WarlordEraSystem.UpdateWorld(force: changed);
     }
-#endif
 
     // 本文化进入现代政治：先得有政党政治(开放党禁，要先立宪)，再有国家主理念或可废君主。
     // 以前有了国家主理念就算——制度还没立宪，一次共和就让同文化所有独立国家每年被改成现代政体

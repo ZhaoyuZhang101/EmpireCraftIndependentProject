@@ -10,6 +10,8 @@ public sealed class KingdomTitleHolderRelation
 {
     public Empire Empire;
     public Person Holder;
+    // 持有人按人(2026-12-02 头衔按人)：君主没有实体时 Holder 为空、这里有人；显示请读它
+    public EmpireCraft.Core.PersonView Person;
     public bool Unlanded;
 }
 
@@ -28,30 +30,34 @@ public static class KingdomTitleRelationResolver
                          .OrderBy(empire => empire.GetEmpireName()))
             {
                 Person holder = empire.GetLegalPeerageHolder(title);
-                if (holder == null || holder.IsGone()) continue;
                 Realm landedKingdom = empire.GetLandedLegalTitleKingdom(title);
+                // 有封地的：封国之君(按人认，没有实体也列)；虚封的：受封的实体
+                var person = landedKingdom != null ? landedKingdom.RulerPerson()
+                    : holder != null && !holder.IsGone() ? EmpireCraft.Core.PersonView.Of(holder) : default;
+                if (!person.Exists) continue;
                 result.Add(new KingdomTitleHolderRelation
                 {
                     Empire = empire,
-                    Holder = holder,
-                    Unlanded = landedKingdom == null || landedKingdom.Ruler != holder
+                    Holder = person.Body,
+                    Person = person,
+                    Unlanded = landedKingdom == null
                 });
             }
         }
 
-        Person directHolder = title.main_kingdom != null && !title.main_kingdom.IsGone()
-            ? title.main_kingdom.Ruler
-            : title.owner != null && !title.owner.IsGone() ? title.owner : null;
-        if (directHolder != null && !result.Any(view => view.Holder?.Key == directHolder.Key))
+        bool hasMain = title.main_kingdom != null && !title.main_kingdom.IsGone();
+        var direct = hasMain ? title.main_kingdom.RulerPerson() : title.OwnerPerson();
+        if (direct.Exists && !result.Any(view => EmpireCraft.Core.TitleHolders.Same(view.Person, direct)))
         {
-            Empire directEmpire = directHolder.Realm?.GetEmpire() ??
-                                   directHolder.Realm?.GetTakenAllianceEmpire();
+            Realm directRealm = hasMain ? title.main_kingdom
+                : EmpireCraft.Core.KingdomRulers.RealmOf(direct) ?? direct.Realm;
+            Empire directEmpire = directRealm?.GetEmpire() ?? directRealm?.GetTakenAllianceEmpire();
             result.Add(new KingdomTitleHolderRelation
             {
                 Empire = directEmpire,
-                Holder = directHolder,
-                Unlanded = title.main_kingdom == null || title.main_kingdom.IsGone() ||
-                           title.main_kingdom.Ruler != directHolder
+                Holder = direct.Body,
+                Person = direct,
+                Unlanded = !hasMain
             });
         }
 

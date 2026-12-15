@@ -18,11 +18,13 @@ namespace EmpireCraft.Core
     //   - empirecraft_war: a king takes his realm to war against a weaker neighbour (EmpireCraftPlotsAddition's
     //     own war plot). In the mod independent kingdoms used the base game's war plot and this one took over only
     //     where that was missing; there is no base game here, so it is registered as the mod does in that case.
+    //
+    // What each kind asks and does is the mod's (SchemeDef, kept by DecisionSystem), by the person and the realm.
     public static partial class EmpireCraftPlotsAddition
     {
         public static void init()
         {
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 Id = "become_empire",
                 path_icon = "ui/icons/plots/plot_become_empire",
@@ -31,15 +33,22 @@ namespace EmpireCraft.Core
                 min_level = 0,
                 money_cost = 0,
                 progress_needed = 60f,
-                can_be_done_by_king = true,
-                check_is_possible = actor => false,
-                check_can_be_forced = actor => !AncientWarfareCompatibility.BlocksEmpireFormation(actor?.Realm) &&
-                                               EmpireFormationService.HasImperialRule(actor?.Realm),
-                try_to_start_advanced = TryStartSimplePlot,
-                check_should_continue = EmpireFormationService.ShouldContinuePreparation,
-                action = BecomeEmpireAndStartEnfeoff
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx => false,
+                // A western feudal realm founds a kingdom, not an empire: the plot is named for it.
+                Begin = ctx =>
+                {
+                    if (WesternTitles.WouldFoundAsKingdom(ctx.Realm)) ctx.Label = LM.Get("plot_become_empire_king");
+                    return true;
+                },
+                Forcible = ctx => !AncientWarfareCompatibility.BlocksEmpireFormation(ctx.Realm) &&
+                                  EmpireFormationService.HasImperialRule(ctx.Realm),
+                Continue = ctx => ctx.RulesRealm && EmpireFormationService.ShouldContinuePreparation(ctx.Realm),
+                Execute = ctx => ByRuler(ctx, BecomeEmpireAndStartEnfeoff)
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 Id = "usurp_imperial_legitimacy",
                 path_icon = "ui/icons/plots/plot_usurp_imperial_legitimacy",
@@ -48,14 +57,14 @@ namespace EmpireCraft.Core
                 min_level = 5,
                 money_cost = 0,
                 progress_needed = 60f,
-                can_be_done_by_king = true,
-                check_is_possible = ImperialLegitimacyChallengeService.CanChallenge,
-                check_can_be_forced = ImperialLegitimacyChallengeService.CanContinueChallenge,
-                try_to_start_advanced = TryStartSimplePlot,
-                check_should_continue = ImperialLegitimacyChallengeService.CanContinueChallenge,
-                action = ImperialLegitimacyChallengeService.StartChallenge
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx => ctx.RulesRealm && ImperialLegitimacyChallengeService.TryFindTarget(ctx.Realm, out _),
+                Continue = ctx => ctx.RulesRealm && ImperialLegitimacyChallengeService.TryFindTarget(ctx.Realm, out _),
+                Execute = ctx => ByRuler(ctx, ImperialLegitimacyChallengeService.StartChallenge)
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 Id = "empirecraft_war",
                 is_basic_plot = true,
@@ -67,11 +76,14 @@ namespace EmpireCraft.Core
                 min_renown_kingdom = 50,
                 can_be_done_by_king = true,
                 check_target_kingdom = true,
-                requires_diplomacy = true,
-                check_is_possible = actor => CanStartModWar(actor, null),
-                try_to_start_advanced = TryStartModWar,
-                check_should_continue = ShouldContinueModWar,
-                action = ActModWar
+                requires_diplomacy = true
+            }), new SchemeDef
+            {
+                Aims = ModWarAims,
+                Possible = CanStartModWar,
+                Begin = BeginModWar,
+                Continue = ShouldContinueModWar,
+                Execute = ActModWar
             });
         }
     }

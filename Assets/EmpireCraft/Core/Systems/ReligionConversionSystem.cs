@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ReligionConversionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Religion/ReligionConversionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -74,30 +74,70 @@ public static class ReligionConversionSystem
     private static int Cities(Realm realm) => Members(realm).Sum(member => member.Cities.Count);
 
     // 每年一次(挂在 ReligiousTension 的年度扫描上)
+    // 一口气做完(分帧推进见 StepYearly)
     public static void YearlyPass()
     {
-        if (EmpireWorld.Current?.LiveRealms == null || ModClass.IS_CLEAR) return;
-        List<Realm> realms = EmpireWorld.Current.LiveRealms.Where(kingdom => Alive(kingdom) && ModRealm(kingdom) == kingdom &&
-            !EmpireCraft.Core.AncientWarfareCompatibility.Owns(kingdom)).ToList();
-        foreach (Realm realm in realms)
+        AbortYearly();
+        while (StepYearly()) { }
+    }
+
+    // 分帧推进(挂在 ReligiousTension 的年度分帧上)：以前一段把各政权的皈依一起算完(每国都要和全世界各政权比一遍)，
+    // 核心里一次十几毫秒、游戏里四五十毫秒，正落在一帧里(12-15 尖峰帧)。现在一段 RealmsPerStep 个政权，政权名单开轮时定，
+    // 途中亡了的跳过；最后一段做无小人之外的逐城改宗
+    private const int RealmsPerStep = 6;
+    private static readonly List<Realm> YearRealms = new();
+    private static int _yearCursor = -1;
+
+    public static void AbortYearly()
+    {
+        YearRealms.Clear();
+        _yearCursor = -1;
+    }
+
+    // 做一段，还有剩下的返回 true
+    public static bool StepYearly()
+    {
+        if (EmpireWorld.Current?.LiveRealms == null || ModClass.IS_CLEAR)
         {
-            try
-            {
-                if (!TryAdoptSubjectsFaith(realm) && !TryReturnToNative(realm)) TryConvert(realm, realms);
-                FollowRealm(realm);
-            }
-            catch (Exception exception)
-            {
-                LogService.LogWarning($"[EmpireCraft][宗教] {realm.Name} 皈依结算失败: {exception.Message}");
-            }
+            AbortYearly();
+            return false;
         }
+        if (_yearCursor < 0)
+        {
+            YearRealms.Clear();
+            YearRealms.AddRange(EmpireWorld.Current.LiveRealms.Where(kingdom => Alive(kingdom) && ModRealm(kingdom) == kingdom &&
+                !EmpireCraft.Core.AncientWarfareCompatibility.Owns(kingdom)));
+            _yearCursor = 0;
+        }
+        List<Realm> realms = YearRealms.Where(Alive).ToList();
+        if (_yearCursor < YearRealms.Count)
+        {
+            int end = Math.Min(YearRealms.Count, _yearCursor + RealmsPerStep);
+            for (; _yearCursor < end; _yearCursor++)
+            {
+                Realm realm = YearRealms[_yearCursor];
+                if (!Alive(realm)) continue;
+                try
+                {
+                    if (!TryAdoptSubjectsFaith(realm) && !TryReturnToNative(realm)) TryConvert(realm, realms);
+                    FollowRealm(realm);
+                }
+                catch (Exception exception)
+                {
+                    LogService.LogWarning($"[EmpireCraft][宗教] {realm.Name} 皈依结算失败: {exception.Message}");
+                }
+            }
+            return true;
+        }
+        AbortYearly();
         if (!BackgroundReligionSystem.Active) ManualCityConversion(realms);
+        return false;
     }
 
     private static void TryConvert(Realm realm, List<Realm> realms)
     {
-        Person king = realm.Ruler;
-        if (king?.Record == null || !king.Alive || Within(realm.GetOrCreate().religion_converted_at, CooldownYears)) return;
+        PersonView king = realm.RulerPerson();
+        if (!king.Alive || Within(realm.GetOrCreate().religion_converted_at, CooldownYears)) return;
         Religion current = realm.HasReligion() ? realm.Religion : null;
         string sphere = ReligionSphere.SphereOfCulture(CultureService.GetRealmCulture(realm));
         bool holdsHoly = PapacySystem.HoldsHolyCity(realm);
@@ -182,9 +222,9 @@ public static class ReligionConversionSystem
     // 普世宗教君主从俗：国教是外天下的普世宗教(不是自己天下的)，治下过半人口奉本天下正教——复归本土
     private static bool TryReturnToNative(Realm realm)
     {
-        Person king = realm.Ruler;
+        PersonView king = realm.RulerPerson();
         Religion current = realm.HasReligion() ? realm.Religion : null;
-        if (king?.Record == null || !king.Alive || current == null || !ReligionFaith.IsUniversal(current) ||
+        if (!king.Alive || current == null || !ReligionFaith.IsUniversal(current) ||
             PapacySystem.HoldsHolyCity(realm) || Within(realm.GetOrCreate().religion_converted_at, CooldownYears)) return false;
         string sphere = ReligionSphere.SphereOfCulture(CultureService.GetRealmCulture(realm));
         if (sphere.Length == 0 || ReligionSphere.SphereOf(current) == sphere) return false;
@@ -207,9 +247,9 @@ public static class ReligionConversionSystem
     // 入主从俗：民族宗教的君主治下过半人口奉另一个天下的本土大教
     private static bool TryAdoptSubjectsFaith(Realm realm)
     {
-        Person king = realm.Ruler;
+        PersonView king = realm.RulerPerson();
         Religion current = realm.HasReligion() ? realm.Religion : null;
-        if (king?.Record == null || !king.Alive || current == null || ReligionFaith.IsUniversal(current) ||
+        if (!king.Alive || current == null || ReligionFaith.IsUniversal(current) ||
             PapacySystem.HoldsHolyCity(realm)) return false;
         var people = new Dictionary<Religion, float>();
         float total = 0f;
@@ -254,17 +294,18 @@ public static class ReligionConversionSystem
     // 君主率国皈依(异文明帝国复归本土大教也走这里，见 ReligionSchismSystem.TryNativeTurns)
     internal static void Convert(Realm realm, Religion faith, Religion old, string textKey = "ruler_conversion_log")
     {
-        Person king = realm.Ruler;
-        king.SetReligion(faith);
+        // 君主按人认(纯数据君主改奉记进人物表，生平记进族谱)
+        PersonView king = realm.RulerPerson();
+        RulerPersonText.SetReligion(king, faith);
         realm.SetReligion(faith);
         if (realm.Capital?.Record != null && !realm.Capital.IsGone() && realm.Capital.Religion != faith)
             BackgroundReligionSystem.Convert(realm.Capital, faith, realm.Capital.Religion);
         Empire empire = realm.GetEmpire();
         if (empire != null && empire.CoreKingdom == realm) empire.Religion = faith;
         realm.GetOrCreate().religion_converted_at = GameClock.Now;
-        string text = string.Format(LM.Get(textKey), king.FullName(), realm.GetKingdomName(), faith.Name);
+        string text = string.Format(LM.Get(textKey), king.Name, realm.GetKingdomName(), faith.Name);
         TranslateHelper.LogEventMessage(text, realm);
-        king.RecordPersonalHistory(text);
+        if (king.Exists) king.Note(text);
         ReligionChronicle.Record(faith, old, ReligionChronicle.KindConversion, text);
         SyncretismSystem.NoteConversion(old, faith);
         ReligionDiagnostics.Add(textKey switch
@@ -288,7 +329,7 @@ public static class ReligionConversionSystem
             if (!Alive(member) || member == realm || member.Religion == realm.Religion ||
                 EcRandom.value >= MemberFollowChance) continue;
             member.SetReligion(realm.Religion);
-            if (member.Ruler?.Record != null && member.Ruler.Alive) member.Ruler.SetReligion(realm.Religion);
+            RulerPersonText.SetReligion(member.RulerPerson(), realm.Religion);
             if (member.Capital?.Record != null && !member.Capital.IsGone() && member.Capital.Religion != realm.Religion)
                 BackgroundReligionSystem.Convert(member.Capital, realm.Religion, member.Capital.Religion);
         }

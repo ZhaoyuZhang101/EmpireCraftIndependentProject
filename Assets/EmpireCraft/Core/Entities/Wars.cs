@@ -34,6 +34,12 @@ namespace EmpireCraft.Core
         public Realm MainAttacker, MainDefender;
         public readonly List<Realm> Attackers = new List<Realm>(), Defenders = new List<Realm>();           // still fighting
         public readonly List<Realm> PastAttackers = new List<Realm>(), PastDefenders = new List<Realm>();   // left or fell
+        // The two leading realms and the two sides by key, as the mod's war record has them.
+        public long MainAttackerKey { get => MainAttacker?.Key ?? -1L; set => MainAttacker = EmpireWorld.Current?.RealmByKey(value); }
+        public long MainDefenderKey { get => MainDefender?.Key ?? -1L; set => MainDefender = EmpireWorld.Current?.RealmByKey(value); }
+        public List<long> list_attackers => Attackers.ConvertAll(realm => realm.Key);
+        public List<long> list_defenders => Defenders.ConvertAll(realm => realm.Key);
+        public int getYearStarted() => StartedMonth / 12;
         public int StartedMonth, EndedMonth = -1;
         public WarOutcome Outcome;
 
@@ -61,6 +67,8 @@ namespace EmpireCraft.Core
             else WorldOps.LeaveWar(world, this, loser);
         }
         public Realm GetMainAttacker() => MainAttacker;
+        public bool isMainAttacker(Realm realm) => realm != null && MainAttacker == realm;
+        public bool isMainDefender(Realm realm) => realm != null && MainDefender == realm;
         public Realm GetMainDefender() => MainDefender;
         public List<Realm> GetAttackers() => Attackers;
         public List<Realm> GetDefenders() => Defenders;

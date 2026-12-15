@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/PublicOpinionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Ideology/PublicOpinionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -73,7 +73,6 @@ public static class PublicOpinionSystem
 
     #region 年度结算
 
-#if EC_PENDING
     public static void Update(Empire empire, ConstitutionalEconomyState state)
     {
         if (empire?.CoreKingdom == null || state == null || EmpireWorld.Current == null) return;
@@ -153,7 +152,6 @@ public static class PublicOpinionSystem
             else Revolt(empire, state, preferred.Value);
         }
     }
-#endif
 
     // WarBox 的示威与罢工对帝国的年度影响(所有国家，不论有没有政党政治；由 ConstitutionalEconomySystem 年度结算调用)：
     //   · 罢工推高工人、农民、市民的怨气——共和革命战争、废君压力都看这些阶层的怨气；
@@ -347,7 +345,6 @@ public static class PublicOpinionSystem
     #region 革命
 
     // 也由 RevolutionSystem.Ignite 调用(形势成熟、有事点火时)
-#if EC_PENDING
     internal static void Revolt(Empire empire, ConstitutionalEconomyState state, PartyIdeology preferred)
     {
         FixedFaction party = PartySystem.GetParties(empire)
@@ -404,7 +401,6 @@ public static class PublicOpinionSystem
         state.last_parliament_election = -1d;
         Announce(empire, string.Format(LM.Get("public_opinion_election_log"), empire.GetEmpireName(), ideologyName));
     }
-#endif
 
     // 顺应民意(用户 2026-11-10 "政党机制也完善下"，问答选"一并修")：以前是切换理念路线，那个开关已经作废(不许靠一纸命令改写政党、换政府)，按钮点了没反应。
     // 改成朝廷向民意所向的理念让步：该理念最大的合法政党得势(势力 +10)、执政一方失势(-5)；有议会、不是一党制的，

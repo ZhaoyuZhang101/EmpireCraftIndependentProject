@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/MultiCapitalSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Empires/MultiCapitalSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -72,7 +72,6 @@ public static partial class MultiCapitalSystem
     public static string DescribeStability(City city) => string.Format(LM.Get("jing_stability_detail"), JingNameOf(city), JingStability);
 
     // 每年(RealmNamingSystem.Yearly)
-#if EC_PENDING
     public static void Yearly(Empire empire)
     {
         if (empire?.data == null) return;
@@ -102,7 +101,6 @@ public static partial class MultiCapitalSystem
             if (decreedSeat.city != null) SyncZhili(empire, decreedSeat);
         }
     }
-#endif
 
     // 陪京候选：同一天下别的正式帝国法理，首都在本帝国、据其三分之二城；据城多的在前
     private static List<(EmpireCore core, City city)> CandidateCapitals(Empire empire, int limit)

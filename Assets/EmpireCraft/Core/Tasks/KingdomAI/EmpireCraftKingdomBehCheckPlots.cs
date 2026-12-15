@@ -13,7 +13,6 @@ namespace EmpireCraft.Core
 public class EmpireCraftKingdomBehCheckPlots : GameAIKingdomBase
 {
     public override Type OriginalBeh => GetType();
-#if EC_PENDING
     public override BehResult Execute(Realm pKingdom)
     {
         pKingdom.CheckEmpire();
@@ -35,6 +34,8 @@ public class EmpireCraftKingdomBehCheckPlots : GameAIKingdomBase
         if (pKingdom.IsEmpire()) GreatPowerDiplomacy.Aid(pKingdom);
         // 同阵营的国挨了阵营外的打，盟友来援(见 WorldOrderSystem)
         if (pKingdom.IsEmpire()) WorldOrderSystem.Aid(pKingdom);
+        // 共同防御、驻军的条约：对方挨了打就参战(见 TreatySystem)
+        if (pKingdom.IsEmpire()) TreatySystem.Aid(pKingdom);
 
         CheckProgress(pKingdom);
         CheckPowerfulMinisterPlot(pKingdom);
@@ -45,14 +46,15 @@ public class EmpireCraftKingdomBehCheckPlots : GameAIKingdomBase
         if (ked != null) ked.last_plots_check_ts = GameClock.Now;
         return BehResult.Continue;
     }
-#endif
 
+    // 权臣四谋按人发起(2026-12-02 谋划框架)：权臣按人物视图认(纯净地图下多半没有实体，见 CourtSystem.MinisterPerson)，
+    // 四谋都是上下文版的谋划，没有实体也能办，办成那一刻才落成(见 EmpireCraftPlotsAddition.MinisterAct)
     private static void CheckPowerfulMinisterPlot(Realm kingdom)
     {
         Empire empire = kingdom?.GetEmpire();
         if (empire?.CoreKingdom != kingdom) return;
-        Person minister = empire.GetPowerfulMinister();
-        if (minister == null || minister.IsGone() || minister.Plot?.IsActive() == true) return;
+        PersonView minister = CourtSystem.MinisterPerson(empire);
+        if (!minister.Alive || EmpireCraft.Core.Schemes.Busy(minister)) return;
 
         string plotId = empire.CanEmpressDowagerInstallSon(minister)
             ? "empress_dowager_install_son"
@@ -65,20 +67,17 @@ public class EmpireCraftKingdomBehCheckPlots : GameAIKingdomBase
                         : null;
         if (plotId == null) return;
 
-        PlotKind plot = PlotKinds.Library?.get(plotId);
-        if (plot?.try_to_start_advanced == null) return;
-        if (plot.try_to_start_advanced(minister, plot, true))
+        if (EmpireCraft.Core.DecisionSystem.Start(minister, plotId, forced: true) != null)
         {
             EmpireCraftDebugProbe.Hit("powerful_minister.plot_started", () =>
-                $"empire={empire.GetEmpireFullName()}({empire.Key}), minister={minister.FullName()}" +
-                $"({minister.Key}), stage={empire.data.powerful_minister_stage}, plot={plotId}");
+                $"empire={empire.GetEmpireFullName()}({empire.Key}), minister={minister.Name}" +
+                $"({minister.Id}), stage={empire.data.powerful_minister_stage}, plot={plotId}");
         }
     }
     public void CheckMainTitle(Realm pKingdom)
     {
         pKingdom.ReconcileMainTitle();
     }
-#if EC_PENDING
     public void CheckProgress(Realm pKingdom)
     {
         if (!pKingdom.HasEnemies())
@@ -105,11 +104,11 @@ public class EmpireCraftKingdomBehCheckPlots : GameAIKingdomBase
         }
         foreach (var k in empire.kingdoms_list.ToList())
         {
-            if (k == null || k.IsGone() || !k.HasRuler() || k.Ruler == null) continue;
+            if (k == null || k.IsGone() || !k.HasRulerPerson()) continue;
             if (k.IsEmpire()) continue;
             if (!RebellionSystem.CanAttempt(k) || !CityStabilitySystem.CanRise(k.Capital)) continue;
             if (k == pKingdom) continue;
-            if (!k.Ruler.HasFaction()) continue;
+            if (!RulerViews.HasFaction(k.RulerPerson(), empire)) continue;
             if (k.GetHighestFactionRatio()!=faction) continue;
             if (k.GetRenown()>pKingdom.GetRenown()) continue;
             int joiningCityCount = k.Cities?.Count ?? 0;
@@ -125,7 +124,6 @@ public class EmpireCraftKingdomBehCheckPlots : GameAIKingdomBase
         }
         
     }
-#endif
 
     private static bool TryEndExclaveRebellionWar(Realm rebels, War war,
         KingdomExtension.KingdomExtraData rebelData)

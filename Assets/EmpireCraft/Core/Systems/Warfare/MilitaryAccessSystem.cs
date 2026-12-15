@@ -71,6 +71,27 @@ public static class MilitaryAccessSystem
     public static MilitaryAccessGrant Find(Realm host, Realm guest) =>
         host != null && guest != null && Index.TryGetValue((host.Key, guest.Key), out MilitaryAccessGrant grant) ? grant : null;
 
+    // 许 guest 借道的主国编号(有约在册就算，不管到没到期、交没交战)，加进 into。战线段给每国排敌友表时先取这一份，
+    // 不在里头的国(连同它的帝国核心)不会许借道，不必逐个问 Grants(见 FrontSystem.Parallel)。约一变(Version)就重排
+    private static readonly Dictionary<long, List<long>> HostsByGuest = new();
+    private static int _hostsVersion = -1;
+
+    internal static void HostsOf(Realm guest, HashSet<long> into)
+    {
+        if (guest?.Record == null || Index.Count == 0) return;
+        if (_hostsVersion != Version || HostsByGuest.Count == 0 && Index.Count > 0)
+        {
+            HostsByGuest.Clear();
+            foreach ((long host, long guestId) in Index.Keys)
+            {
+                if (!HostsByGuest.TryGetValue(guestId, out List<long> hosts)) HostsByGuest[guestId] = hosts = new List<long>();
+                hosts.Add(host);
+            }
+            _hostsVersion = Version;
+        }
+        if (HostsByGuest.TryGetValue(guest.Key, out List<long> found)) into.UnionWith(found);
+    }
+
     // host 许 guest 借道(帝国的约管到整个帝国)；到期的、两国交战中的不算
     public static bool Grants(Realm host, Realm guest)
     {

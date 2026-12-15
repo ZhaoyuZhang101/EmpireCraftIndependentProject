@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/MarketSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Trade/MarketSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -121,7 +121,6 @@ public static class MarketSystem
         return false;
     }
 
-#if EC_PENDING
     public static bool Blockaded(City city)
     {
         if (city == null || city.IsGone()) return true;
@@ -129,7 +128,6 @@ public static class MarketSystem
         Dictionary<int, long> occupied = ScorchedEarthSystem.OccupiedZones(city);
         return occupied != null && city.Zones != null && city.Zones.Count > 0 && occupied.Count * 2 >= city.Zones.Count;
     }
-#endif
 
     // ---- 围城断粮开城 ----
     // 被围封锁又闹饥荒，每月累计一次；满 SiegeFamineMonths 个月后每月有 (月数 - 2) × 10% 的概率守将开城投降，
@@ -137,7 +135,6 @@ public static class MarketSystem
     private const int SiegeFamineMonths = 3;
     private const float SurrenderChancePerMonth = 0.1f;
 
-#if EC_PENDING
     public static void CheckSiegeSurrender(City city, CityPopulationData data)
     {
         if (!CityPopulationSystem.AbstractPopulationEnabled || city?.Realm == null || data == null) return;
@@ -181,7 +178,6 @@ public static class MarketSystem
             string.Format(LM.Get("siege_famine_surrender"), cityName, besieger.GetKingdomName()),
             besieger);
     }
-#endif
 
     // ---- 市场范围与价格 ----
 
@@ -195,7 +191,6 @@ public static class MarketSystem
     // 能做生意的卖家及买方到它的成本(通达层没算好时成本为 -1，不收运费)：见类头
     private static readonly List<ConnectivityNeighbour> NearBuffer = new();
 
-#if EC_PENDING
     private static List<(City seller, float cost)> SellersByCost(City city)
     {
         var sellers = new List<(City, float)>();
@@ -227,10 +222,8 @@ public static class MarketSystem
         foreach (City other in Sellers(city)) sellers.Add((other, -1f));
         return sellers;
     }
-#endif
 
     // 能做生意的卖家：国内市场，加上有市场或码头时相邻、未交战的外国城市
-#if EC_PENDING
     private static List<City> Sellers(City city)
     {
         var sellers = new List<City>();
@@ -247,7 +240,6 @@ public static class MarketSystem
         }
         return sellers;
     }
-#endif
 
     private static readonly Dictionary<(object market, Good good), (double at, float price)> PriceCache = new();
 

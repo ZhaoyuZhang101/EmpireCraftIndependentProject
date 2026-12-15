@@ -1,4 +1,4 @@
-// Ported from the EmpireCraft mod: Scripts/Data/InstitutionConfig.cs @ 55d6d4f8. Body kept line-for-line for three-way sync;
+// Ported from the EmpireCraft mod: Scripts/Data/InstitutionConfig.cs @ 2965dd88. Body kept line-for-line for three-way sync;
 // see Port/manifest.json and Tools/PortTool.
 using System.Collections.Generic;
 using Newtonsoft.Json;
@@ -23,6 +23,10 @@ public sealed class InstitutionGlobalConfig
     public InstitutionReformCompetitionConfig reform_competition = new();
     // 君主立宪 / 资本主义萌芽的全局规则。每条线可在自己的 json 里用 constitution 覆盖其中的线相关项。
     public ConstitutionConfig constitution = new();
+    // 过时的制度：科技时代到了这一档(键，1~11)的文化不再新行、吸收表里的制度，别的制度以它们为前置的视同已过。
+    // 眼下还缺的立宪基础(constitution_basis_*)仍可补行，见 InstitutionSystem.IsOutdated
+    [JsonProperty(ObjectCreationHandling = ObjectCreationHandling.Replace)]
+    public Dictionary<int, List<string>> outdated_from_era = new();
 }
 
 // 资本主义萌芽与君主立宪。
@@ -338,6 +342,7 @@ public static class InstitutionConfigNormalizer
         config.absorption ??= new InstitutionAbsorptionRuleConfig();
         config.social_unrest ??= new InstitutionSocialUnrestConfig();
         config.reform_competition ??= new InstitutionReformCompetitionConfig();
+        config.outdated_from_era ??= new Dictionary<int, List<string>>();
         config.constitution ??= new ConstitutionConfig();
         Normalize(config.constitution);
         config.absorption.max_tier_gap = global::System.Math.Max(0, config.absorption.max_tier_gap);

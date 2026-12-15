@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/DeJureShareSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Empires/DeJureShareSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Time = EmpireCraft.Core.FrameClock;
 using Color = EmpireCraft.Core.EcColor;
@@ -63,7 +63,11 @@ public static class DeJureShareSystem
         _version++;
     }
 
-    private static void Changed() => _version++;
+    private static void Changed()
+    {
+        _version++;
+        TitleAffinitySystem.Touch();
+    }
 
     private static void EnsureIndex()
     {
@@ -371,7 +375,7 @@ public static class DeJureShareSystem
         if (realm == null || !Valid(city) || !Any || city.Realm != null && FrontSystem.ModRealm(city.Realm) == realm) return false;
         foreach (KingdomTitle title in SharedTitles(city))
         {
-            Realm holder = title.main_kingdom ?? title.owner?.Realm;
+            Realm holder = title.main_kingdom ?? TitleHolders.OwnerRealm(title);
             if (holder?.Record != null && !holder.IsGone() && FrontSystem.ModRealm(holder) == realm) return true;
         }
         List<EmpireCore> cores = CoresOf(city);
@@ -594,7 +598,7 @@ public static class DeJureShareSystem
         if (meta == null) return null;
         Tint color = CustomColorSystem.Of(meta) ?? (meta as IMetaObject)?.getColor();
         if (color == null) return null;
-        EcColor32 fill = color.getColorBorderInsideAlpha32();
+        EcColor32 fill = MapTone.Nation(color.getColorBorderInsideAlpha32());
         fill.a = byte.MaxValue;
         return fill;
     }

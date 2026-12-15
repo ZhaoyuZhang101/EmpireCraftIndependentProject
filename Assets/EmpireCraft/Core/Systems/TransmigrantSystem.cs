@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/TransmigrantSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Aosong/TransmigrantSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Color = EmpireCraft.Core.EcColor;
@@ -78,7 +78,7 @@ public static partial class TransmigrantSystem
     public static bool TryHandleVacancy(Realm kingdom)
     {
         if (Of(kingdom) == null) return false;
-        if (kingdom.HasRuler() && kingdom.Ruler.Alive) return false;
+        if (kingdom.RulerPerson().Alive) return false;
         Person chairman = ElectChairman(kingdom);
         if (chairman != null) InstallRuler(kingdom, chairman);
         return true;
@@ -90,11 +90,11 @@ public static partial class TransmigrantSystem
         Empire empire = kingdom.GetEmpire();
         if (empire != null && empire.CoreKingdom != kingdom)
         {
-            if (!(kingdom.HasRuler() && IsSenator(kingdom.Ruler)) && ElectChairman(kingdom) is Person chair) InstallRuler(kingdom, chair);
-            if (kingdom.HasRuler() && empire.TransferCoreTo(kingdom))
+            if (!(kingdom.HasRulerPerson() && IsSenator(kingdom.RulerPerson())) && ElectChairman(kingdom) is Person chair) InstallRuler(kingdom, chair);
+            if (kingdom.HasRulerPerson() && empire.TransferCoreTo(kingdom))
                 LogService.LogInfo($"[EmpireCraft][穿越] {kingdom.Name} 被挤出中央，交回元老院");
         }
-        if (kingdom.HasRuler() && !IsSenator(kingdom.Ruler) && ElectChairman(kingdom) is Person senator)
+        if (kingdom.HasRulerPerson() && !IsSenator(kingdom.RulerPerson()) && ElectChairman(kingdom) is Person senator)
         {
             InstallRuler(kingdom, senator);
             LogService.LogInfo($"[EmpireCraft][穿越] {kingdom.Name} 首领不是元老，改选 {senator.FullName()}");
@@ -189,12 +189,16 @@ public static partial class TransmigrantSystem
         Landing = true;
         try
         {
-            kingdom = EmpireWorld.Current.LiveRealms.makeNewCivKingdom(founder);
+            // 首位穿越者要实体：原版建城起名、造文化语言宗族都从他身上取(办完后在位主席照常由王位检查并回成纯数据君主)。
+            // 立国走推迟就任(见 KingdomRulers.NewCivRealm)：城建好、定了都城再就任，不在没有城的国里先当君主
+            kingdom = KingdomRulers.NewCivRealm(founder);
             city = WorldActions.BuildNewCity(founder, zone);
             founder.JoinCity(city);
             // 新建的城不自动当都城：组建政府(称帝)时要读都城，没有就报"读取帝国首都失败"
             if (kingdom.Capital == null) kingdom.SetCapital(city);
+            KingdomRulers.CompleteFounding(kingdom, city);
             founder.createDefaultCultureAndLanguageAndClan(city.Name);
+
             kingdom.setUnitMetas(founder);
             city.SetUnitMetas(founder);
         }
@@ -229,6 +233,7 @@ public static partial class TransmigrantSystem
         GrantTechs(kingdom);
         kingdom.AddMoney(Treasury, TreasuryCategory.Gift);
         BuildTown(city);
+        EnsureStarterFactory(kingdom, state);
 
         CreateSeats(kingdom, state, year);
         BindLeaders(kingdom, state, city, founder);
@@ -315,7 +320,7 @@ public static partial class TransmigrantSystem
         CityPopulationData data = CityPopulationSystem.Get(city);
         if (data != null)
         {
-            float housing = Mathf.Max(0f, city.GetPopulationMaximum() - Mathf.Max(0f, data.brush_capacity));
+            float housing = Mathf.Max(0f, city.GetPopulationMaximum() - CityPopulationSystem.BrushCapacity(city));
             data.brush_capacity = Mathf.Max(data.brush_capacity, CityPopulationSystem.GetTotal(city) - housing);
         }
         CityPopulationSystem.InvalidateHouseholdCaches();
@@ -336,7 +341,7 @@ public static partial class TransmigrantSystem
         foreach (string id in TechnologySystem.GetState(Culture).researched_techs.ToList()) realm.Adopt(id);
     }
 
-    // 码头、各类建筑一次建好，一处厂区，城貌按工业时代画
+    // 码头、各类建筑一次建好，城貌按工业时代画
 #if EC_PENDING
     private static void BuildTown(City city)
     {
@@ -346,9 +351,6 @@ public static partial class TransmigrantSystem
             Cell dockTile = dock == null ? null : ai.behaviours.CityBehBuild.getDockTile(city);
             if (dockTile != null) EmpireWorld.Current.buildings.addBuilding(dock, dockTile);
             CityConstructionSystem.Flourish(city);
-            Cell center = city.SeatCell()?.Zone;
-            Cell yard = city.Zones.FirstOrDefault(zone => zone != center && zone.GroundCount >= 48);
-            if (yard != null) FactorySystem.Place(yard.Center, 2, out _, manual: true);
             var extra = city.GetOrCreate();
             extra.urban_peak_progress = Mathf.Max(extra.urban_peak_progress, 1f);
             extra.urban_peak_housing = Math.Max(extra.urban_peak_housing, 6);
@@ -360,6 +362,18 @@ public static partial class TransmigrantSystem
         }
     }
 #endif
+
+    // 随降临带来的发电技术建起官办电器厂；岸边尚未拓出厂址时，年度结算再试一次。
+    private static void EnsureStarterFactory(Realm kingdom, TransmigrantState state)
+    {
+        if (state.starter_factory_founded || !PureMapMode.Enabled) return;
+        City city = EmpireWorld.Current.CityByKey(state.base_city_id);
+        if (city?.Record == null || city.IsGone() || city.Realm != kingdom) return;
+        List<string> unlocked = FactorySystem.Unlocked(city);
+        if (FactorySystem.InCity(city).Any(site => site.units.Any(unit => FactorySystem.IsModern(unit.type) && unlocked.Contains(unit.type))) ||
+            unlocked.Contains("electrical_works") && FactorySystem.FoundBranch(city, "electrical_works", stateOwned: true) != null)
+            state.starter_factory_founded = true;
+    }
 
     private static void LaunchFleet(Realm kingdom, City city)
     {
@@ -506,7 +520,9 @@ public static partial class TransmigrantSystem
         state.chairman_elected_at = GameClock.Now;
         state.chairman_terms = 1;
         Person commander = Realize(kingdom, state, state.seats[1], city);
-        if (commander != null && city.Leader == null) city.SetLeader(commander, true);
+        // 城主之位空着才由驻县办主任接任：按人认(纯净地图下城主是城官职上的纯数据人，原版 City.leader 一直空着，
+        // 以前这里会顶掉已补上的城主)；setLeader 纯净地图下就是任城官职(见 CityLeaders.Appoint)
+        if (commander != null && !city.HasLeaderPerson()) city.SetLeader(commander, true);
         foreach ((int index, TalentKind kind) in new[] { (2, TalentKind.Minister), (5, TalentKind.Minister), (8, TalentKind.General) })
         {
             Person actor = Realize(kingdom, state, state.seats[index], city);
@@ -514,12 +530,40 @@ public static partial class TransmigrantSystem
         }
     }
 
+    // 席位上落成过的那个人(按人认)：有实体的是那个实体；并回了人口的(在位的主席是纯数据君主，见 KingdomRulers)按族谱认，
+    // 再落成换了单位编号的照族谱身份跟上。只在名册上的为空
+    private static PersonView PersonOf(SenatorSeat seat)
+    {
+        if (seat == null || seat.actor_id < 0) return default;
+        PersonView person = PersonView.Of(seat.actor_id, seat.identity_id);
+        if (!person.Exists) return default;
+        if (person.Identity != null && person.Identity.id > 0) seat.identity_id = person.Identity.id;
+        long id = person.Id;
+        if (person.Alive && id > 0 && id != seat.actor_id)
+        {
+            SenatorIds.Remove(seat.actor_id);
+            seat.actor_id = id;
+            SenatorIds.Add(id);
+        }
+        return person;
+    }
+
     private static Person Realize(Realm kingdom, TransmigrantState state, SenatorSeat seat, City city)
     {
-        Person existing = seat.actor_id >= 0 ? EmpireWorld.Current.PersonByKey(seat.actor_id) : null;
-        if (existing != null && existing.Alive) return existing;
+        PersonView bound = PersonOf(seat);
+        if (bound.Body != null) return bound.Body;
         if (city == null || city.IsGone()) city = kingdom.Capital;
         if (city == null) return null;
+        // 人还在、只是并回了人口：请他本人再出面，不另生成一个同名的人
+        if (bound.Virtual)
+        {
+            Person again = PartyPeople.Embody(bound, null, out _, city);
+            if (again == null) return null;
+            SenatorIds.Remove(seat.actor_id);
+            seat.actor_id = again.Key;
+            SenatorIds.Add(again.Key);
+            return again;
+        }
         Person actor = CityPopulationSystem.SpawnPerson(city, Species, Culture);
         if (actor == null) return null;
         Bind(state, seat, actor, city);
@@ -536,6 +580,7 @@ public static partial class TransmigrantSystem
         actor.SetFirstName(seat.given);
         actor.GetModName().SetName(actor);
         seat.actor_id = actor.Key;
+        seat.identity_id = actor.GetPersonalIdentity()?.id ?? -1L;
         string post = PostOf(state, seat);
         actor.RecordPersonalHistory(string.Format(LM.Get(string.IsNullOrEmpty(post) ? "transmigrant_member_history" : "transmigrant_member_post_history"),
             city?.GetCityName() ?? "", post, seat.seat));
@@ -587,6 +632,7 @@ public static partial class TransmigrantSystem
         seat.given = GivenName(seat.male, kingdom.Key, seat.seat, seat.generation * 37);
         seat.birth_year = year - InheritAge(kingdom, seat);
         seat.actor_id = -1L;
+        seat.identity_id = -1L;
         seat.roster = -1;
         if (notable)
             TranslateHelper.LogEventOnly(string.Format(LM.Get("transmigrant_seat_inherited"), deceased,
@@ -626,8 +672,13 @@ public static partial class TransmigrantSystem
 
     private static bool AgesOut => RealisticAgeSystem.Enabled || RealisticAgeSystem.OldAgeEnabled;
 
+    // 只在名册上的、落成了还活着的、并回人口还在世的都算在世
     private static bool Alive(SenatorSeat seat, out Person actor)
     {
+        PersonView person = PersonOf(seat);
+        actor = person.Body;
+        if (person.Exists) return person.Alive;
+        // 认不出人物(旧档)：照旧看那个编号的实体
         actor = seat.actor_id >= 0 ? EmpireWorld.Current.PersonByKey(seat.actor_id) : null;
         return actor == null || actor.Alive;
     }
@@ -646,8 +697,9 @@ public static partial class TransmigrantSystem
         int year = GameClock.Year;
         // 任满改选才论现任(连任、隔届)；出缺补选时原主席的席位已由子女继承，不算现任
         SenatorSeat incumbent = state.seats.FirstOrDefault(seat => seat.seat == state.chairman_seat);
-        bool incumbentAlive = termEnd && incumbent != null && Alive(incumbent, out Person sitting) && sitting != null &&
-                              sitting == kingdom.Ruler;
+        // 现任按人认(在位的主席多半是没有实体的纯数据君主)
+        PersonView sitting = PersonOf(incumbent);
+        bool incumbentAlive = termEnd && incumbent != null && sitting.Alive && KingdomRulers.IsRulerOf(sitting, kingdom);
         SenatorSeat best = null;
         double bestScore = double.MinValue;
         foreach (SenatorSeat seat in state.seats)
@@ -655,13 +707,8 @@ public static partial class TransmigrantSystem
             if (year - seat.birth_year < ChairmanMinAge || seat.seat == state.barred_seat || !Alive(seat, out _)) continue;
             bool isIncumbent = seat == incumbent && incumbentAlive;
             if (isIncumbent && (!termEnd || state.chairman_terms >= ChairmanMaxTerms)) continue;
-            double score = Unit(kingdom.Key, seat.seat, year * 13L) * 30d;
-            if (seat.roster >= 0 && seat.roster < CoreRoster) score += 40d - seat.roster * 2d;
-            if (seat.generation == 1) score += 10d;
+            double score = Unit(kingdom.Key, seat.seat, year * 13L) * 30d + Standing(state, seat);
             if (isIncumbent) score += 30d;
-            // 元老院内阁时期：原著里的元老院主席占优
-            if (state.stage >= 5 && seat.roster >= 0 && seat.roster < Roster.Count && Roster[seat.roster].cabinet == RosterChairman)
-                score += 60d;
             if (score > bestScore)
             {
                 bestScore = score;
@@ -690,19 +737,114 @@ public static partial class TransmigrantSystem
         return actor;
     }
 
+    // 院内声望：原著执委会的核心人物、原班穿越者占优；元老院内阁时期，原著里的元老院主席占优
+    private static double Standing(TransmigrantState state, SenatorSeat seat)
+    {
+        double score = 0d;
+        if (seat.roster >= 0 && seat.roster < CoreRoster) score += 40d - seat.roster * 2d;
+        if (seat.generation == 1) score += 10d;
+        if (state.stage >= 5 && seat.roster >= 0 && seat.roster < Roster.Count && Roster[seat.roster].cabinet == RosterChairman) score += 60d;
+        return score;
+    }
+
+    // 提请换任(元老院窗口的「换任」，用户 2026-12-13 定要做)：全体元老表决，过半才换人，一年至多一次。
+    //   · 点着主席提请：由声望最高的另一位元老接；点着别的元老提请：推他接任；
+    //   · 每席投不投赞成看两人声望之差；同组的多半帮自己人；主席上任头三年有余望，往后一年不如一年
+    public readonly struct RecallPoll
+    {
+        public readonly SenatorSeat Chair, Nominee;
+        // 预计赞成、反对多少席；Block 是不能提请的缘由(语言键)，能提请为 null
+        public readonly int For, Against;
+        public readonly string Block;
+
+        public RecallPoll(SenatorSeat chair, SenatorSeat nominee, int yes, int no, string block)
+        {
+            Chair = chair;
+            Nominee = nominee;
+            For = yes;
+            Against = no;
+            Block = block;
+        }
+    }
+
+    private static bool CanChair(TransmigrantState state, SenatorSeat seat, int year) =>
+        seat != null && seat.seat != state.barred_seat && year - seat.birth_year >= ChairmanMinAge && Alive(seat, out _);
+
+    // picked：窗口里点着的那一席
+    public static RecallPoll PollRecall(Realm kingdom, SenatorSeat picked)
+    {
+        TransmigrantState state = Of(kingdom);
+        SenatorSeat chair = state?.seats.FirstOrDefault(seat => seat.seat == state.chairman_seat);
+        if (chair == null || picked == null || !KingdomRulers.IsRulerOf(PersonOf(chair), kingdom))
+            return new RecallPoll(chair, null, 0, 0, "senate_recall_vacant");
+        int year = GameClock.Year;
+        SenatorSeat nominee = picked != chair ? picked : state.seats.Where(seat => seat != chair && CanChair(state, seat, year))
+            .OrderByDescending(seat => Standing(state, seat)).ThenBy(seat => seat.seat).FirstOrDefault();
+        if (nominee == null || !CanChair(state, nominee, year)) return new RecallPoll(chair, nominee, 0, 0, "senate_recall_unfit");
+        double yes = state.seats.Sum(seat => Support(state, seat, chair, nominee));
+        int votes = (int)Math.Round(yes);
+        return new RecallPoll(chair, nominee, votes, state.seats.Count - votes, state.recall_year == year ? "senate_recall_once" : null);
+    }
+
+    // 这一席赞成换人的把握 0~1
+    private static double Support(TransmigrantState state, SenatorSeat voter, SenatorSeat chair, SenatorSeat nominee)
+    {
+        if (voter == chair) return 0d;
+        if (voter == nominee) return 1d;
+        double served = Math.Max(0, GameClock.YearsSince(state.chairman_elected_at)) + Math.Max(0, state.chairman_terms - 1) * ChairmanTermYears;
+        double lean = 0.5d + (Standing(state, nominee) - Standing(state, chair) - (30d - served * 10d)) / 160d;
+        string group = GroupOf(voter);
+        if (!string.IsNullOrEmpty(group))
+        {
+            if (group == GroupOf(nominee)) lean += 0.3d;
+            if (group == GroupOf(chair)) lean -= 0.3d;
+        }
+        return Math.Min(0.95d, Math.Max(0.05d, lean));
+    }
+
+    // 表决；返回换成了没有
+    public static bool CallRecall(Realm kingdom, SenatorSeat picked)
+    {
+        TransmigrantState state = Of(kingdom);
+        RecallPoll poll = PollRecall(kingdom, picked);
+        if (state == null || poll.Block != null) return false;
+        int year = GameClock.Year;
+        state.recall_year = year;
+        int yes = state.seats.Count(seat => Unit(kingdom.Key, seat.seat, year * 29L + poll.Nominee.seat) < Support(state, seat, poll.Chair, poll.Nominee));
+        int no = state.seats.Count - yes;
+        string old = FullName(poll.Chair), name = FullName(poll.Nominee);
+        Person actor = yes > no ? Realize(kingdom, state, poll.Nominee, kingdom.Capital) : null;
+        if (actor == null)
+        {
+            TranslateHelper.LogEventMessage(string.Format(LM.Get("transmigrant_recall_failed"), old, name, yes, no), kingdom);
+            return false;
+        }
+        // 连任到头的照旧隔一届才能再选
+        state.barred_seat = state.chairman_terms >= ChairmanMaxTerms ? poll.Chair.seat : -1;
+        state.chairman_seat = poll.Nominee.seat;
+        state.chairman_terms = 1;
+        state.chairman_elected_at = GameClock.Now;
+        InstallRuler(kingdom, actor);
+        string text = string.Format(LM.Get("transmigrant_recall_passed"), name, old, yes, no);
+        TranslateHelper.LogEventMessage(text, kingdom);
+        actor.RecordPersonalHistory(text);
+        return true;
+    }
+
     // 换上新的首领(执委会主席、殖民地总督)：原首领卸任留在原地
     public static void InstallRuler(Realm kingdom, Person actor)
     {
-        if (actor == null || kingdom.Ruler == actor) return;
-        if (actor.IsCityLeader() && actor.City != null) actor.City.RemoveLeader();
-        if (kingdom.HasRuler()) kingdom.RemoveRuler();
+        if (actor == null || KingdomRulers.IsRulerOf(PersonView.Of(actor), kingdom)) return;
+        // 原是城主的先卸任(纯净地图下按城官职认，见 CityLeaderSummon.StepDown)
+        CityLeaderSummon.StepDown(actor);
+        if (kingdom.HasRulerPerson()) KingdomRulers.Vacate(kingdom);
         OfficeObject office = kingdom.GetOffice();
         if (office != null)
         {
             office.meta_object = kingdom;
             office.SetActor(actor);
         }
-        if (kingdom.Ruler != actor) kingdom.SetRuler(actor);
+        if (!KingdomRulers.IsRulerOf(PersonView.Of(actor), kingdom)) KingdomRulers.Appoint(kingdom, actor);
     }
 
     #endregion
@@ -762,6 +904,7 @@ public static partial class TransmigrantSystem
     {
         Restore(kingdom, state);
         EnsureNavalTechs();
+        EnsureStarterFactory(kingdom, state);
         // 旧档先认出降临那支，下面按建制标记找伏波军时才不会另编一支(见 FormationSystem.Migrate)
         FormationSystem.EnsureAll(kingdom, CorpsSystem.Of(kingdom));
         // 大整备：治安军撤销番号，人和旧番号都并入国民军，只并一次(见 FormationSystem.MergeEarly)
@@ -773,10 +916,20 @@ public static partial class TransmigrantSystem
         {
             if (seat.actor_id >= 0)
             {
-                Person actor = EmpireWorld.Current.PersonByKey(seat.actor_id);
-                if (actor != null && actor.Alive) continue;
+                PersonView person = PersonOf(seat);
+                if (person.Body != null) continue;
+                // 在位的主席是没有实体的纯数据君主(见 KingdomRulers)：照旧占着席位
+                if (person.Alive && KingdomRulers.IsRulerOf(person, kingdom)) continue;
+                // 没有实体、已经故去的(族谱寿终，没经过 OnActorDied)：席位由子女继承
+                if (person.Exists && !person.Alive)
+                {
+                    Succeed(kingdom, state, seat);
+                    inherited++;
+                    continue;
+                }
                 // 实体不在了又没经过 OnActorDied：并回了人口，人还在，回到名册上
                 seat.actor_id = -1L;
+                seat.identity_id = -1L;
             }
             if (!AgesOut || year - seat.birth_year < DeathAge(kingdom, state, seat)) continue;
             Succeed(kingdom, state, seat);
@@ -840,8 +993,9 @@ public static partial class TransmigrantSystem
     private static readonly string[] StageNodes =
         { "aosong_first_committee", "aosong_common_program", "aosong_great_song", "aosong_cabinet", "aosong_restoration" };
     private const string RosterChairman = "元老院主席";
-    // 打出大宋旗号的阶段：全称大宋澳洲行在(北伐功成后大宋)，简称澳宋帝国
+    // 打出大宋旗号后称大宋澳洲行在，北伐功成后称澳宋帝国。
     private const int SongStage = 4;
+    public const int RestorationStage = 6;
 
     public static int StageOf(Realm kingdom) => Of(kingdom)?.stage ?? 0;
 
@@ -923,11 +1077,10 @@ public static partial class TransmigrantSystem
     public static string GroupOf(SenatorSeat seat) =>
         seat != null && seat.roster >= 0 && seat.roster < Roster.Count ? Roster[seat.roster].group : "";
 
-    public static Person ActorOf(SenatorSeat seat)
-    {
-        Person actor = seat != null && seat.actor_id >= 0 ? EmpireWorld.Current.PersonByKey(seat.actor_id) : null;
-        return actor != null && actor.Alive ? actor : null;
-    }
+    public static Person ActorOf(SenatorSeat seat) => PersonOf(seat).Body;
+
+    // 席位上的人(界面用；没有实体的主席也认)
+    public static PersonView PersonOfSeat(SenatorSeat seat) => PersonOf(seat);
 
     public static int AgeOf(SenatorSeat seat) => seat == null ? 0 : Mathf.Max(0, GameClock.Year - seat.birth_year);
 
@@ -941,19 +1094,22 @@ public static partial class TransmigrantSystem
         int stage = 1;
         for (int i = 0; i < StageNodes.Length; i++)
             if (InstitutionSystem.IsEnacted(Culture, StageNodes[i])) stage = i + 2;
-        // 早就打出大宋旗号的旧档补上简称；国号改过的不动
-        if (state.stage >= SongStage && kingdom.GetCustomCountryName() == LM.Get("transmigrant_song_name"))
-            kingdom.SetCustomCountryShortName(LM.Get("transmigrant_song_short_name"));
-        if (stage <= state.stage) return;
+        if (stage <= state.stage)
+        {
+            // 行在阶段的旧档补上简称；国号改过的不动。
+            if (state.stage is >= SongStage and < RestorationStage && kingdom.GetCustomCountryName() == LM.Get("transmigrant_song_name"))
+                kingdom.SetCustomCountryShortName(LM.Get("transmigrant_song_short_name"));
+            return;
+        }
         string before = kingdom.GetKingdomFullName();
         int previous = state.stage;
         state.stage = stage;
-        if (stage >= SongStage)
+        if (stage >= RestorationStage) SetRestoredName(kingdom);
+        else if (stage >= SongStage)
         {
             kingdom.SetCustomCountryName(LM.Get("transmigrant_song_name"));
             kingdom.SetCustomCountryShortName(LM.Get("transmigrant_song_short_name"));
-            // 北伐功成：行在还都，国号去掉"澳洲行在"
-            kingdom.SetCustomCountrySuffix(stage >= 6 ? "" : LM.Get("transmigrant_song_suffix"));
+            kingdom.SetCustomCountrySuffix(LM.Get("transmigrant_song_suffix"));
             SyncEmpireName(kingdom);
         }
         TranslateHelper.LogMajor(string.Format(LM.Get($"transmigrant_stage_{stage}_history"), before, kingdom.GetKingdomFullName(),
@@ -964,6 +1120,19 @@ public static partial class TransmigrantSystem
             InstallRuler(kingdom, Elect(kingdom, state, termEnd: true));
             foreach (City city in kingdom.Cities.ToList()) city.RefreshCityDisplayName();
         }
+    }
+
+    public static void RepairRestoredName(Realm kingdom)
+    {
+        if (StageOf(kingdom) < RestorationStage || !string.IsNullOrWhiteSpace(kingdom.GetCustomCountrySuffix())) return;
+        if (kingdom.GetCustomCountryName() is "大宋" or "Great Song") SetRestoredName(kingdom);
+    }
+
+    private static void SetRestoredName(Realm kingdom)
+    {
+        kingdom.SetCustomCountryName(LM.Get("transmigrant_restored_name"), LM.Get("transmigrant_restored_prefix"));
+        kingdom.SetCustomCountrySuffix(LM.Get("multiethnic_empire"));
+        SyncEmpireName(kingdom);
     }
 
     private const float NaturalizeLogMin = 50f;
@@ -991,7 +1160,7 @@ public static partial class TransmigrantSystem
     // 降临时建；没建成(或帝国散了)的每年补建
     private static void FormGovernment(Realm kingdom)
     {
-        if (kingdom?.Record == null || kingdom.IsGone() || !kingdom.HasRuler() || kingdom.IsEmpire() || kingdom.IsInEmpire()) return;
+        if (kingdom?.Record == null || kingdom.IsGone() || !kingdom.HasRulerPerson() || kingdom.IsEmpire() || kingdom.IsInEmpire()) return;
         Empire empire = ModClass.EMPIRE_MANAGER?.NewEmpire(kingdom, allowCultureRival: true, forceNewCore: true,
             suppressFoundingLog: true);
         if (empire == null) return;
@@ -1004,7 +1173,7 @@ public static partial class TransmigrantSystem
         EmpireCraft.Core.EmpireCraftKingdomBehCheckKingdomType.SyncKingdomStatus(kingdom);
     }
 
-    // 帝国名就是国号(临高、大宋)，后缀照国家的(元老院、澳洲行在)
+    // 帝国核心名使用国号，完整名称按国家存的前后缀显示。
     private static void SyncEmpireName(Realm kingdom)
     {
         Empire empire = kingdom.GetEmpire();

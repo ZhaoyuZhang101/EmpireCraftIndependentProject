@@ -371,7 +371,8 @@ public static class RoadBuildingSystem
     // 养路：造价的 5% 由路一头所在的国家出，付不起路况变差
     private static void YearTick()
     {
-        RoadTreatySystem.Yearly();
+        RoadTreatySystem.BeginYear();
+        for (int i = 0; RoadTreatySystem.StepYear(i); i++) { }
         bool changed = false;
         foreach (var pair in Links.ToList())
         {

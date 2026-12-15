@@ -819,6 +819,7 @@ public static class EmpireCoreManager
             }
         }
 
+        EmpireCraft.Core.TitleAffinitySystem.Touch();
         return EmpireCores.Remove(core.id);
     }
 }

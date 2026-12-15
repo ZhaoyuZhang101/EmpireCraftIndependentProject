@@ -57,16 +57,23 @@ public static partial class EmpireLawSystem
     // 判了什么先写进生平(施刑前写：伏诛的人死后不再记经历)
     private static void RecordSentenceHistory(LawEnforcementContext context)
     {
-        Person actor = context?.Person;
-        if (actor == null || actor.IsGone()) return;
+        Person actor = context?.Actor;
+        // 虚拟族人记进族谱(见 PersonView.Note)
+        bool virtualPerson = context?.Virtual == true && KinRoster.Virtual(context.Identity);
+        if (!virtualPerson && (actor == null || actor.IsGone())) return;
         string punishments = context.Sentence != null && context.Sentence.Count > 0
             ? GetPunishmentsText(context.Sentence)
             : LM.Get("law_outcome_no_punishment");
         if (context.RansomPaid > 0)
             punishments = string.Format(LM.Get("law_history_ransomed"), punishments, context.RansomPaid);
         bool major = context.Sentence != null && context.Sentence.Any(p => IsLethal(p) || p == PunishmentLevel.流放);
-        actor.RecordPersonalHistory(string.Format(LM.Get("personal_history_law_convicted"), context.LawName, punishments),
-            relatedActorId: context.Accuser?.Key ?? -1L, major: major);
+        string text = string.Format(LM.Get("personal_history_law_convicted"), context.LawName, punishments);
+        if (virtualPerson)
+        {
+            context.Person.Note(text, relatedActorId: AccuserId(context), major: major);
+            return;
+        }
+        actor.RecordPersonalHistory(text, relatedActorId: AccuserId(context), major: major);
     }
 
     // 定下结果，记卷宗与前科(同一案只记一次)。揭发罪行的计谋自己施刑，在写日志时补记(见 TranslateHelper.LogLawEnforcement)
@@ -74,6 +81,9 @@ public static partial class EmpireLawSystem
     {
         if (context == null || context.CaseRecorded || context.Realm == null) return;
         context.CaseRecorded = true;
+        // 削爵、降爵牵连到所持的世爵(见 GentrySystem.Peerage)
+        GentrySystem.OnSentenced(context);
+        CityPeerageSystem.OnSentenced(context);
         List<PunishmentLevel> applied = (context.AppliedPunishments ?? new List<PunishmentLevel>())
             .Where(p => p != PunishmentLevel.无罪).Distinct().ToList();
         if (context.RansomPaid > 0) context.Outcome = LawCaseOutcome.赎罪;
@@ -84,7 +94,7 @@ public static partial class EmpireLawSystem
 
         double now = EmpireWorld.Current != null ? GameClock.Now : 0d;
         string date = EmpireWorld.Current != null ? GameClock.DateText(now) : "";
-        PersonalClanIdentity identity = context.Identity ?? context.Person?.GetPersonalIdentity();
+        PersonalClanIdentity identity = context.Identity ?? context.Actor?.GetPersonalIdentity();
         var notes = new List<string>(context.Notes ?? new List<string>());
         if (context.FinePaid > 0) notes.Add("law_note_fine|" + context.FinePaid);
         if (context.PrisonYears > 0 && applied.Contains(PunishmentLevel.监禁))
@@ -93,16 +103,16 @@ public static partial class EmpireLawSystem
         {
             timestamp = now,
             date = date,
-            actor_id = context.Person?.Record != null ? context.Person.Key : -1L,
+            actor_id = context.Actor?.Record != null ? context.Actor.Key : -1L,
             identity_id = identity?.id ?? -1L,
-            actor_name = context.ActorName ?? context.Person?.FullName() ?? identity?.name ?? "",
+            actor_name = context.ActorName ?? context.Actor?.FullName() ?? identity?.name ?? "",
             law_type = (int)context.LawType,
             punishments = new List<PunishmentLevel>(applied),
             outcome = context.Outcome,
             reason_key = context.ReasonKey ?? "",
             notes = notes,
-            accuser_id = context.Accuser?.Record != null ? context.Accuser.Key : -1L,
-            accuser_name = context.Accuser?.FullName() ?? "",
+            accuser_id = AccuserId(context),
+            accuser_name = context.Accuser?.FullName() ?? (context.AccuserPerson.Alive ? context.AccuserPerson.Name : ""),
             // 量刑天平两边的砝码(卷宗悬停分两栏列，见 LawPanel.DrawCases)
             scale_guilt = ScaleEntries(context.Scale?.Guilt),
             scale_mercy = ScaleEntries(context.Scale?.Mercy),
@@ -163,8 +173,14 @@ public static partial class EmpireLawSystem
     // 收押(由 ApplyImprisonment 调)。封国国君、天子下狱只去官，不收押(收押会让他失去君位)
     private static void Imprison(LawEnforcementContext context)
     {
-        Person actor = context?.Person;
-        if (actor == null || actor.IsGone() || actor.IsRuler() || context.Realm == null || EmpireWorld.Current == null) return;
+        // 虚拟族人照族谱收押(见 EmpireLawSystem.ApplyVirtualPunishment)
+        if (context?.Virtual == true)
+        {
+            if (KinRoster.Virtual(context.Identity) && context.Realm != null && EmpireWorld.Current != null) Lockup(context, context.Identity);
+            return;
+        }
+        Person actor = context?.Actor;
+        if (actor == null || actor.IsGone() || actor.IsRulerPerson() || context.Realm == null || EmpireWorld.Current == null) return;
         PersonalClanIdentity identity = context.Identity ?? actor.GetPersonalIdentity();
         if (identity == null)
         {
@@ -173,6 +189,12 @@ public static partial class EmpireLawSystem
             context.Identity = identity;
         }
         if (identity == null) return;
+        Lockup(context, identity);
+    }
+
+    // 收押记在族谱身份上，并记进本国狱中名册
+    private static void Lockup(LawEnforcementContext context, PersonalClanIdentity identity)
+    {
         int years = context.PrisonYears > 0 ? context.PrisonYears : BasePrisonYears(OrderedPunishments(context.Law?.Punishments));
         identity.law_imprisonment = new LawImprisonment
         {
@@ -322,14 +344,14 @@ public static partial class EmpireLawSystem
             if (memberState != null) released += ReleasePrisoners(member, memberState, true);
         }
 
-        Person ruler = RealmRuler(realm);
+        PersonView ruler = RealmRulerPerson(realm);
         AddCase(realm, new LawCaseRecord
         {
             timestamp = now,
             date = GameClock.DateText(now),
-            actor_id = ruler?.Record != null ? ruler.Key : -1L,
-            identity_id = ruler?.GetPersonalIdentity()?.id ?? -1L,
-            actor_name = ruler?.FullName() ?? "",
+            actor_id = ruler.Id,
+            identity_id = ruler.Identity?.id ?? -1L,
+            actor_name = ruler.Name,
             law_type = -1,
             outcome = LawCaseOutcome.大赦,
             reason_key = reasonKey ?? "",
@@ -341,13 +363,16 @@ public static partial class EmpireLawSystem
         return true;
     }
 
-    // 新君即位大赦(帝国由 Empire.NewEmperor 调，不在帝国里的王国由 KingdomPatch 调)：只限君主制，
+    // 新君即位大赦(帝国由 Empire.NewEmperor 调，独立王国由 KingdomRulers 调)：只限君主制，
     // 帝国之内封国换君不赦，共和国、现代政体换元首不赦
     public static void OnRulerAccession(Realm kingdom, Person ruler)
+        => OnRulerAccession(kingdom, PersonView.Of(ruler));
+
+    public static void OnRulerAccession(Realm kingdom, PersonView ruler)
     {
         try
         {
-            if (kingdom?.Record == null || kingdom.IsGone() || ruler == null) return;
+            if (kingdom?.Record == null || kingdom.IsGone() || !ruler.Alive) return;
             if (RealmKingdom(kingdom) != kingdom) return;
             // 新立的国家(没有上一任君主)不算即位
             if (!kingdom.IsInEmpire() && kingdom.GetOrCreate().last_ruler_identity_id < 0) return;
@@ -413,8 +438,9 @@ public static partial class EmpireLawSystem
             float weight = kin ? 2f : 1f;
             AddRealmGrievance(realm, SocialClass.Officer, 1f * weight);
             AddRealmGrievance(realm, SocialClass.Peasant, 0.5f * weight);
-            Person ruler = RealmRuler(realm);
-            if (ruler != null && ruler != context.Person) ruler.AddTyrantValue(kin ? 4 : 2);
+            // 本国之主按人认(没有实体的也记暴虐值)
+            PersonView ruler = RealmRulerPerson(realm);
+            if (ruler.Exists && (context.Actor == null || ruler.Body != context.Actor)) ruler.AddTyrantValue(kin ? 4 : 2);
         }
 
         LawRealmState state = GetRealmState(realm, true);

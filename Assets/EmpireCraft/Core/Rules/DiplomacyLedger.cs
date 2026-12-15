@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/DiplomacyLedger.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Diplomacy/DiplomacyLedger.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Time = EmpireCraft.Core.FrameClock;
@@ -8,7 +8,7 @@ using System.Linq;
 namespace EmpireCraft.Core
 {
 
-// 外交的关系账(外交界面只读这里，见 UI/Windows/DiplomacyWindow；方案 Docs/plan-diplomacy-window.md)：
+// 外交的关系账(外交界面只读这里，见 UI/Windows/War/DiplomacyWindow；方案 Docs/plan-diplomacy-window.md)：
 //   · 两国之间的各种关系一处汇总(Ties)：交战、停战、同盟、同一帝国、封建宗属、殖民、朝贡与岁币、关税同盟、姻亲、兄弟之国、
 //     通好、保护约、扶立、共事部落、统一战线、穿越政权的伪装属国——每项带生效与到期(世界时间，-1 不明)；
 //     标签按"对方对我是什么"写(对方是我的附庸就写"附庸")；
@@ -20,7 +20,7 @@ public static class DiplomacyLedger
 {
     public sealed class Tie
     {
-        public string text = "", hex = "#F2EEE2";
+        public string text = "", hex = "#E6E0D0";
         public double since = -1d, until = -1d;
     }
 
@@ -29,7 +29,7 @@ public static class DiplomacyLedger
         public float power, army, navy, cities, population, money;
     }
 
-    private const string Green = "#65D66E", Red = "#FF6666", Cyan = "#7FD8EA", Gold = "#F3C34A", Orange = "#E9A85B", Soft = "#C8C2B4";
+    private const string Green = "#7DB86A", Red = "#D0604C", Cyan = "#8FB8BC", Gold = "#E8BC55", Orange = "#D9934A", Soft = "#C8C2B4";
     private const double Year = 60d;
 
     // ───────── 名单与筛选 ─────────
@@ -238,6 +238,15 @@ public static class DiplomacyLedger
         if (WorldOrderSystem.SameBloc(a, b)) Add("diplomacy_tie_bloc", Green);
         else if (WorldOrderSystem.ColdWarBetween(a, b) != null) Add("diplomacy_tie_cold_war", Red);
         if (WorldOrderSystem.TradeCut(a, b)) Add("diplomacy_tie_trade_cut", Orange);
+        // 近代的邦交与条约、正闹着的危机(见 GeneralSystems/Diplomacy/Modern)
+        if (WorldOrderSystem.Sovereign(ea) && WorldOrderSystem.Sovereign(eb) && ea != eb)
+        {
+            int envoy = EnvoySystem.Level(ea, eb);
+            ties.Add(new Tie { text = EnvoySystem.LevelName(envoy), hex = envoy >= EnvoySystem.Ambassador ? Green : envoy == EnvoySystem.Severed ? Red : Soft });
+            foreach (TreatyData treaty in ModernDiplomacySystem.Treaties(ea, eb))
+                ties.Add(new Tie { text = TreatySystem.KindName(treaty.kind), hex = Green, since = treaty.since, until = treaty.since + treaty.years * Year });
+            if (CrisisSystem.Of(ea, eb) is { } crisis) Add("diplomacy_tie_crisis", Red, crisis.since, -1d, CrisisSystem.StageName(crisis.stage));
+        }
         // 外国资本(见 CompanySystem)：关键行业操在对方手里
         if (CompanySystem.Beholden(a, b)) Add("diplomacy_tie_beholden", Orange);
         else if (CompanySystem.Beholden(b, a)) Add("diplomacy_tie_capital", Green);

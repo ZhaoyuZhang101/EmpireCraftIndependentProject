@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/PapalElection.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Religion/Papacy/PapalElection.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -24,33 +24,40 @@ public static class PapalElection
     {
         try
         {
-            if (kingdom?.Record == null || kingdom.IsGone() || kingdom.HasRuler() || kingdom.Capital == null || kingdom.IsEmpire() ||
+            if (kingdom?.Record == null || kingdom.IsGone() || kingdom.HasRulerPerson() || kingdom.Capital == null || kingdom.IsEmpire() ||
                 kingdom.GetKingdomType() != KingdomType.Feudalism_papal_state || !kingdom.HasReligion()) return false;
             Religion religion = kingdom.Religion;
             if (!ReligionFaith.IsPapal(religion) || PapacySystem.Papacy(religion) != kingdom) return false;
             Empire patron = Patron(kingdom);
             bool imposed = patron?.CoreKingdom?.Capital != null && EcRandom.value < ImposeChance;
             Person pick = imposed
-                ? Pick(new[] { patron.CoreKingdom.Capital }, patron.Emperor)
+                ? Pick(new[] { patron.CoreKingdom.Capital }, RulerPersonText.ClanOf(patron.EmperorPerson))
                 : Pick(Conclave(kingdom, religion), null);
+            // 挑不出人：从圣城人口里出一位(纯净地图下记一位新人入谱，这时落成，没坐上并回，见 RoleRecruit)
+            bool fresh = false;
             if (pick == null)
             {
                 imposed = false;
-                pick = CityPopulationSystem.SpawnOfficial(kingdom.Capital, kingdom);
+                pick = RoleRecruit.Body(kingdom.Capital, kingdom, out fresh);
             }
             if (pick == null) return false;
             if (pick.City != kingdom.Capital) pick.JoinCity(kingdom.Capital);
             GraceEdictService.Crown(kingdom, pick);
-            if (kingdom.Ruler != pick) return false;
+            if (!KingdomRulers.IsRulerOf(PersonView.Of(pick), kingdom))
+            {
+                PersonRef.Release(pick, fresh);
+                return false;
+            }
             if (!pick.HasTrait("cleric")) pick.AddTrait("cleric");
             if (pick.Religion != religion) pick.SetReligion(religion);
             ReligionExtension.ReligionExtraData data = religion.GetOrCreate();
-            data.LeaderID = pick.Key;
+            // 记君主的号(君主改纯数据的教廷记族谱身份，落成换单位编号不算换人，见 RulerKeys)
+            data.LeaderID = RulerKeys.Of(kingdom, PersonView.Of(pick));
             data.PopeChosenBy = imposed ? ByImposition : ByConclave;
             data.PopeChosenAt = GameClock.Now;
             ReligionHeads.Note(religion);
             string text = imposed
-                ? string.Format(LM.Get("pope_imposed_history"), patron.Emperor?.FullName() ?? patron.GetEmpireName(), pick.FullName(),
+                ? string.Format(LM.Get("pope_imposed_history"), RulerPersonText.NameOr(patron.EmperorPerson, patron.GetEmpireName()), pick.FullName(),
                     religion.Name)
                 : string.Format(LM.Get("pope_elected_history"), kingdom.Capital.GetCityName(), pick.FullName(), religion.Name);
             ReligionChronicle.Record(religion, ReligionChronicle.KindPapacy, text);
@@ -71,7 +78,7 @@ public static class PapalElection
     {
         foreach (Empire empire in ModClass.EMPIRE_MANAGER?.ToList() ?? new List<Empire>())
             if (empire?.data != null && !empire.IsGone() && !empire.IsArchived() && empire.CoreKingdom != papacy &&
-                empire.Emperor != null && RealmNamingSystem.ControlsPapacy(empire, papacy)) return empire;
+                empire.HasEmperorPerson() && RealmNamingSystem.ControlsPapacy(empire, papacy)) return empire;
         return null;
     }
 
@@ -86,17 +93,20 @@ public static class PapalElection
     }
 
     // 对立一线推举也用(见 PapacySystem.Antipope)
-    internal static Person PickCandidate(IEnumerable<City> cities, Person patron) => Pick(cities, patron);
+    internal static Person PickCandidate(IEnumerable<City> cities, Person patron) => Pick(cities, patron?.GetSpecificClan());
 
-    private static Person Pick(IEnumerable<City> cities, Person patron) =>
+    // 扶立者按人认(纯数据君主没有实体，只看他的宗族)
+    internal static Person PickCandidate(IEnumerable<City> cities, PersonView patron) => Pick(cities, RulerPersonText.ClanOf(patron));
+
+    private static Person Pick(IEnumerable<City> cities, SpecificClan patronHouse) =>
         cities.SelectMany(Candidates).Distinct()
             .OrderByDescending(actor => actor.HasTrait("cleric"))
-            .ThenByDescending(actor => patron != null && SameHouse(actor, patron))
+            .ThenByDescending(actor => patronHouse != null && SpecificClanManager.SameLineage(actor.GetSpecificClan(), patronHouse))
             .ThenByDescending(actor => actor.Renown).FirstOrDefault();
 
     private static IEnumerable<Person> Candidates(City city) =>
         (city?.People ?? new List<Person>()).ToList().Where(actor => actor?.Record != null && !actor.IsGone() && actor.Alive &&
-                                                                    actor.IsAdult() && !actor.IsRuler() && !actor.IsCityLeader() &&
+                                                                    actor.IsAdult() && !actor.IsRulerPerson() && CityLeaders.CityOf(actor) == null &&
                                                                     actor.IsFitToRule());
 
     private static bool SameHouse(Person a, Person b) =>

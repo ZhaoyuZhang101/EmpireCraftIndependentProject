@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CourtSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Court/CourtSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Random = EmpireCraft.Core.EcRandom;
@@ -54,8 +54,16 @@ public static partial class CourtSystem
         state.log ??= new List<CourtLogEntry>();
         state.history ??= new List<CourtMemorialRecord>();
         state.modern = ModernWording.Applies(empire);
+        // 记下这份朝局属于哪一国(不存档)：纪事按本朝文化取字(见 Log、CourtCustoms)
+        if (!Owners.TryGetValue(state, out Empire owner) || owner != empire)
+        {
+            Owners.Remove(state);
+            Owners.Add(state, empire);
+        }
         return state;
     }
+
+    private static readonly global::System.Runtime.CompilerServices.ConditionalWeakTable<CourtState, Empire> Owners = new();
 
     public static CourtFactionState FactionState(Empire empire, FixedFaction faction)
     {
@@ -94,35 +102,41 @@ public static partial class CourtSystem
         };
     }
 
-    // 议事会：内阁 / 选帝侯 / 元老；周、汉、唐是中央各官职的长官
-    public static List<Person> Council(Empire empire) => CouncilKind(empire) switch
+    // 议事会：内阁 / 选帝侯 / 元老；周、汉、唐是中央各官职的长官。按人认(纯净地图下阁员、长官多半没有实体，见 CourtSystem.People)
+    public static List<PersonView> CouncilPeople(Empire empire) => CouncilKind(empire) switch
     {
-        CourtCouncilKind.None => new List<Person>(),
-        CourtCouncilKind.Zhou or CourtCouncilKind.Han or CourtCouncilKind.ThreeDepartments => CentralHolders(empire),
-        _ => empire.GetCabinetMembers()
+        CourtCouncilKind.None => new List<PersonView>(),
+        CourtCouncilKind.Zhou or CourtCouncilKind.Han or CourtCouncilKind.ThreeDepartments => CentralHolderPeople(empire),
+        _ => empire.GetCabinetPeople()
     };
 
+    // 议事会里地图上有实体的人(给只认实体的地方用)
+    public static List<Person> Council(Empire empire) => Bodies(CouncilPeople(empire));
+
     // 议程官：首辅 / 中书令 / 丞相 / 首席选帝侯 / 首席元老；周天子临朝，诸臣直陈，没有议程官
-    public static Person AgendaSetter(Empire empire) => CouncilKind(empire) switch
+    public static PersonView AgendaSetterPerson(Empire empire) => CouncilKind(empire) switch
     {
-        CourtCouncilKind.Zhou => null,
-        CourtCouncilKind.Han => DepartmentHead(empire, ChancellorOffice),
-        CourtCouncilKind.ThreeDepartments => DepartmentHead(empire, ZhongshuOffice),
-        _ => Council(empire).FirstOrDefault()
+        CourtCouncilKind.Zhou => default,
+        CourtCouncilKind.Han => DepartmentHeadPerson(empire, ChancellorOffice),
+        CourtCouncilKind.ThreeDepartments => DepartmentHeadPerson(empire, ZhongshuOffice),
+        _ => CouncilPeople(empire).FirstOrDefault()
     };
+
+    // 议程官的实体(没有实体的为空)
+    public static Person AgendaSetter(Empire empire) => AgendaSetterPerson(empire).Body;
 
     public static bool IsBoycotting(CourtFactionState state) => state != null && state.grievance >= 60f;
 
     // 廷议权重：派系势力；有议事会时一半看议事会席位
     public static Dictionary<FixedFaction, float> Weights(Empire empire, List<FixedFaction> factions)
     {
-        List<Person> council = Council(empire);
+        List<PersonView> council = CouncilPeople(empire);
         var result = new Dictionary<FixedFaction, float>();
         foreach (FixedFaction faction in factions)
         {
             float ratio = Mathf.Max(0, faction.CentralRatio);
             if (council.Count == 0) { result[faction] = ratio; continue; }
-            int seats = council.Count(actor => actor.GetFaction() == faction);
+            int seats = council.Count(person => FactionOf(empire, person) == faction);
             result[faction] = ratio * 0.5f + 100f * seats / council.Count * 0.5f;
         }
         return result;
@@ -148,13 +162,11 @@ public static partial class CourtSystem
     public static string IssueName(TemporaryFactionType type) => TranslateHelper.GetTemporaryFactionClaimText(type);
 
     // 按帝国的文化线叫(西方不叫推行三省六部……见 CultureDoctrines)
-#if EC_PENDING
     public static string IssueName(string claim, Empire empire) =>
         Enum.TryParse(claim, out TemporaryFactionType type) ? IssueName(type, empire) : claim;
 
     public static string IssueName(TemporaryFactionType type, Empire empire) =>
         TranslateHelper.GetTemporaryFactionClaimText(type, empire);
-#endif
 
     // 施行速度：议事会里支持的比例越高越快，反对派掣肘拖慢
     public static float ProgressMultiplier(Empire empire, TemporaryFaction claim) => ProgressMultiplier(empire, claim, null);
@@ -164,10 +176,10 @@ public static partial class CourtSystem
     {
         if (!Applies(empire) || !IsMemorialClaim(empire, claim)) return 1f;
         CourtState state = State(empire);
-        List<Person> council = Council(empire);
+        List<PersonView> council = CouncilPeople(empire);
         float councilSupport = council.Count == 0
             ? Mathf.Clamp01(state.memorial.support / 100f)
-            : council.Count(actor => Supports(state.memorial, actor.GetFaction())) / (float)council.Count;
+            : council.Count(person => Supports(state.memorial, FactionOf(empire, person))) / (float)council.Count;
         float obstruction = state.memorial.stances.Where(pair => pair.Value < 0)
             .Sum(pair => state.factions.TryGetValue(pair.Key, out CourtFactionState data) ? data.obstruction : 0f);
         float backing = 0.6f + 0.9f * councilSupport, drag = 1f - Mathf.Min(0.6f, obstruction);
@@ -203,7 +215,6 @@ public static partial class CourtSystem
 
     #region 每月推进
 
-#if EC_PENDING
     public static void Tick(Empire empire)
     {
         CourtState state = State(empire);
@@ -213,6 +224,8 @@ public static partial class CourtSystem
         YearlyIfDue(empire, state, now);
         RefreshStrategyOnRuleChange(empire, state);
         state.last_month = now;
+        // 清议：服阕起复、丁忧死谏待定的事到时自定(见 QingyiSystem)
+        QingyiSystem.Tick(empire, state, now);
         CourtMemorial memorial = state.memorial;
         if (memorial == null)
         {
@@ -229,6 +242,15 @@ public static partial class CourtSystem
         if (memorial.stage == 4)
         {
             MonitorExecution(empire, state, memorial, claim, proposer, now);
+            return;
+        }
+        // 有人死谏伏阙、皇帝还没定夺：奏议压着(见 QingyiSystem)；那件事作废了(谏者身故、朝廷不再论清议)就回到批红
+        if (memorial.decision == "remonstrance")
+        {
+            if (QingyiSystem.Pending(empire) is CourtAffair pending && pending.kind != "mourning") return;
+            memorial.decision = "";
+            memorial.stage = 2;
+            memorial.stage_time = now;
             return;
         }
         int wait = memorial.stage == 3 ? ShelveMonths : StageMonths;
@@ -293,8 +315,9 @@ public static partial class CourtSystem
             if (faction.CentralRatio < top - ContestGap) continue;
             CourtFactionState data = FactionState(empire, faction);
             float capital = Mathf.Min(MaxCapitalBid, Mathf.Max(0f, data.capital - ProposalCost)) * Random.Range(0.5f, 1f);
-            Person leader = faction.GetLeader();
-            int money = leader?.Record == null || leader.IsGone() ? 0
+            // 首领打点的钱按人物视图取(没有实体的看族谱钱包)
+            PersonView leader = faction.GetLeaderPerson();
+            int money = !leader.Alive ? 0
                 : Mathf.Max(0, Mathf.FloorToInt(leader.Money * MaxMoneyShare * Random.Range(0.3f, 1f)));
             float weight = 5f + capital + money / MoneyPerPoint + Mathf.Max(0f, data.favor - 50f) / 5f + faction.CentralRatio * 0.2f;
             entrants.Add((faction, claim, capital, money, weight));
@@ -315,7 +338,7 @@ public static partial class CourtSystem
         }
         CourtFactionState winnerData = FactionState(empire, winner.faction);
         winnerData.capital -= ProposalCost + winner.capital;
-        if (winner.money > 0) winner.faction.GetLeader()?.AddMoney(-winner.money);
+        if (winner.money > 0) winner.faction.GetLeaderPerson().AddMoney(-winner.money);
         state.memorial = new CourtMemorial
         {
             claim = winner.claim.type.ToString(), proposer = winner.faction.GetID(), stage = 0, stage_time = now,
@@ -327,31 +350,29 @@ public static partial class CourtSystem
         else
             Log(state, "court_log_propose", winner.faction.Name, IssueName(winner.claim.type, empire));
     }
-#endif
 
     // 上奏一派与最大派系的占比相差不超过 ContestGap：廷议不当场否决，交皇帝裁决
     private static bool Contender(Empire empire, FixedFaction faction) =>
         faction != null && faction.CentralRatio >= Factions(empire).Select(other => other.CentralRatio).DefaultIfEmpty(0).Max() - ContestGap;
 
     // ② 票拟
-#if EC_PENDING
     private static void Draft(Empire empire, CourtState state, CourtMemorial memorial, TemporaryFaction claim,
         FixedFaction proposer, double now)
     {
         CourtFactionState data = FactionState(empire, proposer);
-        List<Person> council = Council(empire);
-        Person setter = AgendaSetter(empire);
+        List<PersonView> council = CouncilPeople(empire);
+        PersonView setter = AgendaSetterPerson(empire);
         if (council.Count > 0 && CouncilKind(empire) != CourtCouncilKind.Zhou)
         {
             // 不在议事会又没有盟友坐席：走言路，未必上达
-            bool seated = council.Any(actor => actor.GetFaction() == proposer ||
-                                               (!string.IsNullOrEmpty(data.ally) && actor.GetFaction()?.GetID() == data.ally));
+            bool seated = council.Any(person => FactionOf(empire, person) == proposer ||
+                                                (!string.IsNullOrEmpty(data.ally) && FactionOf(empire, person)?.GetID() == data.ally));
             if (!seated && Random.value > 0.6f)
             {
                 Reject(empire, state, memorial, proposer, "court_log_unheard", 4f, 1);
                 return;
             }
-            FixedFaction setterFaction = setter?.GetFaction();
+            FixedFaction setterFaction = FactionOf(empire, setter);
             if (setterFaction != null && setterFaction != proposer && setterFaction.GetID() != data.ally &&
                 CourtIssues.StanceLevel(setterFaction, claim) < 0)
             {
@@ -359,18 +380,18 @@ public static partial class CourtSystem
                 if (data.capital >= LobbyCost && Random.value < 0.5f)
                 {
                     data.capital -= LobbyCost;
-                    Log(state, "court_log_lobbied", proposer.Name, setter.FullName(), IssueName(claim.type, empire));
+                    Log(state, "court_log_lobbied", proposer.Name, setter.Name, IssueName(claim.type, empire));
                 }
                 else
                 {
-                    Reject(empire, state, memorial, proposer, "court_log_blocked", 6f, 2, setter.FullName());
+                    Reject(empire, state, memorial, proposer, "court_log_blocked", 6f, 2, setter.Name);
                     return;
                 }
             }
             // 门阀专权：议程官出身大家族，伤及大家族的奏议按把持度压下(见 GentrySystem.DraftBlockChance)
-            if (Random.value < GentrySystem.DraftBlockChance(empire, setter, claim.type))
+            if (Random.value < GentryDraftBlock(empire, setter, claim.type))
             {
-                Reject(empire, state, memorial, proposer, "court_log_gentry_blocked", 6f, 2, setter.FullName());
+                Reject(empire, state, memorial, proposer, "court_log_gentry_blocked", 6f, 2, setter.Name);
                 return;
             }
             memorial.drafted_by_ally = setterFaction != null && setterFaction.GetID() == data.ally;
@@ -380,7 +401,6 @@ public static partial class CourtSystem
         memorial.stage = 1;
         memorial.stage_time = now;
     }
-#endif
 
     // 廷议各派表态与权重：上奏一派赞成；盟友、学说朋党的靠山观望时转赞成；罢朝的一律反对；廷议前谈成的交换照换来的表态
     // (见 CourtSystem.Bargain)。廷议与诉求天平页的预估共用(用户 2026-11-10 "推动诉求也要加天平页面""这样才能知道成功还是没成功")
@@ -419,7 +439,6 @@ public static partial class CourtSystem
     public static bool CanContest(Empire empire, FixedFaction proposer) => Contender(empire, proposer);
 
     // ③ 廷议
-#if EC_PENDING
     private static void Debate(Empire empire, CourtState state, CourtMemorial memorial, TemporaryFaction claim,
         FixedFaction proposer, double now)
     {
@@ -442,14 +461,12 @@ public static partial class CourtSystem
         memorial.stage = 2;
         memorial.stage_time = now;
     }
-#endif
 
     // ④ 批红。godDecision 不为空时直接按它办(神力按钮)
-#if EC_PENDING
     private static void Decide(Empire empire, CourtState state, CourtMemorial memorial, TemporaryFaction claim,
         FixedFaction proposer, double now, string godDecision)
     {
-        (Person decider, string role) = Decider(empire);
+        (PersonView decider, string role) = DeciderPerson(empire);
         memorial.decider = role;
         // 已准奏、只是在等别的诉求办完的，不再重新裁决
         string decision = godDecision ?? (memorial.decision == "approve" ? "approve" : null);
@@ -461,7 +478,7 @@ public static partial class CourtSystem
             float roll = Random.value;
             memorial.approval = approve;
             memorial.roll = roll;
-            memorial.decider_name = decider?.FullName() ?? "";
+            memorial.decider_name = decider.Alive ? decider.Name : "";
             decision = roll < approve ? "approve"
                 : !memorial.shelved_once && Random.value < 0.35f ? "shelve" : "reject";
         }
@@ -471,14 +488,14 @@ public static partial class CourtSystem
             memorial.roll = -1f;
             memorial.decider_name = "";
         }
-        string who = decider?.FullName() ?? ModernWording.Get(empire, "court_decider_" + role);
+        string who = decider.Alive ? decider.Name : CourtCustoms.Text("court_decider_" + role, empire);
         // 三省六部：皇帝画敕后门下省审核，门下侍中所属派系反对时可能封驳，奏议退回重议(只封驳一次；神力直批不受封驳)
         if (decision == "approve" && godDecision == null && !memorial.reviewed &&
             CouncilKind(empire) == CourtCouncilKind.ThreeDepartments)
         {
             memorial.reviewed = true;
-            Person reviewer = DepartmentHead(empire, MenxiaOffice);
-            FixedFaction reviewerFaction = reviewer?.GetFaction();
+            PersonView reviewer = DepartmentHeadPerson(empire, MenxiaOffice);
+            FixedFaction reviewerFaction = FactionOf(empire, reviewer);
             CourtFactionState proposerState = FactionState(empire, proposer);
             if (reviewerFaction != null && reviewerFaction != proposer && reviewerFaction.GetID() != proposerState.ally &&
                 CourtIssues.StanceLevel(reviewerFaction, claim) < 0 && Random.value < 0.6f)
@@ -487,7 +504,7 @@ public static partial class CourtSystem
                 memorial.stage = 2;
                 memorial.stage_time = now;
                 proposerState.grievance = Mathf.Min(100f, proposerState.grievance + 3f);
-                Log(state, "court_log_fengbo", reviewer.FullName(), IssueName(claim.type, empire));
+                Log(state, "court_log_fengbo", reviewer.Name, IssueName(claim.type, empire));
                 return;
             }
         }
@@ -539,15 +556,31 @@ public static partial class CourtSystem
                 Log(state, "court_log_shelved", who, IssueName(claim.type, empire));
                 break;
             default:
+                // 皇帝亲批驳回众望所归的奏议：提议一派可能有人死谏、伏阙，先压着等皇帝定夺(见 QingyiSystem)
+                if ((godDecision == null && role == "emperor" || _personalRuling) && QingyiSystem.TryRemonstrate(empire, state, memorial, proposer)) return;
                 AdjustAfterRuling(empire, memorial, proposer, false);
                 Reject(empire, state, memorial, proposer, "court_log_rejected", 10f, 3, who);
                 break;
         }
     }
-#endif
+
+    // 皇帝亲自批红(手机终端领着皇帝的席位)：同神力直批，只是驳回众望所归的奏议照样可能有人死谏(见 QingyiSystem)
+    [global::System.ThreadStatic] private static bool _personalRuling;
+
+    public static bool RulerDecide(Empire empire, string decision)
+    {
+        _personalRuling = true;
+        try
+        {
+            return GodDecide(empire, decision);
+        }
+        finally
+        {
+            _personalRuling = false;
+        }
+    }
 
     // 神力：直接替批红者裁决(准奏 / 驳回 / 留中)；上奏、票拟、廷议阶段也可以直接批
-#if EC_PENDING
     public static bool GodDecide(Empire empire, string decision)
     {
         CourtState state = State(empire);
@@ -564,25 +597,40 @@ public static partial class CourtSystem
             memorial.shelved_once = true;
             memorial.stage = 3;
             memorial.stage_time = GameClock.Now;
-            Log(state, "court_log_shelved", ModernWording.Get(empire, "court_decider_emperor"), IssueName(claim.type, empire));
+            Log(state, "court_log_shelved", CourtCustoms.Text("court_decider_emperor", empire), IssueName(claim.type, empire));
             return true;
         }
         Decide(empire, state, memorial, claim, proposer, GameClock.Now, decision);
         return true;
     }
-#endif
 
-    // 批红者：成年、未被挟制、不怠政(昏聩，见 RulerQualitySystem)的皇帝亲批；否则权臣代批，再没有就由议程官代批
-    public static (Person decider, string role) Decider(Empire empire)
+    // 批红者：成年、未被挟制、不怠政(昏聩，见 RulerQualitySystem)的皇帝亲批；否则权臣代批，再没有就由议程官代批。
+    // 按人认：纯净地图下权臣、议程官没有实体也照样代批(有小人的模式权臣只认地图上的，同以前)
+    public static (PersonView decider, string role) DeciderPerson(Empire empire)
     {
-        Person emperor = empire?.Emperor;
-        bool emperorRules = emperor?.Record != null && !emperor.IsGone() && emperor.Alive && !RealisticAgeSystem.IsMinor(emperor) &&
+        // 皇帝按人认(纯数据皇帝没有实体也亲批，见 KingdomRulers)
+        PersonView emperor = empire == null ? default : empire.EmperorPerson;
+        bool emperorRules = emperor.Alive && !RulerQualitySystem.IsMinor(emperor) &&
                             !empire.data.is_been_controlled && !RulerQualitySystem.Neglects(emperor);
         if (emperorRules) return (emperor, "emperor");
-        Person minister = empire?.GetPowerfulMinister();
-        if (minister != null) return (minister, "minister");
-        Person setter = AgendaSetter(empire);
-        return setter != null ? (setter, "regent") : (null, "regent");
+        PersonView minister = MinisterPerson(empire);
+        if (minister.Alive) return (minister, "minister");
+        PersonView setter = AgendaSetterPerson(empire);
+        return setter.Alive ? (setter, "regent") : (default, "regent");
+    }
+
+    // 批红者的实体(没有实体的为空，role 照旧)
+    public static (Person decider, string role) Decider(Empire empire)
+    {
+        (PersonView decider, string role) = DeciderPerson(empire);
+        return (decider.Body, role);
+    }
+
+    // 权臣(人物视图)：纯净地图下没有实体的权臣也算；有小人的模式只认地图上的(同以前 GetPowerfulMinister)
+    public static PersonView MinisterPerson(Empire empire)
+    {
+        if (empire?.data == null) return default;
+        return PureMapMode.Enabled ? empire.GetPowerfulMinisterPerson() : PersonView.Of(empire.GetPowerfulMinister());
     }
 
     public static float ApprovalChance(Empire empire, CourtMemorial memorial, TemporaryFactionType issue,
@@ -607,10 +655,10 @@ public static partial class CourtSystem
         float support = Mathf.Clamp(memorial.support < 0f ? 50f : memorial.support, 0f, 100f) / 100f;
         string supportText = Mathf.RoundToInt(support * 100f).ToString();
         string bid = Mathf.RoundToInt(Mathf.Max(0f, memorial?.bid ?? 0f)).ToString();
-        (Person decider, string role) = Decider(empire);
+        (PersonView decider, string role) = DeciderPerson(empire);
         if (role != "emperor")
         {
-            FixedFaction deciderFaction = decider?.GetFaction();
+            FixedFaction deciderFaction = FactionOf(empire, decider);
             Add("court_scale_base", 0.2f, always: true);
             Add("court_scale_support", support * 0.5f, supportText, true);
             if (deciderFaction == proposer) Add("court_scale_decider_own", 0.35f, deciderFaction?.Name);
@@ -628,11 +676,11 @@ public static partial class CourtSystem
         Add("court_scale_support_emperor", (0.75f - 0.35f * authority) * support,
             supportText + "|" + Mathf.RoundToInt(empire.Legitimacy), true);
         Add("court_scale_favor", (data.favor - 50f) / 150f, Mathf.RoundToInt(data.favor).ToString());
-        Add("court_scale_emperor_stance", EmperorStance(empire.Emperor, issue) * 0.2f);
+        Add("court_scale_emperor_stance", EmperorStance(empire.EmperorPerson, issue) * 0.2f);
         // 秦汉相权：丞相所属派系的立场牵制皇帝的制可
         if (CouncilKind(empire) == CourtCouncilKind.Han)
         {
-            FixedFaction chancellorFaction = DepartmentHead(empire, ChancellorOffice)?.GetFaction();
+            FixedFaction chancellorFaction = FactionOf(empire, DepartmentHeadPerson(empire, ChancellorOffice));
             if (chancellorFaction == proposer) Add("court_scale_chancellor", 0.15f, chancellorFaction.Name);
             else if (chancellorFaction != null)
                 Add("court_scale_chancellor", CourtIssues.StanceLevel(chancellorFaction, issue) * 0.15f, chancellorFaction.Name);
@@ -681,17 +729,17 @@ public static partial class CourtSystem
         var lines = new List<CourtScaleFactor>();
         if (memorial == null || claim == null || proposer == null) return lines;
         CourtFactionState data = FactionState(empire, proposer);
-        List<Person> council = Council(empire);
+        List<PersonView> council = CouncilPeople(empire);
         if (council.Count == 0 || CouncilKind(empire) == CourtCouncilKind.Zhou)
         {
             lines.Add(new CourtScaleFactor { key = "court_scale_draft_direct", value = 1f });
             return lines;
         }
-        bool seated = council.Any(actor => actor.GetFaction() == proposer ||
-                                           (!string.IsNullOrEmpty(data.ally) && actor.GetFaction()?.GetID() == data.ally));
+        bool seated = council.Any(person => FactionOf(empire, person) == proposer ||
+                                            (!string.IsNullOrEmpty(data.ally) && FactionOf(empire, person)?.GetID() == data.ally));
         lines.Add(new CourtScaleFactor { key = seated ? "court_scale_draft_seated" : "court_scale_draft_unseated", value = seated ? 1f : 0.6f });
-        Person setter = AgendaSetter(empire);
-        FixedFaction setterFaction = setter?.GetFaction();
+        PersonView setter = AgendaSetterPerson(empire);
+        FixedFaction setterFaction = FactionOf(empire, setter);
         if (setterFaction != null && setterFaction != proposer && setterFaction.GetID() != data.ally &&
             CourtIssues.StanceLevel(setterFaction, claim) < 0)
         {
@@ -699,12 +747,12 @@ public static partial class CourtSystem
             lines.Add(new CourtScaleFactor
             {
                 key = canLobby ? "court_scale_draft_setter_lobby" : "court_scale_draft_setter_block", value = canLobby ? 0.5f : 0f,
-                arg = setter.FullName() + "|" + setterFaction.Name
+                arg = setter.Name + "|" + setterFaction.Name
             });
         }
-        float gentryBlock = GentrySystem.DraftBlockChance(empire, setter, claim.type);
+        float gentryBlock = GentryDraftBlock(empire, setter, claim.type);
         if (gentryBlock > 0f)
-            lines.Add(new CourtScaleFactor { key = "court_scale_draft_gentry", value = 1f - gentryBlock, arg = setter.FullName() });
+            lines.Add(new CourtScaleFactor { key = "court_scale_draft_gentry", value = 1f - gentryBlock, arg = setter.Name });
         return lines;
     }
 
@@ -712,10 +760,12 @@ public static partial class CourtSystem
     private static float Lobbying(CourtMemorial memorial) => Mathf.Min(0.3f, Mathf.Max(0f, memorial?.bid ?? 0f) / 100f);
 
     // 皇帝本人的立场：所属派系的立场，加上性格(好大喜功、贪财、多疑……)
-    public static float EmperorStance(Person emperor, TemporaryFactionType issue)
+    // 按人认(纯数据皇帝没有实体：派系读扩展数据、性格读人物表记的特质，见 KingdomRulers)
+    public static float EmperorStance(PersonView emperor, TemporaryFactionType issue)
     {
-        if (emperor?.Record == null) return 0f;
-        float stance = emperor.GetFaction() == null ? 0f : CourtIssues.StanceLevel(emperor.GetFaction(), issue);
+        if (!emperor.Exists) return 0f;
+        FixedFaction own = FactionPeople.FactionOf(emperor);
+        float stance = own == null ? 0f : CourtIssues.StanceLevel(own, issue);
         bool expansion = issue is TemporaryFactionType.对外扩张 or TemporaryFactionType.迫使朝贡 or
             TemporaryFactionType.扩张地盘 or TemporaryFactionType.谋求统一 or TemporaryFactionType.兴兵讨伐 or
             TemporaryFactionType.整军经武 or TemporaryFactionType.招募新军;
@@ -757,7 +807,6 @@ public static partial class CourtSystem
     private static bool FactionExists(Empire empire, string id) => FindFaction(empire, id) != null;
 
     // ⑤ 施行：诉求结束后结算
-#if EC_PENDING
     private static void MonitorExecution(Empire empire, CourtState state, CourtMemorial memorial, TemporaryFaction claim,
         FixedFaction proposer, double now)
     {
@@ -794,7 +843,6 @@ public static partial class CourtSystem
         args.AddRange(extra);
         Close(empire, state, logKey, args.ToArray());
     }
-#endif
 
     private static void Close(Empire empire, CourtState state, string logKey, params object[] args)
     {
@@ -829,10 +877,44 @@ public static partial class CourtSystem
         if (state.history.Count > HistorySize) state.history.RemoveRange(HistorySize, state.history.Count - HistorySize);
     }
 
+    // 死谏伏阙之后皇帝收回成命：照准奏办(经费不足照常先留中)
+    internal static void YieldToRemonstrance(Empire empire)
+    {
+        CourtState state = State(empire);
+        CourtMemorial memorial = state?.memorial;
+        if (memorial == null) return;
+        TemporaryFaction claim = FindClaim(empire, memorial);
+        FixedFaction proposer = FindFaction(empire, memorial.proposer);
+        memorial.decision = "";
+        if (claim == null || proposer == null)
+        {
+            Close(empire, state, "court_log_void", IssueName(memorial.claim, empire));
+            return;
+        }
+        Decide(empire, state, memorial, claim, proposer, GameClock.Now, "approve");
+    }
+
+    // 死谏伏阙之后廷杖、留中不发：奏议驳回作罢，纪事用给的键({0} 派系 {1} 诉求 {2} 谏者)
+    internal static string RejectAfterRemonstrance(Empire empire, string logKey, float grievance, string speaker)
+    {
+        CourtState state = State(empire);
+        CourtMemorial memorial = state?.memorial;
+        FixedFaction proposer = FindFaction(empire, memorial?.proposer);
+        if (memorial == null || proposer == null)
+        {
+            if (memorial != null) Close(empire, state, "court_log_void", IssueName(memorial.claim, empire));
+            return null;
+        }
+        memorial.decision = "reject";
+        AdjustAfterRuling(empire, memorial, proposer, false);
+        Reject(empire, state, memorial, proposer, logKey, grievance, 3, speaker);
+        return state.log.FirstOrDefault()?.text;
+    }
+
     public static string Log(CourtState state, string key, params object[] args)
     {
         if (state == null) return null;
-        key = ModernWording.Key(state.modern, key);
+        key = Owners.TryGetValue(state, out Empire owner) && owner?.data != null ? CourtCustoms.Key(key, owner) : ModernWording.Key(state.modern, key);
         string text;
         try
         {

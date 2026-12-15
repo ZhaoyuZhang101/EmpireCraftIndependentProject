@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ScorchedEarthSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Warfare/ScorchedEarthSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -19,21 +19,21 @@ public static class ScorchedEarthSystem
     private const float PlunderRate = 0.5f;
     private static readonly string[] CruelTraits = { "evil", "bloodlust", "psychopath", "madness", "savage" };
 
-#if EC_PENDING
     public static bool WillScorch(Realm occupier, City city)
     {
-        Person king = occupier?.Ruler;
-        if (king == null || king.IsGone() || city?.Realm == null) return false;
+        // 占领者之君按人认：性情看人物视图；排外、种族要实体才看得出(纯数据君主只看性情)
+        PersonView ruler = occupier.RulerPerson();
+        if (!ruler.Exists || city?.Realm == null) return false;
         foreach (string trait in CruelTraits)
-            if (king.HasTrait(trait)) return true;
-        if (!king.hasXenophobic()) return false;
+            if (ruler.HasTrait(trait)) return true;
+        Person king = ruler.Body;
+        if (king == null || !king.hasXenophobic()) return false;
         string cityCulture = CultureService.GetMainCulture(city, initialize: false);
         string ownCulture = CultureService.GetRealmCulture(occupier);
         bool foreignCulture = CultureService.IsValidCulture(cityCulture) && cityCulture != ownCulture;
         bool foreignSpecies = city.GetSpecies() != null && king.Asset != null && city.GetSpecies() != king.Asset.Id;
         return foreignCulture || foreignSpecies;
     }
-#endif
 
     // 敌占区块(区块 id → 占领国)；没有敌占时返回 null
     public static Dictionary<int, long> OccupiedZones(City city)
@@ -58,7 +58,6 @@ public static class ScorchedEarthSystem
     private const float ScorchRefugeeRate = 0.1f;
     private const int RefugeeNoticePeople = 100;
 
-#if EC_PENDING
     public static void OnCityCaptured(City city, Realm oldKingdom, Realm conqueror)
     {
         // 郡望在这座城的大家族遭兵、落入外族之手的衣冠南渡(见 GentrySystem.Commerce)
@@ -71,8 +70,8 @@ public static class ScorchedEarthSystem
             string cityCulture = CultureService.GetMainCulture(city, initialize: false);
             bool foreign = CultureService.IsValidCulture(cityCulture) &&
                            cityCulture != CultureService.GetRealmCulture(conqueror) ||
-                           conqueror.Ruler?.Asset != null && city.GetSpecies() != null &&
-                           city.GetSpecies() != conqueror.Ruler.Asset.Id;
+                           CityLeaderBonus.SpeciesOf(conqueror.RulerPerson()) is string rulerSpecies && city.GetSpecies() != null &&
+                           city.GetSpecies() != rulerSpecies;
             int killed = Kill(city, SackDeathRate + (scorch ? SackScorchDeathRate : 0f));
             if (scorch && killed > 0) MassacreSystem.RecordBackgroundMassacre(city, conqueror, killed);
             // 纵兵烧杀：攻城统领犯抢掠平民(本帝国的城当场追究，外国的城暗中记一笔，见 LawEvents)
@@ -112,7 +111,6 @@ public static class ScorchedEarthSystem
             LogService.LogWarning($"[EmpireCraft][城破] 结算失败({city.Name}): {exception.Message}");
         }
     }
-#endif
 
     // 每月随无小人模式的城市结算调用
 #if EC_PENDING

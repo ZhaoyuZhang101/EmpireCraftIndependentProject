@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CoreCapitalRestorationSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Empires/CoreCapitalRestorationSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 
@@ -95,7 +95,7 @@ public static class CoreCapitalRestorationSystem
         AlignAdministration(empire, core, capital);
         FiscalDiagnostics.Count("还于旧都");
         EventRecorder.Record(empire, string.Format(LM.Get("empire_return_capital_history"),
-            empire.GetEmpireFullName(), capital.GetCityName()), empire.Emperor);
+            empire.GetEmpireFullName(), capital.GetCityName()));
     }
 }
 }

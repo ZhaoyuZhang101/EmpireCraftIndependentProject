@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/BannerSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Banners/BannerSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Vector2 = EmpireCraft.Core.EcVector2;
@@ -275,7 +275,6 @@ public static partial class BannerSystem
     #region 每年
 
     // 每年(帝国例行检查，见 EmpireCraftEmpireBehCheckMandate)
-#if EC_PENDING
     public static void Yearly(Empire empire)
     {
         if (empire?.CoreKingdom?.Record == null || empire.CoreKingdom.IsGone()) return;
@@ -301,7 +300,6 @@ public static partial class BannerSystem
         SealYearly(empire, core, extra);
         MilitiaYearly(empire, core, extra);
     }
-#endif
 
     // 旗饷按缺发(闲散不领，见 BannerSystem.Livelihood)
     private static void PayStipend(Empire empire, Realm core, KingdomExtension.KingdomExtraData extra, float bannermen)
@@ -319,7 +317,6 @@ public static partial class BannerSystem
         ClaimPolicySystem.AddGrievance(empire, SocialClass.Banner, UnpaidGrievance);
     }
 
-#if EC_PENDING
     private static void TryBuildGarrison(Empire empire, Realm core, KingdomExtension.KingdomExtraData extra)
     {
         if (extra.banner_city_at >= 0d && GameClock.YearsSince(extra.banner_city_at) < BannerRules.CityIntervalYears) return;
@@ -333,7 +330,6 @@ public static partial class BannerSystem
         if (!TreasurySystem.TrySpend(core, cost, TreasuryCategory.Military)) return;
         BuildGarrison(core, best);
     }
-#endif
 
     #endregion
 

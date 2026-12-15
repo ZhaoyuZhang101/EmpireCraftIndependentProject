@@ -278,6 +278,8 @@ public partial class EmpireManager : RecordStore<Empire, EmpireData>
                                 !EmpireCoreManager.GetEmpires(falseCore)
                                     .Any(other => other != pEmpire && !other.IsArchived());
         bool destroyOwnCore = silent && OwnsCoreAlone(pEmpire, falseCore);
+        // 打下来的帝国：征服者处置前朝宗室，多半封公奉祀(见 FallenDynastySystem)；皇族王国接续的不算亡国
+        if (!silent && !continued) EmpireCraft.Core.FallenDynastySystem.OnDissolving(pEmpire);
         if (!silent) EmpireFormationService.OnEmpireDissolving(pEmpire);
         // 静默撤去的部落帝国：科技采纳记在帝国身上(见 TechnologySystem.GetRealmState)，交回本国，不退回它自立前的旧记录
         else HandBackRealmTech(pEmpire);
@@ -411,7 +413,8 @@ public partial class EmpireManager : RecordStore<Empire, EmpireData>
                 ? other
                 : empire;
             Realm kingdom = younger.CoreKingdom;
-            PersonKind asset = kingdom.king?.asset ?? kingdom.units?.FirstOrDefault(unit => unit != null)?.asset;
+            PersonKind asset = kingdom.RulerBody()?.asset ?? kingdom.units?.FirstOrDefault(unit => unit != null)?.asset ??
+                               kingdom.getActorAsset();
             if (asset == null) return;
             Tint next = kingdom.getColorLibrary()?.getNextColor(asset);
             if (next == null) return;
@@ -467,6 +470,8 @@ public partial class EmpireManager : RecordStore<Empire, EmpireData>
         RealmNamingSystem.OnEmpireBound(empire, pKingdom);
         pKingdom.GetOrCreate().isEmpire = true;
         pKingdom.SetEmpireID(empire.Key);
+        // 西方封建制开国重新定级，不沿用这一国从前当帝国时的等级(见 WesternTitles)
+        WesternTitles.OnFounded(empire);
         EmpireFormationService.OnEmpireCreated(empire);
         // 称帝前王国在推的制度改革带进帝国(见 InstitutionSystem.Realm.cs)
         InstitutionSystem.OnEmpireProclaimed(empire);
@@ -474,7 +479,7 @@ public partial class EmpireManager : RecordStore<Empire, EmpireData>
         // 用户选回调——每个汗国的开国之君身后都必乱，太频。袭掠成名、发动统一的雄主照旧记(见 NomadCycleSystem.RememberHero)
         if (!suppressFoundingLog && empire.data.has_year_name)
         {
-            new News(NewsKinds.become_new_empire_log, pKingdom.Ruler.Name, empire.GetEmpireName())
+            new News(NewsKinds.become_new_empire_log, pKingdom.RulerPerson().Name, empire.GetEmpireName())
             {
                 Location = pKingdom.Location,
                 Color1 = pKingdom.GetColor().GetColorText()
@@ -482,7 +487,10 @@ public partial class EmpireManager : RecordStore<Empire, EmpireData>
         }
         else if (!suppressFoundingLog)
         {
-            new News(NewsKinds.become_new_empire_west_log, pKingdom.Ruler.Name, empire.GetEmpireName())
+            // 西方封建制开国多只称王(见 WesternTitles)：提示写"即位为某国国王"
+            new News(WesternTitles.StyledAsKingdom(empire)
+                ? NewsKinds.become_new_kingdom_west_log
+                : NewsKinds.become_new_empire_west_log, pKingdom.RulerPerson().Name, empire.FoundingName())
             {
                 Location = pKingdom.Location,
                 Color1 = pKingdom.GetColor().GetColorText()
@@ -498,6 +506,14 @@ public partial class EmpireManager : RecordStore<Empire, EmpireData>
     private static void BindFoundingCore(Empire empire, Realm kingdom, bool forceNewCore, EmpireCore bindCore, Empire replacing)
     {
         Empire predecessor = ModClass.KINGDOM_TITLE_FREEZE ? replacing : null;
+        // 选号时按一片地方的帝国法理起了国号(天下裂土据地称帝，见 RealmNamingSystem.BeginFractureFounding)：绑那个法理，不另立伪法理
+        if (forceNewCore && bindCore == null &&
+            empire.data.name_source == EmpireCraft.Core.RealmNamingSystem.SourceEmpireTitle &&
+            EmpireCoreManager.Get(empire.data.named_core_id) is EmpireCore named)
+        {
+            bindCore = named;
+            forceNewCore = false;
+        }
         var riseCore = forceNewCore ? null : bindCore ?? EmpireCoreManager.Get(predecessor) ?? EmpireCoreManager.GetRiseCandidateCore(kingdom);
         // 候选核心已归属别的现存帝国时不能抢过来(主法理在别国核心里的根本不能称帝，见 EmpireFormationService)；
         // 此时只可能是都城/其他法理落在别国核心里，主法理本身没有核心，按规则新建核心
@@ -533,32 +549,39 @@ public partial class EmpireManager : RecordStore<Empire, EmpireData>
         {
             return false;
         }
-        if (kingdom.HasRuler() && kingdom.Ruler != null && !kingdom.Ruler.IsGone())
+        // 有没有君主按人认(君主改纯数据的国里君主没有实体、原版 king 为空，见 KingdomRulers)：不然每回称帝都当空位另立一位
+        if (kingdom.HasRulerPerson())
         {
             return true;
         }
-        Person fallbackKing = FindFallbackKingCandidate(kingdom);
+        Person fallbackKing = FindFallbackKingCandidate(kingdom, out bool fresh);
         if (fallbackKing == null)
         {
             return false;
         }
 
         fallbackKing.RemoveFromArmy();
-        if (fallbackKing.IsCityLeader() && fallbackKing.City != null)
+        // 原是城主的，城主之位空出来(纯净地图下按城官职认，见 CityLeaderSummon.StepDown)
+        CityLeaderSummon.StepDown(fallbackKing);
+        bool seated = KingdomRulers.Appoint(kingdom, fallbackKing);
+        if (fresh && !seated)
         {
-            fallbackKing.City.RemoveLeader();
+            // 没立上：为这件事刚落成的城主并回人口
+            CityLeaderSummon.Release(fallbackKing, true);
+            return kingdom.HasRulerPerson();
         }
-        kingdom.SetRuler(fallbackKing);
         if (kingdom.Capital != null)
         {
             fallbackKing.JoinCity(kingdom.Capital);
         }
         fallbackKing.SetRealm(kingdom);
-        return kingdom.HasRuler() && kingdom.Ruler != null && !kingdom.Ruler.IsGone();
+        return kingdom.HasRulerPerson();
     }
 
-    private static Person FindFallbackKingCandidate(Realm kingdom)
+    // fresh：挑中的是为这件事刚落成的纯数据城主
+    private static Person FindFallbackKingCandidate(Realm kingdom, out bool fresh)
     {
+        fresh = false;
         if (kingdom?.Cities != null)
         {
             for (int i = 0; i < kingdom.Cities.Count; i++)
@@ -588,6 +611,17 @@ public partial class EmpireManager : RecordStore<Empire, EmpireData>
                 {
                     return actor;
                 }
+            }
+        }
+
+        // 纯净地图下城里几乎没有实体，城主多是纯数据人(见 CityLeaders)：都城的城主先、再各城城主，这时落成
+        if (kingdom?.Cities != null)
+        {
+            foreach (City city in kingdom.Cities.OrderByDescending(city => city == kingdom.Capital))
+            {
+                if (city == null || city.IsGone()) continue;
+                Person leader = CityLeaderSummon.Take(city, IsValidFallbackKingCandidate, out fresh);
+                if (leader != null) return leader;
             }
         }
 

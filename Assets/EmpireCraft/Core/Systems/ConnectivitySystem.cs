@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ConnectivitySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Terrain/ConnectivitySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Time = EmpireCraft.Core.FrameClock;
 using System;
@@ -71,6 +71,7 @@ public static class ConnectivitySystem
     private static readonly List<string> PassCultures = new();
     private static readonly Dictionary<string, int> PassCultureIndex = new(StringComparer.Ordinal);
     private static readonly List<Realm> PassRealms = new();
+    private static readonly List<long> PassRealmIds = new();
     private static readonly Dictionary<long, int> PassRealmIndex = new();
     private static readonly List<ConnectivityLandLink> PassLinks = new();
     private static readonly HashSet<(long, long)> PassPairs = new();
@@ -143,6 +144,7 @@ public static class ConnectivitySystem
         PassCultures.Clear();
         PassCultureIndex.Clear();
         PassRealms.Clear();
+        PassRealmIds.Clear();
         PassRealmIndex.Clear();
         PassLinks.Clear();
         PassPairs.Clear();
@@ -156,7 +158,6 @@ public static class ConnectivitySystem
     #region 结算
 
     // 每帧(EmpireCraftStrategicScheduler)
-#if EC_PENDING
     public static void Tick()
     {
         EmpireWorld world = EmpireWorld.Current;
@@ -193,7 +194,7 @@ public static class ConnectivitySystem
         }
         catch (Exception exception)
         {
-            LogService.LogWarning($"{LogTag} 结算失败: {exception.Message}");
+            LogService.LogWarning($"{LogTag} 结算失败({_phase}): {exception}");
             _job?.Cancel();
             _job = null;
             // 后台线程可能还在读这份快照：另起一份
@@ -203,7 +204,6 @@ public static class ConnectivitySystem
             _lastPassReal = Time.realtimeSinceStartup;
         }
     }
-#endif
 
     private static bool PassDue(EmpireWorld world)
     {
@@ -243,7 +243,6 @@ public static class ConnectivitySystem
         _phase = Phase.Zones;
     }
 
-#if EC_PENDING
     private static void SnapshotStep(SimWatch clock, double budget)
     {
         switch (_phase)
@@ -294,7 +293,6 @@ public static class ConnectivitySystem
                 return;
         }
     }
-#endif
 
     private static void SnapshotZone(Cell zone)
     {
@@ -377,7 +375,6 @@ public static class ConnectivitySystem
         city?.Record != null && !city.IsGone() && city.Realm?.Record != null && !city.Realm.IsGone() && !city.Realm.IsWild &&
         city.Zones != null && city.Zones.Count > 0 && city.SeatCell() != null && !AncientWarfareCompatibility.OwnsObject(city);
 
-#if EC_PENDING
     private static void SnapshotCity(City city)
     {
         if (!ValidCity(city)) return;
@@ -390,6 +387,7 @@ public static class ConnectivitySystem
             realmIndex = PassRealms.Count;
             PassRealmIndex[realm.Key] = realmIndex;
             PassRealms.Add(realm);
+            PassRealmIds.Add(realm.Key);
         }
         string culture = TechnologySystem.GetCultureOf(city);
         int cultureIndex = -1;
@@ -401,7 +399,7 @@ public static class ConnectivitySystem
         }
         var node = new ConnectivityNode
         {
-            City = city.Key, Zone = center.Index, ModRealm = realmIndex, Culture = cultureIndex,
+            City = city.Key, Zone = center.Index, Realm = realmIndex, Culture = cultureIndex,
             X = city.Center.x, Y = city.Center.y,
             PortLevel = NavySystem.Port(city)?.Asset?.UpgradeLevel ?? -1
         };
@@ -428,7 +426,6 @@ public static class ConnectivitySystem
         if (!PassGrid.TryGetValue(key, out List<int> list)) PassGrid[key] = list = new List<int>();
         list.Add(PassNodes.Count - 1);
     }
-#endif
 
     // 要寻路的城对：原版邻城、只隔无人区的邻城、同一块陆地上 link_tiles 格内的城
     private static void CollectLinks(int index)
@@ -449,6 +446,8 @@ public static class ConnectivitySystem
             {
                 if (other <= index) continue;
                 City near = PassNodeCities[other];
+                // 分帧途中没了的城
+                if (!ValidCity(near)) continue;
                 Cell at = near.SeatCell();
                 if (at == null) continue;
                 float ox = at.X - tile.X, oy = at.Y - tile.Y;
@@ -495,8 +494,8 @@ public static class ConnectivitySystem
 
     private static void StartCompute()
     {
-        var realms = new long[PassRealms.Count];
-        for (int i = 0; i < realms.Length; i++) realms[i] = PassRealms[i].Key;
+        // 快照分好多帧取，政权可能中途灭亡(数据已空)：编号用当初记下的
+        long[] realms = PassRealmIds.ToArray();
         _job = new ConnectivityJob(++_generation, Config, _grid, PassNodes.ToArray(), new List<ConnectivityLandLink>(PassLinks),
             PassCultures.ToArray(), _passCultureIdeas, realms, _passRealmIdeas, _passRealmPeople, _passRealmEnemies);
         _computeStarted = _lastProgressAt = Time.realtimeSinceStartup;

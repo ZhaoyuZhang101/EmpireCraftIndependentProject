@@ -42,6 +42,7 @@ namespace EmpireCraft.Core
         {
             if (!ByName.TryGetValue(name, out Slot slot)) { slot = new Slot(name); ByName[name] = slot; Order.Add(slot); }
             if (slot.Off || Skip.Contains(name)) return;
+            FrameClock.Step();
             long started = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {

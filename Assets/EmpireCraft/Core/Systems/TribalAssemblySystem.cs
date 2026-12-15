@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/TribalAssemblySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Tribal/TribalAssemblySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -48,7 +48,7 @@ public static class TribalAssemblySystem
             foreach (Empire overlord in TribalFissionService.Confederations())
             {
                 Realm core = overlord.CoreKingdom;
-                if (core?.Record == null || core.Capital == null || core.Ruler == null ||
+                if (core?.Record == null || core.Capital == null || !core.HasRulerPerson() ||
                     EmpireCraft.Core.AncientWarfareCompatibility.OwnsObject(core)) continue;
                 if (!Due(overlord, core.GetOrCreate(), now)) continue;
                 // 没有共事的部落(一部自立的部落)不会盟
@@ -89,7 +89,7 @@ public static class TribalAssemblySystem
             KingdomExtension.KingdomExtraData data = tribe.GetOrCreate();
             if (data.tribal_assembly_lord_id != overlord.Key) Forget(data, overlord.Key);
             // 无君、无都的部落这回不计
-            if (tribe.Ruler == null || tribe.Capital == null) continue;
+            if (!tribe.HasRulerPerson() || tribe.Capital == null) continue;
             if (EcRandom.value < AttendChance(overlord, tribe))
             {
                 int tribute = Tribute(tribe);
@@ -123,7 +123,7 @@ public static class TribalAssemblySystem
                     string.Join(LM.Get("tribal_assembly_separator"), absent.Select(tribe => tribe.GetKingdomName())));
         }
         LogService.LogInfo($"[EmpireCraft][会盟] {content}(共事 {tribes.Count} 部，来朝 {came.Count}，不至 {absent.Count})");
-        EventRecorder.RecordRoutine(overlord, content, core.Ruler);
+        EventRecorder.RecordRoutine(overlord, content, core.RulerPerson());
         foreach (Realm tribe in defiant)
             EventRecorder.Record(overlord, string.Format(LM.Get("tribal_defiant_history"), tribe.GetKingdomName(), lord),
                 logKingdom: tribe);
@@ -204,18 +204,21 @@ public static class TribalAssemblySystem
             int missed = tribe.GetOrCreate().tribal_missed_assemblies;
             float chance = Math.Min(PunishChanceMax, PunishChancePerMiss * (missed - DefiantStreak + 1));
             if (EcRandom.value >= chance) continue;
-            if (core.Ruler == null || EmpireCraft.Core.AncientWarfareCompatibility.OwnsObject(core) ||
+            if (!core.HasRulerPerson() || EmpireCraft.Core.AncientWarfareCompatibility.OwnsObject(core) ||
                 EmpireCraft.Core.AncientWarfareCompatibility.OwnsObject(tribe) ||
                 WarSituation.TooBusyForWar(core) || CorpsSystem.CannotFundWar(core) || !WarGate.CanDeclare(core, tribe) ||
                 !WarReach.Reachable(core, tribe)) continue;
-            War war = EmpireWorld.Current.StartWar(core, tribe, WarKinds.Normal);
-            if (war?.Record == null) continue;
+            // 先集结再开战(见 WarMuster)：下面的善后留到真开战那一刻
+            void Begun(War war)
+            {
+                string lord = TribalFissionService.OverlordName(overlord);
+                war.SetEmpireWarType(EmpireWarType.伐不臣);
+                war.Name = string.Format(LM.Get("tribal_punish_war_name"), lord, tribe.GetKingdomName());
+                EventRecorder.Record(overlord, string.Format(LM.Get("tribal_punish_history"), lord, tribe.GetKingdomName()),
+                    logKingdom: core);
+            }
+            if (!WarMuster.Declare(core, tribe, EmpireWarType.伐不臣, after: Begun)) continue;
             busy.Add(overlord.Key);
-            string lord = TribalFissionService.OverlordName(overlord);
-            war.SetEmpireWarType(EmpireWarType.伐不臣);
-            war.Name = string.Format(LM.Get("tribal_punish_war_name"), lord, tribe.GetKingdomName());
-            EventRecorder.Record(overlord, string.Format(LM.Get("tribal_punish_history"), lord, tribe.GetKingdomName()),
-                logKingdom: core);
         }
     }
 

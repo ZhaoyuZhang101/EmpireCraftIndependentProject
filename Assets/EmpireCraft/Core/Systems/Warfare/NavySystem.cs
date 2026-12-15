@@ -23,7 +23,7 @@ namespace EmpireCraft.Core
 //     且运输船的总运力装得下派去登陆的军；每艘运力按时代：楼船 200 人、远洋帆船 400、蒸汽运兵船 1500、现代运兵船 3000
 //     (以前每艘 1500 × 舰种倍数，现代两艘就运 1.2 万人)；
 //   · 封锁：港口外的海区被敌方控制，港口的海上商路中断、跨海建城暂停，海外登陆部队断了补给。
-//   · 旗舰：开着「军团统领实体」时每支舰队一艘旗舰(原版运兵船，挂在母港码头)跟着兵牌走；关掉就只有兵牌。
+//   · 旗舰：开着「军团统领实体」时每支舰队一艘旗舰(原版运兵船，挂在母港码头)跟着兵牌走；关掉就只有兵牌；纯净地图下没有旗舰。
 //   · 澳宋(见 AosongNavyRules、TransmigrantSystem.NavalState)：全军一支海军，大区、殖民地都按澳洲人的海军科技算，按阶段定额造舰。
 public static partial class NavySystem
 {
@@ -62,6 +62,8 @@ public static partial class NavySystem
         FlagshipRetry.Clear();
         StuckSeconds.Clear();
         Courses.Clear();
+        Routing.Clear();
+        RoutingIds.Clear();
         FlagshipIndex.Clear();
         DesiredLanding.Clear();
         CoastCache.Clear();
@@ -362,28 +364,40 @@ public static partial class NavySystem
 
     public static void MonthTick(double now)
     {
-        foreach (Realm kingdom in EmpireWorld.Current.LiveRealms.ToList())
+        foreach (Realm kingdom in EmpireWorld.Current.LiveRealms.ToList()) MonthKingdom(kingdom, now);
+        MonthEnd(now);
+    }
+
+    // 一国的海军月结(组建、造舰、派遣、航行、休整)。军团月结里逐国一步、分帧结(见 CorpsSystem.AdvanceMonth；
+    // 用户 2026-11-28 选"海军月度分帧"：以前一帧把全图各国结完，大图上单帧一百来毫秒)，各国结完再结 MonthEnd
+    public static void MonthKingdom(Realm kingdom, double now)
+    {
+        if (kingdom?.Record == null || kingdom.IsGone() || kingdom.IsNeutral() ||
+            AncientWarfareCompatibility.OwnsObject(kingdom)) return;
+        TransmigrantSystem.EnsureBases(kingdom);
+        // 铁器时代以前没有水师
+        List<City> ports;
+        using (FrameProfiler.Measure("海军·港口")) ports = NavyEra(kingdom) ? Ports(kingdom).ToList() : new List<City>();
+        List<FleetData> list = kingdom.GetOrCreate().fleets;
+        if (ports.Count == 0 && (list == null || list.Count == 0)) return;
+        // 各步分开计时(诊断：军团·海军月度看是哪一步)
+        try
         {
-            if (kingdom?.Record == null || kingdom.IsGone() || kingdom.IsNeutral() ||
-                AncientWarfareCompatibility.OwnsObject(kingdom)) continue;
-            TransmigrantSystem.EnsureBases(kingdom);
-            // 铁器时代以前没有水师
-            List<City> ports = NavyEra(kingdom) ? Ports(kingdom).ToList() : new List<City>();
-            List<FleetData> list = kingdom.GetOrCreate().fleets;
-            if (ports.Count == 0 && (list == null || list.Count == 0)) continue;
-            try
-            {
-                Organize(kingdom, ports, now);
-                Build(kingdom, ports);
-                Assign(kingdom);
-                Sail(kingdom);
-                Recover(kingdom);
-            }
-            catch (Exception exception)
-            {
-                LogService.LogWarning($"[EmpireCraft][海军] {kingdom.Name} 结算失败: {exception.Message}");
-            }
+            using (FrameProfiler.Measure("海军·整编")) Organize(kingdom, ports, now);
+            using (FrameProfiler.Measure("海军·造船")) Build(kingdom, ports);
+            using (FrameProfiler.Measure("海军·派遣")) Assign(kingdom);
+            using (FrameProfiler.Measure("海军·出航")) Sail(kingdom);
+            using (FrameProfiler.Measure("海军·休整")) Recover(kingdom);
         }
+        catch (Exception exception)
+        {
+            LogService.LogWarning($"[EmpireCraft][海军] {kingdom.Name} 结算失败: {exception.Message}");
+        }
+    }
+
+    // 各国结完：海战、制海权、清掉过期的海战
+    public static void MonthEnd(double now)
+    {
         try { Fight(now); }
         catch (Exception exception) { LogService.LogWarning($"[EmpireCraft][海军] 海战结算失败: {exception.Message}"); }
         UpdateControl(now);
@@ -792,8 +806,8 @@ public static partial class NavySystem
     // beats：这一趟结几拍(世界过了几秒，见 CorpsSystem.Update)；每支舰队连走几拍，清单与旗舰只过一回
     public static void SecondTick(int beats = 1)
     {
-        // 纯净地图模式关掉了统领实体，但船保留
-        bool flagships = CorpsSystem.GeneralUnits || PureMapMode.Enabled;
+        // 纯净地图模式下船都是虚拟的(见 BoatLedger)：旗舰不下水，已有的撤编，海上只看舰队兵牌
+        bool flagships = CorpsSystem.GeneralUnits && !PureMapMode.Enabled;
         foreach ((Realm kingdom, FleetData fleet) in All().ToList())
         {
             for (int beat = 0; beat < beats; beat++) StepZone(fleet);
@@ -833,6 +847,35 @@ public static partial class NavySystem
     }
 #endif
 
+    // 改道的舰队排队寻路，每帧至多用这么久(至少寻一支)：派遣一轮下来几十支一起改道，以前在一拍里寻完，单帧近四百毫秒。
+    // 兵牌走到哪只管画，海战照所在海区算，晚几帧起航不影响胜负。独立核心没有画面要顾，仍当场寻
+    private const double RouteMilliseconds = 3d;
+    private static readonly Queue<FleetData> Routing = new();
+    private static readonly HashSet<long> RoutingIds = new();
+
+    public static void RouteTick()
+    {
+        if (Routing.Count == 0) return;
+        using var timing = FrameProfiler.Measure("军团·舰队寻路");
+        var watch = SimWatch.StartNew();
+        do
+        {
+            FleetData fleet = Routing.Dequeue();
+            RoutingIds.Remove(fleet.id);
+            Cell current = CorpsSystem.ZoneById(fleet.zone_id), target = SeaRegionSystem.Get(fleet.region_id)?.Center;
+            if (current == null || target == null || current == target || HasCourse(fleet, current, target, out _)) continue;
+            FindCourse(fleet, current, target);
+        } while (Routing.Count > 0 && watch.Elapsed.TotalMilliseconds < RouteMilliseconds);
+    }
+
+    // 缓存的航线还用得上：去的还是那里、人还在线上(寻不到路的也算，照就近挪)
+    private static bool HasCourse(FleetData fleet, Cell current, Cell target, out (int target, List<int> path) course) =>
+        Courses.TryGetValue(fleet.id, out course) && course.target == target.Index &&
+        (course.path == null || course.path.Count >= 2 && course.path[0] == current.Index);
+
+    private static (int target, List<int> path) FindCourse(FleetData fleet, Cell current, Cell target) =>
+        Courses[fleet.id] = (target.Index, RoadNetwork.SeaPath(current, target)?.Select(zone => zone.Index).ToList());
+
     private static void StepZone(FleetData fleet)
     {
         if (fleet.localBattle != null || fleet.ee_course_tile >= 0) return;
@@ -847,11 +890,15 @@ public static partial class NavySystem
             return;
         }
         if (current == target) return;
-        if (!Courses.TryGetValue(fleet.id, out var course) || course.target != target.Index ||
-            course.path != null && (course.path.Count < 2 || course.path[0] != current.Index))
+        if (!HasCourse(fleet, current, target, out var course))
         {
-            course = (target.Index, RoadNetwork.SeaPath(current, target)?.Select(zone => zone.Index).ToList());
-            Courses[fleet.id] = course;
+            if (!SimulationFrameBudget.ServerMilliseconds.HasValue)
+            {
+                // 排队寻路，寻好了下一拍再走
+                if (RoutingIds.Add(fleet.id)) Routing.Enqueue(fleet);
+                return;
+            }
+            course = FindCourse(fleet, current, target);
         }
         if (course.path != null && course.path.Count >= 2)
         {

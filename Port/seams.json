@@ -21,7 +21,8 @@
   "Empire": [
     "getColorLibrary",
     "getColor",
-    "AddRenown"
+    "AddRenown",
+    "SetEnfeoff"
   ],
   "KingdomTitle": [
     "getColor",
@@ -30,10 +31,12 @@
     "getActorAsset"
   ],
   "EmpireCraftPlotsAddition": [
-    "init"
+    "init",
+    "DeclaresWarElsewhere"
   ],
   "RebellionStartupService": [
-    "RaiseUprisingMilitia"
+    "RaiseUprisingMilitia",
+    "PutRebelsOnAttack"
   ],
   "KingdomExtension": [
     "GetOrCreate",
@@ -71,11 +74,43 @@
   "TransmigrantSystem": [
     "EnsureBases"
   ],
+  "KingdomRulers": [
+    "NoteAccession",
+    "NoteDeparture",
+    "CloseReign",
+    "Convert",
+    "Revert",
+    "AdoptVanillaKing"
+  ],
+  "People": [
+    "Fill",
+    "Wear",
+    "FillOrigin"
+  ],
+  "KingdomFounding": [
+    "Raise"
+  ],
+  "CityLeaders": [
+    "NoteAccession",
+    "RemapTenure",
+    "NoteDeparture",
+    "CloseTenure"
+  ],
   "CorpsSystem": [
-    "Raise", "RaiseLanding", "Reinforce", "Demobilize", "MergeTarget", "MergeRemnants", "AbsorbLegacyLegions"
+    "Raise",
+    "RaiseLanding",
+    "Reinforce",
+    "Demobilize",
+    "MergeTarget",
+    "MergeFits",
+    "MergeIntoSibling",
+    "AbsorbLegacyLegions"
   ],
   "CorpsArmSystem": [
-    "Of", "CanRefit", "RefitCost", "Refit"
+    "Of",
+    "CanRefit",
+    "RefitCost",
+    "Refit"
   ],
   "StateSettlementSystem": [
     "ModeChanged"
@@ -125,5 +160,26 @@
   "RegimeManager": [
     "LoadRegimeFile",
     "IsPrimitive"
+  ],
+  "EmpirePartitionSystem": [
+    "DistinctColor"
+  ],
+  "FormationDiagnostics": [
+    "WarGate"
+  ],
+  "ImperialSealSystem": [
+    "Give",
+    "GiveKingdom",
+    "WearLesser",
+    "Reconcile"
+  ],
+  "RepublicSystem": [
+    "OrganizeRevolutionaryGarrison"
+  ],
+  "DisasterSystem": [
+    "SpoilStock"
+  ],
+  "DiplomacySchemes": [
+    "Independent"
   ]
 }

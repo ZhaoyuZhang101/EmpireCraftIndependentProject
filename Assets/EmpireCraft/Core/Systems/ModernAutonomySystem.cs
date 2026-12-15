@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ModernAutonomySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Modern/ModernAutonomySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -74,24 +74,49 @@ public static class ModernAutonomySystem
     // 派系军阀的接班人(见 TryHandleVacancy)：军阀是个人和家族的派系，不是谁兵多谁上——
     // 先看本家(子嗣、兄弟、族人，见 VirtualGenealogySystem.RealizeHeir)，没有成年合格的再由统兵最多的部将接手，再没有就认一位族中远支；
     // 都没有返回 null，照常推举(以前一换人就从当地百姓里随便挑一位，青马、新疆的首领换成了外族人，派系就此没了)
-    public static Person CliqueSuccessor(Realm kingdom, OfficeObject office)
+    public static Person CliqueSuccessor(Realm kingdom, OfficeObject office) => CliqueSuccessor(kingdom, office, out _);
+
+    // realized：接班人是这回刚落成的(没当上君主要并回人口，见 TryHandleVacancy)
+    private static Person CliqueSuccessor(Realm kingdom, OfficeObject office, out bool realized)
     {
+        realized = false;
         if (!IsClique(kingdom)) return null;
         bool Fit(Person actor) => actor != null && !actor.IsGone() && actor.Alive && actor.IsAdult() && actor.IsFitToRule() &&
-                                 !actor.IsRuler() && actor.CanServeOffice(kingdom) && office.Accepts(actor);
-        Person heir = VirtualGenealogySystem.RealizeHeir(kingdom);
-        if (Fit(heir) && heir.Realm == kingdom) return heir;
+                                 !actor.IsRulerPerson() && actor.CanServeOffice(kingdom) && office.Accepts(actor);
+        // 本家：只挑族谱上成年的落成，按实体复核，不合格当场并回人口(以前落成了不复核也不并回；没有成年的就挑个孩子落成)
+        Person heir = VirtualGenealogySystem.RealizeHeir(kingdom, actor => Fit(actor) && actor.Realm == kingdom);
+        if (heir != null)
+        {
+            realized = true;
+            return heir;
+        }
+        // 部将按人认(统领实体，或挂名的人，见 CorpsSystem.Generals)：没有实体的先按族谱看(成年、在本国)，
+        // 接班那一刻才落成，按实体复核，不合格当场并回、换下一位
         foreach (CorpsData corps in CorpsSystem.Of(kingdom).OrderByDescending(corps => corps?.strength ?? 0f))
         {
-            Person general = corps == null || corps.general_id < 0 ? null : EmpireWorld.Current.PersonByKey(corps.general_id);
-            if (Fit(general) && general.Realm == kingdom) return general;
+            PersonView general = CorpsSystem.GeneralView(corps);
+            if (!general.Alive) continue;
+            if (general.Body != null)
+            {
+                if (Fit(general.Body) && general.Body.Realm == kingdom) return general.Body;
+                continue;
+            }
+            if (general.Identity == null || !general.Adult || general.Realm != kingdom) continue;
+            Person body = KinRoster.RealizeFirst(new[] { general.Identity }, actor => Fit(actor) && actor.Realm == kingdom, 1);
+            if (body == null) continue;
+            realized = true;
+            return body;
         }
         // 本家没有成年的、部将里也没人：从都城人口里认一位族中远支，改用本家的姓(见 VirtualGenealogySystem.SpawnCadet)，派系不就此易姓
         SpecificClan clan = SpecificClanManager.getPerson(kingdom.GetOrCreate().last_ruler_identity_id)?._specificClan;
         if (clan != null && CityPopulationSystem.AbstractPopulationEnabled)
         {
             Person cadet = VirtualGenealogySystem.SpawnCadet(kingdom, clan);
-            if (Fit(cadet)) return cadet;
+            if (Fit(cadet))
+            {
+                realized = true;
+                return cadet;
+            }
         }
         return null;
     }
@@ -99,14 +124,17 @@ public static class ModernAutonomySystem
     // 国君出缺(见 EmpireCraftKingdomBehCheckKing)：派系军阀由本家或部将接班；接上了返回 true
     public static bool TryHandleVacancy(Realm kingdom)
     {
-        if (kingdom == null || kingdom.HasRuler() || !IsClique(kingdom)) return false;
+        if (kingdom == null || kingdom.HasRulerPerson() || !IsClique(kingdom)) return false;
         OfficeObject office = kingdom.GetOffice();
-        Person successor = office == null ? null : CliqueSuccessor(kingdom, office);
+        bool realized = false;
+        Person successor = office == null ? null : CliqueSuccessor(kingdom, office, out realized);
         if (successor == null) return false;
         office.is_local = true;
         office.meta_object = kingdom;
         office.SetActor(successor);
-        return kingdom.HasRuler();
+        // 刚落成的人没当上(任命没成)：当场并回人口
+        if (realized && !KingdomRulers.IsRulerOf(PersonView.Of(successor), kingdom)) VirtualGenealogySystem.Unrealize(successor);
+        return kingdom.HasRulerPerson();
     }
 
     // 提示框里的一行：实力派、割据才显示
@@ -128,7 +156,7 @@ public static class ModernAutonomySystem
         // 分裂进程里另有割据(见 SchismSystem)，两套不叠
         if (SchismSystem.Active(empire)) return;
         List<Realm> members = empire.kingdoms_list.Where(member => member?.Record != null && !member.IsGone() && member != core &&
-                                                                   member.HasRuler() && !member.IsFactionRebelling() &&
+                                                                   member.HasRulerPerson() && !member.IsFactionRebelling() &&
                                                                    !member.IsLocalRebelling()).ToList();
         if (members.Count == 0) return;
         Context context = Read(empire, core);
@@ -327,18 +355,18 @@ public static class ModernAutonomySystem
         member.GetOrCreate().autonomy_tier = -1;
         if (patron != null && PuppetStateSystem.Establish(patron, member, record: false) == null)
         {
-            EventRecorder.Record(empire, actor: member.Ruler, logKingdom: member, text: string.Format(LM.Get("modern_autonomy_defect_history"),
+            EventRecorder.Record(empire, person: member.RulerPerson(), logKingdom: member, text: string.Format(LM.Get("modern_autonomy_defect_history"),
                 name, empire.GetEmpireFullName(), patron.GetKingdomFullName()));
             return;
         }
         War revolt = EmpireWorld.Current.StartWar(member, core, WarKinds.Normal);
         revolt?.SetEmpireWarType(EmpireWarType.地方独立);
-        EventRecorder.Record(empire, actor: member.Ruler, logKingdom: member, text: string.Format(LM.Get("modern_autonomy_revolt_history"),
+        EventRecorder.Record(empire, person: member.RulerPerson(), logKingdom: member, text: string.Format(LM.Get("modern_autonomy_revolt_history"),
             name, empire.GetEmpireFullName()));
     }
 
     private static void Record(Empire empire, Realm member, string key) =>
-        EventRecorder.Record(empire, actor: member.Ruler, logKingdom: member,
+        EventRecorder.Record(empire, person: member.RulerPerson(), logKingdom: member,
             text: string.Format(LM.Get(key), member.GetKingdomFullName(), empire.GetEmpireFullName()));
 }
 }

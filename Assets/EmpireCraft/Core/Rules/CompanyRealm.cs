@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CompanyRealm.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Companies/CompanyRealm.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -61,15 +61,16 @@ public sealed class CompanyRealm
     public bool HasTech(string tech) => Empire != null ? TechnologySystem.HasTech(Culture, tech) : TechnologySystem.RealmHasTech(Realm, tech);
 
     // 君主国(“皇家”“帝国”这类名头只有君主国用)
-    public bool Crowned => Empire != null ? !RepublicSystem.IsRepublic(Empire) : Realm.HasRuler();
+    public bool Crowned => Empire != null ? !RepublicSystem.IsRepublic(Empire) : Realm.HasRulerPerson();
 
     // 王室的宗族(东家不挑王室)
     public long RoyalClan
     {
         get
         {
-            Person ruler = Empire != null ? RepublicSystem.IsRepublic(Empire) ? null : Empire.Emperor : Realm.Ruler;
-            return ruler != null && !ruler.IsGone() ? ruler.GetSpecificClan()?.id ?? -1L : -1L;
+            // 君主按人认(纯数据君主没有实体，看族谱上的宗族，见 KingdomRulers)
+            PersonView ruler = Empire != null ? RepublicSystem.IsRepublic(Empire) ? default : Empire.EmperorPerson : Realm.RulerPerson();
+            return ruler.Exists ? EmpireCraft.Core.FactionPeople.ClanOf(ruler)?.id ?? -1L : -1L;
         }
     }
 

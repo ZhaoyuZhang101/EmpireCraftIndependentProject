@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CorruptionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Court/CorruptionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -29,7 +29,12 @@ public static class CorruptionSystem
             GameClock.YearsSince(state.last_corruption_snapshot) < 1) return;
         // 核心国不向自己上缴税，不能依赖成员国征税 AI 更新中央吏治。
         // 君主资质：明君整肃、昏君荒怠(见 RulerQualitySystem)
-        core.AddCorruptionRate(AnnualOfficeChange(core.Ruler, core) + RulerQualitySystem.CorruptionDelta(core.Ruler));
+        // 君主按人认(纯数据君主没有实体，见 KingdomRulers)：个人贪廉照人物表的特质算(同城主，见 CityLeaderBonus)，资质照人物版
+        PersonView lord = core.RulerPerson();
+        double office = lord.Body != null || !lord.Alive
+            ? AnnualOfficeChange(lord.Body, core)
+            : CityLeaderBonus.AnnualOfficeChange(lord, core, CityLeaderBonus.CorruptionValue(lord));
+        core.AddCorruptionRate(office + RulerQualitySystem.CorruptionDelta(lord));
         RefreshLocalSnapshot(empire);
         state.last_corruption_snapshot = now;
     }
@@ -133,12 +138,12 @@ public static class CorruptionSystem
         if (state.last_anticorruption_check >= 0d && now >= state.last_anticorruption_check &&
             GameClock.YearsSince(state.last_anticorruption_check) < 1) return false;
         state.last_anticorruption_check = now;
-        Person ruler = kingdom.Ruler;
-        if (ruler == null || ruler.IsGone() || !ruler.Alive) return false;
+        PersonView ruler = kingdom.RulerPerson();
+        if (!ruler.Alive) return false;
         bool restorer = RulerTraitSystem.ReignedBy(kingdom, RulerTraitSystem.Restorer);
         // 昏聩、荒淫之君不整顿吏治；明君更常整顿
         if (RulerQualitySystem.Indulgent(ruler)) return false;
-        if (ruler.CalcCorruptionValue() > 0d && !restorer) return false;
+        if (CityLeaderBonus.CorruptionValue(ruler) > 0d && !restorer) return false;
         float chance = RulerQualitySystem.Of(ruler) == RulerQualitySystem.Grade.Wise ? 0.4f : 0.2f;
         if (!restorer && EcRandom.value >= chance)
             return false;

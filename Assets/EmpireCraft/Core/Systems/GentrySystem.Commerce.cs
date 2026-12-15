@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/GentrySystem.Commerce.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Clans/GentrySystem.Commerce.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -78,8 +78,8 @@ public static partial class GentrySystem
     }
 
     private static void NoteCauseLine(SpecificClan clan, string cause, string part, float delta) =>
-        NoteClan(clan, "clan_history_gentry_cause", string.Format(LM.Get("gentry_cause_line"), JunWang(clan), cause, part,
-            (delta >= 0f ? "+" : "−") + Mathf.Abs(delta).ToString("0")));
+        NoteClan(clan, TrendKey, string.Format(LM.Get("gentry_cause_line"), JunWang(clan), cause, part,
+            (delta >= 0f ? "+" : "−") + Mathf.Abs(delta).ToString("0")), routine: true);
 
     // 当场的事：门第直接涨落一截，记缘由
     private static void Jolt(SpecificClan clan, string causeKey, float delta, params object[] args)
@@ -88,7 +88,7 @@ public static partial class GentrySystem
         clan.gentry_pedigree = Mathf.Clamp(clan.gentry_pedigree + delta, 0f, 100f);
         // 门第大跌牵连所依附的派系(见 GentrySystem.Politics)
         if (delta <= -5f) Implicate(clan);
-        NoteClan(clan, "clan_history_gentry_cause", string.Format(LM.Get("gentry_event_line"), JunWang(clan),
+        NoteClan(clan, causeKey, string.Format(LM.Get("gentry_event_line"), JunWang(clan),
             string.Format(LM.Get(causeKey), args), (delta >= 0f ? "+" : "−") + Mathf.Abs(delta).ToString("0")));
     }
 
@@ -102,15 +102,28 @@ public static partial class GentrySystem
     public static void OnExamPassed(Person actor, bool jinshi)
     {
         SpecificClan clan = actor?.GetSpecificClan();
-        if (clan == null || !clan.gentry) return;
+        if (!IsLanded(clan)) return;
         Jolt(clan, jinshi ? "gentry_cause_jinshi" : "gentry_cause_juren", jinshi ? 2f : 1f, actor.FullName());
+    }
+
+    // 按人(纯净地图下中式的数据考生，见 ExamSystem)：同上，宗族按族谱认
+    public static void OnExamPassed(PersonView person, bool jinshi)
+    {
+        if (person.Body != null)
+        {
+            OnExamPassed(person.Body, jinshi);
+            return;
+        }
+        SpecificClan clan = person.Identity?._specificClan;
+        if (!IsLanded(clan)) return;
+        Jolt(clan, jinshi ? "gentry_cause_jinshi" : "gentry_cause_juren", jinshi ? 2f : 1f, person.Name);
     }
 
     // 本族商号被抄没(见 CompanySystem.Confiscate)：承办的官办厂一并收回
     public static void OnFortuneSeized(long clanId, string company, int seized)
     {
         SpecificClan clan = SpecificClanManager.Get(clanId);
-        if (clan == null || !clan.gentry) return;
+        if (!IsLanded(clan)) return;
         CompanySystem.RevokeContracts(clanId);
         Jolt(clan, "gentry_cause_seized", -Mathf.Min(10f, 3f + seized / 200f), company);
     }
@@ -119,7 +132,7 @@ public static partial class GentrySystem
     public static void OnFirmLost(long clanId, string company)
     {
         SpecificClan clan = SpecificClanManager.Get(clanId);
-        if (clan == null || !clan.gentry) return;
+        if (!IsLanded(clan)) return;
         Jolt(clan, "gentry_cause_bankrupt", -2f, company);
     }
 
@@ -131,7 +144,7 @@ public static partial class GentrySystem
     public static float BuyLandWith(long clanId, float money)
     {
         SpecificClan clan = SpecificClanManager.Get(clanId);
-        if (clan == null || !clan.gentry || money <= 0f || !CityPopulationSystem.AbstractPopulationEnabled) return 0f;
+        if (!IsLanded(clan) || money <= 0f || !CityPopulationSystem.AbstractPopulationEnabled) return 0f;
         City seat = Seat(clan);
         if (seat == null) return 0f;
         float price = LandEconomySystem.LandPrice(1f);
@@ -227,12 +240,14 @@ public static partial class GentrySystem
                 clan.gentry_kin *= 1f - SeatKinLoss;
                 Jolt(clan, "gentry_cause_seat_fell", -GentryRules.SeatFall, city.GetCityName(), conqueror.GetKingdomName());
                 int grade = Grade(clan.gentry_pedigree);
-                if (!foreign || refuge == null || EcRandom.value >= GentryRules.ExileChance(grade)) continue;
+                // 举族南渡的是世家，地方豪族留在本地
+                if (!clan.gentry || !foreign || refuge == null || EcRandom.value >= GentryRules.ExileChance(grade)) continue;
                 brought += TakeWealth(clan, GentryRules.ExileShare(grade));
                 clan.gentry_exile_city_id = refuge.Key;
                 clan.gentry_exile_at = GameClock.Now;
                 clan.gentry_patron_empire_id = home?.data?.id ?? -1L;
-                NoteClan(clan, "clan_history_gentry_cause", string.Format(LM.Get("gentry_exile_clan"), JunWang(clan), refuge.GetCityName()));
+                Mark(clan, home, "exile");
+                NoteClan(clan, "gentry_cause_exile", string.Format(LM.Get("gentry_exile_clan"), JunWang(clan), refuge.GetCityName()));
                 fled.Add(clan);
             }
             if (fled.Count == 0) return;
@@ -240,7 +255,7 @@ public static partial class GentrySystem
             home?.AddMandate(GentryRules.ExileMandate(fled.Count));
             string names = string.Join("、", fled.Take(3).Select(JunWang));
             Record(refuge, string.Format(Term("gentry_exile_history", seatLine), names, fled.Count, home?.GetEmpireFullName() ?? court.GetKingdomFullName(),
-                refuge.GetCityName(), brought), force: true);
+                refuge.GetCityName(), brought), force: true, clan: fled[0]);
         }
         catch (Exception exception)
         {
@@ -258,13 +273,20 @@ public static partial class GentrySystem
                 foreach (SpecificClan clan in SeatedIn(city))
                 {
                     int grade = Grade(clan.gentry_pedigree);
-                    if (EcRandom.value >= GentryRules.BackChance(grade)) continue;
+                    // 起兵所反的那一朝：离心的更肯出钱，亲附的少出
+                    CompanyRealm crown = RealmOf(CurrentBond(clan));
+                    if (crown?.Core == rebel) crown = null;
+                    float lean = crown == null ? 1f : GentryBondRules.RevoltFactor(Stance(clan, crown));
+                    if (EcRandom.value >= GentryRules.BackChance(grade) * lean) continue;
                     int money = TakeWealth(clan, GentryRules.BackShare(grade));
                     if (money > 0) rebel.AddMoney(money, TreasuryCategory.Other);
                     clan.gentry_backed_kingdom_id = rebel.Key;
                     string text = string.Format(Term("gentry_back_history", clan), JunWang(clan), rebel.GetKingdomName(), money);
-                    NoteClan(clan, "clan_history_gentry_cause", text);
-                    Record(city, text);
+                    Mark(clan, crown, "backed_rebel");
+                    NoteClan(clan, "gentry_cause_backed", text);
+                    // 城已随起兵的一方去了：世家的上屏并进原朝史书，豪族的照旧
+                    if (clan.gentry && crown?.Core != null) Herald(clan, crown.Core, text);
+                    else Record(city, text);
                 }
         }
         catch (Exception exception)
@@ -281,6 +303,7 @@ public static partial class GentrySystem
         if (backed?.Record != null && !backed.IsGone())
         {
             if (!backed.IsEmpire()) return;
+            Mark(clan, backed.GetEmpire(), "founding");
             Jolt(clan, "gentry_cause_backed_won", GentryRules.BackedWin, backed.GetKingdomName());
         }
         else Jolt(clan, "gentry_cause_backed_lost", -GentryRules.BackedLoss, "");
@@ -303,21 +326,54 @@ public static partial class GentrySystem
                                                Seat(clan).Realm is { } kb && !ka.IsEnemy(kb))
                 .OrderBy(_ => EcRandom.value).FirstOrDefault();
             if (b == null) return;
-            Person groom = MarriageCandidate(a, male: true), bride = MarriageCandidate(b, male: false);
-            if (groom == null || bride == null || KinshipRules.AreCloseKin(bride, groom)) return;
-            PersonalClanIdentity head = groom.GetPersonalIdentity();
-            if (head == null || !head.IsFreeToMarry(-2L)) return;
-            if (head.hasLover() && head.IsFreeToMarry(-2L)) head.lover = (-1L, -1L);
-            head.setLover(bride);
-            if (!head.hasLover()) return;
-            groom.SetLover(bride);
-            bride.SetLover(groom);
-            if (bride.IsCityLeader() && bride.City != null) bride.City.RemoveLeader();
-            if (groom.Realm != null && bride.Realm != groom.Realm) bride.SetRealm(groom.Realm);
-            if (groom.City != null && bride.City != groom.City) bride.JoinCity(groom.City);
-            string text = string.Format(LM.Get("gentry_intermarry_history"), JunWang(a), groom.FullName(), JunWang(b), bride.FullName());
-            NoteClan(a, "clan_history_gentry_cause", text);
-            NoteClan(b, "clan_history_gentry_cause", text);
+            PersonalClanIdentity groomPerson = MarriageCandidate(a, male: true), bridePerson = MarriageCandidate(b, male: false);
+            // 近亲按族谱先判，免得落成了又结不成
+            if (groomPerson == null || bridePerson == null || KinshipRules.AreCloseKin(bridePerson, groomPerson) ||
+                !groomPerson.IsFreeToMarry(-2L)) return;
+            string groomName, brideName;
+            if (KinRoster.Virtual(groomPerson) && KinRoster.Virtual(bridePerson))
+            {
+                // 两边都没有实体：按族谱结亲(本宗承嗣的一方为主)，不落成；新娘记到新郎所在的城
+                PersonalClanIdentity head = groomPerson.IsHeirPriority() || !bridePerson.IsHeirPriority() ? groomPerson : bridePerson;
+                if (!VirtualGenealogySystem.Wed(head, head == groomPerson ? bridePerson : groomPerson)) return;
+                PersonView groomView = PersonView.Of(groomPerson), brideView = PersonView.Of(bridePerson);
+                // 新娘是纯数据城主(纯净地图，见 CityLeaders)：同实体城主出嫁，先卸城主之位
+                CityLeaders.CityOf(brideView)?.RemoveLeader();
+                if (groomView.City != null) brideView.MoveTo(groomView.City);
+                groomName = groomView.Name;
+                brideName = brideView.Name;
+            }
+            else
+            {
+                // 有一边在地图上：另一边这就落成成婚；结不成的，为这门亲事刚落成的当场并回人口
+                bool groomFresh = KinRoster.Virtual(groomPerson), brideFresh = KinRoster.Virtual(bridePerson);
+                Person groom = Present(groomPerson), bride = groom == null ? null : Present(bridePerson);
+                PersonalClanIdentity head = groom?.GetPersonalIdentity();
+                bool married = false;
+                if (head != null && bride != null && !KinshipRules.AreCloseKin(bride, groom))
+                {
+                    if (head.hasLover() && head.IsFreeToMarry(-2L)) head.lover = (-1L, -1L);
+                    head.setLover(bride);
+                    married = head.hasLover();
+                }
+                if (!married)
+                {
+                    if (groomFresh) VirtualGenealogySystem.Unrealize(groom);
+                    if (brideFresh) VirtualGenealogySystem.Unrealize(bride);
+                    return;
+                }
+                groom.SetLover(bride);
+                bride.SetLover(groom);
+                // 新娘是城主(纯净地图下落成的纯数据城主也认，见 CityLeaders)：先卸城主之位
+                CityLeaders.CityOf(bride)?.RemoveLeader();
+                if (groom.Realm != null && bride.Realm != groom.Realm) bride.SetRealm(groom.Realm);
+                if (groom.City != null && bride.City != groom.City) bride.JoinCity(groom.City);
+                groomName = groom.FullName();
+                brideName = bride.FullName();
+            }
+            string text = string.Format(LM.Get("gentry_intermarry_history"), JunWang(a), groomName, JunWang(b), brideName);
+            NoteClan(a, "gentry_cause_intermarry", text);
+            NoteClan(b, "gentry_cause_intermarry", text);
             Record(Seat(a), text);
             TiesYear = int.MinValue;
         }
@@ -327,19 +383,17 @@ public static partial class GentrySystem
         }
     }
 
-    // 族中可婚的成年人(实体优先，没有就把虚拟族人落成实体)
-    private static Person MarriageCandidate(SpecificClan clan, bool male)
-    {
-        foreach (PersonalClanIdentity person in clan.LivingPeople.Where(person => person.sex == (male ? Sex.Male : Sex.Female) &&
-                                                                             person.age >= 16 && person.age <= (male ? 45 : 30) &&
-                                                                             !person.is_concubine && person.IsFreeToMarry(-2L))
-                     .OrderBy(person => person.is_virtual ? 1 : 0).Take(3))
-        {
-            Person actor = person.is_virtual ? person.Realize() : person._actor;
-            if (actor?.Record != null && !actor.IsGone() && actor.Alive) return actor;
-        }
-        return null;
-    }
+    // 族中可婚的成年人(实体优先)：只挑人、不落成(见 Intermarry)
+    private static PersonalClanIdentity MarriageCandidate(SpecificClan clan, bool male) =>
+        clan.LivingPeople.Where(person => person.sex == (male ? Sex.Male : Sex.Female) &&
+                                          person.age >= 16 && person.age <= (male ? 45 : 30) &&
+                                          !person.is_concubine && person.IsFreeToMarry(-2L) &&
+                                          (KinRoster.OnMap(person) || KinRoster.Virtual(person)))
+            .OrderBy(person => person.is_virtual ? 1 : 0).FirstOrDefault();
+
+    // 地图上的直接取；没有实体的这就落成(成婚用)
+    private static Person Present(PersonalClanIdentity person) =>
+        KinRoster.OnMap(person) ? person._actor : KinRoster.RealizeFirst(new[] { person }, actor => actor.Alive, 1);
 
     // 两国之间大家族的联姻、跨境分号(一年一算，见 OpinionOf)
     private static readonly Dictionary<(long, long), (int marriages, int branches)> Ties = new();

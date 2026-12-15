@@ -1,4 +1,4 @@
-// Ported from the EmpireCraft mod: Scripts/Data/CityPopulationData.cs @ 55d6d4f8. Body kept line-for-line for three-way sync;
+// Ported from the EmpireCraft mod: Scripts/Data/CityPopulationData.cs @ 2965dd88. Body kept line-for-line for three-way sync;
 // see Port/manifest.json and Tools/PortTool.
 using System.Collections.Generic;
 using Newtonsoft.Json;
@@ -71,6 +71,10 @@ public class CityPopulationData
     public float construction_carry;
     // 神力"增加人口"刷上去、超出住房的那部分人另给的容量(人)：留得住，不按超员回落(见 CityResourcePowers、CityPatch.getPopulationMaximum)
     public float brush_capacity;
+    // 头一回用到另给的容量时本文化的住房水平：之后研究出来的近代住房科技也让这部分一起涨(见 UrbanizationSystem.Scaled)
+    public float brush_density;
+    // 另加的富庶度(-1~1，城池窗口「营建」页拉滑条定的，见 CityConstructionSystem.SetWealth)；0 = 没调过
+    public float wealth_bonus;
     // 收成(交粮仓之前)：本次经济结算以来收下的，与上次结算折成每年的(按余粮征粮赋用，见 GranarySystem.Collect；-1 = 还没结算过)
     public float harvest_gross_pending;
     public float last_harvest_gross = -1f;

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ShuiTuSystem.Outlets.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Nomads/ShuiTuSystem.Outlets.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -517,7 +517,7 @@ public static partial class ShuiTuSystem
             {
                 if (member?.Record == null || member.IsGone() || member == empire.CoreKingdom ||
                     member.GetOrCreate().shuitu_nomadized_at < 0d || member.GetRegime()?.type != RegimeType.YouMu ||
-                    !member.HasRuler() || member.Capital == null ||
+                    !member.HasRulerPerson() || member.Capital == null ||
                     member.IsFactionRebelling() || member.IsLocalRebelling() || !RebellionSystem.CanAttempt(member) ||
                     EcRandom.value >= chance) continue;
                 string name = member.GetKingdomName();
@@ -542,7 +542,7 @@ public static partial class ShuiTuSystem
             foreach (Realm vassal in FeudalVassalService.GetDirectVassals(lord).ToList())
             {
                 if (!Valid(vassal) || vassal.GetOrCreate().shuitu_nomadized_at < 0d ||
-                    vassal.GetRegime()?.type != RegimeType.YouMu || !vassal.HasRuler() || vassal.HasEnemies() ||
+                    vassal.GetRegime()?.type != RegimeType.YouMu || !vassal.HasRulerPerson() || vassal.HasEnemies() ||
                     EcRandom.value >= VassalSplit) continue;
                 War war = EmpireWorld.Current.StartWar(vassal, lord, WarKinds.Normal);
                 if (war == null) continue;

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/WallPassage.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Terrain/WallPassage.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Time = EmpireCraft.Core.FrameClock;
 using System;
@@ -107,6 +107,62 @@ public static class WallPassage
             if (WallGateSystem.LetsThrough(keeper, side)) return true;
         return false;
     }
+
+    // 交给后台寻路的一份(见 FrontSystem.March)：拷下来以后不再改
+    internal sealed class Copy
+    {
+        private readonly byte[] _pairs;
+        private readonly bool[] _walled;
+        private readonly Dictionary<int, Cell[]> _keepers;
+        private readonly ZoneGrid _zones;
+
+        internal Copy(byte[] pairs, bool[] walled, Dictionary<int, Cell[]> keepers, ZoneGrid zones)
+        {
+            _pairs = (byte[])pairs.Clone();
+            _walled = (bool[])walled.Clone();
+            _keepers = new Dictionary<int, Cell[]>(keepers);
+            _zones = zones;
+        }
+
+        // 主线程：对 side 开着门的地块对
+        internal HashSet<int> OpenTo(Realm side)
+        {
+            var asked = new Dictionary<Cell, bool>();
+            var open = new HashSet<int>();
+            foreach (KeyValuePair<int, Cell[]> pair in _keepers)
+            foreach (Cell keeper in pair.Value)
+            {
+                if (!asked.TryGetValue(keeper, out bool lets)) asked[keeper] = lets = WallGateSystem.LetsThrough(keeper, side);
+                if (!lets) continue;
+                open.Add(pair.Key);
+                break;
+            }
+            return open;
+        }
+
+        // 同 BlocksKnown；unknown：这对挨着城墙、主线程还没算过(后台不能替它算)
+        internal bool Blocks(Cell from, Cell to, HashSet<int> open, out bool unknown)
+        {
+            unknown = false;
+            int dx = to.X - from.X, dy = to.Y - from.Y;
+            int slot = from.Index * 9 + (dx + 1) * 3 + dy + 1;
+            if (slot < 0 || slot >= _pairs.Length || to.Index < 0 || to.Index >= _walled.Length) return false;
+            switch (_pairs[slot])
+            {
+                case Open: return false;
+                case Walled: return true;
+                case Gated: return !open.Contains(slot);
+            }
+            unknown = _walled[from.Index] || _walled[to.Index] ||
+                      dx != 0 && dy != 0 && (Has(_zones.Get(to.X, from.Y)) || Has(_zones.Get(from.X, to.Y)));
+            return false;
+        }
+
+        private bool Has(Cell zone) => zone != null && zone.Index >= 0 && zone.Index < _walled.Length && _walled[zone.Index];
+    }
+
+    // 地图上没有城墙时为空
+    internal static Copy TakeCopy() => Ensure() ? new Copy(_pairs, _walled, Keepers, EmpireWorld.Current.Zones) : null;
 
     private static byte State(Cell from, Cell to, out int slot)
     {

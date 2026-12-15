@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/DynastyNaming.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Naming/DynastyNaming.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Time = EmpireCraft.Core.FrameClock;
 using System.Collections.Generic;
@@ -47,7 +47,6 @@ public static class DynastyNaming
         empire?.CoreKingdom?.GetRegime()?.type == RegimeType.HuaxiaOrigin;
 
     // 穿越政权(元老院选主席)：在位主席、历任主席(见 TransmigrantSystem.Governs)
-#if EC_PENDING
     public static string Term(Empire empire, string key)
     {
         // 剧本定下的元首职位(满洲国皇帝照旧，英国国王、伊朗沙阿)：调用处都按文本键取，这里登记一个本帝国的键(见 RepublicSystem.CustomHeadTitle)
@@ -60,7 +59,6 @@ public static class DynastyNaming
         return TransmigrantSystem.Governs(empire) && LM.Has(key + "_transmigrant") ? key + "_transmigrant"
             : HuaxiaOriginEmpire(empire) && LM.Has(key + "_huaxia_origin") ? key + "_huaxia_origin" : key;
     }
-#endif
 
     // 制度线专属称谓：日本线的国家类别、官名在文本键后加 "_japan"(天皇、国司、大名、国……见各政体 OfficialType.csv)
     public static string LineSuffix(Realm kingdom)
@@ -102,7 +100,56 @@ public static class DynastyNaming
         if (kingdom?.Record == null || kingdom.IsGone()) return null;
         // 剧本开局奉别教的古帝国，奉伊斯兰之前不称哈里发国、哈里发(见 CaliphateFaith)
         if (CaliphateFaith.PreIslamic(kingdom) && LM.Has(key + CaliphateFaith.PreIslamicSuffix)) return key + CaliphateFaith.PreIslamicSuffix;
+        // 剧本定下的称谓样式(奥斯曼称帝国、苏丹，萨法维称沙阿，见 EmpireData.title_style)
+        if (TitleStyle(kingdom) is string style && LM.Has(key + style)) return key + style;
         return CultureVariant(key, CultureService.GetRealmCulture(kingdom));
+    }
+
+    // 多元帝国称帝国(见 MultiethnicTitleRules)：本称不是帝国的君主制各线——哈里发国、汗国、至高王国、日本的朝廷；
+    // 华夏(本族或朝廷照华夏制度，称朝)、共和、原始部落、幕府、穿越、殖民、公司不在此列，封建制本来就称帝国
+    public const string MultiethnicEmpireKey = "multiethnic_empire";
+
+    private static bool MultiethnicRegime(RegimeType? type) =>
+        type is RegimeType.Arabic or RegimeType.YouMu or RegimeType.NomadFeudalism or RegimeType.OriginFeudalism or RegimeType.LvLing;
+
+    // 帝国年度结算(RealmNamingSystem.Yearly)：重定多元称帝国的记号，改了就重取国号后缀
+    public static void YearlyMultiethnic(Empire empire)
+    {
+        if (empire?.data == null || empire.CoreKingdom == null || empire.CoreKingdom.IsGone()) return;
+        bool was = empire.data.multiethnic_title, next = false;
+        if (MultiethnicEligible(empire))
+        {
+            (int total, int foreign) = CompositeEmpireService.ForeignCities(empire);
+            next = MultiethnicTitleRules.Styled(was,
+                empire.data.composite_integration_stage >= CompositeEmpireIntegrationStage.CompositeEmpire, total, foreign);
+        }
+        if (next == was) return;
+        empire.data.multiethnic_title = next;
+        empire.data.empire_type_key = "";
+    }
+
+    private static bool MultiethnicEligible(Empire empire)
+    {
+        Realm core = empire.CoreKingdom;
+        if (!MultiethnicRegime(core.GetRegime()?.type) || RepublicSystem.IsRepublic(empire)) return false;
+        if (InstitutionSystem.GetCultureLine(CultureService.GetRealmCulture(core)) == "Huaxia") return false;
+        string court = InstitutionSystem.GetPrimaryCulture(empire);
+        return !CultureService.IsValidCulture(court) || InstitutionSystem.GetCultureLine(court) != "Huaxia";
+    }
+
+    // 这个国家是称帝国的多元帝国的中央(政体改了的等年度结算重定，这里先按政体拦)
+    public static bool MultiethnicStyled(Realm core)
+    {
+        Empire empire = core?.GetEmpire();
+        return empire?.data?.multiethnic_title == true && empire.CoreKingdom == core && MultiethnicRegime(core.GetRegime()?.type);
+    }
+
+    // 帝国中央的称谓样式后缀("_sultan")；成员与没定样式的为 null(称号只有中央有)
+    public static string TitleStyle(Realm kingdom)
+    {
+        Empire empire = kingdom?.GetEmpire();
+        string style = empire?.data?.title_style;
+        return string.IsNullOrWhiteSpace(style) || empire.CoreKingdom != kingdom ? null : "_" + style;
     }
 
     // 帝国名按部落、部落联盟称的原始政体：华夏，连同从部落起步的游牧、阿拉伯
@@ -130,6 +177,8 @@ public static class DynastyNaming
         if (type == KingdomType.ClassicalRepublic_centre && kingdom?.GetEmpire() is Empire principate &&
             principate.CoreKingdom == kingdom && principate.IsPrincipate() && LM.Has(type + "_principate"))
             return CultureVariant(kingdom, type + "_principate") ?? type + "_principate";
+        // 多元帝国：国号后缀照中央的类别取的各线(阿拉伯、游牧)，中央自己的类别也称帝国(见 MultiethnicStyled)
+        if (MultiethnicStyled(kingdom) && kingdom.GetRegime()?.centre_empire_separate == false) return MultiethnicEmpireKey;
         if (CultureVariant(kingdom, type.ToString()) is string cultureKey) return cultureKey;
         if (LineSuffix(kingdom) is string lineSuffix && LM.Has(type + lineSuffix)) return type + lineSuffix;
         if (type is KingdomType.Origin_centre or KingdomType.Origin_kingdom && HuaxiaOrigin(kingdom) &&
@@ -145,8 +194,27 @@ public static class DynastyNaming
             _ => null
         };
         if (key == null) return type.ToString();
-        string stage = StageSuffix(StageOf(kingdom));
-        return stage != null && LM.Has($"{key}_{stage}") ? $"{key}_{stage}" : type.ToString();
+        return StagedKey(key, kingdom) ?? type.ToString();
+    }
+
+    // 宋制：三省六部阶段里行政区称"路"的帝国(宋、金，见 KingdomExtraData.circuit_lu)，称谓先找 "_song" 的，没有的照唐
+    // (用户 2026-12-11 "宋朝是路，唐朝是道"：以前宋金各路显示成"两浙西路 道")
+    private const string SongStage = "song";
+
+    private static bool CircuitLu(Realm kingdom)
+    {
+        Empire empire = kingdom?.Record != null && kingdom.IsInEmpire() ? kingdom.GetEmpire() : null;
+        Realm core = empire?.CoreKingdom ?? kingdom;
+        return core?.Record != null && core.GetOrCreate().circuit_lu;
+    }
+
+    private static string StagedKey(string key, Realm kingdom)
+    {
+        HuaxiaCourtStage stageOf = StageOf(kingdom);
+        string stage = StageSuffix(stageOf);
+        if (stage == null) return null;
+        if (stageOf == HuaxiaCourtStage.Tang && CircuitLu(kingdom) && LM.Has($"{key}_{SongStage}")) return $"{key}_{SongStage}";
+        return LM.Has($"{key}_{stage}") ? $"{key}_{stage}" : null;
     }
 
     private static string StageSuffix(HuaxiaCourtStage stage) => stage switch
@@ -196,9 +264,20 @@ public static class DynastyNaming
             Army army => army.GetRealm(),
             _ => null
         };
-        string stage = StageSuffix(StageOf(kingdom));
+        HuaxiaCourtStage stageOf = StageOf(kingdom);
+        string stage = StageSuffix(stageOf);
         if (stage == null) return key;
         KingdomType realmType = kingdom?.GetKingdomType() ?? KingdomType.default_country_post;
+        // 宋制(行政区称路)：有 "_song" 称谓的先用(转运使、知县、知府)；都护府、羁縻州照唐
+        if (stageOf == HuaxiaCourtStage.Tang && CircuitLu(kingdom) &&
+            realmType != KingdomType.LvLing_duhufu && realmType != KingdomType.LvLing_jimizhou)
+        {
+            string song = officeType == 8 && city != null && city.Realm?.Capital == city &&
+                          city.GetCitySuffixKey() == "city_suffix_prefecture"
+                ? $"{key}_fu_{SongStage}"
+                : $"{key}_{SongStage}";
+            if (LM.Has(song)) return song;
+        }
         string variant = officeType switch
         {
             6 when realmType == KingdomType.LvLing_duhufu => $"{key}_duhufu_{stage}",
@@ -231,8 +310,8 @@ public static class DynastyNaming
     {
         HuaxiaCourtStage stage = StageOf(core);
         if (stage == HuaxiaCourtStage.Zhou) return "";
-        string key = StageSuffix(stage) is string suffix ? "dynasty_capital_" + suffix : null;
-        return key != null && LM.Has(key) ? LM.Get(key) : null;
+        string key = StagedKey("dynasty_capital", core);
+        return key != null ? LM.Get(key) : null;
     }
 }
 }

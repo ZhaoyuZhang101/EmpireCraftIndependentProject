@@ -140,7 +140,7 @@ internal static class WorldMapHistory
     private static void NameHouse(ModRealm realm)
     {
         string family = WorldMapScenario.HouseOf(realm.data);
-        Person ruler = realm.kingdom.Ruler;
+        Person ruler = realm.kingdom.RulerBody();
         if (string.IsNullOrWhiteSpace(family) || ruler == null || ruler.IsGone()) return;
         ruler.CheckSpecificClan();
         SpecificClan clan = ruler.GetSpecificClan();
@@ -153,11 +153,13 @@ internal static class WorldMapHistory
     // 中途开局(117 年的汉安帝)：开国之君是史书里的第一位，今上不算开国(没有开国之君特质、开国宽限，身后不按开国定谥)，按常例重评
     private static void NotFounder(Empire empire, EmpireCraftHistory founder)
     {
-        empire.data.founder_actor_id = founder.id;
-        empire.data.dynasty_founder_actor_id = founder.id;
+        // 编号与族谱身份一起改(前史的假编号没有族谱身份)：身份还记着今上的话，按身份认人会把今上认成开国之君
+        empire.SetFounder(founder.id, founder.identity_id);
+        empire.SetDynastyFounder(founder.id, founder.identity_id);
         if (empire.data.currentHistory != null) empire.data.currentHistory.is_first = false;
-        Person emperor = empire.Emperor;
-        if (emperor == null || emperor.IsGone() || !emperor.HasTrait(RulerTraitSystem.Founder)) return;
+        // 按人(今上可能没有实体)
+        PersonView emperor = empire.EmperorPerson;
+        if (!emperor.Alive || !emperor.HasTrait(RulerTraitSystem.Founder)) return;
         emperor.RemoveTrait(RulerTraitSystem.Founder);
         RulerTraitSystem.OnCrowned(empire, emperor);
     }
@@ -229,7 +231,7 @@ internal static class WorldMapHistory
     {
         try
         {
-            if (LocalizedTextManager.instance == null || ModClass._declare == null) return;
+            if (LocalizedTextManager.instance == null || GameData.Folder == null) return;
             WorldMapData.EnsureLoaded();
             bool traditional = Language() == "ch";
             foreach (WorldMapReign reign in WorldMapData.Dynasties.SelectMany(dynasty => dynasty.rulers))
@@ -270,7 +272,7 @@ internal static class WorldMapHistory
     private static void Genealogy(ModRealm realm, int eraYear, HashSet<string> living)
     {
         string fatherPid = realm.data.ruler?.father;
-        Person ruler = realm.kingdom.Ruler;
+        Person ruler = realm.kingdom.RulerBody();
         if (string.IsNullOrEmpty(fatherPid) || ruler == null || ruler.IsGone()) return;
         ruler.CheckSpecificClan();
         SpecificClan clan = ruler.GetSpecificClan();

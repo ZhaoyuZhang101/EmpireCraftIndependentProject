@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/WartimeCustodySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/WarGoals/WartimeCustodySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -127,7 +127,8 @@ public static class WartimeCustodySystem
         // 法理
         KingdomTitle title = city.GetTitle();
         Realm dejure = title?.main_kingdom;
-        if (dejure == null && title?.owner != null && !title.owner.IsGone()) dejure = title.owner.Realm;
+        // 主人按人认(见 TitleHolders)
+        if (dejure == null && title != null) dejure = TitleHolders.OwnerRealm(title);
         if (CanReceive(dejure, empire, core)) return dejure;
 
         bool capturerOk = CanReceive(capturer, empire, core);

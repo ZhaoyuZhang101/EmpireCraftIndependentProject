@@ -349,6 +349,11 @@ namespace EmpireCraft.Core
         static EmpireWorld World=>EmpireWorld.Current??throw new InvalidOperationException("No current world");
         public static void SetRuler(this Realm realm,Person person,bool fromLoad=false)=>WorldOps.SetRuler(World,realm,person);
         public static void RemoveRuler(this Realm realm)=>WorldOps.Dethrone(World,realm);
+        // The base game's Kingdom.clearKingData, called before a successor is seated (mod EmpireCraftKingdomBehCheckKing).
+        public static void clearKingData(this Realm realm){if(realm?.Ruler!=null)realm.RemoveRuler();}
+        // The base game's Kingdom.generateColor: a fresh colour of its own (the mod gives one to realms leaving a union), made
+        // from the realm's number and the month as City.MakeOwnRealm does for a new realm.
+        public static void generateColor(this Realm realm){if(realm==null)return;unchecked{uint h=(uint)realm.Id*2654435761u^(uint)World.Month*40503u;realm.Color=(((h&0x7F)+0x60)<<16)|((((h>>8)&0x7F)+0x60)<<8)|(((h>>16)&0x7F)+0x60);}}
         public static void SetCapital(this Realm realm,City city)=>WorldOps.MoveCapital(World,realm,city);
         public static void JoinAttackers(this War war,Realm realm){if(war.Alive&&!realm.IsGone()&&!war.HasRealm(realm))WorldOps.JoinWar(World,war,realm,true);}
         public static void JoinDefenders(this War war,Realm realm){if(war.Alive&&!realm.IsGone()&&!war.HasRealm(realm))WorldOps.JoinWar(World,war,realm,false);}
@@ -420,12 +425,12 @@ namespace EmpireCraft.Core
         // already handling moves as it is.
         public static Func<City,Realm,bool,bool,bool> JoinHandler;
         static readonly HashSet<City> Joining=new HashSet<City>();
-        public static void JoinRealm(this City city,Realm realm,bool captured=false,bool rebellion=false)
+        public static void JoinRealm(this City city,Realm realm,bool pCaptured=false,bool rebellion=false)
         {
             if(city==null||realm==null||city.Realm==realm)return;
             if(JoinHandler!=null&&Joining.Add(city))
             {
-                try{if(!JoinHandler(city,realm,captured,rebellion))return;}
+                try{if(!JoinHandler(city,realm,pCaptured,rebellion))return;}
                 finally{Joining.Remove(city);}
             }
             city.SetKingdom(realm);
@@ -439,16 +444,18 @@ namespace EmpireCraft.Core
         {
             if(city==null||realm==null||!city.Alive||!realm.Alive||city.Realm==realm)return;
             BeforeSetKingdom?.Invoke(city,realm);
-            WorldOps.TransferCity(World,city,realm);
+            WorldOps.TransferCity(World,city,realm);city.timestamp_kingdom=World.Month;
             AfterSetKingdom?.Invoke(city);
         }
         // A city taken in war. The handler (the ported capture rules: tribes submit instead, city states, feudal conquest,
         // raids that sack and leave, wartime custody ...) decides what happens; without one the taker simply gets the city.
-        public static Func<City,Realm,bool> CaptureHandler;
+        // It may hand the city to another realm than the one whose troops took it (a vassal fights for its overlord).
+        public delegate bool CaptureRule(City city,ref Realm taker);
+        public static CaptureRule CaptureHandler;
         public static void FinishCapture(this City city,Realm taker)
         {
             if(city==null||taker==null||!city.Alive||!taker.Alive||city.Realm==taker)return;
-            if(CaptureHandler!=null&&!CaptureHandler(city,taker))return;
+            if(CaptureHandler!=null&&!CaptureHandler(city,ref taker))return;
             city.JoinRealm(taker,true);
         }
         // What the base game did around a change of hands that is a matter of display or of its own bookkeeping here:

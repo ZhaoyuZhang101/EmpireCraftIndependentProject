@@ -28,6 +28,7 @@ public static class FlagAncient
         public long Seed, ChargeSeed;
         public int A, B, Cc;
         public bool Damask, Frame2, Corners;
+        public int Trim = -1;   // 镶边、角饰、飘带的颜色；-1 = 照规则抽
         public string[] Signature;
     }
 
@@ -182,17 +183,30 @@ public static class FlagAncient
         return null;
     }
 
-    // 汉字旗用的字(用户 2026-12-08 "古代华夏百分百用汉字旗")：先照 SealChar 取国号里的篆字，
-    // 取不到就退到国号里任一个字库收的字(含大、国、朝、王)，再不行写"王"
-    public static char? HanChar(string name)
+    // 华夏古代色池连同旧金、骨白、朱、墨(华夏立宪以后的新式国旗把颜色换成这里头最近的，见 FlagForge)
+    public static int[] HuaxiaPalette()
     {
-        char? ch = SealChar(name);
-        if (ch.HasValue) return ch;
-        if (!string.IsNullOrEmpty(name))
-            foreach (char c in name)
-                if (FlagKit.HasSeal(c)) return c;
-        foreach (char c in "王國国")
-            if (FlagKit.HasSeal(c)) return c;
+        List<int> all = new(Cultures["华夏"].Colours) { GOLD, BONE, RED_SUN, INK_BLACK };
+        return all.ToArray();
+    }
+
+    // 与旗底明暗差得开的一色(没有就照底色深浅给骨白或墨)
+    private static int Contrasting(int ground, PyRandom rnd, int[] pool, params int[] extra)
+    {
+        List<int> picks = new();
+        foreach (int c in pool)
+            if (Math.Abs(Lum(c) - Lum(ground)) > 0.22 && c != ground) picks.Add(c);
+        foreach (int c in extra)
+            if (Math.Abs(Lum(c) - Lum(ground)) > 0.22 && c != ground) picks.Add(c);
+        return picks.Count > 0 ? rnd.Choice(picks) : IsDark(ground) ? BONE : INK_BLACK;
+    }
+
+    // 退一步：国号里篆书字库收了的任何一个字(大、国、朝、王也算)
+    public static char? AnySealChar(string name)
+    {
+        if (string.IsNullOrEmpty(name)) return null;
+        foreach (char ch in name)
+            if (FlagKit.HasSeal(ch)) return ch;
         return null;
     }
 
@@ -335,22 +349,42 @@ public static class FlagAncient
 
     private static string HuaxiaCharge(FlagArt f, double cx, double cy, double size, int ink, int ground, PyRandom rnd, string name)
     {
-        // 独立游戏(用户 2026-12-08 "古代华夏百分百用汉字旗""立宪后才可用图案")：古代华夏的旗一律写字，
-        // 字库一个字也取不到时才照模组的纹样池抽
-        char? ch = HanChar(name);
-        List<string> pool = new();
-        if (ch.HasValue) pool.Add("glyph");
-        else pool.AddRange(new[] { "constellation", "trigram", "ding", "bi", "yue", "sunmoon", "dragon", "bagua", "dipper", "sanchen", "sanchen", "longqi", "longqi" });
-        string kind = rnd.Choice(pool);
+        // 华夏古旗一律写国号(用户 2026-12-08 "华夏国旗改为百分百使用汉字旗，立宪后改用图案")：先挑不是大/国/朝/王的字，
+        // 没有就退一步用这几个字，篆书字库一个字都没收的国号才用纹样
+        char? ch = SealChar(name) ?? AnySealChar(name);
+        List<string> pool = new() { "constellation", "trigram", "ding", "bi", "yue", "sunmoon", "dragon", "bagua", "dipper", "sanchen", "sanchen", "longqi", "longqi" };
+        string kind = ch.HasValue ? "glyph" : rnd.Choice(pool);
         double s = size;
         switch (kind)
         {
             case "glyph":
             {
-                string holder = rnd.Choice(new[] { "ring", "seal", "none" });
-                if (holder == "ring" && s > 0.6) f.Disc(cx, cy, 14 * s, ink, ground);
-                else if (holder == "seal" && s > 0.6) f.Seal(cx, cy, 13 * s, ink, ground);
-                f.SealGlyph(ch.Value, cx, cy + 0.4, holder != "none" ? 23 * s : 28 * s, ink);
+                // 一律写字以后配色单调(用户 2026-12-08 "改后的配色怎么更单调了")：字底多一半是色地——
+                // 朱印(方)、色地圆，从华夏色池与朱、骨白里挑一色与旗底明暗差得开的作底，字换成与字底对比的颜色；
+                // 不加底的字也不只金与墨，旗底深的可写骨白，浅的可写朱
+                string holder = rnd.Choice(new[] { "ring", "seal", "none", "stamp", "stamp", "stamp", "round", "round", "round" });
+                if (s <= 0.6 && holder != "none") holder = "plain";
+                int glyphInk = ink;
+                if (holder is "stamp" or "round")
+                {
+                    int fill = Contrasting(ground, rnd, Cultures["华夏"].Colours, RED_SUN, RED_SUN, RED_SUN, RED_SUN, BONE, BONE, BONE, C("#2E6A5E"), C("#22284E"));
+                    glyphInk = IsDark(fill) ? rnd.Choice(new[] { GOLD, BONE, BONE }) : rnd.Choice(new[] { INK_BLACK, DRAGON_LINE, RED_SUN });
+                    if (Math.Abs(Lum(glyphInk) - Lum(fill)) < 0.3) glyphInk = IsDark(fill) ? BONE : INK_BLACK;
+                    if (holder == "stamp") f.Seal(cx, cy, 13 * s, glyphInk, fill);
+                    else f.Disc(cx, cy, 14 * s, glyphInk, fill);
+                }
+                else
+                {
+                    if (holder != "plain" && rnd.Random() < 0.7)
+                    {
+                        int alt = IsDark(ground) ? BONE : RED_SUN;
+                        if (Math.Abs(Lum(alt) - Lum(ground)) > 0.3) glyphInk = alt;
+                    }
+                    if (holder == "ring") f.Disc(cx, cy, 14 * s, glyphInk, ground);
+                    else if (holder == "seal") f.Seal(cx, cy, 13 * s, glyphInk, ground);
+                }
+                bool framed = holder is "ring" or "seal" or "stamp" or "round";
+                f.SealGlyph(ch.Value, cx, cy + 0.4, framed ? 23 * s : 28 * s, glyphInk);
                 break;
             }
             case "constellation": Constellation(f, cx, cy, 34 * s, ink, rnd); break;
@@ -704,6 +738,29 @@ public static class FlagAncient
 
     private static readonly int[] StarCounts = { 5, 7, 9, 12 };
 
+    // 镶边、角饰、飘带用的颜色：亲手定过的照定的，不然照规则抽
+    public static int TrimOf(Design d) => d.Trim >= 0 ? d.Trim : InkFor(Cultures[d.Culture], d.A, new PyRandom(d.ChargeSeed + 2));
+
+    // 这面旗上有没有用到镶边色的地方(条件同 Render 里画镶边的各处)
+    public static bool HasTrim(Design d)
+    {
+        if (d.Shape == "yaqi" || d.Deco is not ("none" or "top_bar")) return true;
+        bool plainEdge = d.Shape is "plain" or "swallowtail" or "arched";
+        if (d.Frame2 && plainEdge) return true;
+        return d.Corners && plainEdge ? d.Culture is "华夏" or "伊斯兰" or "埃及" or "西方" : d.Deco == "top_bar";
+    }
+
+    // 镶边色从哪些颜色里挑：本文化的金属色与深色
+    public static int[] TrimPalette(string culture)
+    {
+        List<int> all = new();
+        foreach (int c in Cultures[culture].Metals)
+            if (!all.Contains(c)) all.Add(c);
+        foreach (int c in Cultures[culture].Darks)
+            if (!all.Contains(c)) all.Add(c);
+        return all.ToArray();
+    }
+
     public static FlagImage Render(Design d)
     {
         Culture spec = Cultures[d.Culture];
@@ -731,6 +788,7 @@ public static class FlagAncient
         List<string> sig = new();
         foreach (Spot spot in spots)
         {
+            if (FlagArt.NoCharge) continue;
             if (spot.Stars)
             {
                 f.Focus(AW / 2.0, AH / 2.0, 26);
@@ -751,7 +809,7 @@ public static class FlagAncient
             PyRandom crnd = new(d.ChargeSeed);
             sig.Add(spec.Charge(f, spot.X, spot.Y, spot.Size, ink, ground, crnd, d.Name));
         }
-        int decoColor = InkFor(spec, d.A, new PyRandom(d.ChargeSeed + 2));
+        int decoColor = TrimOf(d);
         switch (d.Deco)
         {
             case "clouds": f.Clouds(decoColor); break;
@@ -783,6 +841,7 @@ public static class FlagAncient
         }
         else if (d.Deco == "top_bar") f.Rect(0, 0, AW, 3, decoColor);
         d.Signature = new[] { d.Layout, sig.Count > 0 ? sig[0] : "", HueOf(d.A), HueOf(d.B) };
+        if (FlagCanvas.Blank) return null;
         switch (d.Shape)
         {
             case "yaqi": return FlagFinish.Shaped(f.Canvas, FlagFinish.Shape.Plain, new List<FlagFinish.Extra> { Streamers(decoColor) }, true);

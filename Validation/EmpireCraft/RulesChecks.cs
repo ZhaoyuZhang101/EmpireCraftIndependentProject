@@ -1222,7 +1222,7 @@ public static partial class RulesChecks
             if (CorpsSystem.CannotFundWar(r)) return "cannot fund a war";
             if (!(bool)needed.Invoke(null, new object[] { r })) return "no war needed (troops " + r.Warriors() + ", wars " + r.Wars.Count + ")";
             if (EmpireCraftPlotsAddition.GetWarTarget(r) == null) return "no target among " + w.NeutralRealms(r).Count + " neutral realms";
-            return (bool)canStart.Invoke(null, new object[] { king, null }) ? "could start" : "other condition";
+            return (bool)canStart.Invoke(null, new object[] { new SchemeContext { Asset = PlotKinds.Library.get("empirecraft_war"), Def = DecisionSystem.SchemeOf("empirecraft_war"), Person = PersonView.Of(king), Role = SchemeRole.King, Realm = r, City = r.Capital } }) ? "could start" : "other condition";
         }
         string Target(Realm a, Realm b)
         {

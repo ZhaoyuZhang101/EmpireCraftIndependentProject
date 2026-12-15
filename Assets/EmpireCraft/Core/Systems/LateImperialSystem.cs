@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/LateImperialSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Court/LateImperialSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -44,23 +44,48 @@ public static class LateImperialSystem
               (actor.HasTrait(RulerQualitySystem.Wise) ? 8f : 0f) - (RulerQualitySystem.IsBad(actor) ? 8f : 0f) +
               Mathf.Min(actor.Renown, 500) * 0.01f;
 
-    // 暗定储君(储君复查时，见 EmpireCraftKingdomBehCheckHeir)：十年一议，储君不在了就当场再定
-#if EC_PENDING
+    // 才具(人物视图)：有实体的同上；没有实体的皇子(虚拟族人)按人物表记的本事、特质、名望算。
+    // 出生就在族谱里的皇子(添丁直接记成虚拟子嗣，见 VirtualGenealogySystem.AddRoyalChild)人物表里没记本事：
+    // 按族谱编号定一份固定的本事(见 InnateStat)，不再一律按零算、永远比不过地图上的皇子
+    public static float Ability(PersonView person)
+    {
+        if (person.Body != null) return Ability(person.Body);
+        if (!person.Alive) return 0f;
+        bool recorded = person.Record != null && (person.Record.stewardship != 0 || person.Record.warfare != 0 ||
+                                                  person.Record.intelligence != 0 || person.Record.diplomacy != 0);
+        float stats = recorded
+            ? person.Stat("intelligence") + person.Stat("stewardship") + person.Stat("diplomacy") + person.Stat("warfare")
+            : InnateStat(person, 1) + InnateStat(person, 2) + InnateStat(person, 3) + InnateStat(person, 4);
+        return stats + (person.HasTrait(RulerQualitySystem.Wise) ? 8f : 0f) - (RulerQualitySystem.IsBad(person) ? 8f : 0f) +
+               Mathf.Min(person.Renown, 500) * 0.01f;
+    }
+
+    // 没记本事的虚拟皇子的一项本事：按族谱编号(没有的按人物编号)定，同一个人每回都一样，每项 2~8
+    // (原版各族的本事底数多在 2~5，加上特质、成长与地图上的人相当)
+    private static int InnateStat(PersonView person, int salt)
+    {
+        long id = person.Identity?.id ?? person.Id;
+        ulong seed = unchecked((ulong)id * 0x9E3779B97F4A7C15UL + (ulong)salt * 0xBF58476D1CE4E5B9UL);
+        seed ^= seed >> 31;
+        return 2 + (int)((seed >> 33) % 7UL);
+    }
+
+    // 暗定储君(储君复查时，见 EmpireCraftKingdomBehCheckHeir)：十年一议，储君不在了就当场再定。
+    // 虚拟皇子不落成，按人物视图一起比才具；暗定的人按族谱身份记(立储不落成，即位才落成)
     public static void Designate(Realm kingdom)
     {
         if (!SecretSuccession(kingdom)) return;
         var data = kingdom.GetOrCreate();
-        bool current = data.designated_heir_id >= 0 && EmpireWorld.Current.PersonByKey(data.designated_heir_id) is Person heir && heir.Alive;
+        bool current = kingdom.DesignatedHeirPerson().Alive;
         if (current && data.secret_heir_at >= 0d && GameClock.YearsSince(data.secret_heir_at) < DesignateYears) return;
-        // 十年一议才走到这里：虚拟皇子落成后一起比才具
-        List<Person> candidates = EmpireCraftKingdomBehCheckHeir.HeirCandidates(kingdom, realize: true);
+        List<PersonView> candidates = EmpireCraftKingdomBehCheckHeir.HeirCandidatePeople(kingdom);
         if (candidates.Count == 0) return;
-        List<Person> adults = candidates.Where(actor => actor.IsAdult()).ToList();
-        Person pick = (adults.Count > 0 ? adults : candidates).OrderByDescending(Ability).ThenByDescending(actor => actor.Age()).First();
-        data.designated_heir_id = pick.Key;
+        List<PersonView> adults = candidates.Where(person => person.Adult).ToList();
+        PersonView pick = (adults.Count > 0 ? adults : candidates).OrderByDescending(person => Ability(person))
+            .ThenByDescending(person => person.Age).First();
+        kingdom.DesignateHeir(pick);
         data.secret_heir_at = GameClock.Now;
     }
-#endif
 
     #endregion
 

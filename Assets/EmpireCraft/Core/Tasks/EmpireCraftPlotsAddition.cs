@@ -23,57 +23,57 @@ namespace EmpireCraft.Core
         public static PlotKind Rebellion;
         private static readonly HashSet<string> s_guardedPlotIds = new HashSet<string>();
 
-        private static Realm FindLocalFactionInfluenceTarget(Person actor)
+        // 国君邀别国入派(kingdom_start_invite_to_faction)的对象：本帝国的核心国(发起人是成员国之主、在本帝国的派系里、名望够)
+        private static Realm FindLocalFactionInfluenceTarget(SchemeContext ctx)
         {
-            if (actor == null || actor.IsGone() || !actor.IsRuler() || !actor.HasFaction() ||
-                actor.Renown < InviteToFactionCost) return null;
-            Realm source = actor.Realm;
-            Empire empire = source?.GetEmpire();
-            if (empire == null || empire.IsArchived() || source == empire.CoreKingdom ||
-                source.Ruler != actor || actor.GetFaction()?.Empire != empire) return null;
+            if (!ctx.RulesRealm || ctx.Person.Renown < InviteToFactionCost) return null;
+            Realm source = ctx.Realm;
+            Empire empire = source.GetEmpire();
+            FixedFaction faction = FactionPeople.FactionOf(ctx.Person);
+            if (empire == null || empire.IsArchived() || source == empire.CoreKingdom || faction == null ||
+                faction.Empire != empire) return null;
             Realm core = empire.CoreKingdom;
             return core != null && !core.IsGone() && core.GetEmpire() == empire ? core : null;
         }
 
-        private static FixedFaction GetLeadingFaction(Person actor)
+        // 这人领着的派系(是派系首领才有；纯净地图下首领可以没有实体)
+        private static FixedFaction GetLeadingFaction(PersonView person)
         {
-            if (actor == null || actor.IsGone() || !actor.HasFaction()) return null;
-            FixedFaction faction = actor.GetFaction();
-            return faction?.GetLeader()?.Key == actor.Key ? faction : null;
+            if (!person.Alive) return null;
+            FixedFaction faction = FactionPeople.FactionOf(person);
+            return faction != null && faction.GetLeaderPerson().Id == person.Id ? faction : null;
         }
 
-        private static bool CanFactionLeaderInfluenceLocalKingdom(Person actor, Realm target)
+        private static bool CanFactionLeaderInfluenceLocalKingdom(PersonView person, Realm target)
         {
-            FixedFaction faction = GetLeadingFaction(actor);
+            FixedFaction faction = GetLeadingFaction(person);
             Empire empire = faction?.Empire;
-            return actor?.Record != null && actor.Renown >= FactionLeaderLocalInfluenceCost &&
+            return person.Renown >= FactionLeaderLocalInfluenceCost &&
                    empire != null && !empire.IsGone() && !empire.IsArchived() &&
                    target != null && !target.IsGone() && target != empire.CoreKingdom &&
                    target.GetEmpire() == empire && target.GetFactionRatioValue(faction) < 100;
         }
 
-        private static Realm FindFactionLeaderLocalInfluenceTarget(Person actor)
+        private static Realm FindFactionLeaderLocalInfluenceTarget(PersonView person)
         {
-            FixedFaction faction = GetLeadingFaction(actor);
+            FixedFaction faction = GetLeadingFaction(person);
             Empire empire = faction?.Empire;
-            if (empire?.kingdoms_list == null || actor?.Record == null ||
-                actor.Renown < FactionLeaderLocalInfluenceCost) return null;
+            if (empire?.kingdoms_list == null || person.Renown < FactionLeaderLocalInfluenceCost) return null;
             return empire.kingdoms_list
-                .Where(target => CanFactionLeaderInfluenceLocalKingdom(actor, target))
+                .Where(target => CanFactionLeaderInfluenceLocalKingdom(person, target))
                 .OrderBy(target => target.GetFactionRatioValue(faction))
                 .ThenByDescending(target => target.PopulationCount())
                 .FirstOrDefault();
         }
 
-        private static bool FindIndependentTitleCultureConversion(Person actor, out KingdomTitle title,
+        private static bool FindIndependentTitleCultureConversion(SchemeContext ctx, out KingdomTitle title,
             out string candidate)
         {
             title = null;
             candidate = null;
-            if (actor == null || actor.IsGone() || !actor.IsRuler()) return false;
-            Realm kingdom = actor.Realm;
-            if (kingdom?.Record == null || kingdom.IsGone() || kingdom.Ruler != actor || kingdom.IsInEmpire())
-                return false;
+            if (!ctx.RulesRealm) return false;
+            Realm kingdom = ctx.Realm;
+            if (kingdom.IsInEmpire()) return false;
 
             title = kingdom.GetMainTitle();
             if (title?.data == null || title.IsGone() || title.title_capital == null ||
@@ -87,14 +87,13 @@ namespace EmpireCraft.Core
             return CultureService.FindTitleCultureConversionCandidate(title, out candidate);
         }
 
-        private static bool FindCultureRestorationCity(Person actor, out City city, out string culture)
+        private static bool FindCultureRestorationCity(SchemeContext ctx, out City city, out string culture)
         {
             city = null;
             culture = null;
-            if (actor == null || actor.IsGone() || !actor.IsRuler()) return false;
-            Realm kingdom = actor.Realm;
-            if (kingdom?.Record == null || kingdom.IsGone() || kingdom.Ruler != actor || kingdom.Cities == null)
-                return false;
+            if (!ctx.RulesRealm) return false;
+            Realm kingdom = ctx.Realm;
+            if (kingdom.Cities == null) return false;
 
             foreach (City candidateCity in kingdom.Cities
                          .Where(item => item?.Record != null && !item.IsGone())
@@ -233,16 +232,7 @@ namespace EmpireCraft.Core
                 return false;
             }
         }
-#endif
 
-        private static bool TryStartSimplePlot(Person actor, PlotKind plotAsset, bool forced)
-        {
-            if (actor == null || actor.IsGone() || plotAsset == null || EmpireWorld.Current?.Plots == null ||
-                actor.Plot?.IsActive() == true) return false;
-            return EmpireWorld.Current.Plots.newPlot(actor, plotAsset, forced) != null;
-        }
-
-#if EC_PENDING
         private static void LogPlotGuardException(string plotId, string stage, Person actor, Exception ex)
         {
             string actorName = actor?.Name ?? "unknown_actor";
@@ -261,59 +251,57 @@ namespace EmpireCraft.Core
 #endif
 
         // 便宜的先查(在不在打仗、能不能求法理)，可取的头衔(要逐个法理算)放最后
-        private static bool CanRunKingdomGetTitlePlot(Person actor) => actor?.Realm != null &&
-            actor.Realm.GetWarsCached(false).Count == 0 && CanContinueKingdomGetTitlePlot(actor);
+        private static bool CanRunKingdomGetTitlePlot(SchemeContext ctx) => ctx.Realm != null &&
+            ctx.Realm.GetWarsCached(false).Count == 0 && CanContinueKingdomGetTitlePlot(ctx);
 
-        private static bool CanContinueKingdomGetTitlePlot(Person actor)
+        private static bool CanContinueKingdomGetTitlePlot(SchemeContext ctx)
         {
-            if (actor == null || actor.IsGone() || !actor.Alive || !actor.IsRuler() || !actor.HasRealm()) return false;
-            Realm kingdom = actor.Realm;
-            if (kingdom == null || kingdom.IsGone() || kingdom.Ruler != actor || !kingdom.CanPursueDeJureTitle()) return false;
-            return actor.canTakeTitle();
+            // 头衔按人(见 TitleHolders)：君主没有实体也判得了
+            PersonView king = RulerOf(ctx);
+            if (!king.Exists || !ctx.Realm.CanPursueDeJureTitle()) return false;
+            return TitleHolders.CanTake(king);
         }
 
         private static Realm FindTitleReclamationTarget(Empire empire) => empire?.kingdoms_list.Find(kingdom =>
             empire.CanReclaimTitlesFrom(kingdom));
 
-        private static Realm FindCrimeExposureTarget(Person actor)
+        private static Realm FindCrimeExposureTarget(SchemeContext ctx)
         {
-            Realm source = actor?.Realm;
-            Empire empire = source?.GetEmpire();
-            if (actor == null || actor.IsGone() || !actor.Alive || !actor.IsRuler() ||
-                source == null || source.IsGone() || source.Ruler != actor || empire == null ||
-                empire.IsGone() || empire.IsArchived() || !actor.HasFaction()) return null;
+            if (!ctx.RulesRealm) return null;
+            Realm source = ctx.Realm;
+            Empire empire = source.GetEmpire();
+            FixedFaction faction = FactionPeople.FactionOf(ctx.Person);
+            if (empire == null || empire.IsGone() || empire.IsArchived() || faction == null) return null;
+            int renown = ctx.Person.Renown;
             return empire.kingdoms_list?.Find(target => target != null && !target.IsGone() &&
-                target != source && target.GetEmpire() == empire && target.Ruler != null && target.Ruler.Alive &&
-                EmpireLawSystem.CanEnforceLawInEmpireScope(target.Ruler, source) &&
-                target.Ruler.GetFaction() != actor.GetFaction() && target.Ruler.Renown / 2 < actor.Renown &&
-                target.Ruler.GetViolateValue() >= 0);
+                target != source && target.GetEmpire() == empire && Exposable(target.RulerPerson(), source, empire, faction, renown));
         }
 
-        private static bool CanRunTributaryTitlePetition(Person actor)
+        // 被举发的别国之主按人认(君主改纯数据后没有实体：派系、名望、违法值读人物表与扩展数据)
+        private static bool Exposable(PersonView accused, Realm source, Empire empire, FixedFaction faction, int renown)
         {
-            if (actor == null || !actor.IsRuler() || !actor.HasRealm()) return false;
-            Realm kingdom = actor.Realm;
-            Empire empire = kingdom?.GetTakenAllianceEmpire();
-            return empire?.GetTributaryPetitionTitle(kingdom) != null;
+            if (!accused.Alive) return false;
+            if (accused.Body is Person body)
+                return EmpireLawSystem.CanEnforceLawInEmpireScope(body, source) && body.GetFaction() != faction &&
+                       body.Renown / 2 < renown && body.GetViolateValue() >= 0;
+            return EmpireLawSystem.CanEnforceLawInEmpireScope(accused, source) &&
+                   FactionPeople.FactionOf(accused, empire) != faction && accused.Renown / 2 < renown &&
+                   (accused.GetIdentity()?.ViolateLevel ?? -1) >= 0;
         }
 
-        private static List<Realm> GetKingdomsRuledByActor(Person actor)
+        private static bool CanRunTributaryTitlePetition(SchemeContext ctx)
         {
-            List<Realm> result = new List<Realm>();
-            if (actor == null || EmpireWorld.Current?.LiveRealms == null)
-            {
-                return result;
-            }
+            if (!ctx.RulesRealm) return false;
+            Empire empire = ctx.Realm.GetTakenAllianceEmpire();
+            return empire?.GetTributaryPetitionTitle(ctx.Realm) != null;
+        }
 
-            foreach (Realm kingdom in EmpireWorld.Current.LiveRealms)
-            {
-                if (kingdom != null && kingdom.Ruler == actor)
-                {
-                    result.Add(kingdom);
-                }
-            }
-
-            return result;
+        // 这人当着君主的各国(共主一身兼领几国)
+        private static List<Realm> GetKingdomsRuledBy(PersonView person)
+        {
+            // 按人认(纯数据君主兼领的国也算，见 KingdomRulers.RealmsOf)
+            if (!person.Alive || EmpireWorld.Current?.LiveRealms == null) return new List<Realm>();
+            return KingdomRulers.RealmsOf(person);
         }
 
         private static Empire FindTakenAllianceEmpireCandidate(Realm kingdom, bool requireGoodOpinion)
@@ -366,74 +354,73 @@ namespace EmpireCraft.Core
                 show_counter = true,
                 plot_retry_action = new PlotRetryAction(PlotCategoryLibrary.diplomacyRetryAction)
             });
-            PlotKinds.Library.add(new PlotKind
+            // 封建外交四项：上下文版定义的样板(2026-12-02 谋划框架，见 DecisionSystem.Schemes.cs)。只读发起人的国：
+            // 条件结果收 SchemeContext，ctx.RulesRealm 即以前的 actor.kingdom.king == actor，ctx.Realm 即 actor.kingdom；
+            // 目标记进 ctx.TargetKingdom，还合适就一直是它，不合适再另找(亲自发起的可以点，见 SchemeDef.Aims)
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "feudal_offer_vassalage",
                 path_icon = "ui/icons/plots/plot_feudal_offer_vassalage",
                 group_id = "empirecraft_diplomacy",
                 is_basic_plot = true,
                 can_be_done_by_king = true,
-                progress_needed = 15f,
-                try_to_start_advanced = TryStartSimplePlot,
-                check_is_possible = actor => actor?.kingdom?.king == actor &&
-                    FeudalVassalService.FindPeacefulSubmissionTarget(actor.kingdom) != null,
-                check_should_continue = actor => actor?.kingdom?.king == actor &&
-                    FeudalVassalService.FindPeacefulSubmissionTarget(actor.kingdom) != null,
-                action = actor => actor?.kingdom?.king == actor &&
-                    FeudalVassalService.Bind(actor.kingdom,
-                        FeudalVassalService.FindPeacefulSubmissionTarget(actor.kingdom))
+                progress_needed = 15f
+            }), new SchemeDef
+            {
+                Aims = ctx => EmpireWorld.Current.kingdoms.list.Where(k => FeudalVassalService.WouldSubmit(ctx.Realm, k)),
+                Possible = ctx => ctx.RulesRealm && ctx.Aimed(k => FeudalVassalService.WouldSubmit(ctx.Realm, k), () => FeudalVassalService.FindPeacefulSubmissionTarget(ctx.Realm)) != null,
+                Continue = ctx => ctx.RulesRealm && ctx.Aimed(k => FeudalVassalService.WouldSubmit(ctx.Realm, k), () => FeudalVassalService.FindPeacefulSubmissionTarget(ctx.Realm)) != null,
+                Execute = ctx => ctx.RulesRealm && FeudalVassalService.Bind(ctx.Realm, ctx.Aimed(k => FeudalVassalService.WouldSubmit(ctx.Realm, k), () => FeudalVassalService.FindPeacefulSubmissionTarget(ctx.Realm)))
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "feudal_tighten_vassalage",
                 path_icon = "ui/icons/plots/plot_feudal_tighten_vassalage",
                 group_id = "empirecraft_diplomacy",
                 is_basic_plot = true,
                 can_be_done_by_king = true,
-                progress_needed = 10f,
-                try_to_start_advanced = TryStartSimplePlot,
-                check_is_possible = actor => actor?.kingdom?.king == actor &&
-                    FeudalVassalService.FindControlTarget(actor.kingdom) != null,
-                check_should_continue = actor => actor?.kingdom?.king == actor &&
-                    FeudalVassalService.FindControlTarget(actor.kingdom) != null,
-                action = actor => actor?.kingdom?.king == actor &&
-                    FeudalVassalService.IncreaseControl(actor.kingdom,
-                        FeudalVassalService.FindControlTarget(actor.kingdom))
+                progress_needed = 10f
+            }), new SchemeDef
+            {
+                Aims = ctx => FeudalVassalService.GetDirectVassals(ctx.Realm).Where(k => FeudalVassalService.CanIncreaseControl(ctx.Realm, k)),
+                Possible = ctx => ctx.RulesRealm && ctx.Aimed(k => FeudalVassalService.CanIncreaseControl(ctx.Realm, k), () => FeudalVassalService.FindControlTarget(ctx.Realm)) != null,
+                Continue = ctx => ctx.RulesRealm && ctx.Aimed(k => FeudalVassalService.CanIncreaseControl(ctx.Realm, k), () => FeudalVassalService.FindControlTarget(ctx.Realm)) != null,
+                Execute = ctx => ctx.RulesRealm && FeudalVassalService.IncreaseControl(ctx.Realm, ctx.Aimed(k => FeudalVassalService.CanIncreaseControl(ctx.Realm, k), () => FeudalVassalService.FindControlTarget(ctx.Realm)))
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "feudal_annex_vassal",
                 path_icon = "ui/icons/plots/plot_feudal_annex_vassal",
                 group_id = "empirecraft_diplomacy",
                 is_basic_plot = true,
                 can_be_done_by_king = true,
-                progress_needed = 25f,
-                try_to_start_advanced = TryStartSimplePlot,
-                check_is_possible = actor => actor?.kingdom?.king == actor &&
-                    FeudalVassalService.FindAnnexTarget(actor.kingdom) != null,
-                check_should_continue = actor => actor?.kingdom?.king == actor &&
-                    FeudalVassalService.FindAnnexTarget(actor.kingdom) != null,
-                action = actor => actor?.kingdom?.king == actor &&
-                    FeudalVassalService.Annex(actor.kingdom,
-                        FeudalVassalService.FindAnnexTarget(actor.kingdom))
+                progress_needed = 25f
+            }), new SchemeDef
+            {
+                Aims = ctx => FeudalVassalService.GetDirectVassals(ctx.Realm).Where(k => FeudalVassalService.CanAnnex(ctx.Realm, k)),
+                Possible = ctx => ctx.RulesRealm && ctx.Aimed(k => FeudalVassalService.CanAnnex(ctx.Realm, k), () => FeudalVassalService.FindAnnexTarget(ctx.Realm)) != null,
+                Continue = ctx => ctx.RulesRealm && ctx.Aimed(k => FeudalVassalService.CanAnnex(ctx.Realm, k), () => FeudalVassalService.FindAnnexTarget(ctx.Realm)) != null,
+                Execute = ctx => ctx.RulesRealm && FeudalVassalService.Annex(ctx.Realm, ctx.Aimed(k => FeudalVassalService.CanAnnex(ctx.Realm, k), () => FeudalVassalService.FindAnnexTarget(ctx.Realm)))
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "feudal_independence_war",
                 path_icon = "ui/icons/plots/plot_feudal_independence_war",
                 group_id = "empirecraft_diplomacy",
                 is_basic_plot = true,
                 can_be_done_by_king = true,
-                progress_needed = 20f,
-                try_to_start_advanced = TryStartSimplePlot,
-                check_is_possible = actor => actor?.kingdom?.king == actor &&
-                    FeudalVassalService.CanSeekIndependence(actor.kingdom),
-                check_should_continue = actor => actor?.kingdom?.king == actor &&
-                    FeudalVassalService.CanSeekIndependence(actor.kingdom),
-                action = actor => actor?.kingdom?.king == actor &&
-                    FeudalVassalService.StartIndependenceWar(actor.kingdom)
+                progress_needed = 20f
+            }), new SchemeDef
+            {
+                Possible = ctx => ctx.RulesRealm && FeudalVassalService.CanSeekIndependence(ctx.Realm),
+                Continue = ctx => ctx.RulesRealm && FeudalVassalService.CanSeekIndependence(ctx.Realm),
+                Execute = ctx => ctx.RulesRealm && FeudalVassalService.StartIndependenceWar(ctx.Realm)
             });
-            PlotKinds.Library.add(new PlotKind
+            // 以下各项同样是上下文版(2026-12-02 谋划改上下文版)：ctx.Realm 即以前的 pActor.kingdom、ctx.City 即 pActor.city、
+            // ctx.RulesRealm 即 pActor.isKing()；名望、派系、特质按人物视图(ctx.Person)读写；目标记在 ctx.Target*(谋划数据与牌子上看得到)。
+            // 只有实体版、又是君主本人的事(头衔、宗族、资质、纪事署名)取本国之主的实体(Ruler：君主眼下仍是实体，第 5 步改纯数据时一并换)；
+            // 结果真要本人实体、发起人又可能没有实体的(谋叛)只在 Execute 里落成(Embody)，没办成并回人口(Release)
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "become_empire",
                 path_icon = "ui/icons/plots/plot_become_empire",
@@ -442,17 +429,37 @@ namespace EmpireCraft.Core
                 min_level = 0,
                 money_cost = 0,
                 progress_needed = 60f,
-                can_be_done_by_king = true,
-                check_is_possible = pActor => false,
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                // 只由王国 AI 点名发起(见 EmpireCraftKingdomBehCheckEmpire)
+                Possible = ctx => false,
+                // 西方封建制国家开国只称王(见 WesternTitles)：谋划名写"称王"
+                Begin = ctx =>
+                {
+                    if (WesternTitles.WouldFoundAsKingdom(ctx.Realm)) ctx.Label = LM.Get("plot_become_empire_king");
+                    return true;
+                },
                 // 上帝强制也要本文化已推行称帝制度(见 EmpireFormationService.HasImperialRule)
-                check_can_be_forced = pActor => !EmpireCraft.Core.AncientWarfareCompatibility.BlocksEmpireFormation(pActor?.kingdom) &&
-                                                EmpireFormationService.HasImperialRule(pActor?.kingdom),
-                try_to_start_advanced = TryStartSimplePlot,
+                Forcible = ctx => !EmpireCraft.Core.AncientWarfareCompatibility.BlocksEmpireFormation(ctx.Realm) &&
+                                  EmpireFormationService.HasImperialRule(ctx.Realm),
                 // 筹备期：打败仗、国库转负、被同文化别国超过、不再满足路线都会让称帝失败(进入冷却)
-                check_should_continue = EmpireFormationService.ShouldContinuePreparation,
-                action = BecomeEmpireAndStartEnfeoff
+                Continue = ctx => ctx.RulesRealm && EmpireFormationService.ShouldContinuePreparation(ctx.Realm),
+                Execute = ctx => ByRuler(ctx, BecomeEmpireAndStartEnfeoff)
             });
-            PlotKinds.Library.add(new PlotKind
+#if !EC_SERVER
+            // 谋划说明：西方封建制国家写"筹备称王"
+            PlotKind becomeEmpire = PlotKinds.Library.get("become_empire");
+            PlotDescription genericDescription = becomeEmpire.get_formatted_description;
+            becomeEmpire.get_formatted_description = plot =>
+            {
+                Realm realm = plot?.getAuthor()?.kingdom ??
+                                (plot?.data != null ? EmpireWorld.Current.kingdoms.get(plot.data.id_initiator_kingdom) : null);
+                if (!WesternTitles.WouldFoundAsKingdom(realm)) return genericDescription?.Invoke(plot) ?? "";
+                return LM.Get("plot_become_empire_info_king").Replace("$initiator_kingdom$", realm.name ?? "");
+            };
+#endif
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "usurp_imperial_legitimacy",
                 path_icon = "ui/icons/plots/plot_usurp_imperial_legitimacy",
@@ -461,14 +468,14 @@ namespace EmpireCraft.Core
                 min_level = 5,
                 money_cost = 0,
                 progress_needed = 60f,
-                can_be_done_by_king = true,
-                check_is_possible = ImperialLegitimacyChallengeService.CanChallenge,
-                check_can_be_forced = ImperialLegitimacyChallengeService.CanContinueChallenge,
-                try_to_start_advanced = TryStartSimplePlot,
-                check_should_continue = ImperialLegitimacyChallengeService.CanContinueChallenge,
-                action = ImperialLegitimacyChallengeService.StartChallenge
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx => ctx.RulesRealm && ImperialLegitimacyChallengeService.TryFindTarget(ctx.Realm, out _),
+                Continue = ctx => ctx.RulesRealm && ImperialLegitimacyChallengeService.TryFindTarget(ctx.Realm, out _),
+                Execute = ctx => ByRuler(ctx, ImperialLegitimacyChallengeService.StartChallenge)
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "adopt_central_plains_institutions",
                 path_icon = "ui/icons/plots/plot_adopt_central_plains_institutions",
@@ -477,14 +484,14 @@ namespace EmpireCraft.Core
                 min_level = 5,
                 money_cost = 0,
                 progress_needed = 30f,
-                can_be_done_by_king = true,
-                check_is_possible = CompositeEmpireService.CanAdoptCentralInstitutions,
-                check_can_be_forced = CompositeEmpireService.CanAdoptCentralInstitutions,
-                try_to_start_advanced = TryStartSimplePlot,
-                check_should_continue = CompositeEmpireService.CanAdoptCentralInstitutions,
-                action = CompositeEmpireService.AdoptCentralInstitutions
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = CanAdoptCentralInstitutions,
+                Continue = CanAdoptCentralInstitutions,
+                Execute = ctx => ByRuler(ctx, CompositeEmpireService.AdoptCentralInstitutions)
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "combine_kingdom",
                 path_icon = "ui/icons/plots/plot_combine_kingdom",
@@ -493,69 +500,27 @@ namespace EmpireCraft.Core
                 min_level = 5,
                 money_cost = 0,
                 progress_needed = 60f,
-                can_be_done_by_king = true,
-                check_is_possible = delegate(Person pActor)
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx => CanCombineKingdoms(ctx, requireCapitalTitle: true),
+                Continue = ctx => CanCombineKingdoms(ctx, requireCapitalTitle: false),
+                Execute = ctx =>
                 {
-                    if (!pActor.isKing()) return false;
-                    var allKingdoms = GetKingdomsRuledByActor(pActor);
-                    // 推恩令下不允许统合封国(一人本就不得兼领两国)
-                    if (allKingdoms.Any(k => GraceEdictService.IsActive(k.GetEmpire()))) return false;
-                    // 盟旗分治：外藩不许统合成大国(见 BannerSystem.Frontier)
-                    if (allKingdoms.Any(BannerSystem.LeagueBound)) return false;
-                    // 西方封建制与城邦无法整合土地，施行中央集权(直辖治理)后可以
-                    if (allKingdoms.Any(k => PersonalUnionService.IsUnionRegime(k) && !FeudalVassalService.HasDirectAdministration(k)))
-                        return false;
-                    if (!pActor.HasTitle()) return false;
-                    if (ModClass.KINGDOM_TITLE_MANAGER.get(pActor.GetOwnedTitle()[0])?.title_capital?.kingdom?.king !=
-                        pActor) return false;
-                    return allKingdoms.Count > 1;
-                },
-                check_should_continue = delegate(Person pActor)
-                {
-                    if (!pActor.isKing()) return false;
-                    var allKingdoms = GetKingdomsRuledByActor(pActor);
-                    if (allKingdoms.Any(k => GraceEdictService.IsActive(k.GetEmpire()))) return false;
-                    if (allKingdoms.Any(BannerSystem.LeagueBound)) return false;
-                    // 西方封建制与城邦无法整合土地，施行中央集权(直辖治理)后可以
-                    if (allKingdoms.Any(k => PersonalUnionService.IsUnionRegime(k) && !FeudalVassalService.HasDirectAdministration(k)))
-                        return false;
-                    if (!pActor.HasTitle()) return false;
-                    return allKingdoms.Count > 1;
-                },
-                action = delegate(Person pActor)
-                {
-                    if (!pActor.isKing()) return false;
-                    
-                    var allKingdoms = GetKingdomsRuledByActor(pActor);
+                    PersonView king = RulerOf(ctx);
+                    if (!king.Exists) return false;
+                    List<Realm> allKingdoms = GetKingdomsRuledBy(ctx.Person);
                     if (allKingdoms.Count < 2) return false;
 
-                    Realm mainKingdom = null;
-                    
-                    // 1. Prioritize Empire Core
-                    var empireCore = allKingdoms.Find(k => k.IsInEmpire() && k.GetEmpire()?.CoreKingdom == k);
-                    if (empireCore != null)
+                    // 1. 帝国核心优先
+                    Realm mainKingdom = allKingdoms.Find(k => k.IsInEmpire() && k.GetEmpire()?.CoreKingdom == k);
+                    // 2. 其次主头衔首府所在的国
+                    if (mainKingdom == null && TitleHolders.MainTitle(king) is KingdomTitle title)
                     {
-                        mainKingdom = empireCore;
+                        if (title.title_capital?.kingdom is Realm seat && KingdomRulers.IsRulerOf(ctx.Person, seat)) mainKingdom = seat;
                     }
-                    else
-                    {
-                        // 2. Fallback to Primary Title
-                        if (pActor.HasTitle())
-                        {
-                            var title = ModClass.KINGDOM_TITLE_MANAGER.get(pActor.GetOwnedTitle()[0]);
-                            if (title?.title_capital?.kingdom?.king == pActor)
-                            {
-                                mainKingdom = title.title_capital.kingdom;
-                            }
-                        }
-                        
-                        // 3. Fallback to current kingdom
-                        if (mainKingdom == null)
-                        {
-                            mainKingdom = pActor.kingdom;
-                        }
-                    }
-
+                    // 3. 再次本国
+                    mainKingdom ??= ctx.Realm;
                     if (mainKingdom == null) return false;
 
                     foreach (var kingdom in allKingdoms)
@@ -567,11 +532,16 @@ namespace EmpireCraft.Core
                             citiesSnapshot[i]?.joinAnotherKingdom(mainKingdom);
                         }
                     }
-                    TranslateHelper.LogCombineKingdom(pActor);
+                    // 日志要本人的实体(没有实体的这时落成、记完并回)
+                    ByRuler(ctx, body =>
+                    {
+                        TranslateHelper.LogCombineKingdom(body);
+                        return true;
+                    });
                     return true;
                 }
-            });            
-            PlotKinds.Library.add(new PlotKind
+            });
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "empire_plots",
                 path_icon = "ui/icons/plots/plot_empire_plots",
@@ -580,34 +550,24 @@ namespace EmpireCraft.Core
                 min_level = 5,
                 money_cost = 0,
                 progress_needed = 60f,
-                can_be_done_by_king = true,
-                check_is_possible = pActor => false,
-                check_can_be_forced = (Person pActor) => true,
-                try_to_start_advanced = delegate(Person pActor, PlotKind pPlotAsset, bool pForced)
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                // 朝堂诉求(临时派系)记在皇帝名下：只由诉求点名发起(见 TemporaryFaction)
+                Possible = ctx => false,
+                Forcible = ctx => true,
+                // 工期照诉求的进度上限；名字记诉求类别(派系 AI 按名字认是哪件诉求，见 EmpireCraftKingdomBehCheckTemporaryFaction)
+                Begin = ctx =>
                 {
-                    var kingdom = pActor.kingdom;
-                    var regime = kingdom?.GetRegime();
-                    if (regime == null) return false;
-                    var run = kingdom.GetEmpire()?.RunningTemporaryFaction;
+                    var run = ctx.Realm?.GetRegime() != null ? ctx.Realm.GetEmpire()?.RunningTemporaryFaction : null;
                     if (run == null) return false;
-                    foreach (Plot plot3 in EmpireWorld.Current.plots)
-                    {
-                        if (plot3 == pActor.plot && plot3.isActive() && plot3.isSameType(pPlotAsset))
-                        {
-                            pActor.setPlot(plot3);
-                            plot3._plot_asset.progress_needed = run.progressMax - run.acceleration;
-                            plot3.setName(run.type.ToString());
-                            return true;
-                        }
-                    }
-                    var newPlot = EmpireWorld.Current.plots.newPlot(pActor, pPlotAsset, pForced);
-                    newPlot._plot_asset.progress_needed = run.progressMax - run.acceleration;
-                    newPlot.setName(run.type.ToString());
+                    ctx.Asset.progress_needed = run.progressMax - run.acceleration;
+                    ctx.Label = run.type.ToString();
                     return true;
                 },
-                check_should_continue = delegate(Person pActor)
+                Continue = ctx =>
                 {
-                    var kingdom = pActor.kingdom;
+                    var kingdom = ctx.Realm;
                     var regime = kingdom?.GetRegime();
                     if (regime == null) return false;
                     var run = kingdom.GetEmpire()?.RunningTemporaryFaction;
@@ -618,11 +578,9 @@ namespace EmpireCraft.Core
                     if (!run.CheckTarget()) return false;
                     return true;
                 },
-                action = delegate(Person pActor)
+                Execute = ctx =>
                 {
-                    var kingdom = pActor.kingdom;
-                    var regime = kingdom?.GetRegime();
-                    var run = kingdom?.GetEmpire()?.RunningTemporaryFaction;
+                    var run = ctx.Realm?.GetEmpire()?.RunningTemporaryFaction;
                     if (run == null) return false;
                     if (!run.CheckContinue() || !run.CheckTarget() ||
                         (run.IsLocallyPushed && !run.CheckLocalContinue(run.GetKingdom())))
@@ -639,81 +597,54 @@ namespace EmpireCraft.Core
                     return true;
                 }
             });
-            PlotKinds.Library.add(new PlotKind
-		    {
-			    id = "force_stop_war",
-			    is_basic_plot = true,
-			    path_icon = "ui/icons/plots/plot_force_stop_war",
-			    group_id = "empirecraft_diplomacy",
-			    min_level = 4,
-			    money_cost = 0,
-			    min_diplomacy = 8,
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
+            {
+                id = "force_stop_war",
+                is_basic_plot = true,
+                path_icon = "ui/icons/plots/plot_force_stop_war",
+                group_id = "empirecraft_diplomacy",
+                min_level = 4,
+                money_cost = 0,
+                min_diplomacy = 8,
                 show_for_unlockables_ui = false,
-			    can_be_done_by_king = true,
-			    check_target_war = true,
-			    requires_diplomacy = false,
-			    check_is_possible = (Person pActor) => false,
-			    try_to_start_advanced = delegate(Person pActor, PlotKind pPlotAsset, bool pForced)
-			    {
-				    Realm kingdom = pActor.kingdom;
-				    War war = null;
-                    var warsList1 = KingdomExtension.GetWarsCached(kingdom, true);
-				    for (int wi = 0; wi < warsList1.Count; wi++)
-				    {
-                        var war3 = warsList1[wi];
-					    if (war3.isAttacker(kingdom)&&war3.getDuration()>=ModClass.WAR_END_YEAR&&
-					        !EmpireCraft.Core.RulerTraitSystem.IsFounderUnificationWar(war3))
-					    {
-							war = war3;
-							break;
-					    }
-				    }
-				    if (war == null)
-				    {
-					    return false;
-				    }
-				    foreach (Plot plot3 in EmpireWorld.Current.plots)
-				    {
-					    if (plot3.isActive() && plot3.isSameType(pPlotAsset) && plot3.target_war == war)
-					    {
-						    pActor.setPlot(plot3);
-						    return true;
-					    }
-				    }
-				    Plot plot = EmpireWorld.Current.plots.newPlot(pActor, pPlotAsset, pForced);
-				    plot.target_war = war;
-				    if (!plot.checkInitiatorAndTargets())
-				    {
-					    Debug.Log("tryPlotStopWar is missing start requirements");
-					    return true;
-				    }
-				    return true;
-			    },
-			    check_can_be_forced = (Person pActor) => pActor.kingdom.hasEnemies() ? true : false,
-			    check_should_continue = delegate(Person pActor)
-			    {
-				    Plot plot = pActor.plot;
-				    War targetWar = plot.target_war;
-				    if (targetWar == null || targetWar.IsGone())
-				    {
-					    return false;
-				    }
-				    return !plot.target_war.hasEnded();
-			    },
-			    action = delegate(Person pActor)
-			    {
-				    Plot plot = pActor.plot;
-				    if (plot.target_war.hasEnded())
-				    {
-					    return false;
-				    }
-				    EmpireWorld.Current.wars.endWar(plot.target_war, WarOutcome.Peace);
-				    return true;
-			    }
-		    });
+                can_be_done_by_king = true,
+                check_target_war = true,
+                requires_diplomacy = false
+            }), new SchemeDef
+            {
+                // 打满年限的仗由战争月结点名双方君主议和(见 WarPatch)
+                Possible = ctx => false,
+                Forcible = ctx => ctx.Realm?.hasEnemies() == true,
+                // 本国攻打满年限的仗(开国雄主的统一战争除外)；已有人在为这场仗议和的就附议，不另起
+                Begin = ctx =>
+                {
+                    // 点名时已写好的那场仗(WarPatch 的超期议和经 aim 预写)照用，够格才算；没写的现找
+                    War war = ctx.TargetWar != null
+                        ? ForceStoppable(ctx.TargetWar, ctx.Realm) ? ctx.TargetWar : null
+                        : FindWarToStop(ctx.Realm);
+                    if (war == null) return false;
+                    foreach (DecisionCase other in Schemes.All())
+                    {
+                        if (other.def != ctx.Id || Schemes.TargetWar(other) != war) continue;
+                        // 附议进那件(点名发起时把那件交回调用方，见 SchemeContext.Join)
+                        ctx.Join(other);
+                        return false;
+                    }
+                    ctx.TargetWar = war;
+                    return true;
+                },
+                Continue = ctx => ctx.TargetWar != null && !ctx.TargetWar.IsGone() && !ctx.TargetWar.hasEnded(),
+                Execute = ctx =>
+                {
+                    War war = ctx.TargetWar;
+                    if (war == null || war.hasEnded()) return false;
+                    EmpireWorld.Current.wars.endWar(war, WarOutcome.Peace);
+                    return true;
+                }
+            });
             // "还于旧都"：回到本朝建国时的旧都；或者延续政权(帝国核心历代里有同一宗族的前朝)、
             // 复国之君(中兴/复国特质)迁往核心首都。其余为"迁都"
-            static bool IsReturningCapital(Empire empire, City target, Person ruler)
+            static bool IsReturningCapital(Empire empire, City target, PersonView ruler)
             {
                 if (target == empire.OriginalCapital) return true;
                 if (RulerTraitSystem.HasActiveTrait(ruler, RulerTraitSystem.Restorer)) return true;
@@ -740,7 +671,7 @@ namespace EmpireCraft.Core
                     return null;
                 return original;
             }
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "empire_move_back_to_capital",
                 path_icon = "ui/icons/plots/plot_empire_move_back_to_capital",
@@ -748,38 +679,31 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 5,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
                 // 迁都：建国后优先迁往帝国核心的核心首都(历代定都之地)，本国没占着核心首都时迁回建国时的旧都
-                check_is_possible = delegate (Person pActor)
+                Possible = ctx => RulesEmpire(ctx) && ctx.Realm.IsEmpire() &&
+                                  CapitalToMoveTo(ctx.Realm) != null,
+                Continue = ctx => RulesEmpire(ctx) && CapitalToMoveTo(ctx.Realm) != null,
+                Execute = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    if (!pActor.IsEmperor()) return false;
-                    if (!pActor.isKing()) return false;
-                    if (!kingdom.IsEmpire()) return false;
-                    return CapitalToMoveTo(kingdom) != null;
-                },
-                check_should_continue = delegate (Person actor)
-                {
-                    if (!actor.IsEmperor()) return false;
-                    if (!actor.isKing()) return false;
-                    return CapitalToMoveTo(actor.kingdom) != null;
-                },
-                action = delegate (Person pActor)
-                {
-                    Realm kingdom = pActor.kingdom;
-                    Empire empire = kingdom.GetEmpire();
+                    Realm kingdom = ctx.Realm;
+                    Empire empire = kingdom?.GetEmpire();
                     City target = CapitalToMoveTo(kingdom);
                     if (empire == null || target == null) return false;
-                    bool returning = IsReturningCapital(empire, target, pActor);
+                    // 复国之君的特质、纪事署名按人(皇帝多半没有实体)
+                    PersonView ruler = ctx.RulesRealm ? ctx.Person : default;
+                    bool returning = IsReturningCapital(empire, target, ruler);
                     kingdom.setCapital(target);
                     // 迁都营建宫室、官署，征发民力：记工役，算大兴土木；还于旧都宫室尚在，减半(见 CorveeSystem)
                     CorveeSystem.Add(kingdom, returning ? CorveeSystem.CapitalMove * 0.5f : CorveeSystem.CapitalMove, true);
                     EventRecorder.Record(empire, string.Format(LM.Get(returning ? "empire_return_capital_history"
-                        : "empire_move_capital_history"), empire.GetEmpireFullName(), target.GetCityName()), pActor);
+                        : "empire_move_capital_history"), empire.GetEmpireFullName(), target.GetCityName()), ruler);
                     return true;
                 }
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "kingdom_petition_title",
                 path_icon = "ui/icons/plots/plot_kingdom_petition_title",
@@ -787,19 +711,21 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = CanRunTributaryTitlePetition,
-                check_should_continue = CanRunTributaryTitlePetition,
-                action = delegate(Person pActor)
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = CanRunTributaryTitlePetition,
+                Continue = CanRunTributaryTitlePetition,
+                Execute = ctx =>
                 {
-                    if (!CanRunTributaryTitlePetition(pActor)) return false;
-                    Realm kingdom = pActor.kingdom;
+                    if (!CanRunTributaryTitlePetition(ctx)) return false;
+                    Realm kingdom = ctx.Realm;
                     Empire empire = kingdom.GetTakenAllianceEmpire();
                     KingdomTitle title = empire?.GetTributaryPetitionTitle(kingdom);
                     return empire?.GrantTributaryPetitionTitle(kingdom, title) == true;
                 }
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "kingdom_start_join_taken_alliance",
                 path_icon = "ui/icons/plots/plot_kingdom_start_join_taken_alliance",
@@ -807,18 +733,20 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 5,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = delegate (Person pActor)
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    if (!pActor.isKing()) return false;
+                    Realm kingdom = ctx.Realm;
+                    if (!ctx.RulesRealm) return false;
                     if (kingdom.IsInEmpire()) return false;
                     if (kingdom.HasTakenAlliance()) return false;
                     return FindTakenAllianceEmpireCandidate(kingdom, true) != null;
                 },
-                action = delegate (Person pActor)
+                Execute = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
+                    Realm kingdom = ctx.Realm;
                     Empire empire = FindTakenAllianceEmpireCandidate(kingdom, false);
                     if (empire == null)
                     {
@@ -830,7 +758,7 @@ namespace EmpireCraft.Core
                     return true;
                 }
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "kingdom_start_invite_to_faction",
                 path_icon = "ui/icons/plots/plot_kingdom_start_invite_to_faction",
@@ -839,29 +767,23 @@ namespace EmpireCraft.Core
                 min_level = 5,
                 progress_needed = 15f,
                 min_renown_actor = InviteToFactionMinRenown,
-                can_be_done_by_king = true,
-                check_is_possible = delegate (Person pActor)
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx => ctx.RulesRealm && ctx.Realm.IsInEmpire() && ctx.Realm.GetEmpire() != null &&
+                                  FindLocalFactionInfluenceTarget(ctx) != null,
+                Continue = ctx => FindLocalFactionInfluenceTarget(ctx) != null,
+                Execute = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    if (!pActor.isKing()) return false;
-                    if (!kingdom.IsInEmpire()) return false;
-                    Empire empire = kingdom.GetEmpire();
-                    if (empire == null) return false;
-                    if (!pActor.HasFaction()) return false;
-                    return FindLocalFactionInfluenceTarget(pActor) != null;
-                },
-                check_should_continue = actor => FindLocalFactionInfluenceTarget(actor) != null,
-                action = delegate (Person pActor)
-                {
-                    Realm kingdom = pActor.kingdom;
-                    Realm target = FindLocalFactionInfluenceTarget(pActor);
-                    if (target == null || !target.TryIncreaseFactionRatio(pActor.GetFaction(), 1)) return false;
-                    pActor.data.renown -= InviteToFactionCost;
-                    TranslateHelper.LogInviteIntoFaction(kingdom, target, pActor.GetFaction());
+                    Realm target = FindLocalFactionInfluenceTarget(ctx);
+                    FixedFaction faction = FactionPeople.FactionOf(ctx.Person);
+                    if (target == null || faction == null || !target.TryIncreaseFactionRatio(faction, 1)) return false;
+                    ctx.Person.AddRenown(-InviteToFactionCost);
+                    TranslateHelper.LogInviteIntoFaction(ctx.Realm, target, faction);
                     return true;
                 }
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "faction_leader_influence_local_kingdom",
                 path_icon = "ui/icons/plots/plot_faction_leader_influence_local_kingdom",
@@ -872,33 +794,38 @@ namespace EmpireCraft.Core
                 min_renown_actor = FactionLeaderLocalInfluenceCost,
                 can_be_done_by_king = true,
                 can_be_done_by_leader = true,
-                check_target_kingdom = true,
-                check_is_possible = actor => FindFactionLeaderLocalInfluenceTarget(actor) != null,
-                try_to_start_advanced = delegate(Person actor, PlotKind plotAsset, bool forced)
+                check_target_kingdom = true
+            }), new SchemeDef
+            {
+                // 派系首领(纯净地图下可以没有实体)
+                Roles = SchemeRole.FactionLeader,
+                Aims = ctx => FactionPeople.EmpireOf(ctx.Person)?.kingdoms_list.Where(target =>
+                    CanFactionLeaderInfluenceLocalKingdom(ctx.Person, target)) ?? Enumerable.Empty<Realm>(),
+                Possible = ctx => ctx.Aimed(k => CanFactionLeaderInfluenceLocalKingdom(ctx.Person, k),
+                    () => FindFactionLeaderLocalInfluenceTarget(ctx.Person)) != null,
+                Begin = ctx =>
                 {
-                    Realm target = FindFactionLeaderLocalInfluenceTarget(actor);
+                    Realm target = ctx.Aimed(k => CanFactionLeaderInfluenceLocalKingdom(ctx.Person, k),
+                        () => FindFactionLeaderLocalInfluenceTarget(ctx.Person));
                     if (target == null) return false;
-                    Plot plot = EmpireWorld.Current.plots.newPlot(actor, plotAsset, forced);
-                    plot.target_kingdom = target;
-                    plot.setName($"{actor.getName()}正在扩大派系对{target.name}的影响");
+                    ctx.Label = $"{ctx.Person.Name}正在扩大派系对{target.name}的影响";
                     return true;
                 },
-                check_should_continue = actor => actor?.plot != null &&
-                                                  CanFactionLeaderInfluenceLocalKingdom(actor, actor.plot.target_kingdom),
-                action = delegate(Person actor)
+                Continue = ctx => CanFactionLeaderInfluenceLocalKingdom(ctx.Person, ctx.TargetKingdom),
+                Execute = ctx =>
                 {
-                    Realm target = actor?.plot?.target_kingdom;
-                    FixedFaction faction = GetLeadingFaction(actor);
-                    if (faction == null || !CanFactionLeaderInfluenceLocalKingdom(actor, target) ||
+                    Realm target = ctx.TargetKingdom;
+                    FixedFaction faction = GetLeadingFaction(ctx.Person);
+                    if (faction == null || !CanFactionLeaderInfluenceLocalKingdom(ctx.Person, target) ||
                         !target.TryIncreaseFactionRatio(faction, 1)) return false;
-                    actor.editRenown(-FactionLeaderLocalInfluenceCost);
-                    TranslateHelper.LogFactionLeaderInfluenceLocalKingdom(actor, target, faction);
+                    ctx.Person.AddRenown(-FactionLeaderLocalInfluenceCost);
+                    TranslateHelper.LogFactionLeaderInfluenceLocalKingdom(ctx.Person, target, faction);
                     return true;
                 }
             });
             // 城市主流文化不再随占比自动切换：占比超过阈值后，由城主（或没有单独领主时的国王）
             // 发起这条决议来正式把挑战文化定为城市主流文化。
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "empirecraft_city_culture_shift",
                 path_icon = "ui/icons/plots/plot_empirecraft_city_culture_shift",
@@ -906,28 +833,15 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 15f,
-                can_be_done_by_leader = true,
-                check_is_possible = delegate (Person pActor)
+                can_be_done_by_leader = true
+            }), new SchemeDef
+            {
+                Possible = ctx => LeadsCity(ctx) && CultureService.FindCityCultureShiftCandidate(ctx.City, out _),
+                Continue = ctx => LeadsCity(ctx) && CultureService.FindCityCultureShiftCandidate(ctx.City, out _),
+                Execute = ctx =>
                 {
-                    City city = pActor?.city;
-                    if (city == null || city.IsGone()) return false;
-                    Person cityLeader = city.leader ?? city.kingdom?.king;
-                    if (cityLeader != pActor) return false;
-                    return CultureService.FindCityCultureShiftCandidate(city, out _);
-                },
-                check_should_continue = delegate (Person pActor)
-                {
-                    City city = pActor?.city;
-                    if (city == null || city.IsGone()) return false;
-                    Person cityLeader = city.leader ?? city.kingdom?.king;
-                    return cityLeader == pActor && CultureService.FindCityCultureShiftCandidate(city, out _);
-                },
-                action = delegate (Person pActor)
-                {
-                    City city = pActor?.city;
-                    if (city == null || city.IsGone()) return false;
-                    Person cityLeader = city.leader ?? city.kingdom?.king;
-                    if (cityLeader != pActor) return false;
+                    City city = ctx.City;
+                    if (!LeadsCity(ctx)) return false;
                     if (!CultureService.FindCityCultureShiftCandidate(city, out string candidate)) return false;
                     string previous = CultureService.GetMainCulture(city);
                     if (!CultureService.SetCityMainCulture(city, candidate)) return false;
@@ -937,7 +851,7 @@ namespace EmpireCraft.Core
             });
             // 帝国内的法理文化转换由“文治”派系推动；独立国家没有帝国临时派系实例，
             // 因而由实际控制法理首都的国王自行发起同等条件的国家决议。
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "empirecraft_independent_title_culture_conversion",
                 path_icon = "ui/icons/plots/plot_empirecraft_independent_title_culture_conversion",
@@ -945,23 +859,15 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = delegate (Person pActor)
-                {
-                    return FindIndependentTitleCultureConversion(pActor, out _, out _);
-                },
-                check_should_continue = delegate (Person pActor)
-                {
-                    return FindIndependentTitleCultureConversion(pActor, out _, out _);
-                },
-                action = delegate (Person pActor)
-                {
-                    if (!FindIndependentTitleCultureConversion(pActor, out KingdomTitle title,
-                            out string candidate)) return false;
-                    return CultureService.ConvertTitleCulture(title, candidate);
-                }
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx => FindIndependentTitleCultureConversion(ctx, out _, out _),
+                Continue = ctx => FindIndependentTitleCultureConversion(ctx, out _, out _),
+                Execute = ctx => FindIndependentTitleCultureConversion(ctx, out KingdomTitle title, out string candidate) &&
+                                 CultureService.ConvertTitleCulture(title, candidate)
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "empirecraft_restore_native_culture",
                 path_icon = "ui/icons/plots/plot_empirecraft_restore_native_culture",
@@ -969,23 +875,16 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = delegate (Person pActor)
-                {
-                    return FindCultureRestorationCity(pActor, out _, out _);
-                },
-                check_should_continue = delegate (Person pActor)
-                {
-                    return FindCultureRestorationCity(pActor, out _, out _);
-                },
-                action = delegate (Person pActor)
-                {
-                    if (!FindCultureRestorationCity(pActor, out City city, out _)) return false;
-                    return CultureService.RestoreCityCulture(city, pActor.kingdom);
-                }
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx => FindCultureRestorationCity(ctx, out _, out _),
+                Continue = ctx => FindCultureRestorationCity(ctx, out _, out _),
+                Execute = ctx => FindCultureRestorationCity(ctx, out City city, out _) &&
+                                 CultureService.RestoreCityCulture(city, ctx.Realm)
             });
             // 通路之约(见 RoadTreatySystem)：与有过友好时期的邻国议定修通两国之间的道路，造价各出一半
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "empirecraft_road_treaty",
                 path_icon = "ui/icons/plots/plot_empirecraft_road_treaty",
@@ -993,19 +892,12 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = delegate (Person pActor)
-                {
-                    return pActor.isKing() && RoadTreatySystem.Partner(pActor.kingdom) != null;
-                },
-                check_should_continue = delegate (Person pActor)
-                {
-                    return pActor.isKing() && RoadTreatySystem.Partner(pActor.kingdom) != null;
-                },
-                action = delegate (Person pActor)
-                {
-                    return pActor.isKing() && RoadTreatySystem.Sign(pActor.kingdom);
-                }
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx => ctx.RulesRealm && RoadTreatySystem.Partner(ctx.Realm) != null,
+                Continue = ctx => ctx.RulesRealm && RoadTreatySystem.Partner(ctx.Realm) != null,
+                Execute = ctx => ctx.RulesRealm && RoadTreatySystem.Sign(ctx.Realm)
             });
             // 行政区（道/军/都护府，见 KingdomExtension.GetAdministrativeTitle）长官
             // 无法走"文治"派系的法理文化转化决议，但如果"文化同化"决议已经指定本行政区
@@ -1015,7 +907,7 @@ namespace EmpireCraft.Core
             // 原本这里专指都护府（culture_explicit 判定），现已合并为通用的
             // "同化职责"逻辑，覆盖所有行政区类型，见 CultureService.
             // FindCulturalAssimilationDutyCandidate/ApplyCulturalAssimilationDuty。
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "empirecraft_cultural_assimilation_duty",
                 path_icon = "ui/icons/plots/plot_empirecraft_cultural_assimilation_duty",
@@ -1023,35 +915,17 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 15f,
-                can_be_done_by_leader = true,
-                check_is_possible = delegate (Person pActor)
+                can_be_done_by_leader = true
+            }), new SchemeDef
+            {
+                Possible = ctx => CanRunAssimilationDuty(ctx, out _),
+                Continue = ctx => CanRunAssimilationDuty(ctx, out _),
+                Execute = ctx =>
                 {
-                    City city = pActor?.city;
-                    if (city == null || city.IsGone()) return false;
-                    Person cityLeader = city.leader ?? city.kingdom?.king;
-                    if (cityLeader != pActor) return false;
-                    if (pActor.data == null || pActor.data.renown < CultureService.CulturalAssimilationDutyInfluenceCost) return false;
-                    return CultureService.FindCulturalAssimilationDutyCandidate(city, out _);
-                },
-                check_should_continue = delegate (Person pActor)
-                {
-                    City city = pActor?.city;
-                    if (city == null || city.IsGone()) return false;
-                    Person cityLeader = city.leader ?? city.kingdom?.king;
-                    if (cityLeader != pActor) return false;
-                    if (pActor.data == null || pActor.data.renown < CultureService.CulturalAssimilationDutyInfluenceCost) return false;
-                    return CultureService.FindCulturalAssimilationDutyCandidate(city, out _);
-                },
-                action = delegate (Person pActor)
-                {
-                    City city = pActor?.city;
-                    if (city == null || city.IsGone()) return false;
-                    Person cityLeader = city.leader ?? city.kingdom?.king;
-                    if (cityLeader != pActor) return false;
-                    if (pActor.data == null || pActor.data.renown < CultureService.CulturalAssimilationDutyInfluenceCost) return false;
-                    if (!CultureService.FindCulturalAssimilationDutyCandidate(city, out string candidate)) return false;
+                    if (!CanRunAssimilationDuty(ctx, out string candidate)) return false;
+                    City city = ctx.City;
                     if (!CultureService.ApplyCulturalAssimilationDuty(city, candidate)) return false;
-                    pActor.data.renown -= CultureService.CulturalAssimilationDutyInfluenceCost;
+                    ctx.Person.AddRenown(-CultureService.CulturalAssimilationDutyInfluenceCost);
                     TranslateHelper.LogCulturalAssimilationDuty(city, candidate, CultureService.CulturalAssimilationDutyInfluenceCost);
                     return true;
                 }
@@ -1061,7 +935,7 @@ namespace EmpireCraft.Core
             // 这里补上后续的手动转变路径：当一个帝国成员国的王城和至少 2/3 的城市
             // 主流文化都已经变成帝国官方文化后，该国国王可以发起这条决议，
             // 正式把国家政体（以及 realm_culture）转变为帝国官方文化对应的政体。
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "empirecraft_kingdom_regime_conversion",
                 path_icon = "ui/icons/plots/plot_empirecraft_kingdom_regime_conversion",
@@ -1069,32 +943,17 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = delegate (Person pActor)
-                {
-                    if (!pActor.isKing()) return false;
-                    Realm kingdom = pActor.kingdom;
-                    if (kingdom == null || kingdom.IsGone()) return false;
-                    return CultureService.FindRegimeConversionCandidate(kingdom, out _, out _);
-                },
-                check_should_continue = delegate (Person pActor)
-                {
-                    if (!pActor.isKing()) return false;
-                    Realm kingdom = pActor.kingdom;
-                    if (kingdom == null || kingdom.IsGone()) return false;
-                    return CultureService.FindRegimeConversionCandidate(kingdom, out _, out _);
-                },
-                action = delegate (Person pActor)
-                {
-                    if (!pActor.isKing()) return false;
-                    Realm kingdom = pActor.kingdom;
-                    if (kingdom == null || kingdom.IsGone()) return false;
-                    if (!CultureService.FindRegimeConversionCandidate(kingdom, out string culture, out RegimeType regimeType)) return false;
-                    return CultureService.ConvertKingdomRegime(kingdom, culture, regimeType);
-                }
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx => ctx.RulesRealm && CultureService.FindRegimeConversionCandidate(ctx.Realm, out _, out _),
+                Continue = ctx => ctx.RulesRealm && CultureService.FindRegimeConversionCandidate(ctx.Realm, out _, out _),
+                Execute = ctx => ctx.RulesRealm &&
+                                 CultureService.FindRegimeConversionCandidate(ctx.Realm, out string culture, out RegimeType regimeType) &&
+                                 CultureService.ConvertKingdomRegime(ctx.Realm, culture, regimeType)
             });
             // 易俗改制(如北魏孝文帝改革)：君主改从治下多数百姓之俗，王族改姓，政体随之更易(见 CultureReformSystem)
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = CultureReformSystem.Plot,
                 path_icon = "ui/icons/plots/plot_" + CultureReformSystem.Plot,
@@ -1102,14 +961,16 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 30f,
-                can_be_done_by_king = true,
-                check_is_possible = CultureReformSystem.CanReform,
-                check_can_be_forced = CultureReformSystem.CanReform,
-                check_should_continue = CultureReformSystem.CanReform,
-                action = CultureReformSystem.Enact
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx => ctx.RulesRealm && CultureReformSystem.FindCandidate(ctx.Realm, out _, out _),
+                Continue = ctx => ctx.RulesRealm && CultureReformSystem.FindCandidate(ctx.Realm, out _, out _),
+                // 王族改姓看君主本人的宗族出身
+                Execute = ctx => ByRuler(ctx, CultureReformSystem.Enact)
             });
             // 改建城池：文化变了，城市照旧按原风格建；君主下令出钱，各城才按现文化风格逐年拆旧建新(见 CityStyleSystem)
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = CityStyleSystem.Plot,
                 path_icon = "ui/icons/plots/plot_" + CityStyleSystem.Plot,
@@ -1117,15 +978,16 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 30f,
-                can_be_done_by_king = true,
-                check_is_possible = CityStyleSystem.CanRebuild,
-                check_can_be_forced = CityStyleSystem.CanRebuild,
-                check_should_continue = CityStyleSystem.CanRebuild,
-                action = CityStyleSystem.Enact
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx => ctx.RulesRealm && CityStyleSystem.CanRebuild(ctx.Realm),
+                Continue = ctx => ctx.RulesRealm && CityStyleSystem.CanRebuild(ctx.Realm),
+                Execute = ctx => ByRuler(ctx, CityStyleSystem.Enact)
             });
             // 开发边地(秦戍五岭、汉魏屯田)：国君对一片本国前沿的雨林、大泽下诏，每年出钱，这一片开发加快(见 WildernessDevelopmentSystem)；
             // AI 在国库宽裕、前沿的城人多地少、科技够时下诏，玩家可从原版谋划强行发起(只看有没有够格的前沿、国库够不够一年)
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = WildernessDevelopmentSystem.Plot,
                 path_icon = "ui/icons/plots/plot_" + WildernessDevelopmentSystem.Plot,
@@ -1133,45 +995,18 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 20f,
-                can_be_done_by_king = true,
-                check_is_possible = WildernessDevelopmentSystem.WantsDecree,
-                check_can_be_forced = WildernessDevelopmentSystem.CanDecree,
-                check_should_continue = WildernessDevelopmentSystem.CanDecree,
-                action = WildernessDevelopmentSystem.Decree
-            });
-            // 成员向中央求援、驰援邻近成员(见 MemberWarAid)：中央与别的成员不再自动插手成员的仗
-            PlotKinds.Library.add(new PlotKind
+                can_be_done_by_king = true
+            }), new SchemeDef
             {
-                id = MemberWarAid.RequestPlot,
-                path_icon = "ui/icons/plots/plot_" + MemberWarAid.RequestPlot,
-                group_id = "empirecraft_diplomacy",
-                is_basic_plot = true,
-                progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_target_war = true,
-                try_to_start_advanced = MemberWarAid.StartRequest,
-                check_is_possible = actor => actor?.kingdom?.king == actor && MemberWarAid.FindRequestWar(actor.kingdom) != null,
-                check_can_be_forced = actor => actor?.kingdom?.king == actor && MemberWarAid.FindRequestWar(actor.kingdom) != null,
-                check_should_continue = MemberWarAid.RequestContinues,
-                action = MemberWarAid.AnswerRequest
+                Possible = ctx => ctx.RulesRealm && WildernessDevelopmentSystem.WantsDecree(ctx.Realm),
+                Forcible = ctx => ctx.RulesRealm && WildernessDevelopmentSystem.CanDecree(ctx.Realm),
+                Continue = ctx => ctx.RulesRealm && WildernessDevelopmentSystem.CanDecree(ctx.Realm),
+                Execute = ctx => ByRuler(ctx, WildernessDevelopmentSystem.Decree)
             });
-            PlotKinds.Library.add(new PlotKind
-            {
-                id = MemberWarAid.NeighbourPlot,
-                path_icon = "ui/icons/plots/plot_" + MemberWarAid.NeighbourPlot,
-                group_id = "empirecraft_diplomacy",
-                is_basic_plot = true,
-                progress_needed = 20f,
-                can_be_done_by_king = true,
-                check_target_war = true,
-                try_to_start_advanced = MemberWarAid.StartNeighbour,
-                check_is_possible = actor => actor?.kingdom?.king == actor && MemberWarAid.FindNeighbourWar(actor.kingdom, out _, out _),
-                check_can_be_forced = actor => actor?.kingdom?.king == actor && MemberWarAid.FindNeighbourWar(actor.kingdom, out _, out _),
-                check_should_continue = MemberWarAid.NeighbourContinues,
-                action = MemberWarAid.AidNeighbour
-            });
-            // 就地征粮：战时统帅的决议(见 LogisticsSystem)，由后勤月结在缺粮或大军深入敌境时发起
-            PlotKinds.Library.add(new PlotKind
+            // 成员向中央求援、驰援邻近成员、发兵勤王(member_request_aid / member_aid_neighbour / member_aid_center)：
+            // 定义连同条件结果都在 MemberWarAid.cs(上下文版)
+            // 就地征粮：战时统帅的决议(见 LogisticsSystem)，由后勤月结在缺粮或大军深入敌境时发起；统帅按记下的编号认
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = LogisticsSystem.ForagePlot,
                 path_icon = "ui/icons/plots/plot_" + LogisticsSystem.ForagePlot,
@@ -1180,29 +1015,15 @@ namespace EmpireCraft.Core
                 progress_needed = 10f,
                 can_be_done_by_king = true,
                 can_be_done_by_leader = true,
-                can_be_done_by_clan_member = true,
-                check_is_possible = actor => LogisticsSystem.CanForage(actor, needy: true),
-                check_can_be_forced = actor => LogisticsSystem.CanForage(actor, needy: false),
-                check_should_continue = actor => LogisticsSystem.CanForage(actor, needy: false),
-                action = LogisticsSystem.Forage
-            });
-            // 发兵勤王：中央与外敌交战吃紧时，成员发兵赴援(见 MemberWarAid、WarScopeSystem)
-            PlotKinds.Library.add(new PlotKind
+                can_be_done_by_clan_member = true
+            }), new SchemeDef
             {
-                id = MemberWarAid.CenterPlot,
-                path_icon = "ui/icons/plots/plot_" + MemberWarAid.CenterPlot,
-                group_id = "empirecraft_diplomacy",
-                is_basic_plot = true,
-                progress_needed = 20f,
-                can_be_done_by_king = true,
-                check_target_war = true,
-                try_to_start_advanced = MemberWarAid.StartCenter,
-                check_is_possible = actor => actor?.kingdom?.king == actor && MemberWarAid.FindCenterWar(actor.kingdom) != null,
-                check_can_be_forced = actor => actor?.kingdom?.king == actor && MemberWarAid.FindCenterWar(actor.kingdom, needy: false) != null,
-                check_should_continue = MemberWarAid.CenterContinues,
-                action = MemberWarAid.AidCenter
+                Possible = ctx => LogisticsSystem.CanForage(ctx.Person, ctx.Realm, needy: true),
+                Forcible = ctx => LogisticsSystem.CanForage(ctx.Person, ctx.Realm, needy: false),
+                Continue = ctx => LogisticsSystem.CanForage(ctx.Person, ctx.Realm, needy: false),
+                Execute = ctx => LogisticsSystem.Forage(ctx.Person, ctx.Realm)
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "kingdom_expose_crime",
                 path_icon = "ui/icons/plots/plot_kingdom_expose_crime",
@@ -1212,107 +1033,15 @@ namespace EmpireCraft.Core
                 money_cost = 5,
                 min_renown_actor = 200,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = actor => FindCrimeExposureTarget(actor) != null,
-                check_can_be_forced = actor => FindCrimeExposureTarget(actor) != null,
-                check_should_continue = actor => FindCrimeExposureTarget(actor) != null,
-                action = delegate (Person pActor)
-                {
-                    Realm kingdom = pActor?.kingdom;
-                    Empire empire = kingdom?.GetEmpire();
-                    if (pActor == null || kingdom == null || empire == null || !pActor.HasFaction()) return false;
-                    Realm target = FindCrimeExposureTarget(pActor);
-                    if (target == null)
-                    {
-                        return false;
-                    }
-                    Person targetKing = target.king;
-                    pActor.data.renown -= targetKing.renown / 2;
-                    targetKing.AddTyrantValue(30);
-                    if (targetKing.GetViolateValue() >= 100)
-                    {
-                        var potentialCrimes = new List<LawType>()
-                        {
-                            LawType.叛国,
-                            LawType.伪造货币,
-                            LawType.滥用职权,
-                            LawType.私通敌国,
-                            LawType.玩忽职守,
-                            LawType.走私
-                        };
-                        var applicableCrimes = potentialCrimes.FindAll(c => target.HasLaw(c));
-                        if (applicableCrimes.Count == 0) return false;
-                        var crime = applicableCrimes.GetRandom();
-                        if (!targetKing.TryTriggerProbabilisticLaw(crime, 1f, _ => { })) return false;
-                        bool crimeConfirmed = false;
-                        double rebellingPossibility = 0.2f;
-                        if (!target.isOpinionTowardsKingdomGood(empire.CoreKingdom))
-                        {
-                            rebellingPossibility = Math.Min(1d, target.countTotalWarriors() /
-                                (double)Math.Max(1, empire.countWarriors())) * 0.5d +
-                                Math.Max(0d, 100d - empire.Legitimacy) / 200d;
-                        }
-                        Random rand = new EmpireCraft.Core.EcSystemRandom();
-                        rebellingPossibility *= RebellionSystem.ChanceFactor(target);
-                        if (RebellionSystem.CanAttempt(target) && CityStabilitySystem.CanRise(target.capital) &&
-                            rand.NextDouble() < rebellingPossibility)
-                        {
-                            RebellionCauseData cause = RebellionSystem.Capture(target, target.capital,
-                                "rebellion_reason_crime", crime.ToString());
-                            var war = EmpireWorld.Current.wars.newWar(target, kingdom, WarKinds.normal);
-                            if (war == null) return false;
-                            war.SetEmpireWarType(EmpireWarType.地方叛乱, pre: kingdom.name, nanoObject:empire, belongingFaction:target.king?.GetFaction());
-                            empire.leave(target, true, true);
-                            target.StartLocalRebelling(EmpireWarType.地方叛乱);
-                            RebellionSystem.Record(target, war, cause);
-                            // 郡县多不许养兵，起兵时就地武装义军(见 RebellionStartupService)
-                            RebellionStartupService.RaiseUprisingMilitia(target, 0.4f);
-                        }
-                        else
-                        {
-                            // 只立案不施刑：定罪(夷三族)还是开释由下面决定(以前先按律施了刑，开释也已受刑)
-                            var context = EmpireLawSystem.PrepareEnforcement(targetKing, crime, kingdom);
-                            if (context == null) return false;
-                            //当影响力小于两百, 或者脱罪次数达到2的上限则进行惩罚
-                            if (targetKing.renown <= 200 && targetKing.EscapeFromPunishment(true))
-                            {
-                                var punishments = new List<PunishmentLevel>()
-                                {
-                                    PunishmentLevel.剥夺官职, PunishmentLevel.剥夺爵位, PunishmentLevel.夷三族
-                                };
-                                context.AppliedPunishments = punishments;
-                                foreach (var p in punishments)
-                                {
-                                    EmpireLawSystem.ApplyPunishment(context, p);
-                                }
-                            }
-                            else
-                            {
-                                targetKing.addRenown(-200);
-                                EmpireLawSystem.ApplyPunishment(context, PunishmentLevel.无罪);
-                                targetKing.AddTyrantValue(-30);
-                                context.AppliedPunishments = new List<PunishmentLevel>() {PunishmentLevel.无罪};
-                                targetKing.EscapeFromPunishment();
-                            }
-                            TranslateHelper.LogLawEnforcement(context);
-                            crimeConfirmed = context.AppliedPunishments.Any(p => p != PunishmentLevel.无罪);
-                        }
-                        TranslateHelper.LogExposeCrime(kingdom, target, crime.ToString());
-                        // Attach a confirmed offence to its ruler, not to the accuser; acquittal is not a conviction.
-                        if (crimeConfirmed && target.king == targetKing && target.GetEmpire() == empire)
-                            target.SetMainCrime(crime);
-                        else if (!crimeConfirmed && target.king == targetKing && target.HasMainCrime() &&
-                                 target.GetMainCrime() == crime)
-                            target.RemoveMainCrime();
-                    }
-                    else
-                    {
-                        TranslateHelper.LogExposeCrime(kingdom, target, "");
-                    }
-                    return true;
-                }
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                // 世界法则「律法」关着不举发(2026-12-08 用户：世界法则不生效)
+                Possible = ctx => EmpireLawSystem.Enabled && FindCrimeExposureTarget(ctx) != null,
+                Continue = ctx => EmpireLawSystem.Enabled && FindCrimeExposureTarget(ctx) != null,
+                Execute = ExposeCrime
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "kingdom_start_religion_war",
                 path_icon = "ui/icons/plots/plot_kingdom_start_religion_war",
@@ -1320,11 +1049,13 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 5,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = delegate (Person pActor)
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    if (!pActor.isKing()) return false;
+                    Realm kingdom = ctx.Realm;
+                    if (!ctx.RulesRealm) return false;
                     Regime regime = kingdom.GetRegime();
                     if (regime == null) return false;
                     if (kingdom.GetKingdomType() != KingdomType.Feudalism_papal_state) return false;
@@ -1340,17 +1071,17 @@ namespace EmpireCraft.Core
                     if (kingdom.hasReligion() && kingdom.religion.GetCity() == kingdom.capital && !ReligionSphere.IsBranch(kingdom.religion))
                     {
                         Religion religion = kingdom.religion;
-                        
+
                         // 圣战对象要与本国(或本国所在帝国)接壤：以前只要与任一同教国家接壤就行，会隔着半张地图开战
                         if (EmpireWorld.Current.kingdoms.ToList().Any(k =>
                                 !religion.kingdoms.Contains(k) && HolyWarNeighbour(kingdom, k))) return true;
                     }
                     return false;
                 },
-                action = delegate (Person pActor)
-                {                    
-                    Realm kingdom = pActor.kingdom;
-                    if (!pActor.isKing()) return false;
+                Execute = ctx =>
+                {
+                    Realm kingdom = ctx.Realm;
+                    if (!ctx.RulesRealm) return false;
                     Regime regime = kingdom.GetRegime();
                     if (regime == null) return false;
                     if (regime.type != RegimeType.Feudalism || regime.GetReligionLevel() != ReligionLevel.High)
@@ -1362,16 +1093,17 @@ namespace EmpireCraft.Core
                         var target = EmpireWorld.Current.kingdoms.ToList().Find(k =>
                             !religion.kingdoms.Contains(k) && HolyWarNeighbour(kingdom, k));
                         if (target == null) return false;
-                        var war = EmpireWorld.Current.wars.newWar(kingdom, target, WarKinds.normal);
-                        if (war == null) return false;
-                        war.SetEmpireWarType(EmpireWarType.神圣, pre:religion.name);
+                        // 先集结再开战(见 WarMuster)
+                        string faith = religion.name;
+                        if (!WarMuster.Declare(kingdom, target, EmpireWarType.神圣, announce: false, gate: WarMuster.Gate.Law, deter: false,
+                                after: war => war.SetEmpireWarType(EmpireWarType.神圣, pre: faith))) return false;
                         regime.religion_point -= 1000;
                         return true;
                     }
                     return false;
                 }
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "new_empire_royal",
                 path_icon = "ui/icons/plots/plot_new_empire_royal",
@@ -1379,13 +1111,16 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 5,
                 money_cost = 30,
-                progress_needed = 60f,
-                check_is_possible = delegate (Person pActor)
+                progress_needed = 60f
+            }), new SchemeDef
+            {
+                Possible = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    if (!pActor.isKing()) return false;
+                    Realm kingdom = ctx.Realm;
+                    if (!ctx.RulesRealm) return false;
                     if (!kingdom.IsInEmpire()) return false;
-                    if (!pActor.HasSpecificClan()) return false;
+                    // 有没有宗族按人认(没有实体的看族谱身份)
+                    if (!(ctx.Body != null ? ctx.Body.HasSpecificClan() : ctx.Person.Identity?._specificClan != null)) return false;
                     if (!kingdom.IsEmpire()) return false;
                     if (kingdom.hasEnemies()) return false;
                     if (ConstitutionalSuccessionSystem.ThroneBound(kingdom.GetEmpire())) return false;
@@ -1393,59 +1128,9 @@ namespace EmpireCraft.Core
                     if (GameClock.YearsSince(kingdom.GetEmpire().data.original_royal_been_changed_timestamp)<=5) return false;
                     return true;
                 },
-                action = delegate (Person pActor)
-                {
-                    if (ConstitutionalSuccessionSystem.ThroneBound(pActor.kingdom?.GetEmpire())) return false;
-                    pActor.CheckSpecificClan();
-                    Realm kingdom = pActor.kingdom;
-                    Empire empire = kingdom.GetEmpire();
-                    empire.data.original_royal_been_changed = false;
-                    empire.data.empire_specific_clan = pActor.GetSpecificClan().id;
-                    string culture = kingdom.GetEmpireCraftCulture();
-                    if (!string.IsNullOrWhiteSpace(culture))
-                    {
-                        // 华夏一系(华夏、中国、山海，同一天下标识)
-                        if (CultureService.SameKin(culture, "Huaxia"))
-                        {
-                            // 帝国内改朝换代：用新皇族之主的封国名，没有封国用美号(见 RealmNamingSystem.Founding)；天下之名关着时照旧随机起名
-                            if (!RealmNamingSystem.NameUsurper(empire, pActor))
-                            {
-                                string new_name = pActor.generateName(EntityKind.Kingdom, RecordIds.Next());
-                                LogService.LogInfo($"New Empire Name：{new_name}，Original Empire Name：{empire.GetEmpireName()}");
-                                string[] nameParts = new_name.SplitNameParts();
-                                empire.SetEmpireName(nameParts.Length > 0 ? nameParts[0] : new_name);
-                            }
-                            LogService.LogInfo($"Empire Name has been changed to：{empire.GetEmpireName()}");
-                            empire.data.dynasty_founder_actor_id = pActor.id;
-                            empire.data.currentHistory.is_first = true;
-                            empire.data.currentHistory.empire_name = empire.GetEmpireName();
-                        }
-                    }
-                    pActor.GetSpecificClan()?.RecordHistoryEmpire(empire, empire.CoreKingdom.capital);
-                    empire.data.created_time = GameClock.Now;
-                    empire.CoreKingdom.setKing(pActor);
-                    if (empire.HasYearName())
-                    {
-                        empire.RecordHistory(EmpireHistoryType.new_empire_history, new Dictionary<string, string>()
-                        {
-                            ["actor"] = pActor.getName(),
-                            ["place"] = empire.CoreKingdom.capital.GetCityName(),
-                            ["name"] = empire.GetEmpireName(),
-                        });
-                    }
-                    else
-                    {
-                        empire.RecordHistory(EmpireHistoryType.new_empire_history_west, new Dictionary<string, string>()
-                        {
-                            ["actor"] = pActor.getName(),
-                            ["place"] = empire.CoreKingdom.capital.GetCityName(),
-                            ["name"] = empire.GetEmpireName(),
-                        });
-                    }
-                    return true;
-                }
+                Execute = NewEmpireRoyal
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "emperor_year_name",
                 path_icon = "ui/icons/plots/plot_emperor_year_name",
@@ -1453,11 +1138,13 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = delegate (Person pActor)
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    if (!pActor.isKing()) return false;
+                    Realm kingdom = ctx.Realm;
+                    if (!ctx.RulesRealm) return false;
                     if (!kingdom.IsEmpire()) return false;
                     if (!kingdom.IsInEmpire()) return false;
                     if (!kingdom.GetEmpire().IsAllowToMakeYearName()) return false;
@@ -1465,20 +1152,22 @@ namespace EmpireCraft.Core
                     if (!kingdom.GetEmpire().CanChangeYearName()) return false;
                     return true;
                 },
-                action = delegate(Person pActor) 
+                Execute = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    Empire empire = kingdom?.GetEmpire();
+                    // 经原版谋划窗口、谕令探针走桥直接调的：发起人已不是君主就不办
+                    if (!ctx.RulesRealm) return false;
+                    Empire empire = ctx.Realm.GetEmpire();
                     if (empire == null) return false;
 
                     if (!empire.CanChangeYearName()) return false;
+                    // 改元的日志署今上的名(按人记，皇帝没有实体也不用落成)
                     empire.ChangeYearName();
-                    TranslateHelper.LogEmperorNewYearName(pActor, empire);
+                    TranslateHelper.LogEmperorNewYearName(ctx.Person, empire);
                     EmpireLawSystem.OnEraNameChanged(empire); // 改元大赦
                     return true;
                 }
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "kingdom_allow_army",
                 path_icon = "ui/icons/plots/plot_kingdom_allow_army",
@@ -1486,11 +1175,13 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = delegate (Person pActor)
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    if (!pActor.isKing()) return false;
+                    Realm kingdom = ctx.Realm;
+                    if (!ctx.RulesRealm) return false;
                     if (kingdom.IsCountingSelfPlot()) return false;
                     if (kingdom.IsEmpire()) return false;
                     if (!kingdom.IsInEmpire()) return false;
@@ -1502,16 +1193,17 @@ namespace EmpireCraft.Core
                     if (kingdom.isOpinionTowardsKingdomGood(empire.CoreKingdom)) return false;
                     return true;
                 },
-                action = delegate(Person pActor) 
+                Execute = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
+                    Realm kingdom = ctx.Realm;
+                    Regime regime = kingdom?.GetRegime();
+                    if (regime == null) return false;
                     kingdom.FinishedSelfPlot();
-                    Regime regime = kingdom.GetRegime();
                     regime.SetAllowArmy(true);
                     return true;
                 }
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "kingdom_allow_diplomacy",
                 path_icon = "ui/icons/plots/plot_kingdom_allow_diplomacy",
@@ -1519,11 +1211,13 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = delegate (Person pActor)
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    if (!pActor.isKing()) return false;
+                    Realm kingdom = ctx.Realm;
+                    if (!ctx.RulesRealm) return false;
                     if (kingdom.IsCountingSelfPlot()) return false;
                     if (kingdom.IsEmpire()) return false;
                     if (!kingdom.IsInEmpire()) return false;
@@ -1540,16 +1234,17 @@ namespace EmpireCraft.Core
                             : kingdom.isOpinionTowardsKingdomGood(empire.CoreKingdom)) return false;
                     return true;
                 },
-                action = delegate(Person pActor) 
+                Execute = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
+                    Realm kingdom = ctx.Realm;
+                    Regime regime = kingdom?.GetRegime();
+                    if (regime == null) return false;
                     kingdom.FinishedSelfPlot();
-                    Regime regime = kingdom.GetRegime();
                     regime.SetAllowDiplomacy(true);
                     return true;
                 }
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "kingdom_allow_succession",
                 path_icon = "ui/icons/plots/plot_kingdom_allow_succession",
@@ -1557,11 +1252,13 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = delegate (Person pActor)
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    if (!pActor.isKing()) return false;
+                    Realm kingdom = ctx.Realm;
+                    if (!ctx.RulesRealm) return false;
                     if (kingdom.IsEmpire()) return false;
                     if (kingdom.IsCountingSelfPlot()) return false;
                     if (!kingdom.IsInEmpire()) return false;
@@ -1574,16 +1271,17 @@ namespace EmpireCraft.Core
                     if (kingdom.isOpinionTowardsKingdomGood(empire.CoreKingdom)) return false;
                     return true;
                 },
-                action = delegate(Person pActor) 
+                Execute = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
+                    Realm kingdom = ctx.Realm;
+                    Regime regime = kingdom?.GetRegime();
+                    if (regime == null) return false;
                     kingdom.FinishedSelfPlot();
-                    Regime regime = kingdom.GetRegime();
                     regime.SetLeaderSelectMethod(LeaderSelectMethod.Succession);
                     return true;
                 }
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "kingdom_allow_self_army",
                 path_icon = "ui/icons/plots/plot_kingdom_allow_self_army",
@@ -1591,11 +1289,13 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = delegate (Person pActor)
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    if (!pActor.isKing()) return false;
+                    Realm kingdom = ctx.Realm;
+                    if (!ctx.RulesRealm) return false;
                     if (kingdom.IsEmpire()) return false;
                     if (kingdom.IsCountingSelfPlot()) return false;
                     if (!kingdom.IsInEmpire()) return false;
@@ -1609,16 +1309,17 @@ namespace EmpireCraft.Core
                     if (kingdom.isOpinionTowardsKingdomGood(empire.CoreKingdom)) return false;
                     return true;
                 },
-                action = delegate(Person pActor) 
+                Execute = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
+                    Realm kingdom = ctx.Realm;
+                    Regime regime = kingdom?.GetRegime();
+                    if (regime == null) return false;
                     kingdom.FinishedSelfPlot();
-                    Regime regime = kingdom.GetRegime();
                     regime.SetAllowSupportCenterArmy(false);
                     return true;
                 }
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "kingdom_allow_independent",
                 path_icon = "ui/icons/plots/plot_kingdom_allow_independent",
@@ -1626,11 +1327,13 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = delegate (Person pActor)
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    if (!pActor.isKing()) return false;
+                    Realm kingdom = ctx.Realm;
+                    if (!ctx.RulesRealm) return false;
                     if (kingdom.IsEmpire()) return false;
                     if (kingdom.IsCountingSelfPlot()) return false;
                     if (!kingdom.IsInEmpire()) return false;
@@ -1658,20 +1361,20 @@ namespace EmpireCraft.Core
                     if (RebellionSystem.SecessionAllegiance(kingdom, empire) >= RebellionSystem.SecessionThresholdFor(kingdom, empire)) return false;
                     return true;
                 },
-                check_should_continue = actor => actor?.isKing() == true &&
-                    actor.kingdom.GetEmpire() is Empire current && current.Legitimacy <= NomadCycleSystem.SecessionGate(actor.kingdom) &&
-                    RebellionSystem.CanAttempt(actor.kingdom) && CityStabilitySystem.CanRise(actor.kingdom.capital),
-                action = delegate(Person pActor) 
+                Continue = ctx => ctx.RulesRealm &&
+                    ctx.Realm.GetEmpire() is Empire current && current.Legitimacy <= NomadCycleSystem.SecessionGate(ctx.Realm) &&
+                    RebellionSystem.CanAttempt(ctx.Realm) && CityStabilitySystem.CanRise(ctx.Realm.capital),
+                Execute = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    Empire empire = kingdom.GetEmpire();
+                    Realm kingdom = ctx.Realm;
+                    Empire empire = kingdom?.GetEmpire();
                     if (empire == null || empire.IsGone() || empire.Legitimacy > NomadCycleSystem.SecessionGate(kingdom) ||
                         !RebellionSystem.CanAttempt(kingdom) || !CityStabilitySystem.CanRise(kingdom.capital)) return false;
                     // 退出帝国、与中央开战(与汗位更替之乱共用，见 NomadCycleSystem.DeclareIndependence)
                     return NomadCycleSystem.DeclareIndependence(kingdom, empire, "rebellion_reason_secession");
                 }
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "empire_take_back_title",
                 path_icon = "ui/icons/plots/plot_empire_take_back_title",
@@ -1679,39 +1382,41 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = delegate (Person pActor)
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx => ctx.Realm?.IsEmpire() == true && ctx.Realm.GetEmpire() is Empire empire &&
+                                  FindTitleReclamationTarget(empire) != null,
+                Continue = ctx => ctx.RulesRealm && ctx.Realm.IsEmpire() &&
+                                  FindTitleReclamationTarget(ctx.Realm.GetEmpire()) != null,
+                Execute = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    if (!kingdom.IsEmpire()) return false;
-                    var empire = kingdom.GetEmpire();
-                    if (empire==null) return false;
-                    var k = FindTitleReclamationTarget(empire);
-                    return k != null;
-                },
-                check_should_continue = pActor => pActor?.isKing() == true && pActor.kingdom.IsEmpire() &&
-                    FindTitleReclamationTarget(pActor.kingdom.GetEmpire()) != null,
-                action = delegate(Person pActor) 
-                {
-                    Realm kingdom = pActor.kingdom;
-                    if (!kingdom.IsEmpire()) return false;
+                    Realm kingdom = ctx.Realm;
+                    if (kingdom?.IsEmpire() != true) return false;
                     var empire = kingdom.GetEmpire();
                     if (empire==null) return false;
                     var k = FindTitleReclamationTarget(empire);
                     if (k == null) return false;
                     var crime = k.GetMainCrime().ToString();
-                    Person formerHolder = k.king;
-                    var titles = formerHolder.GetOwnedTitle();
-                    var kingdomTitles = titles?.Select(t => ModClass.KINGDOM_TITLE_MANAGER.get(t))?.ToList()
-                        .FindAll(kt => kt != null && !kt.IsGone() && kt.owner == formerHolder);
+                    // 头衔按人(见 TitleHolders)：诸侯没有实体也收得回
+                    PersonView formerLord = k.RulerPerson();
+                    if (!formerLord.Exists) return false;
+                    var kingdomTitles = TitleHolders.Titles(formerLord).Select(t => ModClass.KINGDOM_TITLE_MANAGER.get(t)).ToList()
+                        .FindAll(kt => kt != null && !kt.IsGone() && TitleHolders.Owns(formerLord, kt));
                     if (kingdomTitles == null || kingdomTitles.Count == 0) return false;
                     string titleText = string.Join(",", kingdomTitles.Select(kt=>kt.name));
                     if (empire.ReclaimTitles(k, kingdomTitles) <= 0) return false;
-                    TranslateHelper.LogEmpireTakeBackTitle(formerHolder, titleText, crime);
+                    // 日志要诸侯本人的实体(没有实体的这时落成、记完并回)
+                    Person formerHolder = KingdomRulerSummon.Take(k, null, out bool freshHolder);
+                    if (formerHolder != null)
+                    {
+                        try { TranslateHelper.LogEmpireTakeBackTitle(formerHolder, titleText, crime); }
+                        finally { KingdomRulerSummon.Release(formerHolder, freshHolder); }
+                    }
                     return true;
                 }
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "emperor_posthumous_name",
                 path_icon = "ui/icons/plots/plot_emperor_posthumous_name",
@@ -1719,38 +1424,46 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = delegate (Person pActor)
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    if (!pActor.isKing()) return false;
+                    Realm kingdom = ctx.Realm;
+                    if (!ctx.RulesRealm) return false;
                     if (!kingdom.IsEmpire()) return false;
                     if (!kingdom.IsInEmpire()) return false;
                     if (!kingdom.GetEmpire().IsNeedToSetPosthumous()) return false;
                     return true;
                 },
-                check_should_continue = delegate (Person pActor)
+                Continue = ctx =>
                 {
-                    if (!pActor.isKing()) return false;
-                    if (!pActor.hasKingdom()) return false;
-                    Realm kingdom = pActor.kingdom;
+                    if (!ctx.RulesRealm) return false;
+                    Realm kingdom = ctx.Realm;
                     if (!kingdom.Alive) return false;
                     if (!kingdom.IsEmpire()) return false;
                     if (!kingdom.IsInEmpire()) return false;
-                    if (kingdom.GetEmpire().Emperor == null) return false;
+                    if (!kingdom.GetEmpire().HasEmperorPerson()) return false;
                     // 剧情进行中改制为共和或现代政体：不再追封
                     if (!kingdom.GetEmpire().AllowsPosthumousNames()) return false;
                     return true;
                 },
-                action = delegate(Person pActor)
+                Execute = ctx =>
                 {
-                    // 谥法：按先帝生平定庙号谥号(见 Empire.ConferPosthumousNames、PosthumousNameGenerator)
-                    pActor.kingdom.GetEmpire().ConferPosthumousNames(pActor, announceAll: true);
-                    return true;
+                    // 谥法：按先帝生平定庙号谥号(见 Empire.ConferPosthumousNames、PosthumousNameGenerator)，定谥的今上署名；
+                    // 经原版谋划窗口、谕令探针走桥直接调的：发起人已不是君主就不办
+                    if (!ctx.RulesRealm) return false;
+                    Empire empire = ctx.Realm.GetEmpire();
+                    if (empire == null) return false;
+                    return ByRuler(ctx, king =>
+                    {
+                        empire.ConferPosthumousNames(king, announceAll: true);
+                        return true;
+                    });
                 }
             });
             // 增广尊谥(皇帝个人的决议)：本朝此后有庙号的先帝都得明式长谥，并为已有庙号的列祖列宗追加尊谥
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "emperor_extend_posthumous",
                 path_icon = "ui/icons/plots/plot_emperor_extend_posthumous",
@@ -1758,16 +1471,16 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 30f,
-                can_be_done_by_king = true,
-                check_is_possible = PosthumousNameGenerator.CanExtend,
-                check_should_continue = PosthumousNameGenerator.CanExtend,
-                action = delegate (Person pActor)
-                {
-                    return PosthumousNameGenerator.Extend(pActor.kingdom?.GetEmpire(), pActor);
-                }
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                // 看皇帝本人的资质、年岁(见 PosthumousNameGenerator.CanDecide)
+                Possible = ctx => ctx.RulesRealm && PosthumousNameGenerator.CanExtend(ctx.Realm),
+                Continue = ctx => ctx.RulesRealm && PosthumousNameGenerator.CanExtend(ctx.Realm),
+                Execute = ctx => ByRuler(ctx, king => PosthumousNameGenerator.Extend(ctx.Realm?.GetEmpire(), king))
             });
             // 谥法从简(皇帝个人的决议)：此后先帝只用简谥；与增广尊谥二选一，一个帝国只定一次
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "emperor_simplify_posthumous",
                 path_icon = "ui/icons/plots/plot_emperor_simplify_posthumous",
@@ -1775,15 +1488,14 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 30f,
-                can_be_done_by_king = true,
-                check_is_possible = PosthumousNameGenerator.CanSimplify,
-                check_should_continue = PosthumousNameGenerator.CanSimplify,
-                action = delegate (Person pActor)
-                {
-                    return PosthumousNameGenerator.Simplify(pActor.kingdom?.GetEmpire(), pActor);
-                }
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx => ctx.RulesRealm && PosthumousNameGenerator.CanSimplify(ctx.Realm),
+                Continue = ctx => ctx.RulesRealm && PosthumousNameGenerator.CanSimplify(ctx.Realm),
+                Execute = ctx => ByRuler(ctx, king => PosthumousNameGenerator.Simplify(ctx.Realm?.GetEmpire(), king))
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "king_acquire_title",
                 path_icon = "ui/icons/plots/plot_king_acquire_title",
@@ -1792,66 +1504,64 @@ namespace EmpireCraft.Core
                 min_level = 1,
                 progress_needed = 15f,
                 can_be_done_by_king = true,
-                check_target_kingdom = true,
-                check_is_possible = delegate (Person pActor)
+                check_target_kingdom = true
+            }), new SchemeDef
+            {
+                Aims = ctx => RulerOf(ctx) is { Exists: true } claimant
+                    ? TitleHolders.Acquirable(claimant).Where(title => !title.IsGone()).Select(title => (title, holder: title.FindRealmTitleHolder()))
+                        .Where(item => ctx.Realm.CanDeclareDeJureTitleWar(item.holder, item.title)).Select(item => item.holder)
+                    : Enumerable.Empty<Realm>(),
+                // 头衔记在君主本人身上
+                Possible = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    if (!pActor.isKing()) return false;
-                    if (!pActor.CanAcquireTitle()) return false;
+                    Realm kingdom = ctx.Realm;
+                    PersonView king = RulerOf(ctx);
+                    if (!king.Exists) return false;
+                    if (!TitleHolders.CanAcquire(king)) return false;
                     var warsList3 = kingdom.GetWarsCached(false);
                     if (warsList3.Count > 0) return false;
                     if (!kingdom.CanPursueDeJureTitle()) return false;
                     if (kingdom.IsEmpire()) return false;
                     return true;
                 },
-                try_to_start_advanced = delegate(Person pActor, PlotKind pPlotAsset, bool pForced)
+                // 挑头一个能开法理之战、关系又不好的头衔持有国
+                Begin = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    List<KingdomTitle> titles = pActor.getAcquireTitle();
-                    if (!titles.Any()) return false;
-                    foreach (KingdomTitle title in titles)
+                    Realm kingdom = ctx.Realm;
+                    PersonView king = RulerOf(ctx);
+                    if (!king.Exists) return false;
+                    foreach (KingdomTitle title in TitleHolders.Acquirable(king))
                     {
                         if (title.IsGone()) continue;
                         Realm targetKingdom = title.FindRealmTitleHolder();
                         if (!kingdom.CanDeclareDeJureTitleWar(targetKingdom, title)) continue;
-                        if (kingdom.isOpinionTowardsKingdomGood(targetKingdom)) continue;
-                        foreach (Plot plot3 in EmpireWorld.Current.plots)
-                        {
-                            if (plot3.isActive() && plot3.isSameType(pPlotAsset))
-                            {
-                                pActor.setPlot(plot3);
-                                plot3.target_kingdom = targetKingdom;
-                                plot3.setName($"{kingdom.name}试图索取{targetKingdom.name}的{title.name}法理");
-                                return true;
-                            }
-                        }
-                        var nPlot = EmpireWorld.Current.plots.newPlot(pActor, pPlotAsset, pForced);
-                        nPlot.target_kingdom = targetKingdom;
-                        nPlot.setName($"{kingdom.name}试图索取{targetKingdom.name}的{title.name}法理");
+                        // 点了对象的只认那一国，关系好坏由点的人自己掂量
+                        if (ctx.TargetKingdom != null ? targetKingdom != ctx.TargetKingdom
+                                : kingdom.isOpinionTowardsKingdomGood(targetKingdom)) continue;
+                        ctx.TargetKingdom = targetKingdom;
+                        ctx.Label = $"{kingdom.name}试图索取{targetKingdom.name}的{title.name}法理";
                         return true;
                     }
                     return false;
                 },
-                check_should_continue = delegate (Person pActor) {
-                    if (!pActor.hasPlot()) return false;
-                    if (!pActor.hasKingdom()) return false;
-                    if (pActor.kingdom.HasTakenAlliance()) return false;
-                    var plot = pActor.plot;
-                    var targetKingdom = plot.target_kingdom;
-                    if (targetKingdom == null || targetKingdom.IsGone()) return false;
-                    if (!targetKingdom.HasRuler()) return false;
-                    return pActor.getAcquireTitle().Any(title =>
-                        pActor.kingdom.CanDeclareDeJureTitleWar(targetKingdom, title));
-                },
-                action = delegate(Person pActor)
+                Continue = ctx =>
                 {
-                    if (!pActor.hasPlot()) return false;
-                    if (!pActor.hasKingdom()) return false;
-                    var kingdom = pActor.kingdom;
-                    if (kingdom.HasTakenAlliance()) return false;
-                    var plot = pActor.plot;
-                    var targetKingdom = plot.target_kingdom;
-                    List<KingdomTitle> titles = pActor.getAcquireTitle();
+                    Realm kingdom = ctx.Realm;
+                    if (kingdom == null || kingdom.HasTakenAlliance()) return false;
+                    var targetKingdom = ctx.TargetKingdom;
+                    if (targetKingdom == null || targetKingdom.IsGone()) return false;
+                    if (!targetKingdom.HasRulerPerson()) return false;
+                    return RulerOf(ctx) is { Exists: true } king && TitleHolders.Acquirable(king).Any(title =>
+                        kingdom.CanDeclareDeJureTitleWar(targetKingdom, title));
+                },
+                Execute = ctx =>
+                {
+                    var kingdom = ctx.Realm;
+                    if (kingdom == null || kingdom.HasTakenAlliance()) return false;
+                    PersonView king = RulerOf(ctx);
+                    if (!king.Exists) return false;
+                    var targetKingdom = ctx.TargetKingdom;
+                    List<KingdomTitle> titles = TitleHolders.Acquirable(king);
                     var finalTitle = titles.FirstOrDefault(title => !title.IsGone() &&
                         kingdom.CanDeclareDeJureTitleWar(targetKingdom, title));
                     if (finalTitle == null || CorpsSystem.CannotFundWar(kingdom)) return false;
@@ -1862,7 +1572,7 @@ namespace EmpireCraft.Core
                     return true;
                 }
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "kingdom_destroy_title",
                 path_icon = "ui/icons/plots/plot_kingdom_destroy_title",
@@ -1870,36 +1580,40 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = delegate (Person pActor)
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    if (!pActor.isKing()) return false;
+                    Realm kingdom = ctx.Realm;
+                    PersonView king = RulerOf(ctx);
+                    if (!king.Exists) return false;
                     if (kingdom.IsDeJureTitleAcquisitionBlocked()) return false;
                     if (ModClass.KINGDOM_TITLE_FREEZE) return false;
                     if (!kingdom.HasMainTitle()) return false;
-                    if (!pActor.titleCanBeDestroy().Any()) return false;
+                    if (!TitleHolders.Destroyable(king).Any()) return false;
                     return true;
                 },
-
-                check_should_continue = delegate (Person pActor)
+                Continue = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    if (!kingdom.Alive) return false;
+                    Realm kingdom = ctx.Realm;
+                    if (kingdom == null || !kingdom.Alive) return false;
                     if (!kingdom.HasMainTitle()) return false;
                     // 谋划半途开了冻结法理
                     if (ModClass.KINGDOM_TITLE_FREEZE) return false;
                     return true;
                 },
-                action = delegate(Person pActor) 
+                Execute = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    List<KingdomTitle> titles = pActor.titleCanBeDestroy();
+                    Realm kingdom = ctx.Realm;
+                    PersonView king = RulerOf(ctx);
+                    if (!king.Exists) return false;
+                    List<KingdomTitle> titles = TitleHolders.Destroyable(king);
                     foreach(KingdomTitle title in titles)
                     {
 
                         ModClass.KINGDOM_TITLE_MANAGER.dissolveTitle(title);
-                        pActor.removeTitle(title);
+                        TitleHolders.Drop(king, title);
                         if (kingdom.GetMainTitle()==title)
                         {
                             kingdom.RemoveMainTitle();
@@ -1936,7 +1650,7 @@ namespace EmpireCraft.Core
                     return true;
                 }
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "emperor_reorganize_administration",
                 path_icon = "ui/icons/plots/plot_empire_take_back_title",
@@ -1944,13 +1658,15 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = AdministrationReorganizationSystem.ShouldPropose,
-                check_can_be_forced = AdministrationReorganizationSystem.CanPropose,
-                check_should_continue = AdministrationReorganizationSystem.CanPropose,
-                action = AdministrationReorganizationSystem.Begin
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx => ctx.RulesRealm && AdministrationReorganizationSystem.ShouldPropose(ctx.Realm),
+                Forcible = ctx => ctx.RulesRealm && AdministrationReorganizationSystem.CanPropose(ctx.Realm),
+                Continue = ctx => ctx.RulesRealm && AdministrationReorganizationSystem.CanPropose(ctx.Realm),
+                Execute = ctx => ByRuler(ctx, AdministrationReorganizationSystem.Begin)
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "kingdom_get_title",
                 path_icon = "ui/icons/plots/plot_kingdom_get_title",
@@ -1958,15 +1674,16 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = CanRunKingdomGetTitlePlot,
-                check_can_be_forced = CanRunKingdomGetTitlePlot,
-                check_should_continue = CanContinueKingdomGetTitlePlot,
-                action = delegate(Person pActor) 
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = CanRunKingdomGetTitlePlot,
+                Continue = CanContinueKingdomGetTitlePlot,
+                Execute = ctx =>
                 {
-                    if (!CanContinueKingdomGetTitlePlot(pActor)) return false;
-                    Realm kingdom = pActor.kingdom;
-                    List<KingdomTitle> titles = pActor.takeTitle();
+                    if (!CanContinueKingdomGetTitlePlot(ctx)) return false;
+                    Realm kingdom = ctx.Realm;
+                    List<KingdomTitle> titles = TitleHolders.Take(RulerOf(ctx));
                     foreach(KingdomTitle title in titles)
                     {
                         if (!title.IsGone())
@@ -1978,8 +1695,8 @@ namespace EmpireCraft.Core
                     kingdom.GetEmpire()?.SynchronizeLandedLegalTitles(kingdom);
                     return titles.Count > 0;
                 }
-            }); 
-            PlotKinds.Library.add(new PlotKind
+            });
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "kingdom_change_capital_title",
                 path_icon = "ui/icons/plots/plot_kingdom_change_capital_title",
@@ -1987,36 +1704,37 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = delegate (Person pActor)
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx =>
                 {
-                    if (pActor == null) return false;
-                    Realm kingdom = pActor.kingdom;
-                    if (!pActor.isKing()) return false;
+                    Realm kingdom = ctx.Realm;
+                    if (!ctx.RulesRealm) return false;
                     if (kingdom.IsEmpire()) return false;
                     if (!kingdom.HasMainTitle()) return false;
                     if (kingdom.GetMainTitle()==null) return false;
                     if (kingdom.GetMainTitle().title_capital==null) return false;
                     if (kingdom.capital == null) return false;
-                    if (pActor.kingdom.GetMainTitle().title_capital==kingdom.capital) return false;
-                    if (!kingdom.cities.Contains(pActor.kingdom.GetMainTitle().title_capital)) return false;
+                    if (kingdom.GetMainTitle().title_capital==kingdom.capital) return false;
+                    if (!kingdom.cities.Contains(kingdom.GetMainTitle().title_capital)) return false;
                     // 还于旧都后的首都锚定：不再迁回封号首府
                     if (EmpireCraft.Core.CoreCapitalRestorationSystem.IsAnchored(kingdom)) return false;
                     return true;
                 },
-                action = delegate(Person pActor) 
+                Execute = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
+                    Realm kingdom = ctx.Realm;
+                    if (kingdom?.GetMainTitle()?.title_capital == null) return false;
                     if (EmpireCraft.Core.CoreCapitalRestorationSystem.IsAnchored(kingdom)) return true;
                     kingdom.setCapital(kingdom.GetMainTitle().title_capital);
                     // 迁都封号首府：记工役，算大兴土木(见 CorveeSystem)
                     CorveeSystem.Add(kingdom, CorveeSystem.CapitalMove, true);
                     TranslateHelper.LogKingdomChangeCapitalToTitle(kingdom, kingdom.GetMainTitle());
-                    var emp = kingdom.GetEmpire();
                     return true;
                 }
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "kingdom_join_empire",
                 path_icon = "ui/icons/plots/plot_kingdom_join_empire",
@@ -2024,30 +1742,31 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = delegate (Person pActor)
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx =>
                 {
-                    if (pActor == null) return false;
-                    Realm kingdom = pActor.kingdom;
+                    Realm kingdom = ctx.Realm;
                     if (kingdom == null) return false;
-                    if (!pActor.isKing()) return false;
+                    if (!ctx.RulesRealm) return false;
                     if (kingdom.IsEmpire()) return false;
                     if (kingdom.IsInEmpire()) return false;
                     if (!kingdom.GetEmpiresCanBeJoined().Any()) return false;
                     return true;
                 },
-                check_should_continue = delegate (Person pActor)
+                Continue = ctx =>
                 {
-                    if (pActor == null) return false;
-                    Realm kingdom = pActor.kingdom;
+                    Realm kingdom = ctx.Realm;
+                    if (kingdom == null) return false;
                     if (kingdom.IsInEmpire()) return false;
                     if (!kingdom.GetEmpiresCanBeJoined().Any()) return false;
                     return true;
                 },
-                action = delegate(Person pActor) 
+                Execute = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    if (!pActor.isKing() || kingdom.IsInEmpire() || !RealmDiplomacySystem.CanChooseOverlord(kingdom)) return false;
+                    Realm kingdom = ctx.Realm;
+                    if (!ctx.RulesRealm || kingdom.IsInEmpire() || !RealmDiplomacySystem.CanChooseOverlord(kingdom)) return false;
                     Empire destination = kingdom.GetEmpiresCanBeJoined().FirstOrDefault();
                     if (destination == null) return false;
                     destination.join(kingdom);
@@ -2061,7 +1780,7 @@ namespace EmpireCraft.Core
                     return true;
                 }
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "kingdom_create_title",
                 path_icon = "ui/icons/plots/plot_kingdom_create_title",
@@ -2069,32 +1788,34 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = delegate (Person pActor)
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
+                    Realm kingdom = ctx.Realm;
+                    if (!ctx.RulesRealm) return false;
                     if (kingdom.capital==null) return false;
-                    if (!pActor.isKing()) return false;
-                    if (!pActor.hasKingdom()) return false; 
                     if (kingdom.HasTakenAlliance()) return false;
                     if (kingdom.IsDeJureTitleAcquisitionBlocked()) return false;
                     if (kingdom.capital.hasTitle()) return false;
                     return true;
                 },
-                action = delegate(Person pActor) 
+                Execute = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    if (kingdom.HasTakenAlliance()) return false;
+                    Realm kingdom = ctx.Realm;
+                    // 新头衔记在君主本人名下(按人，没有实体也记，见 TitleHolders)
+                    PersonView king = RulerOf(ctx);
+                    if (!king.Exists || kingdom.HasTakenAlliance()) return false;
                     KingdomTitle title = ModClass.KINGDOM_TITLE_MANAGER.newKingdomTitle(kingdom.capital);
                     if (title == null) return false;
                     TranslateHelper.LogCreateTitle(kingdom, title);
-                    title.owner = pActor;
-                    pActor.AddOwnedTitle(title);
+                    TitleHolders.Grant(king, title);
                     KingdomTitleManager.AddUntitledCities(title, kingdom);
                     return true;
                 }
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "kingdom_add_city_into_title",
                 path_icon = "ui/icons/plots/plot_kingdom_add_city_into_title",
@@ -2102,28 +1823,31 @@ namespace EmpireCraft.Core
                 is_basic_plot = true,
                 min_level = 1,
                 progress_needed = 15f,
-                can_be_done_by_king = true,
-                check_is_possible = delegate (Person pActor)
+                can_be_done_by_king = true
+            }), new SchemeDef
+            {
+                Possible = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
+                    Realm kingdom = ctx.Realm;
+                    if (!ctx.RulesRealm) return false;
                     if (kingdom.capital==null) return false;
-                    if (!pActor.isKing()) return false;
-                    if (!pActor.hasKingdom()) return false; 
                     if (!kingdom.HasMainTitle()) return false;
                     if (kingdom.cities.All(c=>c.hasTitle())) return false;
                     if (!KingdomTitleManager.HasRoomFor(kingdom.GetMainTitle())) return false;
                     return true;
                 },
-                action = delegate(Person pActor) 
+                Execute = ctx =>
                 {
-                    Realm kingdom = pActor.kingdom;
-                    var mainTitle = kingdom.GetMainTitle();
+                    var mainTitle = ctx.Realm?.GetMainTitle();
                     if (mainTitle == null) return false;
-                    KingdomTitleManager.AddUntitledCities(mainTitle, kingdom);
+                    KingdomTitleManager.AddUntitledCities(mainTitle, ctx.Realm);
                     return true;
                 }
             });
-            PlotKinds.Library.add(new PlotKind
+            // 权臣四谋(太后立子、篡位、求封国公、受九锡)：上下文版，权臣按人认、可以没有实体(纯净地图下多半没有)。
+            // 条件按人物视图判(Empire 的 PersonView 版)；办成那一刻才落成并迁到京城(见 MinisterAct)，没办成并回人口。
+            // 由王国 AI 每月点名发起(EmpireCraftKingdomBehCheckPlots.CheckPowerfulMinisterPlot)，也进天平名单(SchemeRole.Minister)
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "empress_dowager_install_son",
                 path_icon = "ui/icons/plots/plot_empress_dowager_install_son",
@@ -2134,22 +1858,15 @@ namespace EmpireCraft.Core
                 can_be_done_by_leader = true,
                 can_be_done_by_king = true,
                 can_be_done_by_clan_member = true,
-                requires_diplomacy = true,
-                try_to_start_advanced = TryStartSimplePlot,
-                check_is_possible = delegate (Person pActor)
-                {
-                    return pActor?.kingdom?.GetEmpire()?.CanEmpressDowagerInstallSon(pActor) == true;
-                },
-                check_should_continue = delegate (Person pActor)
-                {
-                    return pActor?.kingdom?.GetEmpire()?.CanEmpressDowagerInstallSon(pActor) == true;
-                },
-                action = delegate (Person pActor)
-                {
-                    return pActor?.kingdom?.GetEmpire()?.CompleteEmpressDowagerInstallSon(pActor) == true;
-                }
+                requires_diplomacy = true
+            }), new SchemeDef
+            {
+                Roles = SchemeRole.Minister,
+                Possible = ctx => ctx.Empire?.CanEmpressDowagerInstallSon(ctx.Person) == true,
+                Continue = ctx => ctx.Empire?.CanEmpressDowagerInstallSon(ctx.Person) == true,
+                Execute = ctx => MinisterAct(ctx, (empire, body) => empire.CompleteEmpressDowagerInstallSon(body))
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "minister_acquire_empire",
                 path_icon = "ui/icons/plots/plot_minister_acquire_empire",
@@ -2161,21 +1878,15 @@ namespace EmpireCraft.Core
                 can_be_done_by_leader = true,
                 can_be_done_by_king = true,
                 can_be_done_by_clan_member = true,
-                requires_diplomacy = true,
-                try_to_start_advanced = TryStartSimplePlot,
-                check_is_possible = delegate (Person pActor)
-                {
-                    Empire empire = pActor?.kingdom?.GetEmpire();
-                    return empire?.CanPowerfulMinisterUsurp(pActor) == true;
-                },
-                check_should_continue = delegate (Person pActor)
-                {
-                    Empire empire = pActor?.kingdom?.GetEmpire();
-                    return empire?.CanPowerfulMinisterUsurp(pActor) == true;
-                },
-                action = minister_acquire_empire
+                requires_diplomacy = true
+            }), new SchemeDef
+            {
+                Roles = SchemeRole.Minister,
+                Possible = ctx => ctx.Empire?.CanPowerfulMinisterUsurp(ctx.Person) == true,
+                Continue = ctx => ctx.Empire?.CanPowerfulMinisterUsurp(ctx.Person) == true,
+                Execute = ctx => MinisterAct(ctx, (empire, body) => empire.CompletePowerfulMinisterUsurpation(body))
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "minister_acquire_title",
                 path_icon = "ui/icons/plots/plot_minister_acquire_title",
@@ -2186,21 +1897,15 @@ namespace EmpireCraft.Core
                 can_be_done_by_leader = true,
                 can_be_done_by_king = true,
                 can_be_done_by_clan_member = true,
-                requires_diplomacy = true,
-                try_to_start_advanced = TryStartSimplePlot,
-                check_is_possible = delegate (Person pActor)
-                {
-                    Empire empire = pActor?.kingdom?.GetEmpire();
-                    return empire?.CanPowerfulMinisterSeekDukedom(pActor) == true;
-                },
-                check_should_continue = delegate (Person pActor)
-                {
-                    Empire empire = pActor?.kingdom?.GetEmpire();
-                    return empire?.CanPowerfulMinisterSeekDukedom(pActor) == true;
-                },
-                action = delegate (Person pActor) { return pActor?.kingdom?.GetEmpire()?.TryGrantPowerfulMinisterDukedom(pActor) == true; }
+                requires_diplomacy = true
+            }), new SchemeDef
+            {
+                Roles = SchemeRole.Minister,
+                Possible = ctx => ctx.Empire?.CanPowerfulMinisterSeekDukedom(ctx.Person) == true,
+                Continue = ctx => ctx.Empire?.CanPowerfulMinisterSeekDukedom(ctx.Person) == true,
+                Execute = ctx => MinisterAct(ctx, (empire, body) => empire.TryGrantPowerfulMinisterDukedom(body))
             });
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "minister_receive_nine_bestowments",
                 path_icon = "ui/icons/plots/plot_minister_receive_nine_bestowments",
@@ -2211,27 +1916,20 @@ namespace EmpireCraft.Core
                 can_be_done_by_leader = true,
                 can_be_done_by_king = true,
                 can_be_done_by_clan_member = true,
-                requires_diplomacy = true,
-                try_to_start_advanced = TryStartSimplePlot,
-                check_is_possible = delegate (Person pActor)
-                {
-                    Empire empire = pActor?.kingdom?.GetEmpire();
-                    return empire?.CanPowerfulMinisterReceiveNineBestowments(pActor) == true;
-                },
-                check_should_continue = delegate (Person pActor)
-                {
-                    Empire empire = pActor?.kingdom?.GetEmpire();
-                    return empire?.CanPowerfulMinisterReceiveNineBestowments(pActor) == true;
-                },
-                action = delegate (Person pActor)
-                {
-                    return pActor?.kingdom?.GetEmpire()?.GrantPowerfulMinisterNineBestowments(pActor) == true;
-                }
+                requires_diplomacy = true
+            }), new SchemeDef
+            {
+                Roles = SchemeRole.Minister,
+                Possible = ctx => ctx.Empire?.CanPowerfulMinisterReceiveNineBestowments(ctx.Person) == true,
+                Continue = ctx => ctx.Empire?.CanPowerfulMinisterReceiveNineBestowments(ctx.Person) == true,
+                Execute = ctx => MinisterAct(ctx, (empire, body) => empire.GrantPowerfulMinisterNineBestowments(body))
             });
             PlotKinds.Library.list.RemoveAll(a => a.id == "rebellion");
             PlotKinds.Library.basic_plots.RemoveAll(a=>a.id=="rebellion");
             // 字典里的旧条目也要拿掉，否则 add 会在日志里报一条"duplicate asset"错误
             PlotKinds.Library.dict.Remove("rebellion");
+            // 谋叛(城市起事)：城主、族人、官员发起(纯净地图下的数据官员没有实体)；起事那一刻要本人的实体(原版 makeOwnKingdom 立他为君)，
+            // 没有实体的这时落成，没起成并回人口(见 StartCityRebellion)
             Rebellion = PlotKinds.Library.add(new PlotKind
 		    {
 			    id = "rebellion",
@@ -2248,199 +1946,24 @@ namespace EmpireCraft.Core
 			    requires_diplomacy = true,
 			    requires_rebellion = true,
                 unlocked_with_achievement = false,
-			    check_is_possible = delegate(Person pActor)
-			    {
-				    Realm kingdom = pActor.kingdom;
-				    if (pActor.isKing())
-				    {
-					    return false;
-				    }
-				    if (kingdom.countCities() == 1&&!kingdom.IsInEmpire())
-				    {
-					    return false;
-				    }
-				    if (!kingdom.HasCapital())
-				    {
-					    return false;
-				    }
-				    if (kingdom.getAge() <= WorldRules.m.rebellions_min_age)
-				    {
-					    return false;
-				    }
-				    if (pActor.hasTrait("pacifist"))
-				    {
-					    return false;
-				    }
-				    // 现代国家治理能力：大部分叛乱图谋起不来(见 ModernStability)
-				    if (!ModernStability.PassRebellionGate(kingdom)) return false;
-				    City city = pActor.city;
-				    // 不在任何城里的人(流民、行军在外)起不了事
-				    if (city?.data == null || city.IsGone() || city.kingdom == null) return false;
-				    if (city.isCapitalCity()&&!city.kingdom.IsInEmpire())
-				    {
-					    return false;
-				    }
-
-                    if (city.kingdom.IsEmpire() && city.isCapitalCity())
-                    {
-                        return false;
-                    }
-                    CityValueSnapshot cityValue = city.GetCityStrategicValue();
-                    if (city.isHappy() && (!CityValueRules.CanRebelWhileContent(cityValue) ||
-                        city.getLoyalty() > CityValueRules.GetIsolationRebellionLoyaltyThreshold(cityValue)))
-                    {
-                        return false;
-                    }
-                    if (!kingdom.IsInEmpire())
-                    {
-                        float num = city.countWarriors();
-                        float num2 = kingdom.capital.countWarriors();
-                        if (num < (float)WorldRules.m.rebellions_min_warriors)
-                        {
-                            return false;
-                        }
-                        float num3 = (float)kingdom.countUnhappyCities() * WorldRules.m.rebellions_unhappy_multiplier;
-                        float num4 = num2 - num2 * num3;
-                        if (!(num >= num4))
-                        {
-                            return false;
-                        }
-                    }
-				    foreach (War war2 in kingdom.getWars())
-				    {
-					    if (war2.getAsset() == WarKinds.rebellion && war2.isMainDefender(kingdom))
-					    {
-						    return false;
-					    }
-				    }
-				    int num5 = kingdom.countCities();
-                    if (!kingdom.IsInEmpire())
-                    {
-                        int maxCities = kingdom.getMaxCities();
-                        if (num5 <= maxCities)
-                        {
-                            return false;
-                        }
-                    }
-				    foreach (Plot plot2 in EmpireWorld.Current.plots)
-				    {
-					    if (plot2.isActive() && plot2.isSameType(Rebellion) && plot2.target_kingdom == kingdom)
-					    {
-						    return false;
-					    }
-				    }
-				    return true;
-			    },
-			    try_to_start_advanced = delegate(Person pActor, PlotKind pPlotAsset, bool pForced)
-			    {
-				    Plot plot = EmpireWorld.Current.plots.newPlot(pActor, pPlotAsset, pForced);
-                    var regime = pActor.kingdom.GetRegime();
-                    var empire = pActor.kingdom.GetEmpire();
-				    plot.target_kingdom = empire!=null&&regime.type == RegimeType.LvLing?empire.CoreKingdom:pActor.kingdom;
-				    if (!plot.checkInitiatorAndTargets())
-				    {
-					    Debug.Log("tryPlotRebellion is missing start requirements");
-                    }
-				    return true;
-			    },
-			    check_other_plots = (pActor, pPlot) => (pActor.kingdom == pPlot.target_kingdom),
-			    check_can_be_forced = delegate(Person pActor)
-			    {
-				    if (pActor.isKing())
-				    {
-					    return false;
-				    }
-				    Realm kingdom = pActor.kingdom;
-                    City city = pActor.city;
-                    if (city.isCapitalCity()&&!city.kingdom.IsInEmpire())
-                    {
-                        return false;
-                    }
-
-                    if (city.kingdom.IsEmpire() && city.isCapitalCity())
-                    {
-                        return false;
-                    }
-				    return kingdom.countCities() != 1&&!kingdom.IsInEmpire();
-			    },
-			    check_should_continue = delegate(Person pActor)
-			    {
-				    if (!pActor.hasCity())
-				    {
-					    return false;
-				    }
-				    if (!pActor.hasClan())
-				    {
-					    return false;
-				    }
-				    if (pActor.isKing())
-				    {
-					    return false;
-				    }
-                    City city = pActor.city;
-                    if (city.isCapitalCity()&&!city.kingdom.IsInEmpire())
-                    {
-                        return false;
-                    }
-
-                    if (city.kingdom.IsEmpire() && city.isCapitalCity())
-                    {
-                        return false;
-                    }
-                    return RebellionSystem.CanContinueCityPlot(pActor, pActor.plot?.data.forced == true);
-			    },
-			    action = delegate(Person pActor)
-			    {
-                    Plot plot = pActor?.plot;
-                    if (plot == null || !RebellionSystem.CanContinueCityPlot(pActor, plot.data.forced)) return false;
-                    Realm origin = pActor.kingdom;
-                    City originCity = pActor.city;
-                    RebellionCauseData cause = RebellionSystem.Capture(origin, originCity,
-                        originCity.isHappy() ? "rebellion_reason_exclave" : "rebellion_reason_city_loyalty",
-                        RebellionSystem.CityLoyaltyCauses(originCity));
-				    bool pCheckForHappiness = !plot.data.forced;
-				    DiplomacyHelpersRebellion.startRebellion(pActor, plot, pCheckForHappiness);
-                    if (pActor.kingdom == null || pActor.kingdom == origin) return false;
-                    Realm target = plot.target_kingdom;
-#if EC_SERVER
-                    // 旗下的单城行政区失去治所后已无城可守，由原帝国核心应战。
-                    if (target?.hasCities() != true) target = origin.GetEmpire()?.CoreKingdom;
-#endif
-                    War war = null;
-                    if (pActor.kingdom.hasEnemies())
-                    {
-                        war = pActor.kingdom.getWars()?.FirstOrDefault(w => !w.hasEnded() &&
-                            (w.isAttacker(origin) || w.isDefender(origin) ||
-                             w.isAttacker(target) || w.isDefender(target)));
-                    }
-                    else
-                    {
-                        war = EmpireWorld.Current.diplomacy.startWar(pActor.kingdom, target, WarKinds.rebellion);
-                    }
-#if EC_SERVER
-                    if (war == null)
-                    {
-                        Realm rebel = pActor.kingdom;
-                        foreach (City city in rebel.cities.ToArray())
-                            if (city != originCity) city.joinAnotherKingdom(origin);
-                        RebellionStartupService.RollbackCitySplit(originCity, origin, rebel);
-                        return false;
-                    }
-#endif
-                    if (war != null)
-                    {
-                        war.SetEmpireWarType(EmpireWarType.地方独立);
-                        pActor.kingdom.StartLocalRebelling(EmpireWarType.地方独立, pre: pActor.city.GetCityName());
-                        RebellionSystem.Record(pActor.kingdom, war, cause);
-                        // 就地武装义军：以前城市起事走原版起义流程，无小人模式下城里几乎没有实体兵，
-                        // 叛军一冒头手里没兵，集结期一过本省军府开到就收复了。民心越背离(忠诚越低)武装越多
-                        float fervor = Mathf.Clamp(0.3f + Mathf.Max(0f, -(cause.loyalty ?? 0)) / 100f, 0.3f, 1f);
-                        RebellionStartupService.RaiseUprisingMilitia(pActor.kingdom, fervor);
-                        // 成员的城市独立：中央不自动出兵，由成员长官求援(见 MemberWarAid)
-                    }
-				    return true;
-			    }
-		    }); 
+			    check_other_plots = (pActor, pPlot) => (pActor.kingdom == pPlot.target_kingdom)
+		    });
+            DecisionSystem.Define(Rebellion, new SchemeDef
+            {
+                Possible = CanPlotRebellion,
+                Forcible = CanForceRebellion,
+                // 律令制的成员起事冲着帝国核心，别的冲着本国
+                Begin = ctx =>
+                {
+                    Realm kingdom = ctx.Realm;
+                    if (kingdom == null) return false;
+                    Empire empire = kingdom.GetEmpire();
+                    ctx.TargetKingdom = empire != null && kingdom.GetRegime()?.type == RegimeType.LvLing ? empire.CoreKingdom : kingdom;
+                    return true;
+                },
+                Continue = RebellionContinues,
+                Execute = StartCityRebellion
+            });
             // 停战保护期(用户 2026-11-09 选"最短战期 3 年·停战保护期 5 年")：同一对国家议和后五年内不得再战。
             // 以前这里把原版的 5 年压到 3 年求"开战更频繁"，和"一开打就收岁币白和"叠在一起就成了几年一轮的空转
             // (华章 11-09："天下统一战争一开打就收岁币强制和平，然后代码限制接着开打，又接着白和了")。
@@ -2452,55 +1975,17 @@ namespace EmpireCraft.Core
                 WorldRules.m.diplomacy_years_war_timeout = 3;
                 WorldRules.m.minimum_years_between_wars = 5;
             }
-            // 原版"攻方议和"不适用于同一法统内部的统一战争(内战打到底，见 WarlordEraSystem 统一进程)
-            PlotKind stopWar = PlotKinds.Library.get("attacker_stop_war");
-            if (stopWar != null)
-            {
-                var stopWarContinue = stopWar.check_should_continue;
-                stopWar.check_should_continue = actor => !WarlordEraSystem.IsCivilWar(actor?.plot?.target_war) &&
-                                                         !RulerTraitSystem.IsFounderUnificationWar(actor?.plot?.target_war) &&
-                                                         (stopWarContinue?.Invoke(actor) ?? true);
-            }
-            PlotKind vanillaWar = PlotKinds.Library.get("new_war") ?? PlotsLibrary.new_war;
-            // 独立核心的原版库也有同名占位，只有带原版行为的定义才能用来宣战。
-            if (vanillaWar?.try_to_start_advanced == null || vanillaWar.action == null) vanillaWar = null;
-            if (vanillaWar != null)
-            {
-                PlotsLibrary.new_war ??= vanillaWar;
-                vanillaWar.money_cost = 10;
-                var vanillaWarPossible = vanillaWar.check_is_possible;
-                var vanillaWarForced = vanillaWar.check_can_be_forced;
-                var vanillaWarStart = vanillaWar.try_to_start_advanced;
-                var vanillaWarContinue = vanillaWar.check_should_continue;
-                var vanillaWarAction = vanillaWar.action;
-                vanillaWar.check_is_possible = actor => IsIndependentWarRealm(actor?.kingdom)
-                    ? (vanillaWarPossible?.Invoke(actor) ?? false)
-                    : CanStartModWar(actor, vanillaWar);
-                if (vanillaWarForced != null)
-                    vanillaWar.check_can_be_forced = actor => IsIndependentWarRealm(actor?.kingdom)
-                        ? vanillaWarForced(actor)
-                        : CanStartModWar(actor, vanillaWar);
-                vanillaWar.try_to_start_advanced = (actor, asset, forced) =>
-                    IsIndependentWarRealm(actor?.kingdom)
-                        ? vanillaWarStart != null && vanillaWarStart(actor, asset, forced)
-                        : TryStartModWar(actor, asset, forced);
-                // 谋划期间(动员、陈兵边境要几个月)结成了不该打的关系(联姻、共事、统一战线……)就作罢，见 WarGate.Forbidden
-                vanillaWar.check_should_continue = actor => IsIndependentWarRealm(actor?.kingdom)
-                    ? (vanillaWarContinue?.Invoke(actor) ?? true) &&
-                      !WarGate.Forbidden(actor.kingdom, actor.plot?.target_kingdom)
-                    : ShouldContinueModWar(actor);
-                vanillaWar.action = actor => IsIndependentWarRealm(actor?.kingdom)
-                    ? (vanillaWarAction?.Invoke(actor) ?? false)
-                    : ActModWar(actor);
-            }
-            else
-            {
-                LogService.LogWarning("Vanilla new_war plot is unavailable; EmpireCraft war plot will handle independent kingdoms.");
-            }
-            PlotKinds.Library.add(new PlotKind
+            // 原版"开战"(独立王国)、"攻方议和"、"退盟"三项不再照跑(所有模式，2026-12-02 谋划改上下文版)：
+            // 改由模组谋划办——独立国宣战、攻方议和、退盟(见 EmpireCraftPlotsAddition.Diplomacy.cs)。
+            // 原版这三项的条件、强令、发起、结果一律不放行(同 VanillaIdentitySystem.ApplyPlotPolicy 的关法)；仍留在谋划库里，
+            // 古战争兼容模组接管的国家照原版(AncientWarfareIsolation 对它们换回原委托)
+            foreach (string vanillaId in new[] { "new_war", "attacker_stop_war", "alliance_destroy" })
+                BlockVanillaPlot(PlotKinds.Library.get(vanillaId));
+            // 模组开战：帝国、成员、附庸、周室诸侯(独立王国走独立国宣战)
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "empirecraft_war",
-                is_basic_plot = vanillaWar == null,
+                is_basic_plot = true,
                 path_icon = "plots/icons/plot_new_war",
                 group_id = "empirecraft_diplomacy",
                 min_level = 3,
@@ -2510,20 +1995,21 @@ namespace EmpireCraft.Core
                 can_be_done_by_king = true,
                 check_target_kingdom = true,
                 requires_diplomacy = true,
-                unlocked_with_achievement = false,
-                check_is_possible = actor => vanillaWar == null && CanStartModWar(actor, vanillaWar),
-                try_to_start_advanced = (actor, asset, forced) =>
-                    vanillaWar == null && TryStartModWar(actor, asset, forced),
-                check_should_continue = ShouldContinueModWar,
-                action = ActModWar
+                unlocked_with_achievement = false
+            }), new SchemeDef
+            {
+                Aims = ModWarAims,
+                Possible = CanStartModWar,
+                Begin = BeginModWar,
+                Continue = ShouldContinueModWar,
+                Execute = ActModWar
             });
-            if (vanillaWar != null)
-                PlotKinds.Library.basic_plots.RemoveAll(plot => plot.id == "empirecraft_war");
 
             PlotsLibrary.alliance_create.check_is_possible = delegate (Person pActor)
             {
                 Realm kingdom = pActor.kingdom;
-                if (!FeudalVassalService.CanJoinAlliance(kingdom, null)) return false;
+                // 世界法则「禁止AI结盟」：原版建盟是强制加入、不经 Alliance.canJoin，在这里拦(用户 2026-12-08"世界法则不生效")
+                if (!FeudalVassalService.CanJoinAlliance(kingdom, null) || DiplomacyLaws.AllianceBlocked) return false;
                 if (kingdom.hasAlliance())
                 {
                     return false;
@@ -2549,7 +2035,7 @@ namespace EmpireCraft.Core
             PlotKinds.Library.list.RemoveAll(a => a.id == "alliance_join");
             PlotKinds.Library.basic_plots.RemoveAll(a => a.id == "alliance_join");
             PlotKinds.Library.dict.Remove("alliance_join");
-            PlotKinds.Library.add(new PlotKind
+            DecisionSystem.Define(PlotKinds.Library.add(new PlotKind
             {
                 id = "alliance_join",
                 is_basic_plot = true,
@@ -2562,11 +2048,14 @@ namespace EmpireCraft.Core
                 can_be_done_by_king = true,
                 check_target_alliance = true,
                 requires_diplomacy = true,
-                check_is_possible = delegate (Person pActor)
+                check_other_plots = PlotsLibrary.alliance_create.check_other_plots
+            }), new SchemeDef
+            {
+                Possible = ctx =>
                 {
                     if (IsVanillaAllianceBlocked()) return false;
-                    Realm kingdom = pActor.kingdom;
-                    if (!FeudalVassalService.CanJoinAlliance(kingdom, null)) return false;
+                    Realm kingdom = ctx.Realm;
+                    if (kingdom == null || !FeudalVassalService.CanJoinAlliance(kingdom, null)) return false;
                     Regime regime = kingdom.GetRegime();
                     if (regime == null) return false;
                     if (!regime.IsAllowDiplomacy()) return false;
@@ -2592,19 +2081,22 @@ namespace EmpireCraft.Core
                     }
                     return EmpireWorld.Current.alliances.anyAlliances() ? true : false;
                 },
-                try_to_start_advanced = delegate (Person pActor, PlotKind pPlotAsset, bool pForced)
+                Forcible = ctx =>
+                    !IsVanillaAllianceBlocked() && ctx.Realm != null && !ctx.Realm.hasAlliance() && !ctx.Realm.IsInEmpire() &&
+                    FeudalVassalService.CanJoinAlliance(ctx.Realm, null),
+                // 挑一个没在打仗、接壤(或本国小、四邻无国)的同盟；强令的不挑
+                Begin = ctx =>
                 {
-                    if (IsVanillaAllianceBlocked() || pActor?.plot?.isActive() == true || pActor?.kingdom == null ||
-                        pActor.kingdom.IsInEmpire() || pActor.kingdom.hasAlliance() ||
-                        !FeudalVassalService.CanJoinAlliance(pActor.kingdom, null)) return false;
-                    Realm kingdom = pActor.kingdom;
+                    Realm kingdom = ctx.Realm;
+                    if (IsVanillaAllianceBlocked() || kingdom == null || kingdom.IsInEmpire() || kingdom.hasAlliance() ||
+                        !FeudalVassalService.CanJoinAlliance(kingdom, null)) return false;
                     _ = kingdom.power;
                     Alliance alliance = null;
                     foreach (var item3 in EmpireWorld.Current.alliances.list.LoopRandom())
                     {
                         if (!item3.hasWars())
                         {
-                            if (pForced)
+                            if (ctx.Forced)
                             {
                                 if (!FeudalVassalService.CanJoinAlliance(kingdom, item3)) continue;
                                 alliance = item3;
@@ -2625,67 +2117,49 @@ namespace EmpireCraft.Core
                             }
                         }
                     }
-                    if (alliance == null)
-                    {
-                        return false;
-                    }
-                    Plot plot = EmpireWorld.Current.plots.newPlot(pActor, pPlotAsset, pForced);
-                    if (plot == null) return false;
-                    plot.target_alliance = alliance;
-                    if (!plot.checkInitiatorAndTargets())
-                    {
-                        Debug.Log("tryPlotJoinAlliance is missing start requirements");
-                        plot.setAlive(false);
-                        return false;
-                    }
-                    pActor.setPlot(plot);
+                    if (alliance == null || !alliance.Alive) return false;
+                    ctx.TargetAlliance = alliance;
                     return true;
                 },
-                check_other_plots = PlotsLibrary.alliance_create.check_other_plots,
-                check_can_be_forced = (Person pActor) =>
-                    !IsVanillaAllianceBlocked() && !pActor.kingdom.hasAlliance() && !pActor.kingdom.IsInEmpire() &&
-                    FeudalVassalService.CanJoinAlliance(pActor.kingdom, null),
-                check_should_continue = delegate(Person pActor)
+                Continue = ctx =>
                 {
                     if (IsVanillaAllianceBlocked()) return false;
-                    Plot plot = pActor.plot;
-                    if (pActor.kingdom.hasAlliance() || pActor.kingdom.IsInEmpire())
+                    Realm kingdom = ctx.Realm;
+                    Alliance alliance = ctx.TargetAlliance;
+                    if (kingdom == null || kingdom.hasAlliance() || kingdom.IsInEmpire())
                     {
                         return false;
                     }
-                    if (!plot.target_alliance.Alive)
+                    if (alliance?.Alive != true)
                     {
                         return false;
                     }
-                    if (!FeudalVassalService.CanJoinAlliance(pActor.kingdom, plot.target_alliance)) return false;
-                    if (!plot.target_alliance.canJoin(pActor.kingdom))
+                    if (!FeudalVassalService.CanJoinAlliance(kingdom, alliance)) return false;
+                    if (!alliance.canJoin(kingdom))
                     {
                         return false;
                     }
-                    if (pActor.kingdom.hasEnemies())
+                    if (kingdom.hasEnemies())
                     {
                         return false;
                     }
-                    return !plot.target_alliance.hasWars();
+                    return !alliance.hasWars();
                 },
-                action = delegate(Person pActor)
+                Execute = ctx =>
                 {
                     if (IsVanillaAllianceBlocked()) return false;
-                    Plot plot = pActor.plot;
-                    if (pActor.kingdom.hasAlliance() || pActor.kingdom.IsInEmpire())
+                    Realm kingdom = ctx.Realm;
+                    Alliance alliance = ctx.TargetAlliance;
+                    if (kingdom == null || kingdom.hasAlliance() || kingdom.IsInEmpire())
                     {
                         return false;
                     }
-                    if (!plot.target_alliance.Alive)
+                    if (alliance?.Alive != true)
                     {
                         return false;
                     }
-                    if (!FeudalVassalService.CanJoinAlliance(pActor.kingdom, plot.target_alliance)) return false;
-                    plot.target_alliance.join(pActor.kingdom);
-                    if (pActor.kingdom.HasRuler())
-                    {
-                        pActor.kingdom.king.leavePlot();
-                    }
+                    if (!FeudalVassalService.CanJoinAlliance(kingdom, alliance)) return false;
+                    alliance.join(kingdom);
                     return true;
                 }
             });
@@ -2700,10 +2174,529 @@ namespace EmpireCraft.Core
         }
 #endif
 
-        private static bool minister_acquire_empire(Person pActor)
+        // 权臣的谋划办成那一刻要本人的实体(封爵、九锡、即位都记在实体上)：没有实体的这时落成并迁到京城(Empire.TakePowerfulMinister)，
+        // 没办成的当场并回人口
+        private static bool MinisterAct(SchemeContext ctx, Func<Empire, Person, bool> act)
         {
-            return pActor?.Realm?.GetEmpire()?.CompletePowerfulMinisterUsurpation(pActor) == true;
+            Empire empire = ctx.Empire;
+            if (empire?.data == null || empire.IsGone()) return false;
+            bool fresh = ctx.Body == null;
+            Person body = ctx.Body ?? empire.TakePowerfulMinister();
+            if (body?.Record == null) return false;
+            bool done = act(empire, body);
+            // 并回时派系名单跟回去(见 PartyPeople.Release)
+            if (!done && fresh) Release(body, true);
+            return done;
         }
+
+        // ───────── 谋划上下文的小工具(2026-12-02 谋划改上下文版) ─────────
+        // 本国之主本人(以前 pActor.isKing() 时的 pActor)：发起人眼下当着本国君主时取君主的实体，不是为空。
+        // 君主改纯数据(第 5 步)以后这是"君主眼下的实体"：原版 king，或纯数据君主为办事落成的实体；纯数据君主平时为空。
+        // 只剩头衔(还记在实体上，头衔按人另做)和下游只收实体的几个条件在用；判"是不是本国之主"用 ctx.RulesRealm，
+        // 结果要君主本人出面的用 ByRuler
+        private static Person Ruler(SchemeContext ctx) => ctx.RulesRealm ? ctx.Realm.RulerBody() : null;
+
+        // 本国之主这个人(没有实体也有；发起人不是本国之主为 default)：头衔这类按人认的事用它(见 TitleHolders)
+        private static PersonView RulerOf(SchemeContext ctx) => ctx.RulesRealm ? ctx.Realm.RulerPerson() : default;
+
+        // 结果要本国之主本人出面办(称帝、改制、定谥……下游只收实体)：有实体的照用，纯数据的君主这时才落成在都城，
+        // 办完并回(办没办成他都照旧是君主，见 KingdomRulerSummon)
+        private static bool ByRuler(SchemeContext ctx, Func<Person, bool> act)
+        {
+            if (!ctx.RulesRealm) return false;
+            Person king = KingdomRulerSummon.Take(ctx.Realm, null, out bool fresh);
+            if (king == null) return false;
+            try
+            {
+                return act(king);
+            }
+            finally
+            {
+                if (!king.IsGone() && king.Alive) KingdomRulerSummon.Release(king, fresh);
+            }
+        }
+
+        // 发起人是皇帝(帝国核心国之主)：有实体的照实体判，纯数据的看他的国是不是帝国核心
+        private static bool RulesEmpire(SchemeContext ctx) => ctx.RulesRealm &&
+            (ctx.Body != null ? ctx.Body.IsEmperorPerson() : ctx.Realm.GetEmpire()?.CoreKingdom == ctx.Realm);
+
+        // 发起人是所在城的主事人(城主；没有单独城主的看国君)：以前的 (city.leader ?? city.kingdom?.king) == pActor。
+        // 城主按人认(纯净地图下多是纯数据人，见 CityLeaders)
+        private static bool LeadsCity(SchemeContext ctx)
+        {
+            City city = ctx.City;
+            if (city?.Record == null || city.IsGone()) return false;
+            PersonView leader = city.LeaderPerson();
+            if (leader.Alive) return leader.Id == ctx.Person.Id;
+            PersonView king = city.Realm == null ? default : city.Realm.RulerPerson();
+            return king.Exists && king.Id > 0 && king.Id == ctx.Person.Id;
+        }
+
+        // 结果真要本人的实体时才取(谋叛起事、换皇族)：有实体的照用(fit 复核)；没有的这时落成(纯净地图下派系名单跟到新编号，
+        // 见 PartyPeople.Embody)。fresh 为真表示实体是为这件事刚落成的，没办成交给 Release 并回人口
+        private static Person Embody(SchemeContext ctx, Func<Person, bool> fit, out bool fresh)
+        {
+            fresh = false;
+            PersonView person = ctx.Person;
+            if (!person.Alive) return null;
+            if (person.Body != null) return fit == null || fit(person.Body) ? person.Body : null;
+            if (PureMapMode.Enabled) return PartyPeople.Embody(person, fit, out fresh);
+            return person.Identity != null ? PersonRef.Take(person.Identity, fit, out fresh) : null;
+        }
+
+        private static void Release(Person body, bool fresh) => PartyPeople.Release(body, fresh);
+
+        // 关掉原版谋划(同 VanillaIdentitySystem.ApplyPlotPolicy)：条件、强令、发起、结果一律不放行
+        private static void BlockVanillaPlot(PlotKind plot)
+        {
+            if (plot == null) return;
+            plot.check_is_possible = _ => false;
+            plot.check_should_continue = _ => false;
+            plot.check_can_be_forced = _ => false;
+            plot.try_to_start_advanced = (_, _, _) => false;
+            plot.action = _ => false;
+            plot.post_action = null;
+        }
+
+        // 采用中原制度(adopt_central_plains_institutions)：帝国核心之主、够格
+        private static bool CanAdoptCentralInstitutions(SchemeContext ctx) =>
+            ctx.RulesRealm && ctx.Realm.IsEmpire() &&
+            CompositeEmpireService.GetAdoptionStatus(ctx.Realm.GetEmpire()).IsEligible;
+
+        // 统合封国(combine_kingdom)：一人兼领的几国并成一国
+        private static bool CanCombineKingdoms(SchemeContext ctx, bool requireCapitalTitle)
+        {
+            PersonView king = RulerOf(ctx);
+            if (!king.Exists) return false;
+            List<Realm> allKingdoms = GetKingdomsRuledBy(ctx.Person);
+            // 推恩令下不允许统合封国(一人本就不得兼领两国)
+            if (allKingdoms.Any(k => GraceEdictService.IsActive(k.GetEmpire()))) return false;
+            // 盟旗分治：外藩不许统合成大国(见 BannerSystem.Frontier)
+            if (allKingdoms.Any(BannerSystem.LeagueBound)) return false;
+            // 西方封建制与城邦无法整合土地，施行中央集权(直辖治理)后可以
+            // 西方共主日久(同奉一君满两代或五十年)、同文化、彼此接壤的，不必先行中央集权也能统合(见 WesternRealm.UnionMayMerge)
+            if (allKingdoms.Any(k => PersonalUnionService.IsUnionRegime(k) && !FeudalVassalService.HasDirectAdministration(k)) &&
+                !WesternRealm.UnionMayMerge(allKingdoms))
+                return false;
+            if (!TitleHolders.HasAny(king)) return false;
+            if (requireCapitalTitle &&
+                !(TitleHolders.MainTitle(king)?.title_capital?.Realm is Realm seat &&
+                  KingdomRulers.IsRulerOf(ctx.Person, seat))) return false;
+            return allKingdoms.Count > 1;
+        }
+
+        // 攻方议和(force_stop_war)的仗：本国攻打、打满年限的；同一法统内部的内战、开国雄主之战、统一战争打到底
+        // (同 WarPatch 的超期议和、DiplomacySchemes.Stoppable)
+        private static War FindWarToStop(Realm kingdom)
+        {
+            if (kingdom == null) return null;
+            var wars = KingdomExtension.GetWarsCached(kingdom, true);
+            for (int i = 0; i < wars.Count; i++)
+            {
+                War war = wars[i];
+                if (ForceStoppable(war, kingdom)) return war;
+            }
+            return null;
+        }
+
+        private static bool ForceStoppable(War war, Realm kingdom) =>
+            war?.Record != null && kingdom != null && war.Alive && !war.HasEnded() && war.IsAttacker(kingdom) &&
+            war.DurationMonths() >= ModClass.WAR_END_YEAR && !WarlordEraSystem.IsCivilWar(war) &&
+            !RulerTraitSystem.IsFounderUnificationWar(war) && !UnificationSystem.IsUnificationWar(war);
+
+        // 同化职责(empirecraft_cultural_assimilation_duty)：发起人是所在城的主事人、名望付得起
+        private static bool CanRunAssimilationDuty(SchemeContext ctx, out string candidate)
+        {
+            candidate = null;
+            return LeadsCity(ctx) && ctx.Person.Renown >= CultureService.CulturalAssimilationDutyInfluenceCost &&
+                   CultureService.FindCulturalAssimilationDutyCandidate(ctx.City, out candidate);
+        }
+
+        // 举发罪状(kingdom_expose_crime)：揭发本帝国别国之主。罪状坐实时对方或起兵叛离，或按律论处
+        // (走 EmpireLawSystem.Prosecute：同一罪名的未发旧案一并了结，告发者记进卷宗与天平，定罪还是开释由量刑定)
+        private static bool ExposeCrime(SchemeContext ctx)
+        {
+            Realm kingdom = ctx.Realm;
+            Empire empire = kingdom?.GetEmpire();
+            if (kingdom == null || empire == null || FactionPeople.FactionOf(ctx.Person) == null) return false;
+            Realm target = FindCrimeExposureTarget(ctx);
+            if (target == null)
+            {
+                return false;
+            }
+            // 对方之主要本人到案(违法值、论处、脱罪都记在实体上)：纯数据的君主这时落成，案子了结并回(他若没被废，照旧是君主)
+            Person targetKing = KingdomRulerSummon.Take(target, null, out bool freshKing);
+            if (targetKing == null) return false;
+            try
+            {
+                return ExposeCrime(ctx, kingdom, empire, target, targetKing);
+            }
+            finally
+            {
+                // 论处时被处死的不并回
+                if (!targetKing.IsGone() && targetKing.Alive) KingdomRulerSummon.Release(targetKing, freshKing);
+            }
+        }
+
+        private static bool ExposeCrime(SchemeContext ctx, Realm kingdom, Empire empire, Realm target, Person targetKing)
+        {
+            ctx.Person.AddRenown(-(targetKing.Renown / 2));
+            targetKing.AddTyrantValue(30);
+            if (targetKing.GetViolateValue() < 100)
+            {
+                TranslateHelper.LogExposeCrime(kingdom, target, "");
+                return true;
+            }
+            var potentialCrimes = new List<LawType>()
+            {
+                LawType.叛国,
+                LawType.伪造货币,
+                LawType.滥用职权,
+                LawType.私通敌国,
+                LawType.玩忽职守,
+                LawType.走私
+            };
+            var applicableCrimes = potentialCrimes.FindAll(c => target.HasLaw(c));
+            if (applicableCrimes.Count == 0) return false;
+            var crime = applicableCrimes.GetRandom();
+            if (!targetKing.TryTriggerProbabilisticLaw(crime, 1f, _ => { })) return false;
+            bool crimeConfirmed = false;
+            double rebellingPossibility = 0.2f;
+            if (!target.IsOpinionGood(empire.CoreKingdom))
+            {
+                rebellingPossibility = Math.Min(1d, target.Warriors() /
+                    (double)Math.Max(1, empire.countWarriors())) * 0.5d +
+                    Math.Max(0d, 100d - empire.Legitimacy) / 200d;
+            }
+            Random rand = new EmpireCraft.Core.EcSystemRandom();
+            rebellingPossibility *= RebellionSystem.ChanceFactor(target);
+            if (RebellionSystem.CanAttempt(target) && CityStabilitySystem.CanRise(target.Capital) &&
+                rand.NextDouble() < rebellingPossibility)
+            {
+                RebellionCauseData cause = RebellionSystem.Capture(target, target.Capital,
+                    "rebellion_reason_crime", crime.ToString());
+                var war = EmpireWorld.Current.StartWar(target, kingdom, WarKinds.Normal);
+                if (war == null) return false;
+                war.SetEmpireWarType(EmpireWarType.地方叛乱, pre: kingdom.Name, nanoObject:empire, belongingFaction:targetKing.GetFaction());
+                empire.leave(target, true, true);
+                target.StartLocalRebelling(EmpireWarType.地方叛乱);
+                RebellionSystem.Record(target, war, cause);
+                // 郡县多不许养兵，起兵时就地武装义军(见 RebellionStartupService)
+                RebellionStartupService.RaiseUprisingMilitia(target, 0.4f);
+            }
+            else
+            {
+                // 量刑门槛照旧：名望不高(200 以下)、又已脱罪满两次的才按律论处；名望高的、脱罪不满两次的开释
+                bool tried = targetKing.Renown <= 200 && targetKing.EscapeFromPunishment(true);
+                LawEnforcementContext context;
+                if (tried)
+                {
+                    // 按律论处(走量刑天平)：案由"被人告发"，告发者是发起人(没有实体的记人物)；只有监禁以上的实刑才算坐实
+                    context = EmpireLawSystem.Prosecute(PersonView.Of(targetKing), crime, kingdom,
+                        "law_reason_accused", ctx.Body, ctx.Person);
+                    if (context == null) return false;
+                    crimeConfirmed = context.AppliedPunishments?.Any(p => p >= PunishmentLevel.监禁) == true;
+                }
+                else
+                {
+                    // 开释：只立案不施刑，照旧记卷宗与日志
+                    context = EmpireLawSystem.PrepareEnforcement(targetKing, crime, kingdom);
+                    if (context == null) return false;
+                    EmpireLawSystem.ApplyPunishment(context, PunishmentLevel.无罪);
+                    context.AppliedPunishments = new List<PunishmentLevel>() {PunishmentLevel.无罪};
+                    TranslateHelper.LogLawEnforcement(context);
+                }
+                // 开释(或只判了罚金笞杖)：对方名望扣 200、违法值回落 30(抵掉举发时加的)、记一次脱罪
+                if (!crimeConfirmed && targetKing.Alive)
+                {
+                    targetKing.AddRenown(-200);
+                    targetKing.AddTyrantValue(-30);
+                    targetKing.EscapeFromPunishment();
+                }
+            }
+            TranslateHelper.LogExposeCrime(kingdom, target, crime.ToString());
+            // Attach a confirmed offence to its ruler, not to the accuser; acquittal is not a conviction.
+            bool stillRules = KingdomRulers.IsRulerOf(PersonView.Of(targetKing), target);
+            if (crimeConfirmed && stillRules && target.GetEmpire() == empire)
+                target.SetMainCrime(crime);
+            else if (!crimeConfirmed && stillRules && target.HasMainCrime() &&
+                     target.GetMainCrime() == crime)
+                target.RemoveMainCrime();
+            return true;
+        }
+
+        // 换立皇族(new_empire_royal)：本人的宗族立为皇族、他即位——要本人的实体(setKing)，没有实体的这时落成，没办成并回人口
+        private static bool NewEmpireRoyal(SchemeContext ctx)
+        {
+            if (ConstitutionalSuccessionSystem.ThroneBound(ctx.Realm?.GetEmpire())) return false;
+            Person pActor = Embody(ctx, null, out bool fresh);
+            if (pActor?.Realm?.GetEmpire() == null)
+            {
+                Release(pActor, fresh);
+                return false;
+            }
+            pActor.CheckSpecificClan();
+            Realm kingdom = pActor.Realm;
+            Empire empire = kingdom.GetEmpire();
+            empire.data.original_royal_been_changed = false;
+            empire.data.empire_specific_clan = pActor.GetSpecificClan().id;
+            string culture = kingdom.GetEmpireCraftCulture();
+            if (!string.IsNullOrWhiteSpace(culture))
+            {
+                // 华夏一系(华夏、中国、山海，同一天下标识)
+                if (CultureService.SameKin(culture, "Huaxia"))
+                {
+                    // 帝国内改朝换代：用新皇族之主的封国名，没有封国用美号(见 RealmNamingSystem.Founding)；天下之名关着时照旧随机起名
+                    if (!RealmNamingSystem.NameUsurper(empire, pActor))
+                    {
+                        string new_name = pActor.GenerateName(EntityKind.Realm, RecordIds.Next());
+                        LogService.LogInfo($"New Empire Name：{new_name}，Original Empire Name：{empire.GetEmpireName()}");
+                        string[] nameParts = new_name.SplitNameParts();
+                        empire.SetEmpireName(nameParts.Length > 0 ? nameParts[0] : new_name);
+                    }
+                    LogService.LogInfo($"Empire Name has been changed to：{empire.GetEmpireName()}");
+                    empire.SetDynastyFounder(pActor.Key, pActor.GetPersonalIdentity()?.id ?? -1L);
+                    empire.data.currentHistory.is_first = true;
+                    empire.data.currentHistory.empire_name = empire.GetEmpireName();
+                }
+            }
+            pActor.GetSpecificClan()?.RecordHistoryEmpire(empire, empire.CoreKingdom.Capital);
+            empire.data.created_time = GameClock.Now;
+            KingdomRulers.Appoint(empire.CoreKingdom, pActor);
+            if (empire.HasYearName())
+            {
+                empire.RecordHistory(EmpireHistoryType.new_empire_history, new Dictionary<string, string>()
+                {
+                    ["actor"] = pActor.FullName(),
+                    ["place"] = empire.CoreKingdom.Capital.GetCityName(),
+                    ["name"] = empire.GetEmpireName(),
+                });
+            }
+            else
+            {
+                empire.RecordHistory(WesternTitles.StyledAsKingdom(empire)
+                    ? EmpireHistoryType.new_kingdom_history_west : EmpireHistoryType.new_empire_history_west, new Dictionary<string, string>()
+                {
+                    ["actor"] = pActor.FullName(),
+                    ["place"] = empire.CoreKingdom.Capital.GetCityName(),
+                    ["name"] = empire.GetEmpireName(),
+                });
+            }
+            return true;
+        }
+
+        // 谋叛的发起条件(以前的 check_is_possible)：发起人不是本国之主，所在城够格起事，本国没人在谋叛
+#if EC_PENDING
+        private static bool CanPlotRebellion(SchemeContext ctx)
+        {
+            Realm kingdom = ctx.Realm;
+            if (kingdom == null || ctx.RulesRealm)
+            {
+                return false;
+            }
+            if (kingdom.CountCities() == 1&&!kingdom.IsInEmpire())
+            {
+                return false;
+            }
+            if (!kingdom.HasCapital())
+            {
+                return false;
+            }
+            if (kingdom.GetAge() <= WorldRules.m.rebellions_min_age)
+            {
+                return false;
+            }
+            if (ctx.Person.HasTrait("pacifist"))
+            {
+                return false;
+            }
+            // 现代国家治理能力：大部分叛乱图谋起不来(见 ModernStability)
+            if (!ModernStability.PassRebellionGate(kingdom)) return false;
+            City city = ctx.City;
+            // 不在任何城里的人(流民、行军在外)起不了事
+            if (city?.Record == null || city.IsGone() || city.Realm == null) return false;
+            if (city.IsCapital()&&!city.Realm.IsInEmpire())
+            {
+                return false;
+            }
+
+            if (city.Realm.IsEmpire() && city.IsCapital())
+            {
+                return false;
+            }
+            CityValueSnapshot cityValue = city.GetCityStrategicValue();
+            if (city.isHappy() && (!CityValueRules.CanRebelWhileContent(cityValue) ||
+                city.GetLoyalty() > CityValueRules.GetIsolationRebellionLoyaltyThreshold(cityValue)))
+            {
+                return false;
+            }
+            if (!kingdom.IsInEmpire())
+            {
+                float num = city.Warriors();
+                float num2 = kingdom.Capital.Warriors();
+                if (num < (float)WorldRules.m.rebellions_min_warriors)
+                {
+                    return false;
+                }
+                float num3 = (float)kingdom.countUnhappyCities() * WorldRules.m.rebellions_unhappy_multiplier;
+                float num4 = num2 - num2 * num3;
+                if (!(num >= num4))
+                {
+                    return false;
+                }
+            }
+            foreach (War war2 in kingdom.GetWars())
+            {
+                // 城市自立之仗现在叛军在攻(见 RebellionStartupService.PutRebelsOnAttack)：照旧拦正在自立的叛军、不拦被叛的原国；
+                // 别的起事之仗本来就是叛军攻，照旧拦守方
+                bool secession = war2.GetEmpireWarType() == EmpireWarType.地方独立;
+                if (war2.GetKind() == WarKinds.Rebellion &&
+                    (secession ? war2.isMainAttacker(kingdom) : war2.isMainDefender(kingdom)))
+                {
+                    return false;
+                }
+            }
+            int num5 = kingdom.CountCities();
+            if (!kingdom.IsInEmpire())
+            {
+                int maxCities = kingdom.MaxCities();
+                if (num5 <= maxCities)
+                {
+                    return false;
+                }
+            }
+            // 已有人在谋叛本国：不另起
+            foreach (DecisionCase other in Schemes.All())
+            {
+                if (other.def == ctx.Id && Schemes.TargetKingdom(other) == kingdom)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+#endif
+
+        private static bool CanForceRebellion(SchemeContext ctx)
+        {
+            Realm kingdom = ctx.Realm;
+            City city = ctx.City;
+            if (kingdom == null || ctx.RulesRealm || city?.Realm == null)
+            {
+                return false;
+            }
+            if (city.IsCapital()&&!city.Realm.IsInEmpire())
+            {
+                return false;
+            }
+
+            if (city.Realm.IsEmpire() && city.IsCapital())
+            {
+                return false;
+            }
+            return kingdom.CountCities() != 1&&!kingdom.IsInEmpire();
+        }
+
+        private static bool RebellionContinues(SchemeContext ctx)
+        {
+            City city = ctx.City;
+            if (city?.Realm == null || ctx.RulesRealm)
+            {
+                return false;
+            }
+            // 族人(没有实体的看有没有族谱身份)
+            if (ctx.Body != null ? !ctx.Body.HasClan() : ctx.Person.Identity == null)
+            {
+                return false;
+            }
+            if (city.IsCapital()&&!city.Realm.IsInEmpire())
+            {
+                return false;
+            }
+
+            if (city.Realm.IsEmpire() && city.IsCapital())
+            {
+                return false;
+            }
+            return RebellionSystem.CanContinueCityPlot(city, ctx.Realm, ctx.RulesRealm, ctx.Forced);
+        }
+
+        // 起事：要本人的实体(原版 makeOwnKingdom 立他为君)，没有实体的这时在所在城落成，落成复核同上；
+        // 原版起事流程还要谋划的牌子(读牌子上附议的人)，刚落成的这时挂一块(DecisionSystem.PlateFor)。没起成的并回人口
+#if EC_PENDING
+        private static bool StartCityRebellion(SchemeContext ctx)
+        {
+            if (!RebellionSystem.CanContinueCityPlot(ctx.City, ctx.Realm, ctx.RulesRealm, ctx.Forced)) return false;
+            bool forced = ctx.Forced;
+            Person pActor = Embody(ctx, actor => RebellionSystem.CanContinueCityPlot(actor, forced), out bool fresh);
+            if (pActor == null) return false;
+            // 没起成(条件不合、独立核心开战不成回滚、中途出错)的：为这件事刚落成的并回人口
+            bool done = false;
+            try
+            {
+                done = RaiseRebellion(ctx, pActor, forced);
+                return done;
+            }
+            finally
+            {
+                if (!done) Release(pActor, fresh);
+            }
+        }
+
+        private static bool RaiseRebellion(SchemeContext ctx, Person pActor, bool forced)
+        {
+            Plot plot = DecisionSystem.PlateFor(ctx, pActor);
+            if (plot == null) return false;
+            Realm origin = pActor.Realm;
+            City originCity = pActor.City;
+            RebellionCauseData cause = RebellionSystem.Capture(origin, originCity,
+                originCity.isHappy() ? "rebellion_reason_exclave" : "rebellion_reason_city_loyalty",
+                RebellionSystem.CityLoyaltyCauses(originCity));
+            bool pCheckForHappiness = !forced;
+            DiplomacyHelpersRebellion.startRebellion(pActor, plot, pCheckForHappiness);
+            if (pActor.Realm == null || pActor.Realm == origin) return false;
+            Realm target = ctx.TargetKingdom;
+#if EC_SERVER
+            // 旗下的单城行政区失去治所后已无城可守，由原帝国核心应战。
+            if (target?.hasCities() != true) target = origin.GetEmpire()?.CoreKingdom;
+#endif
+            War war = null;
+            if (pActor.Realm.HasEnemies())
+            {
+                war = pActor.Realm.GetWars()?.FirstOrDefault(w => !w.HasEnded() &&
+                    (w.IsAttacker(origin) || w.IsDefender(origin) ||
+                     w.IsAttacker(target) || w.IsDefender(target)));
+            }
+            else
+            {
+                war = EmpireWorld.Current.StartWar(pActor.Realm, target, WarKinds.Rebellion);
+            }
+#if EC_SERVER
+            if (war == null)
+            {
+                Realm rebel = pActor.kingdom;
+                foreach (City city in rebel.cities.ToArray())
+                    if (city != originCity) city.joinAnotherKingdom(origin);
+                RebellionStartupService.RollbackCitySplit(originCity, origin, rebel);
+                return false;
+            }
+#endif
+            if (war != null)
+            {
+                // 原版开的这场仗原国在攻、起事的城在守，对调成叛军攻(以前平叛一方反被叫成"某某自立之战")
+                RebellionStartupService.PutRebelsOnAttack(war, pActor.Realm);
+                war.SetEmpireWarType(EmpireWarType.地方独立);
+                pActor.Realm.StartLocalRebelling(EmpireWarType.地方独立, pre: pActor.City.GetCityName());
+                RebellionSystem.Record(pActor.Realm, war, cause);
+                // 就地武装义军：以前城市起事走原版起义流程，无小人模式下城里几乎没有实体兵，
+                // 叛军一冒头手里没兵，集结期一过本省军府开到就收复了。民心越背离(忠诚越低)武装越多
+                float fervor = Mathf.Clamp(0.3f + Mathf.Max(0f, -(cause.loyalty ?? 0)) / 100f, 0.3f, 1f);
+                RebellionStartupService.RaiseUprisingMilitia(pActor.Realm, fervor);
+                // 成员的城市独立：中央不自动出兵，由成员长官求援(见 MemberWarAid)
+            }
+            return true;
+        }
+#endif
         public static bool BecomeEmpireAndStartEnfeoff(Person pActor)
         {
             if (EmpireCraft.Core.AncientWarfareCompatibility.BlocksEmpireFormation(pActor?.Realm))
@@ -2715,7 +2708,7 @@ namespace EmpireCraft.Core
             {
                 return false;
             }
-            if (kingdom.Ruler != pActor ||
+            if (!KingdomRulers.IsRulerOf(PersonView.Of(pActor), kingdom) ||
                 !EmpireCraftKingdomBehCheckEmpire.CanStartEmpireFormation(kingdom, true))
             {
                 return false;
@@ -2727,7 +2720,7 @@ namespace EmpireCraft.Core
             kingdom.GetOrCreate().empire_formation_route = route;
             Alliance foundingAlliance = kingdom.HasAlliance() ? kingdom.GetAlliance() : null;
             List<Realm> allianceMembers = foundingAlliance?.MemberSet?.ToList() ?? new List<Realm>();
-            List<Realm> coRuledRealms = PersonalUnionService.GetRealms(pActor)
+            List<Realm> coRuledRealms = KingdomRulers.RealmsOf(pActor)
                 .Where(realm => realm != kingdom && !realm.IsEmpire() && !realm.IsInEmpire()).ToList();
             // 同文化可以有多个帝国并立；主法理在别国核心里的是僭越称帝，先用临时核心，正统之争胜出后再接管原核心
             Empire contested = EmpireFormationService.GetSeatCoreEmpire(kingdom);
@@ -2751,60 +2744,81 @@ namespace EmpireCraft.Core
             return true;
         }
 
-        private static bool CanStartModWar(Person actor, PlotKind sharedWarPlot)
+        // 独立王国走独立国宣战(DiplomacySchemes.DeclareWar，见 EmpireCraftPlotsAddition.Diplomacy.cs)；
+        // 独立核心没有原版挑宣战对象，独立王国也由 empirecraft_war 接(见 DiplomacySchemes.Independent)
+#if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
+        private static bool DeclaresWarElsewhere(Realm kingdom) =>
+#if EC_SERVER
+            false;
+#else
+            IsIndependentWarRealm(kingdom);
+#endif
+#endif
+
+        // 模组开战(empirecraft_war)的发起条件：帝国、成员、附庸、周室诸侯之主(独立王国见 DeclaresWarElsewhere)
+        private static bool CanStartModWar(SchemeContext ctx)
         {
-            Realm kingdom = actor?.Realm;
+            Realm kingdom = ctx.Realm;
+            // 本国之主按人认(君主改纯数据后多半没有实体)
             // 春秋战国：周室诸侯也可以自己开战(见 ZhouEraSystem)
-            if (kingdom == null || kingdom.Ruler != actor ||
+            if (!ctx.RulesRealm || DeclaresWarElsewhere(kingdom) ||
                 !CanInitiateNormalWar(kingdom.IsEmpire(), kingdom.IsInEmpire()) && !ZhouEraSystem.VassalMayWage(kingdom) ||
                 DiplomacyLaws.WarBlocked || CorpsSystem.CannotFundWar(kingdom) || !IsWarNeededForPlot(kingdom)) return false;
             // 帝国开战看皇帝的资质(见 RulerQualitySystem.WillsWarThisYear)；诸侯、附庸的君主不定资质，不在此列
-            if (kingdom.IsEmpire() && !RulerQualitySystem.WillsWarThisYear(actor)) return false;
+            // (皇帝按人认，没有实体的照人物版判)
+            if (kingdom.IsEmpire() && !RulerQualitySystem.WillsWarThisYear(ctx.Person)) return false;
             Regime regime = kingdom.GetRegime();
             if (regime == null || !regime.IsAllowDiplomacy()) return false;
-            if (actor.HasCulture() && actor.Culture.HasTrait("serenity_now") ||
-                actor.HasTrait("pacifist")) return false;
-            sharedWarPlot ??= PlotKinds.Library.get("empirecraft_war");
+            Culture rulerCulture = ctx.Body != null ? ctx.Body.Culture : kingdom.Culture;
+            if (rulerCulture != null && rulerCulture.HasTrait("serenity_now") ||
+                ctx.Person.HasTrait("pacifist")) return false;
+            // 盟友之主已在谋划开战的(这一项或独立国宣战)，同盟一回只起一场
             if (kingdom.HasAlliance())
             {
                 foreach (Realm ally in kingdom.GetAlliance().MemberSet)
                 {
-                    Person allyKing = ally == kingdom ? null : ally?.Ruler;
-                    if (allyKing?.HasPlot() == true && sharedWarPlot != null &&
-                        allyKing.Plot.IsSameType(sharedWarPlot)) return false;
+                    PersonView allyKing = ally == kingdom || ally == null ? default : ally.RulerPerson();
+                    if (allyKing.Exists && (Schemes.Running(allyKing, ctx.Id) || Schemes.Running(allyKing, DiplomacySchemes.DeclareWar)))
+                        return false;
                 }
             }
-            return GetWarTarget(kingdom) != null;
+            // 挑好的目标发起时沿用(见 BeginModWar)
+            return ctx.Aimed(target => IsValidModWarTarget(kingdom, target), () => GetWarTarget(kingdom)) != null;
         }
 
-        private static bool TryStartModWar(Person actor, PlotKind asset, bool forced)
+        // 能对谁开战(亲自发起时点对象)
+        private static IEnumerable<Realm> ModWarAims(SchemeContext ctx)
         {
-            if (actor?.Realm == null ||
-                !CanInitiateNormalWar(actor.Realm.IsEmpire(), actor.Realm.IsInEmpire()) &&
-                !ZhouEraSystem.VassalMayWage(actor.Realm)) return false;
-            Realm target = GetWarTarget(actor?.Realm);
-            if (target == null || EmpireWorld.Current?.Plots == null) return false;
-            Plot plot = EmpireWorld.Current.Plots.newPlot(actor, asset, forced);
-            if (plot == null) return false;
-            plot.TargetRealm = target;
-            if (plot.TargetsStillThere()) return true;
-            plot.SetAlive(false);
-            return false;
+            Realm kingdom = ctx.Realm;
+            if (kingdom?.Record == null || EmpireWorld.Current?.LiveWars == null) return Enumerable.Empty<Realm>();
+            using ListPool<Realm> neutral = EmpireWorld.Current.NeutralRealms(kingdom, false, false);
+            return neutral.Where(target => IsValidModWarTarget(kingdom, target))
+                .OrderBy(target => Realm.DistanceBetween(kingdom, target)).ToList();
         }
 
-        private static bool ShouldContinueModWar(Person actor)
+        private static bool BeginModWar(SchemeContext ctx)
         {
-            Realm kingdom = actor?.Realm;
-            Realm target = actor?.Plot?.TargetRealm;
-            return kingdom != null && target != null && actor.Plot.GetKind()?.IsAllowedByWorldLaws() == true &&
+            Realm kingdom = ctx.Realm;
+            if (kingdom == null ||
+                !CanInitiateNormalWar(kingdom.IsEmpire(), kingdom.IsInEmpire()) &&
+                !ZhouEraSystem.VassalMayWage(kingdom)) return false;
+            if (ctx.TargetKingdom == null || !ctx.TargetKingdom.Alive) ctx.TargetKingdom = GetWarTarget(kingdom);
+            return ctx.TargetKingdom != null;
+        }
+
+        private static bool ShouldContinueModWar(SchemeContext ctx)
+        {
+            Realm kingdom = ctx.Realm;
+            Realm target = ctx.TargetKingdom;
+            return kingdom != null && target != null && ctx.Asset?.IsAllowedByWorldLaws() == true &&
                    !DiplomacyLaws.WarBlocked && IsWarNeededForPlot(kingdom) &&
                    IsValidModWarTarget(kingdom, target);
         }
 
-        private static bool ActModWar(Person actor)
+        private static bool ActModWar(SchemeContext ctx)
         {
-            Realm kingdom = actor?.Realm;
-            Realm target = actor?.Plot?.TargetRealm;
+            Realm kingdom = ctx.Realm;
+            Realm target = ctx.TargetKingdom;
             if (kingdom == null || target == null || !IsWarNeededForPlot(kingdom) || CorpsSystem.CannotFundWar(kingdom) ||
                 !IsValidModWarTarget(kingdom, target) || EmpireWorld.Current?.Diplomacy == null) return false;
             War war = EmpireWorld.Current.StartWar(kingdom, target, WarKinds.Normal);

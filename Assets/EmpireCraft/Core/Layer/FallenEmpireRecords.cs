@@ -25,6 +25,10 @@ public class FallenEmpireRecord
     public string capital { get; set; } = "";
     public string fallen_by { get; set; } = "";
     public string remnant { get; set; } = "";
+    // 旗帜沿革(中央国挂过的旗，见 KingdomFlagSystem)；旧档、没有生成旗的为空
+    public List<EmpireCraft.Core.FlagEntry> flags { get; set; }
+    // 西方封建制只称王、不称帝(见 WesternTitles)：国史条目写王国、称王；旧档没有，按帝国
+    public bool styled_king { get; set; }
 }
 
 public static class FallenEmpireRecords
@@ -56,7 +60,7 @@ public static class FallenEmpireRecords
         int recorded = empire.data.history?.Sum(history => history?.total_time ?? 0) ?? 0;
         int years = known && established > 0 ? GameClock.YearsSince(established) + 1 : recorded;
         string ruler = last?.emperor;
-        if (string.IsNullOrWhiteSpace(ruler)) ruler = empire.Emperor?.FullName() ?? "";
+        if (string.IsNullOrWhiteSpace(ruler)) ruler = empire.EmperorPerson.Name;
         string name = "";
         try
         {
@@ -77,6 +81,22 @@ public static class FallenEmpireRecords
             last_ruler = ruler
         };
         if (known) NoteEnd(empire, record);
+        try
+        {
+            record.styled_king = EmpireCraft.Core.WesternTitles.StyledAtFall(empire);
+        }
+        catch (Exception)
+        {
+            // 取不到等级就按帝国
+        }
+        try
+        {
+            record.flags = EmpireCraft.Core.KingdomFlagSystem.HistoryCopy(empire.CoreKingdom);
+        }
+        catch (Exception)
+        {
+            // 取不到旗就不记沿革
+        }
         Records.Add(record);
     }
 

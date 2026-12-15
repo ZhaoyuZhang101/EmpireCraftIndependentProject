@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/GentrySystem.Fortress.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Clans/GentrySystem.Fortress.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System.Collections.Generic;
 
@@ -24,7 +24,7 @@ public static partial class GentrySystem
         foreach (long id in GentryIds)
         {
             SpecificClan clan = SpecificClanManager.Get(id);
-            if (clan == null || !clan.gentry || clan.gentry_pedigree < FortressPedigree || clan.gentry_seat_city_id <= 0) continue;
+            if (!IsLanded(clan) || clan.gentry_pedigree < FortressPedigree || clan.gentry_seat_city_id <= 0) continue;
             City seat = Seat(clan);
             if (seat?.Record == null || SeatLand(clan, seat) <= 0f && clan.gentry_kin < FortressKin) continue;
             // 一城一座：族众多的那家
@@ -37,18 +37,18 @@ public static partial class GentrySystem
     public static SpecificClan FortressOf(City city) =>
         city?.Record != null && Fortresses.TryGetValue(city.Key, out long id) ? SpecificClanManager.Get(id) : null;
 
-    public static bool HasFortress(City city) => FortressOf(city)?.gentry == true;
+    public static bool HasFortress(City city) => IsLanded(FortressOf(city));
 
     public static float FortressFactor(City city)
     {
         SpecificClan clan = FortressOf(city);
-        return clan?.gentry == true ? FortressDefense + FortressDefenseMore * FortressScale(clan) : 1f;
+        return IsLanded(clan) ? FortressDefense + FortressDefenseMore * FortressScale(clan) : 1f;
     }
 
     public static float YieldFactor(City city)
     {
         SpecificClan clan = FortressOf(city);
-        return clan?.gentry == true ? FortressYield - FortressYieldMore * FortressScale(clan) : 1f;
+        return IsLanded(clan) ? FortressYield - FortressYieldMore * FortressScale(clan) : 1f;
     }
 
     // 自然稳定度加成(见 CityStabilitySystem.LocalPressures)：坞堡 +3~+5，世家赈济过的两年里再 +6
@@ -57,7 +57,7 @@ public static partial class GentrySystem
         detail = null;
         float bonus = 0f;
         SpecificClan clan = FortressOf(city);
-        if (clan?.gentry == true)
+        if (IsLanded(clan))
         {
             bonus += FortressStability + FortressStabilityMore * FortressScale(clan);
             detail = string.Format(LM.Get("stability_gentry_fortress"), JunWang(clan));

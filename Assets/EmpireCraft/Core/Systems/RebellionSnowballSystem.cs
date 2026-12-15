@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/RebellionSnowballSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Rebellion/RebellionSnowballSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -27,7 +27,6 @@ public static class RebellionSnowballSystem
         EmpireWarType.地方独立
     };
 
-#if EC_PENDING
     public static void Update(Empire empire)
     {
         Realm core = empire?.CoreKingdom;
@@ -45,7 +44,6 @@ public static class RebellionSnowballSystem
             }
         }
     }
-#endif
 
     // 正在与帝国打叛乱/革命战争的叛军(进攻方主帅)
     internal static IEnumerable<Realm> FindRebels(Empire empire, Realm core) => core.GetWars()
@@ -56,7 +54,6 @@ public static class RebellionSnowballSystem
         .Where(rebel => rebel != null && !rebel.IsGone() && rebel.GetEmpire() != empire)
         .Distinct();
 
-#if EC_PENDING
     private static void Snowball(Empire empire, Realm core, Realm rebel, float intensity)
     {
         List<City> rebelCities = rebel.Cities?.Where(city => city != null && !city.IsGone()).ToList() ?? new List<City>();
@@ -86,12 +83,11 @@ public static class RebellionSnowballSystem
         if (defected.Count > 0)
         {
             RebellionStartupService.RaiseUprisingMilitia(rebel, intensity, joined);
-            EventRecorder.Record(empire, actor: rebel.Ruler, logKingdom: rebel, text: string.Format(LM.Get("rebellion_snowball_history"), string.Join("、", defected),
+            EventRecorder.Record(empire, person: rebel.RulerPerson(), logKingdom: rebel, text: string.Format(LM.Get("rebellion_snowball_history"), string.Join("、", defected),
                 rebel.GetKingdomFullName(), empire.GetEmpireFullName()));
         }
         DefectSoldiers(empire, rebel, intensity, new HashSet<City>(frontier));
     }
-#endif
 
     // 军队倒戈也滚雪球：叛军在双方兵力里占比越大，倒戈的官兵越多。
     // 先是认同叛军理念的，其次是驻在与叛军接壤城市的，最后才是其他人。每 10 人倒戈再扣 1 点天命。
@@ -104,7 +100,7 @@ public static class RebellionSnowballSystem
         if (rebel.Capital == null || rebel.Capital.IsGone()) return;
         List<Person> loyal = empire.kingdoms_list.Where(kingdom => kingdom != null && !kingdom.IsGone())
             .SelectMany(kingdom => kingdom.People ?? new List<Person>())
-            .Where(actor => actor != null && !actor.IsGone() && actor.Alive && actor.IsWarrior() && !actor.IsRuler())
+            .Where(actor => actor != null && !actor.IsGone() && actor.Alive && actor.IsWarrior() && !actor.IsRulerPerson())
             .ToList();
         if (loyal.Count == 0) return;
         int rebelSoldiers = rebel.People?.Count(actor => actor != null && actor.Alive && actor.IsWarrior()) ?? 0;
@@ -122,7 +118,7 @@ public static class RebellionSnowballSystem
             .Sum(group => InstitutionSystem.TransferDefectingSoldiers(group.Key, rebel, group));
         if (moved <= 0) return;
         empire.AddMandate(-Math.Max(1, moved / 10));
-        EventRecorder.Record(empire, actor: rebel.Ruler, logKingdom: rebel, text: string.Format(LM.Get("rebellion_army_defection_history"), moved,
+        EventRecorder.Record(empire, person: rebel.RulerPerson(), logKingdom: rebel, text: string.Format(LM.Get("rebellion_army_defection_history"), moved,
             empire.GetEmpireFullName(), rebel.GetKingdomFullName()));
     }
 

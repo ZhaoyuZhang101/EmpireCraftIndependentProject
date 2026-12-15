@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/WarGoalSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/WarGoals/WarGoalSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Time = EmpireCraft.Core.FrameClock;
 using System;
@@ -122,6 +122,15 @@ public static class WarGoalSystem
         bool zhou = regime == RegimeType.ZhouFeudalism;
         bool annexable = zhou ? false : feudal ? theirs <= AnnexSmallCities : small;
         float vassalAt = zhou ? ZhouVassalStrength : VassalStrength;
+        // 西方之国(统一战争以外)：只取宣称之地——法理宣称收那一块法理，血亲宣称打继承之战，异教割边城，别的只求赔款；
+        // 不整国吞并、不逼为附庸(用户 2026-12-10 选"要宣称、只取宣称地"，见 WesternRealm)
+        // 雄主没有宣称硬打的仗不在此限，照常定目标
+        if (WesternRealm.Applies(attacker) && !UnificationSystem.IsUnificationWar(war) && !WesternRealm.ByForce(attacker, defender))
+        {
+            WarGoal western = WesternRealm.GoalFor(attacker, defender, strength, WesternRealm.Takeable(attacker, defender.Cities).Count > 0);
+            if (war.GetEmpireWarType() == EmpireWarType.神圣 && Convertible(attacker, defender)) western = WarGoal.改宗;
+            return western;
+        }
         // 战国诸侯互伐：兵力够就以兼并(对方小)或割地为务，不再只求赔款
         if (borders && ZhouEraSystem.WarringRivals(attacker, defender) && Claimed(attacker, defender.Cities).Count == 0)
             goal = strength >= ConquestStrength ? small ? WarGoal.吞并 : WarGoal.割地 : WarGoal.赔款;
@@ -152,6 +161,7 @@ public static class WarGoalSystem
         }
         // 近代殖民列强对异族之国：不收作附庸，立为保护国(见 ColonySystem)
         if (goal == WarGoal.迫使附庸 && ColonySystem.ColonialPower(attacker) && !defender.IsEmpire() &&
+            ColonySystem.DistantOverseas(attacker, defender) &&
             !CultureService.SameKin(CultureService.GetRealmCulture(attacker), CultureService.GetRealmCulture(defender)))
             goal = WarGoal.保护国;
         // 别国的附从(傀儡、属地、宗主国不在图上的剧本属地)不收作附庸、保护国：只求赔款(以前暹罗收英属马来亚作保护国)
@@ -160,7 +170,7 @@ public static class WarGoalSystem
         if (war.GetEmpireWarType() == EmpireWarType.神圣 && Convertible(attacker, defender)) goal = WarGoal.改宗;
         // 扶立君主：对那国王位有血亲宣称、或对方君主年幼，又找得到人扶立
         else if (goal is WarGoal.迫使附庸 or WarGoal.割地 && strength >= InstallStrength && !defender.IsEmpire() && !WarlordEraSystem.Dependent(defender) &&
-                 (RoyalMarriageSystem.HasClaim(attacker, defender) || defender.Ruler?.IsAdult() == false) &&
+                 (RoyalMarriageSystem.HasClaim(attacker, defender) || defender.HasRulerPerson() && !defender.RulerPerson().Adult) &&
                  HasInstallCandidate(defender))
             goal = WarGoal.扶立;
         return goal;
@@ -288,7 +298,7 @@ public static class WarGoalSystem
     // 跨海打不下城：兵力够、两边都有港口，对方锁国或攻方兵力两倍以上的，逼对方开港通商；否则赔款
     // 近代殖民列强隔海打大国：吞不下、割不动，兵力两倍以上的租借一座港口城(见 ColonySystem.LeaseTarget)
     private static WarGoal OverseasFallback(Realm attacker, Realm defender, float strength) =>
-        strength >= AnnexStrength && ColonySystem.ColonialPower(attacker) && ColonySystem.LeaseTarget(defender) != null
+        strength >= AnnexStrength && ColonySystem.ColonialPower(attacker) && ColonySystem.LeaseTarget(attacker, defender) != null
             ? WarGoal.租借
             : strength >= ConquestStrength && TradeRouteSystem.HasPort(attacker) && TradeRouteSystem.HasPort(defender) &&
         (TradeRouteSystem.Closed(defender) || strength >= AnnexStrength)
@@ -308,7 +318,7 @@ public static class WarGoalSystem
         Religion faith = attacker.Religion;
         Religion old = defender.Religion;
         defender.SetReligion(faith);
-        if (defender.Ruler?.Record != null && defender.Ruler.Alive) defender.Ruler.SetReligion(faith);
+        RulerPersonText.SetReligion(defender.RulerPerson(), faith);
         if ((defender.GetEmpire()?.CoreKingdom ?? defender) == defender) defender.GetOrCreate().religion_converted_at = GameClock.Now;
         int converted = 0, spared = 0;
         foreach (City city in defender.Cities.ToList())
@@ -334,9 +344,9 @@ public static class WarGoalSystem
     // realize：地图上没有时从对方宗室的虚拟族人里落成一位(真要扶立时)；只看有没有人用 HasInstallCandidate
     internal static Person InstallCandidate(Realm defender, bool realize = false)
     {
-        SpecificClan clan = defender?.Ruler?.GetSpecificClan();
+        SpecificClan clan = RulerPersonText.ClanOf(defender.RulerPerson());
         bool Fit(Person actor) => actor?.Record != null && !actor.IsGone() && actor.Alive && actor.IsAdult() &&
-                                 actor != defender.Ruler && !actor.IsRuler() && actor.Realm == defender && actor.IsFitToRule();
+                                 !actor.IsRulerPerson() && actor.Realm == defender && actor.IsFitToRule();
         Person pick = clan?.AllAliveMembers?.Where(Fit).OrderByDescending(actor => actor.Renown).FirstOrDefault();
         return pick ?? (realize ? KinRoster.RealizeFirst(VirtualInstallCandidates(defender, clan), Fit, 2) : null);
     }
@@ -351,7 +361,7 @@ public static class WarGoalSystem
     // 有没有人可扶立(连虚拟族人一起看，不落成)
     internal static bool HasInstallCandidate(Realm defender) =>
         InstallCandidate(defender) != null ||
-        VirtualInstallCandidates(defender, defender?.Ruler?.GetSpecificClan()).Any();
+        VirtualInstallCandidates(defender, RulerPersonText.ClanOf(defender.RulerPerson())).Any();
 
     // 继承之战兼领不成时退为扶立(见 WarObjective.SettleWin)
     internal static bool TryInstall(Realm attacker, Realm defender) =>
@@ -365,16 +375,27 @@ public static class WarGoalSystem
 
     private static bool Install(Realm attacker, Realm defender)
     {
-        Person candidate = InstallCandidate(defender, realize: true);
+        // 地图上有人可扶立的先用；没有才从虚拟族人里落成一位，扶立不成的当场并回人口(2026-12-01 第 5 期)
+        Person candidate = InstallCandidate(defender);
+        bool fresh = false;
+        if (candidate == null)
+        {
+            candidate = InstallCandidate(defender, realize: true);
+            fresh = candidate != null;
+        }
         if (candidate == null) return false;
-        Person former = defender.Ruler;
+        string formerName = defender.RulerPerson().Name;
         GraceEdictService.Crown(defender, candidate);
-        if (defender.Ruler != candidate) return false;
+        if (!KingdomRulers.IsRulerOf(PersonView.Of(candidate), defender))
+        {
+            PersonRef.Release(candidate, fresh);
+            return false;
+        }
         var extra = defender.GetOrCreate();
         extra.installed_by_kingdom_id = attacker.Key;
         extra.installed_at = GameClock.Now;
         TranslateHelper.LogEventMessage(string.Format(LM.Get("war_peace_installed"), attacker.GetKingdomName(),
-            candidate.FullName(), defender.GetKingdomName(), former?.FullName() ?? ""), attacker);
+            candidate.FullName(), defender.GetKingdomName(), formerName), attacker);
         return true;
     }
 
@@ -458,6 +479,8 @@ public static class WarGoalSystem
     // cities 里攻方一方(帝国按整个帝国算)有宣称的、不在攻方一方手里的城；挑宣战目标也按它先收法理(见 DeJureAgenda)
     internal static List<City> Claimed(Realm claimant, IEnumerable<City> cities)
     {
+        // 西方之国的宣称只认血缘与旧领地：握都城、占过半、帝国法理都不算(见 WesternRealm.Claimed)
+        if (WesternRealm.Applies(claimant)) return WesternRealm.Claimed(claimant, cities);
         var result = new List<City>();
         Realm realm = FrontSystem.ModRealm(claimant);
         if (cities == null || realm == null) return result;
@@ -466,6 +489,12 @@ public static class WarGoalSystem
             if (city?.Record == null || city.IsGone() || city.Realm != null && FrontSystem.ModRealm(city.Realm) == realm) continue;
             // 兼属：这座城兼属的王国法理、帝国法理在攻方一方，也算收复(见 DeJureShareSystem)
             if (DeJureShareSystem.ClaimedBy(city, realm))
+            {
+                result.Add(city);
+                continue;
+            }
+            // 西方伯爵领：旧领主失地二十年内有宣称(见 WesternTitles)
+            if (WesternTitles.CountyClaimedBy(city, realm))
             {
                 result.Add(city);
                 continue;
@@ -482,7 +511,21 @@ public static class WarGoalSystem
     public static bool ClaimsTitle(Realm realm, KingdomTitle title)
     {
         if (realm == null || title == null || title.IsGone()) return false;
-        Realm holder = title.main_kingdom ?? title.owner?.Realm;
+        // 宣称账本：手添的算，手否的不算(见 TitleClaims)
+        if (TitleClaims.Has(title, realm)) return true;
+        if (TitleClaims.IsDenied(title, realm)) return false;
+        return ClaimsTitleByRule(realm, title);
+    }
+
+    // 照规矩算的宣称(不看账本)：握着的，或华夏之国的故土、前朝旧疆、宗藩、一统(见 HuaxiaClaims)，或跟自家起家的法理同系的(见 TitleImportanceSystem)
+    public static bool ClaimsTitleByRule(Realm realm, KingdomTitle title) =>
+        HoldsTitle(realm, title) || HuaxiaClaims.Claims(realm, title) || TitleImportanceSystem.ClaimsKin(realm, title);
+
+    // 这一方握着这块王国法理：法理主国或持有人、以它为行政法理的省份、法理都城在这一方，或占着过半的城
+    public static bool HoldsTitle(Realm realm, KingdomTitle title)
+    {
+        if (realm == null || title == null || title.IsGone()) return false;
+        Realm holder = title.main_kingdom ?? TitleHolders.OwnerRealm(title);
         if (holder?.Record != null && !holder.IsGone() && FrontSystem.ModRealm(holder) == realm) return true;
         if (AdminHolder(title) is Realm admin && FrontSystem.ModRealm(admin) == realm) return true;
         City capital = title.title_capital;
@@ -605,7 +648,9 @@ public static class WarGoalSystem
             if (attackersWon)
             {
                 if (defender.IsGone()) return;
-                if (!WarObjective.SettleWin(war, attacker, defender, goal))
+                // 分出胜负的国战走战后结算：战胜各国按战功花点数，至多三个月了结(见 WarSettlement)；不走结算的照旧按目标结
+                if (WarSettlement.Begin(war, true)) { }
+                else if (!WarObjective.SettleWin(war, attacker, defender, goal))
                 switch (goal)
                 {
                     case WarGoal.赔款:
@@ -661,7 +706,9 @@ public static class WarGoalSystem
             }
             else if (defendersWon)
             {
-                if (goal != WarGoal.劫掠 && !attacker.IsGone()) WarReparationsSystem.Impose(attacker, defender);
+                if (attacker.IsGone()) { }
+                else if (WarSettlement.Begin(war, false)) { }
+                else if (goal != WarGoal.劫掠) WarReparationsSystem.Impose(attacker, defender);
             }
             if (attackersWon) Modernize(war, defender, attacker, war.Defenders, war.Attackers);
             else if (defendersWon) Modernize(war, attacker, defender, war.Attackers, war.Defenders);
@@ -923,6 +970,8 @@ public static class WarGoalSystem
     // 战争结束后几帧内逐城易主、立附庸(不在原版结束战争的同一帧里改归属)
     public static void Tick()
     {
+        // 战后结算按月推进(自己限频，见 WarSettlement)
+        WarSettlement.Tick();
         if (EmpireWorld.Current == null) return;
         WarObjective.Tick();
         while (PendingVassals.Count > 0)
@@ -933,6 +982,15 @@ public static class WarGoalSystem
             if (lord?.Record == null || subject?.Record == null || lord.IsGone() || subject.IsGone()) continue;
             try
             {
+                // 同一天下里不立附庸、不称臣：纳土归附(见 SubjectRules.Incorporate)，归不了的改赔款
+                if (SubjectRules.SameTianxia(lord, subject))
+                {
+                    if (SubjectRules.Incorporate(lord, subject))
+                        TranslateHelper.LogEventMessage(string.Format(LM.Get("war_peace_incorporated"), subject.GetKingdomName(),
+                            lord.GetEmpire()?.GetEmpireName() ?? lord.GetKingdomName()), lord);
+                    else WarReparationsSystem.Impose(subject, lord);
+                    continue;
+                }
                 // 称臣纳贡(用户 2026-10-19 选"朝贡双向与称臣和约")：不行封建附庸的胜者(华夏、游牧、阿拉伯……)不再得
                 // 西方式附庸，改为对方向本帝国称臣纳贡；收不了朝贡的照旧赔款
                 if (!FeudalVassalService.UsesFeudalVassals(lord))

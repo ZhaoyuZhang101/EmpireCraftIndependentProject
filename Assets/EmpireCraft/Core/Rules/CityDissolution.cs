@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CityDissolution.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Cities/CityDissolution.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Vector2 = EmpireCraft.Core.EcVector2;
 using System.Linq;
@@ -92,10 +92,16 @@ public static class CityDissolution
 
     private static void MoveUnits(City city, City destination)
     {
+        // 城主卸任、随众迁走：纯净地图下城主是城官职上的纯数据人(见 CityLeaders)，不在 units 里，族谱记的城改到去处
+        if (CityLeaders.DataMode(city) && city.LeaderPerson() is { Exists: true, Body: null } lord)
+        {
+            city.RemoveLeader();
+            lord.MoveTo(destination);
+        }
         foreach (Person unit in city.People.ToList())
         {
             if (unit?.Record == null || unit.IsGone() || !unit.Alive) continue;
-            if (unit.IsCityLeader() && unit.City == city) city.RemoveLeader();
+            if (CityLeaders.CityOf(unit) == city) city.RemoveLeader();
             unit.JoinCity(destination);
         }
     }

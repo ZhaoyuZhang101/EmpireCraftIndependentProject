@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/LivelihoodSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Livelihood/LivelihoodSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -333,7 +333,6 @@ public static class LivelihoodSystem
     // ---- 小窗口 ----
 
     // 这处镇村一年的出产(大约)
-#if EC_PENDING
     public static string Describe(RuralSettlement settlement, City city)
     {
         int trade = Of(settlement);
@@ -367,7 +366,6 @@ public static class LivelihoodSystem
                                      (0.4f + 1.2f * AnimalHusbandrySystem.Rangeland(city))));
         }
     }
-#endif
 
     // ---- 纯净地图下不再建的原版建筑 ----
 

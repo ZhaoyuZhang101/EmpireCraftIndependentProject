@@ -149,6 +149,8 @@ namespace EmpireCraft.Core
                 case "Weak" when reign.was_controlled:
                     return NoTemple(new[] { "献", "哀", "愍" }, "posthumous_reason_puppet");
             }
+            // 起居注里过失累累(见 QingyiSystem.Diary)
+            if (reign.diary_faults >= 4) return NoTemple(new[] { "厉", "灵", "幽" }, "posthumous_reason_diary");
             if (restorer)
                 return Temple(SuffixZong, new[] { "中", "宪", "世", "宣", "肃" }, new[] { "宣", "光", "昭", "明" },
                     "posthumous_reason_restorer");
@@ -283,18 +285,33 @@ namespace EmpireCraft.Core
         // 荒淫、昏聩、暴虐之君好排场，只会增广尊谥；其余两样都可能
         private static bool CanDecide(Person actor, out Empire empire)
         {
-            Realm kingdom = actor?.Realm;
+            empire = null;
+            Realm kingdom = KingdomRulers.RealmOf(actor);
+            return kingdom != null && CanDecide(kingdom, out empire);
+        }
+
+        // 按国判(皇帝按人认，多半没有实体，见 KingdomRulers)
+        private static bool CanDecide(Realm kingdom, out Empire empire)
+        {
             empire = kingdom?.GetEmpire();
-            if (actor == null || !actor.IsRuler() || empire == null || empire.CoreKingdom != kingdom || !empire.AllowsPosthumousNames() ||
-                empire.data.posthumous_decided || empire.data.long_posthumous || empire.Mandate < 50 || !actor.IsAdult() ||
+            if (empire == null || empire.CoreKingdom != kingdom) return false;
+            PersonView emperor = empire.EmperorPerson;
+            if (!emperor.Alive || !empire.AllowsPosthumousNames() ||
+                empire.data.posthumous_decided || empire.data.long_posthumous || empire.Mandate < 50 || !emperor.Adult ||
                 kingdom.GetRegime()?.type != RegimeType.LvLing) return false;
             return CurrentDynasty(empire).Count(history => !string.IsNullOrEmpty(history.shihao_name)) >= 3;
         }
 
         public static bool CanExtend(Person actor) => CanDecide(actor, out _);
 
+        public static bool CanExtend(Realm kingdom) => CanDecide(kingdom, out _);
+
         public static bool CanSimplify(Person actor) => CanDecide(actor, out _) &&
             RulerQualitySystem.Of(actor) is not (RulerQualitySystem.Grade.Dissolute or
+                RulerQualitySystem.Grade.Fatuous or RulerQualitySystem.Grade.Tyrant);
+
+        public static bool CanSimplify(Realm kingdom) => CanDecide(kingdom, out Empire empire) &&
+            RulerQualitySystem.Of(empire) is not (RulerQualitySystem.Grade.Dissolute or
                 RulerQualitySystem.Grade.Fatuous or RulerQualitySystem.Grade.Tyrant);
 
         // 谥法从简：此后先帝只用简谥，帝国设置的长谥号随之关上(仍可在设置里打开)

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/HolyRomanSystem.Reform.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Western/HolyRomanSystem.Reform.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Vector2 = EmpireCraft.Core.EcVector2;
@@ -115,7 +115,7 @@ public static partial class HolyRomanSystem
             : Estate(fief) != EstateNone ? "自由城市或主教领"
             : fief.Cities.Count < 2 ? "只有一城"
             : Seats(State(empire)).Contains(fief.Key) ||
-              empire.data.CabinetMembers != null && empire.GetCabinetMembers().Any(actor => actor?.Realm == fief) ? "选帝侯领国不可分"
+              empire.data.CabinetMembers != null && ElectorPrinces(empire).Any(elector => elector.realm == fief) ? "选帝侯领国不可分"
             : null;
         bool rolled = blocked == null && EcRandom.value < PartibleChance;
         PartibleTally.TryGetValue(empire.data.id, out var tally);

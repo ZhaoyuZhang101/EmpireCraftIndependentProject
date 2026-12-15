@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ParliamentBillSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Modern/Parties/ParliamentBillSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Random = EmpireCraft.Core.EcRandom;
@@ -132,7 +132,6 @@ public static class ParliamentBillSystem
     }
 
     // 提案并表决：通过就开跑；否决记冷却。返回是否开跑
-#if EC_PENDING
     public static bool Propose(Empire empire, FixedFaction sponsor, TemporaryFaction claim)
     {
         ConstitutionalEconomyState state = State(empire);
@@ -174,7 +173,6 @@ public static class ParliamentBillSystem
         Log(empire, "parliament_bill_rejected_log", sponsor.Name, issue, tally.Yes, tally.No, tally.Abstain);
         return false;
     }
-#endif
 
     // 这件诉求是不是表决通过、正在施行的议案(朝政检查不要把它当成"未经许可开跑"叫停)
     public static bool IsPassedBill(Empire empire, TemporaryFaction claim)

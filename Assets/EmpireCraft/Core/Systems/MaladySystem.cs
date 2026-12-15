@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/MaladySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Rulers/MaladySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -121,7 +121,7 @@ public static class MaladySystem
     {
         bool shogunate = MilitaryRegency.KindOf(empire) == MilitaryRegency.Shogun;
         Person regent = shogunate ? MilitaryRegency.Regent(empire) : null;
-        Person ruler = regent ?? empire.Emperor;
+        PersonView ruler = regent != null ? PersonView.Of(regent) : empire.EmperorPerson;
         RulerQualitySystem.Grade grade = RulerQualitySystem.Of(ruler);
         bool restorer = regent != null ? RulerTraitSystem.HasActiveTrait(ruler, RulerTraitSystem.Restorer) :
             RulerTraitSystem.ReignedBy(empire.CoreKingdom, RulerTraitSystem.Restorer);

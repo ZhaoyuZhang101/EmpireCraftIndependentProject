@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CivMusic.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Core/CivMusic.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Time = EmpireCraft.Core.FrameClock;
@@ -297,7 +297,7 @@ public static class CivMusic
     private static string Sample(Camera camera)
     {
         float ortho = camera.orthographicSize;
-        float max = EmpireWorld.Current.move_camera != null ? EmpireWorld.Current.move_camera.orthographic_size_max : 130f;
+        float max = MapZoomLimit.Full;
         float enter = Mathf.Min(EnterOrtho, Mathf.Max(30f, max * 0.7f));
         float leave = Mathf.Min(LeaveOrtho, Mathf.Max(36f, max * 0.8f));
         _zoomedIn = _zoomedIn ? ortho <= leave : ortho <= enter;

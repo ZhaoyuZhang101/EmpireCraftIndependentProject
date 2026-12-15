@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/UrbanLabelNaming.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Naming/UrbanLabelNaming.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -49,11 +49,17 @@ public static class UrbanLabelNaming
         public string Building(string icon, bool modern, long seed)
         {
             string kind = icon.Split('_')[0];
-            if (kind is not ("civic" or "market" or "industry" or "temple" or "barracks" or "docks" or "palace")) return null;
+            if (kind is not ("civic" or "market" or "industry" or "temple" or "barracks" or "docks" or "palace" or "heritage" or "government") &&
+                !Scenic(kind))
+                return null;
             bool modernWorks = kind == "industry" && (icon.EndsWith("1") || icon.EndsWith("2"));
-            if ((modern || modernWorks) && kind is not ("temple" or "palace")) kind = "modern_" + kind;
+            if ((modern || modernWorks) && kind is not ("temple" or "palace" or "heritage" or "government") && !Scenic(kind)) kind = "modern_" + kind;
             return Name(kind, seed);
         }
+
+        // 城市景观(见 PureMapPatch.Scenery)：古今同一套词库
+        internal static bool Scenic(string kind) =>
+            kind is "garden" or "hilltemple" or "park" or "stadium" or "tvtower" or "monument" or "airport" or "golf";
 
         private string Name(string kind, long seed)
         {

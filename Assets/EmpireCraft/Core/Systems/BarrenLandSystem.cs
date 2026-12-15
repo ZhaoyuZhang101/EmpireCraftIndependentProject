@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/BarrenLandSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Terrain/BarrenLandSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -64,7 +64,10 @@ public static class BarrenLandSystem
     {
         int budget = ClearPerMonth;
         var redraw = new HashSet<City>();
-        foreach (RuralSettlement settlement in RuralSettlementSystem.Save())
+        // 「村镇固定」不荒废村镇、「建筑不受损」不拆房(用户 2026-12-08 "世界法则不生效")
+        bool keepSettlements = RuralSettlementSystem.Fixed;
+        bool keepBuildings = EmpireCraft.Core.WorldLaws.PreventBuildingDestroy?.IsEnabled() == true;
+        foreach (RuralSettlement settlement in keepSettlements ? Enumerable.Empty<RuralSettlement>() : RuralSettlementSystem.Save())
         {
             if (budget <= 0) break;
             if (settlement == null || settlement.fort || settlement.cleared || settlement.ruined_at >= 0d ||
@@ -74,7 +77,7 @@ public static class BarrenLandSystem
         }
         foreach (City city in EmpireWorld.Current.Cities)
         {
-            if (budget <= 0) break;
+            if (budget <= 0 || keepBuildings) break;
             if (city?.Record == null || city.IsGone() || AncientWarfareCompatibility.OwnsObject(city)) continue;
             foreach (Building building in city.Buildings.ToList())
             {

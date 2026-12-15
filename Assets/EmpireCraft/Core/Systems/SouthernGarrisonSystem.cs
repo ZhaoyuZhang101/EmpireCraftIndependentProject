@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/SouthernGarrisonSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Empires/SouthernGarrisonSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System.Collections.Generic;
 using System.Linq;
@@ -64,7 +64,6 @@ public static class SouthernGarrisonSystem
     }
 
     // 每月(SouthernRetreatSystem.Check)：期内一年结算一次
-#if EC_PENDING
     public static void Update(Empire empire)
     {
         if (!Active(empire)) return;
@@ -80,7 +79,6 @@ public static class SouthernGarrisonSystem
         Feuds(empire);
         Surrender(empire);
     }
-#endif
 
     // 核心以外的成员改为世袭藩镇；直隶(京畿)、羁縻、正在叛乱的、不是律令制的不动
     public static void Enfeoff(Empire empire)
@@ -113,7 +111,7 @@ public static class SouthernGarrisonSystem
         if (garrisons.Count > 0) KingdomColorService.ApplyGarrisonFamily(empire, garrisons);
         if (converted.Count == 0) return;
         string text = string.Format(LM.Get("southern_garrison_history"), empire.GetEmpireName(), string.Join("、", converted));
-        EventRecorder.Record(empire, text, empire.Emperor, empire.CoreKingdom);
+        EventRecorder.Record(empire, text, empire.EmperorPerson, empire.CoreKingdom);
         LogService.LogInfo($"[EmpireCraft][南明诸镇] {empire.GetEmpireFullName()} 改藩镇 {converted.Count} 家：{string.Join("、", converted)}");
     }
 
@@ -125,7 +123,7 @@ public static class SouthernGarrisonSystem
         foreach (Realm attacker in garrisons.OrderByDescending(kingdom => kingdom.GetNationalPower()).ToList())
         {
             if (wars >= FeudsPerYear) break;
-            if (!Alive(attacker) || !attacker.HasRuler() || attacker.Capital == null || Feuding(attacker) ||
+            if (!Alive(attacker) || !attacker.HasRulerPerson() || attacker.Capital == null || Feuding(attacker) ||
                 EcRandom.value >= FeudChance) continue;
             Realm target = garrisons.Where(other => FeudTarget(attacker, other))
                 .OrderBy(other => other.GetNationalPower()).FirstOrDefault();
@@ -146,7 +144,7 @@ public static class SouthernGarrisonSystem
             wars++;
             string text = string.Format(LM.Get("southern_garrison_feud_history"), attacker.GetKingdomName(), target.GetKingdomName(),
                 target.Capital.GetCityName());
-            EventRecorder.Record(empire, text, attacker.Ruler, attacker);
+            EventRecorder.Record(empire, text, attacker.RulerPerson(), attacker);
             LogService.LogInfo($"[EmpireCraft][南明诸镇] {attacker.GetKingdomName()}(国力{attacker.GetNationalPower():0}) 攻 " +
                                $"{target.GetKingdomName()}(国力{target.GetNationalPower():0})，争{target.Capital.GetCityName()}");
         }
@@ -160,7 +158,7 @@ public static class SouthernGarrisonSystem
     {
         if (!Alive(target) || target == attacker || target.Capital == null || target.Capital.IsGone() ||
             !attacker.IsNeighbourWith(target) || attacker.IsAtWarWith(target) || Feuding(target)) return false;
-        if (attacker.Ruler != null && attacker.Ruler == target.Ruler) return false;
+        if (attacker.HasRulerPerson() && RulerPersonText.SameRuler(attacker, target)) return false;
         if (attacker.HasAlliance() && attacker.GetAlliance() == target.GetAlliance() || RoyalMarriageSystem.Allied(attacker, target))
             return false;
         double ended = EmpireWorld.Current.Diplomacy.GetRelation(attacker, target)?.Record?.LastWarEnded ?? -1d;
@@ -170,7 +168,6 @@ public static class SouthernGarrisonSystem
     }
 
     // 举镇降敌
-#if EC_PENDING
     private static void Surrender(Empire empire)
     {
         Realm former = EmpireWorld.Current.RealmByKey(empire.data.southern_ming_invader);
@@ -190,14 +187,12 @@ public static class SouthernGarrisonSystem
             return;
         }
     }
-#endif
 
     // 与入侵者(连同其帝国成员)的城相邻
     private static bool Borders(Realm kingdom, Realm invader) =>
         kingdom.Cities?.Any(city => city?.NeighbourCities != null && city.NeighbourCities.Any(other =>
             other?.Realm != null && !other.IsGone() && FrontSystem.ModRealm(other.Realm) == invader)) == true;
 
-#if EC_PENDING
     private static void Defect(Empire empire, Realm garrison, Realm invader, Empire conqueror, float pressure)
     {
         // 退出与入侵者一方的仗(只退自己，南明与入侵者的大仗照打；DiplomacyActions.EndWars 会把整场仗收掉)
@@ -217,10 +212,9 @@ public static class SouthernGarrisonSystem
         EmpireWorld.Current.Zones?.MarkDirty();
         string text = string.Format(LM.Get("southern_garrison_surrender_history"), garrison.GetKingdomName(), invader.GetKingdomName(),
             empire.GetEmpireName());
-        EventRecorder.Record(empire, text, garrison.Ruler, garrison);
+        EventRecorder.Record(empire, text, garrison.RulerPerson(), garrison);
         TranslateHelper.LogEventMessage(text, garrison);
         LogService.LogInfo($"[EmpireCraft][南明诸镇] 压力 {pressure:P0}，{garrison.GetKingdomName()} 举镇降 {conqueror.GetEmpireName()}");
     }
-#endif
 }
 }

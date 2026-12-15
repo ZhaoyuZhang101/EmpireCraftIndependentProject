@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/DecolonizationSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Dependencies/DecolonizationSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -18,6 +18,10 @@ namespace EmpireCraft.Core
 public static class DecolonizationSystem
 {
     private const int MinColonies = 3, ModernEra = 9, AfterWarYears = 20, QuietYears = 50, MaxYears = 40;
+    // 剧本世界：到这一年各国科技赶没赶上都算时机已到；再过 PlainYears 年不必等大战与公会
+    private const int WaveYear = 1945, PlainYears = 10;
+    // 宗主国不在图上的属地：每年放手的机会，只有一城的港口租界留得久些
+    private const float AbsentChance = 0.12f, AbsentPortChance = 0.02f;
     private const float WaveDrift = 6f, WaveDare = 6f, NormalDare = 3f;
     private const float WillingChance = 0.2f, UnwillingChance = 0.03f, SlumpBonus = 0.1f, LeagueBonus = 0.1f, ReleaseAutonomy = 50f;
 
@@ -31,7 +35,8 @@ public static class DecolonizationSystem
     public static float DareRatio => Active ? WaveDare : NormalDare;
 
     private static List<Realm> Colonies() => EmpireWorld.Current.LiveRealms
-        .Where(kingdom => kingdom?.Record != null && !kingdom.IsGone() && ColonySystem.IsColony(kingdom)).ToList();
+        .Where(kingdom => kingdom?.Record != null && !kingdom.IsGone() &&
+                                                                   (ColonySystem.IsColony(kingdom) || ColonySystem.AbsentMetropole(kingdom))).ToList();
 
     // 每年(WorldOrderSystem.Scan)
     internal static void Yearly(List<Empire> states, List<Empire> greats, double now)
@@ -42,9 +47,10 @@ public static class DecolonizationSystem
             if (colonies.Count < MinColonies || states.Count == 0) return;
             if (Data.decolonization_ended >= 0d && GameClock.YearsSince(Data.decolonization_ended) < QuietYears) return;
             int modern = states.Count(empire => TechnologySystem.GetEraTier(InstitutionSystem.GetPrimaryCulture(empire)) >= ModernEra);
-            if (modern * 2 < states.Count) return;
+            int year = TechnologySystem.CalendarActive ? TechnologySystem.CalendarYear() : int.MinValue;
+            if (modern * 2 < states.Count && year < WaveYear) return;
             bool afterWar = Data.world_war_ended_at >= 0d && GameClock.YearsSince(Data.world_war_ended_at) < AfterWarYears;
-            if (!afterWar && WorldOrderSystem.League == null) return;
+            if (!afterWar && WorldOrderSystem.League == null && year < WaveYear + PlainYears) return;
             Data.decolonization_since = now;
             WorldOrderSystem.Record(LM.Get("decolonization_started_history"), greats.FirstOrDefault() ?? states[0], states);
             return;
@@ -59,6 +65,12 @@ public static class DecolonizationSystem
         }
         foreach (Realm colony in colonies)
         {
+            if (ColonySystem.AbsentMetropole(colony))
+            {
+                if (!colony.HasEnemies() && EcRandom.value < ((colony.Cities?.Count ?? 0) <= 1 ? AbsentPortChance : AbsentChance))
+                    ColonySystem.ReleaseAbsent(colony, "decolonization_absent_history");
+                continue;
+            }
             ColonyState state = ColonySystem.Of(colony);
             Realm metropole = ColonySystem.MetropoleOf(colony);
             if (state == null || metropole == null || state.kind == ColonyState.Lease || state.autonomy < ReleaseAutonomy ||

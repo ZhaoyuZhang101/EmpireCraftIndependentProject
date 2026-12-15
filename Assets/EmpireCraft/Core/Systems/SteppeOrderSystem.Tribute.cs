@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/SteppeOrderSystem.Tribute.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Nomads/SteppeOrderSystem.Tribute.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System.Collections.Generic;
 using System.Linq;
@@ -57,15 +57,15 @@ public static partial class SteppeOrderSystem
             ? LiveKingdom(state.gift_cut_from)
             : null;
 
-    private static void TributeYearly(List<Realm> nomads)
+    // 看一家；称臣、断贡了返回 true
+    private static bool TributeYearly(Realm kingdom)
     {
-        foreach (Realm kingdom in nomads.ToList())
-        {
-            if (!Alive(kingdom) || !NomadRaidSystem.IsNomad(kingdom)) continue;
-            SteppeState state = NomadRaidSystem.State(kingdom);
-            if (kingdom.HasTakenAlliance()) Renounce(kingdom, state);
-            else TrySubmit(kingdom, state);
-        }
+        if (!Alive(kingdom) || !NomadRaidSystem.IsNomad(kingdom)) return false;
+        SteppeState state = NomadRaidSystem.State(kingdom);
+        bool before = kingdom.HasTakenAlliance();
+        if (before) Renounce(kingdom, state);
+        else TrySubmit(kingdom, state);
+        return kingdom.HasTakenAlliance() != before;
     }
 
     // 赏赐断了：不再称臣
@@ -84,7 +84,7 @@ public static partial class SteppeOrderSystem
     // 手头紧的游牧政权向接壤的强盛定居帝国称臣
     private static void TrySubmit(Realm kingdom, SteppeState state)
     {
-        if (kingdom.GetEmpire() != null || kingdom.IsEmpire() || TribalFissionService.IsTribal(kingdom) || !kingdom.HasRuler() ||
+        if (kingdom.GetEmpire() != null || kingdom.IsEmpire() || TribalFissionService.IsTribal(kingdom) || !kingdom.HasRulerPerson() ||
             kingdom.HasEnemies() || kingdom.HasGivenAlliance() || state.treasury <= 0f && state.pressure < SubmitPressure) return;
         double own = global::System.Math.Max(1d, kingdom.GetNationalPower());
         Empire best = null;

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/HolyRomanSystem.Immediacy.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Polities/Western/HolyRomanSystem.Immediacy.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -46,7 +46,7 @@ public static partial class HolyRomanSystem
                                                                      kingdom.GetEmpire() == empire)
             .OrderByDescending(kingdom => kingdom.GetNationalPower()).ToList();
         return realms.Where((kingdom, rank) => (kingdom.Cities.Count >= BigPrinceCities || rank < BigPrinceRank) &&
-                                               Estate(kingdom) == EstateNone && !IsBanned(kingdom) && kingdom.HasRuler() &&
+                                               Estate(kingdom) == EstateNone && !IsBanned(kingdom) && kingdom.HasRulerPerson() &&
                                                !Rebelling(kingdom)).ToList();
     }
 
@@ -135,7 +135,7 @@ public static partial class HolyRomanSystem
         ClearPetition(state);
         Spend(empire, VetoCost, "hre_auth_immediacy", small.GetKingdomName());
         NoteMediatization(state, small.GetKingdomName(), lord.GetKingdomName(), RouteVeto, blocked: true);
-        Record(empire, string.Format(LM.Get("hre_immediacy_history"), empire.Emperor?.FullName() ?? empire.CoreKingdom.GetKingdomName(),
+        Record(empire, string.Format(LM.Get("hre_immediacy_history"), EmperorName(empire),
             small.GetKingdomName(), lord.GetKingdomName()));
         FiscalDiagnostics.Count("神罗·直属驳回");
     }
@@ -144,26 +144,32 @@ public static partial class HolyRomanSystem
     private static string Mediatize(Empire empire, HolyRomanState state, Realm lord, Realm small, string route)
     {
         string smallName = small.GetKingdomName(), lordName = lord.GetKingdomName();
-        Person ruler = small.Ruler;
+        // 小邦之君按人认(纯数据君主没有实体，见 KingdomRulers)
+        PersonView ruler = small.RulerPerson();
         City seat = small.Capital;
         foreach (City city in small.Cities.ToList())
             if (city?.Record != null && !city.IsGone() && city.Realm == small) city.JoinRealm(lord);
         if (seat?.Realm != lord) return LM.Get("hre_mediatize_failed");
         try
         {
-            if (ruler?.Record != null && ruler.Alive && !ruler.IsGone() && !ruler.IsRuler() && ruler.Realm == lord)
+            Person body = ruler.Body;
+            if (body?.Record != null && body.Alive && !body.IsGone() && !body.IsRulerPerson() && body.Realm == lord)
             {
-                if (ruler.City != seat) ruler.JoinCity(seat);
-                seat.SetLeader(ruler, true);
+                if (body.City != seat) body.JoinCity(seat);
+                // 纯净地图下 setLeader 即任他为城官职(城主是城官职的任上者，原版 City.leader 留空，见 CityLeaders.Appoint)
+                seat.SetLeader(body, true);
             }
+            // 没有实体的原君(已不在君位上)：按人留任这座城的城主，不落成
+            else if (body == null && ruler.Virtual && !KingdomRulers.IsRuler(ruler))
+                CityLeaders.Seat(seat)?.SetPerson(ruler);
         }
         catch (Exception exception)
         {
             LogService.LogWarning($"[EmpireCraft][神罗] 陪臣留任城主失败: {exception.Message}");
         }
         if (!ImperialHouse(empire, lord)) ChangeAuthority(empire, AuthMediatized, "hre_auth_mediatized", smallName, lordName);
-        string text = string.Format(LM.Get("hre_mediatized_history"), smallName, lordName, ruler?.FullName() ?? "");
-        ruler?.RecordPersonalHistory(text);
+        string text = string.Format(LM.Get("hre_mediatized_history"), smallName, lordName, ruler.Name);
+        if (ruler.Exists) ruler.Note(text);
         Record(empire, text);
         NoteMediatization(state, smallName, lordName, route, blocked: false);
         FiscalDiagnostics.Count("神罗·陪臣化");
@@ -193,8 +199,8 @@ public static partial class HolyRomanSystem
         if (voter.college == CollegeCities) score -= 0.2f;
         else if (realm.Cities.Count <= 2) score -= 0.4f;
         else if (realm.Cities.Count >= BigPrinceCities) score += 0.2f;
-        if (lord != null && SameHouse(realm.Ruler, lord.Ruler)) score += 0.5f;
-        if (SameHouse(realm.Ruler, small.Ruler)) score -= 0.5f;
+        if (lord != null && SameHouse(realm.RulerPerson(), lord.RulerPerson())) score += 0.5f;
+        if (SameHouse(realm.RulerPerson(), small.RulerPerson())) score -= 0.5f;
         return score;
     }
 
@@ -248,10 +254,11 @@ public static partial class HolyRomanSystem
         Realm core = empire.CoreKingdom;
         long price = RedeemPrice(record);
         if (city == holder.Capital || core.GetMoney() < price) return false;
-        Person leader = Burgher(city, holder.Ruler);
-        if (leader == null) return false;
+        PersonView leader = Burgher(city, holder.RulerBody());
+        if (!leader.Exists) return false;
         Realm free = SpinOff(empire, city, leader, LeaderSelectMethod.Vote, EstateFreeCity);
         if (free == null) return false;
+
         core.SubMoney((int)price, TreasuryCategory.Other);
         holder.AddMoney((int)price, TreasuryCategory.Other);
         state.pawns.Remove(record);

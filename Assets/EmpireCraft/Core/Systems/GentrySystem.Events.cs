@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/GentrySystem.Events.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Clans/GentrySystem.Events.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Random = EmpireCraft.Core.EcRandom;
@@ -25,15 +25,82 @@ public static partial class GentrySystem
 
     public static float FameFactor(Person actor) => IsGentry(actor) ? FameBonus : 1f;
 
+    // 按宗族(没有实体的人，见 FamousTalentSystem)
+    public static float FameFactor(SpecificClan clan) => OfHouse(clan) ? FameBonus : 1f;
+
     // 世家女入宫(每年，见 YearlyCourt)：皇帝没有正室为后，储君没有正室为妃
     private static void TryConsort(Empire empire, List<SpecificClan> clans)
     {
-        Realm core = empire.CoreKingdom;
-        if (core?.Capital == null || !Huaxia(core.Capital)) return;
-        Person emperor = empire.Emperor;
+        if (empire.CoreKingdom?.Capital == null || !Huaxia(empire.CoreKingdom.Capital)) return;
+        foreach ((PersonView groom, string key) in Grooms(CompanyRealm.Of(empire), princes: false).ToList())
+        {
+            if (Random.value >= (key == "gentry_empress_history" ? ConsortChance : HeirConsortChance)) continue;
+            Marry(CompanyRealm.Of(empire), clans, groom, key);
+            return;
+        }
+    }
+
+    // 君主家里等着成婚的：皇帝(国王)、储君，princes 为真时连同别的皇子宗室
+    private static IEnumerable<(PersonView groom, string key)> Grooms(CompanyRealm realm, bool princes)
+    {
+        Realm core = realm?.Core;
+        if (core == null) yield break;
+        // 皇帝按人认：没有实体的皇帝(见 KingdomRulers)同没有实体的储君，按族谱娶世家女，不落成
+        PersonView reigning = core.RulerPerson();
+        Person emperor = reigning.Body;
+        PersonalClanIdentity virtualEmperor = reigning.Virtual ? reigning.Identity : null;
         Person heir = core.HasHeir() ? core.GetHeir() : null;
-        if (Unwed(emperor) && Random.value < ConsortChance) Wed(empire, clans, emperor, "gentry_empress_history");
-        else if (heir != emperor && Unwed(heir) && Random.value < HeirConsortChance) Wed(empire, clans, heir, "gentry_heir_consort_history");
+        // 没有实体的储君(立储不落成)：按族谱娶世家女，不落成(见 WedVirtual)
+        PersonalClanIdentity virtualHeir = heir == null && core.GetHeirPerson() is { Virtual: true } heirPerson ? heirPerson.Identity : null;
+        if (Unwed(emperor) || Unwed(virtualEmperor)) yield return (reigning, "gentry_empress_history");
+        if (heir != null && heir != emperor && Unwed(heir)) yield return (PersonView.Of(heir), "gentry_heir_consort_history");
+        else if (Unwed(virtualHeir)) yield return (PersonView.Of(virtualHeir), "gentry_heir_consort_history");
+        SpecificClan royal = RoyalHouse(realm);
+        if (!princes || royal == null || !RegimeManager.IsMonarchy(core.GetRegime()?.type)) yield break;
+        foreach (PersonalClanIdentity prince in royal.LivingPeople)
+        {
+            PersonView view = PersonView.Of(prince);
+            if (prince == reigning.Identity || prince == virtualHeir || view.Body != null && (view.Body == emperor || view.Body == heir)) continue;
+            if (view.Body != null ? Unwed(view.Body) : Unwed(prince)) yield return (view, "gentry_prince_consort_history");
+        }
+    }
+
+    private static bool Marry(CompanyRealm realm, List<SpecificClan> clans, PersonView groom, string key) =>
+        groom.Body != null ? Wed(realm, clans, groom.Body, key) : groom.Identity != null && WedVirtual(realm, clans, groom.Identity, key);
+
+    // 待嫁的族女
+    private static IEnumerable<PersonalClanIdentity> Brides(SpecificClan clan) => clan.LivingPeople.Where(person =>
+        person.sex == Sex.Female && person.age >= BrideMinAge && person.age <= BrideMaxAge && !person.is_concubine && person.IsFreeToMarry(-2L));
+
+    // 入宫之后：门第、朝廷关系、恩义、史书
+    private static void NoteConsort(CompanyRealm realm, SpecificClan clan, string text)
+    {
+        clan.gentry_pedigree = Mathf.Min(100f, clan.gentry_pedigree + ConsortPedigree);
+        ShiftFavor(realm.Empire, FavorEmpress);
+        if (Mark(clan, realm, "consort") is { } bond) bond.consorts++;
+        Record(Seat(clan), text, force: true, clan: clan);
+        NoteClan(clan, "clan_history_gentry_consort", text);
+    }
+
+    // 没有实体的储君(男子、成年、没有在世的正室)
+    private static bool Unwed(PersonalClanIdentity person) =>
+        KinRoster.Virtual(person) && person.sex == Sex.Male && person.age >= KinRoster.AdultAge && person.IsFreeToMarry(-2L);
+
+    // 世家女嫁给没有实体的储君(2026-12-01；以前只管地图上的储君，虚拟储君即位前不婚)：挑法同 Wed，只挑族谱里的虚拟族人，
+    // 按族谱成婚(VirtualGenealogySystem.Wed)、记到京城，都不落成
+    private static bool WedVirtual(CompanyRealm realm, List<SpecificClan> clans, PersonalClanIdentity groom, string key)
+    {
+        Realm core = realm.Core;
+        foreach (SpecificClan clan in clans.Take(ConsortClans).OrderByDescending(clan => clan.gentry_pedigree * Random.Range(0.6f, 1f)))
+        {
+            PersonalClanIdentity bride = Brides(clan).FirstOrDefault(person => KinRoster.Virtual(person) && !KinshipRules.AreCloseKin(person, groom));
+            if (bride == null || !VirtualGenealogySystem.Wed(groom, bride)) continue;
+            PersonView brideView = PersonView.Of(bride);
+            if (core.Capital != null) brideView.MoveTo(core.Capital);
+            NoteConsort(realm, clan, string.Format(LM.Get(key), JunWang(clan), brideView.Name, PersonView.Of(groom).Name));
+            return true;
+        }
+        return false;
     }
 
     private static bool Unwed(Person actor)
@@ -43,33 +110,41 @@ public static partial class GentrySystem
         return identity != null && identity.IsFreeToMarry(-2L);
     }
 
-    private static void Wed(Empire empire, List<SpecificClan> clans, Person groom, string key)
+    private static bool Wed(CompanyRealm realm, List<SpecificClan> clans, Person groom, string key)
     {
         foreach (SpecificClan clan in clans.Take(ConsortClans).OrderByDescending(clan => clan.gentry_pedigree * Random.Range(0.6f, 1f)))
         {
-            PersonalClanIdentity candidate = clan.LivingPeople.FirstOrDefault(person => person.sex == Sex.Female &&
-                person.age >= BrideMinAge && person.age <= BrideMaxAge && !person.is_concubine && person.IsFreeToMarry(-2L));
+            PersonalClanIdentity candidate = Brides(clan).FirstOrDefault();
             if (candidate == null) continue;
-            Person bride = candidate.is_virtual ? candidate.Realize() : candidate._actor;
-            if (bride?.Record == null || bride.IsGone() || !bride.Alive || KinshipRules.AreCloseKin(bride, groom)) continue;
             PersonalClanIdentity head = groom.GetPersonalIdentity();
-            if (head == null) return;
+            if (head == null) return false;
+            // 这就入宫：没有实体的先按族谱看是不是近亲，再落成、照实体复核，不合格的当场并回人口(以前落成了不合格的留在地图上)
+            bool wasVirtual = KinRoster.Virtual(candidate);
+            if (wasVirtual && KinshipRules.AreCloseKin(candidate, head)) continue;
+            Person bride = wasVirtual
+                ? KinRoster.RealizeFirst(new[] { candidate }, actor => actor.Alive && !KinshipRules.AreCloseKin(actor, groom), 1)
+                : candidate.is_virtual ? candidate.Realize() : candidate._actor;
+            if (bride?.Record == null || bride.IsGone() || !bride.Alive || KinshipRules.AreCloseKin(bride, groom)) continue;
             // 鳏居的先清掉已故正室的记录(同 RoyalMarriageSystem)
             if (head.hasLover() && head.IsFreeToMarry(-2L)) head.lover = (-1L, -1L);
             head.setLover(bride);
-            if (!head.hasLover()) continue;
+            if (!head.hasLover())
+            {
+                // 婚没成：为这门亲事落成的并回人口
+                if (wasVirtual) VirtualGenealogySystem.Unrealize(bride);
+                continue;
+            }
             groom.SetLover(bride);
             bride.SetLover(groom);
-            Realm core = empire.CoreKingdom;
-            if (bride.IsCityLeader() && bride.City != null) bride.City.RemoveLeader();
+            Realm core = realm.Core;
+            // 新娘是城主(纯净地图下落成的纯数据城主也认，见 CityLeaders)：先卸城主之位
+            CityLeaders.CityOf(bride)?.RemoveLeader();
             if (bride.Realm != core) bride.SetRealm(core);
             if (core.Capital != null && bride.City != core.Capital) bride.JoinCity(core.Capital);
-            clan.gentry_pedigree = Mathf.Min(100f, clan.gentry_pedigree + ConsortPedigree);
-            ShiftFavor(empire, FavorEmpress);
-            Record(Seat(clan), string.Format(LM.Get(key), JunWang(clan), bride.FullName(), groom.FullName()), force: true);
-            NoteClan(clan, "clan_history_gentry_consort", string.Format(LM.Get(key), JunWang(clan), bride.FullName(), groom.FullName()));
-            return;
+            NoteConsort(realm, clan, string.Format(LM.Get(key), JunWang(clan), bride.FullName(), groom.FullName()));
+            return true;
         }
+        return false;
     }
 
     // 灾年赈济(每年，Assess 里)
@@ -83,7 +158,7 @@ public static partial class GentrySystem
         clan.gentry_pedigree = Mathf.Min(100f, clan.gentry_pedigree + ReliefPedigree);
         GranarySystem.Donate(seat.Realm, clan.gentry_pedigree * ReliefGranaryPerPedigree);
         string text = string.Format(LM.Get("gentry_relief_history"), JunWang(clan), seat.GetCityName());
-        Record(seat, text, force: true);
+        Record(seat, text, force: true, clan: clan);
         NoteClan(clan, "clan_history_gentry_relief", text);
     }
 
@@ -116,7 +191,7 @@ public static partial class GentrySystem
         empire.AddMandate(-1);
         ShiftFavor(empire, FavorFeud);
         string text = string.Format(LM.Get("gentry_feud_history"), JunWang(a), JunWang(b));
-        Record(Seat(a), text, force: true);
+        Record(Seat(a), text, force: true, clan: a);
         NoteClan(a, "clan_history_gentry_feud", text);
         NoteClan(b, "clan_history_gentry_feud", text);
     }

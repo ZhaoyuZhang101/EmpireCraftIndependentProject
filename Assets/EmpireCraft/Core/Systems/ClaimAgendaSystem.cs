@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ClaimAgendaSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Factions/ClaimAgendaSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -85,7 +85,8 @@ public static class ClaimAgendaSystem
             faction.CentralRatio * 0.24f + view.LegislativeShare * 0.18f, 0f, 100f);
         view.Opposition = Mathf.Clamp(8f + classOpposition +
             (context.ParliamentSeats > 0 ? (100f - view.LegislativeShare) * 0.12f : 0f), 0f, 100f);
-        view.Urgency = GetUrgency(context, claim.type);
+        // 主战的一派急着提兵事、主和的急着提和事(见 FactionStanceSystem)
+        view.Urgency = FactionStanceSystem.AdjustUrgency(faction, claim.type, GetUrgency(context, claim.type));
 
         if (claim.type == TemporaryFactionType.开放党禁)
         {
@@ -208,8 +209,8 @@ public static class ClaimAgendaSystem
             TemporaryFactionType.国语骑射 => CompositeEmpireService.NativismUrgency(empire),
             // 联合天下里未得普世之名、教廷又不肯认，武官急着兵临教廷
             TemporaryFactionType.逼冕 => RealmNamingSystem.CoercionUrgency(empire),
-            TemporaryFactionType.册立储君 => empire.Emperor == null ? 0f
-                : Mathf.Clamp((empire.Emperor.Age() - 30) * 0.5f, 0f, 20f),
+            TemporaryFactionType.册立储君 => !empire.HasEmperorPerson() ? 0f
+                : Mathf.Clamp((empire.EmperorPerson.Age - 30) * 0.5f, 0f, 20f),
             TemporaryFactionType.谋求统一 => UnificationUrgency(empire),
             // 新议题(用户 2026-11-11 "增加更多的议题，比如开战，或者其他的符合利益的"，问答全选)
             TemporaryFactionType.兴兵讨伐 => 8f,
@@ -276,11 +277,8 @@ public static class ClaimAgendaSystem
         if (core == null || empire.data == null) return 0f;
         float urgency = Mathf.Max(0f, 0.2f - empire.data.TaxRate) * 100f;
         if (EmpireBankruptcySystem.IsBankrupt(empire)) return urgency + 20f;
-        if (TreasurySystem.Enabled(core))
-        {
-            TreasuryReport report = TreasurySystem.Report(core);
-            if (report.months >= 6 && report.operating_balance < 0) urgency += 10f;
-        }
+        // 入不敷出：亏得越多越急(亏空占开支的比例，10~25)
+        if (FiscalAdjustment.InDeficit(empire)) urgency += 10f + Mathf.Min(15f, FiscalAdjustment.DeficitRatio(empire) * 50f);
         return urgency;
     }
 

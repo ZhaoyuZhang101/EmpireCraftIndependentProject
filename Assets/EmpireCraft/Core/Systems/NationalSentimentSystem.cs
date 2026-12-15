@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/NationalSentimentSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Ideology/NationalSentimentSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -83,7 +83,6 @@ public static class NationalSentimentSystem
     public static float VoteFactor(Empire empire, PartyIdeology ideology) =>
         1f + 0.4f * GetEmpire(empire) / 100f * PartyColor(empire, ideology) / 100f;
 
-#if EC_PENDING
     public static void UpdateWorld()
     {
         if (EmpireWorld.Current?.Cities == null) return;
@@ -107,7 +106,6 @@ public static class NationalSentimentSystem
             LogService.LogWarning($"[EmpireCraft] 民族情绪结算失败: {exception.Message}");
         }
     }
-#endif
 
     #region 民族情绪
 
@@ -188,7 +186,6 @@ public static class NationalSentimentSystem
 
     #region 独立运动
 
-#if EC_PENDING
     private static void UpdateIndependence()
     {
         foreach (Empire empire in ModClass.EMPIRE_MANAGER.ToList())
@@ -199,7 +196,7 @@ public static class NationalSentimentSystem
             foreach (Realm member in empire.kingdoms_list.Where(member => member?.Capital != null)
                          .OrderByDescending(member => GetCity(member.Capital)).ToList())
             {
-                if (member == null || member.IsGone() || member == core || !member.HasRuler() || member.Capital == null ||
+                if (member == null || member.IsGone() || member == core || !member.HasRulerPerson() || member.Capital == null ||
                     member.IsFactionRebelling() || member.IsLocalRebelling() || FightsOwnWar(member)) continue;
                 if (!RebellionSystem.CanAttempt(member) || !CityStabilitySystem.CanRise(member.Capital)) continue;
                 float sentiment = GetCity(member.Capital);
@@ -223,7 +220,7 @@ public static class NationalSentimentSystem
                 empire.leave(member, true, true);
                 war.SetEmpireWarType(EmpireWarType.地方独立);
                 RebellionSystem.Record(member, war, cause);
-                EventRecorder.Record(empire, actor: member.Ruler, logKingdom: member, text: string.Format(
+                EventRecorder.Record(empire, person: member.RulerPerson(), logKingdom: member, text: string.Format(
                     LM.Get("nation_independence_history"), member.GetKingdomFullName(),
                     memberCulture.GetCultureTranslate(), empire.GetEmpireFullName()));
                 // 每个帝国每年至多一家
@@ -231,13 +228,10 @@ public static class NationalSentimentSystem
             }
         }
     }
-#endif
 
     // 自己是一场仗的主攻或主守(自家的仗打完再说)；随中央参战的不算
-#if EC_PENDING
     private static bool FightsOwnWar(Realm member) =>
         member.GetWars().Any(war => war != null && !war.HasEnded() && (war.isMainAttacker(member) || war.isMainDefender(member)));
-#endif
 
     #endregion
 

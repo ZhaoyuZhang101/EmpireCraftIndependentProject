@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CompanySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Companies/CompanySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -498,7 +498,9 @@ public static partial class CompanySystem
             List<SpecificClan> fit = local.Where(clan => clan.id != royal).ToList();
             if (fit.Count > 0) return fit[(int)(Math.Abs(seed) % fit.Count)];
         }
-        SpecificClan leader = city.Leader != null && !city.Leader.IsGone() ? city.Leader.GetSpecificClan() : null;
+        // 城主的宗族(纯净地图下城主是纯数据人，按族谱认，见 CityLeaders)
+        PersonView boss = city.LeaderPerson();
+        SpecificClan leader = boss.Exists ? FactionPeople.ClanOf(boss) : null;
         return leader != null && leader.id != royal ? leader : null;
     }
 

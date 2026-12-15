@@ -118,7 +118,7 @@ public class HeirFinderHelper
 
         if (id._actor.IsGone()) return false;
         if (!id._actor.IsFitToRule() ||
-            id._actor.IsRuler() ||
+            id._actor.IsRulerPerson() ||
             id._actor.IsCityLeader() ||
             !id._actor.HasClan() ||
             id._actor.isOfficer())

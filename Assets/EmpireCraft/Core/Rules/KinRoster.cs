@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/KinRoster.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/People/KinRoster.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -70,23 +70,15 @@ public static class KinRoster
         return Virtual(person) && (fitPerson == null || fitPerson(person));
     }
 
-    public static bool Adult(PersonalClanIdentity person) =>
-        OnMap(person) ? person._actor.IsAdult() : person != null && person.age >= AdultAge;
+    // 成年、性别、所在城国：按人物视图(见 PersonView)——地图上的看单位，虚拟族人看族谱与人物表
+    public static bool Adult(PersonalClanIdentity person) => person != null && PersonView.Of(person).Adult;
 
-    public static bool Male(PersonalClanIdentity person) =>
-        OnMap(person) ? person._actor.IsMale() : person?.sex == Sex.Male;
+    public static bool Male(PersonalClanIdentity person) => person != null && PersonView.Of(person).Male;
 
-    // 所在的城：地图上的看单位，虚拟族人看记下的城(城没了为空)
-    public static City CityOf(PersonalClanIdentity person)
-    {
-        if (person == null) return null;
-        if (OnMap(person)) return person._actor.City;
-        City city = person.virtual_city_id > 0 ? EmpireWorld.Current?.CityByKey(person.virtual_city_id) : null;
-        return city?.Record == null || city.IsGone() ? null : city;
-    }
+    // 所在的城：地图上的看单位，虚拟族人看记下的城(城没了、故人为空)
+    public static City CityOf(PersonalClanIdentity person) => person == null ? null : PersonView.Of(person).City;
 
-    public static Realm KingdomOf(PersonalClanIdentity person) =>
-        OnMap(person) ? person._actor.Realm : CityOf(person)?.Realm;
+    public static Realm KingdomOf(PersonalClanIdentity person) => person == null ? null : PersonView.Of(person).Realm;
 
     // 落成：地图上的直接取单位，虚拟族人落成后再用 fitActor 复核，不合格的并回人口
     public static List<Person> Realize(IEnumerable<PersonalClanIdentity> people, Func<Person, bool> fitActor) =>

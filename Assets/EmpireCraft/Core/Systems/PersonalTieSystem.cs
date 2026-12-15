@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/PersonalTieSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/People/PersonalTieSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -54,6 +54,31 @@ public static class PersonalTieSystem
         BiographySystem.Note(b, string.Format(LM.Get("bio_tie_rival"), a.FullName(), text), a);
     }
 
+    // 按人结仇(一方没有实体，如挂名的统领被俘，见 BattleDrama)：两边都在地图上的照上；不然按族谱记，生平记进人物视图
+    public static void MakeRivals(PersonView a, PersonView b, string cause)
+    {
+        if (a.Body != null && b.Body != null)
+        {
+            MakeRivals(a.Body, b.Body, cause);
+            return;
+        }
+        PersonalClanIdentity ia = a.Identity, ib = b.Identity;
+        if (!a.Alive || !b.Alive || ia == null || ib == null || ia.id == ib.id || TieOf(ia, ib.id)?.kind == Rival) return;
+        Add(ia, ib, Rival, cause);
+        Add(ib, ia, Rival, cause);
+        string text = LM.Get("tie_cause_" + cause);
+        a.Note(string.Format(LM.Get("bio_tie_rival"), b.Name, text), relatedActorId: b.Id, relatedIdentityId: ib.id, major: true);
+        b.Note(string.Format(LM.Get("bio_tie_rival"), a.Name, text), relatedActorId: a.Id, relatedIdentityId: ia.id, major: true);
+    }
+
+    // 化解：两边都不再记着这桩仇
+    public static void Reconcile(PersonalClanIdentity a, PersonalClanIdentity b)
+    {
+        if (a == null || b == null) return;
+        a.ties?.RemoveAll(tie => tie == null || tie.other == b.id && tie.kind == Rival);
+        b.ties?.RemoveAll(tie => tie == null || tie.other == a.id && tie.kind == Rival);
+    }
+
     public static void MakePatron(Person protege, Person patron, string cause)
     {
         PersonalClanIdentity ip = protege?.GetPersonalIdentity(), ia = patron?.GetPersonalIdentity();
@@ -63,11 +88,31 @@ public static class PersonalTieSystem
         BiographySystem.Note(protege, string.Format(LM.Get("bio_tie_patron"), patron.FullName()), patron);
     }
 
-    // 要人被杀：死者在世的子与兄弟(至多三人)与凶手结下杀亲之仇
-    public static void OnKinKilled(Person victim, Person killer)
+    // 按人拜座主(一方没有实体，如纯净地图下的首辅、数据考生)：两边都在地图上的照上；不然按族谱记，生平记进人物视图
+    public static void MakePatron(PersonView protege, PersonView patron, string cause)
     {
-        PersonalClanIdentity dead = victim?.GetPersonalIdentity();
-        PersonalClanIdentity murderer = killer?.GetPersonalIdentity();
+        if (protege.Body != null && patron.Body != null)
+        {
+            MakePatron(protege.Body, patron.Body, cause);
+            return;
+        }
+        PersonalClanIdentity ip = protege.Identity, ia = patron.Identity;
+        if (!protege.Alive || !patron.Alive || ip == null || ia == null || ip.id == ia.id || TieOf(ip, ia.id) != null) return;
+        Add(ip, ia, Patron, cause);
+        Add(ia, ip, Protege, cause);
+        protege.Note(string.Format(LM.Get("bio_tie_patron"), patron.Name), relatedActorId: patron.Id, relatedIdentityId: ia.id,
+            major: true);
+    }
+
+    // 要人被杀：死者在世的子与兄弟(至多三人)与凶手结下杀亲之仇
+    public static void OnKinKilled(Person victim, Person killer) =>
+        OnKinKilled(victim?.GetPersonalIdentity(), victim?.FullName(), killer?.GetPersonalIdentity(), killer?.FullName(),
+            killer?.Record != null ? killer.Key : -1L);
+
+    // 同上，按族谱(下手的是虚拟族人，见 RevengeAsData)
+    public static void OnKinKilled(PersonalClanIdentity dead, string victimName, PersonalClanIdentity murderer, string killerName,
+        long killerActorId)
+    {
         if (dead == null || murderer == null || EmpireWorld.Current == null) return;
         IEnumerable<PersonalClanIdentity> kin = SpecificClanManager.getChildren(dead).Select(pair => pair.Item2)
             .Concat(SpecificClanManager.GetSiblingsWithRelation(dead).Select(pair => pair.Item2));
@@ -78,8 +123,8 @@ public static class PersonalTieSystem
             if (relative == null || !relative.is_alive || relative.id == murderer.id || relative.age < 12) continue;
             Add(relative, murderer, Rival, CauseKinKilled);
             Add(murderer, relative, Rival, CauseKinKilled);
-            relative.RecordPersonalHistory(string.Format(LM.Get("bio_tie_kin_killed"), victim.FullName(), killer.FullName()),
-                eventKey: "tie", relatedActorId: killer.Key, major: true);
+            relative.RecordPersonalHistory(string.Format(LM.Get("bio_tie_kin_killed"), victimName, killerName),
+                eventKey: "tie", relatedActorId: killerActorId, major: true);
             count++;
         }
     }
@@ -91,17 +136,34 @@ public static class PersonalTieSystem
         TieOf(a?.GetPersonalIdentity(), b?.GetPersonalIdentity()?.id ?? -1L)?.kind == Rival;
 
     // 在朝为官、在世的门生人数
-    public static int ProtegesInOffice(Person patron)
+    public static int ProtegesInOffice(Person patron) =>
+        patron == null ? 0 : CountProteges(patron.GetPersonalIdentity(), patron.Realm?.GetEmpire());
+
+    // 按人(座主没有实体，如纯净地图下的数据阁臣)：同一朝按官职所属认(见 FactionPeople.EmpireOf)
+    public static int ProtegesInOffice(PersonView patron)
     {
-        PersonalClanIdentity identity = patron?.GetPersonalIdentity();
+        if (patron.Body != null) return ProtegesInOffice(patron.Body);
+        return patron.Alive ? CountProteges(patron.Identity, FactionPeople.EmpireOf(patron)) : 0;
+    }
+
+    // 在 court 这一朝在任的门生：地图上的照实体；纯净地图下没有实体的数据官员按扩展数据记的在任、官职所属的朝廷
+    private static int CountProteges(PersonalClanIdentity identity, Empire court)
+    {
         if (identity?.ties == null) return 0;
         int count = 0;
         foreach (PersonalTie tie in identity.ties)
         {
             if (tie?.kind != Protege) continue;
-            Person actor = SpecificClanManager.getPerson(tie.other)?._actor;
-            if (actor?.Record != null && actor.Alive && actor.IsOnOffice() && actor.Realm?.GetEmpire() == patron.Realm?.GetEmpire())
-                count++;
+            PersonalClanIdentity other = SpecificClanManager.getPerson(tie.other);
+            Person actor = other?._actor;
+            if (actor?.Record != null && actor.Alive)
+            {
+                if (actor.IsOnOffice() && actor.Realm?.GetEmpire() == court) count++;
+                continue;
+            }
+            if (!PureMapMode.Enabled) continue;
+            PersonView protege = PersonView.Of(other);
+            if (protege.Virtual && protege.IsOnOffice() && FactionPeople.EmpireOf(protege) == court) count++;
         }
         return count;
     }
@@ -160,16 +222,14 @@ public static class PersonalTieSystem
             }
             // 在地图上的照上面的年结走
             if (!KinRoster.Virtual(avenger) || avenger.age < 16 || EcRandom.value >= RevengeChance) continue;
-            Person actor = PersonRef.Present(avenger), rival = actor == null ? null : PersonRef.Present(target);
-            if (actor == null || rival == null) continue;
             budget--;
             try
             {
-                Revenge(actor, rival);
+                RevengeAsData(avenger, target);
             }
             catch (Exception exception)
             {
-                LogService.LogWarning($"[EmpireCraft][恩怨] {actor.FullName()} 报仇失败: {exception.Message}");
+                LogService.LogWarning($"[EmpireCraft][恩怨] {avenger.name} 报仇失败: {exception.Message}");
             }
         }
     }
@@ -181,7 +241,7 @@ public static class PersonalTieSystem
             Person rival = SpecificClanManager.getPerson(tie.other)?._actor;
             if (rival?.Record == null || rival.IsGone() || !rival.Alive) continue;
             if (tie.cause == CauseKinKilled && EcRandom.value < RevengeChance) return Revenge(actor, rival);
-            if (rival.IsRuler() && rival.Realm == actor.Realm && !actor.IsRuler() &&
+            if (rival.IsRulerPerson() && rival.Realm == actor.Realm && !actor.IsRulerPerson() &&
                 (CorpsSystem.IsGeneral(actor) || actor.IsOnOffice()) &&
                 EcRandom.value < DefectChance * (AmbitionSystem.Wants(actor, AmbitionSystem.Throne) ? 2f : 1f) &&
                 Defect(actor, rival)) return true;
@@ -197,6 +257,8 @@ public static class PersonalTieSystem
     {
         OfficeObject office = rival.GetOffice();
         if (office == null) return false;
+        // 宿敌是在位的君主(君主改纯数据的国，他的官职就是君位)：构陷去不了君位，不成
+        if (KingdomRulers.OnDataThrone(PersonView.Of(rival))) return false;
         office.RemoveActor();
         BiographySystem.Note(actor, string.Format(LM.Get("bio_tie_framed_other"), rival.FullName()), rival);
         BiographySystem.Note(rival, string.Format(LM.Get("bio_tie_framed_by"), actor.FullName()), actor);
@@ -209,11 +271,11 @@ public static class PersonalTieSystem
     // 复仇：遣刺客
     private static bool Revenge(Person actor, Person rival)
     {
-        float chance = RevengeSuccess * (rival.IsRuler() ? 0.5f : 1f);
+        float chance = RevengeSuccess * (rival.IsRulerPerson() ? 0.5f : 1f);
         if (EcRandom.value < chance)
         {
             // 遣刺客杀人：同国(同一帝国)的记杀人，刺杀本国君主记谋反(暗中，日后查办，见 LawEvents)；死前判定
-            LawEvents.Assassinated(actor, rival.Realm, rival.IsRuler() && rival.Realm == actor.Realm);
+            LawEvents.Assassinated(actor, rival.Realm, rival.IsRulerPerson() && rival.Realm == actor.Realm);
             string text = string.Format(LM.Get("tie_revenge_history"), actor.FullName(), rival.FullName());
             BiographySystem.Note(actor, string.Format(LM.Get("bio_tie_revenge"), rival.FullName()), rival);
             Record(rival.Realm, text, rival);
@@ -225,6 +287,36 @@ public static class PersonalTieSystem
             BiographySystem.Note(rival, string.Format(LM.Get("bio_tie_survived_assassin"), actor.FullName()), actor);
         }
         return true;
+    }
+
+    // 虚拟族人遣刺客(地图上没有实体，不落成)：按数据了结——同 Revenge 的胜算与记罪，
+    // 仇家在地图上的照常被杀，仇家是虚拟族人的按族谱处死(见 VirtualGenealogySystem.Kill)
+    private static void RevengeAsData(PersonalClanIdentity avengerIdentity, PersonalClanIdentity targetIdentity)
+    {
+        PersonView actor = PersonView.Of(avengerIdentity), rival = PersonView.Of(targetIdentity);
+        if (!actor.Alive || !rival.Alive) return;
+        long rivalId = rival.Id, actorId = actor.Id;
+        float chance = RevengeSuccess * (rival.IsKing ? 0.5f : 1f);
+        if (EcRandom.value < chance)
+        {
+            // 死前判定(同 Revenge)：同国(同一帝国)的记杀人，刺杀本国君主记谋反
+            LawEvents.Assassinated(actor, rival.Realm, rival.IsKing && rival.Realm == actor.Realm);
+            string text = string.Format(LM.Get("tie_revenge_history"), actor.Name, rival.Name);
+            actor.Note(string.Format(LM.Get("bio_tie_revenge"), rival.Name), relatedActorId: rivalId,
+                relatedIdentityId: targetIdentity.id, major: true);
+            Record(rival.Realm, text, rival.Body);
+            string cause = string.Format(LM.Get("death_cause_revenge"), actor.Name);
+            // 下手的人记在死因上：死的是要人，身故入口(PersonDeath)替他记一笔、结下杀亲之仇、同朝相杀记罪——仇家有没有实体都一样
+            if (rival.Body != null) BiographySystem.Kill(rival.Body, cause, actor);
+            else VirtualGenealogySystem.Kill(targetIdentity, cause, killer: actor);
+        }
+        else
+        {
+            actor.Note(string.Format(LM.Get("bio_tie_revenge_failed"), rival.Name), relatedActorId: rivalId,
+                relatedIdentityId: targetIdentity.id, major: true);
+            rival.Note(string.Format(LM.Get("bio_tie_survived_assassin"), actor.Name), relatedActorId: actorId,
+                relatedIdentityId: avengerIdentity.id, major: true);
+        }
     }
 
     // 投敌：与本国君主有仇，投奔正与本国交战的敌国

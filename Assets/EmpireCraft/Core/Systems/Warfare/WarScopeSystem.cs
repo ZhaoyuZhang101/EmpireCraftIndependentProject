@@ -1,6 +1,7 @@
 // Generated from the EmpireCraft mod: Scripts/GeneralSystems/Warfare/WarScopeSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
+using Time = EmpireCraft.Core.FrameClock;
 using Vector2 = EmpireCraft.Core.EcVector2;
 using System;
 using System.Collections.Generic;
@@ -31,6 +32,14 @@ public static class WarScopeSystem
     private const float SevereShare = 0.3f;
 
     private static readonly HashSet<long> Scope = new();
+    // 分帧重算(12-15 尖峰帧：每月一次全世界重算，游戏里一帧二十来毫秒，落在逐城更新里)：
+    // 到期后排好在打仗、要动员的国家，每帧在预算内算几国，新范围攒在 NextScope，算完才换上；算的途中照用上个月的范围。
+    // 头一回(还没有范围)、独立核心照旧一次算完
+    private static readonly HashSet<long> NextScope = new();
+    private static readonly List<Realm> Pending = new();
+    private static int _pendingCursor = -1, _pendingFrame = -1;
+    private static bool _hasScope;
+    private const double StepBudgetMs = 1.5d;
     private static readonly HashSet<long> Shortfall = new();
     private static readonly List<Vector2> HostileCenters = new();
     private static double _builtAt = -1d;
@@ -40,6 +49,13 @@ public static class WarScopeSystem
     {
         Scope.Clear();
         Shortfall.Clear();
+        Warring.Clear();
+        ByRealm.Clear();
+        Hostiles.Clear();
+        NextScope.Clear();
+        Pending.Clear();
+        _pendingCursor = -1;
+        _hasScope = false;
         _builtAt = -1d;
     }
 
@@ -83,11 +99,28 @@ public static class WarScopeSystem
         if (city?.Record == null || city.Realm == null || EmpireWorld.Current == null) return false;
         double now = GameClock.Now;
         // 每个游戏月重算一次(征兵按月结；以前每个游戏秒，开快时一秒重算好几次，性能日志里每帧 6.5 毫秒)
-        if (!ReferenceEquals(_world, EmpireWorld.Current) || _builtAt < 0d || now < _builtAt || now - _builtAt >= RebuildSeconds)
+        if (!ReferenceEquals(_world, EmpireWorld.Current))
         {
             _world = EmpireWorld.Current;
+            _hasScope = false;
+            _pendingCursor = -1;
+            _builtAt = -1d;
+        }
+        // 上一轮还没算完不另开：动员级一变就作废重来，各国接连升降会一直算不完；作废的记号留着，算完这轮再开
+        if (_pendingCursor < 0 && (_builtAt < 0d || now < _builtAt || now - _builtAt >= RebuildSeconds))
+        {
             _builtAt = now;
-            Rebuild();
+            BeginRebuild();
+#if EC_SERVER
+            FinishRebuild();
+#else
+            if (!_hasScope) FinishRebuild();
+#endif
+        }
+        if (_pendingCursor >= 0 && _pendingFrame != Time.frameCount)
+        {
+            _pendingFrame = Time.frameCount;
+            StepRebuild(StepBudgetMs);
         }
         return Scope.Contains(city.Key);
     }
@@ -96,32 +129,97 @@ public static class WarScopeSystem
 
     private static bool AtWar(Realm kingdom) => kingdom.HasEnemies() || FrontSystem.ModRealm(kingdom).HasEnemies();
 
-    private static bool Occupied(City city) =>
-        city?.Record != null && !city.IsGone() && city.GetOrCreate().OccupiedStatus?.Any(pair => pair.Value?.Count > 0) == true;
+    // (逐城调，不用 LINQ：以前每座城一回 Any 分配闭包与枚举器)
+    private static bool Occupied(City city)
+    {
+        if (city?.Record == null || city.IsGone()) return false;
+        Dictionary<long, List<int>> status = city.GetOrCreate().OccupiedStatus;
+        if (status == null) return false;
+        foreach (KeyValuePair<long, List<int>> pair in status)
+            if (pair.Value?.Count > 0) return true;
+        return false;
+    }
 
     private const double RebuildSeconds = 5d;
 
-    private static void Rebuild()
+    // 开一轮重算：在打仗的国、各帝国名下的名单先排好(这一轮里各国都按它找敌国)，各国的范围之后分帧算
+    private static void BeginRebuild()
     {
         using var timing = FrameProfiler.Measure("就近动员·重算");
-        Scope.Clear();
-        var warring = new HashSet<Realm>();
+        NextScope.Clear();
+        Pending.Clear();
+        HashSet<Realm> warring = Warring;
+        warring.Clear();
         foreach (Realm kingdom in EmpireWorld.Current.LiveRealms)
             if (kingdom?.Record != null && !kingdom.IsGone() && !kingdom.IsNeutral() && AtWar(kingdom)) warring.Add(kingdom);
         // 各帝国(按核心)名下在打仗的国(见 CollectHostiles)
+        // 名单表留着复用(以前每回重算各国新建一张)
+        foreach (List<Realm> list in ByRealm.Values)
+        {
+            list.Clear();
+            SpareLists.Push(list);
+        }
         ByRealm.Clear();
         foreach (Realm kingdom in warring)
         {
             Realm realm = FrontSystem.ModRealm(kingdom);
-            if (!ByRealm.TryGetValue(realm, out List<Realm> members)) ByRealm[realm] = members = new List<Realm>();
+            if (!ByRealm.TryGetValue(realm, out List<Realm> members))
+                ByRealm[realm] = members = SpareLists.Count > 0 ? SpareLists.Pop() : new List<Realm>();
             members.Add(kingdom);
         }
         foreach (Realm kingdom in EmpireWorld.Current.LiveRealms)
+            if (kingdom?.Record != null && !kingdom.IsGone() && !kingdom.IsNeutral() && kingdom.Cities?.Count > 0) Pending.Add(kingdom);
+        _pendingCursor = 0;
+    }
+
+    private static void FinishRebuild() => StepRebuild(double.MaxValue);
+
+    // 接着算几国(预算用完为止，至少一国)；算完换上新范围
+    private static void StepRebuild(double budgetMs)
+    {
+        // 算某国的范围时会绕回来问 InScope：里层不再接着算，照上一轮的范围答
+        // (以前里层把这一轮算完、游标置成 -1，外层回来取第 -1 国就越界，那座城这一回的更新作废)
+        if (_pendingCursor < 0 || _stepping) return;
+        _stepping = true;
+        try
+        {
+            StepRebuildCore(budgetMs);
+        }
+        finally
+        {
+            _stepping = false;
+        }
+    }
+
+    private static bool _stepping;
+
+    private static void StepRebuildCore(double budgetMs)
+    {
+        using var timing = FrameProfiler.Measure("就近动员·重算");
+        long started = SimWatch.GetTimestamp();
+        HashSet<Realm> warring = Warring;
+        while (_pendingCursor < Pending.Count)
+        {
+            Realm kingdom = Pending[_pendingCursor++];
+            ScopeOf(kingdom, warring);
+            double ms = (SimWatch.GetTimestamp() - started) * 1000d / SimWatch.Frequency;
+            if (ms >= budgetMs) return;
+        }
+        Scope.Clear();
+        Scope.UnionWith(NextScope);
+        NextScope.Clear();
+        Pending.Clear();
+        _pendingCursor = -1;
+        _hasScope = true;
+    }
+
+    private static void ScopeOf(Realm kingdom, HashSet<Realm> warring)
+    {
         {
             if (kingdom?.Record == null || kingdom.IsGone() || kingdom.IsNeutral() || kingdom.Cities == null ||
-                kingdom.Cities.Count == 0) continue;
+                kingdom.Cities.Count == 0) return;
             bool war = warring.Contains(kingdom);
-            if (!war && !CityPopulationSystem.IsMobilizing(kingdom)) continue;
+            if (!war && !CityPopulationSystem.IsMobilizing(kingdom)) return;
             // 出师先集结：就近的兵不够看时范围翻倍、京师的军也上(见 WarMuster)
             int level = war ? Math.Max(Level(kingdom), Dispatched(kingdom) ? Wider : 0) : WarMuster.Wide(kingdom) ? Wider : 0;
             HostileCenters.Clear();
@@ -146,7 +244,7 @@ public static class WarScopeSystem
                 float nearest = level >= Total ? 0f : Nearest(city, radiusSquared);
                 if (nearest <= radiusSquared || Occupied(city))
                 {
-                    Scope.Add(city.Key);
+                    NextScope.Add(city.Key);
                     garrisoned |= Post(city);
                 }
                 else if (nearest < stagingDistance && Post(city))
@@ -157,14 +255,14 @@ public static class WarScopeSystem
             }
             if (level >= Wider && kingdom.Capital?.Record != null && !kingdom.Capital.IsGone())
             {
-                Scope.Add(kingdom.Capital.Key);
+                NextScope.Add(kingdom.Capital.Key);
                 garrisoned = true;
             }
             // 范围里没有驻军的军镇(跨海、或边境只有不驻军的小城)：交战的主方从离敌城最近的军镇出兵；随宗主参战的远方成员不出。
             // 以前挑离敌城最近的任意一座城，多半是不驻军的港口小城，一兵也出不了；本国又没吃紧、动员不会扩大，
             // 隔海的仗就永远没人去打(玩家反馈"两个隔海的国家一千五百年没打下来")
             // 随中央集结的成员国(见 WarMuster)只出就近的兵，范围里没有军镇就不出
-            if (!garrisoned && staging != null && (war ? LeadsWar(kingdom) : !WarMuster.Following(kingdom))) Scope.Add(staging.Key);
+            if (!garrisoned && staging != null && (war ? LeadsWar(kingdom) : !WarMuster.Following(kingdom))) NextScope.Add(staging.Key);
         }
     }
 
@@ -193,6 +291,8 @@ public static class WarScopeSystem
     }
 
     private static readonly Dictionary<Realm, List<Realm>> ByRealm = new();
+    private static readonly Stack<List<Realm>> SpareLists = new();
+    private static readonly HashSet<Realm> Warring = new();
     private static readonly HashSet<Realm> Hostiles = new();
     // 排查用(独立核心的 --verify-scope)：敌方照老办法(把在打仗的国逐个问 FrontSystem.Hostile)再找一遍，对不上的记数
     public static bool VerifyHostiles;

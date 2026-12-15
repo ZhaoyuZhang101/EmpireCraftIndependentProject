@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/RealmNamingSystem.Modern.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Naming/RealmNamingSystem.Modern.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Linq;
@@ -79,7 +79,7 @@ public static partial class RealmNamingSystem
 
     private static void RecordName(Empire empire, string text, bool quiet)
     {
-        if (quiet) empire.RecordHistory(directContent: text, actorId: empire.Emperor?.Key ?? -1L, kingdomId: empire.CoreKingdom?.Key ?? -1L);
+        if (quiet) empire.RecordHistory(directContent: text, actorId: empire.EmperorPerson.Id, kingdomId: empire.CoreKingdom?.Key ?? -1L);
         else EventRecorder.Record(empire, text);
     }
 
@@ -124,7 +124,7 @@ public static partial class RealmNamingSystem
         }
         // 已用天下名：仍是本天下的中央、或仍受着天命就留着；改了政体、离了那个天下、丢了天命又失了中央之位才改回
         bool sameRealm = lead != null && lead.id == state.named_after_tianxia_lead_id;
-        bool mandate = sameRealm && TianxiaSystem.MandateOf(empire.CoreKingdom) == lead;
+        bool mandate = sameRealm && TianxiaSystem.HoldsMandate(empire.CoreKingdom, lead);
         bool central = lead != null && (lead.central_empire_id <= 0 || lead.central_empire_id == empire.Key);
         if (Enabled && sameRealm && IsModernGovernment(empire) && (mandate || central))
         {

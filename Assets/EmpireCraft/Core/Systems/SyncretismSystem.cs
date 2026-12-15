@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/SyncretismSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Religion/SyncretismSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -28,22 +28,75 @@ public static class SyncretismSystem
 
     private static Realm ModRealm(Realm kingdom) => kingdom?.GetEmpire()?.CoreKingdom ?? kingdom;
 
+    // 一口气做完(分帧推进见 StepYearly)
     public static void YearlyPass()
     {
+        AbortYearly();
+        while (StepYearly()) { }
+    }
+
+    // 分帧推进(挂在 ReligiousTension 的年度分帧上)：以前一段把全世界的城连同各城的相邻城一起扫完，
+    // 核心里一次十几毫秒、游戏里四五十毫秒，正落在一帧里(12-15 尖峰帧)。现在逐城一段 CitiesPerStep 座，最后一段结账
+    private const int CitiesPerStep = 24;
+    private static readonly Dictionary<(Religion learner, Religion source), float> YearContacts = new();
+    private static readonly Dictionary<Realm, HashSet<Religion>> YearRealmFaiths = new();
+    private static readonly List<City> YearCities = new();
+    private static int _yearStage, _yearCursor;
+
+    public static void AbortYearly()
+    {
+        YearContacts.Clear();
+        YearRealmFaiths.Clear();
+        YearCities.Clear();
+        _yearStage = _yearCursor = 0;
+    }
+
+    private static void Link(Religion learner, Religion source, float weight)
+    {
+        if (weight <= 0f || !Alive(learner) || !Alive(source) || learner == source) return;
+        if (!YearContacts.TryGetValue((learner, source), out float current) || weight > current) YearContacts[(learner, source)] = weight;
+    }
+
+    // 做一段，还有剩下的返回 true
+    public static bool StepYearly()
+    {
         ReligionSyncretismConfig config = ReligionTenets.Syncretism;
-        if (!config.enabled || EmpireWorld.Current?.Cities == null || EmpireWorld.Current.Religions == null || ModClass.IS_CLEAR) return;
-        var contacts = new Dictionary<(Religion learner, Religion source), float>();
-
-        void Link(Religion learner, Religion source, float weight)
+        if (!config.enabled || EmpireWorld.Current?.Cities == null || EmpireWorld.Current.Religions == null || ModClass.IS_CLEAR)
         {
-            if (weight <= 0f || !Alive(learner) || !Alive(source) || learner == source) return;
-            if (!contacts.TryGetValue((learner, source), out float current) || weight > current) contacts[(learner, source)] = weight;
+            AbortYearly();
+            return false;
         }
-
-        var realmFaiths = new Dictionary<Realm, HashSet<Religion>>();
-        foreach (City city in EmpireWorld.Current.Cities)
+        if (_yearStage == 0)
         {
-            if (city?.Record == null || city.IsGone() || city.Realm?.Record == null || city.Realm.IsWild) continue;
+            AbortYearly();
+            YearCities.AddRange(EmpireWorld.Current.Cities);
+            _yearStage = 1;
+        }
+        if (_yearCursor < YearCities.Count)
+        {
+            int end = Math.Min(YearCities.Count, _yearCursor + CitiesPerStep);
+            for (; _yearCursor < end; _yearCursor++) ContactCity(YearCities[_yearCursor], config);
+            return true;
+        }
+        foreach (HashSet<Religion> set in YearRealmFaiths.Values)
+        {
+            if (set.Count < 2) continue;
+            foreach (Religion a in set)
+            foreach (Religion b in set)
+                if (a != b) Link(a, b, config.same_realm_weight);
+        }
+        LinkTributaries(Link, config.tributary_weight);
+        var contacts = new Dictionary<(Religion learner, Religion source), float>(YearContacts);
+        AbortYearly();
+        Accumulate(contacts, config);
+        return false;
+    }
+
+    private static void ContactCity(City city, ReligionSyncretismConfig config)
+    {
+        var realmFaiths = YearRealmFaiths;
+        {
+            if (city?.Record == null || city.IsGone() || city.Realm?.Record == null || city.Realm.IsWild) return;
             Religion local = city.HasReligion() ? city.Religion : null;
             Religion state = city.Realm.HasReligion() ? city.Realm.Religion : null;
             if (local != null && state != null && local != state)
@@ -57,7 +110,7 @@ public static class SyncretismSystem
                 if (!realmFaiths.TryGetValue(realm, out HashSet<Religion> set)) realmFaiths[realm] = set = new HashSet<Religion>();
                 if (local != null) set.Add(local);
             }
-            if (local == null) continue;
+            if (local == null) return;
             foreach (City other in BackgroundReligionSystem.Contacts(city))
             {
                 if (other?.Record == null || other.IsGone() || !other.HasReligion() || other.Religion == local) continue;
@@ -65,15 +118,6 @@ public static class SyncretismSystem
                 if (reach > 0f) Link(local, other.Religion, config.neighbour_weight * reach);
             }
         }
-        foreach (HashSet<Religion> set in realmFaiths.Values)
-        {
-            if (set.Count < 2) continue;
-            foreach (Religion a in set)
-            foreach (Religion b in set)
-                if (a != b) Link(a, b, config.same_realm_weight);
-        }
-        LinkTributaries(Link, config.tributary_weight);
-        Accumulate(contacts, config);
     }
 
     // 朝贡、岁币之国与宗主，同盟各国

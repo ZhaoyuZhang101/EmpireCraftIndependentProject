@@ -20,6 +20,36 @@ namespace EmpireCraft.Core
         public static int Resets => (_resets ?? Find()).Count;
         public static int Switches { get; private set; }
 
+        // When each pass last ran, whose turn it is, how far a round has come: the ported systems note that in private
+        // static numbers, and their ResetWorldState leaves many of them out (in the mod a world left over from the last one
+        // only shifted a pass by some frames). Here the same seed gives the same world, whatever was played before it, so
+        // they go back to what they were when the program started. Found by the name, as the resets are.
+        static List<KeyValuePair<FieldInfo, object>> _marks;
+        static readonly string[] MarkStarts = { "_last", "_next" };
+        static readonly string[] MarkEnds = { "Cursor", "cursor", "Turn", "At", "Month", "month", "Year", "year", "Months", "months", "Years", "Due", "Begun", "First", "Frame", "Stage", "Step", "Now" };
+        public static int Marks => _marks == null ? 0 : _marks.Count;
+
+        static bool IsMark(FieldInfo field)
+        {
+            if (!field.IsPrivate || field.IsInitOnly || field.IsLiteral || !field.Name.StartsWith("_", StringComparison.Ordinal)) return false;
+            var type = field.FieldType;
+            if (type != typeof(int) && type != typeof(long) && type != typeof(float) && type != typeof(double) && type != typeof(bool)) return false;
+            // A counter that gives out keys is not a mark: its system's own reset (and the save) look after it.
+            if (field.Name.EndsWith("Id", StringComparison.Ordinal)) return false;
+            return MarkStarts.Any(start => field.Name.StartsWith(start, StringComparison.Ordinal)) || MarkEnds.Any(end => field.Name.EndsWith(end, StringComparison.Ordinal));
+        }
+
+        static void FindMarks()
+        {
+            _marks = new List<KeyValuePair<FieldInfo, object>>();
+            foreach (var type in typeof(WorldSwitch).Assembly.GetTypes())
+            {
+                if (type.Namespace != "EmpireCraft.Core" || type.ContainsGenericParameters) continue;
+                foreach (var field in type.GetFields(BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.DeclaredOnly))
+                    if (IsMark(field)) _marks.Add(new KeyValuePair<FieldInfo, object>(field, field.GetValue(null)));
+            }
+        }
+
         static List<MethodInfo> Find()
         {
             var found = new List<MethodInfo>();
@@ -67,6 +97,10 @@ namespace EmpireCraft.Core
         internal static void Leaving(EmpireWorld next)
         {
             Switches++;
+            if (_marks == null) FindMarks();
+            else foreach (var mark in _marks) mark.Key.SetValue(null, mark.Value);
+            YearlySlices.CancelAll();
+            FrameJobs.Reset();
             foreach (var reset in _resets ?? Find())
             {
                 try { reset.Invoke(null, null); }
@@ -77,6 +111,8 @@ namespace EmpireCraft.Core
             }
             // Tables the mod reset by assigning anew rather than through a ResetWorldState.
             OfficeManager.Offices.Clear();
+            // What the ported systems keep on each person, by the person's key: keys start again in each world.
+            PersonExtras.Clear();
             EmpireCoreManager.EmpireCores = new Dictionary<long, EmpireCore>();
             ModClass.ALL_HISTORY_DATA = new Dictionary<long, List<EmpireCraftHistory>>();
             ModClass.CULTURE_NO_EMPIRE_SINCE = new Dictionary<string, double>();

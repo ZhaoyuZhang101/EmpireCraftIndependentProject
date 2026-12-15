@@ -110,7 +110,7 @@ public static class ReligionMap
         if (kingdom?.Record != null) Line(tooltip, "religion_tip_kingdom", kingdom.GetKingdomName(), kingdom.GetColor()?.HexText ?? Plain);
         if (faith == null)
         {
-            Line(tooltip, "religion_tip_faith", LM.Get("religion_tip_no_faith"), "#8FA0A8");
+            Line(tooltip, "religion_tip_faith", LM.Get("religion_tip_no_faith"), "#8D9690");
         }
         else
         {
@@ -120,8 +120,9 @@ public static class ReligionMap
             string label = holy ? string.Format(LM.Get("religion_tip_holy"), faith.Name)
                 : center ? string.Format(LM.Get("religion_tip_center"), faith.Name) : faith.Name;
             Line(tooltip, "religion_tip_faith", label, ReligionDisplay.TextHex(faith));
-            if (holy && PapacySystem.Pope(faith) is Person head)
-                Line(tooltip, "religion_tip_head", $"{ReligionDisplay.HeadTitle(faith)} {head.FullName()}", "#F3C34A");
+            // 教宗按人读(君主改纯数据后多半没有实体，见 PapacySystem.PopePerson)
+            if (holy && PapacySystem.PopePerson(faith) is { Exists: true } head)
+                Line(tooltip, "religion_tip_head", $"{ReligionDisplay.HeadTitle(faith)} {head.Name}", "#E8BC55");
             // 本土还是外来(用户 2026-11-06，见 ReligionTenets、BackgroundReligionSystem)：本土惰性倍数；外来的跨天下势能折扣与改信几率折扣
             string sphere = ReligionSphere.SphereOfCity(city);
             if (sphere.Length > 0)
@@ -130,7 +131,7 @@ public static class ReligionMap
                     Line(tooltip, "religion_tip_native", string.Format(LM.Get("religion_tip_native_value"), ReligionTenets.HomeFactor(faith, sphere)), Good);
                 else
                     Line(tooltip, "religion_tip_native", string.Format(LM.Get("religion_tip_foreign_value"), ReligionSphere.CrossFactor(faith, sphere),
-                        BackgroundReligionSystem.ForeignChance(faith, sphere)), "#E9A85B");
+                        BackgroundReligionSystem.ForeignChance(faith, sphere)), "#D9934A");
             }
         }
         // 别教的圣战目标(耶路撒冷之于天主教会)
@@ -143,7 +144,7 @@ public static class ReligionMap
         if (kingdom?.Record != null && !kingdom.IsWild)
         {
             ReligiousTension.Policy policy = ReligiousTension.PolicyOf(kingdom);
-            string policyHex = policy == ReligiousTension.Policy.Tolerant ? Good : policy == ReligiousTension.Policy.PollTax ? "#E9A85B" : Bad;
+            string policyHex = policy == ReligiousTension.Policy.Tolerant ? Good : policy == ReligiousTension.Policy.PollTax ? "#D9934A" : Bad;
             Line(tooltip, "religion_tip_state", string.Format(LM.Get("religion_tip_state_value"),
                 kingdom.HasReligion() ? kingdom.Religion.Name : LM.Get("label_none"), LM.Get("religion_policy_" + policy)), policyHex);
             // 国教在这城的推行：跨天下折扣 × 政令控制力(山后、隔无人区的边地不随朝廷改宗)
@@ -152,7 +153,7 @@ public static class ReligionMap
                 float cross = ReligionSphere.CrossFactor(kingdom.Religion, ReligionSphere.SphereOfCity(city));
                 float control = BackgroundReligionSystem.ControlFactor(city);
                 Line(tooltip, "religion_tip_push", string.Format(LM.Get("religion_tip_push_value"), cross * control, cross, control),
-                    cross * control >= 0.5f ? Plain : "#E9A85B");
+                    cross * control >= 0.5f ? Plain : "#D9934A");
             }
             if (ReligiousTension.IsHeterodox(city))
             {
@@ -163,7 +164,7 @@ public static class ReligionMap
                 if (policy != ReligiousTension.Policy.Tolerant && ReligiousTension.CanRevolt(city))
                     Line(tooltip, "religion_tip_risk", LM.Get("religion_tip_revolt"), Bad);
             }
-            if (SectUprisingSystem.AtRisk(city)) Line(tooltip, "religion_tip_folk", LM.Get("religion_tip_sect"), "#E9A85B");
+            if (SectUprisingSystem.AtRisk(city)) Line(tooltip, "religion_tip_folk", LM.Get("religion_tip_sect"), "#D9934A");
         }
         if (faith != null) tooltip.addBottomDescription(string.Format(LM.Get("religion_tip_click"), faith.Name));
     }
@@ -195,11 +196,11 @@ public static class ReligionMap
             Line(tooltip, "religion_tip_head", ReligionDisplay.HierarchyValue(religion), Plain);
         if (PapacySystem.HasSee(religion))
         {
-            Person head = PapacySystem.Pope(religion);
-            string headText = head != null ? head.FullName() : LM.Get("label_none");
-            if (head != null && PopeLegitimacy.Applies(religion))
+            PersonView head = PapacySystem.PopePerson(religion);
+            string headText = head.Exists ? head.Name : LM.Get("label_none");
+            if (head.Exists && PopeLegitimacy.Applies(religion))
                 headText += " · " + string.Format(LM.Get("religion_pope_legitimacy_short"), PopeLegitimacy.Get(religion));
-            Line(tooltip, "religion_tip_head", $"{ReligionDisplay.HeadTitle(religion)} {headText}", "#F3C34A");
+            Line(tooltip, "religion_tip_head", $"{ReligionDisplay.HeadTitle(religion)} {headText}", "#E8BC55");
             float authority = PapacySystem.Authority(religion);
             Line(tooltip, "papacy_authority", $"{authority:0}", authority >= 60f ? Good : authority >= 35f ? Plain : Bad);
         }

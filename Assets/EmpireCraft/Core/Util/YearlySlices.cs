@@ -1,0 +1,157 @@
+// Generated from the EmpireCraft mod: Scripts/HelperFunc/YearlySlices.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// see Port/manifest.json and Tools/PortTool.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+
+namespace EmpireCraft.Core
+{
+
+// 全图年度扫描分帧推进(2026-12 明清鼎革性能轮)：以前到期那一帧把全世界做完(宗教、科技、制度漂移单次一两百到三四百毫秒)。
+// 现在到期时排好这一年的活(各系统自己的游标)，之后每帧在预算内做一段，做完才算这一年做完：
+//   · 一年一次不变：下一年到期时上一年还没做完，先一口气补完再开新的一年(欠账追平，不会永远积压)；
+//   · 预算按欠账加码，不看帧时长、倍速：开轮后过了半年还没做完，每帧逐步多给，到一年时给到 5 倍；
+//   · 每段(step)只做一小块，返回"还有没有"；推进途中各国各城可能灭亡易主，各段自己做存活判断；
+//   · 换了世界(读档时各系统的 ResetWorldState 也会 Cancel)就作废没做完的；
+//   · 独立核心(EC_SERVER)照旧到期一次做完；
+//   · selfPumped：由所属系统自己每帧调 Pump，PumpAll 不管。PumpAll 在原版逐城更新的途中跑，会建国、亡国、整国易主的活不能放在那里做。
+public sealed class YearlySlices
+{
+    // 所有分帧年度扫描每帧共用的预算(毫秒)
+    public const double FrameBudgetMs = 3d;
+    private const double MaxCatchUpFactor = 5d;
+    private static int _frame = -1;
+    private static double _spent;
+    private static readonly List<YearlySlices> All = new();
+
+    private readonly string _label;
+    private Func<bool> _step;
+    private object _world;
+    private double _startedAt;
+
+    public YearlySlices(string label, bool selfPumped = false)
+    {
+        _label = label;
+        if (!selfPumped) All.Add(this);
+    }
+
+    public bool Running => _step != null;
+
+    // 开新的一年：先把上一年剩下的做完(prepare 会改各系统的游标，必须在补完之后)，再排这一年的活并当帧先做一段
+    public void Start(Action prepare, Func<bool> step)
+    {
+        Drain();
+        prepare?.Invoke();
+        _step = step;
+        _world = EmpireWorld.Current;
+        _startedAt = EmpireWorld.Current != null ? GameClock.Now : 0d;
+#if EC_SERVER
+        Drain();
+#else
+        Pump();
+#endif
+    }
+
+    // 逐个做的一轮：开轮时点好名单，每段做 batch 个(半路没了的由 each 自己认)。
+    // 单个很轻的多给几个：别的扫描把共用预算用完时每帧只轮到一段，一段一个会拖上几百帧
+    public void StartEach<T>(Func<List<T>> list, Action<T> each, int batch = 1)
+    {
+        List<T> items = null;
+        int at = 0;
+        Start(() => items = list(), () =>
+        {
+            for (int i = 0; i < batch && at < items.Count; i++) each(items[at++]);
+            return at < items.Count;
+        });
+    }
+
+    public void Cancel()
+    {
+        _step = null;
+        _world = null;
+    }
+
+    // 读档、换世界：没做完的一律作废(世界对象可能还是同一个，单凭 _world 认不出来)
+    public static void CancelAll()
+    {
+        foreach (YearlySlices slices in All) slices.Cancel();
+    }
+
+    // 一口气做完
+    public void Drain()
+    {
+        while (_step != null) RunOne();
+    }
+
+    private void RunOne()
+    {
+        if (!ReferenceEquals(_world, EmpireWorld.Current) || ModClass.IS_CLEAR)
+        {
+            Cancel();
+            return;
+        }
+        bool more;
+#if !EC_SERVER
+        long started = SimWatch.GetTimestamp();
+#endif
+        try
+        {
+            more = _step();
+        }
+        catch (Exception exception)
+        {
+            LogService.LogWarning($"[EmpireCraft] {_label} 分帧结算失败: {exception}");
+            more = false;
+        }
+#if !EC_SERVER
+        // 一段就超过 SlowStepMs：分帧切得太粗，这一帧必卡。开着性能诊断时记下是哪项(12-15 宗教两项、游牧劫掠一段四五十毫秒)
+        double took = Elapsed(started);
+        if (took >= SlowStepMs && FrameProfiler.Enabled)
+            EmpireCraft.Core.PerformanceTraceFile.Record($"[EmpireCraft][年度分帧] {_label} 一段 {took:0.0} ms(超过 {SlowStepMs:0} ms，分段太粗)");
+#endif
+        if (!more) Cancel();
+    }
+
+    private const double SlowStepMs = 15d;
+
+    private double Budget()
+    {
+        if (EmpireWorld.Current == null) return FrameBudgetMs;
+        double years = GameClock.MonthsSince(_startedAt) / 12d;
+        if (years <= 0.5d) return FrameBudgetMs;
+        return FrameBudgetMs * Math.Min(MaxCatchUpFactor, 1d + (years - 0.5d) * 2d * (MaxCatchUpFactor - 1d));
+    }
+
+    // 本帧在共用预算内推进一段(至少做一小块，保证有进展)
+    public void Pump()
+    {
+        if (_step == null) return;
+        int frame = FrameStamp.Current;
+        if (frame != _frame)
+        {
+            _frame = frame;
+            _spent = 0d;
+        }
+        double budget = Budget();
+        long start = SimWatch.GetTimestamp();
+        do
+        {
+            RunOne();
+        } while (_step != null && _spent + Elapsed(start) < budget);
+        _spent += Elapsed(start);
+    }
+
+    private static double Elapsed(long start) => (SimWatch.GetTimestamp() - start) * 1000d / SimWatch.Frequency;
+
+    // 每帧调一次(CityPatch.RunWorldYearlyScans)：推进所有做到一半的年度扫描
+    public static void PumpAll()
+    {
+        for (int i = 0; i < All.Count; i++)
+        {
+            YearlySlices slices = All[i];
+            if (!slices.Running) continue;
+            using (FrameProfiler.Measure(slices._label)) slices.Pump();
+        }
+    }
+}
+}

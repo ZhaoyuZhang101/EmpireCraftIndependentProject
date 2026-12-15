@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CliqueSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Court/CliqueSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Random = EmpireCraft.Core.EcRandom;
@@ -28,6 +28,9 @@ namespace EmpireCraft.Core
 //   · 阉党：庸弱、昏聩、荒淫之君在位，每年两成机会京城有得宠的宦官倡立阉党(宦官带"宦官"特质，见 IsEunuch)；
 //     明君亲政，每年三成机会诛宦官、散阉党；
 //   · 开放党禁以后，朋党照常改组为近代政党(见 PartySystem.Reorganize)。
+// 纯净地图(2026-12-01 第 7 期 7.1)：官员多半没有实体，官员池另加官职表上没有实体的任上者(见 FactionPeople)，
+//   倡立、归属、合并、分裂、后党阉党都按人物视图走，入派改派写扩展数据；阉党首领凭空记一位宦官入谱(PersonRecruit)，
+//   后党首领领党只是记首领，没有实体的不落成。有小人的模式只认地图上的人，同以前。
 // 阶级派系是骨架(用户 2026-10-17："无论如何这些阶级党派都是永远存在并且他们才是真正决定帝国兴衰的")：
 //   天子派(皇权)、宗室派(宗亲)、诸侯派(门阀)、后党(外戚)永远都在——不合并、不分裂、不消散，没人时只是势力微弱、蛰伏；
 //   宦官天然是天子派(玩家建议、用户 2026-10-17 选"阉党保留为天子派里的一支")：平时宦官归天子派；
@@ -37,16 +40,20 @@ namespace EmpireCraft.Core
 // 军功派(用户 2026-10-20 选"常设军功派")：统兵的将领、武职官员按身份归入，也是常设的阶级派系。以前律令制的武官派改作
 //   兵家学说朋党，官员按学说归党后只剩一两人、势弱就被并掉，朝中再没有主用兵的一派，天下分裂、失地也没人奏请统一。
 //   现在武官派这类模板(攘夷)改作军功派；已改成兵家的旧武官派读档时改回军功派；兵家学说照旧可另立将门。
-public static class CliqueSystem
+public static partial class CliqueSystem
 {
     public const string EunuchTrait = "eunuch";
     private const float FoundShare = 0.15f, SwitchChance = 0.35f, MergeRatio = 8f, MergeChance = 0.3f, MergeDistance = 70f,
-        SplitRatio = 40f, SplitChance = 0.1f, EunuchRiseChance = 0.2f, EunuchPurgeChance = 0.3f;
+        SplitRatio = 30f, SplitChance = 0.25f, EunuchRiseChance = 0.2f;
     private const int FoundMinMembers = 3, MinOfficials = 4, MinCliques = 2, FoundRecruits = 6,
-        MaxSwitchesPerYear = 4, MaxEnrollPerYear = 12, MinYearsBeforeMerge = 3, FoundRatio = 10, SplitMinGroup = 3, SplitMinMembers = 6,
+        MaxSwitchesPerYear = 8, MaxEnrollPerYear = 400, MinYearsBeforeMerge = 3, FoundRatio = 10, SplitMinGroup = 3, SplitMinMembers = 6,
         EunuchFoundRatio = 8;
 
     public static bool IsEunuch(Person actor) => actor?.Record != null && !actor.IsGone() && actor.HasTrait(EunuchTrait);
+
+    // 同上，按人物视图(没有实体的看人物表记的特质)
+    public static bool IsEunuch(PersonView person) =>
+        person.Body != null ? IsEunuch(person.Body) : FactionPeople.Living(person) && person.HasTrait(EunuchTrait);
 
     public static bool Applies(Empire empire)
     {
@@ -54,29 +61,55 @@ public static class CliqueSystem
         Regime regime = core?.GetRegime();
         if (regime == null || empire.IsGone() || empire.IsArchived() || !CourtSystem.Applies(empire) ||
             PartySystem.IsActive(empire) || RepublicSystem.IsRepublic(empire) || RegimeManager.IsPrimitive(regime.type) ||
-            regime.type == RegimeType.Modern) return false;
-        try
-        {
-            return InstitutionSystem.GetCultureLine(InstitutionSystem.GetPrimaryCulture(empire)) == "Huaxia";
-        }
-        catch
-        {
-            return false;
-        }
+            regime.type is RegimeType.Modern or RegimeType.Republic or RegimeType.ClassicalRepublic) return false;
+        // 共和(古典、近代)的派系本就是公民派、寡头派、各党，照固定派系走。以前只给华夏；2026-12-10 起各文化朝堂都走朋党(用户"朝堂的派系还是太固定了")，差别见 CliqueRules.json
+        return true;
     }
 
+    // 所在文化与谱系(见 CultureDoctrines)
+    internal static string CultureOf(Empire empire) => CultureDoctrines.CultureOf(empire);
+    internal static string SetOf(Empire empire) => CultureDoctrines.SetOf(CultureOf(empire));
+    // 某人所宗(身份立场或学说)，给终端另立新党用
+    internal static PartyIdeology StanceOf(Empire empire, PersonView person) => Stance(empire, person);
+    private static bool IsHuaxia(Empire empire) => SetOf(empire) == CultureDoctrines.Huaxia;
+
+    // 本谱系有的立场才算(西方没有宦官、澳宋没有宗室后族……)
+    private static PartyIdeology? Allowed(Empire empire, PartyIdeology? stance) =>
+        stance != null && CultureDoctrines.Has(SetOf(empire), stance.Value) ? stance : null;
+
     // 身份立场：寒门阁臣、宦官 → 天子派(皇权；阉党分出时宦官归阉党)；宗室 → 宗室派；
-    // 贵族(受封诸侯、世袭王族)、世家 → 诸侯派(门阀)；后党(外戚宗族)另有专门的归入规则(见 Consorts)。其余官员按自己信的学说归属
-    public static PartyIdeology? IdentityStance(Empire empire, Person actor)
+    // 贵族(受封诸侯、世袭王族)、世家 → 诸侯派(门阀)，流官出任的省、道长官不算；后党(外戚宗族)另有专门的归入规则(见 Consorts)。其余官员按自己信的学说归属
+    public static PartyIdeology? IdentityStance(Empire empire, Person actor) => Allowed(empire, RawIdentityStance(empire, actor));
+
+    private static PartyIdeology? RawIdentityStance(Empire empire, Person actor)
     {
         if (empire == null || actor?.Record == null || actor.IsGone()) return null;
-        if (IsEunuch(actor)) return EunuchFactionRisen(empire) ? PartyIdeology.Eunuchs : PartyIdeology.ImperialPower;
+        if (IsEunuch(actor)) return EunuchFactionRisen(empire) && CultureDoctrines.Has(SetOf(empire), PartyIdeology.Eunuchs)
+            ? PartyIdeology.Eunuchs : PartyIdeology.ImperialPower;
         if (empire.EmpireSpecificClan != null && SpecificClanManager.SameLineage(actor.GetSpecificClan(), empire.EmpireSpecificClan))
             return PartyIdeology.RoyalKin;
-        if (actor.IsRuler() || GentrySystem.IsGentry(actor) || EmpireCraft.Core.EmpireCaftActorJudgeClass.IsNoble(actor))
+        if (FactionPeople.IsLord(PersonView.Of(actor)) || GentrySystem.IsGentry(actor) || EmpireCraft.Core.EmpireCaftActorJudgeClass.IsNoble(actor))
             return PartyIdeology.GreatClans;
         if (empire.GetCabinetMembers().Contains(actor)) return PartyIdeology.ImperialPower;
         if (IsMilitary(actor)) return PartyIdeology.MilitaryMerit;
+        return null;
+    }
+
+    // 同上，按人物视图：没有实体的看族谱宗族、扩展数据的爵位封地、内阁名单、挂名统领与官职
+    public static PartyIdeology? IdentityStance(Empire empire, PersonView person) =>
+        person.Body != null ? IdentityStance(empire, person.Body) : Allowed(empire, RawIdentityStance(empire, person));
+
+    private static PartyIdeology? RawIdentityStance(Empire empire, PersonView person)
+    {
+        if (empire == null || !FactionPeople.Living(person)) return null;
+        if (IsEunuch(person)) return EunuchFactionRisen(empire) && CultureDoctrines.Has(SetOf(empire), PartyIdeology.Eunuchs)
+            ? PartyIdeology.Eunuchs : PartyIdeology.ImperialPower;
+        SpecificClan clan = FactionPeople.ClanOf(person);
+        if (empire.EmpireSpecificClan != null && SpecificClanManager.SameLineage(clan, empire.EmpireSpecificClan))
+            return PartyIdeology.RoyalKin;
+        if (FactionPeople.IsLord(person) || GentrySystem.OfHouse(clan) || FactionPeople.HoldsPeerage(person)) return PartyIdeology.GreatClans;
+        if (empire.data?.CabinetMembers?.Contains(person.Id) == true) return PartyIdeology.ImperialPower;
+        if (IsMilitary(person)) return PartyIdeology.MilitaryMerit;
         return null;
     }
 
@@ -84,9 +117,44 @@ public static class CliqueSystem
     private static bool IsMilitary(Person actor) =>
         CorpsSystem.IsGeneral(actor) || actor.GetOffice()?.peerageType == PeerageType.Military;
 
+    private static bool IsMilitary(PersonView person) =>
+        CorpsSystem.IsGeneral(person) || person.GetOffice()?.peerageType == PeerageType.Military;
+
     // 派系里按什么归属：身份立场优先，否则按信的学说
-    private static PartyIdeology Stance(Empire empire, Person actor) =>
-        IdentityStance(empire, actor) ?? IdeologyPopulationSystem.Get(actor);
+    private static PartyIdeology Stance(Empire empire, PersonView person) =>
+        IdentityStance(empire, person) ?? (IsHuaxia(empire) ? HuaxiaSchool(empire, person) : CourtSchool(empire, person));
+
+    // 华夏官员信的学说：以前纯净地图下没有实体的官员按所在城的学说人口抽，城里没有古代学说就落到近代的保守主义，
+    // 朝中人人"保守"、凑不出任何学说朋党(用户 2026-12-15 "朝堂一直都是这几个")。近代以前抽到近代理念的，
+    // 改按性情与职守抽一家古代学说(同华夏以外的朝中学说，见 CliqueRules.CourtSchool)，记下以后不再变
+    private static PartyIdeology HuaxiaSchool(Empire empire, PersonView person)
+    {
+        PartyIdeology own = FactionPeople.Ideology(person);
+        if (ModernWording.Applies(empire) || IdeologyFamilies.IsAncient(own) && !IdeologyFamilies.IsIdentityStance(own)) return own;
+        bool military = person.GetOffice()?.peerageType == PeerageType.Military || CorpsSystem.IsGeneral(person);
+        PartyIdeology school = CliqueRules.CourtSchool(SetOf(empire), person.Id, person.HasTrait, military) ?? PartyIdeology.Confucianism;
+        FactionPeople.SetIdeology(person, school);
+        return school;
+    }
+
+    // 华夏以外的官员在朝中站哪一家(民间只有近代理念，见 CliqueRules.CourtSchool)：本文化还没有文字的照旧信泛灵论
+    private static PartyIdeology CourtSchool(Empire empire, PersonView person)
+    {
+        string culture = CultureOf(empire);
+        bool literate = string.IsNullOrEmpty(culture) || !TechnologySystem.IsActiveFor(culture) ||
+                        TechnologySystem.HasTech(culture, "writing");
+        if (!literate) return PartyIdeology.Animism;
+        bool military = person.GetOffice()?.peerageType == PeerageType.Military || CorpsSystem.IsGeneral(person);
+        return CliqueRules.CourtSchool(SetOf(empire), person.Id, person.HasTrait, military) ?? FactionPeople.Ideology(person);
+    }
+
+    // 入了派(有实体的照 HasFaction；没有实体的看扩展数据记的派系还在不在)
+    private static bool HasFaction(PersonView person) =>
+        person.Body != null ? person.Body.HasFaction() : FactionPeople.FactionOf(person) != null;
+
+    // 在世的成员数(有小人的模式同以前数实体)
+    private static int MemberCount(FixedFaction faction) =>
+        PureMapMode.Enabled ? faction.MemberViews.Count : faction.AllMembers.Count;
 
     // 派系类型 → 起点理念
     private static PartyIdeology? TypeIdeology(FactionType type) => type switch
@@ -128,7 +196,7 @@ public static class CliqueSystem
     private static bool EunuchFactionRisen(Empire empire)
     {
         Regime regime = empire?.CoreKingdom?.GetRegime();
-        return regime != null && ClassClique(regime, PartyIdeology.Eunuchs)?.GetLeader() != null;
+        return regime != null && ClassClique(regime, PartyIdeology.Eunuchs)?.HasLeader == true;
     }
 
     private static float Ratio(Empire empire, FixedFaction faction) => empire.CoreKingdom.GetFactionRatioValue(faction);
@@ -145,8 +213,9 @@ public static class CliqueSystem
         {
             RenameSchoolLabels(regime);
             Convert(empire, regime);
-            EnsureIssues(regime);
-            List<Person> officials = Officials(empire);
+            // 诛宦官、独尊官学、封禅这些朝堂议题按华夏写的，只给华夏
+            if (IsHuaxia(empire)) EnsureIssues(regime);
+            List<PersonView> officials = Officials(empire);
             EnsureClassCliques(empire, regime, officials);
             Eunuchs(empire, regime);
             Consorts(empire, regime, officials);
@@ -154,10 +223,13 @@ public static class CliqueSystem
             TryDissolve(empire, regime);
             TryFound(empire, regime, officials);
             Drift(empire, regime, officials);
+            TryTurn(empire, regime);
             AssignPatrons(empire, regime);
             MandateCourt(empire, regime, officials);
             DrainDormant(empire, regime);
             TrySplit(empire, regime);
+            TryLeaderName(empire, regime);
+            EraNames(empire, regime);
         }
         catch (Exception exception)
         {
@@ -165,10 +237,53 @@ public static class CliqueSystem
         }
     }
 
-    // 本朝官员(在任、成年，皇帝除外)
-    private static List<Person> Officials(Empire empire) =>
-        empire.GetUnits().Where(actor => actor?.Record != null && !actor.IsGone() && actor.Alive && actor.IsAdult() &&
-                                         actor.IsOnOffice() && actor.Key != empire.Emperor?.Key).ToList();
+    // 朝中人物(皇帝除外)：在任官员(地图上的照旧；纯净地图下另加官职表上没有实体的任上者)，
+    // 另加统兵的将领、成年宗室(名望最高的 MaxRoyalKin 人)、澳宋落成了的元老(用户 2026-12-10 嫌派系人太少，
+    // 以前只收在任官员，宗室派里没有宗室、军功派里没有将领)
+    private const int MaxRoyalKin = 12;
+
+    public static List<PersonView> Courtiers(Empire empire)
+    {
+        long emperor = empire.EmperorPerson.Id;
+        var seen = new HashSet<long>();
+        var result = new List<PersonView>();
+        void Add(PersonView person)
+        {
+            if (!person.Exists || !person.Alive || !person.Adult || person.Id <= 0 || person.Id == emperor || !seen.Add(person.Id)) return;
+            if (FactionPeople.EmpireOf(person) != empire) return;
+            result.Add(person);
+        }
+        foreach (Person actor in empire.GetUnits())
+            if (actor?.Record != null && !actor.IsGone() && actor.Alive && actor.IsAdult() && actor.IsOnOffice())
+                Add(PersonView.Of(actor));
+        foreach (PersonView person in FactionPeople.VirtualHolders(empire)) Add(person);
+        Realm core = empire.CoreKingdom;
+        if (core != null)
+            foreach (CorpsData corps in CorpsSystem.Of(core))
+                Add(CorpsSystem.GeneralView(corps));
+        if (empire.EmpireSpecificClan != null && CultureDoctrines.Has(SetOf(empire), PartyIdeology.RoyalKin))
+            foreach (PersonView kin in KinRoster.Lineage(empire.EmpireSpecificClan).Select(PersonView.Of)
+                         .Where(person => person.Adult).OrderByDescending(person => person.Renown).Take(MaxRoyalKin).ToList())
+                Add(kin);
+        TransmigrantState senate = core == null ? null : TransmigrantSystem.Of(core);
+        if (senate?.seats != null)
+            foreach (SenatorSeat seat in senate.seats)
+                if (seat != null && seat.actor_id >= 0) Add(TransmigrantSystem.PersonOfSeat(seat));
+        return result;
+    }
+
+    private static List<PersonView> Officials(Empire empire) => Courtiers(empire);
+
+    // 归不进本家(本家还没立派)的人投哪一派：理念最近的(同理念优先，再按光谱距离)；朝中没有朋党时为空
+    public static FixedFaction NearestClique(Empire empire, PersonView person)
+    {
+        Regime regime = empire?.CoreKingdom?.GetRegime();
+        if (regime == null || !person.Exists) return null;
+        PartyIdeology stance = Stance(empire, person);
+        return Cliques(regime).Where(clique => !clique.Ban)
+            .OrderBy(clique => clique.Ideology == stance ? -1f : PartySystem.IdeologyDistance(clique.Ideology, stance))
+            .ThenByDescending(clique => Ratio(empire, clique)).FirstOrDefault();
+    }
 
     #region 起点
 
@@ -187,7 +302,8 @@ public static class CliqueSystem
             }
             if (faction != null && faction.IsClique) EnsureCatalog(faction);
             if (faction == null || faction.IsClique || faction.IsParty || faction.only_king) continue;
-            PartyIdeology ideology = TypeIdeology(faction.Type) ?? PartySystem.LeaningOf(faction);
+            PartyIdeology? typed = Allowed(empire, CliqueRules.TemplateIdeology(SetOf(empire), faction.Type) ?? TypeIdeology(faction.Type));
+            PartyIdeology ideology = typed ?? PartySystem.LeaningOf(faction);
             faction.IsClique = true;
             faction.Ideology = ideology;
             faction.CliqueFoundedAt = -1d;
@@ -196,13 +312,14 @@ public static class CliqueSystem
     }
 
     // 阶级派系缺哪个补哪个：有这身份的官员就由名望最高的人领头，没有就先蛰伏(势力为零)
-    private static void EnsureClassCliques(Empire empire, Regime regime, List<Person> officials)
+    private static void EnsureClassCliques(Empire empire, Regime regime, List<PersonView> officials)
     {
         foreach (PartyIdeology stance in ClassStances)
         {
-            if (ClassClique(regime, stance) != null) continue;
-            Person leader = stance is PartyIdeology.ConsortKin or PartyIdeology.Eunuchs ? null
-                : officials.Where(actor => IdentityStance(empire, actor) == stance).OrderByDescending(actor => actor.Renown).FirstOrDefault();
+            if (!CultureDoctrines.Has(SetOf(empire), stance) || ClassClique(regime, stance) != null) continue;
+            PersonView leader = stance is PartyIdeology.ConsortKin or PartyIdeology.Eunuchs ? default
+                : officials.Where(person => IdentityStance(empire, person) == stance).OrderByDescending(person => person.Renown)
+                    .FirstOrDefault();
             Create(empire, regime, stance, leader, 0);
         }
     }
@@ -226,27 +343,28 @@ public static class CliqueSystem
 
     #region 倡立
 
-    private static void TryFound(Empire empire, Regime regime, List<Person> officials)
+    private static void TryFound(Empire empire, Regime regime, List<PersonView> officials)
     {
         List<FixedFaction> cliques = Cliques(regime);
         bool contention = HundredSchools(empire);
         if (Schools(regime).Count >= MaxSchoolCliques + (contention ? 1 : 0) || officials.Count < MinOfficials) return;
         var represented = new HashSet<PartyIdeology>(cliques.Select(clique => clique.Ideology));
         var leaders = new HashSet<long>(cliques.Select(clique => clique.Leader));
-        foreach (IGrouping<PartyIdeology, Person> group in officials
-                     .GroupBy(actor => Stance(empire, actor))
+        foreach (IGrouping<PartyIdeology, PersonView> group in officials
+                     .GroupBy(person => Stance(empire, person))
                      .Where(group => IdeologyFamilies.IsAncient(group.Key) && !IdeologyFamilies.IsIdentityStance(group.Key) &&
                                      !represented.Contains(group.Key))
                      .OrderByDescending(group => group.Count()))
         {
             if (group.Count() < Mathf.Max(FoundMinMembers, Mathf.CeilToInt(officials.Count * (contention ? ContentionFoundShare : FoundShare)))) break;
-            Person founder = group.Where(actor => !leaders.Contains(actor.Key)).OrderByDescending(actor => actor.Renown).FirstOrDefault();
-            if (founder == null) continue;
+            PersonView founder = group.Where(person => !leaders.Contains(person.Id)).OrderByDescending(person => person.Renown)
+                .FirstOrDefault();
+            if (!founder.Exists) continue;
             FixedFaction clique = Create(empire, regime, group.Key, founder, FoundRatio);
-            foreach (Person member in group.Where(actor => actor != founder && !leaders.Contains(actor.Key))
-                         .OrderByDescending(actor => actor.Renown).Take(FoundRecruits).ToList())
-                member.SetFaction(clique);
-            Record(empire, string.Format(LM.Get("clique_founded_history"), founder.FullName(), clique.Name,
+            foreach (PersonView member in group.Where(person => person.Id != founder.Id && !leaders.Contains(person.Id))
+                         .OrderByDescending(person => person.Renown).Take(FoundRecruits).ToList())
+                FactionPeople.Join(member, clique);
+            Record(empire, string.Format(LM.Get("clique_founded_history"), founder.Name, clique.Name,
                 PartySystem.GetIdeologyName(group.Key)), founder);
             return;
         }
@@ -257,15 +375,25 @@ public static class CliqueSystem
     internal static FixedFaction CreateManual(Empire empire, PartyIdeology ideology)
     {
         Regime regime = empire?.CoreKingdom?.GetRegime();
-        return regime == null ? null : Create(empire, regime, ideology, null, FoundRatio);
+        return regime == null ? null : Create(empire, regime, ideology, default, FoundRatio);
+    }
+
+    // 钦点一人另立新党(手机朝会"另立新党"，见 TerminalHost.Session)：照他本人所宗立派、他当首领，占一成中央
+    internal static FixedFaction Found(Empire empire, PersonView leader)
+    {
+        Regime regime = empire?.CoreKingdom?.GetRegime();
+        if (regime == null || !leader.Alive) return null;
+        return Create(empire, regime, Stance(empire, leader), leader, FoundRatio);
     }
 
     // 某理念朋党的默认称号(重了加领袖之姓、籍贯或序号)
-    internal static string DefaultName(Regime regime, PartyIdeology ideology, Person leader) => NameFor(regime, ideology, leader);
+    internal static string DefaultName(Regime regime, PartyIdeology ideology, Person leader, string culture = null) =>
+        NameFor(regime, ideology, PersonView.Of(leader), culture);
 
-    private static FixedFaction Create(Empire empire, Regime regime, PartyIdeology ideology, Person leader, int ratio,
+    private static FixedFaction Create(Empire empire, Regime regime, PartyIdeology ideology, PersonView leader, int ratio,
         string name = null)
     {
+        FactionType type = CliqueRules.FactionTypeOf(SetOf(empire), ideology);
         var clique = new FixedFaction
         {
             _id = RecordIds.NewGuid().ToString(),
@@ -273,24 +401,24 @@ public static class CliqueSystem
             Members = new List<long>(),
             TemporaryFactions = new List<TemporaryFaction>(),
             // 诉求清单照派系类型(后党有太后临朝、阉党有宦官掌兵……)
-            TemporaryFactionTypesRecord = FactionManager.FactionConfig.TryGetValue(PartySystem.FactionTypeOf(ideology), out var catalog)
+            TemporaryFactionTypesRecord = FactionManager.FactionConfig.TryGetValue(type, out var catalog)
                 ? new List<TemporaryFactionType>(catalog) : new List<TemporaryFactionType>(),
             ClaimCatalogVersion = FixedFaction.CurrentClaimCatalogVersion,
-            Type = PartySystem.FactionTypeOf(ideology),
+            Type = type,
             IsClique = true,
             Ideology = ideology,
             CliqueFoundedAt = GameClock.Now
         };
-        clique.Name = name ?? NameFor(regime, ideology, leader);
+        clique.Name = name ?? EraName(empire, regime, ideology) ?? NameFor(regime, ideology, leader, CultureOf(empire));
         FactionClassSystem.EnsureProfile(clique);
         foreach (SocialClass socialClass in Enum.GetValues(typeof(SocialClass)).Cast<SocialClass>())
             clique.ClassAffinities[socialClass] = PartySystem.GetAffinity(ideology, socialClass);
         clique.FixMissedTemporaryFactions();
         regime.GetPlayerFactions().Add(clique);
         empire.CoreKingdom.ReconcileFactionRatios(regime.GetPlayerFactions());
-        if (leader != null)
+        if (leader.Exists)
         {
-            leader.SetFaction(clique);
+            FactionPeople.Join(leader, clique);
             clique.SetLeader(leader);
         }
         if (ratio > 0) empire.CoreKingdom.TryIncreaseFactionRatio(clique, ratio);
@@ -314,22 +442,25 @@ public static class CliqueSystem
                 faction.Name = LM.Get("clique_label_" + key);
     }
 
-    // 史书习惯的名字：这一家的称号；重了称领袖之姓"某党"；再重了称籍贯首字"某党"
-    private static string NameFor(Regime regime, PartyIdeology ideology, Person leader)
+    // 史书习惯的名字：这一家的称号；重了称领袖之姓"某党"；再重了称籍贯首字"某党"。
+    // 别的文化按本文化的叫法(西方"某某派"、澳宋"某某派"……见 clique_name_party_<谱系>)，籍贯用全名
+    private static string NameFor(Regime regime, PartyIdeology ideology, PersonView leader, string culture = null)
     {
         var used = new HashSet<string>(regime.GetPlayerFactions().Where(faction => faction != null).Select(faction => faction.Name));
-        string label = LM.Get("clique_label_" + ideology);
+        bool huaxia = CultureDoctrines.IsHuaxia(culture);
+        string label = string.IsNullOrEmpty(culture) ? LM.Get("clique_label_" + ideology) : CultureDoctrines.Label(ideology, culture);
+        string pattern = LM.Get(string.IsNullOrEmpty(culture) ? "clique_name_party" : CultureDoctrines.Key("clique_name_party", culture));
         if (!used.Contains(label)) return label;
-        string surname = SurnameInheritanceSystem.FamilyNameOf(leader);
+        string surname = leader.Exists ? FactionPeople.Surname(leader) : null;
         if (!string.IsNullOrWhiteSpace(surname))
         {
-            string bySurname = string.Format(LM.Get("clique_name_party"), surname);
+            string bySurname = string.Format(pattern, surname);
             if (!used.Contains(bySurname)) return bySurname;
         }
-        string home = Hometown(leader);
+        string home = huaxia ? Hometown(leader) : FullHometown(leader);
         if (!string.IsNullOrEmpty(home))
         {
-            string byHome = string.Format(LM.Get("clique_name_party"), home);
+            string byHome = string.Format(pattern, home);
             if (!used.Contains(byHome)) return byHome;
         }
         for (int i = 2; i < 100; i++)
@@ -340,11 +471,12 @@ public static class CliqueSystem
         return label;
     }
 
+    private static string FullHometown(PersonView person) => person.Exists ? (FactionPeople.Birthplace(person) ?? "").Trim() : "";
+
     // 籍贯首字(族谱记的出生地，没有就看所在的城)
-    private static string Hometown(Person actor)
+    private static string Hometown(PersonView person)
     {
-        string place = actor?.GetPersonalIdentity()?.birthplace;
-        if (string.IsNullOrWhiteSpace(place)) place = actor?.City?.GetCityName();
+        string place = person.Exists ? FactionPeople.Birthplace(person) : "";
         return string.IsNullOrWhiteSpace(place) ? "" : place.Substring(0, 1);
     }
 
@@ -352,7 +484,7 @@ public static class CliqueSystem
 
     #region 归属、合并、分裂、消亡
 
-    private static void Drift(Empire empire, Regime regime, List<Person> officials)
+    private static void Drift(Empire empire, Regime regime, List<PersonView> officials)
     {
         List<FixedFaction> cliques = Cliques(regime);
         if (cliques.Count < 2) return;
@@ -360,24 +492,104 @@ public static class CliqueSystem
             .ToDictionary(group => group.Key, group => group.OrderByDescending(clique => clique.Count).First());
         var leaders = new HashSet<long>(cliques.Select(clique => clique.Leader));
         int switches = 0, enrolled = 0;
-        foreach (Person actor in officials.OrderBy(_ => Random.value))
+        foreach (PersonView person in officials.OrderBy(_ => Random.value))
         {
             if (switches >= MaxSwitchesPerYear && enrolled >= MaxEnrollPerYear) break;
-            if (leaders.Contains(actor.Key) || !byIdeology.TryGetValue(Stance(empire, actor), out FixedFaction home)) continue;
-            FixedFaction current = cliques.FirstOrDefault(clique => clique.Members.Contains(actor.Key));
+            if (leaders.Contains(person.Id) || !byIdeology.TryGetValue(Stance(empire, person), out FixedFaction home)) continue;
+            FixedFaction current = cliques.FirstOrDefault(clique => clique.Members.Contains(person.Id));
             // 还没入派的在任官员按身份、学说直接归入(以前和改换门庭共用每年 4 人、三成五的机会，朋党常年只有几个人)
-            if (current == null && !actor.HasFaction())
+            if (current == null && !HasFaction(person))
             {
                 if (enrolled >= MaxEnrollPerYear) continue;
-                actor.SetFaction(home);
+                FactionPeople.Join(person, home);
                 enrolled++;
                 continue;
             }
             if (switches >= MaxSwitchesPerYear) continue;
             if (current == home || current != null && current.Ideology == home.Ideology || Random.value > SwitchChance) continue;
-            actor.SetFaction(home);
+            FactionPeople.Join(person, home);
             switches++;
         }
+    }
+
+    // 学说派转向(用户 2026-12-10 "立场不变"，丙期)：派里按成员名望加权，本朝还没有朋党代表的另一家学说占到一半，
+    // 或首领本人宗那一家、派里至少四分之一跟着他(每年三成机会)，这一派就改宗那一家——理念、派系类型、诉求清单、
+    // 阶层亲疏跟着换，随学说起的名字改称新的称号(按首领之姓、手改的名字不动)。每派五年至多转一回，朝中每年至多一派；
+    // 阶级派系(身份)、本谱系常设的、手选过理念的不转
+    private const float TurnShare = 0.5f, LeaderTurnShare = 0.25f, LeaderTurnChance = 0.3f;
+    private const int TurnCooldownYears = 5, TurnMinMembers = 3;
+
+    private static void TryTurn(Empire empire, Regime regime)
+    {
+        List<FixedFaction> cliques = Cliques(regime);
+        foreach (FixedFaction school in Schools(regime).OrderBy(_ => Random.value))
+        {
+            if (!Settled(school) || Permanent(empire, school) || school.IdeologyChosen) continue;
+            CourtFactionState data = CourtSystem.FactionState(empire, school);
+            if (data.last_turn >= 0d && GameClock.YearsSince(data.last_turn) < TurnCooldownYears) continue;
+            List<PersonView> members = school.MemberViews;
+            if (members.Count < TurnMinMembers) continue;
+            var weights = new Dictionary<PartyIdeology, float>();
+            float total = 0f;
+            foreach (PersonView member in members)
+            {
+                PartyIdeology stance = Stance(empire, member);
+                float weight = 1f + Mathf.Max(0, member.Renown) / 200f;
+                weights[stance] = (weights.TryGetValue(stance, out float current) ? current : 0f) + weight;
+                total += weight;
+            }
+            if (total <= 0f) continue;
+            var represented = new HashSet<PartyIdeology>(cliques.Where(other => other != school).Select(other => other.Ideology));
+            bool Eligible(PartyIdeology ideology) => ideology != school.Ideology && IdeologyFamilies.IsSchool(ideology) &&
+                                                     CultureDoctrines.Has(SetOf(empire), ideology) && !represented.Contains(ideology);
+            PartyIdeology? to = null;
+            KeyValuePair<PartyIdeology, float> top = weights.OrderByDescending(pair => pair.Value).First();
+            if (Eligible(top.Key) && top.Value / total >= TurnShare) to = top.Key;
+            else
+            {
+                PersonView leader = school.GetLeaderPerson();
+                if (leader.Exists)
+                {
+                    PartyIdeology own = Stance(empire, leader);
+                    if (Eligible(own) && weights.TryGetValue(own, out float share) && share / total >= LeaderTurnShare &&
+                        Random.value < LeaderTurnChance) to = own;
+                }
+            }
+            if (to == null) continue;
+            Turn(empire, regime, school, to.Value);
+            data.last_turn = GameClock.Now;
+            return;
+        }
+    }
+
+    private static void Turn(Empire empire, Regime regime, FixedFaction school, PartyIdeology to)
+    {
+        string oldName = school.Name;
+        PartyIdeology from = school.Ideology;
+        string culture = CultureOf(empire);
+        bool labelName = school.NameMode == 1 || oldName == CultureDoctrines.Label(from, culture);
+        school.Ideology = to;
+        school.Type = CliqueRules.FactionTypeOf(SetOf(empire), to);
+        FactionClassSystem.EnsureProfile(school);
+        foreach (SocialClass socialClass in Enum.GetValues(typeof(SocialClass)).Cast<SocialClass>())
+            school.ClassAffinities[socialClass] = PartySystem.GetAffinity(to, socialClass);
+        // 诉求清单换成新学说的(正在推的那一件留着推完；公共议题读档补，见 FixMissedTemporaryFactions)
+        var record = new List<TemporaryFactionType>(FactionManager.FactionConfig.TryGetValue(school.Type, out var catalog)
+            ? catalog : new List<TemporaryFactionType>());
+        TemporaryFaction running = school.GetAnyTFactionRuns();
+        if (running != null && !record.Contains(running.type)) record.Add(running.type);
+        school.TemporaryFactionTypesRecord = record;
+        school.TemporaryFactions = school.ConvertToObjectFromFactionType();
+        foreach (TemporaryFaction claim in school.TemporaryFactions) claim?.Init(school);
+        school.FixMissedTemporaryFactions();
+        if (IsHuaxia(empire)) EnsureIssues(regime);
+        if (labelName)
+        {
+            school.Name = null;
+            school.Name = NameFor(regime, to, school.GetLeaderPerson(), culture);
+        }
+        Record(empire, string.Format(LM.Get("clique_turned_history"), oldName, CultureDoctrines.Name(from, culture),
+            CultureDoctrines.Name(to, culture), school.Name), school.GetLeaderPerson());
     }
 
     private static void TryMerge(Empire empire, Regime regime)
@@ -386,7 +598,7 @@ public static class CliqueSystem
         if (cliques.Count < MinCliques) return;
         foreach (FixedFaction small in cliques.OrderBy(clique => Ratio(empire, clique)).ThenBy(clique => clique.Count))
         {
-            if (Ratio(empire, small) >= MergeRatio || !Settled(small)) continue;
+            if (Ratio(empire, small) >= MergeRatio || !Settled(small) || Permanent(empire, small)) continue;
             FixedFaction target = cliques.Where(other => other != small && Ratio(empire, other) > Ratio(empire, small))
                 .Where(other => other.Ideology == small.Ideology ||
                                 PartySystem.IdeologyDistance(other.Ideology, small.Ideology) <= MergeDistance)
@@ -395,14 +607,14 @@ public static class CliqueSystem
             if (target == null || target.Ideology != small.Ideology && Random.value >= MergeChance) continue;
             string name = small.Name;
             Absorb(empire, regime, target, small);
-            Record(empire, string.Format(LM.Get("clique_merged_history"), name, target.Name), target.GetLeader());
+            Record(empire, string.Format(LM.Get("clique_merged_history"), name, target.Name), target.GetLeaderPerson());
             return;
         }
     }
 
     private static void Absorb(Empire empire, Regime regime, FixedFaction target, FixedFaction absorbed)
     {
-        foreach (Person member in absorbed.AllMembers.ToList()) member.SetFaction(target);
+        foreach (PersonView member in absorbed.MemberViews) FactionPeople.Join(member, target);
         Dictionary<FixedFaction, int> ratios = empire.CoreKingdom.GetOrCreate().FactionRatio;
         if (ratios != null && ratios.TryGetValue(absorbed, out int ratio))
             ratios[target] = (ratios.TryGetValue(target, out int current) ? current : 0) + ratio;
@@ -411,7 +623,7 @@ public static class CliqueSystem
 
     private static void Remove(Empire empire, Regime regime, FixedFaction clique)
     {
-        foreach (long id in clique.Members.ToList()) EmpireWorld.Current.PersonByKey(id)?.RemoveFaction();
+        foreach (long id in clique.Members.ToList()) clique.ClearMemberFaction(id);
         clique.Members.Clear();
         regime.GetPlayerFactions().Remove(clique);
         empire.CoreKingdom.ReconcileFactionRatios(regime.GetPlayerFactions());
@@ -421,32 +633,43 @@ public static class CliqueSystem
     private static void TryDissolve(Empire empire, Regime regime)
     {
         List<FixedFaction> cliques = Schools(regime);
-        FixedFaction empty = cliques.FirstOrDefault(clique => clique.CliqueFoundedAt >= 0d && clique.AllMembers.Count == 0);
+        FixedFaction empty = cliques.FirstOrDefault(clique => clique.CliqueFoundedAt >= 0d && MemberCount(clique) == 0 &&
+                                                              !Permanent(empire, clique));
         if (empty == null) return;
         string name = empty.Name;
         Remove(empire, regime, empty);
         Record(empire, string.Format(LM.Get("clique_dissolved_history"), name), null);
     }
 
+    // 本谱系常设的学说派(西方教会、阿拉伯的逊尼什叶……见 CliqueRules.json permanent)：不并不散，没人时蛰伏
+    private static bool Permanent(Empire empire, FixedFaction clique) => CliqueRules.Permanent(SetOf(empire), clique.Ideology);
+
     private static void TrySplit(Empire empire, Regime regime)
     {
-        List<FixedFaction> cliques = Schools(regime);
-        if (cliques.Count >= MaxSchoolCliques || Random.value > SplitChance) return;
-        FixedFaction big = cliques.Where(clique => Ratio(empire, clique) >= SplitRatio && clique.Count >= SplitMinMembers)
+        if (Schools(regime).Count >= MaxSchoolCliques || Random.value > SplitChance) return;
+        // 学说朋党、常设的身份派都算(世族、帝党坐大了也会裂出一乡的朋党；以前只看学说朋党，身份派占到八成也不分)
+        FixedFaction big = Cliques(regime).Where(clique => Ratio(empire, clique) >= SplitRatio && clique.Count >= SplitMinMembers)
             .OrderByDescending(clique => Ratio(empire, clique)).FirstOrDefault();
-        Person boss = big?.GetLeader();
         if (big == null) return;
-        string bossHome = Hometown(boss);
-        IGrouping<string, Person> faction = big.AllMembers.Where(actor => actor != boss && !string.IsNullOrEmpty(Hometown(actor)))
-            .GroupBy(Hometown).Where(group => group.Key != bossHome && group.Count() >= SplitMinGroup)
+        PersonView boss = big.GetLeaderPerson();
+        Func<PersonView, string> home = IsHuaxia(empire) ? Hometown : FullHometown;
+        string bossHome = home(boss);
+        IGrouping<string, PersonView> faction = big.MemberViews
+            .Where(person => (!boss.Exists || person.Id != boss.Id) && !string.IsNullOrEmpty(home(person)))
+            .GroupBy(home).Where(group => group.Key != bossHome && group.Count() >= SplitMinGroup)
             .OrderByDescending(group => group.Count()).FirstOrDefault();
         if (faction == null) return;
-        Person rebel = faction.OrderByDescending(actor => actor.Renown).First();
-        string name = string.Format(LM.Get("clique_name_party"), faction.Key);
+        PersonView rebel = faction.OrderByDescending(person => person.Renown).First();
+        string name = string.Format(LM.Get(CultureDoctrines.Key("clique_name_party", CultureOf(empire))), faction.Key);
         if (regime.GetPlayerFactions().Any(other => other?.Name == name)) name = null;
         int share = Mathf.Max(3, Mathf.RoundToInt(Ratio(empire, big) * faction.Count() / (float)Mathf.Max(1, big.Count) * 0.8f));
-        FixedFaction split = Create(empire, regime, big.Ideology, rebel, 0, name);
-        foreach (Person member in faction.Where(actor => actor != rebel).ToList()) member.SetFaction(split);
+        // 从身份派裂出的按这一乡人多数信的学说立派(身份派常设，不另立第二个同身份的派)
+        PartyIdeology ideology = IsClassClique(big)
+            ? faction.GroupBy(person => IsHuaxia(empire) ? HuaxiaSchool(empire, person) : CourtSchool(empire, person))
+                .OrderByDescending(group => group.Count()).First().Key
+            : big.Ideology;
+        FixedFaction split = Create(empire, regime, ideology, rebel, 0, name);
+        foreach (PersonView member in faction.Where(person => person.Id != rebel.Id).ToList()) FactionPeople.Join(member, split);
         Dictionary<FixedFaction, int> ratios = empire.CoreKingdom.GetOrCreate().FactionRatio;
         if (ratios != null && ratios.TryGetValue(big, out int bigRatio))
         {
@@ -454,7 +677,7 @@ public static class CliqueSystem
             ratios[big] = bigRatio - moved;
             ratios[split] = (ratios.TryGetValue(split, out int current) ? current : 0) + moved;
         }
-        Record(empire, string.Format(LM.Get("clique_split_history"), rebel.FullName(), faction.Count(), big.Name, split.Name), rebel);
+        Record(empire, string.Format(LM.Get("clique_split_history"), rebel.Name, faction.Count(), big.Name, split.Name), rebel);
     }
 
     #endregion
@@ -476,20 +699,20 @@ public static class CliqueSystem
     private static bool HundredSchools(Empire empire) => TianxiaSystem.PhaseOf(empire.CoreKingdom) == TianxiaSystem.Chaos ||
                                                          AncientSchoolsSystem.Contending(InstitutionSystem.GetPrimaryCulture(empire));
 
-    private static void MandateCourt(Empire empire, Regime regime, List<Person> officials)
+    private static void MandateCourt(Empire empire, Regime regime, List<PersonView> officials)
     {
         int phase = TianxiaSystem.PhaseOf(empire.CoreKingdom);
-        PartyIdeology? school = OfficialSchool(empire);
+        PartyIdeology? school = IsHuaxia(empire) ? OfficialSchool(empire) : null;
         if (school != null)
         {
             int converts = 0;
-            foreach (Person actor in officials.OrderBy(_ => Random.value))
+            foreach (PersonView person in officials.OrderBy(_ => Random.value))
             {
                 if (converts >= OfficialConvertsPerYear) break;
-                PartyIdeology own = IdeologyPopulationSystem.Get(actor);
-                if (own == school.Value || IdeologyFamilies.IsIdentityStance(own) || IdentityStance(empire, actor) != null ||
+                PartyIdeology own = FactionPeople.Ideology(person);
+                if (own == school.Value || IdeologyFamilies.IsIdentityStance(own) || IdentityStance(empire, person) != null ||
                     Random.value >= OfficialConvertChance) continue;
-                IdeologyPopulationSystem.Set(actor, school.Value);
+                FactionPeople.SetIdeology(person, school.Value);
                 converts++;
             }
         }
@@ -546,7 +769,7 @@ public static class CliqueSystem
     public static bool CanPurgeEunuchs(Empire empire)
     {
         Regime regime = empire?.CoreKingdom?.GetRegime();
-        return regime != null && empire.Emperor?.Record != null && ClassClique(regime, PartyIdeology.Eunuchs)?.GetLeader() != null;
+        return regime != null && empire.HasEmperorPerson() && ClassClique(regime, PartyIdeology.Eunuchs)?.HasLeader == true;
     }
 
     public static string PurgeEunuchs(Empire empire)
@@ -555,7 +778,7 @@ public static class CliqueSystem
         Regime regime = empire.CoreKingdom.GetRegime();
         FixedFaction party = ClassClique(regime, PartyIdeology.Eunuchs);
         string name = party.Name;
-        Purge(empire, regime, party, empire.Emperor);
+        Purge(empire, regime, party, empire.EmperorPerson);
         return name;
     }
 
@@ -576,7 +799,7 @@ public static class CliqueSystem
         Regime regime = empire.CoreKingdom.GetRegime();
         FixedFaction proposer = CourtSystem.FindFaction(empire, proposerId);
         string name = target.Name;
-        foreach (Person member in target.AllMembers.ToList()) member.RemoveFaction();
+        foreach (long id in target.Members.ToList()) target.ClearMemberFaction(id);
         target.Members.Clear();
         target.Leader = -1L;
         Dictionary<FixedFaction, int> ratios = empire.CoreKingdom.GetOrCreate().FactionRatio;
@@ -587,7 +810,8 @@ public static class CliqueSystem
             if (proposer != null) ratios[proposer] = (ratios.TryGetValue(proposer, out int current) ? current : 0) + moved;
         }
         empire.AddMandate(-3);
-        Record(empire, string.Format(LM.Get("clique_proscribed_history"), proposer?.Name ?? "", name), proposer?.GetLeader());
+        Record(empire, string.Format(LM.Get("clique_proscribed_history"), proposer?.Name ?? "", name),
+            proposer?.GetLeaderPerson() ?? default);
         return name;
     }
 
@@ -627,7 +851,7 @@ public static class CliqueSystem
         foreach (PartyIdeology stance in new[] { PartyIdeology.ConsortKin, PartyIdeology.Eunuchs })
         {
             FixedFaction dormant = ClassClique(regime, stance);
-            if (dormant == null || dormant.GetLeader() != null || !ratios.TryGetValue(dormant, out int power) || power <= 0) continue;
+            if (dormant == null || dormant.HasLeader || !ratios.TryGetValue(dormant, out int power) || power <= 0) continue;
             ratios[dormant] = 0;
             ratios[crown] = (ratios.TryGetValue(crown, out int current) ? current : 0) + power;
         }
@@ -674,7 +898,15 @@ public static class CliqueSystem
 
     // 两派互为投靠关系(学说朋党与它投靠的阶级派系)
     public static bool Patronage(Empire empire, FixedFaction a, FixedFaction b) =>
-        a != null && b != null && (Patron(empire, a) == b || Patron(empire, b) == a);
+        a != null && b != null && (Patron(empire, a) == b || Patron(empire, b) == a || CrownAndEunuchs(a, b));
+
+    // 阉党与帝党同出一源(宦官本是天子家奴)，互相声援
+    private static bool CrownAndEunuchs(FixedFaction a, FixedFaction b) =>
+        a.IsClique && b.IsClique && (a.Ideology == PartyIdeology.Eunuchs && b.Ideology == PartyIdeology.ImperialPower ||
+                                     a.Ideology == PartyIdeology.ImperialPower && b.Ideology == PartyIdeology.Eunuchs);
+
+    // 阉党只收宦官、只由宦官领头(FixedFaction 挑首领时问这里)
+    public static bool EunuchOnly(FixedFaction faction) => faction != null && faction.IsClique && faction.Ideology == PartyIdeology.Eunuchs;
 
     // 手动改投(神力)：按 自动 → 各阶级派系 → 不投靠 → 自动 轮换
     public static void CyclePatron(Empire empire, FixedFaction school)
@@ -703,61 +935,77 @@ public static class CliqueSystem
 
     #region 后党、阉党
 
-    private static void Consorts(Empire empire, Regime regime, List<Person> officials)
+    private static void Consorts(Empire empire, Regime regime, List<PersonView> officials)
     {
-        Person chief = ConsortKinSystem.Chief(empire);
+        // 外戚首领按人物视图认
+        PersonView chiefPerson = ConsortKinSystem.ChiefPerson(empire);
         List<FixedFaction> cliques = Cliques(regime);
         FixedFaction party = cliques.FirstOrDefault(clique => clique.Ideology == PartyIdeology.ConsortKin);
-        bool ascendant = chief?.Record != null && (ConsortKinSystem.Backed(empire) || empire.GetPowerfulMinister() == chief);
+        bool ascendant = chiefPerson.Alive && (ConsortKinSystem.Backed(empire) ||
+                                               CourtSystem.MinisterPerson(empire) is { Alive: true } minister &&
+                                               minister.Id == chiefPerson.Id);
         if (party == null) return;
-        // 蛰伏的后党：外戚首领得势时复起
-        if (ascendant && party.GetLeader() == null)
+        // 蛰伏的后党：外戚首领得势时复起。领党只是记首领：纯净地图下没有实体的首领不落成；
+        // 有小人的模式、首领在地图上的照旧取他本人(ConsortKinSystem.Chief，记下留在地图上)
+        PersonView chief = default;
+        if (ascendant && !party.HasLeader)
+            chief = PureMapMode.Enabled && chiefPerson.Body == null ? chiefPerson : PersonView.Of(ConsortKinSystem.Chief(empire));
+        if (chief.Exists && FactionPeople.Living(chief))
         {
-            IdeologyPopulationSystem.Set(chief, PartyIdeology.ConsortKin);
-            chief.SetFaction(party);
+            FactionPeople.SetIdeology(chief, PartyIdeology.ConsortKin);
+            FactionPeople.Join(chief, party);
             party.SetLeader(chief);
             empire.CoreKingdom.TryIncreaseFactionRatio(party, FoundRatio);
-            Record(empire, string.Format(LM.Get("clique_consort_history"), chief.FullName(), party.Name), chief);
+            Record(empire, string.Format(LM.Get("clique_consort_history"), chief.Name, party.Name), chief);
         }
         // 外戚宗族的官员都归入后党
-        foreach (Person actor in officials.Where(actor => !party.Members.Contains(actor.Key) && ConsortKinSystem.IsConsortKin(empire, actor)))
+        SpecificClan consortClan = ConsortKinSystem.ConsortClan(empire);
+        foreach (PersonView person in officials.Where(person => !party.Members.Contains(person.Id) && IsConsortKin(empire, person, consortClan)))
         {
-            IdeologyPopulationSystem.Set(actor, PartyIdeology.ConsortKin);
-            actor.SetFaction(party);
+            FactionPeople.SetIdeology(person, PartyIdeology.ConsortKin);
+            FactionPeople.Join(person, party);
         }
+    }
+
+    // 外戚宗族的人：有实体的照 ConsortKinSystem.IsConsortKin；没有实体的看族谱宗族
+    private static bool IsConsortKin(Empire empire, PersonView person, SpecificClan consortClan)
+    {
+        if (person.Body != null) return ConsortKinSystem.IsConsortKin(empire, person.Body);
+        SpecificClan own = FactionPeople.ClanOf(person);
+        return consortClan != null && own != null && SpecificClanManager.SameLineage(own, consortClan);
     }
 
     private static void Eunuchs(Empire empire, Regime regime)
     {
-        Person emperor = empire.Emperor;
-        if (emperor?.Record == null || !emperor.Alive) return;
+        // 皇帝按人认(纯数据皇帝没有实体，见 KingdomRulers)
+        PersonView emperor = empire.EmperorPerson;
+        if (!emperor.Alive) return;
         List<FixedFaction> cliques = Cliques(regime);
         FixedFaction party = cliques.FirstOrDefault(clique => clique.Ideology == PartyIdeology.Eunuchs);
         if (party == null) return;
         RulerQualitySystem.Grade grade = RulerQualitySystem.Of(emperor);
-        if (party.GetLeader() != null)
+        // 宦官是皇权的延伸(用户 2026-12-15 "宦官很多时候就是皇权的象征""和皇帝对着干就怪怪的")：阉党得势了，
+        // 怨望年年减半，不和天子作对；以前明君亲政每年三成机会诛宦官，阉党首领又总被随手补上一个，几乎年年诛一回。
+        // 现在诛宦官只走外朝的"诛宦官"奏议(清流、世族、后党请诛，皇帝批红)
+        if (party.HasLeader)
         {
-            // 明君亲政：诛宦官、散阉党
-            if (grade == RulerQualitySystem.Grade.Wise && emperor.IsAdult() && !empire.data.is_been_controlled &&
-                Random.value < EunuchPurgeChance)
-                Purge(empire, regime, party, emperor);
+            CourtFactionState data = CourtSystem.FactionState(empire, party);
+            data.grievance *= 0.5f;
             return;
         }
-        if (grade is not (RulerQualitySystem.Grade.Weak or RulerQualitySystem.Grade.Fatuous or RulerQualitySystem.Grade.Dissolute) ||
-            Random.value >= EunuchRiseChance) return;
+        float rise = grade is RulerQualitySystem.Grade.Weak or RulerQualitySystem.Grade.Fatuous or RulerQualitySystem.Grade.Dissolute
+            ? EunuchRiseChance : grade == RulerQualitySystem.Grade.Tyrant ? EunuchRiseChance * 0.5f : 0f;
+        if (Random.value >= rise) return;
         City capital = empire.CoreKingdom.Capital;
-        Person eunuch = capital == null ? null : CityPopulationSystem.SpawnOfficial(capital, empire.CoreKingdom);
-        if (eunuch?.Record == null) return;
-        eunuch.Sex = Sex.Male;
-        eunuch.AddTrait(EunuchTrait);
-        eunuch.editRenown(60);
-        IdeologyPopulationSystem.Set(eunuch, PartyIdeology.Eunuchs);
+        PersonView eunuch = capital == null ? default : RecruitEunuch(capital, empire.CoreKingdom);
+        if (!eunuch.Exists) return;
+        FactionPeople.SetIdeology(eunuch, PartyIdeology.Eunuchs);
         // 从天子派里分出阉党：得宠的宦官领头，天子派里的宦官都跟过来，带走天子派三分之一的势力
-        eunuch.SetFaction(party);
+        FactionPeople.Join(eunuch, party);
         party.SetLeader(eunuch);
         FixedFaction crown = ClassClique(regime, PartyIdeology.ImperialPower);
         if (crown != null)
-            foreach (Person member in crown.AllMembers.Where(IsEunuch).ToList()) member.SetFaction(party);
+            foreach (PersonView member in crown.MemberViews.Where(IsEunuch).ToList()) FactionPeople.Join(member, party);
         Dictionary<FixedFaction, int> ratios = empire.CoreKingdom.GetOrCreate().FactionRatio;
         if (crown != null && ratios != null && ratios.TryGetValue(crown, out int crownPower) && crownPower >= 3)
         {
@@ -766,21 +1014,45 @@ public static class CliqueSystem
             ratios[party] = (ratios.TryGetValue(party, out int current) ? current : 0) + moved;
         }
         else empire.CoreKingdom.TryIncreaseFactionRatio(party, EunuchFoundRatio);
-        Record(empire, string.Format(LM.Get("clique_eunuch_history"), emperor.FullName(), eunuch.FullName(), party.Name), eunuch);
+        Record(empire, string.Format(LM.Get("clique_eunuch_history"), emperor.Name, eunuch.Name, party.Name), eunuch);
     }
 
-    private static void Purge(Empire empire, Regime regime, FixedFaction party, Person emperor)
+    // 得宠的宦官：有小人的模式照旧从京城人口生成一名官员；纯净地图下凭空记一位宦官入谱(不生成实体，见 PersonRecruit)，
+    // 当场建人物表条目好记"宦官"特质与名望
+    private static PersonView RecruitEunuch(City capital, Realm core)
+    {
+        if (!PureMapMode.Enabled)
+        {
+            Person actor = CityPopulationSystem.SpawnOfficial(capital, core);
+            if (actor?.Record == null) return default;
+            actor.Sex = Sex.Male;
+            actor.AddTrait(EunuchTrait);
+            actor.editRenown(60);
+            return PersonView.Of(actor);
+        }
+        PersonalClanIdentity identity = PersonRecruit.Record(capital, PersonRecruit.Kind.Eunuch);
+        if (identity == null) return default;
+        People.Track(identity);
+        PersonView person = PersonView.Of(identity);
+        if (!person.Exists) return default;
+        person.AddTrait(EunuchTrait);
+        person.AddRenown(60);
+        return person;
+    }
+
+    private static void Purge(Empire empire, Regime regime, FixedFaction party, PersonView emperor)
     {
         string name = party.Name;
-        Person leader = party.GetLeader();
-        string leaderName = leader?.FullName() ?? "";
-        List<Person> eunuchs = party.AllMembers.Where(IsEunuch).ToList();
+        PersonView leader = party.GetLeaderPerson();
+        string leaderName = leader.Exists ? leader.Name : "";
+        List<PersonView> members = party.MemberViews;
+        List<PersonView> eunuchs = members.Where(IsEunuch).ToList();
         // 阉党不消失，只是打回蛰伏：首恶伏诛，余众与势力并回天子派
         FixedFaction crown = ClassClique(regime, PartyIdeology.ImperialPower);
-        foreach (Person member in party.AllMembers.ToList())
+        foreach (PersonView member in members)
         {
-            if (crown != null && !IsEunuch(member)) member.SetFaction(crown);
-            else member.RemoveFaction();
+            if (crown != null && !IsEunuch(member)) FactionPeople.Join(member, crown);
+            else FactionPeople.Leave(member);
         }
         party.Members.Clear();
         party.Leader = -1L;
@@ -790,21 +1062,32 @@ public static class CliqueSystem
             ratios[party] = 0;
             if (crown != null) ratios[crown] = (ratios.TryGetValue(crown, out int current) ? current : 0) + power;
         }
-        foreach (Person eunuch in eunuchs)
-            BiographySystem.Kill(eunuch, BiographySystem.Format("death_cause_eunuch_purge", emperor.FullName()), emperor,
-                executed: true, destroy: true, countDeath: false);
-        BiographySystem.Note(emperor, BiographySystem.Format("bio_eunuchs_purged", leaderName));
+        foreach (PersonView eunuch in eunuchs)
+        {
+            string cause = BiographySystem.Format("death_cause_eunuch_purge", emperor.Name);
+            // 没有实体的宦官按族谱处死(不用落成)
+            if (eunuch.Body != null)
+                BiographySystem.Kill(eunuch.Body, cause, emperor, executed: true, destroy: true, countDeath: false);
+            else if (KinRoster.Virtual(eunuch.Identity))
+                VirtualGenealogySystem.Kill(eunuch.Identity, cause, true, emperor, executed: true);
+        }
+        emperor.Note(BiographySystem.Format("bio_eunuchs_purged", leaderName), major: true);
         empire.AddMandate(5);
-        Record(empire, string.Format(LM.Get("clique_eunuch_purged_history"), emperor.FullName(), leaderName, name), emperor);
+        Record(empire, string.Format(LM.Get("clique_eunuch_purged_history"), emperor.Name, leaderName, name), emperor);
     }
 
     #endregion
 
-    private static void Record(Empire empire, string content, Person actor)
+    private static void Record(Empire empire, string content, Person actor) =>
+        Record(empire, content, actor?.Record != null ? PersonView.Of(actor) : default);
+
+    // 记一笔(人没有实体的，生平记进族谱)
+    private static void Record(Empire empire, string content, PersonView person)
     {
         LogService.LogInfo("[EmpireCraft][朋党] " + content);
-        empire.RecordHistory(directContent: content, actorId: actor?.Key ?? empire.Emperor?.Key ?? -1L, kingdomId: empire.CoreKingdom.Key);
-        actor?.RecordPersonalHistory(content);
+        empire.RecordHistory(directContent: content, actorId: person.Exists ? person.Id : empire.EmperorPerson.Id,
+            kingdomId: empire.CoreKingdom.Key);
+        if (person.Exists) person.Note(content);
         if (EventRecorder.ShowRoutine(empire)) TranslateHelper.LogEventMessage(content, empire.CoreKingdom);
     }
 }

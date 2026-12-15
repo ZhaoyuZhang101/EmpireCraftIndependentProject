@@ -112,6 +112,24 @@ public static class DeJureMap
         return core != null && title != null && EmpireCoreManager.ContainsTitle(core, title) ? core : null;
     }
 
+    public static IReadOnlyList<string> Colors(bool core) => core ? CorePalette : TitlePalette;
+
+    // 眼下用的是调色板里第几色
+    public static int IndexOf(KingdomTitle title)
+    {
+        Refresh();
+        return TitleIndex.TryGetValue(title.Key, out int index) ? index : Preferred(title.Key, TitlePalette.Length);
+    }
+
+    public static int IndexOf(EmpireCore core)
+    {
+        Refresh();
+        return CoreIndex.TryGetValue(core.id, out int index) ? index : Preferred(core.id, CorePalette.Length);
+    }
+
+    // 归属、定色刚改过：下回取色当场重排
+    public static void Recolor() => _nextRecolor = 0f;
+
     private static int Preferred(long id, int count) => (int)((id % count + count) % count);
 
     private static void Refresh()
@@ -121,12 +139,13 @@ public static class DeJureMap
         _world = EmpireWorld.Current;
         _nextRecolor = Time.realtimeSinceStartup + RecolorSeconds;
         if (EmpireWorld.Current?.Cities == null) return;
-        Recolor(TitleIndex, TitlePalette.Length, city => city.hasTitle() ? city.GetTitle() : null, title => title.Key);
-        Recolor(CoreIndex, CorePalette.Length, CoreOf, core => core.id);
+        Recolor(TitleIndex, TitlePalette.Length, city => city.hasTitle() ? city.GetTitle() : null, title => title.Key, title => title.data?.map_color ?? -1);
+        Recolor(CoreIndex, CorePalette.Length, CoreOf, core => core.id, core => core.map_color);
     }
 
-    // 贪心着色：按编号排，先取按编号定的那一色，与已排的接壤者撞色就往后换
-    private static void Recolor<T>(Dictionary<long, int> result, int count, global::System.Func<City, T> of, global::System.Func<T, long> idOf)
+    // 手动定了色的先占住，其余贪心着色：按编号排，先取按编号定的那一色，与已排的接壤者撞色就往后换
+    private static void Recolor<T>(Dictionary<long, int> result, int count, global::System.Func<City, T> of, global::System.Func<T, long> idOf,
+        global::System.Func<T, int> pinOf)
         where T : class
     {
         result.Clear();
@@ -137,7 +156,12 @@ public static class DeJureMap
             T own = of(city);
             if (own == null) continue;
             long id = idOf(own);
-            if (!adjacent.TryGetValue(id, out HashSet<long> near)) adjacent[id] = near = new HashSet<long>();
+            if (!adjacent.TryGetValue(id, out HashSet<long> near))
+            {
+                adjacent[id] = near = new HashSet<long>();
+                int pinned = pinOf(own);
+                if (pinned >= 0) result[id] = pinned % count;
+            }
             if (city.NeighbourCities == null) continue;
             foreach (City next in city.NeighbourCities)
             {
@@ -148,6 +172,7 @@ public static class DeJureMap
         }
         foreach (long id in adjacent.Keys.OrderBy(id => id))
         {
+            if (result.ContainsKey(id)) continue;
             var used = new HashSet<int>();
             foreach (long other in adjacent[id])
                 if (result.TryGetValue(other, out int taken)) used.Add(taken);

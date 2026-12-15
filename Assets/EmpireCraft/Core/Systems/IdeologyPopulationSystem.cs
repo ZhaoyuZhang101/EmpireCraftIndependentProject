@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/IdeologyPopulationSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Ideology/IdeologyPopulationSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Time = EmpireCraft.Core.FrameClock;
@@ -358,18 +358,19 @@ public static partial class IdeologyPopulationSystem
     }
 
     // 外来理念从哪座外国邻城来。通达层算好后(用户 2026-11-06，见 ConnectivitySystem)：挑通达最强的外国邻城，
-    // 再按强度掷一次——隔着雪山大漠的邻城多半传不过来，那就按本城自己的主流理念算
+    // 再按强度掷一次——隔着雪山大漠的邻城多半传不过来，那就按本城自己的主流理念算。
+    // 邻城有没有人看人口(纯净地图下城主也没有实体，多数城一个实体都没有，见 CityLeaderChecks.Peopled)
     private static City ForeignContact(City city)
     {
         if (city.NeighbourCities == null) return null;
         if (!ConnectivitySystem.Ready)
             return city.NeighbourCities.FirstOrDefault(neighbour => neighbour != null && neighbour.Realm != city.Realm &&
-                                                                   neighbour.People.Count > 0);
+                                                                   CityLeaderChecks.Peopled(neighbour));
         City best = null;
         float strongest = -1f;
         foreach (City neighbour in city.NeighbourCities)
         {
-            if (neighbour == null || neighbour.Realm == city.Realm || !(neighbour.People.Count > 0)) continue;
+            if (neighbour == null || neighbour.Realm == city.Realm || !CityLeaderChecks.Peopled(neighbour)) continue;
             float strength = ConnectivitySystem.NeighbourStrength(neighbour, city);
             if (strength < 0f) strength = 1f;
             if (strength <= strongest) continue;
@@ -841,7 +842,7 @@ public static partial class IdeologyPopulationSystem
             if (adults.Count == 0) continue; // 暂时没有读者时，下次年度检查继续尝试。
             HashSet<PartyIdeology> present = new(adults.Select(Get));
             List<PartyIdeology> missing = pending.Where(ideology => !present.Contains(ideology)).ToList();
-            List<Person> candidates = adults.Where(actor => !actor.IsRuler() && !actor.IsCityLeader() &&
+            List<Person> candidates = adults.Where(actor => !actor.IsRulerPerson() && !actor.IsCityLeaderPerson() &&
                 actor.GetFaction()?.IsParty != true).ToList();
             int quota = missing.Count == 0 ? 0 : Mathf.Min(candidates.Count,
                 Mathf.Max(missing.Count, Mathf.RoundToInt(candidates.Count * 0.4f)));

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/WarlordEraSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Rebellion/WarlordEraSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Time = EmpireCraft.Core.FrameClock;
@@ -365,7 +365,7 @@ public static partial class WarlordEraSystem
 
     // 组建政府的先决条件(见 ModernStateFormationSystem.TryUpdate、FormGovernment)
     private static bool CouldFormGovernment(Realm holder) =>
-        holder.HasRuler() && holder.HasMainTitle() &&
+        holder.HasRulerPerson() && holder.HasMainTitle() &&
         !AncientWarfareCompatibility.BlocksEmpireFormation(holder);
 
     // 政府代表的理念：剧本给君主国定死的旗号 → 宪法规定的立国理念 → 共和国的建国理念 → 执政理念
@@ -398,7 +398,6 @@ public static partial class WarlordEraSystem
     private static readonly Queue<long> PendingCores = new();
     private static int _sliceFrame = -1;
 
-#if EC_PENDING
     public static void UpdateWorld(bool force = false)
     {
         if (EmpireWorld.Current == null || EmpireCoreManager.EmpireCores == null) return;
@@ -448,14 +447,12 @@ public static partial class WarlordEraSystem
             }
         }
     }
-#endif
 
 
 
     private static Empire Government(Realm holder) =>
         holder != null && holder.IsEmpire() ? holder.GetEmpire() : null;
 
-#if EC_PENDING
     private static void UpdateCore(EmpireCore core, double now)
     {
         if (core == null || !EmpireCoreManager.EmpireCores.TryGetValue(core.id, out EmpireCore registered) ||
@@ -482,7 +479,6 @@ public static partial class WarlordEraSystem
         // 现代的军阀时期按天下算：只在天下的主核心上算一次
         if (TianxiaSystem.Lead(core) == core) UpdateRealm(core, now);
     }
-#endif
 
     // 以前按帝国核心记的军阀时期(旧档)：并进同一天下的其他核心记着的统一、分裂、中央并到主核心上，原处清掉
     private static void InheritMemberEra(EmpireCore lead)
@@ -503,7 +499,6 @@ public static partial class WarlordEraSystem
         }
     }
 
-#if EC_PENDING
     private static void UpdateRealm(EmpireCore core, double now)
     {
         InheritMemberEra(core);
@@ -608,7 +603,6 @@ public static partial class WarlordEraSystem
         if (central != null) AttractOtherIdeologies(core, held, central);
         UpdateUnification(core, held, total, central, representatives);
     }
-#endif
 
     // 临时政府转正(见 Formalized 上的说明)
     private static void Formalize(EmpireCore core, List<Empire> governments, Empire central, double now)
@@ -725,7 +719,7 @@ public static partial class WarlordEraSystem
     // 天下里的势力：都城在这个天下(按法理所属的核心，零星城并入相邻天下)，或主法理在这个天下的某个核心里
     private static bool IsLocalHolder(EmpireCore lead, Realm holder)
     {
-        if (lead == null || holder == null || holder.IsGone() || Dependent(holder)) return false;
+        if (lead == null || holder == null || holder.IsGone() || Dependent(holder) || Sovereign(holder)) return false;
         if (holder.Capital != null && TianxiaSystem.LeadOf(holder.Capital) == lead) return true;
         KingdomTitle title = holder.GetMainTitle();
         return title != null && MembersOf(lead).Any(member => EmpireCoreManager.ContainsTitle(member, title));
@@ -733,6 +727,9 @@ public static partial class WarlordEraSystem
 
     // 别国的附从：傀儡、属地(连同宗主国不在图上的剧本属地)、流亡政府。不是这个天下自己的势力——不算地方武装、不争中央、
     // 不被易帜归附、不当统一战争的目标(1937 剧本开局冀东、葡属澳门被叫成"某某系军阀")
+    // 剧本写明的主权国家(见 KingdomExtraData.scenario_sovereign)
+    internal static bool Sovereign(Realm kingdom) => kingdom?.Record != null && kingdom.GetOrCreate().scenario_sovereign;
+
     internal static bool Dependent(Realm kingdom) =>
         kingdom?.Record != null && (PuppetStateSystem.IsPuppet(kingdom) || ColonySystem.IsColony(kingdom) ||
                                   ExileGovernmentSystem.IsExiled(kingdom) || kingdom.GetOrCreate().scenario_dependent);
@@ -902,7 +899,7 @@ public static partial class WarlordEraSystem
         {
             if (holder == centralKingdom || !IsLocalHolder(core, holder) || Government(holder) != null ||
                 holder.IsInEmpire() || FeudalVassalService.GetOverlord(holder) != null ||
-                holder.GetRegime()?.type != RegimeType.Modern || !holder.HasRuler() ||
+                holder.GetRegime()?.type != RegimeType.Modern || !holder.HasRulerPerson() ||
                 holder.IsEnemy(centralKingdom) || HolderIdeology(holder) != ideology) continue;
             float chance = AttractionChance * centralHeld / (centralHeld + held[holder]);
             if (EcRandom.value >= chance || !AbsorbDefector(central, holder)) continue;
@@ -926,7 +923,7 @@ public static partial class WarlordEraSystem
         {
             if (holder == centralKingdom || !IsLocalHolder(core, holder) || Government(holder) != null ||
                 holder.IsInEmpire() || FeudalVassalService.GetOverlord(holder) != null ||
-                holder.GetRegime()?.type != RegimeType.Modern || !holder.HasRuler() ||
+                holder.GetRegime()?.type != RegimeType.Modern || !holder.HasRulerPerson() ||
                 holder.IsEnemy(centralKingdom) || HolderIdeology(holder) == ideology ||
                 PartySystem.IdeologyDistance(IdeologyFamilies.StateIdeology(holder), centralStance) >= OppositeIdeologyDistance)
                 continue;
@@ -1001,7 +998,7 @@ public static partial class WarlordEraSystem
             EcRandom.value >= CoalitionChance) return null;
         PartyIdeology centralIdeology = IdeologyFamilies.StateIdeology(centralKingdom);
         List<Realm> members = held.Keys.Where(holder => holder != centralKingdom &&
-                IsLocalHolder(core, holder) && holder.HasRuler() && !holder.HasAlliance() &&
+                IsLocalHolder(core, holder) && holder.HasRulerPerson() && !holder.HasAlliance() &&
                 Government(holder) == null && !holder.IsInEmpire() && !CorpsSystem.CannotFundWar(holder) &&
                 FeudalVassalService.GetOverlord(holder) == null &&
                 holder.GetRegime()?.type == RegimeType.Modern &&
@@ -1074,7 +1071,7 @@ public static partial class WarlordEraSystem
 
     private static bool HasGovernmentTitle(Realm kingdom)
     {
-        if (kingdom == null || kingdom.IsGone() || !kingdom.HasRuler()) return false;
+        if (kingdom == null || kingdom.IsGone() || !kingdom.HasRulerPerson()) return false;
         return ModernStateFormationSystem.TryClaimSeatTitle(kingdom);
     }
 

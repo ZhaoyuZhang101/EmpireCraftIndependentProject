@@ -1,0 +1,546 @@
+Changes made by hand in files the generator writes: capturing a province by all its settlements (five-step settlement
+ladder), rings of walls taken one by one, port battles and fleets on a course, systems told of rebuilt terrain.
+Tools/PortTool/members.py applies every Port/patches/*.patch to the generated files on each run; when the mod changes
+the lines around one, the run stops and the patch has to be redone.
+
+diff --git a/Scripts/GameClassExtensions/CityExtension.cs b/Scripts/GameClassExtensions/CityExtension.cs
+--- a/Scripts/GameClassExtensions/CityExtension.cs
++++ b/Scripts/GameClassExtensions/CityExtension.cs
+@@ -820,6 +820,13 @@ public static partial class CityExtension
+             return false;
+         }
+ 
++        // 多重城墙逐重攻克（逐一进入方能全部占领）：外墙未攻破前，单次推满仅攻入最外层尚存城垣，不直接全城投降
++        if (!EmpireCraft.Core.FrontSystem.IsSurrendering &&
++            EmpireCraft.Core.TownWallDefense.TryInterceptRingCapture(city, occupier, tileZone, out _, out _))
++        {
++            return false;
++        }
++
+         Dictionary<long, List<int>> occupiedStatus = city.GetOrCreate().OccupiedStatus;
+ 
+         if (occupiedStatus == null)
+@@ -1101,7 +1108,7 @@ public static partial class CityExtension
+         return city.GetTileZoneOccupier(tileZone) != null;
+     }
+     // 这座城有没有被谁占着的地块(没有时 GetTileZoneOccupier 对它的每块地都是 null，平滑国界的重画指纹据此跳过逐块查)
+-    internal static bool HasOccupiedZones(this City city)
++    public static bool HasOccupiedZones(this City city)
+     {
+         Dictionary<int, long> ownerMap = city.GetOccupiedZoneOwnerMap();
+         return ownerMap != null && ownerMap.Count > 0;
+@@ -1276,6 +1283,19 @@ public static partial class CityExtension
+             return null;
+         }
+ 
++        // 战争占领规则：必须把首府控制的整个领地内的全部聚落（首府 + 所有下辖县城/小镇/村庄/聚落）
++        // 全部占领，方能完全控制整个大省份；若大省份内仅有首府一座聚落，则打下首府即可直接全控。
++        ProvinceCaptureStatus settlementCapture = ProvinceSettlementSystem.EvaluateCaptureStatus(city);
++        if (settlementCapture.TotalSettlements > 0)
++        {
++            if (!settlementCapture.AllOccupiedByHostiles)
++            {
++                return null;
++            }
++
++            return bestOccupier;
++        }
++
+         float occupiedRateByAllEnemies = (float)allEnemyOccupiedCount / validZoneCount;
+         float requiredRate = city.GetRequiredFinishedCaptureRate(bestOccupier);
+ 
+diff --git a/Scripts/GeneralSystems/Cities/CityPlacementSystem.cs b/Scripts/GeneralSystems/Cities/CityPlacementSystem.cs
+--- a/Scripts/GeneralSystems/Cities/CityPlacementSystem.cs
++++ b/Scripts/GeneralSystems/Cities/CityPlacementSystem.cs
+@@ -73,6 +73,12 @@ public static class CityPlacementSystem
+     public static City Found(Cell zone, Realm owner, City source, City host, out string error)
+     {
+         error = null;
++        // Check the whole province before removing its former title or commissioning a founder.
++        if (zone?.World.Map.NaturalProvinces != null && !WorldOps.CanFoundAt(zone.World, zone.Index, host))
++        {
++            error = LM.Get("city_place_no_land");
++            return null;
++        }
+         string culture = CultureService.GetRealmCulture(owner);
+         if (!CultureService.IsValidCulture(culture)) culture = CultureService.GetMainCulture(source);
+         Person founder = CityPopulationSystem.AbstractPopulationEnabled ? CityPopulationSystem.SpawnOfficial(source, owner) : null;
+diff --git a/Scripts/GeneralSystems/Cities/RuralSettlementSystem.cs b/Scripts/GeneralSystems/Cities/RuralSettlementSystem.cs
+--- a/Scripts/GeneralSystems/Cities/RuralSettlementSystem.cs
++++ b/Scripts/GeneralSystems/Cities/RuralSettlementSystem.cs
+@@ -81,6 +81,7 @@ public static partial class RuralSettlementSystem
+         Pending.Clear();
+         Revision++;
+         SettlementNaming.ResetWorldState();
++        ProvinceSettlementSystem.ResetWorldState();
+     }
+ 
+     public static void Load(List<RuralSettlement> saved)
+@@ -305,7 +306,8 @@ public static partial class RuralSettlementSystem
+ 
+     #region 住人、产粮交税
+ 
+-    public static float Weight(RuralSettlement settlement) => settlement.fort ? 0f : settlement.town ? TownWeight : VillageWeight;
++    public static float Weight(RuralSettlement settlement) =>
++        settlement == null || settlement.fort ? 0f : ProvinceSettlementSystem.PopulationWeight(settlement);
+ 
+     // 本城城外镇村的份数：完好的、毁了的
+     public static (float living, float ruined) Weights(City city)
+@@ -377,24 +379,24 @@ public static partial class RuralSettlementSystem
+     public static City CityOf(RuralSettlement settlement) =>
+         settlement == null ? null : EmpireWorld.Current?.CellAt(settlement.x, settlement.y)?.Zone?.City;
+ 
+-    // 档位：0 村、1 镇、2 有墙大镇
+-    public const int MaxTier = 2;
++    // 档位：0 聚落、1 村庄、2 小镇、3 小城(县城)、4 大城（关城保持 0..2）
++    public const int MaxTier = 4;
+ 
+-    // AI 的毡帐村镇没有有墙大镇(毡帐不筑墙，见 LeaveOldSeat)；小窗口里手动升级不受这一条(有墙的毡帐大营围一圈木栅)
+-    public static int MaxTierOf(RuralSettlement settlement) => settlement?.yurt == true ? 1 : MaxTier;
++    // AI 的毡帐村镇至多升到毡帐小镇(2)
++    public static int MaxTierOf(RuralSettlement settlement) => settlement?.yurt == true ? 2 : MaxTier;
+ 
+     public static int Tier(RuralSettlement settlement) => settlement == null ? 0
+         : settlement.fort ? Math.Max(1, Math.Min(3, settlement.size)) - 1
+-        : !settlement.town ? 0 : settlement.walled ? 2 : 1;
++        : (int)ProvinceSettlementSystem.StageOf(settlement);
+ 
+     public static string TierName(int tier) =>
+-        LM.Get(tier switch { 0 => "settlement_kind_village", 1 => "settlement_kind_town", _ => "settlement_kind_walled_town" });
++        ProvinceSettlementSystem.StageName((SubordinateSettlementStage)Math.Max(0, Math.Min(MaxTier, tier)));
+ 
+-    // 关城按等级叫关隘、关城、雄关；毡帐的叫毡帐村、毡帐镇
++    // 关城按等级叫关隘、关城、雄关；毡帐的叫毡帐村、毡帐镇；普通下辖聚落按五阶(聚落/村庄/小镇/小城/大城)
+     public static string TierName(RuralSettlement settlement) =>
+         settlement?.fort == true ? LM.Get("fort_level_" + Tier(settlement))
+         : settlement?.yurt == true ? LM.Get(settlement.town ? "settlement_kind_yurt_town" : "settlement_kind_yurt_village")
+-        : TierName(Tier(settlement));
++        : ProvinceSettlementSystem.StageName(ProvinceSettlementSystem.StageOf(settlement));
+ 
+     #region 毡帐
+ 
+@@ -482,18 +484,8 @@ public static partial class RuralSettlementSystem
+         tier = Math.Max(0, Math.Min(MaxTier, tier));
+         if (tier == Tier(settlement)) return;
+         City city = CityOf(settlement);
+-        if (settlement.fort) settlement.size = tier + 1;
+-        else
+-        {
+-            settlement.town = tier >= 1;
+-            settlement.walled = tier >= 2;
+-            settlement.size = tier switch
+-            {
+-                0 => 0,
+-                1 => 3,
+-                _ => city != null && city.GetOrCreate().urban_tier >= 3 ? 5 : 4
+-            };
+-        }
++        if (settlement.fort) settlement.size = Math.Max(1, Math.Min(3, tier + 1));
++        else ProvinceSettlementSystem.SetStage(settlement, (SubordinateSettlementStage)tier);
+         Revision++;
+         if (city != null) GameView.Redraw(city);
+     }
+diff --git a/Scripts/GeneralSystems/History/WorldChronicle.cs b/Scripts/GeneralSystems/History/WorldChronicle.cs
+--- a/Scripts/GeneralSystems/History/WorldChronicle.cs
++++ b/Scripts/GeneralSystems/History/WorldChronicle.cs
+@@ -160,7 +160,7 @@ public static class WorldChronicle
+     // 转手发消息的(不是事情本身的出处)
+     private static readonly HashSet<string> Relays = new(StringComparer.Ordinal)
+     {
+-        nameof(WorldChronicle), nameof(News), nameof(WorldNews), nameof(PortedSystems), nameof(TranslateHelper), nameof(EventRecorder),
++        nameof(WorldChronicle), nameof(News), nameof(WorldNews), nameof(PortedSystems), nameof(PortedSystems), nameof(TranslateHelper), nameof(EventRecorder),
+         nameof(EmpireCraft.Core.HistoryRecordSystem)
+     };
+ 
+diff --git a/Scripts/GeneralSystems/Terrain/WildernessSystem.cs b/Scripts/GeneralSystems/Terrain/WildernessSystem.cs
+--- a/Scripts/GeneralSystems/Terrain/WildernessSystem.cs
++++ b/Scripts/GeneralSystems/Terrain/WildernessSystem.cs
+@@ -192,7 +192,7 @@ public static class WildernessSystem
+     // 改过格子、等着重判的地块；有地块被手动放行给了城(见 OnZoneTaken)时类型没变也要重划(_regroup)；
+     // 有事等着(_pending)：头一件、最近一件的时间(真实时间，去抖)
+     private static readonly HashSet<int> Dirty = new();
+-    private static bool _regroup, _pending;
++    private static bool _regroup, _pending, _terrainRebuilt;
+     private static float _firstDirtyAt, _lastDirtyAt, _nextRefresh, _retryAt;
+     private static double _builtAt = -1d;
+     private static int _settlementRevision, _factoryRevision;
+@@ -463,6 +463,14 @@ public static class WildernessSystem
+         Pending();
+     }
+ 
++    // Keep established wilderness titles and names while the next survey rechecks the new terrain.
++    internal static void OnTerrainRebuilt()
++    {
++        if (!_built) return;
++        _terrainRebuilt = true;
++        Pending();
++    }
++
+     private static void Pending()
+     {
+         float now = Time.realtimeSinceStartup;
+@@ -673,7 +681,7 @@ public static class WildernessSystem
+         _releasePending = false;
+         Dirty.Clear();
+         _firstDirtyAt = _lastDirtyAt = _nextRefresh = _retryAt = 0f;
+-        _regroup = _pending = _attachPending = _claimPending = false;
++        _regroup = _pending = _terrainRebuilt = _attachPending = _claimPending = false;
+         _builtAt = -1d;
+         _titleSignature = _politicalSignature = 0L;
+         ForgetIncremental();
+@@ -1085,6 +1093,7 @@ public static class WildernessSystem
+     // reclassifyAll：全图重判(读档、换世界、开关打开)，否则只重判改过格子的地块；force：类型没变也重新连片(村镇厂区变了、地块放行给了城)
+     private static void Build(bool reclassifyAll, bool force)
+     {
++        if (_terrainRebuilt) { reclassifyAll = force = true; _terrainRebuilt = false; }
+         var watch = SimWatch.StartNew();
+         List<Cell> all = EmpireWorld.Current.Zones.All;
+         int size = all.Count;
+diff --git a/Scripts/GeneralSystems/Warfare/CityDistricts.cs b/Scripts/GeneralSystems/Warfare/CityDistricts.cs
+--- a/Scripts/GeneralSystems/Warfare/CityDistricts.cs
++++ b/Scripts/GeneralSystems/Warfare/CityDistricts.cs
+@@ -46,18 +46,56 @@ public static class CityDistricts
+         }
+         if (seats.Count > 0)
+         {
++            var seatZones = new Dictionary<int, int>();
++            foreach ((int key, Cell seat) in seats)
++                if (seat != null && !seatZones.ContainsKey(seat.Index)) seatZones[seat.Index] = key;
++
+             var core = new HashSet<int>(PureMapPatch.BuiltZones(city) ?? new HashSet<int>());
+             Cell center = city.SeatCell()?.Zone;
+             if (center != null) core.Add(center.Index);
++            // Any subordinate settlement anchored on a non-capital zone always retains its own
++            // district identity so capturing the capital alone never swallows a village/county seat.
++            if (center != null) seatZones.Remove(center.Index);
++            foreach (int sz in seatZones.Keys) core.Remove(sz);
++
++            // When NaturalProvinces are active, each province that holds a single settlement
++            // (either the capital or one county settlement) binds all of its tiles to that seat.
++            var provinces = EmpireWorld.Current?.Map?.NaturalProvinces;
++            var provinceKey = new Dictionary<int, int>();
++            if (provinces != null)
++            {
++                void BindProvince(int tileIdx, int key)
++                {
++                    int pid = provinces.ProvinceAt(tileIdx);
++                    if (pid <= 0) return;
++                    if (!provinceKey.TryGetValue(pid, out int existing)) provinceKey[pid] = key;
++                    else if (existing != key) provinceKey[pid] = int.MinValue; // Multiple seats in one province -> Voronoi
++                }
++                if (center != null) BindProvince(center.Index, CoreKey);
++                foreach ((int key, Cell seat) in seats)
++                    if (seat != null && (center == null || seat.Index != center.Index))
++                        BindProvince(seat.Index, key);
++            }
++
+             List<Cell> coreZones = city.Zones.Where(zone => zone != null && core.Contains(zone.Index)).ToList();
+             foreach (Cell zone in city.Zones)
+             {
+                 if (zone == null) continue;
++                if (seatZones.TryGetValue(zone.Index, out int directSeat))
++                {
++                    keys[zone.Index] = directSeat;
++                    continue;
++                }
+                 if (core.Contains(zone.Index))
+                 {
+                     keys[zone.Index] = CoreKey;
+                     continue;
+                 }
++                if (provinces != null && provinceKey.TryGetValue(provinces.ProvinceAt(zone.Index), out int bound) && bound != int.MinValue)
++                {
++                    keys[zone.Index] = bound;
++                    continue;
++                }
+                 int best = CoreKey;
+                 float bestDistance = coreZones.Count == 0 ? float.MaxValue : coreZones.Min(other => Distance(zone, other));
+                 foreach ((int key, Cell seat) in seats)
+diff --git a/Scripts/GeneralSystems/Warfare/CorpsSystem.cs b/Scripts/GeneralSystems/Warfare/CorpsSystem.cs
+--- a/Scripts/GeneralSystems/Warfare/CorpsSystem.cs
++++ b/Scripts/GeneralSystems/Warfare/CorpsSystem.cs
+@@ -513,9 +513,6 @@ public static partial class CorpsSystem
+             }
+         using (FrameProfiler.Measure("征召·军饷"))
+             for (int month = 0; month < span; month++) PayUpkeep(kingdom);
+-        // 视财力换装一支(见 CorpsArmSystem)
+-        using (FrameProfiler.Measure("征召·换装"))
+-            for (int month = 0; month < span; month++) CorpsArmSystem.Monthly(kingdom, kingdom.GetOrCreate().corps);
+         AbsorbLegacyLegions(kingdom);
+         // 禁军空饷、忠诚、不奉诏
+         for (int month = 0; month < span; month++) PalaceArmySystem.Monthly(kingdom);
+diff --git a/Scripts/GeneralSystems/Warfare/FrontLineCleanup.cs b/Scripts/GeneralSystems/Warfare/FrontLineCleanup.cs
+--- a/Scripts/GeneralSystems/Warfare/FrontLineCleanup.cs
++++ b/Scripts/GeneralSystems/Warfare/FrontLineCleanup.cs
+@@ -73,12 +73,12 @@ public static class FrontLineCleanup
+                     if (city.RemoveOccupiedTileZone(occupier, zone)) returned++;
+             }
+         }
+-        // 城主的孤块(城池那片不算)归围住它的占领者
++        // 城主的孤块(含首府或任意完好下辖聚落/村庄/县城的那片不算)归围住它的占领者
+         if (byController.TryGetValue(owner, out List<Cell> held))
+         {
+             foreach (List<Cell> piece in Pieces(held))
+             {
+-                if (seat != null && piece.Contains(seat)) continue;
++                if (ProvinceSettlementSystem.ContainsStandingSettlement(city, piece)) continue;
+                 if (!Cut(owner, piece, troops)) continue;
+                 Realm besieger = Surrounder(piece, owner);
+                 if (besieger == null) continue;
+@@ -133,8 +133,13 @@ public static class FrontLineCleanup
+             Cell zone = Frontier.Dequeue();
+             if (troops.TryGetValue(zone.Index, out List<Realm> here) && here.Any(kingdom => FrontSystem.Friendly(side, kingdom))) return false;
+             City city = zone.City;
+-            if (city?.Record != null && !city.IsGone() && city.SeatCell()?.Zone == zone && FrontSystem.Friendly(side, FrontSystem.Controller(zone)))
+-                return false;
++            if (city?.Record != null && !city.IsGone() && FrontSystem.Friendly(side, FrontSystem.Controller(zone)))
++            {
++                if (city.SeatCell()?.Zone == zone) return false;
++                var inZone = RuralSettlementSystem.InZone(zone);
++                for (int i = 0; i < inZone.Count; i++)
++                    if (inZone[i] != null && !inZone[i].cleared && !inZone[i].fort && inZone[i].ruined_at < 0d) return false;
++            }
+             foreach (Cell next in zone.NeighboursAll ?? Array.Empty<Cell>())
+             {
+                 if (next == null || Seen.Contains(next.Index) || SeaRegionSystem.IsSea(next) || TerrainSystem.Impassable(next) ||
+diff --git a/Scripts/GeneralSystems/Warfare/FrontSystem.Smooth.cs b/Scripts/GeneralSystems/Warfare/FrontSystem.Smooth.cs
+--- a/Scripts/GeneralSystems/Warfare/FrontSystem.Smooth.cs
++++ b/Scripts/GeneralSystems/Warfare/FrontSystem.Smooth.cs
+@@ -269,7 +269,7 @@ public static partial class FrontSystem
+         Cell center = city.SeatCell()?.Zone;
+         targets = Outskirts(city, side, targets, center, defended);
+         if (targets.Count == 0) return null;
+-        return targets.OrderBy(candidate => CenterOrder(city, candidate, center, defended))
++        return targets.OrderBy(candidate => CenterOrder(city, candidate, center, defended, side))
+             .ThenBy(candidate => WallBetween(side, candidate, spearheads) ? 1 : 0)
+             .ThenByDescending(FlankOrder)
+             .ThenByDescending(candidate => (candidate.Neighbours ?? Array.Empty<Cell>())
+@@ -390,6 +390,7 @@ public static partial class FrontSystem
+         {
+             Realm occupier = city.GetTileZoneOccupier(zone);
+             if (occupier != null) city.RemoveOccupiedTileZone(occupier, zone);
++            TownWallDefense.ClearCapturedRings(city, zone.Index);
+             SmoothBorders.Settle(zone);
+             // 这一片一并收回(见 CityDistricts)
+             RetakeDistrict(city, side, zone, push.Free);
+@@ -409,6 +410,14 @@ public static partial class FrontSystem
+             Realm current = city.GetTileZoneOccupier(zone);
+             if (current != null && current != owner) city.RemoveOccupiedTileZone(current, zone);
+             bool occupied = city.AddOccupiedTileZone(occupier, zone, landing: true);
++            if (!occupied && TownWallDefense.LastInterceptedRingCapture)
++            {
++                // 刚攻入外重城垣：重置推进条，攻方须继续逐层突破下一道内墙方能全面占领！
++                push.Progress = 0.08f;
++                push.Direction = 1;
++                Paint(push, zone);
++                return;
++            }
+             SmoothBorders.Settle(zone);
+             if (!occupied) settled = PushEnd.SettleFailed;
+             // 这一片(村镇四周或城区)一并到手；城区那片就是主城池，陷落即整城投降(见 OnZoneTaken)
+diff --git a/Scripts/GeneralSystems/Warfare/FrontSystem.cs b/Scripts/GeneralSystems/Warfare/FrontSystem.cs
+--- a/Scripts/GeneralSystems/Warfare/FrontSystem.cs
++++ b/Scripts/GeneralSystems/Warfare/FrontSystem.cs
+@@ -1843,8 +1843,8 @@ public static partial class FrontSystem
+             Cell center = city.SeatCell()?.Zone;
+             targets = Outskirts(city, attacker, targets, center, defended);
+             if (targets.Count == 0) break;
+-            // 不隔城墙的先推(见 FrontSystem.Wall)
+-            Cell zone = targets.OrderBy(candidate => CenterOrder(city, candidate, center, defended))
++            // 不隔城墙的先推(见 FrontSystem.Wall)，且优先向尚未占领的聚落（首府/县城/村庄）推进
++            Cell zone = targets.OrderBy(candidate => CenterOrder(city, candidate, center, defended, attacker))
+                 .ThenBy(candidate => WallBetween(attacker, candidate, spearheads) ? 1 : 0)
+                 .ThenByDescending(FlankOrder)
+                 .ThenByDescending(candidate => (candidate.Neighbours ?? Array.Empty<Cell>())
+@@ -1874,9 +1874,15 @@ public static partial class FrontSystem
+     private static bool Beside(IEnumerable<CorpsData> corps, Cell zone) =>
+         zone != null && corps != null && corps.Any(entry => CorpsSystem.ZoneDistance(CorpsSystem.Zone(entry), zone) <= 1f);
+ 
+-    // 挑推进的地块：守军还在时城池(城区那片)放到最后，守军溃散后先取城池
+-    private static int CenterOrder(City city, Cell candidate, Cell center, bool defended) =>
+-        !CityDistricts.SameDistrict(city, candidate, center) ? 1 : defended ? 2 : 0;
++    // 挑推进的地块：守军还在时主城首府放到最后、先取外围村镇与县城；
++    // 守军溃散后优先直取尚未占领的聚落（含首府、县城、小镇、村庄、聚落），加快全控大省份。
++    private static int CenterOrder(City city, Cell candidate, Cell center, bool defended, Realm attacker = null)
++    {
++        bool isCapitalDistrict = CityDistricts.SameDistrict(city, candidate, center);
++        if (defended) return isCapitalDistrict ? 2 : (ProvinceSettlementSystem.IsUnoccupiedSettlementZone(city, candidate, attacker) ? 0 : 1);
++        if (isCapitalDistrict) return 0;
++        return ProvinceSettlementSystem.IsUnoccupiedSettlementZone(city, candidate, attacker) ? 0 : 1;
++    }
+ 
+     // 守军还在、城外还有别的片没打下：城区那片(主城池)先不打，只打城外
+ #if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
+@@ -1913,14 +1919,16 @@ public static partial class FrontSystem
+         }
+     }
+ 
+-    // 占下一块地(CityExtension.AddOccupiedTileZone 每次都调)：是主城池(城区那片，没有村镇的城就是城心那块)就举城投降
++    // 占下一块地(CityExtension.AddOccupiedTileZone 每次都调)：
++    // 必须把首府控制的整个领地内的全部聚落（首府 + 所有下辖县城/小镇/村庄/聚落）全部占领，才能全控整个大省份；
++    // 若大省份内仅有首府一座聚落，则打下首府即满足全部占领条件，直接全控投降。
+     [ThreadStatic] private static bool _surrendering;
+ 
+     public static void OnZoneTaken(City city, Realm occupier, Cell zone)
+     {
+         Realm owner = city?.Realm;
+         if (_surrendering || owner == null || zone == null || !Hostile(occupier, owner)) return;
+-        if (!CityDistricts.SameDistrict(city, zone, city.SeatCell()?.Zone)) return;
++        if (!ProvinceSettlementSystem.AreAllSettlementsOccupiedBySide(city, occupier)) return;
+         Surrender(city, occupier, owner);
+     }
+ 
+diff --git a/Scripts/GeneralSystems/Warfare/NavySystem.cs b/Scripts/GeneralSystems/Warfare/NavySystem.cs
+--- a/Scripts/GeneralSystems/Warfare/NavySystem.cs
++++ b/Scripts/GeneralSystems/Warfare/NavySystem.cs
+@@ -308,8 +308,8 @@ public static partial class NavySystem
+     // 港口被封锁：港外任一海区在敌方手里
+     public static bool IsBlockaded(City city)
+     {
+-        if (!CorpsSystem.Enabled || city?.Realm == null || !IsPort(city)) return false;
+-        return SeaRegionSystem.RegionsAround(city).Any(region => HostileControl(city.Realm, region));
++        if (city?.Realm == null) return false;
++        return EeCityMilitarySystem.PortAccess(EmpireWorld.Current, city) == EePortAccess.Blockaded;
+     }
+ 
+     // 本国(连同宗主中央)可用的出海口
+@@ -406,11 +406,12 @@ public static partial class NavySystem
+     }
+ 
+     // 每个港口一支舰队；港口丢了，舰队改驻别的港口，没有港口就逐月损耗
+-    private static void Organize(Realm kingdom, List<City> ports, double now)
++    internal static void Organize(Realm kingdom, List<City> ports, double now)
+     {
+         List<FleetData> list = Of(kingdom);
+         foreach (FleetData fleet in list.ToList())
+         {
++            if (fleet.localBattle != null) continue;
+             City home = Home(fleet);
+             if (home != null && home.Realm == kingdom && IsPort(home)) continue;
+             // 母港转给了同一帝国的另一成员(战时代管交中央、划省设行政区)：舰队跟着港口走。以前并进本国别的港，
+@@ -426,13 +427,14 @@ public static partial class NavySystem
+                 list.Remove(fleet);
+                 fleet.kingdom_id = owner.Key;
+                 List<FleetData> theirs = Of(owner);
+-                FleetData existing = theirs.FirstOrDefault(entry => entry.home_city_id == home.Key);
++                FleetData existing = theirs.FirstOrDefault(entry => entry.home_city_id == home.Key && entry.localBattle == null);
+                 if (existing != null)
++                    EeCityMilitarySystem.MergeFleet(existing, owner, fleet, kingdom);
++                else
+                 {
+-                    existing.warships += fleet.warships;
+-                    existing.transports += fleet.transports;
++                    EeCityMilitarySystem.RecordFleetDesigns(fleet, kingdom);
++                    theirs.Add(fleet);
+                 }
+-                else theirs.Add(fleet);
+                 continue;
+             }
+             City other = ports.Where(port => list.All(existing => existing == fleet || existing.home_city_id != port.Key))
+@@ -453,13 +455,13 @@ public static partial class NavySystem
+             if (fleet.warships + fleet.transports <= 0) Disband(kingdom, fleet);
+         }
+         // 同一港口多支舰队并成一支
+-        foreach (var group in list.GroupBy(fleet => fleet.home_city_id).Where(group => group.Count() > 1).ToList())
++        foreach (var group in list.Where(fleet => fleet.localBattle == null)
++                     .GroupBy(fleet => fleet.home_city_id).Where(group => group.Count() > 1).ToList())
+         {
+             FleetData keep = group.OrderByDescending(fleet => fleet.warships).First();
+             foreach (FleetData extra in group.Where(fleet => fleet != keep).ToList())
+             {
+-                keep.warships += extra.warships;
+-                keep.transports += extra.transports;
++                EeCityMilitarySystem.MergeFleet(keep, kingdom, extra, kingdom);
+                 Disband(kingdom, extra);
+             }
+         }
+@@ -486,6 +488,7 @@ public static partial class NavySystem
+             if (port == null) continue;
+             RemoveFlagship(fleet);
+             Of(kingdom).Remove(fleet);
++            EeCityMilitarySystem.RecordFleetDesigns(fleet, kingdom);
+             fleet.kingdom_id = member.Key;
+             fleet.home_city_id = port.Key;
+             Of(member).Add(fleet);
+@@ -533,6 +536,7 @@ public static partial class NavySystem
+         }
+         foreach (FleetData fleet in Of(kingdom))
+         {
++            if (fleet.localBattle != null) continue;
+             City home = Home(fleet);
+             if (home == null || !IsPort(home) || fleet.task == "retreat" && fleet.region_id != HomeRegion(fleet)?.Id) continue;
+             // 没有码头的沿海港口按最低一级
+@@ -581,7 +585,7 @@ public static partial class NavySystem
+ 
+     private static void Assign(Realm kingdom)
+     {
+-        List<FleetData> list = Of(kingdom);
++        var list = Of(kingdom).Where(fleet => fleet.localBattle == null).ToList();
+         foreach (FleetData fleet in list)
+             if (fleet.org <= RetreatOrg && fleet.task != "retreat")
+             {
+@@ -593,7 +597,9 @@ public static partial class NavySystem
+         foreach (FleetData fleet in list.Where(fleet => fleet.task == "retreat"))
+         {
+             fleet.target_region_id = HomeRegion(fleet)?.Id ?? fleet.region_id;
+-            if (fleet.org >= 60f && fleet.region_id == fleet.target_region_id) fleet.task = "port";
++            if (fleet.org >= 60f && fleet.region_id == fleet.target_region_id &&
++                (fleet.ee_course_tile < 0 || fleet.zone_id == EeCityMilitarySystem.FindPortSeaTile(EmpireWorld.Current, Home(fleet))))
++                fleet.task = "port";
+         }
+         if (!war)
+         {
+@@ -658,6 +664,8 @@ public static partial class NavySystem
+     {
+         foreach (FleetData fleet in Of(kingdom))
+         {
++            // Campaign fleets update the region when their physical hulls enter it.
++            if (fleet.localBattle != null || fleet.ee_course_tile >= 0) continue;
+             SeaRegionSystem.Region current = SeaRegionSystem.Get(fleet.region_id);
+             SeaRegionSystem.Region target = SeaRegionSystem.Get(fleet.target_region_id);
+             if (current == null)
+@@ -683,15 +691,17 @@ public static partial class NavySystem
+     {
+         foreach (FleetData fleet in Of(kingdom))
+         {
++            if (fleet.localBattle != null) continue;
+             bool inPort = fleet.region_id == HomeRegion(fleet)?.Id;
+             fleet.org = Mathf.Min(100f, fleet.org + (inPort ? PortOrg : SeaOrg));
+         }
+     }
+ 
+     // 海战：同一海区里敌对的两方(各取与主力友好的舰队)交战
+-    private static void Fight(double now)
++    internal static void Fight(double now)
+     {
+-        var byRegion = All().Where(entry => entry.fleet.warships + entry.fleet.transports > 0 && entry.fleet.region_id >= 0)
++        var byRegion = All().Where(entry => entry.fleet.localBattle == null && entry.fleet.task != "retreat" &&
++                entry.fleet.warships + entry.fleet.transports > 0 && entry.fleet.region_id >= 0)
+             .GroupBy(entry => entry.fleet.region_id).ToList();
+         foreach (var group in byRegion)
+         {
+@@ -866,6 +876,7 @@ public static partial class NavySystem
+ 
+     private static void StepZone(FleetData fleet)
+     {
++        if (fleet.localBattle != null || fleet.ee_course_tile >= 0) return;
+         SeaRegionSystem.Region region = SeaRegionSystem.Get(fleet.region_id);
+         Cell target = region?.Center;
+         if (target == null) return;
+diff --git a/Scripts/GeneralSystems/Warfare/SeaRegionSystem.cs b/Scripts/GeneralSystems/Warfare/SeaRegionSystem.cs
+--- a/Scripts/GeneralSystems/Warfare/SeaRegionSystem.cs
++++ b/Scripts/GeneralSystems/Warfare/SeaRegionSystem.cs
+@@ -80,6 +80,13 @@ public static class SeaRegionSystem
+         if (_seaAtBuild[zone.Index] != IsSea(zone)) _dirty = true;
+     }
+ 
++    internal static void OnTerrainRebuilt()
++    {
++        _world = null;
++        _dirty = true;
++        ShoreCache.Clear();
++    }
++
+     // 城的海岸：本城临海的陆上地块(中心格坐标)及外面海区所在的水域；Offset 是离城心最远的一处(按距离粗筛用)。
+     // 水师辐射量到对方最近的海岸，不量城心(玩家反馈"两个隔海的国家一千五百年没打下来"：城心在内陆几十格的城，
+     // 隔着窄海也"够不着")。按城缓存，一个月或城的地块数变了重算

@@ -21,7 +21,7 @@ namespace EmpireCraft.Core
         public static readonly List<WorldLaw> All = new List<WorldLaw>();
         static WorldLaw Law(string id, bool on) { var law = new WorldLaw(id, on); All.Add(law); return law; }
 
-        // The mod's own laws with its defaults (EmpireCraftWorldLawLibrary @ 10d66ff6).
+        // The mod's own laws with its defaults (EmpireCraftWorldLawLibrary @ 2965dd88).
         public static readonly WorldLaw RealisticAge = Law("realistic_age", true);
         public static readonly WorldLaw TransmigrantArrival = Law("transmigrant_arrival", false);
         public static readonly WorldLaw PreventCityDestroy = Law("prevent_city_destroy", true);
@@ -44,6 +44,7 @@ namespace EmpireCraft.Core
         public static readonly WorldLaw FixedCityBorders = Law("fixed_city_borders", false);
         public static readonly WorldLaw SurnameDynasty = Law("surname_dynasty", false);
         public static readonly WorldLaw DejureFirst = Law("dejure_first", true);
+        public static readonly WorldLaw FixedTitleWeight = Law("fixed_title_weight", false);
         public static readonly WorldLaw EnforceLaws = Law("enforce_laws", true);
         public static readonly WorldLaw BanRebellion = Law("ban_rebellion", false);
         public static readonly WorldLaw BanDiplomacy = Law("ban_diplomacy", false);
@@ -67,5 +68,5 @@ namespace EmpireCraft.Core
 
     // How a person died, as the ported systems record it. People here die of age or by a
     // system's hand; the rest are labels those systems may write into a biography.
-    public enum DeathCause : byte { Other, Age, Weapon, Fire, Water, Starvation, Poison, Plague, Infection, Tumor, Explosion, Eaten }
+    public enum DeathCause : byte { Other, Age, Weapon, Fire, Water, Starvation, Poison, Plague, Infection, Tumor, Explosion, Eaten, AshFever, Acid, Drowning }
 }

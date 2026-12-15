@@ -47,6 +47,8 @@ public class EmpireData : RecordData
     public double last_guoren_riot_at = -1d;
     // 本朝另刻的受命宝(装备，见 ImperialSealSystem)
     public long imperial_seal_lesser_item_id = -1L;
+    // 受命宝只记在账上(2026-12-02 君主改纯数据：皇帝没有实体时不造装备，见 ImperialSealSystem)
+    public bool imperial_seal_lesser_held;
     // 上次修氏族志、抑豪强的时间(见 GentrySystem)
     public double gentry_register_at = -1d;
     public double gentry_curbed_at = -1d;
@@ -73,6 +75,12 @@ public class EmpireData : RecordData
     public long founder_actor_id { get; set; } = -1L;
     [DefaultValue(-1L)]
     public long dynasty_founder_actor_id { get; set; } = -1L;
+    // 开国之君、本朝开国之君的族谱身份(2026-12-01 第 6 期)：单位编号会失效(并回人口、落成换了编号)，有身份的按身份认人；
+    // 旧档为 -1，每年按单位编号认回补上(见 Empire.BackfillPersonIdentities)
+    [DefaultValue(-1L)]
+    public long founder_identity_id { get; set; } = -1L;
+    [DefaultValue(-1L)]
+    public long dynasty_founder_identity_id { get; set; } = -1L;
     // 绝嗣裂土时据地称帝、承接了旧朝廷的积弊(见 InterregnumSystem.InheritDecline)：开国之君没有开国气象
     public bool inherited_decline { get; set; }
     public string founder_kingdom_name { get; set; }
@@ -110,9 +118,13 @@ public class EmpireData : RecordData
     // 与旧朝同名时加的方位前缀、改用天下之名(普世之名、唯一合法政府)前的本名
     public int name_source;
     public long named_core_id = -1L;
+    // 西方封建帝国都城不在称帝法理里、按都城所在法理改号前的国号(没改过为空，见 CapitalLossNamingSystem)
+    public string capital_named_before = "";
     // 国号来由的补充(帝国界面左栏)：握着首府、却因别国已用其名而没用上的帝国法理；因是地名而没用上的王国法理
     public string name_blocked_core = "";
     public string name_place_title = "";
+    // 攀附同姓前代国号的姓(刘氏称汉、李氏称唐，见 RealmNamingSystem.SelectAncestralName)
+    public string ancestral_surname = "";
     public string founding_prefix = "";
     public string rival_name_prefix = "";
     public string pre_tianxia_name = "";
@@ -160,12 +172,19 @@ public class EmpireData : RecordData
     public double partial_grant_at = -1d;
     // 世界地图开局就奉别教的阿拉伯一线帝国(那时还没有伊斯兰)：不强改国教，自己皈依伊斯兰后去掉(见 CaliphateFaith)
     public bool pre_caliphate_faith;
+    // 剧本定下的君主称谓样式(见 WorldMapPolity.style)：sultan 苏丹、shah 沙阿。中央的国号后缀、君主称号与更替之乱等史书文字
+    // 改用带 "_<样式>" 的译文键(奥斯曼帝国、苏丹，不称哈里发国、哈里发)，没有那个译文的照文化(见 DynastyNaming.CultureVariant)
+    public string title_style = "";
+    // 多元帝国称帝国(见 MultiethnicTitleRules、DynastyNaming.YearlyMultiethnic)：每年重定，改了就重取国号后缀
+    public bool multiethnic_title;
     // 大分裂冷却(见 UpheavalGuard，用户 2026-10-21 选)：最近一次大分裂(汗位/哈里发/苏丹更替之乱、雄主身后分裂、应仁之乱、
     // 土崩瓦解、宗室另立)真走掉成员的时间；-1 没有(旧档读进来也是 -1)
     public double last_upheaval_at = -1d;
     // 异族之地(见 ForeignLandSystem)：未同化的异族人口占治下人口几成(隔海的加权，年度快照，扣正统用)；
     // 正统跌破五十时出兵镇压三代未附之地的时间(压住一年)
     public float foreign_land_share;
+    // 兼领称号(见 CoTitleSystem)：本号之外兼领的共主之号；旧档没有，读进来为空
+    public List<EmpireCraft.Core.CoTitleHold> co_titles = new();
     public double foreign_suppressed_at = -1d;
     // 土崩瓦解(见 ProvincialCollapseSystem.TryFall)：这一回起义各省(首义 + 响应)离开时带走的城数，收束时只按它算帝国还剩多少；
     // -1 为没记过(旧档瓦解进行到一半读进来，收束时按起义各省眼下的城数估)，首义时清零
@@ -210,6 +229,8 @@ public class EmpireData : RecordData
 
     public bool is_allow_normal_to_exam = true; 
     public bool has_year_name = false;
+    // 帝国设置里亲手关掉了年号：每年补开年号(见 Empire.AdoptCourtNames)不再给它打开
+    public bool year_name_off_by_player = false;
 
     public long empire;
     public long last_core_kingdom_id { get; set; } = -1L;
@@ -237,6 +258,8 @@ public class EmpireData : RecordData
     public int tribal_war_merit { get; set; }
     // 禅让旧档清理做过了(见 ShanrangSystem.DropInterimReigns)
     public bool shanrang_cleaned { get; set; }
+    // 历任流官身上没来路的国公收回过了(见 GovernorPeerageCleanup)；旧档没有，读进来为 false
+    public bool governor_peerage_cleaned { get; set; }
     public double center_loss_timestamp { get; set; } = -1L;
     public bool is_center_lost { get; set; } = false;
 
@@ -427,6 +450,10 @@ public class EmpireAddition
 public class EmpireCraftHistory
 {
     public long id { get; set; }
+    // 这位君主的族谱身份(2026-12-01 第 6 期)：单位编号会失效(并回人口、落成换了编号)，定谥、判在世、头像按它认人；
+    // 旧档为 -1，按单位编号认回补上(见 Empire.ReignPerson)
+    [DefaultValue(-1L)]
+    public long identity_id { get; set; } = -1L;
     public string empire_name { get; set; }
     public string dynasty_name { get; set; }
     public string empire_full_name { get; set; }
@@ -443,6 +470,8 @@ public class EmpireCraftHistory
     // 共和国元首的任期(与君主的在位记录分开显示，不按姓氏分朝代)；office_title 为当时的元首称号(总统、主席……)
     public bool is_republic { get; set; }
     public string office_title { get; set; } = "";
+    // 这一朝兼领过的称号(规则编号，见 CoTitleSystem)；没有为 null
+    public List<string> co_titles { get; set; }
 
     // 在位生平统计(谥法依据，见 ReignRecordSystem / PosthumousNameGenerator)；-1 表示旧档没有记录
     public int start_cities { get; set; } = -1;
@@ -461,7 +490,9 @@ public class EmpireCraftHistory
     // 君主资质(RulerQualitySystem.Grade 的名字)与在位期间是否被权臣、外戚挟制，谥号用
     public string ruler_grade { get; set; } = "";
     public bool was_controlled { get; set; }
-    // 怎么继的位：废立(deposed)、兵变夺位(coup)、诸王争位(strife)、宫廷政变(palace_coup)；空为照常继位(世系图标出，见 DynastyLineageWindow)
+    // 起居注记下、没被删改的过失(见 QingyiSystem.Diary)：多了得恶谥
+    public int diary_faults { get; set; }
+    // 怎么继的位：废立(deposed)、兵变夺位(coup)、诸王争位(strife)、宫廷政变(palace_coup)；空为照常继位(世系图标出，见 NationAnnals)
     public string succession_note { get; set; } = "";
 
     public List<string> initial_cities = new List<string>();
@@ -471,6 +502,8 @@ public class EmpireCraftHistory
 public class RegnalRecord
 {
     public long actor_id = -1L;
+    // 族谱身份(2026-12-01 第 6 期)：同一人落成换了编号再即位不算第二位；旧档为 -1，按单位编号认回补上
+    public long identity_id = -1L;
     public long clan_id = -1L;
     public string given_name = "";
 }
@@ -483,5 +516,8 @@ public class HistoryDescription
     public double timestamp = -1L;
     public long actor_id = -1L;
     public long kingdom_id = -1L;
+    // 类别(WorldChronicle.Kinds 之一，国史页筛选用)；旧档、剧本写的没有
+    public string kind;
+    public bool ShouldSerializekind() => !string.IsNullOrEmpty(kind);
 }
 }

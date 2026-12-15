@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/RuralSettlementSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Cities/RuralSettlementSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -468,7 +468,7 @@ public static partial class RuralSettlementSystem
 #if EC_REPLACED // written by hand for this game: see Assets/EmpireCraft/Core/Seams
     public static float FortFactor(City city, Cell zone)
     {
-        if (All.Count == 0 || city?.Zones == null || zone == null) return 1f;
+        if (All.Count == 0 || city?.zones == null || zone == null) return 1f;
         int best = 0;
         foreach (Cell part in CityDistricts.ZonesOf(city, zone))
             foreach (RuralSettlement settlement in InZone(part))

@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/RealmNamingSystem.Founding.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Naming/RealmNamingSystem.Founding.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -12,7 +12,8 @@ namespace EmpireCraft.Core
 //   ① 中兴沿用旧号(皇族接续，见 Empire.ReplaceEmpire)、复国用祖号(方位或"后"，见 SelectRestorationName)；
 //   ② 帝国法理：据有它三分之二、占着它的首府(旧都)、它眼下无主且这个名字没人在用 → 用帝国法理名；几个都够格取主法理所在的那个；
 //      名字已有人用、或它还归现存帝国 → 算挑战、僭越(建伪法理)，转③；挑战、去帝号战争、绝嗣裂土等非称帝剧情的不走这一步；
-//   ③ 自家王国法理名：主法理，其次都城所在的王国法理(据点)；起义军打了前朝旗号的用前朝号；
+//   ③ 自家王国法理名：手里跟起家法理同系的各块里最重要的那块(用户 2026-12-13，见 TitleImportanceSystem)，
+//      没有合用的照旧主法理、都城所在的王国法理(据点)；起义军打了前朝旗号的用前朝号；
 //   ③' 先封王再受禅(用户 2026-11-10 "每次莫名其妙篡位的用的都是美号, 美号尽量留给游牧吧, 华夏有自己的规则"，问答选"先封王再受禅")：
 //      自家的法理都是地名，或篡位的权臣手里没有封国，以籍贯(宗族郡望)、驻地为本，就近取一块不是地名的王国法理封为某王，
 //      以封国为国号(曹魏、司马晋、刘宋、杨隋)。地名照旧不当国号(见 PlaceTitle)，找不到才用美号(见 EnfeoffedName)；
@@ -24,16 +25,181 @@ namespace EmpireCraft.Core
 // 现代政体、原始部落不在此列(另有命名)。
 public static partial class RealmNamingSystem
 {
-    public const int SourceGrandName = 5, SourceRebelBanner = 6, SourceUsurper = 7, SourceEnfeoffed = 9;
+    public const int SourceGrandName = 5, SourceRebelBanner = 6, SourceUsurper = 7, SourceEnfeoffed = 9, SourceAncestral = 10;
+
+    // 攀附同姓前代(用户 2026-12-12 "也可以攀附历史国家如果姓氏相同""就像成国改汉，还有南汉一样")：
+    // 刘渊、刘知远、刘䶮称汉，李昪称唐，皆以同姓自托前代之胄、以系人心。本天下亡了的同姓王朝六成攀附(再用加方位，南汉、后唐)；
+    // 没有的，照历代同姓国号表(Culture_Huaxia/HuaxiaAncestralDynasties.csv)三成五攀附
+    private const float AncestralFallenChance = 0.6f, AncestralHistoricChance = 0.35f;
+    // 立国后改号攀附(李寿改成为汉、刘䶮改越为汉)：每年这个机会
+    private const float AncestralRenameChance = 0.03f;
 
     // 起义军打前朝旗号的机会
     private const float RebelBannerChance = 0.3f;
+    // 前朝旗号只打亡国不过这么多年、且统治过起事之地的(红巾军在中原复宋、绿林在关东复汉)：
+    // 以前打的是本天下最近亡的那一朝，不论远近，关中起事打出江南吴国的旗号(用户 2026-12-12 转群友"这么远""这个姓从没称帝过")
+    private const int RebelBannerMaxYears = 200;
 
     // 挑战称帝(去帝号战争，见 ImperialLegitimacyChallengeService.StartChallenge)：以自家王国法理名称帝，不走复国、帝国法理
     private static int _challengeFounding;
 
     public static void BeginChallengeFounding() => _challengeFounding++;
     public static void EndChallengeFounding() => _challengeFounding = Math.Max(0, _challengeFounding - 1);
+
+    // 天下裂土、强藩据地称帝(见 InterregnumSystem.TryFracture；用户 2026-12-12 转群友"权臣篡位后分裂，国号不对""为什么称帝没有用法理")：
+    // 照称帝的规矩先看②帝国法理(据有哪片地方的帝国法理首府就用它的名，如据荆州称楚)；原是行政区的，州名、道名
+    // (荆州、广州、幽州)是地名不当国号，转③'就近封一块古国式的王国法理。以前不走②，拿行政区名当了国号，满地"荆州朝""广州朝"
+    private static int _fractureFounding;
+    // 改掉地名国号时重走定号(见 TryRetitlePlaceName)
+    private static int _retitling;
+    private static string _fractureRegionName;
+
+    public static void BeginFractureFounding(string regionName)
+    {
+        _fractureFounding++;
+        _fractureRegionName = EmpireCoreManager.NormalizeCoreName(regionName);
+    }
+
+    public static void EndFractureFounding()
+    {
+        _fractureFounding = Math.Max(0, _fractureFounding - 1);
+        if (_fractureFounding == 0) _fractureRegionName = null;
+    }
+
+    // 改国号(用户 2026-12-12 "而是用的城市名称""就算临时称帝了名字不对后续也可以改国号")：华夏帝国的国号是城名、州名这类地名的
+    // (旧存档里裂土称帝的"荆州朝""广州朝"，或别的路子漏进来的)，每年一检(见 CapitalLossNamingSystem.TryYearlyScan)，
+    // 照称帝选号重取：②握着首府的帝国法理名 → ③自家不是地名的王国法理名 → ③'就近受封 → ④美号；
+    // 剧本定的、玩家自定的、持普世之名的不动。自家伪法理也叫这个地名的，法理名跟着改
+    public static bool TryRetitlePlaceName(Empire empire)
+    {
+        if (!Enabled || empire?.data == null || empire.IsGone() || empire.IsArchived()) return false;
+        Realm kingdom = empire.CoreKingdom;
+        if (kingdom?.Record == null || kingdom.IsGone() || kingdom.Capital == null || !IsHuaxia(empire) || !UsesFoundingRules(kingdom))
+            return false;
+        if (kingdom.HasCustomCountryNaming() || empire.data.name_source == SourceScenario || HoldsUniversal(empire)) return false;
+        // 冠着失都方位、或让过号的不改(改号会清掉方位，收复旧都时又按旧前缀还原，见 CapitalLossNamingSystem、Contest.Yield)
+        if (empire.data.capital_loss_prefix_applied || empire.data.title_claim_yielded) return false;
+        string old = EmpireCoreManager.NormalizeCoreName(empire.GetEmpireName());
+        if (string.IsNullOrWhiteSpace(old) || !IsPlaceName(old)) return false;
+        string oldFull = empire.GetEmpireFullName();
+        // 按称帝定号的同一套顺序重取(帝国法理 → 攀附同姓 → 自家王国法理 → 就近受封 → 美号)，只是不走复国、前朝旗号
+        int oldSource = empire.data.name_source;
+        long oldCore = empire.data.named_core_id;
+        string oldPre = empire.data.directPre, oldPlace = empire.data.name_place_title,
+            oldBlocked = empire.data.name_blocked_core, oldSurname = empire.data.ancestral_surname;
+        _retitling++;
+        EmpireFoundingNameChoice choice;
+        try { choice = SelectHuaxiaName(empire, kingdom, null, EmpireFormationRoute.None); }
+        finally { _retitling--; }
+        string name = choice?.Name;
+        if (string.IsNullOrWhiteSpace(name) || string.Equals(name, old, StringComparison.Ordinal) || IsPlaceName(name))
+        {
+            empire.data.name_source = oldSource;
+            empire.data.named_core_id = oldCore;
+            empire.data.directPre = oldPre;
+            empire.data.name_place_title = oldPlace;
+            empire.data.name_blocked_core = oldBlocked;
+            empire.data.ancestral_surname = oldSurname;
+            return false;
+        }
+        empire.data.name_place_title = old;
+        empire.SetEmpireName(name, preserveEmpireType: true);
+        // 自家的伪法理(裂土、挑战称帝另立的)也叫这个地名的，跟着改
+        EmpireCore own = EmpireCoreManager.Get(empire);
+        if (own != null && own.false_core_against_empire_id > 0 &&
+            string.Equals(EmpireCoreManager.NormalizeCoreName(own.name), old, StringComparison.Ordinal) && !CoreNameTaken(name))
+            own.name = name;
+        string text = string.Format(LM.Get("realm_retitle_place_history"), oldFull, empire.GetEmpireFullName());
+        EventRecorder.Record(empire, text);
+        LogService.LogInfo($"[EmpireCraft][改国号] {text}");
+        return true;
+    }
+
+    // 君主的姓：照族谱记的姓(见 SurnameInheritanceSystem.SurnameOf)
+    private static string Surname(PersonView ruler) => SurnameInheritanceSystem.SurnameOf(ruler.Identity)?.Trim() ?? "";
+
+    // 历代同姓国号表里这个姓能攀附的国号("刘|汉"、"萧|梁/齐"，按当前语言)。
+    // 并列的用 / 隔开：加载器按逗号切列，格里有逗号整份表就读不进来
+    private static List<string> HistoricAncestralNames(string surname)
+    {
+        var result = new List<string>();
+        if (string.IsNullOrWhiteSpace(surname) || GameData.Folder == null) return result;
+        string path = global::System.IO.Path.Combine(GameData.Folder, "Locales", "Cultures", "Culture_Huaxia",
+            "HuaxiaAncestralDynasties.csv");
+        if (!global::System.IO.File.Exists(path)) return result;
+        foreach (string key in OnomasticsHelper.getKeysFromPath(path) ?? new List<string>())
+        {
+            string entry = LM.Get(key);
+            int bar = entry?.IndexOf('|') ?? -1;
+            if (bar <= 0) continue;
+            if (!entry.Substring(0, bar).Split('/').Any(part => string.Equals(part.Trim(), surname, StringComparison.Ordinal))) continue;
+            result.AddRange(entry.Substring(bar + 1).Split('/').Select(part => part.Trim()).Where(part => part.Length > 0));
+        }
+        return result;
+    }
+
+    // 能攀附的同姓前代国号：本天下亡了的同姓王朝优先，其次历代同姓国号；眼下有人用的、地名不算
+    private static string AncestralName(string surname, EmpireCore lead, Empire except, out bool fallen)
+    {
+        fallen = false;
+        if (string.IsNullOrWhiteSpace(surname)) return null;
+        foreach (var pair in FallenDynasties(lead))
+        {
+            if (!string.Equals(EmpireCoreManager.NormalizeCoreName(pair.Value.surname), surname, StringComparison.Ordinal)) continue;
+            if (NameInUse(pair.Key, except) || IsPlaceName(pair.Key)) continue;
+            fallen = true;
+            return pair.Key;
+        }
+        return HistoricAncestralNames(surname).FirstOrDefault(name => !NameInUse(name, except) && !IsPlaceName(name));
+    }
+
+    private static EmpireFoundingNameChoice SelectAncestralName(Empire empire, Realm kingdom, EmpireCore lead)
+    {
+        string surname = Surname(kingdom.RulerPerson());
+        string name = AncestralName(surname, lead, empire, out bool fallen);
+        if (string.IsNullOrWhiteSpace(name) ||
+            EcRandom.value >= (fallen ? AncestralFallenChance : AncestralHistoricChance)) return null;
+        empire.data.name_source = SourceAncestral;
+        empire.data.ancestral_surname = surname;
+        MarkReuse(empire, kingdom, name, lead);
+        LogService.LogInfo($"[EmpireCraft][选定国号] {kingdom.GetKingdomName()} {surname}氏攀附同姓前代，号 {name}");
+        return new EmpireFoundingNameChoice(name, EmpireFoundingNameSource.Ancestral, surname);
+    }
+
+    // 立国后改号攀附同姓前代(李寿改成为汉、刘䶮改越为汉)：发家法理名、受封国名、美号、篡位封国起的号才改；
+    // 剧本定的、玩家自定、复国承祖号、据帝国法理为号、持普世之名的不改。每年一检(见 CapitalLossNamingSystem.TryYearlyScan)
+    public static bool TryAncestralRename(Empire empire)
+    {
+        if (!Enabled || empire?.data == null || empire.IsGone() || empire.IsArchived()) return false;
+        Realm kingdom = empire.CoreKingdom;
+        if (kingdom?.Record == null || kingdom.IsGone() || kingdom.Capital == null || !IsHuaxia(empire) || !UsesFoundingRules(kingdom))
+            return false;
+        int source = empire.data.name_source;
+        if (source != SourceKingdomTitle && source != SourceEnfeoffed && source != SourceGrandName && source != SourceUsurper) return false;
+        if (kingdom.HasCustomCountryNaming() || HoldsUniversal(empire)) return false;
+        if (empire.data.capital_loss_prefix_applied || empire.data.title_claim_yielded) return false;
+        if (EcRandom.value >= AncestralRenameChance) return false;
+        EmpireCore lead = TianxiaSystem.LeadOf(kingdom.Capital);
+        string surname = Surname(kingdom.RulerPerson());
+        string name = AncestralName(surname, lead, empire, out _);
+        string old = EmpireCoreManager.NormalizeCoreName(empire.GetEmpireName());
+        if (string.IsNullOrWhiteSpace(name) || string.Equals(name, old, StringComparison.Ordinal)) return false;
+        string oldFull = empire.GetEmpireFullName();
+        empire.data.name_source = SourceAncestral;
+        empire.data.ancestral_surname = surname;
+        empire.data.named_core_id = -1L;
+        MarkReuse(empire, kingdom, name, lead);
+        empire.SetEmpireName(name, preserveEmpireType: true);
+        string text = string.Format(LM.Get("realm_ancestral_rename_history"), kingdom.RulerPerson().Name, surname, name, oldFull,
+            empire.GetEmpireFullName());
+        EventRecorder.Record(empire, text);
+        LogService.LogInfo($"[EmpireCraft][改国号] {text}");
+        return true;
+    }
+
+    private static bool FractureRegionName(string name) =>
+        _fractureFounding > 0 && !string.IsNullOrWhiteSpace(_fractureRegionName) &&
+        string.Equals(EmpireCoreManager.NormalizeCoreName(name), _fractureRegionName, StringComparison.Ordinal);
 
     private static bool UsesFoundingRules(Realm kingdom)
     {
@@ -47,11 +213,11 @@ public static partial class RealmNamingSystem
     {
         if (!UsesFoundingRules(kingdom)) return null;
         EmpireCore lead = TianxiaSystem.LeadOf(kingdom.Capital);
-        bool proclaim = route != EmpireFormationRoute.None && _challengeFounding == 0;
+        bool proclaim = (route != EmpireFormationRoute.None || _fractureFounding > 0 || _retitling > 0) && _challengeFounding == 0;
         bool lineage = route is EmpireFormationRoute.Restoration or EmpireFormationRoute.Dominion or
             EmpireFormationRoute.Legitimacy or EmpireFormationRoute.Seal;
         // ① 复国：复国一类路线照旧；自立、霸权这些路线，国君出自亡国不满百年的前朝皇族、旧号没人在用，也打旧号
-        if (proclaim && (lineage || OldDynastyHeir(kingdom.Ruler, empire)))
+        if (proclaim && _retitling == 0 && (lineage || OldDynastyHeir(RulerPersonText.ClanOf(kingdom.RulerPerson()), empire)))
         {
             EmpireFoundingNameChoice restored = SelectRestorationName(empire, kingdom, DominionCore(kingdom), riseCore);
             if (restored != null) return restored;
@@ -73,10 +239,12 @@ public static partial class RealmNamingSystem
             }
             empire.data.name_blocked_core = CoreName(SeatCore(kingdom, empire));
         }
+        // ②' 攀附同姓前代
+        if (proclaim && SelectAncestralName(empire, kingdom, lead) is EmpireFoundingNameChoice ancestral) return ancestral;
         // ③ 起义军打的前朝旗号
-        if (_challengeFounding == 0 && SelectBannerName(empire, kingdom) is EmpireFoundingNameChoice banner) return banner;
+        if (_challengeFounding == 0 && _retitling == 0 && SelectBannerName(empire, kingdom) is EmpireFoundingNameChoice banner) return banner;
         // ③ 自家王国法理名(地名起的王国法理不当帝国号)
-        string own = OwnTitleName(kingdom, out string place);
+        string own = OwnTitleName(kingdom, empire, out string place);
         empire.data.name_place_title = place ?? "";
         if (!string.IsNullOrWhiteSpace(own))
         {
@@ -85,13 +253,13 @@ public static partial class RealmNamingSystem
             return new EmpireFoundingNameChoice(own, EmpireFoundingNameSource.MainTitle);
         }
         // ③' 先封王再受禅：自家法理都是地名的，就近封一块古国式的王国法理
-        string enfeoffed = EnfeoffedName(empire, BaseCities(kingdom.Ruler, kingdom), kingdom.Cities);
+        string enfeoffed = EnfeoffedName(empire, BaseCities(kingdom.RulerPerson(), kingdom), kingdom.Cities);
         if (!string.IsNullOrWhiteSpace(enfeoffed))
         {
             empire.data.name_source = SourceEnfeoffed;
             MarkReuse(empire, kingdom, enfeoffed, lead);
             LogService.LogInfo($"[EmpireCraft][选定国号] {kingdom.GetKingdomName()} 自家法理是地名，就近封于 {enfeoffed}");
-            return new EmpireFoundingNameChoice(enfeoffed, EmpireFoundingNameSource.MainTitle);
+            return new EmpireFoundingNameChoice(enfeoffed, EmpireFoundingNameSource.Enfeoffed);
         }
         // ④ 美号
         string grand = PickGrandName(CultureService.GetRealmCulture(kingdom), lead, kingdom.Key, out string grandPrefix);
@@ -110,6 +278,14 @@ public static partial class RealmNamingSystem
                !NameInUse(CoreName(core), founding) && !IsPlaceName(CoreName(core))
             ? core
             : null;
+    }
+
+    // 这块王国法理上面够格当国号的帝国法理(韩赵魏之上的晋)：据有它首府的称帝就用它的名字，同系打头的那块是退路。
+    // 只看法理本身，不管眼下归谁、名字有没有别国在用(界面用，见 KingdomTitleWindow 的排位)
+    public static EmpireCore NameCore(KingdomTitle title)
+    {
+        EmpireCore core = title == null ? null : EmpireCoreManager.LawfulCoreOf(title);
+        return IsFormalCore(core) && EmpireCoreControl.GetHolders(core).total >= RealmNameRules.CoreNameMinCities && !IsPlaceName(CoreName(core)) ? core : null;
     }
 
     // 握着首府的帝国法理(至少三城)：主法理所在的那个优先，其次据城多的
@@ -135,9 +311,9 @@ public static partial class RealmNamingSystem
     }
 
     // 国君是不是前朝皇族的后人(分家往上找，见 RestorationHouse)、可以打旧号
-    private static bool OldDynastyHeir(Person king, Empire founding)
+    internal static bool OldDynastyHeir(SpecificClan kingClan, Empire founding)
     {
-        SpecificClan house = RestorationHouse(king, founding);
+        SpecificClan house = RestorationHouse(kingClan, founding);
         if (house == null) return false;
         double fall = house.empire_fall_timestamp;
         return RealmNameRules.TakesOldName(fall >= 0d, fall >= 0d ? GameClock.YearsSince(fall) : 0,
@@ -152,14 +328,20 @@ public static partial class RealmNamingSystem
                                                                                string.Equals(other.GetEmpireName(), name, StringComparison.Ordinal)) == true;
 
     // ③ 自家王国法理名：发家的主法理，其次都城所在的王国法理(据点)；照地名起的跳过，place 带回第一个跳过的
-    private static string OwnTitleName(Realm kingdom, out string place)
+    // 同系里最重要的那块别国已用作国号的轮到下一块
+    private static string OwnTitleName(Realm kingdom, Empire founding, out string place)
     {
         place = null;
+        foreach (KingdomTitle title in TitleImportanceSystem.HeldKin(kingdom))
+        {
+            string name = EmpireCoreManager.NormalizeCoreName(title.data.name);
+            if (!string.IsNullOrWhiteSpace(name) && !PlaceTitle(title) && !FractureRegionName(name) && !NameInUse(name, founding)) return name;
+        }
         foreach (KingdomTitle title in new[] { kingdom.GetMainTitle(), kingdom.Capital?.GetTitle() })
         {
             string name = EmpireCoreManager.NormalizeCoreName(title?.data?.name);
             if (string.IsNullOrWhiteSpace(name)) continue;
-            if (!PlaceTitle(title)) return name;
+            if (!PlaceTitle(title) && !FractureRegionName(name)) return name;
             place ??= name;
         }
         return "";
@@ -320,7 +502,7 @@ public static partial class RealmNamingSystem
     {
         if (WorldLaws.SurnameDynasty?.IsEnabled() == true)
         {
-            string surname = kingdom.Ruler?.GetSpecificClan()?.name?.Trim() ?? "";
+            string surname = RulerPersonText.ClanOf(kingdom.RulerPerson())?.name?.Trim() ?? "";
             if (!string.IsNullOrWhiteSpace(surname) && !string.Equals(surname, former.surname?.Trim(), StringComparison.Ordinal))
                 return surname;
         }
@@ -361,7 +543,7 @@ public static partial class RealmNamingSystem
     {
         if (!Enabled || rebels?.Record == null || rebels.HasMainTitle() || !IsHuaxia(rebels) || rebels.Capital == null) return;
         if (EcRandom.value >= RebelBannerChance) return;
-        (string name, long coreId) = FormerDynasty(TianxiaSystem.LeadOf(rebels.Capital), origin);
+        (string name, long coreId) = FormerDynasty(TianxiaSystem.LeadOf(rebels.Capital), origin, rebels.Capital);
         if (string.IsNullOrWhiteSpace(name)) return;
         var extra = rebels.GetOrCreate();
         extra.rebel_banner_name = name;
@@ -371,7 +553,7 @@ public static partial class RealmNamingSystem
     }
 
     // 前朝：本天下当前在位王朝之前、已亡的那一朝(最近亡的)，名字与在位王朝不同、眼下没人在用
-    private static (string name, long coreId) FormerDynasty(EmpireCore lead, Empire reigning)
+    private static (string name, long coreId) FormerDynasty(EmpireCore lead, Empire reigning, City place)
     {
         if (lead == null || ModClass.EMPIRE_MANAGER == null) return ("", -1L);
         string current = reigning?.GetEmpireName() ?? "";
@@ -394,6 +576,8 @@ public static partial class RealmNamingSystem
             if (string.IsNullOrWhiteSpace(name) || string.Equals(name, current, StringComparison.Ordinal) || NameInUse(name, null)) continue;
             EmpireCore core = AncestralCore(clan);
             if (core == null || TianxiaSystem.Lead(core) != lead) continue;
+            if (GameClock.YearsSince(clan.empire_fall_timestamp) > RebelBannerMaxYears) continue;
+            if (place != null && !EmpireCoreManager.GetCities(core).Contains(place)) continue;
             if (ModClass.EMPIRE_MANAGER.Any(empire => empire?.data != null && !empire.IsGone() && !empire.IsArchived() &&
                                                       SpecificClanManager.SameLineage(empire.EmpireSpecificClan, clan))) continue;
             best = clan;
@@ -473,10 +657,13 @@ public static partial class RealmNamingSystem
     }
 
     // 籍贯与驻地：宗族郡望(世家的郡望之城，否则族人最早定居的城)、本人所在的城、本国都城
-    private static List<City> BaseCities(Person actor, Realm kingdom)
+    private static List<City> BaseCities(Person actor, Realm kingdom) => BaseCities(PersonView.Of(actor), kingdom);
+
+    // 按人(君主没有实体的看族谱的宗族、记下的所在城)
+    private static List<City> BaseCities(PersonView actor, Realm kingdom)
     {
         var result = new List<City>();
-        SpecificClan clan = actor?.Record == null ? null : actor.GetSpecificClan();
+        SpecificClan clan = RulerPersonText.ClanOf(actor);
         if (clan != null)
         {
             long seat = clan.gentry_seat_city_id;
@@ -484,8 +671,8 @@ public static partial class RealmNamingSystem
                 seat = clan.city_settle_since.OrderBy(pair => pair.Value).First().Key;
             if (seat >= 0 && EmpireWorld.Current.CityByKey(seat) is City home) result.Add(home);
         }
-        if (actor?.City != null) result.Add(actor.City);
-        if (actor?.Realm?.Capital != null) result.Add(actor.Realm.Capital);
+        if (actor.City != null) result.Add(actor.City);
+        if (actor.Realm?.Capital != null) result.Add(actor.Realm.Capital);
         if (kingdom?.Capital != null) result.Add(kingdom.Capital);
         return result;
     }

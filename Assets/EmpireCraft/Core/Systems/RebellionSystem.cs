@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/RebellionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Rebellion/RebellionSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using System;
 using System.Collections.Generic;
@@ -78,12 +78,14 @@ public static class RebellionSystem
         _ => 1f
     };
 
-#if EC_PENDING
-    public static bool CanContinueCityPlot(Person actor, bool forced = false)
+    public static bool CanContinueCityPlot(Person actor, bool forced = false) =>
+        actor != null && CanContinueCityPlot(actor.City, actor.Realm, actor.IsRulerPerson(), forced);
+
+    // 按城、国判(谋叛按人认，发起人可以没有实体，见 EmpireCraftPlotsAddition)：city 发起人所在的城，kingdom 发起人的国，
+    // ruler 发起人是本国之主
+    public static bool CanContinueCityPlot(City city, Realm kingdom, bool ruler, bool forced = false)
     {
-        City city = actor?.City;
-        Realm kingdom = actor?.Realm;
-        if (actor == null || actor.IsRuler() || city == null || city.IsGone() || city.Realm != kingdom ||
+        if (ruler || city == null || city.IsGone() || city.Realm != kingdom ||
             !CanAttempt(kingdom) || !CityStabilitySystem.CanRise(city) ||
             city == kingdom.Capital && (kingdom.GetEmpire() == null || kingdom.IsEmpire()))
             return false;
@@ -92,7 +94,6 @@ public static class RebellionSystem
         return CityValueRules.CanRebelWhileContent(value) &&
                city.GetLoyalty() <= CityValueRules.GetIsolationRebellionLoyaltyThreshold(value);
     }
-#endif
 
     public static RebellionCauseData Capture(Realm origin, City city, string reasonKey, string detail = "")
     {
@@ -147,7 +148,7 @@ public static class RebellionSystem
         string text = string.Format(LM.Get("rebellion_cause_history"), rebel.GetKingdomFullName(), details,
             cause.origin_name, Metrics(cause));
         Empire origin = cause.origin_empire_id >= 0 ? ModClass.EMPIRE_MANAGER?.Get(cause.origin_empire_id) : null;
-        EventRecorder.Record(origin, text, rebel.Ruler, rebel);
+        EventRecorder.Record(origin, text, rebel.RulerPerson(), rebel);
     }
 
     // 原版提示的左右列互不避让；说明放左列并短行换行，数值单独放右列。

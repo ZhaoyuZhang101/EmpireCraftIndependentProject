@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/CityPlanEditing.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Cities/CityPlanEditing.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System.Collections.Generic;
@@ -6,7 +6,7 @@ using System.Collections.Generic;
 namespace EmpireCraft.Core
 {
 
-// 城池全图的规划编辑(用户 2026-10-28 要一个全屏的"城池"界面，"玩家可以随意改城的画法"；界面见 UI/Windows/CityPlanScreen)：
+// 城池全图的规划编辑(用户 2026-10-28 要一个全屏的"城池"界面，"玩家可以随意改城的画法"；界面见 UI/Windows/Cities/CityPlanScreen)：
 // 城区地块并入/划出、宫城挪位、城墙/护城河开关、中轴与四门挪位、坊市疏密、换个样子(换布局种子)、撤销、交还规矩；功能建筑盖、拆。
 //   · 改过的记作"手动规划"，存在城里(CityExtraData.plan_*)，城市以后长大、改建不覆盖，直到交还规矩；
 //   · 头一回改就进入手动城区(用户 2026-10-28 "要实际改变实际领地的, 但是城市的领土是不会变得, 但是要显示出城市的实际面积形状,
@@ -432,7 +432,18 @@ public static class CityPlanEditing
 
     // 换个样子：布局种子错开一份(城的轮廓、干道、街巷、宅基地、城外新添村镇的落点都随它；已有的村镇不挪，见 UrbanFabric.SeedOf)。
     // 手动城区的城城区按表，不随种子变
+    // 现代国家城里的宫城：保留(古迹) ↔ 拆除(见 PureMapPatch.Government)。不进撤销栈，再点一下改回来
 #if EC_PENDING
+    public static string ToggleHeritage(City city)
+    {
+        if (!Editable(city, out string reason)) return reason;
+        if (!PureMapPatch.ModernStateCity(city)) return LM.Get("city_plan_heritage_not_modern");
+        CityExtension.CityExtraData extra = city.GetOrCreate();
+        extra.heritage_state = extra.heritage_state == 2 ? 1 : 2;
+        Changed(city, false);
+        return string.Format(LM.Get(extra.heritage_state == 2 ? "city_plan_heritage_razed" : "city_plan_heritage_kept"), city.GetCityName());
+    }
+
     public static string Reroll(City city)
     {
         if (!Editable(city, out string reason)) return reason;
@@ -687,7 +698,7 @@ public static class CityPlanEditing
         for (int tx = 0; tx < w; tx++)
         {
             Cell tile = EmpireWorld.Current.CellAt(minX + tx, minY + ty);
-            EcColor32 color = PureMapPatch.TerrainColor(tile);
+            EcColor32 color = MapTone.Washed(PureMapPatch.TerrainColor(tile));
             bool mine = tile?.Zone != null && tile.Zone.City == city;
             own[ty * w + tx] = mine;
             if (mine && tile.Type != null && !tile.Type.Liquid)

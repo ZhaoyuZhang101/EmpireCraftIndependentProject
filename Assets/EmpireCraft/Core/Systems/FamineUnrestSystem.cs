@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/FamineUnrestSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Rebellion/FamineUnrestSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -42,7 +42,6 @@ public static class FamineUnrestSystem
     // 本年各国卷入饥民起义的城数(按原国，不存档；读档后从零算)
     private static readonly Dictionary<long, (double since, int cities)> RebelCities = new();
 
-#if EC_PENDING
     public static void Tick()
     {
         if (EmpireWorld.Current == null) return;
@@ -70,7 +69,6 @@ public static class FamineUnrestSystem
             LogService.LogWarning($"[EmpireCraft][饥荒] 结算失败: {exception.Message}");
         }
     }
-#endif
 
     public static bool InFamine(City city)
     {
@@ -115,7 +113,6 @@ public static class FamineUnrestSystem
         return now >= since && GameClock.YearsSince(since) < 1;
     }
 
-#if EC_PENDING
     private static void Yearly()
     {
         var byEmpire = new Dictionary<Empire, (int prolonged, int total)>();
@@ -159,10 +156,8 @@ public static class FamineUnrestSystem
         }
         foreach (var pair in byEmpire) Announce(pair.Key.CoreKingdom, pair.Key, pair.Value.prolonged, pair.Value.total);
     }
-#endif
 
     // 一国一年的饥民起义：起事处数按民怨，次序打乱；起成一处就把接壤的连荒城成片拉进同一支饥民军
-#if EC_PENDING
     private static void Uprisings(Realm kingdom, List<(City city, float chance, bool disaster)> candidates)
     {
         float grievance = PopularGrievance.Index(kingdom);
@@ -185,10 +180,8 @@ public static class FamineUnrestSystem
             Rally(kingdom, rebel, city);
         }
     }
-#endif
 
     // 合流：从起事城出发，沿相邻城一圈圈找本国连荒的城入伙(都城除外，到本年上限为止)
-#if EC_PENDING
     private static void Rally(Realm origin, Realm rebel, City seat)
     {
         var seen = new HashSet<City> { seat };
@@ -216,7 +209,6 @@ public static class FamineUnrestSystem
         if (empire?.data != null && !empire.IsGone()) empire.RecordHistory(directContent: text);
         TranslateHelper.LogEventOnly(text, origin);
     }
-#endif
 
     // 大饥荒：记入史书、正统下降；退去再记一笔
     private static void Announce(Realm kingdom, Empire empire, int prolonged, int total)

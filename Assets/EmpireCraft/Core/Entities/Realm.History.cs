@@ -46,6 +46,21 @@ namespace EmpireCraft.Core
         }
 
         public List<NameEntry> past_names => null;
+
+        // When the present ruler took the throne (the base game's timestamp_king_rule): the latest founding, accession or
+        // new dynasty in the annals; -1 when the annals have none.
+        public double timestamp_king_rule
+        {
+            get
+            {
+                if (World == null) return -1d;
+                double since = -1d;
+                foreach (AnnalEntry entry in World.Annals.Entries)
+                    if (entry.A == Id && (entry.Kind == AnnalKind.RealmFounded || entry.Kind == AnnalKind.Accession || entry.Kind == AnnalKind.NewDynasty))
+                        since = entry.Month;
+                return since;
+            }
+        }
     }
 
     // One ruler of a realm, as WorldBox keeps them on the kingdom: when he came to the throne and when it passed on.

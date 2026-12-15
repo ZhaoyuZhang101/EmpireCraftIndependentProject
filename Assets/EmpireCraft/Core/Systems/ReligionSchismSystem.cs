@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ReligionSchismSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Religion/ReligionSchismSystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using Vector2 = EmpireCraft.Core.EcVector2;
@@ -59,7 +59,6 @@ public static class ReligionSchismSystem
 
     private static Realm ModRealm(Realm kingdom) => kingdom?.GetEmpire()?.CoreKingdom ?? kingdom;
 
-#if EC_PENDING
     public static void YearlyPass()
     {
         if (EmpireWorld.Current?.Religions == null || ModClass.IS_CLEAR) return;
@@ -74,7 +73,6 @@ public static class ReligionSchismSystem
         }
         TryNativeTurns();
     }
-#endif
 
     #region 异文明立教
 
@@ -84,7 +82,7 @@ public static class ReligionSchismSystem
         {
             Realm core = empire?.CoreKingdom;
             if (empire?.data == null || empire.IsGone() || empire.IsArchived() || !Alive(core) || !core.HasReligion() ||
-                core.Capital == null || empire.Emperor?.Record == null || !empire.Emperor.Alive ||
+                core.Capital == null || !empire.EmperorPerson.Alive ||
                 AncientWarfareCompatibility.Owns(core) || empire.countCities() < SchismMinCities) continue;
             Religion current = core.Religion;
             string sphere = ReligionSphere.SphereOfCulture(CultureService.GetRealmCulture(core));
@@ -109,8 +107,22 @@ public static class ReligionSchismSystem
     // 从外来宗教分出本国教会：中心在帝都，天下记本文明，帝国各国各城当场改奉
     private static void NationalChurch(Empire empire, Religion old, string sphere)
     {
+        // 皇帝本人立教(原版 newReligion 要实体)：纯数据皇帝这时落成在都城，办完并回(见 KingdomRulerSummon)
+        Person head = KingdomRulerSummon.Take(empire, null, out bool fresh);
+        if (head == null) return;
+        try
+        {
+            NationalChurch(empire, old, sphere, head);
+        }
+        finally
+        {
+            KingdomRulerSummon.Release(head, fresh);
+        }
+    }
+
+    private static void NationalChurch(Empire empire, Religion old, string sphere, Person head)
+    {
         Realm core = empire.CoreKingdom;
-        Person head = empire.Emperor;
         City capital = core.Capital;
         if (head.City != capital) head.JoinCity(capital);
         Religion church = EmpireWorld.Current.Religions.NewReligion(head, false);
@@ -188,7 +200,7 @@ public static class ReligionSchismSystem
     {
         Realm core = empire?.CoreKingdom;
         if (empire?.data == null || empire.IsGone() || empire.IsArchived() || !Alive(core) || core.Capital == null ||
-            empire.Emperor?.Record == null && core.Ruler?.Record == null ||
+            !empire.HasEmperorPerson() ||
             PapacySystem.ReligionOf(empire) != religion || empire.countCities() < SchismMinCities) return false;
         if (!PapacySystem.IsWestern(empire) &&
             ReligionSphere.SphereOfCulture(CultureService.GetRealmCulture(core)) != ReligionSphere.SphereOf(religion)) return false;
@@ -248,8 +260,22 @@ public static class ReligionSchismSystem
 
     private static bool EasternSplit(Empire empire, Religion old, City oldHoly, string reference)
     {
+        // 同 NationalChurch：皇帝本人立教，纯数据皇帝这时落成，办完并回
+        Person head = KingdomRulerSummon.Take(empire, null, out bool fresh);
+        if (head == null) return false;
+        try
+        {
+            return EasternSplit(empire, old, oldHoly, reference, head);
+        }
+        finally
+        {
+            KingdomRulerSummon.Release(head, fresh);
+        }
+    }
+
+    private static bool EasternSplit(Empire empire, Religion old, City oldHoly, string reference, Person head)
+    {
         Realm core = empire.CoreKingdom;
-        Person head = empire.Emperor ?? core.Ruler;
         City capital = core.Capital;
         if (head?.Record == null || !head.Alive || capital == null) return false;
         if (head.City != capital) head.JoinCity(capital);
@@ -330,7 +356,7 @@ public static class ReligionSchismSystem
         {
             Religion ismaili = IslamicSchismSystem.OnShiaContest(old, claimant, followers, out string split);
             if (ismaili != null && split != null && empire.data != null)
-                empire.RecordHistory(directContent: split, actorId: claimant.Ruler?.Key ?? -1L, kingdomId: claimant.Key);
+                empire.RecordHistory(directContent: split, actorId: claimant.RulerPerson().Id, kingdomId: claimant.Key);
             return;
         }
         if (!ReligionSphere.IsNative(old)) return;
@@ -345,17 +371,23 @@ public static class ReligionSchismSystem
             string joined = string.Format(LM.Get("shia_contest_join_log"), claimant.GetKingdomName(), existing.Name, old.Name);
             TranslateHelper.LogEventMessage(joined, claimant);
             ReligionChronicle.Record(old, existing, ReligionChronicle.KindSchism, joined);
-            if (empire.data != null) empire.RecordHistory(directContent: joined, actorId: claimant.Ruler?.Key ?? -1L, kingdomId: claimant.Key);
+            if (empire.data != null) empire.RecordHistory(directContent: joined, actorId: claimant.RulerPerson().Id, kingdomId: claimant.Key);
             LogService.LogInfo($"[EmpireCraft][宗教] {claimant.GetKingdomName()} 争位，投向{existing.Name}");
             return;
         }
         if (EcRandom.value >= ShiaChance) return;
-        Person head = claimant.Ruler;
         City capital = claimant.Capital;
-        if (head?.Record == null || !head.Alive || capital == null) return;
+        if (capital == null) return;
+        // 争位之君本人立教：纯数据君主这时落成，办完并回(见 KingdomRulerSummon)
+        Person head = KingdomRulerSummon.Take(claimant, null, out bool freshHead);
+        if (head?.Record == null || !head.Alive) return;
         if (head.City != capital) head.JoinCity(capital);
         Religion shia = EmpireWorld.Current.Religions.NewReligion(head, false);
-        if (shia?.data == null) return;
+        if (shia?.data == null)
+        {
+            KingdomRulerSummon.Release(head, freshHead);
+            return;
+        }
         shia.data.name = ReligionFaith.PickName("shia", 1) ?? shia.data.name;
         shia.SetCity(capital);
         var shiaData = shia.GetOrCreate();
@@ -374,6 +406,7 @@ public static class ReligionSchismSystem
         ReligionChronicle.Record(old, shia, ReligionChronicle.KindSchism, text);
         if (empire.data != null) empire.RecordHistory(directContent: text, actorId: head.Key, kingdomId: claimant.Key);
         LogService.LogInfo($"[EmpireCraft][宗教] {claimant.GetKingdomName()} 争位，另奉{shia.Name}(分自{old.Name})");
+        KingdomRulerSummon.Release(head, freshHead);
     }
 
     #endregion
@@ -396,7 +429,7 @@ public static class ReligionSchismSystem
     private static void ConvertKingdom(Realm kingdom, Religion old, Religion church)
     {
         kingdom.SetReligion(church);
-        if (kingdom.Ruler?.Record != null && kingdom.Ruler.Alive && kingdom.Ruler.Religion == old) kingdom.Ruler.SetReligion(church);
+        RulerPersonText.SetReligion(kingdom.RulerPerson(), church, old);
         foreach (City city in kingdom.Cities.ToList())
             if (city?.Record != null && !city.IsGone() && city.Religion == old) BackgroundReligionSystem.Convert(city, church, old);
     }

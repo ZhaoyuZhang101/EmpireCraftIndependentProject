@@ -1,4 +1,4 @@
-// Generated from the EmpireCraft mod: Scripts/GeneralSystems/ColonySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
+// Generated from the EmpireCraft mod: Scripts/GeneralSystems/Dependencies/ColonySystem.cs. Do not edit by hand: Tools/PortTool/members.py rewrites it;
 // see Port/manifest.json and Tools/PortTool.
 using Mathf = EmpireCraft.Core.EcMath;
 using System;
@@ -57,11 +57,13 @@ public static class ColonySystem
     private static bool TakesMetropoleCulture(int kind) => kind is ColonyState.Governorate or ColonyState.Company;
 
     // 近代殖民列强：能当宗主国(远洋航海)，又是近代国家(见 StateModernization.IsModernPower)；立保护国、租借港口的战争要求只有它们提
-    public static bool ColonialPower(Realm kingdom) => CanColonize(kingdom) && StateModernization.IsModernPower(kingdom);
+    public static bool ColonialPower(Realm kingdom) => !TechnologySystem.PremodernLocked &&
+        CanColonize(kingdom) && StateModernization.IsModernPower(kingdom);
 
     // 可租的港口城：有船坞或临海、不是都城，挑户数最多的
-    public static City LeaseTarget(Realm kingdom) =>
-        kingdom?.Cities?.Where(city => city?.Record != null && !city.IsGone() && city != kingdom.Capital && Port(city))
+    public static City LeaseTarget(Realm lessee, Realm kingdom) =>
+        kingdom?.Cities?.Where(city => city?.Record != null && !city.IsGone() && city != kingdom.Capital && Port(city) &&
+                                      DistantOverseas(lessee, city))
             .OrderByDescending(PeaceTermRules.CityValue).FirstOrDefault();
 
     public static bool Port(City city)
@@ -101,7 +103,8 @@ public static class ColonySystem
     }
 
     // 外交归宗主、不自行宣战的：保护国、委任统治地、租借地(见 WarGate)
-    public static bool ForeignAffairsByMetropole(Realm kingdom) =>
+    // 宗主国不在图上的剧本属地也一样(东亚半幅的英属印度以前自己发动统一战争，并了英属锡兰、缅甸，还打起了世界大战)
+    public static bool ForeignAffairsByMetropole(Realm kingdom) => AbsentMetropole(kingdom) ||
         Of(kingdom)?.kind is ColonyState.Protectorate or ColonyState.Mandate or ColonyState.Lease && MetropoleOf(kingdom) != null;
 
     // 建殖民城时挡住建城后的钩子(见 CityPatch.CityBuilt)；殖民地起兵独立时放行开战闸(见 WarReach.MayDeclare)
@@ -140,7 +143,6 @@ public static class ColonySystem
         war?.Record != null && MetropoleOf(war.GetMainAttacker()) is Realm metropole && metropole == war.GetMainDefender();
 
     // 参战闸：不站到自己宗主、自己殖民地的对面(殖民地自己的独立战争除外)
-#if EC_PENDING
     public static bool JoinsAgainstKin(War war, Realm kingdom, bool attackers)
     {
         if (war?.Record == null || kingdom == null || IsIndependenceWar(war)) return false;
@@ -153,7 +155,6 @@ public static class ColonySystem
         }
         return false;
     }
-#endif
 
     #endregion
 
@@ -213,9 +214,11 @@ public static class ColonySystem
     }
 
     // 能当宗主国：独立国或帝国核心、不是别人的殖民地、本国采纳了远洋航海
-    private static bool CanColonize(Realm kingdom) =>
+    public static bool CanColonize(Realm kingdom) =>
         kingdom?.Capital != null && !kingdom.IsGone() && kingdom.IsCivilized() && !IsColony(kingdom) &&
-        (!kingdom.IsInEmpire() || kingdom.IsEmpire()) && TechnologySystem.RealmHasTech(kingdom, OceanTech);
+        (!kingdom.IsInEmpire() || kingdom.IsEmpire()) &&
+        TechnologySystem.TryGetTech(OceanTech, out var ocean) && ocean.tier <= TechnologySystem.CalendarMaxTier() &&
+        TechnologySystem.HasTech(TechnologySystem.GetCultureOf(kingdom), OceanTech) && TechnologySystem.CanUseIn(kingdom, OceanTech);
 
     private static object IslandOf(City city) => city?.SeatCell()?.Region?.island;
 
@@ -237,6 +240,35 @@ public static class ColonySystem
         return za == null || zb == null ? 0 : Mathf.Abs(za.X - zb.X) + Mathf.Abs(za.Y - zb.Y);
     }
 
+    public static bool DistantOverseas(Realm metropole, Realm territory) =>
+        territory?.Capital != null && metropole != null && metropole != territory &&
+        !metropole.IsNeighbourWith(territory) && !territory.IsNeighbourWith(metropole) &&
+        DistantOverseas(metropole, territory.Capital, territory.Cities);
+
+    public static bool DistantOverseas(Realm metropole, City seat) => DistantOverseas(metropole, seat, null);
+
+    private static bool DistantOverseas(Realm metropole, City seat, IEnumerable<City> shores)
+    {
+        City capital = metropole?.Capital;
+        object home = IslandOf(capital), island = IslandOf(seat);
+        if (home == null || island == null || home == island || seat.IsGone() || !FarOverseas(seat, capital)) return false;
+        // 原版岛屿有时会被山脉切开，有陆路的仍算内陆。
+        float overland = ConnectivitySystem.NearLandCost(capital, seat, ConnectivitySystem.Config.colony_min_cost);
+        if (overland >= 0f && !float.IsPositiveInfinity(overland)) return false;
+        HashSet<int> basins = HomeBasins(metropole, home);
+        if (basins.Count == 0) return false;
+        if (shores == null) return HasOpenSeaConnection(seat, basins);
+        // 属地的首府可以在内陆，由同一片陆地上的港口与宗主相连。
+        return shores.Any(city => city?.Record != null && !city.IsGone() && IslandOf(city) == island && HasOpenSeaConnection(city, basins));
+    }
+
+    private static HashSet<int> HomeBasins(Realm metropole, object home) => NavySystem.Sides(metropole)
+        .SelectMany(NavySystem.Ports).Where(city => IslandOf(city) == home)
+        .SelectMany(SeaRegionSystem.RegionsAround).Where(SeaRegionSystem.IsOpenSea).Select(region => region.Basin).ToHashSet();
+
+    private static bool HasOpenSeaConnection(City city, HashSet<int> basins) =>
+        SeaRegionSystem.RegionsAround(city).Any(region => basins.Contains(region.Basin));
+
     #endregion
 
     #region 编入与设立
@@ -248,17 +280,21 @@ public static class ColonySystem
         if (home == null) return;
         int homeCount = realm.Cities.Count(city => IslandOf(city) == home);
         // 海外看行政控制力算出的"必须走海路才连得上"(见 AdministrativeControlSystem)：原版的岛会被山脉、高峰切开，
-        // 同一块大陆上隔着山的城不能当成海外
+        // 同一块大陆上隔着山的城不能当成海外。隔着海也还是本天下的地方(中国收复的海南)、都城同一块法理的离岛，是本土不是殖民地
+        EmpireCore homeland = TianxiaSystem.LeadOf(realm.Capital);
         var groups = realm.Cities
             .Where(city => city != null && !city.IsGone() && city != realm.Capital && IslandOf(city) is object island &&
                            island != home && AdministrativeControlSystem.Known(city) && city.GetOrCreate().admin_overseas &&
-                           FarOverseas(city, realm.Capital))
+                           FarOverseas(city, realm.Capital) && (homeland == null || TianxiaSystem.LeadOf(city) != homeland))
             .GroupBy(IslandOf).ToList();
+        HashSet<int> basins = null;
         foreach (var group in groups)
         {
             // 那边才是大半壁江山的不算殖民地
             List<City> cities = group.OrderByDescending(city => city.PopulationCount()).ToList();
             if (cities.Count > 1 && cities.Count * 2 > homeCount) continue;
+            basins ??= HomeBasins(realm, home);
+            if (!cities.Any(city => HasOpenSeaConnection(city, basins))) continue;
             Realm existing = ColoniesOf(realm).FirstOrDefault(colony => IslandOf(colony.Capital) == group.Key);
             if (existing != null)
             {
@@ -284,6 +320,7 @@ public static class ColonySystem
     // 外交界面(见 DiplomacyActions)：把现成的一国设为殖民地；立即改派总督；特许公司立即收归国有
     public static void Annex(Realm metropole, Realm kingdom, bool company)
     {
+        if (!CanColonize(metropole) || !DistantOverseas(metropole, kingdom)) return;
         // 宗主正从属于它的：先翻身(见 SubjectChain.Overturn)，解不开就不设
         if (!SubjectChain.Overturn(metropole, kingdom)) return;
         Setup(kingdom, metropole, company ? ColonyState.Company : ColonyState.Governorate);
@@ -308,6 +345,7 @@ public static class ColonySystem
     public static bool MakeProtectorate(Realm metropole, Realm kingdom)
     {
         if (kingdom?.Record == null || metropole?.Record == null || kingdom.IsGone() || metropole.IsGone() || kingdom == metropole) return false;
+        if (!ColonialPower(metropole) || !DistantOverseas(metropole, kingdom)) return false;
         if (kingdom.IsEmpire() && kingdom.GetEmpire()?.kingdoms_list?.Count > 1) return false;
         if (WarlordEraSystem.Dependent(kingdom)) return false;
         // 打赢了自己的上家：先翻身(见 SubjectChain.Overturn)，解不开就不立
@@ -324,8 +362,10 @@ public static class ColonySystem
     // 租借(战争目标"租借"、议和"租借某城")：出租国的这些城另设租借地，归 lessee，租期满交还
     public static Realm Lease(Realm lessee, Realm lessor, List<City> cities, int years = LeaseYears)
     {
-        cities = cities?.Where(city => city?.Record != null && !city.IsGone() && city.Realm == lessor && city != lessor.Capital).ToList();
-        if (lessee?.Record == null || lessor?.Record == null || cities == null || cities.Count == 0) return null;
+        if (lessee?.Record == null || lessor?.Record == null || !ColonialPower(lessee)) return null;
+        cities = cities?.Where(city => city?.Record != null && !city.IsGone() && city.Realm == lessor && city != lessor.Capital &&
+                                      Port(city) && DistantOverseas(lessee, city)).ToList();
+        if (cities == null || cities.Count == 0) return null;
         Realm lease = AdministrativeControlSystem.ReleaseToLocal(lessor, cities,
             colony => Setup(colony, lessee, ColonyState.Lease, ""), out _);
         if (lease != null && Of(lease) is ColonyState state)
@@ -342,6 +382,7 @@ public static class ColonySystem
     public static bool TransferAsMandate(Realm colony, Realm receiver)
     {
         if (colony?.Record == null || receiver?.Record == null || colony.IsGone() || receiver.IsGone() || Of(colony) is not ColonyState old) return false;
+        if (!ColonialPower(receiver) || !DistantOverseas(receiver, colony)) return false;
         string place = old.place;
         Realm former = MetropoleOf(colony);
         colony.GetOrCreate().colony = null;
@@ -357,7 +398,7 @@ public static class ColonySystem
         if (state == null || metropole == null || state.kind != ColonyState.Governorate) return false;
         Person next = AppointGovernor(colony, metropole);
         if (next == null) return false;
-        string former = colony.Ruler?.FullName() ?? "";
+        string former = colony.RulerPerson().Name;
         TransmigrantSystem.InstallRuler(colony, next);
         state.governor_id = next.Key;
         state.governor_since = GameClock.Now;
@@ -405,7 +446,7 @@ public static class ColonySystem
             state.governor_since = now;
             ruler = governor?.FullName() ?? "";
         }
-        else ruler = colony.Ruler?.FullName() ?? "";
+        else ruler = colony.RulerPerson().Name;
         TranslateHelper.LogEventMessage(string.Format(LM.Get(kind == ColonyState.Company ? "colony_company_founded" : "colony_founded"),
             metropole.GetKingdomFullName(), colony.GetKingdomFullName(), ruler), metropole);
         return "colony";
@@ -439,7 +480,11 @@ public static class ColonySystem
             colony.SetCustomCountrySuffix(LM.Get("colony_dominion_suffix"));
             return;
         }
-        colony.SetCustomCountryName(string.Format(LM.Get("colony_prefix_name"), Abbrev(metropole), place, SovereignName(metropole)));
+        // 华夏古代没有"某属某地"的叫法(用户 2026-12-08 "华夏是不会有什么属什么的这种称呼的""我只说古代")：
+        // 宗主是华夏一系、还没进近代政体的，国号就用地名；宗主进了近代照旧(每年核对时跟着改，见 Tick)
+        bool plain = !ModernStability.IsModern(metropole) &&
+                     InstitutionSystem.GetCultureLine(CultureService.GetRealmCulture(metropole) ?? "") == "Huaxia";
+        colony.SetCustomCountryName(plain ? place : string.Format(LM.Get("colony_prefix_name"), Abbrev(metropole), place, SovereignName(metropole)));
         colony.SetCustomCountrySuffix(kind switch
         {
             ColonyState.Mandate => LM.Get("colony_mandate_suffix"),
@@ -568,7 +613,15 @@ public static class ColonySystem
         City seat = colony.Capital ?? colony.Cities.FirstOrDefault();
         if (seat == null) return null;
         Person governor = TransmigrantSystem.IsTransmigrant(metropole) ? TransmigrantSystem.RealizeSenator(metropole, seat) : null;
-        governor ??= CityPopulationSystem.SpawnPerson(seat, metropole.GetSpecies(), CultureService.GetRealmCulture(metropole));
+        if (governor == null && RoleRecruit.Active)
+        {
+            // 纯净地图：不从人口生成实体——从宗主国都城记一位新人入谱派来(种族文化随宗主国人口)，迁到总督府所在城，
+            // 这时落成就任(原版即位要实体)，办完由君主的并回收回人口(见 RoleRecruit)
+            PersonView sent = RoleRecruit.Record(metropole.Capital ?? seat);
+            if (sent.Exists && sent.City != seat) sent.MoveTo(seat);
+            governor = RoleRecruit.Embody(sent, out _);
+        }
+        else governor ??= CityPopulationSystem.SpawnPerson(seat, metropole.GetSpecies(), CultureService.GetRealmCulture(metropole));
         governor?.RecordPersonalHistory(string.Format(LM.Get("colony_governor_history"), metropole.GetKingdomFullName(),
             colony.GetKingdomFullName()));
         return governor;
@@ -605,7 +658,7 @@ public static class ColonySystem
                 Person next = AppointGovernor(colony, metropole);
                 if (next != null)
                 {
-                    string former = colony.Ruler?.FullName() ?? "";
+                    string former = colony.RulerPerson().Name;
                     TransmigrantSystem.InstallRuler(colony, next);
                     state.governor_id = next.Key;
                     state.governor_since = now;
@@ -733,7 +786,7 @@ public static class ColonySystem
             BecomeDominion(colony, metropole, state);
             return;
         }
-        if (state.autonomy < 100f || now - state.founded_at < RiseMinYears * 12d || colony.HasEnemies() || !colony.HasRuler() ||
+        if (state.autonomy < 100f || now - state.founded_at < RiseMinYears * 12d || colony.HasEnemies() || !colony.HasRulerPerson() ||
             state.rising_at >= 0d && now - state.rising_at < RiseCooldownYears * 12d) return;
         // 宗主强过自己三倍(去殖民浪潮里六倍)又不在打仗的，不敢起兵
         if (lord > own * DecolonizationSystem.DareRatio && !metropole.HasEnemies()) return;
@@ -780,6 +833,63 @@ public static class ColonySystem
         else if (Of(colony) is ColonyState state) state.autonomy = 30f;
     }
 
+    // 剧本写明的属地、宗主国不在图上的(见 KingdomExtraData.scenario_dependent)
+    public static bool AbsentMetropole(Realm kingdom) =>
+        kingdom?.Record != null && !kingdom.IsGone() && kingdom.GetOrCreate().scenario_dependent;
+
+    // 宗主国不在图上的属地独立(去殖民浪潮，见 DecolonizationSystem)：按本文化重定政体，去掉"某属"的名号
+    public static void ReleaseAbsent(Realm colony, string historyKey)
+    {
+        if (!AbsentMetropole(colony)) return;
+        var data = colony.GetOrCreate();
+        string before = colony.GetKingdomFullName(), branded = colony.GetCustomCountryShortName();
+        string place = !string.IsNullOrWhiteSpace(data.scenario_place)
+            ? StripBrand(WorldMapData.PickParts(data.scenario_place)) : StripBrand(branded);
+        if (string.IsNullOrWhiteSpace(place)) place = Place(colony, null);
+        data.scenario_dependent = false;
+        data.scenario_place = "";
+        data.regime_manually_selected = false;
+        string culture = CultureService.GetRealmCulture(colony);
+        if (CultureService.IsValidCulture(culture))
+            CultureService.SetRealmCulture(colony, culture, updatePoliticalSystem: true, allowLegacyInstitutions: false);
+        FoundModern(colony);
+        colony.SetCustomCountryName("");
+        colony.SetCustomCountrySuffix("");
+        Unbrand(colony, branded, place);
+        if (!string.IsNullOrWhiteSpace(place)) colony.SetKingdomCoreName(place);
+        FormRepublic(colony);
+        TranslateHelper.LogEventMessage(string.Format(LM.Get(historyKey), before), colony);
+        LogService.LogInfo($"[EmpireCraft][去殖民] {before} 独立，今称 {colony.GetKingdomFullName()}，{colony.Cities?.Count ?? 0} 城");
+    }
+
+    // 近代的殖民地独立建的是共和国：科技进了工业时代、或去殖民浪潮里独立的定现代政体，组建政府照近代国家走(见 ModernStateFormationSystem)。
+    // 以前一律按本文化定，天竺一系的制度线没有废君，英属缅甸 1970 年代独立成了"缅甸土邦"
+    private const int ModernFoundingEra = 7;
+
+    private static void FoundModern(Realm colony)
+    {
+        if (colony.GetRegime()?.type == RegimeType.Modern ||
+            TechnologySystem.GetEraTier(CultureService.GetRealmCulture(colony)) < ModernFoundingEra && !DecolonizationSystem.Active) return;
+        KingdomExtension.KingdomExtraData data = colony.GetOrCreate();
+        colony.SetRegimeType(RegimeType.Modern);
+        colony.LoadRegime();
+        colony.SystemChange();
+        data.regime_manually_selected = true;
+        data.modern_origin = 1;
+    }
+
+    // 名号改回之后组建政府。组建政府时又按本文化解析一遍政体(没废君的文化回到君主国，独立的马来亚成了"马来亚王国")，
+    // 同剧本开局的共和国一样再定回来(见 ScenarioModernPolitics.AfterEmpire)
+    private static void FormRepublic(Realm colony)
+    {
+        if (colony.GetRegime()?.type != RegimeType.Modern) return;
+        if (colony.IsEmpire()) Settle(colony.GetEmpire());
+        else ModernStateFormationSystem.TryUpdate(colony, Settle);
+
+        void Settle(Empire empire) => ScenarioModernPolitics.AfterEmpire(colony, empire,
+            new WorldMapPolity { modern = new WorldMapModern { regime = "republic" } }, null);
+    }
+
     // 殖民地脱离宗主：按本文化重定政体、去掉殖民地名号与合成色；friendly 和平独立的(自治领、委任统治期满)与旧宗主交好
     public static void Release(Realm colony, string reason, Realm friendly = null)
     {
@@ -792,9 +902,11 @@ public static class ColonySystem
         string culture = CultureService.GetRealmCulture(colony);
         if (CultureService.IsValidCulture(culture))
             CultureService.SetRealmCulture(colony, culture, updatePoliticalSystem: true, allowLegacyInstitutions: false);
+        FoundModern(colony);
         colony.SetCustomCountryName("");
         colony.SetCustomCountrySuffix("");
         Unbrand(colony, branded, place);
+        FormRepublic(colony);
         VassalColorService.Clear(colony);
         if (friendly?.Record != null && !friendly.IsGone()) DiplomacyActions.ApplyScenario("friend", colony, friendly, value: 40);
         if (!string.IsNullOrEmpty(reason)) TranslateHelper.LogEventMessage(reason, colony);
@@ -807,6 +919,8 @@ public static class ColonySystem
     private static void Voyage(Realm realm)
     {
         if (!CanColonize(realm)) return;
+        // 关了原版「王国扩张」不自动出海建殖民城(用户 2026-12-08 "世界法则不生效")
+        if (!WorldLaws.KingdomExpansion.IsEnabled()) return;
         var data = realm.GetOrCreate();
         double now = GameClock.Now;
         if (data.colonial_voyage_zone >= 0)
@@ -840,12 +954,12 @@ public static class ColonySystem
         foreach (Cell zone in EmpireWorld.Current.Zones.All)
         {
             if (zone == null || zone.City != null || zone.GroundCount < 48 || !zone.CanStartCityHere()) continue;
-            if (zone.Center?.Region?.island == home) continue;
+            if (zone.Center?.Region?.island is not object island || home == null || island == home) continue;
             int far = capital == null ? 0 : Mathf.Abs(zone.X - capital.X) + Mathf.Abs(zone.Y - capital.Y);
-            if (far < ColonyDistance / 2) continue;
+            if (far < ColonyDistance) continue;
             bool reachable = false;
             foreach (SeaRegionSystem.Region water in SeaLanding.Waters(zone))
-                if (reach.TryGetValue(water.Id, out int hops) && hops <= range)
+                if (SeaRegionSystem.IsOpenSea(water) && reach.TryGetValue(water.Id, out int hops) && hops <= range)
                 {
                     reachable = true;
                     break;
@@ -866,10 +980,26 @@ public static class ColonySystem
     private static void Arrive(Realm realm, KingdomExtension.KingdomExtraData data)
     {
         Cell zone = EmpireWorld.Current.Zones.ById(data.colonial_voyage_zone);
-        data.colonial_voyage_zone = -1;
-        if (zone == null || zone.City != null || !zone.CanStartCityHere() || realm.Capital == null) return;
-        Person founder = realm.Capital.Leader ?? realm.Ruler;
+        if (zone == null || zone.City != null || !zone.CanStartCityHere() || realm.Capital == null)
+        {
+            data.colonial_voyage_zone = -1;
+            return;
+        }
+        // 建城人只给原版建城提供物种、文化的底子：都城城主的实体(纯净地图下城主多是纯数据人，见 CityLeaders，不为这个落成)，没有就君主。
+        // 先取建城人再清航行目的地：纯净地图下都城城主没有实体，恰逢君主出缺(刚死、还没即位)时靠岸取不到人，
+        // 以前先清了目的地，这趟出海(钱已花)就此作废；现在船队在岸外等着，下个月再靠岸
+        // 君主也是纯数据人的(见 KingdomRulers)：从都城人口里落成一位官员随船去建城(同神力建城，见 CityPlacementSystem.Found；
+        // 他就留在新城，日后照常并回人口)，不惊动君主；实在落成不了才请君主出面(落成在都城，建完回都城并回)
+        bool fresh = false;
+        Person founder = realm.Capital.LeaderBody() ?? realm.RulerBody();
+        if (founder == null && KingdomRulers.DataMode(realm) && CityPopulationSystem.AbstractPopulationEnabled)
+        {
+            founder = CityPopulationSystem.SpawnOfficial(realm.Capital, realm);
+            if (founder != null && (founder.IsGone() || !founder.Alive || founder.Realm != realm)) founder = null;
+        }
+        if (founder == null && KingdomRulers.DataMode(realm)) founder = KingdomRulerSummon.Take(realm, null, out fresh);
         if (founder == null) return;
+        data.colonial_voyage_zone = -1;
         City city;
         Founding = true;
         try
@@ -879,6 +1009,12 @@ public static class ColonySystem
         finally
         {
             Founding = false;
+            if (fresh)
+            {
+                if (!founder.IsGone() && founder.Alive && realm.Capital != null && !realm.Capital.IsGone() && founder.City != realm.Capital)
+                    founder.JoinCity(realm.Capital);
+                KingdomRulerSummon.Release(founder, true);
+            }
         }
         if (city == null) return;
         string culture = CultureService.GetRealmCulture(realm);
