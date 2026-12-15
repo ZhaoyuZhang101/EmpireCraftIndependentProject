@@ -33,14 +33,17 @@ namespace Orbis.Flat
         readonly List<Color32> colours;
         readonly List<int> triangles;
 
-        CityStreetPaving(int capacity)
+        CityStreetPaving(int capacity,StagingPool storage=null)
         {
-            vertices = new List<Vector3>(capacity);
-            normals = new List<Vector3>(capacity);
-            uv = new List<Vector2>(capacity);
-            data = new List<Vector2>(capacity);
-            colours = new List<Color32>(capacity);
-            triangles = new List<int>(capacity + capacity / 2);
+            owner=storage;
+            buffers=storage?.Take(capacity)??new Staging();
+            buffers.Begin(capacity);
+            vertices=buffers.Vertices;
+            normals=buffers.Normals;
+            uv=buffers.UV;
+            data=buffers.Data;
+            colours=buffers.Colours;
+            triangles=buffers.Triangles;
         }
 
         internal Mesh CreateMesh()
@@ -79,7 +82,7 @@ namespace Orbis.Flat
         internal bool WholePlan { get; private set; }
 
         internal static CityStreetPaving Bake(CityGrowth city, CityLayout layout, CityPoint centre, double halfExtent,
-            CityStreetJoin[] joins=null,int key=0)
+            CityStreetJoin[] joins=null,int key=0,StagingPool storage=null)
         {
             if (city == null || layout == null || halfExtent <= 0) return new CityStreetPaving(0);
             var g = city.Graph;
@@ -103,7 +106,16 @@ namespace Orbis.Flat
             }
             int localCount=visible.Count;
             var border = joins?.Length > 0 ? BorderRoads(joins,key,soil,centre,halfExtent,visible) : null;
-            var mesh = new CityStreetPaving(visible.Count * (city.Era <= 1 ? 70 : 105));
+            // Bridge members are additional to the road surface. Reserve their
+            // main span here to avoid doubling every vertex stream at the end.
+            int capacity=visible.Count*(city.Era<=1?70:105);
+            foreach(var span in layout.Bridges)
+            {
+                var mid=(span.Start+span.End)*.5;
+                if(Math.Max(Math.Abs(mid.X-centre.X),Math.Abs(mid.Y-centre.Y))<=halfExtent+span.Length*.5+span.Half)
+                    capacity+=Math.Clamp((int)Math.Ceiling(span.Length/3.6),4,100)*216+560;
+            }
+            var mesh = new CityStreetPaving(capacity,storage);
             int streetCount=0;
             foreach(var e in g.Edges)if(e.Alive)streetCount++;
             mesh.WholePlan=streetCount==localCount;

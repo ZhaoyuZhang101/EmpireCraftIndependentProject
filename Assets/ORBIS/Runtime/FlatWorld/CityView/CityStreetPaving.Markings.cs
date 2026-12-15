@@ -115,7 +115,7 @@ namespace Orbis.Flat
 
         void Paint(Road r,int vertexStart,float a,float b)
         {
-            markings ??= new List<Vector4>(vertices.Capacity);
+            markings ??= PaintStream();
             var paint = new Vector4((float)(r.Half-r.Walk), a, b, r.Kind == StreetClass.Street ? 1 : 2);
             while (markings.Count < vertexStart) markings.Add(default);
             for (int i=vertexStart; i<vertices.Count; i++)

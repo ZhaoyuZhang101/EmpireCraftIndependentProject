@@ -310,6 +310,7 @@ namespace Orbis.Flat
             Report($"WALK JOIN {hit.a}/{hit.b} sides={portal.count}/2 imported={portal.imported} walked neighbours={portal.links}");
             Check(portal.count==2,"not both pavements continue on foot into the next city");
             Check(count>=900 && changed<=count/100,"a terrain ribbon still fills the space between two clipped street sheets");
+            await CheckPavingBuffers(view,hit.strip.StreetJoin);
         }
     }
 }

@@ -17,6 +17,7 @@ namespace Orbis.Flat
         Vector3 bedOrigin, bakingAt;
         float bedCoverage, bakingCoverage;
         Task<CityStreetPaving> baking;
+        CityStreetPaving.StagingPool streetBuffers;
         readonly List<CityStreetJoin> connected=new();
         CityStreetJoin[] surveyed=Array.Empty<CityStreetJoin>(), inFlight;
         internal int JoinedSpans {get; private set;}
@@ -94,6 +95,7 @@ namespace Orbis.Flat
                     pavingFailed = true;
                     Debug.LogWarning("City street surface unavailable: " + baking.Exception?.GetBaseException().Message);
                 }
+                if(baking.IsCompletedSuccessfully)baking.Result.ReturnStaging();
                 baking = null;
                 inFlight = null;
             }
@@ -122,7 +124,8 @@ namespace Orbis.Flat
             var snapshot = plan;
             int key=site.Key;
             var joins=inFlight=same?surveyed:connected.ToArray();
-            baking = Task.Run(()=>CityStreetPaving.Bake(snapshot.City,snapshot.Layout,centre,extent,joins,key));
+            var storage=(districtOwner??this).streetBuffers??=new CityStreetPaving.StagingPool();
+            baking = Task.Run(()=>CityStreetPaving.Bake(snapshot.City,snapshot.Layout,centre,extent,joins,key,storage));
         }
 
         void DrawStreets(FlatScrollNavigator nav)
@@ -184,6 +187,8 @@ namespace Orbis.Flat
             ResetWalkSheets();
             footways = null;
             crossings = null;
+            // Never block the camera or recycle a live job's streams.
+            if(baking?.IsCompletedSuccessfully==true)baking.Result.ReturnStaging();
             baking = null;
             pavingFailed = wholePlan = false;
         }
