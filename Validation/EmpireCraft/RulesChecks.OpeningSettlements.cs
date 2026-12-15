@@ -71,7 +71,10 @@ public static partial class RulesChecks
             Check(world.CityAt(tile) != null && SettlementGround.RoadTile(map, tile),
                 $"Village {rural.id} needs an inhabited, walkable province.");
             Check(SettlementGround.TryFooting(map, tile, true, out var farm), "A village needs a dry plot.");
-            VerifySeat(tile, farm, RuralSettlementSystem.CityOf(rural));
+            var owner = RuralSettlementSystem.CityOf(rural);
+            VerifySeat(tile, farm, owner);
+            Check(OpeningWalk(world,owner,18).Contains(tile),
+                $"Village {rural.id} needs a real walk home on its own realm's land.");
             plots.Add((-rural.id, farm, CityLayout.VillageHouseReach((int)ProvinceSettlementSystem.StageOf(rural)) + 7));
         }
         int villages = plots.Count - towns;

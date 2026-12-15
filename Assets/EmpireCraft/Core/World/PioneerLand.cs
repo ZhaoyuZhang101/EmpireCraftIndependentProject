@@ -162,24 +162,25 @@ namespace EmpireCraft.Core
             if (world == null || (uint)tile >= (uint)world.Map.Count || world.TileCity[tile] >= 0 ||
                 world.Map.Buildings[tile] != Structure.None || EmpireBootstrap.SiteScore(world, tile) < 0) return false;
             var reserved = ReservedSites(world, excludedSourceCityId);
-            return HasSpaceAndFooting(world, tile, reserved, RuralSites(world), ReservedProvinces(world, reserved), out _);
+            return HasSpaceAndFooting(world, tile, reserved, RuralSites(world), ReservedProvinces(world, reserved), out _, out _);
         }
 
         static bool HasSpaceAndFooting(EmpireWorld world, int tile, HashSet<int> reserved, HashSet<int> rural,
-            HashSet<int> held, out bool tight)
+            HashSet<int> held, out bool tight, out double room)
         {
             tight = false;
+            room = 0;
             return WorldOps.CanFoundAt(world, tile, held: held) && !ProtectedLand(world, tile) &&
                 HasSpacing(world, tile, reserved, rural) && SettlementGround.RoadTile(world.Map, tile) &&
                 HasHinterland(world, tile, rural) && SettlementGround.TryFooting(world.Map, tile, false, out var foot) &&
-                SettlementSpacing.Town(world, tile, foot, reserved, rural, out tight);
+                SettlementSpacing.Town(world, tile, foot, reserved, rural, out tight, out room);
         }
 
         // Only a crowded riverbank needs a second look. Preserve the first
         // province, its original access route and all preceding settlements.
         // Two more cardinal steps at most, within the total travel budget.
         internal static int InlandSeat(EmpireWorld world, int original, HashSet<int> reserved, HashSet<int> rural,
-            HashSet<int> held, int[] route, out int via)
+            HashSet<int> held, int[] route, double startGap, out int via)
         {
             via = -1;
             var map = world.Map;
@@ -199,7 +200,12 @@ namespace EmpireCraft.Core
                 }
                 return count;
             }
-            int best = original, required = Room(original), most = -1;
+            // A single less suitable neighbour at the edge of a bend is
+            // acceptable. The seven walkable cells in HasHinterland (including
+            // the seat), the province and the travel budget stay mandatory.
+            int best = original, required = Room(original) - 1, most = -1;
+            int fallback = original, approach = -1;
+            double wider = startGap + 10;
             float firstScore = EmpireBootstrap.SiteScore(world, original), bestScore = -1;
             // The local disk of radius two contains only thirteen cells.
             Span<(int Tile, int Via)> nearby = stackalloc (int,int)[13];
@@ -224,14 +230,28 @@ namespace EmpireCraft.Core
                     if (score < firstScore * .45f) continue;
                     int room = Room(tile);
                     if (room < required || room < most || room == most && score <= bestScore) continue;
-                    if (!HasSpaceAndFooting(world,tile,reserved,rural,held,out bool tight) || tight) continue;
+                    if (!HasSpaceAndFooting(world,tile,reserved,rural,held,out bool tight,out double gap)) continue;
+                    if (tight)
+                    {
+                        // Two narrow sites may both fall short of a full belt.
+                        // A gain of another street is still worth a short walk.
+                        if (gap > wider)
+                        {
+                            fallback = tile;
+                            approach = i == 0 ? -1 : start;
+                            wider = gap;
+                        }
+                        continue;
+                    }
                     best = tile;
                     via = i == 0 ? -1 : start;
                     bestScore = score;
                     most = room;
                 }
             }
-            return best;
+            if (best != original) return best;
+            via = approach;
+            return fallback;
         }
 
         public static bool TryPlan(EmpireWorld world, City source, out int[] route)
@@ -282,7 +302,7 @@ namespace EmpireCraft.Core
                 });
                 foreach (var candidate in candidates)
                 {
-                    if (!HasSpaceAndFooting(world, candidate.Tile, reserved, rural, held, out bool tight)) continue;
+                    if (!HasSpaceAndFooting(world, candidate.Tile, reserved, rural, held, out bool tight, out double gap)) continue;
                     route = new int[steps + 1];
                     int node = candidate.Node;
                     for (int s = steps; s >= 0; s--)
@@ -292,7 +312,7 @@ namespace EmpireCraft.Core
                     }
                     if (tight)
                     {
-                        int inland = InlandSeat(world, candidate.Tile, reserved, rural, held, route, out var via);
+                        int inland = InlandSeat(world, candidate.Tile, reserved, rural, held, route, gap, out var via);
                         if (inland != candidate.Tile)
                         {
                             Array.Resize(ref route, route.Length + (via < 0 ? 1 : 2));

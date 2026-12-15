@@ -83,7 +83,10 @@ namespace EmpireCraft.Core
         // A tightly bounded founding survey. A fertile plain across the river
         // cannot make a barren steppe into farmland, nor can a distant mountain
         // create a mine. Prefer the immediate shore over remote fishing water.
-        static CountryTrade Survey(EmpireWorld world,RuralSettlement rural,int province)
+        static CountryTrade Survey(EmpireWorld world,RuralSettlement rural,int province) =>
+            Survey(world,world.Map.Index(rural.x,rural.y),province);
+
+        internal static CountryTrade Survey(EmpireWorld world,int seat,int province)
         {
             var map=world.Map;
             var facts=map.Facts;
@@ -93,7 +96,7 @@ namespace EmpireCraft.Core
             for(int dy=-2;dy<=2;dy++)
             for(int dx=-2;dx<=2;dx++)
             {
-                int tile=map.Index(rural.x+dx,rural.y+dy);
+                int tile=map.Index(seat%map.Width+dx,seat/map.Width+dy);
                 if(tile<0 || map.Water[tile]!=WaterKind.Land ||
                     province>0 && map.NaturalProvinces.ProvinceAt(tile)!=province)continue;
                 int weight=dx==0 && dy==0 ? 4 : Math.Abs(dx)+Math.Abs(dy)==1 ? 2 : 1;
@@ -115,7 +118,6 @@ namespace EmpireCraft.Core
                 }
             }
             if(count<=0)return CountryTrade.Grain;
-            int seat=map.Index(rural.x,rural.y);
             var terrain=Land.KindOf(map,seat);
             bool irrigated=facts!=null && (facts.FreshDistance[seat]<=2 ||
                 facts.Forms[seat] is Landform.Floodplain or Landform.Valley);

@@ -11,6 +11,7 @@ namespace EmpireCraft.Core
     {
         static readonly double Stockade = Math.Sqrt(CityGrowth.TargetArea(0, 600) / Math.PI);
         const double Street = 10, Headland = 24, Yard = 7;
+        internal const double FarmBelt = 4 * Headland;
         // A pair of independent stockades needs an unbuilt belt at least
         // as wide as a third stockade. This is a founding rule only. Later
         // suburbs are allowed to meet, and no saved town is relocated.
@@ -23,8 +24,8 @@ namespace EmpireCraft.Core
         }
 
         internal static bool Town(EmpireWorld world, int tile, SettlementGround.Footing foot,
-            HashSet<int> reserved, HashSet<int> rural, out bool tight) =>
-            Clear(world, tile, foot, Stockade, false, reserved, rural, -1, out tight);
+            HashSet<int> reserved, HashSet<int> rural, out bool tight, out double room) =>
+            Clear(world,tile,foot,Stockade,false,reserved,rural,-1,out tight,out room);
 
         internal static bool Village(EmpireWorld world, int tile, SubordinateSettlementStage stage, int suburbOf = -1) =>
             Village(world, tile, stage, out _, suburbOf);
@@ -34,11 +35,50 @@ namespace EmpireCraft.Core
         {
             tight = false;
             if (!SettlementGround.TryFooting(world.Map, tile, true, out var foot)) return false;
-            return Clear(world, tile, foot, Radius(stage), true, null, PioneerLand.RuralSites(world), suburbOf, out tight);
+            return Clear(world, tile, foot, Radius(stage), true, null, PioneerLand.RuralSites(world), suburbOf, out tight, out _);
+        }
+
+        // During the opening survey every village has a reserved fallback
+        // before any one of them can take a roomier site. The ledger exists
+        // only until their actual records are created.
+        internal sealed class OpeningSurvey
+        {
+            readonly EmpireWorld world;
+            readonly Dictionary<int,SettlementGround.Footing> measured = new();
+            internal readonly HashSet<int> Occupied;
+
+            internal OpeningSurvey(EmpireWorld world)
+            {
+                this.world = world;
+                Occupied = new HashSet<int>(PioneerLand.RuralSites(world));
+            }
+
+            // The land and the river curves do not change during one survey.
+            // Reuse even a failed survey. Village and town plots differ in size.
+            internal bool Footing(int tile, bool village, out SettlementGround.Footing foot)
+            {
+                int key = village ? tile : ~tile;
+                if (!measured.TryGetValue(key,out foot))
+                {
+                    SettlementGround.TryFooting(world.Map,tile,village,out foot);
+                    measured.Add(key,foot);
+                }
+                return foot.Scale > 0;
+            }
+
+            internal bool Farm(int tile, out bool tight, out double room)
+            {
+                tight = false;
+                room = 0;
+                return !Occupied.Contains(tile) && Footing(tile,true,out var foot) &&
+                    Clear(world,tile,foot,Radius(SubordinateSettlementStage.Village),true,
+                        null,Occupied,-1,out tight,out room,this);
+            }
         }
 
         static bool Clear(EmpireWorld world, int tile, SettlementGround.Footing foot, double radius,
-            bool village, HashSet<int> reserved, HashSet<int> rural, int suburbOf, out bool tight)
+            bool village, HashSet<int> reserved, HashSet<int> rural, int suburbOf,
+            out bool tight, out double room, OpeningSurvey survey = null)
         {
             tight = false;
             var map = world.Map;
@@ -46,7 +86,8 @@ namespace EmpireCraft.Core
             double unit = 2 * Math.PI / map.Width;
             // Include the sub-tile displacement chosen by TryFooting on each
             // shore. At a pole this band may cover every longitude in a row.
-            double widestGap = village ? Headland * 2 : TownBelt;
+            double widestGap = !village ? TownBelt : survey != null ? FarmBelt : Headland * 2;
+            room = widestGap;
             int reach = (int)Math.Ceiling((radius + Stockade + widestGap) * SettlementGround.MetreInTiles + 1);
             double lat = Math.Min(Math.PI * .5, Math.Abs(foot.Latitude) + (reach + 1) * unit);
             int east = Math.Min(map.Width / 2, (int)Math.Ceiling(reach / Math.Max(.0001, Math.Cos(lat))) + 1);
@@ -61,7 +102,9 @@ namespace EmpireCraft.Core
                     bool farm = rural?.Contains(near) == true;
                     if (!city && !farm && reserved?.Contains(near) != true) continue;
                     if (near == tile) return false;
-                    if (!SettlementGround.TryFooting(map, near, farm, out var other)) continue;
+                    bool found = survey != null ? survey.Footing(near,farm,out var other) :
+                        SettlementGround.TryFooting(map,near,farm,out other);
+                    if (!found) continue;
                     double theirRadius = Stockade;
                     if (farm)
                     {
@@ -80,6 +123,12 @@ namespace EmpireCraft.Core
                     double b = Math.Sin((foot.Longitude - other.Longitude) * .5);
                     double limit = Math.Sin(minimum * .5);
                     double distance = a*a + b*b * Math.Cos(foot.Latitude) * Math.Cos(other.Latitude);
+                    if (survey != null || !village && !farm && distance < limit*limit)
+                    {
+                        double arc = 2 * Math.Asin(Math.Sqrt(Math.Min(1,distance)));
+                        double free = (arc - ours * foot.Scale - theirRadius * other.Scale) / Math.Min(foot.Scale, other.Scale);
+                        room = Math.Min(room,free);
+                    }
                     if (distance >= limit*limit)
                     {
                         if (village && !attached)

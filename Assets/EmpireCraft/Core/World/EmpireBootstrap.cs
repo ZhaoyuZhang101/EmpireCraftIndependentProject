@@ -59,11 +59,11 @@ namespace EmpireCraft.Core
                     // Capitals are sampled before any claims appear in TileCity.
                     // Test the sub-tile positions of already reserved seats too.
                     if(!SettlementGround.TryFooting(m,t,false,out var foot) ||
-                        !SettlementSpacing.Town(w,t,foot,seats,null,out bool tight))continue;
+                        !SettlementSpacing.Town(w,t,foot,seats,null,out bool tight,out double gap))continue;
                     int seat = t;
                     if (tight && province > 0)
                     {
-                        int inland = PioneerLand.InlandSeat(w,t,seats,null,seatProvinces,null,out _);
+                        int inland = PioneerLand.InlandSeat(w,t,seats,null,seatProvinces,null,gap,out _);
                         // Keep the original capital dispersion even if a nearby
                         // plot looks better against just the closest river bank.
                         if (inland != t)

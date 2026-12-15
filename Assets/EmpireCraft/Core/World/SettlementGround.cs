@@ -299,6 +299,9 @@ namespace EmpireCraft.Core
         {
             if (!ReferenceEquals(core, EmpireWorld.Current)) throw new InvalidOperationException("Activate the opening world first.");
             var map = core.Map;
+            var survey = new SettlementSpacing.OpeningSurvey(core);
+            var promised = new HashSet<int>();
+            var planned = new List<(City Owner, int Original, List<int> Options)>();
             // Preserve the one-in-five opening budget. A narrow coastal
             // province can lack space for two distinct settlements. Try the
             // other seats in its cohort, then leave this allotment unused.
@@ -310,6 +313,21 @@ namespace EmpireCraft.Core
                     var city = core.Cities[i];
                     if (city.Alive && RoadTile(map, city.Tile) && TryFound(city)) break;
                 }
+            }
+
+            // Improve the chosen fields without stealing a later village's
+            // only viable parcel. Never revisit an existing settlement.
+            foreach (var (city,original,options) in planned)
+            {
+                survey.Occupied.Remove(original);
+                if (map.NaturalProvinces != null && core.TileCity[original] < 0)
+                    promised.Remove(map.NaturalProvinces.ProvinceAt(original));
+                int selected = OpeningField(core,original,options,survey,promised);
+                if (core.TileCity[selected] < 0) WorldOps.ClaimTile(core,city,selected);
+                survey.Occupied.Add(selected);
+                var record = RuralSettlementSystem.Add(selected % map.Width,selected / map.Width,false,0,false);
+                ProvincialEconomy.Assign(core,record);
+                RuralSettlementSystem.Label(record);
             }
 
             bool TryFound(City city)
@@ -326,11 +344,14 @@ namespace EmpireCraft.Core
                     {
                         int n = map.Neighbor(tile, edge);
                         // WorldOps.ClaimTile requires true shared-edge contact with an owned tile.
-                        if (n < 0 || reached.Contains(n) || (core.TileCity[n] >= 0 && core.TileCity[n] != city.Id) || !RoadTile(map, n) ||
-                            !RoadEdge(map, tile, n)) continue;
+                        // Roads can traverse high mountain passes. Families
+                        // founding a village must also survive the walk.
+                        if (n < 0 || reached.Contains(n) || (core.TileCity[n] >= 0 && core.TileCity[n] != city.Id) ||
+                            !map.Habitable(n) || !RoadTile(map,n) || !RoadEdge(map,tile,n)) continue;
                         if (core.TileCity[n] < 0)
                         {
                             if (core.Settleable(n) && map.Water[n] == WaterKind.Land && core.Distance(city.Tile, n) >= 1.8f &&
+                                (map.NaturalProvinces == null || !promised.Contains(map.NaturalProvinces.ProvinceAt(n))) &&
                                 WorldOps.ProvinceObstacle(core, n, city) == null &&
                                 frontier.Add(n)) options.Add(n);
                             continue;
@@ -355,8 +376,7 @@ namespace EmpireCraft.Core
                 {
                     if (province > 0 && (map.NaturalProvinces.ProvinceAt(candidate) != province ||
                         EmpireBootstrap.SiteScore(core, candidate) < equivalent)) continue;
-                    if (RuralSettlementSystem.At(candidate % map.Width, candidate / map.Width) != null ||
-                        !SettlementSpacing.Village(core, candidate, SubordinateSettlementStage.Village, out bool tight)) continue;
+                    if (!survey.Farm(candidate,out bool tight,out _)) continue;
                     if (!tight) { selected = candidate; break; }
                     if (selected >= 0) continue;
                     // A narrow farm is still a valid fallback. Only trade it for
@@ -367,12 +387,73 @@ namespace EmpireCraft.Core
                     equivalent = EmpireBootstrap.SiteScore(core, candidate) * .75f;
                 }
                 if (selected < 0) return false;
-                var record = RuralSettlementSystem.Add(selected % map.Width, selected / map.Width, false, 0, false);
-                if (core.TileCity[selected] < 0) WorldOps.ClaimTile(core, city, selected);
-                ProvincialEconomy.Assign(core,record);
-                RuralSettlementSystem.Label(record);
+                if (core.TileCity[selected] < 0)
+                {
+                    if (map.NaturalProvinces == null) WorldOps.ClaimTile(core,city,selected);
+                    else promised.Add(map.NaturalProvinces.ProvinceAt(selected));
+                }
+                survey.Occupied.Add(selected);
+                planned.Add((city,selected,options));
                 return true;
             }
+        }
+
+        // Stay in the original city's hinterland. Only a village that
+        // already needs one frontier province may compare free adjoining
+        // provinces. Secure just one of them, and only after its survey.
+        static int OpeningField(EmpireWorld core, int original, List<int> options,
+            SettlementSpacing.OpeningSurvey survey, HashSet<int> promised)
+        {
+            var map = core.Map;
+            var units = map.NaturalProvinces;
+            int province = units?.ProvinceAt(original) ?? 0, owner = core.TileCity[original];
+            if (province <= 0 ||
+                !survey.Farm(original,out _,out double room) ||
+                room >= SettlementSpacing.FarmBelt) return original;
+            bool arable = ProvincialEconomy.Survey(core,original,province) == CountryTrade.Grain;
+            int best = original;
+            float quality = EmpireBootstrap.SiteScore(core,original);
+            float minimum = Math.Max(0,quality*.40f);
+            double originalRoom = room;
+            var seen = new HashSet<int>();
+            var open = new Queue<(int Tile,int Depth)>();
+            // A city's own reachable land was already walked. The frontier
+            // options are entry points. Walk up to four edges inland there.
+            foreach (int tile in options)
+            {
+                if (core.TileCity[tile] != owner || promised.Contains(units.ProvinceAt(tile))) continue;
+                if (seen.Add(tile)) open.Enqueue((tile,0));
+            }
+            while (open.Count > 0)
+            {
+                var (tile,depth) = open.Dequeue();
+                int holding = units.ProvinceAt(tile);
+                if (owner < 0 && depth < 4)
+                {
+                    for (int d = 0; d < 4; d++)
+                    {
+                        int n = map.Neighbor(tile,d);
+                        if (n < 0 || core.TileCity[n] >= 0 || units.ProvinceAt(n) != holding || seen.Contains(n) ||
+                            !map.Habitable(n) || !RoadTile(map,n) || !RoadEdge(map,tile,n)) continue;
+                        seen.Add(n);
+                        open.Enqueue((n,depth+1));
+                    }
+                }
+                if (tile == original || map.Buildings[tile] != Structure.None) continue;
+                float score = EmpireBootstrap.SiteScore(core,tile);
+                if (score < minimum || !survey.Farm(tile,out _,out double gap) || gap < originalRoom) continue;
+                // Keep productive fields. On comparably spacious plots a
+                // viable crop is worth a little more than a change of holding.
+                bool crop = ProvincialEconomy.Survey(core,tile,holding) == CountryTrade.Grain;
+                if (arable && !crop) continue;
+                if (holding != province) gap -= 3;
+                if (gap >= 48 && !arable && crop) gap += 5;
+                if (gap < room || gap == room && (best == original || score <= quality)) continue;
+                best = tile;
+                room = gap;
+                quality = score;
+            }
+            return best;
         }
 
         /// <summary>
