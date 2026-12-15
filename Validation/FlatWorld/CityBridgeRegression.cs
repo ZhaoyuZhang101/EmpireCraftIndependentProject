@@ -14,6 +14,16 @@ static class CityBridgeRegression
         public bool StopRoad(double x,double y) => IsSea(x,y) || IsSteep(x,y);
     }
 
+    sealed class Meander : ICityCoastalGround
+    {
+        public bool Cliff;
+        public bool IsSea(double x,double y)=>false;
+        public static double Radius(double y)=>7+Math.Min(6,Math.Abs(y-19)*.38);
+        public bool IsWater(double x,double y)=>Math.Abs(x-2*Math.Sin(y*.052))<Radius(y);
+        public bool IsSteep(double x,double y)=>Cliff && x>3 && y>8;
+        public bool StopRoad(double x,double y)=>IsSteep(x,y);
+    }
+
     internal static void Run()
     {
         int tests=0;
@@ -22,6 +32,35 @@ static class CityBridgeRegression
             if(!ok)throw new InvalidOperationException(why);
             tests++;
         }
+        // The centreline itself must turn onto a bridge, including a
+        // crossing interrupted by an old, submerged waypoint.
+        foreach(double skew in new[]{.57,1.0,1.62,-1.25})
+        {
+            var plain=new Coast {Left=-10, Right=10};
+            var local=new CitySite { HalfExtent=380, Terrain=plain, Seed=41 };
+            local.Trunks.Add(new[]{new CityPoint(-89,-89*skew),new CityPoint(0,0),new CityPoint(89,89*skew)});
+            var grown=new CityGrowth(local);
+            var measured=CityBridgeSurvey.Build(grown.Graph,0);
+            Check(measured.Count==1,"No continuous bridge across the bend");
+            var span=measured[0];
+            Console.WriteLine($"skew={skew} water={span.WaterLength:F2} axis={span.Axis}");
+            Check(span.WaterLength<20.25 && Math.Abs(span.Axis.Y)<.08,"Long oblique deck across straight river");
+            Check(!grown.Graph.Nodes.Any(n=>grown.Graph.Degree(n.Id)>0 && plain.IsWater(n.P.X,n.P.Y)),"wet junction");
+            Check(grown.Graph.Edges.Count(e=>e.Alive && e.Bridge)==1,"detached deck");
+            Check(grown.Graph.Encode().SequenceEqual(new CityGrowth(local).Graph.Encode()),"unstable river route");
+        }
+        var river=new Meander();
+        var way=new[]{new CityPoint(-109,-83),new CityPoint(109,83)};
+        var fit=CityRiverRoute.Fit(way,river,2.4);
+        Check(fit!=null && fit[0].Equals(way[0]) && fit[fit.Count-1].Equals(way[1]),"changed road terminals");
+        var channel=new CityStreetGraph { Survey=river, Water=river.IsWater };
+        channel.InsertPolyline(fit,StreetClass.Trunk,0);
+        var narrows=CityBridgeSurvey.Build(channel,0).Single();
+        Check(narrows.WaterLength<18 && narrows.Start.Y>12,"failed to use the nearby narrows");
+        Console.WriteLine($"bending channel at {narrows.Start} to {narrows.End} length={narrows.WaterLength:F1}");
+        river.Cliff=true;
+        var detour=CityRiverRoute.Fit(way,river,2.4);
+        Check(detour==null || detour.All(t=>!river.IsSteep(t.X,t.Y)),"reroute climbs a cliff");
         var a=new CityPoint(-95,0);
         var b=new CityPoint(49,0);
         var coast=new Coast();
