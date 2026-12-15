@@ -14,10 +14,21 @@ namespace Orbis.Flat
             internal readonly CityPoint A, B;
             internal readonly StreetClass Kind;
             internal readonly bool TipA, TipB, ClippedA, ClippedB;
+            // The number of chords alone cannot describe the asymmetrical
+            // cap of a through bend. Preserve the signed half angles exactly.
+            readonly byte facetsA,facetsB;
+            readonly double splitA,splitB;
 
             internal Edge(CityPoint a, CityPoint b, StreetClass kind, bool tipA, bool tipB,
-                bool clippedA=false,bool clippedB=false)
-            { A=a; B=b; Kind=kind; TipA=tipA; TipB=tipB; ClippedA=clippedA; ClippedB=clippedB; }
+                bool clippedA=false,bool clippedB=false,
+                CityStreetPaving.Bend start=default,CityStreetPaving.Bend end=default)
+            {
+                A=a; B=b; Kind=kind; TipA=tipA; TipB=tipB; ClippedA=clippedA; ClippedB=clippedB;
+                facetsA=(byte)start.Count; facetsB=(byte)end.Count;
+                splitA=start.Split; splitB=end.Split;
+            }
+            internal CityStreetPaving.Bend StartCap=>new(facetsA,halfTurn:splitA);
+            internal CityStreetPaving.Bend EndCap=>new(facetsB,halfTurn:splitB);
         }
 
         internal readonly struct Entry
@@ -132,7 +143,11 @@ namespace Orbis.Flat
                 if(!Crop(a.X,b.X) || !Crop(a.Y,b.Y))continue;
                 var from=CityPoint.Lerp(a,b,t0);
                 var to=CityPoint.Lerp(a,b,t1);
-                roads.Add(new Edge(from,to,e.Class,t0>0 || g.Degree(e.A)==1,t1<1 || g.Degree(e.B)==1,t0>0,t1<1));
+                bool shaped=Era>=2 && e.Class is not (StreetClass.Lane or StreetClass.Expressway);
+                double width=shaped?widths[(int)e.Class]:0;
+                var start=shaped && t0==0 ? CityStreetPaving.InspectBend(g,e,false,width):default;
+                var end=shaped && t1==1 ? CityStreetPaving.InspectBend(g,e,true,width):default;
+                roads.Add(new Edge(from,to,e.Class,t0>0 || g.Degree(e.A)==1,t1<1 || g.Degree(e.B)==1,t0>0,t1<1,start,end));
                 Reach=Math.Max(Reach,Math.Max(from.Length,to.Length));
             }
             // Join only real outgoing streets. Degree-two corners and facade

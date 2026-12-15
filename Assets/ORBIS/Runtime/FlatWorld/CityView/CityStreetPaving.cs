@@ -224,7 +224,7 @@ namespace Orbis.Flat
 
             public Road(int id,CityPoint start,CityPoint end,StreetClass kind,double half,bool bridge,
                 int built,int era,Color32 soil,bool join,CityStreetGraph graph=null,
-                double unit=1,int tipA=0,int tipB=0)
+                double unit=1,Bend tipA=default,Bend tipB=default)
             {
                 Kind=kind;
                 Join=join;
@@ -262,8 +262,8 @@ namespace Orbis.Flat
                 // Only a bend's exposed arc needs extra facets. The buried side of
                 // each cap keeps its original four clipping planes. At most 30
                 // facets per road, including both sides (see Subtract's bitset).
-                Start=tipA>0 ? new Bend(tipA) : InspectBend(graph,this,false);
-                End=tipB>0 ? new Bend(tipB) : InspectBend(graph,this,true);
+                Start=graph==null ? tipA : InspectBend(graph,this,false);
+                End=graph==null ? tipB : InspectBend(graph,this,true);
                 Side=End.Count+1;
                 Sectors=Side+Start.Count+1;
                 Rim = new CityPoint[Sectors]; Planes = new Plane[Sectors];

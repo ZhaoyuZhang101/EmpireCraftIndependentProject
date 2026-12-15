@@ -46,7 +46,8 @@ namespace Orbis.Flat
         internal static string ValidateBendSurvey()
         {
             int cases=0,walks=0,skins=0,shortLinks=0,loops=0;
-            double laneError=0,phaseError=0;
+            double laneError=0,phaseError=0,projectionError=0;
+            int projected=0;
             void Check(bool ok,string why){if(!ok)throw new InvalidOperationException(why);}
             var mid=new CityPoint(16,-22);
             foreach(var kind in new[]{StreetClass.Arterial,StreetClass.Trunk,StreetClass.Expressway,StreetClass.Street})
@@ -66,6 +67,36 @@ namespace Orbis.Flat
                 string sample=$"{kind} {degree} turn={sign} reverse={reverse}";
                 Check(mesh.Crossings.Count==0,"phantom crossing "+sample);
                 double half=graph.PavedHalfWidth(kind),width=.32+.163*half,drive=half-width;
+                if(kind!=StreetClass.Expressway)
+                {
+                    // Compare the actual cutting plane at the centre of a
+                    // sidewalk, not only the outer visible arc. Replacing
+                    // a shallow through bend with a generic cap once left a
+                    // 61.766 mm gap between adjoining districts.
+                    var access=new CityStreetAccess(city,new CityLayout(),240);
+                    var there=new CityPoint(-201.2,73.1);
+                    var move=new CityStreetJoin.Transform(a,mid,there,
+                        there+CityPoint.FromAngle(.73+sign*1.8,reverse?68.7:43.8));
+                    int record=0;
+                    foreach(var e in graph.Edges)
+                    {
+                        if(!e.Alive)continue;
+                        var f=access.PublicRoads[record++];
+                        var source=new Road(graph,e,city.Era,default);
+                        var arm=ProjectArm(e.Id,f,city.Era,default,move,f.A,f.B,half*move.Scale);
+                        Check(source.Sectors==arm.Sectors,"clipped turn lost facets "+sample);
+                        for(int q=0;q<source.Sectors;q++)
+                        {
+                            var level=source.Planes[q];
+                            var point=(source.Rim[q]+source.Rim[(q+1)%source.Sectors])*.5;
+                            point-=level.N*(.49/CityPoint.Dot(level.N,level.N));
+                            double drift=Math.Abs(arm.Planes[q].At(move.Apply(point))+.49)*arm.Walk;
+                            projectionError=Math.Max(projectionError,drift);
+                            Check(drift<1e-7,"clipped turn distance "+sample+" "+drift);
+                            projected++;
+                        }
+                    }
+                }
                 for(int k=0;k<=20;k++)
                 {
                     var outward=CityPoint.FromAngle(.349+turn*k/20,1).Perp*(-sign);
@@ -192,7 +223,7 @@ namespace Orbis.Flat
                     sideStreets++;
                 }
             }
-            return $"BENDS cases={cases} kerbSamples={skins} cornerTests={cornerSamples} sideMouths={sideStreets} connectedWalks={walks} shortLinks={shortLinks} pan={loops} worstStripe={laneError:F3}m worstPhase={phaseError:F3}m crossings={junction.Crossings.Count}";
+            return $"BENDS cases={cases} kerbSamples={skins} cornerTests={cornerSamples} sideMouths={sideStreets} connectedWalks={walks} shortLinks={shortLinks} pan={loops} worstStripe={laneError:F3}m worstPhase={phaseError:F3}m crossings={junction.Crossings.Count} projected={projected} drift={projectionError:E2}m";
 
             static bool Joined(CityStreetPaving mesh,CityPoint p,CityPoint q,CityPoint centre)
             {

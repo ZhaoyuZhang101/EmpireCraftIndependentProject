@@ -5,7 +5,7 @@ namespace Orbis.Flat
 {
     internal sealed partial class CityStreetPaving
     {
-        readonly struct Bend
+        internal readonly struct Bend
         {
             internal readonly bool Through;
             internal readonly int Extra;
@@ -40,28 +40,36 @@ namespace Orbis.Flat
             var edge=graph.Edges[road.Id];
             int node=end?edge.B:edge.A;
             if(CityPoint.Distance(graph.P(node),end?road.B:road.A)>.0001)return default;
+            return InspectBend(graph,edge,end,road.Half);
+        }
+
+        // A neighbouring sheet needs the exact same clipping planes, even
+        // after the source graph has been evicted from the near cache.
+        internal static Bend InspectBend(CityStreetGraph graph,StreetEdge edge,bool end,double half)
+        {
+            int node=end?edge.B:edge.A;
             int degree=graph.Degree(node);
-            int facets=EndFacets(road.Half);
-            if(degree==1 && !road.Bridge)return new Bend(facets);
+            int facets=EndFacets(half);
+            if(degree==1 && !edge.Bridge)return new Bend(facets);
             if(degree==2 || degree==3)
             {
                 var next=Continuation(graph,edge,node,out double bend);
                 if(next!=null)
                 {
-                    if(Math.Abs(bend)<.001 || road.Bridge || next.Bridge)return new Bend(Cap,true);
+                    if(Math.Abs(bend)<.001 || edge.Bridge || next.Bridge)return new Bend(Cap,true);
                     int extra=Math.Max(1,(int)Math.Ceiling(Math.Abs(bend)*facets*.68/Math.PI));
                     return new Bend(Cap+extra,true,bend*.5);
                 }
             }
-            if(road.Half<7 || road.Bridge)return default;
+            if(half<7 || edge.Bridge)return default;
             // A through avenue already covers the whole cap at a T or a
             // crossroads. Refine just the open knuckle of an oblique fork.
-            var along=road.U*(end?1:-1);
+            var along=(graph.P(node)-graph.P(end?edge.A:edge.B)).Normalized;
             foreach(int i in graph.Nodes[node].Edges)
             {
                 var other=graph.Edges[i];
                 if(i==edge.Id || !other.Alive || other.Class==StreetClass.Rail ||
-                    graph.PavedHalfWidth(other.Class)+.01<road.Half)continue;
+                    graph.PavedHalfWidth(other.Class)+.01<half)continue;
                 var outgoing=graph.P(other.A==node?other.B:other.A)-graph.P(node);
                 if(CityPoint.Dot(along,outgoing.Normalized)>.95)return default;
             }

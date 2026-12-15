@@ -62,19 +62,23 @@ namespace Orbis.Flat
                     // In a collinear overlap the lower town key wins on both
                     // sheets, regardless of which one the camera is tracking.
                     int id=(farKey<key?-1000000000:1000000000)+border.Count;
-                    // This clipping arm must be tessellated like its actual
-                    // street. A four-sided cutter against an eight-sided cap
-                    // leaves the two sidewalk centrelines several cm apart.
-                    // A paper crop or a withdrawn road end is not a cul-de-sac.
-                    int facets=e.Kind==StreetClass.Lane || peer.Era<=1 ? 0 : EndFacets(nativeHalf);
-                    var arm=new Road(id,a,b,e.Kind,half,false,peer.Era,peer.Era,soil,false,
-                        unit:projection.Scale,
-                        tipA:e.TipA && !e.ClippedA && CityPoint.Distance(e.A,from)<=.0001?facets:0,
-                        tipB:e.TipB && !e.ClippedB && CityPoint.Distance(e.B,to)<=.0001?facets:0);
+                    var arm=ProjectArm(id,e,peer.Era,soil,projection,from,to,half);
                     if(arm.Length>.001)border.Add(arm);
                 }
             }
             return border;
+        }
+
+        // A similarity transform preserves signed cap angles. Keeping them
+        // through the projection prevents a tiny second pavement sliver at
+        // the outside of a bend. A withdrawn tip is no longer a native cap.
+        static Road ProjectArm(int id,CityStreetAccess.Edge e,int era,Color32 soil,
+            CityStreetJoin.Transform projection,CityPoint from,CityPoint to,double half)
+        {
+            return new Road(id,projection.Apply(from),projection.Apply(to),e.Kind,half,false,era,era,soil,false,
+                unit:projection.Scale,
+                tipA:CityPoint.Distance(e.A,from)<=.0001?e.StartCap:default,
+                tipB:CityPoint.Distance(e.B,to)<=.0001?e.EndCap:default);
         }
 
         static void AddBorderCuts(Road r,List<Road> border,List<Road> touching,List<Road> nearby)
