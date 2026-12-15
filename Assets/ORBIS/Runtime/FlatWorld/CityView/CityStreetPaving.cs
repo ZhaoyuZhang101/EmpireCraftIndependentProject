@@ -344,6 +344,101 @@ namespace Orbis.Flat
             if (rest != polygon) Return(rest);
         }
 
+        // At a gentle bend the two end caps meet partway along their first
+        // chords, cutting a notch in both kerbs. Move each visible half to
+        // the same circular bisector. Keep the survey intact for walk links.
+        static readonly double CapSlope = Math.Tan(.5 * Math.PI / Cap);
+        static readonly double CapCos = Math.Cos(Math.PI / Cap);
+        readonly struct RoundCap
+        {
+            readonly CityPoint centre, forward, shift, across;
+            readonly double inner;
+            internal readonly CityPoint Normal, RimNormal;
+
+            internal RoundCap(Road road, CityPoint centre, CityPoint forward,
+                CityPoint outside, CityPoint mid, double sine, double gain)
+            {
+                this.centre = centre;
+                this.forward = forward;
+                shift = mid * gain;
+                across = forward - mid * sine;
+
+                // Even at the bisector the existing walk centre and both
+                // passing lanes must stay clear of the raised lip. On narrow
+                // streets allow less motion there than at the outside edge.
+                double full = (TownCrowdRoute.LaneWidth + .005) * Math.Sqrt(1 + CapSlope * CapSlope);
+                double spare = (.51 - Lip) * road.Walk - full;
+                double path = road.Half - .49 * road.Walk;
+                inner = Math.Clamp(spare / ((path - spare) * gain * sine), 0, 1);
+                double slope = (CapSlope - gain * inner * CityPoint.Dot(outside, mid)) / (1 + gain * inner * sine);
+                Normal = (outside + forward * slope) * (1 / road.Walk);
+                RimNormal = (outside + forward * (CapSlope - gain)).Normalized;
+            }
+
+            internal bool Active => forward.X != 0 || forward.Y != 0;
+
+            // The far end of a short neighbour may expose a second fragment
+            // of this same facet beyond the bisector. Leave that tip alone.
+            internal bool Owns(List<CityPoint> part)
+            {
+                foreach (var p in part)
+                    if (CityPoint.Dot(p - centre, across) > 1e-6) return false;
+                return true;
+            }
+
+            internal CityPoint Apply(CityPoint p, double d)
+            {
+                double weight = inner + (1 - inner) * Math.Clamp((d - Lip) / (1 - Lip), 0, 1);
+                return p + shift * (CityPoint.Dot(p - centre, forward) * weight);
+            }
+        }
+
+        static RoundCap RoundBend(Road road, int sector, List<Road> near)
+        {
+            if (road.Tracks || road.Bridge) return default;
+            bool end = sector < Side;
+            var at = end ? road.B : road.A;
+            var along = end ? road.U : road.U * -1;
+            foreach (var other in near)
+            {
+                if (other.Tracks || other.Bridge || other.Half != road.Half || road.Join != other.Join) continue;
+                CityPoint next;
+                if (other.A.Equals(at) && !other.OpenStart) next = other.U;
+                else if (other.B.Equals(at) && !other.OpenEnd) next = other.U * -1;
+                else continue;
+                double turn = CityPoint.Cross(along, next);
+                if (CityPoint.Dot(along, next) <= CapCos + 1e-6 || Math.Abs(turn) < .001 ||
+                    (turn > 0) != (sector % Side == 1)) continue;
+                int side = turn > 0 ? -1 : 1;
+                var a = along.Perp * side;
+                var b = next.Perp * side;
+                var mid = (a + b).Normalized;
+                double sine = CityPoint.Dot(along, mid);
+                double gain = CapSlope - sine / (1 + CityPoint.Dot(a, mid));
+                double oldHalf = road.Half / (1 + gain * sine);
+                var tip = at + mid * road.Half;
+                // Require a clear wedge on both arms. A supporting tangent of
+                // each third capsule has to separate it from the old and new
+                // tips, the two side corners and the tapered inner cuts.
+                foreach (var cut in near)
+                {
+                    if (cut == other) continue;
+                    if (cut.A.Equals(at) || cut.B.Equals(at)) return default;
+                    double distance = CityGeometry.SegmentDistance(tip, cut.A, cut.B, out double t);
+                    if (distance <= cut.Half + .001) return default;
+                    var n = (tip - CityPoint.Lerp(cut.A, cut.B, t)) * (1 / distance);
+                    double origin = CityPoint.Dot(at - tip, n) + distance;
+                    double limit = cut.Half > road.Half ? 1 : road.Half / road.Walk;
+                    if (origin < cut.Half - cut.Walk * limit + .001 ||
+                        origin + oldHalf * CityPoint.Dot(mid, n) <= cut.Half + .001 ||
+                        origin + road.Half * Math.Min(CityPoint.Dot(a, n), CityPoint.Dot(b, n)) <= cut.Half + .001)
+                        return default;
+                }
+                return new RoundCap(road, at, along, a, mid, sine, gain);
+            }
+            return default;
+        }
+
         void Street(Road road, List<Road> neighbours, int era, List<Road> nearby)
         {
             for (int i = 0; i < Sectors; i++)
@@ -352,6 +447,7 @@ namespace Orbis.Flat
                 // cul-de-sac. Its two rectangular arms share a flush edge.
                 if(i!=0 && i!=Side && (i<Side ? road.OpenEnd : road.OpenStart))continue;
                 Plane plane = road.Planes[i];
+                var cap = (i % Side == 1 || i % Side == Cap) ? RoundBend(road, i, nearby) : default;
                 var poly = Rent();
                 if (i == 0) poly.Add(road.A);
                 else if (i == Side) poly.Add(road.B);
@@ -365,7 +461,7 @@ namespace Orbis.Flat
                     ClipRoad(body, road, plane, neighbours, true);
                     foreach (var part in pieces)
                     {
-                        Panel(part, plane, road, 0, era);
+                        Panel(part, plane, road, 0, era, cap.Active && cap.Owns(part) ? cap : default);
                         Return(part);
                     }
                     pieces.Clear();
@@ -377,14 +473,20 @@ namespace Orbis.Flat
                 {
                     // Only dry grade here. Each surveyed channel gets its own
                     // raised abutments, piers and rails after all streets are joined.
+                    bool round = cap.Active && cap.Owns(part);
                     var a = part[part.Count - 1];
                     foreach (var b in part)
                     {
                         if (Math.Abs(plane.At(a)) < Eps && Math.Abs(plane.At(b)) < Eps)
-                            Wall(a,b,-.006f,road.Tracks ? RoadY : WalkY,V(plane.N.Normalized,0),C(183,163,135));
+                        {
+                            if (round) Wall(cap.Apply(a, 1), cap.Apply(b, 1), -.006f, WalkY,
+                                V(cap.RimNormal, 0), C(183, 163, 135));
+                            else Wall(a,b,-.006f,road.Tracks ? RoadY : WalkY,V(plane.N.Normalized,0),C(183,163,135));
+                        }
                         a = b;
                     }
                     if (road.Tracks) Panel(part, plane, road, 0, era);
+                    else if (round) Kerb(part, road, plane, era, cap);
                     else Sidewalk(part, road, plane, era, neighbours, straight, nearby);
                     Return(part);
                 }
@@ -479,13 +581,13 @@ namespace Orbis.Flat
             if (rest != polygon) Return(rest);
         }
 
-        void Kerb(List<CityPoint> edge, Road road, Plane plane, int era)
+        void Kerb(List<CityPoint> edge, Road road, Plane plane, int era, in RoundCap cap = default)
         {
             if (edge.Count < 3) return;
             var riser = Rent(); var walk = Rent();
             Split(edge, plane.Level(-1 + Lip), riser, walk);
-            Panel(riser, plane, road, 1, era);
-            Panel(walk, plane, road, 2, era);
+            Panel(riser, plane, road, 1, era, cap);
+            Panel(walk, plane, road, 2, era, cap);
             if (era >= 4 && !road.Motorway && walk.Count >= 3)
             {
                 // One connected centreline on each pavement. The clipped polygon
@@ -553,20 +655,21 @@ namespace Orbis.Flat
             return (float)Math.Max(0,room);
         }
 
-        void Panel(List<CityPoint> part, Plane plane, Road r, int band, int era)
+        void Panel(List<CityPoint> part, Plane plane, Road r, int band, int era, in RoundCap cap = default)
         {
             if (part.Count < 3) return;
             int start = vertices.Count;
             Color32 colour = band == 0 ? r.Stone : band == 1 ? C(159, 144, 118)
                 : era <= 3 ? C(212, 195, 167) : C(196, 189, 175);
             var surface = band == 0 ? r.Finish : band == 1 ? Surface.Plain : era <= 3 ? Surface.Flags : Surface.Concrete;
-            var normal = band == 1 ? V(plane.N * ((RoadY - WalkY) / Lip), 1).normalized : Vector3.up;
+            var normal = band == 1 ? V((cap.Active ? cap.Normal : plane.N) * ((RoadY - WalkY) / Lip), 1).normalized : Vector3.up;
             // Keep longitudinal coordinates on the kerb bevel too. Its footprint
             // belongs to the crossing but its concrete remains unpainted.
             bool marked = band <= 1 && r.Finish >= Surface.Asphalt;
-            foreach (var p in part)
+            foreach (var q in part)
             {
-                double d = plane.At(p) + (r.Tracks ? 0 : 1);
+                double d = plane.At(q) + (r.Tracks ? 0 : 1);
+                var p = cap.Active ? cap.Apply(q, d) : q;
                 float y = band == 0 ? RoadY : band == 2 ? WalkY : RoadY + (WalkY - RoadY) * (float)(d / Lip);
                 var tex = UV(p - r.Mid, r.U);
                 // Setts continue across collinear splits. Paint is local to the link so it
