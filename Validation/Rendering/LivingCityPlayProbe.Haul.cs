@@ -125,6 +125,12 @@ namespace Orbis.Flat
     {
         static async Task CheckHaul()
         {
+            var fixture=Environment.GetEnvironmentVariable("ORBIS_QA_SLOT");
+            if(!string.IsNullOrWhiteSpace(fixture))
+            {
+                await RestoreCampaign(fixture);
+                site=demo.DemonstrationSite;
+            }
             CityMapLayer.PreviewEra=5;
             float angle=Mathf.PI*2/app.World.Width;
             await CentreOn(site.Location,angle/site.Scale*6);
@@ -160,15 +166,44 @@ namespace Orbis.Flat
                 if(h.drift>.025f || h.jump>.005f || h.survey>.005f || h.wheel>.005f || Mathf.Abs(h.elapsed-.16f)>.0001f)broken++;
             }
 
-            // Verify right-hand running at the midpoint of an actual nearby
-            // two-way frontage. No other household or dispatch is created.
+            // The old demonstration offset may have no village at all after
+            // a world rebuild. Survey the actual parent roads from both ends,
+            // retaining the same 13 m strip and both real A* loading bays.
             app.SetFieldSaveTestPause(false);
-            await CentreOn(site.Offset(new Vector2(98,-126)),61);
             TownRoadNetwork.Link Ready()=>demo.Roads.Links.FirstOrDefault(l=>l.Open && !l.Building &&
                 l.A.Village!=l.B.Village && l.Road.StreetJoin is { Era:5,HalfA:>=3.6 } && l.Road.TotalLength>=13*l.A.Scale &&
                 l.BayA.HasValue && l.BayB.HasValue);
-            await Wait(()=>Ready()!=null,"two-way freight approach",60);
+            var catalogue=new TownSiteCatalog(demo.Empire);
+            catalogue.Refresh();
+            var farms=catalogue.Sites.Where(t=>t.Village && t.City?.Alive==true &&
+                catalogue.Records.TryGetValue(t.City.Id,out var c) && c.Scale>0)
+                .OrderBy(t=>t.Key==-11?0:1)
+                .ThenBy(t=>t.LocalMetres(catalogue.Records[t.City.Id].Location).sqrMagnitude)
+                .Take(6).ToArray();
+            Report("HAUL candidates "+string.Join(", ",farms.Select(v=>$"{v.Key}/{v.City.Id}")));
+            foreach(var farm in farms)
+            {
+                var home=catalogue.Records[farm.City.Id];
+                bool delta=farm.Key==-11 && home.Key==55;
+                await CentreOn(delta?site.Offset(new Vector2(98,-126)):farm.Location,61);
+                if(delta)await Wait(()=>catalogue.Sites.Count(s=>site.LocalMetres(s.Location).magnitude<500 &&
+                    demo.CityMaps?.ShownEra(s.Key)==5)>=4,"surveyed delta E5 freight sheets",60);
+                await Frames(142);
+                await CentreOn(home.Location,72);
+                double end=UnityEditor.EditorApplication.timeSinceStartup+(delta?35:12);
+                for(int i=0;i<110 || Ready()==null && UnityEditor.EditorApplication.timeSinceStartup<end;i++)
+                    await Frames(1);
+                foreach(var l in demo.Roads.Links.Where(t=>t.A.Village!=t.B.Village))
+                    Report($"HAUL ROAD {l.A.Key}/{l.B.Key} open={l.Open} length={l.Road.TotalLength/l.A.Scale:F2}m " +
+                        $"join={l.Road.StreetJoin?.Era} half={l.Road.StreetJoin?.HalfA:F3} " +
+                        $"bays={l.AccessA?.Bays.Count}/{l.AccessB?.Bays.Count} reached={l.BayA.HasValue}/{l.BayB.HasValue}");
+                if(Ready()!=null)break;
+                // The existing compact delta is the permanent benchmark. If
+                // it regresses, fail here instead of moving to a different city.
+                if(delta && !string.IsNullOrWhiteSpace(fixture))break;
+            }
             var actual=Ready();
+            Check(actual!=null,"no two-way freight approach connecting both real depots");
             app.SetFieldSaveTestPause(true);
             double prefix=actual.DriveA[actual.DriveA.Length-1].End;
             float point=(float)((prefix+actual.Road.TotalLength*.5)/actual.TripLength);
