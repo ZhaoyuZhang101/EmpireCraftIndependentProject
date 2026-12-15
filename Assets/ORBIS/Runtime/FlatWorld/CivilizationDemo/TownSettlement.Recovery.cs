@@ -8,12 +8,17 @@ namespace Orbis.Flat
         internal TownReconstruction Recovery => Site?.City==null ? null :
             TownWallDefense.RecoveryAt(Site.City,Site.Key,Site.Tile);
 
-        // Count the same working-age households that the town simulation lends
-        // to construction. At distant zoom the register is intentionally lazy,
-        // so consult the same initial professions without instantiating agents.
-        int RecoveryHands(int population)
+        int RecoveryHands(int population) => AvailableCrew(population,true);
+
+        static bool FitWorker(Resident person) =>
+            person.GuardRole==TownGuardRole.Civilian && person.Health>0 && person.Age>=18 && person.Age<=64;
+
+        // The census caps the active part of a saved roster, including after
+        // emigration. Don't spawn agents to count still-unvisited households.
+        int AvailableCrew(int population,bool avoidBusy)
         {
-            int shift=ConstructionShift(population), count=CrewSize(Village,population), available=0;
+            int shift=Village || population<100?1:population<1000?2:3;
+            int count=CrewSize(Village,population), available=0;
             for (int i=0; i<count && available<shift; ++i)
             {
                 if (i>=roster.Length)
@@ -22,8 +27,8 @@ namespace Orbis.Flat
                     continue;
                 }
                 var person=roster[i];
-                if (person.GuardRole!=TownGuardRole.Civilian || person.Health<=0 || person.Age<18 || person.Age>64) continue;
-                if (navigation!=null && (person.AttendingWall || person.Task==Activity.Build ||
+                if (!FitWorker(person)) continue;
+                if (avoidBusy && navigation!=null && (person.AttendingWall || person.Task==Activity.Build ||
                     person.Task==Activity.Deliver || !person.Carrying.IsEmpty || IsProduction(person.Task))) continue;
                 ++available;
             }

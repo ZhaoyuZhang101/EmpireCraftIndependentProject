@@ -210,8 +210,8 @@ namespace Orbis.Flat
             };
         }
 
-        internal static int CrewSize(bool village, int population) => village ? 3 :
-            Math.Min(Math.Max(0, population), population < 100 ? 6 : population < 1000 ? 8 : MaxCrew);
+        internal static int CrewSize(bool village, int population) =>
+            Math.Min(Math.Max(0, population), village ? 3 : population < 100 ? 6 : population < 1000 ? 8 : MaxCrew);
 
         void ActivateResidents()
         {
@@ -351,9 +351,13 @@ namespace Orbis.Flat
             }
             DeployAtBreach(dt);
             Lot site = Current;
-            if (!IsNight) TryStartAutomaticFortifications();
+            bool staffed = false;
+            if (!IsNight)
+                foreach (var member in People)
+                    if (FitWorker(member)) { staffed = true; break; }
+            if (staffed) TryStartAutomaticFortifications();
             int wallSection = FortificationBuildingSection;
-            var foreman = !IsNight && wallSection >= 0 ? FindWallBuilder(site != null) : null;
+            var foreman = staffed && wallSection >= 0 ? FindWallBuilder(site != null) : null;
             float buildingWork = 0, wallWork = 0;
             int count = People.Length, first = nextResident;
             if (count > 0 && navigation != null && navigation.CanRequestResidentPath) nextResident = (first + 1) % count;
@@ -366,6 +370,14 @@ namespace Orbis.Flat
                 if (person.GuardRole == TownGuardRole.Infantry) { Watch(person, dt, firstNight); continue; }
                 if (IsFieldTroop(person.GuardRole)) { Muster(person,dt,firstNight); continue; }
                 if (IsNight) { ReturnHome(person, dt, firstNight); continue; }
+                if (!FitWorker(person))
+                {
+                    // Retain any undelivered load. NextTask unloads it first
+                    // once this resident can return to the work roster.
+                    if (person.Task != Activity.Rest) ChangeWork(person, Activity.Rest);
+                    person.Remaining = 1f;
+                    continue;
+                }
                 if (person.Sleeping || person.Task == Activity.GoHome)
                 {
                     ChangeWork(person, person.Carrying.IsEmpty ? Activity.Collect : Activity.Unload);
@@ -438,7 +450,7 @@ namespace Orbis.Flat
             if (buildingWork > 0) CreditBuildingWork(site, buildingWork);
             if (wallWork > 0) CreditWallSection(wallSection, wallWork);
             SyncExpansionSiegeGates(UnderSiegeBlockade);
-            if (!IsNight) AdvanceUrbanGrowth(dt, Site?.Population ?? Math.Max(6, People.Length * 12), liveForeground: true);
+            if (staffed) AdvanceUrbanGrowth(dt, Site?.Population ?? Math.Max(6, People.Length * 12), liveForeground: true);
         }
 
         public string Describe(Resident person)

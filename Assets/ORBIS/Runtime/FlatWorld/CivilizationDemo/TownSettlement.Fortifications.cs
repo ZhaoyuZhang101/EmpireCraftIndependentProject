@@ -101,7 +101,7 @@ namespace Orbis.Flat
             Resident first = null;
             foreach (var person in People)
             {
-                if (person.GuardRole != TownGuardRole.Civilian) continue;
+                if (!FitWorker(person)) continue;
                 if (first != null) return first;
                 first = person;
             }

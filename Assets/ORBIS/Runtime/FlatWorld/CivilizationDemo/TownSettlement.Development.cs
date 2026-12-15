@@ -78,20 +78,21 @@ namespace Orbis.Flat
 
         // Off-camera the same shift is represented by one headcount. Entering
         // street view lends it existing adult residents, never extra production.
-        internal int ConstructionShift(int population) => population<=0?0:
-            Village || population<100?1:population<1000?2:3;
+        internal int ConstructionShift(int population) => AvailableCrew(population,false);
 
         internal void AdvanceDevelopment(double daylightSeconds, int population)
         {
-            if (navigation != null || daylightSeconds <= 0 || double.IsNaN(daylightSeconds) || double.IsInfinity(daylightSeconds) ||
-                !Village && population <= 0) return;
+            if (navigation != null || daylightSeconds <= 0 || double.IsNaN(daylightSeconds) || double.IsInfinity(daylightSeconds)) return;
+            int hands=ConstructionShift(population);
+            // Don't accrue a shift, spend timber or discard the last worked
+            // fraction of a second while a project has no available builders.
+            if (hands==0) return;
             pendingWorkSeconds += daylightSeconds;
             double quanta = Math.Floor((pendingWorkSeconds + 1e-9) / WorkQuantum);
             pendingWorkSeconds = Math.Max(0, pendingWorkSeconds - quanta * WorkQuantum);
             double seconds = quanta * WorkQuantum;
             // Towns outside the street simulation use census-based labor shifts.
             // Quarter-second quanta make their catch-up independent of frame rate.
-            int hands=ConstructionShift(population);
             float productivity = Village ? .5f : hands<=1 ? .625f : hands*.5f;
             while (seconds > 0)
             {
@@ -181,7 +182,7 @@ namespace Orbis.Flat
                 if (IsNight || lot == null) return 0;
                 int count = 0;
                 foreach (var person in People)
-                    if (person.GuardRole == TownGuardRole.Civilian && person.Task == Activity.Build &&
+                    if (FitWorker(person) && person.Task == Activity.Build &&
                         person.Destination == Completed && AtBuildingDoor(person, lot)) count++;
                 return count;
             }

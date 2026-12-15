@@ -9,6 +9,104 @@ using EC = EmpireCraft.Core;
 
 namespace Orbis.Flat
 {
+    internal sealed partial class TownSettlement
+    {
+        // Isolated work payloads, no campaign ledger, view or native agents.
+        // The last 1/8 second of a staffed shift survives withdrawal and reload.
+        internal static string ValidateBuildingCrew()
+        {
+            var failed=new List<string>();
+            void Test(bool ok,string label){if(!ok)failed.Add(label);}
+            TownSettlement Fresh(bool rural=false)=>new("工班",Vector2.zero,false,rural,53);
+            var empty=Fresh(true);
+            empty.AdvanceDevelopment(8,0);
+            Test(empty.Current.Done==0 && CrewSize(true,0)==0,"empty village advanced "+empty.Current.Done);
+            Test(CrewSize(true,1)==1 && CrewSize(true,2)==2 && CrewSize(true,12)==3,"village overstaffing");
+            empty.AdvanceDevelopment(2,1);
+            Test(empty.Current.Done==1,"first household failed to start a farmstead");
+            empty.AdvanceDevelopment(200,0);
+            Test(empty.Current.Done==1,"farmstead completed without a household");
+            empty.AdvanceDevelopment(2,2);
+            Test(empty.Current.Done==2,"returning households failed to resume the farmstead");
+            Test(Fresh().ConstructionShift(85)==1 && Fresh().ConstructionShift(120)==2 &&
+                 Fresh().ConstructionShift(5000)==3,"unvisited towns lost their regular crew");
+            if(failed.Count!=0)throw new InvalidOperationException(string.Join(", ",failed));
+            return "BUILDER zero-pop=0 village cap=0/1/2/3";
+        }
+
+        internal static string ValidateOnSiteCrew()
+        {
+            var failed=new List<string>();
+            void Test(bool ok,string label){if(!ok)failed.Add(label);}
+            var live=new TownSettlement("工人",Vector2.zero,false);
+            var site=live.Current;
+            var hand=new Resident("白","木匠",27,0,Door(site,0))
+                {Health=0,Task=Activity.Build,Remaining=2,Destination=live.Completed};
+            live.People=live.roster=new[]{hand};
+            Test(live.BuildersAtSite==0,"unfit citizen booked at the door");
+            live.Tick(.125f,.5,1);
+            Test(site.Done==0 && !hand.Working,"unfit builder did work at noon");
+            hand.Health=100;
+            hand.Task=Activity.Build;
+            hand.Remaining=2;
+            live.Tick(.125f,.5,1);
+            Test(site.Done==.125f*BuildingWorkPerSecond && live.BuildersAtSite==1,"recovered builder could not work");
+            float dawn=site.Done;
+            live.Tick(.125f,.99,-1);
+            Test(site.Done==dawn && live.BuildersAtSite==0,"night watch credited construction");
+            if(failed.Count!=0)throw new InvalidOperationException(string.Join(", ",failed));
+            return $"BUILDER unfit=0 night=0 resumed={dawn:F5}";
+        }
+
+        internal static string ValidateOffscreenCrew()
+        {
+            var failed=new List<string>();
+            void Test(bool ok,string label){if(!ok)failed.Add(label);}
+            TownSettlement Fresh()=>new("工班",Vector2.zero,false,false,53);
+            var away=Fresh();
+            away.AdvanceDevelopment(.125,4);
+            away.roster=new[]
+            {
+                new Resident("王","巡夜",33,0){GuardRole=TownGuardRole.Infantry},
+                new Resident("宋","工匠",28,1){Health=0},
+                new Resident("刘","学徒",16,2),
+                new Resident("何","居民",69,3)
+            };
+            var before=away.CaptureWork();
+            Test(away.ConstructionShift(4)==0 && away.RecoveryHands(4)==0,"unavailable citizen borrowed by another shift");
+            away.AdvanceDevelopment(5,4);
+            Test(before.SequenceEqual(away.CaptureWork()),"leaving street hired absent workers");
+            var saved=away.CaptureWork();
+            var resumed=Fresh(); resumed.RestoreWork(saved);
+            Test(resumed.CaptureWork().SequenceEqual(saved) && resumed.People.Length==0,"crew save failed");
+            resumed.AdvanceDevelopment(4,4);
+            Test(resumed.CaptureWork().SequenceEqual(saved),"reload hired absent workers");
+            resumed.roster[1].Health=100;
+            resumed.AdvanceDevelopment(.125,4);
+            Test(resumed.ConstructionShift(4)==1 && resumed.Current.Done==.15625f,
+                "one adult failed to resume fractional work");
+            var journal=resumed.CaptureWork();
+            var split=Fresh(); split.RestoreWork(journal);
+            const double start=.68,end=2.433, seconds=3.7;
+            resumed.AdvanceDevelopment(DaylightDays(start,end,0,0)*seconds,4);
+            for(int i=0;i<311;i++)
+            {
+                split.AdvanceDevelopment(DaylightDays(start+(end-start)*i/311,start+(end-start)*(i+1)/311,0,0)*seconds,4);
+                if(i==107 || i==204)
+                {
+                    var reload=Fresh();
+                    reload.RestoreWork(split.CaptureWork());
+                    split=reload;
+                }
+            }
+            Test(resumed.Current.Done==split.Current.Done && resumed.Completed==split.Completed &&
+                 resumed.Current.Done>.15625f && Math.Abs(resumed.pendingWorkSeconds-split.pendingWorkSeconds)<1e-9,
+                 "work skipped or duplicated after sunset and reload");
+            if(failed.Count!=0)throw new InvalidOperationException(string.Join(", ",failed));
+            return $"BUILDER parked=0 split=311 reloads=4 work={split.Current.Done:F5}";
+        }
+    }
+
     public sealed partial class TownCivilizationDemo
     {
         internal bool PendingRepairVisit=>repairVisit!=null;
@@ -784,6 +882,9 @@ namespace Orbis.Flat
 
         static async Task CheckWatch()
         {
+            Report(TownSettlement.ValidateBuildingCrew());
+            Report(TownSettlement.ValidateOnSiteCrew());
+            Report(TownSettlement.ValidateOffscreenCrew());
             CheckWatchCalendar();
             app.SetFieldSaveTestPause(true);
             int originalEra=CityMapLayer.PreviewEra;

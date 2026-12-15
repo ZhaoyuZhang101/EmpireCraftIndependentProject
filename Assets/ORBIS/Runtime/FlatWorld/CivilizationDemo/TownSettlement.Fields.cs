@@ -14,22 +14,23 @@ namespace Orbis.Flat
         internal long FieldSurveyKey;
         internal bool FieldPending;
         internal bool ManagedBeds=>Village && (FieldPending || Cropland?.Plots.Count>0);
-        int FieldCrewLimit=>Math.Min(Village?CityFarm.MaxCrew:2,CrewSize(Village,Site?.Population??0));
         internal int FieldHands
         {
             get
             {
                 if(Site==null || Site.Scale<=0 || UnderSiegeBlockade)return 0;
-                int limit=FieldCrewLimit,n=0;
-                for(int i=0;i<roster.Length && i<CrewSize(Village,Site.Population) && n<limit;i++)
-                    if(roster[i].GuardRole==TownGuardRole.Civilian && roster[i].Health>0)n++;
+                int count=Math.Min(roster.Length,CrewSize(Village,Site.Population));
+                int limit=Village?CityFarm.MaxCrew:2,n=0;
+                for(int i=0;i<count && n<limit;i++)
+                    if(FitWorker(roster[i]))n++;
                 return n;
             }
         }
         internal Resident FarmResident(int slot)
         {
-            for(int i=0;i<roster.Length && i<CrewSize(Village,Site.Population);i++)
-                if(roster[i].GuardRole==TownGuardRole.Civilian && roster[i].Health>0 && slot--==0)return roster[i];
+            int count=Math.Min(roster.Length,CrewSize(Village,Site?.Population??0));
+            for(int i=0;i<count;i++)
+                if(FitWorker(roster[i]) && slot--==0)return roster[i];
             return null;
         }
         void PrepareGrowers()
@@ -54,7 +55,12 @@ namespace Orbis.Flat
 
         internal void FieldShift(double from,double until,int rate,ref double daylight)
         {
-            if(Cropland==null || FieldHands==0 || (Cropland.Plots.Count==0 && !Cropland.Returning))return;
+            if(Cropland==null || Site==null || (Cropland.Plots.Count==0 && !Cropland.Returning))return;
+            // Reoccupying an empty village need not invalidate its land survey.
+            // Grow its saved roster when people return, even off camera.
+            PrepareGrowers();
+            int hands=FieldHands;
+            if(hands==0)return;
             if(daylight<0)daylight=DaylightDays(from,until,Site.Location.Longitude,Site.Location.Latitude)
                 *FlatWorldApp.CalendarSecondsPerDay*rate;
             if(daylight<=0)return;
@@ -64,8 +70,8 @@ namespace Orbis.Flat
             int realm=owner?.Realm?.Id??RealmId;
             float yield=owner==null?1:DisasterSystem.HarvestFactor(owner);
             if(until>from)
-                Cropland.AdvanceCalendar(WorkWorld,from,until,FlatWorldApp.CalendarSecondsPerDay*rate,FieldHands,realm,stock,yield);
-            else Cropland.Advance(WorkWorld,until,daylight,FieldHands,realm,stock,yield);
+                Cropland.AdvanceCalendar(WorkWorld,from,until,FlatWorldApp.CalendarSecondsPerDay*rate,hands,realm,stock,yield);
+            else Cropland.Advance(WorkWorld,until,daylight,hands,realm,stock,yield);
             if(old!=Cropland.Revision)FarmVersion++;
         }
 
