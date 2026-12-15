@@ -127,6 +127,8 @@ namespace Orbis.Flat
                     }
                     Enqueue(mesh, Matrix4x4.TRS(anchor,rotation,scale));
                     if(Town?.IsNight==true && plan.Era>=4) DrawNightFrontage(b,pos,rotation,width,depth,bounds.size.y*scale.y);
+                    if(frame.PixelsPerMetre>=6f || house && finest)
+                        DrawShopfront(b,pos,rotation,width,depth,bounds.size.y*scale.y,mesh,anchor,scale);
                     if (primeDetail && house) HouseMesh(b.Kind,variant,true);
                     if (frame.PixelsPerMetre >= 1.5f)
                         lotsInFront.Add(new LotHit(b,pos,rotation,Vector3.Scale(bounds.size,scale)));

@@ -103,6 +103,7 @@ namespace Orbis.Flat
             clearCanopies.Clear();
             BeginPeople(seconds);
             AdvanceInteriors(dt);
+            BeginStreetLife(nav);
             DrawFreight(nav.MovingShipment);
             DrawRail(maps);
             DrawParcels(Town);
@@ -126,6 +127,7 @@ namespace Orbis.Flat
             DrawFieldHands();
             DrawTransit(previousFootpaths!=routes);
             DrawInside();
+            DrawStreetLife();
             BindLanterns();
             actors?.PrepareStreets(nav.SurfaceMaterial,frame);
             bool shadow = RecordSunShadows();
