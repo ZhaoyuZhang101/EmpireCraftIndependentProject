@@ -51,6 +51,12 @@ namespace Orbis.Flat
                 Color[] barkColors={C(109,78,53),C(94,68,49),C(213,203,175),C(143,116,74),C(112,82,46),C(110,86,64),C(118,84,50),C(117,84,62)};
                 Color[] leafColors={C(94,142,64),C(49,105,74),C(149,172,68),C(88,153,82),C(126,148,69),C(111,152,87),C(109,144,68),C(52,128,77)};
                 bark=barkColors[(int)species];leaves=leafColors[(int)species];
+                if(street)
+                {
+                    if(species==TreeSpecies.Pine)leaves=C(49,92,65);
+                    if(species==TreeSpecies.Birch)leaves=C(117,148,72);
+                    if(species==TreeSpecies.Broadleaf)leaves=C(79,124,63);
+                }
             }
             static Color C(byte r,byte g,byte b)=>new Color32(r,g,b,255);
             static Vector3 P(float a,float r,float y)=>new Vector3(Mathf.Cos(a)*r,y,Mathf.Sin(a)*r);
@@ -58,7 +64,8 @@ namespace Orbis.Flat
             float Between(float a,float b)=>Mathf.Lerp(a,b,Next());
             static Vector3 Snap(Vector3 p)=>new Vector3(Mathf.Round(p.x*128),Mathf.Round(p.y*128),Mathf.Round(p.z*128))/128f;
 
-            void Face(Vector3 a,Vector3 b,Vector3 c,Color color,int kind,float group,Vector3 anchor,Vector3 inside)
+            void Face(Vector3 a,Vector3 b,Vector3 c,Color color,int kind,float group,Vector3 anchor,Vector3 inside,
+                bool foliage=false)
             {
                 a=Snap(a);b=Snap(b);c=Snap(c);
                 var n=Vector3.Cross(b-a,c-a);
@@ -67,7 +74,23 @@ namespace Orbis.Flat
                 n.Normalize();int offset=positions.Count;
                 positions.Add(a);positions.Add(b);positions.Add(c);
                 Color32 col=color;var part=new Vector2(kind,group);
-                for(int j=0;j<3;j++){colors.Add(col);normals.Add(n);parts.Add(part);anchors.Add(anchor);indices.Add(offset+j);}
+                float curve=species==TreeSpecies.Pine ? 1.16f : 3.6f;
+                for(int j=0;j<3;j++)
+                {
+                    if(foliage)
+                    {
+                        // Soften the large leaf planes out from each twig.
+                        // The sun still lights the ridge and its folded sides.
+                        var p=j==0 ? a : j==1 ? b : c;
+                        float x=n.x+(p.x-anchor.x)*curve;
+                        float y=n.y+(p.y-anchor.y)*curve+.16f;
+                        float z=n.z+(p.z-anchor.z)*curve;
+                        float square=x*x+y*y+z*z;
+                        normals.Add(square>.02f ? new Vector3(x,y,z)/Mathf.Sqrt(square) : n);
+                    }
+                    else normals.Add(n);
+                    colors.Add(col);parts.Add(part);anchors.Add(anchor);indices.Add(offset+j);
+                }
             }
             void Quad(Vector3 a,Vector3 b,Vector3 c,Vector3 d,Color color,int kind,float group,Vector3 anchor,Vector3 inside)
             { Face(a,b,c,color,kind,group,anchor,inside);Face(a,c,d,color,kind,group,anchor,inside); }
@@ -97,12 +120,103 @@ namespace Orbis.Flat
                 }
             }
 
+            void CrownFace(Vector3 a,Vector3 b,Vector3 c,Color color,float group,Vector3 centre) =>
+                Face(a,b,c,color,1,group,centre,centre,true);
+
+            // A whorl of drooping boughs. Neighbouring sprays share the
+            // saddle at their roots, then split into separate tapered tips.
+            void PineWhorl(Vector3 centre,Vector3 size,int n,float phase,float group,Color tint)
+            {
+                Span<Vector3> saddles=stackalloc Vector3[n];
+                Span<Vector3> tips=stackalloc Vector3[n];
+                Span<Vector3> ridges=stackalloc Vector3[n];
+                var up=Vector3.up;
+                float turn=6.2831853f/n;
+                // The three far whorls overlap at the same height as the five near ones.
+                if(!detailed && centre.y>.5f)
+                {
+                    size.x+=.025f;
+                    centre-=up*size.y*.50f;
+                    size.y*=1.50f;
+                }
+                var apex=centre+up*size.y;
+                var keel=centre-up*size.y;
+                var lit=Color.Lerp(tint,C(100,143,76),.18f+.22f*centre.y);
+                for(int i=0;i<n;i++)
+                {
+                    float a=phase+i*turn;
+                    float span=Between(.76f,1.08f),drop=Between(.18f,.67f),sweep=Between(.34f,.67f);
+                    float collar=detailed?.47f+.17f*drop:.71f+.09f*drop;
+                    saddles[i]=centre+P(a,size.x*collar,size.y*(.24f-.44f*drop));
+                    tips[i]=centre+P(a+turn*sweep,size.x*span,-size.y*drop);
+                    ridges[i]=centre+P(a+turn*.5f,size.x*span*.59f,size.y*(.53f-drop*.47f));
+                }
+                for(int i=0;i<n;i++)
+                {
+                    int j=(i+1)%n;
+                    var collar=saddles[i];
+                    var next=saddles[j];
+                    var ridge=ridges[i];
+                    var tip=tips[i];
+                    CrownFace(keel,next,collar,tint*.68f,group,centre);
+                    CrownFace(apex,collar,ridge,tint*.92f,group,centre);
+                    CrownFace(apex,ridge,next,tint*1.09f,group,centre);
+                    CrownFace(collar,tip,ridge,lit*.91f,group,centre);
+                    CrownFace(ridge,tip,next,lit*1.08f,group,centre);
+                    if(detailed && centre.y<.65f)CrownFace(collar,next,tip,tint*.73f,group,centre);
+                }
+            }
+
+            // Each leafy lobe has its own high point and outer skirt.
+            // The valleys connect the upper and lower halves of the canopy.
+            void LeafCrown(Vector3 centre,Vector3 size,int n,float phase,float group,Color tint)
+            {
+                Span<Vector3> valleys=stackalloc Vector3[n];
+                Span<Vector3> buds=stackalloc Vector3[n];
+                Span<Vector3> tips=stackalloc Vector3[n];
+                var up=Vector3.up;
+                var peak=centre+up*size.y;
+                var heel=centre-up*size.y;
+                var fresh=species==TreeSpecies.Birch ? C(147,169,77) : C(111,144,69);
+                float turn=6.2831853f/n;
+                for(int i=0;i<n;i++)
+                {
+                    float t=phase+i*turn;
+                    float reach=Between(.84f,1.085f),rise=Between(.57f,.93f),drop=Between(-.51f,.17f);
+                    valleys[i]=centre+Vector3.Scale(size,P(t,.69f+.14f*rise,.40f+drop*.41f));
+                    buds[i]=centre+Vector3.Scale(size,P(t+turn*.33f,.50f-drop*.27f,rise));
+                    tips[i]=centre+Vector3.Scale(size,P(t+turn*.56f,reach,drop));
+                }
+                for(int i=0;i<n;i++)
+                {
+                    var left=valleys[i];var right=valleys[(i+1)%n];
+                    var bud=buds[i];var tip=tips[i];
+                    var sun=Color.Lerp(tint,fresh,.10f+.11f*(i%3));
+                    CrownFace(peak,left,bud,sun*1.015f,group,centre);
+                    CrownFace(peak,bud,right,sun*1.1f,group,centre);
+                    CrownFace(left,tip,bud,tint*.89f,group,centre);
+                    CrownFace(bud,tip,right,tint*.98f,group,centre);
+                    CrownFace(heel,tip,left,tint*.77f,group,centre);
+                    CrownFace(heel,right,tip,tint*.82f,group,centre);
+                }
+            }
+
             // Staggered polygon rings produce stepped leaf masses with distinct light-facing planes.
             void Crown(Vector3 centre,Vector3 size,float top=.42f,float baseRadius=.58f,int count=0)
             {
                 int n=count>0?count:(detailed?7:5);
                 float phase=Next()*2.4f,group=Between(.02f,.63f);
                 Color tint=leaves*Between(.87f,1.13f);
+                if(street && species==TreeSpecies.Pine)
+                {
+                    PineWhorl(centre,size,n,phase,group,tint);
+                    return;
+                }
+                if(street && (species==TreeSpecies.Birch || species==TreeSpecies.Broadleaf))
+                {
+                    LeafCrown(centre,size,n,phase,group,tint);
+                    return;
+                }
                 var bottom=new Vector3[n];var rim=new Vector3[n];var upper=new Vector3[n];
                 for(int i=0;i<n;i++)
                 {
@@ -148,21 +262,26 @@ namespace Orbis.Flat
                         // Folded leaf clusters break a regular polygon outline.
                         // Keep their roots within the supporting crown.
                         var up=Vector3.up;
+                        bool deciduous=species==TreeSpecies.Birch || species==TreeSpecies.Broadleaf;
                         for(int k=0;k<8;k++)
                         {
                             float angle=twist+k*2.399963f+tip.z*5;
                             var axis=P(angle,1,0);
                             var side=P(angle+1.5708f,1,0);
-                            float layer=(k%3-1)*.31f;
-                            var centre=to+axis*(reach*.77f)+up*(layer*height);
-                            float scale=Mathf.Min(.076f,reach*.36f);
+                            float layer=deciduous ? ((k*5)%8-3.25f)*.203f : (k%3-1)*.31f;
+                            bool young=deciduous && layer>.21f;
+                            float skirt=young ? .46f-.11f*layer : deciduous ? .76f-.31f*layer*layer : .77f;
+                            var centre=(young ? Vector3.Lerp(to,tip,.76f) : to)+axis*(reach*skirt)+up*(layer*height*(young?.62f:1));
+                            float scale=Mathf.Min(.076f,reach*(young?.25f:.36f));
                             var cluster=leaves*Between(.80f,1.17f);
+                            if(deciduous)cluster=Color.Lerp(cluster,species==TreeSpecies.Birch ? C(161,180,89) : C(130,162,76),.25f+layer*.34f);
                             float joint=Between(.12f,.49f);
                             for(int v=-1;v<=1;v++)
                             {
                                 var outwards=axis*(1.38f-Mathf.Abs(v)*.24f)+side*(v*.87f);
-                                var end=centre+(outwards+up*(layer-.26f-.39f*v))*scale;
-                                var ridge=Vector3.Lerp(centre,end,.42f)+up*scale*.46f;
+                                float slope=deciduous ? layer*.84f-(species==TreeSpecies.Birch?.68f:.34f)-.33f*v : layer-.26f-.39f*v;
+                                var end=centre+(outwards+up*slope)*scale;
+                                var ridge=Vector3.Lerp(centre,end,.42f)+up*scale*(deciduous?.35f:.46f);
                                 var bladeCentre=(centre+end)*.5f;
                                 Vector3 half=side*(scale*.522f);
                                 Quad(centre,bladeCentre-half,end,ridge,cluster*.93f,1,joint,centre,bladeCentre-up);
@@ -218,22 +337,33 @@ namespace Orbis.Flat
                 for(int j=0;j<tiers;j++)
                 {
                     float f=j/(float)(tiers-1),r=Mathf.Lerp(.34f,.10f,f),y=Mathf.Lerp(.32f,.86f,f);
-                    Crown(new Vector3(top.x*f,y,top.z*f),new Vector3(r,.21f-f*.075f,r),.09f,.91f,detailed?8:5);
+                    Crown(new Vector3(top.x*f,y,top.z*f),new Vector3(r,.21f-f*.075f,r),.09f,.91f,detailed?8:street?6:5);
                     if(street && detailed)
                     {
                         var centre=new Vector3(top.x*f,y,top.z*f);
                         var up=Vector3.up;
+                        var needles=Color.Lerp(leaves,C(105,146,85),.18f+.33f*f);
+                        float lift=Mathf.Lerp(.082f,.052f,f);
                         for(int k=0;k<11;k++)
                         {
-                            float angle=twist+2.399963f*k+j*.735f;
-                            var dir=P(angle,1,0);var side=P(angle+1.5708f,r*.171f,0);
-                            var baseAt=centre+dir*r*.524f-up*.015f;
-                            var tip=centre+dir*r*Between(.93f,1.22f)-up*Between(.096f,.164f);
-                            var brow=Vector3.Lerp(baseAt,tip,.566f)+up*.038f;
-                            var tint=leaves*Between(.77f,1.08f);
+                            float angle=twist+k*(2*Mathf.PI/11)+j*.897f;
+                            // Align three of the sprays with their supporting wood below.
+                            int branch=j<3 ? k switch {0=>0,4=>1,7=>2,_=>-1} : -1;
+                            if(branch>=0)angle=twist+branch*2.1f+j;
+                            var dir=P(angle,1,0);
+                            var side=P(angle+1.5708f,1,0);
+                            float span=Between(.89f,1.19f),drop=Between(.17f,.66f);
+                            var baseAt=centre+dir*r*.24f+up*lift;
+                            var tip=centre+dir*r*span-up*(.23f-f*.12f)*drop+side*r*(drop-.42f)*.33f;
+                            if(branch>=0)tip=centre+dir*r*Mathf.Max(1.02f,span)-up*.128f;
+                            var brow=Vector3.Lerp(baseAt,tip,.54f)+up*r*.086f;
+                            var shoulder=Vector3.Lerp(baseAt,tip,.61f)-up*r*.117f;
+                            var left=shoulder-side*(r*.257f);
+                            var right=shoulder+side*(r*.22f);
+                            var tint=needles*Between(.84f,1.13f);
                             float joint=Between(.12f,.41f);
-                            Quad(baseAt,baseAt-side,tip,brow,tint*.93f,1,joint,baseAt,centre-up);
-                            Quad(baseAt,brow,tip,baseAt+side,tint*1.1f,1,joint,baseAt,centre-up);
+                            Quad(baseAt,left,tip,brow,tint*.94f,1,joint,baseAt,centre-up);
+                            Quad(baseAt,brow,tip,right,tint*1.08f,1,joint,baseAt,centre-up);
                         }
                     }
                     if(detailed&&j<3)for(int i=0;i<3;i++)
@@ -366,6 +496,14 @@ namespace Orbis.Flat
 
             public Shape Build(bool stump,bool regional=false)
             {
+                if(street && !stump && (species==TreeSpecies.Pine || species==TreeSpecies.Broadleaf || species==TreeSpecies.Birch))
+                {
+                    // One temporary buffer per stream. Dense crowns can just
+                    // exceed 4096 vertices and otherwise double all six lists.
+                    int faces=species==TreeSpecies.Pine ? (detailed?600:108) : (detailed?1440:350);
+                    positions.Capacity=normals.Capacity=anchors.Capacity=3*faces;
+                    colors.Capacity=parts.Capacity=indices.Capacity=3*faces;
+                }
                 if(regional)Regional(stump);
                 else if(stump)
                 {
