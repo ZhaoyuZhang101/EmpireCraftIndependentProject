@@ -7,7 +7,7 @@ namespace Orbis.Flat
     internal sealed partial class CityStreetPaving
     {
         // x = real vehicle half-width. y,z = zebra centres in metres from A/B.
-        // w = painted median: 0 unmarked, 1 neighbourhood street, 2 primary.
+        // w = 0 unmarked, 1 neighbourhood street, 2 primary, 3 lane threshold.
         // CityStreetPaving.cginc reads this stream only on paved modern roads.
         List<Vector4> markings;
         internal readonly List<(CityPoint a, CityPoint b)> Crossings = new();
@@ -24,6 +24,15 @@ namespace Orbis.Flat
         void PaveStreet(CityStreetGraph g,Road r,List<Road> touching,List<Road> nearby,int era,Color32 soil)
         {
             if(r.Join)JoinedSpans++;
+            // A modern sidewalk also has to cross inherited stone alleys.
+            // Survey the real clipped kerbs before admitting a walk link.
+            if(era>=5 && r.Kind==StreetClass.Lane && !r.Join && !r.Bridge)
+            {
+                int first=Footways.Count,start=vertices.Count;
+                Street(r,touching,era,nearby);
+                LaneMouth(g,r,nearby,first,start);
+                return;
+            }
             if(era<5 || r.Finish<Surface.Asphalt || r.Kind==StreetClass.Lane)
             {
                 Street(r,touching,era,nearby);
@@ -83,6 +92,41 @@ namespace Orbis.Flat
             else SurveyMarkings(g,road,nearby,first,start);
         }
 
+        void LaneMouth(CityStreetGraph graph,Road r,List<Road> nearby,int first,int start)
+        {
+            if(r.Length<10 || r.Half-r.Walk<1)return;
+            bool MeetsStreet(int node)
+            {
+                if(graph.Degree(node)<3)return false;
+                bool found=false;
+                foreach(int id in graph.Nodes[node].Edges)
+                {
+                    var e=graph.Edges[id];
+                    if(!e.Alive || e.Id==r.Id)continue;
+                    if(e.Class>=StreetClass.Expressway || e.Bridge)return false;
+                    if(e.Class>StreetClass.Lane)found=true;
+                }
+                return found;
+            }
+            var edge=graph.Edges[r.Id];
+            float a=MeetsStreet(edge.A)?Crossing(r,nearby,first,false,0,false):0;
+            float b=MeetsStreet(edge.B)?Crossing(r,nearby,first,true,a,false):0;
+            if(a==0 && b==0)return;
+            if(r.Finish<Surface.Asphalt)
+            {
+                // Convert the longitudinal station of just this marked arm.
+                // Unmarked historic lanes keep their world-aligned paving.
+                float offset=(float)CityPoint.Dot(r.Mid,r.U);
+                for(int i=start;i<vertices.Count;i++)
+                {
+                    if(data[i].x!=(int)r.Finish && data[i].x!=(int)Surface.Plain)continue;
+                    uv[i]=new Vector2(uv[i].x-offset,uv[i].y);
+                    data[i]=new Vector2(data[i].x,(float)(r.Length*.5));
+                }
+            }
+            Paint(r,start,a,b);
+        }
+
         void SurveyMarkings(CityStreetGraph graph, Road r, List<Road> nearby, int sidewalkStart, int vertexStart)
         {
             var edge = graph.Edges[r.Id];
@@ -116,7 +160,7 @@ namespace Orbis.Flat
         void Paint(Road r,int vertexStart,float a,float b)
         {
             markings ??= PaintStream();
-            var paint = new Vector4((float)(r.Half-r.Walk), a, b, r.Kind == StreetClass.Street ? 1 : 2);
+            var paint = new Vector4((float)(r.Half-r.Walk), a, b, r.Kind==StreetClass.Lane ? 3 : r.Kind == StreetClass.Street ? 1 : 2);
             while (markings.Count < vertexStart) markings.Add(default);
             for (int i=vertexStart; i<vertices.Count; i++)
                 markings.Add(data[i].x == (int)r.Finish || data[i].x == (int)Surface.Plain ? paint : default);

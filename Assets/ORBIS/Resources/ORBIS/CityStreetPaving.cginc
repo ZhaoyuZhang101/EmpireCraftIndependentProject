@@ -65,6 +65,32 @@ half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb, float2 
     float wear = .65 * coarse + .35 * fine;
     float tone = 1 + .114 * coarse + .088 * fine + .075 * flecks;
 
+    // An unlined alley gets a course of contrasting pavers where it
+    // crosses a main sidewalk. Mark the actual surveyed span, including on
+    // inherited stone lanes. No highway median or turn arrows on an alley.
+    if (marks.w > 2.5)
+    {
+        float2 d=abs(data.y+float2(uv.x,-uv.x)-marks.yz);
+        float along=min(d.x+(marks.y<.01?1000:0),d.y+(marks.z<.01?1000:0));
+        float table=CityPavingStripe(along,1.23,pixel.x);
+        float rim=CityPavingStripe(along-1.17,.073,pixel.x);
+        float gutter=CityPavingStripe(along-1.31,.045,pixel.x);
+        float3 base=srgb*tone;
+        if(surface<7.5)
+        {
+            float joints=CityPavingBlocks(uv+float2(.049*wear,.041*fine),pixel,
+                                          float2(.56,.35),.016,1,wear);
+            base*=joints*(1-.17*CityPavingStripe(abs(uv.y)-marks.x+.129,.128,pixel.y));
+        }
+        float blocks=CityPavingBlocks(uv.yx,pixel.yx,float2(.48,.39),.012,.32,wear);
+        float band=CityPavingStripe((frac(uv.y/.76+.5)-.5)*.76,.185,pixel.y);
+        band=lerp(band,.49,smoothstep(.29,.63,pixel.y));
+        float3 apron=lerp(float3(.63,.56,.46),float3(.89,.86,.79),band)*blocks*tone;
+        base=lerp(base,apron,table);
+        base=lerp(base,float3(.86,.79,.65),rim*.78);
+        return saturate(base*(1-.25*gutter));
+    }
+
     if (surface < 3.5) // packed soil, park, cultivated plots
     {
         tone += .105 * wear;
