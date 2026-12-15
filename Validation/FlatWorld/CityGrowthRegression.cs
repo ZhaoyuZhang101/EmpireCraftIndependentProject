@@ -453,6 +453,7 @@ internal static class CityGrowthRegression
         VerifyHarbour();
         VerifySeats();
         VerifyStreetWalls();
+        CheckGateRebuilding();
         var city = NewCity(7);
         var snapshots = new List<(int era, byte[] graph, CityLayout layout)>();
         List<(CityPoint a, CityPoint b)> planned = null, grown = null;
@@ -512,7 +513,7 @@ internal static class CityGrowthRegression
             if (era == 5)
             {
                 Console.WriteLine("   zones: " + string.Join(", ", layout.Lots.GroupBy(l => l.Zone).Select(x => $"{x.Key} {x.Count()}")));
-                Console.WriteLine($"   era-5 edges outside the ring: {city.Graph.Edges.Count(e => e.Alive && e.Era == 5 && e.Class <= StreetClass.Street && !city.Field.Has(CityPoint.Lerp(city.Graph.PA(e), city.Graph.PB(e), .5), CityField.Ring))}, ring radius {CityGeometry.SignedArea(city.Ring):0}");
+                Console.WriteLine($"   era-5 edges outside the ring: {city.Graph.Edges.Count(e => e.Alive && e.Era == 5 && e.Class <= StreetClass.Street && !city.Field.Has(CityPoint.Lerp(city.Graph.PA(e), city.Graph.PB(e), .5), CityField.Ring))}, enclosed area {Math.Abs(CityGeometry.SignedArea(city.Ring))/10000:0.0} ha");
                 Check(city.Graph.Edges.Any(e => e.Alive && e.Class == StreetClass.Expressway && e.Era == 5), "era 5: an expressway ring");
                 foreach (var z in new[] { CityZone.Slab, CityZone.Cbd, CityZone.Suburb, CityZone.Park, CityZone.Old })
                     Check(layout.Lots.Any(l => l.Zone == z), $"era 5: zone {z} present");
@@ -686,6 +687,50 @@ internal static class CityGrowthRegression
             Console.WriteLine($"Wall works era={era} changed={touched} outside={overflow} false alarm={alarm} "+
                 $"paid={worked} crossing={blocked} spill={spilled}");
         }
+    }
+
+    // On a compact fort an entire survey sector may consist of a gateway.
+    // Its paid materials belong on one post, never over a crossing street.
+    static void CheckGateRebuilding()
+    {
+        const int size=160;
+        int inspected=0;
+        foreach(byte era in new byte[]{0,2})
+        {
+            var c=new CityGrowth(new CitySite{HalfExtent=340,Terrain=new Terrain(),Seed=7}){Era=era};
+            c.Graph.PlanEra=era;
+            var wall=new CityWall {Outline=CityGeometry.Quad(default,new CityPoint(1,0),16,16).ToList(),Era=era};
+            c.Walls.Add(wall);
+            foreach(var p in new[]{new CityPoint(1,0),new CityPoint(0,1),new CityPoint(-1,0),new CityPoint(0,-1)})
+            {
+                c.Graph.Insert(default,p*118,StreetClass.Trunk,era);
+                wall.Gates.Add(p*16);
+            }
+            var layout=CityLayout.Build(c);
+            var ring=CityStreetWallPlan.Build(c,false).First(r=>r.Rank==0);
+            foreach(var portal in ring.Portals)
+            {
+                var site=new CityWatchDamageSite(ring,portal.Section);
+                if(!site.Portal)continue;
+                ++inspected;
+                byte[] Sheet(ulong bits,bool paid)=>CityMapRaster.Render(c,layout,size,13,true,
+                    new CitySiegeMarks {Remaining=1,Damage=bits,Reconstruction=new CityDamageSurvey(
+                        1,bits,0,0,0,0,0,1,portal.Section,false,paid,.8f)},windowCentre:site.Centre);
+                ulong damage=3UL<<(2*portal.Section);
+                var intact=Sheet(0,false);var gap=Sheet(damage,false);var paid=Sheet(damage,true);
+                int marked=0,blocked=0;
+                for(int i=0;i<paid.Length;i+=4)
+                {
+                    if(gap.AsSpan(i,4).SequenceEqual(paid.AsSpan(i,4)))continue;
+                    ++marked;
+                    if(intact[i]!=(ring.Timber?95:120) || intact[i+1]!=(ring.Timber?70:87) ||
+                        intact[i+2]!=(ring.Timber?46:67))++blocked;
+                }
+                Check(marked>2 && blocked==0,$"gate work crossed street era={era} marked={marked} outside={blocked}");
+            }
+        }
+        Check(inspected>=8,"missing compact gate work samples");
+        Console.WriteLine($"Gate rebuilding checked {inspected} compact openings");
     }
 
     static void CheckRuinSheet(CityGrowth city,CityLayout layout,int era,int sector,string outDir)
