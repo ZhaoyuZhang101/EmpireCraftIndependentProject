@@ -34,14 +34,51 @@ namespace Orbis.Flat
         }
         void ForgetPlotLocations()
         {
+            workStarts=null;
             projectedRoots.Clear();
             Array.Clear(plots,0,plots.Length);
             RootRevision++;
         }
 
-        bool FarmSpace(Vector2 centre,float pad,CityStreetAccess access)
+        // Before the footpaths are ready, one real crew per frame can rule
+        // out the start of its search under a roof, street or wall. Never
+        // reserve a plot or remember that a position was free: all other
+        // obstacles and the first possible position are tested on arrival.
+        sealed class WorkStart
+        {
+            internal CityStreetAccess Access;
+            internal TownSite Site;
+            internal int Tile,Target,Rows,Points;
+            internal double Longitude,Latitude;
+        }
+        WorkStart[] workStarts;
+        int workStartFrame=-1;
+
+        WorkStart StartFor(CityStreetAccess access,in GatheringWorkerView job)
+        {
+            if(workStarts==null || (int)job.Kind>=workStarts.Length)return null;
+            var start=workStarts[(int)job.Kind];
+            return start!=null && start.Access==access && start.Site==site && start.Tile==job.SourceTile &&
+                start.Target==job.Target && start.Longitude==job.SourceLongitude && start.Latitude==job.SourceLatitude
+                ? start : null;
+        }
+
+        void PrepareWork(CityStreetAccess access,in GatheringWorkerView job,int tick)
+        {
+            if(workStartFrame==tick || StartFor(access,job)!=null)return;
+            workStarts??=new WorkStart[(int)CityWorkKind.Iron+1];
+            if((int)job.Kind>=workStarts.Length)return;
+            workStartFrame=tick;
+            var start=new WorkStart{Access=access,Site=site,Tile=job.SourceTile,Target=job.Target,
+                Longitude=job.SourceLongitude,Latitude=job.SourceLatitude};
+            LocateGround(access,job,null,start);
+            workStarts[(int)job.Kind]=start;
+        }
+
+        bool FarmSpace(Vector2 centre,float pad,CityStreetAccess access,bool staging=false)
         {
             var spot=OnLot(centre);
+            if(staging)return !access.Parcels.Blocked(spot,spot,pad) && !SurveyGround(P(spot),pad);
             if(InFold(centre,pad) || access.Parcels.Blocked(spot,spot,pad) || Occupied(P(spot),pad))return false;
             if(yards!=null)
                 foreach(var yard in yards)
@@ -68,15 +105,21 @@ namespace Orbis.Flat
             return true;
         }
 
-        bool LocateRows(CityStreetAccess access,Vector2 source,WorkSurvey work)
+        bool LocateRows(CityStreetAccess access,Vector2 source,int target,WorkSurvey work,WorkStart start)
         {
             // Prefer a real strip of tillable ground. Where a full field
             // cannot fit, keep the previous single kitchen-garden fallback.
-            for(int n=0;n<138;n++)
+            bool staging=work==null;
+            for(int n=start?.Rows??0;n<138;n++)
             {
-                float a=n*2.3999632f+work.Target*.65f;
+                float a=n*2.3999632f+target*.65f;
                 var centre=source+new Vector2(Mathf.Cos(a),Mathf.Sin(a))*(1.9f*Mathf.Sqrt(n));
-                if(!FarmSpace(centre,4.13f,access))continue;
+                if(!FarmSpace(centre,4.13f,access,staging))
+                {
+                    if(staging)start.Rows++;
+                    continue;
+                }
+                if(staging)return true;
                 var outward=centre.sqrMagnitude<1 ? Vector2.up : centre.normalized;
                 work.Wide=true;
                 work.Route.Resource=centre-1.56f*outward;
@@ -88,21 +131,32 @@ namespace Orbis.Flat
             return false;
         }
 
-        bool LocateGround(CityStreetAccess access,GatheringWorkerView job,WorkSurvey work)
+        bool LocateGround(CityStreetAccess access,GatheringWorkerView job,WorkSurvey work,WorkStart start=null)
         {
             var original=new PlanetLocation(job.SourceLongitude,job.SourceLatitude);
             var source=site.LocalMetres(original);
             var map=site.City.World.Map;
             bool tree=job.Kind is CityWorkKind.Fruit or CityWorkKind.Wood;
             bool field=job.Kind==CityWorkKind.Grain;
-            work.Tree=tree;
-            if(field && LocateRows(access,source,work))return true;
+            bool staging=work==null;
+            if(!staging)
+            {
+                work.Tree=tree;
+                start=StartFor(access,job);
+            }
+            if(field && LocateRows(access,source,job.Target,work,start))return true;
             float pad=tree?.74f:field?1.24f:.97f;
             // Existing trees take priority at their surveyed coordinates. Only
             // remap when a newer street or a roof now occupies that exact point.
             bool Try(Vector2 pos)
             {
                 var spot=new CityPoint(pos.x,pos.y);
+                if(staging)
+                {
+                    if(!access.Parcels.Blocked(spot,spot,pad) && !SurveyGround(P(spot),pad))return true;
+                    start.Points++;
+                    return false;
+                }
                 if(InFold(pos,pad) || access.Parcels.Blocked(spot,spot,pad))return false;
                 if(Occupied(new Vector3(pos.x,.03f,pos.y),pad))return false;
                 var loc=site.Offset(pos);
@@ -132,16 +186,21 @@ namespace Orbis.Flat
                 }
                 return false;
             }
-            if(tree && projectedRoots.TryGetValue((job.SourceTile,job.Target),out var previous) &&
+            if(!staging && tree && projectedRoots.TryGetValue((job.SourceTile,job.Target),out var previous) &&
                 Try(site.LocalMetres(previous)))return true;
-            if(Try(source))return true;
+            int skipped=start?.Points??0;
+            if(skipped==0 && Try(source))return true;
             // Search rings at most 24 metres from a masked source. The number
             // of probes is capped per trip and results survive camera movement.
-            for(int ring=1;ring<=16;ring++)
+            // Limit optional work to the first 51 points. Continue through
+            // all sixteen rings on the live survey, including a direct zoom.
+            int probe=0;
+            for(int ring=1;ring<=(staging?4:16);ring++)
             {
                 int count=5*ring;
                 for(int n=0;n<count;n++)
                 {
+                    if(++probe<skipped)continue;
                     float angle=(n+.37f*ring)*(2f*Mathf.PI/count);
                     if(Try(source+new Vector2(Mathf.Cos(angle),Mathf.Sin(angle))*(ring*1.5f)))return true;
                 }
@@ -152,8 +211,15 @@ namespace Orbis.Flat
         internal bool GroundTrip(TownSite source,ref GatheringWorkerView job,double day,out float face)
         {
             face=0;
-            if(!Visible || routes==null || source.Key!=site.Key || job.Kind==CityWorkKind.Fish ||
-                !FlatHarvestResources.TryGetExisting(site.City.World.Map,out var stock) ||
+            if(!Visible || source.Key!=site.Key || job.Kind==CityWorkKind.Fish)return false;
+            if(routes==null)
+            {
+                if(Town!=null && frame.PixelsPerMetre>=2.15f && frame.PixelsPerMetre<2.75f &&
+                    Roads?.StreetMaps?.Access(site.Key) is {Pioneer:false} published)
+                    PrepareWork(published,job,Time.frameCount);
+                return false;
+            }
+            if(!FlatHarvestResources.TryGetExisting(site.City.World.Map,out var stock) ||
                 !stock.GatheringTrips.TryGetValue(job.Id,out var trip))return false;
             int rev=trees?.CourtyardRoadVersion??0;
             if(!surveys.TryGetValue(job.Id,out var survey) || survey.Tile!=job.SourceTile ||
