@@ -263,9 +263,11 @@ namespace Orbis.Flat
         public static float PixelsPerMetre(FlatScrollNavigator nav, TownSite site, float tileAngle) =>
             nav.PixelsPerTile * CityViewTerrain.TownMetresPerCityMetre * site.Scale / tileAngle;
 
+        static readonly Unity.Profiling.ProfilerMarker measureSheets=new("ORBIS.City.Sheets");
         public void Draw(FlatScrollNavigator nav, IReadOnlyList<TownSite> visible, Func<TownSite, TownSettlement> state, IReadOnlyList<TownSite> all,
             Func<TownSite, bool> hidden, Func<TownSite, CitySiegeMarks> siege, float tileAngle, float now)
         {
+            using var zone=measureSheets.Auto();
             workers.RemoveAll(task => task.IsCompleted);
             Entry detailCandidate = null;
             float detailPpm = 0;

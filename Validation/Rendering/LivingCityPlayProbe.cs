@@ -2216,6 +2216,7 @@ namespace Orbis.Flat
             var gen=new int[n];
             var batches=new int[n];
             var inputTime=new double[n];
+            using var profile=Mode=="TraceDrive"?new FrameCounters(n,target.Key):null;
             float travel=0;
             var centre=target.LocalMetres(nav.ChartCentre);
             int collection=GC.CollectionCount(0);
@@ -2255,7 +2256,9 @@ namespace Orbis.Flat
                 houses[j]=street.HousesDrawn;
                 batches[j]=street.Batches;
                 gen[j]=GC.CollectionCount(0)-collection;
+                profile?.Record(j);
             }
+            profile?.Save(frames);
             var csv=new System.Text.StringBuilder("frame,ms,inputMs,ppm,walkers,houses,batches,site,mainThreadBytes,collections\n");
             for(int i=0;i<n;i++)
                 csv.AppendLine(FormattableString.Invariant($"{i},{frames[i]:F3},{inputTime[i]:F3},{scales[i]:F3},{heads[i]},{houses[i]},{batches[i]},{ids[i]},{allocs[i]},{gen[i]}"));
@@ -2292,7 +2295,7 @@ namespace Orbis.Flat
                     site=s;
                     CityMapLayer.PreviewEra=s==original ? 5 : 2;
                     float ppt=angle/s.Scale;
-                    if(Mode=="Drive")
+                    if(Mode=="Drive" || Mode=="TraceDrive")
                     {
                         app.SetFieldSaveTestPause(true);
                         double midday=.5-s.Location.Longitude/(2*Math.PI)-app.CalendarDay;
@@ -2807,7 +2810,7 @@ namespace Orbis.Flat
             try
             {
                 Report($"{Application.unityVersion} {SystemInfo.graphicsDeviceType} {SystemInfo.graphicsDeviceName}");
-                if(Mode=="Play" || Mode=="World" || Mode=="Bench" || Mode=="Drive" || Mode=="Junctions" || Mode=="Crowd" || Mode=="Planting" || Mode=="CrossTown" || Mode=="Verge" || Mode=="Stream" || Mode=="Rain" || Mode=="StreetRain")
+                if(Mode=="Play" || Mode=="World" || Mode=="Bench" || Mode=="Drive" || Mode=="TraceDrive" || Mode=="Junctions" || Mode=="Crowd" || Mode=="Planting" || Mode=="CrossTown" || Mode=="Verge" || Mode=="Stream" || Mode=="Rain" || Mode=="StreetRain")
                 {
                     var ui=UnityEngine.Object.FindFirstObjectByType<FlatWorldApp>()?.GetComponentInChildren<UIDocument>();
                     ui?.rootVisualElement.RegisterCallback<WheelEvent>(e=>e.StopImmediatePropagation(),TrickleDown.TrickleDown);
@@ -2920,7 +2923,7 @@ namespace Orbis.Flat
                 {
                     await MeasureStreetLife(); Report("PASS");code=0;return;
                 }
-                if (Mode=="Bench" || Mode=="Drive")
+                if (Mode=="Bench" || Mode=="Drive" || Mode=="TraceDrive")
                 {
                     await Measure(); Report("PASS"); code=0; return;
                 }

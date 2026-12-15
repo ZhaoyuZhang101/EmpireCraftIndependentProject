@@ -935,8 +935,21 @@ namespace Orbis.Flat
             UpdateLoadingCover();
             UpdateHUD();
         }
+        static readonly Unity.Profiling.ProfilerMarker measureWorld=new("ORBIS.World.Update");
+        static readonly Unity.Profiling.ProfilerMarker measureClock=new("ORBIS.World.Clock");
+        static readonly Unity.Profiling.ProfilerMarker measureMap=new("ORBIS.World.Map");
+        static readonly Unity.Profiling.ProfilerMarker measureMini=new("ORBIS.World.Mini");
+        static readonly Unity.Profiling.ProfilerMarker measureSky=new("ORBIS.World.Sky");
+        static readonly Unity.Profiling.ProfilerMarker measureWater=new("ORBIS.World.Water");
+        static readonly Unity.Profiling.ProfilerMarker measureMaterial=new("ORBIS.World.Material");
+        static readonly Unity.Profiling.ProfilerMarker measureWildlife=new("ORBIS.World.Wildlife");
+        static readonly Unity.Profiling.ProfilerMarker measureGlobe=new("ORBIS.World.Globe");
+        static readonly Unity.Profiling.ProfilerMarker measureBorders=new("ORBIS.World.Borders");
+        static readonly Unity.Profiling.ProfilerMarker measureHud=new("ORBIS.World.Hud");
+
         void Update()
         {
+            using var zone=measureWorld.Auto();
             if(pending!=null&&!pending.IsCompleted)UpdateLoadingCover();
             if(pending!=null&&pending.IsCompleted)
             {
@@ -948,7 +961,8 @@ namespace Orbis.Flat
             PublishSeaRoute();
             if(ClimateStatisticsPanel!=null && ClimateStatisticsPanel.IsOpen) ClimateStatisticsPanel.Tick(World,World.Day);
             float realDt=Mathf.Max(0,Time.unscaledDeltaTime),dt=Mathf.Min(realDt,.10f);bool animate=!paused&&!Busy;
-            solarClock.Advance(realDt,speed,CalendarSecondsPerDay,!animate,simulationStep);
+            using (measureClock.Auto())
+                solarClock.Advance(realDt,speed,CalendarSecondsPerDay,!animate,simulationStep);
             int period=(int)Math.Floor(World.Day/30);
             if(period!=lastClimatePeriod)
             {
@@ -959,7 +973,10 @@ namespace Orbis.Flat
                     (layer>=MapLayer.ExoConvectiveRain&&layer<=MapLayer.ExoStormPotential))
                     World.MarkAllDirty();
             }
-            map.Flush();if(animate)visualClock+=dt;if(!Busy)circulationClock+=dt;
+            using (measureMap.Auto())
+            {
+                map.Flush();if(animate)visualClock+=dt;if(!Busy)circulationClock+=dt;
+            }
             UpdateViewportRect();
             navigation.IsPointerDragging=dragging&&!paintingTerrain&&!paintingRoad;
             if(pendingDragDelta.sqrMagnitude>0f)
@@ -969,24 +986,36 @@ namespace Orbis.Flat
             }
             navigation.Tick(dt,CalendarDay);
             UpdateLocalEditTarget();
-            if(!screenshotMode)minimap.Tick(viewCamera,townDemo ? townDemo.Streets : null);
-            UpdateNaturalGeographyLabels();
+            using (measureMini.Auto())
+            {
+                if(!screenshotMode)minimap.Tick(viewCamera,townDemo ? townDemo.Streets : null);
+                UpdateNaturalGeographyLabels();
+            }
             globeMode=!navigation.IsFlat;pixelsPerTile=navigation.PixelsPerTile;pan=navigation.CenterTile;
             map.Configure(gridToggle.value,pixelsPerTile,(float)circulationClock);
             map.SetVegetationDay(CalendarDay);
             bool natural=FlatPalette.UsesNaturalScenery(map.VisibleLayer);
             bool skyNeeded=natural&&ShowWeatherClouds;
-            map.Sky.Tick(dt,skyNeeded,animate,false,cloudQuality.index==0?512:1024,CalendarDay,pan,navigation.Morph>.5f);
+            using (measureSky.Auto())
+                map.Sky.Tick(dt,skyNeeded,animate,false,cloudQuality.index==0?512:1024,CalendarDay,pan,navigation.Morph>.5f);
             Vector3 sun=map.Sky.Sun(180f,CalendarDay,true);
             bool waterView=natural||map.VisibleLayer==MapLayer.Water;
             if(hazardLiveWeatherToggle!=null)map.LocalWater.AutoWeatherEvents=hazardLiveWeatherToggle.value;
             bool flatWaterVisible=navigation.IsFlat&&waterView&&(pixelsPerTile>=6f||map.LocalWater.HasActiveHazard);
-            map.LocalWater.Tick(dt,pan.x,pan.y,flatWaterVisible,animate,CalendarDay);
-            BindSky(map.Material,sun);navigation.SyncMaterials();
-            wildlife.Tick(animate?dt*speed:0,CalendarDay,sun,natural,animate?realDt:0);
-            if(globe)globe.Snapshot.settings.cloudQuality=Mathf.Clamp(cloudQuality.index,0,2);
-            if(globe)globe.TickScroll(animate?dt:0,visualClock,CalendarDay,navigation.DisplaySpin,navigation.Morph,
-                ShowWeatherClouds,true,true,ShowWeatherClouds,sun,natural);
+            using (measureWater.Auto())
+                map.LocalWater.Tick(dt,pan.x,pan.y,flatWaterVisible,animate,CalendarDay);
+            using (measureMaterial.Auto())
+            {
+                BindSky(map.Material,sun);navigation.SyncMaterials();
+            }
+            using (measureWildlife.Auto())
+                wildlife.Tick(animate?dt*speed:0,CalendarDay,sun,natural,animate?realDt:0);
+            using (measureGlobe.Auto())
+            {
+                if(globe)globe.Snapshot.settings.cloudQuality=Mathf.Clamp(cloudQuality.index,0,2);
+                if(globe)globe.TickScroll(animate?dt:0,visualClock,CalendarDay,navigation.DisplaySpin,navigation.Morph,
+                    ShowWeatherClouds,true,true,ShowWeatherClouds,sun,natural);
+            }
             TickTownLayer(dt, animate, natural, sun);
             if (map.SetSettlementDetail(townDemo && (townDemo.DetailView != null || townDemo.InStreets)))
             {
@@ -996,12 +1025,18 @@ namespace Orbis.Flat
             // Project territory names with the camera pose used to draw this frame.
             SyncEarthAutoZoomDivision();
             if (Aw3VisibleCountryLabels > 0 || (aw3MapLabelsEnabled && map.ShowsPoliticalTerrain)) UpdateAW3MapLabels();
-            SyncMapGrade();
-            UpdateEmpireRoadMap();
+            using (measureBorders.Auto())
+            {
+                SyncMapGrade();
+                UpdateEmpireRoadMap();
+            }
             // The street pass has already projected forest geometry and grass
             // during this tick. The ordinary terrain pass owns them elsewhere.
             if (!townDemo || !townDemo.InStreets) trees?.Tick(natural);
-            hudAge+=dt;if(hudAge>.25f){hudAge=0;UpdateHUD();}
+            using (measureHud.Auto())
+            {
+                hudAge+=dt;if(hudAge>.25f){hudAge=0;UpdateHUD();}
+            }
         }
 
         void UpdateNaturalGeographyLabels()

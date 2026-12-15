@@ -192,8 +192,10 @@ namespace Orbis.Flat
             if(atlasMode&&atlas)atlas.SetViewport(rect);
             else if(surface)Bind();
         }
+        static readonly Unity.Profiling.ProfilerMarker measureNav=new("ORBIS.World.Navigation");
         public void Tick(float dt,double day)
         {
+            using var zone=measureNav.Auto();
             currentDay=day;
             if(revision!=world.EffectiveTerrainRevision){poles=FlatGlobeGeometry.PolarHeights(world);revision=world.EffectiveTerrainRevision;}
             if(atlasMode){TickStrategic(dt,day);return;}

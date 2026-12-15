@@ -57,8 +57,10 @@ namespace Orbis.Flat
             return new Material(shader) { name = path, hideFlags = HideFlags.DontSave, enableInstancing = instanced && SystemInfo.supportsInstancing };
         }
 
+        static readonly Unity.Profiling.ProfilerMarker measureStreet=new("ORBIS.City.Streets");
         internal void Tick(FlatScrollNavigator nav, CityMapLayer maps, TownSite focus, float tileAngle, float dt, TownSettlement town = null, float seconds = 0)
         {
+            using var zone=measureStreet.Auto();
             var next = focus != null ? maps.StreetPlan(focus.Key) : null;
             float ppm = next != null ? CityMapLayer.PixelsPerMetre(nav, focus, tileAngle) : 0;
             if (next == null || ppm < StartPpm || !surface || !composite || !nav.IsFlat || nav.IsAtlas)

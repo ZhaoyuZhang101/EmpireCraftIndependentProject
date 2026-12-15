@@ -329,6 +329,8 @@ namespace Orbis.Flat
             return points;
         }
 
+        static readonly Unity.Profiling.ProfilerMarker measureRoutes=new("ORBIS.City.Transport");
+
         /// <summary>
         /// Steps real road construction workers (extending TownMapRoad progressively behind them!)
         /// and evaluates genuine economic/demographic demand for Caravans, Village Supply & Population Migration.
@@ -336,6 +338,7 @@ namespace Orbis.Flat
         public void Draw(FlatScrollNavigator nav, PlanetLocation center, float visibleRadius, float time, Camera camera, TownDemoHud hud,
             bool showParties, bool labels, EmpireWorld empire = null, float stepDt = 0f, bool advancing = true)
         {
+            using var zone=measureRoutes.Auto();
             if (boundWorld != null && (!ReferenceEquals(empire, boundWorld) || !ReferenceEquals(empire, EmpireWorld.Current)))
             {
                 Hide();
