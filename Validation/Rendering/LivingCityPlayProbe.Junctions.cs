@@ -153,6 +153,7 @@ namespace Orbis.Flat
             if(name=="Junctions")test=CheckStreetJunctions();
             if(name=="Stream")test=CheckStreetStreaming();
             if(name=="Haul")test=CheckHaul();
+            if(name=="Travellers")test=CheckTravellers();
             if(name=="Banks")test=CheckStreetBanks();
             if(name=="Rain")test=CheckStreetWeather();
             if(name=="StreetRain")test=CheckStreetRain();

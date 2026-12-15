@@ -754,6 +754,9 @@ namespace Orbis.Flat
             }
             else nav.SetTownFootprint(default, 0);
             bool showParties = RegionVisible && activeBattle == null;
+            if(showParties && detailed==null)
+                roads.PrepareHouseholds(empire,nav,cameraView,center,ViewRadius(),roads.CurrentMapMonth(empire,host.CalendarDay),advancing);
+            else roads.HideHouseholds();
             gathering.Streets=streetView;
             if (showParties)
                 gathering.Draw(empire, catalog.Sites, nav, cameraView, center, ViewRadius(), tileAngle, host.CalendarDay, animate);
@@ -834,9 +837,7 @@ namespace Orbis.Flat
                 roads.DrawPioneers(empire, byKey, nav, cameraView, center, ViewRadius(), host.CalendarDay, advancing,
                     names && detailed == null ? hud : null);
             else roads.HidePioneers();
-            if (showParties && (!InStreets || nav.MovingResident>=0) && detailed==null)
-                roads.DrawHouseholds(empire,nav,cameraView,center,ViewRadius(),roads.CurrentMapMonth(empire,host.CalendarDay),advancing,names?hud:null);
-            else roads.HideHouseholds();
+            if(showParties && detailed==null)roads.PresentHouseholds(empire,nav,names?hud:null);
             float outdoorRadius = tileAngle * (.24f + inputMargin);
             bool nearParty = showParties && (nav.TrackingParty || Time.unscaledTime < outdoorZoomUntil ||
                 gathering.HasWorkNear(center, outdoorRadius) || roads.HasPioneerNear(center, outdoorRadius));
@@ -913,6 +914,8 @@ namespace Orbis.Flat
             }
             if (InStreets)
             {
+                int guide=roads.HitHousehold(cameraView,screen);
+                if(guide>=0) { hud.SelectScholar(null); CloseCityWindow(); InspectRecord(guide); return true; }
                 if (streetView.PersonAt(screen,out var pedestrian))
                 {
                     hud.SelectScholar(null);

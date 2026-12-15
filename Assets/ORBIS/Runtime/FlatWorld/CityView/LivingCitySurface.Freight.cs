@@ -25,7 +25,7 @@ namespace Orbis.Flat
         void ClearFreight()
         {
             porters.Clear(); vehicles.Clear(); retiredPorters.Clear(); approaching.Clear();
-            PortersDrawn=DriversDrawn=PackagesDrawn=0;
+            TravellersDrawn=PortersDrawn=DriversDrawn=PackagesDrawn=0;
         }
         internal bool HasCarrier(OverlandDispatch d)
         {
@@ -223,8 +223,9 @@ namespace Orbis.Flat
             TrafficYields=0;
             vehicles.Clear();
             approaching.Clear();
-            PortersDrawn=DriversDrawn=PackagesDrawn=0;
+            TravellersDrawn=PortersDrawn=DriversDrawn=PackagesDrawn=0;
             if(Roads==null || frame.PixelsPerMetre<1.72f)return;
+            Roads.StreetHouseholds(this);
             foreach(var link in Roads.Links)
             {
                 if(link.Dispatches.Count==0 || link.TripLength<=.001*site.Scale)continue;

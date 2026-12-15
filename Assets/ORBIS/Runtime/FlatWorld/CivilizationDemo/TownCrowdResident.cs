@@ -117,6 +117,17 @@ namespace Orbis.Flat
 
         internal TownCrowdResident(TownSite site, int slot, Person record, TownCrowdRoute route, uint seed, bool meeting,
             int routeRank = 0, int routeBudget = 1, int preferredSide = 0, Person companion = null, float meetAt = 0)
+            : this(site,slot,record,route ?? throw new ArgumentNullException(nameof(route)),seed,meeting,
+                routeRank,routeBudget,preferredSide,companion,meetAt,false) { }
+
+        // This person already has a household itinerary. Reuse their appearance
+        // and outfit without assigning a second daily route in the host town.
+        internal TownCrowdResident(TownSite site,Person traveller)
+            : this(site,0,traveller ?? throw new ArgumentNullException(nameof(traveller)),null,
+                site.City.World.Lives.Appearance(traveller),false,0,1,0,null,0,true) { }
+
+        TownCrowdResident(TownSite site,int slot,Person record,TownCrowdRoute route,uint seed,bool meeting,
+            int routeRank,int routeBudget,int preferredSide,Person companion,float meetAt,bool travelling)
         {
             int local = TownSettlement.MaxCrew + slot;
             Person = record == null ? TownPersonRef.Local(local) : TownPersonRef.Recorded(record.Id);
@@ -155,7 +166,7 @@ namespace Orbis.Flat
             }
             stride = .82f + .43f * Fraction(seed + 4);
             PoseOffset = 3.9f * Fraction(seed + 5);
-            duty = meeting ? TownStreetDuty.Neighbour : route.District switch
+            duty = travelling ? TownStreetDuty.Errand : meeting ? TownStreetDuty.Neighbour : route.District switch
             {
                 TownDistrict.Trade => TownStreetDuty.Market, TownDistrict.Production => (seed & 1) == 0 ? TownStreetDuty.Porter : TownStreetDuty.Artisan,
                 TownDistrict.Farming => TownStreetDuty.Farmer, TownDistrict.Housing => TownStreetDuty.Errand,
@@ -173,6 +184,7 @@ namespace Orbis.Flat
                 duty=companion!=null ? TownStreetDuty.Neighbour : TownStreetDuty.Errand;
             Profession = AgeClass != 0 ? TownProfession.Child : IsRoyal || IsOfficial || IsScholar
                 ? TownProfession.Scholar : HanTownVillager.ProfessionOf(Trade, (int)(seed >> 3));
+            if (travelling) return;
             // The ends of a street may be gate leaves or doorsteps. Stop indoors of
             // both gate lines and distribute destinations cleanly along the entire usable street.
             float inset = Mathf.Min(route.Length * .2f, 1.65f);
