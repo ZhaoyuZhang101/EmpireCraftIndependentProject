@@ -14,7 +14,7 @@ namespace Orbis.Flat
         readonly Vector2 centre;
         readonly List<PointNode> points = new List<PointNode>();
         readonly Dictionary<GraphNode,float> clearance = new Dictionary<GraphNode,float>();
-        readonly List<(int start,int end)> pairs = new List<(int,int)>();
+        IEnumerator<(int start,int end)> pairs;
         readonly Dictionary<int,PointNode> bySurvey = new Dictionary<int,PointNode>();
         internal readonly List<TownCrowdRoute> Routes = new List<TownCrowdRoute>();
         readonly int era;
@@ -26,7 +26,7 @@ namespace Orbis.Flat
         bool disposed;
         internal int Nodes => points.Count;
         internal int Searches => sent;
-        internal bool Ready => pending == 0 && (sent >= pairs.Count || Routes.Count >= MaxRoutes);
+        internal bool Ready => pending == 0 && pairs == null;
         internal bool HasCentre(Vector3 focus) => (centre - new Vector2(focus.x,focus.z)).sqrMagnitude < 210*210;
         internal const int MaxRoutes = 22;
 
@@ -169,6 +169,14 @@ namespace Orbis.Flat
                 int byDistance=a.radius.CompareTo(b.radius);
                 return byDistance!=0 ? byDistance : a.id.CompareTo(b.id);
             });
+            pairs=SelectTrips(stops);
+        }
+
+        // Only choose trips as the two A* slots become available. A failed
+        // request can still use the same fallback sequence as a sparse street.
+        IEnumerator<(int start,int end)> SelectTrips((int id,Vector2 at,uint area,float radius)[] stops)
+        {
+            int n=stops.Length;
             var used = new HashSet<long>();
             // At the edge of a town many samples fall outside the street grid.
             // Keep the first local trips, then favour nearby unused pavements
@@ -219,13 +227,15 @@ namespace Orbis.Flat
                 }
                 if (best<0) continue;
                 used.Add(Pair(from,best));
-                pairs.Add((from,best));
+                yield return (from,best);
                 if (demand==null || i>=MaxRoutes) continue;
                 var there=Point(points[best]);
                 for (int j=0;j<n;j++)
                 {
                     if (stops[j].area!=area) continue;
-                    float d=Mathf.Min((stops[j].at-here).sqrMagnitude,(stops[j].at-there).sqrMagnitude);
+                    var at=stops[j].at;
+                    float x=at.x-here.x, y=at.y-here.y, u=at.x-there.x, v=at.y-there.y;
+                    float d=Mathf.Min(x*x+y*y,u*u+v*v);
                     if (d<spread*spread) demand[j]+=costPerTrip*(1f-d/(spread*spread));
                 }
             }
@@ -245,10 +255,12 @@ namespace Orbis.Flat
             if (disposed || Ready || !engine || engine!=AstarPath.active) return;
             // Non-blocking. At most two requests in flight. Unity may deliver their callbacks
             // after the camera has returned to the map or the town has changed.
-            int limit = Math.Min(sent+2, pairs.Count);
-            while (sent < limit && pending < 2 && pending + Routes.Count < MaxRoutes)
+            int limit = sent+2;
+            while (sent < limit && pending < 2 && pending + Routes.Count < MaxRoutes && pairs!=null)
             {
-                var pair = pairs[sent++];
+                if (!pairs.MoveNext()) { EndSelection(); break; }
+                var pair = pairs.Current;
+                sent++;
                 var start = points[pair.start]; var goal = points[pair.end];
                 var query = ABPath.Construct((Vector3)start.position,(Vector3)goal.position,p =>
                 {
@@ -297,6 +309,7 @@ namespace Orbis.Flat
                         2 => TownDistrict.Civic, _ => TownDistrict.Production
                     };
                     Routes.Add(new TownCrowdRoute(way,district,half,half,null,era>=4,cross,space));
+                    if (Routes.Count==MaxRoutes) EndSelection();
                 });
                 query.nnConstraint.graphMask = GraphMask.FromGraph(graph);
                 query.heuristic = Heuristic.Euclidean;
@@ -305,10 +318,18 @@ namespace Orbis.Flat
                 AstarPath.StartPath(query);
             }
         }
+
+        void EndSelection()
+        {
+            pairs?.Dispose();
+            pairs=null;
+        }
+
         public void Dispose()
         {
             if (disposed) return;
             disposed = true;
+            EndSelection();
             FlatPlanetPathfinder.ReleasePointGraph(engine,graph);
             Routes.Clear();
         }
