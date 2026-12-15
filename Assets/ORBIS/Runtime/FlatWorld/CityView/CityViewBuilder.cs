@@ -9,7 +9,7 @@ namespace Orbis.Flat
     // One city metre is the same length as one metre of an outdoor worker.
     // The site fixes the local chart, including longitude contraction. Neighbours
     // and the dry shoreline change which streets fit, never the actor scale.
-    internal sealed class CityViewTerrain : ICityCoastalGround
+    internal sealed partial class CityViewTerrain : ICityCoastalGround
     {
         public const float TownMetresPerCityMetre = 1;
         public const double Cell = 40;
