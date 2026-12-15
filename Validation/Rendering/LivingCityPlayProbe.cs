@@ -17,7 +17,7 @@ using UnityEngine.UIElements;
 namespace Orbis.Flat
 {
     [InitializeOnLoad]
-    public static class LivingCityPlayProbe
+    public static partial class LivingCityPlayProbe
     {
         const string Key = "Orbis.LivingCityProbe.";
         static string Folder => SessionState.GetString(Key + "out", "");
@@ -2759,6 +2759,10 @@ namespace Orbis.Flat
             Report($"PROJECTED NORTH {count} centres, poles and date line, maximum unit error={worst:E3}");
         }
 
+        // Optional suites live beside this file. The ordinary probe can also
+        // be copied on its own into a disposable project.
+        static partial void TryAdditionalSuite(string name,ref Task test);
+
         static async Task Observe()
         {
             int code = 1;
@@ -2766,7 +2770,7 @@ namespace Orbis.Flat
             try
             {
                 Report($"{Application.unityVersion} {SystemInfo.graphicsDeviceType} {SystemInfo.graphicsDeviceName}");
-                if(Mode=="Play" || Mode=="World" || Mode=="Bench" || Mode=="Drive")
+                if(Mode=="Play" || Mode=="World" || Mode=="Bench" || Mode=="Drive" || Mode=="Junctions" || Mode=="Crowd")
                 {
                     var ui=UnityEngine.Object.FindFirstObjectByType<FlatWorldApp>()?.GetComponentInChildren<UIDocument>();
                     ui?.rootVisualElement.RegisterCallback<WheelEvent>(e=>e.StopImmediatePropagation(),TrickleDown.TrickleDown);
@@ -2810,6 +2814,9 @@ namespace Orbis.Flat
                 var contours = root.Q<Toggle>("contours");
                 if (contours != null) contours.value = false;
                 app.GetComponentInChildren<FlatMapRenderer>().CompleteLayerWarmup();
+                Task extra=null;
+                TryAdditionalSuite(Mode,ref extra);
+                if (extra!=null) { await extra; Report("PASS"); code=0; return; }
                 if (Mode=="Reel")
                 {
                     await RecordReel(); Report("PASS"); code=0; return;
