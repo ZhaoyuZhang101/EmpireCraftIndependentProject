@@ -5,10 +5,13 @@ namespace Orbis.Flat
     internal sealed partial class TownSettlement
     {
         internal CityProvisions Provision {get;private set;}
+        internal int ProvisionDay=>Site==null || double.IsNaN(DevelopmentDay) ? int.MinValue :
+            (int)Math.Floor(DevelopmentDay+Site.Location.Longitude/(2*Math.PI));
+        internal bool ProvisionPaused=>UnderSiegeBlockade || Recovery?.HasLoss==true || Site?.Population<100;
 
         int KitchenHands()
         {
-            if(Site.Population<100 || UnderSiegeBlockade || Recovery?.HasLoss==true)return 0;
+            if(ProvisionPaused)return 0;
             bool store=false,market=false,workshop=false;
             for(int i=0;i<Completed;i++)
                 switch(Lots[i].Kind)
@@ -55,11 +58,11 @@ namespace Orbis.Flat
         {
             int normal=AfterMeals(id,nutrition,hour);
             if(Provision==null || Site==null || Site.Population<=0 || double.IsNaN(DevelopmentDay))return normal;
-            int today=(int)Math.Floor(DevelopmentDay+Site.Location.Longitude/(2*Math.PI));
-            if(today!=Provision.IssueDay || id>=Site.Population)return normal;
+            int today=ProvisionDay;
+            if(today!=Provision.ServiceDay || id>=Site.Population)return normal;
             long first=((long)today*31+Site.Key)%Site.Population;
             long queue=((long)id-first+Site.Population)%Site.Population;
-            return queue<Provision.Served?Math.Min(100,normal+6):normal;
+            return queue<Provision.ServedToday?Math.Min(100,normal+6):normal;
         }
     }
 }

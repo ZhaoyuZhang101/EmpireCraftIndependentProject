@@ -54,6 +54,8 @@ namespace Orbis.Flat
 
         void ClearBusinesses()
         {
+            provisionSurvey=false;
+            provisionMill=provisionOven=provisionKitchen=null;
             supplyIndex.Clear();
             ClearFlourRoutes();
             Array.Clear(businessCounts,0,businessCounts.Length);
@@ -79,6 +81,7 @@ namespace Orbis.Flat
                     businessCounts[(int)raw]++;
                     if(floor==1 && role==CityInteriorUse.Mill)mills.Add(shop);
                     if(floor==1 && role==CityInteriorUse.Bakery)ovens.Add(shop);
+                    if(floor==1 && role==CityInteriorUse.Restaurant && provisionKitchen==null)provisionKitchen=shop;
                 }
             }
         }
@@ -181,15 +184,19 @@ namespace Orbis.Flat
             routine=CityInteriorProgram.Day(InteriorMinute,interiorKey);
             int population=(int)Math.Min(int.MaxValue,Math.Max(0.0,site.Population));
             supplySource="";
+            ServingOrder=false;
             if(interiorUse is CityInteriorUse.Station or CityInteriorUse.Metro)
             {
                 AdvanceConcourse(population);
                 return;
             }
-            var supplies=interiorRecipe.Commodity==CityInteriorInput.People ? default :
-                ShopStock(interiorUse,supplyRank,supplyCount,population,out supplySource);
-            if(!ReceiveFlour(supplies,population,out interiorShift))
-                interiorShift=CityInteriorProgram.Sample(interiorUse,InteriorMinute,interiorKey,supplies,population,supplyRank,supplyCount);
+            if(!ReadProvision())
+            {
+                var supplies=interiorRecipe.Commodity==CityInteriorInput.People ? default :
+                    ShopStock(interiorUse,supplyRank,supplyCount,population,out supplySource);
+                if(!ReceiveFlour(supplies,population,out interiorShift))
+                    interiorShift=CityInteriorProgram.Sample(interiorUse,InteriorMinute,interiorKey,supplies,population,supplyRank,supplyCount);
+            }
             if(lastMinute==InteriorMinute && lastUse==interiorShift.Used && lastMade==interiorShift.Made &&
                 lastInput==interiorShift.Inbound && lastSource==supplySource &&
                 priorReceipt==InteriorFlour.Received && priorDispatch==InteriorFlour.Dispatched)return;
@@ -214,13 +221,14 @@ namespace Orbis.Flat
             }
             var recipe=interiorRecipe;
             var shift=interiorShift;
-            string task=!shift.Open ? "歇业" : !shift.Producing ? "待料 · 检修设备" :
+            string task=ServingOrder && !shift.Producing && (shift.Open || Town.ProvisionPaused) ? OrderTask() :
+                !shift.Open ? "歇业" : !shift.Producing ? "待料 · 检修设备" :
                 shift.Progress<.26f ? recipe.Prepare : shift.Progress<.76f ? recipe.Process : recipe.Finish;
             interiorStatus=time+" · "+recipe.Job+" · "+task;
             interiorProcess=(supplySource.Length==0?"":supplySource+" · ")+recipe.Input+" "+shift.Used+"/"+shift.Inbound+" → "+recipe.Output+" "+shift.Made+
                 (shift.Awaiting>0 ? " · 待取 "+shift.Awaiting : shift.Shipped>0 ? " · 已交 "+shift.Shipped : "");
             if(InteriorFlour.Minutes>0)
-                interiorProcess+=" · 磨坊 "+InteriorFlour.Metres+" 米 · 到粉 "+InteriorFlour.Received+
+                interiorProcess+=(InteriorFlour.Metres>0?" · 磨坊 "+InteriorFlour.Metres+" 米":" · 城仓调拨")+" · 到粉 "+InteriorFlour.Received+
                     (InteriorFlour.InTransit>0?" · 途中 "+InteriorFlour.InTransit:"");
         }
 

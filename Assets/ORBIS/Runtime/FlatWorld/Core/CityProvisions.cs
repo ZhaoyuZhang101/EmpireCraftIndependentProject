@@ -18,6 +18,9 @@ namespace Orbis.Flat
         public int Worked {get;private set;}
         public long Through {get;private set;}
         public bool Complete=>Worked==ShiftMinutes;
+        int previousServings;
+        public int ServiceDay=>(int)Math.Floor(Through/(double)Day);
+        public int ServedToday=>Served-previousServings;
 
         CityProvisions(int date,int grain,int fruit,int meat,int fish)
         {
@@ -42,7 +45,8 @@ namespace Orbis.Flat
         // Each milling yields two flour sacks. The carter has eighteen
         // minutes between the mill and the oven. No oven can use a sack
         // still in transit. Fresh food takes the second, independent line.
-        public Batch At(Station station)
+        public Batch At(Station station)=>Sample(station,Worked);
+        Batch Sample(Station station,int elapsed)
         {
             bool mill=station==Station.Mill;
             bool oven=station==Station.Oven;
@@ -50,13 +54,13 @@ namespace Orbis.Flat
             int cycle=mill?90:45;
             int duration=mill?28:oven?30:20;
             int yield=mill?2:oven?4:3;
-            int inputs=mill?Grain:oven?2*Math.Min(Grain,Finished(Worked,28+TransitMinutes,90)):Produce;
-            int made=Math.Min(inputs,Finished(Worked,start+duration,cycle));
-            int phase=made<inputs?Worked-start-made*cycle:-1;
+            int inputs=mill?Grain:oven?2*Math.Min(Grain,Finished(elapsed,28+TransitMinutes,90)):Produce;
+            int made=Math.Min(inputs,Finished(elapsed,start+duration,cycle));
+            int phase=made<inputs?elapsed-start-made*cycle:-1;
             int used=made+(phase>=duration*.16f?1:0);
             // The counters serve breakfast, lunch and supper. Flour leaves
             // the mill immediately, prepared meals stay on trays until service.
-            int bell=Worked>=780?780:Worked>=390?390:Worked>=120?120:0;
+            int bell=elapsed>=780?780:elapsed>=390?390:elapsed>=120?120:0;
             int sent=mill?made:Math.Min(made,Finished(bell,start+duration,cycle));
             return new Batch(inputs,used,made*yield,sent*yield,phase,duration);
         }
@@ -75,6 +79,13 @@ namespace Orbis.Flat
         void Advance(long now,bool staffed)
         {
             if(now<=Through)return;
+            long midnight=(long)Math.Floor(now/(double)Day)*Day;
+            if(midnight>Through)
+            {
+                int prior=Worked;
+                if(staffed)prior+=(int)Math.Min(ShiftMinutes-prior,WorkClock(midnight)-WorkClock(Through));
+                previousServings=Sample(Station.Oven,prior).Sent+Sample(Station.Kitchen,prior).Sent;
+            }
             if(staffed)Worked+=(int)Math.Min(ShiftMinutes-Worked,WorkClock(now)-WorkClock(Through));
             Through=now;
         }
@@ -132,17 +143,22 @@ namespace Orbis.Flat
         {
             w.Write(Magic);w.Write(IssueDay);w.Write(Through);w.Write((ushort)Worked);
             w.Write((byte)Grain);w.Write((byte)Fruit);w.Write((byte)Meat);w.Write((byte)Fish);
+            w.Write((byte)previousServings);
         }
         public static CityProvisions Read(BinaryReader r)
         {
             if(r.ReadInt32()!=Magic)throw new InvalidDataException("Expected a provision order");
             int day=r.ReadInt32(); long through=r.ReadInt64(); int work=r.ReadUInt16();
             int grain=r.ReadByte(),fruit=r.ReadByte(),meat=r.ReadByte(),fish=r.ReadByte();
+            int previous=r.ReadByte();
             if(day< -1 || through<(long)day*Day+Opening || through>(long)int.MaxValue*Day ||
                 work>ShiftMinutes || work>WorkClock(through)-(long)day*ShiftMinutes ||
                 grain>MaxGrain || fruit+meat+fish>MaxFresh || grain+fruit+meat+fish==0)
                 throw new InvalidDataException("Invalid provision order");
-            return new CityProvisions(day,grain,fruit,meat,fish){Through=through,Worked=work};
+            var value=new CityProvisions(day,grain,fruit,meat,fish){Through=through,Worked=work,previousServings=previous};
+            if(previous>value.Served || day==value.ServiceDay && previous>0)
+                throw new InvalidDataException("Invalid meal receipts");
+            return value;
         }
     }
 }

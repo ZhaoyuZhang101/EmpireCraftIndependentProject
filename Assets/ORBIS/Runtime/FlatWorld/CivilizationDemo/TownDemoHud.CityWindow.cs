@@ -264,6 +264,7 @@ namespace Orbis.Flat
                 wbResourceVals[i] = Text(card, "wb-stat-val");
             }
 
+            BuildProvisions(secRes);
             BuildFarmButton(secRes);
             BuildShipmentLedger(page2);
             var secRecruit = MakeSection(page2, "驻军招募与兵员配额", out _);
@@ -400,7 +401,7 @@ namespace Orbis.Flat
             }
             if (wbActiveTab==1) { RefreshLightRailVisit(site); RefreshRailBoard(site); }
             if (wbActiveTab==4) RefreshCityRegister(site);
-            if (wbActiveTab==2) { UpdateShipmentLedger(site); UpdateFarmButton(site,town); }
+            if (wbActiveTab==2) { UpdateShipmentLedger(site); UpdateFarmButton(site,town); RefreshProvisions(site,town); }
             if (wbLastSiteKey != site.Key)
             {
                 wbLastSiteKey = site.Key;
