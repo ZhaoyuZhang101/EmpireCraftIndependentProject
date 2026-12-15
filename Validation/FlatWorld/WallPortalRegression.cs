@@ -140,6 +140,68 @@ internal static class WallPortalRegression
         public bool StopRoad(double x,double y)=>IsWater(x,y)||IsSteep(x,y);
     }
 
+    // The headland is clear on the town boundary but the first few
+    // metres of the tangent can still dip into a shallow inlet.
+    sealed class CoastalInlet : ICityGroundLimits
+    {
+        public CityPoint Normal;
+        public double Lip,Height;
+        public bool IsWater(double x,double y)
+        {
+            var p=new CityPoint(x,y);
+            double along=CityPoint.Dot(p,Normal);
+            return along>5 && along<Lip && CityPoint.Dot(p,Normal.Perp)>Height;
+        }
+        public bool IsSteep(double x,double y)=>Math.Abs(CityPoint.Dot(new CityPoint(x,y),Normal))>99;
+        public bool StopRoad(double x,double y)=>IsWater(x,y)||IsSteep(x,y);
+    }
+
+    static void InletStockades()
+    {
+        for(int i=0;i<8;i++)
+        foreach(int lip in new[]{94,96,98})
+        foreach(int height in new[]{115,118,121})
+        {
+            var n=CityPoint.FromAngle(.04+i*Math.PI/4);
+            var bank=new CoastalInlet{Normal=n,Lip=lip,Height=height};
+            var site=new CitySite{Terrain=bank,HalfExtent=320};
+            var side=n.Perp;
+            var q=n*102;
+            var east=new CityTwinJoin{OtherKey=1,Owner=false,Across=n,Centre=q,
+                Start=q-side*75,End=q+side*122};
+            var west=new CityTwinJoin{OtherKey=2,Owner=true,Across=n*(-1),Centre=q*(-1),
+                Start=q*(-1)+side*55,End=q*(-1)-side*40};
+            site.Twins=new[]{east,west};
+            var city=new CityGrowth(site);
+            city.Grow(0,600);
+            var ring=CityStreetWallPlan.Build(city)[0];
+            string id=$"inlet angle={i} lip={lip} height={height}";
+            Check(ring.Wall.Twins.Length==2,id+" lost one neighbour");
+            foreach(var join in new[]{east,west})
+            {
+                var at=join.Centre;
+                var d=join.Across*5;
+                Check(ring.Portals.Count(p=>(p.Centre-at).Length<.03)==1 &&
+                    !ring.Blocks(at-d,at+d,0,null) && ring.Blocks(at-d,at+d,15,null),
+                    id+" missing or blocked common door");
+            }
+            bool Clear(CityPoint a,CityPoint b)
+            {
+                int steps=Math.Max(1,(int)Math.Ceiling((a-b).Length*10));
+                for(int k=0;k<=steps;k++)
+                {
+                    var p=CityPoint.Lerp(a,b,(double)k/steps);
+                    if(bank.IsWater(p.X,p.Y))return false;
+                }
+                return true;
+            }
+            var path=ring.Wall.Outline;
+            Check(Enumerable.Range(0,path.Count).All(i=>Clear(path[i],path[(i+1)%path.Count])),
+                id+" surveyed wall enters water");
+            Check(ring.Spans.All(s=>Clear(s.A,s.B)),id+" rounded wall enters water");
+        }
+    }
+
     static void PairedStockades(){
         for(int i=0;i<84;i++){
             var a=i*.16; double r=88+i%43; double shift=-(i%3)*10;
@@ -559,6 +621,7 @@ internal static class WallPortalRegression
         VillageApproaches();
         PairedVillageGates();
         PairedStockades();
+        InletStockades();
         CountryPosts();
         Edges();
         Seam();

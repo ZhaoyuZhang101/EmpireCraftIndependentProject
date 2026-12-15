@@ -180,72 +180,108 @@ namespace Orbis.Flat
             int count=source.Count;
             // Independent support on each side is essential: a landlocked
             // flank must not inherit a sharp bank's fallback slope.
-            var slopes=new[]{double.NaN,.32,.15,0,-.23,-.5,-.75,-1};
+            var slopes=new[]{double.NaN,.32,.15,0,-.23,-.5,-.75,-1,-1.18,-1.38,-1.55};
             double bestArea=CityGeometry.SignedArea(source)-.1;
-            foreach(double leftSlope in slopes)
-            foreach(double rightSlope in slopes)
+            var start=twin.StartBank;var end=twin.EndBank;
+            var sa=start.Length>1 ? start[start.Length-1] : twin.Start;
+            var sb=end.Length>1 ? end[end.Length-1] : twin.End;
+            // Each half depends only on its own bank. Cache both successes
+            // and failures while pairing the two shores in this survey.
+            var starts=new (bool tried,double at,CityPoint p,CityPoint[] curve)[slopes.Length];
+            var ends=new (bool tried,double at,CityPoint p,CityPoint[] curve)[slopes.Length];
+            bool Hit(CityPoint q,int sign,double slope,out double at,out CityPoint p)
             {
-                bool Hit(CityPoint q,int sign,CityPoint[] bank,out double at,out CityPoint p)
+                // Find the supporting line from this corner to the old
+                // outline on its own bank. A vertical maximum is not the
+                // tangent on a sloping headland, so compare rise over run.
+                double rise=double.MinValue;
+                bool tangent=double.IsNaN(slope);
+                if(tangent)
                 {
-                    if(bank.Length>1)q=bank[bank.Length-1];
-                    double slope=sign<0?leftSlope:rightSlope;
-                    // Find the supporting line from this corner to the old
-                    // outline on its own bank. A vertical maximum is not the
-                    // tangent on a sloping headland, so compare rise over run.
-                    double rise=double.MinValue;
-                    bool tangent=double.IsNaN(slope);
-                    if(tangent)
+                    foreach(var v in source)
                     {
-                        foreach(var v in source)
-                        {
-                            double run=CityPoint.Dot(q-v,twin.Across);
-                            if(run<.05)continue;
-                            rise=Math.Max(rise,sign*CityPoint.Dot(v-q,twin.Across.Perp)/run);
-                        }
-                        if(rise<-.9 || rise>1.2){at=-1;p=default;return false;}
+                        double run=CityPoint.Dot(q-v,twin.Across);
+                        if(run<.05)continue;
+                        rise=Math.Max(rise,sign*CityPoint.Dot(v-q,twin.Across.Perp)/run);
                     }
-                    var dir=tangent ? twin.Across*(-1)+twin.Across.Perp*(sign*(rise-.0001)) :
-                        slope>=0 ? twin.Across*(-1)+twin.Across.Perp*(sign*slope) :
-                        CityPoint.Lerp(twin.Across*(-1),(C-q).Normalized,-slope);
-                    double best=double.MaxValue;
-                    at=-1;p=default;
-                    for(int i=0;i<count;i++)
-                    {
-                        if(!CityGeometry.Intersect(q,q+dir*220,source[i],source[(i+1)%count],out double t,out double u)
-                            || t>=best)continue;
-                        best=t;at=i+u;p=CityPoint.Lerp(source[i],source[(i+1)%count],u);
-                    }
-                    if(at<0)return false;
-                    int n=(int)Math.Ceiling((p-q).Length);
-                    for(int i=1;i<n;i++)
-                    {
-                        var a=CityPoint.Lerp(q,p,(double)i/n);
-                        if(Site.Terrain?.IsWater(a.X,a.Y)==true)return false;
-                    }
-                    return true;
+                    if(rise<-.9 || rise>1.2){at=-1;p=default;return false;}
                 }
-                var start=twin.StartBank;var end=twin.EndBank;
-                if(!Hit(twin.Start,-1,start,out var left,out var a) || !Hit(twin.End,1,end,out var right,out var b))continue;
+                var dir=tangent ? twin.Across*(-1)+twin.Across.Perp*(sign*(rise-.0001)) :
+                    slope>=0 ? twin.Across*(-1)+twin.Across.Perp*(sign*slope) :
+                    CityPoint.Lerp(twin.Across*(-1),(C-q).Normalized,-slope);
+                double best=double.MaxValue;
+                at=-1;p=default;
+                for(int i=0;i<count;i++)
+                {
+                    if(!CityGeometry.Intersect(q,q+dir*220,source[i],source[(i+1)%count],out double t,out double u)
+                        || t>=best)continue;
+                    best=t;at=i+u;p=CityPoint.Lerp(source[i],source[(i+1)%count],u);
+                }
+                if(at<0)return false;
+                int n=(int)Math.Ceiling((p-q).Length);
+                for(int i=1;i<n;i++)
+                {
+                    var a=CityPoint.Lerp(q,p,(double)i/n);
+                    if(Site.Terrain?.IsWater(a.X,a.Y)==true)return false;
+                }
+                return true;
+            }
+
+            // A dry straight return can still have a wet tangent at a narrow
+            // inlet. Shorten that handle only. Keep the common T, its other bank
+            // and every earlier gate fixed. Test the chords actually rendered.
+            CityPoint[] DryReturn(CityPoint q,CityPoint old)
+            {
+                var d=old-q;
+                int count=Math.Min(9,(int)(d.Length/2.5));
+                if(count<2)return Array.Empty<CityPoint>();
+                double depth=Math.Min(44,Math.Max(0,-CityPoint.Dot(d,twin.Across)));
+                var points=new CityPoint[count-1];
+                for(double h=depth*.34;;h=h>.04?h*.5:0)
+                {
+                    bool dry=true;
+                    var from=q;
+                    for(int i=1;i<=count && dry;i++)
+                    {
+                        double t=(double)i/count;
+                        var to=i==count ? old : q-twin.Across*(h*(1-t)*(1-t)*3*t)+d*(t*t*(2-t));
+                        if(i<count)points[i-1]=to;
+                        if(Site.Terrain!=null)
+                        {
+                            var margin=(to-from).Normalized.Perp*.18;
+                            int n=Math.Max(1,(int)Math.Ceiling((to-from).Length*4));
+                            for(int j=1;j<=n;j++)
+                            {
+                                var p=CityPoint.Lerp(from,to,(double)j/n);
+                                if(Site.Terrain.IsWater(p.X,p.Y) || Site.Terrain.IsWater(p.X+margin.X,p.Y+margin.Y) ||
+                                    Site.Terrain.IsWater(p.X-margin.X,p.Y-margin.Y)){dry=false;break;}
+                            }
+                        }
+                        from=to;
+                    }
+                    if(dry)return points;
+                    if(h==0)return null;
+                }
+            }
+            (bool tried,double at,CityPoint p,CityPoint[] curve) Cast(CityPoint q,int sign,double slope)=>
+                Hit(q,sign,slope,out var at,out var p) ? (true,at,p,DryReturn(q,p)) : (true,-1,default,null);
+
+            for(int lIndex=0;lIndex<slopes.Length;lIndex++)
+            for(int rIndex=0;rIndex<slopes.Length;rIndex++)
+            {
+                if(!starts[lIndex].tried)starts[lIndex]=Cast(sa,-1,slopes[lIndex]);
+                var (_,left,a,curveA)=starts[lIndex];
+                if(curveA==null)continue;
+                if(!ends[rIndex].tried)ends[rIndex]=Cast(sb,1,slopes[rIndex]);
+                var (_,right,b,curveB)=ends[rIndex];
+                if(curveB==null)continue;
                 if(right>=left)left+=count;
                 var line=new List<CityPoint>(count+32);
                 if(twin.Divider.Length>1)line.AddRange(twin.Divider);
                 else{line.Add(twin.Start);line.Add(twin.End);}
                 int divider=line.Count-1;
                 for(int i=1;i<end.Length;i++)line.Add(end[i]);
-                var sa=start.Length>1 ? start[start.Length-1] : twin.Start;
-                var sb=end.Length>1 ? end[end.Length-1] : twin.End;
-                // Match tangent across both sides of the T junction. Keep the
-                // common divider straight, without pinching the external wall
-                // to a V or tying two oblique outlines at a single point.
-                CityPoint Bend(CityPoint q,CityPoint old,double t)
-                {
-                    var d=old-q;
-                    double length=Math.Min(44,Math.Max(0,-CityPoint.Dot(d,twin.Across)));
-                    var d1=twin.Across*(-length*.34);
-                    return q+(d1*((1-t)*(1-t)*3*t)+d*(t*t*(2-t)));
-                }
-                int samplesB=Math.Min(9,(int)((b-sb).Length/2.5));
-                for(int i=1;i<samplesB;i++)line.Add(Bend(sb,b,(double)i/samplesB));
+                line.AddRange(curveB);
                 int stopB=line.Count;
                 if((b-sb).Length>.1)line.Add(b);
                 for(int j=(int)Math.Floor(right)+1;j<left;j++)
@@ -255,8 +291,7 @@ namespace Orbis.Flat
                 }
                 if((a-sa).Length>.1)line.Add(a);
                 int startA=line.Count-1;
-                int samplesA=Math.Min(9,(int)((a-sa).Length/2.5));
-                for(int i=samplesA-1;i>0;i--)line.Add(Bend(sa,a,(double)i/samplesA));
+                for(int i=curveA.Length-1;i>=0;i--)line.Add(curveA[i]);
                 for(int i=start.Length-1;i>0;i--)line.Add(start[i]);
                 if(line.Count<4 || !CityGeometry.Contains(line,C))continue;
                 double area=CityGeometry.SignedArea(line);
@@ -291,7 +326,7 @@ namespace Orbis.Flat
                 if(!valid)continue;
                 result=line;
                 bestArea=area;
-                if(double.IsNaN(leftSlope) && double.IsNaN(rightSlope))return true;
+                if(lIndex==0 && rIndex==0)return true;
             }
             return result!=null;
         }
