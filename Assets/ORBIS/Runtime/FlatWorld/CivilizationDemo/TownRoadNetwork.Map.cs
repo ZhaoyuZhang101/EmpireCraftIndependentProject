@@ -194,8 +194,8 @@ namespace Orbis.Flat
                 {
                     var x=path[i-1];var y=path[i];
                     var r=join.PathB[i-1];var s=join.PathB[i];
-                    if(left.Parcels.Blocked(x,y,half+.10) || left.Curtains?.Blocked(x,y,half+.08)==true ||
-                        right.Parcels.Blocked(r,s,join.HalfB+.10) || right.Curtains?.Blocked(r,s,join.HalfB+.08)==true)
+                    if(left.RoadObstacle(x,y,half+.10)!=null || left.Curtains?.Blocked(x,y,half+.08)==true ||
+                        right.RoadObstacle(r,s,join.HalfB+.10)!=null || right.Curtains?.Blocked(r,s,join.HalfB+.08)==true)
                     {clear=false;break;}
                     var edge=(y-x).Normalized.Perp*half;
                     int count=Math.Max(1,(int)Math.Ceiling((y-x).Length));
@@ -235,7 +235,7 @@ namespace Orbis.Flat
                 for(int i=1;i<path.Length;i++)
                 {
                     var to=Local(path[i]);
-                    if(access.Parcels.Blocked(from,to,width) || access.Curtains?.Blocked(from,to,width)==true)return true;
+                    if(access.RoadObstacle(from,to,width)!=null || access.Curtains?.Blocked(from,to,width)==true)return true;
                     from=to;
                 }
             }
@@ -304,7 +304,10 @@ namespace Orbis.Flat
                 var pts=Fillet(a,l,b,r);
                 // Only visual clearance. An apron owns no logical road or bridge tile.
                 var road=new TownMapRoad(root,map,pts,angle,mapRenderer,Array.Empty<int>(),width);
-                if(!road.HasContinuousGround() || road.CrossesParcels(a,left) || road.CrossesParcels(b,right))
+                corridor.Clear();
+                corridor.Add((a,left));corridor.Add((b,right));
+                StreetMaps.Surroundings(road.At(.5f),road.TotalLength*.5+angle,corridor);
+                if(!road.HasContinuousGround() || CutsBuilding(road))
                 { road.Dispose();continue; }
                 road.PrintAs(main?StreetClass.Trunk:StreetClass.Street);
                 road.SetSurfaceStyle(Math.Min(left.Era,right.Era)>=5 ? TownMapRoad.SurfaceStyle.CityAsphalt :
@@ -439,15 +442,25 @@ namespace Orbis.Flat
             // A local road between a farm and its own market sometimes has
             // an obsolete waypoint behind the farm. Follow the shared dry
             // mouth into the measured gate instead of bisecting its fields.
-            if(link.Plan==null && tiles.Length<=5 && a!=null && b!=null && (a.Era<4 || b.Era<4))
+            if(link.Plan==null && tiles.Length<=5 && a!=null && b!=null)
             {
                 var seam=MeetTrunks(A,B,a,b,funded:true,passable:false);
                 if(seam!=null)
                 {
                     var path=new List<PlanetLocation>(seam.PathA.Length+2);
-                    if(a.ThresholdBehind(seam.PathA[0],out var first))path.Add(first.World(A));
-                    foreach(var p in seam.PathA)path.Add(A.Offset(new Vector2((float)p.X,(float)p.Y)));
-                    if(b.ThresholdBehind(seam.PathB[seam.PathB.Length-1],out var last))path.Add(last.World(B));
+                    if(a.Era>=4 && b.Era>=4)
+                    {
+                        // The pavement owns all the way to each kerb. Do not
+                        // extend the ribbon backwards under these two streets.
+                        path.Add(A.Offset(new Vector2((float)seam.TipA.Value.X,(float)seam.TipA.Value.Y)));
+                        path.Add(B.Offset(new Vector2((float)seam.TipB.Value.X,(float)seam.TipB.Value.Y)));
+                    }
+                    else
+                    {
+                        if(a.ThresholdBehind(seam.PathA[0],out var first))path.Add(first.World(A));
+                        foreach(var p in seam.PathA)path.Add(A.Offset(new Vector2((float)p.X,(float)p.Y)));
+                        if(b.ThresholdBehind(seam.PathB[seam.PathB.Length-1],out var last))path.Add(last.World(B));
+                    }
                     if(link.Road.FitsRoute(path,.034f,.034f,.034f,corridor))
                     {
                         // The two approaches replace every old tile centre

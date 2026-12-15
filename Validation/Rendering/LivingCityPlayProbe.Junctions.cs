@@ -47,7 +47,7 @@ namespace Orbis.Flat
 
         // Use the same millimetre quantization as the existing A* plugin.
         // Count each curb only when it is joined to both city sheets.
-        internal (int count,int imported,int links) ValidationPortal(CityStreetJoin join)
+        internal (int count,int imported,int links) ValidationPortal(CityStreetJoin join,Action<string> trace=null)
         {
             var next=new Dictionary<Pathfinding.Int3,List<int>>();
             var path=join.Path(site.Key);
@@ -68,6 +68,7 @@ namespace Orbis.Flat
                 Wire(footways[i].b,i);
             }
             int sidewalks=0;
+            string XY(CityPoint p)=>$"({p.X:F6},{p.Y:F6})";
             foreach(int side in new[]{-1,1})
             {
                 var aim=mid+forward.Perp*(side*(half-(.32+half*.163)*.49));
@@ -78,7 +79,15 @@ namespace Orbis.Flat
                     double d=CityGeometry.SegmentDistance(aim,footways[i].a,footways[i].b,out _);
                     if(d<gap){seed=i;gap=d;}
                 }
-                if(seed<0)continue;
+                trace?.Invoke($"CURB {side} aim={XY(aim)} seed={seed} gap={gap:F5} local={ownWalks.Count} edge={XY(path[k])}->{XY(path[k+1])}");
+                if(seed<0)
+                {
+                    if(trace!=null)
+                        for(int i=0;i<footways.Count;i++)
+                            if(CityGeometry.SegmentDistance(aim,footways[i].a,footways[i].b,out _)<3)
+                                trace($"CURB MISSING {i} {XY(footways[i].a)}->{XY(footways[i].b)}");
+                    continue;
+                }
                 bool left=false,right=false;
                 var stack=new Stack<int>();stack.Push(seed);
                 var seen=new HashSet<int>();
@@ -91,6 +100,32 @@ namespace Orbis.Flat
                     foreach(int j in next[At(footways[i].b)])stack.Push(j);
                 }
                 if(left && right)sidewalks++;
+                trace?.Invoke($"CURB result {side} cells={seen.Count} local={left} imported={right}");
+                if(trace==null || left && right)continue;
+                foreach(var i in seen)
+                {
+                    var (a,b,room)=footways[i];
+                    if(CityGeometry.SegmentDistance(aim,a,b,out _)>24)continue;
+                    trace($"CURB LINK {i} {XY(a)}->{XY(b)} room={room:F3}");
+                    foreach(var p in new[]{a,b})
+                    {
+                        if(next[At(p)].Count>1)continue;
+                        double nearest=20;
+                        int candidate=-1;
+                        CityPoint snap=default;
+                        for(int j=0;j<footways.Count;j++)
+                        {
+                            if(seen.Contains(j))continue;
+                            var q=footways[j];
+                            double d=CityGeometry.SegmentDistance(p,q.a,q.b,out double u);
+                            if(d>=nearest)continue;
+                            nearest=d;candidate=j;snap=CityPoint.Lerp(q.a,q.b,u);
+                        }
+                        if(candidate<0)continue;
+                        var f=footways[candidate];
+                        trace($"CURB DANGLING {XY(p)} key={At(p)} nearest={nearest:F6} -> {candidate} {XY(f.a)}->{XY(f.b)} closest={XY(snap)} key={At(snap)}");
+                    }
+                }
             }
             return (sidewalks,footways.Count-ownWalks.Count,walkSheets.Count);
         }
@@ -234,6 +269,15 @@ namespace Orbis.Flat
 
         static async Task CheckStreetJunctions()
         {
+            // This test checks the original, densely populated delta including
+            // the saved -11/55 village project, regardless of new world spacing.
+            string fixture=Environment.GetEnvironmentVariable("ORBIS_QA_SLOT");
+            if(!string.IsNullOrEmpty(fixture))
+            {
+                await RestoreCampaign(fixture);
+                site=demo.DemonstrationSite;
+                app.SetFieldSaveTestPause(false);
+            }
             var catalogue=new TownSiteCatalog(site.City.World);
             catalogue.Refresh();
             var delta=catalogue.Sites.Where(s=>s.Scale>0 && site.LocalMetres(s.Location).magnitude<500)
@@ -343,7 +387,7 @@ namespace Orbis.Flat
             Check(hit.strip.StreetJoin is { HalfA: >=4.5 } && hit.strip.Style==TownMapRoad.SurfaceStyle.UrbanCollector,
                 "street classification/width lost at a funded road");
             CheckSurfacePair(view,hit.strip);
-            var portal=view.ValidationPortal(hit.strip.StreetJoin);
+            var portal=view.ValidationPortal(hit.strip.StreetJoin,s=>Report(s));
             Report($"WALK JOIN {hit.a}/{hit.b} sides={portal.count}/2 imported={portal.imported} walked neighbours={portal.links}");
             Check(portal.count==2,"not both pavements continue on foot into the next city");
             Check(count>=900 && changed<=count/100,"a terrain ribbon still fills the space between two clipped street sheets");
