@@ -210,7 +210,7 @@ namespace EmpireCraft.Core
                 double reach=Math.Max(12*pitch,electric?2450:1610);
                 if(km>reach && (built==null || km>reach*1.7))continue;
                 bool treaty=international && RoadTreatySystem.Has(world.Realms[a.RealmId],world.Realms[b.RealmId]);
-                var plan=built!=null || RoadNetwork.RoadPlansComplete?RoadNetwork.PlanOf(key):null;
+                var plan=built!=null?RoadNetwork.PlanOf(key):null;
                 offers.Add(new Candidate(a,b,km,plan,built?.grade??0,treaty));
             }
             offers.Sort(Candidate.Compare);

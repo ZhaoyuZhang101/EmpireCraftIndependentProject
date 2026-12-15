@@ -10,6 +10,38 @@ namespace Orbis.Flat
     {
         internal const float HalfTrain=11.36f;
         internal const float StationDwell=7f;
+        internal const float CoachCentre=5.604f, DoorInset=3.596f;
+        internal const float DoorOffset=CoachCentre-DoorInset;
+
+        // Use the same local coordinates as the mesh and sliding door panels.
+        // The steam locomotive occupies the positive end and has no public door.
+        internal readonly struct PlatformWalk
+        {
+            internal readonly bool Visible,Walking;
+            internal readonly Vector3 Feet,Forward;
+            internal readonly float Exposure;
+
+            internal PlatformWalk(bool modern,bool boarding,int index,float elapsed)
+            {
+                int side=!modern || (index&1)!=0 ? -1 : 1;
+                int queue=modern?index/2:index;
+                float walk=Mathf.Clamp(elapsed,.72f,StationDwell-.72f);
+                float metres=boarding?(3.64f-walk)*1.35f+queue*.91f:
+                    (walk-1.09f)*1.35f-queue*.91f;
+                Visible=metres>=0 && queue<4;
+                Walking=Visible && walk==elapsed;
+                float s=Mathf.Max(0,metres);
+                // Queue along the platform, then turn through a quarter-circle
+                // and cross the yellow line perpendicular to the open door.
+                const float run=1.58f, radius=.78f;
+                float turn=Mathf.Clamp((s-run)/radius,0,Mathf.PI*.5f);
+                float x=-1.17f-Mathf.Min(s,run)-radius*Mathf.Sin(turn);
+                float z=DoorOffset+radius*(1-Mathf.Cos(turn))+Mathf.Max(0,s-run-radius*Mathf.PI*.5f);
+                Feet=new Vector3(x,Mathf.Lerp(1.181f,1.023f,Mathf.InverseLerp(.17f,.67f,s)),side*z);
+                Forward=new Vector3(-Mathf.Cos(turn),0,side*Mathf.Sin(turn))*(boarding?-1:1);
+                Exposure=Mathf.SmoothStep(0,1,Mathf.InverseLerp(.82f,2.57f,s));
+            }
+        }
         internal readonly Vector2 Origin,Axis,Right;
         internal readonly float West,East,Platform;
         internal float Centre,Target,Pause,Speed,Metres;
@@ -18,7 +50,8 @@ namespace Orbis.Flat
         internal bool Doors=>Target==Platform && Pause>0;
         internal bool AtTerminal=>Pause>0 && Target!=Platform;
         internal float Travel=>Mathf.Abs(Centre-Platform);
-        internal readonly bool Modern,Hall;
+        internal readonly bool Modern,Hall,Square;
+        internal readonly bool WestBuffer,EastBuffer;
         internal readonly float Approach,Forecourt;
         internal Vector2 Point(float distance,float offset=0)=>Origin+Axis*distance+Right*offset;
         static Vector2 V(CityPoint p)=>new((float)p.X,(float)p.Y);
@@ -30,6 +63,8 @@ namespace Orbis.Flat
             if(city.Station is not CityPoint anchor || double.IsNaN(city.RailBearing))return;
             var graph=city.Graph;
             var planned=city.PassengerTerminal;
+            WestBuffer=city.Site.PassengerCorridors==null || planned?.NegativeTerminus==true;
+            EastBuffer=city.Site.PassengerCorridors==null || planned?.PositiveTerminus==true;
             if(planned!=null)anchor=planned.Crossing;
             var terrain=city.Site.Terrain;
             var side=CityPoint.FromAngle(city.RailBearing);
@@ -62,7 +97,7 @@ namespace Orbis.Flat
                 return end;
             }
             float back=Limit(-lo,-1),ahead=Limit(hi,1);
-            if(back<35 || ahead<35 || back+ahead<100)return;
+            if(back<(WestBuffer?27:35) || ahead<(EastBuffer?27:35) || back+ahead<100)return;
             // Keep the street across the tracks open and the entire shelter on
             // dry unbuilt ground. The station in the atlas uses the same anchor.
             bool Fits(float at)
@@ -105,14 +140,18 @@ namespace Orbis.Flat
                 return true;
             }
             Hall=(planned?.Hall??true) && Arcade();
-            if(Hall)
+            Square=Hall && planned?.Square==true;
+            if(Square)Forecourt=8.3f;
+            else if(Hall)
             {
                 for(float x=14;x<=29;x+=.3f)
                 {
                     var centre=P(Point(Platform,-x));
                     if(!Dry(centre) || !Dry(centre+side.Perp*1.68) || !Dry(centre-side.Perp*1.68) ||
-                        lots.Blocked(centre,centre,1.87) || graph.InPaving(centre,-.15))break;
+                        lots.Blocked(centre,centre,1.87))break;
+                    if(!graph.InPaving(centre,-.15))continue;
                     Forecourt=x-14;
+                    break;
                 }
             }
             // Join the stairs to the passenger street where the apron fits.
@@ -134,7 +173,8 @@ namespace Orbis.Flat
             if(!Active)return false;
             var delta=point-Origin;
             float x=Vector2.Dot(delta,Right),z=Vector2.Dot(delta,Axis);
-            if(Hall && Mathf.Abs(z-Platform)<1.81f+radius && x> -14.36f-Forecourt-radius && x< -13)return true;
+            if(Hall && Mathf.Abs(z-Platform)<(Square?14.2f:1.81f)+radius &&
+                x> -14.36f-Forecourt-radius && x< -13)return true;
             return x>-(Hall?14.15f:4.6f)-radius && x< -1.61f+radius &&
                 Mathf.Abs(z-Platform)<17.6f+radius;
         }

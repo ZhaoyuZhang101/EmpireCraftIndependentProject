@@ -75,7 +75,7 @@ namespace Orbis.Flat
 
         int DesiredAttendance(bool atStation)
         {
-            if (atStation) return Mathf.Clamp(rail.Passengers/9+2,2,7);
+            if (atStation) return Mathf.Clamp(rail.Passengers/9+2,2,rail.Modern?7:4);
             if (OpenRoom==null || Town==null) return 0;
             if (OpenRoom.Kind==CityBuildingKind.Palace) return 1;
             if (interiorUse==CityInteriorUse.Residence) return routine==CityInteriorRoutine.Work ? 1:2;
@@ -318,7 +318,7 @@ namespace Orbis.Flat
 
         void DrawStationCrowd()
         {
-            if(!ServingRail || !rail.Doors || rail.Pause<.7f || rail.Pause>CityStreetRail.StationDwell-.7f)return;
+            if(!ServingRail || !rail.Doors)return;
             var anchor=new Vector3(rail.Origin.x,0,rail.Origin.y);
             var rot=Quaternion.LookRotation(new Vector3(rail.Axis.x,0,rail.Axis.y));
             float elapsed=CityStreetRail.StationDwell-rail.Pause;
@@ -327,20 +327,17 @@ namespace Orbis.Flat
             for(int i=0;i<staffCount && i<budget;i++)
             {
                 ref var c=ref staff[i];
-                float t=Mathf.InverseLerp(.85f,4.41f,elapsed-(i/2)*.44f);
-                if(t<=0 || t>=1)continue;
-                float p=boarding?t:1-t;
-                // Both doors of the occupied coach share a dwell; stagger
-                // passengers along each lane to keep shoulders separated.
-                float end=(i%2==0 ? 1:-1)*3.596f;
-                float z=rail.Platform+end+(1-p)*(.44f*(i/2)-.9f);
-                var at=anchor+rot*new Vector3(Mathf.Lerp(-4.17f,-1.35f,p),Mathf.Lerp(1.023f,1.18f,p),z);
+                var trip=new CityStreetRail.PlatformWalk(rail.Modern,boarding,i,elapsed);
+                if(!trip.Visible)continue;
+                var at=anchor+rot*(trip.Feet+Vector3.forward*rail.Platform);
                 if(!frame.Visible(at,2)) continue;
                 var r=c.Person;
-                r.RainDoor(Mathf.InverseLerp(.85f,.37f,p));
-                r.Feet=at;r.Head=at+Vector3.up*1.68f;r.Motion=TownStreetMotion.Walk;r.Drawn=true;
+                r.RainDoor(trip.Exposure);
+                r.Feet=at;r.Head=at+Vector3.up*1.68f;
+                r.Motion=trip.Walking?TownStreetMotion.Walk:TownStreetMotion.Idle;
+                r.Drawn=true;
                 c.Label=boarding?"检票上车":"下车换乘";
-                actors.Add(r,c.Slot,Matrix4x4.TRS(at,rot*Quaternion.Euler(0,boarding?90:-90,0),Vector3.one),streetTime+i*.37f);
+                actors.Add(r,c.Slot,Matrix4x4.TRS(at,rot*Quaternion.LookRotation(trip.Forward),Vector3.one),streetTime+i*.37f);
                 InteriorCommuters++;
             }
         }

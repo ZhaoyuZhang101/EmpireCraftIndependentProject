@@ -12,6 +12,9 @@ namespace Orbis.Flat
         // The same calendar instant as the lighting and the map. In particular,
         // the UI speed setting must never be applied again to a train's progress.
         internal double PassengerDay=>currentDay;
+
+        internal bool InPassengerWindow(PlanetLocation at) =>
+            TryProjectLocationToScreen(at,out var screen) && viewCamera.pixelRect.Contains(screen);
     }
 
     internal static class RegionalPassengerService
@@ -41,6 +44,34 @@ namespace Orbis.Flat
             return cache.Ready;
         }
 
+        internal static bool BindCorridors(CitySite city,TownSite site)
+        {
+            if(site.Village || site.City?.World is not EmpireWorld world || world!=EmpireWorld.Current)return true;
+            // The detached layout task must not mistake a pending network for
+            // a standalone scenario and build a speculative island station.
+            if(!Query(world,out var network))return false;
+            if(!network.TryStation(site.Key,out var station))
+            {
+                city.PassengerCorridors=Array.Empty<CityPoint>();
+                return true;
+            }
+            var approaches=new List<CityPoint>(station.Degree);
+            foreach(var link in station.Services)
+                approaches.Add(Approach(site,world.Map,link));
+            city.PassengerCorridors=approaches.ToArray();
+            return true;
+        }
+
+        internal static CityPoint Approach(TownSite site,WorldData map,IntercityRailLink link)
+        {
+            int last=link.Tiles.Count-1;
+            int j=Math.Min(6,last);
+            int tile=link.Tiles[link.A==site.Key?j:last-j];
+            var p=PlanetCoordinateSystem.FromMapUV((tile%map.Width+.5)/map.Width,(tile/map.Width+.5)/map.Height);
+            var v=site.LocalMetres(p);
+            return new CityPoint(v.x,v.y);
+        }
+
         internal static string Number(IntercityRailRun run)
         {
             string kind=run.Link.International?"K":run.Link.Era>=5?"D":"P";
@@ -66,15 +97,17 @@ namespace Orbis.Flat
     {
         const int PassengerPathBudget=18;
         const int PassengerCarBudget=112;
-        const float PassengerRailWidth=.028f;
+        const float PassengerRailWidth=.038f;
 
         sealed class PassengerPath : IDisposable
         {
             internal TownMapRoad Track;
             internal IReadOnlyList<int> Tiles;
             internal CityStreetAccess Left,Right;
-            internal int Frame,PlanRevision=-1,MaskRevision;
+            internal int Frame,PlanRevision=-1,MaskRevision,Bypasses;
+            internal bool Realign;
             internal PlanetLocation A,B;
+            internal readonly List<TownMapRoad> Tunnels=new();
             internal bool SameTrace(PlanetLocation a,PlanetLocation b,IReadOnlyList<int> tiles)
             {
                 if(Track==null || Tiles.Count!=tiles.Count ||
@@ -82,7 +115,17 @@ namespace Orbis.Flat
                 if(Tiles!=tiles)for(int i=0;i<tiles.Count;i++)if(tiles[i]!=Tiles[i])return false;
                 return true;
             }
-            public void Dispose(){Track?.Dispose();Track=null;}
+            internal void Refresh(FlatScrollNavigator nav)
+            {
+                Track?.Refresh(nav);
+                bool paper=nav && (nav.CityMetresPerTile<=0 || nav.PixelsPerTile/nav.CityMetresPerTile<2.15f);
+                foreach(var tunnel in Tunnels)tunnel.Refresh(paper?nav:null);
+            }
+            public void Dispose()
+            {
+                foreach(var tunnel in Tunnels)tunnel.Dispose();
+                Tunnels.Clear();Track?.Dispose();Track=null;
+            }
         }
 
         readonly struct NearbyLine
@@ -97,9 +140,9 @@ namespace Orbis.Flat
             internal readonly IntercityRailRun Run;
             internal readonly Vector3 Centre;
             internal readonly PlanetLocation Location;
-            internal readonly int Stop;
-            internal TrainHit(IntercityRailRun run,Vector3 centre,PlanetLocation location,int stop)
-            {Run=run;Centre=centre;Location=location;Stop=stop;}
+            internal readonly int Stop,Coach;
+            internal TrainHit(IntercityRailRun run,Vector3 centre,PlanetLocation location,int stop,int coach)
+            {Run=run;Centre=centre;Location=location;Stop=stop;Coach=coach;}
         }
 
         readonly List<NearbyLine> railArea=new();
@@ -122,6 +165,7 @@ namespace Orbis.Flat
         internal int RegionalRailways { get; private set; }
         internal int StoppedTrains { get; private set; }
         internal int CoveredRailSpans { get; private set; }
+        internal int RailDetours {get;private set;}
         internal IntercityRailNetwork PassengerNetwork=>published;
 
         void ReadyPassengerMap(FlatScrollNavigator nav,PlanetLocation centre,float radius,bool show,
@@ -130,16 +174,16 @@ namespace Orbis.Flat
 #if UNITY_EDITOR
             long start=System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
-            railFrame++;railArea.Clear();railStops.Clear();trainHits.Clear();
+            railFrame++;railArea.Clear();railStops.Clear();trainHits.Clear();RailPortals=0;
             Array.Clear(usedCar,0,usedCar.Length);
-            submittedCars=RegionalTrains=RegionalRailways=StoppedTrains=CoveredRailSpans=0;
+            submittedCars=RegionalTrains=RegionalRailways=StoppedTrains=CoveredRailSpans=RailDetours=0;
             if(StreetMaps!=null && railSites!=null && nav && nav.ParchmentSceneryWeight>0 &&
                 RegionalPassengerService.Query(world,out var book) && book.Links.Count>0)
             {
                 published=book;
                 railDay=nav.PassengerDay;
                 FindPassengerArea(centre,radius);
-                DrapePassengerRails(nav);
+                DrapePassengerRails(nav,centre,radius);
                 // Street-scale trains are drawn by LivingCitySurface. Never
                 // superimpose the regional-size train on the local platform.
                 float ppm=nav.CityMetresPerTile>0?nav.PixelsPerTile/nav.CityMetresPerTile:0;
@@ -149,12 +193,13 @@ namespace Orbis.Flat
             for(int i=0;i<trainModels.Length;i++)
                 for(int j=usedCar[i];j<trainModels[i].Count;j++)
                     if(trainModels[i][j].activeSelf)trainModels[i][j].SetActive(false);
+            ReleaseRailMouths(false);
             retiredRail.Clear();
             foreach(var pair in railDrawing)
             {
                 var e=pair.Value;
                 if(e.Frame==railFrame)continue;
-                if(e.Frame==railFrame-1)e.Track?.Refresh(null);
+                if(e.Frame==railFrame-1)e.Refresh(null);
                 if(railFrame-e.Frame>100 || railDrawing.Count-retiredRail.Count>PassengerPathBudget*2)
                 {
                     e.Dispose();retiredRail.Add(pair.Key);
@@ -199,7 +244,7 @@ namespace Orbis.Flat
             return site.Offset(new Vector2((float)at.X,(float)at.Y)*CityViewTerrain.TownMetresPerCityMetre);
         }
 
-        void DrapePassengerRails(FlatScrollNavigator nav)
+        void DrapePassengerRails(FlatScrollNavigator nav,PlanetLocation centre,float radius)
         {
             bool made=false;
             foreach(var near in railArea)
@@ -207,20 +252,28 @@ namespace Orbis.Flat
                 var line=near.Line;
                 var key=(line.A,line.B);
                 var left=StreetMaps.Access(line.A);var right=StreetMaps.Access(line.B);
+                // Far from a station the trunk can still be projected without
+                // loading two cities. Never show a placeholder to a town centre
+                // on screen while its real station is still being surveyed.
+                if(!EndpointReady(line.A,left) || !EndpointReady(line.B,right))continue;
                 if(!railDrawing.TryGetValue(key,out var entry))railDrawing.Add(key,entry=new PassengerPath());
                 var a=Terminus(railSites[line.A],left);
                 var b=Terminus(railSites[line.B],right);
-                if(!entry.SameTrace(a,b,line.Tiles))
+                if(!entry.SameTrace(a,b,line.Tiles) || left?.Railway!=entry.Left?.Railway ||
+                    right?.Railway!=entry.Right?.Railway || entry.Realign && !made)
                 {
                     if(made)continue;
                     made=true;
                     entry.Dispose();
                     entry.A=a; entry.B=b;
                     entry.PlanRevision=-1;
-                    var path=new PlanetLocation[line.Tiles.Count];
-                    path[0]=a;path[path.Length-1]=b;
-                    for(int j=1;j<path.Length-1;j++)path[j]=TrainLocation(line.Tiles[j]);
-                    var rail=entry.Track=new TownMapRoad(root,map,path,angle,PassengerRailWidth);
+                    entry.Realign=false;
+                    var path=SurveyPassengerApproach(line,entry,left?.Railway,right?.Railway);
+                    // Register the surveyed strip with the vegetation presenter.
+                    // No construction cells: preserve roads, taxes and ferry symbols.
+                    var rail=entry.Track=new TownMapRoad(root,map,path,angle,mapRenderer,
+                        Array.Empty<int>(),PassengerRailWidth);
+                    rail.MarkPassengerKilometres(line);
                     rail.SetSurfaceStyle(TownMapRoad.SurfaceStyle.Railway);
                     rail.SetRenderQueueOffset(2);rail.PrintAs(StreetClass.Rail);
                 }
@@ -237,15 +290,33 @@ namespace Orbis.Flat
                         mask=unchecked(mask*16777619^RuntimeHelpers.GetHashCode(town.access));
                     if(entry.PlanRevision<0 || entry.MaskRevision!=mask)
                     {
-                        track.BuryUrbanRail(railTowns);
+                        int old=track.PassengerConflicts;
+                        track.BuryUrbanRail(railTowns,line.A,line.B,entry.Tunnels);
+                        if(entry.PlanRevision>=0 && track.PassengerConflicts!=0 &&
+                            track.PassengerConflicts!=old)entry.Realign=true;
                         entry.MaskRevision=mask;
                     }
                     entry.PlanRevision=StreetMaps.StreetRevision;
                 }
+                // Never leave disconnected segments on an unbridged island.
+                if(!track.PassengerLandConnected)
+                {
+                    entry.Refresh(null);
+                    continue;
+                }
                 entry.Frame=railFrame;
-                track.Refresh(nav);
+                entry.Refresh(nav);
+                DrawPassengerPortals(track,nav,centre,radius);
                 CoveredRailSpans+=track.PassengerUnderpasses;
+                RailDetours+=entry.Bypasses;
                 RegionalRailways++;RailwayCount++;
+            }
+
+            bool EndpointReady(int key,CityStreetAccess access)
+            {
+                if(access!=null)return access.Station.HasValue;
+                var at=railSites[key].Location;
+                return Separation(at,centre)>radius+angle || !nav.InPassengerWindow(at);
             }
         }
 
@@ -279,16 +350,15 @@ namespace Orbis.Flat
             if(count+submittedCars>PassengerCarBudget)return;
             float ppm=nav.CityMetresPerTile>0?nav.PixelsPerTile/nav.CityMetresPerTile:0;
             float fade=Mathf.SmoothStep(1,0,Mathf.InverseLerp(LivingCitySurface.StartPpm,2.15f,ppm));
-            float size=angle*Mathf.Clamp(4.35f/Mathf.Max(12,nav.PixelsPerTile),.018f,.084f)*fade;
+            float size=angle*Mathf.Clamp(6.95f/Mathf.Max(12,nav.PixelsPerTile),.018f,.080f)*fade;
             // size is angular, not measured in map tiles. At 512 columns
             // omitting this conversion would cull even a four-pixel coach.
             if(size*nav.PixelsPerTile<.6f*angle)return;
             size=Mathf.Min(size,(float)(.72*rail.TotalLength/(count*2.72)));
             float span=(float)(2.72*size/rail.TotalLength);
             float dir=train.Reverse?-1:1;
-            float along=train.Reverse?1-train.Progress:train.Progress;
             float margin=(count*.5f+.12f)*span;
-            float middle=Mathf.Lerp(margin,1-margin,along);
+            float middle=rail.PassengerChainage(train,margin);
             if(Separation(centre,rail.At(middle))>radius+angle) return;
             bool drawn=false;
             for(int car=0;car<count;car++)
@@ -301,7 +371,7 @@ namespace Orbis.Flat
                 if(slot==fleet.Count)fleet.Add(TownArchitecture.MapPassengerCar(root,model));
                 var item=fleet[slot].transform;
                 float lane=Mathf.Max(PassengerRailWidth*angle*.45f,size*.4f);
-                if(!PlaceAlong(item,nav,rail,t,dir,size,lane))continue;
+                if(!PosePassenger(item,nav,rail,t,dir,size,lane))continue;
                 usedCar[model]++;submittedCars++;
                 if(!drawn)
                 {
@@ -309,7 +379,7 @@ namespace Orbis.Flat
                     if(stop>=0)StoppedTrains++;
                     ActiveTrainCount++;RegionalTrains++;
                 }
-                trainHits.Add(new TrainHit(train,item.position,rail.At(t),stop));
+                trainHits.Add(new TrainHit(train,item.position,rail.At(t),stop,car));
             }
         }
 
@@ -342,6 +412,7 @@ namespace Orbis.Flat
             published=null;
             foreach(var entry in railDrawing.Values)entry.Dispose();
             railDrawing.Clear();
+            ReleaseRailMouths(true);
             foreach(var fleet in trainModels)
             {
                 foreach(var go in fleet)if(go)UnityEngine.Object.Destroy(go);

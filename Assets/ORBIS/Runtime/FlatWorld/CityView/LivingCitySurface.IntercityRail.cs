@@ -25,19 +25,28 @@ namespace Orbis.Flat
             stationDepartures.Clear();
         }
 
-        void AdvanceMainline()
+        void AdvanceMainline(double calendar)
         {
             bool wasStopped=mainline.AtPlatform;
+            var lastLine=mainline.Run.Link;
             mainline=default;
             stationBook=null;
             if(Town!=null && !site.Village && site.City?.World is EmpireWorld world &&
                 RegionalPassengerService.Query(world,out var network) && network.TryStation(site.Key,out _))
             {
                 stationBook=network;
-                stationDay=Town.GameDay;
+                stationDay=calendar;
                 if(network.CallAt(site.Key,stationDay,out var stopped))
                 {
                     mainline=stopped;
+                    // A single-ended station must depart towards its one exit,
+                    // even if the local shuttle was last reversing into a siding.
+                    if(!wasStopped || stopped.Run.Link!=lastLine)
+                    {
+                        var at=RegionalPassengerService.Approach(site,world.Map,stopped.Run.Link);
+                        if(plan.City.PassengerTerminal is CityRailTerminal terminal)
+                            rail.Side=terminal.ExitDirection(at);
+                    }
                     visitStart=-1;
                     rail.Target=rail.Centre=rail.Platform;
                     rail.Pause=CityStreetRail.StationDwell*(1-stopped.Phase);

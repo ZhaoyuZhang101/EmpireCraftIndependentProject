@@ -2,11 +2,11 @@ using UnityEngine;
 
 namespace Orbis.Flat
 {
-    internal enum RailPart { Boiler, Coach, Motor, Wheel, Rod, Tank, Board, Doors, Buffer, Stairs, Shelter, Semaphore, Apron, HallFront, Clock, Hand }
+    internal enum RailPart { Boiler, Coach, Motor, Wheel, Rod, Tank, Board, Doors, Buffer, Stairs, Shelter, Semaphore, Apron, HallFront, Clock, Hand, Square }
 
     public static partial class TownArchitecture
     {
-        static readonly Mesh[] rollingStock=new Mesh[16];
+        static readonly Mesh[] rollingStock=new Mesh[(int)RailPart.Square+1];
         internal static Mesh RailVehicle(RailPart part)
         {
             if(rollingStock[(int)part])return rollingStock[(int)part];
@@ -87,7 +87,7 @@ namespace Orbis.Flat
                         Box(side*1.304f,2.728f,0,.052f,.247f,10.728f,sky);
                         for(int i=0;i<=9;i++) Box(side*1.319f,1.81f,-5.339f+i*1.182f,.068f,1.309f,.154f,paint);
                         Box(0,.408f,side*3.535f,2.174f,.466f,2.48f,iron);
-                        Box(side*1.321f,1.006f,-3.596f,.088f,2.102f,1.336f,coal);
+                        Box(side*1.321f,1.006f,-CityStreetRail.DoorInset,.088f,2.102f,1.336f,coal);
                         if(motor)
                         {
                             Box(side*.875f,1.386f,5.468f,.404f,.264f,.074f,cream);
@@ -146,6 +146,37 @@ namespace Orbis.Flat
                     Box(0,.024f,0,1,.047f,1,0xc4b397);
                     Box(.475f,.069f,0,.042f,.018f,1,0xdbcfb7);
                     Box(-.475f,.069f,0,.042f,.018f,1,0xdbcfb7);
+                    break;
+                case RailPart.Square:
+                    // The middle stays open between the main doors and the street.
+                    Box(-4.13f,.024f,0,8.34f,.05f,28.28f,0xd4c7af);
+                    for(int j=-7;j<=7;j++)Box(-4.13f,.074f,j*1.98f,8.34f,.009f,.057f,0xb8a688);
+                    Box(-8.14f,.074f,0,.23f,.027f,28.26f,0x988975);
+                    for(int side=-1;side<=1;side+=2)
+                    {
+                        float s=side*10.15f;
+                        Box(-4.13f,.074f,side*1.41f,8.3f,.018f,.164f,0xe9dbc2);
+                        Box(-6.28f,.078f,s,1.86f,.47f,3.09f,iron);
+                        Box(-6.28f,.549f,s,1.96f,.086f,3.18f,0xe0d2b9);
+                        for(int j=-1;j<=1;j++)
+                            f.Round(-6.28f,.63f,s+j*.958f,.84f,.56f,.519f,.82f,
+                                j==0?0x447645u:0x6b8a51u,7);
+                        for(int j=-1;j<=1;j+=2)
+                            Box(-6.21f,.089f,6.59f*side+j*.73f,.5f,.383f,.112f,iron);
+                        for(int j=0;j<3;j++)Box(-6.442f+.235f*j,.467f,6.59f*side,.206f,.082f,2.24f,trim);
+                        Box(-6.52f,.537f,6.59f*side,.087f,.437f,2.24f,0x936a42);
+                        float light=side*4.37f;
+                        f.Round(-6.4f,.08f,light,.205f,.205f,.31f,1,iron,8);
+                        f.Round(-6.4f,.389f,light,.081f,.081f,2.676f,1,deep,8);
+                        f.Round(-6.4f,3.067f,light,.209f,.209f,.51f,.94f,cream,8);
+                        f.Round(-6.4f,3.582f,light,.288f,.288f,.137f,.48f,deep,8);
+                    }
+                    // A roofed timetable case faces arrivals from the doors.
+                    for(int i=-1;i<=1;i+=2)Box(-3.1f,.079f,-4.09f+i*.76f,.094f,1.94f,.093f,deep);
+                    Box(-3.1f,1.01f,-4.09f,.217f,1.16f,1.8f,deep);
+                    Box(-2.981f,1.084f,-4.09f,.036f,.879f,1.615f,cream);
+                    for(int j=0;j<4;j++)Box(-2.96f,1.21f+j*.189f,-4.09f,.028f,.048f,1.34f,blue);
+                    Box(-3.023f,2.174f,-4.09f,.71f,.089f,2.037f,deep);
                     break;
                 case RailPart.HallFront:
                     // Platform side is at +X. A covered entrance, masonry

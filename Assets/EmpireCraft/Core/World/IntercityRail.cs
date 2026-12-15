@@ -75,9 +75,9 @@ namespace EmpireCraft.Core
                 void Mix(long value)=>id=unchecked((id^value)*1099511628211L);
                 Mix(w.TerritoryRevision);
                 Mix(w.Map.EffectiveTerrainRevision);Mix(w.Map.TileRevision);
-                // Let the incremental planner finish instead of restarting on
-                // every road that is merely being surveyed in the background.
-                Mix(RoadNetwork.RoadPlansComplete?RoadNetwork.Version:-1);
+                // Background surveys of hypothetical roads do not change an
+                // operating railway. Maintained links, grades and actual
+                // closures are hashed below, plus terrain and ownership above.
                 foreach(var city in w.Cities)
                 {
                     if(city?.Alive!=true || city.Realm?.Alive!=true || city.Realm.IsWild ||

@@ -35,6 +35,7 @@ namespace Orbis.Flat
 
         internal readonly int Era;
         internal readonly CityPoint? Station;
+        internal readonly CityRailTerminal Railway;
         // Retain a compact survey when the far-map cache sheds the 3D lots.
         internal readonly int Structures, SitesInProgress;
         internal readonly double BuildingFootprint;
@@ -99,6 +100,7 @@ namespace Orbis.Flat
             CaptureTwinKeys(city);
             ReserveFields(layout);
             Station=city.Station;
+            Railway=city.PassengerTerminal;
             var g=city.Graph;
             widths=new double[(int)StreetClass.Expressway];
             for(int i=0;i<widths.Length;i++)widths[i]=g.PavedHalfWidth((StreetClass)i);

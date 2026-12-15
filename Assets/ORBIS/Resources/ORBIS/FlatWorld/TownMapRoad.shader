@@ -19,6 +19,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
         [HideInInspector] _MapHalfPixel("Minimum regional road half-width in pixels", Float) = 0
         [HideInInspector] _CityStreetBlend ("Street surface", Range(0,1)) = 0
         [HideInInspector] _CityRoadInk ("Printed road", Float) = 0
+        [HideInInspector] _PassengerTunnel ("Subsurface alignment", Float) = 0
         [HideInInspector] _CityRoadBody ("Street fill", Vector) = (1,1,1,1)
         [HideInInspector] _CityRoadRim ("Street rim", Vector) = (.76,.75,.71,1)
         [HideInInspector] _TownDistrict("Parcel surface", Float) = 0
@@ -46,7 +47,7 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
             #include "../CivilizationDemo/TownWatchLighting.cginc"
             float4 _RoadShape;
             float _MapHalfPixel;
-            half _CityRoadInk, _CityStreetBlend;
+            half _CityRoadInk, _CityStreetBlend, _PassengerTunnel;
             half4 _CityRoadBody, _CityRoadRim;
             half _TownDistrict;
             half _RoadStyle;
@@ -129,13 +130,48 @@ Shader "ORBIS/FlatWorld/TownMapRoad"
                     float aa = clamp(.52 * pixel, .006, .46);
                     float rim = smoothstep(.81 - aa, .81 + aa, edge);
                     half3 colour = lerp(_CityRoadBody.rgb, _CityRoadRim.rgb, rim);
+                    // Main-line railway ink. Keep the dash anchored in surveyed
+                    // distance so panning and zooming cannot crawl along a track.
+                    UNITY_BRANCH if (_RoadStyle == 3)
+                    {
+                        float dash = along / max(.001, _RoadShape.w * 6.2);
+                        float filter = clamp(.54 * fwidth(dash), .004, .24);
+                        float paper = 1-smoothstep(.236-filter, .236+filter, abs(frac(dash)-.5));
+                        paper = lerp(paper, .47, smoothstep(.28,.72,fwidth(dash)));
+                        float fill = 1-smoothstep(.62-aa,.62+aa,edge);
+                        colour = lerp(half3(.32,.355,.393),half3(.946,.943,.924),paper*fill);
+                        UNITY_BRANCH if (_PassengerTunnel > .5h)
+                        {
+                            // A translucent cartographic guide between the two
+                            // portals. It never becomes a surface rail at street zoom.
+                            half3 trace = lerp(half3(.285,.408,.512),half3(.896,.946,.964),rim);
+                            float opacity = (.18+.62*paper)*(1-smoothstep(.78-aa,.94+aa,edge));
+                            opacity *= 1-smoothstep(.0,.83,_CityStreetBlend);
+                            return fixed4(GammaToLinearSpace(trace)*i.illumination,opacity);
+                        }
+                    }
                     // The short connector sits outside both paved sheets. Fade
                     // from ink into their stone/asphalt palette at street scale.
                     UNITY_BRANCH if (_CityStreetBlend > 0)
                     {
                         half3 paving = _RoadStyle < .5h ? half3(.68,.59,.48) :
                             _RoadStyle > 4.5h ? half3(.56,.51,.46) : half3(.43,.43,.41);
-                        if (_RoadStyle == 3 || _RoadStyle == 4)
+                        if (_RoadStyle == 3)
+                        {
+                            float sleeper = along / max(.0001,_RoadShape.w*.398);
+                            float footprint = max(.002,fwidth(sleeper));
+                            float fil = min(.23,footprint*.53);
+                            float timber = 1-smoothstep(.181-fil,.181+fil,abs(frac(sleeper)-.5));
+                            timber = lerp(timber,.36,smoothstep(.28,.64,footprint));
+                            float sleeperEnd = 1-smoothstep(.78-aa,.78+aa,edge);
+                            paving = lerp(half3(.53,.51,.478),half3(.321,.273,.227),timber*sleeperEnd);
+                            float gauge = abs(edge-.429);
+                            float shadow = 1-smoothstep(.041,.056+pixel,gauge);
+                            float steel = (1-smoothstep(.017,.033+pixel*.58,gauge))*
+                                (1-smoothstep(.13,.48,pixel));
+                            paving = lerp(lerp(paving,half3(.18,.194,.21),shadow*.87),half3(.813,.833,.85),steel);
+                        }
+                        else if (_RoadStyle == 4)
                             paving = lerp(half3(.46,.44,.40),half3(.76,.76,.75),
                                 1-smoothstep(.025,.025+pixel,abs(edge-.32)));
                         float grain = Noise(float2(x,along/max(.0001,_RoadShape.w))*4) - .5;

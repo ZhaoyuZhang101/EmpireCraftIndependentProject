@@ -631,12 +631,28 @@ namespace Orbis.Flat
                 var outward=terminal.Outward;
                 var axis=terminal.Axis;
                 var at=terminal.Stop;
+                // A buffer is a stop, not another spur into the sea.
+                if(terminal.PositiveTerminus)Buffer(at+axis*(terminal.PositiveReach-1));
+                if(terminal.NegativeTerminus)Buffer(at-axis*(terminal.NegativeReach-1));
+                void Buffer(CityPoint end)
+                {
+                    double h=Math.Max(.86,mpp*.65),w=Math.Max(3.36,mpp*1.77);
+                    Fill(CityGeometry.Quad(end,axis,h*1.54,w),(64,78,89),land:true);
+                    Fill(CityGeometry.Quad(end,axis,h*.72,w*.65),(227,184,139),land:true);
+                }
                 if(detail)
                 {
                     Fill(terminal.Walk,(222,214,194),land:true);
                     Fill(CityGeometry.Quad(at-outward*3.09,axis,17.7,1.5),(219,214,202),land:true);
                     if(terminal.Hall)
                     {
+                        if(terminal.Square)
+                        {
+                            Fill(CityGeometry.Quad(at-outward*18.2,axis,14.14,4.1),(228,219,200),land:true);
+                            for(int side=-1;side<=1;side+=2)
+                                Fill(CityGeometry.Quad(at-outward*20.36+axis*(10.15*side),axis,1.56,.94),
+                                    (147,183,136),land:true);
+                        }
                         Fill(CityGeometry.Quad(at-outward*10.5,axis,13.9,4.19),(132,152,169),land:true);
                         Fill(CityGeometry.Quad(at-outward*10.1,axis,13.54,3.64),(220,230,235),land:true);
                         Fill(CityGeometry.Quad(at-outward*10.1,axis,12.56,1.53),(170,196,211),land:true);

@@ -9,23 +9,32 @@ namespace Orbis.Flat
     {
         bool[] railOpenGround;
         internal int PassengerUnderpasses {get;private set;}
+        internal int PassengerConflicts {get;private set;}
+        internal bool PassengerLandConnected {get;private set;}
 
         // Preserve a real railway alignment while hiding the subsurface
         // portion under built parcels. This mask belongs only to the rail
         // print; it never alters a public road, building lot or its owner.
-        internal void BuryUrbanRail(List<(TownSite site,CityStreetAccess access)> surroundings)
+        internal void BuryUrbanRail(List<(TownSite site,CityStreetAccess access)> surroundings,int origin,int destination,
+            List<TownMapRoad> tunnels)
         {
             bool changed=!sampledLand || terrainRevision!=world.EffectiveTerrainRevision ||
                 tileRevision!=world.TileRevision || groundSurvey!=world.GeographicSurface || groundFacts!=world.Facts;
             RefreshGroundMask();
             if(railOpenGround==null || changed)railOpenGround=(bool[])dryJoin.Clone();
             else Array.Copy(railOpenGround,dryJoin,dryJoin.Length);
+            // Never publish one fragment on each coast of a missing bridge.
+            // A through rail service must have continuous authorised ground.
+            PassengerLandConnected=Array.IndexOf(railOpenGround,false,1)<0;
             projectedChart=null;
-            PassengerUnderpasses=0;
+            PassengerUnderpasses=PassengerConflicts=0;
             foreach(var (site,access) in surroundings)
             {
-                if(site.Scale<=0 || access==null || access.ObstacleRadius<=0)continue;
-                double reach=site.Scale*(access.ObstacleRadius+5)+tileAngle*.2;
+                if(site.Scale<=0 || access==null)continue;
+                int before=PassengerUnderpasses;
+                double radius=access.ObstacleRadius;
+                if(radius<=0)continue;
+                double reach=site.Scale*(radius+5)+tileAngle*.2;
                 for(int i=1;i<rows.Length;i++)
                 {
                     if(!dryJoin[i] || TownRoadNetwork.Separation(site.Location,rows[i].Center)>reach+
@@ -33,13 +42,28 @@ namespace Orbis.Flat
                     var from=site.LocalMetres(rows[i-1].Center);
                     var to=site.LocalMetres(rows[i].Center);
                     var a=new CityPoint(from.x,from.y);var b=new CityPoint(to.x,to.y);
-                    double clearance=Math.Max(.066,Math.Max(rows[i-1].HalfTiles,rows[i].HalfTiles))*tileAngle/site.Scale+.29;
-                    if(access.Parcels.Blocked(a,b,clearance) || access.Curtains?.Blocked(a,b,clearance)==true)
+                    bool end=site.Key==origin || site.Key==destination;
+                    double width=end?.0354:.066;
+                    double clearance=Math.Max(width,Math.Max(rows[i-1].HalfTiles,rows[i].HalfTiles))*tileAngle/site.Scale+.13;
+                    if(access.Parcels.Blocked(a,b,clearance) || access.Curtains?.Blocked(a,b,clearance)==true ||
+                        access.Crops?.Blocked(a,b,clearance+CityLayout.FieldVerge)==true)
                     {
                         dryJoin[i]=false;
                         PassengerUnderpasses++;
                     }
                 }
+                if(PassengerUnderpasses>before && site.Key!=origin && site.Key!=destination)
+                    PassengerConflicts=unchecked(PassengerConflicts*397^(site.Key+1));
+            }
+            PassengerTunnelSurvey();
+            PrintRailTunnels(tunnels);
+            foreach(var (town,access) in surroundings)
+            {
+                if(access?.Station==null)continue;
+                if(town.Key==origin)
+                    for(int i=1;i<rows.Length && rows[i-1].Distance<tileAngle*.16;i++)dryJoin[i]=false;
+                if(town.Key==destination)
+                    for(int i=rows.Length-1;i>0 && length-rows[i].Distance<tileAngle*.16;i--)dryJoin[i]=false;
             }
         }
 
@@ -66,12 +90,37 @@ namespace Orbis.Flat
     public static partial class TownArchitecture
     {
         static readonly Mesh[] historicalExpress=new Mesh[2];
+        static readonly Mesh[] expressRoof=new Mesh[2];
+
+        // The regional camera sees the roof. Side stripes alone leave a
+        // featureless light line that disappears on a pale road crossing.
+        static Mesh MapExpress(int kind)
+        {
+            if(expressRoof[kind])return expressRoof[kind];
+            var a=new Form(false);
+            if(kind==0)Locomotive(a);else Carriage(a);
+            for(int side=-1;side<=1;side+=2)
+                a.Box(side*.302f,1.02f,-.064f,.126f,.042f,2.37f,0x1a5086);
+            if(kind==0)
+            {
+                a.Box(0,1.025f,.702f,.56f,.054f,.632f,0x24548e);
+                a.Box(0,1.043f,.551f,.418f,.064f,.191f,0x7ebad5);
+                a.Box(0,1.032f,1.042f,.517f,.051f,.118f,0xe48939);
+                a.Box(0,1.017f,-.867f,.405f,.064f,.386f,0x7f98a8);
+            }
+            else
+            {
+                for(int i=-1;i<=1;i+=2)a.Box(0,1.041f,.79f*i,.445f,.06f,.402f,0x64839e);
+                a.Box(0,1.042f,0,.494f,.026f,.891f,0xf7faf8);
+            }
+            return expressRoof[kind]=a.Finish(kind==0?"Railway · blue express":"Railway · express saloon");
+        }
 
         // Four shared instanced prototypes, pooled by the nearest visible
         // trains. Industrial previews should never show an electric nose.
         internal static GameObject MapPassengerCar(Transform parent,int kind)
         {
-            if(kind<2)return ModernVehicleObject(parent,kind==0?ModernVehicle.TrainLocomotive:ModernVehicle.TrainCarriage);
+            if(kind<2)return Instance(parent,kind==0?"城际动车":"动车客厢",MapExpress(kind));
             int style=kind-2;
             if(!historicalExpress[style])
             {

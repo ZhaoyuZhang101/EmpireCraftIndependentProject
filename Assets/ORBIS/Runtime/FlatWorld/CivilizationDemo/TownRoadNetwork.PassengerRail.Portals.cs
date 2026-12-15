@@ -1,0 +1,153 @@
+using System;
+using System.Collections.Generic;
+using Orbis.Planet;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    public sealed partial class TownMapRoad
+    {
+        internal readonly List<(float position,float facing)> PassengerPortals=new();
+        static readonly int PassengerTunnelId=Shader.PropertyToID("_PassengerTunnel");
+
+        // A tunnel has map ink but owns no surface or tree clearance. Its
+        // centreline is taken from the same arc-length rows as the moving train.
+        void PrintRailTunnels(List<TownMapRoad> current)
+        {
+            foreach(var previous in current)previous.Dispose();
+            current.Clear();
+            if(!PassengerLandConnected || PassengerUnderpasses==0)return;
+            for(int i=1;i<rows.Length;i++)
+            {
+                if(dryJoin[i])continue;
+                int first=i-1;
+                while(i+1<rows.Length && !dryJoin[i+1])i++;
+                if(rows[i].Distance-rows[first].Distance<tileAngle*.05)continue;
+                var path=new PlanetLocation[i-first+1];
+                for(int j=0;j<path.Length;j++)path[j]=rows[first+j].Center;
+                var ink=new TownMapRoad(root.transform,world,path,(float)tileAngle,.034f);
+                if(!ink.HasPath){ink.Dispose();continue;}
+                ink.SetSurfaceStyle(SurfaceStyle.Railway);
+                ink.SetRenderQueueOffset(1);
+                ink.PrintAs(StreetClass.Rail);
+                ink.material.SetFloat(PassengerTunnelId,1);
+                current.Add(ink);
+            }
+        }
+
+        void PassengerTunnelSurvey()
+        {
+            PassengerPortals.Clear();
+            if(PassengerUnderpasses==0)return;
+            // Do not expose a tiny stretch between two neighbouring houses.
+            // A combined cut-and-cover box has a portal only at either end.
+            int start=-1;
+            for(int i=1;i<rows.Length;i++)
+            {
+                if(!railOpenGround[i]){start=-1;continue;}
+                if(dryJoin[i])continue;
+                if(start>0 && i>start+1 && rows[i-1].Distance-rows[start].Distance<tileAngle*.97)
+                {
+                    for(int j=start+1;j<i;j++){dryJoin[j]=false;PassengerUnderpasses++;}
+                }
+                start=i;
+            }
+            const double apron=.096;
+            for(int i=1;i<rows.Length;i++)
+            {
+                if(!railOpenGround[i] || dryJoin[i])continue;
+                bool enters=i>1 && dryJoin[i-1];
+                bool exits=i+1<rows.Length && dryJoin[i+1];
+                if(enters)Add(rows[i-1].Distance-apron*tileAngle,1);
+                if(exits)Add(rows[i].Distance+apron*tileAngle,-1);
+            }
+            void Add(double d,float face)
+            {
+                // No gate on an abutment, over open water, or at a platform.
+                if(d<tileAngle*.38 || length-d<tileAngle*.38)return;
+                foreach(var span in crossings)
+                    if(d>tileAngle*(span.from-.12) && d<tileAngle*(span.to+.12))return;
+                float position=(float)(d/length);
+                if(PassengerAboveGround(position,(float)(tileAngle*.091/length)))
+                    PassengerPortals.Add((position,face));
+            }
+        }
+    }
+
+    internal sealed partial class TownRoadNetwork
+    {
+        const int PortalBudget=28;
+        readonly List<GameObject> railMouths=new();
+        internal int RailPortals {get;private set;}
+
+        // A symmetric chord keeps the leading truck and trailing truck
+        // pointing along the same bend, irrespective of the length of a line.
+        static bool PosePassenger(Transform model,FlatScrollNavigator nav,TownMapRoad track,
+            float progress,float face,float scale,float lateral)
+        {
+            var at=track.At(progress);
+            if(!TownDemoView.Place(model,nav,at,scale))return false;
+            float span=(float)Math.Min(.1,1.19*scale/track.TotalLength);
+            var front=PlanetCoordinateSystem.SurfaceNormal(track.At(Mathf.Clamp01(progress+span)));
+            var back=PlanetCoordinateSystem.SurfaceNormal(track.At(Mathf.Clamp01(progress-span)));
+            var frame=PlanetCoordinateSystem.LocalFrame(at,default,1);
+            var d=frame.DirectionToLocal((front-back)*face);
+            model.rotation*=Quaternion.Euler(0,(float)Math.Atan2(d.X,d.Y)*Mathf.Rad2Deg,0);
+            if(lateral>0)model.position+=model.right*lateral;
+            return true;
+        }
+
+        void DrawPassengerPortals(TownMapRoad track,FlatScrollNavigator nav,PlanetLocation centre,float radius)
+        {
+            if(nav.PixelsPerTile<34)return;
+            foreach(var mouth in track.PassengerPortals)
+            {
+                if(RailPortals>=PortalBudget)break;
+                if(Separation(centre,track.At(mouth.position))>radius+angle*.25f)continue;
+                if(RailPortals==railMouths.Count)railMouths.Add(TownArchitecture.PassengerPortal(root));
+                if(PosePassenger(railMouths[RailPortals].transform,nav,track,mouth.position,
+                    mouth.facing,angle*.046f,0))RailPortals++;
+            }
+        }
+
+        void ReleaseRailMouths(bool clear)
+        {
+            for(int i=clear?0:RailPortals;i<railMouths.Count;i++)
+            {
+                var go=railMouths[i];
+                if(!go)continue;
+                if(clear)UnityEngine.Object.Destroy(go);
+                else if(go.activeSelf)go.SetActive(false);
+            }
+            if(clear)railMouths.Clear();
+        }
+    }
+
+    public static partial class TownArchitecture
+    {
+        static Mesh passengerPortal;
+        internal static GameObject PassengerPortal(Transform parent)
+        {
+            if(!passengerPortal)
+            {
+                var a=new Form(false);
+                // The surveyed line approaches along +Z. A dark interior
+                // and a masonry lintel make each covered segment legible.
+                a.Box(0,.025f,.532f,2.78f,2.41f,1.53f,0x272f39);
+                for(int side=-1;side<=1;side+=2)
+                {
+                    a.Box(side*1.314f,0,.09f,.285f,2.45f,2.402f,0x8d928a);
+                    a.Box(side*1.32f,.03f,-1.15f,.349f,2.43f,.28f,0xccc6b4);
+                    a.Box(side*1.32f,.01f,-1.154f,.353f,.53f,.318f,0x555c61);
+                    a.Box(side*1.19f,1.85f,-1.169f,.093f,.21f,.25f,0xf3d285);
+                }
+                a.Box(0,2.36f,0,3.02f,.286f,2.83f,0x676e71);
+                a.Box(0,2.64f,-1.156f,3.1f,.13f,.528f,0xc7c3b1);
+                a.Box(0,2.64f,.397f,2.97f,.12f,2.216f,0x7e8976);
+                a.Box(0,2.766f,-1.24f,1.27f,.06f,.205f,0x405158);
+                passengerPortal=a.Finish("Railway · masonry portal");
+            }
+            return Instance(parent,"铁路隧道口",passengerPortal);
+        }
+    }
+}

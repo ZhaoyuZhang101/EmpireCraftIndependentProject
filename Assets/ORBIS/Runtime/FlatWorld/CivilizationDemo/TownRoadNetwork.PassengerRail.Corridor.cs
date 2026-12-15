@@ -1,0 +1,337 @@
+using System;
+using System.Collections.Generic;
+using EmpireCraft.Core;
+using Orbis.Planet;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class TownRoadNetwork
+    {
+        static PlanetLocation RailGeo(TownSite town,CityPoint p) =>
+            town.Offset(new Vector2((float)p.X,(float)p.Y));
+
+        static CityPoint RailLocal(TownSite town,PlanetLocation p)
+        {
+            var v=town.LocalMetres(p);
+            return new CityPoint(v.x,v.y);
+        }
+
+        PlanetLocation[] SurveyPassengerApproach(IntercityRailLink line,PassengerPath entry,CityRailTerminal left,CityRailTerminal right)
+        {
+            var way=new List<PlanetLocation>(line.Tiles.Count+6){entry.A};
+            for(int j=1;j<line.Tiles.Count-1;j++)way.Add(TrainLocation(line.Tiles[j]));
+            way.Add(entry.B);
+            entry.Bypasses=0;
+            if(left!=null && right!=null && line.Tiles.Count<=16 &&
+                LinkNearbyPlatforms(line,way,left,right))
+            {
+                entry.Bypasses=1;
+                return way.ToArray();
+            }
+            bool head=Turnout(railSites[line.A],left,true);
+            bool tail=Turnout(railSites[line.B],right,false);
+            EasePassengerTrace(line,way,head,tail);
+
+            bool Turnout(TownSite town,CityRailTerminal throat,bool start)
+            {
+                if(throat==null)return false;
+                var aim=RegionalPassengerService.Approach(town,map,line);
+                var heading=aim-throat.Stop;
+                int direction=throat.ExitDirection(aim);
+                double along=CityPoint.Dot(heading,throat.Axis);
+                double reach=Math.Min(Math.Max(26,Math.Abs(along)*.76),Math.Min(heading.Length*.48,
+                    Math.Min(178,direction>0?throat.PositiveReach:throat.NegativeReach)));
+                if(reach<6)return false;
+                var point=RailGeo(town,throat.Stop+throat.Axis*(direction*reach));
+                way.Insert(start?1:way.Count-1,point);
+                return true;
+            }
+
+            if(way.Count<4)return way.ToArray();
+            railTowns.Clear();
+            StreetMaps.Surroundings(way[way.Count/2],line.Kilometres/6371.0088*.62+angle*2,railTowns);
+            foreach(var town in railTowns)
+            {
+                if(town.site.Key==line.A || town.site.Key==line.B || town.access.ObstacleRadius<=0)continue;
+                if(TryPassengerBypass(line,way,town.site,town.access) && ++entry.Bypasses==4)break;
+            }
+            return way.ToArray();
+        }
+
+        // Adjacent cities may be only a few cells apart. Their surveyed stops
+        // can be well off both city-centre cells, so retaining those centres as
+        // waypoints would double back through houses and produce several tiny
+        // tunnel openings. Fit one curve between the actual platform tangents.
+        bool LinkNearbyPlatforms(IntercityRailLink line,List<PlanetLocation> way,
+            CityRailTerminal a,CityRailTerminal b)
+        {
+            if(boundWorld==null)return false;
+            foreach(int tile in line.Tiles)
+                if(map.Water[tile]!=WaterKind.Land || map.Buildings[tile]==Structure.Bridge)return false;
+            var from=railSites[line.A];
+            var to=railSites[line.B];
+            double unit=angle/from.Scale;
+            var p=a.Stop;
+            var q=RailLocal(from,way[way.Count-1]);
+            double distance=CityPoint.Distance(p,q);
+            if(distance<unit*1.6 || distance>unit*13)return false;
+            var along=(q-p).Normalized;
+            var head=a.Axis;
+            var tail=(RailLocal(from,RailGeo(to,b.Stop+b.Axis*10))-q).Normalized;
+            bool positive=a.ExitDirection(RegionalPassengerService.Approach(from,map,line))>0;
+            bool negative=b.ExitDirection(RegionalPassengerService.Approach(to,map,line))<0;
+            if(!positive)head*= -1;
+            if(!negative)tail*= -1;
+            if(CityPoint.Dot(head,along)<.14 || CityPoint.Dot(tail,along)<.14)return false;
+            double reachA=positive?a.PositiveReach:a.NegativeReach;
+            double reachB=(negative?b.NegativeReach:b.PositiveReach)*to.Scale/from.Scale;
+            var start=p+head*Math.Min(distance*.24,Math.Max(6,reachA-1));
+            var end=q-tail*Math.Min(distance*.24,Math.Max(6,reachB-from.Scale/to.Scale));
+            double length=CityPoint.Distance(start,end);
+            var u=start+head*(length*.31);
+            var v=end-tail*(length*.31);
+            railTowns.Clear();
+            StreetMaps.Surroundings(RailGeo(from,(p+q)*.5),distance*.67*from.Scale+angle,railTowns);
+            int count=Math.Clamp((int)Math.Ceiling(length/(unit*.23)),10,52);
+            var track=new PlanetLocation[count+3];
+            track[0]=way[0];track[track.Length-1]=way[way.Count-1];
+            double best=double.MaxValue;
+            bool found=false;
+            for(int trial=0;trial<9;trial++)
+            {
+                double bend=unit*.145*((trial+1)/2)*(trial%2==1?-1:1);
+                if(Math.Abs(bend)>.25*length)break;
+                var before=p;
+                double penalty=Math.Abs(bend)*.12;
+                bool valid=true;
+                for(int j=0;j<=count;j++)
+                {
+                    double t=(double)j/count,h=1-t;
+                    var at=start*(h*h*h)+u*(3*h*h*t)+v*(3*h*t*t)+end*(t*t*t)+along.Perp*(bend*16*h*h*t*t);
+                    if(CityPoint.Dot(at-before,along)<0){valid=false;break;}
+                    track[j+1]=RailGeo(from,at);
+                    before=at;
+                }
+                if(!valid)continue;
+                bool underground=false;
+                for(int i=1;i<track.Length;i++)
+                {
+                    bool covered=false;
+                    foreach(var (town,access) in railTowns)
+                    {
+                        bool seat=town==from || town==to;
+                        var x=RailLocal(town,track[i-1]);
+                        var y=RailLocal(town,track[i]);
+                        double w=angle*(seat?.04:.068)/town.Scale+.14;
+                        if(access.Parcels.Blocked(x,y,w) || access.Curtains?.Blocked(x,y,w)==true ||
+                            access.Crops?.Blocked(x,y,w+CityLayout.FieldVerge)==true){covered=true;break;}
+                    }
+                    if(covered)
+                    {
+                        penalty+=Separation(track[i-1],track[i])/from.Scale;
+                        if(!underground)penalty+=unit*.75;
+                    }
+                    underground=covered;
+                    if(penalty>=best)break;
+                }
+                if(penalty>=best || !ContinuousDryRail(line,track))continue;
+                best=penalty;
+                way.Clear();way.AddRange(track);found=true;
+                if(penalty==0)break;
+            }
+            return found;
+        }
+
+        bool ContinuousDryRail(IntercityRailLink line,PlanetLocation[] points)
+        {
+            var a=railSites[line.A].City?.Realm;
+            var b=railSites[line.B].City?.Realm;
+            int previous=-1;
+            for(int j=1;j<points.Length;j++)
+            {
+                var leg=new TownMapRoad.Leg(points[j-1],points[j],0);
+                int n=Math.Max(1,(int)Math.Ceiling(leg.Angle/(angle*.062)));
+                for(int i=j==1?0:1;i<=n;i++)
+                {
+                    var p=leg.At((double)i/n);
+                    double x=PlanetCoordinateSystem.MapU(p)*map.Width;
+                    double y=PlanetCoordinateSystem.MapV(p)*map.Height;
+                    int tile=FlatScrollMath.Tile(x,y,map.Width,map.Height);
+                    if(tile<0 || map.Water[tile]!=WaterKind.Land || map.Buildings[tile]==Structure.Bridge ||
+                        !SettlementGround.DryWorkPoint(map,tile,x,y))return false;
+                    if(tile==previous)continue;
+                    var realm=boundWorld.RealmAt(tile);
+                    if(realm!=null && realm!=a && realm!=b)return false;
+                    if(previous>=0 && (SettlementGround.RoadGrade(map,previous,tile)>.105 ||
+                        !SettlementGround.RoadEdge(map,previous,tile)))return false;
+                    previous=tile;
+                }
+            }
+            return true;
+        }
+
+        // Replace a staircase of cardinal cells by a small number of verified
+        // chords. Keep the actual platform axis at either end, and never cut
+        // a corner over a wet inlet or an unauthorised land frontier.
+        void EasePassengerTrace(IntercityRailLink line,List<PlanetLocation> way,bool head,bool tail)
+        {
+            if(boundWorld==null || way.Count<3)return;
+            int end=way.Count-(tail?2:1);
+            for(int i=head?1:0;i<end-1;i++)
+            {
+                int last=Math.Min(end,i+6);
+                while(last>i+1)
+                {
+                    var chord=new TownMapRoad.Leg(way[i],way[last],0);
+                    if(chord.Angle>angle*.32 && chord.Angle<angle*6.24 && Fits(i,last,chord))
+                    {
+                        way.RemoveRange(i+1,last-i-1);
+                        end-=last-i-1;
+                        break;
+                    }
+                    last--;
+                }
+            }
+
+            bool Fits(int first,int last,TownMapRoad.Leg chord)
+            {
+                int realmA=railSites[line.A].City?.Realm?.Id??-1;
+                int realmB=railSites[line.B].City?.Realm?.Id??-1;
+                for(int i=first+1;i<last;i++)
+                {
+                    var corresponding=chord.At((i-first)/(double)(last-first));
+                    if(Separation(corresponding,way[i])>angle*1.75)return false;
+                }
+                int previous=-1;
+                int n=Math.Max(2,(int)Math.Ceiling(chord.Angle/(angle*.083)));
+                for(int i=0;i<=n;i++)
+                {
+                    var p=chord.At((double)i/n);
+                    double x=PlanetCoordinateSystem.MapU(p)*map.Width;
+                    double y=PlanetCoordinateSystem.MapV(p)*map.Height;
+                    int tile=FlatScrollMath.Tile(x,y,map.Width,map.Height);
+                    if(tile<0 || map.Water[tile]!=WaterKind.Land || map.Buildings[tile]==Structure.Bridge ||
+                        !SettlementGround.DryWorkPoint(map,tile,x,y))return false;
+                    if(tile==previous)continue;
+                    var owner=boundWorld.RealmAt(tile);
+                    if(owner!=null && owner.Id!=realmA && owner.Id!=realmB)return false;
+                    if(previous>=0 && SettlementGround.RoadGrade(map,previous,tile)>.105)return false;
+                    previous=tile;
+                }
+                return true;
+            }
+        }
+
+        // A village between two stops gets a gradual low-curvature deviation.
+        // No new crossing, steeper slope, third-country transit or new right of
+        // way through a planted field may be invented by this map projection.
+        bool TryPassengerBypass(IntercityRailLink line,List<PlanetLocation> way,TownSite town,CityStreetAccess access)
+        {
+            double unit=angle/town.Scale;
+            double clear=unit*.083+.39;
+            double zone=(access.ObstacleRadius+clear)*town.Scale;
+            int first=-1,last=-1;
+            for(int i=1;i<way.Count;i++)
+            {
+                if(Separation(town.Location,way[i])>zone+Separation(way[i-1],way[i]))continue;
+                var a=RailLocal(town,way[i-1]);
+                var b=RailLocal(town,way[i]);
+                if(!Blocked(a,b))continue;
+                if(first<0)first=i-1;
+                last=i;
+            }
+            if(boundWorld==null || first<=0 || last>=way.Count-1 || last-first>6)return false;
+            first--;last++;
+            var start=RailLocal(town,way[first]);
+            var end=RailLocal(town,way[last]);
+            var direction=(end-start).Normalized;
+            double span=(end-start).Length;
+            if(span<1.1*unit || span>9*unit || Blocked(start,start) || Blocked(end,end))return false;
+            // Preserve the approach to an existing bridge, its bank seats and
+            // every part of the route that the planner paid to cross water.
+            for(int i=first;i<=last;i++)
+            {
+                int t=Tile(way[i]);
+                if(t<0 || map.Water[t]!=WaterKind.Land || map.Buildings[t]==Structure.Bridge)return false;
+            }
+            double preferred=CityPoint.Dot(start,direction.Perp)>=0?1:-1;
+            var candidate=new CityPoint[9];
+            var geography=new PlanetLocation[9];
+            for(int trial=0;trial<=16;trial++)
+            {
+                int radius=(trial+1)/2;
+                double shift=radius*.139*unit*preferred*(trial%2==0?-1:1);
+                if(Math.Abs(shift)>span*.42)break;
+                candidate[0]=start;
+                bool ok=true;
+                for(int s=1;s<=8;s++)
+                {
+                    double t=s*.125;
+                    double bell=.5-.5*Math.Cos(t*Math.PI*2);
+                    candidate[s]=CityPoint.Lerp(start,end,t)+direction.Perp*(shift*bell);
+                    if(Blocked(candidate[s-1],candidate[s])){ok=false;break;}
+                }
+                if(!ok)continue;
+
+                for(int j=0;j<9;j++)geography[j]=RailGeo(town,candidate[j]);
+                foreach(var other in railTowns)
+                {
+                    if(other.site==town || Separation(other.site.Location,town.Location)>
+                        zone+span*town.Scale+other.access.ObstacleRadius*other.site.Scale)continue;
+                    var p=RailLocal(other.site,geography[0]);
+                    double margin=angle*.083/other.site.Scale+.39;
+                    for(int j=1;j<9;j++)
+                    {
+                        var q=RailLocal(other.site,geography[j]);
+                        if(other.access.RoadObstacle(p,q,margin)!=null || other.access.Curtains?.Blocked(p,q,margin)==true)
+                        {ok=false;break;}
+                        p=q;
+                    }
+                    if(!ok)break;
+                }
+                if(!ok || !DryCurve())continue;
+                way.RemoveRange(first+1,last-first-1);
+                for(int i=1;i<=7;i++)way.Insert(first+i,geography[i]);
+                return true;
+            }
+            return false;
+
+            int Tile(PlanetLocation p)=>FlatScrollMath.Tile(PlanetCoordinateSystem.MapU(p)*map.Width,
+                PlanetCoordinateSystem.MapV(p)*map.Height,map.Width,map.Height);
+            bool Blocked(CityPoint x,CityPoint y)=>access.RoadObstacle(x,y,clear)!=null ||
+                access.Curtains?.Blocked(x,y,clear)==true;
+            bool DryCurve()
+            {
+                int prior=-1;
+                for(int i=1;i<9;i++)
+                {
+                    var u=candidate[i-1];var v=candidate[i];
+                    int count=Math.Max(2,(int)Math.Ceiling((v-u).Length/(unit*.065)));
+                    var side=(v-u).Normalized.Perp*(unit*.045);
+                    for(int j=i==1?0:1;j<=count;j++)
+                    {
+                        var p=CityPoint.Lerp(u,v,j/(double)count);
+                        for(int k=-1;k<=1;k++)
+                        {
+                            var q=RailGeo(town,p+side*k);
+                            double x=PlanetCoordinateSystem.MapU(q)*map.Width;
+                            double y=PlanetCoordinateSystem.MapV(q)*map.Height;
+                            int tile=FlatScrollMath.Tile(x,y,map.Width,map.Height);
+                            if(tile<0 || map.Water[tile]!=WaterKind.Land ||
+                                map.Buildings[tile]==Structure.Bridge ||
+                                !SettlementGround.DryWorkPoint(map,tile,x,y))return false;
+                            var realm=boundWorld.RealmAt(tile);
+                            if(realm!=null && realm!=railSites[line.A].City?.Realm && realm!=railSites[line.B].City?.Realm)return false;
+                            if(k!=0 || prior==tile)continue;
+                            if(prior>=0 && (SettlementGround.RoadGrade(map,prior,tile)>.105 ||
+                                !SettlementGround.RoadEdge(map,prior,tile)))return false;
+                            prior=tile;
+                        }
+                    }
+                }
+                return true;
+            }
+        }
+    }
+}

@@ -7,9 +7,87 @@ using Orbis.Flat;
 
 public static partial class RulesChecks
 {
+    sealed class PassengerCoast : ICityGroundLimits
+    {
+        public bool IsWater(double x,double y)=>x*x/37000+y*y/17700>1;
+        public bool IsSteep(double x,double y)=>false;
+        public bool StopRoad(double x,double y)=>IsWater(x,y);
+    }
+
+    static void CheckPassengerFrontages()
+    {
+        var shore=new PassengerCoast();
+        int stations=0,squares=0;
+        foreach(var form in new[]{CityForm.Organic,CityForm.Grid,CityForm.Radial})
+        foreach(var corridors in new[]{Array.Empty<CityPoint>(),new[]{new CityPoint(515,154)},
+            new[]{new CityPoint(515,154),new CityPoint(-515,-154)}})
+        {
+            var parcel=new CitySite {Terrain=shore,HalfExtent=810,Form=form,
+                Seed=777,FoundingScale=2.5,PassengerCorridors=corridors};
+            parcel.AddTrunks(.3,1.8,3.55,4.7);
+            var city=new CityGrowth(parcel);
+            int era=0;
+            foreach(int population in new[]{550,1000,6000,15000,32000,62000})city.Grow(era++,population);
+            var stop=city.PassengerTerminal;
+            if(corridors.Length==0)
+            {
+                Check(stop==null && !city.Station.HasValue &&
+                    !city.Graph.Edges.Any(e=>e.Alive && e.Class==StreetClass.Rail),
+                    "a disconnected island must not grow an unused railway");
+                continue;
+            }
+            if(stop==null)continue;
+            stations++;
+            Check(city.Station.HasValue && city.Station.Value.Equals(stop.Stop) &&
+                stop.NegativeReach>=21 && stop.PositiveReach>=21,
+                "the displayed station must share the surveyed door and turnaround");
+            var buildings=CityLayout.Build(city).Lots.SelectMany(l=>l.Buildings).ToArray();
+            Check(buildings.Any(h=>CityPoint.Distance(h.Centre,stop.Stop)<110),
+                "an island station requires nearby occupied streets");
+            Check(buildings.All(h=>!CityGeometry.ConvexOverlap(h.Footprint,stop.Walk) &&
+                !CityGeometry.ConvexOverlap(h.Footprint,stop.Plot)),"a house blocks the station or its public footpath");
+            foreach(var aim in corridors)
+            {
+                int exit=stop.ExitDirection(aim);
+                Check(exit>0?!stop.PositiveTerminus:!stop.NegativeTerminus,
+                    "passenger service facing a closed buffer");
+            }
+            if(stop.Square)
+            {
+                squares++;
+                Check(stop.Hall,"a rural halt cannot own a full headhouse forecourt");
+                foreach(var corner in CityGeometry.Quad(stop.Stop-stop.Outward*18.2,stop.Axis,14.14,4.1))
+                    Check(CityGeometry.Contains(stop.Plot,corner) && !shore.IsWater(corner.X,corner.Y),
+                        "forecourt seating and approach must stay inside reserved dry ground");
+            }
+            if(corridors.Length==1)
+            {
+                Check(stop.PositiveTerminus!=stop.NegativeTerminus &&
+                    (stop.PositiveTerminus?stop.PositiveReach:stop.NegativeReach)<88,
+                    "a terminal route needs a short siding instead of a coast-to-coast spur");
+                Check(stop.ExitDirection(stop.Stop+stop.Axis)==stop.ExitDirection(stop.Stop-stop.Axis),
+                    "a curve behind a dead-end station must still depart by the open route");
+                var buffer=stop.Stop+stop.Axis*(stop.PositiveTerminus?stop.PositiveReach-1:1-stop.NegativeReach);
+                foreach(var road in city.Graph.Edges)
+                    if(road.Alive && road.Class!=StreetClass.Rail)
+                        Check(CityGeometry.SegmentDistance(buffer,city.Graph.PA(road),city.Graph.PB(road),out _)>
+                            city.Graph.PavedHalfWidth(road.Class)+1.31,"stop block lands on a sidewalk");
+            }
+            for(double m=-stop.NegativeReach;m<=stop.PositiveReach;m+=.75)
+            {
+                var foot=stop.Stop+stop.Axis*m;
+                Check(!shore.IsWater(foot.X,foot.Y),"rail ends in open water");
+            }
+        }
+        Check(stations>=4,"too few coastal terminals surveyed");
+        Console.WriteLine($"Passenger frontages: {stations}/6 served, 3/3 unserved islands clear, " +
+            $"{squares} public squares, station and path fit");
+    }
+
     // dotnet run --project Validation/EmpireCraft -c Release -- --group PassengerRail
     public static void PassengerRail()
     {
+        CheckPassengerFrontages();
         GameData.Folder=DataFolder(); RuleData.Load(); WorldLaws.Reset();
         FrameClock.Reset(); FrameJobs.Reset(); SimulationFrameBudget.Reset();
         var map=RoadMap("Night train across the date line");

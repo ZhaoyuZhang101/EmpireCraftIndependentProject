@@ -105,7 +105,7 @@ namespace Orbis.Flat
             AdvanceInteriors(dt);
             BeginStreetLife(nav);
             DrawFreight(nav.MovingShipment);
-            DrawRail(maps);
+            DrawRail(maps,nav.PassengerDay);
             DrawParcels(Town);
             DrawLabour();
             DrawFold();

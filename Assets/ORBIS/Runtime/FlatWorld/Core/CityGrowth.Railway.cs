@@ -18,7 +18,15 @@ namespace Orbis.Flat
         public readonly CityPoint Crossing,Stop,Axis,Outward,Entrance;
         public readonly double Offset;
         public readonly bool Hall;
-        public readonly CityPoint[] Plot,Walk;
+        public CityPoint[] Plot {get;private set;}
+        public readonly CityPoint[] Walk;
+        public bool Square {get;private set;}
+        // Distances along either side of the station from the stopping point.
+        // These belong to the plan, including when only the far sheet is kept.
+        public double PositiveReach {get;internal set;}
+        public double NegativeReach {get;internal set;}
+        public bool PositiveTerminus {get;internal set;}
+        public bool NegativeTerminus {get;internal set;}
         internal CityRailTerminal(CityPoint street,CityPoint outward,double offset,bool hall)
         {
             Crossing=street; Outward=outward; Axis=outward.Perp;
@@ -29,6 +37,18 @@ namespace Orbis.Flat
             Walk=CityGeometry.Quad(Entrance+Axis*(offset*.5),Axis,Math.Abs(offset)*.5,1.68);
         }
 
+        // Reserve the public forecourt as part of the original station plot.
+        // Later infill, fields and new streets all see the same larger polygon.
+        internal void IncludeSquare(CityPoint[] outline){Plot=outline;Square=true;}
+
+        // The platform, the main-line curve and the scheduled departure use
+        // the very same turnout, even when a curved route doubles back later.
+        public int ExitDirection(CityPoint approach)
+        {
+            if(PositiveTerminus!=NegativeTerminus)return PositiveTerminus?-1:1;
+            return CityPoint.Dot(approach-Stop,Axis)>=0?1:-1;
+        }
+
         internal bool Occupies(CityPoint[] polygon,double x0,double y0,double x1,double y1,double pad)
         {
             // This is also called for every planting bed. Reject distant
@@ -37,10 +57,13 @@ namespace Orbis.Flat
             if(x1<Stop.X-r || x0>Stop.X+r || y1<Stop.Y-r || y0>Stop.Y+r)return false;
             if(CityGeometry.ConvexOverlap(polygon,Plot) || CityGeometry.ConvexOverlap(polygon,Walk))return true;
             if(pad<=0)return false;
-            foreach(var shape in new[]{Plot,Walk})
+            return Near(Plot) || Near(Walk);
+            bool Near(CityPoint[] shape)
+            {
                 for(int i=0;i<4;i++)
                     if(CityGeometry.TouchesParcel(shape[i],shape[(i+1)&3],pad,polygon))return true;
-            return false;
+                return false;
+            }
         }
     }
 
@@ -146,7 +169,27 @@ namespace Orbis.Flat
                 var centre=stop.Stop-stop.Outward*x;
                 if(!DryLine(centre-stop.Axis*18.6,centre+stop.Axis*18.6))return false;
             }
-            return DryLine(stop.Entrance,stop.Stop-stop.Outward*3.09,1.65);
+            if(!DryLine(stop.Entrance,stop.Stop-stop.Outward*3.09,1.65))return false;
+            if(stop.Hall)
+            {
+                // A constrained halt still fits without the arrival square.
+                var extended=CityGeometry.Quad(stop.Stop-stop.Outward*11.4,stop.Axis,18.62,11.4);
+                if(!CityLayout.OnRoad(Graph,extended,.4) &&
+                    CityLayout.OnLand(this,CityGeometry.Centroid(extended),extended) &&
+                    !(Palace!=null && Palace.Count>2 && CityGeometry.ConvexOverlap(Palace,extended)))
+                {
+                    bool clear=true;
+                    for(double x=15.5;x<=22.8 && clear;x+=1.2)
+                    {
+                        var centre=stop.Stop-stop.Outward*x;
+                        var p=centre-stop.Axis*18.6;
+                        var q=centre+stop.Axis*18.6;
+                        clear=DryLine(p,q) && Graph.Reserves?.Blocked(p,q,.66)!=true;
+                    }
+                    if(clear)stop.IncludeSquare(extended);
+                }
+            }
+            return true;
         }
 
         bool OpenRailway(CityRailTerminal stop)
@@ -168,19 +211,61 @@ namespace Orbis.Flat
             }
             if(!Permitted(stop.Crossing))return false;
             double west=End(-1),east=End(1);
-            if(Math.Min(west,east)<36 || east+west<102 ||
+            if(Site.PassengerCorridors is {Length:>0} corridors)
+            {
+                bool forward=false,backward=false;
+                foreach(var p in corridors)
+                {
+                    if(stop.ExitDirection(p)>0)forward=true;
+                    else backward=true;
+                }
+                stop.PositiveTerminus=!forward;
+                stop.NegativeTerminus=!backward;
+                // On the unused side fit the reversing train between the
+                // platform and a marked buffer. Keep a full consist clear of
+                // the level crossing, not a speculative siding to the shore.
+                // Leave a dry margin by a quay or cliff for the final buffer.
+                if(west+east>=120)
+                {
+                    if(forward)east=Math.Min(east,Math.Max(Math.Max(36,stop.Offset+25),east-8));
+                    if(backward)west=Math.Min(west,Math.Max(Math.Max(36,25-stop.Offset),west-8));
+                }
+                if(!forward)east=Siding(1,east,west);
+                if(!backward)west=Siding(-1,west,east);
+            }
+            if(west<(stop.NegativeTerminus?28:36) || east<(stop.PositiveTerminus?28:36) || east+west<102 ||
                stop.Offset+21>east || -stop.Offset+21>west)return false;
             var a=stop.Crossing-stop.Axis*west;
             var b=stop.Crossing+stop.Axis*east;
             if(Palace!=null && Palace.Count>2 && CityGeometry.TouchesParcel(a,b,2.4,Palace.ToArray()))return false;
             if(Graph.Insert(a,b,StreetClass.Rail,4).Count==0)return false;
             railA=a; railB=b;
+            stop.PositiveReach=east-stop.Offset;
+            stop.NegativeReach=west+stop.Offset;
             RailBearing=stop.Outward.Angle;
             Station=stop.Stop;
             Graph.PassengerTerminal=stop;
             (Graph.Reserves??=new CityParcelIndex()).Add(stop.Plot);
             Graph.Reserves.Add(stop.Walk);
+            if(stop.PositiveTerminus)Graph.Reserves.Add(CityGeometry.Quad(b-stop.Axis,stop.Axis,1.16,1.56));
+            if(stop.NegativeTerminus)Graph.Reserves.Add(CityGeometry.Quad(a+stop.Axis,stop.Axis,1.16,1.56));
             return true;
+
+            double Siding(int sign,double available,double opposite)
+            {
+                // Recess the stop block before the next sidewalk. If there
+                // is no such pocket, look for a safe seat beyond the crossing.
+                double minimum=Math.Max(28,Math.Max(102-opposite,stop.Offset*sign+21));
+                double maximum=Math.Min(available,stop.Offset*sign+78);
+                if(maximum<minimum)return 0;
+                double target=Math.Clamp(Math.Max(36,stop.Offset*sign+28),0,maximum);
+                for(double d=target;d>=minimum;d--)
+                    if(Clear(d))return d;
+                for(double d=Math.Max(target+1,minimum);d<=maximum;d++)
+                    if(Clear(d))return d;
+                return 0;
+                bool Clear(double d)=>!Graph.InPaving(stop.Crossing+stop.Axis*((d-1)*sign),1.72);
+            }
         }
     }
 }

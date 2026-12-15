@@ -470,6 +470,7 @@ namespace Orbis.Flat
             string family = site.ArchitectureFamily ?? site.Family ?? "";
             if (!sizes.TryGetValue(family, out var modelSizes)) sizes[family] = modelSizes = CityViewStage.MeasureModels(family);
             var citySite = CityViewBuilder.MakeSite(site, town, all, e.Survey.Terrain);
+            if(e.Era>=4 && !RegionalPassengerService.BindCorridors(citySite,site))return;
             int era = e.Era, step = e.Step; string name = site.Name;
             var plan = citySite.UnwalledVillage
                 ? new List<(int era,int population)> { (era,Math.Max(0,site.Population)) }

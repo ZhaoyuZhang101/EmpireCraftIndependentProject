@@ -29,12 +29,11 @@ namespace Orbis.Flat
     internal sealed partial class LivingCitySurface
     {
         CityStreetRail rail;
-        TownCrowdResident railTraveller;
         internal CityStreetRail Railway=>rail;
         internal bool ServingRail=>rail?.Active==true;
         internal int CoachesDrawn {get;private set;}
 
-        void ClearRail() { rail=null;railTraveller=null;CoachesDrawn=0;ReleaseMainline(); }
+        void ClearRail() { rail=null;CoachesDrawn=0;ReleaseMainline(); }
 
         bool RailAt(Vector2 screen,out string label)
         {
@@ -71,7 +70,7 @@ namespace Orbis.Flat
             return false;
         }
 
-        void DrawRail(CityMapLayer maps)
+        void DrawRail(CityMapLayer maps,double calendar)
         {
             CoachesDrawn=0;
             if(plan.Era<4 || !plan.City.Station.HasValue)return;
@@ -88,11 +87,11 @@ namespace Orbis.Flat
             var local=Matrix4x4.TRS(origin,rot,Vector3.one);
             float distance=Vector3.Dot(frame.Centre-origin,forward);
             bool culled=distance<rail.West-frame.Radius-45 || distance>rail.East+frame.Radius+45 ||
-                Mathf.Abs(Vector2.Dot(new Vector2(frame.Centre.x,frame.Centre.z)-rail.Origin,rail.Right))>frame.Radius+22;
+                Mathf.Abs(Vector2.Dot(new Vector2(frame.Centre.x,frame.Centre.z)-rail.Origin,rail.Right))>frame.Radius+30;
             // A linked concourse can remain visible after zooming past the
             // track. Keep that train moving without submitting hidden coaches.
             if(culled && !ViewingRail)return;
-            AdvanceMainline();
+            AdvanceMainline(calendar);
             if(culled)return;
 
             void Part(RailPart part,float x,float y,float z,Quaternion q)
@@ -102,7 +101,7 @@ namespace Orbis.Flat
             var identity=Quaternion.identity;
             var reverse=Quaternion.AngleAxis(180,Vector3.up);
             float station=rail.Platform;
-            if(frame.Visible(origin+forward*station,23))
+            if(frame.Visible(origin+forward*station,rail.Hall?30:23))
             {
                 for(int n=-1;n<=1;n++)Part(RailPart.Board,-3.09f,0,station+n*10,identity);
                 if(rail.Hall)
@@ -113,7 +112,7 @@ namespace Orbis.Flat
                         Quaternion.Euler(0,90,0),new Vector3(.175f,.484f,.264f)));
                     Part(RailPart.HallFront,-10.35f,.072f,station,identity);
                     Part(RailPart.Clock,-13.752f,10.968f,station,Quaternion.Euler(0,0,90));
-                    double day=(site.City?.World?.Map?.Day??0)+site.Location.Longitude/(2*System.Math.PI);
+                    double day=calendar+site.Location.Longitude/(2*System.Math.PI);
                     float localTime=(float)(day-System.Math.Floor(day));
                     for(int i=0;i<2;i++)
                     {
@@ -122,7 +121,14 @@ namespace Orbis.Flat
                             new Vector3(-14.073f-i*.074f,10.968f,station),Quaternion.Euler(degrees,0,0),
                             new Vector3(1,i==0?.67f:1,1)));
                     }
-                    if(rail.Forecourt>.16f)
+                    if(rail.Square)
+                    {
+                        Part(RailPart.Square,-14.08f,0,station,identity);
+                        if(Town?.IsNight==true)
+                            for(int side=-1;side<=1;side+=2)
+                                AddLantern(local.MultiplyPoint3x4(new Vector3(-20.48f,3.34f,station+4.37f*side)),5f);
+                    }
+                    else if(rail.Forecourt>.16f)
                         Enqueue(apron,local*Matrix4x4.TRS(new Vector3(-14-rail.Forecourt*.5f,0,station),
                             Quaternion.Euler(0,90,0),new Vector3(3.6f,1,rail.Forecourt+.21f)));
                 }
@@ -139,16 +145,16 @@ namespace Orbis.Flat
                 Part(RailPart.Semaphore,-4.21f,1,station+14.6f,identity);
                 if(Town?.IsNight==true)AddLantern(local.MultiplyPoint3x4(new Vector3(-3,3.77f,station)),6f);
             }
-            if(frame.Visible(origin+forward*rail.West,20))
+            if(rail.WestBuffer && frame.Visible(origin+forward*rail.West,20))
                 Part(RailPart.Buffer,0,0,rail.West-CityStreetRail.HalfTrain-1,reverse);
-            if(frame.Visible(origin+forward*rail.East,20))
+            if(rail.EastBuffer && frame.Visible(origin+forward*rail.East,20))
                 Part(RailPart.Buffer,0,0,rail.East+CityStreetRail.HalfTrain+1,identity);
             float at=rail.Centre;
             if(!frame.Visible(origin+forward*at,17) || frame.PixelsPerMetre<2.1f)return;
             float slide=rail.Doors?Mathf.SmoothStep(0,1,Mathf.Min(rail.Pause,CityStreetRail.StationDwell-rail.Pause)):0;
             for(int end=-1;end<=1;end+=2)
             {
-                float pos=at+end*5.604f;
+                float pos=at+end*CityStreetRail.CoachCentre;
                 CoachesDrawn++;
                 if(!rail.Modern && end==1)
                 {
@@ -171,7 +177,7 @@ namespace Orbis.Flat
                     for(int door=-1;door<=1;door+=2)
                     {
                         float d=side<0?slide:0;
-                        Part(RailPart.Doors,side*(1.398f+.042f*d),.117f,pos-3.596f*end+door*(.313f+.57f*d),identity);
+                        Part(RailPart.Doors,side*(1.398f+.042f*d),.117f,pos-CityStreetRail.DoorInset*end+door*(.313f+.57f*d),identity);
                     }
                 }
                 var rolling=Quaternion.AngleAxis(at/.41f*Mathf.Rad2Deg,Vector3.right)*Quaternion.AngleAxis(90,Vector3.forward);
@@ -185,17 +191,7 @@ namespace Orbis.Flat
                         local*Matrix4x4.TRS(new Vector3(.76f*side,.527f,z),rolling,Vector3.one));
                 }
             }
-            if(slide<=.99f || actors==null || frame.PixelsPerMetre<6.5f || actors.SubmittedPeople>=actors.Limit)return;
-            railTraveller??=new TownCrowdResident("旅客",TownCrowdResident.Hash((uint)site.Key),TownProfession.Merchant,false);
-            float travel=Mathf.InverseLerp(1,CityStreetRail.StationDwell-1,rail.Pause);
-            bool boarding=StationBoarding;
-            float progress=boarding?1-travel:travel;
-            if(progress>.966f)return;
-            railTraveller.Motion=TownStreetMotion.Walk;
-            railTraveller.RainDoor(Mathf.InverseLerp(.84f,.35f,progress));
-            var passenger=Vector3.Lerp(new Vector3(-3.54f,1.026f,station-4.24f),new Vector3(-1.25f,1.178f,station-2.01f),progress);
-            var look=Quaternion.LookRotation(new Vector3(1,0,.97f)*(boarding?1:-1));
-            actors.Add(railTraveller,532,local*Matrix4x4.TRS(passenger,look,Vector3.one),streetTime);
+            // DrawStationCrowd submits the actual roster with the same doors.
         }
     }
 }
