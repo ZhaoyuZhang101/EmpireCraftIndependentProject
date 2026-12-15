@@ -271,7 +271,9 @@ namespace Orbis.Flat
                         if((p-site.Centre).Length>VillageHouseReach(stage))continue;
                         var yard=CityGeometry.Quad(p,axis,front,depth);
                         if(!ClearPlot(p,yard,false))continue;
-                        var home=Make(kind,p,axis*(-side),front*2-2,depth*2-2.3,1);
+                        // Model fronts face local -Z. The depth axis points
+                        // from the lane into the plot on either bank.
+                        var home=Make(kind,p,axis*side,front*2-2,depth*2-2.3,1);
                         if(built==0)
                         {
                             home.VillageWork=site.Trade;

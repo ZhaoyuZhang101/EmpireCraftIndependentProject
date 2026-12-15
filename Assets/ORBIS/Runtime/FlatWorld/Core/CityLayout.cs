@@ -327,7 +327,7 @@ namespace Orbis.Flat
                     // every ninth place in the outer ring is a store on stilts, two are kilns
                     var kind = share > .8 && index % 9 == 4 ? CityBuildingKind.Store : share > .8 && index % 17 == 8 ? CityBuildingKind.Kiln : CityBuildingKind.Hut;
                     var inward = (c - p).Normalized;
-                    lot.Buildings.Add(Make(kind, p, inward.Perp * -1, kind == CityBuildingKind.Hut ? 7 : 5, kind == CityBuildingKind.Hut ? 7 : 5, 1));
+                    lot.Buildings.Add(Make(kind, p, inward.Perp, kind == CityBuildingKind.Hut ? 7 : 5, kind == CityBuildingKind.Hut ? 7 : 5, 1));
                 }
             }
             // daughter hamlets: one ring of huts round a small open ground, a store or two
@@ -342,7 +342,7 @@ namespace Orbis.Flat
                     if (city.Field.IsBlocked(p) || CityPoint.Distance(p, h.Gate) < 9) continue;
                     var inward = (h.Centre - p).Normalized;
                     var kind = index % 8 == 3 ? CityBuildingKind.Store : CityBuildingKind.Hut;
-                    ground.Buildings.Add(Make(kind, p, inward.Perp * -1, kind == CityBuildingKind.Hut ? 7 : 5, kind == CityBuildingKind.Hut ? 7 : 5, 1));
+                    ground.Buildings.Add(Make(kind, p, inward.Perp, kind == CityBuildingKind.Hut ? 7 : 5, kind == CityBuildingKind.Hut ? 7 : 5, 1));
                 }
                 ground.Buildings.Add(Make(CityBuildingKind.Hearth, h.Centre + (h.Centre - h.Gate).Normalized * (h.Radius * .1), new CityPoint(1, 0), 4, 4, 1));
             }

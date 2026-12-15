@@ -486,6 +486,13 @@ internal static class CityGrowthRegression
                 var bigLayout = CityLayout.Build(big);
                 Check(big.Hamlets.Count >= 3 && big.Walls.Count == big.Hamlets.Count + 1, $"era 0: a tribe of 5200 lives in several hamlets ({big.Hamlets.Count} daughters)");
                 Check(bigLayout.Lots.SelectMany(l => l.Buildings).Count(b => b.Kind == CityBuildingKind.Hut) > layout.Lots.SelectMany(l => l.Buildings).Count(b => b.Kind == CityBuildingKind.Hut) + 20, "era 0: more people, more huts");
+                foreach(var hut in bigLayout.Lots.SelectMany(l=>l.Buildings).Where(b=>b.Kind==CityBuildingKind.Hut))
+                {
+                    var centre=big.Site.Centre;
+                    foreach(var h in big.Hamlets)
+                        if((hut.Centre-h.Centre).Length<h.Radius){centre=h.Centre;break;}
+                    Check(CityPoint.Dot((hut.Centre-centre).Normalized,hut.Axis.Perp)>.999,"a ring dwelling faces away from its green");
+                }
                 CheckPlanar(big.Graph, 0); CheckDry(big, bigLayout, 0); CheckNoClipping(big, bigLayout, 0);
                 if (outDir != null) { Directory.CreateDirectory(outDir); Render(big, bigLayout, Path.Combine(outDir, "city-era0-large.png")); }
             }

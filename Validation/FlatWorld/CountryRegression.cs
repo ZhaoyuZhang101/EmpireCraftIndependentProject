@@ -70,7 +70,31 @@ internal static class CountryRegression
             if(ok)return;
             if(++fail<18)Console.WriteLine(why);
         }
-        int served=0,ruralAddresses=0;
+        int served=0,ruralAddresses=0,doors=0,backwards=0;
+        void CheckFrontages(CityGrowth city,CityLayout layout)
+        {
+            var g=city.Graph;
+            foreach(var lot in layout.Lots)
+            foreach(var home in lot.Buildings)
+            {
+                // All town meshes face local -Z. A parallel lane behind
+                // a house must not count as a street in front of its door.
+                doors++;
+                bool found=false;
+                foreach(var e in g.Edges)
+                {
+                    if(!e.Alive || e.Bridge || e.Class==StreetClass.Rail)continue;
+                    var a=g.PA(e);var b=g.PB(e);
+                    if(Math.Abs(CityPoint.Dot(home.Axis,(b-a).Normalized))<.9999)continue;
+                    double d=CityGeometry.SegmentDistance(home.Centre,a,b,out double t);
+                    var foot=CityPoint.Lerp(a,b,t);
+                    if(d>home.Depth*.5+g.PavedHalfWidth(e.Class)+4.6 ||
+                       CityPoint.Dot(home.Centre-foot,home.Axis.Perp)<d*.97)continue;
+                    found=true;break;
+                }
+                if(!found)backwards++;
+            }
+        }
         foreach(var trade in new[]{CountryTrade.Grain,CountryTrade.Pasture,CountryTrade.Forest,CountryTrade.Fish,CountryTrade.Mine})
         for(int k=0;k<6;k++)
         {
@@ -83,6 +107,7 @@ internal static class CountryRegression
             ZoningAndLandValueEngine Read(int transport,double tilled)=>
                 ZoningAndLandValueEngine.Survey(village,plan,market:new CountryMarket(transport,tilled));
             var empty=Read(0,0);var ready=Read(0,1);var far=Read(39,1);var near=Read(5,1);
+            CheckFrontages(village,plan);
             var job=near.Parcels.Single(p=>p.Lot.Buildings.Any(b=>b.VillageWork==trade));
             var use=trade switch { CountryTrade.Grain or CountryTrade.Pasture=>CivicUse.Farming,
                 CountryTrade.Forest or CountryTrade.Mine=>CivicUse.Industry, _=>CivicUse.Shops };
@@ -200,6 +225,7 @@ internal static class CountryRegression
             }
             var city=Village(CountryTrade.Grain);
             var map=CityLayout.Build(city);
+            CheckFrontages(city,map);
             if(seed<40)
             {
                 var site=city.Site;
@@ -208,6 +234,7 @@ internal static class CountryRegression
                 var old=new CityGrowth(site);
                 old.Grow(0,0);
                 var first=CityLayout.Build(old);
+                CheckFrontages(old,first);
                 site.RuralYears=VillageHistory.Register(0,site.RuralStage,0,0);
                 site.RuralTechnology=5;
                 site.RuralYears=VillageHistory.Register(site.RuralYears,site.RuralStage,1040,5);
@@ -312,6 +339,8 @@ internal static class CountryRegression
             lanes+=city.Graph.Edges.Count(e=>e.Alive && e.Class==StreetClass.Lane);
         }
         Console.WriteLine($"Country villages={count} fields={fields} buildings={homes} lanes={lanes} total={acres/10000:F1} ha checks={checks} errors={fail}");
+        Console.WriteLine($"Front doors surveyed={doors}, facing away from street={backwards}");
+        Check(doors>0 && backwards==0,"backwards garden entrances");
         if(fail!=0)throw new Exception("country layout");
     }
 }
