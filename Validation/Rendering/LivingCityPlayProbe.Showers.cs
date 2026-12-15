@@ -210,8 +210,98 @@ namespace Orbis.Flat
             }
         }
 
+        // Rebuild the very same saved households on four different routes.
+        // Comparing the hash function alone cannot catch a coat replacing an
+        // umbrella when an A* refresh changes the district or the meeting duty.
+        static void CheckRainTickets()
+        {
+            const int count=TownCrowdPopulation.Capacity,hz=24,frames=60*hz;
+            var routes=new[]{TownDistrict.Housing,TownDistrict.Trade,TownDistrict.Production,TownDistrict.Farming}
+                .Select(use=>new TownCrowdRoute(new[]{new Vector2(-16,0),Vector2.zero,new Vector2(16,0)},use,2,3,null,true)).ToArray();
+            var town=new TownSettlement(site.Name,Vector2.zero,true,false,site.Key);
+            var original=new TownCrowdResident[count];
+            var live=new TownCrowdResident[count];
+            static bool Match(CitizenRainPreference a,CitizenRainPreference b)=>
+                a.HandsFree==b.HandsFree && a.Umbrella==b.Umbrella && a.Pattern==b.Pattern && a.Colour==b.Colour;
+            int umbrellas=0,manual=0,replans=0,closing=0,opening=0,travel=0;
+            for(int slot=0;slot<count;slot++)
+            {
+                int id=TownSettlement.MaxCrew+slot;
+                uint seed=TownCrowdResident.Hash(unchecked((uint)site.Key*2654435761u+(uint)id*251u));
+                var r=original[slot]=new TownCrowdResident(site,slot,null,routes[slot%4],seed,false,preparedName:"居民"+id);
+                town.RegisterStreetResident(id,r.Name,r.Age,r.Female,r.Trade);
+                if(r.RainGearPref.Umbrella)umbrellas++;
+                if(r.Trade is "搬运工" or "农户" or "工匠")
+                {
+                    manual++;
+                    Check(r.RainGearPref.HandsFree && !r.RainGearPref.Umbrella,"working hands occupied by an umbrella");
+                }
+            }
+            town.RegisterStreetHouseholds();
+            var saved=town.CaptureWork();
+            var restored=new TownSettlement(site.Name,Vector2.zero,true,false,site.Key);
+            restored.RestoreWork(saved);
+            Check(restored.CaptureWork().SequenceEqual(saved),"street register changed in transit");
+            var storm=new CityRainSession();
+            storm.Advance(.25f,0);
+            for(int frame=0;frame<frames;frame++)
+            {
+                float rain=(frame/30%4) switch {0=>.02f,1=>.13f,2=>.26f,_=>.99f};
+                storm.Advance(rain,1d/hz);
+                Check(storm.Active,"short drizzle ended a storm");
+                // Enter a covered station, then emerge through the same gate.
+                bool boarding=frame%144<72;
+                var gate=new CityStreetRail.PlatformWalk(true,boarding,0,frame%72/(float)hz,true);
+                for(int slot=0;slot<count;slot++)
+                {
+                    var expected=original[slot];
+                    if(frame%60==0)
+                    {
+                        int pass=frame/60;
+                        var row=restored.StreetRecord(expected.Person.Id);
+                        Check(row!=null,"street household missing after reload");
+                        var route=routes[(slot+pass+1)%4];
+                        var r=live[slot]=new TownCrowdResident(site,slot,null,route,expected.Appearance,
+                            (slot+pass)%3==0,registered:row);
+                        Check(r.Household==row && r.AgeClass==expected.AgeClass && r.Trade==expected.Trade &&
+                            r.Profession==expected.Profession && r.Female==expected.Female && r.Name==expected.Name,
+                            "walk to another district replaced the registered profession");
+                        replans++;
+                    }
+                    var person=live[slot];
+                    person.ComputeScheduledState(frame/(float)hz,out _,out _,out _,out _);
+                    person.RainDoor(gate.Exposure);
+                    if(!Match(expected.RainGearPref,person.RainGearPref))
+                        throw new InvalidOperationException($"rain outfit swapped for {person.Person.Id} at {frame}");
+                    if(person.RainGearPref.Umbrella && person.Outside01>0 && person.Outside01<1)
+                    {
+                        if(boarding)closing++;else opening++;
+                    }
+                }
+            }
+            storm.Advance(.10f,7.999);
+            Check(storm.Active,"stowed the umbrella before eight dry seconds");
+            storm.Advance(.10f,.001);
+            Check(!storm.Active,"did not stow the umbrella after eight dry seconds");
+            foreach(var citizen in site.City.World.Residents.In(site.City).Take(12))
+            {
+                var guest=new TownCrowdResident(site,citizen);
+                foreach(var route in routes)
+                {
+                    var r=new TownCrowdResident(site,0,citizen,route,site.City.World.Lives.Appearance(citizen),false);
+                    Check(guest.Profession==r.Profession && Match(guest.RainGearPref,r.RainGearPref),
+                        "changing trains replaced the citizen's rainwear");
+                    travel++;
+                }
+            }
+            Check(umbrellas>0 && manual>0 && closing>0 && opening>0,"incomplete rain sample");
+            Report($"WARDROBE local={count} sampled={count*frames} seconds=60 replans={replans} " +
+                $"umbrellas={umbrellas} manual={manual} closing={closing} opening={opening} travellers={travel} swaps=0 dry=8");
+        }
+
         static async Task CheckStreetShowers()
         {
+            CheckRainTickets();
             var v=demo.Streets;
             var catalogue=new TownSiteCatalog(demo.Empire); catalogue.Refresh();
             int errors=0;

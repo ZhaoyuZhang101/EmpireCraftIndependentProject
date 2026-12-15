@@ -436,6 +436,7 @@ namespace Orbis.Flat
         static async Task CheckProduction()
         {
             app.SetFieldSaveTestPause(true);
+            CheckRainTickets();
             CheckFlourTransfers();
             CheckIndustrialMotion();
             CheckRetailMotion();

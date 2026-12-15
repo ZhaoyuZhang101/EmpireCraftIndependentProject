@@ -65,10 +65,30 @@ namespace Orbis.Flat
         internal bool IsOnModernSidewalk => Route != null && Route.ModernSidewalk
             && NormalizedLateralRatio >= .73f && NormalizedLateralRatio <= .98f;
 
-        internal string Trade => duty switch
+        readonly string vocation;
+        internal string Trade=>vocation??TradeName(duty);
+        static string TradeName(TownStreetDuty job)=>job switch
         {
             TownStreetDuty.Market => "摊商", TownStreetDuty.Porter => "搬运工", TownStreetDuty.Artisan => "工匠",
             TownStreetDuty.Farmer => "农户", TownStreetDuty.Neighbour => "街坊", TownStreetDuty.Play => "孩童", _ => "居民"
+        };
+
+        // The street register already records each local's original trade.
+        // Rebuild the same occupation after loading, taking a train, or walking
+        // to a different district. A visit to the market is not a career change.
+        static TownStreetDuty RegisteredDuty(string trade)=>trade switch
+        {
+            "摊商"=>TownStreetDuty.Market, "搬运工"=>TownStreetDuty.Porter,
+            "工匠"=>TownStreetDuty.Artisan, "农户"=>TownStreetDuty.Farmer,
+            "孩童"=>TownStreetDuty.Play, "街坊"=>TownStreetDuty.Neighbour, _=>TownStreetDuty.Errand
+        };
+
+        // A recorded traveller has no local household slot. The same world
+        // appearance seed is available in both settlements and on the road.
+        static TownStreetDuty RecordedDuty(uint seed)=>((seed>>22)&7u) switch
+        {
+            0=>TownStreetDuty.Porter, 1=>TownStreetDuty.Farmer,
+            2=>TownStreetDuty.Market, 3=>TownStreetDuty.Artisan, _=>TownStreetDuty.Errand
         };
 
         internal string Activity => Companion!=null && !AtNight ?
@@ -164,9 +184,9 @@ namespace Orbis.Flat
 
         internal TownCrowdResident(TownSite site, int slot, Person record, TownCrowdRoute route, uint seed, bool meeting,
             int routeRank = 0, int routeBudget = 1, int preferredSide = 0, Person companion = null, float meetAt = 0,
-            string preparedName = null)
+            string preparedName = null,TownSettlement.StreetPerson registered=null)
             : this(site,slot,record,route ?? throw new ArgumentNullException(nameof(route)),seed,meeting,
-                routeRank,routeBudget,preferredSide,companion,meetAt,false,preparedName) { }
+                routeRank,routeBudget,preferredSide,companion,meetAt,false,preparedName,registered) { }
 
         // This person already has a household itinerary. Reuse their appearance
         // and outfit without assigning a second daily route in the host town.
@@ -175,7 +195,8 @@ namespace Orbis.Flat
                 site.City.World.Lives.Appearance(traveller),false,0,1,0,null,0,true) { }
 
         TownCrowdResident(TownSite site,int slot,Person record,TownCrowdRoute route,uint seed,bool meeting,
-            int routeRank,int routeBudget,int preferredSide,Person companion,float meetAt,bool travelling,string preparedName=null)
+            int routeRank,int routeBudget,int preferredSide,Person companion,float meetAt,bool travelling,
+            string preparedName=null,TownSettlement.StreetPerson registered=null)
         {
             int local = TownSettlement.MaxCrew + slot;
             Person = record == null ? TownPersonRef.Local(local) : TownPersonRef.Recorded(record.Id);
@@ -185,24 +206,27 @@ namespace Orbis.Flat
             Companion=companion;
             TalkSide=companion==null?0:record.Id<companion.Id?-1:1;
             var identity = new TownResidentIdentity(site.Key, record?.Id ?? local);
-            Female = record == null ? identity.Female : record.Sex == Sex.Female;
+            if(record==null && registered?.Id==local)Household=registered;
+            Female = record == null ? Household?.Female??identity.Female : record.Sex == Sex.Female;
             // Roughly one street local in five is a child (small children, children and teens).
             bool youngster = record == null && !meeting && Fraction(seed + 21) < .2f;
-            localAge = youngster ? 4 + (int)(seed % 12) : 18 + (int)(seed % 42);
-            if(record==null)localName=preparedName ?? LocalName(site,local);
+            localAge = Household?.Age??(youngster ? 4 + (int)(seed % 12) : 18 + (int)(seed % 42));
+            if(record==null)localName=Household?.Name??preparedName ?? LocalName(site,local);
             Route = route;
             Style = (int)(Hash(seed + 3) % 6);
             if(record!=null)Skin=SkinOf(site,record,Style);
             stride = .82f + .43f * Fraction(seed + 4);
             PoseOffset = 3.9f * Fraction(seed + 5);
-            duty = travelling ? TownStreetDuty.Errand : meeting ? TownStreetDuty.Neighbour : route.District switch
+            var occupation=record!=null?RecordedDuty(seed):Household!=null?RegisteredDuty(Household.Trade):route.District switch
             {
                 TownDistrict.Trade => TownStreetDuty.Market, TownDistrict.Production => (seed & 1) == 0 ? TownStreetDuty.Porter : TownStreetDuty.Artisan,
                 TownDistrict.Farming => TownStreetDuty.Farmer, TownDistrict.Housing => TownStreetDuty.Errand,
                 TownDistrict.Civic => TownStreetDuty.Errand, _ => (TownStreetDuty)(seed % 4)
             };
+            duty=travelling?TownStreetDuty.Errand:meeting?TownStreetDuty.Neighbour:occupation;
             int ageNow = record != null ? record.Age() : localAge;
             AgeClass = HanTownVillager.AgeClassFor(ageNow);
+            if(AgeClass!=0)occupation=TownStreetDuty.Play;
             if (AgeClass != 0 && !meeting)
             {
                 duty = TownStreetDuty.Play;
@@ -210,12 +234,16 @@ namespace Orbis.Flat
                 stride = AgeClass == 3 ? 1.05f + .25f * Fraction(seed + 4) : 1.7f + .7f * Fraction(seed + 4);
             }
             if (AgeClass==0 && (IsRoyal || IsOfficial || IsScholar || (Roles&LifeRole.Adventurer)!=0))
+            {
+                occupation=TownStreetDuty.Errand;
                 duty=companion!=null ? TownStreetDuty.Neighbour : TownStreetDuty.Errand;
+            }
+            vocation=Household?.Trade??TradeName(occupation);
             Profession = AgeClass != 0 ? TownProfession.Child : IsRoyal || IsOfficial || IsScholar
                 ? TownProfession.Scholar : HanTownVillager.ProfessionOf(Trade, (int)(seed >> 3));
             uint fixedId=record!=null ? (uint)record.Id : unchecked((uint)identity.Subject);
             RainGearPref=new CitizenRainPreference(fixedId,NeedsHands(Profession) ||
-                duty is TownStreetDuty.Artisan or TownStreetDuty.Farmer or TownStreetDuty.Porter);
+                occupation is TownStreetDuty.Artisan or TownStreetDuty.Farmer or TownStreetDuty.Porter);
             if (travelling) return;
             // The ends of a street may be gate leaves or doorsteps. Stop indoors of
             // both gate lines and distribute destinations cleanly along the entire usable street.

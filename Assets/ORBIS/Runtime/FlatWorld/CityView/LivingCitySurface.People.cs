@@ -203,9 +203,11 @@ namespace Orbis.Flat
                 }
                 changed=true;
                 walkers[slot]=default;
-                string name=record==null ? Town.StreetRecord(key)?.Name ??
+                var registered=record==null?Town.StreetRecord(key):null;
+                string name=record==null ? registered?.Name ??
                     (useNames && slot<namingSlot ? pendingNames[slot] : null) : null;
-                var who = new TownCrowdResident(site,slot,record,route,seed,companion!=null,rank,perRoute,(rank&1)==0 ? 1 : -1,companion,spot,name);
+                var who = new TownCrowdResident(site,slot,record,route,seed,companion!=null,rank,perRoute,
+                    (rank&1)==0 ? 1 : -1,companion,spot,name,registered);
                 if (record == null)
                     who.Household = Town.RegisterStreetResident(who.Person.Id,who.Name,who.Age,who.Female,who.Trade);
                 if(slot<previous)residents[slot]=who;

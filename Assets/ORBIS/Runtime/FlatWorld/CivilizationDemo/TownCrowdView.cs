@@ -189,7 +189,8 @@ namespace Orbis.Flat
             int rankOnRoute = routeLoads[routeIdx]++;
             int sidePref = (rankOnRoute & 1) == 0 ? 1 : -1;
             int budget = Math.Max(2, routeCaps[routeIdx]);
-            return new TownCrowdResident(Site, slot, record, route, seed, meeting, rankOnRoute, budget, sidePref);
+            return new TownCrowdResident(Site, slot, record, route, seed, meeting, rankOnRoute, budget, sidePref,
+                registered:record==null?Town.StreetRecord(id):null);
         }
 
         void DrawCrowd(FlatScrollNavigator nav, Camera camera, float delta)
