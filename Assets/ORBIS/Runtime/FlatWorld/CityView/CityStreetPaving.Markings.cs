@@ -61,7 +61,7 @@ namespace Orbis.Flat
                 double end=i<cuts.Count?cuts[i]:r.Length;
                 if(end-previous<.025)continue;
                 var piece=new Road(r.Id,r.A+r.U*previous,r.A+r.U*end,r.Kind,r.Half,false,
-                    g.Edges[r.Id].Era,era,soil,false)
+                    g.Edges[r.Id].Era,era,soil,false,g)
                 {
                     OpenStart=previous>0,OpenEnd=i<cuts.Count,
                     StartMouth=previous>0 || r.StartMouth,EndMouth=i<cuts.Count || r.EndMouth
@@ -131,21 +131,12 @@ namespace Orbis.Flat
         void SurveyMarkings(CityStreetGraph graph, Road r, List<Road> nearby, int sidewalkStart, int vertexStart)
         {
             var edge = graph.Edges[r.Id];
-            if (edge.Class == StreetClass.Lane || r.Length < 4 || r.Finish < Surface.Asphalt) return;
-            // A degree-two seam is an uninterrupted line, not an intersection.
-            float Seam(int id)
-            {
-                if (graph.Degree(id)!=2) return 0;
-                foreach (var i in graph.Nodes[id].Edges)
-                {
-                    var other=graph.Edges[i];
-                    if (!other.Alive || i==r.Id || other.Class!=edge.Class) continue;
-                    var dir=(graph.P(other.A==id ? other.B : other.A)-graph.P(id)).Normalized;
-                    if (CityPoint.Dot(dir,id==edge.A ? r.U : r.U * -1)<-.96) return -1;
-                }
-                return 0;
-            }
-            float a = r.StartMouth ? 0 : Seam(edge.A), b = r.EndMouth ? 0 : Seam(edge.B);
+            bool start=r.Start.Through && !r.StartMouth;
+            bool end=r.End.Through && !r.EndMouth;
+            if (edge.Class == StreetClass.Lane || r.Finish < Surface.Asphalt ||
+                r.Length<4 && !start && !end) return;
+            float a=start?-1:0,b=end?-1:0;
+            if(start || end)AssignPitch(graph,edge,r);
             if (!r.Bridge && !r.Motorway && r.Length >= 10)
             {
                 bool throughA=!r.OpenStart && graph.Degree(edge.A)==2;
@@ -172,9 +163,13 @@ namespace Orbis.Flat
             var paint = new Vector4((float)(r.Half-r.Walk), a, b, r.Kind==StreetClass.Lane ? 3 : r.Kind == StreetClass.Street ? 1 : 2);
             var guide = WalkGuide(r,a,b);
             while (markings.Count < vertexStart) markings.Add(default);
-            for (int i=vertexStart; i<vertices.Count; i++)
-                markings.Add(data[i].x == (int)r.Finish || data[i].x == (int)Surface.Plain ? paint :
-                    data[i].x == (int)Surface.Concrete ? guide : default);
+            for(int i=vertexStart;i<vertices.Count;i++)
+            {
+                bool marked=data[i].x==(int)r.Finish || data[i].x==(int)Surface.Plain;
+                var ink=marked?paint:data[i].x==(int)Surface.Concrete?guide:default;
+                if(marked && r.Pitch.Scale>0)ink.w+=StripePitch(r,i);
+                markings.Add(ink);
+            }
         }
 
         // Search out from the junction until the entire stripe is beyond the

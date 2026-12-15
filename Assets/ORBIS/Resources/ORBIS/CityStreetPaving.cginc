@@ -205,9 +205,15 @@ half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb, float2 
         float highway = step(12.5, surface);
         float2 has = step(.01, crossing);
         float2 margin = lerp((4.0 + 7.0*highway).xx, crossing + 2.6, has);
-        margin *= step(-.5,crossing);
-        float room = min(along.x - margin.x, along.y - margin.y);
-        float clear = smoothstep(-pixel.x, pixel.x, room) * smoothstep(2.5,5.0,2*data.y-margin.x-margin.y);
+        // A through bend can have several very short chords. Only a real
+        // junction interrupts the paint, including at the outer arc where
+        // the road extends past the end plane of each centreline.
+        float2 seam = step(.5,-crossing);
+        margin *= 1-seam;
+        float2 free = along-margin + 32*seam;
+        float room = min(free.x,free.y);
+        float usable = 2*data.y - margin.x - margin.y + 5*max(seam.x,seam.y);
+        float clear = smoothstep(-pixel.x, pixel.x, room) * smoothstep(2.5,5.0,usable);
         float primary = step(1.5,marks.w);
         // Same cross-section as CityStreetTransit.OutsideLane. A full-width
         // avenue reserves its outer 1.55 m without moving either sidewalk.
@@ -216,7 +222,11 @@ half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb, float2 
         float lanes = clamp(floor(drive/2.91),1,4);
         float laneWidth = drive/lanes;
         float centre = CityPavingStripe(lateral - .154*primary, .072, pixel.y) * step(2.65,marks.x);
-        float dash = CityPavingStripe((frac(uv.x/6.4)-.5)*6.4, 1.55, pixel.x);
+        // StripePitch supplies the continuous station shift in W. Decks
+        // (.25) and existing intercity curves keep their surveyed origin.
+        float sub = frac(marks.w+.5)-.5;
+        float station=uv.x+((sub>.001 && sub<.1)?sub*1024-32:0);
+        float dash = CityPavingStripe((frac(station/6.4)-.5)*6.4, 1.55, pixel.x);
         dash *= 1 - smoothstep(1.45, 3.2, pixel.x);
         float lane = CityPavingStripe(lateral - laneWidth, .078, pixel.y) * step(2,lanes)
                    + CityPavingStripe(lateral - 2*laneWidth, .078, pixel.y) * step(3,lanes)
@@ -229,10 +239,10 @@ half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb, float2 
             base=lerp(base,float3(.254,.475,.425)*tone,band*clear*.69);
             white+=clear*CityPavingStripe(lateral-drive,.082,pixel.y);
             float2 glyph=float2((frac(uv.x/24+.5)-.5)*24,lateral-drive-.775);
-            if(abs(glyph.x)<1 && abs(glyph.y)<.7 && footprint<.26)
+            if(abs(glyph.x)<1 && abs(glyph.y)<.7 && footprint<.26 && data.y>7 && min(along.x,along.y)>1.1)
                 white+=clear*CityCycleGlyph(float2(-sign(uv.y)*glyph.x,glyph.y),footprint);
         }
-        [branch] if(footprint<.34 && clear>0 && frac(marks.w)<.1)
+        [branch] if(footprint<.34 && clear>0 && sub<.1 && data.y>5 && min(along.x,along.y)>.7)
             base=CityIronwork(base,uv,marks.x,clear,footprint);
         if (has.x + has.y > .5)
         {

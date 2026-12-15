@@ -1,0 +1,280 @@
+// -cityMode StreetBends. Inspect the baked triangles and actual street lighting.
+#if UNITY_EDITOR
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class CityStreetPaving
+    {
+        sealed class BendGround : ICityTerrain
+        {
+            public bool IsWater(double x,double y)=>false;
+            public bool IsSteep(double x,double y)=>false;
+        }
+
+        // Sample the very same UV streams sent to D3D, independently of the
+        // generating road and its clip planes. The right and left road arms
+        // may have opposing local coordinate systems.
+        (float lateral,float dash,float a,float b) BendSample(CityPoint point)
+        {
+            static float Area(Vector3 a,Vector3 b,Vector3 p) =>
+                (b.x-a.x)*(p.z-a.z)-(b.z-a.z)*(p.x-a.x);
+            var v=V(point,0);
+            for(int i=0;i<bridgeIndex;i+=3)
+            {
+                int ia=triangles[i],ib=triangles[i+1],ic=triangles[i+2];
+                if(data[ia].x<11 || data[ia].x>13)continue;
+                var a=vertices[ia];var b=vertices[ib];var c=vertices[ic];
+                float area=Area(a,b,c);
+                if(Math.Abs(area)<1e-7f)continue;
+                float x=Area(b,c,v)/area,y=Area(c,a,v)/area,z=1-x-y;
+                if(x<-.00002f || y<-.00002f || z<-.00002f)continue;
+                var m=markings[ia]*x+markings[ib]*y+markings[ic]*z;
+                var tex=uv[ia]*x+uv[ib]*y+uv[ic]*z;
+                if(m.w<.5f)throw new InvalidOperationException("unpainted seam "+point);
+                float phase=m.w-MathF.Floor(m.w);
+                float dash=tex.x+(phase>.001f && phase<.10f?phase*1024f-32f:0f);
+                return(Math.Abs(tex.y),Math.Abs((float)Math.IEEERemainder(dash,6.4)),m.y,m.z);
+            }
+            throw new InvalidOperationException("asphalt hole "+point);
+        }
+
+        internal static string ValidateBendSurvey()
+        {
+            int cases=0,walks=0,skins=0,shortLinks=0,loops=0;
+            double laneError=0,phaseError=0;
+            void Check(bool ok,string why){if(!ok)throw new InvalidOperationException(why);}
+            var mid=new CityPoint(16,-22);
+            foreach(var kind in new[]{StreetClass.Arterial,StreetClass.Trunk,StreetClass.Expressway,StreetClass.Street})
+            foreach(int degree in new[]{0,4,16,25,40,56,76,90,102})
+            foreach(int sign in new[]{-1,1})
+            foreach(bool reverse in new[]{true,false})
+            {
+                var city=new CityGrowth(new CitySite{HalfExtent=240,Seed=43,Terrain=new BendGround()}){Era=5};
+                var graph=city.Graph;
+                var left=CityPoint.FromAngle(.349,1);
+                double turn=sign*degree*Math.PI/180;
+                var right=CityPoint.FromAngle(.349+turn,1);
+                var a=mid-left*59.7;var b=mid+right*71.3;
+                graph.Insert(a,mid,kind,5);
+                if(reverse)graph.Insert(b,mid,kind,5);else graph.Insert(mid,b,kind,5);
+                var mesh=Bake(city,new CityLayout(),mid,122);
+                string sample=$"{kind} {degree} turn={sign} reverse={reverse}";
+                Check(mesh.Crossings.Count==0,"phantom crossing "+sample);
+                double half=graph.PavedHalfWidth(kind),width=.32+.163*half,drive=half-width;
+                for(int k=0;k<=20;k++)
+                {
+                    var outward=CityPoint.FromAngle(.349+turn*k/20,1).Perp*(-sign);
+                    var mark=mesh.BendSample(mid+outward*(drive-.23));
+                    laneError=Math.Max(laneError,Math.Abs(mark.lateral-drive+.23));
+                    Check(laneError<.112,"edge stripe "+sample+" off by "+laneError);
+                    Check(mark.a<-.95f || mark.b<-.95f,"mistaken junction "+sample);
+                    Check(mesh.ValidationRoad(mid+outward*(half-.12))==2,"missing sidewalk "+sample);
+                    Check(mesh.ValidationRoad(mid+outward*(drive-.118))==1,"kerb intrusion "+sample);
+                    skins+=2;
+                }
+                foreach(int side in new[]{-1,1})
+                {
+                    double r=drive*.54;
+                    var across=CityPoint.FromAngle(.349+turn*.5,1).Perp*side;
+                    var point=mid+across*(side==sign?r/Math.Cos(turn*.5):r);
+                    var before=mesh.BendSample(point-left*.002);
+                    var after=mesh.BendSample(point+right*.002);
+                    phaseError=Math.Max(phaseError,Math.Abs(before.dash-after.dash));
+                    Check(phaseError<.036,"stripe phase "+sample+" off by "+phaseError);
+                    if(kind==StreetClass.Expressway)continue;
+                    var p=mid-left*41+left.Perp*((half-width*.49)*side);
+                    var q=mid+right*44+right.Perp*((half-width*.49)*side);
+                    Check(Joined(mesh,p,q),"lost footway "+sample);
+                    walks++;
+                }
+                cases++;
+            }
+            foreach(bool closed in new[]{true,false})
+            {
+                var city=new CityGrowth(new CitySite{HalfExtent=275,Seed=3,Terrain=new BendGround()}){Era=5};
+                var g=city.Graph;
+                var points=new List<CityPoint>();
+                for(int i=0;i<112;i++)points.Add(mid+CityPoint.FromAngle(i*Math.PI/56,55));
+                g.InsertPolyline(points,StreetClass.Arterial,5,closed);
+                var layout=new CityLayout();
+                var all=Bake(city,layout,mid,115);
+                for(int i=closed?0:2;i<(closed?points.Count:points.Count-2);i++)
+                {
+                    var p=points[i];
+                    var previous=points[(i+points.Count-1)%points.Count];
+                    var next=points[(i+1)%points.Count];
+                    var a=CityPoint.Lerp(p,previous,.001);
+                    var b=CityPoint.Lerp(p,next,.001);
+                    var before=all.BendSample(a);
+                    var after=all.BendSample(b);
+                    Check(before.b<-.95f && after.a<-.95f,"short link hidden "+i);
+                    Check(Math.Abs(before.dash-after.dash)<.03,"short link pitch "+i);
+                    if(i%5==0)
+                    {
+                        var cropped=Bake(city,layout,p,12);
+                        Check(Math.Abs(cropped.BendSample(b).dash-after.dash)<.005,"pan changed pitch "+i);
+                        loops++;
+                    }
+                    shortLinks++;
+                }
+            }
+            var cross=new CityGrowth(new CitySite{HalfExtent=240,Seed=29,Terrain=new BendGround()}){Era=5};
+            cross.Graph.Insert(new CityPoint(-60,0),new CityPoint(60,0),StreetClass.Arterial,5);
+            cross.Graph.Insert(new CityPoint(0,-60),new CityPoint(0,60),StreetClass.Street,5);
+            var junction=Bake(cross,new CityLayout(),default,130);
+            Check(junction.Crossings.Count==4,"lost four-arm crossing");
+            var paint=junction.BendSample(new CityPoint(2,.11));
+            Check(paint.a>0 || paint.b>0,"lost zebra station");
+            return $"BENDS cases={cases} kerbSamples={skins} connectedWalks={walks} shortLinks={shortLinks} pan={loops} worstStripe={laneError:F3}m worstPhase={phaseError:F3}m crossings={junction.Crossings.Count}";
+
+            static bool Joined(CityStreetPaving mesh,CityPoint p,CityPoint q)
+            {
+                var seen=new HashSet<int>();
+                var queue=new Queue<int>();
+                for(int i=0;i<mesh.Footways.Count;i++)
+                {
+                    var f=mesh.Footways[i];
+                    if(CityGeometry.SegmentDistance(p,f.a,f.b,out _)<.0001)
+                    {queue.Enqueue(i);seen.Add(i);}
+                }
+                while(queue.Count>0)
+                {
+                    var f=mesh.Footways[queue.Dequeue()];
+                    if(CityGeometry.SegmentDistance(q,f.a,f.b,out _)<.0001)return true;
+                    for(int i=0;i<mesh.Footways.Count;i++)
+                    {
+                        if(seen.Contains(i))continue;
+                        var g=mesh.Footways[i];
+                        if(Math.Min(CityGeometry.SegmentDistance(f.a,g.a,g.b,out _),
+                            CityGeometry.SegmentDistance(f.b,g.a,g.b,out _))>.0001)continue;
+                        seen.Add(i);queue.Enqueue(i);
+                    }
+                }
+                return false;
+            }
+        }
+    }
+
+    internal sealed partial class LivingCitySurface
+    {
+        internal (int count,int inFrame,double closest) CheckLampClearance()
+        {
+            var g=plan.City.Graph;
+            double minimum=100;
+            int drawn=0;
+            foreach(var lamp in visibleLights)
+            {
+                if(frame.Visible(lamp.Pole,1))drawn++;
+                var p=new CityPoint(lamp.Pole.x,lamp.Pole.z);
+                foreach(int id in g.EdgesNear(p,p,18))
+                {
+                    var e=g.Edges[id];
+                    if(!e.Alive || e.Class==StreetClass.Rail)continue;
+                    double half=g.PavedHalfWidth(e.Class);
+                    double drive=half-(.32+half*.163);
+                    double clear=CityGeometry.SegmentDistance(p,g.PA(e),g.PB(e),out _)-drive;
+                    minimum=Math.Min(minimum,clear);
+                    if(clear<.12)throw new InvalidOperationException($"lamp on roadway {p} edge {e.Id} clearance={clear:F2}");
+                }
+                foreach(var link in surveyed)
+                {
+                    var line=link.Path(site.Key);
+                    double half=link.A==site.Key?link.HalfA:link.HalfB;
+                    for(int i=1;i<line.Length;i++)
+                        if(CityGeometry.SegmentDistance(p,line[i-1],line[i],out _)<half+.12)
+                            throw new InvalidOperationException("lamp on intercity drive "+p);
+                }
+            }
+            return(visibleLights.Count,drawn,minimum);
+        }
+    }
+
+    public static partial class LivingCityPlayProbe
+    {
+        static async Task CheckStreetBends()
+        {
+            Report(CityStreetPaving.ValidateBendSurvey());
+            int preview=CityMapLayer.PreviewEra;
+            var calendar=app.World.Day;
+            var catalog=new TownSiteCatalog(demo.Empire);catalog.Refresh();
+            app.SetFieldSaveTestPause(true);
+            CityMapLayer.PreviewEra=5;
+            int shots=0,lights=0;
+            try
+            {
+                foreach(int key in new[]{66,16,68,5,23,28,53})
+                {
+                    site=catalog.Sites.FirstOrDefault(x=>x.Key==key);
+                    if(site==null)continue;
+                    double noon=.5-site.Location.Longitude/(2*Math.PI)-app.CalendarDay;
+                    app.World.Day+=noon-Math.Floor(noon);
+                    await CentreOn(site.Location,93);
+                    await Wait(()=>demo.CityMaps?.StreetPlan(key)!=null && demo.CityMaps.ShownEra(key)==5,
+                        "modern bend planning "+key,90);
+                    var graph=demo.CityMaps.StreetPlan(key).City.Graph;
+                    CityPoint at=default;
+                    double best=0;
+                    foreach(var node in graph.Nodes)
+                    {
+                        if(graph.Degree(node.Id)!=2 || node.P.Length>demo.CityMaps.StreetRadius(key)*.87)continue;
+                        var edges=node.Edges.Select(i=>graph.Edges[i]).Where(e=>e.Alive).ToArray();
+                        if(edges.Any(e=>e.Bridge || e.Class!=StreetClass.Arterial))continue;
+                        CityPoint Out(StreetEdge e)=>graph.P(e.A==node.Id?e.B:e.A)-node.P;
+                        var a=Out(edges[0]);var b=Out(edges[1]);
+                        double degrees=Math.Acos(Math.Clamp(-CityPoint.Dot(a.Normalized,b.Normalized),-1,1))*180/Math.PI;
+                        if(degrees<2 || degrees>108)continue;
+                        double score=Math.Min(degrees,56)+Math.Min(14,Math.Min(a.Length,b.Length));
+                        if(score>best){best=score;at=node.P;}
+                    }
+                    if(best==0)continue;
+                    float angle=Mathf.PI*2/app.World.Width;
+                    var spot=site.Offset(new Vector2((float)at.X,(float)at.Y));
+                    await CentreOn(spot,angle/site.Scale*8);
+                    await Wait(()=>demo.InStreets && demo.Streets.Site?.Key==key && demo.Streets.Plan?.Era==5 &&
+                        demo.Streets.Paved && demo.Streets.StreetsOpaque && demo.Streets.Town!=null &&
+                        demo.Streets.LampSurveyReady,"completed lamp survey "+key,90);
+                    await Frames(38);
+                    var layer=demo.Streets;
+                    if(layer.Site?.Key!=key || !layer.LampSurveyReady)continue;
+                    var poles=layer.CheckLampClearance();
+                    var town=layer.Town;
+                    Report($"BEND street {key} at={at} lamps={poles.count} inFrame={poles.inFrame} minGap={poles.closest:F3}m");
+                    if(poles.inFrame==0)continue;
+                    Shot("street-bend-day-"+key);
+                    var mat=nav.SurfaceMaterial;
+                    Vector4 sun=mat.GetVector("_FlatSun");
+                    double previous=town.GameDay;
+                    int stage=town.NightStageOverride;
+                    try
+                    {
+                        town.WatchClockPreview=true;town.NightStageOverride=0;
+                        var dark=-layer.Frame.Radial;
+                        mat.SetVector("_FlatSun",dark);
+                        town.SampleNightWatch(Math.Floor(previous)+2-site.Location.Longitude/(2*Math.PI)+23d/24,dark);
+                        layer.Tick(nav,demo.CityMaps,site,angle,1,town,.08f);
+                        Check(layer.LampsOn>=poles.inFrame && layer.LampsOn==layer.LampFittings,
+                            "unlit street at 23:00 "+key);
+                        lights+=layer.LampsOn;
+                        Shot("street-bend-night-"+key);
+                    }
+                    finally
+                    {
+                        town.WatchClockPreview=false;town.NightStageOverride=stage;
+                        mat.SetVector("_FlatSun",sun);
+                        town.SampleNightWatch(previous,sun);
+                    }
+                    if(++shots==3)break;
+                }
+                Check(shots>=2 && lights>0,"not enough lit district bends");
+                Report($"BENDS real cities={shots} lit={lights}");
+            }
+            finally{CityMapLayer.PreviewEra=preview;app.World.Day=calendar;}
+        }
+    }
+}
+#endif

@@ -23,6 +23,9 @@ namespace Orbis.Flat
         Vector3 lightingCentre;
         float lightingReach;
         int lightingEra=-1;
+        Mesh lightingBed;
+        CityLightRail lightingRail;
+        readonly CityStreetPaving.StreetMeasure lightSpacing=new();
         readonly Dictionary<ulong,TownCrowdResident> lampCrew=new();
         readonly TownCrowdResident[] watchCrew=new TownCrowdResident[5];
         internal int LampFittings {get;private set;}
@@ -40,6 +43,7 @@ namespace Orbis.Flat
             lightingSurvey?.Dispose();lightingSurvey=null;
             visibleLights.Clear();incomingLights.Clear();
             lightingReach=0;
+            lightingBed=null;lightingRail=null;lightSpacing.Clear();
             lightingEra=-1;
             lampCrew.Clear();
             Array.Clear(watchCrew,0,watchCrew.Length);
@@ -53,11 +57,13 @@ namespace Orbis.Flat
             float extent=Mathf.Min(520,frame.Radius+106);
             var graph=plan.City.Graph;
             if (lightingReach==0 || lightingEra!=era || (lightingCentre-frame.Centre).sqrMagnitude>145*145 ||
-                lightingReach+20<extent)
+                lightingReach+20<extent || lightingBed!=streetBed || lightingRail!=lightRail)
             {
                 lightingSurvey?.Dispose();
                 lightingCentre=frame.Centre;
                 lightingEra=era;
+                lightingBed=streetBed;lightingRail=lightRail;
+                lightSpacing.Clear();
                 lightingReach=extent+84;
                 incomingLights.Clear();
                 var centre=new CityPoint(lightingCentre.x,lightingCentre.z);
@@ -79,53 +85,88 @@ namespace Orbis.Flat
                 var a=graph.PA(edge);
                 var b=graph.PB(edge);
                 double length=CityPoint.Distance(a,b);
-                if(length<16)continue;
+                bool avenue=era>=5 && edge.Class>=StreetClass.Arterial;
+                if(length < (avenue ? .25 : 16))continue;
                 var along=(b-a).Normalized;
                 var inward=along.Perp;
                 int style=era<4?0:era==4?1:edge.Era<4 || edge.Class is StreetClass.Street or StreetClass.Lane ? 3:2;
                 double interval=style==2?34:style==3?28:style==1?23:29;
-                int count=Math.Max(1,(int)Math.Round(length/interval));
+                int count=Math.Max(1,(int)Math.Round(length/interval)),first=0;
+                double pitch=length/count,from=0,sign=1;
                 var half=graph.PavedHalfWidth(edge.Class);
-                float pitch=(float)(length/count);
-                int side=(edge.Id&1)==0?1:-1;
-                for(int i=0;i<count;i++)
+                if(avenue && (graph.Degree(edge.A)==2 || graph.Degree(edge.B)==2))
                 {
-                    var q=CityPoint.Lerp(a,b,(i+.5)/count);
+                    var run=lightSpacing.Get(graph,edge);
+                    if(run.Total<16)continue;
+                    // One survey along an avenue, including fragments shorter
+                    // than a normal light interval. Changing the camera crop
+                    // must not move a light or put one at every control point.
+                    from=run.From;
+                    sign=run.To<run.From?-1:1;
+                    pitch=run.Total/Math.Max(1,Math.Round(run.Total/interval));
+                    first=(int)Math.Ceiling(Math.Min(run.From,run.To)/pitch-.500001);
+                    count=(int)Math.Ceiling(Math.Max(run.From,run.To)/pitch-.500001);
+                }
+                else if(length<16)continue;
+                int side=(edge.Id&1)==0?1:-1;
+                for(int i=first;i<count;i++)
+                {
+                    double d=((i+.5)*pitch-from)*sign;
+                    var q=a+along*d;
+                    if((P(q)-lightingCentre).sqrMagnitude>(lightingReach+half+7)*(lightingReach+half+7))continue;
                     int edgeSide=style>=2 && (i&1)==1?-side:side;
-                    var p=q+inward*(edgeSide*(half-.35));
-                    float ground=.067f;
-                    if(era>=5 && edge.Class is not (StreetClass.Lane or StreetClass.Expressway))
+                    for(int attempt=0;attempt<2;attempt++,edgeSide=-edgeSide)
                     {
-                        // Platforms are centred on long ordinary blocks. Keep
-                        // the service bay clear before the asynchronous route
-                        // is known, including the first frame at street level.
                         var sideward=inward*edgeSide;
-                        bool bay=length>=28 && 2*i+1==count;
-                        if(bay)q+=along*(edgeSide*4.78);
-                        // On a narrow pavement the old inboard post sat on the
-                        // tactile strip. Reserve the verge for its entire base.
-                        p=q+sideward*(half+.316);
-                        ground=.019f;
-                        bool FreeVerge(CityPoint point) => !graph.InPaving(point,.276) &&
-                            !graph.Blocked(point.X,point.Y) && !access.Parcels.Blocked(point,point,.36) &&
-                            !SignalPostNear(point,1.05);
-                        if(!FreeVerge(p))
+                        bool reserved=era>=5 && edge.Class is not (StreetClass.Lane or StreetClass.Expressway);
+                        // Keep both sides clear of the bus shelter, doors and
+                        // boarding path even before transit planning finishes.
+                        bool bay=reserved && length>=28 && Math.Abs(d-length*.5)<4.78;
+                        var foot=bay?(a+b)*.5+along*(edgeSide*4.78):q;
+                        var p=foot+sideward*(reserved?half+.316:half-.35);
+                        float ground=reserved ? .019f : .101f;
+                        bool ok=LampFootClear(access,p,!reserved);
+                        if(!ok && reserved && bay)
                         {
-                            if(bay) p=q-along*(edgeSide*9.56)+sideward*(half+.316);
-                            if(!bay || !FreeVerge(p))
-                            {
-                                if(.32+half*.163<1.94)continue;
-                                p=q+sideward*(half-.252);
-                                ground=.101f;
-                            }
+                            p=foot-along*(edgeSide*9.56)+sideward*(half+.316);
+                            ok=LampFootClear(access,p,false);
                         }
+                        if(!ok && reserved && .32+half*.163>=1.94)
+                        {
+                            // A broad pavement can hold the base inside its
+                            // outward lip. Never assume the lip survived the
+                            // adjacent roads' clipping at a bend or junction.
+                            p=foot+sideward*(half-.252);
+                            ground=.101f;
+                            ok=LampFootClear(access,p,true);
+                        }
+                        if(!ok)continue;
+                        var at=P(p,ground);
+                        if((at-lightingCentre).sqrMagnitude>lightingReach*lightingReach)continue;
+                        incomingLights.Add(new WatchPost(at,P(sideward*-1),P(along),style,edge.Id+(i/2)*31,i,(float)pitch));
+                        break;
                     }
-                    var at=P(p,ground);
-                    if ((at-lightingCentre).sqrMagnitude>lightingReach*lightingReach ||
-                        access.Parcels.Blocked(p,p,.36) || plan.City.Site.Terrain?.IsWater(p.X,p.Y)==true) continue;
-                    incomingLights.Add(new WatchPost(at,P(inward*(-edgeSide)),P(along),style,edge.Id+(i/2)*31,i,pitch));
                 }
             }
+        }
+
+        bool LampFootClear(CityStreetAccess access,CityPoint p,bool pavement)
+        {
+            var g=plan.City.Graph;
+            // Reject every road interior, including an unrelated one of
+            // greater width. Only the outside 42 cm of a walk is admissible.
+            if(g.InPaving(p,pavement?-.42:.276) || g.Blocked(p.X,p.Y) ||
+                access.Parcels.Blocked(p,p,.36) || lightRail?.Occupied(p,p,.35)==true ||
+                plan.City.Site.Terrain?.IsWater(p.X,p.Y)==true || SignalPostNear(p,1.05) ||
+                NearGateHouse(p,.36) || SealedByWall(p,p))return false;
+            foreach(var join in surveyed)
+            {
+                var line=join.Path(site.Key);
+                double half=join.A==site.Key?join.HalfA:join.HalfB;
+                for(int i=1;i<line.Length;i++)
+                    if(CityGeometry.SegmentDistance(p,line[i-1],line[i],out _)<half+.218)return false;
+            }
+            return true;
         }
 
         static Vector4 LampColour(int style) => style switch

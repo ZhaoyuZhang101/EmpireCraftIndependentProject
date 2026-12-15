@@ -108,7 +108,7 @@ namespace Orbis.Flat
                         b=join.Trim(key,b);
                     }
                     roads.Add(e.Id,r=new Road(e.Id,a,b,e.Class,g.PavedHalfWidth(e.Class),
-                        e.Bridge,e.Era,city.Era,soil,false));
+                        e.Bridge,e.Era,city.Era,soil,false,g));
                 }
                 return r;
             }
@@ -194,7 +194,7 @@ namespace Orbis.Flat
             public Plane Bisect(Plane other) => new Plane((N + other.N) * .5, (c + other.c) * .5);
         }
 
-        const int Cap = 4, Side = Cap + 1, Sectors = Side * 2;
+        const int Cap = 4;
         sealed class Road
         {
             public readonly int Id;
@@ -206,6 +206,9 @@ namespace Orbis.Flat
             public bool Guide => !Motorway && Kind!=StreetClass.Lane && Finish>=Surface.Asphalt && Walk>=.81;
             public readonly CityPoint[] Rim;
             public readonly Plane[] Planes;
+            public readonly Bend Start,End;
+            public readonly int Side,Sectors;
+            public Stripe Pitch;
 
             public readonly bool Join;
             public readonly StreetClass Kind;
@@ -214,10 +217,10 @@ namespace Orbis.Flat
             public JoinedPaint Curve;
 
             public Road(CityStreetGraph graph, StreetEdge e, int era, Color32 soil)
-                : this(e.Id,graph.PA(e),graph.PB(e),e.Class,graph.PavedHalfWidth(e.Class),e.Bridge,e.Era,era,soil,false) { }
+                : this(e.Id,graph.PA(e),graph.PB(e),e.Class,graph.PavedHalfWidth(e.Class),e.Bridge,e.Era,era,soil,false,graph) { }
 
             public Road(int id,CityPoint start,CityPoint end,StreetClass kind,double half,bool bridge,
-                int built,int era,Color32 soil,bool join)
+                int built,int era,Color32 soil,bool join,CityStreetGraph graph=null)
             {
                 Kind=kind;
                 Join=join;
@@ -252,19 +255,38 @@ namespace Orbis.Flat
                     Finish = kind == StreetClass.Expressway ? Surface.Motorway : lane || local ? Surface.Asphalt : Surface.Avenue;
                     Stone = lane || local ? C(133, 130, 122) : C(105, 105, 101);
                 }
+                // Only a bend's exposed arc needs extra facets. The buried side of
+                // each cap keeps its original four clipping planes. At most 30
+                // facets per road, including both sides (see Subtract's bitset).
+                Start=InspectBend(graph,this,false);
+                End=InspectBend(graph,this,true);
+                Side=End.Count+1;
+                Sectors=Side+Start.Count+1;
                 Rim = new CityPoint[Sectors]; Planes = new Plane[Sectors];
-                for (int i = 0; i <= Cap; i++)
-                {
-                    double t = i * (Math.PI / Cap);
-                    var offset = (U * Math.Sin(t) - L * Math.Cos(t)) * Half;
-                    Rim[1 + i] = B + offset;
-                    Rim[(Side + 1 + i) % Sectors] = A - offset;
-                }
+                AddEnd(0,End,B,U);
+                AddEnd(Side,Start,A,U*-1);
                 for (int i = 0; i < Sectors; i++)
                 {
                     var normal = (Rim[i] - Rim[(i + 1) % Sectors]).Normalized.Perp;
-                    normal *= 1 / (Walk * (i % Side == 0 ? 1 : Math.Cos(.5 * Math.PI / Cap)));
+                    if(i==0 || i==Side)normal*=1/Walk;
+                    else
+                    {
+                        // The cap can have unequal angular steps. Its affine
+                        // radial distance has to reach zero at the same axis.
+                        double chord=CityPoint.Dot(normal,Rim[i]-(i<Side?B:A));
+                        normal*=Half/(Walk*chord);
+                    }
                     Planes[i] = new Plane(normal, -CityPoint.Dot(Rim[i], normal));
+                }
+
+                void AddEnd(int first,Bend bend,CityPoint centre,CityPoint axis)
+                {
+                    for(int k=0;k<=bend.Count;k++)
+                    {
+                        double t=bend.Bearing(k);
+                        var offset=(axis*Math.Sin(t)-axis.Perp*Math.Cos(t))*Half;
+                        Rim[(first+1+k)%Sectors]=centre+offset;
+                    }
                 }
             }
 
@@ -325,7 +347,7 @@ namespace Orbis.Flat
             // The portion where every neighbour plane lies below this facet is convex.
             // Test separation first so distant caps don't split a long straight street.
             int cuts = 0;
-            for (int i = 0; i < Sectors; i++)
+            for (int i = 0; i < neighbour.Sectors; i++)
             {
                 Plane test = neighbour.Planes[i] - face;
                 bool pos = false, neg = false;
@@ -340,7 +362,7 @@ namespace Orbis.Flat
             }
             int start = pieces.Count;
             var rest = polygon;
-            for (int i = 0; i < Sectors && rest.Count >= 3; i++)
+            for (int i = 0; i < neighbour.Sectors && rest.Count >= 3; i++)
             {
                 if ((cuts & (1 << i)) == 0) continue;
                 var inside = Rent(); var outside = Rent();
@@ -412,7 +434,7 @@ namespace Orbis.Flat
         static RoundCap RoundBend(Road road, int sector, List<Road> near)
         {
             if (road.Tracks || road.Bridge) return default;
-            bool end = sector < Side;
+            bool end = sector < road.Side;
             var at = end ? road.B : road.A;
             var along = end ? road.U : road.U * -1;
             foreach (var other in near)
@@ -424,7 +446,7 @@ namespace Orbis.Flat
                 else continue;
                 double turn = CityPoint.Cross(along, next);
                 if (CityPoint.Dot(along, next) <= CapCos + 1e-6 || Math.Abs(turn) < .001 ||
-                    (turn > 0) != (sector % Side == 1)) continue;
+                    (turn > 0) != (sector == (end ? 1 : road.Side + 1))) continue;
                 int side = turn > 0 ? -1 : 1;
                 var a = along.Perp * side;
                 var b = next.Perp * side;
@@ -457,13 +479,16 @@ namespace Orbis.Flat
 
         void Street(Road road, List<Road> neighbours, int era, List<Road> nearby)
         {
+            int Side=road.Side,Sectors=road.Sectors;
             for (int i = 0; i < Sectors; i++)
             {
                 // A marking break inside a straight street is not a new
                 // cul-de-sac. Its two rectangular arms share a flush edge.
                 if(i!=0 && i!=Side && (i<Side ? road.OpenEnd : road.OpenStart))continue;
                 Plane plane = road.Planes[i];
-                var cap = (i % Side == 1 || i % Side == Cap) ? RoundBend(road, i, nearby) : default;
+                int first=i<Side?0:Side;
+                var bend=i<Side?road.End:road.Start;
+                var cap = bend.Count==Cap && (i-first==1 || i-first==Cap) ? RoundBend(road, i, nearby) : default;
                 var poly = Rent();
                 if (i == 0) poly.Add(road.A);
                 else if (i == Side) poly.Add(road.B);
@@ -544,7 +569,7 @@ namespace Orbis.Flat
                 foreach (var other in neighbours)
                 {
                     if (Math.Abs(CityPoint.Dot(road.U, other.U)) > .9) continue;
-                    for (int i = 0; i <= Side && rest.Count >= 3; i += Side)
+                    for (int i = 0; i <= other.Side && rest.Count >= 3; i += other.Side)
                     {
                         Plane side = other.Planes[i], gap = side - plane;
                         // Locate the full corner before testing this clipped piece: cuts by
@@ -699,6 +724,13 @@ namespace Orbis.Flat
                 // Setts continue across collinear splits. Paint is local to the link so it
                 // can stop short of a crossing. Both origins belong to the survey, never the view.
                 if (!marked && !guide) tex.x = (float)CityPoint.Dot(p, r.U);
+                else if(marked && ((tex.x < -r.Length*.5-.00001 && r.Start.Through) ||
+                    (tex.x > r.Length*.5+.00001 && r.End.Through)))
+                {
+                    // An outer lane follows the radius of the exposed arc,
+                    // rather than the projection on the incoming road axis.
+                    tex.y=(float)(Math.Sign(tex.y)*Math.Max(0,r.Half+(d-1)*r.Walk));
+                }
                 else if(r.Join)
                 {
                     // Both sides of a bend assign the same station to the
