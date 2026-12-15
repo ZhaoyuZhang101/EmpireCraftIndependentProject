@@ -6,46 +6,53 @@ namespace Orbis.Flat
 {
     public sealed partial class CityFarm
     {
-        // A change in property lines never sells cargo still on the way home.
-        TownCargo transit;
+        // A changed boundary retires the claim, not the person with a
+        // load on their shoulder. Keep the worker and the remaining walk.
+        readonly List<FarmPlot> carriers=new(MaxCrew);
+        public int OrderCount=>plots.Count+carriers.Count;
+        public FarmPlot OrderAt(int index)=>index<plots.Count?plots[index]:carriers[index-plots.Count];
+        TownCargo transit; // unassigned, aggregate loads in early FRM1 records
         double remaining;
-        public bool Returning=>!transit.IsEmpty;
+        public bool Returning=>!transit.IsEmpty || carriers.Count!=0;
+
         void TransferLoads(CityFarm target)
         {
             target.transit=transit;target.remaining=remaining;
+            foreach(var carrier in carriers)target.carriers.Add(carrier);
             foreach(var plot in plots)
             {
                 if(plot.Cargo.IsEmpty || target.plots.Contains(plot))continue;
-                target.transit.Wood+=plot.Cargo.Wood;
-                target.transit.Fruit+=plot.Cargo.Fruit;
-                target.transit.Grain+=plot.Cargo.Grain;
-                target.remaining=Math.Max(target.remaining,plot.Phase==FarmPhase.Returning?
-                    plot.Duration-plot.Elapsed+2.5:plot.Phase==FarmPhase.Unloading?plot.Duration-plot.Elapsed:Travel(plot,true)+2.5);
+                if(plot.Phase is not (FarmPhase.Returning or FarmPhase.Unloading))
+                    Back(plot);
+                target.carriers.Add(plot);
             }
         }
-        void AdvanceLoads(WorldData world,double seconds,int realm,int city)
-        {
-            if(!Returning)return;
-            remaining=Math.Max(0,remaining-seconds);
-            if(remaining>0)return;
-            FlatHarvestResources.StoreCargo(world,realm,city,transit);
-            transit=default;
-        }
         const int Magic=0x314d5246; // FRM1 optional trailer of a TownWork entry
+        const int Carriers=0x324d5246;
+        const int Stones=0x334d5246;
         public void Write(BinaryWriter w)
         {
-            w.Write(Magic);
+            bool stones=false;
+            for(int i=0;i<OrderCount && !stones;i++)
+            {
+                var p=OrderAt(i);
+                stones=p.StoneKey>=0 || p.Cargo.Stone!=0 || p.Task==FarmTask.GatherStone;
+            }
+            w.Write(stones?Stones:carriers.Count==0?Magic:Carriers);
             w.Write(Chart.Longitude);w.Write(Chart.Latitude);w.Write(Chart.Unit);
             w.Write(Depot.X);w.Write(Depot.Y);
             w.Write(transit.Wood);w.Write(transit.Fruit);w.Write(transit.Grain);w.Write(remaining);
             w.Write(plots.Count);
-            foreach(var p in plots)
+            if(stones || carriers.Count>0)w.Write((byte)carriers.Count);
+            for(int i=0;i<OrderCount;i++)
             {
+                var p=OrderAt(i);
                 w.Write(p.Centre.X);w.Write(p.Centre.Y);w.Write(p.Axis.X);w.Write(p.Axis.Y);
                 w.Write(p.HalfWidth);w.Write(p.HalfDepth);
                 w.Write((byte)p.Phase);w.Write((byte)p.Task);w.Write((sbyte)p.Worker);
                 w.Write(p.TreeKey);w.Write(p.Target.X);w.Write(p.Target.Y);
                 w.Write(p.Cargo.Wood);w.Write(p.Cargo.Fruit);w.Write(p.Cargo.Grain);
+                if(stones){w.Write(p.StoneKey);w.Write(p.Cargo.Stone);}
                 w.Write(p.Elapsed);w.Write(p.Duration);w.Write(p.Sown);w.Write((byte)((p.Cleared?1:0)|(p.Tilled?2:0)));w.Write(p.Deliveries);
                 w.Write(p.Uprooted?.Count??0);
                 if(p.Uprooted!=null)foreach(int key in p.Uprooted)w.Write(key);
@@ -63,27 +70,39 @@ namespace Orbis.Flat
                 return c;
             }
             bool Slot(int k)=>k>=0 && k/FlatPhysicalTrees.SlotsPerTile<worldSize;
-            Require(r.ReadInt32()==Magic);
+            int tag=r.ReadInt32();
+            Require(tag==Magic || tag==Carriers || tag==Stones);
             var chart=new FarmChart(r.ReadDouble(),r.ReadDouble(),r.ReadDouble());
             var farm=new CityFarm(chart,Point()){transit=Cargo(100000),remaining=r.ReadDouble()};
             Require(farm.remaining>=0 && farm.remaining<50000);
-            int count=r.ReadInt32();Require((uint)count<=64);
+            int count=r.ReadInt32();Require((uint)count<=256);
+            int returning=tag!=Magic?r.ReadByte():0;
+            Require(returning<=MaxCrew);
             int busy=0;
-            for(int i=0;i<count;i++)
+            for(int i=0;i<count+returning;i++)
             {
                 var p=new FarmPlot(chart,Point(),Point(),r.ReadDouble(),r.ReadDouble()){
                     Phase=(FarmPhase)r.ReadByte(),Task=(FarmTask)r.ReadByte(),Worker=r.ReadSByte(),
-                    TreeKey=r.ReadInt32(),Target=Point(),Cargo=Cargo(650),Elapsed=r.ReadDouble(),
-                    Duration=r.ReadDouble(),Sown=r.ReadDouble()};
+                    TreeKey=r.ReadInt32(),Target=Point(),Cargo=Cargo(650)};
+                if(tag==Stones)
+                {
+                    p.StoneKey=r.ReadInt32();p.Cargo.Stone=r.ReadInt32();
+                    Require((p.StoneKey==-1 || p.StoneKey>=0 && p.StoneKey/16<worldSize) && (uint)p.Cargo.Stone<=2);
+                }
+                p.Elapsed=r.ReadDouble();p.Duration=r.ReadDouble();p.Sown=r.ReadDouble();
                 int worked=r.ReadByte();
                 Require(worked==0 || worked==1 || worked==3);
                 p.Cleared=worked!=0;
                 p.Tilled=worked==3 || p.Cleared && p.Phase!=FarmPhase.Tilling;
                 p.Deliveries=r.ReadInt32();
-                Require(p.Phase<=FarmPhase.Growing && p.Task<=FarmTask.Harvest && p.Worker>=-1 && p.Worker<MaxCrew &&
+                if(p.Phase==FarmPhase.Lifting || p.Task==FarmTask.GatherStone && p.Worker>=0)
+                    Require(p.Task==FarmTask.GatherStone && p.Phase is FarmPhase.Lifting or FarmPhase.Outbound or FarmPhase.Returning or FarmPhase.Unloading &&
+                        p.StoneKey>=0 && p.TreeKey<0 && !p.Cleared && p.Contains(p.Target,.01));
+                if(p.Cargo.Stone!=0)Require(p.Task==FarmTask.GatherStone && p.Phase is FarmPhase.Returning or FarmPhase.Unloading);
+                Require(p.Phase<=FarmPhase.Lifting && p.Task<=FarmTask.GatherStone && p.Worker>=-1 && p.Worker<MaxCrew &&
                     (p.TreeKey==-1 || Slot(p.TreeKey)) && p.Target.Length<10000 && p.Elapsed>=0 && p.Elapsed<=p.Duration &&
                     p.Duration<50000 && !double.IsInfinity(p.Sown) && (!p.Planted||p.Cleared) &&
-                    p.Deliveries>=0 && farm.Find(p.Key)==null);
+                    p.Deliveries>=0 && (i>=count || farm.Find(p.Key)==null));
                 bool idle=p.Phase is FarmPhase.Survey or FarmPhase.Growing;
                 Require(idle==(p.Worker==-1) && (idle ? p.Cargo.IsEmpty && p.Duration==0:p.Duration>0) &&
                     (p.Phase!=FarmPhase.Growing||p.Planted) && (p.Phase!=FarmPhase.Survey||!p.Planted) &&
@@ -98,7 +117,12 @@ namespace Orbis.Flat
                     p.Uprooted=new List<int>(cuts);
                     for(int j=0;j<cuts;j++){int key=r.ReadInt32();Require(Slot(key)&&!p.Uprooted.Contains(key));p.Uprooted.Add(key);}
                 }
-                farm.plots.Add(p);
+                if(i<count)farm.plots.Add(p);
+                else
+                {
+                    Require(p.Worker>=0 && !p.Cargo.IsEmpty && p.Phase is FarmPhase.Returning or FarmPhase.Unloading);
+                    farm.carriers.Add(p);
+                }
             }
             return farm;
         }

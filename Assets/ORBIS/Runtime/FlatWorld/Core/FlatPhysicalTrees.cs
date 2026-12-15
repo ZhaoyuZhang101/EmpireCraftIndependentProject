@@ -60,6 +60,7 @@ namespace Orbis.Flat
         }
         sealed class State
         {
+            public HashSet<int> Collected;
             public readonly Dictionary<int,List<FarmPlot>> Fields=new();
             public readonly Dictionary<int, Dates> Dates = new Dictionary<int, Dates>();
             public readonly Dictionary<int, List<FlatTreeFootprint>> Towns = new Dictionary<int, List<FlatTreeFootprint>>();
@@ -589,13 +590,14 @@ namespace Orbis.Flat
                 throw new ArgumentException("A forest can only be copied into the same geographic world.");
             if(!Worlds.TryGetValue(source,out var s))
             {
-                if(Worlds.TryGetValue(destination,out var empty))lock(empty){empty.Dates.Clear();empty.Revision++;}
+                if(Worlds.TryGetValue(destination,out var empty))lock(empty){empty.Dates.Clear();empty.Collected=null;empty.Revision++;}
                 return;
             }
             Dictionary<int,Dates> copy;
-            lock(s)copy=new Dictionary<int,Dates>(s.Dates);
+            HashSet<int> rock;
+            lock(s){copy=new Dictionary<int,Dates>(s.Dates);rock=s.Collected==null?null:new HashSet<int>(s.Collected);}
             var target=Of(destination);
-            lock(target){target.Dates.Clear();foreach(var pair in copy)target.Dates.Add(pair.Key,pair.Value);target.Revision++;}
+            lock(target){target.Collected=rock;target.Dates.Clear();foreach(var pair in copy)target.Dates.Add(pair.Key,pair.Value);target.Revision++;}
         }
     }
 }

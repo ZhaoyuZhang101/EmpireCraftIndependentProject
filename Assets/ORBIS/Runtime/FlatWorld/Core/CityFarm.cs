@@ -36,8 +36,8 @@ namespace Orbis.Flat
         }
     }
 
-    public enum FarmPhase : byte { Survey, Outbound, Picking, Felling, Grubbing, Tilling, Sowing, Reaping, Returning, Unloading, Growing }
-    public enum FarmTask : byte { Clear, Prepare, Harvest }
+    public enum FarmPhase : byte { Survey, Outbound, Picking, Felling, Grubbing, Tilling, Sowing, Reaping, Returning, Unloading, Growing, Lifting }
+    public enum FarmTask : byte { Clear, Prepare, Harvest, GatherStone }
 
     // One reserved work slot per parcel. In particular, cargo in transit is
     // neither standing timber nor a stockpile entry.
@@ -55,6 +55,7 @@ namespace Orbis.Flat
         public int Worker {get;internal set;}=-1;
         public FarmPhase Phase {get;internal set;}
         public FarmTask Task {get;internal set;}
+        public int StoneKey {get;internal set;}=-1;
         public int TreeKey {get;internal set;}=-1;
         public CityPoint Target {get;internal set;}
         public TownCargo Cargo;
@@ -120,6 +121,7 @@ namespace Orbis.Flat
         public int ReadyCount { get { int n=0;foreach(var p in plots)if(p.Cleared)n++;return n; } }
         public int Revision {get;private set;}
         List<FlatTreeInstance> trees;
+        List<SurfaceStone> stones;
         WorldData registered;
         CityFarm(FarmChart chart,CityPoint depot)
         {
@@ -222,11 +224,33 @@ namespace Orbis.Flat
             return start+across*(reverse?plot.Row-travel:travel)+along*(row*step+Math.Max(0,at-plot.Row));
         }
 
+        bool FindStone(WorldData world,FarmPlot plot)
+        {
+            stones??=new List<SurfaceStone>();
+            FlatPhysicalTrees.CollectStones(world,plot.Location.X,plot.Location.Y,(plot.Radius+.02)*Chart.Unit,stones);
+            plot.StoneKey=-1;
+            double distance=double.MaxValue;
+            foreach(var stone in stones)
+            {
+                if(stone.Units==0)continue;
+                var p=Chart.Local(stone.Longitude,stone.Latitude);
+                if(!plot.Contains(p))continue;
+                double d=CityPoint.Distance(p,Depot);
+                if(d>=distance)continue;
+                plot.StoneKey=stone.Key;plot.Target=p;distance=d;
+            }
+            stones.Clear();
+            return plot.StoneKey>=0;
+        }
+
         void Send(WorldData world,FarmPlot plot,int worker)
         {
             plot.Worker=worker;
-            plot.Task=plot.Planted?FarmTask.Harvest:!plot.Cleared && FindTree(world,plot)?FarmTask.Clear:FarmTask.Prepare;
-            if(plot.Task!=FarmTask.Clear){plot.TreeKey=-1;plot.Target=Pass(plot,0,out _);}
+            plot.StoneKey=-1;
+            plot.Task=plot.Planted ? FarmTask.Harvest :
+                !plot.Cleared && FindTree(world,plot) ? FarmTask.Clear :
+                !plot.Cleared && FindStone(world,plot) ? FarmTask.GatherStone : FarmTask.Prepare;
+            if(plot.Task is FarmTask.Harvest or FarmTask.Prepare){plot.TreeKey=-1;plot.Target=Pass(plot,0,out _);}
             plot.Set(FarmPhase.Outbound,Travel(plot,false));
         }
         double Travel(FarmPlot plot,bool heavy)=>Math.Max(1.8,CityPoint.Distance(Depot,plot.Target)*(heavy?1.04:.81));
@@ -235,8 +259,17 @@ namespace Orbis.Flat
         {
             if(!plot.Cleared)
             {
-                // A new stand may have matured during the walk to the headland.
-                if(FindTree(world,plot)){plot.Task=FarmTask.Clear;plot.Set(FarmPhase.Outbound,Travel(plot,false));return;}
+                // A new stand may have matured during the walk. Older saves
+                // can also have a hand here before the first rock survey.
+                // Finish the walk home before collecting the right tools.
+                var arrival=plot.Target;
+                if(FindTree(world,plot) || FindStone(world,plot))
+                {
+                    plot.Target=arrival;
+                    plot.TreeKey=plot.StoneKey=-1;
+                    Back(plot);
+                    return;
+                }
                 plot.Cleared=true;
                 plot.Uprooted=null;
                 FlatPhysicalTrees.BindField(world,plot);
@@ -251,11 +284,19 @@ namespace Orbis.Flat
             switch(plot.Phase)
             {
                 case FarmPhase.Outbound:
+                    if(plot.Task==FarmTask.GatherStone){plot.Set(FarmPhase.Lifting,4);break;}
                     if(plot.Task==FarmTask.Prepare){Till(world,plot);break;}
                     if(plot.Task==FarmTask.Harvest){plot.Set(FarmPhase.Reaping,Math.Max(8,plot.RunLength*.82));break;}
                     if(!Standing(world,plot,out var tree))plot.Set(FarmPhase.Grubbing,3.6);
                     else if(tree.FruitReady)plot.Set(FarmPhase.Picking,3.6);
                     else plot.Set(FarmPhase.Felling,Math.Clamp(4+tree.HeightInTiles*21,4,12));
+                    break;
+                case FarmPhase.Lifting:
+                    if(FlatPhysicalTrees.TryStone(world,plot.StoneKey,out var rock) &&
+                        plot.Contains(Chart.Local(rock.Longitude,rock.Latitude)) &&
+                        CityPoint.Distance(Chart.Local(rock.Longitude,rock.Latitude),plot.Target)<.05)
+                        FlatPhysicalTrees.TakeStone(world,plot.StoneKey,out plot.Cargo.Stone);
+                    Back(plot);
                     break;
                 case FarmPhase.Picking:
                     if(Standing(world,plot,out tree))
@@ -296,7 +337,7 @@ namespace Orbis.Flat
                         plot.Deliveries++;
                         plot.Cargo=default;
                     }
-                    plot.TreeKey=-1;plot.Worker=-1;
+                    plot.TreeKey=plot.StoneKey=-1;plot.Worker=-1;
                     plot.Set(plot.Planted?FarmPhase.Growing:FarmPhase.Survey);
                     break;
                 default:throw new InvalidOperationException("Missing field worker");
@@ -355,21 +396,48 @@ namespace Orbis.Flat
             Rebind(world);
             // Shared event clock, independent of frame subdivision. Inactive
             // fields cost one bounded scan per shift, never one update per tree.
-            AdvanceLoads(world,seconds,realm,city);
+            if(!transit.IsEmpty)
+            {
+                // Older records did not retain the worker slot. Finish this
+                // single aggregate trip before releasing the anonymous crew.
+                double used=Math.Min(seconds,remaining);
+                seconds-=used;remaining-=used;
+                if(remaining>0)return;
+                FlatHarvestResources.StoreCargo(world,realm,city,transit);
+                transit=default;
+                if(secondsPerDay>0)day+=used/secondsPerDay;
+            }
             int limit=Math.Min(workers,MaxCrew);
             while(seconds>1e-8)
             {
                 int busy=0;
                 double step=seconds;
-                foreach(var p in plots)if(p.Worker>=0)
+                for(int j=0;j<OrderCount;j++)
                 {
+                    var p=OrderAt(j);
+                    if(p.Worker<0)continue;
                     busy|=1<<p.Worker;
                     if(p.Worker<limit)step=Math.Min(step,Math.Max(0,p.Duration-p.Elapsed));
                 }
                 for(int i=0;i<limit;i++)
                 {
                     if((busy&(1<<i))!=0)continue;
+                    // A smaller crew can take over an unfinished trip. Give
+                    // paid-for cargo priority over a new survey.
                     FarmPlot next=null;
+                    for(int j=OrderCount-1;j>=0;j--)
+                    {
+                        var pending=OrderAt(j);
+                        if(pending.Worker>=limit){next=pending;break;}
+                    }
+                    if(next!=null)
+                    {
+                        busy&=~(1<<next.Worker);
+                        next.Worker=i;
+                        busy|=1<<i;
+                        step=Math.Min(step,Math.Max(0,next.Duration-next.Elapsed));
+                        continue;
+                    }
                     foreach(var p in plots)
                     {
                         if(p.Worker>=0)continue;
@@ -399,6 +467,14 @@ namespace Orbis.Flat
                     if(p.Worker<0 || p.Worker>=limit)continue;
                     p.Elapsed+=step;
                     if(p.Elapsed+1e-8>=p.Duration)Next(world,p,day,realm,city,yield);
+                }
+                for(int j=carriers.Count-1;j>=0;j--)
+                {
+                    var p=carriers[j];
+                    if(p.Worker>=limit)continue;
+                    p.Elapsed+=step;
+                    if(p.Elapsed+1e-8>=p.Duration)Next(world,p,day,realm,city,yield);
+                    if(p.Worker<0)carriers.RemoveAt(j);
                 }
                 seconds-=step;
             }

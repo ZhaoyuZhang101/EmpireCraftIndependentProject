@@ -26,10 +26,12 @@ namespace Orbis.Flat
             bool inventory = state != null && (gathering || affected != 0 || state.LastSettledCoreMonth >= 0
                 || HasStock(state.Camp) || state.Realms.Values.Any(HasStock) || state.Cities.Values.Any(HasStock));
             bool trees = FlatPhysicalTrees.HasChanges(w);
-            if (!inventory && !trees && w.TownWork.Count == 0 && w.HabitatSurveyDay.Count == 0) return null;
+            var stones=FlatPhysicalTrees.CollectedStones(w);
+            if (stones.Length==0 && !inventory && !trees && w.TownWork.Count == 0 && w.HabitatSurveyDay.Count == 0) return null;
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream);
-            writer.Write((byte)(gathering ? 2 : inventory ? 1 : 0));
+            // The rock trailer is absent from unmodified town saves.
+            writer.Write((byte)((gathering ? 2 : inventory ? 1 : 0) | (stones.Length>0?4:0)));
             if (inventory)
             {
                 writer.Write(state.LastSettledCoreMonth);
@@ -58,6 +60,11 @@ namespace Orbis.Flat
             foreach (int key in w.HabitatSurveyDay.Keys.OrderBy(k => k))
             {
                 writer.Write(key); writer.Write(w.HabitatSurveyDay[key]);
+            }
+            if(stones.Length>0)
+            {
+                writer.Write(stones.Length);
+                foreach(int key in stones)writer.Write(key);
             }
             writer.Flush();
             Require(stream.Length <= MaxBytes, "Town save exceeds size limit");
@@ -131,6 +138,8 @@ namespace Orbis.Flat
             using var stream = new MemoryStream(data, false);
             using var reader = new BinaryReader(stream);
             byte schema=reader.ReadByte();
+            bool stones=(schema&4)!=0;
+            schema=(byte)(schema&~4);
             Require(schema<=2,"Unknown town stock schema");
             bool gathering=schema==2;
             if (schema!=0)
@@ -167,6 +176,7 @@ namespace Orbis.Flat
                 int key = reader.ReadInt32(), day = Amount(reader);
                 Require(w.HabitatSurveyDay.TryAdd(key, day), "Duplicate habitat survey");
             }
+            if(stones)FlatPhysicalTrees.RestoreStones(w,reader);
             Require(stream.Position == stream.Length, "Unexpected town data");
             w.PendingTownStores = null;
         }
