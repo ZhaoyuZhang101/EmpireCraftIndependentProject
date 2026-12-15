@@ -280,11 +280,18 @@ namespace Orbis.Flat
             if (all != null)
                 foreach (var other in all)
                 {
-                    if (other == null || other == site || other.Village || other.Scale <= 0) continue;
+                    // A catalogue refresh may replace every TownSite. Even two
+                    // surveys of the same address can round-trip through the
+                    // globe a few millimetres apart. It is never a new market.
+                    if (other == null || other.Key == site.Key || other.Village || other.Scale <= 0) continue;
                     var v = site.LocalMetres(other.Location);
                     if (v.sqrMagnitude > 1e-6f && !float.IsNaN(v.x)) near.Add((v.magnitude, Math.Atan2(v.y, v.x)));
                 }
-            near.Sort((a, b) => a.distance.CompareTo(b.distance));
+            near.Sort((a,b)=>
+            {
+                int d=a.distance.CompareTo(b.distance);
+                return d!=0 ? d : a.bearing.CompareTo(b.bearing);
+            });
             return near;
         }
 

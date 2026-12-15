@@ -1,0 +1,191 @@
+using System;
+using System.Collections.Generic;
+using System.Runtime.CompilerServices;
+using UnityEngine;
+
+namespace Orbis.Flat
+{
+    internal sealed partial class TownRoadNetwork
+    {
+        // Paths may arrive one frame after the station. Do not freeze a
+        // half loaded atlas for the rest of a visit. No frame number or
+        // vehicle animation is part of this key.
+        internal int ChartRevision
+        {
+            get
+            {
+                int h=StreetMaps?.StreetRevision??0;
+                void Add(int k)=>h=unchecked(h*397^k);
+                foreach(var service in passengerPrint)
+                {
+                    Add(RuntimeHelpers.GetHashCode(service.path.Track));
+                    Add(service.path.MaskRevision);
+                }
+                foreach(var pair in junctions)
+                {
+                    var joint=pair.Value;
+                    Add(RuntimeHelpers.GetHashCode(joint));Add(joint.Surfaces.Count);
+                }
+                foreach(var link in links)
+                    if(link.Open && !link.Building && link.Road!=null)Add(RuntimeHelpers.GetHashCode(link.Road));
+                return h;
+            }
+        }
+
+        // The small list of published immutable street surveys survives an
+        // eviction. All expensive reprojection runs on the drawing worker.
+        internal sealed class ChartSnapshot
+        {
+            internal readonly CityAtlasRegion Region=new();
+            internal readonly List<(TownSite site,CityStreetAccess access)> Nearby=new();
+            internal readonly TownSite Focus;
+            internal ChartSnapshot(TownSite focus){Focus=focus;}
+            internal CityAtlasRegion Project()
+            {
+                Nearby.Sort((a,b)=>a.site.Key.CompareTo(b.site.Key));
+                foreach(var next in Nearby)
+                    if(next.site.Key!=Focus.Key && !next.access.Pioneer)
+                        next.access.ProjectInto(Region,Focus,next.site);
+                return Region;
+            }
+        }
+
+        internal ChartSnapshot CaptureChart(TownSite site,bool modern)
+        {
+            if(site==null || site.Scale<=0 || StreetMaps==null)return null;
+            var chart=new ChartSnapshot(site);
+            double radius=CityViewTerrain.MapHalfExtent*1.46*site.Scale;
+            StreetMaps.Surroundings(site.Location,radius,chart.Nearby);
+            if(modern)chart.Region.Rails.AddRange(CityApproaches(site));
+            foreach(var link in links)
+            {
+                if(!link.Open || link.Building || link.Road==null || link.Road.BuiltProgress<.99999f ||
+                   link.RejectedA!=null || link.RejectedB!=null)continue;
+                link.Road.ExportStreet(site,chart.Region,link.A.Village || link.B.Village?StreetClass.Street:StreetClass.Trunk);
+            }
+            foreach(var pair in junctions)
+            {
+                var joint=pair.Value;
+                if(!joint.Passable || StreetMaps.Access(pair.Key.Item1)!=joint.Left ||
+                    StreetMaps.Access(pair.Key.Item2)!=joint.Right)continue;
+                joint.Walk?.ExportStreet(site,chart.Region,joint.Market?StreetClass.Street:StreetClass.Trunk);
+                foreach(var side in joint.Surfaces)side.ExportStreet(site,chart.Region,StreetClass.Street);
+            }
+            return chart;
+        }
+
+        // Copy only published geometry in the city chart. A buried stretch
+        // must not reappear on the surface when a camera changes projection.
+        internal CityAtlasRail[] CityApproaches(TownSite site)
+        {
+            if(site==null || site.Scale<=0 || site.Village || passengerPrint.Count==0)
+                return Array.Empty<CityAtlasRail>();
+            var result=new List<CityAtlasRail>();
+            foreach(var item in passengerPrint)
+            {
+                var path=item.path;
+                if(!path.Track.PassengerLandConnected)continue;
+                // The globe can show part of a remote line before the off-
+                // screen town has loaded. Never end at an invented station
+                // inside the panorama, whose viewport is independent.
+                double radius=CityViewTerrain.MapHalfExtent*1.46*site.Scale;
+                if(path.Left?.Railway==null && Separation(site.Location,path.A)<radius ||
+                   path.Right?.Railway==null && Separation(site.Location,path.B)<radius)continue;
+                path.Track.ExportRail(site,result,false);
+                foreach(var tunnel in path.Tunnels)tunnel.ExportRail(site,result,true);
+            }
+            return result.ToArray();
+        }
+    }
+
+    internal sealed partial class CityStreetAccess
+    {
+        internal void ProjectInto(CityAtlasRegion chart,TownSite focus,TownSite source)
+        {
+            CityPoint Convert(CityPoint p)
+            {
+                var v=focus.LocalMetres(source.Offset(new Vector2((float)p.X,(float)p.Y)));
+                return new CityPoint(v.x,v.y);
+            }
+            void Add(Edge e,bool bridge)
+            {
+                chart.Streets.Add(new CityAtlasRegion.Street(Convert(e.A),Convert(e.B),e.Kind,bridge));
+            }
+            foreach(var edge in roads)Add(edge,false);
+            foreach(var edge in Crossings)Add(edge,true);
+            Parcels.VisitFootprints(poly=>
+            {
+                var copy=new CityPoint[poly.Length];
+                for(int i=0;i<poly.Length;i++)copy[i]=Convert(poly[i]);
+                chart.Roofs.Add(copy);
+            });
+            CityPoint? station=null;
+            CityPoint axis=default;
+            if(Railway is CityRailTerminal stop)
+            {
+                station=Convert(stop.Stop);
+                axis=(Convert(stop.Stop+stop.Axis)-station.Value).Normalized;
+                if(!stop.Covered)
+                {
+                    // Include the complete reserved station roadbed. The
+                    // shared through service deliberately omits these rows.
+                    var bed=new List<CityPoint>();
+                    double from=-stop.NegativeReach,to=stop.PositiveReach;
+                    for(double d=from;d<0;d+=8)bed.Add(Convert(stop.Stop+stop.Axis*d));
+                    bed.Add(station.Value);
+                    for(double d=8;d<to;d+=8)bed.Add(Convert(stop.Stop+stop.Axis*d));
+                    if(to>0)bed.Add(Convert(stop.Stop+stop.Axis*to));
+                    if(bed.Count>1)chart.Rails.Add(new CityAtlasRail(bed.ToArray(),false));
+                }
+            }
+            chart.Towns.Add(new CityAtlasRegion.Town(source.Name,Convert(default),station,axis,Railway?.Covered==true));
+        }
+    }
+
+    public sealed partial class TownMapRoad
+    {
+        internal void ExportStreet(TownSite site,CityAtlasRegion chart,StreetClass kind)
+        {
+            if(disposed || rows.Length<2 || builtProgress<.99999f)return;
+            double limit=CityViewTerrain.MapHalfExtent*1.46*site.Scale;
+            if(TownRoadNetwork.Separation(site.Location,rows[0].Center)>limit+length)return;
+            int span=0;
+            var a=Local(site,rows[0].Center);
+            for(int i=1;i<rows.Length;i++)
+            {
+                var b=Local(site,rows[i].Center);
+                double along=(rows[i-1].Distance+rows[i].Distance)*.5/tileAngle;
+                while(span<crossings.Count && along>crossings[span].to)span++;
+                bool bridge=span<crossings.Count && along>=crossings[span].from;
+                if((dryJoin[i] || bridge) && sharedSpansHidden?[i]!=true &&
+                   (b-a).Length>.001 && (Math.Min(a.Length,b.Length)*site.Scale<limit+rows[i].Distance-rows[i-1].Distance))
+                    chart.Streets.Add(new CityAtlasRegion.Street(a,b,kind,bridge,true));
+                a=b;
+            }
+        }
+
+        internal void ExportRail(TownSite site,List<CityAtlasRail> result,bool tunnel)
+        {
+            if(disposed || rows.Length<2 || railRows==null)return;
+            // dryJoin includes the rail publication and common-line ownership
+            // masks. stripMask additionally clips to the active world camera
+            // and therefore cannot be used to build an independent map.
+            var limit=CityViewTerrain.MapHalfExtent*1.46*site.Scale;
+            List<CityPoint> piece=null;
+            void Flush()
+            {
+                if(piece?.Count>1)result.Add(new CityAtlasRail(piece.ToArray(),tunnel));
+                piece=null;
+            }
+            for(int i=1;i<rows.Length;i++)
+            {
+                if(!dryJoin[i] || TownRoadNetwork.Separation(site.Location,rows[i].Center)>
+                    limit+rows[i].Distance-rows[i-1].Distance)
+                {Flush();continue;}
+                if(piece==null)piece=new List<CityPoint>{Local(site,rows[i-1].Center)};
+                piece.Add(Local(site,rows[i].Center));
+            }
+            Flush();
+        }
+    }
+}

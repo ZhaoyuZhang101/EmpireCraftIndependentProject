@@ -25,7 +25,7 @@ namespace Orbis.Flat
         static readonly long SurveyBudgetTicks = Math.Max(1L, System.Diagnostics.Stopwatch.Frequency * 2 / 1000);
         const float NearFrom = .10f, NearFull = .22f;   // pixels per city metre at which the near picture fades in
 
-        sealed class Painted { public bool NearOnly; public int Built = -1, Building = -1; public CityStreetAccess Access; public CityParcelIndex Paving; public byte[] Far, Near; public float Half; public int Era, Step, NearSize; public long Siege, Works; public List<(CityPoint at, float half, byte[] rgba)> Outposts; public CityViewResult Result; public Exception Error; }
+        sealed class Painted { public CitySite SurveyedSite; public bool NearOnly; public int Built = -1, Building = -1; public CityStreetAccess Access; public CityParcelIndex Paving; public byte[] Far, Near; public float Half; public int Era, Step, NearSize; public long Siege, Works; public List<(CityPoint at, float half, byte[] rgba)> Outposts; public CityViewResult Result; public Exception Error; }
 
         // A finished upload relinquishes its CPU image. One spare per common
         // resolution bounds idle storage to 17 MiB, shared with the moving window.
@@ -115,6 +115,7 @@ namespace Orbis.Flat
             public int LastPreview=int.MinValue;
             public CityFacilitySnapshot Facilities; public long TaskWorks, ShownWorks, KeptWorks;
             public CityViewTerrain.Survey Survey;
+            public CitySite SurveyedSite;
             public List<Entry> Outposts; public CityPoint? Centre;
             public bool PioneerMode;
             public int LastPaid = -1, LastPaidSites = -1;
@@ -394,7 +395,7 @@ namespace Orbis.Flat
                     // Keep displaying the previous picture until the replacement is complete.
                     DiscardUpload(e);
                     if (edgeTown == e) ClearEdge();
-                    e.Survey = null; e.Task = null; e.Kept = null;
+                    e.Survey = null; e.SurveyedSite = null; e.Task = null; e.Kept = null;
 #if UNITY_EDITOR
                     e.Pending=null;
 #endif
@@ -544,6 +545,7 @@ namespace Orbis.Flat
                     var result = kept ?? CityViewBuilder.Grow(citySite, name, plan, modelSizes, facilities?.Plots, contracts: facilities?.Contracts,
                         planning: facilities?.Districts?.HasOrders==true ? facilities.Districts : null, market: facilities?.Market ?? default);
                     if (result.Error != null) throw result.Error;
+                    painted.SurveyedSite=result.City.Site;
 #if UNITY_EDITOR
                     if(timing!=null)timing.Layout=timing.Age;
 #endif
@@ -645,6 +647,7 @@ namespace Orbis.Flat
                     // Never pair the replacement with a near map from the old layout.
                     if (e.Near && painted.Near == null)
                     { UnityEngine.Object.Destroy(e.Near); e.Near = null; e.WantNear = false; }
+                    e.SurveyedSite=painted.SurveyedSite;
                     e.ShownFields=e.TaskFields;
                     e.ShownEra = painted.Era; e.ShownSiege = painted.Siege; e.ShownWorks = e.KeptWorks = painted.Works;
                     if (e.Outposts != null) { foreach (var patch in e.Outposts) Release(patch); e.Outposts.Clear(); }
