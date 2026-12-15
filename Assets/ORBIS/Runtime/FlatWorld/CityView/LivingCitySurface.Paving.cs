@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using UnityEngine;
 
@@ -11,12 +12,23 @@ namespace Orbis.Flat
 #if UNITY_EDITOR
         internal bool SkipOpenGround;
 #endif
-        System.Collections.Generic.List<(CityPoint a, CityPoint b, float room)> footways;
-        System.Collections.Generic.List<(CityPoint a, CityPoint b)> crossings;
+        List<(CityPoint a, CityPoint b, float room)> footways;
+        List<(CityPoint a, CityPoint b)> crossings;
         Vector3 bedOrigin, bakingAt;
         float bedCoverage, bakingCoverage;
         Task<CityStreetPaving> baking;
+        readonly List<CityStreetJoin> connected=new();
+        CityStreetJoin[] surveyed=Array.Empty<CityStreetJoin>(), inFlight;
+        internal int JoinedSpans {get; private set;}
         bool pavingFailed;
+
+        bool Matches(CityStreetJoin[] links)
+        {
+            if(links==null || connected.Count!=links.Length)return false;
+            for(int i=0;i<links.Length;i++)
+                if(links[i]!=connected[i])return false;
+            return true;
+        }
         internal int DeckCount {get;private set;}
         internal bool Paved => streetBed && streetBed.vertexCount > 0;
 
@@ -24,11 +36,20 @@ namespace Orbis.Flat
         // stream until its successor is uploaded, including while panning across a district.
         void PrepareStreets()
         {
+            connected.Clear();
+            if(plan.Era>=4)(districtOwner??this).Roads?.StreetConnections(site.Key,connected);
             if (baking != null && baking.IsCompleted)
             {
-                if (baking.IsCompletedSuccessfully)
+                if (baking.IsCompletedSuccessfully && Matches(inFlight))
                 {
                     var replacement = baking.Result.CreateMesh();
+                    JoinedSpans=baking.Result.JoinedSpans;
+                    if(!Matches(surveyed) && districtOwner==null)
+                    {
+                        ReleaseRoutes();
+                        ClearTransit();
+                    }
+                    surveyed=inFlight;
                     if (bridgeCasters) UnityEngine.Object.Destroy(bridgeCasters);
                     bridgeCasters=baking.Result.BridgeCasters();
                     DeckCount=baking.Result.BuiltBridges;
@@ -43,24 +64,28 @@ namespace Orbis.Flat
                     bedOrigin = bakingAt;
                     bedCoverage = bakingCoverage;
                 }
-                else
+                else if(!baking.IsCompletedSuccessfully)
                 {
                     pavingFailed = true;
                     Debug.LogWarning("City street surface unavailable: " + baking.Exception?.GetBaseException().Message);
                 }
                 baking = null;
+                inFlight = null;
             }
             if (baking != null || pavingFailed) return;
             var offset = frame.Centre - bedOrigin;
             float reach = Mathf.Min(frame.Radius,plan.Era < 4 ? 1600f : 1120f);
             float required = Mathf.Max(Mathf.Abs(offset.x), Mathf.Abs(offset.z)) + reach;
-            if (streetBed && required <= bedCoverage-64f) return;
+            bool same=Matches(surveyed);
+            if (same && streetBed && required <= bedCoverage-64f) return;
             bakingAt = frame.Centre;
             bakingCoverage = Mathf.Max(510, reach + 240);
             var centre = new CityPoint(bakingAt.x,bakingAt.z);
             float extent = bakingCoverage;
             var snapshot = plan;
-            baking = Task.Run(()=>CityStreetPaving.Bake(snapshot.City,snapshot.Layout,centre,extent));
+            int key=site.Key;
+            var joins=inFlight=same?surveyed:connected.ToArray();
+            baking = Task.Run(()=>CityStreetPaving.Bake(snapshot.City,snapshot.Layout,centre,extent,joins,key));
         }
 
         void DrawStreets(FlatScrollNavigator nav)
@@ -113,7 +138,10 @@ namespace Orbis.Flat
             if (streetBed) UnityEngine.Object.Destroy(streetBed);
             if (bridgeCasters) UnityEngine.Object.Destroy(bridgeCasters);
             streetBed = bridgeCasters = null;
-            DeckCount=0;
+            DeckCount=JoinedSpans=0;
+            surveyed=Array.Empty<CityStreetJoin>();
+            inFlight=null;
+            connected.Clear();
             yardGeo=null;
             yards=null;
             footways = null;

@@ -21,6 +21,45 @@ namespace Orbis.Flat
         }
     }
 
+    internal sealed partial class LivingCitySurface
+    {
+        internal LivingCitySurface ValidationSheet(int key)
+        {
+            if(site.Key==key)return this;
+            return adjoining.Find(n=>n.site.Key==key && n.drawing);
+        }
+
+        internal bool ValidationJoined(CityStreetJoin join) => Array.IndexOf(surveyed,join)>=0;
+
+        internal CityStreetPaving ValidationBake(CityPoint point) =>
+            CityStreetPaving.Bake(plan.City,plan.Layout,point,72,surveyed,site.Key);
+    }
+
+    internal sealed partial class CityStreetPaving
+    {
+        // Inspect the baked triangles, independent of the terrain material,
+        // road colour, shadows, agents and anti-aliasing on the camera pass.
+        internal int ValidationRoad(CityPoint point)
+        {
+            float x=(float)point.X,z=(float)point.Y;
+            static float Side(Vector3 p,Vector3 q,float x,float z)=>
+                (q.x-p.x)*(z-p.z)-(q.z-p.z)*(x-p.x);
+            for(int i=0;i<bridgeIndex;i+=3)
+            {
+                int k=triangles[i];
+                var a=vertices[k];
+                if(a.y<RoadY-.0001f)continue;
+                var b=vertices[triangles[i+1]];
+                var c=vertices[triangles[i+2]];
+                if(x<Mathf.Min(a.x,Mathf.Min(b.x,c.x)) || x>Mathf.Max(a.x,Mathf.Max(b.x,c.x)) ||
+                    z<Mathf.Min(a.z,Mathf.Min(b.z,c.z)) || z>Mathf.Max(a.z,Mathf.Max(b.z,c.z)))continue;
+                if(Side(a,b,x,z)>1e-5f || Side(b,c,x,z)>1e-5f || Side(c,a,x,z)>1e-5f)continue;
+                return a.y>RoadY+.0001f || b.y>RoadY+.0001f || c.y>RoadY+.0001f ? 2 : 1;
+            }
+            return 0;
+        }
+    }
+
     public static partial class LivingCityPlayProbe
     {
         static partial void TryAdditionalSuite(string name,ref Task test)
@@ -28,6 +67,39 @@ namespace Orbis.Flat
             if(name=="Junctions")test=CheckStreetJunctions();
             if(name=="Crowd")test=CheckJunctionCrowd();
             if(name=="Planting")test=CheckStreetPlanting();
+        }
+
+        static void CheckSurfacePair(LivingCitySurface view,TownMapRoad road)
+        {
+            var join=road.StreetJoin;
+            Check(join!=null,"no survey");
+            var a=view.ValidationSheet(join.A);
+            var b=view.ValidationSheet(join.B);
+            Check(a!=null && b!=null && a.ValidationJoined(join) && b.ValidationJoined(join),
+                "joint not shared by both visible street meshes");
+            var p=a.Site.LocalMetres(road.At(.5f));
+            var local=new CityPoint(p.x,p.y);
+            var first=a.ValidationBake(local);
+            var second=b.ValidationBake(join.IntoB.Apply(local));
+            int gaps=0,kerb=0,overlap=0,samples=0;
+            for(int j=0;j<=80;j++)
+            {
+                var pos=a.Site.LocalMetres(road.At(j/80f));
+                var heading=(a.Site.LocalMetres(road.At((j+.15f)/80f))-a.Site.LocalMetres(road.At((j-.15f)/80f))).normalized;
+                var dir=new CityPoint(heading.x,heading.y);
+                for(int i=-2;i<=2;i++)
+                {
+                    var q=new CityPoint(pos.x,pos.y)+dir.Perp*(i*.275*join.HalfA);
+                    int one=first.ValidationRoad(q),two=second.ValidationRoad(join.IntoB.Apply(q));
+                    if(one==0 && two==0)gaps++;
+                    if(one==2 || two==2)kerb++;
+                    if(one==1 && two==1)overlap++;
+                    samples++;
+                }
+            }
+            Report($"BED {join.A}/{join.B} E{join.Era} native={a.JoinedSpans}/{b.JoinedSpans} " +
+                $"samples={samples} gaps={gaps} blockedByKerb={kerb} overlap={overlap}");
+            Check(first.JoinedSpans>0 && gaps==0 && kerb==0,"pavement gap or blocked carriageway");
         }
 
         static async Task CheckStreetJunctions()
@@ -140,6 +212,7 @@ namespace Orbis.Flat
             Report($"RIBBON {hit.a}/{hit.b} changed={changed}/{count} channelSumMax={peak}");
             Check(hit.strip.StreetJoin is { HalfA: >=4.5 } && hit.strip.Style==TownMapRoad.SurfaceStyle.UrbanCollector,
                 "street classification/width lost at a funded road");
+            CheckSurfacePair(view,hit.strip);
             Check(count>=900 && changed<=count/100,"a terrain ribbon still fills the space between two clipped street sheets");
         }
     }

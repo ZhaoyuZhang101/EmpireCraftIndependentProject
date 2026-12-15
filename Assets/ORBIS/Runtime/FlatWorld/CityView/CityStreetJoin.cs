@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using Orbis.Planet;
 
 namespace Orbis.Flat
@@ -7,6 +6,7 @@ namespace Orbis.Flat
     internal sealed partial class CityStreetAccess
     {
         readonly double[] widths;
+        internal double HalfWidth(StreetClass kind) => widths[(int)kind];
         internal bool Mouth(TownSite site, PlanetLocation at, out StreetClass kind, out double half)
         {
             kind=default;

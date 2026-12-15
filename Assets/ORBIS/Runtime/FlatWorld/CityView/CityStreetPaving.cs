@@ -75,7 +75,8 @@ namespace Orbis.Flat
 
         internal List<CityYard> Yards { get; private set; }
 
-        internal static CityStreetPaving Bake(CityGrowth city, CityLayout layout, CityPoint centre, double halfExtent)
+        internal static CityStreetPaving Bake(CityGrowth city, CityLayout layout, CityPoint centre, double halfExtent,
+            CityStreetJoin[] joins=null,int key=0)
         {
             if (city == null || layout == null || halfExtent <= 0) return new CityStreetPaving(0);
             var g = city.Graph;
@@ -97,6 +98,7 @@ namespace Orbis.Flat
                 var r = GetRoad(g.Edges[id]);
                 if (r.Length > .001 && r.InView(centre, halfExtent)) visible.Add(r);
             }
+            var border = joins?.Length > 0 ? BorderRoads(joins,key,soil,centre,halfExtent,visible) : null;
             var mesh = new CityStreetPaving(visible.Count * (city.Era <= 1 ? 70 : 105));
             mesh.Ground(city, layout, centre, halfExtent, soil);
             mesh.Yards=CityStreetYards.Survey(city,layout,centre,halfExtent);
@@ -116,9 +118,11 @@ namespace Orbis.Flat
                     nearby.Add(other);
                     if (r.Touches(other)) neighbours.Add(other);
                 }
+                if(border!=null) AddBorderCuts(r,border,neighbours,nearby);
                 int sidewalkStart = mesh.Footways.Count, vertexStart = mesh.vertices.Count;
                 mesh.Street(r, neighbours, city.Era, nearby);
-                if (city.Era >= 5) mesh.SurveyMarkings(g, r, nearby, sidewalkStart, vertexStart);
+                if(r.Join)mesh.JoinedSpans++;
+                if (city.Era >= 5 && !r.Join) mesh.SurveyMarkings(g, r, nearby, sidewalkStart, vertexStart);
             }
             mesh.bridgeStart=mesh.vertices.Count;
             mesh.bridgeIndex=mesh.triangles.Count;
@@ -158,27 +162,36 @@ namespace Orbis.Flat
             public readonly CityPoint[] Rim;
             public readonly Plane[] Planes;
 
+            public readonly bool Join;
+            public readonly StreetClass Kind;
+
             public Road(CityStreetGraph graph, StreetEdge e, int era, Color32 soil)
+                : this(e.Id,graph.PA(e),graph.PB(e),e.Class,graph.PavedHalfWidth(e.Class),e.Bridge,e.Era,era,soil,false) { }
+
+            public Road(int id,CityPoint start,CityPoint end,StreetClass kind,double half,bool bridge,
+                int built,int era,Color32 soil,bool join)
             {
-                Motorway = e.Class == StreetClass.Expressway;
-                Id = e.Id; Bridge = e.Bridge; Rail = e.Class == StreetClass.Rail;
-                A = graph.PA(e); B = graph.PB(e); Mid = (A + B) * .5;
+                Kind=kind;
+                Join=join;
+                Motorway = kind == StreetClass.Expressway;
+                Id = id; Bridge = bridge; Rail = kind == StreetClass.Rail;
+                A = start; B = end; Mid = (A + B) * .5;
                 Length = (B - A).Length; U = (B - A).Normalized; L = U.Perp;
                 Tracks = era <= 1;
-                Half = graph.PavedHalfWidth(e.Class);
+                Half = half;
                 if (Rail || Length <= .001) return;
                 Walk = Tracks ? Half : .32 + Half * .163;
-                bool lane = e.Class == StreetClass.Lane, local = e.Class == StreetClass.Street;
+                bool lane = kind == StreetClass.Lane, local = kind == StreetClass.Street;
                 if (Tracks)
                 {
                     Finish = Surface.Track;
-                    Stone = Tint(soil, C(233, 214, 180), e.Class == StreetClass.Trunk ? .57 : .41);
+                    Stone = Tint(soil, C(233, 214, 180), kind == StreetClass.Trunk ? .57 : .41);
                 }
-                else if (era <= 3 || lane && e.Era <= 3 || era == 4 && local && e.Era <= 3)
+                else if (era <= 3 || lane && built <= 3 || era == 4 && local && built <= 3)
                 {
                     Finish = lane || local ? Surface.Setts : Surface.Flags;
                     Stone = lane ? Tint(soil, C(190, 173, 147), .72)
-                        : local ? C(191, 176, 152) : e.Class == StreetClass.Arterial ? C(209, 192, 163) : C(201, 182, 154);
+                        : local ? C(191, 176, 152) : kind == StreetClass.Arterial ? C(209, 192, 163) : C(201, 182, 154);
                 }
                 else if (era == 4)
                 {
@@ -187,7 +200,7 @@ namespace Orbis.Flat
                 }
                 else
                 {
-                    Finish = e.Class == StreetClass.Expressway ? Surface.Motorway : lane || local ? Surface.Asphalt : Surface.Avenue;
+                    Finish = kind == StreetClass.Expressway ? Surface.Motorway : lane || local ? Surface.Asphalt : Surface.Avenue;
                     Stone = lane || local ? C(133, 130, 122) : C(105, 105, 101);
                 }
                 Rim = new CityPoint[Sectors]; Planes = new Plane[Sectors];
