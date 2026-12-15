@@ -14,6 +14,20 @@ namespace Orbis.Flat
         internal bool PendingRepairVisit=>repairVisit!=null;
         internal TownSite NextUndamagedTown(int exclude)=>byKey.Values.First(t=>!t.Village &&
             t.Key!=exclude && states.TryGetValue(t.Key,out var s) && s.Recovery?.HasLoss!=true);
+
+        internal (int matched,int absent) InspectTownWarehouses()
+        {
+            if(!FlatHarvestResources.TryGetExisting(empire.Map,out var store))return (-1,-1);
+            int before=store.Cities.Count,matched=0,absent=0;
+            foreach(var t in byKey.Values)
+            {
+                int key=EC.OverlandEconomyDirector.StockIdForSite(t.Key,t.Village);
+                if(store.Cities.TryGetValue(key,out var existing))matched++;
+                else absent++;
+                if(DisplayStock(t)!=(existing??emptyStockDisplay))return (-1,-1);
+            }
+            return before==store.Cities.Count ? (matched,absent) : (-1,-1);
+        }
     }
 
     internal sealed partial class LivingCitySurface
@@ -686,6 +700,9 @@ namespace Orbis.Flat
             var labour=job.Labour;
             await CentreOn(site.Location,ppm*.93f);
             await Wait(()=>!demo.InStreets,"leave street for repair ledger",10);
+            var inspected=demo.InspectTownWarehouses();
+            Check(inspected.matched>0,"reading warehouses created stock or swapped a city and its rural depot");
+            Report($"Observed depots {inspected.matched} existing, {inspected.absent} empty, none allocated");
             try
             {
                 await OnCityPanel(async (root,capture)=>

@@ -115,6 +115,18 @@ namespace Orbis.Flat
             int id = OverlandEconomyDirector.StockIdForSite(site.Key, site.Village);
             return FlatHarvestResources.Of(empire.Map).CityStock(id);
         }
+        // Read-only HUD lookup. Selecting a site with no deliveries must not
+        // initialise a world timber map or put an empty warehouse in the save.
+        readonly HarvestStockpile emptyStockDisplay=new();
+        HarvestStockpile DisplayStock(TownSite site)
+        {
+            if(site==null)return null;
+            if(!FlatHarvestResources.TryGetExisting(empire?.Map,out var state))return emptyStockDisplay;
+            int key=OverlandEconomyDirector.StockIdForSite(site.Key,site.Village);
+            if(key<0)return state.Camp;
+            return state.Cities.TryGetValue(key,out var stock) ? stock : emptyStockDisplay;
+        }
+
         internal bool WorksFor(int cityId) => working != null && working.People.Length > 0 && workCity == cityId;
         internal void CaptureWork()
         {
@@ -945,7 +957,7 @@ namespace Orbis.Flat
             hudRegional=names;
             var town=site!=null && states.TryGetValue(site.Key,out var state) ? state : null;
             var view=site!=null && views.TryGetValue(site.Key,out var shown) ? shown : null;
-            var stock=site==null ? null : detailed?.Site.Key==site.Key ? Warehouse : StockpileFor(site);
+            var stock=DisplayStock(site);
             hud.Detail(names ? detailed : null,site,town,view,names ? person : -1,paused,rate,cameraView,stock,showStore);
         }
 
