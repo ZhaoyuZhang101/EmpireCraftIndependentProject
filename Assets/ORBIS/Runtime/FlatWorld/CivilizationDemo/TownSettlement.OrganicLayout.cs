@@ -135,14 +135,27 @@ namespace Orbis.Flat
             return UrbanTerrainKind.DryFlat;
         }
 
-        internal bool IsUrbanDrySegment(Vector2 from, Vector2 to)
+        internal bool IsUrbanDrySegment(Vector2 from, Vector2 to) => IsPassableUrbanSegment(from,to,null);
+
+        // Use the same permanent channel banks as street construction. The
+        // enclosing strategic river tile includes entire dry farms. Without
+        // river curves SurveyTerrain still uses the full strategic barrier.
+        internal bool IsPassableUrbanSegment(Vector2 from,Vector2 to,CityLayout streets)
         {
             if (TerrainProbeOverride == null && (Site == null || WorkWorld == null || Site.Scale <= 0f)) return true;
-            float len = (to - from).magnitude;
-            int steps = Math.Max(1, Mathf.CeilToInt(len / 0.95f));
+            int steps = Math.Max(1, Mathf.CeilToInt((to-from).magnitude / .95f));
             for (int i = 0; i <= steps; i++)
-                if (SampleUrbanTerrain(Vector2.Lerp(from, to, i / (float)steps)) != UrbanTerrainKind.DryFlat)
-                    return false;
+            {
+                var at=Vector2.Lerp(from,to,i/(float)steps);
+                var ground=SurveyTerrain(at,true);
+                if(ground==UrbanTerrainKind.DryFlat)continue;
+                if(ground==UrbanTerrainKind.SteepSlope || streets==null)return false;
+                bool deck=false;
+                var p=new CityPoint(at.x,at.y);
+                foreach(var bridge in streets.Bridges)
+                    if(bridge.Class!=StreetClass.Rail && bridge.Height(p)>0){deck=true;break;}
+                if(!deck)return false;
+            }
             return true;
         }
 

@@ -26,6 +26,11 @@ namespace Orbis.Flat
             FieldJourneys=FieldAstar=HandsDrawn=0;
         }
 
+        // Includes the two off-graph legs between a street node and a field
+        // or a loading bay. No blanket river exemption for the nearest node.
+        bool BlockedFieldLeg(CityPoint a,CityPoint b) =>
+            SealedByWall(a,b) || !Town.IsPassableUrbanSegment(Plane(a),Plane(b),plan.Layout);
+
         void AimFieldShift(FieldHand hand,FarmPlot plot,CityFarm land)
         {
             bool atTree=plot.Task==FarmTask.Clear;
@@ -48,7 +53,7 @@ namespace Orbis.Flat
             var access=Roads?.StreetMaps?.Access(site.Key);
             if(access==null)return;
             var leg=new CityStreetPaths.WorkRoute{Stance=hand.Stance,Resource=face};
-            if(routes.WorkTo(access,leg,dock,plot.Worker,SealedByWall,true))
+            if(routes.WorkTo(access,leg,dock,plot.Worker,BlockedFieldLeg,true))
             {
                 hand.Route=leg;FieldAstar++;
             }

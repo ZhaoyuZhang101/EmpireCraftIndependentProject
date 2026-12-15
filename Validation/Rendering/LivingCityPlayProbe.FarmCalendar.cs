@@ -48,10 +48,39 @@ namespace Orbis.Flat
             Report($"LOADED campaign day={app.CalendarDay:F5} width={app.World.Width} slot={Path.GetFileName(path)}");
         }
 
+        static void CheckFarmBanks()
+        {
+            var town=new TownSettlement("农道桥面",Vector2.zero,true,true,41);
+            var surface=new CityLayout();
+            CityBridge Deck(StreetClass cls)
+            {
+                var graph=new CityStreetGraph{Water=(x,y)=>Math.Abs(x)<2};
+                graph.InsertBridge(new CityPoint(-14,0),new CityPoint(14,0),cls,4);
+                return CityBridgeSurvey.Build(graph,4).Single();
+            }
+            var rail=Deck(StreetClass.Rail);
+            var street=Deck(StreetClass.Street);
+            var a=new Vector2(-6,0);
+            var b=new Vector2(6,0);
+            foreach(var kind in new[]{UrbanTerrainKind.River,UrbanTerrainKind.SeaWater,UrbanTerrainKind.SteepSlope})
+            {
+                town.TerrainProbeOverride=point=>Math.Abs(point.x)<2?kind:UrbanTerrainKind.DryFlat;
+                surface.Bridges.Clear();
+                Check(!town.IsUrbanDrySegment(a,b) && !town.IsPassableUrbanSegment(a,b,surface),"unguarded farm crossing "+kind);
+                surface.Bridges.Add(rail);
+                Check(!town.IsPassableUrbanSegment(a,b,surface),"walking on rail deck "+kind);
+                surface.Bridges.Add(street);
+                Check(!town.IsUrbanDrySegment(a,b) && town.IsPassableUrbanSegment(a,b,surface)==(kind!=UrbanTerrainKind.SteepSlope) &&
+                    !town.IsPassableUrbanSegment(a+Vector2.up*20,b+Vector2.up*20,surface),"farm deck limits "+kind);
+            }
+            Report("BANKS river, sea, cliff, no deck, rail-only, real street deck, off-axis passed");
+        }
+
         // This pass never advances an order directly. It changes dates through
         // the production calendar and follows the real town, worker and slot.
         static async Task FarmCampaign(TownSite village)
         {
+            CheckFarmBanks();
             int key=village.Key;
             var town=demo.DevelopmentAt(key);
             await Wait(()=>town.Cropland!=null && town.FieldHands>0,"village jobs",85);
@@ -129,7 +158,20 @@ namespace Orbis.Flat
             for(int k=1;k<leg.Points.Length;k++)
             {
                 var a=leg.Points[k-1];var b=leg.Points[k];
-                if(access.Parcels.Blocked(new CityPoint(a.x,a.y),new CityPoint(b.x,b.y),.23) || !town.IsUrbanDrySegment(a,b))blocked++;
+                bool conflict=access.Parcels.Blocked(new CityPoint(a.x,a.y),new CityPoint(b.x,b.y),.23);
+                int n=Math.Max(1,Mathf.CeilToInt((b-a).magnitude/.47f));
+                int coarse=0,wet=0,high=0,span=0;
+                for(int step=0;step<=n;step++)
+                {
+                    var at=Vector2.Lerp(a,b,step/(float)n);
+                    if(town.SampleUrbanTerrain(at)!=UrbanTerrainKind.DryFlat)coarse++;
+                    var kind=town.SurveyTerrain(at,true);
+                    if(kind==UrbanTerrainKind.DryFlat)continue;
+                    if(kind==UrbanTerrainKind.SteepSlope){high++;continue;}
+                    if(view.Plan.Layout.BridgeHeight(new CityPoint(at.x,at.y))>0)span++;else wet++;
+                }
+                Report($"HAUL {k} {a:F2}->{b:F2} parcel={conflict} coarse={coarse} wet={wet} slope={high} deck={span}");
+                if(conflict || !town.IsUrbanDrySegment(a,b) || wet>0 || high>0)blocked++;
             }
             Report($"ROUTE A* length={leg.Length:F2} points={leg.Points.Length} obstructions={blocked}");
             Check(blocked==0,"hauling through building or water");
