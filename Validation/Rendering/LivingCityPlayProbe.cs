@@ -361,8 +361,7 @@ namespace Orbis.Flat
         static async Task CheckFootfalls(LivingCitySurface layer,float angle,string id)
         {
             await Wait(()=>layer.WalkersDrawn>0 && layer.ResidentCount>0,"modern pedestrians in "+id,35);
-            var at=layer.Frame.Centre;
-            var pavement=CityStreetPaving.Bake(layer.Plan.City,layer.Plan.Layout,new CityPoint(at.x,at.z),440).CreateMesh();
+            var pavement=layer.ValidationWalkSurface();
             var v=pavement.vertices;var t=pavement.triangles;
             var u=pavement.uv;var paint=pavement.uv2;
             var strips=new System.Collections.Generic.List<Vector4>();

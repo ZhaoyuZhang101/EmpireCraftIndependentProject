@@ -33,10 +33,96 @@ namespace Orbis.Flat
 
         internal CityStreetPaving ValidationBake(CityPoint point) =>
             CityStreetPaving.Bake(plan.City,plan.Layout,point,72,surveyed,site.Key);
+
+        internal Mesh ValidationWalkSurface()
+        {
+            CityStreetPaving BakeSheet(LivingCitySurface s) =>
+                CityStreetPaving.Bake(s.plan.City,s.plan.Layout,new CityPoint(s.bedOrigin.x,s.bedOrigin.z),
+                    s.bedCoverage,s.surveyed,s.site.Key);
+            var mesh=BakeSheet(this);
+            foreach(var (other,_) in walkSheets)
+                mesh.ValidationAppend(BakeSheet(other),other.placement);
+            return mesh.CreateMesh();
+        }
+
+        // Use the same millimetre quantization as the existing A* plugin.
+        // Count each curb only when it is joined to both city sheets.
+        internal (int count,int imported,int links) ValidationPortal(CityStreetJoin join)
+        {
+            var next=new Dictionary<Pathfinding.Int3,List<int>>();
+            var path=join.Path(site.Key);
+            double half=join.A==site.Key?join.HalfA:join.HalfB;
+            int k=(path.Length-1)/2;
+            var forward=(path[k+1]-path[k]).Normalized;
+            var mid=CityPoint.Lerp(path[k],path[k+1],.5);
+            Pathfinding.Int3 At(CityPoint p)=>(Pathfinding.Int3)new Vector3((float)p.X,0,(float)p.Y);
+            void Wire(CityPoint p,int id)
+            {
+                var node=At(p);
+                if(!next.TryGetValue(node,out var edges))next.Add(node,edges=new());
+                edges.Add(id);
+            }
+            for(int i=0;i<footways.Count;i++)
+            {
+                Wire(footways[i].a,i);
+                Wire(footways[i].b,i);
+            }
+            int sidewalks=0;
+            foreach(int side in new[]{-1,1})
+            {
+                var aim=mid+forward.Perp*(side*(half-(.32+half*.163)*.49));
+                int seed=-1;
+                double gap=.65;
+                for(int i=0;i<footways.Count;i++)
+                {
+                    double d=CityGeometry.SegmentDistance(aim,footways[i].a,footways[i].b,out _);
+                    if(d<gap){seed=i;gap=d;}
+                }
+                if(seed<0)continue;
+                bool left=false,right=false;
+                var stack=new Stack<int>();stack.Push(seed);
+                var seen=new HashSet<int>();
+                while(stack.Count>0 && !(left && right))
+                {
+                    int i=stack.Pop();
+                    if(!seen.Add(i))continue;
+                    if(i<ownWalks.Count)left=true;else right=true;
+                    foreach(int j in next[At(footways[i].a)])stack.Push(j);
+                    foreach(int j in next[At(footways[i].b)])stack.Push(j);
+                }
+                if(left && right)sidewalks++;
+            }
+            return (sidewalks,footways.Count-ownWalks.Count,walkSheets.Count);
+        }
     }
 
     internal sealed partial class CityStreetPaving
     {
+        // Build the footfall oracle from the districts that were actually
+        // drawn, including their 3D placement, independently of A* coordinates.
+        internal void ValidationAppend(CityStreetPaving peer,Matrix4x4 placement)
+        {
+            int start=vertices.Count;
+            foreach(var p in peer.vertices)
+            {
+                var q=placement.MultiplyPoint3x4(p);
+                q.y=p.y;
+                vertices.Add(q);
+            }
+            normals.AddRange(peer.normals);
+            colours.AddRange(peer.colours);
+            uv.AddRange(peer.uv);
+            data.AddRange(peer.data);
+            if(peer.markings!=null)
+            {
+                markings??=new List<Vector4>();
+                while(markings.Count<start)markings.Add(default);
+                markings.AddRange(peer.markings);
+            }
+            FillMarkings();
+            foreach(int index in peer.triangles)triangles.Add(start+index);
+        }
+
         // Inspect the baked triangles, independent of the terrain material,
         // road colour, shadows, agents and anti-aliasing on the camera pass.
         internal int ValidationRoad(CityPoint point)
@@ -213,6 +299,9 @@ namespace Orbis.Flat
             Check(hit.strip.StreetJoin is { HalfA: >=4.5 } && hit.strip.Style==TownMapRoad.SurfaceStyle.UrbanCollector,
                 "street classification/width lost at a funded road");
             CheckSurfacePair(view,hit.strip);
+            var portal=view.ValidationPortal(hit.strip.StreetJoin);
+            Report($"WALK JOIN {hit.a}/{hit.b} sides={portal.count}/2 imported={portal.imported} walked neighbours={portal.links}");
+            Check(portal.count==2,"not both pavements continue on foot into the next city");
             Check(count>=900 && changed<=count/100,"a terrain ribbon still fills the space between two clipped street sheets");
         }
     }

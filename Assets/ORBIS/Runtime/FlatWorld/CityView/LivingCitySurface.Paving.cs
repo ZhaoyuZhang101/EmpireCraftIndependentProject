@@ -55,8 +55,9 @@ namespace Orbis.Flat
                     DeckCount=baking.Result.BuiltBridges;
                     yards=baking.Result.Yards;
                     yardGeo=null;
-                    footways = baking.Result.Footways;
-                    crossings = baking.Result.Crossings;
+                    ResetWalkSheets();
+                    footways = ownWalks = baking.Result.Footways;
+                    crossings = ownStripes = baking.Result.Crossings;
                     replacement.hideFlags = HideFlags.DontSave;
                     replacement.UploadMeshData(true);
                     if (streetBed) UnityEngine.Object.Destroy(streetBed);
@@ -144,6 +145,7 @@ namespace Orbis.Flat
             connected.Clear();
             yardGeo=null;
             yards=null;
+            ResetWalkSheets();
             footways = null;
             crossings = null;
             baking = null;
