@@ -388,6 +388,17 @@ namespace Orbis.Flat
             if (testTree is FlatTreeInstance sample)
                 Place(sample,sample.Longitude,sample.Latitude,sample.HeightInTiles*stature,sample.Variation,false,pixels,rect);
 #endif
+            // Only the map has a screen-space rejection in TryTownSurface.
+            // Street receivers keep their complete dual projection.
+            Vector2 window=default;
+            bool clipMap=false;
+            if(street==null && candidates.Count>0)
+            {
+                float tallest=0;
+                for(int k=0;k<candidates.Count;k++)tallest=Mathf.Max(tallest,candidates[k].HeightInTiles);
+                float margin=tallest*stature*pixels*ShadowReach+4;
+                clipMap=nav.TryTownBounds(camera,rect,margin,out window);
+            }
             var roads=street==null?nav.StreetCover:null;
             if (roads!=null && (roads!=crownRoads || roads.Revision!=crownRevision || crownScale!=stature))
             {
@@ -408,7 +419,8 @@ namespace Orbis.Flat
                     var root=new PlanetLocation(tree.Longitude,tree.Latitude);
                     crownMask[k]=roads.Covers(root,tree.HeightInTiles*stature*.32)?(byte)1:(byte)2;
                 }
-                if (roads==null || crownMask[k]==2)
+                if ((roads==null || crownMask[k]==2) &&
+                    (!clipMap || nav.InTownBounds(new PlanetLocation(tree.Longitude,tree.Latitude),window)))
                     Place(tree,tree.Longitude,tree.Latitude,tree.HeightInTiles*stature,tree.Variation,false,pixels,rect,true);
                 if(fill<=0||tree.IsStump)continue;
                 // The map-scale crown stood for a grove. Scatter it, sunflower-fashion, over that crown.

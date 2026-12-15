@@ -97,6 +97,46 @@ namespace Orbis.Flat
             Report($"PLANTING {samples} date-line/latitude roadside checks and nearest roof clearance passed");
         }
 
+        // Compare the conservative window against the original rendered
+        // terrain lookup. Include roots outside the screen whose grazing
+        // shadow or outer crown can still reach it.
+        static void CheckTreeWindow()
+        {
+            var viewport=cam.pixelRect;
+            float pixels=nav.PixelsPerTile;
+            float margin=.24f*pixels*3.25f+4;
+            Check(nav.TryTownBounds(cam,viewport,margin,out var window),"missing tree window");
+            int shown=0,edge=0,rejected=0,samples=0;
+            float extent=viewport.size.magnitude*(2*Mathf.PI/app.World.Width)/pixels;
+            for(int i=0;i<4096;i++)
+            {
+                float a=i*2.39996323f;
+                var p=new Vector2(Mathf.Cos(a),Mathf.Sin(a))*(extent*Mathf.Sqrt((i+.5f)/4096));
+                var loc=PlanetCoordinateSystem.FromWorld(nav.LocalDirection(p),default,1);
+                bool before=nav.TryTownSurface(loc,cam,viewport,margin,out var projected,out _);
+                bool inside=nav.InTownBounds(loc,window);
+                samples++;
+                if(!inside)rejected++;
+                if(before && !inside)
+                {
+                    var pixel=cam.WorldToScreenPoint(projected);
+                    var vp=cam.projectionMatrix*cam.worldToCameraMatrix;
+                    var q=vp*new Vector4(projected.x,projected.y,projected.z,1);
+                    var clipPixel=viewport.center+Vector2.Scale(new Vector2(q.x,q.y),viewport.size)*(.5f/q.w);
+                    var root=PlanetCoordinateSystem.SurfaceNormal(loc);
+                    Report($"MISSED i={i} ppt={pixels:F2} morph={nav.Morph:F5} pixel={pixel:F5} vp={clipPixel:F5} " +
+                        $"p={p:F6} tangent={PlanetVector.Dot(root,nav.LocalFrame.East):F6}/{PlanetVector.Dot(root,nav.LocalFrame.North):F6} " +
+                        $"window={window:F6} margin={margin:F1} camera={cam.pixelRect}");
+                    Check(false,"tree, crown or shadow rejected before surface projection");
+                }
+                if(!before)continue;
+                shown++;
+                if(!viewport.Contains(cam.WorldToScreenPoint(projected)))edge++;
+            }
+            Report($"TREE-WINDOW ppt={pixels:F2} tested={samples} visible={shown} offscreen roots={edge} culled={rejected}");
+            Check(shown>0 && edge>0 && rejected>0,"no edge or outside coverage in projection comparison");
+        }
+
         static async Task CheckStreetPlanting()
         {
             CheckPlantingCover();
@@ -252,6 +292,11 @@ namespace Orbis.Flat
             Check(!releasedGrass.Any(p=>cover.Covers(new PlanetLocation(p.lon,p.lat),.119/span)),
                 "submitted tuft on a road or in a building");
             Report($"GRASS roots={low.Count}/{high.Count}, shared={both.Length}, after demolition={releasedGrass.Count}");
+            foreach(float ppt in new[]{48f,73f,180f,495f})
+            {
+                await CentreOn(site.Location,ppt);
+                CheckTreeWindow();
+            }
         }
     }
 }
