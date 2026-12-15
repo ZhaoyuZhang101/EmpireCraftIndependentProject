@@ -141,6 +141,7 @@ namespace EmpireCraft.UI
         internal void InspectAt(Vector2 local)
         {
             if(source==null || paper==null || !PlanVisible || shownKey!=WantedKey)return;
+            if(TryStation(local))return;
             int i=source.ParcelAt(plan.Ground(local.x,local.y));
             if(i<0){CloseInspector();return;}
             var survey=shown.Assessment;
@@ -156,6 +157,7 @@ namespace EmpireCraft.UI
 
         internal void CloseInspector()
         {
+            HideStation();
             picked=-1;address=null;footprint.Clear();
             card.style.display=DisplayStyle.None;
             UpdateSelection();

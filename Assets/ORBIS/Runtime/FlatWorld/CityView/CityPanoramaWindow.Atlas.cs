@@ -278,6 +278,10 @@ namespace EmpireCraft.UI
                 bool street=caption.Role==AtlasSymbol.Street;
                 bool stop=caption.Role==AtlasSymbol.Rail;
                 label.text=caption.Text;
+                bool timetable=stop && IsCurrent && focusSite!=null && caption.StationKey>=0;
+                label.pickingMode=timetable?PickingMode.Position:PickingMode.Ignore;
+                label.name=timetable?"atlas-platform-"+caption.StationKey:null;
+                label.tooltip=timetable?"查看发车时间和目的地":"";
                 s.left=(float)((caption.X-caption.Width*.5)/Density);
                 s.top=(float)((caption.Y-caption.Height*.5+1.5)/Density);
                 s.width=(float)(caption.Width/Density);
@@ -290,9 +294,14 @@ namespace EmpireCraft.UI
                 s.unityTextOutlineColor=Pigment(0xFFFFFF,224);
                 Round(label,stop?10:5);
             }
-            for(int i=used;i<captions.Count;i++)captions[i].style.display=DisplayStyle.None;
+            for(int i=used;i<captions.Count;i++)
+            {
+                captions[i].name=null;
+                captions[i].style.display=DisplayStyle.None;
+            }
             if(pending==null && !waitingForRail)busyLabel.style.display=DisplayStyle.None;
             ClearLegend();
+            lastMotion=double.NaN;
             TransformPaper();
             Reassess();
         }
@@ -311,6 +320,7 @@ namespace EmpireCraft.UI
             scaleBox.style.width=(float)(value*plan.Scale);
             scaleName.text=value>=1000?$"{value/1000:0.#} 公里":$"{value:0} 米";
             UpdateSelection();
+            if(activeTrains.Count>0 || openedStation>=0)trainOverlay.MarkDirtyRepaint();
         }
 
         void ReleaseAtlas()

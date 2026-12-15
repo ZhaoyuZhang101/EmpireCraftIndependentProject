@@ -159,6 +159,7 @@ namespace Orbis.Flat
                         Check(pin.Text!=null && pin.Text.Contains(targetTown.Name),"missing connecting station "+key);
                         Report($"NEIGHBOUR #{key} {pin.Text} error={(p-pin.Point).Length:F6}m");
                     }
+                    await CheckChartService(win,site,Save,before);
                     var screen=win.WindowView.Pixel(served);
                     win.MoveAtlas(centre-new Vector2((float)screen.X,(float)screen.Y));
                     win.ZoomCity(6,centre);

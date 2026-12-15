@@ -32,14 +32,47 @@ namespace Orbis.Flat
             }
         }
 
+        internal readonly struct ChartTrain
+        {
+            public readonly CityPoint At,Along;
+            public readonly bool Underground;
+            public readonly EmpireCraft.Core.IntercityRailRun Run;
+            public ChartTrain(CityPoint at,CityPoint along,bool tunnel,in EmpireCraft.Core.IntercityRailRun run)
+            {At=at;Along=along;Underground=tunnel;Run=run;}
+        }
+
+        readonly List<EmpireCraft.Core.IntercityRailRun> onChart=new();
+        internal void TrainMarks(TownSite focus,double day,List<ChartTrain> result)
+        {
+            result.Clear();
+            if(published==null || focus==null || focus.Scale<=0)return;
+            published.Runs(day,onChart);
+            foreach(var train in onChart)
+            {
+                var link=train.Link;
+                if(!railDrawing.TryGetValue((link.A,link.B),out var service) || service.Frame!=railFrame ||
+                    service.Track==null || !service.Track.PassengerLandConnected)continue;
+                var track=service.Track;
+                var d=track.PassengerChainage(train,0);
+                var position=track.At(d);
+                if(Separation(focus.Location,position)>CityViewTerrain.MapHalfExtent*1.46*focus.Scale)continue;
+                var q=focus.LocalMetres(position);
+                float step=(float)Math.Min(.022,focus.Scale/Math.Max(1e-10,track.TotalLength));
+                var v=focus.LocalMetres(track.At(Mathf.Min(1,d+step)))-focus.LocalMetres(track.At(Mathf.Max(0,d-step)));
+                var heading=new CityPoint(v.x,v.y).Normalized*(train.Reverse?-1:1);
+                if(heading.Length<.9)continue;
+                result.Add(new ChartTrain(new CityPoint(q.x,q.y),heading,!track.PassengerAboveGround(d,0),train));
+            }
+        }
+
         // The small list of published immutable street surveys survives an
         // eviction. All expensive reprojection runs on the drawing worker.
         internal sealed class ChartSnapshot
         {
-            internal readonly CityAtlasRegion Region=new();
+            internal readonly CityAtlasRegion Region;
             internal readonly List<(TownSite site,CityStreetAccess access)> Nearby=new();
             internal readonly TownSite Focus;
-            internal ChartSnapshot(TownSite focus){Focus=focus;}
+            internal ChartSnapshot(TownSite focus){Focus=focus;Region=new CityAtlasRegion(focus.Key);}
             internal CityAtlasRegion Project()
             {
                 Nearby.Sort((a,b)=>a.site.Key.CompareTo(b.site.Key));
@@ -138,7 +171,7 @@ namespace Orbis.Flat
                     if(bed.Count>1)chart.Rails.Add(new CityAtlasRail(bed.ToArray(),false));
                 }
             }
-            chart.Towns.Add(new CityAtlasRegion.Town(source.Name,Convert(default),station,axis,Railway?.Covered==true));
+            chart.Towns.Add(new CityAtlasRegion.Town(source.Name,Convert(default),station,axis,Railway?.Covered==true,source.Key));
         }
     }
 

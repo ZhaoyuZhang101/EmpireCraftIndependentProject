@@ -83,6 +83,7 @@ namespace EmpireCraft.UI
             body.Add(bar);
             CreatePaper();
             CreateInspector();
+            BuildStations();
         }
 
         static VisualElement Row()
@@ -305,6 +306,7 @@ namespace EmpireCraft.UI
         void TickPresentation()
         {
             TickPaper();
+            TickTrains();
             if(paperOpacity<.999f || !PlanVisible)stage.Tick();
             else stage.TickPlan();
             if(!playing || !Scripted || Chapter==0 || stage.UnderConstruction ||
