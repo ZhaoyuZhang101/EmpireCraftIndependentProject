@@ -135,7 +135,7 @@ namespace Orbis.Flat
             bool end=r.End.Through && !r.EndMouth;
             if (edge.Class == StreetClass.Lane || r.Finish < Surface.Asphalt ||
                 r.Length<4 && !start && !end) return;
-            float a=start?-1:0,b=end?-1:0;
+            float a=start && graph.Degree(edge.A)==2?-1:0,b=end && graph.Degree(edge.B)==2?-1:0;
             if(start || end)AssignPitch(graph,edge,r);
             if (!r.Bridge && !r.Motorway && r.Length >= 10)
             {
@@ -148,6 +148,8 @@ namespace Orbis.Flat
             }
             SignalMouth(graph,edge,r,nearby,a,b,false,vertexStart);
             SignalMouth(graph,edge,r,nearby,b,a,true,vertexStart);
+            if(a==0 && start)a=SideOpening(graph,r,edge.A,false);
+            if(b==0 && end)b=SideOpening(graph,r,edge.B,true);
             Paint(r,vertexStart,a,b);
         }
 

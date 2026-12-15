@@ -41,7 +41,7 @@ namespace Orbis.Flat
             int degree=graph.Degree(node);
             int facets=road.Half>=14?14:road.Half>=7?12:8;
             if(degree==1 && !road.Bridge)return new Bend(facets);
-            if(degree==2)
+            if(degree==2 || degree==3)
             {
                 var next=Continuation(graph,edge,node,out double bend);
                 if(next!=null)
@@ -69,7 +69,8 @@ namespace Orbis.Flat
         static StreetEdge Continuation(CityStreetGraph graph,StreetEdge edge,int node,out double angle)
         {
             angle=0;
-            if(graph.Degree(node)!=2)return null;
+            int degree=graph.Degree(node);
+            if(degree!=2 && (degree!=3 || Branch(graph,edge,node)==null))return null;
             foreach(int id in graph.Nodes[node].Edges)
             {
                 var next=graph.Edges[id];
@@ -82,10 +83,48 @@ namespace Orbis.Flat
                 // Keep bridge decks on their surveyed axis. Do not draw
                 // parallel lanes through a retraced spur or hairpin.
                 if(dot < (edge.Bridge || next.Bridge ? .96 : -.34))return null;
+                if(degree==3 && dot<.60)return null;
                 angle=Math.Atan2(CityPoint.Cross(a,b),dot);
                 return next;
             }
             return null;
+        }
+
+        // Distinguish a narrow driveway from a fork of equal roads. A
+        // real zebra or signal still takes priority over this treatment.
+        static StreetEdge Branch(CityStreetGraph graph,StreetEdge edge,int node)
+        {
+            if(edge.Bridge || edge.Class is not (StreetClass.Arterial or StreetClass.Trunk))return null;
+            StreetEdge arm=null,spur=null;
+            foreach(int id in graph.Nodes[node].Edges)
+            {
+                var next=graph.Edges[id];
+                if(id==edge.Id || !next.Alive)continue;
+                if(next.Bridge)return null;
+                if(next.Class==edge.Class && arm==null)arm=next;
+                else if(next.Class<=StreetClass.Street && spur==null)spur=next;
+                else return null;
+            }
+            return arm!=null?spur:null;
+        }
+
+        static float SideOpening(CityStreetGraph graph,Road road,int node,bool end)
+        {
+            var branch=Branch(graph,graph.Edges[road.Id],node);
+            if(branch==null)return -1;
+            var axis=graph.P(branch.A==node?branch.B:branch.A)-graph.P(node);
+            double half=graph.PavedHalfWidth(branch.Class);
+            if(Math.Abs(CityPoint.Dot(axis,road.L))+half<road.Half-road.Walk)return -1;
+            axis=axis.Normalized;
+            double side=CityPoint.Dot(axis,road.L);
+            if(Math.Abs(side)<.22)return 0;
+            double skew=CityPoint.Dot(axis,end?road.U*-1:road.U);
+            double along=((road.Half-road.Walk)*skew+half+.28)/Math.Abs(side);
+            if(along<=0)return -1;
+            if(along>22)return 0;
+            // Between the uninterrupted (-1) and signal-only (< -1.5)
+            // sentinels, reserve 0.25 for each side and .01 per metre.
+            return (float)(-1.01-(side>0 ? .25 : 0)-along*.01);
         }
 
         internal readonly struct Stripe
@@ -189,6 +228,49 @@ namespace Orbis.Flat
             // Store the signed phase correction in W's unused 0.00..0.10
             // fraction. A bridge uses 0.25 and a guide uses its own range.
             return (float)((32+Math.Clamp(station-x,-30,30))/1024);
+        }
+
+        // Spans() has already established that this corner lies strictly
+        // inside the two arms. Their opposite continuations are completely
+        // covered here, even if a narrow side road crosses a wide avenue.
+        static bool CoveredEnd(Road arm,Road candidate)
+        {
+            if(candidate.Half>arm.Half || candidate.Bridge || arm.Bridge ||
+                candidate.Join!=arm.Join)return false;
+            double dot=CityPoint.Dot(arm.U,candidate.U);
+            if(dot>.99999999)return arm.A.Equals(candidate.B) || arm.B.Equals(candidate.A);
+            if(dot<-.99999999)return arm.A.Equals(candidate.A) || arm.B.Equals(candidate.B);
+            return false;
+        }
+
+        // Each crossing corner is shared by two independent road cuts.
+        // Work in their normalized pavement widths to obtain the same
+        // ellipse and height from either side, even on unequal approaches.
+        // Split each half at 22.5 degrees. These normalized chord slopes
+        // are independent of road width and the angle between the streets.
+        static readonly double SplitGap=Math.Cos(Math.PI/8)-Math.Sin(Math.PI/8);
+        static readonly double SplitInset=1-Math.Cos(Math.PI/8);
+        static readonly double MidInset=1-Math.Sqrt(.5);
+        static readonly double OuterSlope=SplitInset/(1-SplitGap);
+        static readonly double InnerSlope=(MidInset-SplitInset)/SplitGap;
+
+        void RoundedCorner(List<CityPoint> polygon,Road road,Plane face,Plane side,
+            Plane gap,int era,double radius)
+        {
+            var inside=Rent();var outside=Rent();
+            Split(polygon,gap.Level(radius*SplitGap),inside,outside);
+            if(outside.Count>=3)CornerPanel(outside,road,face.Mix(side,OuterSlope,radius*OuterSlope),era);
+            if(inside.Count>=3)CornerPanel(inside,road,face.Mix(side,InnerSlope,radius*MidInset),era);
+            Return(outside);Return(inside);
+        }
+
+        void CornerPanel(List<CityPoint> corner,Road road,Plane chamfer,int era)
+        {
+            var lane=Rent();var walk=Rent();
+            Split(corner,chamfer.Level(-1),lane,walk);
+            Panel(lane,chamfer,road,0,era);
+            Kerb(walk,road,chamfer,era);
+            Return(lane);Return(walk);
         }
     }
 }

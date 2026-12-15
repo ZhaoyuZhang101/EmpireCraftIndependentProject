@@ -232,18 +232,27 @@ half3 CityPavingAlbedo(float2 uv, float2 data, float4 marks, half3 srgb, float2 
                    + CityPavingStripe(lateral - 2*laneWidth, .078, pixel.y) * step(3,lanes)
                    + CityPavingStripe(lateral - 3*laneWidth, .078, pixel.y) * step(4,lanes);
         float edge = CityPavingStripe(lateral - marks.x + .23, .077, pixel.y) * step(3.35,marks.x);
-        float white = (lane*dash + edge) * clear;
+        // Unsigned edge distance alone would break both sidewalks at a
+        // narrow side road. Release only the contacted cycle lane and lip.
+        float2 opening=-marks.yz-1;
+        float2 sideRoad=step(.005,opening)*(1-step(.49,opening));
+        float2 left=step(.25,opening);
+        sideRoad*=1-abs(left-step(0,uv.y));
+        float2 endRoom=along-100*(opening-left*.25-.01);
+        float2 bypass=lerp(64.0.xx,endRoom,sideRoad);
+        float border=smoothstep(-pixel.x,pixel.x,min(bypass.x,bypass.y));
+        float white = (lane*dash + edge*border) * clear;
         [branch] if (cycle>0)
         {
             float band=CityPavingStripe(lateral-drive-cycle*.5,cycle*.5,pixel.y);
-            base=lerp(base,float3(.254,.475,.425)*tone,band*clear*.69);
-            white+=clear*CityPavingStripe(lateral-drive,.082,pixel.y);
+            base=lerp(base,float3(.254,.475,.425)*tone,band*clear*border*.69);
+            white+=clear*border*CityPavingStripe(lateral-drive,.082,pixel.y);
             float2 glyph=float2((frac(uv.x/24+.5)-.5)*24,lateral-drive-.775);
             if(abs(glyph.x)<1 && abs(glyph.y)<.7 && footprint<.26 && data.y>7 && min(along.x,along.y)>1.1)
-                white+=clear*CityCycleGlyph(float2(-sign(uv.y)*glyph.x,glyph.y),footprint);
+                white+=clear*border*CityCycleGlyph(float2(-sign(uv.y)*glyph.x,glyph.y),footprint);
         }
         [branch] if(footprint<.34 && clear>0 && sub<.1 && data.y>5 && min(along.x,along.y)>.7)
-            base=CityIronwork(base,uv,marks.x,clear,footprint);
+            base=CityIronwork(base,uv,marks.x,clear*border,footprint);
         if (has.x + has.y > .5)
         {
             float2 arm = along - crossing;

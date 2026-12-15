@@ -89,7 +89,7 @@ namespace Orbis.Flat
                     if(kind==StreetClass.Expressway)continue;
                     var p=mid-left*41+left.Perp*((half-width*.49)*side);
                     var q=mid+right*44+right.Perp*((half-width*.49)*side);
-                    Check(Joined(mesh,p,q),"lost footway "+sample);
+                    Check(Joined(mesh,p,q,mid),"lost footway "+sample);
                     walks++;
                 }
                 cases++;
@@ -130,9 +130,51 @@ namespace Orbis.Flat
             Check(junction.Crossings.Count==4,"lost four-arm crossing");
             var paint=junction.BendSample(new CityPoint(2,.11));
             Check(paint.a>0 || paint.b>0,"lost zebra station");
-            return $"BENDS cases={cases} kerbSamples={skins} connectedWalks={walks} shortLinks={shortLinks} pan={loops} worstStripe={laneError:F3}m worstPhase={phaseError:F3}m crossings={junction.Crossings.Count}";
+            int cornerSamples=0;
+            foreach(var kind in new[]{StreetClass.Street,StreetClass.Trunk,StreetClass.Arterial})
+            {
+                var grid=new CityGrowth(new CitySite{HalfExtent=240,Seed=71,Terrain=new BendGround()}){Era=5};
+                grid.Graph.Insert(new CityPoint(-60,0),new CityPoint(60,0),StreetClass.Arterial,5);
+                grid.Graph.Insert(new CityPoint(0,-60),new CityPoint(0,60),kind,5);
+                var corner=Bake(grid,new CityLayout(),default,116);
+                double hx=grid.Graph.PavedHalfWidth(kind),hy=grid.Graph.PavedHalfWidth(StreetClass.Arterial);
+                double wx=.32+.163*hx,wy=.32+.163*hy;
+                foreach(int x in new[]{-1,1})foreach(int y in new[]{-1,1})
+                {
+                    for(int i=0;i<=18;i++)
+                    {
+                        double t=i*Math.PI/36;
+                        var outside=new CityPoint(x*Math.Cos(t),y*Math.Sin(t));
+                        var lip=new CityPoint(x*(hx-wx+.86*wx*(1-Math.Cos(t))),
+                            y*(hy-wy+.86*wy*(1-Math.Sin(t))));
+                        Check(corner.ValidationRoad(lip+outside*.10)==2,"missing rounded kerb "+kind+" "+i);
+                        Check(corner.ValidationRoad(lip-outside*.10)==1,"pavement over lane "+kind+" "+i);
+                        cornerSamples+=2;
+                    }
+                    Check(Joined(corner,new CityPoint(45*x,(hy-.49*wy)*y),new CityPoint((hx-.49*wx)*x,45*y),default),
+                        "footway lost at corner "+kind);
+                }
+            }
+            int sideStreets=0;
+            foreach(int side in new[]{-1,1})foreach(int skew in new[]{-8,0,8})
+            {
+                var spur=new CityGrowth(new CitySite{HalfExtent=240,Seed=29,Terrain=new BendGround()}){Era=5};
+                spur.Graph.InsertPolyline(new[]{-50,-7,0,7,50}.Select(x=>new CityPoint(x,0)).ToArray(),StreetClass.Arterial,5);
+                spur.Graph.Insert(default,new CityPoint(skew,side*36),StreetClass.Lane,5);
+                var street=Bake(spur,new CityLayout(),default,120);
+                var west=street.BendSample(new CityPoint(-.002,.12));
+                var east=street.BendSample(new CityPoint(.002,.12));
+                Check(Math.Abs(west.dash-east.dash)<.025,"side street broke lane pitch");
+                foreach(float mouth in new[]{west.b,east.a})
+                {
+                    Check(mouth< -1.001 && mouth> -1.50 && (mouth< -1.25)==(side>0),
+                        "driveway interrupts both kerbs "+mouth);
+                    sideStreets++;
+                }
+            }
+            return $"BENDS cases={cases} kerbSamples={skins} cornerTests={cornerSamples} sideMouths={sideStreets} connectedWalks={walks} shortLinks={shortLinks} pan={loops} worstStripe={laneError:F3}m worstPhase={phaseError:F3}m crossings={junction.Crossings.Count}";
 
-            static bool Joined(CityStreetPaving mesh,CityPoint p,CityPoint q)
+            static bool Joined(CityStreetPaving mesh,CityPoint p,CityPoint q,CityPoint centre)
             {
                 var seen=new HashSet<int>();
                 var queue=new Queue<int>();
@@ -150,8 +192,11 @@ namespace Orbis.Flat
                     {
                         if(seen.Contains(i))continue;
                         var g=mesh.Footways[i];
-                        if(Math.Min(CityGeometry.SegmentDistance(f.a,g.a,g.b,out _),
-                            CityGeometry.SegmentDistance(f.b,g.a,g.b,out _))>.0001)continue;
+                        // A valid walk crosses through this junction, not
+                        // all the way around a distant cul-de-sac.
+                        bool Connects(CityPoint u)=>CityPoint.Distance(u,centre)<51 &&
+                            CityGeometry.SegmentDistance(u,g.a,g.b,out _)<=.0001;
+                        if(!Connects(f.a) && !Connects(f.b))continue;
                         seen.Add(i);queue.Enqueue(i);
                     }
                 }

@@ -192,6 +192,8 @@ namespace Orbis.Flat
             public static Plane operator -(Plane a, Plane b) => new Plane(a.N - b.N, a.c - b.c);
             public Plane Level(double h) => new Plane(N, c - h);
             public Plane Bisect(Plane other) => new Plane((N + other.N) * .5, (c + other.c) * .5);
+            public Plane Mix(Plane other,double blend,double trim) =>
+                new Plane(N+(other.N-N)*blend,c+(other.c-c)*blend-trim);
         }
 
         const int Cap = 4;
@@ -598,6 +600,8 @@ namespace Orbis.Flat
                         foreach (var blocker in nearby)
                         {
                             if (blocker == other) continue;
+                            if(era>=5 && Math.Max(road.Half,other.Half)>=7 &&
+                               (CoveredEnd(road,blocker) || CoveredEnd(other,blocker)))continue;
                             double d = CityGeometry.SegmentDistance(corner, blocker.A, blocker.B, out double t);
                             if (d >= reach + blocker.Half) continue;
                             var away = (corner - CityPoint.Lerp(blocker.A, blocker.B, t)).Normalized;
@@ -612,12 +616,9 @@ namespace Orbis.Flat
                         rest = strip;
                         if (bend.Count >= 3)
                         {
-                            Plane chamfer = plane.Bisect(side).Level(radius);
-                            var lane = Rent(); var walk = Rent();
-                            Split(bend, chamfer.Level(-1), lane, walk);
-                            Panel(lane, chamfer, road, 0, era);
-                            Kerb(walk, road, chamfer, era);
-                            Return(lane); Return(walk);
+                            if(era>=5 && Math.Max(road.Half,other.Half)>=7)
+                                RoundedCorner(bend,road,plane,side,gap,era,2*radius);
+                            else CornerPanel(bend,road,plane.Bisect(side).Level(radius),era);
                         }
                         Return(bend);
                     }
